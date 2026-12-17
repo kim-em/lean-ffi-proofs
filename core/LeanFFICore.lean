@@ -13,3 +13,4 @@ public import LeanFFICore.Encodes
 public import LeanFFICore.Repr.Objects
 public import LeanFFICore.Footprint
 public import LeanFFICore.Repr.Decide
+public import LeanFFICore.RC
