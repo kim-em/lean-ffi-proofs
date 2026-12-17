@@ -66,6 +66,74 @@ def RcKind.logical : RcKind → Option Nat
 /-- Counts that are never freed: persistent and sticky ones. -/
 def RcKind.neverFreed (k : RcKind) : Prop := k.logical = none
 
+/-! ## The count primitives
+
+`lean.h`'s count updates on a 32-bit `m_rc`, as functions on its value,
+sans concurrent semantics. They transcribe Lean's own model,
+`tests/verif/Verif/runtime/RC.lean` (`incRefN`, `incRefHugeN`,
+`incRefHugeMt`, `decRef`, `decRefCold`), on `Int`; the tests check that
+they agree with it, and the RC fixtures with the runtime. -/
+
+/-- A signed 32-bit wrap: `(int)((unsigned)x)`. -/
+def wrap32 (x : Int) : Int := (x + 2 ^ 31) % 2 ^ 32 - 2 ^ 31
+
+/-- Live and thread-shared, above `LEAN_RC_STICKY` (`lean_is_unstuck_mt`). -/
+def isUnstuckMt (rc : Int) : Bool := rc < 0 && decide (Layout.rcSticky < rc)
+
+/-- The thread-shared arm of `lean_inc_ref_huge_n`: subtract in chunks of
+at most `LEAN_RC_INC_MAX` while the count is unstuck. -/
+def incRefHugeMt (rc : Int) (n : Nat) : Int :=
+  if n > 0 ∧ isUnstuckMt rc then
+    let chunk := min n Layout.rcIncMax
+    incRefHugeMt (wrap32 (rc - chunk)) (n - chunk)
+  else rc
+termination_by n
+decreasing_by simp [Layout.rcIncMax] at *; omega
+
+/-- `lean_inc_ref_huge_n`: a single-threaded count that would pass
+`INT_MAX` sticks at `LEAN_RC_STUCK_ST`. -/
+def incRefHugeN (rc : Int) (n : Nat) : Int :=
+  if 0 < rc then
+    if (n : Int) > Layout.intMax - rc then Layout.rcStuckSt else rc + n
+  else incRefHugeMt rc n
+
+/-- `lean_inc_ref_n(o, n)` (lean.h:714-731). -/
+def incRefN (rc : Int) (n : Nat) : Int :=
+  if n > Layout.rcIncMax then incRefHugeN rc n
+  else if 0 < rc then wrap32 (rc + n)
+  else if isUnstuckMt rc then wrap32 (rc - n)
+  else rc
+
+/-- `lean_dec_ref_cold`'s count, or `none` when it frees the object. -/
+def decRefCold (rc : Int) : Option Int :=
+  if rc ≠ 1 then
+    if rc ≤ Layout.rcStickyDrop then some rc
+    else if rc ≠ -1 then some (rc + 1)
+    else none
+  else none
+
+/-- `lean_dec_ref(o)` (lean.h:737-744): the count it leaves, or `none`
+when it frees the object. -/
+def decRef (rc : Int) : Option Int :=
+  if 1 < rc then some (rc - 1)
+  else if rc ≠ 0 then decRefCold rc
+  else some rc
+
+theorem incRefN_st {rc : Int} {n : Nat} (h0 : 0 < rc) (hn : n ≤ Layout.rcIncMax)
+    (hm : rc + n ≤ Layout.intMax) : incRefN rc n = rc + n := by
+  have hn' : ¬ n > Layout.rcIncMax := by omega
+  simp only [Layout.intMax] at hm
+  simp only [incRefN, hn', h0, ite_false, ite_true, wrap32]
+  omega
+
+theorem incRefN_persistent (n : Nat) (hn : n ≤ Layout.rcIncMax) : incRefN 0 n = 0 := by
+  simp [incRefN, isUnstuckMt, Layout.rcIncMax] at *; omega
+
+theorem decRef_st {rc : Int} (h : 1 < rc) : decRef rc = some (rc - 1) := by
+  simp [decRef, h]
+
+theorem decRef_one : decRef 1 = none := by decide
+
 theorem rcKind_st {rc : Int} (h : 0 < rc) : rcKind rc = .st rc.toNat := by
   simp [rcKind, h]
 
