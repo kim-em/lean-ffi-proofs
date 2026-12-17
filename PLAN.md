@@ -172,7 +172,8 @@ premises at the image level:
       shared-memory snapshot after the call-in's memory operations, so
       a checked prototype and a coverage proof are not a proof about
       the live caller's memory;
-  - for bindings that use floating point, the compiler's
+  - for bindings that use floating point, at both levels (`clang` too:
+    a foreign callee can change rounding before returning), the compiler's
     floating-point environment premise (`docs/design/FLOATS.md` there):
     the default MXCSR control bits (rounding, flush-to-zero,
     denormals-are-zero, exception masks) and the default x87 control
@@ -259,7 +260,12 @@ is, not how much of it remains.
     change, since their counts are not written. Lean's two sticky
     thresholds are modelled separately, as `lean.h` has them: from
     `LEAN_RC_STICKY_DROP` decrements are skipped but increments still
-    happen, and from `LEAN_RC_STICKY` both are skipped. An increment
+    happen, and from `LEAN_RC_STICKY` both are skipped. A drop skipped
+    at a sticky count still consumes a reference: `RCBalanced` counts
+    references separately from the stored `rc`, so the consumed
+    reference is accounted (as a skipped drop in the call's own ledger)
+    though `rc` does not change, which `xorInto`'s sticky copy-and-drop
+    path needs. An increment
     that overflows a single-threaded count may move it into the
     overflowed range;
   - `FrameOK H H' reach`: objects outside `reach` are unchanged, except
@@ -415,7 +421,12 @@ is, not how much of it remains.
   symbol, with arguments that satisfy its `Pre` and `RCSound`, and with
   the post-operation facts that imply `DecodesC`: the call-in's memory
   operations announce every block the spec's reads reach, with its
-  extent and allocator, so a call meeting the abstract predicates
+  extent and its storage kind (allocator-backed, with its allocator;
+  compacted region; image-resident), `AllocView` being reconstructed
+  from the allocator-backed announcements only; and a pointer read from
+  a parent's raw bytes (an `Array UInt64`'s element box) is admitted
+  only with decode evidence for its provenance (compiler #24), proofs
+  that need it staying conditional until then, so a call meeting the abstract predicates
   cannot omit an announcement. The compiler's top-level view gives raw
   addresses and the shared projection, not provenance or allocator
   identity, so the evidence comes from two sources: the call-in
@@ -538,6 +549,9 @@ is, not how much of it remains.
   an unrelated one (*Runtime contracts*). `CallInTotal` and `toImage`
   must keep that evidence: the image-level process-end outcome carries
   the invocation's trace, so the permission is checked on it.
+  Milestone 1's certificates use the first exit's fixed configuration
+  (default visibility, no attribute overrides); others are refused
+  until compiler milestone 14's link interop.
   `cfg` is the unit list's effective source-model settings, as compiler
   milestone 14 names them (effective default visibility and the other
   inputs of `srcOf` and source startup); the binder compares it with the
@@ -807,7 +821,10 @@ milestone named.
   and compiler milestone 14 are proposed in kim-em/lean-c-frontend#188
   (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
   the frozen `systemFiles` set and `elaboratePinned`, and in
-  kim-em/lean-verified-c-compiler#236. `STATUS.md` lists every
+  kim-em/lean-verified-c-compiler#236. Frontend `main` has moved to
+  Lean v4.38.0-rc1 while the compiler and `asm_extern` stay on v4.37.0,
+  so a coordinated repin (or a frontend release on the shared
+  toolchain) is an explicit milestone 1 dependency. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
@@ -1053,8 +1070,10 @@ Phases are those of the four-repository plan, shared with
      runs in the separately built runtime and decides the final drop with
      an acquire-release RMW, also on shared children, while the
      compiler's external memory operations describe only byte reads and
-     writes. It must also treat a process end initiated by another
-     thread (a failed allocation there) as a separate outcome, an
+     writes. The source exit, and then this form, must also treat a
+     process end initiated by another thread (a failed allocation there)
+     as a separate outcome (only carrying that distinction to the image
+     waits for the image exit), an
      environment action with no claim on the interrupted invocation,
      since that invocation's own trace holds no failed allocation and its
      `ends` cannot justify it. Totality needs more than heap-preserving
@@ -1119,8 +1138,11 @@ Phases are those of the four-repository plan, shared with
      overlap any call. Non-overlap alone does not give the compiler's
      data-race-free premise: two calls of a sequential-only extern
      writing a private `static`, one after the other through a relaxed
-     handoff, still race. So conflicting calls of sequential-only entries
-     run on one thread or are ordered by a happens-before edge, in
+     handoff, still race. So every conflict involving a sequential-only
+     entry, with another sequential-only entry or with a
+     concurrent-certified one, is ordered by a happens-before edge (or
+     both run on one thread), unless the entries are proved not to share
+     conflicting state, in
      addition to the per-invocation sequential premise. The publication
      and ownership-handoff premise above applies to sequential-only
      entries in a concurrent image too: a Lean worker can initialise a
