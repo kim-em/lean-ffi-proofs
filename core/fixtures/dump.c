@@ -11,6 +11,8 @@ reachable from each, for `FixtureCheck` to decode against `Encodes` and
 Output, one record per line, numbers in hex:
   fixture NAME ROOT
   obj ADDR SIZE SCALARS BYTES
+  limbs D BYTES        (after a big number's obj: its limbs at `_mp_d`)
+  fn NAME ADDR         (the address of a C function a closure points to)
 where SIZE is `lean_object_byte_size` (the extent), SCALARS the
 scalar-area size of a constructor (0 otherwise), and BYTES the salient
 bytes from ADDR (`lean_object_data_byte_size`: unused capacity, which may
@@ -27,6 +29,8 @@ compacted region (`lean_compacted_region_save`/`_read`, as `.olean`
 files are), whose `m_rc` is 0.
 */
 #include <lean/lean.h>
+#include <gmp.h>
+#include <stddef.h>
 /* SSZ_*: the derived types' scalar-area sizes (scripts/fixtures.sh). */
 #include "derived_sizes.h"
 #include <stdio.h>
@@ -77,6 +81,28 @@ uint64_t lean_fx_meters_raw(lean_object *);
 lean_object *lean_fx_meters(lean_object *);
 lean_object *lean_fx_tree(lean_object *);
 lean_object *lean_fx_shape_lit(lean_object *);
+lean_object *lean_fx_bignat(lean_object *);
+lean_object *lean_fx_bigint(lean_object *);
+lean_object *lean_fx_bignat_list(lean_object *);
+lean_object *lean_fx_task(lean_object *);
+lean_object *lean_cstr_to_nat(char const *);
+
+/* The layout `core` assumes for an `mpz_object` (Layout.offMpz*): the
+   header, then GMP's `__mpz_struct` (`_mp_alloc`, `_mp_size`, `_mp_d`)
+   with 64-bit limbs. */
+_Static_assert(sizeof(__mpz_struct) == 16, "mpz_t size");
+_Static_assert(offsetof(__mpz_struct, _mp_alloc) == 0, "_mp_alloc");
+_Static_assert(offsetof(__mpz_struct, _mp_size) == 4, "_mp_size");
+_Static_assert(offsetof(__mpz_struct, _mp_d) == 8, "_mp_d");
+_Static_assert(sizeof(mp_limb_t) == 8, "limb size");
+/* And of a closure and a task (Layout.offFun ..., OpaqueKind.slots). */
+_Static_assert(offsetof(lean_closure_object, m_fun) == 8, "m_fun");
+_Static_assert(offsetof(lean_closure_object, m_arity) == 16, "m_arity");
+_Static_assert(offsetof(lean_closure_object, m_num_fixed) == 18, "m_num_fixed");
+_Static_assert(offsetof(lean_closure_object, m_objs) == 24, "m_objs");
+_Static_assert(offsetof(lean_task_object, m_value) == 8, "task m_value");
+_Static_assert(offsetof(lean_task_object, m_imp) == 16, "task m_imp");
+_Static_assert(sizeof(lean_task_object) == 24, "task size");
 
 /* Scalar-area sizes of the constructors built here. */
 #define MAXOBJS 4096
@@ -123,6 +149,10 @@ static void dump_obj(lean_object *o) {
     for (int i = 0; i < seen_n; i++) if (seen[i] == o) return;
     seen[seen_n++] = o;
     size_t sz = lean_object_byte_size(o), dsz = lean_object_data_byte_size(o);
+    /* A spawned task's m_cs_sz is 0, which lean_object_byte_size returns
+       under mimalloc (lean_small_object_size); its block is the struct,
+       which lean_alloc_small_object(sizeof(lean_task_object)) allocated. */
+    if (lean_is_task(o) && o->m_cs_sz == 0) sz = dsz = sizeof(lean_task_object);
     unsigned char *p = (unsigned char *)o;
     printf("obj %zx %zx %x ", (size_t)o, sz, lean_is_ctor(o) ? scalar_size(o) : 0);
     for (size_t i = 0; i < dsz && i < sz; i++) {
@@ -131,6 +161,14 @@ static void dump_obj(lean_object *o) {
         else printf("%02x", p[i]);
     }
     printf("\n");
+    if (lean_is_mpz(o)) {
+        __mpz_struct *m = (__mpz_struct *)(p + sizeof(lean_object));
+        size_t n = (size_t)(m->_mp_size < 0 ? -m->_mp_size : m->_mp_size);
+        unsigned char *d = (unsigned char *)m->_mp_d;
+        printf("limbs %zx ", (size_t)d);
+        for (size_t i = 0; i < 8 * n; i++) printf("%02x", d[i]);
+        printf("\n");
+    }
     if (lean_is_ctor(o)) {
         for (unsigned i = 0; i < lean_ctor_num_objs(o); i++) dump_obj(lean_ctor_get(o, i));
     } else if (lean_is_array(o)) {
@@ -143,8 +181,13 @@ static void dump_obj(lean_object *o) {
         if (c) dump_obj(c);
     } else if (lean_is_ref(o)) {
         if (lean_to_ref(o)->m_value) dump_obj(lean_to_ref(o)->m_value);
+    } else if (lean_is_task(o)) {
+        if (lean_to_task(o)->m_value) dump_obj(lean_to_task(o)->m_value);
     }
 }
+
+/* The code of the spawned task fixture. */
+static lean_object *spawned(lean_object *unit) { (void)unit; return lean_mk_string("sp"); }
 
 static void fixture(const char *name, lean_object *root) {
     seen_n = 0;
@@ -293,6 +336,7 @@ int main(int argc, char **argv) {
     fixture("persistent_arr", pe);
 
     /* Closures and thunks, from this program and from Lean. */
+    printf("fn lean_fx_list %zx\n", (size_t)(void *)lean_fx_list);
     lean_object *cl = lean_alloc_closure((void *)lean_fx_list, 3, 2);
     lean_closure_set(cl, 0, lean_box(4)); lean_closure_set(cl, 1, lean_mk_string("cap"));
     fixture("closure_c", cl);
@@ -300,6 +344,41 @@ int main(int argc, char **argv) {
     fixture("thunk_lean", lean_fx_thunk(lean_box(6)));
     lean_object *th = lean_fx_thunk(lean_box(7)); lean_thunk_get(th);
     fixture("thunk_forced", th);
+
+    /* Completed tasks: `m_imp` is null (`alloc_task`). */
+    fixture("task_pure", lean_task_pure(lean_mk_string("t")));
+    fixture("lean_task", lean_fx_task(lean_box(5)));
+    /* A task run by a worker of the task manager (one worker, whatever
+       LEAN_NUM_THREADS says): `m_cs_sz` 0 (`lean_set_task_header`). After
+       it completes, the task manager is finalized, which joins the
+       worker, so its writes (`m_value`, and `resolve_core`'s clearing of
+       `m_imp`) happen before the dump reads the bytes. */
+    lean_init_task_manager_using(1);
+    lean_object *sp = lean_task_spawn_core(lean_alloc_closure((void *)spawned, 1, 0), 0, false);
+    lean_task_get(sp);
+    lean_finalize_task_manager();
+    if (sp->m_cs_sz != 0) { fprintf(stderr, "dump: the spawned task did not run on a worker\n"); return 1; }
+    fixture("task_spawned", sp);
+
+    /* Big numbers (`mpz` objects), built by the runtime. */
+    fixture("nat_big_u64", lean_uint64_to_nat(UINT64_MAX));
+    fixture("nat_big_usize", lean_usize_to_nat((size_t)1 << 63));
+    fixture("nat_big_cstr", lean_cstr_to_nat("1267650600228229401496703205376"));
+    fixture("nat_big_add", lean_nat_add(lean_uint64_to_nat(UINT64_MAX), lean_box(1)));
+    fixture("int_big_neg", lean_int64_to_int(INT64_MIN));
+    fixture("int_big_pos", lean_int64_to_int(INT64_MAX));
+    fixture("opt_some_bignat", some(lean_uint64_to_nat(UINT64_MAX)));
+    lean_object *bn = lean_cstr_to_nat("340282366920938463463374607431768211457");
+    a = lean_alloc_array(0, 3); lean_inc(bn);
+    a = lean_array_push(a, bn); a = lean_array_push(a, lean_box(3)); a = lean_array_push(a, bn);
+    fixture("arr_bignat", a);
+    lean_object *mtn = some(lean_uint64_to_nat(UINT64_MAX));
+    lean_mark_mt(mtn);
+    fixture("mt_bignat", mtn);
+    /* And by Lean's compiled code. */
+    fixture("lean_bignat", lean_fx_bignat(lean_box(5)));
+    fixture("lean_bigint", lean_fx_bigint(lean_box(5)));
+    fixture("lean_bignat_list", lean_fx_bignat_list(lean_box(5)));
 
     /* Lean's closed terms, emitted as static objects. */
     fixture("lean_opt_str", lean_fx_opt_str(lean_box(0)));
@@ -371,6 +450,10 @@ int main(int argc, char **argv) {
     COMPACTED("cmp_u64", lean_fx_u64(lean_box(5)));
     COMPACTED("cmp_float", lean_fx_float(lean_box(3)));
     COMPACTED("cmp_lit", lean_fx_sum_lit(lean_box(0)));
+    /* Compacted big numbers carry their limbs inline. */
+    COMPACTED("cmp_bignat", lean_fx_bignat(lean_box(5)));
+    COMPACTED("cmp_bigint", lean_fx_bigint(lean_box(5)));
+    COMPACTED("cmp_bignat_list", lean_fx_bignat_list(lean_box(5)));
     /* Derived representations: user inductives built by Lean's code. */
     lean_object *d = lean_fx_rec(lean_box(5));
     note_scalars(d, SSZ_REC);

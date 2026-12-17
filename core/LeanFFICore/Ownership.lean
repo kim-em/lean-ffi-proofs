@@ -151,8 +151,24 @@ instance : LeanRepr.Local Int32 := ⟨fun _ h => h⟩
 instance : LeanRepr.Local Bool := ⟨fun _ h => h⟩
 instance : LeanRepr.Local Char := ⟨fun _ h => h⟩
 instance : LeanRepr.Local Unit := ⟨fun _ h => h⟩
-instance : LeanRepr.Local Nat := ⟨fun _ h => h⟩
-instance : LeanRepr.Local Int := ⟨fun _ h => h⟩
+theorem IsMpz.local {H H' : LeanHeap} {w : Nat} {v : Int}
+    (hag : ∀ a, Footprint H w a → SameShape H H' a) (h : IsMpz H w v) : IsMpz H' w v := by
+  obtain ⟨hw, hd, s, al, d, ho, ht⟩ := h
+  obtain ⟨hd', ho', ht', -⟩ := (hag w (.root hw)).some ho
+  exact ⟨hw, hd', s, al, d, ho', ht'.trans ht⟩
+
+instance : LeanRepr.Local Nat where
+  frame hag h := by
+    show IsNat _ _ _; have h : IsNat _ _ _ := h
+    unfold IsNat at h ⊢; split at h <;> rename_i hs <;> simp only [hs, ite_true, ite_false]
+    · exact h
+    · exact IsMpz.local hag h
+instance : LeanRepr.Local Int where
+  frame hag h := by
+    show IsInt _ _ _; have h : IsInt _ _ _ := h
+    unfold IsInt at h ⊢; split at h <;> rename_i hs <;> simp only [hs, ite_true, ite_false]
+    · exact h
+    · exact IsMpz.local hag h
 instance : LeanRepr.Local UInt64 := ⟨fun hag h => BoxedBytes.local hag h⟩
 instance : LeanRepr.Local USize := ⟨fun hag h => BoxedBytes.local hag h⟩
 instance : LeanRepr.Local Int64 := ⟨fun hag h => BoxedBytes.local hag h⟩

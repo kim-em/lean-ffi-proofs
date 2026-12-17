@@ -53,7 +53,7 @@ instance (bs : List UInt8) : DecidablePred (QBytes bs) := fun o =>
   match o with
   | (_, .ctor [] _) => inferInstanceAs (Decidable (_ ∧ _))
   | (_, .ctor (_ :: _) _) | (_, .array ..) | (_, .sarray ..) | (_, .string ..)
-  | (_, .sealed ..) => isFalse id
+  | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem boxedBytes_iff {H : LeanHeap} {w : Nat} {bs : List UInt8} :
     BoxedBytes H w bs ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QBytes bs o := by
@@ -75,7 +75,7 @@ instance (n : Nat) (P : Nat → Prop) [DecidablePred P] : DecidablePred (QBytesW
   fun o => match o with
   | (_, .ctor [] _) => inferInstanceAs (Decidable (_ ∧ _))
   | (_, .ctor (_ :: _) _) | (_, .array ..) | (_, .sarray ..) | (_, .string ..)
-  | (_, .sealed ..) => isFalse id
+  | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 /-- A boxed value whose bytes are those of some `b < 2 ^ (8 * n)` with `P b`. -/
 theorem exists_boxedBytes_iff {H : LeanHeap} {w n : Nat} {P : Nat → Prop} :
@@ -202,7 +202,7 @@ instance (t : Nat) (P : List Nat → Prop) [DecidablePred P] : DecidablePred (QC
   fun o => match o with
   | (_, .ctor _ []) => inferInstanceAs (Decidable (_ ∧ _))
   | (_, .ctor _ (_ :: _)) | (_, .array ..) | (_, .sarray ..) | (_, .string ..)
-  | (_, .sealed ..) => isFalse id
+  | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem exists_ctorAt_iff {H : LeanHeap} {w t : Nat} {P : List Nat → Prop} :
     (∃ fs, CtorAt H w t fs ∧ P fs) ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QCtor t P o := by
@@ -259,7 +259,7 @@ def QByteArray (x : ByteArray) : Obj → Prop
 
 instance (x : ByteArray) : DecidablePred (QByteArray x) := fun o => match o with
   | (_, .sarray ..) => inferInstanceAs (Decidable (_ ∧ _))
-  | (_, .ctor ..) | (_, .array ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
+  | (_, .ctor ..) | (_, .array ..) | (_, .string ..) | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem isByteArray_iff {H : LeanHeap} {w : Nat} {x : ByteArray} :
     IsByteArray H w x ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QByteArray x o := by
@@ -329,7 +329,7 @@ def QFloatArray (x : FloatArray) : Obj → Prop
 
 instance (x : FloatArray) : DecidablePred (QFloatArray x) := fun o => match o with
   | (_, .sarray ..) => inferInstanceAs (Decidable (_ ∧ _))
-  | (_, .ctor ..) | (_, .array ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
+  | (_, .ctor ..) | (_, .array ..) | (_, .string ..) | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem isFloatArray_iff {H : LeanHeap} {w : Nat} {x : FloatArray} :
     IsFloatArray H w x ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QFloatArray x o := by
@@ -361,7 +361,7 @@ def QString (s : String) : Obj → Prop
 
 instance (s : String) : DecidablePred (QString s) := fun o => match o with
   | (_, .string ..) => inferInstanceAs (Decidable (_ ∧ _))
-  | (_, .ctor ..) | (_, .array ..) | (_, .sarray ..) | (_, .sealed ..) => isFalse id
+  | (_, .ctor ..) | (_, .array ..) | (_, .sarray ..) | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem isString_iff {H : LeanHeap} {w : Nat} {s : String} :
     IsString H w s ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QString s o := by
@@ -385,7 +385,7 @@ def QArray {α : Type} [LeanRepr α] (H : LeanHeap) (xs : Array α) : Obj → Pr
 instance {α : Type} [LeanRepr α] [LeanReprDec α] (H : LeanHeap) (xs : Array α) :
     DecidablePred (QArray H xs) := fun o => match o with
   | (_, .array ..) => inferInstanceAs (Decidable (_ ∧ _))
-  | (_, .ctor ..) | (_, .sarray ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
+  | (_, .ctor ..) | (_, .sarray ..) | (_, .string ..) | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem isArray_iff {α : Type} [LeanRepr α] {H : LeanHeap} {w : Nat} {xs : Array α} :
     IsArray H w xs ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QArray H xs o := by
@@ -401,13 +401,42 @@ instance {α : Type} [LeanRepr α] [LeanReprDec α] : LeanReprDec (Array α) whe
 
 /-! ### Numbers and inductive types -/
 
+/-- The object is a big number holding `v`. -/
+def QMpz (v : Int) : Obj → Prop
+  | (h, .mpz _ _ _ v') => h.tag = Layout.tagMPZ ∧ v' = v
+  | _ => False
+
+instance (v : Int) : DecidablePred (QMpz v) := fun o =>
+  match o with
+  | (_, .mpz _ _ _ _) => inferInstanceAs (Decidable (_ ∧ _))
+  | (_, .ctor ..) | (_, .array ..) | (_, .sarray ..) | (_, .string ..) | (_, .closure ..)
+  | (_, .sealed ..) => isFalse id
+
+theorem isMpz_iff {H : LeanHeap} {w : Nat} {v : Int} :
+    IsMpz H w v ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QMpz v o := by
+  constructor
+  · rintro ⟨hp, hd, s, al, d, ho, ht⟩; exact ⟨hp, _, ho, ht, rfl⟩
+  · rintro ⟨hp, ⟨hd, b⟩, ho, hq⟩
+    cases b <;> simp only [QMpz] at hq
+    obtain ⟨ht, rfl⟩ := hq
+    exact ⟨hp, hd, _, _, _, ho, ht⟩
+
+instance (H : LeanHeap) (w : Nat) (v : Int) : Decidable (IsMpz H w v) :=
+  decidable_of_iff _ isMpz_iff.symm
+
+instance (H : LeanHeap) (w n : Nat) : Decidable (IsNat H w n) := by
+  unfold IsNat; infer_instance
+
+instance (H : LeanHeap) (w : Nat) (i : Int) : Decidable (IsInt H w i) := by
+  unfold IsInt; infer_instance
+
 instance : LeanReprDec Nat where
-  decBoxed _ _ _ := inferInstanceAs (Decidable (_ ∧ _))
-  decRepr := decOfBoxed fun _ _ _ => inferInstanceAs (Decidable (_ ∧ _))
+  decBoxed H n w := inferInstanceAs (Decidable (IsNat H w n))
+  decRepr := decOfBoxed fun H n w => inferInstanceAs (Decidable (IsNat H w n))
 
 instance : LeanReprDec Int where
-  decBoxed _ _ _ := inferInstanceAs (Decidable (_ ∧ _))
-  decRepr := decOfBoxed fun _ _ _ => inferInstanceAs (Decidable (_ ∧ _))
+  decBoxed H i w := inferInstanceAs (Decidable (IsInt H w i))
+  decRepr := decOfBoxed fun H i w => inferInstanceAs (Decidable (IsInt H w i))
 
 instance {α : Type} [LeanRepr α] [LeanReprDec α] : LeanReprDec (Option α) :=
   have d : ∀ H (o : Option α) w, Decidable (LeanRepr.boxed H o w) := fun H o w =>

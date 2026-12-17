@@ -57,6 +57,9 @@ instance (rd : ByteReader) (a : Nat) (ws : List Nat) : Decidable (WordsAt rd a w
 /-- The four bytes of a signed 32-bit `m_rc`, two's complement. -/
 def rcBytes (rc : Int) : List UInt8 := leBytes 4 (rc % 2 ^ 32).toNat
 
+/-- The four bytes of a signed 32-bit `int`, two's complement. -/
+def i32Bytes (v : Int) : List UInt8 := leBytes 4 (v % 2 ^ 32).toNat
+
 /-- The eight bytes of a header: `m_rc`, then the 32-bit unit of the
 bit-fields, `m_cs_sz` in its low 16 bits, `m_other`, then `m_tag`
 (`Layout`, *The header*). -/
@@ -81,15 +84,15 @@ theorem hdrBytes_offsets (h : ObjHdr) :
   · rw [List.append_assoc]; simp [h4, h2]
 
 /-- The bytes of a body, from offset 8, as the runtime lays out each kind.
-A string's bytes end with its NUL terminator. Of an opaque body, only
-the object slots are read: a closure's `m_num_fixed` (the 16 bits at
-offset 18, after `m_fun` and `m_arity`) and its captures from offset 24
-(`lean_closure_object`, lean.h:251-257), and another kind's slots from
-offset 8 (a thunk's two, a ref's one). Big numbers, tasks and external
-objects are never encoded until milestone 5: a compacted big number
-carries its limbs inline (a different extent), a pending task's
-implementation record (`m_imp`) and an external object's data
-(`m_foreach`) hold references that are not modelled. -/
+A string's bytes end with its NUL terminator. A big number's
+`_mp_alloc`, `_mp_size` and `_mp_d`, not its limbs (`MpzLimbsAt`). A
+closure's `m_fun`, `m_arity`, `m_num_fixed` and fixed arguments
+(`lean_closure_object`, lean.h:251-257). Of an opaque body, only the
+object slots are read, from offset 8 (a thunk's two, a ref's one, a
+task's `m_value`), and for a task a null `m_imp`: a pending task's
+implementation record holds references that are not modelled, so only
+completed tasks are encoded. External objects are never encoded (their
+data's references, `m_foreach`, are not modelled). -/
 def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
   | (_, .ctor objs scalars) =>
     WordsAt rd (a + Layout.ctorObjsOff) objs ∧
@@ -103,11 +106,32 @@ def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
   | (_, .string cap length data) =>
     WordAt rd (a + Layout.offSize) (data.length + 1) ∧ WordAt rd (a + Layout.offCapacity) cap ∧
       WordAt rd (a + Layout.offLength) length ∧ BytesAt rd (a + Layout.stringDataOff) (data ++ [0])
-  | (_, .sealed .closure _ fields) =>
-    BytesAt rd (a + 18) (leBytes 2 fields.length) ∧ WordsAt rd (a + 24) fields
+  | (_, .mpz _ alloc d value) =>
+    BytesAt rd (a + Layout.offMpzAlloc) (leBytes 4 alloc) ∧
+      BytesAt rd (a + Layout.offMpzSize) (i32Bytes (mpzSize value)) ∧
+      WordAt rd (a + Layout.offMpzD) d
+  | (_, .closure fn arity fixed) =>
+    WordAt rd (a + Layout.offFun) fn ∧ BytesAt rd (a + Layout.offArity) (leBytes 2 arity) ∧
+      BytesAt rd (a + Layout.offNumFixed) (leBytes 2 fixed.length) ∧
+      WordsAt rd (a + Layout.closureObjsOff) fixed
   | (_, .sealed .thunk _ fields) => WordsAt rd (a + 8) fields
   | (_, .sealed .ref _ fields) => WordsAt rd (a + 8) fields
-  | (_, .sealed .mpz _ _) | (_, .sealed .task _ _) | (_, .sealed .external _ _) => False
+  | (_, .sealed .task _ fields) => WordsAt rd (a + 8) fields ∧ WordAt rd (a + 16) 0
+  | (_, .sealed .external _ _) => False
+
+/-- The limbs of the big number `o` at `a` hold its magnitude: the
+`|_mp_size|` limbs at `_mp_d`, little-endian words. Not part of
+`Encodes`: for an object the runtime built they are in GMP's block,
+runtime-private memory. That a big number's limbs hold the value its
+heap object records is the trusted premise of its representation
+(PLAN.md, the big-number row); the fixtures check it. -/
+def MpzLimbsAt (rd : ByteReader) : Obj → Prop
+  | (_, .mpz _ _ d value) => WordsAt rd d (limbsOf value.natAbs)
+  | _ => True
+
+instance (rd : ByteReader) (o : Obj) : Decidable (MpzLimbsAt rd o) := by
+  obtain ⟨h, b⟩ := o
+  cases b <;> (unfold MpzLimbsAt; infer_instance)
 
 instance (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (BodyAt rd a o) := by
   obtain ⟨h, b⟩ := o

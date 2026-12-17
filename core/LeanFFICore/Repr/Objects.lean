@@ -18,8 +18,9 @@ reads an object, and reads only the object's header tag and `m_other`,
 its body and, for containers, its fields' representations. None mentions `rc`.
 
 Domains:
-- `Nat` and `Int` are the small values only (`lean_box`), until big
-  numbers come in milestone 5;
+- `Nat` and `Int`: a small value is `lean_box`, a big one an `mpz`
+  object (milestone 5); the domain is the values `Representable` so,
+  every value whose limbs fit GMP's `int` sizes (`nat_dom`);
 - every other object instance's domain is the values its elements'
   domains allow that are `Representable`: represented by some word in
   some heap that some byte reader `Encodes`. A list of `2 ^ 61` cells, or
@@ -102,18 +103,40 @@ def IsArray {α : Type} [LeanRepr α] (H : LeanHeap) (w : Nat) (xs : Array α) :
 instance {α : Type} [LeanRepr α] : LeanRepr (Array α) :=
   .ofBoxedR (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsArray H w x
 
-/-! ## Small numbers -/
+/-! ## Numbers -/
 
-/-- A small `Nat` (`n ≤ LEAN_MAX_SMALL_NAT`) is `lean_box(n)`. Big values
-are milestone 5's, through the `mpz` contracts. -/
-instance : LeanRepr Nat :=
-  .ofBoxed (fun n => n ≤ Layout.maxSmallNat) fun _ n w => n ≤ Layout.maxSmallNat ∧ w = box n
+/-- A big number object at the pointer `w` whose value is `v`
+(`lean_is_mpz`, tag `LeanMPZ`). -/
+def IsMpz (H : LeanHeap) (w : Nat) (v : Int) : Prop :=
+  IsObjPtr w ∧ ∃ hdr size alloc d, H w = some (hdr, .mpz size alloc d v) ∧ hdr.tag = Layout.tagMPZ
 
-/-- A small `Int` (in `[INT_MIN, INT_MAX]` on the 64-bit target) is
-`lean_box((unsigned)n)` (`lean_int_to_int`, lean.h:1945). -/
-instance : LeanRepr Int :=
-  .ofBoxed (fun i => Layout.minSmallInt ≤ i ∧ i ≤ Layout.maxSmallInt) fun _ i w =>
-    Layout.minSmallInt ≤ i ∧ i ≤ Layout.maxSmallInt ∧ w = box (i % 2 ^ 32).toNat
+/-- A small `Nat`. -/
+def SmallNat (n : Nat) : Prop := n ≤ Layout.maxSmallNat
+
+instance (n : Nat) : Decidable (SmallNat n) := inferInstanceAs (Decidable (_ ≤ _))
+
+/-- A `Nat`: `lean_box(n)` when small (`n ≤ LEAN_MAX_SMALL_NAT`), else a
+big number object holding `n`: the runtime keeps a `Nat` normalized
+(`mpz_to_nat`, object.cpp:1412-1417), so a small value is never an
+`mpz` object and a big one never boxed. -/
+def IsNat (H : LeanHeap) (w : Nat) (n : Nat) : Prop :=
+  if SmallNat n then w = box n else IsMpz H w n
+
+instance : LeanRepr Nat := .ofBoxedR (fun _ => True) fun H n w => IsNat H w n
+
+/-- A small `Int`, in `[INT_MIN, INT_MAX]` on the 64-bit target
+(`LEAN_MIN_SMALL_INT`, `LEAN_MAX_SMALL_INT`). -/
+def SmallInt (i : Int) : Prop := Layout.minSmallInt ≤ i ∧ i ≤ Layout.maxSmallInt
+
+instance (i : Int) : Decidable (SmallInt i) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- An `Int`: a small one is `lean_box((unsigned)n)` (`lean_int_to_int`,
+lean.h:1945), any other a big number object holding it (the runtime
+normalizes, `mpz_to_int`). -/
+def IsInt (H : LeanHeap) (w : Nat) (i : Int) : Prop :=
+  if SmallInt i then w = box (i % 2 ^ 32).toNat else IsMpz H w i
+
+instance : LeanRepr Int := .ofBoxedR (fun _ => True) fun H i w => IsInt H w i
 
 /-! ## Inductive types of the core library
 
@@ -159,6 +182,12 @@ theorem LeanRepr.repr_obj {α : Type} {Dom : α → Prop} {b : LeanHeap → α �
     {H : LeanHeap} {x : α} {w : Nat} :
     (LeanRepr.ofBoxed Dom b).repr H x (.obj w) ↔ b H x w :=
   ⟨fun ⟨_, h, hb⟩ => by cases h; exact hb, fun h => ⟨w, rfl, h⟩⟩
+
+theorem IsNat.small {H : LeanHeap} {w n : Nat} (h : SmallNat n) : IsNat H w n ↔ w = box n := by
+  simp [IsNat, h]
+
+theorem IsNat.big {H : LeanHeap} {w n : Nat} (h : ¬ SmallNat n) : IsNat H w n ↔ IsMpz H w n := by
+  simp [IsNat, h]
 
 /-- A small `Nat`'s word is `2 * n + 1`, with no wrapping. -/
 theorem box_smallNat {n : Nat} (h : n ≤ Layout.maxSmallNat) : box n = 2 * n + 1 :=

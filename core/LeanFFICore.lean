@@ -22,3 +22,6 @@ public import LeanFFICore.RuntimeFacts
 public import LeanFFICore.Repr.Derive
 public import LeanFFICore.FreeFacts
 public import LeanFFICore.Ownership
+public import LeanFFICore.BigNum
+public import LeanFFICore.Closure
+public import LeanFFICore.Interference

@@ -63,6 +63,31 @@ None yet.
   theorems of `lean_copy_expand_array_nonlinear` and the array and string
   `ensure_exclusive` (their contracts are stated and fixture-checked);
   `c`'s `xorInto` (waits on the `c` package).
+- **Milestone 5, `core`:** big numbers (`ObjBody.mpz`, following the
+  v4.37.0 runtime's GMP `mpz_object`; heap limbs through `MpzLimbsAt`,
+  compacted ones inline), `LeanRepr Nat` and `Int` for all values, and
+  the boundary contracts (construction from `uint64`/`size_t`/`int64`,
+  `lean_nat_big_add`/`sub`/`mul`, `lean_int_big_*`, the inline
+  `lean_nat_add` and the comparisons) with their facts; closures
+  (`ObjBody.closure`), `lean_apply_n` through a heap interpretation
+  (`CodeSpecs`, `IsFun`, `Apply`, `apply1_correct`: an extern applying a
+  closure argument computes the function), completed tasks and forced
+  thunks (`ThunkGet`, `TaskGet`), with `DropPre` excluding task
+  deletion; the interference argument's statement (`Rely`, `Interleaved`,
+  the interference-tolerant frame `Interleaved.boxed`, per-call
+  accounting `CallBalanced`, `CallRun`). Fixtures: 109 values (208 objects), a task completed by the task manager among them,
+  big numbers built by the runtime, by Lean code and by compaction;
+  contract fixtures for the big-number entry points and for
+  `lean_apply_n`. Not yet: the concurrent global invariant (signed
+  ledger of transfers in flight, deletion in progress) and any
+  concurrent theorem about a call (see *Waiting on*); thunk forcing and
+  task waiting; external objects; closures capturing heap objects as
+  function values (`IsFun` covers scalar captures only: a capture
+  invariant through the release is still to state); contracts for the
+  other big-number
+  entry points (division, bit operations, conversions to strings).
+  v4.38.0-rc1 drops `mpz_object` (tag 250 unused, big numbers are
+  scalar arrays), so `ObjBody.mpz` changes at that toolchain bump.
 
 ## Available
 
@@ -78,6 +103,14 @@ None yet.
   entries).
 
 ## Waiting on
+
+- **Milestone 5, concurrency:** the relaxed-atomic RC change
+  (`docs/upstream/relaxed-rc.md`) in a Lean release, and
+  `lean-verified-c-compiler` milestone 10 (the concurrent
+  per-invocation source statement, a `[from lean-ffi-proofs]` request
+  on kim-em/lean-verified-c-compiler#236). The interference statement in
+  `LeanFFICore/Interference.lean` depends on neither; the theorems
+  about calls made from several threads wait on both.
 
 - **`c` package, every milestone:** the C-level part of
   `lean-verified-c-compiler` milestone 14 (`CImplements`, `CallInTotal`,

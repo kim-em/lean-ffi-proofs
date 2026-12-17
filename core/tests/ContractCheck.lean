@@ -13,7 +13,9 @@ checks each runtime call against the model: counts against `incRefN`,
 `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
 `AllocObject`; deletions against `Deletion` and the free sizes of
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
-`CopyExpandArray` and the `ensure_exclusive` contracts.
+`CopyExpandArray` and the `ensure_exclusive` contracts; and the
+big-number calls (milestone 5) against `NatResult`, `IntResult` and the
+comparisons of `LeanFFICore.BigNum`.
 -/
 
 open LeanFFI
@@ -256,9 +258,179 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
       return some s!"{what}: element {i} count {a}, model {model}"
   checkDrop what inp frees inrc
 
+/-- Check a returned number word against `NatResult` or `IntResult`'s
+return: for a small value, `lean_box` of it (`small`, `boxOf`); else a
+big number at `ADDR` whose 24 struct bytes are `ObjAt` the contract's
+object (`mpzHdr`: count 1, `m_cs_sz` 24, tag `LeanMPZ`) holding the
+expected value, with its limbs at `_mp_d` (`MpzLimbsAt`). -/
+def checkNumRes (what : String) (v : Int) (small : Bool) (boxOf : Nat) (res : String) :
+    Option String :=
+  if small then
+    if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then none
+    else some s!"{what}: expected the box {boxOf}, got {res}"
+  else match (res.drop 1).toString.splitOn ":", res.startsWith "m" with
+    | [a, bs, ls, ops], true => Id.run do
+      let (some a, some bs) := (hexVal a, hexBytes bs) | return some s!"{what}: bad result {res}"
+      let some limbs := (if ls == "-" then some [] else hexBytes ls) | return some s!"{what}: bad limbs"
+      if bs.length != 24 then return some s!"{what}: {bs.length} struct bytes"
+      let le (off n : Nat) := ofLeBytes ((bs.drop off).take n)
+      let alloc := le 8 4
+      let d := le 16 8
+      let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize alloc d v)
+      -- `NewMpz`'s limb block: at least one limb, a nonzero aligned
+      -- pointer, apart from the result object
+      unless 0 < alloc && d != 0 && d % 8 == 0 &&
+          (a + Layout.mpzObjSize ≤ d || d + 8 * alloc ≤ a) do
+        return some s!"{what}: the limb block {d} (of {alloc} limbs) is not apart from the result {a}"
+      -- `LimbsApart`: apart from the big operands' limb blocks
+      let some opl := (if ops == "-" then some [] else (ops.splitOn ",").mapM fun o =>
+          match o.splitOn "." with
+          | [d', al'] => do pure (← hexVal d', ← hexVal al')
+          | _ => none) | return some s!"{what}: bad operand limbs {ops}"
+      for (d', al') in opl do
+        unless d + 8 * alloc ≤ d' || d' + 8 * al' ≤ d do
+          return some s!"{what}: the result's limbs at {d} overlap an operand's at {d'}"
+      unless decide (ObjAt (readerAt a bs) a o) do
+        return some s!"{what}: the result is not ObjAt the contract's object for {v}"
+      unless decide (MpzLimbsAt (readerAt d limbs) o) do
+        return some s!"{what}: the limbs do not hold {v}"
+      return none
+    | _, _ => some s!"{what}: expected a big number, got {res}"
+
+def checkNum (t op x y res : String) : Option String :=
+  let what := s!"num {t} {op} {x} {y}"
+  let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then none
+    else some s!"{what}: returned {res}, expected {b}"
+  if t == "n" then
+    match x.toNat?, (if y == "-" then some 0 else y.toNat?) with
+    | some a, some b =>
+      let nat (n : Nat) := checkNumRes what n (decide (SmallNat n)) (box n) res
+      match op with
+      | "add" | "badd" => nat (a + b)
+      | "sub" | "bsub" => nat (a - b)
+      | "mul" | "bmul" => nat (a * b)
+      | "u64" | "usize" => nat a
+      | "eq" | "beq" => bool (decide (a = b))
+      | "lt" | "blt" => bool (decide (a < b))
+      | "le" | "ble" => bool (decide (a ≤ b))
+      | _ => some s!"{what}: unknown operation"
+    | _, _ => some s!"{what}: bad arguments"
+  else
+    match x.toInt?, (if y == "-" then some 0 else y.toInt?) with
+    | some a, some b =>
+      let int (i : Int) := checkNumRes what i (decide (SmallInt i)) (box (i % 2 ^ 32).toNat) res
+      match op with
+      | "add" | "badd" => int (a + b)
+      | "sub" => int (a - b)
+      | "mul" => int (a * b)
+      | "i64" => int a
+      | "beq" => bool (decide (a = b))
+      | "blt" => bool (decide (a < b))
+      | "ble" => bool (decide (a ≤ b))
+      | _ => some s!"{what}: unknown operation"
+    | _, _ => some s!"{what}: bad arguments"
+
+/-- A value in an application's simulation: a tagged scalar (its record
+token `sW`), or a closure of `code` with its arity, fixed argument
+tokens, free label (`0` the input closure, `r` one a code returned, `?` a
+fresh one from `fix_args`) and whether
+it is exclusive. -/
+inductive SVal where
+  | sc (tok : String)
+  | cl (code : String) (ar : Nat) (fixed : List String) (label : String) (excl : Bool)
+
+def hexs (w : Nat) : String := String.ofList (Nat.toDigits 16 w)
+
+/-- What the fixture codes return. -/
+def codeRet : String → Option SVal
+  | "rec1" | "rec2" | "rec3" | "recm" => some (.sc s!"s{hexs (box 0x77)}")
+  | "ov2" | "ovm" => some (.cl "rec1" 1 [] "r" true)
+  | _ => none
+
+def closureExt (ar nf : Nat) : Nat :=
+  Obj.extent (⟨1, objectCsSz, 0, Layout.tagClosure⟩, .closure 0 ar (List.replicate nf 0))
+
+/-- The extent of the scalar callee's string argument (`mk('t', 0, 3)`). -/
+def strArgExt : Nat := ((nodeObj "t" 1 3 []).map Obj.extent).getD 0
+
+/-- An executable projection of `ApplyAux` on the fixture's values: the
+calls (each with the number of frees before it), the frees, and the
+result. The arm is `applyCase`, the function `ApplyAux` itself matches
+on, so a change to the arms or to the release order of an
+over-application changes both. Per arm, as `ApplyAux`'s: a scalar drops
+its arguments (the string node is freed); `.under` builds a fresh
+closure and releases `f`; `.exact` releases `f`, then calls;
+`.over true` releases, calls, and applies the result to the rest;
+`.over false` calls, releases, and applies the result to the rest. -/
+def simApply : Nat → SVal → List String → List String → List String →
+    Option (SVal × List String × List String)
+  | 0, _, _, _, _ => none
+  | fuel + 1, v, args, calls, frees =>
+    match v with
+    | .sc w => some (.sc w, calls, frees ++ args.filterMap fun a =>
+        if a.startsWith "n" then some s!"{String.ofList (a.toList.drop 1)}.{hexs strArgExt}" else none)
+    | .cl code ar fixed label excl =>
+      let rel (fr : List String) := if excl then fr ++ [s!"{label}.{hexs (closureExt ar fixed.length)}"] else fr
+      let words (ws : List String) := String.join (ws.map ("." ++ ·))
+      let k := ar - fixed.length
+      let call (fr : List String) := s!"{code}@{fr.length}:{words (fixed ++ args.take k)}"
+      match applyCase fixed.length ar args.length with
+      | .under => some (.cl code ar (fixed ++ args) "?" true, calls, rel frees)
+      | .exact => do some (← codeRet code, calls ++ [call (rel frees)], rel frees)
+      | .over true => do
+        simApply fuel (← codeRet code) (args.drop k) (calls ++ [call (rel frees)]) (rel frees)
+      | .over false => do
+        simApply fuel (← codeRet code) (args.drop k) (calls ++ [call frees]) (rel frees)
+
+/-- Check an `apply` record against the simulation of `Apply`, from the
+recorded input alone (its code is the table's name, not read back):
+the calls and the order of the frees relative to them, the frees, the
+fixed arguments' counts, the closure's own count after (freed when
+exclusive, 2 to 1 when shared) and the result. -/
+def checkApply (via code : String) (ar nf rc n : Nat) (calls frees fixrc frc res : String) :
+    Option String := Id.run do
+  let what := s!"apply {via} {code} {ar} {nf} {rc} {n}"
+  -- `Apply` requires an argument (`lean_apply_n` with none is unreachable)
+  if n == 0 then return some s!"{what}: an application to no arguments"
+  unless via == "k" || via == "n" do return some s!"{what}: unknown entry point"
+  if via == "k" && !(1 ≤ n && n ≤ 3) then return some s!"{what}: no lean_apply_{n} case"
+  let scalar := code == "-"
+  let fixed := (List.range nf).map fun i => s!"n{i + 1}"
+  let args := (List.range n).map fun i =>
+    if scalar && i == 0 then "n1" else s!"s{hexs (box (0x100 + i))}"
+  let v : SVal := if scalar then .sc s!"s{hexs (box 0)}" else .cl code ar fixed "0" (rc == 1)
+  let some (r, calls', frees') := simApply (n + 2) v args [] []
+    | return some s!"{what}: no model run"
+  let disp (l : List String) := if l.isEmpty then "-" else ",".intercalate l
+  unless calls == disp calls' do return some s!"{what}: calls {calls}, model {disp calls'}"
+  unless frees == disp frees' do return some s!"{what}: frees {frees}, model {disp frees'}"
+  let fixrc' := if nf == 0 then "-" else
+    ",".intercalate ((List.range nf).map fun i => s!"{i + 1}.{if rc == 1 then 1 else 2}")
+  unless fixrc == fixrc' do return some s!"{what}: fixed counts {fixrc}, model {fixrc'}"
+  let frc' := if scalar then "-" else if rc == 1 then "F" else "1"
+  unless frc == frc' do return some s!"{what}: closure count after {frc}, model {frc'}"
+  let res' := match r with
+    | .sc w => w
+    | .cl c a fx _ _ => s!"c{c}.{hexs a}.{hexs objectCsSz}.1{String.join (fx.map ("." ++ ·))}"
+  unless res == res' do return some s!"{what}: result {res}, model {res'}"
+  return none
+
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
   match line.splitOn " " with
+  | ["apply", via, code, ar, nf, rc, n, calls, frees, fixrc, frc, res] =>
+    match hexVal ar, hexVal nf, rc.toNat?, hexVal n with
+    | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
+    | _, _, _, _ => some s!"bad apply line {line}"
+  | ["num", t, op, x, y, res] => checkNum t op x y res
+  -- `apfrees` on synthetic logs (two frees of one address): the returned
+  -- closure's label only for a free after its recorded allocation
+  | ["apfreetest", name, labels] =>
+    let expected := match name with
+      | "reuse" => some "0.18,r.18"
+      | "other" | "late" => some "0.18,?.18"
+      | _ => none
+    if expected == some labels then none else some s!"apfreetest {name}: labels {labels}, expected {expected}"
   | ["inc", rc, n, rc'] =>
     match rc.toInt?, hexVal n, rc'.toInt? with
     | some rc, some n, some rc' =>
@@ -335,7 +507,8 @@ def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
-      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8)] do
+      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
+      ("apply", 57), ("apfreetest", 3)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -362,6 +535,17 @@ def coverage (lines : List String) : List String := Id.run do
     unless lines.any fun l => l.startsWith s!"carray {c} -1 0 6 0 n1,s3,n1,n2 " &&
         ((l.splitOn " ")[12]?.any (·.startsWith s!"1.{Layout.rcStickyDrop + 1}.")) do
       bad := bad ++ [s!"no carray {c} -1 record with an element at the sticky-drop threshold"]
+  -- big results of every allocating kind, and small results of big
+  -- arguments (a difference that fits, a mixed comparison)
+  for p in ["num n badd ", "num n bmul ", "num n u64 9223372036854775808 - m", "num i i64 -9223372036854775808 - m",
+      "num n sub 9223372036854775808 1 s", "num i badd 2147483648 -1 s", "num n blt 5 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- every application case, exclusive and shared
+  for p in ["apply k rec1 1 0 1 1 ", "apply k rec3 3 1 1 1 ", "apply k rec3 3 1 2 1 ",
+      "apply k ov2 2 0 1 3 ", "apply n ov2 2 1 2 2 ", "apply n ov2 2 1 1 10 ", "apply n recm 12 1 1 11 ",
+      "apply n recm 12 0 2 11 ", "apply n ov2 2 0 1 11 ", "apply n ovm 11 0 1 12 ", "apply k - ",
+      "apply n - 0 0 1 11 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

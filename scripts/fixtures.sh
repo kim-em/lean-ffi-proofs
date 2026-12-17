@@ -171,8 +171,21 @@ def scalar(b):
     return b[:108] + "c9" + b[110:]
 mutate("scalar", "derived_rec", scalar)
 mutate("rc-only", "ba_bytes", lambda b: "05" + b[2:])
+# A big number's limbs (in GMP's block, outside its extent): a flipped
+# limb byte, and an extra zero limb (an unnormalized value).
+def limbs(name, fixture, f):
+    out, cur, done = [], None, False
+    for l in lines:
+        if l.startswith("fixture"): cur = l.split()[1]
+        if not done and l.startswith("limbs") and cur == fixture:
+            p = l.split(); p[2] = f(p[2]); l = " ".join(p); done = True
+        out.append(l)
+    assert done, fixture
+    open(f"{work}/mut-{name}.txt", "w").write("\n".join(out))
+limbs("limb", "nat_big_cstr", lambda b: b[:-2] + "%02x" % (int(b[-2:], 16) ^ 1))
+limbs("toplimb", "nat_big_u64", lambda b: b + "00" * 8)
 PY
-for m in payload size cssz pointer tag rec-tag nul scalar; do
+for m in payload size cssz pointer tag rec-tag nul scalar limb toplimb; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
@@ -243,9 +256,54 @@ def heads(l):
 mutate("truncate", "carray c 2 0 4 0 ", heads)
 mutate("move", "carray c -1 0 6 0 ",
        field(12, lambda p: ",".join(e.rsplit(".", 1)[0] + "." + e.split(".")[1] for e in p.split(","))))
+# Big numbers: a result limb flipped, a comparison's answer flipped, a
+# big result's count, and a big result's sign
+def limbflip(p):
+    a, bs, ls, ops = p.split(":"); return a + ":" + bs + ":" + flip(ls) + ":" + ops
+mutate("numlimb", "num n badd 1267650600228229401496703205381 ", field(5, limbflip))
+mutate("numbool", "num n beq 9223372036854775808 9223372036854775808 ", field(5, lambda p: "b0"))
+def numrc(p):
+    a, bs, ls, ops = p.split(":"); return a + ":02" + bs[2:] + ":" + ls + ":" + ops
+mutate("numrc", "num n bmul 5 18446744073709551616 ", field(5, numrc))
+def numsign(p):
+    a, bs, ls, ops = p.split(":"); return a + ":" + bs[:24] + "ffffffff" + bs[32:] + ":" + ls + ":" + ops
+mutate("numsign", "num n u64 18446744073709551615 ", field(5, numsign))
+# Closures: a shared closure freed, the code's arguments reordered, an
+# under-application's closure with another argument, an exclusive
+# closure's fixed argument incremented, an under-application's result of
+# another code than the input's, a shared closure not dropped, a
+# lean_apply_m over-application calling before the release, and a
+# scalar callee's argument not dropped
+mutate("applyfree", "apply k rec2 2 1 2 1 ", field(8, lambda p: "0.20"))
+mutate("applyargs", "apply k rec3 3 2 1 1 ", field(7, lambda p: p.replace(".n1.n2", ".n2.n1")))
+mutate("applyfix", "apply k rec3 3 1 1 1 ", field(11, lambda p: p.replace("s201", "s203")))
+mutate("applyrc", "apply k rec2 2 1 1 1 ", field(9, lambda p: "1.2"))
+mutate("applycode", "apply k rec3 3 1 1 1 ", field(11, lambda p: p.replace("crec3", "crec1")))
+mutate("applyfrc", "apply k rec2 2 1 2 1 ", field(10, lambda p: "2"))
+mutate("applyorder", "apply n ov2 2 0 1 11 ", field(7, lambda p: p.replace("ov2@1", "ov2@0")))
+mutate("applyscalar", "apply k - ", field(8, lambda p: "-"))
+# an application to no arguments (lean_apply_n's unreachable case), and
+# a big result whose limb pointer is its own address
+def zeroargs(l):
+    p = l.split(" "); p[6] = "0"; p[8] = "-"; return " ".join(p)
+mutate("applyzero", "apply n - 0 0 1 2 ", zeroargs)
+def limbself(p):
+    a, bs, ls, ops = p.split(":")
+    return a + ":" + bs[:32] + int(a[1:], 16).to_bytes(8, "little").hex() + bs[48:] + ":" + ls + ":" + ops
+# a result whose limbs are a live operand's (equal values: 1 * 2^64)
+def limbalias(p):
+    a, bs, ls, ops = p.split(":")
+    d = int(ops.split(",")[0].split(".")[0], 16)
+    return a + ":" + bs[:32] + d.to_bytes(8, "little").hex() + bs[48:] + ":" + ls + ":" + ops
+# the input closure freed twice where the closure ovm returned is freed
+mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.18", "0.18")))
+mutate("numlimbptr", "num n bmul 5 18446744073709551616 ", field(5, limbself))
+mutate("numlimbalias", "num n bmul 1 18446744073709551616 ", field(5, limbalias))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
-    srcbyte srcelem mtelems truncate move; do
+    srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign \
+    applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
+    applyzero applyrefree numlimbptr numlimbalias; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -258,6 +316,23 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-raw" > "$work/contracts-raw.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self-test: the raw-slot mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
   echo "contracts self-test: the raw-slot mutation was not reported"; exit 1
+fi
+# A result that takes over its operand's original limb block (the two
+# exchange blocks after the call) must be reported: the operand blocks
+# are recorded before the call.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_LIMBSWAP -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sw.o"
+"$tc/bin/leanc" "$work/contracts-sw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-sw"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sw" > "$work/contracts-sw.txt"
+cmp -s "$work/contracts.txt" "$work/contracts-sw.txt" && { echo "contracts self-test: the limb-swap mutation changed nothing"; exit 1; }
+if .lake/build/bin/contractcheck "$work/contracts-sw.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a result in its operand's original limbs was not reported"; exit 1
+fi
+# apfrees without its allocation-order guard must fail its synthetic test.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
+"$tc/bin/leanc" "$work/contracts-ng.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ng"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ng" > "$work/contracts-ng.txt"
+if .lake/build/bin/contractcheck "$work/contracts-ng.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: apfrees without its guard was not reported"; exit 1
 fi
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }

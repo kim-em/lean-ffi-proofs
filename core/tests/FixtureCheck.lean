@@ -17,10 +17,13 @@ trusted definitions' decision procedures:
 - every object is `ObjAt` its address in the dumped bytes (`Obj.WF`
   included), and its `Obj.extent` is the runtime's `lean_object_byte_size`;
 - the heap is closed and disjoint, so `Encodes H rd` holds;
+- a big number's limbs, dumped from `_mp_d`, hold its value
+  (`MpzLimbsAt`), normalized;
 - the root represents the expected Lean value (`LeanRepr.boxed` and
-  `LeanRepr.repr`), and does not represent a different one. Closures and
-  thunks have no `LeanRepr`; for them the check is of their kind and
-  object slots (`sealedAt`).
+  `LeanRepr.repr`), and does not represent a different one. Closures,
+  thunks and tasks have no `LeanRepr`; for them the check is of their
+  function pointer, arity and fixed arguments (`closureAt`, against the
+  dumped `fn` addresses), or their kind and object slots (`sealedAt`).
 -/
 
 open LeanFFI
@@ -91,11 +94,20 @@ structure DObj where
   scalars : Nat
   /-- The dumped bytes; `none` for one the dumper did not read. -/
   bytes : Array (Option UInt8)
+  /-- A big number's limbs: `_mp_d` and the bytes of its `|_mp_size|`
+  limbs. -/
+  limbs : Option (Nat × Array (Option UInt8)) := none
 
 structure Fixture where
   name : String
   root : Nat
   objs : List DObj
+
+/-- The dump's records: the fixtures, and the addresses of named C
+functions (`fn NAME ADDR`). -/
+structure Dump where
+  fixtures : List Fixture
+  fns : List (String × Nat)
 
 def hexVal (s : String) : Option Nat :=
   s.foldl (fun acc c => acc.bind fun n =>
@@ -113,10 +125,19 @@ def hexBytes (s : String) : Option (Array (Option UInt8)) := Id.run do
     out := out.push (some (UInt8.ofNat v))
   return some out
 
-def parse (text : String) : Except String (List Fixture) := do
+def parse (text : String) : Except String Dump := do
   let mut fs : Array Fixture := #[]
+  let mut fns : List (String × Nat) := []
   for line in text.splitOn "\n" do
     match line.splitOn " " with
+    | ["fn", name, a] =>
+      let some a := hexVal a | throw s!"bad fn line {line}"
+      fns := fns ++ [(name, a)]
+    | ["limbs", d, bs] =>
+      let (some d, some bs) := (hexVal d, hexBytes bs) | throw s!"bad limbs line {line.take 40}"
+      let some f := fs.back? | throw "limbs before fixture"
+      let some o := f.objs.getLast? | throw "limbs before obj"
+      fs := fs.pop.push { f with objs := f.objs.dropLast ++ [{ o with limbs := some (d, bs) }] }
     | ["fixture", name, root] =>
       let some r := hexVal root | throw s!"bad root in {line}"
       fs := fs.push { name, root := r, objs := [] }
@@ -125,14 +146,17 @@ def parse (text : String) : Except String (List Fixture) := do
         | throw s!"bad obj line {line.take 40}"
       if bs.size > n then throw s!"more bytes than the extent in {line.take 40}"
       let some f := fs.back? | throw "obj before fixture"
-      fs := fs.pop.push { f with objs := f.objs ++ [⟨a, n, ss, bs⟩] }
+      fs := fs.pop.push { f with objs := f.objs ++ [{ addr := a, size := n, scalars := ss, bytes := bs }] }
     | [""] => pure ()
     | _ => throw s!"unparsed line {line.take 40}"
-  return fs.toList
+  return ⟨fs.toList, fns⟩
 
-/-- The dumped bytes: each object's salient bytes, and nothing else. -/
+/-- The dumped bytes: each object's salient bytes, a big number's limbs,
+and nothing else. -/
 def reader (objs : List DObj) : ByteReader := fun a =>
-  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none
+  (objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none).or
+    (objs.findSome? fun o => o.limbs.bind fun (d, bs) =>
+      if d ≤ a ∧ a < d + bs.size then (bs[a - d]?).join else none)
 
 /-- Decode an object from its dumped bytes, as the runtime lays it out. -/
 def decode (o : DObj) : Option Obj := do
@@ -160,13 +184,23 @@ def decode (o : DObj) : Option Obj := do
     return (hdr, .string (← le 16 8) (← le 24 8) (← slice 32 (32 + size - 1)))
   else if hdr.tag = Layout.tagClosure then
     let n ← le 18 2
-    return (hdr, .sealed .closure o.size (← (List.range n).mapM fun i => le (24 + 8 * i) 8))
+    return (hdr, .closure (← le 8 8) (← le 16 2) (← (List.range n).mapM fun i => le (24 + 8 * i) 8))
   else if hdr.tag = Layout.tagThunk then
     return (hdr, .sealed .thunk o.size [← le 8 8, ← le 16 8])
   else if hdr.tag = Layout.tagRef then
     return (hdr, .sealed .ref o.size [← le 8 8])
+  else if hdr.tag = Layout.tagTask then
+    return (hdr, .sealed .task o.size [← le 8 8])
   else if hdr.tag = Layout.tagMPZ then
-    return (hdr, .sealed .mpz o.size [])
+    -- the value from the dumped limbs at `_mp_d`, signed by `_mp_size`
+    let sz32 ← le 12 4
+    let sz : Int := if sz32 < 2 ^ 31 then sz32 else (sz32 : Int) - 2 ^ 32
+    let d ← le 16 8
+    let mag ← if sz = 0 then some 0 else do
+      let (d', bs) ← o.limbs
+      if d' ≠ d ∨ bs.size ≠ 8 * sz.natAbs then none
+      (bs.toList.mapM id).map ofLeBytes
+    return (hdr, .mpz o.size (← le 8 4) d (if sz < 0 then -(mag : Int) else mag))
   else none
 
 /-- The check of one fixture's heap, and the heap: each object decodes
@@ -181,6 +215,8 @@ def checkObjs (name : String) (objs : List DObj) : Except String LeanHeap := do
       throw s!"{name}: the object at {o.addr} is not ObjAt its bytes: {repr obj}"
     unless obj.extent = o.size do
       throw s!"{name}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
+    unless decide (MpzLimbsAt rd obj) do
+      throw s!"{name}: the limbs of the big number at {o.addr} do not hold its value"
     decoded := decoded ++ [(o.addr, obj)]
   unless (decoded.map (·.1)).Nodup do throw s!"{name}: an address is dumped twice"
   unless decide (EncodesList decoded rd) do throw s!"{name}: the heap is not Encodes"
@@ -206,6 +242,13 @@ def rawU64 (H : LeanHeap) (w : Nat) : Option Nat :=
   match H w with
   | some (_, .ctor [] bs) => if bs.length = 8 then some (ofLeBytes bs) else none
   | _ => none
+
+/-- The object at `w` is a closure whose function pointer, arity and
+fixed arguments satisfy `p`. -/
+def closureAt (p : Nat → Nat → List Nat → LeanHeap → Bool) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (_, .closure fn ar fs) => p fn ar fs H
+  | _ => false
 
 /-- The object at `w` is a sealed object of kind `k` whose slots satisfy `p`. -/
 def sealedAt (k : OpaqueKind) (p : LeanHeap → List Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
@@ -269,16 +312,41 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("mt_opt_str", holds (some "mt"), holds (some "m")),
   ("persistent_arr", holds #["p"], holds #["q"]),
   -- closures and thunks
-  ("closure_c", sealedAt .closure fun H fs => fs.length == 2 && fs[0]! == box 4 && holds "cap" H fs[1]!,
-    sealedAt .closure fun _ fs => fs.length == 1),
-  ("closure_lean", someOf (sealedAt .closure fun _ fs => fs == [box 5]),
-    someOf (sealedAt .closure fun _ fs => fs == [box 4])),
+  ("closure_c", closureAt fun _ ar fs H => ar == 3 && fs.length == 2 && fs[0]! == box 4 && holds "cap" H fs[1]!,
+    closureAt fun _ ar fs _ => ar != 3 || fs.length == 1),
+  ("closure_lean", someOf (closureAt fun _ ar fs _ => ar == 2 && fs == [box 5]),
+    someOf (closureAt fun _ ar fs _ => ar != 2 || fs == [box 4])),
   ("thunk_lean", sealedAt .thunk fun H fs => match fs with
-      | [0, c] => sealedAt .closure (fun _ fs => fs == [box 6]) H c
+      | [0, c] => closureAt (fun _ ar fs _ => ar == 2 && fs == [box 6]) H c
       | _ => false,
     sealedAt .thunk fun _ fs => fs.head? != some 0),
   ("thunk_forced", sealedAt .thunk fun _ fs => fs == [box 8, 0],
     sealedAt .thunk fun _ fs => fs == [box 7, 0]),
+  -- completed tasks
+  ("task_pure", sealedAt .task fun H fs => fs.length == 1 && holds "t" H fs[0]!,
+    sealedAt .task fun H fs => fs.length == 1 && holds "s" H fs[0]!),
+  ("lean_task", sealedAt .task fun _ fs => fs == [box 6], sealedAt .task fun _ fs => fs == [box 5]),
+  -- run by a worker: its recorded `m_cs_sz` is 0
+  ("task_spawned", fun H w => match H w with
+      | some (h, .sealed .task _ [v]) => h.csSz == 0 && holds "sp" H v
+      | _ => false,
+    sealedAt .task fun H fs => fs.length == 1 && holds "s" H fs[0]!),
+  -- big numbers, built by the runtime and by Lean's code
+  ("nat_big_u64", holds (2 ^ 64 - 1 : Nat), holds (2 ^ 64 - 2 : Nat)),
+  ("nat_big_usize", holds (2 ^ 63 : Nat), holds (2 ^ 63 + 1 : Nat)),
+  ("nat_big_cstr", holds (2 ^ 100 : Nat), holds (2 ^ 100 + 2 ^ 64 : Nat)),
+  ("nat_big_add", holds (2 ^ 64 : Nat), holds (0 : Nat)),
+  ("int_big_neg", holds (-2 ^ 63 : Int), holds (2 ^ 63 : Int)),
+  ("int_big_pos", holds (2 ^ 63 - 1 : Int), holds (-(2 ^ 63 - 1) : Int)),
+  ("opt_some_bignat", holds (some (2 ^ 64 - 1 : Nat)), holds (some (2 ^ 63 - 1 : Nat))),
+  ("arr_bignat", holds #[(2 ^ 128 + 1 : Nat), 3, 2 ^ 128 + 1], holds #[(2 ^ 128 + 1 : Nat), 3, 2 ^ 128]),
+  ("mt_bignat", holds (some (2 ^ 64 - 1 : Nat)), holds (some (2 ^ 64 : Nat))),
+  ("lean_bignat", holds (2 ^ 100 + 5 : Nat), holds (2 ^ 100 + 4 : Nat)),
+  ("lean_bigint", holds (-2 ^ 70 - 5 : Int), holds (2 ^ 70 + 5 : Int)),
+  ("lean_bignat_list", holds [(2 ^ 64 : Nat), 3, 2 ^ 128], holds [(2 ^ 64 : Nat), 3, 2 ^ 128 + 1]),
+  ("cmp_bignat", holds (2 ^ 100 + 5 : Nat), holds (2 ^ 100 + 6 : Nat)),
+  ("cmp_bigint", holds (-2 ^ 70 - 5 : Int), holds (-2 ^ 70 - 6 : Int)),
+  ("cmp_bignat_list", holds [(2 ^ 64 : Nat), 3, 2 ^ 128], holds [(2 ^ 64 : Nat), 3]),
   -- every scalar type, boxed by Lean's code
   ("lean_u16", holds (some (65535 : UInt16)), holds (some (65534 : UInt16))),
   ("lean_u32", holds (some (0xffffffff : UInt32)), holds (some (0xfffffffe : UInt32))),
@@ -371,12 +439,14 @@ changing one byte of a capture count or of a slot in the reader must
 make `ObjAt` fail. Returns the failures. -/
 def sealedMutations (fs : List Fixture) : List String := Id.run do
   let mut bad := []
-  for (name, offs) in [("closure_c", [18, 24, 32]), ("closure_lean", [18, 24]),
+  for (name, offs) in [("closure_c", [8, 16, 18, 24, 32]), ("closure_lean", [8, 16, 18, 24]),
+      ("nat_big_u64", [8, 12, 16]), ("cmp_bignat", [8, 12, 16]), ("task_pure", [8, 16]),
       ("thunk_lean", [8, 16]), ("thunk_forced", [8, 16])] do
     let some f := fs.find? (·.name == name) | bad := bad ++ [s!"{name}: missing"]; continue
     let rd := reader f.objs
     let isSealed (o : DObj) : Bool :=
-      o.bytes[7]? == some (some (UInt8.ofNat Layout.tagClosure)) || o.bytes[7]? == some (some (UInt8.ofNat Layout.tagThunk))
+      [Layout.tagClosure, Layout.tagThunk, Layout.tagMPZ, Layout.tagTask].any fun t =>
+        o.bytes[7]? == some (some (UInt8.ofNat t))
     let some o := f.objs.find? isSealed
       | bad := bad ++ [s!"{name}: no sealed object"]; continue
     let some obj := decode o | bad := bad ++ [s!"{name}: cannot decode"]; continue
@@ -401,17 +471,34 @@ def heapMutations (fs : List Fixture) : List String := Id.run do
   -- header of an empty constructor at 0x1008.
   let inner := hdrBytes ⟨1, 8, 0, 0⟩
   let outer := hdrBytes ⟨1, 16, 1, 0⟩ ++ inner
-  let objs := [(⟨0x1000, 16, 0, (outer.map some).toArray⟩ : DObj), ⟨0x1008, 8, 0, (inner.map some).toArray⟩]
+  let objs := [(⟨0x1000, 16, 0, (outer.map some).toArray, none⟩ : DObj), ⟨0x1008, 8, 0, (inner.map some).toArray, none⟩]
   if (checkObjs "overlap" objs).toBool then
     bad := bad ++ ["a heap with overlapping objects was accepted"]
   return bad
 
+/-- The function pointers of closures this dumper built: each must be
+the dumped address of the C function it was built from. -/
+def fnChecks (d : Dump) : List String := Id.run do
+  let mut bad := []
+  for (name, fn) in [("closure_c", "lean_fx_list")] do
+    let some f := d.fixtures.find? (·.name == name) | bad := bad ++ [s!"{name}: missing"]; continue
+    let some a := d.fns.lookup fn | bad := bad ++ [s!"{fn}: no address dumped"]; continue
+    match checkHeap f with
+    | .ok H =>
+      unless closureAt (fun fn' _ _ _ => fn' == a) H f.root do
+        bad := bad ++ [s!"{name}: m_fun is not {fn}"]
+    | .error e => bad := bad ++ [e]
+  return bad
+
 def main (args : List String) : IO UInt32 := do
   let [path] := args | IO.eprintln "usage: fixturecheck DUMP"; return 2
-  let fs ← match parse (← IO.FS.readFile path) with
-    | .ok fs => pure fs
+  let d ← match parse (← IO.FS.readFile path) with
+    | .ok d => pure d
     | .error e => IO.eprintln s!"fixturecheck: {e}"; return 1
+  let fs := d.fixtures
   let mut bad := 0
+  for e in fnChecks d do
+    IO.eprintln s!"fixturecheck: closure function: {e}"; bad := bad + 1
   for (name, good, wrong) in expected do
     let some f := fs.find? (·.name == name)
       | IO.eprintln s!"fixturecheck: no fixture {name} in the dump"; bad := bad + 1; continue

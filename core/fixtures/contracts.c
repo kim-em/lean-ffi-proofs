@@ -47,6 +47,32 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         24 bytes and its elements, printed as RES.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
+  num T OP A B RES      a big-number call (milestone 5) on the `Nat`s
+        (T n) or `Int`s (T i) A and B, in decimal (B - for a unary call),
+        built by lean_cstr_to_nat / lean_cstr_to_int (or lean_box): OP add,
+        sub, mul (lean_nat_add ..., or the big function itself, badd, bsub,
+        bmul), eq, lt, le (lean_nat_dec_eq ..., beq, blt, ble for the big
+        ones), u64 (lean_uint64_to_nat(A)), usize (lean_usize_to_nat(A)),
+        i64 (lean_int64_to_int(A)). RES: bB for a returned bool; sW for a
+        returned tagged scalar W; mADDR:BYTES:LIMBS:OPS for a big number, its
+        24 struct bytes, the limbs at its `_mp_d`, and the big operands'
+        limb blocks D.ALLOC (or -).
+  apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
+        to N arguments lean_box(0x100 + i), through lean_apply_N (VIA k,
+        N = 1, 2, 3) or lean_apply_n (VIA n; lean_apply_m above 16), of a
+        closure of CODE (the table's name for the code it was built with),
+        arity AR, with NF fixed arguments (nodes 1..NF, fresh strings) and
+        count RC (1 exclusive, 2 shared); or, for CODE -, of the tagged
+        scalar lean_box(0), the first argument a fresh string (node 1).
+        CALLS the code calls in order, NAME@K:ARGS (K the frees logged
+        before the call; an argument nI or sW), - for none; FREES as for
+        del, node 0 the closure; FIXRC I.RC for each fixed node after; FRC
+        the closure's count after, F if freed, - for a scalar; frees are
+        labelled by lifetime, r the closure a code returned; RES the
+        result, sW or cNAME.ARITY.CSSZ.RC.ARGS for a closure. The codes
+        (rec1, rec2, rec3, recm of arity 18) return lean_box(0x77) and keep
+        their arguments; ov2 and ovm (arity 17) return a fresh closure of
+        rec1 with no fixed arguments.
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -54,6 +80,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <gmp.h>
 
 void lean_initialize_runtime_module(void);
 
@@ -285,8 +312,268 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     printf("\n");
 }
 
+
+/* A number result: sW, or mADDR:STRUCT:LIMBS:OPS for a big number, OPS
+   the limb blocks D.ALLOC of the big operands (or -) as they were before
+   the call (`snap`), which the result's limbs must be apart from. */
+static char opsbuf[128];
+static void snap(lean_object *a, lean_object *b) {
+    size_t l = 0;
+    opsbuf[0] = 0;
+    lean_object *xs[2] = {a, b};
+    for (int i = 0; i < 2; i++) {
+        lean_object *x = xs[i];
+        if (!x || lean_is_scalar(x) || !lean_is_mpz(x)) continue;
+        __mpz_struct *m = (__mpz_struct *)((char *)x + sizeof(lean_object));
+        l += (size_t)snprintf(opsbuf + l, sizeof opsbuf - l, "%s%zx.%x", l ? "," : "",
+            (size_t)m->_mp_d, (unsigned)m->_mp_alloc);
+    }
+    if (l == 0) snprintf(opsbuf, sizeof opsbuf, "-");
+}
+static void num_res(lean_object *r) {
+    if (lean_is_scalar(r)) { printf(" s%zx\n", (size_t)r); return; }
+    __mpz_struct *m = (__mpz_struct *)((char *)r + sizeof(lean_object));
+    size_t n = (size_t)(m->_mp_size < 0 ? -m->_mp_size : m->_mp_size);
+    printf(" m%zx:", (size_t)r); hex(r, 24); printf(":");
+    if (n) hex(m->_mp_d, 8 * n); else printf("-");
+    printf(":%s\n", opsbuf);
+}
+/* The self-test's mutation: the result of 1 * 2^64 and its big operand
+   exchange GMP blocks after the call (both still hold 2^64, at disjoint
+   blocks), so the result uses the operand's original block. */
+static lean_object *limbswap(lean_object *r, lean_object *b, const char *x, const char *y) {
+#ifdef MUTATE_LIMBSWAP
+    if (!strcmp(x, "1") && !strcmp(y, "18446744073709551616") && !lean_is_scalar(r)) {
+        __mpz_struct *mr = (__mpz_struct *)((char *)r + sizeof(lean_object));
+        __mpz_struct *mb = (__mpz_struct *)((char *)b + sizeof(lean_object));
+        __mpz_struct t = *mr; mr->_mp_d = mb->_mp_d; mr->_mp_alloc = mb->_mp_alloc;
+        mb->_mp_d = t._mp_d; mb->_mp_alloc = t._mp_alloc;
+    }
+#else
+    (void)b; (void)x; (void)y;
+#endif
+    return r;
+}
+static lean_object *mknat(const char *s) { return lean_cstr_to_nat(s); }
+static lean_object *mkint(const char *s) { return lean_cstr_to_int(s); }
+static int is_big(lean_object *o) { return !lean_is_scalar(o); }
+
+static void nums(void) {
+    static const char *ns[] = {"0", "1", "5", "9223372036854775806", "9223372036854775807",
+        "9223372036854775808", "18446744073709551615", "18446744073709551616",
+        "340282366920938463463374607431768211456", "1267650600228229401496703205381"};
+    const size_t nn = sizeof ns / sizeof ns[0];
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
+        const char *x = ns[i], *y = ns[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        snap(a, b); printf("num n add %s %s", x, y); num_res(lean_nat_add(a, b));
+        snap(a, b); printf("num n sub %s %s", x, y); num_res(lean_nat_sub(a, b));
+        snap(a, b); printf("num n mul %s %s", x, y); num_res(lean_nat_mul(a, b));
+        printf("num n eq %s %s b%d\n", x, y, lean_nat_dec_eq(a, b));
+        printf("num n lt %s %s b%d\n", x, y, lean_nat_dec_lt(a, b));
+        printf("num n le %s %s b%d\n", x, y, lean_nat_dec_le(a, b));
+        if (is_big(a) || is_big(b)) {
+            snap(a, b); printf("num n badd %s %s", x, y); num_res(lean_nat_big_add(a, b));
+            snap(a, b); printf("num n bmul %s %s", x, y); num_res(limbswap(lean_nat_big_mul(a, b), b, x, y));
+            printf("num n beq %s %s b%d\n", x, y, lean_nat_big_eq(a, b));
+            printf("num n blt %s %s b%d\n", x, y, lean_nat_big_lt(a, b));
+            printf("num n ble %s %s b%d\n", x, y, lean_nat_big_le(a, b));
+        }
+        lean_dec(a); lean_dec(b);
+    }
+    static const uint64_t us[] = {0, 1, 0x7ffffffffffffffeULL, 0x7fffffffffffffffULL,
+        0x8000000000000000ULL, 0x8000000000000001ULL, UINT64_MAX};
+    for (size_t i = 0; i < sizeof us / sizeof us[0]; i++) {
+        snap(NULL, NULL); printf("num n u64 %llu -", (unsigned long long)us[i]); num_res(lean_uint64_to_nat(us[i]));
+        snap(NULL, NULL); printf("num n usize %llu -", (unsigned long long)us[i]); num_res(lean_usize_to_nat((size_t)us[i]));
+    }
+    static const char *is[] = {"0", "-1", "2147483647", "2147483648", "-2147483648", "-2147483649",
+        "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381"};
+    const size_t ni = sizeof is / sizeof is[0];
+    for (size_t i = 0; i < ni; i++) for (size_t j = 0; j < ni; j++) {
+        const char *x = is[i], *y = is[j];
+        lean_object *a = mkint(x), *b = mkint(y);
+        snap(a, b); printf("num i add %s %s", x, y); num_res(lean_int_add(a, b));
+        snap(a, b); printf("num i sub %s %s", x, y); num_res(lean_int_sub(a, b));
+        snap(a, b); printf("num i mul %s %s", x, y); num_res(lean_int_mul(a, b));
+        if (is_big(a) || is_big(b)) {
+            snap(a, b); printf("num i badd %s %s", x, y); num_res(lean_int_big_add(a, b));
+            printf("num i beq %s %s b%d\n", x, y, lean_int_big_eq(a, b));
+            printf("num i blt %s %s b%d\n", x, y, lean_int_big_lt(a, b));
+            printf("num i ble %s %s b%d\n", x, y, lean_int_big_le(a, b));
+        }
+        lean_dec(a); lean_dec(b);
+    }
+    static const int64_t s64[] = {0, -1, INT32_MAX, (int64_t)INT32_MAX + 1, INT32_MIN,
+        (int64_t)INT32_MIN - 1, INT64_MAX, INT64_MIN};
+    for (size_t i = 0; i < sizeof s64 / sizeof s64[0]; i++) {
+        snap(NULL, NULL); printf("num i i64 %lld -", (long long)s64[i]); num_res(lean_int64_to_int(s64[i]));
+    }
+}
+
+/* Closure code for the apply fixtures: each logs its name, the number
+   of frees logged so far (which tells a release before the call from
+   one after) and its arguments. */
+static lean_object *apfix[4];
+static char aplog[4096];
+static void aparg(lean_object *a) {
+    size_t l = strlen(aplog);
+    for (int i = 1; i < 4; i++)
+        if (apfix[i] == a) { snprintf(aplog + l, sizeof aplog - l, ".n%d", i); return; }
+    if (lean_is_scalar(a)) snprintf(aplog + l, sizeof aplog - l, ".s%zx", (size_t)a);
+    else snprintf(aplog + l, sizeof aplog - l, ".?");
+}
+static void apcall(const char *name) {
+    size_t l = strlen(aplog);
+    snprintf(aplog + l, sizeof aplog - l, "%s%s@%d:", l ? "," : "", name, nlog);
+}
+static lean_object *rec1(lean_object *a) { apcall("rec1"); aparg(a); return lean_box(0x77); }
+static lean_object *rec2(lean_object *a, lean_object *b) {
+    apcall("rec2"); aparg(a); aparg(b); return lean_box(0x77);
+}
+static lean_object *rec3(lean_object *a, lean_object *b, lean_object *c) {
+    apcall("rec3"); aparg(a); aparg(b); aparg(c); return lean_box(0x77);
+}
+/* The closure ov2 and ovm return: its address and the number of frees
+   logged when it was allocated, so that its free is told from a second
+   free of an input at the same address. */
+static uintptr_t apnew;
+static int apnew_at;
+static lean_object *apfresh(void) {
+    lean_object *c = lean_alloc_closure((void *)rec1, 1, 0);
+    apnew = (uintptr_t)c; apnew_at = nlog;
+    return c;
+}
+static lean_object *ov2(lean_object *a, lean_object *b) {
+    apcall("ov2"); aparg(a); aparg(b); return apfresh();
+}
+/* Codes of arity above 16 take their arguments as an array (FNN). */
+static lean_object *recm(lean_object **as) {
+    apcall("recm"); for (int i = 0; i < 18; i++) aparg(as[i]); return lean_box(0x77);
+}
+static lean_object *ovm(lean_object **as) {
+    apcall("ovm"); for (int i = 0; i < 17; i++) aparg(as[i]);
+    return apfresh();
+}
+static const char *codename(void *f) {
+    return f == (void *)rec1 ? "rec1" : f == (void *)rec2 ? "rec2" : f == (void *)rec3 ? "rec3"
+        : f == (void *)ov2 ? "ov2" : f == (void *)recm ? "recm" : f == (void *)ovm ? "ovm" : "?";
+}
+
+/* The frees of an application, labelled by allocation lifetime: r for
+   the closure a code returned (allocated before the free, not freed
+   yet), I for input object I while it is live, ? for anything else (a
+   second free of an input, or a block not allocated in view). */
+static void apfrees(const uintptr_t *addrs, int n) {
+    if (nlog == 0) { printf(" -"); return; }
+    int freed[8] = {0}, newfreed = 0;
+    for (int i = 0; i < nlog; i++) {
+        printf("%s", i ? "," : " ");
+        int k = -1;
+#ifdef MUTATE_NOGUARD
+        if (apnew && logp[i] == apnew && !newfreed) { newfreed = 1; printf("r"); }
+#else
+        if (apnew && logp[i] == apnew && apnew_at <= i && !newfreed) { newfreed = 1; printf("r"); }
+#endif
+        else {
+            for (int j = 0; j < n; j++) if (addrs[j] == logp[i] && !freed[j]) k = j;
+            if (k < 0) printf("?"); else { freed[k] = 1; printf("%d", k); }
+        }
+        if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
+    }
+}
+
+/* apfrees on synthetic logs: two frees of one address X, with the
+   returned closure recorded at X between them (reuse: 0 then r), at
+   another address (a second free of the input: 0 then ?), and at X but
+   allocated after both frees (0 then ?). */
+static void apfrees_selftest(void) {
+    static const struct { const char *name; int same, at; } ts[] = {
+        {"reuse", 1, 1}, {"other", 0, 1}, {"late", 1, 2}};
+    uintptr_t x = 0x1000, addrs[4] = {x, 0, 0, 0};
+    for (size_t t = 0; t < sizeof ts / sizeof ts[0]; t++) {
+        nlog = 2; logp[0] = logp[1] = x; logsz[0] = logsz[1] = 0x18;
+        apnew = ts[t].same ? x : 0x2000; apnew_at = ts[t].at;
+        printf("apfreetest %s", ts[t].name); apfrees(addrs, 4); printf("\n");
+    }
+    nlog = 0; apnew = 0;
+}
+
+/* One application: through lean_apply_1/2/3 (via 'k') or lean_apply_n
+   (via 'n', lean_apply_m above 16 arguments), of a closure of `code`
+   (named by the table, not read back) or, for code "-", of the tagged
+   scalar lean_box(0) to a fresh string (node 1) and boxes. */
+static void apply1case(char via, const char *name, void *code, unsigned ar, unsigned nf, unsigned n,
+                       int rc) {
+    lean_object *f;
+    lean_object *as[18];
+    apfix[1] = apfix[2] = apfix[3] = NULL;
+    for (unsigned i = 0; i < 18; i++) as[i] = lean_box(0x100 + i);
+    if (code) {
+        f = lean_alloc_closure(code, ar, nf);
+        for (unsigned j = 0; j < nf; j++) {
+            apfix[j + 1] = lean_mk_string("x");
+            lean_closure_set(f, j, apfix[j + 1]);
+        }
+        if (rc == 2) lean_inc_ref(f);
+    } else {
+        f = lean_box(0);
+        apfix[1] = mk('t', 0, 3);
+        as[0] = apfix[1];
+    }
+    uintptr_t addrs[4] = {(uintptr_t)f, (uintptr_t)apfix[1], (uintptr_t)apfix[2], (uintptr_t)apfix[3]};
+    aplog[0] = 0;
+    apnew = 0; apnew_at = 0;
+    nlog = 0; logging = 1;
+    lean_object *r = via == 'n' ? lean_apply_n(f, n, as)
+        : n == 1 ? lean_apply_1(f, as[0]) : n == 2 ? lean_apply_2(f, as[0], as[1])
+        : lean_apply_3(f, as[0], as[1], as[2]);
+    logging = 0;
+    printf("apply %c %s %x %x %d %x %s", via, name, ar, nf, rc, n, aplog[0] ? aplog : "-");
+    apfrees(addrs, 4);
+    if (nf == 0) printf(" -");
+    for (unsigned j = 0; j < nf; j++) printf("%s%u.%d", j ? "," : " ", j + 1, apfix[j + 1]->m_rc);
+    if (!code) printf(" -");
+    else if (was_freed(addrs[0])) printf(" F");
+    else printf(" %d", f->m_rc);
+    if (lean_is_scalar(r)) printf(" s%zx\n", (size_t)r);
+    else {
+        aplog[0] = 0;
+        for (unsigned j = 0; j < lean_closure_num_fixed(r); j++) aparg(lean_closure_get(r, j));
+        printf(" c%s.%x.%x.%d%s\n", codename(lean_closure_fun(r)), lean_closure_arity(r),
+            r->m_cs_sz, r->m_rc, aplog);
+    }
+}
+
+static void applies(void) {
+    static const struct { const char *name; void *code; unsigned ar, nf, n; } cs[] = {
+        {"rec1", (void *)rec1, 1, 0, 1}, {"rec2", (void *)rec2, 2, 1, 1}, {"rec3", (void *)rec3, 3, 2, 1},
+        {"rec3", (void *)rec3, 3, 1, 1}, {"rec3", (void *)rec3, 3, 0, 1}, {"rec2", (void *)rec2, 2, 0, 2},
+        {"rec3", (void *)rec3, 3, 1, 2}, {"rec3", (void *)rec3, 3, 0, 2}, {"rec3", (void *)rec3, 3, 0, 3},
+        {"ov2", (void *)ov2, 2, 0, 3}, {"ov2", (void *)ov2, 2, 1, 2}};
+    for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) for (int rc = 1; rc <= 2; rc++) {
+        apply1case('k', cs[i].name, cs[i].code, cs[i].ar, cs[i].nf, cs[i].n, rc);
+        apply1case('n', cs[i].name, cs[i].code, cs[i].ar, cs[i].nf, cs[i].n, rc);
+    }
+    /* Through lean_apply_n only: lean_apply_16's apply_oversat, and
+       lean_apply_m (exact, under-applied, and over-applied, of a code of
+       arity at most 16 and of one above). */
+    static const struct { const char *name; void *code; unsigned ar, nf, n; } ms[] = {
+        {"ov2", (void *)ov2, 2, 1, 16}, {"recm", (void *)recm, 18, 1, 17}, {"recm", (void *)recm, 18, 0, 17},
+        {"ov2", (void *)ov2, 2, 0, 17}, {"ovm", (void *)ovm, 17, 0, 18}};
+    for (size_t i = 0; i < sizeof ms / sizeof ms[0]; i++) for (int rc = 1; rc <= 2; rc++)
+        apply1case('n', ms[i].name, ms[i].code, ms[i].ar, ms[i].nf, ms[i].n, rc);
+    /* A tagged scalar (an erased proof): its arguments are dropped. */
+    apply1case('k', "-", NULL, 0, 0, 1, 1);
+    apply1case('n', "-", NULL, 0, 0, 2, 1);
+    apply1case('n', "-", NULL, 0, 0, 17, 1);
+}
+
 int main(void) {
     lean_initialize_runtime_module();
+    nums();
+    applies();
+    apfrees_selftest();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,
         (long long)INT_MIN + 0x10000, (long long)INT_MAX - 0x10000};

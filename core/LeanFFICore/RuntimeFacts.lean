@@ -456,7 +456,7 @@ theorem some_nat_result (E : RuntimeEnv) (hE : E.Fresh 8 16) (k : Nat)
     (by decide) (by simp [Layout.maxCtorNumObjs]) (by have := writeBytes_writesOnly rd' 16 (leBytes 8 (box k)); simpa using this)
     (by simpa [WordsAt, wordBytes] using writeBytes_bytesAt rd' 16 (leBytes 8 (box k)))
     (fun f hf => by simp at hf; subst hf; exact ⟨hbox, .inl (box_isScalar k)⟩)
-  refine ⟨_, rd'', hres.1, box k, ⟨by decide, _, hres.2, rfl, rfl⟩, hk, rfl⟩
+  exact ⟨_, rd'', hres.1, box k, ⟨by decide, _, hres.2, rfl, rfl⟩, (IsNat.small hk).mpr rfl⟩
 
 /-- `lean_inc_ref_n` keeps the view consistent. -/
 theorem AllocView.WF.incRefN {V V' : AllocView} {rd rd' : ByteReader} {a n : Nat}
