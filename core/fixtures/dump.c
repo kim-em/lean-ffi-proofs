@@ -31,6 +31,8 @@ files are), whose `m_rc` is 0.
 #include <lean/lean.h>
 #include <gmp.h>
 #include <stddef.h>
+#include <stdatomic.h>
+#include <sched.h>
 /* SSZ_*: the derived types' scalar-area sizes (scripts/fixtures.sh). */
 #include "derived_sizes.h"
 #include <stdio.h>
@@ -149,6 +151,10 @@ static void dump_obj(lean_object *o) {
     for (int i = 0; i < seen_n; i++) if (seen[i] == o) return;
     seen[seen_n++] = o;
     size_t sz = lean_object_byte_size(o), dsz = lean_object_data_byte_size(o);
+    /* A spawned task's m_cs_sz is 0, which lean_object_byte_size returns
+       under mimalloc (lean_small_object_size); its block is the struct,
+       which lean_alloc_small_object(sizeof(lean_task_object)) allocated. */
+    if (lean_is_task(o) && o->m_cs_sz == 0) sz = dsz = sizeof(lean_task_object);
     unsigned char *p = (unsigned char *)o;
     printf("obj %zx %zx %x ", (size_t)o, sz, lean_is_ctor(o) ? scalar_size(o) : 0);
     for (size_t i = 0; i < dsz && i < sz; i++) {
@@ -181,6 +187,9 @@ static void dump_obj(lean_object *o) {
         if (lean_to_task(o)->m_value) dump_obj(lean_to_task(o)->m_value);
     }
 }
+
+/* The code of the spawned task fixture. */
+static lean_object *spawned(lean_object *unit) { (void)unit; return lean_mk_string("sp"); }
 
 static void fixture(const char *name, lean_object *root) {
     seen_n = 0;
@@ -260,6 +269,7 @@ int main(int argc, char **argv) {
     lean_initialize();
     if (!ok(initialize_Values(1))) return 1;
     lean_io_mark_end_initialization();
+    lean_init_task_manager();
     int bad = 0;
     if (!same_bytes(box_u64(0xdeadbeefcafebabeULL), lean_box_uint64(0xdeadbeefcafebabeULL))) bad = 1;
     if (!same_bytes(box_f64(-0.0), lean_box_float(-0.0))) bad = 1;
@@ -341,6 +351,12 @@ int main(int argc, char **argv) {
     /* Completed tasks: `m_imp` is null (`alloc_task`). */
     fixture("task_pure", lean_task_pure(lean_mk_string("t")));
     fixture("lean_task", lean_fx_task(lean_box(5)));
+    /* A task run by the task manager: `m_cs_sz` 0 (`lean_set_task_header`),
+       completed once `resolve_core` has cleared `m_imp`. */
+    lean_object *sp = lean_task_spawn_core(lean_alloc_closure((void *)spawned, 1, 0), 0, false);
+    lean_task_get(sp);
+    while (atomic_load(&lean_to_task(sp)->m_imp) != NULL) sched_yield();
+    fixture("task_spawned", sp);
 
     /* Big numbers (`mpz` objects), built by the runtime. */
     fixture("nat_big_u64", lean_uint64_to_nat(UINT64_MAX));

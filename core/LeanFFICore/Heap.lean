@@ -102,7 +102,7 @@ def OpaqueKind.tag : OpaqueKind → Nat
   arguments `fixed` (tagged scalars included).
 - `sealed kind size fields`: an object whose payload is opaque here, of
   `size` bytes from its address, exactly its struct
-  (`OpaqueKind.fixedSize`) and its `m_cs_sz`. `fields` are the words of
+  (`OpaqueKind.fixedSize`) and its `m_cs_sz` (0 for a spawned task). `fields` are the words of
   its object slots (`OpaqueKind.slots`). `ObjBody.refs` keeps the
   non-scalar fields, less a thunk's or a ref's null slots. `Encodes`
   accepts thunks, refs and completed tasks (`BodyAt`).
@@ -210,7 +210,13 @@ count and allocation within `int`, and is either the 24-byte struct the
 runtime allocates (`lean_alloc_small_object`, so `m_cs_sz = 24`) or, read
 back from a compacted region, the struct followed by its limbs, with
 `m_cs_sz` that size (`lean_set_non_heap_header`); `_mp_alloc` holds the
-limbs.
+limbs. A task spawned on the task manager has `m_cs_sz = 0`
+(`lean_set_task_header`, object.cpp:1183-1188), which completion keeps
+(`resolve_core` sets `m_value` and clears `m_imp`); its block is still
+the 24-byte struct `lean_alloc_small_object` allocated, though
+`lean_object_byte_size` reports 0 for it (it reads `m_cs_sz` back,
+`lean_small_object_size` under mimalloc), and it is freed without a
+size (`free_task`, `lean_free_small_object`).
 
 These are invariants of live objects. An object on a deletion worklist,
 whose `m_rc` and `m_cs_sz` hold the next pointer (lean.h:162-169), is
@@ -240,7 +246,8 @@ def Obj.WF : Obj → Prop
     | .closure fn arity fixed =>
       h.tag = Layout.tagClosure ∧ fn < addrSpace ∧ arity < 2 ^ 16 ∧ fixed.length < arity
     | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧
-      size = kind.fixedSize ∧ h.csSz = size ∧ fields.length = kind.slots
+      size = kind.fixedSize ∧ (h.csSz = size ∨ (kind = .task ∧ h.csSz = 0)) ∧
+      fields.length = kind.slots
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o
