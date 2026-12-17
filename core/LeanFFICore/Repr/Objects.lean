@@ -1,0 +1,148 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanFFICore.Repr
+public import LeanFFICore.Encodes
+
+/-!
+# `LeanRepr` for object types
+
+The representations of the core object types (PLAN.md, *`LeanRepr`*).
+An object value is passed as a `lean_object *` (`AbiVal.obj w`), and is
+stored in a field as the same word, so `repr` is `boxed` at an `obj`
+value. Each instance reads only the object's header tag, its body and,
+for containers, its fields' representations. None mentions `rc`.
+
+Domains:
+- `Nat` and `Int` are the small values only (`lean_box`), until big
+  numbers come in milestone 5;
+- containers are restricted to elements in their element's domain;
+- everything else is total.
+-/
+
+@[expose] public section
+
+namespace LeanFFI
+
+/-- An object instance: `repr` is `boxed` at an object word. -/
+@[reducible] def LeanRepr.ofBoxed {α : Type} (Dom : α → Prop) (boxed : LeanHeap → α → Nat → Prop) :
+    LeanRepr α where
+  Dom := Dom
+  repr H x v := ∃ w, v = .obj w ∧ boxed H x w
+  boxed := boxed
+
+/-- A constructor object at `w` with tag `tag`, object fields `fields`
+and no scalar area. -/
+def CtorAt (H : LeanHeap) (w : Nat) (tag : Nat) (fields : List Nat) : Prop :=
+  ∃ hdr : ObjHdr, H w = some (hdr, .ctor fields []) ∧ hdr.tag = tag
+
+/-! ## Scalar arrays and strings -/
+
+/-- A `ByteArray` (`lean_sarray_object` with one-byte elements). -/
+def IsByteArray (H : LeanHeap) (w : Nat) (x : ByteArray) : Prop :=
+  ∃ hdr cap, H w = some (hdr, .sarray cap x.data.toList) ∧
+    hdr.tag = Layout.tagScalarArray ∧ hdr.elemSize = 1
+
+instance : LeanRepr ByteArray := .ofBoxed (fun _ => True) fun H x w => IsByteArray H w x
+
+/-- A `FloatArray` (`lean_sarray_object` with eight-byte elements): some
+binary64 encoding of each element, so a NaN element may have any sign
+and payload. -/
+def IsFloatArray (H : LeanHeap) (w : Nat) (x : FloatArray) : Prop :=
+  ∃ hdr cap, ∃ ws : List UInt64, ws.map Float.ofBits = x.data.toList ∧
+    H w = some (hdr, .sarray cap (wordBytes (ws.map UInt64.toNat))) ∧
+    hdr.tag = Layout.tagScalarArray ∧ hdr.elemSize = 8
+
+instance : LeanRepr FloatArray := .ofBoxed (fun _ => True) fun H x w => IsFloatArray H w x
+
+/-- A `String` (`lean_string_object`): its UTF-8 bytes, and `m_length`,
+its number of characters. -/
+def IsString (H : LeanHeap) (w : Nat) (s : String) : Prop :=
+  ∃ hdr cap, H w = some (hdr, .string cap s.length s.toUTF8.data.toList) ∧
+    hdr.tag = Layout.tagString
+
+instance : LeanRepr String := .ofBoxed (fun _ => True) fun H x w => IsString H w x
+
+/-! ## Arrays -/
+
+/-- An `Array α` (`lean_array_object`): one field word per element, each
+the boxed element. Two words may be the same object. -/
+def IsArray {α : Type} [LeanRepr α] (H : LeanHeap) (w : Nat) (xs : Array α) : Prop :=
+  ∃ hdr cap ws, H w = some (hdr, .array cap ws) ∧ hdr.tag = Layout.tagArray ∧
+    ws.length = xs.size ∧
+    ∀ i (hw : i < ws.length) (hx : i < xs.size), LeanRepr.boxed H xs[i] ws[i]
+
+instance {α : Type} [LeanRepr α] : LeanRepr (Array α) :=
+  .ofBoxed (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsArray H w x
+
+/-! ## Small numbers -/
+
+/-- A small `Nat` (`n ≤ LEAN_MAX_SMALL_NAT`) is `lean_box(n)`. Big values
+are milestone 5's, through the `mpz` contracts. -/
+instance : LeanRepr Nat :=
+  .ofBoxed (fun n => n ≤ Layout.maxSmallNat) fun _ n w => n ≤ Layout.maxSmallNat ∧ w = box n
+
+/-- A small `Int` (in `[INT_MIN, INT_MAX]` on the 64-bit target) is
+`lean_box((unsigned)n)` (`lean_int_to_int`, lean.h:1945). -/
+instance : LeanRepr Int :=
+  .ofBoxed (fun i => Layout.minSmallInt ≤ i ∧ i ≤ Layout.maxSmallInt) fun _ i w =>
+    Layout.minSmallInt ≤ i ∧ i ≤ Layout.maxSmallInt ∧ w = box (i % 2 ^ 32).toNat
+
+/-! ## Inductive types of the core library
+
+These follow the compiler's constructor layout for types with no scalar
+fields: a nullary constructor is `lean_box(cidx)`, and a constructor with
+fields is an object with tag `cidx` whose fields are the boxed arguments,
+since each type here is polymorphic in them. -/
+
+instance {α : Type} [LeanRepr α] : LeanRepr (Option α) :=
+  .ofBoxed (fun o => ∀ x, o = some x → LeanRepr.Dom x) fun H o w =>
+    match o with
+    | none => w = box 0
+    | some x => ∃ f, CtorAt H w 1 [f] ∧ LeanRepr.boxed H x f
+
+instance {α β : Type} [LeanRepr α] [LeanRepr β] : LeanRepr (α × β) :=
+  .ofBoxed (fun p => LeanRepr.Dom p.1 ∧ LeanRepr.Dom p.2) fun H p w =>
+    ∃ f g, CtorAt H w 0 [f, g] ∧ LeanRepr.boxed H p.1 f ∧ LeanRepr.boxed H p.2 g
+
+instance {α β : Type} [LeanRepr α] [LeanRepr β] : LeanRepr (α ⊕ β) :=
+  .ofBoxed (fun s => match s with | .inl a => LeanRepr.Dom a | .inr b => LeanRepr.Dom b)
+    fun H s w => match s with
+      | .inl a => ∃ f, CtorAt H w 0 [f] ∧ LeanRepr.boxed H a f
+      | .inr b => ∃ f, CtorAt H w 1 [f] ∧ LeanRepr.boxed H b f
+
+instance {ε α : Type} [LeanRepr ε] [LeanRepr α] : LeanRepr (Except ε α) :=
+  .ofBoxed (fun e => match e with | .error x => LeanRepr.Dom x | .ok a => LeanRepr.Dom a)
+    fun H e w => match e with
+      | .error x => ∃ f, CtorAt H w 0 [f] ∧ LeanRepr.boxed H x f
+      | .ok a => ∃ f, CtorAt H w 1 [f] ∧ LeanRepr.boxed H a f
+
+/-- A `List α`: `lean_box(0)` for `[]`, and a tag-1 object with the boxed
+head and the tail for `x :: xs`. -/
+def IsList {α : Type} [LeanRepr α] (H : LeanHeap) (w : Nat) : List α → Prop
+  | [] => w = box 0
+  | x :: xs => ∃ f t, CtorAt H w 1 [f, t] ∧ LeanRepr.boxed H x f ∧ IsList H t xs
+
+instance {α : Type} [LeanRepr α] : LeanRepr (List α) :=
+  .ofBoxed (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsList H w x
+
+/-! ## Basic facts -/
+
+theorem LeanRepr.repr_obj {α : Type} {Dom : α → Prop} {b : LeanHeap → α → Nat → Prop}
+    {H : LeanHeap} {x : α} {w : Nat} :
+    (LeanRepr.ofBoxed Dom b).repr H x (.obj w) ↔ b H x w :=
+  ⟨fun ⟨_, h, hb⟩ => by cases h; exact hb, fun h => ⟨w, rfl, h⟩⟩
+
+/-- A small `Nat`'s word is below `2 ^ 64`. -/
+theorem box_smallNat_lt {n : Nat} (h : n ≤ Layout.maxSmallNat) : box n < addrSpace := by
+  have h' : n ≤ 2 ^ 63 - 1 := h
+  show 2 * n + 1 < 2 ^ 64; omega
+
+/-- A small `Int`'s word is below `2 ^ 64`. -/
+theorem box_smallInt_lt (i : Int) : box (i % 2 ^ 32).toNat < addrSpace := by
+  show 2 * (i % 2 ^ 32).toNat + 1 < 2 ^ 64; omega
+
+end LeanFFI

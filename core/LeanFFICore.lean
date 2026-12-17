@@ -9,3 +9,6 @@ public import LeanFFICore.Layout
 public import LeanFFICore.Heap
 public import LeanFFICore.FloatBits
 public import LeanFFICore.Repr
+public import LeanFFICore.Encodes
+public import LeanFFICore.Repr.Objects
+public import LeanFFICore.Footprint
