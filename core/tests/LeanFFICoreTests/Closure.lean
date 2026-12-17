@@ -55,14 +55,30 @@ def idClosure : LeanHeap :=
   LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []))]
 
 /-- `IsFun` is satisfiable: the closure represents `id : Nat → Nat`,
-with a spec whose domain is not empty. -/
+with a spec that accepts every argument and returns. -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, rfl, rfl, rfl,
-    fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial, ?_⟩
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, rfl, rfl, by simp, rfl,
+    fun _ aw V rd _ _ _ _ _ _ _ _ _ => ⟨trivial, aw, V, rd, rfl, rfl, rfl⟩, ?_⟩
   intro x aw V rd r V' rd' _ hx hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   subst h1; exact hx
+
+/-- The identity closure, allocator-backed with its extent. -/
+def idView : AllocView := ⟨idClosure, [], [(0x40, 24)]⟩
+
+/-- `lean_apply_1` of the identity closure has an actual return: the
+closure is freed and its argument returned. -/
+example (E : RuntimeEnv) (rd : ByteReader) :
+    Apply1 idSpecs E 0x40 (box 3) idView rd (.ok (box 3, idView.freeObj 0x40, rd)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux, List.length_cons, List.length_nil]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], rfl, ?_⟩
+  refine ⟨idSpec, rfl, idView.freeObj 0x40, rd, ?_, trivial, rfl, rfl, rfl⟩
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], rfl, ?_⟩
+  rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
+  exact ⟨_, 24, rfl, by simp [idView], rfl, fun _ _ => rfl⟩
 
 /-- A forced thunk at 0x40 holding the small `Nat` 7, and its closure
 slot null. -/

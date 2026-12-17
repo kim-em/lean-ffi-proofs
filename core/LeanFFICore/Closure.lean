@@ -116,11 +116,14 @@ releases. -/
 def AllocView.retire (V : AllocView) (p n : Nat) : AllocView :=
   { heap := V.heap.erase p, pending := (p, n) :: V.pending, blocks := V.blocks.filter fun b => b.1 ≠ p }
 
-/-- `lean_free_object` of a retired closure: its reserved block of `n`
-bytes is freed (`mi_free_size`), and only its bytes may change. -/
-def FreeRetired (p n : Nat) (V : AllocView) (rd : ByteReader) (V' : AllocView) (rd' : ByteReader) :
-    Prop :=
-  (p, n) ∈ V.pending ∧ V' = { V with pending := V.pending.erase (p, n) } ∧ WritesOnly rd rd' p n
+/-- `lean_free_object` of a retired closure after the call: its reserved
+block of `n` bytes is still reserved and holds the bytes it held when it
+was retired (`rd₀`; the free reads its tag and `m_num_fixed` to derive
+the size), and it is freed (`mi_free_size`): only its bytes may change. -/
+def FreeRetired (p n : Nat) (rd₀ : ByteReader) (V : AllocView) (rd : ByteReader) (V' : AllocView)
+    (rd' : ByteReader) : Prop :=
+  (p, n) ∈ V.pending ∧ (∀ i, i < n → rd (p + i) = rd₀ (p + i)) ∧
+    V' = { V with pending := V.pending.erase (p, n) } ∧ WritesOnly rd rd' p n
 
 /-- `lean_dec` of each word in turn: nothing for a tagged scalar, else
 the drop `DecRef`. -/
@@ -131,6 +134,23 @@ def DecEach : List Nat → AllocView → ByteReader → AllocView → ByteReader
     else ∃ V₁ rd₁, DecRef w V rd (.ok (V₁, rd₁)) ∧ DecEach ws V₁ rd₁ V' rd'
 
 /-! ## Application -/
+
+/-- Which arm of `apply.cpp` an application of a closure with `nfixed`
+fixed arguments and arity `ar` to `n` arguments takes: `fix_args`, a
+saturated call, or an over-application that releases the closure before
+the call (`lean_apply_m`, `n > 16`) or after it (`apply_oversat`, from
+`lean_apply_k`). Executable: the contract fixtures run the same
+function. -/
+inductive ApplyCase where
+  | under
+  | exact
+  | over (releaseFirst : Bool)
+  deriving DecidableEq
+
+def applyCase (nfixed ar n : Nat) : ApplyCase :=
+  if nfixed + n < ar then .under
+  else if nfixed + n = ar then .exact
+  else .over (decide (Layout.closureMaxArgs < n))
 
 /-- `lean_apply_n(f, n, args)` with at most `fuel` rounds of
 over-application (`Apply` gives enough). -/
@@ -144,34 +164,37 @@ def ApplyAux (S : CodeSpecs) (E : RuntimeEnv) :
       | .abort => False
       | .ok (r, V', rd') => r = f ∧ DecEach args V rd V' rd'
     else ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧
-      if fixed.length + args.length < ar then FixArgs E f args V rd out
-      else ∃ spec, S fn = some spec ∧
-        if fixed.length + args.length = ar then
-          -- saturated: release, then call
-          ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧ spec.Pre (fixed ++ args) V₁ rd₁ ∧
-            spec.Post (fixed ++ args) V₁ rd₁ out
-        else if args.length ≤ Layout.closureMaxArgs then
-          -- over-applied through `lean_apply_k` (`apply_oversat`): a shared
-          -- `f`'s fixed arguments are incremented, an exclusive `f` retired;
-          -- the code is called with the arguments it takes; then `f` is
-          -- freed or dropped, and the result applied to the rest
-          let k := ar - fixed.length
-          ∃ n V₀ rd₀, (if hdr.rc = 1 then (f, n) ∈ V.blocks ∧ V₀ = V.retire f n ∧ rd₀ = rd
-              else IncEach (ObjBody.closure fn ar fixed).refs V rd V₀ rd₀) ∧
-            spec.Pre (fixed ++ args.take k) V₀ rd₀ ∧
-            ((spec.Post (fixed ++ args.take k) V₀ rd₀ .abort ∧ out = .abort) ∨
-             ∃ g V₂ rd₂ V₃ rd₃, spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)) ∧
-               (if hdr.rc = 1 then FreeRetired f n V₂ rd₂ V₃ rd₃
-                else DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧
-               ApplyAux S E fuel g (args.drop k) V₃ rd₃ out)
-        else
-          -- over-applied through `lean_apply_m`: saturate first (release,
-          -- then call), then apply the result to the rest
-          let k := ar - fixed.length
-          ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧ spec.Pre (fixed ++ args.take k) V₁ rd₁ ∧
-            ((spec.Post (fixed ++ args.take k) V₁ rd₁ .abort ∧ out = .abort) ∨
-             ∃ g V₂ rd₂, spec.Post (fixed ++ args.take k) V₁ rd₁ (.ok (g, V₂, rd₂)) ∧
-               ApplyAux S E fuel g (args.drop k) V₂ rd₂ out)
+      let k := ar - fixed.length
+      match applyCase fixed.length ar args.length with
+      | .under => FixArgs E f args V rd out
+      | .exact =>
+        -- saturated: release, then call
+        ∃ spec, S fn = some spec ∧ ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧
+          spec.Pre (fixed ++ args) V₁ rd₁ ∧ spec.Post (fixed ++ args) V₁ rd₁ out
+      | .over true =>
+        -- over-applied through `lean_apply_m`: saturate first (release,
+        -- then call), then apply the result to the rest
+        ∃ spec, S fn = some spec ∧ ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧
+          spec.Pre (fixed ++ args.take k) V₁ rd₁ ∧
+          ((spec.Post (fixed ++ args.take k) V₁ rd₁ .abort ∧ out = .abort) ∨
+           ∃ g V₂ rd₂, spec.Post (fixed ++ args.take k) V₁ rd₁ (.ok (g, V₂, rd₂)) ∧
+             ApplyAux S E fuel g (args.drop k) V₂ rd₂ out)
+      | .over false =>
+        -- over-applied through `lean_apply_k` (`apply_oversat`): a shared
+        -- `f`'s fixed arguments are incremented, an exclusive `f` retired
+        -- (its block, of its extent, reserved); the code is called with
+        -- the arguments it takes; then `f` is freed or dropped, and the
+        -- result applied to the rest
+        ∃ spec, S fn = some spec ∧
+        ∃ n V₀ rd₀, (if hdr.rc = 1 then (f, n) ∈ V.blocks ∧
+              n = Obj.extent (hdr, .closure fn ar fixed) ∧ V₀ = V.retire f n ∧ rd₀ = rd
+            else IncEach (ObjBody.closure fn ar fixed).refs V rd V₀ rd₀) ∧
+          spec.Pre (fixed ++ args.take k) V₀ rd₀ ∧
+          ((spec.Post (fixed ++ args.take k) V₀ rd₀ .abort ∧ out = .abort) ∨
+           ∃ g V₂ rd₂ V₃ rd₃, spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)) ∧
+             (if hdr.rc = 1 then FreeRetired f n rd₀ V₂ rd₂ V₃ rd₃
+              else DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧
+             ApplyAux S E fuel g (args.drop k) V₃ rd₃ out)
 
 /-- `lean_apply_n(f, args.length, args)` (apply.cpp), and `lean_apply_k`
 for `k = args.length ≤ 16`, `lean_apply_m` above: consumes `f` and every
@@ -188,14 +211,15 @@ abbrev Apply1 (S : CodeSpecs) (E : RuntimeEnv) (f a : Nat) := Apply S E f [a]
 exactly `args` (the saturated case, which an extern applying a closure
 argument of the right arity reaches): the invocation owns `f` and a
 reference for each occurrence of a word among `f` and the arguments
-(`lean_apply_*` consumes each occurrence separately); `f`'s release is within its domain (`DropPre`, for
+(`lean_apply_*` consumes each occurrence separately), and every
+non-scalar argument is a live object; `f`'s release is within its domain (`DropPre`, for
 the shared path; the exclusive path frees `f`'s block, allocator-backed
 by `DropPre`); its function pointer has a spec, whose domain holds after
 every release. -/
 def ApplyPre (S : CodeSpecs) (ext own : Nat → Nat) (f : Nat) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
   args ≠ [] ∧ OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
-    DropPre ext own f V ∧
+    (∀ a ∈ args, ¬ IsScalar a → (V.heap a).isSome) ∧ DropPre ext own f V ∧
     ∃ hdr fn ar fixed spec, V.heap f = some (hdr, .closure fn ar fixed) ∧
       fixed.length + args.length = ar ∧ S fn = some spec ∧
       ∀ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ → spec.Pre (fixed ++ args) V₁ rd₁
@@ -212,26 +236,34 @@ def CodeSpec.Computes1 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSp
       LeanRepr.boxed V'.heap (g x) r
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
-argument representing any `x` in the domain: its domain holds in every
-consistent state in which the argument represents `x` and the caller
-owns a reference for each occurrence of a word among the arguments
-(the fixed ones included, whose references a release passes on). So a
-spec cannot make `Computes1` hold by having an empty domain. -/
+argument representing any `x` in the domain, and returns: in every
+consistent state in which the argument represents `x` (a live object
+when it is not a tagged scalar) and the caller owns a reference for each
+occurrence of a word among the arguments, its domain holds and it has a
+return. So a spec cannot make `Computes1` hold by having an empty domain
+or no outcome. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat) : Prop :=
   ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
-    LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → V.WF rd → RCSoundMT V.heap ext →
+    LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → (¬ IsScalar aw → (V.heap aw).isSome) →
+    V.WF rd → RCSoundMT V.heap ext →
     (∀ q, own q ≤ ext q) → (∀ w, ¬ IsScalar w → (fixed ++ [aw]).count w ≤ own w) →
-    spec.Pre (fixed ++ [aw]) V rd
+    spec.Pre (fixed ++ [aw]) V rd ∧ ∃ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd'))
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
-specs `S`: a closure missing exactly one argument, whose function
-pointer has a spec that accepts every argument in the domain and
-computes `g` from its fixed arguments. -/
+specs `S`: a closure missing exactly one argument, whose captures are
+tagged scalars, and whose function pointer has a spec that accepts every
+argument in the domain and computes `g` from its fixed arguments.
+
+Captures are restricted to tagged scalars, so that what the code reads
+from them does not depend on the heap: `Accepts1` and `Computes1`
+quantify over every state after the release. Closures capturing heap
+objects are not represented here; they need a capture invariant carried
+from the closure's heap through its release into the code's spec. -/
 def IsFun {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧
-    hdr.tag = Layout.tagClosure ∧ S fn = some spec ∧ spec.Accepts1 (α := α) fixed ∧
-    spec.Computes1 fixed g
+    hdr.tag = Layout.tagClosure ∧ (∀ c ∈ fixed, IsScalar c) ∧ S fn = some spec ∧
+    spec.Accepts1 (α := α) fixed ∧ spec.Computes1 fixed g
 
 /-- The representation of function values under the code specs `S`, as
 an instance a user installs locally. -/
@@ -254,17 +286,16 @@ theorem apply1_of_release {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSp
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) :
     ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧
       (LeanRepr.boxed V₁.heap x a → LeanRepr.boxed V'.heap (g x) r) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, hs, -, hc⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, -, hs, -, hc⟩ := hf
   obtain ⟨-, h⟩ := h
   simp only [ApplyAux, List.length_cons, List.length_nil] at h
   rw [ite_eq_right_of_eq_false _ _ (eq_false hp.not_isScalar)] at h
   obtain ⟨hdr', fn', ar', fixed', ho', h⟩ := h
   rw [ho] at ho'; cases ho'
-  rw [ite_eq_right_of_eq_false _ _ (eq_false (by omega)), hs] at h
-  obtain ⟨spec', hs', h⟩ := h
-  cases hs'
-  rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega))] at h
-  obtain ⟨V₁, rd₁, hrel, -, hpost⟩ := h
+  have hcase : applyCase fixed.length (fixed.length + 1) 1 = .exact := by simp [applyCase]
+  simp only [hcase] at h
+  obtain ⟨spec', hs', V₁, rd₁, hrel, -, hpost⟩ := h
+  rw [hs] at hs'; cases hs'
   exact ⟨V₁, rd₁, hrel, fun hax => hc x a V₁ rd₁ r V' rd' hx hax hpost⟩
 
 /-- Releasing an exclusive closure frees only its block, so a
