@@ -852,4 +852,311 @@ theorem IsByteArray.ofView {x : ByteArray}
   · exact ⟨⟨hok'.1, hok'.2.1, by omega⟩, o.1, x.size, by simp [LeanHeap.ofList, List.lookup, o],
       rfl, rfl⟩
 
+/-! ### Constructors from a view
+
+`IsByteArray.ofView` above, and the same for the other object
+representations: a view holding the footprint of a value sees some heap
+holding it. Any heap whose objects pass the checks is encoded
+(`encodes_exists_iff`, through `readerOfHeap`). -/
+
+/-- A reader of any heap: at each address, the byte of an object whose
+bytes (`Obj.encode`) cover it. -/
+noncomputable def readerOfHeap (H : LeanHeap) : ByteReader := open Classical in fun x =>
+  if h : ∃ a o, H a = some o ∧ a ≤ x ∧ x < a + o.encode.length then
+    match H h.choose with
+    | some o => o.encode[x - h.choose]?
+    | none => none
+  else none
+
+theorem readerOfHeap_bytesAt (hwf : ∀ a o, H a = some o → o.WF) (hdis : H.Disjoint) {a : Nat}
+    {o : Obj} (hH : H a = some o) : BytesAt (readerOfHeap H) a o.encode := by
+  intro i hi
+  have hex : ∃ a' o', H a' = some o' ∧ a' ≤ a + i ∧ a + i < a' + o'.encode.length :=
+    ⟨a, o, hH, by omega, by omega⟩
+  simp only [readerOfHeap, hex, ↓reduceDIte]
+  obtain ⟨o', ho', h1, h2⟩ := hex.choose_spec
+  generalize hex.choose = c at ho' h1 h2 ⊢
+  have he : c = a := by
+    apply Classical.byContradiction
+    intro hne
+    have := Obj.encode_length_le (hwf _ _ hH)
+    have := Obj.encode_length_le (hwf _ _ ho')
+    rcases hdis _ _ _ _ ho' hH hne with h | h <;> omega
+  subst he
+  simp [hH, hi]
+
+/-- Some reader encodes a heap exactly when its objects are well formed
+and encodable, and the heap is closed and disjoint. -/
+theorem encodes_exists_iff : (∃ rd, Encodes H rd) ↔
+    (∀ a o, H a = some o → ObjAddrOK a o.extent ∧ o.WF ∧ o.Encodable) ∧ H.Closed ∧ H.Disjoint := by
+  constructor
+  · rintro ⟨rd, hE⟩
+    exact ⟨fun a o h => ⟨(hE.objAt h).1, (hE.objAt h).2.1, (hE.objAt h).encodable⟩, hE.2.1, hE.2.2⟩
+  · rintro ⟨h1, h2, h3⟩
+    exact ⟨readerOfHeap H, fun a o h => .of_encode (h1 a o h).1 (h1 a o h).2.1 (h1 a o h).2.2
+      (readerOfHeap_bytesAt (fun a o h => (h1 a o h).2.1) h3 h), h2, h3⟩
+
+/-- A view that holds a `FloatArray`'s footprint, some binary64 encoding
+`ws` of its elements, is a view, from any roots, of a heap holding it
+there. -/
+theorem IsFloatArray.ofView {x : FloatArray} (ws : List UInt64)
+    (hws : ws.map Float.ofBits = x.data.toList)
+    (hok : ObjAddrOK p (Layout.sarrayDataOff + 8 * ws.length))
+    (hsz : WordAt view (p + Layout.offSize) ws.length)
+    (hd : BytesAt view (p + Layout.sarrayDataOff) (wordBytes (ws.map UInt64.toNat))) :
+    ∃ H, EncodesView H roots view ∧ IsFloatArray H p x := by
+  let o : Obj := (⟨1, 0, 8, Layout.tagScalarArray⟩,
+    .sarray ws.length (wordBytes (ws.map UInt64.toNat)))
+  have he : (⟨1, 0, 8, Layout.tagScalarArray⟩ : ObjHdr).elemSize = 8 := rfl
+  have hok' := hok
+  simp only [ObjAddrOK, addrSpace, Layout.sarrayDataOff] at hok'
+  refine ⟨.ofList [(p, o)], (encodesView_ofList_iff (by simp) roots view).mpr ⟨⟨?_, ?_, ?_⟩, ?_⟩,
+    ?_⟩
+  · simp only [List.mem_singleton, forall_eq]
+    refine ⟨?_, ?_, trivial⟩
+    · simpa [o, Obj.extent, he] using hok
+    · simp only [o, Obj.WF, he, ObjBody.fields, wordBytes_length, List.length_map]
+      and_intros <;> first | decide | rfl | trivial | omega | simp
+  · simp [o, ObjBody.refs, ObjBody.fields]
+  · simp
+  · simp only [List.mem_singleton, forall_eq]
+    intro _
+    simp only [FootAt, o, Obj.footprint, he, wordBytes_length, List.length_map,
+      List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    rw [Nat.mul_div_cancel_left _ (by decide)]
+    exact ⟨hsz, hd⟩
+  · exact ⟨⟨hok'.1, hok'.2.1, by omega⟩, o.1, ws.length, ws, hws,
+      by simp [LeanHeap.ofList, List.lookup, o], rfl, rfl⟩
+
+/-- A string has at most as many characters as UTF-8 bytes. -/
+theorem String.length_le_toUTF8_size (s : String) : s.length ≤ s.toUTF8.size := by
+  have e : s.toUTF8 = s.toList.utf8Encode := by
+    rw [String.toUTF8_eq_toByteArray]
+    conv => lhs; rw [← String.ofList_toList (s := s)]
+    exact String.toByteArray_ofList
+  rw [e, ← String.length_toList]
+  generalize s.toList = l
+  induction l with
+  | nil => simp
+  | cons c l ih =>
+    rw [List.utf8Encode_cons, ByteArray.size_append, List.utf8Encode_singleton,
+      List.size_toByteArray, String.length_utf8EncodeChar, List.length_cons]
+    have := Char.utf8Size_pos c; omega
+
+/-- A view that holds a `String`'s footprint is a view, from any roots,
+of a heap holding it there. The NUL is not in the view, but the heap's
+string has it, so its address must fit: the extent bound covers it. -/
+theorem IsString.ofView {s : String}
+    (hok : ObjAddrOK p (Layout.stringDataOff + s.toUTF8.size + 1))
+    (hsz : WordAt view (p + Layout.offSize) (s.toUTF8.size + 1))
+    (hlen : WordAt view (p + Layout.offLength) s.length)
+    (hd : BytesAt view (p + Layout.stringDataOff) s.toUTF8.data.toList) :
+    ∃ H, EncodesView H roots view ∧ IsString H p s := by
+  let o : Obj := (⟨1, 0, 0, Layout.tagString⟩,
+    .string (s.toUTF8.size + 1) s.length s.toUTF8.data.toList)
+  have hs : s.toUTF8.data.toList.length = s.toUTF8.size := by rw [Array.length_toList]; rfl
+  have hl := String.length_le_toUTF8_size s
+  have hok' := hok
+  simp only [ObjAddrOK, addrSpace, Layout.stringDataOff] at hok'
+  refine ⟨.ofList [(p, o)], (encodesView_ofList_iff (by simp) roots view).mpr ⟨⟨?_, ?_, ?_⟩, ?_⟩,
+    ?_⟩
+  · simp only [List.mem_singleton, forall_eq]
+    refine ⟨?_, ?_, trivial⟩
+    · simpa [o, Obj.extent, Nat.add_assoc] using hok
+    · simp only [o, Obj.WF, ObjBody.fields, hs]
+      and_intros <;> first | decide | rfl | trivial | omega | simp
+  · simp [o, ObjBody.refs, ObjBody.fields]
+  · simp
+  · simp only [List.mem_singleton, forall_eq]
+    intro _
+    simp only [FootAt, o, Obj.footprint, hs,
+      List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact ⟨hsz, hlen, hd⟩
+  · exact ⟨⟨hok'.1, hok'.2.1, by omega⟩, o.1, s.toUTF8.size + 1,
+      by simp [LeanHeap.ofList, List.lookup, o], rfl⟩
+
+theorem mem_of_lookup_eq_some {l : List (Nat × Obj)} {a : Nat} {o : Obj}
+    (h : l.lookup a = some o) : (a, o) ∈ l := by
+  induction l with
+  | nil => simp [List.lookup] at h
+  | cons q l ih =>
+    obtain ⟨b, ob⟩ := q
+    by_cases hab : a = b
+    · subst hab; simp [List.lookup] at h; simp [h]
+    · have : (a == b) = false := by simpa using hab
+      simp only [List.lookup, this] at h
+      exact List.mem_cons_of_mem _ (ih h)
+
+theorem lookup_isSome_of_mem {l : List (Nat × Obj)} {a : Nat} {o : Obj} (h : (a, o) ∈ l) :
+    (l.lookup a).isSome := by
+  induction l with
+  | nil => simp at h
+  | cons q l ih =>
+    obtain ⟨b, ob⟩ := q
+    by_cases hab : a = b
+    · subst hab; simp [List.lookup]
+    · have : (a == b) = false := by simpa using hab
+      simp only [List.lookup, this]
+      simp only [List.mem_cons, Prod.mk.injEq, hab, false_and, false_or] at h
+      exact ih h
+
+/-- The box `lean_box_uint64` and `lean_box_float` allocate for the word
+`v`. -/
+def boxObj (v : Nat) : Obj := (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 v))
+
+/-- The header of the arrays `IsArray.boxesView` builds. -/
+def arrayHdr : ObjHdr := ⟨1, 0, 0, Layout.tagArray⟩
+
+set_option linter.unusedSimpArgs false in
+/-- A view that holds an array's footprint, element words `ws`, and at
+each a box's payload `vs[i]`, is a view, from any roots, of a heap
+holding the array at `p` and a box at each `ws[i]`. Two elements may
+share a box; distinct boxes, and the array, must not overlap. -/
+theorem IsArray.boxesView {ws vs : List Nat} (hlen : ws.length = vs.length)
+    (hok : ObjAddrOK p (Layout.arrayDataOff + 8 * ws.length))
+    (hsz : WordAt view (p + Layout.offSize) ws.length)
+    (hws : WordsAt view (p + Layout.arrayDataOff) ws)
+    (hbox : ∀ i (hw : i < ws.length) (hv : i < vs.length),
+      ObjAddrOK ws[i] 16 ∧ vs[i] < 2 ^ 64 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) vs[i])
+    (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
+      ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
+    (hdisA : ∀ i (hi : i < ws.length),
+      ws[i] + 16 ≤ p ∨ p + (Layout.arrayDataOff + 8 * ws.length) ≤ ws[i]) :
+    ∃ H, EncodesView H roots view ∧ H p = some (arrayHdr, .array ws.length ws) ∧
+      ∀ i (hw : i < ws.length) (hv : i < vs.length), BoxedBytes H ws[i] (leBytes 8 vs[i]) := by
+  let arr : Obj := (arrayHdr, .array ws.length ws)
+  let l : List (Nat × Obj) := (p, arr) :: (ws.zip vs).map fun q => (q.1, boxObj q.2)
+  have hmemT : ∀ {a o}, (a, o) ∈ (ws.zip vs).map (fun q => (q.1, boxObj q.2)) ↔
+      ∃ i, ∃ (hw : i < ws.length) (hv : i < vs.length), a = ws[i] ∧ o = boxObj vs[i] := by
+    intro a o
+    constructor
+    · intro h
+      obtain ⟨q, hq, he⟩ := List.mem_map.mp h
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hq
+      simp only [List.getElem_zip, Prod.mk.injEq] at he
+      simp only [List.length_zip] at hi
+      exact ⟨i, by omega, by omega, he.1.symm, he.2.symm⟩
+    · rintro ⟨i, hw, hv, rfl, rfl⟩
+      exact List.mem_map.mpr ⟨(ws[i], vs[i]), List.mem_iff_getElem.mpr ⟨i, by simp; omega, by simp⟩,
+        rfl⟩
+  have hmem : ∀ {a o}, (a, o) ∈ l ↔ (a = p ∧ o = arr) ∨
+      ∃ i, ∃ (hw : i < ws.length) (hv : i < vs.length), a = ws[i] ∧ o = boxObj vs[i] := by
+    intro a o
+    simp only [l, List.mem_cons, Prod.mk.injEq, hmemT]
+  have hlt : ∀ i (hw : i < ws.length), ws[i] < 2 ^ 64 := fun i hw => by
+    have := (hbox i hw (hlen ▸ hw)).1.2.2; simp only [addrSpace] at this; omega
+  have hp : ws.length * 8 + 24 + p ≤ 2 ^ 64 := by
+    have := hok.2.2; simp only [addrSpace, Layout.arrayDataOff] at this; omega
+  -- The heap's object at a box address is the box of that element.
+  have hH : ∀ {a o}, LeanHeap.ofList l a = some o → (a = p ∧ o = arr) ∨
+      ∃ i, ∃ (hw : i < ws.length) (hv : i < vs.length), a = ws[i] ∧ o = boxObj vs[i] :=
+    fun h => hmem.mp (mem_of_lookup_eq_some h)
+  have hbx : ∀ i (hw : i < ws.length) (hv : i < vs.length),
+      LeanHeap.ofList l ws[i] = some (boxObj vs[i]) := by
+    intro i hw hv
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp
+      (lookup_isSome_of_mem (hmem.mpr (.inr ⟨i, hw, hv, rfl, rfl⟩)))
+    rcases hH ho with ⟨he, -⟩ | ⟨j, hj, hjv, he, rfl⟩
+    · have := hdisA i hw; simp only [Layout.arrayDataOff] at this; omega
+    · have e := (hbox i hw hv).2.2.unique (he ▸ (hbox j hj hjv).2.2) (hbox i hw hv).2.1
+        (hbox j hj hjv).2.1
+      exact (show LeanHeap.ofList l ws[i] = some (boxObj vs[j]) from ho).trans (by rw [e])
+  have hbWF : ∀ v, (boxObj v).WF ∧ (boxObj v).extent = 16 := fun v => by
+    simp [boxObj, Obj.WF, Obj.extent, ObjBody.fields, align8, Layout.ctorObjsOff, Layout.intMin,
+      Layout.intMax, Layout.maxCtorTag, Layout.maxCtorScalarsSize]
+  refine ⟨LeanHeap.ofList l, encodesView_iff.mpr ⟨encodes_exists_iff.mpr ⟨?_, ?_, ?_⟩, ?_⟩,
+    by simp [l, arr, LeanHeap.ofList, List.lookup], fun i hw hv => ?_⟩
+  · intro a o h
+    rcases hH h with ⟨rfl, rfl⟩ | ⟨i, hw, hv, rfl, rfl⟩
+    · refine ⟨hok, ?_, trivial⟩
+      simp only [arr, arrayHdr, Obj.WF, ObjBody.fields]
+      and_intros <;> try first | decide | rfl | trivial | omega
+      intro w hw'
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hw'
+      exact hlt i hi
+    · exact ⟨(hbWF _).2 ▸ (hbox i hw hv).1, (hbWF _).1, trivial⟩
+  · intro a o h r hr
+    rcases hH h with ⟨rfl, rfl⟩ | ⟨i, hw, hv, rfl, rfl⟩
+    · simp only [arr, ObjBody.refs, ObjBody.fields, List.mem_filter] at hr
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hr.1
+      exact lookup_isSome_of_mem (hmem.mpr (.inr ⟨i, hi, hlen ▸ hi, rfl, rfl⟩))
+    · simp [boxObj, ObjBody.refs, ObjBody.fields] at hr
+  · intro a b oa ob ha hb hne
+    rcases hH ha with ⟨rfl, rfl⟩ | ⟨i, hw, hv, rfl, rfl⟩ <;>
+      rcases hH hb with ⟨rfl, rfl⟩ | ⟨j, hj, hjv, rfl, rfl⟩
+    · exact absurd rfl hne
+    · have := hdisA j hj
+      rw [(hbWF _).2]; simp only [arr, Obj.extent, Layout.arrayDataOff] at this ⊢; omega
+    · have := hdisA i hw
+      rw [(hbWF _).2]; simp only [arr, Obj.extent, Layout.arrayDataOff] at this ⊢; omega
+    · simp only [(hbWF _).2]; exact hdis i j hw hj hne
+  · intro a o _ h
+    rcases hH h with ⟨rfl, rfl⟩ | ⟨i, hw, hv, rfl, rfl⟩
+    · simp only [FootAt, arr, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
+        forall_eq_or_imp, forall_eq]
+      exact ⟨hsz, hws⟩
+    · simp only [FootAt, boxObj, Obj.footprint, List.mem_singleton, forall_eq, wordBytes,
+        List.flatMap_nil, List.nil_append]
+      exact (hbox i hw hv).2.2
+  · have hk := (hbox i hw hv).1
+    exact ⟨⟨hk.1, hk.2.1, hlt i hw⟩, _, hbx i hw hv, rfl, rfl⟩
+
+/-- A view that holds an `Array UInt64`'s full footprint (that of
+`IsArray.footprintView_uint64`) is a view, from any roots, of a heap
+holding it there, if distinct boxes, and the array, do not overlap. -/
+theorem IsArray.ofView_uint64 {xs : Array UInt64} (ws : List Nat) (hl : ws.length = xs.size)
+    (hok : ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size))
+    (hsz : WordAt view (p + Layout.offSize) xs.size)
+    (hws : WordsAt view (p + Layout.arrayDataOff) ws)
+    (hbox : ∀ i (hw : i < ws.length) (hx : i < xs.size),
+      ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat)
+    (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
+      ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
+    (hdisA : ∀ i (hi : i < ws.length),
+      ws[i] + 16 ≤ p ∨ p + (Layout.arrayDataOff + 8 * xs.size) ≤ ws[i]) :
+    ∃ H, EncodesView H roots view ∧ IsArray H p xs := by
+  have hvl : ws.length = (xs.toList.map UInt64.toNat).length := by simp [hl]
+  obtain ⟨H, hV, hH, hb⟩ := IsArray.boxesView (roots := roots) hvl (hl ▸ hok) (hl ▸ hsz) hws
+    (fun i hw hv => by
+      obtain ⟨h1, h2⟩ := hbox i hw (hl ▸ hw)
+      simp only [List.getElem_map, Array.getElem_toList]
+      exact ⟨h1, UInt64.toNat_lt _, h2⟩) hdis (fun i hi => hl ▸ hdisA i hi)
+  refine ⟨H, hV, ⟨?_, _, _, ws, hH, rfl, hl, fun i hw hx => ?_⟩⟩
+  · have := hok; simp only [ObjAddrOK, addrSpace, Layout.arrayDataOff] at this
+    exact ⟨this.1, this.2.1, by omega⟩
+  · have := hb i hw (hvl ▸ hw)
+    simp only [List.getElem_map, Array.getElem_toList] at this
+    exact this
+
+/-- A view that holds an `Array Float`'s full footprint (that of
+`IsArray.footprintView_float`), with the binary64 encodings `bits` of
+the elements, is a view, from any roots, of a heap holding it there, if
+distinct boxes, and the array, do not overlap. -/
+theorem IsArray.ofView_float {xs : Array Float} (ws : List Nat) (bits : List UInt64)
+    (hl : ws.length = xs.size) (hbl : bits.length = xs.size)
+    (hof : ∀ i (hb : i < bits.length) (hx : i < xs.size), Float.ofBits bits[i] = xs[i])
+    (hok : ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size))
+    (hsz : WordAt view (p + Layout.offSize) xs.size)
+    (hws : WordsAt view (p + Layout.arrayDataOff) ws)
+    (hbox : ∀ i (hw : i < ws.length) (hb : i < bits.length),
+      ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) bits[i].toNat)
+    (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
+      ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
+    (hdisA : ∀ i (hi : i < ws.length),
+      ws[i] + 16 ≤ p ∨ p + (Layout.arrayDataOff + 8 * xs.size) ≤ ws[i]) :
+    ∃ H, EncodesView H roots view ∧ IsArray H p xs := by
+  have hvl : ws.length = (bits.map UInt64.toNat).length := by simp [hl, hbl]
+  obtain ⟨H, hV, hH, hb⟩ := IsArray.boxesView (roots := roots) hvl (hl ▸ hok) (hl ▸ hsz) hws
+    (fun i hw hv => by
+      obtain ⟨h1, h2⟩ := hbox i hw (by simp at hv; exact hv)
+      simp only [List.getElem_map]
+      exact ⟨h1, UInt64.toNat_lt _, h2⟩) hdis (fun i hi => hl ▸ hdisA i hi)
+  refine ⟨H, hV, ⟨?_, _, _, ws, hH, rfl, hl, fun i hw hx => ?_⟩⟩
+  · have := hok; simp only [ObjAddrOK, addrSpace, Layout.arrayDataOff] at this
+    exact ⟨this.1, this.2.1, by omega⟩
+  · have hb' : i < bits.length := by omega
+    refine ⟨bits[i], hof i hb' hx, ?_⟩
+    have := hb i hw (hvl ▸ hw)
+    simpa only [List.getElem_map] using this
+
 end LeanFFI
