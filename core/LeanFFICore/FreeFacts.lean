@@ -201,7 +201,7 @@ theorem blocks_filter_nodup {bs : List (Nat × Nat)} (h : (bs.map (·.1)).Nodup)
 reference, keeps the view consistent. -/
 theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
     {a : Nat} {F : List Nat} {H' : LeanHeap} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
-    (hext : 1 ≤ ext a) (hD : Deletion V.heap a F H') (hB : DeletionBytes V.heap H' F rd rd') :
+    (hext : 1 ≤ ext a) (hD : Deletion V.heap a F H') (hB : DeletionBytes V.blocks V.heap H' F rd rd') :
     ({ V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ F } : AllocView).WF rd' := by
   obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
   have surv : ∀ c o', H' c = some o' → ∃ hd b rc', V.heap c = some (hd, b) ∧ c ∉ F ∧
@@ -225,9 +225,12 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
       (∀ d od od', V.heap d = some od → H' d = some od' → od'.1.rc ≠ od.1.rc → d ≠ c) →
       rd' x = rd x := by
     intro c hd b h hc x h1 h2 hne
-    refine hB.1 x (fun d hd' od hod => ?_) (fun d od od' hod hod' hrc => ?_)
+    refine hB.1 x (fun d hd' od hod => ?_) (fun d hd' n hn => ?_)
+      (fun d od od' hod hod' hrc => ?_)
     · have hdc : d ≠ c := fun e => hc (e ▸ hd')
       rcases hE.2.2 c d _ od h hod (Ne.symm hdc) with h3 | h3 <;> omega
+    · have hdc : c ≠ d := fun e => hc (e ▸ hd')
+      rcases (hblive _ hn).2.1 c _ h hdc with h3 | h3 <;> simp only at h3 <;> omega
     · have hdc := hne d od od' hod hod' hrc
       have := Obj.extent_ge (hE.objAt hod).2.1
       rcases hE.2.2 c d _ od h hod (Ne.symm hdc) with h3 | h3 <;> omega
@@ -244,9 +247,11 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
       subst e'; rw [h] at hod; cases hod
       simp only at h'; rw [h'] at hod'; cases hod'; exact hne' rfl
     · refine hoa.withRc hr (hB.2 c (hd, b) _ h h' hrc) fun x h1 h2 =>
-        hB.1 x (fun d hd' od hod => ?_) (fun d od od' hod hod' hne' => ?_)
+        hB.1 x (fun d hd' od hod => ?_) (fun d hd' n hn => ?_) (fun d od od' hod hod' hne' => ?_)
       · have hdc : d ≠ c := fun e => hc (e ▸ hd')
         rcases hE.2.2 c d _ od h hod (Ne.symm hdc) with h3 | h3 <;> omega
+      · have hdc : c ≠ d := fun e => hc (e ▸ hd')
+        rcases (hblive _ hn).2.1 c _ h hdc with h3 | h3 <;> simp only at h3 <;> omega
       · by_cases hdc : d = c
         · subst hdc; omega
         · have := Obj.extent_ge (hE.objAt hod).2.1
@@ -266,11 +271,11 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
     obtain ⟨oc₀, hc₀, hec, -⟩ := hext' c oc hc
     rw [hec]; exact hpH c oc₀ hc₀
   · simp only [List.mem_filter, decide_eq_true_eq] at hc
-    have hlive := hblive c hc.1
-    simp only [LeanHeap.Live] at hlive ⊢
-    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hlive
-    obtain ⟨rc', -, h''⟩ := hD.survivors c.1 o ho hc.2
-    simp [h'']
+    refine (hblive c hc.1).of_sub (fun o ho => ?_) (fun d o' h' => ?_) fun _ h => h
+    · obtain ⟨rc', -, h''⟩ := hD.survivors c.1 o ho hc.2
+      exact ⟨_, h'', Obj.extent_setRc _ _ _⟩
+    · obtain ⟨o, h, he, -⟩ := hext' d o' h'
+      exact ⟨o, h, he⟩
 
 /-- Every drop keeps the view consistent, under `RCSoundMT` with the
 caller holding the dropped reference. -/
@@ -358,9 +363,9 @@ theorem DecRefCold.toDecRef {a : Nat} {V : AllocView} {rd : ByteReader}
 
 /-- Freeing an object with the right to free it keeps the view
 consistent. -/
-theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p : Nat} {o : Obj}
-    (hV : V.WF rd) (hp : V.heap p = some o)
-    (hno : ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs) (hw : WritesOnly rd rd' p o.extent) :
+theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
+    (hV : V.WF rd) (hn : (p, n) ∈ V.blocks)
+    (hno : ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs) (hw : WritesOnly rd rd' p n) :
     (V.freeObj p).WF rd' := by
   obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
   have hsub : ∀ c oc, (V.heap.erase p) c = some oc → c ≠ p ∧ V.heap c = some oc :=
@@ -372,7 +377,7 @@ theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p : Nat} {o 
     fun q hq => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_⟩
   · obtain ⟨hcp, h⟩ := hsub c oc h
     refine (hE.objAt h).frame fun x h1 h2 => hw x ?_
-    rcases hE.2.2 p c o oc hp h (Ne.symm hcp) with h3 | h3 <;> omega
+    rcases (hblive _ hn).2.1 c oc h hcp with h3 | h3 <;> simp only at h3 <;> omega
   · obtain ⟨hcp, h⟩ := hsub c oc h
     have hrp : r ≠ p := fun e => hno c oc h (e ▸ hr)
     have := hE.2.1 c oc h r hr
@@ -381,17 +386,18 @@ theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p : Nat} {o 
   · obtain ⟨h0, hok, hpH, hpP⟩ := hb q hq
     exact ⟨h0, hok, fun c oc h => hpH c oc (hsub c oc h).2, hpP⟩
   · simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq] at hc
-    have := hblive c hc.1
-    simpa [LeanHeap.Live, AllocView.freeObj, LeanHeap.erase, hc.2] using this
+    refine (hblive c hc.1).of_sub (fun o ho => ⟨o, ?_, rfl⟩) (fun d o' h' => ?_) fun _ h => h
+    · simpa [AllocView.freeObj, LeanHeap.erase, hc.2] using ho
+    · exact ⟨o', (hsub d o' h').2, rfl⟩
 
 /-- `lean_free_object` and the free of an object's block, with the right
 to free, keep the view consistent. -/
 theorem AllocView.WF.freeObject {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
     {p : Nat} (hV : V.WF rd) (hr : FreeRight V ext own p) (h : FreeObject p V rd (.ok (V', rd'))) :
     V'.WF rd' := by
-  obtain ⟨o, ho, rfl, hw⟩ := h
+  obtain ⟨o, n, ho, hn, rfl, hw⟩ := h
   obtain ⟨-, -, o', ho', -, hno⟩ := hr
-  exact hV.freeObj ho hno hw
+  exact hV.freeObj hn hno hw
 
 /-- Freeing a pending block keeps the view consistent. -/
 theorem AllocView.WF.freePending {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
@@ -399,7 +405,9 @@ theorem AllocView.WF.freePending {V : AllocView} {rd rd' : ByteReader} {p n : Na
     ({ V with pending := V.pending.erase (p, n) } : AllocView).WF rd' := by
   obtain ⟨hE, hnd, hb, hbl⟩ := hV
   obtain ⟨-, -, hpH, -⟩ := hb _ hp
-  refine ⟨hE.writesOnly hw hpH, hnd.erase _, fun q hq => ?_, hbl⟩
+  refine ⟨hE.writesOnly hw hpH, hnd.erase _, fun q hq => ?_, hbl.1, fun b hb' =>
+    (hbl.2 b hb').of_sub (fun o ho => ⟨o, ho, rfl⟩) (fun c o h => ⟨o, h, rfl⟩)
+      fun _ h => List.mem_of_mem_erase h⟩
   obtain ⟨h0, hok, hqH, hqP⟩ := hb q (List.mem_of_mem_erase hq)
   exact ⟨h0, hok, hqH, fun c hc hne => hqP c (List.mem_of_mem_erase hc) hne⟩
 
@@ -409,7 +417,7 @@ theorem AllocView.WF.miFree {V V' : AllocView} {rd rd' : ByteReader} {ext own : 
     {p : Nat} {sz : Option Nat} (hV : V.WF rd) (hpre : MiFreePre V ext own p sz) (h : MiFree p V rd (.ok (V', rd'))) : V'.WF rd' := by
   rcases h with ⟨n, hp, rfl, hw⟩ | h
   · exact hV.freePending hp hw
-  · obtain ⟨o, ho, rfl, hw⟩ := h
+  · obtain ⟨o, n', ho, hn', rfl, hw⟩ := h
     rcases hpre with ⟨n, hn, -⟩ | ⟨hr, -⟩
     · obtain ⟨-, -, hpH, -⟩ := hV.2.2.1 _ hn
       have := hpH p o ho
@@ -417,7 +425,7 @@ theorem AllocView.WF.miFree {V V' : AllocView} {rd rd' : ByteReader} {ext own : 
       have := (hV.2.2.1 _ hn).1
       simp at *; omega
     · obtain ⟨-, -, o', ho', -, hno⟩ := hr
-      exact hV.freeObj ho hno hw
+      exact hV.freeObj hn' hno hw
 
 /-! ## Fresh objects and copies -/
 
@@ -454,7 +462,7 @@ theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteRea
     (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : ∀ x ∈ o.2.refs, V.heap.Live x) : (V.addObj r o).WF rd₁ ∧ V.heap r = none := by
   obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
-  obtain ⟨-, -, -, hH, hP⟩ := hf
+  obtain ⟨-, -, -, hH, hP, hPB⟩ := hf
   have h8 := Obj.extent_ge ho.2.1
   have hrnone : V.heap r = none := by
     cases h : V.heap r with
@@ -490,10 +498,23 @@ theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteRea
       · exact .inl h3
     · exact hqH c oc h
   · obtain ⟨b, hbm, hbr⟩ := List.mem_map.mp hm
-    have := hblive b hbm; rw [hbr] at this; simp [LeanHeap.Live, hrnone] at this
-  · rcases List.mem_cons.mp hc with rfl | hc
-    · simp [AllocView.addObj, LeanHeap.Live, LeanHeap.set]
-    · exact hlive c.1 (hblive c hc)
+    have := (hblive b hbm).live; rw [hbr] at this; simp [LeanHeap.Live, hrnone] at this
+  · rcases List.mem_cons.mp hc with rfl | hcm
+    · refine ⟨⟨o, by simp [AllocView.addObj, LeanHeap.set], Nat.le_refl _⟩,
+        fun c oc h hcr => ?_, fun q hq => hP q hq⟩
+      rcases hset c oc h with ⟨e, -⟩ | ⟨-, h⟩
+      · exact absurd e hcr
+      · exact hH c oc h
+    · have hbr : c.1 ≠ r := fun e => by
+        have := (hblive c hcm).live; rw [e] at this; simp [LeanHeap.Live, hrnone] at this
+      refine (hblive c hcm).transfer (fun o' ho' => ⟨o', ?_, rfl⟩) (fun d od h _ => ?_)
+        fun q hq => .inl hq
+      · simpa [AllocView.addObj, LeanHeap.set, hbr] using ho'
+      · rcases hset d od h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+        · rcases hPB c hcm with h3 | h3
+          · exact .inr (.inr h3)
+          · exact .inr (.inl h3)
+        · exact .inl ⟨od, h, rfl⟩
 
 /-- Nothing in the heap refers to `r`. -/
 def NoRefsTo (H : LeanHeap) (r : Nat) : Prop := ∀ c o, H c = some o → r ∉ o.2.refs

@@ -75,21 +75,33 @@ structure AllocView where
 allocator-backed. -/
 def AllocView.ofHeap (H : LeanHeap) : AllocView := ⟨H, [], []⟩
 
-/-- The `n` bytes from `p` overlap no object and no pending block. -/
+/-- The `n` bytes from `p` overlap no object, no pending block and no
+object's allocator block. -/
 def AllocView.Apart (V : AllocView) (p n : Nat) : Prop :=
   (∀ a o, V.heap a = some o → p + n ≤ a ∨ a + o.extent ≤ p) ∧
-  ∀ b ∈ V.pending, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p
+  (∀ b ∈ V.pending, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p) ∧
+  ∀ b ∈ V.blocks, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p
+
+/-- An object's allocator block `b` (address, size) is consistent with
+`V`: it holds a live object within its size, and its whole range is
+apart from every other object and every pending block (so the ranges of
+two blocks are apart too). -/
+def AllocView.BlockOK (V : AllocView) (b : Nat × Nat) : Prop :=
+  (∃ o, V.heap b.1 = some o ∧ o.extent ≤ b.2) ∧
+  (∀ c oc, V.heap c = some oc → c ≠ b.1 → b.1 + b.2 ≤ c ∨ c + oc.extent ≤ b.1) ∧
+  ∀ q ∈ V.pending, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1
 
 /-- `V` is consistent with `rd`: the heap is encoded, the pending
 blocks are nonempty, distinct, at object addresses, and apart from each
 other and from the heap's objects, and the allocator-backed objects are
-distinct objects of the heap. -/
+distinct objects of the heap, each block apart from everything else
+(`BlockOK`). -/
 def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
   Encodes V.heap rd ∧ V.pending.Nodup ∧
   (∀ b ∈ V.pending, 0 < b.2 ∧ ObjAddrOK b.1 b.2 ∧
     (∀ a o, V.heap a = some o → b.1 + b.2 ≤ a ∨ a + o.extent ≤ b.1) ∧
     ∀ c ∈ V.pending, c ≠ b → b.1 + b.2 ≤ c.1 ∨ c.1 + c.2 ≤ b.1) ∧
-  (V.blocks.map (·.1)).Nodup ∧ ∀ b ∈ V.blocks, V.heap.Live b.1
+  (V.blocks.map (·.1)).Nodup ∧ ∀ b ∈ V.blocks, V.BlockOK b
 
 /-- What an adapter supplies about storage: `Fresh p n` says the `n`
 bytes from `p` are fresh writable storage, apart from everything the
@@ -316,11 +328,14 @@ structure Deletion (H : LeanHeap) (a : Nat) (F : List Nat) (H' : LeanHeap) : Pro
   absent : ∀ c, H c = none → H' c = none
 
 /-- The caller-visible bytes after a deletion: only the freed objects'
-storage (which `mi_free` and the deletion worklist overwrite, and which
-the caller may no longer read) and the `m_rc` field of each surviving
-object whose count changed, which then holds the new count. -/
-def DeletionBytes (H H' : LeanHeap) (F : List Nat) (rd rd' : ByteReader) : Prop :=
+storage (their whole allocator blocks `blocks`, which `mi_free` and the
+deletion worklist overwrite, and which the caller may no longer read)
+and the `m_rc` field of each surviving object whose count changed,
+which then holds the new count. -/
+def DeletionBytes (blocks : List (Nat × Nat)) (H H' : LeanHeap) (F : List Nat)
+    (rd rd' : ByteReader) : Prop :=
   (∀ x, (∀ c ∈ F, ∀ o, H c = some o → x < c ∨ c + o.extent ≤ x) →
+      (∀ c ∈ F, ∀ n, (c, n) ∈ blocks → x < c ∨ c + n ≤ x) →
       (∀ c o o', H c = some o → H' c = some o' → o'.1.rc ≠ o.1.rc → x < c ∨ c + 4 ≤ x) →
       rd' x = rd x) ∧
   ∀ c o o', H c = some o → H' c = some o' → o'.1.rc ≠ o.1.rc → BytesAt rd' c (rcBytes o'.1.rc)
@@ -339,7 +354,7 @@ def DropBy (f : Int → Option Int) (a : Nat) (V : AllocView) (rd : ByteReader) 
     | some rc' => if rc' = o.1.rc then V' = V ∧ rd' = rd else RcUpdate (fun _ => rc') a V rd V' rd'
     | none => ∃ F H', Deletion V.heap a F H' ∧
         V' = { V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ F } ∧
-        DeletionBytes V.heap H' F rd rd'
+        DeletionBytes V.blocks V.heap H' F rd rd'
 
 /-- The invocation owns a reference to `p` (PLAN.md, *RC discipline*):
 `ext` counts every reference held outside the heap, by every frame
@@ -421,14 +436,15 @@ kind, whose block was allocated with the size the free derives
 def FreeObjectPre (V : AllocView) (ext own : Nat → Nat) (p : Nat) : Prop :=
   FreeRight V ext own p ∧ ∃ o, V.heap p = some o ∧ FreeObjectKind o.2 ∧ AllocBacked V p o
 
-/-- `lean_free_object(o)`, and `mi_free` or `mi_free_size(o, extent)` of
-an object's block: the block is freed, and only its bytes may change.
-Nothing else is touched; the references the object held are the
-caller's to account for. -/
+/-- `lean_free_object(o)`, and `mi_free` or `mi_free_size` of an object's
+block: the block (its whole recorded range) is freed, and only its bytes
+may change. Nothing else is touched; the references the object held are
+the caller's to account for. -/
 def FreeObject (p : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (AllocView × ByteReader) → Prop
   | .abort => False
-  | .ok (V', rd') => ∃ o, V.heap p = some o ∧ V' = V.freeObj p ∧ WritesOnly rd rd' p o.extent
+  | .ok (V', rd') => ∃ o n, V.heap p = some o ∧ (p, n) ∈ V.blocks ∧ V' = V.freeObj p ∧
+    WritesOnly rd rd' p n
 
 /-- `mi_free(p)` and `mi_free_size(p, n)` (PLAN.md, *Runtime contracts*):
 the base of a pending block of the toolchain's mimalloc (a raw block the
@@ -588,17 +604,20 @@ def ArrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteRe
   ∃ o, V.heap a = some o ∧
     if o.1.rc = 1 then out = .ok (a, V, rd) else CopyExpandArray E a false V rd out
 
-/-- `lean_sarray_ensure_exclusive(a)`'s domain: an exclusive `a` is
-returned; any other is copied at its capacity, in that copy's domain. -/
+/-- `lean_sarray_ensure_exclusive(a)`'s domain: the invocation owns its
+reference to `a` (the result is that reference: an exclusive `a` is
+returned as is, with no count change, lean.h:1282-1285, so a borrowed
+one would hand over the caller's sole reference); any `a` that is not
+exclusive is copied at its capacity, in that copy's domain. -/
 def SarrayEnsureExclusivePre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
-  ∃ o, V.heap a = some o ∧ (o.1.rc ≠ 1 → CopySarrayPre ext own a o.2.capacity V)
+  OwnsRef V ext own a ∧ ∃ o, V.heap a = some o ∧ (o.1.rc ≠ 1 → CopySarrayPre ext own a o.2.capacity V)
 
 /-- `lean_string_ensure_exclusive(s)`'s domain, likewise. -/
 def StringEnsureExclusivePre (ext own : Nat → Nat) (s : Nat) (V : AllocView) : Prop :=
-  ∃ o, V.heap s = some o ∧ (o.1.rc ≠ 1 → CopyStringPre ext own s o.2.capacity V)
+  OwnsRef V ext own s ∧ ∃ o, V.heap s = some o ∧ (o.1.rc ≠ 1 → CopyStringPre ext own s o.2.capacity V)
 
 /-- `lean_ensure_exclusive_array(a)`'s domain, likewise. -/
 def ArrayEnsureExclusivePre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
-  ∃ o, V.heap a = some o ∧ (o.1.rc ≠ 1 → CopyExpandArrayPre ext own a false V)
+  OwnsRef V ext own a ∧ ∃ o, V.heap a = some o ∧ (o.1.rc ≠ 1 → CopyExpandArrayPre ext own a false V)
 
 end LeanFFI

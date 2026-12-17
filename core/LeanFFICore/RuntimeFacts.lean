@@ -19,13 +19,63 @@ the 32-bit range.
 
 namespace LeanFFI
 
+/-! ## Allocator blocks -/
+
+/-- A block stays consistent across a step that keeps its object (with
+its extent), and whose other objects and pending blocks are old ones
+(with their extents) or apart from it. -/
+theorem AllocView.BlockOK.transfer {V V' : AllocView} {b : Nat × Nat} (h : V.BlockOK b)
+    (hself : ∀ o, V.heap b.1 = some o → ∃ o', V'.heap b.1 = some o' ∧ o'.extent = o.extent)
+    (hobj : ∀ c oc', V'.heap c = some oc' → c ≠ b.1 →
+      (∃ oc, V.heap c = some oc ∧ oc'.extent = oc.extent) ∨ b.1 + b.2 ≤ c ∨ c + oc'.extent ≤ b.1)
+    (hpend : ∀ q ∈ V'.pending, q ∈ V.pending ∨ b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1) :
+    V'.BlockOK b := by
+  obtain ⟨⟨o, ho, hle⟩, hO, hP⟩ := h
+  obtain ⟨o', ho', he⟩ := hself o ho
+  refine ⟨⟨o', ho', he ▸ hle⟩, fun c oc' hc hne => ?_, fun q hq => ?_⟩
+  · rcases hobj c oc' hc hne with ⟨oc, hc0, he'⟩ | h
+    · rw [he']; exact hO c oc hc0 hne
+    · exact h
+  · rcases hpend q hq with h | h
+    · exact hP q h
+    · exact h
+
+/-- A block stays consistent across a step whose objects are old ones,
+with their extents, keeping the block's own, and whose pending blocks
+are old ones. -/
+theorem AllocView.BlockOK.of_sub {V V' : AllocView} {b : Nat × Nat} (h : V.BlockOK b)
+    (hself : ∀ o, V.heap b.1 = some o → ∃ o', V'.heap b.1 = some o' ∧ o'.extent = o.extent)
+    (hsub : ∀ c o', V'.heap c = some o' → ∃ o, V.heap c = some o ∧ o'.extent = o.extent)
+    (hpend : ∀ q ∈ V'.pending, q ∈ V.pending) : V'.BlockOK b :=
+  h.transfer hself (fun c o' hc _ => .inl (hsub c o' hc)) fun q hq => .inl (hpend q hq)
+
+theorem AllocView.BlockOK.live {V : AllocView} {b : Nat × Nat} (h : V.BlockOK b) :
+    V.heap.Live b.1 := by
+  obtain ⟨⟨o, ho, -⟩, -⟩ := h; simp [LeanHeap.Live, ho]
+
+/-- In a consistent view, the ranges of two recorded blocks at
+different addresses are apart. -/
+theorem AllocView.WF.blocks_apart {V : AllocView} {rd : ByteReader} (hV : V.WF rd)
+    {b c : Nat × Nat} (hb : b ∈ V.blocks) (hc : c ∈ V.blocks) (hne : b.1 ≠ c.1) :
+    b.1 + b.2 ≤ c.1 ∨ c.1 + c.2 ≤ b.1 := by
+  obtain ⟨⟨ob, hob, -⟩, hbO, -⟩ := hV.2.2.2.2 b hb
+  obtain ⟨⟨oc, hoc, -⟩, hcO, -⟩ := hV.2.2.2.2 c hc
+  have := Obj.extent_ge (hV.1.objAt hob).2.1
+  have := Obj.extent_ge (hV.1.objAt hoc).2.1
+  rcases hbO c.1 oc hoc (Ne.symm hne) with h | h
+  · exact .inl h
+  · rcases hcO b.1 ob hob hne with h' | h'
+    · exact .inr h'
+    · omega
+
 /-! ## Allocation -/
 
 theorem AllocView.WF.allocated {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {n p : Nat} (hV : V.WF rd) (h : V.Allocated E rd n p V' rd') : V'.WF rd' := by
-  obtain ⟨hn, -, hok, ⟨hH, hP⟩, rfl, hw⟩ := h
-  obtain ⟨hE, hnd, hb, hbl⟩ := hV
-  refine ⟨hE.writesOnly hw hH, ?_, ?_, hbl⟩
+  obtain ⟨hn, -, hok, ⟨hH, hP, hB⟩, rfl, hw⟩ := h
+  obtain ⟨hE, hnd, hb, hbnd, hbl⟩ := hV
+  refine ⟨hE.writesOnly hw hH, ?_, ?_, hbnd, fun b hbm => (hbl b hbm).transfer
+    (fun o ho => ⟨o, ho, rfl⟩) (fun c oc' hc _ => .inl ⟨oc', hc, rfl⟩) fun q hq => ?_⟩
   · refine List.nodup_cons.mpr ⟨fun hm => ?_, hnd⟩
     rcases hP _ hm with h | h <;> simp at h <;> omega
   · intro b hbm
@@ -43,6 +93,11 @@ theorem AllocView.WF.allocated {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byt
         · exact .inr h
         · exact .inl h
       · exact hbP c hc hne
+  · rcases List.mem_cons.mp hq with rfl | hq
+    · rcases hB b hbm with h | h
+      · exact .inr (.inr h)
+      · exact .inr (.inl h)
+    · exact .inl hq
 
 /-! ## Publishing -/
 
@@ -67,11 +122,8 @@ theorem AllocView.WF.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Ob
   refine ⟨⟨fun a o' h => ?_, fun a o' h r hr => ?_, fun a b oa ob ha hb' hne => ?_⟩, hnd.erase _,
     fun c hc => ?_, List.nodup_cons.mpr ⟨fun hm => by
       obtain ⟨b, hbm, hbp⟩ := List.mem_map.mp hm
-      have := hblive b hbm; rw [hbp] at this; simp [LeanHeap.Live, hpnone] at this, hbnd⟩,
-      fun b hbm => by
-      rcases List.mem_cons.mp hbm with rfl | hbm
-      · simp [LeanHeap.Live, AllocView.publish]
-      · exact hlive b.1 (hblive b hbm)⟩
+      have := (hblive b hbm).live; rw [hbp] at this; simp [LeanHeap.Live, hpnone] at this, hbnd⟩,
+      fun b hbm => ?_⟩
   · simp only [AllocView.publish] at h
     split at h
     · cases h; subst a; exact ho
@@ -102,6 +154,28 @@ theorem AllocView.WF.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Ob
       · exact .inl h
       · exact .inr h
     · exact hcH a o' h
+  · rcases List.mem_cons.mp hbm with rfl | hbm
+    · refine ⟨⟨o, by simp [AllocView.publish], Nat.le_refl _⟩, fun c oc h hne => ?_, fun q hq => ?_⟩
+      · simp only [AllocView.publish] at h
+        split at h
+        · exact absurd (by assumption) hne
+        · rcases hpH c oc h with h | h
+          · exact .inl h
+          · exact .inr h
+      · have hq' := (hnd.mem_erase_iff).mp hq
+        exact hpP q hq'.2 hq'.1
+    · have hbp : b.1 ≠ p := fun e => by
+        have := (hblive b hbm).live; rw [e] at this; simp [LeanHeap.Live, hpnone] at this
+      refine (hblive b hbm).transfer (fun o' h => ⟨o', by simp [AllocView.publish, hbp, h], rfl⟩)
+        (fun c oc' h hne => ?_) fun q hq => .inl (List.mem_of_mem_erase hq)
+      simp only [AllocView.publish] at h
+      split at h
+      · next e =>
+        cases h; rw [e]
+        rcases (hblive b hbm).2.2 _ hp with h | h
+        · exact .inr (.inl h)
+        · exact .inr (.inr h)
+      · exact .inl ⟨oc', h, rfl⟩
 
 /-! ## Count updates -/
 
@@ -181,7 +255,7 @@ theorem AllocView.WF.rcUpdate {V V' : AllocView} {rd rd' : ByteReader} {f : Int 
     fun c oc hc hne x h1 h2 => hw x (by
       rcases hE.2.2 a c _ _ ha hc (Ne.symm hne) with h | h <;> omega)
   refine ⟨⟨fun c o h => ?_, fun c o h r hr' => ?_, fun c d oc od hc hd' hne => ?_⟩, hnd, ?_,
-    hbnd, fun c hc => setRc_live.mpr (hblive c hc)⟩
+    hbnd, fun b hb => (hblive b hb).of_sub (fun o h => ?_) (fun c o' h => ?_) fun _ h => h⟩
   · obtain ⟨o₀, h₀, hb₀, he₀, hne₀⟩ := setRc_some h
     by_cases hca : c = a
     · subst hca
@@ -203,6 +277,12 @@ theorem AllocView.WF.rcUpdate {V V' : AllocView} {rd rd' : ByteReader} {f : Int 
     refine ⟨h0, hok, fun c oc hc => ?_, hpP⟩
     obtain ⟨oc₀, hc₀, -, hec, -⟩ := setRc_some hc
     rw [hec]; exact hpH c oc₀ hc₀
+  · simp only [LeanHeap.setRc]
+    split
+    · next e => rw [← e, h]; exact ⟨_, rfl, Obj.extent_setRc _ _ _⟩
+    · exact ⟨o, h, rfl⟩
+  · obtain ⟨o₀, h₀, -, he, -⟩ := setRc_some h
+    exact ⟨o₀, h₀, he⟩
 
 /-! ## Counts -/
 
@@ -344,7 +424,8 @@ theorem allocCtor_satisfiable (E : RuntimeEnv) (tag n ssz : Nat) (hn : n ≤ Lay
   have hbs : bs.length = sz := by simp [bs, hdrBytes_length]; omega
   refine ⟨_, writeBytes rd 8 bs, ⟨by omega, hE, ?_, ?_, rfl, by have := writeBytes_writesOnly rd 8 bs; rwa [hbs] at this⟩, ?_, ?_⟩
   · refine ⟨by decide, by decide, ?_⟩; simp only [addrSpace]; omega
-  · exact ⟨fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap]⟩
+  · exact ⟨fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap],
+      by simp [AllocView.ofHeap]⟩
   · exact (BytesAt.append.mp (writeBytes_bytesAt rd 8 bs)).1
   · intro hpad i hi
     have h16 : 16 ≤ sz := by
