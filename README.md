@@ -7,7 +7,9 @@ Lean definitions and follow Lean's reference-counting discipline. It covers C co
 there, and clang and the frontend's C printer are trusted; at the `lvcc` level `lean-cc`'s
 correctness theorem carries it to the bytes of an image that passed the image check, except for
 an entry the image accepts only with safety evidence, which has no functional guarantee there
-(`verified_extern`'s safety-only marking, at both levels).
+(`verified_extern`'s safety-only marking, at both levels). Even a fully certified entry's result
+is guaranteed only under the stack condition of PLAN.md (a stack-bound certificate and entry
+headroom); without it, `toImage` permits a witnessed stack-exhaustion fault.
 
 It has two Lake packages, in the directories `core/` and `c/`:
 - `leanffi_core` (in `core/`) has no C dependency. It holds the heap model, object layouts, `LeanRepr`, the RC
