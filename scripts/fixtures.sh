@@ -179,7 +179,7 @@ for m in payload size cssz pointer tag rec-tag nul scalar; do
 done
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
-"$tc/bin/leanc" "$work/contracts.o" -o "$work/contracts"
+"$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts"
 "$work/contracts" > "$work/contracts.txt"
 lake build contractcheck >/dev/null
 .lake/build/bin/contractcheck "$work/contracts.txt"
@@ -189,6 +189,38 @@ cmp -s "$work/contracts.txt" "$work/contracts-mut.txt" && { echo "contracts self
 if .lake/build/bin/contractcheck "$work/contracts-mut.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a wrong count was not reported"; exit 1
 fi
+# Milestone 4: a wrong deletion, free size, copy or element count must be
+# reported. Each mutation edits the first record matching its prefix.
+python3 -I - "$work" <<'PY'
+import sys
+work = sys.argv[1]
+lines = open(f"{work}/contracts.txt").read().split("\n")
+def mutate(name, prefix, f):
+    out, done = [], False
+    for l in lines:
+        if not done and l.startswith(prefix):
+            m = f(l); assert m != l, name; l = m; done = True
+        out.append(l)
+    assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+def field(i, g):
+    return lambda l: " ".join(g(p) if j == i else p for j, p in enumerate(l.split(" ")))
+# a survivor's count, the free order (the shared node before its second
+# drop), a free size, a node left unfreed, the copy's bytes, an element's
+# count, and lean_free_object's size
+mutate("survivor", "del dec c.1.0.n1.n2.s5", field(4, lambda p: p.replace("1.1", "1.2")))
+mutate("order", "del dec c.1.0.n1.n2,c.1.0.n3", field(3, lambda p: "0.-,2.-,3.-,1.-,4.1b"))
+mutate("size", "del dec c.1.0.n1.n2.s5", field(3, lambda p: p.replace("2.20", "2.28")))
+mutate("unfreed", "del dec a.1.3", field(3, lambda p: p.rsplit(",", 1)[0]))
+mutate("copybytes", "copy s c 2 1 ", field(8, lambda p: p[:-2] + "00"))
+mutate("elemcount", "carray c 2 ", field(11, lambda p: p.replace("1.2.4", "1.2.3")))
+mutate("fobj", "fobj s 7", field(3, lambda p: "0.20"))
+PY
+for m in survivor order size unfreed copybytes elemcount fobj; do
+  if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
+    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+done
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
-echo "fixtures self-test: corruptions reported, m_rc ignored"
+echo "fixtures self-test: corruptions and contract mutations reported, m_rc ignored"

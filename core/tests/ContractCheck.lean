@@ -11,7 +11,9 @@ import LeanFFICore
 checks each runtime call against the model: counts against `incRefN`,
 `decRef` and `decRefCold`, `lean_alloc_ctor`'s header and padding word against
 `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
-`AllocObject`.
+`AllocObject`; deletions against `Deletion` and the free sizes of
+`FreeObject`; and copies against `CopySarray`, `CopyString`,
+`CopyExpandArray` and the `ensure_exclusive` contracts.
 -/
 
 open LeanFFI
@@ -27,6 +29,163 @@ def hexBytes (s : String) : Option (List UInt8) :=
   if s.length % 2 != 0 then none else
   (List.range (s.length / 2)).mapM fun i =>
     (hexVal ((s.drop (2 * i)).take 2).toString).map UInt8.ofNat
+
+/-! ## Graphs, deletions and copies -/
+
+/-- The model address of node `i` of a record. -/
+def nodeAddr (i : Nat) : Nat := 4096 * (i + 1)
+
+/-- A field: `nI` node `I`, `sW` the tagged scalar `W`. -/
+def parseField (s : String) : Option Nat :=
+  if s.startsWith "n" then (s.drop 1).toString.toNat?.map nodeAddr
+  else if s.startsWith "s" then hexVal (s.drop 1).toString
+  else none
+
+/-- The object a fixture builds for a node (contracts.c, `mk`): a
+constructor of tag 0 with its fields, an array, a byte array holding
+`abc` (up to its capacity), or the string `hi`. -/
+def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj :=
+  match kind with
+  | "c" => some (⟨rc, 0, fs.length, 0⟩, .ctor fs [])
+  | "a" => some (⟨rc, 0, 0, Layout.tagArray⟩, .array cap fs)
+  | "s" => some (⟨rc, 0, 1, Layout.tagScalarArray⟩, .sarray cap ([97, 98, 99].take cap))
+  | "t" => some (⟨rc, 0, 0, Layout.tagString⟩, .string cap 2 [104, 105])
+  | _ => none
+
+def parseNode (s : String) : Option Obj :=
+  match s.splitOn "." with
+  | k :: rc :: cap :: fs => do
+    let rc ← rc.toInt?
+    let cap ← hexVal cap
+    let fs ← fs.mapM parseField
+    nodeObj k rc cap fs
+  | _ => none
+
+/-- A `-`-or-`,`-separated list. -/
+def parseList {α : Type} (s : String) (f : String → Option α) : Option (List α) :=
+  if s == "-" then some [] else (s.splitOn ",").mapM f
+
+/-- A free: the node and the size passed to `mi_free_size` (`none` for
+`mi_free`). -/
+def parseFree (s : String) : Option (Nat × Option Nat) :=
+  match s.splitOn "." with
+  | [i, "-"] => i.toNat?.map (·, none)
+  | [i, sz] => do pure (← i.toNat?, some (← hexVal sz))
+  | _ => none
+
+/-- How the runtime frees an object's block (`FreeObject`, `MiFree`):
+`lean_free_small_object` (`mi_free`, no size) for a constructor, else
+`lean_dealloc` with the extent. -/
+def freeSize (o : Obj) : Option Nat :=
+  match o.2 with
+  | .ctor .. => none
+  | _ => some o.extent
+
+/-- Check a `del` record against `DropBy`: when the count primitive frees
+the root, the logged frees `F` must satisfy each field of `Deletion`
+(the heap after is the logged counts of the other nodes) and each block
+must be freed with the size `FreeObject` gives; otherwise nothing is
+freed and the root's count is the primitive's. -/
+def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
+    (after : List (Nat × Int)) : Option String := Id.run do
+  let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  let a := nodeAddr 0
+  let some root := nodes.head? | return some "del: no nodes"
+  let f := if call == "cold" then decRefCold else decRef
+  if call == "cold" && !(root.1.rc == 1 || root.1.rc < 0) then
+    return some "del cold: outside DecRefColdPre"
+  let F := frees.map fun p => nodeAddr p.1
+  let rcAfter (i : Nat) : Option Int := (after.find? (·.1 == i)).map (·.2)
+  match f root.1.rc with
+  | some rc' =>
+    if !frees.isEmpty then return some "del: frees where the count survives"
+    if rcAfter 0 != some rc' then return some s!"del: root count {rcAfter 0}, model {rc'}"
+    return none
+  | none =>
+  unless F.Nodup do return some "del: a block freed twice"
+  unless F.head? == some a do return some "del: the first free is not the root"
+  for i in List.range F.length do
+    let c := F[i]!
+    let some o := H c | return some s!"del: freed a block that is not a node"
+    unless decN o.1.rc (edgesFrom H (F.take i) c + if c = a then 1 else 0) == none do
+      return some s!"del: node {c / 4096 - 1} freed before its drops exhaust its count"
+  for (i, sz) in frees do
+    let some o := nodes[i]? | return some "del: bad node"
+    unless sz == freeSize o do return some s!"del: node {i} freed with size {sz}, model {freeSize o}"
+  for i in List.range nodes.length do
+    let c := nodeAddr i
+    let o := nodes[i]!
+    if F.contains c then
+      if (rcAfter i).isSome then return some s!"del: node {i} freed and counted"
+    else
+      match decN o.1.rc (edgesFrom H F c), rcAfter i with
+      | some rc', some r => unless rc' == r do return some s!"del: node {i} count {r}, model {rc'}"
+      | none, _ => return some s!"del: node {i} survives, but its drops exhaust its count"
+      | some rc', none => return some s!"del: node {i} has no count, model {rc'}"
+  return none
+
+/-- The bytes `s` at `base`, then `extra`. -/
+def readerAt (base : Nat) (bs : List UInt8) : ByteReader := fun x =>
+  if base ≤ x then bs[x - base]? else none
+
+/-- Check the argument's fate after a copy: the drop `lean_dec` of a
+count `rc` (`DecRef`): freed with its size, or its new count. -/
+def checkDrop (what : String) (o : Obj) (frees inrc : String) : Option String :=
+  match decRef o.1.rc with
+  | some rc' => if frees == "-" && inrc == toString rc' then none
+    else some s!"{what}: argument {inrc} {frees}, model count {rc'}"
+  | none =>
+    let sz := match freeSize o with | some n => String.ofList (Nat.toDigits 16 n) | none => "-"
+    if inrc == "F" && frees == s!"0.{sz}" then none
+    else some s!"{what}: argument {inrc} {frees}, model freed with size {sz}"
+
+def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat) (res frees inrc : String) :
+    Option String := Id.run do
+  let what := s!"copy {k} {call} {rc}"
+  let (inp, out) : Obj × Obj :=
+    if k == "s" then
+      let h : ObjHdr := ⟨rc, 0, other, Layout.tagScalarArray⟩
+      let data := (List.range sz).map fun i => UInt8.ofNat (37 * i + 5)
+      ((h, .sarray cap0 data), copySarrayObj h cap data)
+    else
+      let h : ObjHdr := ⟨rc, 0, other, Layout.tagString⟩
+      let data := (List.range (sz - 1)).map fun i => UInt8.ofNat (97 + i)
+      ((h, .string cap0 (sz - 1) data), copyStringObj h cap (sz - 1) data)
+  -- `ensure_exclusive` returns an exclusive argument
+  if call == "e" && rc == 1 then
+    return if res == "same" && frees == "-" && inrc == "1" then none
+      else some s!"{what}: exclusive, but {res} {frees} {inrc}"
+  if res == "same" then return some s!"{what}: not copied"
+  let some bs := hexBytes res | return some s!"{what}: bad bytes"
+  unless decide (ObjAt (readerAt 4096 bs) 4096 out) do
+    return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
+  checkDrop what inp frees inrc
+
+def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elems : List Nat)
+    (res same frees inrc : String) (ercs : List (Nat × Int × Int)) : Option String := Id.run do
+  let what := s!"carray {call} {rc}"
+  let h : ObjHdr := ⟨rc, 0, other, Layout.tagArray⟩
+  let inp : Obj := (h, .array cap0 elems)
+  let unchanged := ercs.all fun (_, b, a) => b == a
+  if call == "e" && rc == 1 then
+    return if res == "same" && frees == "-" && inrc == "1" && unchanged then none
+      else some s!"{what}: exclusive, but {res} {frees} {inrc}"
+  if res == "same" then return some s!"{what}: not copied"
+  let out := copyArrayObj h (expandCap cap0 exp) elems
+  let some bs := hexBytes res | return some s!"{what}: bad bytes"
+  unless same == "1" do return some s!"{what}: the copy's elements differ"
+  let bs := bs ++ elems.flatMap (leBytes 8)
+  unless decide (ObjAt (readerAt 4096 bs) 4096 out) do
+    return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
+  if rc == 1 then
+    -- the elements' references move to the copy; `a`'s block is freed
+    let sz := String.ofList (Nat.toDigits 16 inp.extent)
+    return if frees == s!"0.{sz}" && inrc == "F" && unchanged then none
+      else some s!"{what}: exclusive argument {inrc} {frees}"
+  for (i, b, a) in ercs do
+    unless a == incIter b (elems.count (nodeAddr i)) do
+      return some s!"{what}: element {i} count {a}, model {incIter b (elems.count (nodeAddr i))}"
+  checkDrop what inp frees inrc
 
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
@@ -67,6 +226,35 @@ def checkLine (line : String) : Option String :=
     match hexVal w with
     | some w => if decide (IsScalar w) then none else some s!"incscalar {w}: not a tagged scalar"
     | none => some s!"bad line {line}"
+  | ["del", call, nodes, frees, after] =>
+    match parseList nodes parseNode, parseList frees parseFree,
+      parseList after fun s => match s.splitOn "." with
+        | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
+        | _ => none with
+    | some nodes, some frees, some after => checkDel call nodes frees after
+    | _, _, _ => some s!"bad line {line}"
+  | ["copy", k, call, rc, other, cap0, sz, cap, res, frees, inrc] =>
+    match rc.toInt?, hexVal other, hexVal cap0, hexVal sz, hexVal cap with
+    | some rc, some other, some cap0, some sz, some cap =>
+      checkCopy k call rc other cap0 sz cap res frees inrc
+    | _, _, _, _, _ => some s!"bad line {line}"
+  | ["carray", call, rc, other, cap0, exp, elems, res, same, frees, inrc, ercs] =>
+    match rc.toInt?, hexVal other, hexVal cap0, parseList elems parseField,
+      parseList ercs fun s => match s.splitOn "." with
+        | [i, b, a] => do pure (← i.toNat?, ← b.toInt?, ← a.toInt?)
+        | _ => none with
+    | some rc, some other, some cap0, some elems, some ercs =>
+      checkCArray call rc other cap0 (exp == "1") elems res same frees inrc ercs
+    | _, _, _, _, _ => some s!"bad line {line}"
+  | ["fobj", k, n, frees] =>
+    match hexVal n, parseList frees parseFree with
+    | some n, some [(0, sz)] =>
+      let fields := if k == "c" then (List.range n).map box else []
+      match nodeObj k 1 (if k == "c" then 0 else n) fields with
+      | some o => if sz == freeSize o then none
+        else some s!"fobj {k} {n}: size {sz}, model {freeSize o}"
+      | none => some s!"bad line {line}"
+    | _, _ => some s!"bad line {line}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -75,7 +263,8 @@ kind, and a padded constructor allocated in poisoned, reused storage. -/
 def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
-  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6)] do
+  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
+      ("del", 10), ("copy", 30), ("carray", 16), ("fobj", 8)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -88,6 +277,11 @@ def coverage (lines : List String) : List String := Id.run do
     | _ => false
   if (poisoned true).isEmpty then bad := bad ++ ["no small padded constructor in reused poisoned storage"]
   if (poisoned false).isEmpty then bad := bad ++ ["no large padded constructor in reused poisoned storage"]
+  -- deletions through both entry points, with a multi-threaded root, and
+  -- copies whose argument is freed
+  for p in ["del dec c.-1.", "del cold c.1.", "del cold a.-1.", "copy s c 1 ", "copy t e -1 ",
+      "carray c 1 ", "carray e 1 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad
