@@ -165,4 +165,83 @@ example : ¬ EncodesView (.ofList thunkHeap) (· = 0xC0) (fun _ => none) := fun 
   have := hV.footAt (o := arrObj) .self rfl
   revert this; decide
 
+/-! ## Constructors from a view
+
+Each `ofView` builds a heap from the footprint alone, here for the
+views above, none of which holds a header, `m_capacity` or a NUL. -/
+
+/-- A `FloatArray` holding `1.5` (`0x3FF8000000000000`). -/
+def floatView : ByteReader :=
+  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x3FF8000000000000)]
+
+example : ∃ H, EncodesView H (· = 0x40) floatView ∧
+    IsFloatArray H 0x40 ⟨#[Float.ofBits 0x3FF8000000000000]⟩ :=
+  IsFloatArray.ofView [0x3FF8000000000000] rfl (by decide) (by decide) (by decide)
+
+/-- The string `"hi"` from `strView`, which lacks the NUL; the extent
+bound leaves room for it. -/
+example : ∃ H, EncodesView H (· = 0x40) strView ∧ IsString H 0x40 "hi" :=
+  IsString.ofView (by decide) (by decide) (by decide) (by decide)
+
+/-- Every heap seen from `0x40` by `strView` holds `"hi"` there, if any
+string. -/
+example {H : LeanHeap} {s : String} (hV : EncodesView H (· = 0x40) strView)
+    (h : IsString H 0x40 s) : s = "hi" := by
+  obtain ⟨H₀, hV₀, h₀⟩ := IsString.ofView (roots := (· = 0x40)) (view := strView) (p := 0x40)
+    (s := "hi") (by decide) (by decide) (by decide) (by decide)
+  exact IsString.unique hV .self h hV₀ .self h₀ .refl
+
+/-- `#[7] : Array UInt64` from `arrView`: one box at `0x80`. -/
+example : ∃ H, EncodesView H (· = 0x40) arrView ∧ IsArray H 0x40 #[(7 : UInt64)] :=
+  IsArray.ofView_uint64 [0x80] rfl (by decide) (by decide) (by decide)
+    (fun i hw _ => by obtain rfl : i = 0 := by simpa using hw
+                      decide +revert)
+    (fun i j hi hj hne => by
+      obtain rfl : i = 0 := by simpa using hi
+      obtain rfl : j = 0 := by simpa using hj
+      exact absurd rfl hne)
+    (fun i hi => by obtain rfl : i = 0 := by simpa using hi
+                    decide +revert)
+
+/-- Two elements sharing one box, and a second box: `#[7, 7, 9]`. -/
+def arr3View : ByteReader :=
+  viewOf [(0x48, leBytes 8 3), (0x58, wordBytes [0x80, 0x80, 0x90]), (0x88, leBytes 8 7),
+    (0x98, leBytes 8 9)]
+
+example : ∃ H, EncodesView H (· = 0x40) arr3View ∧ IsArray H 0x40 #[(7 : UInt64), 7, 9] := by
+  refine IsArray.ofView_uint64 [0x80, 0x80, 0x90] rfl (by decide) (by decide) (by decide)
+    ?_ ?_ ?_
+  · intro i hw _
+    simp only [List.length_cons, List.length_nil] at hw
+    match i, hw with
+    | 0, _ | 1, _ | 2, _ => decide +revert
+  · intro i j hi hj
+    simp only [List.length_cons, List.length_nil] at hi hj
+    match i, hi, j, hj with
+    | 0, _, 0, _ | 0, _, 1, _ | 0, _, 2, _ | 1, _, 0, _ | 1, _, 1, _ | 1, _, 2, _
+    | 2, _, 0, _ | 2, _, 1, _ | 2, _, 2, _ => decide +revert
+  · intro i hi
+    simp only [List.length_cons, List.length_nil] at hi
+    match i, hi with
+    | 0, _ | 1, _ | 2, _ => decide +revert
+
+/-- `#[1.5] : Array Float`, with its box at `0x80`. -/
+def farrView : ByteReader :=
+  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x88, leBytes 8 0x3FF8000000000000)]
+
+example : ∃ H, EncodesView H (· = 0x40) farrView ∧
+    IsArray H 0x40 #[Float.ofBits 0x3FF8000000000000] :=
+  IsArray.ofView_float [0x80] [0x3FF8000000000000] rfl rfl
+    (fun i hb _ => by obtain rfl : i = 0 := by simpa using hb
+                      rfl)
+    (by decide) (by decide) (by decide)
+    (fun i hw _ => by obtain rfl : i = 0 := by simpa using hw
+                      decide +revert)
+    (fun i j hi hj hne => by
+      obtain rfl : i = 0 := by simpa using hi
+      obtain rfl : j = 0 := by simpa using hj
+      exact absurd rfl hne)
+    (fun i hi => by obtain rfl : i = 0 := by simpa using hi
+                    decide +revert)
+
 end LeanFFICoreTests.View

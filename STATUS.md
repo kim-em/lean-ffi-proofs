@@ -34,7 +34,9 @@ None yet.
   uniqueness of the value at an address for the types with
   `LeanRepr.ViewUnique`, a masked reader (`maskView`), and a converse
   for finite heaps (`encodesView_ofList_iff`, decidably
-  `EncodesViewList.toView`).
+  `EncodesViewList.toView`), with constructors of a heap from a view
+  for each representation (`IsByteArray.ofView`, `IsFloatArray.ofView`,
+  `IsString.ofView`, `IsArray.ofView_uint64`, `IsArray.ofView_float`).
 - **Milestone 3, `core`:** the count primitives (`incRefN`, `decRef`),
   agreeing with Lean's own RC model and with the runtime (contract
   fixtures); `RCSound`, `RCBalanced` and `FrameOK`; the runtime contracts
