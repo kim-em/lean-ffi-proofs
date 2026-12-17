@@ -814,10 +814,17 @@ multi-threaded objects. Under C11 that is a data race, which a
 data-race-free concurrency theorem does not cover.
 
 **Tracked item: relaxed-atomic RC in `lean.h`.** A proposal to
-`leanprover/lean4`: make `lean_internal_{get,set,add,sub}_rc` relaxed
-atomic loads, stores and RMWs (lean.h:384-433). On x86-64 and AArch64 a
-relaxed load or store is a plain move, so the cost is nil, and `lean.h`
-becomes data-race-free.
+`leanprover/lean4`: make every access to `m_rc` in `lean.h` atomic
+(lean.h:384-433). Outside TSan builds, `lean_internal_get_rc` and
+`lean_internal_set_rc` become relaxed atomic loads and stores (TSan
+builds keep their seq_cst accesses). The inline single-threaded
+increment and decrement paths become a load, plain arithmetic and a
+store, not an RMW, reading `m_rc` once and branching on that value. On
+x86-64 and AArch64 a relaxed load or store is a plain move, so the cost
+is near nil: the draft records the few places where the generated code
+differs (an extra instruction in `lean_is_exclusive` and
+`lean_is_shared` on x86-64, a reload in `lean_dec_ref_known`), and
+`lean.h` becomes data-race-free.
 - Drafted here as `docs/upstream/relaxed-rc.md`: the patch, the codegen
   comparison on x86-64 and AArch64 at `-O3`, and a benchmark of Lean's
   test suite.
