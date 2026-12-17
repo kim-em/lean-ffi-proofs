@@ -8,7 +8,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/core"
-lake build LeanFFICore LeanFFICoreTests
+lake build LeanFFICore LeanFFIDerive LeanFFICoreTests
 if ! out=$(lake build Checks 2>&1); then
   echo "the axiom check failed"; grep -E "error" <<<"$out"; exit 1
 fi

@@ -42,3 +42,66 @@ Each export takes an argument so that it stays a function.
 @[export lean_fx_bool] def mkBool (n : Nat) : Option Bool := some (n % 2 == 1)
 @[export lean_fx_closure] def mkClosure (n : Nat) : Option (Nat → Nat) := some fun x => x + n
 @[export lean_fx_thunk] def mkThunk (n : Nat) : Thunk Nat := Thunk.mk fun _ => n + 1
+
+/-! User inductives for `deriving LeanRepr` (`tests/LeanFFICoreTests/DeriveTypes.lean`,
+whose copy of this block `scripts/fixtures.sh` checks is identical). -/
+
+-- BEGIN derived types
+/-- Object, `UInt8`, `UInt64`, `Float`, `USize`, `Bool`, `Char` and `UInt16`
+fields, and a proof. -/
+structure Rec where
+  name : String
+  small : UInt8
+  big : UInt64
+  ratio : Float
+  count : USize
+  flag : Bool
+  ch : Char
+  half : UInt16
+  n : Nat
+  pos : 0 < n + 1
+
+/-- An enumeration. -/
+inductive Color where
+  | red | green | blue
+
+/-- Nullary and non-nullary constructors, with a type parameter. -/
+inductive Shape (α : Type) where
+  | empty
+  | circle (r : UInt32) (label : α)
+  | rect (w h : UInt16) (area : USize) (c : Color)
+  | big (bits : UInt64) (scale : Float32)
+
+/-- A trivial structure: one relevant field. -/
+structure Meters where
+  val : UInt64
+  ok : val ≠ 0xffffffffffffffff
+
+/-- A directly recursive type. -/
+inductive Tree where
+  | leaf (tag : UInt8)
+  | node (l : Tree) (v : UInt32) (r : Tree)
+
+-- END derived types
+
+@[export lean_fx_rec] def mkRec (n : Nat) : Rec :=
+  { name := toString n, small := n.toUInt8 * 40, big := n.toUInt64 * 0x1111111111111111,
+    ratio := n.toFloat / 4, count := n.toUSize * 1000, flag := n % 2 == 1,
+    ch := Char.ofNat (0xe0 + n), half := n.toUInt16 * 0x1001, n := n + 1, pos := by omega }
+@[export lean_fx_shapes] def mkShapes (n : Nat) : List (Shape Nat) :=
+  [.empty, .circle (n.toUInt32 * 0x01010101) n,
+   .rect n.toUInt16 (n.toUInt16 + 1) (n.toUSize * 7) (if n % 2 == 0 then .green else .blue),
+   .big (n.toUInt64 <<< 60) (n.toFloat32 / 2)]
+@[export lean_fx_colors] def mkColors (n : Nat) : List Color := [Color.red, .green, .blue].drop (n % 2)
+@[export lean_fx_color] def mkColor (n : Nat) : Color := if n % 2 == 0 then .red else .blue
+@[export lean_fx_meters] def mkMeters (n : Nat) : Option Meters :=
+  let v := n.toUInt64 * 1000
+  if h : v = 0xffffffffffffffff then none else some ⟨v, h⟩
+@[export lean_fx_tree] def mkTree (n : Nat) : Tree :=
+  .node (.leaf n.toUInt8) (n.toUInt32 * 1000) (.node (.leaf 1) 2 (.leaf 3))
+@[export lean_fx_shape_lit] def shapeLit (_ : Unit) : List (Shape Nat) :=
+  [.rect 1 2 3 .green, .circle 5 6, .big 7 0]
+-- A single-field structure returned unboxed (`uint64_t`).
+@[export lean_fx_meters_raw] def mkMetersRaw (n : Nat) : Meters :=
+  let v := n.toUInt64 * 1000
+  if h : v = 0xffffffffffffffff then ⟨0, by decide⟩ else ⟨v, h⟩

@@ -17,3 +17,4 @@ public import LeanFFICore.RC
 public import LeanFFICore.Frame
 public import LeanFFICore.Runtime
 public import LeanFFICore.RuntimeFacts
+public import LeanFFICore.Repr.Derive

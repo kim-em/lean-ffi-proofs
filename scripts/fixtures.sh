@@ -19,7 +19,113 @@ tc=$(lake env printenv LEAN_SYSROOT 2>/dev/null || true)
 cc=${CC:-cc}
 work=$(mktemp -d -p /var/tmp lean-ffi-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
 (cd fixtures && TMPDIR="$work" "$tc/bin/lean" -c "$work/Values.c" Values.lean)
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/dump.c -o "$work/dump.o"
+# The derived types: Values.lean's copy is the tests' (the instances are
+# derived there).
+block() { sed -n '/^-- BEGIN derived types$/,/^-- END derived types$/p' "$1"; }
+cmp -s <(block fixtures/Values.lean) <(block tests/LeanFFICoreTests/DeriveTypes.lean) &&
+  [ -n "$(block fixtures/Values.lean)" ] ||
+  { echo "fixtures: the derived types in Values.lean and DeriveTypes.lean differ"; exit 1; }
+# The scalar-area sizes of the derived types' constructors, per builder:
+# each allocation of such a constructor in the C emitted for the builder
+# (the export and every function and static object it reaches) must have
+# that size, and the table becomes derived_sizes.h, which dump.c's
+# `note_scalars` calls read.
+cat > "$work/sizes.py" <<'PY'
+import re, sys
+work = sys.argv[1]
+# name: (tag, object fields, usize fields, ssize), from the compiler's layouts
+ctors = {"REC": (0, 2, 1, 24), "SHAPE_CIRCLE": (1, 1, 0, 4), "SHAPE_RECT": (2, 0, 1, 5),
+         "SHAPE_BIG": (3, 0, 0, 12), "TREE_LEAF": (0, 0, 0, 1), "TREE_NODE": (1, 2, 0, 4)}
+paths = {"lean_fx_rec": ["REC"], "lean_fx_shapes": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
+         "lean_fx_shape_lit": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
+         "lean_fx_tree": ["TREE_LEAF", "TREE_NODE"]}
+def sse(u, s):  # EmitC's ctorScalarSizeExpression
+    return f"{s}" if u == 0 else f"sizeof(size_t)*{u}" if s == 0 else f"sizeof(size_t)*{u} + {s}"
+src = open(f"{work}/Values.c").read().split("\n")
+funcs, statics, i = {}, {}, 0
+while i < len(src):
+    l = src[i]
+    m = re.match(r"(?:LEAN_EXPORT |static )?[\w\* ]*?\b(\w+)\([^;]*\)\{$", l)
+    if m:
+        depth, j = l.count("{") - l.count("}"), i + 1
+        while depth > 0:
+            depth += src[j].count("{") - src[j].count("}"); j += 1
+        funcs[m.group(1)] = "\n".join(src[i:j]); i = j; continue
+    m = re.match(r"static const lean_ctor_object (\w+) = (.*);$", l)
+    if m: statics[m.group(1)] = m.group(2)
+    i += 1
+def closure(root):
+    seen, todo, text = set(), [root], []
+    while todo:
+        n = todo.pop()
+        for k in (n, n + "_value"):
+            if k in seen or (k not in funcs and k not in statics): continue
+            seen.add(k); t = funcs.get(k, statics.get(k)); text.append((k in statics, t))
+            todo += re.findall(r"[A-Za-z_]\w*", t)
+    return text
+bad = 0
+for root, names in paths.items():
+    if root not in funcs: print(f"fixtures: no {root} in Values.c"); bad = 1; continue
+    allocs, heads = [], []
+    for is_static, t in closure(root):
+        if is_static:
+            heads += re.findall(r"\.m_cs_sz = sizeof\(lean_ctor_object\) \+ sizeof\(void\*\)\*(\d+) \+ (.*?), \.m_other = (\d+), \.m_tag = (\d+)\}", t)
+        else:
+            allocs += re.findall(r"lean_alloc_ctor\((\d+), (\d+), ([^;]*)\);", t)
+    for n in names:
+        tag, objs, u, ss = ctors[n]
+        a = [e for (t, o, e) in allocs if (int(t), int(o)) == (tag, objs)]
+        h = [e for (o, e, o2, t) in heads if (int(t), int(o2)) == (tag, objs)]
+        if not a and not h:
+            print(f"fixtures: {root} allocates no {n}"); bad = 1
+        for e in a:
+            if e != sse(u, ss): print(f"fixtures: {root} allocates {n} with {e}, not {sse(u, ss)}"); bad = 1
+        for e in h:  # static objects round the scalar area up to a word
+            if e != sse(u, (ss + 7) // 8 * 8): print(f"fixtures: {root} has a static {n} of {e}"); bad = 1
+with open(f"{work}/derived_sizes.h", "w") as f:
+    for n, (_, _, u, ss) in ctors.items(): f.write(f"#define SSZ_{n} {8 * u + ss}\n")
+# Builders of unboxed derived types return the C type their derived
+# `repr` says: an enumeration (`Color`, three constructors: `.u8`) and a
+# single-field structure of a `UInt64` (`Meters`: `.u64`).
+rettypes = {"lean_fx_color": "uint8_t", "lean_fx_meters_raw": "uint64_t"}
+for f, ty in rettypes.items():
+    rets = [l.split()[1] for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(", l)]
+    if not rets or any(r != ty for r in rets):
+        print(f"fixtures: {f} returns {rets} in Values.c, not {ty}"); bad = 1
+sys.exit(bad)
+PY
+python3 -I "$work/sizes.py" "$work"
+# Its self-test: one builder allocating a wider scalar area (same extent).
+mkdir "$work/mut-sizes"
+python3 -I - "$work" <<'PY'
+import re, sys
+w = sys.argv[1]; src = open(f"{w}/Values.c").read()
+i = src.index("LEAN_EXPORT lean_object* lean_fx_shapes(lean_object* v")
+j = src.index("lean_alloc_ctor(3, 0, 12);", i)
+open(f"{w}/mut-sizes/Values.c", "w").write(src[:j] + "lean_alloc_ctor(3, 0, 16);" + src[j + 26:])
+PY
+if python3 -I "$work/sizes.py" "$work/mut-sizes" >/dev/null; then
+  echo "fixtures self-test: a wrong scalar size in lean_fx_shapes was not reported"; exit 1
+fi
+# And with the enumeration's builder returning a wider type.
+mkdir "$work/mut-enum"
+sed 's/^LEAN_EXPORT uint8_t lean_fx_color(/LEAN_EXPORT uint16_t lean_fx_color(/' "$work/Values.c" > "$work/mut-enum/Values.c"
+cmp -s "$work/Values.c" "$work/mut-enum/Values.c" && { echo "fixtures self-test: the enum mutation changed nothing"; exit 1; }
+if python3 -I "$work/sizes.py" "$work/mut-enum" >/dev/null; then
+  echo "fixtures self-test: a wrong return type of lean_fx_color was not reported"; exit 1
+fi
+# The dumper calls them with the same types.
+for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);'; do
+  grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
+done
+# And a single-field structure's builder returning an object, not its scalar.
+mkdir "$work/mut-wrap"
+sed 's/^LEAN_EXPORT uint64_t lean_fx_meters_raw(/LEAN_EXPORT lean_object* lean_fx_meters_raw(/' "$work/Values.c" > "$work/mut-wrap/Values.c"
+cmp -s "$work/Values.c" "$work/mut-wrap/Values.c" && { echo "fixtures self-test: the wrapper mutation changed nothing"; exit 1; }
+if python3 -I "$work/sizes.py" "$work/mut-wrap" >/dev/null; then
+  echo "fixtures self-test: a wrong return type of lean_fx_meters_raw was not reported"; exit 1
+fi
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"
 "$tc/bin/leanc" "$work/dump.o" "$work/Values.o" -o "$work/dump"
 "$work/dump" "$work" > "$work/dump.txt"
@@ -45,6 +151,12 @@ mutate("size", "ba_bytes", lambda b: b[:16] + "05" + b[18:])
 mutate("cssz", "opt_some_nat", lambda b: b[:8] + "1800" + b[12:])
 mutate("pointer", "list_123", lambda b: b[:-2] + "02")
 mutate("tag", "prod", lambda b: b[:14] + "01" + b[16:])
+# A tag-only change of a derived constructor (fields, counts and bytes
+# unchanged): only `CtorObjAt`'s tag can reject it.
+def rec_tag(b):
+    assert b[12:16] == "0200", b  # m_other = 2, m_tag = 0
+    return b[:14] + "01" + b[16:]
+mutate("rec-tag", "derived_rec", rec_tag)
 def nul(b):
     # str_ascii is "hello" with capacity 6: its NUL is byte 37, the last.
     assert b[74:76] == "00" and len(b) == 76, b
@@ -52,9 +164,15 @@ def nul(b):
 # The decoded string ignores the terminator, so only the byte relation
 # (`ObjAt`) can reject this one.
 mutate("nul", "str_ascii", nul)
+def scalar(b):
+    # derived_rec's `small` (200) is scalar byte 30, after the header and
+    # two object fields: byte 54.
+    assert b[108:110] == "c8", b
+    return b[:108] + "c9" + b[110:]
+mutate("scalar", "derived_rec", scalar)
 mutate("rc-only", "ba_bytes", lambda b: "05" + b[2:])
 PY
-for m in payload size cssz pointer tag nul; do
+for m in payload size cssz pointer tag rec-tag nul scalar; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
