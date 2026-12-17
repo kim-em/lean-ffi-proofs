@@ -1008,7 +1008,8 @@ milestone named.
   | Consumer milestone | Needs |
   |---|---|
   | `lean-verified-c-compiler` 14, first exit | nothing from another repository |
-  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
+  | `lean-verified-c-compiler` 14's image-check part (`toImage`, the frozen-AST API, the AST-only image check; kim-em/lean-verified-c-compiler#293, which owns it) | the published frontend freeze through the first CFrontend repin, not `lean-c-frontend` 16's outstanding deliverables |
+  | `lean-verified-c-compiler` 14, the rest (as kim-em/lean-verified-c-compiler#236's Coordination rows split it) | `lean-c-frontend` 16 where #236 says so |
   | `lean-ffi-proofs` 1 | `lean-verified-c-compiler` 14's first exit; `lean-c-frontend` 16 (`include_c`, occurrence-keyed `systemFiles`, the frozen role-tagged occurrence list); the lvcc CFrontend repin PR (to be opened; to published frontend `main`, not gated on milestone 16 or on Kraken, kim-em/lean-verified-c-compiler#236 owns its scope), then the later repin to the frontend commit that completes milestone 16, which together give `c/` one compatible pair of pins |
 
 ## Milestones
@@ -1414,7 +1415,10 @@ Phases are those of the four-repository plan, shared with
      result is covered only if its own callers are, or if it
      re-establishes the original result contract before returning), and
      a binding whose result can reach uses the evidence cannot cover is
-     refused,
+     refused; both gates and replay match the evidence against every
+     selected downstream caller object it covers, not only the direct
+     caller's (verified_extern#5's object-and-revision check), or refuse
+     the escape,
      without its functional postcondition. Such an entry also loses
      the totality guarantee (termination under fair scheduling and
      runtime progress) and any `reuses` or no-allocation claim of its
