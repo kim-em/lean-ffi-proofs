@@ -2,7 +2,10 @@
 
 A Lean 4 library for proving that foreign functions written against Lean's runtime compute their
 Lean definitions and follow Lean's reference-counting discipline. It covers C code that uses
-`lean.h`, compiled by `lean-cc`, and x86-64 assembly proved with `asm_extern`.
+`lean.h`, and x86-64 assembly proved with `asm_extern`. The C proof is in
+`lean-verified-c-compiler`'s C semantics. At `verified_extern`'s default `clang` level it stops
+there, and clang and the frontend's C printer are trusted; at the `lvcc` level `lean-cc`'s
+correctness theorem carries it to the linked bytes.
 
 It has two Lake packages, in the directories `core/` and `c/`:
 - `leanffi_core` (in `core/`) has no C dependency. It holds the heap model, object layouts, `LeanRepr`, the RC

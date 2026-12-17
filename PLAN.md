@@ -265,7 +265,10 @@ is, not how much of it remains.
     references separately from the stored `rc`, so the consumed
     reference is accounted (as a skipped drop in the call's own ledger)
     though `rc` does not change, which `xorInto`'s sticky copy-and-drop
-    path needs. An increment
+    path needs. Likewise an increment skipped at `LEAN_RC_STICKY`
+    still produces a reference with no write to `m_rc` (`lean_inc` of a
+    fully frozen borrowed child retained in a result, milestone 3), and
+    the ledger accounts it as a skipped increment. An increment
     that overflows a single-threaded count may move it into the
     overflowed range;
   - `FrameOK H H' reach`: objects outside `reach` are unchanged, except
@@ -361,7 +364,7 @@ is, not how much of it remains.
   |---|---|---|
   | `lean_alloc_small_object_core` | `pre`: a positive, 8-aligned size of at most `MI_SMALL_SIZE_MAX`. A fresh 8-aligned block of that size, with `m_cs_sz` initialised as the pinned mimalloc path does; on failure, the process ends through the out-of-memory panic | 3 |
   | `lean_alloc_object` | `pre`: a size of at least the object header. A fresh 8-aligned block of that size, with `m_cs_sz` set to zero; on failure, the process ends through the out-of-memory panic | 3 |
-  | `mi_malloc` | a fresh 8-aligned block of the requested size, or null | 3 |
+  | `mi_malloc` | a fresh 8-aligned block of the requested size, or null; a zero-size request that succeeds gets a positive modelled extent (the allocator's minimum block), which the free contract carries, since the compiler's `Mem.EnvOps.alloc` needs a positive extent | 3 |
   | `lean_inc_heartbeat` | no object-heap writes; returns | 3 |
 
   The runtime's heartbeat counter (a thread-local that
@@ -509,9 +512,10 @@ is, not how much of it remains.
   -- the frozen inputs, with the checked intake result
   structure FrozenUnits where
     frozen  : List IncludeC   -- the include_c constants themselves (AST,
-                              -- systemFiles, observed record, sidecar locator)
+                              -- systemFiles, the role-tagged occurrence
+                              -- list, observed record, sidecar locator)
     units   : List CUnit
-    intake  : frozen.map (fun e => intake e.ast e.systemFiles) = units.map (·, [])
+    intake  : frozen.map (fun e => intake e.ast e.systemFiles e.occurrences) = units.map (·, [])
                               -- each unit with an empty rejection list:
                               -- a successful intake, not a pruned unit
                               -- returned alongside rejections
@@ -652,7 +656,11 @@ is, not how much of it remains.
     with `verified_extern`'s `clang` units, a clang object cannot
     establish `LinkedFrom`, so its units are foreign code to the common
     `toImage` certificate, and the binder and the image check lift and
-    transport each `lvcc` theorem to that partition.
+    transport each `lvcc` theorem to that partition. Those partition
+    checks cannot see a direct reference between a `clang` unit and an
+    `lvcc` unit, so the full-image audit rejects one, as
+    `verified_extern` does, until a checked contract and termination
+    bridge exists; classing the clang code as foreign does not supply it.
   - In a mixed image, assembly externs and C externs are checked
     independently, and neither calls the other. A call from C into an
     assembly extern would need a bridge proving that
@@ -778,8 +786,6 @@ milestone named.
 - Milestone 2 (intake test, round 19): an allocation witness retaining
   the checked-size helpers, so `__builtin_add_overflow` and
   `__builtin_mul_overflow` are checked before milestone 3 needs them.
-- README (round 19): describe both C build levels, the `clang` default
-  and `lvcc`, which alone carries the proof to the linked bytes.
 - Milestone 4 (RC ledger; milestone 4's exit waits on it, since a
   sequential entry can follow an earlier interleaving that left this
   state): an MT count can leave the sticky-drop band
@@ -847,7 +853,7 @@ milestone named.
   |---|---|
   | `lean-verified-c-compiler` 14, first exit | nothing from another repository |
   | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
-  | `lean-ffi-proofs` 1 | `lean-verified-c-compiler` 14's first exit; `lean-c-frontend` 16 (`include_c`, occurrence-keyed `systemFiles`) |
+  | `lean-ffi-proofs` 1 | `lean-verified-c-compiler` 14's first exit; `lean-c-frontend` 16 (`include_c`, occurrence-keyed `systemFiles`, the frozen role-tagged occurrence list) |
 
 ## Milestones
 
@@ -1012,7 +1018,10 @@ Phases are those of the four-repository plan, shared with
      results; `lean_inc` of borrowed children.
    - Draft the relaxed-atomic RC proposal.
    - Needs: the compiler's atomics in the intake (milestone 9), for
-     `lean_inc`'s multi-threaded branch; the pointer-integer casts of
+     `lean_inc`'s multi-threaded branch; verified bit-field stores in the
+     intake and lowering (compiler milestone 4's bit-field slice), since
+     `lean_set_st_header` writes the `m_tag` and `m_other` bit-fields
+     of every allocated object; the pointer-integer casts of
      `lean_box` (milestone 2, above); and a checked coverage proof for
      pointers stored inside objects. C stores keep pointer fragments,
      and integer bytes recover provenance through `Mem.Decode.ptrInts`
@@ -1164,7 +1173,9 @@ Phases are those of the four-repository plan, shared with
      concurrent image theorem covers a sequential-only entry only through
      a checked lift of its sequential proof to the concurrent semantics
      (for a fragment the lift admits) or concurrent safety evidence for
-     it; without either the image theorem does not cover that image. The publication
+     it; without either the image theorem does not cover that image, and
+     the binder's image check rejects such a mixed-certificate image
+     (a binder dependency of this milestone). The publication
      and ownership-handoff premise above applies to sequential-only
      entries in a concurrent image too: a Lean worker can initialise a
      `ByteArray`, hand it over through a relaxed store and stop before
