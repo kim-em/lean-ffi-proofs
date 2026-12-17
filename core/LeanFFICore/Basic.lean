@@ -72,6 +72,16 @@ theorem box_lt (n : Nat) : box n < 2 ^ 64 := Nat.mod_lt _ (by decide)
 theorem box_of_lt {n : Nat} (h : n < 2 ^ 63) : box n = 2 * n + 1 := by
   show (2 * n + 1) % 2 ^ 64 = 2 * n + 1; omega
 
+/-- A word that can point to an object: nonzero, 8-aligned
+(`LEAN_OBJECT_SIZE_DELTA`; in particular not a tagged scalar) and in the
+address space. -/
+def IsObjPtr (w : Nat) : Prop := w ≠ 0 ∧ w % 8 = 0 ∧ w < 2 ^ 64
+
+instance (w : Nat) : Decidable (IsObjPtr w) := inferInstanceAs (Decidable (_ ∧ _))
+
+theorem IsObjPtr.not_isScalar {w : Nat} (h : IsObjPtr w) : ¬ IsScalar w := by
+  unfold IsScalar; have := h.2.1; omega
+
 /-- `lean_unbox`: `w >> 1`. -/
 def unbox (w : Nat) : Nat := w / 2
 

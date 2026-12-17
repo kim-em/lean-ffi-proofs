@@ -7,7 +7,11 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 listing=$(git ls-files --cached --others --exclude-standard '*.lean') || { echo "audit: cannot list the sources"; exit 2; }
-mapfile -t files < <(grep -v '^core/probe/' <<<"$listing" | sort -u)
+# The packages' sources, outside the audit probe; the checking tools in
+# scripts/ get the header check only.
+mapfile -t files < <(grep -E '^(core|c)/' <<<"$listing" | grep -v '^core/probe/' | sort -u)
+mapfile -t tools < <(grep -E '^scripts/' <<<"$listing" | sort -u)
 [ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean sources found"; exit 2; }
 python3 -I scripts/audit_source.py "${files[@]}"
-echo "audit: ${#files[@]} files clean"
+if [ "${#tools[@]}" -gt 0 ]; then python3 -I scripts/audit_source.py --header-only "${tools[@]}"; fi
+echo "audit: ${#files[@]} package files clean, ${#tools[@]} tool files with headers"

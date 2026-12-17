@@ -18,9 +18,14 @@ probe 1 nativeDecide 'theorem t : 1 < 2 := by native_decide'
 probe 1 axiom 'axiom a : False'
 probe 1 afterNested '/- outer /- inner -/ still comment -/ opaque x : Nat'
 probe 0 nestedComment '/- outer /- inner -/ extern -/ def x := 1'
-probe 0 inString 'def s := "sorry /- -/ extern"'
+probe 1 inString 'def s := "sorry"'
+probe 1 commentMarkerInString 'def s := "/-" def t : Nat := sorry -- "-/"'
+probe 1 interpolation 'def s := s!"{(by decide +native : 1 < 2)}"'
+probe 1 nativeConfig 'example : 1 < 2 := by decide (config := { native := true })'
+probe 0 unicodeCharLit "def c : Char × Nat := ⟨'\"', 1⟩"
+probe 0 commentMarkerString 'def s := "/- not a comment" def t := 1'
 probe 1 codeBetweenStrings 'def s := "/-" ++ (sorry : String) ++ "-/"'
-probe 0 rawString 'def s := r#"a "sorry" b"#'
+probe 0 rawString 'def s := r#"a "-/" b"# def t := 1'
 probe 0 charLit "def c := '\"'"' def d := 1'
 probe 0 primedIdent "def h' := 1 def sorryish := h'"
 printf 'def x := 1\n' > "$d/noheader.lean"

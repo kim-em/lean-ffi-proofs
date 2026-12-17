@@ -44,6 +44,33 @@ inductive OpaqueKind where
   | external
   deriving DecidableEq, Repr, Inhabited
 
+/-- The size of each opaque kind's fixed part, from the header to its
+first variable field (`lean.h`:251-363 on the 64-bit target):
+`lean_closure_object` 24 (`m_fun`, `m_arity`, `m_num_fixed`),
+`lean_thunk_object` 24, `lean_task_object` 24, `lean_ref_object` 16,
+`lean_external_object` 24, and an `mpz_object` 24 (the header and GMP's
+16-byte `mpz_t`). -/
+def OpaqueKind.fixedSize : OpaqueKind → Nat
+  | .mpz => 24
+  | .closure => 24
+  | .thunk => 24
+  | .task => 24
+  | .ref => 16
+  | .external => 24
+
+/-- How many references each opaque kind's fixed part can hold: a thunk
+its value and closure, a task its value (its implementation record's
+references are not modelled), a ref its value; a big number and an
+external object none. A closure's captures follow its fixed part, one
+word each. -/
+def OpaqueKind.maxFixedRefs : OpaqueKind → Nat
+  | .mpz => 0
+  | .closure => 0
+  | .thunk => 2
+  | .task => 1
+  | .ref => 1
+  | .external => 0
+
 /-- The tag (`m_tag`) of each opaque kind. -/
 def OpaqueKind.tag : OpaqueKind → Nat
   | .mpz => Layout.tagMPZ
@@ -129,7 +156,10 @@ def LeanHeap.Live (H : LeanHeap) (a : Nat) : Prop := (H a).isSome
 /-- The header fields are in range and agree with the body: the tag
 selects the body's kind, `m_other` counts a constructor's object fields
 or gives a scalar array's element size, and the sizes fit the
-capacities. -/
+capacities. A constructor's `m_cs_sz` is its extent, as the pinned
+mimalloc path records it (`lean_alloc_small_object`, lean.h:527-539) and
+as `lean_small_object_size` reads it back. An opaque object's size holds
+its kind's fixed part and, for a closure, one word per capture. -/
 def Obj.WF : Obj → Prop
   | (h, b) =>
     Layout.intMin ≤ h.rc ∧ h.rc ≤ Layout.intMax ∧ h.csSz < 2 ^ 16 ∧ h.other < 256 ∧
@@ -137,7 +167,8 @@ def Obj.WF : Obj → Prop
     match b with
     | .ctor objs scalars =>
       h.tag ≤ Layout.maxCtorTag ∧ h.other = objs.length ∧
-        scalars.length ≤ Layout.maxCtorScalarsSize
+        scalars.length ≤ Layout.maxCtorScalarsSize ∧
+        h.csSz = align8 (Layout.ctorObjsOff + 8 * objs.length + scalars.length)
     | .array cap elems =>
       h.tag = Layout.tagArray ∧ elems.length ≤ cap
     | .sarray cap data =>
@@ -145,7 +176,9 @@ def Obj.WF : Obj → Prop
         data.length % h.elemSize = 0 ∧ data.length ≤ h.elemSize * cap
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
-    | .sealed kind size _ => h.tag = kind.tag ∧ Layout.hdrSize ≤ size ∧ size % 8 = 0
+    | .sealed kind size refs => h.tag = kind.tag ∧ size % 8 = 0 ∧
+      if kind = .closure then kind.fixedSize + 8 * refs.length ≤ size
+      else refs.length ≤ kind.maxFixedRefs ∧ kind.fixedSize ≤ size
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o

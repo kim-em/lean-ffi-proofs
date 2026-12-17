@@ -37,8 +37,13 @@ theorem boxed_uint64_example : LeanRepr.boxed (fun a => if a = 0x1000 then some 
     (7 : UInt64) 0x1000 :=
   ⟨by decide, _, rfl, rfl, rfl⟩
 
+/-- A box at address 0 is not a boxed `UInt64`. -/
+theorem not_boxed_uint64_null (x : UInt64) :
+    ¬ LeanRepr.boxed (fun _ => some (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 x.toNat))) x 0 :=
+  fun h => h.1.1 rfl
+
 /-- A tagged word is never a boxed `UInt64`, whatever the heap holds there. -/
 theorem not_boxed_uint64_scalar (H : LeanHeap) (x : UInt64) : ¬ LeanRepr.boxed H x 1 :=
-  fun h => h.1 (by decide)
+  fun h => h.1.not_isScalar (by decide)
 
 end LeanFFICoreTests

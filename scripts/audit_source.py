@@ -2,13 +2,19 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """The source half of the forbidden-construct audit (PLAN.md, *Proofs*).
 
-Usage: python3 -I scripts/audit_source.py FILE...
+Usage: python3 -I scripts/audit_source.py [--header-only] FILE...
 
-Lexes each Lean file, dropping comments (with nesting), string literals
-(including raw strings r"..." / r#"..."#) and character literals, and
-reports forbidden tokens in what remains: `sorry`, `axiom`, `opaque`,
-`native_decide`, `+native`, `extern`, `implemented_by`, `ofReduceBool`,
-`reduceBool`. Also checks the licence header. Exits 1 on any finding,
+With `--header-only` (for the checking tools in scripts/, whose strings
+name the forbidden constructs), only the licence header is checked.
+
+Lexes each Lean file and drops comments (with nesting). It recognises
+string literals (including raw strings r"..." / r#"..."#) and character
+literals only so that comment markers inside them do not start comments.
+Their contents are still scanned, which is conservative: an interpolated
+string's terms are code. It reports these forbidden tokens: `sorry`,
+`axiom`, `opaque`, `native_decide`, `native` (for `+native` and
+`(config := { native := true })`), `extern`, `implemented_by`,
+`ofReduceBool` and `reduceBool`. Also checks the licence header. Exits 1 on any finding,
 2 on a lexing error (an unterminated comment or string).
 """
 import re
@@ -16,9 +22,14 @@ import sys
 
 HEADER = "/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\n"
 FORBIDDEN = re.compile(
-    r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|extern|implemented_by|ofReduceBool|reduceBool)(?![A-Za-z0-9_'!?])"
-    r"|\+native(?![A-Za-z0-9_])")
-IDENT = re.compile(r"[A-Za-z0-9_'!?.\u00C0-\U0010FFFF]")
+    r"(?<![A-Za-z0-9_.'!?])(sorry|axiom|opaque|native_decide|native|extern|implemented_by|ofReduceBool|reduceBool)(?![A-Za-z0-9_'!?])")
+
+
+def ident_char(c):
+    """A character that continues an identifier (so a following `'` is a
+    prime, not a character literal). Unicode letters count; Unicode
+    brackets and symbols such as `⟨` do not."""
+    return c.isalnum() or c in "_'!?."
 
 
 class LexError(Exception):
@@ -26,7 +37,7 @@ class LexError(Exception):
 
 
 def strip(src):
-    """Replace comments and literals by spaces, keeping newlines."""
+    """Replace comments and character literals by spaces, keeping newlines."""
     out = []
     i, n = 0, len(src)
 
@@ -51,14 +62,14 @@ def strip(src):
                 else:
                     j += 1
             out.append(blank(src[i:j])); i = j
-        elif c == "r" and (i == 0 or not IDENT.match(src[i - 1])) and re.match(r'r#*"', src[i:]):
+        elif c == "r" and (i == 0 or not ident_char(src[i - 1])) and re.match(r'r#*"', src[i:]):
             hashes = re.match(r'r(#*)"', src[i:]).group(1)
             close = '"' + hashes
             j = src.find(close, i + 2 + len(hashes))
             if j < 0:
                 raise LexError(f"unterminated raw string at offset {i}")
             j += len(close)
-            out.append(blank(src[i:j])); i = j
+            out.append(src[i:j]); i = j
         elif c == '"':
             j = i + 1
             while True:
@@ -70,8 +81,8 @@ def strip(src):
                     j += 1; break
                 else:
                     j += 1
-            out.append(blank(src[i:j])); i = j
-        elif c == "'" and (i == 0 or not IDENT.match(src[i - 1])):
+            out.append(src[i:j]); i = j
+        elif c == "'" and (i == 0 or not ident_char(src[i - 1])):
             m = re.match(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'])'", src[i:])
             if m:
                 out.append(blank(m.group(0))); i += len(m.group(0))
@@ -83,6 +94,9 @@ def strip(src):
 
 
 def main(files):
+    header_only = bool(files) and files[0] == "--header-only"
+    if header_only:
+        files = files[1:]
     status = 0
     if not files:
         print("audit: no files given", file=sys.stderr)
@@ -91,6 +105,8 @@ def main(files):
         src = open(f, encoding="utf-8").read()
         if not src.startswith(HEADER):
             print(f"{f}: missing the licence header"); status = max(status, 1)
+        if header_only:
+            continue
         try:
             code = strip(src)
         except LexError as e:
