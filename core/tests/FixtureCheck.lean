@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanFFICore
+import LeanFFICoreTests.DeriveTypes
 
 /-!
 # The fixture check (PLAN.md, *Testing*)
@@ -23,6 +24,24 @@ trusted definitions' decision procedures:
 -/
 
 open LeanFFI
+
+/-! Values of the derived types (`LeanFFICoreTests.DeriveTypes`), as
+`fixtures/Values.lean` builds them at `n = 5`. -/
+namespace Derived
+open LeanFFIDeriveTypes
+
+def rec5 (flag : Bool) : Rec :=
+  { name := "5", small := 200, big := 0x5555555555555555, ratio := Float.ofBits 0x3ff4000000000000,
+    count := 5000, flag, ch := Char.ofNat 0xe5, half := 0x5005, n := 6, pos := by omega }
+
+def shapes5 (c : Color) : List (Shape Nat) :=
+  [.empty, .circle 0x05050505 5, .rect 5 6 35 c, .big 0x5000000000000000 (Float32.ofBits 0x40200000)]
+
+def tree5 (v : UInt32) : Tree := .node (.leaf 5) v (.node (.leaf 1) 2 (.leaf 3))
+
+def meters (v : UInt64) (h : v ≠ 0xffffffffffffffff) : Meters := ⟨v, h⟩
+
+end Derived
 
 structure DObj where
   addr : Nat
@@ -260,7 +279,24 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("cmp_str", holds "ééé", holds "eee"),
   ("cmp_u64", holds (some (15 : UInt64)), holds (some (14 : UInt64))),
   ("cmp_float", holds (some (Float.ofBits 0x3fe8000000000000)), holds (some (Float.ofBits 0))),
-  ("cmp_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inl 1 : Nat ⊕ String), .inr "s"])
+  ("cmp_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inl 1 : Nat ⊕ String), .inr "s"]),
+  -- derived representations (`deriving LeanRepr`), built by Lean's code
+  ("derived_rec", holds (Derived.rec5 true), holds (Derived.rec5 false)),
+  ("derived_shapes", holds (Derived.shapes5 .blue), holds (Derived.shapes5 .green)),
+  ("derived_shape_lit", holds ([.rect 1 2 3 .green, .circle 5 6, .big 7 (Float32.ofBits 0)] :
+      List (LeanFFIDeriveTypes.Shape Nat)),
+    holds ([.rect 1 2 3 .green, .circle 5 7, .big 7 (Float32.ofBits 0)] : List (LeanFFIDeriveTypes.Shape Nat))),
+  ("derived_colors", holds [LeanFFIDeriveTypes.Color.green, .blue], holds [LeanFFIDeriveTypes.Color.blue, .green]),
+  -- an enumeration returned unboxed (`uint8_t`), boxed by the dumper
+  ("derived_color", fun H w => decide (LeanRepr.boxed H LeanFFIDeriveTypes.Color.blue w) &&
+      decide (LeanRepr.repr H LeanFFIDeriveTypes.Color.blue (.u8 (UInt8.ofNat (unbox w)))),
+    fun H w => decide (LeanRepr.boxed H LeanFFIDeriveTypes.Color.red w) ||
+      decide (LeanRepr.repr H LeanFFIDeriveTypes.Color.red (.u8 (UInt8.ofNat (unbox w))))),
+  ("derived_meters", holds (some (Derived.meters 5000 (by decide))),
+    holds (some (Derived.meters 5001 (by decide)))),
+  ("derived_tree", holds (Derived.tree5 5000), holds (Derived.tree5 5001)),
+  ("cmp_tree", holds (Derived.tree5 5000), holds (Derived.tree5 4999)),
+  ("cmp_shapes", holds (Derived.shapes5 .blue), holds (Derived.shapes5 .red))
 ]
 
 /-- The byte checks of sealed objects: with the decoded object fixed,

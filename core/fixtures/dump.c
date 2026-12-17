@@ -67,6 +67,13 @@ lean_object *lean_fx_f32(lean_object *);
 lean_object *lean_fx_char(lean_object *);
 lean_object *lean_fx_bool(lean_object *);
 lean_object *lean_fx_thunk(lean_object *);
+lean_object *lean_fx_rec(lean_object *);
+lean_object *lean_fx_shapes(lean_object *);
+lean_object *lean_fx_colors(lean_object *);
+uint8_t lean_fx_color(lean_object *);
+lean_object *lean_fx_meters(lean_object *);
+lean_object *lean_fx_tree(lean_object *);
+lean_object *lean_fx_shape_lit(lean_object *);
 
 /* Scalar-area sizes of the constructors built here. */
 #define MAXOBJS 4096
@@ -82,6 +89,22 @@ static lean_object *ctor(unsigned tag, unsigned nobjs, unsigned ssz) {
 /* Records the scalar-area size of a constructor built elsewhere. */
 static void note_scalars(lean_object *o, unsigned ssz) {
     if (ss_n < MAXOBJS) { ss_obj[ss_n] = o; ss_size[ss_n] = ssz; ss_n++; }
+}
+/* The scalar-area sizes (`8 * usize + ssize`) of the derived types'
+   constructors in Values.lean, as the compiler's layouts give them;
+   scripts/fixtures.sh checks each against the `lean_alloc_ctor` calls
+   in the C that `lean -c` emits. */
+static void note_shape(lean_object *o) {
+    static const unsigned ssz[] = {0, 4, 13, 12}; /* empty, circle, rect, big */
+    if (!lean_is_scalar(o)) note_scalars(o, ssz[lean_ptr_tag(o)]);
+}
+static void note_shapes(lean_object *l) {
+    for (; !lean_is_scalar(l); l = lean_ctor_get(l, 1)) note_shape(lean_ctor_get(l, 0));
+}
+static void note_tree(lean_object *t) {
+    if (lean_ptr_tag(t) == 0) { note_scalars(t, 1); return; } /* leaf */
+    note_scalars(t, 4); /* node */
+    note_tree(lean_ctor_get(t, 0)); note_tree(lean_ctor_get(t, 1));
 }
 static unsigned scalar_size(lean_object *o) {
     for (int i = 0; i < ss_n; i++) if (ss_obj[i] == o) return ss_size[i];
@@ -345,5 +368,22 @@ int main(int argc, char **argv) {
     COMPACTED("cmp_u64", lean_fx_u64(lean_box(5)));
     COMPACTED("cmp_float", lean_fx_float(lean_box(3)));
     COMPACTED("cmp_lit", lean_fx_sum_lit(lean_box(0)));
+    /* Derived representations: user inductives built by Lean's code. */
+    lean_object *d = lean_fx_rec(lean_box(5));
+    note_scalars(d, 8 + 24);
+    fixture("derived_rec", d);
+    d = lean_fx_shapes(lean_box(5)); note_shapes(d);
+    fixture("derived_shapes", d);
+    d = lean_fx_shape_lit(lean_box(0)); note_shapes(d);
+    fixture("derived_shape_lit", d);
+    fixture("derived_colors", lean_fx_colors(lean_box(5)));
+    fixture("derived_color", lean_box(lean_fx_color(lean_box(5))));
+    fixture("derived_meters", lean_fx_meters(lean_box(5)));
+    d = lean_fx_tree(lean_box(5)); note_tree(d);
+    fixture("derived_tree", d);
+    if (!(c = compacted(dir, "cmp_tree", lean_fx_tree(lean_box(5))))) return 1;
+    note_tree(c); fixture("cmp_tree", c);
+    if (!(c = compacted(dir, "cmp_shapes", lean_fx_shapes(lean_box(5))))) return 1;
+    note_shapes(c); fixture("cmp_shapes", c);
     return 0;
 }

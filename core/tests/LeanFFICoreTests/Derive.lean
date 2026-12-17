@@ -1,0 +1,147 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanFFICoreTests.DeriveTypes
+import LeanFFICoreTests.DeriveModule
+
+/-! Tests of `deriving LeanRepr` (`LeanFFICoreTests.DeriveTypes`) on small heaps. -/
+
+namespace LeanFFICoreTests.Derive
+
+open LeanFFI LeanFFIDeriveTypes
+
+/-- A heap of the given objects. -/
+def heap (os : List (Nat × Obj)) : LeanHeap := fun a => os.lookup a
+
+/-- A live single-threaded header for a constructor with `n` object fields
+and `s` scalar bytes. -/
+def hdr (tag n s : Nat) : ObjHdr := ⟨1, align8 (8 + 8 * n + s), n, tag⟩
+
+/-! ## Enumerations: passed as `uint8_t`, boxed as `lean_box(cidx)` -/
+
+theorem repr_blue : LeanRepr.repr .empty Color.blue (.u8 2) := rfl
+theorem boxed_green : LeanRepr.boxed .empty Color.green (box 1) := rfl
+theorem not_repr_red_u32 : ¬ LeanRepr.repr .empty Color.red (.u32 0) := nofun
+#guard decide (LeanRepr.repr .empty Color.green (.u8 1))
+#guard !decide (LeanRepr.repr .empty Color.green (.u8 2))
+
+/-! ## Trivial structures are their field -/
+
+theorem repr_meters : LeanRepr.repr .empty (⟨5, by decide⟩ : Meters) (.u64 5) := rfl
+#guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))])
+  (⟨5, by decide⟩ : Meters) 0x1000)
+
+/-! ## Nullary and non-nullary constructors
+
+`Shape.rect w h area c`: no object fields; the `usize` word, then `w` and
+`h` (two bytes each) and the enumeration `c` (one byte): 13 bytes. -/
+
+def rectBytes (w h area c : Nat) : List UInt8 := leBytes 8 area ++ leBytes 2 w ++ leBytes 2 h ++ [UInt8.ofNat c]
+
+def shapeHeap : LeanHeap := heap [
+  (0x1000, (hdr 2 0 13, .ctor [] (rectBytes 3 4 7 2))),
+  (0x2000, (hdr 1 1 4, .ctor [box 9] (leBytes 4 0x01020304))),
+  (0x3000, (hdr 3 0 12, .ctor [] (leBytes 8 1 ++ leBytes 4 0x3fc00000)))]
+
+theorem boxed_empty : LeanRepr.boxed shapeHeap (Shape.empty : Shape Nat) (box 0) := rfl
+#guard decide (LeanRepr.boxed shapeHeap (Shape.rect 3 4 7 .blue : Shape Nat) 0x1000)
+#guard !decide (LeanRepr.boxed shapeHeap (Shape.rect 3 4 7 .green : Shape Nat) 0x1000)
+#guard !decide (LeanRepr.boxed shapeHeap (Shape.rect 4 3 7 .blue : Shape Nat) 0x1000)
+#guard !decide (LeanRepr.boxed shapeHeap (Shape.empty : Shape Nat) 0x1000)
+#guard decide (LeanRepr.boxed shapeHeap (Shape.circle 0x01020304 (9 : Nat)) 0x2000)
+#guard !decide (LeanRepr.boxed shapeHeap (Shape.circle 0x01020304 (8 : Nat)) 0x2000)
+-- A type parameter instantiated at a scalar is boxed: `lean_box(9)` is the `UInt8` 9.
+#guard decide (LeanRepr.boxed shapeHeap (Shape.circle 0x01020304 (9 : UInt8)) 0x2000)
+#guard decide (LeanRepr.boxed shapeHeap (Shape.big 1 (Float32.ofBits 0x3fc00000) : Shape Nat) 0x3000)
+#guard decide (LeanRepr.repr shapeHeap (Shape.big 1 (Float32.ofBits 0x3fc00000) : Shape Nat) (.obj 0x3000))
+-- The scalar area is exactly `8 * usize + ssize` bytes, not its rounding.
+#guard !decide (LeanRepr.boxed (heap [(0x1000, (hdr 2 0 16, .ctor [] (rectBytes 3 4 7 2 ++ [0, 0, 0])))])
+  (Shape.rect 3 4 7 .blue : Shape Nat) 0x1000)
+
+/-- The kernel decides it too (for fields without `USize`, whose
+`toNat` the kernel does not reduce). -/
+theorem boxed_circle : LeanRepr.boxed shapeHeap (Shape.circle 0x01020304 (9 : Nat)) 0x2000 := by
+  decide
+
+/-- The model's object for `rect` is well formed, with `m_cs_sz` the
+rounded size `lean_alloc_ctor` allocates (8 + 13, to 24). -/
+theorem rect_wf : Obj.WF (hdr 2 0 13, .ctor [] (rectBytes 3 4 7 2)) ∧ (hdr 2 0 13).csSz = 24 := by
+  decide
+
+/-! ## A structure with object, `usize` and scalar fields
+
+`Rec`: object fields `name` and `n`; then `count` (the `usize` word), and
+the scalars by decreasing size: `big` at 8, `ratio` at 16, `ch` at 24,
+`half` at 28, `small` at 30, `flag` at 31. -/
+
+def recBytes : List UInt8 :=
+  leBytes 8 77 ++ leBytes 8 0xdeadbeefcafebabe ++ leBytes 8 0x3ff8000000000000 ++
+    leBytes 4 0xe9 ++ leBytes 2 0x1234 ++ [200, 1]
+
+def recHeap : LeanHeap := heap [
+  (0x1000, (hdr 0 2 32, .ctor [0x2000, box 5] recBytes)),
+  (0x2000, (⟨1, 0, 0, Layout.tagString⟩, .string 3 2 "ab".toUTF8.data.toList))]
+
+def recVal (flag : Bool) : Rec :=
+  { name := "ab", small := 200, big := 0xdeadbeefcafebabe, ratio := Float.ofBits 0x3ff8000000000000,
+    count := 77, flag, ch := 'é', half := 0x1234, n := 5, pos := by omega }
+
+#guard decide (LeanRepr.boxed recHeap (recVal true) 0x1000)
+#guard !decide (LeanRepr.boxed recHeap (recVal false) 0x1000)
+#guard !decide (LeanRepr.boxed recHeap { recVal true with name := "ac" } 0x1000)
+#guard !decide (LeanRepr.boxed recHeap { recVal true with count := 78 } 0x1000)
+#guard !decide (LeanRepr.boxed recHeap { recVal true with ch := 'e' } 0x1000)
+#guard decide (Obj.WF (hdr 0 2 32, .ctor [0x2000, box 5] recBytes))
+
+/-! ## A recursive type -/
+
+def treeHeap : LeanHeap := heap [
+  (0x1000, (hdr 1 2 4, .ctor [0x2000, 0x3000] (leBytes 4 9))),
+  (0x2000, (hdr 0 0 1, .ctor [] [1])),
+  (0x3000, (hdr 0 0 1, .ctor [] [2]))]
+
+#guard decide (LeanRepr.boxed treeHeap (Tree.node (.leaf 1) 9 (.leaf 2)) 0x1000)
+#guard !decide (LeanRepr.boxed treeHeap (Tree.node (.leaf 2) 9 (.leaf 1)) 0x1000)
+#guard !decide (LeanRepr.boxed treeHeap (Tree.leaf 1) 0x1000)
+
+/-! ## Rejected types -/
+
+inductive Vec : Nat → Type where
+  | nil : Vec 0
+  | cons {n : Nat} : UInt8 → Vec n → Vec (n + 1)
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.Vec` is an indexed family, which is not supported -/
+#guard_msgs in deriving instance LeanRepr for Vec
+
+mutual
+inductive Even where
+  | zero
+  | succ : Odd → Even
+inductive Odd where
+  | succ : Even → Odd
+end
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.Even` is mutual, which is not supported -/
+#guard_msgs in deriving instance LeanRepr for Even
+
+inductive Rose where
+  | node : List Rose → Rose
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.Rose` is nested, which is not supported -/
+#guard_msgs in deriving instance LeanRepr for Rose
+
+structure Big (α : Type 1) where
+  x : α
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.Big` is not in `Type` -/
+#guard_msgs in deriving instance LeanRepr for Big
+
+end LeanFFICoreTests.Derive
+
+/-! The definitions derived in a module unfold here. -/
+
+theorem pair_unfolds (H : LeanFFI.LeanHeap) (x : LeanFFICoreTests.DeriveModule.Pair) (w : Nat) :
+    LeanFFI.LeanRepr.boxed H x w ↔ LeanFFICoreTests.DeriveModule.Pair.leanBoxed H x w := Iff.rfl
+
+theorem mode_off : LeanFFI.LeanRepr.boxed .empty LeanFFICoreTests.DeriveModule.Mode.off (LeanFFI.box 0) := rfl
