@@ -113,7 +113,7 @@ def IncHeartbeat (V : AllocView) (rd : ByteReader) : Outcome (AllocView × ByteR
 def ctorSize (n ssz : Nat) : Nat := Layout.ctorObjsOff + 8 * n + ssz
 
 /-- `lean_alloc_ctor(tag, n, ssz)` (lean.h, inline), for `tag ≤
-LeanMaxCtorTag`, `n ≤ 256` and `ssz ≤ 1023`: a fresh block of the
+LeanMaxCtorTag`, `n ≤ LEAN_MAX_CTOR_NUM_OBJS` (255) and `ssz ≤ 1023`: a fresh block of the
 aligned size with the header of a single-threaded constructor (`m_rc =
 1`, `m_cs_sz` the aligned size, `m_other = n`, `m_tag = tag`) and, when
 the size was padded, its last word zero (`lean_alloc_ctor_memory`). The

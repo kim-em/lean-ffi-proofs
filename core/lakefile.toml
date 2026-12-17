@@ -44,6 +44,12 @@ srcDir = "probe"
 roots = ["ProbeCheck"]
 leanOptions = { warningAsError = false }
 
+# The contract check (`scripts/fixtures.sh`).
+[[lean_exe]]
+name = "contractcheck"
+root = "ContractCheck"
+srcDir = "tests"
+
 # The fixture check (`scripts/fixtures.sh`).
 [[lean_exe]]
 name = "fixturecheck"
