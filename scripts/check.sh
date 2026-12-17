@@ -9,10 +9,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/core"
 lake build LeanFFICore LeanFFICoreTests
-lake env lean --run ../scripts/CheckAxioms.lean LeanFFICore LeanFFICore
-lake env lean --run ../scripts/CheckAxioms.lean LeanFFICoreTests LeanFFICoreTests
+if ! out=$(lake build Checks 2>&1); then
+  echo "the axiom check failed"; grep -E "error" <<<"$out"; exit 1
+fi
+grep -o "check-axioms: .*" <<<"$out" || { echo "the axiom check printed no summary"; exit 1; }
 lake build AuditProbe >/dev/null 2>&1 || { echo "AuditProbe failed to build"; exit 1; }
-if out=$(lake env lean --run ../scripts/CheckAxioms.lean AuditProbe AuditProbe 2>&1); then
+if out=$(lake build AuditProbeCheck 2>&1); then
   echo "self-test: the axiom check accepted the audit probe"; echo "$out"; exit 1
 fi
 for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImplemented privateUsesAxiom usesNative; do

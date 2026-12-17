@@ -93,9 +93,11 @@ def OpaqueKind.tag : OpaqueKind → Nat
 - `string cap length data`: `lean_string_object` holding the UTF-8 bytes
   `data`, without the terminating NUL: `m_size = data.length + 1`,
   `m_capacity = cap` and `m_length = length`.
-- `sealed kind size refs`: an object whose payload is opaque here, of
-  `size` bytes from its address; `refs` are its outgoing references (a
-  closure's captured values, a thunk's closure or value, a ref's value).
+- `sealed kind size fields`: an object whose payload is opaque here, of
+  `size` bytes from its address. `fields` are the words that can hold
+  references: every captured value of a closure (tagged scalars
+  included, one per capture slot), a thunk's closure and value, a task's
+  value, a ref's value. `ObjBody.refs` keeps the non-scalar ones.
 
 Scalar arrays are modelled only with a positive element size, which every
 Lean type has; `lean_alloc_sarray(0, n, c)` is accepted by `lean.h` but
@@ -158,8 +160,17 @@ selects the body's kind, `m_other` counts a constructor's object fields
 or gives a scalar array's element size, and the sizes fit the
 capacities. A constructor's `m_cs_sz` is its extent, as the pinned
 mimalloc path records it (`lean_alloc_small_object`, lean.h:527-539) and
-as `lean_small_object_size` reads it back. An opaque object's size holds
-its kind's fixed part and, for a closure, one word per capture. -/
+as `lean_small_object_size` reads it back; so is an opaque object's
+size, modulo `2 ^ 16` (the 16-bit field truncates the size of a large
+`mi_malloc` block, lean.h:536-539), which holds its kind's fixed part (and, compacted, a big number's
+inline limbs), and for a closure is exactly the fixed part and one word
+per capture slot.
+
+These are invariants of live objects. An object on a deletion worklist,
+whose `m_rc` and `m_cs_sz` hold the next pointer (lean.h:162-169), is
+not a live object and is not in a `LeanHeap`; milestone 5's
+deletion-in-progress state accounts for it (PLAN.md, *Shared,
+persistent and big objects*). -/
 def Obj.WF : Obj → Prop
   | (h, b) =>
     Layout.intMin ≤ h.rc ∧ h.rc ≤ Layout.intMax ∧ h.csSz < 2 ^ 16 ∧ h.other < 256 ∧
@@ -176,9 +187,9 @@ def Obj.WF : Obj → Prop
         data.length % h.elemSize = 0 ∧ data.length ≤ h.elemSize * cap
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
-    | .sealed kind size refs => h.tag = kind.tag ∧ size % 8 = 0 ∧
-      if kind = .closure then kind.fixedSize + 8 * refs.length ≤ size
-      else refs.length ≤ kind.maxFixedRefs ∧ kind.fixedSize ≤ size
+    | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧ h.csSz = size % 2 ^ 16 ∧
+      if kind = .closure then size = kind.fixedSize + 8 * fields.length
+      else fields.length ≤ kind.maxFixedRefs ∧ kind.fixedSize ≤ size
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o

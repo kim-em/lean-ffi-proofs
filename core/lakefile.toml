@@ -19,8 +19,27 @@ name = "LeanFFICoreTests"
 srcDir = "tests"
 roots = ["LeanFFICoreTests"]
 
-# Declarations that the axiom check must reject (`scripts/check.sh`).
+# The axiom check (`tools/AxiomCheck.lean`) and its runs.
+[[lean_lib]]
+name = "AxiomCheck"
+srcDir = "tools"
+
+[[lean_lib]]
+name = "Checks"
+srcDir = "checks"
+roots = ["CheckAxioms"]
+leanOptions = { warningAsError = false }
+
+# Declarations that the axiom check must reject, and the run that must
+# fail (`scripts/check.sh`).
 [[lean_lib]]
 name = "AuditProbe"
 srcDir = "probe"
+roots = ["AuditProbe"]
+leanOptions = { warningAsError = false }
+
+[[lean_lib]]
+name = "AuditProbeCheck"
+srcDir = "probe"
+roots = ["ProbeCheck"]
 leanOptions = { warningAsError = false }
