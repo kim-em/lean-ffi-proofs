@@ -9,7 +9,9 @@ correctness theorem carries it to the bytes of an image that passed the image ch
 an entry the image accepts only with safety evidence, which has no functional guarantee there
 (`verified_extern`'s safety-only marking, at both levels). The guarantee is about normal return:
 a returned result is correct, and the spec's permitted ends (a traced out-of-memory end) are the
-other outcomes. At the `lvcc` level `toImage` also allows a witnessed stack-exhaustion fault,
+other outcomes it allows; for concurrent calls, another thread may also end the process, and
+termination is promised only under fair scheduling and runtime progress (PLAN.md, *The trust
+story*). At the `lvcc` level `toImage` also allows a witnessed stack-exhaustion fault,
 which a stack-bound certificate with the entry headroom premise rules out (PLAN.md); at the
 `clang` level, applying the result to a running image needs enough native stack at each call
 (the entry headroom premise), with no certificate.

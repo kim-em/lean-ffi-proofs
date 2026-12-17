@@ -1403,7 +1403,12 @@ Phases are those of the four-repository plan, shared with
      what those callers rely on (a caller can use the prototype to prove
      a `ByteArray.get` index in bounds, an erased proof the native
      accessor relies on, which a different valid `Nat` result breaks),
-     without its functional postcondition (safety
+     without its functional postcondition. Such an entry also loses
+     the totality guarantee (termination under fair scheduling and
+     runtime progress) and any `reuses` or no-allocation claim of its
+     binding, at both levels, unless separate checked evidence for each
+     is supplied: memory safety does not rule out spinning forever, nor
+     a fresh allocation that consumes the exclusive input (safety
      evidence does not transfer the postcondition, so such an entry is
      safety-only in that image, `verified_extern`'s marking; the
      shared-invariant evidence is an acceptance and replay requirement
@@ -1428,6 +1433,9 @@ Phases are those of the four-repository plan, shared with
      concurrent composition through the checked lift (keeping its
      functional guarantee) or through its concurrent safety evidence
      and its preservation of `Inv` and the shared entry invariants,
+     meeting the full safety-only rule above (per-call `RCBalanced`
+     included, and the totality and `reuses` claims withheld without
+     their own evidence), so both gates consume the same evidence:
      the caller frame of `LeanFnSpec.of` for the references the caller
      still holds (their values, not only their types: a safety-only
      entry that changes a borrowed object's tag or payload would break a
