@@ -27,9 +27,10 @@ None yet.
   records of its three primary files checked in (`c/csrc/lean.records/`),
   replayed by `lean-cfront-embed check` in the library's
   `extraDepTargets`, as the frontend documents, and by
-  `scripts/check-c.sh`, with a self-test (with the records unchanged, one
-  changed byte of a C library header is reported by `check` and fails the
-  incremental build of the already-built library). `LeanFFIC` is the
+  `scripts/check-c.sh`, with a self-test (in an isolated copy of the workspace,
+  with the records unchanged, one changed byte of a C library header is
+  reported by `check` and fails the incremental build of the
+  already-built library, with the artifact cache off). `LeanFFIC` is the
   package's default target. The scalar fixtures:
   SipHash-1-3 and FNV-1a on a `UInt64` word, in C against `lean.h`
   (`c/csrc/src/siphash13.c`, `fnv1a.c`), frozen by `include_c`

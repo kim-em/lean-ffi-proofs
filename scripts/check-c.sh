@@ -2,9 +2,10 @@
 # The `c` package's part of scripts/check.sh (PLAN.md, *CI*):
 # - the header lock (PLAN.md, *The packages*, `c`, *Header lock*): the
 #   local binding of the manifest's machine root, the replay of every
-#   expected record (`lean-cfront-embed check`), and its self-test (one
-#   changed byte of a C library header, the records unchanged, is reported
-#   by `check` and fails the incremental build of the built library);
+#   expected record (`lean-cfront-embed check`), and its self-test, in an
+#   isolated copy of the workspace (one changed byte of a C library
+#   header, the records unchanged, is reported by `check` and fails the
+#   incremental build of the built library);
 # - the library and its tests, whose build checks the frozen ASTs;
 # - the axiom check of `LeanFFIC` and `LeanFFICTests`;
 # - the fixtures' C, run against the Lean definitions (scripts/c-fixtures.sh).
@@ -34,19 +35,30 @@ fi
 rm -f "$lock_err"
 echo "header lock: $(ls csrc/lean.records | wc -l) records replay ($digest)"
 lake build LeanFFIC LeanFFICTests
-# Self-test of the lock, with the records unchanged: rebind the root `usr`
-# to a scratch tree holding a copy of every C library header the records
-# find, and then the same tree with one byte of `stdint.h` changed. With
-# the copy, `check` prints the same digest and the built library is still
-# up to date; with the changed byte, `check` reports the drift naming
-# usr/stdint.h, its digest changes, and the incremental `lake build` of the
-# already-built library rebuilds and fails, include_c naming usr/stdint.h.
-# Then the binding is restored and the library builds again.
+# Self-test of the lock, with the records unchanged, in an isolated
+# workspace: a copy, under /var/tmp, of `core/` and `c/` (with the checked-
+# out dependencies, without any build output), whose own local binding
+# points the root `usr` at a scratch tree holding a copy of every C
+# library header the records find. The live checkout and its binding are
+# never touched.
+# - Baseline, with the byte-identical copy: `check` prints the same digest,
+#   and the library builds. This build has the inputs of the normal one,
+#   so it is a cache hit; LAKE_RESTORE_ARTIFACTS puts the artifacts in the
+#   copy's build directories.
+# - Mutation, with one byte of `stdint.h` changed, LAKE_ARTIFACT_CACHE=false
+#   (so nothing of it reaches the shared cache): `check` reports the drift
+#   naming usr/stdint.h, its digest changes, and the incremental build of
+#   the already-built library rebuilds and fails, include_c naming
+#   usr/stdint.h.
 work=$(mktemp -d -p /var/tmp lean-ffi-c-lock.XXXXXX)
-cp "$binding" "$work/binding.json"
-restore() { cp "$work/binding.json" "$root/c/$binding"; rm -rf "$work"; }
-trap restore EXIT
+trap 'rm -rf "$work"' EXIT
 usr=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["roots"]["usr"])' "$binding")
+mkdir -p "$work/ws"
+(cd "$root" && tar -c --exclude=.lake core c | tar -x -C "$work/ws")
+mkdir -p "$work/ws/c/.lake/packages"
+for d in .lake/packages/*/; do
+  (cd "$d" && tar -c --exclude=./.lake .) | (mkdir -p "$work/ws/c/$d" && tar -x -C "$work/ws/c/$d")
+done
 python3 -I - "$usr" "$work/usr" csrc/lean.records/*.json <<'PY'
 import json, os, shutil, sys
 src, dst, recs = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -60,25 +72,25 @@ for p in sorted(paths):
     os.makedirs(os.path.dirname(os.path.join(dst, p)), exist_ok=True)
     shutil.copyfile(os.path.join(src, p), os.path.join(dst, p))
 PY
-bind() { printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"%s"}}\n' "$1" > "$binding"; }
-bind "$work/usr"
-copy_digest=$("$embed" check --sysroot "$sysroot" csrc/lean.json 2>"$work/check.err")
-[ "$copy_digest" = "$digest" ] && [ ! -s "$work/check.err" ] ||
-  { echo "header lock self-test: a byte-identical copy of the headers is a drift"; cat "$work/check.err"; exit 1; }
-lake build LeanFFIC >"$work/build.log" 2>&1 ||
-  { echo "header lock self-test: the library does not build against a copy of the headers"; tail -20 "$work/build.log"; exit 1; }
-printf '\n' >> "$work/usr/stdint.h"
-bad_digest=$("$embed" check --sysroot "$sysroot" csrc/lean.json 2>"$work/check.err")
-grep -q "usr/stdint.h: the file's bytes differ" "$work/check.err" && [ "$bad_digest" != "$digest" ] ||
-  { echo "header lock self-test: check did not report a changed usr/stdint.h"; cat "$work/check.err"; exit 1; }
-if lake build LeanFFIC >"$work/build.log" 2>&1; then
-  echo "header lock self-test: the built library accepted a changed usr/stdint.h"; exit 1
-fi
-grep -q "include_c: .*usr/stdint.h: the file's bytes differ from the expected record" "$work/build.log" ||
-  { echo "header lock self-test: the build failed, but not on usr/stdint.h's drift"; tail -20 "$work/build.log"; exit 1; }
-cp "$work/binding.json" "$binding"
-lake build LeanFFIC >"$work/build.log" 2>&1 ||
-  { echo "header lock self-test: the library does not build after the binding is restored"; tail -20 "$work/build.log"; exit 1; }
+printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"%s"}}\n' "$work/usr" > "$work/ws/c/$binding"
+(
+  cd "$work/ws/c"
+  LAKE_RESTORE_ARTIFACTS=true lake build LeanFFIC lean-cfront-embed >"$work/build.log" 2>&1 ||
+    { echo "header lock self-test: the library does not build against a copy of the headers"; tail -20 "$work/build.log"; exit 1; }
+  copy_digest=$("$embed" check --sysroot "$sysroot" csrc/lean.json 2>"$work/check.err")
+  [ "$copy_digest" = "$digest" ] && [ ! -s "$work/check.err" ] ||
+    { echo "header lock self-test: a byte-identical copy of the headers is a drift"; cat "$work/check.err"; exit 1; }
+  printf '\n' >> "$work/usr/stdint.h"
+  bad_digest=$("$embed" check --sysroot "$sysroot" csrc/lean.json 2>"$work/check.err")
+  grep -q "usr/stdint.h: the file's bytes differ" "$work/check.err" && [ "$bad_digest" != "$digest" ] ||
+    { echo "header lock self-test: check did not report a changed usr/stdint.h"; cat "$work/check.err"; exit 1; }
+  if LAKE_ARTIFACT_CACHE=false lake build LeanFFIC >"$work/build.log" 2>&1; then
+    echo "header lock self-test: the built library accepted a changed usr/stdint.h"; exit 1
+  fi
+  grep -q "include_c: .*usr/stdint.h: the file's bytes differ from the expected record" "$work/build.log" ||
+    { echo "header lock self-test: the build failed, but not on usr/stdint.h's drift"; tail -20 "$work/build.log"; exit 1; }
+)
+rm -rf "$work"; trap - EXIT
 echo "header lock self-test: a copy of the headers is no drift; one changed byte of usr/stdint.h is reported by check and fails the incremental build"
 lake build CChecks >/dev/null 2>&1 || true
 chk_tmp=$(mktemp -d -p /var/tmp lean-ffi-check-c.XXXXXX)
