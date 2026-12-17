@@ -128,7 +128,7 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself) | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
 | from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger that milestone 5 defines, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a sticky MT count is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime; until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
-| from milestone 5, for closure-argument bindings: the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task; it meets the runtime effect contract a call would (RC balance, frame, allocation lifetime, permitted ends); its entry heap decodes; and a supplied closure's code computes the Lean function it represents (as Lean's compiler produces it; an ordinary `@[extern]` it calls is trusted as every extern is), since `lean_apply_*` only dispatches to the stored function pointer | a premise of the conditional binding, stated to users |
+| from milestone 5, for closure-argument bindings: the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task; it meets the runtime effect contract a call would (RC balance, frame, allocation lifetime, permitted ends); its entry heap consists of supported reachable objects in valid runtime storage (decoding in the compiler model, `DecodesC` with its provenance, stays a coverage obligation, not part of this premise); and a supplied closure's code computes the Lean function it represents (as Lean's compiler produces it; an ordinary `@[extern]` it calls is trusted as every extern is), since `lean_apply_*` only dispatches to the stored function pointer | a premise of the conditional binding, stated to users |
 | allocation provenance is separate from the right to free: a heap-backed object marked persistent (`lean_mark_persistent` sets its count to 0 and keeps the mimalloc block) keeps its `AllocView` entry but may not be freed; compacted and image-resident persistent objects have no entry | the runtime's behaviour; the `lean_mark_persistent` contract records it |
 | from milestone 5, for totality of concurrent calls: the invocation's thread is scheduled fairly and the runtime makes progress (without it, the concurrent guarantee is safety and correctness on return) | a premise stated to users |
 | `LEAN_ABORT_ON_NONLINEAR` is unset in the environment, since the runtime reads it with `getenv` and then panics on copying a linear-marked array | a condition of the guarantee, stated to users |
@@ -618,8 +618,12 @@ is, not how much of it remains.
     runtime effect contract a call would (RC balance, frame, allocation
     lifetime and permitted ends: a closure that returns the right value
     but leaks a counted reference to a capture breaks it); that its
-    entry heap decodes, a separate premise, since a capture of a promise
-    or `external` object breaks `DecodesC` at entry even if the
+    entry heap consists of supported reachable objects in valid runtime
+    storage, a separate caller-side premise (decoding in the compiler
+    model, `DecodesC` with its pointer provenance, stays a proof
+    obligation of coverage and of the compiler #24 bridge), since a
+    capture of a promise or `external` object breaks `DecodesC` at entry
+    even if the
     application never touches it; and that it computes
     the Lean function it represents (a closure calling an ordinary
     `@[extern]` that returns the wrong value meets every other premise),
@@ -778,6 +782,9 @@ Phases are those of the four-repository plan, shared with
      successful result, not just equality with a pruned unit (today
      `Slice.intake` returns one even with rejections), is what a
      published `FrozenUnits` names;
+     the image-side trace outcome is not needed here, since the scalar
+     specs permit no process end; it gates milestone 3, the first with
+     allocation, as in `verified_extern`;
      `lean-c-frontend` milestone 16's `include_c`.
    - Exit: SipHash-1-3 and FNV-1a on a `UInt64` word, in C, with
      `LeanCImplementsAll` proved for `LeanFnSpec.of` of their
