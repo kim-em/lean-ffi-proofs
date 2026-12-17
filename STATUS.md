@@ -59,10 +59,10 @@ None.
   (`include_c`, the pinned environment), from kim-em/lean-c-frontend#188
   and kim-em/lean-c-frontend#200.
 - **`c` package, every milestone:** a compiler revision that pins the
-  published frontend interface: the compiler's move to v4.38.0-rc1
-  (kim-em/lean-verified-c-compiler#253, open), then the lvcc CFrontend
-  repin PR (to be opened), since #253 keeps the compiler's `CFrontend`
-  pin at `82abe900`.
+  published frontend interface: the lvcc CFrontend repin PR (to be
+  opened; the compiler's move to v4.38.0-rc1,
+  kim-em/lean-verified-c-compiler#253, merged but kept the `CFrontend`
+  pin at `82abe900`), with the `LeanCFrontend` rename migration.
 - **PLAN.md:** kim-em/lean-ffi-proofs#9 (the follow-up to the merged
   #1's Codex review of the plan) waits for the human.
 

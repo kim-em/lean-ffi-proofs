@@ -36,7 +36,10 @@ decision 6d, kim-em/verified_extern#8):
 
 Nothing in this repository depends on the level: `LeanCImplements` and
 every milestone are the same at both. For a unit both levels admit,
-the level changes only what is trusted (*The trust story*); a
+the source certificate is shared; the guarantees differ in what is
+trusted and in what `lvcc` adds (a theorem about the checked image,
+with its own premises and its witnessed stack-fault outcome, *The
+trust story*); a
 `clang`-eligible unit is not necessarily `lvcc`-eligible (milestone
 3's ByteArray map, admitted at the source before the compiler lowers
 its retained literal).
@@ -951,14 +954,18 @@ milestone named.
   (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
   the frozen `systemFiles` set and `elaboratePinned`, and in
   kim-em/lean-verified-c-compiler#236. Frontend `main` has moved to
-  Lean v4.38.0-rc1 while the compiler and `asm_extern` stay on v4.37.0,
-  and the compiler's `main` pins an older `hardwarefloat` than the
-  frontend's, so the compiler's move to v4.38.0-rc1
-  (kim-em/lean-verified-c-compiler#253) and the lvcc CFrontend repin PR
-  (to be opened) are explicit milestone 1 dependencies: the gate needs a
-  compiler revision that pins the published frontend interface (#200's)
-  with the same resolved `hardwarefloat` revision as the frontend,
-  which the repin verifies (#253 and #200 already agree on `030807f8`;
+  Lean v4.38.0-rc1, and the compiler followed in
+  kim-em/lean-verified-c-compiler#253 (merged; its `hardwarefloat` is
+  `030807f8`, as the frontend's), while `asm_extern` stays on v4.37.0.
+  #253 kept the compiler's `CFrontend` pin unchanged, so the lvcc
+  CFrontend repin PR (to be opened) is an explicit milestone 1
+  dependency: the gate needs a compiler revision that pins the
+  published frontend interface (#200's), migrated to the renamed
+  `LeanCFrontend` package, modules and AST namespace
+  (kim-em/lean-c-frontend#221: an `include_c` AST of type
+  `LeanCFrontend.Ast.Program` cannot feed an intake typed against the
+  old `CFrontend`), with the same resolved `hardwarefloat` revision as
+  the frontend, which the repin verifies (the two already agree on `030807f8`;
   `asm_extern`#121 resolves another, which is separate alignment work). `asm_extern`'s move
   (kim-em/asm_extern#121) is a dependency only of builds that also load
   `asm_extern`: one that consumes `core/` alone needs only the matching
@@ -1069,8 +1076,10 @@ Phases are those of the four-repository plan, shared with
      top-level contract, with the borrowed-entry part of `RCSound` it
      requires (every object reachable from a borrowed argument has a
      sound count) and milestone 1's legal-placement check, kept in the
-     gate and in its coverage proof, which this milestone delivers ahead of milestone 3's
-     full `RCSound`; the read accessors of the `lean.h` library; the
+     gate, with the proofs for admitted calls, which this milestone
+     delivers ahead of milestone 3's full `RCSound`; full live-call
+     coverage of the borrowed examples still waits for both storage
+     bridges (compacted read-only and image-resident arguments, below); the read accessors of the `lean.h` library; the
      smoke test.
    - Needs: memory-aware contracts (Q-B), and the intake's casts, flexible
      arrays and bit-field reads, in `lean-verified-c-compiler`, and the
@@ -1173,11 +1182,12 @@ Phases are those of the four-repository plan, shared with
      carry an MT tag with no other thread running, and a valid entry
      state for it needs milestone 4's complete entry ledger (skipped
      drops and paused ownership transfers included), so this milestone's
-     coverage excludes MT-tagged children. That restricts which proofs
-     are bindable, not what users check: a signature whose valid
-     callers can pass an MT-tagged child is not bound until milestone 4
-     supplies its coverage; bindings whose children cannot be MT have
-     full coverage.
+     coverage excludes MT-tagged objects whose RC proof needs that
+     ledger, argument roots (an extern that increments and returns its
+     borrowed `ByteArray`) and children alike. That restricts which
+     proofs are bindable, not what users check: a signature whose valid
+     callers can pass such an object is not bound until milestone 4
+     supplies its coverage; the others have full coverage.
    - Draft the relaxed-atomic RC proposal.
    - Needs: the compiler's checked declaration-based contract libraries
      (milestone 14, separate from the memory-aware slice milestone 2
@@ -1357,7 +1367,8 @@ Phases are those of the four-repository plan, shared with
      guarantee, or concurrent safety evidence for it with a proof that
      it preserves the common `Inv` the other entries assume and the
      shared entry invariants other certificates rely on (`RCSound`,
-     `AllocView`, ownership and the count ledger), at both levels,
+     `AllocView`, ownership and the count ledger) and that a normal
+     return represents some value of the declared Lean type, at both levels,
      without its functional postcondition (safety
      evidence does not transfer the postcondition, so such an entry is
      safety-only in that image, `verified_extern`'s marking; the
@@ -1382,7 +1393,10 @@ Phases are those of the four-repository plan, shared with
      sequential/concurrent build: a sequential-only entry enters the
      concurrent composition through the checked lift (keeping its
      functional guarantee) or through its concurrent safety evidence
-     and its preservation of `Inv` and the shared entry invariants (as a safety-only entry), so the default
+     and its preservation of `Inv` and the shared entry invariants,
+     with a normal return representing some value of the declared Lean
+     type (not necessarily the definition's result, so a later entry's
+     decoding premise holds), as a safety-only entry, so the default
      `clang` audit of `verified_extern`'s milestone 7 can check such a
      build at the source level.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
