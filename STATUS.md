@@ -62,7 +62,8 @@ None.
   published frontend interface: the lvcc CFrontend repin PR (to be
   opened; the compiler's move to v4.38.0-rc1,
   kim-em/lean-verified-c-compiler#253, merged but kept the `CFrontend`
-  pin at `82abe900`), with the `LeanCFrontend` rename migration.
+  pin at `82abe900`), with the `LeanCFrontend` rename migration, then a
+  later repin to the frontend commit that completes milestone 16.
 - **PLAN.md:** kim-em/lean-ffi-proofs#9 (the follow-up to the merged
   #1's Codex review of the plan) waits for the human.
 

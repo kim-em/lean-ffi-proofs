@@ -101,9 +101,11 @@ approved; the text here states each answer.
   toolchain's own compiler for building fixture harnesses and the
   runtime, are used as tools, never as sources.
 - **Language and dependencies:** Lean 4 and Lake. No Mathlib.
-  - **Toolchain:** the pin shared with `asm_extern`, `lean-c-frontend` and
-    `lean-verified-c-compiler`, now `leanprover/lean4:v4.37.0`. Bump it
-    together with them.
+  - **Toolchain:** per workspace, the pin shared with the packages that
+    workspace loads (`lean-c-frontend` and `lean-verified-c-compiler`
+    for `c/`; `asm_extern` too where it is loaded), as
+    kim-em/lean-c-frontend#200's adoption rule states; `core/` alone
+    follows the toolchain of the package that consumes it.
   - `c` takes `lean-c-frontend` at the commit `lean-verified-c-compiler`
     pins, so the build has one frontend.
   - Dependencies are pinned by commit and fetched from GitHub, never
@@ -377,9 +379,13 @@ is, not how much of it remains.
     freestanding headers, so the pinned environment includes the host's
     glibc headers and its record hashes them. They are not vendored. On a
     host whose headers differ, re-elaboration fails with an error naming
-    the file. CI provisions the same transitive glibc header tree that
+    the file. CI provisions the same glibc header tree that
     `lean-verified-c-compiler` milestone 14 pins (from a package pinned
-    by hash), so the recorded bytes stay available after a runner
+    by hash), which must cover this profile's full glibc dependency set
+    (`<math.h>`'s closure and what the bundled Clang `<stdint.h>` and
+    `<limits.h>` reach through `#include_next`; a `[from
+    lean-ffi-proofs]` request to kim-em/lean-verified-c-compiler#236,
+    which owns the pin), so the recorded bytes stay available after a runner
     update; publication of that shared pin (package and hash) is a
     milestone 2 input, requested from the compiler ahead of its image
     exits, which this milestone does not wait for. The profile is pinned in CI: C17, `-DNDEBUG`, the target,
@@ -393,7 +399,11 @@ is, not how much of it remains.
   - **Header providers.** The manifest pins which headers provide what.
     `<stdatomic.h>` is the bundled Clang's, which uses the `__c11_atomic_*`
     builtins; the built-in preprocessor accepting that bundled header
-    tree (kim-em/lean-c-frontend#213, open) is a milestone 2 need. If
+    tree (kim-em/lean-c-frontend#213, open) is a milestone 2 need, in the
+    frontend revision the compiler pins (since `c/` uses that revision),
+    so milestone 2 waits for a compiler pin that contains it (the later
+    repin to the frontend commit that completes milestone 16, or a
+    follow-up), not milestone 1. If
     that root also supplies `<stddef.h>`, Clang's `max_align_t` needs
     the compiler intake's written-member-alignment exception for its
     spelling (today's matches GCC's), a dependency of `lvcc` bindings
@@ -857,8 +867,10 @@ is, not how much of it remains.
 
 Through milestone 4 the guarantee is sequential: no other thread acts
 during a call. A multi-threaded-tagged argument is covered for reads,
-through the global-count assumption at entry, but interference is not;
-RC proofs on MT-tagged objects that need the entry ledger (an extern
+under the read-only premise that no other thread acts during the call
+(no count accounting needed), but interference is not; RC proofs on
+MT-tagged objects that need exact count accounting, and so the
+milestone 4 entry ledger (an extern
 that increments and returns its borrowed `ByteArray`) are bindable only
 from milestone 4 (milestone 3). From
 milestone 5, multi-threaded objects rest on a stated assumption: during
@@ -957,8 +969,9 @@ milestone named.
   (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
   the frozen `systemFiles` set and `elaboratePinned`, and in
   kim-em/lean-verified-c-compiler#236. The toolchain and pins: the lvcc
-  CFrontend repin PR (to be opened) is an explicit milestone 1
-  dependency, scoped in kim-em/lean-verified-c-compiler#236 (milestone
+  CFrontend repin PR (to be opened), then a later repin to the
+  frontend commit that completes milestone 16 (with #200's
+  deliverables), are explicit milestone 1 dependencies, scoped in kim-em/lean-verified-c-compiler#236 (milestone
   14, *Prerequisites*), which owns that rule. Builds that also load
   `asm_extern` follow kim-em/lean-c-frontend#200's adoption rule
   (milestone 16, per loaded package: kim-em/asm_extern#121, its
