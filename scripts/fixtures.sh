@@ -317,6 +317,16 @@ cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self
 if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
   echo "contracts self-test: the raw-slot mutation was not reported"; exit 1
 fi
+# A result that takes over its operand's original limb block (the two
+# exchange blocks after the call) must be reported: the operand blocks
+# are recorded before the call.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_LIMBSWAP -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sw.o"
+"$tc/bin/leanc" "$work/contracts-sw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-sw"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sw" > "$work/contracts-sw.txt"
+cmp -s "$work/contracts.txt" "$work/contracts-sw.txt" && { echo "contracts self-test: the limb-swap mutation changed nothing"; exit 1; }
+if .lake/build/bin/contractcheck "$work/contracts-sw.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a result in its operand's original limbs was not reported"; exit 1
+fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
 "$tc/bin/leanc" "$work/contracts-ng.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ng"

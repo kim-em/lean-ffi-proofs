@@ -248,7 +248,9 @@ when it is not a tagged scalar) and the caller owns a reference for each
 occurrence of a word among the arguments, its domain holds and it has a
 return whose state is consistent (`AllocView.WF`) with sound counts
 (`RCSoundMT`, the arguments' references consumed and the result's
-owned: `afterCall`), so that the next runtime call can follow it. So a spec cannot make `Computes1` hold by
+owned: `afterCall`), in which every object of the input still counted
+there, and a non-scalar result, is live; so that the next runtime call
+can follow it. So a spec cannot make `Computes1` hold by
 having an empty domain, no outcome, or only broken return states. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat) : Prop :=
   ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
@@ -257,7 +259,9 @@ def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List 
     (∀ q, own q ≤ ext q) → (∀ w, ¬ IsScalar w → (fixed ++ [aw]).count w ≤ own w) →
     spec.Pre (fixed ++ [aw]) V rd ∧
       ∃ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
-        RCSoundMT V'.heap (afterCall ext (fixed ++ [aw]) r)
+        RCSoundMT V'.heap (afterCall ext (fixed ++ [aw]) r) ∧
+        (∀ q, (V.heap q).isSome → 0 < afterCall ext (fixed ++ [aw]) r q → (V'.heap q).isSome) ∧
+        (¬ IsScalar r → (V'.heap r).isSome)
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
 specs `S`: a closure missing exactly one argument, whose captures are
