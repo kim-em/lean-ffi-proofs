@@ -157,17 +157,19 @@ premises at the image level:
 - these stay assumptions:
   - the loader relation (`Open.LinkLoaded`);
   - a matching startup;
-  - the boundary relation (AbiMatch) for live calls: Lean's callers are
-    compiled by the toolchain's C compiler, not `lean-cc`, so that a
-    live machine entry state matches a source call rests on that
-    compiler following the SysV ABI for the checked prototype
-    (`verified_extern` lists the same premise);
-  - the live heap correspondence: that the bytes behind the argument
-    pointers, and the rest of the shared memory, match the source's
-    shared-memory snapshot after the call-in's memory operations. The
-    ABI premise covers registers and addresses, not those bytes, so a
-    checked prototype and a coverage proof are not a proof about the
-    live caller's memory (`verified_extern` lists the same premise);
+  - the boundary relation (AbiMatch) for live calls, which relates both
+    the ABI events and the shared snapshots, the source-definedness
+    mask included. Establishing it for a live call rests on two
+    separate obligations (`verified_extern` lists the same two):
+    - calling-convention conformance: Lean's callers are compiled by the
+      toolchain's C compiler, not `lean-cc`, so that registers and
+      addresses at a live machine entry match a source call rests on
+      that compiler following the SysV ABI for the checked prototype;
+    - live heap correspondence: the bytes behind the argument pointers,
+      and the rest of the shared memory, match the source's
+      shared-memory snapshot after the call-in's memory operations, so
+      a checked prototype and a coverage proof are not a proof about
+      the live caller's memory;
   - an environment (Lean's runtime and the host) that makes progress
     and keeps its contracts.
 
@@ -596,7 +598,9 @@ is, not how much of it remains.
     a unit can reach needs a registered contract. The compiler gives an
     unregistered function `Contract.any`, which allows callbacks, so
     `LeanEnv` uses a fallback that forbids them instead. A pending
-    inline-assembly block with a `memory` clobber admits callbacks
+    inline-assembly block that may touch memory (the compiler's
+    `asmMemory` predicate: a `memory` clobber, or nonempty basic `asm`)
+    admits callbacks
     through its `AsmContract` (compiler milestone 14), which that
     fallback does not touch, so this certificate profile rejects such
     blocks in bound units unless their contract admits no callback. At first,
@@ -625,7 +629,10 @@ is, not how much of it remains.
 
   `toCSpec` packages `DecodesC`, `RCSound`, `RCBalanced` and `FrameOK`
   for `s.own`, and an allocation-lifetime postcondition on `AllocView`:
-  every block allocated during the call is freed by its end, or is an
+  every block the invocation and its callees allocate is freed (in
+  milestone 5's concurrent form the allocation, free and reuse evidence
+  is attributed to the invocation by its trace, so another invocation's
+  block still under initialisation is not counted) by its end, or is an
   object reachable from the result or from a surviving root, or is
   backing storage owned by such an object (`AllocView` records the
   owner, as for an `mpz`'s separately allocated digit buffer), so a
@@ -681,12 +688,16 @@ becomes data-race-free.
 
 Implementation decisions, not design; each is settled in the PR of the
 milestone named.
-- Milestone 5 (RC ledger): an MT count can leave the sticky-drop band
+- Milestone 4 (RC ledger; milestone 4's exit waits on it, since a
+  sequential entry can follow an earlier interleaving that left this
+  state): an MT count can leave the sticky-drop band
   and return (a drop passes its check at `LEAN_RC_STICKY_DROP + 1`, an
   increment moves the count to the threshold, a second drop skips its
   write, then the first commits), leaving one count of slack with no
   transfer pending; how the ledger records the skipped drop.
-- Milestone 5 (RC ledger): ownership transfers that write no count
+- Milestone 4 (RC ledger; milestone 4's exit waits on it, since a
+  thread can be paused mid-transfer before a sequential call begins):
+  ownership transfers that write no count
   (`lean_copy_expand_array` copies an exclusive array's MT child pointer
   and then frees the old array, so both arrays hold the pointer between
   the copy and the free); how the ledger records them, in the invariant
@@ -762,7 +773,11 @@ Phases are those of the four-repository plan, shared with
      invariant-relative `C.CImplementsFrom`, `StartupEstablishes`, and a
      trace-aware `CallInTotal` and process-end outcome (requested above,
      *The statement*), and its intake and proof support
-     for 64-bit unsigned arithmetic (milestone 4's integer types);
+     for 64-bit unsigned arithmetic (milestone 4's integer types); the
+     compiler's checked frozen-AST intake (milestone 14), whose
+     successful result, not just equality with a pruned unit (today
+     `Slice.intake` returns one even with rejections), is what a
+     published `FrozenUnits` names;
      `lean-c-frontend` milestone 16's `include_c`.
    - Exit: SipHash-1-3 and FNV-1a on a `UInt64` word, in C, with
      `LeanCImplementsAll` proved for `LeanFnSpec.of` of their
@@ -779,7 +794,11 @@ Phases are those of the four-repository plan, shared with
      top-level contract; the read accessors of the `lean.h` library; the
      smoke test.
    - Needs: memory-aware contracts (Q-B), and the intake's casts, flexible
-     arrays and bit-field reads, in `lean-verified-c-compiler`. The full
+     arrays and bit-field reads, in `lean-verified-c-compiler`, and the
+     semantics that makes those accesses defined on an announced runtime
+     block: decision 51:a's typed blocks, including environment blocks
+     with no declared type, under the profile without strict aliasing
+     (a prerequisite of compiler milestone 14). The full
      `lean.h` includes `<stdatomic.h>`, so the smoke test and any proof
      that feeds the whole header's AST to the compiler's intake also need
      atomics: the frontend's (milestone 9) and the compiler's
@@ -911,6 +930,13 @@ Phases are those of the four-repository plan, shared with
      includes relaxed and acquire-release operations and ordered foreign
      loads, stores and RMWs (`docs/design/CONCURRENCY.md` there), landed,
      with the concurrent per-call theorem below preserving that
+     evidence; safe publication of the objects a call reads: sound counts
+     and valid bytes do not give the compiler's data-race-free premise
+     (a `ByteArray` initialised by one thread and handed off through a
+     relaxed store races with the extern's payload reads), so the
+     interference premise requires a happens-before edge from each
+     object's initialisation and from each ownership handoff to the
+     call, and the concurrent boundary carries that synchronization
      evidence; and an
      interference argument, stated here, that the runtime and other
      threads preserve the heap invariant. A refinement theorem alone
@@ -976,7 +1002,11 @@ Phases are those of the four-repository plan, shared with
      theorem has an explicit linked-image premise, as `verified_extern`
      states: every entry into the units that can overlap another call
      has a concurrent certificate, and sequential-only entries do not
-     overlap any call.
+     overlap any call. Independently certified modules are combined by
+     a concurrent `link` and `transport` that lift the interference and
+     private-state guarantees to the combined units and the common
+     environment, keeping the area quantifier (a `[from
+     verified_extern]` request), a deliverable of this milestone.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
      tasks through a heap interpretation. The checked prototype of
      `lean_initialize_runtime_module`, which EmitC declares without a
