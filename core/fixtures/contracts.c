@@ -54,8 +54,9 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         bmul), eq, lt, le (lean_nat_dec_eq ..., beq, blt, ble for the big
         ones), u64 (lean_uint64_to_nat(A)), usize (lean_usize_to_nat(A)),
         i64 (lean_int64_to_int(A)). RES: bB for a returned bool; sW for a
-        returned tagged scalar W; mADDR:BYTES:LIMBS for a big number, its
-        24 struct bytes and the limbs at its `_mp_d`.
+        returned tagged scalar W; mADDR:BYTES:LIMBS:OPS for a big number, its
+        24 struct bytes, the limbs at its `_mp_d`, and the big operands'
+        limb blocks D.ALLOC (or -).
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
         to N arguments lean_box(0x100 + i), through lean_apply_N (VIA k,
         N = 1, 2, 3) or lean_apply_n (VIA n; lean_apply_m above 16), of a
@@ -312,14 +313,31 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
 }
 
 
-static void num_res(lean_object *r) {
+/* A number result: sW, or mADDR:STRUCT:LIMBS:OPS for a big number, OPS
+   the limb blocks D.ALLOC of the big operands (or -), which the result's
+   limbs must be apart from. */
+static void ops_limbs(lean_object *a, lean_object *b) {
+    int any = 0;
+    lean_object *xs[2] = {a, b};
+    for (int i = 0; i < 2; i++) {
+        lean_object *x = xs[i];
+        if (!x || lean_is_scalar(x) || !lean_is_mpz(x)) continue;
+        __mpz_struct *m = (__mpz_struct *)((char *)x + sizeof(lean_object));
+        printf("%s%zx.%x", any ? "," : "", (size_t)m->_mp_d, (unsigned)m->_mp_alloc);
+        any = 1;
+    }
+    if (!any) printf("-");
+}
+static void num_res2(lean_object *r, lean_object *a, lean_object *b) {
     if (lean_is_scalar(r)) { printf(" s%zx\n", (size_t)r); return; }
     __mpz_struct *m = (__mpz_struct *)((char *)r + sizeof(lean_object));
     size_t n = (size_t)(m->_mp_size < 0 ? -m->_mp_size : m->_mp_size);
     printf(" m%zx:", (size_t)r); hex(r, 24); printf(":");
     if (n) hex(m->_mp_d, 8 * n); else printf("-");
+    printf(":"); ops_limbs(a, b);
     printf("\n");
 }
+static void num_res(lean_object *r) { num_res2(r, NULL, NULL); }
 static lean_object *mknat(const char *s) { return lean_cstr_to_nat(s); }
 static lean_object *mkint(const char *s) { return lean_cstr_to_int(s); }
 static int is_big(lean_object *o) { return !lean_is_scalar(o); }
@@ -332,15 +350,15 @@ static void nums(void) {
     for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
         const char *x = ns[i], *y = ns[j];
         lean_object *a = mknat(x), *b = mknat(y);
-        printf("num n add %s %s", x, y); num_res(lean_nat_add(a, b));
-        printf("num n sub %s %s", x, y); num_res(lean_nat_sub(a, b));
-        printf("num n mul %s %s", x, y); num_res(lean_nat_mul(a, b));
+        printf("num n add %s %s", x, y); num_res2(lean_nat_add(a, b), a, b);
+        printf("num n sub %s %s", x, y); num_res2(lean_nat_sub(a, b), a, b);
+        printf("num n mul %s %s", x, y); num_res2(lean_nat_mul(a, b), a, b);
         printf("num n eq %s %s b%d\n", x, y, lean_nat_dec_eq(a, b));
         printf("num n lt %s %s b%d\n", x, y, lean_nat_dec_lt(a, b));
         printf("num n le %s %s b%d\n", x, y, lean_nat_dec_le(a, b));
         if (is_big(a) || is_big(b)) {
-            printf("num n badd %s %s", x, y); num_res(lean_nat_big_add(a, b));
-            printf("num n bmul %s %s", x, y); num_res(lean_nat_big_mul(a, b));
+            printf("num n badd %s %s", x, y); num_res2(lean_nat_big_add(a, b), a, b);
+            printf("num n bmul %s %s", x, y); num_res2(lean_nat_big_mul(a, b), a, b);
             printf("num n beq %s %s b%d\n", x, y, lean_nat_big_eq(a, b));
             printf("num n blt %s %s b%d\n", x, y, lean_nat_big_lt(a, b));
             printf("num n ble %s %s b%d\n", x, y, lean_nat_big_le(a, b));
@@ -359,11 +377,11 @@ static void nums(void) {
     for (size_t i = 0; i < ni; i++) for (size_t j = 0; j < ni; j++) {
         const char *x = is[i], *y = is[j];
         lean_object *a = mkint(x), *b = mkint(y);
-        printf("num i add %s %s", x, y); num_res(lean_int_add(a, b));
-        printf("num i sub %s %s", x, y); num_res(lean_int_sub(a, b));
-        printf("num i mul %s %s", x, y); num_res(lean_int_mul(a, b));
+        printf("num i add %s %s", x, y); num_res2(lean_int_add(a, b), a, b);
+        printf("num i sub %s %s", x, y); num_res2(lean_int_sub(a, b), a, b);
+        printf("num i mul %s %s", x, y); num_res2(lean_int_mul(a, b), a, b);
         if (is_big(a) || is_big(b)) {
-            printf("num i badd %s %s", x, y); num_res(lean_int_big_add(a, b));
+            printf("num i badd %s %s", x, y); num_res2(lean_int_big_add(a, b), a, b);
             printf("num i beq %s %s b%d\n", x, y, lean_int_big_eq(a, b));
             printf("num i blt %s %s b%d\n", x, y, lean_int_big_lt(a, b));
             printf("num i ble %s %s b%d\n", x, y, lean_int_big_le(a, b));
@@ -436,13 +454,33 @@ static void apfrees(const uintptr_t *addrs, int n) {
     for (int i = 0; i < nlog; i++) {
         printf("%s", i ? "," : " ");
         int k = -1;
+#ifdef MUTATE_NOGUARD
+        if (apnew && logp[i] == apnew && !newfreed) { newfreed = 1; printf("r"); }
+#else
         if (apnew && logp[i] == apnew && apnew_at <= i && !newfreed) { newfreed = 1; printf("r"); }
+#endif
         else {
             for (int j = 0; j < n; j++) if (addrs[j] == logp[i] && !freed[j]) k = j;
             if (k < 0) printf("?"); else { freed[k] = 1; printf("%d", k); }
         }
         if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
     }
+}
+
+/* apfrees on synthetic logs: two frees of one address X, with the
+   returned closure recorded at X between them (reuse: 0 then r), at
+   another address (a second free of the input: 0 then ?), and at X but
+   allocated after both frees (0 then ?). */
+static void apfrees_selftest(void) {
+    static const struct { const char *name; int same, at; } ts[] = {
+        {"reuse", 1, 1}, {"other", 0, 1}, {"late", 1, 2}};
+    uintptr_t x = 0x1000, addrs[4] = {x, 0, 0, 0};
+    for (size_t t = 0; t < sizeof ts / sizeof ts[0]; t++) {
+        nlog = 2; logp[0] = logp[1] = x; logsz[0] = logsz[1] = 0x18;
+        apnew = ts[t].same ? x : 0x2000; apnew_at = ts[t].at;
+        printf("apfreetest %s", ts[t].name); apfrees(addrs, 4); printf("\n");
+    }
+    nlog = 0; apnew = 0;
 }
 
 /* One application: through lean_apply_1/2/3 (via 'k') or lean_apply_n
@@ -519,6 +557,7 @@ int main(void) {
     lean_initialize_runtime_module();
     nums();
     applies();
+    apfrees_selftest();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,
         (long long)INT_MIN + 0x10000, (long long)INT_MAX - 0x10000};

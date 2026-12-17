@@ -235,13 +235,20 @@ def CodeSpec.Computes1 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSp
     LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) →
       LeanRepr.boxed V'.heap (g x) r
 
+/-- The references other than the heap's after a call that consumed one
+reference per occurrence of each non-scalar word among `args` and
+returned an owned `r`: `ext`, less the consumed ones, plus the result. -/
+def afterCall (ext : Nat → Nat) (args : List Nat) (r : Nat) (q : Nat) : Nat :=
+  ext q - (if IsScalar q then 0 else args.count q) + (if q = r ∧ ¬ IsScalar r then 1 else 0)
+
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain, and returns: in every
 consistent state in which the argument represents `x` (a live object
 when it is not a tagged scalar) and the caller owns a reference for each
 occurrence of a word among the arguments, its domain holds and it has a
-return whose state is consistent (`AllocView.WF`, so that the next
-runtime call can follow it). So a spec cannot make `Computes1` hold by
+return whose state is consistent (`AllocView.WF`) with sound counts
+(`RCSoundMT`, the arguments' references consumed and the result's
+owned: `afterCall`), so that the next runtime call can follow it. So a spec cannot make `Computes1` hold by
 having an empty domain, no outcome, or only broken return states. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat) : Prop :=
   ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
@@ -249,7 +256,8 @@ def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List 
     V.WF rd → RCSoundMT V.heap ext →
     (∀ q, own q ≤ ext q) → (∀ w, ¬ IsScalar w → (fixed ++ [aw]).count w ≤ own w) →
     spec.Pre (fixed ++ [aw]) V rd ∧
-      ∃ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) ∧ V'.WF rd'
+      ∃ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
+        RCSoundMT V'.heap (afterCall ext (fixed ++ [aw]) r)
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
 specs `S`: a closure missing exactly one argument, whose captures are

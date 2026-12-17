@@ -258,13 +258,15 @@ mutate("move", "carray c -1 0 6 0 ",
        field(12, lambda p: ",".join(e.rsplit(".", 1)[0] + "." + e.split(".")[1] for e in p.split(","))))
 # Big numbers: a result limb flipped, a comparison's answer flipped, a
 # big result's count, and a big result's sign
-mutate("numlimb", "num n badd 1267650600228229401496703205381 ", field(5, flip))
+def limbflip(p):
+    a, bs, ls, ops = p.split(":"); return a + ":" + bs + ":" + flip(ls) + ":" + ops
+mutate("numlimb", "num n badd 1267650600228229401496703205381 ", field(5, limbflip))
 mutate("numbool", "num n beq 9223372036854775808 9223372036854775808 ", field(5, lambda p: "b0"))
 def numrc(p):
-    a, bs, ls = p.split(":"); return a + ":02" + bs[2:] + ":" + ls
+    a, bs, ls, ops = p.split(":"); return a + ":02" + bs[2:] + ":" + ls + ":" + ops
 mutate("numrc", "num n bmul 5 18446744073709551616 ", field(5, numrc))
 def numsign(p):
-    a, bs, ls = p.split(":"); return a + ":" + bs[:24] + "ffffffff" + bs[32:] + ":" + ls
+    a, bs, ls, ops = p.split(":"); return a + ":" + bs[:24] + "ffffffff" + bs[32:] + ":" + ls + ":" + ops
 mutate("numsign", "num n u64 18446744073709551615 ", field(5, numsign))
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
@@ -286,15 +288,22 @@ def zeroargs(l):
     p = l.split(" "); p[6] = "0"; p[8] = "-"; return " ".join(p)
 mutate("applyzero", "apply n - 0 0 1 2 ", zeroargs)
 def limbself(p):
-    a, bs, ls = p.split(":"); return a + ":" + bs[:32] + int(a[1:], 16).to_bytes(8, "little").hex() + bs[48:] + ":" + ls
+    a, bs, ls, ops = p.split(":")
+    return a + ":" + bs[:32] + int(a[1:], 16).to_bytes(8, "little").hex() + bs[48:] + ":" + ls + ":" + ops
+# a result whose limbs are a live operand's (equal values: 1 * 2^64)
+def limbalias(p):
+    a, bs, ls, ops = p.split(":")
+    d = int(ops.split(",")[0].split(".")[0], 16)
+    return a + ":" + bs[:32] + d.to_bytes(8, "little").hex() + bs[48:] + ":" + ls + ":" + ops
 # the input closure freed twice where the closure ovm returned is freed
 mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.18", "0.18")))
 mutate("numlimbptr", "num n bmul 5 18446744073709551616 ", field(5, limbself))
+mutate("numlimbalias", "num n bmul 1 18446744073709551616 ", field(5, limbalias))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign \
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
-    applyzero applyrefree numlimbptr; do
+    applyzero applyrefree numlimbptr numlimbalias; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -307,6 +316,13 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-raw" > "$work/contracts-raw.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self-test: the raw-slot mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
   echo "contracts self-test: the raw-slot mutation was not reported"; exit 1
+fi
+# apfrees without its allocation-order guard must fail its synthetic test.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
+"$tc/bin/leanc" "$work/contracts-ng.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ng"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ng" > "$work/contracts-ng.txt"
+if .lake/build/bin/contractcheck "$work/contracts-ng.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: apfrees without its guard was not reported"; exit 1
 fi
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }

@@ -269,7 +269,7 @@ def checkNumRes (what : String) (v : Int) (small : Bool) (boxOf : Nat) (res : St
     if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then none
     else some s!"{what}: expected the box {boxOf}, got {res}"
   else match (res.drop 1).toString.splitOn ":", res.startsWith "m" with
-    | [a, bs, ls], true => Id.run do
+    | [a, bs, ls, ops], true => Id.run do
       let (some a, some bs) := (hexVal a, hexBytes bs) | return some s!"{what}: bad result {res}"
       let some limbs := (if ls == "-" then some [] else hexBytes ls) | return some s!"{what}: bad limbs"
       if bs.length != 24 then return some s!"{what}: {bs.length} struct bytes"
@@ -282,6 +282,14 @@ def checkNumRes (what : String) (v : Int) (small : Bool) (boxOf : Nat) (res : St
       unless 0 < alloc && d != 0 && d % 8 == 0 &&
           (a + Layout.mpzObjSize ≤ d || d + 8 * alloc ≤ a) do
         return some s!"{what}: the limb block {d} (of {alloc} limbs) is not apart from the result {a}"
+      -- `LimbsApart`: apart from the big operands' limb blocks
+      let some opl := (if ops == "-" then some [] else (ops.splitOn ",").mapM fun o =>
+          match o.splitOn "." with
+          | [d', al'] => do pure (← hexVal d', ← hexVal al')
+          | _ => none) | return some s!"{what}: bad operand limbs {ops}"
+      for (d', al') in opl do
+        unless d + 8 * alloc ≤ d' || d' + 8 * al' ≤ d do
+          return some s!"{what}: the result's limbs at {d} overlap an operand's at {d'}"
       unless decide (ObjAt (readerAt a bs) a o) do
         return some s!"{what}: the result is not ObjAt the contract's object for {v}"
       unless decide (MpzLimbsAt (readerAt d limbs) o) do
@@ -415,6 +423,14 @@ def checkLine (line : String) : Option String :=
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
   | ["num", t, op, x, y, res] => checkNum t op x y res
+  -- `apfrees` on synthetic logs (two frees of one address): the returned
+  -- closure's label only for a free after its recorded allocation
+  | ["apfreetest", name, labels] =>
+    let expected := match name with
+      | "reuse" => some "0.18,r.18"
+      | "other" | "late" => some "0.18,?.18"
+      | _ => none
+    if expected == some labels then none else some s!"apfreetest {name}: labels {labels}, expected {expected}"
   | ["inc", rc, n, rc'] =>
     match rc.toInt?, hexVal n, rc'.toInt? with
     | some rc, some n, some rc' =>
@@ -492,7 +508,7 @@ def coverage (lines : List String) : List String := Id.run do
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
-      ("apply", 57)] do
+      ("apply", 57), ("apfreetest", 3)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
