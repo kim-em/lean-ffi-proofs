@@ -536,4 +536,45 @@ theorem rcBalanced_of_reshape_arith {H H' : LeanHeap} {ext consumed produced : N
   · obtain ⟨o', ho', hrc, hpos, h0⟩ := hnew c hc
     exact ⟨o', ho', by rw [hrc]; exact rcKind_st_iff.mpr ⟨by omega, rfl⟩, h0⟩
 
+/-- A step that changes only payloads (scalar data, `m_cs_sz`) keeps a
+balance: counts, tags, `m_other` and references are what `RCBalanced`
+reads. -/
+theorem RCBalanced.of_payload {H H₁ H₂ : LeanHeap} {c p : Nat → Nat} (h : RCBalanced H H₁ c p)
+    (hsame : ∀ x, ((H₁ x).map fun o => (o.1.rc, o.1.tag, o.1.other, o.2.refs)) =
+      ((H₂ x).map fun o => (o.1.rc, o.1.tag, o.1.other, o.2.refs))) :
+    RCBalanced H H₂ c p := by
+  obtain ⟨S, S', hS, hS', hsurv, hfree, hnew⟩ := h
+  have hget : ∀ x o₂, H₂ x = some o₂ → ∃ o₁, H₁ x = some o₁ ∧ o₁.1.rc = o₂.1.rc ∧
+      o₁.1.tag = o₂.1.tag ∧ o₁.1.other = o₂.1.other := fun x o₂ h2 => by
+    have := hsame x; rw [h2] at this
+    cases h1 : H₁ x with
+    | none => rw [h1] at this; cases this
+    | some o₁ =>
+      rw [h1] at this; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at this
+      exact ⟨o₁, rfl, this.1, this.2.1, this.2.2.1⟩
+  have hnone : ∀ x, H₂ x = none → H₁ x = none := fun x h2 => by
+    have := hsame x; rw [h2] at this
+    cases h1 : H₁ x with
+    | none => rfl
+    | some o₁ => rw [h1] at this; cases this
+  have hE : ∀ a, edgesFrom H₂ S' a = edgesFrom H₁ S' a := fun a =>
+    (edgesFrom_congr (fun b _ => by
+      have := hsame b
+      cases h1 : H₁ b <;> cases h2 : H₂ b <;> simp_all) a).symm
+  refine ⟨S, S', hS, ⟨hS'.1, fun x hx => hS'.2 x ?_⟩, ?_, ?_, ?_⟩
+  · cases h2 : H₂ x with
+    | none => rw [h2] at hx; cases hx
+    | some o₂ => obtain ⟨o₁, h1, -⟩ := hget x o₂ h2; simp [h1]
+  · intro a o o₂ ha h2
+    obtain ⟨o₁, h1, e1, e2, e3⟩ := hget a o₂ h2
+    obtain ⟨t, ot, cs⟩ := hsurv a o o₁ ha h1
+    rw [hE, ← e1]; exact ⟨e2 ▸ t, e3 ▸ ot, cs⟩
+  · intro a o ha h2
+    obtain ⟨d, l, e, p0⟩ := hfree a o ha (hnone a h2)
+    exact ⟨d, l, by rw [hE]; exact e, p0⟩
+  · intro a o₂ ha h2
+    obtain ⟨o₁, h1, e1, -, -⟩ := hget a o₂ h2
+    obtain ⟨k, c0⟩ := hnew a o₁ ha h1
+    exact ⟨by rw [hE, ← e1]; exact k, c0⟩
+
 end LeanFFI

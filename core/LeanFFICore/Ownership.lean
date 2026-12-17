@@ -317,4 +317,29 @@ theorem Deletion.keeps_held {H H' : LeanHeap} {ext : Nat → Nat} {a q : Nat} {F
     obtain ⟨o, h'⟩ := hD.mem_live hx; simp [h'])) q
   omega
 
+/-! ## Leaves -/
+
+/-- From an object without references, only itself is reachable. -/
+theorem Reachable.eq_of_leaf {H : LeanHeap} {a c : Nat} {o : Obj} (ha : H a = some o)
+    (hl : o.2.refs = []) (h : Reachable H (· = a) c) : c = a := by
+  induction h with
+  | root h => exact h
+  | edge _ hb hm ih => subst ih; rw [ha] at hb; cases hb; simp [hl] at hm
+
+/-- Dropping a reference to an object without references can free only
+that object. -/
+theorem DeletionClosure.eq_of_leaf {H : LeanHeap} {a c : Nat} {o : Obj} (ha : H a = some o)
+    (hl : o.2.refs = []) (h : DeletionClosure H (single a) c) : c = a := by
+  induction h with
+  | root h => simp only [single] at h; split at h <;> simp_all
+  | child _ hb hm ih => subst ih; rw [ha] at hb; cases hb; simp [hl] at hm
+
+/-- The footprint of a word whose object has no references is that
+object. -/
+theorem Footprint.eq_of_leaf {H : LeanHeap} {w c : Nat} {o : Obj} (hw : H w = some o)
+    (hl : o.2.refs = []) (h : Footprint H w c) : c = w := by
+  induction h with
+  | root h => exact h.1
+  | edge _ hb hm ih => subst ih; rw [hw] at hb; cases hb; simp [hl] at hm
+
 end LeanFFI

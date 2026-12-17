@@ -97,4 +97,53 @@ example (ext : Nat → Nat) (_hS : RCSoundMT h₁ ext) (_hcl : h₁.Closed) :
       rc_balance
   trivial
 
+/-! ## An in-place update, at the core level
+
+The shape of an FFI function that XORs a borrowed `ByteArray` `k` into
+an owned one `a`: `lean_sarray_ensure_exclusive(a)`, then a write of the
+result's bytes. The composition consumes `a`'s reference and produces
+the result's, the result is exclusive, the borrowed array is untouched,
+and when `a` was exclusive the result is `a` itself, with no allocation
+(`Reuses`). -/
+
+theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a k r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} {y : ByteArray}
+    (f : List UInt8 → List UInt8) (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (ha : V.heap a = some (hdr, .sarray cap data)) (hk : IsByteArray V.heap k y) (hka : k ≠ a)
+    (h : SarrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    ∃ hdr' cap', V'.heap r = some (hdr', .sarray cap' data) ∧
+      RCBalanced V.heap (V'.heap.set r (hdr', .sarray cap' (f data))) (single a) (single r) ∧
+      Uniq (V'.heap.set r (hdr', .sarray cap' (f data))) r ∧
+      IsByteArray (V'.heap.set r (hdr', .sarray cap' (f data))) k y ∧
+      Reuses [0] [.obj a] V.heap (some (.obj r)) (if hdr.rc = 1 then [] else [(r, 0)]) := by
+  obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe⟩ :=
+    SarrayEnsureExclusive.facts hV hS hext ha h
+  have hleaf : (hdr, ObjBody.sarray cap data).2.refs = [] := rfl
+  obtain ⟨hkp, hdk, capk, hko, hkt, hke⟩ := hk
+  -- the borrowed array survives `ensure_exclusive` unchanged
+  have hk' : V'.heap k = V.heap k := by
+    rcases hframe k (fun hc => hc.elim (fun hR => hka (hR.eq_of_leaf ha hleaf))
+      (fun hn => by rw [hko] at hn; cases hn)) with e | e
+    · exact e
+    · obtain ⟨S, S', -, -, -, hfr, -⟩ := hbal
+      exact absurd ((hfr k _ hko e).1.eq_of_leaf ha hleaf) hka
+  have hkr : k ≠ r := by
+    intro e; subst e
+    by_cases h1 : hdr.rc = 1
+    · exact hka (hsame h1).1
+    · rw [hfresh h1] at hko; cases hko
+  refine ⟨hdr', cap', hr, ?_, ⟨(hdr', .sarray cap' (f data)), by simp [LeanHeap.set], hrc⟩, ?_, ?_⟩
+  · refine hbal.of_payload fun x => ?_
+    by_cases hx : x = r
+    · subst hx; simp [LeanHeap.set, hr, ObjBody.refs, ObjBody.fields]
+    · simp [LeanHeap.set, hx]
+  · exact ⟨hkp, hdk, capk, by simp [LeanHeap.set, hkr, hk', hko], hkt, hke⟩
+  · intro i hi p hp hu
+    simp only [List.mem_singleton] at hi; subst hi
+    simp only [List.getElem?_cons_zero, Option.some.injEq, AbiVal.obj.injEq] at hp; subst hp
+    obtain ⟨o, ho, h1⟩ := hu
+    rw [ha] at ho; cases ho
+    replace h1 : hdr.rc = 1 := h1
+    exact ⟨by rw [(hsame h1).1], by simp [h1]⟩
+
 end LeanFFICoreTests

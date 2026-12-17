@@ -577,7 +577,8 @@ theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteRe
     (ho : ObjAt rd₁ r o) (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
     (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
     V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧ V'.heap r = some o ∧
-      FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none := by
+      FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
+      V.heap r = none := by
   obtain ⟨hV₁, hrnone⟩ := hV.addObj hf hw ho (by simp [hrefs])
   have hcl := hV.1.2.1
   have har : a ≠ r := fun e => by subst e; simp [LeanHeap.Live, hrnone] at ha
@@ -609,7 +610,7 @@ theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteRe
       rw [hno₁.edges] at hdec; cases hdec
       simpa using h'
   obtain ⟨hbal, hfr⟩ := DecRef.rcBalanced hV₁ hS₁ hext₁ hd
-  refine ⟨hV₁.drop hS₁ hext₁ hd, ?_, hr', fun c hc => ?_⟩
+  refine ⟨hV₁.drop hS₁ hext₁ hd, ?_, hr', fun c hc => ?_, hrnone⟩
   · have := rcBalanced_addFresh hrnone hrefs hrc hbal hr' hno' (single_ne (Ne.symm har))
       rfl
     simpa using this
@@ -638,7 +639,8 @@ theorem CopySarray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReade
     ∃ hdr cap0 data, V.heap a = some (hdr, .sarray cap0 data) ∧ V'.WF rd' ∧
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copySarrayObj hdr cap data) ∧
-      FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none := by
+      FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
+      V.heap r = none := by
   obtain ⟨hdr, cap0, data, ha, hf, rd₁, hw, ho, hd⟩ := h
   exact ⟨hdr, cap0, data, ha, freshThenDrop hV hS hext (by simp [LeanHeap.Live, ha]) hf hw ho
     (by simp [copySarrayObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
@@ -650,7 +652,8 @@ theorem CopyString.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReade
     ∃ hdr cap0 len data, V.heap s = some (hdr, .string cap0 len data) ∧ V'.WF rd' ∧
       RCBalanced V.heap V'.heap (single s) (single r) ∧
       V'.heap r = some (copyStringObj hdr cap len data) ∧
-      FrameOK V.heap V'.heap fun c => Reachable V.heap (· = s) c ∨ V.heap c = none := by
+      FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = s) c ∨ V.heap c = none) ∧
+      V.heap r = none := by
   obtain ⟨hdr, cap0, len, data, ha, hf, rd₁, hw, ho, hd⟩ := h
   exact ⟨hdr, cap0, len, data, ha, freshThenDrop hV hS hext (by simp [LeanHeap.Live, ha]) hf hw ho
     (by simp [copyStringObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
@@ -679,7 +682,7 @@ theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
     V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
       (∃ hdr' cap', V'.heap r = some (hdr', .sarray cap' data) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag ∧ hdr'.other = hdr.other) ∧
-      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
+      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧ (hdr.rc ≠ 1 → V.heap r = none) ∧
       FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none := by
   obtain ⟨o, ho, h⟩ := h
   rw [ha] at ho; cases ho
@@ -687,13 +690,13 @@ theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
   · next h1 =>
     cases h
     exact ⟨hV, rcBalanced_return hS hV.1.2.1, ⟨hdr, cap, ha, h1, rfl, rfl⟩,
-      fun _ => ⟨rfl, rfl, rfl⟩, frameOK_refl _ _⟩
+      fun _ => ⟨rfl, rfl, rfl⟩, fun e => absurd h1 e, frameOK_refl _ _⟩
   · next h1 =>
-    obtain ⟨hdr₀, cap0, data₀, ha₀, hW, hB, hr, hF⟩ := CopySarray.facts hV hS hext h
+    obtain ⟨hdr₀, cap0, data₀, ha₀, hW, hB, hr, hF, hfresh⟩ := CopySarray.facts hV hS hext h
     rw [ha] at ha₀; cases ha₀
     have htag : hdr.tag = Layout.tagScalarArray := by
       have := (hV.1.objAt ha).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
-    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, hF⟩
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, fun _ => hfresh, hF⟩
 
 /-! ## The `rc_balance` tactic -/
 
