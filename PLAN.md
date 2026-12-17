@@ -1374,8 +1374,14 @@ Phases are those of the four-repository plan, shared with
      `AllocView`, ownership and the count ledger), keeps the caller frame
      of `LeanFnSpec.of` (the values, not only the valid typed
      representations, of surviving caller references), takes only the
-     traced out-of-memory ends bound specs permit, and that a normal
+     traced out-of-memory ends bound specs permit, meets the
+     allocation-lifetime postcondition, and that a normal
      return represents some value of the declared Lean type, at both levels,
+     and ordinary Lean calls to it are refused at both gates unless
+     checked evidence shows that its weaker result contract preserves
+     what those callers rely on (a caller can use the prototype to prove
+     a `ByteArray.get` index in bounds, an erased proof the native
+     accessor relies on, which a different valid `Nat` result breaks),
      without its functional postcondition (safety
      evidence does not transfer the postcondition, so such an entry is
      safety-only in that image, `verified_extern`'s marking; the
@@ -1405,7 +1411,8 @@ Phases are those of the four-repository plan, shared with
      still holds (their values, not only their types: a safety-only
      entry that changes a borrowed object's tag or payload would break a
      later call), only the traced out-of-memory ends bound specs permit,
-     and a normal
+     the allocation-lifetime postcondition, the caller-safety evidence
+     above for any ordinary Lean caller, and a normal
      return representing some value of the declared Lean
      type (not necessarily the definition's result, so a later entry's
      decoding premise holds), as a safety-only entry, so the default
