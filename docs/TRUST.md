@@ -1,0 +1,29 @@
+# What a user of lean-ffi-proofs trusts
+
+PLAN.md, *The trust story*, gives the design. This file lists each
+trusted definition that exists so far, with its evidence. Changes to this
+file, and to the definitions it lists, wait for the human
+(`needs-human-review`).
+
+## Trusted definitions in `core`
+
+| Definition | File | What it claims | Evidence |
+|---|---|---|---|
+| `Layout.*` | `core/LeanFFICore/Layout.lean` | the tags, header and body offsets, small-number bounds and RC thresholds of the pinned `lean.h` (v4.37.0) on the 64-bit target | each one cites its `lean.h` line. Planned: proved from the frontend's layout of `lean.h` (`c`, milestone 2); fixtures against runtime objects (milestone 2), which are load-bearing at the `clang` level |
+| `ObjHdr`, `ObjBody`, `Obj.WF`, `Obj.extent`, `ObjBody.refs` | `core/LeanFFICore/Heap.lean` | the runtime's objects have these headers, bodies, extents and outgoing references | `lean.h`'s object structs and allocation functions (`lean_alloc_ctor`, `lean_alloc_array`, ...). Planned: fixtures (milestone 2) |
+| `AbiVal` | `core/LeanFFICore/Basic.lean` | the C ABI values of Lean's extern calling convention on x86-64 SysV | Lean's `EmitC` type mapping. Planned: checked against the compiler's ABI values in `c` |
+| scalar `LeanRepr` instances (`UInt8` ... `UInt64`, `USize`, `Int8` ... `Int64`, `ISize`, `Bool`, `Char`, `Float`, `Float32`, `Unit`) | `core/LeanFFICore/Repr.lean` | how Lean passes and boxes each scalar on the 64-bit target | `lean.h`'s `lean_box*` functions (lean.h:3225-3281) and `EmitC`. Planned: fixtures of values built by Lean code (milestone 2) |
+| `BoxedBytes` | `core/LeanFFICore/Repr.lean` | `lean_box_uint64`, `lean_box_usize`, `lean_box_float` and `lean_box_float32` build a tag-0 constructor with no object fields and the value's bytes | `lean.h`:3247-3281 |
+
+## Not trusted
+
+- Every proof, including the lemmas about `leBytes` and `box`, heap
+  independence and non-vacuity.
+- `scripts/CheckAxioms.lean` and `scripts/audit.sh` are checks, not
+  definitions. They have self-tests (`scripts/check.sh`).
+
+## Guarantee levels
+
+`verified_extern` uses these proofs at a `clang` level and an `lvcc`
+level. PLAN.md (kim-em/lean-ffi-proofs#3) states what each level adds.
+The rows above hold at both.

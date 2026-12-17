@@ -1,0 +1,107 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+/-!
+# Ownership and ABI values
+
+The vocabulary every statement here shares: how an argument or result is
+owned (`Own`), and the values that cross the C ABI (`AbiVal`) on the
+64-bit target (x86-64 SysV, where `size_t` and pointers are 64 bits).
+-/
+
+@[expose] public section
+
+namespace LeanFFI
+
+/-- An address in the 64-bit address space. Addresses are natural numbers
+below `2 ^ 64`; statements that need the bound say so. -/
+abbrev Addr := Nat
+
+/-- A machine word as stored in an object field or passed as a
+`lean_object *`: either the address of an object or a tagged scalar
+(`lean_box`, an odd word). -/
+abbrev Word := Nat
+
+/-- The size of the address space. -/
+def addrSpace : Nat := 2 ^ 64
+
+/-- How a parameter or result of an extern is owned (Lean's calling
+convention). The list of them is a parameter of every statement; nothing
+here reads Lean's IR.
+- `scalar`: an unboxed scalar, with no reference count;
+- `borrowed`: an object the caller keeps (`@&`, `b_lean_obj_arg`);
+- `owned`: an object whose reference passes with the value
+  (`lean_obj_arg`, `lean_obj_res`);
+- `erased`: an irrelevant argument, passed as `lean_box(0)` or omitted. -/
+inductive Own where
+  | scalar
+  | borrowed
+  | owned
+  | erased
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A value that crosses the C ABI. Integers carry their C width;
+floating-point values carry their bits, since any NaN encoding may be
+passed; `obj` is a `lean_object *` (an address, or a tagged scalar). On
+the 64-bit target `size_t` is `u64`. -/
+inductive AbiVal where
+  | u8 (v : UInt8)
+  | u16 (v : UInt16)
+  | u32 (v : UInt32)
+  | u64 (v : UInt64)
+  | f32 (bits : UInt32)
+  | f64 (bits : UInt64)
+  | obj (w : Word)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- `lean_box(n)`: the tagged word `2 * n + 1`. -/
+def box (n : Nat) : Word := 2 * n + 1
+
+/-- A word is a tagged scalar (`lean_is_scalar`): its low bit is set. -/
+def IsScalar (w : Word) : Prop := w % 2 = 1
+
+instance (w : Word) : Decidable (IsScalar w) := inferInstanceAs (Decidable (_ = _))
+
+theorem box_isScalar (n : Nat) : IsScalar (box n) := by
+  show (2 * n + 1) % 2 = 1; omega
+
+/-- `lean_unbox`: the inverse of `box` on tagged words. -/
+def unbox (w : Word) : Nat := w / 2
+
+theorem unbox_box (n : Nat) : unbox (box n) = n := by
+  show (2 * n + 1) / 2 = n; omega
+
+theorem box_injective {m n : Nat} (h : box m = box n) : m = n := by
+  have h' : 2 * m + 1 = 2 * n + 1 := h
+  omega
+
+/-- The `n` little-endian bytes of `v` (taken modulo `2 ^ (8 * n)`). -/
+def leBytes : Nat → Nat → List UInt8
+  | 0, _ => []
+  | n + 1, v => UInt8.ofNat (v % 256) :: leBytes n (v / 256)
+
+@[simp] theorem leBytes_length (n v : Nat) : (leBytes n v).length = n := by
+  induction n generalizing v with
+  | zero => rfl
+  | succ n ih => simp [leBytes, ih]
+
+/-- The little-endian value of a list of bytes. -/
+def ofLeBytes : List UInt8 → Nat
+  | [] => 0
+  | b :: bs => b.toNat + 256 * ofLeBytes bs
+
+theorem ofLeBytes_leBytes (n v : Nat) : ofLeBytes (leBytes n v) = v % 2 ^ (8 * n) := by
+  induction n generalizing v with
+  | zero => simp [leBytes, ofLeBytes, Nat.mod_one]
+  | succ n ih =>
+    simp only [leBytes, ofLeBytes, ih]
+    have h8 : (UInt8.ofNat (v % 256)).toNat = v % 256 := by
+      simp [UInt8.toNat_ofNat']
+    have h : 2 ^ (8 * (n + 1)) = 256 * 2 ^ (8 * n) := by
+      rw [Nat.mul_succ, Nat.pow_add, Nat.mul_comm]
+    rw [h8, h, Nat.mod_mul]
+
+end LeanFFI

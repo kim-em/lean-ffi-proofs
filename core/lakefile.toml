@@ -1,0 +1,26 @@
+name = "leanffi_core"
+version = "0.1.0"
+defaultTargets = ["LeanFFICore"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+# The heap model, layouts, value representation, RC discipline and
+# runtime contracts (PLAN.md, *The packages*, `core`). Lean core and Std
+# only.
+[[lean_lib]]
+name = "LeanFFICore"
+
+# Build-time tests (`#guard`, `example`, fixtures). `lake build LeanFFICoreTests`.
+[[lean_lib]]
+name = "LeanFFICoreTests"
+srcDir = "tests"
+roots = ["LeanFFICoreTests"]
+
+# Declarations that the axiom check must reject (`scripts/check.sh`).
+[[lean_lib]]
+name = "AuditProbe"
+srcDir = "probe"
+leanOptions = { warningAsError = false }

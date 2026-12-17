@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          bash elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Cache Lake
+        uses: actions/cache@v4
+        with:
+          path: core/.lake
+          key: core-${{ hashFiles('core/lean-toolchain', 'core/lakefile.toml') }}-${{ hashFiles('core/**/*.lean') }}
+          restore-keys: core-${{ hashFiles('core/lean-toolchain', 'core/lakefile.toml') }}-
+      # `core` alone, its tests, the axiom check with its self-test, and
+      # the source audit. The `c` package joins when its dependencies
+      # are published (STATUS.md, *Waiting on*).
+      - name: Check
+        run: scripts/check.sh
