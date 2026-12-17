@@ -175,9 +175,13 @@ is the trusted row above.
   - `RCBalanced H H' consumed produced`: each surviving count changes by
     the change in in-heap references, minus consumed, plus produced; an
     object is freed only at zero, and only if unreachable from what
-    survives. Persistent objects (`rc == 0`) and objects whose count is
-    sticky (as in Lean's RC model) are exempt from the exact change:
-    their counts are not written;
+    survives. Persistent objects (`rc == 0`) are exempt from the exact
+    change, since their counts are not written. Lean's two sticky
+    thresholds are modelled separately, as `lean.h` has them: from
+    `LEAN_RC_STICKY_DROP` decrements are skipped but increments still
+    happen, and from `LEAN_RC_STICKY` both are skipped. An increment
+    that overflows a single-threaded count may move it into that frozen
+    range;
   - `FrameOK H H' reach`: objects outside `reach` are unchanged, except
     for the deletion closure of consumed references.
 
@@ -190,8 +194,10 @@ is the trusted row above.
   heap that represents it, and the contracts are satisfiable together.
 - **Footprint lemmas, for asm_extern.** Statements over the byte reader
   only, with no Kraken import: `Encodes H rd ∧ repr x p H` implies the
-  bytes of the object's read-only footprint (size and payload, for
-  `ByteArray` and `String`). The converse holds only under a separate
+  bytes of the object's read-only footprint, with its address
+  conditions: size and payload for `ByteArray`, and for `String` also
+  `m_length`, the character count, which `asm_extern`'s `leanString`
+  reads besides `m_size`. The converse holds only under a separate
   premise that the full object is valid. The lemmas that name
   `asm_extern`'s own predicates (`leanByteArray`, `leanString`, in
   `AsmExtern/ABI/Object.lean`) live in `asm_extern`, which requires
@@ -206,10 +212,15 @@ is the trusted row above.
     `<math.h>` when Clang's elementwise min/max builtins are unavailable
     (`<stdlib.h>` only in C++). The toolchain ships only Clang's
     freestanding headers, so the pinned environment includes the host's
-    glibc headers and its record hashes them. The profile is pinned in
-    CI: C17, `-DNDEBUG`, the target, and the include roots. They
-    are not vendored. On a host whose headers differ, re-elaboration
-    fails with an error naming the file.
+    glibc headers and its record hashes them. They are not vendored. On a
+    host whose headers differ, re-elaboration fails with an error naming
+    the file. The profile is pinned in CI: C17, `-DNDEBUG`, the target,
+    and the include roots.
+  - **Header lock.** Every `include_c` here, the scalar fixtures and the
+    `lean.h` smoke test included, has a checked-in manifest and expected
+    record (`lean-c-frontend` milestone 16), wired into Lake by the
+    frontend's documented pattern, so an incremental build revalidates
+    them. These are milestone 1 deliverables.
 - **`DecodesC m H`**: `Encodes H` read through the shared view of a
   `C.Mem` (integer bytes, and the address bytes of stored pointers, which
   are revealed because they are shared).
@@ -223,7 +234,7 @@ is the trusted row above.
   | `lean_alloc_small_object_core`, `lean_alloc_object`, `mi_malloc`, `lean_inc_heartbeat` | a fresh 8-aligned environment block of the requested size, with the header fields the allocator initialises (`m_cs_sz` as the pinned mimalloc path sets it), or no operations. Only the toolchain's mimalloc build (`LEAN_MIMALLOC`) is modelled, and the fixtures use it | 3 |
   | `lean_internal_panic*`, `lean_internal_panic_out_of_memory` | no return: `abort` or `exit` only | 3 |
   | `lean_free_object`, `mi_free`, `free_sized` | `pre`: a live heap object; response: the free of exactly that block | 4 |
-  | `lean_dec_ref_cold` | `pre`: `RCSound`, the caller holds a reference, and the call is in the helper's domain (`rc == 1`, or multi-threaded). Response, as a function of shared memory, following Lean's RC model: the frees and child-count writes of the deletion closure (single-threaded `rc == 1`, or a multi-threaded decrement from `-1`); one decrement otherwise; no write for a sticky count | 4 |
+  | `lean_dec_ref_cold` | `pre`: `RCSound`, the caller holds a reference, the object is single-threaded with `rc == 1`, and every object in its deletion closure has a supported tag. Response, as a function of shared memory, following Lean's RC model: the frees and child-count writes of the deletion closure. The multi-threaded branch (a decrement, or the final drop from `-1`) needs a shared-count invariant, and waits for milestone 5. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | consumes the argument; returns a fresh exclusive copy | 4 |
   | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only | 5 |
   | `lean_nat_big_*`, `lean_int_big_*`, `lean_big_usize_to_nat`, ... | results represent the mathematical value; `mpz` bodies opaque | 5 |
@@ -242,8 +253,11 @@ is the trusted row above.
   each inline function used, proved once against `lean.h`'s frozen AST and
   applied to a user's unit when its definition matches. A hash only finds
   the candidate specification. The kernel then checks, by decidable AST
-  equality, the body and everything the proof depends on: the bindings
-  it refers to, the layouts and the contracts of its callees. Read
+  equality, the body and everything in the AST that the proof depends
+  on: the bindings it refers to and the layouts. The contracts of its
+  callees are Lean predicates, not AST, so reuse also needs the same
+  instantiated contracts, or a kernel-checked proof that the user's
+  imply the ones the proof used. Read
   accessors first: `lean_is_scalar`,
   `lean_unbox`, `lean_sarray_size`, `lean_sarray_cptr`,
   `lean_string_size`, `lean_array_get_core`, `lean_ctor_get`.
@@ -280,8 +294,19 @@ is the trusted row above.
   represents `f` applied to the represented arguments. `verified_extern`
   binds only a spec that is `LeanFnSpec.of f.prototype`, or one proved to
   imply it, with a `Pre` that every representing argument list
-  satisfies. A spec with a stronger `Pre`, or a `Spec` unrelated to `f`,
-  is still provable here, but cannot be bound.
+  satisfies. Binding also needs a coverage proof for the actual Lean
+  signature: every value of each argument's Lean type is in its
+  instance's domain. So a small-only `Nat` or `Int` cannot be bound before
+  milestone 5. A spec with a stronger `Pre`, a partial domain, or a
+  `Spec` unrelated to `f` is still provable here, but cannot be bound.
+
+  **One admitted environment per image.** A theorem with `others := []`
+  admits only its own symbol, but Lean may call another verified symbol
+  of the same units first. `LeanCImplements.transport` moves a theorem
+  to any admitted list that contains it, given `LeanCImplements` for
+  every other symbol of the list over the same units. The binder and the
+  image check use one common admitted list, every verified symbol in the
+  image, and transport each theorem to it.
 
   `toCSpec` packages `DecodesC`, `RCSound`, `RCBalanced` and `FrameOK`
   for `s.own`. With `reuses := [i]`, an exclusive argument `i` is returned
@@ -368,13 +393,16 @@ Phases are those of the four-repository plan, shared with
      facts a scalar call needs.
    - `c`: `LeanEnv` with no runtime contracts and a top-level contract
      that restricts only which symbols are called; `LeanCImplements` for
-     scalar signatures (`Pre` is `True`).
+     scalar signatures (`Pre` is `True`); `LeanFnSpec.of` for scalar
+     signatures, with its coverage proofs, and
+     `LeanCImplements.transport`; the header lock.
    - Needs: `lean-verified-c-compiler` milestone 14's `CImplements`,
      `CallInTotal` and minimal `c_exec`, and its intake and proof support
      for 64-bit unsigned arithmetic (milestone 4's integer types);
      `lean-c-frontend` milestone 16's `include_c`.
    - Exit: SipHash-1-3 and FNV-1a on a `UInt64` word, in C, with
-     `LeanCImplements` proved and standard axioms only.
+     `LeanCImplements` proved for `LeanFnSpec.of` of their prototypes,
+     so `verified_extern` can bind them, and standard axioms only.
 2. **The heap model and borrowed reads** (phase 2).
    - `core`: `LeanHeap`, `Encodes`, layouts, `LeanRepr` for `ByteArray`,
      `String`, `FloatArray` and `Array` of scalars; the asm_extern lemmas.
@@ -416,7 +444,11 @@ Phases are those of the four-repository plan, shared with
      orders today; a `[from lean-ffi-proofs]` request); and an
      interference argument, stated here, that the runtime and other
      threads preserve the heap invariant. A refinement theorem alone
-     does not give that.
+     does not give that. Also a concurrent per-call image guarantee:
+     milestone 14's `CallInTotal` and `toImage` are sequential, so the
+     binder needs their concurrent form from `lean-verified-c-compiler`
+     (a `[from lean-ffi-proofs]` request) to carry a proof about a call
+     made from several threads to the image.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
      tasks through a heap interpretation.
    - Exit: an extern on multi-threaded objects proved under the

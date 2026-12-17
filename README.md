@@ -4,10 +4,10 @@ A Lean 4 library for proving that foreign functions written against Lean's runti
 Lean definitions and follow Lean's reference-counting discipline. It covers C code that uses
 `lean.h`, compiled by `lean-cc`, and x86-64 assembly proved with `asm_extern`.
 
-It has two Lake packages:
-- `core` has no C dependency. It holds the heap model, object layouts, `LeanRepr`, the RC
+It has two Lake packages, in the directories `core/` and `c/`:
+- `leanffi_core` (in `core/`) has no C dependency. It holds the heap model, object layouts, `LeanRepr`, the RC
   discipline and the runtime contracts.
-- `c` holds the C-side proofs: `LeanEnv`, the `lean.h` specification library, `rc_balance` and
+- `leanffi_c` (in `c/`) holds the C-side proofs: `LeanEnv`, the `lean.h` specification library, `rc_balance` and
   `LeanCImplements`.
 
 **Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
