@@ -476,7 +476,7 @@ def IncEach (ws : List Nat) (V : AllocView) (rd : ByteReader) (V' : AllocView)
   ∀ c o, V.heap c = some o → incIter o.1.rc (ws.count c) ≠ o.1.rc →
     BytesAt rd' c (rcBytes (incIter o.1.rc (ws.count c)))
 
-/-- `lean_copy_expand_array_nonlinear(a, expand)` (object.cpp:2843-2875):
+/-- `lean_copy_expand_array_nonlinear(a, expand)` (object.cpp:2828-2860):
 the copy at a fresh block `r`; then, when `a` is exclusive
 (`lean_is_exclusive`), the elements' references move to the copy and
 `a`'s block is freed with no count change (`lean_dealloc`); otherwise

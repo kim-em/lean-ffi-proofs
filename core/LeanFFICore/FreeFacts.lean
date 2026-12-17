@@ -569,8 +569,8 @@ theorem rcBalanced_addFresh {H H' : LeanHeap} {consumed produced : Nat → Nat} 
 reference the caller holds: the view stays consistent, the call is
 balanced, consuming the dropped reference and producing the fresh
 object, the fresh object is unchanged, and nothing outside the dropped
-object's reach and the fresh storage changes. This is the shape of the
-scalar-array and string copies. -/
+object's reach and the fresh storage changes, which held no object.
+This is the shape of the scalar-array and string copies. -/
 theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {o : Obj} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (ha : V.heap.Live a) (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent)
@@ -632,7 +632,7 @@ theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteRe
 `RCSoundMT` with the caller holding the reference to `a`: the view stays
 consistent, the call consumes `a`'s reference and produces the copy's,
 the copy holds `a`'s elements at count 1, and nothing outside `a`'s
-reach and the fresh storage changes. -/
+reach and the fresh storage (which held no object) changes. -/
 theorem CopySarray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a cap r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (h : CopySarray E a cap V rd (.ok (r, V', rd'))) :
@@ -674,7 +674,7 @@ theorem rcBalanced_return {H : LeanHeap} {ext : Nat → Nat} {a : Nat} (hS : RCS
 is a scalar array with the same elements, element size and kind, at
 count 1, the view stays consistent, the call consumes `a`'s reference
 and produces `r`'s, and when `a` was exclusive it is `a` itself, with
-nothing changed and no allocation. -/
+nothing changed and no allocation; otherwise it is fresh. -/
 theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} (hV : V.WF rd)
     (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .sarray cap data))

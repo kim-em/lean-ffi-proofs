@@ -48,6 +48,20 @@ None yet.
   (`docs/upstream/relaxed-rc.md`). Not yet: the RC discipline's lemmas for
   results (`RCBalanced` with `produced`), and heap monotonicity of the
   object representations.
+- **Milestone 4, `core`:** the drop and deletion contract (`DropBy`,
+  `Deletion`: `lean_dec_ref` and `lean_dec_ref_cold`), `lean_free_object`,
+  `mi_free`, `mi_free_size`, the copies and `ensure_exclusive` for byte
+  arrays, strings and arrays; preservation of the view's consistency and
+  `RCBalanced` (with `consumed` and `produced`) for drops, frees, the
+  byte-array and string copies and `lean_sarray_ensure_exclusive`;
+  `RCBalanced.trans` and `RCBalanced.of_payload` for composition;
+  `Ref`, `Uniq`, `exclusive_frame`, `LeanRepr.Local` for every instance,
+  `Reuses`; the `rc_balance` tactic and its tests, and a core-level model
+  of an in-place update (`inPlaceUpdate`); contract fixtures for each new
+  contract, with mutation self-tests. Not yet: the balance and frame
+  theorems of `lean_copy_expand_array_nonlinear` and the array and string
+  `ensure_exclusive` (their contracts are stated and fixture-checked);
+  `c`'s `xorInto` (waits on the `c` package).
 
 ## Available
 
@@ -58,7 +72,9 @@ None yet.
 
 ## Open items
 
-None.
+- `RCSoundMT`, the domain of a drop, assumes no reference is in flight
+  between threads (PLAN.md's open item on the ledger's transfer
+  entries).
 
 ## Waiting on
 
