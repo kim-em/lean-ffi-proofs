@@ -1389,7 +1389,12 @@ Phases are those of the four-repository plan, shared with
      shared entry invariants other certificates rely on (`RCSound`,
      `AllocView`, ownership and the count ledger), keeps the caller frame
      of `LeanFnSpec.of` (the values, not only the valid typed
-     representations, of surviving caller references), takes only the
+     representations, of surviving caller references), is RC-balanced
+     per call as `LeanFnSpec.of` requires (`RCBalanced`, the per-call
+     ownership accounting, not only `RCSound`: an increment of a borrowed
+     object that produces no reference fails it), in the source and the
+     image contracts alike, so only the functional result guarantee is
+     dropped, takes only the
      traced out-of-memory ends bound specs permit, meets the
      allocation-lifetime postcondition, and that a normal
      return represents some value of the declared Lean type, at both levels,
