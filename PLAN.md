@@ -529,6 +529,10 @@ is, not how much of it remains.
                               -- each unit with an empty rejection list:
                               -- a successful intake, not a pruned unit
                               -- returned alongside rejections
+    typed   : ∀ e ∈ frozen, WellTyped e.ast
+                              -- or checked provenance from well-typed
+                              -- elaboration; the clang facet and replay
+                              -- validate it before accepting a unit
 
   def LeanCImplementsAll (fu : FrozenUnits) cfg Inv sym s reuses others : Prop :=
     ∀ area, AreaAdmissible fu.units area →
@@ -753,7 +757,10 @@ is, not how much of it remains.
   build and destroy a temporary big number and return a tagged
   immediate), so the reachable runtime contracts report their transient
   allocations in the trace, or `reuses` is restricted to calls whose
-  contracts cannot allocate. That image-side form is a separate deliverable: until
+  contracts cannot allocate. The same holds for allocators defined in
+  the proved units, whose calls are not trace events: `reuses` relies
+  on allocators outside the linked units, or on separate checked
+  evidence for an internal one. That image-side form is a separate deliverable: until
   it lands, an image-checked `reuses` binding does not claim the
   no-allocation property. With `reuses := [i]`, an exclusive argument `i` is returned
   in place with no allocation.
@@ -933,7 +940,10 @@ Phases are those of the four-repository plan, shared with
      `LeanCImplementsAll` proved for `LeanFnSpec.of` of their
      prototypes, with `link` and `transport` keeping the area
      quantifier, published so that `verified_extern` can bind them, and
-     standard axioms only.
+     standard axioms only; with them, `StartupOK` and `StartupEstablishes`
+     proofs for the fixture units (no static state, so a lemma for units
+     without statics discharges both), which `verified_extern`'s binder
+     lifts to the linked unit list in its integration exit.
 2. **The heap model and borrowed reads** (phase 2).
    - `core`: `LeanHeap`, `Encodes`, layouts, `LeanRepr` for `ByteArray`,
      `String`, `FloatArray` and `Array` of scalars; the byte-reader
@@ -1049,7 +1059,10 @@ Phases are those of the four-repository plan, shared with
      `produced` only; `deriving LeanRepr`; small `Nat` and `Option`
      results; `lean_inc` of borrowed children.
    - Draft the relaxed-atomic RC proposal.
-   - Needs: the compiler's atomics in the intake (milestone 9), for
+   - Needs: the compiler's checked declaration-based contract libraries
+     (milestone 14, separate from the memory-aware slice milestone 2
+     needs), through which the allocator and panic contracts are
+     instantiated; the compiler's atomics in the intake (milestone 9), for
      `lean_inc`'s multi-threaded branch; verified bit-field stores in the
      intake and lowering (compiler milestone 4's bit-field slice), since
      `lean_set_st_header` writes the `m_tag` and `m_other` bit-fields
