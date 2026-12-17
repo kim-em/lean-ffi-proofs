@@ -8,3 +8,4 @@ import LeanFFICoreTests.RCModel
 import LeanFFICoreTests.DeriveTypes
 import LeanFFICoreTests.Derive
 import LeanFFICoreTests.DeriveModule
+import LeanFFICoreTests.View

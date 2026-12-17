@@ -12,6 +12,7 @@ public import LeanFFICore.Repr
 public import LeanFFICore.Encodes
 public import LeanFFICore.Repr.Objects
 public import LeanFFICore.Footprint
+public import LeanFFICore.View
 public import LeanFFICore.Repr.Decide
 public import LeanFFICore.RC
 public import LeanFFICore.Frame
