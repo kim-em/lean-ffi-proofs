@@ -9,9 +9,15 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/core"
 lake build LeanFFICore LeanFFIDerive LeanFFICoreTests
-if ! out=$(lake build Checks 2>&1); then
-  echo "the axiom check failed"; grep -E "error" <<<"$out"; exit 1
+# The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
+# prints nothing when the artifact cache already holds that module, so
+# elaborate it directly, every time (its imports still come from the build).
+lake build Checks >/dev/null 2>&1 || true
+chk_tmp=$(mktemp -d -p /var/tmp lean-ffi-check.XXXXXX)
+if ! out=$(TMPDIR="$chk_tmp" lake lean checks/CheckAxioms.lean 2>&1); then
+  rm -rf "$chk_tmp"; echo "the axiom check failed"; grep -E "error" <<<"$out"; exit 1
 fi
+rm -rf "$chk_tmp"
 grep -o "check-axioms: .*" <<<"$out" || { echo "the axiom check printed no summary"; exit 1; }
 lake build AuditProbe >/dev/null 2>&1 || { echo "AuditProbe failed to build"; exit 1; }
 if out=$(lake build AuditProbeCheck 2>&1); then
