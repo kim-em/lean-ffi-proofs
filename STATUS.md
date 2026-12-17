@@ -55,12 +55,15 @@ None.
   minimal `c_exec`), proposed in kim-em/lean-verified-c-compiler#236 and
   asked to be published before `toImage` in
   kim-em/lean-verified-c-compiler#261. Both are open.
-- **`c` package, every milestone:** `lean-c-frontend` milestone 16
-  (`include_c`, the pinned environment), from kim-em/lean-c-frontend#188
-  and kim-em/lean-c-frontend#200.
-- **PLAN.md:** kim-em/lean-ffi-proofs#1 (Codex review of the plan) and
-  kim-em/lean-ffi-proofs#3 (clang and lvcc guarantee levels, issue #2)
-  wait for the human.
+- **`c` package:** `lean-c-frontend` milestone 16 core landed in
+  kim-em/lean-c-frontend#225 (`include_c "f.c" using "M.json"` in the
+  library `LeanCFrontendEmbed`, pinned hashed header environments, the
+  frozen AST, typedef names; the package and namespace are now
+  `LeanCFrontend`). It is no longer a blocker; the `c` package adopts it
+  once the compiler's C-level part above lands. Declaration provenance
+  (kim-em/lean-c-frontend#194) is next upstream.
+- **`core`, merge:** kim-em/lean-ffi-proofs#10 (`EncodesView`, for
+  asm_extern) changes `docs/TRUST.md` and waits for the human.
 
 ## Coordination
 
