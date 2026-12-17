@@ -25,6 +25,17 @@ None yet.
   81 values, built by the runtime's constructors, by Lean's compiled code
   including static closed terms, and read back from compacted regions;
   closures and thunks among them).
+- **Milestone 3, `core`:** the count primitives (`incRefN`, `decRef`),
+  agreeing with Lean's own RC model and with the runtime (contract
+  fixtures); `RCSound`, `RCBalanced` and `FrameOK`; the runtime contracts
+  over an `AllocView` (allocation, panics, heartbeat, `lean_alloc_ctor`,
+  `lean_inc`, count updates), with frame lemmas, preservation of the
+  view's consistency, constructor results (`AllocView.WF.ctorResult`) and
+  non-vacuity (`some_nat_result`); `deriving LeanRepr` (separate branch
+  `m3-derive`); the relaxed-atomic RC proposal draft
+  (`docs/upstream/relaxed-rc.md`). Not yet: the RC discipline's lemmas for
+  results (`RCBalanced` with `produced`), and heap monotonicity of the
+  object representations.
 
 ## Available
 
