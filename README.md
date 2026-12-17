@@ -13,7 +13,11 @@ It has two Lake packages, in the directories `core/` and `c/`:
 - `leanffi_c` (in `c/`) holds the C-side proofs: `LeanEnv`, the `lean.h` specification library, `rc_balance` and
   `LeanCImplements`.
 
-**Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
+**Status: milestone 1 in progress.** `core` builds alone. See [PLAN.md](PLAN.md) and
+[STATUS.md](STATUS.md).
+
+To build and check everything CI checks: `scripts/check.sh`. It builds `core`
+and its tests, checks every declaration's axioms, and audits the sources.
 
 Sibling repositories:
 - [lean-c-frontend](https://github.com/kim-em/lean-c-frontend): C preprocessing, parsing and
