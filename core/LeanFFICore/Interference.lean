@@ -18,18 +18,21 @@ unchanged, since another thread's drop can fall between a call's entry
 and return, and other threads can change objects outside the call's
 reach. This file states their replacements as definitions with their
 basic lemmas:
-- `Rely Q H H'`: a step of the other threads, seen from a call whose
-  protected objects are `Q`: on `Q` it keeps every object's shape and
-  `m_cs_sz`, moves counts only as `RelyCount` allows (multi-threaded
-  stays multi-threaded, anything else unchanged), and neither frees nor
+- `Rely Q held H H'`: a step of the other threads, seen from a call whose
+  protected objects are `Q` and which holds `held a` references to `a`:
+  on `Q` it keeps every object's shape and `m_cs_sz`, moves counts only
+  as `RelyCount` allows (multi-threaded stays multi-threaded and keeps
+  the call's references, anything else unchanged), and neither frees nor
   allocates. Off `Q` it says nothing. It excludes other threads'
   `IO.Ref` accesses, thunk forcing and task completion on protected
   objects.
 - `Interleaved own env`: a run of the call's own steps and the other
   threads' steps, in any order.
-- `CallBalanced` and `CallRun`: per-call ownership accounting. On each
-  of the call's own steps, its own net count change on each object (the
-  sum of its increments and decrements) is the change in the references
+- `CallBalanced`, `CountsFollow` and `CallRun`: per-call ownership
+  accounting. On each of the call's own steps, its logical ownership
+  change on each object (references acquired less released; the
+  physical `m_rc` follows it by `CountStep`, so a sticky drop that
+  writes nothing still releases) is the change in the references
   from the objects it writes, less what it consumed, plus what it
   produced; `CallRun` sums these over the call's steps, so other
   threads' count changes, and their reuse of addresses the call freed,
@@ -48,25 +51,32 @@ change, not yet in a Lean release). Nothing here depends on either.
 
 namespace LeanFFI
 
+variable {held : Nat → Nat}
+
 /-- The count moves another thread may make on an object the call
-protects. A multi-threaded count stays multi-threaded, so never becomes
-exclusive (`lean_is_exclusive` tests for a single-threaded 1): other
-threads add and drop their own references to it but cannot drop the
-call's. Any other count (single-threaded, persistent) is unchanged: no
-other thread holds a reference to a single-threaded object. -/
-def RelyCount (rc rc' : Int) : Prop :=
-  if rc < 0 then rc' < 0 else rc' = rc
+protects, of which the call holds `held` references. A multi-threaded
+count (`m_rc = -n` for `n` references) stays multi-threaded and keeps at
+least the call's `held` references when it did: other threads add and
+drop only their own, so it never becomes exclusive (`lean_is_exclusive` tests for
+a single-threaded 1) and never drops below what the call holds. Any
+other count (single-threaded, persistent) is unchanged: no other thread
+holds a reference to a single-threaded object. -/
+def RelyCount (held : Nat) (rc rc' : Int) : Prop :=
+  if rc < 0 then rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc') else rc' = rc
 
-theorem RelyCount.refl (rc : Int) : RelyCount rc rc := by
-  unfold RelyCount; split <;> omega
+theorem RelyCount.refl (held : Nat) (rc : Int) : RelyCount held rc rc := by
+  unfold RelyCount; split
+  · exact ⟨by omega, id⟩
+  · rfl
 
-theorem RelyCount.trans {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCount rc₁ rc₂) (h₂ : RelyCount rc₂ rc₃) :
-    RelyCount rc₁ rc₃ := by
+theorem RelyCount.trans {held : Nat} {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCount held rc₁ rc₂)
+    (h₂ : RelyCount held rc₂ rc₃) : RelyCount held rc₁ rc₃ := by
   unfold RelyCount at *; split at h₁ <;> split at h₂ <;> split <;> omega
 
 /-- Another thread's step, relative to the protected objects `Q`: each
 keeps its shape (tag, `m_other`, body; allocated or not) and its
-`m_cs_sz`, and its count moves only as `RelyCount` allows.
+`m_cs_sz`, and its count moves only as `RelyCount` allows, given that
+the call holds `held a` references to `a`.
 
 This is the premise of PLAN.md's *Concurrency* for the objects the call
 protects, and it excludes, on those objects, the runtime steps that
@@ -77,15 +87,15 @@ protected multi-threaded `IO.Ref` (`lean_st_ref_get` exchanges
 thunk (`lean_thunk_get_core` sets `m_value` and clears `m_closure`), and
 completing a protected task (`resolve_core`). A call that shares such an
 object with other threads is outside what this states. -/
-def Rely (Q : Nat → Prop) (H H' : LeanHeap) : Prop :=
+def Rely (Q : Nat → Prop) (held : Nat → Nat) (H H' : LeanHeap) : Prop :=
   ∀ a, Q a → SameShape H H' a ∧
-    ∀ o o', H a = some o → H' a = some o' → o'.1.csSz = o.1.csSz ∧ RelyCount o.1.rc o'.1.rc
+    ∀ o o', H a = some o → H' a = some o' → o'.1.csSz = o.1.csSz ∧ RelyCount (held a) o.1.rc o'.1.rc
 
-theorem Rely.refl (Q : Nat → Prop) (H : LeanHeap) : Rely Q H H :=
-  fun _ _ => ⟨rfl, fun _ _ h h' => by rw [h] at h'; cases h'; exact ⟨rfl, RelyCount.refl _⟩⟩
+theorem Rely.refl (Q : Nat → Prop) (H : LeanHeap) : Rely Q held H H :=
+  fun _ _ => ⟨rfl, fun _ _ h h' => by rw [h] at h'; cases h'; exact ⟨rfl, RelyCount.refl _ _⟩⟩
 
-theorem Rely.trans {Q : Nat → Prop} {H₁ H₂ H₃ : LeanHeap} (h₁ : Rely Q H₁ H₂) (h₂ : Rely Q H₂ H₃) :
-    Rely Q H₁ H₃ := by
+theorem Rely.trans {Q : Nat → Prop} {H₁ H₂ H₃ : LeanHeap} (h₁ : Rely Q held H₁ H₂) (h₂ : Rely Q held H₂ H₃) :
+    Rely Q held H₁ H₃ := by
   intro a ha
   obtain ⟨s₁, c₁⟩ := h₁ a ha
   obtain ⟨s₂, c₂⟩ := h₂ a ha
@@ -98,15 +108,15 @@ theorem Rely.trans {Q : Nat → Prop} {H₁ H₂ H₃ : LeanHeap} (h₁ : Rely Q
     obtain ⟨e₂, r₂⟩ := c₂ o' o'' hm ho''
     exact ⟨e₂.trans e₁, r₁.trans r₂⟩
 
-theorem Rely.mono {Q Q' : Nat → Prop} {H H' : LeanHeap} (h : Rely Q H H') (hq : ∀ a, Q' a → Q a) :
-    Rely Q' H H' :=
+theorem Rely.mono {Q Q' : Nat → Prop} {H H' : LeanHeap} (h : Rely Q held H H') (hq : ∀ a, Q' a → Q a) :
+    Rely Q' held H H' :=
   fun a ha => h a (hq a ha)
 
 /-- A count update, as the RC primitives perform on another thread, is
 a `Rely` step when it moves a protected count only as `RelyCount`
 allows. -/
 theorem Rely.setRc {Q : Nat → Prop} {H : LeanHeap} {a : Nat} {rc : Int}
-    (hc : Q a → ∀ o, H a = some o → RelyCount o.1.rc rc) : Rely Q H (H.setRc a rc) := by
+    (hc : Q a → ∀ o, H a = some o → RelyCount (held a) o.1.rc rc) : Rely Q held H (H.setRc a rc) := by
   intro b hb'
   by_cases hb : b = a
   · subst hb
@@ -117,20 +127,29 @@ theorem Rely.setRc {Q : Nat → Prop} {H : LeanHeap} {a : Nat} {rc : Int}
   · refine ⟨?_, fun o o' ho ho' => ?_⟩
     · unfold SameShape LeanHeap.setRc; simp [hb]
     · simp only [LeanHeap.setRc, hb, ite_false] at ho'; rw [ho] at ho'; cases ho'
-      exact ⟨rfl, RelyCount.refl _⟩
+      exact ⟨rfl, RelyCount.refl _ _⟩
 
 /-- A protected multi-threaded object stays non-exclusive under the
 other threads' steps. -/
 theorem Rely.not_exclusive {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' : Obj}
-    (h : Rely Q H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0) :
+    (h : Rely Q held H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0) :
     o'.1.rc ≠ 1 := by
   have := ((h a ha).2 o o' ho ho').2
   unfold RelyCount at this; simp only [hmt, ite_true] at this; omega
 
+/-- The other threads do not drop the call's references: a protected
+multi-threaded object of which the call holds `held a` references keeps
+at least that many. -/
+theorem Rely.keeps_held {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' : Obj}
+    (h : Rely Q held H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0)
+    (hheld : (held a : Int) ≤ -o.1.rc) : (held a : Int) ≤ -o'.1.rc := by
+  have := ((h a ha).2 o o' ho ho').2
+  unfold RelyCount at this; simp only [hmt, ite_true] at this; exact this.2 hheld
+
 /-- The other threads keep what a protected object refers to, so
 everything reachable from the call's roots stays reachable. -/
 theorem Reachable.rely {H H' : LeanHeap} {roots : Nat → Prop}
-    (hr : Rely (Reachable H roots) H H') {a : Nat} (h : Reachable H roots a) :
+    (hr : Rely (Reachable H roots) held H H') {a : Nat} (h : Reachable H roots a) :
     Reachable H' roots a := by
   induction h with
   | root h => exact .root h
@@ -140,7 +159,7 @@ theorem Reachable.rely {H H' : LeanHeap} {roots : Nat → Prop}
 
 /-- The footprint of a word whose footprint is protected does not grow
 under the other threads' steps. -/
-theorem Footprint.rely {H H' : LeanHeap} {w : Nat} (hr : Rely (Footprint H w) H H')
+theorem Footprint.rely {H H' : LeanHeap} {w : Nat} (hr : Rely (Footprint H w) held H H')
     {a : Nat} (h : Footprint H' w a) : Footprint H w a := by
   induction h with
   | root h => exact Reachable.root h
@@ -156,7 +175,7 @@ theorem Footprint.rely {H H' : LeanHeap} {w : Nat} (hr : Rely (Footprint H w) H 
 /-- A representation fact whose footprint is protected survives the
 other threads' steps. -/
 theorem LeanRepr.boxed_rely {α : Type} [LeanRepr α] [LeanRepr.Local α] {H H' : LeanHeap}
-    {x : α} {w : Nat} (hr : Rely (Footprint H w) H H') (h : LeanRepr.boxed H x w) :
+    {x : α} {w : Nat} (hr : Rely (Footprint H w) held H H') (h : LeanRepr.boxed H x w) :
     LeanRepr.boxed H' x w :=
   LeanRepr.Local.frame (fun a ha => (hr a ha).1) h
 
@@ -171,8 +190,8 @@ inductive Interleaved (own env : LeanHeap → LeanHeap → Prop) : LeanHeap → 
 own steps nor the other threads' disturb the shapes on `Q`, the whole
 run does not. -/
 theorem Interleaved.rely {own env : LeanHeap → LeanHeap → Prop} {Q : Nat → Prop}
-    (hown : ∀ H H', own H H' → Rely Q H H') (henv : ∀ H H', env H H' → Rely Q H H')
-    {H H' : LeanHeap} (h : Interleaved own env H H') : Rely Q H H' := by
+    (hown : ∀ H H', own H H' → Rely Q held H H') (henv : ∀ H H', env H H' → Rely Q held H H')
+    {H H' : LeanHeap} (h : Interleaved own env H H') : Rely Q held H H' := by
   induction h with
   | done H => exact Rely.refl Q H
   | own hs _ ih => exact (hown _ _ hs).trans ih
@@ -183,11 +202,11 @@ its reach, freeing and allocating nothing in `Q`, is a `Rely Q` step
 when `Q` is outside its reach. -/
 theorem FrameOK.rely {H H' : LeanHeap} {reach Q : Nat → Prop} (hf : FrameOK H H' reach)
     (hq : ∀ a, Q a → ¬ reach a) (hkeep : ∀ a, Q a → (H a).isSome → (H' a).isSome) :
-    Rely Q H H' := by
+    Rely Q held H H' := by
   intro a ha
   rcases hf a (hq a ha) with h | h
   · refine ⟨by unfold SameShape; rw [h], fun o o' ho ho' => ?_⟩
-    rw [h, ho] at ho'; cases ho'; exact ⟨rfl, RelyCount.refl _⟩
+    rw [h, ho] at ho'; cases ho'; exact ⟨rfl, RelyCount.refl _ _⟩
   · cases ho : H a with
     | none => exact ⟨by unfold SameShape; rw [h, ho], fun _ _ h' => by cases h'⟩
     | some o => have := hkeep a ha (by rw [ho]; rfl); rw [h] at this; cases this
@@ -197,25 +216,38 @@ threads, when the call's own steps and the other threads' steps keep
 its footprint's shapes. -/
 theorem Interleaved.boxed {own env : LeanHeap → LeanHeap → Prop} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] {H H' : LeanHeap} {x : α} {w : Nat}
-    (hown : ∀ H₁ H₂, own H₁ H₂ → Rely (Footprint H w) H₁ H₂)
-    (henv : ∀ H₁ H₂, env H₁ H₂ → Rely (Footprint H w) H₁ H₂)
+    (hown : ∀ H₁ H₂, own H₁ H₂ → Rely (Footprint H w) held H₁ H₂)
+    (henv : ∀ H₁ H₂, env H₁ H₂ → Rely (Footprint H w) held H₁ H₂)
     (hrun : Interleaved own env H H') (h : LeanRepr.boxed H x w) : LeanRepr.boxed H' x w :=
   LeanRepr.boxed_rely (hrun.rely hown henv) h
 
 /-- Per-call ownership accounting, for one of the call's own steps (or
 a stretch of them with no other thread's step between). `W` lists the
 objects the call itself writes (those it allocates or holds
-exclusively); `own a` is the net of the call's own increments and
-decrements of `a`. Each is the change in the references to `a` from
-those objects, less the references the call consumed, plus those it
-produced. Read at two endpoints by address, it is meaningful only when
-no other thread reuses an address of `W` in between (another thread
-could free nothing of the call's, but could allocate at an address the
-call freed); `CallRun` therefore accumulates it over the call's own
-steps. -/
+exclusively); `own a` is the call's logical ownership change on `a`:
+the references to `a` it acquired less those it released, a drop
+counting −1 whether or not it writes `m_rc` (a drop at
+`LEAN_RC_STICKY_DROP`, or of a persistent object, writes nothing). It
+is not the physical change of `m_rc`, which `CountsFollow` relates to
+it. Each is the change in the references to `a` from the objects at
+`W`, less the references the call consumed, plus those it produced.
+Read at two endpoints by address, it is meaningful only when no other
+thread reuses an address of `W` in between; `CallRun` therefore
+accumulates it over the call's own steps. -/
 def CallBalanced (H H' : LeanHeap) (W : List Nat) (consumed produced : Nat → Nat)
     (own : Nat → Int) : Prop :=
   ∀ a, own a = (edgesFrom H' W a : Int) - edgesFrom H W a - consumed a + produced a
+
+/-- The physical counts of one of the call's own steps follow its
+logical changes `own`, as the runtime adjusts them (`CountStep`):
+exactly for tracked counts, not at all for persistent, sticky and
+frozen ones. -/
+def CountsFollow (H H' : LeanHeap) (own : Nat → Int) : Prop :=
+  ∀ a o o', H a = some o → H' a = some o' → CountStep (rcKind o.1.rc) (rcKind o'.1.rc) (own a)
+
+/-- A drop at the sticky-drop threshold writes nothing, yet is a logical
+release: its physical count follows the logical change −1. -/
+theorem countStep_stickyDrop : CountStep .mtStickyDrop .mtStickyDrop (-1) := trivial
 
 /-- A call writing no references moves each count by what it produced
 less what it consumed. -/
@@ -235,7 +267,7 @@ theorem CallBalanced.trans {H₁ H₂ H₃ : LeanHeap} {W : List Nat}
 
 /-- Steps that keep the shapes of the objects at `W` keep the
 references from them. -/
-theorem edgesFrom_rely {H H' : LeanHeap} {W : List Nat} (hr : Rely (fun a => a ∈ W) H H')
+theorem edgesFrom_rely {H H' : LeanHeap} {W : List Nat} (hr : Rely (fun a => a ∈ W) held H H')
     (a : Nat) : edgesFrom H' W a = edgesFrom H W a := by
   unfold edgesFrom; congr 1
   apply List.map_congr_left
@@ -256,11 +288,11 @@ theorem edgesFrom_rely {H H' : LeanHeap} {W : List Nat} (hr : Rely (fun a => a �
 after a stretch, do not change its ledger. -/
 theorem CallBalanced.rely {H H' H'' : LeanHeap} {W : List Nat} {consumed produced : Nat → Nat}
     {own : Nat → Int} (h : CallBalanced H H' W consumed produced own)
-    (hr : Rely (fun a => a ∈ W) H' H'') : CallBalanced H H'' W consumed produced own := by
+    (hr : Rely (fun a => a ∈ W) held H' H'') : CallBalanced H H'' W consumed produced own := by
   intro a; rw [h a, edgesFrom_rely hr]
 
 theorem CallBalanced.rely_left {H H' H'' : LeanHeap} {W : List Nat} {consumed produced : Nat → Nat}
-    {own : Nat → Int} (hr : Rely (fun a => a ∈ W) H H') (h : CallBalanced H' H'' W consumed produced own) :
+    {own : Nat → Int} (hr : Rely (fun a => a ∈ W) held H H') (h : CallBalanced H' H'' W consumed produced own) :
     CallBalanced H H'' W consumed produced own := by
   intro a; rw [h a, edgesFrom_rely hr]
 
@@ -287,7 +319,7 @@ theorem CallRun.balanced
     {step : LeanHeap → LeanHeap → (Nat → Nat) → (Nat → Nat) → (Nat → Int) → Prop}
     {env : LeanHeap → LeanHeap → Prop} {W : List Nat}
     (hstep : ∀ H H' c p d, step H H' c p d → CallBalanced H H' W c p d)
-    (henv : ∀ H H', env H H' → Rely (fun a => a ∈ W) H H')
+    (henv : ∀ H H', env H H' → Rely (fun a => a ∈ W) held H H')
     {H H' : LeanHeap} {c p : Nat → Nat} {d : Nat → Int} (h : CallRun step env H H' c p d) :
     CallBalanced H H' W c p d := by
   induction h with
