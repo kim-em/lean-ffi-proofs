@@ -58,7 +58,7 @@ def idClosure : LeanHeap :=
 with a spec that accepts every argument and returns. -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, rfl, rfl, by simp, rfl,
-    fun _ aw V rd _ _ _ _ _ _ _ _ _ => ⟨trivial, aw, V, rd, rfl, rfl, rfl⟩, ?_⟩
+    fun _ aw V rd _ _ _ _ _ hV _ _ _ => ⟨trivial, aw, V, rd, ⟨rfl, rfl, rfl⟩, hV⟩, ?_⟩
   intro x aw V rd r V' rd' _ hx hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1

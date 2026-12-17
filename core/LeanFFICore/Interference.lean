@@ -241,9 +241,17 @@ def CallBalanced (H H' : LeanHeap) (W : List Nat) (consumed produced : Nat → N
 /-- The physical counts of one of the call's own steps follow its
 logical changes `own`, as the runtime adjusts them (`CountStep`):
 exactly for tracked counts, not at all for persistent, sticky and
-frozen ones. -/
+frozen ones. One more move is allowed for a drop: a multi-threaded
+count in the sticky-drop band may leave it. That is a drop whose sticky
+check passed at `LEAN_RC_STICKY_DROP + 1` before another thread's
+increment moved the count to the threshold, its atomic subtraction then
+committing (`lean_dec_ref_cold`, object.cpp:472-479; PLAN.md's open item
+on the RC ledger). The count of slack this leaves is the ledger's open
+item, not recorded here. -/
 def CountsFollow (H H' : LeanHeap) (own : Nat → Int) : Prop :=
-  ∀ a o o', H a = some o → H' a = some o' → CountStep (rcKind o.1.rc) (rcKind o'.1.rc) (own a)
+  ∀ a o o', H a = some o → H' a = some o' →
+    CountStep (rcKind o.1.rc) (rcKind o'.1.rc) (own a) ∨
+    (own a = -1 ∧ rcKind o.1.rc = .mtStickyDrop ∧ ∃ n, rcKind o'.1.rc = .mt n)
 
 /-- A drop at the sticky-drop threshold writes nothing, yet is a logical
 release: its physical count follows the logical change −1. -/

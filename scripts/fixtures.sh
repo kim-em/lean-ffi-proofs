@@ -287,12 +287,14 @@ def zeroargs(l):
 mutate("applyzero", "apply n - 0 0 1 2 ", zeroargs)
 def limbself(p):
     a, bs, ls = p.split(":"); return a + ":" + bs[:32] + int(a[1:], 16).to_bytes(8, "little").hex() + bs[48:] + ":" + ls
+# the input closure freed twice where the closure ovm returned is freed
+mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.18", "0.18")))
 mutate("numlimbptr", "num n bmul 5 18446744073709551616 ", field(5, limbself))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign \
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
-    applyzero numlimbptr; do
+    applyzero applyrefree numlimbptr; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

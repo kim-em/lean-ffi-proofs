@@ -324,7 +324,8 @@ def checkNum (t op x y res : String) : Option String :=
 
 /-- A value in an application's simulation: a tagged scalar (its record
 token `sW`), or a closure of `code` with its arity, fixed argument
-tokens, free label (`0` the input closure, `?` a fresh one) and whether
+tokens, free label (`0` the input closure, `r` one a code returned, `?` a
+fresh one from `fix_args`) and whether
 it is exclusive. -/
 inductive SVal where
   | sc (tok : String)
@@ -335,7 +336,7 @@ def hexs (w : Nat) : String := String.ofList (Nat.toDigits 16 w)
 /-- What the fixture codes return. -/
 def codeRet : String → Option SVal
   | "rec1" | "rec2" | "rec3" | "recm" => some (.sc s!"s{hexs (box 0x77)}")
-  | "ov2" | "ovm" => some (.cl "rec1" 1 [] "?" true)
+  | "ov2" | "ovm" => some (.cl "rec1" 1 [] "r" true)
   | _ => none
 
 def closureExt (ar nf : Nat) : Nat :=

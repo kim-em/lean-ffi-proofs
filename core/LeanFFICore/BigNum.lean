@@ -163,6 +163,11 @@ theorem AllocView.Apart.addObj {V : AllocView} {p n r : Nat} {o : Obj} (h : V.Ap
     · exact hr
     · exact h3 b hb
 
+/-- The `n` bytes from `p` overlap no big number's limb block in `V`
+(`_mp_alloc` limbs at `_mp_d`). -/
+def LimbsApart (V : AllocView) (p n : Nat) : Prop :=
+  ∀ a h size alloc d v, V.heap a = some (h, .mpz size alloc d v) → p + n ≤ d ∨ d + 8 * alloc ≤ p
+
 /-- The header `alloc_mpz` leaves: `m_rc = 1`, `m_cs_sz` the 24 bytes
 `lean_alloc_small_object` recorded (restored after the placement
 `new`), `m_other = 0`, tag `LeanMPZ`. -/
@@ -176,13 +181,16 @@ change in the caller-visible reader. `_mp_alloc` and `_mp_d` are GMP's
 choice: `_mp_d` is a nonzero, 8-aligned pointer to a block of
 `_mp_alloc` limbs (at least one) of runtime-private storage
 (`E.Private`), outside the caller-visible reader and apart from every
-object and block of the result view, the new big number's included. -/
+object and block of the result view, the new big number's included,
+and from the limbs of every big number of the view (`LimbsApart`):
+`alloc_mpz` copies the value into limbs GMP allocates afresh. -/
 def NewMpz (E : RuntimeEnv) (v : Int) (V : AllocView) (rd : ByteReader) (r : Nat)
     (V' : AllocView) (rd' : ByteReader) : Prop :=
   ∃ alloc d, V.FreshBlock E Layout.mpzObjSize r ∧ WritesOnly rd rd' r Layout.mpzObjSize ∧
     0 < alloc ∧ d ≠ 0 ∧ d % 8 = 0 ∧ E.Private d (8 * alloc) ∧
     ObjAt rd' r (mpzHdr, .mpz Layout.mpzObjSize alloc d v) ∧
-    V' = V.addObj r (mpzHdr, .mpz Layout.mpzObjSize alloc d v) ∧ V'.Apart d (8 * alloc)
+    V' = V.addObj r (mpzHdr, .mpz Layout.mpzObjSize alloc d v) ∧ V'.Apart d (8 * alloc) ∧
+    LimbsApart V d (8 * alloc)
 
 /-- A `Nat` result `n`, as `mpz_to_nat` (object.cpp:1412-1417) and the
 `*_to_nat` helpers return it: `lean_box(n)` when small, changing
@@ -346,7 +354,7 @@ theorem NewMpz.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {
     {v : Int} {r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h : NewMpz E v V rd r V' rd') :
     V'.WF rd' ∧ IsMpz V'.heap r v ∧ V.heap r = none ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (single r) ∧ ∀ c, c ≠ r → V'.heap c = V.heap c := by
-  obtain ⟨alloc, d, hf, hw, -, -, -, -, ho, rfl, -⟩ := h
+  obtain ⟨alloc, d, hf, hw, -, -, -, -, ho, rfl, -, -⟩ := h
   have hrefs : (ObjBody.mpz Layout.mpzObjSize alloc d v).refs = [] := by
     simp [ObjBody.refs, ObjBody.fields]
   obtain ⟨hV', hnone⟩ := hV.addObj (o := (mpzHdr, .mpz Layout.mpzObjSize alloc d v)) hf hw ho
@@ -521,7 +529,8 @@ theorem natBigAdd_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader}
     (hf : V.FreshBlock E Layout.mpzObjSize r) (hbig : ¬ SmallNat (n1 + n2))
     (hlimbs : limbCount (n1 + n2) < 2 ^ 31) (hd : IsObjPtr d)
     (hp : E.Private d (8 * limbCount (n1 + n2))) (hap : V.Apart d (8 * limbCount (n1 + n2)))
-    (hdr : r + Layout.mpzObjSize ≤ d ∨ d + 8 * limbCount (n1 + n2) ≤ r) :
+    (hdr : r + Layout.mpzObjSize ≤ d ∨ d + 8 * limbCount (n1 + n2) ≤ r)
+    (hla : LimbsApart V d (8 * limbCount (n1 + n2))) :
     ∃ V' rd', NatBigAdd E a1 a2 V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧ IsNat V'.heap r (n1 + n2) := by
   let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize (limbCount (n1 + n2)) d (n1 + n2 : Nat))
   let bs := Obj.encode o
@@ -540,7 +549,7 @@ theorem natBigAdd_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader}
   have hpos : 0 < limbCount (n1 + n2) := by
     simp only [limbCount]; split <;> simp_all [SmallNat]
   have hn : NewMpz E (n1 + n2 : Nat) V rd r (V.addObj r o) rd' :=
-    ⟨_, _, hf, hw, hpos, hd.1, hd.2.1, hp, ho, rfl, hap.addObj (by rw [hext]; exact hdr.symm)⟩
+    ⟨_, _, hf, hw, hpos, hd.1, hd.2.1, hp, ho, rfl, hap.addObj (by rw [hext]; exact hdr.symm), hla⟩
   have hres : NatResult E (n1 + n2) V rd (.ok (r, V.addObj r o, rd')) := by
     simp only [NatResult, hbig, ite_false]; exact hn
   refine ⟨_, _, ⟨n1, n2, h1, h2, hres⟩, ?_⟩

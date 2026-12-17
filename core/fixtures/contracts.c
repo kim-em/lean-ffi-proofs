@@ -66,7 +66,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         CALLS the code calls in order, NAME@K:ARGS (K the frees logged
         before the call; an argument nI or sW), - for none; FREES as for
         del, node 0 the closure; FIXRC I.RC for each fixed node after; FRC
-        the closure's count after, F if freed, - for a scalar; RES the
+        the closure's count after, F if freed, - for a scalar; frees are
+        labelled by lifetime, r the closure a code returned; RES the
         result, sW or cNAME.ARITY.CSSZ.RC.ARGS for a closure. The codes
         (rec1, rec2, rec3, recm of arity 18) return lean_box(0x77) and keep
         their arguments; ov2 and ovm (arity 17) return a fresh closure of
@@ -109,16 +110,12 @@ void __wrap_mi_free_size(void *p, size_t n) {
 }
 
 /* Print the logged frees as I.SZ, I the index of the block in `addrs`
-   (the objects' addresses, saved before the call), or ? for another
-   block. Labels follow allocation lifetimes: a free of an address
-   already freed earlier in the log is of a later block that reused the
-   address (an object the call allocated), not of the saved object. */
+   (the objects' addresses, saved before the call). */
 static void frees(const uintptr_t *addrs, int n) {
     if (nlog == 0) { printf(" -"); return; }
     for (int i = 0; i < nlog; i++) {
-        int k = -1, again = 0;
-        for (int j = 0; j < i; j++) if (logp[j] == logp[i]) again = 1;
-        for (int j = 0; j < n && !again; j++) if (addrs[j] == logp[i]) k = j;
+        int k = -1;
+        for (int j = 0; j < n; j++) if (addrs[j] == logp[i]) k = j;
         printf("%s", i ? "," : " ");
         if (k < 0) printf("?"); else printf("%d", k);
         if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
@@ -403,8 +400,18 @@ static lean_object *rec2(lean_object *a, lean_object *b) {
 static lean_object *rec3(lean_object *a, lean_object *b, lean_object *c) {
     apcall("rec3"); aparg(a); aparg(b); aparg(c); return lean_box(0x77);
 }
+/* The closure ov2 and ovm return: its address and the number of frees
+   logged when it was allocated, so that its free is told from a second
+   free of an input at the same address. */
+static uintptr_t apnew;
+static int apnew_at;
+static lean_object *apfresh(void) {
+    lean_object *c = lean_alloc_closure((void *)rec1, 1, 0);
+    apnew = (uintptr_t)c; apnew_at = nlog;
+    return c;
+}
 static lean_object *ov2(lean_object *a, lean_object *b) {
-    apcall("ov2"); aparg(a); aparg(b); return lean_alloc_closure((void *)rec1, 1, 0);
+    apcall("ov2"); aparg(a); aparg(b); return apfresh();
 }
 /* Codes of arity above 16 take their arguments as an array (FNN). */
 static lean_object *recm(lean_object **as) {
@@ -412,11 +419,30 @@ static lean_object *recm(lean_object **as) {
 }
 static lean_object *ovm(lean_object **as) {
     apcall("ovm"); for (int i = 0; i < 17; i++) aparg(as[i]);
-    return lean_alloc_closure((void *)rec1, 1, 0);
+    return apfresh();
 }
 static const char *codename(void *f) {
     return f == (void *)rec1 ? "rec1" : f == (void *)rec2 ? "rec2" : f == (void *)rec3 ? "rec3"
         : f == (void *)ov2 ? "ov2" : f == (void *)recm ? "recm" : f == (void *)ovm ? "ovm" : "?";
+}
+
+/* The frees of an application, labelled by allocation lifetime: r for
+   the closure a code returned (allocated before the free, not freed
+   yet), I for input object I while it is live, ? for anything else (a
+   second free of an input, or a block not allocated in view). */
+static void apfrees(const uintptr_t *addrs, int n) {
+    if (nlog == 0) { printf(" -"); return; }
+    int freed[8] = {0}, newfreed = 0;
+    for (int i = 0; i < nlog; i++) {
+        printf("%s", i ? "," : " ");
+        int k = -1;
+        if (apnew && logp[i] == apnew && apnew_at <= i && !newfreed) { newfreed = 1; printf("r"); }
+        else {
+            for (int j = 0; j < n; j++) if (addrs[j] == logp[i] && !freed[j]) k = j;
+            if (k < 0) printf("?"); else { freed[k] = 1; printf("%d", k); }
+        }
+        if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
+    }
 }
 
 /* One application: through lean_apply_1/2/3 (via 'k') or lean_apply_n
@@ -443,13 +469,14 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
     }
     uintptr_t addrs[4] = {(uintptr_t)f, (uintptr_t)apfix[1], (uintptr_t)apfix[2], (uintptr_t)apfix[3]};
     aplog[0] = 0;
+    apnew = 0; apnew_at = 0;
     nlog = 0; logging = 1;
     lean_object *r = via == 'n' ? lean_apply_n(f, n, as)
         : n == 1 ? lean_apply_1(f, as[0]) : n == 2 ? lean_apply_2(f, as[0], as[1])
         : lean_apply_3(f, as[0], as[1], as[2]);
     logging = 0;
     printf("apply %c %s %x %x %d %x %s", via, name, ar, nf, rc, n, aplog[0] ? aplog : "-");
-    frees(addrs, 4);
+    apfrees(addrs, 4);
     if (nf == 0) printf(" -");
     for (unsigned j = 0; j < nf; j++) printf("%s%u.%d", j ? "," : " ", j + 1, apfix[j + 1]->m_rc);
     if (!code) printf(" -");
