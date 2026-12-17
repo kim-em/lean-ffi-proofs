@@ -24,7 +24,13 @@ None yet.
   `String` and `Array α`; the runtime fixtures (`scripts/fixtures.sh`:
   81 values, built by the runtime's constructors, by Lean's compiled code
   including static closed terms, and read back from compacted regions;
-  closures and thunks among them).
+  closures and thunks among them). For `asm_extern` (its milestone 11):
+  `EncodesView`, a view that holds only the objects' footprints (no
+  header, no `m_capacity`, no NUL), with the footprint lemmas over it
+  (`ByteArray`, `FloatArray`, `String`, `Array α`, and the payloads of
+  an `Array UInt64`'s or `Array Float`'s boxes), monotonicity,
+  uniqueness of the value at an address, and a decidable converse for
+  finite heaps (`encodesView_ofList_iff`).
 - **Milestone 3, `core`:** the count primitives (`incRefN`, `decRef`),
   agreeing with Lean's own RC model and with the runtime (contract
   fixtures); `RCSound`, `RCBalanced` and `FrameOK`; the runtime contracts

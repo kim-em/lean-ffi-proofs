@@ -20,7 +20,9 @@ part of the footprint. The lemmas that name `asm_extern`'s own
 predicates belong in `asm_extern`.
 
 Only this direction holds without more: the converse needs a premise that
-the whole object is valid.
+the whole object is valid. `LeanFFICore.View` restates these lemmas from
+`EncodesView`, a view that holds only the footprints, and has the
+converse.
 -/
 
 @[expose] public section
@@ -82,10 +84,9 @@ theorem IsString.footprint {s : String} (hE : Encodes H rd) (h : IsString H p s)
   · rwa [hs]
 
 /-- The immediate footprint of an `Array α`: `m_size` and the element
-words, each of which represents its element in `H`. For boxed elements
-(`UInt64`, `Float`) that is not yet the bytes of the boxes: those
-footprint facts are deferred until `asm_extern` migrates its array
-predicates (PLAN.md, *Footprint lemmas*). -/
+words, each of which represents its element in `H`. The bytes of boxed
+elements (`UInt64`, `Float`) are in `LeanFFICore.View`
+(`IsArray.footprintView_uint64`, `IsArray.footprintView_float`). -/
 theorem IsArray.footprint {α : Type} [LeanRepr α] {xs : Array α} (hE : Encodes H rd)
     (h : IsArray H p xs) :
     ∃ ws : List Nat, ws.length = xs.size ∧
