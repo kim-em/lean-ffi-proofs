@@ -132,8 +132,10 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
       Uniq (V'.heap.set r (hdr', .sarray cap' (f data))) r ∧
       IsByteArray (V'.heap.set r (hdr', .sarray cap' (f data))) k y ∧
       Reuses [0] [.obj a] V.heap (some (.obj r)) (if hdr.rc = 1 then [] else [(r, 0)]) ∧
-      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) := by
-  obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe⟩ :=
+      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
+      (hdr.rc ≠ 1 → (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks) ∧
+      ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
+  obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe, hkeep⟩ :=
     SarrayEnsureExclusive.facts hV hS hext ha h
   have hleaf : (hdr, ObjBody.sarray cap data).2.refs = [] := rfl
   obtain ⟨hkp, hdk, capk, hko, hkt, hke⟩ := hk
@@ -148,9 +150,9 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     intro e; subst e
     by_cases h1 : hdr.rc = 1
     · exact hka (hsame h1).1
-    · rw [hfresh h1] at hko; cases hko
+    · rw [(hfresh h1).1] at hko; cases hko
   refine ⟨hdr', cap', hr, ?_, ⟨(hdr', .sarray cap' (f data)), by simp [LeanHeap.set], hrc⟩, ?_, ?_,
-    hsame⟩
+    hsame, fun h1 => (hfresh h1).2.2, hkeep⟩
   · refine hbal.of_payload fun x => ?_
     by_cases hx : x = r
     · subst hx; simp [LeanHeap.set, hr, ObjBody.refs, ObjBody.fields]
@@ -163,6 +165,111 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     rw [ha] at ho; cases ho
     replace h1 : hdr.rc = 1 := h1
     exact ⟨by rw [(hsame h1).1], by simp [h1]⟩
+
+/-! ## The array copy and the array and string `ensure_exclusive`, composed -/
+
+/-- After `lean_ensure_exclusive_array`, the result is exclusive and the
+caller's references are sound with the argument's reference replaced by
+the result's: what a following in-place write needs. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat}
+    {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .array cap elems))
+    (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    V'.WF rd' ∧ Uniq V'.heap r ∧
+      RCSoundMT V'.heap (fun x => (if V.heap x = none then 0 else ext x - single a x) + single r x) ∧
+      1 ≤ (fun x => (if V.heap x = none then 0 else ext x - single a x) + single r x) r := by
+  obtain ⟨hW, hB, ⟨hdr', cap', hr, hrc, -⟩, -⟩ := ArrayEnsureExclusive.facts hV hS hext ha h
+  refine ⟨hW, ⟨_, hr, hrc⟩, hS.of_rcBalanced hB fun x => ?_, by simp⟩
+  by_cases hx : x = a
+  · subst hx; simpa using hext
+  · simp [single_ne hx]
+
+/-- `lean_string_ensure_exclusive` keeps the string's bytes and length
+in an exclusive result. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {s r : Nat}
+    {hdr : ObjHdr} {cap len : Nat} {data : List UInt8} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hext : 1 ≤ ext s) (hs : V.heap s = some (hdr, .string cap len data))
+    (h : StringEnsureExclusive E s V rd (.ok (r, V', rd'))) :
+    ∃ hdr' cap', V'.heap r = some (hdr', .string cap' len data) ∧ Uniq V'.heap r := by
+  obtain ⟨-, -, ⟨hdr', cap', hr, hrc, -⟩, -⟩ := StringEnsureExclusive.facts hV hS hext hs h
+  exact ⟨hdr', cap', hr, _, hr, hrc⟩
+
+/-- The expanding copy, in its domain: the copy has the doubled
+capacity `(cap + 1) * 2`, and a live object outside the argument's reach
+is unchanged, on either path. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r k : Nat} {ok : Obj} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a true V)
+    (hk : V.heap k = some ok) (hnk : ¬ Reachable V.heap (· = a) k)
+    (h : CopyExpandArray E a true V rd (.ok (r, V', rd'))) :
+    (∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧
+      V'.heap r = some (copyArrayObj hdr ((cap + 1) * 2) elems)) ∧ V'.heap k = some ok := by
+  obtain ⟨hdr, cap, elems, ha, -, hB, hr, hF, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
+  refine ⟨⟨hdr, cap, elems, ha, hr⟩, ?_⟩
+  rcases hF k (fun hc => hc.elim hnk (by rw [hk]; simp)) with e | e
+  · rw [e, hk]
+  · obtain ⟨S, S', -, -, -, hfr, -⟩ := hB
+    have hdc := (hfr k ok hk e).1
+    refine absurd ?_ hnk
+    clear hfr hk e hnk
+    induction hdc with
+    | root h =>
+      rename_i x
+      by_cases hx : x = a
+      · exact .root hx
+      · simp [single, hx] at h
+    | child _ hb hr ih => exact .edge ih hb hr
+
+/-- An `Array String` representation moves to the expanding copy and to
+`ensure_exclusive`'s result. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r : Nat} {expand : Bool} {xs : Array String} (hV : V.WF rd)
+    (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
+    IsArray V'.heap r xs :=
+  CopyExpandArray.isArray hV hpre h hx
+
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a r : Nat} {xs : Array (Array Nat)} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hext : 1 ≤ ext a) (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd')))
+    (hx : IsArray V.heap a xs) : IsArray V'.heap r xs :=
+  ArrayEnsureExclusive.isArray hV hS hext h hx
+
+/-- The copies compose: the result of an expanding copy, at count 1, has
+the block record a second expanding copy's exclusive path needs. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r : Nat} {expand : Bool} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    ∀ o, V'.heap r = some o → o.1.rc = 1 → (r, o.extent) ∈ V'.blocks := by
+  obtain ⟨hdr, cap, elems, -, -, -, hr, -, -, hbl, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
+  intro o ho _
+  rw [hr] at ho; cases ho; exact hbl
+
+/-- Two expanding copies of an `Array String` in a row: the first copy's
+result, owned by the caller, is in the second copy's domain
+(`CopyExpandArray.dropPre_result`, which needs every element's block
+record to survive the first copy), and the representation moves through
+both. -/
+example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext own : Nat → Nat}
+    {a r r₂ : Nat} {expand expand₂ : Bool} {xs : Array String} (hV : V.WF rd)
+    (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpk : Packable r)
+    (hsize : ∀ hdr cap elems, V'.heap r = some (hdr, .array cap elems) →
+      Layout.arrayDataOff + 8 * expandCap cap expand₂ < 2 ^ 64)
+    (h₂ : CopyExpandArray E r expand₂ V' rd' (.ok (r₂, V'', rd''))) (hx : IsArray V.heap a xs) :
+    IsArray V''.heap r₂ xs := by
+  obtain ⟨hdr, cap, elems, -, hW, hB, hr, -, hrn, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
+  obtain ⟨-, ⟨hS, hle, hown⟩, -⟩ := id hpre
+  have hS' := hS.of_rcBalanced hB fun x => by
+    by_cases hx : x = a
+    · subst hx; have := hle x; simp only [single_self]; omega
+    · simp [single_ne hx]
+  have hpre₂ : CopyExpandArrayPre _ (single r) r expand₂ V' :=
+    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre h hpk
+      ⟨hS', fun q => by
+        by_cases hq : q = r
+        · subst hq; simp [hrn]
+        · simp [single_ne hq], by simp⟩⟩
+  exact CopyExpandArray.isArray hW hpre₂ h₂ (CopyExpandArray.isArray hV hpre h hx)
 
 /-- The ensure-exclusive reuse path is only in the domain for an owned
 reference: a borrowed array at count 1 is outside it. -/

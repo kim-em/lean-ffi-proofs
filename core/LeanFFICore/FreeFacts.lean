@@ -593,12 +593,27 @@ theorem rcBalanced_addFresh {H H' : LeanHeap} {consumed produced : Nat → Nat} 
     · obtain ⟨hk, hc⟩ := hnew a oa' (by rw [hset a har]; exact ha) ha'
       exact ⟨by simpa [single_ne har] using hk, hc⟩
 
+/-- A drop keeps the allocator block of every object that survives it. -/
+theorem DecRef.blocks_of_live {V V' : AllocView} {rd rd' : ByteReader} {a : Nat}
+    (h : DecRef a V rd (.ok (V', rd'))) {b : Nat × Nat} (hb : b ∈ V.blocks)
+    (hl : V'.heap b.1 ≠ none) : b ∈ V'.blocks := by
+  obtain ⟨oa, hoa, h⟩ := h
+  split at h
+  · split at h
+    · obtain ⟨rfl, rfl⟩ := h; exact hb
+    · obtain ⟨-, -, rfl, -, -⟩ := h; exact hb
+  · obtain ⟨F, H', hD, rfl, -⟩ := h
+    simp only [List.mem_filter, decide_eq_true_eq]
+    exact ⟨hb, fun hm => hl (hD.freed _ hm)⟩
+
 /-- A fresh object without references, at count 1, then the drop of a
 reference the caller holds: the view stays consistent, the call is
 balanced, consuming the dropped reference and producing the fresh
-object, the fresh object is unchanged, and nothing outside the dropped
-object's reach and the fresh storage changes, which held no object.
-This is the shape of the scalar-array and string copies. -/
+object, the fresh object is unchanged, in an allocator block of its
+extent, every surviving object keeps its block record, and nothing
+outside the dropped object's reach and the fresh storage changes, which
+held no object. This is the shape of the scalar-array and string
+copies. -/
 theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {o : Obj} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (ha : V.heap.Live a) (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent)
@@ -606,7 +621,8 @@ theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteRe
     (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
     V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧ V'.heap r = some o ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
-      V.heap r = none := by
+      V.heap r = none ∧ (r, o.extent) ∈ V'.blocks ∧
+      ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
   obtain ⟨hV₁, hrnone⟩ := hV.addObj hf hw ho (by simp [hrefs])
   have hcl := hV.1.2.1
   have har : a ≠ r := fun e => by subst e; simp [LeanHeap.Live, hrnone] at ha
@@ -638,7 +654,9 @@ theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteRe
       rw [hno₁.edges] at hdec; cases hdec
       simpa using h'
   obtain ⟨hbal, hfr⟩ := DecRef.rcBalanced hV₁ hS₁ hext₁ hd
-  refine ⟨hV₁.drop hS₁ hext₁ hd, ?_, hr', fun c hc => ?_, hrnone⟩
+  refine ⟨hV₁.drop hS₁ hext₁ hd, ?_, hr', fun c hc => ?_, hrnone,
+    hd.blocks_of_live (by simp [AllocView.addObj]) (by simp [hr']),
+    fun b hb hl => hd.blocks_of_live (by simp [AllocView.addObj, hb]) hl⟩
   · have := rcBalanced_addFresh hrnone hrefs hrc hbal hr' hno' (single_ne (Ne.symm har))
       rfl
     simpa using this
@@ -659,8 +677,10 @@ theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteRe
 /-- `lean_copy_sarray_nonlinear`, from a consistent view under
 `RCSoundMT` with the caller holding the reference to `a`: the view stays
 consistent, the call consumes `a`'s reference and produces the copy's,
-the copy holds `a`'s elements at count 1, and nothing outside `a`'s
-reach and the fresh storage (which held no object) changes. -/
+the copy holds `a`'s elements at count 1, in an allocator block of its
+extent, every surviving object keeps its block record, and nothing
+outside `a`'s reach and the fresh storage (which held no object)
+changes. -/
 theorem CopySarray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a cap r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (h : CopySarray E a cap V rd (.ok (r, V', rd'))) :
@@ -668,7 +688,8 @@ theorem CopySarray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReade
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copySarrayObj hdr cap data) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
-      V.heap r = none := by
+      V.heap r = none ∧ (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks ∧
+      ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
   obtain ⟨hdr, cap0, data, ha, hf, rd₁, hw, ho, hd⟩ := h
   exact ⟨hdr, cap0, data, ha, freshThenDrop hV hS hext (by simp [LeanHeap.Live, ha]) hf hw ho
     (by simp [copySarrayObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
@@ -681,7 +702,8 @@ theorem CopyString.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReade
       RCBalanced V.heap V'.heap (single s) (single r) ∧
       V'.heap r = some (copyStringObj hdr cap len data) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = s) c ∨ V.heap c = none) ∧
-      V.heap r = none := by
+      V.heap r = none ∧ (r, (copyStringObj hdr cap len data).extent) ∈ V'.blocks ∧
+      ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
   obtain ⟨hdr, cap0, len, data, ha, hf, rd₁, hw, ho, hd⟩ := h
   exact ⟨hdr, cap0, len, data, ha, freshThenDrop hV hS hext (by simp [LeanHeap.Live, ha]) hf hw ho
     (by simp [copyStringObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
@@ -702,7 +724,10 @@ theorem rcBalanced_return {H : LeanHeap} {ext : Nat → Nat} {a : Nat} (hS : RCS
 is a scalar array with the same elements, element size and kind, at
 count 1, the view stays consistent, the call consumes `a`'s reference
 and produces `r`'s, and when `a` was exclusive it is `a` itself, with
-nothing changed and no allocation; otherwise it is fresh. -/
+the final view and bytes equal to the initial ones (pointer reuse; that
+no block was allocated and freed on the way needs an allocation trace,
+PLAN.md, *Proof tools*); otherwise it is fresh, in an allocator block of
+its extent. Every surviving object keeps its block record. -/
 theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} (hV : V.WF rd)
     (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .sarray cap data))
@@ -710,21 +735,25 @@ theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
     V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
       (∃ hdr' cap', V'.heap r = some (hdr', .sarray cap' data) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag ∧ hdr'.other = hdr.other) ∧
-      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧ (hdr.rc ≠ 1 → V.heap r = none) ∧
-      FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none := by
+      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
+      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copySarrayObj hdr cap data) ∧
+        (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks) ∧
+      (FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
+      ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
   obtain ⟨o, ho, h⟩ := h
   rw [ha] at ho; cases ho
   split at h
   · next h1 =>
     cases h
     exact ⟨hV, rcBalanced_return hS hV.1.2.1, ⟨hdr, cap, ha, h1, rfl, rfl⟩,
-      fun _ => ⟨rfl, rfl, rfl⟩, fun e => absurd h1 e, frameOK_refl _ _⟩
+      fun _ => ⟨rfl, rfl, rfl⟩, fun e => absurd h1 e, frameOK_refl _ _, fun _ hb _ => hb⟩
   · next h1 =>
-    obtain ⟨hdr₀, cap0, data₀, ha₀, hW, hB, hr, hF, hfresh⟩ := CopySarray.facts hV hS hext h
+    obtain ⟨hdr₀, cap0, data₀, ha₀, hW, hB, hr, hF, hfresh, hbl, hkeep⟩ := CopySarray.facts hV hS hext h
     rw [ha] at ha₀; cases ha₀
     have htag : hdr.tag = Layout.tagScalarArray := by
       have := (hV.1.objAt ha).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
-    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, fun _ => hfresh, hF⟩
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr, hbl⟩,
+      hF, hkeep⟩
 
 /-! ## The `rc_balance` tactic -/
 
