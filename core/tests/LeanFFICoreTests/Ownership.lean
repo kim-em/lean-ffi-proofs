@@ -132,8 +132,10 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
       Uniq (V'.heap.set r (hdr', .sarray cap' (f data))) r ∧
       IsByteArray (V'.heap.set r (hdr', .sarray cap' (f data))) k y ∧
       Reuses [0] [.obj a] V.heap (some (.obj r)) (if hdr.rc = 1 then [] else [(r, 0)]) ∧
-      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) := by
-  obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe⟩ :=
+      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
+      (hdr.rc ≠ 1 → (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks) ∧
+      ∀ b ∈ V.blocks, b.1 ≠ k → V'.heap b.1 ≠ none → b ∈ V'.blocks := by
+  obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe, hkeep⟩ :=
     SarrayEnsureExclusive.facts hV hS hext ha h
   have hleaf : (hdr, ObjBody.sarray cap data).2.refs = [] := rfl
   obtain ⟨hkp, hdk, capk, hko, hkt, hke⟩ := hk
@@ -148,9 +150,9 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     intro e; subst e
     by_cases h1 : hdr.rc = 1
     · exact hka (hsame h1).1
-    · rw [hfresh h1] at hko; cases hko
+    · rw [(hfresh h1).1] at hko; cases hko
   refine ⟨hdr', cap', hr, ?_, ⟨(hdr', .sarray cap' (f data)), by simp [LeanHeap.set], hrc⟩, ?_, ?_,
-    hsame⟩
+    hsame, fun h1 => (hfresh h1).2, fun b hb _ hl => hkeep b hb hl⟩
   · refine hbal.of_payload fun x => ?_
     by_cases hx : x = r
     · subst hx; simp [LeanHeap.set, hr, ObjBody.refs, ObjBody.fields]
@@ -241,6 +243,33 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat
   obtain ⟨hdr, cap, elems, -, -, -, hr, -, -, hbl, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
   intro o ho _
   rw [hr] at ho; cases ho; exact hbl
+
+/-- Two expanding copies of an `Array String` in a row: the first copy's
+result, owned by the caller, is in the second copy's domain
+(`CopyExpandArray.dropPre_result`, which needs every element's block
+record to survive the first copy), and the representation moves through
+both. -/
+example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext own : Nat → Nat}
+    {a r r₂ : Nat} {expand expand₂ : Bool} {xs : Array String} (hV : V.WF rd)
+    (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpk : Packable r)
+    (hsize : ∀ hdr cap elems, V'.heap r = some (hdr, .array cap elems) →
+      Layout.arrayDataOff + 8 * expandCap cap expand₂ < 2 ^ 64)
+    (h₂ : CopyExpandArray E r expand₂ V' rd' (.ok (r₂, V'', rd''))) (hx : IsArray V.heap a xs) :
+    IsArray V''.heap r₂ xs := by
+  obtain ⟨hdr, cap, elems, -, hW, hB, hr, -, hrn, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
+  obtain ⟨-, ⟨hS, hle, hown⟩, -⟩ := id hpre
+  have hS' := hS.of_rcBalanced hB fun x => by
+    by_cases hx : x = a
+    · subst hx; have := hle x; simp only [single_self]; omega
+    · simp [single_ne hx]
+  have hpre₂ : CopyExpandArrayPre _ (single r) r expand₂ V' :=
+    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre h hpk
+      ⟨hS', fun q => by
+        by_cases hq : q = r
+        · subst hq; simp [hrn]
+        · simp [single_ne hq], by simp⟩⟩
+  exact CopyExpandArray.isArray hW hpre₂ h₂ (CopyExpandArray.isArray hV hpre h hx)
 
 /-- The ensure-exclusive reuse path is only in the domain for an owned
 reference: a borrowed array at count 1 is outside it. -/
