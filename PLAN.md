@@ -126,9 +126,9 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
 | `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts, and with `AllocView` at entry: every heap-backed object reachable from the arguments is a live block of the runtime's allocator, with the base and size its tag implies, persistent ones included; compacted and image-resident objects have count 0 and no entry; only non-persistent objects may be freed | Lean's compiler and runtime, as every extern trusts; the allocator contracts' responses keep `AllocView` up to date during the call |
 | no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself) | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
-| from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the same signed ledger of transfers in flight (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a sticky MT count is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime; until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
+| from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger that milestone 5 defines, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a sticky MT count is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime; until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
-| from milestone 5, for closure-argument bindings: the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task; and a supplied closure's code computes the Lean function it represents (as Lean's compiler produces it; an ordinary `@[extern]` it calls is trusted as every extern is), since `lean_apply_*` only dispatches to the stored function pointer | a premise of the conditional binding, stated to users |
+| from milestone 5, for closure-argument bindings: the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task; it meets the runtime effect contract a call would (RC balance, frame, allocation lifetime, permitted ends); its entry heap decodes; and a supplied closure's code computes the Lean function it represents (as Lean's compiler produces it; an ordinary `@[extern]` it calls is trusted as every extern is), since `lean_apply_*` only dispatches to the stored function pointer | a premise of the conditional binding, stated to users |
 | allocation provenance is separate from the right to free: a heap-backed object marked persistent (`lean_mark_persistent` sets its count to 0 and keeps the mimalloc block) keeps its `AllocView` entry but may not be freed; compacted and image-resident persistent objects have no entry | the runtime's behaviour; the `lean_mark_persistent` contract records it |
 | from milestone 5, for totality of concurrent calls: the invocation's thread is scheduled fairly and the runtime makes progress (without it, the concurrent guarantee is safety and correctness on return) | a premise stated to users |
 | `LEAN_ABORT_ON_NONLINEAR` is unset in the environment, since the runtime reads it with `getenv` and then panics on copying a linear-marked array | a condition of the guarantee, stated to users |
@@ -357,7 +357,12 @@ is, not how much of it remains.
   happened, so both shapes need the trace to show the allocator call.
   The allocator contracts give their failure responses as distinct
   responses, which compiler milestone 14's memory-aware contracts
-  support. The binder checks that
+  support. A trusted helper that allocates inside the separately built
+  runtime (`lean_alloc_object` calls `mi_malloc` there) has no inner
+  event to show; its contract's distinct terminal response is the
+  evidence, and that response, as an event in the trace, is what the
+  process-end outcome of `CallInTotal` and `toImage` carries (the
+  trace request to compiler milestone 14). The binder checks that
   a bound spec permits no other process end, so an unrelated panic, or
   calling the panic without a failed allocation, is not permitted.
 
@@ -369,7 +374,7 @@ is, not how much of it remains.
   | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count; and every block the deletion closure can free is live allocator-backed storage in `AllocView`, with the right to free it (a header built in a stack block, or an object created inside the unit and not allocated, is excluded), as for `lean_free_object`. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
   | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that no other thread holds a reference into the graph (no pending RC operation can change that 0 later); other graphs are deferred | 5 |
-  | the supported big-number operations, for the pinned runtime's big-number backend, which is pinned and checked (the Linux v4.37.0 `libleanrt.a` uses GMP: `alloc_mpz` takes the outer object from mimalloc and the limbs from GMP's allocator, so the contracts include those allocations in `AllocView` and the trace, and GMP's allocation failure is a permitted end only if it goes through Lean's out-of-memory handler; open for the milestone 5 PR), enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque | 5 |
+  | the supported big-number operations, for the pinned runtime's big-number backend, which is pinned and checked (the Linux v4.37.0 `libleanrt.a` uses GMP: `alloc_mpz` takes the outer object from mimalloc and the limbs from GMP's allocator, so the contracts include those allocations in `AllocView` and the trace, and GMP's allocator calls `abort` directly when `malloc` fails, without Lean's handler, so a traced GMP allocation failure, the big-number call's distinct terminal response, is a permitted out-of-memory end here and in `verified_extern`), enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque | 5 |
   | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
 
   Externs are compiled with `-DNDEBUG`, so `lean_notify_assert` needs no
@@ -439,9 +444,10 @@ is, not how much of it remains.
   -- the form a binder accepts: proved before linking, for every area
   -- the frozen inputs, with the checked intake result
   structure FrozenUnits where
-    frozen  : List (Ast.Program × SystemFiles)   -- include_c literals
+    frozen  : List IncludeC   -- the include_c constants themselves (AST,
+                              -- systemFiles, observed record, sidecar locator)
     units   : List CUnit
-    intake  : frozen.map (fun (a, sf) => intake a sf) = units
+    intake  : frozen.map (fun e => intake e.ast e.systemFiles) = units
 
   def LeanCImplementsAll (fu : FrozenUnits) cfg Inv sym s reuses others : Prop :=
     ∀ area, AreaAdmissible fu.units area →
@@ -450,8 +456,11 @@ is, not how much of it remains.
 
   Intake can map different frozen ASTs or `systemFiles` sets to the
   same units, so the theorem names its frozen inputs through
-  `FrozenUnits`: the binder reads the `include_c` literals and the
-  `systemFiles` sets from it, and the kernel-checked `intake` field ties
+  `FrozenUnits`: it holds references to the `include_c` constants
+  themselves, not just their (AST, `systemFiles`) pairs, since two
+  embeddings can give the same pair while selecting different sidecars;
+  the binder reads each constant, its `systemFiles` set and its sidecar
+  locator from it, and the kernel-checked `intake` field ties
   them to the proved units.
 
   The `units` are the compiler's post-intake units,
@@ -514,7 +523,8 @@ is, not how much of it remains.
   changed. An extern that mutates a shared `ByteArray` and then drops its
   owned reference does not meet the spec. RC changes are still allowed, for
   example returning an owned reference to a borrowed child. `verified_extern`
-  binds only a spec that is `LeanFnSpec.of f.prototype`, or one proved to
+  binds only a spec that is `LeanFnSpec.of sig f.prototype`, whose
+  `sig : LeanSig` it compares with the final IR signature, or one proved to
   imply it, with a `Pre` that every representing argument list
   satisfies. Binding also needs a coverage proof for the actual Lean
   signature: every supported ABI argument tuple, with its reachable
@@ -665,9 +675,11 @@ becomes data-race-free.
 
 Implementation decisions, not design; each is settled in the PR of the
 milestone named.
-- Milestone 5: whether the pinned runtime installs Lean's allocator and
-  out-of-memory handler as GMP's memory functions, which decides whether
-  a GMP limb-allocation failure is a permitted out-of-memory end.
+- Milestone 5 (RC ledger): an MT count can leave the sticky-drop band
+  and return (a drop passes its check at `LEAN_RC_STICKY_DROP + 1`, an
+  increment moves the count to the threshold, a second drop skips its
+  write, then the first commits), leaving one count of slack with no
+  transfer pending; how the ledger records the skipped drop.
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
 
@@ -788,7 +800,12 @@ Phases are those of the four-repository plan, shared with
      milestone 2 dependency too (a `[from lean-ffi-proofs]` request;
      the frontend's atomic AST names the generic functions and GCC's
      `__atomic_*` and `__sync_*` families). `lean_is_scalar` and
-     `lean_unbox` cast `lean_object *` to `size_t`, and milestone 3's
+     `lean_unbox` cast `lean_object *` to `size_t`; `lean_sarray_size`
+     and `lean_string_size` cast `lean_object *` to other struct-pointer
+     types, which compiler PR #221 (a pending slice) adds, a dependency
+     of the borrowed-read intake test (a `const char *` result such as
+     `lean_string_cstr`'s needs qualified pointee types, which #221
+     does not add, tracked separately); and milestone 3's
      `lean_box` casts a tagged integer back to a pointer, which
      `Slice.checkConv` refuses today; their verified intake and lowering
      is a compiler dependency of milestones 2 and 3 (a
