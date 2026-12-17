@@ -33,7 +33,7 @@ variable {H : LeanHeap} {rd : ByteReader} {p : Nat}
 theorem IsByteArray.footprint {x : ByteArray} (hE : Encodes H rd) (h : IsByteArray H p x) :
     ObjAddrOK p (Layout.sarrayDataOff + x.size) ∧ WordAt rd (p + Layout.offSize) x.size ∧
       BytesAt rd (p + Layout.sarrayDataOff) x.data.toList := by
-  obtain ⟨hdr, cap, hH, _, he⟩ := h
+  obtain ⟨-, hdr, cap, hH, _, he⟩ := h
   obtain ⟨⟨h0, h8, hext⟩, hwf, _, hsz, _, hdata⟩ := hE.objAt hH
   simp only [Obj.WF] at hwf
   have hle := hwf.2.2.2.2.2.2.2.2.2
@@ -52,7 +52,7 @@ theorem IsFloatArray.footprint {x : FloatArray} (hE : Encodes H rd) (h : IsFloat
       ObjAddrOK p (Layout.sarrayDataOff + 8 * ws.length) ∧
       WordAt rd (p + Layout.offSize) ws.length ∧
       BytesAt rd (p + Layout.sarrayDataOff) (wordBytes (ws.map UInt64.toNat)) := by
-  obtain ⟨hdr, cap, ws, hws, hH, _, he⟩ := h
+  obtain ⟨-, hdr, cap, ws, hws, hH, _, he⟩ := h
   obtain ⟨⟨h0, h8, hext⟩, hwf, _, hsz, _, hdata⟩ := hE.objAt hH
   simp only [Obj.WF] at hwf
   have hle := hwf.2.2.2.2.2.2.2.2.2
@@ -70,7 +70,7 @@ theorem IsString.footprint {s : String} (hE : Encodes H rd) (h : IsString H p s)
       WordAt rd (p + Layout.offSize) (s.toUTF8.size + 1) ∧
       WordAt rd (p + Layout.offLength) s.length ∧
       BytesAt rd (p + Layout.stringDataOff) s.toUTF8.data.toList := by
-  obtain ⟨hdr, cap, hH, _⟩ := h
+  obtain ⟨-, hdr, cap, hH, _⟩ := h
   obtain ⟨⟨h0, h8, hext⟩, hwf, _, hsz, _, hlen, hdata⟩ := hE.objAt hH
   simp only [Obj.WF] at hwf
   have hle := hwf.2.2.2.2.2.2.2.1
@@ -89,7 +89,7 @@ theorem IsArray.footprint {α : Type} [LeanRepr α] {xs : Array α} (hE : Encode
       ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size) ∧
       WordAt rd (p + Layout.offSize) xs.size ∧ WordsAt rd (p + Layout.arrayDataOff) ws ∧
       ∀ i (hw : i < ws.length) (hx : i < xs.size), LeanRepr.boxed H xs[i] ws[i] := by
-  obtain ⟨hdr, cap, ws, hH, _, hlen, hel⟩ := h
+  obtain ⟨-, hdr, cap, ws, hH, _, hlen, hel⟩ := h
   obtain ⟨⟨h0, h8, hext⟩, hwf, _, hsz, _, hdata⟩ := hE.objAt hH
   simp only [Obj.WF] at hwf
   have hle := hwf.2.2.2.2.2.2.2
