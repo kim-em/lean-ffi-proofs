@@ -81,7 +81,10 @@ None yet.
   `lean_apply_n`. Not yet: the concurrent global invariant (signed
   ledger of transfers in flight, deletion in progress) and any
   concurrent theorem about a call (see *Waiting on*); thunk forcing and
-  task waiting; external objects; contracts for the other big-number
+  task waiting; external objects; closures capturing heap objects as
+  function values (`IsFun` covers scalar captures only: a capture
+  invariant through the release is still to state); contracts for the
+  other big-number
   entry points (division, bit operations, conversions to strings).
   v4.38.0-rc1 drops `mpz_object` (tag 250 unused, big numbers are
   scalar arrays), so `ObjBody.mpz` changes at that toolchain bump.
