@@ -27,6 +27,8 @@ compacted region (`lean_compacted_region_save`/`_read`, as `.olean`
 files are), whose `m_rc` is 0.
 */
 #include <lean/lean.h>
+/* SSZ_*: the derived types' scalar-area sizes (scripts/fixtures.sh). */
+#include "derived_sizes.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -91,19 +93,19 @@ static void note_scalars(lean_object *o, unsigned ssz) {
     if (ss_n < MAXOBJS) { ss_obj[ss_n] = o; ss_size[ss_n] = ssz; ss_n++; }
 }
 /* The scalar-area sizes (`8 * usize + ssize`) of the derived types'
-   constructors in Values.lean, as the compiler's layouts give them;
-   scripts/fixtures.sh checks each against the `lean_alloc_ctor` calls
-   in the C that `lean -c` emits. */
+   constructors in Values.lean, from derived_sizes.h, which
+   scripts/fixtures.sh writes after checking each against the
+   allocations in the C that `lean -c` emits for the builder. */
 static void note_shape(lean_object *o) {
-    static const unsigned ssz[] = {0, 4, 13, 12}; /* empty, circle, rect, big */
+    static const unsigned ssz[] = {0, SSZ_SHAPE_CIRCLE, SSZ_SHAPE_RECT, SSZ_SHAPE_BIG};
     if (!lean_is_scalar(o)) note_scalars(o, ssz[lean_ptr_tag(o)]);
 }
 static void note_shapes(lean_object *l) {
     for (; !lean_is_scalar(l); l = lean_ctor_get(l, 1)) note_shape(lean_ctor_get(l, 0));
 }
 static void note_tree(lean_object *t) {
-    if (lean_ptr_tag(t) == 0) { note_scalars(t, 1); return; } /* leaf */
-    note_scalars(t, 4); /* node */
+    if (lean_ptr_tag(t) == 0) { note_scalars(t, SSZ_TREE_LEAF); return; } /* leaf */
+    note_scalars(t, SSZ_TREE_NODE); /* node */
     note_tree(lean_ctor_get(t, 0)); note_tree(lean_ctor_get(t, 1));
 }
 static unsigned scalar_size(lean_object *o) {
@@ -370,7 +372,7 @@ int main(int argc, char **argv) {
     COMPACTED("cmp_lit", lean_fx_sum_lit(lean_box(0)));
     /* Derived representations: user inductives built by Lean's code. */
     lean_object *d = lean_fx_rec(lean_box(5));
-    note_scalars(d, 8 + 24);
+    note_scalars(d, SSZ_REC);
     fixture("derived_rec", d);
     d = lean_fx_shapes(lean_box(5)); note_shapes(d);
     fixture("derived_shapes", d);

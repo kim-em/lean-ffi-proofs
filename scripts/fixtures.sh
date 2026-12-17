@@ -20,17 +20,86 @@ cc=${CC:-cc}
 work=$(mktemp -d -p /var/tmp lean-ffi-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
 (cd fixtures && TMPDIR="$work" "$tc/bin/lean" -c "$work/Values.c" Values.lean)
 # The derived types: Values.lean's copy is the tests' (the instances are
-# derived there), and the compiler allocates their constructors with the
-# scalar-area sizes dump.c records (`note_scalars`, `8 * usize + ssize`).
+# derived there).
 block() { sed -n '/^-- BEGIN derived types$/,/^-- END derived types$/p' "$1"; }
 cmp -s <(block fixtures/Values.lean) <(block tests/LeanFFICoreTests/DeriveTypes.lean) &&
   [ -n "$(block fixtures/Values.lean)" ] ||
   { echo "fixtures: the derived types in Values.lean and DeriveTypes.lean differ"; exit 1; }
-for a in "0, 2, sizeof(size_t)*1 + 24" "1, 1, 4" "2, 0, sizeof(size_t)*1 + 5" "3, 0, 12" "0, 0, 1" "1, 2, 4"; do
-  grep -qF "lean_alloc_ctor($a);" "$work/Values.c" ||
-    { echo "fixtures: Values.c has no lean_alloc_ctor($a)"; exit 1; }
-done
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/dump.c -o "$work/dump.o"
+# The scalar-area sizes of the derived types' constructors, per builder:
+# each allocation of such a constructor in the C emitted for the builder
+# (the export and every function and static object it reaches) must have
+# that size, and the table becomes derived_sizes.h, which dump.c's
+# `note_scalars` calls read.
+cat > "$work/sizes.py" <<'PY'
+import re, sys
+work = sys.argv[1]
+# name: (tag, object fields, usize fields, ssize), from the compiler's layouts
+ctors = {"REC": (0, 2, 1, 24), "SHAPE_CIRCLE": (1, 1, 0, 4), "SHAPE_RECT": (2, 0, 1, 5),
+         "SHAPE_BIG": (3, 0, 0, 12), "TREE_LEAF": (0, 0, 0, 1), "TREE_NODE": (1, 2, 0, 4)}
+paths = {"lean_fx_rec": ["REC"], "lean_fx_shapes": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
+         "lean_fx_shape_lit": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
+         "lean_fx_tree": ["TREE_LEAF", "TREE_NODE"]}
+def sse(u, s):  # EmitC's ctorScalarSizeExpression
+    return f"{s}" if u == 0 else f"sizeof(size_t)*{u}" if s == 0 else f"sizeof(size_t)*{u} + {s}"
+src = open(f"{work}/Values.c").read().split("\n")
+funcs, statics, i = {}, {}, 0
+while i < len(src):
+    l = src[i]
+    m = re.match(r"(?:LEAN_EXPORT |static )?[\w\* ]*?\b(\w+)\([^;]*\)\{$", l)
+    if m:
+        depth, j = l.count("{") - l.count("}"), i + 1
+        while depth > 0:
+            depth += src[j].count("{") - src[j].count("}"); j += 1
+        funcs[m.group(1)] = "\n".join(src[i:j]); i = j; continue
+    m = re.match(r"static const lean_ctor_object (\w+) = (.*);$", l)
+    if m: statics[m.group(1)] = m.group(2)
+    i += 1
+def closure(root):
+    seen, todo, text = set(), [root], []
+    while todo:
+        n = todo.pop()
+        for k in (n, n + "_value"):
+            if k in seen or (k not in funcs and k not in statics): continue
+            seen.add(k); t = funcs.get(k, statics.get(k)); text.append((k in statics, t))
+            todo += re.findall(r"[A-Za-z_]\w*", t)
+    return text
+bad = 0
+for root, names in paths.items():
+    if root not in funcs: print(f"fixtures: no {root} in Values.c"); bad = 1; continue
+    allocs, heads = [], []
+    for is_static, t in closure(root):
+        if is_static:
+            heads += re.findall(r"\.m_cs_sz = sizeof\(lean_ctor_object\) \+ sizeof\(void\*\)\*(\d+) \+ (.*?), \.m_other = (\d+), \.m_tag = (\d+)\}", t)
+        else:
+            allocs += re.findall(r"lean_alloc_ctor\((\d+), (\d+), ([^;]*)\);", t)
+    for n in names:
+        tag, objs, u, ss = ctors[n]
+        a = [e for (t, o, e) in allocs if (int(t), int(o)) == (tag, objs)]
+        h = [e for (o, e, o2, t) in heads if (int(t), int(o2)) == (tag, objs)]
+        if not a and not h:
+            print(f"fixtures: {root} allocates no {n}"); bad = 1
+        for e in a:
+            if e != sse(u, ss): print(f"fixtures: {root} allocates {n} with {e}, not {sse(u, ss)}"); bad = 1
+        for e in h:  # static objects round the scalar area up to a word
+            if e != sse(u, (ss + 7) // 8 * 8): print(f"fixtures: {root} has a static {n} of {e}"); bad = 1
+with open(f"{work}/derived_sizes.h", "w") as f:
+    for n, (_, _, u, ss) in ctors.items(): f.write(f"#define SSZ_{n} {8 * u + ss}\n")
+sys.exit(bad)
+PY
+python3 -I "$work/sizes.py" "$work"
+# Its self-test: one builder allocating a wider scalar area (same extent).
+mkdir "$work/mut-sizes"
+python3 -I - "$work" <<'PY'
+import re, sys
+w = sys.argv[1]; src = open(f"{w}/Values.c").read()
+i = src.index("LEAN_EXPORT lean_object* lean_fx_shapes(lean_object* v")
+j = src.index("lean_alloc_ctor(3, 0, 12);", i)
+open(f"{w}/mut-sizes/Values.c", "w").write(src[:j] + "lean_alloc_ctor(3, 0, 16);" + src[j + 26:])
+PY
+if python3 -I "$work/sizes.py" "$work/mut-sizes" >/dev/null; then
+  echo "fixtures self-test: a wrong scalar size in lean_fx_shapes was not reported"; exit 1
+fi
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"
 "$tc/bin/leanc" "$work/dump.o" "$work/Values.o" -o "$work/dump"
 "$work/dump" "$work" > "$work/dump.txt"

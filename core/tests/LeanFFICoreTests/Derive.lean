@@ -137,6 +137,47 @@ structure Big (α : Type 1) where
 /-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.Big` is not in `Type` -/
 #guard_msgs in deriving instance LeanRepr for Big
 
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.Empty'` has no constructors, so no values to represent -/
+#guard_msgs in
+inductive Empty' : Type
+  deriving LeanRepr
+
+/-- A type family on a value: `Family true` is `UInt64`, `Family false` `UInt8`. -/
+abbrev Family : Bool → Type
+  | true => UInt64
+  | false => UInt8
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.W` is a single-field structure whose field type depends on the parameter `b`, which is not in `Type`; the compiler erases it, and its lowered ABI is not modelled -/
+#guard_msgs in
+structure W (b : Bool) where
+  x : Family b
+  deriving LeanRepr
+
+/-! ## Recursion through a reducible alias, and phantom parameters -/
+
+abbrev Alias (α : Type) := α
+
+inductive ATree where
+  | leaf
+  | node (l : Alias ATree) (v : UInt8)
+  deriving LeanRepr
+
+#guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 1 1 1, .ctor [box 0] [7]))]) (ATree.node .leaf 7) 0x1000)
+
+/-- A phantom parameter needs no instance. -/
+structure Marker (α : Type) where
+  n : UInt32
+  deriving LeanRepr
+
+inductive Tagged (α : Type) where
+  | a (n : UInt32)
+  | b (s : String)
+  deriving LeanRepr
+
+theorem marker_repr : LeanRepr.repr .empty (⟨3⟩ : Marker (Nat → Nat)) (.u32 3) := rfl
+#guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 4, .ctor [] (leBytes 4 3)))])
+  (Tagged.a 3 : Tagged (Nat → Nat)) 0x1000)
+
 end LeanFFICoreTests.Derive
 
 /-! The definitions derived in a module unfold here. -/

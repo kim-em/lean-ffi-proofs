@@ -26,18 +26,60 @@ trusted definitions' decision procedures:
 open LeanFFI
 
 /-! Values of the derived types (`LeanFFICoreTests.DeriveTypes`), as
-`fixtures/Values.lean` builds them at `n = 5`. -/
+`fixtures/Values.lean` builds them at `n = 5`, and for each, the values
+that differ from it in exactly one stored field (every stored field in
+turn), none of which the fixture may represent: a derived predicate that
+dropped or misplaced a field's constraint would accept one of them. -/
 namespace Derived
 open LeanFFIDeriveTypes
 
-def rec5 (flag : Bool) : Rec :=
+def rec5 : Rec :=
   { name := "5", small := 200, big := 0x5555555555555555, ratio := Float.ofBits 0x3ff4000000000000,
-    count := 5000, flag, ch := Char.ofNat 0xe5, half := 0x5005, n := 6, pos := by omega }
+    count := 5000, flag := true, ch := Char.ofNat 0xe5, half := 0x5005, n := 6, pos := by omega }
 
-def shapes5 (c : Color) : List (Shape Nat) :=
-  [.empty, .circle 0x05050505 5, .rect 5 6 35 c, .big 0x5000000000000000 (Float32.ofBits 0x40200000)]
+def rec5Off : List Rec :=
+  [{ rec5 with name := "6" }, { rec5 with small := 201 }, { rec5 with big := 0x5555555555555554 },
+   { rec5 with ratio := Float.ofBits 0x3ff4000000000001 }, { rec5 with count := 5001 },
+   { rec5 with flag := false }, { rec5 with ch := Char.ofNat 0xe6 }, { rec5 with half := 0x5004 },
+   { rec5 with n := 7, pos := by omega }]
 
-def tree5 (v : UInt32) : Tree := .node (.leaf 5) v (.node (.leaf 1) 2 (.leaf 3))
+def shapes (r : UInt32) (l : Nat) (w h : UInt16) (a : USize) (c : Color) (bits : UInt64)
+    (scale : UInt32) : List (Shape Nat) :=
+  [.empty, .circle r l, .rect w h a c, .big bits (Float32.ofBits scale)]
+
+def shapes5 : List (Shape Nat) := shapes 0x05050505 5 5 6 35 .blue 0x5000000000000000 0x40200000
+
+def shapes5Off : List (List (Shape Nat)) :=
+  [.circle 0 0 :: shapes5.tail,
+   shapes 0x05050504 5 5 6 35 .blue 0x5000000000000000 0x40200000,
+   shapes 0x05050505 6 5 6 35 .blue 0x5000000000000000 0x40200000,
+   shapes 0x05050505 5 4 6 35 .blue 0x5000000000000000 0x40200000,
+   shapes 0x05050505 5 5 7 35 .blue 0x5000000000000000 0x40200000,
+   shapes 0x05050505 5 5 6 36 .blue 0x5000000000000000 0x40200000,
+   shapes 0x05050505 5 5 6 35 .green 0x5000000000000000 0x40200000,
+   shapes 0x05050505 5 5 6 35 .blue 0x5000000000000001 0x40200000,
+   shapes 0x05050505 5 5 6 35 .blue 0x5000000000000000 0x40200001]
+
+def lit (w h : UInt16) (a : USize) (c : Color) (r : UInt32) (l : Nat) (bits : UInt64)
+    (scale : UInt32) : List (Shape Nat) :=
+  [.rect w h a c, .circle r l, .big bits (Float32.ofBits scale)]
+
+def lit0 : List (Shape Nat) := lit 1 2 3 .green 5 6 7 0
+
+def litOff : List (List (Shape Nat)) :=
+  [lit 0 2 3 .green 5 6 7 0, lit 1 3 3 .green 5 6 7 0, lit 1 2 4 .green 5 6 7 0,
+   lit 1 2 3 .blue 5 6 7 0, lit 1 2 3 .green 4 6 7 0, lit 1 2 3 .green 5 7 7 0,
+   lit 1 2 3 .green 5 6 8 0, lit 1 2 3 .green 5 6 7 1]
+
+def colors5Off : List (List Color) := [[.red, .blue], [.green, .green]]
+
+def tree (a : UInt8) (v : UInt32) (b : UInt8) (v2 : UInt32) (c : UInt8) : Tree :=
+  .node (.leaf a) v (.node (.leaf b) v2 (.leaf c))
+
+def tree5 : Tree := tree 5 5000 1 2 3
+
+def tree5Off : List Tree :=
+  [tree 4 5000 1 2 3, tree 5 5001 1 2 3, tree 5 5000 0 2 3, tree 5 5000 1 3 3, tree 5 5000 1 2 4]
 
 def meters (v : UInt64) (h : v ≠ 0xffffffffffffffff) : Meters := ⟨v, h⟩
 
@@ -149,6 +191,10 @@ def checkHeap (f : Fixture) : Except String LeanHeap := checkObjs f.name f.objs
 /-- The root represents `x` (`boxed`, and `repr` at an object word). -/
 def holds {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
   decide (LeanRepr.boxed H x w) && decide (LeanRepr.repr H x (.obj w))
+
+/-- The root represents one of `xs`. -/
+def holdsAny {α : Type} [LeanRepr α] [LeanReprDec α] (xs : List α) (H : LeanHeap) (w : Nat) : Bool :=
+  xs.any (holds · H w)
 
 /-- The object at `w` is a sealed object of kind `k` whose slots satisfy `p`. -/
 def sealedAt (k : OpaqueKind) (p : LeanHeap → List Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
@@ -281,22 +327,20 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("cmp_float", holds (some (Float.ofBits 0x3fe8000000000000)), holds (some (Float.ofBits 0))),
   ("cmp_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inl 1 : Nat ⊕ String), .inr "s"]),
   -- derived representations (`deriving LeanRepr`), built by Lean's code
-  ("derived_rec", holds (Derived.rec5 true), holds (Derived.rec5 false)),
-  ("derived_shapes", holds (Derived.shapes5 .blue), holds (Derived.shapes5 .green)),
-  ("derived_shape_lit", holds ([.rect 1 2 3 .green, .circle 5 6, .big 7 (Float32.ofBits 0)] :
-      List (LeanFFIDeriveTypes.Shape Nat)),
-    holds ([.rect 1 2 3 .green, .circle 5 7, .big 7 (Float32.ofBits 0)] : List (LeanFFIDeriveTypes.Shape Nat))),
-  ("derived_colors", holds [LeanFFIDeriveTypes.Color.green, .blue], holds [LeanFFIDeriveTypes.Color.blue, .green]),
+  ("derived_rec", holds Derived.rec5, holdsAny Derived.rec5Off),
+  ("derived_shapes", holds Derived.shapes5, holdsAny Derived.shapes5Off),
+  ("derived_shape_lit", holds Derived.lit0, holdsAny Derived.litOff),
+  ("derived_colors", holds [LeanFFIDeriveTypes.Color.green, .blue], holdsAny Derived.colors5Off),
   -- an enumeration returned unboxed (`uint8_t`), boxed by the dumper
   ("derived_color", fun H w => decide (LeanRepr.boxed H LeanFFIDeriveTypes.Color.blue w) &&
       decide (LeanRepr.repr H LeanFFIDeriveTypes.Color.blue (.u8 (UInt8.ofNat (unbox w)))),
-    fun H w => decide (LeanRepr.boxed H LeanFFIDeriveTypes.Color.red w) ||
-      decide (LeanRepr.repr H LeanFFIDeriveTypes.Color.red (.u8 (UInt8.ofNat (unbox w))))),
+    fun H w => [LeanFFIDeriveTypes.Color.red, .green].any fun c =>
+      decide (LeanRepr.boxed H c w) || decide (LeanRepr.repr H c (.u8 (UInt8.ofNat (unbox w))))),
   ("derived_meters", holds (some (Derived.meters 5000 (by decide))),
     holds (some (Derived.meters 5001 (by decide)))),
-  ("derived_tree", holds (Derived.tree5 5000), holds (Derived.tree5 5001)),
-  ("cmp_tree", holds (Derived.tree5 5000), holds (Derived.tree5 4999)),
-  ("cmp_shapes", holds (Derived.shapes5 .blue), holds (Derived.shapes5 .red))
+  ("derived_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
+  ("cmp_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
+  ("cmp_shapes", holds Derived.shapes5, holdsAny Derived.shapes5Off)
 ]
 
 /-- The byte checks of sealed objects: with the decoded object fixed,

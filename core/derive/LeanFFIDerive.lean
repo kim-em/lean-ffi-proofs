@@ -39,10 +39,15 @@ trivial structure (one constructor, one relevant field) is represented as
 its field.
 
 Rejected, with an error: indexed families, mutual and nested inductives,
-types outside `Type`, types or constructors that are private, spilled
-object fields (more than `LEAN_MAX_CTOR_NUM_OBJS`) and `void` fields.
-Directly recursive types are supported (the generated definitions
-recurse structurally).
+types outside `Type`, types without constructors, types or constructors
+that are private, spilled object fields (more than
+`LEAN_MAX_CTOR_NUM_OBJS`), `void` fields, and single-field structures
+whose field type depends on a parameter outside `Type` (the compiler
+erases it before lowering, so the wrapper's C ABI can differ from the
+field's). Directly recursive types are supported, also through reducible
+aliases (the generated definitions recurse structurally). Instances
+`[LeanRepr α]` are required only for the parameters some relevant field
+mentions.
 
 Use: in a non-module file, `import LeanFFIDerive`; in a module, `public
 import LeanFFICore` and `meta import LeanFFIDerive` (the handler runs at
@@ -81,14 +86,15 @@ def mkAnd (ts : Array (TSyntax `term)) : TermElabM (TSyntax `term) := do
   | some last => ts.pop.foldrM (fun t acc => `($t ∧ $acc)) last
 
 /-- Instance binders `[LeanRepr α]` (and `[LeanReprDec α]` with `dec`) for
-the parameters in `Type`. -/
-def instBinders (indVal : InductiveVal) (argNames : Array Name) (dec : Bool) :
+the parameters in `Type` that `used` marks: those a relevant field's type
+mentions, so a phantom parameter needs no instance. -/
+def instBinders (indVal : InductiveVal) (argNames : Array Name) (used : Array Bool) (dec : Bool) :
     TermElabM (Array (TSyntax ``Parser.Term.bracketedBinder)) :=
   forallBoundedTelescope indVal.type indVal.numParams fun xs _ => do
     let mut bs := #[]
     for i in [0:xs.size] do
       let ty ← whnf (← inferType xs[i]!)
-      if ty == .sort 1 then
+      if ty == .sort 1 && used.getD i false then
         let a := mkIdent argNames[i]!
         bs := bs.push (← `(bracketedBinder| [LeanFFI.LeanRepr $a]))
         if dec then bs := bs.push (← `(bracketedBinder| [LeanFFI.LeanReprDec $a]))
@@ -110,6 +116,8 @@ structure Ctor where
   size : Nat
   scSize : Nat
   fields : Array Field
+  /-- For each field, the parameters its type mentions. -/
+  params : Array (Array Nat)
   deriving Inhabited
 
 /-- The constructors of `indVal`, from the compiler's layouts. -/
@@ -121,13 +129,19 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
     let cinfo ← getConstInfoCtor c
     let layout ← getCtorLayout c
     let info := layout.ctorInfo
+    -- Each field's type, normalized (reducible definitions such as
+    -- `abbrev`s unfolded, as the compiler sees through them), whether it
+    -- is `T` itself, and the parameters it mentions.
     let types ← forallTelescopeReducing cinfo.type fun xs _ =>
-      (xs.extract cinfo.numParams xs.size).mapM fun x => inferType x
+      (xs.extract cinfo.numParams xs.size).mapM fun x => do
+        let ty ← instantiateMVars (← whnfR (← inferType x))
+        let ps := (List.range cinfo.numParams).toArray.filter fun j => ty.containsFVar xs[j]!.fvarId!
+        return (ty, ps)
     if types.size != layout.fieldInfo.size then
       throwError "deriving LeanRepr: the layout of `{c}` has {layout.fieldInfo.size} fields, not {types.size}"
     let mut fields := #[]
     for i in [0:types.size] do
-      let ty := types[i]!
+      let ty := types[i]!.1
       let fi := layout.fieldInfo[i]!
       let recursive := ty.getAppFn.isConstOf T
       if !recursive && (ty.find? (·.isConstOf T)).isSome then
@@ -143,7 +157,7 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
         throwError "deriving LeanRepr: the recursive field {i + 1} of `{c}` is not an object field"
       fields := fields.push f
     return { name := c, cidx := info.cidx, size := info.size,
-             scSize := 8 * info.usize + info.ssize, fields }
+             scSize := 8 * info.usize + info.ssize, fields, params := types.map (·.2) }
 
 /-- `@C _ ... _ x₁ ... xₙ`, with `_` for the parameters and erased fields. -/
 def ctorPattern (indVal : InductiveVal) (c : Ctor) :
@@ -204,21 +218,43 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
       throwError "deriving LeanRepr: `{T}` has a builtin runtime representation"
     let sortOk ← forallTelescopeReducing indVal.type fun _ s => return (← whnf s) == .sort 1
     unless sortOk do throwError "deriving LeanRepr: `{T}` is not in `Type`"
+    if indVal.ctors.isEmpty then
+      throwError "deriving LeanRepr: `{T}` has no constructors, so no values to represent"
     let argNames ← mkInductArgNames indVal
     let implicits ← mkImplicitBinders argNames
     let implicits : Array (TSyntax ``Parser.Term.bracketedBinder) := implicits.map (⟨·.raw⟩)
-    let reprB ← instBinders indVal argNames false
-    let decB ← instBinders indVal argNames true
+    let cs ← ctors indVal
+    let paramIsType ← forallBoundedTelescope indVal.type indVal.numParams fun xs _ =>
+      xs.mapM fun x => return (← whnf (← inferType x)) == .sort 1
+    -- The parameters the relevant fields' types mention (of the trivial
+    -- structure's one field, for a trivial structure).
+    let triv? ← hasTrivialImpureStructure? T
+    let relevant (c : Ctor) : Array (Array Nat) :=
+      (c.fields.zip c.params).filterMap fun (f, ps) =>
+        if f matches .erased then none else some ps
+    let usedLists : Array (Array Nat) := match triv? with
+      | some info => #[cs[0]!.params[info.fieldIdx]!]
+      | none => cs.flatMap relevant
+    let used := (List.range indVal.numParams).toArray.map fun j => usedLists.any (·.contains j)
+    let reprB ← instBinders indVal argNames used false
+    let decB ← instBinders indVal argNames used true
     let tApp ← mkInductiveApp indVal argNames
     let H := mkIdent `H
     let w := mkIdent `w
     let v := mkIdent `v
     let x := mkIdent `x
     let root (s : String) := mkIdent (`_root_ ++ T ++ Name.mkSimple s)
-    let cs ← ctors indVal
-    -- A trivial structure is its field.
-    if let some info ← hasTrivialImpureStructure? T then
+    -- A trivial structure is its field. The compiler lowers `T args` to
+    -- its field's type with the type arguments substituted, but erases
+    -- other arguments first, so a field type that depends on a parameter
+    -- outside `Type` (a value, or a type former) can lower to a boxed
+    -- object where the field's own instance says a scalar. Those are
+    -- rejected; otherwise the field's representation is the wrapper's.
+    if let some info := triv? then
       let c := cs[0]!
+      for j in c.params[info.fieldIdx]! do
+        unless paramIsType[j]! do
+          throwError "deriving LeanRepr: `{T}` is a single-field structure whose field type depends on the parameter `{argNames[j]!.eraseMacroScopes}`, which is not in `Type`; the compiler erases it, and its lowered ABI is not modelled"
       let (pat, vars) ← ctorPattern indVal c
       let f := vars[info.fieldIdx]!
       let inst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanFFI.LeanRepr $tApp where
