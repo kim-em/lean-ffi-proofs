@@ -83,13 +83,14 @@ def AllocView.Apart (V : AllocView) (p n : Nat) : Prop :=
   ∀ b ∈ V.blocks, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p
 
 /-- An object's allocator block `b` (address, size) is consistent with
-`V`: it holds a live object within its size, and its whole range is
-apart from every other object and every pending block (so the ranges of
-two blocks are apart too). -/
+`V`: it holds a live object within its size, its whole range is at an
+object address within the address space (`ObjAddrOK`, as for pending
+blocks), and apart from every other object and every pending block (so
+the ranges of two blocks are apart too). -/
 def AllocView.BlockOK (V : AllocView) (b : Nat × Nat) : Prop :=
   (∃ o, V.heap b.1 = some o ∧ o.extent ≤ b.2) ∧
   (∀ c oc, V.heap c = some oc → c ≠ b.1 → b.1 + b.2 ≤ c ∨ c + oc.extent ≤ b.1) ∧
-  ∀ q ∈ V.pending, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1
+  (∀ q ∈ V.pending, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1) ∧ ObjAddrOK b.1 b.2
 
 /-- `V` is consistent with `rd`: the heap is encoded, the pending
 blocks are nonempty, distinct, at object addresses, and apart from each

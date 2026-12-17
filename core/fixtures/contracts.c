@@ -39,10 +39,12 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         likewise for lean_copy_expand_array_nonlinear(a, EXP) (CALL c) and
         lean_ensure_exclusive_array (e) on an array with elements ELEMS
         (fields as for del, nodes 1...). RES is the result's first 24
-        bytes; SAME whether its elements are the argument's before the
-        call (1). ERCS: I.BEFORE.AFTER for each element node. BEFORE and
-        AFTER as for copy, the argument's first 24 bytes and its
-        elements.
+        bytes and its elements, each word that is node I's address
+        printed as 4096 * (I + 1); SAME whether its elements are the
+        argument's before the call (1). FREES as for del, node 0 the
+        argument. ERCS: I.BEFORE.AFTER for each element node, AFTER F when
+        it was freed. BEFORE and AFTER as for copy, the argument's first
+        24 bytes and its elements, printed as RES.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
 */
@@ -198,14 +200,38 @@ static void copy(char k, char call, int rc, int mark, unsigned cap0, unsigned ca
     printf("\n");
 }
 
-/* An array copy, its elements given as for `graph` (nodes 1...). The
-   result's first 24 bytes are printed, and whether its elements are the
-   argument's before the call (1), whether it is new or the argument. */
-static void carray(char call, int rc, int mark, unsigned cap0, int exp, const long long *el, int n) {
+/* An array's bytes: its first 24 bytes, then its `n` element words, each
+   word that is the address of a node I (saved before the call) printed
+   as that node's address in the checker's numbering, 4096 * (I + 1), and
+   any other word as it is. */
+static void hexarray(const unsigned char *p, int n, const uintptr_t *addrs, int nn) {
+    printf(" ");
+    hex(p, sizeof(lean_array_object));
+    for (int j = 0; j < n; j++) {
+        uintptr_t w;
+        memcpy(&w, p + sizeof(lean_array_object) + (size_t)j * sizeof(w), sizeof(w));
+        for (int i = 1; i < nn; i++) if (w == addrs[i]) { w = 4096 * (uintptr_t)(i + 1); break; }
+        hex(&w, sizeof(w));
+    }
+}
+
+/* An array copy, its elements given as for `graph` (nodes 1...), node I
+   at count 1 + I, or node 1 at `c1` when it is nonzero. The result's
+   bytes and its elements are printed, and whether its elements are the
+   argument's before the call (1), whether it is new or the argument.
+   The nodes' addresses are saved before the call, and a node's count is
+   read after it only if the free log does not show it freed. */
+static void carray(char call, int rc, int mark, unsigned cap0, int exp, const long long *el, int n,
+                   int c1) {
     lean_object *objs[8];
+    uintptr_t addrs[8];
     int nn = 1;
     for (int j = 0; j < n; j++) if (el[j] >= 0 && el[j] + 1 > nn) nn = (int)el[j] + 1;
-    for (int i = 1; i < nn; i++) { objs[i] = lean_alloc_ctor(0, 0, 0); objs[i]->m_rc = 1 + i; }
+    for (int i = 1; i < nn; i++) {
+        objs[i] = lean_alloc_ctor(0, 0, 0);
+        objs[i]->m_rc = i == 1 && c1 ? c1 : 1 + i;
+        addrs[i] = (uintptr_t)objs[i];
+    }
     lean_object *a = lean_alloc_array(n, cap0);
     objs[0] = a;
     for (int j = 0; j < n; j++)
@@ -218,6 +244,7 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     uintptr_t elems[8];
     for (int j = 0; j < n; j++) elems[j] = (uintptr_t)lean_array_get_core(a, j);
     uintptr_t ain = (uintptr_t)a;
+    addrs[0] = ain;
     size_t an = sizeof(lean_array_object) + (size_t)n * sizeof(lean_object *);
     unsigned char snap[128];
     memcpy(snap, a, an);
@@ -230,17 +257,21 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     }
     if (n == 0) printf("-");
     printf(" %s", (uintptr_t)r == ain ? "same" : "new");
-    int same = lean_array_size(r) == (size_t)n;
+    int rn = (int)lean_array_size(r);
+    int same = rn == n;
     for (int j = 0; same && j < n; j++) same = (uintptr_t)lean_array_get_core(r, j) == elems[j];
-    hexobj(r, sizeof(lean_array_object));
+    hexarray((const unsigned char *)r, rn, addrs, nn);
     printf(" %d", same);
-    frees(&ain, 1);
+    frees(addrs, nn);
     int live = !was_freed(ain);
     if (live) printf(" %d", a->m_rc); else printf(" F");
     if (nn == 1) printf(" -");
-    for (int i = 1; i < nn; i++) printf("%s%d.%d.%d", i > 1 ? "," : " ", i, before[i], objs[i]->m_rc);
-    hexobj((lean_object *)snap, an);
-    if (live && (uintptr_t)r != ain) hexobj(a, an); else printf(" -");
+    for (int i = 1; i < nn; i++) {
+        printf("%s%d.%d.", i > 1 ? "," : " ", i, before[i]);
+        if (was_freed(addrs[i])) printf("F"); else printf("%d", objs[i]->m_rc);
+    }
+    hexarray(snap, n, addrs, nn);
+    if (live && (uintptr_t)r != ain) hexarray((const unsigned char *)a, n, addrs, nn); else printf(" -");
     printf("\n");
 }
 
@@ -364,11 +395,17 @@ int main(void) {
     static const int arc[] = {2, -2, 0, 1, MT1};
     static const long long els[] = {1, -3, 1, 2};
     for (size_t i = 0; i < sizeof arc / sizeof arc[0]; i++) {
-        carray('c', arc[i], 0, 4, 0, els, 4);
-        carray('c', arc[i], 1, 4, 1, els, 3);
-        carray('c', arc[i], 0, 0, 1, els, 0);
-        carray('e', arc[i], 0, 5, 0, els, 4);
+        carray('c', arc[i], 0, 4, 0, els, 4, 0);
+        carray('c', arc[i], 1, 4, 1, els, 3, 0);
+        carray('c', arc[i], 0, 0, 1, els, 0, 0);
+        carray('e', arc[i], 0, 5, 0, els, 4, 0);
     }
+    /* A final multi-threaded copy whose repeated element starts just
+       above LEAN_RC_STICKY_DROP: its increments enter the sticky band and
+       the deletion's drops leave it there, so the count tells this path
+       apart from a move of the references without increments or drops. */
+    carray('c', MT1, 0, 6, 0, els, 4, LEAN_RC_STICKY_DROP + 1);
+    carray('e', MT1, 0, 6, 0, els, 4, LEAN_RC_STICKY_DROP + 1);
     /* lean_free_object of each contracted kind */
     static const struct { char k; unsigned n; } fo[] = {{'c', 0}, {'c', 3}, {'a', 0}, {'a', 5},
         {'s', 7}, {'s', 16}, {'t', 4}, {'t', 9}};

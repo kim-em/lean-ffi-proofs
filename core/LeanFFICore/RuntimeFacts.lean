@@ -30,9 +30,9 @@ theorem AllocView.BlockOK.transfer {V V' : AllocView} {b : Nat × Nat} (h : V.Bl
       (∃ oc, V.heap c = some oc ∧ oc'.extent = oc.extent) ∨ b.1 + b.2 ≤ c ∨ c + oc'.extent ≤ b.1)
     (hpend : ∀ q ∈ V'.pending, q ∈ V.pending ∨ b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1) :
     V'.BlockOK b := by
-  obtain ⟨⟨o, ho, hle⟩, hO, hP⟩ := h
+  obtain ⟨⟨o, ho, hle⟩, hO, hP, hA⟩ := h
   obtain ⟨o', ho', he⟩ := hself o ho
-  refine ⟨⟨o', ho', he ▸ hle⟩, fun c oc' hc hne => ?_, fun q hq => ?_⟩
+  refine ⟨⟨o', ho', he ▸ hle⟩, fun c oc' hc hne => ?_, fun q hq => ?_, hA⟩
   · rcases hobj c oc' hc hne with ⟨oc, hc0, he'⟩ | h
     · rw [he']; exact hO c oc hc0 hne
     · exact h
@@ -107,7 +107,7 @@ theorem AllocView.WF.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Ob
     (hV : V.WF rd) (hp : (p, o.extent) ∈ V.pending) (ho : ObjAt rd p o)
     (hrefs : ∀ r ∈ o.2.refs, V.heap.Live r) : (V.publish p o).WF rd := by
   obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
-  obtain ⟨-, -, hpH, hpP⟩ := hb _ hp
+  obtain ⟨-, hpok, hpH, hpP⟩ := hb _ hp
   have hpnone : V.heap p = none := by
     cases h : V.heap p with
     | none => rfl
@@ -155,7 +155,7 @@ theorem AllocView.WF.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Ob
       · exact .inr h
     · exact hcH a o' h
   · rcases List.mem_cons.mp hbm with rfl | hbm
-    · refine ⟨⟨o, by simp [AllocView.publish], Nat.le_refl _⟩, fun c oc h hne => ?_, fun q hq => ?_⟩
+    · refine ⟨⟨o, by simp [AllocView.publish], Nat.le_refl _⟩, fun c oc h hne => ?_, fun q hq => ?_, hpok⟩
       · simp only [AllocView.publish] at h
         split at h
         · exact absurd (by assumption) hne
@@ -172,7 +172,7 @@ theorem AllocView.WF.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Ob
       split at h
       · next e =>
         cases h; rw [e]
-        rcases (hblive b hbm).2.2 _ hp with h | h
+        rcases (hblive b hbm).2.2.1 _ hp with h | h
         · exact .inr (.inl h)
         · exact .inr (.inr h)
       · exact .inl ⟨oc', h, rfl⟩

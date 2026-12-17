@@ -462,7 +462,7 @@ theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteRea
     (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : ∀ x ∈ o.2.refs, V.heap.Live x) : (V.addObj r o).WF rd₁ ∧ V.heap r = none := by
   obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
-  obtain ⟨-, -, -, hH, hP, hPB⟩ := hf
+  obtain ⟨-, -, hrok, hH, hP, hPB⟩ := hf
   have h8 := Obj.extent_ge ho.2.1
   have hrnone : V.heap r = none := by
     cases h : V.heap r with
@@ -501,7 +501,7 @@ theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteRea
     have := (hblive b hbm).live; rw [hbr] at this; simp [LeanHeap.Live, hrnone] at this
   · rcases List.mem_cons.mp hc with rfl | hcm
     · refine ⟨⟨o, by simp [AllocView.addObj, LeanHeap.set], Nat.le_refl _⟩,
-        fun c oc h hcr => ?_, fun q hq => hP q hq⟩
+        fun c oc h hcr => ?_, fun q hq => hP q hq, hrok⟩
       rcases hset c oc h with ⟨e, -⟩ | ⟨-, h⟩
       · exact absurd e hcr
       · exact hH c oc h

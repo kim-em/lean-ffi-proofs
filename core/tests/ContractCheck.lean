@@ -148,13 +148,12 @@ def checkDrop (what : String) (o : Obj) (frees inrc : String) : Option String :=
 must be `ObjAt` of the argument's object; when the argument survives
 beside a new result, `after`, its bytes after the call, must be the same
 apart from `m_rc` (the first four bytes) and `ObjAt` of the object at its
-new count `inrc`; otherwise `after` is `-`. `fix` replaces what the
-reader reads beyond the bytes compared (an array's element words, which
-the record names by node). -/
-def checkSource (what : String) (inp : Obj) (fix : List UInt8 → List UInt8)
-    (fresh inrc before after : String) : Option String := Id.run do
+new count `inrc`; otherwise `after` is `-`. The reader reads nothing but
+the bytes recorded (an array's element words included). -/
+def checkSource (what : String) (inp : Obj) (fresh inrc before after : String) :
+    Option String := Id.run do
   let some bb := hexBytes before | return some s!"{what}: bad argument bytes"
-  unless decide (ObjAt (readerAt 4096 (fix bb)) 4096 inp) do
+  unless decide (ObjAt (readerAt 4096 bb) 4096 inp) do
     return some s!"{what}: the argument is not ObjAt its bytes before the call"
   let survives := inrc != "F" && fresh == "new"
   if after == "-" then
@@ -164,7 +163,7 @@ def checkSource (what : String) (inp : Obj) (fix : List UInt8 → List UInt8)
   let some r := inrc.toInt? | return some s!"{what}: bad count {inrc}"
   unless ab.length == bb.length && ab.drop 4 == bb.drop 4 do
     return some s!"{what}: the surviving argument changed apart from m_rc"
-  unless decide (ObjAt (readerAt 4096 (fix ab)) 4096 ({ inp.1 with rc := r }, inp.2)) do
+  unless decide (ObjAt (readerAt 4096 ab) 4096 ({ inp.1 with rc := r }, inp.2)) do
     return some s!"{what}: the surviving argument is not ObjAt its bytes at count {r}"
   return none
 
@@ -193,7 +192,7 @@ def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat)
       let h : ObjHdr := ⟨rc, 0, other, Layout.tagString⟩
       let data := (List.range (sz - 1)).map fun i => UInt8.ofNat (97 + i)
       ((h, .string cap0 (sz - 1) data), copyStringObj h cap (sz - 1) data)
-  if let some e := checkSource what inp id fresh inrc before after then return some e
+  if let some e := checkSource what inp fresh inrc before after then return some e
   let some bs := hexBytes res | return some s!"{what}: bad bytes"
   let rd := readerAt 4096 bs
   if call == "e" && rc == 1 then
@@ -215,9 +214,12 @@ argument's elements move and its block is freed with its extent,
 otherwise each element gets one increment per occurrence and the
 argument is dropped; when that drop frees it (a multi-threaded count of
 one), its deletion then drops each element once per occurrence. The
-argument's bytes are checked by `checkSource`. -/
+argument's bytes are checked by `checkSource`. The recorded bytes hold
+every element word, a node's address written as `nodeAddr` of its
+number, and are read as they are: nothing is filled in. An element
+count `none` is a freed element. -/
 def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elems : List Nat)
-    (fresh res same frees inrc : String) (ercs : List (Nat × Int × Int)) (before after : String) :
+    (fresh res same frees inrc : String) (ercs : List (Nat × Int × Option Int)) (before after : String) :
     Option String := Id.run do
   let what := s!"carray {call} {rc}"
   let h : ObjHdr := ⟨rc, 0, other, Layout.tagArray⟩
@@ -225,13 +227,11 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
   let objIds := ((elems.filter fun w => !decide (IsScalar w)).map fun w => w / 4096 - 1).eraseDups
   unless objIds.mergeSort (· ≤ ·) == (ercs.map (·.1)).mergeSort (· ≤ ·) do
     return some s!"{what}: counts observed for {ercs.map (·.1)}, object elements {objIds}"
-  let unchanged := ercs.all fun (_, b, a) => b == a
-  let words := elems.flatMap (leBytes 8)
-  if let some e := checkSource what inp (fun bs => bs.take 24 ++ words) fresh inrc before after then
-    return some e
+  let unchanged := ercs.all fun (_, b, a) => some b == a
+  if let some e := checkSource what inp fresh inrc before after then return some e
   let some bs := hexBytes res | return some s!"{what}: bad bytes"
   unless same == "1" do return some s!"{what}: the result's elements are not the argument's"
-  let rd := readerAt 4096 (bs ++ elems.flatMap (leBytes 8))
+  let rd := readerAt 4096 bs
   if call == "e" && rc == 1 then
     unless fresh == "same" && frees == "-" && inrc == "1" && unchanged do
       return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
@@ -249,7 +249,7 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
   for (i, b, a) in ercs do
     let k := elems.count (nodeAddr i)
     let model := if (decRef rc).isNone then decN (incIter b k) k else some (incIter b k)
-    unless some a == model do
+    unless a == model do
       return some s!"{what}: element {i} count {a}, model {model}"
   checkDrop what inp frees inrc
 
@@ -308,7 +308,8 @@ def checkLine (line : String) : Option String :=
       after] =>
     match rc.toInt?, hexVal other, hexVal cap0, parseList elems parseField,
       parseList ercs fun s => match s.splitOn "." with
-        | [i, b, a] => do pure (← i.toNat?, ← b.toInt?, ← a.toInt?)
+        | [i, b, "F"] => do pure (← i.toNat?, ← b.toInt?, none)
+        | [i, b, a] => do pure (← i.toNat?, ← b.toInt?, some (← a.toInt?))
         | _ => none with
     | some rc, some other, some cap0, some elems, some ercs =>
       checkCArray call rc other cap0 (exp == "1") elems fresh res same frees inrc ercs before after
@@ -331,7 +332,7 @@ def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
-      ("del", 10), ("copy", 30), ("carray", 20), ("fobj", 8)] do
+      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -346,10 +347,18 @@ def coverage (lines : List String) : List String := Id.run do
   if (poisoned false).isEmpty then bad := bad ++ ["no large padded constructor in reused poisoned storage"]
   -- deletions through both entry points, with a multi-threaded root, and
   -- copies whose argument is freed, among them array copies whose
-  -- argument's deletion drops its elements
+  -- argument's deletion drops its elements, one of them from just above
+  -- the sticky-drop threshold
   for p in ["del dec c.-1.", "del cold c.1.", "del cold a.-1.", "copy s c 1 ", "copy t e -1 ",
-      "carray c 1 ", "carray e 1 ", "carray c -1 0 4 0 n1", "carray e -1 0 5 0 n1"] do
+      "carray c 1 ", "carray e 1 ", "carray c -1 0 4 0 n1", "carray e -1 0 5 0 n1",
+      "carray c -1 0 6 0 n1", "carray e -1 0 6 0 n1"] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- a final multi-threaded array copy whose repeated element starts just
+  -- above the sticky-drop threshold
+  for c in ["c", "e"] do
+    unless lines.any fun l => l.startsWith s!"carray {c} -1 0 6 0 n1,s3,n1,n2 " &&
+        ((l.splitOn " ")[12]?.any (·.startsWith s!"1.{Layout.rcStickyDrop + 1}.")) do
+      bad := bad ++ [s!"no carray {c} -1 record with an element at the sticky-drop threshold"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

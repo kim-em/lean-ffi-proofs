@@ -234,9 +234,18 @@ def flip(p):
 mutate("srcbyte", "copy s c 2 ", field(13, flip))
 mutate("srcelem", "carray c 2 0 4 0 ", field(14, lambda p: p[:-16] + flip(p[-16:-14]) + p[-14:]))
 mutate("mtelems", "carray c -1 0 4 0 n1", field(12, lambda p: "1.2.4,2.3.4"))
+# a surviving array argument's snapshots both cut to their headers, and a
+# final multi-threaded array copy that moves its element references (no
+# increments, no drops) from an element just above the sticky-drop
+# threshold
+def heads(l):
+    p = l.split(" "); p[13] = p[13][:48]; p[14] = p[14][:48]; return " ".join(p)
+mutate("truncate", "carray c 2 0 4 0 ", heads)
+mutate("move", "carray c -1 0 6 0 ",
+       field(12, lambda p: ",".join(e.rsplit(".", 1)[0] + "." + e.split(".")[1] for e in p.split(","))))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
-    srcbyte srcelem mtelems; do
+    srcbyte srcelem mtelems truncate move; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
