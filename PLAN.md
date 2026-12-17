@@ -35,8 +35,11 @@ decision 6d, kim-em/verified_extern#8):
   about the loaded image.
 
 Nothing in this repository depends on the level: `LeanCImplements` and
-every milestone are the same at both. The level changes only what is
-trusted (*The trust story*).
+every milestone are the same at both. For a unit both levels admit,
+the level changes only what is trusted (*The trust story*); a
+`clang`-eligible unit is not necessarily `lvcc`-eligible (milestone
+3's ByteArray map, admitted at the source before the compiler lowers
+its retained literal).
 
 ## Components
 
@@ -158,7 +161,7 @@ per level:
 | | `clang` | `lvcc` |
 |---|---|---|
 | the frontend's elaboration (that the frozen AST is the C that is compiled) | trusted | not trusted for the theorem about the frozen AST, which `lean-cc` compiles; still trusted wherever the guarantee is stated about the handwritten source, since no level proves that the C elaborates to the intended AST |
-| the formal C semantics gives the AST its intended meaning | trusted | trusted |
+| the formal C semantics gives the AST its intended meaning | trusted, for reading the result as a claim about the handwritten C | trusted for that reading; the transport of a theorem already stated in the semantics to the bytes does not need it |
 | compilation of the frozen unit | trusted: clang, and the frontend's C printer | not trusted: discharged by `toImage` and the image check |
 | `lean.h`'s inline functions as compiled | trusted: clang compiles them | not trusted: compiled C with proved specifications |
 | the layout constants agree with the compiled extern | trusted: evidence is the fixtures against real runtime objects | proved against the frozen AST; agreement with the runtime is the trusted row above |
@@ -168,7 +171,10 @@ At both levels every proof, `c_exec` and `rc_balance` are checked, and the
 `lean.h` inline functions have proved specifications against the frozen
 AST. At the `clang` level the guarantee is that the C source meets the
 spec under the C semantics, so it holds of the binary to the extent that
-clang, the frontend and the C semantics agree. The layout fixtures
+clang, the frontend and the C semantics agree, and applying it to a
+running image also needs enough native stack at each call (an
+ABI-valid caller can enter just above the guard; the entry headroom
+premise, stated to users). The layout fixtures
 (*Testing*) are then the evidence that the structs clang compiles match
 those the proofs read.
 
@@ -182,8 +188,9 @@ intended AST), and the
 compilation of the frozen AST (discharged by `toImage`). `toImage`
 carries a proof about the frozen AST
 to the linked bytes. Two things stay trusted, from
-`lean-verified-c-compiler`'s trusted base and the table above: that the
-formal C semantics gives the AST its intended meaning, and that the
+`lean-verified-c-compiler`'s trusted base and the table above: the
+formal C semantics' adequacy, for reading the result as a claim about
+the handwritten C (not for the transport itself), and that the
 AST's layouts match the separately built runtime's. `toImage` also has
 premises at the image level:
 - the image check establishes the link (`LinkedFrom`);
@@ -813,10 +820,12 @@ is, not how much of it remains.
   temporary block that never became an object cannot leak unseen. A
   foreign allocation that never becomes shared is not in `AllocView`,
   so the guarantee covers modelled blocks, and reachable contracts
-  either rule out retaining unmodelled blocks or report each retained
-  hidden allocation, and a reported one feeds the lifetime check (it
-  must be reachable from the result or a surviving root, or owned by
-  such an object) as well as `reuses`. A
+  rule out retaining unmodelled blocks: a report that an allocation
+  happened can rule out `reuses` but cannot show that a surviving
+  object owns the block, and the compiler's return trace does not
+  record it, so retained private blocks stay excluded until checked
+  allocation identity and ownership evidence that the lifetime
+  postcondition can consume exists. A
   call that allocates and frees a temporary has the same final
   `AllocView` as one that never allocated, so `reuses`' no-allocation
   guarantee is stated on the call's trace of allocator events, which
@@ -1164,9 +1173,11 @@ Phases are those of the four-repository plan, shared with
      carry an MT tag with no other thread running, and a valid entry
      state for it needs milestone 4's complete entry ledger (skipped
      drops and paused ownership transfers included), so this milestone's
-     coverage excludes MT-tagged children (a premise stated to users),
-     and their coverage comes with milestone 4; bindings whose children
-     cannot be MT have full coverage.
+     coverage excludes MT-tagged children. That restricts which proofs
+     are bindable, not what users check: a signature whose valid
+     callers can pass an MT-tagged child is not bound until milestone 4
+     supplies its coverage; bindings whose children cannot be MT have
+     full coverage.
    - Draft the relaxed-atomic RC proposal.
    - Needs: the compiler's checked declaration-based contract libraries
      (milestone 14, separate from the memory-aware slice milestone 2
@@ -1349,7 +1360,10 @@ Phases are those of the four-repository plan, shared with
      `AllocView`, ownership and the count ledger), at both levels,
      without its functional postcondition (safety
      evidence does not transfer the postcondition, so such an entry is
-     safety-only in that image, `verified_extern`'s marking); the milestone publishes the image theorem with that lift or
+     safety-only in that image, `verified_extern`'s marking; the
+     shared-invariant evidence is an acceptance and replay requirement
+     of both its gates, the milestone 7 source audit and the milestone 8
+     image check); the milestone publishes the image theorem with that lift or
      safety evidence as a premise, and enforcing it (the binder's image
      check rejecting a mixed-certificate image without it) is
      `verified_extern`'s exit criterion, not a dependency of this
