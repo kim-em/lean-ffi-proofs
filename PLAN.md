@@ -6,9 +6,8 @@ Make it possible to prove, in Lean 4, that a foreign function written
 against Lean's runtime computes a Lean definition, and releases and
 produces references as Lean's calling convention requires. The functions
 are C written against `lean.h`, proved in `lean-verified-c-compiler`'s C
-semantics and compiled by clang (`verified_extern`'s default level, where
-the proof stops at the C) or by `lean-cc` (its `lvcc` level), or x86-64
-assembly proved with `asm_extern`.
+semantics and compiled by clang or by `lean-cc`, or x86-64 assembly
+proved with `asm_extern`.
 
 This repository provides the meaning of Lean values in memory, the
 reference-counting discipline, the contracts of the runtime functions
@@ -20,9 +19,18 @@ The main product is one statement shape, `LeanCImplements units sym
 spec`: calling `sym` with arguments that represent Lean values, under the
 stated ownership of each argument, returns a result that represents the
 specified value, with the reference counts balanced and every object the
-caller can still see unchanged. Through `lean-verified-c-compiler`'s
-`CImplements.toImage` it becomes, at the `lvcc` level, a statement about
-the loaded image.
+caller can still see unchanged. It is a statement about the C source.
+`verified_extern` uses the same proof at two guarantee levels (its
+decision 6d, kim-em/verified_extern#8):
+- **`clang`**, the default: clang compiles the frozen unit, and is
+  trusted;
+- **`lvcc`**: `lean-cc` compiles it, and `lean-verified-c-compiler`'s
+  `CImplements.toImage`, with the image check, makes it a statement
+  about the loaded image.
+
+Nothing in this repository depends on the level: `LeanCImplements` and
+every milestone are the same at both. The level changes only what is
+trusted (*The trust story*).
 
 ## Components
 
@@ -118,12 +126,13 @@ definitions.
 ## The trust story
 
 What a user of `LeanCImplements` trusts from this repository, listed in
-`docs/TRUST.md` with each item's evidence:
+`docs/TRUST.md` with each item's evidence. The rows hold at both
+guarantee levels; *Guarantee levels*, below, says what each level adds.
 
 | Trusted | Evidence |
 |---|---|
-| `Encodes`: the runtime builds objects as the heap model says | layouts proved from `lean.h`'s AST (in `c`); fixtures against the runtime's objects |
-| the frontend's layout of `lean.h` agrees with the runtime as built by the toolchain | the frontend's layout cross-checks against GCC; fixtures against the runtime's objects |
+| `Encodes`: the runtime builds objects as the heap model says | layouts proved from `lean.h`'s AST (in `c`); fixtures against the runtime's objects (load-bearing at the `clang` level) |
+| the frontend's layout of `lean.h` agrees with the runtime as built by the toolchain, and at the `clang` level with the extern as clang compiles it | the frontend's layout cross-checks against GCC; fixtures against the runtime's objects, which at the `clang` level are the only evidence that clang lays out `lean.h`'s structs as the proofs assume |
 | `LeanRepr` instances for core types | fixtures: values built by Lean code, by the runtime and by compaction |
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
@@ -136,13 +145,33 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | from milestone 5, for totality of concurrent calls: the invocation's thread is scheduled fairly and the runtime makes progress (without it, the concurrent guarantee is safety and correctness on return) | a premise stated to users |
 | `LEAN_ABORT_ON_NONLINEAR` is unset in the environment, since the runtime reads it with `getenv` and then panics on copying a linear-marked array | a condition of the guarantee, stated to users |
 
-Not trusted: every proof, `c_exec`, `rc_balance`, the `lean.h` inline
-functions (compiled C with proved specifications), the layout constants
-(proved against the frozen AST), the frontend's elaboration (the proof
-is about the frozen AST itself), and the compilation of the frozen AST
-(discharged by `toImage`). That last claim is the `lvcc` level's: at
-`verified_extern`'s default `clang` level the proof stops at the C
-semantics, and clang and the frontend's C printer are trusted. `toImage` carries a proof about the frozen AST
+**Guarantee levels.** What else is trusted depends on how the unit is
+compiled, as `verified_extern`'s `docs/TRUST.md` states with a column
+per level:
+
+| | `clang` | `lvcc` |
+|---|---|---|
+| the frontend's elaboration (that the frozen AST is the C that is compiled) | trusted | not trusted: the proof is about the frozen AST, and `lean-cc` compiles that AST |
+| the formal C semantics gives the AST its intended meaning | trusted | trusted |
+| compilation of the frozen unit | trusted: clang | not trusted: discharged by `toImage` and the image check |
+| `lean.h`'s inline functions as compiled | trusted: clang compiles them | not trusted: compiled C with proved specifications |
+| the layout constants agree with the compiled extern | trusted: evidence is the fixtures against real runtime objects | proved against the frozen AST; agreement with the runtime is the trusted row above |
+| the image-level premises below | not applicable: there is no image theorem | as listed below |
+
+At both levels every proof, `c_exec` and `rc_balance` are checked, and the
+`lean.h` inline functions have proved specifications against the frozen
+AST. At the `clang` level the guarantee is that the C source meets the
+spec under the C semantics, so it holds of the binary to the extent that
+clang, the frontend and the C semantics agree. The layout fixtures
+(*Testing*) are then the evidence that the structs clang compiles match
+those the proofs read.
+
+At the `lvcc` level: not trusted: every proof, `c_exec`, `rc_balance`,
+the `lean.h` inline functions (compiled C with proved specifications),
+the layout constants (proved against the frozen AST), the frontend's
+elaboration (the proof is about the frozen AST itself), and the
+compilation of the frozen AST (discharged by `toImage`). `toImage`
+carries a proof about the frozen AST
 to the linked bytes. Two things stay trusted, from
 `lean-verified-c-compiler`'s trusted base and the table above: that the
 formal C semantics gives the AST its intended meaning, and that the
@@ -834,7 +863,11 @@ milestone named.
   objects from each allocator path, from Lean code, from the runtime's
   constructors, from compacted regions, and marked multi-threaded or
   persistent. A small C harness, compiled by the toolchain, dumps the
-  bytes; a Lean test decodes them.
+  bytes; a Lean test decodes them. At the `clang` guarantee level these
+  are load-bearing trust evidence (*The trust story*), so the harness is
+  also compiled by clang with the extern profile (C17, `-DNDEBUG`), and
+  checks `sizeof` and `offsetof` of `lean.h`'s structs against `core`'s
+  layout constants.
 - **Contract fixtures**: for each runtime contract, a C driver that calls
   the function on fixtures, with a counting build of the runtime where
   needed, and checks the response against the contract.
@@ -868,6 +901,12 @@ milestone named.
   resolved `hardwarefloat` revision as the frontend. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
+- **Order of work.** `core` depends on nothing upstream, so its parts of
+  milestones 1–4 start at once. The `c` parts wait on the C-level part
+  of compiler milestone 14 (`CImplements`, `CallInTotal` and `c_exec`,
+  which kim-em/lean-verified-c-compiler#261 asks to be published before
+  `toImage`) and on `lean-c-frontend` milestone 16. `toImage` is needed
+  only for the `lvcc` level, which is `verified_extern`'s concern.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
 - Requests follow the companion plans' *Coordination* rules: an issue in
   the producing repository titled `[from lean-ffi-proofs] ...`, labelled
