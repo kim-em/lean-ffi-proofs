@@ -16,12 +16,16 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         block is one just freed after being filled with 0xff (1), so that
         a zero last word shows the zeroing write
   small SZ CSSZ         lean_alloc_small_object_core(SZ): m_cs_sz
-  object SZ CSSZ        lean_alloc_object(SZ): m_cs_sz
+  object SZ CSSZ REUSED lean_alloc_object(SZ): m_cs_sz, and whether the
+                        block was just freed after being filled with 0xff
+  incscalar W           lean_inc on the tagged scalar W returned (the
+                        `Inc` contract's no-op arm)
 */
 #include <lean/lean.h>
 #include <stdio.h>
 #include <limits.h>
 #include <string.h>
+#include <stdint.h>
 
 void lean_initialize_runtime_module(void);
 
@@ -64,15 +68,32 @@ int main(void) {
         unsigned tag = ctors[i][0], n = ctors[i][1], ssz = ctors[i][2];
         size_t sz = sizeof(lean_ctor_object) + sizeof(void *) * n + ssz;
         size_t sz1 = (sz + 7) / 8 * 8;
-        lean_object *poisoned = lean_alloc_ctor(tag, n, ssz);
-        memset(poisoned, 0xff, sz1);
-        lean_free_small_object(poisoned);
-        lean_object *o = lean_alloc_ctor(tag, n, ssz);
+        /* mimalloc hands a freed block back only once the page's free
+           list runs dry, so poison and free a batch, then allocate until
+           one of the batch's addresses comes back (or give up). */
+        enum { BATCH = 64, TRIES = 4096 };
+        uintptr_t was[BATCH];  /* saved before the frees end the lifetimes */
+        for (int j = 0; j < BATCH; j++) {
+            lean_object *p = lean_alloc_ctor(tag, n, ssz);
+            memset(p, 0xff, sz1);
+            was[j] = (uintptr_t)p;
+        }
+        for (int j = 0; j < BATCH; j++) lean_free_small_object((lean_object *)was[j]);
+        static lean_object *held[TRIES];
+        int nheld = 0, reused = 0;
+        lean_object *o;
+        for (;;) {
+            o = lean_alloc_ctor(tag, n, ssz);
+            for (int j = 0; j < BATCH; j++) reused |= (uintptr_t)o == was[j];
+            if (reused || nheld == TRIES) break;
+            held[nheld++] = o;
+        }
         printf("ctor %x %x %x ", tag, n, ssz);
         hex(o, 8);
         printf(" ");
         if (sz1 > sz) hex((char *)o + sz1 - 8, 8); else printf("-");
-        printf(" %d\n", o == poisoned);
+        printf(" %d\n", reused);
+        for (int j = 0; j < nheld; j++) lean_free_small_object(held[j]);
     }
     static const unsigned smalls[] = {8, 16, 24, 1016, 1024};
     for (size_t i = 0; i < sizeof smalls / sizeof smalls[0]; i++) {
@@ -81,8 +102,17 @@ int main(void) {
     }
     static const size_t objects[] = {8, 24, 31, 100, 4096, 70000};
     for (size_t i = 0; i < sizeof objects / sizeof objects[0]; i++) {
+        void *poisoned = mi_malloc(objects[i]);
+        memset(poisoned, 0xff, objects[i]);
+        uintptr_t was = (uintptr_t)poisoned;
+        mi_free(poisoned);
         lean_object *o = lean_alloc_object(objects[i]);
-        printf("object %zx %x\n", objects[i], o->m_cs_sz);
+        printf("object %zx %x %d\n", objects[i], o->m_cs_sz, (uintptr_t)o == was);
+    }
+    static const size_t scalars[] = {1, 11, 0xffffffffffffffffULL};
+    for (size_t i = 0; i < sizeof scalars / sizeof scalars[0]; i++) {
+        lean_inc((lean_object *)scalars[i]);
+        printf("incscalar %zx\n", scalars[i]);
     }
     return 0;
 }

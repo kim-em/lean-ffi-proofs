@@ -21,7 +21,8 @@ on a semantics: `c` instantiates the contracts for the C semantics, and
 The reader is the caller-visible projection of memory: what the extern
 and its caller may read. It excludes the runtime's private memory
 (mimalloc's metadata and free lists, `lean_g_tls` with the heartbeat
-counter), which calls change freely; each adapter defines the projection
+counter) and `errno` (which a failing `mi_malloc` sets), which calls
+change freely, so no proof can conclude anything about them; each adapter defines the projection
 for its memory model. Where storage comes from is the adapter's too: a
 `RuntimeEnv` says which ranges are fresh writable storage (in `c`, a
 fresh block of the environment, with its provenance; in `asm_extern`, a

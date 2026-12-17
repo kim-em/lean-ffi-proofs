@@ -59,7 +59,12 @@ def checkLine (line : String) : Option String :=
   | ["small", sz, cs] =>
     if (hexVal sz).map smallObjectCsSz == hexVal cs && (hexVal sz).isSome then none
     else some s!"small {sz}: m_cs_sz {cs}"
-  | ["object", sz, cs] => if hexVal cs == some objectCsSz then none else some s!"object {sz}: m_cs_sz {cs}"
+  | ["object", sz, cs, _] =>
+    if hexVal cs == some objectCsSz then none else some s!"object {sz}: m_cs_sz {cs}"
+  | ["incscalar", w] =>
+    match hexVal w with
+    | some w => if decide (IsScalar w) then none else some s!"incscalar {w}: not a tagged scalar"
+    | none => some s!"bad line {line}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -70,9 +75,20 @@ def coverage (lines : List String) : List String := Id.run do
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
-  let poisoned := lines.filter fun l => l.startsWith "ctor " &&
-    match l.splitOn " " with | [_, _, _, _, _, last, "1"] => last != "-" | _ => false
-  if poisoned.isEmpty then bad := bad ++ ["no padded constructor in reused poisoned storage"]
+  -- a padded constructor in reused, poisoned storage on each allocator
+  -- path: `lean_alloc_small_object_core` and `mi_malloc`
+  let poisoned (small : Bool) := lines.filter fun l => l.startsWith "ctor " &&
+    match l.splitOn " " with
+    | [_, _, n, ssz, _, last, "1"] =>
+      last != "-" && match hexVal n, hexVal ssz with
+        | some n, some ssz => (align8 (ctorSize n ssz) ≤ Layout.miSmallSizeMax) == small
+        | _, _ => false
+    | _ => false
+  if (poisoned true).isEmpty then bad := bad ++ ["no small padded constructor in reused poisoned storage"]
+  if (poisoned false).isEmpty then bad := bad ++ ["no large padded constructor in reused poisoned storage"]
+  let objs := lines.filter fun l => l.startsWith "object " && l.endsWith " 1"
+  if objs.isEmpty then bad := bad ++ ["no lean_alloc_object in reused poisoned storage"]
+  if count "incscalar" < 3 then bad := bad ++ ["too few incscalar records"]
   return bad
 
 def main (args : List String) : IO UInt32 := do

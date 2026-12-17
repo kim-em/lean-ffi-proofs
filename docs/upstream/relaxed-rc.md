@@ -91,10 +91,17 @@ has no data races in the C11 sense, and the theorem applies.
 - Not chosen: declaring `m_rc` as `_Atomic(int)`. That changes the type
   of a public struct field, one that FFI code and the runtime initialise
   directly. The cast is existing practice in `lean.h`. It does assume `_Atomic(int)` has the size and alignment
-  of `int` (C11 6.2.5p27 does not promise this), and in C++ it accesses
-  an `int` through a `std::atomic<int>*`. C++20 `std::atomic_ref<int>`
-  would be the conforming spelling there, but `lean.h` is also included
-  by pre-C++20 FFI code.
+  of `int` (C11 6.2.5p27 does not promise this). In C++ it is weaker
+  still: casting `&o->m_rc` to `std::atomic<int>*` does not create a
+  `std::atomic<int>` object there, so the standard gives the access no
+  meaning, and it works only because GCC and Clang lay out and implement
+  `std::atomic<int>` as a plain `int` with atomic instructions. C++20
+  `std::atomic_ref<int>` would be the conforming spelling, but `lean.h`
+  is also included by pre-C++20 FFI code. The data-race freedom
+  argued above is therefore a property of the C11 header under the size
+  and alignment assumption, and of the C++ header only through that
+  compiler behaviour, exactly as for the multi-threaded path today.
+  lean-ffi-proofs' C proofs use the C11 header.
 
 After the patch, every access to `m_rc` in `lean.h` is atomic. That
 includes header initialisation (`lean_set_st_header`,
@@ -339,7 +346,8 @@ done
 #    built against each header, compiling Lean itself. Three runs each.
 for tree in . ../lean4-relaxed; do
   for i in 1 2 3; do
-    rm -rf $tree/build/release/stage2
+    # also drop the ExternalProject stamps, or make skips the rebuild
+    rm -rf $tree/build/release/stage2 $tree/build/release/stage2-prefix
     /usr/bin/time -v make -C $tree/build/release -j"$(nproc)" stage2 \
       2> $tree/stage2.$i.time
   done
