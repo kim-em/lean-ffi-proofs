@@ -328,7 +328,9 @@ is, not how much of it remains.
     the file. CI provisions the same transitive glibc header tree that
     `lean-verified-c-compiler` milestone 14 pins (from a package pinned
     by hash), so the recorded bytes stay available after a runner
-    update. The profile is pinned in CI: C17, `-DNDEBUG`, the target,
+    update; publication of that shared pin (package and hash) is a
+    milestone 2 input, requested from the compiler ahead of its image
+    exits, which this milestone does not wait for. The profile is pinned in CI: C17, `-DNDEBUG`, the target,
     and the include roots.
   - **Header lock.** Every `include_c` here has a checked-in manifest
     and expected record (`lean-c-frontend` milestone 16), wired into
@@ -338,7 +340,8 @@ is, not how much of it remains.
     milestone 2's.
   - **Header providers.** The manifest pins which headers provide what.
     `<stdatomic.h>` is the bundled Clang's, which uses the `__c11_atomic_*`
-    builtins. `isnan` and `signbit` come from the frontend's virtual
+    builtins; the built-in preprocessor accepting that bundled header
+    tree (kim-em/lean-c-frontend#213, open) is a milestone 2 need. `isnan` and `signbit` come from the frontend's virtual
     `math.h` wrapper, in the pinned fallback profile of milestone 2, not
     from glibc's `__builtin_isnan` and `__builtin_signbit`. With GNU or Clang macros,
     `lean.h` also uses `__builtin_add_overflow` and
@@ -421,7 +424,7 @@ is, not how much of it remains.
   | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count; and every block the deletion closure can free is live allocator-backed storage in `AllocView`, with the right to free it (a header built in a stack block, or an object created inside the unit and not allocated, is excluded), as for `lean_free_object`. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
   | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. The pinned runtime sets `LEAN_RC_STICKY` instead when the negated count would reach `LEAN_RC_STICKY_DROP` or below, and for an overflowed single-threaded count; those cases are outside the contract's domain (`pre` requires every newly shared count to negate above the sticky band) until the contract and `RCBalanced` model them. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that, from entry until marking finishes, no other thread holds or can acquire a reference into the graph (through a shared container outside it, say) and no RC adjustment on the graph is in flight or can begin (a decrement whose edge is already removed can pass its sticky check and commit after the 0 is written, so the milestone 5 ledger must show none pending); other graphs are deferred | 5 |
-  | the supported big-number operations, for the pinned runtime: after the milestone 1 toolchain move to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253), a big `Nat` is a `ByteArray` object holding its `BigNat` (`Init.Data.Nat.Big`) and a big `Int` the `BigNat` of its magnitude followed by a sign byte `1` when negative, and the primitives are Lean code (`Init.Data.Nat.BigRuntime`, glue proved correct for every lawful `NumRepr`, over the runtime's `NumRepr`, trusted lawful) that allocate through Lean's allocator and end the process through Lean's out-of-memory panic; enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. Bodies opaque, with an explicit representation relation for entry arguments: a big `Nat` or `Int` built by the runtime represents the integer its `ByteArray` payload encodes (the `BigNat` digits, and the sign byte for `Int`), a stated trusted premise with fixtures, since tag and size alone do not identify the value at entry. The runtime pinned when this milestone starts is rechecked against this representation | 5 |
+  | the supported big-number operations, for the pinned runtime: after the milestone 1 toolchain move to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253), a big `Nat` is a `ByteArray` object holding its `BigNat` (`Init.Data.Nat.Big`) and a big `Int` the `BigNat` of its magnitude followed by a sign byte `1` when negative, and the primitives are Lean code (`Init.Data.Nat.BigRuntime`, glue proved correct for every lawful `NumRepr`, over the runtime's `NumRepr`, trusted lawful), except `lean_nat_big_{eq,le,lt}`, C wrappers in `object.cpp` that short-circuit a scalar operand (`lean_nat_big_lt` is true whenever its left operand is scalar), so their contracts' domain requires at least one big operand, as `lean.h`'s callers guarantee, and their C branches are accounted separately from the glue proof that allocate through Lean's allocator and end the process through Lean's out-of-memory panic; enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. Bodies opaque, with an explicit representation relation for entry arguments: a big `Nat` or `Int` built by the runtime represents the integer its `ByteArray` payload encodes (the `BigNat` digits, and the sign byte for `Int`), a stated trusted premise with fixtures, since tag and size alone do not identify the value at entry. The runtime pinned when this milestone starts is rechecked against this representation | 5 |
   | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
 
   Externs are compiled with `-DNDEBUG`, so `lean_notify_assert` needs no
@@ -880,7 +883,7 @@ milestone named.
   |---|---|
   | `lean-verified-c-compiler` 14, first exit | nothing from another repository |
   | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
-  | `lean-ffi-proofs` 1 | `lean-verified-c-compiler` 14's first exit; `lean-c-frontend` 16 (`include_c`, occurrence-keyed `systemFiles`, the frozen role-tagged occurrence list) |
+  | `lean-ffi-proofs` 1 | `lean-verified-c-compiler` 14's first exit; `lean-c-frontend` 16 (`include_c`, occurrence-keyed `systemFiles`, the frozen role-tagged occurrence list); the lvcc CFrontend repin PR (to be opened), after #253, so `c/` has one compatible pair of pins |
 
 ## Milestones
 
@@ -1057,7 +1060,11 @@ Phases are those of the four-repository plan, shared with
 3. **Allocation and object results** (phase 3).
    - Allocator and panic contracts; `RCSound` and `RCBalanced` with
      `produced` only; `deriving LeanRepr`; small `Nat` and `Option`
-     results; `lean_inc` of borrowed children.
+     results; `lean_inc` of borrowed children. A borrowed child can
+     carry an MT tag with no other thread running, so the MT increment
+     proofs use the entry ledger premise of milestone 4, brought
+     forward in its entry form (stated, not proved preserved) for them;
+     bindings whose children cannot be MT have full coverage without it.
    - Draft the relaxed-atomic RC proposal.
    - Needs: the compiler's checked declaration-based contract libraries
      (milestone 14, separate from the memory-aware slice milestone 2
