@@ -166,7 +166,11 @@ premises at the image level:
     and keeps its contracts.
 
 A witnessed stack-exhaustion fault is not a premise but an outcome that
-the guarantee permits; a stack-bound certificate rules it out.
+the guarantee permits; a stack-bound certificate rules it out only with
+an entry headroom premise (a foreign caller may enter just above the
+guard), which also accounts for foreign stack use before callbacks, as
+compiler milestone 14 states. Footprint coverage says where the stack
+is, not how much of it remains.
 
 `verified_extern`'s trust story lists the same split.
 
@@ -364,8 +368,8 @@ the guarantee permits; a stack-bound certificate rules it out.
   | `lean_free_object` | restricted to the tags proved: scalar arrays, strings and arrays, whose block size the runtime derives from the header and capacity, and for which `pre` requires that size to agree with the live allocation at the object's base in `AllocView`; and constructors, which the pinned mimalloc path frees through `lean_free_small_object` with `mi_free` and no size (the tag and field counts do not give the scalar payload size), for which `pre` requires only a live allocation at the object's base. In both cases the caller holds the right to end its lifetime. Response: the free of exactly that block. Closures follow with milestone 5; `mpz` objects, whose free runs a destructor, are excluded until their contract | 4 |
   | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count; and every block the deletion closure can free is live allocator-backed storage in `AllocView`, with the right to free it (a header built in a stack block, or an object created inside the unit and not allocated, is excluded), as for `lean_free_object`. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
-  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that no other thread holds a reference into the graph (no pending RC operation can change that 0 later); other graphs are deferred | 5 |
-  | the supported big-number operations, enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque | 5 |
+  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that no other thread holds a reference into the graph (no pending RC operation can change that 0 later); other graphs are deferred | 5 |
+  | the supported big-number operations, for the pinned runtime's big-number backend, which is pinned and checked (the Linux v4.37.0 `libleanrt.a` uses GMP: `alloc_mpz` takes the outer object from mimalloc and the limbs from GMP's allocator, so the contracts include those allocations in `AllocView` and the trace, and GMP's allocation failure is a permitted end only if it goes through Lean's out-of-memory handler; open for the milestone 5 PR), enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque | 5 |
   | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
 
   Externs are compiled with `-DNDEBUG`, so `lean_notify_assert` needs no
@@ -488,8 +492,13 @@ the guarantee permits; a stack-bound certificate rules it out.
 
   **`LeanFnSpec.of f`**, for a Lean function `f`, is the spec that
   binding needs. Its `own` is computed from `f`'s signature as written.
-  Its representations are the canonical `LeanRepr` instances at `f`'s
-  final IR signature (built in, or derived from `ctorLayoutExt`): `of`
+  Its ABI classification is an explicit input, a `LeanSig` (the C
+  argument list after erasure, each with its ownership and boxed or
+  unboxed form, and the result), since EmitC can omit erased parameters
+  and this package does not read IR; `verified_extern` checks the
+  `LeanSig` against the final IR signature. Its representations are the
+  canonical `LeanRepr` instances at that signature (built in, or
+  derived from `ctorLayoutExt`): `of`
   takes no instance argument, so a custom instance that reads the same
   bytes differently cannot enter it, and a spec over another instance
   binds only with a proof that it agrees with the canonical one, which
@@ -544,7 +553,12 @@ the guarantee permits; a stack-bound certificate rules it out.
     the units' private state (for example their static variables), not
     just the state after startup. `StartupEstablishes` (not `StartupOK`,
     which proves only safety) establishes `Inv`, and every admitted entry
-    preserves it. Transport then needs only that every
+    preserves it. Between calls the environment runs too, and a
+    `callIn`'s memory operations can write shared blocks, so `Inv` may
+    depend only on private storage that is never shared (no escaped
+    address); a unit whose invariant needs shared storage must instead
+    prove that the intervening environment operations preserve it.
+    Transport then needs only that every
     other admitted symbol has a theorem over the same units and the same
     `Inv`.
   - The binder and the image check use the full unit list and one common
@@ -580,7 +594,13 @@ the guarantee permits; a stack-bound certificate rules it out.
     premises that the closure's application stays within the modelled
     operations (it does not re-enter a verified symbol, reaches no
     promise or `external` object, forces no unforced thunk, as
-    `fun _ => t.get` would, and waits on no task) and that it computes
+    `fun _ => t.get` would, and waits on no task); that it meets the
+    runtime effect contract a call would (RC balance, frame, allocation
+    lifetime and permitted ends: a closure that returns the right value
+    but leaks a counted reference to a capture breaks it); that its
+    entry heap decodes, a separate premise, since a capture of a promise
+    or `external` object breaks `DecodesC` at entry even if the
+    application never touches it; and that it computes
     the Lean function it represents (a closure calling an ordinary
     `@[extern]` that returns the wrong value meets every other premise),
     stated in the trust table, recorded and reported by the binding,
@@ -599,7 +619,12 @@ the guarantee permits; a stack-bound certificate rules it out.
   guarantee is stated on the call's trace of allocator events, which
   the successful-return outcome must carry as the process-end outcome
   does (the same `[from lean-ffi-proofs]` request to compiler
-  milestone 14). That image-side form is a separate deliverable: until
+  milestone 14). The trace must be allocation-complete: a trusted
+  runtime call can allocate and free inside (`lean_nat_big_sub` can
+  build and destroy a temporary big number and return a tagged
+  immediate), so the reachable runtime contracts report their transient
+  allocations in the trace, or `reuses` is restricted to calls whose
+  contracts cannot allocate. That image-side form is a separate deliverable: until
   it lands, an image-checked `reuses` binding does not claim the
   no-allocation property. With `reuses := [i]`, an exclusive argument `i` is returned
   in place with no allocation.
@@ -878,7 +903,13 @@ Phases are those of the four-repository plan, shared with
      written before its increment counts negatively, an edge removed
      before its decrement positively, and an edge still physically in a
      parent under deletion whose child was already decremented, as
-     `lean_del_core` does before freeing the parent, counts negatively), and the equality is of the
+     `lean_del_core` does before freeing the parent, counts negatively).
+     Objects being deleted have their own state, deletion in progress:
+     an MT final drop writes `m_rc` from `-1` to `0` before the free, and
+     the deletion worklist overwrites queued children's count and size
+     bits, so these still-allocated objects are neither live nor
+     persistent; the state keeps the right to free them and does not
+     read their header as a count, and the equality is of the
      logical count with the edges, the held references and that ledger,
      at every step. Together these carry a proof about a call
      made from several threads to the image.
