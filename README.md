@@ -7,7 +7,8 @@ Lean definitions and follow Lean's reference-counting discipline. It covers C co
 there, and clang and the frontend's C printer are trusted; at the `lvcc` level `lean-cc`'s
 correctness theorem carries it to the bytes of an image that passed the image check, except for
 an entry the image accepts only with safety evidence, which has no functional guarantee there
-(`verified_extern`'s safety-only marking, at both levels). The guarantee is about normal return:
+(`verified_extern`'s safety-only marking, at both levels; nor, without separate evidence, any
+totality or `reuses` claim). For a fully certified entry, the guarantee is about normal return:
 a returned result is correct, and the spec's permitted ends (a traced out-of-memory end) are the
 other outcomes it allows; for concurrent calls, another thread may also end the process, and
 termination is promised only under fair scheduling and runtime progress (PLAN.md, *The trust

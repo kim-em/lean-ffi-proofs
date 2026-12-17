@@ -34,8 +34,11 @@ decision 6d, kim-em/verified_extern#8):
   `CImplements.toImage`, with the image check, makes it a statement
   about the loaded image.
 
-Nothing in this repository depends on the level: `LeanCImplements` and
-every milestone are the same at both. For a unit both levels admit,
+The source certificates do not depend on the level: `LeanCImplements`
+and every milestone's source exit are the same at both. The image exits
+(milestone 5's image exit, for `verified_extern`'s milestone 8) are this
+repository's too, but they are `lvcc`-only and never block a source
+exit or the `clang` handoff. For a unit both levels admit,
 the source certificate is shared; the guarantees differ in what is
 trusted and in what `lvcc` adds (a theorem about the checked image,
 with its own premises and its witnessed stack-fault outcome, *The
@@ -990,8 +993,10 @@ milestone named.
   milestones 1–4 start at once. The `c` parts wait on the C-level part
   of compiler milestone 14 (`CImplements`, `CallInTotal` and `c_exec`,
   which kim-em/lean-verified-c-compiler#261 asks to be published before
-  `toImage`) and on `lean-c-frontend` milestone 16. `toImage` is needed
-  only for the `lvcc` level, which is `verified_extern`'s concern.
+  `toImage`) and on `lean-c-frontend` milestone 16. `toImage`
+  (kim-em/lean-verified-c-compiler#293) is needed only for the `lvcc`
+  level: `verified_extern` binds it, and this repository's image exits
+  consume it.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
 - Requests follow the companion plans' *Coordination* rules: an issue in
   the producing repository titled `[from lean-ffi-proofs] ...`, labelled
@@ -1393,8 +1398,9 @@ Phases are those of the four-repository plan, shared with
      per call as `LeanFnSpec.of` requires (`RCBalanced`, the per-call
      ownership accounting, not only `RCSound`: an increment of a borrowed
      object that produces no reference fails it), in the source and the
-     image contracts alike, so only the functional result guarantee is
-     dropped, takes only the
+     image contracts alike (the functional result guarantee is dropped,
+     and so are totality and `reuses` claims without their own evidence,
+     below), takes only the
      traced out-of-memory ends bound specs permit, meets the
      allocation-lifetime postcondition, and that a normal
      return represents some value of the declared Lean type, at both levels,
@@ -1402,7 +1408,13 @@ Phases are those of the four-repository plan, shared with
      checked evidence shows that its weaker result contract preserves
      what those callers rely on (a caller can use the prototype to prove
      a `ByteArray.get` index in bounds, an erased proof the native
-     accessor relies on, which a different valid `Nat` result breaks),
+     accessor relies on, which a different valid `Nat` result breaks);
+     that evidence covers every use of the weakened result, transitively
+     through the Lean callers it escapes to (a wrapper that forwards the
+     result is covered only if its own callers are, or if it
+     re-establishes the original result contract before returning), and
+     a binding whose result can reach uses the evidence cannot cover is
+     refused,
      without its functional postcondition. Such an entry also loses
      the totality guarantee (termination under fair scheduling and
      runtime progress) and any `reuses` or no-allocation claim of its
