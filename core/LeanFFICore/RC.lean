@@ -63,9 +63,6 @@ def RcKind.logical : RcKind → Option Nat
   | .mt n => some n
   | _ => none
 
-/-- Counts that are never freed: persistent and sticky ones. -/
-def RcKind.neverFreed (k : RcKind) : Prop := k.logical = none
-
 /-! ## The count primitives
 
 `lean.h`'s count updates on a 32-bit `m_rc`, as functions on its value,
