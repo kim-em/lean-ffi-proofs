@@ -11,7 +11,9 @@ import LeanFFICore
 checks each runtime call against the model: counts against `incRefN`,
 `decRef` and `decRefCold`, `lean_alloc_ctor`'s header and padding word against
 `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
-`AllocObject`.
+`AllocObject`; deletions against `Deletion` and the free sizes of
+`FreeObject`; and copies against `CopySarray`, `CopyString`,
+`CopyExpandArray` and the `ensure_exclusive` contracts.
 -/
 
 open LeanFFI
@@ -27,6 +29,232 @@ def hexBytes (s : String) : Option (List UInt8) :=
   if s.length % 2 != 0 then none else
   (List.range (s.length / 2)).mapM fun i =>
     (hexVal ((s.drop (2 * i)).take 2).toString).map UInt8.ofNat
+
+/-! ## Graphs, deletions and copies -/
+
+/-- The model address of node `i` of a record. -/
+def nodeAddr (i : Nat) : Nat := 4096 * (i + 1)
+
+/-- A field: `nI` node `I`, `sW` the tagged scalar `W`. -/
+def parseField (s : String) : Option Nat :=
+  if s.startsWith "n" then (s.drop 1).toString.toNat?.map nodeAddr
+  else if s.startsWith "s" then hexVal (s.drop 1).toString
+  else none
+
+/-- The object a fixture builds for a node (contracts.c, `mk`): a
+constructor of tag 0 with its fields, an array, a byte array holding
+`abc` (up to its capacity), or the string `hi`. -/
+def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj :=
+  match kind with
+  | "c" => some (⟨rc, 0, fs.length, 0⟩, .ctor fs [])
+  | "a" => some (⟨rc, 0, 0, Layout.tagArray⟩, .array cap fs)
+  | "s" => some (⟨rc, 0, 1, Layout.tagScalarArray⟩, .sarray cap ([97, 98, 99].take cap))
+  | "t" => some (⟨rc, 0, 0, Layout.tagString⟩, .string cap 2 [104, 105])
+  | _ => none
+
+def parseNode (s : String) : Option Obj :=
+  match s.splitOn "." with
+  | k :: rc :: cap :: fs => do
+    let rc ← rc.toInt?
+    let cap ← hexVal cap
+    let fs ← fs.mapM parseField
+    nodeObj k rc cap fs
+  | _ => none
+
+/-- A `-`-or-`,`-separated list. -/
+def parseList {α : Type} (s : String) (f : String → Option α) : Option (List α) :=
+  if s == "-" then some [] else (s.splitOn ",").mapM f
+
+/-- A free: the node and the size passed to `mi_free_size` (`none` for
+`mi_free`). -/
+def parseFree (s : String) : Option (Nat × Option Nat) :=
+  match s.splitOn "." with
+  | [i, "-"] => i.toNat?.map (·, none)
+  | [i, sz] => do pure (← i.toNat?, some (← hexVal sz))
+  | _ => none
+
+/-- How the runtime frees an object's block (`FreeObject`, `MiFree`):
+`lean_free_small_object` (`mi_free`, no size) for a constructor, else
+`lean_dealloc` with the extent. -/
+def freeSize (o : Obj) : Option Nat :=
+  match o.2 with
+  | .ctor .. => none
+  | _ => some o.extent
+
+/-- Check a `del` record against `DropBy`: when the count primitive frees
+the root, the logged frees `F` must satisfy each field of `Deletion`
+(`lifo` by running `delLoop` itself)
+(the heap after is the logged counts of the other nodes) and each block
+must be freed with the size `FreeObject` gives; otherwise nothing is
+freed and the root's count is the primitive's. -/
+def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
+    (after : List (Nat × Int)) : Option String := Id.run do
+  let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  let a := nodeAddr 0
+  let some root := nodes.head? | return some "del: no nodes"
+  let f := if call == "cold" then decRefCold else decRef
+  if call == "cold" && !(root.1.rc == 1 || root.1.rc < 0) then
+    return some "del cold: outside DecRefColdPre"
+  let F := frees.map fun p => nodeAddr p.1
+  let rcAfter (i : Nat) : Option Int := (after.find? (·.1 == i)).map (·.2)
+  match f root.1.rc with
+  | some rc' =>
+    if !frees.isEmpty then return some "del: frees where the count survives"
+    if rcAfter 0 != some rc' then return some s!"del: root count {rcAfter 0}, model {rc'}"
+    return none
+  | none =>
+  unless F.Nodup do return some "del: a block freed twice"
+  unless F.head? == some a do return some "del: the first free is not the root"
+  -- the worklist's order (`Deletion.lifo`): `delLoop` runs once per free
+  let cnt₀ : Nat → Int := fun c => ((H c).map (·.1.rc)).getD 0
+  unless delLoop H (nodes.length + 1) cnt₀ a [] == some F do
+    return some s!"del: freed in the order {frees.map (·.1)}, the worklist's is {(delLoop H (nodes.length + 1) cnt₀ a []).map (·.map fun c => c / 4096 - 1)}"
+  for i in List.range F.length do
+    let c := F[i]!
+    let some o := H c | return some s!"del: freed a block that is not a node"
+    unless decN o.1.rc (edgesFrom H (F.take i) c + if c = a then 1 else 0) == none do
+      return some s!"del: node {c / 4096 - 1} freed before its drops exhaust its count"
+  for (i, sz) in frees do
+    let some o := nodes[i]? | return some "del: bad node"
+    unless sz == freeSize o do return some s!"del: node {i} freed with size {sz}, model {freeSize o}"
+  for i in List.range nodes.length do
+    let c := nodeAddr i
+    let o := nodes[i]!
+    if F.contains c then
+      if (rcAfter i).isSome then return some s!"del: node {i} freed and counted"
+    else
+      match decN o.1.rc (edgesFrom H F c), rcAfter i with
+      | some rc', some r => unless rc' == r do return some s!"del: node {i} count {r}, model {rc'}"
+      | none, _ => return some s!"del: node {i} survives, but its drops exhaust its count"
+      | some rc', none => return some s!"del: node {i} has no count, model {rc'}"
+  return none
+
+/-- The bytes `s` at `base`, then `extra`. -/
+def readerAt (base : Nat) (bs : List UInt8) : ByteReader := fun x =>
+  if base ≤ x then bs[x - base]? else none
+
+/-- Check the argument's fate after a copy: the drop `lean_dec` of a
+count `rc` (`DecRef`): freed with its size, or its new count. -/
+def checkDrop (what : String) (o : Obj) (frees inrc : String) : Option String :=
+  match decRef o.1.rc with
+  | some rc' => if frees == "-" && inrc == toString rc' then none
+    else some s!"{what}: argument {inrc} {frees}, model count {rc'}"
+  | none =>
+    let sz := match freeSize o with | some n => String.ofList (Nat.toDigits 16 n) | none => "-"
+    if inrc == "F" && frees == s!"0.{sz}" then none
+    else some s!"{what}: argument {inrc} {frees}, model freed with size {sz}"
+
+/-- Check a copy's argument bytes: `before`, its bytes before the call,
+must be `ObjAt` of the argument's object; when the argument survives
+beside a new result, `after`, its bytes after the call, must be the same
+apart from `m_rc` (the first four bytes) and `ObjAt` of the object at its
+new count `inrc`; otherwise `after` is `-`. The reader reads nothing but
+the bytes recorded (an array's element words included). -/
+def checkSource (what : String) (inp : Obj) (fresh inrc before after : String) :
+    Option String := Id.run do
+  if before.contains '?' || after.contains '?' then
+    return some s!"{what}: an unrecognized pointer in the argument's elements"
+  let some bb := hexBytes before | return some s!"{what}: bad argument bytes"
+  unless decide (ObjAt (readerAt 4096 bb) 4096 inp) do
+    return some s!"{what}: the argument is not ObjAt its bytes before the call"
+  let survives := inrc != "F" && fresh == "new"
+  if after == "-" then
+    return if survives then some s!"{what}: the surviving argument's bytes are missing" else none
+  unless survives do return some s!"{what}: argument bytes after the call, but it did not survive"
+  let some ab := hexBytes after | return some s!"{what}: bad argument bytes"
+  let some r := inrc.toInt? | return some s!"{what}: bad count {inrc}"
+  unless ab.length == bb.length && ab.drop 4 == bb.drop 4 do
+    return some s!"{what}: the surviving argument changed apart from m_rc"
+  unless decide (ObjAt (readerAt 4096 ab) 4096 ({ inp.1 with rc := r }, inp.2)) do
+    return some s!"{what}: the surviving argument is not ObjAt its bytes at count {r}"
+  return none
+
+/-- The capacity a copy call uses: the argument `cap` of
+`lean_copy_*_nonlinear` (CALL c), or, for `ensure_exclusive` (e), the
+source's own capacity, as `SarrayEnsureExclusive`, `StringEnsureExclusive`
+and `ArrayEnsureExclusive` say (whatever the record reports). -/
+def copyCap (call : String) (cap0 cap : Nat) : Nat := if call == "e" then cap0 else cap
+
+/-- A byte-array or string copy record, against the contracts: when
+`ensure_exclusive` meets an exclusive argument (`rc = 1`), the result is
+the argument, holding what was built (`ObjAt` of the argument's object),
+with nothing freed; otherwise the result is new, `ObjAt` of the copy
+object at the contract's capacity, and the argument is dropped as
+`DecRef` says. The argument's bytes are checked by `checkSource`. -/
+def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat)
+    (fresh res frees inrc before after : String) : Option String := Id.run do
+  let what := s!"copy {k} {call} {rc}"
+  let cap := copyCap call cap0 cap
+  let (inp, out) : Obj × Obj :=
+    if k == "s" then
+      let h : ObjHdr := ⟨rc, 0, other, Layout.tagScalarArray⟩
+      let data := (List.range sz).map fun i => UInt8.ofNat (37 * i + 5)
+      ((h, .sarray cap0 data), copySarrayObj h cap data)
+    else
+      let h : ObjHdr := ⟨rc, 0, other, Layout.tagString⟩
+      let data := (List.range (sz - 1)).map fun i => UInt8.ofNat (97 + i)
+      ((h, .string cap0 (sz - 1) data), copyStringObj h cap (sz - 1) data)
+  if let some e := checkSource what inp fresh inrc before after then return some e
+  let some bs := hexBytes res | return some s!"{what}: bad bytes"
+  let rd := readerAt 4096 bs
+  if call == "e" && rc == 1 then
+    unless fresh == "same" && frees == "-" && inrc == "1" do
+      return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
+    unless decide (ObjAt rd 4096 inp) do return some s!"{what}: the argument changed"
+    return none
+  unless fresh == "new" do return some s!"{what}: not copied"
+  unless decide (ObjAt rd 4096 out) do
+    return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
+  checkDrop what inp frees inrc
+
+/-- An array copy record, against `CopyExpandArray` and
+`ArrayEnsureExclusive`: the element counts observed must be exactly
+those of the distinct object elements; the result's header, sizes and
+elements are `ObjAt` of the argument (exclusive `ensure_exclusive`,
+unchanged) or of the copy at the contract's capacity; an exclusive
+argument's elements move and its block is freed with its extent,
+otherwise each element gets one increment per occurrence and the
+argument is dropped; when that drop frees it (a multi-threaded count of
+one), its deletion then drops each element once per occurrence. The
+argument's bytes are checked by `checkSource`. The recorded bytes hold
+every element word, a node's address written as `nodeAddr` of its
+number, and are read as they are: nothing is filled in. An element
+count `none` is a freed element. -/
+def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elems : List Nat)
+    (fresh res same frees inrc : String) (ercs : List (Nat × Int × Option Int)) (before after : String) :
+    Option String := Id.run do
+  let what := s!"carray {call} {rc}"
+  let h : ObjHdr := ⟨rc, 0, other, Layout.tagArray⟩
+  let inp : Obj := (h, .array cap0 elems)
+  let objIds := ((elems.filter fun w => !decide (IsScalar w)).map fun w => w / 4096 - 1).eraseDups
+  unless objIds.mergeSort (· ≤ ·) == (ercs.map (·.1)).mergeSort (· ≤ ·) do
+    return some s!"{what}: counts observed for {ercs.map (·.1)}, object elements {objIds}"
+  let unchanged := ercs.all fun (_, b, a) => some b == a
+  if let some e := checkSource what inp fresh inrc before after then return some e
+  if res.contains '?' then return some s!"{what}: an unrecognized pointer in the result's elements"
+  let some bs := hexBytes res | return some s!"{what}: bad bytes"
+  unless same == "1" do return some s!"{what}: the result's elements are not the argument's"
+  let rd := readerAt 4096 bs
+  if call == "e" && rc == 1 then
+    unless fresh == "same" && frees == "-" && inrc == "1" && unchanged do
+      return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
+    unless decide (ObjAt rd 4096 inp) do return some s!"{what}: the argument changed"
+    return none
+  unless fresh == "new" do return some s!"{what}: not copied"
+  let out := copyArrayObj h (expandCap cap0 (call == "c" && exp)) elems
+  unless decide (ObjAt rd 4096 out) do
+    return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
+  if rc == 1 then
+    -- the elements' references move to the copy; `a`'s block is freed
+    let sz := String.ofList (Nat.toDigits 16 inp.extent)
+    return if frees == s!"0.{sz}" && inrc == "F" && unchanged then none
+      else some s!"{what}: exclusive argument {inrc} {frees}"
+  for (i, b, a) in ercs do
+    let k := elems.count (nodeAddr i)
+    let model := if (decRef rc).isNone then decN (incIter b k) k else some (incIter b k)
+    unless a == model do
+      return some s!"{what}: element {i} count {a}, model {model}"
+  checkDrop what inp frees inrc
 
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
@@ -67,6 +295,37 @@ def checkLine (line : String) : Option String :=
     match hexVal w with
     | some w => if decide (IsScalar w) then none else some s!"incscalar {w}: not a tagged scalar"
     | none => some s!"bad line {line}"
+  | ["del", call, nodes, frees, after] =>
+    match parseList nodes parseNode, parseList frees parseFree,
+      parseList after fun s => match s.splitOn "." with
+        | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
+        | _ => none with
+    | some nodes, some frees, some after => checkDel call nodes frees after
+    | _, _, _ => some s!"bad line {line}"
+  | ["copy", k, call, rc, other, cap0, sz, cap, fresh, res, frees, inrc, before, after] =>
+    match rc.toInt?, hexVal other, hexVal cap0, hexVal sz, hexVal cap with
+    | some rc, some other, some cap0, some sz, some cap =>
+      checkCopy k call rc other cap0 sz cap fresh res frees inrc before after
+    | _, _, _, _, _ => some s!"bad line {line}"
+  | ["carray", call, rc, other, cap0, exp, elems, fresh, res, same, frees, inrc, ercs, before,
+      after] =>
+    match rc.toInt?, hexVal other, hexVal cap0, parseList elems parseField,
+      parseList ercs fun s => match s.splitOn "." with
+        | [i, b, "F"] => do pure (← i.toNat?, ← b.toInt?, none)
+        | [i, b, a] => do pure (← i.toNat?, ← b.toInt?, some (← a.toInt?))
+        | _ => none with
+    | some rc, some other, some cap0, some elems, some ercs =>
+      checkCArray call rc other cap0 (exp == "1") elems fresh res same frees inrc ercs before after
+    | _, _, _, _, _ => some s!"bad line {line}"
+  | ["fobj", k, n, frees] =>
+    match hexVal n, parseList frees parseFree with
+    | some n, some [(0, sz)] =>
+      let fields := if k == "c" then (List.range n).map box else []
+      match nodeObj k 1 (if k == "c" then 0 else n) fields with
+      | some o => if sz == freeSize o then none
+        else some s!"fobj {k} {n}: size {sz}, model {freeSize o}"
+      | none => some s!"bad line {line}"
+    | _, _ => some s!"bad line {line}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -75,7 +334,8 @@ kind, and a padded constructor allocated in poisoned, reused storage. -/
 def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
-  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6)] do
+  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
+      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -88,6 +348,20 @@ def coverage (lines : List String) : List String := Id.run do
     | _ => false
   if (poisoned true).isEmpty then bad := bad ++ ["no small padded constructor in reused poisoned storage"]
   if (poisoned false).isEmpty then bad := bad ++ ["no large padded constructor in reused poisoned storage"]
+  -- deletions through both entry points, with a multi-threaded root, and
+  -- copies whose argument is freed, among them array copies whose
+  -- argument's deletion drops its elements, one of them from just above
+  -- the sticky-drop threshold
+  for p in ["del dec c.-1.", "del cold c.1.", "del cold a.-1.", "copy s c 1 ", "copy t e -1 ",
+      "carray c 1 ", "carray e 1 ", "carray c -1 0 4 0 n1", "carray e -1 0 5 0 n1",
+      "carray c -1 0 6 0 n1", "carray e -1 0 6 0 n1"] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- a final multi-threaded array copy whose repeated element starts just
+  -- above the sticky-drop threshold
+  for c in ["c", "e"] do
+    unless lines.any fun l => l.startsWith s!"carray {c} -1 0 6 0 n1,s3,n1,n2 " &&
+        ((l.splitOn " ")[12]?.any (·.startsWith s!"1.{Layout.rcStickyDrop + 1}.")) do
+      bad := bad ++ [s!"no carray {c} -1 record with an element at the sticky-drop threshold"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

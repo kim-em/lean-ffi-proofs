@@ -179,8 +179,9 @@ for m in payload size cssz pointer tag rec-tag nul scalar; do
 done
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
-"$tc/bin/leanc" "$work/contracts.o" -o "$work/contracts"
-"$work/contracts" > "$work/contracts.txt"
+"$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts"
+# The copies need LEAN_ABORT_ON_NONLINEAR unset (PLAN.md, *The trust story*).
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts" > "$work/contracts.txt"
 lake build contractcheck >/dev/null
 .lake/build/bin/contractcheck "$work/contracts.txt"
 # A wrong count must be reported.
@@ -189,6 +190,75 @@ cmp -s "$work/contracts.txt" "$work/contracts-mut.txt" && { echo "contracts self
 if .lake/build/bin/contractcheck "$work/contracts-mut.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a wrong count was not reported"; exit 1
 fi
+# Milestone 4: a wrong deletion, free size, copy or element count must be
+# reported. Each mutation edits the first record matching its prefix.
+python3 -I - "$work" <<'PY'
+import sys
+work = sys.argv[1]
+lines = open(f"{work}/contracts.txt").read().split("\n")
+def mutate(name, prefix, f):
+    out, done = [], False
+    for l in lines:
+        if not done and l.startswith(prefix):
+            m = f(l); assert m != l, name; l = m; done = True
+        out.append(l)
+    assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+def field(i, g):
+    return lambda l: " ".join(g(p) if j == i else p for j, p in enumerate(l.split(" ")))
+# a survivor's count, the free order (the shared node before its second
+# drop), a free size, a node left unfreed, the copy's bytes, an element's
+# count, and lean_free_object's size
+mutate("survivor", "del dec c.1.0.n1.n2.s5", field(4, lambda p: p.replace("1.1", "1.2")))
+mutate("order", "del dec c.1.0.n1.n2,c.1.0.n3", field(3, lambda p: "0.-,2.-,3.-,1.-,4.1b"))
+mutate("size", "del dec c.1.0.n1.n2.s5", field(3, lambda p: p.replace("2.20", "2.28")))
+mutate("unfreed", "del dec a.1.3", field(3, lambda p: p.rsplit(",", 1)[0]))
+mutate("copybytes", "copy s c 2 1 ", field(9, lambda p: p[:-2] + "00"))
+mutate("elemcount", "carray c 2 ", field(12, lambda p: p.replace("1.2.4", "1.2.3")))
+mutate("fobj", "fobj s 7", field(3, lambda p: "0.20"))
+# the diamond's siblings popped in field order rather than the
+# worklist's LIFO order, a shared array's element counts left out, an
+# ensure_exclusive copy at another capacity than the source's (record and
+# header both changed), and a reused argument whose payload changed
+mutate("sibling", "del dec c.1.0.n1.n2,c.1.0.n3", field(3, lambda p: "0.-,1.-,2.-,3.-,4.1b"))
+mutate("noercs", "carray c 2 ", field(12, lambda p: "-"))
+def cap7(l):
+    p = l.split(" "); p[7] = "7"; p[9] = p[9][:32] + "07" + p[9][34:]; return " ".join(p)
+mutate("ensurecap", "copy s e 2 ", cap7)
+mutate("reuse", "copy s e 1 ", field(9, lambda p: p[:-2] + "00"))
+# a byte flipped in a surviving argument's payload, or in a surviving
+# array argument's element, after the copy; and the element counts of a
+# multi-threaded final array copy without its deletion's drops
+def flip(p):
+    return p[:-2] + ("%02x" % (int(p[-2:], 16) ^ 1))
+mutate("srcbyte", "copy s c 2 ", field(13, flip))
+mutate("srcelem", "carray c 2 0 4 0 ", field(14, lambda p: p[:-16] + flip(p[-16:-14]) + p[-14:]))
+mutate("mtelems", "carray c -1 0 4 0 n1", field(12, lambda p: "1.2.4,2.3.4"))
+# a surviving array argument's snapshots both cut to their headers, and a
+# final multi-threaded array copy that moves its element references (no
+# increments, no drops) from an element just above the sticky-drop
+# threshold
+def heads(l):
+    p = l.split(" "); p[13] = p[13][:48]; p[14] = p[14][:48]; return " ".join(p)
+mutate("truncate", "carray c 2 0 4 0 ", heads)
+mutate("move", "carray c -1 0 6 0 ",
+       field(12, lambda p: ",".join(e.rsplit(".", 1)[0] + "." + e.split(".")[1] for e in p.split(","))))
+PY
+for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
+    srcbyte srcelem mtelems truncate move; do
+  if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
+    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+done
+# A raw word in a surviving array argument equal to a node's checker
+# address must be reported, not taken for that node.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_RAWSLOT -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-raw.o"
+"$tc/bin/leanc" "$work/contracts-raw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-raw"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-raw" > "$work/contracts-raw.txt"
+cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self-test: the raw-slot mutation changed nothing"; exit 1; }
+if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: the raw-slot mutation was not reported"; exit 1
+fi
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
-echo "fixtures self-test: corruptions reported, m_rc ignored"
+echo "fixtures self-test: corruptions and contract mutations reported, m_rc ignored"

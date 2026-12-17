@@ -19,6 +19,34 @@ Output, one record per line, numbers in hex (counts as signed decimal):
   object SZ CSSZ        lean_alloc_object(SZ): m_cs_sz
   incscalar W           lean_inc on the tagged scalar W returned (the
                         `Inc` contract's no-op arm)
+  del CALL NODES FREES AFTER   lean_dec_ref (CALL dec) or lean_dec_ref_cold
+        (cold) of node 0 of a graph. NODES: `,`-separated K.RC.CAP.F..., K
+        the kind (c constructor, a array, s byte array, t string), CAP the
+        capacity (0 for a constructor), F a field: nI node I or sW the
+        tagged scalar W. FREES: the blocks freed, in order, as I.SZ (SZ the
+        size passed to mi_free_size, - for mi_free). AFTER: I.RC for every
+        node not freed. An empty list is -.
+  copy K CALL RC OTHER CAP0 SZ CAP NEW RES FREES INRC   a copy of a byte
+        array (K s) or string (K t) with RC, m_other OTHER, capacity CAP0
+        and m_size SZ: CALL c is lean_copy_*_nonlinear(o, CAP), e
+        lean_*_ensure_exclusive(o). NEW: `new`, or `same` when the result
+        is the argument. RES: the result's header, sizes and data bytes
+        after the call. FREES as for del, node 0 the argument; INRC its
+        count after, or F when freed. BEFORE: the argument's header,
+        sizes and data bytes before the call; AFTER: the same bytes after
+        it when the argument survives beside a new result, otherwise -.
+  carray CALL RC OTHER CAP0 EXP ELEMS NEW RES SAME FREES INRC ERCS
+        likewise for lean_copy_expand_array_nonlinear(a, EXP) (CALL c) and
+        lean_ensure_exclusive_array (e) on an array with elements ELEMS
+        (fields as for del, nodes 1...). RES is the result's first 24
+        bytes and its elements, each word that is node I's address
+        printed as 4096 * (I + 1); SAME whether its elements are the
+        argument's before the call (1). FREES as for del, node 0 the
+        argument. ERCS: I.BEFORE.AFTER for each element node, AFTER F when
+        it was freed. BEFORE and AFTER as for copy, the argument's first
+        24 bytes and its elements, printed as RES.
+  fobj K N SZ           lean_free_object of a kind K (as for del) of N
+        fields or capacity N: SZ as in FREES
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -31,6 +59,230 @@ void lean_initialize_runtime_module(void);
 
 static void hex(const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) printf("%02x", ((const unsigned char *)p)[i]);
+}
+
+/* The frees the runtime makes, through the linker's --wrap: each call to
+   mi_free or mi_free_size from the runtime library is logged while
+   `logging` is set. Addresses are kept as integers, saved before the
+   free ends the block's lifetime, and compared only as integers. */
+void __real_mi_free(void *p);
+void __real_mi_free_size(void *p, size_t n);
+enum { MAXLOG = 64 };
+static int logging, nlog;
+static uintptr_t logp[MAXLOG];
+static long long logsz[MAXLOG];
+static void note(void *p, long long n) {
+    if (logging && nlog < MAXLOG) { logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++; }
+}
+/* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
+   inner call is the same free, and is not logged again. */
+static int inner;
+void __wrap_mi_free(void *p) { if (!inner) note(p, -1); __real_mi_free(p); }
+void __wrap_mi_free_size(void *p, size_t n) {
+    note(p, (long long)n);
+    inner = 1; __real_mi_free_size(p, n); inner = 0;
+}
+
+/* Print the logged frees as I.SZ, I the index of the block in `addrs`
+   (the objects' addresses, saved before the call). */
+static void frees(const uintptr_t *addrs, int n) {
+    if (nlog == 0) { printf(" -"); return; }
+    for (int i = 0; i < nlog; i++) {
+        int k = -1;
+        for (int j = 0; j < n; j++) if (addrs[j] == logp[i]) k = j;
+        printf("%s", i ? "," : " ");
+        if (k < 0) printf("?"); else printf("%d", k);
+        if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
+    }
+}
+
+static int was_freed(uintptr_t a) {
+    for (int i = 0; i < nlog; i++) if (logp[i] == a) return 1;
+    return 0;
+}
+
+/* A graph node: kind, count, capacity and fields (>= 0 a node, < 0 the
+   tagged scalar -f). */
+typedef struct { char kind; int rc; unsigned cap; int nf; long long f[4]; } node;
+
+static lean_object *mk(char kind, unsigned nf, unsigned cap) {
+    switch (kind) {
+    case 'c': return lean_alloc_ctor(0, nf, 0);
+    case 'a': return lean_alloc_array(nf, cap);
+    case 's': {
+        size_t sz = cap < 3 ? cap : 3;
+        lean_object *o = lean_alloc_sarray(1, sz, cap);
+        memcpy(lean_sarray_cptr(o), "abc", sz);
+        return o;
+    }
+    default: {
+        lean_object *o = lean_alloc_string(3, cap, 2);
+        memcpy((char *)lean_string_cstr(o), "hi", 3);
+        return o;
+    }
+    }
+}
+
+static void graph(const char *call, const node *g, int n) {
+    lean_object *objs[8];
+    uintptr_t addrs[8];
+    for (int i = 0; i < n; i++) { objs[i] = mk(g[i].kind, g[i].nf, g[i].cap); addrs[i] = (uintptr_t)objs[i]; }
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < g[i].nf; j++) {
+            lean_object *w = g[i].f[j] >= 0 ? objs[g[i].f[j]] : (lean_object *)(size_t)(-g[i].f[j]);
+            if (g[i].kind == 'c') lean_ctor_set(objs[i], j, w);
+            else lean_array_set_core(objs[i], j, w);
+        }
+        objs[i]->m_rc = g[i].rc;
+    }
+    printf("del %s ", call);
+    for (int i = 0; i < n; i++) {
+        printf("%s%c.%d.%x", i ? "," : "", g[i].kind, g[i].rc, g[i].cap);
+        for (int j = 0; j < g[i].nf; j++) {
+            if (g[i].f[j] >= 0) printf(".n%lld", g[i].f[j]); else printf(".s%llx", -g[i].f[j]);
+        }
+    }
+    nlog = 0; logging = 1;
+    if (call[0] == 'd') lean_dec_ref(objs[0]); else lean_dec_ref_cold(objs[0]);
+    logging = 0;
+    frees(addrs, n);
+    int any = 0;
+    for (int i = 0; i < n; i++) {
+        if (was_freed(addrs[i])) continue;
+        /* not freed: the object is still live, so its pointer is valid */
+        printf("%s%d.%d", any ? "," : " ", i, objs[i]->m_rc);
+        any = 1;
+    }
+    if (!any) printf(" -");
+    printf("\n");
+}
+
+static void hexobj(lean_object *o, size_t n) { printf(" "); hex(o, n); }
+
+/* A byte array (K s) or string (K t) copy. The result's bytes (header,
+   sizes, data) are printed whether it is new or the argument (`same`),
+   so that a reused argument is checked against what was built. */
+static void copy(char k, char call, int rc, int mark, unsigned cap0, unsigned cap) {
+    lean_object *o;
+    size_t sz;
+    if (k == 's') {
+        sz = cap0 < 5 ? cap0 : 5;
+        o = lean_alloc_sarray(1, sz, cap0);
+        for (size_t i = 0; i < sz; i++) lean_sarray_cptr(o)[i] = (uint8_t)(37 * i + 5);
+        if (mark) lean_sarray_mark_linear_core(o);
+    } else {
+        sz = cap0 < 5 ? cap0 : 5;
+        o = lean_alloc_string(sz, cap0, sz - 1);
+        for (size_t i = 0; i + 1 < sz; i++) ((char *)lean_string_cstr(o))[i] = (char)('a' + i);
+        ((char *)lean_string_cstr(o))[sz - 1] = 0;
+        if (mark) lean_string_mark_linear_core(o);
+    }
+    o->m_rc = rc;
+    unsigned other = o->m_other;
+    uintptr_t ain = (uintptr_t)o;
+    size_t on = (k == 's' ? sizeof(lean_sarray_object) : sizeof(lean_string_object)) + sz;
+    unsigned char snap[64];
+    memcpy(snap, o, on);
+    nlog = 0; logging = 1;
+    lean_object *r;
+    if (k == 's') r = call == 'c' ? lean_copy_sarray_nonlinear(o, cap) : lean_sarray_ensure_exclusive(o);
+    else r = call == 'c' ? lean_copy_string_nonlinear(o, cap) : lean_string_ensure_exclusive(o);
+    logging = 0;
+    int same = (uintptr_t)r == ain;
+    printf("copy %c %c %d %x %x %zx %x %s", k, call, rc, other, cap0, sz, call == 'c' ? cap : cap0,
+           same ? "same" : "new");
+    hexobj(r, on);
+    frees(&ain, 1);
+    int live = !was_freed(ain);
+    if (live) printf(" %d", o->m_rc); else printf(" F");
+    hexobj((lean_object *)snap, on);
+    if (live && !same) hexobj(o, on); else printf(" -");
+    printf("\n");
+}
+
+/* An array's bytes: its first 24 bytes, then its `n` element words, each
+   word that is the address of a node I (saved before the call) printed
+   as that node's address in the checker's numbering, 4096 * (I + 1), a
+   tagged scalar (odd) as it is, and any other word as `?`, which no
+   checker reading accepts. */
+static void hexarray(const unsigned char *p, int n, const uintptr_t *addrs, int nn) {
+    printf(" ");
+    hex(p, sizeof(lean_array_object));
+    for (int j = 0; j < n; j++) {
+        uintptr_t w;
+        memcpy(&w, p + sizeof(lean_array_object) + (size_t)j * sizeof(w), sizeof(w));
+        int known = (w & 1) != 0;
+        for (int i = 1; !known && i < nn; i++)
+            if (w == addrs[i]) { w = 4096 * (uintptr_t)(i + 1); known = 1; }
+        if (known) hex(&w, sizeof(w)); else printf("?");
+    }
+}
+
+/* An array copy, its elements given as for `graph` (nodes 1...), node I
+   at count 1 + I, or node 1 at `c1` when it is nonzero. The result's
+   bytes and its elements are printed, and whether its elements are the
+   argument's before the call (1), whether it is new or the argument.
+   The nodes' addresses are saved before the call, and a node's count is
+   read after it only if the free log does not show it freed. */
+static void carray(char call, int rc, int mark, unsigned cap0, int exp, const long long *el, int n,
+                   int c1) {
+    lean_object *objs[8];
+    uintptr_t addrs[8];
+    int nn = 1;
+    for (int j = 0; j < n; j++) if (el[j] >= 0 && el[j] + 1 > nn) nn = (int)el[j] + 1;
+    for (int i = 1; i < nn; i++) {
+        objs[i] = lean_alloc_ctor(0, 0, 0);
+        objs[i]->m_rc = i == 1 && c1 ? c1 : 1 + i;
+        addrs[i] = (uintptr_t)objs[i];
+    }
+    lean_object *a = lean_alloc_array(n, cap0);
+    objs[0] = a;
+    for (int j = 0; j < n; j++)
+        lean_array_set_core(a, j, el[j] >= 0 ? objs[el[j]] : (lean_object *)(size_t)(-el[j]));
+    if (mark) lean_array_mark_linear_core(a);
+    a->m_rc = rc;
+    unsigned other = a->m_other;
+    int before[8];
+    for (int i = 1; i < nn; i++) before[i] = objs[i]->m_rc;
+    uintptr_t elems[8];
+    for (int j = 0; j < n; j++) elems[j] = (uintptr_t)lean_array_get_core(a, j);
+    uintptr_t ain = (uintptr_t)a;
+    addrs[0] = ain;
+    size_t an = sizeof(lean_array_object) + (size_t)n * sizeof(lean_object *);
+    unsigned char snap[128];
+    memcpy(snap, a, an);
+    nlog = 0; logging = 1;
+    lean_object *r = call == 'c' ? lean_copy_expand_array_nonlinear(a, exp) : lean_ensure_exclusive_array(a);
+    logging = 0;
+#ifdef MUTATE_RAWSLOT
+    /* fixtures.sh's self-test: a surviving argument's first slot
+       overwritten with a raw word equal to a node's checker address */
+    if (!was_freed(ain) && (uintptr_t)r != ain && n > 0)
+        lean_array_set_core(a, 0, (lean_object *)(uintptr_t)0x2000);
+#endif
+    printf("carray %c %d %x %x %d ", call, rc, other, cap0, call == 'c' ? exp : 0);
+    for (int j = 0; j < n; j++) {
+        if (el[j] >= 0) printf("%sn%lld", j ? "," : "", el[j]); else printf("%ss%llx", j ? "," : "", -el[j]);
+    }
+    if (n == 0) printf("-");
+    printf(" %s", (uintptr_t)r == ain ? "same" : "new");
+    /* the result's elements are read only when its size is the one
+       expected, compared as a size_t; otherwise only its header */
+    int same = lean_array_size(r) == (size_t)n;
+    for (int j = 0; same && j < n; j++) same = (uintptr_t)lean_array_get_core(r, j) == elems[j];
+    hexarray((const unsigned char *)r, lean_array_size(r) == (size_t)n ? n : 0, addrs, nn);
+    printf(" %d", same);
+    frees(addrs, nn);
+    int live = !was_freed(ain);
+    if (live) printf(" %d", a->m_rc); else printf(" F");
+    if (nn == 1) printf(" -");
+    for (int i = 1; i < nn; i++) {
+        printf("%s%d.%d.", i > 1 ? "," : " ", i, before[i]);
+        if (was_freed(addrs[i])) printf("F"); else printf("%d", objs[i]->m_rc);
+    }
+    hexarray(snap, n, addrs, nn);
+    if (live && (uintptr_t)r != ain) hexarray((const unsigned char *)a, n, addrs, nn); else printf(" -");
+    printf("\n");
 }
 
 int main(void) {
@@ -114,6 +366,72 @@ int main(void) {
     for (size_t i = 0; i < sizeof scalars / sizeof scalars[0]; i++) {
         lean_inc((lean_object *)scalars[i]);
         printf("incscalar %zx\n", scalars[i]);
+    }
+    /* Deletions: node 0 is the root. */
+    const int MT1 = -1, STICKY = INT_MIN + 0x10000000 + 5;
+    { node g[] = {{'c', 1, 0, 0, {0}}}; graph("dec", g, 1); }
+    { node g[] = {{'c', 1, 0, 3, {1, 2, -5}}, {'c', 2, 0, 0, {0}}, {'s', 1, 8, 0, {0}}};
+      graph("dec", g, 3); }
+    { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 1, 0, 1, {2}}, {'a', 1, 4, 2, {3, 3}},
+                  {'t', 3, 6, 0, {0}}}; graph("dec", g, 4); }
+    { node g[] = {{'a', 1, 3, 3, {1, 1, -1}}, {'c', 2, 0, 1, {2}}, {'t', 1, 10, 0, {0}}};
+      graph("dec", g, 3); }
+    /* a diamond: the shared node is freed after its second drop */
+    { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 1, 0, 1, {3}}, {'c', 1, 0, 1, {3}},
+                  {'c', 2, 0, 1, {4}}, {'s', 1, 3, 0, {0}}}; graph("dec", g, 5); }
+    /* persistent and sticky children are untouched */
+    { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 0, 0, 0, {0}}, {'c', STICKY, 0, 0, {0}}};
+      graph("dec", g, 3); }
+    /* multi-threaded counts, stored negated */
+    { node g[] = {{'c', MT1, 0, 2, {1, 2}}, {'c', -3, 0, 0, {0}}, {'c', MT1, 0, 1, {3}},
+                  {'a', 1, 1, 1, {-7}}}; graph("dec", g, 4); }
+    { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 1, 0, 0, {0}}}; graph("cold", g, 2); }
+    { node g[] = {{'a', MT1, 2, 2, {1, 2}}, {'t', -2, 4, 0, {0}}, {'s', 1, 0, 0, {0}}};
+      graph("cold", g, 3); }
+    /* a cycle the drop does not free: node 1 and 2 refer to each other */
+    { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 2, 0, 1, {2}}, {'c', 1, 0, 1, {1}}};
+      graph("dec", g, 3); }
+    /* Copies: the argument shared (counts 2, -2, 0), exclusive (1) and
+       multi-threaded with one reference (-1, freed after the copy). */
+    static const int crc[] = {2, -2, 0, 1, MT1};
+    for (size_t i = 0; i < sizeof crc / sizeof crc[0]; i++) {
+        copy('s', 'c', crc[i], 0, 5, 9);
+        copy('s', 'c', crc[i], 1, 8, 8);
+        copy('s', 'e', crc[i], 0, 6, 0);
+        copy('t', 'c', crc[i], 0, 6, 11);
+        copy('t', 'c', crc[i], 1, 5, 5);
+        copy('t', 'e', crc[i], 0, 7, 0);
+    }
+    static const int arc[] = {2, -2, 0, 1, MT1};
+    static const long long els[] = {1, -3, 1, 2};
+    for (size_t i = 0; i < sizeof arc / sizeof arc[0]; i++) {
+        carray('c', arc[i], 0, 4, 0, els, 4, 0);
+        carray('c', arc[i], 1, 4, 1, els, 3, 0);
+        carray('c', arc[i], 0, 0, 1, els, 0, 0);
+        carray('e', arc[i], 0, 5, 0, els, 4, 0);
+    }
+    /* A final multi-threaded copy whose repeated element starts just
+       above LEAN_RC_STICKY_DROP: its increments enter the sticky band and
+       the deletion's drops leave it there, so the count tells this path
+       apart from a move of the references without increments or drops. */
+    carray('c', MT1, 0, 6, 0, els, 4, LEAN_RC_STICKY_DROP + 1);
+    carray('e', MT1, 0, 6, 0, els, 4, LEAN_RC_STICKY_DROP + 1);
+    /* lean_free_object of each contracted kind */
+    static const struct { char k; unsigned n; } fo[] = {{'c', 0}, {'c', 3}, {'a', 0}, {'a', 5},
+        {'s', 7}, {'s', 16}, {'t', 4}, {'t', 9}};
+    for (size_t i = 0; i < sizeof fo / sizeof fo[0]; i++) {
+        /* a constructor of n fields, or an empty array, or a byte array or
+           string of capacity n (at least 3, for "hi" and its NUL) */
+        lean_object *o = mk(fo[i].k, fo[i].k == 'c' ? fo[i].n : 0, fo[i].k == 'c' ? 0 : fo[i].n);
+        if (fo[i].k == 'c')
+            for (unsigned j = 0; j < fo[i].n; j++) lean_ctor_set(o, j, lean_box(j));
+        uintptr_t oa = (uintptr_t)o;
+        nlog = 0; logging = 1;
+        lean_free_object(o);
+        logging = 0;
+        printf("fobj %c %x", fo[i].k, fo[i].n);
+        frees(&oa, 1);
+        printf("\n");
     }
     return 0;
 }

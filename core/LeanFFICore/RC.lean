@@ -121,6 +121,20 @@ def decRef (rc : Int) : Option Int :=
   else if rc ≠ 0 then decRefCold rc
   else some rc
 
+/-- `k` successive drops (`lean_dec_ref`, and the deletion loop's `dec`,
+which has the same arms): the count they leave, or `none` once one of
+them frees the object. A freed object is not dropped again. -/
+def decN (rc : Int) : Nat → Option Int
+  | 0 => some rc
+  | k + 1 => (decN rc k).bind decRef
+
+/-- `m` successive `lean_inc_ref` calls (`lean_copy_expand_array`'s
+`lean_inc` of each element). Not `incRefN rc m`, which wraps once rather
+than saturating step by step. -/
+def incIter (rc : Int) : Nat → Int
+  | 0 => rc
+  | m + 1 => incRefN (incIter rc m) 1
+
 theorem incRefN_st {rc : Int} {n : Nat} (h0 : 0 < rc) (hn : n ≤ Layout.rcIncMax)
     (hm : rc + n ≤ Layout.intMax) : incRefN rc n = rc + n := by
   have hn' : ¬ n > Layout.rcIncMax := by omega
@@ -248,6 +262,20 @@ the heap plus the references `ext` held outside it. Multi-threaded
 counts are milestone 4's (the shared-count invariant). -/
 def RCSound (H : LeanHeap) (ext : Nat → Nat) : Prop :=
   ∃ S, Support H S ∧ ∀ a o n, H a = some o → rcKind o.1.rc = .st n →
+    edgesFrom H S a + ext a ≤ n
+
+/-- `RCSound` extended to multi-threaded objects (PLAN.md, `lean_dec_ref_cold`
+contract, *pre*): every object with a tracked count, single-threaded or
+multi-threaded above the drop band, counts at least its references in
+the heap and those `ext` held outside it. For a multi-threaded object
+this is the shared-count invariant at a sequential entry with no
+transfer in flight on it: the other threads' references only add to the
+count. The ledger's entries for transfers in flight (an edge written
+before its increment) are milestone 4's open item (PLAN.md, *Open for
+the implementing PRs*); until it is settled, this form assumes none on
+the objects a call reaches. -/
+def RCSoundMT (H : LeanHeap) (ext : Nat → Nat) : Prop :=
+  ∃ S, Support H S ∧ ∀ a o n, H a = some o → (rcKind o.1.rc).logical = some n →
     edgesFrom H S a + ext a ≤ n
 
 /-- How a count may move by the signed change `d` in its references, as
