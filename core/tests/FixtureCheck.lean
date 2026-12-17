@@ -28,7 +28,8 @@ structure DObj where
   addr : Nat
   size : Nat
   scalars : Nat
-  bytes : Array UInt8
+  /-- The dumped bytes; `none` for one the dumper did not read. -/
+  bytes : Array (Option UInt8)
 
 structure Fixture where
   name : String
@@ -41,13 +42,14 @@ def hexVal (s : String) : Option Nat :=
     else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
     else none) (some 0)
 
-def hexBytes (s : String) : Option (Array UInt8) := Id.run do
+def hexBytes (s : String) : Option (Array (Option UInt8)) := Id.run do
   let cs := s.toList.toArray
   if cs.size % 2 != 0 then return none
   let mut out := #[]
   for i in [0:cs.size / 2] do
+    if cs[2*i]! == '-' && cs[2*i+1]! == '-' then out := out.push none; continue
     let some v := hexVal (String.ofList [cs[2*i]!, cs[2*i+1]!]) | return none
-    out := out.push (UInt8.ofNat v)
+    out := out.push (some (UInt8.ofNat v))
   return some out
 
 def parse (text : String) : Except String (List Fixture) := do
@@ -69,14 +71,13 @@ def parse (text : String) : Except String (List Fixture) := do
 
 /-- The dumped bytes: each object's salient bytes, and nothing else. -/
 def reader (objs : List DObj) : ByteReader := fun a =>
-  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then o.bytes[a - o.addr]? else none
+  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none
 
 /-- Decode an object from its dumped bytes, as the runtime lays it out. -/
 def decode (o : DObj) : Option Obj := do
-  let le (off n : Nat) : Option Nat :=
-    if off + n ≤ o.bytes.size then some (ofLeBytes (o.bytes.extract off (off + n)).toList) else none
   let slice (a b : Nat) : Option (List UInt8) :=
-    if a ≤ b ∧ b ≤ o.bytes.size then some (o.bytes.extract a b).toList else none
+    if a ≤ b ∧ b ≤ o.bytes.size then (o.bytes.extract a b).toList.mapM id else none
+  let le (off n : Nat) : Option Nat := (slice off (off + n)).map ofLeBytes
   let rc32 ← le 0 4
   let rc : Int := if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32
   let hdr : ObjHdr := ⟨rc, ← le 4 2, ← le 6 1, ← le 7 1⟩
@@ -107,25 +108,24 @@ def decode (o : DObj) : Option Obj := do
     return (hdr, .sealed .mpz o.size [])
   else none
 
-/-- The check of one fixture's heap, and the heap. -/
-def checkHeap (f : Fixture) : Except String LeanHeap := do
-  let rd := reader f.objs
+/-- The check of one fixture's heap, and the heap: each object decodes
+and is `ObjAt` its bytes with the runtime's extent, and the heap is
+`Encodes`d, decided through `EncodesList` (`encodes_ofList_iff`). -/
+def checkObjs (name : String) (objs : List DObj) : Except String LeanHeap := do
+  let rd := reader objs
   let mut decoded : List (Nat × Obj) := []
-  for o in f.objs do
-    let some obj := decode o | throw s!"{f.name}: cannot decode the object at {o.addr}"
+  for o in objs do
+    let some obj := decode o | throw s!"{name}: cannot decode the object at {o.addr}"
     unless decide (ObjAt rd o.addr obj) do
-      throw s!"{f.name}: the object at {o.addr} is not ObjAt its bytes: {repr obj}"
+      throw s!"{name}: the object at {o.addr} is not ObjAt its bytes: {repr obj}"
     unless obj.extent = o.size do
-      throw s!"{f.name}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
+      throw s!"{name}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
     decoded := decoded ++ [(o.addr, obj)]
-  let H : LeanHeap := fun a => decoded.lookup a
-  for (a, obj) in decoded do
-    for r in obj.2.refs do
-      unless (H r).isSome do throw s!"{f.name}: dangling reference {r} from {a}"
-    for (b, obj') in decoded do
-      unless a = b ∨ a + obj.extent ≤ b ∨ b + obj'.extent ≤ a do
-        throw s!"{f.name}: objects at {a} and {b} overlap"
-  return H
+  unless (decoded.map (·.1)).Nodup do throw s!"{name}: an address is dumped twice"
+  unless decide (EncodesList decoded rd) do throw s!"{name}: the heap is not Encodes"
+  return .ofList decoded
+
+def checkHeap (f : Fixture) : Except String LeanHeap := checkObjs f.name f.objs
 
 /-- The root represents `x` (`boxed`, and `repr` at an object word). -/
 def holds {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
@@ -215,6 +215,21 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("lean_f32", holds (some (Float32.ofBits 0x3fa00000)), holds (some (Float32.ofBits 0x3fa00001))),
   ("lean_char", holds (some (Char.ofNat 0x1d11f)), holds (some (Char.ofNat 0x1d11e))),
   ("lean_bool", holds (some true), holds (some false)),
+  -- object fields and scalar bytes together
+  ("ctor_mixed", fun H w => match H w with
+      | some (h, .ctor [f, g] sc) => h.tag == 0 && f == box 1 && holds "m" H g &&
+          sc == [8, 7, 6, 5, 4, 3, 2, 1, 0x0d, 0x0c, 0x0b, 0x0a]
+      | _ => false,
+    fun H w => match H w with
+      | some (_, .ctor [_, _] sc) => sc.take 8 == [1, 2, 3, 4, 5, 6, 7, 8]
+      | _ => false),
+  -- linearly marked arrays
+  ("ba_linear", holds (ByteArray.mk #[0, 1, 255, 128]), holds (ByteArray.mk #[0, 1, 255])),
+  ("arr_linear", holds #[(3 : Nat)], holds #[(4 : Nat)]),
+  ("str_linear", holds "lin", holds "lim"),
+  -- refs
+  ("ref_full", sealedAt .ref fun _ fs => fs == [box 3], sealedAt .ref fun _ fs => fs == [0]),
+  ("ref_taken", sealedAt .ref fun _ fs => fs == [0], sealedAt .ref fun _ fs => fs != [0]),
   -- a constructor allocated by mi_malloc
   ("ctor_large", ctorBytes ((List.range 1023).map fun i => (i % 251).toUInt8) 1032,
     ctorBytes ((List.range 1023).map fun i => (i % 250).toUInt8) 1032),
@@ -258,7 +273,7 @@ def sealedMutations (fs : List Fixture) : List String := Id.run do
     let some f := fs.find? (·.name == name) | bad := bad ++ [s!"{name}: missing"]; continue
     let rd := reader f.objs
     let isSealed (o : DObj) : Bool :=
-      o.bytes[7]? == some (UInt8.ofNat Layout.tagClosure) || o.bytes[7]? == some (UInt8.ofNat Layout.tagThunk)
+      o.bytes[7]? == some (some (UInt8.ofNat Layout.tagClosure)) || o.bytes[7]? == some (some (UInt8.ofNat Layout.tagThunk))
     let some o := f.objs.find? isSealed
       | bad := bad ++ [s!"{name}: no sealed object"]; continue
     let some obj := decode o | bad := bad ++ [s!"{name}: cannot decode"]; continue
@@ -267,6 +282,25 @@ def sealedMutations (fs : List Fixture) : List String := Id.run do
       let rd' : ByteReader := fun a => if a = o.addr + off then (rd a).map (· ^^^ 2) else rd a
       if decide (ObjAt rd' o.addr obj) then
         bad := bad ++ [s!"{name}: a change at offset {off} was not rejected"]
+  return bad
+
+/-- Heaps whose objects are each `ObjAt` their bytes but which are not
+`Encodes`d: one with a reference to a missing object, one with
+overlapping objects. Returns the failures. -/
+def heapMutations (fs : List Fixture) : List String := Id.run do
+  let mut bad := []
+  match fs.find? (·.name == "list_123") with
+  | some f =>
+    if (checkObjs "missing" f.objs.dropLast).toBool then
+      bad := bad ++ ["a heap with a missing reference target was accepted"]
+  | none => bad := bad ++ ["list_123: missing"]
+  -- A constructor at 0x1000 whose one field, a tagged scalar, is the
+  -- header of an empty constructor at 0x1008.
+  let inner := hdrBytes ⟨1, 8, 0, 0⟩
+  let outer := hdrBytes ⟨1, 16, 1, 0⟩ ++ inner
+  let objs := [(⟨0x1000, 16, 0, (outer.map some).toArray⟩ : DObj), ⟨0x1008, 8, 0, (inner.map some).toArray⟩]
+  if (checkObjs "overlap" objs).toBool then
+    bad := bad ++ ["a heap with overlapping objects was accepted"]
   return bad
 
 def main (args : List String) : IO UInt32 := do
@@ -288,6 +322,8 @@ def main (args : List String) : IO UInt32 := do
   for f in fs do
     unless expected.any (·.1 == f.name) do
       IO.eprintln s!"fixturecheck: fixture {f.name} has no expected value"; bad := bad + 1
+  for e in heapMutations fs do
+    IO.eprintln s!"fixturecheck: heap self-test: {e}"; bad := bad + 1
   for e in sealedMutations fs do
     IO.eprintln s!"fixturecheck: sealed-object self-test: {e}"; bad := bad + 1
   IO.println s!"fixturecheck: {expected.length} fixtures, {fs.foldl (· + ·.objs.length) 0} objects, {bad} failures"

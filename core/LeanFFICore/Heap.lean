@@ -101,7 +101,8 @@ def OpaqueKind.tag : OpaqueKind → Nat
   (tagged scalars included, one per capture slot). A closure's size is
   its fixed part and its captures; every other kind's is exactly its
   struct (`OpaqueKind.fixedSize`), and its `m_cs_sz`. `ObjBody.refs`
-  keeps the non-scalar fields, less a thunk's null slots.
+  keeps the non-scalar fields, less a thunk's or a ref's null slots.
+  `Encodes` accepts only closures, thunks and refs (`BodyAt`).
 
 Scalar arrays are modelled only with a positive element size, which every
 Lean type has; `lean_alloc_sarray(0, n, c)` is accepted by `lean.h` but
@@ -133,14 +134,16 @@ def ObjBody.fields : ObjBody → List Nat
   | .sealed _ _ refs => refs
 
 /-- The outgoing references of a body: the fields that are not tagged
-scalars. A thunk's two slots are optional: an unevaluated thunk's
-`m_value` and an evaluated one's `m_closure` are null, and are not
-references. Every other slot is mandatory (the deletion loop passes it to
-`lean_dec` unconditionally), so a null there is a reference to no object
-and fails `LeanHeap.Closed`. Two equal fields are two references. -/
+scalars. A thunk's and a ref's slots are optional: an unevaluated thunk's
+`m_value`, an evaluated one's `m_closure` and a taken ref's `m_value`
+(between `ST.Ref.take` and `set`) are null, and are not references; the
+deletion loop skips them. Every other slot is mandatory (the deletion
+loop passes it to `lean_dec` unconditionally), so a null there is a
+reference to no object and fails `LeanHeap.Closed`. Two equal fields are
+two references. -/
 def ObjBody.refs (b : ObjBody) : List Nat :=
   match b with
-  | .sealed .thunk _ fs => fs.filter fun w => !decide (IsScalar w) && w != 0
+  | .sealed .thunk _ fs | .sealed .ref _ fs => fs.filter fun w => !decide (IsScalar w) && w != 0
   | b => b.fields.filter fun w => !decide (IsScalar w)
 
 /-- The element size of a scalar array, from its header (`lean_sarray_elem_size`). -/

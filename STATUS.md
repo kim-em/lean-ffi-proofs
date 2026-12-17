@@ -22,7 +22,7 @@ None yet.
   `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
   decision procedures; the footprint lemmas for `ByteArray`, `FloatArray`,
   `String` and `Array α`; the runtime fixtures (`scripts/fixtures.sh`:
-  75 values, built by the runtime's constructors, by Lean's compiled code
+  81 values, built by the runtime's constructors, by Lean's compiled code
   including static closed terms, and read back from compacted regions;
   closures and thunks among them).
 

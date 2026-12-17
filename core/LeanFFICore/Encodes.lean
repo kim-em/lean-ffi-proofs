@@ -63,14 +63,33 @@ bit-fields, `m_cs_sz` in its low 16 bits, `m_other`, then `m_tag`
 def hdrBytes (h : ObjHdr) : List UInt8 :=
   rcBytes h.rc ++ leBytes 2 h.csSz ++ [UInt8.ofNat h.other, UInt8.ofNat h.tag]
 
+/-- The published header offsets (`Layout.offRc` ...) are where `hdrBytes`
+puts each field; the fixtures check `hdrBytes` against the runtime. -/
+theorem hdrBytes_offsets (h : ObjHdr) :
+    (hdrBytes h).length = Layout.hdrSize ∧
+    (hdrBytes h).extract Layout.offRc (Layout.offRc + 4) = rcBytes h.rc ∧
+    (hdrBytes h).extract Layout.offCsSz (Layout.offCsSz + 2) = leBytes 2 h.csSz ∧
+    (hdrBytes h)[Layout.offOther]? = some (UInt8.ofNat h.other) ∧
+    (hdrBytes h)[Layout.offTag]? = some (UInt8.ofNat h.tag) := by
+  have h4 : (rcBytes h.rc).length = 4 := by simp [rcBytes]
+  have h2 : (leBytes 2 h.csSz).length = 2 := leBytes_length 2 _
+  simp only [hdrBytes, Layout.hdrSize, Layout.offRc, Layout.offCsSz, Layout.offOther, Layout.offTag]
+  refine ⟨by simp [h4], ?_, ?_, ?_, ?_⟩
+  · rw [List.append_assoc, List.extract_eq_take_drop]; simp [h4]
+  · rw [List.append_assoc, List.extract_eq_take_drop]; simp [h4, h2]
+  · rw [List.append_assoc]; simp [h4, h2]
+  · rw [List.append_assoc]; simp [h4, h2]
+
 /-- The bytes of a body, from offset 8, as the runtime lays out each kind.
 A string's bytes end with its NUL terminator. Of an opaque body, only
 the object slots are read: a closure's `m_num_fixed` (the 16 bits at
 offset 18, after `m_fun` and `m_arity`) and its captures from offset 24
 (`lean_closure_object`, lean.h:251-257), and another kind's slots from
-offset 8. A task is never encoded: a pending one's implementation record
-(`m_imp`) holds references that are not modelled, so tasks stay outside
-the heap model until milestone 5. -/
+offset 8 (a thunk's two, a ref's one). Big numbers, tasks and external
+objects are never encoded until milestone 5: a compacted big number
+carries its limbs inline (a different extent), a pending task's
+implementation record (`m_imp`) and an external object's data
+(`m_foreach`) hold references that are not modelled. -/
 def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
   | (_, .ctor objs scalars) =>
     WordsAt rd (a + Layout.ctorObjsOff) objs ∧
@@ -86,8 +105,9 @@ def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
       WordAt rd (a + Layout.offLength) length ∧ BytesAt rd (a + Layout.stringDataOff) (data ++ [0])
   | (_, .sealed .closure _ fields) =>
     BytesAt rd (a + 18) (leBytes 2 fields.length) ∧ WordsAt rd (a + 24) fields
-  | (_, .sealed .task _ _) => False
-  | (_, .sealed _ _ fields) => WordsAt rd (a + 8) fields
+  | (_, .sealed .thunk _ fields) => WordsAt rd (a + 8) fields
+  | (_, .sealed .ref _ fields) => WordsAt rd (a + 8) fields
+  | (_, .sealed .mpz _ _) | (_, .sealed .task _ _) | (_, .sealed .external _ _) => False
 
 instance (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (BodyAt rd a o) := by
   obtain ⟨h, b⟩ := o
@@ -146,5 +166,56 @@ theorem BytesAt.append {rd : ByteReader} {a : Nat} {xs ys : List UInt8} :
     · have := h2 (i - xs.length) (by simp at hi; omega)
       rw [Nat.add_assoc, Nat.add_sub_cancel' (by omega)] at this
       simpa [List.getElem_append_right (Nat.le_of_not_lt hlt)] using this
+
+/-! ## Finite heaps
+
+A heap given as a list of objects with distinct addresses, and a
+decidable form of `Encodes` for it, proved equivalent. The fixture check
+decides `Encodes` through this. -/
+
+/-- The heap of the objects `l` (the first at each address). -/
+def LeanHeap.ofList (l : List (Nat × Obj)) : LeanHeap := fun a => l.lookup a
+
+theorem lookup_eq_some_iff {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) {a : Nat} {o : Obj} :
+    l.lookup a = some o ↔ (a, o) ∈ l := by
+  induction l with
+  | nil => simp [List.lookup]
+  | cons p l ih =>
+    obtain ⟨b, ob⟩ := p
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    simp only [List.lookup, List.mem_cons]
+    by_cases hab : a = b
+    · subst hab
+      simp only [beq_self_eq_true, Option.some.injEq, Prod.mk.injEq, true_and]
+      constructor
+      · intro h; exact .inl h.symm
+      · rintro (h | h)
+        · exact h.symm
+        · exact absurd ⟨(a, o), h, rfl⟩ hnd.1
+    · have : (a == b) = false := by simpa using hab
+      rw [this, ih hnd.2]
+      simp [hab]
+
+/-- `Encodes` of a finite heap, as checks over its list. -/
+def EncodesList (l : List (Nat × Obj)) (rd : ByteReader) : Prop :=
+  (∀ p ∈ l, ObjAt rd p.1 p.2) ∧
+  (∀ p ∈ l, ∀ r ∈ p.2.2.refs, (l.lookup r).isSome) ∧
+  (∀ p ∈ l, ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1)
+
+instance (l : List (Nat × Obj)) (rd : ByteReader) : Decidable (EncodesList l rd) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
+theorem encodes_ofList_iff {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) (rd : ByteReader) :
+    Encodes (.ofList l) rd ↔ EncodesList l rd := by
+  have hl := fun a o => lookup_eq_some_iff (l := l) hnd (a := a) (o := o)
+  simp only [Encodes, EncodesList, LeanHeap.Closed, LeanHeap.Disjoint, LeanHeap.Live,
+    LeanHeap.ofList, hl]
+  constructor
+  · rintro ⟨h1, h2, h3⟩
+    exact ⟨fun p hp => h1 _ _ hp, fun p hp => h2 _ _ hp,
+      fun p hp q hq hne => h3 _ _ _ _ hp hq hne⟩
+  · rintro ⟨h1, h2, h3⟩
+    exact ⟨fun a o h => h1 _ h, fun a o h => h2 _ h,
+      fun a b oa ob ha hb hne => h3 _ ha _ hb hne⟩
 
 end LeanFFI

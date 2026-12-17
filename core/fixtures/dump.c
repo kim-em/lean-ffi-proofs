@@ -53,6 +53,8 @@ lean_object *lean_fx_bytes(lean_object *);
 lean_object *lean_fx_str(lean_object *);
 lean_object *lean_fx_arr(lean_object *);
 lean_object *lean_fx_closure(lean_object *);
+lean_object *lean_st_mk_ref(lean_object *);
+lean_object *lean_st_ref_take(b_lean_obj_arg);
 lean_object *lean_fx_u16(lean_object *);
 lean_object *lean_fx_u32(lean_object *);
 lean_object *lean_fx_i8(lean_object *);
@@ -97,7 +99,11 @@ static void dump_obj(lean_object *o) {
     size_t sz = lean_object_byte_size(o), dsz = lean_object_data_byte_size(o);
     unsigned char *p = (unsigned char *)o;
     printf("obj %zx %zx %x ", (size_t)o, sz, lean_is_ctor(o) ? scalar_size(o) : 0);
-    for (size_t i = 0; i < dsz && i < sz; i++) printf("%02x", p[i]);
+    for (size_t i = 0; i < dsz && i < sz; i++) {
+        /* lean_alloc_closure leaves the padding after m_num_fixed unset */
+        if (lean_is_closure(o) && i >= 20 && i < 24) printf("--");
+        else printf("%02x", p[i]);
+    }
     printf("\n");
     if (lean_is_ctor(o)) {
         for (unsigned i = 0; i < lean_ctor_num_objs(o); i++) dump_obj(lean_ctor_get(o, i));
@@ -110,7 +116,7 @@ static void dump_obj(lean_object *o) {
         if (v) dump_obj(v);
         if (c) dump_obj(c);
     } else if (lean_is_ref(o)) {
-        dump_obj(lean_to_ref(o)->m_value);
+        if (lean_to_ref(o)->m_value) dump_obj(lean_to_ref(o)->m_value);
     }
 }
 
@@ -299,6 +305,25 @@ int main(int argc, char **argv) {
     fixture("lean_f32", f32);
     fixture("lean_char", lean_fx_char(lean_box(5)));
     fixture("lean_bool", lean_fx_bool(lean_box(5)));
+
+    /* Object fields and scalar bytes together: a UInt64 then a UInt32
+       after two object fields. */
+    lean_object *mixed = ctor(0, 2, 12);
+    lean_ctor_set(mixed, 0, lean_box(1)); lean_ctor_set(mixed, 1, lean_mk_string("m"));
+    lean_ctor_set_uint64(mixed, 2 * sizeof(void *), 0x0102030405060708ULL);
+    lean_ctor_set_uint32(mixed, 2 * sizeof(void *) + 8, 0x0a0b0c0dU);
+    fixture("ctor_mixed", mixed);
+    /* Linearly marked arrays: the mark is m_other's top bit. */
+    fixture("ba_linear", lean_sarray_mark_linear(bytes(b4, 4, 4)));
+    a = lean_alloc_array(0, 1); a = lean_array_push(a, lean_box(3));
+    fixture("arr_linear", lean_array_mark_linear(a));
+    fixture("str_linear", lean_string_mark_linear(lean_mk_string("lin")));
+    /* ST refs, holding a value and taken. */
+    /* (`BaseIO` functions return their value, not an IO result.) */
+    fixture("ref_full", lean_st_mk_ref(lean_box(3)));
+    lean_object *ref = lean_st_mk_ref(lean_mk_string("t"));
+    lean_dec(lean_st_ref_take(ref));
+    fixture("ref_taken", ref);
 
     /* A constructor above MI_SMALL_SIZE_MAX (1024 bytes), which
        lean_alloc_small_object allocates with mi_malloc. */
