@@ -59,6 +59,18 @@ for m in payload size cssz pointer tag nul; do
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
 done
+# The contract fixtures: runtime calls against the contracts.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
+"$tc/bin/leanc" "$work/contracts.o" -o "$work/contracts"
+"$work/contracts" > "$work/contracts.txt"
+lake build contractcheck >/dev/null
+.lake/build/bin/contractcheck "$work/contracts.txt"
+# A wrong count must be reported.
+sed '0,/^inc 2 1 3$/s//inc 2 1 4/' "$work/contracts.txt" > "$work/contracts-mut.txt"
+cmp -s "$work/contracts.txt" "$work/contracts-mut.txt" && { echo "contracts self-test: mutation not applied"; exit 1; }
+if .lake/build/bin/contractcheck "$work/contracts-mut.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a wrong count was not reported"; exit 1
+fi
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
 echo "fixtures self-test: corruptions reported, m_rc ignored"

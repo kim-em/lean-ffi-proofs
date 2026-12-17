@@ -104,4 +104,8 @@ def rcIncMax : Nat := 0x10000
 overflowed single-threaded count lands at or below it. -/
 def rcStuckSt : Int := intMin + rcIncMax
 
+/-- `MI_SMALL_SIZE_MAX`, `128 * sizeof(void*)` (mimalloc.h:122-123): the
+largest size `lean_alloc_small_object_core` takes. -/
+def miSmallSizeMax : Nat := 1024
+
 end LeanFFI.Layout
