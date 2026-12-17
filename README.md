@@ -23,7 +23,10 @@ the details.
     runtime;
   - the footprint-only view that `asm_extern` uses.
 - The `core` parts of milestones 4 and 5 are in review.
-- `c` waits on `lean-verified-c-compiler`'s C-level milestone 14.
+- `c` has its milestone 1 parts that need only `lean-c-frontend`: the
+  header lock, and SipHash-1-3 and FNV-1a in C, frozen with `include_c`.
+  `LeanEnv` and `LeanCImplements` wait on `lean-verified-c-compiler`'s
+  C-level milestone 14.
 
 See also [PLAN.md](PLAN.md).
 
@@ -33,10 +36,13 @@ See also [PLAN.md](PLAN.md).
 - builds `core` and its tests;
 - runs the axiom check (`#check_axioms_under`);
 - runs the fixtures and their self-tests;
+- for `c` (`scripts/check-c.sh`): replays the header lock, builds the
+  library and its tests, runs the axiom check and the fixtures' C;
 - audits the sources for forbidden constructs.
 
 **The axiom check** selects declarations by their defining module's
-prefix, `LeanFFICore` and `LeanFFICoreTests`.
+prefix, `LeanFFICore`, `LeanFFICoreTests`, `LeanFFIC` and
+`LeanFFICTests`.
 - A selected declaration may use only the three standard axioms,
   transitively.
 - It must not itself be an axiom, `opaque`, `@[extern]` or
@@ -120,7 +126,7 @@ other byte. The snapshot reader, or `maskView`, is what makes headers,
 
 ## Stating and proving `LeanCImplements`
 
-This lives in the `c` package, which has not started yet: it needs
+This lives in the `c` package, whose proofs have not started yet: they need
 `lean-verified-c-compiler`'s `CImplements` and `CallInTotal`. The
 intended shape is in PLAN.md (*Goal*, and *The packages*, `c`).
 - An extern's C file is embedded with `include_c`.

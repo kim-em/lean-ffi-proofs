@@ -24,6 +24,15 @@ Nothing else is used. In particular, nothing in the exclusion of
     footprint predicates `core`'s footprint lemmas are stated for;
   - `kim-em/verified_extern`, for its guarantee levels (decision 6d,
     kim-em/verified_extern#8).
+- The fixtures' algorithms (`c`): SipHash (Aumasson and Bernstein,
+  *SipHash: a fast short-input PRF*, 2012, and its reference test vectors),
+  with SipHash-1-3's values on a `u64` under the zero key as asm_extern's
+  SipHash example records them (Rust's `std::hash::DefaultHasher`); and
+  FNV-1a (Fowler, Noll and Vo, the FNV specification, with its published
+  64-bit test values).
+- The host's C library headers that `lean.h` reaches (glibc 2.34, as
+  Amazon Linux 2023 ships it), only as inputs of the header lock, hashed
+  in its records.
 - ISO C: N1570, and the C17 final draft.
 - The System V AMD64 psABI, for bit-field allocation and the calling
   convention, and the ELF gABI.

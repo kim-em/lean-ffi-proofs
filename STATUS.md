@@ -17,10 +17,43 @@ None yet.
   independence and non-vacuity (for the floats through
   `FloatBits.float_ofBits_toBits`); the axiom check, the audit and their
   self-tests (`scripts/check.sh`).
-- **Milestone 1, `c`:** not started. Unblocked on the frontend side:
-  with `core` on v4.38.0-rc1, `lean-c-frontend`'s `include_c` (rc1 only)
-  is usable. It still waits on kim-em/lean-verified-c-compiler#236 and
-  #261 for `CImplements`; see *Waiting on*.
+- **Milestone 1, `c`:** the parts that need only `lean-c-frontend`. The
+  package `c/` (`leanffi_c`, library `LeanFFIC`), requiring `core` by its
+  path in this repository and `lean-c-frontend` by commit (see *Open
+  items*). The header lock: one manifest, `c/csrc/lean.json` (GNU C17,
+  `-DNDEBUG`, x86_64-linux; roots: the toolchain's `include`, the
+  frontend's own headers, the toolchain's Clang headers, and the host's
+  C library headers as the machine root `usr`), with the expected
+  records of its three primary files checked in (`c/csrc/lean.records/`),
+  replayed by `lean-cfront-embed check` in the library's
+  `extraDepTargets`, as the frontend documents, and by
+  `scripts/check-c.sh`, with a self-test (a changed hash of `lean.h` is
+  reported by `check` and refused by `include_c`). The scalar fixtures:
+  SipHash-1-3 and FNV-1a on a `UInt64` word, in C against `lean.h`
+  (`c/csrc/src/siphash13.c`, `fnv1a.c`), frozen by `include_c`
+  (`LeanFFIC.Fixtures.SipHash.unit`, `Fnv1a.unit`), with their Lean
+  definitions (`siphash13`, `fnv1aWord`) checked on published vectors;
+  tests that each frozen AST defines exactly its symbol with external
+  linkage, its `uint64_t` prototype and a body, declares `lean.h`'s
+  runtime prototypes without definitions and defines its read
+  accessors; the C itself, compiled by the host `cc` against the
+  toolchain's `lean.h` and run on 2090 inputs, agrees with the Lean
+  definitions (`scripts/c-fixtures.sh`, with self-tests). The axiom check
+  covers `LeanFFIC` and `LeanFFICTests`; the audit covers `c/`.
+  Waiting on kim-em/lean-verified-c-compiler#236 and #261 (the C-level
+  part of compiler milestone 14: `CImplements`, `CallInTotal`, `c_exec`)
+  for the rest of the milestone: `LeanEnv`, `LeanCImplements`,
+  `LeanFnSpec.of` with its coverage proofs, `LeanCImplements.link` and
+  `.transport`, and the exit (`LeanCImplementsAll` for the two
+  fixtures, `StartupOK` and `StartupEstablishes`); see *Waiting on*.
+- **Milestone 2, `c`, the `lean.h` smoke test, its first half:**
+  `#include <lean/lean.h>` with `-DNDEBUG` (`c/csrc/src/lean_h.c`)
+  elaborates through `include_c` in the pinned environment with no
+  diagnostic (`LeanFFIC.leanH`), and its frozen AST holds the runtime
+  prototypes and read accessors above. Its second half, that the layout
+  lemmas still hold, comes with those lemmas (milestone 2). Its record
+  uses the frontend's default `math.h` wrapper, not the minimal wrapper
+  milestone 2's profile pins, which is still a request to the frontend.
 - **Milestone 2, `core`:** `Encodes` over an abstract byte reader;
   `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
   `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
@@ -105,6 +138,9 @@ None yet.
 ## Available
 
 - `core` (`leanffi_core`) builds alone, with no dependencies.
+- `c` (`leanffi_c`): the header lock, the scalar fixtures frozen by
+  `include_c` with their Lean definitions, and the `lean.h` smoke
+  test's elaboration (`scripts/check-c.sh`).
 - `scripts/check.sh` runs locally everything CI runs.
 - `scripts/fixtures.sh`: runtime objects checked against `Encodes` and
   `LeanRepr` (needs a host C compiler).
@@ -114,6 +150,33 @@ None yet.
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
+- **The frontend pin.** PLAN.md (*Ground rules*) has `c` take
+  `lean-c-frontend` at the commit `lean-verified-c-compiler` pins, but
+  the compiler's main pins 82abe90 (the package then named `CFrontend`),
+  43 commits before main and before milestone 16 (kim-em/lean-c-frontend#225),
+  so it has no `include_c`. `c` takes the frontend's main, f75e0a4, with
+  the same `hardwarefloat` revision as the compiler (030807f). When `c`
+  requires the compiler, one of the two pins must move so that the build
+  has one frontend.
+- **`core` by path.** `c` requires `leanffi_core` from `../core`, the
+  sibling package in this repository; PLAN.md's ground rule that
+  dependencies are fetched from GitHub, never through local paths, is
+  read as being about other repositories.
+- **The header lock's dialect.** The manifest is GNU C17, not ISO C17:
+  in the frontend's `c17`, `lean.h`'s `LEAN_CASSERT(...);` (lean.h:155,
+  whose macro already ends in `;`) is the error `parse.empty-declaration`.
+- **The header lock's C library headers.** The records hash the host's
+  glibc headers that `lean.h` reaches (34 files, through `<stdint.h>`,
+  `<limits.h>`, `<math.h>` and `mimalloc.h`'s `<assert.h>`), recorded on
+  Amazon Linux 2023 with `glibc-devel` 2.34-231.amzn2023.0.8, whose
+  `linux/limits.h` is also that of its `kernel-headers`. CI's `c` job
+  runs in that image, pinned by digest, with that `glibc-devel`; this
+  stands in for the hashed header tree that compiler milestone 14 is to
+  pin (PLAN.md, *Header profile*). On another host, `include_c` reports
+  the first header that differs. The local binding of the root `usr`
+  (`c/csrc/lean.local.json`) is not checked in; `scripts/check-c.sh`
+  writes it. A package that requires `leanffi_c` needs that binding in
+  `leanffi_c`'s checkout too.
 
 ## Waiting on
 
@@ -129,14 +192,16 @@ None yet.
   `lean-verified-c-compiler` milestone 14 (`CImplements`, `CallInTotal`,
   minimal `c_exec`), proposed in kim-em/lean-verified-c-compiler#236 and
   asked to be published before `toImage` in
-  kim-em/lean-verified-c-compiler#261. Both are open.
-- **`c` package:** `lean-c-frontend` milestone 16 core landed in
-  kim-em/lean-c-frontend#225 (`include_c "f.c" using "M.json"` in the
-  library `LeanCFrontendEmbed`, pinned hashed header environments, the
-  frozen AST, typedef names; the package and namespace are now
-  `LeanCFrontend`). It is no longer a blocker; the `c` package adopts it
-  once the compiler's C-level part above lands. Declaration provenance
-  (kim-em/lean-c-frontend#194) is next upstream.
+  kim-em/lean-verified-c-compiler#261. Both are open. In milestone 1,
+  `LeanEnv`, `LeanCImplements`, `LeanFnSpec.of` and its coverage proofs,
+  `LeanCImplements.link` and `.transport`, and the exit's proofs for the
+  two fixtures wait on them; so does `c`'s requirement of the compiler,
+  which also needs the frontend pins reconciled (*Open items*).
+- **`c` package:** `lean-c-frontend` milestone 16 (kim-em/lean-c-frontend#225:
+  `include_c`, pinned environments, the frozen AST, typedef names; and
+  declaration provenance, kim-em/lean-c-frontend#194) is published and
+  used by `c` (milestone 1's header lock and fixtures). It is no longer a
+  blocker.
 - **`core`, merge:** kim-em/lean-ffi-proofs#10 (`EncodesView`, for
   asm_extern) changes `docs/TRUST.md` and waits for the human.
 
