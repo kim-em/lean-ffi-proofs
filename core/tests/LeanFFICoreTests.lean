@@ -10,3 +10,4 @@ import LeanFFICoreTests.Derive
 import LeanFFICoreTests.DeriveModule
 import LeanFFICoreTests.View
 import LeanFFICoreTests.Ownership
+import LeanFFICoreTests.BigNum

@@ -47,6 +47,15 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         24 bytes and its elements, printed as RES.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
+  num T OP A B RES      a big-number call (milestone 5) on the `Nat`s
+        (T n) or `Int`s (T i) A and B, in decimal (B - for a unary call),
+        built by lean_cstr_to_nat / lean_cstr_to_int (or lean_box): OP add,
+        sub, mul (lean_nat_add ..., or the big function itself, badd, bsub,
+        bmul), eq, lt, le (lean_nat_dec_eq ..., beq, blt, ble for the big
+        ones), u64 (lean_uint64_to_nat(A)), usize (lean_usize_to_nat(A)),
+        i64 (lean_int64_to_int(A)). RES: bB for a returned bool; sW for a
+        returned tagged scalar W; mADDR:BYTES:LIMBS for a big number, its
+        24 struct bytes and the limbs at its `_mp_d`.
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -54,6 +63,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <gmp.h>
 
 void lean_initialize_runtime_module(void);
 
@@ -285,8 +295,75 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     printf("\n");
 }
 
+
+static void num_res(lean_object *r) {
+    if (lean_is_scalar(r)) { printf(" s%zx\n", (size_t)r); return; }
+    __mpz_struct *m = (__mpz_struct *)((char *)r + sizeof(lean_object));
+    size_t n = (size_t)(m->_mp_size < 0 ? -m->_mp_size : m->_mp_size);
+    printf(" m%zx:", (size_t)r); hex(r, 24); printf(":");
+    if (n) hex(m->_mp_d, 8 * n); else printf("-");
+    printf("\n");
+}
+static lean_object *mknat(const char *s) { return lean_cstr_to_nat(s); }
+static lean_object *mkint(const char *s) { return lean_cstr_to_int(s); }
+static int is_big(lean_object *o) { return !lean_is_scalar(o); }
+
+static void nums(void) {
+    static const char *ns[] = {"0", "1", "5", "9223372036854775806", "9223372036854775807",
+        "9223372036854775808", "18446744073709551615", "18446744073709551616",
+        "340282366920938463463374607431768211456", "1267650600228229401496703205381"};
+    const size_t nn = sizeof ns / sizeof ns[0];
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
+        const char *x = ns[i], *y = ns[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        printf("num n add %s %s", x, y); num_res(lean_nat_add(a, b));
+        printf("num n sub %s %s", x, y); num_res(lean_nat_sub(a, b));
+        printf("num n mul %s %s", x, y); num_res(lean_nat_mul(a, b));
+        printf("num n eq %s %s b%d\n", x, y, lean_nat_dec_eq(a, b));
+        printf("num n lt %s %s b%d\n", x, y, lean_nat_dec_lt(a, b));
+        printf("num n le %s %s b%d\n", x, y, lean_nat_dec_le(a, b));
+        if (is_big(a) || is_big(b)) {
+            printf("num n badd %s %s", x, y); num_res(lean_nat_big_add(a, b));
+            printf("num n bmul %s %s", x, y); num_res(lean_nat_big_mul(a, b));
+            printf("num n beq %s %s b%d\n", x, y, lean_nat_big_eq(a, b));
+            printf("num n blt %s %s b%d\n", x, y, lean_nat_big_lt(a, b));
+            printf("num n ble %s %s b%d\n", x, y, lean_nat_big_le(a, b));
+        }
+        lean_dec(a); lean_dec(b);
+    }
+    static const uint64_t us[] = {0, 1, 0x7ffffffffffffffeULL, 0x7fffffffffffffffULL,
+        0x8000000000000000ULL, 0x8000000000000001ULL, UINT64_MAX};
+    for (size_t i = 0; i < sizeof us / sizeof us[0]; i++) {
+        printf("num n u64 %llu -", (unsigned long long)us[i]); num_res(lean_uint64_to_nat(us[i]));
+        printf("num n usize %llu -", (unsigned long long)us[i]); num_res(lean_usize_to_nat((size_t)us[i]));
+    }
+    static const char *is[] = {"0", "-1", "2147483647", "2147483648", "-2147483648", "-2147483649",
+        "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381"};
+    const size_t ni = sizeof is / sizeof is[0];
+    for (size_t i = 0; i < ni; i++) for (size_t j = 0; j < ni; j++) {
+        const char *x = is[i], *y = is[j];
+        lean_object *a = mkint(x), *b = mkint(y);
+        printf("num i add %s %s", x, y); num_res(lean_int_add(a, b));
+        printf("num i sub %s %s", x, y); num_res(lean_int_sub(a, b));
+        printf("num i mul %s %s", x, y); num_res(lean_int_mul(a, b));
+        if (is_big(a) || is_big(b)) {
+            printf("num i badd %s %s", x, y); num_res(lean_int_big_add(a, b));
+            printf("num i beq %s %s b%d\n", x, y, lean_int_big_eq(a, b));
+            printf("num i blt %s %s b%d\n", x, y, lean_int_big_lt(a, b));
+            printf("num i ble %s %s b%d\n", x, y, lean_int_big_le(a, b));
+        }
+        lean_dec(a); lean_dec(b);
+    }
+    static const int64_t s64[] = {0, -1, INT32_MAX, (int64_t)INT32_MAX + 1, INT32_MIN,
+        (int64_t)INT32_MIN - 1, INT64_MAX, INT64_MIN};
+    for (size_t i = 0; i < sizeof s64 / sizeof s64[0]; i++) {
+        printf("num i i64 %lld -", (long long)s64[i]); num_res(lean_int64_to_int(s64[i]));
+    }
+}
+
 int main(void) {
     lean_initialize_runtime_module();
+    nums();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,
         (long long)INT_MIN + 0x10000, (long long)INT_MAX - 0x10000};

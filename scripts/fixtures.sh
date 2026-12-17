@@ -256,9 +256,19 @@ def heads(l):
 mutate("truncate", "carray c 2 0 4 0 ", heads)
 mutate("move", "carray c -1 0 6 0 ",
        field(12, lambda p: ",".join(e.rsplit(".", 1)[0] + "." + e.split(".")[1] for e in p.split(","))))
+# Big numbers: a result limb flipped, a comparison's answer flipped, a
+# big result's count, and a big result's sign
+mutate("numlimb", "num n badd 1267650600228229401496703205381 ", field(5, flip))
+mutate("numbool", "num n beq 9223372036854775808 9223372036854775808 ", field(5, lambda p: "b0"))
+def numrc(p):
+    a, bs, ls = p.split(":"); return a + ":02" + bs[2:] + ":" + ls
+mutate("numrc", "num n bmul 5 18446744073709551616 ", field(5, numrc))
+def numsign(p):
+    a, bs, ls = p.split(":"); return a + ":" + bs[:24] + "ffffffff" + bs[32:] + ":" + ls
+mutate("numsign", "num n u64 18446744073709551615 ", field(5, numsign))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
-    srcbyte srcelem mtelems truncate move; do
+    srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

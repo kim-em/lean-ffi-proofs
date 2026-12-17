@@ -13,7 +13,9 @@ checks each runtime call against the model: counts against `incRefN`,
 `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
 `AllocObject`; deletions against `Deletion` and the free sizes of
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
-`CopyExpandArray` and the `ensure_exclusive` contracts.
+`CopyExpandArray` and the `ensure_exclusive` contracts; and the
+big-number calls (milestone 5) against `NatResult`, `IntResult` and the
+comparisons of `LeanFFICore.BigNum`.
 -/
 
 open LeanFFI
@@ -256,9 +258,69 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
       return some s!"{what}: element {i} count {a}, model {model}"
   checkDrop what inp frees inrc
 
+/-- Check a returned number word against `NatResult` or `IntResult`'s
+return: for a small value, `lean_box` of it (`small`, `boxOf`); else a
+big number at `ADDR` whose 24 struct bytes are `ObjAt` the contract's
+object (`mpzHdr`: count 1, `m_cs_sz` 24, tag `LeanMPZ`) holding the
+expected value, with its limbs at `_mp_d` (`MpzLimbsAt`). -/
+def checkNumRes (what : String) (v : Int) (small : Bool) (boxOf : Nat) (res : String) :
+    Option String :=
+  if small then
+    if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then none
+    else some s!"{what}: expected the box {boxOf}, got {res}"
+  else match (res.drop 1).toString.splitOn ":", res.startsWith "m" with
+    | [a, bs, ls], true => Id.run do
+      let (some a, some bs) := (hexVal a, hexBytes bs) | return some s!"{what}: bad result {res}"
+      let some limbs := (if ls == "-" then some [] else hexBytes ls) | return some s!"{what}: bad limbs"
+      if bs.length != 24 then return some s!"{what}: {bs.length} struct bytes"
+      let le (off n : Nat) := ofLeBytes ((bs.drop off).take n)
+      let alloc := le 8 4
+      let d := le 16 8
+      let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize alloc d v)
+      unless decide (ObjAt (readerAt a bs) a o) do
+        return some s!"{what}: the result is not ObjAt the contract's object for {v}"
+      unless decide (MpzLimbsAt (readerAt d limbs) o) do
+        return some s!"{what}: the limbs do not hold {v}"
+      return none
+    | _, _ => some s!"{what}: expected a big number, got {res}"
+
+def checkNum (t op x y res : String) : Option String :=
+  let what := s!"num {t} {op} {x} {y}"
+  let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then none
+    else some s!"{what}: returned {res}, expected {b}"
+  if t == "n" then
+    match x.toNat?, (if y == "-" then some 0 else y.toNat?) with
+    | some a, some b =>
+      let nat (n : Nat) := checkNumRes what n (decide (SmallNat n)) (box n) res
+      match op with
+      | "add" | "badd" => nat (a + b)
+      | "sub" | "bsub" => nat (a - b)
+      | "mul" | "bmul" => nat (a * b)
+      | "u64" | "usize" => nat a
+      | "eq" | "beq" => bool (decide (a = b))
+      | "lt" | "blt" => bool (decide (a < b))
+      | "le" | "ble" => bool (decide (a ≤ b))
+      | _ => some s!"{what}: unknown operation"
+    | _, _ => some s!"{what}: bad arguments"
+  else
+    match x.toInt?, (if y == "-" then some 0 else y.toInt?) with
+    | some a, some b =>
+      let int (i : Int) := checkNumRes what i (decide (SmallInt i)) (box (i % 2 ^ 32).toNat) res
+      match op with
+      | "add" | "badd" => int (a + b)
+      | "sub" => int (a - b)
+      | "mul" => int (a * b)
+      | "i64" => int a
+      | "beq" => bool (decide (a = b))
+      | "blt" => bool (decide (a < b))
+      | "ble" => bool (decide (a ≤ b))
+      | _ => some s!"{what}: unknown operation"
+    | _, _ => some s!"{what}: bad arguments"
+
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
   match line.splitOn " " with
+  | ["num", t, op, x, y, res] => checkNum t op x y res
   | ["inc", rc, n, rc'] =>
     match rc.toInt?, hexVal n, rc'.toInt? with
     | some rc, some n, some rc' =>
@@ -335,7 +397,7 @@ def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
-      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8)] do
+      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -362,6 +424,11 @@ def coverage (lines : List String) : List String := Id.run do
     unless lines.any fun l => l.startsWith s!"carray {c} -1 0 6 0 n1,s3,n1,n2 " &&
         ((l.splitOn " ")[12]?.any (·.startsWith s!"1.{Layout.rcStickyDrop + 1}.")) do
       bad := bad ++ [s!"no carray {c} -1 record with an element at the sticky-drop threshold"]
+  -- big results of every allocating kind, and small results of big
+  -- arguments (a difference that fits, a mixed comparison)
+  for p in ["num n badd ", "num n bmul ", "num n u64 9223372036854775808 - m", "num i i64 -9223372036854775808 - m",
+      "num n sub 9223372036854775808 1 s", "num i badd 2147483648 -1 s", "num n blt 5 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad
