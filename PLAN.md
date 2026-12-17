@@ -1061,6 +1061,13 @@ Phases are those of the four-repository plan, shared with
      logical count with the edges, the held references and that ledger,
      at every step. Together these carry a proof about a call
      made from several threads to the image.
+   - Exits: a source-level first exit (the closure and thunk contracts,
+     the interference argument, the concurrent theorem form and its
+     proofs, the concurrent `link` and `transport`), published before the
+     concurrent per-call image guarantee, since `verified_extern`'s
+     milestone 7 at the `clang` level needs only it (a `[from
+     verified_extern]` request); then the image-level part, which
+     `verified_extern`'s `lvcc` level (its milestone 8) needs.
    - A concurrent theorem form, its own head next to `LeanCImplementsAll`
      (which wraps the sequential theorem), stating the interference-aware
      ownership and frame conditions over the same `FrozenUnits`, symbol
