@@ -164,4 +164,13 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     replace h1 : hdr.rc = 1 := h1
     exact ⟨by rw [(hsame h1).1], by simp [h1]⟩
 
+/-- The ensure-exclusive reuse path is only in the domain for an owned
+reference: a borrowed array at count 1 is outside it. -/
+example (ext : Nat → Nat) (a : Nat) (V : AllocView) :
+    ¬ SarrayEnsureExclusivePre ext (fun _ => 0) a V ∧
+    ¬ StringEnsureExclusivePre ext (fun _ => 0) a V ∧
+    ¬ ArrayEnsureExclusivePre ext (fun _ => 0) a V :=
+  ⟨fun h => absurd h.1.2.2 (by simp), fun h => absurd h.1.2.2 (by simp),
+    fun h => absurd h.1.2.2 (by simp)⟩
+
 end LeanFFICoreTests

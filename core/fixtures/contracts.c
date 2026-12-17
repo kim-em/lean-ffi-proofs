@@ -32,13 +32,17 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         lean_*_ensure_exclusive(o). NEW: `new`, or `same` when the result
         is the argument. RES: the result's header, sizes and data bytes
         after the call. FREES as for del, node 0 the argument; INRC its
-        count after, or F when freed.
+        count after, or F when freed. BEFORE: the argument's header,
+        sizes and data bytes before the call; AFTER: the same bytes after
+        it when the argument survives beside a new result, otherwise -.
   carray CALL RC OTHER CAP0 EXP ELEMS NEW RES SAME FREES INRC ERCS
         likewise for lean_copy_expand_array_nonlinear(a, EXP) (CALL c) and
         lean_ensure_exclusive_array (e) on an array with elements ELEMS
         (fields as for del, nodes 1...). RES is the result's first 24
         bytes; SAME whether its elements are the argument's before the
-        call (1). ERCS: I.BEFORE.AFTER for each element node.
+        call (1). ERCS: I.BEFORE.AFTER for each element node. BEFORE and
+        AFTER as for copy, the argument's first 24 bytes and its
+        elements.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
 */
@@ -174,6 +178,9 @@ static void copy(char k, char call, int rc, int mark, unsigned cap0, unsigned ca
     o->m_rc = rc;
     unsigned other = o->m_other;
     uintptr_t ain = (uintptr_t)o;
+    size_t on = (k == 's' ? sizeof(lean_sarray_object) : sizeof(lean_string_object)) + sz;
+    unsigned char snap[64];
+    memcpy(snap, o, on);
     nlog = 0; logging = 1;
     lean_object *r;
     if (k == 's') r = call == 'c' ? lean_copy_sarray_nonlinear(o, cap) : lean_sarray_ensure_exclusive(o);
@@ -182,9 +189,13 @@ static void copy(char k, char call, int rc, int mark, unsigned cap0, unsigned ca
     int same = (uintptr_t)r == ain;
     printf("copy %c %c %d %x %x %zx %x %s", k, call, rc, other, cap0, sz, call == 'c' ? cap : cap0,
            same ? "same" : "new");
-    hexobj(r, (k == 's' ? sizeof(lean_sarray_object) : sizeof(lean_string_object)) + sz);
+    hexobj(r, on);
     frees(&ain, 1);
-    if (was_freed(ain)) printf(" F\n"); else printf(" %d\n", o->m_rc);
+    int live = !was_freed(ain);
+    if (live) printf(" %d", o->m_rc); else printf(" F");
+    hexobj((lean_object *)snap, on);
+    if (live && !same) hexobj(o, on); else printf(" -");
+    printf("\n");
 }
 
 /* An array copy, its elements given as for `graph` (nodes 1...). The
@@ -207,6 +218,9 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     uintptr_t elems[8];
     for (int j = 0; j < n; j++) elems[j] = (uintptr_t)lean_array_get_core(a, j);
     uintptr_t ain = (uintptr_t)a;
+    size_t an = sizeof(lean_array_object) + (size_t)n * sizeof(lean_object *);
+    unsigned char snap[128];
+    memcpy(snap, a, an);
     nlog = 0; logging = 1;
     lean_object *r = call == 'c' ? lean_copy_expand_array_nonlinear(a, exp) : lean_ensure_exclusive_array(a);
     logging = 0;
@@ -221,9 +235,12 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     hexobj(r, sizeof(lean_array_object));
     printf(" %d", same);
     frees(&ain, 1);
-    if (was_freed(ain)) printf(" F"); else printf(" %d", a->m_rc);
+    int live = !was_freed(ain);
+    if (live) printf(" %d", a->m_rc); else printf(" F");
     if (nn == 1) printf(" -");
     for (int i = 1; i < nn; i++) printf("%s%d.%d.%d", i > 1 ? "," : " ", i, before[i], objs[i]->m_rc);
+    hexobj((lean_object *)snap, an);
+    if (live && (uintptr_t)r != ain) hexobj(a, an); else printf(" -");
     printf("\n");
 }
 
@@ -344,7 +361,7 @@ int main(void) {
         copy('t', 'c', crc[i], 1, 5, 5);
         copy('t', 'e', crc[i], 0, 7, 0);
     }
-    static const int arc[] = {2, -2, 0, 1};
+    static const int arc[] = {2, -2, 0, 1, MT1};
     static const long long els[] = {1, -3, 1, 2};
     for (size_t i = 0; i < sizeof arc / sizeof arc[0]; i++) {
         carray('c', arc[i], 0, 4, 0, els, 4);

@@ -226,8 +226,17 @@ def cap7(l):
     p = l.split(" "); p[7] = "7"; p[9] = p[9][:32] + "07" + p[9][34:]; return " ".join(p)
 mutate("ensurecap", "copy s e 2 ", cap7)
 mutate("reuse", "copy s e 1 ", field(9, lambda p: p[:-2] + "00"))
+# a byte flipped in a surviving argument's payload, or in a surviving
+# array argument's element, after the copy; and the element counts of a
+# multi-threaded final array copy without its deletion's drops
+def flip(p):
+    return p[:-2] + ("%02x" % (int(p[-2:], 16) ^ 1))
+mutate("srcbyte", "copy s c 2 ", field(13, flip))
+mutate("srcelem", "carray c 2 0 4 0 ", field(14, lambda p: p[:-16] + flip(p[-16:-14]) + p[-14:]))
+mutate("mtelems", "carray c -1 0 4 0 n1", field(12, lambda p: "1.2.4,2.3.4"))
 PY
-for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse; do
+for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
+    srcbyte srcelem mtelems; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
