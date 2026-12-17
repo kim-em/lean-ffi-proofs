@@ -58,9 +58,13 @@ None.
 - **`c` package, every milestone:** `lean-c-frontend` milestone 16
   (`include_c`, the pinned environment), from kim-em/lean-c-frontend#188
   and kim-em/lean-c-frontend#200.
-- **PLAN.md:** kim-em/lean-ffi-proofs#1 (Codex review of the plan) and
-  kim-em/lean-ffi-proofs#3 (clang and lvcc guarantee levels, issue #2)
-  wait for the human.
+- **`c` package, every milestone:** a compiler revision that pins the
+  published frontend interface: the compiler's move to v4.38.0-rc1
+  (kim-em/lean-verified-c-compiler#253, open), then the lvcc CFrontend
+  repin PR (to be opened), since #253 keeps the compiler's `CFrontend`
+  pin at `82abe900`.
+- **PLAN.md:** kim-em/lean-ffi-proofs#9 (the follow-up to the merged
+  #1's Codex review of the plan) waits for the human.
 
 ## Coordination
 
