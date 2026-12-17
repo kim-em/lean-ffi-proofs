@@ -170,6 +170,12 @@ premises at the image level:
       shared-memory snapshot after the call-in's memory operations, so
       a checked prototype and a coverage proof are not a proof about
       the live caller's memory;
+  - for bindings that use floating point, the compiler's
+    floating-point environment premise (`docs/design/FLOATS.md` there):
+    a live caller enters with the default rounding mode and no
+    flush-to-zero, which Kraken does not model, so neither AbiMatch nor
+    the environment contracts catch it (`verified_extern` lists the same
+    premise);
   - an environment (Lean's runtime and the host) that makes progress
     and keeps its contracts.
 
@@ -259,7 +265,13 @@ is, not how much of it remains.
   backend-independent, over the same address space as the byte reader,
   and the allocator and free contracts state their conditions and
   effects on it. `c` and `asm_extern` instantiate it, as they do the
-  heap.
+  heap. The compiler's shared-memory view does not say which allocator
+  made a block (an announced block can be live with valid provenance
+  without coming from mimalloc), so `c` reconstructs `AllocView` by a
+  checked construction from the entry evidence (the top-level
+  contract's announcement facts, which state each block's allocator)
+  and the allocator events of the call's trace, not from the view
+  alone.
 - **Runtime contracts over `LeanHeap` and `AllocView`.** Each runtime function's contract
   as a relation on heaps, allocation views, arguments and results, independent of any
   semantics. `c` instantiates them for the C semantics; `asm_extern`
@@ -381,7 +393,7 @@ is, not how much of it remains.
   | `lean_free_object` | restricted to the tags proved: scalar arrays, strings and arrays, whose block size the runtime derives from the header and capacity, and for which `pre` requires that size to agree with the live allocation at the object's base in `AllocView`; and constructors, which the pinned mimalloc path frees through `lean_free_small_object` with `mi_free` and no size (the tag and field counts do not give the scalar payload size), for which `pre` requires only a live allocation at the object's base. In both cases the caller holds the right to end its lifetime. Response: the free of exactly that block. Closures follow with milestone 5; `mpz` objects, whose free runs a destructor, are excluded until their contract | 4 |
   | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count; and every block the deletion closure can free is live allocator-backed storage in `AllocView`, with the right to free it (a header built in a stack block, or an object created inside the unit and not allocated, is excluded), as for `lean_free_object`. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
-  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that no other thread holds a reference into the graph (no pending RC operation can change that 0 later); other graphs are deferred | 5 |
+  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that no other thread holds a reference into the graph and that no RC adjustment on the graph is in flight (a decrement whose edge is already removed can pass its sticky check and commit after the 0 is written, so the milestone 5 ledger must show none pending); other graphs are deferred | 5 |
   | the supported big-number operations, for the pinned runtime's big-number backend, which is pinned and checked (the Linux v4.37.0 `libleanrt.a` uses GMP: `alloc_mpz` takes the outer object from mimalloc and the limbs from GMP's allocator, so the contracts include those allocations in `AllocView` and the trace, and GMP's allocator calls `abort` directly when `malloc` fails, without Lean's handler, so a traced GMP allocation failure, the big-number call's distinct terminal response, is a permitted out-of-memory end here and in `verified_extern`), enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque | 5 |
   | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
 
@@ -392,7 +404,12 @@ is, not how much of it remains.
   milestone 14). It is parameterised by the image area (constructed by
   the binder, *above*) and by the admitted specs, a list of
   symbols with their `LeanFnSpec`s: Lean calls in only to an admitted
-  symbol, with arguments that satisfy its `Pre` and `RCSound`. The
+  symbol, with arguments that satisfy its `Pre` and `RCSound`, and with
+  the post-operation facts that imply `DecodesC`: the call-in's memory
+  operations announce every block the spec's reads reach, with its
+  extent and allocator, so a call meeting the abstract predicates
+  cannot omit an announcement. Binding coverage proves that real
+  calls meet that gate. The
   top-level contract sees raw addresses (compiler milestone 14), so an
   entry lemma derives `DecodesC` from the call-in itself: the memory
   operations a `callIn` carries announce the objects' blocks, and the
@@ -455,7 +472,10 @@ is, not how much of it remains.
     frozen  : List IncludeC   -- the include_c constants themselves (AST,
                               -- systemFiles, observed record, sidecar locator)
     units   : List CUnit
-    intake  : frozen.map (fun e => intake e.ast e.systemFiles) = units
+    intake  : frozen.map (fun e => intake e.ast e.systemFiles) = units.map (·, [])
+                              -- each unit with an empty rejection list:
+                              -- a successful intake, not a pruned unit
+                              -- returned alongside rejections
 
   def LeanCImplementsAll (fu : FrozenUnits) cfg Inv sym s reuses others : Prop :=
     ∀ area, AreaAdmissible fu.units area →
@@ -594,7 +614,12 @@ is, not how much of it remains.
     pending call's `allowed` instead. So a runtime contract permits a
     callback only if its `allowed` requires the callback's `Pre` and
     `RCSound`, and contracts without such a requirement forbid callbacks.
-    Only milestone 5's closure contracts permit any. Every foreign call
+    `lean_apply_*` calling the supplied Lean closure runs that closure
+    in foreign code, which is an environment step, not a `callIn` to the
+    units; a callback into the C units is a `callIn`. The first closure
+    contracts (milestone 5) permit the former and reject every callback
+    into the C units, verified or not (the compiler forbids callbacks
+    into unproved symbols, and re-entering a verified one waits, below). Every foreign call
     a unit can reach needs a registered contract. The compiler gives an
     unregistered function `Contract.any`, which allows callbacks, so
     `LeanEnv` uses a fallback that forbids them instead. A pending
@@ -734,8 +759,9 @@ milestone named.
 
 - **Producers.** `lean-c-frontend` (milestone 16: `include_c`, the pinned
   environment, typedef names, provenance) and `lean-verified-c-compiler`
-  (milestone 14: memory-aware contracts, contract libraries,
-  `CImplements`, `toImage`, `c_exec`; milestone 4's casts, flexible
+  (milestone 14: its first exit, `CImplements`, `CallInTotal` and
+  `c_exec`, for milestone 1; then memory-aware contracts, contract
+  libraries and, for the image-level guarantee, `toImage`; milestone 4's casts, flexible
   arrays and bit-fields; milestone 9's atomics). Frontend milestone 16
   and compiler milestone 14 are proposed in kim-em/lean-c-frontend#188
   (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
@@ -772,16 +798,19 @@ Phases are those of the four-repository plan, shared with
      `.transport`; the header-lock mechanism and the records of the
      scalar fixtures. The `lean.h` record comes with the smoke test in
      milestone 2.
-   - Needs: `lean-verified-c-compiler` milestone 14's `CImplements`,
-     `CallInTotal` and minimal `c_exec`, in their extended form: the
+   - Needs: `lean-verified-c-compiler` milestone 14's first exit, its
+     C-level part (`CImplements`, `CallInTotal` and minimal `c_exec`),
+     published before `toImage` and the image check, which this
+     milestone does not need (they are `verified_extern`'s `lvcc`
+     level), in their extended form: the
      invariant-relative `C.CImplementsFrom`, `StartupEstablishes`, and a
      trace-aware `CallInTotal` and process-end outcome (requested above,
      *The statement*), and its intake and proof support
-     for 64-bit unsigned arithmetic (milestone 4's integer types); the
-     compiler's checked frozen-AST intake (milestone 14), whose
-     successful result, not just equality with a pruned unit (today
-     `Slice.intake` returns one even with rejections), is what a
-     published `FrozenUnits` names;
+     for 64-bit unsigned arithmetic (milestone 4's integer types); a
+     successful intake of each frozen AST (`Slice.intake` with an empty
+     rejection list, not just equality with a pruned unit, since today
+     it returns one even with rejections), which is what a published
+     `FrozenUnits` names and needs nothing beyond the first exit;
      the image-side trace outcome is not needed here, since the scalar
      specs permit no process end; it gates milestone 3, the first with
      allocation, as in `verified_extern`;
@@ -798,7 +827,10 @@ Phases are those of the four-repository plan, shared with
      is `asm_extern`'s work, once it requires `leanffi_core`, which is a
      cross-repo dependency, not this milestone's exit.
    - `c`: layouts proved from `lean.h`; `DecodesC`; the memory-aware
-     top-level contract; the read accessors of the `lean.h` library; the
+     top-level contract, with the borrowed-entry part of `RCSound` it
+     requires (every object reachable from a borrowed argument has a
+     sound count), which this milestone delivers ahead of milestone 3's
+     full `RCSound`; the read accessors of the `lean.h` library; the
      smoke test.
    - Needs: memory-aware contracts (Q-B), and the intake's casts, flexible
      arrays and bit-field reads, in `lean-verified-c-compiler`, and the
@@ -1009,7 +1041,12 @@ Phases are those of the four-repository plan, shared with
      theorem has an explicit linked-image premise, as `verified_extern`
      states: every entry into the units that can overlap another call
      has a concurrent certificate, and sequential-only entries do not
-     overlap any call. Independently certified modules are combined by
+     overlap any call. Non-overlap alone does not give the compiler's
+     data-race-free premise: two calls of a sequential-only extern
+     writing a private `static`, one after the other through a relaxed
+     handoff, still race. So conflicting calls of sequential-only entries
+     run on one thread or are ordered by a happens-before edge, in
+     addition to the per-invocation sequential premise. Independently certified modules are combined by
      a concurrent `link` and `transport` that lift the interference and
      private-state guarantees to the combined units and the common
      environment, keeping the area quantifier (a `[from
