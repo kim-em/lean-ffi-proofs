@@ -64,8 +64,11 @@ def hdrBytes (h : ObjHdr) : List UInt8 :=
   rcBytes h.rc ++ leBytes 2 h.csSz ++ [UInt8.ofNat h.other, UInt8.ofNat h.tag]
 
 /-- The bytes of a body, from offset 8, as the runtime lays out each kind.
-A string's bytes end with its NUL terminator. An opaque body has none
-modelled. -/
+A string's bytes end with its NUL terminator. Of an opaque body, only
+the object slots are read: a closure's `m_num_fixed` (the 16 bits at
+offset 18, after `m_fun` and `m_arity`) and its captures from offset 24
+(`lean_closure_object`, lean.h:251-257), and another kind's slots from
+offset 8. -/
 def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
   | (_, .ctor objs scalars) =>
     WordsAt rd (a + Layout.ctorObjsOff) objs ∧
@@ -79,11 +82,15 @@ def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
   | (_, .string cap length data) =>
     WordAt rd (a + Layout.offSize) (data.length + 1) ∧ WordAt rd (a + Layout.offCapacity) cap ∧
       WordAt rd (a + Layout.offLength) length ∧ BytesAt rd (a + Layout.stringDataOff) (data ++ [0])
-  | (_, .sealed ..) => True
+  | (_, .sealed .closure _ fields) =>
+    BytesAt rd (a + 18) (leBytes 2 fields.length) ∧ WordsAt rd (a + 24) fields
+  | (_, .sealed _ _ fields) => WordsAt rd (a + 8) fields
 
 instance (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (BodyAt rd a o) := by
   obtain ⟨h, b⟩ := o
-  cases b <;> (unfold BodyAt; infer_instance)
+  cases b with
+  | sealed k _ _ => cases k <;> (unfold BodyAt; infer_instance)
+  | _ => unfold BodyAt; infer_instance
 
 /-- An address an object of extent `n` can have: nonzero, 8-aligned
 (`LEAN_OBJECT_SIZE_DELTA`), and with the object inside the address

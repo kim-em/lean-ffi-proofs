@@ -21,9 +21,10 @@ None yet.
   `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
   `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
   decision procedures; the footprint lemmas for `ByteArray`, `FloatArray`,
-  `String` and `Array α`; the runtime fixtures (`scripts/fixtures.sh`,
-  37 values built by the runtime). Values built by Lean code and by
-  compaction are not yet in the fixtures.
+  `String` and `Array α`; the runtime fixtures (`scripts/fixtures.sh`:
+  63 values, built by the runtime's constructors, by Lean's compiled code
+  including static closed terms, and read back from compacted regions;
+  closures and thunks among them).
 
 ## Available
 

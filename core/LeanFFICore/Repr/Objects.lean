@@ -20,8 +20,12 @@ its body and, for containers, its fields' representations. None mentions `rc`.
 Domains:
 - `Nat` and `Int` are the small values only (`lean_box`), until big
   numbers come in milestone 5;
-- containers are restricted to elements in their element's domain;
-- everything else is total.
+- every other object instance's domain is the values its elements'
+  domains allow that are `Representable`: represented by some word in
+  some heap that some byte reader `Encodes`. A list of `2 ^ 61` cells, or
+  a string longer than the address space, is not. Every value a Lean
+  caller can pass is (its heap is the witness), so this restricts no
+  call, and it makes every domain non-vacuous (`nonvacuous`).
 -/
 
 @[expose] public section
@@ -34,6 +38,23 @@ namespace LeanFFI
   Dom := Dom
   repr H x v := ∃ w, v = .obj w ∧ boxed H x w
   boxed := boxed
+
+/-- `x` has a representation `b` in some encoded heap. -/
+def Representable {α : Type} (b : LeanHeap → α → Nat → Prop) (x : α) : Prop :=
+  ∃ H rd w, Encodes H rd ∧ b H x w
+
+/-- An object instance whose domain is `extra` and representability. -/
+@[reducible] def LeanRepr.ofBoxedR {α : Type} (extra : α → Prop)
+    (boxed : LeanHeap → α → Nat → Prop) : LeanRepr α :=
+  .ofBoxed (fun x => extra x ∧ Representable boxed x) boxed
+
+/-- Every value in the domain of an `ofBoxedR` instance is represented in
+some encoded heap. -/
+theorem LeanRepr.nonvacuous {α : Type} {extra : α → Prop} {b : LeanHeap → α → Nat → Prop}
+    {x : α} (h : (LeanRepr.ofBoxedR extra b).Dom x) :
+    ∃ H rd v, Encodes H rd ∧ (LeanRepr.ofBoxedR extra b).repr H x v :=
+  let ⟨H, rd, w, hE, hb⟩ := h.2
+  ⟨H, rd, .obj w, hE, w, rfl, hb⟩
 
 /-- A constructor object at the pointer `w` (`IsObjPtr`) with tag
 `tag`, object fields `fields` (`m_other` counts them) and no scalar
@@ -49,7 +70,7 @@ def IsByteArray (H : LeanHeap) (w : Nat) (x : ByteArray) : Prop :=
   IsObjPtr w ∧ ∃ hdr cap, H w = some (hdr, .sarray cap x.data.toList) ∧
     hdr.tag = Layout.tagScalarArray ∧ hdr.elemSize = 1
 
-instance : LeanRepr ByteArray := .ofBoxed (fun _ => True) fun H x w => IsByteArray H w x
+instance : LeanRepr ByteArray := .ofBoxedR (fun _ => True) fun H x w => IsByteArray H w x
 
 /-- A `FloatArray` (`lean_sarray_object` with eight-byte elements): some
 binary64 encoding of each element, so a NaN element may have any sign
@@ -59,7 +80,7 @@ def IsFloatArray (H : LeanHeap) (w : Nat) (x : FloatArray) : Prop :=
     H w = some (hdr, .sarray cap (wordBytes (ws.map UInt64.toNat))) ∧
     hdr.tag = Layout.tagScalarArray ∧ hdr.elemSize = 8
 
-instance : LeanRepr FloatArray := .ofBoxed (fun _ => True) fun H x w => IsFloatArray H w x
+instance : LeanRepr FloatArray := .ofBoxedR (fun _ => True) fun H x w => IsFloatArray H w x
 
 /-- A `String` (`lean_string_object`): its UTF-8 bytes, and `m_length`,
 its number of characters. -/
@@ -67,7 +88,7 @@ def IsString (H : LeanHeap) (w : Nat) (s : String) : Prop :=
   IsObjPtr w ∧ ∃ hdr cap, H w = some (hdr, .string cap s.length s.toUTF8.data.toList) ∧
     hdr.tag = Layout.tagString
 
-instance : LeanRepr String := .ofBoxed (fun _ => True) fun H x w => IsString H w x
+instance : LeanRepr String := .ofBoxedR (fun _ => True) fun H x w => IsString H w x
 
 /-! ## Arrays -/
 
@@ -79,7 +100,7 @@ def IsArray {α : Type} [LeanRepr α] (H : LeanHeap) (w : Nat) (xs : Array α) :
     ∀ i (hw : i < ws.length) (hx : i < xs.size), LeanRepr.boxed H xs[i] ws[i]
 
 instance {α : Type} [LeanRepr α] : LeanRepr (Array α) :=
-  .ofBoxed (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsArray H w x
+  .ofBoxedR (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsArray H w x
 
 /-! ## Small numbers -/
 
@@ -102,23 +123,23 @@ fields is an object with tag `cidx` whose fields are the boxed arguments,
 since each type here is polymorphic in them. -/
 
 instance {α : Type} [LeanRepr α] : LeanRepr (Option α) :=
-  .ofBoxed (fun o => ∀ x, o = some x → LeanRepr.Dom x) fun H o w =>
+  .ofBoxedR (fun o => ∀ x, o = some x → LeanRepr.Dom x) fun H o w =>
     match o with
     | none => w = box 0
     | some x => ∃ f, CtorAt H w 1 [f] ∧ LeanRepr.boxed H x f
 
 instance {α β : Type} [LeanRepr α] [LeanRepr β] : LeanRepr (α × β) :=
-  .ofBoxed (fun p => LeanRepr.Dom p.1 ∧ LeanRepr.Dom p.2) fun H p w =>
+  .ofBoxedR (fun p => LeanRepr.Dom p.1 ∧ LeanRepr.Dom p.2) fun H p w =>
     ∃ f g, CtorAt H w 0 [f, g] ∧ LeanRepr.boxed H p.1 f ∧ LeanRepr.boxed H p.2 g
 
 instance {α β : Type} [LeanRepr α] [LeanRepr β] : LeanRepr (α ⊕ β) :=
-  .ofBoxed (fun s => match s with | .inl a => LeanRepr.Dom a | .inr b => LeanRepr.Dom b)
+  .ofBoxedR (fun s => match s with | .inl a => LeanRepr.Dom a | .inr b => LeanRepr.Dom b)
     fun H s w => match s with
       | .inl a => ∃ f, CtorAt H w 0 [f] ∧ LeanRepr.boxed H a f
       | .inr b => ∃ f, CtorAt H w 1 [f] ∧ LeanRepr.boxed H b f
 
 instance {ε α : Type} [LeanRepr ε] [LeanRepr α] : LeanRepr (Except ε α) :=
-  .ofBoxed (fun e => match e with | .error x => LeanRepr.Dom x | .ok a => LeanRepr.Dom a)
+  .ofBoxedR (fun e => match e with | .error x => LeanRepr.Dom x | .ok a => LeanRepr.Dom a)
     fun H e w => match e with
       | .error x => ∃ f, CtorAt H w 0 [f] ∧ LeanRepr.boxed H x f
       | .ok a => ∃ f, CtorAt H w 1 [f] ∧ LeanRepr.boxed H a f
@@ -130,7 +151,7 @@ def IsList {α : Type} [LeanRepr α] (H : LeanHeap) (w : Nat) : List α → Prop
   | x :: xs => ∃ f t, CtorAt H w 1 [f, t] ∧ LeanRepr.boxed H x f ∧ IsList H t xs
 
 instance {α : Type} [LeanRepr α] : LeanRepr (List α) :=
-  .ofBoxed (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsList H w x
+  .ofBoxedR (fun xs => ∀ x ∈ xs, LeanRepr.Dom x) fun H x w => IsList H w x
 
 /-! ## Basic facts -/
 

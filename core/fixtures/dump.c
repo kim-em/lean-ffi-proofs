@@ -12,15 +12,46 @@ Output, one record per line, numbers in hex:
   fixture NAME ROOT
   obj ADDR SIZE SCALARS BYTES
 where SIZE is `lean_object_byte_size`, SCALARS the scalar-area size of a
-constructor as this program built it (0 otherwise), and BYTES the SIZE
-bytes from ADDR.
+constructor (0 otherwise), and BYTES the SIZE bytes from ADDR. For a
+constructor this program built, SCALARS is the size it asked for; for one
+Lean's compiled code built (`Values.lean`), it is `m_cs_sz` less the
+header and object fields, which is exact for the word-sized scalars
+(boxed `UInt64` and `Float`) those fixtures use.
+
+Three sources of objects: this program's calls to the runtime's
+constructors; Lean's compiled code (`Values.lean`), including closed
+terms the compiler emits as static objects; and objects read back from a
+compacted region (`lean_compacted_region_save`/`_read`, as `.olean`
+files are), whose `m_rc` is 0.
 */
 #include <lean/lean.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
-void lean_initialize_runtime_module(void);
+lean_object *initialize_Values(uint8_t builtin);
+lean_object *lean_compacted_region_save(b_lean_obj_arg fname, b_lean_obj_arg key,
+    b_lean_obj_arg data, b_lean_obj_arg deps, lean_obj_arg prev, uint8_t allow_closures);
+lean_object *lean_compacted_region_read(b_lean_obj_arg fname, b_lean_obj_arg deps);
+lean_object *l_Lean_Name_mkStr1(lean_obj_arg s);
+/* Initializes the runtime and the `Lean` library the compactor is in. */
+void lean_initialize(void);
+lean_object *lean_fx_opt_str(lean_object *);
+lean_object *lean_fx_list_lit(lean_object *);
+lean_object *lean_fx_prod_lit(lean_object *);
+lean_object *lean_fx_sum_lit(lean_object *);
+lean_object *lean_fx_except_lit(lean_object *);
+lean_object *lean_fx_arr_lit(lean_object *);
+lean_object *lean_fx_u64_lit(lean_object *);
+lean_object *lean_fx_list(lean_object *);
+lean_object *lean_fx_opt(lean_object *);
+lean_object *lean_fx_u64(lean_object *);
+lean_object *lean_fx_float(lean_object *);
+lean_object *lean_fx_bytes(lean_object *);
+lean_object *lean_fx_str(lean_object *);
+lean_object *lean_fx_arr(lean_object *);
+lean_object *lean_fx_closure(lean_object *);
+lean_object *lean_fx_thunk(lean_object *);
 
 /* Scalar-area sizes of the constructors built here. */
 #define MAXOBJS 4096
@@ -35,7 +66,8 @@ static lean_object *ctor(unsigned tag, unsigned nobjs, unsigned ssz) {
 }
 static unsigned scalar_size(lean_object *o) {
     for (int i = 0; i < ss_n; i++) if (ss_obj[i] == o) return ss_size[i];
-    return 0;
+    unsigned fixed = sizeof(lean_ctor_object) + sizeof(void *) * lean_ctor_num_objs(o);
+    return o->m_cs_sz > fixed ? o->m_cs_sz - fixed : 0;
 }
 
 static lean_object *seen[MAXOBJS];
@@ -54,6 +86,14 @@ static void dump_obj(lean_object *o) {
         for (unsigned i = 0; i < lean_ctor_num_objs(o); i++) dump_obj(lean_ctor_get(o, i));
     } else if (lean_is_array(o)) {
         for (size_t i = 0; i < lean_array_size(o); i++) dump_obj(lean_array_get_core(o, i));
+    } else if (lean_is_closure(o)) {
+        for (unsigned i = 0; i < lean_closure_num_fixed(o); i++) dump_obj(lean_closure_get(o, i));
+    } else if (lean_is_thunk(o)) {
+        lean_object *v = lean_to_thunk(o)->m_value, *c = lean_to_thunk(o)->m_closure;
+        if (v) dump_obj(v);
+        if (c) dump_obj(c);
+    } else if (lean_is_ref(o)) {
+        dump_obj(lean_to_ref(o)->m_value);
     }
 }
 
@@ -111,8 +151,30 @@ static int same_bytes(lean_object *a, lean_object *b) {
     return memcmp((char *)a + 4, (char *)b + 4, n - 4) == 0;
 }
 
-int main(void) {
-    lean_initialize_runtime_module();
+static int ok(lean_object *r) {
+    if (lean_io_result_is_ok(r)) return 1;
+    lean_io_result_show_error(r);
+    return 0;
+}
+
+/* `x` written to a compacted region and read back. */
+static lean_object *compacted(const char *dir, const char *name, lean_object *x) {
+    char path[4096];
+    snprintf(path, sizeof path, "%s/%s.region", dir, name);
+    lean_object *fname = lean_mk_string(path);
+    lean_object *key = l_Lean_Name_mkStr1(lean_mk_string(name));
+    lean_object *deps = lean_alloc_array(0, 0);
+    if (!ok(lean_compacted_region_save(fname, key, x, deps, lean_box(0), 0))) return NULL;
+    lean_object *r = lean_compacted_region_read(fname, deps);
+    if (!ok(r)) return NULL;
+    return lean_ctor_get(lean_io_result_get_value(r), 0);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) { fprintf(stderr, "usage: dump SCRATCHDIR\n"); return 2; }
+    lean_initialize();
+    if (!ok(initialize_Values(1))) return 1;
+    lean_io_mark_end_initialization();
     int bad = 0;
     if (!same_bytes(box_u64(0xdeadbeefcafebabeULL), lean_box_uint64(0xdeadbeefcafebabeULL))) bad = 1;
     if (!same_bytes(box_f64(-0.0), lean_box_float(-0.0))) bad = 1;
@@ -180,5 +242,46 @@ int main(void) {
     lean_object *pe = lean_alloc_array(0, 1); pe = lean_array_push(pe, lean_mk_string("p"));
     lean_mark_persistent(pe);
     fixture("persistent_arr", pe);
+
+    /* Closures and thunks, from this program and from Lean. */
+    lean_object *cl = lean_alloc_closure((void *)lean_fx_list, 3, 2);
+    lean_closure_set(cl, 0, lean_box(4)); lean_closure_set(cl, 1, lean_mk_string("cap"));
+    fixture("closure_c", cl);
+    fixture("closure_lean", lean_fx_closure(lean_box(5)));
+    fixture("thunk_lean", lean_fx_thunk(lean_box(6)));
+    lean_object *th = lean_fx_thunk(lean_box(7)); lean_thunk_get(th);
+    fixture("thunk_forced", th);
+
+    /* Lean's closed terms, emitted as static objects. */
+    fixture("lean_opt_str", lean_fx_opt_str(lean_box(0)));
+    fixture("lean_list_lit", lean_fx_list_lit(lean_box(0)));
+    fixture("lean_prod_lit", lean_fx_prod_lit(lean_box(0)));
+    fixture("lean_sum_lit", lean_fx_sum_lit(lean_box(0)));
+    fixture("lean_except_lit", lean_fx_except_lit(lean_box(0)));
+    fixture("lean_arr_lit", lean_fx_arr_lit(lean_box(0)));
+    fixture("lean_u64_lit", lean_fx_u64_lit(lean_box(0)));
+    /* Values Lean's compiled code builds at run time. */
+    fixture("lean_list", lean_fx_list(lean_box(4)));
+    fixture("lean_opt", lean_fx_opt(lean_box(12)));
+    fixture("lean_u64", lean_fx_u64(lean_box(5)));
+    fixture("lean_float", lean_fx_float(lean_box(3)));
+    fixture("lean_bytes", lean_fx_bytes(lean_box(5)));
+    fixture("lean_str", lean_fx_str(lean_box(3)));
+    fixture("lean_arr", lean_fx_arr(lean_box(3)));
+
+    /* Compacted regions. */
+    const char *dir = argv[1];
+    lean_object *c;
+#define COMPACTED(name, x) \
+    if (!(c = compacted(dir, name, x))) return 1; \
+    fixture(name, c);
+    COMPACTED("cmp_opt", lean_fx_opt(lean_box(12)));
+    COMPACTED("cmp_list", lean_fx_list(lean_box(3)));
+    COMPACTED("cmp_arr", lean_fx_arr(lean_box(3)));
+    COMPACTED("cmp_bytes", lean_fx_bytes(lean_box(5)));
+    COMPACTED("cmp_str", lean_fx_str(lean_box(3)));
+    COMPACTED("cmp_u64", lean_fx_u64(lean_box(5)));
+    COMPACTED("cmp_float", lean_fx_float(lean_box(3)));
+    COMPACTED("cmp_lit", lean_fx_sum_lit(lean_box(0)));
     return 0;
 }

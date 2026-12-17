@@ -8,14 +8,18 @@ import LeanFFICore
 # The fixture check (PLAN.md, *Testing*)
 
 `fixturecheck DUMP` reads the output of `core/fixtures/dump.c`, which
-holds the bytes of objects built by the pinned runtime. For each fixture
+holds the bytes of objects built by the pinned runtime, by Lean's compiled
+code (static closed terms included), and read back from compacted
+regions. For each fixture
 it decodes the objects into a `LeanHeap` and checks, by evaluating the
 trusted definitions' decision procedures:
 - every object is `ObjAt` its address in the dumped bytes (`Obj.WF`
   included), and its `Obj.extent` is the runtime's `lean_object_byte_size`;
 - the heap is closed and disjoint, so `Encodes H rd` holds;
 - the root represents the expected Lean value (`LeanRepr.boxed` and
-  `LeanRepr.repr`), and does not represent a different one.
+  `LeanRepr.repr`), and does not represent a different one. Closures and
+  thunks have no `LeanRepr`; for them the check is of their kind and
+  object slots (`sealedAt`).
 -/
 
 open LeanFFI
@@ -91,6 +95,15 @@ def decode (o : DObj) : Option Obj := do
     let size ← le 8 8
     if size = 0 then none
     return (hdr, .string (← le 16 8) (← le 24 8) (← slice 32 (32 + size - 1)))
+  else if hdr.tag = Layout.tagClosure then
+    let n ← le 18 2
+    return (hdr, .sealed .closure o.size (← (List.range n).mapM fun i => le (24 + 8 * i) 8))
+  else if hdr.tag = Layout.tagThunk then
+    return (hdr, .sealed .thunk o.size [← le 8 8, ← le 16 8])
+  else if hdr.tag = Layout.tagRef then
+    return (hdr, .sealed .ref o.size [← le 8 8])
+  else if hdr.tag = Layout.tagMPZ then
+    return (hdr, .sealed .mpz o.size [])
   else none
 
 /-- The check of one fixture's heap, and the heap. -/
@@ -116,6 +129,18 @@ def checkHeap (f : Fixture) : Except String LeanHeap := do
 /-- The root represents `x` (`boxed`, and `repr` at an object word). -/
 def holds {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
   decide (LeanRepr.boxed H x w) && decide (LeanRepr.repr H x (.obj w))
+
+/-- The object at `w` is an opaque object of kind `k` whose slots satisfy `p`. -/
+def sealedAt (k : OpaqueKind) (p : LeanHeap → List Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (_, .sealed k' _ fs) => k' == k && p H fs
+  | _ => false
+
+/-- The object at `w` is `some` of something satisfying `p`. -/
+def someOf (p : LeanHeap → Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (h, .ctor [f] []) => h.tag == 1 && p H f
+  | _ => false
 
 /-- Each fixture's expected value, and a different value it must not
 represent. -/
@@ -158,7 +183,46 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("list_nil", holds ([] : List Nat), holds [(0 : Nat)]),
   ("list_123", holds [(1 : Nat), 2, 3], holds [(1 : Nat), 2]),
   ("mt_opt_str", holds (some "mt"), holds (some "m")),
-  ("persistent_arr", holds #["p"], holds #["q"])
+  ("persistent_arr", holds #["p"], holds #["q"]),
+  -- closures and thunks
+  ("closure_c", sealedAt .closure fun H fs => fs.length == 2 && fs[0]! == box 4 && holds "cap" H fs[1]!,
+    sealedAt .closure fun _ fs => fs.length == 1),
+  ("closure_lean", someOf (sealedAt .closure fun _ fs => fs == [box 5]),
+    someOf (sealedAt .closure fun _ fs => fs == [box 4])),
+  ("thunk_lean", sealedAt .thunk fun H fs => match fs with
+      | [0, c] => sealedAt .closure (fun _ fs => fs == [box 6]) H c
+      | _ => false,
+    sealedAt .thunk fun _ fs => fs.head? != some 0),
+  ("thunk_forced", sealedAt .thunk fun _ fs => fs == [box 8, 0],
+    sealedAt .thunk fun _ fs => fs == [box 7, 0]),
+  -- Lean's closed terms (static objects)
+  ("lean_opt_str", holds (some "lit"), holds (some "lis")),
+  ("lean_list_lit", holds [(5 : Nat), 6, 7], holds [(5 : Nat), 6]),
+  ("lean_prod_lit", holds ((3 : Nat), "x"), holds ((4 : Nat), "x")),
+  ("lean_sum_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inr "1" : Nat ⊕ String), .inr "r"]),
+  ("lean_except_lit", holds [(.error "e" : Except String Nat), .ok 9],
+    holds [(.ok 0 : Except String Nat), .ok 9]),
+  ("lean_arr_lit", holds #["a", "bc"], holds #["a", "b"]),
+  ("lean_u64_lit", holds (some (0xdeadbeefcafebabe : UInt64)), holds (some (0xdeadbeefcafebabf : UInt64))),
+  -- values Lean's compiled code builds
+  ("lean_list", holds [(0 : Nat), 1, 2, 3], holds [(0 : Nat), 1, 2]),
+  ("lean_opt", holds (some ((12 : Nat), "12")), holds (some ((12 : Nat), "13"))),
+  ("lean_u64", holds (some (15 : UInt64)), holds (some (16 : UInt64))),
+  ("lean_float", holds (some (Float.ofBits 0x3fe8000000000000)), holds (some (Float.ofBits 0x3fe8000000000001))),
+  ("lean_bytes", holds (ByteArray.mk #[0, 1, 2, 3, 4]), holds (ByteArray.mk #[0, 1, 2, 3])),
+  ("lean_str", holds "ééé", holds "éé"),
+  ("lean_arr", holds #[(.ok 0 : Except String Nat), .error "1", .ok 2],
+    holds #[(.ok 0 : Except String Nat), .ok 1, .ok 2]),
+  -- read back from compacted regions
+  ("cmp_opt", holds (some ((12 : Nat), "12")), holds (some ((12 : Nat), "13"))),
+  ("cmp_list", holds [(0 : Nat), 1, 2], holds [(0 : Nat), 1]),
+  ("cmp_arr", holds #[(.ok 0 : Except String Nat), .error "1", .ok 2],
+    holds #[(.ok 0 : Except String Nat), .error "2", .ok 2]),
+  ("cmp_bytes", holds (ByteArray.mk #[0, 1, 2, 3, 4]), holds (ByteArray.mk #[0, 1, 2, 3, 5])),
+  ("cmp_str", holds "ééé", holds "eee"),
+  ("cmp_u64", holds (some (15 : UInt64)), holds (some (14 : UInt64))),
+  ("cmp_float", holds (some (Float.ofBits 0x3fe8000000000000)), holds (some (Float.ofBits 0))),
+  ("cmp_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inl 1 : Nat ⊕ String), .inr "s"])
 ]
 
 def main (args : List String) : IO UInt32 := do

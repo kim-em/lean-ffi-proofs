@@ -81,8 +81,11 @@ theorem IsString.footprint {s : String} (hE : Encodes H rd) (h : IsString H p s)
     show p + (32 + s.toUTF8.size) ≤ 2 ^ 64; omega
   · rwa [hs]
 
-/-- The footprint of an `Array α`: `m_size`, and the element words, each
-of which represents its element. -/
+/-- The immediate footprint of an `Array α`: `m_size` and the element
+words, each of which represents its element in `H`. For boxed elements
+(`UInt64`, `Float`) that is not yet the bytes of the boxes: those
+footprint facts are deferred until `asm_extern` migrates its array
+predicates (PLAN.md, *Footprint lemmas*). -/
 theorem IsArray.footprint {α : Type} [LeanRepr α] {xs : Array α} (hE : Encodes H rd)
     (h : IsArray H p xs) :
     ∃ ws : List Nat, ws.length = xs.size ∧
