@@ -150,7 +150,7 @@ guarantee levels; *Guarantee levels*, below, says what each level adds.
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
 | `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts, and with `AllocView` at entry: every heap-backed object reachable from the arguments is a live block of the runtime's allocator, with the base and extent its allocation recorded (the tag and field counts do not fix a constructor's scalar payload size), its represented fields fitting that extent and exact size agreement where a sized free needs it, persistent ones included; compacted and image-resident objects have count 0 and no entry; only non-persistent objects may be freed | Lean's compiler and runtime, as every extern trusts; the allocator contracts' responses keep `AllocView` up to date during the call |
 | no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself); and state an entry reads that another thread initialised reaches it through a happens-before edge (safe publication), and conflicting accesses of calls on different threads (two write-only calls to one private `static` included) are ordered by happens-before, in a multithreaded host with only sequential certificates too, at both levels | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
-| from milestone 4, at entry: a live MT object's logical count (the drop-only band from `LEAN_RC_STICKY_DROP` included; only a fully frozen `LEAN_RC_STICKY` count is exempt) is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger, which milestone 4 defines with its entry cases (a sequential call can begin with another thread paused mid-transfer, and a skipped increment's reference outlives the frozen count it was skipped at: a drop that passed its check above `LEAN_RC_STICKY_DROP` can commit after the count reached `LEAN_RC_STICKY` and an increment was skipped, landing at `LEAN_RC_STICKY + 1`, so the ledger keeps each such skipped increment as a reference with no count write, a case judged by the object's history, not its current count) and milestone 5 proves preserved by interference, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; and, for completed skips that the count no longer shows, the net of skipped count updates: minus each skipped increment's omitted count delta (`lean_inc_ref_n` adds several references in one operation, and `lean_inc_ref_huge_n` can leave an unprocessed remainder) and plus each skipped drop's, counted as updates, not tied to whether the reference is still live, so a skipped increment and the skipped drop of the same reference cancel (the representation is the implementing PR's); each call owns a portion; a fully frozen MT count (`LEAN_RC_STICKY`, not a snapshot inside the drop band, which a drop that passed its check can move back out of) is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which do not show that the separately built runtime starts with the right ledger or bounds pending adjustments; stated in `docs/TRUST.md` until a runtime proof discharges it |
+| from milestone 4, at entry: a live MT object's logical count (the drop-only band from `LEAN_RC_STICKY_DROP` included; only a fully frozen `LEAN_RC_STICKY` count that no pending drop can move out of the band is exempt; a frozen count that a drop already past its check can move back to `LEAN_RC_STICKY + 1` keeps this equation, or equivalent checked history, so equality holds when it leaves) is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger, which milestone 4 defines with its entry cases (a sequential call can begin with another thread paused mid-transfer, and a skipped increment's reference outlives the frozen count it was skipped at: a drop that passed its check above `LEAN_RC_STICKY_DROP` can commit after the count reached `LEAN_RC_STICKY` and an increment was skipped, landing at `LEAN_RC_STICKY + 1`, so the ledger keeps each such skipped increment as a reference with no count write, a case judged by the object's history, not its current count) and milestone 5 proves preserved by interference, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; and, for completed skips that the count no longer shows, the net of skipped count updates: minus each skipped increment's omitted count delta (`lean_inc_ref_n` adds several references in one operation, and `lean_inc_ref_huge_n` can leave an unprocessed remainder) and plus each skipped drop's, counted as updates, not tied to whether the reference is still live, so a skipped increment and the skipped drop of the same reference cancel (the representation is the implementing PR's); each call owns a portion; a fully frozen MT count (`LEAN_RC_STICKY`, not a snapshot inside the drop band, which a drop that passed its check can move back out of) is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which do not show that the separately built runtime starts with the right ledger or bounds pending adjustments; stated in `docs/TRUST.md` until a runtime proof discharges it |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which supply atomic operations and a refinement theorem but no proof that the separately built runtime's threads keep this discipline; stated in `docs/TRUST.md` until a runtime proof discharges it |
 | from milestone 5, for closure-argument bindings (the runtime's own effects in `lean_apply_*` before dispatch, freeing the input closure or incrementing its captures, and `fix_args` allocating a new closure for a partial application with its out-of-memory end, are milestone 5's `lean_apply_*` contracts; the binding either proves that every application case reachable from its closures is modelled (the oversaturated path included, which `lean_apply_2` takes for a curried function whose first call returns a closure) or states the restriction to modelled cases as an explicit premise of the conditional binding): the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task; it meets the runtime effect contract a call would (RC balance, frame, allocation lifetime, permitted ends); its entry heap consists of supported reachable objects in valid runtime storage (decoding in the compiler model, `DecodesC` with its provenance, stays a coverage obligation, not part of this premise); and a supplied closure's code computes the Lean function it represents (as Lean's compiler produces it; an ordinary `@[extern]` it calls is trusted as every extern is), since `lean_apply_*` only dispatches to the stored function pointer | a premise of the conditional binding, stated to users |
 | allocation provenance is separate from the right to free: a heap-backed object marked persistent (`lean_mark_persistent` sets its count to 0 and keeps the mimalloc block) keeps its `AllocView` entry but may not be freed; compacted and image-resident persistent objects have no entry | the runtime's behaviour; the `lean_mark_persistent` contract records it |
@@ -856,8 +856,11 @@ is, not how much of it remains.
 ## Concurrency, and the upstream proposal (decision Q-E a)
 
 Through milestone 4 the guarantee is sequential: no other thread acts
-during a call. A multi-threaded-tagged argument is covered, through the
-global-count assumption at entry, but interference is not. From
+during a call. A multi-threaded-tagged argument is covered for reads,
+through the global-count assumption at entry, but interference is not;
+RC proofs on MT-tagged objects that need the entry ledger (an extern
+that increments and returns its borrowed `ByteArray`) are bindable only
+from milestone 4 (milestone 3). From
 milestone 5, multi-threaded objects rest on a stated assumption: during
 the call, other threads change only the RC fields of the objects the
 call's references protect, and free none of them, while elsewhere they
@@ -953,28 +956,16 @@ milestone named.
   and compiler milestone 14 are proposed in kim-em/lean-c-frontend#188
   (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
   the frozen `systemFiles` set and `elaboratePinned`, and in
-  kim-em/lean-verified-c-compiler#236. Frontend `main` has moved to
-  Lean v4.38.0-rc1, and the compiler followed in
-  kim-em/lean-verified-c-compiler#253 (merged; its `hardwarefloat` is
-  `030807f8`, as the frontend's), while `asm_extern` stays on v4.37.0.
-  #253 kept the compiler's `CFrontend` pin unchanged, so the lvcc
+  kim-em/lean-verified-c-compiler#236. The toolchain and pins: the lvcc
   CFrontend repin PR (to be opened) is an explicit milestone 1
-  dependency: the gate needs a compiler revision that pins the
-  published frontend interface (#200's), migrated to the renamed
-  `LeanCFrontend` package, modules and AST namespace
-  (kim-em/lean-c-frontend#221: an `include_c` AST of type
-  `LeanCFrontend.Ast.Program` cannot feed an intake typed against the
-  old `CFrontend`), with the same resolved `hardwarefloat` revision as
-  the frontend, which the repin verifies (the two already agree on `030807f8`;
-  `asm_extern`#121 resolves another, which is separate alignment work). `asm_extern`'s move
-  (kim-em/asm_extern#121) is a dependency only of builds that also load
-  `asm_extern`: one that consumes `core/` alone needs only the matching
-  Lean toolchain, since `core/` brings neither `hardwarefloat` nor
-  Kraken; one that also loads the frontend needs the same resolved
-  `hardwarefloat` revision; and one that also loads the compiler needs
-  one Kraken commit too (#253 and #121 pin different ones today),
-  `verified_extern`'s mixed-backend Kraken gate. The C-only exit needs
-  none of these. `STATUS.md` lists every
+  dependency, scoped in kim-em/lean-verified-c-compiler#236 (milestone
+  14, *Prerequisites*), which owns that rule. Builds that also load
+  `asm_extern` follow kim-em/lean-c-frontend#200's adoption rule
+  (milestone 16, per loaded package: kim-em/asm_extern#121, its
+  `FloatBridge` port and replay pin, one Kraken commit); one that
+  consumes `core/` alone needs only the matching Lean toolchain, since
+  `core/` brings neither `hardwarefloat` nor Kraken. The C-only exit
+  needs none of the `asm_extern` items. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
 - **Order of work.** `core` depends on nothing upstream, so its parts of
@@ -1367,7 +1358,8 @@ Phases are those of the four-repository plan, shared with
      guarantee, or concurrent safety evidence for it with a proof that
      it preserves the common `Inv` the other entries assume and the
      shared entry invariants other certificates rely on (`RCSound`,
-     `AllocView`, ownership and the count ledger) and that a normal
+     `AllocView`, ownership and the count ledger), keeps the valid typed
+     representations of surviving caller references, and that a normal
      return represents some value of the declared Lean type, at both levels,
      without its functional postcondition (safety
      evidence does not transfer the postcondition, so such an entry is
@@ -1394,7 +1386,10 @@ Phases are those of the four-repository plan, shared with
      concurrent composition through the checked lift (keeping its
      functional guarantee) or through its concurrent safety evidence
      and its preservation of `Inv` and the shared entry invariants,
-     with a normal return representing some value of the declared Lean
+     the valid typed representations of the references the caller
+     still holds (a safety-only entry that changes a borrowed object's
+     tag would break a later call's decoding premise), and a normal
+     return representing some value of the declared Lean
      type (not necessarily the definition's result, so a later entry's
      decoding premise holds), as a safety-only entry, so the default
      `clang` audit of `verified_extern`'s milestone 7 can check such a
