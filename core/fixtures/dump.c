@@ -11,12 +11,14 @@ reachable from each, for `FixtureCheck` to decode against `Encodes` and
 Output, one record per line, numbers in hex:
   fixture NAME ROOT
   obj ADDR SIZE SCALARS BYTES
-where SIZE is `lean_object_byte_size`, SCALARS the scalar-area size of a
-constructor (0 otherwise), and BYTES the SIZE bytes from ADDR. For a
-constructor this program built, SCALARS is the size it asked for; for one
-Lean's compiled code built (`Values.lean`), it is `m_cs_sz` less the
-header and object fields, which is exact for the word-sized scalars
-(boxed `UInt64` and `Float`) those fixtures use.
+where SIZE is `lean_object_byte_size` (the extent), SCALARS the
+scalar-area size of a constructor (0 otherwise), and BYTES the salient
+bytes from ADDR (`lean_object_data_byte_size`: unused capacity, which may
+be uninitialized, is not read). For a constructor this program built,
+SCALARS is the size it asked for; for one Lean's compiled code built, it
+is the size `note_scalars` recorded, or else `m_cs_sz` less the header
+and object fields, which is exact for word-sized scalar areas and too
+large otherwise (so it can only make a check fail).
 
 Three sources of objects: this program's calls to the runtime's
 constructors; Lean's compiled code (`Values.lean`), including closed
@@ -51,6 +53,17 @@ lean_object *lean_fx_bytes(lean_object *);
 lean_object *lean_fx_str(lean_object *);
 lean_object *lean_fx_arr(lean_object *);
 lean_object *lean_fx_closure(lean_object *);
+lean_object *lean_fx_u16(lean_object *);
+lean_object *lean_fx_u32(lean_object *);
+lean_object *lean_fx_i8(lean_object *);
+lean_object *lean_fx_i16(lean_object *);
+lean_object *lean_fx_i32(lean_object *);
+lean_object *lean_fx_i64(lean_object *);
+lean_object *lean_fx_isize(lean_object *);
+lean_object *lean_fx_usize(lean_object *);
+lean_object *lean_fx_f32(lean_object *);
+lean_object *lean_fx_char(lean_object *);
+lean_object *lean_fx_bool(lean_object *);
 lean_object *lean_fx_thunk(lean_object *);
 
 /* Scalar-area sizes of the constructors built here. */
@@ -63,6 +76,10 @@ static lean_object *ctor(unsigned tag, unsigned nobjs, unsigned ssz) {
     lean_object *o = lean_alloc_ctor(tag, nobjs, ssz);
     if (ss_n < MAXOBJS) { ss_obj[ss_n] = o; ss_size[ss_n] = ssz; ss_n++; }
     return o;
+}
+/* Records the scalar-area size of a constructor built elsewhere. */
+static void note_scalars(lean_object *o, unsigned ssz) {
+    if (ss_n < MAXOBJS) { ss_obj[ss_n] = o; ss_size[ss_n] = ssz; ss_n++; }
 }
 static unsigned scalar_size(lean_object *o) {
     for (int i = 0; i < ss_n; i++) if (ss_obj[i] == o) return ss_size[i];
@@ -77,10 +94,10 @@ static void dump_obj(lean_object *o) {
     if (lean_is_scalar(o)) return;
     for (int i = 0; i < seen_n; i++) if (seen[i] == o) return;
     seen[seen_n++] = o;
-    size_t sz = lean_object_byte_size(o);
+    size_t sz = lean_object_byte_size(o), dsz = lean_object_data_byte_size(o);
     unsigned char *p = (unsigned char *)o;
     printf("obj %zx %zx %x ", (size_t)o, sz, lean_is_ctor(o) ? scalar_size(o) : 0);
-    for (size_t i = 0; i < sz; i++) printf("%02x", p[i]);
+    for (size_t i = 0; i < dsz && i < sz; i++) printf("%02x", p[i]);
     printf("\n");
     if (lean_is_ctor(o)) {
         for (unsigned i = 0; i < lean_ctor_num_objs(o); i++) dump_obj(lean_ctor_get(o, i));
@@ -268,6 +285,26 @@ int main(int argc, char **argv) {
     fixture("lean_bytes", lean_fx_bytes(lean_box(5)));
     fixture("lean_str", lean_fx_str(lean_box(3)));
     fixture("lean_arr", lean_fx_arr(lean_box(3)));
+    /* Every scalar type, boxed by Lean's code inside an `Option`. */
+    fixture("lean_u16", lean_fx_u16(lean_box(5)));
+    fixture("lean_u32", lean_fx_u32(lean_box(5)));
+    fixture("lean_i8", lean_fx_i8(lean_box(5)));
+    fixture("lean_i16", lean_fx_i16(lean_box(5)));
+    fixture("lean_i32", lean_fx_i32(lean_box(5)));
+    fixture("lean_i64", lean_fx_i64(lean_box(5)));
+    fixture("lean_isize", lean_fx_isize(lean_box(5)));
+    fixture("lean_usize", lean_fx_usize(lean_box(5)));
+    lean_object *f32 = lean_fx_f32(lean_box(5));
+    note_scalars(lean_ctor_get(f32, 0), sizeof(float));
+    fixture("lean_f32", f32);
+    fixture("lean_char", lean_fx_char(lean_box(5)));
+    fixture("lean_bool", lean_fx_bool(lean_box(5)));
+
+    /* A constructor above MI_SMALL_SIZE_MAX (1024 bytes), which
+       lean_alloc_small_object allocates with mi_malloc. */
+    lean_object *big = ctor(0, 0, LEAN_MAX_CTOR_SCALARS_SIZE);
+    for (unsigned i = 0; i < LEAN_MAX_CTOR_SCALARS_SIZE; i++) lean_ctor_set_uint8(big, i, (uint8_t)(i % 251));
+    fixture("ctor_large", big);
 
     /* Compacted regions. */
     const char *dir = argv[1];

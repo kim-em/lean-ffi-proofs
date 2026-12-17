@@ -68,7 +68,9 @@ A string's bytes end with its NUL terminator. Of an opaque body, only
 the object slots are read: a closure's `m_num_fixed` (the 16 bits at
 offset 18, after `m_fun` and `m_arity`) and its captures from offset 24
 (`lean_closure_object`, lean.h:251-257), and another kind's slots from
-offset 8. -/
+offset 8. A task is never encoded: a pending one's implementation record
+(`m_imp`) holds references that are not modelled, so tasks stay outside
+the heap model until milestone 5. -/
 def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
   | (_, .ctor objs scalars) =>
     WordsAt rd (a + Layout.ctorObjsOff) objs ∧
@@ -84,6 +86,7 @@ def BodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
       WordAt rd (a + Layout.offLength) length ∧ BytesAt rd (a + Layout.stringDataOff) (data ++ [0])
   | (_, .sealed .closure _ fields) =>
     BytesAt rd (a + 18) (leBytes 2 fields.length) ∧ WordsAt rd (a + 24) fields
+  | (_, .sealed .task _ _) => False
   | (_, .sealed _ _ fields) => WordsAt rd (a + 8) fields
 
 instance (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (BodyAt rd a o) := by

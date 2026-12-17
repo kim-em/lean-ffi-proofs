@@ -60,15 +60,16 @@ def parse (text : String) : Except String (List Fixture) := do
     | ["obj", a, n, ss, bs] =>
       let (some a, some n, some ss, some bs) := (hexVal a, hexVal n, hexVal ss, hexBytes bs)
         | throw s!"bad obj line {line.take 40}"
-      if bs.size != n then throw s!"size mismatch in {line.take 40}"
+      if bs.size > n then throw s!"more bytes than the extent in {line.take 40}"
       let some f := fs.back? | throw "obj before fixture"
       fs := fs.pop.push { f with objs := f.objs ++ [⟨a, n, ss, bs⟩] }
     | [""] => pure ()
     | _ => throw s!"unparsed line {line.take 40}"
   return fs.toList
 
+/-- The dumped bytes: each object's salient bytes, and nothing else. -/
 def reader (objs : List DObj) : ByteReader := fun a =>
-  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.size then o.bytes[a - o.addr]? else none
+  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then o.bytes[a - o.addr]? else none
 
 /-- Decode an object from its dumped bytes, as the runtime lays it out. -/
 def decode (o : DObj) : Option Obj := do
@@ -130,10 +131,17 @@ def checkHeap (f : Fixture) : Except String LeanHeap := do
 def holds {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
   decide (LeanRepr.boxed H x w) && decide (LeanRepr.repr H x (.obj w))
 
-/-- The object at `w` is an opaque object of kind `k` whose slots satisfy `p`. -/
+/-- The object at `w` is a sealed object of kind `k` whose slots satisfy `p`. -/
 def sealedAt (k : OpaqueKind) (p : LeanHeap → List Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
   match H w with
   | some (_, .sealed k' _ fs) => k' == k && p H fs
+  | _ => false
+
+/-- The object at `w` is a constructor with no object fields whose scalar
+area is `bs`, of extent `n`. -/
+def ctorBytes (bs : List UInt8) (n : Nat) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (h, .ctor [] sc) => sc == bs && h.csSz == n && Obj.extent (h, ObjBody.ctor [] sc) == n
   | _ => false
 
 /-- The object at `w` is `some` of something satisfying `p`. -/
@@ -195,6 +203,21 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
     sealedAt .thunk fun _ fs => fs.head? != some 0),
   ("thunk_forced", sealedAt .thunk fun _ fs => fs == [box 8, 0],
     sealedAt .thunk fun _ fs => fs == [box 7, 0]),
+  -- every scalar type, boxed by Lean's code
+  ("lean_u16", holds (some (65535 : UInt16)), holds (some (65534 : UInt16))),
+  ("lean_u32", holds (some (0xffffffff : UInt32)), holds (some (0xfffffffe : UInt32))),
+  ("lean_i8", holds (some (-125 : Int8)), holds (some (125 : Int8))),
+  ("lean_i16", holds (some (-32765 : Int16)), holds (some (32765 : Int16))),
+  ("lean_i32", holds (some (-2147483645 : Int32)), holds (some (2147483645 : Int32))),
+  ("lean_i64", holds (some (-9223372036854775805 : Int64)), holds (some (9223372036854775805 : Int64))),
+  ("lean_isize", holds (some (-15 : ISize)), holds (some (15 : ISize))),
+  ("lean_usize", holds (some (0xffffffffffffffff : USize)), holds (some (0x7fffffffffffffff : USize))),
+  ("lean_f32", holds (some (Float32.ofBits 0x3fa00000)), holds (some (Float32.ofBits 0x3fa00001))),
+  ("lean_char", holds (some (Char.ofNat 0x1d11f)), holds (some (Char.ofNat 0x1d11e))),
+  ("lean_bool", holds (some true), holds (some false)),
+  -- a constructor allocated by mi_malloc
+  ("ctor_large", ctorBytes ((List.range 1023).map fun i => (i % 251).toUInt8) 1032,
+    ctorBytes ((List.range 1023).map fun i => (i % 250).toUInt8) 1032),
   -- Lean's closed terms (static objects)
   ("lean_opt_str", holds (some "lit"), holds (some "lis")),
   ("lean_list_lit", holds [(5 : Nat), 6, 7], holds [(5 : Nat), 6]),
@@ -225,6 +248,27 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("cmp_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inl 1 : Nat ⊕ String), .inr "s"])
 ]
 
+/-- The byte checks of sealed objects: with the decoded object fixed,
+changing one byte of a capture count or of a slot in the reader must
+make `ObjAt` fail. Returns the failures. -/
+def sealedMutations (fs : List Fixture) : List String := Id.run do
+  let mut bad := []
+  for (name, offs) in [("closure_c", [18, 24, 32]), ("closure_lean", [18, 24]),
+      ("thunk_lean", [8, 16]), ("thunk_forced", [8, 16])] do
+    let some f := fs.find? (·.name == name) | bad := bad ++ [s!"{name}: missing"]; continue
+    let rd := reader f.objs
+    let isSealed (o : DObj) : Bool :=
+      o.bytes[7]? == some (UInt8.ofNat Layout.tagClosure) || o.bytes[7]? == some (UInt8.ofNat Layout.tagThunk)
+    let some o := f.objs.find? isSealed
+      | bad := bad ++ [s!"{name}: no sealed object"]; continue
+    let some obj := decode o | bad := bad ++ [s!"{name}: cannot decode"]; continue
+    unless decide (ObjAt rd o.addr obj) do bad := bad ++ [s!"{name}: not ObjAt"]; continue
+    for off in offs do
+      let rd' : ByteReader := fun a => if a = o.addr + off then (rd a).map (· ^^^ 2) else rd a
+      if decide (ObjAt rd' o.addr obj) then
+        bad := bad ++ [s!"{name}: a change at offset {off} was not rejected"]
+  return bad
+
 def main (args : List String) : IO UInt32 := do
   let [path] := args | IO.eprintln "usage: fixturecheck DUMP"; return 2
   let fs ← match parse (← IO.FS.readFile path) with
@@ -244,5 +288,7 @@ def main (args : List String) : IO UInt32 := do
   for f in fs do
     unless expected.any (·.1 == f.name) do
       IO.eprintln s!"fixturecheck: fixture {f.name} has no expected value"; bad := bad + 1
+  for e in sealedMutations fs do
+    IO.eprintln s!"fixturecheck: sealed-object self-test: {e}"; bad := bad + 1
   IO.println s!"fixturecheck: {expected.length} fixtures, {fs.foldl (· + ·.objs.length) 0} objects, {bad} failures"
   return if bad == 0 then 0 else 1

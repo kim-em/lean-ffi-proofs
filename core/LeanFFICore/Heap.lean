@@ -98,8 +98,10 @@ def OpaqueKind.tag : OpaqueKind → Nat
 - `sealed kind size fields`: an object whose payload is opaque here, of
   `size` bytes from its address. `fields` are the words of its object
   slots (`OpaqueKind.slots`), or every captured value of a closure
-  (tagged scalars included, one per capture slot). `ObjBody.refs` keeps
-  the non-scalar, non-null ones.
+  (tagged scalars included, one per capture slot). A closure's size is
+  its fixed part and its captures; every other kind's is exactly its
+  struct (`OpaqueKind.fixedSize`), and its `m_cs_sz`. `ObjBody.refs`
+  keeps the non-scalar fields, less a thunk's null slots.
 
 Scalar arrays are modelled only with a positive element size, which every
 Lean type has; `lean_alloc_sarray(0, n, c)` is accepted by `lean.h` but
@@ -130,12 +132,16 @@ def ObjBody.fields : ObjBody → List Nat
   | .string .. => []
   | .sealed _ _ refs => refs
 
-/-- The outgoing references of a body: the fields that are neither
-tagged scalars nor null (an unevaluated thunk's `m_value`, an evaluated
-one's `m_closure`, a pending task's `m_value`). Two equal fields are two
-references. -/
+/-- The outgoing references of a body: the fields that are not tagged
+scalars. A thunk's two slots are optional: an unevaluated thunk's
+`m_value` and an evaluated one's `m_closure` are null, and are not
+references. Every other slot is mandatory (the deletion loop passes it to
+`lean_dec` unconditionally), so a null there is a reference to no object
+and fails `LeanHeap.Closed`. Two equal fields are two references. -/
 def ObjBody.refs (b : ObjBody) : List Nat :=
-  b.fields.filter fun w => !decide (IsScalar w) && w != 0
+  match b with
+  | .sealed .thunk _ fs => fs.filter fun w => !decide (IsScalar w) && w != 0
+  | b => b.fields.filter fun w => !decide (IsScalar w)
 
 /-- The element size of a scalar array, from its header (`lean_sarray_elem_size`). -/
 def ObjHdr.elemSize (h : ObjHdr) : Nat := h.other % Layout.linearMarkMask
@@ -195,8 +201,8 @@ def Obj.WF : Obj → Prop
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
     | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧
-      if kind = .closure then size = kind.fixedSize + 8 * fields.length
-      else h.csSz = size % 2 ^ 16 ∧ fields.length = kind.slots ∧ kind.fixedSize ≤ size
+      if kind = .closure then size = kind.fixedSize + 8 * fields.length ∧ fields.length < 2 ^ 16
+      else size = kind.fixedSize ∧ h.csSz = size ∧ fields.length = kind.slots
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o
