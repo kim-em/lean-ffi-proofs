@@ -42,8 +42,8 @@ Rejected, with an error: indexed families, mutual and nested inductives,
 types outside `Type`, types without constructors, types or constructors
 that are private, spilled object fields (more than
 `LEAN_MAX_CTOR_NUM_OBJS`), `void` fields, and single-field structures
-whose field type depends on a parameter outside `Type` (the compiler
-erases it before lowering, so the wrapper's C ABI can differ from the
+whose field type depends on a parameter outside `Type` or on an earlier
+(erased) field (the compiler erases those before lowering, so the wrapper's C ABI can differ from the
 field's). Directly recursive types are supported, also through reducible
 aliases (the generated definitions recurse structurally). Instances
 `[LeanRepr α]` are required only for the parameters some relevant field
@@ -118,6 +118,8 @@ structure Ctor where
   fields : Array Field
   /-- For each field, the parameters its type mentions. -/
   params : Array (Array Nat)
+  /-- For each field, the earlier fields its type mentions. -/
+  fieldDeps : Array (Array Name)
   deriving Inhabited
 
 /-- The constructors of `indVal`, from the compiler's layouts. -/
@@ -133,10 +135,14 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
     -- `abbrev`s unfolded, as the compiler sees through them), whether it
     -- is `T` itself, and the parameters it mentions.
     let types ← forallTelescopeReducing cinfo.type fun xs _ =>
-      (xs.extract cinfo.numParams xs.size).mapM fun x => do
+      (List.range (xs.size - cinfo.numParams)).toArray.mapM fun k => do
+        let x := xs[cinfo.numParams + k]!
         let ty ← instantiateMVars (← whnfR (← inferType x))
         let ps := (List.range cinfo.numParams).toArray.filter fun j => ty.containsFVar xs[j]!.fvarId!
-        return (ty, ps)
+        let earlier := (xs.extract cinfo.numParams (cinfo.numParams + k)).filter fun y =>
+          ty.containsFVar y.fvarId!
+        let deps ← earlier.mapM fun y => return (← y.fvarId!.getDecl).userName
+        return (ty, ps, deps)
     if types.size != layout.fieldInfo.size then
       throwError "deriving LeanRepr: the layout of `{c}` has {layout.fieldInfo.size} fields, not {types.size}"
     let mut fields := #[]
@@ -157,7 +163,8 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
         throwError "deriving LeanRepr: the recursive field {i + 1} of `{c}` is not an object field"
       fields := fields.push f
     return { name := c, cidx := info.cidx, size := info.size,
-             scSize := 8 * info.usize + info.ssize, fields, params := types.map (·.2) }
+             scSize := 8 * info.usize + info.ssize, fields, params := types.map (·.2.1),
+             fieldDeps := types.map (·.2.2) }
 
 /-- `@C _ ... _ x₁ ... xₙ`, with `_` for the parameters and erased fields. -/
 def ctorPattern (indVal : InductiveVal) (c : Ctor) :
@@ -255,6 +262,9 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
       for j in c.params[info.fieldIdx]! do
         unless paramIsType[j]! do
           throwError "deriving LeanRepr: `{T}` is a single-field structure whose field type depends on the parameter `{argNames[j]!.eraseMacroScopes}`, which is not in `Type`; the compiler erases it, and its lowered ABI is not modelled"
+      -- Likewise an earlier (erased) field: the compiler erases it too.
+      if let some y := c.fieldDeps[info.fieldIdx]![0]? then
+        throwError "deriving LeanRepr: `{T}` is a single-field structure whose field type depends on the erased field `{y.eraseMacroScopes}`; the compiler erases it, and its lowered ABI is not modelled"
       let (pat, vars) ← ctorPattern indVal c
       let f := vars[info.fieldIdx]!
       let inst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanFFI.LeanRepr $tApp where

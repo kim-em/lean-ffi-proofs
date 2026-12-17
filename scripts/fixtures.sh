@@ -84,6 +84,12 @@ for root, names in paths.items():
             if e != sse(u, (ss + 7) // 8 * 8): print(f"fixtures: {root} has a static {n} of {e}"); bad = 1
 with open(f"{work}/derived_sizes.h", "w") as f:
     for n, (_, _, u, ss) in ctors.items(): f.write(f"#define SSZ_{n} {8 * u + ss}\n")
+# An enumeration's builder returns its unboxed C type, as its derived
+# `repr` says (`Color`: three constructors, `.u8`).
+for f, ty in {"lean_fx_color": "uint8_t"}.items():
+    rets = [l.split()[1] for l in src if re.match(rf"LEAN_EXPORT \w+ {f}\(", l)]
+    if not rets or any(r != ty for r in rets):
+        print(f"fixtures: {f} returns {rets} in Values.c, not {ty}"); bad = 1
 sys.exit(bad)
 PY
 python3 -I "$work/sizes.py" "$work"
@@ -99,6 +105,16 @@ PY
 if python3 -I "$work/sizes.py" "$work/mut-sizes" >/dev/null; then
   echo "fixtures self-test: a wrong scalar size in lean_fx_shapes was not reported"; exit 1
 fi
+# And with the enumeration's builder returning a wider type.
+mkdir "$work/mut-enum"
+sed 's/^LEAN_EXPORT uint8_t lean_fx_color(/LEAN_EXPORT uint16_t lean_fx_color(/' "$work/Values.c" > "$work/mut-enum/Values.c"
+cmp -s "$work/Values.c" "$work/mut-enum/Values.c" && { echo "fixtures self-test: the enum mutation changed nothing"; exit 1; }
+if python3 -I "$work/sizes.py" "$work/mut-enum" >/dev/null; then
+  echo "fixtures self-test: a wrong return type of lean_fx_color was not reported"; exit 1
+fi
+# The dumper calls it with the same type.
+grep -qxF 'uint8_t lean_fx_color(lean_object *);' fixtures/dump.c ||
+  { echo "fixtures: dump.c does not declare lean_fx_color as returning uint8_t"; exit 1; }
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"
 "$tc/bin/leanc" "$work/dump.o" "$work/Values.o" -o "$work/dump"
@@ -125,6 +141,12 @@ mutate("size", "ba_bytes", lambda b: b[:16] + "05" + b[18:])
 mutate("cssz", "opt_some_nat", lambda b: b[:8] + "1800" + b[12:])
 mutate("pointer", "list_123", lambda b: b[:-2] + "02")
 mutate("tag", "prod", lambda b: b[:14] + "01" + b[16:])
+# A tag-only change of a derived constructor (fields, counts and bytes
+# unchanged): only `CtorObjAt`'s tag can reject it.
+def rec_tag(b):
+    assert b[12:16] == "0200", b  # m_other = 2, m_tag = 0
+    return b[:14] + "01" + b[16:]
+mutate("rec-tag", "derived_rec", rec_tag)
 def nul(b):
     # str_ascii is "hello" with capacity 6: its NUL is byte 37, the last.
     assert b[74:76] == "00" and len(b) == 76, b
@@ -140,7 +162,7 @@ def scalar(b):
 mutate("scalar", "derived_rec", scalar)
 mutate("rc-only", "ba_bytes", lambda b: "05" + b[2:])
 PY
-for m in payload size cssz pointer tag nul scalar; do
+for m in payload size cssz pointer tag rec-tag nul scalar; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi

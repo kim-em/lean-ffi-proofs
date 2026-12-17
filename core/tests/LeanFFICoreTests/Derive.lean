@@ -153,6 +153,17 @@ structure W (b : Bool) where
   x : Family b
   deriving LeanRepr
 
+/-- A wrapper whose field type transports `UInt64` along an erased proof
+of an erased proposition: Lean passes it as a `lean_object *` (boxed),
+not as a `uint64_t`, so its ABI is not its field's. -/
+structure DepWrap where
+  p : Prop
+  h : True = p
+  x : @Eq.rec Prop True (fun _ _ => Type) UInt64 p h
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.DepWrap` is a single-field structure whose field type depends on the erased field `p`; the compiler erases it, and its lowered ABI is not modelled -/
+#guard_msgs in deriving instance LeanRepr for DepWrap
+
 /-! ## Recursion through a reducible alias, and phantom parameters -/
 
 abbrev Alias (α : Type) := α
