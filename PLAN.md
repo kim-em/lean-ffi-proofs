@@ -125,7 +125,8 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
 | `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts | Lean's compiler and runtime, as every extern trusts |
-| other threads change only RC fields of MT objects during a call, and a live (not sticky) MT object's count magnitude is at least its in-heap references plus the references the caller holds; a sticky MT count is never freed | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
+| until milestone 5: no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not | the compiler's sequential theorem; milestone 5 replaces this row |
+| from milestone 5: other threads change only RC fields of MT objects during a call, and a live (not sticky) MT object's count magnitude is at least its in-heap references plus the references the caller holds; a sticky MT count is never freed | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
 
 Not trusted: every proof, `c_exec`, `rc_balance`, the `lean.h` inline
 functions (compiled C with proved specifications), the layout constants
@@ -135,7 +136,19 @@ is about the frozen AST itself), and the compilation of the frozen AST
 to the linked bytes. Two things stay trusted, from
 `lean-verified-c-compiler`'s trusted base and the table above: that the
 formal C semantics gives the AST its intended meaning, and that the
-AST's layouts match the separately built runtime's.
+AST's layouts match the separately built runtime's. `toImage` also has
+premises at the image level:
+- the image check establishes the link (`LinkedFrom`);
+- `StartupOK` is proved;
+- these stay assumptions:
+  - the loader relation (`Open.LinkLoaded`);
+  - a matching startup;
+  - an environment (Lean's runtime and the host) that makes progress
+    and keeps its contracts;
+  - a witnessed stack-exhaustion fault, which remains possible without
+    a stack-bound certificate.
+
+`verified_extern`'s trust story lists the same split.
 
 ## The packages
 
@@ -211,7 +224,11 @@ AST's layouts match the separately built runtime's.
   conditions: size and payload for `ByteArray`, and for `String` also
   `m_length`, the character count, which `asm_extern`'s `leanString`
   reads besides `m_size`. The converse holds only under a separate
-  premise that the full object is valid. The lemmas that name
+  premise that the full object is valid. `FloatArray` and arrays of
+  boxed scalars, which `asm_extern` also supports, need more footprint
+  facts (NaN encodings, and separately addressed boxes). Their lemmas are
+  deferred until `asm_extern` migrates those predicates. The lemmas that
+  name
   `asm_extern`'s own predicates (`leanByteArray`, `leanString`, in
   `AsmExtern/ABI/Object.lean`) live in `asm_extern`, which requires
   `core`, so that `core` never depends on Kraken.
@@ -238,9 +255,13 @@ AST's layouts match the separately built runtime's.
   - **Header providers.** The manifest pins which headers provide what.
     `<stdatomic.h>` is the bundled Clang's, which uses the `__c11_atomic_*`
     builtins, and glibc's `<math.h>` can expand `isnan` and `signbit` to
-    `__builtin_isnan` and `__builtin_signbit`. Freezing the whole `lean.h`
-    therefore needs the frontend to accept those builtins, a
-    `[from lean-ffi-proofs]` request if its plan does not list them.
+    `__builtin_isnan` and `__builtin_signbit`. With GNU or Clang macros,
+    `lean.h` also uses `__builtin_add_overflow` and
+    `__builtin_mul_overflow`. Freezing and compiling the whole `lean.h`
+    therefore needs exactly these builtins in the frontend and in the
+    compiler's intake (its builtins and floats slices). Each missing one
+    is a `[from lean-ffi-proofs]` request, and the list is checked by the
+    full-header intake test.
 - **`DecodesC m H`**: `Encodes H` read through the shared view of a
   `C.Mem` (integer bytes, and the address bytes of stored pointers, which
   are revealed because they are shared).
@@ -267,7 +288,14 @@ AST's layouts match the separately built runtime's.
   (`CallInTotal`), and a null from `mi_malloc` is a result the code must
   handle. `LeanFnSpec` therefore has a field `ends`, the process ends it
   permits. `LeanFnSpec.of f` permits exactly the out-of-memory panic, and
-  the binder checks that a bound spec permits no other process end.
+  only right after an allocator call whose response was its failure
+  response. A process end (`exit` or `abort` in the trace) does not say
+  why it happened, so this needs the trace to show the allocator's
+  failure response before the panic's `abort`. The allocator contracts
+  give their failure response as a distinct response, which compiler
+  milestone 14's memory-aware contracts support. The binder checks that
+  a bound spec permits no other process end, so an unrelated panic, or
+  calling the panic without a failed allocation, is not permitted.
 
   | Function | Contract | Phase |
   |---|---|---|
@@ -333,12 +361,18 @@ AST's layouts match the separately built runtime's.
   binding needs. Its `own` is computed from `f`'s signature as written.
   Its `Pre` holds whenever each argument represents some value of its
   Lean type (in the instance's domain). Its `Spec` says that the result
-  represents `f` applied to the represented arguments. `verified_extern`
+  represents `f` applied to the represented arguments, and that every
+  borrowed argument still represents the same value afterwards: its
+  caller-visible payload is unchanged. RC changes are still allowed, for
+  example returning an owned reference to a borrowed child. `verified_extern`
   binds only a spec that is `LeanFnSpec.of f.prototype`, or one proved to
   imply it, with a `Pre` that every representing argument list
   satisfies. Binding also needs a coverage proof for the actual Lean
-  signature: every argument that can reach the ABI is in its instance's
-  domain. That is every valid runtime argument, not every logical value:
+  signature: every supported ABI argument tuple, with its reachable
+  runtime heap, satisfies the bound theorem's entry predicates. That
+  covers encodings too: a `Float` instance must accept every NaN bit
+  pattern Lean callers can pass, not just the canonical one. It is every
+  valid runtime argument, not every logical value:
   a `ByteArray` larger than the 64-bit `m_size` field exists logically
   but can never be passed. Real inputs that the model omits still block
   binding, so a small-only `Nat` or `Int` argument cannot be bound before
@@ -354,8 +388,12 @@ AST's layouts match the separately built runtime's.
   first, and two modules may prove separate frozen units.
   - `LeanCImplements.link` lifts theorems over unit lists that define
     disjoint symbols to their concatenation, the image's full C unit
-    list. At first it applies only to unit lists that do not call each
-    other's symbols. Linking units that call each other needs both a
+    list. At first it applies only to unit lists that neither call nor
+    otherwise reach each other's symbols. Every external reference of
+    each unit, to functions and to data, must resolve after linking as
+    it did in its proof: to the environment, under the same contract.
+    A unit that read an environment-supplied `extern` global must not
+    find it defined by another linked unit. This is a checked condition. Linking units that call each other needs both a
     checked discharge of the contracts each assumed of the other and a
     termination argument for the linked calls, since two units can each
     be total against the other's contract yet diverge by calling each
@@ -378,7 +416,14 @@ AST's layouts match the separately built runtime's.
     pending call's `allowed` instead. So a runtime contract permits a
     callback only if its `allowed` requires the callback's `Pre` and
     `RCSound`, and contracts without such a requirement forbid callbacks.
-    Only milestone 5's closure contracts permit any.
+    Only milestone 5's closure contracts permit any. Every foreign call
+    a unit can reach needs a registered contract. The compiler gives an
+    unregistered function `Contract.any`, which allows callbacks, so
+    `LeanEnv` uses a fallback that forbids them instead. At first,
+    milestone 5's closure contracts also forbid a callback from
+    re-entering a verified symbol. Re-entry needs a well-founded argument
+    that the callbacks terminate, since the environment can call back
+    promptly each time while the whole call still diverges.
 
   `toCSpec` packages `DecodesC`, `RCSound`, `RCBalanced` and `FrameOK`
   for `s.own`. With `reuses := [i]`, an exclusive argument `i` is returned
@@ -519,7 +564,11 @@ Phases are those of the four-repository plan, shared with
      multi-threaded-tagged one, which takes the copy path and the
      multi-threaded drop. These are sequential proofs: no other thread
      acts during the call, as the compiler's sequential target assumes.
-     Calls with concurrent interference are milestone 5's; `rc_balance` closes every RC goal of the
+     Calls with concurrent interference are milestone 5's. The copy
+     path's `lean_copy_sarray_nonlinear` panics on a linear-marked array
+     when the runtime is built with `LEAN_ABORT_ON_NONLINEAR`. The pinned
+     runtime's setting is checked, and the contract follows it, so the
+     all-input exit holds. `rc_balance` closes every RC goal of the
      milestone's examples without manual arithmetic.
 5. **Shared, persistent and big objects; closures** (phase 5).
    - Multi-threaded and persistent objects under the relaxed-atomic RC
