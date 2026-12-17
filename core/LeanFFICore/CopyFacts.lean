@@ -1,0 +1,494 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanFFICore.FreeFacts
+
+/-!
+# Facts about the array copy and the array and string `ensure_exclusive`
+
+Under `RCSoundMT`, with the caller holding the reference to the argument:
+- `lean_copy_expand_array_nonlinear` keeps `AllocView.WF`, is
+  `RCBalanced` (consuming the argument, producing the copy), and frames
+  everything outside the argument's reach and the fresh storage, on both
+  of its paths: an exclusive argument's elements move to the copy and its
+  block is freed; a shared one's elements are incremented and it is
+  dropped (`CopyExpandArray.facts`);
+- `lean_ensure_exclusive_array` and `lean_string_ensure_exclusive`
+  return the argument itself when it is exclusive, else a fresh copy
+  (`ArrayEnsureExclusive.facts`, `StringEnsureExclusive.facts`), as
+  `SarrayEnsureExclusive.facts` does for scalar arrays.
+
+The shared path composes three steps: a fresh object, the increments of
+its references (`IncEach.fresh`: balanced, producing the fresh
+reference), and a drop (`DecRef.rcBalanced`); `RCBalanced.trans_new`
+composes a step that only creates objects with any balanced step after
+it.
+-/
+
+@[expose] public section
+
+namespace LeanFFI
+
+/-! ## Counts and soundness across a balanced step -/
+
+/-- A count step that ends at a tracked count starts at one, and moves
+it exactly. -/
+theorem CountStep.logical {k k' : RcKind} {d : Int} {n' : Nat} (h : CountStep k k' d)
+    (h' : k'.logical = some n') : ∃ n, k.logical = some n ∧ (n' : Int) = n + d := by
+  cases k <;> cases k' <;> simp_all [CountStep, RcKind.logical]
+
+/-- `RCSoundMT` survives a balanced step: the references held outside
+the heap lose the consumed ones and gain the produced ones (an object new
+in the step is held only through its produced references). -/
+theorem RCSoundMT.of_rcBalanced {H H' : LeanHeap} {ext consumed produced : Nat → Nat}
+    (hS : RCSoundMT H ext) (hB : RCBalanced H H' consumed produced)
+    (hc : ∀ x, consumed x ≤ ext x) :
+    RCSoundMT H' (fun x => (if H x = none then 0 else ext x - consumed x) + produced x) := by
+  obtain ⟨T, hT, hb⟩ := hS
+  obtain ⟨S, S', hS, hS', hsurv, -, hnew⟩ := hB
+  refine ⟨S', hS', fun a o' n h' hn => ?_⟩
+  cases h : H a with
+  | none =>
+    obtain ⟨hk, -⟩ := hnew a o' h h'
+    rw [hk] at hn
+    simp only [RcKind.logical, Option.some.injEq] at hn
+    simp only [h, ite_true]; omega
+  | some o =>
+    obtain ⟨-, -, hk⟩ := hsurv a o o' h h'
+    obtain ⟨m, hm, he⟩ := hk.logical hn
+    have := hb a o m h hm
+    rw [edgesFrom_support hT hS] at this
+    have := hc a
+    simp only [h, reduceCtorEq, ite_false]
+    omega
+
+/-! ## Composing a creation with a balanced step -/
+
+/-- A deletion closure is a root or a reference from an object. -/
+theorem DeletionClosure.root_or_ref {H : LeanHeap} {c : Nat → Nat} {a : Nat}
+    (h : DeletionClosure H c a) : 0 < c a ∨ ∃ b o, H b = some o ∧ a ∈ o.2.refs := by
+  cases h with
+  | root h => exact .inl h
+  | child _ hb hr => exact .inr ⟨_, _, hb, hr⟩
+
+/-- A deletion closure after a step that only creates the objects `N`,
+none of them in it, is one before the step. -/
+theorem DeletionClosure.of_reshape {H H₁ : LeanHeap} {N : List Nat} {c₁ c₂ : Nat → Nat} {a : Nat}
+    (hR : Reshape H H₁ [] N) (hN : ∀ x ∈ N, ¬ DeletionClosure H₁ c₂ x)
+    (h : DeletionClosure H₁ c₂ a) : DeletionClosure H (fun x => c₁ x + c₂ x) a := by
+  induction h with
+  | root h => exact .root (by omega)
+  | @child x b ob hdc hb hr ih =>
+    have hbN : b ∉ N := fun hm => hN b hm hdc
+    have hk := hR.keep b (by simp) hbN
+    rw [hb] at hk
+    cases h0 : H b with
+    | none => rw [h0] at hk; cases hk
+    | some o₀ =>
+      rw [h0] at hk
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hk
+      exact .child ih h0 (by rw [hk.2.2]; exact hr)
+
+/-- Composing a balanced step that frees nothing and creates the objects
+`N` with any balanced step after it: the consumed and produced
+references add up. The second step must not have a new object of the
+first in its deletion closure, nor free an object the first produced a
+reference to; the first must not consume or produce a reference to an
+address the second starts without; and an object new in the
+composition must end single-threaded. -/
+theorem RCBalanced.trans_new {H H₁ H₂ : LeanHeap} {c₁ p₁ c₂ p₂ : Nat → Nat} {N : List Nat}
+    (h₁ : RCBalanced H H₁ c₁ p₁) (hR : Reshape H H₁ [] N) (h₂ : RCBalanced H₁ H₂ c₂ p₂)
+    (hN : ∀ x ∈ N, ¬ DeletionClosure H₁ c₂ x)
+    (hp : ∀ x o, H x = some o → H₂ x = none → p₁ x = 0)
+    (hdead : ∀ x, H₁ x = none → c₁ x = 0 ∧ p₁ x = 0)
+    (hfresh : ∀ x o₂, H x = none → H₂ x = some o₂ → ∃ n, rcKind o₂.1.rc = .st n) :
+    RCBalanced H H₂ (fun x => c₁ x + c₂ x) (fun x => p₁ x + p₂ x) := by
+  obtain ⟨S, S₁, hS, hS₁, s1, -, n1⟩ := h₁
+  obtain ⟨T₁, T₂, hT₁, hT₂, s2, f2, n2⟩ := h₂
+  have hE₁ : ∀ x, edgesFrom H₁ T₁ x = edgesFrom H₁ S₁ x := edgesFrom_support hT₁ hS₁
+  have hsome : ∀ x o, H x = some o → ∃ o₁, H₁ x = some o₁ := fun x o h => by
+    have hxN : x ∉ N := fun hm => by rw [hR.newFresh x hm] at h; cases h
+    have hk := hR.keep x (by simp) hxN
+    rw [h] at hk
+    cases h1 : H₁ x with
+    | none => rw [h1] at hk; cases hk
+    | some o₁ => exact ⟨o₁, rfl⟩
+  refine ⟨S, T₂, hS, hT₂, fun a o o₂ ha ha₂ => ?_, fun a o ha ha₂ => ?_, fun a o₂ ha ha₂ => ?_⟩
+  · obtain ⟨o₁, ha₁⟩ := hsome a o ha
+    obtain ⟨t1, o1, k1⟩ := s1 a o o₁ ha ha₁
+    obtain ⟨t2, o2, k2⟩ := s2 a o₁ o₂ ha₁ ha₂
+    refine ⟨t2.trans t1, o2.trans o1, ?_⟩
+    have := k1.trans k2
+    rw [hE₁] at this
+    have e : ((edgesFrom H₁ S₁ a : Nat) : Int) - edgesFrom H S a - c₁ a + p₁ a +
+        ((edgesFrom H₂ T₂ a : Int) - edgesFrom H₁ S₁ a - c₂ a + p₂ a) =
+        (edgesFrom H₂ T₂ a : Int) - edgesFrom H S a - ((c₁ a + c₂ a : Nat) : Int) +
+          ((p₁ a + p₂ a : Nat) : Int) := by push_cast; omega
+    rw [← e]; exact this
+  · obtain ⟨o₁, ha₁⟩ := hsome a o ha
+    obtain ⟨hdc, hlog, h0, hp2⟩ := f2 a o₁ ha₁ ha₂
+    obtain ⟨-, -, k1⟩ := s1 a o o₁ ha ha₁
+    obtain ⟨m, hm, he⟩ := k1.logical hlog
+    have hp1 := hp a o ha ha₂
+    rw [hE₁] at he
+    refine ⟨hdc.of_reshape hR hN, ?_, h0, by simp only [hp1, hp2]⟩
+    rw [hm]; congr 1; dsimp only; omega
+  · cases ha₁ : H₁ a with
+    | none =>
+      obtain ⟨hk, hc2⟩ := n2 a o₂ ha₁ ha₂
+      obtain ⟨hc1, hp1⟩ := hdead a ha₁
+      exact ⟨by rw [hk]; simp only [hp1, Nat.zero_add], by simp only [hc1, hc2]⟩
+    | some o₁ =>
+      obtain ⟨hk1, hc1⟩ := n1 a o₁ ha ha₁
+      obtain ⟨-, -, k2⟩ := s2 a o₁ o₂ ha₁ ha₂
+      obtain ⟨n, hn⟩ := hfresh a o₂ ha ha₂
+      have haN : a ∈ N := by
+        refine Classical.byContradiction fun hn' => ?_
+        have hk := hR.keep a (by simp) hn'
+        rw [ha, ha₁] at hk; cases hk
+      have hc2 : c₂ a = 0 := by
+        refine Classical.byContradiction fun h' => hN a haN (.root (by omega))
+      rw [hk1, hn, hE₁] at k2
+      simp only [CountStep] at k2
+      refine ⟨?_, by simp only [hc1, hc2]⟩
+      rw [hn]; congr 1; dsimp only; omega
+
+/-! ## Increments of a fresh object's references -/
+
+/-- The heap after `IncEach`, at an object. -/
+theorem incHeap_some {H : LeanHeap} {ws : List Nat} {c : Nat} {o' : Obj}
+    (h : ((H c).map fun o => (({ o.1 with rc := incIter o.1.rc (ws.count c) } : ObjHdr), o.2)) =
+      some o') :
+    ∃ hd b, H c = some (hd, b) ∧ o' = ({ hd with rc := incIter hd.rc (ws.count c) }, b) := by
+  cases hc : H c with
+  | none => rw [hc] at h; cases h
+  | some o => obtain ⟨hd, b⟩ := o; rw [hc] at h; cases h; exact ⟨hd, b, rfl, rfl⟩
+
+/-- `lean_inc` of each of a list of references keeps the view consistent. -/
+theorem AllocView.WF.incEach {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hV : V.WF rd) (h : IncEach ws V rd V' rd') : V'.WF rd' := by
+  obtain ⟨rfl, hw, hrc⟩ := h
+  obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
+  -- another object is apart from the bytes the increments write
+  have hother : ∀ c hd b d od x, V.heap c = some (hd, b) → V.heap d = some od → d ≠ c →
+      c ≤ x → x < c + Obj.extent (hd, b) → x < d ∨ d + 4 ≤ x := by
+    intro c hd b d od x h0 hod hdc h1 h2
+    have := Obj.extent_ge (hE.objAt hod).2.1
+    rcases hE.2.2 c d _ od h0 hod (Ne.symm hdc) with h3 | h3 <;> omega
+  refine ⟨⟨fun c o' h => ?_, fun c o' h x hx => ?_, fun c d oc od hc hd' hne => ?_⟩, hnd,
+    fun p hp => ?_, hbnd, fun b hbm => (hblive b hbm).of_sub (fun o h => ?_) (fun c o' h => ?_)
+      fun _ h => h⟩
+  · obtain ⟨hd, b, h0, rfl⟩ := incHeap_some h
+    have hoa := hE.objAt h0
+    by_cases hch : incIter hd.rc (ws.count c) = hd.rc
+    · rw [hch]
+      have e : ({ hd with rc := hd.rc } : ObjHdr) = hd := rfl
+      rw [e]
+      refine hoa.frame fun x h1 h2 => hw x fun d od hod hne => ?_
+      by_cases hdc : d = c
+      · subst hdc; rw [h0] at hod; cases hod; exact absurd hch hne
+      · exact hother c hd b d od x h0 hod hdc h1 h2
+    · refine hoa.withRc (incIter_countStep (Obj.rcRange hoa.2.1) _).2 (hrc c _ h0 hch)
+        fun x h1 h2 => hw x fun d od hod hne => ?_
+      by_cases hdc : d = c
+      · subst hdc; omega
+      · exact hother c hd b d od x h0 hod hdc (by omega) h2
+  · obtain ⟨hd, b, h0, rfl⟩ := incHeap_some h
+    have := hE.2.1 c _ h0 x hx
+    simpa [LeanHeap.Live] using this
+  · obtain ⟨hdc, bc, hc₀, rfl⟩ := incHeap_some hc
+    obtain ⟨hdd, bd, hd₀, rfl⟩ := incHeap_some hd'
+    simpa only [Obj.extent_setRc] using hE.2.2 c d _ _ hc₀ hd₀ hne
+  · obtain ⟨h0, hok, hpH, hpP⟩ := hb p hp
+    refine ⟨h0, hok, fun c oc hc => ?_, hpP⟩
+    obtain ⟨hd, b, h₀, rfl⟩ := incHeap_some hc
+    rw [Obj.extent_setRc]; exact hpH c _ h₀
+  · exact ⟨({ o.1 with rc := incIter o.1.rc (ws.count b.1) }, o.2), by simp [h],
+      Obj.extent_setRc _ _ _⟩
+  · obtain ⟨hd, b, h₀, rfl⟩ := incHeap_some h
+    exact ⟨_, h₀, Obj.extent_setRc _ _ _⟩
+
+/-- A fresh object `o` at `r`, at count 1 and with references to
+objects of the heap, then a `lean_inc` of each of its references: the
+step is balanced, producing the reference to `o`, which it creates and
+leaves unchanged; every other object keeps its shape, and its count when
+`o` does not refer to it. -/
+theorem IncEach.fresh {V V₂ : AllocView} {rd rd₁ rd₂ : ByteReader} {ext : Nat → Nat} {r : Nat}
+    {o : Obj} (hE : Encodes V.heap rd) (hS : RCSoundMT V.heap ext) (hr : V.heap r = none)
+    (hrefs : ∀ x ∈ o.2.refs, V.heap.Live x) (hrc : o.1.rc = 1)
+    (h : IncEach o.2.refs (V.addObj r o) rd₁ V₂ rd₂) :
+    RCBalanced V.heap V₂.heap (fun _ => 0) (single r) ∧ Reshape V.heap V₂.heap [] [r] ∧
+      V₂.heap r = some o ∧
+      ∀ c, V₂.heap c = ((V.heap.set r o) c).map fun o' =>
+        (({ o'.1 with rc := incIter o'.1.rc (o.2.refs.count c) } : ObjHdr), o'.2) := by
+  have hH : ∀ c, V₂.heap c = ((V.heap.set r o) c).map fun o' =>
+      (({ o'.1 with rc := incIter o'.1.rc (o.2.refs.count c) } : ObjHdr), o'.2) := fun c => by
+    rw [h.1]; rfl
+  have hcount : o.2.refs.count r = 0 := List.count_eq_zero.mpr fun hm => by
+    have := hrefs r hm; simp [LeanHeap.Live, hr] at this
+  have hr₂ : V₂.heap r = some o := by
+    rw [hH]; simp only [LeanHeap.set, ite_true, Option.map_some, hcount, incIter]
+  have hEr : ∀ x, edgesFrom V₂.heap [r] x = o.2.refs.count x := fun x => by
+    simp [edgesFrom, hr₂]
+  have hR : Reshape V.heap V₂.heap [] [r] := ⟨List.nodup_nil, by simp, by simp, by simp,
+    by simp [hr], by simp [hr₂], fun c _ hc => by
+      simp only [List.mem_singleton] at hc
+      rw [hH]; simp only [LeanHeap.set, hc, ite_false]
+      cases V.heap c <;> rfl⟩
+  refine ⟨rcBalanced_of_reshape hS hE.2.1 hR (fun c o₀ o' h0 h' => ?_) (by simp)
+    (fun c hc => ?_), hR, hr₂, hH⟩
+  · have hcr : c ≠ r := fun e => by subst e; rw [hr] at h0; cases h0
+    rw [hH] at h'
+    simp only [LeanHeap.set, hcr, ite_false, h0, Option.map_some, Option.some.injEq] at h'
+    subst h'
+    rw [hEr, edgesFrom_nil, single_ne hcr]
+    simpa using (incIter_countStep (Obj.rcRange (hE.objAt h0).2.1) (o.2.refs.count c)).1
+  · simp only [List.mem_singleton] at hc; subst hc
+    refine ⟨o, hr₂, ?_, rfl⟩
+    rw [hEr, hcount, single_self, hrc]; decide
+
+/-! ## Drops that keep an unreferenced object -/
+
+/-- A drop keeps every object nothing refers to, other than the dropped
+one. -/
+theorem DecRef.keeps {V V' : AllocView} {rd rd' : ByteReader} {a r : Nat}
+    (h : DecRef a V rd (.ok (V', rd'))) (hra : r ≠ a) (hno : NoRefsTo V.heap r) :
+    V'.heap r = V.heap r := by
+  obtain ⟨oa, hoa, h⟩ := h
+  split at h
+  · split at h
+    · obtain ⟨rfl, rfl⟩ := h; rfl
+    · obtain ⟨-, -, rfl, -, -⟩ := h
+      simp [LeanHeap.setRc, hra]
+  · obtain ⟨F, H', hD, rfl, -⟩ := h
+    cases h₀ : V.heap r with
+    | none => exact hD.absent r h₀
+    | some o =>
+      have hrF : r ∉ F := fun hm => by
+        obtain ⟨o₀, n, -, hn, hle⟩ := hD.count_le hm
+        rw [hno.edges, single_ne hra] at hle
+        rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      obtain ⟨rc', hdec, h'⟩ := hD.survivors r o h₀ hrF
+      rw [hno.edges] at hdec; cases hdec
+      simpa using h'
+
+/-! ## `lean_copy_expand_array_nonlinear` -/
+
+/-- `lean_copy_expand_array_nonlinear(a, expand)`, from a consistent view
+under `RCSoundMT` with the caller holding the reference to `a`, and, for
+an exclusive `a`, its allocator block recorded with its extent (the
+block `lean_dealloc` frees): the view stays consistent, the call
+consumes `a`'s reference and produces the copy's, the copy holds `a`'s
+elements at count 1 with the chosen capacity, and nothing outside `a`'s
+reach and the fresh storage (which held no object) changes. -/
+theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hext : 1 ≤ ext a) (hblk : ∀ o, V.heap a = some o → o.1.rc = 1 → (a, o.extent) ∈ V.blocks)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V'.WF rd' ∧
+      RCBalanced V.heap V'.heap (single a) (single r) ∧
+      V'.heap r = some (copyArrayObj hdr (expandCap cap expand) elems) ∧
+      FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
+      V.heap r = none := by
+  obtain ⟨hdr, cap, elems, ha, hf, rd₁, hw, ho, hrest⟩ := h
+  generalize hodef : copyArrayObj hdr (expandCap cap expand) elems = o at hf hw ho hrest
+  have hrefs : o.2.refs = (ObjBody.array cap elems).refs := by subst hodef; rfl
+  have hrc : o.1.rc = 1 := by subst hodef; rfl
+  have hcl := hV.1.2.1
+  have hlive : ∀ x ∈ o.2.refs, V.heap.Live x := fun x hx => hcl a _ ha x (by rw [← hrefs]; exact hx)
+  obtain ⟨hV₁, hrnone⟩ := hV.addObj hf hw ho hlive
+  have har : a ≠ r := fun e => by subst e; rw [ha] at hrnone; cases hrnone
+  have hnr : r ∉ o.2.refs := fun hm => by have := hlive r hm; simp [LeanHeap.Live, hrnone] at this
+  refine ⟨hdr, cap, elems, ha, ?_⟩
+  split at hrest
+  · -- exclusive: the elements move to the copy, and `a`'s block is freed
+    next h1 =>
+    obtain ⟨rfl, hw'⟩ := hrest
+    have ⟨S, hSup, hb⟩ := hS
+    have ha0 : edgesFrom V.heap S a = 0 := by
+      have := hb a _ 1 ha (by show (rcKind hdr.rc).logical = some 1; rw [h1]; decide)
+      omega
+    have hnoA : NoRefsTo V.heap a := fun c oc hc hm => by
+      have := edgesFrom_pos_of_mem (hSup.2 c (by simp [hc])) hc hm; omega
+    have hnaA : a ∉ o.2.refs := fun hm => hnoA a _ ha (by rw [← hrefs]; exact hm)
+    have hno₁ : ∀ c oc, (V.addObj r o).heap c = some oc → a ∉ oc.2.refs := fun c oc hc hm => by
+      simp only [AllocView.addObj, LeanHeap.set] at hc; split at hc
+      · cases hc; exact hnaA hm
+      · exact hnoA c oc hc hm
+    have hblk' : (a, Obj.extent (hdr, .array cap elems)) ∈ (V.addObj r o).blocks :=
+      List.mem_cons_of_mem _ (hblk _ ha h1)
+    have hH' : ∀ c, ((V.addObj r o).freeObj a).heap c =
+        if c = a then none else if c = r then some o else V.heap c := fun _ => rfl
+    have e1 : ∀ c, edgesFrom ((V.addObj r o).freeObj a).heap [r] c = o.2.refs.count c := fun c => by
+      simp [edgesFrom, hH', Ne.symm har]
+    have e2 : ∀ c, edgesFrom V.heap [a] c = o.2.refs.count c := fun c => by
+      simp [edgesFrom, ha, hrefs]
+    refine ⟨hV₁.freeObj hblk' hno₁ hw', ?_, by simp [hH', Ne.symm har, hodef], fun c hc => .inl ?_,
+      hrnone⟩
+    · refine rcBalanced_of_reshape (F := [a]) (N := [r]) hS hcl
+        ⟨by simp, by simp, by simp [ha], by simp [hH'], by simp [hrnone],
+          by simp [hH', Ne.symm har], fun c hcF hcN => ?_⟩ (fun c o₀ o' h h' => ?_)
+        (fun c hc => ?_) (fun c hc => ?_)
+      · simp only [List.mem_singleton] at hcF hcN
+        simp [hH', hcF, hcN]
+      · have hca : c ≠ a := fun e => by subst e; simp [hH'] at h'
+        have hcr : c ≠ r := fun e => by subst e; rw [hrnone] at h; cases h
+        rw [hH'] at h'
+        simp only [hca, hcr, ite_false] at h'
+        rw [h] at h'; cases h'
+        rw [e1, e2, single_ne hca, single_ne hcr]
+        simpa using countStep_refl (rcKind o₀.1.rc)
+      · simp only [List.mem_singleton] at hc; subst hc
+        refine ⟨_, 1, ha, by show (rcKind hdr.rc).logical = some 1; rw [h1]; decide,
+          by rw [single_self]; omega, by rw [single_self]; exact hext, .root (by simp), ?_,
+          single_ne har⟩
+        rw [e1]; exact List.count_eq_zero.mpr hnaA
+      · simp only [List.mem_singleton] at hc; subst hc
+        refine ⟨o, by simp [hH', Ne.symm har], ?_, single_ne (Ne.symm har)⟩
+        rw [e1, List.count_eq_zero.mpr hnr, single_self, hrc]; decide
+    · have hca : c ≠ a := fun e => hc (.inl (.root e))
+      have hcr : c ≠ r := fun e => hc (.inr (e ▸ hrnone))
+      simp [hH', hca, hcr]
+  · -- shared: each element gets a `lean_inc`, then `a` is dropped
+    next h1 =>
+    obtain ⟨V₂, rd₂, hinc, hd⟩ := hrest
+    rw [← hrefs] at hinc
+    obtain ⟨hB₁, hR₁, hr₂, hH₂⟩ := IncEach.fresh hV.1 hS hrnone hlive hrc hinc
+    have hV₂ := hV₁.incEach hinc
+    have hS₂ := hS.of_rcBalanced hB₁ fun _ => Nat.zero_le _
+    have hext₂ : 1 ≤ (fun x => (if V.heap x = none then 0 else ext x - 0) + single r x) a := by
+      simp only [ha, reduceCtorEq, ite_false, single_ne har]; omega
+    have hno₂ : NoRefsTo V₂.heap r := fun c oc hc hm => by
+      rw [hH₂] at hc
+      simp only [LeanHeap.set] at hc
+      split at hc
+      · simp only [Option.map_some, Option.some.injEq] at hc; subst hc; exact hnr hm
+      · cases h0 : V.heap c with
+        | none => simp [h0] at hc
+        | some o₀ =>
+          simp only [h0, Option.map_some, Option.some.injEq] at hc; subst hc
+          have := hcl c o₀ h0 r hm; simp [LeanHeap.Live, hrnone] at this
+    obtain ⟨hB₂, hF₂⟩ := DecRef.rcBalanced hV₂ hS₂ hext₂ hd
+    have hr' : V'.heap r = some o := (DecRef.keeps hd (Ne.symm har) hno₂).trans hr₂
+    refine ⟨hV₂.drop hS₂ hext₂ hd, ?_, by rw [hr', hodef], fun c hc => ?_, hrnone⟩
+    · have := hB₁.trans_new hR₁ hB₂ (fun x hx hdc => ?_)
+        (fun x o h _ => single_ne fun e => by subst e; rw [hrnone] at h; cases h)
+        (fun x hx => ⟨rfl, single_ne fun e => by subst e; rw [hr₂] at hx; cases hx⟩)
+        (fun x o₂ hx h' => ?_)
+      · simpa using this
+      · simp only [List.mem_singleton] at hx; subst hx
+        rcases hdc.root_or_ref with h | ⟨b, ob, hb, hm⟩
+        · simp [single_ne (Ne.symm har)] at h
+        · exact hno₂ b ob hb hm
+      · obtain ⟨o₀, h₀, -⟩ := DecRef.sub hd x o₂ h'
+        have hxr : x = r := Classical.byContradiction fun hne => by
+          rw [hH₂] at h₀; simp [LeanHeap.set, hne, hx] at h₀
+        subst hxr; rw [hr'] at h'; cases h'
+        exact ⟨1, by rw [hrc]; decide⟩
+    · have hcr : c ≠ r := fun e => hc (.inr (e ▸ hrnone))
+      have hcnt : o.2.refs.count c = 0 := List.count_eq_zero.mpr fun hm =>
+        hc (.inl (.edge (.root rfl) ha (by rw [← hrefs]; exact hm)))
+      have h₂c : V₂.heap c = V.heap c := by
+        rw [hH₂]; simp only [LeanHeap.set, hcr, ite_false, hcnt, incIter]
+        cases V.heap c <;> rfl
+      have hback : ∀ x, Reachable V₂.heap (· = a) x → Reachable V.heap (· = a) x ∧ x ≠ r := by
+        intro x hR
+        induction hR with
+        | root h => exact ⟨.root h, by subst h; exact har⟩
+        | @edge x y ob _ hb hm ih =>
+          obtain ⟨ih1, ih2⟩ := ih
+          rw [hH₂] at hb
+          simp only [LeanHeap.set, ih2, ite_false] at hb
+          cases h0 : V.heap x with
+          | none => simp [h0] at hb
+          | some o₀ =>
+            simp only [h0, Option.map_some, Option.some.injEq] at hb; subst hb
+            refine ⟨.edge ih1 h0 hm, fun e => ?_⟩
+            subst e
+            have := hcl x o₀ h0 _ hm; simp [LeanHeap.Live, hrnone] at this
+      rcases hF₂ c fun hR => hc (.inl (hback c hR).1) with e | e
+      · exact .inl (e.trans h₂c)
+      · exact .inr e
+
+/-- `CopyExpandArray.facts` in the contract's domain, which supplies the
+caller's reference and an exclusive argument's block. -/
+theorem CopyExpandArray.facts_of_pre {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext own : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
+    (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V'.WF rd' ∧
+      RCBalanced V.heap V'.heap (single a) (single r) ∧
+      V'.heap r = some (copyArrayObj hdr (expandCap cap expand) elems) ∧
+      FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
+      V.heap r = none := by
+  obtain ⟨⟨hdr, cap, elems, ha, -⟩, ⟨hS, hle, hown⟩, -, hreach⟩ := hpre
+  refine CopyExpandArray.facts hV hS (Nat.le_trans hown (hle a)) (fun o ho h1 => ?_) h
+  have hb := (hreach a (.root rfl) o ho (by rw [h1]; decide)).1
+  rw [ha] at ho; cases ho
+  exact hb
+
+/-! ## The array and string `ensure_exclusive` -/
+
+/-- `lean_ensure_exclusive_array(a)` on an array: the result `r` is an
+array with the same elements, at count 1, the view stays consistent, the
+call consumes `a`'s reference and produces `r`'s, and when `a` was
+exclusive it is `a` itself, with nothing changed and no allocation;
+otherwise it is a fresh copy at `a`'s capacity. Nothing outside `a`'s
+reach and the fresh storage changes. -/
+theorem ArrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF rd)
+    (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .array cap elems))
+    (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
+      (∃ hdr' cap', V'.heap r = some (hdr', .array cap' elems) ∧ hdr'.rc = 1 ∧
+        hdr'.tag = hdr.tag) ∧
+      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
+      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyArrayObj hdr cap elems)) ∧
+      FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none := by
+  obtain ⟨o, ho, h⟩ := h
+  rw [ha] at ho; cases ho
+  split at h
+  · next h1 =>
+    cases h
+    exact ⟨hV, rcBalanced_return hS hV.1.2.1, ⟨hdr, cap, ha, h1, rfl⟩,
+      fun _ => ⟨rfl, rfl, rfl⟩, fun e => absurd h1 e, frameOK_refl _ _⟩
+  · next h1 =>
+    obtain ⟨hdr₀, cap₀, elems₀, ha₀, hW, hB, hr, hF, hfresh⟩ :=
+      CopyExpandArray.facts hV hS hext (fun o ho h1' => by
+        rw [ha] at ho; cases ho; exact absurd h1' h1) h
+    rw [ha] at ha₀; cases ha₀
+    have htag : hdr.tag = Layout.tagArray := by
+      have := (hV.1.objAt ha).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr⟩, hF⟩
+
+/-- `lean_string_ensure_exclusive(s)` on a string, as
+`ArrayEnsureExclusive.facts`: the result has `s`'s bytes and length. -/
+theorem StringEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {s r : Nat} {hdr : ObjHdr} {cap len : Nat} {data : List UInt8}
+    (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext s)
+    (hs : V.heap s = some (hdr, .string cap len data))
+    (h : StringEnsureExclusive E s V rd (.ok (r, V', rd'))) :
+    V'.WF rd' ∧ RCBalanced V.heap V'.heap (single s) (single r) ∧
+      (∃ hdr' cap', V'.heap r = some (hdr', .string cap' len data) ∧ hdr'.rc = 1 ∧
+        hdr'.tag = hdr.tag) ∧
+      (hdr.rc = 1 → r = s ∧ V' = V ∧ rd' = rd) ∧
+      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyStringObj hdr cap len data)) ∧
+      FrameOK V.heap V'.heap fun c => Reachable V.heap (· = s) c ∨ V.heap c = none := by
+  obtain ⟨o, ho, h⟩ := h
+  rw [hs] at ho; cases ho
+  split at h
+  · next h1 =>
+    cases h
+    exact ⟨hV, rcBalanced_return hS hV.1.2.1, ⟨hdr, cap, hs, h1, rfl⟩,
+      fun _ => ⟨rfl, rfl, rfl⟩, fun e => absurd h1 e, frameOK_refl _ _⟩
+  · next h1 =>
+    obtain ⟨hdr₀, cap₀, len₀, data₀, hs₀, hW, hB, hr, hF, hfresh⟩ := CopyString.facts hV hS hext h
+    rw [hs] at hs₀; cases hs₀
+    have htag : hdr.tag = Layout.tagString := by
+      have := (hV.1.objAt hs).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr⟩, hF⟩
+
+end LeanFFI
