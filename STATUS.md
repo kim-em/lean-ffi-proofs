@@ -75,7 +75,7 @@ None yet.
   thunks (`ThunkGet`, `TaskGet`), with `DropPre` excluding task
   deletion; the interference argument's statement (`Rely`, `Interleaved`,
   the interference-tolerant frame `Interleaved.boxed`, per-call
-  accounting `CallBalanced`). Fixtures: 108 values (206 objects),
+  accounting `CallBalanced`, `CallRun`). Fixtures: 109 values (208 objects), a task completed by the task manager among them,
   big numbers built by the runtime, by Lean code and by compaction;
   contract fixtures for the big-number entry points and for
   `lean_apply_n`. Not yet: the concurrent global invariant (signed
