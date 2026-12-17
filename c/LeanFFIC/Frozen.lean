@@ -39,11 +39,17 @@ def definesExternal (u : Embed.Included) (name : String) (ty : Ast.FunType) : Bo
       f.definition == .external && f.body.isSome
   | none => false
 
-/-- The unit declares `name` with external linkage and no definition. -/
-def declaresOnly (u : Embed.Included) (name : String) : Bool :=
+/-- The unit declares `name` with external linkage, the prototype `ty`
+(its `prototyped` bit included) and no definition. -/
+def declaresOnly (u : Embed.Included) (name : String) (ty : Ast.FunType) : Bool :=
   match function? u name with
-  | some f => f.linkage == .external && f.definition == .none && f.body.isNone
+  | some f => f.type == ty && f.linkage == .external && f.definition == .none && f.body.isNone
   | none => false
+
+/-- The type the typedef name `name` denotes in the unit, if it has one at
+file scope. -/
+def typedef? (u : Embed.Included) (name : String) : Option Ast.QualType :=
+  u.elaborated.program.typedefs.findSome? fun (n, t) => if n == name then some t else none
 
 /-- The unit defines `name` as an inline function with internal linkage
 (`static inline`, as `lean.h` defines its accessors), with a body. -/
@@ -52,9 +58,13 @@ def definesStaticInline (u : Embed.Included) (name : String) : Bool :=
   | some f => f.isInline && f.linkage == .internal && f.definition == .internal && f.body.isSome
   | none => false
 
-/-- The functions the unit defines with external linkage, by name. -/
+/-- The symbols the unit defines with external linkage, by name: its
+functions with an external definition, then its objects with external
+linkage that are defined, tentative definitions included. -/
 def externalDefinitions (u : Embed.Included) : List String :=
-  (u.elaborated.program.functions.filter (·.definition == .external)).toList.map (·.name)
+  (u.elaborated.program.functions.filter (·.definition == .external)).toList.map (·.name) ++
+  (u.elaborated.program.globals.filter fun g =>
+    g.linkage == .external && g.status != .declaration).toList.map (·.name)
 
 /-- The SHA-256 the unit's record gives for the file at the logical path
 `path`, if the elaboration read it. -/

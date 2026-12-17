@@ -41,6 +41,7 @@ target cRecords : Unit := do
 
 /-- The library: the fixtures frozen by `include_c`, with their Lean
 definitions. -/
+@[default_target]
 lean_lib LeanFFIC where
   extraDepTargets := #[`cRecords]
 

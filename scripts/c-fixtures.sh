@@ -2,10 +2,19 @@
 # The milestone 1 fixtures' C, run (PLAN.md, milestone 1): compile
 # c/fixtures/scalars.c, which includes the C files include_c froze
 # (c/csrc/src/fnv1a.c and siphash13.c), with the host C compiler ($CC,
-# default cc) against the pinned toolchain's lean.h, with C17 (GNU) and
-# -DNDEBUG as externs are compiled; run it; and check every result against
-# the Lean definitions with `scalarcheck`. Then check that `scalarcheck`
-# rejects a corrupted result, a missing line and an unknown line.
+# default cc) against the pinned toolchain's lean.h, with GNU C17 and
+# -DNDEBUG; run it; and check its output with `scalarcheck`, which
+# regenerates the inputs and the results in Lean and requires the same
+# lines in the same order. Then check that `scalarcheck` rejects a wrong
+# result, a missing line, an unknown line, a duplicated row in place of
+# another and two swapped rows.
+#
+# GNU C17 is an interim profile for the fixtures only, the header lock's
+# (c/csrc/lean.json), not the extern profile: PLAN.md pins C17, and
+# verified_extern's clang facet compiles with -std=c11. In ISO modes the
+# frontend rejects lean.h:155 (an extra `;`, as -pedantic-errors does), so
+# the dialect is to be reconciled (STATUS.md, *Open items*) before this
+# counts as coverage of the extern profile.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/c"
@@ -28,5 +37,11 @@ awk 'BEGIN{d=0} /^siphash13 / && !d {c=substr($5,length($5)); $5=substr($5,1,len
 awk 'BEGIN{d=0} /^fnv1a / && !d {c=substr($3,length($3)); $3=substr($3,1,length($3)-1) (c=="0"?"1":"0"); d=1} {print}' \
   "$work/out.txt" > "$work/bad.txt"; reject "a wrong fnv1a result"
 sed '$d' "$work/out.txt" > "$work/bad.txt"; reject "a missing line"
+# The second line replaced by a copy of the first: same count, an input lost.
+awk 'NR==1{first=$0} NR==2{print first; next} {print}' "$work/out.txt" > "$work/bad.txt"
+reject "a duplicated row in place of another"
+# Two rows swapped: the same multiset, in the wrong order.
+awk 'NR==10{held=$0; next} NR==11{print; print held; next} {print}' "$work/out.txt" > "$work/bad.txt"
+reject "two rows swapped"
 { cat "$work/out.txt"; echo "fnv2 0 0"; } > "$work/bad.txt"; reject "an unknown line"
 echo "c-fixtures self-test: scalarcheck rejects every corruption"
