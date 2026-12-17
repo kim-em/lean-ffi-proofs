@@ -39,6 +39,11 @@ theorem BytesAt.frameOff {rd rd' : ByteReader} {a n off : Nat} {bs : List UInt8}
     (hag : Agree rd rd' a n) (hle : off + bs.length ≤ n) (h : BytesAt rd (a + off) bs) :
     BytesAt rd' (a + off) bs := h.frame hag (by omega) (by omega)
 
+/-- A read at offset `off ≥ 8` inside the agreed body span. -/
+theorem BytesAt.frameOff8 {rd rd' : ByteReader} {a n off : Nat} {bs : List UInt8}
+    (hag : Agree rd rd' (a + 8) (n - 8)) (h8 : 8 ≤ off) (hle : off + bs.length ≤ n)
+    (h : BytesAt rd (a + off) bs) : BytesAt rd' (a + off) bs := h.frame hag (by omega) (by omega)
+
 /-- Every object is at least a header. -/
 theorem Obj.extent_ge {o : Obj} (hwf : o.WF) : 8 ≤ o.extent := by
   obtain ⟨h, b⟩ := o
@@ -58,12 +63,10 @@ theorem Obj.extent_ge {o : Obj} (hwf : o.WF) : 8 ≤ o.extent := by
     · rw [ite_eq_right_of_eq_false _ _ (eq_false hc)] at hk; cases k <;> simp_all [OpaqueKind.fixedSize]
 
 set_option linter.unusedSimpArgs false in
-/-- `ObjAt` reads only the object's extent. -/
-theorem ObjAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hag : Agree rd rd' a o.extent)
-    (h : ObjAt rd a o) : ObjAt rd' a o := by
-  obtain ⟨hok, hwf, hhdr, hbody⟩ := h
+/-- A body reads only the bytes after the header, inside the extent. -/
+theorem BodyAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hwf : o.WF)
+    (hag : Agree rd rd' (a + 8) (o.extent - 8)) (hbody : BodyAt rd a o) : BodyAt rd' a o := by
   have h8 := Obj.extent_ge hwf
-  refine ⟨hok, hwf, hhdr.frame hag (Nat.le_refl _) (by rw [hdrBytes_length]; omega), ?_⟩
   obtain ⟨hd, b⟩ := o
   have hw := hwf
   simp only [Obj.WF] at hw
@@ -75,26 +78,26 @@ theorem ObjAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hag : Agree rd rd
     have := align8_ge (8 + 8 * objs.length + sc.length)
     simp only [Obj.extent, Layout.ctorObjsOff] at hag h1 h2 ⊢
     rw [Nat.add_assoc] at h2 ⊢
-    exact ⟨h1.frameOff hag (by simp only [wordBytes_length]; omega),
-      h2.frameOff hag (by omega)⟩
+    exact ⟨h1.frameOff8 hag (by omega) (by simp only [wordBytes_length]; omega),
+      h2.frameOff8 hag (by omega) (by omega)⟩
   | array cap elems =>
     simp only [BodyAt] at hbody ⊢
     obtain ⟨h1, h2, h3⟩ := hbody
     simp only [Obj.extent, Layout.arrayDataOff, Layout.sarrayDataOff, Layout.stringDataOff, Layout.offSize, Layout.offCapacity, Layout.arrayDataOff] at hag h1 h2 h3 hw ⊢
-    exact ⟨h1.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
-      h3.frameOff hag (by simp only [wordBytes_length]; omega)⟩
+    exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
+      h3.frameOff8 hag (by omega) (by simp only [wordBytes_length]; omega)⟩
   | sarray cap data =>
     simp only [BodyAt] at hbody ⊢
     obtain ⟨h1, h2, h3⟩ := hbody
     simp only [Obj.extent, Layout.arrayDataOff, Layout.sarrayDataOff, Layout.stringDataOff, Layout.offSize, Layout.offCapacity, Layout.sarrayDataOff] at hag h1 h2 h3 hw ⊢
-    exact ⟨h1.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
-      h3.frameOff hag (by omega)⟩
+    exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
+      h3.frameOff8 hag (by omega) (by omega)⟩
   | string cap len data =>
     simp only [BodyAt] at hbody ⊢
     obtain ⟨h1, h2, h3, h4⟩ := hbody
     simp only [Obj.extent, Layout.arrayDataOff, Layout.sarrayDataOff, Layout.stringDataOff, Layout.offSize, Layout.offCapacity, Layout.offLength, Layout.stringDataOff] at hag h1 h2 h3 h4 hw ⊢
-    exact ⟨h1.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
-      h3.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h4.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega)⟩
+    exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
+      h3.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h4.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega)⟩
   | sealed k size fs =>
     cases k with
     | closure =>
@@ -102,14 +105,22 @@ theorem ObjAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hag : Agree rd rd
       obtain ⟨h1, h2⟩ := hbody
       simp only [↓reduceIte, OpaqueKind.fixedSize] at hw
       simp only [Obj.extent] at hag
-      exact ⟨h1.frameOff hag (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
-        h2.frameOff hag (by simp only [WordsAt, wordBytes_length]; omega)⟩
-    | task => exact hbody.elim
-    | mpz | thunk | ref | external =>
+      exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
+        h2.frameOff8 hag (by omega) (by simp only [WordsAt, wordBytes_length]; omega)⟩
+    | mpz | task | external => simp only [BodyAt] at hbody
+    | thunk | ref =>
       simp only [BodyAt] at hbody ⊢
       simp only [reduceCtorEq, ↓reduceIte, OpaqueKind.fixedSize, OpaqueKind.slots] at hw
       simp only [Obj.extent] at hag
-      exact hbody.frameOff hag (by simp only [WordsAt, wordBytes_length]; omega)
+      exact hbody.frameOff8 hag (by omega) (by simp only [WordsAt, wordBytes_length]; omega)
+
+/-- `ObjAt` reads only the object's extent. -/
+theorem ObjAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hag : Agree rd rd' a o.extent)
+    (h : ObjAt rd a o) : ObjAt rd' a o := by
+  obtain ⟨hok, hwf, hhdr, hbody⟩ := h
+  have h8 := Obj.extent_ge hwf
+  refine ⟨hok, hwf, hhdr.frame hag (Nat.le_refl _) (by rw [hdrBytes_length]; omega), ?_⟩
+  exact hbody.frame hwf fun x h1 h2 => hag x (by omega) (by omega)
 
 /-- Objects outside the written bytes are still encoded. -/
 theorem Encodes.frame {H : LeanHeap} {rd rd' : ByteReader}
