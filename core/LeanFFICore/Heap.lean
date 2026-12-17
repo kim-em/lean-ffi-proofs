@@ -160,11 +160,14 @@ selects the body's kind, `m_other` counts a constructor's object fields
 or gives a scalar array's element size, and the sizes fit the
 capacities. A constructor's `m_cs_sz` is its extent, as the pinned
 mimalloc path records it (`lean_alloc_small_object`, lean.h:527-539) and
-as `lean_small_object_size` reads it back; so is an opaque object's
-size, modulo `2 ^ 16` (the 16-bit field truncates the size of a large
-`mi_malloc` block, lean.h:536-539), which holds its kind's fixed part (and, compacted, a big number's
-inline limbs), and for a closure is exactly the fixed part and one word
-per capture slot.
+as `lean_small_object_size` reads it back. So is the size of an opaque
+object other than a closure, modulo `2 ^ 16` (the 16-bit field
+truncates the size of a large `mi_malloc` block, lean.h:536-539); that
+size holds its kind's fixed part (and, compacted, a big number's inline
+limbs). A closure is allocated by `lean_alloc_object`, which sets
+`m_cs_sz` to 0 (`src/runtime/object.cpp:365-371`), and its size,
+`lean_closure_byte_size`, is exactly its fixed part and one word per
+capture slot.
 
 These are invariants of live objects. An object on a deletion worklist,
 whose `m_rc` and `m_cs_sz` hold the next pointer (lean.h:162-169), is
@@ -187,9 +190,9 @@ def Obj.WF : Obj → Prop
         data.length % h.elemSize = 0 ∧ data.length ≤ h.elemSize * cap
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
-    | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧ h.csSz = size % 2 ^ 16 ∧
+    | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧
       if kind = .closure then size = kind.fixedSize + 8 * fields.length
-      else fields.length ≤ kind.maxFixedRefs ∧ kind.fixedSize ≤ size
+      else h.csSz = size % 2 ^ 16 ∧ fields.length ≤ kind.maxFixedRefs ∧ kind.fixedSize ≤ size
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o
