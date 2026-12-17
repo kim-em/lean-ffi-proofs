@@ -28,7 +28,7 @@ theorem not_repr_red_u32 : ¬ LeanRepr.repr .empty Color.red (.u32 0) := nofun
 
 /-! ## Trivial structures are their field -/
 
-theorem repr_meters : LeanRepr.repr .empty (⟨5, by decide⟩ : Meters) (.u64 5) := ⟨rfl, trivial⟩
+theorem repr_meters : LeanRepr.repr .empty (⟨5, by decide⟩ : Meters) (.u64 5) := rfl
 #guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))])
   (⟨5, by decide⟩ : Meters) 0x1000)
 
@@ -147,31 +147,70 @@ abbrev Family : Bool → Type
   | true => UInt64
   | false => UInt8
 
-/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.W` is a single-field structure whose field type mentions the parameter `b` and lowers to an object here; its ABI at each instantiation is not modelled -/
+/--
+error: deriving LeanRepr: `LeanFFICoreTests.Derive.W` is a single-field structure whose field type is headed by `LeanFFICoreTests.Derive.Family`, which is not an inductive type, so the compiler may pass it differently in different contexts; only builtin scalar types and applied inductive types are accepted (unfold an alias by hand). The field type:
+  Family b
+-/
 #guard_msgs in
 structure W (b : Bool) where
   x : Family b
   deriving LeanRepr
 
-/-! ## Single-field structures take their field's lowered ABI
+/-! ## Single-field structures
 
-`DepWrap`'s field type does not reduce during lowering, so it is passed
-as a `lean_object *` even though its field's instance is `UInt64`'s;
-`NoDepW`'s does, so it is a `uint64_t`. -/
+A wrapper is accepted only when its field type, as written, is a builtin
+scalar or an applied inductive type; its representation is its field's.
+Everything else is rejected, with usable field instances in place. -/
 
-def depWrap5 : DepWrap := ⟨True, rfl, (5 : UInt64)⟩
-def noDep5 : NoDepW := ⟨True, (5 : UInt64)⟩
+/-- A list, whatever its parameter: an object. -/
+structure WList (α : Type) where
+  x : List α
+  deriving LeanRepr
 
-theorem depWrap_not_u64 : ¬ LeanRepr.repr .empty depWrap5 (.u64 5) := by decide
-theorem noDep_u64 : LeanRepr.repr .empty noDep5 (.u64 5) := by decide
-theorem noDep_not_obj (w : Nat) : ¬ LeanRepr.repr .empty noDep5 (.obj w) := by
-  rintro ⟨-, ⟨⟩⟩
-#guard decide (LeanRepr.repr (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))]) depWrap5 (.obj 0x1000))
-#guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))]) noDep5 0x1000)
+#guard decide (LeanRepr.repr (heap [(0x1000, (hdr 1 2 0, .ctor [box 3, box 0] []))])
+  (⟨[3]⟩ : WList Nat) (.obj 0x1000))
+#guard !decide (LeanRepr.repr (heap [(0x1000, (hdr 1 2 0, .ctor [box 3, box 0] []))])
+  (⟨[4]⟩ : WList Nat) (.obj 0x1000))
 
-/-- A wrapper whose field type mentions the parameter `α` and lowers to an
-object (the compiler cannot reduce the transport), with usable field
-instances: rejected, since its ABI at an instantiation is not modelled. -/
+/-- A wrapper of a wrapper of a scalar: the scalar. -/
+structure WMeters where
+  m : Meters
+  deriving LeanRepr
+
+theorem wmeters_u64 : LeanRepr.repr .empty (⟨⟨5, by decide⟩⟩ : WMeters) (.u64 5) := rfl
+
+/-- `UInt64` behind a definition with an unused argument. -/
+def NoDep (_ : Prop) : Type := UInt64
+
+instance (p : Prop) : LeanRepr (NoDep p) := inferInstanceAs (LeanRepr UInt64)
+instance (p : Prop) : LeanReprDec (NoDep p) := inferInstanceAs (LeanReprDec UInt64)
+
+structure NoDepW where
+  p : Prop
+  x : NoDep p
+
+/--
+error: deriving LeanRepr: `LeanFFICoreTests.Derive.NoDepW` is a single-field structure whose field type is headed by `LeanFFICoreTests.Derive.NoDep`, which is not an inductive type, so the compiler may pass it differently in different contexts; only builtin scalar types and applied inductive types are accepted (unfold an alias by hand). The field type:
+  NoDep p
+-/
+#guard_msgs in deriving instance LeanRepr for NoDepW
+
+/-- A field type that transports `UInt64` along an erased proof. -/
+structure DepWrap where
+  p : Prop
+  h : True = p
+  x : @Eq.rec Prop True (fun _ _ => Type) UInt64 p h
+
+instance (p : Prop) (h : True = p) : LeanRepr (@Eq.rec Prop True (fun _ _ => Type) UInt64 p h) :=
+  match p, h with | _, rfl => inferInstanceAs (LeanRepr UInt64)
+
+/--
+error: deriving LeanRepr: `LeanFFICoreTests.Derive.DepWrap` is a single-field structure whose field type is headed by `Eq.rec`, which is not an inductive type, so the compiler may pass it differently in different contexts; only builtin scalar types and applied inductive types are accepted (unfold an alias by hand). The field type:
+  h ▸ UInt64
+-/
+#guard_msgs in deriving instance LeanRepr for DepWrap
+
+/-- The same along a proposition mentioning a parameter. -/
 structure NW (α : Type) where
   h : Nonempty (UInt64 → Unit) = Nonempty (α → Unit)
   x : @Eq.rec Prop (Nonempty (UInt64 → Unit)) (fun _ _ => Type) UInt64 (Nonempty (α → Unit)) h
@@ -180,8 +219,30 @@ instance (q : Prop) (h : Nonempty (UInt64 → Unit) = q) :
     LeanRepr (@Eq.rec Prop (Nonempty (UInt64 → Unit)) (fun _ _ => Type) UInt64 q h) :=
   match q, h with | _, rfl => inferInstanceAs (LeanRepr UInt64)
 
-/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.NW` is a single-field structure whose field type mentions the parameter `α` and lowers to an object here; its ABI at each instantiation is not modelled -/
+/--
+error: deriving LeanRepr: `LeanFFICoreTests.Derive.NW` is a single-field structure whose field type is headed by `Eq.rec`, which is not an inductive type, so the compiler may pass it differently in different contexts; only builtin scalar types and applied inductive types are accepted (unfold an alias by hand). The field type:
+  h ▸ UInt64
+-/
 #guard_msgs in deriving instance LeanRepr for NW
+
+/-- A bare parameter, and a wrapper of it. -/
+structure Wrap (α : Type) where
+  x : α
+
+/--
+error: deriving LeanRepr: `LeanFFICoreTests.Derive.Wrap` is a single-field structure whose field type is not headed by a type constant, so the compiler may pass it differently in different contexts; only builtin scalar types and applied inductive types are accepted (unfold an alias by hand). The field type:
+  α
+-/
+#guard_msgs in deriving instance LeanRepr for Wrap
+
+structure W2 (α : Type) where
+  x : Wrap α
+
+/--
+error: deriving LeanRepr: `LeanFFICoreTests.Derive.W2` is a single-field structure whose field type is not headed by a type constant, so the compiler may pass it differently in different contexts; only builtin scalar types and applied inductive types are accepted (unfold an alias by hand). The field type:
+  α
+-/
+#guard_msgs in deriving instance LeanRepr for W2
 
 /-! ## Recursion through a reducible alias, and phantom parameters -/
 
@@ -204,7 +265,7 @@ inductive Tagged (α : Type) where
   | b (s : String)
   deriving LeanRepr
 
-theorem marker_repr : LeanRepr.repr .empty (⟨3⟩ : Marker (Nat → Nat)) (.u32 3) := ⟨rfl, trivial⟩
+theorem marker_repr : LeanRepr.repr .empty (⟨3⟩ : Marker (Nat → Nat)) (.u32 3) := rfl
 #guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 4, .ctor [] (leBytes 4 3)))])
   (Tagged.a 3 : Tagged (Nat → Nat)) 0x1000)
 

@@ -82,21 +82,6 @@ inductive Tree where
   | leaf (tag : UInt8)
   | node (l : Tree) (v : UInt32) (r : Tree)
 
-/-- A wrapper whose field type transports `UInt64` along an erased proof
-of an erased proposition. The compiler cannot reduce it while lowering,
-so the wrapper is a `lean_object *` (the field boxed), not a `uint64_t`. -/
-structure DepWrap where
-  p : Prop
-  h : True = p
-  x : @Eq.rec Prop True (fun _ _ => Type) UInt64 p h
-
-/-- `UInt64` behind a definition with an unused argument. -/
-def NoDep (_ : Prop) : Type := UInt64
-
-/-- A wrapper over it, which the compiler passes as a `uint64_t`. -/
-structure NoDepW where
-  p : Prop
-  x : NoDep p
 -- END derived types
 
 @[export lean_fx_rec] def mkRec (n : Nat) : Rec :=
@@ -116,5 +101,7 @@ structure NoDepW where
   .node (.leaf n.toUInt8) (n.toUInt32 * 1000) (.node (.leaf 1) 2 (.leaf 3))
 @[export lean_fx_shape_lit] def shapeLit (_ : Unit) : List (Shape Nat) :=
   [.rect 1 2 3 .green, .circle 5 6, .big 7 0]
-@[export lean_fx_nodep] def mkNoDep (n : Nat) : NoDepW := ⟨True, (n.toUInt64 * 7 : UInt64)⟩
-@[export lean_fx_depwrap] def mkDepWrap (n : Nat) : DepWrap := ⟨True, rfl, (n.toUInt64 * 9 : UInt64)⟩
+-- A single-field structure returned unboxed (`uint64_t`).
+@[export lean_fx_meters_raw] def mkMetersRaw (n : Nat) : Meters :=
+  let v := n.toUInt64 * 1000
+  if h : v = 0xffffffffffffffff then ⟨0, by decide⟩ else ⟨v, h⟩

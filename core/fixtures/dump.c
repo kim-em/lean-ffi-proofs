@@ -73,8 +73,7 @@ lean_object *lean_fx_rec(lean_object *);
 lean_object *lean_fx_shapes(lean_object *);
 lean_object *lean_fx_colors(lean_object *);
 uint8_t lean_fx_color(lean_object *);
-uint64_t lean_fx_nodep(lean_object *);
-lean_object *lean_fx_depwrap(lean_object *);
+uint64_t lean_fx_meters_raw(lean_object *);
 lean_object *lean_fx_meters(lean_object *);
 lean_object *lean_fx_tree(lean_object *);
 lean_object *lean_fx_shape_lit(lean_object *);
@@ -383,10 +382,8 @@ int main(int argc, char **argv) {
     fixture("derived_colors", lean_fx_colors(lean_box(5)));
     fixture("derived_color", lean_box(lean_fx_color(lean_box(5))));
     fixture("derived_meters", lean_fx_meters(lean_box(5)));
-    /* Single-field structures: one returned as a uint64_t (boxed here),
-       one as a lean_object * (boxed by Lean's code). */
-    fixture("derived_nodep", box_u64(lean_fx_nodep(lean_box(5))));
-    fixture("derived_depwrap", lean_fx_depwrap(lean_box(5)));
+    /* A single-field structure returned as a uint64_t, boxed here. */
+    fixture("derived_meters_raw", box_u64(lean_fx_meters_raw(lean_box(5))));
     d = lean_fx_tree(lean_box(5)); note_tree(d);
     fixture("derived_tree", d);
     if (!(c = compacted(dir, "cmp_tree", lean_fx_tree(lean_box(5))))) return 1;

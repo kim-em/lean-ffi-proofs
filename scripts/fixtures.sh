@@ -85,10 +85,9 @@ for root, names in paths.items():
 with open(f"{work}/derived_sizes.h", "w") as f:
     for n, (_, _, u, ss) in ctors.items(): f.write(f"#define SSZ_{n} {8 * u + ss}\n")
 # Builders of unboxed derived types return the C type their derived
-# `repr` says: an enumeration (`Color`, three constructors: `.u8`), a
-# single-field structure lowered to a scalar (`NoDepW`: `.u64`) and one
-# lowered to an object (`DepWrap`).
-rettypes = {"lean_fx_color": "uint8_t", "lean_fx_nodep": "uint64_t", "lean_fx_depwrap": "lean_object*"}
+# `repr` says: an enumeration (`Color`, three constructors: `.u8`) and a
+# single-field structure of a `UInt64` (`Meters`: `.u64`).
+rettypes = {"lean_fx_color": "uint8_t", "lean_fx_meters_raw": "uint64_t"}
 for f, ty in rettypes.items():
     rets = [l.split()[1] for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(", l)]
     if not rets or any(r != ty for r in rets):
@@ -116,16 +115,15 @@ if python3 -I "$work/sizes.py" "$work/mut-enum" >/dev/null; then
   echo "fixtures self-test: a wrong return type of lean_fx_color was not reported"; exit 1
 fi
 # The dumper calls them with the same types.
-for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_nodep(lean_object *);' \
-    'lean_object *lean_fx_depwrap(lean_object *);'; do
+for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);'; do
   grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
 done
 # And a single-field structure's builder returning an object, not its scalar.
 mkdir "$work/mut-wrap"
-sed 's/^LEAN_EXPORT uint64_t lean_fx_nodep(/LEAN_EXPORT lean_object* lean_fx_nodep(/' "$work/Values.c" > "$work/mut-wrap/Values.c"
+sed 's/^LEAN_EXPORT uint64_t lean_fx_meters_raw(/LEAN_EXPORT lean_object* lean_fx_meters_raw(/' "$work/Values.c" > "$work/mut-wrap/Values.c"
 cmp -s "$work/Values.c" "$work/mut-wrap/Values.c" && { echo "fixtures self-test: the wrapper mutation changed nothing"; exit 1; }
 if python3 -I "$work/sizes.py" "$work/mut-wrap" >/dev/null; then
-  echo "fixtures self-test: a wrong return type of lean_fx_nodep was not reported"; exit 1
+  echo "fixtures self-test: a wrong return type of lean_fx_meters_raw was not reported"; exit 1
 fi
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"

@@ -50,37 +50,9 @@ inductive Tree where
   | leaf (tag : UInt8)
   | node (l : Tree) (v : UInt32) (r : Tree)
 
-/-- A wrapper whose field type transports `UInt64` along an erased proof
-of an erased proposition. The compiler cannot reduce it while lowering,
-so the wrapper is a `lean_object *` (the field boxed), not a `uint64_t`. -/
-structure DepWrap where
-  p : Prop
-  h : True = p
-  x : @Eq.rec Prop True (fun _ _ => Type) UInt64 p h
-
-/-- `UInt64` behind a definition with an unused argument. -/
-def NoDep (_ : Prop) : Type := UInt64
-
-/-- A wrapper over it, which the compiler passes as a `uint64_t`. -/
-structure NoDepW where
-  p : Prop
-  x : NoDep p
 -- END derived types
 
 deriving instance LeanFFI.LeanRepr for Rec, Color, Shape, Meters, Tree
 
-/-! The fields' instances, `UInt64`'s, by equality elimination. -/
-
-instance (p : Prop) (h : True = p) : LeanFFI.LeanRepr (@Eq.rec Prop True (fun _ _ => Type) UInt64 p h) :=
-  match p, h with | _, rfl => inferInstanceAs (LeanFFI.LeanRepr UInt64)
-
-instance (p : Prop) (h : True = p) :
-    LeanFFI.LeanReprDec (@Eq.rec Prop True (fun _ _ => Type) UInt64 p h) :=
-  match p, h with | _, rfl => inferInstanceAs (LeanFFI.LeanReprDec UInt64)
-
-instance (p : Prop) : LeanFFI.LeanRepr (NoDep p) := inferInstanceAs (LeanFFI.LeanRepr UInt64)
-instance (p : Prop) : LeanFFI.LeanReprDec (NoDep p) := inferInstanceAs (LeanFFI.LeanReprDec UInt64)
-
-deriving instance LeanFFI.LeanRepr for DepWrap, NoDepW
 
 end LeanFFIDeriveTypes

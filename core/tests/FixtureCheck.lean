@@ -83,9 +83,6 @@ def tree5Off : List Tree :=
 
 def meters (v : UInt64) (h : v ≠ 0xffffffffffffffff) : Meters := ⟨v, h⟩
 
-def noDep (v : UInt64) : NoDepW := ⟨True, v⟩
-def depWrap (v : UInt64) : DepWrap := ⟨True, rfl, v⟩
-
 end Derived
 
 structure DObj where
@@ -195,9 +192,20 @@ def checkHeap (f : Fixture) : Except String LeanHeap := checkObjs f.name f.objs
 def holds {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
   decide (LeanRepr.boxed H x w) && decide (LeanRepr.repr H x (.obj w))
 
-/-- The root represents one of `xs`. -/
+/-- Either relation accepts `x` at the root: `boxed`, or `repr` at the
+object word, each checked on its own. -/
+def accepts {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
+  decide (LeanRepr.boxed H x w) || decide (LeanRepr.repr H x (.obj w))
+
+/-- Either relation accepts one of `xs` at the root. -/
 def holdsAny {α : Type} [LeanRepr α] [LeanReprDec α] (xs : List α) (H : LeanHeap) (w : Nat) : Bool :=
-  xs.any (holds · H w)
+  xs.any (accepts · H w)
+
+/-- The 64-bit payload of a boxed `uint64_t` at `w`. -/
+def rawU64 (H : LeanHeap) (w : Nat) : Option Nat :=
+  match H w with
+  | some (_, .ctor [] bs) => if bs.length = 8 then some (ofLeBytes bs) else none
+  | _ => none
 
 /-- The object at `w` is a sealed object of kind `k` whose slots satisfy `p`. -/
 def sealedAt (k : OpaqueKind) (p : LeanHeap → List Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
@@ -340,18 +348,20 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
     fun H w => [LeanFFIDeriveTypes.Color.red, .green].any fun c =>
       decide (LeanRepr.boxed H c w) || decide (LeanRepr.repr H c (.u8 (UInt8.ofNat (unbox w))))),
   ("derived_meters", holds (some (Derived.meters 5000 (by decide))),
-    holds (some (Derived.meters 5001 (by decide)))),
+    accepts (some (Derived.meters 5001 (by decide)))),
   ("derived_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
-  -- a single-field structure lowered to `uint64_t`: the dumper boxed the
-  -- returned value; its `repr` is the `uint64_t`, not an object
-  ("derived_nodep", fun H w => decide (LeanRepr.boxed H (Derived.noDep 35) w) &&
-      decide (LeanRepr.repr H (Derived.noDep 35) (.u64 35)) &&
-      !decide (LeanRepr.repr H (Derived.noDep 35) (.obj w)),
-    fun H w => decide (LeanRepr.boxed H (Derived.noDep 36) w)),
-  -- one lowered to an object (Lean's code returned the boxed field)
-  ("derived_depwrap", fun H w => holds (Derived.depWrap 45) H w &&
-      !decide (LeanRepr.repr H (Derived.depWrap 45) (.u64 45)),
-    holds (Derived.depWrap 46)),
+  -- a single-field structure returned as a `uint64_t`, which the dumper
+  -- boxed: its `repr` is that `uint64_t` (read back from the box), not an
+  -- object; a different value is rejected by `boxed` and by `repr` alike
+  ("derived_meters_raw", fun H w => match rawU64 H w with
+      | some r => decide (LeanRepr.boxed H (Derived.meters 5000 (by decide)) w) &&
+          decide (LeanRepr.repr H (Derived.meters 5000 (by decide)) (.u64 (UInt64.ofNat r))) &&
+          !decide (LeanRepr.repr H (Derived.meters 5000 (by decide)) (.obj w))
+      | none => false,
+    fun H w => match rawU64 H w with
+      | some r => decide (LeanRepr.boxed H (Derived.meters 5001 (by decide)) w) ||
+          decide (LeanRepr.repr H (Derived.meters 5001 (by decide)) (.u64 (UInt64.ofNat r)))
+      | none => true),
   ("cmp_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
   ("cmp_shapes", holds Derived.shapes5, holdsAny Derived.shapes5Off)
 ]
