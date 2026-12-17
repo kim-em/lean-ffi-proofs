@@ -121,21 +121,48 @@ example {H : LeanHeap} {xs : Array UInt64} (hV : EncodesView H (· = 0x40) arrVi
 
 /-! ## Liveness: nothing behind a thunk is in the view
 
-A shared thunk at `0x40` whose unevaluated closure slot holds the only
-reference to a `ByteArray` at `0x80`. Another thread may force the
-thunk and free the array during the call, so the array's footprint is
-not part of a view rooted at the thunk: the empty reader is one. -/
+A shared thunk at `0x40` (`m_rc = 2`), unevaluated: `m_value` is null and
+`m_closure` is a closure at `0x80` whose one capture is the only
+reference to a `ByteArray` at `0xC0`. Another thread may force the
+thunk (`lean_thunk_get_core` applies the closure and then releases it)
+and so free the closure and the array during the call. Neither is
+reached from the thunk, and the empty reader is a view rooted at it. -/
+
+def arrObj : Obj := (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 3 [1, 2, 3])
 
 def thunkHeap : List (Nat × Obj) :=
-  [(0x40, (⟨1, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80])),
-   (0x80, (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 3 [1, 2, 3]))]
+  [(0x40, (⟨2, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80])),
+   (0x80, (⟨1, 0, 1, Layout.tagClosure⟩, .sealed .closure 32 [0xC0])),
+   (0xC0, arrObj)]
 
+/-- The heap is a valid encodable heap: the closure is well formed. -/
+example : HeapListOK thunkHeap := by decide
+
+/-- Only the thunk itself is reached from it: not its closure, nor the
+array the closure captures. -/
+theorem thunk_reaches {a : Nat} (h : (LeanHeap.ofList thunkHeap).Reaches (· = 0x40) a) :
+    a = 0x40 := by
+  induction h with
+  | root h => exact h
+  | step _ hH hb ih =>
+    subst ih
+    simp only [LeanHeap.ofList, thunkHeap, List.lookup] at hH
+    cases hH
+    simp [ObjBody.stableFields] at hb
+
+example : ¬ (LeanHeap.ofList thunkHeap).Reaches (· = 0x40) 0x80 := fun h => by
+  have := thunk_reaches h; omega
+
+example : ¬ (LeanHeap.ofList thunkHeap).Reaches (· = 0x40) 0xC0 := fun h => by
+  have := thunk_reaches h; omega
+
+/-- Non-vacuity: the empty reader is a view rooted at the thunk. -/
 example : EncodesView (.ofList thunkHeap) (· = 0x40) (fun _ => none) :=
   EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
 
 /-- From the array itself as a root, its footprint is needed. -/
-example : ¬ EncodesView (.ofList thunkHeap) (· = 0x80) (fun _ => none) := fun hV => by
-  have := hV.footAt (o := (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 3 [1, 2, 3])) .self rfl
+example : ¬ EncodesView (.ofList thunkHeap) (· = 0xC0) (fun _ => none) := fun hV => by
+  have := hV.footAt (o := arrObj) .self rfl
   revert this; decide
 
 end LeanFFICoreTests.View

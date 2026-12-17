@@ -33,14 +33,19 @@ reader restricted to the footprints.
 
 **Stability.** The footprint bytes of the objects reached stay fixed
 during the call only under the compiler's and the runtime's ownership
-discipline: an object is updated in place (`lean_ctor_set`, the scalar
-setters, `lean_array_set`, ...) only when it is exclusive, which no
-object the caller can reach from a borrowed root is, and nothing frees
-or tears down such an object during the call. The setters do not check
-exclusivity themselves, so code that calls them on shared objects, or
-`lean_compacted_region_free` (which overwrites a constructor field of
-the region's objects while aliases remain), is outside this model. The
-edges followed are only those of objects with this discipline:
+discipline. An object is updated in place (`lean_ctor_set`, the scalar
+setters, `lean_array_set`, ...) only through an owned reference whose
+count makes it exclusive. A borrowed root adds no count, so it, or a
+child owned only by its parent, may well have `m_rc = 1` and pass
+`lean_is_exclusive`: stability comes not from that check failing but
+from the mutation rule, since no owned reference to it exists apart
+from the one keeping the borrow alive, which its owner does not use
+during the call. For the same reason nothing frees or tears down such
+an object during the call. The setters do not check exclusivity
+themselves, so code that calls them without such an owned reference,
+or `lean_compacted_region_free` (which overwrites a constructor field
+of the region's objects while aliases remain), is outside this model.
+The edges followed are only those of objects with this discipline:
 constructor fields and array elements. A thunk's, a ref's or a task's
 slots change while they are shared (another thread forces the thunk, or
 swaps the ref, and may free what only it reached), and a closure's
