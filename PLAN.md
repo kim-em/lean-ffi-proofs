@@ -206,7 +206,8 @@ is, not how much of it remains.
 
 - **The heap model** (decision Q-H a). `ObjHdr` (`rc`, `csSz`, `other`,
   `tag`), `ObjBody` (`ctor`, `array`, `sarray`, `string`, and opaque
-  `mpz`, `closure`, `thunk`, `task`, `ref`, `external`), and `LeanHeap :=
+  `closure`, `thunk`, `task`, `ref`, `external`; big numbers are
+  `sarray` bodies on the pinned runtime), and `LeanHeap :=
   Addr → Option (ObjHdr × ObjBody)`. An opaque body still lists its
   outgoing references (a closure's captured values, a thunk's closure or
   value, a ref's value), so `RCSound` and the deletion closure see every
@@ -346,7 +347,13 @@ is, not how much of it remains.
     bodies, in the frontend and in the
     compiler's intake (its builtins and floats slices). Each missing one
     is a `[from lean-ffi-proofs]` request, and the list is checked by the
-    full-header intake test.
+    full-header intake test. The rc1 `lean.h` defines `LEAN_ASSUME` as
+    `__builtin_assume` under `__clang__` and through
+    `__builtin_unreachable` under `__GNUC__`; the profile pins the branch
+    the frontend and the intake support (support for the other builtin
+    is a request), and the full-header test retains
+    `lean_sarray_ensure_exclusive`, which uses it, before owned-array
+    proofs rely on it.
 - **`DecodesC m H`**: `Encodes H` read through the shared view of a
   `C.Mem` (integer bytes, and the address bytes of stored pointers, which
   are revealed because they are shared), together with what C access
@@ -387,7 +394,7 @@ is, not how much of it remains.
   - a terminal response of a trusted allocating runtime call: the
     pinned `lean_alloc_object`, the copy helpers that allocate inside,
     and from milestone 5 the allocating big-number operations
-    (`lean_nat_big_add` allocates its result through `alloc_mpz`)
+    (`lean_nat_big_add` allocates its result `ByteArray`)
     panic within the pending call and never return, so the process end
     is that call's own response, and those contracts list it;
   - a visible failure followed by an explicit panic: `mi_malloc`
@@ -414,7 +421,7 @@ is, not how much of it remains.
   | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count; and every block the deletion closure can free is live allocator-backed storage in `AllocView`, with the right to free it (a header built in a stack block, or an object created inside the unit and not allocated, is excluded), as for `lean_free_object`. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
   | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. The pinned runtime sets `LEAN_RC_STICKY` instead when the negated count would reach `LEAN_RC_STICKY_DROP` or below, and for an overflowed single-threaded count; those cases are outside the contract's domain (`pre` requires every newly shared count to negate above the sticky band) until the contract and `RCBalanced` model them. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that, from entry until marking finishes, no other thread holds or can acquire a reference into the graph (through a shared container outside it, say) and no RC adjustment on the graph is in flight or can begin (a decrement whose edge is already removed can pass its sticky check and commit after the 0 is written, so the milestone 5 ledger must show none pending); other graphs are deferred | 5 |
-  | the supported big-number operations, for the pinned runtime's big-number backend, which is pinned and checked (the Linux v4.37.0 `libleanrt.a` uses GMP: `alloc_mpz` takes the outer object from mimalloc and the limbs from GMP's allocator, so the contracts include those allocations in `AllocView` and the trace, and GMP's allocator calls `abort` directly when `malloc` fails, without Lean's handler, so a traced GMP allocation failure, the big-number call's distinct terminal response, is a permitted out-of-memory end here and in `verified_extern`), enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque, with an explicit representation relation for entry arguments: a big `Nat` or `Int` built by the runtime represents the integer its `mpz` payload denotes (sign, limb count and limbs, in GMP's layout), a stated trusted premise with fixtures, since tag, count and allocation records alone do not identify the value and the helpers' result contracts cannot establish it at entry | 5 |
+  | the supported big-number operations, for the pinned runtime: after the milestone 1 toolchain move to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253), a big `Nat` is a `ByteArray` object holding its `BigNat` (`Init.Data.Nat.Big`) and a big `Int` the `BigNat` of its magnitude followed by a sign byte `1` when negative, and the primitives are Lean code (`Init.Data.Nat.BigRuntime`, glue proved correct for every lawful `NumRepr`, over the runtime's `NumRepr`, trusted lawful) that allocate through Lean's allocator and end the process through Lean's out-of-memory panic; enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. Bodies opaque, with an explicit representation relation for entry arguments: a big `Nat` or `Int` built by the runtime represents the integer its `ByteArray` payload encodes (the `BigNat` digits, and the sign byte for `Int`), a stated trusted premise with fixtures, since tag and size alone do not identify the value at entry. The runtime pinned when this milestone starts is rechecked against this representation | 5 |
   | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
 
   Externs are compiled with `-DNDEBUG`, so `lean_notify_assert` needs no
@@ -655,8 +662,12 @@ is, not how much of it remains.
     Transport then needs only that every
     other admitted symbol has a theorem over the same units and the same
     `Inv`.
-  - The audit covers the full image, but certificate composition uses
-    the `lvcc` units only and their admitted entries: in a mixed image
+  - The audit covers the full image, but image-certificate composition
+    (for `toImage`) uses the `lvcc` units only and their admitted
+    entries, while the `clang` source audit still composes its own
+    proofs over one admitted environment and common invariant (two
+    clang entries sharing a private `static` need it even when an
+    unrelated `lvcc` unit is linked in): in a mixed image
     with `verified_extern`'s `clang` units, a clang object cannot
     establish `LinkedFrom`, so its units are foreign code to the common
     `toImage` certificate, and the binder and the image check lift and
@@ -730,7 +741,7 @@ is, not how much of it remains.
   block still under initialisation is not counted) by its end, or is an
   object reachable from the result or from a surviving root, or is
   backing storage owned by such an object (`AllocView` records the
-  owner, as for an `mpz`'s separately allocated digit buffer), so a
+  owner, as for a separately allocated backing buffer), so a
   temporary block that never became an object cannot leak unseen. A
   call that allocates and frees a temporary has the same final
   `AllocView` as one that never allocated, so `reuses`' no-allocation
@@ -845,7 +856,9 @@ milestone named.
   `hardwarefloat`, so the compiler's move to v4.38.0-rc1
   (kim-em/lean-verified-c-compiler#253, which also aligns the shared
   Lake packages) and `asm_extern`'s (kim-em/asm_extern#121) are explicit
-  milestone 1 dependencies. `STATUS.md` lists every
+  milestone 1 dependencies, and the gate needs a compiler revision that
+  pins the published frontend interface (#200's) with the same
+  resolved `hardwarefloat` revision as the frontend. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
@@ -1081,7 +1094,9 @@ Phases are those of the four-repository plan, shared with
 5. **Shared, persistent and big objects; closures** (phase 5).
    - Multi-threaded and persistent objects under the relaxed-atomic RC
      mode, with `lean-verified-c-compiler` milestone 10 replacing the
-     concurrency assumption.
+     no-interference premise for concurrent certificates (not the
+     premise that the separately built runtime keeps the count ledger
+     and the heap invariant, which stays trusted).
    - Needs: the relaxed-atomic RC change in a Lean release; the
      compiler's milestone 10 concurrency fragment, whose design already
      includes relaxed and acquire-release operations and ordered foreign
