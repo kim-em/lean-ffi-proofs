@@ -217,6 +217,31 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat
       · simp [single, hx] at h
     | child _ hb hr ih => exact .edge ih hb hr
 
+/-- An `Array String` representation moves to the expanding copy and to
+`ensure_exclusive`'s result. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r : Nat} {expand : Bool} {xs : Array String} (hV : V.WF rd)
+    (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
+    IsArray V'.heap r xs :=
+  CopyExpandArray.isArray hV hpre h hx
+
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a r : Nat} {xs : Array (Array Nat)} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hext : 1 ≤ ext a) (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd')))
+    (hx : IsArray V.heap a xs) : IsArray V'.heap r xs :=
+  ArrayEnsureExclusive.isArray hV hS hext h hx
+
+/-- The copies compose: the result of an expanding copy, at count 1, has
+the block record a second expanding copy's exclusive path needs. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r : Nat} {expand : Bool} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    ∀ o, V'.heap r = some o → o.1.rc = 1 → (r, o.extent) ∈ V'.blocks := by
+  obtain ⟨hdr, cap, elems, -, -, -, hr, -, -, hbl, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
+  intro o ho _
+  rw [hr] at ho; cases ho; exact hbl
+
 /-- The ensure-exclusive reuse path is only in the domain for an owned
 reference: a borrowed array at count 1 is outside it. -/
 example (ext : Nat → Nat) (a : Nat) (V : AllocView) :

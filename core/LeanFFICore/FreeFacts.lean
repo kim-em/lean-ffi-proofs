@@ -702,7 +702,9 @@ theorem rcBalanced_return {H : LeanHeap} {ext : Nat → Nat} {a : Nat} (hS : RCS
 is a scalar array with the same elements, element size and kind, at
 count 1, the view stays consistent, the call consumes `a`'s reference
 and produces `r`'s, and when `a` was exclusive it is `a` itself, with
-nothing changed and no allocation; otherwise it is fresh. -/
+the final view and bytes equal to the initial ones (pointer reuse; that
+no block was allocated and freed on the way needs an allocation trace,
+PLAN.md, *Proof tools*); otherwise it is fresh. -/
 theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} (hV : V.WF rd)
     (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .sarray cap data))

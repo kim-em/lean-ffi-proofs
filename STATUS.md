@@ -56,7 +56,10 @@ None yet.
   frees, the byte-array, string and array copies
   (`lean_copy_expand_array_nonlinear` on both its paths:
   `CopyExpandArray.facts`) and the three `ensure_exclusive` functions
-  (`*EnsureExclusive.facts`); `RCBalanced.trans`, `RCBalanced.trans_new`,
+  (`*EnsureExclusive.facts`, with the fresh copy's allocator block and
+  shape preservation, so `IsArray` moves to the result:
+  `CopyExpandArray.isArray`, `ArrayEnsureExclusive.isArray`);
+  `RCBalanced.trans`, `RCBalanced.trans_new`,
   `RCBalanced.of_payload` and `RCSoundMT.of_rcBalanced` for composition;
   `Ref`, `Uniq`, `exclusive_frame`, `LeanRepr.Local` for every instance,
   `Reuses`; the `rc_balance` tactic and its tests, and a core-level model

@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import LeanFFICore.FreeFacts
+public import LeanFFICore.Ownership
 
 /-!
 # Facts about the array copy and the array and string `ensure_exclusive`
@@ -19,7 +19,13 @@ Under `RCSoundMT`, with the caller holding the reference to the argument:
 - `lean_ensure_exclusive_array` and `lean_string_ensure_exclusive`
   return the argument itself when it is exclusive, else a fresh copy
   (`ArrayEnsureExclusive.facts`, `StringEnsureExclusive.facts`), as
-  `SarrayEnsureExclusive.facts` does for scalar arrays.
+  `SarrayEnsureExclusive.facts` does for scalar arrays;
+- a fresh copy is in an allocator block of its extent, so the facts
+  compose (a second copy's exclusive path needs that block), and every
+  object other than the copy keeps its shape, except a freed argument
+  that nothing referred to, so an `IsArray` representation with local
+  elements moves to the result (`CopyExpandArray.isArray`,
+  `ArrayEnsureExclusive.isArray`).
 
 The shared path composes three steps: a fresh object, the increments of
 its references (`IncEach.fresh`: balanced, producing the fresh
@@ -275,6 +281,77 @@ theorem DecRef.keeps {V V' : AllocView} {rd rd' : ByteReader} {a r : Nat}
       rw [hno.edges] at hdec; cases hdec
       simpa using h'
 
+/-- A drop keeps the allocator block of every object that survives it. -/
+theorem DecRef.blocks_of_live {V V' : AllocView} {rd rd' : ByteReader} {a : Nat}
+    (h : DecRef a V rd (.ok (V', rd'))) {b : Nat × Nat} (hb : b ∈ V.blocks)
+    (hl : V'.heap b.1 ≠ none) : b ∈ V'.blocks := by
+  obtain ⟨oa, hoa, h⟩ := h
+  split at h
+  · split at h
+    · obtain ⟨rfl, rfl⟩ := h; exact hb
+    · obtain ⟨-, -, rfl, -, -⟩ := h; exact hb
+  · obtain ⟨F, H', hD, rfl, -⟩ := h
+    simp only [List.mem_filter, decide_eq_true_eq]
+    exact ⟨hb, fun hm => hl (hD.freed _ hm)⟩
+
+/-- A deletion whose root's references all survive in one object `r`
+frees only the root: every other freed object would be referred to,
+through a chain of freed objects, by one of the root's references. -/
+theorem Deletion.subset_root {H H' : LeanHeap} {a : Nat} {F : List Nat} {rd : ByteReader}
+    {ext : Nat → Nat} (hE : Encodes H rd) (hS : RCSoundMT H ext) (hext : 1 ≤ ext a)
+    (hD : Deletion H a F H') {r : Nat} {o oa : Obj} (hr : H' r = some o) (ha : H a = some oa)
+    (hsub : ∀ x ∈ oa.2.refs, x ∈ o.2.refs) : ∀ x ∈ F, x = a := by
+  intro x hx
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  clear hx
+  induction i using Nat.strongRecOn with
+  | _ i ih =>
+    by_cases hia : F[i] = a
+    · exact hia
+    · obtain ⟨o', -, hd⟩ := hD.order i hi
+      obtain ⟨n, hn, hle⟩ := decN_eq_none_iff.mp hd
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      simp only [hia, ite_false, Nat.add_zero] at hle
+      obtain ⟨b, hb, ob, hob, href⟩ :=
+        edgesFrom_pos (show 0 < edgesFrom H (F.take i) F[i] by omega)
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hb
+      simp only [List.length_take] at hj
+      have hja := ih j (by omega) (by omega)
+      rw [List.getElem_take] at hob
+      rw [hja, ha] at hob; cases hob
+      exact absurd (List.getElem_mem hi) (hD.no_dangling hE hS hext hr (hsub _ href))
+
+theorem setRc_sameShape (H : LeanHeap) (a : Nat) (r : Int) (c : Nat) :
+    SameShape H (H.setRc a r) c := by
+  unfold SameShape; simp only [LeanHeap.setRc]; split
+  · subst c; cases H a <;> rfl
+  · rfl
+
+/-- A drop whose root's references all survive in one object `r` keeps
+the shape of every other object, and either keeps the root's or frees
+it, leaving nothing that refers to it. -/
+theorem DecRef.shape {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat}
+    {o oa : Obj} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (h : DecRef a V rd (.ok (V', rd'))) (hr : V'.heap r = some o) (ha : V.heap a = some oa)
+    (hsub : ∀ x ∈ oa.2.refs, x ∈ o.2.refs) :
+    (∀ c, c ≠ a → SameShape V.heap V'.heap c) ∧
+      (SameShape V.heap V'.heap a ∨ (V'.heap a = none ∧ NoRefsTo V'.heap a)) := by
+  obtain ⟨oa', hoa, h⟩ := h
+  split at h
+  · split at h
+    · obtain ⟨rfl, rfl⟩ := h; exact ⟨fun _ _ => rfl, .inl rfl⟩
+    · obtain ⟨-, -, rfl, -, -⟩ := h
+      exact ⟨fun c _ => setRc_sameShape _ _ _ c, .inl (setRc_sameShape _ _ _ a)⟩
+  · obtain ⟨F, H', hD, rfl, -⟩ := h
+    have hFa := hD.subset_root hV.1 hS hext hr ha hsub
+    have hsurv : ∀ c, c ∉ F → SameShape V.heap H' c := fun c hc => by
+      unfold SameShape
+      cases h0 : V.heap c with
+      | none => rw [hD.absent c h0]
+      | some o₀ => obtain ⟨rc', -, h'⟩ := hD.survivors c o₀ h0 hc; rw [h']; rfl
+    exact ⟨fun c hca => hsurv c fun hm => hca (hFa c hm),
+      .inr ⟨hD.freed a hD.root_mem, fun c oc hc hm => hD.no_dangling hV.1 hS hext hc hm hD.root_mem⟩⟩
+
 /-! ## `lean_copy_expand_array_nonlinear` -/
 
 /-- `lean_copy_expand_array_nonlinear(a, expand)`, from a consistent view
@@ -282,8 +359,11 @@ under `RCSoundMT` with the caller holding the reference to `a`, and, for
 an exclusive `a`, its allocator block recorded with its extent (the
 block `lean_dealloc` frees): the view stays consistent, the call
 consumes `a`'s reference and produces the copy's, the copy holds `a`'s
-elements at count 1 with the chosen capacity, and nothing outside `a`'s
-reach and the fresh storage (which held no object) changes. -/
+elements at count 1 with the chosen capacity, in an allocator block of
+its extent, and nothing outside `a`'s reach and the fresh storage (which
+held no object) changes. Every object other than the copy keeps its
+shape (so the objects the elements reach do), except `a` itself when it
+is freed, which nothing referred to. -/
 theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (hblk : ∀ o, V.heap a = some o → o.1.rc = 1 → (a, o.extent) ∈ V.blocks)
@@ -292,7 +372,10 @@ theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copyArrayObj hdr (expandCap cap expand) elems) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
-      V.heap r = none := by
+      V.heap r = none ∧
+      (r, (copyArrayObj hdr (expandCap cap expand) elems).extent) ∈ V'.blocks ∧
+      ∀ c, c ≠ r → SameShape V.heap V'.heap c ∨
+        (c = a ∧ V'.heap c = none ∧ NoRefsTo V.heap a) := by
   obtain ⟨hdr, cap, elems, ha, hf, rd₁, hw, ho, hrest⟩ := h
   generalize hodef : copyArrayObj hdr (expandCap cap expand) elems = o at hf hw ho hrest
   have hrefs : o.2.refs = (ObjBody.array cap elems).refs := by subst hodef; rfl
@@ -327,7 +410,7 @@ theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
     have e2 : ∀ c, edgesFrom V.heap [a] c = o.2.refs.count c := fun c => by
       simp [edgesFrom, ha, hrefs]
     refine ⟨hV₁.freeObj hblk' hno₁ hw', ?_, by simp [hH', Ne.symm har, hodef], fun c hc => .inl ?_,
-      hrnone⟩
+      hrnone, by simp [AllocView.freeObj, AllocView.addObj, Ne.symm har, hodef], fun c hcr => ?_⟩
     · refine rcBalanced_of_reshape (F := [a]) (N := [r]) hS hcl
         ⟨by simp, by simp, by simp [ha], by simp [hH'], by simp [hrnone],
           by simp [hH', Ne.symm har], fun c hcF hcN => ?_⟩ (fun c o₀ o' h h' => ?_)
@@ -352,6 +435,10 @@ theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
     · have hca : c ≠ a := fun e => hc (.inl (.root e))
       have hcr : c ≠ r := fun e => hc (.inr (e ▸ hrnone))
       simp [hH', hca, hcr]
+    · by_cases hca : c = a
+      · exact .inr ⟨hca, by simp [hH', hca], hnoA⟩
+      · refine .inl ?_
+        unfold SameShape; rw [hH']; simp only [hca, hcr, ite_false]
   · -- shared: each element gets a `lean_inc`, then `a` is dropped
     next h1 =>
     obtain ⟨V₂, rd₂, hinc, hd⟩ := hrest
@@ -373,7 +460,17 @@ theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
           have := hcl c o₀ h0 r hm; simp [LeanHeap.Live, hrnone] at this
     obtain ⟨hB₂, hF₂⟩ := DecRef.rcBalanced hV₂ hS₂ hext₂ hd
     have hr' : V'.heap r = some o := (DecRef.keeps hd (Ne.symm har) hno₂).trans hr₂
-    refine ⟨hV₂.drop hS₂ hext₂ hd, ?_, by rw [hr', hodef], fun c hc => ?_, hrnone⟩
+    have ha₂ : V₂.heap a =
+        some ({ hdr with rc := incIter hdr.rc (o.2.refs.count a) }, .array cap elems) := by
+      rw [hH₂]; simp [LeanHeap.set, har, ha]
+    obtain ⟨hsh, hsha⟩ := DecRef.shape hV₂ hS₂ hext₂ hd hr' ha₂
+      (fun x hx => by rw [hrefs]; exact hx)
+    have hs₁ : ∀ c, c ≠ r → SameShape V.heap V₂.heap c := fun c hcr => by
+      unfold SameShape; rw [hH₂]; simp only [LeanHeap.set, hcr, ite_false]
+      cases V.heap c <;> rfl
+    have hblk₂ : (r, o.extent) ∈ V₂.blocks := by rw [hinc.1]; simp [AllocView.addObj]
+    refine ⟨hV₂.drop hS₂ hext₂ hd, ?_, by rw [hr', hodef], fun c hc => ?_, hrnone,
+      hodef ▸ hd.blocks_of_live hblk₂ (by simp [hr']), fun c hcr => ?_⟩
     · have := hB₁.trans_new hR₁ hB₂ (fun x hx hdc => ?_)
         (fun x o h _ => single_ne fun e => by subst e; rw [hrnone] at h; cases h)
         (fun x hx => ⟨rfl, single_ne fun e => by subst e; rw [hr₂] at hx; cases hx⟩)
@@ -412,6 +509,19 @@ theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
       rcases hF₂ c fun hR => hc (.inl (hback c hR).1) with e | e
       · exact .inl (e.trans h₂c)
       · exact .inr e
+    · by_cases hca : c = a
+      · rw [hca]
+        rcases hsha with hs | ⟨hn, hno⟩
+        · exact .inl (Eq.trans (hs₁ a har) hs)
+        · refine .inr ⟨rfl, hn, fun b ob hb hm => ?_⟩
+          by_cases hba : b = a
+          · rw [hba, ha] at hb; cases hb
+            exact hno r o hr' (by rw [hrefs]; exact hm)
+          · have hbr : b ≠ r := fun e => by rw [e, hrnone] at hb; cases hb
+            obtain ⟨hdb, bb⟩ := ob
+            obtain ⟨hd', hb', -, -⟩ := SameShape.some (Eq.trans (hs₁ b hbr) (hsh b hba)) hb
+            exact hno b _ hb' hm
+      · exact .inl (Eq.trans (hs₁ c hcr) (hsh c hca))
 
 /-- `CopyExpandArray.facts` in the contract's domain, which supplies the
 caller's reference and an exclusive argument's block. -/
@@ -423,7 +533,10 @@ theorem CopyExpandArray.facts_of_pre {E : RuntimeEnv} {V V' : AllocView} {rd rd'
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copyArrayObj hdr (expandCap cap expand) elems) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
-      V.heap r = none := by
+      V.heap r = none ∧
+      (r, (copyArrayObj hdr (expandCap cap expand) elems).extent) ∈ V'.blocks ∧
+      ∀ c, c ≠ r → SameShape V.heap V'.heap c ∨
+        (c = a ∧ V'.heap c = none ∧ NoRefsTo V.heap a) := by
   obtain ⟨⟨hdr, cap, elems, ha, -⟩, ⟨hS, hle, hown⟩, -, hreach⟩ := hpre
   refine CopyExpandArray.facts hV hS (Nat.le_trans hown (hle a)) (fun o ho h1 => ?_) h
   have hb := (hreach a (.root rfl) o ho (by rw [h1]; decide)).1
@@ -435,9 +548,13 @@ theorem CopyExpandArray.facts_of_pre {E : RuntimeEnv} {V V' : AllocView} {rd rd'
 /-- `lean_ensure_exclusive_array(a)` on an array: the result `r` is an
 array with the same elements, at count 1, the view stays consistent, the
 call consumes `a`'s reference and produces `r`'s, and when `a` was
-exclusive it is `a` itself, with nothing changed and no allocation;
-otherwise it is a fresh copy at `a`'s capacity. Nothing outside `a`'s
-reach and the fresh storage changes. -/
+exclusive it is `a` itself, with the final view and bytes equal to the
+initial ones (pointer reuse; that no block was allocated and freed on
+the way needs an allocation trace, PLAN.md, *Proof tools*); otherwise it
+is a fresh copy at `a`'s capacity, in an allocator block of its extent,
+and every object other than the copy keeps its shape, except a freed
+`a`, which nothing referred to. Nothing outside `a`'s reach and the
+fresh storage changes. -/
 theorem ArrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF rd)
     (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .array cap elems))
@@ -446,7 +563,10 @@ theorem ArrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' :
       (∃ hdr' cap', V'.heap r = some (hdr', .array cap' elems) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag) ∧
       (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
-      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyArrayObj hdr cap elems)) ∧
+      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyArrayObj hdr cap elems) ∧
+        (r, (copyArrayObj hdr cap elems).extent) ∈ V'.blocks ∧
+        ∀ c, c ≠ r → SameShape V.heap V'.heap c ∨
+          (c = a ∧ V'.heap c = none ∧ NoRefsTo V.heap a)) ∧
       FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none := by
   obtain ⟨o, ho, h⟩ := h
   rw [ha] at ho; cases ho
@@ -456,16 +576,18 @@ theorem ArrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' :
     exact ⟨hV, rcBalanced_return hS hV.1.2.1, ⟨hdr, cap, ha, h1, rfl⟩,
       fun _ => ⟨rfl, rfl, rfl⟩, fun e => absurd h1 e, frameOK_refl _ _⟩
   · next h1 =>
-    obtain ⟨hdr₀, cap₀, elems₀, ha₀, hW, hB, hr, hF, hfresh⟩ :=
+    obtain ⟨hdr₀, cap₀, elems₀, ha₀, hW, hB, hr, hF, hfresh, hbl, hsh⟩ :=
       CopyExpandArray.facts hV hS hext (fun o ho h1' => by
         rw [ha] at ho; cases ho; exact absurd h1' h1) h
     rw [ha] at ha₀; cases ha₀
     have htag : hdr.tag = Layout.tagArray := by
       have := (hV.1.objAt ha).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
-    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr⟩, hF⟩
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm⟩, fun e => absurd e h1,
+      fun _ => ⟨hfresh, hr, hbl, hsh⟩, hF⟩
 
 /-- `lean_string_ensure_exclusive(s)` on a string, as
-`ArrayEnsureExclusive.facts`: the result has `s`'s bytes and length. -/
+`ArrayEnsureExclusive.facts`: the result has `s`'s bytes and length, and
+a fresh copy is in an allocator block of its extent. -/
 theorem StringEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {s r : Nat} {hdr : ObjHdr} {cap len : Nat} {data : List UInt8}
     (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext s)
@@ -475,7 +597,8 @@ theorem StringEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
       (∃ hdr' cap', V'.heap r = some (hdr', .string cap' len data) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag) ∧
       (hdr.rc = 1 → r = s ∧ V' = V ∧ rd' = rd) ∧
-      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyStringObj hdr cap len data)) ∧
+      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyStringObj hdr cap len data) ∧
+        (r, (copyStringObj hdr cap len data).extent) ∈ V'.blocks) ∧
       FrameOK V.heap V'.heap fun c => Reachable V.heap (· = s) c ∨ V.heap c = none := by
   obtain ⟨o, ho, h⟩ := h
   rw [hs] at ho; cases ho
@@ -487,8 +610,73 @@ theorem StringEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
   · next h1 =>
     obtain ⟨hdr₀, cap₀, len₀, data₀, hs₀, hW, hB, hr, hF, hfresh⟩ := CopyString.facts hV hS hext h
     rw [hs] at hs₀; cases hs₀
+    have hbl : (r, (copyStringObj hdr cap len data).extent) ∈ V'.blocks := by
+      obtain ⟨hdr₁, cap₁, len₁, data₁, hs₁, -, rd₁, -, -, hd⟩ := h
+      rw [hs] at hs₁; cases hs₁
+      exact hd.blocks_of_live (by simp [AllocView.addObj, ObjBody.capacity]) (by simp [hr])
     have htag : hdr.tag = Layout.tagString := by
       have := (hV.1.objAt hs).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
-    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr⟩, hF⟩
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr, hbl⟩,
+      hF⟩
+
+/-! ## Array representations through a copy -/
+
+/-- An array representation moves to a copy with the same elements when
+every object other than the copy keeps its shape, except possibly the
+original array freed with nothing referring to it: the elements'
+footprints avoid both. -/
+theorem IsArray.of_copy {α : Type} [LeanRepr α] [LeanRepr.Local α] {V V' : AllocView}
+    {rd rd' : ByteReader} {a r cap cap' : Nat} {hdr hdr' : ObjHdr} {elems : List Nat}
+    {xs : Array α} (hV : V.WF rd) (hW : V'.WF rd') (ha : V.heap a = some (hdr, .array cap elems))
+    (hrn : V.heap r = none) (hr : V'.heap r = some (hdr', .array cap' elems))
+    (htag : hdr'.tag = Layout.tagArray)
+    (hsh : ∀ c, c ≠ r → SameShape V.heap V'.heap c ∨
+      (c = a ∧ V'.heap c = none ∧ NoRefsTo V.heap a))
+    (hx : IsArray V.heap a xs) : IsArray V'.heap r xs := by
+  obtain ⟨-, hd, cap₀, ws, ho, -, hlen, hel⟩ := hx
+  rw [ha] at ho; cases ho
+  have hptr : IsObjPtr r := by
+    obtain ⟨⟨h0, h8, hlt⟩, hwf, -⟩ := hW.1.objAt hr
+    have := Obj.extent_ge hwf
+    exact ⟨h0, h8, by simp only [addrSpace] at hlt; omega⟩
+  refine ⟨hptr, hdr', cap', elems, hr, htag, hlen, fun i hi hxi => ?_⟩
+  refine LeanRepr.Local.frame (fun c hc => ?_) (hel i hi hxi)
+  -- every object of an element's footprint is referred to by an object
+  have href : ∃ b ob, V.heap b = some ob ∧ c ∈ ob.2.refs := by
+    cases hc with
+    | root h =>
+      obtain ⟨rfl, hns⟩ := h
+      exact ⟨a, _, ha, array_refs_of_field (List.getElem_mem hi) hns⟩
+    | edge _ hb hm => exact ⟨_, _, hb, hm⟩
+  obtain ⟨b, ob, hb, hm⟩ := href
+  have hcr : c ≠ r := fun e => by
+    have := hV.1.2.1 b ob hb c hm; rw [e] at this; simp [LeanHeap.Live, hrn] at this
+  rcases hsh c hcr with hs | ⟨rfl, -, hno⟩
+  · exact hs
+  · exact absurd hm (hno b ob hb)
+
+/-- `lean_copy_expand_array_nonlinear` in its domain carries an array
+representation with local elements to the copy. -/
+theorem CopyExpandArray.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
+    {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat} {a r : Nat} {expand : Bool}
+    {xs : Array α} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
+    IsArray V'.heap r xs := by
+  obtain ⟨hdr, cap, elems, ha, hW, -, hr, -, hrn, -, hsh⟩ := CopyExpandArray.facts_of_pre hV hpre h
+  exact hx.of_copy hV hW ha hrn hr rfl hsh
+
+/-- `lean_ensure_exclusive_array` carries an array representation with
+local elements to its result. -/
+theorem ArrayEnsureExclusive.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
+    {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat} {xs : Array α}
+    (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
+    IsArray V'.heap r xs := by
+  obtain ⟨-, hdr, cap, elems, ha, -⟩ := id hx
+  obtain ⟨hW, -, -, hsame, hcopy, -⟩ := ArrayEnsureExclusive.facts hV hS hext ha h
+  by_cases h1 : hdr.rc = 1
+  · obtain ⟨rfl, rfl, -⟩ := hsame h1; exact hx
+  · obtain ⟨hrn, hr, -, hsh⟩ := hcopy h1
+    exact hx.of_copy hV hW ha hrn hr rfl hsh
 
 end LeanFFI
