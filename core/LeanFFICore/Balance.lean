@@ -487,13 +487,19 @@ theorem single_ne {a c : Nat} (h : c ≠ a) : single a c = 0 := by simp [single,
 
 /-- A count move `CountStep` allows, in arithmetic on `m_rc`: a
 single-threaded count moved exactly, a multi-threaded one (stored
-negated) moved exactly within the band above `LEAN_RC_STICKY_DROP`, or
-no change at a count with no exact change to make (`d = 0`, persistent
-or sticky). -/
+negated) moved exactly within the band above `LEAN_RC_STICKY_DROP`, no
+change at a count with no exact change to make (`d = 0`, persistent or
+sticky), or a saturation: a multi-threaded or sticky-drop count into
+the sticky-drop or frozen band, a frozen count within it, and a
+single-threaded or stuck count to `LEAN_RC_STUCK_ST` or below. -/
 def CountArith (rc rc' d : Int) : Prop :=
   (0 < rc ∧ 0 < rc' ∧ rc' = rc + d) ∨
   (rc < 0 ∧ Layout.rcStickyDrop < rc ∧ rc' < 0 ∧ Layout.rcStickyDrop < rc' ∧ rc' = rc - d) ∨
-  (rc' = rc ∧ (d = 0 ∨ rc = 0 ∨ rc ≤ Layout.rcStickyDrop))
+  (rc' = rc ∧ (d = 0 ∨ rc = 0 ∨ rc ≤ Layout.rcStickyDrop)) ∨
+  (rc < 0 ∧ Layout.rcSticky < rc ∧ Layout.rcStuckSt < rc' ∧ rc' ≤ Layout.rcStickyDrop) ∨
+  (Layout.rcStuckSt < rc ∧ rc ≤ Layout.rcSticky ∧ Layout.rcStuckSt < rc' ∧
+    rc' ≤ Layout.rcSticky) ∨
+  ((0 < rc ∨ rc ≤ Layout.rcStuckSt) ∧ rc' ≤ Layout.rcStuckSt)
 
 theorem CountArith.countStep {rc rc' d : Int} (h : CountArith rc rc' d) :
     CountStep (rcKind rc) (rcKind rc') d := by

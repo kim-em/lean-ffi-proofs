@@ -180,7 +180,8 @@ done
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
 "$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts"
-"$work/contracts" > "$work/contracts.txt"
+# The copies need LEAN_ABORT_ON_NONLINEAR unset (PLAN.md, *The trust story*).
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts" > "$work/contracts.txt"
 lake build contractcheck >/dev/null
 .lake/build/bin/contractcheck "$work/contracts.txt"
 # A wrong count must be reported.
@@ -212,11 +213,21 @@ mutate("survivor", "del dec c.1.0.n1.n2.s5", field(4, lambda p: p.replace("1.1",
 mutate("order", "del dec c.1.0.n1.n2,c.1.0.n3", field(3, lambda p: "0.-,2.-,3.-,1.-,4.1b"))
 mutate("size", "del dec c.1.0.n1.n2.s5", field(3, lambda p: p.replace("2.20", "2.28")))
 mutate("unfreed", "del dec a.1.3", field(3, lambda p: p.rsplit(",", 1)[0]))
-mutate("copybytes", "copy s c 2 1 ", field(8, lambda p: p[:-2] + "00"))
-mutate("elemcount", "carray c 2 ", field(11, lambda p: p.replace("1.2.4", "1.2.3")))
+mutate("copybytes", "copy s c 2 1 ", field(9, lambda p: p[:-2] + "00"))
+mutate("elemcount", "carray c 2 ", field(12, lambda p: p.replace("1.2.4", "1.2.3")))
 mutate("fobj", "fobj s 7", field(3, lambda p: "0.20"))
+# the diamond's siblings popped in field order rather than the
+# worklist's LIFO order, a shared array's element counts left out, an
+# ensure_exclusive copy at another capacity than the source's (record and
+# header both changed), and a reused argument whose payload changed
+mutate("sibling", "del dec c.1.0.n1.n2,c.1.0.n3", field(3, lambda p: "0.-,1.-,2.-,3.-,4.1b"))
+mutate("noercs", "carray c 2 ", field(12, lambda p: "-"))
+def cap7(l):
+    p = l.split(" "); p[7] = "7"; p[9] = p[9][:32] + "07" + p[9][34:]; return " ".join(p)
+mutate("ensurecap", "copy s e 2 ", cap7)
+mutate("reuse", "copy s e 1 ", field(9, lambda p: p[:-2] + "00"))
 PY
-for m in survivor order size unfreed copybytes elemcount fobj; do
+for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

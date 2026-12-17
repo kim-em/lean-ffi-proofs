@@ -281,8 +281,10 @@ theorem LeanRepr.Local.of_sameShape {α : Type} [LeanRepr α] [LeanRepr.Local α
 /-- `reuses` (PLAN.md, *The statement*): for each listed argument whose
 object is exclusive at entry (`Uniq`), the call returns that object, in
 place, and the call's allocator events (`allocs`, the blocks its trace
-shows handed out, which the adapter supplies; an allocate-and-free pair
-counts) are none. -/
+shows handed out; an allocate-and-free pair counts) are none. `allocs`
+must come from an allocation-complete trace of the execution (PLAN.md,
+*Proof tools*): the runtime contracts here carry no trace yet, so a
+theorem that chooses `allocs` itself proves pointer reuse only. -/
 def Reuses (reuses : List Nat) (args : List AbiVal) (H : LeanHeap) (r : Option AbiVal)
     (allocs : List (Nat × Nat)) : Prop :=
   ∀ i ∈ reuses, ∀ p, args[i]? = some (.obj p) → Uniq H p → r = some (.obj p) ∧ allocs = []

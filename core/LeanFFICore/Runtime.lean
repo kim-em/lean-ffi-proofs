@@ -57,17 +57,19 @@ inductive Outcome (α : Type) where
 /-- An allocation state: the heap, the blocks `(address, size)` handed
 out that are not yet objects, and the objects whose storage is a live
 block of the runtime's allocator (mimalloc).
-- `blocks` records allocation provenance only, each block exactly the
-  object's extent: the size it was allocated with, which a sized free
-  (`mi_free_size`, `lean_dealloc`) passes back. The right to free comes
-  from the count, not from here: a heap-backed object marked persistent
-  keeps its entry and is never freed by these contracts. Compacted and
-  image-resident objects, and objects built in storage the allocator did
-  not hand out, have no entry. -/
+- `blocks` records allocation provenance: each object's address and the
+  size its block was allocated with, kept apart from the header (a sized
+  free, `mi_free_size` or `lean_dealloc`, must pass that size back, and
+  a header rewritten since would derive another). The right to free
+  comes from the caller's owned reference (`OwnsRef`), not from here: a
+  heap-backed object marked persistent keeps its entry and is never
+  freed by these contracts. Compacted and image-resident objects, and
+  objects built in storage the allocator did not hand out, have no
+  entry. -/
 structure AllocView where
   heap : LeanHeap
   pending : List (Nat × Nat)
-  blocks : List Nat
+  blocks : List (Nat × Nat)
 
 /-- The view of a heap, with nothing pending and no object known to be
 allocator-backed. -/
@@ -87,7 +89,7 @@ def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
   (∀ b ∈ V.pending, 0 < b.2 ∧ ObjAddrOK b.1 b.2 ∧
     (∀ a o, V.heap a = some o → b.1 + b.2 ≤ a ∨ a + o.extent ≤ b.1) ∧
     ∀ c ∈ V.pending, c ≠ b → b.1 + b.2 ≤ c.1 ∨ c.1 + c.2 ≤ b.1) ∧
-  V.blocks.Nodup ∧ ∀ b ∈ V.blocks, V.heap.Live b
+  (V.blocks.map (·.1)).Nodup ∧ ∀ b ∈ V.blocks, V.heap.Live b.1
 
 /-- What an adapter supplies about storage: `Fresh p n` says the `n`
 bytes from `p` are fresh writable storage, apart from everything the
@@ -214,7 +216,8 @@ def DecRefLive (a : Nat) (V : AllocView) (rd : ByteReader) :
 allocator-backed one. This is not a runtime call: it is the step at
 which a proof starts to treat a block it has filled as an object. -/
 def AllocView.publish (V : AllocView) (p : Nat) (o : Obj) : AllocView :=
-  ⟨fun a => if a = p then some o else V.heap a, V.pending.erase (p, o.extent), p :: V.blocks⟩
+  ⟨fun a => if a = p then some o else V.heap a, V.pending.erase (p, o.extent),
+    (p, o.extent) :: V.blocks⟩
 
 /-! ## Freeing (milestone 4)
 
@@ -237,11 +240,11 @@ def LeanHeap.erase (H : LeanHeap) (p : Nat) : LeanHeap := fun c =>
 just handed out, filled and published in one step, as a runtime helper
 does inside the call). -/
 def AllocView.addObj (V : AllocView) (p : Nat) (o : Obj) : AllocView :=
-  { V with heap := V.heap.set p o, blocks := p :: V.blocks }
+  { V with heap := V.heap.set p o, blocks := (p, o.extent) :: V.blocks }
 
 /-- The view after freeing the allocator block of the object at `p`. -/
 def AllocView.freeObj (V : AllocView) (p : Nat) : AllocView :=
-  { V with heap := V.heap.erase p, blocks := V.blocks.erase p }
+  { V with heap := V.heap.erase p, blocks := V.blocks.filter fun b => b.1 ≠ p }
 
 /-- `n > 0` bytes at `p` are a block `lean_alloc_object` or `mi_malloc`
 may hand out: fresh storage at an object address, apart from everything
@@ -250,9 +253,45 @@ returns). -/
 def AllocView.FreshBlock (E : RuntimeEnv) (V : AllocView) (n p : Nat) : Prop :=
   0 < n ∧ E.Fresh p n ∧ ObjAddrOK p n ∧ V.Apart p n
 
+/-- The references the deletion loop drops from a body, in the order it
+drops them (`lean_del_core`, `lean_del_core_other`, object.cpp:385-447):
+the fields in order, except that a thunk drops `m_closure` before
+`m_value` (its fields here are `m_value`, `m_closure`). -/
+def delRefs (b : ObjBody) : List Nat :=
+  match b with
+  | .sealed .thunk _ _ => b.refs.reverse
+  | b => b.refs
+
+/-- `dec` (object.cpp:339-352) of each reference `cs` in turn, from the
+counts `cnt` and the worklist `todo` (its head the top): a count the
+drop moves is updated; a count it exhausts (`decRef` none: `rc == 1`,
+or a multi-threaded final drop from `-1`) pushes the object
+(`push_back`, object.cpp:328-331). -/
+def decChildren (cnt : Nat → Int) (todo : List Nat) : List Nat → (Nat → Int) × List Nat
+  | [] => (cnt, todo)
+  | c :: cs => match decRef (cnt c) with
+    | some r => decChildren (fun x => if x = c then r else cnt x) todo cs
+    | none => decChildren cnt (c :: todo) cs
+
+/-- The objects `lean_dec_ref_cold`'s loop (object.cpp:478-486) frees, in
+order, from the object `o` it frees next, the counts `cnt` and the
+worklist `todo`: `o`, then, once its references are dropped, the popped
+top of the worklist (`pop_back`, object.cpp:333-337), until the worklist
+is empty. `none` when `fuel` runs out or a freed address holds no
+object. -/
+def delLoop (H : LeanHeap) : Nat → (Nat → Int) → Nat → List Nat → Option (List Nat)
+  | 0, _, _, _ => none
+  | fuel + 1, cnt, o, todo => do
+    let ob ← H o
+    match decChildren cnt todo (delRefs ob.2) with
+    | (_, []) => some [o]
+    | (cnt', o' :: rest) => (delLoop H fuel cnt' o' rest).map (o :: ·)
+
 /-- What `lean_dec_ref_cold`'s deletion loop does (object.cpp:436-487),
 from the heap `H` and the root `a` whose last reference is dropped: it
 frees the objects `F`, in the order the loop pops them, and leaves `H'`.
+- `F` is the loop's order (`lifo`, the worklist transcribed by
+  `delLoop`).
 - `F` starts at `a`, and each object in it was freed by the drops it
   received before it was popped: the root's own, and one for each
   reference from an object freed before it (`dec`, object.cpp:339-352,
@@ -268,6 +307,7 @@ its own members' drops would exhaust, is not freed. -/
 structure Deletion (H : LeanHeap) (a : Nat) (F : List Nat) (H' : LeanHeap) : Prop where
   nodup : F.Nodup
   head : F.head? = some a
+  lifo : ∃ fuel, delLoop H fuel (fun c => ((H c).map (·.1.rc)).getD 0) a [] = some F
   order : ∀ i (h : i < F.length), ∃ o, H F[i] = some o ∧
     decN o.1.rc (edgesFrom H (F.take i) F[i] + if F[i] = a then 1 else 0) = none
   freed : ∀ c ∈ F, H' c = none
@@ -298,23 +338,49 @@ def DropBy (f : Int → Option Int) (a : Nat) (V : AllocView) (rd : ByteReader) 
     match f o.1.rc with
     | some rc' => if rc' = o.1.rc then V' = V ∧ rd' = rd else RcUpdate (fun _ => rc') a V rd V' rd'
     | none => ∃ F H', Deletion V.heap a F H' ∧
-        V' = { V with heap := H', blocks := V.blocks.filter fun c => c ∉ F } ∧
+        V' = { V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ F } ∧
         DeletionBytes V.heap H' F rd rd'
 
+/-- The invocation owns a reference to `p` (PLAN.md, *RC discipline*):
+`ext` counts every reference held outside the heap, by every frame
+(the caller's callers' included: `RCSoundMT`), and `own ≤ ext` the
+ones this invocation owns and may end (its owned arguments,
+`ownedRefs`, and the references calls have returned to it); one of them
+is to `p`. A borrowed reference is in `ext` but not in `own`. -/
+def OwnsRef (V : AllocView) (ext own : Nat → Nat) (p : Nat) : Prop :=
+  RCSoundMT V.heap ext ∧ (∀ q, own q ≤ ext q) ∧ 1 ≤ own p
+
+/-- The object `o` at `c` is allocator-backed storage of `V`, and, when a
+free passes a size back, its block was allocated with the size the free
+derives from the header: the extent, for `lean_dealloc` of arrays,
+scalar arrays, strings and closures (object.cpp:266-284, 385-407).
+Constructors, thunks and refs are freed by `lean_free_small_object`
+(`mi_free`, no size). -/
+def AllocBacked (V : AllocView) (c : Nat) (o : Obj) : Prop :=
+  match o.2 with
+  | .ctor .. | .sealed .thunk .. | .sealed .ref .. => ∃ n, (c, n) ∈ V.blocks
+  | _ => (c, o.extent) ∈ V.blocks
+
+/-- The deletion worklist links objects through their headers' low six
+bytes (`push_back`, `get_next`, object.cpp:286-337): an object the loop
+can enqueue must have an address below `2 ^ 48`. -/
+def Packable (c : Nat) : Prop := c < 2 ^ 48
+
 /-- The domain of a drop of the reference to `a` (PLAN.md, the
-`lean_dec_ref_cold` row): `RCSoundMT` with the caller's references
-`ext` (part of the trusted sequential assumption for multi-threaded
-objects), among them one to `a`, a live object; and every object the
-drop can free, an object reachable from `a` with a tracked count, is an
-allocator-backed block of `V` (a header built in a stack block, or a
-compacted or image-resident object, is never freed: those have count 0
-or are excluded here). Every object of an encoded heap has a supported
-tag (`Encodes` admits no task, promise, external object or big number),
-so the deletion never runs a finalizer. -/
-def DropPre (ext : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
-  RCSoundMT V.heap ext ∧ 1 ≤ ext a ∧ V.heap.Live a ∧
+`lean_dec_ref_cold` row): the invocation owns a reference to `a`, a live
+object (`OwnsRef`, with `RCSoundMT` part of the trusted sequential
+assumption for multi-threaded objects); and every object the drop can
+free, an object reachable from `a` with a tracked count, is
+allocator-backed with its allocation size (`AllocBacked`: a header
+built in a stack block, or a compacted or image-resident object, is
+never freed: those have count 0 or are excluded here) at a packable
+address. Every object of an encoded heap has a supported tag
+(`Encodes` admits no task, promise, external object or big number), so
+the deletion never runs a finalizer. -/
+def DropPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
+  OwnsRef V ext own a ∧ V.heap.Live a ∧
   ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
-    c ∈ V.blocks
+    AllocBacked V c o ∧ Packable c
 
 /-- `lean_dec_ref(o)` (lean.h:741-747) on a live object, including the
 freeing path through `lean_dec_ref_cold`; `lean_dec` on an object. -/
@@ -329,8 +395,8 @@ sticky, or an overflowed single-threaded count, at which the runtime
 returns without writing). A single-threaded root above 1 is
 `lean_dec_ref`'s inline path; `lean_dec_ref_cold` would leave it
 unchanged, leaking the reference, and is not called on it. -/
-def DecRefColdPre (ext : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
-  DropPre ext a V ∧ ∃ o, V.heap a = some o ∧ (o.1.rc = 1 ∨ o.1.rc < 0)
+def DecRefColdPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
+  DropPre ext own a V ∧ ∃ o, V.heap a = some o ∧ (o.1.rc = 1 ∨ o.1.rc < 0)
 
 /-- The object kinds `lean_free_object` (object.cpp:275-282) is
 contracted for: scalar arrays, strings and arrays, freed by
@@ -341,16 +407,19 @@ def FreeObjectKind : ObjBody → Prop
   | .ctor .. | .array .. | .sarray .. | .string .. => True
   | .sealed .. => False
 
-/-- The right to free the object at `p`: its storage is an allocator
-block of `V`, its count is the single-threaded 1 of the reference the
-caller ends, and no object refers to it. -/
-def FreeRight (V : AllocView) (p : Nat) : Prop :=
-  p ∈ V.blocks ∧ ∃ o, V.heap p = some o ∧ o.1.rc = 1 ∧ ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs
+/-- The right to free the object at `p`: the invocation owns a
+reference to it (`OwnsRef`), its storage is an allocator block of `V`,
+its count is the single-threaded 1 of that reference (so, by
+`RCSoundMT`, no other frame holds one), and no object refers to it. -/
+def FreeRight (V : AllocView) (ext own : Nat → Nat) (p : Nat) : Prop :=
+  OwnsRef V ext own p ∧ (∃ n, (p, n) ∈ V.blocks) ∧
+    ∃ o, V.heap p = some o ∧ o.1.rc = 1 ∧ ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs
 
 /-- `lean_free_object(o)`'s domain: the right to free, at a contracted
-kind. -/
-def FreeObjectPre (V : AllocView) (p : Nat) : Prop :=
-  FreeRight V p ∧ ∃ o, V.heap p = some o ∧ FreeObjectKind o.2
+kind, whose block was allocated with the size the free derives
+(`AllocBacked`). -/
+def FreeObjectPre (V : AllocView) (ext own : Nat → Nat) (p : Nat) : Prop :=
+  FreeRight V ext own p ∧ ∃ o, V.heap p = some o ∧ FreeObjectKind o.2 ∧ AllocBacked V p o
 
 /-- `lean_free_object(o)`, and `mi_free` or `mi_free_size(o, extent)` of
 an object's block: the block is freed, and only its bytes may change.
@@ -364,11 +433,11 @@ def FreeObject (p : Nat) (V : AllocView) (rd : ByteReader) :
 /-- `mi_free(p)` and `mi_free_size(p, n)` (PLAN.md, *Runtime contracts*):
 the base of a pending block of the toolchain's mimalloc (a raw block the
 caller owns exclusively), of size `n` for the sized form, or of an
-object with the right to free it (`FreeRight`), whose size is its
-extent. -/
-def MiFreePre (V : AllocView) (p : Nat) (sz : Option Nat) : Prop :=
+object with the right to free it (`FreeRight`), for the sized form
+allocated with that size. -/
+def MiFreePre (V : AllocView) (ext own : Nat → Nat) (p : Nat) (sz : Option Nat) : Prop :=
   (∃ n, (p, n) ∈ V.pending ∧ ∀ m, sz = some m → m = n) ∨
-  (FreeRight V p ∧ ∀ m, sz = some m → ∃ o, V.heap p = some o ∧ m = o.extent)
+  (FreeRight V ext own p ∧ ∀ m, sz = some m → (p, m) ∈ V.blocks)
 
 /-- `mi_free(p)`, `mi_free_size(p, n)`: the free of exactly that block. -/
 def MiFree (p : Nat) (V : AllocView) (rd : ByteReader) :
@@ -422,11 +491,13 @@ def expandCap (cap : Nat) (expand : Bool) : Nat := if expand then (cap + 1) * 2 
 /-- `lean_copy_sarray_nonlinear(a, cap)`'s domain: `a` is a live scalar
 array holding at most `cap` elements, and the size of the copy's block
 stays within `lean_alloc_sarray`'s checked arithmetic (beyond it the
-runtime panics with an overflow, not an out-of-memory end). The drop of
-`a` needs `DropPre`. -/
-def CopySarrayPre (a cap : Nat) (V : AllocView) : Prop :=
-  ∃ h cap0 data, V.heap a = some (h, .sarray cap0 data) ∧ data.length / h.elemSize ≤ cap ∧
-    Layout.sarrayDataOff + h.elemSize * cap < 2 ^ 64
+runtime panics with an overflow, not an out-of-memory end); and the
+drop of `a` that ends the call is within its domain (`DropPre`: the
+invocation owns the reference it consumes, and what the drop may free
+is allocator-backed). -/
+def CopySarrayPre (ext own : Nat → Nat) (a cap : Nat) (V : AllocView) : Prop :=
+  (∃ h cap0 data, V.heap a = some (h, .sarray cap0 data) ∧ data.length / h.elemSize ≤ cap ∧
+    Layout.sarrayDataOff + h.elemSize * cap < 2 ^ 64) ∧ DropPre ext own a V
 
 /-- `lean_copy_sarray_nonlinear(a, cap)`: a fresh block `r` filled with
 the copy and published, then `lean_dec(a)`. -/
@@ -440,10 +511,10 @@ def CopySarray (E : RuntimeEnv) (a cap : Nat) (V : AllocView) (rd : ByteReader) 
 
 /-- `lean_copy_string_nonlinear(s, cap)`'s domain: `s` is a live string
 whose bytes and terminator fit `cap`, within the checked arithmetic of
-`lean_alloc_string`. -/
-def CopyStringPre (s cap : Nat) (V : AllocView) : Prop :=
-  ∃ h cap0 len data, V.heap s = some (h, .string cap0 len data) ∧ data.length + 1 ≤ cap ∧
-    Layout.stringDataOff + cap < 2 ^ 64
+`lean_alloc_string`, and the drop of `s` within its domain. -/
+def CopyStringPre (ext own : Nat → Nat) (s cap : Nat) (V : AllocView) : Prop :=
+  (∃ h cap0 len data, V.heap s = some (h, .string cap0 len data) ∧ data.length + 1 ≤ cap ∧
+    Layout.stringDataOff + cap < 2 ^ 64) ∧ DropPre ext own s V
 
 /-- `lean_copy_string_nonlinear(s, cap)`: the copy, then
 `lean_dec_ref(s)`. -/
@@ -458,10 +529,15 @@ def CopyString (E : RuntimeEnv) (s cap : Nat) (V : AllocView) (rd : ByteReader) 
 
 /-- `lean_copy_expand_array_nonlinear(a, expand)`'s domain: `a` is a live
 array and the copy's block size `24 + 8 * cap'` is within the checked
-arithmetic of `lean_alloc_array` (so `(cap + 1) * 2` does not wrap). -/
-def CopyExpandArrayPre (a : Nat) (expand : Bool) (V : AllocView) : Prop :=
-  ∃ h cap elems, V.heap a = some (h, .array cap elems) ∧
-    Layout.arrayDataOff + 8 * expandCap cap expand < 2 ^ 64
+arithmetic of `lean_alloc_array` (so `(cap + 1) * 2` does not wrap);
+and `a`'s end is within its domain: `DropPre`, which covers both paths
+(the drop of a shared `a`, and the `lean_dealloc` of an exclusive one,
+object.cpp:2839-2842, for which `DropPre` makes `a` an owned,
+allocator-backed block of its extent: a stack-backed array at count 1
+is excluded). -/
+def CopyExpandArrayPre (ext own : Nat → Nat) (a : Nat) (expand : Bool) (V : AllocView) : Prop :=
+  (∃ h cap elems, V.heap a = some (h, .array cap elems) ∧
+    Layout.arrayDataOff + 8 * expandCap cap expand < 2 ^ 64) ∧ DropPre ext own a V
 
 /-- `m` increments of each object's count by its number `ws.count c` of
 the references `ws` (`lean_inc` of each element, in any order: each
@@ -511,5 +587,18 @@ def ArrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteRe
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap a = some o ∧
     if o.1.rc = 1 then out = .ok (a, V, rd) else CopyExpandArray E a false V rd out
+
+/-- `lean_sarray_ensure_exclusive(a)`'s domain: an exclusive `a` is
+returned; any other is copied at its capacity, in that copy's domain. -/
+def SarrayEnsureExclusivePre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
+  ∃ o, V.heap a = some o ∧ (o.1.rc ≠ 1 → CopySarrayPre ext own a o.2.capacity V)
+
+/-- `lean_string_ensure_exclusive(s)`'s domain, likewise. -/
+def StringEnsureExclusivePre (ext own : Nat → Nat) (s : Nat) (V : AllocView) : Prop :=
+  ∃ o, V.heap s = some o ∧ (o.1.rc ≠ 1 → CopyStringPre ext own s o.2.capacity V)
+
+/-- `lean_ensure_exclusive_array(a)`'s domain, likewise. -/
+def ArrayEnsureExclusivePre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
+  ∃ o, V.heap a = some o ∧ (o.1.rc ≠ 1 → CopyExpandArrayPre ext own a false V)
 
 end LeanFFI

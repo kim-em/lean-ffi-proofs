@@ -192,12 +192,17 @@ end Deletion
 
 /-! ## Consistency of the view -/
 
+/-- Filtering the allocator blocks keeps their addresses distinct. -/
+theorem blocks_filter_nodup {bs : List (Nat × Nat)} (h : (bs.map (·.1)).Nodup)
+    (q : Nat × Nat → Bool) : ((bs.filter q).map (·.1)).Nodup :=
+  List.Nodup.sublist (List.Sublist.map _ (List.filter_sublist)) h
+
 /-- A deletion under `RCSoundMT`, with the caller holding the dropped
 reference, keeps the view consistent. -/
 theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
     {a : Nat} {F : List Nat} {H' : LeanHeap} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (hD : Deletion V.heap a F H') (hB : DeletionBytes V.heap H' F rd rd') :
-    ({ V with heap := H', blocks := V.blocks.filter fun c => c ∉ F } : AllocView).WF rd' := by
+    ({ V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ F } : AllocView).WF rd' := by
   obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
   have surv : ∀ c o', H' c = some o' → ∃ hd b rc', V.heap c = some (hd, b) ∧ c ∉ F ∧
       decN hd.rc (edgesFrom V.heap F c) = some rc' ∧ o' = ({ hd with rc := rc' }, b) := by
@@ -227,7 +232,7 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
       have := Obj.extent_ge (hE.objAt hod).2.1
       rcases hE.2.2 c d _ od h hod (Ne.symm hdc) with h3 | h3 <;> omega
   refine ⟨⟨fun c o' h' => ?_, fun c o' h' r hr => ?_, fun c d oc od hc hd' hne => ?_⟩, hnd,
-    fun p hp => ?_, hbnd.filter _, fun c hc => ?_⟩
+    fun p hp => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_⟩
   · obtain ⟨hd, b, rc', h, hc, hdec, rfl⟩ := surv c o' h'
     have hoa := hE.objAt h
     have hr := (decN_countStep (Obj.rcRange hoa.2.1) hdec).2
@@ -264,7 +269,7 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
     have hlive := hblive c hc.1
     simp only [LeanHeap.Live] at hlive ⊢
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hlive
-    obtain ⟨rc', -, h''⟩ := hD.survivors c o ho hc.2
+    obtain ⟨rc', -, h''⟩ := hD.survivors c.1 o ho hc.2
     simp [h'']
 
 /-- Every drop keeps the view consistent, under `RCSoundMT` with the
@@ -364,7 +369,7 @@ theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p : Nat} {o 
       · cases h
       · exact ⟨by assumption, h⟩
   refine ⟨⟨fun c oc h => ?_, fun c oc h r hr => ?_, fun c d oc od hc hd hne => ?_⟩, hnd,
-    fun q hq => ?_, hbnd.erase _, fun c hc => ?_⟩
+    fun q hq => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_⟩
   · obtain ⟨hcp, h⟩ := hsub c oc h
     refine (hE.objAt h).frame fun x h1 h2 => hw x ?_
     rcases hE.2.2 p c o oc hp h (Ne.symm hcp) with h3 | h3 <;> omega
@@ -375,16 +380,17 @@ theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p : Nat} {o 
   · exact hE.2.2 c d oc od (hsub c oc hc).2 (hsub d od hd).2 hne
   · obtain ⟨h0, hok, hpH, hpP⟩ := hb q hq
     exact ⟨h0, hok, fun c oc h => hpH c oc (hsub c oc h).2, hpP⟩
-  · have hcp : c ≠ p := fun e => by subst e; exact (List.Nodup.not_mem_erase hbnd) hc
-    have := hblive c (List.mem_of_mem_erase hc)
-    simpa [LeanHeap.Live, AllocView.freeObj, LeanHeap.erase, hcp] using this
+  · simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq] at hc
+    have := hblive c hc.1
+    simpa [LeanHeap.Live, AllocView.freeObj, LeanHeap.erase, hc.2] using this
 
 /-- `lean_free_object` and the free of an object's block, with the right
 to free, keep the view consistent. -/
-theorem AllocView.WF.freeObject {V V' : AllocView} {rd rd' : ByteReader} {p : Nat}
-    (hV : V.WF rd) (hr : FreeRight V p) (h : FreeObject p V rd (.ok (V', rd'))) : V'.WF rd' := by
+theorem AllocView.WF.freeObject {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {p : Nat} (hV : V.WF rd) (hr : FreeRight V ext own p) (h : FreeObject p V rd (.ok (V', rd'))) :
+    V'.WF rd' := by
   obtain ⟨o, ho, rfl, hw⟩ := h
-  obtain ⟨-, o', ho', -, hno⟩ := hr
+  obtain ⟨-, -, o', ho', -, hno⟩ := hr
   exact hV.freeObj ho hno hw
 
 /-- Freeing a pending block keeps the view consistent. -/
@@ -399,8 +405,8 @@ theorem AllocView.WF.freePending {V : AllocView} {rd rd' : ByteReader} {p n : Na
 
 /-- `mi_free` and `mi_free_size` in their domain keep the view
 consistent. -/
-theorem AllocView.WF.miFree {V V' : AllocView} {rd rd' : ByteReader} {p : Nat} {sz : Option Nat}
-    (hV : V.WF rd) (hpre : MiFreePre V p sz) (h : MiFree p V rd (.ok (V', rd'))) : V'.WF rd' := by
+theorem AllocView.WF.miFree {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {p : Nat} {sz : Option Nat} (hV : V.WF rd) (hpre : MiFreePre V ext own p sz) (h : MiFree p V rd (.ok (V', rd'))) : V'.WF rd' := by
   rcases h with ⟨n, hp, rfl, hw⟩ | h
   · exact hV.freePending hp hw
   · obtain ⟨o, ho, rfl, hw⟩ := h
@@ -410,7 +416,7 @@ theorem AllocView.WF.miFree {V V' : AllocView} {rd rd' : ByteReader} {p : Nat} {
       have := Obj.extent_ge (hV.1.objAt ho).2.1
       have := (hV.2.2.1 _ hn).1
       simp at *; omega
-    · obtain ⟨-, o', ho', -, hno⟩ := hr
+    · obtain ⟨-, -, o', ho', -, hno⟩ := hr
       exact hV.freeObj ho hno hw
 
 /-! ## Fresh objects and copies -/
@@ -483,10 +489,11 @@ theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteRea
       · exact .inr h3
       · exact .inl h3
     · exact hqH c oc h
-  · have := hblive r hm; simp [LeanHeap.Live, hrnone] at this
+  · obtain ⟨b, hbm, hbr⟩ := List.mem_map.mp hm
+    have := hblive b hbm; rw [hbr] at this; simp [LeanHeap.Live, hrnone] at this
   · rcases List.mem_cons.mp hc with rfl | hc
     · simp [AllocView.addObj, LeanHeap.Live, LeanHeap.set]
-    · exact hlive c (hblive c hc)
+    · exact hlive c.1 (hblive c hc)
 
 /-- Nothing in the heap refers to `r`. -/
 def NoRefsTo (H : LeanHeap) (r : Nat) : Prop := ∀ c o, H c = some o → r ∉ o.2.refs
@@ -748,7 +755,8 @@ macro "rc_eval" : tactic => `(tactic|
   simp_all [edgesFrom, ObjBody.refs_ctor, ObjBody.refs_array, ObjBody.refs_sarray,
     ObjBody.refs_string, ObjBody.refs_sealed, IsScalar, LeanHeap.ofList_nil_apply,
     LeanHeap.ofList_cons_apply, LeanHeap.setRc_apply, LeanHeap.set_apply, LeanHeap.erase_apply,
-    single, CountArith, TrackedLe, Layout.rcStickyDrop, Layout.intMin])
+    single, CountArith, TrackedLe, Layout.rcStickyDrop, Layout.rcSticky, Layout.rcStuckSt,
+    Layout.rcIncMax, Layout.intMin])
 
 /-- A `DeletionClosure` goal: a root, or a reference from one of the
 listed objects (each used at most once on a path) that is in the

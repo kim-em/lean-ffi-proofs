@@ -66,10 +66,12 @@ theorem AllocView.WF.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Ob
     split <;> simp_all
   refine ⟨⟨fun a o' h => ?_, fun a o' h r hr => ?_, fun a b oa ob ha hb' hne => ?_⟩, hnd.erase _,
     fun c hc => ?_, List.nodup_cons.mpr ⟨fun hm => by
-      have := hblive p hm; simp [LeanHeap.Live, hpnone] at this, hbnd⟩, fun b hbm => by
+      obtain ⟨b, hbm, hbp⟩ := List.mem_map.mp hm
+      have := hblive b hbm; rw [hbp] at this; simp [LeanHeap.Live, hpnone] at this, hbnd⟩,
+      fun b hbm => by
       rcases List.mem_cons.mp hbm with rfl | hbm
       · simp [LeanHeap.Live, AllocView.publish]
-      · exact hlive b (hblive b hbm)⟩
+      · exact hlive b.1 (hblive b hbm)⟩
   · simp only [AllocView.publish] at h
     split at h
     · cases h; subst a; exact ho

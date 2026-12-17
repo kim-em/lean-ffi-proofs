@@ -83,6 +83,7 @@ def freeSize (o : Obj) : Option Nat :=
 
 /-- Check a `del` record against `DropBy`: when the count primitive frees
 the root, the logged frees `F` must satisfy each field of `Deletion`
+(`lifo` by running `delLoop` itself)
 (the heap after is the logged counts of the other nodes) and each block
 must be freed with the size `FreeObject` gives; otherwise nothing is
 freed and the root's count is the primitive's. -/
@@ -104,6 +105,10 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
   | none =>
   unless F.Nodup do return some "del: a block freed twice"
   unless F.head? == some a do return some "del: the first free is not the root"
+  -- the worklist's order (`Deletion.lifo`): `delLoop` runs once per free
+  let cnt₀ : Nat → Int := fun c => ((H c).map (·.1.rc)).getD 0
+  unless delLoop H (nodes.length + 1) cnt₀ a [] == some F do
+    return some s!"del: freed in the order {frees.map (·.1)}, the worklist's is {(delLoop H (nodes.length + 1) cnt₀ a []).map (·.map fun c => c / 4096 - 1)}"
   for i in List.range F.length do
     let c := F[i]!
     let some o := H c | return some s!"del: freed a block that is not a node"
@@ -139,9 +144,22 @@ def checkDrop (what : String) (o : Obj) (frees inrc : String) : Option String :=
     if inrc == "F" && frees == s!"0.{sz}" then none
     else some s!"{what}: argument {inrc} {frees}, model freed with size {sz}"
 
-def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat) (res frees inrc : String) :
+/-- The capacity a copy call uses: the argument `cap` of
+`lean_copy_*_nonlinear` (CALL c), or, for `ensure_exclusive` (e), the
+source's own capacity, as `SarrayEnsureExclusive`, `StringEnsureExclusive`
+and `ArrayEnsureExclusive` say (whatever the record reports). -/
+def copyCap (call : String) (cap0 cap : Nat) : Nat := if call == "e" then cap0 else cap
+
+/-- A byte-array or string copy record, against the contracts: when
+`ensure_exclusive` meets an exclusive argument (`rc = 1`), the result is
+the argument, holding what was built (`ObjAt` of the argument's object),
+with nothing freed; otherwise the result is new, `ObjAt` of the copy
+object at the contract's capacity, and the argument is dropped as
+`DecRef` says. -/
+def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat) (fresh res frees inrc : String) :
     Option String := Id.run do
   let what := s!"copy {k} {call} {rc}"
+  let cap := copyCap call cap0 cap
   let (inp, out) : Obj × Obj :=
     if k == "s" then
       let h : ObjHdr := ⟨rc, 0, other, Layout.tagScalarArray⟩
@@ -151,31 +169,46 @@ def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat) (res frees 
       let h : ObjHdr := ⟨rc, 0, other, Layout.tagString⟩
       let data := (List.range (sz - 1)).map fun i => UInt8.ofNat (97 + i)
       ((h, .string cap0 (sz - 1) data), copyStringObj h cap (sz - 1) data)
-  -- `ensure_exclusive` returns an exclusive argument
-  if call == "e" && rc == 1 then
-    return if res == "same" && frees == "-" && inrc == "1" then none
-      else some s!"{what}: exclusive, but {res} {frees} {inrc}"
-  if res == "same" then return some s!"{what}: not copied"
   let some bs := hexBytes res | return some s!"{what}: bad bytes"
-  unless decide (ObjAt (readerAt 4096 bs) 4096 out) do
+  let rd := readerAt 4096 bs
+  if call == "e" && rc == 1 then
+    unless fresh == "same" && frees == "-" && inrc == "1" do
+      return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
+    unless decide (ObjAt rd 4096 inp) do return some s!"{what}: the argument changed"
+    return none
+  unless fresh == "new" do return some s!"{what}: not copied"
+  unless decide (ObjAt rd 4096 out) do
     return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
   checkDrop what inp frees inrc
 
+/-- An array copy record, against `CopyExpandArray` and
+`ArrayEnsureExclusive`: the element counts observed must be exactly
+those of the distinct object elements; the result's header, sizes and
+elements are `ObjAt` of the argument (exclusive `ensure_exclusive`,
+unchanged) or of the copy at the contract's capacity; an exclusive
+argument's elements move and its block is freed with its extent,
+otherwise each element gets one increment per occurrence and the
+argument is dropped. -/
 def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elems : List Nat)
-    (res same frees inrc : String) (ercs : List (Nat × Int × Int)) : Option String := Id.run do
+    (fresh res same frees inrc : String) (ercs : List (Nat × Int × Int)) : Option String := Id.run do
   let what := s!"carray {call} {rc}"
   let h : ObjHdr := ⟨rc, 0, other, Layout.tagArray⟩
   let inp : Obj := (h, .array cap0 elems)
+  let objIds := ((elems.filter fun w => !decide (IsScalar w)).map fun w => w / 4096 - 1).eraseDups
+  unless objIds.mergeSort (· ≤ ·) == (ercs.map (·.1)).mergeSort (· ≤ ·) do
+    return some s!"{what}: counts observed for {ercs.map (·.1)}, object elements {objIds}"
   let unchanged := ercs.all fun (_, b, a) => b == a
-  if call == "e" && rc == 1 then
-    return if res == "same" && frees == "-" && inrc == "1" && unchanged then none
-      else some s!"{what}: exclusive, but {res} {frees} {inrc}"
-  if res == "same" then return some s!"{what}: not copied"
-  let out := copyArrayObj h (expandCap cap0 exp) elems
   let some bs := hexBytes res | return some s!"{what}: bad bytes"
-  unless same == "1" do return some s!"{what}: the copy's elements differ"
-  let bs := bs ++ elems.flatMap (leBytes 8)
-  unless decide (ObjAt (readerAt 4096 bs) 4096 out) do
+  unless same == "1" do return some s!"{what}: the result's elements are not the argument's"
+  let rd := readerAt 4096 (bs ++ elems.flatMap (leBytes 8))
+  if call == "e" && rc == 1 then
+    unless fresh == "same" && frees == "-" && inrc == "1" && unchanged do
+      return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
+    unless decide (ObjAt rd 4096 inp) do return some s!"{what}: the argument changed"
+    return none
+  unless fresh == "new" do return some s!"{what}: not copied"
+  let out := copyArrayObj h (expandCap cap0 (call == "c" && exp)) elems
+  unless decide (ObjAt rd 4096 out) do
     return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
   if rc == 1 then
     -- the elements' references move to the copy; `a`'s block is freed
@@ -233,18 +266,18 @@ def checkLine (line : String) : Option String :=
         | _ => none with
     | some nodes, some frees, some after => checkDel call nodes frees after
     | _, _, _ => some s!"bad line {line}"
-  | ["copy", k, call, rc, other, cap0, sz, cap, res, frees, inrc] =>
+  | ["copy", k, call, rc, other, cap0, sz, cap, fresh, res, frees, inrc] =>
     match rc.toInt?, hexVal other, hexVal cap0, hexVal sz, hexVal cap with
     | some rc, some other, some cap0, some sz, some cap =>
-      checkCopy k call rc other cap0 sz cap res frees inrc
+      checkCopy k call rc other cap0 sz cap fresh res frees inrc
     | _, _, _, _, _ => some s!"bad line {line}"
-  | ["carray", call, rc, other, cap0, exp, elems, res, same, frees, inrc, ercs] =>
+  | ["carray", call, rc, other, cap0, exp, elems, fresh, res, same, frees, inrc, ercs] =>
     match rc.toInt?, hexVal other, hexVal cap0, parseList elems parseField,
       parseList ercs fun s => match s.splitOn "." with
         | [i, b, a] => do pure (← i.toNat?, ← b.toInt?, ← a.toInt?)
         | _ => none with
     | some rc, some other, some cap0, some elems, some ercs =>
-      checkCArray call rc other cap0 (exp == "1") elems res same frees inrc ercs
+      checkCArray call rc other cap0 (exp == "1") elems fresh res same frees inrc ercs
     | _, _, _, _, _ => some s!"bad line {line}"
   | ["fobj", k, n, frees] =>
     match hexVal n, parseList frees parseFree with

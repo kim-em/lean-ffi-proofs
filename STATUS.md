@@ -57,8 +57,9 @@ None yet.
   `RCBalanced.trans` and `RCBalanced.of_payload` for composition;
   `Ref`, `Uniq`, `exclusive_frame`, `LeanRepr.Local` for every instance,
   `Reuses`; the `rc_balance` tactic and its tests, and a core-level model
-  of an in-place update (`inPlaceUpdate`); contract fixtures for each new
-  contract, with mutation self-tests. Not yet: the balance and frame
+  of an in-place update (`inPlaceUpdate`, which proves pointer reuse
+  only, until the contracts carry an allocation trace); contract fixtures
+  for each new contract, with mutation self-tests. Not yet: the balance and frame
   theorems of `lean_copy_expand_array_nonlinear` and the array and string
   `ensure_exclusive` (their contracts are stated and fixture-checked);
   `c`'s `xorInto` (waits on the `c` package).

@@ -79,6 +79,16 @@ example (ext : Nat → Nat)
       (single 16) (fun _ => 0) := by
   rc_balance
 
+/-- A single `lean_inc` saturates a multi-threaded count at the top of
+the sticky-drop band: `LEAN_RC_STICKY_DROP + 1` → `LEAN_RC_STICKY_DROP`. -/
+example (ext : Nat → Nat)
+    (hS : RCSoundMT (LeanHeap.ofList [(16, (⟨Layout.rcStickyDrop + 1, 0, 0, 0⟩, .ctor [] []))]) ext)
+    (hcl : (LeanHeap.ofList [(16, (⟨Layout.rcStickyDrop + 1, 0, 0, 0⟩, .ctor [] []))]).Closed) :
+    RCBalanced (LeanHeap.ofList [(16, (⟨Layout.rcStickyDrop + 1, 0, 0, 0⟩, .ctor [] []))])
+      ((LeanHeap.ofList [(16, (⟨Layout.rcStickyDrop + 1, 0, 0, 0⟩, .ctor [] []))]).setRc 16
+        Layout.rcStickyDrop) (fun _ => 0) (single 16) := by
+  rc_balance
+
 /-- A persistent object is untouched by a drop. -/
 example (ext : Nat → Nat)
     (hS : RCSoundMT (LeanHeap.ofList [(16, (⟨0, 0, 0, 0⟩, .ctor [] []))]) ext)
@@ -103,8 +113,14 @@ The shape of an FFI function that XORs a borrowed `ByteArray` `k` into
 an owned one `a`: `lean_sarray_ensure_exclusive(a)`, then a write of the
 result's bytes. The composition consumes `a`'s reference and produces
 the result's, the result is exclusive, the borrowed array is untouched,
-and when `a` was exclusive the result is `a` itself, with no allocation
-(`Reuses`). -/
+and when `a` was exclusive the result is `a` itself, with the view and
+bytes unchanged by `ensure_exclusive`.
+
+This proves pointer reuse only: the `allocs` given to `Reuses` is
+chosen here (empty exactly when `a` was exclusive), not read from an
+allocation trace, which the contracts do not yet carry (PLAN.md,
+*Proof tools*), so it cannot tell this call from one that allocates and
+frees a temporary. -/
 
 theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a k r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} {y : ByteArray}
@@ -115,7 +131,8 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
       RCBalanced V.heap (V'.heap.set r (hdr', .sarray cap' (f data))) (single a) (single r) ∧
       Uniq (V'.heap.set r (hdr', .sarray cap' (f data))) r ∧
       IsByteArray (V'.heap.set r (hdr', .sarray cap' (f data))) k y ∧
-      Reuses [0] [.obj a] V.heap (some (.obj r)) (if hdr.rc = 1 then [] else [(r, 0)]) := by
+      Reuses [0] [.obj a] V.heap (some (.obj r)) (if hdr.rc = 1 then [] else [(r, 0)]) ∧
+      (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) := by
   obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe⟩ :=
     SarrayEnsureExclusive.facts hV hS hext ha h
   have hleaf : (hdr, ObjBody.sarray cap data).2.refs = [] := rfl
@@ -132,7 +149,8 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     by_cases h1 : hdr.rc = 1
     · exact hka (hsame h1).1
     · rw [hfresh h1] at hko; cases hko
-  refine ⟨hdr', cap', hr, ?_, ⟨(hdr', .sarray cap' (f data)), by simp [LeanHeap.set], hrc⟩, ?_, ?_⟩
+  refine ⟨hdr', cap', hr, ?_, ⟨(hdr', .sarray cap' (f data)), by simp [LeanHeap.set], hrc⟩, ?_, ?_,
+    hsame⟩
   · refine hbal.of_payload fun x => ?_
     by_cases hx : x = r
     · subst hx; simp [LeanHeap.set, hr, ObjBody.refs, ObjBody.fields]
