@@ -125,7 +125,7 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
 | `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts, and with `AllocView` at entry: every heap-backed object reachable from the arguments is a live block of the runtime's allocator, with the base and extent its allocation recorded (the tag and field counts do not fix a constructor's scalar payload size), its represented fields fitting that extent and exact size agreement where a sized free needs it, persistent ones included; compacted and image-resident objects have count 0 and no entry; only non-persistent objects may be freed | Lean's compiler and runtime, as every extern trusts; the allocator contracts' responses keep `AllocView` up to date during the call |
-| no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself) | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
+| no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself); and state an entry reads that another thread initialised reaches it through a happens-before edge (safe publication), in a multithreaded host with only sequential certificates too, at both levels | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
 | from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger, which milestone 4 defines with its entry cases (a sequential call can begin with another thread paused mid-transfer) and milestone 5 proves preserved by interference, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a fully frozen MT count (`LEAN_RC_STICKY`, not a snapshot inside the drop band, which a drop that passed its check can move back out of) is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which do not show that the separately built runtime starts with the right ledger or bounds pending adjustments; stated in `docs/TRUST.md` until a runtime proof discharges it |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which supply atomic operations and a refinement theorem but no proof that the separately built runtime's threads keep this discipline; stated in `docs/TRUST.md` until a runtime proof discharges it |
 | from milestone 5, for closure-argument bindings: the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task; it meets the runtime effect contract a call would (RC balance, frame, allocation lifetime, permitted ends); its entry heap consists of supported reachable objects in valid runtime storage (decoding in the compiler model, `DecodesC` with its provenance, stays a coverage obligation, not part of this premise); and a supplied closure's code computes the Lean function it represents (as Lean's compiler produces it; an ordinary `@[extern]` it calls is trusted as every extern is), since `lean_apply_*` only dispatches to the stored function pointer | a premise of the conditional binding, stated to users |
@@ -535,11 +535,12 @@ is, not how much of it remains.
   them to the proved units.
 
   The `units` are the compiler's post-intake units,
-  `intake ast systemFiles` (`lean-verified-c-compiler` milestone 14),
+  `intake ast systemFiles occurrences` (`lean-verified-c-compiler`
+  milestone 14),
   which is what `LinkedFrom` names: the raw frozen AST can contain
   system-header definitions that intake prunes. The binder checks that
-  identity, with the `systemFiles` set and the post-intake digest,
-  against replay. Layout lemmas may still use the raw AST.
+  identity, with the `systemFiles` set, the role-tagged occurrence list
+  and the post-intake digest, against replay. Layout lemmas may still use the raw AST.
 
   A per-module proof is checked before the image area exists, so bound
   theorems quantify over every admissible area (`AreaAdmissible`: the
@@ -837,8 +838,10 @@ milestone named.
   the frozen `systemFiles` set and `elaboratePinned`, and in
   kim-em/lean-verified-c-compiler#236. Frontend `main` has moved to
   Lean v4.38.0-rc1 while the compiler and `asm_extern` stay on v4.37.0,
-  so a coordinated repin (or a frontend release on the shared
-  toolchain) is an explicit milestone 1 dependency. `STATUS.md` lists every
+  and the frontend and the compiler pin different revisions of
+  `hardwarefloat`, so a coordinated repin of the toolchain and the
+  shared Lake packages (or a frontend release on them) is an explicit
+  milestone 1 dependency. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
@@ -1009,7 +1012,12 @@ Phases are those of the four-repository plan, shared with
      local `static const`, which the compiler's foreign image inventory
      (global and weak definitions) does not list, so the bridge covers
      local definitions, or the address ranges that hold them, and is
-     tested with an emitted Lean literal. This milestone's exit is the proofs; its completion does
+     tested with an emitted Lean literal. A zero-capacity `ByteArray`
+     also needs the compiler's empty flexible-array-member decay
+     follow-up (forming the member's pointer needs one whole element
+     today) before `lean_sarray_cptr` is called unguarded; until then the
+     examples check the size before forming the pointer, and an
+     empty-array fixture exercises that guard. This milestone's exit is the proofs; its completion does
      not unblock binding, and `verified_extern` lists both compiler
      changes among its own dependencies.
 3. **Allocation and object results** (phase 3).
@@ -1084,7 +1092,12 @@ Phases are those of the four-repository plan, shared with
      `lean_dec_ref_cold`'s acquire-release RMW and its effects on the
      shared heap are modelled at the source (`verified_extern`'s `clang`
      exit needs them); only their transport through the machine
-     boundary, and the following needs, are its image exit's. Also a concurrent per-call image guarantee:
+     boundary, and the following needs, are its image exit's. The
+     source exit also needs a concurrent per-invocation source statement,
+     the concurrent counterpart of `CallInTotal` that tells the
+     invocation's own outcome from another thread ending the process,
+     supplied by `lean-verified-c-compiler` with its milestone 10 (a
+     `[from lean-ffi-proofs]` request on #236), not by `toImage`. Also a concurrent per-call image guarantee:
      milestone 14's `CallInTotal` and `toImage` are sequential, so the
      binder needs their concurrent form from `lean-verified-c-compiler`
      (a `[from lean-ffi-proofs]` request). That form must carry the

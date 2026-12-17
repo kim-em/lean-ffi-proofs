@@ -5,7 +5,7 @@ Lean definitions and follow Lean's reference-counting discipline. It covers C co
 `lean.h`, and x86-64 assembly proved with `asm_extern`. The C proof is in
 `lean-verified-c-compiler`'s C semantics. At `verified_extern`'s default `clang` level it stops
 there, and clang and the frontend's C printer are trusted; at the `lvcc` level `lean-cc`'s
-correctness theorem carries it to the linked bytes.
+correctness theorem carries it to the bytes of an image that passed the image check.
 
 It has two Lake packages, in the directories `core/` and `c/`:
 - `leanffi_core` (in `core/`) has no C dependency. It holds the heap model, object layouts, `LeanRepr`, the RC
