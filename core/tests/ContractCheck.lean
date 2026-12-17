@@ -152,6 +152,8 @@ new count `inrc`; otherwise `after` is `-`. The reader reads nothing but
 the bytes recorded (an array's element words included). -/
 def checkSource (what : String) (inp : Obj) (fresh inrc before after : String) :
     Option String := Id.run do
+  if before.contains '?' || after.contains '?' then
+    return some s!"{what}: an unrecognized pointer in the argument's elements"
   let some bb := hexBytes before | return some s!"{what}: bad argument bytes"
   unless decide (ObjAt (readerAt 4096 bb) 4096 inp) do
     return some s!"{what}: the argument is not ObjAt its bytes before the call"
@@ -229,6 +231,7 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
     return some s!"{what}: counts observed for {ercs.map (·.1)}, object elements {objIds}"
   let unchanged := ercs.all fun (_, b, a) => some b == a
   if let some e := checkSource what inp fresh inrc before after then return some e
+  if res.contains '?' then return some s!"{what}: an unrecognized pointer in the result's elements"
   let some bs := hexBytes res | return some s!"{what}: bad bytes"
   unless same == "1" do return some s!"{what}: the result's elements are not the argument's"
   let rd := readerAt 4096 bs

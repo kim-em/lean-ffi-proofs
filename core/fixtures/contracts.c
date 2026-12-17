@@ -202,16 +202,19 @@ static void copy(char k, char call, int rc, int mark, unsigned cap0, unsigned ca
 
 /* An array's bytes: its first 24 bytes, then its `n` element words, each
    word that is the address of a node I (saved before the call) printed
-   as that node's address in the checker's numbering, 4096 * (I + 1), and
-   any other word as it is. */
+   as that node's address in the checker's numbering, 4096 * (I + 1), a
+   tagged scalar (odd) as it is, and any other word as `?`, which no
+   checker reading accepts. */
 static void hexarray(const unsigned char *p, int n, const uintptr_t *addrs, int nn) {
     printf(" ");
     hex(p, sizeof(lean_array_object));
     for (int j = 0; j < n; j++) {
         uintptr_t w;
         memcpy(&w, p + sizeof(lean_array_object) + (size_t)j * sizeof(w), sizeof(w));
-        for (int i = 1; i < nn; i++) if (w == addrs[i]) { w = 4096 * (uintptr_t)(i + 1); break; }
-        hex(&w, sizeof(w));
+        int known = (w & 1) != 0;
+        for (int i = 1; !known && i < nn; i++)
+            if (w == addrs[i]) { w = 4096 * (uintptr_t)(i + 1); known = 1; }
+        if (known) hex(&w, sizeof(w)); else printf("?");
     }
 }
 
@@ -251,16 +254,23 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
     nlog = 0; logging = 1;
     lean_object *r = call == 'c' ? lean_copy_expand_array_nonlinear(a, exp) : lean_ensure_exclusive_array(a);
     logging = 0;
+#ifdef MUTATE_RAWSLOT
+    /* fixtures.sh's self-test: a surviving argument's first slot
+       overwritten with a raw word equal to a node's checker address */
+    if (!was_freed(ain) && (uintptr_t)r != ain && n > 0)
+        lean_array_set_core(a, 0, (lean_object *)(uintptr_t)0x2000);
+#endif
     printf("carray %c %d %x %x %d ", call, rc, other, cap0, call == 'c' ? exp : 0);
     for (int j = 0; j < n; j++) {
         if (el[j] >= 0) printf("%sn%lld", j ? "," : "", el[j]); else printf("%ss%llx", j ? "," : "", -el[j]);
     }
     if (n == 0) printf("-");
     printf(" %s", (uintptr_t)r == ain ? "same" : "new");
-    int rn = (int)lean_array_size(r);
-    int same = rn == n;
+    /* the result's elements are read only when its size is the one
+       expected, compared as a size_t; otherwise only its header */
+    int same = lean_array_size(r) == (size_t)n;
     for (int j = 0; same && j < n; j++) same = (uintptr_t)lean_array_get_core(r, j) == elems[j];
-    hexarray((const unsigned char *)r, rn, addrs, nn);
+    hexarray((const unsigned char *)r, lean_array_size(r) == (size_t)n ? n : 0, addrs, nn);
     printf(" %d", same);
     frees(addrs, nn);
     int live = !was_freed(ain);

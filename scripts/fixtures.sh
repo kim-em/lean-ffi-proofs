@@ -250,6 +250,15 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
 done
+# A raw word in a surviving array argument equal to a node's checker
+# address must be reported, not taken for that node.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_RAWSLOT -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-raw.o"
+"$tc/bin/leanc" "$work/contracts-raw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-raw"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-raw" > "$work/contracts-raw.txt"
+cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self-test: the raw-slot mutation changed nothing"; exit 1; }
+if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: the raw-slot mutation was not reported"; exit 1
+fi
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
 echo "fixtures self-test: corruptions and contract mutations reported, m_rc ignored"
