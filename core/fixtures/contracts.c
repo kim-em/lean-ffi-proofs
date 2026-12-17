@@ -56,6 +56,15 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         i64 (lean_int64_to_int(A)). RES: bB for a returned bool; sW for a
         returned tagged scalar W; mADDR:BYTES:LIMBS for a big number, its
         24 struct bytes and the limbs at its `_mp_d`.
+  apply AR NF RC N CALLS FREES FIXRC RES   lean_apply_N (N = 1, 2, 3) of
+        a closure of arity AR with NF fixed arguments (nodes 1..NF, fresh
+        strings) and count RC (1 exclusive, 2 shared) to the arguments
+        lean_box(0x100 + i): CALLS the code calls in order, NAME:ARGS (an
+        argument nI or sW), - for none; FREES as for del, node 0 the
+        closure; FIXRC I.RC for each fixed node after; RES the result, sW
+        or cNAME.ARITY.CSSZ.RC.ARGS for a closure. The codes (rec1 ...
+        rec3) return lean_box(0x77) and keep their arguments; ov2 returns
+        a fresh closure of rec1 with no fixed arguments.
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -361,9 +370,74 @@ static void nums(void) {
     }
 }
 
+/* Closure code for the apply fixtures: each logs its arguments. */
+static lean_object *apfix[4];
+static char aplog[1024];
+static void aparg(lean_object *a) {
+    size_t l = strlen(aplog);
+    for (int i = 1; i < 4; i++)
+        if (apfix[i] == a) { snprintf(aplog + l, sizeof aplog - l, ".n%d", i); return; }
+    if (lean_is_scalar(a)) snprintf(aplog + l, sizeof aplog - l, ".s%zx", (size_t)a);
+    else snprintf(aplog + l, sizeof aplog - l, ".?");
+}
+static void apcall(const char *name) {
+    size_t l = strlen(aplog);
+    snprintf(aplog + l, sizeof aplog - l, "%s%s:", l ? "," : "", name);
+}
+static lean_object *rec1(lean_object *a) { apcall("rec1"); aparg(a); return lean_box(0x77); }
+static lean_object *rec2(lean_object *a, lean_object *b) {
+    apcall("rec2"); aparg(a); aparg(b); return lean_box(0x77);
+}
+static lean_object *rec3(lean_object *a, lean_object *b, lean_object *c) {
+    apcall("rec3"); aparg(a); aparg(b); aparg(c); return lean_box(0x77);
+}
+static lean_object *ov2(lean_object *a, lean_object *b) {
+    apcall("ov2"); aparg(a); aparg(b); return lean_alloc_closure((void *)rec1, 1, 0);
+}
+static const char *codename(void *f) {
+    return f == (void *)rec1 ? "rec1" : f == (void *)rec2 ? "rec2" : f == (void *)rec3 ? "rec3"
+        : f == (void *)ov2 ? "ov2" : "?";
+}
+
+static void applies(void) {
+    static const struct { unsigned ar, nf, n; void *code; } cs[] = {
+        {1, 0, 1, (void *)rec1}, {2, 1, 1, (void *)rec2}, {3, 2, 1, (void *)rec3},
+        {3, 1, 1, (void *)rec3}, {3, 0, 1, (void *)rec3}, {2, 0, 2, (void *)rec2},
+        {3, 1, 2, (void *)rec3}, {3, 0, 2, (void *)rec3}, {3, 0, 3, (void *)rec3},
+        {2, 0, 3, (void *)ov2}, {2, 1, 2, (void *)ov2}};
+    for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) for (int rc = 1; rc <= 2; rc++) {
+        lean_object *f = lean_alloc_closure(cs[i].code, cs[i].ar, cs[i].nf);
+        apfix[1] = apfix[2] = apfix[3] = NULL;
+        for (unsigned j = 0; j < cs[i].nf; j++) {
+            apfix[j + 1] = lean_mk_string("x");
+            lean_closure_set(f, j, apfix[j + 1]);
+        }
+        if (rc == 2) lean_inc_ref(f);
+        lean_object *as[3] = {lean_box(0x100), lean_box(0x101), lean_box(0x102)};
+        uintptr_t addrs[4] = {(uintptr_t)f, (uintptr_t)apfix[1], (uintptr_t)apfix[2], (uintptr_t)apfix[3]};
+        aplog[0] = 0;
+        nlog = 0; logging = 1;
+        lean_object *r = cs[i].n == 1 ? lean_apply_1(f, as[0])
+            : cs[i].n == 2 ? lean_apply_2(f, as[0], as[1]) : lean_apply_3(f, as[0], as[1], as[2]);
+        logging = 0;
+        printf("apply %x %x %d %x %s", cs[i].ar, cs[i].nf, rc, cs[i].n, aplog[0] ? aplog : "-");
+        frees(addrs, 1 + (int)cs[i].nf);
+        if (cs[i].nf == 0) printf(" -");
+        for (unsigned j = 0; j < cs[i].nf; j++) printf("%s%u.%d", j ? "," : " ", j + 1, apfix[j + 1]->m_rc);
+        if (lean_is_scalar(r)) printf(" s%zx\n", (size_t)r);
+        else {
+            aplog[0] = 0;
+            for (unsigned j = 0; j < lean_closure_num_fixed(r); j++) aparg(lean_closure_get(r, j));
+            printf(" c%s.%x.%x.%d%s\n", codename(lean_closure_fun(r)), lean_closure_arity(r),
+                r->m_cs_sz, r->m_rc, aplog);
+        }
+    }
+}
+
 int main(void) {
     lean_initialize_runtime_module();
     nums();
+    applies();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,
         (long long)INT_MIN + 0x10000, (long long)INT_MAX - 0x10000};

@@ -317,9 +317,60 @@ def checkNum (t op x y res : String) : Option String :=
       | _ => some s!"{what}: unknown operation"
     | _, _ => some s!"{what}: bad arguments"
 
+/-- Check a `lean_apply_n` record against `Apply`'s cases (an executable
+projection: the record names the closure's code by its calls): under
+application returns a fresh closure (`FixArgs`: same code and arity,
+`m_cs_sz` 0, count 1, the fixed arguments then the new ones); a
+saturated one calls the code with the fixed arguments and the new ones
+and returns its result; an over-application calls the code with the
+arguments it takes and applies the result (here a fresh exclusive closure
+of `rec1`) to the rest. In each, the closure is released
+(`ReleaseClosure`): an exclusive one freed with its extent and its fixed
+arguments' references moved, a shared one's fixed arguments
+incremented. -/
+def checkApply (ar nf rc n : Nat) (calls frees fixrc res : String) : Option String := Id.run do
+  let what := s!"apply {ar} {nf} {rc} {n}"
+  let hexs (w : Nat) := String.ofList (Nat.toDigits 16 w)
+  let fixed := (List.range nf).map fun i => s!"n{i + 1}"
+  let args := (List.range n).map fun i => s!"s{hexs (box (0x100 + i))}"
+  let words (ws : List String) := String.join (ws.map ("." ++ ·))
+  let ext := Obj.extent (⟨1, objectCsSz, 0, Layout.tagClosure⟩, .closure 0 ar (List.replicate nf 0))
+  let release := if rc == 1 then [s!"0.{hexs ext}"] else []
+  let fixrc' := if nf == 0 then "-" else
+    ",".intercalate ((List.range nf).map fun i => s!"{i + 1}.{if rc == 1 then 1 else 2}")
+  unless fixrc == fixrc' do return some s!"{what}: fixed counts {fixrc}, model {fixrc'}"
+  let frees' (extra : List String) :=
+    let l := release ++ extra
+    if l.isEmpty then "-" else ",".intercalate l
+  if nf + n < ar then
+    unless calls == "-" do return some s!"{what}: under-application called {calls}"
+    unless frees == frees' [] do return some s!"{what}: frees {frees}, model {frees' []}"
+    match (res.drop 1).toString.splitOn ".", res.startsWith "c" with
+    | name :: rest, true =>
+      let rest' := s!"{hexs ar}.{hexs objectCsSz}.1{words (fixed ++ args)}"
+      unless name != "?" && ".".intercalate rest == (rest'.drop 0).toString do
+        return some s!"{what}: result {res}, model a closure {rest'}"
+      return none
+    | _, _ => return some s!"{what}: result {res}, expected a closure"
+  else
+    let name := (calls.splitOn ":").head!
+    let k := ar - nf
+    let calls' := if nf + n = ar then s!"{name}:{words (fixed ++ args)}"
+      else s!"{name}:{words (fixed ++ args.take k)},rec1:{words (args.drop k)}"
+    unless calls == calls' do return some s!"{what}: calls {calls}, model {calls'}"
+    let extra := if nf + n = ar then [] else
+      [s!"?.{hexs (Obj.extent (⟨1, objectCsSz, 0, Layout.tagClosure⟩, .closure 0 1 []))}"]
+    unless frees == frees' extra do return some s!"{what}: frees {frees}, model {frees' extra}"
+    unless res == s!"s{hexs (box 0x77)}" do return some s!"{what}: result {res}, not the code's"
+    return none
+
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
   match line.splitOn " " with
+  | ["apply", ar, nf, rc, n, calls, frees, fixrc, res] =>
+    match hexVal ar, hexVal nf, rc.toNat?, hexVal n with
+    | some ar, some nf, some rc, some n => checkApply ar nf rc n calls frees fixrc res
+    | _, _, _, _ => some s!"bad apply line {line}"
   | ["num", t, op, x, y, res] => checkNum t op x y res
   | ["inc", rc, n, rc'] =>
     match rc.toInt?, hexVal n, rc'.toInt? with
@@ -397,7 +448,8 @@ def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
-      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000)] do
+      ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
+      ("apply", 22)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -428,6 +480,9 @@ def coverage (lines : List String) : List String := Id.run do
   -- arguments (a difference that fits, a mixed comparison)
   for p in ["num n badd ", "num n bmul ", "num n u64 9223372036854775808 - m", "num i i64 -9223372036854775808 - m",
       "num n sub 9223372036854775808 1 s", "num i badd 2147483648 -1 s", "num n blt 5 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- every application case, exclusive and shared
+  for p in ["apply 1 0 1 1 ", "apply 3 1 1 1 ", "apply 3 1 2 1 ", "apply 2 0 1 3 ", "apply 2 1 2 2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
