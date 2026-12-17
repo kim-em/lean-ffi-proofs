@@ -27,14 +27,16 @@ One repository, two Lake packages:
 
 | Package | Depends on | Provides |
 |---|---|---|
-| `core` (library `LeanFFICore`) | Lean core and `Std` only | the heap model, object layouts, value representation, RC discipline, runtime contracts over the heap model |
-| `c` (library `LeanFFIC`) | `core`, `lean-c-frontend`, `lean-verified-c-compiler` | layouts proved from `lean.h`'s AST, `LeanEnv`, the `lean.h` specification library, `rc_balance`, `LeanCImplements`, the `lean.h` smoke test |
+| `core/` (Lake package `leanffi_core`, library `LeanFFICore`) | Lean core and `Std` only | the heap model, object layouts, value representation, RC discipline, runtime contracts over the heap model |
+| `c/` (Lake package `leanffi_c`, library `LeanFFIC`) | `core`, `lean-c-frontend`, `lean-verified-c-compiler` | layouts proved from `lean.h`'s AST, `LeanEnv`, the `lean.h` specification library, `rc_balance`, `LeanCImplements`, the `lean.h` smoke test |
 
 `asm_extern` requires `core` only, as `require ... from git ... / "core"`,
 so it does not pull in the C toolchain, the frontend, the compiler or a
 second Kraken. `verified_extern` requires both.
 
-Library and module names are proposals. The namespace is `LeanFFI`.
+`core/` and `c/` are directories. Lake reuses packages by name, so the
+package names are distinct from `verified_extern`'s. Library and module
+names are proposals. The namespace is `LeanFFI`.
 
 Labels such as Q-B or Q-E name the design questions that were settled
 when the four-repository split (`lean-c-frontend`,
