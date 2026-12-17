@@ -736,7 +736,8 @@ theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
       (∃ hdr' cap', V'.heap r = some (hdr', .sarray cap' data) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag ∧ hdr'.other = hdr.other) ∧
       (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
-      (hdr.rc ≠ 1 → V.heap r = none ∧ (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks) ∧
+      (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copySarrayObj hdr cap data) ∧
+        (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks) ∧
       (FrameOK V.heap V'.heap fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
       ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
   obtain ⟨o, ho, h⟩ := h
@@ -751,7 +752,7 @@ theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
     rw [ha] at ha₀; cases ha₀
     have htag : hdr.tag = Layout.tagScalarArray := by
       have := (hV.1.objAt ha).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
-    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hbl⟩,
+    exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, fun _ => ⟨hfresh, hr, hbl⟩,
       hF, hkeep⟩
 
 /-! ## The `rc_balance` tactic -/

@@ -134,7 +134,7 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
       Reuses [0] [.obj a] V.heap (some (.obj r)) (if hdr.rc = 1 then [] else [(r, 0)]) ∧
       (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
       (hdr.rc ≠ 1 → (r, (copySarrayObj hdr cap data).extent) ∈ V'.blocks) ∧
-      ∀ b ∈ V.blocks, b.1 ≠ k → V'.heap b.1 ≠ none → b ∈ V'.blocks := by
+      ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
   obtain ⟨_, hbal, ⟨hdr', cap', hr, hrc, -, -⟩, hsame, hfresh, hframe, hkeep⟩ :=
     SarrayEnsureExclusive.facts hV hS hext ha h
   have hleaf : (hdr, ObjBody.sarray cap data).2.refs = [] := rfl
@@ -152,7 +152,7 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     · exact hka (hsame h1).1
     · rw [(hfresh h1).1] at hko; cases hko
   refine ⟨hdr', cap', hr, ?_, ⟨(hdr', .sarray cap' (f data)), by simp [LeanHeap.set], hrc⟩, ?_, ?_,
-    hsame, fun h1 => (hfresh h1).2, fun b hb _ hl => hkeep b hb hl⟩
+    hsame, fun h1 => (hfresh h1).2.2, hkeep⟩
   · refine hbal.of_payload fun x => ?_
     by_cases hx : x = r
     · subst hx; simp [LeanHeap.set, hr, ObjBody.refs, ObjBody.fields]
