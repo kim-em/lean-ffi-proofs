@@ -72,7 +72,9 @@ approved; the text here states each answer.
   it, and do not read, run or adapt any existing C compiler, verified
   compiler, formal C semantics or port of one, or their proofs. Design the
   heap model, the RC discipline and the proof tools from the requirements
-  here.
+  here. Tools are not excluded: the companion `lean-cc`, and the pinned
+  toolchain's own compiler for building fixture harnesses and the
+  runtime, are used as tools, never as sources.
 - **Language and dependencies:** Lean 4 and Lake. No Mathlib.
   - **Toolchain:** the pin shared with `asm_extern`, `lean-c-frontend` and
     `lean-verified-c-compiler`, now `leanprover/lean4:v4.37.0`. Bump it
@@ -116,6 +118,7 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | Trusted | Evidence |
 |---|---|
 | `Encodes`: the runtime builds objects as the heap model says | layouts proved from `lean.h`'s AST (in `c`); fixtures against the runtime's objects |
+| the frontend's layout of `lean.h` agrees with the runtime as built by the toolchain | the frontend's layout cross-checks against GCC; fixtures against the runtime's objects |
 | `LeanRepr` instances for core types | fixtures: values built by Lean code, by the runtime and by compaction |
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
@@ -124,8 +127,11 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 
 Not trusted: every proof, `c_exec`, `rc_balance`, the `lean.h` inline
 functions (compiled C with proved specifications), the layout constants
-(proved), the frontend's elaboration and the C semantics (both
-discharged by `toImage`).
+(proved against the frozen AST), and the C semantics and the
+compilation of the frozen AST (discharged by `toImage`). `toImage`
+carries a proof about the frozen AST to the linked bytes. It does not
+show that the AST's layouts match the separately built runtime's, which
+is the trusted row above.
 
 ## The packages
 
@@ -134,21 +140,32 @@ discharged by `toImage`).
 - **The heap model** (decision Q-H a). `ObjHdr` (`rc`, `csSz`, `other`,
   `tag`), `ObjBody` (`ctor`, `array`, `sarray`, `string`, and opaque
   `mpz`, `closure`, `thunk`, `task`, `ref`, `external`), and `LeanHeap :=
-  Addr → Option (ObjHdr × ObjBody)`.
+  Addr → Option (ObjHdr × ObjBody)`. An opaque body still lists its
+  outgoing references (a closure's captured values, a thunk's closure or
+  value, a task's value, a ref's value), so `RCSound` and the deletion
+  closure see every edge. Only the payload's meaning is opaque.
 - **`Encodes H rd`**, over an abstract byte reader `rd : Addr → Option
   UInt8`, so one definition serves the C memory and Kraken's memory.
 - **Layouts as plain definitions**: header fields, `m_data` offsets,
   `LEAN_MAX_SMALL_NAT`, `LeanMaxCtorTag` and the rest. `core` states
-  them; `c` proves them from `lean.h`.
+  them; `c` proves them from `lean.h`: struct offsets from the
+  frontend's layouts, and macro constants through constant-expression
+  probes in the frozen unit (`static const` objects initialised by the
+  macros).
 - **`LeanRepr`** (`repr`, `boxed`) for scalars, `ByteArray`,
   `FloatArray`, `String`, `Array α`, small `Nat`/`Int`, `Option`, `Prod`,
   `Sum`, `Except`, `List`, `Char` and `Unit`. Representation facts are
-  read-only and non-separating, and never mention `rc`.
+  read-only and non-separating, and never mention `rc`. Each instance
+  states its value domain (small `Nat`/`Int` until milestone 5's big
+  values), and a spec over a partial domain must have a `Pre` that
+  restricts its arguments to it (*The statement*).
 - **`deriving LeanRepr`** for user inductives (decision Q-I a), a derive
   handler reading the compiler's persisted `ctorLayoutExt`: object,
   `usize` and scalar fields at their offsets, enumerations as unboxed
   integers, single-field structures as their field, nullary constructors
-  as `lean_box(cidx)`.
+  as `lean_box(cidx)`. Constructors with object fields stored behind a
+  spill link (`CtorFieldInfo`'s spilled fields) are refused until the
+  handler supports spill chains.
 - **RC discipline** over an explicit ownership list `List Own`
   (`scalar`, `borrowed`, `owned`, `erased`) and the result:
   - `RCSound H ext`: every single-threaded object's count is at least its
@@ -156,7 +173,9 @@ discharged by `toImage`).
   - `RCBalanced H H' consumed produced`: each surviving count changes by
     the change in in-heap references, minus consumed, plus produced; an
     object is freed only at zero, and only if unreachable from what
-    survives;
+    survives. Persistent objects (`rc == 0`) and objects whose count is
+    sticky (as in Lean's RC model) are exempt from the exact change:
+    their counts are not written;
   - `FrameOK H H' reach`: objects outside `reach` are unchanged, except
     for the deletion closure of consumed references.
 
@@ -165,21 +184,28 @@ discharged by `toImage`).
   as a relation on heaps, arguments and results, independent of any
   semantics. `c` instantiates them for the C semantics; `asm_extern`
   instantiates them for Kraken when it first calls the allocator.
-- **Non-vacuity:** every value has a heap that represents it, and the
-  contracts are satisfiable together.
-- **Lemmas for asm_extern:** its `leanByteArray`, `leanString` and the
-  other byte predicates (`AsmExtern/ABI/Object.lean`), restated as
-  lemmas: `Encodes H rd ∧ repr x p H` is equivalent to the predicate on
-  the object's read-only footprint.
+- **Non-vacuity:** every value in each instance's stated domain has a
+  heap that represents it, and the contracts are satisfiable together.
+- **Footprint lemmas, for asm_extern.** Statements over the byte reader
+  only, with no Kraken import: `Encodes H rd ∧ repr x p H` implies the
+  bytes of the object's read-only footprint (size and payload, for
+  `ByteArray` and `String`). The converse holds only under a separate
+  premise that the full object is valid. The lemmas that name
+  `asm_extern`'s own predicates (`leanByteArray`, `leanString`, in
+  `AsmExtern/ABI/Object.lean`) live in `asm_extern`, which requires
+  `core`, so that `core` never depends on Kraken.
 
 ### `c`
 
 - **Layouts proved.** `lean.h`, frozen by `include_c` against the pinned
   toolchain's headers, and a lemma per layout constant of `core`, proved
   by `decide` on the frontend's layout of `lean.h`'s structs.
-  - **Host headers.** `lean.h` includes `<stdlib.h>`, and the toolchain
-    ships only Clang's freestanding headers, so the pinned environment
-    includes the host's glibc headers and its record hashes them. They
+  - **Header profile.** In C, `lean.h` includes `<stdatomic.h>`, and
+    `<math.h>` when Clang's elementwise min/max builtins are unavailable
+    (`<stdlib.h>` only in C++). The toolchain ships only Clang's
+    freestanding headers, so the pinned environment includes the host's
+    glibc headers and its record hashes them. The profile is pinned in
+    CI: C17, `-DNDEBUG`, the target, and the include roots. They
     are not vendored. On a host whose headers differ, re-elaboration
     fails with an error naming the file.
 - **`DecodesC m H`**: `Encodes H` read through the shared view of a
@@ -192,10 +218,10 @@ discharged by `toImage`).
 
   | Function | Contract | Phase |
   |---|---|---|
-  | `lean_alloc_small_object_core`, `lean_alloc_object`, `mi_malloc`, `lean_inc_heartbeat` | a fresh 8-aligned environment block of the requested size, or no operations | 3 |
+  | `lean_alloc_small_object_core`, `lean_alloc_object`, `mi_malloc`, `lean_inc_heartbeat` | a fresh 8-aligned environment block of the requested size, with the header fields the allocator initialises (`m_cs_sz` as the pinned mimalloc path sets it), or no operations. Only the toolchain's mimalloc build (`LEAN_MIMALLOC`) is modelled, and the fixtures use it | 3 |
   | `lean_internal_panic*`, `lean_internal_panic_out_of_memory` | no return: `abort` or `exit` only | 3 |
   | `lean_free_object`, `mi_free`, `free_sized` | `pre`: a live heap object; response: the free of exactly that block | 4 |
-  | `lean_dec_ref_cold` | `pre`: `RCSound`, and the caller holds a reference. Response: the frees and child-count writes of the deletion closure (single-threaded, `rc == 1`), or one decrement (multi-threaded), as a function of shared memory | 4 |
+  | `lean_dec_ref_cold` | `pre`: `RCSound`, the caller holds a reference, and the call is in the helper's domain (`rc == 1`, or multi-threaded). Response, as a function of shared memory, following Lean's RC model: the frees and child-count writes of the deletion closure (single-threaded `rc == 1`, or a multi-threaded decrement from `-1`); one decrement otherwise; no write for a sticky count | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | consumes the argument; returns a fresh exclusive copy | 4 |
   | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only | 5 |
   | `lean_nat_big_*`, `lean_int_big_*`, `lean_big_usize_to_nat`, ... | results represent the mathematical value; `mpz` bodies opaque | 5 |
@@ -205,12 +231,18 @@ discharged by `toImage`).
   contract.
 - **`LeanEnv`**, a `C.EnvSpec`: the contracts above, and a memory-aware
   top-level contract (decision Q-B a, `lean-verified-c-compiler`
-  milestone 14) under which Lean calls in only to the verified symbols,
-  with arguments that satisfy `Pre` and `RCSound`.
+  milestone 14). It is parameterised by the admitted specs, a list of
+  symbols with their `LeanFnSpec`s: Lean calls in only to an admitted
+  symbol, with arguments that satisfy its `Pre` and `RCSound`.
+  `LeanCImplements` admits its own `sym` and `s`, so the call-in it
+  proves is never excluded by the top-level contract.
 - **The `lean.h` specification library**: a function specification for
   each inline function used, proved once against `lean.h`'s frozen AST and
-  applied to a user's unit when its definition has the same body
-  (decidable AST equality or hash). Read accessors first: `lean_is_scalar`,
+  applied to a user's unit when its definition matches. A hash only finds
+  the candidate specification. The kernel then checks, by decidable AST
+  equality, the body and everything the proof depends on: the bindings
+  it refers to, the layouts and the contracts of its callees. Read
+  accessors first: `lean_is_scalar`,
   `lean_unbox`, `lean_sarray_size`, `lean_sarray_cptr`,
   `lean_string_size`, `lean_array_get_core`, `lean_ctor_get`.
 - **Proof tools**, on `lean-verified-c-compiler`'s `c_exec`:
@@ -218,8 +250,11 @@ discharged by `toImage`).
     counted reference), `p ⇝ v : α` (duplicable `Repr`), `uniq p`
     (from `lean_is_exclusive(p) == 1`), with soundness against
     `RCBalanced` and `FrameOK`;
-  - `exclusive_frame`: writing an exclusive object preserves every other
-    representation fact;
+  - `exclusive_frame`: writing an object preserves every representation
+    fact whose footprint is disjoint from it, given `uniq p` together
+    with the right to mutate (`p` is owned or reused, not borrowed). The
+    count check alone (`lean_is_exclusive`) does not say who holds the
+    reference, so it is not enough;
   - `rc_balance`, which closes RC goals over a symbolic heap;
   - the `lean_repr` simp set.
 - **The statement.**
@@ -231,9 +266,20 @@ discharged by `toImage`).
     Spec   : List AbiVal → LeanHeap → Option AbiVal → LeanHeap → Prop
 
   def LeanCImplements (units : List CUnit) (sym : String) (s : LeanFnSpec)
-      (reuses : List Nat := []) : Prop :=
-    C.CImplements units LeanEnv sym (s.toCSpec reuses)
+      (reuses : List Nat := []) (others : List (String × LeanFnSpec) := []) :
+      Prop :=
+    C.CImplements units (LeanEnv ((sym, s) :: others)) sym (s.toCSpec reuses)
   ```
+
+  **`LeanFnSpec.of f`**, for a Lean function `f`, is the spec that
+  binding needs. Its `own` is computed from `f`'s signature as written.
+  Its `Pre` holds whenever each argument represents some value of its
+  Lean type (in the instance's domain). Its `Spec` says that the result
+  represents `f` applied to the represented arguments. `verified_extern`
+  binds only a spec that is `LeanFnSpec.of f.prototype`, or one proved to
+  imply it, with a `Pre` that every representing argument list
+  satisfies. A spec with a stronger `Pre`, or a `Spec` unrelated to `f`,
+  is still provable here, but cannot be bound.
 
   `toCSpec` packages `DecodesC`, `RCSound`, `RCBalanced` and `FrameOK`
   for `s.own`. With `reuses := [i]`, an exclusive argument `i` is returned
@@ -291,7 +337,11 @@ becomes data-race-free.
   environment, typedef names, provenance) and `lean-verified-c-compiler`
   (milestone 14: memory-aware contracts, contract libraries,
   `CImplements`, `toImage`, `c_exec`; milestone 4's casts, flexible
-  arrays and bit-fields; milestone 9's atomics).
+  arrays and bit-fields; milestone 9's atomics). Frontend milestone 16
+  and compiler milestone 14 are proposed in kim-em/lean-c-frontend#188
+  and kim-em/lean-verified-c-compiler#236. `STATUS.md` lists every
+  producer deliverable that milestone 1 needs under `Waiting on` until
+  it is published.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
 - Requests follow the companion plans' *Coordination* rules: an issue in
   the producing repository titled `[from lean-ffi-proofs] ...`, labelled
@@ -318,8 +368,9 @@ Phases are those of the four-repository plan, shared with
      that restricts only which symbols are called; `LeanCImplements` for
      scalar signatures (`Pre` is `True`).
    - Needs: `lean-verified-c-compiler` milestone 14's `CImplements`,
-     `CallInTotal` and minimal `c_exec`; `lean-c-frontend` milestone 16's
-     `include_c`.
+     `CallInTotal` and minimal `c_exec`, and its intake and proof support
+     for 64-bit unsigned arithmetic (milestone 4's integer types);
+     `lean-c-frontend` milestone 16's `include_c`.
    - Exit: SipHash-1-3 and FNV-1a on a `UInt64` word, in C, with
      `LeanCImplements` proved and standard axioms only.
 2. **The heap model and borrowed reads** (phase 2).
@@ -329,10 +380,14 @@ Phases are those of the four-repository plan, shared with
      top-level contract; the read accessors of the `lean.h` library; the
      smoke test.
    - Needs: memory-aware contracts (Q-B), and the intake's casts, flexible
-     arrays and bit-field reads, in `lean-verified-c-compiler`.
+     arrays and bit-field reads, in `lean-verified-c-compiler`. The full
+     `lean.h` includes `<stdatomic.h>`, so the smoke test and any proof
+     that feeds the whole header's AST to the compiler's intake also need
+     atomics: the frontend's (milestone 9) and the compiler's
+     (milestone 9).
    - Exit: asm_extern's FNV1a and Utf8Hash examples in C, proved; the
-     asm_extern byte predicates proved equivalent to `Encodes` facts;
-     fixtures pass for every core type.
+     footprint lemmas proved; fixtures pass for every type and value
+     domain delivered so far.
 3. **Allocation and object results** (phase 3).
    - Allocator and panic contracts; `RCSound` and `RCBalanced` with
      `produced` only; `deriving LeanRepr`; small `Nat` and `Option`
@@ -353,6 +408,13 @@ Phases are those of the four-repository plan, shared with
    - Multi-threaded and persistent objects under the relaxed-atomic RC
      mode, with `lean-verified-c-compiler` milestone 10 replacing the
      concurrency assumption.
+   - Needs: the relaxed-atomic RC change in a Lean release; the
+     compiler's concurrency fragment extended to relaxed loads, stores
+     and RMWs (it names sequentially consistent, release and acquire
+     orders today; a `[from lean-ffi-proofs]` request); and an
+     interference argument, stated here, that the runtime and other
+     threads preserve the heap invariant. A refinement theorem alone
+     does not give that.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
      tasks through a heap interpretation.
    - Exit: an extern on multi-threaded objects proved under the
