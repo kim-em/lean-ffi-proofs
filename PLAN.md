@@ -940,6 +940,10 @@ Phases are those of the four-repository plan, shared with
      logical count with the edges, the held references and that ledger,
      at every step. Together these carry a proof about a call
      made from several threads to the image.
+   - A concurrent theorem form, its own head next to `LeanCImplementsAll`
+     (which wraps the sequential theorem), stating the interference-aware
+     ownership and frame conditions over the same `FrozenUnits`, symbol
+     and spec, so that `verified_extern` can register and accept it.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
      tasks through a heap interpretation. The checked prototype of
      `lean_initialize_runtime_module`, which EmitC declares without a
