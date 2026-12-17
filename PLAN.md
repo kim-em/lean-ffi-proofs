@@ -661,6 +661,16 @@ becomes data-race-free.
 - `STATUS.md` records it under `Waiting on` from milestone 3 until it
   lands in a release. Milestone 5 uses it.
 
+## Open for the implementing PRs
+
+Implementation decisions, not design; each is settled in the PR of the
+milestone named.
+- Milestone 5: whether the pinned runtime installs Lean's allocator and
+  out-of-memory handler as GMP's memory functions, which decides whether
+  a GMP limb-allocation failure is a permitted out-of-memory end.
+- Milestone 5: the marking helpers on graphs larger than their inline
+  worklist (the contract is restricted to graphs that fit it until then).
+
 ## Testing
 
 - **Fixtures** of runtime objects against `Encodes` and `LeanRepr`:
