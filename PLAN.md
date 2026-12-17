@@ -125,7 +125,7 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
 | `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts | Lean's compiler and runtime, as every extern trusts |
-| other threads change only RC fields of MT objects during a call | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
+| other threads change only RC fields of MT objects during a call, and an MT object's count is at least its in-heap references plus the references the caller holds | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
 
 Not trusted: every proof, `c_exec`, `rc_balance`, the `lean.h` inline
 functions (compiled C with proved specifications), the layout constants
@@ -144,8 +144,17 @@ is the trusted row above.
   `mpz`, `closure`, `thunk`, `task`, `ref`, `external`), and `LeanHeap :=
   Addr → Option (ObjHdr × ObjBody)`. An opaque body still lists its
   outgoing references (a closure's captured values, a thunk's closure or
-  value, a task's value, a ref's value), so `RCSound` and the deletion
-  closure see every edge. Only the payload's meaning is opaque.
+  value, a ref's value), so `RCSound` and the deletion closure see every
+  edge. Only the payload's meaning is opaque. Tasks, whose pending states
+  own references through their implementation record, and `external`
+  objects and promises are outside the heap invariant until milestone 5
+  models them. Before then, `RCSound` and the contracts require that the
+  call cannot reach one.
+- **Counts.** A count is single-threaded (`rc > 0`), persistent
+  (`rc == 0`), multi-threaded, or an overflowed single-threaded count
+  (`LEAN_RC_STUCK_ST`, which `lean_mark_mt` distinguishes). A negative
+  count alone does not make an object shared: other threads may
+  interfere only with multi-threaded ones.
 - **`Encodes H rd`**, over an abstract byte reader `rd : Addr → Option
   UInt8`, so one definition serves the C memory and Kraken's memory.
 - **Layouts as plain definitions**: header fields, `m_data` offsets,
@@ -180,8 +189,8 @@ is the trusted row above.
     thresholds are modelled separately, as `lean.h` has them: from
     `LEAN_RC_STICKY_DROP` decrements are skipped but increments still
     happen, and from `LEAN_RC_STICKY` both are skipped. An increment
-    that overflows a single-threaded count may move it into that frozen
-    range;
+    that overflows a single-threaded count may move it into the
+    overflowed range;
   - `FrameOK H H' reach`: objects outside `reach` are unchanged, except
     for the deletion closure of consumed references.
 
@@ -231,10 +240,22 @@ is the trusted row above.
 
   | Function | Contract | Phase |
   |---|---|---|
-  | `lean_alloc_small_object_core`, `lean_alloc_object`, `mi_malloc`, `lean_inc_heartbeat` | a fresh 8-aligned environment block of the requested size, with the header fields the allocator initialises (`m_cs_sz` as the pinned mimalloc path sets it), or no operations. Only the toolchain's mimalloc build (`LEAN_MIMALLOC`) is modelled, and the fixtures use it | 3 |
+  | `lean_alloc_small_object_core` | `pre`: a positive, 8-aligned size of at most `MI_SMALL_SIZE_MAX`. A fresh 8-aligned block of that size, with `m_cs_sz` initialised as the pinned mimalloc path does; on failure, the process ends through the out-of-memory panic | 3 |
+  | `lean_alloc_object` | a fresh 8-aligned block of the requested size, with `m_cs_sz` set to zero; on failure, the process ends through the out-of-memory panic | 3 |
+  | `mi_malloc` | a fresh block of the requested size, or null | 3 |
+  | `lean_inc_heartbeat` | no memory operations; returns | 3 |
+
+  Only the toolchain's mimalloc build (`LEAN_MIMALLOC`) is modelled, and
+  the fixtures use it. Allocation proofs permit the failure outcomes: a
+  process end through the panic is a permitted process end of the spec
+  (`CallInTotal`), and a null from `mi_malloc` is a result the code must
+  handle.
+
+  | Function | Contract | Phase |
+  |---|---|---|
   | `lean_internal_panic*`, `lean_internal_panic_out_of_memory` | no return: `abort` or `exit` only | 3 |
   | `lean_free_object`, `mi_free`, `free_sized` | `pre`: a live heap object; response: the free of exactly that block | 4 |
-  | `lean_dec_ref_cold` | `pre`: `RCSound`, the caller holds a reference, the object is single-threaded with `rc == 1`, and every object in its deletion closure has a supported tag. Response, as a function of shared memory, following Lean's RC model: the frees and child-count writes of the deletion closure. The multi-threaded branch (a decrement, or the final drop from `-1`) needs a shared-count invariant, and waits for milestone 5. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
+  | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (their count is at least their in-heap references plus the references this caller holds, part of the trusted concurrency assumption); the caller holds a reference; and every object the call can touch, surviving children included, has a supported tag and count. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | consumes the argument; returns a fresh exclusive copy | 4 |
   | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only | 5 |
   | `lean_nat_big_*`, `lean_int_big_*`, `lean_big_usize_to_nat`, ... | results represent the mathematical value; `mpz` bodies opaque | 5 |
@@ -255,9 +276,11 @@ is the trusted row above.
   the candidate specification. The kernel then checks, by decidable AST
   equality, the body and everything in the AST that the proof depends
   on: the bindings it refers to and the layouts. The contracts of its
-  callees are Lean predicates, not AST, so reuse also needs the same
-  instantiated contracts, or a kernel-checked proof that the user's
-  imply the ones the proof used. Read
+  callees are Lean predicates, not AST, so reuse also needs either the
+  same instantiated contracts, or a kernel-checked proof of refinement in
+  the right direction. The user's contract must accept every call the
+  proof makes (its `pre` holds wherever the proof's did), and allow only
+  responses the proof handles (its `allowed` implies the proof's). Read
   accessors first: `lean_is_scalar`,
   `lean_unbox`, `lean_sarray_size`, `lean_sarray_cptr`,
   `lean_string_size`, `lean_array_get_core`, `lean_ctor_get`.
@@ -296,17 +319,30 @@ is the trusted row above.
   imply it, with a `Pre` that every representing argument list
   satisfies. Binding also needs a coverage proof for the actual Lean
   signature: every value of each argument's Lean type is in its
-  instance's domain. So a small-only `Nat` or `Int` cannot be bound before
-  milestone 5. A spec with a stronger `Pre`, a partial domain, or a
-  `Spec` unrelated to `f` is still provable here, but cannot be bound.
+  instance's domain. So a small-only `Nat` or `Int` argument cannot be
+  bound before milestone 5. Results need less: the result's instance
+  must represent every output that `f` produces on the covered
+  arguments, which a bound proof shows. For example, a `String → Option
+  Nat` whose result is at most the string's size gets a small `Nat`. A
+  spec with a stronger `Pre`, an argument of partial domain, or a `Spec`
+  unrelated to `f` is still provable here, but cannot be bound.
 
   **One admitted environment per image.** A theorem with `others := []`
   admits only its own symbol, but Lean may call another verified symbol
-  of the same units first. `LeanCImplements.transport` moves a theorem
-  to any admitted list that contains it, given `LeanCImplements` for
-  every other symbol of the list over the same units. The binder and the
-  image check use one common admitted list, every verified symbol in the
-  image, and transport each theorem to it.
+  first, and two modules may prove separate frozen units.
+  - `LeanCImplements.link` lifts theorems over unit lists that define
+    disjoint symbols to their concatenation, the image's full C unit
+    list, given that each list reaches the other's symbols only through
+    their contracts.
+  - `LeanCImplements.transport` then moves a theorem to any admitted
+    list that contains it, given `LeanCImplements` for every other
+    symbol of the list over the same units.
+  - The binder and the image check use the full unit list and one common
+    admitted list (every verified C symbol in the image), and lift and
+    transport each theorem to them.
+  - In a mixed image, assembly externs are part of the C program's
+    environment, with contracts taken from their `AsmExtern.Implements`
+    proofs. That composition is `verified_extern` milestone 5's.
 
   `toCSpec` packages `DecodesC`, `RCSound`, `RCBalanced` and `FrameOK`
   for `s.own`. With `reuses := [i]`, an exclusive argument `i` is returned
@@ -394,8 +430,10 @@ Phases are those of the four-repository plan, shared with
    - `c`: `LeanEnv` with no runtime contracts and a top-level contract
      that restricts only which symbols are called; `LeanCImplements` for
      scalar signatures (`Pre` is `True`); `LeanFnSpec.of` for scalar
-     signatures, with its coverage proofs, and
-     `LeanCImplements.transport`; the header lock.
+     signatures, with its coverage proofs; `LeanCImplements.link` and
+     `.transport`; the header-lock mechanism and the records of the
+     scalar fixtures. The `lean.h` record comes with the smoke test in
+     milestone 2.
    - Needs: `lean-verified-c-compiler` milestone 14's `CImplements`,
      `CallInTotal` and minimal `c_exec`, and its intake and proof support
      for 64-bit unsigned arithmetic (milestone 4's integer types);
@@ -414,7 +452,13 @@ Phases are those of the four-repository plan, shared with
      `lean.h` includes `<stdatomic.h>`, so the smoke test and any proof
      that feeds the whole header's AST to the compiler's intake also need
      atomics: the frontend's (milestone 9) and the compiler's
-     (milestone 9).
+     (milestone 9). The profile pins the elementwise builtins off, so
+     `lean.h`'s float min/max use `isnan` and `signbit` through
+     `<math.h>`. This needs the compiler's floats slice with those
+     operations, and an end-to-end intake check of the whole header on
+     that branch. The builtins branch is pinned instead only once
+     `lean-c-frontend`'s optional builtins and the compiler's support for
+     them land.
    - Exit: asm_extern's FNV1a and Utf8Hash examples in C, proved; the
      footprint lemmas proved; fixtures pass for every type and value
      domain delivered so far.
@@ -432,7 +476,9 @@ Phases are those of the four-repository plan, shared with
    - `lean_dec_ref_cold`, free and copy contracts; `ref`, `uniq`,
      `exclusive_frame`; `consumed` in `RCBalanced`; `reuses`.
    - Exit: `xorInto (a : ByteArray) (k : @& ByteArray) : ByteArray`,
-     proved with `reuses := [0]`; `rc_balance` closes every RC goal of the
+     proved with `reuses := [0]` for every representing `a`, including a
+     multi-threaded one, which takes the copy path and the multi-threaded
+     drop; `rc_balance` closes every RC goal of the
      milestone's examples without manual arithmetic.
 5. **Shared, persistent and big objects; closures** (phase 5).
    - Multi-threaded and persistent objects under the relaxed-atomic RC
@@ -447,7 +493,13 @@ Phases are those of the four-repository plan, shared with
      does not give that. Also a concurrent per-call image guarantee:
      milestone 14's `CallInTotal` and `toImage` are sequential, so the
      binder needs their concurrent form from `lean-verified-c-compiler`
-     (a `[from lean-ffi-proofs]` request) to carry a proof about a call
+     (a `[from lean-ffi-proofs]` request). `RCBalanced` and `FrameOK`
+     cannot carry over unchanged: another thread's drop can fall between
+     a call's entry and return, and other threads can change objects
+     outside the call's reach. So milestone 5 replaces them with per-call
+     ownership accounting (each call's own consumed and produced
+     references) and a frame condition that allows the other threads'
+     steps, both permitted by the interference argument. Together these carry a proof about a call
      made from several threads to the image.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
      tasks through a heap interpretation.
