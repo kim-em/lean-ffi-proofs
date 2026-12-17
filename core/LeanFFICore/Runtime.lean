@@ -107,9 +107,13 @@ def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
 /-- What an adapter supplies about storage: `Fresh p n` says the `n`
 bytes from `p` are fresh writable storage, apart from everything the
 caller can reach (the C environment's new block, or a range apart from
-the live frame). -/
+the live frame). `Private p n` says they are a block of the runtime's
+private storage that a runtime call allocated and keeps (GMP's limb
+block of a big number), apart from everything the caller can reach; the
+caller-visible reader does not cover it. -/
 structure RuntimeEnv where
   Fresh : Nat → Nat → Prop
+  Private : Nat → Nat → Prop
 
 /-- A fresh block of `n > 0` bytes at `p` is handed out: fresh storage
 (`E.Fresh`) at an object address, apart from everything in `V`, and only

@@ -157,11 +157,14 @@ def mpzHdr : ObjHdr := ⟨1, Layout.mpzObjSize, 0, Layout.tagMPZ⟩
 holding `v`: a fresh 24-byte block of the allocator (`AllocView.FreshBlock`,
 as `lean_alloc_small_object` hands out), filled with the `mpz_object`
 and published as an allocator-backed object at count 1. Only its bytes
-change in the caller-visible reader; `_mp_alloc` and `_mp_d` are GMP's
-choice, and its limbs are in runtime-private memory. -/
+change in the caller-visible reader. `_mp_alloc` and `_mp_d` are GMP's
+choice: `_mp_d` is a nonzero, 8-aligned pointer to a block of
+`_mp_alloc` limbs (at least one) of runtime-private storage
+(`E.Private`), outside the caller-visible reader. -/
 def NewMpz (E : RuntimeEnv) (v : Int) (V : AllocView) (rd : ByteReader) (r : Nat)
     (V' : AllocView) (rd' : ByteReader) : Prop :=
   ∃ alloc d, V.FreshBlock E Layout.mpzObjSize r ∧ WritesOnly rd rd' r Layout.mpzObjSize ∧
+    0 < alloc ∧ d ≠ 0 ∧ d % 8 = 0 ∧ E.Private d (8 * alloc) ∧
     ObjAt rd' r (mpzHdr, .mpz Layout.mpzObjSize alloc d v) ∧
     V' = V.addObj r (mpzHdr, .mpz Layout.mpzObjSize alloc d v)
 
@@ -184,15 +187,22 @@ def IntResult (E : RuntimeEnv) (i : Int) (V : AllocView) (rd : ByteReader) :
 
 /-! ## Construction from machine integers -/
 
+/-- A conversion's result that is boxed, with no allocation, when small
+(`lean_big_usize_to_nat`, `lean_big_uint64_to_nat` and
+`lean_big_int64_to_int` test the bound before reaching GMP): an abort
+only when the result is big. -/
+def NoAbortSmall (small : Prop) (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
+  out = .abort → ¬ small
+
 /-- `lean_big_uint64_to_nat(n)` (object.cpp:1433-1439). -/
 def BigUInt64ToNat (E : RuntimeEnv) (n : UInt64) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
-  NatResult E n.toNat V rd out
+  NoAbortSmall (SmallNat n.toNat) out ∧ NatResult E n.toNat V rd out
 
 /-- `lean_big_usize_to_nat(n)` (object.cpp:1425-1431). -/
 def BigUSizeToNat (E : RuntimeEnv) (n : UInt64) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
-  NatResult E n.toNat V rd out
+  NoAbortSmall (SmallNat n.toNat) out ∧ NatResult E n.toNat V rd out
 
 /-- `lean_uint64_to_nat(n)` (lean.h:1717-1722, inline): `lean_box(n)`
 for a small `n`, with no call, else `lean_big_uint64_to_nat`. -/
@@ -208,7 +218,7 @@ def USizeToNat (E : RuntimeEnv) (n : UInt64) (V : AllocView) (rd : ByteReader)
 /-- `lean_big_int64_to_int(n)` (object.cpp:1781-1787). -/
 def BigInt64ToInt (E : RuntimeEnv) (n : Int64) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
-  IntResult E n.toInt V rd out
+  NoAbortSmall (SmallInt n.toInt) out ∧ IntResult E n.toInt V rd out
 
 /-- `lean_int64_to_int(n)` (lean.h:1954-1959, inline). -/
 def Int64ToInt (E : RuntimeEnv) (n : Int64) (V : AllocView) (rd : ByteReader)
@@ -315,7 +325,7 @@ theorem NewMpz.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {
     {v : Int} {r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h : NewMpz E v V rd r V' rd') :
     V'.WF rd' ∧ IsMpz V'.heap r v ∧ V.heap r = none ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (single r) ∧ ∀ c, c ≠ r → V'.heap c = V.heap c := by
-  obtain ⟨alloc, d, hf, hw, ho, rfl⟩ := h
+  obtain ⟨alloc, d, hf, hw, -, -, -, -, ho, rfl⟩ := h
   have hrefs : (ObjBody.mpz Layout.mpzObjSize alloc d v).refs = [] := by
     simp [ObjBody.refs, ObjBody.fields]
   obtain ⟨hV', hnone⟩ := hV.addObj (o := (mpzHdr, .mpz Layout.mpzObjSize alloc d v)) hf hw ho
@@ -393,7 +403,7 @@ theorem uint64ToNat_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteRe
   · rename_i hs
     exact NatResult.facts (E := E) hV hS
       (by simp only [NatResult, hs, ite_true]; cases h; exact ⟨rfl, rfl, rfl⟩)
-  · exact NatResult.facts hV hS h
+  · exact NatResult.facts hV hS h.2
 
 /-- Two tagged scalars representing `Nat`s are the boxes of small
 values, so their payloads are the values. -/
@@ -482,20 +492,22 @@ theorem NatBigCmp.no_abort {rel : Nat → Nat → Bool} {a1 a2 : Nat} {V : Alloc
     ¬ NatBigCmp rel a1 a2 V rd .abort := id
 
 /-- Non-vacuity: from a consistent view holding the big `n1` at `a1`,
-`lean_nat_big_add` has a return, wherever 24 fresh bytes are: its
-contract is satisfiable, and the satisfying return represents the sum. -/
-theorem natBigAdd_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 r : Nat}
+`lean_nat_big_add` has a return, wherever 24 fresh bytes are and GMP
+has a private block `d` for the limbs: its contract is satisfiable, and
+the satisfying return represents the sum. -/
+theorem natBigAdd_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 r d : Nat}
     (hV : V.WF rd) (h1 : IsNat V.heap a1 n1) (h2 : IsNat V.heap a2 n2)
     (hf : V.FreshBlock E Layout.mpzObjSize r) (hbig : ¬ SmallNat (n1 + n2))
-    (hlimbs : limbCount (n1 + n2) < 2 ^ 31) :
+    (hlimbs : limbCount (n1 + n2) < 2 ^ 31) (hd : IsObjPtr d)
+    (hp : E.Private d (8 * limbCount (n1 + n2))) :
     ∃ V' rd', NatBigAdd E a1 a2 V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧ IsNat V'.heap r (n1 + n2) := by
-  let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize (limbCount (n1 + n2)) 0 (n1 + n2 : Nat))
+  let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize (limbCount (n1 + n2)) d (n1 + n2 : Nat))
   let bs := Obj.encode o
   let rd' := writeBytes rd r bs
   have hext : o.extent = Layout.mpzObjSize := rfl
   have hwf : o.WF :=
     ⟨by decide, by decide, by decide, by decide, by decide, by simp [ObjBody.fields], rfl, rfl,
-      by decide, Nat.le_refl _, by simpa only [Int.natAbs_natCast] using hlimbs, rfl, .inl rfl⟩
+      hd.2.2, Nat.le_refl _, by simpa only [Int.natAbs_natCast] using hlimbs, rfl, .inl rfl⟩
   have hlen : bs.length = Layout.mpzObjSize := by
     simp [bs, o, Obj.encode, hdrBytes_length, i32Bytes, Layout.mpzObjSize]
   have hw : WritesOnly rd rd' r Layout.mpzObjSize := by
@@ -503,7 +515,10 @@ theorem natBigAdd_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader}
   have hok : ObjAddrOK r o.extent := by rw [hext]; exact hf.2.2.1
   have ho : ObjAt rd' r o := ObjAt.of_encode hok hwf (by simp [o, Obj.Encodable])
     (writeBytes_bytesAt rd r bs)
-  have hn : NewMpz E (n1 + n2 : Nat) V rd r (V.addObj r o) rd' := ⟨_, _, hf, hw, ho, rfl⟩
+  have hpos : 0 < limbCount (n1 + n2) := by
+    simp only [limbCount]; split <;> simp_all [SmallNat]
+  have hn : NewMpz E (n1 + n2 : Nat) V rd r (V.addObj r o) rd' :=
+    ⟨_, _, hf, hw, hpos, hd.1, hd.2.1, hp, ho, rfl⟩
   have hres : NatResult E (n1 + n2) V rd (.ok (r, V.addObj r o, rd')) := by
     simp only [NatResult, hbig, ite_false]; exact hn
   refine ⟨_, _, ⟨n1, n2, h1, h2, hres⟩, ?_⟩
@@ -511,7 +526,12 @@ theorem natBigAdd_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader}
     (by simp [o, ObjBody.refs, ObjBody.fields])
   obtain ⟨-, -, ⟨hr0, hr8, hrlt⟩, -⟩ := hf
   have hptr : IsObjPtr r := ⟨hr0, hr8, by simp only [addrSpace, Layout.mpzObjSize] at hrlt; omega⟩
-  exact ⟨hV', (IsNat.big hbig).mpr ⟨hptr, mpzHdr, Layout.mpzObjSize, limbCount (n1 + n2), 0,
+  exact ⟨hV', (IsNat.big hbig).mpr ⟨hptr, mpzHdr, Layout.mpzObjSize, limbCount (n1 + n2), d,
     by simp [AllocView.addObj, LeanHeap.set, o], rfl⟩⟩
+
+/-- The direct conversions do not abort on a small value: they box it
+before reaching GMP. -/
+theorem bigUInt64ToNat_small_no_abort {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n : UInt64}
+    (hs : SmallNat n.toNat) : ¬ BigUInt64ToNat E n V rd .abort := fun h => h.1 rfl hs
 
 end LeanFFI
