@@ -13,7 +13,7 @@ public import LeanFFICore.Encodes
 The representations of the core object types (PLAN.md, *`LeanRepr`*).
 An object value is passed as a `lean_object *` (`AbiVal.obj w`), and is
 stored in a field as the same word, so `repr` is `boxed` at an `obj`
-value. Each instance requires a pointer (not a tagged word) where it
+value. Each instance requires a pointer (`IsObjPtr`) where it
 reads an object, and reads only the object's header tag and `m_other`,
 its body and, for containers, its fields' representations. None mentions `rc`.
 
@@ -35,18 +35,18 @@ namespace LeanFFI
   repr H x v := ∃ w, v = .obj w ∧ boxed H x w
   boxed := boxed
 
-/-- A constructor object at the pointer `w` (not a tagged word) with tag
+/-- A constructor object at the pointer `w` (`IsObjPtr`) with tag
 `tag`, object fields `fields` (`m_other` counts them) and no scalar
 area. -/
 def CtorAt (H : LeanHeap) (w : Nat) (tag : Nat) (fields : List Nat) : Prop :=
-  ¬ IsScalar w ∧ ∃ hdr : ObjHdr, H w = some (hdr, .ctor fields []) ∧ hdr.tag = tag ∧
+  IsObjPtr w ∧ ∃ hdr : ObjHdr, H w = some (hdr, .ctor fields []) ∧ hdr.tag = tag ∧
     hdr.other = fields.length
 
 /-! ## Scalar arrays and strings -/
 
 /-- A `ByteArray` (`lean_sarray_object` with one-byte elements). -/
 def IsByteArray (H : LeanHeap) (w : Nat) (x : ByteArray) : Prop :=
-  ¬ IsScalar w ∧ ∃ hdr cap, H w = some (hdr, .sarray cap x.data.toList) ∧
+  IsObjPtr w ∧ ∃ hdr cap, H w = some (hdr, .sarray cap x.data.toList) ∧
     hdr.tag = Layout.tagScalarArray ∧ hdr.elemSize = 1
 
 instance : LeanRepr ByteArray := .ofBoxed (fun _ => True) fun H x w => IsByteArray H w x
@@ -55,7 +55,7 @@ instance : LeanRepr ByteArray := .ofBoxed (fun _ => True) fun H x w => IsByteArr
 binary64 encoding of each element, so a NaN element may have any sign
 and payload. -/
 def IsFloatArray (H : LeanHeap) (w : Nat) (x : FloatArray) : Prop :=
-  ¬ IsScalar w ∧ ∃ hdr cap, ∃ ws : List UInt64, ws.map Float.ofBits = x.data.toList ∧
+  IsObjPtr w ∧ ∃ hdr cap, ∃ ws : List UInt64, ws.map Float.ofBits = x.data.toList ∧
     H w = some (hdr, .sarray cap (wordBytes (ws.map UInt64.toNat))) ∧
     hdr.tag = Layout.tagScalarArray ∧ hdr.elemSize = 8
 
@@ -64,7 +64,7 @@ instance : LeanRepr FloatArray := .ofBoxed (fun _ => True) fun H x w => IsFloatA
 /-- A `String` (`lean_string_object`): its UTF-8 bytes, and `m_length`,
 its number of characters. -/
 def IsString (H : LeanHeap) (w : Nat) (s : String) : Prop :=
-  ¬ IsScalar w ∧ ∃ hdr cap, H w = some (hdr, .string cap s.length s.toUTF8.data.toList) ∧
+  IsObjPtr w ∧ ∃ hdr cap, H w = some (hdr, .string cap s.length s.toUTF8.data.toList) ∧
     hdr.tag = Layout.tagString
 
 instance : LeanRepr String := .ofBoxed (fun _ => True) fun H x w => IsString H w x
@@ -74,7 +74,7 @@ instance : LeanRepr String := .ofBoxed (fun _ => True) fun H x w => IsString H w
 /-- An `Array α` (`lean_array_object`): one field word per element, each
 the boxed element. Two words may be the same object. -/
 def IsArray {α : Type} [LeanRepr α] (H : LeanHeap) (w : Nat) (xs : Array α) : Prop :=
-  ¬ IsScalar w ∧ ∃ hdr cap ws, H w = some (hdr, .array cap ws) ∧ hdr.tag = Layout.tagArray ∧
+  IsObjPtr w ∧ ∃ hdr cap ws, H w = some (hdr, .array cap ws) ∧ hdr.tag = Layout.tagArray ∧
     ws.length = xs.size ∧
     ∀ i (hw : i < ws.length) (hx : i < xs.size), LeanRepr.boxed H xs[i] ws[i]
 

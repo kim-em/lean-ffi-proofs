@@ -17,11 +17,20 @@ None yet.
   `FloatBits.float_ofBits_toBits`); the axiom check, the audit and their
   self-tests (`scripts/check.sh`).
 - **Milestone 1, `c`:** not started; see *Waiting on*.
+- **Milestone 2, `core`:** `Encodes` over an abstract byte reader;
+  `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
+  `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
+  decision procedures; the footprint lemmas for `ByteArray`, `FloatArray`,
+  `String` and `Array α`; the runtime fixtures (`scripts/fixtures.sh`,
+  37 values built by the runtime). Values built by Lean code and by
+  compaction are not yet in the fixtures.
 
 ## Available
 
 - `core` (`leanffi_core`) builds alone, with no dependencies.
 - `scripts/check.sh` runs locally everything CI runs.
+- `scripts/fixtures.sh`: runtime objects checked against `Encodes` and
+  `LeanRepr` (needs a host C compiler).
 
 ## Open items
 

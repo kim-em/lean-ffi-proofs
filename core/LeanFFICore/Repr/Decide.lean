@@ -56,7 +56,7 @@ instance (bs : List UInt8) : DecidablePred (QBytes bs) := fun o =>
   | (_, .sealed ..) => isFalse id
 
 theorem boxedBytes_iff {H : LeanHeap} {w : Nat} {bs : List UInt8} :
-    BoxedBytes H w bs ↔ ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QBytes bs o := by
+    BoxedBytes H w bs ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QBytes bs o := by
   constructor
   · rintro ⟨hs, hdr, hH, ht, ho⟩; exact ⟨hs, _, hH, rfl, ht, ho⟩
   · rintro ⟨hs, ⟨hdr, b⟩, hH, hq⟩
@@ -80,7 +80,7 @@ instance (n : Nat) (P : Nat → Prop) [DecidablePred P] : DecidablePred (QBytesW
 /-- A boxed value whose bytes are those of some `b < 2 ^ (8 * n)` with `P b`. -/
 theorem exists_boxedBytes_iff {H : LeanHeap} {w n : Nat} {P : Nat → Prop} :
     (∃ b, b < 2 ^ (8 * n) ∧ P b ∧ BoxedBytes H w (leBytes n b)) ↔
-      ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QBytesWord n P o := by
+      IsObjPtr w ∧ ∃ o, H w = some o ∧ QBytesWord n P o := by
   constructor
   · rintro ⟨b, hb, hp, hs, hdr, hH, ht, ho⟩
     refine ⟨hs, _, hH, by simp, ?_, ht, ho⟩
@@ -140,7 +140,7 @@ theorem float_repr_iff {H : LeanHeap} {x : Float} {v : AbiVal} :
 
 theorem float_boxed_iff {H : LeanHeap} {x : Float} {w : Nat} :
     LeanRepr.boxed H x w ↔
-      ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QBytesWord 8 (fun b => Float.ofBits (UInt64.ofNat b) = x) o := by
+      IsObjPtr w ∧ ∃ o, H w = some o ∧ QBytesWord 8 (fun b => Float.ofBits (UInt64.ofNat b) = x) o := by
   rw [← exists_boxedBytes_iff]
   constructor
   · rintro ⟨bits, hb, hB⟩
@@ -164,7 +164,7 @@ theorem float32_repr_iff {H : LeanHeap} {x : Float32} {v : AbiVal} :
 
 theorem float32_boxed_iff {H : LeanHeap} {x : Float32} {w : Nat} :
     LeanRepr.boxed H x w ↔
-      ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QBytesWord 4 (fun b => Float32.ofBits (UInt32.ofNat b) = x) o := by
+      IsObjPtr w ∧ ∃ o, H w = some o ∧ QBytesWord 4 (fun b => Float32.ofBits (UInt32.ofNat b) = x) o := by
   rw [← exists_boxedBytes_iff]
   constructor
   · rintro ⟨bits, hb, hB⟩
@@ -205,7 +205,7 @@ instance (t : Nat) (P : List Nat → Prop) [DecidablePred P] : DecidablePred (QC
   | (_, .sealed ..) => isFalse id
 
 theorem exists_ctorAt_iff {H : LeanHeap} {w t : Nat} {P : List Nat → Prop} :
-    (∃ fs, CtorAt H w t fs ∧ P fs) ↔ ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QCtor t P o := by
+    (∃ fs, CtorAt H w t fs ∧ P fs) ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QCtor t P o := by
   constructor
   · rintro ⟨fs, ⟨hs, hdr, hH, ht, ho⟩, hp⟩; exact ⟨hs, _, hH, ht, ho, hp⟩
   · rintro ⟨hs, ⟨hdr, b⟩, hH, hq⟩
@@ -262,7 +262,7 @@ instance (x : ByteArray) : DecidablePred (QByteArray x) := fun o => match o with
   | (_, .ctor ..) | (_, .array ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
 
 theorem isByteArray_iff {H : LeanHeap} {w : Nat} {x : ByteArray} :
-    IsByteArray H w x ↔ ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QByteArray x o := by
+    IsByteArray H w x ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QByteArray x o := by
   constructor
   · rintro ⟨hs, hdr, cap, hH, ht, he⟩; exact ⟨hs, _, hH, rfl, ht, he⟩
   · rintro ⟨hs, ⟨hdr, b⟩, hH, hq⟩
@@ -332,7 +332,7 @@ instance (x : FloatArray) : DecidablePred (QFloatArray x) := fun o => match o wi
   | (_, .ctor ..) | (_, .array ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
 
 theorem isFloatArray_iff {H : LeanHeap} {w : Nat} {x : FloatArray} :
-    IsFloatArray H w x ↔ ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QFloatArray x o := by
+    IsFloatArray H w x ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QFloatArray x o := by
   constructor
   · rintro ⟨hs, hdr, cap, ws, hws, hH, ht, he⟩
     refine ⟨hs, _, hH, by simp, ?_, ht, he⟩
@@ -364,7 +364,7 @@ instance (s : String) : DecidablePred (QString s) := fun o => match o with
   | (_, .ctor ..) | (_, .array ..) | (_, .sarray ..) | (_, .sealed ..) => isFalse id
 
 theorem isString_iff {H : LeanHeap} {w : Nat} {s : String} :
-    IsString H w s ↔ ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QString s o := by
+    IsString H w s ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QString s o := by
   constructor
   · rintro ⟨hs, hdr, cap, hH, ht⟩; exact ⟨hs, _, hH, rfl, rfl, ht⟩
   · rintro ⟨hs, ⟨hdr, b⟩, hH, hq⟩
@@ -388,7 +388,7 @@ instance {α : Type} [LeanRepr α] [LeanReprDec α] (H : LeanHeap) (xs : Array �
   | (_, .ctor ..) | (_, .sarray ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
 
 theorem isArray_iff {α : Type} [LeanRepr α] {H : LeanHeap} {w : Nat} {xs : Array α} :
-    IsArray H w xs ↔ ¬ IsScalar w ∧ ∃ o, H w = some o ∧ QArray H xs o := by
+    IsArray H w xs ↔ IsObjPtr w ∧ ∃ o, H w = some o ∧ QArray H xs o := by
   constructor
   · rintro ⟨hs, hdr, cap, ws, hH, ht, hl, he⟩; exact ⟨hs, _, hH, ht, hl, he⟩
   · rintro ⟨hs, ⟨hdr, b⟩, hH, hq⟩

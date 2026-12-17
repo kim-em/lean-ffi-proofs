@@ -43,3 +43,9 @@ name = "AuditProbeCheck"
 srcDir = "probe"
 roots = ["ProbeCheck"]
 leanOptions = { warningAsError = false }
+
+# The fixture check (`scripts/fixtures.sh`).
+[[lean_exe]]
+name = "fixturecheck"
+root = "FixtureCheck"
+srcDir = "tests"
