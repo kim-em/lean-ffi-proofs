@@ -9,6 +9,7 @@ public import Lean.Elab.Deriving.Basic
 public import Lean.Elab.Deriving.Util
 public import Lean.Compiler.LCNF.ToImpureType
 public import Lean.Compiler.LCNF.Types
+public import Lean.Compiler.LCNF.MonoTypes
 public import Lean.Compiler.LCNF.Util
 
 /-!
@@ -42,10 +43,11 @@ Rejected, with an error: indexed families, mutual and nested inductives,
 types outside `Type`, types without constructors, types or constructors
 that are private, spilled object fields (more than
 `LEAN_MAX_CTOR_NUM_OBJS`), `void` fields, and single-field structures
-whose field type depends on a parameter outside `Type` or on an earlier
-(erased) field (the compiler erases those before lowering, so the wrapper's C ABI can differ from the
-field's). Directly recursive types are supported, also through reducible
-aliases (the generated definitions recurse structurally). Instances
+whose field type mentions a parameter and does not lower to a scalar (its
+ABI can differ at each instantiation). A single-field structure is
+passed as its field's type as the compiler lowers it: at that C scalar
+type when it is one, else as a `lean_object *`. Directly recursive types
+are supported, also through reducible aliases (the generated definitions recurse structurally). Instances
 `[LeanRepr α]` are required only for the parameters some relevant field
 mentions.
 
@@ -55,15 +57,17 @@ compile time only). Then `deriving LeanRepr` (or `deriving instance
 LeanFFI.LeanRepr for T`) adds `LeanRepr` and `LeanReprDec` instances.
 
 This handler is not trusted (`docs/TRUST.md`): the definitions it
-generates are the trusted statements, and they sit in the user's module,
-where the user's axiom check sees them. The fixtures check them against
-objects built by Lean's compiled code.
+generates are the trusted statements, and they sit in the user's module.
+The user's declaration and axiom checks see them there, but cannot tell
+whether a layout matches what Lean emits; the fixtures check that for
+the test types only, so another type's generated layout needs an
+independent review, or the handler is trusted for it (`docs/TRUST.md`).
 -/
 
 open Lean Elab Command Term Meta
 open Lean.Compiler.LCNF (getCtorLayout nameToImpureType hasTrivialImpureStructure? CtorFieldInfo)
 open Lean.Compiler.LCNF.ImpureType renaming uint8 → irU8, uint16 → irU16, uint32 → irU32,
-  uint64 → irU64, float32 → irF32, float → irF64, tagged → irTagged, object → irObject,
+  uint64 → irU64, usize → irUSize, float32 → irF32, float → irF64, tagged → irTagged, object → irObject,
   tobject → irTObject
 open Lean.Elab.Deriving (mkInductArgNames mkInductiveApp mkImplicitBinders)
 
@@ -118,8 +122,9 @@ structure Ctor where
   fields : Array Field
   /-- For each field, the parameters its type mentions. -/
   params : Array (Array Nat)
-  /-- For each field, the earlier fields its type mentions. -/
-  fieldDeps : Array (Array Name)
+  /-- For each field, its type as the compiler lowers it (`toLCNFType`,
+  `toMonoType`, `toImpureType`, as `getCtorLayout` does). -/
+  lowered : Array Expr
   deriving Inhabited
 
 /-- The constructors of `indVal`, from the compiler's layouts. -/
@@ -132,17 +137,16 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
     let layout ← getCtorLayout c
     let info := layout.ctorInfo
     -- Each field's type, normalized (reducible definitions such as
-    -- `abbrev`s unfolded, as the compiler sees through them), whether it
-    -- is `T` itself, and the parameters it mentions.
+    -- `abbrev`s unfolded) to tell whether it is `T` itself, the
+    -- parameters it mentions, and its type as the compiler lowers it.
     let types ← forallTelescopeReducing cinfo.type fun xs _ =>
-      (List.range (xs.size - cinfo.numParams)).toArray.mapM fun k => do
-        let x := xs[cinfo.numParams + k]!
-        let ty ← instantiateMVars (← whnfR (← inferType x))
+      (xs.extract cinfo.numParams xs.size).mapM fun x => do
+        let raw ← inferType x
+        let ty ← instantiateMVars (← whnfR raw)
         let ps := (List.range cinfo.numParams).toArray.filter fun j => ty.containsFVar xs[j]!.fvarId!
-        let earlier := (xs.extract cinfo.numParams (cinfo.numParams + k)).filter fun y =>
-          ty.containsFVar y.fvarId!
-        let deps ← earlier.mapM fun y => return (← y.fvarId!.getDecl).userName
-        return (ty, ps, deps)
+        let low ← Lean.Compiler.LCNF.toImpureType
+          (← Lean.Compiler.LCNF.toMonoType (← Lean.Compiler.LCNF.toLCNFType raw))
+        return (ty, ps, low)
     if types.size != layout.fieldInfo.size then
       throwError "deriving LeanRepr: the layout of `{c}` has {layout.fieldInfo.size} fields, not {types.size}"
     let mut fields := #[]
@@ -164,7 +168,7 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
       fields := fields.push f
     return { name := c, cidx := info.cidx, size := info.size,
              scSize := 8 * info.usize + info.ssize, fields, params := types.map (·.2.1),
-             fieldDeps := types.map (·.2.2) }
+             lowered := types.map (·.2.2) }
 
 /-- `@C _ ... _ x₁ ... xₙ`, with `_` for the parameters and erased fields. -/
 def ctorPattern (indVal : InductiveVal) (c : Ctor) :
@@ -231,8 +235,6 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
     let implicits ← mkImplicitBinders argNames
     let implicits : Array (TSyntax ``Parser.Term.bracketedBinder) := implicits.map (⟨·.raw⟩)
     let cs ← ctors indVal
-    let paramIsType ← forallBoundedTelescope indVal.type indVal.numParams fun xs _ =>
-      xs.mapM fun x => return (← whnf (← inferType x)) == .sort 1
     -- The parameters the relevant fields' types mention (of the trivial
     -- structure's one field, for a trivial structure).
     let triv? ← hasTrivialImpureStructure? T
@@ -251,29 +253,42 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
     let v := mkIdent `v
     let x := mkIdent `x
     let root (s : String) := mkIdent (`_root_ ++ T ++ Name.mkSimple s)
-    -- A trivial structure is its field. The compiler lowers `T args` to
-    -- its field's type with the type arguments substituted, but erases
-    -- other arguments first, so a field type that depends on a parameter
-    -- outside `Type` (a value, or a type former) can lower to a boxed
-    -- object where the field's own instance says a scalar. Those are
-    -- rejected; otherwise the field's representation is the wrapper's.
+    -- A trivial structure is passed as its field's lowered type
+    -- (`toImpureType` of the field's type, as the compiler computes it
+    -- here, with the parameters open). Where that is a scalar, `repr` is
+    -- the field's `repr` at that C type; otherwise the wrapper is a
+    -- `lean_object *`, its field's box. Either way it is boxed as its
+    -- field. A field type that mentions a parameter and does not lower to
+    -- a scalar may lower differently at each instantiation (a field `α`
+    -- at `α := UInt64` is a `uint64_t`), which is not modelled: rejected.
     if let some info := triv? then
       let c := cs[0]!
-      for j in c.params[info.fieldIdx]! do
-        unless paramIsType[j]! do
-          throwError "deriving LeanRepr: `{T}` is a single-field structure whose field type depends on the parameter `{argNames[j]!.eraseMacroScopes}`, which is not in `Type`; the compiler erases it, and its lowered ABI is not modelled"
-      -- Likewise an earlier (erased) field: the compiler erases it too.
-      if let some y := c.fieldDeps[info.fieldIdx]![0]? then
-        throwError "deriving LeanRepr: `{T}` is a single-field structure whose field type depends on the erased field `{y.eraseMacroScopes}`; the compiler erases it, and its lowered ABI is not modelled"
+      let low := c.lowered[info.fieldIdx]!
+      let kind? : Option (TSyntax `term) ←
+        if low == irU8 then pure (some (← `(LeanFFI.ScalarKind.u8)))
+        else if low == irU16 then pure (some (← `(LeanFFI.ScalarKind.u16)))
+        else if low == irU32 then pure (some (← `(LeanFFI.ScalarKind.u32)))
+        else if low == irU64 || low == irUSize then pure (some (← `(LeanFFI.ScalarKind.u64)))
+        else if low == irF32 then pure (some (← `(LeanFFI.ScalarKind.f32)))
+        else if low == irF64 then pure (some (← `(LeanFFI.ScalarKind.f64)))
+        else pure none
+      if kind?.isNone then
+        unless low == irObject || low == irTObject || low == irTagged do
+          throwError "deriving LeanRepr: the field of the single-field structure `{T}` lowers to `{low}`, which is not supported"
+        if let some j := c.params[info.fieldIdx]![0]? then
+          throwError "deriving LeanRepr: `{T}` is a single-field structure whose field type mentions the parameter `{argNames[j]!.eraseMacroScopes}` and lowers to an object here; its ABI at each instantiation is not modelled"
       let (pat, vars) ← ctorPattern indVal c
       let f := vars[info.fieldIdx]!
+      let reprBody ← match kind? with
+        | some k => `(LeanFFI.LeanRepr.repr $H $f $v ∧ LeanFFI.AbiVal.HasKind $k $v)
+        | none => `(LeanFFI.ObjRepr (LeanFFI.LeanRepr.boxed $H $f) $v)
       let inst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanFFI.LeanRepr $tApp where
           Dom := fun $x => match $x:ident with | $pat => LeanFFI.LeanRepr.Dom $f
-          repr := fun $H $x $v => match $x:ident with | $pat => LeanFFI.LeanRepr.repr $H $f $v
+          repr := fun $H $x $v => match $x:ident with | $pat => $reprBody
           boxed := fun $H $x $w => match $x:ident with | $pat => LeanFFI.LeanRepr.boxed $H $f $w)
       let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanFFI.LeanReprDec $tApp where
           decRepr := fun $H $x $v => match $x:ident with
-            | $pat => inferInstanceAs (Decidable (LeanFFI.LeanRepr.repr $H $f $v))
+            | $pat => inferInstanceAs (Decidable $reprBody)
           decBoxed := fun $H $x $w => match $x:ident with
             | $pat => inferInstanceAs (Decidable (LeanFFI.LeanRepr.boxed $H $f $w)))
       return #[inst, dec]

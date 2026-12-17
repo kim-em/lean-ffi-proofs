@@ -83,6 +83,9 @@ def tree5Off : List Tree :=
 
 def meters (v : UInt64) (h : v ≠ 0xffffffffffffffff) : Meters := ⟨v, h⟩
 
+def noDep (v : UInt64) : NoDepW := ⟨True, v⟩
+def depWrap (v : UInt64) : DepWrap := ⟨True, rfl, v⟩
+
 end Derived
 
 structure DObj where
@@ -339,6 +342,16 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("derived_meters", holds (some (Derived.meters 5000 (by decide))),
     holds (some (Derived.meters 5001 (by decide)))),
   ("derived_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
+  -- a single-field structure lowered to `uint64_t`: the dumper boxed the
+  -- returned value; its `repr` is the `uint64_t`, not an object
+  ("derived_nodep", fun H w => decide (LeanRepr.boxed H (Derived.noDep 35) w) &&
+      decide (LeanRepr.repr H (Derived.noDep 35) (.u64 35)) &&
+      !decide (LeanRepr.repr H (Derived.noDep 35) (.obj w)),
+    fun H w => decide (LeanRepr.boxed H (Derived.noDep 36) w)),
+  -- one lowered to an object (Lean's code returned the boxed field)
+  ("derived_depwrap", fun H w => holds (Derived.depWrap 45) H w &&
+      !decide (LeanRepr.repr H (Derived.depWrap 45) (.u64 45)),
+    holds (Derived.depWrap 46)),
   ("cmp_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
   ("cmp_shapes", holds Derived.shapes5, holdsAny Derived.shapes5Off)
 ]

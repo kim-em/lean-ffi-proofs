@@ -28,7 +28,7 @@ theorem not_repr_red_u32 : ¬ LeanRepr.repr .empty Color.red (.u32 0) := nofun
 
 /-! ## Trivial structures are their field -/
 
-theorem repr_meters : LeanRepr.repr .empty (⟨5, by decide⟩ : Meters) (.u64 5) := rfl
+theorem repr_meters : LeanRepr.repr .empty (⟨5, by decide⟩ : Meters) (.u64 5) := ⟨rfl, trivial⟩
 #guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))])
   (⟨5, by decide⟩ : Meters) 0x1000)
 
@@ -147,22 +147,41 @@ abbrev Family : Bool → Type
   | true => UInt64
   | false => UInt8
 
-/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.W` is a single-field structure whose field type depends on the parameter `b`, which is not in `Type`; the compiler erases it, and its lowered ABI is not modelled -/
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.W` is a single-field structure whose field type mentions the parameter `b` and lowers to an object here; its ABI at each instantiation is not modelled -/
 #guard_msgs in
 structure W (b : Bool) where
   x : Family b
   deriving LeanRepr
 
-/-- A wrapper whose field type transports `UInt64` along an erased proof
-of an erased proposition: Lean passes it as a `lean_object *` (boxed),
-not as a `uint64_t`, so its ABI is not its field's. -/
-structure DepWrap where
-  p : Prop
-  h : True = p
-  x : @Eq.rec Prop True (fun _ _ => Type) UInt64 p h
+/-! ## Single-field structures take their field's lowered ABI
 
-/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.DepWrap` is a single-field structure whose field type depends on the erased field `p`; the compiler erases it, and its lowered ABI is not modelled -/
-#guard_msgs in deriving instance LeanRepr for DepWrap
+`DepWrap`'s field type does not reduce during lowering, so it is passed
+as a `lean_object *` even though its field's instance is `UInt64`'s;
+`NoDepW`'s does, so it is a `uint64_t`. -/
+
+def depWrap5 : DepWrap := ⟨True, rfl, (5 : UInt64)⟩
+def noDep5 : NoDepW := ⟨True, (5 : UInt64)⟩
+
+theorem depWrap_not_u64 : ¬ LeanRepr.repr .empty depWrap5 (.u64 5) := by decide
+theorem noDep_u64 : LeanRepr.repr .empty noDep5 (.u64 5) := by decide
+theorem noDep_not_obj (w : Nat) : ¬ LeanRepr.repr .empty noDep5 (.obj w) := by
+  rintro ⟨-, ⟨⟩⟩
+#guard decide (LeanRepr.repr (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))]) depWrap5 (.obj 0x1000))
+#guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 8, .ctor [] (leBytes 8 5)))]) noDep5 0x1000)
+
+/-- A wrapper whose field type mentions the parameter `α` and lowers to an
+object (the compiler cannot reduce the transport), with usable field
+instances: rejected, since its ABI at an instantiation is not modelled. -/
+structure NW (α : Type) where
+  h : Nonempty (UInt64 → Unit) = Nonempty (α → Unit)
+  x : @Eq.rec Prop (Nonempty (UInt64 → Unit)) (fun _ _ => Type) UInt64 (Nonempty (α → Unit)) h
+
+instance (q : Prop) (h : Nonempty (UInt64 → Unit) = q) :
+    LeanRepr (@Eq.rec Prop (Nonempty (UInt64 → Unit)) (fun _ _ => Type) UInt64 q h) :=
+  match q, h with | _, rfl => inferInstanceAs (LeanRepr UInt64)
+
+/-- error: deriving LeanRepr: `LeanFFICoreTests.Derive.NW` is a single-field structure whose field type mentions the parameter `α` and lowers to an object here; its ABI at each instantiation is not modelled -/
+#guard_msgs in deriving instance LeanRepr for NW
 
 /-! ## Recursion through a reducible alias, and phantom parameters -/
 
@@ -185,7 +204,7 @@ inductive Tagged (α : Type) where
   | b (s : String)
   deriving LeanRepr
 
-theorem marker_repr : LeanRepr.repr .empty (⟨3⟩ : Marker (Nat → Nat)) (.u32 3) := rfl
+theorem marker_repr : LeanRepr.repr .empty (⟨3⟩ : Marker (Nat → Nat)) (.u32 3) := ⟨rfl, trivial⟩
 #guard decide (LeanRepr.boxed (heap [(0x1000, (hdr 0 0 4, .ctor [] (leBytes 4 3)))])
   (Tagged.a 3 : Tagged (Nat → Nat)) 0x1000)
 

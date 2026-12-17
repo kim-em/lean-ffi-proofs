@@ -97,4 +97,29 @@ instance (H : LeanHeap) (w tag numObjs scSize : Nat) (P : List Nat → List UInt
     [∀ objs sc, Decidable (P objs sc)] : Decidable (CtorObjAt H w tag numObjs scSize P) :=
   decidable_of_iff _ ctorObjAt_iff.symm
 
+/-! ## Single-field structures
+
+The compiler passes a single-field structure as its field's lowered type
+(`toImpureType` of the field's type). Where that is a scalar, the
+wrapper is that C scalar; otherwise it is a `lean_object *`. -/
+
+/-- The ABI value is of kind `k`. -/
+def AbiVal.HasKind : ScalarKind → AbiVal → Prop
+  | .u8, .u8 _ | .u16, .u16 _ | .u32, .u32 _ | .u64, .u64 _ | .f32, .f32 _ | .f64, .f64 _ => True
+  | _, _ => False
+
+instance (k : ScalarKind) (v : AbiVal) : Decidable (v.HasKind k) := by
+  cases k <;> cases v <;> unfold AbiVal.HasKind <;> infer_instance
+
+/-- `v` is a `lean_object *` word satisfying `b`: how a value passed as an
+object is represented, given how it is boxed. -/
+def ObjRepr (b : Nat → Prop) (v : AbiVal) : Prop := ∃ w, v = .obj w ∧ b w
+
+instance (b : Nat → Prop) [DecidablePred b] (v : AbiVal) : Decidable (ObjRepr b v) :=
+  match v with
+  | .obj w =>
+    if h : b w then isTrue ⟨w, rfl, h⟩
+    else isFalse (by rintro ⟨w', h1, h2⟩; cases h1; exact h h2)
+  | .u8 _ | .u16 _ | .u32 _ | .u64 _ | .f32 _ | .f64 _ => isFalse (by rintro ⟨_, h, _⟩; cases h)
+
 end LeanFFI
