@@ -162,6 +162,12 @@ premises at the image level:
     live machine entry state matches a source call rests on that
     compiler following the SysV ABI for the checked prototype
     (`verified_extern` lists the same premise);
+  - the live heap correspondence: that the bytes behind the argument
+    pointers, and the rest of the shared memory, match the source's
+    shared-memory snapshot after the call-in's memory operations. The
+    ABI premise covers registers and addresses, not those bytes, so a
+    checked prototype and a coverage proof are not a proof about the
+    live caller's memory (`verified_extern` lists the same premise);
   - an environment (Lean's runtime and the host) that makes progress
     and keeps its contracts.
 
@@ -680,6 +686,14 @@ milestone named.
   increment moves the count to the threshold, a second drop skips its
   write, then the first commits), leaving one count of slack with no
   transfer pending; how the ledger records the skipped drop.
+- Milestone 5 (RC ledger): ownership transfers that write no count
+  (`lean_copy_expand_array` copies an exclusive array's MT child pointer
+  and then frees the old array, so both arrays hold the pointer between
+  the copy and the free); how the ledger records them, in the invariant
+  used at milestone 4's entry and in milestone 5's interference.
+- Milestone 2 (intake test): pin the role of the tested header roots, so
+  that the manifest classifies `lean.h`'s occurrence as a system header
+  and the subset test prunes unreferenced bodies.
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
 
@@ -796,16 +810,16 @@ Phases are those of the four-repository plan, shared with
      accesses an atomic member (`lean_thunk_get`'s read of `m_value`),
      so the atomic-member gate is exercised, and calls `lean.h`'s
      float min and max explicitly. Clang's `<stdatomic.h>` expands to the
-     `__c11_atomic_*` builtins, so their support in the frontend is a
-     milestone 2 dependency too (a `[from lean-ffi-proofs]` request;
-     the frontend's atomic AST names the generic functions and GCC's
-     `__atomic_*` and `__sync_*` families). `lean_is_scalar` and
+     `__c11_atomic_*` builtins, which the frontend already elaborates
+     into its generic atomic nodes (`lean-c-frontend`'s `docs/AST.md`);
+     the pinned-header fixture checks that, and the compiler's atomic
+     intake and member gates stay dependencies. `lean_is_scalar` and
      `lean_unbox` cast `lean_object *` to `size_t`; `lean_sarray_size`
      and `lean_string_size` cast `lean_object *` to other struct-pointer
      types, which compiler PR #221 (a pending slice) adds, a dependency
      of the borrowed-read intake test (a `const char *` result such as
-     `lean_string_cstr`'s needs qualified pointee types, which #221
-     does not add, tracked separately); and milestone 3's
+     `lean_string_cstr`'s is admitted by the merged compiler PR #222,
+     which the compiler pin must include); and milestone 3's
      `lean_box` casts a tagged integer back to a pointer, which
      `Slice.checkConv` refuses today; their verified intake and lowering
      is a compiler dependency of milestones 2 and 3 (a
@@ -836,7 +850,12 @@ Phases are those of the four-repository plan, shared with
        allocations alone do not cover them.
      The proofs above stand, but their coverage proofs, and so binding,
      wait on both in the compiler (two `[from lean-ffi-proofs]`
-     requests). This milestone's exit is the proofs; its completion does
+     requests). The image-resident case needs checked coverage of local
+     backing objects too: `EmitC` emits a literal's backing object as a
+     local `static const`, which the compiler's foreign image inventory
+     (global and weak definitions) does not list, so the bridge covers
+     local definitions, or the address ranges that hold them, and is
+     tested with an emitted Lean literal. This milestone's exit is the proofs; its completion does
      not unblock binding, and `verified_extern` lists both compiler
      changes among its own dependencies.
 3. **Allocation and object results** (phase 3).
@@ -878,14 +897,21 @@ Phases are those of the four-repository plan, shared with
      condition of the guarantee (*The trust story*), and under it the
      all-input exit holds. `rc_balance` closes every RC goal of the
      milestone's examples without manual arithmetic.
+   - Needs: the allocation-complete trace on successful return (*The
+     statement*) in the compiler's source theorem, since the `reuses`
+     proof needs it (an allocate-and-free pair leaves the same final heap
+     and `AllocView` as an allocation-free call). Only the image-side
+     transport of that evidence is deferred, as above.
 5. **Shared, persistent and big objects; closures** (phase 5).
    - Multi-threaded and persistent objects under the relaxed-atomic RC
      mode, with `lean-verified-c-compiler` milestone 10 replacing the
      concurrency assumption.
    - Needs: the relaxed-atomic RC change in a Lean release; the
-     compiler's concurrency fragment extended to relaxed loads, stores
-     and RMWs (it names sequentially consistent, release and acquire
-     orders today; a `[from lean-ffi-proofs]` request); and an
+     compiler's milestone 10 concurrency fragment, whose design already
+     includes relaxed and acquire-release operations and ordered foreign
+     loads, stores and RMWs (`docs/design/CONCURRENCY.md` there), landed,
+     with the concurrent per-call theorem below preserving that
+     evidence; and an
      interference argument, stated here, that the runtime and other
      threads preserve the heap invariant. A refinement theorem alone
      does not give that. Also a concurrent per-call image guarantee:
@@ -943,7 +969,14 @@ Phases are those of the four-repository plan, shared with
    - A concurrent theorem form, its own head next to `LeanCImplementsAll`
      (which wraps the sequential theorem), stating the interference-aware
      ownership and frame conditions over the same `FrozenUnits`, symbol
-     and spec, so that `verified_extern` can register and accept it.
+     and spec, so that `verified_extern` can register and accept it. A
+     certificate for one extern does not make the linked C program race
+     free (two calls of a sequential-only extern can race on its
+     `static` while the certified one runs), so the milestone's image
+     theorem has an explicit linked-image premise, as `verified_extern`
+     states: every entry into the units that can overlap another call
+     has a concurrent certificate, and sequential-only entries do not
+     overlap any call.
    - Big `Nat`/`Int` through runtime contracts; closures, thunks and
      tasks through a heap interpretation. The checked prototype of
      `lean_initialize_runtime_module`, which EmitC declares without a
