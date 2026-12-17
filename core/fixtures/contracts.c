@@ -16,8 +16,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         block is one just freed after being filled with 0xff (1), so that
         a zero last word shows the zeroing write
   small SZ CSSZ         lean_alloc_small_object_core(SZ): m_cs_sz
-  object SZ CSSZ REUSED lean_alloc_object(SZ): m_cs_sz, and whether the
-                        block was just freed after being filled with 0xff
+  object SZ CSSZ        lean_alloc_object(SZ): m_cs_sz
   incscalar W           lean_inc on the tagged scalar W returned (the
                         `Inc` contract's no-op arm)
 */
@@ -26,6 +25,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <limits.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 void lean_initialize_runtime_module(void);
 
@@ -100,14 +100,15 @@ int main(void) {
         lean_object *o = lean_alloc_small_object_core(smalls[i]);
         printf("small %x %x\n", smalls[i], o->m_cs_sz);
     }
+    /* lean_alloc_object(sz) is mi_malloc plus m_cs_sz = 0. The fixture
+       checks the field's value only: it cannot tell that write apart
+       from mi_malloc's own, because mimalloc clears a block's first word
+       (its free-list link, which covers m_cs_sz) whenever it hands the
+       block out, so every mi_malloc block already reads m_cs_sz = 0. */
     static const size_t objects[] = {8, 24, 31, 100, 4096, 70000};
     for (size_t i = 0; i < sizeof objects / sizeof objects[0]; i++) {
-        void *poisoned = mi_malloc(objects[i]);
-        memset(poisoned, 0xff, objects[i]);
-        uintptr_t was = (uintptr_t)poisoned;
-        mi_free(poisoned);
         lean_object *o = lean_alloc_object(objects[i]);
-        printf("object %zx %x %d\n", objects[i], o->m_cs_sz, (uintptr_t)o == was);
+        printf("object %zx %x\n", objects[i], o->m_cs_sz);
     }
     static const size_t scalars[] = {1, 11, 0xffffffffffffffffULL};
     for (size_t i = 0; i < sizeof scalars / sizeof scalars[0]; i++) {

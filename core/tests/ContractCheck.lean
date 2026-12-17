@@ -59,8 +59,10 @@ def checkLine (line : String) : Option String :=
   | ["small", sz, cs] =>
     if (hexVal sz).map smallObjectCsSz == hexVal cs && (hexVal sz).isSome then none
     else some s!"small {sz}: m_cs_sz {cs}"
-  | ["object", sz, cs, _] =>
-    if hexVal cs == some objectCsSz then none else some s!"object {sz}: m_cs_sz {cs}"
+  | ["object", sz, cs] =>
+    match hexVal sz, hexVal cs with
+    | some _, some cs => if cs == objectCsSz then none else some s!"object {sz}: m_cs_sz {cs}"
+    | _, _ => some s!"bad line {line}"
   | ["incscalar", w] =>
     match hexVal w with
     | some w => if decide (IsScalar w) then none else some s!"incscalar {w}: not a tagged scalar"
@@ -86,9 +88,8 @@ def coverage (lines : List String) : List String := Id.run do
     | _ => false
   if (poisoned true).isEmpty then bad := bad ++ ["no small padded constructor in reused poisoned storage"]
   if (poisoned false).isEmpty then bad := bad ++ ["no large padded constructor in reused poisoned storage"]
-  let objs := lines.filter fun l => l.startsWith "object " && l.endsWith " 1"
-  if objs.isEmpty then bad := bad ++ ["no lean_alloc_object in reused poisoned storage"]
-  if count "incscalar" < 3 then bad := bad ++ ["too few incscalar records"]
+  for w in ["1", "b", "ffffffffffffffff"] do
+    unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad
 
 def main (args : List String) : IO UInt32 := do

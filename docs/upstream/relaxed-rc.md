@@ -27,7 +27,8 @@ behaviour, so the theorem says nothing about it, and lean-ffi-proofs
 cannot discharge its multi-threaded-object assumption (PLAN.md,
 *Concurrency, and the upstream proposal*) through `lean.h`'s own RC
 code. If every access to `m_rc` is atomic, even relaxed, the program
-has no data races in the C11 sense, and the theorem applies.
+has no data races in the C11 sense (under the implementation assumption
+about the atomic cast stated below), and the theorem applies.
 
 ## Design
 
@@ -90,18 +91,19 @@ has no data races in the C11 sense, and the theorem applies.
   result is the same, and TSan still sees no race.
 - Not chosen: declaring `m_rc` as `_Atomic(int)`. That changes the type
   of a public struct field, one that FFI code and the runtime initialise
-  directly. The cast is existing practice in `lean.h`. It does assume `_Atomic(int)` has the size and alignment
-  of `int` (C11 6.2.5p27 does not promise this). In C++ it is weaker
-  still: casting `&o->m_rc` to `std::atomic<int>*` does not create a
-  `std::atomic<int>` object there, so the standard gives the access no
-  meaning, and it works only because GCC and Clang lay out and implement
-  `std::atomic<int>` as a plain `int` with atomic instructions. C++20
-  `std::atomic_ref<int>` would be the conforming spelling, but `lean.h`
-  is also included by pre-C++20 FFI code. The data-race freedom
-  argued above is therefore a property of the C11 header under the size
-  and alignment assumption, and of the C++ header only through that
-  compiler behaviour, exactly as for the multi-threaded path today.
-  lean-ffi-proofs' C proofs use the C11 header.
+  directly. The cast is existing practice in `lean.h`, but ISO C11
+  does not make it valid by itself. `_Atomic(int)` need not have the
+  size, alignment or representation of `int` (6.2.5p27), and accessing an
+  `int` object through an `_Atomic(int)` lvalue is outside the aliasing
+  rules (6.5p7). In C++, casting `&o->m_rc` to `std::atomic<int>*` does
+  not create a `std::atomic<int>` object. C++20 `std::atomic_ref<int>`
+  would be the conforming spelling, but `lean.h` is also included by
+  pre-C++20 FFI code. So data-race freedom holds under an implementation
+  assumption, the same one the multi-threaded path relies on today: the
+  compiler (GCC, Clang) gives `_Atomic(int)` the layout of `int` and
+  treats atomic accesses through the cast pointer as atomic accesses to
+  the object. lean-ffi-proofs' C proofs use the C11 header, and the C
+  semantics they are proved in must support that assumption.
 
 After the patch, every access to `m_rc` in `lean.h` is atomic. That
 includes header initialisation (`lean_set_st_header`,
