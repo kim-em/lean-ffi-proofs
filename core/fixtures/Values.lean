@@ -42,6 +42,12 @@ Each export takes an argument so that it stays a function.
 @[export lean_fx_bool] def mkBool (n : Nat) : Option Bool := some (n % 2 == 1)
 @[export lean_fx_closure] def mkClosure (n : Nat) : Option (Nat → Nat) := some fun x => x + n
 @[export lean_fx_thunk] def mkThunk (n : Nat) : Thunk Nat := Thunk.mk fun _ => n + 1
+@[export lean_fx_task] def mkTask (n : Nat) : Task Nat := .pure (n + 1)
+-- Big numbers: a sum computed at run time, a negative `Int` below
+-- `INT_MIN`, and closed big literals among small values.
+@[export lean_fx_bignat] def mkBigNat (n : Nat) : Nat := 2 ^ 100 + n
+@[export lean_fx_bigint] def mkBigInt (n : Nat) : Int := -(2 ^ 70 : Int) - n
+@[export lean_fx_bignat_list] def mkBigNatList (n : Nat) : List Nat := [2 ^ 64, n - 2, 2 ^ 128]
 
 /-! User inductives for `deriving LeanRepr` (`tests/LeanFFICoreTests/DeriveTypes.lean`,
 whose copy of this block `scripts/fixtures.sh` checks is identical). -/

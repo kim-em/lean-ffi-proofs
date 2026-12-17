@@ -132,7 +132,7 @@ def arrObj : Obj := (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 3 [1, 2, 3])
 
 def thunkHeap : List (Nat × Obj) :=
   [(0x40, (⟨2, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x80])),
-   (0x80, (⟨1, 0, 1, Layout.tagClosure⟩, .sealed .closure 32 [0xC0])),
+   (0x80, (⟨1, 0, 1, Layout.tagClosure⟩, .closure 0x1000 2 [0xC0])),
    (0xC0, arrObj)]
 
 /-- The heap is a valid encodable heap: the closure is well formed. -/

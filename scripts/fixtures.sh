@@ -171,8 +171,21 @@ def scalar(b):
     return b[:108] + "c9" + b[110:]
 mutate("scalar", "derived_rec", scalar)
 mutate("rc-only", "ba_bytes", lambda b: "05" + b[2:])
+# A big number's limbs (in GMP's block, outside its extent): a flipped
+# limb byte, and an extra zero limb (an unnormalized value).
+def limbs(name, fixture, f):
+    out, cur, done = [], None, False
+    for l in lines:
+        if l.startswith("fixture"): cur = l.split()[1]
+        if not done and l.startswith("limbs") and cur == fixture:
+            p = l.split(); p[2] = f(p[2]); l = " ".join(p); done = True
+        out.append(l)
+    assert done, fixture
+    open(f"{work}/mut-{name}.txt", "w").write("\n".join(out))
+limbs("limb", "nat_big_cstr", lambda b: b[:-2] + "%02x" % (int(b[-2:], 16) ^ 1))
+limbs("toplimb", "nat_big_u64", lambda b: b + "00" * 8)
 PY
-for m in payload size cssz pointer tag rec-tag nul scalar; do
+for m in payload size cssz pointer tag rec-tag nul scalar limb toplimb; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi

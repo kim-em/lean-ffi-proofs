@@ -88,7 +88,7 @@ instance (tag numObjs scSize : Nat) (P : List Nat → List UInt8 → Prop)
     [∀ objs sc, Decidable (P objs sc)] : DecidablePred (QCtorObj tag numObjs scSize P) :=
   fun o => match o with
   | (_, .ctor ..) => inferInstanceAs (Decidable (_ ∧ _))
-  | (_, .array ..) | (_, .sarray ..) | (_, .string ..) | (_, .sealed ..) => isFalse id
+  | (_, .array ..) | (_, .sarray ..) | (_, .string ..) | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => isFalse id
 
 theorem ctorObjAt_iff {H : LeanHeap} {w tag numObjs scSize : Nat}
     {P : List Nat → List UInt8 → Prop} :

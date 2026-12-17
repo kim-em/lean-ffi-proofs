@@ -370,11 +370,12 @@ def OwnsRef (V : AllocView) (ext own : Nat → Nat) (p : Nat) : Prop :=
 free passes a size back, its block was allocated with the size the free
 derives from the header: the extent, for `lean_dealloc` of arrays,
 scalar arrays, strings and closures (object.cpp:266-284, 385-407).
-Constructors, thunks and refs are freed by `lean_free_small_object`
+Constructors, big numbers (after `~mpz` frees their limbs in GMP's
+private block), thunks and refs are freed by `lean_free_small_object`
 (`mi_free`, no size). -/
 def AllocBacked (V : AllocView) (c : Nat) (o : Obj) : Prop :=
   match o.2 with
-  | .ctor .. | .sealed .thunk .. | .sealed .ref .. => ∃ n, (c, n) ∈ V.blocks
+  | .ctor .. | .mpz .. | .sealed .thunk .. | .sealed .ref .. => ∃ n, (c, n) ∈ V.blocks
   | _ => (c, o.extent) ∈ V.blocks
 
 /-- The deletion worklist links objects through their headers' low six
@@ -390,13 +391,16 @@ free, an object reachable from `a` with a tracked count, is
 allocator-backed with its allocation size (`AllocBacked`: a header
 built in a stack block, or a compacted or image-resident object, is
 never freed: those have count 0 or are excluded here) at a packable
-address. Every object of an encoded heap has a supported tag
-(`Encodes` admits no task, promise, external object or big number), so
-the deletion never runs a finalizer. -/
+address, and is not a task. Every object of an encoded heap has a
+supported tag (`Encodes` admits no promise or external object, and
+only completed tasks), so the deletion never runs a finalizer. A
+completed task's deletion (`deactivate_task`, object.cpp:1081-1093)
+takes the task manager's mutex and drops its value by a nested
+`lean_dec`, not through the worklist, so it is outside the domain. -/
 def DropPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
   OwnsRef V ext own a ∧ V.heap.Live a ∧
   ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
-    AllocBacked V c o ∧ Packable c
+    AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
 
 /-- `lean_dec_ref(o)` (lean.h:741-747) on a live object, including the
 freeing path through `lean_dec_ref_cold`; `lean_dec` on an object. -/
@@ -418,9 +422,12 @@ def DecRefColdPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
 contracted for: scalar arrays, strings and arrays, freed by
 `lean_dealloc` with the size their header and capacity give (their
 extent), and constructors, freed by `lean_free_small_object` (lean.h:594,
-`mi_free` without a size). Closures follow with milestone 5. -/
+`mi_free` without a size); and, from milestone 5, closures, freed by
+`lean_dealloc` with `lean_closure_byte_size` (their extent), and big
+numbers, whose limbs `~mpz` returns to GMP (runtime-private memory)
+before `lean_free_small_object`. -/
 def FreeObjectKind : ObjBody → Prop
-  | .ctor .. | .array .. | .sarray .. | .string .. => True
+  | .ctor .. | .array .. | .sarray .. | .string .. | .closure .. | .mpz .. => True
   | .sealed .. => False
 
 /-- The right to free the object at `p`: the invocation owns a

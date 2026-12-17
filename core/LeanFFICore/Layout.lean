@@ -69,6 +69,29 @@ def offLength : Nat := 24
 /-- `lean_string_object.m_data`. -/
 def stringDataOff : Nat := 32
 
+/-- `lean_closure_object` (lean.h:251-257): `m_fun` follows the header,
+then the 16-bit `m_arity` and `m_num_fixed`, padding, and `m_objs`. -/
+def offFun : Nat := 8
+def offArity : Nat := 16
+def offNumFixed : Nat := 18
+def closureObjsOff : Nat := 24
+/-- `LEAN_CLOSURE_MAX_ARGS` (lean.h:48): `lean_apply_*` passes at most
+this many arguments in registers; a function of larger arity takes them
+as an array (`apply.cpp`). -/
+def closureMaxArgs : Nat := 16
+
+/-- `mpz_object` (`src/runtime/object.h`, v4.37.0, with `LEAN_USE_GMP`,
+as the toolchain's runtime is built): the header, then GMP's
+`__mpz_struct` (`gmp.h`): `int _mp_alloc` at 8, `int _mp_size` at 12,
+`mp_limb_t * _mp_d` at 16; 24 bytes, as `alloc_mpz` allocates
+(`lean_alloc_small_object(sizeof(mpz_object))`). A limb is 64 bits. In
+v4.38.0-rc1 the tag is unused and big numbers are scalar arrays. -/
+def offMpzAlloc : Nat := 8
+def offMpzSize : Nat := 12
+def offMpzD : Nat := 16
+def mpzObjSize : Nat := 24
+def limbBits : Nat := 64
+
 /-- `LEAN_LINEAR_MARK_MASK` (lean.h:249), the linearity marker in
 `m_other` of arrays, scalar arrays and strings. -/
 def linearMarkMask : Nat := 0x80

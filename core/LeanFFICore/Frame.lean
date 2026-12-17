@@ -54,13 +54,16 @@ theorem Obj.extent_ge {o : Obj} (hwf : o.WF) : 8 ≤ o.extent := by
   | array => simp only [Obj.extent, Layout.arrayDataOff]; omega
   | sarray => simp only [Obj.extent, Layout.sarrayDataOff]; omega
   | string => simp only [Obj.extent, Layout.stringDataOff]; omega
+  | mpz size =>
+    simp only [Obj.WF] at hwf
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hk⟩ := hwf
+    simp only [Obj.extent, Layout.mpzObjSize] at hk ⊢; omega
+  | closure => simp only [Obj.extent, Layout.closureObjsOff]; omega
   | sealed k size fs =>
     simp only [Obj.WF] at hwf
-    obtain ⟨-, -, -, -, -, -, -, -, hk⟩ := hwf
+    obtain ⟨-, -, -, -, -, -, -, -, hk, -⟩ := hwf
     simp only [Obj.extent]
-    by_cases hc : k = .closure
-    · subst hc; simp only [OpaqueKind.fixedSize] at hk; simp at hk; omega
-    · rw [ite_eq_right_of_eq_false _ _ (eq_false hc)] at hk; cases k <;> simp_all [OpaqueKind.fixedSize]
+    cases k <;> simp_all [OpaqueKind.fixedSize]
 
 set_option linter.unusedSimpArgs false in
 /-- A body reads only the bytes after the header, inside the extent. -/
@@ -98,19 +101,37 @@ theorem BodyAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hwf : o.WF)
     simp only [Obj.extent, Layout.arrayDataOff, Layout.sarrayDataOff, Layout.stringDataOff, Layout.offSize, Layout.offCapacity, Layout.offLength, Layout.stringDataOff] at hag h1 h2 h3 h4 hw ⊢
     exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
       h3.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h4.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega)⟩
+  | mpz size alloc d v =>
+    simp only [BodyAt] at hbody ⊢
+    obtain ⟨h1, h2, h3⟩ := hbody
+    simp only [Layout.mpzObjSize] at hw
+    simp only [Obj.extent] at hag
+    simp only [Layout.offMpzAlloc, Layout.offMpzSize, Layout.offMpzD] at h1 h2 h3 ⊢
+    exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega),
+      h2.frameOff8 hag (by omega) (by simp only [i32Bytes, leBytes_length]; omega),
+      h3.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega)⟩
+  | closure fn ar fs =>
+    simp only [BodyAt] at hbody ⊢
+    obtain ⟨h1, h2, h3, h4⟩ := hbody
+    simp only [Obj.extent, Layout.closureObjsOff] at hag
+    simp only [Layout.offFun, Layout.offArity, Layout.offNumFixed, Layout.closureObjsOff] at h1 h2 h3 h4 ⊢
+    exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega),
+      h2.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega),
+      h3.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega),
+      h4.frameOff8 hag (by omega) (by simp only [WordsAt, wordBytes_length]; omega)⟩
   | sealed k size fs =>
     cases k with
-    | closure =>
+    | external => simp only [BodyAt] at hbody
+    | task =>
       simp only [BodyAt] at hbody ⊢
       obtain ⟨h1, h2⟩ := hbody
-      simp only [↓reduceIte, OpaqueKind.fixedSize] at hw
+      simp only [OpaqueKind.fixedSize, OpaqueKind.slots] at hw
       simp only [Obj.extent] at hag
-      exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
-        h2.frameOff8 hag (by omega) (by simp only [WordsAt, wordBytes_length]; omega)⟩
-    | mpz | task | external => simp only [BodyAt] at hbody
+      exact ⟨h1.frameOff8 hag (by omega) (by simp only [WordsAt, wordBytes_length]; omega),
+        h2.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega)⟩
     | thunk | ref =>
       simp only [BodyAt] at hbody ⊢
-      simp only [reduceCtorEq, ↓reduceIte, OpaqueKind.fixedSize, OpaqueKind.slots] at hw
+      simp only [OpaqueKind.fixedSize, OpaqueKind.slots] at hw
       simp only [Obj.extent] at hag
       exact hbody.frameOff8 hag (by omega) (by simp only [WordsAt, wordBytes_length]; omega)
 

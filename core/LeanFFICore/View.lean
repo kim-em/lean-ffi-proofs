@@ -90,10 +90,12 @@ under the ownership discipline of the module docstring.
   `Option` reads. A boxed `UInt64`, `USize` or `Float` (`BoxedBytes`) is
   one, so the footprint of an array's elements includes the eight
   payload bytes of each box.
-- An opaque object: nothing. A thunk's slots, a ref's value and a task's
-  value change while they are shared. A closure's fields do not, but no
-  representation reads them. Big numbers, tasks and external objects are
-  not encoded at all (`BodyAt`).
+- A big number, a closure or an opaque object: nothing. A thunk's
+  slots, a ref's value and a task's value change while they are shared.
+  A big number's struct and a closure's fields do not, but no
+  representation reads them as bytes (a big number's value is read only
+  through the runtime's big-number functions, and a closure's through
+  `lean_apply_*`). External objects are not encoded at all (`BodyAt`).
 
 No header byte is part of a footprint (`asm_extern` reads none): `m_rc`
 changes while an object is shared, and the representations read
@@ -108,7 +110,7 @@ def Obj.footprint : Obj → List (Nat × List UInt8)
   | (_, .string _ length data) =>
     [(Layout.offSize, leBytes 8 (data.length + 1)), (Layout.offLength, leBytes 8 length),
       (Layout.stringDataOff, data)]
-  | (_, .sealed ..) => []
+  | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => []
 
 /-- The stable edges of a body: a constructor's object fields and an
 array's elements, which change only while the object is exclusive. Not
@@ -213,7 +215,7 @@ theorem ObjAt.footAt {a : Nat} {o : Obj} (h : ObjAt rd a o) : FootAt rd a o := b
     · exact h1
     · exact h3
     · exact (BytesAt.append.mp h4).1
-  | sealed => simp [Obj.footprint] at hs
+  | mpz | closure | sealed => simp [Obj.footprint] at hs
 
 
 /-! ## Reachability -/
@@ -589,10 +591,10 @@ every object of `l`, so a finite heap that is well formed, closed and
 disjoint is encoded (`encodes_ofList_exists`), and a view of it needs
 only the reachable footprints (`encodesView_ofList_iff`). -/
 
-/-- An object `Encodes` can hold: not a big number, a task or an
-external object (`BodyAt`). -/
+/-- An object `Encodes` can hold: not an external object (`BodyAt`).
+A task is encodable; `ObjAt` holds of it only when it is completed. -/
 def Obj.Encodable : Obj → Prop
-  | (_, .sealed .mpz _ _) | (_, .sealed .task _ _) | (_, .sealed .external _ _) => False
+  | (_, .sealed .external _ _) => False
   | _ => True
 
 instance (o : Obj) : Decidable o.Encodable := by
@@ -612,9 +614,12 @@ def Obj.encode : Obj → List UInt8
   | (h, .string cap length data) =>
     hdrBytes h ++ (leBytes 8 (data.length + 1) ++ (leBytes 8 cap ++ (leBytes 8 length ++
       (data ++ [0]))))
-  | (h, .sealed .closure _ fields) =>
-    hdrBytes h ++ (List.replicate 10 0 ++ (leBytes 2 fields.length ++
-      (List.replicate 4 0 ++ wordBytes fields)))
+  | (h, .mpz _ alloc d value) =>
+    hdrBytes h ++ (leBytes 4 alloc ++ (i32Bytes (mpzSize value) ++ leBytes 8 d))
+  | (h, .closure fn arity fixed) =>
+    hdrBytes h ++ (leBytes 8 fn ++ (leBytes 2 arity ++ (leBytes 2 fixed.length ++
+      (List.replicate 4 0 ++ wordBytes fixed))))
+  | (h, .sealed .task _ fields) => hdrBytes h ++ (wordBytes fields ++ leBytes 8 0)
   | (h, .sealed _ _ fields) => hdrBytes h ++ wordBytes fields
 
 theorem BytesAt.addr {a b : Nat} {bs : List UInt8} (h : BytesAt rd a bs) (e : a = b) :
@@ -643,6 +648,14 @@ theorem Obj.encode_length_le {o : Obj} (hwf : o.WF) : o.encode.length ≤ o.exte
   | string cap len data =>
     simp only [Obj.encode, Obj.extent, List.length_append, hdrBytes_length, leBytes_length,
       List.length_cons, List.length_nil, Layout.stringDataOff] at hw ⊢
+    omega
+  | mpz size alloc d v =>
+    simp only [Obj.encode, Obj.extent, List.length_append, hdrBytes_length, leBytes_length,
+      i32Bytes, Layout.mpzObjSize] at hw ⊢
+    omega
+  | closure fn ar fs =>
+    simp only [Obj.encode, Obj.extent, List.length_append, hdrBytes_length, leBytes_length,
+      wordBytes_length, List.length_replicate, Layout.closureObjsOff]
     omega
   | sealed k size fs =>
     cases k <;>
@@ -676,17 +689,29 @@ theorem ObjAt.of_encode {a : Nat} {o : Obj} (hok : ObjAddrOK a o.extent) (hwf : 
     exact ⟨h1, h2, h3.addr (by simp only [Layout.offCapacity]),
       h4.addr (by simp only [Layout.offLength]),
       (BytesAt.append.mpr h5).addr (by simp only [Layout.stringDataOff])⟩
+  | mpz size alloc d v =>
+    simp only [Obj.encode, BytesAt.append, hdrBytes_length, leBytes_length, i32Bytes] at h
+    obtain ⟨h1, h2, h3, h4⟩ := h
+    exact ⟨h1, h2.addr (by simp only [Layout.offMpzAlloc]),
+      h3.addr (by simp only [Layout.offMpzSize]), h4.addr (by simp only [Layout.offMpzD])⟩
+  | closure fn ar fs =>
+    simp only [Obj.encode, BytesAt.append, hdrBytes_length, leBytes_length,
+      List.length_replicate] at h
+    obtain ⟨h1, h2, h3, h4, -, h6⟩ := h
+    exact ⟨h1, h2.addr (by simp only [Layout.offFun]), h3.addr (by simp only [Layout.offArity]),
+      h4.addr (by simp only [Layout.offNumFixed]), h6.addr (by simp only [Layout.closureObjsOff])⟩
   | sealed k size fs =>
     cases k with
-    | closure =>
-      simp only [Obj.encode, BytesAt.append, hdrBytes_length, leBytes_length,
-        List.length_replicate] at h
-      obtain ⟨h1, -, h3, -, h5⟩ := h
-      exact ⟨h1, h3.addr (by omega), h5.addr (by omega)⟩
     | thunk | ref =>
       simp only [Obj.encode, BytesAt.append, hdrBytes_length] at h
       exact h
-    | mpz | task | external => exact absurd hen id
+    | task =>
+      simp only [Obj.encode, BytesAt.append, hdrBytes_length, wordBytes_length] at h
+      obtain ⟨h1, h2, h3⟩ := h
+      simp only [Obj.WF, OpaqueKind.slots] at hwf
+      refine ⟨h1, h2, h3.addr ?_⟩
+      omega
+    | external => exact absurd hen id
 
 /-- The reader of a finite heap: at each address, the byte of the first
 object of `l` whose bytes cover it. -/
@@ -725,8 +750,8 @@ theorem ObjAt.encodable {a : Nat} {o : Obj} (h : ObjAt rd a o) : o.Encodable := 
   obtain ⟨-, -, -, hb⟩ := h
   obtain ⟨hd, b⟩ := o
   cases b with
-  | sealed k _ _ => cases k <;> first | trivial | exact hb.elim
-  | _ => trivial
+  | sealed k _ _ => cases k <;> simp_all [Obj.Encodable, BodyAt]
+  | _ => simp [Obj.Encodable]
 
 /-- A finite heap that some reader encodes, as checks over its list:
 its objects are well formed and encodable, and the heap is closed and
