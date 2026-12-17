@@ -13,11 +13,92 @@ It has two Lake packages, in the directories `core/` and `c/`:
 - `leanffi_c` (in `c/`) holds the C-side proofs: `LeanEnv`, the `lean.h` specification library, `rc_balance` and
   `LeanCImplements`.
 
-**Status: milestone 1 in progress.** `core` builds alone. See [PLAN.md](PLAN.md) and
-[STATUS.md](STATUS.md).
+**Status.** `core` covers milestones 2 and 3:
+- the heap encoding;
+- `LeanRepr` for the common types, with `deriving LeanRepr`;
+- the RC primitives and discipline;
+- allocation and count-update contracts, checked against the runtime;
+- the footprint-only view that `asm_extern` uses.
 
-To build and check everything CI checks: `scripts/check.sh`. It builds `core`
-and its tests, checks every declaration's axioms, and audits the sources.
+Milestones 4 and 5 (`core` parts) are in review. `c` waits on
+`lean-verified-c-compiler`'s C-level milestone 14. See [PLAN.md](PLAN.md)
+and [STATUS.md](STATUS.md).
+
+## Checking
+
+`scripts/check.sh` runs everything CI runs:
+- builds `core` and its tests;
+- checks every declaration's axioms (`#check_axioms_under`; only the
+  three standard axioms, no `opaque`, `@[extern]` or `@[implemented_by]`
+  under the package prefixes);
+- runs the fixtures and their self-tests;
+- audits the sources for forbidden constructs.
+
+### The runtime fixtures
+
+`scripts/fixtures.sh` runs only the fixtures, which check the trusted
+definitions against the real runtime of the pinned toolchain
+(`core/lean-toolchain`).
+
+**Encoding fixtures.**
+- `core/fixtures/Values.lean` is compiled with `lean -c`.
+- `core/fixtures/dump.c` dumps the salient bytes of values built by the
+  runtime, by Lean's compiled code, as static closed terms and from
+  compacted regions.
+- `fixturecheck` decides that each dump is an `Encodes` heap whose
+  objects represent the expected value and not a corrupted one.
+
+**Contract fixtures.**
+- `core/fixtures/contracts.c` calls the runtime's allocation and count
+  functions near every threshold.
+- `contractcheck` checks each observed effect against its contract in
+  `core/LeanFFICore/Runtime.lean`.
+
+**Self-tests.** Both checkers must reject a set of mutated dumps. A
+failure prints the fixture, the object and the field that disagree.
+
+The host C compiler (`$CC`, default `cc`) compiles the C. The script
+explains why it uses that compiler and not the toolchain's.
+
+## Using `core` from `asm_extern`
+
+`asm_extern` states its object facts over a snapshot of memory in which
+an object's header (so `m_rc`), its `m_capacity` and a string's
+terminating NUL are not readable, since other threads may change the
+counts. `core/LeanFFICore/View.lean` provides that view:
+
+- `EncodesView H roots view` says that some full encoding of `H` agrees
+  with `view` on the footprint of every object reachable from `roots`
+  through constructor fields and array elements. The footprint is:
+  - a scalar array's `m_size` and data;
+  - a string's `m_size`, `m_length` and bytes;
+  - an array's `m_size` and element words;
+  - a constructor's fields and scalar area.
+- A fact about an argument `p` reads
+  `∃ H, EncodesView H (· = p) mem ∧ IsByteArray H p x`.
+  `IsByteArray.footprintView hV .self h` then gives `m_size` and the
+  bytes over `mem` (likewise for `IsFloatArray`, `IsString`, `IsArray`
+  and boxes).
+- `EncodesView.mono` extends the view, for framing; `IsX.unique` gives
+  uniqueness of the represented value. To build test heaps, use
+  `IsX.ofView` for one object, or the decidable `EncodesViewList` for a
+  whole heap.
+
+`asm_extern` depends on `leanffi_core` alone, with no C dependency.
+
+## Stating and proving `LeanCImplements`
+
+This lives in the `c` package, which has not started yet: it needs
+`lean-verified-c-compiler`'s `CImplements` and `CallInTotal`. The
+intended shape is in PLAN.md (*Goal*, and *The packages*, `c`).
+- An extern's C file is embedded with `include_c`.
+- Its specification is a `LeanRepr`-typed relation between the Lean
+  function and the C function's behaviour under `LeanEnv`.
+- The proof discharges the C-level obligations with the `lean.h`
+  specification library and `rc_balance`.
+
+This section will be filled in with a worked example when the package
+lands.
 
 Sibling repositories:
 - [lean-c-frontend](https://github.com/kim-em/lean-c-frontend): C preprocessing, parsing and
