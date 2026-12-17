@@ -10,8 +10,11 @@ in `LeanFFICore.Runtime` and the count primitives in `LeanFFICore.RC`.
 Output, one record per line, numbers in hex (counts as signed decimal):
   inc RC N RC'          lean_inc_ref_n(o, N) on a count RC
   dec RC RC'            lean_dec_ref(o) on a count RC it does not free
-  ctor TAG N SSZ HDR LAST   lean_alloc_ctor: the 8 header bytes, and the
-                            last word of the block (when padded, else -)
+  cold RC RC'           lean_dec_ref_cold(o) called directly, likewise
+  ctor TAG N SSZ HDR LAST REUSED   lean_alloc_ctor: the 8 header bytes,
+        the last word of the block (when padded, else -), and whether the
+        block is one just freed after being filled with 0xff (1), so that
+        a zero last word shows the zeroing write
   small SZ CSSZ         lean_alloc_small_object_core(SZ): m_cs_sz
   object SZ CSSZ        lean_alloc_object(SZ): m_cs_sz
 */
@@ -48,6 +51,10 @@ int main(void) {
                 o->m_rc = (int)c;
                 lean_dec_ref(o);
                 printf("dec %lld %d\n", c, o->m_rc);
+                lean_object *q = lean_alloc_ctor(0, 0, 0);
+                q->m_rc = (int)c;
+                lean_dec_ref_cold(q);
+                printf("cold %lld %d\n", c, q->m_rc);
             }
         }
     }
@@ -57,12 +64,15 @@ int main(void) {
         unsigned tag = ctors[i][0], n = ctors[i][1], ssz = ctors[i][2];
         size_t sz = sizeof(lean_ctor_object) + sizeof(void *) * n + ssz;
         size_t sz1 = (sz + 7) / 8 * 8;
+        lean_object *poisoned = lean_alloc_ctor(tag, n, ssz);
+        memset(poisoned, 0xff, sz1);
+        lean_free_small_object(poisoned);
         lean_object *o = lean_alloc_ctor(tag, n, ssz);
         printf("ctor %x %x %x ", tag, n, ssz);
         hex(o, 8);
         printf(" ");
         if (sz1 > sz) hex((char *)o + sz1 - 8, 8); else printf("-");
-        printf("\n");
+        printf(" %d\n", o == poisoned);
     }
     static const unsigned smalls[] = {8, 16, 24, 1016, 1024};
     for (size_t i = 0; i < sizeof smalls / sizeof smalls[0]; i++) {

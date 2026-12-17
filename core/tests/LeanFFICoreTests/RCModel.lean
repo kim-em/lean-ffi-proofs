@@ -84,4 +84,9 @@ def decAgrees (rc : Int32) : Bool :=
 #guard counts.all fun rc => incs.all fun n => incAgrees rc n
 #guard counts.all decAgrees
 
+def coldAgrees (rc : Int32) : Bool :=
+  rc == 1 || LeanFFI.decRefCold rc.toInt == (RCModel.decRefCold rc).map Int32.toInt
+
+#guard counts.all coldAgrees
+
 end RCModelTest

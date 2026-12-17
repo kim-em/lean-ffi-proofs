@@ -18,6 +18,16 @@ objects (`pending`), together with the byte reader. Nothing here depends
 on a semantics: `c` instantiates the contracts for the C semantics, and
 `asm_extern` for Kraken.
 
+The reader is the caller-visible projection of memory: what the extern
+and its caller may read. It excludes the runtime's private memory
+(mimalloc's metadata and free lists, `lean_g_tls` with the heartbeat
+counter), which calls change freely; each adapter defines the projection
+for its memory model. Where storage comes from is the adapter's too: a
+`RuntimeEnv` says which ranges are fresh writable storage (in `c`, a
+fresh block of the environment, with its provenance; in `asm_extern`, a
+writable range apart from the live frame), and every allocation returns
+one.
+
 An outcome is a return, or an abort (out of memory, or a panic that
 exits). A correctness statement over these contracts holds for every
 outcome, so an abort is allowed wherever the runtime may abort.
@@ -66,43 +76,64 @@ def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
     (∀ a o, V.heap a = some o → b.1 + b.2 ≤ a ∨ a + o.extent ≤ b.1) ∧
     ∀ c ∈ V.pending, c ≠ b → b.1 + b.2 ≤ c.1 ∨ c.1 + c.2 ≤ b.1
 
-/-- A fresh block of `n` bytes at `p` is handed out: it is at an object
-address, apart from everything in `V`, and only its bytes change. -/
-def AllocView.Allocated (V : AllocView) (rd : ByteReader) (n p : Nat) (V' : AllocView)
-    (rd' : ByteReader) : Prop :=
-  ObjAddrOK p n ∧ V.Apart p n ∧ V' = { V with pending := (p, n) :: V.pending } ∧
-    WritesOnly rd rd' p n
+/-- What an adapter supplies about storage: `Fresh p n` says the `n`
+bytes from `p` are fresh writable storage, apart from everything the
+caller can reach (the C environment's new block, or a range apart from
+the live frame). -/
+structure RuntimeEnv where
+  Fresh : Nat → Nat → Prop
+
+/-- A fresh block of `n > 0` bytes at `p` is handed out: fresh storage
+(`E.Fresh`) at an object address, apart from everything in `V`, and only
+its bytes change. Zero-size requests are outside the contracts. -/
+def AllocView.Allocated (E : RuntimeEnv) (V : AllocView) (rd : ByteReader) (n p : Nat)
+    (V' : AllocView) (rd' : ByteReader) : Prop :=
+  0 < n ∧ E.Fresh p n ∧ ObjAddrOK p n ∧ V.Apart p n ∧
+    V' = { V with pending := (p, n) :: V.pending } ∧ WritesOnly rd rd' p n
 
 /-! ## Allocation -/
 
 /-- An allocation's result: the block's address, the view and the reader. -/
 abbrev AllocResult := Outcome (Nat × AllocView × ByteReader)
 
+/-- The `m_cs_sz` `lean_alloc_small_object_core(sz)` writes: `sz`. -/
+def smallObjectCsSz (sz : Nat) : Nat := sz
+
+/-- The `m_cs_sz` `lean_alloc_object` writes: 0 (not a small object). -/
+def objectCsSz : Nat := 0
+
 /-- `lean_alloc_small_object_core(sz)` (mimalloc.cpp), for `0 < sz`,
 `sz % 8 = 0` and `sz ≤ MI_SMALL_SIZE_MAX`: a fresh block of `sz` bytes
 whose `m_cs_sz` is `sz`, or an abort (out of memory). -/
-def AllocSmallObjectCore (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def AllocSmallObjectCore (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
-  | .ok (p, V', rd') => V.Allocated rd sz p V' rd' ∧
-      BytesAt rd' (p + Layout.offCsSz) (leBytes 2 sz)
+  | .ok (p, V', rd') => V.Allocated E rd sz p V' rd' ∧
+      BytesAt rd' (p + Layout.offCsSz) (leBytes 2 (smallObjectCsSz sz))
 
 /-- `mi_malloc(sz)`: null, changing nothing, or a fresh block. It never
 aborts. -/
-def MiMalloc (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def MiMalloc (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => False
-  | .ok (p, V', rd') => (p = 0 ∧ V' = V ∧ rd' = rd) ∨ V.Allocated rd sz p V' rd'
+  | .ok (p, V', rd') => (p = 0 ∧ V' = V ∧ rd' = rd) ∨ V.Allocated E rd sz p V' rd'
 
 /-- `lean_alloc_object(sz)` (object.cpp), for `8 ≤ sz`: `mi_malloc`, an
 abort if it returns null, and `m_cs_sz` set to 0. -/
-def AllocObject (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def AllocObject (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
-  | .ok (p, V', rd') => V.Allocated rd sz p V' rd' ∧
-      BytesAt rd' (p + Layout.offCsSz) (leBytes 2 0)
+  | .ok (p, V', rd') => V.Allocated E rd sz p V' rd' ∧
+      BytesAt rd' (p + Layout.offCsSz) (leBytes 2 objectCsSz)
 
-/-- `lean_internal_panic_out_of_memory()`: never returns. -/
-def PanicOutOfMemory : Outcome Unit → Prop
+/-- A call that never returns. -/
+def NoReturn : Outcome Unit → Prop
   | .abort => True
   | .ok _ => False
+
+/-- `lean_internal_panic_out_of_memory()`. -/
+abbrev PanicOutOfMemory := NoReturn
+/-- `lean_internal_panic_overflow()`, from `lean.h`'s checked size arithmetic. -/
+abbrev PanicOverflow := NoReturn
+/-- `lean_internal_panic(msg)`, e.g. from `lean_alloc_sarray`. -/
+abbrev InternalPanic := NoReturn
 
 /-- `lean_inc_heartbeat()`: no effect on the view or the bytes. -/
 def IncHeartbeat (V : AllocView) (rd : ByteReader) : Outcome (AllocView × ByteReader) → Prop
@@ -112,16 +143,19 @@ def IncHeartbeat (V : AllocView) (rd : ByteReader) : Outcome (AllocView × ByteR
 /-- The size `lean_alloc_ctor(tag, n, ssz)` requests. -/
 def ctorSize (n ssz : Nat) : Nat := Layout.ctorObjsOff + 8 * n + ssz
 
+/-- The header `lean_alloc_ctor(tag, n, ssz)` writes. -/
+def ctorHdr (tag n ssz : Nat) : ObjHdr := ⟨1, align8 (ctorSize n ssz), n, tag⟩
+
 /-- `lean_alloc_ctor(tag, n, ssz)` (lean.h, inline), for `tag ≤
 LeanMaxCtorTag`, `n ≤ LEAN_MAX_CTOR_NUM_OBJS` (255) and `ssz ≤ 1023`: a fresh block of the
 aligned size with the header of a single-threaded constructor (`m_rc =
 1`, `m_cs_sz` the aligned size, `m_other = n`, `m_tag = tag`) and, when
 the size was padded, its last word zero (`lean_alloc_ctor_memory`). The
 fields are uninitialized. -/
-def AllocCtor (tag n ssz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def AllocCtor (E : RuntimeEnv) (tag n ssz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
-  | .ok (p, V', rd') => V.Allocated rd (align8 (ctorSize n ssz)) p V' rd' ∧
-      BytesAt rd' p (hdrBytes ⟨1, align8 (ctorSize n ssz), n, tag⟩) ∧
+  | .ok (p, V', rd') => V.Allocated E rd (align8 (ctorSize n ssz)) p V' rd' ∧
+      BytesAt rd' p (hdrBytes (ctorHdr tag n ssz)) ∧
       (ctorSize n ssz < align8 (ctorSize n ssz) →
         WordAt rd' (p + align8 (ctorSize n ssz) - 8) 0)
 

@@ -107,7 +107,9 @@ def incRefN (rc : Int) (n : Nat) : Int :=
 /-- `lean_dec_ref_cold`'s count, or `none` when it frees the object. -/
 def decRefCold (rc : Int) : Option Int :=
   if rc ≠ 1 then
-    if rc ≤ Layout.rcStickyDrop then some rc
+    -- `lean_is_never_freed`: unsigned `rc ≤ LEAN_RC_STICKY_DROP`, which
+    -- holds for every nonnegative count and the stuck negative ones
+    if 0 ≤ rc ∨ rc ≤ Layout.rcStickyDrop then some rc
     else if rc ≠ -1 then some (rc + 1)
     else none
   else none
@@ -222,10 +224,13 @@ theorem edgesFrom_support {H : LeanHeap} {S T : List Nat} (hS : Support H S) (hT
       rw [edgesFrom_cons, hperm, ← key S hnd.1, ← key (T.erase b) (hT.1.not_mem_erase),
         ih (T := T.erase b) hS0 hT0]
 
-/-- The references held through a list of arguments: the object
-arguments the ownership list marks `owned` or `borrowed`. -/
-def heldRefs (own : List Own) (args : List AbiVal) (a : Nat) : Nat :=
-  ((own.zip args).filter fun p => (p.1 == .owned || p.1 == .borrowed) && p.2 == .obj a).length
+/-- The borrowed object arguments are objects of the heap. A borrowed
+argument adds no count: the caller keeps it alive through a reference it
+already counts, and may pass one object to several borrowed parameters
+on one reference. The counted references a caller holds are `ext` in
+`RCSound`, which the ownership list does not determine. -/
+def BorrowedLive (H : LeanHeap) (own : List Own) (args : List AbiVal) : Prop :=
+  ∀ p ∈ own.zip args, p.1 = .borrowed → ∀ a, p.2 = .obj a → IsScalar a ∨ H.Live a
 
 /-- The references an argument list consumes: the `owned` object
 arguments. -/
@@ -246,21 +251,30 @@ def RCSound (H : LeanHeap) (ext : Nat → Nat) : Prop :=
     edgesFrom H S a + ext a ≤ n
 
 /-- How a count may move by the signed change `d` in its references, as
-the runtime adjusts it: exactly, for tracked counts, possibly
-overflowing a single-threaded count into the stuck range or a
-multi-threaded one into the sticky band; never, for persistent and
-frozen counts; increments only, for the sticky-drop band. -/
+the runtime adjusts it: exactly, for tracked counts; never, for
+persistent and frozen counts. A tracked count may saturate at any step,
+a single-threaded one into the stuck range and a multi-threaded one into
+the sticky band: an increment past `INT_MAX` saturates even when a later
+drop makes the net change zero. Saturated counts are never freed, so
+saturation can leak but never frees early. -/
 def CountStep (k k' : RcKind) (d : Int) : Prop :=
   match k, k' with
   | .st n, .st n' => (n' : Int) = n + d
-  | .st n, .stuckSt => Layout.intMax < (n : Int) + d
+  | .st _, .stuckSt => True
   | .mt n, .mt n' => (n' : Int) = n + d
-  | .mt n, .mtStickyDrop | .mt n, .mtFrozen => -Layout.rcStickyDrop ≤ (n : Int) + d
+  | .mt _, .mtStickyDrop | .mt _, .mtFrozen => True
   | .persistent, .persistent => True
   | .mtStickyDrop, .mtStickyDrop | .mtStickyDrop, .mtFrozen => True
   | .mtFrozen, .mtFrozen => True
   | .stuckSt, .stuckSt => True
   | _, _ => False
+
+/-- The objects a call may free: those whose consumed references reach
+them, directly or through objects it frees. -/
+inductive DeletionClosure (H : LeanHeap) (consumed : Nat → Nat) : Nat → Prop
+  | root {a} : 0 < consumed a → DeletionClosure H consumed a
+  | child {a b o} : DeletionClosure H consumed b → H b = some o → a ∈ o.2.refs →
+      DeletionClosure H consumed a
 
 /-- The RC effect of a call from `H` to `H'` that consumes the
 references `consumed` and produces `produced`:
@@ -277,7 +291,7 @@ def RCBalanced (H H' : LeanHeap) (consumed produced : Nat → Nat) : Prop :=
       o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧
       CountStep (rcKind o.1.rc) (rcKind o'.1.rc)
         ((edgesFrom H' S' a : Int) - edgesFrom H S a - consumed a + produced a)) ∧
-    (∀ a o, H a = some o → H' a = none →
+    (∀ a o, H a = some o → H' a = none → DeletionClosure H consumed a ∧
       (rcKind o.1.rc).logical = some (edgesFrom H S a + consumed a) ∧
       edgesFrom H' S' a = 0 ∧ produced a = 0) ∧
     (∀ a o', H a = none → H' a = some o' →

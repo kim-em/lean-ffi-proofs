@@ -21,9 +21,9 @@ namespace LeanFFI
 
 /-! ## Allocation -/
 
-theorem AllocView.WF.allocated {V V' : AllocView} {rd rd' : ByteReader} {n p : Nat}
-    (hV : V.WF rd) (hn : 0 < n) (h : V.Allocated rd n p V' rd') : V'.WF rd' := by
-  obtain ⟨hok, ⟨hH, hP⟩, rfl, hw⟩ := h
+theorem AllocView.WF.allocated {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {n p : Nat} (hV : V.WF rd) (h : V.Allocated E rd n p V' rd') : V'.WF rd' := by
+  obtain ⟨hn, -, hok, ⟨hH, hP⟩, rfl, hw⟩ := h
   obtain ⟨hE, hnd, hb⟩ := hV
   refine ⟨hE.writesOnly hw hH, ?_, ?_⟩
   · refine List.nodup_cons.mpr ⟨fun hm => ?_, hnd⟩
@@ -224,19 +224,16 @@ theorem decRef_range {rc rc' : Int} (h : Layout.intMin ≤ rc ∧ rc ≤ Layout.
   unfold decRef decRefCold at hd
   simp only [Layout.intMin, Layout.intMax, Layout.rcStickyDrop] at *
   by_cases h1 : 1 < rc
-  · simp only [h1, ite_true, Option.some.injEq] at hd; omega
+  · simp [h1] at hd; omega
   by_cases h0 : rc = 0
-  · subst h0; simp at hd; subst hd; omega
+  · subst h0; simp at hd; omega
   by_cases h2 : rc = 1
   · simp [h2] at hd
-  by_cases h3 : rc ≤ -2 ^ 31 + 536870912
-  · simp only [h1, h0, h2, h3, ite_false, ite_true, ne_eq, not_false_eq_true, Option.some.injEq] at hd
-    omega
+  by_cases h3 : 0 ≤ rc ∨ rc ≤ -1610612736
+  · simp [h1, h0, h2, h3] at hd; omega
   by_cases h4 : rc = -1
   · simp [h4] at hd
-  · simp only [h1, h0, h2, h3, h4, ite_false, ne_eq, not_false_eq_true, ite_true,
-      Option.some.injEq] at hd
-    omega
+  · simp [h1, h0, h2, h3, h4] at hd; omega
 
 /-! ## Initializing a pending block -/
 
@@ -260,9 +257,9 @@ def ctorObj (tag : Nat) (fields : List Nat) : Obj :=
 /-- A constructor result: allocate with `lean_alloc_ctor(tag, n, 0)`,
 write the `n` fields (each a tagged scalar or an object of the heap),
 and publish. The view stays consistent and holds the constructor. -/
-theorem AllocView.WF.ctorResult {V V' : AllocView} {rd rd' rd'' : ByteReader} {p tag : Nat}
+theorem AllocView.WF.ctorResult {E : RuntimeEnv} {V V' : AllocView} {rd rd' rd'' : ByteReader} {p tag : Nat}
     {fields : List Nat} (hV : V.WF rd)
-    (ha : AllocCtor tag fields.length 0 V rd (.ok (p, V', rd')))
+    (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hw : WritesOnly rd' rd'' (p + 8) (8 * fields.length)) (hf : WordsAt rd'' (p + 8) fields)
     (hfs : ∀ f ∈ fields, f < addrSpace ∧ (IsScalar f ∨ V.heap.Live f)) :
@@ -271,8 +268,8 @@ theorem AllocView.WF.ctorResult {V V' : AllocView} {rd rd' rd'' : ByteReader} {p
   obtain ⟨hal, hhdr, -⟩ := ha
   have hsz : align8 (ctorSize fields.length 0) = 8 + 8 * fields.length := by
     simp only [align8, ctorSize, Layout.ctorObjsOff]; omega
-  have hV' := hV.allocated (by rw [hsz]; omega) hal
-  obtain ⟨hok, -, rfl, -⟩ := hal
+  have hV' := hV.allocated hal
+  obtain ⟨-, -, hok, -, rfl, -⟩ := hal
   have hmem : (p, align8 (ctorSize fields.length 0)) ∈
       ({ V with pending := (p, align8 (ctorSize fields.length 0)) :: V.pending } : AllocView).pending :=
     List.mem_cons_self
@@ -315,10 +312,12 @@ theorem writeBytes_writesOnly (rd : ByteReader) (a : Nat) (bs : List UInt8) :
   simp only [writeBytes]; rw [ite_eq_right_iff.mpr (fun h => absurd h (by omega))]
 
 set_option linter.unusedSimpArgs false in
-/-- `lean_alloc_ctor`'s contract has a return from the empty view. -/
-theorem allocCtor_satisfiable (tag n ssz : Nat) (hn : n ≤ Layout.maxCtorNumObjs)
-    (hs : ssz ≤ Layout.maxCtorScalarsSize) (rd : ByteReader) :
-    ∃ V' rd', AllocCtor tag n ssz (.ofHeap .empty) rd (.ok (8, V', rd')) := by
+/-- `lean_alloc_ctor`'s contract has a return from the empty view, in
+an environment where the block at 8 is fresh storage. -/
+theorem allocCtor_satisfiable (E : RuntimeEnv) (tag n ssz : Nat) (hn : n ≤ Layout.maxCtorNumObjs)
+    (hs : ssz ≤ Layout.maxCtorScalarsSize) (hE : E.Fresh 8 (align8 (ctorSize n ssz)))
+    (rd : ByteReader) :
+    ∃ V' rd', AllocCtor E tag n ssz (.ofHeap .empty) rd (.ok (8, V', rd')) := by
   let sz := align8 (ctorSize n ssz)
   have hsz : 8 ≤ sz := Nat.le_trans (by simp only [ctorSize, Layout.ctorObjsOff]; omega) (align8_ge _)
   have hsz' : sz ≤ 8 + 8 * 255 + 1023 + 7 := by
@@ -326,7 +325,7 @@ theorem allocCtor_satisfiable (tag n ssz : Nat) (hn : n ≤ Layout.maxCtorNumObj
       Layout.maxCtorScalarsSize] at *; omega
   let bs := hdrBytes ⟨1, sz, n, tag⟩ ++ List.replicate (sz - 8) 0
   have hbs : bs.length = sz := by simp [bs, hdrBytes_length]; omega
-  refine ⟨_, writeBytes rd 8 bs, ⟨?_, ?_, rfl, by have := writeBytes_writesOnly rd 8 bs; rwa [hbs] at this⟩, ?_, ?_⟩
+  refine ⟨_, writeBytes rd 8 bs, ⟨by omega, hE, ?_, ?_, rfl, by have := writeBytes_writesOnly rd 8 bs; rwa [hbs] at this⟩, ?_, ?_⟩
   · refine ⟨by decide, by decide, ?_⟩; simp only [addrSpace]; omega
   · exact ⟨fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap]⟩
   · exact (BytesAt.append.mp (writeBytes_bytesAt rd 8 bs)).1
@@ -348,9 +347,10 @@ theorem AllocView.wf_empty (rd : ByteReader) : (AllocView.ofHeap .empty).WF rd :
 /-- The contracts are satisfiable together: from the empty view, a
 `lean_alloc_ctor(1, 1, 0)` return, a written field and publishing give a
 consistent view whose object at 8 represents `some k`, for any small `k`. -/
-theorem some_nat_result (k : Nat) (hk : k ≤ Layout.maxSmallNat) (rd : ByteReader) :
+theorem some_nat_result (E : RuntimeEnv) (hE : E.Fresh 8 16) (k : Nat)
+    (hk : k ≤ Layout.maxSmallNat) (rd : ByteReader) :
     ∃ (V : AllocView) (rd' : ByteReader), V.WF rd' ∧ LeanRepr.boxed V.heap (some k) 8 := by
-  obtain ⟨V', rd', ha⟩ := allocCtor_satisfiable 1 1 0 (by decide) (by decide) rd
+  obtain ⟨V', rd', ha⟩ := allocCtor_satisfiable E 1 1 0 (by decide) (by decide) hE rd
   have hbox : box k < addrSpace := box_lt k
   let rd'' := writeBytes rd' 16 (leBytes 8 (box k))
   have hres := (AllocView.wf_empty rd).ctorResult (fields := [box k]) (rd'' := rd'') ha

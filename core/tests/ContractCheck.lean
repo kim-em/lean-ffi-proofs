@@ -8,8 +8,8 @@ import LeanFFICore
 # The contract check (PLAN.md, *Testing*)
 
 `contractcheck OUT` reads the output of `core/fixtures/contracts.c` and
-checks each runtime call against the model: counts against `incRefN` and
-`decRef`, `lean_alloc_ctor`'s header and padding word against
+checks each runtime call against the model: counts against `incRefN`,
+`decRef` and `decRefCold`, `lean_alloc_ctor`'s header and padding word against
 `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
 `AllocObject`.
 -/
@@ -41,26 +41,44 @@ def checkLine (line : String) : Option String :=
     | some rc, some rc' =>
       if decRef rc = some rc' then none else some s!"dec {rc}: runtime {rc'}, model {decRef rc}"
     | _, _ => some s!"bad line {line}"
-  | ["ctor", tag, n, ssz, hdr, last] =>
+  | ["cold", rc, rc'] =>
+    match rc.toInt?, rc'.toInt? with
+    | some rc, some rc' =>
+      if decRefCold rc = some rc' then none else some s!"cold {rc}: runtime {rc'}, model {decRefCold rc}"
+    | _, _ => some s!"bad line {line}"
+  | ["ctor", tag, n, ssz, hdr, last, _] =>
     match hexVal tag, hexVal n, hexVal ssz, hexBytes hdr with
     | some tag, some n, some ssz, some hdr =>
       let sz := align8 (ctorSize n ssz)
-      if hdr != hdrBytes ⟨1, sz, n, tag⟩ then some s!"ctor {tag} {n} {ssz}: header {hdr}"
+      if hdr != hdrBytes (ctorHdr tag n ssz) then some s!"ctor {tag} {n} {ssz}: header {hdr}"
       else if (ctorSize n ssz < sz) != (last != "-") then some s!"ctor {tag} {n} {ssz}: padding"
       else if last != "-" && hexBytes last != some (leBytes 8 0) then
         some s!"ctor {tag} {n} {ssz}: last word {last}"
       else none
     | _, _, _, _ => some s!"bad line {line}"
   | ["small", sz, cs] =>
-    if hexVal sz == hexVal cs && (hexVal sz).isSome then none else some s!"small {sz}: m_cs_sz {cs}"
-  | ["object", sz, cs] => if hexVal cs == some 0 then none else some s!"object {sz}: m_cs_sz {cs}"
+    if (hexVal sz).map smallObjectCsSz == hexVal cs && (hexVal sz).isSome then none
+    else some s!"small {sz}: m_cs_sz {cs}"
+  | ["object", sz, cs] => if hexVal cs == some objectCsSz then none else some s!"object {sz}: m_cs_sz {cs}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
+
+/-- The cases the fixture must cover: at least this many records of each
+kind, and a padded constructor allocated in poisoned, reused storage. -/
+def coverage (lines : List String) : List String := Id.run do
+  let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
+  let mut bad := []
+  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6)] do
+    if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
+  let poisoned := lines.filter fun l => l.startsWith "ctor " &&
+    match l.splitOn " " with | [_, _, _, _, _, last, "1"] => last != "-" | _ => false
+  if poisoned.isEmpty then bad := bad ++ ["no padded constructor in reused poisoned storage"]
+  return bad
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | IO.eprintln "usage: contractcheck OUT"; return 2
   let lines := (← IO.FS.readFile path).splitOn "\n"
-  let bad := lines.filterMap checkLine
+  let bad := lines.filterMap checkLine ++ coverage lines
   for b in bad do IO.eprintln s!"contractcheck: {b}"
   let n := (lines.filter (· != "")).length
   IO.println s!"contractcheck: {n} runtime calls, {bad.length} failures"
