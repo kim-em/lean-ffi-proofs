@@ -478,7 +478,10 @@ is, not how much of it remains.
   milestone 14). It is parameterised by the image area (constructed by
   the binder, *above*) and by the admitted specs, a list of
   symbols with their `LeanFnSpec`s: Lean calls in only to an admitted
-  symbol, with arguments that satisfy its `Pre` and `RCSound`, and with
+  symbol, with arguments that satisfy its `Pre` and `RCSound`, with
+  call-in operations that leave a legal placement for each parameter
+  (as milestone 1's gate checks, compiler milestone 14's admission
+  condition, so `callInUB` cannot fire before the body), and with
   the post-operation facts that imply `DecodesC`: the call-in's memory
   operations announce every block the spec's reads reach, with its
   extent and its storage kind (allocator-backed, with its allocator;
@@ -1043,7 +1046,8 @@ Phases are those of the four-repository plan, shared with
    - `c`: layouts proved from `lean.h`; `DecodesC`; the memory-aware
      top-level contract, with the borrowed-entry part of `RCSound` it
      requires (every object reachable from a borrowed argument has a
-     sound count), which this milestone delivers ahead of milestone 3's
+     sound count) and milestone 1's legal-placement check, kept in the
+     gate and in its coverage proof, which this milestone delivers ahead of milestone 3's
      full `RCSound`; the read accessors of the `lean.h` library; the
      smoke test.
    - Needs: memory-aware contracts (Q-B), and the intake's casts, flexible
@@ -1172,7 +1176,13 @@ Phases are those of the four-repository plan, shared with
    - Exit: a `@& ByteArray → ByteArray` map, a `@& String → Option Nat`
      and a structure-returning function with borrowed object arguments,
      in C, proved (borrowed, since unannotated object parameters are
-     owned and consumed references are milestone 4's); non-vacuity of `LeanEnv`;
+     owned and consumed references are milestone 4's). The map
+     allocates its result with `lean_alloc_sarray`, whose retained
+     panic branch has a string literal, which the compiler's intake
+     refuses today, so the compiler's string-literal intake and lowering
+     (a `[from lean-ffi-proofs]` request, earlier than
+     lean-verified-c-compiler#236's bootstrap need for it) is a
+     dependency of this exit; non-vacuity of `LeanEnv`;
      contract fixtures pass.
 4. **Owned arguments and destructive update** (phase 4).
    - `lean_dec_ref_cold`, free and copy contracts; `ref`, `uniq`,
