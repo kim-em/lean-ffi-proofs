@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanFFICore.Heap
+public import LeanFFICore.FloatBits
 
 /-!
 # `LeanRepr`: how Lean values are represented
@@ -159,13 +160,10 @@ theorem repr_exists_int64 (x : Int64) : ∃ v, LeanRepr.repr .empty x v := ⟨_,
 theorem repr_exists_isize (x : ISize) : ∃ v, LeanRepr.repr .empty x v := ⟨_, rfl⟩
 theorem repr_exists_bool (x : Bool) : ∃ v, LeanRepr.repr .empty x v := ⟨_, rfl⟩
 theorem repr_exists_char (x : Char) : ∃ v, LeanRepr.repr .empty x v := ⟨_, rfl⟩
-/-- Every `Float` that is the value of some bit pattern has a
-representation. That every `Float` is one (`Float.ofBits (Float.toBits x)
-= x` for Lean's model) is not yet proved here; see `STATUS.md`. -/
-theorem repr_exists_float (b : UInt64) : ∃ v, LeanRepr.repr .empty (Float.ofBits b) v :=
-  ⟨_, b, rfl, rfl⟩
-theorem repr_exists_float32 (b : UInt32) : ∃ v, LeanRepr.repr .empty (Float32.ofBits b) v :=
-  ⟨_, b, rfl, rfl⟩
+theorem repr_exists_float (x : Float) : ∃ v, LeanRepr.repr .empty x v :=
+  ⟨_, x.toBits, FloatBits.float_ofBits_toBits x, rfl⟩
+theorem repr_exists_float32 (x : Float32) : ∃ v, LeanRepr.repr .empty x v :=
+  ⟨_, x.toBits, FloatBits.float32_ofBits_toBits x, rfl⟩
 theorem repr_exists_unit (x : Unit) : ∃ v, LeanRepr.repr .empty x v := ⟨_, rfl⟩
 
 /-- The integer scalar representations are functions of the value: an

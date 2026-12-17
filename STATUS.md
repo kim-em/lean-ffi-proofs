@@ -13,7 +13,8 @@ None yet.
 
 - **Milestone 1, `core`:** `Own`, `AbiVal`, the layout constants, the
   heap model's types, `LeanRepr` with the scalar instances, their heap
-  independence and non-vacuity; the axiom check, the audit and their
+  independence and non-vacuity (for the floats through
+  `FloatBits.float_ofBits_toBits`); the axiom check, the audit and their
   self-tests (`scripts/check.sh`).
 - **Milestone 1, `c`:** not started; see *Waiting on*.
 
@@ -24,10 +25,7 @@ None yet.
 
 ## Open items
 
-- `Float` and `Float32` non-vacuity is proved only for values of the
-  form `Float.ofBits b`. That every `Float` is one needs a round-trip
-  lemma for Lean's float model (`Float.Model.ofBits`), which core does not
-  provide at v4.37.0.
+None.
 
 ## Waiting on
 

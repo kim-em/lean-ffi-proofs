@@ -7,4 +7,5 @@ module
 public import LeanFFICore.Basic
 public import LeanFFICore.Layout
 public import LeanFFICore.Heap
+public import LeanFFICore.FloatBits
 public import LeanFFICore.Repr
