@@ -124,11 +124,12 @@ What a user of `LeanCImplements` trusts from this repository, listed in
 | `LeanRepr` instances for core types | fixtures: values built by Lean code, by the runtime and by compaction |
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
 | the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
-| `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts, and with `AllocView` at entry: every non-persistent object reachable from the arguments is a live block of the runtime's allocator, with the base and size its tag implies (persistent, compacted and image-resident objects have count 0, no entry, and are never freed) | Lean's compiler and runtime, as every extern trusts; the allocator contracts' responses keep `AllocView` up to date during the call |
-| until milestone 5: no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not | the compiler's sequential theorem; milestone 5 replaces this row |
-| from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected by a signed ledger of transfers in flight: minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a sticky MT count is never freed | Lean's runtime; until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
+| `LeanEnv.topLevel`: Lean code calls in with valid objects and sound counts, and with `AllocView` at entry: every heap-backed object reachable from the arguments is a live block of the runtime's allocator, with the base and size its tag implies, persistent ones included; compacted and image-resident objects have count 0 and no entry; only non-persistent objects may be freed | Lean's compiler and runtime, as every extern trusts; the allocator contracts' responses keep `AllocView` up to date during the call |
+| no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself) | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
+| from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected by a signed ledger of transfers in flight: minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a sticky MT count is never freed, given lean.h's own bound: fewer increments that have passed the sticky check but not yet done their RMW can be in flight at once than the headroom between `LEAN_RC_STICKY` and wraparound, so a frozen count cannot wrap | Lean's runtime; until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | until the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 |
 | from milestone 5, for closure-argument bindings: the closure's application stays within the modelled operations: it does not re-enter a verified symbol, reaches no promise or `external` object, forces no unforced thunk and waits on no task | a premise of the conditional binding, stated to users |
+| allocation provenance is separate from the right to free: a heap-backed object marked persistent (`lean_mark_persistent` sets its count to 0 and keeps the mimalloc block) keeps its `AllocView` entry but may not be freed; compacted and image-resident persistent objects have no entry | the runtime's behaviour; the `lean_mark_persistent` contract records it |
 | `LEAN_ABORT_ON_NONLINEAR` is unset in the environment, since the runtime reads it with `getenv` and then panics on copying a linear-marked array | a condition of the guarantee, stated to users |
 
 Not trusted: every proof, `c_exec`, `rc_balance`, the `lean.h` inline
@@ -155,6 +156,11 @@ premises at the image level:
 - these stay assumptions:
   - the loader relation (`Open.LinkLoaded`);
   - a matching startup;
+  - the boundary relation (AbiMatch) for live calls: Lean's callers are
+    compiled by the toolchain's C compiler, not `lean-cc`, so that a
+    live machine entry state matches a source call rests on that
+    compiler following the SysV ABI for the checked prototype
+    (`verified_extern` lists the same premise);
   - an environment (Lean's runtime and the host) that makes progress
     and keeps its contracts.
 
@@ -351,7 +357,7 @@ the guarantee permits; a stack-bound certificate rules it out.
   | `lean_free_object` | restricted to the tags proved: scalar arrays, strings and arrays, whose block size the runtime derives from the header and capacity, and for which `pre` requires that size to agree with the live allocation at the object's base in `AllocView`; and constructors, which the pinned mimalloc path frees through `lean_free_small_object` with `mi_free` and no size (the tag and field counts do not give the scalar payload size), for which `pre` requires only a live allocation at the object's base. In both cases the caller holds the right to end its lifetime. Response: the free of exactly that block. Closures follow with milestone 5; `mpz` objects, whose free runs a destructor, are excluded until their contract | 4 |
   | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
   | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
-  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only | 5 |
+  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only; `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it | 5 |
   | the supported big-number operations, enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. `mpz` bodies opaque | 5 |
   | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
 
@@ -420,10 +426,22 @@ the guarantee permits; a stack-bound certificate rules it out.
       (LeanEnv area ((sym, s) :: others)) sym (s.toCSpec reuses)
 
   -- the form a binder accepts: proved before linking, for every area
-  def LeanCImplementsAll units cfg Inv sym s reuses others : Prop :=
-    ∀ area, AreaAdmissible units area →
-      LeanCImplements units cfg area Inv sym s reuses others
+  -- the frozen inputs, with the checked intake result
+  structure FrozenUnits where
+    frozen  : List (Ast.Program × SystemFiles)   -- include_c literals
+    units   : List CUnit
+    intake  : frozen.map (fun (a, sf) => intake a sf) = units
+
+  def LeanCImplementsAll (fu : FrozenUnits) cfg Inv sym s reuses others : Prop :=
+    ∀ area, AreaAdmissible fu.units area →
+      LeanCImplements fu.units cfg area Inv sym s reuses others
   ```
+
+  Intake can map different frozen ASTs or `systemFiles` sets to the
+  same units, so the theorem names its frozen inputs through
+  `FrozenUnits`: the binder reads the `include_c` literals and the
+  `systemFiles` sets from it, and the kernel-checked `intake` field ties
+  them to the proved units.
 
   The `units` are the compiler's post-intake units,
   `intake ast systemFiles` (`lean-verified-c-compiler` milestone 14),
@@ -437,10 +455,10 @@ the guarantee permits; a stack-bound certificate rules it out.
   conditions on the area that the proof uses, such as containing the
   units' footprint); `link` and `transport` keep the quantifier, and the
   binder instantiates it with the area it constructs after linking and
-  proves `AreaAdmissible` there. `LeanCImplementsAll` is the form
-  `verified_extern`'s C backend accepts from its milestone 1; that the
-  attribute and reader accept it, and instantiate it after linking, is
-  a milestone 1 dependency on the binder.
+  proves `AreaAdmissible` there. Producing bindable
+  `LeanCImplementsAll` theorems is this repository's milestone 1 exit;
+  accepting and instantiating them is `verified_extern`'s milestone 1,
+  downstream of it.
 
   `ends` is a predicate over the current invocation's trace and its
   terminal event, so an `abort` after a failed allocation is told from
@@ -550,7 +568,10 @@ the guarantee permits; a stack-bound certificate rules it out.
     until re-entry and those objects are covered.
 
   `toCSpec` packages `DecodesC`, `RCSound`, `RCBalanced` and `FrameOK`
-  for `s.own`. With `reuses := [i]`, an exclusive argument `i` is returned
+  for `s.own`, and an allocation-lifetime postcondition on `AllocView`:
+  every block allocated during the call is freed by its end, or is an
+  object reachable from the result or from a surviving root, so a
+  temporary block that never became an object cannot leak unseen. With `reuses := [i]`, an exclusive argument `i` is returned
   in place with no allocation.
 - **The `lean.h` smoke test.** `#include <lean/lean.h>` with `-DNDEBUG`,
   through `include_c` at the pinned toolchain, elaborates with no errors,
@@ -611,7 +632,9 @@ becomes data-race-free.
   `CImplements`, `toImage`, `c_exec`; milestone 4's casts, flexible
   arrays and bit-fields; milestone 9's atomics). Frontend milestone 16
   and compiler milestone 14 are proposed in kim-em/lean-c-frontend#188
-  and kim-em/lean-verified-c-compiler#236. `STATUS.md` lists every
+  (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
+  the frozen `systemFiles` set and `elaboratePinned`, and in
+  kim-em/lean-verified-c-compiler#236. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
@@ -644,12 +667,17 @@ Phases are those of the four-repository plan, shared with
      scalar fixtures. The `lean.h` record comes with the smoke test in
      milestone 2.
    - Needs: `lean-verified-c-compiler` milestone 14's `CImplements`,
-     `CallInTotal` and minimal `c_exec`, and its intake and proof support
+     `CallInTotal` and minimal `c_exec`, in their extended form: the
+     invariant-relative `C.CImplementsFrom`, `StartupEstablishes`, and a
+     trace-aware `CallInTotal` and process-end outcome (requested above,
+     *The statement*), and its intake and proof support
      for 64-bit unsigned arithmetic (milestone 4's integer types);
      `lean-c-frontend` milestone 16's `include_c`.
    - Exit: SipHash-1-3 and FNV-1a on a `UInt64` word, in C, with
-     `LeanCImplements` proved for `LeanFnSpec.of` of their prototypes,
-     so `verified_extern` can bind them, and standard axioms only.
+     `LeanCImplementsAll` proved for `LeanFnSpec.of` of their
+     prototypes, with `link` and `transport` keeping the area
+     quantifier, published so that `verified_extern` can bind them, and
+     standard axioms only.
 2. **The heap model and borrowed reads** (phase 2).
    - `core`: `LeanHeap`, `Encodes`, layouts, `LeanRepr` for `ByteArray`,
      `String`, `FloatArray` and `Array` of scalars; the byte-reader
@@ -686,13 +714,16 @@ Phases are those of the four-repository plan, shared with
      slice for the operations they use. The complete frozen header is
      taken in by the compiler's intake under that profile. Intake prunes
      unused system-header definitions, so a bare include checks little:
-     the full-header intake test feeds a unit that references every
-     inline function `lean.h` defines (a generated list), so that every
-     inline body is retained and checked, and it calls `lean.h`'s float
-     min and max explicitly. Its prerequisites are the atomics and
+     milestone 2's intake test feeds a unit that references the inline
+     functions its proofs use (a listed subset), and calls `lean.h`'s
+     float min and max explicitly. Its prerequisites are the atomics and
      atomic members above, the compiler's `noreturn` intake (milestone
-     14, for the panic declarations the retained bodies use), the
-     minimal wrapper and the floats slice. The builtins branch is pinned instead only once
+     14), the minimal wrapper and the floats slice. A test retaining
+     every inline body `lean.h` defines needs more intake support
+     (`lean_float_array_cptr` returns `double *`, which the floats slice
+     excludes, and string-literal bodies such as
+     `lean_version_get_special_desc`); it is deferred until those land,
+     each a `[from lean-ffi-proofs]` request. The builtins branch is pinned instead only once
      `lean-c-frontend`'s optional builtins and the compiler's support for
      them land.
    - Exit: asm_extern's FNV1a and Utf8Hash examples in C, proved; the
@@ -721,8 +752,10 @@ Phases are those of the four-repository plan, shared with
    - Draft the relaxed-atomic RC proposal.
    - Needs: the compiler's atomics in the intake (milestone 9), for
      `lean_inc`'s multi-threaded branch.
-   - Exit: a `ByteArray → ByteArray` map, a `String → Option Nat` and a
-     structure-returning function in C, proved; non-vacuity of `LeanEnv`;
+   - Exit: a `@& ByteArray → ByteArray` map, a `@& String → Option Nat`
+     and a structure-returning function with borrowed object arguments,
+     in C, proved (borrowed, since unannotated object parameters are
+     owned and consumed references are milestone 4's); non-vacuity of `LeanEnv`;
      contract fixtures pass.
 4. **Owned arguments and destructive update** (phase 4).
    - `lean_dec_ref_cold`, free and copy contracts; `ref`, `uniq`,
@@ -752,7 +785,17 @@ Phases are those of the four-repository plan, shared with
      does not give that. Also a concurrent per-call image guarantee:
      milestone 14's `CallInTotal` and `toImage` are sequential, so the
      binder needs their concurrent form from `lean-verified-c-compiler`
-     (a `[from lean-ffi-proofs]` request). `RCBalanced` and `FrameOK`
+     (a `[from lean-ffi-proofs]` request). That form must carry the
+     foreign runtime's RC operations, their memory orders and their
+     interleavings through the boundary relation: `lean_dec_ref_cold`
+     runs in the separately built runtime and decides the final drop with
+     an acquire-release RMW, also on shared children, while the
+     compiler's external memory operations describe only byte reads and
+     writes. It must also treat a process end initiated by another
+     thread (a failed allocation there) as a separate outcome, an
+     environment action with no claim on the interrupted invocation,
+     since that invocation's own trace holds no failed allocation and its
+     `ends` cannot justify it. `RCBalanced` and `FrameOK`
      cannot carry over unchanged: another thread's drop can fall between
      a call's entry and return, and other threads can change objects
      outside the call's reach. So milestone 5 replaces them with per-call
