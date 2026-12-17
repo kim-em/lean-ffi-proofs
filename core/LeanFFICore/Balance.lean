@@ -409,4 +409,131 @@ theorem rcBalanced_of_reshape {H H' : LeanHeap} {ext consumed produced : Nat →
     refine ⟨?_, hc0⟩
     rw [hk, hE', edgesFrom_eq_zero_of_closed hcl h R, Nat.zero_add]
 
+/-! ## Composing balanced steps -/
+
+/-- More consumed references only enlarge the deletion closure. -/
+theorem DeletionClosure.mono {H : LeanHeap} {c c' : Nat → Nat} (hle : ∀ x, c x ≤ c' x) {a : Nat}
+    (h : DeletionClosure H c a) : DeletionClosure H c' a := by
+  induction h with
+  | root h => exact .root (Nat.lt_of_lt_of_le h (hle _))
+  | child _ hb hr ih => exact .child ih hb hr
+
+/-- A reshape with nothing freed or new keeps every count of references. -/
+theorem Reshape.edges_eq {H H' : LeanHeap} (hR : Reshape H H' [] []) {S S' : List Nat}
+    (hS : Support H S) (hS' : Support H' S') (x : Nat) : edgesFrom H' S' x = edgesFrom H S x := by
+  have hlive : ∀ c, (H c).isSome ↔ (H' c).isSome := fun c => by
+    have := hR.keep c (by simp) (by simp)
+    cases h1 : H c <;> cases h2 : H' c <;> simp_all
+  have hS'' : Support H' S := ⟨hS.1, fun c hc => hS.2 c ((hlive c).mpr hc)⟩
+  rw [edgesFrom_support hS' hS'']
+  refine (edgesFrom_congr (fun c _ => ?_) x).symm
+  have := hR.keep c (by simp) (by simp)
+  cases h1 : H c <;> cases h2 : H' c <;> simp_all
+
+/-- Composing a balanced step with one that only moves counts (and
+payloads): the consumed and produced references add up. The second step
+must not consume or produce a reference to an object the first freed,
+must not consume one to an object the first created, and must leave such
+an object single-threaded. -/
+theorem RCBalanced.trans {H H₁ H₂ : LeanHeap} {c₁ p₁ c₂ p₂ : Nat → Nat}
+    (h₁ : RCBalanced H H₁ c₁ p₁) (h₂ : RCBalanced H₁ H₂ c₂ p₂) (hR : Reshape H₁ H₂ [] [])
+    (hdead : ∀ x, H₁ x = none → c₂ x = 0 ∧ p₂ x = 0)
+    (hfresh : ∀ x o₂, H x = none → H₂ x = some o₂ → c₂ x = 0 ∧ ∃ n, rcKind o₂.1.rc = .st n) :
+    RCBalanced H H₂ (fun x => c₁ x + c₂ x) (fun x => p₁ x + p₂ x) := by
+  obtain ⟨S, S₁, hS, hS₁, s1, f1, n1⟩ := h₁
+  obtain ⟨T₁, T₂, hT₁, hT₂, s2, -, -⟩ := h₂
+  have hE₁ : ∀ x, edgesFrom H₁ T₁ x = edgesFrom H₁ S₁ x := edgesFrom_support hT₁ hS₁
+  have hE₂ : ∀ x, edgesFrom H₂ T₂ x = edgesFrom H₁ S₁ x := fun x => hR.edges_eq hS₁ hT₂ x
+  have hsome : ∀ x, (H₁ x).isSome ↔ (H₂ x).isSome := fun x => by
+    have := hR.keep x (by simp) (by simp)
+    cases h1 : H₁ x <;> cases h2 : H₂ x <;> simp_all
+  refine ⟨S, T₂, hS, hT₂, fun a o o₂ ha ha₂ => ?_, fun a o ha ha₂ => ?_, fun a o₂ ha ha₂ => ?_⟩
+  · obtain ⟨o₁, ha₁⟩ := Option.isSome_iff_exists.mp ((hsome a).mpr (by simp [ha₂]))
+    obtain ⟨t1, o1, k1⟩ := s1 a o o₁ ha ha₁
+    obtain ⟨t2, o2, k2⟩ := s2 a o₁ o₂ ha₁ ha₂
+    refine ⟨t2.trans t1, o2.trans o1, ?_⟩
+    have := k1.trans k2
+    rw [hE₂]; rw [hE₁, hE₂] at this
+    have e : ((edgesFrom H₁ S₁ a : Nat) : Int) - edgesFrom H S a - c₁ a + p₁ a +
+        ((edgesFrom H₁ S₁ a : Int) - edgesFrom H₁ S₁ a - c₂ a + p₂ a) =
+        (edgesFrom H₁ S₁ a : Int) - edgesFrom H S a - ((c₁ a + c₂ a : Nat) : Int) +
+          ((p₁ a + p₂ a : Nat) : Int) := by push_cast; omega
+    rw [← e]; exact this
+  · have ha₁ : H₁ a = none := by
+      cases h : H₁ a with
+      | none => rfl
+      | some _ => have := (hsome a).mp (by simp [h]); simp [ha₂] at this
+    obtain ⟨hdc, hlog, h0, hp⟩ := f1 a o ha ha₁
+    obtain ⟨hc2, hp2⟩ := hdead a ha₁
+    refine ⟨hdc.mono fun x => Nat.le_add_right _ _, by simp only [hlog, hc2, Nat.add_zero],
+      by rw [hE₂, h0], by simp only [hp, hp2]⟩
+  · obtain ⟨o₁, ha₁⟩ := Option.isSome_iff_exists.mp ((hsome a).mpr (by simp [ha₂]))
+    obtain ⟨hk, hc0⟩ := n1 a o₁ ha ha₁
+    obtain ⟨-, -, k2⟩ := s2 a o₁ o₂ ha₁ ha₂
+    obtain ⟨hc2, n, hn⟩ := hfresh a o₂ ha ha₂
+    rw [hk, hn, hE₁, hE₂] at k2
+    simp only [CountStep] at k2
+    refine ⟨?_, by simp only [hc0, hc2]⟩
+    rw [hn, hE₂]; congr 1; simp only; omega
+
+/-! ## `rc_balance` -/
+
+/-- The references one argument consumes: one to `a`. -/
+def single (a : Nat) : Nat → Nat := fun c => if c = a then 1 else 0
+
+@[simp] theorem single_self (a : Nat) : single a a = 1 := by simp [single]
+
+theorem single_ne {a c : Nat} (h : c ≠ a) : single a c = 0 := by simp [single, h]
+
+/-- A count move `CountStep` allows, in arithmetic on `m_rc`: a
+single-threaded count moved exactly, a multi-threaded one (stored
+negated) moved exactly within the band above `LEAN_RC_STICKY_DROP`, or
+no change at a count with no exact change to make (`d = 0`, persistent
+or sticky). -/
+def CountArith (rc rc' d : Int) : Prop :=
+  (0 < rc ∧ 0 < rc' ∧ rc' = rc + d) ∨
+  (rc < 0 ∧ Layout.rcStickyDrop < rc ∧ rc' < 0 ∧ Layout.rcStickyDrop < rc' ∧ rc' = rc - d) ∨
+  (rc' = rc ∧ (d = 0 ∨ rc = 0 ∨ rc ≤ Layout.rcStickyDrop))
+
+theorem CountArith.countStep {rc rc' d : Int} (h : CountArith rc rc' d) :
+    CountStep (rcKind rc) (rcKind rc') d := by
+  unfold CountArith at h
+  have c1 : Layout.rcStuckSt < Layout.rcSticky := by decide
+  have c2 : Layout.rcSticky < Layout.rcStickyDrop := by decide
+  have c3 : Layout.rcStickyDrop < 0 := by decide
+  rcases rcKind_cases rc with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, e⟩ <;>
+  rcases rcKind_cases rc' with ⟨_, e'⟩ | ⟨_, e'⟩ | ⟨_, _, e'⟩ | ⟨_, _, e'⟩ | ⟨_, _, e'⟩ | ⟨_, e'⟩ <;>
+  rw [e, e'] <;> simp only [CountStep] <;> omega
+
+/-- A tracked count of at most `m`, in arithmetic on `m_rc`. -/
+def TrackedLe (rc : Int) (m : Nat) : Prop :=
+  (0 < rc ∧ rc ≤ m) ∨ (rc < 0 ∧ Layout.rcStickyDrop < rc ∧ -rc ≤ m)
+
+theorem TrackedLe.logical {rc : Int} {m : Nat} (h : TrackedLe rc m) :
+    ∃ n, (rcKind rc).logical = some n ∧ n ≤ m := by
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2, h3⟩
+  · exact ⟨rc.toNat, rcKind_logical_iff.mpr (.inl ⟨h1, by omega⟩), by omega⟩
+  · exact ⟨(-rc).toNat, rcKind_logical_iff.mpr (.inr ⟨h1, h2, by omega⟩), by omega⟩
+
+/-- `rcBalanced_of_reshape` with its count conditions in arithmetic on
+`m_rc`, the form `rc_balance` closes. -/
+theorem rcBalanced_of_reshape_arith {H H' : LeanHeap} {ext consumed produced : Nat → Nat}
+    {F N : List Nat} (hS : RCSoundMT H ext) (hcl : H.Closed) (hR : Reshape H H' F N)
+    (hsurv : ∀ c o o', H c = some o → H' c = some o' →
+      CountArith o.1.rc o'.1.rc
+        ((edgesFrom H' N c : Int) - edgesFrom H F c - consumed c + produced c))
+    (hfree : ∀ c ∈ F, ∃ o, H c = some o ∧ TrackedLe o.1.rc (edgesFrom H F c + consumed c) ∧
+      consumed c ≤ ext c ∧ DeletionClosure H consumed c ∧ edgesFrom H' N c = 0 ∧ produced c = 0)
+    (hnew : ∀ c ∈ N, ∃ o', H' c = some o' ∧
+      o'.1.rc = ((edgesFrom H' N c + produced c : Nat) : Int) ∧ 0 < edgesFrom H' N c + produced c ∧
+      consumed c = 0) :
+    RCBalanced H H' consumed produced := by
+  refine rcBalanced_of_reshape hS hcl hR (fun c o o' h h' => (hsurv c o o' h h').countStep)
+    (fun c hc => ?_) (fun c hc => ?_)
+  · obtain ⟨o, ho, hle, h1, h2, h3, h4⟩ := hfree c hc
+    obtain ⟨n, hn, hle'⟩ := hle.logical
+    exact ⟨o, n, ho, hn, hle', h1, h2, h3, h4⟩
+  · obtain ⟨o', ho', hrc, hpos, h0⟩ := hnew c hc
+    exact ⟨o', ho', by rw [hrc]; exact rcKind_st_iff.mpr ⟨by omega, rfl⟩, h0⟩
+
 end LeanFFI

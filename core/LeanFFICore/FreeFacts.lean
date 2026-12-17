@@ -26,13 +26,6 @@ Under `RCSoundMT`, with the caller holding the dropped reference:
 
 namespace LeanFFI
 
-/-- The references one argument consumes: one to `a`. -/
-def single (a : Nat) : Nat → Nat := fun c => if c = a then 1 else 0
-
-@[simp] theorem single_self (a : Nat) : single a a = 1 := by simp [single]
-
-theorem single_ne {a c : Nat} (h : c ≠ a) : single a c = 0 := by simp [single, h]
-
 /-! ## Edges -/
 
 theorem edgesFrom_take_le (H : LeanHeap) (F : List Nat) (i a : Nat) :
@@ -701,5 +694,116 @@ theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' 
     have htag : hdr.tag = Layout.tagScalarArray := by
       have := (hV.1.objAt ha).2.1; simp only [Obj.WF] at this; exact this.2.2.2.2.2.2.1
     exact ⟨hW, hB, ⟨_, _, hr, rfl, htag.symm, rfl⟩, fun e => absurd e h1, hF⟩
+
+/-! ## The `rc_balance` tactic -/
+
+theorem LeanHeap.ofList_nil_apply (c : Nat) : LeanHeap.ofList [] c = none := rfl
+
+theorem LeanHeap.ofList_cons_apply (b : Nat) (o : Obj) (l : List (Nat × Obj)) (c : Nat) :
+    LeanHeap.ofList ((b, o) :: l) c = if c = b then some o else LeanHeap.ofList l c := by
+  simp only [LeanHeap.ofList, List.lookup]
+  by_cases h : c = b
+  · simp [h]
+  · have : (c == b) = false := by simpa using h
+    simp [h, this]
+
+theorem LeanHeap.setRc_apply (H : LeanHeap) (a : Nat) (rc : Int) (c : Nat) :
+    H.setRc a rc c = if c = a then (H a).map fun o => ({ o.1 with rc }, o.2) else H c := rfl
+
+theorem LeanHeap.set_apply (H : LeanHeap) (p : Nat) (o : Obj) (c : Nat) :
+    H.set p o c = if c = p then some o else H c := rfl
+
+theorem LeanHeap.erase_apply (H : LeanHeap) (p c : Nat) :
+    H.erase p c = if c = p then none else H c := rfl
+
+/-- Heap lookups as conditionals on the address. -/
+macro "rc_heap" : tactic => `(tactic|
+  simp only [LeanHeap.ofList_nil_apply, LeanHeap.ofList_cons_apply, LeanHeap.setRc_apply,
+    LeanHeap.set_apply, LeanHeap.erase_apply, List.mem_cons, List.not_mem_nil, or_false,
+    false_implies, true_implies, implies_true, not_true_eq_false, not_false_eq_true])
+
+theorem ObjBody.refs_ctor (objs : List Nat) (s : List UInt8) :
+    (ObjBody.ctor objs s).refs = objs.filter fun w => !decide (IsScalar w) := rfl
+
+theorem ObjBody.refs_array (cap : Nat) (elems : List Nat) :
+    (ObjBody.array cap elems).refs = elems.filter fun w => !decide (IsScalar w) := rfl
+
+theorem ObjBody.refs_sarray (cap : Nat) (data : List UInt8) :
+    (ObjBody.sarray cap data).refs = [] := rfl
+
+theorem ObjBody.refs_string (cap length : Nat) (data : List UInt8) :
+    (ObjBody.string cap length data).refs = [] := rfl
+
+theorem ObjBody.refs_sealed (k : OpaqueKind) (size : Nat) (fs : List Nat) :
+    (ObjBody.sealed k size fs).refs =
+      if k = .thunk ∨ k = .ref then fs.filter fun w => !decide (IsScalar w) && w != 0
+      else fs.filter fun w => !decide (IsScalar w) := by
+  cases k <;> rfl
+
+/-- Evaluate references, counts and the arithmetic forms on known objects. -/
+macro "rc_eval" : tactic => `(tactic|
+  simp_all [edgesFrom, ObjBody.refs_ctor, ObjBody.refs_array, ObjBody.refs_sarray,
+    ObjBody.refs_string, ObjBody.refs_sealed, IsScalar, LeanHeap.ofList_nil_apply,
+    LeanHeap.ofList_cons_apply, LeanHeap.setRc_apply, LeanHeap.set_apply, LeanHeap.erase_apply,
+    single, CountArith, TrackedLe, Layout.rcStickyDrop, Layout.intMin])
+
+/-- A `DeletionClosure` goal: a root, or a reference from one of the
+listed objects (each used at most once on a path) that is in the
+closure. -/
+syntax "rc_closure" "[" term,* "]" : tactic
+
+macro_rules
+  | `(tactic| rc_closure [$bs,*]) => do
+    let bs := bs.getElems
+    let mut tac : Lean.TSyntax `tactic ← `(tactic| (refine DeletionClosure.root ?_; rc_eval; done))
+    for i in [0:bs.size] do
+      let b := bs[i]!
+      let rest := (bs.toList.eraseIdx i).toArray
+      tac ← `(tactic| first
+        | $tac:tactic
+        | (refine @DeletionClosure.child _ _ _ $b _ ?_ rfl ?_
+           · rc_closure [$rest,*]
+           · rc_eval; done))
+    return tac
+
+/-- Close the goals `rcBalanced_of_reshape_arith` leaves: turn heap
+lookups into conditionals on the address, split on them, evaluate, and
+finish by arithmetic or by the deletion closure (through the freed
+objects `F`). -/
+syntax "rc_close" "[" term,* "]" : tactic
+
+macro_rules
+  | `(tactic| rc_close [$F,*]) => `(tactic| (
+    intro c
+    rc_heap
+    repeat' (split <;> (try subst_vars) <;> (try rc_heap) <;> (try (exfalso; omega)))
+    all_goals intros
+    all_goals subst_vars
+    all_goals try (exfalso; omega)
+    all_goals try rc_eval
+    all_goals try subst_vars
+    all_goals try rc_eval
+    all_goals first
+      | done
+      | omega
+      | (and_intros
+         all_goals first | rfl | omega | rc_closure [$F,*])))
+
+/-- `rc_balance` closes an `RCBalanced H H' consumed produced` goal when
+`RCSoundMT H ext` and `H.Closed` are hypotheses, every object other than
+those freed (`freed`, default none) and created (`new`, default none)
+keeps its tag, `m_other` and references, and the heaps and counts are
+explicit enough for `simp` and `omega`. No manual arithmetic is needed:
+it applies `rcBalanced_of_reshape_arith` and closes every side
+condition. -/
+syntax "rc_balance" (" freed " "[" term,* "]")? (" new " "[" term,* "]")? : tactic
+
+macro_rules
+  | `(tactic| rc_balance) => `(tactic| rc_balance freed [] new [])
+  | `(tactic| rc_balance freed [$F,*]) => `(tactic| rc_balance freed [$F,*] new [])
+  | `(tactic| rc_balance new [$N,*]) => `(tactic| rc_balance freed [] new [$N,*])
+  | `(tactic| rc_balance freed [$F,*] new [$N,*]) => `(tactic|
+    (refine rcBalanced_of_reshape_arith (F := [$F,*]) (N := [$N,*]) (by assumption)
+      (by assumption) ⟨by decide, by decide, ?_, ?_, ?_, ?_, ?_⟩ ?_ ?_ ?_ <;> rc_close [$F,*]))
 
 end LeanFFI
