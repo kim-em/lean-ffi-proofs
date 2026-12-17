@@ -280,10 +280,19 @@ mutate("applycode", "apply k rec3 3 1 1 1 ", field(11, lambda p: p.replace("crec
 mutate("applyfrc", "apply k rec2 2 1 2 1 ", field(10, lambda p: "2"))
 mutate("applyorder", "apply n ov2 2 0 1 11 ", field(7, lambda p: p.replace("ov2@1", "ov2@0")))
 mutate("applyscalar", "apply k - ", field(8, lambda p: "-"))
+# an application to no arguments (lean_apply_n's unreachable case), and
+# a big result whose limb pointer is its own address
+def zeroargs(l):
+    p = l.split(" "); p[6] = "0"; p[8] = "-"; return " ".join(p)
+mutate("applyzero", "apply n - 0 0 1 2 ", zeroargs)
+def limbself(p):
+    a, bs, ls = p.split(":"); return a + ":" + bs[:32] + int(a[1:], 16).to_bytes(8, "little").hex() + bs[48:] + ":" + ls
+mutate("numlimbptr", "num n bmul 5 18446744073709551616 ", field(5, limbself))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign \
-    applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar; do
+    applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
+    applyzero numlimbptr; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

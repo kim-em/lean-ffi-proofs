@@ -326,7 +326,10 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   ("task_pure", sealedAt .task fun H fs => fs.length == 1 && holds "t" H fs[0]!,
     sealedAt .task fun H fs => fs.length == 1 && holds "s" H fs[0]!),
   ("lean_task", sealedAt .task fun _ fs => fs == [box 6], sealedAt .task fun _ fs => fs == [box 5]),
-  ("task_spawned", sealedAt .task fun H fs => fs.length == 1 && holds "sp" H fs[0]!,
+  -- run by a worker: its recorded `m_cs_sz` is 0
+  ("task_spawned", fun H w => match H w with
+      | some (h, .sealed .task _ [v]) => h.csSz == 0 && holds "sp" H v
+      | _ => false,
     sealedAt .task fun H fs => fs.length == 1 && holds "s" H fs[0]!),
   -- big numbers, built by the runtime and by Lean's code
   ("nat_big_u64", holds (2 ^ 64 - 1 : Nat), holds (2 ^ 64 - 2 : Nat)),

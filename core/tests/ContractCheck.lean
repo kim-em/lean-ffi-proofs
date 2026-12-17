@@ -277,6 +277,11 @@ def checkNumRes (what : String) (v : Int) (small : Bool) (boxOf : Nat) (res : St
       let alloc := le 8 4
       let d := le 16 8
       let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize alloc d v)
+      -- `NewMpz`'s limb block: at least one limb, a nonzero aligned
+      -- pointer, apart from the result object
+      unless 0 < alloc && d != 0 && d % 8 == 0 &&
+          (a + Layout.mpzObjSize ≤ d || d + 8 * alloc ≤ a) do
+        return some s!"{what}: the limb block {d} (of {alloc} limbs) is not apart from the result {a}"
       unless decide (ObjAt (readerAt a bs) a o) do
         return some s!"{what}: the result is not ObjAt the contract's object for {v}"
       unless decide (MpzLimbsAt (readerAt d limbs) o) do
@@ -341,11 +346,13 @@ def strArgExt : Nat := ((nodeObj "t" 1 3 []).map Obj.extent).getD 0
 
 /-- An executable projection of `ApplyAux` on the fixture's values: the
 calls (each with the number of frees before it), the frees, and the
-result. A scalar drops its arguments (the string node is freed); an
-under-application builds a fresh closure and releases `f`; a saturated
-one releases `f`, then calls; an over-application through `lean_apply_k`
-(at most 16 arguments) calls first and releases after, through
-`lean_apply_m` releases first; then the result is applied to the rest. -/
+result. The arm is `applyCase`, the function `ApplyAux` itself matches
+on, so a change to the arms or to the release order of an
+over-application changes both. Per arm, as `ApplyAux`'s: a scalar drops
+its arguments (the string node is freed); `.under` builds a fresh
+closure and releases `f`; `.exact` releases `f`, then calls;
+`.over true` releases, calls, and applies the result to the rest;
+`.over false` calls, releases, and applies the result to the rest. -/
 def simApply : Nat → SVal → List String → List String → List String →
     Option (SVal × List String × List String)
   | 0, _, _, _, _ => none
@@ -356,16 +363,15 @@ def simApply : Nat → SVal → List String → List String → List String →
     | .cl code ar fixed label excl =>
       let rel (fr : List String) := if excl then fr ++ [s!"{label}.{hexs (closureExt ar fixed.length)}"] else fr
       let words (ws : List String) := String.join (ws.map ("." ++ ·))
-      let tot := fixed.length + args.length
-      if tot < ar then some (.cl code ar (fixed ++ args) "?" true, calls, rel frees)
-      else do
-        let k := ar - fixed.length
-        let call (fr : List String) := s!"{code}@{fr.length}:{words (fixed ++ args.take k)}"
-        let ret ← codeRet code
-        if tot = ar then some (ret, calls ++ [call (rel frees)], rel frees)
-        else if args.length ≤ Layout.closureMaxArgs then
-          simApply fuel ret (args.drop k) (calls ++ [call frees]) (rel frees)
-        else simApply fuel ret (args.drop k) (calls ++ [call (rel frees)]) (rel frees)
+      let k := ar - fixed.length
+      let call (fr : List String) := s!"{code}@{fr.length}:{words (fixed ++ args.take k)}"
+      match applyCase fixed.length ar args.length with
+      | .under => some (.cl code ar (fixed ++ args) "?" true, calls, rel frees)
+      | .exact => do some (← codeRet code, calls ++ [call (rel frees)], rel frees)
+      | .over true => do
+        simApply fuel (← codeRet code) (args.drop k) (calls ++ [call (rel frees)]) (rel frees)
+      | .over false => do
+        simApply fuel (← codeRet code) (args.drop k) (calls ++ [call frees]) (rel frees)
 
 /-- Check an `apply` record against the simulation of `Apply`, from the
 recorded input alone (its code is the table's name, not read back):
@@ -375,6 +381,8 @@ exclusive, 2 to 1 when shared) and the result. -/
 def checkApply (via code : String) (ar nf rc n : Nat) (calls frees fixrc frc res : String) :
     Option String := Id.run do
   let what := s!"apply {via} {code} {ar} {nf} {rc} {n}"
+  -- `Apply` requires an argument (`lean_apply_n` with none is unreachable)
+  if n == 0 then return some s!"{what}: an application to no arguments"
   unless via == "k" || via == "n" do return some s!"{what}: unknown entry point"
   if via == "k" && !(1 ≤ n && n ≤ 3) then return some s!"{what}: no lean_apply_{n} case"
   let scalar := code == "-"

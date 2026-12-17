@@ -31,8 +31,6 @@ files are), whose `m_rc` is 0.
 #include <lean/lean.h>
 #include <gmp.h>
 #include <stddef.h>
-#include <stdatomic.h>
-#include <sched.h>
 /* SSZ_*: the derived types' scalar-area sizes (scripts/fixtures.sh). */
 #include "derived_sizes.h"
 #include <stdio.h>
@@ -269,7 +267,6 @@ int main(int argc, char **argv) {
     lean_initialize();
     if (!ok(initialize_Values(1))) return 1;
     lean_io_mark_end_initialization();
-    lean_init_task_manager();
     int bad = 0;
     if (!same_bytes(box_u64(0xdeadbeefcafebabeULL), lean_box_uint64(0xdeadbeefcafebabeULL))) bad = 1;
     if (!same_bytes(box_f64(-0.0), lean_box_float(-0.0))) bad = 1;
@@ -351,11 +348,16 @@ int main(int argc, char **argv) {
     /* Completed tasks: `m_imp` is null (`alloc_task`). */
     fixture("task_pure", lean_task_pure(lean_mk_string("t")));
     fixture("lean_task", lean_fx_task(lean_box(5)));
-    /* A task run by the task manager: `m_cs_sz` 0 (`lean_set_task_header`),
-       completed once `resolve_core` has cleared `m_imp`. */
+    /* A task run by a worker of the task manager (one worker, whatever
+       LEAN_NUM_THREADS says): `m_cs_sz` 0 (`lean_set_task_header`). After
+       it completes, the task manager is finalized, which joins the
+       worker, so its writes (`m_value`, and `resolve_core`'s clearing of
+       `m_imp`) happen before the dump reads the bytes. */
+    lean_init_task_manager_using(1);
     lean_object *sp = lean_task_spawn_core(lean_alloc_closure((void *)spawned, 1, 0), 0, false);
     lean_task_get(sp);
-    while (atomic_load(&lean_to_task(sp)->m_imp) != NULL) sched_yield();
+    lean_finalize_task_manager();
+    if (sp->m_cs_sz != 0) { fprintf(stderr, "dump: the spawned task did not run on a worker\n"); return 1; }
     fixture("task_spawned", sp);
 
     /* Big numbers (`mpz` objects), built by the runtime. */

@@ -109,12 +109,16 @@ void __wrap_mi_free_size(void *p, size_t n) {
 }
 
 /* Print the logged frees as I.SZ, I the index of the block in `addrs`
-   (the objects' addresses, saved before the call). */
+   (the objects' addresses, saved before the call), or ? for another
+   block. Labels follow allocation lifetimes: a free of an address
+   already freed earlier in the log is of a later block that reused the
+   address (an object the call allocated), not of the saved object. */
 static void frees(const uintptr_t *addrs, int n) {
     if (nlog == 0) { printf(" -"); return; }
     for (int i = 0; i < nlog; i++) {
-        int k = -1;
-        for (int j = 0; j < n; j++) if (addrs[j] == logp[i]) k = j;
+        int k = -1, again = 0;
+        for (int j = 0; j < i; j++) if (logp[j] == logp[i]) again = 1;
+        for (int j = 0; j < n && !again; j++) if (addrs[j] == logp[i]) k = j;
         printf("%s", i ? "," : " ");
         if (k < 0) printf("?"); else printf("%d", k);
         if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
