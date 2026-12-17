@@ -267,16 +267,23 @@ def numsign(p):
     a, bs, ls = p.split(":"); return a + ":" + bs[:24] + "ffffffff" + bs[32:] + ":" + ls
 mutate("numsign", "num n u64 18446744073709551615 ", field(5, numsign))
 # Closures: a shared closure freed, the code's arguments reordered, an
-# under-application's closure with another argument, and an exclusive
-# closure's fixed argument incremented
-mutate("applyfree", "apply 2 1 2 1 ", field(6, lambda p: "0.20"))
-mutate("applyargs", "apply 3 2 1 1 ", field(5, lambda p: "rec3:.n2.n1.s201"))
-mutate("applyfix", "apply 3 1 1 1 ", field(8, lambda p: p.replace("s201", "s203")))
-mutate("applyrc", "apply 2 1 1 1 ", field(7, lambda p: "1.2"))
+# under-application's closure with another argument, an exclusive
+# closure's fixed argument incremented, an under-application's result of
+# another code than the input's, a shared closure not dropped, a
+# lean_apply_m over-application calling before the release, and a
+# scalar callee's argument not dropped
+mutate("applyfree", "apply k rec2 2 1 2 1 ", field(8, lambda p: "0.20"))
+mutate("applyargs", "apply k rec3 3 2 1 1 ", field(7, lambda p: p.replace(".n1.n2", ".n2.n1")))
+mutate("applyfix", "apply k rec3 3 1 1 1 ", field(11, lambda p: p.replace("s201", "s203")))
+mutate("applyrc", "apply k rec2 2 1 1 1 ", field(9, lambda p: "1.2"))
+mutate("applycode", "apply k rec3 3 1 1 1 ", field(11, lambda p: p.replace("crec3", "crec1")))
+mutate("applyfrc", "apply k rec2 2 1 2 1 ", field(10, lambda p: "2"))
+mutate("applyorder", "apply n ov2 2 0 1 11 ", field(7, lambda p: p.replace("ov2@1", "ov2@0")))
+mutate("applyscalar", "apply k - ", field(8, lambda p: "-"))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign \
-    applyfree applyargs applyfix applyrc; do
+    applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
