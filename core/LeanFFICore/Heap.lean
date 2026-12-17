@@ -58,12 +58,14 @@ def OpaqueKind.fixedSize : OpaqueKind → Nat
   | .ref => 16
   | .external => 24
 
-/-- How many references each opaque kind's fixed part can hold: a thunk
-its value and closure, a task its value (its implementation record's
-references are not modelled), a ref its value; a big number and an
-external object none. A closure's captures follow its fixed part, one
+/-- The object slots of each opaque kind's fixed part, consecutive words
+from offset 8: a thunk's `m_value` and `m_closure`, a task's `m_value`
+(its implementation record's references are not modelled, so tasks stay
+outside the heap invariant until milestone 5), a ref's `m_value`; none
+for a big number or an external object (whose class and data pointers
+are not Lean objects). A closure's captures follow its fixed part, one
 word each. -/
-def OpaqueKind.maxFixedRefs : OpaqueKind → Nat
+def OpaqueKind.slots : OpaqueKind → Nat
   | .mpz => 0
   | .closure => 0
   | .thunk => 2
@@ -94,10 +96,13 @@ def OpaqueKind.tag : OpaqueKind → Nat
   `data`, without the terminating NUL: `m_size = data.length + 1`,
   `m_capacity = cap` and `m_length = length`.
 - `sealed kind size fields`: an object whose payload is opaque here, of
-  `size` bytes from its address. `fields` are the words that can hold
-  references: every captured value of a closure (tagged scalars
-  included, one per capture slot), a thunk's closure and value, a task's
-  value, a ref's value. `ObjBody.refs` keeps the non-scalar ones.
+  `size` bytes from its address. `fields` are the words of its object
+  slots (`OpaqueKind.slots`), or every captured value of a closure
+  (tagged scalars included, one per capture slot). A closure's size is
+  its fixed part and its captures; every other kind's is exactly its
+  struct (`OpaqueKind.fixedSize`), and its `m_cs_sz`. `ObjBody.refs`
+  keeps the non-scalar fields, less a thunk's or a ref's null slots.
+  `Encodes` accepts only closures, thunks and refs (`BodyAt`).
 
 Scalar arrays are modelled only with a positive element size, which every
 Lean type has; `lean_alloc_sarray(0, n, c)` is accepted by `lean.h` but
@@ -129,9 +134,17 @@ def ObjBody.fields : ObjBody → List Nat
   | .sealed _ _ refs => refs
 
 /-- The outgoing references of a body: the fields that are not tagged
-scalars. Two equal fields are two references. -/
+scalars. A thunk's and a ref's slots are optional: an unevaluated thunk's
+`m_value`, an evaluated one's `m_closure` and a taken ref's `m_value`
+(between `ST.Ref.take` and `set`) are null, and are not references; the
+deletion loop skips them. Every other slot is mandatory (the deletion
+loop passes it to `lean_dec` unconditionally), so a null there is a
+reference to no object and fails `LeanHeap.Closed`. Two equal fields are
+two references. -/
 def ObjBody.refs (b : ObjBody) : List Nat :=
-  b.fields.filter fun w => !decide (IsScalar w)
+  match b with
+  | .sealed .thunk _ fs | .sealed .ref _ fs => fs.filter fun w => !decide (IsScalar w) && w != 0
+  | b => b.fields.filter fun w => !decide (IsScalar w)
 
 /-- The element size of a scalar array, from its header (`lean_sarray_elem_size`). -/
 def ObjHdr.elemSize (h : ObjHdr) : Nat := h.other % Layout.linearMarkMask
@@ -191,8 +204,8 @@ def Obj.WF : Obj → Prop
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
     | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧
-      if kind = .closure then size = kind.fixedSize + 8 * fields.length
-      else h.csSz = size % 2 ^ 16 ∧ fields.length ≤ kind.maxFixedRefs ∧ kind.fixedSize ≤ size
+      if kind = .closure then size = kind.fixedSize + 8 * fields.length ∧ fields.length < 2 ^ 16
+      else size = kind.fixedSize ∧ h.csSz = size ∧ fields.length = kind.slots
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o

@@ -118,4 +118,42 @@ theorem ofLeBytes_leBytes (n v : Nat) : ofLeBytes (leBytes n v) = v % 2 ^ (8 * n
       rw [Nat.mul_succ, Nat.pow_add, Nat.mul_comm]
     rw [h8, h, Nat.mod_mul]
 
+theorem leBytes_ofLeBytes (bs : List UInt8) : leBytes bs.length (ofLeBytes bs) = bs := by
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.length_cons, leBytes, ofLeBytes]
+    have h1 : (b.toNat + 256 * ofLeBytes bs) % 256 = b.toNat := by have := b.toNat_lt; omega
+    have h2 : (b.toNat + 256 * ofLeBytes bs) / 256 = ofLeBytes bs := by have := b.toNat_lt; omega
+    rw [h1, h2, ih, UInt8.ofNat_toNat]
+
+theorem ofLeBytes_lt (bs : List UInt8) : ofLeBytes bs < 2 ^ (8 * bs.length) := by
+  induction bs with
+  | nil => simp [ofLeBytes]
+  | cons b bs ih =>
+    simp only [ofLeBytes, List.length_cons]
+    have : 2 ^ (8 * (bs.length + 1)) = 256 * 2 ^ (8 * bs.length) := by
+      rw [Nat.mul_succ, Nat.pow_add, Nat.mul_comm]
+    have := b.toNat_lt
+    omega
+
+/-- `leBytes n v = bs` exactly when `bs` has `n` bytes whose value is `v`
+modulo `2 ^ (8 * n)`. -/
+theorem leBytes_eq_iff {n v : Nat} {bs : List UInt8} :
+    leBytes n v = bs ↔ bs.length = n ∧ ofLeBytes bs = v % 2 ^ (8 * n) := by
+  constructor
+  · rintro rfl; exact ⟨leBytes_length n v, ofLeBytes_leBytes n v⟩
+  · rintro ⟨rfl, h⟩
+    have key : ∀ m v, leBytes m v = leBytes m (v % 2 ^ (8 * m)) := by
+      intro m; induction m with
+      | zero => intro v; rfl
+      | succ m ih =>
+        intro v
+        simp only [leBytes]
+        have h8 : 2 ^ (8 * (m + 1)) = 256 * 2 ^ (8 * m) := by
+          rw [Nat.mul_succ, Nat.pow_add, Nat.mul_comm]
+        rw [h8, ih (v / 256), ih (v % (256 * 2 ^ (8 * m)) / 256), Nat.mod_mul_right_div_self,
+          Nat.mod_mod, Nat.mod_mod_of_dvd _ (Nat.dvd_mul_right 256 _)]
+    rw [key, ← h, leBytes_ofLeBytes]
+
 end LeanFFI

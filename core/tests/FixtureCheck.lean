@@ -1,0 +1,330 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanFFICore
+
+/-!
+# The fixture check (PLAN.md, *Testing*)
+
+`fixturecheck DUMP` reads the output of `core/fixtures/dump.c`, which
+holds the bytes of objects built by the pinned runtime, by Lean's compiled
+code (static closed terms included), and read back from compacted
+regions. For each fixture
+it decodes the objects into a `LeanHeap` and checks, by evaluating the
+trusted definitions' decision procedures:
+- every object is `ObjAt` its address in the dumped bytes (`Obj.WF`
+  included), and its `Obj.extent` is the runtime's `lean_object_byte_size`;
+- the heap is closed and disjoint, so `Encodes H rd` holds;
+- the root represents the expected Lean value (`LeanRepr.boxed` and
+  `LeanRepr.repr`), and does not represent a different one. Closures and
+  thunks have no `LeanRepr`; for them the check is of their kind and
+  object slots (`sealedAt`).
+-/
+
+open LeanFFI
+
+structure DObj where
+  addr : Nat
+  size : Nat
+  scalars : Nat
+  /-- The dumped bytes; `none` for one the dumper did not read. -/
+  bytes : Array (Option UInt8)
+
+structure Fixture where
+  name : String
+  root : Nat
+  objs : List DObj
+
+def hexVal (s : String) : Option Nat :=
+  s.foldl (fun acc c => acc.bind fun n =>
+    if '0' ≤ c ∧ c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+    else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+    else none) (some 0)
+
+def hexBytes (s : String) : Option (Array (Option UInt8)) := Id.run do
+  let cs := s.toList.toArray
+  if cs.size % 2 != 0 then return none
+  let mut out := #[]
+  for i in [0:cs.size / 2] do
+    if cs[2*i]! == '-' && cs[2*i+1]! == '-' then out := out.push none; continue
+    let some v := hexVal (String.ofList [cs[2*i]!, cs[2*i+1]!]) | return none
+    out := out.push (some (UInt8.ofNat v))
+  return some out
+
+def parse (text : String) : Except String (List Fixture) := do
+  let mut fs : Array Fixture := #[]
+  for line in text.splitOn "\n" do
+    match line.splitOn " " with
+    | ["fixture", name, root] =>
+      let some r := hexVal root | throw s!"bad root in {line}"
+      fs := fs.push { name, root := r, objs := [] }
+    | ["obj", a, n, ss, bs] =>
+      let (some a, some n, some ss, some bs) := (hexVal a, hexVal n, hexVal ss, hexBytes bs)
+        | throw s!"bad obj line {line.take 40}"
+      if bs.size > n then throw s!"more bytes than the extent in {line.take 40}"
+      let some f := fs.back? | throw "obj before fixture"
+      fs := fs.pop.push { f with objs := f.objs ++ [⟨a, n, ss, bs⟩] }
+    | [""] => pure ()
+    | _ => throw s!"unparsed line {line.take 40}"
+  return fs.toList
+
+/-- The dumped bytes: each object's salient bytes, and nothing else. -/
+def reader (objs : List DObj) : ByteReader := fun a =>
+  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none
+
+/-- Decode an object from its dumped bytes, as the runtime lays it out. -/
+def decode (o : DObj) : Option Obj := do
+  let slice (a b : Nat) : Option (List UInt8) :=
+    if a ≤ b ∧ b ≤ o.bytes.size then (o.bytes.extract a b).toList.mapM id else none
+  let le (off n : Nat) : Option Nat := (slice off (off + n)).map ofLeBytes
+  let rc32 ← le 0 4
+  let rc : Int := if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32
+  let hdr : ObjHdr := ⟨rc, ← le 4 2, ← le 6 1, ← le 7 1⟩
+  if hdr.tag ≤ Layout.maxCtorTag then
+    let n := hdr.other
+    let objs ← (List.range n).mapM fun i => le (8 + 8 * i) 8
+    let sc ← slice (8 + 8 * n) (8 + 8 * n + o.scalars)
+    return (hdr, .ctor objs sc)
+  else if hdr.tag = Layout.tagArray then
+    let size ← le 8 8
+    let elems ← (List.range size).mapM fun i => le (24 + 8 * i) 8
+    return (hdr, .array (← le 16 8) elems)
+  else if hdr.tag = Layout.tagScalarArray then
+    let size ← le 8 8
+    return (hdr, .sarray (← le 16 8) (← slice 24 (24 + size * hdr.elemSize)))
+  else if hdr.tag = Layout.tagString then
+    let size ← le 8 8
+    if size = 0 then none
+    return (hdr, .string (← le 16 8) (← le 24 8) (← slice 32 (32 + size - 1)))
+  else if hdr.tag = Layout.tagClosure then
+    let n ← le 18 2
+    return (hdr, .sealed .closure o.size (← (List.range n).mapM fun i => le (24 + 8 * i) 8))
+  else if hdr.tag = Layout.tagThunk then
+    return (hdr, .sealed .thunk o.size [← le 8 8, ← le 16 8])
+  else if hdr.tag = Layout.tagRef then
+    return (hdr, .sealed .ref o.size [← le 8 8])
+  else if hdr.tag = Layout.tagMPZ then
+    return (hdr, .sealed .mpz o.size [])
+  else none
+
+/-- The check of one fixture's heap, and the heap: each object decodes
+and is `ObjAt` its bytes with the runtime's extent, and the heap is
+`Encodes`d, decided through `EncodesList` (`encodes_ofList_iff`). -/
+def checkObjs (name : String) (objs : List DObj) : Except String LeanHeap := do
+  let rd := reader objs
+  let mut decoded : List (Nat × Obj) := []
+  for o in objs do
+    let some obj := decode o | throw s!"{name}: cannot decode the object at {o.addr}"
+    unless decide (ObjAt rd o.addr obj) do
+      throw s!"{name}: the object at {o.addr} is not ObjAt its bytes: {repr obj}"
+    unless obj.extent = o.size do
+      throw s!"{name}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
+    decoded := decoded ++ [(o.addr, obj)]
+  unless (decoded.map (·.1)).Nodup do throw s!"{name}: an address is dumped twice"
+  unless decide (EncodesList decoded rd) do throw s!"{name}: the heap is not Encodes"
+  return .ofList decoded
+
+def checkHeap (f : Fixture) : Except String LeanHeap := checkObjs f.name f.objs
+
+/-- The root represents `x` (`boxed`, and `repr` at an object word). -/
+def holds {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (H : LeanHeap) (w : Nat) : Bool :=
+  decide (LeanRepr.boxed H x w) && decide (LeanRepr.repr H x (.obj w))
+
+/-- The object at `w` is a sealed object of kind `k` whose slots satisfy `p`. -/
+def sealedAt (k : OpaqueKind) (p : LeanHeap → List Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (_, .sealed k' _ fs) => k' == k && p H fs
+  | _ => false
+
+/-- The object at `w` is a constructor with no object fields whose scalar
+area is `bs`, of extent `n`. -/
+def ctorBytes (bs : List UInt8) (n : Nat) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (h, .ctor [] sc) => sc == bs && h.csSz == n && Obj.extent (h, ObjBody.ctor [] sc) == n
+  | _ => false
+
+/-- The object at `w` is `some` of something satisfying `p`. -/
+def someOf (p : LeanHeap → Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
+  match H w with
+  | some (h, .ctor [f] []) => h.tag == 1 && p H f
+  | _ => false
+
+/-- Each fixture's expected value, and a different value it must not
+represent. -/
+def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat → Bool)) := [
+  ("ba_empty", holds ByteArray.empty, holds (ByteArray.mk #[0])),
+  ("ba_bytes", holds (ByteArray.mk #[0, 1, 255, 128]), holds (ByteArray.mk #[0, 1, 255, 129])),
+  ("fa", holds (FloatArray.mk #[Float.ofBits 0x3ff8000000000000, Float.ofBits 0x8000000000000000,
+      Float.ofBits 0x7ff8000000000001, Float.ofBits 0xfff0000000000000]),
+    holds (FloatArray.mk #[Float.ofBits 0x3ff8000000000000])),
+  ("str_empty", holds "", holds " "),
+  ("str_ascii", holds "hello", holds "hellp"),
+  ("str_utf8", holds "héllo €𝄞", holds "hello €𝄞"),
+  ("arr_u8", holds #[(1 : UInt8), 2, 255], holds #[(1 : UInt8), 2, 254]),
+  ("arr_u64", holds #[(0 : UInt64), 0xffffffffffffffff], holds #[(0 : UInt64), 0xfffffffffffffffe]),
+  ("arr_float", holds #[Float.ofBits 0x4004000000000000], holds #[Float.ofBits 0x4004000000000001]),
+  ("arr_str", holds #["a", "bc"], holds #["a", "b"]),
+  ("arr_shared", holds #["shared", "shared"], holds #["shared"]),
+  ("arr_empty", holds (#[] : Array Nat), holds #[(0 : Nat)]),
+  ("nat_42", holds (42 : Nat), holds (43 : Nat)),
+  ("nat_max_small", holds (2 ^ 63 - 1 : Nat), holds (2 ^ 63 - 1 + 2 ^ 64 : Nat)),
+  ("int_neg5", holds (-5 : Int), holds (5 : Int)),
+  ("int_min", holds (-2 ^ 31 : Int), holds (2 ^ 31 : Int)),
+  ("int_max", holds (2 ^ 31 - 1 : Int), holds (-2 ^ 31 - 1 : Int)),
+  ("opt_none", holds (none : Option Nat), holds (some 0 : Option Nat)),
+  ("opt_some_nat", holds (some 7 : Option Nat), holds (none : Option Nat)),
+  ("opt_some_str", holds (some "x"), holds (some "y")),
+  ("opt_some_u64", holds (some (0xdeadbeefcafebabe : UInt64)), holds (some (0xdeadbeefcafebabf : UInt64))),
+  ("opt_some_negzero", holds (some (Float.ofBits 0x8000000000000000)), holds (some (Float.ofBits 0))),
+  ("opt_some_f32", holds (some (Float32.ofBits 0x3fa00000)), holds (some (Float32.ofBits 0x3fa00001))),
+  ("opt_some_usize", holds (some (77 : USize)), holds (some (78 : USize))),
+  ("opt_some_bool", holds (some true), holds (some false)),
+  ("opt_some_char", holds (some 'é'), holds (some 'e')),
+  ("opt_some_unit", holds (some ()), holds (none : Option Unit)),
+  ("opt_some_i8", holds (some (-3 : Int8)), holds (some (3 : Int8))),
+  ("prod", holds ((3 : Nat), "x"), holds ((3 : Nat), "y")),
+  ("sum_inl", holds (Sum.inl 1 : Nat ⊕ String), holds (Sum.inr "1" : Nat ⊕ String)),
+  ("sum_inr", holds (Sum.inr "r" : Nat ⊕ String), holds (Sum.inl 0 : Nat ⊕ String)),
+  ("except_error", holds (Except.error "e" : Except String Nat), holds (Except.ok 0 : Except String Nat)),
+  ("except_ok", holds (Except.ok 9 : Except String Nat), holds (Except.ok 8 : Except String Nat)),
+  ("list_nil", holds ([] : List Nat), holds [(0 : Nat)]),
+  ("list_123", holds [(1 : Nat), 2, 3], holds [(1 : Nat), 2]),
+  ("mt_opt_str", holds (some "mt"), holds (some "m")),
+  ("persistent_arr", holds #["p"], holds #["q"]),
+  -- closures and thunks
+  ("closure_c", sealedAt .closure fun H fs => fs.length == 2 && fs[0]! == box 4 && holds "cap" H fs[1]!,
+    sealedAt .closure fun _ fs => fs.length == 1),
+  ("closure_lean", someOf (sealedAt .closure fun _ fs => fs == [box 5]),
+    someOf (sealedAt .closure fun _ fs => fs == [box 4])),
+  ("thunk_lean", sealedAt .thunk fun H fs => match fs with
+      | [0, c] => sealedAt .closure (fun _ fs => fs == [box 6]) H c
+      | _ => false,
+    sealedAt .thunk fun _ fs => fs.head? != some 0),
+  ("thunk_forced", sealedAt .thunk fun _ fs => fs == [box 8, 0],
+    sealedAt .thunk fun _ fs => fs == [box 7, 0]),
+  -- every scalar type, boxed by Lean's code
+  ("lean_u16", holds (some (65535 : UInt16)), holds (some (65534 : UInt16))),
+  ("lean_u32", holds (some (0xffffffff : UInt32)), holds (some (0xfffffffe : UInt32))),
+  ("lean_i8", holds (some (-125 : Int8)), holds (some (125 : Int8))),
+  ("lean_i16", holds (some (-32765 : Int16)), holds (some (32765 : Int16))),
+  ("lean_i32", holds (some (-2147483645 : Int32)), holds (some (2147483645 : Int32))),
+  ("lean_i64", holds (some (-9223372036854775805 : Int64)), holds (some (9223372036854775805 : Int64))),
+  ("lean_isize", holds (some (-15 : ISize)), holds (some (15 : ISize))),
+  ("lean_usize", holds (some (0xffffffffffffffff : USize)), holds (some (0x7fffffffffffffff : USize))),
+  ("lean_f32", holds (some (Float32.ofBits 0x3fa00000)), holds (some (Float32.ofBits 0x3fa00001))),
+  ("lean_char", holds (some (Char.ofNat 0x1d11f)), holds (some (Char.ofNat 0x1d11e))),
+  ("lean_bool", holds (some true), holds (some false)),
+  -- object fields and scalar bytes together
+  ("ctor_mixed", fun H w => match H w with
+      | some (h, .ctor [f, g] sc) => h.tag == 0 && f == box 1 && holds "m" H g &&
+          sc == [8, 7, 6, 5, 4, 3, 2, 1, 0x0d, 0x0c, 0x0b, 0x0a]
+      | _ => false,
+    fun H w => match H w with
+      | some (_, .ctor [_, _] sc) => sc.take 8 == [1, 2, 3, 4, 5, 6, 7, 8]
+      | _ => false),
+  -- linearly marked arrays
+  ("ba_linear", holds (ByteArray.mk #[0, 1, 255, 128]), holds (ByteArray.mk #[0, 1, 255])),
+  ("arr_linear", holds #[(3 : Nat)], holds #[(4 : Nat)]),
+  ("str_linear", holds "lin", holds "lim"),
+  -- refs
+  ("ref_full", sealedAt .ref fun _ fs => fs == [box 3], sealedAt .ref fun _ fs => fs == [0]),
+  ("ref_taken", sealedAt .ref fun _ fs => fs == [0], sealedAt .ref fun _ fs => fs != [0]),
+  -- a constructor allocated by mi_malloc
+  ("ctor_large", ctorBytes ((List.range 1023).map fun i => (i % 251).toUInt8) 1032,
+    ctorBytes ((List.range 1023).map fun i => (i % 250).toUInt8) 1032),
+  -- Lean's closed terms (static objects)
+  ("lean_opt_str", holds (some "lit"), holds (some "lis")),
+  ("lean_list_lit", holds [(5 : Nat), 6, 7], holds [(5 : Nat), 6]),
+  ("lean_prod_lit", holds ((3 : Nat), "x"), holds ((4 : Nat), "x")),
+  ("lean_sum_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inr "1" : Nat ⊕ String), .inr "r"]),
+  ("lean_except_lit", holds [(.error "e" : Except String Nat), .ok 9],
+    holds [(.ok 0 : Except String Nat), .ok 9]),
+  ("lean_arr_lit", holds #["a", "bc"], holds #["a", "b"]),
+  ("lean_u64_lit", holds (some (0xdeadbeefcafebabe : UInt64)), holds (some (0xdeadbeefcafebabf : UInt64))),
+  -- values Lean's compiled code builds
+  ("lean_list", holds [(0 : Nat), 1, 2, 3], holds [(0 : Nat), 1, 2]),
+  ("lean_opt", holds (some ((12 : Nat), "12")), holds (some ((12 : Nat), "13"))),
+  ("lean_u64", holds (some (15 : UInt64)), holds (some (16 : UInt64))),
+  ("lean_float", holds (some (Float.ofBits 0x3fe8000000000000)), holds (some (Float.ofBits 0x3fe8000000000001))),
+  ("lean_bytes", holds (ByteArray.mk #[0, 1, 2, 3, 4]), holds (ByteArray.mk #[0, 1, 2, 3])),
+  ("lean_str", holds "ééé", holds "éé"),
+  ("lean_arr", holds #[(.ok 0 : Except String Nat), .error "1", .ok 2],
+    holds #[(.ok 0 : Except String Nat), .ok 1, .ok 2]),
+  -- read back from compacted regions
+  ("cmp_opt", holds (some ((12 : Nat), "12")), holds (some ((12 : Nat), "13"))),
+  ("cmp_list", holds [(0 : Nat), 1, 2], holds [(0 : Nat), 1]),
+  ("cmp_arr", holds #[(.ok 0 : Except String Nat), .error "1", .ok 2],
+    holds #[(.ok 0 : Except String Nat), .error "2", .ok 2]),
+  ("cmp_bytes", holds (ByteArray.mk #[0, 1, 2, 3, 4]), holds (ByteArray.mk #[0, 1, 2, 3, 5])),
+  ("cmp_str", holds "ééé", holds "eee"),
+  ("cmp_u64", holds (some (15 : UInt64)), holds (some (14 : UInt64))),
+  ("cmp_float", holds (some (Float.ofBits 0x3fe8000000000000)), holds (some (Float.ofBits 0))),
+  ("cmp_lit", holds [(.inl 1 : Nat ⊕ String), .inr "r"], holds [(.inl 1 : Nat ⊕ String), .inr "s"])
+]
+
+/-- The byte checks of sealed objects: with the decoded object fixed,
+changing one byte of a capture count or of a slot in the reader must
+make `ObjAt` fail. Returns the failures. -/
+def sealedMutations (fs : List Fixture) : List String := Id.run do
+  let mut bad := []
+  for (name, offs) in [("closure_c", [18, 24, 32]), ("closure_lean", [18, 24]),
+      ("thunk_lean", [8, 16]), ("thunk_forced", [8, 16])] do
+    let some f := fs.find? (·.name == name) | bad := bad ++ [s!"{name}: missing"]; continue
+    let rd := reader f.objs
+    let isSealed (o : DObj) : Bool :=
+      o.bytes[7]? == some (some (UInt8.ofNat Layout.tagClosure)) || o.bytes[7]? == some (some (UInt8.ofNat Layout.tagThunk))
+    let some o := f.objs.find? isSealed
+      | bad := bad ++ [s!"{name}: no sealed object"]; continue
+    let some obj := decode o | bad := bad ++ [s!"{name}: cannot decode"]; continue
+    unless decide (ObjAt rd o.addr obj) do bad := bad ++ [s!"{name}: not ObjAt"]; continue
+    for off in offs do
+      let rd' : ByteReader := fun a => if a = o.addr + off then (rd a).map (· ^^^ 2) else rd a
+      if decide (ObjAt rd' o.addr obj) then
+        bad := bad ++ [s!"{name}: a change at offset {off} was not rejected"]
+  return bad
+
+/-- Heaps whose objects are each `ObjAt` their bytes but which are not
+`Encodes`d: one with a reference to a missing object, one with
+overlapping objects. Returns the failures. -/
+def heapMutations (fs : List Fixture) : List String := Id.run do
+  let mut bad := []
+  match fs.find? (·.name == "list_123") with
+  | some f =>
+    if (checkObjs "missing" f.objs.dropLast).toBool then
+      bad := bad ++ ["a heap with a missing reference target was accepted"]
+  | none => bad := bad ++ ["list_123: missing"]
+  -- A constructor at 0x1000 whose one field, a tagged scalar, is the
+  -- header of an empty constructor at 0x1008.
+  let inner := hdrBytes ⟨1, 8, 0, 0⟩
+  let outer := hdrBytes ⟨1, 16, 1, 0⟩ ++ inner
+  let objs := [(⟨0x1000, 16, 0, (outer.map some).toArray⟩ : DObj), ⟨0x1008, 8, 0, (inner.map some).toArray⟩]
+  if (checkObjs "overlap" objs).toBool then
+    bad := bad ++ ["a heap with overlapping objects was accepted"]
+  return bad
+
+def main (args : List String) : IO UInt32 := do
+  let [path] := args | IO.eprintln "usage: fixturecheck DUMP"; return 2
+  let fs ← match parse (← IO.FS.readFile path) with
+    | .ok fs => pure fs
+    | .error e => IO.eprintln s!"fixturecheck: {e}"; return 1
+  let mut bad := 0
+  for (name, good, wrong) in expected do
+    let some f := fs.find? (·.name == name)
+      | IO.eprintln s!"fixturecheck: no fixture {name} in the dump"; bad := bad + 1; continue
+    match checkHeap f with
+    | .error e => IO.eprintln s!"fixturecheck: {e}"; bad := bad + 1
+    | .ok H =>
+      unless good H f.root do
+        IO.eprintln s!"fixturecheck: {name} does not represent its expected value"; bad := bad + 1
+      if wrong H f.root then
+        IO.eprintln s!"fixturecheck: {name} also represents a different value"; bad := bad + 1
+  for f in fs do
+    unless expected.any (·.1 == f.name) do
+      IO.eprintln s!"fixturecheck: fixture {f.name} has no expected value"; bad := bad + 1
+  for e in heapMutations fs do
+    IO.eprintln s!"fixturecheck: heap self-test: {e}"; bad := bad + 1
+  for e in sealedMutations fs do
+    IO.eprintln s!"fixturecheck: sealed-object self-test: {e}"; bad := bad + 1
+  IO.println s!"fixturecheck: {expected.length} fixtures, {fs.foldl (· + ·.objs.length) 0} objects, {bad} failures"
+  return if bad == 0 then 0 else 1

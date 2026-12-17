@@ -22,5 +22,6 @@ for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImpl
 done
 echo "self-test: the axiom check rejects every probe"
 cd "$root"
+scripts/fixtures.sh
 scripts/audit-selftest.sh
 scripts/audit.sh
