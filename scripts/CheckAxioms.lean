@@ -39,7 +39,6 @@ unsafe def main (args : List String) : IO UInt32 := do
     let some idx := env.getModuleIdxFor? n | continue
     let m := env.header.moduleNames[idx.toNat]!
     unless ours m do continue
-    if n.isInternalDetail && !(ci matches .thmInfo _) then continue
     checked := checked + 1
     match ci with
     | .axiomInfo _ => IO.eprintln s!"{n}: an axiom, in {m}"; bad := bad + 1

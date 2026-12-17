@@ -66,55 +66,65 @@ def OpaqueKind.tag : OpaqueKind → Nat
 - `string cap length data`: `lean_string_object` holding the UTF-8 bytes
   `data`, without the terminating NUL: `m_size = data.length + 1`,
   `m_capacity = cap` and `m_length = length`.
-- `sealed kind refs`: an object whose payload is opaque here; `refs` are
-  its outgoing references (a closure's captured values, a thunk's closure
-  or value, a ref's value). -/
+- `sealed kind size refs`: an object whose payload is opaque here, of
+  `size` bytes from its address; `refs` are its outgoing references (a
+  closure's captured values, a thunk's closure or value, a ref's value).
+
+Scalar arrays are modelled only with a positive element size, which every
+Lean type has; `lean_alloc_sarray(0, n, c)` is accepted by `lean.h` but
+has no model here (`Obj.WF`). -/
 inductive ObjBody where
-  | ctor (objs : List Word) (scalars : List UInt8)
-  | array (cap : Nat) (elems : List Word)
+  | ctor (objs : List Nat) (scalars : List UInt8)
+  | array (cap : Nat) (elems : List Nat)
   | sarray (cap : Nat) (data : List UInt8)
   | string (cap length : Nat) (data : List UInt8)
-  | sealed (kind : OpaqueKind) (refs : List Word)
+  | sealed (kind : OpaqueKind) (size : Nat) (refs : List Nat)
   deriving DecidableEq, Repr, Inhabited
 
 /-- An object: its header and its body. -/
 abbrev Obj := ObjHdr × ObjBody
 
 /-- A Lean heap: the objects at each address. -/
-abbrev LeanHeap := Addr → Option Obj
+abbrev LeanHeap := Nat → Option Obj
 
 /-- The empty heap. A call on scalars needs nothing more. -/
 def LeanHeap.empty : LeanHeap := fun _ => none
 
 /-- The words of a body that can be references: object fields, array
 elements and the references of an opaque body. -/
-def ObjBody.fields : ObjBody → List Word
+def ObjBody.fields : ObjBody → List Nat
   | .ctor objs _ => objs
   | .array _ elems => elems
   | .sarray .. => []
   | .string .. => []
-  | .sealed _ refs => refs
+  | .sealed _ _ refs => refs
 
 /-- The outgoing references of a body: the fields that are not tagged
 scalars. Two equal fields are two references. -/
-def ObjBody.refs (b : ObjBody) : List Addr :=
+def ObjBody.refs (b : ObjBody) : List Nat :=
   b.fields.filter fun w => !decide (IsScalar w)
 
 /-- The element size of a scalar array, from its header (`lean_sarray_elem_size`). -/
 def ObjHdr.elemSize (h : ObjHdr) : Nat := h.other % Layout.linearMarkMask
 
-/-- The number of bytes an object occupies from its address: the extent
-that `Encodes` reads and that distinct objects may not share. For an
-opaque body only the header is modelled. -/
+/-- `lean_align(n, 8)`. -/
+def align8 (n : Nat) : Nat := (n + 7) / 8 * 8
+
+/-- The number of bytes an object occupies from its address, which
+distinct objects may not share. A constructor's size is rounded up to a
+word, whose last word `lean_alloc_ctor_memory` zeroes (lean.h:550). An
+array, scalar array or string extends to its capacity. An opaque body
+records its size. The allocator's block can be larger; that is
+`AllocView`'s business. -/
 def Obj.extent : Obj → Nat
-  | (_, .ctor objs scalars) => Layout.ctorObjsOff + 8 * objs.length + scalars.length
+  | (_, .ctor objs scalars) => align8 (Layout.ctorObjsOff + 8 * objs.length + scalars.length)
   | (_, .array cap _) => Layout.arrayDataOff + 8 * cap
   | (h, .sarray cap _) => Layout.sarrayDataOff + h.elemSize * cap
   | (_, .string cap _ _) => Layout.stringDataOff + cap
-  | (_, .sealed ..) => Layout.hdrSize
+  | (_, .sealed _ size _) => size
 
 /-- The address `a` holds an object of `H`. -/
-def LeanHeap.Live (H : LeanHeap) (a : Addr) : Prop := (H a).isSome
+def LeanHeap.Live (H : LeanHeap) (a : Nat) : Prop := (H a).isSome
 
 /-- The header fields are in range and agree with the body: the tag
 selects the body's kind, `m_other` counts a constructor's object fields
@@ -135,7 +145,7 @@ def Obj.WF : Obj → Prop
         data.length % h.elemSize = 0 ∧ data.length ≤ h.elemSize * cap
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
-    | .sealed kind _ => h.tag = kind.tag
+    | .sealed kind size _ => h.tag = kind.tag ∧ Layout.hdrSize ≤ size ∧ size % 8 = 0
 
 instance (o : Obj) : Decidable o.WF := by
   obtain ⟨h, b⟩ := o

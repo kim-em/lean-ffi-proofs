@@ -16,14 +16,11 @@ owned (`Own`), and the values that cross the C ABI (`AbiVal`) on the
 
 namespace LeanFFI
 
-/-- An address in the 64-bit address space. Addresses are natural numbers
-below `2 ^ 64`; statements that need the bound say so. -/
-abbrev Addr := Nat
-
-/-- A machine word as stored in an object field or passed as a
-`lean_object *`: either the address of an object or a tagged scalar
-(`lean_box`, an odd word). -/
-abbrev Word := Nat
+/-! Addresses and machine words are natural numbers (below `2 ^ 64`;
+statements that need the bound say so). A word stored in an object field
+or passed as a `lean_object *` is either the address of an object or a
+tagged scalar (`lean_box`, an odd word). They are plain `Nat`, not
+abbreviations, so that `omega` sees them. -/
 
 /-- The size of the address space. -/
 def addrSpace : Nat := 2 ^ 64
@@ -54,29 +51,36 @@ inductive AbiVal where
   | u64 (v : UInt64)
   | f32 (bits : UInt32)
   | f64 (bits : UInt64)
-  | obj (w : Word)
+  | obj (w : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- `lean_box(n)`: the tagged word `2 * n + 1`. -/
-def box (n : Nat) : Word := 2 * n + 1
+/-- `lean_box(n)`: `(n << 1) | 1` in a 64-bit `size_t` (lean.h:367), so
+the top bit of `n` is lost. It is injective, with `unbox` its inverse,
+only below `2 ^ 63`. -/
+def box (n : Nat) : Nat := (2 * n + 1) % 2 ^ 64
 
 /-- A word is a tagged scalar (`lean_is_scalar`): its low bit is set. -/
-def IsScalar (w : Word) : Prop := w % 2 = 1
+def IsScalar (w : Nat) : Prop := w % 2 = 1
 
-instance (w : Word) : Decidable (IsScalar w) := inferInstanceAs (Decidable (_ = _))
+instance (w : Nat) : Decidable (IsScalar w) := inferInstanceAs (Decidable (_ = _))
 
 theorem box_isScalar (n : Nat) : IsScalar (box n) := by
-  show (2 * n + 1) % 2 = 1; omega
+  show (2 * n + 1) % 2 ^ 64 % 2 = 1; omega
 
-/-- `lean_unbox`: the inverse of `box` on tagged words. -/
-def unbox (w : Word) : Nat := w / 2
+theorem box_lt (n : Nat) : box n < 2 ^ 64 := Nat.mod_lt _ (by decide)
 
-theorem unbox_box (n : Nat) : unbox (box n) = n := by
-  show (2 * n + 1) / 2 = n; omega
+theorem box_of_lt {n : Nat} (h : n < 2 ^ 63) : box n = 2 * n + 1 := by
+  show (2 * n + 1) % 2 ^ 64 = 2 * n + 1; omega
 
-theorem box_injective {m n : Nat} (h : box m = box n) : m = n := by
-  have h' : 2 * m + 1 = 2 * n + 1 := h
-  omega
+/-- `lean_unbox`: `w >> 1`. -/
+def unbox (w : Nat) : Nat := w / 2
+
+theorem unbox_box {n : Nat} (h : n < 2 ^ 63) : unbox (box n) = n := by
+  rw [box_of_lt h]; show (2 * n + 1) / 2 = n; omega
+
+theorem box_injective {m n : Nat} (hm : m < 2 ^ 63) (hn : n < 2 ^ 63) (h : box m = box n) :
+    m = n := by
+  rw [box_of_lt hm, box_of_lt hn] at h; omega
 
 /-- The `n` little-endian bytes of `v` (taken modulo `2 ^ (8 * n)`). -/
 def leBytes : Nat → Nat → List UInt8

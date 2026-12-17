@@ -34,7 +34,7 @@ class LeanRepr (α : Type) where
   /-- `repr H x v`: the ABI value `v` represents `x` in the heap `H`. -/
   repr : LeanHeap → α → AbiVal → Prop
   /-- `boxed H x w`: the field word `w` represents `x` in the heap `H`. -/
-  boxed : LeanHeap → α → Word → Prop
+  boxed : LeanHeap → α → Nat → Prop
 
 namespace LeanRepr
 
@@ -47,9 +47,11 @@ end LeanRepr
 /-- A constructor object with no object fields whose scalar area holds
 exactly `bytes`: how `lean_box_uint64`, `lean_box_usize`,
 `lean_box_float` and `lean_box_float32` box a value (`lean_alloc_ctor(0,
-0, n)`, lean.h:3247-3281). -/
-def BoxedBytes (H : LeanHeap) (w : Word) (bytes : List UInt8) : Prop :=
-  ∃ hdr : ObjHdr, H w = some (hdr, .ctor [] bytes) ∧ hdr.tag = 0
+0, n)`, lean.h:3247-3281). The word is a pointer, not a tagged scalar,
+and `m_other`, which `lean_ctor_scalar_cptr` uses to find the bytes, is
+zero. -/
+def BoxedBytes (H : LeanHeap) (w : Nat) (bytes : List UInt8) : Prop :=
+  ¬ IsScalar w ∧ ∃ hdr : ObjHdr, H w = some (hdr, .ctor [] bytes) ∧ hdr.tag = 0 ∧ hdr.other = 0
 
 /-! ## Scalar instances
 

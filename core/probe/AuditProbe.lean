@@ -25,4 +25,12 @@ opaque probeOpaque : Nat
 
 theorem usesSorry : 2 = 3 := by sorry
 
+private def privateImpl (n : Nat) : Nat := n
+
+@[implemented_by privateImpl] private def privateImplemented (n : Nat) : Nat := n
+
+private theorem privateUsesAxiom : 1 = 2 := probeAxiom.elim
+
+theorem usesNative : 10 < 11 := by decide +native
+
 end AuditProbe

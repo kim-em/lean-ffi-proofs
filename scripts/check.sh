@@ -15,9 +15,10 @@ lake build AuditProbe >/dev/null 2>&1 || { echo "AuditProbe failed to build"; ex
 if out=$(lake env lean --run ../scripts/CheckAxioms.lean AuditProbe AuditProbe 2>&1); then
   echo "self-test: the axiom check accepted the audit probe"; echo "$out"; exit 1
 fi
-for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry; do
+for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImplemented privateUsesAxiom usesNative; do
   grep -q "AuditProbe.$n:" <<<"$out" || { echo "self-test: $n not reported"; echo "$out"; exit 1; }
 done
 echo "self-test: the axiom check rejects every probe"
 cd "$root"
+scripts/audit-selftest.sh
 scripts/audit.sh
