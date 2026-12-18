@@ -3,8 +3,10 @@
 # - `core` built alone, with its tests;
 # - the axiom and forbidden-construct check on `core`'s library and tests,
 #   and its self-test on the audit probe;
+# - the `c` package: the header lock's replay and its self-test, the
+#   library and its tests (the frozen ASTs), the axiom check on them, and
+#   the fixtures' C run against the Lean definitions;
 # - the source audit.
-# The `c` package joins once its dependencies are published (STATUS.md).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/core"
@@ -29,5 +31,9 @@ done
 echo "self-test: the axiom check rejects every probe"
 cd "$root"
 scripts/fixtures.sh
+# CI runs the `c` package in its own job, on the host whose C library
+# headers the header lock records (.github/workflows/ci.yml), and sets
+# LEANFFI_SKIP_C=1 here.
+if [ "${LEANFFI_SKIP_C:-0}" != 1 ]; then scripts/check-c.sh; fi
 scripts/audit-selftest.sh
 scripts/audit.sh

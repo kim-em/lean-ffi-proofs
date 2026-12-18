@@ -21,8 +21,51 @@ jobs:
           path: core/.lake
           key: core-${{ hashFiles('core/lean-toolchain', 'core/lakefile.toml') }}-${{ hashFiles('core/**/*.lean') }}
           restore-keys: core-${{ hashFiles('core/lean-toolchain', 'core/lakefile.toml') }}-
-      # `core` alone, its tests, the axiom check with its self-test, and
-      # the source audit. The `c` package joins when its dependencies
-      # are published (STATUS.md, *Waiting on*).
+      # `core` alone, its tests, the axiom check with its self-test, the
+      # fixtures, and the source audit (of `c` too). The `c` package
+      # runs in the job below.
       - name: Check
+        env:
+          LEANFFI_SKIP_C: "1"
         run: scripts/check.sh
+
+  # The `c` package (scripts/check-c.sh): the header lock, the frozen
+  # ASTs, the axiom check and the fixtures' C. The header lock's records
+  # hash the C library headers that lean.h reaches (PLAN.md, *Header
+  # profile*), recorded on Amazon Linux 2023 with glibc-devel
+  # 2.34-231.amzn2023.0.8 (and linux/limits.h, from kernel-headers), so
+  # the job runs in that image, pinned by digest, with that glibc
+  # pinned by version. This stands in for the hashed glibc header tree
+  # that lean-verified-c-compiler milestone 14 is to pin (STATUS.md).
+  c:
+    runs-on: ubuntu-latest
+    container:
+      image: public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:e21d9648cbc2158506b0f7568656266afcdc76d9cc2d122b4161ac5f3c549f89
+    steps:
+      - name: Install the C library headers and tools
+        run: |
+          dnf install -y -q git tar gzip zstd findutils which gcc python3 \
+            glibc-devel-2.34-231.amzn2023.0.8 kernel-headers
+          rpm -q glibc-devel glibc-headers-x86 kernel-headers gcc
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          bash elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          # Lake's artifact cache, kept with the build directories, so the
+          # header-lock self-test's baseline (scripts/check-c.sh) restores
+          # the first build's artifacts instead of rebuilding.
+          echo "LAKE_ARTIFACT_CACHE=true" >> "$GITHUB_ENV"
+          echo "LAKE_CACHE_DIR=$HOME/.cache/lake" >> "$GITHUB_ENV"
+      - name: Cache Lake
+        uses: actions/cache@v4
+        with:
+          path: |
+            core/.lake
+            c/.lake
+            ~/.cache/lake
+          key: c-${{ hashFiles('c/lean-toolchain', 'c/lakefile.lean', 'c/lake-manifest.json', 'core/lakefile.toml') }}-${{ hashFiles('core/**/*.lean', 'c/**/*.lean') }}
+          restore-keys: c-${{ hashFiles('c/lean-toolchain', 'c/lakefile.lean', 'c/lake-manifest.json', 'core/lakefile.toml') }}-
+      - name: Check
+        run: scripts/check-c.sh
