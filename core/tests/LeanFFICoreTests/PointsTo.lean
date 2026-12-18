@@ -157,6 +157,74 @@ example (view : ByteReader) : 0x0F ⇝[view] (7 : UInt8) := by simp [box]
 example (view : ByteReader) : 0x0F ⇝[view] (7 : Int8) := by simp only [valueAt_int8]; decide
 example (view : ByteReader) : 1 ⇝[view] () := by simp [box]
 
+/-! ## An `Array α` from its elements (`ValueAt.array_ofView`) -/
+
+/-- The empty array, of any element type, is its `m_size` alone. -/
+def emptyView : ByteReader := viewOf [(0x48, leBytes 8 0)]
+
+theorem empty_at : 0x40 ⇝[emptyView] (#[] : Array ByteArray) :=
+  ValueAt.arrayEmpty_ofView (by decide) (by decide)
+
+example {α : Type} [LeanRepr α] : 0x40 ⇝[emptyView] (#[] : Array α) :=
+  ValueAt.arrayEmpty_ofView (by decide) (by decide)
+
+example : WordAt emptyView (0x40 + Layout.offSize) 0 := empty_at.array_size
+
+/-- The heap of the shared box: one object at `0x80`. -/
+def boxHeap : List (Nat × Obj) := [(0x80, boxObj 7)]
+
+/-- `arrView`, two elements sharing the box at `0x80`, from the generic
+constructor: each element is seen in the one heap `boxHeap`. -/
+theorem arr_at' : 0x40 ⇝[arrView] #[(7 : UInt64), 7] :=
+  ValueAt.array_ofView [0x80, 0x80] rfl (by decide) (by decide) (by decide)
+    (.ofList boxHeap)
+    (fun i hw _ => by
+      obtain rfl | rfl : i = 0 ∨ i = 1 := by simp at hw; omega
+      all_goals exact ⟨EncodesViewList.toView (S := [0x80]) (by decide) (by decide)
+        (fun a h => .inl (by simp_all)), by decide +revert⟩)
+    (fun w hw => .inr (by simp at hw; subst hw; rfl))
+    (fun a o _ h => by
+      obtain ⟨rfl, rfl⟩ : a = 0x80 ∧ o = boxObj 7 := by
+        simpa [boxHeap, LeanHeap.ofList, List.lookup] using mem_of_lookup_eq_some h
+      decide)
+
+/-- An array of a `ByteArray` twice: both words are the one object at
+`0x80`, seen once. -/
+def bytesArrView : ByteReader :=
+  viewOf [(0x48, leBytes 8 2), (0x58, leBytes 8 0x80), (0x60, leBytes 8 0x80),
+    (0x88, leBytes 8 2), (0x98, [1, 2])]
+
+def bytesHeap : List (Nat × Obj) :=
+  [(0x80, (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 2 [1, 2]))]
+
+theorem bytesArr_at : 0x40 ⇝[bytesArrView] #[(⟨#[1, 2]⟩ : ByteArray), ⟨#[1, 2]⟩] :=
+  ValueAt.array_ofView [0x80, 0x80] rfl (by decide) (by decide) (by decide)
+    (.ofList bytesHeap)
+    (fun i hw _ => by
+      obtain rfl | rfl : i = 0 ∨ i = 1 := by simp at hw; omega
+      all_goals exact ⟨EncodesViewList.toView (S := [0x80]) (by decide) (by decide)
+        (fun a h => .inl (by simp_all)), by decide +revert⟩)
+    (fun w hw => .inr (by simp at hw; subst hw; rfl))
+    (fun a o _ h => by
+      obtain ⟨rfl, rfl⟩ : a = 0x80 ∧ o = bytesHeap[0].2 := by
+        simpa [bytesHeap, LeanHeap.ofList, List.lookup] using mem_of_lookup_eq_some h
+      decide)
+
+/-- The element read back is the `ByteArray`. -/
+example : 0x80 ⇝[bytesArrView] (⟨#[1, 2]⟩ : ByteArray) :=
+  bytesArr_at.array_elem_of_word (i := 1) (by decide) (by decide) (by decide)
+
+/-- Tagged scalars need no heap: `H₀` is empty. -/
+def bytes8View : ByteReader :=
+  viewOf [(0x48, leBytes 8 2), (0x58, leBytes 8 (box 3)), (0x60, leBytes 8 (box 4))]
+
+theorem uint8Arr_at : 0x40 ⇝[bytes8View] #[(3 : UInt8), 4] :=
+  ValueAt.array_ofView [box 3, box 4] rfl (by decide) (by decide) (by decide) .empty
+    (fun i hw _ => by
+      obtain rfl | rfl : i = 0 ∨ i = 1 := by simp at hw; omega
+      all_goals exact ⟨(encodes_empty _).toView, rfl⟩)
+    (fun w hw => .inl (by simp at hw; rcases hw with rfl | rfl <;> decide)) (fun _ _ _ h => by simp [LeanHeap.empty] at h)
+
 /-- With literal offsets, the read lemmas apply as terms. -/
 example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[view] b) {i : Nat}
     (hi : i < b.size) : view (p + 24 + i) = some b[i] := h.byteArray_get hi

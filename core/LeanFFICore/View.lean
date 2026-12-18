@@ -7,6 +7,7 @@ module
 public import LeanFFICore.Frame
 public import LeanFFICore.Footprint
 public import LeanFFICore.Repr.Decide
+public import LeanFFICore.Ownership
 
 /-!
 # `EncodesView`: the heap seen through its footprint
@@ -68,7 +69,10 @@ captures are not followed either.
   decidable sufficient form `EncodesViewList.toView`, which reads only
   the view's footprints (the reader that encodes the heap is built,
   `readerOf`). `IsByteArray.ofView`: a view holding a `ByteArray`'s
-  footprint sees some heap holding it.
+  footprint sees some heap holding it; likewise `IsFloatArray.ofView`,
+  `IsString.ofView`, `IsArray.ofView_uint64`, `IsArray.ofView_float`,
+  `IsArray.ofView_empty`, and `IsArray.ofView` for an `Array α` of a local
+  element type (`LeanRepr.Local`) whose elements one heap sees.
 -/
 
 @[expose] public section
@@ -1172,5 +1176,177 @@ theorem IsArray.ofView_float {xs : Array Float} (ws : List Nat) (bits : List UIn
     refine ⟨bits[i], hof i hb' hx, ?_⟩
     have := hb i hw (hvl ▸ hw)
     simpa only [List.getElem_map] using this
+
+/-- A view that holds an empty array's footprint, its `m_size` of 0, is a
+view, from any roots, of a heap holding the empty array there, for any
+element type. -/
+theorem IsArray.ofView_empty {α : Type} [LeanRepr α]
+    (hok : ObjAddrOK p Layout.arrayDataOff) (hsz : WordAt view (p + Layout.offSize) 0) :
+    ∃ H, EncodesView H roots view ∧ IsArray H p (#[] : Array α) := by
+  let o : Obj := (arrayHdr, .array 0 [])
+  have hok' := hok
+  simp only [ObjAddrOK, addrSpace, Layout.arrayDataOff] at hok'
+  refine ⟨.ofList [(p, o)], (encodesView_ofList_iff (by simp) roots view).mpr ⟨⟨?_, ?_, ?_⟩, ?_⟩,
+    ?_⟩
+  · simp only [List.mem_singleton, forall_eq]
+    refine ⟨?_, ?_, trivial⟩
+    · simpa [o, Obj.extent] using hok
+    · simp only [o, arrayHdr, Obj.WF, ObjBody.fields]
+      and_intros <;> first | decide | rfl | trivial | omega | simp
+  · simp [o, ObjBody.refs, ObjBody.fields]
+  · simp
+  · simp only [List.mem_singleton, forall_eq]
+    intro _
+    simp only [FootAt, o, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
+      forall_eq_or_imp, forall_eq]
+    exact ⟨hsz, fun i h => by simp [wordBytes] at h⟩
+  · exact ⟨⟨hok'.1, hok'.2.1, by omega⟩, o.1, 0, [], by simp [LeanHeap.ofList, List.lookup, o],
+      rfl, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+
+set_option linter.unusedSimpArgs false in
+/-- **An `Array α` from a view, for any local element type.** A view that
+holds an array's footprint at `p` (`m_size` and the element words `ws`),
+and sees, in one heap `H₀`, each element `xs[i]` at its word `ws[i]`
+(`ws[i] ⇝[view] xs[i]`, with the same witness heap for every element),
+is a view of a heap holding the array at `p`.
+
+The elements must share one heap: two facts `ws[i] ⇝[view] xs[i]` with
+their own heaps need not be compatible (the tag of a `Sum`'s constructor
+is in no footprint, and two elements' objects may overlap), so no heap
+need hold both. In `H₀`, a shared box is one object. The other
+hypotheses are what the array object adds to `H₀`: each word is a
+tagged scalar below `2 ^ 64` or an object of `H₀`, and the array does
+not overlap the objects reached from the words (`Reachable`, through
+every reference). Only those objects are kept, so `H₀` may hold others. -/
+theorem IsArray.ofView {α : Type} [LeanRepr α] [LeanRepr.Local α] {xs : Array α}
+    (ws : List Nat) (hl : ws.length = xs.size)
+    (hok : ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size))
+    (hsz : WordAt view (p + Layout.offSize) xs.size)
+    (hws : WordsAt view (p + Layout.arrayDataOff) ws) (H₀ : LeanHeap)
+    (hel : ∀ i (hw : i < ws.length) (hx : i < xs.size),
+      EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i])
+    (hword : ∀ w ∈ ws, (IsScalar w ∧ w < 2 ^ 64) ∨ H₀.Live w)
+    (hdisA : ∀ a o, Reachable H₀ (· ∈ ws) a → H₀ a = some o →
+      a + o.extent ≤ p ∨ p + (Layout.arrayDataOff + 8 * xs.size) ≤ a) :
+    ∃ H, EncodesView H (· = p) view ∧ IsArray H p xs := by
+  classical
+  let arr : Obj := (arrayHdr, .array ws.length ws)
+  let R : Nat → Prop := Reachable H₀ (· ∈ ws)
+  let H : LeanHeap := fun a => if a = p then some arr else if R a then H₀ a else none
+  -- A heap that some element's view sees is encoded.
+  have hE0 : ∀ a, R a → ∃ rd, Encodes H₀ rd := fun a ha => by
+    have : ∃ w, w ∈ ws := by
+      induction ha with
+      | root h => exact ⟨_, h⟩
+      | edge _ _ _ ih => exact ih
+    obtain ⟨w, hw⟩ := this
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hw
+    exact (hel i hi (hl ▸ hi)).1.encodes
+  -- No reached object is at `p`.
+  have hne : ∀ a o, R a → H₀ a = some o → a ≠ p := by
+    rintro a o ha ho rfl
+    obtain ⟨rd, hE⟩ := hE0 _ ha
+    have := Obj.extent_ge (hE.objAt ho).2.1
+    rcases hdisA _ _ ha ho with h | h
+    · omega
+    · simp only [Layout.arrayDataOff] at h; omega
+  have hHa : ∀ {a o}, H a = some o → (a = p ∧ o = arr) ∨ (a ≠ p ∧ R a ∧ H₀ a = some o) := by
+    intro a o h
+    simp only [H] at h
+    split at h
+    · exact .inl ⟨‹_›, (Option.some.inj h).symm⟩
+    · split at h
+      · exact .inr ⟨‹_›, ‹_›, h⟩
+      · cases h
+  have hHp : H p = some arr := by simp [H]
+  have hHR : ∀ {a o}, R a → H₀ a = some o → H a = some o := fun ha ho => by
+    simp [H, hne _ _ ha ho, ha, ho]
+  -- The words of `ws` are below `2 ^ 64`.
+  have hlt : ∀ w ∈ ws, w < 2 ^ 64 := fun w hw => by
+    rcases hword w hw with h | h
+    · exact h.2
+    · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp h
+      have hR : R w := .root hw
+      obtain ⟨rd, hE⟩ := hE0 _ hR
+      have := (hE.objAt ho).1.2.2
+      have := Obj.extent_ge (hE.objAt ho).2.1
+      simp only [addrSpace] at *; omega
+  have hp : ws.length * 8 + 24 + p ≤ 2 ^ 64 := by
+    have := hok.2.2; simp only [addrSpace, Layout.arrayDataOff] at this; omega
+  have hEnc : ∃ rd, Encodes H rd := by
+    refine encodes_exists_iff.mpr ⟨fun a o h => ?_, fun a o h r hr => ?_, ?_⟩
+    · rcases hHa h with ⟨rfl, rfl⟩ | ⟨-, hR, ho⟩
+      · refine ⟨by simpa [arr, Obj.extent, hl] using hok, ?_, trivial⟩
+        simp only [arr, arrayHdr, Obj.WF, ObjBody.fields]
+        refine ⟨?_, ?_, ?_, ?_, ?_, hlt, ?_, ?_⟩ <;> first | decide | rfl | exact Nat.le_refl _
+      · obtain ⟨rd, hE⟩ := hE0 _ hR
+        exact ⟨(hE.objAt ho).1, (hE.objAt ho).2.1, (hE.objAt ho).encodable⟩
+    · show (H r).isSome
+      by_cases hrp : r = p
+      · simp [hrp, hHp]
+      rcases hHa h with ⟨rfl, rfl⟩ | ⟨-, hR, ho⟩
+      · simp only [arr, ObjBody.refs, ObjBody.fields, List.mem_filter, Bool.not_eq_true',
+          decide_eq_false_iff_not] at hr
+        rcases hword r hr.1 with h' | h'
+        · exact absurd h'.1 hr.2
+        · obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp h'
+          rw [hHR (.root hr.1) ho']; rfl
+      · obtain ⟨rd, hE⟩ := hE0 _ hR
+        have hlr := hE.2.1 a o ho r hr
+        obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hlr
+        rw [hHR (.edge hR ho hr) ho']; rfl
+    · intro a b oa ob ha hb hab
+      rcases hHa ha with ⟨rfl, rfl⟩ | ⟨-, hRa, hoa⟩ <;>
+        rcases hHa hb with ⟨rfl, rfl⟩ | ⟨-, hRb, hob⟩
+      · exact absurd rfl hab
+      · have := hdisA _ _ hRb hob
+        simp only [arr, Obj.extent, Layout.arrayDataOff] at this ⊢; omega
+      · have := hdisA _ _ hRa hoa
+        simp only [arr, Obj.extent, Layout.arrayDataOff] at this ⊢; omega
+      · obtain ⟨rd, hE⟩ := hE0 _ hRa
+        exact hE.2.2 a b oa ob hoa hob hab
+  -- What `H` reaches from `p` is `p`, or what `H₀` reaches from a word.
+  have hreach : ∀ a, H.Reaches (· = p) a → a = p ∨ ∃ i, ∃ (hi : i < ws.length),
+      H₀.Reaches (· = ws[i]) a := by
+    intro a ha
+    induction ha with
+    | root h => exact .inl h
+    | @step a b o _ hH hb ih =>
+      rcases hHa hH with ⟨rfl, rfl⟩ | ⟨hap, -, ho⟩
+      · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp (show b ∈ ws from hb)
+        exact .inr ⟨i, hi, .root rfl⟩
+      · rcases ih with h | ⟨i, hi, h⟩
+        · exact absurd h hap
+        · exact .inr ⟨i, hi, .step h ho hb⟩
+  refine ⟨H, encodesView_iff.mpr ⟨hEnc, fun a o hr h => ?_⟩, ?_⟩
+  · rcases hHa h with ⟨rfl, rfl⟩ | ⟨hap, -, ho⟩
+    · simp only [FootAt, arr, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
+        forall_eq_or_imp, forall_eq]
+      exact ⟨hl ▸ hsz, hws⟩
+    · rcases hreach a hr with h' | ⟨i, hi, h'⟩
+      · exact absurd h' hap
+      · exact (hel i hi (hl ▸ hi)).1.footAt h' ho
+  · refine ⟨?_, arrayHdr, ws.length, ws, hHp, rfl, hl, fun i hw hx => ?_⟩
+    · have := hok; simp only [ObjAddrOK, addrSpace, Layout.arrayDataOff] at this
+      exact ⟨this.1, this.2.1, by omega⟩
+    refine LeanRepr.Local.frame (fun a ha => ?_) (hel i hw hx).2
+    -- A footprint address of `ws[i]` is reached from `ws`, and is an
+    -- object of `H₀`: the root is one (`hword`), and `H₀` is closed.
+    have hRa : R a := by
+      induction ha with
+      | root h => exact .root (h.1 ▸ List.getElem_mem hw)
+      | edge _ hb hr ih => exact .edge ih hb hr
+    have hlv : (H₀ a).isSome := by
+      induction ha with
+      | root h =>
+        obtain ⟨rfl, hns⟩ := h
+        rcases hword _ (List.getElem_mem hw) with h' | h'
+        · exact absurd h'.1 hns
+        · exact h'
+      | @edge c b o hc hb hr ih =>
+        obtain ⟨rd, hE⟩ := (hel i hw hx).1.encodes
+        exact hE.2.1 c o hb b hr
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hlv
+    simp [SameShape, ho, hHR hRa ho]
 
 end LeanFFI
