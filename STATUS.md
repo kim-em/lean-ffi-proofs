@@ -245,18 +245,6 @@ None yet.
   `LeanCImplements.link` and `.transport`, and the exit's proofs for the
   two fixtures wait on them; so does `c`'s requirement of the compiler,
   which also needs the frontend pins reconciled (*Open items*).
-- **`c` package, binding through `verified_extern`:** its C backend
-  (branch `c-backend`, 7d1c93f), at both levels (`checkUnit` and
-  `writeFrontendHeaders` come before the `clang` and `lvcc` paths
-  split), cannot yet bind units of a manifest with `"minimalMath":true`,
-  as `c`'s are. Its frontend pin, e6b879d, refuses the member as
-  unknown. It writes the frontend's default headers
-  (`lean-cfront-embed headers` without `--minimal-math`) and refuses a
-  unit whose record read `frontend/math.h` with another hash. And its
-  macro check (`checkMacros`, on `frontendMacroArgs`) would also have to
-  carry the option, for `__LEAN_C_FRONTEND_MINIMAL_MATH__`. It has agreed
-  to pin 85c8b06; the other two are its changes to make (docs/TRUST.md,
-  the header lock's row).
 - **`c` package:** `lean-c-frontend` milestone 16 (kim-em/lean-c-frontend#225:
   `include_c`, pinned environments, the frozen AST, typedef names; and
   declaration provenance, kim-em/lean-c-frontend#194) is published and
