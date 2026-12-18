@@ -21,8 +21,10 @@ Each is a theorem about the frozen literal, decided by kernel reduction
 reduction*), with no `native_decide` and so no axiom beyond the standard
 ones (`checks/CheckAxiomsC.lean`). A property that fails and one that does
 not reduce fail the build alike, with the kernel's "application type
-mismatch" or `decide`'s "failed to reduce": evaluate it (`#eval`) to tell
-which. Types and declarations are compared by their parts: the derived
+mismatch" or `decide`'s "failed to reduce". The units are
+`noncomputable`, so `#eval` cannot tell which: `#reduce` the Boolean (with
+`set_option maxRecDepth 100000 in`), which gives `false` for a false
+property, and a stuck term for one that does not reduce. Types and declarations are compared by their parts: the derived
 `BEq` of expressions and statements, and so of whole functions, is
 `partial` and does not reduce.
 -/

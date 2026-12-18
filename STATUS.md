@@ -184,11 +184,15 @@ None yet.
   pin (PLAN.md, *Header profile*). On another host, `include_c` reports
   the first header that differs. The local binding of the root `usr`
   (`c/csrc/lean.local.json`) is not checked in; `scripts/check-c.sh`
-  writes it. A package that requires `leanffi_c` binds it from its own
-  directory, with a roots file `cfrontend-roots.local.json` (lean-c-frontend
-  #252, from #254), or with that binding in `leanffi_c`'s checkout.
-- **`WellTyped` of the frozen ASTs** (PLAN.md, milestone 1: `FrozenUnits`
-  carries it at both levels) is not proved yet. By the frontend's checker
+  writes it. A workspace that has `leanffi_c` in its `.lake/packages`
+  binds it from its root directory, with a roots file
+  `cfrontend-roots.local.json` (lean-c-frontend #252, from #254); a
+  checkout of `leanffi_c` outside the workspace (required by a path) is
+  bound in that checkout, by `c/csrc/lean.local.json` or a roots file.
+- **`WellTyped` of the frozen ASTs** is not proved yet. PLAN.md
+  (milestone 1) has `FrozenUnits` carry, at both levels, `WellTyped`
+  evidence or checked provenance from well-typed elaboration; the direct
+  proof is one way to give it. By the frontend's checker
   in the kernel (`Check.wellTyped_of_isOk (by decide +kernel)`, #255) the
   proof checks, but takes 101 s and 21.3 GB for `Fnv1a.unit` and 105 s and
   21.6 GB for `SipHash.unit` (each unit has `lean.h`'s 1531 functions, 650
