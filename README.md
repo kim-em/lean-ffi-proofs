@@ -115,7 +115,9 @@ any `LeanRepr` type. The address is a `Nat` and the type is `x`'s, as in
 write `p.toNat ⇝[memReader m] b`.
 - Unfolding: `valueAt_byteArray`, `valueAt_string`, `valueAt_floatArray`,
   `valueAt_array` and `valueAt_uint64` give the `IsX`/`BoxedBytes` form.
-  The tagged scalars' assertions (`valueAt_uint8`, ...) are `@[simp]`.
+  The tagged scalars' assertions are `@[simp]` iffs with `p = box ...`:
+  `valueAt_uint8`, `_uint16`, `_uint32`, `_int8`, `_int16`, `_int32`,
+  `_bool`, `_char` and `_unit`.
 - Reads, over the value, from `h : p ⇝[mem] x`:
   - `ByteArray`: `h.byteArray_size`, the word `b.size` at `p + 8`;
     `h.byteArray_get hi`, `mem (p + 24 + i) = some b[i]`.
@@ -130,8 +132,12 @@ write `p.toNat ⇝[memReader m] b`.
   - `Array α`: `h.array_elem hi` says the word `w` at `p + 24 + 8 * i`
     has `w ⇝[mem] xs[i]`, and `h.array_elem_of_word` does the same for a
     word you have read. `h.arrayUInt64_elem` and `h.arrayFloat_elem`
-    also give the box's payload at `w + 8`. `h.array_eq_of_word`: two
-    elements that share a box are equal.
+    also give the box's payload at `w + 8`. Two elements whose slots hold
+    the same word `w < 2 ^ 64` (one shared box) are equal, for an element
+    type a view determines:
+    `h.array_eq_of_word viewUnique_uint64 hi hj hwi hwj hlt`, or
+    `viewUnique_float`, and so on. `WordAt` fixes only `w`'s low 64 bits,
+    hence the bound.
   - Boxes: `h.uint64_payload`, `h.float_payload`, and, for a word you
     have read, `h.uint64_of_word` and `h.float_of_word`. `USize`, `Int64`
     and `ISize` have `_payload` and `_addr` only, and so does `Float32`,
@@ -145,7 +151,10 @@ write `p.toNat ⇝[memReader m] b`.
     The address facts are not `@[simp]`, since they do not mention the
     reader. Neither are the indexed reads (`_get`, `_elem`, `_of_word`),
     since their left-hand side does not fix the value. Apply both
-    directly, e.g. `rw [h.byteArray_get hi]`. Through a wrapper such as
+    directly, e.g. `rw [h.byteArray_get hi]`. The lemmas use the
+    `Layout` constants (`p + Layout.sarrayDataOff + i`, not `p + 24 + i`):
+    against a goal with literal offsets, apply the lemma as a term, or
+    first `simp only [Layout.offSize, Layout.sarrayDataOff, ...]` both. Through a wrapper such as
     `ByteArray.At`, use the lemmas directly (`h.byteArray_size`), or
     unfold the wrapper before `simp`.
 - Uniqueness: `h.unique hα h'` for a type with `LeanRepr.ViewUnique`,

@@ -154,5 +154,11 @@ example {x : UInt64} (h : 0x80 ⇝[boxView] x) : x = 0x3FF8000000000000 :=
 
 /-- An unboxed scalar's assertion is the tagged word alone. -/
 example (view : ByteReader) : 0x0F ⇝[view] (7 : UInt8) := by simp [box]
+example (view : ByteReader) : 0x0F ⇝[view] (7 : Int8) := by simp only [valueAt_int8]; decide
+example (view : ByteReader) : 1 ⇝[view] () := by simp [box]
+
+/-- With literal offsets, the read lemmas apply as terms. -/
+example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[view] b) {i : Nat}
+    (hi : i < b.size) : view (p + 24 + i) = some b[i] := h.byteArray_get hi
 
 end LeanFFICoreTests.PointsTo

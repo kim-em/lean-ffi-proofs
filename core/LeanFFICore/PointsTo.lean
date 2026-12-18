@@ -187,6 +187,18 @@ theorem valueAt_of_heapFree {α : Type} [LeanRepr α] {x : α} {b : Nat → Prop
 @[simp] theorem valueAt_char {c : Char} : (p ⇝[view] c) ↔ p = box c.val.toNat :=
   valueAt_of_heapFree (b := (· = box c.val.toNat)) fun _ => Iff.rfl
 
+@[simp] theorem valueAt_int8 {x : Int8} : (p ⇝[view] x) ↔ p = box x.toUInt8.toNat :=
+  valueAt_of_heapFree (b := (· = box x.toUInt8.toNat)) fun _ => Iff.rfl
+
+@[simp] theorem valueAt_int16 {x : Int16} : (p ⇝[view] x) ↔ p = box x.toUInt16.toNat :=
+  valueAt_of_heapFree (b := (· = box x.toUInt16.toNat)) fun _ => Iff.rfl
+
+@[simp] theorem valueAt_int32 {x : Int32} : (p ⇝[view] x) ↔ p = box x.toUInt32.toNat :=
+  valueAt_of_heapFree (b := (· = box x.toUInt32.toNat)) fun _ => Iff.rfl
+
+@[simp] theorem valueAt_unit {x : Unit} : (p ⇝[view] x) ↔ p = box 0 :=
+  valueAt_of_heapFree (b := (· = box 0)) fun _ => Iff.rfl
+
 end Unfold
 
 /-! ## `ByteArray` -/
