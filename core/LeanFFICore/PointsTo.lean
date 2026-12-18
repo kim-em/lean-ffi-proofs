@@ -232,20 +232,49 @@ theorem ValueAt.string_addr (h : p ⇝[view] s) :
     ObjAddrOK p (Layout.stringDataOff + s.toUTF8.size) :=
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).1
 
-/-- `m_size` is the number of UTF-8 bytes and the NUL. -/
-@[simp] theorem ValueAt.string_size (h : p ⇝[view] s) :
+/-- The object's extent with the NUL fits, as `ValueAt.string_ofView`
+needs: `p + 32 + s.toUTF8.size + 1 ≤ 2 ^ 64`. The NUL is not in the
+view, but the object holds it (its capacity covers it). -/
+theorem ValueAt.string_addr_nul (h : p ⇝[view] s) :
+    ObjAddrOK p (Layout.stringDataOff + s.toUTF8.size + 1) := by
+  obtain ⟨_, hV, hb⟩ := h
+  obtain ⟨rd, hE⟩ := hV.encodes
+  obtain ⟨-, hdr, cap, hH, _⟩ := hb
+  obtain ⟨⟨h0, h8, hext⟩, hwf, -⟩ := hE.objAt hH
+  simp only [Obj.WF] at hwf
+  have hle := hwf.2.2.2.2.2.2.2.1
+  simp only [Obj.extent] at hext
+  have hs : s.toUTF8.size = s.toUTF8.data.toList.length := by rw [Array.length_toList]; rfl
+  refine ⟨h0, h8, ?_⟩
+  have hext' : p + (32 + cap) ≤ 2 ^ 64 := hext
+  show p + (32 + s.toUTF8.size + 1) ≤ 2 ^ 64; omega
+
+/-- `m_size` is the number of UTF-8 bytes and the NUL. Simp's normal
+form is `ValueAt.string_utf8ByteSize`. -/
+theorem ValueAt.string_size (h : p ⇝[view] s) :
     WordAt view (p + Layout.offSize) (s.toUTF8.size + 1) :=
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).2.1
+
+/-- `ValueAt.string_size` in simp normal form. -/
+@[simp] theorem ValueAt.string_utf8ByteSize (h : p ⇝[view] s) :
+    WordAt view (p + Layout.offSize) (s.utf8ByteSize + 1) := by
+  simpa using h.string_size
 
 /-- `m_length` is the number of characters. -/
 @[simp] theorem ValueAt.string_length (h : p ⇝[view] s) :
     WordAt view (p + Layout.offLength) s.length :=
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).2.2.1
 
-/-- The UTF-8 bytes, without the NUL. -/
-@[simp] theorem ValueAt.string_bytes (h : p ⇝[view] s) :
+/-- The UTF-8 bytes, without the NUL. Simp's normal form is
+`ValueAt.string_toByteArray`. -/
+theorem ValueAt.string_bytes (h : p ⇝[view] s) :
     BytesAt view (p + Layout.stringDataOff) s.toUTF8.data.toList :=
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).2.2.2
+
+/-- `ValueAt.string_bytes` in simp normal form. -/
+@[simp] theorem ValueAt.string_toByteArray (h : p ⇝[view] s) :
+    BytesAt view (p + Layout.stringDataOff) s.toByteArray.data.toList := by
+  simpa using h.string_bytes
 
 /-- UTF-8 byte `i` is `s.toUTF8[i]`. -/
 theorem ValueAt.string_get (h : p ⇝[view] s) {i : Nat} (hi : i < s.toUTF8.size) :
@@ -258,10 +287,12 @@ end String
 
 /-! ## `FloatArray`
 
-Stated over `a.data` (`a.data.size`, `a.data[i]`): in the module system
-`FloatArray.size` and `FloatArray.get` do not expose their bodies, so a
-module cannot prove `a.size = a.data.size` or `a[i] = a.data[i]`. Both
-hold by `rfl` outside the module system. -/
+Stated over `a.data` (`a.data.size`, `a.data[i]`). In the module system
+`FloatArray.size` and `FloatArray.get` do not expose their bodies to an
+ordinary import, so these lemmas do not mention them: bridging
+`a.size = a.data.size` and `a[i] = a.data[i]` needs either a non-module
+file (where both are `rfl`) or `import all Init.Data.FloatArray.Basic`,
+which this library avoids. -/
 
 section FloatArray
 

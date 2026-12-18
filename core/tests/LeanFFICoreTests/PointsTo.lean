@@ -70,6 +70,38 @@ example : WordAt strView (0x40 + Layout.offSize) ("hi".toUTF8.size + 1) := str_a
 example : strView (0x40 + Layout.stringDataOff + 1) = some ("hi".toUTF8[1]'(by decide)) :=
   str_at.string_get (by decide)
 
+/-- With a symbolic string, `simp [h]` closes the read facts, in simp's
+normal form (`utf8ByteSize`, `toByteArray`) or as stated. -/
+example {view : ByteReader} {p : Nat} {s : String} (h : p ⇝[view] s) :
+    WordAt view (p + Layout.offSize) (s.toUTF8.size + 1) ∧
+      WordAt view (p + Layout.offLength) s.length ∧
+      BytesAt view (p + Layout.stringDataOff) s.toUTF8.data.toList := by
+  simp [h]
+
+/-- The facts read back rebuild the assertion (`string_addr_nul` gives
+the bound with the NUL that the converse needs). -/
+example {view : ByteReader} {p : Nat} {s : String} (h : p ⇝[view] s) : p ⇝[view] s :=
+  ValueAt.string_ofView h.string_addr_nul h.string_size h.string_length h.string_bytes
+
+/-- Likewise for the other types. -/
+example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[view] b) : p ⇝[view] b :=
+  ValueAt.byteArray_ofView h.byteArray_addr h.byteArray_size h.byteArray_bytes
+
+example {view : ByteReader} {p : Nat} {a : FloatArray} {xs : Array UInt64} {x : UInt64}
+    (ha : p ⇝[view] a) (hx : p ⇝[view] xs) (hu : p ⇝[view] x) :
+    WordAt view (p + Layout.offSize) a.data.size ∧ WordAt view (p + Layout.offSize) xs.size ∧
+      WordAt view (p + Layout.ctorObjsOff) x.toNat := by
+  simp [ha, hx, hu]
+
+/-- Through a wrapper such as `ByteArrayAt`, apply the lemmas directly,
+or unfold the wrapper first for `simp`. -/
+example {rd : ByteReader} {p : Nat} {b : ByteArray} (h : ByteArrayAt rd p b) :
+    WordAt rd (p + Layout.offSize) b.size := h.byteArray_size
+
+example {rd : ByteReader} {p : Nat} {b : ByteArray} (h : ByteArrayAt rd p b) :
+    WordAt rd (p + Layout.offSize) b.size := by
+  simp only [ByteArrayAt] at h; simp [h]
+
 /-! ## An `Array UInt64` whose two elements share one box -/
 
 def arrView : ByteReader :=

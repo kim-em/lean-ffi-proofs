@@ -110,8 +110,9 @@ other byte. The snapshot reader, or `maskView`, is what makes headers,
 **The value-level assertion.** `core/LeanFFICore/PointsTo.lean` names
 that fact `p ⇝[mem] x` (`ValueAt mem p x`), which C proofs use too. It is
 `∃ H, EncodesView H (· = p) mem ∧ LeanRepr.boxed H x p`, so it works for
-any `LeanRepr` type. The type is `x`'s, as in
-`ByteArray.At p b m := p ⇝[memReader m] b`.
+any `LeanRepr` type. The address is a `Nat` and the type is `x`'s, as in
+`ByteArray.At p b m := p ⇝[memReader m] b`. For a `BitVec 64` pointer,
+write `p.toNat ⇝[memReader m] b`.
 - Unfolding: `valueAt_byteArray`, `valueAt_string`, `valueAt_floatArray`,
   `valueAt_array` and `valueAt_uint64` give the `IsX`/`BoxedBytes` form.
   The tagged scalars' assertions (`valueAt_uint8`, ...) are `@[simp]`.
@@ -120,6 +121,8 @@ any `LeanRepr` type. The type is `x`'s, as in
     `h.byteArray_get hi`, `mem (p + 24 + i) = some b[i]`.
   - `String`: `h.string_size` (`s.toUTF8.size + 1`), `h.string_length`
     (`s.length` at `p + 24`) and `h.string_get hi` (byte `i` at `p + 32 + i`).
+    `h.string_utf8ByteSize` and `h.string_toByteArray` are the same facts
+    in simp's normal form.
   - `FloatArray`: `h.floatArray_get hi`, some `w` with
     `Float.ofBits w = a.data[i]` at `p + 24 + 8 * i`, and
     `h.floatArray_of_word` for a word you have read. These use `a.data`
@@ -129,13 +132,22 @@ any `LeanRepr` type. The type is `x`'s, as in
     word you have read. `h.arrayUInt64_elem` and `h.arrayFloat_elem`
     also give the box's payload at `w + 8`. `h.array_eq_of_word`: two
     elements that share a box are equal.
-  - Boxes: `h.uint64_payload`, `h.float_payload`, `h.uint64_of_word` and
-    `h.float_of_word`. The same reads exist for `USize`, `Int64`, `ISize`
-    and `Float32`.
+  - Boxes: `h.uint64_payload`, `h.float_payload`, and, for a word you
+    have read, `h.uint64_of_word` and `h.float_of_word`. `USize`, `Int64`
+    and `ISize` have `_payload` and `_addr` only, and so does `Float32`,
+    whose payload is four bytes (`BytesAt`), not a word.
   - Addresses: `h.byteArray_addr` ... `h.uint64_addr`, each an
-    `ObjAddrOK` (with `.ne_zero`, `.aligned` and `.end_le`). These are not
-    `@[simp]`, since they do not mention the reader. The rest of the read
-    facts are `@[simp]`, so `simp [h]` closes them.
+    `ObjAddrOK` (with `.ne_zero`, `.aligned` and `.end_le`).
+    `h.string_addr_nul` gives the bound with the NUL that
+    `string_ofView` needs.
+  - `simp [h]` closes the unindexed facts that mention the reader: the
+    sizes, `m_length`, the byte lists and the box payloads that are words.
+    The address facts are not `@[simp]`, since they do not mention the
+    reader. Neither are the indexed reads (`_get`, `_elem`, `_of_word`),
+    since their left-hand side does not fix the value. Apply both
+    directly, e.g. `rw [h.byteArray_get hi]`. Through a wrapper such as
+    `ByteArray.At`, use the lemmas directly (`h.byteArray_size`), or
+    unfold the wrapper before `simp`.
 - Uniqueness: `h.unique hα h'` for a type with `LeanRepr.ViewUnique`,
   `h.unique_of_le` across an extended reader, `h.unique_of_agree` across
   readers that agree on the footprint, and per type `h.byteArray_unique h'`,
