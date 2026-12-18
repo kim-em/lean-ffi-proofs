@@ -48,7 +48,9 @@ None yet.
   defines its read accessors, with no diagnostic, all three units
   reading the same `lean.h`, and that `lean.h`'s unit has the minimal
   `<math.h>`'s six helpers (`isnan` and `signbit` for `float`, `double`
-  and `long double`) and none of the default wrapper's, no pragma in a
+  and `long double`, names the default wrapper also uses; that their
+  bodies are the minimal ones is the records' hash of `frontend/math.h`)
+  and none of the default wrapper's other helpers, no pragma in a
   function body's outermost block and no `STDC` pragma outside the
   bodies (each well under 2 s in the kernel); that
   each of the three frozen ASTs is well typed (`Check.WellTyped` on
@@ -243,13 +245,18 @@ None yet.
   `LeanCImplements.link` and `.transport`, and the exit's proofs for the
   two fixtures wait on them; so does `c`'s requirement of the compiler,
   which also needs the frontend pins reconciled (*Open items*).
-- **`c` package, binding at the `clang` level:** `verified_extern`'s C
-  backend (branch `c-backend`, 7d1c93f) writes the frontend's default
-  headers (`lean-cfront-embed headers` without `--minimal-math`,
-  `writeFrontendHeaders`) and refuses a unit whose record read
-  `frontend/math.h` with another hash, so it cannot bind units of a
-  manifest with `"minimalMath":true`, as `c`'s are, until it writes the
-  minimal headers for them (docs/TRUST.md, the header lock's row).
+- **`c` package, binding through `verified_extern`:** its C backend
+  (branch `c-backend`, 7d1c93f), at both levels (`checkUnit` and
+  `writeFrontendHeaders` come before the `clang` and `lvcc` paths
+  split), cannot yet bind units of a manifest with `"minimalMath":true`,
+  as `c`'s are. Its frontend pin, e6b879d, refuses the member as
+  unknown. It writes the frontend's default headers
+  (`lean-cfront-embed headers` without `--minimal-math`) and refuses a
+  unit whose record read `frontend/math.h` with another hash. And its
+  macro check (`checkMacros`, on `frontendMacroArgs`) would also have to
+  carry the option, for `__LEAN_C_FRONTEND_MINIMAL_MATH__`. It has agreed
+  to pin 85c8b06; the other two are its changes to make (docs/TRUST.md,
+  the header lock's row).
 - **`c` package:** `lean-c-frontend` milestone 16 (kim-em/lean-c-frontend#225:
   `include_c`, pinned environments, the frozen AST, typedef names; and
   declaration provenance, kim-em/lean-c-frontend#194) is published and

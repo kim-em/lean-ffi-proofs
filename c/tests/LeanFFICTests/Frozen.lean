@@ -171,11 +171,14 @@ The manifest's `"minimalMath":true` (lean-c-frontend #299; PLAN.md,
 *Header profile*): the frontend's `<math.h>` defines `isnan` and `signbit`
 alone, as helpers that read the bits, with no pragma and no builtin, and
 leaves glibc's definitions of the other macros. So the frontend's helpers in
-`lean.h`'s unit are those six, each with a body, and none of the default
-wrapper's (`fpclassify`, `isinf`, `isfinite`, the comparisons), whose bodies
-begin with `#pragma STDC FENV_ROUND FE_DYNAMIC` and `FENV_ACCESS ON`; no
-pragma is the statement of a function body's outermost block, and the
-pragmas outside function bodies are `lean.h`'s two. -/
+`lean.h`'s unit have those six names (which the default wrapper uses too;
+that their bodies are the minimal ones is the records' hash of
+`frontend/math.h`), each with a body, and none of the default wrapper's
+other helpers (`fpclassify`, `isinf`, `isfinite`, the comparisons), whose
+bodies begin with `#pragma STDC FENV_ROUND FE_DYNAMIC` and `FENV_ACCESS
+ON`; no pragma is the statement of a function body's outermost block, and
+the unit's pragmas outside function bodies are the two below, neither a
+`STDC` pragma. -/
 
 /-- The frontend's `<math.h>` helpers the unit declares: its functions
 named `__lean_cfront_...`. -/
