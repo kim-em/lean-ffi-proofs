@@ -12,3 +12,4 @@ import LeanFFICoreTests.View
 import LeanFFICoreTests.Ownership
 import LeanFFICoreTests.BigNum
 import LeanFFICoreTests.Closure
+import LeanFFICoreTests.Tokens
