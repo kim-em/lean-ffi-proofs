@@ -18,9 +18,9 @@ require leanffi_core from "../core"
 -- At lean-c-frontend #291 (main, the commit `verified_extern` is to take too:
 -- after #284, the predefined-macro set in the records; #272, `inline_c`;
 -- #271, the header cache, the frontend's headers on disk, the manifest
--- locator; and #270, the checker in the kernel in parts), not at the commit
--- lean-verified-c-compiler pins, which predates milestone 16 (STATUS.md,
--- *Open items*).
+-- locator; and #270, the checker in the kernel in parts), 6 commits after
+-- the commit lean-verified-c-compiler pins (f8a2f9da, its #526); the pins
+-- are made equal before `c` requires the compiler (STATUS.md, *Open items*).
 require LeanCFrontend from git
   "https://github.com/kim-em/lean-c-frontend" @ "e6b879d0a0f539f5b8aedc866301e842dbf01508"
 

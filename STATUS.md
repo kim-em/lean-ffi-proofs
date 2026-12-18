@@ -178,18 +178,20 @@ None yet.
     kernel-friendly `WellTyped` checker and its compositional entry,
     with #255, kernel reduction of frozen ASTs, and #254, roots files),
     with the same `hardwarefloat` revision as the compiler (030807f). The
-    compiler pins 521a0a90, 32 commits earlier,
-    without the toolchain's Clang headers (lean-c-frontend #213) that
-    `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
-    requires the compiler; the pins are made equal before it does.
+    compiler's main pins f8a2f9da (lean-verified-c-compiler #526, lean-c-frontend
+    #281), 6 commits earlier, which has the toolchain's Clang headers
+    (lean-c-frontend #213) that `lean.h`'s `<stdatomic.h>` uses; its
+    earlier pin, 521a0a90, 32 commits earlier, did not. PLAN.md allows
+    the difference until `c` requires the compiler; the pins are made
+    equal before it does.
   - **`core` by path.** `c` requires `leanffi_core` from `../core`,
     relative to `c/`: PLAN.md's one local-path exception.
   - **The dialect.** GNU C17, PLAN.md's header profile: the frontend's
     ISO modes act as `-pedantic-errors` and reject `lean.h`'s
     `LEAN_CASSERT(...);` at lean.h:155 (an extra `;`,
-    `parse.empty-declaration`). `verified_extern`'s clang facet, still
-    `-std=c11` (verified_extern `c/lakefile.lean`:125-126), is to move to
-    match.
+    `parse.empty-declaration`). `verified_extern`'s C backend (its
+    branch `c-backend`, verified_extern #18) compiles with `-std=gnu17`
+    too (`pinnedFlags`, `c/lakefile.lean`:178).
 - **The header lock's C library headers.** The records hash the host's
   glibc headers that `lean.h` reaches (34 files, through `<stdint.h>`,
   `<limits.h>`, `<math.h>` and `mimalloc.h`'s `<assert.h>`), recorded on
