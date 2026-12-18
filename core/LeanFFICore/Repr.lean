@@ -48,7 +48,7 @@ end LeanRepr
 /-- A constructor object with no object fields whose scalar area holds
 exactly `bytes`: how `lean_box_uint64`, `lean_box_usize`,
 `lean_box_float` and `lean_box_float32` box a value (`lean_alloc_ctor(0,
-0, n)`, lean.h:3247-3281). The word is an object pointer (`IsObjPtr`),
+0, n)`, lean.h:3440-3474). The word is an object pointer (`IsObjPtr`),
 not a tagged scalar, and `m_other`, which `lean_ctor_scalar_cptr` uses to
 find the bytes, is zero. -/
 def BoxedBytes (H : LeanHeap) (w : Nat) (bytes : List UInt8) : Prop :=
@@ -57,7 +57,7 @@ def BoxedBytes (H : LeanHeap) (w : Nat) (bytes : List UInt8) : Prop :=
 /-! ## Scalar instances
 
 On the 64-bit target, values of at most 32 bits are boxed as `lean_box`
-(`lean_box_uint32`, lean.h:3225), and 64-bit values are boxed in a
+(`lean_box_uint32`, lean.h:3418), and 64-bit values are boxed in a
 constructor object. The signed types `IntN` are passed as `uintN_t`,
 their two's-complement bits. -/
 

@@ -12,9 +12,9 @@ public import LeanFFICore.Layout
 
 A Lean heap maps addresses to objects: a header (`ObjHdr`) and a body
 (`ObjBody`). Constructor objects, arrays, scalar arrays and strings have
-transparent bodies. A big number holds its value and the words of its
-`mpz_t`, and a closure its function pointer, arity and fixed arguments
-(milestone 5). Thunks, tasks, refs and external objects have opaque
+transparent bodies, and so do big numbers, which on the pinned runtime
+are scalar arrays (`ByteArray`s holding their `BigNat`). A closure holds
+its function pointer, arity and fixed arguments (milestone 5). Thunks, tasks, refs and external objects have opaque
 bodies, which still list their outgoing references, so the RC
 discipline sees every edge. Promises are not modelled (PLAN.md, *The
 heap model*).
@@ -27,7 +27,7 @@ heap model*).
 
 namespace LeanFFI
 
-/-- The object header, `lean_object` (lean.h:179-184). `rc` is the signed
+/-- The object header, `lean_object` (lean.h:188-193). `rc` is the signed
 32-bit `m_rc`; the other fields are the bit-fields' values. -/
 structure ObjHdr where
   rc : Int
@@ -44,7 +44,7 @@ inductive OpaqueKind where
   | external
   deriving DecidableEq, Repr, Inhabited
 
-/-- The size of each opaque kind's struct (`lean.h`:259-363 on the
+/-- The size of each opaque kind's struct (`lean.h`:268-372 on the
 64-bit target): `lean_thunk_object` 24, `lean_task_object` 24,
 `lean_ref_object` 16, `lean_external_object` 24. -/
 def OpaqueKind.fixedSize : OpaqueKind → Nat
@@ -82,22 +82,12 @@ def OpaqueKind.tag : OpaqueKind → Nat
 - `sarray cap data`: `lean_sarray_object` with elements of the size that
   the header's `m_other` gives (without the linearity mark), `data` the
   bytes of its `m_size` elements and `cap` its capacity in elements.
+  A big `Nat` or `Int` is such a body with one-byte elements
+  (`Init.Data.Nat.BigRuntime`; `LeanFFICore.Repr.Objects`, `IsBigNum`).
 - `string cap length data`: `lean_string_object` holding the UTF-8 bytes
   `data`, without the terminating NUL: `m_size = data.length + 1`,
   `m_capacity = cap` and `m_length = length`.
-- `mpz size alloc d value`: an `mpz_object` (`src/runtime/object.h`
-  at v4.37.0: the header, then GMP's `__mpz_struct`, `int _mp_alloc`,
-  `int _mp_size`, `mp_limb_t * _mp_d`), a big `Nat` or `Int` whose
-  value is `value`: `_mp_alloc = alloc`, `_mp_size` the signed number of
-  64-bit limbs of `value` (`mpzSize`), `_mp_d = d`. Its limbs are at
-  `d`: in a block GMP allocates (runtime-private memory, outside the
-  caller-visible bytes) for an object the runtime built, and inline after
-  the struct for one read back from a compacted region
-  (`object_compactor::insert_mpz`), whose `size` (its extent) then
-  covers them. Its value is the heap's, not read from bytes by
-  `Encodes` (PLAN.md: big numbers' bodies are opaque, with an explicit
-  representation relation); `MpzLimbsAt` relates it to the limbs.
-- `closure fn arity fixed`: a `lean_closure_object` (lean.h:251-257),
+- `closure fn arity fixed`: a `lean_closure_object` (lean.h:260-266),
   `m_fun = fn`, `m_arity = arity`, and its `m_num_fixed` fixed
   arguments `fixed` (tagged scalars included).
 - `sealed kind size fields`: an object whose payload is opaque here, of
@@ -115,7 +105,6 @@ inductive ObjBody where
   | array (cap : Nat) (elems : List Nat)
   | sarray (cap : Nat) (data : List UInt8)
   | string (cap length : Nat) (data : List UInt8)
-  | mpz (size alloc d : Nat) (value : Int)
   | closure (fn arity : Nat) (fixed : List Nat)
   | sealed (kind : OpaqueKind) (size : Nat) (refs : List Nat)
   deriving DecidableEq, Repr, Inhabited
@@ -136,7 +125,6 @@ def ObjBody.fields : ObjBody → List Nat
   | .array _ elems => elems
   | .sarray .. => []
   | .string .. => []
-  | .mpz .. => []
   | .closure _ _ fixed => fixed
   | .sealed _ _ refs => refs
 
@@ -156,26 +144,17 @@ def ObjBody.refs (b : ObjBody) : List Nat :=
 /-- The element size of a scalar array, from its header (`lean_sarray_elem_size`). -/
 def ObjHdr.elemSize (h : ObjHdr) : Nat := h.other % Layout.linearMarkMask
 
-/-- The number of 64-bit limbs GMP stores for a magnitude `n`: none for
-0, else the least `k` with `n < 2 ^ (64 * k)` (GMP keeps `_mp_size`
-normalized: its top limb is nonzero). -/
-def limbCount (n : Nat) : Nat := if n = 0 then 0 else n.log2 / Layout.limbBits + 1
-
-/-- `_mp_size` of an `mpz_t` holding `v`: its limb count, negated for a
-negative value. -/
-def mpzSize (v : Int) : Int :=
-  if v < 0 then -(limbCount v.natAbs : Int) else (limbCount v.natAbs : Int)
-
-/-- The limbs of a magnitude, least significant first. -/
-def limbsOf (n : Nat) : List Nat :=
-  (List.range (limbCount n)).map fun i => n / 2 ^ (Layout.limbBits * i) % 2 ^ Layout.limbBits
+/-- The number of 64-bit digits of the `BigNat` of `n` (`Init.Data.Nat.Big`,
+which keeps no leading zero digit): none for 0, else the least `k` with
+`n < 2 ^ (64 * k)`. -/
+def digitCount (n : Nat) : Nat := if n = 0 then 0 else n.log2 / 64 + 1
 
 /-- `lean_align(n, 8)`. -/
 def align8 (n : Nat) : Nat := (n + 7) / 8 * 8
 
 /-- The number of bytes an object occupies from its address, which
 distinct objects may not share. A constructor's size is rounded up to a
-word, whose last word `lean_alloc_ctor_memory` zeroes (lean.h:550). An
+word, whose last word `lean_alloc_ctor_memory` zeroes (lean.h:564). An
 array, scalar array or string extends to its capacity. An opaque body
 records its size. The allocator's block can be larger; that is
 `AllocView`'s business. -/
@@ -184,7 +163,6 @@ def Obj.extent : Obj → Nat
   | (_, .array cap _) => Layout.arrayDataOff + 8 * cap
   | (h, .sarray cap _) => Layout.sarrayDataOff + h.elemSize * cap
   | (_, .string cap _ _) => Layout.stringDataOff + cap
-  | (_, .mpz size _ _ _) => size
   | (_, .closure _ _ fixed) => Layout.closureObjsOff + 8 * fixed.length
   | (_, .sealed _ size _) => size
 
@@ -195,31 +173,26 @@ def LeanHeap.Live (H : LeanHeap) (a : Nat) : Prop := (H a).isSome
 selects the body's kind, `m_other` counts a constructor's object fields
 or gives a scalar array's element size, and the sizes fit the
 capacities. A constructor's `m_cs_sz` is its extent, as the pinned
-mimalloc path records it (`lean_alloc_small_object`, lean.h:527-539) and
+mimalloc path records it (`lean_alloc_small_object`, lean.h:541-553) and
 as `lean_small_object_size` reads it back. So is the size of an opaque
 object other than a closure, modulo `2 ^ 16` (the 16-bit field
-truncates the size of a large `mi_malloc` block, lean.h:536-539); that
-size holds its kind's fixed part (and, compacted, a big number's inline
-limbs). A closure is allocated by `lean_alloc_object`, which sets
-`m_cs_sz` to 0 (`src/runtime/object.cpp:365-371`), and its size,
+truncates the size of a large `mi_malloc` block, lean.h:550-553); that
+size holds its kind's fixed part. A closure is allocated by
+`lean_alloc_object`, which sets `m_cs_sz` to 0
+(`src/runtime/object.cpp:366-372`), and its size,
 `lean_closure_byte_size`, is exactly its fixed part and one word per
 capture slot, and the runtime keeps `m_num_fixed < m_arity`
-(`lean_alloc_closure`'s assertions, lean.h:985-994, which `apply.cpp`
-relies on). A big number has `m_other = 0` (`alloc_mpz`), its limb
-count and allocation within `int`, and is either the 24-byte struct the
-runtime allocates (`lean_alloc_small_object`, so `m_cs_sz = 24`) or, read
-back from a compacted region, the struct followed by its limbs, with
-`m_cs_sz` that size (`lean_set_non_heap_header`); `_mp_alloc` holds the
-limbs. A task spawned on the task manager has `m_cs_sz = 0`
-(`lean_set_task_header`, object.cpp:1183-1188), which completion keeps
-(`resolve_core` sets `m_value` and clears `m_imp`); its block is still
+(`lean_alloc_closure`'s assertions, lean.h:999-1008, which `apply.cpp`
+relies on). A task spawned on the task manager has `m_cs_sz = 0`
+(`lean_set_task_header`, object.cpp:1229-1234), which completion keeps
+(`resolve_core` clears `m_imp` and then sets `m_value`); its block is still
 the 24-byte struct `lean_alloc_small_object` allocated, though
 `lean_object_byte_size` reports 0 for it (it reads `m_cs_sz` back,
 `lean_small_object_size` under mimalloc), and it is freed without a
 size (`free_task`, `lean_free_small_object`).
 
 These are invariants of live objects. An object on a deletion worklist,
-whose `m_rc` and `m_cs_sz` hold the next pointer (lean.h:162-169), is
+whose `m_rc` and `m_cs_sz` hold the next pointer (lean.h:171-178), is
 not a live object and is not in a `LeanHeap`; milestone 5's
 deletion-in-progress state accounts for it (PLAN.md, *Shared,
 persistent and big objects*). -/
@@ -239,10 +212,6 @@ def Obj.WF : Obj → Prop
         data.length % h.elemSize = 0 ∧ data.length ≤ h.elemSize * cap
     | .string cap length data =>
       h.tag = Layout.tagString ∧ data.length + 1 ≤ cap ∧ length ≤ data.length
-    | .mpz size alloc d value =>
-      h.tag = Layout.tagMPZ ∧ h.other = 0 ∧ d < addrSpace ∧ limbCount value.natAbs ≤ alloc ∧
-        alloc < 2 ^ 31 ∧ h.csSz = size ∧
-        (size = Layout.mpzObjSize ∨ size = Layout.mpzObjSize + 8 * limbCount value.natAbs)
     | .closure fn arity fixed =>
       h.tag = Layout.tagClosure ∧ fn < addrSpace ∧ arity < 2 ^ 16 ∧ fixed.length < arity
     | .sealed kind size fields => h.tag = kind.tag ∧ size % 8 = 0 ∧

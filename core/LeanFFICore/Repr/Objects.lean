@@ -18,9 +18,10 @@ reads an object, and reads only the object's header tag and `m_other`,
 its body and, for containers, its fields' representations. None mentions `rc`.
 
 Domains:
-- `Nat` and `Int`: a small value is `lean_box`, a big one an `mpz`
-  object (milestone 5); the domain is the values `Representable` so,
-  every value whose limbs fit GMP's `int` sizes (`nat_dom`);
+- `Nat` and `Int`: a small value is `lean_box`, a big one a `ByteArray`
+  holding its `BigNat` (milestone 5); the domain is the values
+  `Representable` so, every value whose object fits the address space
+  (`nat_dom`);
 - every other object instance's domain is the values its elements'
   domains allow that are `Representable`: represented by some word in
   some heap that some byte reader `Encodes`. A list of `2 ^ 61` cells, or
@@ -105,10 +106,25 @@ instance {α : Type} [LeanRepr α] : LeanRepr (Array α) :=
 
 /-! ## Numbers -/
 
-/-- A big number object at the pointer `w` whose value is `v`
-(`lean_is_mpz`, tag `LeanMPZ`). -/
-def IsMpz (H : LeanHeap) (w : Nat) (v : Int) : Prop :=
-  IsObjPtr w ∧ ∃ hdr size alloc d, H w = some (hdr, .mpz size alloc d v) ∧ hdr.tag = Layout.tagMPZ
+/-- The bytes of the `BigNat` of `n` (`Init.Data.Nat.Big`): its 64-bit
+digits, least significant first, each little-endian, with no leading zero
+digit, so `8 * digitCount n` bytes. -/
+def bigNatBytes (n : Nat) : List UInt8 := leBytes (Layout.bigDigitBytes * digitCount n) n
+
+/-- The bytes of a big `Int` (`Init.Data.Nat.BigRuntime`): the `BigNat` of
+its magnitude, followed by one sign byte `1` when it is negative. -/
+def bigIntBytes (i : Int) : List UInt8 :=
+  bigNatBytes i.natAbs ++ if i < 0 then [1] else []
+
+/-- A big number object at the pointer `w` holding `bytes`: a `ByteArray`
+(`lean_sarray_object` with one-byte elements, tag `LeanScalarArray`)
+whose `m_size` bytes are `bytes` (`Init.Data.Nat.BigRuntime`: big
+numbers are reinterpreted as `ByteArray`s and back, `unsafeCast`),
+at most `Big.maxBytes + 1` of them (`BigNat.size_le`): a `Nat`'s or
+non-negative `Int`'s bytes are a multiple of 8, so at most
+`Layout.bigMaxBytes`, and only a negative `Int`'s sign byte exceeds it. -/
+def IsBigNum (H : LeanHeap) (w : Nat) (bytes : List UInt8) : Prop :=
+  IsByteArray H w ⟨bytes.toArray⟩ ∧ bytes.length ≤ Layout.bigMaxBytes + 1
 
 /-- A small `Nat`. -/
 def SmallNat (n : Nat) : Prop := n ≤ Layout.maxSmallNat
@@ -116,11 +132,18 @@ def SmallNat (n : Nat) : Prop := n ≤ Layout.maxSmallNat
 instance (n : Nat) : Decidable (SmallNat n) := inferInstanceAs (Decidable (_ ≤ _))
 
 /-- A `Nat`: `lean_box(n)` when small (`n ≤ LEAN_MAX_SMALL_NAT`), else a
-big number object holding `n`: the runtime keeps a `Nat` normalized
-(`mpz_to_nat`, object.cpp:1412-1417), so a small value is never an
-`mpz` object and a big one never boxed. -/
+big number object holding the `BigNat` of `n`: the runtime keeps a `Nat`
+normalized (`NumRepr.ofBigNat`, `Init/Data/Nat/BigRuntime.lean:155-160`,
+boxes a small value, and `NumRepr.Lawful` in Lean's
+`tests/verif/Verif/Init/Data/Nat/BigRuntime.lean` states that the scalar
+`Nat`s are exactly the small ones), so a small value is never an object
+and a big one never boxed. A big one's bytes are its `BigNat`, with no
+leading zero digit and no sign byte (`NumRepr.Lawful.toBig_spec`). That
+an object built by the runtime holds these bytes is the trusted premise
+of this representation (PLAN.md, the big-number row), checked by the
+fixtures. -/
 def IsNat (H : LeanHeap) (w : Nat) (n : Nat) : Prop :=
-  if SmallNat n then w = box n else IsMpz H w n
+  if SmallNat n then w = box n else IsBigNum H w (bigNatBytes n)
 
 instance : LeanRepr Nat := .ofBoxedR (fun _ => True) fun H n w => IsNat H w n
 
@@ -131,10 +154,14 @@ def SmallInt (i : Int) : Prop := Layout.minSmallInt ≤ i ∧ i ≤ Layout.maxSm
 instance (i : Int) : Decidable (SmallInt i) := inferInstanceAs (Decidable (_ ∧ _))
 
 /-- An `Int`: a small one is `lean_box((unsigned)n)` (`lean_int_to_int`,
-lean.h:1945), any other a big number object holding it (the runtime
-normalizes, `mpz_to_int`). -/
+lean.h:2109), any other a big number object holding the `BigNat` of its
+magnitude, then a sign byte `1` when negative (`NumRepr.ofIntMag`,
+`Init/Data/Nat/BigRuntime.lean:170-177`, boxes a value in the small range,
+`NumRepr.Lawful.intToBig_spec` and `ofIntBytes_eq`). So a non-negative
+big `Int` below `2 ^ 63` is an object, though the `Nat` of the same
+value is boxed. The trusted premise is as for `IsNat`. -/
 def IsInt (H : LeanHeap) (w : Nat) (i : Int) : Prop :=
-  if SmallInt i then w = box (i % 2 ^ 32).toNat else IsMpz H w i
+  if SmallInt i then w = box (i % 2 ^ 32).toNat else IsBigNum H w (bigIntBytes i)
 
 instance : LeanRepr Int := .ofBoxedR (fun _ => True) fun H i w => IsInt H w i
 
@@ -186,7 +213,8 @@ theorem LeanRepr.repr_obj {α : Type} {Dom : α → Prop} {b : LeanHeap → α �
 theorem IsNat.small {H : LeanHeap} {w n : Nat} (h : SmallNat n) : IsNat H w n ↔ w = box n := by
   simp [IsNat, h]
 
-theorem IsNat.big {H : LeanHeap} {w n : Nat} (h : ¬ SmallNat n) : IsNat H w n ↔ IsMpz H w n := by
+theorem IsNat.big {H : LeanHeap} {w n : Nat} (h : ¬ SmallNat n) :
+    IsNat H w n ↔ IsBigNum H w (bigNatBytes n) := by
   simp [IsNat, h]
 
 /-- A small `Nat`'s word is `2 * n + 1`, with no wrapping. -/

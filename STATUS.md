@@ -2,8 +2,9 @@
 
 ## Toolchain
 
-`leanprover/lean4:v4.37.0`, shared with `asm_extern`, `lean-c-frontend`
-and `lean-verified-c-compiler`.
+`leanprover/lean4:v4.38.0-rc1` (`core/lean-toolchain`), shared with
+`lean-c-frontend` and `lean-verified-c-compiler` (kim-em/lean-verified-c-compiler#253);
+`asm_extern`'s move is kim-em/asm_extern#121.
 
 ## Milestones complete
 
@@ -16,7 +17,10 @@ None yet.
   independence and non-vacuity (for the floats through
   `FloatBits.float_ofBits_toBits`); the axiom check, the audit and their
   self-tests (`scripts/check.sh`).
-- **Milestone 1, `c`:** not started; see *Waiting on*.
+- **Milestone 1, `c`:** not started. Unblocked on the frontend side:
+  with `core` on v4.38.0-rc1, `lean-c-frontend`'s `include_c` (rc1 only)
+  is usable. It still waits on kim-em/lean-verified-c-compiler#236 and
+  #261 for `CImplements`; see *Waiting on*.
 - **Milestone 2, `core`:** `Encodes` over an abstract byte reader;
   `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
   `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
@@ -69,19 +73,24 @@ None yet.
   only, until the contracts carry an allocation trace); contract fixtures
   for each new contract, with mutation self-tests. Not yet: `c`'s
   `xorInto` (waits on the `c` package).
-- **Milestone 5, `core`:** big numbers (`ObjBody.mpz`, following the
-  v4.37.0 runtime's GMP `mpz_object`; heap limbs through `MpzLimbsAt`,
-  compacted ones inline), `LeanRepr Nat` and `Int` for all values, and
-  the boundary contracts (construction from `uint64`/`size_t`/`int64`,
-  `lean_nat_big_add`/`sub`/`mul`, `lean_int_big_*`, the inline
-  `lean_nat_add` and the comparisons) with their facts; closures
+- **Milestone 5, `core`:** big numbers as v4.38.0-rc1 builds them
+  (`ByteArray`s holding their `BigNat`: `IsBigNum`, `bigNatBytes`,
+  `bigIntBytes`), `LeanRepr Nat` and `Int` for all values, and the
+  boundary contracts (construction from `uint64`/`size_t`/`int64`,
+  `lean_nat_big_add`/`sub`/`mul`/`div`/`mod`,
+  `lean_int_big_add`/`sub`/`mul`/`div`/`mod`/`ediv`/`emod`, the inline
+  `lean_nat_add` and the comparisons; results fresh, `NewBig`, or for the
+  remainders possibly the first argument, `SharedBig`; a `Nat` zero
+  divisor answered without allocating; domains restricted to argument
+  counts the primitives' temporary references leave unchanged,
+  `TempSafe`) with their facts; closures
   (`ObjBody.closure`), `lean_apply_n` through a heap interpretation
   (`CodeSpecs`, `IsFun`, `Apply`, `apply1_correct`: an extern applying a
   closure argument computes the function), completed tasks and forced
   thunks (`ThunkGet`, `TaskGet`), with `DropPre` excluding task
   deletion; the interference argument's statement (`Rely`, `Interleaved`,
   the interference-tolerant frame `Interleaved.boxed`, per-call
-  accounting `CallBalanced`, `CallRun`). Fixtures: 109 values (208 objects), a task completed by the task manager among them,
+  accounting `CallBalanced`, `CallRun`). Fixtures: 112 values (211 objects), a task completed by the task manager among them,
   big numbers built by the runtime, by Lean code and by compaction;
   contract fixtures for the big-number entry points and for
   `lean_apply_n`. Not yet: the concurrent global invariant (signed
@@ -90,10 +99,8 @@ None yet.
   task waiting; external objects; closures capturing heap objects as
   function values (`IsFun` covers scalar captures only: a capture
   invariant through the release is still to state); contracts for the
-  other big-number
-  entry points (division, bit operations, conversions to strings).
-  v4.38.0-rc1 drops `mpz_object` (tag 250 unused, big numbers are
-  scalar arrays), so `ObjBody.mpz` changes at that toolchain bump.
+  other big-number entry points (`lean_int_big_neg`, `succ`, bit
+  operations, shifts, `pow`, `gcd`, conversions to and from strings).
 
 ## Available
 

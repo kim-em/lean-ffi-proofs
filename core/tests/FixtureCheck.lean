@@ -17,8 +17,6 @@ trusted definitions' decision procedures:
 - every object is `ObjAt` its address in the dumped bytes (`Obj.WF`
   included), and its `Obj.extent` is the runtime's `lean_object_byte_size`;
 - the heap is closed and disjoint, so `Encodes H rd` holds;
-- a big number's limbs, dumped from `_mp_d`, hold its value
-  (`MpzLimbsAt`), normalized;
 - the root represents the expected Lean value (`LeanRepr.boxed` and
   `LeanRepr.repr`), and does not represent a different one. Closures,
   thunks and tasks have no `LeanRepr`; for them the check is of their
@@ -94,9 +92,6 @@ structure DObj where
   scalars : Nat
   /-- The dumped bytes; `none` for one the dumper did not read. -/
   bytes : Array (Option UInt8)
-  /-- A big number's limbs: `_mp_d` and the bytes of its `|_mp_size|`
-  limbs. -/
-  limbs : Option (Nat × Array (Option UInt8)) := none
 
 structure Fixture where
   name : String
@@ -133,11 +128,6 @@ def parse (text : String) : Except String Dump := do
     | ["fn", name, a] =>
       let some a := hexVal a | throw s!"bad fn line {line}"
       fns := fns ++ [(name, a)]
-    | ["limbs", d, bs] =>
-      let (some d, some bs) := (hexVal d, hexBytes bs) | throw s!"bad limbs line {line.take 40}"
-      let some f := fs.back? | throw "limbs before fixture"
-      let some o := f.objs.getLast? | throw "limbs before obj"
-      fs := fs.pop.push { f with objs := f.objs.dropLast ++ [{ o with limbs := some (d, bs) }] }
     | ["fixture", name, root] =>
       let some r := hexVal root | throw s!"bad root in {line}"
       fs := fs.push { name, root := r, objs := [] }
@@ -151,12 +141,9 @@ def parse (text : String) : Except String Dump := do
     | _ => throw s!"unparsed line {line.take 40}"
   return ⟨fs.toList, fns⟩
 
-/-- The dumped bytes: each object's salient bytes, a big number's limbs,
-and nothing else. -/
+/-- The dumped bytes: each object's salient bytes, and nothing else. -/
 def reader (objs : List DObj) : ByteReader := fun a =>
-  (objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none).or
-    (objs.findSome? fun o => o.limbs.bind fun (d, bs) =>
-      if d ≤ a ∧ a < d + bs.size then (bs[a - d]?).join else none)
+  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none
 
 /-- Decode an object from its dumped bytes, as the runtime lays it out. -/
 def decode (o : DObj) : Option Obj := do
@@ -191,16 +178,6 @@ def decode (o : DObj) : Option Obj := do
     return (hdr, .sealed .ref o.size [← le 8 8])
   else if hdr.tag = Layout.tagTask then
     return (hdr, .sealed .task o.size [← le 8 8])
-  else if hdr.tag = Layout.tagMPZ then
-    -- the value from the dumped limbs at `_mp_d`, signed by `_mp_size`
-    let sz32 ← le 12 4
-    let sz : Int := if sz32 < 2 ^ 31 then sz32 else (sz32 : Int) - 2 ^ 32
-    let d ← le 16 8
-    let mag ← if sz = 0 then some 0 else do
-      let (d', bs) ← o.limbs
-      if d' ≠ d ∨ bs.size ≠ 8 * sz.natAbs then none
-      (bs.toList.mapM id).map ofLeBytes
-    return (hdr, .mpz o.size (← le 8 4) d (if sz < 0 then -(mag : Int) else mag))
   else none
 
 /-- The check of one fixture's heap, and the heap: each object decodes
@@ -215,8 +192,6 @@ def checkObjs (name : String) (objs : List DObj) : Except String LeanHeap := do
       throw s!"{name}: the object at {o.addr} is not ObjAt its bytes: {repr obj}"
     unless obj.extent = o.size do
       throw s!"{name}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
-    unless decide (MpzLimbsAt rd obj) do
-      throw s!"{name}: the limbs of the big number at {o.addr} do not hold its value"
     decoded := decoded ++ [(o.addr, obj)]
   unless (decoded.map (·.1)).Nodup do throw s!"{name}: an address is dumped twice"
   unless decide (EncodesList decoded rd) do throw s!"{name}: the heap is not Encodes"
@@ -331,13 +306,17 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
       | some (h, .sealed .task _ [v]) => h.csSz == 0 && holds "sp" H v
       | _ => false,
     sealedAt .task fun H fs => fs.length == 1 && holds "s" H fs[0]!),
-  -- big numbers, built by the runtime and by Lean's code
+  -- big numbers (`ByteArray`s of their `BigNat`), built by the runtime
+  -- and by Lean's code
   ("nat_big_u64", holds (2 ^ 64 - 1 : Nat), holds (2 ^ 64 - 2 : Nat)),
   ("nat_big_usize", holds (2 ^ 63 : Nat), holds (2 ^ 63 + 1 : Nat)),
   ("nat_big_cstr", holds (2 ^ 100 : Nat), holds (2 ^ 100 + 2 ^ 64 : Nat)),
   ("nat_big_add", holds (2 ^ 64 : Nat), holds (0 : Nat)),
+  ("nat_big_mul", holds ((2 ^ 64 - 1) ^ 2 : Nat), holds ((2 ^ 64 - 1) ^ 2 + 1 : Nat)),
   ("int_big_neg", holds (-2 ^ 63 : Int), holds (2 ^ 63 : Int)),
   ("int_big_pos", holds (2 ^ 63 - 1 : Int), holds (-(2 ^ 63 - 1) : Int)),
+  ("int_big_2p31", holds (2 ^ 31 : Int), holds (2 ^ 31 : Nat)),
+  ("int_big_mul", holds (-2 ^ 63 * (2 ^ 63 - 1) : Int), holds (2 ^ 63 * (2 ^ 63 - 1) : Int)),
   ("opt_some_bignat", holds (some (2 ^ 64 - 1 : Nat)), holds (some (2 ^ 63 - 1 : Nat))),
   ("arr_bignat", holds #[(2 ^ 128 + 1 : Nat), 3, 2 ^ 128 + 1], holds #[(2 ^ 128 + 1 : Nat), 3, 2 ^ 128]),
   ("mt_bignat", holds (some (2 ^ 64 - 1 : Nat)), holds (some (2 ^ 64 : Nat))),
@@ -440,12 +419,12 @@ make `ObjAt` fail. Returns the failures. -/
 def sealedMutations (fs : List Fixture) : List String := Id.run do
   let mut bad := []
   for (name, offs) in [("closure_c", [8, 16, 18, 24, 32]), ("closure_lean", [8, 16, 18, 24]),
-      ("nat_big_u64", [8, 12, 16]), ("cmp_bignat", [8, 12, 16]), ("task_pure", [8, 16]),
+      ("task_pure", [8, 16]),
       ("thunk_lean", [8, 16]), ("thunk_forced", [8, 16])] do
     let some f := fs.find? (·.name == name) | bad := bad ++ [s!"{name}: missing"]; continue
     let rd := reader f.objs
     let isSealed (o : DObj) : Bool :=
-      [Layout.tagClosure, Layout.tagThunk, Layout.tagMPZ, Layout.tagTask].any fun t =>
+      [Layout.tagClosure, Layout.tagThunk, Layout.tagTask].any fun t =>
         o.bytes[7]? == some (some (UInt8.ofNat t))
     let some o := f.objs.find? isSealed
       | bad := bad ++ [s!"{name}: no sealed object"]; continue
@@ -471,7 +450,7 @@ def heapMutations (fs : List Fixture) : List String := Id.run do
   -- header of an empty constructor at 0x1008.
   let inner := hdrBytes ⟨1, 8, 0, 0⟩
   let outer := hdrBytes ⟨1, 16, 1, 0⟩ ++ inner
-  let objs := [(⟨0x1000, 16, 0, (outer.map some).toArray, none⟩ : DObj), ⟨0x1008, 8, 0, (inner.map some).toArray, none⟩]
+  let objs := [(⟨0x1000, 16, 0, (outer.map some).toArray⟩ : DObj), ⟨0x1008, 8, 0, (inner.map some).toArray⟩]
   if (checkObjs "overlap" objs).toBool then
     bad := bad ++ ["a heap with overlapping objects was accepted"]
   return bad

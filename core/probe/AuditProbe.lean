@@ -31,6 +31,9 @@ private def privateImpl (n : Nat) : Nat := n
 
 private theorem privateUsesAxiom : 1 = 2 := probeAxiom.elim
 
+-- v4.38.0-rc1 rejects native computation unless `trustEvalAsAxioms` is set;
+-- the probe sets it so that the check, not the elaborator, must catch it.
+set_option trustEvalAsAxioms true in
 theorem usesNative : 10 < 11 := by decide +native
 
 end AuditProbe

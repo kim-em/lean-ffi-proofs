@@ -54,7 +54,7 @@ inductive AbiVal where
   | obj (w : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- `lean_box(n)`: `(n << 1) | 1` in a 64-bit `size_t` (lean.h:367), so
+/-- `lean_box(n)`: `(n << 1) | 1` in a 64-bit `size_t` (lean.h:376), so
 the top bit of `n` is lost. It is injective, with `unbox` its inverse,
 only below `2 ^ 63`. -/
 def box (n : Nat) : Nat := (2 * n + 1) % 2 ^ 64

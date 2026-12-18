@@ -47,16 +47,23 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         24 bytes and its elements, printed as RES.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
-  num T OP A B RES      a big-number call (milestone 5) on the `Nat`s
+  num T OP A B RES OPS FREES   a big-number call (milestone 5) on the `Nat`s
         (T n) or `Int`s (T i) A and B, in decimal (B - for a unary call),
         built by lean_cstr_to_nat / lean_cstr_to_int (or lean_box): OP add,
-        sub, mul (lean_nat_add ..., or the big function itself, badd, bsub,
-        bmul), eq, lt, le (lean_nat_dec_eq ..., beq, blt, ble for the big
+        sub, mul, div, mod (lean_nat_add ..., or the big function itself,
+        badd, bsub, bmul, bdiv, bmod), for `Int`s also ediv, emod (bediv,
+        bemod), eq, lt, le (lean_nat_dec_eq ..., beq, blt, ble for the big
         ones), u64 (lean_uint64_to_nat(A)), usize (lean_usize_to_nat(A)),
         i64 (lean_int64_to_int(A)). RES: bB for a returned bool; sW for a
-        returned tagged scalar W; mADDR:BYTES:LIMBS:OPS for a big number, its
-        24 struct bytes, the limbs at its `_mp_d`, and the big operands'
-        limb blocks D.ALLOC (or -).
+        returned tagged scalar W; mADDR:BYTES:KIND for a big number:
+        BYTES its header, m_size, m_capacity and its m_size data bytes after
+        the call; KIND `new`, or aI when it is operand I (0 for A, 1 for
+        B). OPS the big operands' I.ADDR.EXTENT.RC.RC' (their address,
+        extent, and count before and after the call), or -, whatever the
+        result; FREES the number of frees during the call. The later
+        records repeat some calls with the big operands' counts set to
+        other values first (multi-threaded, persistent, stuck, at the
+        sticky-drop threshold and just above it, and 2^30 either side).
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
         to N arguments lean_box(0x100 + i), through lean_apply_N (VIA k,
         N = 1, 2, 3) or lean_apply_n (VIA n; lean_apply_m above 16), of a
@@ -80,9 +87,9 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <gmp.h>
 
 void lean_initialize_runtime_module(void);
+lean_object *initialize_Init(uint8_t builtin);
 
 static void hex(const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) printf("%02x", ((const unsigned char *)p)[i]);
@@ -313,41 +320,65 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
 }
 
 
-/* A number result: sW, or mADDR:STRUCT:LIMBS:OPS for a big number, OPS
-   the limb blocks D.ALLOC of the big operands (or -) as they were before
-   the call (`snap`), which the result's limbs must be apart from. */
-static char opsbuf[128];
+/* A number result: sW, or mADDR:BYTES:KIND:OPS for a big number. The
+   operands' addresses, extents and counts are recorded before the call
+   (`snap`), and their counts again after it. */
+static lean_object *ops[2];
+static uintptr_t opaddr[2];
+static size_t opext[2];
+static int oprc[2];
 static void snap(lean_object *a, lean_object *b) {
-    size_t l = 0;
-    opsbuf[0] = 0;
-    lean_object *xs[2] = {a, b};
+    ops[0] = a; ops[1] = b;
     for (int i = 0; i < 2; i++) {
-        lean_object *x = xs[i];
-        if (!x || lean_is_scalar(x) || !lean_is_mpz(x)) continue;
-        __mpz_struct *m = (__mpz_struct *)((char *)x + sizeof(lean_object));
-        l += (size_t)snprintf(opsbuf + l, sizeof opsbuf - l, "%s%zx.%x", l ? "," : "",
-            (size_t)m->_mp_d, (unsigned)m->_mp_alloc);
+        lean_object *x = ops[i];
+        if (!x || lean_is_scalar(x)) { ops[i] = NULL; continue; }
+        opaddr[i] = (uintptr_t)x; opext[i] = lean_object_byte_size(x); oprc[i] = x->m_rc;
     }
-    if (l == 0) snprintf(opsbuf, sizeof opsbuf, "-");
+}
+/* A borrowed operand freed by the call: fail at once, before reading a
+   header that is no longer an object's. (Not the result: its block may
+   be one a temporary of the call had and freed.) */
+static void num_freed(uintptr_t p, const char *which) {
+    if (was_freed(p)) {
+        fprintf(stderr, "contracts: a big-number call freed its %s\n", which);
+        fflush(stdout);
+        exit(1);
+    }
+}
+static void num_nofree(void) {
+    for (int i = 0; i < 2; i++) if (ops[i]) num_freed(opaddr[i], "operand");
+}
+static void num_ops(void) {
+    int any = 0;
+    printf(" ");
+    for (int i = 0; i < 2; i++) {
+        if (!ops[i]) continue;
+        printf("%s%d.%zx.%zx.%d.%d", any ? "," : "", i, (size_t)opaddr[i], opext[i], oprc[i],
+            ops[i]->m_rc);
+        any = 1;
+    }
+    printf("%s %d\n", any ? "" : "-", nlog);
 }
 static void num_res(lean_object *r) {
-    if (lean_is_scalar(r)) { printf(" s%zx\n", (size_t)r); return; }
-    __mpz_struct *m = (__mpz_struct *)((char *)r + sizeof(lean_object));
-    size_t n = (size_t)(m->_mp_size < 0 ? -m->_mp_size : m->_mp_size);
-    printf(" m%zx:", (size_t)r); hex(r, 24); printf(":");
-    if (n) hex(m->_mp_d, 8 * n); else printf("-");
-    printf(":%s\n", opsbuf);
+    if (lean_is_scalar(r)) { printf(" s%zx", (size_t)r); num_ops(); return; }
+    printf(" m%zx:", (size_t)r); hex(r, sizeof(lean_sarray_object) + lean_sarray_size(r));
+    int k = -1;
+    for (int i = 0; i < 2; i++) if (ops[i] && opaddr[i] == (uintptr_t)r) k = i;
+    if (k < 0) printf(":new"); else printf(":a%d", k);
+    num_ops();
 }
-/* The self-test's mutation: the result of 1 * 2^64 and its big operand
-   exchange GMP blocks after the call (both still hold 2^64, at disjoint
-   blocks), so the result uses the operand's original block. */
-static lean_object *limbswap(lean_object *r, lean_object *b, const char *x, const char *y) {
-#ifdef MUTATE_LIMBSWAP
+static void num_bool(int b) { printf(" b%d", b); num_ops(); }
+/* A call with its frees logged: the record's head, the call, its result. */
+#define NUM(T, OP, X, Y, A, B, CALL, OUT) do { \
+        snap(A, B); printf("num %s %s %s %s", T, OP, X, Y); \
+        nlog = 0; logging = 1; __typeof__(CALL) r_ = (CALL); logging = 0; num_nofree(); OUT(r_); \
+    } while (0)
+/* The self-test's mutation: lean_nat_big_mul(1, 2^64) returning its
+   second operand, with one more reference, instead of a fresh result. */
+static lean_object *share(lean_object *r, lean_object *b, const char *x, const char *y) {
+#ifdef MUTATE_SHARE
     if (!strcmp(x, "1") && !strcmp(y, "18446744073709551616") && !lean_is_scalar(r)) {
-        __mpz_struct *mr = (__mpz_struct *)((char *)r + sizeof(lean_object));
-        __mpz_struct *mb = (__mpz_struct *)((char *)b + sizeof(lean_object));
-        __mpz_struct t = *mr; mr->_mp_d = mb->_mp_d; mr->_mp_alloc = mb->_mp_alloc;
-        mb->_mp_d = t._mp_d; mb->_mp_alloc = t._mp_alloc;
+        lean_dec(r); lean_inc(b); return b;
     }
 #else
     (void)b; (void)x; (void)y;
@@ -359,6 +390,7 @@ static lean_object *mkint(const char *s) { return lean_cstr_to_int(s); }
 static int is_big(lean_object *o) { return !lean_is_scalar(o); }
 
 static void nums(void) {
+    lean_object *r;
     static const char *ns[] = {"0", "1", "5", "9223372036854775806", "9223372036854775807",
         "9223372036854775808", "18446744073709551615", "18446744073709551616",
         "340282366920938463463374607431768211456", "1267650600228229401496703205381"};
@@ -366,48 +398,106 @@ static void nums(void) {
     for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
         const char *x = ns[i], *y = ns[j];
         lean_object *a = mknat(x), *b = mknat(y);
-        snap(a, b); printf("num n add %s %s", x, y); num_res(lean_nat_add(a, b));
-        snap(a, b); printf("num n sub %s %s", x, y); num_res(lean_nat_sub(a, b));
-        snap(a, b); printf("num n mul %s %s", x, y); num_res(lean_nat_mul(a, b));
-        printf("num n eq %s %s b%d\n", x, y, lean_nat_dec_eq(a, b));
-        printf("num n lt %s %s b%d\n", x, y, lean_nat_dec_lt(a, b));
-        printf("num n le %s %s b%d\n", x, y, lean_nat_dec_le(a, b));
+        NUM("n", "add", x, y, a, b, lean_nat_add(a, b), num_res);
+        NUM("n", "sub", x, y, a, b, lean_nat_sub(a, b), num_res);
+        NUM("n", "mul", x, y, a, b, lean_nat_mul(a, b), num_res);
+        NUM("n", "div", x, y, a, b, lean_nat_div(a, b), num_res);
+        NUM("n", "mod", x, y, a, b, lean_nat_mod(a, b), num_res);
+        NUM("n", "eq", x, y, a, b, lean_nat_dec_eq(a, b), num_bool);
+        NUM("n", "lt", x, y, a, b, lean_nat_dec_lt(a, b), num_bool);
+        NUM("n", "le", x, y, a, b, lean_nat_dec_le(a, b), num_bool);
         if (is_big(a) || is_big(b)) {
-            snap(a, b); printf("num n badd %s %s", x, y); num_res(lean_nat_big_add(a, b));
-            snap(a, b); printf("num n bmul %s %s", x, y); num_res(limbswap(lean_nat_big_mul(a, b), b, x, y));
-            printf("num n beq %s %s b%d\n", x, y, lean_nat_big_eq(a, b));
-            printf("num n blt %s %s b%d\n", x, y, lean_nat_big_lt(a, b));
-            printf("num n ble %s %s b%d\n", x, y, lean_nat_big_le(a, b));
+            NUM("n", "badd", x, y, a, b, lean_nat_big_add(a, b), num_res);
+            NUM("n", "bsub", x, y, a, b, lean_nat_big_sub(a, b), num_res);
+            NUM("n", "bmul", x, y, a, b, share(lean_nat_big_mul(a, b), b, x, y), num_res);
+            NUM("n", "bdiv", x, y, a, b, lean_nat_big_div(a, b), num_res);
+            NUM("n", "bmod", x, y, a, b, lean_nat_big_mod(a, b), num_res);
+            NUM("n", "beq", x, y, a, b, lean_nat_big_eq(a, b), num_bool);
+            NUM("n", "blt", x, y, a, b, lean_nat_big_lt(a, b), num_bool);
+            NUM("n", "ble", x, y, a, b, lean_nat_big_le(a, b), num_bool);
         }
         lean_dec(a); lean_dec(b);
     }
     static const uint64_t us[] = {0, 1, 0x7ffffffffffffffeULL, 0x7fffffffffffffffULL,
         0x8000000000000000ULL, 0x8000000000000001ULL, UINT64_MAX};
     for (size_t i = 0; i < sizeof us / sizeof us[0]; i++) {
-        snap(NULL, NULL); printf("num n u64 %llu -", (unsigned long long)us[i]); num_res(lean_uint64_to_nat(us[i]));
-        snap(NULL, NULL); printf("num n usize %llu -", (unsigned long long)us[i]); num_res(lean_usize_to_nat((size_t)us[i]));
+        snap(NULL, NULL); printf("num n u64 %llu -", (unsigned long long)us[i]);
+        nlog = 0; logging = 1; r = lean_uint64_to_nat(us[i]); logging = 0; num_res(r);
+        snap(NULL, NULL); printf("num n usize %llu -", (unsigned long long)us[i]);
+        nlog = 0; logging = 1; r = lean_usize_to_nat((size_t)us[i]); logging = 0; num_res(r);
     }
     static const char *is[] = {"0", "-1", "2147483647", "2147483648", "-2147483648", "-2147483649",
-        "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381"};
+        "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381",
+        "1267650600228229401496703205381"};
     const size_t ni = sizeof is / sizeof is[0];
     for (size_t i = 0; i < ni; i++) for (size_t j = 0; j < ni; j++) {
         const char *x = is[i], *y = is[j];
         lean_object *a = mkint(x), *b = mkint(y);
-        snap(a, b); printf("num i add %s %s", x, y); num_res(lean_int_add(a, b));
-        snap(a, b); printf("num i sub %s %s", x, y); num_res(lean_int_sub(a, b));
-        snap(a, b); printf("num i mul %s %s", x, y); num_res(lean_int_mul(a, b));
+        NUM("i", "add", x, y, a, b, lean_int_add(a, b), num_res);
+        NUM("i", "sub", x, y, a, b, lean_int_sub(a, b), num_res);
+        NUM("i", "mul", x, y, a, b, lean_int_mul(a, b), num_res);
+        NUM("i", "div", x, y, a, b, lean_int_div(a, b), num_res);
+        NUM("i", "mod", x, y, a, b, lean_int_mod(a, b), num_res);
+        NUM("i", "ediv", x, y, a, b, lean_int_ediv(a, b), num_res);
+        NUM("i", "emod", x, y, a, b, lean_int_emod(a, b), num_res);
         if (is_big(a) || is_big(b)) {
-            snap(a, b); printf("num i badd %s %s", x, y); num_res(lean_int_big_add(a, b));
-            printf("num i beq %s %s b%d\n", x, y, lean_int_big_eq(a, b));
-            printf("num i blt %s %s b%d\n", x, y, lean_int_big_lt(a, b));
-            printf("num i ble %s %s b%d\n", x, y, lean_int_big_le(a, b));
+            NUM("i", "badd", x, y, a, b, lean_int_big_add(a, b), num_res);
+            NUM("i", "bsub", x, y, a, b, lean_int_big_sub(a, b), num_res);
+            NUM("i", "bmul", x, y, a, b, lean_int_big_mul(a, b), num_res);
+            NUM("i", "bdiv", x, y, a, b, lean_int_big_div(a, b), num_res);
+            NUM("i", "bmod", x, y, a, b, lean_int_big_mod(a, b), num_res);
+            NUM("i", "bediv", x, y, a, b, lean_int_big_ediv(a, b), num_res);
+            NUM("i", "bemod", x, y, a, b, lean_int_big_emod(a, b), num_res);
+            NUM("i", "beq", x, y, a, b, lean_int_big_eq(a, b), num_bool);
+            NUM("i", "blt", x, y, a, b, lean_int_big_lt(a, b), num_bool);
+            NUM("i", "ble", x, y, a, b, lean_int_big_le(a, b), num_bool);
         }
         lean_dec(a); lean_dec(b);
     }
     static const int64_t s64[] = {0, -1, INT32_MAX, (int64_t)INT32_MAX + 1, INT32_MIN,
         (int64_t)INT32_MIN - 1, INT64_MAX, INT64_MIN};
     for (size_t i = 0; i < sizeof s64 / sizeof s64[0]; i++) {
-        snap(NULL, NULL); printf("num i i64 %lld -", (long long)s64[i]); num_res(lean_int64_to_int(s64[i]));
+        snap(NULL, NULL); printf("num i i64 %lld -", (long long)s64[i]);
+        nlog = 0; logging = 1; r = lean_int64_to_int(s64[i]); logging = 0; num_res(r);
+    }
+    /* The temporary references the exports take to their borrowed big
+       operands, at other counts: multi-threaded, persistent, stuck, at
+       the domain's bounds (2^30 either side), and in the sticky-drop
+       band (at LEAN_RC_STICKY_DROP and just above it), where an
+       increment applies but its drop does not. Comparisons, a small
+       difference, a quotient of 0, remainders that are the dividend
+       (a smaller dividend, a zero divisor) and a fresh sum; the
+       remainder last, as it keeps a reference. */
+    static const int rcs[] = {-1, 0, LEAN_RC_STICKY, 1 << 30, -(1 << 30), LEAN_RC_STICKY_DROP,
+        LEAN_RC_STICKY_DROP + 1};
+    static const char *pairs[][2] = {{"18446744073709551616", "340282366920938463463374607431768211456"},
+        {"340282366920938463463374607431768211456", "0"}, {"340282366920938463463374607431768211456", "5"}};
+    for (size_t k = 0; k < sizeof rcs / sizeof rcs[0]; k++) {
+        for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
+            const char *x = pairs[i][0], *y = pairs[i][1];
+            lean_object *a = mknat(x), *b = mknat(y);
+            if (is_big(a)) a->m_rc = rcs[k];
+            if (is_big(b)) b->m_rc = rcs[k];
+            NUM("n", "beq", x, y, a, b, lean_nat_big_eq(a, b), num_bool);
+            NUM("n", "blt", x, y, a, b, lean_nat_big_lt(a, b), num_bool);
+            NUM("n", "ble", x, y, a, b, lean_nat_big_le(a, b), num_bool);
+            NUM("n", "bsub", x, y, a, b, lean_nat_big_sub(a, b), num_res);
+            NUM("n", "badd", x, y, a, b, lean_nat_big_add(a, b), num_res);
+            NUM("n", "bdiv", x, y, a, b, lean_nat_big_div(a, b), num_res);
+            NUM("n", "bmod", x, y, a, b, lean_nat_big_mod(a, b), num_res);
+            if (is_big(a)) a->m_rc = 1;
+            if (is_big(b)) b->m_rc = 1;
+            lean_dec(a); lean_dec(b);
+        }
+        const char *x = "18446744073709551616", *y = "-1267650600228229401496703205381";
+        lean_object *a = mkint(x), *b = mkint(y);
+        a->m_rc = rcs[k]; b->m_rc = rcs[k];
+        NUM("i", "beq", x, y, a, b, lean_int_big_eq(a, b), num_bool);
+        NUM("i", "blt", x, y, a, b, lean_int_big_lt(a, b), num_bool);
+        NUM("i", "badd", x, y, a, b, lean_int_big_add(a, b), num_res);
+        NUM("i", "bmod", x, y, a, b, lean_int_big_mod(a, b), num_res);
+        a->m_rc = 1; b->m_rc = 1;
+        lean_dec(a); lean_dec(b);
     }
 }
 
@@ -571,6 +661,13 @@ static void applies(void) {
 
 int main(void) {
     lean_initialize_runtime_module();
+    /* `Init` too, as every Lean program initializes it before its code
+       runs: in v4.38.0-rc1 the big-number primitives are Lean code that
+       reads `System.Platform.numBits`, a constant of `Init.Prelude`, and
+       without it they return a big object for an `Int` of magnitude in
+       [2^30, 2^31) (TRUST.md). */
+    if (!lean_io_result_is_ok(initialize_Init(1))) return 1;
+    lean_io_mark_end_initialization();
     nums();
     applies();
     apfrees_selftest();

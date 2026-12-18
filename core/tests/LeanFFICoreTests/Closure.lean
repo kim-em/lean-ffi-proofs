@@ -23,14 +23,14 @@ theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv} {V V' : AllocView} {rd 
     (h : Apply1 S E f (box n) V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g n) r := by
   have hb : LeanRepr.boxed V.heap n (box n) := (IsNat.small hn).mpr rfl
   refine apply1_correct hf (nat_dom n ?_) hb hst (fun c hc => ?_) h
-  · have : limbCount n ≤ 1 := by
-      simp only [limbCount, Layout.limbBits]
+  · have : digitCount n ≤ 1 := by
+      simp only [digitCount]
       split
       · omega
       · have := Nat.log2_lt (n := n) (k := 63) (by omega) |>.mpr (by
           simp only [SmallNat, Layout.maxSmallNat] at hn; omega)
         omega
-    omega
+    simp only [Layout.bigMaxBytes]; omega
   · -- a tagged scalar has an empty footprint
     exfalso
     have key : ∀ c, Footprint V.heap (box n) c → False := by

@@ -43,7 +43,7 @@ def PointsTo (H : LeanHeap) (p : Nat) (o : Obj) : Prop := H p = some o
 `RCSound`). -/
 def Ref (ext : Nat → Nat) (p : Nat) : Prop := 1 ≤ ext p
 
-/-- `uniq p`: `lean_is_exclusive(p)` returned 1 (lean.h:783-789): `p` is
+/-- `uniq p`: `lean_is_exclusive(p)` returned 1 (lean.h:790-796): `p` is
 an object with a single-threaded count of 1. -/
 def Uniq (H : LeanHeap) (p : Nat) : Prop := ∃ o, H p = some o ∧ o.1.rc = 1
 
@@ -151,24 +151,24 @@ instance : LeanRepr.Local Int32 := ⟨fun _ h => h⟩
 instance : LeanRepr.Local Bool := ⟨fun _ h => h⟩
 instance : LeanRepr.Local Char := ⟨fun _ h => h⟩
 instance : LeanRepr.Local Unit := ⟨fun _ h => h⟩
-theorem IsMpz.local {H H' : LeanHeap} {w : Nat} {v : Int}
-    (hag : ∀ a, Footprint H w a → SameShape H H' a) (h : IsMpz H w v) : IsMpz H' w v := by
-  obtain ⟨hw, hd, s, al, d, ho, ht⟩ := h
-  obtain ⟨hd', ho', ht', -⟩ := (hag w (.root hw)).some ho
-  exact ⟨hw, hd', s, al, d, ho', ht'.trans ht⟩
+theorem IsBigNum.local {H H' : LeanHeap} {w : Nat} {bs : List UInt8}
+    (hag : ∀ a, Footprint H w a → SameShape H H' a) (h : IsBigNum H w bs) : IsBigNum H' w bs := by
+  obtain ⟨⟨hw, hd, cap, ho, ht, he⟩, hl⟩ := h
+  obtain ⟨hd', ho', ht', hn'⟩ := (hag _ (.root hw)).some ho
+  exact ⟨⟨hw, hd', cap, ho', ht'.trans ht, by simp only [ObjHdr.elemSize, hn']; exact he⟩, hl⟩
 
 instance : LeanRepr.Local Nat where
   frame hag h := by
     show IsNat _ _ _; have h : IsNat _ _ _ := h
     unfold IsNat at h ⊢; split at h <;> rename_i hs <;> simp only [hs, ite_true, ite_false]
     · exact h
-    · exact IsMpz.local hag h
+    · exact IsBigNum.local hag h
 instance : LeanRepr.Local Int where
   frame hag h := by
     show IsInt _ _ _; have h : IsInt _ _ _ := h
     unfold IsInt at h ⊢; split at h <;> rename_i hs <;> simp only [hs, ite_true, ite_false]
     · exact h
-    · exact IsMpz.local hag h
+    · exact IsBigNum.local hag h
 instance : LeanRepr.Local UInt64 := ⟨fun hag h => BoxedBytes.local hag h⟩
 instance : LeanRepr.Local USize := ⟨fun hag h => BoxedBytes.local hag h⟩
 instance : LeanRepr.Local Int64 := ⟨fun hag h => BoxedBytes.local hag h⟩

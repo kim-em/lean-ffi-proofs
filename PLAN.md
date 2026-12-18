@@ -90,7 +90,7 @@ approved; the text here states each answer.
   runtime, are used as tools, never as sources.
 - **Language and dependencies:** Lean 4 and Lake. No Mathlib.
   - **Toolchain:** the pin shared with `asm_extern`, `lean-c-frontend` and
-    `lean-verified-c-compiler`, now `leanprover/lean4:v4.37.0`. Bump it
+    `lean-verified-c-compiler`, now `leanprover/lean4:v4.38.0-rc1`. Bump it
     together with them.
   - `c` takes `lean-c-frontend` at the commit `lean-verified-c-compiler`
     pins, so the build has one frontend.
@@ -815,7 +815,7 @@ data-race-free concurrency theorem does not cover.
 
 **Tracked item: relaxed-atomic RC in `lean.h`.** A proposal to
 `leanprover/lean4`: make every access to `m_rc` in `lean.h` atomic
-(lean.h:384-433). Outside TSan builds, `lean_internal_get_rc` and
+(lean.h:393-442). Outside TSan builds, `lean_internal_get_rc` and
 `lean_internal_set_rc` become relaxed atomic loads and stores (TSan
 builds keep their seq_cst accesses). The inline single-threaded
 increment and decrement paths become a load, plain arithmetic and a
@@ -897,13 +897,10 @@ milestone named.
   and compiler milestone 14 are proposed in kim-em/lean-c-frontend#188
   (merged) with its follow-up kim-em/lean-c-frontend#200, which adds
   the frozen `systemFiles` set and `elaboratePinned`, and in
-  kim-em/lean-verified-c-compiler#236. Frontend `main` has moved to
-  Lean v4.38.0-rc1 while the compiler and `asm_extern` stay on v4.37.0,
-  and the frontend and the compiler pin different revisions of
-  `hardwarefloat`, so the compiler's move to v4.38.0-rc1
+  kim-em/lean-verified-c-compiler#236. The frontend, the compiler
   (kim-em/lean-verified-c-compiler#253, which also aligns the shared
-  Lake packages) and `asm_extern`'s (kim-em/asm_extern#121) are explicit
-  milestone 1 dependencies, and the gate needs a compiler revision that
+  Lake packages) and `core` are on Lean v4.38.0-rc1; `asm_extern`'s
+  move (kim-em/asm_extern#121) is an explicit milestone 1 dependency, and the gate needs a compiler revision that
   pins the published frontend interface (#200's) with the same
   resolved `hardwarefloat` revision as the frontend. `STATUS.md` lists every
   producer deliverable that milestone 1 needs under `Waiting on` until

@@ -14,8 +14,8 @@ checks each runtime call against the model: counts against `incRefN`,
 `AllocObject`; deletions against `Deletion` and the free sizes of
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
 `CopyExpandArray` and the `ensure_exclusive` contracts; and the
-big-number calls (milestone 5) against `NatResult`, `IntResult` and the
-comparisons of `LeanFFICore.BigNum`.
+big-number calls (milestone 5) against `BigResult` (`NatResultFrom`,
+`IntResultFrom`) and the comparisons of `LeanFFICore.BigNum`.
 -/
 
 open LeanFFI
@@ -258,71 +258,130 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
       return some s!"{what}: element {i} count {a}, model {model}"
   checkDrop what inp frees inrc
 
-/-- Check a returned number word against `NatResult` or `IntResult`'s
-return: for a small value, `lean_box` of it (`small`, `boxOf`); else a
-big number at `ADDR` whose 24 struct bytes are `ObjAt` the contract's
-object (`mpzHdr`: count 1, `m_cs_sz` 24, tag `LeanMPZ`) holding the
-expected value, with its limbs at `_mp_d` (`MpzLimbsAt`). -/
-def checkNumRes (what : String) (v : Int) (small : Bool) (boxOf : Nat) (res : String) :
-    Option String :=
+/-- The operands' `I.ADDR.EXTENT.RC.RC'` records. -/
+def parseOps (ops : String) : Option (List (Nat × Nat × Nat × Int × Int)) :=
+  if ops == "-" then some [] else (ops.splitOn ",").mapM fun o =>
+    match o.splitOn "." with
+    | [i, d, e, rb, ra] => do pure (← i.toNat?, ← hexVal d, ← hexVal e, ← rb.toInt?, ← ra.toInt?)
+    | _ => none
+
+/-- Check an operand's count after a call against the temporary
+references' model (`LeanFFICore.BigNum`, *Temporary references*): a
+`TempSafeRc` count is unchanged, or incremented once for the operand
+returned as the result (`kept`); outside the domain only what any
+`TempWord` allows of a thread-shared count: increments applied, drops
+of the sticky-drop band skipped, so the count moves down, never past
+`LEAN_RC_STICKY`. -/
+def checkOpRc (what : String) (kept : Bool) (op : Nat × Nat × Nat × Int × Int) : Option String :=
+  let (j, _, _, rb, ra) := op
+  if decide (TempSafeRc rb) then
+    let model := if kept then incIter rb 1 else rb
+    if ra == model then none else some s!"{what}: operand {j}'s count {rb} became {ra}, model {model}"
+  else if rb < 0 && Layout.rcSticky ≤ ra && ra ≤ rb then none
+  else some s!"{what}: operand {j}'s count {rb} outside the domain became {ra}"
+
+/-- Check a returned number word against `BigResult`'s return: for a
+small value, `lean_box` of it (`small`, `boxOf`); else a big number at
+`ADDR` whose bytes are `ObjAt` a `ByteArray` holding `bytes`
+(`IsBigNum`). A fresh one (`NewBig`) is `bigObj` (count 1, `m_cs_sz` 0,
+element size 1) at a block apart from the big operands; a shared one
+(`SharedBig`, only when `mayShare`) is the first operand, its count the
+operand's after the call. When `mustShare` (a zero divisor of
+`lean_nat_big_mod`) the result must be the first operand. The operands'
+counts are checked by `checkOpRc`, whatever the result. -/
+def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8) (mayShare : Bool)
+    (mustShare : Bool) (res : String) (opl : List (Nat × Nat × Nat × Int × Int)) : Option String :=
   if small then
-    if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then none
+    if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then
+      (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: expected the box {boxOf}, got {res}"
   else match (res.drop 1).toString.splitOn ":", res.startsWith "m" with
-    | [a, bs, ls, ops], true => Id.run do
+    | [a, bs, kind], true => Id.run do
       let (some a, some bs) := (hexVal a, hexBytes bs) | return some s!"{what}: bad result {res}"
-      let some limbs := (if ls == "-" then some [] else hexBytes ls) | return some s!"{what}: bad limbs"
-      if bs.length != 24 then return some s!"{what}: {bs.length} struct bytes"
+      if bs.length < 24 then return some s!"{what}: {bs.length} bytes"
       let le (off n : Nat) := ofLeBytes ((bs.drop off).take n)
-      let alloc := le 8 4
-      let d := le 16 8
-      let o : Obj := (mpzHdr, .mpz Layout.mpzObjSize alloc d v)
-      -- `NewMpz`'s limb block: at least one limb, a nonzero aligned
-      -- pointer, apart from the result object
-      unless 0 < alloc && d != 0 && d % 8 == 0 &&
-          (a + Layout.mpzObjSize ≤ d || d + 8 * alloc ≤ a) do
-        return some s!"{what}: the limb block {d} (of {alloc} limbs) is not apart from the result {a}"
-      -- `LimbsApart`: apart from the big operands' limb blocks
-      let some opl := (if ops == "-" then some [] else (ops.splitOn ",").mapM fun o =>
-          match o.splitOn "." with
-          | [d', al'] => do pure (← hexVal d', ← hexVal al')
-          | _ => none) | return some s!"{what}: bad operand limbs {ops}"
-      for (d', al') in opl do
-        unless d + 8 * alloc ≤ d' || d' + 8 * al' ≤ d do
-          return some s!"{what}: the result's limbs at {d} overlap an operand's at {d'}"
+      let rc32 := le 0 4
+      let rc : Int := if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32
+      let hdr : ObjHdr := ⟨rc, le 4 2, le 6 1, le 7 1⟩
+      let cap := le 16 8
+      let o : Obj := (hdr, .sarray cap (bs.drop 24))
       unless decide (ObjAt (readerAt a bs) a o) do
-        return some s!"{what}: the result is not ObjAt the contract's object for {v}"
-      unless decide (MpzLimbsAt (readerAt d limbs) o) do
-        return some s!"{what}: the limbs do not hold {v}"
-      return none
+        return some s!"{what}: the result is not ObjAt its bytes: {repr o}"
+      unless decide (IsBigNum (LeanHeap.ofList [(a, o)]) a bytes) do
+        return some s!"{what}: the result does not hold {bytes}"
+      if kind == "new" then
+        unless hdr.other % Layout.linearMarkMask == 1 &&
+            decide (ObjAt (readerAt a bs) a (bigObj hdr.other cap bytes)) do
+          return some s!"{what}: a fresh result is not the contract's object: {repr hdr}"
+        for (_, d, e, _, _) in opl do
+          unless a + o.extent ≤ d || d + e ≤ a do
+            return some s!"{what}: the fresh result at {a} overlaps an operand at {d}"
+        if let some e := (opl.filterMap (checkOpRc what false)).head? then return some e
+        -- last, so that a self-test reaching it has passed every other check
+        if mustShare then return some s!"{what}: a fresh result where the contract returns operand 0"
+        return none
+      unless mayShare && kind == "a0" do return some s!"{what}: the result is operand {kind}"
+      let some (_, d, _, _, ra) := opl.find? (·.1 == 0) | return some s!"{what}: no operand 0"
+      unless d == a && rc == ra do
+        return some s!"{what}: the shared result's count {rc}, the operand's {ra}"
+      return (opl.filterMap fun op => checkOpRc what (op.1 == 0) op).head?
     | _, _ => some s!"{what}: expected a big number, got {res}"
 
-def checkNum (t op x y res : String) : Option String :=
+/-- Check a `num` record: the result against the contract, every big
+operand's count, and, where the contract allocates nothing (the `Nat`
+comparisons, a zero divisor of `lean_nat_big_div` and
+`lean_nat_big_mod`, a small conversion), that the call freed nothing:
+a temporary would be freed before the call returns. -/
+def checkNum (t op x y res ops frees : String) : Option String :=
   let what := s!"num {t} {op} {x} {y}"
-  let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then none
+  match parseOps ops, frees.toNat? with
+  | none, _ | _, none => some s!"{what}: bad operands {ops} or frees {frees}"
+  | some opl, some nfree =>
+  -- exactly the big operands are recorded, in order (none for a
+  -- conversion from a machine integer)
+  let conv := op == "u64" || op == "usize" || op == "i64"
+  let bigs : List Nat := if conv then [] else
+    (if t == "n" then [x.toNat?.any (fun v => !decide (SmallNat v)), y != "-" && y.toNat?.any (fun v => !decide (SmallNat v))]
+     else [x.toInt?.any (fun v => !decide (SmallInt v)), y != "-" && y.toInt?.any (fun v => !decide (SmallInt v))]
+    ).zipIdx.filterMap fun (b, i) => if b then some i else none
+  if opl.map (·.1) != bigs then some s!"{what}: operands {opl.map (·.1)} recorded, expected {bigs}" else
+  let noAlloc := if nfree == 0 then none else some s!"{what}: {nfree} frees, expected none"
+  let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: returned {res}, expected {b}"
+  let both (a b : Option String) := a <|> b
   if t == "n" then
     match x.toNat?, (if y == "-" then some 0 else y.toNat?) with
     | some a, some b =>
-      let nat (n : Nat) := checkNumRes what n (decide (SmallNat n)) (box n) res
+      let nat (n : Nat) (share := false) (must := false) :=
+        checkNumRes what (decide (SmallNat n)) (box n) (bigNatBytes n) share must res opl
       match op with
       | "add" | "badd" => nat (a + b)
       | "sub" | "bsub" => nat (a - b)
       | "mul" | "bmul" => nat (a * b)
-      | "u64" | "usize" => nat a
-      | "eq" | "beq" => bool (decide (a = b))
-      | "lt" | "blt" => bool (decide (a < b))
-      | "le" | "ble" => bool (decide (a ≤ b))
+      | "div" | "bdiv" => both (nat (a / b)) (if b == 0 then noAlloc else none)
+      | "mod" | "bmod" =>
+        both (nat (a % b) (share := true) (must := b == 0 && !(decide (SmallNat a))))
+          (if b == 0 then noAlloc else none)
+      | "u64" | "usize" => both (nat a) (if decide (SmallNat a) then noAlloc else none)
+      | "eq" | "beq" => both (bool (decide (a = b))) noAlloc
+      | "lt" | "blt" => both (bool (decide (a < b))) noAlloc
+      | "le" | "ble" => both (bool (decide (a ≤ b))) noAlloc
       | _ => some s!"{what}: unknown operation"
     | _, _ => some s!"{what}: bad arguments"
   else
     match x.toInt?, (if y == "-" then some 0 else y.toInt?) with
     | some a, some b =>
-      let int (i : Int) := checkNumRes what i (decide (SmallInt i)) (box (i % 2 ^ 32).toNat) res
+      let int (i : Int) (share := false) :=
+        checkNumRes what (decide (SmallInt i)) (box (i % 2 ^ 32).toNat) (bigIntBytes i) share false
+          res opl
       match op with
       | "add" | "badd" => int (a + b)
-      | "sub" => int (a - b)
-      | "mul" => int (a * b)
+      | "sub" | "bsub" => int (a - b)
+      | "mul" | "bmul" => int (a * b)
+      | "div" | "bdiv" => int (a.tdiv b)
+      | "mod" | "bmod" => int (a.tmod b) (share := true)
+      | "ediv" | "bediv" => int (a / b)
+      | "emod" | "bemod" => int (a % b) (share := true)
       | "i64" => int a
       | "beq" => bool (decide (a = b))
       | "blt" => bool (decide (a < b))
@@ -422,7 +481,7 @@ def checkLine (line : String) : Option String :=
     match hexVal ar, hexVal nf, rc.toNat?, hexVal n with
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
-  | ["num", t, op, x, y, res] => checkNum t op x y res
+  | ["num", t, op, x, y, res, ops, frees] => checkNum t op x y res ops frees
   -- `apfrees` on synthetic logs (two frees of one address): the returned
   -- closure's label only for a free after its recorded allocation
   | ["apfreetest", name, labels] =>
@@ -537,9 +596,40 @@ def coverage (lines : List String) : List String := Id.run do
       bad := bad ++ [s!"no carray {c} -1 record with an element at the sticky-drop threshold"]
   -- big results of every allocating kind, and small results of big
   -- arguments (a difference that fits, a mixed comparison)
-  for p in ["num n badd ", "num n bmul ", "num n u64 9223372036854775808 - m", "num i i64 -9223372036854775808 - m",
-      "num n sub 9223372036854775808 1 s", "num i badd 2147483648 -1 s", "num n blt 5 "] do
+  for p in ["num n badd ", "num n bmul ", "num n bsub ", "num n bdiv ", "num n bmod ",
+      "num n u64 9223372036854775808 - m", "num i i64 -9223372036854775808 - m",
+      "num n sub 9223372036854775808 1 s", "num i badd 2147483648 -1 s", "num n blt 5 ",
+      "num i bsub ", "num i bmul ", "num i bdiv ", "num i bmod ", "num i bediv ", "num i bemod ",
+      "num i i64 2147483648 - m"] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- remainders that are their first operand, `Nat` and `Int`
+  for p in ["num n bmod ", "num i bmod ", "num i bemod "] do
+    unless lines.any fun l => l.startsWith p && ((l.splitOn " ")[5]?.any (·.endsWith ":a0")) do
+      bad := bad ++ [s!"no shared result in a record starting {p}"]
+  -- a zero divisor: a quotient of 0 and a remainder that is the dividend
+  for p in ["num n bdiv 340282366920938463463374607431768211456 0 s1 ",
+      "num n bmod 340282366920938463463374607431768211456 0 m"] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- big operands at every kind of count the domain admits, and outside
+  -- it, in the sticky-drop band, counts the temporary references moved:
+  -- for a Boolean result, a small result and a shared remainder (two
+  -- increments, one of them the result's)
+  let opsOf (l : String) : List (Nat × Nat × Nat × Int × Int) :=
+    ((l.splitOn " ")[6]?.bind parseOps).getD []
+  for rc in [-1, 0, Layout.rcSticky, 2 ^ 30, -2 ^ 30] do
+    unless lines.any fun l => l.startsWith "num n blt " && (opsOf l).any (·.2.2.2.1 == rc) do
+      bad := bad ++ [s!"no comparison of an operand at count {rc}"]
+  -- (the operand checked: any for a comparison, any for the boxed
+  -- difference, the dividend itself for the shared remainder)
+  let resOf (l : String) : String := (l.splitOn " ")[5]?.getD ""
+  for (p, res, only0, kept) in [("num n blt ", "b", false, false), ("num i blt ", "b", false, false),
+      ("num n bsub ", "s", false, false),
+      ("num n bmod 18446744073709551616 340282366920938463463374607431768211456 ", "m", true, true)] do
+    unless lines.any fun l => l.startsWith p && (resOf l).startsWith res &&
+        (!kept || (resOf l).endsWith ":a0") && (opsOf l).any fun (j, _, _, rb, ra) =>
+          (!only0 || j == 0) && !decide (TempSafeRc rb) &&
+            ra != (if kept && j == 0 then incIter rb 1 else rb) do
+      bad := bad ++ [s!"no record starting {p} with result {res}... whose operand's count outside the domain moved"]
   -- every application case, exclusive and shared
   for p in ["apply k rec1 1 0 1 1 ", "apply k rec3 3 1 1 1 ", "apply k rec3 3 1 2 1 ",
       "apply k ov2 2 0 1 3 ", "apply n ov2 2 1 2 2 ", "apply n ov2 2 1 1 10 ", "apply n recm 12 1 1 11 ",

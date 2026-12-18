@@ -31,7 +31,7 @@ namespace LeanFFI
 
 /-! ## Counts -/
 
-/-- What an `m_rc` value means (lean.h:145-170, 660-708). -/
+/-- What an `m_rc` value means (lean.h:154-179, 660-708). -/
 inductive RcKind where
   /-- single-threaded, `rc = n > 0` -/
   | st (n : Nat)
@@ -94,7 +94,7 @@ def incRefHugeN (rc : Int) (n : Nat) : Int :=
     if (n : Int) > Layout.intMax - rc then Layout.rcStuckSt else rc + n
   else incRefHugeMt rc n
 
-/-- `lean_inc_ref_n(o, n)` (lean.h:714-731). -/
+/-- `lean_inc_ref_n(o, n)` (lean.h:722-739). -/
 def incRefN (rc : Int) (n : Nat) : Int :=
   if n > Layout.rcIncMax then incRefHugeN rc n
   else if 0 < rc then wrap32 (rc + n)
@@ -111,7 +111,7 @@ def decRefCold (rc : Int) : Option Int :=
     else none
   else none
 
-/-- `lean_dec_ref(o)` (lean.h:737-744): the count it leaves, or `none`
+/-- `lean_dec_ref(o)` (lean.h:745-752): the count it leaves, or `none`
 when it frees the object. -/
 def decRef (rc : Int) : Option Int :=
   if 1 < rc then some (rc - 1)

@@ -9,8 +9,8 @@ import LeanFFICore
 
 `RCModel` copies, verbatim apart from `abbrev` → `def` where it does not
 matter, the count functions of Lean's `tests/verif/Verif/runtime/RC.lean`
-(leanprover/lean4 at 98f26184b4, whose `lean.h` RC code matches
-v4.37.0's). The `#guard`s check that `LeanFFI.incRefN` and
+(leanprover/lean4 at 98f26184b4, identical to v4.38.0-rc1's, whose
+`lean.h` RC code it models). The `#guard`s check that `LeanFFI.incRefN` and
 `LeanFFI.decRef` agree with them on every count near a threshold and
 every increment near a chunk boundary.
 -/
