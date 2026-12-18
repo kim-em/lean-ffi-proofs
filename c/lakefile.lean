@@ -15,11 +15,12 @@ package leanffi_c where
 -- The sibling package, in this repository.
 require leanffi_core from "../core"
 
--- At lean-c-frontend #255 (kernel reduction of frozen ASTs), not at the
--- commit lean-verified-c-compiler pins, which predates milestone 16
--- (STATUS.md, *Open items*).
+-- At lean-c-frontend #270 (the checker in the kernel in parts, after #255,
+-- kernel reduction of frozen ASTs), not at the commit
+-- lean-verified-c-compiler pins, which predates milestone 16 (STATUS.md,
+-- *Open items*).
 require LeanCFrontend from git
-  "https://github.com/kim-em/lean-c-frontend" @ "79b27d31b5b59de5d779c3cc070d2682edacd01c"
+  "https://github.com/kim-em/lean-c-frontend" @ "cafe32fce796be762f5aa47c37b692d76d5637a0"
 
 /-- The header lock (PLAN.md, *The packages*, `c`, *Header lock*; the
 frontend's docs/INTERFACE.md, *Embedding C in Lean*, *Rebuilds*): the
@@ -53,8 +54,8 @@ definitions. -/
 lean_lib LeanFFIC where
   extraDepTargets := #[`cRecords]
 
-/-- Build-time tests (`#guard`, `example`) of the frozen ASTs and the Lean
-definitions. -/
+/-- Build-time tests (`#guard`, `example`, theorems) of the frozen ASTs,
+their `WellTyped` included, and the Lean definitions. -/
 lean_lib LeanFFICTests where
   srcDir := "tests"
   roots := #[`LeanFFICTests]

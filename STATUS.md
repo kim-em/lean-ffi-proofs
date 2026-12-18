@@ -43,7 +43,16 @@ None yet.
   with its `uint64_t` prototype and a body, declares `lean.h`'s runtime
   prototypes with independently stated types and no definition, and
   defines its read accessors, with no diagnostic, all three units
-  reading the same `lean.h` (each well under 2 s in the kernel); the C itself, compiled by the host `cc` against the
+  reading the same `lean.h` (each well under 2 s in the kernel); that
+  each of the three frozen ASTs is well typed (`Check.WellTyped` on
+  `x86_64-linux`, `LeanFFICTests.WellTyped`: the evidence PLAN.md's
+  `FrozenUnits` is to carry), by the frontend's checker in
+  the kernel in parts (`Check.wellTyped_of_parts`, lean-c-frontend #270):
+  per unit, the program's facts, its object and 48 chunks of 32
+  functions, each a `decide +kernel` (alone, each at most 4.7 s of CPU
+  and 1.44 GB peak, 0.77 GB of it the imports; about 110 s of CPU per
+  unit), in six modules that Lake builds in parallel (the 21 modules in
+  32 s of wall time, none above 1.5 GB); the C itself, compiled by the host `cc` against the
   toolchain's `lean.h` and run on 2090 inputs, which `scalarcheck`
   regenerates in Lean, agrees with the Lean definitions
   (`scripts/c-fixtures.sh`, with self-tests). The axiom check
@@ -159,10 +168,12 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend 79b27d3 (package
-    `LeanCFrontend`; lean-c-frontend #255, kernel reduction of frozen
-    ASTs, which includes #254, roots files), with the same `hardwarefloat` revision as the
-    compiler (030807f). The compiler pins 521a0a90, 10 commits earlier,
+  - **The frontend pin.** `c` takes lean-c-frontend cafe32f (package
+    `LeanCFrontend`; lean-c-frontend #270, the kernel-friendly
+    `WellTyped` checker and its compositional entry, which includes
+    #255, kernel reduction of frozen ASTs, and #254, roots files), with
+    the same `hardwarefloat` revision as the compiler (030807f). The
+    compiler pins 521a0a90, 18 commits earlier,
     without the toolchain's Clang headers (lean-c-frontend #213) that
     `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
     requires the compiler; the pins are made equal before it does.
@@ -189,16 +200,6 @@ None yet.
   `cfrontend-roots.local.json` (lean-c-frontend #252, from #254); a
   checkout of `leanffi_c` outside the workspace (required by a path) is
   bound in that checkout, by `c/csrc/lean.local.json` or a roots file.
-- **`WellTyped` of the frozen ASTs** is not proved yet. PLAN.md
-  (milestone 1) has `FrozenUnits` carry, at both levels, `WellTyped`
-  evidence or checked provenance from well-typed elaboration; the direct
-  proof is one way to give it. By the frontend's checker
-  in the kernel (`Check.wellTyped_of_isOk (by decide +kernel)`, #255) the
-  proof checks, but takes 101 s and 21.3 GB for `Fnv1a.unit` and 105 s and
-  21.6 GB for `SipHash.unit` (each unit has `lean.h`'s 1531 functions, 650
-  of them with bodies), past this repository's budget for a proof in the
-  build (about 60 s and 8 GB), so it has not landed. Its cost is the
-  frontend's checker's in the kernel; not yet raised with the frontend.
 
 ## Waiting on
 
