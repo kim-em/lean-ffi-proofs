@@ -539,7 +539,11 @@ is, not how much of it remains.
   - assertions in the logic only: `p ↦ₒ ⟨hdr, body⟩`, `ref p` (one
     counted reference), `p ⇝ v : α` (duplicable `Repr`), `uniq p`
     (from `lean_is_exclusive(p) == 1`), with soundness against
-    `RCBalanced` and `FrameOK`;
+    `RCBalanced` and `FrameOK`. The value-level assertion `p ⇝ v : α`
+    and its read lemmas live in `core` (`LeanFFICore/PointsTo.lean`,
+    `p ⇝[view] v`, over a byte reader). They depend on nothing in
+    `c_exec`, so `asm_extern` uses them too, and `c` states its value
+    facts with them over its memory's reader;
   - `exclusive_frame`: writing an object preserves every representation
     fact whose footprint is disjoint from it, given `uniq p` together
     with the right to mutate (`p` is owned or reused, not borrowed). The
