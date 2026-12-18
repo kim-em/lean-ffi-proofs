@@ -93,9 +93,13 @@ approved; the text here states each answer.
     `lean-verified-c-compiler`, now `leanprover/lean4:v4.38.0-rc1`. Bump it
     together with them.
   - `c` takes `lean-c-frontend` at the commit `lean-verified-c-compiler`
-    pins, so the build has one frontend.
+    pins, so the build has one frontend. Until `c` requires
+    `lean-verified-c-compiler`, it may pin a later frontend commit (the
+    compiler's pin predates `include_c`). The two pins are made equal
+    before `c` requires the compiler.
   - Dependencies are pinned by commit and fetched from GitHub, never
-    through local paths.
+    through local paths. The one exception is `c`'s dependency on `core`,
+    the sibling directory `../core` of this repository.
 - **Proofs:** no `sorry`, no `axiom`, and no project `@[extern]` or
   `@[implemented_by]`. Every theorem a consumer relies on prints only
   `propext`, `Classical.choice` and `Quot.sound` under `#print axioms`,
@@ -357,8 +361,12 @@ is, not how much of it remains.
     the file. CI provisions the same transitive glibc header tree that
     `lean-verified-c-compiler` milestone 14 pins (from a package pinned
     by hash), so the recorded bytes stay available after a runner
-    update. The profile is pinned in CI: C17, `-DNDEBUG`, the target,
-    and the include roots.
+    update. The profile is pinned in CI: GNU C17 (`gnu17`), `-DNDEBUG`,
+    the target, and the include roots. The pinned `lean.h` is not
+    strictly conforming C17 (`LEAN_CASSERT(...);` at `lean.h`:155
+    leaves a stray `;` at file scope), and the frontend's strict `c17`
+    rejects it, as GCC's `-pedantic-errors` would. `asm_extern`'s clang
+    facet, now `-std=c11`, moves to match.
   - **Header lock.** Every `include_c` here has a checked-in manifest
     and expected record (`lean-c-frontend` milestone 16), wired into
     Lake by the frontend's documented pattern, so an incremental build
