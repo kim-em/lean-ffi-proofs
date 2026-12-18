@@ -214,6 +214,45 @@ theorem bytesArr_at : 0x40 ⇝[bytesArrView] #[(⟨#[1, 2]⟩ : ByteArray), ⟨#
 example : 0x80 ⇝[bytesArrView] (⟨#[1, 2]⟩ : ByteArray) :=
   bytesArr_at.array_elem_of_word (i := 1) (by decide) (by decide) (by decide)
 
+/-- An element whose object reaches another: `some b` is a constructor
+at `0x80` whose field is the `ByteArray` at `0xA0`. `H₀` also holds an
+unrelated empty `ByteArray` at `0x40`, where the array goes; it is
+discarded, since no word reaches it. -/
+def optView : ByteReader :=
+  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x88, leBytes 8 0xA0),
+    (0xA8, leBytes 8 2), (0xB8, [1, 2])]
+
+def optHeap : List (Nat × Obj) :=
+  [(0x40, (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 0 [])),
+    (0x80, (⟨1, 16, 1, 1⟩, .ctor [0xA0] [])),
+    (0xA0, (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 2 [1, 2]))]
+
+/-- What the word `0x80` reaches in `optHeap`: not `0x40`. -/
+theorem optHeap_reach {a : Nat} (h : Reachable (.ofList optHeap) (· ∈ [0x80]) a) :
+    a = 0x80 ∨ a = 0xA0 := by
+  induction h with
+  | root h => simp at h; exact .inl h
+  | @edge a b o _ ho hb ih =>
+    rcases ih with rfl | rfl <;>
+      simp [optHeap, LeanHeap.ofList, List.lookup] at ho <;> subst ho <;>
+      simp [ObjBody.refs, ObjBody.fields, IsScalar] at hb
+    exact .inr hb
+
+theorem optArr_at : 0x40 ⇝[optView] #[some (⟨#[1, 2]⟩ : ByteArray)] :=
+  ValueAt.array_ofView [0x80] rfl (by decide) (by decide) (by decide) (.ofList optHeap)
+    (fun i hw _ => by
+      obtain rfl : i = 0 := by simp at hw; omega
+      exact ⟨EncodesViewList.toView (S := [0x80, 0xA0]) (by decide) (by decide)
+        (fun a h => .inl (by simp_all)), by decide +revert⟩)
+    (fun w hw => .inr (by simp at hw; subst hw; rfl))
+    (fun a o hr h => by
+      rcases optHeap_reach hr with rfl | rfl <;>
+        simp [optHeap, LeanHeap.ofList, List.lookup] at h <;> subst h <;> decide)
+
+/-- The element's field is read back through the element. -/
+example : 0x80 ⇝[optView] some (⟨#[1, 2]⟩ : ByteArray) :=
+  optArr_at.array_elem_of_word (i := 0) (by decide) (by decide) (by decide)
+
 /-- Tagged scalars need no heap: `H₀` is empty. -/
 def bytes8View : ByteReader :=
   viewOf [(0x48, leBytes 8 2), (0x58, leBytes 8 (box 3)), (0x60, leBytes 8 (box 4))]
