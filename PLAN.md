@@ -95,10 +95,12 @@ approved; the text here states each answer.
   - `c` takes `lean-c-frontend` at the commit `lean-verified-c-compiler`
     pins, so the build has one frontend. Until `c` requires
     `lean-verified-c-compiler`, it may pin a later frontend commit: the
-    compiler's pin (`521a0a90`) lacks frontend changes `c` needs, such as
-    support for the toolchain's Clang headers (lean-c-frontend #213),
-    which `lean.h`'s `<stdatomic.h>` uses. The two pins are made equal
-    before `c` requires the compiler.
+    compiler's earlier pin (`521a0a90`) lacked frontend changes `c`
+    needs, such as support for the toolchain's Clang headers
+    (lean-c-frontend #213), which `lean.h`'s `<stdatomic.h>` uses; its
+    current pin (`f8a2f9da`, lean-verified-c-compiler #526) has them,
+    and `c` is some commits later (STATUS.md, *Deviations*). The two
+    pins are made equal before `c` requires the compiler.
   - Dependencies are pinned by commit and fetched from GitHub, never
     through local paths. The one exception is `c`'s dependency on `core`
     through the path `../core`, relative to `c/`: the `core/` directory
@@ -373,7 +375,7 @@ is, not how much of it remains.
     strictly conforming C17 (`LEAN_CASSERT(...);` at `lean.h`:155
     leaves a stray `;` at file scope), and the frontend's strict `c17`
     rejects it. `verified_extern`'s
-    clang facet, now `-std=c11`, moves to match.
+    C backend (its branch `c-backend`) compiles with `-std=gnu17` too.
   - **Header lock.** Every `include_c` here has a checked-in manifest
     and expected record (`lean-c-frontend` milestone 16), wired into
     Lake by the frontend's documented pattern, so an incremental build
