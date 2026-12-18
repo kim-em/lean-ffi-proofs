@@ -5,4 +5,4 @@
           {"name":"frontend"},
           {"name":"clang","system":true,"toolchain":"include/clang"},
           {"name":"usr","system":true}],
- "source":"src"}
+ "source":"src","minimalMath":true}

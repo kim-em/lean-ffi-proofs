@@ -21,14 +21,14 @@ standard ones, `checks/CheckAxiomsC.lean`), in parts (lean-c-frontend
 docs/INTERFACE.md, *Proofs by reduction*; `LeanCFrontend.Check.Parts`):
 `checkProgramFacts` for the program as a whole, `checkGlobalsFrom` for its
 objects, and `checkFunctionsFrom` for each chunk of 32 functions (each
-unit has the 1530 functions of `lean.h` and the headers it includes, then
-its own), assembled by `wellTyped_of_parts`. One `decide +kernel` of the
+unit has the 1503 functions of `lean.h` and the headers it includes, then
+its own: 1503, 1504 and 1505 functions in all, so 47, 47 and 48 chunks), assembled by `wellTyped_of_parts`. One `decide +kernel` of the
 whole checker (`Check.wellTyped_of_isOk`) also checks, but the kernel
 keeps every reduction it caches until the declaration is checked, about
 7.5 GB for a unit this size; a chunk of 32 keeps at most about 0.7 GiB
 above the imports. Each unit's chunks are in
-six modules (`Part0` to `Part5`, eight chunks each, `Part0` with the
-facts and the objects), which Lake builds in parallel; each `Part` proves
+six modules (`Part0` to `Part5`, eight chunks each but the last,
+`Part5`, which has the rest, `Part0` with the facts and the objects), which Lake builds in parallel; each `Part` proves
 that its functions are well typed if those after it are, and the unit's
 module chains them. A chunk with an ill-typed function, or one that does
 not reduce, fails the build (the kernel's "application type mismatch" or

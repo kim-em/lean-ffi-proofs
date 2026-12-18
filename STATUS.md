@@ -22,7 +22,9 @@ None yet.
   path in this repository and `lean-c-frontend` by commit (see *Open
   items*, *Deviations*). The header lock: one manifest, `c/csrc/lean.json` (GNU C17,
   `-DNDEBUG`, x86_64-linux, rejecting the profile class `bit-field-type`
-  as `verified_extern`'s manifests do; roots: the toolchain's `include`, the
+  as `verified_extern`'s manifests do; the frontend's minimal `<math.h>`,
+  `"minimalMath":true`, lean-c-frontend #299, PLAN.md's *Header profile*;
+  roots: the toolchain's `include`, the
   frontend's own headers, the toolchain's Clang headers, and the host's
   C library headers as the machine root `usr`), with the expected
   records of its three primary files checked in (`c/csrc/lean.records/`),
@@ -44,16 +46,21 @@ None yet.
   with its `uint64_t` prototype and a body, declares `lean.h`'s runtime
   prototypes with independently stated types and no definition, and
   defines its read accessors, with no diagnostic, all three units
-  reading the same `lean.h` (each well under 2 s in the kernel); that
+  reading the same `lean.h`, and that `lean.h`'s unit has the minimal
+  `<math.h>`'s six helpers (`isnan` and `signbit` for `float`, `double`
+  and `long double`) and none of the default wrapper's, no pragma in a
+  function body's outermost block and no `STDC` pragma outside the
+  bodies (each well under 2 s in the kernel); that
   each of the three frozen ASTs is well typed (`Check.WellTyped` on
   `x86_64-linux`, `LeanFFICTests.WellTyped`: the evidence PLAN.md's
   `FrozenUnits` is to carry), by the frontend's checker in
   the kernel in parts (`Check.wellTyped_of_parts`, lean-c-frontend #270):
-  per unit, the program's facts, its object and 48 chunks of 32
-  functions, each a `decide +kernel` (alone, each at most 4.7 s of user CPU time
-  and 1.41 GiB peak, 0.75 GiB of it the imports; about 110 s of user CPU time per
-  unit), in six modules that Lake builds in parallel (the 21 modules in
-  32 s of wall time, none above 1.45 GiB); the C itself, compiled by the host `cc` against the
+  per unit, the program's facts, its object and 47, 47 and 48 chunks of
+  32 functions (1503, 1504 and 1505 functions), each a `decide +kernel`
+  (alone, each at most 4.6 s of user CPU time and 1.42 GiB peak, 0.76 GiB
+  of it the imports; 108 to 116 s of user CPU time per unit), in six
+  modules that Lake builds in parallel (the 21 modules in 29 s of wall
+  time, none above 1.45 GiB); the C itself, compiled by the host `cc` against the
   toolchain's `lean.h` and run on 2090 inputs, which `scalarcheck`
   regenerates in Lean, agrees with the Lean definitions
   (`scripts/c-fixtures.sh`, with self-tests). The axiom check
@@ -70,8 +77,16 @@ None yet.
   diagnostic (`LeanFFIC.leanH`), and its frozen AST holds the runtime
   prototypes and read accessors above. Its second half, that the layout
   lemmas still hold, comes with those lemmas (milestone 2). Its record
-  uses the frontend's default `math.h` wrapper, not the minimal wrapper
-  milestone 2's profile pins, requested as kim-em/lean-c-frontend#296.
+  uses the minimal `math.h` wrapper that milestone 2's profile pins
+  (lean-c-frontend #299, closing kim-em/lean-c-frontend#296): `lean.h`'s
+  float min and max call its pragma-free `isnan` helper. Its frozen AST
+  has 27 fewer functions than under the default wrapper (1503, the
+  default wrapper's `fpclassify`, `isinf`, `isfinite`, `isunordered` and
+  comparison helpers gone) and, printed by the frontend's C printer
+  (`Emit.emitC`, a one-off check, not in `scripts/check.sh`), no
+  `FENV_ACCESS` or `FENV_ROUND` pragma and no infinity constant
+  (`__builtin_inf`), which the default wrapper's helpers had;
+  `Frozen.lean`'s theorems check the cheap part of that in the kernel.
 - **Milestone 2, `core`:** `Encodes` over an abstract byte reader;
   `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
   `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
@@ -169,9 +184,10 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend e6b879d (package
-    `LeanCFrontend`; lean-c-frontend #291, the commit `verified_extern`
-    is to take too, which includes #284, the predefined-macro set each
+  - **The frontend pin.** `c` takes lean-c-frontend 85c8b06 (package
+    `LeanCFrontend`; lean-c-frontend #299, the minimal `<math.h>`, the
+    commit `verified_extern` is to take too, which includes #291, the
+    header cache's aliases, #284, the predefined-macro set each
     record hashes, #272, `inline_c`, #271, the header cache's bundled
     headers only, the frontend's headers on disk and the manifest
     locator, and #270, the
@@ -179,9 +195,9 @@ None yet.
     with #255, kernel reduction of frozen ASTs, and #254, roots files),
     with the same `hardwarefloat` revision as the compiler (030807f). The
     compiler's main pins f8a2f9da (lean-verified-c-compiler #526, lean-c-frontend
-    #281), 6 commits earlier, which has the toolchain's Clang headers
+    #281), 11 commits earlier, which has the toolchain's Clang headers
     (lean-c-frontend #213) that `lean.h`'s `<stdatomic.h>` uses; its
-    earlier pin, 521a0a90, 32 commits earlier, did not. PLAN.md allows
+    earlier pin, 521a0a90, 37 commits earlier, did not. PLAN.md allows
     the difference until `c` requires the compiler; the pins are made
     equal before it does.
   - **`core` by path.** `c` requires `leanffi_core` from `../core`,
@@ -227,12 +243,6 @@ None yet.
   `LeanCImplements.link` and `.transport`, and the exit's proofs for the
   two fixtures wait on them; so does `c`'s requirement of the compiler,
   which also needs the frontend pins reconciled (*Open items*).
-- **`c` package, milestone 2:** the minimal `math.h` wrapper profile
-  (`isnan` and `signbit` only, as pragma-free helpers that test the
-  bits), requested as kim-em/lean-c-frontend#296. The full-header intake
-  of `lean.h` waits on it. verified_extern keeps the elementwise builtins
-  on for its own units until it lands, so until then those units' frozen
-  ASTs don't line up with ours.
 - **`c` package:** `lean-c-frontend` milestone 16 (kim-em/lean-c-frontend#225:
   `include_c`, pinned environments, the frozen AST, typedef names; and
   declaration provenance, kim-em/lean-c-frontend#194) is published and

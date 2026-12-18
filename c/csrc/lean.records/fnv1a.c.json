@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"8f849438bc98ee6e0c3deefeba3c55b535737d0ae5e47fb7ba33ad703bdb7450","main":"src/fnv1a.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
+{"format":"cfrontend/record","version":1,"manifest":"3ea0930544bf4c50bc965d43d6730991b2e49730c6aab836410fe8b5afd20a2e","main":"src/fnv1a.c","predefines":"3708a1ce198becc98035ffc56d1f25e44f44f9b3d122216532fa8f28b0603a95","events":[
 {"read":"src/fnv1a.c","sha256":"ddf25d228fca912c44971d04d0943f9788987239ce251bccb04449723ccea48d"},
 {"identity":"src/fnv1a.c","canonical":"src/fnv1a.c"},
 {"lookup":"lean/lean/lean.h","found":true},
@@ -274,7 +274,7 @@
 {"lookup":"lean/math.h","found":false},
 {"lookup":"frontend/math.h","found":true},
 {"query":"#include","name":"math.h","quoted":false,"start":0,"found":"frontend/math.h"},
-{"read":"frontend/math.h","sha256":"62d21809bc004e468779837ba89d4ec8b72331dcdc15c89bb0b6f676e7326d7e"},
+{"read":"frontend/math.h","sha256":"c433f23f6602c0bc48061a493af0a951616eaf0945965872c613d305c76dec27"},
 {"lookup":"clang/math.h","found":false},
 {"lookup":"usr/math.h","found":true},
 {"identity":"usr/math.h","canonical":"usr/math.h"},
