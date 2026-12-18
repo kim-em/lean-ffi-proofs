@@ -173,7 +173,8 @@ write `p.toNat ⇝[memReader m] b`.
     `Except`, `List` and `Array` of local types. `deriving LeanRepr` does
     not provide it. The theorem takes the element words `ws` and one heap
     `H₀` that sees every element:
-    `hel i : EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i]`,
+    `hel i hw hx : EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i]`
+    (`hw : i < ws.length`, `hx : i < xs.size`),
     which is `ws[i] ⇝[view] xs[i]` with `H₀` as the witness. A view of
     `H₀` from all the words gives each slot's by `EncodesView.reroot`. A
     shared box is one object of `H₀`. Each word must be a tagged scalar
@@ -183,9 +184,10 @@ write `p.toNat ⇝[memReader m] b`.
     view cannot supply this, since its bytes need not rule out an element
     object inside the array. It needs placement facts, such as known
     addresses. `H₀` may be `.empty` for tagged scalars, or `.ofList l`.
-    `EncodesViewList.toView` gives only the view half of `hel`; the
-    `boxed` half (by `decide` for a concrete heap) and `hdisA` are
-    separate.
+    `EncodesViewList.toView` gives only the view half of `hel`. The
+    `boxed` half and `hdisA` are separate. For a concrete heap and an
+    element type with `LeanReprDec`, `boxed` is `decide +revert` once the
+    index is fixed (core/tests/LeanFFICoreTests/PointsTo.lean, `optArr_at`).
   - The elements need one heap. Separate facts `ws[i] ⇝[view] xs[i]`,
     each with its own heap, do not give the array: a `Sum`'s tag is in no
     footprint, so `w ⇝[view] .inl 7` and `w ⇝[view] .inr 7` can both hold.
