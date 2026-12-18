@@ -94,12 +94,15 @@ approved; the text here states each answer.
     together with them.
   - `c` takes `lean-c-frontend` at the commit `lean-verified-c-compiler`
     pins, so the build has one frontend. Until `c` requires
-    `lean-verified-c-compiler`, it may pin a later frontend commit (the
-    compiler's pin predates `include_c`). The two pins are made equal
+    `lean-verified-c-compiler`, it may pin a later frontend commit: the
+    compiler's pin (`521a0a90`) lacks frontend changes `c` needs, such as
+    support for the toolchain's Clang headers (lean-c-frontend #213),
+    which `lean.h`'s `<stdatomic.h>` uses. The two pins are made equal
     before `c` requires the compiler.
   - Dependencies are pinned by commit and fetched from GitHub, never
-    through local paths. The one exception is `c`'s dependency on `core`,
-    the sibling directory `../core` of this repository.
+    through local paths. The one exception is `c`'s dependency on `core`
+    through the path `../core`, relative to `c/`: the `core/` directory
+    of the same checkout.
 - **Proofs:** no `sorry`, no `axiom`, and no project `@[extern]` or
   `@[implemented_by]`. Every theorem a consumer relies on prints only
   `propext`, `Classical.choice` and `Quot.sound` under `#print axioms`,
@@ -365,8 +368,8 @@ is, not how much of it remains.
     the target, and the include roots. The pinned `lean.h` is not
     strictly conforming C17 (`LEAN_CASSERT(...);` at `lean.h`:155
     leaves a stray `;` at file scope), and the frontend's strict `c17`
-    rejects it, as GCC's `-pedantic-errors` would. `asm_extern`'s clang
-    facet, now `-std=c11`, moves to match.
+    rejects it, as GCC's `-pedantic-errors` would. `verified_extern`'s
+    clang facet, now `-std=c11`, moves to match.
   - **Header lock.** Every `include_c` here has a checked-in manifest
     and expected record (`lean-c-frontend` milestone 16), wired into
     Lake by the frontend's documented pattern, so an incremental build
@@ -880,7 +883,7 @@ milestone named.
   persistent. A small C harness, compiled by the toolchain, dumps the
   bytes; a Lean test decodes them. At the `clang` guarantee level these
   are load-bearing trust evidence (*The trust story*), so the harness is
-  also compiled by clang with the extern profile (C17, `-DNDEBUG`), and
+  also compiled by clang with the extern profile (GNU C17, `-DNDEBUG`), and
   checks `sizeof` and `offsetof` of `lean.h`'s structs against `core`'s
   layout constants.
 - **Contract fixtures**: for each runtime contract, a C driver that calls
@@ -914,10 +917,13 @@ milestone named.
   producer deliverable that milestone 1 needs under `Waiting on` until
   it is published.
 - **Order of work.** `core` depends on nothing upstream, so its parts of
-  milestones 1–4 start at once. The `c` parts wait on the C-level part
-  of compiler milestone 14 (`CImplements`, `CallInTotal` and `c_exec`,
-  which kim-em/lean-verified-c-compiler#261 asks to be published before
-  `toImage`) and on `lean-c-frontend` milestone 16. `toImage` is needed
+  milestones 1–4 start at once. The `c` parts that use only the frontend
+  (the header lock, the fixtures embedded with `include_c`, the `lean.h`
+  elaboration test) wait only on `lean-c-frontend` milestone 16. The
+  rest also wait on the C-level part of compiler milestone 14
+  (`CImplements`, `CallInTotal` and `c_exec`, which
+  kim-em/lean-verified-c-compiler#261 asks to be published before
+  `toImage`). `toImage` is needed
   only for the `lvcc` level, which is `verified_extern`'s concern.
 - **Consumers.** `asm_extern` (`core`) and `verified_extern` (both).
 - Requests follow the companion plans' *Coordination* rules: an issue in
