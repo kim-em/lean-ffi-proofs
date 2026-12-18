@@ -83,7 +83,7 @@ protects, and it excludes, on those objects, the runtime steps that
 change a shared object's body: another thread's `lean_st_ref_get`,
 `lean_st_ref_set`, `lean_st_ref_swap` or `lean_st_ref_take` on a
 protected multi-threaded `IO.Ref` (`lean_st_ref_get` exchanges
-`m_value` with null and back, io.cpp:1527-1541), forcing a protected
+`m_value` with null and back, io.cpp:1531-1545), forcing a protected
 thunk (`lean_thunk_get_core` sets `m_value` and clears `m_closure`), and
 completing a protected task (`resolve_core`). A call that shares such an
 object with other threads is outside what this states. -/
@@ -243,7 +243,7 @@ logical changes `own`, as the runtime adjusts them (`CountStep`):
 exactly for tracked counts, not at all for persistent, sticky and
 frozen ones. A drop that passed its check before another thread's
 increments moved the count across a band boundary commits as one atomic
-add of 1 to the stored value (`lean_dec_ref_cold`, object.cpp:472-479),
+add of 1 to the stored value (`lean_dec_ref_cold`, object.cpp:469-476),
 so it may also cross back: from the sticky-drop band to a tracked count
 (passed at `LEAN_RC_STICKY_DROP + 1`, committed from the threshold), or
 from the frozen band into the sticky-drop band (committed from

@@ -107,13 +107,9 @@ def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
 /-- What an adapter supplies about storage: `Fresh p n` says the `n`
 bytes from `p` are fresh writable storage, apart from everything the
 caller can reach (the C environment's new block, or a range apart from
-the live frame). `Private p n` says they are a block of the runtime's
-private storage that a runtime call allocated and keeps (GMP's limb
-block of a big number), apart from everything the caller can reach; the
-caller-visible reader does not cover it. -/
+the live frame). -/
 structure RuntimeEnv where
   Fresh : Nat → Nat → Prop
-  Private : Nat → Nat → Prop
 
 /-- A fresh block of `n > 0` bytes at `p` is handed out: fresh storage
 (`E.Fresh`) at an object address, apart from everything in `V`, and only
@@ -239,11 +235,10 @@ def AllocView.publish (V : AllocView) (p : Nat) (o : Obj) : AllocView :=
 /-! ## Freeing (milestone 4)
 
 The deletion, free and copy contracts. Line numbers are those of the
-pinned `lean.h` (v4.37.0) and of `src/runtime/object.cpp` at v4.37.0,
-whose deletion, free and copy code is the same in v4.38.0-rc1 except for
-the big-number arm of `lean_del_core_other` and `lean_free_object` (gone
-in rc1, where big numbers are scalar arrays), which no modelled object
-reaches. -/
+pinned `lean.h` (v4.38.0-rc1) and of `src/runtime/object.cpp` at
+v4.38.0-rc1. Its deletion, free and copy code is v4.37.0's without the
+big-number arms of `lean_del_core_other` and `lean_free_object`: big
+numbers are scalar arrays, freed as such. -/
 
 /-- The heap with the object at `p` replaced or added. -/
 def LeanHeap.set (H : LeanHeap) (p : Nat) (o : Obj) : LeanHeap := fun c =>
@@ -271,7 +266,7 @@ def AllocView.FreshBlock (E : RuntimeEnv) (V : AllocView) (n p : Nat) : Prop :=
   0 < n ∧ E.Fresh p n ∧ ObjAddrOK p n ∧ V.Apart p n
 
 /-- The references the deletion loop drops from a body, in the order it
-drops them (`lean_del_core`, `lean_del_core_other`, object.cpp:385-447):
+drops them (`lean_del_core`, `lean_del_core_other`, object.cpp:386-444):
 the fields in order, except that a thunk drops `m_closure` before
 `m_value` (its fields here are `m_value`, `m_closure`). -/
 def delRefs (b : ObjBody) : List Nat :=
@@ -279,21 +274,21 @@ def delRefs (b : ObjBody) : List Nat :=
   | .sealed .thunk _ _ => b.refs.reverse
   | b => b.refs
 
-/-- `dec` (object.cpp:339-352) of each reference `cs` in turn, from the
+/-- `dec` (object.cpp:340-353) of each reference `cs` in turn, from the
 counts `cnt` and the worklist `todo` (its head the top): a count the
 drop moves is updated; a count it exhausts (`decRef` none: `rc == 1`,
 or a multi-threaded final drop from `-1`) pushes the object
-(`push_back`, object.cpp:328-331). -/
+(`push_back`, object.cpp:329-332). -/
 def decChildren (cnt : Nat → Int) (todo : List Nat) : List Nat → (Nat → Int) × List Nat
   | [] => (cnt, todo)
   | c :: cs => match decRef (cnt c) with
     | some r => decChildren (fun x => if x = c then r else cnt x) todo cs
     | none => decChildren cnt (c :: todo) cs
 
-/-- The objects `lean_dec_ref_cold`'s loop (object.cpp:478-486) frees, in
+/-- The objects `lean_dec_ref_cold`'s loop (object.cpp:475-483) frees, in
 order, from the object `o` it frees next, the counts `cnt` and the
 worklist `todo`: `o`, then, once its references are dropped, the popped
-top of the worklist (`pop_back`, object.cpp:333-337), until the worklist
+top of the worklist (`pop_back`, object.cpp:334-338), until the worklist
 is empty. `none` when `fuel` runs out or a freed address holds no
 object. -/
 def delLoop (H : LeanHeap) : Nat → (Nat → Int) → Nat → List Nat → Option (List Nat)
@@ -304,14 +299,14 @@ def delLoop (H : LeanHeap) : Nat → (Nat → Int) → Nat → List Nat → Opti
     | (_, []) => some [o]
     | (cnt', o' :: rest) => (delLoop H fuel cnt' o' rest).map (o :: ·)
 
-/-- What `lean_dec_ref_cold`'s deletion loop does (object.cpp:436-487),
+/-- What `lean_dec_ref_cold`'s deletion loop does (object.cpp:433-484),
 from the heap `H` and the root `a` whose last reference is dropped: it
 frees the objects `F`, in the order the loop pops them, and leaves `H'`.
 - `F` is the loop's order (`lifo`, the worklist transcribed by
   `delLoop`).
 - `F` starts at `a`, and each object in it was freed by the drops it
   received before it was popped: the root's own, and one for each
-  reference from an object freed before it (`dec`, object.cpp:339-352,
+  reference from an object freed before it (`dec`, object.cpp:340-353,
   has `lean_dec_ref`'s arms, so `decN` counts them).
 - Every other object survives with its count after one drop per
   reference from `F` (a single-threaded child's plain decrement, a
@@ -373,17 +368,16 @@ def OwnsRef (V : AllocView) (ext own : Nat → Nat) (p : Nat) : Prop :=
 /-- The object `o` at `c` is allocator-backed storage of `V`, and, when a
 free passes a size back, its block was allocated with the size the free
 derives from the header: the extent, for `lean_dealloc` of arrays,
-scalar arrays, strings and closures (object.cpp:266-284, 385-407).
-Constructors, big numbers (after `~mpz` frees their limbs in GMP's
-private block), thunks and refs are freed by `lean_free_small_object`
-(`mi_free`, no size). -/
+scalar arrays (big numbers among them), strings and closures
+(object.cpp:269-285, 386-431). Constructors, thunks and refs are freed by
+`lean_free_small_object` (`mi_free`, no size). -/
 def AllocBacked (V : AllocView) (c : Nat) (o : Obj) : Prop :=
   match o.2 with
-  | .ctor .. | .mpz .. | .sealed .thunk .. | .sealed .ref .. => ∃ n, (c, n) ∈ V.blocks
+  | .ctor .. | .sealed .thunk .. | .sealed .ref .. => ∃ n, (c, n) ∈ V.blocks
   | _ => (c, o.extent) ∈ V.blocks
 
 /-- The deletion worklist links objects through their headers' low six
-bytes (`push_back`, `get_next`, object.cpp:286-337): an object the loop
+bytes (`push_back`, `get_next`, object.cpp:287-338): an object the loop
 can enqueue must have an address below `2 ^ 48`. -/
 def Packable (c : Nat) : Prop := c < 2 ^ 48
 
@@ -398,19 +392,21 @@ never freed: those have count 0 or are excluded here) at a packable
 address, and is not a task. Every object of an encoded heap has a
 supported tag (`Encodes` admits no promise or external object, and
 only completed tasks), so the deletion never runs a finalizer. A
-completed task's deletion (`deactivate_task`, object.cpp:1081-1093)
-takes the task manager's mutex and drops its value by a nested
-`lean_dec`, not through the worklist, so it is outside the domain. -/
+completed task's deletion (`task_manager::deactivate_task`,
+object.cpp:1113-1134) drops its value by a nested `lean_dec`, not
+through the worklist, and frees the task with `free_task`, so it is
+outside the domain. (v4.38.0-rc1 adds a fast path for a completed task
+that takes no mutex; the nested drop is the same.) -/
 def DropPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
   OwnsRef V ext own a ∧ V.heap.Live a ∧
   ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
     AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
 
-/-- `lean_dec_ref(o)` (lean.h:741-747) on a live object, including the
+/-- `lean_dec_ref(o)` (lean.h:749-755) on a live object, including the
 freeing path through `lean_dec_ref_cold`; `lean_dec` on an object. -/
 abbrev DecRef := DropBy decRef
 
-/-- `lean_dec_ref_cold(o)` (object.cpp:472-487) called directly. -/
+/-- `lean_dec_ref_cold(o)` (object.cpp:469-484) called directly. -/
 abbrev DecRefCold := DropBy decRefCold
 
 /-- `lean_dec_ref_cold`'s domain: a drop's (`DropPre`), with the root
@@ -422,16 +418,14 @@ unchanged, leaking the reference, and is not called on it. -/
 def DecRefColdPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
   DropPre ext own a V ∧ ∃ o, V.heap a = some o ∧ (o.1.rc = 1 ∨ o.1.rc < 0)
 
-/-- The object kinds `lean_free_object` (object.cpp:275-282) is
-contracted for: scalar arrays, strings and arrays, freed by
-`lean_dealloc` with the size their header and capacity give (their
-extent), and constructors, freed by `lean_free_small_object` (lean.h:594,
-`mi_free` without a size); and, from milestone 5, closures, freed by
-`lean_dealloc` with `lean_closure_byte_size` (their extent), and big
-numbers, whose limbs `~mpz` returns to GMP (runtime-private memory)
-before `lean_free_small_object`. -/
+/-- The object kinds `lean_free_object` (object.cpp:277-285) is
+contracted for: scalar arrays (big numbers among them), strings and
+arrays, freed by `lean_dealloc` with the size their header and capacity
+give (their extent), and constructors, freed by `lean_free_small_object`
+(lean.h:608, `mi_free` without a size); and, from milestone 5, closures,
+freed by `lean_dealloc` with `lean_closure_byte_size` (their extent). -/
 def FreeObjectKind : ObjBody → Prop
-  | .ctor .. | .array .. | .sarray .. | .string .. | .closure .. | .mpz .. => True
+  | .ctor .. | .array .. | .sarray .. | .string .. | .closure .. => True
   | .sealed .. => False
 
 /-- The right to free the object at `p`: the invocation owns a
@@ -494,21 +488,21 @@ def ObjBody.capacity : ObjBody → Nat
   | .array cap _ | .sarray cap _ | .string cap _ _ => cap
   | _ => 0
 
-/-- The copy `lean_copy_sarray(a, cap)` builds (object.cpp:2672-2692):
+/-- The copy `lean_copy_sarray(a, cap)` builds (object.cpp:2249-2269):
 `lean_alloc_sarray(esz, sz, cap)` (`m_cs_sz` 0 from `lean_alloc_object`,
 `m_other` the element size, then the mark: together `a`'s `m_other`),
 with `a`'s `sz` elements copied. -/
 def copySarrayObj (h : ObjHdr) (cap : Nat) (data : List UInt8) : Obj :=
   (⟨1, objectCsSz, h.other, Layout.tagScalarArray⟩, .sarray cap data)
 
-/-- The copy `lean_copy_string(s, cap)` builds (object.cpp:2207-2221):
+/-- The copy `lean_copy_string(s, cap)` builds (object.cpp:1768-1782):
 `lean_alloc_string(sz, cap, len)` with the mark, and `s`'s `sz` bytes,
 its terminator included. -/
 def copyStringObj (h : ObjHdr) (cap len : Nat) (data : List UInt8) : Obj :=
   (⟨1, objectCsSz, linearMark h.other, Layout.tagString⟩, .string cap len data)
 
 /-- The copy `lean_copy_expand_array(a, expand)` builds (object.cpp:
-2828-2852): `lean_alloc_array(sz, cap')`, `cap'` the capacity or, to
+2424-2447): `lean_alloc_array(sz, cap')`, `cap'` the capacity or, to
 expand, `(cap + 1) * 2`, with the mark and `a`'s elements. -/
 def copyArrayObj (h : ObjHdr) (cap : Nat) (elems : List Nat) : Obj :=
   (⟨1, objectCsSz, linearMark h.other, Layout.tagArray⟩, .array cap elems)
@@ -560,7 +554,7 @@ array and the copy's block size `24 + 8 * cap'` is within the checked
 arithmetic of `lean_alloc_array` (so `(cap + 1) * 2` does not wrap);
 and `a`'s end is within its domain: `DropPre`, which covers both paths
 (the drop of a shared `a`, and the `lean_dealloc` of an exclusive one,
-object.cpp:2839-2842, for which `DropPre` makes `a` an owned,
+object.cpp:2435-2438, for which `DropPre` makes `a` an owned,
 allocator-backed block of its extent: a stack-backed array at count 1
 is excluded). -/
 def CopyExpandArrayPre (ext own : Nat → Nat) (a : Nat) (expand : Bool) (V : AllocView) : Prop :=
@@ -580,7 +574,7 @@ def IncEach (ws : List Nat) (V : AllocView) (rd : ByteReader) (V' : AllocView)
   ∀ c o, V.heap c = some o → incIter o.1.rc (ws.count c) ≠ o.1.rc →
     BytesAt rd' c (rcBytes (incIter o.1.rc (ws.count c)))
 
-/-- `lean_copy_expand_array_nonlinear(a, expand)` (object.cpp:2828-2860):
+/-- `lean_copy_expand_array_nonlinear(a, expand)` (object.cpp:2424-2456):
 the copy at a fresh block `r`; then, when `a` is exclusive
 (`lean_is_exclusive`), the elements' references move to the copy and
 `a`'s block is freed with no count change (`lean_dealloc`); otherwise
@@ -596,21 +590,23 @@ def CopyExpandArray (E : RuntimeEnv) (a : Nat) (expand : Bool) (V : AllocView) (
       else ∃ V₂ rd₂, IncEach (ObjBody.array cap elems).refs (V.addObj r o) rd₁ V₂ rd₂ ∧
         DecRef a V₂ rd₂ (.ok (V', rd'))
 
-/-- `lean_sarray_ensure_exclusive(a)` (lean.h:1282-1285): `a` itself when
+/-- `lean_sarray_ensure_exclusive(a)` (lean.h:1297-1303): `a` itself when
 it is exclusive (`lean_is_exclusive`: a single-threaded count of 1),
-else a copy at its capacity. -/
+else a copy at its capacity. v4.38.0-rc1 adds `LEAN_ASSUME(r->m_rc == 1)`
+after the copy, which the copy's fresh count of 1 (`copySarrayObj`)
+meets. -/
 def SarrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap a = some o ∧
     if o.1.rc = 1 then out = .ok (a, V, rd) else CopySarray E a o.2.capacity V rd out
 
-/-- `lean_string_ensure_exclusive(s)` (lean.h:1471-1474). -/
+/-- `lean_string_ensure_exclusive(s)` (lean.h:1618-1621). -/
 def StringEnsureExclusive (E : RuntimeEnv) (s : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap s = some o ∧
     if o.1.rc = 1 then out = .ok (s, V, rd) else CopyString E s o.2.capacity V rd out
 
-/-- `lean_ensure_exclusive_array(a)` (lean.h:1153-1156). -/
+/-- `lean_ensure_exclusive_array(a)` (lean.h:1168-1171). -/
 def ArrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap a = some o ∧
@@ -618,7 +614,7 @@ def ArrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteRe
 
 /-- `lean_sarray_ensure_exclusive(a)`'s domain: the invocation owns its
 reference to `a` (the result is that reference: an exclusive `a` is
-returned as is, with no count change, lean.h:1282-1285, so a borrowed
+returned as is, with no count change, lean.h:1297-1303, so a borrowed
 one would hand over the caller's sole reference); any `a` that is not
 exclusive is copied at its capacity, in that copy's domain. -/
 def SarrayEnsureExclusivePre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=

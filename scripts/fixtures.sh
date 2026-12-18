@@ -171,21 +171,31 @@ def scalar(b):
     return b[:108] + "c9" + b[110:]
 mutate("scalar", "derived_rec", scalar)
 mutate("rc-only", "ba_bytes", lambda b: "05" + b[2:])
-# A big number's limbs (in GMP's block, outside its extent): a flipped
-# limb byte, and an extra zero limb (an unnormalized value).
-def limbs(name, fixture, f):
+# A big number's digits: a flipped digit byte, an extra zero digit (an
+# unnormalized `BigNat`, capacity and extent grown to hold it), and a
+# negative `Int` without its sign byte (which is then the positive one).
+def objline(name, fixture, f):
     out, cur, done = [], None, False
     for l in lines:
         if l.startswith("fixture"): cur = l.split()[1]
-        if not done and l.startswith("limbs") and cur == fixture:
-            p = l.split(); p[2] = f(p[2]); l = " ".join(p); done = True
+        if not done and l.startswith("obj") and cur == fixture:
+            l = " ".join(f(l.split())); done = True
         out.append(l)
     assert done, fixture
     open(f"{work}/mut-{name}.txt", "w").write("\n".join(out))
-limbs("limb", "nat_big_cstr", lambda b: b[:-2] + "%02x" % (int(b[-2:], 16) ^ 1))
-limbs("toplimb", "nat_big_u64", lambda b: b + "00" * 8)
+def word(b, i): return int.from_bytes(bytes.fromhex(b[2 * i:2 * i + 16]), "little")
+def setword(b, i, v): return b[:2 * i] + v.to_bytes(8, "little").hex() + b[2 * i + 16:]
+def topdigit(p):
+    b = p[4]; size = word(b, 8) + 8; cap = max(word(b, 16), size)
+    p[2] = "%x" % (24 + cap); p[4] = setword(setword(b, 8, size), 16, cap) + "00" * 8; return p
+def nosign(p):
+    b = p[4]; assert b[-2:] == "01", b
+    p[4] = setword(b, 8, word(b, 8) - 1)[:-2]; return p
+mutate("digit", "nat_big_cstr", lambda b: b[:-2] + "%02x" % (int(b[-2:], 16) ^ 1))
+objline("topdigit", "nat_big_u64", topdigit)
+objline("nosign", "int_big_neg", nosign)
 PY
-for m in payload size cssz pointer tag rec-tag nul scalar limb toplimb; do
+for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
@@ -209,13 +219,23 @@ python3 -I - "$work" <<'PY'
 import sys
 work = sys.argv[1]
 lines = open(f"{work}/contracts.txt").read().split("\n")
-def mutate(name, prefix, f):
+def mutate(name, prefix, f, pred=lambda l: True):
     out, done = [], False
     for l in lines:
-        if not done and l.startswith(prefix):
+        if not done and l.startswith(prefix) and pred(l):
             m = f(l); assert m != l, name; l = m; done = True
         out.append(l)
     assert done, name
+    open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
+def mutate_all(name, pred, f):
+    out, n = [], 0
+    for l in lines:
+        if pred(l):
+            m = f(l); assert m != l, name; n += 1
+            if m is None: continue
+            l = m
+        out.append(l)
+    assert n > 0, name
     open(f"{work}/cmut-{name}.txt", "w").write("\n".join(out))
 def field(i, g):
     return lambda l: " ".join(g(p) if j == i else p for j, p in enumerate(l.split(" ")))
@@ -256,18 +276,84 @@ def heads(l):
 mutate("truncate", "carray c 2 0 4 0 ", heads)
 mutate("move", "carray c -1 0 6 0 ",
        field(12, lambda p: ",".join(e.rsplit(".", 1)[0] + "." + e.split(".")[1] for e in p.split(","))))
-# Big numbers: a result limb flipped, a comparison's answer flipped, a
-# big result's count, and a big result's sign
-def limbflip(p):
-    a, bs, ls, ops = p.split(":"); return a + ":" + bs + ":" + flip(ls) + ":" + ops
-mutate("numlimb", "num n badd 1267650600228229401496703205381 ", field(5, limbflip))
+# Big numbers (RES mADDR:BYTES:KIND, then OPS and FREES): a result digit
+# flipped, a comparison's answer flipped, a fresh result's count, its
+# capacity below its size, its element size 8, a fresh result claimed to
+# be its operand, a fresh result at its operand's address, a shared
+# remainder without its increment, an operand's count changed by a fresh
+# result and by a comparison, a count in the sticky-drop band moved up,
+# a zero divisor's quotient with a free (a temporary) and its remainder
+# fresh rather than the dividend
+def res(g):
+    def f(p):
+        a, bs, k = p.split(":"); return ":".join(g(a, bs, k))
+    return f
+mutate("numdigit", "num n badd 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
 mutate("numbool", "num n beq 9223372036854775808 9223372036854775808 ", field(5, lambda p: "b0"))
-def numrc(p):
-    a, bs, ls, ops = p.split(":"); return a + ":02" + bs[2:] + ":" + ls + ":" + ops
-mutate("numrc", "num n bmul 5 18446744073709551616 ", field(5, numrc))
-def numsign(p):
-    a, bs, ls, ops = p.split(":"); return a + ":" + bs[:24] + "ffffffff" + bs[32:] + ":" + ls + ":" + ops
-mutate("numsign", "num n u64 18446744073709551615 ", field(5, numsign))
+mutate("numrc", "num n bmul 5 18446744073709551616 ",
+       field(5, res(lambda a, bs, k: (a, "02" + bs[2:], k))))
+def lowcap(a, bs, k):
+    size = int.from_bytes(bytes.fromhex(bs[16:32]), "little")
+    return (a, bs[:32] + (size - 1).to_bytes(8, "little").hex() + bs[48:], k)
+mutate("numcap", "num n bmul 5 18446744073709551616 ", field(5, res(lowcap)))
+mutate("numesz", "num n u64 18446744073709551615 ",
+       field(5, res(lambda a, bs, k: (a, bs[:12] + "08" + bs[14:], k))))
+mutate("numclaim", "num n badd 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, bs, "a0"))))
+def atop(l):
+    p = l.split(" "); a, bs, k = p[5].split(":")
+    p[5] = ":".join(["m" + p[6].split(",")[-1].split(".")[1], bs, k]); return " ".join(p)
+mutate("numalias", "num n bmul 1 18446744073709551616 ", atop)
+def noinc(l):
+    p = l.split(" "); a, bs, k = p[5].split(":")
+    assert k == "a0", k
+    o = p[6].split(","); i, d, e, rb, ra = o[0].split(".")
+    o[0] = ".".join([i, d, e, rb, rb]); p[6] = ",".join(o)
+    p[5] = ":".join([a, (int(rb) % 2 ** 32).to_bytes(4, "little").hex() + bs[8:], k])
+    return " ".join(p)
+mutate("numnoinc", "num n bmod 18446744073709551616 340282366920938463463374607431768211456 ", noinc)
+def oprc(p, d=1):
+    o = p.split(","); i, a, e, rb, ra = o[0].split(".")
+    o[0] = ".".join([i, a, e, rb, str(int(ra) + d)]); return ",".join(o)
+mutate("numoprc", "num n badd 1267650600228229401496703205381 18446744073709551616 ", field(6, oprc))
+mutate("numcmprc", "num n blt 18446744073709551616 340282366920938463463374607431768211456 ",
+       field(6, lambda p: oprc(p, -1)))
+stickydrop = str(-2 ** 31 + 0x20000000)
+mutate("numsticky", "num n blt 18446744073709551616 340282366920938463463374607431768211456 ",
+       field(6, lambda p: oprc(p, 2)), lambda l: ("." + stickydrop + ".") in l)
+mutate("numzerofree", "num n bdiv 340282366920938463463374607431768211456 0 ", field(7, lambda p: "1"))
+# a zero divisor's remainder fresh: at an address apart from the
+# dividend, count 1, the dividend's count unchanged, so that only the
+# zero-divisor rule rejects it
+def zeronew(l):
+    p = l.split(" "); a, bs, k = p[5].split(":")
+    assert k == "a0", k
+    i, d, e, rb, ra = p[6].split(".")
+    p[5] = ":".join(["m%x" % (int(d, 16) + 0x100000), "01000000" + bs[8:], "new"])
+    p[6] = ".".join([i, d, e, rb, rb])
+    return " ".join(p)
+mutate("numzeronew", "num n bmod 340282366920938463463374607431768211456 0 ", zeronew)
+# a big operand's snapshot dropped from the records of big equalities
+mutate_all("numnoops", lambda l: l.startswith(("num n beq ", "num i beq ")) and l.split(" ")[6] != "-",
+           field(6, lambda p: "-"))
+# the sticky-band records: every boxed difference deleted, or every
+# shared remainder whose dividend shows only the result's increment (the
+# divisor's drift left in place)
+def inband(rc): return -2 ** 31 + 0x10000000 < rc < -2 ** 30
+def opsof(l): return [o.split(".") for o in l.split(" ")[6].split(",")] if l.split(" ")[6] != "-" else []
+mutate_all("numstickysub", lambda l: l.startswith("num n bsub ") and l.split(" ")[5].startswith("s")
+           and any(inband(int(o[3])) for o in opsof(l)), lambda l: None)
+def onlyinc(l):
+    p = l.split(" "); a, bs, k = p[5].split(":")
+    o = p[6].split(","); i, d, e, rb, ra = o[0].split(".")
+    ra = str(int(rb) - 1); o[0] = ".".join([i, d, e, rb, ra]); p[6] = ",".join(o)
+    p[5] = ":".join([a, (int(ra) % 2 ** 32).to_bytes(4, "little").hex() + bs[8:], k])
+    return " ".join(p)
+mutate_all("numstickymod", lambda l: l.startswith(
+               "num n bmod 18446744073709551616 340282366920938463463374607431768211456 m")
+           and l.split(" ")[5].endswith(":a0") and inband(int(opsof(l)[0][3]))
+           and int(opsof(l)[0][4]) != int(opsof(l)[0][3]) - 1, onlyinc)
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -282,28 +368,18 @@ mutate("applycode", "apply k rec3 3 1 1 1 ", field(11, lambda p: p.replace("crec
 mutate("applyfrc", "apply k rec2 2 1 2 1 ", field(10, lambda p: "2"))
 mutate("applyorder", "apply n ov2 2 0 1 11 ", field(7, lambda p: p.replace("ov2@1", "ov2@0")))
 mutate("applyscalar", "apply k - ", field(8, lambda p: "-"))
-# an application to no arguments (lean_apply_n's unreachable case), and
-# a big result whose limb pointer is its own address
+# an application to no arguments (lean_apply_n's unreachable case)
 def zeroargs(l):
     p = l.split(" "); p[6] = "0"; p[8] = "-"; return " ".join(p)
 mutate("applyzero", "apply n - 0 0 1 2 ", zeroargs)
-def limbself(p):
-    a, bs, ls, ops = p.split(":")
-    return a + ":" + bs[:32] + int(a[1:], 16).to_bytes(8, "little").hex() + bs[48:] + ":" + ls + ":" + ops
-# a result whose limbs are a live operand's (equal values: 1 * 2^64)
-def limbalias(p):
-    a, bs, ls, ops = p.split(":")
-    d = int(ops.split(",")[0].split(".")[0], 16)
-    return a + ":" + bs[:32] + d.to_bytes(8, "little").hex() + bs[48:] + ":" + ls + ":" + ops
 # the input closure freed twice where the closure ovm returned is freed
 mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.18", "0.18")))
-mutate("numlimbptr", "num n bmul 5 18446744073709551616 ", field(5, limbself))
-mutate("numlimbalias", "num n bmul 1 18446744073709551616 ", field(5, limbalias))
 PY
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
-    srcbyte srcelem mtelems truncate move numlimb numbool numrc numsign \
+    srcbyte srcelem mtelems truncate move numdigit numbool numrc numcap numesz numclaim \
+    numalias numnoinc numoprc numcmprc numsticky numzerofree numzeronew numnoops numstickysub numstickymod \
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
-    applyzero applyrefree numlimbptr numlimbalias; do
+    applyzero applyrefree; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -317,15 +393,15 @@ cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self
 if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
   echo "contracts self-test: the raw-slot mutation was not reported"; exit 1
 fi
-# A result that takes over its operand's original limb block (the two
-# exchange blocks after the call) must be reported: the operand blocks
-# are recorded before the call.
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_LIMBSWAP -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sw.o"
-"$tc/bin/leanc" "$work/contracts-sw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-sw"
-env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sw" > "$work/contracts-sw.txt"
-cmp -s "$work/contracts.txt" "$work/contracts-sw.txt" && { echo "contracts self-test: the limb-swap mutation changed nothing"; exit 1; }
-if .lake/build/bin/contractcheck "$work/contracts-sw.txt" >/dev/null 2>&1; then
-  echo "contracts self-test: a result in its operand's original limbs was not reported"; exit 1
+# A product that is its operand (lean_nat_big_mul(1, 2^64) returning the
+# operand with one more reference, a sharing its contract does not allow)
+# must be reported: the dumper recognizes the operand by its address.
+"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_SHARE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sh.o"
+"$tc/bin/leanc" "$work/contracts-sh.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-sh"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sh" > "$work/contracts-sh.txt"
+cmp -s "$work/contracts.txt" "$work/contracts-sh.txt" && { echo "contracts self-test: the sharing mutation changed nothing"; exit 1; }
+if .lake/build/bin/contractcheck "$work/contracts-sh.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a product that is its operand was not reported"; exit 1
 fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"

@@ -11,7 +11,6 @@ reachable from each, for `FixtureCheck` to decode against `Encodes` and
 Output, one record per line, numbers in hex:
   fixture NAME ROOT
   obj ADDR SIZE SCALARS BYTES
-  limbs D BYTES        (after a big number's obj: its limbs at `_mp_d`)
   fn NAME ADDR         (the address of a C function a closure points to)
 where SIZE is `lean_object_byte_size` (the extent), SCALARS the
 scalar-area size of a constructor (0 otherwise), and BYTES the salient
@@ -29,7 +28,6 @@ compacted region (`lean_compacted_region_save`/`_read`, as `.olean`
 files are), whose `m_rc` is 0.
 */
 #include <lean/lean.h>
-#include <gmp.h>
 #include <stddef.h>
 /* SSZ_*: the derived types' scalar-area sizes (scripts/fixtures.sh). */
 #include "derived_sizes.h"
@@ -87,15 +85,8 @@ lean_object *lean_fx_bignat_list(lean_object *);
 lean_object *lean_fx_task(lean_object *);
 lean_object *lean_cstr_to_nat(char const *);
 
-/* The layout `core` assumes for an `mpz_object` (Layout.offMpz*): the
-   header, then GMP's `__mpz_struct` (`_mp_alloc`, `_mp_size`, `_mp_d`)
-   with 64-bit limbs. */
-_Static_assert(sizeof(__mpz_struct) == 16, "mpz_t size");
-_Static_assert(offsetof(__mpz_struct, _mp_alloc) == 0, "_mp_alloc");
-_Static_assert(offsetof(__mpz_struct, _mp_size) == 4, "_mp_size");
-_Static_assert(offsetof(__mpz_struct, _mp_d) == 8, "_mp_d");
-_Static_assert(sizeof(mp_limb_t) == 8, "limb size");
-/* And of a closure and a task (Layout.offFun ..., OpaqueKind.slots). */
+/* The layout `core` assumes for a closure and a task (Layout.offFun ...,
+   OpaqueKind.slots). */
 _Static_assert(offsetof(lean_closure_object, m_fun) == 8, "m_fun");
 _Static_assert(offsetof(lean_closure_object, m_arity) == 16, "m_arity");
 _Static_assert(offsetof(lean_closure_object, m_num_fixed) == 18, "m_num_fixed");
@@ -161,14 +152,6 @@ static void dump_obj(lean_object *o) {
         else printf("%02x", p[i]);
     }
     printf("\n");
-    if (lean_is_mpz(o)) {
-        __mpz_struct *m = (__mpz_struct *)(p + sizeof(lean_object));
-        size_t n = (size_t)(m->_mp_size < 0 ? -m->_mp_size : m->_mp_size);
-        unsigned char *d = (unsigned char *)m->_mp_d;
-        printf("limbs %zx ", (size_t)d);
-        for (size_t i = 0; i < 8 * n; i++) printf("%02x", d[i]);
-        printf("\n");
-    }
     if (lean_is_ctor(o)) {
         for (unsigned i = 0; i < lean_ctor_num_objs(o); i++) dump_obj(lean_ctor_get(o, i));
     } else if (lean_is_array(o)) {
@@ -360,13 +343,18 @@ int main(int argc, char **argv) {
     if (sp->m_cs_sz != 0) { fprintf(stderr, "dump: the spawned task did not run on a worker\n"); return 1; }
     fixture("task_spawned", sp);
 
-    /* Big numbers (`mpz` objects), built by the runtime. */
+    /* Big numbers (`ByteArray`s holding their `BigNat`), built by the
+       runtime's primitives. */
     fixture("nat_big_u64", lean_uint64_to_nat(UINT64_MAX));
     fixture("nat_big_usize", lean_usize_to_nat((size_t)1 << 63));
     fixture("nat_big_cstr", lean_cstr_to_nat("1267650600228229401496703205376"));
     fixture("nat_big_add", lean_nat_add(lean_uint64_to_nat(UINT64_MAX), lean_box(1)));
+    fixture("nat_big_mul", lean_nat_mul(lean_uint64_to_nat(UINT64_MAX), lean_uint64_to_nat(UINT64_MAX)));
     fixture("int_big_neg", lean_int64_to_int(INT64_MIN));
     fixture("int_big_pos", lean_int64_to_int(INT64_MAX));
+    /* 2^31: a small `Nat` but a big `Int`, so an object. */
+    fixture("int_big_2p31", lean_int64_to_int((int64_t)1 << 31));
+    fixture("int_big_mul", lean_int_mul(lean_int64_to_int(INT64_MIN), lean_int64_to_int(INT64_MAX)));
     fixture("opt_some_bignat", some(lean_uint64_to_nat(UINT64_MAX)));
     lean_object *bn = lean_cstr_to_nat("340282366920938463463374607431768211457");
     a = lean_alloc_array(0, 3); lean_inc(bn);
@@ -450,7 +438,7 @@ int main(int argc, char **argv) {
     COMPACTED("cmp_u64", lean_fx_u64(lean_box(5)));
     COMPACTED("cmp_float", lean_fx_float(lean_box(3)));
     COMPACTED("cmp_lit", lean_fx_sum_lit(lean_box(0)));
-    /* Compacted big numbers carry their limbs inline. */
+    /* Compacted big numbers are compacted scalar arrays. */
     COMPACTED("cmp_bignat", lean_fx_bignat(lean_box(5)));
     COMPACTED("cmp_bigint", lean_fx_bigint(lean_box(5)));
     COMPACTED("cmp_bignat_list", lean_fx_bignat_list(lean_box(5)));

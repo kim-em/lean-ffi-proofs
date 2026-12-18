@@ -54,10 +54,6 @@ theorem Obj.extent_ge {o : Obj} (hwf : o.WF) : 8 ≤ o.extent := by
   | array => simp only [Obj.extent, Layout.arrayDataOff]; omega
   | sarray => simp only [Obj.extent, Layout.sarrayDataOff]; omega
   | string => simp only [Obj.extent, Layout.stringDataOff]; omega
-  | mpz size =>
-    simp only [Obj.WF] at hwf
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hk⟩ := hwf
-    simp only [Obj.extent, Layout.mpzObjSize] at hk ⊢; omega
   | closure => simp only [Obj.extent, Layout.closureObjsOff]; omega
   | sealed k size fs =>
     simp only [Obj.WF] at hwf
@@ -101,15 +97,6 @@ theorem BodyAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hwf : o.WF)
     simp only [Obj.extent, Layout.arrayDataOff, Layout.sarrayDataOff, Layout.stringDataOff, Layout.offSize, Layout.offCapacity, Layout.offLength, Layout.stringDataOff] at hag h1 h2 h3 h4 hw ⊢
     exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h2.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega),
       h3.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega), h4.frameOff8 hag (by omega) (by simp only [leBytes_length, List.length_append, List.length_cons, List.length_nil]; omega)⟩
-  | mpz size alloc d v =>
-    simp only [BodyAt] at hbody ⊢
-    obtain ⟨h1, h2, h3⟩ := hbody
-    simp only [Layout.mpzObjSize] at hw
-    simp only [Obj.extent] at hag
-    simp only [Layout.offMpzAlloc, Layout.offMpzSize, Layout.offMpzD] at h1 h2 h3 ⊢
-    exact ⟨h1.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega),
-      h2.frameOff8 hag (by omega) (by simp only [i32Bytes, leBytes_length]; omega),
-      h3.frameOff8 hag (by omega) (by simp only [leBytes_length]; omega)⟩
   | closure fn ar fs =>
     simp only [BodyAt] at hbody ⊢
     obtain ⟨h1, h2, h3, h4⟩ := hbody

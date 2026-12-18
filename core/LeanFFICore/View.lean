@@ -110,7 +110,7 @@ def Obj.footprint : Obj → List (Nat × List UInt8)
   | (_, .string _ length data) =>
     [(Layout.offSize, leBytes 8 (data.length + 1)), (Layout.offLength, leBytes 8 length),
       (Layout.stringDataOff, data)]
-  | (_, .mpz ..) | (_, .closure ..) | (_, .sealed ..) => []
+  | (_, .closure ..) | (_, .sealed ..) => []
 
 /-- The stable edges of a body: a constructor's object fields and an
 array's elements, which change only while the object is exclusive. Not
@@ -215,7 +215,7 @@ theorem ObjAt.footAt {a : Nat} {o : Obj} (h : ObjAt rd a o) : FootAt rd a o := b
     · exact h1
     · exact h3
     · exact (BytesAt.append.mp h4).1
-  | mpz | closure | sealed => simp [Obj.footprint] at hs
+  | closure | sealed => simp [Obj.footprint] at hs
 
 
 /-! ## Reachability -/
@@ -614,8 +614,6 @@ def Obj.encode : Obj → List UInt8
   | (h, .string cap length data) =>
     hdrBytes h ++ (leBytes 8 (data.length + 1) ++ (leBytes 8 cap ++ (leBytes 8 length ++
       (data ++ [0]))))
-  | (h, .mpz _ alloc d value) =>
-    hdrBytes h ++ (leBytes 4 alloc ++ (i32Bytes (mpzSize value) ++ leBytes 8 d))
   | (h, .closure fn arity fixed) =>
     hdrBytes h ++ (leBytes 8 fn ++ (leBytes 2 arity ++ (leBytes 2 fixed.length ++
       (List.replicate 4 0 ++ wordBytes fixed))))
@@ -648,10 +646,6 @@ theorem Obj.encode_length_le {o : Obj} (hwf : o.WF) : o.encode.length ≤ o.exte
   | string cap len data =>
     simp only [Obj.encode, Obj.extent, List.length_append, hdrBytes_length, leBytes_length,
       List.length_cons, List.length_nil, Layout.stringDataOff] at hw ⊢
-    omega
-  | mpz size alloc d v =>
-    simp only [Obj.encode, Obj.extent, List.length_append, hdrBytes_length, leBytes_length,
-      i32Bytes, Layout.mpzObjSize] at hw ⊢
     omega
   | closure fn ar fs =>
     simp only [Obj.encode, Obj.extent, List.length_append, hdrBytes_length, leBytes_length,
@@ -689,11 +683,6 @@ theorem ObjAt.of_encode {a : Nat} {o : Obj} (hok : ObjAddrOK a o.extent) (hwf : 
     exact ⟨h1, h2, h3.addr (by simp only [Layout.offCapacity]),
       h4.addr (by simp only [Layout.offLength]),
       (BytesAt.append.mpr h5).addr (by simp only [Layout.stringDataOff])⟩
-  | mpz size alloc d v =>
-    simp only [Obj.encode, BytesAt.append, hdrBytes_length, leBytes_length, i32Bytes] at h
-    obtain ⟨h1, h2, h3, h4⟩ := h
-    exact ⟨h1, h2.addr (by simp only [Layout.offMpzAlloc]),
-      h3.addr (by simp only [Layout.offMpzSize]), h4.addr (by simp only [Layout.offMpzD])⟩
   | closure fn ar fs =>
     simp only [Obj.encode, BytesAt.append, hdrBytes_length, leBytes_length,
       List.length_replicate] at h

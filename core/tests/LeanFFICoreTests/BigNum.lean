@@ -15,37 +15,49 @@ namespace LeanFFICoreTests
 
 open LeanFFI
 
-/-- A big number object at 0x40 holding `2 ^ 64`. -/
-def bigHeap : LeanHeap :=
-  LeanHeap.ofList [(0x40, (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (2 ^ 64 : Nat)))]
+/-- A heap holding one big number object at 0x40: a `ByteArray` with
+the bytes `bs`, at capacity `bs.length + 1` as `Big.zeros` leaves it. -/
+def bigHeap (bs : List UInt8) : LeanHeap := LeanHeap.ofList [(0x40, bigObj 1 (bs.length + 1) bs)]
 
-#guard decide (LeanRepr.boxed bigHeap (2 ^ 64 : Nat) 0x40)
-#guard !decide (LeanRepr.boxed bigHeap (2 ^ 64 + 1 : Nat) 0x40)
-#guard decide (LeanRepr.boxed bigHeap (2 ^ 64 : Int) 0x40)
--- a small value is never an mpz object, and a big one never boxed
-#guard !decide (LeanRepr.boxed (.ofList [(0x40, (mpzHdr, .mpz Layout.mpzObjSize 1 0 (5 : Nat)))])
-  (5 : Nat) 0x40)
+-- `2 ^ 64` is two digits, least significant first
+#guard bigNatBytes (2 ^ 64) = List.replicate 8 0 ++ [1] ++ List.replicate 7 0
+#guard digitCount (2 ^ 64 - 1) = 1 ∧ digitCount (2 ^ 64) = 2 ∧ digitCount 0 = 0
+#guard (bigNatBytes (2 ^ 64 + 3)).length = 16 ∧ (bigNatBytes (2 ^ 64 + 3))[0]! = 3
+-- a negative `Int` ends in the sign byte `1`
+#guard bigIntBytes (-(2 ^ 64)) = bigNatBytes (2 ^ 64) ++ [1]
+#guard bigIntBytes (2 ^ 40) = leBytes 8 (2 ^ 40)
+
+#guard decide (LeanRepr.boxed (bigHeap (bigNatBytes (2 ^ 64))) (2 ^ 64 : Nat) 0x40)
+#guard !decide (LeanRepr.boxed (bigHeap (bigNatBytes (2 ^ 64))) (2 ^ 64 + 1 : Nat) 0x40)
+#guard decide (LeanRepr.boxed (bigHeap (bigNatBytes (2 ^ 64))) (2 ^ 64 : Int) 0x40)
+#guard !decide (LeanRepr.boxed (bigHeap (bigNatBytes (2 ^ 64))) (-(2 ^ 64) : Int) 0x40)
+#guard decide (LeanRepr.boxed (bigHeap (bigIntBytes (-(2 ^ 64)))) (-(2 ^ 64) : Int) 0x40)
+#guard !decide (LeanRepr.boxed (bigHeap (bigIntBytes (-(2 ^ 64)))) (2 ^ 64 : Nat) 0x40)
+-- a leading zero digit is not a `BigNat`
+#guard !decide (LeanRepr.boxed (bigHeap (bigNatBytes (2 ^ 64) ++ List.replicate 8 0))
+  (2 ^ 64 : Nat) 0x40)
+-- a small value is never an object, and a big one never boxed
+#guard !decide (LeanRepr.boxed (bigHeap (bigNatBytes 5)) (5 : Nat) 0x40)
 #guard !decide (LeanRepr.boxed LeanHeap.empty (2 ^ 63 : Nat) (box (2 ^ 63)))
 #guard decide (LeanRepr.boxed LeanHeap.empty (2 ^ 63 - 1 : Nat) (box (2 ^ 63 - 1)))
 #guard decide (LeanRepr.boxed LeanHeap.empty (-1 : Int) (box (2 ^ 32 - 1)))
--- limbs and `_mp_size`
-#guard limbCount (2 ^ 64 - 1) = 1 ∧ limbCount (2 ^ 64) = 2 ∧ limbCount 0 = 0
-#guard mpzSize (-(2 ^ 70)) = -2
-#guard limbsOf (2 ^ 64 + 3) = [3, 1]
+-- `2 ^ 40` is a small `Nat` but a big `Int`
+#guard decide (LeanRepr.boxed (bigHeap (bigIntBytes (2 ^ 40))) (2 ^ 40 : Int) 0x40)
+#guard !decide (LeanRepr.boxed (bigHeap (bigIntBytes (2 ^ 40))) (2 ^ 40 : Nat) 0x40)
+-- the element size is read: an eight-byte-element array is not a big number
+#guard !decide (LeanRepr.boxed (LeanHeap.ofList [(0x40, bigObj 8 3 (bigNatBytes (2 ^ 64)))])
+  (2 ^ 64 : Nat) 0x40)
 
-/-- The bytes of the big number at 0x40, and its limbs at 0x9000. -/
+/-- The bytes of the big number `2 ^ 64` at 0x40. -/
 def bigReader : ByteReader := fun x =>
-  if 0x40 ≤ x ∧ x < 0x58 then
-    (Obj.encode (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (2 ^ 64 : Nat)))[x - 0x40]?
-  else if 0x9000 ≤ x ∧ x < 0x9010 then (wordBytes [0, 1])[x - 0x9000]?
+  if 0x40 ≤ x ∧ x < 0x40 + 41 then
+    (Obj.encode (bigObj 1 17 (bigNatBytes (2 ^ 64))))[x - 0x40]?
   else none
 
-#guard decide (ObjAt bigReader 0x40 (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (2 ^ 64 : Nat)))
-#guard decide (MpzLimbsAt bigReader (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (2 ^ 64 : Nat)))
-#guard !decide (MpzLimbsAt bigReader (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (2 ^ 64 + 1 : Nat)))
--- `_mp_size` is read: a value with another limb count is not `ObjAt` these bytes
-#guard !decide (ObjAt bigReader 0x40 (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (2 ^ 128 : Nat)))
-#guard !decide (ObjAt bigReader 0x40 (mpzHdr, .mpz Layout.mpzObjSize 2 0x9000 (-(2 ^ 64) : Int)))
+#guard decide (ObjAt bigReader 0x40 (bigObj 1 17 (bigNatBytes (2 ^ 64))))
+-- `m_size` and the bytes are read
+#guard !decide (ObjAt bigReader 0x40 (bigObj 1 17 (bigNatBytes (2 ^ 64 + 1))))
+#guard !decide (ObjAt bigReader 0x40 (bigObj 1 17 (bigIntBytes (-(2 ^ 64)))))
 
 /-- `add2(n) = lean_nat_add(n, lean_box(2))` is correct for every `Nat`,
 small or big: its result represents `n + 2`, the view stays consistent,

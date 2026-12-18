@@ -4,13 +4,19 @@ The sources this repository is written from (PLAN.md, *Ground rules*).
 Nothing else is used. In particular, nothing in the exclusion of
 `lean-verified-c-compiler`'s ground rules is used.
 
-- The pinned toolchain `leanprover/lean4:v4.37.0`:
+- The pinned toolchain `leanprover/lean4:v4.38.0-rc1`:
   - `include/lean/lean.h`, `config.h` and `mimalloc.h`;
   - Lean's own sources at that tag: the compiler's layout and signature
     code (`ToImpureType`, `EmitC`, `InferBorrow`), the runtime
-    (`src/runtime`), and its RC model (`tests/verif/Verif/runtime/RC.lean`);
+    (`src/runtime`), its RC model (`tests/verif/Verif/runtime/RC.lean`)
+    and its big-number representation premise
+    (`tests/verif/Verif/Init/Data/Nat/BigRuntime.lean`, `NumRepr.Lawful`);
   - the core library, for the definitions of `Float.ofBits`, `String`,
-    `ByteArray` and the other types represented here.
+    `ByteArray` and the other types represented here, and the big-number
+    primitives (`Init/Data/Nat/BigRuntime.lean`, `Init/Data/Nat/Big/`)
+    with their compiled IR;
+  - v4.37.0's `lean.h` and runtime, only to diff against when re-deriving
+    the transcriptions.
 - The companion repositories and their documentation:
   - `kim-em/lean-c-frontend`;
   - `kim-em/lean-verified-c-compiler`;
