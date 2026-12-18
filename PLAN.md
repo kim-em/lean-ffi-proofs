@@ -368,14 +368,15 @@ is, not how much of it remains.
     the target, and the include roots. The pinned `lean.h` is not
     strictly conforming C17 (`LEAN_CASSERT(...);` at `lean.h`:155
     leaves a stray `;` at file scope), and the frontend's strict `c17`
-    rejects it, as GCC's `-pedantic-errors` would. `verified_extern`'s
+    rejects it. `verified_extern`'s
     clang facet, now `-std=c11`, moves to match.
   - **Header lock.** Every `include_c` here has a checked-in manifest
     and expected record (`lean-c-frontend` milestone 16), wired into
     Lake by the frontend's documented pattern, so an incremental build
     revalidates them. The mechanism and the scalar fixtures' records are
-    milestone 1's; the `lean.h` smoke test's manifest and record are
-    milestone 2's.
+    milestone 1's. The `lean.h` manifest and record need only the
+    frontend and may land with them; the smoke test that builds on them
+    (the layout lemmas, the compiler's intake) is milestone 2's.
   - **Header providers.** The manifest pins which headers provide what.
     `<stdatomic.h>` is the bundled Clang's, which uses the `__c11_atomic_*`
     builtins. `isnan` and `signbit` come from the frontend's virtual
@@ -919,7 +920,10 @@ milestone named.
 - **Order of work.** `core` depends on nothing upstream, so its parts of
   milestones 1–4 start at once. The `c` parts that use only the frontend
   (the header lock, the fixtures embedded with `include_c`, the `lean.h`
-  elaboration test) wait only on `lean-c-frontend` milestone 16. The
+  elaboration test) wait only on the published part of `lean-c-frontend`
+  milestone 16 (`include_c`, the header lock, and #213's support for the
+  toolchain's Clang headers). #200's frozen `systemFiles` and
+  `elaboratePinned` stay prerequisites of the checked intake only. The
   rest also wait on the C-level part of compiler milestone 14
   (`CImplements`, `CallInTotal` and `c_exec`, which
   kim-em/lean-verified-c-compiler#261 asks to be published before
@@ -962,8 +966,10 @@ Phases are those of the four-repository plan, shared with
      gate checks the symbol and `Pre`, trivially for full-domain types); `LeanFnSpec.of` for scalar
      signatures, with its coverage proofs; `LeanCImplements.link` and
      `.transport`; the header-lock mechanism and the records of the
-     scalar fixtures. The `lean.h` record comes with the smoke test in
-     milestone 2.
+     scalar fixtures. The `lean.h` elaboration test and its record need
+     only the frontend, so they may land with the skeleton; the smoke
+     test proper (the layout lemmas against the header's AST, and the
+     compiler's intake of it) stays in milestone 2.
    - Needs: `lean-verified-c-compiler` milestone 14's first exit, its
      C-level part (`CImplements`, `CallInTotal` and minimal `c_exec`),
      published before `toImage` and the image check, which this
@@ -1028,8 +1034,8 @@ Phases are those of the four-repository plan, shared with
      profile binds only if its native compiler matches it: at
      `verified_extern`'s `clang` level the pinned flags include
      `-fno-strict-aliasing`, a binding requirement there. The full
-     `lean.h` includes `<stdatomic.h>`, so the smoke test and any proof
-     that feeds the whole header's AST to the compiler's intake also need
+     `lean.h` includes `<stdatomic.h>`, so the smoke test's intake and
+     any proof that feeds the whole header's AST to the compiler also need
      atomics: the frontend's (milestone 9) and the compiler's
      (milestone 9). `lean.h` also declares `_Atomic` struct members
      (`lean_thunk_object`, `lean_once_cell_t`) used by inline functions,

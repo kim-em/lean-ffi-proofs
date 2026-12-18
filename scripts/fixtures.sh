@@ -5,9 +5,11 @@
 # Init and Lean libraries), run the dumper, and check its dump with
 # `fixturecheck`. Then check that `fixturecheck` rejects corrupted dumps.
 #
-# The host C compiler ($CC, default cc) compiles, with C17 and -DNDEBUG
-# as externs are compiled. This is deliberate: the toolchain's bundled
-# clang has no libc headers, and the C a downstream project compiles
+# The host C compiler ($CC, default cc) compiles, with GNU C17 (the
+# extern profile's dialect, PLAN.md) and -DNDEBUG. This is host-compiler
+# coverage, not the clang-profile layout check of PLAN.md *Testing*
+# (which needs CC=clang and verified_extern's facet flags). Deliberate:
+# the toolchain's bundled clang has no libc headers, and the C a downstream project compiles
 # against lean.h is compiled by its own host compiler too. The layout
 # facts checked (offsets, header bit-fields, sizes) are the x86-64 and
 # AArch64 System V ABI's, which every supported compiler shares.
