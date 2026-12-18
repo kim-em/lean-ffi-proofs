@@ -36,11 +36,23 @@ None yet.
   (`c/csrc/src/siphash13.c`, `fnv1a.c`), frozen by `include_c`
   (`LeanFFIC.Fixtures.SipHash.unit`, `Fnv1a.unit`), with their Lean
   definitions (`siphash13`, `fnv1aWord`) checked on published vectors;
-  tests that each frozen AST defines exactly its symbol with external
+  theorems, decided by kernel reduction of the frozen literals (`decide
+  +kernel`, lean-c-frontend #255; no `native_decide`), that each frozen
+  AST defines exactly its symbol with external
   linkage (no other function or object, tentative definitions included),
   with its `uint64_t` prototype and a body, declares `lean.h`'s runtime
   prototypes with independently stated types and no definition, and
-  defines its read accessors; the C itself, compiled by the host `cc` against the
+  defines its read accessors, with no diagnostic, all three units
+  reading the same `lean.h` (each well under 2 s in the kernel); that
+  each of the three frozen ASTs is well typed (`Check.WellTyped` on
+  `x86_64-linux`, `LeanFFICTests.WellTyped`: the evidence PLAN.md's
+  `FrozenUnits` is to carry), by the frontend's checker in
+  the kernel in parts (`Check.wellTyped_of_parts`, lean-c-frontend #270):
+  per unit, the program's facts, its object and 48 chunks of 32
+  functions, each a `decide +kernel` (alone, each at most 4.7 s of user CPU time
+  and 1.41 GiB peak, 0.75 GiB of it the imports; about 110 s of user CPU time per
+  unit), in six modules that Lake builds in parallel (the 21 modules in
+  32 s of wall time, none above 1.45 GiB); the C itself, compiled by the host `cc` against the
   toolchain's `lean.h` and run on 2090 inputs, which `scalarcheck`
   regenerates in Lean, agrees with the Lean definitions
   (`scripts/c-fixtures.sh`, with self-tests). The axiom check
@@ -156,9 +168,12 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend f75e0a4 (package
-    `LeanCFrontend`), with the same `hardwarefloat` revision as the
-    compiler (030807f). The compiler pins 521a0a90, 7 commits earlier,
+  - **The frontend pin.** `c` takes lean-c-frontend cafe32f (package
+    `LeanCFrontend`; lean-c-frontend #270, the kernel-friendly
+    `WellTyped` checker and its compositional entry, which includes
+    #255, kernel reduction of frozen ASTs, and #254, roots files), with
+    the same `hardwarefloat` revision as the compiler (030807f). The
+    compiler pins 521a0a90, 18 commits earlier,
     without the toolchain's Clang headers (lean-c-frontend #213) that
     `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
     requires the compiler; the pins are made equal before it does.
@@ -180,8 +195,11 @@ None yet.
   pin (PLAN.md, *Header profile*). On another host, `include_c` reports
   the first header that differs. The local binding of the root `usr`
   (`c/csrc/lean.local.json`) is not checked in; `scripts/check-c.sh`
-  writes it. A package that requires `leanffi_c` needs that binding in
-  `leanffi_c`'s checkout too.
+  writes it. A workspace that has `leanffi_c` in its `.lake/packages`
+  binds it from its root directory, with a roots file
+  `cfrontend-roots.local.json` (lean-c-frontend #252, from #254); a
+  checkout of `leanffi_c` outside the workspace (required by a path) is
+  bound in that checkout, by `c/csrc/lean.local.json` or a roots file.
 
 ## Waiting on
 

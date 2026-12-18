@@ -16,22 +16,22 @@ functions of the contract table (PLAN.md, *Runtime contracts*), with the
 types stated here and no definition, and its inline read accessors, with
 bodies; no unit gave a warning; and all three read the same `lean.h`.
 
-Each check throws, failing the build, when it does not hold.
+Each is a theorem about the frozen literal, decided by kernel reduction
+(`decide +kernel`; lean-c-frontend docs/INTERFACE.md, *Proofs by
+reduction*), with no `native_decide` and so no axiom beyond the standard
+ones (`checks/CheckAxiomsC.lean`). A property that fails and one that does
+not reduce fail the build alike, with the kernel's "application type
+mismatch" or `decide`'s "failed to reduce". The units are
+`noncomputable`, so `#eval` cannot tell which: `#reduce` the Boolean (with
+`set_option maxRecDepth 100000 in`), which gives `false` for a false
+property, and a stuck term for one that does not reduce. Types and declarations are compared by their parts: the derived
+`BEq` of expressions and statements, and so of whole functions, is
+`partial` and does not reduce.
 -/
 
 namespace LeanFFICTests.Frozen
 
-open Lean Meta LeanCFrontend LeanFFIC LeanFFIC.Frozen LeanFFIC.Fixtures
-
-/-- The value of the frozen literal `n`, evaluated. -/
-unsafe def evalFrozen (n : Name) : MetaM Embed.Included := do
-  let some c := (← getEnv).find? n | throwError "no constant {n}"
-  let some v := c.value? | throwError "{n} has no value"
-  evalExpr Embed.Included (mkConst ``Embed.Included) v
-
-/-- Fail unless `b`. -/
-def expect (b : Bool) (what : MessageData) : MetaM Unit :=
-  unless b do throwError m!"frozen-ast check failed: {what}"
+open LeanCFrontend LeanFFIC LeanFFIC.Frozen LeanFFIC.Fixtures
 
 /-- An unqualified type, written without a typedef name. -/
 def plain (t : Ast.CType) : Ast.QualType := .mk t {} none
@@ -66,15 +66,19 @@ def runtimePrototypes (obj : Ast.QualType) : List (String × Ast.FunType) :=
    ("lean_mark_persistent", proto voidT [objPtr]),
    ("mi_free", proto voidT [plain (.pointer voidT)])]
 
-/-- `lean_object` in the unit: the typedef name of an untagged 8-byte
-structure (lean.h:188-193: `m_rc`, then the 16-, 8- and 8-bit fields). -/
-def leanObject (u : Embed.Included) (file : String) : MetaM Ast.QualType := do
-  let some t := typedef? u "lean_object" | throwError m!"{file}: no typedef lean_object"
-  let .mk (.composite id) q _ := t | throwError m!"{file}: lean_object is not a structure"
-  let some c := u.elaborated.program.composites[id]? | throwError m!"{file}: no composite {id}"
-  expect (c.tag.isNone && !c.isUnion && c.complete && c.size == 8 && q == {})
-    m!"{file}: lean_object is not an untagged complete 8-byte structure"
-  return .mk (.composite id) {} (some "lean_object")
+/-- `lean_object` in the unit, written through its typedef name, when that
+name denotes, unqualified, an untagged complete 8-byte structure
+(lean.h:188-193: `m_rc`, then the 16-, 8- and 8-bit fields). -/
+def leanObject? (u : Embed.Included) : Option Ast.QualType :=
+  match typedef? u "lean_object" with
+  | some (.mk (.composite id) q _) =>
+    match u.elaborated.program.composites.toList[id]? with
+    | some c =>
+      if c.tag.isNone && !c.isUnion && c.complete && c.size == 8 && q == {} then
+        some (.mk (.composite id) {} (some "lean_object"))
+      else none
+    | none => none
+  | _ => none
 
 /-- The read accessors the `lean.h` specification library starts with
 (PLAN.md, *The `lean.h` specification library*). -/
@@ -82,44 +86,91 @@ def readAccessors : List String :=
   ["lean_is_scalar", "lean_unbox", "lean_sarray_size", "lean_sarray_cptr",
    "lean_string_size", "lean_array_get_core", "lean_ctor_get"]
 
-/-- What every unit that includes `lean.h` holds: no diagnostic, the
-primary file `src/<file>` read first, `lean.h` read, the runtime
-prototypes and the read accessors. Returns `lean.h`'s hash. -/
-def checkLeanH (u : Embed.Included) (file : String) : MetaM String := do
-  expect (quiet u) m!"{file}: {u.elaborated.diagnostics.size} diagnostics"
-  expect (u.record.main == s!"src/{file}") m!"{file}: the record's primary file is {u.record.main}"
-  expect (u.record.events[0]?.any fun | .read p (some _) => p == s!"src/{file}" | _ => false)
-    m!"{file}: the record does not start with the primary file's read"
-  for (n, ty) in runtimePrototypes (← leanObject u file) do
-    expect (declaresOnly u n ty) m!"{file}: {n} is not declared, with its prototype, without a definition"
-  let some panic := function? u "lean_internal_panic_out_of_memory" | throwError "no panic"
-  expect panic.noreturn m!"{file}: lean_internal_panic_out_of_memory is not noreturn"
-  for n in readAccessors do
-    expect (definesStaticInline u n) m!"{file}: {n} is not a static inline definition"
-  let some h := readHash? u "lean/lean/lean.h" | throwError m!"{file}: lean.h not read"
-  return h
+/-- The unit's record has the primary file `primary` (`src/<file>`) and
+starts with its read. -/
+def readsPrimaryFirst (u : Embed.Included) (primary : String) : Bool :=
+  u.record.main == primary &&
+    u.record.events.toList.head?.any fun | .read p (some _) => p == primary | _ => false
 
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 2000000 in
-#eval show MetaM Unit from do
-  let fnv ← unsafe evalFrozen ``Fnv1a.unit
-  let hFnv ← checkLeanH fnv "fnv1a.c"
-  expect (externalDefinitions fnv == [Fnv1a.symbol])
-    m!"fnv1a.c: external definitions {externalDefinitions fnv}"
-  expect (definesExternal fnv Fnv1a.symbol (uint64Fn 1))
-    m!"fnv1a.c: {Fnv1a.symbol} is not `uint64_t (uint64_t)` with a body"
-  let sip ← unsafe evalFrozen ``SipHash.unit
-  let hSip ← checkLeanH sip "siphash13.c"
-  expect (externalDefinitions sip == [SipHash.symbol])
-    m!"siphash13.c: external definitions {externalDefinitions sip}"
-  expect (definesExternal sip SipHash.symbol (uint64Fn 3))
-    m!"siphash13.c: {SipHash.symbol} is not `uint64_t (uint64_t, uint64_t, uint64_t)` with a body"
-  expect ((function? sip "lffi_rotl").any fun f => f.linkage == .internal && f.body.isSome)
-    m!"siphash13.c: lffi_rotl is not a static definition"
-  let lh ← unsafe evalFrozen ``LeanFFIC.leanH
-  let hLh ← checkLeanH lh "lean_h.c"
-  expect (externalDefinitions lh == []) m!"lean_h.c: external definitions {externalDefinitions lh}"
-  expect (hFnv == hSip && hSip == hLh) m!"the units read different lean.h files"
-  logInfo m!"frozen-ast: 3 units checked, lean.h {hLh}"
+/-- The unit declares each function of `runtimePrototypes`, with its
+prototype over the unit's `lean_object` and no definition, and
+`lean_internal_panic_out_of_memory` is `noreturn`. -/
+def declaresRuntime (u : Embed.Included) : Bool :=
+  match leanObject? u with
+  | some obj =>
+    (runtimePrototypes obj).all (fun (n, ty) => declaresOnly u n ty) &&
+      (function? u "lean_internal_panic_out_of_memory").any (·.noreturn)
+  | none => false
+
+/-- The unit defines each read accessor `static inline`, with a body. -/
+def definesReadAccessors (u : Embed.Included) : Bool :=
+  readAccessors.all (definesStaticInline u)
+
+/-- The logical path of `lean.h` in the records. -/
+def leanHPath : String := "lean/lean/lean.h"
+
+/-! ## `fnv1a.c` -/
+
+theorem fnv1a_quiet : quiet Fnv1a.unit = true := by decide +kernel
+
+theorem fnv1a_primary : readsPrimaryFirst Fnv1a.unit "src/fnv1a.c" = true := by
+  decide +kernel
+
+theorem fnv1a_runtime : declaresRuntime Fnv1a.unit = true := by decide +kernel
+
+theorem fnv1a_accessors : definesReadAccessors Fnv1a.unit = true := by decide +kernel
+
+theorem fnv1a_external : externalDefinitions Fnv1a.unit = [Fnv1a.symbol] := by
+  decide +kernel
+
+/-- `uint64_t lffi_fnv1a_word(uint64_t)`, with a body. -/
+theorem fnv1a_defines : definesExternal Fnv1a.unit Fnv1a.symbol (uint64Fn 1) = true := by
+  decide +kernel
+
+/-! ## `siphash13.c` -/
+
+theorem siphash_quiet : quiet SipHash.unit = true := by decide +kernel
+
+theorem siphash_primary : readsPrimaryFirst SipHash.unit "src/siphash13.c" = true := by
+  decide +kernel
+
+theorem siphash_runtime : declaresRuntime SipHash.unit = true := by decide +kernel
+
+theorem siphash_accessors : definesReadAccessors SipHash.unit = true := by decide +kernel
+
+theorem siphash_external : externalDefinitions SipHash.unit = [SipHash.symbol] := by
+  decide +kernel
+
+/-- `uint64_t lffi_siphash13(uint64_t, uint64_t, uint64_t)`, with a body. -/
+theorem siphash_defines :
+    definesExternal SipHash.unit SipHash.symbol (uint64Fn 3) = true := by
+  decide +kernel
+
+/-- `lffi_rotl` is a `static` definition. -/
+theorem siphash_rotl :
+    (function? SipHash.unit "lffi_rotl").any
+      (fun f => f.linkage == .internal && f.body.isSome) = true := by
+  decide +kernel
+
+/-! ## `lean_h.c` -/
+
+theorem leanH_quiet : quiet leanH = true := by decide +kernel
+
+theorem leanH_primary : readsPrimaryFirst leanH "src/lean_h.c" = true := by decide +kernel
+
+theorem leanH_runtime : declaresRuntime leanH = true := by decide +kernel
+
+theorem leanH_accessors : definesReadAccessors leanH = true := by decide +kernel
+
+theorem leanH_external : externalDefinitions leanH = [] := by decide +kernel
+
+/-! ## One `lean.h` -/
+
+/-- The three units read `lean.h`, the same file by its hash. -/
+theorem same_leanH :
+    (readHash? leanH leanHPath).isSome = true ∧
+      readHash? Fnv1a.unit leanHPath = readHash? leanH leanHPath ∧
+      readHash? SipHash.unit leanHPath = readHash? leanH leanHPath := by
+  decide +kernel
 
 end LeanFFICTests.Frozen
