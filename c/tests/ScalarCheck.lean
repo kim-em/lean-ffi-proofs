@@ -62,7 +62,7 @@ def expected : Array String := Id.run do
 
 def main (args : List String) : IO UInt32 := do
   let [file] := args | IO.eprintln "usage: scalarcheck FILE"; return 2
-  let lines := (← IO.FS.lines file).filter (· ≠ "")
+  let lines ← IO.FS.lines file
   let exp := expected
   let mut bad := 0
   for i in [0:max lines.size exp.size] do

@@ -39,11 +39,12 @@ def definesExternal (u : Embed.Included) (name : String) (ty : Ast.FunType) : Bo
       f.definition == .external && f.body.isSome
   | none => false
 
-/-- The unit declares `name` with external linkage, the prototype `ty`
-(its `prototyped` bit included) and no definition. -/
+/-- The unit declares `name` with external linkage, under the symbol
+`name`, with the prototype `ty` (its `prototyped` bit included) and no
+definition. -/
 def declaresOnly (u : Embed.Included) (name : String) (ty : Ast.FunType) : Bool :=
   match function? u name with
-  | some f => f.type == ty && f.linkage == .external && f.definition == .none && f.body.isNone
+  | some f => f.symbol == name && f.type == ty && f.linkage == .external && f.definition == .none && f.body.isNone
   | none => false
 
 /-- The type the typedef name `name` denotes in the unit, if it has one at

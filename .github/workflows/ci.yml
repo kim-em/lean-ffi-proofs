@@ -53,12 +53,18 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
           bash elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          # Lake's artifact cache, kept with the build directories, so the
+          # header-lock self-test's baseline (scripts/check-c.sh) restores
+          # the first build's artifacts instead of rebuilding.
+          echo "LAKE_ARTIFACT_CACHE=true" >> "$GITHUB_ENV"
+          echo "LAKE_CACHE_DIR=$HOME/.cache/lake" >> "$GITHUB_ENV"
       - name: Cache Lake
         uses: actions/cache@v4
         with:
           path: |
             core/.lake
             c/.lake
+            ~/.cache/lake
           key: c-${{ hashFiles('c/lean-toolchain', 'c/lakefile.lean', 'c/lake-manifest.json', 'core/lakefile.toml') }}-${{ hashFiles('core/**/*.lean', 'c/**/*.lean') }}
           restore-keys: c-${{ hashFiles('c/lean-toolchain', 'c/lakefile.lean', 'c/lake-manifest.json', 'core/lakefile.toml') }}-
       - name: Check

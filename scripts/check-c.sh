@@ -18,6 +18,9 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/c"
+# The artifact cache (on unless the caller turned it off), so the lock
+# self-test's baseline below restores this run's artifacts.
+export LAKE_ARTIFACT_CACHE=${LAKE_ARTIFACT_CACHE:-true}
 binding=csrc/lean.local.json
 if [ ! -e "$binding" ]; then
   usr=${LEANFFI_C_USR_INCLUDE:-/usr/include}
@@ -43,8 +46,10 @@ lake build LeanFFIC LeanFFICTests
 # never touched.
 # - Baseline, with the byte-identical copy: `check` prints the same digest,
 #   and the library builds. This build has the inputs of the normal one,
-#   so it is a cache hit; LAKE_RESTORE_ARTIFACTS puts the artifacts in the
-#   copy's build directories.
+#   so it is a hit in Lake's artifact cache (on by default here and in CI,
+#   which keeps the cache with the build directories);
+#   LAKE_RESTORE_ARTIFACTS puts the artifacts in the copy's build
+#   directories.
 # - Mutation, with one byte of `stdint.h` changed, LAKE_ARTIFACT_CACHE=false
 #   (so nothing of it reaches the shared cache): `check` reports the drift
 #   naming usr/stdint.h, its digest changes, and the incremental build of
@@ -54,7 +59,7 @@ work=$(mktemp -d -p /var/tmp lean-ffi-c-lock.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 usr=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["roots"]["usr"])' "$binding")
 mkdir -p "$work/ws"
-(cd "$root" && tar -c --exclude=.lake core c | tar -x -C "$work/ws")
+(cd "$root" && tar -c --exclude=.lake --exclude="c/$binding" core c | tar -x -C "$work/ws")
 mkdir -p "$work/ws/c/.lake/packages"
 for d in .lake/packages/*/; do
   (cd "$d" && tar -c --exclude=./.lake .) | (mkdir -p "$work/ws/c/$d" && tar -x -C "$work/ws/c/$d")
@@ -72,6 +77,9 @@ for p in sorted(paths):
     os.makedirs(os.path.dirname(os.path.join(dst, p)), exist_ok=True)
     shutil.copyfile(os.path.join(src, p), os.path.join(dst, p))
 PY
+# The live binding is excluded from the copy above, so this is a new
+# regular file, never a symlink to the live or a shared binding.
+[ ! -e "$work/ws/c/$binding" ] && [ ! -L "$work/ws/c/$binding" ]
 printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"%s"}}\n' "$work/usr" > "$work/ws/c/$binding"
 (
   cd "$work/ws/c"
@@ -92,7 +100,8 @@ printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"%s"}}\n' "$work/
 )
 rm -rf "$work"; trap - EXIT
 echo "header lock self-test: a copy of the headers is no drift; one changed byte of usr/stdint.h is reported by check and fails the incremental build"
-lake build CChecks >/dev/null 2>&1 || true
+# `lake lean` builds the imports itself and elaborates the check here,
+# so a cached build cannot skip it.
 chk_tmp=$(mktemp -d -p /var/tmp lean-ffi-check-c.XXXXXX)
 if ! out=$(TMPDIR="$chk_tmp" lake lean checks/CheckAxiomsC.lean 2>&1); then
   rm -rf "$chk_tmp"; echo "the axiom check of c failed"; grep -E "error" <<<"$out"; exit 1

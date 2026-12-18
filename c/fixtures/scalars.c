@@ -2,11 +2,11 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  * Released under the Apache License 2.0; see LICENSE and NOTICE.
  *
- * The milestone 1 fixtures' C, run (scripts/c-fixtures.sh): includes
+ * The milestone 1 fixtures' C, run (scripts/c-fixtures.sh): links with
  * csrc/src/fnv1a.c and csrc/src/siphash13.c, the files include_c froze,
- * compiled by the host C compiler against the pinned toolchain's lean.h,
- * and prints the result of each function on the edge inputs and on
- * pseudo-random ones (splitmix64), one line per call:
+ * each compiled alone by the host C compiler against the pinned
+ * toolchain's lean.h, and prints the result of each function on the edge
+ * inputs and on pseudo-random ones (splitmix64), one line per call:
  *
  *   fnv1a W H
  *   siphash13 K0 K1 M H
@@ -15,8 +15,11 @@
  */
 #include <stdio.h>
 #include <inttypes.h>
-#include "../csrc/src/fnv1a.c"
-#include "../csrc/src/siphash13.c"
+#include <stdint.h>
+
+/* The fixtures, compiled as their own translation units. */
+uint64_t lffi_fnv1a_word(uint64_t w);
+uint64_t lffi_siphash13(uint64_t k0, uint64_t k1, uint64_t m);
 
 static uint64_t lffi_splitmix64(uint64_t *s) {
   uint64_t z = (*s += 0x9e3779b97f4a7c15ULL);

@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
 # The milestone 1 fixtures' C, run (PLAN.md, milestone 1): compile
-# c/fixtures/scalars.c, which includes the C files include_c froze
-# (c/csrc/src/fnv1a.c and siphash13.c), with the host C compiler ($CC,
+# the C files include_c froze (c/csrc/src/fnv1a.c and siphash13.c), each
+# alone, and the driver c/fixtures/scalars.c, with the host C compiler ($CC,
 # default cc) against the pinned toolchain's lean.h, with GNU C17 and
 # -DNDEBUG; run it; and check its output with `scalarcheck`, which
 # regenerates the inputs and the results in Lean and requires the same
 # lines in the same order. Then check that `scalarcheck` rejects a wrong
 # result, a missing line, an unknown line, a duplicated row in place of
-# another and two swapped rows.
+# another, two swapped rows and an inserted blank row.
 #
-# GNU C17 is an interim profile for the fixtures only, the header lock's
-# (c/csrc/lean.json), not the extern profile: PLAN.md pins C17, and
-# verified_extern's clang facet compiles with -std=c11. In ISO modes the
-# frontend rejects lean.h:155 (an extra `;`, as -pedantic-errors does), so
-# the dialect is to be reconciled (STATUS.md, *Open items*) before this
-# counts as coverage of the extern profile.
+# GNU C17 is PLAN.md's header profile (*Header profile*), the header
+# lock's (c/csrc/lean.json): in ISO modes the frontend rejects lean.h:155
+# (an extra `;`, as -pedantic-errors does). Each fixture is compiled as its
+# own translation unit, as include_c elaborates it, and linked with the
+# driver, which declares their prototypes.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/c"
@@ -22,7 +21,11 @@ tc=$(lake env printenv LEAN_SYSROOT 2>/dev/null || true)
 [ -n "$tc" ] || tc=$(dirname "$(dirname "$(elan which lean)")")
 cc=${CC:-cc}
 work=$(mktemp -d -p /var/tmp lean-ffi-c-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
-"$cc" -std=gnu17 -DNDEBUG -O2 -Wall -Werror -I "$tc/include" -o "$work/scalars" fixtures/scalars.c
+for f in fnv1a siphash13; do
+  TMPDIR="$work" "$cc" -std=gnu17 -DNDEBUG -O2 -Wall -Werror -I "$tc/include" -c "csrc/src/$f.c" -o "$work/$f.o"
+done
+TMPDIR="$work" "$cc" -std=gnu17 -DNDEBUG -O2 -Wall -Werror -c fixtures/scalars.c -o "$work/scalars.o"
+TMPDIR="$work" "$cc" -o "$work/scalars" "$work/scalars.o" "$work/fnv1a.o" "$work/siphash13.o"
 "$work/scalars" > "$work/out.txt"
 lake build scalarcheck >/dev/null
 check=.lake/build/bin/scalarcheck
@@ -44,4 +47,5 @@ reject "a duplicated row in place of another"
 awk 'NR==10{held=$0; next} NR==11{print; print held; next} {print}' "$work/out.txt" > "$work/bad.txt"
 reject "two rows swapped"
 { cat "$work/out.txt"; echo "fnv2 0 0"; } > "$work/bad.txt"; reject "an unknown line"
+awk 'NR==2{print ""} {print}' "$work/out.txt" > "$work/bad.txt"; reject "an inserted blank row"
 echo "c-fixtures self-test: scalarcheck rejects every corruption"

@@ -20,7 +20,7 @@ None yet.
 - **Milestone 1, `c`:** the parts that need only `lean-c-frontend`. The
   package `c/` (`leanffi_c`, library `LeanFFIC`), requiring `core` by its
   path in this repository and `lean-c-frontend` by commit (see *Open
-  items*). The header lock: one manifest, `c/csrc/lean.json` (GNU C17, an interim fixture-only profile,
+  items*, *Deviations*). The header lock: one manifest, `c/csrc/lean.json` (GNU C17,
   `-DNDEBUG`, x86_64-linux; roots: the toolchain's `include`, the
   frontend's own headers, the toolchain's Clang headers, and the host's
   C library headers as the machine root `usr`), with the expected
@@ -155,33 +155,21 @@ None yet.
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
-- **Open exceptions to PLAN.md, for Kim to decide** (the plan is
-  unchanged):
-  - **The frontend pin.** PLAN.md (*Ground rules*) has `c` take
-    `lean-c-frontend` at the commit `lean-verified-c-compiler` pins, so
-    the build has one frontend. The compiler's main pins 82abe90 (the
-    package then named `CFrontend`), 43 commits before main and before
-    milestone 16 (kim-em/lean-c-frontend#225), so it has no `include_c`.
-    `c` takes the frontend's main, f75e0a4 (package `LeanCFrontend`),
-    with the same `hardwarefloat` revision as the compiler (030807f). A
-    workspace requiring both would load two frontend packages, since
-    their Lake names differ: until the pins are reconciled by a
-    coordinated repin, or the exception is approved, this holds only for
-    `c` standalone, which does not require the compiler yet.
-  - **`core` by path.** `c` requires `leanffi_core` from `../core`, the
-    sibling package in this repository. PLAN.md's ground rule
-    (dependencies are fetched from GitHub, never through local paths)
-    has no exception for it; this is an exception until the plan states
-    one, not a reading of the rule.
-  - **The dialect.** PLAN.md's header profile is C17. The header lock's
-    manifest, and the host-compiled fixture run, use GNU C17: the
-    frontend's ISO modes act as `-pedantic-errors` and reject `lean.h`'s
+- **Deviations PLAN.md states (decision 13, PR #22):**
+  - **The frontend pin.** `c` takes lean-c-frontend f75e0a4 (package
+    `LeanCFrontend`), with the same `hardwarefloat` revision as the
+    compiler (030807f). The compiler pins 521a0a90, 7 commits earlier,
+    without the toolchain's Clang headers (lean-c-frontend #213) that
+    `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
+    requires the compiler; the pins are made equal before it does.
+  - **`core` by path.** `c` requires `leanffi_core` from `../core`,
+    relative to `c/`: PLAN.md's one local-path exception.
+  - **The dialect.** GNU C17, PLAN.md's header profile: the frontend's
+    ISO modes act as `-pedantic-errors` and reject `lean.h`'s
     `LEAN_CASSERT(...);` at lean.h:155 (an extra `;`,
-    `parse.empty-declaration`), and `lean-c-frontend` confirms GNU C17 is
-    the dialect intended for consumers of `lean.h`. It is an interim
-    profile for the fixtures only, not the extern profile, which
-    `verified_extern`'s clang facet compiles with `-std=c11`
-    (verified_extern `c/lakefile.lean`:120-121).
+    `parse.empty-declaration`). `verified_extern`'s clang facet, still
+    `-std=c11` (verified_extern `c/lakefile.lean`:125-126), is to move to
+    match.
 - **The header lock's C library headers.** The records hash the host's
   glibc headers that `lean.h` reaches (34 files, through `<stdint.h>`,
   `<limits.h>`, `<math.h>` and `mimalloc.h`'s `<assert.h>`), recorded on
