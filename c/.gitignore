@@ -1,2 +1,3 @@
 .lake/
 csrc/*.local.json
+cfrontend-roots.local.json

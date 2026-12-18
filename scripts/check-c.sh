@@ -12,7 +12,7 @@
 #
 # The manifest's root `usr` is the host's C library headers, bound by
 # c/csrc/lean.local.json, which is not checked in: written here, to
-# $LEANFFI_C_USR_INCLUDE (default /usr/include), unless it exists. The
+# $LEANFFI_C_USR_INCLUDE (default /usr/include), unless `usr` is bound. The
 # records hash those headers, so another host's headers are a drift,
 # reported naming the file. The frontend also reads a roots file
 # `cfrontend-roots.local.json` (in c/csrc/ or c/ here, or in the root of a
@@ -31,7 +31,26 @@ cd "$root/c"
 # self-test's baseline below restores this run's artifacts.
 export LAKE_ARTIFACT_CACHE=${LAKE_ARTIFACT_CACHE:-true}
 binding=csrc/lean.local.json
-if [ ! -e "$binding" ]; then
+# The directory `usr` is bound to: by the local binding (a relative
+# directory relative to c/, the current directory), else by a roots file
+# in c/csrc/ or c/ (relative to the file's directory). The local binding
+# is written only when none of them binds `usr`, so it never makes an
+# existing binding ambiguous. (Files that disagree are the frontend's
+# error, reported by the replay below.)
+usr_bound() {
+  python3 -I - "$binding" csrc/cfrontend-roots.local.json cfrontend-roots.local.json <<'PY'
+import json, os, sys
+for i, f in enumerate(sys.argv[1:]):
+    if not os.path.isfile(f):
+        continue
+    d = json.load(open(f)).get("roots", {}).get("usr")
+    if d is not None:
+        print(os.path.abspath(d if i == 0 else os.path.join(os.path.dirname(f), d)))
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+if ! usr=$(usr_bound); then
   usr=${LEANFFI_C_USR_INCLUDE:-/usr/include}
   printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"%s"}}\n' "$usr" > "$binding"
 fi
@@ -66,7 +85,6 @@ lake build LeanFFIC LeanFFICTests
 #   usr/stdint.h.
 work=$(mktemp -d -p /var/tmp lean-ffi-c-lock.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-usr=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["roots"]["usr"])' "$binding")
 mkdir -p "$work/ws"
 (cd "$root" && tar -c --exclude=.lake --exclude="c/$binding" --exclude=cfrontend-roots.local.json core c | tar -x -C "$work/ws")
 mkdir -p "$work/ws/c/.lake/packages"

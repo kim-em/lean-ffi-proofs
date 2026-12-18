@@ -29,7 +29,9 @@ every lookup (misses included), the raw bytes of every recorded file and
 every query, so a header that changes, or one that appears earlier in the
 search list, rebuilds the modules that use `include_c`, which then report
 the drift. It runs in this package's directory, with Lake's toolchain for
-the toolchain roots. -/
+the toolchain roots. A relative `CFRONTEND_ROOTS` (lean-c-frontend #252: the
+machine's roots file) is passed on resolved against Lake's working
+directory, where `include_c` resolves it, not against this package's. -/
 target cRecords : Unit := do
   let some exe ← findLeanExe? `«lean-cfront-embed» | error "lean-cfront-embed not found"
   let job ← exe.exe.fetch
@@ -37,7 +39,12 @@ target cRecords : Unit := do
   let dir : System.FilePath := __dir__
   job.mapM fun path => do
     let args := #["check", "--sysroot", sysroot.toString, "csrc/lean.json"]
-    let out ← captureProc { cmd := path.toString, args, cwd := dir }
+    let env ← match ← IO.getEnv "CFRONTEND_ROOTS" with
+      | some r =>
+        if r.isEmpty || (System.FilePath.mk r).isAbsolute then pure #[]
+        else pure #[("CFRONTEND_ROOTS", some ((← IO.currentDir) / r).toString)]
+      | none => pure #[]
+    let out ← captureProc { cmd := path.toString, args, cwd := dir, env }
     setTrace (.ofHash (pureHash out) "cfrontend records")
 
 /-- The library: the fixtures frozen by `include_c`, with their Lean
