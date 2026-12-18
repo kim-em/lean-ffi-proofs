@@ -169,14 +169,16 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend e29a706 (package
-    `LeanCFrontend`; lean-c-frontend #272, `inline_c`, which includes
-    #271, the header cache's bundled headers only, the frontend's
-    headers on disk and the manifest locator, and #270, the
+  - **The frontend pin.** `c` takes lean-c-frontend e6b879d (package
+    `LeanCFrontend`; lean-c-frontend #291, the commit `verified_extern`
+    is to take too, which includes #284, the predefined-macro set each
+    record hashes, #272, `inline_c`, #271, the header cache's bundled
+    headers only, the frontend's headers on disk and the manifest
+    locator, and #270, the
     kernel-friendly `WellTyped` checker and its compositional entry,
     with #255, kernel reduction of frozen ASTs, and #254, roots files),
     with the same `hardwarefloat` revision as the compiler (030807f). The
-    compiler pins 521a0a90, 20 commits earlier,
+    compiler pins 521a0a90, 32 commits earlier,
     without the toolchain's Clang headers (lean-c-frontend #213) that
     `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
     requires the compiler; the pins are made equal before it does.
