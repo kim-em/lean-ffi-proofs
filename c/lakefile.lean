@@ -15,14 +15,16 @@ package leanffi_c where
 -- The sibling package, in this repository.
 require leanffi_core from "../core"
 
--- At lean-c-frontend #291 (main, the commit `verified_extern` is to take too:
--- after #284, the predefined-macro set in the records; #272, `inline_c`;
--- #271, the header cache, the frontend's headers on disk, the manifest
--- locator; and #270, the checker in the kernel in parts), 6 commits after
--- the commit lean-verified-c-compiler pins (f8a2f9da, its #526); the pins
--- are made equal before `c` requires the compiler (STATUS.md, *Open items*).
+-- At lean-c-frontend #299 (main, the commit `verified_extern` is to take too:
+-- the minimal `<math.h>` of the manifest's `minimalMath`; after #291, the
+-- header cache's aliases; #284, the predefined-macro set in the records;
+-- #272, `inline_c`; #271, the header cache, the frontend's headers on disk,
+-- the manifest locator; and #270, the checker in the kernel in parts), 11
+-- commits after the commit lean-verified-c-compiler pins (f8a2f9da, its
+-- #526); the pins are made equal before `c` requires the compiler
+-- (STATUS.md, *Open items*).
 require LeanCFrontend from git
-  "https://github.com/kim-em/lean-c-frontend" @ "e6b879d0a0f539f5b8aedc866301e842dbf01508"
+  "https://github.com/kim-em/lean-c-frontend" @ "85c8b066b3598ca96f402f91e8918f3017924bf5"
 
 /-- The header lock (PLAN.md, *The packages*, `c`, *Header lock*; the
 frontend's docs/INTERFACE.md, *Embedding C in Lean*, *Rebuilds*): the

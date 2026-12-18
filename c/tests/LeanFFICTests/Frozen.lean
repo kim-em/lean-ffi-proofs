@@ -14,7 +14,8 @@ function or object, tentative definitions included), with its `uint64_t`
 prototype and a body; each unit has `lean.h`'s prototypes of the runtime
 functions of the contract table (PLAN.md, *Runtime contracts*), with the
 types stated here and no definition, and its inline read accessors, with
-bodies; no unit gave a warning; and all three read the same `lean.h`.
+bodies; no unit gave a warning; all three read the same `lean.h`; and
+`lean.h`'s unit has the frontend's minimal `<math.h>` (below).
 
 Each is a theorem about the frozen literal, decided by kernel reduction
 (`decide +kernel`; lean-c-frontend docs/INTERFACE.md, *Proofs by
@@ -163,6 +164,57 @@ theorem leanH_runtime : declaresRuntime leanH = true := by decide +kernel
 theorem leanH_accessors : definesReadAccessors leanH = true := by decide +kernel
 
 theorem leanH_external : externalDefinitions leanH = [] := by decide +kernel
+
+/-! ## The minimal `math.h`
+
+The manifest's `"minimalMath":true` (lean-c-frontend #299; PLAN.md,
+*Header profile*): the frontend's `<math.h>` defines `isnan` and `signbit`
+alone, as helpers that read the bits, with no pragma and no builtin, and
+leaves glibc's definitions of the other macros. So the frontend's helpers in
+`lean.h`'s unit have those six names (which the default wrapper uses too;
+that their bodies are the minimal ones is the records' hash of
+`frontend/math.h`), each with a body, and none of the default wrapper's
+other helpers (`fpclassify`, `isinf`, `isfinite`, the comparisons), whose
+bodies begin with `#pragma STDC FENV_ROUND FE_DYNAMIC` and `FENV_ACCESS
+ON`; no pragma is the statement of a function body's outermost block, and
+the unit's pragmas outside function bodies are the two below, neither a
+`STDC` pragma. -/
+
+/-- The frontend's `<math.h>` helpers the unit declares: its functions
+named `__lean_cfront_...`. -/
+def mathHelpers (u : Embed.Included) : List String :=
+  (u.elaborated.program.functions.toList.filter
+    (·.name.startsWith "__lean_cfront_")).map (·.name)
+
+/-- No function of the unit has a pragma among the statements of its
+body's outermost block, where `FENV_ACCESS` and `FENV_ROUND` apply to the
+whole body. -/
+def noOuterBodyPragma (u : Embed.Included) : Bool :=
+  u.elaborated.program.functions.toList.all fun f =>
+    match f.body with
+    | some { body := .block _ ss, .. } => ss.toList.all fun | .pragma _ => false | _ => true
+    | _ => true
+
+theorem leanH_mathHelpers :
+    mathHelpers leanH = ["__lean_cfront_isnanf", "__lean_cfront_isnan",
+      "__lean_cfront_signbitf", "__lean_cfront_signbit", "__lean_cfront_isnanl",
+      "__lean_cfront_signbitl"] := by
+  decide +kernel
+
+theorem leanH_mathHelpers_defined :
+    (mathHelpers leanH).all (fun n => (function? leanH n).any (·.body.isSome)) = true := by
+  decide +kernel
+
+theorem leanH_noOuterBodyPragma : noOuterBodyPragma leanH = true := by decide +kernel
+
+/-- The unit's pragmas outside function bodies: the toolchain's Clang
+`<stdatomic.h>`'s deprecation of `ATOMIC_VAR_INIT` (its line 62) and
+lean.h:3930's `GCC diagnostic` (the frontend does not define `__clang__`);
+no `STDC` pragma. -/
+theorem leanH_filePragmas :
+    leanH.elaborated.program.pragmas.toList.map (·.text) =
+      ["clang deprecated(ATOMIC_VAR_INIT)", "GCC diagnostic ignored \"-Wunused-parameter\""] := by
+  decide +kernel
 
 /-! ## One `lean.h` -/
 

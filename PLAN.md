@@ -1061,8 +1061,9 @@ Phases are those of the four-repository plan, shared with
      comparisons) carry the same pragmas. So the profile is a minimal
      wrapper variant: it defines only `isnan` and `signbit`, as helpers
      that have neither pragma and test the bits directly, and no other
-     helper bodies, with glibc's `<math.h>` declarations for the rest (a
-     `[from lean-ffi-proofs]` request to `lean-c-frontend`). Its
+     helper bodies, with glibc's `<math.h>` declarations for the rest,
+     which `lean-c-frontend` provides (#299, the manifest member
+     `"minimalMath":true`, which `c/csrc/lean.json` sets). Its
      dependencies are those two helper bodies and the compiler's floats
      slice for the operations they use. The complete frozen header is
      taken in by the compiler's intake under that profile. Intake prunes
@@ -1088,7 +1089,7 @@ Phases are those of the four-repository plan, shared with
      `[from lean-ffi-proofs]` request), not covered by the generic casts
      prerequisite. Its prerequisites are the atomics and
      atomic members above, the compiler's `noreturn` intake (milestone
-     14), the minimal wrapper and the floats slice. A test retaining
+     14), the minimal wrapper (provided, above) and the floats slice. A test retaining
      every inline body `lean.h` defines needs more intake support
      (`lean_float_array_cptr` returns `double *`, which the floats slice
      excludes, and string-literal bodies such as

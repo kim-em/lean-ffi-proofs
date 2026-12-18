@@ -6,7 +6,7 @@ import LeanFFIC.LeanH
 import LeanCFrontend.Check.Parts
 
 /-! Part 5 of the proof that `LeanFFIC.leanH` (`csrc/src/lean_h.c`) is well
-typed (`LeanFFICTests.WellTyped`): its functions 1280 to 1535, in chunks
+typed (`LeanFFICTests.WellTyped`): its functions 1280 to 1502, in chunks
 of 32, each a `decide +kernel`. -/
 
 namespace LeanFFICTests.WellTyped.LeanH.Part5
@@ -36,11 +36,8 @@ theorem f45 : checkFunctionsFrom .x86_64_linux P 1440 32 = true := by
 theorem f46 : checkFunctionsFrom .x86_64_linux P 1472 32 = true := by
   decide +kernel
 
-theorem f47 : checkFunctionsFrom .x86_64_linux P 1504 32 = true := by
-  decide +kernel
-
-/-- The functions from 1280 on are well typed if those from 1536 on are. -/
-theorem functions (h : FunctionsFrom .x86_64_linux P 1536) :
+/-- The functions from 1280 on are well typed if those from 1504 on are. -/
+theorem functions (h : FunctionsFrom .x86_64_linux P 1504) :
     FunctionsFrom .x86_64_linux P 1280 :=
   functionsFrom_step f40 <|
     functionsFrom_step f41 <|
@@ -48,7 +45,6 @@ theorem functions (h : FunctionsFrom .x86_64_linux P 1536) :
     functionsFrom_step f43 <|
     functionsFrom_step f44 <|
     functionsFrom_step f45 <|
-    functionsFrom_step f46 <|
-    functionsFrom_step f47 h
+    functionsFrom_step f46 h
 
 end LeanFFICTests.WellTyped.LeanH.Part5
