@@ -50,9 +50,9 @@ None yet.
   the kernel in parts (`Check.wellTyped_of_parts`, lean-c-frontend #270):
   per unit, the program's facts, its object and 48 chunks of 32
   functions, each a `decide +kernel` (alone, each at most 4.7 s of user CPU time
-  and 1.44 GB peak, 0.77 GB of it the imports; about 110 s of user CPU time per
+  and 1.41 GiB peak, 0.75 GiB of it the imports; about 110 s of user CPU time per
   unit), in six modules that Lake builds in parallel (the 21 modules in
-  32 s of wall time, none above 1.5 GB); the C itself, compiled by the host `cc` against the
+  32 s of wall time, none above 1.45 GiB); the C itself, compiled by the host `cc` against the
   toolchain's `lean.h` and run on 2090 inputs, which `scalarcheck`
   regenerates in Lean, agrees with the Lean definitions
   (`scripts/c-fixtures.sh`, with self-tests). The axiom check

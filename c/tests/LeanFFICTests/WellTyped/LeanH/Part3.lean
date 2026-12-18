@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import LeanFFIC
+import LeanFFIC.LeanH
 import LeanCFrontend.Check.Parts
 
 /-! Part 3 of the proof that `LeanFFIC.leanH` (`csrc/src/lean_h.c`) is well

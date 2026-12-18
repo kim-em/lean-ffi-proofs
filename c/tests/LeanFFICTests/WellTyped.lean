@@ -25,7 +25,7 @@ unit has the 1530 functions of `lean.h` and the headers it includes, then
 its own), assembled by `wellTyped_of_parts`. One `decide +kernel` of the
 whole checker (`Check.wellTyped_of_isOk`) also checks, but the kernel
 keeps every reduction it caches until the declaration is checked, about
-7.5 GB for a unit this size; a chunk of 32 keeps at most about 0.7 GB
+7.5 GB for a unit this size; a chunk of 32 keeps at most about 0.7 GiB
 above the imports. Each unit's chunks are in
 six modules (`Part0` to `Part5`, eight chunks each, `Part0` with the
 facts and the objects), which Lake builds in parallel; each `Part` proves
