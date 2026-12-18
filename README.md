@@ -165,6 +165,33 @@ write `p.toNat ⇝[memReader m] b`.
   `.floatArray_ofView`, `.arrayUInt64_ofView` and `.arrayFloat_ofView`
   take the arguments of the matching `ofView`. `.uint64_ofView` and
   `.float_ofView` cover a box.
+  - `ValueAt.arrayEmpty_ofView hok hsz : p ⇝[view] (#[] : Array α)`, for
+    any element type, from `m_size = 0` at `p + 8`.
+  - `ValueAt.array_ofView ws hl hok hsz hws H₀ hel hword hdisA` needs
+    `[LeanRepr.Local α]`. `core` has it for the scalars, `ByteArray`,
+    `FloatArray`, `String`, `Nat` and `Int`, and for `Option`, `×`, `⊕`,
+    `Except`, `List` and `Array` of local types. `deriving LeanRepr` does
+    not provide it. The theorem takes the element words `ws` and one heap
+    `H₀` that sees every element:
+    `hel i hw hx : EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i]`
+    (`hw : i < ws.length`, `hx : i < xs.size`),
+    which is `ws[i] ⇝[view] xs[i]` with `H₀` as the witness. A view of
+    `H₀` from all the words gives each slot's by `EncodesView.reroot`. A
+    shared box is one object of `H₀`. Each word must be a tagged scalar
+    below `2 ^ 64` or an object of `H₀` (`hword`).
+  - `hdisA` says that no object reached from `ws`, along every reference
+    and over its whole extent (header included), overlaps the array. The
+    view cannot supply this, since its bytes need not rule out an element
+    object inside the array. It needs placement facts, such as known
+    addresses. `H₀` may be `.empty` for tagged scalars, or `.ofList l`.
+    `EncodesViewList.toView` gives only the view half of `hel`. The
+    `boxed` half and `hdisA` are separate. For a concrete heap and an
+    element type with `LeanReprDec`, `boxed` is `decide +revert` once the
+    index is fixed (core/tests/LeanFFICoreTests/PointsTo.lean, `optArr_at`).
+  - The elements need one heap. Separate facts `ws[i] ⇝[view] xs[i]`,
+    each with its own heap, do not give the array: a `Sum`'s tag is in no
+    footprint, so `w ⇝[view] .inl 7` and `w ⇝[view] .inr 7` can both hold.
+    Two elements' objects may also overlap.
 
 **Framing and uniqueness.**
 - `EncodesView.mono` extends the view, for framing.
@@ -177,7 +204,8 @@ write `p.toNat ⇝[memReader m] b`.
 - One object: `IsByteArray.ofView`, `IsFloatArray.ofView` or
   `IsString.ofView`.
 - An array with its element boxes: `IsArray.ofView_uint64` or
-  `IsArray.ofView_float`.
+  `IsArray.ofView_float`. An `Array α` with `LeanRepr.Local α` whose
+  elements are in one heap: `IsArray.ofView`. The empty array: `IsArray.ofView_empty`.
 - A whole finite heap: `EncodesViewList.toView`, or `.toViewAll`, from
   the decidable `EncodesViewList` and a no-duplicate-address proof.
 

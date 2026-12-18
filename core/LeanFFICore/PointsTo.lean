@@ -37,7 +37,9 @@ from `p` (`Obj.footprint`): no header, `m_rc`, `m_capacity` or NUL.
   within `2 ^ 64`).
 - **Uniqueness.** `ValueAt.unique`, for element types with
   `LeanRepr.ViewUnique`, and the per-type `ValueAt.*_unique`.
-- **Converse.** `ValueAt.byteArray_ofView` ..., from the footprint bytes.
+- **Converse.** `ValueAt.byteArray_ofView` ..., from the footprint bytes;
+  `ValueAt.array_ofView` for an `Array α` whose elements one heap sees,
+  and `ValueAt.arrayEmpty_ofView` for `#[]`.
 -/
 
 @[expose] public section
@@ -668,6 +670,27 @@ theorem ValueAt.arrayFloat_ofView {xs : Array Float} (ws : List Nat) (bits : Lis
       ws[i] + 16 ≤ p ∨ p + (Layout.arrayDataOff + 8 * xs.size) ≤ ws[i]) :
     p ⇝[view] xs :=
   IsArray.ofView_float ws bits hl hbl hof hok hsz hws hbox hdis hdisA
+
+/-- An `Array α`, for a local element type, from its footprint and its
+elements seen in one heap `H₀` (`IsArray.ofView`). -/
+theorem ValueAt.array_ofView {α : Type} [LeanRepr α] [LeanRepr.Local α] {xs : Array α}
+    (ws : List Nat) (hl : ws.length = xs.size)
+    (hok : ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size))
+    (hsz : WordAt view (p + Layout.offSize) xs.size)
+    (hws : WordsAt view (p + Layout.arrayDataOff) ws) (H₀ : LeanHeap)
+    (hel : ∀ i (hw : i < ws.length) (hx : i < xs.size),
+      EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i])
+    (hword : ∀ w ∈ ws, (IsScalar w ∧ w < 2 ^ 64) ∨ H₀.Live w)
+    (hdisA : ∀ a o, Reachable H₀ (· ∈ ws) a → H₀ a = some o →
+      a + o.extent ≤ p ∨ p + (Layout.arrayDataOff + 8 * xs.size) ≤ a) :
+    p ⇝[view] xs :=
+  IsArray.ofView ws hl hok hsz hws H₀ hel hword hdisA
+
+/-- The empty array of any element type, from its `m_size` of 0. -/
+theorem ValueAt.arrayEmpty_ofView {α : Type} [LeanRepr α]
+    (hok : ObjAddrOK p Layout.arrayDataOff) (hsz : WordAt view (p + Layout.offSize) 0) :
+    p ⇝[view] (#[] : Array α) :=
+  IsArray.ofView_empty hok hsz
 
 set_option linter.unusedSimpArgs false in
 /-- A view holding a box's payload word `v` at `p + 8` sees a heap
