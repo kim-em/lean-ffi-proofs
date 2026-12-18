@@ -21,7 +21,8 @@ None yet.
   package `c/` (`leanffi_c`, library `LeanFFIC`), requiring `core` by its
   path in this repository and `lean-c-frontend` by commit (see *Open
   items*, *Deviations*). The header lock: one manifest, `c/csrc/lean.json` (GNU C17,
-  `-DNDEBUG`, x86_64-linux; roots: the toolchain's `include`, the
+  `-DNDEBUG`, x86_64-linux, rejecting the profile class `bit-field-type`
+  as `verified_extern`'s manifests do; roots: the toolchain's `include`, the
   frontend's own headers, the toolchain's Clang headers, and the host's
   C library headers as the machine root `usr`), with the expected
   records of its three primary files checked in (`c/csrc/lean.records/`),
@@ -168,23 +169,29 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend cafe32f (package
-    `LeanCFrontend`; lean-c-frontend #270, the kernel-friendly
-    `WellTyped` checker and its compositional entry, which includes
-    #255, kernel reduction of frozen ASTs, and #254, roots files), with
-    the same `hardwarefloat` revision as the compiler (030807f). The
-    compiler pins 521a0a90, 18 commits earlier,
-    without the toolchain's Clang headers (lean-c-frontend #213) that
-    `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
-    requires the compiler; the pins are made equal before it does.
+  - **The frontend pin.** `c` takes lean-c-frontend e6b879d (package
+    `LeanCFrontend`; lean-c-frontend #291, the commit `verified_extern`
+    is to take too, which includes #284, the predefined-macro set each
+    record hashes, #272, `inline_c`, #271, the header cache's bundled
+    headers only, the frontend's headers on disk and the manifest
+    locator, and #270, the
+    kernel-friendly `WellTyped` checker and its compositional entry,
+    with #255, kernel reduction of frozen ASTs, and #254, roots files),
+    with the same `hardwarefloat` revision as the compiler (030807f). The
+    compiler's main pins f8a2f9da (lean-verified-c-compiler #526, lean-c-frontend
+    #281), 6 commits earlier, which has the toolchain's Clang headers
+    (lean-c-frontend #213) that `lean.h`'s `<stdatomic.h>` uses; its
+    earlier pin, 521a0a90, 32 commits earlier, did not. PLAN.md allows
+    the difference until `c` requires the compiler; the pins are made
+    equal before it does.
   - **`core` by path.** `c` requires `leanffi_core` from `../core`,
     relative to `c/`: PLAN.md's one local-path exception.
   - **The dialect.** GNU C17, PLAN.md's header profile: the frontend's
     ISO modes act as `-pedantic-errors` and reject `lean.h`'s
     `LEAN_CASSERT(...);` at lean.h:155 (an extra `;`,
-    `parse.empty-declaration`). `verified_extern`'s clang facet, still
-    `-std=c11` (verified_extern `c/lakefile.lean`:125-126), is to move to
-    match.
+    `parse.empty-declaration`). `verified_extern`'s C backend (its
+    branch `c-backend`, verified_extern #18) compiles with `-std=gnu17`
+    too (`pinnedFlags`, `c/lakefile.lean`:178).
 - **The header lock's C library headers.** The records hash the host's
   glibc headers that `lean.h` reaches (34 files, through `<stdint.h>`,
   `<limits.h>`, `<math.h>` and `mimalloc.h`'s `<assert.h>`), recorded on
