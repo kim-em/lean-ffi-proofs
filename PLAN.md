@@ -364,7 +364,11 @@ is, not how much of it remains.
     the file. CI provisions the same transitive glibc header tree that
     `lean-verified-c-compiler` milestone 14 pins (from a package pinned
     by hash), so the recorded bytes stay available after a runner
-    update. The profile is pinned in CI: GNU C17 (`gnu17`), `-DNDEBUG`,
+    update. Until that tree is published, the frontend-only checks (the
+    header lock, the `include_c` fixtures, the `lean.h` elaboration test)
+    may use an interim tree: the glibc headers of a container image pinned
+    by digest. Milestone 2 and everything that feeds the compiler use the
+    shared tree. The profile is pinned in CI: GNU C17 (`gnu17`), `-DNDEBUG`,
     the target, and the include roots. The pinned `lean.h` is not
     strictly conforming C17 (`LEAN_CASSERT(...);` at `lean.h`:155
     leaves a stray `;` at file scope), and the frontend's strict `c17`
@@ -922,8 +926,10 @@ milestone named.
   (the header lock, the fixtures embedded with `include_c`, the `lean.h`
   elaboration test) wait only on the published part of `lean-c-frontend`
   milestone 16 (`include_c`, the header lock, and #213's support for the
-  toolchain's Clang headers). #200's frozen `systemFiles` and
-  `elaboratePinned` stay prerequisites of the checked intake only. The
+  toolchain's Clang headers). #200's occurrence-keyed `systemFiles`
+  gates the scalar proofs (the `FrozenUnits` slice witness, at both
+  levels); its `elaboratePinned` serves the compiler's pinned-source
+  replay, which only the `lvcc` level needs. The
   rest also wait on the C-level part of compiler milestone 14
   (`CImplements`, `CallInTotal` and `c_exec`, which
   kim-em/lean-verified-c-compiler#261 asks to be published before
