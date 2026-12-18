@@ -6,7 +6,7 @@ import LeanFFIC.LeanH
 import LeanCFrontend.Check.Parts
 
 /-! Part 5 of the proof that `LeanFFIC.leanH` (`csrc/src/lean_h.c`) is well
-typed (`LeanFFICTests.WellTyped`): its functions 1280 to 1503, in chunks
+typed (`LeanFFICTests.WellTyped`): its functions 1280 to 1502, in chunks
 of 32, each a `decide +kernel`. -/
 
 namespace LeanFFICTests.WellTyped.LeanH.Part5
