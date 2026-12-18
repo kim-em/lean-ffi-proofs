@@ -857,7 +857,7 @@ keeps its tag, `m_other` and references, and the heaps and counts are
 explicit enough for `simp` and `omega`. No manual arithmetic is needed:
 it applies `rcBalanced_of_reshape_arith` and closes every side
 condition. -/
-syntax "rc_balance" (" freed " "[" term,* "]")? (" new " "[" term,* "]")? : tactic
+syntax "rc_balance" (&" freed " "[" term,* "]")? (&" new " "[" term,* "]")? : tactic
 
 macro_rules
   | `(tactic| rc_balance) => `(tactic| rc_balance freed [] new [])
