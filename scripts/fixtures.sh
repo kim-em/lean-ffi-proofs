@@ -5,9 +5,11 @@
 # Init and Lean libraries), run the dumper, and check its dump with
 # `fixturecheck`. Then check that `fixturecheck` rejects corrupted dumps.
 #
-# The host C compiler ($CC, default cc) compiles, with C17 and -DNDEBUG
-# as externs are compiled. This is deliberate: the toolchain's bundled
-# clang has no libc headers, and the C a downstream project compiles
+# The host C compiler ($CC, default cc) compiles, with GNU C17 (the
+# extern profile's dialect, PLAN.md) and -DNDEBUG. This is host-compiler
+# coverage, not the clang-profile layout check of PLAN.md *Testing*
+# (which needs CC=clang and verified_extern's facet flags). Deliberate:
+# the toolchain's bundled clang has no libc headers, and the C a downstream project compiles
 # against lean.h is compiled by its own host compiler too. The layout
 # facts checked (offsets, header bit-fields, sizes) are the x86-64 and
 # AArch64 System V ABI's, which every supported compiler shares.
@@ -125,8 +127,8 @@ cmp -s "$work/Values.c" "$work/mut-wrap/Values.c" && { echo "fixtures self-test:
 if python3 -I "$work/sizes.py" "$work/mut-wrap" >/dev/null; then
   echo "fixtures self-test: a wrong return type of lean_fx_meters_raw was not reported"; exit 1
 fi
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"
 "$tc/bin/leanc" "$work/dump.o" "$work/Values.o" -o "$work/dump"
 "$work/dump" "$work" > "$work/dump.txt"
 lake build fixturecheck >/dev/null
@@ -201,7 +203,7 @@ for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign;
   fi
 done
 # The contract fixtures: runtime calls against the contracts.
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
 "$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts"
 # The copies need LEAN_ABORT_ON_NONLINEAR unset (PLAN.md, *The trust story*).
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts" > "$work/contracts.txt"
@@ -386,7 +388,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
 done
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_RAWSLOT -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-raw.o"
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_RAWSLOT -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-raw.o"
 "$tc/bin/leanc" "$work/contracts-raw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-raw"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-raw" > "$work/contracts-raw.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self-test: the raw-slot mutation changed nothing"; exit 1; }
@@ -396,7 +398,7 @@ fi
 # A product that is its operand (lean_nat_big_mul(1, 2^64) returning the
 # operand with one more reference, a sharing its contract does not allow)
 # must be reported: the dumper recognizes the operand by its address.
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_SHARE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sh.o"
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_SHARE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sh.o"
 "$tc/bin/leanc" "$work/contracts-sh.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-sh"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sh" > "$work/contracts-sh.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-sh.txt" && { echo "contracts self-test: the sharing mutation changed nothing"; exit 1; }
@@ -404,7 +406,7 @@ if .lake/build/bin/contractcheck "$work/contracts-sh.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a product that is its operand was not reported"; exit 1
 fi
 # apfrees without its allocation-order guard must fail its synthetic test.
-"$cc" -std=c17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
 "$tc/bin/leanc" "$work/contracts-ng.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ng"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ng" > "$work/contracts-ng.txt"
 if .lake/build/bin/contractcheck "$work/contracts-ng.txt" >/dev/null 2>&1; then
