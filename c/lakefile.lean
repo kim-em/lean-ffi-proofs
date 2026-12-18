@@ -15,12 +15,13 @@ package leanffi_c where
 -- The sibling package, in this repository.
 require leanffi_core from "../core"
 
--- At lean-c-frontend #270 (the checker in the kernel in parts, after #255,
--- kernel reduction of frozen ASTs), not at the commit
+-- At lean-c-frontend #272 (`inline_c`, after #271: the header cache,
+-- the frontend's headers on disk, the manifest locator; and #270, the
+-- checker in the kernel in parts), not at the commit
 -- lean-verified-c-compiler pins, which predates milestone 16 (STATUS.md,
 -- *Open items*).
 require LeanCFrontend from git
-  "https://github.com/kim-em/lean-c-frontend" @ "cafe32fce796be762f5aa47c37b692d76d5637a0"
+  "https://github.com/kim-em/lean-c-frontend" @ "e29a7060c88255cdca0d8e051db98234b5878ad7"
 
 /-- The header lock (PLAN.md, *The packages*, `c`, *Header lock*; the
 frontend's docs/INTERFACE.md, *Embedding C in Lean*, *Rebuilds*): the

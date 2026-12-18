@@ -21,7 +21,8 @@ None yet.
   package `c/` (`leanffi_c`, library `LeanFFIC`), requiring `core` by its
   path in this repository and `lean-c-frontend` by commit (see *Open
   items*, *Deviations*). The header lock: one manifest, `c/csrc/lean.json` (GNU C17,
-  `-DNDEBUG`, x86_64-linux; roots: the toolchain's `include`, the
+  `-DNDEBUG`, x86_64-linux, rejecting the profile class `bit-field-type`
+  as `verified_extern`'s manifests do; roots: the toolchain's `include`, the
   frontend's own headers, the toolchain's Clang headers, and the host's
   C library headers as the machine root `usr`), with the expected
   records of its three primary files checked in (`c/csrc/lean.records/`),
@@ -168,12 +169,14 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend cafe32f (package
-    `LeanCFrontend`; lean-c-frontend #270, the kernel-friendly
-    `WellTyped` checker and its compositional entry, which includes
-    #255, kernel reduction of frozen ASTs, and #254, roots files), with
-    the same `hardwarefloat` revision as the compiler (030807f). The
-    compiler pins 521a0a90, 18 commits earlier,
+  - **The frontend pin.** `c` takes lean-c-frontend e29a706 (package
+    `LeanCFrontend`; lean-c-frontend #272, `inline_c`, which includes
+    #271, the header cache's bundled headers only, the frontend's
+    headers on disk and the manifest locator, and #270, the
+    kernel-friendly `WellTyped` checker and its compositional entry,
+    with #255, kernel reduction of frozen ASTs, and #254, roots files),
+    with the same `hardwarefloat` revision as the compiler (030807f). The
+    compiler pins 521a0a90, 20 commits earlier,
     without the toolchain's Clang headers (lean-c-frontend #213) that
     `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
     requires the compiler; the pins are made equal before it does.
