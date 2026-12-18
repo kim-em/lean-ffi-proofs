@@ -71,7 +71,7 @@ None yet.
   prototypes and read accessors above. Its second half, that the layout
   lemmas still hold, comes with those lemmas (milestone 2). Its record
   uses the frontend's default `math.h` wrapper, not the minimal wrapper
-  milestone 2's profile pins, which is still a request to the frontend.
+  milestone 2's profile pins, requested as kim-em/lean-c-frontend#296.
 - **Milestone 2, `core`:** `Encodes` over an abstract byte reader;
   `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
   `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
@@ -227,6 +227,12 @@ None yet.
   `LeanCImplements.link` and `.transport`, and the exit's proofs for the
   two fixtures wait on them; so does `c`'s requirement of the compiler,
   which also needs the frontend pins reconciled (*Open items*).
+- **`c` package, milestone 2:** the minimal `math.h` wrapper profile
+  (`isnan` and `signbit` only, as pragma-free helpers that test the
+  bits), requested as kim-em/lean-c-frontend#296. The full-header intake
+  of `lean.h` waits on it. verified_extern keeps the elementwise builtins
+  on for its own units until it lands, so until then those units' frozen
+  ASTs don't line up with ours.
 - **`c` package:** `lean-c-frontend` milestone 16 (kim-em/lean-c-frontend#225:
   `include_c`, pinned environments, the frozen AST, typedef names; and
   declaration provenance, kim-em/lean-c-frontend#194) is published and
