@@ -36,11 +36,14 @@ None yet.
   (`c/csrc/src/siphash13.c`, `fnv1a.c`), frozen by `include_c`
   (`LeanFFIC.Fixtures.SipHash.unit`, `Fnv1a.unit`), with their Lean
   definitions (`siphash13`, `fnv1aWord`) checked on published vectors;
-  tests that each frozen AST defines exactly its symbol with external
+  theorems, decided by kernel reduction of the frozen literals (`decide
+  +kernel`, lean-c-frontend #255; no `native_decide`), that each frozen
+  AST defines exactly its symbol with external
   linkage (no other function or object, tentative definitions included),
   with its `uint64_t` prototype and a body, declares `lean.h`'s runtime
   prototypes with independently stated types and no definition, and
-  defines its read accessors; the C itself, compiled by the host `cc` against the
+  defines its read accessors, with no diagnostic, all three units
+  reading the same `lean.h` (each well under 2 s in the kernel); the C itself, compiled by the host `cc` against the
   toolchain's `lean.h` and run on 2090 inputs, which `scalarcheck`
   regenerates in Lean, agrees with the Lean definitions
   (`scripts/c-fixtures.sh`, with self-tests). The axiom check
@@ -156,9 +159,10 @@ None yet.
   between threads (PLAN.md's open item on the ledger's transfer
   entries).
 - **Deviations PLAN.md states (decision 13, PR #22):**
-  - **The frontend pin.** `c` takes lean-c-frontend f75e0a4 (package
-    `LeanCFrontend`), with the same `hardwarefloat` revision as the
-    compiler (030807f). The compiler pins 521a0a90, 7 commits earlier,
+  - **The frontend pin.** `c` takes lean-c-frontend 79b27d3 (package
+    `LeanCFrontend`; lean-c-frontend #255, kernel reduction of frozen
+    ASTs, which includes #254, roots files), with the same `hardwarefloat` revision as the
+    compiler (030807f). The compiler pins 521a0a90, 10 commits earlier,
     without the toolchain's Clang headers (lean-c-frontend #213) that
     `lean.h`'s `<stdatomic.h>` uses. PLAN.md allows this until `c`
     requires the compiler; the pins are made equal before it does.
@@ -180,8 +184,17 @@ None yet.
   pin (PLAN.md, *Header profile*). On another host, `include_c` reports
   the first header that differs. The local binding of the root `usr`
   (`c/csrc/lean.local.json`) is not checked in; `scripts/check-c.sh`
-  writes it. A package that requires `leanffi_c` needs that binding in
-  `leanffi_c`'s checkout too.
+  writes it. A package that requires `leanffi_c` binds it from its own
+  directory, with a roots file `cfrontend-roots.local.json` (lean-c-frontend
+  #252, from #254), or with that binding in `leanffi_c`'s checkout.
+- **`WellTyped` of the frozen ASTs** (PLAN.md, milestone 1: `FrozenUnits`
+  carries it at both levels) is not proved yet. By the frontend's checker
+  in the kernel (`Check.wellTyped_of_isOk (by decide +kernel)`, #255) the
+  proof checks, but takes 101 s and 21.3 GB for `Fnv1a.unit` and 105 s and
+  21.6 GB for `SipHash.unit` (each unit has `lean.h`'s 1531 functions, 650
+  of them with bodies), past this repository's budget for a proof in the
+  build (about 60 s and 8 GB), so it has not landed. Its cost is the
+  frontend's checker's in the kernel; not yet raised with the frontend.
 
 ## Waiting on
 

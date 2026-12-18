@@ -14,8 +14,16 @@
 # c/csrc/lean.local.json, which is not checked in: written here, to
 # $LEANFFI_C_USR_INCLUDE (default /usr/include), unless it exists. The
 # records hash those headers, so another host's headers are a drift,
-# reported naming the file.
+# reported naming the file. The frontend also reads a roots file
+# `cfrontend-roots.local.json` (in c/ here, or in the root package of a
+# workspace that requires `leanffi_c`) and the one $CFRONTEND_ROOTS names
+# (lean-c-frontend #252, docs/INTERFACE.md, *Pinned environments*). The
+# variable is unset here, since Lake's sandbox does not pass it on to
+# `include_c` either, and the self-test's copy leaves c/'s roots file out,
+# as it leaves the local binding out. A roots file in c/ that binds `usr`
+# elsewhere is an ambiguous binding, an error of the replay and the build.
 set -euo pipefail
+unset CFRONTEND_ROOTS
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/c"
 # The artifact cache (on unless the caller turned it off), so the lock
@@ -59,7 +67,7 @@ work=$(mktemp -d -p /var/tmp lean-ffi-c-lock.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 usr=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["roots"]["usr"])' "$binding")
 mkdir -p "$work/ws"
-(cd "$root" && tar -c --exclude=.lake --exclude="c/$binding" core c | tar -x -C "$work/ws")
+(cd "$root" && tar -c --exclude=.lake --exclude="c/$binding" --exclude=c/cfrontend-roots.local.json core c | tar -x -C "$work/ws")
 mkdir -p "$work/ws/c/.lake/packages"
 for d in .lake/packages/*/; do
   (cd "$d" && tar -c --exclude=./.lake .) | (mkdir -p "$work/ws/c/$d" && tar -x -C "$work/ws/c/$d")
