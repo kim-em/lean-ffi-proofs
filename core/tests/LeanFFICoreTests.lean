@@ -9,6 +9,7 @@ import LeanFFICoreTests.DeriveTypes
 import LeanFFICoreTests.Derive
 import LeanFFICoreTests.DeriveModule
 import LeanFFICoreTests.View
+import LeanFFICoreTests.PointsTo
 import LeanFFICoreTests.Ownership
 import LeanFFICoreTests.BigNum
 import LeanFFICoreTests.Closure
