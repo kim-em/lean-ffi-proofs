@@ -16,11 +16,13 @@ def actW (d : FunctionDecl) (P : Nat) : Act := (Act.start 0 d fBody).bind "w" P
 
 /-- **What the body reaches**: a return of `x` to `stk`, in an activation
 of the same function, in a memory that, once the return frees its
-scopes, is well formed, closed if the entry memory `m` was, and records
-constraints about allocated blocks only (`ConsBelow`). -/
+scopes, is well formed, closed if the entry memory `m` was, records
+constraints about allocated blocks only (`ConsBelow`), and agrees with
+`m` (`Agree`: `m`'s blocks as they were). -/
 def FnvPost (m : Mem) (a : Act) (stk : List Frame) (x : Int) (st : State) : Prop :=
   ∃ (k : Cont) (a₁ : Act) (M : Mem), st = .ret (.int x) k a₁ stk M ∧ a₁.fn = a.fn ∧ a₁.unit = a.unit ∧
-    MInv (M.freeAll k.scopes) ∧ (m.EnvClosed → (M.freeAll k.scopes).EnvClosed) ∧ ConsBelow (M.freeAll k.scopes)
+    MInv (M.freeAll k.scopes) ∧ (m.EnvClosed → (M.freeAll k.scopes).EnvClosed) ∧ ConsBelow (M.freeAll k.scopes) ∧
+    Agree m (M.freeAll k.scopes)
 
 /-- The memory obligations at the return: the loop's memory, with `i`
 freed and then `h` and `w`. -/
@@ -28,7 +30,7 @@ theorem final_ok {m₁ M0 : Mem} {P : Nat} (hw : MInv m₁) (hcb : ConsBelow m�
     (hwM0 : MInv M0) (hag : Agree m₁ M0) (hn : M0.next = P + 3) (hcW : CellAt M0 P 8 8) (hcH : CellAt M0 (P + 1) 8 8)
     (hcI : CellAt M0 (P + 2) 4 4) (X Y : Int) :
     let G := ((storeMem (storeMem M0 (P + 1) 8 X) (P + 2) 4 Y).freeAll [P + 2]).freeAll [P + 1, P]
-    MInv G ∧ (m₁.EnvClosed → G.EnvClosed) ∧ ConsBelow G := by
+    MInv G ∧ (m₁.EnvClosed → G.EnvClosed) ∧ ConsBelow G ∧ Agree m₁ G := by
   intro G
   have hcH' : CellAt (storeMem M0 (P + 1) 8 X) (P + 1) 8 8 := cellAt_storeMem hcH
   have hF' : MInv (storeMem (storeMem M0 (P + 1) 8 X) (P + 2) 4 Y) :=
@@ -49,7 +51,7 @@ theorem final_ok {m₁ M0 : Mem} {P : Nat} (hw : MInv m₁) (hcb : ConsBelow m�
     refine ((hag.storeMem (by bomega)).storeMem (by bomega)).freeAll ?_
     intro b hb; simp only [List.mem_cons, List.not_mem_nil, or_false] at hb; bomega
   have hwG : MInv G := hG ▸ (VerifiedCC.Proof.CStep.freeAll_pres _ hF' hld).1
-  refine ⟨hwG, fun hc => envClosed_of_agree hag' hw hc ?_, hcb.agree hag'⟩
+  refine ⟨hwG, fun hc => envClosed_of_agree hag' hw hc ?_, hcb.agree hag', hag'⟩
   rw [hG]
   refine freeAll_dead hF' fun b hb hnb => ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hnb

@@ -13,6 +13,7 @@ room).
 import LffiBridge.Examples.Fnv1aBody
 import LffiBridge.BridgeInv
 import LffiBridge.Statement
+import LffiBridge.Logic.FnBlocks
 
 namespace LffiBridge.Examples.Fnv1a
 
@@ -51,8 +52,27 @@ theorem fnv_impl_at (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) 
   intro stk m log fa args ops m₁ m₂ vs a' m₃ bs _ hw hc hcb _ hpre hd hb
   obtain ⟨w, rfl, hE⟩ := fnv_body us pr E d stk log fa args ops m₁ m₂ vs a' m₃ bs hw hcb hd hb
   refine hE.mono ?_
-  rintro _ ⟨k, a₁, M, rfl, hfn, hun, hwF, hcF, hcbF⟩
+  rintro _ ⟨k, a₁, M, rfl, hfn, hun, hwF, hcF, hcbF, -⟩
   exact ⟨_, k, a₁, M, rfl, hfn, hun, hwF, hcF hc, hcbF, fun _ => by
+    rw [abiInt_u64]; exact hpost _ w hpre rfl _ _⟩
+
+/-- `fnv_impl_at`, relative to `ConsBelowFn` (`LffiBridge/Logic/FnBlocks.lean`):
+the body adds and frees blocks of its own only (`Agree`), so it keeps the
+units' function blocks. -/
+theorem fnv_impl_at_fn (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec) (spec : CallSpec)
+    (hpost : ∀ ent (w : BitVec 64), spec.pre ent → ent.args = [.mk 64 w] → ∀ mf tr,
+      spec.post ent (some (.mk 64 (fnv1aWord (.ofBitVec w)).toBitVec)) mf tr)
+    (d : FunctionDecl) (hty : d.type = fType) (hsym : d.symbol = "lffi_fnv1a_word") (hnoret : d.noreturn = false)
+    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(0, d)])
+    (hdefs : Linked.funDefs ⟨T, us, pr⟩ fSym = [(0, d, fBody)]) :
+    CImplementsFrom ⟨T, us, pr⟩ E (fun m => m.EnvClosed ∧ ConsBelowFn ⟨T, us, pr⟩ m) fSym spec := by
+  refine LffiBridge.cImplementsFrom_of_exec (u := 0) (body := fBody) (n := 8) hdefs rfl
+    ⟨fnv_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
+  intro stk m log fa args ops m₁ m₂ vs a' m₃ bs _ hw hc hcb _ hpre hd hb
+  obtain ⟨w, rfl, hE⟩ := fnv_body us pr E d stk log fa args ops m₁ m₂ vs a' m₃ bs hw hcb.1 hd hb
+  refine hE.mono ?_
+  rintro _ ⟨k, a₁, M, rfl, hfn, hun, hwF, hcF, hcbF, hag⟩
+  exact ⟨_, k, a₁, M, rfl, hfn, hun, hwF, hcF hc, ⟨hcbF, hcb.2.agree hw hag⟩, fun _ => by
     rw [abiInt_u64]; exact hpost _ w hpre rfl _ _⟩
 
 end LffiBridge.Examples.Fnv1a
@@ -92,5 +112,16 @@ theorem lffi_fnv1a_word_leanCImplementsFrom :
     decide +kernel
   · exact fnv_impl_at _ _ _ _ (fun ent w _ hargs mf tr => of_fnv_post ent w hargs mf tr)
       ((intake Fnv1a.unit).1.functions[0]!) rfl rfl rfl rfl rfl
+
+/-- **`lffi_fnv1a_word` implements `fnv1aWord` for a Lean caller,
+relative to `ConsBelowFn`**: `lffi_fnv1a_word_leanCImplementsFrom` with
+the invariant the SipHash statement takes (the units' function blocks
+too, `LffiBridge/Logic/FnBlocks.lean`). -/
+theorem lffi_fnv1a_word_leanCImplementsFrom_fn :
+    LeanCImplementsFrom (LffiBridge.Logic.ConsBelowFn (linkOf [Fnv1a.unit])) [Fnv1a.unit] "lffi_fnv1a_word"
+      (LeanFnSpec.of ⟨[.uint64], .uint64⟩ fnv1aWord) := by
+  refine ⟨lffi_fnv1a_word_leanCImplementsFrom.1, lffi_fnv1a_word_leanCImplementsFrom.2.1, fun area _ => ?_⟩
+  exact fnv_impl_at_fn _ _ _ _ (fun ent w _ hargs mf tr => of_fnv_post ent w hargs mf tr)
+    ((intake Fnv1a.unit).1.functions[0]!) rfl rfl rfl rfl rfl
 
 end LffiBridge.Examples.Fnv1aStatement

@@ -296,6 +296,82 @@ unit's definition must be `noncomputable` (otherwise `maxRecDepth`). A
 proof against it would redo that in every check, so the statement is
 proved for the stdint copy.
 
+## Internal calls: the function-block obstruction (`Logic/FnBlocks.lean`, `Examples/NoFnBlock.lean`)
+
+A body that calls a function of the units needs more than `ConsBelow`.
+A call `f(…)` evaluates the designator to the block `f`'s name resolves
+to (`refBlock`, `Linked.resolve`), and `CallStep.internal` needs a live
+function block of `f` there. No premise of `CImplementsFrom` (`MInv`,
+`EnvClosed`, the invariant, `SymAddr`, `CallAdmits`) says where the
+units' other functions are. `Examples/NoFnBlock.lean` builds an entry
+memory for `lffi_siphash13` that meets all of them, with `ConsBelow`,
+but has no block where `lffi_rotl` resolves (`noFnMem_summary`), and
+proves that the first call `v1 = lffi_rotl(v1, 13)`, in every memory
+that agrees with it, steps only to `.wrong` (`first_call_wrong`, from
+`assignCall_wrong`). Its module doc gives the run from the entry to that
+call. So plain `CImplements`, and `CImplementsFrom` under `ConsBelow`, is
+false for any function that makes an internal call (a second instance
+of lvcc #799).
+
+The interim invariant (decision 18) is `ConsBelowFn L m := ConsBelow m ∧
+FnBlocks L m`, where `FnBlocks L m` says that every symbol with a
+definition in unit `u` has a live `.function (some u) name` block at the
+block it resolves to. `FnBlocks.agree` keeps it across a body that only
+adds, stores to and frees blocks of its own (`Agree`).
+`lffi_fnv1a_word_leanCImplementsFrom_fn` restates FNV-1a under
+`ConsBelowFn`. A general implication from the `ConsBelow` statement does
+not hold: `KeepsInv` asks the stronger invariant to be re-established,
+which needs the body's `Agree`.
+
+## Internal-call rules (`Logic/Calls/`)
+
+Backported from lvcc branch `sample-theorems-fib`
+(`TrackerTheorems/Logic/{Call,Call1,FnDecay,Nodes,Measure,Shape,Cond}.lean`),
+namespace `VerifiedCC.Logic`, adapted to `00d3b2ff` (no
+`EnvSpec.PreTrue`, no `Step.callPreUB`): `exec_calls` (the cut rule for
+an expression with calls), `step_calls`, `callStep_internal`,
+`exec_retInternal`, the function-designator forms (`FnF`), `Call1`.
+Added here:
+
+- `Call2.lean`: `f(e₁, e₂)` with pure arguments, up to the call ready to
+  be made (`Call2`, `ready2`).
+- `AssignCall.lean`: `x = f(e₁, e₂)` for an integer variable `x`
+  (`AsgL`, `AC`). `exec_assignCall` runs it, the call taken as a premise,
+  then the store, direct or deferred.
+- `AssignInternal.lean`: `assignCall_internal`, that premise for a
+  function of the units, from a specification of its body;
+  `assignCall_wrong`, the undefined call when the designator's block
+  holds no function.
+
+## SipHash-1-3 (`Examples/SipHash*.lean`)
+
+```lean
+theorem lffi_siphash13_leanCImplementsFrom :
+    LeanCImplementsFrom (LffiBridge.Logic.ConsBelowFn (linkOf [SipHash.unit])) [SipHash.unit] "lffi_siphash13"
+      (LeanFnSpec.of ⟨[.uint64, .uint64, .uint64], .uint64⟩ siphash13)
+```
+
+- `SipHash.lean` copies `LeanFFIC.Fixtures.SipHash` (`siphash13`) and
+  takes the unit from `c/src/siphash13_stdint.c` (the fixture with
+  `<stdint.h>` for `<lean/lean.h>`). `#guard`s check the hand-written
+  ASTs of `lffi_rotl` and `lffi_siphash13`, the five rounds' positions
+  included.
+- `SipHashRotl.lean`, `rotl_spec`: `lffi_rotl`'s body, from parameters
+  bound to `x` and `13 ≤ b ≤ 32`, returns `rotl x b` and leaves the
+  caller's memory as it was (`RotlPost`). It is proved once and used at
+  all 30 call sites.
+- `SipHashStmts.lean`: each statement form once, over an abstract memory
+  `SM` (the eight objects as cells holding words `V 0`…`V 7`):
+  `st_cmpV`, `st_cmpFF`, `st_initXor`, `st_initB`, and `st_callS` (through
+  `exec_assignCall`, `assignCall_internal` and `rotl_spec`).
+- `SipHashRound.lean`, `st_round`: one `LFFI_SIPROUND` at any positions,
+  used for all five.
+- `SipHashBody.lean`, `sip_body`: parameters, locals, the sixteen
+  statements, the return.
+- `SipHashStatement.lean`: `sip_impl_at` (any x86-64 link where the two
+  functions are as in the unit), then the statement, by `rfl` and
+  `decide +kernel` for the intake.
+
 ## What is not covered
 
 - Results that are not integers: float, pointer, `void`, or aggregate
@@ -303,9 +379,12 @@ proved for the stdint copy.
   only for `.int` values.
 - `CImplements` itself for bodies with locals (see the room obstruction
   above): `LeanCImplementsFrom ConsBelow` is proved instead.
-- Bodies that call functions, external or internal (SipHash's static
-  `lffi_rotl`), or that run callbacks. `Exec` is silent-only, and the bridge assumes no events
-  between `callIn` and `retOut`.
+- `CImplements`, or `CImplementsFrom` under `ConsBelow`, for bodies
+  that call a function of the units (see the function-block obstruction
+  above): `ConsBelowFn` is proved instead. Internal calls are covered
+  for `x = f(e₁, e₂)` with pure arguments and an integer variable `x`.
+- Bodies that call external functions, or that run callbacks. The
+  bridge assumes no events between `callIn` and `retOut`.
 - Volatile parameters (`hasVolParam body = false`) and functions with
   several definitions of the symbol.
 - The in-Lean parse (`Syntax.parseTextFull`) does not preprocess
