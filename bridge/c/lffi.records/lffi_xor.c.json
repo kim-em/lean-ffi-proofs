@@ -1,0 +1,10 @@
+{"format":"cfrontend/record","version":1,"manifest":"7ab8a4a51338aa260258f37d77dbc680a6d72aa3b3813b2160b0d954fcbf4dd0","main":"src/lffi_xor.c","predefines":"18113b18a3d247604c5644bc56f269d492461003b36af6d6377d8c0d32d4c51c","events":[
+{"read":"src/lffi_xor.c","sha256":"1204e10ac63519ea5fd4dc2ff05c369d8faea5c2c94a19c1464a19f4114f0388"},
+{"identity":"src/lffi_xor.c","canonical":"src/lffi_xor.c"},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":2,"found":null}
+]}

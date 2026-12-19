@@ -1,0 +1,5 @@
+{"format":"cfrontend/manifest","version":1,"target":"x86_64-linux","dialect":"gnu17",
+ "roots":[{"name":"src","package":"src","search":false},
+          {"name":"frontend"},
+          {"name":"clang","system":true,"toolchain":"include/clang"}],
+ "source":"src"}
