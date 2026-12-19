@@ -9,7 +9,7 @@ prints them.
 
 ```
 lake build                 # about 3 s once the dependencies are cached
-lake lean Axioms.lean      # #print axioms for the six results
+lake lean Axioms.lean      # #print axioms for the twelve results
 ```
 
 ## The theorems (`LffiBridge/Bridge.lean`)
@@ -66,6 +66,122 @@ The bridge itself handles:
   `lean-cfront-embed update`), then `Slice.intake` (a `#guard` checks it
   rejects nothing), then `VerifiedCC.Main.srcOf Target.x86_64_linux`.
   `lffi_xor_included_spec` is `xor_spec_at … dXc rfl rfl rfl rfl rfl`.
+
+## The statement layer (`LffiBridge/Statement.lean`)
+
+A draft of milestone 1's `LeanCImplements` (PLAN.md, *The statement*;
+decision 18), in namespace `LeanFFI`, written as it will go into the `c`
+package once lvcc repins its frontend (lvcc #728). It needs core's
+scalar `LeanRepr` and `AbiVal`, so this project now requires `../core`.
+
+```lean
+inductive LeanTy | uint8 | uint16 | uint32 | uint64 | usize | bool | float
+structure LeanSig where
+  args : List LeanTy
+  res : LeanTy
+@[reducible] def LeanSig.Fn (sig : LeanSig) : Type       -- curried: ⟨[.uint64], .uint64⟩.Fn = UInt64 → UInt64
+
+structure LeanFnSpec where
+  own : List Own × Own
+  Pre : List AbiVal → LeanHeap → Prop
+  Spec : List AbiVal → LeanHeap → Option AbiVal → LeanHeap → Prop
+  ends : List VerifiedCC.C.Event → Prop
+
+def LeanFnSpec.of (sig : LeanSig) (f : sig.Fn) : LeanFnSpec
+def LeanFnSpec.toCSpec (s : LeanFnSpec) : VerifiedCC.C.CallSpec
+def LeanEnv (area : Nat → Prop) (admitted : List (String × LeanFnSpec)) : VerifiedCC.C.EnvSpec
+def LeanCImplements (units : List LeanCFrontend.Embed.Included) (sym : String) (spec : LeanFnSpec) : Prop :=
+  (∀ u ∈ units, (intake u).2 = #[]) ∧ Defined (linkOf units) sym ∧
+    ∀ area, AreaAdmissible units area →
+      VerifiedCC.C.CImplements (linkOf units) (LeanEnv area [(sym, spec)]) ⟨none, sym⟩ spec.toCSpec
+```
+
+### Argument indices, for `verified_extern`'s decoder
+
+A binding is `LeanCImplements [u] "sym" (LeanFnSpec.of sig f)`.
+
+| Constant | Arity | Index (`getAppArgs`, from 0) |
+|---|---|---|
+| `LeanFFI.LeanCImplements` | 3, all explicit, no implicits | 0 `units`, 1 `sym` (a string literal), 2 `spec` |
+| `LeanFFI.LeanFnSpec.of` | 2, both explicit | 0 `sig`, 1 `f` |
+
+So `f` is `(e.getAppArgs[2]!).getAppArgs[1]!`, the second explicit
+argument of `of`, as in PLAN.md's `LeanFnSpec.of sig f`.
+`Examples/XorStatement.lean` checks this shape with `run_meta` against the
+proved theorem.
+
+### What the pieces say
+
+- `LeanTy.canon t : LeanRepr t.type` is core's built-in scalar instance.
+  It is a definition, not an instance, and `of` takes no instance
+  argument, so a custom `LeanRepr` cannot enter a spec built by `of`.
+- `of sig f`: `own` is all `.scalar`. `Pre vs H` says the `vs` represent
+  some Lean values `xs` (`LeanTy.ReprArgs`), each in its instance's domain.
+  `Spec vs H r H'` says that, for every such `xs`, `r = some v` with `v`
+  representing `LeanTy.Fn.apply f xs`. `ends` is `False`.
+- `toCSpec s`: `pre e` holds when `e.args = vs.map AbiVal.toC` with
+  `s.Pre vs .empty`. `post e r` holds when, for every such `vs`,
+  `r = r'.map AbiVal.toC` with `s.Spec vs .empty r' .empty`. `ends` is
+  `s.ends`, and `trap` is `False`. `AbiVal.toC` sends core's `u8`…`u64`
+  to `.mk 8`…`.mk 64`, `f32`/`f64` to `.sse 32`/`.sse 64`, and `obj w` to
+  `.mk 64`.
+- `LeanEnv area _`: every external function gets the `noCallback`
+  fallback, which forbids `callIn` responses. `imageArea` is `area` and
+  `topLevel` is `True`.
+- `intake u` is `Slice.intake` of `u.elaborated.program`, with system
+  headers `systemFiles u.record`. `linkOf units` is
+  `Main.srcOf Target.x86_64_linux` of the post-intake programs under
+  `Profile.base`.
+- `of_pre` and `of_post` unfold `(of sig f).toCSpec`. `of_post` is the
+  form a body proof meets: for each decoding of the arguments, give the
+  representation of `f xs` that the result is.
+- `of_covers` is coverage. For a signature of full domain, every entry
+  whose arguments represent Lean values meets `pre`. `LeanSig.fullDom`
+  proves that every milestone-1 signature has full domain.
+  `abiShape_repr` is the bit-level form: every `uintN_t` and every
+  `double` bit pattern, every NaN included, represents a value. That
+  excludes `Bool` (a `uint8_t` 2 represents nothing) and `USize`, because
+  Lean's logic leaves `System.Platform.numBits` open.
+
+### Deviations from PLAN.md
+
+These are interim, each tied to an lvcc issue. The module docstring has
+the details.
+
+1. **The 3-argument shape.** `cfg`, `Inv`, `reuses` and `others` are
+   fixed at milestone 1's only values. `area` is quantified inside the
+   definition, which folds in `LeanCImplementsAll`. The intake is a
+   conjunct, which folds in `FrozenUnits.intake`. `FrozenUnits.typed` is
+   left out.
+2. **Intake.** System headers are classified by a filename set read
+   from the record: files found by an angle-bracket `#include`,
+   `#include_next` or `#import`, other than the primary file. This
+   stands in for the occurrence-keyed `systemFiles` until lvcc #731.
+3. **`topLevel` is `True`**, until lvcc #237.
+4. **`AreaAdmissible` is `True`.** No milestone-1 C-level proof uses
+   the area.
+5. **`toCSpec` reads `Pre`/`Spec` at `LeanHeap.empty`**, since
+   `DecodesC` is milestone 2's.
+6. **`ends` takes the invocation's trace** (`List C.Event → Prop`, as
+   `C.CallSpec.ends` does), not a trace and a `ProcessEnd`.
+
+One addition goes beyond decision 18: the conjunct `Defined (linkOf
+units) sym`. Without it, a symbol the units do not define would satisfy
+the statement vacuously, because lvcc's `SymAddr` premise would fail.
+
+### The examples
+
+- `Examples/XorStatement.lean`, `lffi_xor_leanCImplements`:
+  `LeanCImplements [XorIncluded.unit] "lffi_xor" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ (fun x : UInt64 => x ^^^ 0x5555555555555555))`.
+  Intake and `Defined` hold by `rfl`. The rest is
+  `Xor.xor_impl_at` (`xor_spec_at` generalised over the spec) with
+  `of_xor_post`.
+- `Examples/XorNonVacuity.lean`, `not_leanCImplements_id`: the same unit
+  does not implement `fun x : UInt64 => x`. A concrete call in at 64,
+  with the argument 0, in `fnMem "lffi_xor"`, meets every premise of
+  `CImplements`. Its run, the call-in step then `exec_star` of
+  `Xor.xor_body` then the return step, returns `0x5555…`, which `post`
+  rules out.
 
 ## Recipe for another trivial scalar function
 

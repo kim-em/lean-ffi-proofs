@@ -106,30 +106,31 @@ theorem xor_bits (w : BitVec 64) :
       w ^^^ xorConst := by
   simp [xorConst]
 
-/-- **`lffi_xor` implements `xorSpec`**, in any x86-64 link whose only
-declaration of `lffi_xor` is a definition `d` (unit 0) of type `xType`,
-not `_Noreturn`, with this body (at any source positions `f`, `b`), with
-any other units and any profiles. -/
-theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
-    (d : FunctionDecl) (hty : d.type = xType) (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)])
-    (hdefs : Linked.funDefs ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d, xBodyAt f b)]) :
-    CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym xorSpec := by
-  have hnr : ¬ Linked.NoreturnFn ⟨Target.x86_64_linux, us, pr⟩ d := by
-    rintro (h | ⟨_, _, h, h'⟩)
-    · rw [hnoret] at h; cases h
-    · rw [hsym, show (⟨none, "lffi_xor"⟩ : Sym) = xSym from rfl, hdecls, List.mem_singleton] at h
-      subst h; rw [hnoret] at h'; cases h'
-  refine cImplements_of_exec_ret (u := 0) (body := xBodyAt f b) (n := 8) hdefs rfl
-    ⟨hnr, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
-  intro stk m log fa args ops m₁ m₂ vs a' m₃ bs _ _ _ _ _ hd hb
+/-- **The body of `lffi_xor`**, after its entry: the argument list is one
+`uint64_t` `w`, and every execution from the bound frame returns the
+integer whose ABI value is `w ^^^ xorConst`, in the memory just after
+binding. -/
+theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
+    (d : FunctionDecl) (stk : List Frame) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
+    (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId)
+    (hd : OfAbiList Target.x86_64_linux (Linked.comps ⟨Target.x86_64_linux, us, pr⟩ 0)
+      (Linked.enums ⟨Target.x86_64_linux, us, pr⟩ 0) m₁
+      ((xBodyAt f b).params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
+    (hb : BindParams ⟨Target.x86_64_linux, us, pr⟩ (Act.start 0 d (xBodyAt f b)) m₂ (xBodyAt f b).params.toList vs
+      a' m₃ bs) :
+    ∃ w : BitVec 64, args = [.mk 64 w] ∧
+      Exec ⟨Target.x86_64_linux, us, pr⟩ E (log ++ [.callIn fa args ops])
+        (fun st => ∃ (x : Int) (k : Cont), st = .ret (.int x) k a' (recordEv stk (.callIn fa args ops)) m₃ ∧
+          k.scopes = bs ∧ abiInt 8 x = .mk 64 (w ^^^ xorConst))
+        (.stmt (xBodyAt f b).body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops)) m₃) := by
   -- Decoding the argument: one `uint64_t`, `w`.
   change OfAbiList _ _ _ m₁ [.int .ulong] args m₂ vs at hd
   obtain _ | ⟨h1, h2⟩ := hd
   cases h2
   obtain _ | _ | _ | _ | _ | _ | _ | _ := h1
-  rename_i n w _ _ hsz _
+  rename_i n w _ _ hsz
   cases hsz
+  refine ⟨w, rfl, ?_⟩
   -- Binding the parameter: a cell of 8 bytes at `m₁.next` holding `w`.
   change BindParams _ _ m₁ [xParamAt f b] _ a' m₃ bs at hb
   cases hb
@@ -158,7 +159,7 @@ theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
     show Exec ⟨Target.x86_64_linux, us, pr⟩ E (log ++ [.callIn fa [.mk 64 w] ops])
       (fun st => ∃ (x : Int) (k : Cont), st = .ret (.int x) k ((Act.start 0 d (xBodyAt f b)).bind "x" m₁.next)
         (recordEv stk (.callIn fa [.mk 64 w] ops)) M ∧ k.scopes = [m₁.next] ∧
-        PostOf xorSpec ⟨log, [.mk 64 w], ops, m.envView⟩ (abiInt 8 x) (M.freeAll [m₁.next]))
+        abiInt 8 x = .mk 64 (@HXor.hXor (BitVec 64) (BitVec 64) (BitVec 64) _ w xorConst))
       (.stmt (xBodyAt f b).body (.endBlock [m₁.next] .stop) ((Act.start 0 d (xBodyAt f b)).bind "x" m₁.next)
         (recordEv stk (.callIn fa [.mk 64 w] ops)) M)
     have hv : pureVal ⟨⟨Target.x86_64_linux, us, pr⟩, (Act.start 0 d (xBodyAt f b)).bind "x" m₁.next⟩
@@ -173,11 +174,49 @@ theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
       rfl
     rw [show (xBodyAt f b).body = .block #[] #[.ret (some (xorEAt f b))] from rfl]
     c_exec
-    · refine .done ⟨_, _, rfl, rfl, fun _ => ⟨w, rfl, ?_⟩⟩
+    · refine .done ⟨_, _, rfl, rfl, ?_⟩
       rw [valOf_eq hv]
-      show some (AbiVal.mk 64 _) = some (AbiVal.mk 64 _)
-      congr 2
+      show AbiVal.mk 64 _ = AbiVal.mk 64 _
+      congr 1
       exact xor_bits w
+
+theorem xor_not_noreturn (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (d : FunctionDecl)
+    (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
+    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)]) :
+    ¬ Linked.NoreturnFn ⟨Target.x86_64_linux, us, pr⟩ d := by
+  rintro (h | ⟨_, _, h, h'⟩)
+  · rw [hnoret] at h; cases h
+  · rw [hsym, show (⟨none, "lffi_xor"⟩ : Sym) = xSym from rfl, hdecls, List.mem_singleton] at h
+    subst h; rw [hnoret] at h'; cases h'
+
+/-- **`lffi_xor` implements every specification its xor result meets**,
+in any x86-64 link whose only declaration of `lffi_xor` is a definition
+`d` (unit 0) of type `xType`, not `_Noreturn`, with this body (at any
+source positions `f`, `b`), with any other units and any profiles: a
+`spec` whose `post` holds of the result `w ^^^ xorConst` for an entry
+with the one argument `w` that meets `spec.pre`. -/
+theorem xor_impl_at (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
+    (spec : CallSpec)
+    (hpost : ∀ ent w, spec.pre ent → ent.args = [.mk 64 w] → ∀ mf tr, spec.post ent (some (.mk 64 (w ^^^ xorConst))) mf tr)
+    (d : FunctionDecl) (hty : d.type = xType) (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
+    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)])
+    (hdefs : Linked.funDefs ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d, xBodyAt f b)]) :
+    CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym spec := by
+  refine cImplements_of_exec_ret (u := 0) (body := xBodyAt f b) (n := 8) hdefs rfl
+    ⟨xor_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
+  intro stk m log fa args ops m₁ m₂ vs a' m₃ bs _ _ _ _ hpre hd hb
+  obtain ⟨w, rfl, hE⟩ := xor_body f b us pr E d stk log fa args ops m₁ m₂ vs a' m₃ bs hd hb
+  refine hE.mono ?_
+  rintro _ ⟨x, k, rfl, hk, hx⟩
+  exact ⟨x, k, rfl, hk, fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
+
+/-- **`lffi_xor` implements `xorSpec`**, in any such link (`xor_impl_at`). -/
+theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
+    (d : FunctionDecl) (hty : d.type = xType) (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
+    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)])
+    (hdefs : Linked.funDefs ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d, xBodyAt f b)]) :
+    CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym xorSpec :=
+  xor_impl_at f b us pr E xorSpec (fun _ w _ h _ _ => ⟨w, h, rfl⟩) d hty hsym hnoret hdecls hdefs
 
 /-- **`lffi_xor` implements `xorSpec`**, in the hand-built link. -/
 theorem lffi_xor_spec (E : EnvSpec) : CImplements LX E xSym xorSpec :=

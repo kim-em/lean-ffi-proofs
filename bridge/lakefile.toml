@@ -7,6 +7,12 @@ name = "verified-c-compiler"
 git = "https://github.com/kim-em/lean-verified-c-compiler"
 rev = "00d3b2ff50046cff0f56e0ec4a4b511c197b58e0"
 
+# The sibling package (scalar `LeanRepr`, `AbiVal`, `Own`), for the
+# milestone-1 statement layer (`LffiBridge/Statement.lean`).
+[[require]]
+name = "leanffi_core"
+path = "../core"
+
 [leanOptions]
 autoImplicit = false
 relaxedAutoImplicit = false
