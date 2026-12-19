@@ -9,7 +9,7 @@ prints them.
 
 ```
 lake build                 # about 3 s once the dependencies are cached
-lake lean Axioms.lean      # #print axioms for the twelve results
+lake lean Axioms.lean      # #print axioms for the results
 ```
 
 ## The theorems (`LffiBridge/Bridge.lean`)
@@ -220,21 +220,94 @@ generating one of these per binding can reuse steps 3 to 7 unchanged for
 each parameter list. Only the value lemma (step 6) and the bit identity
 depend on the body.
 
+## Compound assignment and `do` (`LffiBridge/Logic/`)
+
+`Compound.lean` proves `exec_compound`: a compound assignment
+`x op= e` to an integer variable, with `e` pure, evaluates to the
+converted result and stores it (`Red.compound` is a primitive
+read-modify-write, so it is proved directly, not desugared). `Rules.lean`
+gives the statement rules, each with an `_auto` form that `lffi_exec`
+applies:
+
+- `exec_compoundStmt`, `exec_nullForCompound`: `x op= e;` as a statement
+  and as a `for` step;
+- `exec_do` (enter the body), `exec_nullDo` (the test at the end of a
+  pass, split on its value), `exec_nullDo_zero` (`do { … } while (0)`
+  runs once), and `exec_loopDo inv μ` (a `do` loop cut at its `do`, as
+  `exec_loopStmt` cuts a `while`).
+
+`Tactic.lean` defines `lffi_exec`: `c_exec` with these rules, and
+`lffi_exec using loop "do" (inv := I) (variant := μ)`.
+`Examples/DoWhileTest.lean` tests it on `do ; while (0);`.
+
+## Bodies with locals: the room obstruction (`BridgeInv.lean`, `Logic/Locals.lean`)
+
+At lvcc `00d3b2ff`, `CImplements` is not provable for any body that
+declares a local: it quantifies over every `MInv`, `EnvClosed` memory
+(`CImplements` is `CImplementsFrom … Mem.EnvClosed`,
+VerifiedCCSpec/C/CallSpec.lean:399, 435). `MInv` (MInv.lean:31) does not
+bound the placement constraints, and `Consistent` (Mem.lean:409) checks
+them for every recorded pair. A constraint naming a block not yet
+allocated (block `next + 1` at the address of a live block) leaves room
+for the parameter's block (a failed `BindParams` would be excused) but
+none for the local's: `AllocLocals` (Step.lean:562) then fails, which is
+`Step.blockUB` (Step.lean:1375), undefined, and `CallInTotal.safe`
+(CallSpec.lean:302ff) does not excuse it. `Examples/NoRoom.lean` builds
+such a memory and proves all of this (`badMem_summary`).
+
+The fix used here is an invariant: `ConsBelow m`, every constraint is
+about blocks below `m.next` (lvcc's `sample-theorems-fib` branch uses the
+same `ConsBelow`/`PtrBelow`). With it, `room_alloc` gives room for any
+block that fits, and `ConsBelow` is kept by allocation, stores and frees.
+`cImplementsFrom_of_exec` is the bridge for
+`CImplementsFrom L E (fun m => m.EnvClosed ∧ Inv m)`, from `BodyOKIn`
+(`BodyOK` with `Inv` at entry, reaching `RetIn`, which allows the
+activation the locals were bound into). `Statement.lean` has the
+matching `LeanCImplementsFrom Inv units sym spec`.
+
+## FNV-1a (`Examples/Fnv1a*.lean`)
+
+```lean
+theorem lffi_fnv1a_word_leanCImplementsFrom :
+    LeanCImplementsFrom LffiBridge.Logic.ConsBelow [Fnv1a.unit] "lffi_fnv1a_word"
+      (LeanFnSpec.of ⟨[.uint64], .uint64⟩ fnv1aWord)
+```
+
+- `Fnv1a.lean` copies `LeanFFIC.Fixtures.Fnv1a` (`fnv1aWord`) and takes the
+  unit from `c/src/fnv1a_stdint.c` with `include_c`. That file is the
+  fixture `c/csrc/src/fnv1a.c` (copied unchanged as `c/src/fnv1a.c`),
+  with `<stdint.h>` for `<lean/lean.h>`; the function is the same text.
+  `#guard`s check the hand-written AST against the frontend's.
+- `Fnv1aBody.lean`, `fnv_body`: from any entry, the body returns
+  `fnv1aWord w`. The `for` loop is cut with the invariant
+  `∃ j ≤ 8, m = storeMem (storeMem M₀ h 8 (hashAt w j)) i 4 j` and the
+  variant `8 - i`.
+- `Fnv1aStatement.lean`: the statement. Intake is checked by
+  `decide +kernel`.
+
+**Why not the lean.h unit.** `c/lean.json` (with a machine-local
+`c/lean.local.json` giving the `usr` root, for example
+`{"format":"cfrontend/roots","version":1,"roots":{"usr":"/usr/include"}}`;
+`*.local.json` is ignored) and `c/lean.records/fnv1a.c.json` include the
+fixture unchanged. It has 1531 functions, 882 after intake, 59 system
+files. Its intake check, `(intake unit).2 = #[]` by `decide +kernel`,
+took 124 s to type check (137 s wall) at 21.5 GB peak RSS, and the
+unit's definition must be `noncomputable` (otherwise `maxRecDepth`). A
+proof against it would redo that in every check, so the statement is
+proved for the stdint copy.
+
 ## What is not covered
 
 - Results that are not integers: float, pointer, `void`, or aggregate
   results. `RetFacts` asks for `.int rk`, and the return step is proved
   only for `.int` values.
-- Bodies that change memory, through locals or stores, need
-  `cImplements_of_exec`. You then prove `MInv` and `EnvClosed` of the
-  freed memory yourself. Neither example does this.
-- Bodies that call functions, external or internal, or that run
-  callbacks. `Exec` is silent-only, and the bridge assumes no events
+- `CImplements` itself for bodies with locals (see the room obstruction
+  above): `LeanCImplementsFrom ConsBelow` is proved instead.
+- Bodies that call functions, external or internal (SipHash's static
+  `lffi_rotl`), or that run callbacks. `Exec` is silent-only, and the bridge assumes no events
   between `callIn` and `retOut`.
 - Volatile parameters (`hasVolParam body = false`) and functions with
   several definitions of the symbol.
-- `CImplementsFrom` with an environment invariant other than
-  `Mem.EnvClosed`.
 - The in-Lean parse (`Syntax.parseTextFull`) does not preprocess
   `#include`, so `Xor.lean` checks its hand-built AST against a source
   with the typedef inlined. The `include_c` route has no such limit.

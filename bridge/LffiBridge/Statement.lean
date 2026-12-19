@@ -430,6 +430,19 @@ def LeanCImplements (units : List Embed.Included) (sym : String) (spec : LeanFnS
     ∀ area, AreaAdmissible units area →
       VerifiedCC.C.CImplements (linkOf units) (LeanEnv area [(sym, spec)]) ⟨none, sym⟩ spec.toCSpec
 
+/-- **`LeanCImplements`, relative to an invariant `Inv`**: the same,
+with `C.CImplementsFrom` under `Mem.EnvClosed ∧ Inv` for `C.CImplements`
+(under `Mem.EnvClosed`): the call is covered from entries whose memory
+after the call's operations also satisfies `Inv`, and it re-establishes
+`Inv`. For a body that declares locals at lvcc 00d3b2ff, `Inv` must
+give the locals room (`LffiBridge/BridgeInv.lean`). -/
+def LeanCImplementsFrom (Inv : VerifiedCC.C.Mem → Prop) (units : List Embed.Included) (sym : String)
+    (spec : LeanFnSpec) : Prop :=
+  (∀ u ∈ units, (intake u).2 = #[]) ∧ Defined (linkOf units) sym ∧
+    ∀ area, AreaAdmissible units area →
+      VerifiedCC.C.CImplementsFrom (linkOf units) (LeanEnv area [(sym, spec)]) (fun m => m.EnvClosed ∧ Inv m)
+        ⟨none, sym⟩ spec.toCSpec
+
 /-- Every milestone-1 type can be stated, `Float` included (which `c_exec`
 cannot prove yet): `f` elaborates against `sig.Fn`. -/
 example : Prop :=
