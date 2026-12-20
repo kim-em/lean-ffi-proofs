@@ -29,7 +29,10 @@ script has renamed the manifests, run `lake update lean_object_model` in each wo
 the dependency, in dependency order: the root first, then each nested workspace after every
 workspace it inherits from. Skip workspaces that do not use it; one that inherits it but whose
 manifest has no entry for it yet, or has no manifest, takes a plain `lake update` instead. Keep the
-script out of its own file list (the header's command excludes it).
+script out of its own file list (the header's command excludes it). It is for code whose `LeanFFI`
+names are all this package's, such as asm_extern's: lean-c-ffi-proofs keeps its own definitions in
+the namespace `LeanFFI` (`LeanFFI.LeanCImplements`, `LeanFFI.LeanFnSpec`, `LeanFFI.LeanEnv`), which
+code that also uses them must keep.
 
 **Status.** No milestone is complete yet; [STATUS.md](STATUS.md) has
 the details.
