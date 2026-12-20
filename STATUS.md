@@ -118,7 +118,8 @@ None yet.
   `CapturesLocal`, kept by the release, `ReleaseClosure.capture`; function
   values are local, `LeanRepr.ofCode_local`) with the reference counts
   through `lean_apply_1` (`ReleaseClosure.rcBalanced`: the closure's
-  reference consumed, one per capture produced for the code; and
+  reference consumed, one per capture produced for the code, which a
+  code spec must consume in a balanced call, `Accepts1`; and
   `apply1_sound`), completed tasks and forced
   thunks (`ThunkGet`, `TaskGet`), with `DropPre` excluding task
   deletion; the interference argument's statement (`Rely`, `Interleaved`,
@@ -130,10 +131,12 @@ None yet.
   ledger of transfers in flight, deletion in progress) and any
   concurrent theorem about a call (see *Waiting on*); thunk forcing and
   task waiting; external objects; `apply1_correct` and `apply1_sound`
-  for a multi-threaded closure, whose final drop can delete what only it
-  reaches (`apply1_of_release` covers it given the survival of what the
-  captures and the argument reach), and for `lean_apply_n` beyond the
-  saturated one-argument case; contracts for the
+  for a multi-threaded closure (the runtime increments the captures
+  before the final drop, so they survive, but these proofs do not follow
+  a multi-threaded drop's deletion; `apply1_of_release` gives the result
+  from the release's shapes), one balance across `lean_apply_1`'s
+  release and call (each is balanced on its own), and `lean_apply_n`
+  beyond the saturated one-argument case; contracts for the
   other big-number entry points (`lean_int_big_neg`, `succ`, bit
   operations, shifts, `pow`, `gcd`, conversions to and from strings).
 

@@ -19,10 +19,11 @@ representing `g : Nat → Nat` and a small `n`: the result represents
 `g n`, whether `f` is exclusive or shared. -/
 theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {f n r : Nat} {g : Nat → Nat} (hf : IsFun S V.heap f g) (hn : SmallNat n)
-    (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → 0 < hdr.rc)
+    (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
+      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply1 S E f (box n) V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g n) r := by
   have hb : LeanRepr.boxed V.heap n (box n) := (IsNat.small hn).mpr rfl
-  refine apply1_correct hf (nat_dom n ?_) hb hst (fun c hc => ?_) h
+  refine apply1_correct hf (nat_dom n ?_) hb (fun hdr fn ar fixed ho => ?_) h
   · have : digitCount n ≤ 1 := by
       simp only [digitCount]
       split
@@ -31,14 +32,9 @@ theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv} {V V' : AllocView} {rd 
           simp only [SmallNat, Layout.maxSmallNat] at hn; omega)
         omega
     simp only [Layout.bigMaxBytes]; omega
-  · -- a tagged scalar has an empty footprint
-    exfalso
-    have key : ∀ c, Footprint V.heap (box n) c → False := by
-      intro c hc
-      induction hc with
-      | root h => exact h.2 (h.1 ▸ box_isScalar n)
-      | edge _ _ _ ih => exact ih
-    exact key c hc
+  · -- a tagged scalar is not the closure
+    obtain ⟨h1, h2⟩ := hst hdr fn ar fixed ho
+    exact ⟨h1, fun e => ⟨h2 e, fun he => hf.not_isScalar (he ▸ box_isScalar n)⟩⟩
 
 /-- The spec of code returning its argument unchanged: its domain is
 every state, so it accepts every argument. -/
@@ -59,26 +55,15 @@ with a spec that accepts every argument and returns. -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl, rfl,
     by simp, fun _ _ _ _ => trivial, trivial,
-    fun _ aw V rd ext own _ _ hlive _ _ hV hS hle hcnt =>
+    fun _ aw V rd _ _ _ _ hlive _ _ hV hS _ _ _ =>
       ⟨trivial, ⟨aw, V, rd, rfl, rfl, rfl⟩, fun r V' rd' hpost => ?_⟩, ?_⟩
   · obtain ⟨h1, rfl, rfl⟩ := hpost
     simp only [List.nil_append, List.cons.injEq, and_true] at h1
     subst h1
-    refine ⟨hV, ?_, fun _ h _ => h, hlive⟩
-    -- returning the argument hands its reference back: the counts are unchanged
-    have : afterCall ext ([] ++ [aw]) aw = ext := by
-      funext q
-      simp only [afterCall, List.nil_append]
-      by_cases hq : q = aw
-      · subst hq
-        by_cases hs : IsScalar q
-        · simp [hs]
-        · have := hcnt q hs; have := hle q
-          simp only [List.nil_append, List.count_singleton_self] at *
-          simp [hs]; omega
-      · have hq' : ¬ aw = q := fun h => hq h.symm
-        simp [hq, hq']
-    rw [this]; exact hS
+    -- returning the argument hands its reference back: balanced
+    refine ⟨hV, ?_, hlive⟩
+    rw [List.nil_append, argRefs_singleton]
+    exact rcBalanced_same hS hV.1.2.1
   intro x aw V rd r V' rd' _ hx _ hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -115,74 +100,166 @@ def constSpec : CodeSpec where
 
 def constSpecs : CodeSpecs := fun fn => if fn = 0x2000 then some constSpec else none
 
-/-- `fun (_ : Unit) => capBytes`: an exclusive closure at 0x40 whose one
-capture is the `ByteArray` at 0x80. -/
-def capHeap : LeanHeap := LeanHeap.ofList
-  [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 [0x80])),
+/-- `fun (_ : Unit) => capBytes`: a closure at 0x40, of count `rc`, whose
+one capture is the `ByteArray` at 0x80. -/
+def capHeapRc (rc : Int) : LeanHeap := LeanHeap.ofList
+  [(0x40, (⟨rc, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 [0x80])),
     (0x80, (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 2 [1, 2]))]
 
 /-- The capture invariant: the capture is the `ByteArray` `capBytes`. -/
 def capInv (H : LeanHeap) : Prop := IsByteArray H 0x80 capBytes
 
-theorem capInv_capHeap : capInv capHeap := ⟨by decide, _, 2, rfl, rfl, rfl⟩
+/-- The exclusive one. -/
+abbrev capHeap : LeanHeap := capHeapRc 1
+
+theorem capInv_capHeap (rc : Int) : capInv (capHeapRc rc) := ⟨by decide, _, 2, rfl, rfl, rfl⟩
 
 theorem capturesLocal_capInv : CapturesLocal [0x80] capInv := fun _ _ hag h =>
   (LeanRepr.Local.frame (α := ByteArray) (fun a ha => hag a ⟨0x80, by simp, ha⟩) h :)
 
 /-- `IsFun` holds of a closure capturing a heap object: the closure at
 0x40 represents `fun _ => capBytes`. -/
-theorem isFun_capHeap : IsFun constSpecs capHeap 0x40 (fun (_ : Unit) => capBytes) := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [0x80], constSpec, capInv, rfl, rfl,
-    rfl, fun c hc d hd => ?_, capturesLocal_capInv, capInv_capHeap,
-    fun _ aw V rd ext own _ hx _ hfix _ hV hS hle hcnt =>
+theorem isFun_capHeap (rc : Int) :
+    IsFun constSpecs (capHeapRc rc) 0x40 (fun (_ : Unit) => capBytes) := by
+  refine ⟨by decide, ⟨rc, 0, 0, Layout.tagClosure⟩, 0x2000, [0x80], constSpec, capInv, rfl, rfl,
+    rfl, by decide, capturesLocal_capInv, capInv_capHeap rc,
+    fun _ aw V rd _ _ _ hx _ hfix _ hV hS _ _ _ =>
       ⟨trivial, ⟨0x80, V, rd, 0x80, aw, rfl, rfl, rfl, rfl⟩, fun r V' rd' hpost => ?_⟩, ?_⟩
-  · -- the capture is a scalar array: its footprint is itself
-    simp only [List.mem_singleton] at hc; subst hc
-    have := Footprint.eq_of_leaf (H := capHeap) (o := (⟨1, 0, 1, Layout.tagScalarArray⟩,
-      .sarray 2 [1, 2])) rfl rfl hd
-    subst this; decide
   · obtain ⟨c, u, h1, rfl, rfl, rfl⟩ := hpost
     simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at h1
     obtain ⟨rfl, rfl⟩ := h1
     have haw : aw = box 0 := hx
     subst haw
     have hn : ¬ IsScalar (0x80 : Nat) := by decide
-    have hb : box 0 ≠ 0x80 := by decide
-    have hc80 : List.count (0x80 : Nat) ([0x80] ++ [box 0]) = 1 := by simp [hb]
-    have h80 := hcnt 0x80 hn
-    rw [hc80] at h80
-    have := hle 0x80
-    refine ⟨hV, hS.mono_ext fun q => ?_, fun _ h _ => h, fun _ => hfix 0x80 (by simp) hn⟩
     -- the capture's reference is consumed and returned; the `Unit` is a scalar
-    simp only [afterCall]
-    by_cases hq : IsScalar q
-    · have hq8 : q ≠ 0x80 := fun e => hn (e ▸ hq)
-      simp [hq, hq8]
-    · by_cases h8 : q = 0x80
-      · subst h8; simp only [hn, ite_false, hc80, not_false_eq_true, and_self, ite_true]; omega
+    have he : argRefs ([0x80] ++ [box 0]) = retRef 0x80 := funext fun q => by
+      unfold argRefs retRef
+      by_cases hq : IsScalar q
+      · have hq8 : q ≠ 0x80 := fun e => hn (e ▸ hq)
+        simp [hq, hq8]
       · have hbq : box 0 ≠ q := fun e => hq (e ▸ box_isScalar 0)
-        have hc : List.count q ([0x80] ++ [box 0]) = 0 := by
-          simp [List.count_cons, Ne.symm h8]; exact hbq
-        simp only [hq, ite_false, hc, h8, false_and, Nat.sub_zero, Nat.add_zero, Nat.le_refl]
+        by_cases h8 : q = 0x80
+        · subst h8; simp [hn, hbq]
+        · simp [hq, h8, Ne.symm h8, hbq]
+    exact ⟨hV, he ▸ rcBalanced_same hS hV.1.2.1, fun _ => hfix 0x80 (by simp) hn⟩
   · intro x aw V rd r V' rd' _ _ hcap hpost
     obtain ⟨c, u, h1, rfl, rfl, rfl⟩ := hpost
     simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at h1
     obtain ⟨rfl, rfl⟩ := h1
     exact hcap
 
+/-- No object of `capHeapRc rc` refers to the closure. -/
+theorem capHeap_noRefs (rc : Int) : NoRefsTo (capHeapRc rc) 0x40 := fun c o hc hm => by
+  simp only [capHeapRc, LeanHeap.ofList, List.lookup] at hc
+  split at hc
+  · cases hc; simp [ObjBody.refs, ObjBody.fields] at hm
+  · split at hc
+    · cases hc; simp [ObjBody.refs, ObjBody.fields] at hm
+    · cases hc
+
 /-- `lean_apply_1` of that closure to `()` returns the captured
 `ByteArray`, from any view whose heap is `capHeap`. -/
 example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
     (hH : V.heap = capHeap) (h : Apply1 constSpecs E 0x40 (box 0) V rd (.ok (r, V', rd'))) :
     IsByteArray V'.heap r capBytes := by
-  have hf : IsFun constSpecs V.heap 0x40 (fun (_ : Unit) => capBytes) := hH ▸ isFun_capHeap
-  refine apply1_correct (x := ()) hf trivial rfl (fun hdr fn ar fixed ho => ?_) (fun c hc => ?_) h
-  · rw [hH] at ho; simp only [capHeap, LeanHeap.ofList] at ho
-    simp at ho; obtain ⟨rfl, -⟩ := ho; decide
-  · exfalso
+  have hf : IsFun constSpecs V.heap 0x40 (fun (_ : Unit) => capBytes) := hH ▸ isFun_capHeap 1
+  refine apply1_correct (x := ()) hf trivial rfl (fun hdr fn ar fixed ho => ?_) h
+  rw [hH] at ho ⊢; simp only [capHeap, capHeapRc, LeanHeap.ofList] at ho
+  simp at ho; obtain ⟨rfl, -⟩ := ho
+  exact ⟨by decide, fun _ => ⟨capHeap_noRefs 1, by decide⟩⟩
+
+/-- The capturing closure and its capture, allocator-backed with their
+extents. -/
+def capViewRc (rc : Int) : AllocView := ⟨capHeapRc rc, [], [(0x40, 32), (0x80, 26)]⟩
+
+/-- The exclusive one. -/
+abbrev capView : AllocView := capViewRc 1
+
+/-- `lean_apply_1` of the exclusive capturing closure has an actual
+return: the closure is freed, its capture's reference passes to the
+code, which returns it. -/
+example (E : RuntimeEnv) (rd : ByteReader) :
+    Apply1 constSpecs E 0x40 (box 0) capView rd (.ok (0x80, capView.freeObj 0x40, rd)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux, List.length_cons, List.length_nil]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [0x80], rfl, ?_⟩
+  refine ⟨constSpec, rfl, capView.freeObj 0x40, rd, ?_, trivial, 0x80, box 0, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [0x80], rfl, ?_⟩
+  rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
+  exact ⟨_, 32, rfl, by simp [capViewRc], rfl, fun _ _ => rfl⟩
+
+/-- What `capViewRc rc`'s closure and the `Unit` argument reach is
+allocator-backed. -/
+theorem capView_backed (rc : Int) : ReachBacked (capViewRc rc) [0x40, box 0] := by
+  intro c hc
+  have hc' : c = 0x40 ∨ c = 0x80 := by
     induction hc with
-    | root h => exact h.2 (h.1 ▸ box_isScalar 0)
-    | edge _ _ _ ih => exact ih
+    | root h =>
+      rcases List.mem_cons.mp h.1 with e | e
+      · exact .inl e
+      · simp only [List.mem_singleton] at e; exact absurd (e ▸ box_isScalar 0) h.2
+    | edge _ hb hm ih =>
+      rcases ih with rfl | rfl
+      · simp [capViewRc, capHeapRc, LeanHeap.ofList, List.lookup] at hb; subst hb
+        simp [ObjBody.refs, ObjBody.fields] at hm; exact .inr hm.1
+      · simp [capViewRc, capHeapRc, LeanHeap.ofList, List.lookup] at hb; subst hb
+        simp [ObjBody.refs, ObjBody.fields] at hm
+  intro o ho _
+  rcases hc' with rfl | rfl
+  · simp [capViewRc, capHeapRc, LeanHeap.ofList, List.lookup] at ho; subst ho
+    refine ⟨?_, by unfold Packable; decide, fun _ _ h => nomatch h⟩
+    simp [AllocBacked, capViewRc, Obj.extent, Layout.closureObjsOff]
+  · simp [capViewRc, capHeapRc, LeanHeap.ofList, List.lookup] at ho; subst ho
+    refine ⟨?_, by unfold Packable; decide, fun _ _ h => nomatch h⟩
+    simp [AllocBacked, capViewRc, Obj.extent, Layout.sarrayDataOff, ObjHdr.elemSize]
+    decide
+
+/-- `lean_apply_1` of the capturing closure, exclusive or shared, with
+its counts: from sound counts in which the invocation holds a reference
+to the closure, the result is the captured `ByteArray`, the view stays
+consistent, the counts stay sound with the closure's reference consumed
+and the result's owned, and every object still counted is live. -/
+theorem capApply_sound {E : RuntimeEnv} {rd rd' : ByteReader} {V' : AllocView} {r : Nat}
+    {ext : Nat → Nat} {rc : Int} (hrc : 0 < rc) (hV : (capViewRc rc).WF rd)
+    (hS : RCSoundMT (capHeapRc rc) ext) (h40 : 1 ≤ ext 0x40)
+    (h : Apply1 constSpecs E 0x40 (box 0) (capViewRc rc) rd (.ok (r, V', rd'))) :
+    IsByteArray V'.heap r capBytes ∧ V'.WF rd' ∧
+      RCSoundMT V'.heap
+        (afterCall (fun q => if capHeapRc rc q = none then 0 else ext q) [0x40, box 0] r) ∧
+      ∀ q, 0 < afterCall (fun q => if capHeapRc rc q = none then 0 else ext q) [0x40, box 0] r q →
+        (V'.heap q).isSome := by
+  have hown : ∀ q, single 0x40 q ≤ ext q := fun q => by
+    by_cases hq : q = 0x40
+    · subst hq; simpa using h40
+    · simp [single_ne hq]
+  have hcnt : ∀ w, ¬ IsScalar w → [0x40, box 0].count w ≤ single 0x40 w := fun w hw => by
+    have hb : box 0 ≠ w := fun e => hw (e ▸ box_isScalar 0)
+    by_cases hq : w = 0x40
+    · subst hq; simp [hb]
+    · simp [single_ne hq, Ne.symm hq, hb]
+  obtain ⟨h1, h2, h3, h4, -⟩ := apply1_sound (x := ()) (S := constSpecs) (V := capViewRc rc)
+    (isFun_capHeap rc) trivial rfl (fun hs => absurd (box_isScalar 0) hs) hV hS hown hcnt
+    (capView_backed rc)
+    (fun hdr fn ar fixed ho => by
+      simp only [capViewRc, capHeapRc, LeanHeap.ofList] at ho; simp at ho; obtain ⟨rfl, -⟩ := ho
+      exact hrc) h
+  exact ⟨h1, h2, h3, h4⟩
+
+/-- The exclusive closure (its block freed, the capture's reference
+moved to the code). -/
+example {E : RuntimeEnv} {rd rd' : ByteReader} {V' : AllocView} {r : Nat} {ext : Nat → Nat}
+    (hV : capView.WF rd) (hS : RCSoundMT capHeap ext) (h40 : 1 ≤ ext 0x40)
+    (h : Apply1 constSpecs E 0x40 (box 0) capView rd (.ok (r, V', rd'))) :
+    IsByteArray V'.heap r capBytes :=
+  (capApply_sound (by decide) hV hS h40 h).1
+
+/-- The shared closure (the capture incremented, the closure dropped). -/
+example {E : RuntimeEnv} {rd rd' : ByteReader} {V' : AllocView} {r : Nat} {ext : Nat → Nat}
+    (hV : (capViewRc 2).WF rd) (hS : RCSoundMT (capHeapRc 2) ext) (h40 : 1 ≤ ext 0x40)
+    (h : Apply1 constSpecs E 0x40 (box 0) (capViewRc 2) rd (.ok (r, V', rd'))) :
+    IsByteArray V'.heap r capBytes :=
+  (capApply_sound (by decide) hV hS h40 h).1
 
 /-- A forced thunk at 0x40 holding the small `Nat` 7, and its closure
 slot null. -/
