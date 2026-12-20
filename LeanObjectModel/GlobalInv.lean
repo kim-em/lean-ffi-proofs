@@ -77,7 +77,7 @@ describes: of `GlobalCount` by each atomic RC step of the runtime, an increment'
 (`GlobalCount.acquire`) and its atomic add (`GlobalCount.commitInc`)
 separately, a drop's check (`GlobalCount.release`), its commit
 (`GlobalCount.commitDec`, `GlobalCount.commitDec_final`) or its skip
-(`GlobalCount.swapEntry`), the edge writes modelled here (`publish`,
+(`GlobalCount.skipDrop`; `GlobalCount.skipInc` for an increment's), the edge writes modelled here (`publish`,
 `moveIn`, `unlink`, `unlinkStale`, `copyStale`; others, such as the
 in-place swap of `lean_array_uswap`, whose middle state has one value in
 two slots and needs a `stale` entry for the extra one, are instances of
@@ -793,9 +793,9 @@ theorem GlobalCount.perm (h : GlobalCount H held L D) (hp : L.Perm L') : GlobalC
     (fun src c => by rw [← hp.count_eq]; exact h.stale_le src c)
 
 /-- An entry is replaced by another about the same object, of the same
-weight, neither `stale`: a pending drop whose check finds a sticky count
-and writes nothing becomes a skipped one (`decPending` to
-`skippedDrop`). -/
+weight, neither `stale`. A balance lemma, not a runtime step by itself:
+the runtime's skips, with the check's observation, are
+`GlobalCount.skipInc` and `GlobalCount.skipDrop`. -/
 theorem GlobalCount.swapEntry (h : GlobalCount H held (x :: L) D) {y : InFlight}
     (ht : y.target = x.target) (hw : y.weight = x.weight) (hxs : x.src = none) (hys : y.src = none) :
     GlobalCount H held (y :: L) D := by
@@ -818,6 +818,22 @@ theorem GlobalCount.swapEntry (h : GlobalCount H held (x :: L) D) {y : InFlight}
     have h2 : x ≠ .stale src c := fun e => by subst e; cases hxs
     simp only [beq_iff_eq, h1, h2, ite_false, Nat.add_zero] at this ⊢
     exact this
+
+/-- An increment's check finds a frozen count (at or below
+`LEAN_RC_STICKY`) and writes nothing: its pending entry becomes a
+skipped one. -/
+theorem GlobalCount.skipInc (h : GlobalCount H held (.incPending a :: L) D) {o : Obj}
+    (_ho : H a = some o) (_hfz : o.1.rc ≤ Layout.rcSticky) :
+    GlobalCount H held (.skippedInc a :: L) D :=
+  h.swapEntry rfl rfl rfl rfl
+
+/-- A drop's check finds a count `lean_is_never_freed` reports (at or
+below `LEAN_RC_STICKY_DROP`, a multi-threaded pending drop's only such
+case) and writes nothing: its pending entry becomes a skipped one. -/
+theorem GlobalCount.skipDrop (h : GlobalCount H held (.decPending a :: L) D) {o : Obj}
+    (_ho : H a = some o) (_hst : o.1.rc ≤ Layout.rcStickyDrop) :
+    GlobalCount H held (.skippedDrop a :: L) D :=
+  h.swapEntry rfl rfl rfl rfl
 
 /-- A step that writes the count of the object at `a` (`m_rc`, nothing
 else), with what the threads hold and the ledger changing only at `a`,
@@ -952,8 +968,11 @@ theorem GlobalCount.commitInc_mt (h : GlobalCount H held (L ++ List.replicate k 
     simp only [Option.some.injEq] at hm'; omega
 
 /-- `lean_inc_ref_n(o, n)` as one step (the owning thread's store to a
-single-threaded count, or a multi-threaded increment with no other
-thread's step during the whole operation: the huge path checks again
+single-threaded count, or a multi-threaded increment whose checks
+observe the count its adds apply to, as in a sequential execution; no
+other thread's step during the call is not enough under the
+relaxed-atomic proposal, where a check may read a stale count. The huge
+path checks again
 between chunks; under interference each chunk that passes its check is a
 `commitInc` of entries already recorded (by `acquire`, or `publish` for
 `lean_mk_array`'s slots), and a check finding a frozen count turns the
@@ -1253,7 +1272,7 @@ it, its increment not yet checked. An increment of an unread count
 (persistent, or overflowed single-threaded) writes nothing and settles
 it too (`GlobalCount.settleUnread`). The check settles it: passed,
 by the atomic add (`GlobalCount.commitInc`); finding a frozen count, as a
-`skippedInc` (`GlobalCount.swapEntry`). -/
+`skippedInc` (`GlobalCount.skipInc`). -/
 theorem GlobalCount.publish (h : GlobalCount H held L D) {p a : Nat} {op : Obj}
     (hp : H p = some op) (haD : a ∉ D) (ha : (H a).isSome) (b : ObjBody)
     (hb : ∀ c, b.refs.count c = op.2.refs.count c + if c = a then 1 else 0) :
@@ -1891,8 +1910,8 @@ section Contracts
 variable {held : Nat → Nat} {L : List InFlight} {D : List Nat} {V V' : AllocView}
   {rd rd' : ByteReader}
 
-/-- `lean_inc_ref_n` (`IncRefN`) on an object not being deleted, with no
-other thread's step during the whole operation (`GlobalCount.inc`), by a thread
+/-- `lean_inc_ref_n` (`IncRefN`) on an object not being deleted, with
+the sequential check outcomes `IncRefN` describes (`GlobalCount.inc`), by a thread
 acquiring `n` references; its skipped increments are `skippedInc`
 entries. Only the target's count is required in range: the other
 headers may be the deletion worklist's. -/
