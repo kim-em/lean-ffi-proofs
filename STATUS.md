@@ -239,9 +239,9 @@ and its exit are on main.
     - the sticky-drop slack;
     - ownership transfers that write no count.
 
-    The exit waits on the last two. None is settled on main. #40 gives
-    each its ledger entry, but `DropPre` still states its counts as
-    `RCSoundMT`, a lower bound that does not account for the ledger. The exit itself, `xorInto` in C, is
+    The exit waits on the last two. `GlobalInv` gives each its ledger
+    entry, but `DropPre` still states its counts as `RCSoundMT`, a
+    lower bound that does not account for the ledger. The exit itself, `xorInto` in C, is
     kim-em/lean-c-ffi-proofs's.
 - **Milestone 5:**
   - On main:
@@ -325,19 +325,41 @@ and its exit are on main.
       `W`, so none of them reuses an address of `W`. Different write
       sets per step are not composed.
 
+  - The concurrent global invariant (`GlobalInv.lean`): `GlobalCount`
+    and `GlobalInv`, with the signed ledger of transfers in flight
+    (`InFlight`: `incPending`, `decPending`, `stale`, `skippedDrop`,
+    `skippedInc`, `ghost`) and the objects being deleted, which, like
+    addresses without an object, are `Unreferenced` (no thread holds
+    them; only `stale` edges point to them). It implies `RCSoundMT` and
+    `RCSound` with an empty ledger and nothing being deleted
+    (`GlobalCount.rcSoundMT_nil`, `GlobalCount.rcSound_nil`, and
+    `GlobalCount.rcSoundMT` for ledgers that lower no tracked count).
+    Preservation by each atomic RC step (an increment's check and its
+    atomic add separately, a drop's check, commit or skip, the final
+    commit into deletion, an edge published before its increment, moved
+    in, removed before its drop, cleared after it or copied without a
+    count, the deletion loop's drop of a child, a drop or increment of
+    an unread count, an allocation, a free, a direct `lean_dealloc`) and
+    by `IncRefN`, `Inc`, `DecRefLive`, `DecRef` and `DecRefCold` (the
+    deletion included, `GlobalCount.deletion`) as single steps;
+    non-vacuity with a transfer in flight, a deletion in progress, a
+    `stale` edge outliving its target, and a skipped drop. The
+    final decrement's ownership conditions (no holder, only `stale`
+    entries) are a premise of `commitDec_final`, not derived.
+
     Missing:
-    - the heap invariant that the runtime and the other threads
-      preserve: the signed ledger of transfers in flight, and the
-      deletion-in-progress state. #40 defines `GlobalInv` with per-step
-      preservation lemmas. Using it with `Rely` needs more, as #40 says:
-      a `Footprint` restricted to owning edges (today's follows
-      physical slots, stale edges included), and a per-call held count
-      that excludes pending and skipped acquisitions. That the runtime
-      and the other threads
-      preserve it stays a trusted premise either way. So does the bound
-      on pending adjustments that keeps a frozen count shared (PLAN.md's
-      trust table, the global-count row). Neither main nor #40 states
-      it: #40's lemmas assume headroom;
+    - for the global invariant: the headroom bound its atomic-step claim
+      assumes (every commit of pending increments and drops leaves a
+      multi-threaded count strictly above `LEAN_RC_STUCK_ST`, and, once
+      it has frozen, at or below `LEAN_RC_STICKY_DROP`; PLAN.md's trust
+      table, the global-count row), which is not proved; the marking
+      helpers (excluded from the premise), the copies,
+      `ensure_exclusive`, the big-number and closure contracts as whole
+      steps. Using it with `Rely` needs a `Footprint` restricted to
+      owning edges (today's follows physical slots, stale edges
+      included), and a per-call held count that excludes pending and
+      skipped acquisitions. That the runtime and the other threads
+      preserve it stays a trusted premise;
     - the link from the accounting to the runtime's steps. `Rely` does
       not require other threads' count changes to be the modelled
       primitives, and `CallRun` does not require `CountsFollow`;
@@ -367,8 +389,9 @@ and its exit are on main.
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
     - the closure contracts are partial (#38);
-    - the interference argument is stated without its invariant (#40)
-      or its link to the runtime's steps.
+    - the interference argument is stated, with its invariant
+      (`GlobalInv`) but not yet used with `Rely`, and without its link
+      to the runtime's steps.
 
 ## Available
 
@@ -385,8 +408,11 @@ and its exit are on main.
 ## Open items
 
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
-  between threads (PLAN.md's open items on the ledger's entries; #40
-  would settle them).
+  between threads on the objects it bounds. The global invariant
+  (`GlobalCount`) records such transfers, and gives `RCSoundMT` when
+  nothing is being deleted and no entry lowers a tracked count
+  (`GlobalCount.rcSoundMT`); the drop contract's domain is not yet
+  restated over `GlobalInv`.
 - `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a): #39.
 
 ## Waiting on
@@ -401,7 +427,8 @@ and its exit are on main.
     kim-em/lean-c-ffi-proofs's to follow.
 
   The interference statement (`LeanObjectModel/Interference.lean`)
-  waits on neither, nor does #40's global invariant. Multi-threaded and
+  waits on neither, nor does the global invariant
+  (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and
   persistent objects under the relaxed-atomic mode, and the theorems
   about calls made from several threads, wait on both.
 - **Review:** #37, #38, #39, #40 and #41 change trusted definitions

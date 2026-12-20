@@ -23,3 +23,4 @@ import LeanObjectModelTests.BigNum
 import LeanObjectModelTests.Closure
 import LeanObjectModelTests.Force
 import LeanObjectModelTests.Tokens
+import LeanObjectModelTests.GlobalInv

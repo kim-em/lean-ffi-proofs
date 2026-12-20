@@ -267,10 +267,10 @@ multi-threaded above the drop band, counts at least its references in
 the heap and those `ext` held outside it. For a multi-threaded object
 this is the shared-count invariant at a sequential entry with no
 transfer in flight on it: the other threads' references only add to the
-count. The ledger's entries for transfers in flight (an edge written
-before its increment) are milestone 4's open item (PLAN.md, *Open for
-the implementing PRs*); until it is settled, this form assumes none on
-the objects a call reaches. -/
+count. It assumes no transfer in flight on the objects a call reaches;
+the global invariant with its ledger of transfers in flight
+(`GlobalCount`, `GlobalInv.lean`) gives it when nothing is being deleted
+and no entry lowers a tracked count (`GlobalCount.rcSoundMT`). -/
 def RCSoundMT (H : LeanHeap) (ext : Nat → Nat) : Prop :=
   ∃ S, Support H S ∧ ∀ a o n, H a = some o → (rcKind o.1.rc).logical = some n →
     edgesFrom H S a + ext a ≤ n
