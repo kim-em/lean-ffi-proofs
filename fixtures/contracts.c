@@ -1005,15 +1005,32 @@ static void own_res(lean_object *r, uintptr_t ain, int live) {
     printf(" m%zx:", (size_t)r); hex(r, sizeof(lean_sarray_object) + lean_sarray_size(r));
     printf(live && (uintptr_t)r == ain ? ":a0" : ":new");
 }
+/* An owned operand's bytes after m_rc through its extent, saved before
+   the call: one that survives keeps them (a drop writes only m_rc, a
+   result that is the operand changes nothing). */
+static unsigned char ownbytes[MAXOP * 2];
+static size_t ownlen;
+static void own_snap(lean_object *o) {
+    ownlen = lean_object_byte_size(o) - 4;
+    if (ownlen > sizeof ownbytes) { fprintf(stderr, "contracts: an owned operand too large to snapshot\n"); exit(1); }
+    memcpy(ownbytes, (unsigned char *)o + 4, ownlen);
+}
 static void own_after(lean_object *o, uintptr_t ain) {
     if (!ain) printf(" -");
     else if (was_freed(ain)) printf(" F");
-    else printf(" %d", o->m_rc);
+    else {
+        if (memcmp(ownbytes, (unsigned char *)o + 4, ownlen)) {
+            fprintf(stderr, "contracts: an owned call changed its surviving operand\n");
+            fflush(stdout);
+            exit(1);
+        }
+        printf(" %d", o->m_rc);
+    }
     printf(" %d\n", nlog);
 }
 #define OWN(OP, X, RC, A, CALL) do { \
         lean_object *o_ = (A); uintptr_t ain_ = lean_is_scalar(o_) ? 0 : (uintptr_t)o_; \
-        if (ain_) o_->m_rc = (RC); \
+        if (ain_) { o_->m_rc = (RC); own_snap(o_); } \
         printf("own %s %s ", OP, X); if (ain_) printf("%d", (RC)); else printf("-"); \
         nlog = 0; logging = 1; lean_object *r_ = (CALL); logging = 0; \
         own_res(r_, ain_, ain_ && !was_freed(ain_)); own_after(o_, ain_); \
@@ -1032,10 +1049,14 @@ static void own_dec(const char *s, int rc) {
     lean_object *o = lean_mk_string(s);
     uintptr_t ain = (uintptr_t)o;
     o->m_rc = rc;
+    own_snap(o);
     printf("own dec ");
     if (!*s) printf("-"); else hex(s, strlen(s));
     printf(" %d", rc);
     nlog = 0; logging = 1; lean_object *r = bump(lean_decode_decimal_lit(o)); logging = 0;
+#ifdef MUTATE_OWNBYTE
+    if (!was_freed(ain)) ((unsigned char *)lean_string_cstr(o))[0] ^= 1;
+#endif
     if (lean_is_scalar(r)) printf(" s%zx", (size_t)r);
     else {
         printf(" c%zx:", (size_t)r); hex(r, 16); printf(":");

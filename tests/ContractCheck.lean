@@ -540,6 +540,18 @@ def refPowMod (m : Nat) : Nat → Nat → Nat → Nat
       let r := refPowMod m fuel (a * a % m) (e / 2)
       if e % 2 == 1 then r * a % m else r
 
+/-- The 30-bit limbs, least significant first, by division. -/
+def refLimbs : Nat → Nat → List Nat
+  | 0, _ => []
+  | fuel + 1, a => if a == 0 then [] else a % 2 ^ 30 :: refLimbs fuel (a / 2 ^ 30)
+
+/-- A product from the limbs' products, each below `2 ^ 60` and so a
+tagged scalar's (`lean_nat_mul`'s inline path, never
+`lean_nat_overflow_mul`), shifted and summed. -/
+def refMul (a b : Nat) : Nat :=
+  let la := refLimbs (a + 1) a; let lb := refLimbs (b + 1) b
+  (la.zipIdx.flatMap fun (x, i) => lb.zipIdx.map fun (y, j) => (x * y) <<< (30 * (i + j))).sum
+
 /-- Division rounding toward zero, from the magnitudes. -/
 def refTDiv (a b : Int) : Int :=
   let q : Int := (a.natAbs / b.natAbs : Nat)
@@ -649,7 +661,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "gcd" => both (nat (refGcd (a + b + 1) a b) (share := true) (shareB := true)) inl
       -- `LeanObjectModel.BigNumMore`
       | "omul" =>
-        if a < 2 ^ 64 && b < 2 ^ 64 then nat (a * b) else some s!"{what}: not machine words"
+        if a < 2 ^ 64 && b < 2 ^ 64 then nat (refMul a b) else some s!"{what}: not machine words"
       | "divx" | "bdivx" =>
         both (nat (a / b)) (if b == 0 || (op == "divx" && scalars) then noAlloc else none)
       | "log2" => both (nat (refLog2 (a + 1) a)) noAlloc

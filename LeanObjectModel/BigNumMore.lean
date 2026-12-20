@@ -132,12 +132,15 @@ def IntDivExact (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
 /-! ## Modular powers -/
 
 /-- The domain of `lean_nat_powmod(a1, a2, a3)`: the three represent
-`Nat`s, with `TempSafe` counts, and for a modulus of 0 `lean_nat_pow`'s
-(`PowOK`): `NumRepr.natPowMod` (BigRuntime.lean:310-313) answers it by
-`natPow`, which panics on the others. -/
+`Nat`s; for a modulus of 0 `lean_nat_pow`'s (`PowOK`, as
+`NumRepr.natPowMod`, BigRuntime.lean:310-313, answers it by `natPow`,
+which panics on the others); and, unless the modulus is 1 (answered
+`lean_box(0)` before either other argument is touched), `TempSafe`
+counts. -/
 def NatPowModPre (a1 a2 a3 : Nat) (V : AllocView) : Prop :=
-  (∃ n1 n2 n3, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2 ∧ IsNat V.heap a3 n3 ∧
-    (n3 = 0 → PowOK n1 n2)) ∧ TempSafe V.heap a1 ∧ TempSafe V.heap a2 ∧ TempSafe V.heap a3
+  ∃ n1 n2 n3, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2 ∧ IsNat V.heap a3 n3 ∧
+    (n3 = 0 → PowOK n1 n2) ∧
+    (n3 ≠ 1 → TempSafe V.heap a1 ∧ TempSafe V.heap a2 ∧ TempSafe V.heap a3)
 
 /-- `lean_nat_powmod(a1, a2, a3)` (BigRuntime.lean:531-532,
 `NumRepr.natPowMod`, 310-313, `Big.powMod`, Div.lean:323-340), the
@@ -274,11 +277,17 @@ def IntToInt (n : Int32) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   out = .ok (box (n.toInt % 2 ^ 32).toNat, V, rd)
 
+/-- `lean_nat_to_int(a)`'s domain: `a` represents a `Nat`, and when it is
+an object the invocation owns the reference the result takes over
+(`OwnsRef`): the call returns it with no increment. -/
+def NatToIntPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
+  (∃ n, IsNat V.heap a n) ∧ (¬ IsScalar a → OwnsRef V ext own a)
+
 /-- `lean_nat_to_int(a)` (lean.h:2141-2151, inline), the implementation
 of `Int.ofNat`, which consumes `a`: a tagged scalar whose payload is at
 most `LEAN_MAX_SMALL_INT` itself; a larger tagged scalar
 `lean_big_size_t_to_int` of the payload (nothing to drop); a big `Nat`
-itself, its reference passing to the result. -/
+itself, the owned reference passing to the result (`NatToIntPre`). -/
 def NatToInt (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a then
@@ -326,19 +335,21 @@ def decimalLitValue (bs : List UInt8) : Option Nat :=
     some (decimalValue (bs.filter (· != underscore)))
   else none
 
-/-- `lean_decode_decimal_lit(s)`'s domain: `s` represents a `String`,
-the invocation owns the reference the call drops (`DropPre`), and the
-digits' buffer (`lean_mk_empty_byte_array` of the digit count) is within
-`lean_alloc_sarray`'s checked arithmetic. -/
+/-- `lean_decode_decimal_lit(s)`'s domain: `s` represents a `String`
+whose byte count is a small `Nat` (`lean_string_utf8_byte_size` boxes
+`m_size - 1` as it is, so a larger count would wrap and the scan stop
+early), the invocation owns the reference the call drops (`DropPre`),
+and the digits' buffer (`lean_mk_empty_byte_array` of the digit count) is
+within `lean_alloc_sarray`'s checked arithmetic. -/
 def DecodeDecimalLitPre (ext own : Nat → Nat) (s : Nat) (V : AllocView) : Prop :=
-  (∃ str, IsString V.heap s str ∧ Layout.sarrayDataOff + str.utf8ByteSize < 2 ^ 64) ∧
-    DropPre ext own s V
+  (∃ str, IsString V.heap s str ∧ SmallNat str.utf8ByteSize ∧
+    Layout.sarrayDataOff + str.utf8ByteSize < 2 ^ 64) ∧ DropPre ext own s V
 
 /-- `lean_decode_decimal_lit(s)` (BigRuntime.lean:475-476,
 `NumRepr.decodeDecimalLit`, 245-246, `digitsToNat`, 222-232), which
 consumes `s`. `scanDigits` reads the bytes in place; for `none` it
 allocates nothing, and the call drops `s` (`lean_dec_ref`) and returns
-`lean_box(0)`. Otherwise its `some (cnt, v)` cell, reused for the
+`lean_box(0)`, writing nothing else. Otherwise its `some (cnt, v)` cell, reused for the
 result, is a fresh constructor `some w` (tag 1, one field) whose field
 `w` is the value, boxed or a fresh big number, which may be allocated
 after the drop (`Big.ofUInt64` for at most 19 digits, `Big.ofDigitsDC`
@@ -349,12 +360,12 @@ abort (out of memory, or `Res.oom`) only when the bytes are a literal. -/
 def DecodeDecimalLit (E : RuntimeEnv) (s : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => ∃ str, IsString V.heap s str ∧ (decimalLitValue str.toUTF8.data.toList).isSome
-  | .ok (r, V', rd') => ∃ str, IsString V.heap s str ∧ ∃ rd₀ V₁ rd₁, ScratchOnly E V rd rd₀ ∧
-      DecRef s V rd₀ (.ok (V₁, rd₁)) ∧
+  | .ok (r, V', rd') => ∃ str, IsString V.heap s str ∧
       match decimalLitValue str.toUTF8.data.toList with
-      | none => r = box 0 ∧ V' = V₁ ∧ rd' = rd₁
-      | some n => ∃ w V₂ rd₂, NatResult E n V₁ rd₁ (.ok (w, V₂, rd₂)) ∧
-          NewObj E (ctorObj 1 [w]) V₂ rd₂ r V' rd'
+      | none => r = box 0 ∧ DecRef s V rd (.ok (V', rd'))
+      | some n => ∃ rd₀ V₁ rd₁, ScratchOnly E V rd rd₀ ∧ DecRef s V rd₀ (.ok (V₁, rd₁)) ∧
+          ∃ w V₂ rd₂, NatResult E n V₁ rd₁ (.ok (w, V₂, rd₂)) ∧
+            NewObj E (ctorObj 1 [w]) V₂ rd₂ r V' rd'
 
 /-! ## Facts -/
 
@@ -764,7 +775,7 @@ theorem decodeDecimalLit_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : B
     V'.WF rd' ∧ LeanRepr.boxed V'.heap (decimalLitValue str.toUTF8.data.toList) r := by
   obtain ⟨-, ⟨hS, hle, hown⟩, -⟩ := hpre
   have hext : 1 ≤ ext s := Nat.le_trans hown (hle s)
-  obtain ⟨str', hs', rd₀, V₁, rd₁, hsc, hd, h⟩ := h
+  obtain ⟨str', hs', h⟩ := h
   have e : str'.toUTF8.data.toList = str.toUTF8.data.toList := by
     obtain ⟨-, h1, c1, e1, -⟩ := hs
     obtain ⟨-, h2, c2, e2, -⟩ := hs'
@@ -772,19 +783,19 @@ theorem decodeDecimalLit_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : B
     simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.string.injEq] at e2
     exact e2.2.2.2.symm
   rw [e] at h
-  have hV₀ := hV.scratch hsc
-  have hV₁ := hV₀.drop hS hext hd
-  have hS₁ := hS.of_rcBalanced (DecRef.rcBalanced hV₀ hS hext hd).1 fun x => by
-    by_cases hx : x = s
-    · subst hx; rw [single_self]; exact hext
-    · rw [single_ne hx]; exact Nat.zero_le _
   split at h
   · rename_i hn
-    obtain ⟨rfl, rfl, rfl⟩ := h
+    obtain ⟨rfl, hd⟩ := h
     rw [hn]
-    exact ⟨hV₁, rfl⟩
+    exact ⟨hV.drop hS hext hd, rfl⟩
   · rename_i n hn
-    obtain ⟨w, V₂, rd₂, hr, hc⟩ := h
+    obtain ⟨rd₀, V₁, rd₁, hsc, hd, w, V₂, rd₂, hr, hc⟩ := h
+    have hV₀ := hV.scratch hsc
+    have hV₁ := hV₀.drop hS hext hd
+    have hS₁ := hS.of_rcBalanced (DecRef.rcBalanced hV₀ hS hext hd).1 fun x => by
+      by_cases hx : x = s
+      · subst hx; rw [single_self]; exact hext
+      · rw [single_ne hx]; exact Nat.zero_le _
     obtain ⟨hV₂, hw, -, -⟩ := NatResult.facts hV₁ hS₁ hr
     obtain ⟨hf, rd₃, hsc₃, hw₃, ho, rfl⟩ := hc
     have hlive : ∀ x ∈ (ctorObj 1 [w]).2.refs, V₂.heap.Live x := fun x hx => by
@@ -814,10 +825,10 @@ theorem natReadPre_dom (n : Nat) (h : SmallNat n) (V : AllocView) : NatReadPre (
 /-- `lean_nat_powmod`'s domain is not empty: `3 ^ 4 % 5` on boxes, in
 the empty view. -/
 theorem natPowModPre_dom : NatPowModPre (box 3) (box 4) (box 5) (.ofHeap .empty) :=
-  ⟨⟨3, 4, 5, (IsNat.small (by decide)).mpr rfl, (IsNat.small (by decide)).mpr rfl,
-    (IsNat.small (by decide)).mpr rfl, fun h => absurd h (by decide)⟩,
-    fun _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
-    fun _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
-    fun _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h⟩
+  ⟨3, 4, 5, (IsNat.small (by decide)).mpr rfl, (IsNat.small (by decide)).mpr rfl,
+    (IsNat.small (by decide)).mpr rfl, fun h => absurd h (by decide), fun _ =>
+    ⟨fun _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
+     fun _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
+     fun _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h⟩⟩
 
 end LeanObjectModel

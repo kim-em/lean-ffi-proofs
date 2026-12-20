@@ -818,6 +818,13 @@ for m in HASH DECODE; do
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
 done
+# lean_decode_decimal_lit changing a byte of a string that survives
+# (count 2) must fail the run.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OWNBYTE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ob.o"
+"$tc/bin/leanc" "$work/contracts-ob.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ob"
+if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ob" > "$work/contracts-ob.txt" 2>/dev/null; then
+  echo "contracts self-test: a changed owned operand was not reported"; exit 1
+fi
 # A big-number call that changes its borrowed operand's bytes
 # (lean_nat_big_to_decimal flipping a digit byte) must fail the run.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OPERAND -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-op.o"

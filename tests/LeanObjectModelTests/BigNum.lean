@@ -138,7 +138,7 @@ def litObj (rc : Int) : Obj := (⟨rc, 0, 0, Layout.tagString⟩, .string 4 3 "1
 theorem decodeDecimalLitPre_dom :
     DecodeDecimalLitPre (single 0x40) (single 0x40) 0x40 (ownedView (litObj 2)) :=
   ⟨⟨"1_2", ⟨by decide, ⟨2, 0, 0, Layout.tagString⟩, 4, by
-    simp only [ownedView, LeanHeap.ofList, List.lookup, litObj]; decide, rfl⟩, by decide⟩,
+    simp only [ownedView, LeanHeap.ofList, List.lookup, litObj]; decide, rfl⟩, by decide, by decide⟩,
     ownedView_dropPre _ (by simp [litObj, ObjBody.refs, ObjBody.fields]) (.inr rfl)
       (by simp [litObj])⟩
 
