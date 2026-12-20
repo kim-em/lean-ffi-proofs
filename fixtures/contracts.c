@@ -79,13 +79,14 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         lean_thunk_get (VIA g) or lean_thunk_get_own (VIA o). CALLS and
         FREES as for apply (node 0 the closure, node 1 the thunk); VAL
         the thunk's m_value after (sW, or r:CODE.ARITY.NFIXED for the
-        closure the code returned), CLO its m_closure, RET whether the result is m_value
+        closure the code returned, r! if its bytes after m_rc changed
+        since its allocation), CLO its m_closure, RET whether the result is m_value
         and the thunk's header bytes other than m_rc are unchanged (1); TRC' the thunk's count after, CRC' the closure's (F freed);
         VRC the value's count after (- for a scalar); AGAIN a second
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
         logged; whether it returned the same word, 1; whether both slots,
-        the header bytes other than m_rc and a heap value's bytes other
-        than m_rc are unchanged, 1; the thunk's and the value's counts after it, as
+        the header bytes other than m_rc, a heap value's bytes other
+        than m_rc and a surviving closure's count are unchanged, 1; the thunk's and the value's counts after it, as
         TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
@@ -179,12 +180,15 @@ static void hex(const void *p, size_t n) {
    free ends the block's lifetime, and compared only as integers. */
 void __real_mi_free(void *p);
 void __real_mi_free_size(void *p, size_t n);
-enum { MAXLOG = 64 };
+enum { MAXLOG = 1024 };
 static int logging, nlog;
 static uintptr_t logp[MAXLOG];
 static long long logsz[MAXLOG];
 static void note(void *p, long long n) {
-    if (logging && nlog < MAXLOG) { logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++; }
+    if (!logging) return;
+    /* a full log would hide later frees: fail at once */
+    if (nlog == MAXLOG) { fprintf(stderr, "contracts: the free log is full\n"); exit(1); }
+    logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++;
 }
 /* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
    inner call is the same free, and is not logged again. */
@@ -820,9 +824,12 @@ static lean_object *rec3(lean_object *a, lean_object *b, lean_object *c) {
    free of an input at the same address. */
 static uintptr_t apnew;
 static int apnew_at;
+static unsigned char apnew_bytes[20];
 static lean_object *apfresh(void) {
     lean_object *c = lean_alloc_closure((void *)rec1, 1, 0);
     apnew = (uintptr_t)c; apnew_at = nlog;
+    /* its bytes after m_rc, for the thunk fixtures' check of the cached closure */
+    memcpy(apnew_bytes, (unsigned char *)c + 4, sizeof apnew_bytes);
     return c;
 }
 static lean_object *ov2(lean_object *a, lean_object *b) {
@@ -973,6 +980,8 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
         if (freed) { fprintf(stderr, "contracts: forcing freed its value\n"); exit(1); }
     }
     if (lean_is_scalar(v)) printf(" s%zx", (size_t)v);
+    else if ((uintptr_t)v == apnew && memcmp(apnew_bytes, (unsigned char *)v + 4, sizeof apnew_bytes))
+        printf(" r!");
     else if ((uintptr_t)v == apnew)
         printf(" r:%s.%x.%x", codename(lean_closure_fun(v)), lean_closure_arity(v), lean_closure_num_fixed(v));
     else printf(" ?");
@@ -985,12 +994,14 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     size_t vn2 = lean_is_scalar(v) ? 0 : lean_object_byte_size(v) - 4;
     if (vn2 > sizeof vb2) { fprintf(stderr, "contracts: a thunk value too large\n"); exit(1); }
     if (vn2) memcpy(vb2, (unsigned char *)v + 4, vn2);
+    int crc0 = was_freed(addrs[0]) ? 0 : c->m_rc;
     aplog[0] = 0; nlog = 0; logging = 1;
     lean_object *r2 = lean_thunk_get(t);
     logging = 0;
     if (nlog) { fprintf(stderr, "contracts: a forced thunk's get freed\n"); exit(1); }
     int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
-        !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2));
+        !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2)) &&
+        (!crc0 || c->m_rc == crc0);
     printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
     if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
     printf(" %s\n", thslots);
