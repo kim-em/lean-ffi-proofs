@@ -20,8 +20,8 @@ deleted have a state of their own, deletion in progress.
 - `InFlight`: one entry of the ledger. Its `weight` is `-1` when the
   count is behind the references (an edge written before its
   increment, `incPending`; an edge still in its object whose ownership
-  has been given up, its drop pending or done, or a pointer copied out of
-  an object to be freed without a count, `stale`; an increment skipped at a
+  is elsewhere with no count written (its drop pending or done, or the
+  pointer copied or moved without a count), `stale`; an increment skipped at a
   frozen count, `skippedInc`), and `+1` when it is ahead (a released
   reference whose decrement is pending, `decPending`; a drop skipped at
   a sticky count, `skippedDrop`; a reference held by an object outside
@@ -51,7 +51,10 @@ initialized slots), not the bytes `m_size` covers, so the invariant is
 about the abstract count view, not preservation of the byte-level
 `AllocView.WF` mid-operation.
 
-Two premises bound the claim. The headroom bound: the increments and
+Three premises bound the claim. The ownership discipline: the runtime
+makes a final decrement only when no thread holds the object and every
+other entry about it is `stale` (`GlobalCount.commitDec_final`'s
+hypotheses, which `GlobalCount` alone does not imply). The headroom bound: the increments and
 drops pending on a multi-threaded count never take it to
 `LEAN_RC_STUCK_ST` (where it would no longer be read, and a pending
 drop could make it readable again), nor carry a frozen count back above
@@ -122,15 +125,17 @@ inductive InFlight where
   drop that passed its check (`lean_dec_ref_cold` reads the count, then
   adds 1 atomically), or an edge removed before its drop. Weight `+1`. -/
   | decPending (a : Nat)
-  /-- An edge to `a` still in the object at `src` whose ownership has
-  been given up: its drop has begun (paired with a `decPending` until the
-  decrement commits, or a `skippedDrop` if it wrote nothing) or is done
-  (`lean_del_core` drops the children before freeing the parent;
-  `lean_ctor_release` drops a child, then clears the slot), or the edge
-  was copied into another object without a count and `src` is to be
-  freed (`lean_copy_expand_array`'s exclusive path). It goes with the
-  edge, when the slot is cleared or `src` is freed, and may outlive `a`.
-  Weight `-1`. -/
+  /-- An edge to `a` still in the object at `src` whose ownership is
+  elsewhere, with no count written for it: given up, its drop begun
+  (paired with a `decPending` until the decrement commits, or a
+  `skippedDrop` if it wrote nothing) or done (`lean_del_core` drops the
+  children before freeing the parent; `lean_ctor_release` drops a
+  child, then clears the slot); copied into another object without a
+  count, `src` to be freed (`lean_copy_expand_array`'s exclusive path);
+  or moved in place, within `src` or to another live object, before the
+  slot is overwritten (the middle state of `lean_array_uswap`, one value
+  in two slots). It goes with the edge, when the slot is overwritten or
+  `src` is freed, and may outlive `a`. Weight `-1`. -/
   | stale (src a : Nat)
   /-- A drop of a reference to `a` that wrote nothing, at a sticky or
   frozen count: the count still includes the reference. Weight `+1`. -/
@@ -503,9 +508,10 @@ theorem GlobalCount.rcSound_nil {H : LeanHeap} {ext : Nat → Nat} (h : GlobalCo
 /-- A count that no entry lowers covers the references the threads
 hold. This is a bound at one object under a nonnegative ledger there,
 not `RelyCount`'s: an `acquire` makes a reference held before its
-increment, so the threads' held references can exceed the count, and
-combining this invariant with `Rely` needs a per-call count that
-excludes pending acquisitions, or a ledger-aware rely. -/
+increment (or with none, when skipped at a frozen count), so the
+threads' held references can exceed the count, and combining this
+invariant with `Rely` needs a per-call count that excludes pending and
+skipped acquisitions, or a ledger-aware rely. -/
 theorem GlobalCount.held_le {H : LeanHeap} {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     (h : GlobalCount H held L D) {a : Nat} {o : Obj} {n : Nat} (ho : H a = some o) (haD : a ∉ D)
     (hn : rawCount o.1.rc = some n) (hL : 0 ≤ ledgerAt L a) : held a ≤ n := by
@@ -994,7 +1000,11 @@ theorem rawCount_dec_mt {rc : Int} {m : Nat} (h : rawCount rc = some (m + 1)) (h
   · rw [rawCount_neg (by omega) (by omega)]; congr 1; omega
 
 /-- A pending decrement commits on an object whose raw count is 1, when
-no thread holds it and every other entry about it is `stale`: its last
+no thread holds it and every other entry about it is `stale`. These
+conditions do not follow from `GlobalCount` (at `rc = -1`, one held
+reference with an `incPending` and a `decPending` entry also balances);
+that the runtime makes a final decrement only when they hold is the
+ownership discipline, part of the trusted premise: its last
 reference is gone, and it is being deleted from now on. Whatever the
 count is then (an atomic add from `-1` writes 0; a single-threaded 1 is
 not written), it is no longer read. -/
