@@ -1,0 +1,16 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+
+import LeanObjectModelTests.Scalars
+import LeanObjectModelTests.RCModel
+import LeanObjectModelTests.DeriveTypes
+import LeanObjectModelTests.Derive
+import LeanObjectModelTests.DeriveModule
+import LeanObjectModelTests.View
+import LeanObjectModelTests.PointsTo
+import LeanObjectModelTests.Ownership
+import LeanObjectModelTests.BigNum
+import LeanObjectModelTests.Closure
+import LeanObjectModelTests.Tokens
