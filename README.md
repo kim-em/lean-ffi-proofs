@@ -54,7 +54,8 @@ require lean_object_model from git
 Then `import LeanObjectModel` (everything, namespace `LeanObjectModel`). To write `deriving
 LeanRepr`, also `import LeanObjectModelDerive` in a file without a `module` header. In a `module`,
 use `public import LeanObjectModel` and `meta import LeanObjectModelDerive`, as in
-`tests/LeanObjectModelTests/DeriveModule.lean`. The handler's module documentation
+`tests/LeanObjectModelTests/DeriveModule.lean`. Write `open LeanObjectModel` first, or
+`deriving LeanObjectModel.LeanRepr`. The handler's module documentation
 (`derive/LeanObjectModelDerive.lean`) says what each generated lemma's statement needs imported.
 The main entry points:
 - **Representation.** `LeanRepr α` (`LeanObjectModel/Repr.lean`) says when an ABI value
@@ -72,10 +73,12 @@ The main entry points:
   - `T.leanTag_*` and `T.leanAddr_*`: the tag byte and the address;
   - `T.leanMk_*`: construction;
   - `T.leanInv_*`: inversion, for 2 to 32 constructors;
-  - `T.leanSet_*`: in-place update of a structure's object field, on a `Uniq` object.
+  - `T.leanSet_*`: in-place update of a structure's object field. It needs `RCSound`, `Uniq`
+    and `Ref` (the caller holds the only reference), and a new word other than the object's own
+    address.
 
-  It also generates `LeanRepr.Local`. A lemma that does not elaborate is dropped without an
-  error. On a name clash, the indexed names `T.leanFieldIdx_<cidx>_<i>` and so on are used
+  It also generates `LeanRepr.Local`, when its proof elaborates. A lemma that does not elaborate
+  is dropped without an error. On a name clash, the indexed names `T.leanFieldIdx_<cidx>_<i>` and so on are used
   instead (the handler's module documentation). `tests/LeanObjectModelTests/DeriveFields.lean`
   shows each lemma.
 - **The RC discipline** (`RC.lean`): `RCSound`, `RCBalanced` (`consumed` and `produced`) and
@@ -91,10 +94,10 @@ The main entry points:
 [docs/TRUST.md](docs/TRUST.md) lists the definitions a user of these statements trusts.
 
 [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs) requires this package from
-`c/` and `bridge/`. Its `LeanCImplements` states an extern's behaviour with `LeanRepr`. Its
-milestone 1 uses the scalar instances (`LeanObjectModel.Repr`) and reads specs at
-`LeanHeap.empty`. Its later milestones build the `lean.h` specification library on `ValueAt` and
-the runtime contracts here. `asm_extern` requires it in its
+`c/` and `bridge/`. Today its `LeanCImplements` (`bridge/LffiBridge/Statement.lean`) imports
+`LeanObjectModel.Repr`, uses the scalar instances and reads specs at `LeanHeap.empty`. Its later
+milestones are to build the `lean.h` specification library on `ValueAt` and the runtime contracts
+here. That is planned, not yet on its main. `asm_extern` requires it in its
 `lakefile.lean` and imports `LeanObjectModel` (see below).
 
 ## Checking
@@ -103,8 +106,11 @@ Prerequisites, as on CI (`ubuntu-latest`):
 - [elan](https://github.com/leanprover/elan), which installs the toolchain that `lean-toolchain`
   pins;
 - `python3`;
-- for the fixtures, a host C compiler (`$CC`, default `cc`) and GNU `mktemp` and `sed`
-  (`mktemp -p`, `sed '0,/re/'`). macOS's BSD tools do not work;
+- Bash, and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
+  lists). macOS's BSD tools do not work;
+- a writable `/var/tmp` that allows running the fixture binaries built there;
+- for the fixtures, a host C compiler with GNU C17 (`$CC`, default `cc`). The toolchain's `leanc`
+  links them, with `--wrap`;
 - for `scripts/check.sh`, also Python 3.11 or later (`scripts/no-dependencies.py` reads
   `lakefile.toml` with `tomllib`), and `git` (the source audit lists the files with
   `git ls-files`).

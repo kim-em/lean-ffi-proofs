@@ -35,7 +35,10 @@ and its exit are on main.
     - `LeanHeap`, `Encodes` and `Layout` (`Heap.lean`,
       `Encodes.lean`, `Layout.lean`);
     - `LeanRepr` for `ByteArray`, `FloatArray`, `String` and `Array α`
-      (`Repr/Objects.lean`);
+      (`Repr/Objects.lean`). As PLAN.md defers it, entry coverage of
+      boxed array elements whose pointers were never exposed waits on
+      compiler provenance (compiler #24). The lemmas read from an
+      assumed encoding;
     - the byte-reader footprint lemmas (`Footprint.lean`, and over a
       view `View.lean` and `PointsTo.lean`, with a constructor's
       `m_tag` in its footprint, decision 23 a);
@@ -47,17 +50,20 @@ and its exit are on main.
       `CtorFields.lean`). They are tested on `Rec`, `Shape` and an
       abstract machine (`tests/LeanObjectModelTests/DeriveFields.lean`).
       They are generated for the usual shapes, and a lemma that does
-      not elaborate is dropped. There is no inversion for enumerations
-      or beyond 32 constructors, and no update lemma for a field whose
-      type is not `LeanRepr.Local` (`HasOpaque`) or beyond 32 relevant
-      fields;
+      not elaborate is dropped. No inversion lemma is generated for
+      enumerations or beyond 32 constructors. No update lemma is
+      generated for a field another field's type depends on, for a
+      field whose type is not `LeanRepr.Local` (`HasOpaque`), or beyond
+      32 relevant fields;
     - the footprint lemmas proved (half of the exit).
   - Gap, in the exit ("fixtures pass for every type and value domain
     delivered so far"): `scripts/fixtures.sh` passes (112 fixtures,
     211 objects). It checks every delivered type in the heap, boxed
-    scalars included. No fixture here observes the unboxed scalar ABI,
-    `LeanRepr.repr` at an `AbiVal`. lean-c-ffi-proofs's scalar fixtures
-    pass only `uint64_t`. No open PR adds them.
+    scalars included. The unboxed scalar ABI, `LeanRepr.repr` at an
+    `AbiVal`, is observed only for two derived types: `derived_color`
+    (`uint8_t`) and `derived_meters_raw` (`uint64_t`). lean-c-ffi-proofs's
+    scalar fixtures pass only `uint64_t`. The builtin scalars returned
+    unboxed have no fixture, and no open PR adds them.
   - Not a bullet on main: `BaseIO` and `IO` at an `@[export]` boundary
     (PLAN.md's open item, decision 24 a). #39 would add it as a
     milestone 2 bullet, with its content.
@@ -76,7 +82,11 @@ and its exit are on main.
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
     - the exit: the contract fixtures pass (`contractcheck`, 3794
-      records, with mutation self-tests).
+      records, with mutation self-tests). They check successful
+      allocations and counts. No fixture checks a standalone
+      `mi_malloc` return (null included), `lean_inc_heartbeat` or a
+      panic response, though PLAN.md's *Testing* asks for a fixture per
+      contract.
   - Gaps:
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
       request gets a positive modelled extent. `MiMalloc` passes the
@@ -92,25 +102,29 @@ and its exit are on main.
     - the drop and deletion contract (`DropBy`, `Deletion`, `DecRef`,
       `DecRefCold`), `FreeObject`, `MiFree`, the copies and the three
       `ensure_exclusive` functions (`Runtime.lean`);
-    - their consistency, `RCBalanced` (`consumed` and `produced`) and
-      frame facts (`FreeFacts.lean`, `CopyFacts.lean`:
-      `CopyExpandArray.facts`, `*EnsureExclusive.facts`);
+    - the view's consistency for each of them (`FreeFacts.lean`,
+      `CopyFacts.lean`). The drops and copies also have `RCBalanced`
+      (`consumed` and `produced`) and frame facts
+      (`CopyExpandArray.facts`, `*EnsureExclusive.facts`). A bare
+      `FreeObject` or `MiFree` has consistency only: the freed object's
+      references are the caller's to account for;
     - `Ref`, `Uniq`, `exclusive_frame`, `LeanRepr.Local` for every
-      instance, and `Reuses` (`Ownership.lean`). The in-place example
+      instance in this package, and `Reuses` (`Ownership.lean`). The in-place example
       `inPlaceUpdate` proves pointer reuse only, until the contracts
       carry an allocation trace;
     - `rc_balance` (`FreeFacts.lean`);
-    - contract fixtures for each new contract. These are spot checks:
-      `mi_free` of a raw pending block has none.
+    - contract fixtures: spot checks of `lean_free_object`, the drops
+      and the copies, with the allocator frees they make logged. No
+      fixture checks `mi_free` or `mi_free_size` of a raw pending
+      block.
   - Gap: PLAN.md's three milestone 4 open items on the RC ledger:
     - out-of-scope references;
     - the sticky-drop slack;
     - ownership transfers that write no count.
 
     The exit waits on the last two. None is settled on main. #40 gives
-    each its ledger entry, but `DropPre` still assumes `RCSoundMT`, with
-    no transfer in flight, so a sequential entry after such a transfer
-    stays outside it. The exit itself, `xorInto` in C, is
+    each its ledger entry, but `DropPre` still states its counts as
+    `RCSoundMT`, a lower bound that does not account for the ledger. The exit itself, `xorInto` in C, is
     kim-em/lean-c-ffi-proofs's.
 - **Milestone 5:**
   - On main:
@@ -123,17 +137,29 @@ and its exit are on main.
       from `uint64`/`size_t`/`int64`), with their facts (`BigNum.lean`)
       and contract fixtures;
     - closures (`ObjBody.closure`) and `lean_apply_n` (`Apply`, the
-      general case, through `CodeSpecs`). `IsFun` and `apply1_correct`
-      cover one argument applied to a closure missing exactly one, with
-      tagged-scalar captures;
+      general case, through `CodeSpecs`). `IsFun` (tagged-scalar
+      captures) and `apply1_correct` cover one argument applied to a
+      closure missing exactly one. The closure must be single-threaded
+      with a positive count and not among its own fixed arguments, and
+      the argument's footprint must avoid it. For a multi-threaded
+      closure, `apply1_of_release` needs the argument to survive the
+      release;
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
-      `DropPre` excludes task deletion;
-    - `lean_inc_ref_huge_n`, through `IncRefN`.
+      `DropPre` excludes task deletion. PLAN.md's contract table names
+      `lean_thunk_get_core`, which has no contract on main. These
+      contracts do not make an extern with a `Thunk` or `Task` argument
+      bindable (PLAN.md);
+    - `lean_inc_ref_huge_n` as `lean_inc_ref_n` dispatches to it, above
+      `LEAN_RC_INC_MAX`, through `IncRefN`. A direct call below that
+      threshold has no contract.
   - The interference argument (`Interference.lean`). Stated:
     - `Rely`, the steps other threads may take on the objects a call
-      protects;
+      protects. The protected set and the held counts are parameters,
+      not tied to what the call reaches. Nothing is said outside the
+      set, and `RelyCount` treats every negative count as shared, the
+      stuck single-threaded range included;
     - `Interleaved`, the call's steps and theirs in any order;
     - per-call accounting: `CallBalanced`, `CountsFollow` and `CallRun`.
 
@@ -168,11 +194,14 @@ and its exit are on main.
     - `lean_nat_big_shiftl`, which PLAN.md's big-number row cites with
       its domain (shifts up to `UINT_MAX`): #37;
     - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's
-      contract table, phase 5), restricted to graphs that fit the
-      inline worklist, with completed tasks and counts that negate
-      above the sticky band. Larger graphs and the sticky and
-      overflowed counts stay deferred (PLAN.md, *Open for the
-      implementing PRs*). No open PR has them;
+      contract table, phase 5). Both are restricted to graphs that fit
+      the inline worklist, with every task completed. `lean_mark_mt`
+      also needs exact accounting and counts that negate above the
+      sticky band. `lean_mark_persistent` needs no other thread able to
+      hold or acquire a reference into the graph, and no RC adjustment
+      pending. Larger graphs, and the sticky and overflowed counts, stay
+      deferred (PLAN.md, *Open for the implementing PRs*). No open PR
+      has them;
     - multi-threaded and persistent objects under the relaxed-atomic RC
       mode, and any concurrent theorem about a call (see *Waiting on*).
   - Beyond PLAN.md's milestone 5 list, in open PRs:
@@ -181,8 +210,9 @@ and its exit are on main.
       a completed task (#37). Waiting for a pending task stays out.
   - Exit ("the closure and thunk contracts and the interference
     argument"):
-    - the thunk contract is on main for forced thunks, as PLAN.md
-      scopes milestone 5;
+    - the thunk contract is on main for forced thunks, as PLAN.md's
+      milestone 5 scopes it, but not for `lean_thunk_get_core`, which
+      its contract table names (#37 adds it, single-threaded);
     - the closure contracts are partial (#38);
     - the interference argument is stated without its invariant (#40)
       or its link to the runtime's steps.
