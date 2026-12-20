@@ -83,7 +83,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         (1); TRC' the thunk's count after, CRC' the closure's (F freed);
         VRC the value's count after (- for a scalar); AGAIN a second
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
-        logged; whether it returned the same word, 1); INSIDE the
+        logged; whether it returned the same word, 1; the thunk's and the
+        value's counts after it, as TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
   iowait KIND TRC VRC RES TRC' VRC' FREES KEPT   lean_io_wait of a
@@ -92,7 +93,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         a tagged scalar (KIND s, VRC -) or a string of count VRC (KIND
         t): RES same when it returns the value, TRC' and VRC' the counts
         after, FREES as for del (node 0 the task, node 1 the value), KEPT
-        1 when the task still holds its value and a null m_imp.
+        1 when the task still holds its value and a null m_imp, and a
+        string value's bytes other than m_rc are unchanged.
         A big-number call that changes a borrowed operand's bytes other
         than m_rc fails the run, as one that frees it does.
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
@@ -476,8 +478,9 @@ static lean_object *ops[2];
 static uintptr_t opaddr[2];
 static size_t opext[2];
 static int oprc[2];
-/* The operands' bytes after m_rc: the rest of the header, m_size,
-   m_capacity and the data, which a borrowed operand keeps. */
+/* The operands' bytes after m_rc through their extent: the rest of the
+   header, m_size, m_capacity, the data and the spare capacity, which a
+   borrowed operand keeps. */
 enum { MAXOP = 512 };
 static unsigned char opbytes[2][MAXOP];
 static size_t oplen[2];
@@ -487,7 +490,7 @@ static void snap(lean_object *a, lean_object *b) {
         lean_object *x = ops[i];
         if (!x || lean_is_scalar(x)) { ops[i] = NULL; continue; }
         opaddr[i] = (uintptr_t)x; opext[i] = lean_object_byte_size(x); oprc[i] = x->m_rc;
-        oplen[i] = sizeof(lean_sarray_object) + lean_sarray_size(x) - 4;
+        oplen[i] = opext[i] - 4;
         if (oplen[i] > MAXOP) { fprintf(stderr, "contracts: an operand too large to snapshot\n"); exit(1); }
         memcpy(opbytes[i], (unsigned char *)x + 4, oplen[i]);
     }
@@ -958,7 +961,9 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     aplog[0] = 0; nlog = 0; logging = 1;
     lean_object *r2 = lean_thunk_get(t);
     logging = 0;
-    printf(" %s.%d.%d %s\n", aplog[0] ? aplog : "-", nlog, r2 == r, thslots);
+    printf(" %s.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, t->m_rc);
+    if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
+    printf(" %s\n", thslots);
     if (via == 'o') lean_dec(r);
     if (crc == 2) lean_dec(c);
     if (trc == 2) lean_dec(t);
@@ -980,16 +985,26 @@ static void iowait1(char kind, int trc, int vrc, int mt) {
     if (mt) { lean_mark_mt(t); for (int i = 0; i < trc; i++) lean_inc_ref(t); }
     else t->m_rc = trc;
     uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    /* a string value's bytes after m_rc, which the wait keeps */
+    unsigned char vb[64];
+    size_t vn = kind == 't' ? lean_object_byte_size(v) - 4 : 0;
+    if (vn > sizeof vb) { fprintf(stderr, "contracts: a task value too large\n"); exit(1); }
+    if (vn) memcpy(vb, (unsigned char *)v + 4, vn);
     printf("iowait %c %d ", kind, t->m_rc);
     if (kind == 's') printf("-"); else printf("%d", v->m_rc);
     nlog = 0; logging = 1;
     lean_object *r = lean_io_wait(t);
     logging = 0;
+#ifdef MUTATE_TASKVALUE
+    /* the self-test's mutation: the wait changing its string's byte */
+    if (vn) ((char *)lean_string_cstr(v))[0] ^= 1;
+#endif
     printf(" %s %d ", r == v ? "same" : "other", t->m_rc);
     if (kind == 's') printf("-"); else printf("%d", v->m_rc);
     frees(addrs, 2);
     /* the task stays completed: its value and a null m_imp */
-    printf(" %d\n", lean_to_task(t)->m_value == v && lean_to_task(t)->m_imp == NULL);
+    printf(" %d\n", lean_to_task(t)->m_value == v && lean_to_task(t)->m_imp == NULL &&
+        (!vn || !memcmp(vb, (unsigned char *)v + 4, vn)));
 }
 
 static void thunks(void) {

@@ -498,7 +498,7 @@ mutate("thunkorder", "thunk g thr 1 1 ", field(5, lambda p: p.replace("thr@1", "
 mutate("thunkval", "thunk g thc 1 1 ", field(7, lambda p: "?"))
 mutate("thunkown", "thunk o thc 1 1 ", field(12, lambda p: "1"))
 mutate("thunktrc", "thunk g thr 2 1 ", field(10, lambda p: "1"))
-mutate("thunkagain", "thunk g thr 1 1 ", field(13, lambda p: "thr@0:.s1.0.1"))
+mutate("thunkagain", "thunk g thr 1 1 ", field(13, lambda p: "thr@0:.s1.0.1.1.-"))
 mutate("iowaittrc", "iowait t 2 1 ", field(5, lambda p: "2"))
 mutate("iowaitinc", "iowait t 2 1 ", field(6, lambda p: "1"))
 # the slots seen by the code (the closure slot still set), a shared
@@ -515,6 +515,11 @@ mutate("shiftrfree", "num n shiftr 5 18446744073709551616 ", field(7, lambda p: 
 def pow2(l):
     p = l.split(" "); p[3] = "2"; p[5] = "s5"; return " ".join(p)
 mutate("powdomain", "num n pow 1 4294967296 ", pow2)
+# a C numeral with a separator (outside the domain), a second get that
+# increments the value, an io_wait that changes its string's bytes
+mutate("cstrsep", "num n cstr 1267650600228229401496703205381 ",
+       field(3, lambda p: "1_267650600228229401496703205381"))
+mutate("thunkagainrc", "thunk g thc 1 1 ", field(13, lambda p: p[:-1] + "2"))
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -622,7 +627,8 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
     applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
-    iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain; do
+    iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
+    cstrsep thunkagainrc; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -698,6 +704,13 @@ fi
 "$tc/bin/leanc" "$work/contracts-op.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-op"
 if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-op" > "$work/contracts-op.txt" 2>/dev/null; then
   echo "contracts self-test: a changed operand was not reported"; exit 1
+fi
+# lean_io_wait changing its string value's bytes must be reported.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_TASKVALUE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-tv.o"
+"$tc/bin/leanc" "$work/contracts-tv.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-tv"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-tv" > "$work/contracts-tv.txt"
+if .lake/build/bin/contractcheck "$work/contracts-tv.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a changed task value was not reported"; exit 1
 fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"

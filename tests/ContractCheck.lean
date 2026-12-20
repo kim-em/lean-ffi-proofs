@@ -568,7 +568,9 @@ def checkNum (t op x y res ops frees : String) : Option String :=
           if b > refMax then some s!"{what}: an exponent too large to check" else nat (refPow a b)
         else both (nat a) noAlloc
       | "gcd" => both (nat (refGcd (a + b + 1) a b) (share := true) (shareB := true)) inl
-      | "cstr" => nat a
+      | "cstr" =>
+        let bs := x.toUTF8.toList
+        if decide (IsDecimal bs) then nat (decimalValue bs) else some s!"{what}: outside the domain"
       -- the input's canonical decimal text is the expected string
       | "bdec" =>
         if (x.toNat?.map fun n => decide (SmallNat n)) != some false || (x.startsWith "0") then
@@ -594,7 +596,9 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "neg" =>
         both (int (0 - a)) (if decide (SmallInt a) && decide (SmallInt (0 - a)) then noAlloc else none)
       | "bneg" => int (0 - a)
-      | "cstr" => int a
+      | "cstr" =>
+        let bs := x.toUTF8.toList
+        if decide (IsIntDecimal bs) then int (intDecimalValue bs) else some s!"{what}: outside the domain"
       | "beq" => bool (decide (a = b))
       | "blt" => bool (decide (a < b))
       | "ble" => bool (decide (a ≤ b))
@@ -913,14 +917,16 @@ def checkThunk (via code : String) (trc crc : Int)
   let crc'' := if crc == 1 then "F" else "1"
   unless crc' == crc'' do return some s!"{what}: the closure's count after {crc'}, model {crc''}"
   unless vrc == vrc' do return some s!"{what}: the value's count {vrc}, model {vrc'}"
-  unless again == "-.0.1" do return some s!"{what}: a second lean_thunk_get did {again}"
+  unless again == s!"-.0.1.{trc}.{vrc'}" do
+    return some s!"{what}: a second lean_thunk_get did {again}, model -.0.1.{trc}.{vrc'}"
   unless inside == "0.0" do return some s!"{what}: the thunk's slots {inside} while the code ran"
   return none
 
 /-- Check an `iowait` record against `IoWait` (`lean_task_get_own`): the
 task's value returned, incremented (`Inc`), and the task dropped
 (`DecRef`), without deleting it (`IoWaitPre`); nothing freed; the task
-still completed with its value (`IoWait` changes only counts). -/
+still completed with its value, and a string value's other bytes
+unchanged (`IoWait` changes only counts). -/
 def checkIoWait (kind : String) (trc : Int) (vrc res trc' vrc' frees kept : String) :
     Option String :=
   let what := s!"iowait {kind} {trc} {vrc}"
