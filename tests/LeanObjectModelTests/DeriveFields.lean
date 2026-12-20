@@ -487,6 +487,208 @@ theorem NoLemmas.leanFrame : True := trivial
 
 example : LeanReprDec NoLemmas := inferInstance
 
+/-! ## Shapes the generator once got wrong
+
+A structure too wide for instance search on its decidable boxed
+predicate; a field whose type depends on another only through an
+`abbrev` that ignores it; a scalar field whose `repr` reads the heap only
+for values never stored; an explicit field of a class type; a directly
+recursive structure; a helper name that the current namespace shadows;
+`include`d section variables; a `match_pattern` name that a generated
+binder could be read as. -/
+
+namespace Regress
+
+set_option deriving.leanRepr.lemmas false in
+/-- Eighty fields: `leanDecBoxed` still elaborates. -/
+structure W80 where
+  f0 : Nat
+  f1 : Nat
+  f2 : Nat
+  f3 : Nat
+  f4 : Nat
+  f5 : Nat
+  f6 : Nat
+  f7 : Nat
+  f8 : Nat
+  f9 : Nat
+  f10 : Nat
+  f11 : Nat
+  f12 : Nat
+  f13 : Nat
+  f14 : Nat
+  f15 : Nat
+  f16 : Nat
+  f17 : Nat
+  f18 : Nat
+  f19 : Nat
+  f20 : Nat
+  f21 : Nat
+  f22 : Nat
+  f23 : Nat
+  f24 : Nat
+  f25 : Nat
+  f26 : Nat
+  f27 : Nat
+  f28 : Nat
+  f29 : Nat
+  f30 : Nat
+  f31 : Nat
+  f32 : Nat
+  f33 : Nat
+  f34 : Nat
+  f35 : Nat
+  f36 : Nat
+  f37 : Nat
+  f38 : Nat
+  f39 : Nat
+  f40 : Nat
+  f41 : Nat
+  f42 : Nat
+  f43 : Nat
+  f44 : Nat
+  f45 : Nat
+  f46 : Nat
+  f47 : Nat
+  f48 : Nat
+  f49 : Nat
+  f50 : Nat
+  f51 : Nat
+  f52 : Nat
+  f53 : Nat
+  f54 : Nat
+  f55 : Nat
+  f56 : Nat
+  f57 : Nat
+  f58 : Nat
+  f59 : Nat
+  f60 : Nat
+  f61 : Nat
+  f62 : Nat
+  f63 : Nat
+  f64 : Nat
+  f65 : Nat
+  f66 : Nat
+  f67 : Nat
+  f68 : Nat
+  f69 : Nat
+  f70 : Nat
+  f71 : Nat
+  f72 : Nat
+  f73 : Nat
+  f74 : Nat
+  f75 : Nat
+  f76 : Nat
+  f77 : Nat
+  f78 : Nat
+  f79 : Nat
+deriving LeanRepr
+
+example : LeanReprDec W80 := inferInstance
+
+/-- Ignores its argument. -/
+abbrev Fam (_ : Nat) := String
+
+/-- `d`'s type mentions `n` only through `Fam`, so `n` has an update lemma. -/
+structure DepA where
+  n : Nat
+  d : Fam n
+deriving LeanRepr
+
+/-- A scalar whose `repr` reads the heap, but only at an object word, never
+at a stored scalar. -/
+structure U8h where
+  v : UInt8
+
+instance : LeanRepr U8h where
+  repr H x v := match v with
+    | .u8 b => b = x.v
+    | .obj w => H w = none
+    | _ => False
+  boxed _ x w := w = box x.v.toNat
+
+instance : LeanReprDec U8h where
+  decRepr H x v := by
+    unfold LeanRepr.repr instLeanReprU8h
+    dsimp only
+    split <;> infer_instance
+  decBoxed _ x w := inferInstanceAs (Decidable (w = _))
+
+/-- Stores a `U8h`. -/
+structure HasU8h where
+  a : Nat
+  u : U8h
+deriving LeanRepr
+
+/-- A class. -/
+class Tg (α : Type) : Prop where
+
+/-- Represented only under `Tg α`. -/
+structure Wr (α : Type) where
+  val : Nat
+
+instance {α : Type} [Tg α] : LeanRepr (Wr α) where
+  repr _ _ v := v = .obj 3
+  boxed _ _ w := w = 3
+
+instance {α : Type} [Tg α] : LeanReprDec (Wr α) where
+  decRepr _ _ v := inferInstanceAs (Decidable (v = .obj 3))
+  decBoxed _ _ w := inferInstanceAs (Decidable (w = 3))
+
+/-- An explicit class-typed field the next field's representation uses. -/
+structure ExplCls (α : Type) where
+  tag : Tg α
+  w : Wr α
+deriving LeanRepr
+
+example {α : Type} [LeanRepr α] [LeanReprDec α] : LeanReprDec (ExplCls α) := inferInstance
+
+/-- Directly recursive (and so only built by `partial` or never). -/
+structure RecS where
+  n : Nat
+  tail : RecS
+deriving LeanRepr
+
+/-- Derived from another namespace. -/
+structure RootS where
+  a : String
+  b : UInt8
+
+namespace Client
+/-- Shadows the generated helper's name relative to this namespace. -/
+def RootS.leanConjsLocal : Nat := 0
+deriving instance LeanRepr for Regress.RootS
+end Client
+
+section
+variable (k : Nat)
+include k
+/-- Derived with an `include`d variable. -/
+structure InclS where
+  a : String
+  b : UInt8
+deriving LeanRepr
+end
+
+/-- A pattern a binder named `y0` would match. -/
+@[match_pattern] def y0 : Nat := 0
+
+/-- Its helpers bind constructor fields. -/
+structure MP where
+  a : Nat
+  b : UInt8
+deriving LeanRepr
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  for n in [``DepA.leanSet_n, ``HasU8h.leanFrame, ``HasU8h.leanSet_a,
+      ``RecS.leanField_n, ``RecS.leanFrame, ``RootS.leanSet_a, ``RootS.leanFrame,
+      ``InclS.leanSet_a, ``InclS.leanFrame, ``MP.leanFrame, ``MP.leanSet_a] do
+    unless env.contains n do throwError "missing {n}"
+
+end Regress
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

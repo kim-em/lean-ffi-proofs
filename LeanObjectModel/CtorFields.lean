@@ -387,7 +387,8 @@ theorem ConjLocal.obj {β : Type} [LeanRepr β] [LeanRepr.Local β] {n : Nat} (y
 /-- The conjunct of a scalar field is local, if its representation reads
 no heap. -/
 theorem ConjLocal.scalar {β : Type} [LeanRepr β] {n : Nat} {y : β} {k : ScalarKind} {off : Nat}
-    (hfree : ∀ H H' b, LeanRepr.repr H y b → LeanRepr.repr H' y b) :
+    (hfree : ∀ H H' sc, LeanRepr.repr H y (scalarField k sc off) →
+      LeanRepr.repr H' y (scalarField k sc off)) :
     ConjLocal n (fun H _ sc => LeanRepr.repr H y (scalarField k sc off)) none :=
   fun _ _ _ _ _ h => hfree _ _ _ h
 
