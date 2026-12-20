@@ -475,10 +475,12 @@ and a branch per digit (measured below). Not every digit loop hoists
 it today: the toolchain's own `divNLoop`, for example, already checks
 the quotient buffer's count inside its outer loop.
 
-Ways to keep the hoisting, none of them tried here: an unchecked
-`uset` variant that the digit loops call after one exclusivity check
-before the loop (a change to `Init.Data.Nat.Big`, not to `lean.h`); or
-the Lean compiler hoisting `lean_is_exclusive` out of loops itself.
+Ways to keep the hoisting: an unchecked `uset` variant that the digit
+loops call after one exclusivity check before the loop (tried on the
+benchmark copies, see *Keeping the check out of the loop* under
+*Benchmarks*: it needs a new C primitive as well as the change to
+`Init.Data.Nat.Big`); or the Lean compiler hoisting `lean_is_exclusive`
+out of loops itself (not tried).
 Making `lean_is_exclusive` a plain read again is not one of them: it is
 called on multi-threaded objects, whose counts other threads update.
 
@@ -637,6 +639,157 @@ What they do not show:
 - Small effects: on this shared host a difference of a few percent,
   and for some benchmarks more, is not resolved.
 
+### Keeping the check out of the loop: an unchecked store
+
+This tries the first remedy in *Codegen comparison* on the two loops
+that regressed. Nothing in the toolchain was changed. The change has
+three parts (sources in the appendix):
+
+- **`lean.h`.** A new `lean_byte_array_uset_uint64_le_unchecked`. It
+  does the store of `lean_byte_array_uset_uint64_le` without calling
+  `lean_sarray_ensure_exclusive`, and it asserts exclusivity in debug
+  builds only. For the benchmark it was added to a third copy of the
+  headers, `companion/lean`, which is `patched/lean` plus this function.
+- **Two Lean externs.** `ByteArray.ensureExclusive` is bound to the
+  existing `lean_sarray_ensure_exclusive`, and is logically the
+  identity. `ByteArray.usetUInt64LEUnchecked` is bound to the new
+  function, and is logically `usetUInt64LE`.
+- **The loops.** In `bytes_c.lean`, `fill64` calls `ensureExclusive`
+  once and then runs the loop with unchecked stores. In
+  `bigadd_c.lean`, `addCore` passes the buffer from `zeros` through
+  `ensureExclusive` once, and `addLoop` and `addTail` store digits
+  with `setUnchecked` (`BigNat.set` with the unchecked store). The
+  untimed `fillLoop` is unchanged.
+
+So the remedy is not only "a change to `Init.Data.Nat.Big`": it also
+needs a C primitive that does not check, in `lean.h` or in the runtime.
+It also has a safety cost. The unchecked store is modelled in Lean as
+the checked one, so its C code is correct only when the array it is
+given is exclusive at that store, and neither Lean's type system nor its
+compiler enforces that. The obligation moves from a runtime check to
+whoever writes each loop. The buffer that `ensureExclusive` returns,
+and each store's result after it, must have no other reference until
+the last unchecked store. Other references to the value passed *into*
+`ensureExclusive` are harmless, since they make it copy (or, for an
+array marked with `ByteArray.markLinear` while `LEAN_ABORT_ON_NONLINEAR`
+is set, abort, as the checked store would). The hazards are
+sharing the checked buffer before a store (keeping an intermediate
+value alive past the next store, storing it in another object, passing
+it to a function that keeps it) and calling an unchecked store on an
+array whose exclusivity nothing established. Either way the store
+silently mutates a shared value, and nothing reports it outside debug
+builds. The compiler can create such sharing too: without
+`@[never_extract]`, Lean's closed-term extraction could lift an
+`ensureExclusive` of a constant buffer into a cached, persistent
+constant, which every later call would then share (`ByteArray.markLinear`,
+which also returns its argument with a guarantee about its RC, is
+`@[never_extract]`). Both externs here carry it
+(added after the timings; the generated C of all three programs is
+byte-identical with and without it).
+Keeping such a primitive internal to `Init` limits who can call it, but
+each call still needs an audit. A verified FFI contract for it would
+need exclusivity as a precondition.
+
+One more difference from the original: the `fill64` and `f_fill64`
+written here call `ensureExclusive` even when the loop stores nothing
+(`i >= n`, `n == 0`), so a shared array is copied (or, if marked
+linear, may abort) for nothing. A real
+version should check only when it stores, as `bytes_c1` below does.
+The measured fills always store.
+
+**Codegen.** The same flags as before (`-O3 -DNDEBUG`; the Lean
+programs with `leanc`'s flags), against `companion/lean`:
+
+| Loop | Compiler | original | patched | patched + unchecked store |
+|---|---|---|---|---|
+| `loop.c`'s `f_fill64` (rewritten as below) | clang 23 x86-64 and AArch64, clang 15, GCC 11 | one check, then no `m_rc` load (see above) | a load of `m_rc` per iteration | one check, then a vectorised loop with no `m_rc` load, on all four |
+| `bytes`, the timed fill loop (inlined into `main`'s loop) | clang 23 | one check, vectorised, first word peeled | load and branch per word, scalar | one check, vectorised, no peel |
+| same | GCC 11 | one check, then vectorised (with scalar first and last words when the input was already exclusive; the copy path differs) | load and branch per word, scalar | one check, vectorised |
+| `bigadd`, `addLoop`/`addTail` | clang 23 | no `m_rc` load in the digit loop; the result buffer is checked in `zeros`'s shrink, at the peeled first digit, and again before the final carry | load, compare and branch per digit | no check in the digit loops (which clang inlines into `addCore` and unrolls); the result buffer is checked before them, in `zeros`'s in-place shrink and in `ensureExclusive` |
+| same | GCC 11 | no per-digit reload of `m_rc` (the digit loop tests a register, or nothing); the result buffer is checked in `zeros`'s shrink, loaded once more before the first digit, and reloaded in `addTail` before the final carry | reloaded per digit | no check in the digit loops; the same two checks before them |
+
+The rewritten probe is:
+
+```c
+lean_object *f_fill64(lean_object *a, size_t n, uint64_t v) {
+  a = lean_sarray_ensure_exclusive(a);
+  for (size_t i = 0; i < n; i++) a = lean_byte_array_uset_uint64_le_unchecked(a, 8*i, v + i);
+  return a;
+}
+```
+
+So under clang and GCC the check is outside the loop again. That
+follows from the construction, since the loop no longer contains a
+check to hoist, and the assembly confirms it. The loops were found with
+a script that lists each innermost backward-branch range and flags
+zero-displacement loads, and were then read by hand.
+
+**Timings.** The harness is the one above, with a third build: each
+companion program is compiled once to C, then by clang 23 against
+`companion/lean`. There were 7 runs, and the order of the three builds
+cycled through all six permutations. The conditions were the same:
+`nice`, a 32 GiB memory cap, `LEAN_NUM_THREADS=8`, no pinning. The
+original and patched binaries are the ones from the table above,
+re-timed in the same runs. The host was busier than for that table
+(load average 156-184 on 192 cores, against 100-107), so compare
+within this table only.
+
+| Benchmark | Metric | original median [min, max] | patched | patched + unchecked store |
+|---|---|---|---|---|
+| `bytes` 400000 | wall s | 0.570 [0.508, 0.608] | 1.513 [1.457, 1.651], +166% | 0.634 [0.577, 0.677], +11% |
+| `bigadd` 200000 | wall s | 0.792 [0.704, 0.813] | 0.907 [0.845, 0.973], +14.5% | 0.748 [0.676, 0.775], -5.5% |
+
+The CPU medians are within 1% of wall and move the same way. All three
+builds printed the same result in every run.
+
+- **`bigadd`.** The unchecked store recovers the regression, and more:
+  it was faster than the original in 6 of 7 paired runs (ratio 0.93 to
+  1.01). Its code is not the original's: clang inlines the digit loops
+  into `addCore` and unrolls them, with no check in them, while the
+  original peels the first digit to check there. Why it is faster was
+  not investigated further. The patched build's cost here
+  was +14.5%, against +20% in the earlier set of runs on a quieter
+  host. Seven runs do not pin it down more closely than that.
+- **`bytes`.** The unchecked store recovers most of the 2.7x seen in these runs. It was
+  still 8-16% slower than the original in every paired run. The two
+  vector loops use the same vector store instructions. One thing that
+  differs is where they start. The original peels the first word, so
+  its 16-byte stores begin at data offset 8, 32 bytes into the object.
+  The unchecked version starts at word 0, 24 bytes into the object, so
+  presumably every vector store is misaligned. To test that, a variant
+  (`bytes_c1`) stores word 0 before the loop, so the vector loop starts
+  at word 1. In 7 more runs of the same kind, with only `bytes` at
+  original, unchecked and the variant, the variant took 0.517 s
+  [0.505, 0.562] against the original's 0.535 [0.509, 0.548] (-3.4%),
+  while the plain unchecked version took 0.601 [0.564, 0.631] (+12.3%).
+  That supports alignment as the explanation but does not isolate it:
+  the variant's loop also differs in other ways (like the original's, it
+  has a conditional exit between pairs of vector stores, and it has a
+  short scalar tail).
+
+What this shows: on these two loops, under the patched header, one
+check before the loop plus unchecked stores gets back what the original
+header's hoisting gave: inner loops with no load of `m_rc`, vectorised
+for `bytes`, under clang 23 and GCC 11. The code is not identical to
+the original's. In time, `bigadd` recovered fully (5.5% faster than the
+original). `bytes` recovered most of the 2.7x but stayed 11% slower,
+and only the variant that also stores the first word before the loop
+matched the original.
+
+What it does not show:
+
+- Anything about `Init`'s real digit loops. These are copies of the
+  addition loop; multiplication and division, and the toolchain rebuilt
+  with the change, were not tried.
+- A fix for loops that nobody rewrites. The remedy works per loop. A
+  user's `ByteArray` loop like `bytes`, written with `set` or
+  `usetUInt64LE`, keeps the patched header's cost unless it too uses an
+  unchecked primitive, which ordinary user code should not (see the
+  safety cost above). The same holds for `FloatArray` and the other
+  scalar arrays.
+- Whether the safety cost is acceptable. That is a design question, not
+  a measurement.
+
 ### Full benchmark plan (not run)
 
 For a human on a quiet machine. Use the same commit with and without
@@ -702,7 +855,7 @@ Elsewhere these runs resolved no difference, which is not the same as
 showing there is none; the full plan is what would settle it.
 The draft should not go upstream claiming "no measurable cost"
 unless those loops are changed to keep the check out of the loop
-(see *Codegen comparison*).
+(see *Codegen comparison* and *Keeping the check out of the loop*).
 
 ## Appendix: benchmark sources
 
@@ -869,4 +1022,150 @@ void rc_loop(lean_object *o, long iters) {
     lean_dec_ref(o); BAR();
   }
 }
+```
+
+The unchecked store, added after `lean_byte_array_uset_uint64_le` in the
+`companion/lean/lean.h` copy:
+
+```c
+/* `lean_byte_array_uset_uint64_le` without the exclusivity check. The caller must own `a`
+   exclusively (`lean_is_exclusive(a)`), for example because it called
+   `lean_sarray_ensure_exclusive` on it before a loop whose only use of the array is a chain of
+   these stores. Nothing checks this outside debug builds: if `a` is shared, the store is visible
+   through every other reference. */
+static inline lean_obj_res lean_byte_array_uset_uint64_le_unchecked(lean_obj_arg a, size_t i, uint64_t v) {
+    assert(lean_is_exclusive(a));
+    assert(i + 8 <= lean_sarray_size(a));
+    uint8_t * p = lean_sarray_cptr(a) + i;
+#if defined(__GNUC__) || defined(__clang__)
+    ((lean_unaligned_uint64 *)p)->m_val = v;
+#else
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+    p[4] = (uint8_t)(v >> 32);
+    p[5] = (uint8_t)(v >> 40);
+    p[6] = (uint8_t)(v >> 48);
+    p[7] = (uint8_t)(v >> 56);
+#endif
+    return a;
+}
+```
+
+`bytes_c.lean`:
+
+```lean
+/-! `bytes.lean` with an unchecked store: one exclusivity check before the loop
+(`ByteArray.ensureExclusive`, `lean_sarray_ensure_exclusive`), then stores that do not check
+(`ByteArray.usetUInt64LEUnchecked`, `lean_byte_array_uset_uint64_le_unchecked`). -/
+
+/-- Returns `a`, copied if it is shared, so that the result is exclusive. -/
+@[never_extract, extern "lean_sarray_ensure_exclusive"]
+def ByteArray.ensureExclusive (a : ByteArray) : ByteArray := a
+
+/-- `usetUInt64LE` without the exclusivity check. Callers must own `a` exclusively. -/
+@[never_extract, extern "lean_byte_array_uset_uint64_le_unchecked"]
+def ByteArray.usetUInt64LEUnchecked (a : ByteArray) (i : USize) (v : UInt64)
+    (h : i.toNat + 8 ≤ a.size) : ByteArray :=
+  a.usetUInt64LE i v h
+
+theorem size_uset64u (b : ByteArray) (i : USize) (v : UInt64) (h) :
+    (b.usetUInt64LEUnchecked i v h).size = b.size := by
+  simp [ByteArray.usetUInt64LEUnchecked, ByteArray.usetUInt64LE]
+
+theorem ok {a : ByteArray} {n i : USize} (hn : n.toNat * 8 ≤ a.size) (hn2 : n.toNat * 8 < USize.size)
+    (hi : i < n) : (8 * i).toNat + 8 ≤ a.size := by
+  have hi' : i.toNat < n.toNat := hi
+  have h8 : (8 : USize).toNat = 8 := by
+    rcases System.Platform.numBits_eq with h | h <;> simp [USize.toNat_ofNat, h]
+  have hs : USize.size = 2 ^ System.Platform.numBits := USize.size_eq_two_pow
+  rw [USize.toNat_mul, h8, Nat.mod_eq_of_lt (by omega)]; omega
+
+/-- The loop: `a` must be exclusive on entry. -/
+partial def fill64u (a : ByteArray) (n : USize) (hn : n.toNat * 8 ≤ a.size)
+    (hn2 : n.toNat * 8 < USize.size) (i : USize) (v : UInt64) : ByteArray :=
+  if hi : i < n then
+    fill64u (a.usetUInt64LEUnchecked (8 * i) (v + i.toUInt64) (ok hn hn2 hi)) n
+      (by rw [size_uset64u]; exact hn) hn2 (i + 1) v
+  else a
+
+@[inline] def fill64 (a : ByteArray) (n : USize) (hn : n.toNat * 8 ≤ a.size)
+    (hn2 : n.toNat * 8 < USize.size) (i : USize) (v : UInt64) : ByteArray :=
+  fill64u a.ensureExclusive n hn hn2 i v
+
+def words : Nat := 1 <<< 13            -- 64 KiB: fits in L2, so the loop, not memory, is measured
+
+def main (xs : List String) : IO Unit := do
+  let reps := xs.head!.toNat!
+  let mut a := ByteArray.mk (Array.replicate (8 * words) 0)
+  let mut acc : UInt64 := 0
+  for r in [0:reps] do
+    let n := words.toUSize
+    if h : n.toNat * 8 ≤ a.size ∧ n.toNat * 8 < USize.size then
+      a := fill64 a n h.1 h.2 0 r.toUInt64
+    acc := acc + a[0]!.toUInt64 + a[8 * words - 1]!.toUInt64
+  IO.println acc
+```
+
+`bytes_c1.lean`, the alignment variant, is `bytes_c.lean` with this `fill64`:
+
+```lean
+/-- As `fill64` in `bytes_c.lean`, but storing the first word before the loop, so that the loop's
+stores start 8 bytes later (an alignment experiment). -/
+@[inline] def fill64 (a : ByteArray) (n : USize) (hn : n.toNat * 8 ≤ a.size)
+    (hn2 : n.toNat * 8 < USize.size) (i : USize) (v : UInt64) : ByteArray :=
+  if hi : i < n then
+    fill64u (a.ensureExclusive.usetUInt64LEUnchecked (8 * i) (v + i.toUInt64) (ok hn hn2 hi)) n
+      (by rw [size_uset64u]; exact hn) hn2 (i + 1) v
+  else a
+```
+
+`bigadd_c.lean` is `bigadd.lean` with a new module docstring, these definitions at the top of
+`namespace Bench`:
+
+```lean
+/-- Returns `a`, copied if it is shared, so that the result is exclusive. -/
+@[never_extract, extern "lean_sarray_ensure_exclusive"]
+def _root_.ByteArray.ensureExclusive (a : ByteArray) : ByteArray := a
+
+/-- `usetUInt64LE` without the exclusivity check. Callers must own `a` exclusively. -/
+@[never_extract, extern "lean_byte_array_uset_uint64_le_unchecked"]
+def _root_.ByteArray.usetUInt64LEUnchecked (a : ByteArray) (i : USize) (v : UInt64)
+    (h : i.toNat + 8 ≤ a.size) : ByteArray :=
+  a.usetUInt64LE i v h
+
+theorem size_usetUInt64LEUnchecked (b : ByteArray) (i : USize) (v : UInt64) (h) :
+    (b.usetUInt64LEUnchecked i v h).size = b.size := by
+  simp [ByteArray.usetUInt64LEUnchecked, size_usetUInt64LE]
+
+@[inline] def ensureExclusive (a : BigNat) : BigNat := ⟨a.bytes.ensureExclusive, a.size_mod, a.size_le⟩
+
+@[simp] theorem n_ensureExclusive (a : BigNat) : (ensureExclusive a).n = a.n := rfl
+
+/-- `BigNat.set` without the exclusivity check. Callers must own `a` exclusively. -/
+@[inline] def setUnchecked (a : BigNat) (i : USize) (h : i.toNat < a.n) (v : UInt64) : BigNat where
+  bytes := a.bytes.usetUInt64LEUnchecked (i <<< 3) v (offset_ok h)
+  size_mod := by rw [size_usetUInt64LEUnchecked]; exact a.size_mod
+  size_le := by rw [size_usetUInt64LEUnchecked]; exact a.size_le
+
+@[simp] theorem n_setUnchecked (a : BigNat) (i : USize) (h : i.toNat < a.n) (v : UInt64) :
+    (setUnchecked a i h v).n = a.n := by
+  simp [setUnchecked, n, size_usetUInt64LEUnchecked]
+```
+
+and `addLoop`, `addTail` and `addCore` changed as follows (`diff bigadd.lean bigadd_c.lean`, the
+docstring and the added definitions omitted):
+
+```diff
+-    addTail a la (i+1) hla p.2 (c.set i (by omega) p.1) (by simp; omega)
++    addTail a la (i+1) hla p.2 (setUnchecked c i (by omega) p.1) (by simp; omega)
+-  else c.set i (by have := not_lt_toNat h; omega) k
++  else setUnchecked c i (by have := not_lt_toNat h; omega) k
+-    addLoop a b la lb (i+1) hla hlb hab p.2 (c.set i (by omega) p.1)
++    addLoop a b la lb (i+1) hla hlb hab p.2 (setUnchecked c i (by omega) p.1)
+-    (zeros (a.usize + 1) (by rw [usize_succ_toNat]; exact h))
+-    (by rw [n_zeros, usize_succ_toNat]; omega) (by simp)
++    (ensureExclusive (zeros (a.usize + 1) (by rw [usize_succ_toNat]; exact h)))
++    (by rw [n_ensureExclusive, n_zeros, usize_succ_toNat]; omega) (by simp)
 ```
