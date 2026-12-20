@@ -111,14 +111,15 @@ restricted to each object's footprint:
 - a scalar array's `m_size` and data;
 - a string's `m_size`, `m_length` and bytes;
 - an array's `m_size` and element words;
-- a constructor's fields and scalar area, so a box's footprint is its
-  payload.
+- a constructor's tag byte `m_tag` (header byte 7), fields and scalar
+  area, so a box's footprint is its tag byte (0) and payload. No other
+  header byte, `m_rc` in particular, is in any footprint.
 
 **The view.** `EncodesView H roots view` says that some full encoding of
 `H` agrees with `view` on the footprint of every object reachable from
 `roots` through constructor fields and array elements. It constrains no
-other byte. The snapshot reader, or `maskView`, is what makes headers,
-`m_capacity` and a string's NUL unreadable.
+other byte. The snapshot reader, or `maskView`, is what makes `m_rc`
+and the other header bytes, `m_capacity` and a string's NUL unreadable.
 
 **Facts about an argument.** A fact about an argument `p` reads
 `∃ H, EncodesView H (· = p) mem ∧ IsByteArray H p x`.
@@ -208,16 +209,17 @@ write `p.toNat ⇝[memReader m] b`.
     element type with `LeanReprDec`, `boxed` is `decide +revert` once the
     index is fixed (tests/LeanObjectModelTests/PointsTo.lean, `optArr_at`).
   - The elements need one heap. Separate facts `ws[i] ⇝[view] xs[i]`,
-    each with its own heap, do not give the array: a `Sum`'s tag is in no
-    footprint, so `w ⇝[view] .inl 7` and `w ⇝[view] .inr 7` can both hold.
-    Two elements' objects may also overlap.
+    each with its own heap, do not give the array: their heaps may
+    disagree on what no footprint holds (`m_other`, an object's size), and
+    two elements' objects may overlap.
 
 **Framing and uniqueness.**
 - `EncodesView.mono` extends the view, for framing.
 - `IsX.unique` says the footprint determines the value. `IsArray.unique`
   needs `LeanRepr.ViewUnique` for its element type, which holds for the
-  scalar, `ByteArray`, `FloatArray`, `String` and `Array` instances, but
-  not for, say, `Sum UInt8 UInt8`, whose tag is in the header.
+  scalar, `ByteArray`, `FloatArray`, `String` and `Array` instances. It
+  is not proved for constructor types such as `Sum UInt8 UInt8`: their
+  tag byte is in the footprint, but `m_other` is not.
 
 **Building test heaps.**
 - One object: `IsByteArray.ofView`, `IsFloatArray.ofView` or
