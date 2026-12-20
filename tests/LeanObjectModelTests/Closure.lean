@@ -55,15 +55,15 @@ with a spec that accepts every argument and returns. -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl, rfl,
     by simp, fun _ _ _ _ => trivial, trivial,
-    fun _ aw V rd _ _ _ _ hlive _ _ hV hS _ _ _ =>
+    fun _ aw V rd _ _ _ _ hlive _ _ hV _ _ _ hbk =>
       ⟨trivial, ⟨aw, V, rd, rfl, rfl, rfl⟩, fun r V' rd' hpost => ?_⟩, ?_⟩
   · obtain ⟨h1, rfl, rfl⟩ := hpost
     simp only [List.nil_append, List.cons.injEq, and_true] at h1
     subst h1
-    -- returning the argument hands its reference back: balanced
-    refine ⟨hV, ?_, hlive⟩
+    -- returning the argument hands its reference back: no step
+    refine ⟨hV, ?_, KeepsBacking.refl _, hbk, hlive⟩
     rw [List.nil_append, argRefs_singleton]
-    exact rcBalanced_same hS hV.1.2.1
+    exact .refl _ _
   intro x aw V rd r V' rd' _ hx _ hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -123,7 +123,7 @@ theorem isFun_capHeap (rc : Int) :
     IsFun constSpecs (capHeapRc rc) 0x40 (fun (_ : Unit) => capBytes) := by
   refine ⟨by decide, ⟨rc, 0, 0, Layout.tagClosure⟩, 0x2000, [0x80], constSpec, capInv, rfl, rfl,
     rfl, by decide, capturesLocal_capInv, capInv_capHeap rc,
-    fun _ aw V rd _ _ _ hx _ hfix _ hV hS _ _ _ =>
+    fun _ aw V rd _ _ _ hx _ hfix _ hV _ _ _ hbk =>
       ⟨trivial, ⟨0x80, V, rd, 0x80, aw, rfl, rfl, rfl, rfl⟩, fun r V' rd' hpost => ?_⟩, ?_⟩
   · obtain ⟨c, u, h1, rfl, rfl, rfl⟩ := hpost
     simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at h1
@@ -141,7 +141,8 @@ theorem isFun_capHeap (rc : Int) :
         by_cases h8 : q = 0x80
         · subst h8; simp [hn, hbq]
         · simp [hq, h8, Ne.symm h8, hbq]
-    exact ⟨hV, he ▸ rcBalanced_same hS hV.1.2.1, fun _ => hfix 0x80 (by simp) hn⟩
+    exact ⟨hV, he ▸ .refl _ _, KeepsBacking.refl _, hbk.mono (by simp),
+      fun _ => hfix 0x80 (by simp) hn⟩
   · intro x aw V rd r V' rd' _ _ hcap hpost
     obtain ⟨c, u, h1, rfl, rfl, rfl⟩ := hpost
     simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true] at h1
@@ -238,7 +239,7 @@ theorem capApply_sound {E : RuntimeEnv} {rd rd' : ByteReader} {V' : AllocView} {
     by_cases hq : w = 0x40
     · subst hq; simp [hb]
     · simp [single_ne hq, Ne.symm hq, hb]
-  obtain ⟨h1, h2, h3, h4, -⟩ := apply1_sound (x := ()) (S := constSpecs) (V := capViewRc rc)
+  obtain ⟨h1, h2, h3, h4, -, -, -⟩ := apply1_sound (x := ()) (S := constSpecs) (V := capViewRc rc)
     (isFun_capHeap rc) trivial rfl (fun hs => absurd (box_isScalar 0) hs) hV hS hown hcnt
     (capView_backed rc)
     (fun hdr fn ar fixed ho => by
@@ -260,6 +261,80 @@ example {E : RuntimeEnv} {rd rd' : ByteReader} {V' : AllocView} {r : Nat} {ext :
     (h : Apply1 constSpecs E 0x40 (box 0) (capViewRc 2) rd (.ok (r, V', rd'))) :
     IsByteArray V'.heap r capBytes :=
   (capApply_sound (by decide) hV hS h40 h).1
+
+/-! ### A shared application, step by step -/
+
+/-- The reader after the shared release's `lean_inc` of the capture:
+its count's four bytes are 2. -/
+def sharedRd₂ (rd : ByteReader) : ByteReader := fun x =>
+  if 0x80 ≤ x ∧ x < 0x84 then some ((rcBytes 2).getD (x - 0x80) 0) else rd x
+
+/-- The reader after the closure's drop: its count's four bytes are 1. -/
+def sharedRd₁ (rd : ByteReader) : ByteReader := fun x =>
+  if 0x40 ≤ x ∧ x < 0x44 then some ((rcBytes 1).getD (x - 0x40) 0) else sharedRd₂ rd x
+
+/-- The view after the capture's increment. -/
+def sharedV₂ : AllocView :=
+  { capViewRc 2 with heap := fun c => ((capViewRc 2).heap c).map fun o =>
+    ({ o.1 with rc := incIter o.1.rc ((ObjBody.closure 0x2000 2 [0x80]).refs.count c) }, o.2) }
+
+/-- The view after the closure's drop. -/
+def sharedV₁ : AllocView := { sharedV₂ with heap := sharedV₂.heap.setRc 0x40 1 }
+
+/-- `lean_apply_1` of the shared capturing closure (count 2) has an
+actual return: the capture is incremented, the closure dropped, and the
+code returns the capture. -/
+theorem shared_apply (E : RuntimeEnv) (rd : ByteReader) :
+    Apply1 constSpecs E 0x40 (box 0) (capViewRc 2) rd (.ok (0x80, sharedV₁, sharedRd₁ rd)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux, List.length_cons, List.length_nil]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨⟨2, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [0x80], rfl, ?_⟩
+  refine ⟨constSpec, rfl, sharedV₁, sharedRd₁ rd, ?_, trivial, 0x80, box 0, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨2, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [0x80], rfl, ?_⟩
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨sharedV₂, sharedRd₂ rd, ⟨rfl, fun x hx => ?_, fun c o hc hne => ?_⟩, ?_⟩
+  · -- only the capture's count bytes change
+    unfold sharedRd₂; split
+    · exfalso
+      have := hx 0x80 _ rfl (by decide)
+      omega
+    · rfl
+  · -- the capture is the only object whose count changes
+    simp only [capViewRc, capHeapRc, LeanHeap.ofList, List.lookup] at hc
+    split at hc
+    · cases hc
+      rename_i h; simp only [beq_iff_eq] at h; subst h
+      exact (hne (by decide)).elim
+    · split at hc
+      · cases hc
+        rename_i h; simp only [beq_iff_eq] at h; subst h
+        intro i hi
+        have hi4 : i < 4 := by
+          have e : incIter 1 (List.count 0x80 (ObjBody.closure 0x2000 2 [0x80]).refs) = 2 := by
+            decide
+          simp only [e] at hi; exact hi
+        obtain rfl | rfl | rfl | rfl : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
+        all_goals rfl
+      · cases hc
+  · -- the closure's drop: 2 to 1
+    refine ⟨_, rfl, ?_⟩
+    have e1 : decRef (incIter 2 (List.count 0x40 (ObjBody.closure 0x2000 2 [0x80]).refs)) =
+        some 1 := by decide
+    simp only [e1]
+    rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+    refine ⟨_, rfl, rfl, fun x hx => ?_, fun i hi => ?_⟩
+    · simp only [sharedRd₁]; split
+      · omega
+      · rfl
+    · have hi4 : i < 4 := hi
+      obtain rfl | rfl | rfl | rfl : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
+      all_goals rfl
+
+/-- Its counts: the closure's goes from 2 to 1, the capture's (now also
+the result's) from 1 to 2. -/
+example : (sharedV₁.heap 0x40).map (·.1.rc) = some 1 ∧ (sharedV₁.heap 0x80).map (·.1.rc) = some 2 := by
+  decide
 
 /-- A forced thunk at 0x40 holding the small `Nat` 7, and its closure
 slot null. -/

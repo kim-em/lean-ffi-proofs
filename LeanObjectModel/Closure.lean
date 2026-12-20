@@ -54,7 +54,7 @@ statement an extern applying a closure argument needs: the result of
 `lean_apply_1` represents `g x`; `apply1_sound` adds the reference
 counts (`ReleaseClosure.rcBalanced`: the release consumes the
 closure's reference and produces one per capture, which the code
-consumes in a balanced call, `CodeSpec.Accepts1`).
+consumes through balanced steps, `CallSteps` in `CodeSpec.Accepts1`).
 
 Thunks and tasks are contracted only when completed (`ThunkGet`,
 `TaskGet`): forcing a shared thunk can wait for another thread to
@@ -273,25 +273,40 @@ returned an owned `r`: `ext`, less the consumed ones, plus the result. -/
 def afterCall (ext : Nat → Nat) (args : List Nat) (r : Nat) (q : Nat) : Nat :=
   ext q - argRefs args q + retRef r q
 
-/-- A step that changes nothing is balanced when it consumes and produces
-the same references. -/
-theorem rcBalanced_same {H : LeanHeap} {ext c : Nat → Nat} (hS : RCSoundMT H ext)
-    (hcl : H.Closed) : RCBalanced H H c c :=
-  rcBalanced_of_reshape hS hcl (Reshape.ofShape fun _ => rfl)
-    (fun q o o' h h' => by
-      rw [h] at h'; cases h'
-      have e : ((edgesFrom H [] q : Nat) : Int) - edgesFrom H [] q - c q + c q = 0 := by omega
-      rw [e]; exact countStep_refl _)
-    (by simp) (by simp)
-
 /-- The objects reachable from the words `ws` (those that are not tagged
 scalars) that a drop could free, those with a tracked count, are
 allocator-backed with their allocation size, packable, and not tasks:
-`DropPre`'s storage clause, for several roots. -/
+`DropPre`'s storage clause, for several roots. Like `DropPre`, it
+excludes a task with a tracked count among what the words reach, even
+one no drop of the call would delete. -/
 def ReachBacked (V : AllocView) (ws : List Nat) : Prop :=
   ∀ c, Reachable V.heap (fun d => d ∈ ws ∧ ¬ IsScalar d) c → ∀ o, V.heap c = some o →
     (rcKind o.1.rc).logical.isSome →
     AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
+
+/-- One step of a call, with the references the call holds before (`L`)
+and after (`L'`): a balanced step (`RCBalanced`) that consumes only
+references the call holds and gives the call those it produces. -/
+def CallStep (H H' : LeanHeap) (L L' : Nat → Nat) : Prop :=
+  ∃ c p, RCBalanced H H' c p ∧ (∀ q, c q ≤ L q) ∧
+    L' = fun q => (if H q = none then 0 else L q - c q) + p q
+
+/-- A call as a sequence of such steps, from the references it starts
+with to those it ends with. Each object's lifetime is within the
+steps: a block freed by one step can be handed out again by a later
+one, its address then holding an object of a new lifetime. -/
+inductive CallSteps : LeanHeap → (Nat → Nat) → LeanHeap → (Nat → Nat) → Prop
+  | refl (H : LeanHeap) (L : Nat → Nat) : CallSteps H L H L
+  | step {H H₁ H' : LeanHeap} {L L₁ L' : Nat → Nat} :
+    CallStep H H₁ L L₁ → CallSteps H₁ L₁ H' L' → CallSteps H L H' L'
+
+/-- Allocator provenance is kept: every object of `V'` with a tracked
+count is allocator-backed with its allocation size (`AllocBacked`), when
+the object at its address in `V`, if one with a tracked count, was. -/
+def KeepsBacking (V V' : AllocView) : Prop :=
+  ∀ c o', V'.heap c = some o' → (rcKind o'.1.rc).logical.isSome →
+    (∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome → AllocBacked V c o) →
+    AllocBacked V' c o'
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain. Take any consistent state
@@ -307,11 +322,14 @@ with sound counts in which:
 - what the arguments reach is allocator-backed wherever a drop could
   free it (`ReachBacked`).
 There the code's domain holds and it has a return. Every return's
-state is consistent (`AllocView.WF`). The call is balanced: it consumes
-the arguments' references and produces the result's (`RCBalanced`, with
-`argRefs` and `retRef`), so it neither leaks nor over-releases. A
-non-scalar result is live, so the next runtime call can follow it. So a
-spec cannot make `Computes1` hold by having an empty domain, no
+state is consistent (`AllocView.WF`). The call is a sequence of
+balanced steps (`CallSteps`) that starts holding the arguments'
+references (`argRefs`) and ends holding exactly the result's (`retRef`),
+so it neither leaks nor over-releases. It keeps allocator provenance
+(`KeepsBacking`), and what the result reaches is allocator-backed
+wherever a drop could free it (`ReachBacked`). A non-scalar result is
+live. So the next runtime call can follow, drop or apply the result,
+and a spec cannot make `Computes1` hold by having an empty domain, no
 outcome, or broken return states. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat)
     (Cap : LeanHeap → Prop) : Prop :=
@@ -324,8 +342,8 @@ def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List 
     spec.Pre (fixed ++ [aw]) V rd ∧
       (∃ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd'))) ∧
       ∀ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) → V'.WF rd' ∧
-        RCBalanced V.heap V'.heap (argRefs (fixed ++ [aw])) (retRef r) ∧
-        (¬ IsScalar r → (V'.heap r).isSome)
+        CallSteps V.heap (argRefs (fixed ++ [aw])) V'.heap (retRef r) ∧
+        KeepsBacking V V' ∧ ReachBacked V' [r] ∧ (¬ IsScalar r → (V'.heap r).isSome)
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
 specs `S`: a closure missing exactly one argument, whose function
@@ -746,30 +764,49 @@ theorem Reachable.of_roots {H : LeanHeap} {R R' : Nat → Prop} {c : Nat}
   | root h => exact hR _ h
   | edge _ ho hb ih => exact .edge ih ho hb
 
+/-- What a release leaves: an object of the input, with the same body and
+`m_other`, a tracked count only if it had one, allocator-backed if it
+was (the release frees at most the closure, and drops only its block
+record). -/
+theorem ReleaseClosure.backed_of {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
+    {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {c p : Nat → Nat}
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hrc : 0 < hdr.rc) (hself : f ∉ fixed)
+    (h : ReleaseClosure f V rd V₁ rd₁) (hB : RCBalanced V.heap V₁.heap c p) {d : Nat} {o₁ : Obj}
+    (ho₁ : V₁.heap d = some o₁) :
+    ∃ o, V.heap d = some o ∧ o.2 = o₁.2 ∧
+      ((rcKind o₁.1.rc).logical.isSome → (rcKind o.1.rc).logical.isSome) ∧
+      (AllocBacked V d o → AllocBacked V₁ d o₁) := by
+  obtain ⟨hsh, hfree, hbl⟩ := ReleaseClosure.shape ho hrc hself h
+  have hdf : hdr.rc = 1 → d ≠ f := fun h1 e => by subst e; rw [hfree h1] at ho₁; cases ho₁
+  have hs := hsh d hdf
+  unfold SameShape at hs; rw [ho₁] at hs
+  cases h0 : V.heap d with
+  | none => rw [h0] at hs; cases hs
+  | some o =>
+    rw [h0] at hs
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hs
+    obtain ⟨S, S', -, -, hsurv, -, -⟩ := hB
+    obtain ⟨-, -, hstep⟩ := hsurv d o o₁ h0 ho₁
+    refine ⟨o, rfl, hs.2.2, fun hlog => ?_, fun hab => ?_⟩
+    · obtain ⟨n', hn'⟩ := Option.isSome_iff_exists.mp hlog
+      obtain ⟨n, hn, -⟩ := CountStep.logical hstep hn'
+      simp [hn]
+    · obtain ⟨hd₁, b₁⟩ := o₁
+      obtain ⟨hd₀, b₀⟩ := o
+      obtain ⟨-, eo, eb⟩ := hs
+      simp only at eb eo; subst eb
+      exact AllocBacked.transfer hab rfl (Obj.extent_of_other b₀ eo.symm)
+        (fun n hn => hbl _ hn fun h1 => hdf h1)
+
 /-- Releasing a single-threaded closure keeps the storage of what the
 fixed arguments and the other words `ws` reach (`ReachBacked`), given
-that of what the closure and `ws` reach: the release frees at most the
-closure, and keeps every other object's body and block record, and a
-tracked count after it was tracked before. -/
+that of what the closure and `ws` reach. -/
 theorem ReleaseClosure.reachBacked {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
     {hdr : ObjHdr} {fn ar : Nat} {fixed ws : List Nat} {c p : Nat → Nat}
     (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hrc : 0 < hdr.rc) (hself : f ∉ fixed)
     (hfns : ¬ IsScalar f) (h : ReleaseClosure f V rd V₁ rd₁)
     (hB : RCBalanced V.heap V₁.heap c p) (hbk : ReachBacked V (f :: ws)) :
     ReachBacked V₁ (fixed ++ ws) := by
-  obtain ⟨hsh, hfree, hbl⟩ := ReleaseClosure.shape ho hrc hself h
-  have hdf : ∀ d o₁, V₁.heap d = some o₁ → hdr.rc = 1 → d ≠ f := fun d o₁ hd h1 e => by
-    subst e; rw [hfree h1] at hd; cases hd
-  have hsub : ∀ b o₁, V₁.heap b = some o₁ →
-      ∃ o, V.heap b = some o ∧ o.2 = o₁.2 ∧ o.1.other = o₁.1.other := fun b o₁ hb => by
-    have hs := hsh b (hdf b o₁ hb)
-    unfold SameShape at hs; rw [hb] at hs
-    cases h0 : V.heap b with
-    | none => rw [h0] at hs; cases hs
-    | some o =>
-      rw [h0] at hs
-      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hs
-      exact ⟨o, rfl, hs.2.2, hs.2.1⟩
   intro d hd o₁ ho₁ hlog
   have hd' : Reachable V.heap (fun d => d ∈ f :: ws ∧ ¬ IsScalar d) d := by
     refine Reachable.of_roots (fun x hx => ?_) (Reachable.of_sub (fun b o₁ hb => ?_) hd)
@@ -777,20 +814,52 @@ theorem ReleaseClosure.reachBacked {V V₁ : AllocView} {rd rd₁ : ByteReader} 
       · exact .edge (.root ⟨List.mem_cons_self .., hfns⟩) ho
           (by simp [ObjBody.refs, ObjBody.fields, List.mem_filter, hm, hx.2])
       · exact .root ⟨List.mem_cons_of_mem _ hm, hx.2⟩
-    · obtain ⟨o, h0, e, -⟩ := hsub b o₁ hb
+    · obtain ⟨o, h0, e, -⟩ := ReleaseClosure.backed_of ho hrc hself h hB hb
       exact ⟨o, h0, by rw [e]⟩
-  obtain ⟨o, h0, eb, eo⟩ := hsub d o₁ ho₁
-  obtain ⟨S, S', -, -, hsurv, -, -⟩ := hB
-  obtain ⟨-, -, hstep⟩ := hsurv d o o₁ h0 ho₁
-  obtain ⟨n', hn'⟩ := Option.isSome_iff_exists.mp hlog
-  obtain ⟨n, hn, -⟩ := CountStep.logical hstep hn'
-  obtain ⟨hab, hpk, hnt⟩ := hbk d hd' o h0 (by simp [hn])
-  refine ⟨?_, hpk, fun size fs => eb ▸ hnt size fs⟩
-  obtain ⟨hd₁, b₁⟩ := o₁
-  obtain ⟨hd₀, b₀⟩ := o
-  simp only at eb eo; subst eb
-  exact AllocBacked.transfer hab rfl (Obj.extent_of_other b₀ eo.symm)
-    (fun n hn => hbl _ hn fun h1 => hdf d _ ho₁ h1)
+  obtain ⟨o, h0, eb, hl, hab⟩ := ReleaseClosure.backed_of ho hrc hself h hB ho₁
+  obtain ⟨hb, hpk, hnt⟩ := hbk d hd' o h0 (hl hlog)
+  exact ⟨hab hb, hpk, fun size fs => eb ▸ hnt size fs⟩
+
+/-- Releasing a single-threaded closure keeps allocator provenance. -/
+theorem ReleaseClosure.keepsBacking {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
+    {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {c p : Nat → Nat}
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hrc : 0 < hdr.rc) (hself : f ∉ fixed)
+    (h : ReleaseClosure f V rd V₁ rd₁) (hB : RCBalanced V.heap V₁.heap c p) :
+    KeepsBacking V V₁ := fun d o₁ ho₁ hlog hb => by
+  obtain ⟨o, h0, -, hl, hab⟩ := ReleaseClosure.backed_of ho hrc hself h hB ho₁
+  exact hab (hb o h0 (hl hlog))
+
+theorem KeepsBacking.refl (V : AllocView) : KeepsBacking V V := fun _ o' h hl hb => hb o' h hl
+
+theorem KeepsBacking.trans {V V₁ V₂ : AllocView} (h₁ : KeepsBacking V V₁)
+    (h₂ : KeepsBacking V₁ V₂) : KeepsBacking V V₂ :=
+  fun c o₂ hc hl hb => h₂ c o₂ hc hl fun o₁ hc₁ hl₁ => h₁ c o₁ hc₁ hl₁ hb
+
+/-- Fewer roots reach fewer objects. -/
+theorem ReachBacked.mono {V : AllocView} {ws ws' : List Nat} (h : ReachBacked V ws)
+    (hsub : ∀ w ∈ ws', w ∈ ws) : ReachBacked V ws' := fun c hc =>
+  h c (Reachable.of_roots (fun x hx => .root ⟨hsub x hx.1, hx.2⟩) hc)
+
+/-- **The counts through a call's steps**: with references `E` held by
+the rest of the program, each to a live object, and those the call
+holds, sound counts stay sound, and every object `E` refers to stays
+live. -/
+theorem CallSteps.sound {H H' : LeanHeap} {L L' E : Nat → Nat} (h : CallSteps H L H' L')
+    (hS : RCSoundMT H (fun q => E q + L q)) (hE : ∀ q, 0 < E q → (H q).isSome) :
+    RCSoundMT H' (fun q => E q + L' q) ∧ ∀ q, 0 < E q → (H' q).isSome := by
+  induction h with
+  | refl => exact ⟨hS, hE⟩
+  | @step H₀ H₁ _ L₀ L₁ _ hst _ ih =>
+    obtain ⟨c, p, hB, hc, rfl⟩ := hst
+    refine ih ?_ fun q hq => RCBalanced.live_of_held hS hB (hE q hq) (by have := hc q; omega)
+    refine (RCSoundMT.of_rcBalanced hS hB fun q =>
+      Nat.le_trans (hc q) (Nat.le_add_left _ _)).mono_ext fun q => ?_
+    by_cases hq : H₀ q = none
+    · have h0 : E q = 0 := Nat.eq_zero_of_not_pos fun hp => by
+        have := hE q hp; rw [hq] at this; cases this
+      simp [hq, h0]
+    · have := hc q
+      simp only [hq, ite_false]; omega
 
 /-- A release that frees the closure leaves the caller with no other
 reference to it. -/
@@ -815,10 +884,12 @@ storage clause of `lean_apply_1`'s drops), every return represents
 closure's and the argument's references consumed and the result's owned
 (`afterCall`, over the references `ext` held to objects of the input).
 Every object still counted there is live, and so is a non-scalar
-result. The captures' references are the code's: the release hands
-them over (`ReleaseClosure.rcBalanced`), and the code's spec consumes
-them in a balanced call (`CodeSpec.Accepts1`). The closure is
-single-threaded. -/
+result. Allocator provenance is kept (`KeepsBacking`), and what the
+result reaches is allocator-backed wherever a drop could free it. The
+captures' references are the code's: the release hands them over
+(`ReleaseClosure.rcBalanced`), and the code's spec consumes them through
+balanced steps (`CallSteps` in `CodeSpec.Accepts1`). The closure has a
+positive single-threaded count. -/
 theorem apply1_sound {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β} {x : α}
     {ext own : Nat → Nat}
@@ -832,7 +903,7 @@ theorem apply1_sound {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr 
       RCSoundMT V'.heap (afterCall (fun q => if V.heap q = none then 0 else ext q) [f, a] r) ∧
       (∀ q, 0 < afterCall (fun q => if V.heap q = none then 0 else ext q) [f, a] r q →
         (V'.heap q).isSome) ∧
-      (¬ IsScalar r → (V'.heap r).isSome) := by
+      KeepsBacking V V' ∧ ReachBacked V' [r] ∧ (¬ IsScalar r → (V'.heap r).isSome) := by
   obtain ⟨hdr, fn, fixed, spec, Cap, V₁, rd₁, ho, -, hself, hloc, hcap, hacc, hc, hrel, -, hpost⟩ :=
     apply1_cases hf h
   have hpos := hst _ _ _ _ ho
@@ -886,18 +957,27 @@ theorem apply1_sound {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr 
     ReleaseClosure.reachBacked ho hpos hself hfns hrel hB hbk
   obtain ⟨-, -, hall⟩ := hacc x a V₁ rd₁ ext₁ own₁ hx ha₁
     (fun hns => hlive₁ a (fun h1 => (hex h1).2) (hal hns)) hfix₁ hcap₁ hV₁ hS₁ hown₁ hcnt₁ hbk₁
-  obtain ⟨hWF', hB', hres'⟩ := hall r V' rd' hpost
+  obtain ⟨hWF', hrun, hkb, hrb, hres'⟩ := hall r V' rd' hpost
   have hcons : ∀ q, argRefs (fixed ++ [a]) q ≤ ext₁ q := fun q => by
     unfold argRefs; split
     · exact Nat.zero_le _
     · exact Nat.le_trans (hcnt₁ q ‹_›) (hown₁ q)
-  have hS' := RCSoundMT.of_rcBalanced hS₁ hB' hcons
+  -- the rest of the program's references, beside the code's
+  let E := fun q => if V₁.heap q = none then 0 else ext₁ q - argRefs (fixed ++ [a]) q
+  obtain ⟨hS', hlive'⟩ := CallSteps.sound (E := E) hrun
+    (hS₁.mono_ext fun q => by
+      have := hcons q
+      simp only [E, ext₁, k] at this ⊢; split <;> omega)
+    (fun q hq => by
+      simp only [E] at hq; split at hq
+      · omega
+      · exact Option.isSome_iff_ne_none.mpr ‹_›)
   -- the references after the call, over the input's objects, are at most
   -- those the code's balanced call leaves
   have hle : ∀ q, afterCall (fun q => if V.heap q = none then 0 else ext q) [f, a] r q ≤
-      (if V₁.heap q = none then 0 else ext₁ q - argRefs (fixed ++ [a]) q) + retRef r q :=
+      E q + retRef r q :=
     fun q => by
-    simp only [afterCall, argRefs]
+    simp only [afterCall, argRefs, E]
     by_cases hq1 : V₁.heap q = none
     · simp only [hq1, ite_true, Nat.zero_add]
       by_cases hq : V.heap q = none
@@ -923,16 +1003,14 @@ theorem apply1_sound {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr 
           · rw [single_ne (Ne.symm hfq)]
             have : ¬ (f == q) = true := fun e => hfq (by rw [beq_iff_eq] at e; exact e)
             simp only [this]; omega
-  refine ⟨hc x a V₁ rd₁ r V' rd' hx ha₁ hcap₁ hpost, hWF', hS'.mono_ext hle, fun q hpos' => ?_,
-    hres'⟩
+  refine ⟨hc x a V₁ rd₁ r V' rd' hx ha₁ hcap₁ hpost, hWF',
+    hS'.mono_ext fun q => by simpa [argRefs] using hle q, fun q hpos' => ?_,
+    (ReleaseClosure.keepsBacking ho hpos hself hrel hB).trans hkb, hrb, hres'⟩
   have h2 := Nat.lt_of_lt_of_le hpos' (hle q)
   by_cases hr : q = r ∧ ¬ IsScalar r
   · obtain ⟨rfl, hrs⟩ := hr; exact hres' hrs
   · simp only [retRef, hr, ite_false, Nat.add_zero] at h2
-    split at h2
-    · omega
-    · exact RCBalanced.live_of_held hS₁ hB' (Option.isSome_iff_ne_none.mpr ‹_›)
-        (show argRefs (fixed ++ [a]) q < ext₁ q by omega)
+    exact hlive' q h2
 
 /-! ## Completed thunks and tasks -/
 
