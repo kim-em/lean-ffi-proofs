@@ -33,3 +33,4 @@ public import LeanObjectModel.Force
 public import LeanObjectModel.Closure
 public import LeanObjectModel.Interference
 public import LeanObjectModel.CtorFields
+public import LeanObjectModel.GlobalInv

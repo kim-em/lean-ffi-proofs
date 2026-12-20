@@ -38,10 +38,10 @@ basic lemmas:
   threads' count changes, and their reuse of addresses the call freed,
   are not in it.
 
-What is not here, and waits (STATUS.md, *Waiting on*): the global
-invariant with its signed ledger of transfers in flight and the
-deletion-in-progress state, and any theorem about a call made from
-several threads to the image. These need the concurrent
+The global invariant with its signed ledger of transfers in flight and
+the deletion-in-progress state is `GlobalInv.lean`'s. What is not here,
+and waits (STATUS.md, *Waiting on*), is any theorem about a call made
+from several threads to the image. That needs the concurrent
 per-invocation source statement of `lean-verified-c-compiler`'s
 milestone 10, and a data-race-free `lean.h` (the relaxed-atomic RC
 change, not yet in a Lean release). Nothing here depends on either.
@@ -248,7 +248,8 @@ so it may also cross back: from the sticky-drop band to a tracked count
 (passed at `LEAN_RC_STICKY_DROP + 1`, committed from the threshold), or
 from the frozen band into the sticky-drop band (committed from
 `LEAN_RC_STICKY`), exactly `m_rc + 1`. The count of slack this leaves is
-PLAN.md's open item on the RC ledger, not recorded here. -/
+not recorded here: the global invariant records it as a `skippedDrop`
+entry (`GlobalInv.lean`). -/
 def CountsFollow (H H' : LeanHeap) (own : Nat → Int) : Prop :=
   ∀ a o o', H a = some o → H' a = some o' →
     CountStep (rcKind o.1.rc) (rcKind o'.1.rc) (own a) ∨
