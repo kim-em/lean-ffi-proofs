@@ -16,9 +16,13 @@ handler (`derive/LeanObjectModelDerive.lean`) generates, for each derived
 type, thin per-constructor and per-field lemmas that instantiate these;
 each is proved in the user's module, and none is a definition.
 
-Each lemma takes the representation as a hypothesis
-`hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s P` (or with `P`
-the conjunct for one field), which a derived type meets by unfolding.
+The reads through a view take the representation as a hypothesis
+`hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)`, with `P H`
+the whole conjunction or the conjunct for one field (so that it can say
+`LeanRepr.boxed H y …` or `LeanRepr.repr H y …` in the witness heap),
+which a derived type meets by unfolding; `ValueAt.box_eq` takes
+`∀ H, LeanRepr.boxed H x p → p = box c`, and the locality and update
+lemmas take `CtorObjAt` facts in a given heap.
 
 - **Through a view** (`p ⇝[view] x`): the tag byte (`ValueAt.ctor_tag`,
   at `p + 7`, which is in the footprint), the address

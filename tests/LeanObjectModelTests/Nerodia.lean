@@ -20,7 +20,11 @@ constructor instead of nerodia's two (over its own `Py` types).
 
 The checks:
 - `deriving LeanRepr` accepts each, and each derived `repr` is that of
-  the inner `USize`, `.u64` of its value (by `rfl`);
+  the inner `USize`, `.u64` of its value (by `rfl`). `CPyBaseResult α`
+  and `CPyResult α` take `[LeanRepr α]`, though `α` is phantom: the
+  handler asks for an instance for each parameter that a relevant
+  field's type mentions (here `CPtr α`, `NullableCPtr α`), and
+  nerodia's `α` is `Py T`, which has none;
 - the compiler agrees: in the IR, each is a `usize` parameter and a
   `usize` result, and a function taking all six has six `usize`
   parameters.
@@ -90,14 +94,14 @@ example (H : LeanHeap) {α : Type} (a : NullableCPtr α) (v : AbiVal) :
 example (H : LeanHeap) {α : Type} (a : CPtr α) (v : AbiVal) :
     LeanRepr.repr H a v ↔ v = .u64 (UInt64.ofNat a.nullableAddr.toUSize.toNat) := Iff.rfl
 
-example (H : LeanHeap) {α : Type} (a : CPyBaseResult α) (v : AbiVal) :
+example (H : LeanHeap) {α : Type} [LeanRepr α] (a : CPyBaseResult α) (v : AbiVal) :
     LeanRepr.repr H a v ↔ v = .u64 (UInt64.ofNat a.nullableAddr.toUSize.toNat) := Iff.rfl
 
-example (H : LeanHeap) {α : Type} (a : CPyResult α) (v : AbiVal) :
+example (H : LeanHeap) {α : Type} [LeanRepr α] (a : CPyResult α) (v : AbiVal) :
     LeanRepr.repr H a v ↔ v = .u64 (UInt64.ofNat a.nullableAddr.toUSize.toNat) := Iff.rfl
 
 /-- As a field word, each is the boxed `USize`. -/
-example (H : LeanHeap) {α : Type} (a : CPyBaseResult α) (w : Nat) :
+example (H : LeanHeap) {α : Type} [LeanRepr α] (a : CPyBaseResult α) (w : Nat) :
     LeanRepr.boxed H a w ↔ LeanRepr.boxed H a.nullableAddr.toUSize w := Iff.rfl
 
 /-! ## The compiler agrees -/

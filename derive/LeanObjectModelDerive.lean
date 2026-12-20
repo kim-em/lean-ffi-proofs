@@ -49,16 +49,18 @@ bare parameters, whose ABI the compiler can choose differently in
 different contexts. An accepted wrapper is represented as its field. Directly recursive types
 are supported, also through reducible aliases (the generated definitions recurse structurally). Instances
 `[LeanRepr α]` are required only for the parameters some relevant field
-mentions, and not for those of a field whose type's `LeanRepr` and
-`LeanReprDec` instances are found without them (`CPtr α`, for a `CPtr`
-whose `α` is phantom).
+mentions (even if that field's type's own instance does not need them:
+`CPyBaseResult α extends CPtr α` needs `[LeanRepr α]` though `CPtr`'s
+`α` is phantom).
 
 It also generates theorems, proved in the user's module from the generic
 facts of `LeanObjectModel.CtorFields`, for a type with at least one
 constructor stored as an object (not an enumeration, a wrapper or a
 type that is `lean_box(0)`); for each such constructor (`C` below;
 `[C_]` is the constructor's name, omitted for a structure, whose lemmas
-take `{s : T}` and name its projections unless one is private):
+take `{s : T}` and name its projections, in the tag, address and field
+lemmas, unless one is private or `T` is a class; otherwise, and in
+`leanMk`, they take the constructor's arguments):
 
 - `T.leanTag_C`: from `p ⇝[view] C y…`, `view (p + 7) = some tag`;
 - `T.leanAddr_C`: `ObjAddrOK p size`, the object's aligned extent;
@@ -86,8 +88,8 @@ take `{s : T}` and name its projections unless one is private):
 
 And, when they elaborate (otherwise they are dropped, with no error):
 the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
-each field type's `Local` instance and each scalar's `repr` to read no
-heap by unfolding; and, for a structure, `T.leanSet_f` for each object
+each non-recursive object field's type to have a `Local` instance and
+each scalar field's `repr` to unfold to a proposition that reads no heap; and, for a structure, `T.leanSet_f` for each object
 field `f` no other field's type depends on: overwriting field `f` of an
 unshared object (`Uniq`, `RCSound`, `Ref`) with a word `q` representing
 `v`, other than the object's own address (`q ≠ p`: exclusivity rules out
@@ -196,30 +198,12 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
     let info := layout.ctorInfo
     -- Each field's type, normalized (reducible definitions such as
     -- `abbrev`s unfolded) to tell whether it is `T` itself, and the
-    -- parameters whose instances its representation needs: none if its
-    -- `LeanRepr` and `LeanReprDec` instances are found with no instance
-    -- for any parameter (`CPtr α` for a `CPtr` whose `α` is phantom),
-    -- and otherwise those it mentions.
+    -- parameters it mentions.
     let types ← forallTelescopeReducing cinfo.type fun xs _ =>
       (xs.extract cinfo.numParams xs.size).mapM fun x => do
         let ty ← instantiateMVars (← whnfR (← inferType x))
         let ps := (List.range cinfo.numParams).toArray.filter fun j => ty.containsFVar xs[j]!.fvarId!
-        let closed ← if ps.isEmpty || ty.getAppFn.isConstOf T then pure false
-          else if (← whnf (← inferType ty)) != .sort 1 then pure false
-          else
-            -- With no local instances: not an earlier field's, which the
-            -- generated definitions erase, nor an instance parameter's,
-            -- which they bind as an ordinary implicit. A failed or
-            -- exhausted search keeps the binders.
-            let synth (e : Expr) : MetaM (Option Expr) :=
-              withReader (fun ctx => { ctx with localInstances := #[] }) do
-                tryCatchRuntimeEx (synthInstance? e) fun ex =>
-                  if ex.isInterrupt then throw ex else pure none
-            match ← synth (mkApp (mkConst ``LeanObjectModel.LeanRepr) ty) with
-            | none => pure false
-            | some r =>
-              pure (← synth (mkApp2 (mkConst ``LeanObjectModel.LeanReprDec) ty r)).isSome
-        return (ty, if closed then #[] else ps, (← x.fvarId!.getDecl).userName)
+        return (ty, ps, (← x.fvarId!.getDecl).userName)
     if types.size != layout.fieldInfo.size then
       throwError "deriving LeanRepr: the layout of `{c}` has {layout.fieldInfo.size} fields, not {types.size}"
     let mut fields := #[]
@@ -839,14 +823,21 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Bool) :=
     let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB localB tApp
     return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt, true)
 
-/-- Whether `LeanObjectModel.CtorFields`'s lemmas can be named here. -/
-def ctorFieldsVisible : CommandElabM Bool := do
-  try
-    -- (As a public statement would, in a module.)
-    liftTermElabM <| withExporting do
-      let _ ← Term.withoutErrToSorry <| Term.elabTerm (← `(@LeanObjectModel.ValueAt.ctor_tag)) none
-    return true
-  catch _ => return false
+/-- Whether the generated lemmas can be elaborated here: their statements
+name `ValueAt` and the byte-reader vocabulary (which, in a module, must
+be imported publicly, as a public statement needs), and their proofs
+name `LeanObjectModel.CtorFields` (imported at all). -/
+def lemmasVisible : CommandElabM Bool := do
+  let canName (exporting : Bool) (t : TSyntax `term) : CommandElabM Bool := do
+    try
+      liftTermElabM <| withExporting (isExporting := exporting) do
+        let _ ← Term.withoutErrToSorry <| Term.elabTerm t none
+      return true
+    catch _ => return false
+  let stmt ← [← `(@LeanObjectModel.ValueAt), ← `(@LeanObjectModel.WordAt),
+    ← `(@LeanObjectModel.BytesAt), ← `(@LeanObjectModel.ObjAddrOK),
+    ← `(@LeanObjectModel.ScalarKind.abiVal), ← `(@LeanObjectModel.ofLeBytes)].allM (canName true)
+  return stmt && (← canName false (← `(@LeanObjectModel.ValueAt.ctor_tag)))
 
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/
@@ -856,11 +847,11 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
       let (req, opt, lemmas) ← mkCmds T
-      -- The lemmas name `CtorFields`, which a module must import publicly.
-      if lemmas && !(← ctorFieldsVisible) then
+      if lemmas && !(← lemmasVisible) then
         throwError "deriving LeanRepr: the generated lemmas for `{T}` need \
-          `LeanObjectModel.CtorFields`; in a module, add `public import LeanObjectModel` \
-          (or `public import LeanObjectModel.CtorFields`)"
+          `LeanObjectModel.CtorFields`, and their statements `LeanObjectModel.PointsTo` \
+          publicly; in a module, add `public import LeanObjectModel` (or \
+          `public import LeanObjectModel.CtorFields`)"
       let errors : CommandElabM Nat := do
         return (← get).messages.toList.filter (·.severity == .error) |>.length
       for cmd in req do

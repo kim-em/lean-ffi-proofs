@@ -9,6 +9,7 @@ import LeanObjectModelTests.DeriveTypes
 import LeanObjectModelTests.Derive
 import LeanObjectModelTests.DeriveModule
 import LeanObjectModelTests.DeriveModuleNarrow
+import LeanObjectModelTests.DeriveModulePrivate
 import LeanObjectModelTests.DeriveFields
 import LeanObjectModelTests.Nerodia
 import LeanObjectModelTests.View

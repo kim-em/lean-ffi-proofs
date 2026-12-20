@@ -27,7 +27,7 @@ structure Pair where
   tag : UInt8
 
 /--
-error: deriving LeanRepr: the generated lemmas for `LeanObjectModelTests.DeriveModuleNarrow.Pair` need `LeanObjectModel.CtorFields`; in a module, add `public import LeanObjectModel` (or `public import LeanObjectModel.CtorFields`)
+error: deriving LeanRepr: the generated lemmas for `LeanObjectModelTests.DeriveModuleNarrow.Pair` need `LeanObjectModel.CtorFields`, and their statements `LeanObjectModel.PointsTo` publicly; in a module, add `public import LeanObjectModel` (or `public import LeanObjectModel.CtorFields`)
 -/
 #guard_msgs in
 deriving instance LeanRepr for Pair
