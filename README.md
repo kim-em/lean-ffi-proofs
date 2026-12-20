@@ -35,23 +35,95 @@ Keep the script out of its own file list (the header's command excludes it). It 
 definitions in the namespace `LeanFFI` (`LeanFFI.LeanCImplements`, `LeanFFI.LeanFnSpec`,
 `LeanFFI.LeanEnv`), which code that also uses them must keep.
 
-**Status.** No milestone is complete yet; [STATUS.md](STATUS.md) has
-the details.
-- Work in progress across milestones 1–3:
-  - the heap encoding;
-  - `LeanRepr` for the common types, with `deriving LeanRepr`;
-  - the RC primitives and discipline;
-  - allocation and count-update contracts, spot-checked against the
-    runtime;
-  - the footprint-only view that `asm_extern` uses.
-- This package's parts of milestones 4 and 5 are in review.
+**Status.** This package's part of milestone 1 is complete. Milestones 2–5 are in progress.
+Some of their remaining items are in open PRs, some have no PR yet, and the concurrent ones wait
+on a Lean release and on compiler work. [STATUS.md](STATUS.md) has the per-milestone evidence and
+the gaps.
 
 See also [PLAN.md](PLAN.md).
 
+## Using this package
+
+Require it by git, pinned to a commit of `main`, with the toolchain of its `lean-toolchain`:
+
+```lean
+require lean_object_model from git
+  "https://github.com/kim-em/lean-object-model" @ "<commit>"
+```
+
+Then `import LeanObjectModel` (everything, namespace `LeanObjectModel`). To write `deriving
+LeanRepr`, also `import LeanObjectModelDerive` in a file without a `module` header. In a `module`,
+use `public import LeanObjectModel` and `meta import LeanObjectModelDerive`, as in
+`tests/LeanObjectModelTests/DeriveModule.lean`. Write `open LeanObjectModel` first, or
+`deriving LeanObjectModel.LeanRepr`. The handler's module documentation
+(`derive/LeanObjectModelDerive.lean`) says what each generated lemma's statement needs imported.
+The main entry points:
+- **Representation.** `LeanRepr α` (`LeanObjectModel/Repr.lean`) says when an ABI value
+  (`AbiVal`) or a field word represents a value of `α` in a heap (`LeanHeap`). Instances exist for
+  the scalars, `ByteArray`, `FloatArray`, `String`, `Array α`, `Nat`, `Int` (big numbers
+  included), `Option`, `Prod`, `Sum`, `Except` and `List` (`Repr/Objects.lean`).
+- **Bytes.** `Encodes` (`Encodes.lean`) relates a heap to the bytes a reader sees.
+  `Footprint.lean` has the footprint lemmas over a full encoding, and `View.lean` has them over
+  a view of the reachable footprints (`EncodesView`, below).
+- **The value-level assertion.** `p ⇝[mem] x` (`ValueAt`, `PointsTo.lean`), with read,
+  uniqueness and converse lemmas. `asm_extern` states its object facts with it, and
+  lean-c-ffi-proofs is to.
+- **`deriving LeanRepr`** for user structures and inductives. Some types are rejected with an
+  error, among them indexed families, mutual and nested inductives, and single-field wrappers over
+  a bare parameter or a definition; the handler's module documentation lists them. It generates
+  the representation
+  and, for a type `T` with a constructor stored as an object, lemmas usually named:
+  - `T.leanField_*`, with `_of_word` and `_of_bytes`: object and scalar field reads;
+  - `T.leanTag_*` and `T.leanAddr_*`: the tag byte and the address;
+  - `T.leanMk_*`: construction;
+  - `T.leanInv_*`: inversion, for 2 to 32 constructors;
+  - `T.leanSet_*`: in-place update of a structure's object field. It needs `RCSound`, `Uniq`
+    and `Ref` (the caller holds the only reference), and a new word other than the object's own
+    address. It is generated only when the object fields' types are `LeanRepr.Local`.
+
+  It also generates `LeanRepr.Local`, when its proof elaborates. A lemma that does not elaborate
+  is dropped without an error. On a name clash, the indexed names `T.leanFieldIdx_<cidx>_<i>` and so on are used
+  instead (the handler's module documentation). `tests/LeanObjectModelTests/DeriveFields.lean`
+  shows each lemma.
+- **The RC discipline** (`RC.lean`): `RCSound`, `RCBalanced` (`consumed` and `produced`) and
+  `FrameOK`. The ownership predicates `Ref`, `Uniq` and `RightToMutate` are in `Ownership.lean`,
+  with the framing theorem `exclusive_frame`, which needs the right to mutate, not only an
+  exclusive count. The `rc_balance` tactic is in `FreeFacts.lean`.
+- **The runtime contracts** over an `AllocView`: allocation, panics and count updates, drops and
+  deletion, frees, the copies and `ensure_exclusive` (`Runtime.lean`, with their facts in
+  `RuntimeFacts.lean`, `ResultFacts.lean`, `FreeFacts.lean` and `CopyFacts.lean`). The
+  big-number entry points are in `BigNum.lean`, `lean_apply_n`, forced thunks and completed tasks
+  in `Closure.lean`, and the interference statement for calls from several threads in
+  `Interference.lean`.
+
+[docs/TRUST.md](docs/TRUST.md) lists the definitions a user of these statements trusts.
+
+[lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs) requires this package from
+`c/` and `bridge/`. Today its `LeanCImplements` (`bridge/LffiBridge/Statement.lean`) imports
+`LeanObjectModel.Repr`, uses the scalar instances and reads specs at `LeanHeap.empty`. Its later
+milestones are to build the `lean.h` specification library on `ValueAt` and the runtime contracts
+here. That is planned, not yet on its main. `asm_extern` requires it in its
+`lakefile.lean` and imports `LeanObjectModel` (see below).
+
 ## Checking
 
-`scripts/check.sh` runs everything CI runs (it needs Python 3.11 or later, and a host C compiler
-for the fixtures):
+Prerequisites, as on CI (`ubuntu-latest`):
+- [elan](https://github.com/leanprover/elan), which installs the toolchain that `lean-toolchain`
+  pins;
+- Python 3.6 or later (`python3`);
+- Bash 4.4 or later (`mapfile -d`), and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
+  lists). macOS's BSD tools do not work;
+- a writable `/var/tmp` that allows running the fixture binaries built there;
+- for the fixtures, a 64-bit little-endian System V host (x86-64 or AArch64 Linux), a host C
+  compiler with GNU C17 (`$CC`, default `cc`), and a linker that accepts GNU `--wrap` (the
+  toolchain's `leanc` passes it). A macOS host does not qualify;
+- for `scripts/check.sh`, also Python 3.11 or later (`scripts/no-dependencies.py` reads
+  `lakefile.toml` with `tomllib`), and `git` (the source audit lists the files with
+  `git ls-files`).
+
+Run the scripts from a checkout. They find the repository root themselves.
+
+`scripts/check.sh` runs everything CI runs:
 - checks that the package has no dependencies (`scripts/no-dependencies.py`,
   with its self-test);
 - builds the library, the `deriving LeanRepr` handler and the tests;
@@ -74,7 +146,8 @@ components, so `LeanObjectModelDerive` is not selected).
 ### The runtime fixtures
 
 `scripts/fixtures.sh` runs only the fixtures, against the real runtime
-of the pinned toolchain (`lean-toolchain`).
+of the pinned toolchain (`lean-toolchain`). It builds `fixturecheck` and
+`contractcheck` itself.
 
 **Encoding fixtures.**
 - `fixtures/Values.lean` is compiled with `lean -c`.
