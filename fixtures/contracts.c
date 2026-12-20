@@ -2159,7 +2159,8 @@ int main(void) {
         }
     }
     static const unsigned ctors[][3] = {{0, 0, 0}, {1, 1, 0}, {0, 2, 12}, {243, 3, 1},
-        {7, 0, 1}, {0, 0, 1023}, {2, 255, 0}, {0, 255, 1023}, {5, 1, 7}};
+        {7, 0, 1}, {0, 0, 1023}, {2, 255, 0}, {0, 255, 1023}, {5, 1, 7},
+        {243, 255, 1023}};
     for (size_t i = 0; i < sizeof ctors / sizeof ctors[0]; i++) {
         unsigned tag = ctors[i][0], n = ctors[i][1], ssz = ctors[i][2];
         size_t sz = sizeof(lean_ctor_object) + sizeof(void *) * n + ssz;

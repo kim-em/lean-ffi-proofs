@@ -88,14 +88,15 @@ and its exit are on main.
       `NoReturn`, `IncHeartbeat`; non-vacuity `allocCtor_satisfiable`
       and `miMalloc_zero_satisfiable`). The size preconditions of
       `AllocSmallObjectCore` (positive, 8-aligned, at most
-      `MI_SMALL_SIZE_MAX`) and `AllocObject` (at least the header) are
-      definitions (`AllocSmallObjectCorePre`, `AllocObjectPre`), outside
-      which the contracts claim nothing. `MiMalloc` at size 0 returns
+      `MI_SMALL_SIZE_MAX`) and `AllocObject` (at least the header), and
+      `AllocCtor`'s bounds on its tag, field count and scalar size
+      (lean.h:879's `assert`), are definitions (`AllocSmallObjectCorePre`,
+      `AllocObjectPre`, `AllocCtorPre`), outside which the contracts
+      claim nothing. `MiMalloc` at size 0 returns
       null or a reserved block of mimalloc's smallest size
       (`miMallocExtent`, `AllocView.Reserved`: freeable, not accessible),
       as PLAN.md's row says; the contract fixtures' zero-size calls are
-      checked against it. Those of `AllocCtor` (`tag`, `n` and `ssz`
-      bounds) are still in its documentation only;
+      checked against it;
     - `RCSound`, and `RCBalanced` with `produced` for results
       (`ResultFacts.lean`: `Inc.rcBalanced`,
       `AllocView.WF.ctorResult_rcBalanced`, `RCSound.of_rcBalanced`);
@@ -105,7 +106,7 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 6225 records,
+    - the contract fixtures, which pass (`contractcheck`, 6226 records,
       with mutation self-tests). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object

@@ -56,11 +56,11 @@ example {E : RuntimeEnv} {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader}
       LeanRepr.boxed (V'.publish p (ctorObj 1 [b])).heap (some x) p := by
   obtain ⟨hb, hd, cap, hob, -⟩ := id hx
   have hlive : V.heap.Live b := by simp [LeanHeap.Live, hob]
-  obtain ⟨hB, hsh, -⟩ := ctorResult_of_inc_rcBalanced hV hinc ha (by simp [hlive])
+  obtain ⟨hB, hsh, -⟩ := ctorResult_of_inc_rcBalanced hV hinc ha (by decide) (by simp [Layout.maxCtorNumObjs]) (by simp [hlive])
   refine ⟨hB, b, ?_, ?_⟩
   · have hpub : (V'.publish p (ctorObj 1 [b])).heap p = some (ctorObj 1 [b]) := by
       simp [AllocView.publish]
-    obtain ⟨⟨-, -, ⟨h0, h8, hlt⟩, -⟩, -⟩ := ha
+    obtain ⟨⟨-, -, ⟨h0, h8, hlt⟩, -⟩, -⟩ := ha (by decide)
     exact ⟨⟨h0, h8, by simp only [addrSpace, ctorSize, align8] at hlt; omega⟩, _, hpub, rfl, rfl⟩
   · -- every object of the input keeps its shape (heap monotonicity)
     exact LeanRepr.Local.mono hV.1.2.1 (fun _ => hlive) hsh hx

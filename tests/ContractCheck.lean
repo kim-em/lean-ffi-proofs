@@ -10,8 +10,9 @@ import LeanObjectModelTests.RCChecks
 
 `contractcheck OUT` reads the output of `fixtures/contracts.c` and
 checks each runtime call against the model: counts against `incRefN`,
-`decRef` and `decRefCold`, `lean_alloc_ctor`'s header and padding word against
-`AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
+`decRef` and `decRefCold`, `lean_alloc_ctor`'s arguments against
+`AllocCtorPre` (its records reach each bound) and its header and padding
+word against `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
 `AllocObject`; deletions against `Deletion` and the free sizes of
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
 `CopyExpandArray` and the `ensure_exclusive` contracts; and the
@@ -1288,7 +1289,8 @@ def checkLine (line : String) : Option String :=
     match hexVal tag, hexVal n, hexVal ssz, hexBytes hdr with
     | some tag, some n, some ssz, some hdr =>
       let sz := align8 (ctorSize n ssz)
-      if hdr != hdrBytes (ctorHdr tag n ssz) then some s!"ctor {tag} {n} {ssz}: header {hdr}"
+      if !decide (AllocCtorPre tag n ssz) then some s!"ctor {tag} {n} {ssz}: outside AllocCtorPre"
+      else if hdr != hdrBytes (ctorHdr tag n ssz) then some s!"ctor {tag} {n} {ssz}: header {hdr}"
       else if (ctorSize n ssz < sz) != (last != "-") then some s!"ctor {tag} {n} {ssz}: padding"
       else if last != "-" && hexBytes last != some (leBytes 8 0) then
         some s!"ctor {tag} {n} {ssz}: last word {last}"
@@ -1393,11 +1395,12 @@ def checkLine (line : String) : Option String :=
   | _ => some s!"unparsed line {line}"
 
 /-- The cases the fixture must cover: at least this many records of each
-kind, and a padded constructor allocated in poisoned, reused storage. -/
+kind, a padded constructor allocated in poisoned, reused storage, and
+constructors at `AllocCtorPre`'s bounds. -/
 def coverage (lines : List String) : List String := Id.run do
   let count (k : String) := (lines.filter (·.startsWith (k ++ " "))).length
   let mut bad := []
-  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
+  for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 10), ("small", 5), ("object", 6),
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
@@ -1414,6 +1417,22 @@ def coverage (lines : List String) : List String := Id.run do
     | _ => false
   if (poisoned true).isEmpty then bad := bad ++ ["no small padded constructor in reused poisoned storage"]
   if (poisoned false).isEmpty then bad := bad ++ ["no large padded constructor in reused poisoned storage"]
+  -- constructors at `AllocCtorPre`'s bounds: the largest tag, field count
+  -- and scalar size, each alone and all three together
+  let ctorArgs : List (Nat × Nat × Nat) := lines.filterMap fun l => match l.splitOn " " with
+    | ["ctor", tag, n, ssz, _, _, _] => do pure (← hexVal tag, ← hexVal n, ← hexVal ssz)
+    | _ => none
+  let atBound : List (String × (Nat × Nat × Nat → Bool)) :=
+    [("the largest tag alone", fun (t, n, s) => t == Layout.maxCtorTag &&
+        n < Layout.maxCtorNumObjs && s < Layout.maxCtorScalarsSize),
+      ("the most fields alone", fun (t, n, s) => n == Layout.maxCtorNumObjs &&
+        t < Layout.maxCtorTag && s < Layout.maxCtorScalarsSize),
+      ("the largest scalar size alone", fun (t, n, s) => s == Layout.maxCtorScalarsSize &&
+        t < Layout.maxCtorTag && n < Layout.maxCtorNumObjs),
+      ("all three bounds", fun (t, n, s) => t == Layout.maxCtorTag && n == Layout.maxCtorNumObjs &&
+        s == Layout.maxCtorScalarsSize)]
+  for (what, p) in atBound do
+    unless ctorArgs.any p do bad := bad ++ [s!"no constructor record at {what}"]
   -- deletions through both entry points, with a multi-threaded root, and
   -- copies whose argument is freed, among them array copies whose
   -- argument's deletion drops its elements, one of them from just above

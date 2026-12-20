@@ -652,6 +652,9 @@ mutate("delinuse", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(6, lambda p: "0,
 mutate("delview", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(7, lambda p: "-:0,?"))
 mutate("delframe", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(8, lambda p: "0"))
 mutate("mallocview", "malloc 18 ", field(6, lambda p: "r,?:-"))
+mutate("ctortag", "ctor f3 3 1 ", field(1, lambda p: "f4"))
+mutate_all("ctorbound", lambda l: l.startswith("ctor f3 ff 3ff "), lambda l: None)
+mutate_all("ctorfields", lambda l: l.startswith("ctor 2 ff 0 "), lambda l: None)
 mutate("panicsignal", "panic allocobject ", field(2, lambda p: "signal:11"))
 mutate("rcspare", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace(":5a5a5a", ":5a5a5b")))
 mutate("delbytes", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ",
@@ -774,6 +777,9 @@ rcframe|rcrun i0: the frame changed
 rcdelta|rcrun i0: the heap's blocks changed ?:-, model the frees
 delview|del: the heap's blocks changed -:0,?, model the frees
 delframe|del: the frame changed
+ctortag|ctor 244 3 1: outside AllocCtorPre
+ctorbound|no constructor record at all three bounds
+ctorfields|no constructor record at the most fields alone
 mallocview|malloc 18: the heap's blocks changed r,?:-
 panicsignal|panic allocobject: signal:11
 rcbound|rcrun i0: node 1's bytes end at 38, its representation's at 35
