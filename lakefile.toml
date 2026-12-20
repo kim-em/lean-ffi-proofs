@@ -1,0 +1,64 @@
+name = "lean_object_model"
+version = "0.1.0"
+defaultTargets = ["LeanObjectModel"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+# The heap model, layouts, value representation, RC discipline and
+# runtime contracts (PLAN.md, *The package*). Lean core and Std only.
+[[lean_lib]]
+name = "LeanObjectModel"
+
+# The `deriving LeanRepr` handler (`derive/LeanObjectModelDerive.lean`). Meta
+# code (`initialize`, `partial`), so outside the `LeanObjectModel` prefix the
+# axiom check covers; not trusted (docs/TRUST.md). The definitions it
+# generates, in the user's modules, are.
+[[lean_lib]]
+name = "LeanObjectModelDerive"
+srcDir = "derive"
+
+# Build-time tests (`#guard`, `example`, fixtures). `lake build LeanObjectModelTests`.
+[[lean_lib]]
+name = "LeanObjectModelTests"
+srcDir = "tests"
+roots = ["LeanObjectModelTests"]
+
+# The axiom check (`tools/AxiomCheck.lean`) and its runs.
+[[lean_lib]]
+name = "AxiomCheck"
+srcDir = "tools"
+
+[[lean_lib]]
+name = "Checks"
+srcDir = "checks"
+roots = ["CheckAxioms"]
+leanOptions = { warningAsError = false }
+
+# Declarations that the axiom check must reject, and the run that must
+# fail (`scripts/check.sh`).
+[[lean_lib]]
+name = "AuditProbe"
+srcDir = "probe"
+roots = ["AuditProbe"]
+leanOptions = { warningAsError = false }
+
+[[lean_lib]]
+name = "AuditProbeCheck"
+srcDir = "probe"
+roots = ["ProbeCheck"]
+leanOptions = { warningAsError = false }
+
+# The contract check (`scripts/fixtures.sh`).
+[[lean_exe]]
+name = "contractcheck"
+root = "ContractCheck"
+srcDir = "tests"
+
+# The fixture check (`scripts/fixtures.sh`).
+[[lean_exe]]
+name = "fixturecheck"
+root = "FixtureCheck"
+srcDir = "tests"

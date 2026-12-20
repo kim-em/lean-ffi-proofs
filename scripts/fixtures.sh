@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The runtime fixtures (PLAN.md, *Testing*): compile core/fixtures/Values.lean
-# with the pinned `lean -c`, build it and core/fixtures/dump.c against the
+# The runtime fixtures (PLAN.md, *Testing*): compile fixtures/Values.lean
+# with the pinned `lean -c`, build it and fixtures/dump.c against the
 # pinned toolchain's lean.h, link with the toolchain's leanc (its runtime,
 # Init and Lean libraries), run the dumper, and check its dump with
 # `fixturecheck`. Then check that `fixturecheck` rejects corrupted dumps.
@@ -15,16 +15,16 @@
 # AArch64 System V ABI's, which every supported compiler shares.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-cd "$root/core"
+cd "$root"
 tc=$(lake env printenv LEAN_SYSROOT 2>/dev/null || true)
 [ -n "$tc" ] || tc=$(dirname "$(dirname "$(elan which lean)")")
 cc=${CC:-cc}
-work=$(mktemp -d -p /var/tmp lean-ffi-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d -p /var/tmp lean-object-model-fixtures.XXXXXX); trap 'rm -rf "$work"' EXIT
 (cd fixtures && TMPDIR="$work" "$tc/bin/lean" -c "$work/Values.c" Values.lean)
 # The derived types: Values.lean's copy is the tests' (the instances are
 # derived there).
 block() { sed -n '/^-- BEGIN derived types$/,/^-- END derived types$/p' "$1"; }
-cmp -s <(block fixtures/Values.lean) <(block tests/LeanFFICoreTests/DeriveTypes.lean) &&
+cmp -s <(block fixtures/Values.lean) <(block tests/LeanObjectModelTests/DeriveTypes.lean) &&
   [ -n "$(block fixtures/Values.lean)" ] ||
   { echo "fixtures: the derived types in Values.lean and DeriveTypes.lean differ"; exit 1; }
 # The scalar-area sizes of the derived types' constructors, per builder:
