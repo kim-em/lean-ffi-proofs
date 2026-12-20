@@ -40,11 +40,11 @@ ledger records transfers either way:
   counts of the objects reachable from `a`, which the drop branches on,
   are those in the bytes (`DropCounts`); the allocator blocks it can
   free are valid, holding their object and apart from everything else
-  (`DropBlocks`), and each is the only block at its address and apart
-  from every other block, another allocator's included
+  (`DropBlocks`), and each is the only size recorded at its address
+  and apart from every other block, another allocator's included
   (`DropBlocksSole`: `BlockOK` separates a block from the other
-  objects, not from their blocks); and, on each object reachable from `a` with a tracked
-  count, `DropPre`'s storage conditions and the supported kinds
+  objects, not from their blocks); and, on each object reachable from
+  `a` with a tracked count, `DropPre`'s storage conditions and the supported kinds
   `Encodes` gives `DropPre` (no task, no external object, whose
   finalizer the model does not describe). These storage conditions are
   `DropPre`'s, kept as conservative as it: they also apply to objects
@@ -174,8 +174,10 @@ survivor's bytes change. -/
 def DropBlocks (V : AllocView) (a : Nat) : Prop :=
   ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.BlockOK (c, n)
 
-/-- The block `(c, n)` is the only allocator block of `V` at `c`, and
-apart from every block of `V` at another address. `AllocView.BlockOK`
+/-- Every allocator block of `V` recorded at `c` has size `n` (records
+may repeat, but none at `c` is of another size; `AllocView.WF`'s
+distinct addresses give a single record), and `(c, n)` is apart from
+every block of `V` at another address. `AllocView.BlockOK`
 separates a block from the other objects' extents, not from their
 blocks, which may extend past them; a consistent view has both
 conditions (`AllocView.WF.soleBlock`), but the global domains do not
@@ -184,13 +186,15 @@ def AllocView.SoleBlock (V : AllocView) (c n : Nat) : Prop :=
   (∀ m, (c, m) ∈ V.blocks → m = n) ∧
     ∀ b ∈ V.blocks, b.1 ≠ c → c + n ≤ b.1 ∨ b.1 + b.2 ≤ c
 
-/-- Each allocator block the drop of `a` can free is the only block at
-its address and apart from every other block (`AllocView.SoleBlock`),
-other allocators' blocks included: the deletion frees the size the
-object's header gives, and `DeletionBytes` lets it overwrite every
-block recorded at a freed object, so a second, larger record there, or
-another block overlapping it, would let it write past the block the
-runtime frees. -/
+/-- Each allocator block the drop of `a` can free is the only size
+recorded at its address and apart from every other block
+(`AllocView.SoleBlock`), other allocators' blocks included.
+`DeletionBytes` lets the deletion overwrite every block recorded at a
+freed object, so a second, larger record there would let it write past
+the block the runtime frees (a sized free passes the size the header
+gives; constructors, thunks and refs are freed unsized,
+`AllocBacked`), and a block at a surviving address overlapping a freed
+one would have its bytes changed by writes within the freed block. -/
 def DropBlocksSole (V : AllocView) (a : Nat) : Prop :=
   ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.SoleBlock c n
 
@@ -240,8 +244,8 @@ drop touches are laid out as objects (`DropLayout`, which `DropPre`
 users have from `AllocView.WF`); those it can free are encoded in the
 bytes `rd` the drop starts from (`DropBodies`, likewise), the counts it
 reads are those in `rd` (`DropCounts`), and the blocks it can free are
-valid (`DropBlocks`), each the only block at its address and apart from
-every other block (`DropBlocksSole`); and every object the drop can free,
+valid (`DropBlocks`), each the only size recorded at its address and
+apart from every other block (`DropBlocksSole`); and every object the drop can free,
 an object reachable from `a` with a tracked count, is allocator-backed
 with its allocation size, at a packable address, and neither a task
 (as in `DropPre`) nor an external object (whose finalizer the model
