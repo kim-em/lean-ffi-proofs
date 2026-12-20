@@ -367,7 +367,8 @@ and its exit are on main.
       consistent view, `RCSoundMT` for the caller's references plus the
       result, a live result in a drop's domain, and the shapes and bytes
       the caller keeps (`CallPost.summary`). Legal runs for an identity
-      callee, a `String`-allocating one and one dropping a capture
+      callee, a `String`-allocating one, one dropping a capture and a
+      getter of a persistent global
       (`tests/LeanObjectModelTests/CallRules.lean`). Not covered yet:
       calls the code makes itself (closure applications, externs) and
       first-use initialization of a global (`lean_obj_once`). `IsFun` does not use

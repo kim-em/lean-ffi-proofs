@@ -57,14 +57,24 @@ the runtime's helpers, not of Lean IR instructions:
 states it projects to and how it ended) is a legal run to its outcome.
 The load-bearing claim is that **every actual execution** of the
 compiled code projects onto these operations, its allocator events
-included, and that the adapter's observation is that projection. One
-reordering is part of the projection: a reference in a slot of an
-object the call holds exclusively that the code drops before
-overwriting the slot (reset/reuse's `lean_dec` of a discarded field,
-`lean_array_uset`) is projected as the `write` moving it out of the
-slot, then the `drop`; both touch only storage the call owns, so the
-caller cannot tell the orders apart. Nothing here checks the claim; the
-fixtures are to run real compiled closures against it.
+included, and that the adapter's observation is that projection. Two
+conventions are part of the projection:
+- a reference in a slot of an object the call holds exclusively that
+  the code drops before overwriting the slot (reset/reuse's `lean_dec`
+  of a discarded field, `lean_array_uset`) is projected as the `write`
+  moving it out of the slot, then the `drop`. The execution is
+  sequential and the two commute: the write touches only the exclusive
+  object's bytes, the drop only counts (and storage it frees, never the
+  exclusive object, which the call still holds); so the observed states
+  differ from the projected ones only in the intermediate state;
+- an increment or decrement the compiler elides because its object is
+  persistent (EmitC skips `lean_inc`/`lean_dec` of a value it knows is
+  persistent, such as an initialized global) is projected as the
+  `retain` by 1 or the `drop` it stands for: on a persistent object
+  (`m_rc` 0) those helpers leave the count, and so the state, as it is.
+
+Nothing here checks the claim; the fixtures are to run real compiled
+closures against it.
 
 Not covered yet: a call the code makes itself (an application of a
 closure, an over-application whose retired closure stays reserved
@@ -122,29 +132,43 @@ address merely holding an object grants nothing. -/
 def CallState.Reads (G : Nat → Prop) (s : CallState) : Nat → Prop :=
   Reachable s.view.heap fun q => 0 < s.held q ∨ G q
 
-/-- The header the runtime's allocator writes for a fresh object of
-this kind: `lean_alloc_object` (arrays, scalar arrays, strings, closures)
-sets `m_cs_sz` to 0, `lean_alloc_small_object` (opaque objects) to the
-struct's size; a constructor's is its extent, which `Obj.WF` already
-fixes. -/
+/-- The header and slots the runtime's allocator and initializer leave in
+a fresh object of this kind. `lean_alloc_object` (arrays, scalar arrays,
+strings, closures) sets `m_cs_sz` to 0, and `m_other` to 0 but for a
+scalar array, whose `m_other` is its element size, unmarked;
+`lean_alloc_small_object` (opaque objects) sets `m_cs_sz` to the
+struct's size and `m_other` to 0, and a fresh thunk has exactly one of
+its slots set (`lean_mk_thunk`, `lean_thunk_pure`); a constructor's
+`m_cs_sz` and `m_other` are its extent and object-field count, which
+`Obj.WF` already fixes. -/
 def AllocHeader (o : Obj) : Prop :=
   match o.2 with
   | .ctor .. => True
-  | .sealed _ size _ => o.1.csSz = size
-  | _ => o.1.csSz = objectCsSz
+  | .sealed .thunk size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ (fs.filter (· != 0)).length = 1
+  | .sealed _ size _ => o.1.csSz = size ∧ o.1.other = 0
+  | .sarray .. => o.1.csSz = objectCsSz ∧ o.1.other < Layout.linearMarkMask
+  | _ => o.1.csSz = objectCsSz ∧ o.1.other = 0
+
+/-- `m_other` after an in-place update of an array, a scalar array or a
+string: unchanged, or the linearity mark set (`lean_array_mark_linear`
+and its scalar-array and string forms). -/
+def MarkKept (other other' : Nat) : Prop :=
+  other' = other ∨ (other < Layout.linearMarkMask ∧ other' = other + Layout.linearMarkMask)
 
 /-- The layout changes an in-place update makes: a constructor to a
-constructor (a field set, or reset/reuse at the same size, a tag change
+constructor with the same object-field count (a field set, or
+reset/reuse at the same size, `ResetReuse.mayReuse`; a tag change
 included), an array, a scalar array of the same element size, or a
-string to one of its kind, with `m_cs_sz` and the linearity mark kept.
-Closures and opaque objects are not updated in place. -/
+string to one of its kind, with `m_cs_sz` kept and the linearity mark
+kept or set (`MarkKept`). Closures and opaque objects are not updated
+in place. -/
 def InPlace (o o' : Obj) : Prop :=
   o'.1.csSz = o.1.csSz ∧
   match o.2, o'.2 with
-  | .ctor .., .ctor .. => True
-  | .array .., .array .. => o'.1.other = o.1.other
-  | .sarray .., .sarray .. => o'.1.other = o.1.other
-  | .string .., .string .. => o'.1.other = o.1.other
+  | .ctor .., .ctor .. => o'.1.other = o.1.other
+  | .array .., .array .. => MarkKept o.1.other o'.1.other
+  | .sarray .., .sarray .. => MarkKept o.1.other o'.1.other
+  | .string .., .string .. => MarkKept o.1.other o'.1.other
   | _, _ => False
 
 /-- One operation of a call (decision 26 b′), under the storage
@@ -153,9 +177,10 @@ the bytes as the runtime contract it names does, or, for the code's own
 writes, only inside storage the call owns, and moves the call's tokens
 as described in the module docstring. -/
 inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState → Prop
-  /-- `lean_inc_ref_n(a, n)` of an object the call can read. -/
+  /-- `lean_inc_ref_n(a, n)` of an object the call can read, `n` a
+  `size_t`. -/
   | retain {s : CallState} {a n : Nat} {V' : AllocView} {rd' : ByteReader} :
-      s.Reads G a → IncRefN a n s.view s.bytes (.ok (V', rd')) →
+      s.Reads G a → n < addrSpace → IncRefN a n s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw⟩
   /-- `lean_dec_ref(a)` of a reference the call holds. -/
   | drop {s : CallState} {a : Nat} {V' : AllocView} {rd' : ByteReader} :

@@ -14,7 +14,9 @@ with ordinary entry states satisfying `EntryOK`, and the summary
 - an identity callee, which returns its argument and makes no operation;
 - a callee that allocates a fresh `String` (the empty one) and returns
   it: an allocation, its initialization and its publication;
-- a callee that drops a capture and returns its other argument.
+- a callee that drops a capture and returns its other argument;
+- a getter of an initialized persistent global, whose elided increment
+  is projected as a `retain` that leaves the count at 0.
 
 The out-of-memory end needs a legal observed prefix ending at the failed
 allocation (`CallPost` at `.abort`): what it excludes is an actual
@@ -51,9 +53,9 @@ theorem strView_heap (rc : Int) (c : Nat) (o : Obj) (h : (strView rc).heap c = s
   · next he => cases h; exact ⟨by simpa using he, rfl⟩
   · cases h
 
-theorem strView_wf (rc : Int) (hrc : rc = 1 ∨ rc = 2) :
+theorem strView_wf (rc : Int) (hrc : rc = 0 ∨ rc = 1 ∨ rc = 2) :
     (strView rc).WF (readerOf [(0x40, strObj rc)]) := by
-  have hok : HeapListOK [(0x40, strObj rc)] := by rcases hrc with rfl | rfl <;> decide
+  have hok : HeapListOK [(0x40, strObj rc)] := by rcases hrc with rfl | rfl | rfl <;> decide
   refine ⟨encodes_readerOf (by simp) hok, List.nodup_nil, (fun _ h => nomatch h), by simp [strView],
     fun b hb => ?_⟩
   simp only [strView, List.mem_singleton] at hb; subst hb
@@ -88,7 +90,7 @@ theorem identity_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) {
 /-- An ordinary entry: the identity applied to an exclusive string. -/
 theorem entry_id : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x40] (strView 1)
     (readerOf [(0x40, strObj 1)]) :=
-  entryOK_of (strView_wf 1 (.inl rfl))
+  entryOK_of (strView_wf 1 (.inr (.inl rfl)))
     (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := [(0x40, strObj 1)]) (by decide))
       (by decide))
     (fun a ha _ => by simp only [List.mem_singleton] at ha; subst ha; simp [strView, LeanHeap.Live, LeanHeap.ofList])
@@ -125,7 +127,7 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)
       (ObjAt.of_encode (by rw [strObj_extent]; exact hok) (by decide) (by decide)
-        (writeBytes_bytesAt _ _ _)) rfl rfl (by simp [strObj]) (by simp [strObj, ObjBody.refs,
+        (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, rfl⟩ (by simp [strObj]) (by simp [strObj, ObjBody.refs,
           ObjBody.fields])) <| .refl _, rfl, rfl, ?_, ?_⟩
   · funext q
     simp only [CallState.entry, h0, resultRefs]
@@ -206,7 +208,7 @@ theorem drop_shared (rd : ByteReader) :
 string, and the call gets the other with a tagged-scalar argument. -/
 theorem entry_drop : EntryOK ⟨fun q => if q = 0x40 then 1 else 0, []⟩ (fun _ => False) [0x40, box 1]
     (strView 2) (readerOf [(0x40, strObj 2)]) :=
-  entryOK_of (strView_wf 2 (.inr rfl))
+  entryOK_of (strView_wf 2 (.inr (.inr rfl)))
     (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := [(0x40, strObj 2)]) (by decide))
       (by decide))
     (fun a ha hs => by
@@ -238,5 +240,53 @@ example (E : RuntimeEnv) (P : CallPolicy) :
     (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
   obtain ⟨hI, hf⟩ := h.trace entry_drop t (List.mem_singleton_self t)
   exact ⟨t, hI, hf.shape 0x40 (.root (by simp))⟩
+
+/-! ## A getter of a persistent global -/
+
+/-- A callee that ignores a tagged-scalar argument and returns the
+persistent string at 0x40, a declared global, with no RC call (EmitC
+elides the increment of a persistent value): projected as a `retain` by
+1, which leaves `m_rc` at 0. -/
+theorem getter_callPost (E : RuntimeEnv) (P : CallPolicy) (rd : ByteReader) :
+    ∃ s, CallPost E (· = 0x40) P [box 0] (strView 0) rd ⟨[s], none⟩
+      (.ok (0x40, { strView 0 with heap := (strView 0).heap.setRc 0x40 (incRefN 0 1) },
+        writeBytes rd 0x40 (rcBytes (incRefN 0 1)))) := by
+  have h0 : argRefs [box 0] = fun _ => 0 := by
+    funext q; simp only [argRefs]; split
+    · rfl
+    · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
+  refine ⟨_, by unfold addrSpace; decide, rfl, _,
+    .step (.retain (a := 0x40) (n := 1) (.root (.inr rfl)) (by unfold addrSpace; decide)
+      ⟨strObj 0, rfl, rfl, fun x hx => writeBytes_writesOnly rd 0x40 _ x (by simpa [rcBytes] using hx),
+        writeBytes_bytesAt _ _ _⟩) (.refl _), rfl, rfl, ?_, rfl⟩
+  funext q
+  simp only [CallState.entry, h0, resultRefs]
+  by_cases hq : q = 0x40
+  · subst hq; simp [IsScalar]
+  · simp [hq]
+
+/-- The count stays persistent: the increment changes nothing. -/
+example : incRefN 0 1 = 0 := incRefN_persistent 1 (by decide)
+
+/-- Its entry: the global's variable holds a reference from outside. -/
+theorem entry_getter : EntryOK ⟨fun q => if q = 0x40 then 1 else 0, []⟩ (· = 0x40) [box 0]
+    (strView 0) (readerOf [(0x40, strObj 0)]) :=
+  entryOK_of (strView_wf 0 (.inl rfl))
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := [(0x40, strObj 0)]) (by decide))
+      (by decide))
+    (fun a ha hs => by
+      simp only [List.mem_singleton] at ha; exact absurd (ha ▸ box_isScalar 0) hs)
+    (fun q hq => by
+      by_cases h : q = 0x40
+      · subst h; simp [strView, LeanHeap.Live, LeanHeap.ofList]
+      · simp [h] at hq)
+    (fun g hg => by subst hg; decide) (fun _ h => nomatch h) (strView_storage 0 _)
+
+/-- Its summary: the global comes back live, in a drop's domain. -/
+example (E : RuntimeEnv) (P : CallPolicy) : ∃ V', V'.heap.Live 0x40 ∧
+    DropPre (fun q => (if q = 0x40 then 1 else 0) + resultRefs 0x40 q) (resultRefs 0x40) 0x40 V' := by
+  obtain ⟨_, h⟩ := getter_callPost E P (readerOf [(0x40, strObj 0)])
+  obtain ⟨-, -, hr, -⟩ := h.summary entry_getter
+  exact ⟨_, hr (by decide)⟩
 
 end LeanObjectModelTests
