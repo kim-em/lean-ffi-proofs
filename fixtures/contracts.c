@@ -144,7 +144,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
   apchain VIA CODE AR NF RC N1 N2 CALLS FREES FRC RES   an application
         with tagged-scalar captures and arguments, in one or two steps:
         a closure of CODE, arity AR, count RC, with NF fixed arguments
-        lean_box(0x80 + j) (lean_box(0), an erased argument, for j = 0),
+        lean_box(0x80 + j) (lean_box(0), an erased argument, when NF = 1),
         applied through lean_apply_N (VIA k) or lean_apply_n (VIA n) to N1
         arguments lean_box(0x100 + i) (lean_box(0) for i = 0), then, when
         N2 > 0, the result applied to the next N2 (under-application
@@ -1523,7 +1523,7 @@ static lean_object *apvia(char via, lean_object *f, unsigned n, lean_object **as
 }
 
 /* The apchain records: a closure of `code` with tagged-scalar fixed
-   arguments (the first lean_box(0)), applied to n1 tagged scalars (the
+   arguments (lean_box(0) when there is one), applied to n1 tagged scalars (the
    first lean_box(0)), then its result to n2 more. */
 static void apchaincase(char via, const char *name, void *code, unsigned ar, unsigned nf, int rc,
                         unsigned n1, unsigned n2) {
@@ -1531,7 +1531,7 @@ static void apchaincase(char via, const char *name, void *code, unsigned ar, uns
     apfix[1] = apfix[2] = apfix[3] = NULL;
     for (unsigned i = 0; i < 18; i++) as[i] = lean_box(i == 0 ? 0 : 0x100 + i);
     lean_object *f = lean_alloc_closure(code, ar, nf);
-    for (unsigned j = 0; j < nf; j++) lean_closure_set(f, j, lean_box(j == 0 ? 0 : 0x80 + j));
+    for (unsigned j = 0; j < nf; j++) lean_closure_set(f, j, lean_box(j == 0 && nf == 1 ? 0 : 0x80 + j));
     if (rc == 2) lean_inc_ref(f);
     uintptr_t addrs[4] = {(uintptr_t)f, 0, 0, 0};
     aplog[0] = 0;

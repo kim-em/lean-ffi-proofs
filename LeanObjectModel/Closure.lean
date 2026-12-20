@@ -256,7 +256,7 @@ adds `m_num_fixed` and the argument count as C `unsigned`s, so their sum
 is below `2 ^ 32`. -/
 def ApplyUnderPre (ext own : Nat → Nat) (f : Nat) (args : List Nat) (V : AllocView) : Prop :=
   args ≠ [] ∧ OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
-    (∀ a ∈ args, ¬ IsScalar a → (V.heap a).isSome) ∧ DropPre ext own f V ∧
+    (∀ a ∈ args, a < 2 ^ 64 ∧ (¬ IsScalar a → (V.heap a).isSome)) ∧ DropPre ext own f V ∧
     ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length + args.length < ar ∧
       fixed.length + args.length < 2 ^ 32
 
@@ -269,12 +269,15 @@ from there, `Rest g V₂ rd₂` holds. `Rest` is the caller's: the domain of
 what follows the return (for `apply_oversat`, `f`'s release after the
 call; then the application of `g` to the remaining arguments), which
 depends on what the code did to the heap, so it is not derived here from
-the code's spec. As for `ApplyUnderPre`, the sum of `m_num_fixed` and
+the code's spec. So this is the domain of the call's prefix: it puts the
+whole application in domain only with a `Rest` that implies the domain
+of that release and of the remaining application (`Rest := True`, say,
+does not). As for `ApplyUnderPre`, the sum of `m_num_fixed` and
 the argument count is below `2 ^ 32`. -/
 def ApplyOverPre (S : CodeSpecs) (Rest : Nat → AllocView → ByteReader → Prop) (ext own : Nat → Nat)
     (f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
-    (∀ a ∈ args, ¬ IsScalar a → (V.heap a).isSome) ∧ DropPre ext own f V ∧
+    (∀ a ∈ args, a < 2 ^ 64 ∧ (¬ IsScalar a → (V.heap a).isSome)) ∧ DropPre ext own f V ∧
     ∃ hdr fn ar fixed spec, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length < ar ∧
       ar < fixed.length + args.length ∧ fixed.length + args.length < 2 ^ 32 ∧ S fn = some spec ∧
       ∀ n V₀ rd₀, OverCall (decide (Layout.closureMaxArgs < args.length)) f hdr fn ar fixed n V rd V₀ rd₀ →
@@ -285,9 +288,9 @@ def ApplyOverPre (S : CodeSpecs) (Rest : Nat → AllocView → ByteReader → Pr
 /-- The domain of `lean_apply_n(f, args)` for a tagged scalar `f`, an
 erased function (`if (lean_is_scalar(f)) { lean_dec(a1); ... return f;
 }`), restricted to tagged-scalar arguments, whose `lean_dec` does
-nothing. The count is a C `unsigned`. -/
+nothing. The count is a C `unsigned`, and the words are 64-bit. -/
 def ApplyErasedPre (f : Nat) (args : List Nat) : Prop :=
-  IsScalar f ∧ args ≠ [] ∧ args.length < 2 ^ 32 ∧ ∀ a ∈ args, IsScalar a
+  IsScalar f ∧ f < 2 ^ 64 ∧ args ≠ [] ∧ args.length < 2 ^ 32 ∧ ∀ a ∈ args, IsScalar a ∧ a < 2 ^ 64
 
 /-! ## The heap interpretation of function values -/
 

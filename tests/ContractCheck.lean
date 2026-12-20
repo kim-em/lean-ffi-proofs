@@ -860,7 +860,7 @@ def checkApply (via code : String) (ar nf rc n : Nat) (calls frees fixrc frc res
   return none
 
 /-- Check an `apchain` record: an application of a closure with
-tagged-scalar fixed arguments (the first `lean_box(0)`) to `n1` tagged
+tagged-scalar fixed arguments (`lean_box(0)` when there is one) to `n1` tagged
 scalars, then of its result to `n2` more, against the simulation of
 `Apply` run twice, the second from the first's result (a `fix_args`
 closure is exclusive, so the second step frees it, labelled `1`): the calls, the
@@ -871,7 +871,8 @@ def checkApChain (via code : String) (ar nf rc n1 n2 : Nat) (calls frees frc res
   if n1 == 0 then return some s!"{what}: an application to no arguments"
   unless via == "k" || via == "n" do return some s!"{what}: unknown entry point"
   if via == "k" && !(n1 ≤ 3 && n2 ≤ 3) then return some s!"{what}: no lean_apply_k case"
-  let fixed := (List.range nf).map fun j => s!"s{hexs (box (if j == 0 then 0 else 0x80 + j))}"
+  let fixed := (List.range nf).map fun j =>
+    s!"s{hexs (box (if j == 0 && nf == 1 then 0 else 0x80 + j))}"
   let arg (i : Nat) := s!"s{hexs (box (if i == 0 then 0 else 0x100 + i))}"
   let args1 := (List.range n1).map arg
   let args2 := (List.range n2).map fun i => arg (n1 + i)

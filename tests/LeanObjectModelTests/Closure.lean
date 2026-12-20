@@ -173,13 +173,14 @@ example : ApplyUnderPre sndExt sndExt 0x40 [box 0] sndView := by
   have hS : Support sndView.heap [0x40] := RCChecks.support_ofList (l := [(0x40, _)]) (by decide)
   have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
     (by decide)
-  refine ⟨by simp, hd.1, fun a ha => ?_, fun a ha hn => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩,
+  refine ⟨by simp, hd.1, fun a ha => ?_, fun a ha => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩,
     0x2000, 2, [], rfl, by decide, by decide⟩
   · by_cases h : a = 0x40
     · subst h; decide
     · have : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
       simp [Ne.symm h, Ne.symm this]
-  · simp only [List.mem_singleton] at ha; exact absurd (ha ▸ box_isScalar 0) hn
+  · simp only [List.mem_singleton] at ha; subst ha
+    exact ⟨by decide, fun hn => absurd (box_isScalar 0) hn⟩
 
 /-- `fix_args` has an actual return: from `snd'`'s exclusive closure and
 an erased argument, a fresh closure at 0x100 holding `lean_box(0)`, the
@@ -249,7 +250,7 @@ example (E : RuntimeEnv) (rd : ByteReader) :
   have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
     (by decide)
   have ho : idView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := rfl
-  refine ⟨⟨hd.1, fun a ha => ?_, fun a ha hn => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [],
+  refine ⟨⟨hd.1, fun a ha => ?_, fun a ha => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [],
     idSpec, ho, by decide, by decide, by decide, rfl, fun n V₀ rd₀ _ => ⟨trivial, fun g V₂ rd₂ hp => ?_⟩⟩, ?_⟩
   · by_cases h : a = 0x40
     · subst h; decide
@@ -257,12 +258,12 @@ example (E : RuntimeEnv) (rd : ByteReader) :
       have h3 : a ≠ box 3 := fun e => ha (e ▸ box_isScalar 3)
       simp [sndExt, Ne.symm h, Ne.symm h0, Ne.symm h3]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-    rcases ha with rfl | rfl <;> exact absurd (box_isScalar _) hn
+    rcases ha with rfl | rfl <;> exact ⟨by decide, fun hn => absurd (box_isScalar _) hn⟩
   · obtain ⟨h1, -, -⟩ := hp
     simp only [List.nil_append, List.length_nil, Nat.sub_zero, List.take, List.cons.injEq,
       and_true] at h1
     subst h1
-    exact ⟨box_isScalar 0, by simp, by decide, by simp [box_isScalar]⟩
+    exact ⟨box_isScalar 0, by decide, by simp, by decide, by simp [box_isScalar]; decide⟩
   · let V₀ := idView.retire 0x40 24
     let V₃ : AllocView := { V₀ with pending := V₀.pending.erase (0x40, 24) }
     refine ⟨V₃, rd, ⟨by simp, ?_⟩⟩

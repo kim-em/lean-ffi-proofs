@@ -28,7 +28,8 @@ arguments (`ScalarArg`), whose representation reads no heap:
   call of the closure's code with the arguments it takes (from the state
   `OverCall` gives, within the code spec's `Pre`), and, after its return
   and `OverReturn`, the application of the result to the rest.
-  `apply_over1` specializes it to a closure representing `g` (`IsFun`)
+  `apply_over1` specializes it to a closure computing `g` (`ComputesAt`,
+  `IsFun` without `Accepts1`)
   and `apply_over2_correct` to two arguments, with the code's result
   representing `g x` as a function value (`LeanRepr.ofCode`). The
   callee-effect assumption is `IsFun`'s, unchanged (`Accepts1` and
@@ -262,7 +263,8 @@ theorem applyErased_satisfiable {S : CodeSpecs} {E : RuntimeEnv} {f : Nat} {args
     {V : AllocView} {rd : ByteReader} (hpre : ApplyErasedPre f args) :
     Apply S E f args V rd (.ok (f, V, rd)) ∧
       ∀ out, Apply S E f args V rd out → out = .ok (f, V, rd) := by
-  obtain ⟨hf, hne, -, hs⟩ := hpre
+  obtain ⟨hf, -, hne, -, hs'⟩ := hpre
+  have hs : ∀ a ∈ args, IsScalar a := fun a ha => (hs' a ha).1
   have hun : ∀ out, Apply S E f args V rd out ↔
       match out with
       | .abort => False
@@ -424,7 +426,22 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 
 /-! ## Over-application -/
 
-/-- Over-application of a closure representing `g` (`IsFun`), with a
+/-- `IsFun` without `Accepts1`: a closure missing one argument whose code
+computes `g` (`Computes1`). The over-application theorems need only
+this. (`Accepts1` asks for a return from every consistent state, a heap
+with no room for a fresh object included, so an `IsFun` whose code must
+allocate its result, a function value say, cannot hold.) -/
+def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
+    (g : α → β) : Prop :=
+  IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧
+    S fn = some spec ∧ spec.Computes1 fixed g
+
+theorem IsFun.computesAt {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs} {H : LeanHeap}
+    {w : Nat} {g : α → β} (h : IsFun S H w g) : ComputesAt S H w g := by
+  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, -, hs, -, hc⟩ := h
+  exact ⟨hp, hdr, fn, fixed, spec, ho, hs, hc⟩
+
+/-- Over-application of a closure computing `g` (`ComputesAt`), with a
 tagged scalar representing `x` first: the code returns a word `w`
 representing `g x` in the heap it returns (`Computes1`, from whatever
 state `OverCall` called it in), and the application's result is that of
@@ -435,11 +452,11 @@ or drops a shared `f`. -/
 theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv}
     {V : AllocView} {rd : ByteReader} {f a : Nat} {rest : List Nat} {g : α → δ} {x : α}
     {out : Nat × AllocView × ByteReader}
-    (hf : IsFun S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (hrest : rest ≠ [])
+    (hf : ComputesAt S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (hrest : rest ≠ [])
     (h : Apply S E f (a :: rest) V rd (.ok out)) :
     ∃ w V₂ rd₂ V₃ rd₃, LeanRepr.boxed V₂.heap (g x) w ∧
       (V₃.heap = V₂.heap ∨ DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧ Apply S E w rest V₃ rd₃ (.ok out) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, -, hs, -, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, ho, hs, hcomp⟩ := hf
   obtain ⟨spec', hs', n, V₀, rd₀, -, -, hpost⟩ := Apply.over_one ho hp.not_isScalar hrest h
   rw [hs] at hs'; cases hs'
   rcases hpost with ⟨-, hab⟩ | ⟨w, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
@@ -465,15 +482,15 @@ theorem Apply.closure_of_ok {S : CodeSpecs} {E : RuntimeEnv} {f : Nat} {args : L
 
 /-- Over-application of two arguments to a closure missing one, whose
 code returns a function value (`LeanRepr.ofCode`): `lean_apply_2(f, a,
-b)` (`apply_oversat`), on a closure representing `g : α → β → γ` this
-way and tagged scalars representing `x` and `y`, returns the
+b)` (`apply_oversat`), on a closure computing `g : α → β → γ` this way
+(`ComputesAt`) and tagged scalars representing `x` and `y`, returns the
 representation of `g x y`, whatever `f`'s count. A shared `f` is dropped
 after the call, which could free the closure the code returned (the
 code's spec does not exclude it); a successful application of that
 closure shows it was not freed. -/
 theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a b r : Nat} {g : α → β → γ}
-    {x : α} {y : β} (hf : @IsFun α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
+    {x : α} {y : β} (hf : @ComputesAt α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
     (hx : LeanRepr.Dom x) (hy : LeanRepr.Dom y) (ha : ScalarArg x a) (hb : ScalarArg y b)
     (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x y) r := by
   obtain ⟨w, V₂, rd₂, V₃, rd₃, hw, hrel, happ⟩ :=

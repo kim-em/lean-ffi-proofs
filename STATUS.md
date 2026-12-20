@@ -295,9 +295,13 @@ and its exit are on main.
       - over-application, compositionally (`Apply.over`,
         `Apply.over_one`, `apply_over1`): the code is called within its
         spec's domain, and the result is that of applying what it
-        returned to the rest. `apply_over2_correct`, for a closure
-        representing `g : α → β → γ` as a closure missing one argument
-        whose code returns an `IsFun` closure: a successful result
+        returned to the rest. `ApplyOverPre` covers the call's prefix:
+        what follows the code's return is a domain `Rest` the caller
+        supplies. `apply_over2_correct`, for a closure missing one
+        argument whose code computes `g : α → β → γ` returning an
+        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`, which
+        no code allocating its result can meet, below): a successful
+        result
         represents `g x y`. The callee-effect assumption is `IsFun`'s
         (`Accepts1`, `Computes1`). It does not exclude that a shared
         closure's drop after the call frees the closure the code
@@ -305,7 +309,8 @@ and its exit are on main.
         progress statement is made for any arity); a successful one
         shows that the returned closure survived;
       - contract fixtures: 44 applications with tagged-scalar captures
-        and arguments, the first of each `lean_box(0)`, in one step or
+        and arguments (a single capture and the first argument
+        `lean_box(0)`), in one step or
         two (an under-application followed by saturation,
         over-application, through `lean_apply_m` too, or another
         under-application), checked against `Apply`'s simulation run
@@ -412,6 +417,15 @@ and its exit are on main.
       call. It is not stated here. The synchronization evidence the
       concurrent boundary carries moved to kim-em/lean-c-ffi-proofs.
   - Gaps:
+    - `CodeSpec.Accepts1` (and `Accepts2`) ask for a successful return
+      from every consistent state, a heap with no room for a fresh
+      object included, so no code that must allocate its result (a
+      function value, a `String`) can meet them, and an `IsFun` for such
+      a function cannot hold. `IsFun` is satisfiable for codes whose
+      results need no allocation (the identity closure, `snd'`). The
+      over-application theorems avoid it (`ComputesAt`). Letting the
+      spec abort when out of memory is a change to the trusted
+      callee-effect contract, left for decision 26;
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
     - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's
