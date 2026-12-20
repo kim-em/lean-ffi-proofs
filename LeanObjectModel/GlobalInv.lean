@@ -51,10 +51,13 @@ initialized slots), not the bytes `m_size` covers, so the invariant is
 about the abstract count view, not preservation of the byte-level
 `AllocView.WF` mid-operation.
 
-Two premises bound the claim. The headroom bound: the increments pending
-on a multi-threaded count never take it to `LEAN_RC_STUCK_ST` (where it
-would no longer be read, and a pending drop could make it readable
-again). And `Interference.lean`'s `Footprint` follows physical slots,
+Two premises bound the claim. The headroom bound: the increments and
+drops pending on a multi-threaded count never take it to
+`LEAN_RC_STUCK_ST` (where it would no longer be read, and a pending
+drop could make it readable again), nor carry a frozen count back above
+`LEAN_RC_STICKY_DROP` (where a reference a skipped increment acquired
+would be uncounted on a tracked count, and its final drop could free a
+held object). And `Interference.lean`'s `Footprint` follows physical slots,
 `stale` ones included: combining it with this invariant needs protected
 reachability through owning edges only, not done here.
 
@@ -67,7 +70,11 @@ describes: of `GlobalCount` by each atomic RC step of the runtime, an increment'
 (`GlobalCount.acquire`) and its atomic add (`GlobalCount.commitInc`)
 separately, a drop's check (`GlobalCount.release`), its commit
 (`GlobalCount.commitDec`, `GlobalCount.commitDec_final`) or its skip
-(`GlobalCount.swapEntry`), the write or removal of an edge, a drop of
+(`GlobalCount.swapEntry`), the edge writes modelled here (`publish`,
+`moveIn`, `unlink`, `unlinkStale`, `copyStale`; others, such as the
+in-place swap of `lean_array_uswap`, whose middle state has one value in
+two slots and needs a `stale` entry for the extra one, are instances of
+`GlobalCount.setBody'` not stated separately), a drop of
 the deletion loop (`GlobalCount.releaseEdge`), a free
 (`GlobalCount.free`), an allocation; and the sequential contracts as
 whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
@@ -494,8 +501,11 @@ theorem GlobalCount.rcSound_nil {H : LeanHeap} {ext : Nat → Nat} (h : GlobalCo
   h.rcSoundMT_nil.toRCSound
 
 /-- A count that no entry lowers covers the references the threads
-hold: a call's own references (`own ≤ held`) stay counted, as
-`RelyCount` requires of the other threads' steps. -/
+hold. This is a bound at one object under a nonnegative ledger there,
+not `RelyCount`'s: an `acquire` makes a reference held before its
+increment, so the threads' held references can exceed the count, and
+combining this invariant with `Rely` needs a per-call count that
+excludes pending acquisitions, or a ledger-aware rely. -/
 theorem GlobalCount.held_le {H : LeanHeap} {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     (h : GlobalCount H held L D) {a : Nat} {o : Obj} {n : Nat} (ho : H a = some o) (haD : a ∉ D)
     (hn : rawCount o.1.rc = some n) (hL : 0 ≤ ledgerAt L a) : held a ≤ n := by
@@ -904,8 +914,10 @@ theorem GlobalCount.dropUnread (h : GlobalCount H held (x :: L) D) {o : Obj}
 /-- `lean_inc_ref_n(o, n)` as one step (the owning thread's store to a
 single-threaded count, or a multi-threaded increment with no other
 thread's step during the whole operation: the huge path checks again
-between chunks, and under interference each chunk is an `acquire` and a
-`commitInc`), by threads acquiring `n`
+between chunks; under interference each chunk that passes its check is a
+`commitInc` of entries already recorded (by `acquire`, or `publish` for
+`lean_mk_array`'s slots), and a check finding a frozen count turns the
+rest into `skippedInc`), by threads acquiring `n`
 references: the count moves by the modelled primitive, and the
 increments it skips (at a frozen count) are ledger entries. -/
 theorem GlobalCount.inc (h : GlobalCount H held L D) {a : Nat} {o : Obj} (ho : H a = some o)

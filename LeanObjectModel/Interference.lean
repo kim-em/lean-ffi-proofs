@@ -251,7 +251,10 @@ from the frozen band into the sticky-drop band (committed from
 slack (its pending entry goes as the raw count drops by one); slack
 comes from a separate drop that checked the count in the band and wrote
 nothing, which the global invariant records as that drop's
-`skippedDrop` entry (`GlobalInv.lean`). -/
+`skippedDrop` entry (`GlobalInv.lean`). `CountsFollow` does not cover
+transfers split over several steps, which the global invariant's
+ledger records (an edge published before its increment changes
+ownership with no count change, and its increment the reverse). -/
 def CountsFollow (H H' : LeanHeap) (own : Nat → Int) : Prop :=
   ∀ a o o', H a = some o → H' a = some o' →
     CountStep (rcKind o.1.rc) (rcKind o'.1.rc) (own a) ∨
