@@ -125,9 +125,9 @@ example {α : Type} [LeanRepr α] {w h' : UInt16} {a : USize} {c : Color}
 
 /-! ## Fields whose type is not local
 
-The optional lemmas (update, `leanFrame` and the `Local` instance) need
-the field types' `Local` instances; without one they are dropped and the
-rest are generated, with no error. -/
+The update lemmas, `leanFrame` and the `Local` instance need the field
+types' `Local` instances; without one they are not generated (by design,
+with no error) and the rest are. -/
 
 /-- A hand-written representation with no `Local` instance. -/
 structure Opaque where
@@ -275,20 +275,102 @@ example {α : Type} [LeanRepr α] [LeanRepr.Local α] {H : LeanHeap} {ext : Nat 
     LeanRepr.boxed (H.set p (hdr, .ctor (objs.set 0 q) sc)) { s with a := v } p :=
   Parametric.leanSet_a hS hu hr hs hH hv hq
 
-/-- Beyond 32 constructors, no inversion lemmas (the other lemmas are
-generated). -/
+/-! ## Many constructors and many fields
+
+No cap on the constructors or the fields: each inversion lemma is one
+step through the constructor index (`T.leanCtorWord`), and each update
+lemma through the list of the representation's conjuncts
+(`T.leanConjs`), so their total size grows linearly in the lemmas'
+statements. -/
+
+/-- Forty constructors, four of them objects (tags 0, 1, 38 and 39). -/
 inductive Many where
   | obj (n : Nat)
-  | c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7 | c8 | c9 | c10 | c11 | c12 | c13 | c14 | c15
-  | c16 | c17 | c18 | c19 | c20 | c21 | c22 | c23 | c24 | c25 | c26 | c27 | c28 | c29 | c30 | c31
+  | pair (a : String) (b : UInt8)
+  | c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7 | c8 | c9 | c10 | c11
+  | c12 | c13 | c14 | c15 | c16 | c17 | c18 | c19 | c20 | c21 | c22 | c23
+  | c24 | c25 | c26 | c27 | c28 | c29 | c30 | c31 | c32 | c33 | c34 | c35
+  | last (n : Nat)
+  | final (s : String) (k : UInt16)
+deriving LeanObjectModel.LeanRepr
+
+example {x : Many} (h : p ⇝[view] x) (hs : ¬ IsScalar p) (ht : view (p + 7) = some (UInt8.ofNat 39)) :
+    ∃ s k, x = .final s k :=
+  Many.leanInv_final h hs ht
+
+example {x : Many} (h : p ⇝[view] x) (hp : p = box 37) : x = .c35 :=
+  Many.leanInv_c35 h hp
+
+/-- Forty object fields and a scalar. -/
+structure Wide where
+  f0 : Nat
+  f1 : Nat
+  f2 : Nat
+  f3 : Nat
+  f4 : Nat
+  f5 : Nat
+  f6 : Nat
+  f7 : Nat
+  f8 : Nat
+  f9 : Nat
+  f10 : Nat
+  f11 : Nat
+  f12 : Nat
+  f13 : Nat
+  f14 : Nat
+  f15 : Nat
+  f16 : Nat
+  f17 : Nat
+  f18 : Nat
+  f19 : Nat
+  f20 : Nat
+  f21 : Nat
+  f22 : Nat
+  f23 : Nat
+  f24 : Nat
+  f25 : Nat
+  f26 : Nat
+  f27 : Nat
+  f28 : Nat
+  f29 : Nat
+  f30 : Nat
+  f31 : Nat
+  f32 : Nat
+  f33 : Nat
+  f34 : Nat
+  f35 : Nat
+  f36 : Nat
+  f37 : Nat
+  f38 : Nat
+  f39 : Nat
+  k : UInt8
+deriving LeanObjectModel.LeanRepr
+
+example {H : LeanHeap} {ext : Nat → Nat} {q : Nat} {hdr : ObjHdr} {objs : List Nat}
+    {sc : List UInt8} {s : Wide} {v : Nat} (hS : RCSound H ext) (hu : Uniq H p) (hr : Ref ext p)
+    (hs : LeanRepr.boxed H s p) (hH : H p = some (hdr, .ctor objs sc)) (hv : LeanRepr.boxed H v q)
+    (hq : q ≠ p) :
+    LeanRepr.boxed (H.set p (hdr, .ctor (objs.set 39 q) sc)) { s with f39 := v } p :=
+  Wide.leanSet_f39 hS hu hr hs hH hv hq
+
+example {s : Wide} (h : p ⇝[view] s) {bs : List UInt8} (hb : BytesAt view (p + 328) bs)
+    (hl : bs.length = 1) : ∃ H, LeanRepr.repr H s.k (ScalarKind.u8.abiVal (ofLeBytes bs)) :=
+  Wide.leanField_k_of_bytes h hb hl
+
+-- `deriving.leanRepr.lemmas.lenient` changes nothing for a type whose
+-- lemmas all elaborate.
+set_option deriving.leanRepr.lemmas.lenient true in
+structure Lenient where
+  a : String
+  b : UInt8
 deriving LeanObjectModel.LeanRepr
 
 open Lean in
 run_meta do
   let env ← getEnv
-  unless env.contains ``Many.leanField_obj_n do throwError "missing Many.leanField_obj_n"
-  if env.contains `LeanObjectModelDeriveFieldsTests.Many.leanInv_obj then
-    throwError "unexpected Many.leanInv_obj"
+  for n in [``Lenient.leanSet_a, ``Lenient.leanField_b, ``Many.leanInv_obj, ``Many.leanInv_c0, ``Many.leanField_pair_b, ``Wide.leanSet_f0,
+      ``Wide.leanLocal] do
+    unless env.contains n do throwError "missing {n}"
 
 /-- An instance parameter, passed to the projections. -/
 structure InstParam [i : Inhabited Nat] where

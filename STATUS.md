@@ -50,12 +50,12 @@ and its exit are on main.
       `leanInv_*` and `leanSet_*`, from the generic lemmas of
       `CtorFields.lean`). They are tested on `Rec`, `Shape` and an
       abstract machine (`tests/LeanObjectModelTests/DeriveFields.lean`).
-      They are generated for the usual shapes, and a lemma that does
-      not elaborate is dropped. No inversion lemma is generated for
-      enumerations or beyond 32 constructors. No update lemma is
-      generated for a field another field's type depends on, when the
-      updated field's type or any other object field's type is not
-      `LeanRepr.Local` (`HasOpaque`), or beyond 32 relevant fields;
+      They are generated for any number of constructors and fields
+      (tested at 40 of each), and a lemma that does not elaborate is
+      an error, except in the cases the handler's documentation lists.
+      No inversion lemma is generated for enumerations. No update lemma
+      is generated for a field another field's type depends on, or when
+      an object field's type is not `LeanRepr.Local` (`HasOpaque`);
     - the footprint lemmas proved (half of the exit).
   - The exit's fixtures ("fixtures pass for every type and value domain
     delivered so far"): `scripts/fixtures.sh` passes (348 fixtures,
