@@ -73,7 +73,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         bdec (lean_nat_big_to_decimal(A)), whose RES is tADDR:BYTES:KIND
         with BYTES the string's header, m_size, m_capacity, m_length and
         its m_size bytes.
-  thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN   a
+  thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN INSIDE   a
         thunk of a fresh closure of CODE (arity 1, no fixed arguments,
         count CRC: 1 exclusive, 2 shared) with count TRC, forced by
         lean_thunk_get (VIA g) or lean_thunk_get_own (VIA o). CALLS and
@@ -83,12 +83,18 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         (1); TRC' the thunk's count after, CRC' the closure's (F freed);
         VRC the value's count after (- for a scalar); AGAIN a second
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
-        logged; whether it returned the same word, 1).
-  iowait KIND TRC VRC RES TRC' VRC' FREES   lean_io_wait of a completed
-        task (lean_task_pure) of count TRC whose value is a tagged scalar
-        (KIND s, VRC -) or a fresh string of count VRC (KIND t): RES same
-        when it returns the value, TRC' and VRC' the counts after, FREES
-        as for del (node 0 the task, node 1 the value).
+        logged; whether it returned the same word, 1); INSIDE the
+        thunk's m_value.m_closure when the code ran. The codes thr and
+        thc return lean_box(0x77) and a fresh closure of rec1.
+  iowait KIND TRC VRC RES TRC' VRC' FREES KEPT   lean_io_wait of a
+        completed task (lean_task_pure) of count TRC (single- or, through
+        lean_mark_mt, multi-threaded, its value then too) whose value is
+        a tagged scalar (KIND s, VRC -) or a string of count VRC (KIND
+        t): RES same when it returns the value, TRC' and VRC' the counts
+        after, FREES as for del (node 0 the task, node 1 the value), KEPT
+        1 when the task still holds its value and a null m_imp.
+        A big-number call that changes a borrowed operand's bytes other
+        than m_rc fails the run, as one that frees it does.
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
         to N arguments lean_box(0x100 + i), through lean_apply_N (VIA k,
         N = 1, 2, 3) or lean_apply_n (VIA n; lean_apply_m above 16), of a
@@ -470,12 +476,20 @@ static lean_object *ops[2];
 static uintptr_t opaddr[2];
 static size_t opext[2];
 static int oprc[2];
+/* The operands' bytes after m_rc: the rest of the header, m_size,
+   m_capacity and the data, which a borrowed operand keeps. */
+enum { MAXOP = 512 };
+static unsigned char opbytes[2][MAXOP];
+static size_t oplen[2];
 static void snap(lean_object *a, lean_object *b) {
     ops[0] = a; ops[1] = b;
     for (int i = 0; i < 2; i++) {
         lean_object *x = ops[i];
         if (!x || lean_is_scalar(x)) { ops[i] = NULL; continue; }
         opaddr[i] = (uintptr_t)x; opext[i] = lean_object_byte_size(x); oprc[i] = x->m_rc;
+        oplen[i] = sizeof(lean_sarray_object) + lean_sarray_size(x) - 4;
+        if (oplen[i] > MAXOP) { fprintf(stderr, "contracts: an operand too large to snapshot\n"); exit(1); }
+        memcpy(opbytes[i], (unsigned char *)x + 4, oplen[i]);
     }
 }
 /* A borrowed operand freed by the call: fail at once, before reading a
@@ -490,6 +504,13 @@ static void num_freed(uintptr_t p, const char *which) {
 }
 static void num_nofree(void) {
     for (int i = 0; i < 2; i++) if (ops[i]) num_freed(opaddr[i], "operand");
+    /* a borrowed operand changed beyond its count: fail at once */
+    for (int i = 0; i < 2; i++)
+        if (ops[i] && memcmp(opbytes[i], (unsigned char *)ops[i] + 4, oplen[i])) {
+            fprintf(stderr, "contracts: a big-number call changed its operand %d\n", i);
+            fflush(stdout);
+            exit(1);
+        }
 }
 static void num_ops(void) {
     int any = 0;
@@ -645,6 +666,17 @@ static void nums(void) {
     }
 }
 
+/* The self-test's mutation: lean_nat_big_to_decimal changing a digit
+   byte of its operand. */
+static lean_object *corrupt(lean_object *r, lean_object *a) {
+#ifdef MUTATE_OPERAND
+    lean_sarray_cptr(a)[0] ^= 1;
+#else
+    (void)a;
+#endif
+    return r;
+}
+
 /* A string result: tADDR:BYTES:KIND, as num_res. */
 static void num_str(lean_object *r) {
     printf(" t%zx:", (size_t)r); hex(r, sizeof(lean_string_object) + lean_string_size(r));
@@ -685,7 +717,7 @@ static void nums5(void) {
         lean_object *a = mknat(x);
         NUM("n", "succ", x, "-", a, NULL, lean_nat_succ(a), num_res);
         NUM("n", "bsucc", x, "-", a, NULL, lean_nat_big_succ(a), num_res);
-        if (is_big(a)) NUM("n", "bdec", x, "-", a, NULL, lean_nat_big_to_decimal(a), num_str);
+        if (is_big(a)) NUM("n", "bdec", x, "-", a, NULL, corrupt(lean_nat_big_to_decimal(a), a), num_str);
         lean_dec(a);
     }
     /* shifts up to 130 bits, a zero shifted by more than UINT_MAX, and
@@ -888,8 +920,17 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
     }
 }
 
-/* The thunk fixtures' code returning a fresh closure (as ov2 does). */
-static lean_object *thc(lean_object *a) { apcall("thc"); aparg(a); return apfresh(); }
+/* The thunk fixtures' codes: each records the thunk's slots at entry
+   (thslots), then returns lean_box(0x77) (thr) or a fresh closure (thc,
+   as ov2 does). */
+static lean_object *thobs;
+static char thslots[64];
+static void thsee(void) {
+    snprintf(thslots, sizeof thslots, "%zx.%zx", (size_t)lean_to_thunk(thobs)->m_value,
+        (size_t)lean_to_thunk(thobs)->m_closure);
+}
+static lean_object *thr(lean_object *a) { apcall("thr"); aparg(a); thsee(); return lean_box(0x77); }
+static lean_object *thc(lean_object *a) { apcall("thc"); aparg(a); thsee(); return apfresh(); }
 
 /* lean_thunk_get (VIA 'g') or lean_thunk_get_own ('o') of an unforced
    thunk of count trc, of a closure of `code` with count crc. */
@@ -900,6 +941,7 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     if (trc == 2) lean_inc_ref(t);
     uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
     apfix[1] = apfix[2] = apfix[3] = NULL;
+    thobs = t; strcpy(thslots, "-");
     aplog[0] = 0; apnew = 0; apnew_at = 0;
     nlog = 0; logging = 1;
     lean_object *r = via == 'o' ? lean_thunk_get_own(t) : lean_thunk_get(t);
@@ -916,7 +958,7 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     aplog[0] = 0; nlog = 0; logging = 1;
     lean_object *r2 = lean_thunk_get(t);
     logging = 0;
-    printf(" %s.%d.%d\n", aplog[0] ? aplog : "-", nlog, r2 == r);
+    printf(" %s.%d.%d %s\n", aplog[0] ? aplog : "-", nlog, r2 == r, thslots);
     if (via == 'o') lean_dec(r);
     if (crc == 2) lean_dec(c);
     if (trc == 2) lean_dec(t);
@@ -925,38 +967,43 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
 
 lean_object *lean_io_wait(lean_object *t);
 
-/* lean_io_wait of a completed task of count trc, whose value is
-   lean_box(7) (kind 's') or a fresh string of count vrc ('t'). The
-   tasks are not freed (their deletion is outside the contracts). */
-static void iowait1(char kind, int trc, int vrc) {
+/* lean_io_wait of a completed task, whose value is lean_box(7) (kind
+   's') or a fresh string with one more reference when vrc is 2 ('t'):
+   single-threaded at count trc, or (mt) marked multi-threaded by
+   lean_mark_mt, which marks its value too, and then incremented trc
+   times. The tasks are not freed (their deletion is outside the
+   contracts). */
+static void iowait1(char kind, int trc, int vrc, int mt) {
     lean_object *v = kind == 's' ? lean_box(7) : lean_mk_string("v");
     if (kind == 't' && vrc == 2) lean_inc_ref(v);
     lean_object *t = lean_task_pure(v);
-    t->m_rc = trc;
+    if (mt) { lean_mark_mt(t); for (int i = 0; i < trc; i++) lean_inc_ref(t); }
+    else t->m_rc = trc;
     uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    printf("iowait %c %d ", kind, t->m_rc);
+    if (kind == 's') printf("-"); else printf("%d", v->m_rc);
     nlog = 0; logging = 1;
     lean_object *r = lean_io_wait(t);
     logging = 0;
-    printf("iowait %c %d ", kind, trc);
-    if (kind == 's') printf("-"); else printf("%d", vrc);
     printf(" %s %d ", r == v ? "same" : "other", t->m_rc);
     if (kind == 's') printf("-"); else printf("%d", v->m_rc);
     frees(addrs, 2);
-    printf("\n");
+    /* the task stays completed: its value and a null m_imp */
+    printf(" %d\n", lean_to_task(t)->m_value == v && lean_to_task(t)->m_imp == NULL);
 }
 
 static void thunks(void) {
     static const struct { const char *name; void *code; } cs[] = {
-        {"rec1", (void *)rec1}, {"thc", (void *)thc}};
+        {"thr", (void *)thr}, {"thc", (void *)thc}};
     for (size_t i = 0; i < 2; i++) for (int trc = 1; trc <= 2; trc++) for (int crc = 1; crc <= 2; crc++) {
         thunk1('g', cs[i].name, cs[i].code, trc, crc);
         thunk1('o', cs[i].name, cs[i].code, trc, crc);
     }
-    static const int trcs[] = {2, 3, -2};
-    for (size_t i = 0; i < 3; i++) {
-        iowait1('s', trcs[i], 0);
-        iowait1('t', trcs[i], 1);
-        iowait1('t', trcs[i], 2);
+    static const struct { int trc, mt; } ts[] = {{2, 0}, {3, 0}, {1, 1}, {2, 1}};
+    for (size_t i = 0; i < 4; i++) {
+        iowait1('s', ts[i].trc, 0, ts[i].mt);
+        iowait1('t', ts[i].trc, 1, ts[i].mt);
+        iowait1('t', ts[i].trc, 2, ts[i].mt);
     }
 }
 

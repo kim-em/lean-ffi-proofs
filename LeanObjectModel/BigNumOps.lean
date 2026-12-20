@@ -237,9 +237,12 @@ def NatGcd (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
 /-! ## Conversions from and to strings -/
 
 /-- `rd` holds the NUL-terminated C string `bs` at `p`: its bytes, none of
-them NUL, then a NUL. -/
+them NUL, then a NUL, at a non-null address whose whole span through the
+NUL is within the address space (`strlen(p)` reads it). That the span is
+storage the caller may read (its provenance) is the caller's obligation,
+as for every borrowed byte range. -/
 def CStrAt (rd : ByteReader) (p : Nat) (bs : List UInt8) : Prop :=
-  BytesAt rd p (bs ++ [0]) ∧ ∀ c ∈ bs, c ≠ 0
+  BytesAt rd p (bs ++ [0]) ∧ (∀ c ∈ bs, c ≠ 0) ∧ 0 < p ∧ p + bs.length + 1 ≤ 2 ^ 64
 
 instance (rd : ByteReader) (p : Nat) (bs : List UInt8) : Decidable (CStrAt rd p bs) := by
   unfold CStrAt; infer_instance
@@ -686,8 +689,8 @@ theorem natGcd_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
 /-- A reader holds at most one C string at an address. -/
 theorem CStrAt.unique {rd : ByteReader} {p : Nat} {bs bs' : List UInt8} (h : CStrAt rd p bs)
     (h' : CStrAt rd p bs') : bs = bs' := by
-  obtain ⟨h1, n1⟩ := h
-  obtain ⟨h2, n2⟩ := h'
+  obtain ⟨h1, n1, -⟩ := h
+  obtain ⟨h2, n2, -⟩ := h'
   have at_ : ∀ (l : List UInt8), BytesAt rd p (l ++ [0]) → ∀ i (hi : i < l.length),
       rd (p + i) = some l[i] := fun l hl i hi => by
     have := hl i (by simp; omega)
@@ -875,12 +878,14 @@ theorem natBigToDecimal_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteR
   exact ⟨_, _, ⟨n, ha, _, Nat.le_refl _, hn⟩, h1, h3, _, _, h2, rfl⟩
 
 /-- `lean_cstr_to_nat`'s domain is not empty: the C string "1". -/
-theorem cstrToNat_dom : CstrToNatPre 0 (fun x => if x = 0 then some 49 else if x = 1 then some 0 else none) :=
+theorem cstrToNat_dom :
+    CstrToNatPre 0x1000 (fun x => if x = 0x1000 then some 49 else if x = 0x1001 then some 0 else none) :=
   ⟨[49], by decide, by decide, by decide⟩
 
 /-- `lean_cstr_to_int`'s domain is not empty: the C string "-1". -/
 theorem cstrToInt_dom :
-    CstrToIntPre 0 (fun x => if x = 0 then some 45 else if x = 1 then some 49 else if x = 2 then some 0 else none) :=
+    CstrToIntPre 0x1000 (fun x => if x = 0x1000 then some 45 else if x = 0x1001 then some 49
+      else if x = 0x1002 then some 0 else none) :=
   ⟨[45, 49], by decide, by decide, by decide⟩
 
 end LeanObjectModel

@@ -455,6 +455,44 @@ def checkStrRes (what : String) (s : String) (res : String)
     return (opl.filterMap (checkOpRc what false)).head?
   | _, _ => some s!"{what}: expected a string, got {res}"
 
+/-! Reference values for milestone 5's entry points, computed without
+the runtime functions under test (`Nat.gcd`, `Nat.pow`, the bitwise
+operations, the shifts and `Nat.repr` compile to them): from `+`, `*`,
+`/`, `%` and the machine bytes' operations, which other records check. -/
+
+/-- Bytewise `f` of two `Nat`s, least significant byte first. -/
+def refBitwise (f : UInt8 → UInt8 → UInt8) : Nat → Nat → Nat → Nat
+  | 0, _, _ => 0
+  | fuel + 1, a, b =>
+    if a == 0 && b == 0 then 0
+    else (f (a % 256).toUInt8 (b % 256).toUInt8).toNat + 256 * refBitwise f fuel (a / 256) (b / 256)
+
+def refPow (a : Nat) : Nat → Nat
+  | 0 => 1
+  | e + 1 => a * refPow a e
+
+/-- Euclid's algorithm by `%`. -/
+def refGcd : Nat → Nat → Nat → Nat
+  | 0, a, _ => a
+  | fuel + 1, a, b => if b == 0 then a else refGcd fuel b (a % b)
+
+/-- The largest shift or exponent the checker evaluates. -/
+def refMax : Nat := 8192
+
+/-- `PowOK`, executable (the base's power-of-two exponent found by
+halving). -/
+def refPowOK (a b : Nat) : Bool :=
+  if b ≤ uintMax then
+    match exp2 (a + 1) a with
+    | some k => k == 0 || b ≤ (2 ^ 64 - 1) / k
+    | none => true
+  else a ≤ 1
+where
+  /-- `some k` when `a = 2 ^ k`. -/
+  exp2 : Nat → Nat → Option Nat
+    | 0, _ => none
+    | fuel + 1, a => if a == 1 then some 0 else if a != 0 && a % 2 == 0 then (exp2 fuel (a / 2)).map (· + 1) else none
+
 /-- Check a `num` record: the result against the contract, every big
 operand's count, and, where the contract allocates nothing (the `Nat`
 comparisons, a zero divisor of `lean_nat_big_div` and
@@ -498,22 +536,44 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "lt" | "blt" => both (bool (decide (a < b))) noAlloc
       | "le" | "ble" => both (bool (decide (a ≤ b))) noAlloc
       -- milestone 5's other entry points (`LeanObjectModel.BigNumOps`)
-      | "succ" | "bsucc" => nat (a + 1)
-      | "land" => both (nat (a &&& b)) inl
-      | "lor" => both (nat (a ||| b)) inl
-      | "lxor" => both (nat (a ^^^ b)) inl
-      | "bland" => nat (a &&& b)
-      | "blor" => nat (a ||| b)
-      | "bxor" => nat (a ^^^ b)
-      | "shiftl" =>
-        both (nat (a <<< b)) (if a == 0 || (scalars && decide (SmallNat (a <<< b))) then noAlloc else none)
-      | "bshiftl" => both (nat (a <<< b)) (if a == 0 then noAlloc else none)
-      | "shiftr" => both (nat (a >>> b)) inl
-      | "bshiftr" => both (nat (a >>> b)) (if decide (SmallNat b) then none else noAlloc)
-      | "pow" => if b ≤ uintMax then nat (a ^ b) else both (nat a) noAlloc
-      | "gcd" => both (nat (Nat.gcd a b) (share := true) (shareB := true)) inl
+      | "succ" => both (nat (a + 1)) (if decide (SmallNat (a + 1)) then inl else none)
+      | "bsucc" => nat (a + 1)
+      | "land" => both (nat (refBitwise (· &&& ·) (a + b + 1) a b)) inl
+      | "lor" => both (nat (refBitwise (· ||| ·) (a + b + 1) a b)) inl
+      | "lxor" => both (nat (refBitwise (· ^^^ ·) (a + b + 1) a b)) inl
+      | "bland" => nat (refBitwise (· &&& ·) (a + b + 1) a b)
+      | "blor" => nat (refBitwise (· ||| ·) (a + b + 1) a b)
+      | "bxor" => nat (refBitwise (· ^^^ ·) (a + b + 1) a b)
+      | "shiftl" | "bshiftl" =>
+        -- `NatBigShiftlPre`: a nonzero value shifted by more than `UINT_MAX` panics
+        if a != 0 && b > uintMax then some s!"{what}: outside the domain"
+        else if a != 0 && b > refMax then some s!"{what}: a shift too large to check"
+        else
+          let r := if a == 0 then 0 else a * refPow 2 b
+          let free := if op == "shiftl" then
+              a == 0 || (scalars && decide (SmallNat r))
+            else a == 0
+          both (nat r) (if free then noAlloc else none)
+      | "shiftr" | "bshiftr" =>
+        let r := if b ≥ refMax then (if a < refPow 2 refMax then some 0 else none) else some (a / refPow 2 b)
+        match r with
+        | none => some s!"{what}: a shift too large to check"
+        | some r =>
+          -- a shift that is not a tagged scalar is answered without allocating
+          let free := (op == "shiftr" && scalars) || !decide (SmallNat b)
+          both (nat r) (if free then noAlloc else none)
+      | "pow" =>
+        if !refPowOK a b then some s!"{what}: outside the domain"
+        else if b ≤ uintMax then
+          if b > refMax then some s!"{what}: an exponent too large to check" else nat (refPow a b)
+        else both (nat a) noAlloc
+      | "gcd" => both (nat (refGcd (a + b + 1) a b) (share := true) (shareB := true)) inl
       | "cstr" => nat a
-      | "bdec" => checkStrRes what (Nat.repr a) res opl
+      -- the input's canonical decimal text is the expected string
+      | "bdec" =>
+        if (x.toNat?.map fun n => decide (SmallNat n)) != some false || (x.startsWith "0") then
+          some s!"{what}: not a canonical big decimal"
+        else checkStrRes what x res opl
       | _ => some s!"{what}: unknown operation"
     | _, _ => some s!"{what}: bad arguments"
   else
@@ -531,7 +591,9 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "ediv" | "bediv" => int (a / b)
       | "emod" | "bemod" => int (a % b) (share := true)
       | "i64" => int a
-      | "neg" | "bneg" => int (-a)
+      | "neg" =>
+        both (int (0 - a)) (if decide (SmallInt a) && decide (SmallInt (0 - a)) then noAlloc else none)
+      | "bneg" => int (0 - a)
       | "cstr" => int a
       | "beq" => bool (decide (a = b))
       | "blt" => bool (decide (a < b))
@@ -552,7 +614,7 @@ def hexs (w : Nat) : String := String.ofList (Nat.toDigits 16 w)
 
 /-- What the fixture codes return. -/
 def codeRet : String → Option SVal
-  | "rec1" | "rec2" | "rec3" | "recm" => some (.sc s!"s{hexs (box 0x77)}")
+  | "rec1" | "rec2" | "rec3" | "recm" | "thr" => some (.sc s!"s{hexs (box 0x77)}")
   | "ov2" | "ovm" | "thc" => some (.cl "rec1" 1 [] "r" true)
   | _ => none
 
@@ -829,9 +891,10 @@ closure) and frees; then the thunk holds the result in `m_value`, its
 and after), and returns `m_value`; the value's count is the call's
 reference, incremented once by `lean_thunk_get_own` (`Inc`); and a
 second `lean_thunk_get` is `ThunkGet`'s: no call, no free, the same
-word. -/
+word. While the code runs, both of the thunk's slots are null
+(`ThunkForce` applies the closure to the view `setThunk t hdr size 0 0`). -/
 def checkThunk (via code : String) (trc crc : Int)
-    (calls frees val clo ret trc' crc' vrc again : String) : Option String := Id.run do
+    (calls frees val clo ret trc' crc' vrc again inside : String) : Option String := Id.run do
   let what := s!"thunk {via} {code} {trc} {crc}"
   unless via == "g" || via == "o" do return some s!"{what}: unknown entry point"
   unless decide (Unshared trc) && (crc == 1 || crc == 2) do return some s!"{what}: outside the domain"
@@ -851,13 +914,17 @@ def checkThunk (via code : String) (trc crc : Int)
   unless crc' == crc'' do return some s!"{what}: the closure's count after {crc'}, model {crc''}"
   unless vrc == vrc' do return some s!"{what}: the value's count {vrc}, model {vrc'}"
   unless again == "-.0.1" do return some s!"{what}: a second lean_thunk_get did {again}"
+  unless inside == "0.0" do return some s!"{what}: the thunk's slots {inside} while the code ran"
   return none
 
 /-- Check an `iowait` record against `IoWait` (`lean_task_get_own`): the
 task's value returned, incremented (`Inc`), and the task dropped
-(`DecRef`), without deleting it (`IoWaitPre`); nothing freed. -/
-def checkIoWait (kind : String) (trc : Int) (vrc res trc' vrc' frees : String) : Option String :=
+(`DecRef`), without deleting it (`IoWaitPre`); nothing freed; the task
+still completed with its value (`IoWait` changes only counts). -/
+def checkIoWait (kind : String) (trc : Int) (vrc res trc' vrc' frees kept : String) :
+    Option String :=
   let what := s!"iowait {kind} {trc} {vrc}"
+  if kept != "1" then some s!"{what}: the task's slots changed" else
   match decRef trc with
   | none => some s!"{what}: outside the domain (the drop deletes the task)"
   | some t' =>
@@ -879,13 +946,13 @@ def checkLine (line : String) : Option String :=
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
   | ["num", t, op, x, y, res, ops, frees] => checkNum t op x y res ops frees
-  | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again] =>
+  | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again, inside] =>
     match trc.toInt?, crc.toInt? with
-    | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again
+    | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again inside
     | _, _ => some s!"bad thunk line {line}"
-  | ["iowait", kind, trc, vrc, res, trc', vrc', frees] =>
+  | ["iowait", kind, trc, vrc, res, trc', vrc', frees, kept] =>
     match trc.toInt? with
-    | some trc => checkIoWait kind trc vrc res trc' vrc' frees
+    | some trc => checkIoWait kind trc vrc res trc' vrc' frees kept
     | none => some s!"bad iowait line {line}"
   -- `apfrees` on synthetic logs (two frees of one address): the returned
   -- closure's label only for a free after its recorded allocation
@@ -1027,7 +1094,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
-      ("thunk", 16), ("iowait", 9)] do
+      ("thunk", 16), ("iowait", 12)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -1070,7 +1137,7 @@ def coverage (lines : List String) : List String := Id.run do
       "num i cstr ", "num n shiftl 4611686018427387904 1 m", "num n shiftl 0 18446744073709551616 s1",
       "num n bshiftr 5 18446744073709551616 s1", "num n pow 1 18446744073709551616 s3",
       "num n succ 9223372036854775807 - m", "num i bneg -2147483648 - m", "num n cstr 007 - s",
-      "num i cstr -0 - s1 ", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "iowait t -2 "] do
+      "num i cstr -0 - s1 ", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- gcds that are their first operand, and their second
   for k in ["a0", "a1"] do

@@ -96,15 +96,28 @@ def ThunkForce (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd : 
           V' = V₂.setThunk t hdr₂ size r 0 ∧ WritesOnly rd₂ rd' (t + 8) 8 ∧ WordAt rd' (t + 8) r
 
 /-- `ThunkForce`'s domain: an unforced thunk with a closure `c`, owned by
-one thread (`Unshared`), such that, after its closure slot is cleared,
+one thread (`Unshared`), held by a reference outside the heap that the
+application is not given (`1 ≤ ext t`; the application owns only `c`,
+and `c` does not reach the thunk), so that the code, which meets the
+runtime effect contract a call would (PLAN.md, the closure-argument
+premise), cannot drop the thunk's last reference and free it while it
+runs; such that, after its closure slot is cleared,
 `lean_apply_1(c, lean_box(0))` is in `ApplyPre` (the reference to `c`
 that the thunk held now the invocation's, owned), and every return of it
 is non-null and leaves the thunk where it was, unforced, with its tag
 and `m_other`, and owned by one thread, so that the runtime neither
-calls `mark_mt` on the result nor waits. -/
+calls `mark_mt` on the result nor waits.
+
+The contracts describe the ends of a call. A code that forces the same
+thunk again (re-entrant forcing) spins in `lean_thunk_get_core`'s wait
+loop and has no end, so `ThunkForce` claims nothing for it; it is a code
+outside the closure-argument premise (PLAN.md: a closure's application
+forces no unforced thunk), and a consumer relying on termination needs
+that premise. -/
 def ThunkForcePre (S : CodeSpecs) (E : RuntimeEnv) (ext own : Nat → Nat) (t : Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
   ∃ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ Unshared hdr.rc ∧
+    1 ≤ ext t ∧ (∀ q, Reachable V.heap (· = c) q → q ≠ t) ∧
     ∀ rd₁, WritesOnly rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
       ApplyPre S (fun q => ext q + single c q) (fun q => own q + single c q) c [box 0]
         (V.setThunk t hdr size 0 0) rd₁ ∧
@@ -207,7 +220,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
   obtain ⟨hp, hdr, size, c, hth, htag, hf, hpos⟩ := ht
   obtain ⟨hdr', size', c', hth', -, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, -, -⟩ := h
   rw [hth] at hth'; cases hth'
-  obtain ⟨hdrp, sizep, cp, hthp, -, -, hpre⟩ := hpre
+  obtain ⟨hdrp, sizep, cp, hthp, -, -, -, -, hpre⟩ := hpre
   rw [hth] at hthp; cases hthp
   obtain ⟨hr0, hdr₃, ht3, htag3, -, -⟩ := (hpre rd₁ hw1 hz1).2 r V₂ rd₂ happ
   rw [ht2] at ht3; cases ht3

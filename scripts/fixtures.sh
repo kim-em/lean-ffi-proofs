@@ -493,14 +493,28 @@ mutate("succ", "num n bsucc 5 ", field(5, lambda p: "sf"))
 # without its increment, the thunk's count changed, a second get that
 # calls again; lean_io_wait without the task's drop or the value's
 # increment
-mutate("thunkclo", "thunk g rec1 1 1 ", field(8, lambda p: "40"))
-mutate("thunkorder", "thunk g rec1 1 1 ", field(5, lambda p: p.replace("rec1@1", "rec1@0")))
+mutate("thunkclo", "thunk g thr 1 1 ", field(8, lambda p: "40"))
+mutate("thunkorder", "thunk g thr 1 1 ", field(5, lambda p: p.replace("thr@1", "thr@0")))
 mutate("thunkval", "thunk g thc 1 1 ", field(7, lambda p: "?"))
 mutate("thunkown", "thunk o thc 1 1 ", field(12, lambda p: "1"))
-mutate("thunktrc", "thunk g rec1 2 1 ", field(10, lambda p: "1"))
-mutate("thunkagain", "thunk g rec1 1 1 ", field(13, lambda p: "rec1@0:.s1.0.1"))
+mutate("thunktrc", "thunk g thr 2 1 ", field(10, lambda p: "1"))
+mutate("thunkagain", "thunk g thr 1 1 ", field(13, lambda p: "thr@0:.s1.0.1"))
 mutate("iowaittrc", "iowait t 2 1 ", field(5, lambda p: "2"))
 mutate("iowaitinc", "iowait t 2 1 ", field(6, lambda p: "1"))
+# the slots seen by the code (the closure slot still set), a shared
+# value's increment done as a single-threaded one, a task whose value is
+# cleared by the wait; a free on the inline successor, negation and a
+# huge right shift of a scalar; and a power of 2 by more than UINT_MAX
+# (it panics), answered as for 0 and 1
+mutate("thunkinside", "thunk g thr 1 1 ", field(14, lambda p: "0.40"))
+mutate("iowaitmt", "iowait t -2 -1 ", field(6, lambda p: "0"))
+mutate("iowaitkept", "iowait t 2 1 ", field(8, lambda p: "0"))
+mutate("succfree", "num n succ 5 ", field(7, lambda p: "1"))
+mutate("negfree", "num i neg -1 ", field(7, lambda p: "1"))
+mutate("shiftrfree", "num n shiftr 5 18446744073709551616 ", field(7, lambda p: "1"))
+def pow2(l):
+    p = l.split(" "); p[3] = "2"; p[5] = "s5"; return " ".join(p)
+mutate("powdomain", "num n pow 1 4294967296 ", pow2)
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -608,7 +622,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
     applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
-    iowaittrc iowaitinc; do
+    iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -677,6 +691,13 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sh" > "$work/contracts-sh.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-sh.txt" && { echo "contracts self-test: the sharing mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-sh.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a product that is its operand was not reported"; exit 1
+fi
+# A big-number call that changes its borrowed operand's bytes
+# (lean_nat_big_to_decimal flipping a digit byte) must fail the run.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OPERAND -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-op.o"
+"$tc/bin/leanc" "$work/contracts-op.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-op"
+if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-op" > "$work/contracts-op.txt" 2>/dev/null; then
+  echo "contracts self-test: a changed operand was not reported"; exit 1
 fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"

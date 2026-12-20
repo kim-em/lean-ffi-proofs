@@ -88,7 +88,12 @@ def lazyExt : Nat → Nat := single 0x80
 /-- `ThunkForcePre` is satisfiable: the thunk is in the domain. -/
 theorem lazy_pre (E : RuntimeEnv) (rd : ByteReader) :
     ThunkForcePre idSpecs E lazyExt (fun _ => 0) 0x80 lazyView rd := by
-  refine ⟨thunkHdr, 24, 0x40, rfl, by decide, Or.inl (by decide), fun rd₁ _ _ => ⟨?_, ?_⟩⟩
+  have h40v : lazyView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
+    decide
+  refine ⟨thunkHdr, 24, 0x40, rfl, by decide, Or.inl (by decide), by decide,
+    fun q hq => by
+      rw [Reachable.eq_of_leaf h40v (by simp [ObjBody.refs, ObjBody.fields]) hq]; decide,
+    fun rd₁ _ _ => ⟨?_, ?_⟩⟩
   · have hS : RCSoundMT clearedView.heap (fun q => lazyExt q + single 0x40 q) := by
       refine ⟨[0x40, 0x80], ⟨by decide, fun a ha => ?_⟩, fun a o n ha hn => ?_⟩
       · rw [clearedView_heap] at ha
