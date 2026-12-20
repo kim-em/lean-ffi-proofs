@@ -136,10 +136,12 @@ In `src/runtime` at v4.38.0-rc1:
   `is_unshared`, `lean_mark_mt` and `lean_mark_persistent` all read the
   count through `lean_internal_get_rc`, so the runtime has to be rebuilt
   with the patched header. `dec` reads the count twice, as
-  `lean_dec_ref` did: today the compiler can merge the two plain reads
-  into one load, and with the patch they are two relaxed loads, unless
-  `dec` gets the same read-once rewrite. The patch does not include
-  that rewrite; the upstream PR should.
+  `lean_dec_ref` did, and on a multi-threaded child a third time in
+  `lean_is_never_freed`. Today the compiler can merge these plain reads;
+  with the patch they are three relaxed loads before the RMW, unless
+  `dec` gets the same read-once rewrite, with the sticky test on the
+  same value. The patch does not include that rewrite; the upstream PR
+  should.
 - `sharecommon.cpp` also goes through the helpers.
 - `compact.cpp:259` (`object_compactor::copy_object`) copies an object
   into the compacted region with `memcpy(mem, o, sz)`, which reads the
@@ -148,6 +150,11 @@ In `src/runtime` at v4.38.0-rc1:
   adjusts its count at the same time. The upstream PR should either
   start the copy after the header or say why the compactor never runs
   concurrently with other holders.
+- `object_compactor::alloc` (`compact.cpp:163-180`) also writes header
+  bytes without the setters: it zeroes each allocation and, when the
+  buffer grows, copies the objects already compacted, headers included.
+  Those are the compactor's private buffer, not live objects, so they
+  are not races.
 - Every other header write (`io.cpp`, `sharecommon.cpp`, `compact.cpp`)
   initialises a fresh object through `lean_set_st_header` or
   `lean_set_non_heap_header`.
@@ -312,9 +319,12 @@ This uses the toolchain's own clang (23.1.3, the compiler `leanc` uses)
 and its bundled compiler headers. In C mode `lean.h` needs no libc
 headers. `orig/lean` holds a copy of the toolchain's `include/lean`, and
 `patched/lean` holds the same copy with the patch applied. `-DNDEBUG`
-is how Lake's release builds and Lean's own build compile C; without
-it, the only extra differences are the line numbers passed to
-`__assert_fail`.
+is how Lake's release builds and Lean's own build compile C. Without it
+the asserts stay (calls to `lean_notify_assert`, whose line numbers
+differ between the headers), and they change the baseline of the loop
+comparison: with asserts on, the original `f_fill64` already checks
+the count in every iteration, so the hoisting described below is a
+property of assertion-disabled builds.
 
 ```sh
 T=~/.elan/toolchains/leanprover--lean4---v4.38.0-rc1
@@ -419,10 +429,15 @@ orig: one check, then a check-free loop      patched: a check in every iteration
   jne   .LBB0_5
 ```
 
-AArch64 (clang 23) and clang 15 behave the same way. GCC 11 goes
-further with the original header: it hoists the check and vectorises
-the store loop with SSE2; with the patch it emits the same scalar loop
-with a check per iteration. Clang 23 also vectorises the original's
+AArch64 (clang 23) and clang 15 behave the same way on `f_fill64`.
+GCC 11 goes further with the original header: it hoists the check and
+vectorises the store loop with SSE2; with the patch it emits the same
+scalar loop with a check per iteration. The byte loop `f_fill8`
+differs by compiler: clang 23 hoists the original's check there too,
+but clang 15 and GCC 11 already check the count in every iteration
+with the original header (a byte store may alias `m_rc`), so for them
+the patch changes nothing there. The regression is about the 64-bit
+`usetUInt64LE` stores that `lean_unaligned_uint64` was introduced for. Clang 23 also vectorises the original's
 loop in the compiled Lean `bytes` benchmark below (its `l_fill64` and
 boxed wrapper), and cannot vectorise the patched one.
 The Lean loop that matters is the digit loop of the
@@ -504,7 +519,9 @@ against each header:
 
 Every run alternates which build goes first; 7 runs of each benchmark
 with each header. Wall time and user+system CPU are for the whole
-process (the micro rows report the driver's own ns per inc+dec pair).
+process (the micro rows report the driver's own elapsed time divided by the
+number of inc+dec pairs each thread runs, so with T threads it is not
+the inverse of aggregate throughput).
 
 **Hardware and conditions.** AMD EPYC 9R14 (Zen 4), 2 sockets of 96
 cores, one thread per core, 2 NUMA nodes, 1 MiB L2 per core, a KVM guest
@@ -537,20 +554,31 @@ percent as noise: the byte-identical `micro-shared-16` row moved by
 | micro `shared`, 8 threads (control) | ns/pair | 85.7 [68.5, 122.8] | 89.9 [71.8, 121.9] | identical code |
 | micro `shared`, 16 threads (control) | ns/pair | 204.1 [170.1, 226.8] | 235.8 [176.1, 263.9] | identical code |
 
-The single-threaded programs' CPU times match their wall times to
-within 1%, and are omitted.
+For the single-threaded programs the table shows wall time only.
+Their CPU medians are within about 2% of wall and move the same way
+except `rbmap`, whose CPU median moved +3.4% against +1.3% by wall
+(all in `results.json`).
 
 What the numbers show:
 
 - On the seven standard programs, and on the multi-threaded RC traffic
-  of `mtshare`, no difference stands out from this host's noise. That
-  is what the codegen comparison predicts: on the paths they exercise
-  the code is the same or one `mov` longer.
+  of `mtshare`, this host resolved no difference. The programs' code
+  does differ (for example `deriv` inlines `lean_dec_ref_known`, and
+  the patched copies have extra loads and compares), so this is a
+  measurement, not a consequence of the codegen probes; it bounds the
+  effect only to within a few percent.
 - `ByteArray` update loops are slower, because the exclusivity check
-  is no longer hoisted. The pure fill loop is 2.8x slower (here the
-  original is also vectorised); the big-number digit-addition loop,
-  which is what v4.38.0-rc1's hoisting was added for, is 18% slower,
-  including its allocation of the result.
+  is no longer hoisted. The `bytes` process is 2.8x slower (its
+  original loop is also vectorised). The `bigadd` process, built around
+  a copy of the big-number digit-addition loop (the loop
+  v4.38.0-rc1's hoisting was added for), is 18% slower by median
+  wall time. That is the whole program: each iteration also allocates
+  the result, truncates it with `BigNat.take` (where `BigNat.add`
+  normalises instead) and reads a checksum digit; the loop alone was
+  not timed. The disassembly shows what changed in the loop: the
+  original peels the first digit and runs the rest with no load of
+  `m_rc`, and the patched loop loads, compares and branches on it for
+  every digit.
 
 What they do not show:
 
@@ -621,11 +649,12 @@ to whatever is run: it is where the measurements above predict a cost.
 | `libleanshared.so` text size | not run | not run | |
 
 Expectation: within noise, except for code dominated by `ByteArray`
-update loops, the big-number digit loops above all, which the
-measurements above put at about 18% slower for addition and more for
-loops simple enough to vectorise. The draft should not go upstream
-claiming "no measurable cost" unless the digit loops are changed to
-keep the check out of the loop (see *Codegen comparison*).
+update loops, the big-number digit loops above all, where the
+`bigadd` program above, built around a copy of the digit-addition loop,
+was 18% slower as a whole, and the vectorisable `bytes` loop 2.8x.
+The draft should not go upstream claiming "no measurable cost"
+unless the digit loops are changed to keep the check out of the loop
+(see *Codegen comparison*).
 
 ## Appendix: benchmark sources
 
