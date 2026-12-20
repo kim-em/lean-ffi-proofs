@@ -11,6 +11,7 @@ import LeanObjectModelTests.DeriveModule
 import LeanObjectModelTests.View
 import LeanObjectModelTests.PointsTo
 import LeanObjectModelTests.Ownership
+import LeanObjectModelTests.Results
 import LeanObjectModelTests.BigNum
 import LeanObjectModelTests.Closure
 import LeanObjectModelTests.Tokens
