@@ -42,7 +42,14 @@ deleted have a state of their own, deletion in progress.
   is every address without an object (a `stale` edge may outlive the
   object it pointed to, freed by another thread's deletion, and goes
   with its own object). `GlobalInv V` adds that the view keeps the
-  allocator blocks of `D`: the deletion keeps the right to free them.
+  allocation records of `D` (which operation may free them, and with
+  what size, remain the deletion's premises).
+
+The heap is the abstract one (`LeanHeap`): during an operation, an
+object's body lists the references written so far (a fresh array's
+initialized slots), not the bytes `m_size` covers, so the invariant is
+about the abstract count view, not preservation of the byte-level
+`AllocView.WF` mid-operation.
 
 With an empty ledger and nothing being deleted it implies `RCSoundMT`
 (`GlobalCount.rcSoundMT_nil`, and `RCSound`, `GlobalCount.rcSound_nil`),
@@ -88,9 +95,12 @@ namespace LeanObjectModel
 /-- A transfer in flight, or a lasting correction, on the count of an
 object (PLAN.md, milestone 5). -/
 inductive InFlight where
-  /-- A reference to `a` that its count does not include yet: an edge
-  written before its increment (`lean_copy_expand_array` writes a child
-  into its fresh result, then increments it). Weight `-1`. -/
+  /-- A reference to `a` that its count does not include yet, its
+  increment not yet made: an edge written before its increment
+  (`lean_copy_expand_array` writes a child into its fresh result, then
+  increments it), or a reference acquired whose increment has passed its
+  check and not made its atomic add. The check, when it finds a frozen
+  count, turns it into `skippedInc`. Weight `-1`. -/
   | incPending (a : Nat)
   /-- A reference to `a` released whose decrement has not committed: a
   drop that passed its check (`lean_dec_ref_cold` reads the count, then
@@ -100,8 +110,10 @@ inductive InFlight where
   `a` no longer includes: `src` is being deleted and `a` has received
   its drop (`lean_del_core` drops the children before freeing the
   parent), or the edge was copied into another object without a count
-  and `src` is to be freed (`lean_copy_expand_array`'s exclusive path).
-  It goes when `src` is freed. Weight `-1`. -/
+  and `src` is to be freed (`lean_copy_expand_array`'s exclusive path),
+  or its slot is about to be cleared (`lean_ctor_release` drops a child,
+  then clears the slot). It goes with the edge: when the slot is cleared
+  or `src` is freed, and it may outlive `a`. Weight `-1`. -/
   | stale (src a : Nat)
   /-- A drop of a reference to `a` that wrote nothing, at a sticky or
   frozen count: the count still includes the reference. Weight `+1`. -/
@@ -177,9 +189,10 @@ def GlobalCount (H : LeanHeap) (held : Nat → Nat) (L : List InFlight) (D : Lis
     (∀ a, a ∈ D ∨ H a = none → Unreferenced H held L a) ∧
     (∀ src a, L.count (.stale src a) ≤ ((H src).map fun o => o.2.refs.count a).getD 0)
 
-/-- `GlobalCount` on a view, which keeps an allocator block for each
-object being deleted: the deletion in progress keeps the right to free
-it. -/
+/-- `GlobalCount` on a view, which keeps the allocation record of each
+object being deleted (some block at its address). Which operation may
+free it, and the size a sized free needs, remain the deletion's
+premises, not stated here. -/
 def GlobalInv (V : AllocView) (held : Nat → Nat) (L : List InFlight) (D : List Nat) : Prop :=
   GlobalCount V.heap held L D ∧ ∀ a ∈ D, ∃ n, (a, n) ∈ V.blocks
 
@@ -830,13 +843,13 @@ the count into the frozen band still writes), moving the raw count up by
 `k`. -/
 theorem GlobalCount.commitInc (h : GlobalCount H held (L ++ List.replicate k (.incPending a)) D)
     {o : Obj} (ho : H a = some o) {r : Int} {m : Nat} (hm : rawCount o.1.rc = some m)
-    (hr : rawCount r = some (m + k)) :
+    (hr : ∀ m', rawCount r = some m' → m' = m + k) :
     GlobalCount (H.setRc a r) held L D := by
   have hne : ∀ c, c ≠ a → ledgerAt (L ++ List.replicate k (.incPending a)) c = ledgerAt L c :=
     fun c hca => by rw [ledgerAt_append, ledgerAt_replicate]; simp [InFlight.target, Ne.symm hca]
   refine h.setRc ho r (fun c hca => ⟨rfl, (hne c hca).symm⟩) (fun _ m' hm' => ?_)
     (fun c hc hU => ?_) (fun src c => ?_)
-  · rw [hr] at hm'; cases hm'
+  · obtain rfl := hr _ hm'
     refine ⟨m, hm, ?_⟩
     rw [ledgerAt_append, ledgerAt_replicate]
     simp only [InFlight.target, InFlight.weight, ite_true]; push_cast; omega
@@ -1039,16 +1052,17 @@ variable {H : LeanHeap} {held held' : Nat → Nat} {L L' : List InFlight} {D : L
 
 /-- A step that rewrites the body of the object at `p` (its header
 kept), with what the threads hold and the ledger making up, on every
-object, for the references it adds or removes, and nothing changing
-about the objects being deleted and the addresses without one. -/
-theorem GlobalCount.setBody (h : GlobalCount H held L D) {p : Nat} {op : Obj} (hp : H p = some op)
-    (b : ObjBody)
+object, for the references it adds or removes; at the objects being
+deleted and the addresses without one, only edges from `p` with their
+`stale` entries change. -/
+theorem GlobalCount.setBody' (h : GlobalCount H held L D) {p : Nat} {op : Obj}
+    (hp : H p = some op) (b : ObjBody)
     (hbal : ∀ c, (b.refs.count c : Int) - op.2.refs.count c + held' c + ledgerAt L' c =
       held c + ledgerAt L c)
     (hU : ∀ c, c ∈ D ∨ H c = none → Unreferenced H held L c →
-      b.refs.count c = op.2.refs.count c ∧ held' c = held c ∧
-      (∀ x ∈ L', x.target = c → x ∈ L ∨ x.src.isSome) ∧
-      ∀ src, L'.count (.stale src c) = L.count (.stale src c))
+      b.refs.count c + L.count (.stale p c) = op.2.refs.count c + L'.count (.stale p c) ∧
+      held' c = held c ∧ (∀ x ∈ L', x.target = c → x ∈ L ∨ x.src.isSome) ∧
+      ∀ src, src ≠ p → L'.count (.stale src c) = L.count (.stale src c))
     (hstale : ∀ src c, L'.count (.stale src c) ≤
       (((H.set p (op.1, b)) src).map fun o => o.2.refs.count c).getD 0) :
     GlobalCount (H.set p (op.1, b)) held' L' D := by
@@ -1074,10 +1088,26 @@ theorem GlobalCount.setBody (h : GlobalCount H held L D) {p : Nat} {op : Obj} (h
     have hU1 := hU0 c hcn'
     obtain ⟨hb, hh, hs, hr⟩ := hU c hcn' hU1
     refine hU1.step (fun src => hst src c) hh hs fun c' => ?_
-    rw [hr c']
     by_cases hcp : c' = p
-    · subst hcp; simp [LeanHeap.set, hp, hb]
-    · simp [LeanHeap.set, hcp]
+    · subst hcp; simp only [LeanHeap.set, ite_true, hp, Option.map_some, Option.getD_some]; omega
+    · rw [hr c' hcp]; simp [LeanHeap.set, hcp]
+
+/-- The case of `GlobalCount.setBody'` that changes nothing about the
+objects being deleted and the addresses without one. -/
+theorem GlobalCount.setBody (h : GlobalCount H held L D) {p : Nat} {op : Obj} (hp : H p = some op)
+    (b : ObjBody)
+    (hbal : ∀ c, (b.refs.count c : Int) - op.2.refs.count c + held' c + ledgerAt L' c =
+      held c + ledgerAt L c)
+    (hU : ∀ c, c ∈ D ∨ H c = none → Unreferenced H held L c →
+      b.refs.count c = op.2.refs.count c ∧ held' c = held c ∧
+      (∀ x ∈ L', x.target = c → x ∈ L ∨ x.src.isSome) ∧
+      ∀ src, L'.count (.stale src c) = L.count (.stale src c))
+    (hstale : ∀ src c, L'.count (.stale src c) ≤
+      (((H.set p (op.1, b)) src).map fun o => o.2.refs.count c).getD 0) :
+    GlobalCount (H.set p (op.1, b)) held' L' D :=
+  h.setBody' hp b hbal (fun c hc hU1 => by
+    obtain ⟨hb, hh, hs, hr⟩ := hU c hc hU1
+    exact ⟨by rw [hb, hr p], hh, hs, fun src _ => hr src⟩) hstale
 
 /-- The new references at `p` are at least the old ones. -/
 theorem refsCount_set_ge {H : LeanHeap} {p : Nat} {op : Obj} (hp : H p = some op) {b : ObjBody}
@@ -1092,7 +1122,9 @@ theorem refsCount_set_ge {H : LeanHeap} {p : Nat} {op : Obj} (hp : H p = some op
 into the object at `p` before its increment (`lean_copy_expand_array`
 filling its fresh result from a shared source; `lean_mk_array` filling
 `n` slots before its one `lean_inc_ref_n`): an `incPending` entry
-records it. -/
+records it, its increment not yet checked. The check settles it: passed,
+by the atomic add (`GlobalCount.commitInc`); finding a frozen count, as a
+`skippedInc` (`GlobalCount.swapEntry`). -/
 theorem GlobalCount.publish (h : GlobalCount H held L D) {p a : Nat} {op : Obj}
     (hp : H p = some op) (haD : a ∉ D) (ha : (H a).isSome) (b : ObjBody)
     (hb : ∀ c, b.refs.count c = op.2.refs.count c + if c = a then 1 else 0) :
@@ -1161,6 +1193,39 @@ theorem GlobalCount.unlink (h : GlobalCount H held L D) {p a : Nat} {op : Obj}
       · subst hca; simp at this; omega
       · simp [hca] at this; omega
     · simp only [LeanHeap.set, hs, ite_false]; exact h.stale_le src c
+
+/-- A slot holding an edge to `a` whose drop is done (`stale`) is
+cleared: the edge and its entry go together, with no second drop.
+`lean_ctor_release` drops a child before clearing its slot, so the child
+may already be freed. -/
+theorem GlobalCount.unlinkStale {p a : Nat} (h : GlobalCount H held (.stale p a :: L) D) {op : Obj}
+    (hp : H p = some op) (b : ObjBody)
+    (hb : ∀ c, b.refs.count c + (if c = a then 1 else 0) = op.2.refs.count c) :
+    GlobalCount (H.set p (op.1, b)) held L D := by
+  have hst := h.stale_le
+  refine h.setBody' hp b (fun c => ?_) (fun c _ _ => ?_) (fun src c => ?_)
+  · have := hb c; rw [ledgerAt_cons]; simp only [InFlight.target, InFlight.weight]
+    by_cases hca : a = c
+    · subst hca; simp at this ⊢; omega
+    · simp [hca, Ne.symm hca] at this ⊢; omega
+  · refine ⟨?_, rfl, fun x hx _ => .inl (List.mem_cons_of_mem _ hx), fun src hsp => ?_⟩
+    · have := hb c; rw [List.count_cons]
+      by_cases hca : c = a
+      · subst hca; simp at this ⊢; omega
+      · simp [hca, Ne.symm hca] at this ⊢; omega
+    · rw [List.count_cons]; simp [Ne.symm hsp]
+  · have k := hst src c
+    rw [List.count_cons] at k
+    by_cases hs : src = p
+    · subst hs
+      simp only [hp, Option.map_some, Option.getD_some] at k
+      simp only [LeanHeap.set, ite_true, Option.map_some, Option.getD_some]
+      have := hb c
+      by_cases hca : c = a
+      · subst hca; simp at this k; omega
+      · simp [hca, Ne.symm hca] at this k; omega
+    · simp only [LeanHeap.set, hs, ite_false]
+      simp [Ne.symm hs] at k; exact k
 
 /-- A pointer to `a` is copied from the object at `src` into the object
 at `p` without a count, `src` to be freed (`lean_copy_expand_array`'s
@@ -1359,13 +1424,13 @@ variable {H : LeanHeap} {held : Nat → Nat} {L : List InFlight} {D : List Nat}
 
 /-- A deletion (`lean_dec_ref_cold`'s loop, the `Deletion` contract) as
 one step, by a thread holding the dropped reference, when no entry is
-about a freed object or discounts an edge of one: the dropped reference
-is gone, the freed objects go, and each drop the loop skips at a sticky
+about a freed object but `stale` edges from survivors, and none
+discounts an edge of a freed object: the dropped reference is gone, the freed objects go, and each drop the loop skips at a sticky
 or frozen survivor's count is a `skippedDrop` entry. Nothing being
 deleted elsewhere is freed. -/
 theorem GlobalCount.deletion (h : GlobalCount H held L D) {a : Nat} {F : List Nat} {H' : LeanHeap}
     (hD : Deletion H a F H') (hheld : 1 ≤ held a)
-    (hLF : ∀ x ∈ L, x.target ∉ F ∧ ∀ c ∈ F, x.src ≠ some c) :
+    (hLF : ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c) :
     (∀ c ∈ D, c ∉ F) ∧ ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c ∧ c ∉ F) ∧
       GlobalCount H' (fun c => held c - single a c) (L ++ L₂) D := by
   obtain ⟨S, hS, hc, hnd, hDc, hU0, hst⟩ := h
@@ -1467,8 +1532,6 @@ theorem GlobalCount.deletion (h : GlobalCount H held L D) {a : Nat} {F : List Na
   have hL2s : ∀ src c, (S.flatMap f).count (.stale src c) = 0 := fun src c =>
     List.count_eq_zero_of_not_mem fun hm => by
       obtain ⟨d, h1, -⟩ := hL2t _ hm; cases h1
-  have hLF0 : ∀ c ∈ F, ledgerAt L c = 0 := fun c hcF =>
-    ledgerAt_of_target_ne fun x hx e => (hLF x hx).1 (e ▸ hcF)
   have hsa : ∀ c, c ∉ F → held c - single a c = held c := fun c hcF => by
     simp [single_ne fun (e : c = a) => hcF (by rw [e]; exact haF)]
   refine ⟨S.flatMap f, fun x hx => ?_, R, hR', fun c o' n hc' hcD hn => ?_, hnd,
@@ -1535,26 +1598,44 @@ theorem GlobalCount.deletion (h : GlobalCount H held L D) {a : Nat} {F : List Na
       have hcD' : c ∉ D := fun hm => hDF c hm hcF
       have h1 := hc c o n ho hcD' (rawCount_of_logical hn)
       have h2 := hE c
-      rw [hLF0 c hcF] at h1
-      have hR0 : edgesFrom H R c + held c ≤ single a c := by omega
-      have hsa1 : single a c ≤ 1 := by simp only [single]; split <;> omega
-      have hca : c = a → 1 ≤ held c := fun e => e ▸ hheld
-      refine key ?_ (fun x hx hxc => absurd (hxc ▸ hcF) (hLF x hx).1) (fun h => absurd hcF h)
-        (fun c' oc hoc hc'F => ?_)
-      · by_cases e : c = a
-        · subst e; simp only [single_self] at hR0 ⊢; omega
-        · rw [single_ne e] at hR0 ⊢; omega
-      · rw [List.count_eq_zero_of_not_mem fun hm =>
-          (hLF _ hm).1 (show (InFlight.stale c' c).target ∈ F from hcF)]
-        refine List.count_eq_zero_of_not_mem fun hr => ?_
-        have hc'R : c' ∈ R := by
+      -- its entries are `stale` edges from survivors
+      have hRs : ∀ x ∈ L, x.target = c → ∃ c' ∈ R, x = .stale c' c := fun x hx hxc => by
+        obtain ⟨c', rfl⟩ := InFlight.eq_stale hxc ((hLF x hx).1 (hxc ▸ hcF))
+        refine ⟨c', ?_, rfl⟩
+        have hc'F : c' ∉ F := fun hm => (hLF _ hx).2 c' hm rfl
+        have k1 := List.count_pos_iff.mpr hx
+        have k2 := hst c' c
+        cases hH : H c' with
+        | none => rw [hH] at k2; simp only [Option.map_none, Option.getD_none] at k2; omega
+        | some oc' =>
           simp only [R, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true',
             decide_eq_false_iff_not]
-          exact ⟨hS.2 c' (by simp [hoc]), by simp [hoc], hc'F⟩
-        have := edgesFrom_pos_of_mem hc'R hoc hr
+          exact ⟨hS.2 c' (by simp [hH]), by simp [hH], hc'F⟩
+      have hl : ledgerAt L c + (((R.map fun b => L.count (.stale b c)).sum : Nat) : Int) = 0 :=
+        ledgerAt_stale (hS.1.filter _) hRs
+      have hle' : ∀ b ∈ R, L.count (.stale b c) ≤ ((H b).map fun o => o.2.refs.count c).getD 0 :=
+        fun b _ => hst b c
+      have hsum := sum_map_le hle'
+      have hER' : edgesFrom H R c =
+          (R.map fun b => ((H b).map fun o => o.2.refs.count c).getD 0).sum := rfl
+      have hsa1 : single a c ≤ 1 := by simp only [single]; split <;> omega
+      have hca : c = a → 1 ≤ held c := fun e => e ▸ hheld
+      have hR0 : (edgesFrom H R c : Int) - ((R.map fun b => L.count (.stale b c)).sum : Nat) +
+          held c ≤ single a c := by omega
+      have hfin : held c - single a c = 0 ∧
+          edgesFrom H R c = (R.map fun b => L.count (.stale b c)).sum := by
         by_cases e : c = a
-        · subst e; simp only [single_self] at hR0; omega
-        · rw [single_ne e] at hR0; omega
+        · subst e; simp only [single_self] at hR0 ⊢; omega
+        · rw [single_ne e] at hR0 ⊢; omega
+      refine key hfin.1 (fun x hx hxc => (hLF x hx).1 (hxc ▸ hcF)) (fun h => absurd hcF h)
+        (fun c' oc hoc hc'F => ?_)
+      have hc'R : c' ∈ R := by
+        simp only [R, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true',
+          decide_eq_false_iff_not]
+        exact ⟨hS.2 c' (by simp [hoc]), by simp [hoc], hc'F⟩
+      have := eq_of_sum_map_le hle' (by rw [← hER', hfin.2]; exact Nat.le_refl _) c' hc'R
+      simp only [hoc, Option.map_some, Option.getD_some] at this
+      exact this.symm
   · -- the stale entries are those of `L`, none from a freed object
     rw [List.count_append, hL2s, Nat.add_zero]
     by_cases hsF : src ∈ F
@@ -1648,12 +1729,14 @@ theorem GlobalInv.decRefLive (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ he
   exact ⟨L₂, hL₂, hG, h.2⟩
 
 /-- `lean_dec_ref` (`DecRef`, the drop contract, its deletion included),
-by a thread holding the dropped reference, when no ledger entry is about
-an object the deletion frees or discounts an edge of one: the dropped
+by a thread holding the dropped reference, when every ledger entry about
+an object the deletion frees is a `stale` edge from a survivor, and none
+discounts an edge of a freed object: the dropped
 reference is gone, and every drop skipped at a sticky or frozen count is
 a `skippedDrop` entry. -/
 theorem GlobalInv.decRef (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a)
-    (hL : ∀ F H', Deletion V.heap a F H' → ∀ x ∈ L, x.target ∉ F ∧ ∀ c ∈ F, x.src ≠ some c)
+    (hL : ∀ F H', Deletion V.heap a F H' → ∀ x ∈ L,
+      (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c)
     (hd : DecRef a V rd (.ok (V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
       GlobalInv V' (fun c => held c - single a c) (L ++ L₂) D := by
@@ -1679,7 +1762,8 @@ theorem GlobalInv.decRef (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a
 /-- `lean_dec_ref_cold` called directly (`DecRefCold`), in its domain
 (the root single-threaded at 1, or negative). -/
 theorem GlobalInv.decRefCold (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a)
-    (hL : ∀ F H', Deletion V.heap a F H' → ∀ x ∈ L, x.target ∉ F ∧ ∀ c ∈ F, x.src ≠ some c)
+    (hL : ∀ F H', Deletion V.heap a F H' → ∀ x ∈ L,
+      (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c)
     (hroot : ∀ o, V.heap a = some o → o.1.rc = 1 ∨ o.1.rc < 0)
     (hd : DecRefCold a V rd (.ok (V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧

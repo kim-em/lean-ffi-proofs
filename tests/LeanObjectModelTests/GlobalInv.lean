@@ -135,8 +135,9 @@ the ledger is empty and the counts are sound again. -/
 example : RCSoundMT ((LeanHeap.ofList l₁).setRc 0x300 (-2)) (heldOf hl₁) := by
   have h : GlobalCount (.ofList l₁) (heldOf hl₁) ([] ++ List.replicate 1 (.incPending 0x300)) [] :=
     paused
+  have hr : rawCount (-2) = some 2 := by decide
   exact (h.commitInc (o := (⟨-1, 8, 0, 0⟩, .ctor [] [])) rfl (m := 1) (by decide)
-    (by decide)).rcSoundMT_nil
+    (fun m' h' => by rw [hr] at h'; cases h'; rfl)).rcSoundMT_nil
 
 /-! ## A deletion in progress -/
 
@@ -207,6 +208,21 @@ example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x30
     (⟨1, 8, 0, 0⟩, .ctor [] [])) (fun c => heldOf [] c + if c = 0x300 then 1 else 0)
     [.stale 0x100 0x300] [0x100] :=
   outlived.alloc rfl _ (by decide) (by decide)
+
+/-- The slot holding the `stale` edge is cleared (`GlobalCount.unlinkStale`,
+as `lean_ctor_release` does after dropping the child): the edge and its
+entry go together. -/
+example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] []))]).set 0x100
+    (⟨0, 16, 1, 0⟩, .ctor [] [])) (heldOf []) [] [0x100] :=
+  outlived.unlinkStale (op := (⟨0, 16, 1, 0⟩, .ctor [0x300] [])) rfl (.ctor [] []) fun c => by
+    have h1 : (ObjBody.ctor [] []).refs = [] := by decide
+    have h2 : (ObjBody.ctor [0x300] []).refs = [0x300] := by decide
+    show List.count c (ObjBody.ctor [] []).refs + _ =
+      List.count c (ObjBody.ctor [0x300] []).refs
+    rw [h1, h2]
+    by_cases hc : c = 0x300
+    · subst hc; decide
+    · simp [hc, Ne.symm hc]
 
 /-! ## A drop skipped at a sticky count -/
 

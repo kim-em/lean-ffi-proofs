@@ -247,9 +247,11 @@ add of 1 to the stored value (`lean_dec_ref_cold`, object.cpp:469-476),
 so it may also cross back: from the sticky-drop band to a tracked count
 (passed at `LEAN_RC_STICKY_DROP + 1`, committed from the threshold), or
 from the frozen band into the sticky-drop band (committed from
-`LEAN_RC_STICKY`), exactly `m_rc + 1`. The count of slack this leaves is
-not recorded here: the global invariant records it as a `skippedDrop`
-entry (`GlobalInv.lean`). -/
+`LEAN_RC_STICKY`), exactly `m_rc + 1`. The commit itself leaves no
+slack (its pending entry goes as the raw count drops by one); slack
+comes from a separate drop that checked the count in the band and wrote
+nothing, which the global invariant records as that drop's
+`skippedDrop` entry (`GlobalInv.lean`). -/
 def CountsFollow (H H' : LeanHeap) (own : Nat → Int) : Prop :=
   ∀ a o o', H a = some o → H' a = some o' →
     CountStep (rcKind o.1.rc) (rcKind o'.1.rc) (own a) ∨
