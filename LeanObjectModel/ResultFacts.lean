@@ -302,11 +302,13 @@ theorem rcBalanced_of_reshape_new {H H' : LeanHeap} {consumed produced : Nat →
     refine ⟨?_, hc0⟩
     rw [hk, hE', edgesFrom_eq_zero_of_closed hcl h R, Nat.zero_add]
 
-/-- The block `lean_alloc_ctor` hands out holds no object. -/
+/-- The block `lean_alloc_ctor` hands out, for arguments in its domain,
+holds no object. -/
 theorem AllocCtor.fresh {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {p tag n ssz : Nat}
-    (hV : V.WF rd) (ha : AllocCtor E tag n ssz V rd (.ok (p, V', rd'))) :
+    (hV : V.WF rd) (ha : AllocCtor E tag n ssz V rd (.ok (p, V', rd')))
+    (hpre : AllocCtorPre tag n ssz) :
     V.heap p = none ∧ V'.heap = V.heap := by
-  obtain ⟨⟨hpos, -, -, ⟨hap, -⟩, rfl, -⟩, -⟩ := ha
+  obtain ⟨⟨hpos, -, -, ⟨hap, -⟩, rfl, -⟩, -⟩ := ha hpre
   refine ⟨?_, rfl⟩
   cases h : V.heap p with
   | none => rfl
@@ -337,12 +339,13 @@ caller held the consumed references is the premise of
 theorem AllocView.WF.ctorResult_rcBalanced {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
     (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
+    (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
     RCBalanced V.heap (V'.publish p (ctorObj tag fields)).heap
         (fun c => (ctorObj tag fields).2.refs.count c) (single p) ∧
       (∀ c, V.heap.Live c → SameShape V.heap (V'.publish p (ctorObj tag fields)).heap c) ∧
       Reshape V.heap (V'.publish p (ctorObj tag fields)).heap [] [p] := by
-  obtain ⟨hp, hV'⟩ := AllocCtor.fresh hV ha
+  obtain ⟨hp, hV'⟩ := AllocCtor.fresh hV ha ⟨htag, hn, Nat.zero_le _⟩
   have hH : ∀ c, (V'.publish p (ctorObj tag fields)).heap c =
       if c = p then some (ctorObj tag fields) else V.heap c := fun c => by
     simp only [AllocView.publish, hV']
@@ -375,12 +378,13 @@ theorem ctorResult_of_inc_rcBalanced {E : RuntimeEnv} {V V₁ V' : AllocView}
     (hV : V.WF rd)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
+    (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
     RCBalanced V.heap (V'.publish p (ctorObj tag fields)).heap (fun _ => 0) (single p) ∧
       (∀ c, V.heap.Live c → SameShape V.heap (V'.publish p (ctorObj tag fields)).heap c) ∧
       Reshape V.heap (V'.publish p (ctorObj tag fields)).heap [] [p] := by
   have hV₁ := hV.incEach hinc
-  obtain ⟨hp₁, hV'⟩ := AllocCtor.fresh hV₁ ha
+  obtain ⟨hp₁, hV'⟩ := AllocCtor.fresh hV₁ ha ⟨htag, hn, Nat.zero_le _⟩
   obtain ⟨rfl, -, -⟩ := hinc
   have hp : V.heap p = none := by
     cases h : V.heap p with
@@ -421,11 +425,12 @@ the heap lose the fields' and gain the result's. -/
 theorem AllocView.WF.ctorResult_rcSoundMT {E : RuntimeEnv} {V V' : AllocView}
     {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
     (hS : RCSoundMT V.heap ext) (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
+    (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f)
     (hown : ∀ c, (ctorObj tag fields).2.refs.count c ≤ ext c) :
     RCSoundMT (V'.publish p (ctorObj tag fields)).heap fun c =>
       (if V.heap c = none then 0 else ext c - (ctorObj tag fields).2.refs.count c) + single p c :=
-  RCSoundMT.of_rcBalanced hS (hV.ctorResult_rcBalanced ha hfs).1 hown
+  RCSoundMT.of_rcBalanced hS (hV.ctorResult_rcBalanced ha htag hn hfs).1 hown
 
 /-- A constructor result whose fields are borrowed children, each
 incremented first, keeps the counts sound: the references held outside
@@ -435,10 +440,11 @@ theorem ctorResult_of_inc_rcSoundMT {E : RuntimeEnv} {V V₁ V' : AllocView}
     (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
+    (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
     RCSoundMT (V'.publish p (ctorObj tag fields)).heap fun c =>
       (if V.heap c = none then 0 else ext c) + single p c := by
-  have := RCSoundMT.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hinc ha hfs).1
+  have := RCSoundMT.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hinc ha htag hn hfs).1
     (fun _ => Nat.zero_le _)
   simpa using this
 
@@ -479,11 +485,12 @@ theorem RCSound.of_rcBalanced {H H' : LeanHeap} {ext consumed produced : Nat →
 theorem AllocView.WF.ctorResult_rcSound {E : RuntimeEnv} {V V' : AllocView}
     {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
     (hS : RCSound V.heap ext) (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
+    (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f)
     (hown : ∀ c, (ctorObj tag fields).2.refs.count c ≤ ext c) :
     RCSound (V'.publish p (ctorObj tag fields)).heap fun c =>
       (if V.heap c = none then 0 else ext c - (ctorObj tag fields).2.refs.count c) + single p c :=
-  RCSound.of_rcBalanced hS (hV.ctorResult_rcBalanced ha hfs).1 hown
+  RCSound.of_rcBalanced hS (hV.ctorResult_rcBalanced ha htag hn hfs).1 hown
 
 /-- `ctorResult_of_inc_rcSoundMT` for `RCSound`. -/
 theorem ctorResult_of_inc_rcSound {E : RuntimeEnv} {V V₁ V' : AllocView}
@@ -491,10 +498,11 @@ theorem ctorResult_of_inc_rcSound {E : RuntimeEnv} {V V₁ V' : AllocView}
     (hV : V.WF rd) (hS : RCSound V.heap ext)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
+    (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
     RCSound (V'.publish p (ctorObj tag fields)).heap fun c =>
       (if V.heap c = none then 0 else ext c) + single p c := by
-  have := RCSound.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hinc ha hfs).1
+  have := RCSound.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hinc ha htag hn hfs).1
     (fun _ => Nat.zero_le _)
   simpa using this
 

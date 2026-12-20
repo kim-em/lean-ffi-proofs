@@ -39,9 +39,9 @@ they are theorems about `lean.h`'s code. The heartbeat counter that
 `lean_alloc_small_object_core` increments is not modelled.
 
 Non-vacuity: `AllocView.WF` is preserved by every contract's returns
-within its domain (`AllocSmallObjectCore` and `AllocObject` claim
-nothing about a call outside theirs, `AllocSmallObjectCorePre` and
-`AllocObjectPre`) and by `AllocView.publish`, and the empty view has
+within its domain (`AllocSmallObjectCore`, `AllocObject` and `AllocCtor`
+claim nothing about a call outside theirs, `AllocSmallObjectCorePre`,
+`AllocObjectPre` and `AllocCtorPre`) and by `AllocView.publish`, and the empty view has
 returns of `lean_alloc_ctor` and `mi_malloc(0)` (`allocCtor_satisfiable`,
 `miMalloc_zero_satisfiable`).
 -/
@@ -234,15 +234,37 @@ def ctorSize (n ssz : Nat) : Nat := Layout.ctorObjsOff + 8 * n + ssz
 /-- The header `lean_alloc_ctor(tag, n, ssz)` writes. -/
 def ctorHdr (tag n ssz : Nat) : ObjHdr := ⟨1, align8 (ctorSize n ssz), n, tag⟩
 
-/-- `lean_alloc_ctor(tag, n, ssz)` (lean.h, inline), for `tag ≤
-LeanMaxCtorTag`, `n ≤ LEAN_MAX_CTOR_NUM_OBJS` (255) and `ssz ≤ 1023`: a fresh block of the
-aligned size with the header of a single-threaded constructor (`m_rc =
-1`, `m_cs_sz` the aligned size, `m_other = n`, `m_tag = tag`) and, when
-the size was padded, its last word zero (`lean_alloc_ctor_memory`). The
-fields are uninitialized. -/
+/-- The arguments `lean_alloc_ctor(tag, num_objs, scalar_sz)` takes, as
+its `assert` states (lean.h:879): `tag ≤ LeanMaxCtorTag` (243, lean.h:127),
+`num_objs ≤ LEAN_MAX_CTOR_NUM_OBJS` (255, lean.h:142: "must be storable
+in `m_other:8`", 141) and `scalar_sz ≤ LEAN_MAX_CTOR_SCALARS_SIZE`
+(1023, lean.h:143). Within them the size it requests,
+`sizeof(lean_ctor_object) + sizeof(void*) * num_objs + scalar_sz`
+(lean.h:880, `ctorSize`), is at most 3071, so it fits the `unsigned`
+of `lean_alloc_ctor_memory` (564) and `lean_alloc_small_object` (541),
+which `lean_alloc_ctor_memory` passes it to unaligned (567), and its
+alignment to `LEAN_OBJECT_SIZE_DELTA` (544, at most 3072) fits
+`m_cs_sz:16`; the tag and the count fit `m_tag:8` and `m_other:8`. -/
+def AllocCtorPre (tag n ssz : Nat) : Prop :=
+  tag ≤ Layout.maxCtorTag ∧ n ≤ Layout.maxCtorNumObjs ∧ ssz ≤ Layout.maxCtorScalarsSize
+
+instance (tag n ssz : Nat) : Decidable (AllocCtorPre tag n ssz) :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+/-- `lean_alloc_ctor(tag, n, ssz)` (lean.h:878-883, inline): for arguments
+in its domain (`AllocCtorPre`), a fresh block of the aligned size with
+the header of a single-threaded constructor (`m_rc = 1`, `m_cs_sz` the
+aligned size, `m_other = n`, `m_tag = tag`) and, when the size was
+padded, its last word zero (`lean_alloc_ctor_memory`, lean.h:564-585).
+The fields are uninitialized. Outside the domain the contract says
+nothing: any outcome is allowed. The block comes from
+`lean_alloc_small_object` (lean.h:541-562): `lean_alloc_small_object_core`
+up to `MI_SMALL_SIZE_MAX` (545-547), else `mi_malloc`, an abort on null,
+and `m_cs_sz` set to the aligned size (548-554). -/
 def AllocCtor (E : RuntimeEnv) (tag n ssz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
-  | .ok (p, V', rd') => V.Allocated E rd (align8 (ctorSize n ssz)) p V' rd' ∧
+  | .ok (p, V', rd') => AllocCtorPre tag n ssz →
+      V.Allocated E rd (align8 (ctorSize n ssz)) p V' rd' ∧
       BytesAt rd' p (hdrBytes (ctorHdr tag n ssz)) ∧
       (ctorSize n ssz < align8 (ctorSize n ssz) →
         WordAt rd' (p + align8 (ctorSize n ssz) - 8) 0)
