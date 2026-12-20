@@ -259,6 +259,9 @@ inductive Mutation where
   | markKeep
   /-- `lean_mark_persistent` writes a count of 1 rather than 0 -/
   | perNonzero
+  /-- `lean_mark_mt` lists an address past its argument's among those it
+  marked, which holds no object, so that no count changes -/
+  | markExtra
   deriving BEq, Repr, Inhabited
 
 /-- The mutations, each with the steps (a regular expression on the
@@ -267,7 +270,8 @@ def Mutation.all : List (String × Mutation × String) :=
   [("cold-sticky", .coldSticky, "cold"), ("mt-dec", .mtDec, "dec"), ("inc-wrap", .incWrap, "inc"),
    ("del-skip", .delSkip, "dec|cold"), ("del-dedup", .delDedup, "dec|cold"),
    ("del-reach", .delReach, "dec|cold"), ("mark-shallow", .markShallow, "markMt"),
-   ("mark-keep", .markKeep, "markMt"), ("per-nonzero", .perNonzero, "markPer")]
+   ("mark-keep", .markKeep, "markMt"), ("per-nonzero", .perNonzero, "markPer"),
+   ("mark-extra", .markExtra, "markMt")]
 
 def pIncRefN (m : Mutation) (rc : Int) (n : Nat) : Int :=
   if m == .incWrap && n > Layout.rcIncMax && 0 < rc then wrap32 (rc + n) else incRefN rc n
@@ -356,8 +360,10 @@ def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String 
     -- under `markShallow` the argument alone
     let M := if m == .markShallow && st matches .markMt _ then markStart P H (nodeAddr k)
       else markClosure P H fuel (markStart P H (nodeAddr k))
+    let M := if m == .markExtra && st matches .markMt _ then M ++ [nodeAddr k + 1] else M
     let H' := H.markRc M f
-    let live' := live.map fun (i, p) => (i, ((H' (nodeAddr i)).getD p))
+    -- the heap after as it is: a node it lost is missing, not restored
+    let live' := live.filterMap fun (i, _) => (H' (nodeAddr i)).map (i, ·)
     return ⟨live', [], zero, zero, fuel, M⟩
 
 /-- An array indexed by node, as a function on node addresses. -/
@@ -556,7 +562,8 @@ structure Coverage where
   markFreezes : Nat := 0
   markMtDomain : Nat := 0
   markPerDomain : Nat := 0
-  stepsOnMarked : Nat := 0
+  adjustsAfterMt : Nat := 0
+  adjustsAfterPer : Nat := 0
   deriving Repr
 
 def Coverage.fields (c : Coverage) : List (String × Nat) :=
@@ -570,10 +577,11 @@ def Coverage.fields (c : Coverage) : List (String × Nat) :=
    ("cycles left alive by the drops", c.cycleLeaks), ("mt markings", c.markMts),
    ("persistent markings", c.markPers), ("markings of several objects", c.markWalks),
    ("markings stopped at an object they leave", c.markStops),
-   ("counts frozen by lean_mark_mt", c.markFreezes),
+   ("lean_mark_mt calls freezing a count", c.markFreezes),
    ("mt markings marking in MarkMtPre's domain", c.markMtDomain),
    ("persistent markings marking in MarkPersistentPre's domain", c.markPerDomain),
-   ("steps on a marked object", c.stepsOnMarked)]
+   ("count adjustments after lean_mark_mt on an object it marked", c.adjustsAfterMt),
+   ("count adjustments after lean_mark_persistent on an object it marked", c.adjustsAfterPer)]
 
 /-- The node indices reachable from `todo` along `children`. -/
 def reachIdx (children : Array (List Nat)) : Nat → List Nat → List Nat → List Nat
@@ -607,7 +615,9 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
   let mut ideal0 : Array (Option Nat) := rc0.map fun r => some (RCModel.refCountNat r)
   let mut ops : Array (List RCModel.Op) := Array.replicate n []
   let mut freed : Array Bool := Array.replicate n false
-  let mut marked : Array Bool := Array.replicate n false
+  -- the objects a marking marked: by `lean_mark_mt` (`some false`) or
+  -- `lean_mark_persistent` (`some true`), the last one
+  let mut marked : Array (Option Bool) := Array.replicate n none
   let mut cov := { cov with cases := cov.cases + 1 }
   let mut errs : List String := []
   -- the objects are well formed; the initial classification
@@ -638,7 +648,12 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       break
     let rc := o.1.rc
     if (logicalOf rc).isNone then cov := { cov with neverFreedSteps := cov.neverFreedSteps + 1 }
-    if marked[k]! && !isMark then cov := { cov with stepsOnMarked := cov.stepsOnMarked + 1 }
+    -- a later adjustment of a marked object's count
+    if !(st matches .markMt _ | .markPer _ | .borrow _ false) then
+      match marked[k]! with
+      | some false => cov := { cov with adjustsAfterMt := cov.adjustsAfterMt + 1 }
+      | some true => cov := { cov with adjustsAfterPer := cov.adjustsAfterPer + 1 }
+      | none => pure ()
     -- the package side, and its predicates
     match st with
     | .inc _ n =>
@@ -700,7 +715,8 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
           cov := { cov with markFreezes := cov.markFreezes + 1 }
       else if !ps.marked.isEmpty && markPreB H a ps.marked then
         cov := { cov with markPerDomain := cov.markPerDomain + 1 }
-      marked := marked.mapIdx fun i b => b || ps.marked.contains (nodeAddr i)
+      let per := st matches .markPer _
+      marked := marked.mapIdx fun i b => if ps.marked.contains (nodeAddr i) then some per else b
     else if let some e := checkAccounting what live ps.live' extF (arrFn n ext') ps.consumed
         ps.produced ps.F then
       errs := errs ++ [s!"prop: {e}"]
@@ -740,7 +756,7 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       -- the package's marked addresses themselves, so that one outside
       -- the heap shows
       unless ps.marked.mergeSort (· ≤ ·) == (MM.map nodeAddr).mergeSort (· ≤ ·) do
-        errs := errs ++ [s!"lean: {what}: the package marks {ps.marked.map (· / 4096 - 1)}, the model {MM}"]
+        errs := errs ++ [s!"lean: {what}: the package marks the addresses {ps.marked.mergeSort (· ≤ ·)}, the model {(MM.map nodeAddr).mergeSort (· ≤ ·)}"]
       for c in MM do
         let some v := cur[c]! | pure ()
         base := base.set! c (if per then 0 else RCModel.markMtRc v)
@@ -836,6 +852,9 @@ def witness : Mutation → Case × List Step × String
       s!"node 0 count {Layout.intMax}, the model {Layout.rcSticky}")
   -- a count of 2 made persistent
   | .perNonzero => (mkCase [2] [[]] [2], [.markPer 0], "node 0 count 1, the model 0")
+  -- a lone root: its count marked right, and one address more listed
+  | .markExtra => (mkCase [1] [[]] [1], [.markMt 0],
+      "the package marks the addresses [4096, 4097], the model [4096]")
   | .none => (mkCase [1] [[]] [1], [.dec 0], "")
 
 /-- Run the witness of `w` under the mutation `m`: its errors. -/

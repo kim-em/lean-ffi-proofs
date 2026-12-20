@@ -467,6 +467,12 @@ static void mark(const char *call, const node *g, int n) {
     nlog = 0; logging = 1;
     if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
     logging = 0;
+#ifdef MUTATE_MARKSPARE
+    /* fixtures.sh's self-test: a marking that writes an array's spare slot */
+    for (int i = 0; i < n; i++)
+        if (g[i].kind == 'a' && g[i].cap > (unsigned)g[i].nf)
+            ((unsigned char *)objs[i])[sizeof(lean_array_object) + 8 * g[i].nf] ^= 1;
+#endif
     frees(addrs, n);
     for (int i = 0; i < n; i++) {
         if (was_freed(addrs[i])) { printf("%s%d.F", i ? "," : " ", i); continue; }

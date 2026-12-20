@@ -943,7 +943,8 @@ fi
 # in the RC runs and a deletion's root in the del records, a step that
 # leaves a block allocated (inside the measured interval), the same for
 # mi_malloc, mi_free, the heartbeat, lean_inc and the getters, a deletion
-# that writes the frame, and a drop that changes a survivor's tag. Each
+# that writes the frame, a drop that changes a survivor's tag, and a
+# marking that writes an array's spare capacity. Each
 # must be reported with its own diagnostics.
 while IFS='|' read -r m wants; do
   "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
@@ -970,6 +971,7 @@ RCALLOC|rcrun i0: the heap's blocks changed
 LEAK|malloc 1: the heap's blocks changed;mifree f 8: the heap's blocks changed;heartbeat 1: the heap's blocks changed;incobj 1: the heap's blocks changed;tget s 1: the heap's blocks changed;taskget s 1: the heap's blocks changed
 DELFRAME|del: the frame changed
 GETFRAME|tget s 1: the frame changed;taskget t 1: the frame changed
+MARKSPARE|mark mt: node 0 changed beyond its count
 MUT
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
