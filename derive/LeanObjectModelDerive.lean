@@ -29,9 +29,10 @@ definitions in the user's module, with the layout's numbers as literals:
   offset by its type's `LeanRepr.repr` of the stored bytes;
 - `T.leanDom x`: every relevant field is in its type's domain; the
   instance's domain adds `Representable`, as `LeanRepr.ofBoxedR` does;
-- `T.leanDecBoxed`: the decision procedure, for `LeanReprDec` (each
-  constructor's conjunction decided conjunct by conjunct, so for any
-  number of fields).
+- `T.leanDecBoxed`: the decision procedure, for `LeanReprDec` (by
+  instance search on a constructor's whole conjunction, up to 16
+  conjuncts; beyond, decided conjunct by conjunct, so for any number of
+  fields).
 
 Enumerations (every constructor without relevant fields, at least two
 of them) are passed as `uint8_t`, `uint16_t` or `uint32_t`, as the
@@ -131,8 +132,9 @@ fields (from the defaults, or the current values if larger), since a
 construction's proof and the locality proof's match grow with them. Like
 any theorem, a lemma takes the section's instance variables (`variable
 [LeanRepr C]`) and `include`d ones, those it does not use without the
-unused-variable linter's warning (and `leanLocal`, which could not pass
-an `include`d variable to `leanFrame`, is not generated with any).
+unused-variable linter's warning (and `leanLocal`, which passes
+`leanFrame` no `include`d variable, is dropped if one is not an instance
+it finds).
 
 Not generated, by design (and checked before any is elaborated):
 - in a module, a lemma whose statement names what is not imported
@@ -372,14 +374,16 @@ def boxedBody (boxedFn : Ident) (c : Ctor) (vars : Array Ident) (H w : Ident) :
         $(← mkAnd (← boxedConj boxedFn c vars H)))
 
 /-- The body of `T.leanDecBoxed` for one constructor: the decision of
-`boxedBody`'s proposition `body`. For a constructor object, the
-conjunction's decision is built explicitly, conjunct by conjunct (instance
+`boxedBody`'s proposition `body`. For a constructor object of more than
+16 conjuncts, the conjunction's decision is built explicitly, conjunct by conjunct (instance
 search on a conjunction of more than about 24 fields exceeds
 `synthInstance.maxSize`), and given as the local instance that
 `CtorObjAt`'s instance needs. -/
 def decBodyOf (boxedFn : Ident) (c : Ctor) (vars : Array Ident) (H : Ident)
     (body : TSyntax `term) : TermElabM (TSyntax `term) := do
-  if c.size == 0 && c.scSize == 0 then
+  -- (Up to 16 conjuncts, by instance search on the whole, as before: a
+  -- user's instance for the whole conjunction may then apply.)
+  if (c.size == 0 && c.scSize == 0) || (c.fields.filter (!· matches .erased)).size ≤ 16 then
     return ← `(inferInstanceAs (Decidable $body))
   let objs := mkIdent `objs
   let sc := mkIdent `sc
@@ -1268,6 +1272,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array OptCmd))
         let n ← localName T
         let mayFail : Option MessageData :=
           if c.instField then some m!"`{c.name}` has an instance-implicit field" else none
+        let mayFail := mayFail <|> (← instMismatch indVal cs used isPublic)
         return #[{ name := T ++ Name.mkSimple n, skip, mayFail, cmd := (←
           `(instance $(root n):ident $(implicits ++ reprB ++ localB):bracketedBinder* :
             LeanObjectModel.LeanRepr.Local $tApp :=
@@ -1401,10 +1406,10 @@ def handlerCore (typeNames : Array Name) : CommandElabM Bool := do
           trace[Elab.Deriving.leanRepr] "(not generated: {why}) {o.name}"
           absent := absent.push o.name
           continue
-        if o.framed && !(← getScope).includedVars.isEmpty then
-          trace[Elab.Deriving.leanRepr] "(not generated: `include`d variables) {o.name}"
-          absent := absent.push o.name
-          continue
+        -- (`leanLocal` passes `leanFrame` no `include`d variable, which is
+        -- found only if it is an instance.)
+        let mayFail := o.mayFail <|> if o.framed && !(← getScope).includedVars.isEmpty then
+          some m!"the section has `include`d variables" else none
         if let some d := o.deps.find? absent.contains then
           trace[Elab.Deriving.leanRepr] "(not generated: `{d}` is not) {o.name}"
           absent := absent.push o.name
@@ -1434,7 +1439,7 @@ def handlerCore (typeNames : Array Name) : CommandElabM Bool := do
           let errs := (← get).messages.toList.filter (·.severity == .error)
           set saved
           absent := absent.push o.name
-          if let some why := o.mayFail then
+          if let some why := mayFail then
             trace[Elab.Deriving.leanRepr] "(dropped: {why}) {o.name}"
           else if lenient then
             trace[Elab.Deriving.leanRepr] "(dropped, lenient) {o.name}"
