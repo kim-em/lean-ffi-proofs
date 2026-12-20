@@ -429,8 +429,10 @@ milestone named.
   and then frees the old array, so both arrays hold the pointer between
   the copy and the free); how the ledger records them, in the invariant
   used at milestone 4's entry and in milestone 5's interference. Settled
-  by `GlobalInv`: `stale` and `incPending` entries (`docs/TRUST.md`, the
-  `GlobalCount` row).
+  by `GlobalInv`: the old array's slot is a `stale` entry
+  (`GlobalCount.copyStale`; `docs/TRUST.md`, the `GlobalCount` row).
+  These three settle how the ledger represents the cases; the runtime
+  premises and the use with `Rely` stay open as that row states.
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
 - `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a, from
