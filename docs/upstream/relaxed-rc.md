@@ -160,8 +160,11 @@ In `src/runtime` at v4.38.0-rc1:
   buffer grows, copies the objects already compacted, headers included.
   Those are the compactor's private buffer, not live objects, so they
   are not races.
-- Every other runtime write of `m_rc` goes through
-  `lean_internal_set_rc`, which the patch covers: fresh objects through
+- The runtime's atomic read-modify-writes (`fetch_add` in `dec` and
+  `lean_dec_ref_cold`, `fetch_sub` in `lean_inc_ref_huge_n`, all
+  through `lean_get_rc_mt_addr`) are already atomic and unchanged.
+  Every other runtime write of `m_rc` is a plain store through
+  `lean_internal_set_rc`, which the patch makes atomic: fresh objects through
   `lean_set_st_header` or `lean_set_non_heap_header` (`io.cpp`,
   `sharecommon.cpp`, `compact.cpp`) or `lean_set_task_header`
   (`object.cpp:1229`), and already-created single-threaded objects
@@ -444,7 +447,8 @@ orig: one check, then a check-free loop      patched: a check in every iteration
 
 AArch64 (clang 23) and clang 15 behave the same way on `f_fill64`.
 GCC 11 goes further with the original header: it hoists the check and
-vectorises the store loop with SSE2; with the patch it emits the same
+vectorises the store loop with 128-bit SIMD (using SSE3 and SSE4.1
+instructions, which the host GCC's default target allows); with the patch it emits the same
 scalar loop with a check per iteration. The byte loop `f_fill8`
 differs by compiler: clang 23 hoists the original's check there too,
 but clang 15 and GCC 11 already check the count in every iteration
@@ -452,14 +456,17 @@ with the original header (a byte store may alias `m_rc`), so for them
 the check stays where it was; the patch only splits its
 `cmpl $1, (reg)` into a `movl` and a register compare. The regression is about the 64-bit
 `usetUInt64LE` stores that `lean_unaligned_uint64` was introduced for. Clang 23 also vectorises the original's
-loop in the compiled Lean `bytes` benchmark below (its `l_fill64` and
-boxed wrapper), and cannot vectorise the patched one.
-The Lean loop that matters is the digit loop of the
-new Lean-implemented big numbers (`Init.Data.Nat.Big`, for example
-`BigNat.addLoop`, whose `BigNat.set` is `usetUInt64LE`). Compiled
-against the original header, its loop body has no load of `m_rc`;
-against the patched one it has a load, a compare and a branch per digit
-(measured below).
+loop in the compiled Lean `bytes` benchmark below (the timed path is
+`l_fill64___redArg`, which clang inlines into the specialised `forIn`
+loop of `main`), and cannot vectorise the patched one.
+The Lean loops this matters for are digit loops of the new
+Lean-implemented big numbers (`Init.Data.Nat.Big`) whose baseline
+hoists the check, such as `BigNat.addLoop`, whose `BigNat.set` is
+`usetUInt64LE`. Compiled against the original header, its loop body
+has no load of `m_rc`; against the patched one it has a load, a compare
+and a branch per digit (measured below). Not every digit loop hoists
+it today: the toolchain's own `divNLoop`, for example, already checks
+the quotient buffer's count inside its outer loop.
 
 Ways to keep the hoisting, none of them tried here: an unchecked
 `uset` variant that the digit loops call after one exclusivity check
@@ -535,39 +542,42 @@ against each header:
 
 Every run alternates which build goes first; 7 runs of each benchmark
 with each header. `bigadd`'s row is from a second set of 7 runs, after
-fixing the benchmark: its first version read a digit of each sum after
+fixing the benchmark: its first version read a checksum byte of each sum after
 `BigNat.take`, which made `take` copy the result every iteration
 (0.745 s against 0.876 s, +18%, in the first set). Wall time and
 user+system CPU are for the whole
 process (the micro rows report the driver's own elapsed time divided by the
 number of inc+dec pairs each thread runs, so with T threads it is not
-the inverse of aggregate throughput).
+the inverse of aggregate throughput). The driver's clock starts when
+it returns from the start barrier, after the workers are released, and
+stops after joining them, so these rows are controls for comparing the
+two builds, not exact per-pair costs.
 
 **Hardware and conditions.** AMD EPYC 9R14 (Zen 4), 2 sockets of 96
 cores, one thread per core, 2 NUMA nodes, 1 MiB L2 per core, a KVM guest
 running Amazon Linux 2023 (kernel 6.12). The host was shared with other
 jobs: the load average was 100-107 throughout (on 192 cores). Runs were
 under `nice`, in a 32 GiB memory-capped scope, with
-`LEAN_NUM_THREADS=8`, not pinned to cores. Treat differences of a few
-percent as noise: the byte-identical `micro-shared-16` row moved by
+`LEAN_NUM_THREADS=8`, not pinned to cores. Differences of a few percent are
+not resolved here: the byte-identical `micro-shared-16` row moved by
 15%.
 
 | Benchmark | Metric | original median [min, max] | patched median [min, max] | change |
 |---|---|---|---|---|
-| `binarytrees` 21 | wall s | 1.198 [1.047, 1.270] | 1.186 [0.946, 1.232] | -1.0% (noise) |
-| `binarytrees` 21 | CPU s | 4.527 [4.306, 5.050] | 4.470 [4.037, 4.842] | -1.3% (noise) |
+| `binarytrees` 21 | wall s | 1.198 [1.047, 1.270] | 1.186 [0.946, 1.232] | -1.0% (not resolved) |
+| `binarytrees` 21 | CPU s | 4.527 [4.306, 5.050] | 4.470 [4.037, 4.842] | -1.3% (not resolved) |
 | `binarytrees.st` 21 | wall s | 3.904 [3.762, 4.180] | 3.904 [3.717, 4.148] | 0.0% |
-| `deriv` 10 | wall s | 1.050 [0.878, 1.289] | 0.993 [0.859, 1.198] | -5.4% (noise) |
-| `rbmap` 2000000 | wall s | 0.691 [0.655, 0.780] | 0.701 [0.676, 0.745] | +1.3% (noise) |
-| `qsort` 400 | wall s | 1.721 [1.644, 1.787] | 1.716 [1.680, 1.794] | -0.3% (noise) |
-| `const_fold` 23 | wall s | 1.751 [1.624, 2.027] | 1.724 [1.601, 2.202] | -1.6% (noise) |
-| `unionfind` 3000000 | wall s | 1.730 [1.636, 2.167] | 1.739 [1.625, 1.936] | +0.6% (noise) |
+| `deriv` 10 | wall s | 1.050 [0.878, 1.289] | 0.993 [0.859, 1.198] | -5.4% (not resolved) |
+| `rbmap` 2000000 | wall s | 0.691 [0.655, 0.780] | 0.701 [0.676, 0.745] | +1.3% (not resolved) |
+| `qsort` 400 | wall s | 1.721 [1.644, 1.787] | 1.716 [1.680, 1.794] | -0.3% (not resolved) |
+| `const_fold` 23 | wall s | 1.751 [1.624, 2.027] | 1.724 [1.601, 2.202] | -1.6% (not resolved) |
+| `unionfind` 3000000 | wall s | 1.730 [1.636, 2.167] | 1.739 [1.625, 1.936] | +0.6% (not resolved) |
 | `bytes` 400000 | wall s | 0.463 [0.460, 0.537] | 1.308 [1.271, 1.430] | **+182%** |
 | `bigadd` 200000 | wall s | 0.617 [0.616, 0.621] | 0.740 [0.739, 0.742] | **+20%** |
-| `mtshare` shared, 8 tasks | wall s | 0.757 [0.525, 0.845] | 0.721 [0.651, 0.797] | -4.8% (noise) |
-| `mtshare` shared, 8 tasks | CPU s | 5.578 [3.950, 6.586] | 5.525 [4.857, 6.101] | -0.9% (noise) |
-| `mtshare` private, 8 tasks | wall s | 0.297 [0.253, 0.379] | 0.289 [0.267, 0.357] | -2.5% (noise) |
-| `mtshare` private, 8 tasks | CPU s | 2.091 [1.872, 2.436] | 2.066 [1.870, 2.389] | -1.2% (noise) |
+| `mtshare` shared, 8 tasks | wall s | 0.757 [0.525, 0.845] | 0.721 [0.651, 0.797] | -4.8% (not resolved) |
+| `mtshare` shared, 8 tasks | CPU s | 5.578 [3.950, 6.586] | 5.525 [4.857, 6.101] | -0.9% (not resolved) |
+| `mtshare` private, 8 tasks | wall s | 0.297 [0.253, 0.379] | 0.289 [0.267, 0.357] | -2.5% (not resolved) |
+| `mtshare` private, 8 tasks | CPU s | 2.091 [1.872, 2.436] | 2.066 [1.870, 2.389] | -1.2% (not resolved) |
 | micro `st`, 1 thread (control) | ns/pair | 0.558 [0.542, 0.580] | 0.559 [0.543, 0.628] | identical code |
 | micro `mt`, 1 thread (control) | ns/pair | 4.278 [4.162, 4.960] | 4.378 [4.179, 4.784] | identical code |
 | micro `mt`, 16 threads (control) | ns/pair | 4.468 [4.199, 5.275] | 4.533 [4.187, 5.161] | identical code |
@@ -597,7 +607,7 @@ What the numbers show:
   wall time. That is the whole program: each iteration also allocates
   and zeroes the result (`zeros`), shrinks it in place with
   `BigNat.take` (where `BigNat.add` normalises instead) and reads a
-  checksum digit; the loop alone was not timed. The disassembly shows what changed in the loop: the
+  checksum byte; the loop alone was not timed. The disassembly shows what changed in the loop: the
   original peels the first digit and runs the rest with no load of
   `m_rc`, and the patched loop loads, compares and branches on it for
   every digit.
@@ -608,8 +618,9 @@ What they do not show:
   `lean_dec_ref_cold`, `lean_del_core` and `Init`'s big-number code
   were the toolchain's in both builds. In particular `Nat` arithmetic
   on big numbers in a real program calls `Init`'s precompiled digit
-  loops. Rebuilt with the patch, those loops would lose the hoisted
-  check as the `bigadd` copy does (a prediction from codegen); how
+  loops. Rebuilt with the patch, the addition loop, and any other
+  digit loop whose baseline hoists the check, would lose it as the
+  `bigadd` copy does (a prediction from codegen); how
   much that costs real `Nat` arithmetic was not measured, and need not
   be `bigadd`'s 20%: `Nat` addition also boxes, normalises and
   dispatches, and multiplication and division have their own loops.
@@ -674,11 +685,12 @@ to whatever is run: it is where the measurements above predict a cost.
 | `libleanshared.so` text size | not run | not run | |
 
 Expectation: within noise, except for code dominated by `ByteArray`
-update loops, the big-number digit loops above all, where the
+update loops whose check the original header lets the compiler
+hoist, such as the big-number addition loop, where the
 `bigadd` program above, built around a copy of the digit-addition loop,
 was 20% slower as a whole, and the vectorisable `bytes` loop 2.8x.
 The draft should not go upstream claiming "no measurable cost"
-unless the digit loops are changed to keep the check out of the loop
+unless those loops are changed to keep the check out of the loop
 (see *Codegen comparison*).
 
 ## Appendix: benchmark sources
@@ -777,7 +789,7 @@ partial def go (a b : BigNat) (k : USize) (reps : Nat) (acc : UInt64) : UInt64 :
   if hab : b.n ≤ a.n then
     if h2 : (a.n + 1) * 8 ≤ maxBytes then
       let c := Bench.addCore a b hab h2
-      -- Read the checksum digit first, so that `c` is exclusive again by the time `take` shrinks it
+      -- Read the checksum byte first, so that `c` is exclusive again by the time `take` shrinks it
       -- in place (reading it afterwards would make `take` copy the 32 KiB result).
       let acc := acc + c.bytes[8 * (reps % digits)]!.toUInt64
       if hk : k.toNat ≤ c.n then go (c.take k hk) b k (reps - 1) acc
@@ -800,7 +812,8 @@ def main (xs : List String) : IO Unit := do
 /-! Multi-threaded RC traffic: `T` tasks share one array of boxed values, so the array and its
 elements are marked multi-threaded when the closures are spawned. Each task repeatedly copies
 the elements into a fresh list (an atomic increment per element) and drops it (an atomic
-decrement per element through `lean_dec_ref_cold`). With `shared = false` each task gets its own
+decrement per element in the runtime's child `dec`, once `lean_dec_ref_cold` starts freeing the
+list). With `shared = false` each task gets its own
 array, also multi-threaded, so the atomics are uncontended. -/
 
 structure Box where
