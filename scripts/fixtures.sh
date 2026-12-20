@@ -598,7 +598,7 @@ mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.
 # Milestone 3: mi_malloc returning an unaligned block, a block over a
 # live one (the 7-byte request at the 1-byte one's address), a null
 # return that changed the frame, a call that freed, a zero-size block
-# with no extent, and a block smaller than requested; mi_free_size of a
+# smaller than its reserved extent (miMallocExtent 0), and a block smaller than requested; mi_free_size of a
 # raw block with another size, a raw block's free that frees a
 # neighbour too, leaves the block in use, or writes a neighbour; a
 # heartbeat that writes the frame; a panic that returns; lean_inc of an
@@ -754,7 +754,7 @@ mallocalign|malloc 18: not at an object address
 mallocoverlap|malloc 7: the block overlaps a live one
 mallocnull|malloc ffffffffffffffff: the frame changed
 mallocfree|malloc 18: 1 frees
-malloczero|malloc 0: a zero-size block with no extent
+malloczero|malloc 0: usable size 0
 mallocsmall|malloc 18: usable size 1
 mifreesize|mifree s 18: frees 0.20, model 0.18
 mifreetwice|mifree f 18: frees 0.-,1.-, model 0.-

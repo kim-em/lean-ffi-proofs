@@ -443,6 +443,34 @@ theorem AllocView.wf_empty (rd : ByteReader) : (AllocView.ofHeap .empty).WF rd :
   ⟨encodes_empty rd, List.nodup_nil, fun _ h => by simp [AllocView.ofHeap] at h,
     List.nodup_nil, fun _ h => by simp [AllocView.ofHeap] at h⟩
 
+/-- A reservation keeps the view consistent: it is an allocation in an
+environment where every range counts as fresh. -/
+theorem AllocView.WF.reserved {V V' : AllocView} {rd rd' : ByteReader} {n p : Nat}
+    (hV : V.WF rd) (h : V.Reserved rd n p V' rd') : V'.WF rd' :=
+  let ⟨hn, hok, hap, hV', hw⟩ := h
+  hV.allocated (E := ⟨fun _ _ => True⟩) ⟨hn, trivial, hok, hap, hV', hw⟩
+
+/-- `mi_malloc` keeps the view consistent, on its null return too. -/
+theorem AllocView.WF.miMalloc {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {sz p : Nat} (hV : V.WF rd) (h : MiMalloc E sz V rd (.ok (p, V', rd'))) : V'.WF rd' := by
+  rcases h with ⟨-, rfl, rfl⟩ | ⟨-, h⟩ | ⟨-, h⟩
+  · exact hV
+  · exact hV.allocated h
+  · exact hV.reserved h
+
+/-- `mi_malloc(0)` has a non-null return from the empty view, in any
+environment: a pending block of mimalloc's smallest size, reserved, not
+fresh storage, which `mi_free_size` frees with size 0. -/
+theorem miMalloc_zero_satisfiable (E : RuntimeEnv) (rd : ByteReader) :
+    ∃ V', MiMalloc E 0 (.ofHeap .empty) rd (.ok (8, V', rd)) ∧
+      V'.pending = [(8, Layout.miMinBlock)] ∧
+      MiFreePre V' (fun _ => 0) (fun _ => 0) 8 (some 0) := by
+  refine ⟨_, .inr (.inr ⟨rfl, by decide, ⟨by decide, by decide, ?_⟩, ?_, rfl, fun _ _ => rfl⟩), rfl,
+    .inl ⟨Layout.miMinBlock, by simp [miMallocExtent], fun m hm => by cases hm; rfl⟩⟩
+  · simp [addrSpace, miMallocExtent, Layout.miMinBlock]
+  · exact ⟨fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap],
+      by simp [AllocView.ofHeap]⟩
+
 /-- The contracts are satisfiable together: from the empty view, a
 `lean_alloc_ctor(1, 1, 0)` return, a written field and publishing give a
 consistent view whose object at 8 represents `some k`, for any small `k`. -/

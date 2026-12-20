@@ -149,6 +149,9 @@ CHECK(LEAN_RC_STUCK_ST, LOM_rcStuckSt, "lean.h:716 LEAN_RC_STUCK_ST");
     static const char *const not_lean_h_##n __attribute__((unused)) = "<<NOT_LEAN_H" #n ">>";
 NOT_LEAN_H(LOM_bigDigitBytes)
 NOT_LEAN_H(LOM_bigMaxBytes)
+/* mimalloc's smallest block is its sources' (src/alloc/page-queue.c),
+   not a macro of any header lean.h includes (Layout.lean). */
+NOT_LEAN_H(LOM_miMinBlock)
 
 /* The byte of `o`'s header at `off` (after a store through the struct). */
 static unsigned byte_at(const lean_object *o, unsigned long long off) {
