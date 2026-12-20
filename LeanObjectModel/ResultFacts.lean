@@ -27,19 +27,23 @@ references (PLAN.md, milestone 3: small `Nat` and `Option` results,
   increment of live objects produces the references it adds, consumes
   none and keeps every object's shape (`SameShape`, so every local
   representation survives it). These, and the constructor balances
-  below, need only a finite support of the heap, not sound counts, so
-  they also apply to a state with an edge still awaiting its increment;
+  below, need only a consistent view (which gives a finite support,
+  `Encodes.support`), not sound counts, so they also apply to a state
+  with an edge still awaiting its increment;
 - `AllocView.WF.ctorResult_rcBalanced`: a constructor result
   (`lean_alloc_ctor`, its fields written, published) is balanced,
   producing the reference to it and consuming the references its fields
   hold, and keeps the shape of every object of the input. That is count
   arithmetic only: that the caller held those references is
   `AllocView.WF.ctorResult_rcSoundMT`'s premise, under which the counts
-  stay sound;
+  stay sound (and `AllocView.WF.ctorResult_rcSound`, for milestone 3's
+  `RCSound`, which bounds only single-threaded counts);
 - `ctorResult_of_inc_rcBalanced`: when each field is first incremented
   (`lean_inc` of a borrowed child, `IncEach`), the constructor result
   only produces its own reference, and the counts stay sound
-  (`ctorResult_of_inc_rcSoundMT`).
+  (`ctorResult_of_inc_rcSoundMT`, `ctorResult_of_inc_rcSound`);
+- `RCSound.of_rcBalanced`: `RCSound` survives a balanced step, as
+  `RCSoundMT.of_rcBalanced` does.
 -/
 @[expose] public section
 
@@ -146,6 +150,16 @@ theorem RCSoundMT.support {H : LeanHeap} {ext : Nat → Nat} (hS : RCSoundMT H e
     ∃ S, Support H S :=
   let ⟨S, hS, _⟩ := hS; ⟨S, hS⟩
 
+/-- An encoded heap has a finite support: every object is at an address
+below `addrSpace`. -/
+theorem Encodes.support {H : LeanHeap} {rd : ByteReader} (hE : Encodes H rd) :
+    ∃ S, Support H S := by
+  refine ⟨List.range addrSpace, List.nodup_range, fun a ha => ?_⟩
+  obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp ha
+  have hok := (hE.objAt ho).1
+  have := Obj.extent_ge (hE.objAt ho).2.1
+  exact List.mem_range.mpr (by have := hok.2.2; omega)
+
 /-- `RCBalanced` for a step that frees and creates nothing, from a finite
 support alone: each count moves by the produced references less the
 consumed ones. -/
@@ -174,13 +188,13 @@ theorem rcBalanced_of_reshape_nil {H H' : LeanHeap} {consumed produced : Nat →
 and consuming none; it keeps every object's shape and changes nothing
 but `a`. -/
 theorem IncRefN.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {a n : Nat}
-    (hV : V.WF rd) (hSup : ∃ S, Support V.heap S) (h : IncRefN a n V rd (.ok (V', rd'))) :
+    (hV : V.WF rd) (h : IncRefN a n V rd (.ok (V', rd'))) :
     RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if c = a then n else 0) ∧
       (∀ c, SameShape V.heap V'.heap c) ∧ Reshape V.heap V'.heap [] [] ∧
       FrameOK V.heap V'.heap (· = a) := by
   obtain ⟨o, ho, rfl, -, -⟩ := h
   have hr := Obj.rcRange (hV.1.objAt ho).2.1
-  refine ⟨rcBalanced_of_reshape_nil hSup (Reshape.ofShape (setRc_shape _ _ _))
+  refine ⟨rcBalanced_of_reshape_nil hV.1.support (Reshape.ofShape (setRc_shape _ _ _))
     (fun c o₁ o₂ h1 h2 => ?_), setRc_sameShape _ _ _, Reshape.ofShape (setRc_shape _ _ _),
     fun c hc => .inl ?_⟩
   · simp only [LeanHeap.setRc] at h2
@@ -195,7 +209,7 @@ theorem IncRefN.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {a n : Nat}
 an object (nothing for a tagged scalar), and keeps every object's
 shape. -/
 theorem Inc.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {w : Nat}
-    (hV : V.WF rd) (hSup : ∃ S, Support V.heap S) (h : Inc w V rd (.ok (V', rd'))) :
+    (hV : V.WF rd) (h : Inc w V rd (.ok (V', rd'))) :
     RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if c = w ∧ ¬ IsScalar w then 1 else 0) ∧
       (∀ c, SameShape V.heap V'.heap c) ∧ Reshape V.heap V'.heap [] [] ∧
       FrameOK V.heap V'.heap (· = w) := by
@@ -203,7 +217,7 @@ theorem Inc.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {w : Nat}
   split at h
   · next hs =>
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨rcBalanced_of_reshape_nil hSup (Reshape.ofShape fun _ => rfl)
+    refine ⟨rcBalanced_of_reshape_nil hV.1.support (Reshape.ofShape fun _ => rfl)
       (fun c o₁ o₂ h1 h2 => ?_), fun _ => rfl, Reshape.ofShape fun _ => rfl, frameOK_refl _ _⟩
     rw [h1] at h2; cases h2
     simpa [hs] using countStep_refl (rcKind o₁.1.rc)
@@ -211,20 +225,20 @@ theorem Inc.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {w : Nat}
     have e : (fun c => if c = w ∧ ¬ IsScalar w then 1 else 0) = fun c => if c = w then 1 else 0 :=
       funext fun c => by simp [hs]
     rw [e]
-    exact IncRefN.rcBalanced (n := 1) hV hSup h
+    exact IncRefN.rcBalanced (n := 1) hV h
 
 /-- `lean_inc` of each of the references `ws` (`IncEach`) is balanced,
 producing those to live objects (a word of `ws` with no object is not
 incremented), and keeps every object's shape. -/
 theorem IncEach.rcBalanced {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
-    (hV : V.WF rd) (hSup : ∃ S, Support V.heap S) (h : IncEach ws V rd V' rd') :
+    (hV : V.WF rd) (h : IncEach ws V rd V' rd') :
     RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if (V.heap c).isSome then ws.count c else 0) ∧
       (∀ c, SameShape V.heap V'.heap c) ∧ Reshape V.heap V'.heap [] [] := by
   obtain ⟨rfl, -, -⟩ := h
   have hsh : ∀ c, ((V.heap c).map fun o => (o.1.tag, o.1.other, o.2.refs)) =
       (((V.heap c).map fun o => (({ o.1 with rc := incIter o.1.rc (ws.count c) } : ObjHdr), o.2)).map
         fun o => (o.1.tag, o.1.other, o.2.refs)) := fun c => by cases V.heap c <;> rfl
-  refine ⟨rcBalanced_of_reshape_nil hSup (Reshape.ofShape hsh) (fun c o₁ o₂ h1 h2 => ?_),
+  refine ⟨rcBalanced_of_reshape_nil hV.1.support (Reshape.ofShape hsh) (fun c o₁ o₂ h1 h2 => ?_),
     fun c => by unfold SameShape; rcases hc : V.heap c with _ | o <;> simp [hc],
     Reshape.ofShape hsh⟩
   simp only [h1, Option.map_some, Option.some.injEq] at h2; subst h2
@@ -321,7 +335,7 @@ its fields hold, which move into it. This is count arithmetic: that the
 caller held the consumed references is the premise of
 `AllocView.WF.ctorResult_rcSoundMT`. -/
 theorem AllocView.WF.ctorResult_rcBalanced {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {p tag : Nat} {fields : List Nat} (hV : V.WF rd) (hSup : ∃ S, Support V.heap S)
+    {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
     (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
     RCBalanced V.heap (V'.publish p (ctorObj tag fields)).heap
@@ -340,7 +354,7 @@ theorem AllocView.WF.ctorResult_rcBalanced {E : RuntimeEnv} {V V' : AllocView} {
       fun c _ hc => by
         simp only [List.mem_singleton] at hc
         rw [hH]; simp only [hc, ite_false]⟩
-  refine ⟨rcBalanced_of_reshape_new hSup hV.1.2.1 hR (fun c o₁ o₂ h1 h2 => ?_)
+  refine ⟨rcBalanced_of_reshape_new hV.1.support hV.1.2.1 hR (fun c o₁ o₂ h1 h2 => ?_)
     (fun c hc => ?_), fun c hc => ?_, hR⟩
   · have hcp : c ≠ p := fun e => by subst e; rw [hp] at h1; cases h1
     rw [hH] at h2; simp only [hcp, ite_false, h1, Option.some.injEq] at h2; subst h2
@@ -358,7 +372,7 @@ fields written and the object published: balanced, producing only the
 reference to the new object, and consuming nothing. -/
 theorem ctorResult_of_inc_rcBalanced {E : RuntimeEnv} {V V₁ V' : AllocView}
     {rd rd₁ rd' : ByteReader} {p tag : Nat} {fields : List Nat}
-    (hV : V.WF rd) (hSup : ∃ S, Support V.heap S)
+    (hV : V.WF rd)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
@@ -386,7 +400,7 @@ theorem ctorResult_of_inc_rcBalanced {E : RuntimeEnv} {V V₁ V' : AllocView}
         simp only [List.mem_singleton] at hc
         rw [hH]; simp only [hc, ite_false]
         cases V.heap c <;> rfl⟩
-  refine ⟨rcBalanced_of_reshape_new hSup hV.1.2.1 hR (fun c o₁ o₂ h1 h2 => ?_)
+  refine ⟨rcBalanced_of_reshape_new hV.1.support hV.1.2.1 hR (fun c o₁ o₂ h1 h2 => ?_)
     (fun c hc => ?_), fun c hc => ?_, hR⟩
   · have hcp : c ≠ p := fun e => by subst e; rw [hp] at h1; cases h1
     rw [hH] at h2; simp only [hcp, ite_false, h1, Option.map_some, Option.some.injEq] at h2
@@ -411,7 +425,7 @@ theorem AllocView.WF.ctorResult_rcSoundMT {E : RuntimeEnv} {V V' : AllocView}
     (hown : ∀ c, (ctorObj tag fields).2.refs.count c ≤ ext c) :
     RCSoundMT (V'.publish p (ctorObj tag fields)).heap fun c =>
       (if V.heap c = none then 0 else ext c - (ctorObj tag fields).2.refs.count c) + single p c :=
-  RCSoundMT.of_rcBalanced hS (hV.ctorResult_rcBalanced hS.support ha hfs).1 hown
+  RCSoundMT.of_rcBalanced hS (hV.ctorResult_rcBalanced ha hfs).1 hown
 
 /-- A constructor result whose fields are borrowed children, each
 incremented first, keeps the counts sound: the references held outside
@@ -424,7 +438,63 @@ theorem ctorResult_of_inc_rcSoundMT {E : RuntimeEnv} {V V₁ V' : AllocView}
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
     RCSoundMT (V'.publish p (ctorObj tag fields)).heap fun c =>
       (if V.heap c = none then 0 else ext c) + single p c := by
-  have := RCSoundMT.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hS.support hinc ha hfs).1
+  have := RCSoundMT.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hinc ha hfs).1
+    (fun _ => Nat.zero_le _)
+  simpa using this
+
+/-! ## `RCSound` across a balanced step -/
+
+/-- A count step that ends single-threaded starts single-threaded, and
+moves exactly. -/
+theorem CountStep.st {k : RcKind} {d : Int} {n' : Nat} (h : CountStep k (.st n') d) :
+    ∃ n, k = .st n ∧ (n' : Int) = n + d := by
+  cases k <;> simp_all [CountStep]
+
+/-- `RCSound` (milestone 3's form, on single-threaded counts) survives a
+balanced step: the references held outside the heap lose the consumed
+ones and gain the produced ones. -/
+theorem RCSound.of_rcBalanced {H H' : LeanHeap} {ext consumed produced : Nat → Nat}
+    (hS : RCSound H ext) (hB : RCBalanced H H' consumed produced)
+    (hc : ∀ x, consumed x ≤ ext x) :
+    RCSound H' (fun x => (if H x = none then 0 else ext x - consumed x) + produced x) := by
+  obtain ⟨T, hT, hb⟩ := hS
+  obtain ⟨S, S', hS, hS', hsurv, -, hnew⟩ := hB
+  refine ⟨S', hS', fun a o' n h' hn => ?_⟩
+  cases h : H a with
+  | none =>
+    obtain ⟨hk, -⟩ := hnew a o' h h'
+    rw [hk] at hn; cases hn
+    simp only [h, ite_true]; omega
+  | some o =>
+    obtain ⟨-, -, hk⟩ := hsurv a o o' h h'
+    rw [hn] at hk
+    obtain ⟨m, hm, he⟩ := hk.st
+    have := hb a o m h hm
+    rw [edgesFrom_support hT hS] at this
+    have := hc a
+    simp only [h, reduceCtorEq, ite_false]
+    omega
+
+/-- `AllocView.WF.ctorResult_rcSoundMT` for `RCSound`. -/
+theorem AllocView.WF.ctorResult_rcSound {E : RuntimeEnv} {V V' : AllocView}
+    {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
+    (hS : RCSound V.heap ext) (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
+    (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f)
+    (hown : ∀ c, (ctorObj tag fields).2.refs.count c ≤ ext c) :
+    RCSound (V'.publish p (ctorObj tag fields)).heap fun c =>
+      (if V.heap c = none then 0 else ext c - (ctorObj tag fields).2.refs.count c) + single p c :=
+  RCSound.of_rcBalanced hS (hV.ctorResult_rcBalanced ha hfs).1 hown
+
+/-- `ctorResult_of_inc_rcSoundMT` for `RCSound`. -/
+theorem ctorResult_of_inc_rcSound {E : RuntimeEnv} {V V₁ V' : AllocView}
+    {rd rd₁ rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat}
+    (hV : V.WF rd) (hS : RCSound V.heap ext)
+    (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
+    (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
+    (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
+    RCSound (V'.publish p (ctorObj tag fields)).heap fun c =>
+      (if V.heap c = none then 0 else ext c) + single p c := by
+  have := RCSound.of_rcBalanced hS (ctorResult_of_inc_rcBalanced hV hinc ha hfs).1
     (fun _ => Nat.zero_le _)
   simpa using this
 
