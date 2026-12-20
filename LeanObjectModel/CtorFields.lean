@@ -122,7 +122,8 @@ theorem ValueAt.ctor_addr {P : LeanHeap → List Nat → List UInt8 → Prop}
   let ⟨H, hV, h⟩ := h
   let ⟨_, _, _, _, _, _, _, hok, _⟩ := (hb H h).footprintView hV .self; hok
 
-/-- A word read at `p` is an object, not a tagged scalar. -/
+/-- The word `p` itself (the pointer, not a word loaded from address
+`p`, which would be the header) is an object, not a tagged scalar. -/
 theorem ValueAt.ctor_not_scalar {P : LeanHeap → List Nat → List UInt8 → Prop}
     (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[view] x) :
     ¬ IsScalar p :=

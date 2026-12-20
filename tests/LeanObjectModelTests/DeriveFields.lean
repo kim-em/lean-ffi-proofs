@@ -385,6 +385,14 @@ run_meta do
   if env.contains `LeanObjectModelDeriveFieldsTests.NoLocal.leanLocal then
     throwError "unexpected NoLocal.leanLocal"
 
+/-- A wrapper whose field is named `leanLocal`: the instance takes the
+fallback name. -/
+structure WrapLL where
+  leanLocal : Nat
+deriving LeanObjectModel.LeanRepr
+
+example : LeanRepr.Local WrapLL := inferInstance
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

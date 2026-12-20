@@ -99,7 +99,8 @@ each scalar field's `repr` to unfold to a proposition that reads no
 heap (and which, like the update lemmas, takes `[LeanRepr.Local α]` for
 each parameter `α` that a relevant field's type mentions, even where that
 field's own instance does not need it); and, for a structure,
-`T.leanSet_f` for each object
+`T.leanSet_f` (for a structure with at most `maxSetFields` (32) relevant
+fields, since each proof names every field) for each object
 field `f` no other field's type depends on: overwriting field `f` of an
 unshared object (`Uniq`, `RCSound`, `Ref`) with a word `q` representing
 `v`, other than the object's own address (`q ≠ p`: exclusivity rules out
@@ -372,6 +373,10 @@ def ctorProof (hw hdr objs sc hH ht ho hl hs : TSyntax `term) (cs : Array (TSynt
 constructors (each matches on every constructor). -/
 def maxInvCtors : Nat := 32
 
+/-- Update lemmas are generated for structures with at most this many
+relevant fields (each names every field). -/
+def maxSetFields : Nat := 32
+
 /-- The lemmas for a type of constructor objects (one with a constructor
 holding relevant fields): through a view, each object constructor's tag
 byte and address, and each relevant field's word or bytes; the inversion
@@ -574,8 +579,12 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
           (hH : $Hh $w = some ($hdr, .ctor [$qsT,*] $sc)) (ht : ($hdr).tag = $t) (ho : ($hdr).other = $n)
           (hsc : ($sc).length = $sz) $hyps:bracketedBinder* :
           LeanObjectModel.LeanRepr.boxed $Hh $ctorApp $w := $pf))
-    -- The in-place update of an object field, for a structure.
-    if isStruct then
+    -- The in-place update of an object field, for a structure (each proof
+    -- names every field, so their total size is quadratic: not generated
+    -- beyond `maxSetFields` relevant fields). The conjuncts are taken apart
+    -- once, as `hc0`, `hc1`, ….
+    let hcs : Array Ident := (List.range m).toArray.map fun k => mkIdent (Name.mkSimple s!"hc{k}")
+    if isStruct && m ≤ maxSetFields then
       let objs := mkIdent `objs
       for i in [0:idx] do
         let .object j _ := c.fields[i]! | continue
@@ -585,7 +594,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         let mut pfs : Array (TSyntax `term) := #[]
         for i' in [0:idx] do
           let some k := ci[i']! | continue
-          let proj ← conjProj (← `(hP)) k m
+          let proj : TSyntax `term := ⟨hcs[k]!⟩
           match c.fields[i']! with
           | .erased => pure ()
           | .object j' _ =>
@@ -599,6 +608,11 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         taken := taken.push nSet
         let pf ← ctorProof (← `(hp)) hdr (← `(List.set $objs $(quote j) $qV)) sc
           (← `(LeanObjectModel.CtorObjAt.set_at)) (← `(ht)) (← `(ho)) (← `(by simp [hl])) (← `(hsl)) pfs
+        let hcT : Array (TSyntax `term) := hcs.map (⟨·.raw⟩)
+        let pf ← match hcs.size with
+          | 0 => pure pf
+          | 1 => `(have $(hcs[0]!):ident := hP; $pf)
+          | _ => `(match hP with | ⟨$hcT,*⟩ => $pf)
         opt := opt.push (← `(
           /-- In-place update of an object field: replacing the field's word, in
           an object nothing else refers to (an exclusive object the caller
@@ -718,10 +732,25 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         ⟨fun hag h => $frameRef _ _ hag h⟩))
   return (req, opt)
 
+/-- The `LeanRepr.Local` instance's name for a wrapper or an enumeration:
+`leanLocal`, or `leanLocalIdx` (with `'`s) if that is taken. -/
+def localName (T : Name) : TermElabM String := do
+  let env ← getEnv
+  let taken (n : String) := env.contains (T ++ Name.mkSimple n) ||
+    env.contains (mkPrivateName env (T ++ Name.mkSimple n))
+  if !taken "leanLocal" then return "leanLocal"
+  let mut n := "leanLocalIdx"
+  for _ in [0:64] do
+    if !taken n then break
+    n := n ++ "'"
+  return n
+
 register_option deriving.leanRepr.local : Bool := {
   defValue := true
   descr := "whether `deriving LeanRepr` adds the `LeanRepr.Local` instance (`T.leanLocal`) \
-    when its proof elaborates; the lemmas, `T.leanFrame` included, are generated either way"
+    when its proof elaborates; the lemmas are generated either way, and so is `T.leanFrame` \
+    (the instance's proof) for a type of constructor objects (a wrapper's or an \
+    enumeration's proof is inline in the instance)"
 }
 
 /-- The commands for one inductive type: the required ones (the
@@ -796,7 +825,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
       let mkOpt : TermElabM (Array Command) := do
         let localB ← localB
         if !localOn then return #[]
-        return #[← `(instance $(root "leanLocal"):ident $(implicits ++ reprB ++ localB):bracketedBinder* :
+        return #[← `(instance $(root (← localName T)):ident $(implicits ++ reprB ++ localB):bracketedBinder* :
             LeanObjectModel.LeanRepr.Local $tApp :=
           ⟨fun {_ _ x _} hag h => match x, h with
             | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)]
@@ -831,7 +860,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
       let mkOpt : TermElabM (Array Command) := do
         if !localOn then return #[]
-        return #[← `(instance $(root "leanLocal"):ident $(implicits ++ reprB):bracketedBinder* :
+        return #[← `(instance $(root (← localName T)):ident $(implicits ++ reprB):bracketedBinder* :
             LeanObjectModel.LeanRepr.Local $tApp :=
           ⟨fun _ h => h⟩)]
       return (#[cidxDef, inst, dec], mkOpt)
