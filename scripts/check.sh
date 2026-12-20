@@ -5,6 +5,8 @@
 # - the library, the `deriving LeanRepr` handler and the tests;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
+# - the agreement of the RC predicates with Lean's own RC model
+#   (`rcagree`), and its self-test on mutated package primitives;
 # - the runtime fixtures;
 # - the layout check of `Layout` against lean.h, per compiler, and its
 #   self-test;
@@ -33,6 +35,34 @@ for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImpl
   grep -q "AuditProbe.$n:" <<<"$out" || { echo "self-test: $n not reported"; echo "$out"; exit 1; }
 done
 echo "self-test: the axiom check rejects every probe"
+lake build rcagree
+lake exe rcagree
+nmut=0
+mutations=$(lake exe rcagree --list-mutations)
+for m in cold-sticky mt-dec inc-wrap del-skip del-dedup del-reach; do
+  grep -q "^$m " <<<"$mutations" || { echo "self-test: rcagree lists no mutation $m"; exit 1; }
+done
+while read -r m steps; do
+  if out=$(lake exe rcagree --mutate "$m"); then
+    echo "self-test: rcagree accepted the mutation $m"; exit 1
+  fi
+  # each witness's disagreement, named here independently of the executable
+  case $m in
+    cold-sticky) want="node 0 count -1610612735, the model -1610612736" ;;
+    mt-dec) want="node 0 count -4, the model -2" ;;
+    inc-wrap) want="node 0 count -2147483644, the model -2147418112" ;;
+    del-skip) want="node 1 count 2, the model 1" ;;
+    del-dedup) want="node 1 count 3, the model 1" ;;
+    del-reach) want="the package frees \[0, 1, 2\], the model \[0\]" ;;
+    *) echo "self-test: no witness for the mutation $m"; exit 1 ;;
+  esac
+  grep -q "^witness: $m detected: .*$want" <<<"$out" ||
+    { echo "self-test: the witness of the mutation $m did not detect it"; echo "$out"; exit 1; }
+  grep -Eq "^lean: step [0-9]+ RCAgree\.Step\.($steps) " <<<"$out" ||
+    { echo "self-test: the mutation $m disagreed with the model on no $steps step"; echo "$out"; exit 1; }
+  nmut=$((nmut + 1))
+done <<<"$mutations"
+echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations, on its witness and on generated steps"
 scripts/fixtures.sh
 scripts/layout-check.sh
 scripts/audit-selftest.sh

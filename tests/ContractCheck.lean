@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
+import LeanObjectModelTests.RCChecks
 
 /-!
 # The contract check (PLAN.md, *Testing*)
@@ -30,7 +31,7 @@ and `lean_task_get` of a completed task against `ThunkGet` and
 `TaskGet`.
 -/
 
-open LeanObjectModel
+open LeanObjectModel RCChecks
 
 def hexVal (s : String) : Option Nat :=
   if s.isEmpty then none else
@@ -45,9 +46,6 @@ def hexBytes (s : String) : Option (List UInt8) :=
     (hexVal ((s.drop (2 * i)).take 2).toString).map UInt8.ofNat
 
 /-! ## Graphs, deletions and copies -/
-
-/-- The model address of node `i` of a record. -/
-def nodeAddr (i : Nat) : Nat := 4096 * (i + 1)
 
 /-- A field: `nI` node `I`, `sW` the tagged scalar `W`. -/
 def parseField (s : String) : Option Nat :=
@@ -98,154 +96,9 @@ def freeSize (o : Obj) : Option Nat :=
 
 /-! ## RC accounting on observed heaps
 
-PLAN.md's *Testing* asks that `RCSound` and the `lean_dec_ref_cold`
-contract agree with the RC model. Here the heaps before and after each
-recorded drop and increment (the `del` and `rcrun` records) are checked
-against `RCSoundMT` and `RCBalanced` themselves: `rcSoundMTB` and
-`rcBalancedB` are Boolean checks over a heap's support, and
-`rcSoundMT_of_B` and `rcBalanced_of_B` prove that passing them gives the
-package's predicates. -/
-
-instance (k k' : RcKind) (d : Int) : Decidable (CountStep k k' d) := by
-  unfold CountStep; split <;> infer_instance
-
-/-- A finite heap's addresses are its support. -/
-theorem support_ofList {l : List (Nat × Obj)} (h : (l.map (·.1)).Nodup) :
-    Support (LeanHeap.ofList l) (l.map (·.1)) := by
-  refine ⟨h, fun a ha => ?_⟩
-  induction l with
-  | nil => simp [LeanHeap.ofList_nil_apply] at ha
-  | cons p l ih =>
-    obtain ⟨b, o⟩ := p
-    rw [LeanHeap.ofList_cons_apply] at ha
-    by_cases hab : a = b
-    · simp [hab]
-    · simp only [hab, ite_false] at ha
-      simp only [List.map_cons, List.nodup_cons] at h
-      exact List.mem_cons_of_mem _ (ih h.2 ha)
-
-/-- `RCSoundMT`'s bound at every address of `S`. -/
-def rcSoundMTB (H : LeanHeap) (S : List Nat) (ext : Nat → Nat) : Bool :=
-  S.all fun a => match H a with
-    | some o => match (rcKind o.1.rc).logical with
-      | some n => decide (edgesFrom H S a + ext a ≤ n)
-      | none => true
-    | none => true
-
-theorem rcSoundMT_of_B {H : LeanHeap} {S : List Nat} {ext : Nat → Nat} (hS : Support H S)
-    (h : rcSoundMTB H S ext = true) : RCSoundMT H ext := by
-  refine ⟨S, hS, fun a o n ha hn => ?_⟩
-  have := List.all_eq_true.1 h a (hS.2 a (by simp [ha]))
-  simpa [ha, hn] using this
-
-/-- Each object of `F`, in order, is consumed or referred to by an
-object before it (or in `seen`). -/
-def closedB (H : LeanHeap) (consumed : Nat → Nat) : List Nat → List Nat → Bool
-  | _, [] => true
-  | seen, c :: cs =>
-    (decide (0 < consumed c) || seen.any fun b => (H b).any fun o => decide (c ∈ o.2.refs)) &&
-      closedB H consumed (c :: seen) cs
-
-theorem closure_of_closedB {H : LeanHeap} {consumed : Nat → Nat} :
-    ∀ {seen F : List Nat}, (∀ b ∈ seen, DeletionClosure H consumed b) →
-      closedB H consumed seen F = true → ∀ c ∈ F, DeletionClosure H consumed c
-  | _, [], _, _, _, hc => absurd hc List.not_mem_nil
-  | seen, c :: cs, hs, h, d, hd => by
-    simp only [closedB, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
-      List.any_eq_true] at h
-    obtain ⟨h1, h2⟩ := h
-    have hc : DeletionClosure H consumed c := by
-      rcases h1 with h1 | ⟨b, hb, hob⟩
-      · exact .root h1
-      · cases ho : H b with
-        | none => simp [ho] at hob
-        | some o =>
-          simp only [ho, Option.any_some, decide_eq_true_eq] at hob
-          exact .child (hs b hb) ho hob
-    have hrest := closure_of_closedB (seen := c :: seen) (fun b hb => by
-      rcases List.mem_cons.1 hb with rfl | hb
-      · exact hc
-      · exact hs b hb) h2
-    rcases List.mem_cons.1 hd with rfl | hd
-    · exact hc
-    · exact hrest d hd
-
-/-- `RCBalanced`'s three clauses over the supports `S` and `S'`, the
-freed objects listed, in an order `closedB` accepts, in `F`. -/
-def rcBalancedB (H H' : LeanHeap) (S S' : List Nat) (consumed produced : Nat → Nat)
-    (F : List Nat) : Bool :=
-  closedB H consumed [] F &&
-  S.all (fun a => match H a, H' a with
-    | some o, some o' => decide (o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧
-        CountStep (rcKind o.1.rc) (rcKind o'.1.rc)
-          ((edgesFrom H' S' a : Int) - edgesFrom H S a - consumed a + produced a))
-    | some o, none => decide (a ∈ F ∧
-        (rcKind o.1.rc).logical = some (edgesFrom H S a + consumed a) ∧
-        edgesFrom H' S' a = 0 ∧ produced a = 0)
-    | none, _ => true) &&
-  S'.all (fun a => match H a, H' a with
-    | none, some o' =>
-      decide (rcKind o'.1.rc = .st (edgesFrom H' S' a + produced a) ∧ consumed a = 0)
-    | _, _ => true)
-
-theorem rcBalanced_of_B {H H' : LeanHeap} {S S' : List Nat} {consumed produced : Nat → Nat}
-    {F : List Nat} (hS : Support H S) (hS' : Support H' S')
-    (h : rcBalancedB H H' S S' consumed produced F = true) : RCBalanced H H' consumed produced := by
-  simp only [rcBalancedB, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨hc, h1⟩, h2⟩ := h
-  refine ⟨S, S', hS, hS', fun a o o' ha ha' => ?_, fun a o ha ha' => ?_, fun a o' ha ha' => ?_⟩
-  · have := h1 a (hS.2 a (by simp [ha]))
-    simp only [ha, ha', decide_eq_true_eq] at this
-    exact this
-  · have := h1 a (hS.2 a (by simp [ha]))
-    simp only [ha, ha', decide_eq_true_eq] at this
-    exact ⟨closure_of_closedB (by simp) hc a this.1, this.2⟩
-  · have := h2 a (hS'.2 a (by simp [ha']))
-    simp only [ha, ha', decide_eq_true_eq] at this
-    exact this
-
-/-- The heap of the live nodes `(I, o)`, node `I` at `nodeAddr I`, and its
-support. -/
-def nodeHeap (live : List (Nat × Obj)) : LeanHeap × List Nat :=
-  let l := live.map fun (i, o) => (nodeAddr i, o)
-  (LeanHeap.ofList l, l.map (·.1))
-
-/-- The accounting of one recorded step from the live nodes `live` to
-`live'`, with the external references `ext` before and `ext'` after:
-both heaps `RCSoundMT` (by `rcSoundMTB` over their supports, distinct
-by construction: `support_ofList`), and the step `RCBalanced` with the
-step's `consumed` and `produced` (by `rcBalancedB`, the freed nodes in
-the order `F`). -/
-def checkAccounting (what : String) (live live' : List (Nat × Obj)) (ext ext' : Nat → Nat)
-    (consumed produced : Nat → Nat) (F : List Nat) : Option String :=
-  let (H, S) := nodeHeap live
-  let (H', S') := nodeHeap live'
-  if !(decide S.Nodup && decide S'.Nodup) then some s!"{what}: a node listed twice"
-  else if !rcSoundMTB H S ext then some s!"{what}: the heap before is not RCSoundMT"
-  else if !rcSoundMTB H' S' ext' then some s!"{what}: the heap after is not RCSoundMT"
-  else if !rcBalancedB H H' S S' consumed produced F then some s!"{what}: the step is not RCBalanced"
-  else none
-
--- The accounting checks reject: an undercounted child, a count that
--- moves without a reference change, and a freed object nothing consumed
--- or referred to.
-#guard rcSoundMTB (nodeHeap [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))]).1
-  (nodeHeap [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))]).2
-  (fun a => if a = nodeAddr 1 then 1 else 0) == false
-#guard checkAccounting "t" [(0, (⟨2, 0, 0, 0⟩, .ctor [] []))] [(0, (⟨3, 0, 0, 0⟩, .ctor [] []))]
-  (fun _ => 1) (fun _ => 1) (fun _ => 0) (fun _ => 0) [] |>.isSome
-#guard checkAccounting "t" [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] []))]
-  [] (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
-  (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isSome
--- (that one only for reachability: the self-cycle's count is its own edge)
-#guard rcBalancedB (nodeHeap [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] []))]).1
-  (nodeHeap []).1 [nodeAddr 0, nodeAddr 1] [] (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
-  [nodeAddr 0, nodeAddr 1] == false
-#guard closedB (nodeHeap [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] []))]).1
-  (fun a => if a = nodeAddr 0 then 1 else 0) [] [nodeAddr 0, nodeAddr 1] == false
-#guard checkAccounting "t" [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))] []
-  (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
-  (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isNone
+The Boolean checks of `RCSoundMT` and `RCBalanced`, proved to imply them,
+and `checkAccounting`, are in `LeanObjectModelTests.RCChecks`, which
+`tests/RCAgree.lean` uses too. -/
 
 /-- The bytes `bs` at `base`, and nothing else. -/
 def readerAt (base : Nat) (bs : List UInt8) : ByteReader := fun x =>

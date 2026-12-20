@@ -68,3 +68,10 @@ srcDir = "tests"
 name = "layoutheader"
 root = "LayoutHeader"
 srcDir = "tests"
+
+# The agreement of the RC predicates with Lean's own RC model
+# (`scripts/check.sh`).
+[[lean_exe]]
+name = "rcagree"
+root = "RCAgree"
+srcDir = "tests"

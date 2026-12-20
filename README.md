@@ -128,6 +128,9 @@ Run the scripts from a checkout. They find the repository root themselves.
   with its self-test);
 - builds the library, the `deriving LeanRepr` handler and the tests;
 - runs the axiom check (`#check_axioms_under`) and its self-test;
+- runs the agreement check of the RC predicates with Lean's own RC model
+  (`rcagree`, `tests/RCAgree.lean`), and its self-test: a mutated count
+  or deletion primitive must disagree with the model;
 - runs the fixtures and their self-tests;
 - runs the layout check and its self-test (`scripts/layout-check.sh`, below);
 - audits the sources for forbidden constructs, with the audit's self-test.

@@ -8,7 +8,9 @@ import LeanObjectModel
 # The count primitives agree with Lean's own RC model
 
 `RCModel` copies, verbatim apart from `abbrev` → `def` where it does not
-matter, the count functions of Lean's `tests/verif/Verif/runtime/RC.lean`
+matter and without the docstrings and proofs, the count functions,
+the classification of counts, `refCount`, and the runs (`Op`, `run`,
+`runIdeal`, `tracks`) of Lean's `tests/verif/Verif/runtime/RC.lean`
 (leanprover/lean4 at 98f26184b4, identical to v4.38.0-rc1's, whose
 `lean.h` RC code it models). The `#guard`s check that `LeanObjectModel.incRefN` and
 `LeanObjectModel.decRef` agree with them on every count near a threshold and
@@ -61,6 +63,46 @@ abbrev decRef (rc : Int32) : Option Int32 :=
   else if rc != 0 then decRefCold rc
   else some rc
 
+/-! The model's states and runs: its classification of counts, its
+reference count, and its sequences of adjustments against the count that
+cannot overflow (`tests/RCAgree.lean` runs them). -/
+
+abbrev isMt (rc : Int32) : Bool := rc < 0
+abbrev isPersistent (rc : Int32) : Bool := rc == 0
+abbrev isStuck (rc : Int32) : Bool := rc ≤ LEAN_RC_STICKY
+abbrev isStuckSt (rc : Int32) : Bool := rc ≤ LEAN_RC_STUCK_ST
+abbrev isUnstuckMt (rc : Int32) : Bool := isMt rc && !isStuck rc
+abbrev refCount (rc : Int32) : Int64 := if isSt rc then rc.toInt64 else -rc.toInt64
+abbrev refCountNat (rc : Int32) : Nat := (refCount rc).toNatClampNeg
+abbrev isDropStopped (rc : Int32) : Bool := rc ≤ LEAN_RC_STICKY_DROP
+abbrev isNeverFreed (rc : Int32) : Bool := isPersistent rc || isDropStopped rc
+
+inductive Op where
+  | inc (n : USize)
+  | dec
+  deriving DecidableEq
+
+abbrev Op.apply : Op → Int32 → Option Int32
+  | .inc n, rc => some (incRefN rc n)
+  | .dec, rc => decRef rc
+
+abbrev Op.applyIdeal : Op → Nat → Option Nat
+  | .inc n, k => some (k + n.toNat)
+  | .dec, k => if k == 1 then none else some (k - 1)
+
+def run : Option Int32 → List Op → Option Int32
+  | s, [] => s
+  | s, op :: ops => run (s.bind op.apply) ops
+
+def runIdeal : Option Nat → List Op → Option Nat
+  | t, [] => t
+  | t, op :: ops => runIdeal (t.bind op.applyIdeal) ops
+
+abbrev tracks : Option Int32 → Option Nat → Bool
+  | none, t => t.isNone
+  | some rc, none => isNeverFreed rc
+  | some rc, some k => isNeverFreed rc || refCountNat rc == k
+
 end RCModel
 
 namespace RCModelTest
@@ -73,7 +115,8 @@ def counts : List Int32 :=
 
 /-- Increments at and next to the chunk size, and a few large ones. -/
 def incs : List Nat :=
-  [0, 1, 2, 0xffff, 0x10000, 0x10001, 0x20000, 0x7fffffff, 0x80000000, 0xffffffff, 0x123456]
+  [0, 1, 2, 0xffff, 0x10000, 0x10001, 0x20000, 0x7fffffff, 0x80000000, 0xffffffff, 0x123456,
+   0x100000000, 0x100000001]
 
 def incAgrees (rc : Int32) (n : Nat) : Bool :=
   LeanObjectModel.incRefN rc.toInt n == (RCModel.incRefN rc (USize.ofNat n)).toInt
@@ -88,5 +131,28 @@ def coldAgrees (rc : Int32) : Bool :=
   rc == 1 || LeanObjectModel.decRefCold rc.toInt == (RCModel.decRefCold rc).map Int32.toInt
 
 #guard counts.all coldAgrees
+
+end RCModelTest
+
+namespace RCModelTest
+
+/-- `rcKind` classifies a count as Lean's model does: single-threaded,
+persistent, the drop band, frozen and the overflowed single-threaded
+range are `isSt`, `isPersistent`, `isDropStopped` short of `isStuck`,
+`isStuck` short of `isStuckSt`, and `isStuckSt`; a tracked count
+(`RcKind.logical`) is one short of `isNeverFreed`, and it is the model's
+`refCountNat`. -/
+def kindAgrees (rc : Int32) : Bool :=
+  let k := LeanObjectModel.rcKind rc.toInt
+  let n := RCModel.refCountNat rc
+  (k == .st n) == RCModel.isSt rc &&
+  (k == .persistent) == RCModel.isPersistent rc &&
+  (k == .mt n) == (RCModel.isMt rc && !RCModel.isDropStopped rc) &&
+  (k == .mtStickyDrop) == (RCModel.isDropStopped rc && !RCModel.isStuck rc) &&
+  (k == .mtFrozen) == (RCModel.isStuck rc && !RCModel.isStuckSt rc) &&
+  (k == .stuckSt) == RCModel.isStuckSt rc &&
+  k.logical == (if RCModel.isNeverFreed rc then none else some n)
+
+#guard counts.all kindAgrees
 
 end RCModelTest
