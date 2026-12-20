@@ -378,35 +378,45 @@ mutate("applyzero", "apply n - 0 0 1 2 ", zeroargs)
 mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.18", "0.18")))
 # Milestone 3: mi_malloc returning an unaligned block, a block over a
 # live one (the 7-byte request at the 1-byte one's address), a null
-# return that changed the frame, a call that freed, and a zero-size
-# block with no extent; mi_free_size of a raw block with another size,
-# a raw block's free that frees a neighbour too, or writes one; a
+# return that changed the frame, a call that freed, a zero-size block
+# with no extent, and a block smaller than requested; mi_free_size of a
+# raw block with another size, a raw block's free that frees a
+# neighbour too, leaves the block in use, or writes a neighbour; a
 # heartbeat that writes the frame; a panic that returns; lean_inc of an
-# object to a count off by one, or writing past m_rc
+# object to a count off by one, writing past m_rc, or writing the frame
 mutate("mallocalign", "malloc 18 ", field(2, lambda p: "%x" % (int(p, 16) + 4)))
 one = next(l for l in lines if l.startswith("malloc 1 ")).split(" ")[2]
 mutate("mallocoverlap", "malloc 7 ", field(2, lambda p: one))
 mutate("mallocnull", "malloc ffffffffffffffff ", field(5, lambda p: "0"))
 mutate("mallocfree", "malloc 18 ", field(4, lambda p: "1"))
 mutate("malloczero", "malloc 0 ", field(3, lambda p: "0"))
+mutate("mallocsmall", "malloc 18 ", field(3, lambda p: "1"))
 mutate("mifreesize", "mifree s 18 ", field(3, lambda p: "0.20"))
 mutate("mifreetwice", "mifree f 18 ", field(3, lambda p: "0.-,1.-"))
-mutate("mifreeframe", "mifree f 64 ", field(4, lambda p: "0"))
+mutate("mifreelife", "mifree f 18 ", field(4, lambda p: "1.1.1"))
+mutate("mifreeframe", "mifree f 64 ", field(5, lambda p: "0"))
 mutate("heartbeat", "heartbeat 1 ", field(3, lambda p: "0"))
 mutate("panicreturn", "panic oom ", field(2, lambda p: "returned"))
 mutate("incobjrc", "incobj 1 ", field(2, lambda p: "3"))
 mutate("incobjbyte", "incobj 1 ", field(4, flip))
+mutate("incobjframe", "incobj 1 ", field(6, lambda p: "0"))
 # the RC runs: a count after an increment off by one, a cold deletion's
 # frees in field order rather than the worklist's, external references
 # the counts do not cover (only the accounting rejects it), a cycle
 # freed, an increment in the sticky-drop band skipped; and a deletion
 # graph whose survivor is referred to more often than its count (only
 # the accounting rejects it)
-mutate("rcafter", "rcrun c.1.0.n1,t.2.6 ", lambda l: l.replace(" i0/-/0.2,1.2 ", " i0/-/0.3,1.2 "))
-mutate("rcorder", "rcrun c.-1.0.n1.n2,", lambda l: l.replace(" c0/0.-,2.-,1.-/", " c0/0.-,1.-,2.-/"))
+def step(op, g):
+    def f(l):
+        p = l.split(" ")
+        k = next(i for i, t in enumerate(p) if i > 3 and t.startswith(op + "/"))
+        p[k] = g(p[k]); return " ".join(p)
+    return f
+mutate("rcafter", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0:02000000", "/0:03000000")))
+mutate("rcorder", "rcrun c.-1.0.n1.n2,", step("c0", lambda t: t.replace("c0/0.-,2.-,1.-/", "c0/0.-,1.-,2.-/")))
 mutate("rcext", "rcrun c.1.0.n1,t.2.6 ", field(2, lambda p: "0.1,1.2"))
-mutate("rccycle", "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ", lambda l: l.replace(" d0/0.-/1.1,2.1 ", " d0/0.-,1.-,2.-/- "))
-mutate("rcsticky", "rcrun a.1.4.", lambda l: l.replace(" i3/-/0.1,1.2,2.0,3.-1879048188 ", " i3/-/0.1,1.2,2.0,3.-1879048187 "))
+mutate("rccycle", "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ", step("d0", lambda t: "d0/0.-,1.-,2.-/-"))
+mutate("rcsticky", "rcrun a.1.4.", step("i3", lambda t: t.replace(",3:04000090", ",3:05000090")))
 mutate("delacct", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(2, lambda p: p + ".n1"))
 # Milestone 5: a completed thunk's get returning another word, freeing,
 # or changing its value's bytes; a completed task's m_imp set (only
@@ -422,13 +432,45 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     srcbyte srcelem mtelems truncate move numdigit numbool numrc numcap numesz numclaim \
     numalias numnoinc numoprc numcmprc numsticky numzerofree numzeronew numnoops numstickysub numstickymod \
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
-    applyzero applyrefree mallocalign mallocoverlap mallocnull mallocfree malloczero \
-    mifreesize mifreetwice mifreeframe heartbeat panicreturn incobjrc incobjbyte rcafter rcorder \
-    rcext rccycle rcsticky delacct tgetres tgetfree tgetvalue taskimp; do
+    applyzero applyrefree; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
 done
+# Milestones 3 to 5's mutations, each reported with its own diagnostic.
+while IFS='|' read -r m want; do
+  if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1); then
+    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+  grep -qF "contractcheck: $want" <<<"$out" ||
+    { echo "contracts self-test: the $m mutation was not reported as: $want"; exit 1; }
+done <<'MUT'
+mallocalign|malloc 18: not at an object address
+mallocoverlap|malloc 7: the block overlaps a live one
+mallocnull|malloc ffffffffffffffff: the frame changed
+mallocfree|malloc 18: 1 frees
+malloczero|malloc 0: a zero-size block with no extent
+mallocsmall|malloc 18: usable size 1
+mifreesize|mifree s 18: frees 0.20, model 0.18
+mifreetwice|mifree f 18: frees 0.-,1.-, model 0.-
+mifreelife|mifree f 18: in use before, after, neighbours 1.1.1
+mifreeframe|mifree f 64: a neighbour or the frame changed
+heartbeat|heartbeat 1: 0 frees, frame 0
+panicreturn|panic oom: returned
+incobjrc|incobj 1: runtime 3, model 2
+incobjbyte|incobj 1: the bytes after are not the object at count 2
+incobjframe|incobj 1: the frame changed
+rcafter|rcrun i0: node 0 is not ObjAt the model's object
+rcorder|rcrun c0: frees
+rcext|rcrun i0: the heap before is not RCSoundMT
+rccycle|rcrun d0: frees
+rcsticky|rcrun i3: node 3 is not ObjAt the model's object
+delacct|del dec: the heap before is not RCSoundMT
+tgetres|tget t 1: returned s11
+tgetfree|tget t 1: frees 1.-
+tgetvalue|tget t 1: the value changed
+taskimp|taskget s 1: the object is not ObjAt its bytes
+MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_RAWSLOT -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-raw.o"
@@ -455,18 +497,31 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ng" > "$work/contracts-ng.txt"
 if .lake/build/bin/contractcheck "$work/contracts-ng.txt" >/dev/null 2>&1; then
   echo "contracts self-test: apfrees without its guard was not reported"; exit 1
 fi
-# A heartbeat that writes the frame, a panic entry point that returns,
-# and a get of a completed thunk or task that clears its value slot must
-# each be reported.
-for m in HEARTBEAT PANIC GET; do
+# Builds of the driver that break a contract: a heartbeat or a
+# lean_inc that writes the frame, panic entry points that return, a get
+# of a completed thunk or task that clears its value slot, a raw free
+# logged but not made, and a drop that changes a survivor's tag. Each
+# must be reported with its own diagnostics.
+while IFS='|' read -r m wants; do
   "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
   "$tc/bin/leanc" "$work/contracts-$m.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-$m"
   env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-$m" > "$work/contracts-$m.txt"
-  cmp -s "$work/contracts.txt" "$work/contracts-$m.txt" && { echo "contracts self-test: the $m mutation changed nothing"; exit 1; }
-  if .lake/build/bin/contractcheck "$work/contracts-$m.txt" >/dev/null 2>&1; then
-    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  if out=$(.lake/build/bin/contractcheck "$work/contracts-$m.txt" 2>&1); then
+    echo "contracts self-test: the $m build was not reported"; exit 1
   fi
-done
+  IFS=';' read -ra ws <<<"$wants"
+  for w in "${ws[@]}"; do
+    grep -qF "contractcheck: $w" <<<"$out" ||
+      { echo "contracts self-test: the $m build was not reported as: $w"; exit 1; }
+  done
+done <<'MUT'
+HEARTBEAT|heartbeat 1: 0 frees, frame 0;heartbeat 1000: 0 frees, frame 0
+INC|incobj 1: the frame changed
+PANIC|panic oom: returned;panic overflow: returned;panic internal: returned
+GET|tget s 1: the object changed;tget t 1: the object changed;taskget s 1: the object changed;taskget t 1: the object changed
+NOFREE|mifree f 8: in use before, after, neighbours 1.1.1;mifree s 8: in use before, after, neighbours 1.1.1
+RCTAG|rcrun d0: node 2 is not ObjAt the model's object
+MUT
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
 echo "fixtures self-test: corruptions and contract mutations reported, m_rc ignored"

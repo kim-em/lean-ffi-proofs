@@ -56,11 +56,12 @@ def parseField (s : String) : Option Nat :=
   else none
 
 /-- The object a fixture builds for a node (contracts.c, `mk`): a
-constructor of tag 0 with its fields, an array, a byte array holding
-`abc` (up to its capacity), or the string `hi`. -/
+constructor of tag 0 with its fields (`m_cs_sz` the size
+`lean_alloc_ctor` writes), an array, a byte array holding `abc` (up to
+its capacity), or the string `hi`. -/
 def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj :=
   match kind with
-  | "c" => some (⟨rc, 0, fs.length, 0⟩, .ctor fs [])
+  | "c" => some (⟨rc, align8 (ctorSize fs.length 0), fs.length, 0⟩, .ctor fs [])
   | "a" => some (⟨rc, 0, 0, Layout.tagArray⟩, .array cap fs)
   | "s" => some (⟨rc, 0, 1, Layout.tagScalarArray⟩, .sarray cap ([97, 98, 99].take cap))
   | "t" => some (⟨rc, 0, 0, Layout.tagString⟩, .string cap 2 [104, 105])
@@ -240,6 +241,10 @@ def checkAccounting (what : String) (live live' : List (Nat × Obj)) (ext ext' :
   (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
   (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isNone
 
+/-- Every object field of every node is a node of the graph. -/
+def refsOK (nodes : List Obj) : Bool :=
+  nodes.all fun o => o.2.refs.all fun w => (List.range nodes.length).any (nodeAddr · == w)
+
 /-- Check a `del` record against `DropBy`: when the count primitive frees
 the root, the logged frees `F` must satisfy each field of `Deletion`
 (`lifo` by running `delLoop` itself)
@@ -254,13 +259,20 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
   let f := if call == "cold" then decRefCold else decRef
   if call == "cold" && !(root.1.rc == 1 || root.1.rc < 0) then
     return some "del cold: outside DecRefColdPre"
+  unless refsOK nodes do return some "del: a field refers to no node"
   let F := frees.map fun p => nodeAddr p.1
   let rcAfter (i : Nat) : Option Int := (after.find? (·.1 == i)).map (·.2)
+  let live := (List.range nodes.length).zip nodes
+  let one := fun c => if c = a then 1 else 0
   match f root.1.rc with
   | some rc' =>
     if !frees.isEmpty then return some "del: frees where the count survives"
     if rcAfter 0 != some rc' then return some s!"del: root count {rcAfter 0}, model {rc'}"
-    return none
+    -- every other node unchanged, and the accounting
+    let live' := live.map fun (i, o) => if i == 0 then (i, ({ o.1 with rc := rc' }, o.2)) else (i, o)
+    unless after == live'.map (fun (i, o) => (i, o.1.rc)) do
+      return some s!"del: counts {after} where only the root's moves"
+    return checkAccounting s!"del {call}" live live' one (fun _ => 0) one (fun _ => 0) []
   | none =>
   unless F.Nodup do return some "del: a block freed twice"
   unless F.head? == some a do return some "del: the first free is not the root"
@@ -287,10 +299,8 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
       | none, _ => return some s!"del: node {i} survives, but its drops exhaust its count"
       | some rc', none => return some s!"del: node {i} has no count, model {rc'}"
   -- the accounting: the caller's one reference to the root, consumed
-  let live := (List.range nodes.length).zip nodes
   let live' := live.filterMap fun (i, o) =>
     if F.contains (nodeAddr i) then none else (rcAfter i).map fun r => (i, ({ o.1 with rc := r }, o.2))
-  let one := fun c => if c = a then 1 else 0
   if let some e := checkAccounting s!"del {call}" live live' one (fun _ => 0) one (fun _ => 0) F then
     return some e
   return none
@@ -645,7 +655,8 @@ live to the end, so apart from each other and from the `mframe`
 objects. Each call frees nothing and leaves the frame unchanged (those
 objects and every earlier block: `Allocated`'s `WritesOnly`, or the null
 arm's `V' = V ∧ rd' = rd`), and returns null or a fresh block at an
-object address (`ObjAddrOK`) apart from everything live (`Apart`). A
+object address (`ObjAddrOK`) apart from everything live (`Apart`), at
+least as large as requested (its `mi_usable_size`). A
 zero-size request is outside `MiMalloc`'s fresh arm (`Allocated` needs
 `0 < n`, so the contract admits only null there), and the runtime
 returns a fresh block: it is checked against PLAN.md's `mi_malloc` row
@@ -671,6 +682,7 @@ def checkMallocs (lines : List String) : List String := Id.run do
         else
           let ext := if sz == 0 then (hexVal us).getD 0 else sz
           if ext == 0 then bad := bad ++ [s!"{what}: a zero-size block with no extent"]
+          else if !((hexVal us).any (sz ≤ ·)) then bad := bad ++ [s!"{what}: usable size {us}"]
           else if !decide (ObjAddrOK a ext) then bad := bad ++ [s!"{what}: not at an object address"]
           else if live.any fun (b, n) => !(a + ext ≤ b || b + n ≤ a) then
             bad := bad ++ [s!"{what}: the block overlaps a live one"]
@@ -696,37 +708,59 @@ def checkIncObj (rc rc' : Int) (before after : String) : Option String := Id.run
     return some s!"{what}: the bytes after are not the object at count {m}"
   return none
 
+/-- The live nodes' bytes, `I:BYTES`. -/
+def parseLive (s : String) : Option (List (Nat × String)) :=
+  parseList s fun t => match t.splitOn ":" with
+    | [i, b] => i.toNat?.map (·, b)
+    | _ => none
+
 /-- One `rcrun` step, `OP/FREES/AFTER`. -/
-def parseStep (s : String) : Option (Char × Nat × List (Nat × Option Nat) × List (Nat × Int)) :=
+def parseStep (s : String) : Option (Char × Nat × List (Nat × Option Nat) × List (Nat × String)) :=
   match s.splitOn "/" with
   | [op, fr, af] => do
     let c ← op.toList.head?
     let k ← (op.drop 1).toString.toNat?
     let fr ← parseList fr parseFree
-    let af ← parseList af fun s => match s.splitOn "." with
-      | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
-      | _ => none
+    let af ← parseLive af
     pure (c, k, fr, af)
   | _ => none
 
-/-- Check an `rcrun` record: from the graph `nodes` and the external
-references `ext0` (node, number), each step against its contract, from
-the model's state: `iN` is `Inc` (`incRefN rc 1`, nothing freed), `dN`
-`DecRef` and `cN` `DecRefCold` (`DropBy`: the count primitive's count,
-or the deletion `delLoop` gives, its survivors at `decN` of their
-dropped references and its blocks freed with `freeSize`). A drop needs
-an external reference to its node (`OwnsRef`), a cold one also
-`DecRefColdPre`'s count. The frees and the live counts after each step
-must be the model's, and the step's accounting must pass
-`checkAccounting`, with the external references moved: `Inc` produces
-one, a drop consumes one. -/
-def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (steps : List String) :
+/-- The recorded bytes of the live nodes are exactly the nodes of `live`,
+in order, each `ObjAt` its object at its node address (pointer words
+recorded as `nodeAddr` of their node; an unrecognized one fails). -/
+def liveMatches (what : String) (live : List (Nat × Obj)) (obs : List (Nat × String)) :
     Option String := Id.run do
+  unless obs.map (·.1) == live.map (·.1) do
+    return some s!"{what}: live nodes {obs.map (·.1)}, model {live.map (·.1)}"
+  for ((i, o), (_, b)) in live.zip obs do
+    if b.contains '?' then return some s!"{what}: an unrecognized pointer in node {i}"
+    let some bs := hexBytes b | return some s!"{what}: bad bytes of node {i}"
+    unless decide (ObjAt (readerAt (nodeAddr i) bs) (nodeAddr i) o) do
+      return some s!"{what}: node {i} is not ObjAt the model's object, count {o.1.rc}"
+  return none
+
+/-- Check an `rcrun` record. The graph `nodes` must refer only to its
+own nodes, and its recorded bytes `init` must be `ObjAt` them. Then each
+step against its contract, from the model's state: `iN` is `Inc`
+(`incRefN rc 1`, nothing freed), `dN` `DecRef` and `cN` `DecRefCold`
+(`DropBy`: the count primitive's count, or the deletion `delLoop` gives,
+its survivors at `decN` of their dropped references and its blocks freed
+with `freeSize`). A drop needs an external reference to its node, from
+`ext0` (node, number) and the steps so far (`OwnsRef`), a cold one also
+`DecRefColdPre`'s count. The frees must be the model's, and the bytes of
+the live nodes after each step `ObjAt` the model's objects (headers and
+fields, not only counts: `liveMatches`), so that the heaps the step's
+accounting is checked on (`checkAccounting`: `Inc` produces one
+reference, a drop consumes one) are the runtime's. -/
+def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (init : List (Nat × String))
+    (steps : List String) : Option String := Id.run do
+  unless refsOK nodes do return some "rcrun: a field refers to no node"
   let mut live : List (Nat × Obj) := (List.range nodes.length).zip nodes
+  if let some e := liveMatches "rcrun" live init then return some e
   let mut ext : Nat → Nat := fun c => ((ext0.find? fun (i, _) => nodeAddr i = c).map (·.2)).getD 0
   if steps.isEmpty then return some "rcrun: no steps"
   for st in steps do
-    let what := s!"rcrun {st}"
+    let what := s!"rcrun {(st.splitOn "/").head!}"
     let some (op, k, frees, after) := parseStep st | return some s!"bad rcrun step {st}"
     let some o := (live.find? (·.1 == k)).map (·.2) | return some s!"{what}: node {k} is not live"
     let a := nodeAddr k
@@ -760,8 +794,7 @@ def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (steps : List Strin
     let modelFrees := F.filterMap fun c =>
       (live.find? fun q => nodeAddr q.1 == c).map fun (i, p) => (i, freeSize p)
     unless frees == modelFrees do return some s!"{what}: frees {frees}, model {modelFrees}"
-    let counts := model.map fun (i, p) => (i, p.1.rc)
-    unless after == counts do return some s!"{what}: counts {after}, model {counts}"
+    if let some e := liveMatches what model after then return some e
     let ext' : Nat → Nat := fun c => ext c + produced c - consumed c
     if let some e := checkAccounting what live model ext ext' consumed produced F then return some e
     live := model
@@ -897,15 +930,17 @@ def checkLine (line : String) : Option String :=
     | _, _ => some s!"bad line {line}"
   -- checked across lines by `checkMallocs`
   | ["mframe", _, _] | ["malloc", _, _, _, _, _] => none
-  | ["mifree", call, sz, frees, frame] =>
+  | ["mifree", call, sz, frees, life, frame] =>
     match hexVal sz with
     | some n =>
       -- `MiFree`'s pending-block arm: exactly that block freed, by the
-      -- sized form with its allocation size (`MiFreePre`), its
-      -- neighbours and the frame unchanged (`WritesOnly`)
+      -- sized form with its allocation size (`MiFreePre`), its lifetime
+      -- ended (no longer in use by the heap) and its neighbours' not,
+      -- they and the frame unchanged (`WritesOnly`)
       let want := if call == "s" then s!"0.{hexs n}" else "0.-"
       if !(call == "s" || call == "f") then some s!"bad line {line}"
       else if frees != want then some s!"mifree {call} {sz}: frees {frees}, model {want}"
+      else if life != "1.0.1" then some s!"mifree {call} {sz}: in use before, after, neighbours {life}"
       else if frame != "1" then some s!"mifree {call} {sz}: a neighbour or the frame changed"
       else none
     | none => some s!"bad line {line}"
@@ -918,8 +953,11 @@ def checkLine (line : String) : Option String :=
   | ["panic", name, status] =>
     if status.startsWith "exit:" || status.startsWith "signal:" then none
     else some s!"panic {name}: {status}"
-  | ["incobj", rc, rc', before, after] =>
-    match rc.toInt?, rc'.toInt? with
+  | ["incobj", rc, rc', before, after, nf, frame] =>
+    -- `Inc` frees nothing, and writes nothing outside the object
+    if nf != "0" then some s!"incobj {rc}: {nf} frees"
+    else if frame != "1" then some s!"incobj {rc}: the frame changed"
+    else match rc.toInt?, rc'.toInt? with
     | some rc, some rc' => checkIncObj rc rc' before after
     | _, _ => some s!"bad line {line}"
   | ["tget", vk, trc, ob, vb, res, frees, ob', vb'] =>
@@ -930,12 +968,12 @@ def checkLine (line : String) : Option String :=
     match trc.toInt? with
     | some trc => checkGet true vk trc ob vb res frees ob' vb'
     | none => some s!"bad line {line}"
-  | "rcrun" :: nodes :: ext :: steps =>
-    match parseList nodes parseNode, parseList ext fun s => match s.splitOn "." with
+  | "rcrun" :: nodes :: ext :: init :: steps =>
+    match parseList nodes parseNode, parseList ext (fun s => match s.splitOn "." with
         | [i, k] => do pure (← i.toNat?, ← k.toNat?)
-        | _ => none with
-    | some nodes, some ext => checkRcRun nodes ext steps
-    | _, _ => some s!"bad line {line}"
+        | _ => none), parseLive init with
+    | some nodes, some ext, some init => checkRcRun nodes ext init steps
+    | _, _, _ => some s!"bad line {line}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -1027,9 +1065,11 @@ def coverage (lines : List String) : List String := Id.run do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   unless lines.any fun l => l.startsWith "malloc 0 " && (l.splitOn " ")[2]? != some "0" do
     bad := bad ++ ["no zero-size mi_malloc record"]
-  for p in [" c0/0.-,", " c1/1.", " d0/0.-/1.1,2.1"] do
+  for p in [" c0/", " c1/"] do
     unless lines.any fun l => l.startsWith "rcrun " && (l.splitOn p).length > 1 do
       bad := bad ++ [s!"no rcrun step {p}"]
+  unless lines.any (·.startsWith "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ") do
+    bad := bad ++ ["no rcrun record of a cycle"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

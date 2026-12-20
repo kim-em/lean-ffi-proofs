@@ -96,9 +96,12 @@ and its exit are on main.
         nothing else written, and null returns for three sizes too
         large;
       - `lean_inc_heartbeat`;
-      - the panic entry points (`NoReturn`): the three `lean_internal_panic*`
-        functions, `lean.h`'s checked size arithmetic, and
-        `lean_alloc_object`'s out-of-memory arm, each in a child process;
+      - the panic entry points (`NoReturn`), each in a child process:
+        the three `lean_internal_panic*` functions (called through
+        pointers without `LEAN_NORETURN`, so that a return would be
+        seen), `lean.h`'s checked size arithmetic (inline, so a return
+        there would be undefined rather than seen), and
+        `lean_alloc_object`'s out-of-memory arm;
       - `lean_inc` of a heap object (`Inc`'s object arm, only `m_rc`
         written) at every kind of count;
       - the count primitives.
@@ -110,7 +113,8 @@ and its exit are on main.
       graphs (single- and multi-threaded, persistent, in the sticky-drop
       band, a cycle the drops leave alive). Each step is checked against
       `Inc`, `DecRef` or `DecRefCold` (`Deletion`'s order and
-      survivors). Its heaps before and after are checked against
+      survivors), with every live node's recorded bytes `ObjAt` the
+      model's object. Its heaps before and after are checked against
       `RCSoundMT` and the step against `RCBalanced`, with the external
       references it consumes or produces. The Boolean checks are proved
       to imply the predicates (`rcSoundMT_of_B`, `rcBalanced_of_B` in
@@ -151,8 +155,9 @@ and its exit are on main.
     - contract fixtures: spot checks of `lean_free_object`, the drops
       and the copies, with the allocator frees they make logged; and
       `mi_free` and `mi_free_size` of raw pending blocks from
-      `mi_malloc` (exactly that block freed, with its allocation size
-      for the sized form, its neighbours unchanged). `MiFreePre`'s
+      `mi_malloc`. Exactly that block is freed, with its allocation size
+      for the sized form. mimalloc's block visitor shows it out of use
+      afterwards, and its neighbours still in use and unchanged. `MiFreePre`'s
       pending-block case checks membership and size, not who owns the
       block: that the caller owns it is an assumption about how the
       view was built.
