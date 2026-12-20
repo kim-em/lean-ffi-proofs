@@ -415,18 +415,25 @@ def step(op, g):
 mutate("rcafter", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0:02000000", "/0:03000000")))
 mutate("rcorder", "rcrun c.-1.0.n1.n2,", step("c0", lambda t: t.replace("c0/0.-,2.-,1.-/", "c0/0.-,1.-,2.-/")))
 mutate("rcext", "rcrun c.1.0.n1,t.2.6 ", field(2, lambda p: "0.1,1.2"))
-mutate("rccycle", "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ", step("d0", lambda t: "d0/0.-,1.-,2.-/-/-3/1/-"))
+mutate("rccycle", "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ", step("d0", lambda t: "d0/0.-,1.-,2.-/-/-:0,1,2/1/-"))
 # an increment's step with a node's block no longer in use, the frame
 # changed, or a byte of a string's spare capacity written; a deletion's
 # survivor whose field now refers to itself (counts unchanged)
-mutate("rcinuse", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/0/1/", "/0/0/1/")))
-mutate("rcframe", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/0/1/", "/0,1/0/0/")))
+mutate("rcinuse", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/-:-/1/", "/0/-:-/1/")))
+mutate("rcframe", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/-:-/1/", "/0,1/-:-/0/")))
 # an increment that leaves a block allocated, a string's spare byte
 # recorded as part of its data, and a deletion whose root's block stays
 # in use
-mutate("rcdelta", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/0/1/", "/0,1/1/1/")))
+mutate("rcdelta", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/-:-/1/", "/0,1/?:-/1/")))
 mutate("rcbound", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("686900:5a5a5a", "6869005a5a5b:-")))
 mutate("delinuse", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(6, lambda p: "0," + p))
+# a deletion that frees a block outside the graph too, or writes the
+# frame; an mi_malloc that leaves a second block allocated; a panic
+# entry point that crashes
+mutate("delview", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(7, lambda p: "-:0,?"))
+mutate("delframe", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(8, lambda p: "0"))
+mutate("mallocview", "malloc 18 ", field(6, lambda p: "r,?:-"))
+mutate("panicsignal", "panic allocobject ", field(2, lambda p: "signal:11"))
 mutate("rcspare", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace(":5a5a5a", ":5a5a5b")))
 mutate("delbytes", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ",
        field(5, lambda p: p.replace("2:010000001000010000200000", "2:010000001000010000300000")))
@@ -488,7 +495,11 @@ rcext|rcrun i0: the heap before is not RCSoundMT
 rccycle|rcrun d0: frees
 rcinuse|rcrun i0: blocks in use [0], model [0, 1]
 rcframe|rcrun i0: the frame changed
-rcdelta|rcrun i0: the heap's blocks in use changed by 1, model 0
+rcdelta|rcrun i0: the heap's blocks changed ?:-, model the frees
+delview|del: the heap's blocks changed -:0,?, model the frees
+delframe|del: the frame changed
+mallocview|malloc 18: the heap's blocks changed r,?:-
+panicsignal|panic allocobject: signal:11
 rcbound|rcrun i0: node 1's bytes end at 38, its representation's at 35
 delinuse|del: blocks in use [0, 1, 2], model [1, 2]
 rcspare|rcrun i0: node 1's spare capacity changed
@@ -532,7 +543,9 @@ fi
 # of a completed thunk or task that clears its value slot or writes the
 # frame, a raw free logged but not made, the same for a cold drop's root
 # in the RC runs and a deletion's root in the del records, a step that
-# leaves a block allocated, and a drop that changes a survivor's tag. Each
+# leaves a block allocated (inside the measured interval), the same for
+# mi_malloc, mi_free, the heartbeat, lean_inc and the getters, a deletion
+# that writes the frame, and a drop that changes a survivor's tag. Each
 # must be reported with its own diagnostics.
 while IFS='|' read -r m wants; do
   "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
@@ -555,7 +568,9 @@ NOFREE|mifree f 8: in use before, after, neighbours 1.1.1;mifree s 8: in use bef
 RCTAG|rcrun d0: node 2 is not ObjAt the model's object
 RCNOFREE|rcrun c1: blocks in use [1], model [];rcrun c0: blocks in use
 DELNOFREE|del: blocks in use [0], model []
-RCALLOC|rcrun i0: the heap's blocks in use changed by 1, model 0
+RCALLOC|rcrun i0: the heap's blocks changed
+LEAK|malloc 1: the heap's blocks changed;mifree f 8: the heap's blocks changed;heartbeat 1: the heap's blocks changed;incobj 1: the heap's blocks changed;tget s 1: the heap's blocks changed;taskget s 1: the heap's blocks changed
+DELFRAME|del: the frame changed
 GETFRAME|tget s 1: the frame changed;taskget t 1: the frame changed
 MUT
 # A change to m_rc alone must not matter: representations never read it.

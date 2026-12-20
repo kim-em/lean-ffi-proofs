@@ -233,7 +233,11 @@ static lean_object *mk(char kind, unsigned nf, unsigned cap) {
 }
 
 static int block_live(const void *p);
-static long block_count(void);
+static void view_before(void);
+static int canary_same(void);
+static lean_object *canary[2];
+static void view_after(uintptr_t r, const uintptr_t *addrs, int n);
+static void view_print(void);
 static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
 static void graph(const char *call, const node *g, int n) {
@@ -255,7 +259,8 @@ static void graph(const char *call, const node *g, int n) {
             if (g[i].f[j] >= 0) printf(".n%lld", g[i].f[j]); else printf(".s%llx", -g[i].f[j]);
         }
     }
-    long before = block_count();
+    int frame0 = canary_same();
+    view_before();
     nlog = 0; logging = 1;
 #ifdef MUTATE_DELNOFREE
     nofree = addrs[0];
@@ -265,7 +270,11 @@ static void graph(const char *call, const node *g, int n) {
     nofree = 0;
 #endif
     logging = 0;
-    long delta = block_count() - before;
+#ifdef MUTATE_DELFRAME
+    /* fixtures.sh's self-test: a deletion that writes the frame */
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
+    view_after(0, addrs, n);
     frees(addrs, n);
     /* a node is read only while the log does not show it freed and the
        heap has its block in use */
@@ -283,7 +292,8 @@ static void graph(const char *call, const node *g, int n) {
     }
     if (!any) printf(" -");
     /* and the survivors' bytes, as rcrun records them; then the nodes
-       in use (- for none) and the change in the heap's blocks in use */
+       in use (- for none), the view's change, and whether the canaries
+       are unchanged (1) */
     printf(" ");
     hexlive(objs, g, dead, addrs, n);
     any = 0;
@@ -291,7 +301,12 @@ static void graph(const char *call, const node *g, int n) {
         if (block_live((void *)addrs[i])) { printf("%s%d", any ? "," : " ", i); any = 1; }
     }
     if (!any) printf(" -");
-    printf(" %ld%s\n", delta, gone ? "!" : "");
+    view_print();
+    if (gone) printf("!");
+    printf(" %d\n", frame0 && canary_same());
+#ifdef MUTATE_DELFRAME
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
 }
 
 static void hexobj(lean_object *o, size_t n) { printf(" "); hex(o, n); }
@@ -815,12 +830,58 @@ static bool visit_block(const mi_heap_t *h, const mi_heap_area_t *a, void *b, si
     if (b && (uintptr_t)b <= visit_want && visit_want < (uintptr_t)b + n) visit_seen = 1;
     return true;
 }
-/* The number of blocks the main heap has in use. */
-static long block_count(void) {
-    visit_want = 0; visit_n = 0;
-    mi_heap_visit_blocks(mi_heap_main(), true, visit_block, NULL);
-    return visit_n;
+/* The view's change across a call: the blocks the main heap has in
+   use before and after it (sorted addresses, by its block visitor),
+   and the blocks added and removed, printed as ` A:R`, each list of
+   tokens `,`-separated or - when empty: r the call's result, I node I
+   (the addresses the caller saved), ? any other block. Nothing between
+   view_before and view_after may allocate (printf among them), so that
+   the fixture's own allocations stay out of the view. */
+enum { MAXBS = 1 << 17, MAXD = 32 };
+static uintptr_t bs_a[MAXBS], bs_b[MAXBS], *bs_cur;
+static long bs_na, bs_nb, bs_n;
+static bool visit_collect(const mi_heap_t *h, const mi_heap_area_t *a, void *b, size_t n, void *arg) {
+    (void)h; (void)a; (void)n; (void)arg;
+    if (!b) return true;
+    if (bs_n >= MAXBS) { fprintf(stderr, "contracts: too many blocks in use\n"); exit(1); }
+    bs_cur[bs_n++] = (uintptr_t)b;
+    return true;
 }
+static int cmpw(const void *x, const void *y) {
+    uintptr_t a = *(const uintptr_t *)x, b = *(const uintptr_t *)y;
+    return a < b ? -1 : a > b;
+}
+static void bs_take(uintptr_t *dst, long *n) {
+    bs_cur = dst; bs_n = 0;
+    mi_heap_visit_blocks(mi_heap_main(), true, visit_collect, NULL);
+    *n = bs_n;
+    qsort(dst, (size_t)*n, sizeof *dst, cmpw);
+}
+static void view_before(void) { bs_take(bs_a, &bs_na); }
+static char view_tok[2][MAXD * 16 + 16];
+static void view_tokadd(char *buf, uintptr_t w, uintptr_t r, const uintptr_t *addrs, int n, int *cnt) {
+    size_t l = strlen(buf);
+    if (*cnt >= MAXD) { if (*cnt == MAXD) { snprintf(buf + l, 16, ",?"); (*cnt)++; } return; }
+    const char *sep = (*cnt)++ ? "," : "";
+    if (r && w == r) { snprintf(buf + l, 16, "%sr", sep); return; }
+    for (int i = 0; i < n; i++) if (addrs[i] == w) { snprintf(buf + l, 16, "%s%d", sep, i); return; }
+    snprintf(buf + l, 16, "%s?", sep);
+}
+static void view_after(uintptr_t r, const uintptr_t *addrs, int n) {
+    bs_take(bs_b, &bs_nb);
+    int na = 0, nr = 0;
+    view_tok[0][0] = view_tok[1][0] = 0;
+    long i = 0, j = 0;
+    while (i < bs_na || j < bs_nb) {
+        if (j >= bs_nb || (i < bs_na && bs_a[i] < bs_b[j])) view_tokadd(view_tok[1], bs_a[i++], r, addrs, n, &nr);
+        else if (i >= bs_na || bs_b[j] < bs_a[i]) view_tokadd(view_tok[0], bs_b[j++], r, addrs, n, &na);
+        else { i++; j++; }
+    }
+}
+static void view_print_bare(void) {
+    printf("%s:%s", view_tok[0][0] ? view_tok[0] : "-", view_tok[1][0] ? view_tok[1] : "-");
+}
+static void view_print(void) { printf(" "); view_print_bare(); }
 static int block_live(const void *p) {
     visit_want = (uintptr_t)p; visit_seen = 0;
     mi_heap_visit_blocks(mi_heap_main(), true, visit_block, NULL);
@@ -843,19 +904,29 @@ static void mallocs(void) {
     const size_t nszs = sizeof szs / sizeof szs[0];
     for (size_t i = 0; i < nszs + 3; i++) {
         size_t sz = i < nszs ? szs[i] : huge[i - nszs];
+        view_before();
         nlog = 0; logging = 1;
         void *p = mi_malloc(sz);
+#ifdef MUTATE_LEAK
+        /* fixtures.sh's self-test: a call that leaves a block allocated */
+        if (!mi_malloc(64)) exit(1);
+#endif
         logging = 0;
+        view_after((uintptr_t)p, NULL, 0);
         printf("malloc %zx %zx ", sz, (size_t)p);
         size_t us = p ? mi_usable_size(p) : 0;
         if (p) printf("%zx", us); else printf("-");
         if (nlog) {
             /* a call that freed: nothing earlier is read or freed again */
-            printf(" %d -\n", nlog);
+            printf(" %d -", nlog);
+            view_print();
+            printf("\n");
             nblk = 0;
             return;
         }
-        printf(" 0 %d\n", canary_same() && blocks_same());
+        printf(" 0 %d", canary_same() && blocks_same());
+        view_print();
+        printf("\n");
         /* a block over a live one: reported, then neither touched nor
            kept, and the run ends (nothing is freed twice) */
         for (int k = 0; p && k < nblk; k++) {
@@ -891,6 +962,7 @@ static void mifree(char call, size_t sz) {
     }
     uintptr_t addrs[3] = {(uintptr_t)b[1], (uintptr_t)b[0], (uintptr_t)b[2]};
     int before = block_live(b[1]);
+    view_before();
     nlog = 0; logging = 1;
 #ifdef MUTATE_NOFREE
     /* fixtures.sh's self-test: a free logged but not made */
@@ -898,7 +970,12 @@ static void mifree(char call, size_t sz) {
 #else
     if (call == 's') mi_free_size(b[1], sz); else mi_free(b[1]);
 #endif
+#ifdef MUTATE_LEAK
+    /* fixtures.sh's self-test: a call that leaves a block allocated */
+    if (!mi_malloc(64)) exit(1);
+#endif
     logging = 0;
+    view_after(0, addrs, 3);
     int only = nlog == 1 && logp[0] == addrs[0];
     int after = block_live((void *)addrs[0]);
     int nb = block_live((void *)addrs[1]) && block_live((void *)addrs[2]);
@@ -906,11 +983,13 @@ static void mifree(char call, size_t sz) {
     frees(addrs, 3);
     printf(" %d.%d.%d", before, after, nb);
     /* a neighbour freed (logged or not): nothing is read or freed again */
-    if (!only || !nb) { printf(" -\n"); return; }
+    if (!only || !nb) { printf(" -"); view_print(); printf("\n"); return; }
     int frame = canary_same();
     for (int i = 0; i < 3; i += 2)
         for (size_t j = 0; j < sz; j++) if (b[i][j] != 0x40 + i) frame = 0;
-    printf(" %d\n", frame);
+    printf(" %d", frame);
+    view_print();
+    printf("\n");
     mi_free(b[0]); mi_free(b[2]);
 }
 
@@ -923,19 +1002,31 @@ static void heartbeat(int n) {
     memset(b, 1, 64);
     blk[0] = b; blksz[0] = 64; nblk = 1;
     int same = 1;
+    view_before();
     for (int i = 0; i < n; i++) {
         nlog = 0; logging = 1;
         lean_inc_heartbeat();
+#ifdef MUTATE_LEAK
+        /* fixtures.sh's self-test: a call that leaves a block allocated */
+        if (!mi_malloc(64)) exit(1);
+#endif
         logging = 0;
 #ifdef MUTATE_HEARTBEAT
         /* fixtures.sh's self-test: a heartbeat that writes the frame,
            and undoes it at the next call */
         b[0] ^= 1;
 #endif
-        if (nlog) { printf("heartbeat %d %d -\n", n, nlog); nblk = 0; return; }
+        if (nlog) {
+            view_after(0, NULL, 0);
+            printf("heartbeat %d %d -", n, nlog); view_print(); printf("\n");
+            nblk = 0; return;
+        }
         same &= canary_same() && blocks_same();
     }
-    printf("heartbeat %d 0 %d\n", n, same);
+    view_after(0, NULL, 0);
+    printf("heartbeat %d 0 %d", n, same);
+    view_print();
+    printf("\n");
     nblk = 0;
     mi_free(b);
 }
@@ -1006,9 +1097,16 @@ static void incobj(int rc) {
     uintptr_t oa = (uintptr_t)o;
     unsigned char before[24];
     memcpy(before, o, 24);
+    uintptr_t ia[1] = {oa};
+    view_before();
     nlog = 0; logging = 1;
     lean_inc(o);
+#ifdef MUTATE_LEAK
+    /* fixtures.sh's self-test: a call that leaves a block allocated */
+    if (!mi_malloc(64)) exit(1);
+#endif
     logging = 0;
+    view_after(0, ia, 1);
 #ifdef MUTATE_INC
     /* fixtures.sh's self-test: an increment that writes the frame */
     ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
@@ -1016,14 +1114,18 @@ static void incobj(int rc) {
     if (nlog) {
         printf("incobj %d - ", rc);
         hex(before, 24);
-        printf(" - %d -\n", nlog);
+        printf(" - %d -", nlog);
+        view_print();
+        printf("\n");
         return;
     }
     printf("incobj %d %d ", rc, o->m_rc);
     hex(before, 24);
     printf(" ");
     hex((void *)oa, 24);
-    printf(" 0 %d\n", canary_same());
+    printf(" 0 %d", canary_same());
+    view_print();
+    printf("\n");
 #ifdef MUTATE_INC
     ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
 #endif
@@ -1072,9 +1174,15 @@ static void getcompleted(int task, char vk, char mode) {
     memcpy(tb, t, 24);
     if (vk != 's') memcpy(vb, v, vn);
     int trc = t->m_rc;
+    view_before();
     nlog = 0; logging = 1;
     lean_object *r = task ? lean_task_get(t) : lean_thunk_get(t);
+#ifdef MUTATE_LEAK
+    /* fixtures.sh's self-test: a call that leaves a block allocated */
+    if (!mi_malloc(64)) exit(1);
+#endif
     logging = 0;
+    view_after(0, addrs, nn);
 #ifdef MUTATE_GET
     /* fixtures.sh's self-test: a get that clears the value slot */
     if (!task) lean_to_thunk(t)->m_value = NULL; else lean_to_task(t)->m_value = NULL;
@@ -1094,7 +1202,9 @@ static void getcompleted(int task, char vk, char mode) {
     frees(addrs, nn);
     hexslots((const unsigned char *)t, 2, addrs, nn);
     if (vk == 's') printf(" -"); else { printf(" "); hex(v, vn); }
-    printf(" %d\n", frame);
+    printf(" %d", frame);
+    view_print();
+    printf("\n");
 #ifdef MUTATE_GET
     if (!task) lean_to_thunk(t)->m_value = v; else lean_to_task(t)->m_value = v;
 #endif
@@ -1155,10 +1265,10 @@ static void hexlive(lean_object *const *objs, const node *g, const int *dead, co
    EXT (I.K, K references to node I, the fixture's), its nodes' bytes
    (INIT, as hexlive prints them), then the steps ops, iN lean_inc, dN
    lean_dec, cN lean_dec_ref_cold of node N, each recorded as
-   OP/FREES/INUSE/DELTA/FRAME/AFTER: the frees during the step (as for
+   OP/FREES/INUSE/VIEW/FRAME/AFTER: the frees during the step (as for
    del); the nodes whose blocks the heap still has in use, by its block
-   visitor (- for none); the change in the number of blocks the heap has
-   in use; whether the canaries are unchanged (1); and the
+   visitor (- for none); the view's change (A:R, as view_print prints
+   it, without its leading space); whether the canaries are unchanged (1); and the
    bytes of the nodes still live after it. A node is read only while the
    free log does not show it freed and the heap has its block in use. A
    step that changes a surviving node past its count ends the run. */
@@ -1198,17 +1308,17 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
 #ifdef MUTATE_RCNOFREE
         nofree = ops[s][0] == 'c' ? addrs[k] : 0;
 #endif
-        long before = block_count();
+        view_before();
         nlog = 0; logging = 1;
         if (ops[s][0] == 'i') lean_inc(objs[k]);
         else if (ops[s][0] == 'd') lean_dec(objs[k]);
         else lean_dec_ref_cold(objs[k]);
-        logging = 0;
-        long delta = block_count() - before;
 #ifdef MUTATE_RCALLOC
         /* fixtures.sh's self-test: a step that leaves a block allocated */
-        delta += mi_malloc(64) != NULL;
+        if (!mi_malloc(64)) exit(1);
 #endif
+        logging = 0;
+        view_after(0, addrs, n);
 #ifdef MUTATE_RCTAG
         /* fixtures.sh's self-test: a drop that changes a survivor's tag */
         if (ops[s][0] == 'd' && n > 1 && !was_freed(addrs[n - 1]) && g[n - 1].kind == 'c')
@@ -1235,7 +1345,9 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
             if (was_freed(addrs[i]) || !inuse) dead[i] = 1;
         }
         if (!any) printf("-");
-        printf("/%ld/%d/", delta, canary_same());
+        printf("/");
+        view_print_bare();
+        printf("/%d/", canary_same());
         hexlive(objs, g, dead, addrs, n);
         /* a survivor changed past its count: the run ends here, so that
            no later step runs on a damaged graph */
@@ -1282,6 +1394,8 @@ int main(void) {
        [2^30, 2^31) (TRUST.md). */
     if (!lean_io_result_is_ok(initialize_Init(1))) return 1;
     lean_io_mark_end_initialization();
+    /* the frame the later fixtures check (the del graphs on) */
+    canary_init();
     nums();
     applies();
     apfrees_selftest();
@@ -1431,7 +1545,6 @@ int main(void) {
         frees(&oa, 1);
         printf("\n");
     }
-    canary_init();
     mallocs();
     static const size_t fsz[] = {8, 24, 100, 1024, 4096, 70000};
     for (size_t i = 0; i < sizeof fsz / sizeof fsz[0]; i++) { mifree('f', fsz[i]); mifree('s', fsz[i]); }

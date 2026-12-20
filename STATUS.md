@@ -92,16 +92,19 @@ and its exit are on main.
       with mutation self-tests). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
-        addresses, apart from each other and from live objects, with
-        nothing else written, and null returns for three sizes too
-        large;
+        addresses, apart from each other and from live objects. The
+        heap's blocks in use gain exactly the block returned (by
+        mimalloc's block visitor), and nothing else is written. Three
+        sizes too large return null;
       - `lean_inc_heartbeat`;
       - the panic entry points (`NoReturn`), each in a child process:
         the three `lean_internal_panic*` functions (called through
         pointers without `LEAN_NORETURN`, so that a return would be
         seen), `lean.h`'s checked size arithmetic (inline, so a return
         there would be undefined rather than seen), and
-        `lean_alloc_object`'s out-of-memory arm;
+        `lean_alloc_object`'s out-of-memory arm. Each must end the
+        process with a failure exit status or `SIGABRT` (all exit with
+        status 1);
       - `lean_inc` of a heap object (`Inc`'s object arm, only `m_rc`
         written) at every kind of count;
       - the count primitives.
@@ -113,8 +116,8 @@ and its exit are on main.
       `Inc`, `DecRef` or `DecRefCold` (`Deletion`'s order and
       survivors). Every live node's recorded bytes must be `ObjAt` the
       model's object, with its spare capacity untouched. The heap's
-      blocks in use must be exactly the model's live nodes, one block
-      fewer per free and none allocated. Its heaps before and after are checked against
+      blocks in use must lose exactly the freed nodes and gain none. Its
+      heaps before and after are checked against
       `RCSoundMT` and the step against `RCBalanced`, with the external
       references it consumes or produces. The Boolean checks are proved
       to imply the predicates (`rcSoundMT_of_B`, `rcBalanced_of_B` in

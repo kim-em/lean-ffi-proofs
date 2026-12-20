@@ -251,6 +251,18 @@ def checkAccounting (what : String) (live live' : List (Nat × Obj)) (ext ext' :
 def readerAt (base : Nat) (bs : List UInt8) : ByteReader := fun x =>
   if base ≤ x then bs[x - base]? else none
 
+/-- A recorded change of the heap's blocks in use, `A:R` (the blocks
+added and removed, as tokens: `r` the call's result, `I` node `I`, `?`
+another block), is exactly `added` and `removed`, in any order: the
+view's pending blocks and objects change only as the contract says. -/
+def viewIs (v : String) (added removed : List String) : Bool :=
+  let srt (l : List String) := l.mergeSort (fun a b => decide (a ≤ b))
+  match v.splitOn ":" with
+  | [a, r] => match parseList a some, parseList r some with
+    | some a, some r => srt a == srt added && srt r == srt removed
+    | _, _ => false
+  | _ => false
+
 /-- The live nodes' bytes, `I:BYTES:SPARE`. -/
 def parseLive (s : String) : Option (List (Nat × String × String)) :=
   parseList s fun t => match t.splitOn ":" with
@@ -302,7 +314,7 @@ must be freed with the size `FreeObject` gives; otherwise nothing is
 freed and the root's count is the primitive's. -/
 def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
     (after : List (Nat × Int)) (bytes : List (Nat × String × String)) (inuse : List Nat)
-    (delta : String) : Option String := Id.run do
+    (view frame : String) : Option String := Id.run do
   let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
   let a := nodeAddr 0
   let some root := nodes.head? | return some "del: no nodes"
@@ -311,12 +323,14 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
     return some "del cold: outside DecRefColdPre"
   unless refsOK nodes do return some "del: a field refers to no node"
   -- the frees end the blocks' lifetimes, and nothing is allocated: the
-  -- heap has in use exactly the nodes not freed, and one block fewer
-  -- per free
+  -- heap has in use exactly the nodes not freed, and its blocks in use
+  -- lose exactly the freed ones
   let survivors := (List.range nodes.length).filter fun i => !frees.any (·.1 == i)
   unless inuse == survivors do return some s!"del: blocks in use {inuse}, model {survivors}"
-  unless delta == toString (-(frees.length : Int)) do
-    return some s!"del: the heap's blocks in use changed by {delta}, model {-(frees.length : Int)}"
+  unless viewIs view [] (frees.map (toString ·.1)) do
+    return some s!"del: the heap's blocks changed {view}, model the frees"
+  -- nothing outside the graph is written (`DeletionBytes`)
+  unless frame == "1" do return some "del: the frame changed"
   let F := frees.map fun p => nodeAddr p.1
   let rcAfter (i : Nat) : Option Int := (after.find? (·.1 == i)).map (·.2)
   let live := (List.range nodes.length).zip nodes
@@ -728,10 +742,14 @@ def checkMallocs (lines : List String) : List String := Id.run do
       match hexVal a, hexVal n with
       | some a, some n => live := live ++ [(a, n)]
       | _, _ => bad := bad ++ [s!"bad line {l}"]
-    | ["malloc", sz, a, us, nf, frame] =>
+    | ["malloc", sz, a, us, nf, frame, view] =>
       match hexVal sz, hexVal a with
       | some sz, some a =>
         let what := s!"malloc {hexs sz}"
+        -- the view gains exactly the block returned (`Allocated`'s
+        -- pending block), or nothing for null
+        unless viewIs view (if a == 0 then [] else ["r"]) [] do
+          bad := bad ++ [s!"{what}: the heap's blocks changed {view}"]
         if nf != "0" then bad := bad ++ [s!"{what}: {nf} frees"]
         if frame != "1" then bad := bad ++ [s!"{what}: the frame changed"]
         if a == 0 then
@@ -765,7 +783,7 @@ def checkIncObj (rc rc' : Int) (before after : String) : Option String := Id.run
     return some s!"{what}: the bytes after are not the object at count {m}"
   return none
 
-/-- One `rcrun` step, `OP/FREES/INUSE/DELTA/FRAME/AFTER`. -/
+/-- One `rcrun` step, `OP/FREES/INUSE/VIEW/FRAME/AFTER`. -/
 def parseStep (s : String) : Option (Char × Nat × List (Nat × Option Nat) × List Nat × String ×
     String × List (Nat × String × String)) :=
   match s.splitOn "/" with
@@ -787,8 +805,9 @@ its survivors at `decN` of their dropped references and its blocks freed
 with `freeSize`). A drop needs an external reference to its node, from
 `ext0` (node, number) and the steps so far (`OwnsRef`), a cold one also
 `DecRefColdPre`'s count. The frees must be the model's, the blocks the
-heap still has in use exactly the model's live nodes (and it has one
-block fewer per free: nothing is allocated), the frame
+heap still has in use exactly the model's live nodes (and its blocks
+in use lose exactly the freed ones: nothing else is allocated or freed),
+the frame
 unchanged, and the bytes of the live nodes after each step `ObjAt` the
 model's objects (headers and fields, not only counts, and spare
 capacity untouched: `liveMatches`), so that the heaps the step's
@@ -841,8 +860,8 @@ def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (init : List (Nat �
     -- the model's live nodes; and nothing outside the nodes is written
     unless inuse == model.map (·.1) do
       return some s!"{what}: blocks in use {inuse}, model {model.map (·.1)}"
-    unless delta == toString (-(F.length : Int)) do
-      return some s!"{what}: the heap's blocks in use changed by {delta}, model {-(F.length : Int)}"
+    unless viewIs delta [] (modelFrees.map (toString ·.1)) do
+      return some s!"{what}: the heap's blocks changed {delta}, model the frees"
     unless frame == "1" do return some s!"{what}: the frame changed"
     if let some e := liveMatches what model after then return some e
     let ext' : Nat → Nat := fun c => ext c + produced c - consumed c
@@ -867,7 +886,7 @@ value a tagged scalar or node 1, `ObjAt` the string the fixture built.
 Then the contract's return: the result is the stored value, and nothing
 changes (`V' = V`, `rd' = rd`): no free, and the object's and the value's
 bytes after are those before, and so are the canaries'. -/
-def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' frame : String) :
+def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' frame view : String) :
     Option String := Id.run do
   let what := s!"{if task then "taskget" else "tget"} {vk} {trc}"
   if ob.contains '?' || ob'.contains '?' then return some s!"{what}: an unrecognized pointer in a slot"
@@ -894,6 +913,7 @@ def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' fr
   unless ob' == ob do return some s!"{what}: the object changed"
   unless vb' == vb do return some s!"{what}: the value changed"
   unless frame == "1" do return some s!"{what}: the frame changed"
+  unless viewIs view [] [] do return some s!"{what}: the heap's blocks changed {view}"
   return none
 
 /-- The failure a line shows, if any. -/
@@ -948,13 +968,13 @@ def checkLine (line : String) : Option String :=
     match hexVal w with
     | some w => if decide (IsScalar w) then none else some s!"incscalar {w}: not a tagged scalar"
     | none => some s!"bad line {line}"
-  | ["del", call, nodes, frees, after, bytes, inuse, delta] =>
+  | ["del", call, nodes, frees, after, bytes, inuse, view, frame] =>
     match parseList nodes parseNode, parseList frees parseFree,
       parseList after (fun s => match s.splitOn "." with
         | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
         | _ => none), parseLive bytes, parseList inuse String.toNat? with
     | some nodes, some frees, some after, some bytes, some inuse =>
-      checkDel call nodes frees after bytes inuse delta
+      checkDel call nodes frees after bytes inuse view frame
     | _, _, _, _, _ => some s!"bad line {line}"
   | ["copy", k, call, rc, other, cap0, sz, cap, fresh, res, frees, inrc, before, after] =>
     match rc.toInt?, hexVal other, hexVal cap0, hexVal sz, hexVal cap with
@@ -981,8 +1001,8 @@ def checkLine (line : String) : Option String :=
       | none => some s!"bad line {line}"
     | _, _ => some s!"bad line {line}"
   -- checked across lines by `checkMallocs`
-  | ["mframe", _, _] | ["malloc", _, _, _, _, _] => none
-  | ["mifree", call, sz, frees, life, frame] =>
+  | ["mframe", _, _] | ["malloc", _, _, _, _, _, _] => none
+  | ["mifree", call, sz, frees, life, frame, view] =>
     match hexVal sz with
     | some n =>
       -- `MiFree`'s pending-block arm: exactly that block freed, by the
@@ -994,31 +1014,37 @@ def checkLine (line : String) : Option String :=
       else if frees != want then some s!"mifree {call} {sz}: frees {frees}, model {want}"
       else if life != "1.0.1" then some s!"mifree {call} {sz}: in use before, after, neighbours {life}"
       else if frame != "1" then some s!"mifree {call} {sz}: a neighbour or the frame changed"
+      else if !viewIs view [] ["0"] then some s!"mifree {call} {sz}: the heap's blocks changed {view}"
       else none
     | none => some s!"bad line {line}"
   -- `IncHeartbeat`: it returns, and changes nothing in the view or the bytes
-  | ["heartbeat", n, nf, frame] =>
+  | ["heartbeat", n, nf, frame, view] =>
     if n.toNat?.isNone then some s!"bad line {line}"
+    else if !viewIs view [] [] then some s!"heartbeat {n}: the heap's blocks changed {view}"
     else if nf == "0" && frame == "1" then none
     else some s!"heartbeat {n}: {nf} frees, frame {frame}"
-  -- `NoReturn`: the call ends the process (its `.ok` arm is `False`)
+  -- `NoReturn`: the call ends the process (its `.ok` arm is `False`), by
+  -- an exit with a failure status or an abort (`SIGABRT`, 6), as
+  -- PLAN.md's panic row allows: not a return, a crash or a success
   | ["panic", name, status] =>
-    if status.startsWith "exit:" || status.startsWith "signal:" then none
+    if (status.startsWith "exit:" && status != "exit:0") || status == "signal:6" then none
     else some s!"panic {name}: {status}"
-  | ["incobj", rc, rc', before, after, nf, frame] =>
-    -- `Inc` frees nothing, and writes nothing outside the object
+  | ["incobj", rc, rc', before, after, nf, frame, view] =>
+    -- `Inc` frees and allocates nothing, and writes nothing outside the
+    -- object
     if nf != "0" then some s!"incobj {rc}: {nf} frees"
     else if frame != "1" then some s!"incobj {rc}: the frame changed"
+    else if !viewIs view [] [] then some s!"incobj {rc}: the heap's blocks changed {view}"
     else match rc.toInt?, rc'.toInt? with
     | some rc, some rc' => checkIncObj rc rc' before after
     | _, _ => some s!"bad line {line}"
-  | ["tget", vk, trc, ob, vb, res, frees, ob', vb', frame] =>
+  | ["tget", vk, trc, ob, vb, res, frees, ob', vb', frame, view] =>
     match trc.toInt? with
-    | some trc => checkGet false vk trc ob vb res frees ob' vb' frame
+    | some trc => checkGet false vk trc ob vb res frees ob' vb' frame view
     | none => some s!"bad line {line}"
-  | ["taskget", vk, trc, ob, vb, res, frees, ob', vb', frame] =>
+  | ["taskget", vk, trc, ob, vb, res, frees, ob', vb', frame, view] =>
     match trc.toInt? with
-    | some trc => checkGet true vk trc ob vb res frees ob' vb' frame
+    | some trc => checkGet true vk trc ob vb res frees ob' vb' frame view
     | none => some s!"bad line {line}"
   | "rcrun" :: nodes :: ext :: init :: steps =>
     match parseList nodes parseNode, parseList ext (fun s => match s.splitOn "." with
