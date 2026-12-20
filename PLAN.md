@@ -428,6 +428,14 @@ milestone named.
   used at milestone 4's entry and in milestone 5's interference.
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
+- `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a, from
+  nerodia's ABI assumptions): `@[export f] def f (x : α) : BaseIO β`
+  compiles to a C function with no world argument that returns `β`'s
+  value directly (`size_t f(size_t)` for nerodia's `USize` wrappers),
+  and `IO β` returns a result object. The model has no representation
+  for `BaseIO` or `IO` and no spec relating an export's C signature to
+  its Lean type, so these conventions are not covered yet; which
+  milestone states them is open.
 
 *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the two milestone 2 items on the
 intake test.
@@ -504,6 +512,30 @@ Phases are those of the four-repository plan, shared with
      borrowed argument has a sound count), which the C top-level
      contract requires, is delivered in this milestone, ahead of
      milestone 3's full `RCSound`.
+   - Per-type lemmas from `deriving LeanRepr` (decision 21 a), so that C
+     or asm code that reads, builds or updates a user structure's or
+     inductive's fields relates to the Lean value in one step:
+     - for each constructor stored as an object, from `p ⇝[view] C a…`
+       (or `p ⇝ s` for a structure): the word of object field k
+       represents `aₖ`, each scalar reads as its ABI value, and the tag
+       byte is the constructor index;
+     - for a type with several constructors, an inversion lemma from the
+       tag byte or the box;
+     - construction: an object with tag t, object fields representing
+       the arguments and a scalar area holding their encodings
+       represents `Cₜ a…`;
+     - in-place update of a structure's object field, on an unshared
+       object (`Uniq`), giving `{s with fₖ := v}`.
+
+     They are proved in the user's module from generic lemmas in
+     `LeanObjectModel`, with standard axioms only and no new trusted
+     definitions. Tested on one structure with mixed fields and one
+     inductive with several constructors, with an abstract-machine
+     example (reads through a view, then a heap-level build); the C and
+     asm uses follow in the dependent repositories. The constructor's
+     `m_tag` byte joins its footprint for the tag and inversion lemmas
+     (decision 23 a); `m_rc` and the other header bytes stay outside
+     every footprint.
    - Exit: the footprint lemmas proved; fixtures pass for every type and
      value domain delivered so far.
    - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the `c` part (layouts proved
