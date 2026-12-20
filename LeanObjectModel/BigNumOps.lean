@@ -324,11 +324,15 @@ def StringResult (E : RuntimeEnv) (s : String) (V : AllocView) (rd : ByteReader)
 `NumRepr.natToDecimal`, 212, `Big.toDecimal`, Div.lean:380-383), which
 `Nat.repr` calls for a `Nat` of at least `2 ^ 64`: the decimal
 representation, a fresh string (`renderDecimal` appends the chunks to a
-copy of the top one). Its domain is a big `Nat` with a `TempSafe` count
-(`NatBigUnPre` with `a` not a tagged scalar). -/
+copy of the top one). Its domain is `NatBigToDecimalPre`. -/
 def NatBigToDecimal (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n, IsNat V.heap a n ∧ StringResult E (Nat.repr n) V rd out
+
+/-- `lean_nat_big_to_decimal`'s domain: a big `Nat` (not a tagged
+scalar: for one, the export returns a cached string of count 0, not a
+fresh one) with a `TempSafe` count. -/
+def NatBigToDecimalPre (a : Nat) (V : AllocView) : Prop := NatBigUnPre a V ∧ ¬ IsScalar a
 
 /-! ## Facts: the inline paths -/
 
@@ -868,14 +872,14 @@ theorem strObj_wf (s : String) : (strObj (s.utf8ByteSize + 1) s).WF ∧
 wherever the allocator has a fresh block for its string, and the return
 represents `Nat.repr n` in a consistent view. -/
 theorem natBigToDecimal_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a n r : Nat}
-    (hV : V.WF rd) (ha : IsNat V.heap a n)
+    (hV : V.WF rd) (ha : IsNat V.heap a n) (hpre : NatBigToDecimalPre a V)
     (hf : V.FreshBlock E (strObj ((Nat.repr n).utf8ByteSize + 1) (Nat.repr n)).extent r) :
-    ∃ V' rd', NatBigToDecimal E a V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
+    NatBigToDecimalPre a V ∧ ∃ V' rd', NatBigToDecimal E a V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
       IsString V'.heap r (Nat.repr n) := by
   obtain ⟨hwf, hlen⟩ := strObj_wf (Nat.repr n)
   have hn := NewObj.of_write (rd := rd) hwf trivial hlen hf
   obtain ⟨h1, h2, h3⟩ := hn.wf (by simp [strObj, ObjBody.refs, ObjBody.fields]) hV
-  exact ⟨_, _, ⟨n, ha, _, Nat.le_refl _, hn⟩, h1, h3, _, _, h2, rfl⟩
+  exact ⟨hpre, _, _, ⟨n, ha, _, Nat.le_refl _, hn⟩, h1, h3, _, _, h2, rfl⟩
 
 /-- `lean_cstr_to_nat`'s domain is not empty: the C string "1". -/
 theorem cstrToNat_dom :

@@ -78,13 +78,14 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         count CRC: 1 exclusive, 2 shared) with count TRC, forced by
         lean_thunk_get (VIA g) or lean_thunk_get_own (VIA o). CALLS and
         FREES as for apply (node 0 the closure, node 1 the thunk); VAL
-        the thunk's m_value after (sW, or r for the closure the code
-        returned), CLO its m_closure, RET whether the result is m_value
+        the thunk's m_value after (sW, or r:CODE.ARITY.NFIXED for the
+        closure the code returned), CLO its m_closure, RET whether the result is m_value
         (1); TRC' the thunk's count after, CRC' the closure's (F freed);
         VRC the value's count after (- for a scalar); AGAIN a second
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
-        logged; whether it returned the same word, 1; the thunk's and the
-        value's counts after it, as TRC' and VRC); INSIDE the
+        logged; whether it returned the same word, 1; whether both slots
+        are unchanged, 1; the thunk's and the value's counts after it, as
+        TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
   iowait KIND TRC VRC RES TRC' VRC' FREES KEPT   lean_io_wait of a
@@ -93,8 +94,9 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         a tagged scalar (KIND s, VRC -) or a string of count VRC (KIND
         t): RES same when it returns the value, TRC' and VRC' the counts
         after, FREES as for del (node 0 the task, node 1 the value), KEPT
-        1 when the task still holds its value and a null m_imp, and a
-        string value's bytes other than m_rc are unchanged.
+        1 when the task still holds its value and a null m_imp, its
+        header bytes other than m_rc and a string value's bytes other
+        than m_rc are unchanged.
         A big-number call that changes a borrowed operand's bytes other
         than m_rc fails the run, as one that frees it does.
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
@@ -953,7 +955,8 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     apfrees(addrs, 4);
     lean_object *v = lean_to_thunk(t)->m_value;
     if (lean_is_scalar(v)) printf(" s%zx", (size_t)v);
-    else if ((uintptr_t)v == apnew) printf(" r");
+    else if ((uintptr_t)v == apnew)
+        printf(" r:%s.%x.%x", codename(lean_closure_fun(v)), lean_closure_arity(v), lean_closure_num_fixed(v));
     else printf(" ?");
     printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure, r == v, t->m_rc);
     if (was_freed(addrs[0])) printf(" F"); else printf(" %d", c->m_rc);
@@ -961,7 +964,8 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     aplog[0] = 0; nlog = 0; logging = 1;
     lean_object *r2 = lean_thunk_get(t);
     logging = 0;
-    printf(" %s.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, t->m_rc);
+    int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL;
+    printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
     if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
     printf(" %s\n", thslots);
     if (via == 'o') lean_dec(r);
@@ -990,6 +994,8 @@ static void iowait1(char kind, int trc, int vrc, int mt) {
     size_t vn = kind == 't' ? lean_object_byte_size(v) - 4 : 0;
     if (vn > sizeof vb) { fprintf(stderr, "contracts: a task value too large\n"); exit(1); }
     if (vn) memcpy(vb, (unsigned char *)v + 4, vn);
+    unsigned char tb[4];
+    memcpy(tb, (unsigned char *)t + 4, 4);
     printf("iowait %c %d ", kind, t->m_rc);
     if (kind == 's') printf("-"); else printf("%d", v->m_rc);
     nlog = 0; logging = 1;
@@ -1004,7 +1010,7 @@ static void iowait1(char kind, int trc, int vrc, int mt) {
     frees(addrs, 2);
     /* the task stays completed: its value and a null m_imp */
     printf(" %d\n", lean_to_task(t)->m_value == v && lean_to_task(t)->m_imp == NULL &&
-        (!vn || !memcmp(vb, (unsigned char *)v + 4, vn)));
+        (!vn || !memcmp(vb, (unsigned char *)v + 4, vn)) && !memcmp(tb, (unsigned char *)t + 4, 4));
 }
 
 static void thunks(void) {

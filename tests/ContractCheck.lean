@@ -909,7 +909,8 @@ def checkThunk (via code : String) (trc crc : Int)
   unless frees == disp frees' do return some s!"{what}: frees {frees}, model {disp frees'}"
   let (val', vrc') := match r with
     | .sc w => (w, "-")
-    | .cl _ _ _ label _ => (label, toString (if via == "o" then incRefN 1 1 else 1))
+    | .cl c a fx label _ => (s!"{label}:{c}.{hexs a}.{hexs fx.length}",
+        toString (if via == "o" then incRefN 1 1 else 1))
   unless val == val' do return some s!"{what}: m_value {val}, model {val'}"
   unless clo == "0" do return some s!"{what}: m_closure {clo} after the forcing"
   unless ret == "1" do return some s!"{what}: the result is not m_value"
@@ -917,8 +918,8 @@ def checkThunk (via code : String) (trc crc : Int)
   let crc'' := if crc == 1 then "F" else "1"
   unless crc' == crc'' do return some s!"{what}: the closure's count after {crc'}, model {crc''}"
   unless vrc == vrc' do return some s!"{what}: the value's count {vrc}, model {vrc'}"
-  unless again == s!"-.0.1.{trc}.{vrc'}" do
-    return some s!"{what}: a second lean_thunk_get did {again}, model -.0.1.{trc}.{vrc'}"
+  unless again == s!"-.0.1.1.{trc}.{vrc'}" do
+    return some s!"{what}: a second lean_thunk_get did {again}, model -.0.1.1.{trc}.{vrc'}"
   unless inside == "0.0" do return some s!"{what}: the thunk's slots {inside} while the code ran"
   return none
 

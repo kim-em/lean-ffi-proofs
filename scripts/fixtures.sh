@@ -498,7 +498,7 @@ mutate("thunkorder", "thunk g thr 1 1 ", field(5, lambda p: p.replace("thr@1", "
 mutate("thunkval", "thunk g thc 1 1 ", field(7, lambda p: "?"))
 mutate("thunkown", "thunk o thc 1 1 ", field(12, lambda p: "1"))
 mutate("thunktrc", "thunk g thr 2 1 ", field(10, lambda p: "1"))
-mutate("thunkagain", "thunk g thr 1 1 ", field(13, lambda p: "thr@0:.s1.0.1.1.-"))
+mutate("thunkagain", "thunk g thr 1 1 ", field(13, lambda p: "thr@0:.s1.0.1.1.1.-"))
 mutate("iowaittrc", "iowait t 2 1 ", field(5, lambda p: "2"))
 mutate("iowaitinc", "iowait t 2 1 ", field(6, lambda p: "1"))
 # the slots seen by the code (the closure slot still set), a shared
@@ -520,6 +520,9 @@ mutate("powdomain", "num n pow 1 4294967296 ", pow2)
 mutate("cstrsep", "num n cstr 1267650600228229401496703205381 ",
        field(3, lambda p: "1_267650600228229401496703205381"))
 mutate("thunkagainrc", "thunk g thc 1 1 ", field(13, lambda p: p[:-1] + "2"))
+# the cached closure of another code, a second get that clears a slot
+mutate("thunkshape", "thunk g thc 1 1 ", field(7, lambda p: p.replace("rec1", "rec2")))
+mutate("thunkagainslots", "thunk g thr 1 1 ", field(13, lambda p: p.replace("-.0.1.1.", "-.0.1.0.")))
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -628,7 +631,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
-    cstrsep thunkagainrc; do
+    cstrsep thunkagainrc thunkshape thunkagainslots; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
