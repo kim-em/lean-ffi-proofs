@@ -20,6 +20,7 @@ public import LeanObjectModel.RC
 public import LeanObjectModel.Balance
 public import LeanObjectModel.Frame
 public import LeanObjectModel.Runtime
+public import LeanObjectModel.CallRules
 public import LeanObjectModel.RuntimeFacts
 public import LeanObjectModel.Repr.Derive
 public import LeanObjectModel.FreeFacts
@@ -27,6 +28,7 @@ public import LeanObjectModel.CopyFacts
 public import LeanObjectModel.Ownership
 public import LeanObjectModel.Mono
 public import LeanObjectModel.ResultFacts
+public import LeanObjectModel.CallSummary
 public import LeanObjectModel.BigNum
 public import LeanObjectModel.BigNumOps
 public import LeanObjectModel.BigNumMore

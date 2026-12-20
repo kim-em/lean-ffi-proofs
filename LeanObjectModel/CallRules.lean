@@ -1,0 +1,208 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.Runtime
+
+/-!
+# What a closure's code may do to the heap (decision 26 b′)
+
+The trusted contract for the effect of a call into compiled Lean code
+whose body this package does not see: a closure's code, called by
+`lean_apply_*` (`Closure.lean`). The call is an **ownership transfer
+checked against a small set of heap operations** at the granularity of
+the runtime's helpers, not of Lean IR instructions:
+
+- **Ownership tokens.** The call holds a multiset of owned references
+  (`CallState.held`, a count per address). At entry every occurrence of
+  a word of the arguments (`fixed ++ supplied`) that is not a tagged
+  scalar gives it one (`argRefs`): `lean_apply_*` consumes each
+  occurrence separately. A tagged scalar, `lean_box(0)` for an erased
+  argument included, carries none.
+- **Operations** (`CallStep`), each a contract of `Runtime.lean` or a
+  write the code makes itself, with the authority it needs:
+  - `retain`: `lean_inc_ref_n` (`IncRefN`) of an object the call can
+    read: reachable from a token it holds or from a declared, initialized
+    global (`CallState.Reads`). It gains the references;
+  - `drop`: `lean_dec_ref` (`DecRef`, with its deletion) of a token it
+    holds, which it loses;
+  - `alloc`: an allocation (`AllocView.Allocated`, which every allocator
+    contract's return gives) of a raw block the call then owns
+    (`CallState.raw`), at a packable address;
+  - `init`: writes inside a raw block it owns;
+  - `publish`: a raw block that holds an object becomes that object, at
+    a single-threaded count of 1: the call gains a token for it, and
+    the object's references are tokens the call moves into its slots;
+  - `write`: an in-place update of an object the call holds exclusively
+    (a single-threaded count of 1, `lean_is_exclusive`), within its
+    extent, to an object of the same extent and still exclusive: a field
+    set, constructor reuse (a tag change included), an array or string
+    updated in place. The old object's references come out as tokens,
+    the new one's go in;
+  - `free`: `lean_free_object` (`FreeObject`) of an object the call holds
+    exclusively; its references come out as tokens;
+  - `freeRaw`: `mi_free` of a raw block the call owns.
+- **Ends.** A return, with the call holding exactly the reference to its
+  result (`resultRefs`) and no raw block; or a permitted end
+  (`CallEnd.Permitted`): out of memory at an allocation (an allocator
+  returned null, which `lean_alloc_object` and `lean_alloc_small_object`
+  turn into `lean_internal_panic_out_of_memory`), or a terminal panic
+  the configuration allows (`CallPolicy.panics`). Either end needs a
+  legal prefix.
+
+`CallPost` is the trusted premise a code spec makes about the code
+(decision 26 b′): every outcome of the code is reached by a legal run.
+The load-bearing claim is that **every actual execution prefix** of the
+compiled code projects onto these operations, its allocator events
+included; an invented legal run with the same final state would not
+justify it. Nothing here checks it; the fixtures run real compiled
+closures against it (planned).
+
+What the rules give a caller is proved, not trusted
+(`LeanObjectModel.CallSummary`, `CallPost.summary`): the view stays
+consistent and the counts sound for the references the caller retains
+plus the result, every object the caller's references reach keeps its
+shape and its bytes other than `m_rc` at every step, the caller's
+reserved blocks are untouched, and the result's reach is in the domain
+of a drop.
+
+The profile is sequential: no other thread acts during the call (PLAN.md,
+*Concurrency*). Objects with multi-threaded or persistent counts may be
+retained and dropped (`IncRefN` and `DecRef` model them), but only a
+single-threaded object at count 1 is written, freed or published.
+Mutable references and other shared mutable state are not covered:
+globals are read-only roots of authority.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+/-- The references a call's arguments transfer: one per occurrence of
+each word among `args` that is not a tagged scalar. -/
+def argRefs (args : List Nat) (q : Nat) : Nat := if IsScalar q then 0 else args.count q
+
+/-- The reference a call returns: one to its result `r`, when that is
+not a tagged scalar. -/
+def resultRefs (r : Nat) (q : Nat) : Nat := if q = r ∧ ¬ IsScalar r then 1 else 0
+
+/-- The state of a call, between the operations it makes: the view and
+the bytes, the owned references it holds (`held`, a count per address),
+and the raw blocks it has allocated and not yet published or freed
+(`raw`, address and size). -/
+structure CallState where
+  view : AllocView
+  bytes : ByteReader
+  held : Nat → Nat
+  raw : List (Nat × Nat)
+
+/-- The state at entry to a call on the argument words `args`: the
+arguments' references (`argRefs`) and no raw block. -/
+def CallState.entry (args : List Nat) (V : AllocView) (rd : ByteReader) : CallState :=
+  ⟨V, rd, argRefs args, []⟩
+
+/-- What the call may read, and so retain: the objects reachable from a
+reference it holds or from a declared, initialized global (`G`). An
+address merely holding an object grants nothing. -/
+def CallState.Reads (G : Nat → Prop) (s : CallState) : Nat → Prop :=
+  Reachable s.view.heap fun q => 0 < s.held q ∨ G q
+
+/-- One operation of a call (decision 26 b′), under the storage
+environment `E` and the declared globals `G`. Each changes the view and
+the bytes as the runtime contract it names does, or, for the code's own
+writes, only inside storage the call owns, and moves the call's tokens
+as described in the module docstring. -/
+inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState → Prop
+  /-- `lean_inc_ref_n(a, n)` of an object the call can read. -/
+  | retain {s : CallState} {a n : Nat} {V' : AllocView} {rd' : ByteReader} :
+      s.Reads G a → IncRefN a n s.view s.bytes (.ok (V', rd')) →
+      CallStep E G s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw⟩
+  /-- `lean_dec_ref(a)` of a reference the call holds. -/
+  | drop {s : CallState} {a : Nat} {V' : AllocView} {rd' : ByteReader} :
+      0 < s.held a → DecRef a s.view s.bytes (.ok (V', rd')) →
+      CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
+  /-- An allocation of a raw block of `n` bytes at a packable address
+  (user-space addresses are below `2 ^ 48`). -/
+  | alloc {s : CallState} {n p : Nat} {V' : AllocView} {rd' : ByteReader} :
+      Packable p → s.view.Allocated E s.bytes n p V' rd' →
+      CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw⟩
+  /-- Writes of `m` bytes at `q`, inside a raw block the call owns. -/
+  | init {s : CallState} {p n q m : Nat} {rd' : ByteReader} :
+      (p, n) ∈ s.raw → p ≤ q → q + m ≤ p + n → WritesOnly s.bytes rd' q m →
+      CallStep E G s ⟨s.view, rd', s.held, s.raw⟩
+  /-- A raw block of the object's extent that holds the object `o`, at a
+  single-threaded count of 1 and not a task, becomes it: the call gains
+  the reference to it and moves one token into each of its reference
+  slots. -/
+  | publish {s : CallState} {p : Nat} {o : Obj} :
+      (p, o.extent) ∈ s.raw → ObjAt s.bytes p o → o.1.rc = 1 →
+      (∀ size fs, o.2 ≠ .sealed .task size fs) → (∀ q, o.2.refs.count q ≤ s.held q) →
+      CallStep E G s ⟨s.view.publish p o, s.bytes,
+        fun q => s.held q - o.2.refs.count q + if q = p then 1 else 0, s.raw.erase (p, o.extent)⟩
+  /-- An in-place update of an object `o` at `a` that the call holds
+  exclusively to `o'`, of the same extent, still exclusive, not a task
+  and allocator-backed as its kind requires, not referring to itself,
+  whose references are tokens the call holds or `o`'s. Only `a`'s extent
+  is written. -/
+  | write {s : CallState} {a : Nat} {o o' : Obj} {rd' : ByteReader} :
+      0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → o'.1.rc = 1 →
+      o'.extent = o.extent → AllocBacked s.view a o' → (∀ size fs, o'.2 ≠ .sealed .task size fs) →
+      a ∉ o'.2.refs → (∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) →
+      WritesOnly s.bytes rd' a o.extent → ObjAt rd' a o' →
+      CallStep E G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩
+  /-- `lean_free_object(a)` of an object `o` the call holds exclusively,
+  of a kind it frees: its references come out as tokens. -/
+  | free {s : CallState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader} :
+      0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → FreeObjectKind o.2 →
+      FreeObject a s.view s.bytes (.ok (V', rd')) →
+      CallStep E G s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw⟩
+  /-- `mi_free` of a raw block the call owns. -/
+  | freeRaw {s : CallState} {p n : Nat} {rd' : ByteReader} :
+      (p, n) ∈ s.raw → WritesOnly s.bytes rd' p n →
+      CallStep E G s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
+        s.raw.erase (p, n)⟩
+
+/-- A run of operations from one state to another. -/
+inductive LegalRun (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState → Prop
+  | refl (s : CallState) : LegalRun E G s s
+  | step {s₁ s₂ s₃ : CallState} : CallStep E G s₁ s₂ → LegalRun E G s₂ s₃ → LegalRun E G s₁ s₃
+
+/-- The ends of a call other than a return. -/
+inductive CallEnd where
+  /-- An allocation of `n` bytes failed: the allocator returned null and
+  the runtime ended the process (`lean_internal_panic_out_of_memory`). -/
+  | outOfMemory (n : Nat)
+  /-- A terminal panic (`lean_internal_panic`, or `lean_panic_fn` under
+  `LEAN_ABORT_ON_PANIC`). A `panic!` whose `lean_panic_fn` returns its
+  default is not an end: the call goes on. -/
+  | panic
+
+/-- What a call's configuration allows besides out of memory: whether
+it may end in a terminal panic. -/
+structure CallPolicy where
+  panics : Prop
+
+/-- The ends a policy permits: out of memory at an allocation of a
+positive size, which mimalloc may refuse in any state (apparent room in
+the view does not force it to succeed), and a terminal panic when the
+configuration allows one. -/
+def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
+  | .outOfMemory n => 0 < n
+  | .panic => P.panics
+
+/-- **The trusted effect contract of a call** on the argument words
+`args` from `V` and `rd` (decision 26 b′): its outcome is reached by a
+legal run from the entry state (`CallState.entry`). A return of `r`
+ends in the state it returns, holding exactly the reference to `r`
+(`resultRefs`) and no raw block; an abort ends a legal prefix in a
+permitted end. -/
+def CallPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) : Outcome (Nat × AllocView × ByteReader) → Prop
+  | .ok (r, V', rd') => ∃ s, LegalRun E G (CallState.entry args V rd) s ∧
+      s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = []
+  | .abort => ∃ (s : CallState) (why : CallEnd), LegalRun E G (CallState.entry args V rd) s ∧ why.Permitted P
+
+end LeanObjectModel

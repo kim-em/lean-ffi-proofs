@@ -355,6 +355,21 @@ and its exit are on main.
         over-application, through `lean_apply_m` too, or another
         under-application), checked against `Apply`'s simulation run
         twice, with mutation self-tests;
+    - the operation rules of a call into compiled code (decision 26 b′,
+      `CallRules.lean`, trusted): ownership tokens for the arguments, and
+      retain, drop, allocate, initialize, publish, in-place update and
+      free at runtime-helper granularity, with out of memory and a
+      configured panic as the permitted ends (`CallPost`). Proved from
+      them (`CallSummary.lean`): each operation keeps the call's
+      invariant and the caller's frame (`CallStep.inv`), so every state
+      of a legal run does (`LegalRun.summary`), and a return leaves a
+      consistent view, `RCSoundMT` for the caller's references plus the
+      result, a live result in a drop's domain, and the shapes and bytes
+      the caller keeps (`CallPost.summary`). Legal runs for an identity
+      callee, a `String`-allocating one and one dropping a capture
+      (`tests/LeanObjectModelTests/CallRules.lean`). `IsFun` does not use
+      it yet (decision 26's stage 2), and no fixture runs compiled
+      closures against it (stage 3);
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -566,7 +581,8 @@ and its exit are on main.
       results need no allocation (the identity closure, `snd'`). The
       over-application theorems avoid it (`ComputesAt`). Letting the
       spec abort when out of memory is a change to the trusted
-      callee-effect contract, left for decision 26;
+      callee-effect contract: decision 26 b′'s rules (`CallPost`) allow it,
+      and restating `IsFun` on them is that decision's stage 2;
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
     - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
