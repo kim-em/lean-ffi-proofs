@@ -28,17 +28,20 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   (`tests/LeanObjectModelTests/GlobalDomains.lean`). It does with the
   ledger condition `StaleOnly L a`: every entry about `a` is a `stale`
   edge (`GlobalInv.exclusive`).
-- **The ledger condition is lean.h's `lean_is_exclusive`.**
-  `lean_is_exclusive(o)` (lean.h:790-796) is `m_rc == 1` on a
-  single-threaded object and false on every other: a multi-threaded,
-  persistent or overflowed count is never exclusive, whatever its value.
-  A single-threaded object is reachable only from its owning thread
+- **The ledger condition is what makes `lean_is_exclusive` sound.**
+  `lean_is_exclusive(o)` (lean.h:790-796) reads only `m_rc`: it is
+  `m_rc == 1` on a single-threaded object and false on every other (a
+  multi-threaded, persistent or overflowed count is never exclusive,
+  whatever its value). It relies on the ownership discipline: a
+  single-threaded object is reachable only from its owning thread
   (`lean_mark_mt` makes everything a shared object reaches
   multi-threaded before it is shared), so no other thread holds it or
   has a transfer in flight on it, and the owning thread, at a call
-  boundary, has finished its own. That is what `StaleOnly` says of the
-  ledger, which does not tie entries to threads; it is a premise on the
-  other threads, like `DropLedgerOK`, not derived from `GlobalInv`.
+  boundary, has finished its own. `StaleOnly` says that of the ledger,
+  which does not tie entries to threads. It is a separate premise on
+  the other threads, like `DropLedgerOK`, which neither the runtime's
+  test nor `GlobalInv` supplies (the pending-increment state of the
+  tests passes the test and fails `StaleOnly`).
 - **Exclusivity is a property of one state.** `GlobalInv` does not say
   which thread may start an acquisition (`GlobalCount.acquire` adds an
   `incPending` entry for any live object), and `held` does not count
@@ -53,9 +56,10 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
 - **Frees** (`FreeRightGlobal`, `FreeObjectPreGlobal`,
   `MiFreePreGlobal`): `FreeRight` with `GlobalInv` for `RCSoundMT` and
   `StaleOnly` on the freed object for its "no object refers to it" (a
-  `stale` slot to it may outlive it, as `GlobalInv` allows);
-  `lean_free_object`'s domain also has the object encoded in the bytes
-  (it reads the tag and size fields). The free keeps `GlobalInv`, the
+  `stale` slot to it may outlive it, as `GlobalInv` allows), and every
+  block recorded at it valid (`AllocView.BlockOK`, so the free writes
+  nothing else); `lean_free_object`'s domain also has the object encoded
+  in the bytes (it reads the tag and size fields). The free keeps `GlobalInv`, the
   freed object's non-`stale` edges becoming the freeing invocation's
   references (`lean_free_object` leaves the fields to the caller) and
   its `stale` entries going with it (`FreeRightGlobal.freeObject`,
@@ -129,8 +133,9 @@ hand: `a` is an object at the single-threaded count 1 (what
 `lean_is_exclusive` tests); the invocation's reference is the only one
 any thread holds (`own a = 1`, `held a = 1`); and, that reference
 aside, `a` is `Unreferenced`: every entry about it is a `stale` edge,
-and each object's edges to it are exactly its `stale` entries. Its
-global count is 1, and no transfer is in flight on it.
+and each object's edges to it are exactly its `stale` entries. Under
+`GlobalInv` (whose `stale_le` bounds the `stale` entries by the edges)
+its global count is then 1, and no transfer is in flight on it.
 
 This is a property of one state. That no other thread starts an
 acquisition of `a` before an update of it ends (through a borrowed
@@ -230,14 +235,19 @@ the threads' references `held`, the ledger `L` and the objects `D`
 being deleted; the invocation's references `own` (those it may end) are
 among `held`, one of them to `p`; every entry about `p` is a `stale`
 edge (`StaleOnly`: no other thread has a transfer in flight on it, the
-`lean_is_exclusive` premise); its storage is an allocator block of `V`;
-and its count is the single-threaded 1 of that reference. Then the
+`lean_is_exclusive` premise); its storage is an allocator block of `V`,
+and every block recorded at it is valid (`AllocView.BlockOK`: it holds
+the object and is apart from every other object and pending block, so
+the free, which may overwrite the whole block, writes nothing else, as
+`DropBlocks` says of a deletion's blocks); and its count is the
+single-threaded 1 of that reference. Then the
 invocation holds the one reference to `p` (`GlobalExclusive`), and every
 edge to `p` is a `stale` one, which may outlive it. -/
 def FreeRightGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (p : Nat) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own p ∧ StaleOnly L p ∧
-    (∃ n, (p, n) ∈ V.blocks) ∧ ∃ o, V.heap p = some o ∧ o.1.rc = 1
+    (∃ n, (p, n) ∈ V.blocks) ∧ (∀ n, (p, n) ∈ V.blocks → V.BlockOK (p, n)) ∧
+    ∃ o, V.heap p = some o ∧ o.1.rc = 1
 
 /-- `lean_free_object(o)`'s domain over the global invariant: the right
 to free, at a contracted kind whose block was allocated with the size
@@ -266,7 +276,7 @@ variable {V V' : AllocView} {rd rd' : ByteReader} {held own : Nat → Nat} {L : 
 
 theorem FreeRightGlobal.exclusive (h : FreeRightGlobal V held own L D p) :
     GlobalExclusive V.heap held own L p := by
-  obtain ⟨hG, hown, hp, hL, -, _, ho, hrc⟩ := h
+  obtain ⟨hG, hown, hp, hL, -, -, _, ho, hrc⟩ := h
   exact hG.exclusive hown hp hL ho hrc
 
 /-- With nothing being deleted and no entry lowering a tracked count,
@@ -275,7 +285,7 @@ the right to free over the global invariant is the right to free, with
 theorem FreeRightGlobal.toFreeRight (h : FreeRightGlobal V held own L [] p)
     (hL : ∀ c o n, V.heap c = some o → (rcKind o.1.rc).logical = some n → 0 ≤ ledgerAt L c)
     (hno : ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs) : FreeRight V held own p := by
-  obtain ⟨hG, hown, hp, -, hb, o, ho, hrc⟩ := h
+  obtain ⟨hG, hown, hp, -, hb, -, o, ho, hrc⟩ := h
   exact ⟨⟨hG.1.rcSoundMT hL, hown, hp⟩, hb, o, ho, hrc, hno⟩
 
 /-- The empty ledger: the right to free over the global invariant with
@@ -390,7 +400,7 @@ theorem FreeRightGlobal.freeObject (h : FreeRightGlobal V held own L D p)
       ∀ q, own q + (op.2.refs.count q - L.count (.stale p q)) - single p q ≤
         held q + (op.2.refs.count q - L.count (.stale p q)) - single p q := by
   have hx := h.exclusive
-  obtain ⟨hG, hown, -, hL, -, o, ho, hrc⟩ := h
+  obtain ⟨hG, hown, -, hL, -, -, o, ho, hrc⟩ := h
   obtain ⟨o', n, ho', hn, rfl, -⟩ := hf
   rw [ho] at ho'; cases ho'
   have hpD : p ∉ D := (hG.1.held_live (by rw [hx.2.2.1]; exact Nat.le_refl _)).1
@@ -891,7 +901,9 @@ end Copies
 /-- `lean_sarray_ensure_exclusive(a)`'s domain over the global invariant
 (`SarrayEnsureExclusivePre` with `GlobalInv` for `RCSoundMT`): the
 invariant holds, the invocation owns its reference to `a` (the result
-is that reference when `a` is exclusive), and `a` is a scalar array; an
+is that reference when `a` is exclusive), and `a` is a scalar array,
+encoded in the bytes `rd` the call starts from (`lean_is_exclusive`
+reads its `m_rc`, the copy its size and payload); an
 `a` that `lean_is_exclusive` finds exclusive (`m_rc == 1`) has only
 `stale` entries in the ledger (`StaleOnly`, the premise that a
 single-threaded object is its owning thread's alone), which makes it
@@ -900,15 +912,16 @@ its capacity, in that copy's domain over the global invariant. -/
 def SarrayEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧
-    ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧ (hdr.rc = 1 → StaleOnly L a) ∧
-      (hdr.rc ≠ 1 → CopySarrayPreGlobal held own L D a cap V rd)
+    ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧ ObjAt rd a (hdr, .sarray cap data) ∧
+      (hdr.rc = 1 → StaleOnly L a) ∧ (hdr.rc ≠ 1 → CopySarrayPreGlobal held own L D a cap V rd)
 
 /-- `lean_string_ensure_exclusive(s)`'s domain over the global invariant,
 likewise, for a string. -/
 def StringEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (s : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own s ∧
-    ∃ hdr cap len data, V.heap s = some (hdr, .string cap len data) ∧ (hdr.rc = 1 → StaleOnly L s) ∧
+    ∃ hdr cap len data, V.heap s = some (hdr, .string cap len data) ∧
+      ObjAt rd s (hdr, .string cap len data) ∧ (hdr.rc = 1 → StaleOnly L s) ∧
       (hdr.rc ≠ 1 → CopyStringPreGlobal held own L D s cap V rd)
 
 section Exclusive
@@ -918,12 +931,12 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat}
 
 theorem SarrayEnsureExclusivePreGlobal.toSarrayEnsureExclusivePre_nil
     (h : SarrayEnsureExclusivePreGlobal held own [] [] a V rd) : SarrayEnsureExclusivePre held own a V := by
-  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, -, hc⟩ := h
   exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopySarrayPre_nil⟩
 
 theorem StringEnsureExclusivePreGlobal.toStringEnsureExclusivePre_nil
     (h : StringEnsureExclusivePreGlobal held own [] [] a V rd) : StringEnsureExclusivePre held own a V := by
-  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, -, hc⟩ := h
   exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopyStringPre_nil⟩
 
 theorem add_single_sub_single (f : Nat → Nat) (a : Nat) :
@@ -934,7 +947,7 @@ theorem add_single_sub_single (f : Nat → Nat) (a : Nat) :
 transfer is in flight on it. -/
 theorem SarrayEnsureExclusivePreGlobal.exclusive (h : SarrayEnsureExclusivePreGlobal held own L D a V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) : GlobalExclusive V.heap held own L a := by
-  obtain ⟨hG, hown, ha, hdr, cap, data, ho', hx, -⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho', -, hx, -⟩ := h
   rw [ho] at ho'; cases ho'
   exact hG.exclusive hown ha (hx hrc) ho hrc
 
@@ -957,7 +970,7 @@ theorem SarrayEnsureExclusivePreGlobal.facts (h : SarrayEnsureExclusivePreGlobal
       ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧
         (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
         (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copySarrayObj hdr cap data)) := by
-  obtain ⟨hG, hown, ha, hdr, cap, data, ho, hx, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, hx, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
@@ -985,7 +998,7 @@ theorem StringEnsureExclusivePreGlobal.facts (h : StringEnsureExclusivePreGlobal
       ∃ hdr cap len data, V.heap a = some (hdr, .string cap len data) ∧
         (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
         (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyStringObj hdr cap len data)) := by
-  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, hx, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, hx, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
@@ -1016,7 +1029,7 @@ theorem SarrayEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨-, -, -, hdr, cap, data, ho, -, hc⟩ := h
+  obtain ⟨-, -, -, hdr, cap, data, ho, -, -, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
@@ -1034,7 +1047,7 @@ theorem StringEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨-, -, -, hdr, cap, len, data, ho, -, hc⟩ := h
+  obtain ⟨-, -, -, hdr, cap, len, data, ho, -, -, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
