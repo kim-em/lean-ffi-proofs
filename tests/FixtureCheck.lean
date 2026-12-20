@@ -340,6 +340,11 @@ must hold that value (any NaN encoding being the NaN). -/
 def f64In : List Nat :=
   [0x7ff4000000000001, 0xfff8000000000001, 0x7fffffffffffffff, 0xffffffffffffffff, 0x8000000000000000]
 def f32In : List Nat := [0x7fa00001, 0xffc00001, 0x7fffffff, 0xffffffff, 0x80000000]
+/-- The value each vector stands for, given apart from the vector's own
+bits: the canonical NaN for the NaNs, -0.0 for the last. -/
+def f64Want : List Nat :=
+  [0x7ff8000000000000, 0x7ff8000000000000, 0x7ff8000000000000, 0x7ff8000000000000, 0x8000000000000000]
+def f32Want : List Nat := [0x7fc00000, 0x7fc00000, 0x7fc00000, 0x7fc00000, 0x80000000]
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
@@ -370,10 +375,12 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
     let j := (i + 1) % t.size
     [(s!"abi_arg_{t.name}_{hex i}", t.someAt i, t.someOther i),
      (s!"abi_via_{t.name}_{hex i}", t.someAt j, t.someOther j)]) ++
-  (f64In.map fun b => (s!"abi_bits_float_{hex b}", holds (some (Float.ofBits (UInt64.ofNat b))),
-    fun H w => accepts (some (Float.ofBits 0)) H w || accepts (some (Float.ofBits 0x3ff0000000000000)) H w)) ++
-  (f32In.map fun b => (s!"abi_bits_float32_{hex b}", holds (some (Float32.ofBits (UInt32.ofNat b))),
-    fun H w => accepts (some (Float32.ofBits 0)) H w || accepts (some (Float32.ofBits 0x3f800000)) H w)) ++
+  ((f64In.zip f64Want).map fun (b, x) => (s!"abi_bits_float_{hex b}", holds (some (Float.ofBits (UInt64.ofNat x))),
+    fun H w => [0, 0x3ff0000000000000, 0x7ff0000000000000, 0xfff0000000000000].any fun y =>
+      y != x && accepts (some (Float.ofBits (UInt64.ofNat y))) H w)) ++
+  ((f32In.zip f32Want).map fun (b, x) => (s!"abi_bits_float32_{hex b}", holds (some (Float32.ofBits (UInt32.ofNat x))),
+    fun H w => [0, 0x3f800000, 0x7f800000, 0xff800000].any fun y =>
+      y != x && accepts (some (Float32.ofBits (UInt32.ofNat y))) H w)) ++
   ((List.range scalarsCount).map fun i =>
     (s!"abi_scalars_{hex i}", holds (scalarsAt i), holdsAny (scalarsOff i)))
 
@@ -385,6 +392,8 @@ def check (recs : List AbiRec) : List String := Id.run do
   for r in recs do
     unless ["ret", "ext", "in"].contains r.dir do bad := bad ++ [s!"unknown direction {r.dir}"]
     unless tables.any (·.name == r.ty) do bad := bad ++ [s!"unknown type {r.ty}"]
+    if r.dir == "in" && !["float", "float32"].contains r.ty then
+      bad := bad ++ [s!"in {r.ty} {r.index}: C passes only floats by their bits"]
   for t in tables do
     for dir in ["ret", "ext"] do
       let rs := recs.filter fun r => r.ty == t.name && r.dir == dir
@@ -408,8 +417,9 @@ def check (recs : List AbiRec) : List String := Id.run do
   -- The floats C passed by their bits: the bits of each argument are
   -- its test vector's, at the float kinds, and `repr`esent its value.
   let floatIn : List (String × String × List Nat × (Nat → AbiVal → Bool)) :=
-    [("float", "f64", f64In, fun b v => decide (LeanRepr.repr H0 (Float.ofBits (UInt64.ofNat b)) v)),
-     ("float32", "f32", f32In, fun b v => decide (LeanRepr.repr H0 (Float32.ofBits (UInt32.ofNat b)) v))]
+    [("float", "f64", f64In, fun i v => decide (LeanRepr.repr H0 (Float.ofBits (UInt64.ofNat f64Want[i]!)) v)),
+     ("float32", "f32", f32In,
+      fun i v => decide (LeanRepr.repr H0 (Float32.ofBits (UInt32.ofNat f32Want[i]!)) v))]
   for (ty, kind, vecs, ok) in floatIn do
     let rs := recs.filter fun r => r.dir == "in" && r.ty == ty
     unless (rs.map (·.index)).mergeSort == List.range vecs.length do
@@ -419,7 +429,7 @@ def check (recs : List AbiRec) : List String := Id.run do
         bad := bad ++ [s!"in {ty} {r.index}: C passed {r.kind} {hex r.bits}, not its test vector"]
       match abiVal r.kind r.bits with
       | some v =>
-        unless ok r.bits v do bad := bad ++ [s!"in {ty} {r.index}: {repr v} does not represent its value"]
+        unless ok r.index v do bad := bad ++ [s!"in {ty} {r.index}: {repr v} does not represent its value"]
       | none => bad := bad ++ [s!"in {ty} {r.index}: no AbiVal {r.kind} of {hex r.bits}"]
   return bad
 

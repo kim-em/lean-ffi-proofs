@@ -261,10 +261,13 @@ def via(b):
     return b[:16] + "03" + b[18:]
 mutate("abi-via", "abi_via_u32_6", via)
 mutate("abi-field", "abi_scalars_5", lambda b: b[:80] + "%02x" % (int(b[80:82], 16) ^ 1) + b[82:])
-# And a signalling NaN C passed recorded as the canonical one, and a
-# record with its index and bits left empty.
+# And a signalling NaN C passed recorded as the canonical one, a record
+# with its index or its bits left empty, and an inbound record of a type
+# C does not pass by its bits.
 abirec("abi-in", "abi in float 0 f64 7ff4000000000001", lambda l: l.replace("7ff4000000000001", "7ff8000000000000"))
-abirec("abi-empty", "abi ret u8 0 u8 0", lambda l: "abi ret u8  u8 ")
+abirec("abi-noindex", "abi ret u8 0 u8 0", lambda l: "abi ret u8  u8 0")
+abirec("abi-nobits", "abi ret u8 0 u8 0", lambda l: "abi ret u8 0 u8 ")
+abirec("abi-inty", "abi in float 0 f64 7ff4000000000001", lambda l: l + "\nabi in u8 0 u8 0")
 PY
 for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
@@ -285,7 +288,9 @@ abi-nan|scalar ABI: ret float 9: LeanObjectModel.AbiVal.f64 9218868437227405312 
 abi-via|abi_via_u32_6 does not represent its expected value
 abi-field|abi_scalars_5 does not represent its expected value
 abi-in|scalar ABI: in float 0: C passed f64 7ff8000000000000, not its test vector
-abi-empty|bad abi line
+abi-noindex|bad abi line
+abi-nobits|bad abi line
+abi-inty|scalar ABI: in u8 0: C passes only floats by their bits
 EOF2
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"

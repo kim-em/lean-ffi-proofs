@@ -157,22 +157,25 @@ static unsigned byte_at(const lean_object *o, unsigned long long off) {
     return off < sizeof b ? b[off] : 0x100;
 }
 
+/* Each bit-field set to all ones. */
+static void set_cs_sz(lean_object *o) { o->m_cs_sz = 0xffff; }
+static void set_other(lean_object *o) { o->m_other = 0xff; }
+static void set_tag(lean_object *o) { o->m_tag = 0xff; }
+
 int main(void) {
     int bad = 0;
     /* The bit-fields (lean.h:190-192): each one alone set to all ones, the
        bytes it occupies are all ones and the others zero. */
-#define FIELD(what, n, len) {what, "<<" #n "|" "run" ">>", n, len}
-    struct { const char *name, *mark; unsigned long long off, len; } fields[] = {
-        FIELD("lean.h:190 m_cs_sz", LOM_offCsSz, 2),
-        FIELD("lean.h:191 m_other", LOM_offOther, 1),
-        FIELD("lean.h:192 m_tag", LOM_offTag, 1),
+#define FIELD(what, n, len, set) {what, "<<" #n "|" "run" ">>", n, len, set}
+    struct { const char *name, *mark; unsigned long long off, len; void (*set)(lean_object *); } fields[] = {
+        FIELD("lean.h:190 m_cs_sz", LOM_offCsSz, 2, set_cs_sz),
+        FIELD("lean.h:191 m_other", LOM_offOther, 1, set_other),
+        FIELD("lean.h:192 m_tag", LOM_offTag, 1, set_tag),
     };
-    for (unsigned f = 0; f < 3; f++) {
+    for (unsigned f = 0; f < sizeof fields / sizeof fields[0]; f++) {
         lean_object o;
         __builtin_memset(&o, 0, sizeof o);
-        if (f == 0) o.m_cs_sz = 0xffff;
-        if (f == 1) o.m_other = 0xff;
-        if (f == 2) o.m_tag = 0xff;
+        fields[f].set(&o);
         for (unsigned long long i = 0; i < sizeof o; i++) {
             unsigned want = i >= fields[f].off && i < fields[f].off + fields[f].len ? 0xff : 0;
             if (byte_at(&o, i) != want) {

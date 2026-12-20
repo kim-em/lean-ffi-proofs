@@ -216,7 +216,9 @@ static unsigned long long abi_objbits(lean_object *x) { return (size_t)x; }
         return abi_res_##t[(abi_i_##t + 1) % abi_n_##t]; \
     }
 ABI_TYPES(ABI_DECL)
-/* A boxed Float32's scalar area is 4 bytes, under m_cs_sz's 8. */
+/* A boxed Float32's scalar area is 4 bytes, under m_cs_sz's 8: assumed,
+   not observed, as lean_box_float32 asks for sizeof(float) (lean.h:3471)
+   and Lean's code for a Float32 box the same. */
 static void note_box(lean_object *opt, const char *kind) {
     if (strcmp(kind, "f32") == 0) note_scalars(lean_ctor_get(opt, 0), sizeof(float));
 }
