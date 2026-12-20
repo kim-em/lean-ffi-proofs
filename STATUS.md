@@ -293,11 +293,15 @@ and its exit are on main.
     - the other big-number entry points (`lean_nat_succ`, `lean_int_neg`,
       the bit operations, the shifts, `lean_nat_pow`, `lean_nat_gcd`,
       which may return either argument, `lean_cstr_to_nat`/`int`,
-      `lean_nat_big_to_decimal`; `LeanObjectModel.BigNumOps`), with
-      contract fixtures. The remaining big-number exports
-      (`lean_nat_powmod`, `lean_nat_log2`, the exact divisions,
-      `String.Slice.toNat?`, `lean_decode_decimal_lit` and the others
-      listed in docs/TRUST.md) have none.
+      `lean_nat_big_to_decimal`; `LeanObjectModel.BigNumOps`), and the
+      rest but `String.Slice.toNat?` (`lean_nat_mul` through
+      `lean_nat_overflow_mul`, the exact divisions, `lean_nat_powmod`,
+      the queries `lean_nat_log2`, trailing zeros, size and hash,
+      `lean_int_dec_nonneg`, the conversions to `Int`, and the owned
+      `lean_int_to_nat`/`lean_big_int_to_nat` and
+      `lean_decode_decimal_lit`; `LeanObjectModel.BigNumMore`), with
+      contract fixtures. The last big-number export,
+      `String.Slice.toNat?` (`lean_string_slice_to_nat`), has none.
   - The interference argument (`Interference.lean`). Stated:
     - `Rely`, the steps other threads may take on the objects a call
       protects. The protected set and the held counts are parameters,
@@ -357,8 +361,6 @@ and its exit are on main.
       has them;
     - multi-threaded and persistent objects under the relaxed-atomic RC
       mode, and any concurrent theorem about a call (see *Waiting on*).
-  - Beyond PLAN.md's milestone 5 list, in open PRs:
-    - more big-number entry points (#41).
   - Exit ("the closure and thunk contracts and the interference
     argument"):
     - the thunk contract is on main for forced thunks, as PLAN.md's

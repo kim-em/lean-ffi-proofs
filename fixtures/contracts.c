@@ -72,7 +72,26 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         lean_cstr_to_int of the C string A, recorded as written), and
         bdec (lean_nat_big_to_decimal(A)), whose RES is tADDR:BYTES:KIND
         with BYTES the string's header, m_size, m_capacity, m_length and
-        its m_size bytes.
+        its m_size bytes. The rest (LeanObjectModel.BigNumMore): omul
+        (lean_nat_overflow_mul on the machine words A and B), divx and
+        bdivx (lean_nat_div_exact, lean_int_div_exact and the big ones),
+        powmod (lean_nat_powmod(A, E, M), B written E:M, OPS up to three
+        operands), log2, tz (lean_nat_trailing_zeros, for `Int`s
+        lean_int_trailing_zeros), size, hash and bhash (lean_nat_size_in_bytes,
+        lean_nat_hash, lean_nat_big_hash, whose RES is wW, the returned
+        word), nonneg and bnonneg (lean_int_dec_nonneg, lean_int_big_nonneg),
+        btoint, bint and inttoint (lean_big_size_t_to_int,
+        lean_big_int_to_int, lean_int_to_int of the machine integer A).
+  own OP X RC RES AFTER FREES   an owned conversion (LeanObjectModel.BigNumMore)
+        of the operand built from X, its count set to RC first (- for a
+        tagged scalar): toint (lean_nat_to_int), tonat and btonat
+        (lean_int_to_nat, lean_big_int_to_nat), dec
+        (lean_decode_decimal_lit of the string whose bytes X are in hex, -
+        for none). RES as num's, KIND a0 only for the operand itself when
+        it survives; for dec s1, or cADDR:BYTES:FIELD with BYTES the
+        constructor's 16 bytes and FIELD its field as num's RES. AFTER the
+        operand's count after the call, F when it was freed, - for a
+        scalar; FREES the number of frees.
   thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN INSIDE OWN   a
         thunk of a fresh closure of CODE (arity 1, no fixed arguments,
         count CRC: 1 exclusive, 2 shared) with count TRC, forced by
@@ -173,6 +192,10 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <sys/wait.h>
 
 void lean_initialize_runtime_module(void);
+/* Not declared by lean.h: the export of `NumRepr.decodeDecimalLit`
+   (Init/Data/Nat/BigRuntime.lean:475-476), which `@[extern]` code calls
+   with this prototype (an owned `String`, an owned `Option Nat`). */
+lean_object *lean_decode_decimal_lit(lean_object *s);
 lean_object *initialize_Init(uint8_t builtin);
 
 static void hex(const void *p, size_t n) {
@@ -486,19 +509,19 @@ static void carray(char call, int rc, int mark, unsigned cap0, int exp, const lo
 /* A number result: sW, or mADDR:BYTES:KIND:OPS for a big number. The
    operands' addresses, extents and counts are recorded before the call
    (`snap`), and their counts again after it. */
-static lean_object *ops[2];
-static uintptr_t opaddr[2];
-static size_t opext[2];
-static int oprc[2];
+static lean_object *ops[3];
+static uintptr_t opaddr[3];
+static size_t opext[3];
+static int oprc[3];
 /* The operands' bytes after m_rc through their extent: the rest of the
    header, m_size, m_capacity, the data and the spare capacity, which a
    borrowed operand keeps. */
 enum { MAXOP = 4096 };
-static unsigned char opbytes[2][MAXOP];
-static size_t oplen[2];
-static void snap(lean_object *a, lean_object *b) {
-    ops[0] = a; ops[1] = b;
-    for (int i = 0; i < 2; i++) {
+static unsigned char opbytes[3][MAXOP];
+static size_t oplen[3];
+static void snap3(lean_object *a, lean_object *b, lean_object *c) {
+    ops[0] = a; ops[1] = b; ops[2] = c;
+    for (int i = 0; i < 3; i++) {
         lean_object *x = ops[i];
         if (!x || lean_is_scalar(x)) { ops[i] = NULL; continue; }
         opaddr[i] = (uintptr_t)x; opext[i] = lean_object_byte_size(x); oprc[i] = x->m_rc;
@@ -507,6 +530,7 @@ static void snap(lean_object *a, lean_object *b) {
         memcpy(opbytes[i], (unsigned char *)x + 4, oplen[i]);
     }
 }
+static void snap(lean_object *a, lean_object *b) { snap3(a, b, NULL); }
 /* A borrowed operand freed by the call: fail at once, before reading a
    header that is no longer an object's. (Not the result: its block may
    be one a temporary of the call had and freed.) */
@@ -518,9 +542,9 @@ static void num_freed(uintptr_t p, const char *which) {
     }
 }
 static void num_nofree(void) {
-    for (int i = 0; i < 2; i++) if (ops[i]) num_freed(opaddr[i], "operand");
+    for (int i = 0; i < 3; i++) if (ops[i]) num_freed(opaddr[i], "operand");
     /* a borrowed operand changed beyond its count: fail at once */
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 3; i++)
         if (ops[i] && memcmp(opbytes[i], (unsigned char *)ops[i] + 4, oplen[i])) {
             fprintf(stderr, "contracts: a big-number call changed its operand %d\n", i);
             fflush(stdout);
@@ -530,7 +554,7 @@ static void num_nofree(void) {
 static void num_ops(void) {
     int any = 0;
     printf(" ");
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         if (!ops[i]) continue;
         printf("%s%d.%zx.%zx.%d.%d", any ? "," : "", i, (size_t)opaddr[i], opext[i], oprc[i],
             ops[i]->m_rc);
@@ -542,16 +566,21 @@ static void num_res(lean_object *r) {
     if (lean_is_scalar(r)) { printf(" s%zx", (size_t)r); num_ops(); return; }
     printf(" m%zx:", (size_t)r); hex(r, sizeof(lean_sarray_object) + lean_sarray_size(r));
     int k = -1;
-    for (int i = 0; i < 2; i++) if (ops[i] && opaddr[i] == (uintptr_t)r) k = i;
+    for (int i = 0; i < 3; i++) if (ops[i] && opaddr[i] == (uintptr_t)r) k = i;
     if (k < 0) printf(":new"); else printf(":a%d", k);
     num_ops();
 }
 static void num_bool(int b) { printf(" b%d", b); num_ops(); }
+static void num_word(uint64_t w) { printf(" w%llx", (unsigned long long)w); num_ops(); }
 /* A call with its frees logged: the record's head, the call, its result. */
 static const char *num_x;
 #define NUM(T, OP, X, Y, A, B, CALL, OUT) do { \
         snap(A, B); num_x = X; printf("num %s %s %s %s", T, OP, X, Y); \
         nlog = 0; logging = 1; __typeof__(CALL) r_ = (CALL); logging = 0; num_nofree(); OUT(r_); \
+    } while (0)
+#define NUM3(OP, X, E, M, A, B, C, CALL) do { \
+        snap3(A, B, C); num_x = X; printf("num n %s %s %s:%s", OP, X, E, M); \
+        nlog = 0; logging = 1; lean_object *r_ = (CALL); logging = 0; num_nofree(); num_res(r_); \
     } while (0)
 /* The self-test's mutation: lean_nat_big_mul(1, 2^64) returning its
    second operand, with one more reference, instead of a fresh result. */
@@ -859,6 +888,205 @@ static void nums5(void) {
     /* the borrowed numerals unchanged, through their NULs */
     if (memcmp(ld, keep, 4002) || memcmp(dd[2], keep + 1, 4001)) {
         fprintf(stderr, "contracts: a conversion changed its C string\n"); exit(1);
+    }
+}
+
+/* The self-test's mutation: lean_nat_big_hash's result with a bit
+   flipped. */
+static uint64_t flip_hash(uint64_t h) {
+#ifdef MUTATE_HASH
+    return h ^ 1;
+#else
+    return h;
+#endif
+}
+
+/* The rest of milestone 5's borrowing entry points: lean_nat_overflow_mul
+   on machine words, the exact divisions (on divisible and other pairs:
+   the runtime does not use the divisibility), lean_nat_powmod, the
+   queries and the conversions to `Int` from machine integers. */
+static void nums6(void) {
+    static const char *ns[] = {"0", "1", "5", "9223372036854775806", "9223372036854775807",
+        "9223372036854775808", "18446744073709551615", "18446744073709551616",
+        "340282366920938463463374607431768211456", "1267650600228229401496703205381",
+        "55340232221128654848", "6", "12"};
+    const size_t nn = sizeof ns / sizeof ns[0];
+    static const uint64_t ws[] = {0, 1, 3, 0x100000000ULL, 0x4000000000000000ULL, 0x7fffffffffffffffULL,
+        0x8000000000000000ULL, UINT64_MAX};
+    const size_t nw = sizeof ws / sizeof ws[0];
+    char bx[24], by[24];
+    for (size_t i = 0; i < nw; i++) for (size_t j = 0; j < nw; j++) {
+        snprintf(bx, sizeof bx, "%llu", (unsigned long long)ws[i]);
+        snprintf(by, sizeof by, "%llu", (unsigned long long)ws[j]);
+        NUM("n", "omul", bx, by, NULL, NULL, lean_nat_overflow_mul((size_t)ws[i], (size_t)ws[j]), num_res);
+    }
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
+        const char *x = ns[i], *y = ns[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "divx", x, y, a, b, lean_nat_div_exact(a, b), num_res);
+        if (is_big(a) || is_big(b)) NUM("n", "bdivx", x, y, a, b, lean_nat_big_div_exact(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    for (size_t i = 0; i < nn; i++) {
+        const char *x = ns[i];
+        lean_object *a = mknat(x);
+        NUM("n", "log2", x, "-", a, NULL, lean_nat_log2(a), num_res);
+        NUM("n", "tz", x, "-", a, NULL, lean_nat_trailing_zeros(a), num_res);
+        NUM("n", "size", x, "-", a, NULL, (uint64_t)lean_nat_size_in_bytes(a), num_word);
+        NUM("n", "hash", x, "-", a, NULL, lean_nat_hash(a), num_word);
+        if (is_big(a)) NUM("n", "bhash", x, "-", a, NULL, flip_hash(lean_nat_big_hash(a)), num_word);
+        lean_dec(a);
+    }
+    /* a big hash of many digits, whose top digit has zero bytes */
+    {
+        static char d[1001];
+        for (int k = 0; k < 1000; k++) d[k] = (char)('0' + (k * 7 + 3) % 10);
+        d[1000] = 0;
+        lean_object *a = mknat(d);
+        NUM("n", "bhash", d, "-", a, NULL, flip_hash(lean_nat_big_hash(a)), num_word);
+        NUM("n", "log2", d, "-", a, NULL, lean_nat_log2(a), num_res);
+        NUM("n", "size", d, "-", a, NULL, (uint64_t)lean_nat_size_in_bytes(a), num_word);
+        lean_dec(a);
+    }
+    /* modular powers: a modulus of 0 is lean_nat_pow's, of 1 a box of 0 */
+    static const char *pb[] = {"0", "1", "2", "5", "18446744073709551615", "18446744073709551616",
+        "1267650600228229401496703205381"};
+    static const char *pe[] = {"0", "1", "2", "3", "64", "18446744073709551616"};
+    static const char *pm[] = {"0", "1", "7", "18446744073709551616", "1267650600228229401496703205381"};
+    for (size_t i = 0; i < sizeof pb / sizeof pb[0]; i++)
+    for (size_t j = 0; j < sizeof pe / sizeof pe[0]; j++)
+    for (size_t k = 0; k < sizeof pm / sizeof pm[0]; k++) {
+        /* lean_nat_pow panics on a base above 1 and an exponent above UINT_MAX */
+        if (k == 0 && j == 5 && i > 1) continue;
+        lean_object *a = mknat(pb[i]), *b = mknat(pe[j]), *c = mknat(pm[k]);
+        NUM3("powmod", pb[i], pe[j], pm[k], a, b, c, lean_nat_powmod(a, b, c));
+        lean_dec(a); lean_dec(b); lean_dec(c);
+    }
+    static const char *is[] = {"0", "-1", "6", "-6", "-12", "2147483647", "2147483648", "-2147483648",
+        "-2147483649", "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381",
+        "1267650600228229401496703205381", "-55340232221128654848"};
+    const size_t ni = sizeof is / sizeof is[0];
+    for (size_t i = 0; i < ni; i++) for (size_t j = 0; j < ni; j++) {
+        const char *x = is[i], *y = is[j];
+        lean_object *a = mkint(x), *b = mkint(y);
+        NUM("i", "divx", x, y, a, b, lean_int_div_exact(a, b), num_res);
+        if (is_big(a) || is_big(b)) NUM("i", "bdivx", x, y, a, b, lean_int_big_div_exact(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    for (size_t i = 0; i < ni; i++) {
+        const char *x = is[i];
+        lean_object *a = mkint(x);
+        NUM("i", "tz", x, "-", a, NULL, lean_int_trailing_zeros(a), num_res);
+        NUM("i", "nonneg", x, "-", a, NULL, lean_int_dec_nonneg(a), num_bool);
+        NUM("i", "bnonneg", x, "-", a, NULL, lean_int_big_nonneg(a), num_bool);
+        lean_dec(a);
+    }
+    for (size_t i = 0; i < nw; i++) {
+        snprintf(bx, sizeof bx, "%llu", (unsigned long long)ws[i]);
+        NUM("i", "btoint", bx, "-", NULL, NULL, lean_big_size_t_to_int((size_t)ws[i]), num_res);
+    }
+    static const int i32[] = {0, -1, 1, INT_MAX, INT_MIN};
+    for (size_t i = 0; i < sizeof i32 / sizeof i32[0]; i++) {
+        snprintf(bx, sizeof bx, "%d", i32[i]);
+        NUM("i", "bint", bx, "-", NULL, NULL, lean_big_int_to_int(i32[i]), num_res);
+        NUM("i", "inttoint", bx, "-", NULL, NULL, lean_int_to_int(i32[i]), num_res);
+    }
+}
+
+/* The owned conversions: `own OP X RC RES AFTER FREES`, the operand built
+   from X (decimal; for dec the string's bytes in hex, - for none) and its
+   count set to RC (- for a tagged scalar); RES as num_res, KIND a0 only
+   for the operand itself when it survives, or for dec s1 or
+   cADDR:BYTES:FIELD, BYTES the constructor's 16 bytes and FIELD its field
+   as num_res prints a result; AFTER the operand's count after the call,
+   F if it was freed, - for a scalar; FREES the number of frees. */
+static void own_res(lean_object *r, uintptr_t ain, int live) {
+    if (lean_is_scalar(r)) { printf(" s%zx", (size_t)r); return; }
+    printf(" m%zx:", (size_t)r); hex(r, sizeof(lean_sarray_object) + lean_sarray_size(r));
+    printf(live && (uintptr_t)r == ain ? ":a0" : ":new");
+}
+static void own_after(lean_object *o, uintptr_t ain) {
+    if (!ain) printf(" -");
+    else if (was_freed(ain)) printf(" F");
+    else printf(" %d", o->m_rc);
+    printf(" %d\n", nlog);
+}
+#define OWN(OP, X, RC, A, CALL) do { \
+        lean_object *o_ = (A); uintptr_t ain_ = lean_is_scalar(o_) ? 0 : (uintptr_t)o_; \
+        if (ain_) o_->m_rc = (RC); \
+        printf("own %s %s ", OP, X); if (ain_) printf("%d", (RC)); else printf("-"); \
+        nlog = 0; logging = 1; lean_object *r_ = (CALL); logging = 0; \
+        own_res(r_, ain_, ain_ && !was_freed(ain_)); own_after(o_, ain_); \
+        if (ain_ && !was_freed(ain_) && (uintptr_t)r_ != ain_) { o_->m_rc = 1; lean_dec(o_); } \
+        lean_dec(r_); \
+    } while (0)
+/* The self-test's mutation: lean_decode_decimal_lit's value one more. */
+static lean_object *bump(lean_object *r) {
+#ifdef MUTATE_DECODE
+    if (!lean_is_scalar(r) && lean_is_scalar(lean_ctor_get(r, 0)))
+        lean_ctor_set(r, 0, lean_box(lean_unbox(lean_ctor_get(r, 0)) + 1));
+#endif
+    return r;
+}
+static void own_dec(const char *s, int rc) {
+    lean_object *o = lean_mk_string(s);
+    uintptr_t ain = (uintptr_t)o;
+    o->m_rc = rc;
+    printf("own dec ");
+    if (!*s) printf("-"); else hex(s, strlen(s));
+    printf(" %d", rc);
+    nlog = 0; logging = 1; lean_object *r = bump(lean_decode_decimal_lit(o)); logging = 0;
+    if (lean_is_scalar(r)) printf(" s%zx", (size_t)r);
+    else {
+        printf(" c%zx:", (size_t)r); hex(r, 16); printf(":");
+        lean_object *f = lean_ctor_get(r, 0);
+        if (lean_is_scalar(f)) printf("s%zx", (size_t)f);
+        else {
+            printf("m%zx:", (size_t)f); hex(f, sizeof(lean_sarray_object) + lean_sarray_size(f));
+            printf(":new");
+        }
+    }
+    own_after(o, ain);
+    if (!was_freed(ain)) { o->m_rc = 1; lean_dec(o); }
+    lean_dec(r);
+}
+static void owned(void) {
+    /* lean_nat_to_int: tagged scalars (boxed, or above LEAN_MAX_SMALL_INT
+       a fresh Int) and big Nats (themselves) */
+    static const char *nt[] = {"0", "5", "2147483647", "2147483648", "9223372036854775807",
+        "9223372036854775808", "1267650600228229401496703205381"};
+    for (size_t i = 0; i < sizeof nt / sizeof nt[0]; i++) {
+        OWN("toint", nt[i], 1, mknat(nt[i]), lean_nat_to_int(o_));
+    }
+    /* lean_int_to_nat and lean_big_int_to_nat on non-negative Ints, at
+       counts that free the operand, keep it (2), and leave it
+       (persistent, multi-threaded) */
+    static const char *it[] = {"0", "5", "2147483647", "2147483648", "9223372036854775807",
+        "9223372036854775808", "18446744073709551615", "18446744073709551616",
+        "1267650600228229401496703205381"};
+    static const int rcs[] = {1, 2, 0, -1, -2};
+    for (size_t i = 0; i < sizeof it / sizeof it[0]; i++)
+    for (size_t k = 0; k < sizeof rcs / sizeof rcs[0]; k++) {
+        lean_object *t = mkint(it[i]);
+        int big = is_big(t);
+        lean_dec(t);
+        if (!big && k > 0) continue;
+        OWN("tonat", it[i], rcs[k], mkint(it[i]), lean_int_to_nat(o_));
+        if (big) OWN("btonat", it[i], rcs[k], mkint(it[i]), lean_big_int_to_nat(o_));
+    }
+    /* lean_decode_decimal_lit: underscores anywhere, other bytes, the
+       19-digit edge (Big.ofUInt64 above LEAN_MAX_SMALL_NAT), more digits
+       (collected, then Big.ofDigitsDC, boxed when small), at counts that
+       free the string and keep it */
+    static char longd[4001];
+    for (int k = 0; k < 4000; k++) longd[k] = (char)('0' + (k * 31 + 7) % 10);
+    longd[4000] = 0;
+    const char *ds[] = {"", "_", "0", "007", "1_000", "_1__2_", "12a", "1 2", "-1", "\xd9\xa1",
+        "9223372036854775807", "9223372036854775808", "9999999999999999999", "18446744073709551615",
+        "18446744073709551616", "00000000000000000000005", "1_8446744073709551616", longd};
+    for (size_t i = 0; i < sizeof ds / sizeof ds[0]; i++) {
+        own_dec(ds[i], 1);
+        own_dec(ds[i], 2);
     }
 }
 
@@ -1877,6 +2105,8 @@ int main(void) {
     canary_init();
     nums();
     nums5();
+    nums6();
+    owned();
     applies();
     thunks();
     apfrees_selftest();
