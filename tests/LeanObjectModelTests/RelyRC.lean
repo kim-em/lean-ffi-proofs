@@ -62,7 +62,8 @@ theorem footprint {a : Nat} (h : Footprint H₀ 0x40 a) : a = 0x40 := by
     simp [ObjBody.refs, ObjBody.fields] at hb
 
 theorem protects (rc : Int) (held : List (Nat × Nat)) (L : List InFlight)
-    (h : 1 + acquiring L 0x40 + staleTo L 0x40 ≤ heldOf held 0x40) {a : Nat} {o : Obj}
+    (h : 1 + acquiring L 0x40 + staleTo L 0x40 ≤
+      heldOf held 0x40 + L.count (.skippedDrop 0x40) + L.count (.ghost 0x40)) {a : Nat} {o : Obj}
     (ha : Footprint H₀ 0x40 a) (_ : LeanHeap.ofList (l rc) a = some o) :
     a ∉ ([] : List Nat) ∧ Protects (.ofList (l rc)) (heldOf held) hc L a := by
   obtain rfl := footprint ha
@@ -84,9 +85,10 @@ theorem step₁ : EnvRC (Footprint H₀ 0x40) hc H₀ (.ofList (l (-2))) := by
       (by decide) (by decide)
 
 /-- It acquires a reference: held from its check, its atomic add pending.
-No count is written. -/
+No count is written. The step starts from the state before the
+acquisition: two references held, nothing in flight. -/
 theorem step₂ : EnvRC (Footprint H₀ 0x40) hc (.ofList (l (-2))) (.ofList (l (-2))) := by
-  refine ⟨heldOf [(0x40, 3)], [.incPending 0x40], [], globalCount_of_check (by decide),
+  refine ⟨heldOf [(0x40, 2)], [], [], globalCount_of_check (by decide),
     fun a o ha haD hrc hst => ?_, fun a o ha ho => protects _ _ _ (by decide) ha ho, .noWrite⟩
   obtain ⟨rfl, rfl⟩ := mem_l ha
   exact ⟨by decide, fun h => by revert h; decide⟩

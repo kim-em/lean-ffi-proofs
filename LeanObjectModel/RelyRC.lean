@@ -46,8 +46,12 @@ step for a call whose references protect what it reads.
   not run is admitted), which only strengthens what is proved; and it
   constrains each step's heap, choosing its RC state afresh.
 - `EnvRC.rely`: each such step is a `Rely` step. `RCEnvStep.globalCount`:
-  its count-writing steps are the ledger's (`GlobalCount.commitInc_headroom`,
-  `GlobalCount.commitDec_mt`), so the global invariant carries on.
+  its two commits are the ledger's (`GlobalCount.commitInc_headroom`,
+  `GlobalCount.commitDec_mt`), so the global invariant carries on
+  through them; for a step that leaves `Q` alone (`away`), which may write
+  counts or free objects elsewhere, it shows only that, and preservation
+  is the other step lemmas' (`GlobalInv.lean`), a separate argument for
+  each concrete step.
 - `CallRun.balanced_rc`: the per-call accounting of `CallRun` holds
   among such steps. `Interleaved.valueAt_rc`: a call whose own steps are
   `Rely` steps on what it reads (a call that only reads, say,
@@ -165,15 +169,19 @@ end Counts
 
 /-- A per-state bound on `a`'s count that keeps other threads' drops
 from reaching the call's `hc a` references: the committed references
-to `a` (what the threads hold and the edges that are not `stale`, less
-every pending or skipped acquisition, a thread's or an edge's) are at
-least the call's, and at least one. It is arithmetic, re-established at
-every step (`EnvRC` asks it of each state): it does not say which
-committed references are the call's, which is the ownership
-discipline's, nor that what keeps `a` stays (an edge from an object
-another thread is deleting can turn `stale` at the next step). -/
+to `a` (what the threads hold, the edges that are not `stale`, and the
+lasting corrections that add, skipped drops and ghosts, less every
+pending or skipped acquisition, a thread's or an edge's) are at least
+the call's, and at least one. A skipped acquisition whose reference was
+since dropped at a frozen count is offset by that drop's `skippedDrop`
+entry. It is arithmetic, re-established at every step (`EnvRC` asks it
+of each state): it does not say which committed references are the
+call's, which is the ownership discipline's, nor that what keeps `a`
+stays (an edge from an object another thread is deleting can turn
+`stale` at the next step). -/
 def Protects (H : LeanHeap) (held hc : Nat → Nat) (L : List InFlight) (a : Nat) : Prop :=
-  ∃ S, Support H S ∧ max (hc a) 1 + acquiring L a + staleTo L a ≤ held a + edgesFrom H S a
+  ∃ S, Support H S ∧ max (hc a) 1 + acquiring L a + staleTo L a ≤
+    held a + edgesFrom H S a + L.count (.skippedDrop a) + L.count (.ghost a)
 
 /-- A protected count with a drop pending covers the call's references
 and that drop, and is at least 2: the drop is not the final one. -/
@@ -183,8 +191,8 @@ theorem GlobalCount.protects_count {H : LeanHeap} {held hc : Nat → Nat} {L : L
     (hd : .decPending a ∈ L) : (hc a : Int) + 1 ≤ n ∧ 2 ≤ n := by
   have hpos := List.count_pos_iff.mpr hd
   obtain ⟨S, hS, hk⟩ := hp
-  have := h.count_ge hS ho haD hn
-  have := h.staleTo_le hS a
+  have := h.count_eq hS ho haD hn
+  have := ledgerAt_eq_counts L a
   have : hc a ≤ max (hc a) 1 := Nat.le_max_left _ _
   have : 1 ≤ max (hc a) 1 := Nat.le_max_right _ _
   omega
@@ -287,11 +295,12 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     refine ⟨by unfold SameShape; rw [e], fun o o' ho ho' => ?_⟩
     rw [e, ho] at ho'; cases ho'; exact ⟨rfl, RelyCount.refl _ _⟩
 
-/-- The count-writing steps are the global invariant's: the commit of
+/-- The two commits are the global invariant's steps: the commit of
 pending increments (`GlobalCount.commitInc_headroom`) or of a pending
 drop (`GlobalCount.commitDec_mt`); a step that writes no count leaves
-the heap as it is; any other step leaves `Q` alone (its preservation is
-the other step lemmas'). -/
+the heap as it is; any other step leaves `Q` alone, and that is all this
+shows of it (it may write counts or free objects elsewhere: whether the
+invariant survives is the other step lemmas', for each concrete step). -/
 theorem RCEnvStep.globalCount {Q : Nat → Prop} {held : Nat → Nat} {L : List InFlight}
     {D : List Nat} {H H' : LeanHeap} (hG : GlobalCount H held L D) (hH : Headroom H L D)
     (hs : RCEnvStep Q L H H') :
@@ -328,7 +337,9 @@ the heap level: the reader `rd` the call's thread sees holds the
 footprint of the graph of `p` in `H` (`EncodesView` of `H` cut down to
 that footprint, so that what other objects of `H` hold, a `stale` slot
 outliving its target in an unrelated deletion, say, does not matter).
-Under a weak memory model this needs a happens-before edge from each
+`EncodesView` checks the reader along stable edges (`ObjBody.stableFields`)
+only, so this covers what `ValueAt` reads, not reads through a
+closure's captures or an opaque object's slots. Under a weak memory model this needs a happens-before edge from each
 object's initialisation, and from each ownership handoff, to the call: it
 is a premise here, to be discharged with the C memory model (the module
 docstring). -/
