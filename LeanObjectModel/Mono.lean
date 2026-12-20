@@ -53,7 +53,10 @@ theorem LeanRepr.Local.mono {α : Type} [LeanRepr α] [LeanRepr.Local α] {H H' 
     LeanRepr.boxed H' x w :=
   LeanRepr.Local.frame (fun a ha => hle a (ha.live hcl hw)) hx
 
-/-- Heap monotonicity for an extension: `H'` holds every object of `H`. -/
+/-- Heap monotonicity for an extension: `H'` holds every object of `H`.
+The root must be a tagged scalar or an object of `H`: a local
+representation may read that its root holds no object, which filling
+it would break. -/
 theorem LeanRepr.Local.of_extends {α : Type} [LeanRepr α] [LeanRepr.Local α] {H H' : LeanHeap}
     {x : α} {w : Nat} (hcl : H.Closed) (hw : ¬ IsScalar w → H.Live w)
     (hle : ∀ a o, H a = some o → H' a = some o) (hx : LeanRepr.boxed H x w) :
@@ -63,7 +66,7 @@ theorem LeanRepr.Local.of_extends {α : Type} [LeanRepr α] [LeanRepr.Local α] 
     unfold SameShape; rw [ho, hle a o ho]) hx
 
 /-- Adding an object at an address with none keeps every representation
-of a closed heap. -/
+of a closed heap at a tagged scalar or an object of the heap. -/
 theorem LeanRepr.Local.of_set_fresh {α : Type} [LeanRepr α] [LeanRepr.Local α] {H : LeanHeap}
     {x : α} {w p : Nat} {o : Obj} (hcl : H.Closed) (hw : ¬ IsScalar w → H.Live w)
     (hp : H p = none) (hx : LeanRepr.boxed H x w) : LeanRepr.boxed (H.set p o) x w :=
@@ -72,7 +75,8 @@ theorem LeanRepr.Local.of_set_fresh {α : Type} [LeanRepr α] [LeanRepr.Local α
     simp [LeanHeap.set, hap, ha]) hx
 
 /-- Publishing a filled block (`AllocView.publish`) at an address with no
-object keeps every representation of a closed heap. -/
+object keeps every representation of a closed heap at a tagged scalar or
+an object of the heap. -/
 theorem LeanRepr.Local.publish {α : Type} [LeanRepr α] [LeanRepr.Local α] {V : AllocView}
     {x : α} {w p : Nat} {o : Obj} (hcl : V.heap.Closed) (hw : ¬ IsScalar w → V.heap.Live w)
     (hp : V.heap p = none) (hx : LeanRepr.boxed V.heap x w) :
@@ -80,7 +84,8 @@ theorem LeanRepr.Local.publish {α : Type} [LeanRepr α] [LeanRepr.Local α] {V 
   LeanRepr.Local.of_set_fresh (o := o) hcl hw hp hx
 
 /-- Adding a fresh allocator-backed object (`AllocView.addObj`) keeps every
-representation of a closed heap. -/
+representation of a closed heap at a tagged scalar or an object of the
+heap. -/
 theorem LeanRepr.Local.addObj {α : Type} [LeanRepr α] [LeanRepr.Local α] {V : AllocView}
     {x : α} {w p : Nat} {o : Obj} (hcl : V.heap.Closed) (hw : ¬ IsScalar w → V.heap.Live w)
     (hp : V.heap p = none) (hx : LeanRepr.boxed V.heap x w) :
