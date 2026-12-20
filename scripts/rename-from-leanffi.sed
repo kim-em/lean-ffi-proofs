@@ -9,7 +9,10 @@
 #   git grep -Ilz -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f rename-from-leanffi.sed --
 #
 # (`-I` skips binary files; BSD sed spells in-place editing `-i ''`). Run
-# it in a UTF-8 locale, so that `[:alnum:]` includes non-ASCII letters.
+# it in an installed UTF-8 locale, so that `[:alnum:]` includes non-ASCII
+# letters: `C.UTF-8` on Linux, `en_US.UTF-8` on macOS, or another that
+# `locale -a` lists. If the locale is not installed, sed falls back to
+# the C locale and renames, for instance, `LeanFFIβ`.
 # It is a textual rewrite: review its diff.
 #
 # It renames:
@@ -39,12 +42,13 @@
 #   the split (the old revisions have the package under `core/`).
 # - Apply the script to the `lake-manifest.json` files too (the command
 #   above does), so that each names `lean_object_model`; then run
-#   `lake update lean_object_model` in the root workspace first, and only
-#   then in every nested workspace with its own manifest (test projects
-#   that inherit the dependency from the root package). A nested update
-#   run first can inherit the root's stale entry, and one run on a
-#   manifest that still says `leanffi_core` fails with an unknown
-#   package.
+#   `lake update lean_object_model` in every workspace with its own
+#   manifest, in dependency order: the root first, then each workspace
+#   only after every workspace it inherits the dependency from (in
+#   asm_extern: the root, then `mathlib`, then `Challenge`, which
+#   inherits from both). An update run before one of its sources can
+#   take that source's stale entry, and one run on a manifest that still
+#   says `leanffi_core` fails with an unknown package.
 # - Other paths into the dependency's checkout under `core/` (beyond the
 #   `.lake/packages/leanffi_core/core` prefix above, which is rewritten
 #   only where `core` is followed by `/`, the end of the line, a space, a
