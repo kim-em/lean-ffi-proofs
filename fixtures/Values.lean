@@ -88,6 +88,24 @@ inductive Tree where
   | leaf (tag : UInt8)
   | node (l : Tree) (v : UInt32) (r : Tree)
 
+/-- A field of every builtin scalar type, and a `Unit` (an object field). -/
+structure AllScalars where
+  u8 : UInt8
+  u16 : UInt16
+  u32 : UInt32
+  u64 : UInt64
+  usize : USize
+  i8 : Int8
+  i16 : Int16
+  i32 : Int32
+  i64 : Int64
+  isize : ISize
+  float : Float
+  float32 : Float32
+  bool : Bool
+  char : Char
+  unit : Unit
+
 -- END derived types
 
 @[export lean_fx_rec] def mkRec (n : Nat) : Rec :=
@@ -111,3 +129,141 @@ inductive Tree where
 @[export lean_fx_meters_raw] def mkMetersRaw (n : Nat) : Meters :=
   let v := n.toUInt64 * 1000
   if h : v = 0xffffffffffffffff then ⟨0, by decide⟩ else ⟨v, h⟩
+
+/-! The scalar ABI fixtures. For each builtin scalar type `T` (suffix `t`):
+- `lean_fx_ret_t i`: entry `i` of its table, returned unboxed to C;
+- `lean_fx_arg_t x`: `some x`, for a value C passes unboxed;
+- `lean_fx_via_t i`: `some (lom_fx_ext_t (entry i))`, through the `@[extern]` C
+  function `lom_fx_ext_t` (in `dump.c`), which records its argument and returns
+  the C value `lean_fx_ret_t` gave for entry `i + 1`;
+- `lean_fx_len_t ()`: the table's size. -/
+
+-- BEGIN scalar values
+/-! Boundary values of every builtin scalar type, for the scalar ABI
+fixtures (`scripts/fixtures.sh`): zero, one, the extremes, both sides of
+the sign bit, and for the floats both zeros, the infinities, the extreme
+finite values and NaNs with payloads; for `Char`, the edges of the
+surrogate gap and the largest code point. -/
+namespace ScalarFx
+def u8s : Array UInt8 := #[0, 1, 0x5a, 0x7f, 0x80, 0xfe, 0xff]
+def u16s : Array UInt16 := #[0, 1, 0x00ff, 0x7fff, 0x8000, 0xfffe, 0xffff]
+def u32s : Array UInt32 := #[0, 1, 0xffff, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff]
+def u64s : Array UInt64 := #[0, 1, 0xffffffff, 0x7fffffffffffffff, 0x8000000000000000,
+  0xfffffffffffffffe, 0xffffffffffffffff]
+def usizes : Array USize := #[0, 1, 0xffffffff, 0x7fffffffffffffff, 0x8000000000000000,
+  0xfffffffffffffffe, 0xffffffffffffffff]
+def i8s : Array Int8 := #[0, 1, -1, 0x5a, 127, -128, -127]
+def i16s : Array Int16 := #[0, 1, -1, 0x1234, 32767, -32768, -32767]
+def i32s : Array Int32 := #[0, 1, -1, 0x12345678, 2147483647, -2147483648, -2147483647]
+def i64s : Array Int64 := #[0, 1, -1, 0x0123456789abcdef, 9223372036854775807,
+  -9223372036854775808, -9223372036854775807]
+def isizes : Array ISize := #[0, 1, -1, 0x0123456789abcdef, 9223372036854775807,
+  -9223372036854775808, -9223372036854775807]
+/-- +0, -0, 1, -1.5, +inf, -inf, the largest finite, the least subnormal,
+the least normal, the quiet NaN, a signalling NaN with a payload and a
+negative NaN with a payload. -/
+def floatBits : Array UInt64 := #[0, 0x8000000000000000, 0x3ff0000000000000, 0xbff8000000000000,
+  0x7ff0000000000000, 0xfff0000000000000, 0x7fefffffffffffff, 1, 0x0010000000000000,
+  0x7ff8000000000000, 0x7ff4000000000001, 0xfff8000000000001]
+def floats : Array Float := floatBits.map Float.ofBits
+def float32Bits : Array UInt32 := #[0, 0x80000000, 0x3f800000, 0xbfc00000, 0x7f800000, 0xff800000,
+  0x7f7fffff, 1, 0x00800000, 0x7fc00000, 0x7fa00001, 0xffc00001]
+def float32s : Array Float32 := float32Bits.map Float32.ofBits
+def bools : Array Bool := #[false, true]
+def chars : Array Char := #[0, 0x41, 0x7f, 0x80, 0xe9, 0xd7ff, 0xe000, 0xfffd, 0x10000,
+  0x10ffff].map Char.ofNat
+def units : Array Unit := #[()]
+/-- The `AllScalars` fixture `i`: field by field, entry `i` of each table,
+cyclically; entry `i + 3` for `usize` and `isize`, so that they differ
+from `u64` and `i64` (the same tables) and a swap of their offsets shows. -/
+def scalarsAt (i : Nat) : AllScalars :=
+  { u8 := u8s[i % u8s.size]!, u16 := u16s[i % u16s.size]!, u32 := u32s[i % u32s.size]!,
+    u64 := u64s[i % u64s.size]!, usize := usizes[(i + 3) % usizes.size]!, i8 := i8s[i % i8s.size]!,
+    i16 := i16s[i % i16s.size]!, i32 := i32s[i % i32s.size]!, i64 := i64s[i % i64s.size]!,
+    isize := isizes[(i + 3) % isizes.size]!, float := floats[i % floats.size]!,
+    float32 := float32s[i % float32s.size]!, bool := bools[i % bools.size]!,
+    char := chars[i % chars.size]!, unit := () }
+/-- The number of `AllScalars` fixtures: the longest table's size. -/
+def scalarsCount : Nat := 12
+end ScalarFx
+-- END scalar values
+
+
+open ScalarFx
+@[export lean_fx_ret_u8] def fxRet_u8 (i : Nat) : UInt8 := u8s[i]!
+@[export lean_fx_arg_u8] def fxArg_u8 (x : UInt8) : Option UInt8 := some x
+@[extern "lom_fx_ext_u8"] opaque fxExt_u8 : UInt8 → UInt8
+@[export lean_fx_via_u8] def fxVia_u8 (i : Nat) : Option UInt8 := some (fxExt_u8 u8s[i]!)
+@[export lean_fx_len_u8] def fxLen_u8 (_ : Unit) : Nat := u8s.size
+@[export lean_fx_ret_u16] def fxRet_u16 (i : Nat) : UInt16 := u16s[i]!
+@[export lean_fx_arg_u16] def fxArg_u16 (x : UInt16) : Option UInt16 := some x
+@[extern "lom_fx_ext_u16"] opaque fxExt_u16 : UInt16 → UInt16
+@[export lean_fx_via_u16] def fxVia_u16 (i : Nat) : Option UInt16 := some (fxExt_u16 u16s[i]!)
+@[export lean_fx_len_u16] def fxLen_u16 (_ : Unit) : Nat := u16s.size
+@[export lean_fx_ret_u32] def fxRet_u32 (i : Nat) : UInt32 := u32s[i]!
+@[export lean_fx_arg_u32] def fxArg_u32 (x : UInt32) : Option UInt32 := some x
+@[extern "lom_fx_ext_u32"] opaque fxExt_u32 : UInt32 → UInt32
+@[export lean_fx_via_u32] def fxVia_u32 (i : Nat) : Option UInt32 := some (fxExt_u32 u32s[i]!)
+@[export lean_fx_len_u32] def fxLen_u32 (_ : Unit) : Nat := u32s.size
+@[export lean_fx_ret_u64] def fxRet_u64 (i : Nat) : UInt64 := u64s[i]!
+@[export lean_fx_arg_u64] def fxArg_u64 (x : UInt64) : Option UInt64 := some x
+@[extern "lom_fx_ext_u64"] opaque fxExt_u64 : UInt64 → UInt64
+@[export lean_fx_via_u64] def fxVia_u64 (i : Nat) : Option UInt64 := some (fxExt_u64 u64s[i]!)
+@[export lean_fx_len_u64] def fxLen_u64 (_ : Unit) : Nat := u64s.size
+@[export lean_fx_ret_usize] def fxRet_usize (i : Nat) : USize := usizes[i]!
+@[export lean_fx_arg_usize] def fxArg_usize (x : USize) : Option USize := some x
+@[extern "lom_fx_ext_usize"] opaque fxExt_usize : USize → USize
+@[export lean_fx_via_usize] def fxVia_usize (i : Nat) : Option USize := some (fxExt_usize usizes[i]!)
+@[export lean_fx_len_usize] def fxLen_usize (_ : Unit) : Nat := usizes.size
+@[export lean_fx_ret_i8] def fxRet_i8 (i : Nat) : Int8 := i8s[i]!
+@[export lean_fx_arg_i8] def fxArg_i8 (x : Int8) : Option Int8 := some x
+@[extern "lom_fx_ext_i8"] opaque fxExt_i8 : Int8 → Int8
+@[export lean_fx_via_i8] def fxVia_i8 (i : Nat) : Option Int8 := some (fxExt_i8 i8s[i]!)
+@[export lean_fx_len_i8] def fxLen_i8 (_ : Unit) : Nat := i8s.size
+@[export lean_fx_ret_i16] def fxRet_i16 (i : Nat) : Int16 := i16s[i]!
+@[export lean_fx_arg_i16] def fxArg_i16 (x : Int16) : Option Int16 := some x
+@[extern "lom_fx_ext_i16"] opaque fxExt_i16 : Int16 → Int16
+@[export lean_fx_via_i16] def fxVia_i16 (i : Nat) : Option Int16 := some (fxExt_i16 i16s[i]!)
+@[export lean_fx_len_i16] def fxLen_i16 (_ : Unit) : Nat := i16s.size
+@[export lean_fx_ret_i32] def fxRet_i32 (i : Nat) : Int32 := i32s[i]!
+@[export lean_fx_arg_i32] def fxArg_i32 (x : Int32) : Option Int32 := some x
+@[extern "lom_fx_ext_i32"] opaque fxExt_i32 : Int32 → Int32
+@[export lean_fx_via_i32] def fxVia_i32 (i : Nat) : Option Int32 := some (fxExt_i32 i32s[i]!)
+@[export lean_fx_len_i32] def fxLen_i32 (_ : Unit) : Nat := i32s.size
+@[export lean_fx_ret_i64] def fxRet_i64 (i : Nat) : Int64 := i64s[i]!
+@[export lean_fx_arg_i64] def fxArg_i64 (x : Int64) : Option Int64 := some x
+@[extern "lom_fx_ext_i64"] opaque fxExt_i64 : Int64 → Int64
+@[export lean_fx_via_i64] def fxVia_i64 (i : Nat) : Option Int64 := some (fxExt_i64 i64s[i]!)
+@[export lean_fx_len_i64] def fxLen_i64 (_ : Unit) : Nat := i64s.size
+@[export lean_fx_ret_isize] def fxRet_isize (i : Nat) : ISize := isizes[i]!
+@[export lean_fx_arg_isize] def fxArg_isize (x : ISize) : Option ISize := some x
+@[extern "lom_fx_ext_isize"] opaque fxExt_isize : ISize → ISize
+@[export lean_fx_via_isize] def fxVia_isize (i : Nat) : Option ISize := some (fxExt_isize isizes[i]!)
+@[export lean_fx_len_isize] def fxLen_isize (_ : Unit) : Nat := isizes.size
+@[export lean_fx_ret_float] def fxRet_float (i : Nat) : Float := floats[i]!
+@[export lean_fx_arg_float] def fxArg_float (x : Float) : Option Float := some x
+@[extern "lom_fx_ext_float"] opaque fxExt_float : Float → Float
+@[export lean_fx_via_float] def fxVia_float (i : Nat) : Option Float := some (fxExt_float floats[i]!)
+@[export lean_fx_len_float] def fxLen_float (_ : Unit) : Nat := floats.size
+@[export lean_fx_ret_float32] def fxRet_float32 (i : Nat) : Float32 := float32s[i]!
+@[export lean_fx_arg_float32] def fxArg_float32 (x : Float32) : Option Float32 := some x
+@[extern "lom_fx_ext_float32"] opaque fxExt_float32 : Float32 → Float32
+@[export lean_fx_via_float32] def fxVia_float32 (i : Nat) : Option Float32 := some (fxExt_float32 float32s[i]!)
+@[export lean_fx_len_float32] def fxLen_float32 (_ : Unit) : Nat := float32s.size
+@[export lean_fx_ret_bool] def fxRet_bool (i : Nat) : Bool := bools[i]!
+@[export lean_fx_arg_bool] def fxArg_bool (x : Bool) : Option Bool := some x
+@[extern "lom_fx_ext_bool"] opaque fxExt_bool : Bool → Bool
+@[export lean_fx_via_bool] def fxVia_bool (i : Nat) : Option Bool := some (fxExt_bool bools[i]!)
+@[export lean_fx_len_bool] def fxLen_bool (_ : Unit) : Nat := bools.size
+@[export lean_fx_ret_char] def fxRet_char (i : Nat) : Char := chars[i]!
+@[export lean_fx_arg_char] def fxArg_char (x : Char) : Option Char := some x
+@[extern "lom_fx_ext_char"] opaque fxExt_char : Char → Char
+@[export lean_fx_via_char] def fxVia_char (i : Nat) : Option Char := some (fxExt_char chars[i]!)
+@[export lean_fx_len_char] def fxLen_char (_ : Unit) : Nat := chars.size
+@[export lean_fx_ret_unit] def fxRet_unit (i : Nat) : Unit := units[i]!
+@[export lean_fx_arg_unit] def fxArg_unit (x : Unit) : Option Unit := some x
+@[extern "lom_fx_ext_unit"] opaque fxExt_unit : Unit → Unit
+@[export lean_fx_via_unit] def fxVia_unit (i : Nat) : Option Unit := some (fxExt_unit units[i]!)
+@[export lean_fx_len_unit] def fxLen_unit (_ : Unit) : Nat := units.size
+-- Every scalar type in one constructor object, at its scalar offset.
+@[export lean_fx_scalars] def mkScalars (i : Nat) : AllScalars := scalarsAt i

@@ -6,13 +6,19 @@
 # `fixturecheck`. Then check that `fixturecheck` rejects corrupted dumps.
 #
 # The host C compiler ($CC, default cc) compiles, with GNU C17 (the
-# extern profile's dialect, PLAN.md) and -DNDEBUG. This is host-compiler
-# coverage, not the clang-profile layout check of PLAN.md *Testing*
-# (which needs CC=clang and verified_extern's facet flags). Deliberate:
-# the toolchain's bundled clang has no libc headers, and the C a downstream project compiles
-# against lean.h is compiled by its own host compiler too. The layout
-# facts checked (offsets, header bit-fields, sizes) are the x86-64 and
-# AArch64 System V ABI's, which every supported compiler shares.
+# extern profile's dialect, PLAN.md) and -DNDEBUG: the dumper needs libc,
+# which the toolchain's bundled clang has no headers for, and the C a
+# downstream project compiles against lean.h is compiled by its own host
+# compiler too. The layout facts these fixtures rely on (offsets, header
+# bit-fields, sizes) are the x86-64 and AArch64 System V ABI's, which
+# every supported compiler shares; scripts/layout-check.sh checks
+# `Layout`'s constants against lean.h with the toolchain's clang under
+# the extern profile's flags, and with the host's clang and gcc.
+#
+# The scalar ABI fixtures pass every builtin scalar type unboxed across
+# an `@[export]` and an `@[extern]` boundary, in both directions, and
+# check each C value against its `LeanRepr.repr` (dump.c's `abi` records
+# and `abi_*` fixtures, FixtureCheck's `Abi`).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -23,10 +29,13 @@ work=$(mktemp -d -p /var/tmp lean-object-model-fixtures.XXXXXX); trap 'rm -rf "$
 (cd fixtures && TMPDIR="$work" "$tc/bin/lean" -c "$work/Values.c" Values.lean)
 # The derived types: Values.lean's copy is the tests' (the instances are
 # derived there).
-block() { sed -n '/^-- BEGIN derived types$/,/^-- END derived types$/p' "$1"; }
-cmp -s <(block fixtures/Values.lean) <(block tests/LeanObjectModelTests/DeriveTypes.lean) &&
-  [ -n "$(block fixtures/Values.lean)" ] ||
-  { echo "fixtures: the derived types in Values.lean and DeriveTypes.lean differ"; exit 1; }
+# And the scalar ABI fixtures' boundary values.
+block() { sed -n "/^-- BEGIN $2\$/,/^-- END $2\$/p" "$1"; }
+for b in "derived types" "scalar values"; do
+  cmp -s <(block fixtures/Values.lean "$b") <(block tests/LeanObjectModelTests/DeriveTypes.lean "$b") &&
+    [ -n "$(block fixtures/Values.lean "$b")" ] ||
+    { echo "fixtures: the $b in Values.lean and DeriveTypes.lean differ"; exit 1; }
+done
 # The scalar-area sizes of the derived types' constructors, per builder:
 # each allocation of such a constructor in the C emitted for the builder
 # (the export and every function and static object it reaches) must have
@@ -37,10 +46,11 @@ import re, sys
 work = sys.argv[1]
 # name: (tag, object fields, usize fields, ssize), from the compiler's layouts
 ctors = {"REC": (0, 2, 1, 24), "SHAPE_CIRCLE": (1, 1, 0, 4), "SHAPE_RECT": (2, 0, 1, 5),
-         "SHAPE_BIG": (3, 0, 0, 12), "TREE_LEAF": (0, 0, 0, 1), "TREE_NODE": (1, 2, 0, 4)}
+         "SHAPE_BIG": (3, 0, 0, 12), "TREE_LEAF": (0, 0, 0, 1), "TREE_NODE": (1, 2, 0, 4),
+         "ALLSCALARS": (0, 1, 2, 47)}
 paths = {"lean_fx_rec": ["REC"], "lean_fx_shapes": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
          "lean_fx_shape_lit": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
-         "lean_fx_tree": ["TREE_LEAF", "TREE_NODE"]}
+         "lean_fx_tree": ["TREE_LEAF", "TREE_NODE"], "lean_fx_scalars": ["ALLSCALARS"]}
 def sse(u, s):  # EmitC's ctorScalarSizeExpression
     return f"{s}" if u == 0 else f"sizeof(size_t)*{u}" if s == 0 else f"sizeof(size_t)*{u} + {s}"
 src = open(f"{work}/Values.c").read().split("\n")
@@ -94,9 +104,47 @@ for f, ty in rettypes.items():
     rets = [l.split()[1] for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(", l)]
     if not rets or any(r != ty for r in rets):
         print(f"fixtures: {f} returns {rets} in Values.c, not {ty}"); bad = 1
+# The scalar ABI fixtures: for each builtin scalar type `t`, the C type
+# the compiler gives it must be the same in `lean_fx_ret_t`'s result,
+# `lean_fx_arg_t`'s parameter, and `lom_fx_ext_t`'s parameter and result
+# (the `@[extern]` declaration Values.c emits); the other functions pass
+# objects. That type becomes ABI_T_t in abi_types.h, with which dump.c
+# declares and defines these functions, so dump.c's C agrees with the
+# compiler's. The AbiVal kind dump.c records is that C type's
+# (`_Generic`), and `fixturecheck` checks `LeanRepr.repr` at that kind.
+protos = {}
+for l in src:
+    m = re.match(r"(?:LEAN_EXPORT )?([\w\* ]+?)\s*\b(lean_fx_(?:ret|arg|via|len)|lom_fx_ext)_(\w+)\(([^()]*)\);$", l)
+    if m: protos.setdefault(m.group(3), {})[m.group(2)] = (m.group(1).strip(), m.group(4).strip())
+order = re.findall(r"^LEAN_EXPORT [\w\* ]+? lean_fx_ret_(\w+)\([^()]*\);$", "\n".join(src), re.M)
+obj = "lean_object*"
+with open(f"{work}/abi_types.h", "w") as f:
+    for t in order:
+        p = protos.get(t, {})
+        if sorted(p) != ["lean_fx_arg", "lean_fx_len", "lean_fx_ret", "lean_fx_via", "lom_fx_ext"]:
+            print(f"fixtures: the scalar ABI functions of {t} in Values.c are {sorted(p)}"); bad = 1; continue
+        ty = p["lean_fx_ret"][0]
+        want = {"lean_fx_ret": (ty, obj), "lean_fx_arg": (obj, ty), "lom_fx_ext": (ty, ty),
+                "lean_fx_via": (obj, obj), "lean_fx_len": (obj, obj)}
+        for k, v in want.items():
+            if p[k] != v: print(f"fixtures: {k}_{t} is {p[k]} in Values.c, not {v}"); bad = 1
+        f.write(f"#define ABI_T_{t} {ty}\n")
+    f.write("#define ABI_TYPES(X) " + " ".join(f"X({t})" for t in order) + "\n")
+if len(order) != 15: print(f"fixtures: {len(order)} scalar ABI types in Values.c, not 15"); bad = 1
+# dump.c records a 4-byte scalar area for the Float32 boxes these build
+# (`note_box`, `lean_f32`): each must box with `lean_box_float32` (whose
+# request, sizeof(float), the script checks in lean.h), and allocate no
+# scalar constructor of its own.
+for f in ["lean_fx_arg_float32", "lean_fx_via_float32", "lean_fx_f32"]:
+    body = funcs.get(f, "")
+    if "lean_box_float32(" not in body or re.search(r"lean_alloc_ctor\(\d+, 0, ", body):
+        print(f"fixtures: {f} does not box its Float32 with lean_box_float32 alone"); bad = 1
 sys.exit(bad)
 PY
 python3 -I "$work/sizes.py" "$work"
+awk '/^static inline lean_obj_res lean_box_float32\(float v\) \{$/,/^}$/' "$tc/include/lean/lean.h" |
+  grep -qF 'lean_alloc_ctor(0, 0, sizeof(float));' ||
+  { echo "fixtures: lean.h's lean_box_float32 does not allocate sizeof(float) scalar bytes"; exit 1; }
 # Its self-test: one builder allocating a wider scalar area (same extent).
 mkdir "$work/mut-sizes"
 python3 -I - "$work" <<'PY'
@@ -116,6 +164,15 @@ cmp -s "$work/Values.c" "$work/mut-enum/Values.c" && { echo "fixtures self-test:
 if python3 -I "$work/sizes.py" "$work/mut-enum" >/dev/null; then
   echo "fixtures self-test: a wrong return type of lean_fx_color was not reported"; exit 1
 fi
+# And with a scalar ABI function whose C type disagrees with the others'.
+mkdir "$work/mut-abi"
+sed 's/^LEAN_EXPORT lean_object\* lean_fx_arg_i16(uint16_t);$/LEAN_EXPORT lean_object* lean_fx_arg_i16(uint32_t);/' "$work/Values.c" > "$work/mut-abi/Values.c"
+cmp -s "$work/Values.c" "$work/mut-abi/Values.c" && { echo "fixtures self-test: the ABI type mutation changed nothing"; exit 1; }
+if out=$(python3 -I "$work/sizes.py" "$work/mut-abi"); then
+  echo "fixtures self-test: a wrong parameter type of lean_fx_arg_i16 was not reported"; exit 1
+fi
+grep -qF "fixtures: lean_fx_arg_i16 is ('lean_object*', 'uint32_t') in Values.c, not ('lean_object*', 'uint16_t')" <<<"$out" ||
+  { echo "fixtures self-test: the wrong type of lean_fx_arg_i16 was not the report"; echo "$out"; exit 1; }
 # The dumper calls them with the same types.
 for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);'; do
   grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
@@ -196,12 +253,56 @@ def nosign(p):
 mutate("digit", "nat_big_cstr", lambda b: b[:-2] + "%02x" % (int(b[-2:], 16) ^ 1))
 objline("topdigit", "nat_big_u64", topdigit)
 objline("nosign", "int_big_neg", nosign)
+# The scalar ABI: a returned Int16's bits off by one, an @[extern]
+# argument recorded at a wider kind (same bits), an entry missing, the
+# quiet NaN recorded as +inf, a value returned by the @[extern] function
+# boxed as another entry, and an Int64 field of the AllScalars
+# constructor (scalar offset 24, after the header and the Unit field:
+# byte 40) with a byte flipped.
+def abirec(name, line, f):
+    out = [l if l != line else f(l) for l in lines]
+    assert out != lines, name
+    open(f"{work}/mut-{name}.txt", "w").write("\n".join(x for x in out if x is not None))
+abirec("abi-bits", "abi ret i16 4 u16 7fff", lambda l: l[:-1] + "e")
+abirec("abi-kind", "abi ext u8 3 u8 7f", lambda l: l.replace(" u8 7f", " u16 7f"))
+abirec("abi-missing", "abi ext char 9 u32 10ffff", lambda l: None)
+abirec("abi-nan", "abi ret float 9 f64 7ff8000000000000", lambda l: l.replace("7ff8", "7ff0"))
+def via(b):
+    assert b[16:32] == "0100000000000000", b  # box(0), u32s[0]
+    return b[:16] + "03" + b[18:]
+mutate("abi-via", "abi_via_u32_6", via)
+mutate("abi-field", "abi_scalars_5", lambda b: b[:80] + "%02x" % (int(b[80:82], 16) ^ 1) + b[82:])
+# And a signalling NaN C passed recorded as the canonical one, a record
+# with its index or its bits left empty, and an inbound record of a type
+# C does not pass by its bits.
+abirec("abi-in", "abi in float 0 f64 7ff4000000000001", lambda l: l.replace("7ff4000000000001", "7ff8000000000000"))
+abirec("abi-noindex", "abi ret u8 0 u8 0", lambda l: "abi ret u8  u8 0")
+abirec("abi-nobits", "abi ret u8 0 u8 0", lambda l: "abi ret u8 0 u8 ")
+abirec("abi-inty", "abi in float 0 f64 7ff4000000000001", lambda l: l + "\nabi in u8 0 u8 0")
 PY
 for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
 done
+# The scalar ABI's corruptions, each with the report it must cause.
+while IFS='|' read -r m want; do
+  if out=$("$check" "$work/mut-$m.txt" 2>&1); then
+    echo "fixtures self-test: the $m corruption was not reported"; exit 1
+  fi
+  grep -qF "$want" <<<"$out" || { echo "fixtures self-test: the $m corruption did not report $want"; echo "$out"; exit 1; }
+done <<'EOF2'
+abi-bits|scalar ABI: ret i16 4: LeanObjectModel.AbiVal.u16 32766 does not represent its entry
+abi-kind|scalar ABI: ext u8 3: LeanObjectModel.AbiVal.u16 127 does not represent its entry
+abi-missing|scalar ABI: ext char: entries
+abi-nan|scalar ABI: ret float 9: LeanObjectModel.AbiVal.f64 9218868437227405312 does not represent its entry
+abi-via|abi_via_u32_6 does not represent its expected value
+abi-field|abi_scalars_5 does not represent its expected value
+abi-in|scalar ABI: in float 0: C passed f64 7ff8000000000000, not its test vector
+abi-noindex|bad abi line
+abi-nobits|bad abi line
+abi-inty|scalar ABI: in u8 0: C passes only floats by their bits
+EOF2
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
 "$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts"

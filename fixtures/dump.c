@@ -12,6 +12,7 @@ Output, one record per line, numbers in hex:
   fixture NAME ROOT
   obj ADDR SIZE SCALARS BYTES
   fn NAME ADDR         (the address of a C function a closure points to)
+  abi DIR T INDEX KIND BITS   (a scalar passed unboxed, below)
 where SIZE is `lean_object_byte_size` (the extent), SCALARS the
 scalar-area size of a constructor (0 otherwise), and BYTES the salient
 bytes from ADDR (`lean_object_data_byte_size`: unused capacity, which may
@@ -84,6 +85,7 @@ lean_object *lean_fx_bigint(lean_object *);
 lean_object *lean_fx_bignat_list(lean_object *);
 lean_object *lean_fx_task(lean_object *);
 lean_object *lean_cstr_to_nat(char const *);
+lean_object *lean_fx_scalars(lean_object *);
 
 /* The layout this package assumes for a closure and a task (Layout.offFun ...,
    OpaqueKind.slots). */
@@ -177,6 +179,80 @@ static void fixture(const char *name, lean_object *root) {
     printf("fixture %s %zx\n", name, (size_t)root);
     dump_obj(root);
 }
+
+/* The scalar ABI fixtures (Values.lean). For each builtin scalar type t,
+   ABI_T_t is the C type Lean's compiler gave it in Values.c
+   (abi_types.h, which scripts/fixtures.sh writes after checking that
+   every function of t agrees on it). A value crossing the boundary
+   unboxed is recorded as
+     abi DIR T INDEX KIND BITS
+   where DIR is `ret` (lean_fx_ret_t's result), `ext` (the argument
+   Lean's code passed to the @[extern] function lom_fx_ext_t) or `in` (a
+   float this program passed by its bits, below), KIND the
+   AbiVal constructor of the C type (ABI_KIND) and BITS its bits, in hex. */
+#include "abi_types.h"
+#define ABI_KIND(x) _Generic((x), uint8_t: "u8", uint16_t: "u16", uint32_t: "u32", \
+    uint64_t: "u64", float: "f32", double: "f64", lean_object *: "obj")
+static unsigned long long abi_ubits(uint64_t x) { return x; }
+static unsigned long long abi_f32bits(float x) { uint32_t b; memcpy(&b, &x, 4); return b; }
+static unsigned long long abi_f64bits(double x) { uint64_t b; memcpy(&b, &x, 8); return b; }
+static unsigned long long abi_objbits(lean_object *x) { return (size_t)x; }
+#define ABI_BITS(x) _Generic((x), float: abi_f32bits, double: abi_f64bits, \
+    lean_object *: abi_objbits, default: abi_ubits)(x)
+#define ABI_MAX 64
+/* Per type: the prototypes, the results lean_fx_ret_t gave, and the
+   @[extern] function, which records its argument as entry abi_i_t and
+   returns entry abi_i_t + 1 (cyclically) of lean_fx_ret_t's results. */
+#define ABI_DECL(t) \
+    ABI_T_##t lean_fx_ret_##t(lean_object *); \
+    lean_object *lean_fx_arg_##t(ABI_T_##t); \
+    lean_object *lean_fx_via_##t(lean_object *); \
+    lean_object *lean_fx_len_##t(lean_object *); \
+    ABI_T_##t lom_fx_ext_##t(ABI_T_##t); \
+    static ABI_T_##t abi_res_##t[ABI_MAX]; \
+    static size_t abi_n_##t, abi_i_##t; \
+    ABI_T_##t lom_fx_ext_##t(ABI_T_##t x) { \
+        printf("abi ext %s %zx %s %llx\n", #t, abi_i_##t, ABI_KIND(x), ABI_BITS(x)); \
+        return abi_res_##t[(abi_i_##t + 1) % abi_n_##t]; \
+    }
+ABI_TYPES(ABI_DECL)
+/* A boxed Float32's scalar area is 4 bytes, under m_cs_sz's 8: assumed,
+   not observed, as lean_box_float32 asks for sizeof(float) (lean.h:3471)
+   and Lean's code for a Float32 box the same. */
+static void note_box(lean_object *opt, const char *kind) {
+    if (strcmp(kind, "f32") == 0) note_scalars(lean_ctor_get(opt, 0), sizeof(float));
+}
+static void abi_fixture(const char *dir, const char *t, const char *x, lean_object *o, const char *kind) {
+    char name[128];
+    snprintf(name, sizeof name, "abi_%s_%s_%s", dir, t, x);
+    note_box(o, kind);
+    fixture(name, o);
+}
+/* Each entry returned unboxed (recorded), passed back unboxed to
+   lean_fx_arg_t, and passed by Lean's code to lom_fx_ext_t, whose
+   result Lean boxes. */
+#define ABI_RUN(t) { \
+    lean_object *n = lean_fx_len_##t(lean_box(0)); \
+    if (!lean_is_scalar(n) || lean_unbox(n) == 0 || lean_unbox(n) > ABI_MAX) { \
+        fprintf(stderr, "dump: bad table size for %s\n", #t); return 1; } \
+    abi_n_##t = lean_unbox(n); \
+    for (size_t i = 0; i < abi_n_##t; i++) { \
+        abi_res_##t[i] = lean_fx_ret_##t(lean_box(i)); \
+        printf("abi ret %s %zx %s %llx\n", #t, i, ABI_KIND(abi_res_##t[i]), ABI_BITS(abi_res_##t[i])); \
+    } \
+    for (size_t i = 0; i < abi_n_##t; i++) { \
+        char x[32]; snprintf(x, sizeof x, "%zx", i); \
+        abi_fixture("arg", #t, x, lean_fx_arg_##t(abi_res_##t[i]), ABI_KIND(abi_res_##t[i])); \
+        abi_i_##t = i; \
+        abi_fixture("via", #t, x, lean_fx_via_##t(lean_box(i)), ABI_KIND(abi_res_##t[i])); \
+    } }
+/* Floats C passes by their bits: NaNs with payloads (signalling,
+   negative, all ones), which Lean's compiled code does not produce (its
+   `Float.ofBits` gives the canonical NaN), and -0.0. Each is recorded,
+   as `abi in T INDEX KIND BITS`, from the bits of the argument itself. */
+static const uint64_t abi_f64_in[] = {0x7ff4000000000001ULL, 0xfff8000000000001ULL,
+                                      0x7fffffffffffffffULL, 0xffffffffffffffffULL, 0x8000000000000000ULL};
+static const uint32_t abi_f32_in[] = {0x7fa00001U, 0xffc00001U, 0x7fffffffU, 0xffffffffU, 0x80000000U};
 
 static lean_object *bytes(const unsigned char *b, size_t n, size_t cap) {
     lean_object *o = lean_alloc_sarray(1, n, cap);
@@ -461,5 +537,28 @@ int main(int argc, char **argv) {
     note_tree(c); fixture("cmp_tree", c);
     if (!(c = compacted(dir, "cmp_shapes", lean_fx_shapes(lean_box(5))))) return 1;
     note_shapes(c); fixture("cmp_shapes", c);
+
+    /* The scalar ABI: every builtin scalar type, unboxed across an
+       @[export] and an @[extern] boundary in both directions. */
+    ABI_TYPES(ABI_RUN)
+    for (size_t i = 0; i < sizeof abi_f64_in / sizeof abi_f64_in[0]; i++) {
+        char x[32]; double v; snprintf(x, sizeof x, "%llx", (unsigned long long)abi_f64_in[i]);
+        memcpy(&v, &abi_f64_in[i], 8);
+        printf("abi in float %zx %s %llx\n", i, ABI_KIND(v), ABI_BITS(v));
+        abi_fixture("bits", "float", x, lean_fx_arg_float(v), "f64");
+    }
+    for (size_t i = 0; i < sizeof abi_f32_in / sizeof abi_f32_in[0]; i++) {
+        char x[32]; float v; snprintf(x, sizeof x, "%x", abi_f32_in[i]);
+        memcpy(&v, &abi_f32_in[i], 4);
+        printf("abi in float32 %zx %s %llx\n", i, ABI_KIND(v), ABI_BITS(v));
+        abi_fixture("bits", "float32", x, lean_fx_arg_float32(v), "f32");
+    }
+    /* Every scalar type in one constructor, at the scalar offsets the
+       compiler's layout gives (SSZ_ALLSCALARS, scripts/fixtures.sh). */
+    for (unsigned i = 0; i < 12; i++) {
+        char name[32]; snprintf(name, sizeof name, "abi_scalars_%x", i);
+        d = lean_fx_scalars(lean_box(i)); note_scalars(d, SSZ_ALLSCALARS);
+        fixture(name, d);
+    }
     return 0;
 }
