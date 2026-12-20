@@ -89,7 +89,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         the header bytes other than m_rc, a heap value's bytes other
         than m_rc and a surviving closure's count and bytes are unchanged, 1;
         OWN the value's count after a further lean_thunk_get_own (- for
-        a scalar; ? if it returned another word); the thunk's and the value's counts after it, as
+        a scalar; ? if it returned another word or changed anything
+        else: a free, a slot, a header byte, a closure, another count); the thunk's and the value's counts after it, as
         TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
@@ -942,9 +943,10 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
    (thslots), then returns lean_box(0x77) (thr) or a fresh closure (thc,
    as ov2 does). */
 static lean_object *thobs;
+static uintptr_t thaddr;
 static char thslots[64];
 static void thsee(void) {
-    if (was_freed((uintptr_t)thobs)) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
+    if (was_freed(thaddr)) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
     snprintf(thslots, sizeof thslots, "%zx.%zx", (size_t)lean_to_thunk(thobs)->m_value,
         (size_t)lean_to_thunk(thobs)->m_closure);
 }
@@ -963,7 +965,7 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     if (trc == 2) lean_inc_ref(t);
     uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
     apfix[1] = apfix[2] = apfix[3] = NULL;
-    thobs = t; strcpy(thslots, "-");
+    thobs = t; thaddr = (uintptr_t)t; strcpy(thslots, "-");
     /* the thunk's header bytes after m_rc, which forcing keeps */
     unsigned char th[4];
     memcpy(th, (unsigned char *)t + 4, 4);
@@ -1007,6 +1009,7 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     if (vn2) memcpy(vb2, (unsigned char *)v + 4, vn2);
     int crc0 = was_freed(addrs[0]) ? 0 : c->m_rc;
     aplog[0] = 0; nlog = 0; logging = 1;
+    int trc0 = t->m_rc;
     lean_object *r2 = lean_thunk_get(t);
     logging = 0;
     if (nlog) { fprintf(stderr, "contracts: a forced thunk's get freed\n"); exit(1); }
@@ -1018,8 +1021,15 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     printf(" %s", thslots);
     /* an owned read of the forced thunk (lean_thunk_get_own's cached
        path): the value's count after it, then the reference dropped */
+    nlog = 0; logging = 1;
     lean_object *r3 = lean_thunk_get_own(t);
-    if (r3 != v) printf(" ?\n");
+    logging = 0;
+    if (nlog) { fprintf(stderr, "contracts: an owned cached read freed\n"); exit(1); }
+    /* the cached path changes only the value's count */
+    int kept3 = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2)) &&
+        (!crc0 || (c->m_rc == crc0 && !memcmp(cb, (unsigned char *)c + 4, sizeof cb)));
+    if (r3 != v || !kept3 || t->m_rc != trc0) printf(" ?\n");
     else if (lean_is_scalar(v)) printf(" -\n"); else printf(" %d\n", v->m_rc);
     lean_dec(r3);
     if (via == 'o') lean_dec(r);
