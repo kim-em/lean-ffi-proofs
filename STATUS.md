@@ -361,13 +361,16 @@ and its exit are on main.
       free at runtime-helper granularity, with out of memory and a
       configured panic as the permitted ends (`CallPost`). Proved from
       them (`CallSummary.lean`): each operation keeps the call's
-      invariant and the caller's frame (`CallStep.inv`), so every state
-      of a legal run does (`LegalRun.summary`), and a return leaves a
+      invariant and the caller's frame (`CallStep.inv`), so every
+      observed state of a legal run does, for returns and aborts alike
+      (`LegalRun.summary`, `CallPost.trace`), and a return leaves a
       consistent view, `RCSoundMT` for the caller's references plus the
       result, a live result in a drop's domain, and the shapes and bytes
       the caller keeps (`CallPost.summary`). Legal runs for an identity
       callee, a `String`-allocating one and one dropping a capture
-      (`tests/LeanObjectModelTests/CallRules.lean`). `IsFun` does not use
+      (`tests/LeanObjectModelTests/CallRules.lean`). Not covered yet:
+      calls the code makes itself (closure applications, externs) and
+      first-use initialization of a global (`lean_obj_once`). `IsFun` does not use
       it yet (decision 26's stage 2), and no fixture runs compiled
       closures against it (stage 3);
     - `lean_thunk_get` on a forced thunk (the path that does not reach

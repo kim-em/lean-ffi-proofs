@@ -53,12 +53,25 @@ the runtime's helpers, not of Lean IR instructions:
   legal prefix.
 
 `CallPost` is the trusted premise a code spec makes about the code
-(decision 26 b′): every outcome of the code is reached by a legal run.
-The load-bearing claim is that **every actual execution prefix** of the
+(decision 26 b′): the observation of every execution (`CallObs`, the
+states it projects to and how it ended) is a legal run to its outcome.
+The load-bearing claim is that **every actual execution** of the
 compiled code projects onto these operations, its allocator events
-included; an invented legal run with the same final state would not
-justify it. Nothing here checks it; the fixtures run real compiled
-closures against it (planned).
+included, and that the adapter's observation is that projection. One
+reordering is part of the projection: a reference in a slot of an
+object the call holds exclusively that the code drops before
+overwriting the slot (reset/reuse's `lean_dec` of a discarded field,
+`lean_array_uset`) is projected as the `write` moving it out of the
+slot, then the `drop`; both touch only storage the call owns, so the
+caller cannot tell the orders apart. Nothing here checks the claim; the
+fixtures are to run real compiled closures against it.
+
+Not covered yet: a call the code makes itself (an application of a
+closure, an over-application whose retired closure stays reserved
+during the inner call, an extern), the copies and `ensure_exclusive` as
+single steps (they are runs of these operations), the first-use
+initialization of a global (`lean_obj_once`'s cold path, which marks
+the new object persistent): globals are initialized before the call.
 
 What the rules give a caller is proved, not trusted
 (`LeanObjectModel.CallSummary`, `CallPost.summary`): the view stays
@@ -109,6 +122,31 @@ address merely holding an object grants nothing. -/
 def CallState.Reads (G : Nat → Prop) (s : CallState) : Nat → Prop :=
   Reachable s.view.heap fun q => 0 < s.held q ∨ G q
 
+/-- The header the runtime's allocator writes for a fresh object of
+this kind: `lean_alloc_object` (arrays, scalar arrays, strings, closures)
+sets `m_cs_sz` to 0, `lean_alloc_small_object` (opaque objects) to the
+struct's size; a constructor's is its extent, which `Obj.WF` already
+fixes. -/
+def AllocHeader (o : Obj) : Prop :=
+  match o.2 with
+  | .ctor .. => True
+  | .sealed _ size _ => o.1.csSz = size
+  | _ => o.1.csSz = objectCsSz
+
+/-- The layout changes an in-place update makes: a constructor to a
+constructor (a field set, or reset/reuse at the same size, a tag change
+included), an array, a scalar array of the same element size, or a
+string to one of its kind, with `m_cs_sz` and the linearity mark kept.
+Closures and opaque objects are not updated in place. -/
+def InPlace (o o' : Obj) : Prop :=
+  o'.1.csSz = o.1.csSz ∧
+  match o.2, o'.2 with
+  | .ctor .., .ctor .. => True
+  | .array .., .array .. => o'.1.other = o.1.other
+  | .sarray .., .sarray .. => o'.1.other = o.1.other
+  | .string .., .string .. => o'.1.other = o.1.other
+  | _, _ => False
+
 /-- One operation of a call (decision 26 b′), under the storage
 environment `E` and the declared globals `G`. Each changes the view and
 the bytes as the runtime contract it names does, or, for the code's own
@@ -137,18 +175,20 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
   the reference to it and moves one token into each of its reference
   slots. -/
   | publish {s : CallState} {p : Nat} {o : Obj} :
-      (p, o.extent) ∈ s.raw → ObjAt s.bytes p o → o.1.rc = 1 →
+      (p, o.extent) ∈ s.raw → ObjAt s.bytes p o → o.1.rc = 1 → AllocHeader o →
       (∀ size fs, o.2 ≠ .sealed .task size fs) → (∀ q, o.2.refs.count q ≤ s.held q) →
       CallStep E G s ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + if q = p then 1 else 0, s.raw.erase (p, o.extent)⟩
   /-- An in-place update of an object `o` at `a` that the call holds
-  exclusively to `o'`, of the same extent, still exclusive, not a task
+  exclusively to `o'`, of the same extent and kind (`InPlace`), still
+  exclusive, not a task
   and allocator-backed as its kind requires, not referring to itself,
   whose references are tokens the call holds or `o`'s. Only `a`'s extent
   is written. -/
   | write {s : CallState} {a : Nat} {o o' : Obj} {rd' : ByteReader} :
       0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → o'.1.rc = 1 →
-      o'.extent = o.extent → AllocBacked s.view a o' → (∀ size fs, o'.2 ≠ .sealed .task size fs) →
+      o'.extent = o.extent → InPlace o o' → AllocBacked s.view a o' →
+      (∀ size fs, o'.2 ≠ .sealed .task size fs) →
       a ∉ o'.2.refs → (∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) →
       WritesOnly s.bytes rd' a o.extent → ObjAt rd' a o' →
       CallStep E G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
@@ -165,19 +205,25 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
       CallStep E G s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
         s.raw.erase (p, n)⟩
 
-/-- A run of operations from one state to another. -/
-inductive LegalRun (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState → Prop
-  | refl (s : CallState) : LegalRun E G s s
-  | step {s₁ s₂ s₃ : CallState} : CallStep E G s₁ s₂ → LegalRun E G s₂ s₃ → LegalRun E G s₁ s₃
+/-- A run of operations from `s` through the states `tr`, in order, to
+the last one. -/
+inductive LegalRun (E : RuntimeEnv) (G : Nat → Prop) : CallState → List CallState → CallState → Prop
+  | refl (s : CallState) : LegalRun E G s [] s
+  | step {s₁ s₂ s₃ : CallState} {tr : List CallState} :
+      CallStep E G s₁ s₂ → LegalRun E G s₂ tr s₃ → LegalRun E G s₁ (s₂ :: tr) s₃
 
 /-- The ends of a call other than a return. -/
 inductive CallEnd where
   /-- An allocation of `n` bytes failed: the allocator returned null and
-  the runtime ended the process (`lean_internal_panic_out_of_memory`). -/
+  the runtime ended the process (`lean_internal_panic_out_of_memory`),
+  or a runtime size check of a request of `n` bytes reported out of
+  memory (`lean_mk_empty_byte_array` with a capacity that is not a
+  scalar, `lean_bignum_panic_out_of_memory` past `BigNat`'s bound). -/
   | outOfMemory (n : Nat)
-  /-- A terminal panic (`lean_internal_panic`, or `lean_panic_fn` under
-  `LEAN_ABORT_ON_PANIC`). A `panic!` whose `lean_panic_fn` returns its
-  default is not an end: the call goes on. -/
+  /-- A terminal panic (`lean_internal_panic`, or `lean_panic_fn` when
+  `LEAN_ABORT_ON_PANIC` is set or `lean_set_exit_on_panic(true)` was
+  called, which exits through `lean_io_exit`). A `panic!` whose
+  `lean_panic_fn` returns its default is not an end: the call goes on. -/
   | panic
 
 /-- What a call's configuration allows besides out of memory: whether
@@ -193,16 +239,28 @@ def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
   | .outOfMemory n => 0 < n
   | .panic => P.panics
 
+/-- What an adapter observes of a call: the states its execution
+projects to, operation by operation, after the entry state, and, for an
+abort, how it ended. -/
+structure CallObs where
+  states : List CallState
+  ending : Option CallEnd
+
 /-- **The trusted effect contract of a call** on the argument words
-`args` from `V` and `rd` (decision 26 b′): its outcome is reached by a
-legal run from the entry state (`CallState.entry`). A return of `r`
-ends in the state it returns, holding exactly the reference to `r`
-(`resultRefs`) and no raw block; an abort ends a legal prefix in a
-permitted end. -/
+`args` from `V` and `rd` (decision 26 b′), for the observation `obs` of
+its execution: the observed states are a legal run from the entry state
+(`CallState.entry`). A return of `r`, a 64-bit word, ends in the state
+it returns, holding exactly the reference to `r` (`resultRefs`) and no
+raw block, with no end reason; an abort ends the run in a permitted
+end. The observation is the projection of the actual execution, which
+the adapter supplies; the summary's frame holds at each of its states
+(`CallPost.trace`). -/
 def CallPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
-    (rd : ByteReader) : Outcome (Nat × AllocView × ByteReader) → Prop
-  | .ok (r, V', rd') => ∃ s, LegalRun E G (CallState.entry args V rd) s ∧
-      s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = []
-  | .abort => ∃ (s : CallState) (why : CallEnd), LegalRun E G (CallState.entry args V rd) s ∧ why.Permitted P
+    (rd : ByteReader) (obs : CallObs) : Outcome (Nat × AllocView × ByteReader) → Prop
+  | .ok (r, V', rd') => r < addrSpace ∧ obs.ending = none ∧
+      ∃ s, LegalRun E G (CallState.entry args V rd) obs.states s ∧
+        s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = []
+  | .abort => (∃ s, LegalRun E G (CallState.entry args V rd) obs.states s) ∧
+      ∃ why, obs.ending = some why ∧ why.Permitted P
 
 end LeanObjectModel

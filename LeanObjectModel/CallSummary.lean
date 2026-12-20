@@ -31,8 +31,9 @@ Each step also keeps the caller's part (`StepFrame`): every object
 reachable from `ext` (`Protected`) keeps its shape, and its bytes other
 than `m_rc`, with the reserved blocks' bytes (`ProtByte`), are
 unchanged. The frame is checked at every step, so it holds at every
-state of the run (`LegalRun.summary`), not only at its end: a write
-that a later step restores is not a legal run.
+state of the observed trace (`LegalRun.summary`, `CallPost.trace`, for
+returns and aborts alike), not only at its end: a write to the caller's
+part that a later step restores is not a legal run.
 
 `CallPost.summary` is the theorem for a return: the view consistent;
 `RCSoundMT` for the caller's references plus the result's
@@ -960,8 +961,8 @@ theorem CallStep.inv {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s s' :
   | drop hh h => exact CallStep.inv_drop hI hh h
   | alloc hp h => exact CallStep.inv_alloc hI hp h
   | init hb hq hm hw => exact CallStep.inv_init hI hb hq hm hw
-  | publish hr ho h1 hnt hle => exact CallStep.inv_publish hI hr ho h1 hnt hle
-  | write hh ha h1 h1' he hab hnt hself hle hw ho' =>
+  | publish hr ho h1 _ hnt hle => exact CallStep.inv_publish hI hr ho h1 hnt hle
+  | write hh ha h1 h1' he _ hab hnt hself hle hw ho' =>
     exact CallStep.inv_write hI hh ha h1 h1' he hab hnt hself hle hw ho'
   | free hh ha h1 _ h => exact CallStep.inv_free hI hh ha h1 h
   | freeRaw hb hw => exact CallStep.inv_freeRaw hI hb hw
@@ -975,16 +976,21 @@ theorem StepFrame.trans {F : CallFrame} {s₁ s₂ s₃ : CallState} (h₁ : Ste
     fun x hx => (h₂.bytes x ((ProtByte.of_shape h₁.shape).mpr hx)).trans (h₁.bytes x hx)⟩
 
 /-- **Every state of a legal run** keeps the invariant, and the caller's
-part as it was at the run's start: the frame holds at each step, not
-only at the end. -/
+part as it was at the run's start: the frame holds at each state of the
+trace `tr`, not only at the end. -/
 theorem LegalRun.summary {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s₀ s : CallState}
-    (hI : CallInv F G s₀) (h : LegalRun E G s₀ s) : CallInv F G s ∧ StepFrame F s₀ s := by
+    {tr : List CallState} (hI : CallInv F G s₀) (h : LegalRun E G s₀ tr s) :
+    CallInv F G s ∧ StepFrame F s₀ s ∧ ∀ t ∈ tr, CallInv F G t ∧ StepFrame F s₀ t := by
   induction h with
-  | refl => exact ⟨hI, StepFrame.refl F _⟩
+  | refl => exact ⟨hI, StepFrame.refl F _, fun _ h => nomatch h⟩
   | step hs _ ih =>
     obtain ⟨hI₂, hf₁⟩ := hs.inv hI
-    obtain ⟨hI₃, hf₂⟩ := ih hI₂
-    exact ⟨hI₃, hf₁.trans hf₂⟩
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
 
 /-- A reference the call holds is in the domain of a drop: so every
 `drop` of a legal run from a state satisfying the invariant is within
@@ -1024,16 +1030,16 @@ entry conditions with frame `F`, leaves
 - every object the caller's references reach with its shape, and the
   bytes the caller keeps (`ProtByte`) unchanged. -/
 theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
-    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
-    (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd (.ok (r, V', rd'))) :
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
+    (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
     V'.WF rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
       (¬ IsScalar r → V'.heap.Live r ∧
         DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V') ∧
       (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
       (∀ c, Protected F V.heap c → SameShape V.heap V'.heap c) ∧
       (∀ x, ProtByte F V x → rd' x = rd x) := by
-  obtain ⟨s, hrun, rfl, rfl, hheld, -⟩ := h
-  obtain ⟨hI, hf⟩ := hrun.summary hentry
+  obtain ⟨-, -, s, hrun, rfl, rfl, hheld, -⟩ := h
+  obtain ⟨hI, hf, -⟩ := hrun.summary hentry
   have hrr : 0 < resultRefs r r ∨ IsScalar r := by
     by_cases hr : IsScalar r
     · exact .inr hr
@@ -1047,11 +1053,24 @@ theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F
 survives the call. -/
 theorem CallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
     {G : Nat → Prop} {P : CallPolicy} {F : CallFrame} {args : List Nat} {V V' : AllocView}
-    {rd rd' : ByteReader} {r w : Nat} {x : α} (hentry : EntryOK F G args V rd)
-    (h : CallPost E G P args V rd (.ok (r, V', rd'))) (hw : ¬ IsScalar w → 0 < F.ext w)
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {obs : CallObs} (hentry : EntryOK F G args V rd)
+    (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) (hw : ¬ IsScalar w → 0 < F.ext w)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w := by
   have hsh := (h.summary hentry).2.2.2.2.2.1
   refine LeanRepr.Local.frame (fun c hc => hsh c ?_) hx
   exact hc.mono_roots fun q ⟨hq, hns⟩ => hq ▸ hw (hq ▸ hns)
+
+/-- **Every observed state** of a call that obeys the rules, whether it
+returns or aborts, keeps the invariant and the caller's part as it was
+at entry: a write the code undoes before it returns is still a write the
+rules had to allow. -/
+theorem CallPost.trace {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {obs : CallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK F G args V rd)
+    (h : CallPost E G P args V rd obs out) :
+    ∀ t ∈ obs.states, CallInv F G t ∧ StepFrame F (CallState.entry args V rd) t := by
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.summary hentry).2.2
+  | .abort, ⟨⟨_, hrun⟩, _⟩ => exact (hrun.summary hentry).2.2
 
 end LeanObjectModel

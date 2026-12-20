@@ -16,10 +16,10 @@ with ordinary entry states satisfying `EntryOK`, and the summary
   it: an allocation, its initialization and its publication;
 - a callee that drops a capture and returns its other argument.
 
-The out-of-memory end needs only a legal prefix (`CallPost` at
-`.abort`), so in the model it is always available: what it excludes is
-an actual execution that does not project onto the rules, which only
-the trusted premise and the fixtures speak to.
+The out-of-memory end needs a legal observed prefix ending at the failed
+allocation (`CallPost` at `.abort`): what it excludes is an actual
+execution that does not project onto the rules, which only the trusted
+premise and the fixtures speak to.
 -/
 
 namespace LeanObjectModelTests
@@ -80,9 +80,10 @@ theorem argRefs_singleton (x : Nat) : argRefs [x] = resultRefs x := by
 
 /-- A callee that returns its argument obeys the rules, with no
 operation: the argument's reference is the result's. -/
-theorem identity_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (x : Nat) (V : AllocView)
-    (rd : ByteReader) : CallPost E G P [x] V rd (.ok (x, V, rd)) :=
-  ⟨_, .refl _, rfl, rfl, argRefs_singleton x, rfl⟩
+theorem identity_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) {x : Nat}
+    (hx : x < addrSpace) (V : AllocView) (rd : ByteReader) :
+    CallPost E G P [x] V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
+  ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_singleton x, rfl⟩
 
 /-- An ordinary entry: the identity applied to an exclusive string. -/
 theorem entry_id : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x40] (strView 1)
@@ -97,7 +98,7 @@ theorem entry_id : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x40] (strView
 example (E : RuntimeEnv) (P : CallPolicy) :
     (strView 1).heap.Live 0x40 ∧
       DropPre (fun q => 0 + resultRefs 0x40 q) (resultRefs 0x40) 0x40 (strView 1) :=
-  ((identity_callPost E _ P 0x40 _ _).summary entry_id).2.2.1 (by decide)
+  ((identity_callPost E _ P (x := 0x40) (by decide) _ _).summary entry_id).2.2.1 (by decide)
 
 /-! ## A callee that allocates a `String` -/
 
@@ -107,7 +108,7 @@ packable address `p`: `lean_alloc_object`, the string's bytes written
 into its block, and its publication. -/
 theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView)
     (rd : ByteReader) {p : Nat} (hfresh : V.FreshBlock E 33 p) (hpk : Packable p) :
-    CallPost E G P [box 0] V rd (.ok (p,
+    ∃ obs, CallPost E G P [box 0] V rd obs (.ok (p,
       ({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1),
       writeBytes rd p (strObj 1).encode)) := by
   obtain ⟨hn, hE, hok, hap⟩ := hfresh
@@ -118,12 +119,13 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
     funext q; simp only [argRefs]; split
     · rfl
     · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
-  refine ⟨_, .step (.alloc hpk ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
+  refine ⟨⟨_, none⟩, by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
+    .step (.alloc hpk ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
     .step (.init (p := p) (n := 33) (q := p) (m := (strObj 1).encode.length) List.mem_cons_self
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)
       (ObjAt.of_encode (by rw [strObj_extent]; exact hok) (by decide) (by decide)
-        (writeBytes_bytesAt _ _ _)) rfl (by simp [strObj]) (by simp [strObj, ObjBody.refs,
+        (writeBytes_bytesAt _ _ _)) rfl rfl (by simp [strObj]) (by simp [strObj, ObjBody.refs,
           ObjBody.fields])) <| .refl _, rfl, rfl, ?_, ?_⟩
   · funext q
     simp only [CallState.entry, h0, resultRefs]
@@ -140,8 +142,8 @@ example (V : AllocView) {p : Nat} (hp : IsObjPtr p) :
 
 /-- The out-of-memory end of the same callee: its allocation failed. -/
 example (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd : ByteReader) :
-    CallPost E G P [box 0] V rd .abort :=
-  ⟨_, .outOfMemory 33, .refl _, show 0 < 33 by decide⟩
+    CallPost E G P [box 0] V rd ⟨[], some (.outOfMemory 33)⟩ .abort :=
+  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 by decide⟩
 
 /-- An entry with a fresh block: the empty view. -/
 theorem entry_empty : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [box 0] (.ofHeap .empty)
@@ -157,7 +159,7 @@ at 0x40 is fresh: the result is live and in the domain of a drop. -/
 example (E : RuntimeEnv) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
     ∃ V' rd', V'.WF rd' ∧ V'.heap.Live 0x40 ∧
       DropPre (fun q => 0 + resultRefs 0x40 q) (resultRefs 0x40) 0x40 V' := by
-  have h := allocString_callPost E (fun _ => False) P (.ofHeap .empty) (fun _ => none) (p := 0x40)
+  obtain ⟨_, h⟩ := allocString_callPost E (fun _ => False) P (.ofHeap .empty) (fun _ => none) (p := 0x40)
     ⟨by decide, hE, by decide, fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
       by simp [AllocView.ofHeap], by simp [AllocView.ofHeap]⟩ (by unfold Packable; decide)
   obtain ⟨hwf, -, hr, -⟩ := h.summary entry_empty
@@ -169,10 +171,11 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
 second: one drop. -/
 theorem dropCapture_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) {c x : Nat}
     {V V₁ : AllocView} {rd rd₁ : ByteReader} (hc : ¬ IsScalar c)
-    (h : DecRef c V rd (.ok (V₁, rd₁))) : CallPost E G P [c, x] V rd (.ok (x, V₁, rd₁)) := by
+    (hx : x < addrSpace) (h : DecRef c V rd (.ok (V₁, rd₁))) :
+    ∃ s, CallPost E G P [c, x] V rd ⟨[s], none⟩ (.ok (x, V₁, rd₁)) := by
   have hpos : 0 < (CallState.entry [c, x] V rd).held c := by
     simp [CallState.entry, argRefs, hc]
-  refine ⟨_, .step (.drop hpos h) (.refl _), rfl, rfl, ?_, rfl⟩
+  refine ⟨_, hx, rfl, _, .step (.drop hpos h) (.refl _), rfl, rfl, ?_, rfl⟩
   funext q
   simp only [CallState.entry, argRefs, resultRefs]
   by_cases hqc : q = c
@@ -221,9 +224,19 @@ theorem entry_drop : EntryOK ⟨fun q => if q = 0x40 then 1 else 0, []⟩ (fun _
 caller's reference is still counted. -/
 example (E : RuntimeEnv) (P : CallPolicy) :
     SameShape (strView 2).heap ((strView 2).heap.setRc 0x40 1) 0x40 := by
-  have h := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
-    (drop_shared (readerOf [(0x40, strObj 2)]))
+  obtain ⟨_, h⟩ := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
+    (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
   obtain ⟨-, -, -, -, -, hsh, -⟩ := h.summary entry_drop
   exact hsh 0x40 (.root (by simp))
+
+/-- The same at every observed state, here the one after the drop:
+`CallPost.trace` holds for returns and aborts alike. -/
+example (E : RuntimeEnv) (P : CallPolicy) :
+    ∃ t, CallInv ⟨fun q => if q = 0x40 then 1 else 0, []⟩ (fun _ => False) t ∧
+      SameShape (strView 2).heap t.view.heap 0x40 := by
+  obtain ⟨t, h⟩ := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
+    (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
+  obtain ⟨hI, hf⟩ := h.trace entry_drop t (List.mem_singleton_self t)
+  exact ⟨t, hI, hf.shape 0x40 (.root (by simp))⟩
 
 end LeanObjectModelTests
