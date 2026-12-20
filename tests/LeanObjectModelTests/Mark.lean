@@ -39,13 +39,18 @@ theorem mem_of_heap {c : Nat} {o : Obj} (h : V.heap c = some o) : (c, o) ∈ l :
 theorem before : GlobalInv V (heldOf hl) [] [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
-/-- Every reference is to an object, and nothing is being deleted: the
-walk's premise `MarkQuiet` holds of any marked list. -/
-theorem quiet (M : List Nat) : MarkQuiet V.heap [] M := by
-  intro c _
-  refine ⟨by simp, fun o ho b hb => ⟨?_, by simp⟩⟩
+/-- The root is an object, every reference is to an object, and nothing
+is being deleted: `MarkQuiet` holds of any marked list. -/
+theorem quiet (M : List Nat) : MarkQuiet V.heap [] 0x100 M := by
+  refine ⟨fun _ => ⟨rfl, by simp⟩, fun c _ => ⟨by simp, fun o ho b hb => ⟨?_, by simp⟩⟩⟩
   have key : ∀ p ∈ l, ∀ b ∈ p.2.2.refs, (l.lookup b).isSome := by decide
   exact key _ (mem_of_heap ho) b hb
+
+/-- Some bytes encode the heap: the view is consistent. -/
+theorem wf : ∃ rd, V.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
+  exact ⟨rd, h, List.nodup_nil, by simp [V, AllocView.ofHeap], by simp [V, AllocView.ofHeap],
+    by simp [V, AllocView.ofHeap]⟩
 
 /-- `lean_mark_mt` from `R` marks `R` and `C`, and stops at `S`, which is
 shared already. -/
@@ -102,22 +107,24 @@ example : (V.heap.markRc [0x100, 0x200] markMtRc 0x100).map (·.1.rc) = some (-1
 /-- The facts apply: the global invariant is kept with nothing in flight,
 so the counts are exact and `RCSoundMT` holds, and the marked counts are
 multi-threaded counts of exactly their references. -/
-example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
-    GlobalInv V' (heldOf hl) [] [] ∧ RCSoundMT V'.heap (heldOf hl) := by
+example : ∃ rd V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
+    GlobalInv V' (heldOf hl) [] [] ∧ V'.WF rd' ∧ RCSoundMT V'.heap (heldOf hl) := by
+  obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', h⟩ := markMt_ok rd
-  have hG := (before.markMt (fun M _ => quiet M) (fun M hM c hc o ho =>
-    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h).1
-  exact ⟨_, rd', h, hG, hG.1.rcSoundMT_nil⟩
+  have hG := before.markMt hV (fun M _ => quiet M) (fun M hM c hc o ho =>
+    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h
+  exact ⟨rd, _, rd', h, hG.1, hG.2.1, hG.1.1.rcSoundMT_nil⟩
 
 /-- After it, every reference from a marked object is to a shared one:
 `C` and `S` are both multi-threaded. -/
-example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
+example : ∃ rd V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
     ∃ M, MarkSet isUnshared V.heap 0x100 M ∧ ∀ c ∈ M, ∀ o', V'.heap c = some o' →
       ∀ b ∈ o'.2.refs, b ∉ ([] : List Nat) ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
+  obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', h⟩ := markMt_ok rd
-  exact ⟨_, rd', h, (before.markMt (fun M _ => quiet M) (fun M hM c hc o ho =>
-    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h).2⟩
+  exact ⟨rd, _, rd', h, (before.markMt hV (fun M _ => quiet M) (fun M hM c hc o ho =>
+    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h).2.2⟩
 
 example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
     ∃ M S, MarkSet isUnshared V.heap 0x100 M ∧ Support V'.heap S ∧ ∀ c ∈ M, ∃ o' n,
@@ -150,15 +157,16 @@ theorem markSetPer : MarkSet hasRc V.heap 0x100 [0x100, 0x200, 0x300] where
 /-- After `lean_mark_persistent`, the global invariant still holds, and
 no drop of a marked object writes anything, no deletion frees it and
 nobody has the right to free it. -/
-example (rd : ByteReader) : ∃ V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')) ∧
+example : ∃ rd V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')) ∧
     GlobalInv V' (heldOf hl) [] [] ∧ ∀ c ∈ [0x100, 0x200, 0x300],
       (∀ ext own, ¬ FreeRight V' ext own c) ∧
       (∀ V'' rd'', DecRef c V' rd' (.ok (V'', rd'')) → V'' = V' ∧ rd'' = rd') ∧
       (∀ a F H'', Deletion V'.heap a F H'' → c ∉ F) := by
+  obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', hw⟩ := markWrites_exists V rd (fun _ => 0) (M := [0x100, 0x200, 0x300]) (by decide)
   have h : MarkPersistent 0x100 V rd (.ok (_, rd')) := ⟨_, markSetPer, hw⟩
   obtain ⟨M, hM, hnf⟩ := MarkPersistent.never_freed h
-  exact ⟨_, rd', h, (before.markPersistent (fun M _ => ⟨quiet M, fun _ _ => by simp⟩) h).1,
+  exact ⟨rd, _, rd', h, (before.markPersistent hV (fun M _ => ⟨quiet M, fun _ _ => by simp⟩) h).1,
     fun c hc => hnf c ((markSetPer.mem_iff hM c).mp hc)⟩
 
 /-! ## The headroom bound -/
@@ -167,7 +175,7 @@ example (rd : ByteReader) : ∃ V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')
 def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) : Prop :=
   ∀ p ∈ l, p.1 ∉ D → p.2.1.rc < 0 → Layout.rcStuckSt < p.2.1.rc →
     Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ p.2.1.rc - L.count (.incPending p.1) ∧
-    (p.2.1.rc - L.count (.incPending p.1) ≤ Layout.rcSticky ∨ .skippedInc p.1 ∈ L →
+    (p.2.1.rc ≤ Layout.rcSticky ∨ .skippedInc p.1 ∈ L →
       p.2.1.rc + L.count (.decPending p.1) ≤ Layout.rcStickyDrop)
 
 instance (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) :
@@ -192,6 +200,7 @@ bound still holds after (`Headroom.commitInc`). -/
 example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] [] :=
   (headroom_of_check (l := l) (L := [.decPending 0x300] ++ List.replicate 2 (.incPending 0x300))
     (D := []) (by decide)).commitInc (o := (⟨-2, 8, 0, 0⟩, .ctor [] [])) rfl (by decide)
+    (fun h => by revert h; decide)
 
 /-- A frozen count (below `LEAN_RC_STICKY`) with a skipped increment and
 a drop in flight: the bound holds, and the drop's commit leaves the count
@@ -203,7 +212,7 @@ example : Headroom (.ofList lf) [.skippedInc 0x300, .decPending 0x300] [] ∧
   have hH := headroom_of_check (l := lf) (L := [.skippedInc 0x300, .decPending 0x300]) (D := [])
     (by decide)
   exact ⟨hH, (hH.commitDec_frozen (a := 0x300) (o := (⟨Layout.rcSticky - 5, 8, 0, 0⟩, .ctor [] [])) rfl
-    (by simp) (by decide) (by decide) (.inr (by simp)) (by simp)).2.2⟩
+    (by simp) (by decide) (by decide) (.inl (by decide)) (by simp)).2.2⟩
 
 /-- Frozen before any check has seen it: an increment pending and a drop
 pending at `LEAN_RC_STICKY`. The bound already covers the drop, and the

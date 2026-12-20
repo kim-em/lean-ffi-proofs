@@ -785,6 +785,9 @@ mutate("markper", "mark per c.1.0.n1.n2.n3,", field(4, lambda p: p.replace("5.1"
 mutate("marktask", "mark mt r.1.0.n1,k.1.0.n2,", field(4, lambda p: p.replace("2.-1.1", "2.1.1")))
 mutate("markbytes", "mark mt c.1.0.n1,c.-3.0.n2,", field(4, lambda p: p.replace("0.-1.1", "0.-1.0")))
 mutate("markfree", "mark mt c.1.0.n1,c.-3.0.n2,", field(3, lambda p: p.replace("-", "1.10")))
+# and malformed records: a field on a byte array, an untagged scalar
+mutate("markbadfield", "mark mt c.1.0.n1.n2.s5,", field(2, lambda p: p.replace(",s.1.8", ",s.1.8.n9")))
+mutate("markeven", "mark mt c.1.0.n1.n2.s5,", field(2, lambda p: p.replace(".s5,", ".s4,")))
 PY
 # (the sticky-band mutations delete or rewrite the records the sticky
 # coverage checks require, and cstrshort and decshort delete the long numerals':
@@ -804,7 +807,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     nonneg btoint inttoint tointrc tonatdrop tonatfree tonatnew deckeep decnone decfield \
     apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew \
     markstop markfreeze markper marktask markbytes \
-    markfree; do
+    markfree markbadfield markeven; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

@@ -77,13 +77,18 @@ def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj 
   | "k", [v] => if v == 0 then none else some (⟨rc, 0, 0, Layout.tagTask⟩, .sealed .task 24 fs)
   | _, _ => none
 
+/-- A node, rejected when malformed: a field of a byte array or string,
+an untagged scalar `sW`, or a null slot `z` outside a thunk or a ref. -/
 def parseNode (s : String) : Option Obj :=
   match s.splitOn "." with
   | k :: rc :: cap :: fs => do
     let rc ← rc.toInt?
     let cap ← hexVal cap
-    let fs ← fs.mapM parseField
-    nodeObj k rc cap fs
+    if (k == "s" || k == "t") && !fs.isEmpty then none
+    if fs.any (· == "z") && !(k == "h" || k == "r") then none
+    let ws ← fs.mapM parseField
+    if (fs.zip ws).any fun (f, w) => f.startsWith "s" && w % 2 == 0 then none
+    nodeObj k rc cap ws
   | _ => none
 
 /-- A `-`-or-`,`-separated list. -/

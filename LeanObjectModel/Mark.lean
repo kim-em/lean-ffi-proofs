@@ -59,20 +59,28 @@ deletion frees it (`Deletion.not_persistent`), and nobody has the right
 to free it (`FreeRight.not_persistent`), though its block stays in
 `AllocView.blocks`.
 
-Under interference, a marking is one step of the global invariant
-(`GlobalInv.markMt`, `GlobalInv.markPersistent`) only under its premise
-`MarkQuiet`: no other thread steps on an object the walk reads while it
-runs (the graph is the caller's alone, as for an object about to be
-shared, or the program is quiescent there, as at initialization), and
-every object the walk reads is allocated and outside the deletion
-worklist: each marked object, and every object a marked one refers to.
-The global invariant lets a `stale` slot outlive its target, or point at
-an object being deleted, whose header holds the worklist's link; the C
-loop would push that slot and read the header, which `MarkReach` does
-not describe, so the premise excludes it. With it, after either marking
-every reference from a marked object is to a live object outside the
-worklist that the marking left shared (`lean_mark_mt`: no unshared count
-is reachable in one step) or persistent (`lean_mark_persistent`).
+Under interference, `GlobalInv.markMt` and `GlobalInv.markPersistent`
+take the call as one step of the global invariant. That is the
+*quiescence premise*, which no hypothesis here states (the interleaving
+has no step inside a call): no other thread steps on an object the walk
+reads, from the call's start to its end (the graph is the caller's
+alone, as for an object about to be shared, or the program is quiescent
+there, as at initialization). A use of the theorems has to discharge it
+from the program. Their hypotheses add what can be read off the state at
+the call: `MarkQuiet`, that the root (when an object) and every object
+the walk reads (each marked object, and every object a marked one
+refers to) is allocated and outside the deletion worklist, and
+`AllocView.WF`, that the bytes encode the heap. The global invariant lets
+a `stale` slot outlive its target, or point at an object being deleted,
+whose header holds the worklist's link, and lets an array mid-
+initialization list fewer slots than its `m_size`; the C loop would read
+those headers and slots, which `MarkReach` does not describe, so the
+hypotheses exclude them (`AllocView.WF` is stronger than the walk needs:
+it asks the whole view to encode, not only what the walk reads). With
+them, after either marking every reference from a marked object is to a
+live object outside the worklist that the marking left shared
+(`lean_mark_mt`: no unshared count is reachable in one step) or
+persistent (`lean_mark_persistent`).
 
 `lean_mark_persistent` needs one thing more: a decrement whose check
 passed before the 0 is written commits after it (an atomic add from 0
@@ -80,9 +88,12 @@ writes 1, a single-threaded count a later drop frees), and an increment
 that passed its check subtracts from 0 (a live multi-threaded count). So
 its step also asks that no `incPending` or `decPending` entry be about a
 marked object, and then every entry left about one is a lasting
-correction on a count nothing moves again. These are premises, not
-facts of the invariant: no step of `GlobalInv.lean` rules out another
-thread starting an adjustment during the walk.
+correction on a count nothing moves again; the quiescence premise keeps
+another thread from starting one during the walk.
+
+Promises (`LeanPromise`, whose arm pushes `m_result`) have no `ObjBody`,
+so no heap here holds one, and the contracts do not describe walking
+one; the fixtures cover the kinds the model has.
 -/
 
 @[expose] public section
@@ -191,13 +202,15 @@ def MarkMtPre (ext : Nat → Nat) (w : Nat) (V : AllocView) : Prop :=
 `MarkQuiet` and that no adjustment is in flight on a marked object.) -/
 def MarkPersistentPre (w : Nat) (V : AllocView) : Prop := MarkPre hasRc w V
 
-/-- The premise of a marking under interference: every object the walk
-reads is allocated and outside the deletion worklist `D`, each marked
-object and every object a marked one refers to (the module docstring;
-no other thread stepping on them during the walk is what treating it as
-one step assumes). -/
-def MarkQuiet (H : LeanHeap) (D : List Nat) (M : List Nat) : Prop :=
-  ∀ c ∈ M, c ∉ D ∧ ∀ o, H c = some o → ∀ b ∈ o.2.refs, H.Live b ∧ b ∉ D
+/-- What a marking under interference needs of the state at the call
+(the module docstring; the quiescence premise, that no other thread
+steps on these objects during the walk, is what treating it as one step
+assumes): the root, when an object, and every object the walk reads,
+each marked object and every object a marked one refers to, is allocated
+and outside the deletion worklist `D`. -/
+def MarkQuiet (H : LeanHeap) (D : List Nat) (w : Nat) (M : List Nat) : Prop :=
+  (¬ IsScalar w → H.Live w ∧ w ∉ D) ∧
+    ∀ c ∈ M, c ∉ D ∧ ∀ o, H c = some o → ∀ b ∈ o.2.refs, H.Live b ∧ b ∉ D
 
 /-! ## The traversal's facts -/
 
@@ -514,27 +527,31 @@ theorem GlobalCount.markRc {H : LeanHeap} {held : Nat → Nat} {L : List InFligh
   · exact (hU a (ha.imp id LeanHeap.markRc_none.mp)).markRc
   · rw [refsCount_markRc]; exact hst src a
 
-/-- `lean_mark_mt` keeps the global invariant, with nothing held or in
-flight changed, under its premise `MarkQuiet` when every count it marks
-negates above the sticky band: the raw count reads the new
-multi-threaded count as the old single-threaded one. After it, every
-reference from a marked object is to a live object outside the deletion
-worklist whose count is not unshared: the marked region reaches no
-single-threaded object in one step. -/
+/-- `lean_mark_mt`, as one step (the quiescence premise, the module
+docstring), keeps the global invariant, with nothing held or in flight
+changed, and the view consistent, from a consistent view in which
+`MarkQuiet` holds and every count it marks negates above the sticky
+band: the raw count reads the new multi-threaded count as the old
+single-threaded one. After it, every reference from a marked object is
+to a live object outside the deletion worklist whose count is not
+unshared: the marked region reaches no single-threaded object in one
+step. -/
 theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
-    (h : GlobalInv V held L D) (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D M)
+    (h : GlobalInv V held L D) (hV : V.WF rd)
+    (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
     (hdom : ∀ M, MarkSet isUnshared V.heap w M → ∀ c ∈ M, ∀ o, V.heap c = some o →
       0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc)
     (hm : MarkMt w V rd (.ok (V', rd'))) :
-    GlobalInv V' held L D ∧ ∃ M, MarkSet isUnshared V.heap w M ∧ ∀ c ∈ M, ∀ o',
+    GlobalInv V' held L D ∧ V'.WF rd' ∧ ∃ M, MarkSet isUnshared V.heap w M ∧ ∀ c ∈ M, ∀ o',
       V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
+  have hwf := MarkMt.wf hV hm
   obtain ⟨M, hM, rfl, -⟩ := hm
-  refine ⟨⟨h.1.markRc fun c hc _ o n ho hn => ?_, h.2⟩, M, hM, fun c hc o' ho' b hb => ?_⟩
+  refine ⟨⟨h.1.markRc fun c hc _ o n ho hn => ?_, h.2⟩, hwf, M, hM, fun c hc o' ho' b hb => ?_⟩
   · obtain ⟨h1, h2⟩ := hdom M hM c hc o ho
     rw [(markMtRc_logical h1 h2).2.2.2] at hn; exact hn
   · obtain ⟨o, ho, hbo, -⟩ := LeanHeap.markRc_some ho'
-    obtain ⟨hl, hbD⟩ := (hq M hM c hc).2 o ho b (hbo ▸ hb)
+    obtain ⟨hl, hbD⟩ := ((hq M hM).2 c hc).2 o ho b (hbo ▸ hb)
     refine ⟨hbD, hM.refs_markRc (Q := fun rc => isUnshared rc = false) (fun c hc o ho => ?_)
       (fun _ h => h) hc ho' hb hl⟩
     obtain ⟨h1, h2⟩ := hdom M hM c hc o ho
@@ -545,25 +562,27 @@ theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     simp [isUnshared, hns]
     omega
 
-/-- `lean_mark_persistent` keeps the global invariant under its premise:
-`MarkQuiet`, and no `incPending` or `decPending` entry about a marked
-object, since no step of the invariant is the commit of one onto a count
-of 0 (the module docstring). A persistent count is not read. After it,
-every reference from a marked object is to a live persistent object
-outside the deletion worklist. -/
+/-- `lean_mark_persistent`, as one step (the quiescence premise),
+keeps the global invariant and the view consistent, from a consistent
+view in which `MarkQuiet` holds and no `incPending` or `decPending` entry
+is about a marked object, since no step of the invariant is the commit
+of one onto a count of 0 (the module docstring). A persistent count is
+not read. After it, every reference from a marked object is to a live
+persistent object outside the deletion worklist. -/
 theorem GlobalInv.markPersistent {held : Nat → Nat} {L : List InFlight} {D : List Nat}
-    (h : GlobalInv V held L D)
-    (hq : ∀ M, MarkSet hasRc V.heap w M → MarkQuiet V.heap D M ∧
+    (h : GlobalInv V held L D) (hV : V.WF rd)
+    (hq : ∀ M, MarkSet hasRc V.heap w M → MarkQuiet V.heap D w M ∧
       ∀ c ∈ M, .incPending c ∉ L ∧ .decPending c ∉ L)
     (hm : MarkPersistent w V rd (.ok (V', rd'))) :
-    GlobalInv V' held L D ∧ ∃ M, MarkSet hasRc V.heap w M ∧ ∀ c ∈ M, ∀ o',
+    GlobalInv V' held L D ∧ V'.WF rd' ∧ ∃ M, MarkSet hasRc V.heap w M ∧ ∀ c ∈ M, ∀ o',
       V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧ ∃ ob, V'.heap b = some ob ∧ ob.1.rc = 0 := by
+  have hwf := MarkPersistent.wf hV hm
   obtain ⟨M, hM, rfl, -⟩ := hm
   refine ⟨⟨h.1.markRc (M := M) (f := fun _ => 0) fun _ _ _ _ _ _ hn => by simp [rawCount] at hn,
-    h.2⟩, M, hM, fun c hc o' ho' b hb => ?_⟩
+    h.2⟩, hwf, M, hM, fun c hc o' ho' b hb => ?_⟩
   simp only at ho'
   obtain ⟨o, ho, hbo, -⟩ := LeanHeap.markRc_some ho'
-  obtain ⟨hl, hbD⟩ := ((hq M hM).1 c hc).2 o ho b (hbo ▸ hb)
+  obtain ⟨hl, hbD⟩ := ((hq M hM).1.2 c hc).2 o ho b (hbo ▸ hb)
   exact ⟨hbD, hM.refs_markRc (Q := fun rc => rc = 0) (fun _ _ _ _ => rfl)
     (fun rc h => by simpa [hasRc] using h) hc ho' hb hl⟩
 
