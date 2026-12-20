@@ -8,6 +8,8 @@ import LeanObjectModelTests.RCModel
 import LeanObjectModelTests.DeriveTypes
 import LeanObjectModelTests.Derive
 import LeanObjectModelTests.DeriveModule
+import LeanObjectModelTests.DeriveFields
+import LeanObjectModelTests.Nerodia
 import LeanObjectModelTests.View
 import LeanObjectModelTests.PointsTo
 import LeanObjectModelTests.Ownership

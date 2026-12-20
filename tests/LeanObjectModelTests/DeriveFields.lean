@@ -1,0 +1,206 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModelTests.DeriveTypes
+
+/-!
+# The per-type lemmas `deriving LeanRepr` generates
+
+For the derived types of `LeanObjectModelTests.DeriveTypes`: the
+structure `Rec` (object and scalar fields of every kind and a proof), the
+inductive `Shape` (nullary and non-nullary constructors, a type
+parameter) and the recursive `Tree`. Each example uses a generated lemma
+the way C or asm code reading or building the object would.
+
+The last section is a small abstract machine: a function that switches
+on a `Tree`'s tag, reads its fields through a view, and builds a new
+`node` in a heap with one more object; each step is a generated lemma.
+-/
+
+namespace LeanObjectModelDeriveFieldsTests
+
+open LeanObjectModel LeanObjectModelDeriveTypes
+
+variable {view : ByteReader} {p : Nat}
+
+/-! ## A structure: `Rec` -/
+
+/-- An object field: the word at `p + 8` holds the `String`. -/
+example {s : Rec} (h : p ⇝[view] s) : ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.name) :=
+  Rec.leanField_name h
+
+/-- The second object field, `n : Nat`, at `p + 16`. -/
+example {s : Rec} (h : p ⇝[view] s) {q : Nat} (hq : WordAt view (p + 16) q) (hq' : q < 2 ^ 64) :
+    q ⇝[view] s.n :=
+  Rec.leanField_n_of_word h hq hq'
+
+/-- Scalar fields, in the scalar area from `p + 24`: sorted by size, so
+`count : USize` comes first (offset 0) and `small : UInt8` at offset
+30. -/
+example {s : Rec} (h : p ⇝[view] s) {bs : List UInt8} (hb : BytesAt view (p + 24) bs)
+    (hl : bs.length = 8) : ∃ H, LeanRepr.repr H s.count (ScalarKind.u64.abiVal (ofLeBytes bs)) :=
+  Rec.leanField_count_of_bytes h hb hl
+
+example {s : Rec} (h : p ⇝[view] s) {bs : List UInt8} (hb : BytesAt view (p + 54) bs)
+    (hl : bs.length = 1) : ∃ H, LeanRepr.repr H s.small (ScalarKind.u8.abiVal (ofLeBytes bs)) :=
+  Rec.leanField_small_of_bytes h hb hl
+
+/-- A scalar read pins the value: `UInt8`'s representation is its ABI
+value. -/
+example {s : Rec} (h : p ⇝[view] s) {b : UInt8} (hb : BytesAt view (p + 54) [b]) : s.small = b := by
+  obtain ⟨_, hr⟩ := Rec.leanField_small_of_bytes h hb rfl
+  simpa [LeanRepr.repr, ScalarKind.abiVal, ofLeBytes] using hr.symm
+
+/-- The tag byte, at `p + 7`, and the address. -/
+example {s : Rec} (h : p ⇝[view] s) : view (p + 7) = some (UInt8.ofNat 0) := Rec.leanTag_mk h
+example {s : Rec} (h : p ⇝[view] s) : ObjAddrOK p 56 := Rec.leanAddr_mk h
+
+/-- Construction: an object with tag 0, two object fields and a 32-byte
+scalar area holding the encodings. -/
+example {H : LeanHeap} {w q0 q1 : Nat} {hdr : ObjHdr} {sc : List UInt8} {s : Rec}
+    (hw : IsObjPtr w) (hH : H w = some (hdr, .ctor [q0, q1] sc)) (ht : hdr.tag = 0)
+    (ho : hdr.other = 2) (hsc : sc.length = 32) (h0 : LeanRepr.boxed H s.name q0)
+    (h1 : LeanRepr.boxed H s.n q1)
+    (hsmall : LeanRepr.repr H s.small (scalarField .u8 sc 30))
+    (hbig : LeanRepr.repr H s.big (scalarField .u64 sc 8))
+    (hratio : LeanRepr.repr H s.ratio (scalarField .f64 sc 16))
+    (hcount : LeanRepr.repr H s.count (scalarField .u64 sc 0))
+    (hflag : LeanRepr.repr H s.flag (scalarField .u8 sc 31))
+    (hch : LeanRepr.repr H s.ch (scalarField .u32 sc 24))
+    (hhalf : LeanRepr.repr H s.half (scalarField .u16 sc 28)) :
+    LeanRepr.boxed H s w :=
+  Rec.leanMk_mk hw hH ht ho hsc h0 hsmall hbig hratio hcount hflag hch hhalf h1
+
+/-- In-place update of an object field of an unshared `Rec` (the caller
+holds the only reference): overwrite field 0 with a word holding the new
+name. -/
+example {H : LeanHeap} {ext : Nat → Nat} {q : Nat} {hdr : ObjHdr} {objs : List Nat}
+    {sc : List UInt8} {s : Rec} {v : String} (hS : RCSound H ext) (hu : Uniq H p)
+    (hr : Ref ext p) (hs : LeanRepr.boxed H s p) (hH : H p = some (hdr, .ctor objs sc))
+    (hv : LeanRepr.boxed H v q) (hq : q ≠ p) :
+    LeanRepr.boxed (H.set p (hdr, .ctor (objs.set 0 q) sc)) { s with name := v } p :=
+  Rec.leanSet_name hS hu hr hs hH hv hq
+
+/-- The derived representations are local. -/
+example : LeanRepr.Local Rec := inferInstance
+example : LeanRepr.Local Tree := inferInstance
+example {α : Type} [LeanRepr α] [LeanRepr.Local α] : LeanRepr.Local (Shape α) := inferInstance
+
+-- `n` has no update lemma: `pos` depends on it.
+open Lean in
+run_meta do
+  unless (← getEnv).contains ``Rec.leanSet_name do throwError "missing Rec.leanSet_name"
+  if (← getEnv).contains `LeanObjectModelDeriveTypes.Rec.leanSet_n then
+    throwError "unexpected Rec.leanSet_n"
+
+/-! ## An inductive: `Shape` -/
+
+/-- Inversion on the tag byte: a non-scalar word whose tag reads 2 holds
+a `rect`. -/
+example {α : Type} [LeanRepr α] {x : Shape α} (h : p ⇝[view] x) (hs : ¬ IsScalar p)
+    (ht : view (p + 7) = some 2) : ∃ w h' a c, x = .rect w h' a c :=
+  Shape.leanInv_rect h hs ht
+
+/-- Inversion on the boxed scalar: `box 0` holds `empty`. -/
+example {α : Type} [LeanRepr α] {x : Shape α} (h : (box 0) ⇝[view] x) : x = .empty :=
+  Shape.leanInv_empty h rfl
+
+/-- A `circle`'s object field, of the parameter type, and its `UInt32`. -/
+example {α : Type} [LeanRepr α] {r : UInt32} {l : α} (h : p ⇝[view] Shape.circle r l) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] l) :=
+  Shape.leanField_circle_label h
+
+example {α : Type} [LeanRepr α] {r : UInt32} {l : α} (h : p ⇝[view] Shape.circle r l) :
+    view (p + 7) = some 1 :=
+  Shape.leanTag_circle h
+
+/-- `rect` has no object fields: its scalars start at `p + 8`, the `USize`
+first, then the two `UInt16`s and the enumeration's byte. -/
+example {α : Type} [LeanRepr α] {w h' : UInt16} {a : USize} {c : Color}
+    (h : p ⇝[view] (Shape.rect w h' a c : Shape α)) {bs : List UInt8}
+    (hb : BytesAt view (p + 20) bs) (hl : bs.length = 1) :
+    ∃ H, LeanRepr.repr H c (ScalarKind.u8.abiVal (ofLeBytes bs)) :=
+  Shape.leanField_rect_c_of_bytes h hb hl
+
+/-! ## Fields whose type is not local
+
+The optional lemmas (update, `leanFrame` and the `Local` instance) need
+the field types' `Local` instances; without one they are dropped and the
+rest are generated, with no error. -/
+
+/-- A hand-written representation with no `Local` instance. -/
+structure Opaque where
+  val : Nat
+
+instance : LeanRepr Opaque where
+  repr _ _ v := v = .obj 1
+  boxed _ _ w := w = 1
+
+instance : LeanReprDec Opaque where
+  decRepr _ _ v := inferInstanceAs (Decidable (v = .obj 1))
+  decBoxed _ _ w := inferInstanceAs (Decidable (w = 1))
+
+structure HasOpaque where
+  o : Opaque
+  k : UInt8
+deriving LeanObjectModel.LeanRepr
+
+example {s : HasOpaque} (h : p ⇝[view] s) : ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.o) :=
+  HasOpaque.leanField_o h
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  for n in [`LeanObjectModelDeriveFieldsTests.HasOpaque.leanSet_o,
+      `LeanObjectModelDeriveFieldsTests.HasOpaque.leanFrame] do
+    if env.contains n then throwError "unexpected {n}"
+  unless env.contains ``HasOpaque.leanMk_mk do throwError "missing HasOpaque.leanMk_mk"
+
+/-! ## An abstract machine: mirror a `Tree` node
+
+The C function
+
+```c
+lean_object * mirror1(b_lean_obj_arg t) {   // t is borrowed
+  if (lean_is_scalar(t) || lean_ptr_tag(t) != 1) return ...;
+  lean_object * l = lean_ctor_get(t, 0), * r = lean_ctor_get(t, 1);
+  uint32_t v = lean_ctor_get_uint32(t, 2 * sizeof(void *));
+  lean_object * n = lean_alloc_ctor(1, 2, 4);
+  lean_ctor_set(n, 0, r); lean_ctor_set(n, 1, l);
+  lean_ctor_set_uint32(n, 2 * sizeof(void *), v);
+  ...
+}
+```
+
+reads through a view (the tag, the two words, the four scalar bytes) and
+then builds an object. Each step is a generated lemma. -/
+
+/-- The reads: after the tag check, `t` is a `node`, and the words and
+bytes read are its fields. -/
+example {t : Tree} (h : p ⇝[view] t) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 1)
+    {ql qr : Nat} (hl : WordAt view (p + 8) ql) (hl' : ql < 2 ^ 64)
+    (hr : WordAt view (p + 16) qr) (hr' : qr < 2 ^ 64)
+    {bs : List UInt8} (hb : BytesAt view (p + 24) bs) (hbl : bs.length = 4) :
+    ∃ l v r, t = .node l v r ∧ (ql ⇝[view] l) ∧ (qr ⇝[view] r) ∧
+      v = UInt32.ofNat (ofLeBytes bs) := by
+  obtain ⟨l, v, r, rfl⟩ := Tree.leanInv_node h hs ht
+  refine ⟨l, v, r, rfl, Tree.leanField_node_l_of_word h hl hl',
+    Tree.leanField_node_r_of_word h hr hr', ?_⟩
+  obtain ⟨_, hv⟩ := Tree.leanField_node_v_of_bytes h hb hbl
+  simpa [LeanRepr.repr, ScalarKind.abiVal] using hv.symm
+
+/-- The build, in the heap model: the old node's fields hold `l`, `v` and
+`r`; the new object at a fresh `w` (outside the fields' footprints) with
+tag 1, the words swapped and the same scalar area holds `node r v l`. -/
+example {H : LeanHeap} {hdr hdr' : ObjHdr} {ql qr w : Nat} {sc : List UInt8} {l r : Tree}
+    {v : UInt32} (hx : LeanRepr.boxed H (Tree.node l v r) p)
+    (hH : H p = some (hdr, .ctor [ql, qr] sc)) (hw : IsObjPtr w)
+    (hfl : ∀ a, Footprint H ql a → a ≠ w) (hfr : ∀ a, Footprint H qr a → a ≠ w)
+    (ht : hdr'.tag = 1) (ho : hdr'.other = 2) :
+    LeanRepr.boxed (H.set w (hdr', .ctor [qr, ql] sc)) (Tree.node r v l) w := by
+  obtain ⟨-, -, -, -, hsl, hl, hv, hr⟩ := CtorObjAt.of_at (t := 1) (n := 2) (s := 4) hx hH
+  exact Tree.leanMk_node hw (by simp [LeanHeap.set]) ht ho hsl
+    (LeanRepr.boxed_set_of_not_footprint hfr hr) hv (LeanRepr.boxed_set_of_not_footprint hfl hl)
+
+end LeanObjectModelDeriveFieldsTests
