@@ -56,15 +56,18 @@ None yet.
   (`docs/upstream/relaxed-rc.md`); the RC discipline's lemmas for
   results (`RCBalanced` with `produced`, `LeanObjectModel/ResultFacts.lean`):
   `lean_inc_ref_n` accounts for `n` added references on every path
-  (`incRefN_countStep`: a tracked count moves by `n` unless it saturates,
-  into the stuck range or the sticky bands; a persistent, frozen or stuck
-  count is not written, and the skipped increment still produces its
-  references), `lean_inc`, `lean_inc_ref_n` and `IncEach` produce the
-  references they add to live objects and keep every shape
-  (`Inc.rcBalanced`, `IncRefN.rcBalanced`, `IncEach.rcBalanced`, from a
-  finite support alone), a constructor result produces its own reference
-  and consumes its fields' (`AllocView.WF.ctorResult_rcBalanced`; sound
-  counts when the caller held them, `ctorResult_rcSoundMT`), and with its
+  (`incRefN_countStep`, a relation between count kinds: a tracked count
+  moves by `n` unless it saturates, into the stuck range or the sticky
+  bands; on a persistent, frozen or stuck count the modelled increment
+  leaves the count unchanged, as the runtime skips the write, and the
+  skipped increment still produces its references), `lean_inc`,
+  `lean_inc_ref_n` and `IncEach` produce the references they add to live
+  objects and keep every shape (`Inc.rcBalanced`, `IncRefN.rcBalanced`,
+  `IncEach.rcBalanced`), a constructor result produces its own reference,
+  consumes its fields' and keeps the input's shapes
+  (`AllocView.WF.ctorResult_rcBalanced`, these from a finite support
+  alone; sound counts when the caller held the fields' references,
+  `ctorResult_rcSoundMT`), and with its
   borrowed children incremented first it only produces
   (`ctorResult_of_inc_rcBalanced`, `ctorResult_of_inc_rcSoundMT`); heap
   monotonicity of the representations (`LeanObjectModel/Mono.lean`): a
