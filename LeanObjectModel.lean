@@ -24,6 +24,8 @@ public import LeanObjectModel.Repr.Derive
 public import LeanObjectModel.FreeFacts
 public import LeanObjectModel.CopyFacts
 public import LeanObjectModel.Ownership
+public import LeanObjectModel.Mono
+public import LeanObjectModel.ResultFacts
 public import LeanObjectModel.BigNum
 public import LeanObjectModel.Closure
 public import LeanObjectModel.Interference

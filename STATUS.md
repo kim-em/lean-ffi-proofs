@@ -53,9 +53,32 @@ None yet.
   view's consistency, constructor results (`AllocView.WF.ctorResult`) and
   non-vacuity (`some_nat_result`); `deriving LeanRepr` (separate branch
   `m3-derive`); the relaxed-atomic RC proposal draft
-  (`docs/upstream/relaxed-rc.md`). Not yet: the RC discipline's lemmas for
-  results (`RCBalanced` with `produced`), and heap monotonicity of the
-  object representations.
+  (`docs/upstream/relaxed-rc.md`); the RC discipline's lemmas for
+  results (`RCBalanced` with `produced`, `LeanObjectModel/ResultFacts.lean`):
+  `lean_inc_ref_n` accounts for `n` added references on every path
+  (`incRefN_countStep`, a relation between count kinds: a tracked count
+  moves by `n` unless it saturates, into the stuck range or the sticky
+  bands; on a persistent, frozen or stuck count the modelled increment
+  leaves the count unchanged, as the runtime skips the write, and the
+  skipped increment still produces its references), `lean_inc`,
+  `lean_inc_ref_n` and `IncEach` produce the references they add to live
+  objects and keep every shape (`Inc.rcBalanced`, `IncRefN.rcBalanced`,
+  `IncEach.rcBalanced`), a constructor result produces its own reference,
+  consumes its fields' and keeps the input's shapes
+  (`AllocView.WF.ctorResult_rcBalanced`; these balances need a
+  consistent view, not sound counts; the counts stay sound, `RCSound` or
+  `RCSoundMT`, when the caller held the fields' references,
+  `ctorResult_rcSound`, `ctorResult_rcSoundMT`), and with its
+  borrowed children incremented first it only produces
+  (`ctorResult_of_inc_rcBalanced`, `ctorResult_of_inc_rcSound`,
+  `ctorResult_of_inc_rcSoundMT`); `RCSound` survives a balanced step
+  (`RCSound.of_rcBalanced`); heap
+  monotonicity of the representations (`LeanObjectModel/Mono.lean`): a
+  local representation holds in any heap agreeing with its own on its
+  footprint (`LeanRepr.Local.of_agree`), and, in a closed heap and at a
+  tagged scalar or an object of the heap, survives every step that keeps
+  the shapes of the objects already there (`LeanRepr.Local.mono`,
+  `of_extends`, `of_set_fresh`, `publish`, `addObj`, `setRc`).
 - **Milestone 4:** the drop and deletion contract (`DropBy`,
   `Deletion`: `lean_dec_ref` and `lean_dec_ref_cold`), `lean_free_object`,
   `mi_free`, `mi_free_size`, the copies and `ensure_exclusive` for byte
