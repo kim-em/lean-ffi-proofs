@@ -129,6 +129,8 @@ def genCase : Gen Case := do
       if kinds[i]!.shared then
         for c in children[i]! do
           if kinds[c]! == .st || kinds[c]! == .stBig then kinds := kinds.set! c .mt
+          -- `lean_mark_mt` freezes an overflowed single-threaded count
+          if kinds[c]! == .stuckSt then kinds := kinds.set! c .frozen
   let mut ext : Array Nat := #[]
   let mut own : Array Nat := #[]
   for i in List.range n do
@@ -221,7 +223,8 @@ inductive Mutation where
   | incWrap
   /-- the deletion drops one reference too few from the survivors -/
   | delSkip
-  /-- the deletion drops each shared reference once -/
+  /-- the deletion drops one reference to each survivor it refers to,
+  however many fields of its freed objects refer to it -/
   | delDedup
   /-- the deletion frees everything the root reaches -/
   | delReach
@@ -294,8 +297,7 @@ def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String 
           some (reach H ((live.map fun p => p.2.2.refs.length).sum + fuel) [] [a])
         else delLoop H fuel cnt₀ a []) | throw "no deletion"
       let drops (c : Nat) : Nat :=
-        if m == .delDedup then
-          (F.filter fun b => ((H b).map fun o => o.2.refs.contains c).getD false).length
+        if m == .delDedup then min 1 (edgesFrom H F c)
         else if m == .delSkip then edgesFrom H F c - 1
         else edgesFrom H F c
       let mut live' := []
@@ -420,6 +422,10 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
   -- the objects are well formed; the initial classification
   for i in List.range n do
     unless decide cs.objs[i]!.WF do errs := errs ++ [s!"gen: node {i} is not Obj.WF"]
+    -- `ObjBody.refs` is the generator's references: no null slot, no
+    -- boxed scalar, every repeated field
+    unless cs.objs[i]!.2.refs == cs.children[i]!.map nodeAddr do
+      errs := errs ++ [s!"prop: node {i}'s references {cs.objs[i]!.2.refs} are not its fields' objects"]
     unless RCModelTest.kindAgrees rc0[i]! do
       errs := errs ++ [s!"lean: node {i}'s count {rc0[i]!} classified unlike the model"]
   for t in List.range nsteps do
@@ -462,6 +468,15 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
       break
     let .ok ps := r | break
     let (H', S') := nodeHeap ps.live'
+    -- the references the step consumes and produces are the step's
+    let (cM, pM) : Nat × Nat := match st with
+      | .inc _ n => (0, n)
+      | .dec _ | .cold _ => (1, 0)
+      | .borrow _ keep => (0, if keep then 1 else 0)
+    for c in addrs do
+      let want := if c = a then (cM, pM) else (0, 0)
+      unless (ps.consumed c, ps.produced c) == want do
+        errs := errs ++ [s!"lean: {what}: node {c / 4096 - 1} consumed and produced {(ps.consumed c, ps.produced c)}, the step {want}"]
     let ext' := (Array.range n).map fun i =>
       ext[i]! + ps.produced (nodeAddr i) - ps.consumed (nodeAddr i)
     let own' := (Array.range n).map fun i =>
@@ -549,6 +564,8 @@ def runAll (m : Mutation) (seed : UInt64) (cases : Nat) : Coverage × List Strin
 
 -- A small run at build time; `rcagree` runs the full one.
 #guard (runAll .none 1 50).2.isEmpty
-#guard !(runAll .delReach 1 200).2.isEmpty
+#guard (runAll .delReach 1 200).2.any fun e =>
+  e.startsWith "lean: step " && ((e.splitOn "RCAgree.Step.dec ").length > 1 ||
+    (e.splitOn "RCAgree.Step.cold ").length > 1)
 
 end RCAgree

@@ -169,7 +169,7 @@ and its exit are on main.
         step of the kind it mutates. They are: no sticky test in
         `lean_dec_ref_cold`; a decrementing multi-threaded drop; no
         saturation in `lean_inc_ref_huge_n`; and deletions that skip a
-        drop, drop a shared child once, or free all the root reaches.
+        drop, drop each survivor at most once, or free all the root reaches.
       - Not covered. The model has no heap, and this package has no
         `lean_mark_mt` contract to compare the model's `markMtRc` with.
         The pinned file is sequential: its prose announces a section on

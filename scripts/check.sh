@@ -39,6 +39,9 @@ lake build rcagree
 lake exe rcagree
 nmut=0
 mutations=$(lake exe rcagree --list-mutations)
+for m in cold-sticky mt-dec inc-wrap del-skip del-dedup del-reach; do
+  grep -q "^$m " <<<"$mutations" || { echo "self-test: rcagree lists no mutation $m"; exit 1; }
+done
 while read -r m steps; do
   if out=$(lake exe rcagree --mutate "$m"); then
     echo "self-test: rcagree accepted the mutation $m"; exit 1
@@ -47,7 +50,6 @@ while read -r m steps; do
     { echo "self-test: the mutation $m disagreed with the model on no $steps step"; echo "$out"; exit 1; }
   nmut=$((nmut + 1))
 done <<<"$mutations"
-[ "$nmut" -gt 0 ] || { echo "self-test: rcagree lists no mutations"; exit 1; }
 echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations"
 scripts/fixtures.sh
 scripts/layout-check.sh
