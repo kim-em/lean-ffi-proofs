@@ -212,7 +212,8 @@ fi
 # The dumper calls them with the same types.
 for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);' \
     'size_t lean_fx_base_usize(size_t);' 'uint64_t lean_fx_base_u64(lean_object *);' \
-    'lean_object *lean_fx_io_noarg(void);'; do
+    'lean_object *lean_fx_base_opt(lean_object *);' 'lean_object *lean_fx_eio(lean_object *);' \
+    'lean_object *lean_fx_io_u64(lean_object *);' 'lean_object *lean_fx_io_noarg(void);'; do
   grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
 done
 # And a single-field structure's builder returning an object, not its scalar.
