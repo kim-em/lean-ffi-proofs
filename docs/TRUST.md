@@ -220,6 +220,11 @@ file, and to the definitions it lists, wait for the human
   # skipped increments `IncRefN`'s step adds to the ledger (not in
   # `GlobalCount`'s definition)
   incSkipped
+  # ClosureArity.lean: the tagged-scalar argument device named above, and
+  # the over-application theorems' hypothesis (`IsFun` without
+  # `Accepts1`)
+  ScalarArg
+  ComputesAt
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
