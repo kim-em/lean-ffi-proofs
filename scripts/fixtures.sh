@@ -519,6 +519,19 @@ def underscore(l):
     x = "340282366920938463463374607431768211456"; y = x[:34] + "_" + x[35:]
     return l.replace(x, y, 1).replace(x.encode().hex(), y.encode().hex(), 1)
 mutate("decunderscore", "num n bdec 340282366920938463463374607431768211456 ", underscore)
+# gcd(2^64, 2^128) claimed to share the 2^128 operand, the result's
+# bytes kept and the increment moved to that operand
+def wrongshare(l):
+    p = l.split(" "); a, bs, k = p[5].split(":")
+    o = [x.split(".") for x in p[6].split(",")]
+    o[0][4] = o[0][3]; o[1][4] = str(int(o[1][3]) + 1)
+    p[6] = ",".join(".".join(x) for x in o)
+    p[5] = ":".join(["m" + o[1][1], (int(o[1][4]) % 2 ** 32).to_bytes(4, "little").hex() + bs[8:], "a1"])
+    return " ".join(p)
+mutate("gcdwrongshare", "num n gcd 18446744073709551616 340282366920938463463374607431768211456 m", wrongshare,
+       lambda l: l.split(" ")[5].endswith(":a0"))
+# an owned cached read of a multi-threaded thunk without its increment
+mutate("thunkmtinc", "thunkmt ", field(7, lambda p: "-1"))
 mutate("thunkinsidefreed", "thunk g thr 1 2 ", field(14, lambda p: "0.0.F.h"))
 mutate("iowaitmt", "iowait t -2 -1 ", field(6, lambda p: "0"))
 mutate("iowaitkept", "iowait t 2 1 ", field(8, lambda p: "0"))
@@ -659,7 +672,8 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
     cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
-    thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore; do
+    thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore \
+    gcdwrongshare thunkmtinc; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

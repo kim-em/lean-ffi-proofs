@@ -393,7 +393,7 @@ the call. When `mustShare` (a zero divisor of
 counts are checked by `checkOpRc`, whatever the result. -/
 def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8) (mayShare : Bool)
     (mustShare : Bool) (res : String) (opl : List (Nat × Nat × Nat × Int × Int))
-    (shareB : Bool := false) : Option String :=
+    (shareB : Bool := false) (opBytes : List (List UInt8) := []) : Option String :=
   -- slots holding one object (a call with the same argument twice) agree
   -- on its extent and its counts before and after
   if opl.any (fun (_, d, e, b, a) => opl.any fun (_, d', e', b', a') =>
@@ -431,9 +431,15 @@ def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8
       unless (mayShare && kind == "a0") || (shareB && kind == "a1") do
         return some s!"{what}: the result is operand {kind}"
       let k := if kind == "a0" then 0 else 1
-      let some (_, d, _, _, ra) := opl.find? (·.1 == k) | return some s!"{what}: no operand {k}"
+      let some (_, d, e, _, ra) := opl.find? (·.1 == k) | return some s!"{what}: no operand {k}"
       unless d == a && rc == ra do
         return some s!"{what}: the shared result's count {rc}, the operand's {ra}"
+      -- `SharedBig`: the operand already held the result, in its extent
+      unless o.extent == e do
+        return some s!"{what}: the shared result's extent {o.extent}, the operand's {e}"
+      if let some ob := opBytes[k]? then
+        unless ob == bytes do
+          return some s!"{what}: operand {k}'s value is not the result's"
       -- the increment is the result object's: every slot holding it (both,
       -- for a call with the same argument twice) shows it
       return (opl.filterMap fun op => checkOpRc what (op.2.1 == a) op).head?
@@ -533,6 +539,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
     | some a, some b =>
       let nat (n : Nat) (share := false) (must := false) (shareB := false) :=
         checkNumRes what (decide (SmallNat n)) (box n) (bigNatBytes n) share must res opl shareB
+          [bigNatBytes a, bigNatBytes b]
       let scalars := decide (SmallNat a) && (y == "-" || decide (SmallNat b))
       -- the inline paths on tagged scalars allocate nothing
       let inl := if scalars then noAlloc else none
@@ -599,7 +606,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
     | some a, some b =>
       let int (i : Int) (share := false) :=
         checkNumRes what (decide (SmallInt i)) (box (i % 2 ^ 32).toNat) (bigIntBytes i) share false
-          res opl
+          res opl (opBytes := [bigIntBytes a, bigIntBytes b])
       match op with
       | "add" | "badd" => int (a + b)
       | "sub" | "bsub" => int (a - b)
@@ -969,6 +976,21 @@ def checkIoWait (kind : String) (trc : Int) (vrc res trc' vrc' frees kept : Stri
         else some s!"{what}: the value's count {vrc'}, model {incRefN v 1}"
       | _, _ => some s!"{what}: bad record"
 
+/-- Check a `thunkmt` record: cached reads of a forced thunk marked
+multi-threaded are `ThunkGet` (the word `m_value`, nothing changed,
+nothing freed) and `ThunkGetOwn` (`ThunkGet`, then `Inc` of the value:
+`incRefN` on its multi-threaded count). -/
+def checkThunkMt (trc vrc : Int) (same kept frees same' vrc' kept' frees' : String) :
+    Option String :=
+  let what := s!"thunkmt {trc} {vrc}"
+  if decide (Unshared trc) || decide (Unshared vrc) then some s!"{what}: not multi-threaded"
+  else if same != "1" || kept != "1" then some s!"{what}: a borrowed cached read changed the thunk or its value"
+  else if frees != "-" || frees' != "-" then some s!"{what}: a cached read freed"
+  else if same' != "1" || kept' != "1" then some s!"{what}: an owned cached read changed the thunk"
+  else if vrc'.toInt? != some (incRefN vrc 1) then
+    some s!"{what}: an owned cached read left the value's count {vrc'}, model {incRefN vrc 1}"
+  else none
+
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
   match line.splitOn " " with
@@ -981,6 +1003,10 @@ def checkLine (line : String) : Option String :=
     match trc.toInt?, crc.toInt? with
     | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again inside own
     | _, _ => some s!"bad thunk line {line}"
+  | ["thunkmt", trc, vrc, same, kept, frees, same', vrc', kept', frees'] =>
+    match trc.toInt?, vrc.toInt? with
+    | some trc, some vrc => checkThunkMt trc vrc same kept frees same' vrc' kept' frees'
+    | _, _ => some s!"bad thunkmt line {line}"
   | ["iowait", kind, trc, vrc, res, trc', vrc', frees, kept] =>
     match trc.toInt? with
     | some trc => checkIoWait kind trc vrc res trc' vrc' frees kept
@@ -1125,7 +1151,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
-      ("thunk", 24), ("iowait", 12)] do
+      ("thunk", 24), ("thunkmt", 1), ("iowait", 12)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -1170,7 +1196,8 @@ def coverage (lines : List String) : List String := Id.run do
       "num n succ 9223372036854775807 - m", "num i bneg -2147483648 - m", "num n cstr 007 - s",
       "num i cstr -0 - s1 ", "num n land 5 1 s", "num n lor 5 1 s", "num n lxor 5 1 s",
       "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "thunk g thc -2147418112 1 ", "thunk o thc -2147418112 2 ",
-      "num n shiftr 5 64 ", "num n bdec 1000000000000000000000000000000000000000", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
+      "num n shiftr 5 64 ", "num n cstr 7000000000000000000000000000000000000", "num i cstr -7000000000000000000000000000000000000",
+      "num n gcd 110680464442257309696 184467440737095516160 m", "num n gcd 184467440737095516160 110680464442257309696 m", "num n bdec 1000000000000000000000000000000000000000", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- gcds that are their first operand, and their second
   for k in ["a0", "a1"] do

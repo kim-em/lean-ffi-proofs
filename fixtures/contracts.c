@@ -743,6 +743,14 @@ static void nums5(void) {
         if (is_big(a)) NUM("n", "bdec", x, "-", a, NULL, corrupt(lean_nat_big_to_decimal(a), a), num_str);
         lean_dec(a);
     }
+    /* a big gcd that neither operand holds: gcd(6 * 2^64, 10 * 2^64) = 2^65 */
+    {
+        const char *x = "110680464442257309696", *y = "184467440737095516160";
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        NUM("n", "gcd", y, x, b, a, lean_nat_gcd(b, a), num_res);
+        lean_dec(a); lean_dec(b);
+    }
     /* the inline right shift's word path edge: shifts of 63, 64 and 65 */
     static const char *rs[] = {"63", "64", "65"};
     for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < 3; j++) {
@@ -1052,7 +1060,11 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
         printf(" r!");
     else if ((uintptr_t)v == apnew)
         printf(" r:%s.%x.%x", codename(lean_closure_fun(v)), lean_closure_arity(v), lean_closure_num_fixed(v));
-    else printf(" ?");
+    else {
+        /* neither a scalar nor the code's live result (a missing
+           publication leaves null): fail before reading it */
+        fprintf(stderr, "contracts: forcing left m_value %p, not the code's result\n", (void *)v); exit(1);
+    }
     printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure,
         r == v && !memcmp(th, (unsigned char *)t + 4, 4), t->m_rc);
     if (was_freed(addrs[0])) printf(" F");
@@ -1149,7 +1161,44 @@ static void iowait1(char kind, int trc, int vrc, int mt) {
         (!vn || !memcmp(vb, (unsigned char *)v + 4, vn)) && !memcmp(tb, (unsigned char *)t + 4, 4));
 }
 
+/* Cached reads of a forced thunk marked multi-threaded (lean_mark_mt
+   marks its value, a fresh string, too): a borrowed read, then an owned
+   one. Record: thunkmt TRC VRC SAME KEPT FREES SAME' VRC' KEPT' FREES',
+   KEPT the slots, the header bytes, the thunk's count and the value's
+   bytes after m_rc (and, for the borrowed read, its count). */
+static void thunkmt1(void) {
+    lean_object *v = lean_mk_string("v");
+    lean_object *t = lean_thunk_pure(v);
+    lean_mark_mt(t);
+    uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    unsigned char th[8], vb[64];
+    size_t vn = lean_object_byte_size(v) - 4;
+    if (vn > sizeof vb) { fprintf(stderr, "contracts: a thunk value too large\n"); exit(1); }
+    memcpy(th, (unsigned char *)t, 8); memcpy(vb, (unsigned char *)v + 4, vn);
+    int vrc = v->m_rc;
+    printf("thunkmt %d %d", t->m_rc, vrc);
+    nlog = 0; logging = 1;
+    lean_object *r = lean_thunk_get(t);
+    logging = 0;
+    if (was_freed(addrs[0]) || was_freed(addrs[1])) { fprintf(stderr, "contracts: a cached read freed\n"); exit(1); }
+    int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t, 8) && !memcmp(vb, (unsigned char *)v + 4, vn);
+    printf(" %d %d", r == v, kept && v->m_rc == vrc);
+    frees(addrs, 2);
+    nlog = 0; logging = 1;
+    lean_object *r2 = lean_thunk_get_own(t);
+    logging = 0;
+    if (was_freed(addrs[0]) || was_freed(addrs[1])) { fprintf(stderr, "contracts: a cached read freed\n"); exit(1); }
+    int kept2 = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t, 8) && !memcmp(vb, (unsigned char *)v + 4, vn);
+    printf(" %d %d %d", r2 == v, v->m_rc, kept2);
+    frees(addrs, 2);
+    printf("\n");
+    /* (leaked: an MT object's drop is outside these fixtures) */
+}
+
 static void thunks(void) {
+    thunkmt1();
     static const struct { const char *name; void *code; } cs[] = {
         {"thr", (void *)thr}, {"thc", (void *)thc}};
     for (size_t i = 0; i < 2; i++) for (int trc = 0; trc <= 2; trc++) for (int crc = 1; crc <= 2; crc++) {
