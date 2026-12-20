@@ -69,8 +69,11 @@ file, and to the definitions it lists, wait for the human
 - The marking helpers' and the headroom bound's lemmas
   (`LeanObjectModel/Mark.lean`, `LeanObjectModel/Headroom.lean`), and
   their test checkers (`HeadroomCheck`, `tests/LeanObjectModelTests/Mark.lean`;
-  `markClosure` and `checkMark` in `tests/ContractCheck.lean`, which
-  check the fixtures against the contracts).
+  `markClosure`, `markStart` and `markSetCheck` in `Mark.lean`, whose
+  passing makes the computed list a `MarkSet`, `markSet_of_check`; and
+  `checkMark` in `tests/ContractCheck.lean`, which checks the fixtures
+  against the contracts, deciding `MarkFits` and reading the expected
+  counts off `LeanHeap.markRc`).
 - The definitions those proofs and checks use but no trusted statement
   does: the balance devices `RcRange`, `Reshape`, `CountArith` and
   `TrackedLe` (`Balance.lean`), `NoRefsTo` (`FreeFacts.lean`), `ScalarArg` (`ClosureArity.lean`), the

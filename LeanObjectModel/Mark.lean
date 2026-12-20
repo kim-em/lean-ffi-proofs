@@ -43,7 +43,12 @@ can read (PLAN.md, *Runtime contracts*, the row of `lean_mark_mt` and
   negate above the sticky band: the pinned runtime freezes a count of
   `-LEAN_RC_STICKY_DROP` or more, and an overflowed single-threaded
   count, at `LEAN_RC_STICKY`, which `markMtRc` describes but the facts
-  here exclude.
+  here exclude. The domains are supplemental to `AllocView.WF`, which
+  every use of a contract assumes, as for the other runtime contracts
+  (`Runtime.lean`): under it every reference of an object is to an
+  object (`Encodes` is closed), so a null or dangling slot, which the C
+  walk would push and read the header of, is excluded; every fact here
+  takes it.
 
 The facts: both keep the view consistent (`MarkMt.wf`,
 `MarkPersistent.wf`) and every representation, so a value read before
@@ -63,10 +68,16 @@ Under interference, `GlobalInv.markMt` and `GlobalInv.markPersistent`
 take the call as one step of the global invariant. That is the
 *quiescence premise*, which no hypothesis here states (the interleaving
 has no step inside a call): no other thread steps on an object the walk
-reads, from the call's start to its end (the graph is the caller's
-alone, as for an object about to be shared, or the program is quiescent
-there, as at initialization). A use of the theorems has to discharge it
-from the program. Their hypotheses add what can be read off the state at
+reads or writes, from the call's start to its end (the graph is the
+caller's alone, as for an object about to be shared, or the program is
+quiescent there, as at initialization). Other threads' steps during the
+call then touch nothing the walk reads or writes, so they commute with
+it, and the execution is equivalent to one in which they run before or
+after the call, which is then one step from a state to a state related
+by `MarkWrites` (that reduction is the premise, not proved here: a
+`MarkWrites` relation between the call's actual entry and exit states,
+with other objects changed in between, does not hold). A use of the
+theorems has to discharge it from the program. Their hypotheses add what can be read off the state at
 the call: `MarkQuiet`, that the root (when an object) and every object
 the walk reads (each marked object, and every object a marked one
 refers to) is allocated and outside the deletion worklist, and
@@ -151,6 +162,87 @@ the root's and every marked object's, fit at once. -/
 def MarkFits (H : LeanHeap) (M : List Nat) : Prop :=
   1 + (M.map fun c => ((H c).map fun o => o.2.markPushes).getD 0).sum ≤ markWorklistInline
 
+instance (H : LeanHeap) (M : List Nat) : Decidable (MarkFits H M) := by
+  unfold MarkFits; exact inferInstance
+
+/-! ## An executable marked list (for the contract fixtures; not trusted) -/
+
+/-- The objects reached from `M` by rounds that add every unlisted object
+a listed one refers to whose count `P` accepts, for at most `fuel`
+rounds. -/
+def markClosure (P : Int → Bool) (H : LeanHeap) : Nat → List Nat → List Nat
+  | 0, M => M
+  | fuel + 1, M =>
+    let new := ((M.flatMap fun c => ((H c).map (·.2.refs)).getD []).filter fun b =>
+      (H b).any (P ·.1.rc) && !M.contains b).eraseDups
+    if new.isEmpty then M else markClosure P H fuel (M ++ new)
+
+/-- The walk's start: the root, if its count passes `P`. -/
+def markStart (P : Int → Bool) (H : LeanHeap) (r : Nat) : List Nat :=
+  if (H r).any (P ·.1.rc) then [r] else []
+
+/-- The checks that make a list a `MarkSet` (`markSet_of_check`): no
+duplicates, and closed under the references whose targets pass `P`. -/
+def markSetCheck (P : Int → Bool) (H : LeanHeap) (M : List Nat) : Bool :=
+  decide M.Nodup && M.all fun c => ((H c).map fun o => o.2.refs.all fun b =>
+    !(H b).any (P ·.1.rc) || M.contains b).getD true
+
+theorem markClosure_sub {P : Int → Bool} {H : LeanHeap} :
+    ∀ (fuel : Nat) (M : List Nat), ∀ c ∈ M, c ∈ markClosure P H fuel M
+  | 0, _, _, hc => hc
+  | fuel + 1, M, c, hc => by
+    simp only [markClosure]
+    split
+    · exact hc
+    · exact markClosure_sub fuel _ c (List.mem_append_left _ hc)
+
+theorem markClosure_reach {P : Int → Bool} {H : LeanHeap} {r : Nat} :
+    ∀ (fuel : Nat) (M : List Nat), (∀ c ∈ M, MarkReach P H r c) →
+      ∀ c ∈ markClosure P H fuel M, MarkReach P H r c
+  | 0, _, h => h
+  | fuel + 1, M, h => by
+    simp only [markClosure]
+    split
+    · exact h
+    · refine markClosure_reach fuel _ fun c hc => ?_
+      rcases List.mem_append.mp hc with hc | hc
+      · exact h c hc
+      · obtain ⟨hc, hp⟩ := List.mem_filter.mp (List.mem_eraseDups.mp hc)
+        obtain ⟨a, ha, hca⟩ := List.mem_flatMap.mp hc
+        cases hHa : H a with
+        | none => simp [hHa] at hca
+        | some o =>
+          simp only [hHa, Option.map_some, Option.getD_some] at hca
+          cases hHc : H c with
+          | none => simp [hHc] at hp
+          | some oc =>
+            simp only [hHc, Option.any_some, Bool.and_eq_true] at hp
+            exact .child (h a ha) hHa hca hHc hp.1
+
+/-- A closure that passes the checks lists exactly the objects the walk
+marks. -/
+theorem markSet_of_check {P : Int → Bool} {H : LeanHeap} {r fuel : Nat}
+    (h : markSetCheck P H (markClosure P H fuel (markStart P H r)) = true) :
+    MarkSet P H r (markClosure P H fuel (markStart P H r)) := by
+  simp only [markSetCheck, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨hnd, hcl⟩ := h
+  refine ⟨hnd, markClosure_reach fuel _ fun c hc => ?_, fun o ho hp => ?_, ?_⟩
+  · unfold markStart at hc
+    split at hc
+    · next hr =>
+      simp only [List.mem_singleton] at hc; subst hc
+      cases hH : H c with
+      | none => simp [hH] at hr
+      | some o => simp only [hH, Option.any_some] at hr; exact .root hH hr
+    · simp at hc
+  · exact markClosure_sub fuel _ r (by simp [markStart, ho, hp])
+  · intro c hc o ho b hb ob hob hp
+    have := hcl c hc
+    simp only [ho, Option.map_some, Option.getD_some, List.all_eq_true] at this
+    have := this b hb
+    simp only [hob, Option.any_some, hp, Bool.not_true, Bool.false_or, List.contains_iff_mem] at this
+    exact this
+
 /-! ## The contracts -/
 
 /-- The heap with the count of each object at an address of `M` replaced
@@ -182,9 +274,10 @@ def MarkPersistent (w : Nat) (V : AllocView) (rd : ByteReader) :
   | .abort => False
   | .ok (V', rd') => ∃ M, MarkSet hasRc V.heap w M ∧ MarkWrites M (fun _ => 0) V rd V' rd'
 
-/-- The domain shared by both helpers: the argument is a tagged scalar
-or an object of the heap; the traversal's pushes fit its inline
-worklist; and it marks no external object. -/
+/-- The domain shared by both helpers, supplemental to `AllocView.WF`
+(the module docstring): the argument is a tagged scalar or an object of
+the heap; the traversal's pushes fit its inline worklist; and it marks
+no external object. -/
 def MarkPre (P : Int → Bool) (w : Nat) (V : AllocView) : Prop :=
   (IsScalar w ∨ V.heap.Live w) ∧ ∀ M, MarkSet P V.heap w M →
     MarkFits V.heap M ∧ ∀ c ∈ M, ∀ o, V.heap c = some o → ∀ sz fs, o.2 ≠ .sealed .external sz fs

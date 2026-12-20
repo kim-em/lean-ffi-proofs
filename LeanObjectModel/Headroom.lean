@@ -36,10 +36,12 @@ hold the deletion worklist's links, not counts):
   reference the count does not include), all its pending drops
   (`decPending` entries) committed leave it at or below
   `LEAN_RC_STICKY_DROP`, so no drop frees it. A count that reached the
-  frozen band without losing a reference and climbs back out is exact,
-  and is freed correctly when its last reference goes; the clause binds
-  only while a lost reference could make a free wrong, and the skip that
-  loses one happens at a count already bound (`Headroom.skipInc`).
+  frozen band without a skipped increment and climbs back out
+  undercounts no reference (skipped drops may make it overstate them,
+  which only leaks), so a drop that frees it frees an object nothing
+  refers to; the clause binds only while a skipped increment could make
+  a free wrong, and the skip happens at a count already bound
+  (`Headroom.skipInc`).
   The clause is a premise on every state, not a history: each state's
   drops pending are bounded afresh.
 
@@ -54,7 +56,13 @@ comment on `LEAN_RC_STUCK_ST` names) that is the first clause for the
 checked increments. Likewise a drop commits only after a check that found
 the count above `LEAN_RC_STICKY_DROP`, and a frozen count is
 `0x10000000` below that threshold: lifting it back needs that many
-checked drops in flight at once, one per thread.
+checked drops in flight at once, one per thread. Both arguments assume
+that a check sees the count's latest value, or one so recent that the
+adjustments checked against older values stay within the margin: the
+checks are relaxed loads, and a thread with no happens-before edge from
+the write that froze the count may check an older value and commit
+after it. The bound on adjustments checked against values from before
+the freeze is part of the trusted premise.
 
 The ledger does not tell checked entries from unchecked ones: an
 `incPending` entry is a reference made before its increment, whether its

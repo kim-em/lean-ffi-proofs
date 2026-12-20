@@ -77,14 +77,19 @@ def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj 
   | "k", [v] => if v == 0 then none else some (⟨rc, 0, 0, Layout.tagTask⟩, .sealed .task 24 fs)
   | _, _ => none
 
-/-- A node, rejected when malformed: a field of a byte array or string,
-an untagged scalar `sW`, or a null slot `z` outside a thunk or a ref. -/
+/-- A node, rejected when malformed: a count outside 32 bits, a field of
+a byte array or string, more elements than an array's capacity, a string
+without room for `hi` and its NUL, an untagged scalar `sW`, or a null
+slot `z` outside a thunk or a ref. -/
 def parseNode (s : String) : Option Obj :=
   match s.splitOn "." with
   | k :: rc :: cap :: fs => do
     let rc ← rc.toInt?
     let cap ← hexVal cap
+    if rc < -2 ^ 31 || 2 ^ 31 ≤ rc then none
     if (k == "s" || k == "t") && !fs.isEmpty then none
+    if k == "a" && cap < fs.length then none
+    if k == "t" && cap < 3 then none
     if fs.any (· == "z") && !(k == "h" || k == "r") then none
     let ws ← fs.mapM parseField
     if (fs.zip ws).any fun (f, w) => f.startsWith "s" && w % 2 == 0 then none
@@ -250,24 +255,15 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
     return some e
   return none
 
-/-- The objects a marking from `r` marks (`MarkReach`), by rounds that
-add every unlisted object a listed one refers to whose count `P`
-accepts, from `M`, for at most `fuel` rounds. -/
-def markClosure (P : Int → Bool) (H : LeanHeap) : Nat → List Nat → List Nat
-  | 0, M => M
-  | fuel + 1, M =>
-    let new := ((M.flatMap fun c => ((H c).map (·.2.refs)).getD []).filter fun b =>
-      (H b).any (P ·.1.rc) && !M.contains b).eraseDups
-    if new.isEmpty then M else markClosure P H fuel (M ++ new)
-
 /-- Check a `mark` record against `MarkMt` (CALL `mt`) or
 `MarkPersistent` (`per`) of node 0: the graph is well formed (a node 0,
 every reference to a node), the marked list computed by `markClosure`
-must be a `MarkSet` (no duplicates, the root when it passes, closed under
-references), its pushes must fit the inline worklist (`MarkFits`, the
-domain), nothing is freed, and each node, observed once, in order, has
-after the call the count `markMtRc` (or 0) of its count when marked, else
-unchanged, and every other byte unchanged (`MarkWrites`). -/
+must pass `markSetCheck`, which makes it a `MarkSet` (`markSet_of_check`,
+proved), its pushes must fit the inline worklist (`MarkFits`, decided:
+the domain), nothing is freed, and each node, observed once, in order,
+has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
+heap), and every other byte unchanged (`MarkWrites`'s frame, as the
+harness compares it). -/
 def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
     (after : List (Nat × Option (Int × Bool))) : Option String := Id.run do
   if nodes.isEmpty then return some "mark: no nodes"
@@ -281,22 +277,15 @@ def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Na
   let r := nodeAddr 0
   let some (P, f) := (if call == "mt" then some (isUnshared, markMtRc)
     else if call == "per" then some (hasRc, fun _ => 0) else none) | return some s!"mark {call}?"
-  let M := markClosure P H (nodes.length + 1) (if (H r).any (P ·.1.rc) then [r] else [])
-  unless M.Nodup do return some "mark: a node marked twice"
-  for c in M do
-    let some o := H c | return some "mark: marked a non-node"
-    unless P o.1.rc do return some "mark: marked a count the traversal skips"
-    for b in o.2.refs do
-      if (H b).any (P ·.1.rc) && !M.contains b then
-        return some s!"mark: the marked list is not closed at node {b / 4096 - 1}"
-  let pushes := (M.map fun c => ((H c).map fun o => o.2.markPushes).getD 0).sum
-  unless 1 + pushes ≤ markWorklistInline do
-    return some s!"mark: {1 + pushes} pushes, outside MarkPre's inline worklist"
+  let M := markClosure P H (nodes.length + 1) (markStart P H r)
+  -- `markSet_of_check`: passing this makes `M` a `MarkSet`
+  unless markSetCheck P H M do return some "mark: the marked list is not a MarkSet"
+  unless decide (MarkFits H M) do return some "mark: pushes outside MarkPre's inline worklist"
   for (i, a) in after do
-    let some o := nodes[i]? | return some "mark: bad node"
     let some (got, same) := a | return some s!"mark {call}: node {i} freed"
-    let want := if M.contains (nodeAddr i) then f o.1.rc else o.1.rc
-    unless got == want do return some s!"mark {call}: node {i} count {got}, model {want}"
+    -- the count `MarkWrites` gives the node: `LeanHeap.markRc`'s
+    let want := ((H.markRc M f) (nodeAddr i)).map (·.1.rc)
+    unless some got == want do return some s!"mark {call}: node {i} count {got}, model {want}"
     unless same do return some s!"mark {call}: node {i} changed beyond its count"
   return none
 
