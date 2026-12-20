@@ -6,17 +6,21 @@
 # expression script (`sed -E`, GNU or BSD sed). Apply it to every
 # tracked file that mentions the old names, for example
 #
-#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f /PATH/TO/rename-from-leanffi.sed --
+#   files() { git grep -Ilz "$@" -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed'; }
+#   { files; files --untracked; } | sort -zu |
+#     xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f /PATH/TO/rename-from-leanffi.sed --
 #
 # with GNU sed, or with BSD sed (macOS), whose `-i` takes a suffix:
 #
-#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed' | xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f /PATH/TO/rename-from-leanffi.sed --
+#   { files; files --untracked; } | sort -zu |
+#     xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f /PATH/TO/rename-from-leanffi.sed --
 #
-# (`-I` skips binary files; `--untracked` includes untracked files, such
-# as locally generated Lake manifests, that are not ignored; pass ignored
-# ones explicitly; the pathspec keeps a copy of this script out of its own
-# rewrite, and it is best kept outside the checkout). Run
-# it in an installed UTF-8 locale, so that `[:alnum:]` includes non-ASCII
+# (`-I` skips binary files; the plain `git grep` lists every tracked
+# file, ignore rules notwithstanding, and `--untracked` adds untracked
+# files, such as locally generated Lake manifests, that are not ignored;
+# pass ignored untracked ones explicitly; the pathspec keeps a copy of
+# this script out of its own rewrite, and it is best kept outside the
+# checkout). Run it in an installed UTF-8 locale, so that `[:alnum:]` includes non-ASCII
 # letters: `C.UTF-8` on Linux, `en_US.UTF-8` on macOS, or another that
 # `locale -a` lists. If the locale is not installed, sed falls back to
 # the C locale and renames, for instance, `LeanFFIβ`.
@@ -49,14 +53,17 @@
 #   the split (the old revisions have the package under `core/`).
 # - Apply the script to the `lake-manifest.json` files too (the command
 #   above does), so that each names `lean_object_model`; then run
-#   `lake update lean_object_model` in every workspace with its own
-#   manifest, in dependency order: the root first, then each workspace
+#   `lake update lean_object_model` in every workspace that uses the
+#   dependency (directly or inherited) and has its own manifest listing
+#   it, in dependency order (skip workspaces that do not use it, such as
+#   asm_extern's `tests/image-fixture/samelib`): the root first, then each workspace
 #   only after every workspace it inherits the dependency from (in
 #   asm_extern: the root, then `mathlib`, then `Challenge`, which
 #   inherits from both). An update run before one of its sources can
 #   take that source's stale entry, and one run on a manifest that still
-#   says `leanffi_core` fails with an unknown package. A nested workspace
-#   with no manifest yet gets one from a plain `lake update`.
+#   says `leanffi_core` fails with an unknown package. A workspace that
+#   inherits the dependency but whose manifest has no entry for it yet,
+#   or has no manifest, takes a plain `lake update` instead.
 # - Other paths into the dependency's checkout under `core/` (beyond the
 #   `.lake/packages/leanffi_core/core` prefix above, which is rewritten
 #   only where `core` is followed by `/`, the end of the line, a space, a
@@ -77,7 +84,7 @@
 # since one character between two occurrences can serve as the boundary
 # of only one of them per pass. Longest names first, so that the
 # prefixes do not rewrite them.
-s#packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#packages/lean_object_model\1#g
+s#(^|[^[:alnum:]_])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelTests\2/g
