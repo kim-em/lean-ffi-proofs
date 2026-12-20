@@ -5,10 +5,11 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 /*
 The layout check (PLAN.md, *Testing*): every constant of
 `LeanObjectModel.Layout`, and the opaque kinds' sizes and slots
-(`OpaqueKind.fixedSize`, `OpaqueKind.slots`), against the pinned
+(`OpaqueKind.fixedSize`, `OpaqueKind.slots`, `OpaqueKind.tag`), against the pinned
 toolchain's lean.h as this compiler lays it out. lom_layout.h is
 generated from the Lean definitions (`lake exe layoutheader`), and
-scripts/layout-check.sh requires this file to name every macro in it.
+scripts/layout-check.sh requires this file to check every macro in it,
+in a CHECK, or to list it in a NOT_LEAN_H.
 
 Line numbers are those of lean.h in leanprover/lean4:v4.38.0-rc1 (SHA-256
 2bb87584084a860720c0ee06976fbe1b669ab959e1c27cf8202a7f3e2f12ebd5, which
@@ -93,6 +94,10 @@ CHECK(offsetof(lean_task_object, m_value), LOM_hdrSize, "lean.h:348 task m_value
 CHECK(offsetof(lean_task_object, m_imp), LOM_hdrSize + 8 * LOM_slots_task, "lean.h:350 task m_imp");
 CHECK(sizeof(lean_external_object), LOM_fixedSize_external, "lean.h:369-373 sizeof(lean_external_object)");
 CHECK(LOM_slots_external, 0, "lean.h:371-372 an external object's m_class and m_data are not slots");
+CHECK(LOM_tag_thunk, LeanThunk, "lean.h:135 OpaqueKind.thunk's tag");
+CHECK(LOM_tag_task, LeanTask, "lean.h:136 OpaqueKind.task's tag");
+CHECK(LOM_tag_ref, LeanRef, "lean.h:137 OpaqueKind.ref's tag");
+CHECK(LOM_tag_external, LeanExternal, "lean.h:138 OpaqueKind.external's tag");
 
 /* Sizes (lean.h:48-50). */
 CHECK(LEAN_OBJECT_SIZE_DELTA, LOM_objectSizeDelta, "lean.h:49 LEAN_OBJECT_SIZE_DELTA");
@@ -112,10 +117,12 @@ CHECK(LEAN_RC_STICKY_DROP, LOM_rcStickyDrop, "lean.h:680 LEAN_RC_STICKY_DROP");
 CHECK(LEAN_RC_INC_MAX, LOM_rcIncMax, "lean.h:707 LEAN_RC_INC_MAX");
 CHECK(LEAN_RC_STUCK_ST, LOM_rcStuckSt, "lean.h:716 LEAN_RC_STUCK_ST");
 
-/* Not lean.h's: a big number's digit size and byte bound are
-   `Init.Data.Nat.Big`'s (Layout.lean), so nothing here checks them. */
-static const unsigned long long not_lean_h[] __attribute__((unused)) =
-    {LOM_bigDigitBytes, LOM_bigMaxBytes};
+/* Not lean.h's, so not checked here: a big number's digit size and byte
+   bound are `Init.Data.Nat.Big`'s (Layout.lean). scripts/layout-check.sh
+   reports these separately. */
+#define NOT_LEAN_H(n)
+NOT_LEAN_H(LOM_bigDigitBytes)
+NOT_LEAN_H(LOM_bigMaxBytes)
 
 /* The byte of `o`'s header at `off` (after a store through the struct). */
 static unsigned byte_at(const lean_object *o, unsigned long long off) {

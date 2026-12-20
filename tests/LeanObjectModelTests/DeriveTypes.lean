@@ -109,12 +109,13 @@ def chars : Array Char := #[0, 0x41, 0x7f, 0x80, 0xe9, 0xd7ff, 0xe000, 0xfffd, 0
   0x10ffff].map Char.ofNat
 def units : Array Unit := #[()]
 /-- The `AllScalars` fixture `i`: field by field, entry `i` of each table,
-cyclically. -/
+cyclically; entry `i + 3` for `usize` and `isize`, so that they differ
+from `u64` and `i64` (the same tables) and a swap of their offsets shows. -/
 def scalarsAt (i : Nat) : AllScalars :=
   { u8 := u8s[i % u8s.size]!, u16 := u16s[i % u16s.size]!, u32 := u32s[i % u32s.size]!,
-    u64 := u64s[i % u64s.size]!, usize := usizes[i % usizes.size]!, i8 := i8s[i % i8s.size]!,
+    u64 := u64s[i % u64s.size]!, usize := usizes[(i + 3) % usizes.size]!, i8 := i8s[i % i8s.size]!,
     i16 := i16s[i % i16s.size]!, i32 := i32s[i % i32s.size]!, i64 := i64s[i % i64s.size]!,
-    isize := isizes[i % isizes.size]!, float := floats[i % floats.size]!,
+    isize := isizes[(i + 3) % isizes.size]!, float := floats[i % floats.size]!,
     float32 := float32s[i % float32s.size]!, bool := bools[i % bools.size]!,
     char := chars[i % chars.size]!, unit := () }
 /-- The number of `AllScalars` fixtures: the longest table's size. -/

@@ -161,7 +161,8 @@ of the pinned toolchain (`lean-toolchain`). It builds `fixturecheck` and
   `LeanRepr`, are checked by kind and object slots.
 - The scalar ABI: every builtin scalar type (`UInt8` to `UInt64`,
   `USize`, `Int8` to `Int64`, `ISize`, `Float`, `Float32`, `Bool`,
-  `Char`, `Unit`) at its boundary values, passed unboxed between C and
+  `Char`; and `Unit`, which passes as the object `lean_box(0)`) at its
+  boundary values, passed unboxed between C and
   Lean's compiled code as an `@[export]` function's result and argument
   and an `@[extern]` function's argument and result. Each C value must
   be the `AbiVal` that `LeanRepr.repr` relates to the Lean value, and to
@@ -187,7 +188,8 @@ explains why it uses that compiler and not the toolchain's.
 ### The layout check
 
 `scripts/layout-check.sh` checks every constant of `LeanObjectModel.Layout`,
-and the opaque kinds' sizes and slots, against the pinned `lean.h`.
+and the opaque kinds' sizes, slots and tags, against the pinned `lean.h`
+(the two big-number constants, which are `Init`'s, are listed as such).
 `lake exe layoutheader` prints them as a C header, and
 `fixtures/layout.c` compares each with `lean.h`'s structs and macros
 (`offsetof`, `sizeof` and `_Static_assert`; the header's bit-fields at

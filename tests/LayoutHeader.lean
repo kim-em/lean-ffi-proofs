@@ -12,9 +12,11 @@ import Lean.Elab.Term
 of type `Nat` or `Int` in `LeanObjectModel.Layout`, found when this file
 is compiled (so a constant added there is printed without a change
 here), and for the opaque kinds' sizes and slot counts
-(`OpaqueKind.fixedSize`, `OpaqueKind.slots`). `scripts/layout-check.sh`
+(`OpaqueKind.fixedSize`, `OpaqueKind.slots`, `OpaqueKind.tag`).
+`scripts/layout-check.sh`
 compiles `fixtures/layout.c` against it and the pinned `lean.h`, and
-requires `layout.c` to name every macro it prints.
+requires `layout.c` to check every macro it prints (`CHECK`) or to
+list it as not `lean.h`'s (`NOT_LEAN_H`).
 -/
 
 open Lean Meta
@@ -40,11 +42,12 @@ elab "layout_constants%" : term => show Elab.Term.TermElabM Expr from do
 
 def layoutConstants : List (String × Int) := layout_constants%
 
-/-- The opaque kinds' struct sizes and slot counts. -/
+/-- The opaque kinds' struct sizes, slot counts and tags. -/
 def opaqueConstants : List (String × Int) :=
   ([(.thunk, "thunk"), (.task, "task"), (.ref, "ref"), (.external, "external")] :
       List (LeanObjectModel.OpaqueKind × String)).flatMap fun (k, n) =>
-    [(s!"fixedSize_{n}", (k.fixedSize : Int)), (s!"slots_{n}", (k.slots : Int))]
+    [(s!"fixedSize_{n}", (k.fixedSize : Int)), (s!"slots_{n}", (k.slots : Int)),
+     (s!"tag_{n}", (k.tag : Int))]
 
 /-- A C integer constant of value `v`, of a type wide enough for it. -/
 def cConst (v : Int) : String :=

@@ -277,8 +277,8 @@ The tables of `LeanObjectModelDeriveTypes.ScalarFx`, which
   from `lom_fx_ext_t`, which returned the C value of entry `i + 1`.
 
 Each record's `AbiVal` must be one that `LeanRepr.repr` relates to its
-entry, not to any different entry of the table, and not at another
-constructor with the same bits. -/
+entry, not to any different entry of the table, not at another
+constructor with the same bits, and not as the tagged word `box bits`. -/
 namespace Abi
 open LeanObjectModelDeriveTypes LeanObjectModelDeriveTypes.ScalarFx
 
@@ -332,7 +332,8 @@ def tables : List Table :=
    table "unit" units]
 
 /-- Floats C passed by their bits (`dump.c`'s `abi_f64_in`, `abi_f32_in`):
-NaNs with payloads, and -0.0. -/
+NaNs with payloads, and -0.0. Each fixture checks that the bits C passed
+`repr`esent the value, and that Lean's box of what it received does. -/
 def f64In : List Nat :=
   [0x7ff4000000000001, 0xfff8000000000001, 0x7fffffffffffffff, 0xffffffffffffffff, 0x8000000000000000]
 def f32In : List Nat := [0x7fa00001, 0xffc00001, 0x7fffffff, 0xffffffff, 0x80000000]
@@ -366,9 +367,13 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
     let j := (i + 1) % t.size
     [(s!"abi_arg_{t.name}_{hex i}", t.someAt i, t.someOther i),
      (s!"abi_via_{t.name}_{hex i}", t.someAt j, t.someOther j)]) ++
-  (f64In.map fun b => (s!"abi_bits_float_{hex b}", holds (some (Float.ofBits (UInt64.ofNat b))),
+  (f64In.map fun b => (s!"abi_bits_float_{hex b}", fun H w =>
+      decide (LeanRepr.repr H0 (Float.ofBits (UInt64.ofNat b)) (.f64 (UInt64.ofNat b))) &&
+        holds (some (Float.ofBits (UInt64.ofNat b))) H w,
     fun H w => accepts (some (Float.ofBits 0)) H w || accepts (some (Float.ofBits 0x3ff0000000000000)) H w)) ++
-  (f32In.map fun b => (s!"abi_bits_float32_{hex b}", holds (some (Float32.ofBits (UInt32.ofNat b))),
+  (f32In.map fun b => (s!"abi_bits_float32_{hex b}", fun H w =>
+      decide (LeanRepr.repr H0 (Float32.ofBits (UInt32.ofNat b)) (.f32 (UInt32.ofNat b))) &&
+        holds (some (Float32.ofBits (UInt32.ofNat b))) H w,
     fun H w => accepts (some (Float32.ofBits 0)) H w || accepts (some (Float32.ofBits 0x3f800000)) H w)) ++
   ((List.range scalarsCount).map fun i =>
     (s!"abi_scalars_{hex i}", holds (scalarsAt i), holdsAny (scalarsOff i)))
@@ -398,6 +403,9 @@ def check (recs : List AbiRec) : List String := Id.run do
             if let some v' := abiVal k r.bits then
               if t.repr r.index v' then
                 bad := bad ++ [s!"{dir} {t.name} {r.index}: also represented at kind {k}"]
+        -- nor as the object word of its box, were it a tagged scalar
+        if r.kind != "obj" && t.repr r.index (.obj (box r.bits)) then
+          bad := bad ++ [s!"{dir} {t.name} {r.index}: also represented by the word {hex (box r.bits)}"]
   return bad
 
 end Abi
