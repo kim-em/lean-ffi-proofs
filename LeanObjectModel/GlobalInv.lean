@@ -54,10 +54,11 @@ about the abstract count view, not preservation of the byte-level
 Three premises bound the claim. The ownership discipline: the runtime
 makes a final decrement only when no thread holds the object and every
 other entry about it is `stale` (`GlobalCount.commitDec_final`'s
-hypotheses, which `GlobalCount` alone does not imply). The headroom bound: the increments and
-drops pending on a multi-threaded count never take it to
-`LEAN_RC_STUCK_ST` (where it would no longer be read, and a pending
-drop could make it readable again), nor carry a frozen count back above
+hypotheses, which `GlobalCount` alone does not imply). The headroom bound: every commit of the
+increments and drops pending on a multi-threaded count leaves it
+strictly above `LEAN_RC_STUCK_ST` (below it the count would no longer
+be read, and a pending drop could make it readable again), and none
+carries a frozen count back above
 `LEAN_RC_STICKY_DROP` (where a reference a skipped increment acquired
 would be uncounted on a tracked count, and its final drop could free a
 held object). And `Interference.lean`'s `Footprint` follows physical slots,
@@ -84,7 +85,10 @@ whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
 `GlobalInv.decRef`). Not covered: `lean_mark_mt` and
 `lean_mark_persistent`, which reset counts (a single-threaded count
 past `-LEAN_RC_STICKY_DROP` becomes `LEAN_RC_STICKY`) and are excluded
-from the premise until their contracts are written. On a view, `GlobalInv` also needs the
+from the premise until their contracts are written; an entry state
+whose counts carry an unaccounted marking reset (an object marked at
+exactly `-LEAN_RC_STICKY_DROP` references reads `LEAN_RC_STICKY`) is
+outside the guarantee. On a view, `GlobalInv` also needs the
 allocation record of an object entering deletion
 (`GlobalInv.commitDec_final`).
 
@@ -189,8 +193,10 @@ def Unreferenced (H : LeanHeap) (held : Nat → Nat) (L : List InFlight) (a : Na
     ∀ c oc, H c = some oc → oc.2.refs.count a = L.count (.stale c a)
 
 /-- The global count invariant of a heap `H` in which the threads
-together hold `held a` counted references to `a` (every frame's, as
-`ext` in `RCSoundMT`), with the ledger `L` and the objects `D` being
+together own `held a` references to `a` (every frame's, as `ext` in
+`RCSoundMT`): logical ownership, acquisitions pending or skipped
+included (their entries make up the count), borrowed aliases, which own
+nothing, excluded; with the ledger `L` and the objects `D` being
 deleted (PLAN.md, milestone 5):
 - every object outside `D` with a raw count (`rawCount`) has as count
   its references from the heap, plus `held`, plus its entries in `L`,
@@ -1770,7 +1776,8 @@ the dropped reference is gone, and a drop skipped at a sticky or frozen
 count is a `skippedDrop` entry. -/
 theorem GlobalCount.dropLive (h : GlobalCount H held L D) {a : Nat} {o : Obj} (ho : H a = some o)
     (ha : 1 ≤ held a) {rc' : Int} (hdec : decRef o.1.rc = some rc') :
-    ∃ L₂, (∀ x ∈ L₂, x = .skippedDrop a) ∧
+    ∃ L₂, L₂ = (if (rawCount o.1.rc).isSome ∧ rc' = o.1.rc then [.skippedDrop a] else []) ∧
+      (∀ x ∈ L₂, x = .skippedDrop a) ∧
       GlobalCount (H.setRc a rc') (fun c => held c - single a c) (L ++ L₂) D := by
   have haD := (h.held_live ha).1
   have hd1 : decN o.1.rc 1 = some rc' := by rw [decN_one]; exact hdec
@@ -1779,7 +1786,7 @@ theorem GlobalCount.dropLive (h : GlobalCount H held L D) {a : Nat} {o : Obj} (h
     simp only [L₂] at hx; split at hx
     · simpa using hx
     · cases hx
-  refine ⟨L₂, hL₂, h.setRc ho rc' (fun c hca => ⟨?_, ?_⟩) (fun _ m' hm' => ?_)
+  refine ⟨L₂, rfl, hL₂, h.setRc ho rc' (fun c hca => ⟨?_, ?_⟩) (fun _ m' hm' => ?_)
     (fun c _ hU => ?_) (fun src c => ?_)⟩
   · simp [single_ne hca]
   · rw [ledgerAt_append, ledgerAt_of_target_ne (L := L₂) fun x hx e => hca (by
@@ -1820,17 +1827,17 @@ headers may be the deletion worklist's. -/
 theorem GlobalInv.incRefN (h : GlobalInv V held L D) {a n : Nat} (haD : a ∉ D)
     (hr : ∀ o, V.heap a = some o → RcRange o.1.rc)
     (hi : IncRefN a n V rd (.ok (V', rd'))) :
-    ∃ k, GlobalInv V' (fun c => held c + if c = a then n else 0)
-      (L ++ List.replicate k (.skippedInc a)) D := by
+    ∃ o, V.heap a = some o ∧ GlobalInv V' (fun c => held c + if c = a then n else 0)
+      (L ++ List.replicate (incSkipped o.1.rc n) (.skippedInc a)) D := by
   obtain ⟨o, ho, rfl, -, -⟩ := hi
-  exact ⟨_, h.1.inc ho haD (hr o ho) n, h.2⟩
+  exact ⟨o, ho, h.1.inc ho haD (hr o ho) n, h.2⟩
 
 /-- `lean_inc` (`Inc`) of an object pointer not being deleted. -/
 theorem GlobalInv.inc (h : GlobalInv V held L D) {w : Nat} (hw : ¬ IsScalar w)
     (hwD : w ∉ D) (hr : ∀ o, V.heap w = some o → RcRange o.1.rc)
     (hi : Inc w V rd (.ok (V', rd'))) :
-    ∃ k, GlobalInv V' (fun c => held c + if c = w then 1 else 0)
-      (L ++ List.replicate k (.skippedInc w)) D := by
+    ∃ o, V.heap w = some o ∧ GlobalInv V' (fun c => held c + if c = w then 1 else 0)
+      (L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w)) D := by
   simp only [Inc, hw, ite_false] at hi
   exact h.incRefN hwD hr hi
 
@@ -1849,12 +1856,13 @@ theorem GlobalInv.commitDec_final {a : Nat} (h : GlobalInv V held (.decPending a
 (`DecRefLive`), by a thread holding the dropped reference. -/
 theorem GlobalInv.decRefLive (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a)
     (hd : DecRefLive a V rd (.ok (V', rd'))) :
-    ∃ L₂, (∀ x ∈ L₂, x = .skippedDrop a) ∧
-      GlobalInv V' (fun c => held c - single a c) (L ++ L₂) D := by
+    ∃ o rc', V.heap a = some o ∧ decRef o.1.rc = some rc' ∧
+      GlobalInv V' (fun c => held c - single a c)
+        (L ++ if (rawCount o.1.rc).isSome ∧ rc' = o.1.rc then [.skippedDrop a] else []) D := by
   obtain ⟨o, rc', ho, hdec, o₀, h₀, rfl, -, -⟩ := hd
   rw [ho] at h₀; cases h₀
-  obtain ⟨L₂, hL₂, hG⟩ := h.1.dropLive ho ha hdec
-  exact ⟨L₂, hL₂, hG, h.2⟩
+  obtain ⟨L₂, rfl, -, hG⟩ := h.1.dropLive ho ha hdec
+  exact ⟨o, rc', ho, hdec, hG, h.2⟩
 
 /-- `lean_dec_ref` (`DecRef`, the drop contract, its deletion included),
 by a thread holding the dropped reference, when every ledger entry about
@@ -1871,7 +1879,7 @@ theorem GlobalInv.decRef (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a
   obtain ⟨o, ho, hm⟩ := hd
   split at hm
   · next rc' hdec =>
-    obtain ⟨L₂, hL₂, hG⟩ := h.1.dropLive ho ha hdec
+    obtain ⟨L₂, -, hL₂, hG⟩ := h.1.dropLive ho ha hdec
     refine ⟨L₂, fun x hx => ⟨a, hL₂ x hx⟩, ?_⟩
     split at hm
     · next he =>
