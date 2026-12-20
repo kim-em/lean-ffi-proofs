@@ -65,11 +65,14 @@ None yet.
   objects and keep every shape (`Inc.rcBalanced`, `IncRefN.rcBalanced`,
   `IncEach.rcBalanced`), a constructor result produces its own reference,
   consumes its fields' and keeps the input's shapes
-  (`AllocView.WF.ctorResult_rcBalanced`, these from a finite support
-  alone; sound counts when the caller held the fields' references,
-  `ctorResult_rcSoundMT`), and with its
+  (`AllocView.WF.ctorResult_rcBalanced`; these balances need a
+  consistent view, not sound counts; the counts stay sound, `RCSound` or
+  `RCSoundMT`, when the caller held the fields' references,
+  `ctorResult_rcSound`, `ctorResult_rcSoundMT`), and with its
   borrowed children incremented first it only produces
-  (`ctorResult_of_inc_rcBalanced`, `ctorResult_of_inc_rcSoundMT`); heap
+  (`ctorResult_of_inc_rcBalanced`, `ctorResult_of_inc_rcSound`,
+  `ctorResult_of_inc_rcSoundMT`); `RCSound` survives a balanced step
+  (`RCSound.of_rcBalanced`); heap
   monotonicity of the representations (`LeanObjectModel/Mono.lean`): a
   local representation holds in any heap agreeing with its own on its
   footprint (`LeanRepr.Local.of_agree`), and, in a closed heap and at a
