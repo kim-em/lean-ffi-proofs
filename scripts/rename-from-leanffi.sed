@@ -6,9 +6,15 @@
 # expression script (`sed -E`, GNU or BSD sed). Apply it to every
 # tracked file that mentions the old names, for example
 #
-#   git grep -Ilz -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f rename-from-leanffi.sed --
+#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f rename-from-leanffi.sed --
 #
-# (`-I` skips binary files; BSD sed spells in-place editing `-i ''`). Run
+# with GNU sed, or with BSD sed (macOS), whose `-i` takes a suffix:
+#
+#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f rename-from-leanffi.sed --
+#
+# (`-I` skips binary files; `--untracked` includes untracked files, such
+# as locally generated Lake manifests, that are not ignored; pass ignored
+# ones explicitly). Run
 # it in an installed UTF-8 locale, so that `[:alnum:]` includes non-ASCII
 # letters: `C.UTF-8` on Linux, `en_US.UTF-8` on macOS, or another that
 # `locale -a` lists. If the locale is not installed, sed falls back to
@@ -48,7 +54,8 @@
 #   asm_extern: the root, then `mathlib`, then `Challenge`, which
 #   inherits from both). An update run before one of its sources can
 #   take that source's stale entry, and one run on a manifest that still
-#   says `leanffi_core` fails with an unknown package.
+#   says `leanffi_core` fails with an unknown package. A nested workspace
+#   with no manifest yet gets one from a plain `lake update`.
 # - Other paths into the dependency's checkout under `core/` (beyond the
 #   `.lake/packages/leanffi_core/core` prefix above, which is rewritten
 #   only where `core` is followed by `/`, the end of the line, a space, a
