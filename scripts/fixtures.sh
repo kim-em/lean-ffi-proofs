@@ -506,9 +506,11 @@ mutate("iowaitinc", "iowait t 2 1 ", field(6, lambda p: "1"))
 # cleared by the wait; a free on the inline successor, negation and a
 # huge right shift of a scalar; and a power of 2 by more than UINT_MAX
 # (it panics), answered as for 0 and 1
-mutate("thunkinside", "thunk g thr 1 1 ", field(14, lambda p: "0.40.-"))
+mutate("thunkinside", "thunk g thr 1 1 ", field(14, lambda p: "0.40.-.h"))
 # a shared closure dropped after its code ran
-mutate("thunkreldrop", "thunk g thr 1 2 ", field(14, lambda p: "0.0.2"))
+mutate("thunkreldrop", "thunk g thr 1 2 ", field(14, lambda p: "0.0.2.h"))
+mutate("thunkinsidehdr", "thunk g thr 1 1 ", field(14, lambda p: "0.0.-.!"))
+mutate("thunkinsidefreed", "thunk g thr 1 2 ", field(14, lambda p: "0.0.F.h"))
 mutate("iowaitmt", "iowait t -2 -1 ", field(6, lambda p: "0"))
 mutate("iowaitkept", "iowait t 2 1 ", field(8, lambda p: "0"))
 mutate("succfree", "num n succ 5 ", field(7, lambda p: "1"))
@@ -644,7 +646,8 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
-    cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop; do
+    cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
+    thunkinsidehdr thunkinsidefreed; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

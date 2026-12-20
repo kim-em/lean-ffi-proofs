@@ -943,18 +943,26 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
 /* The thunk fixtures' codes: each records the thunk's slots at entry
    (thslots), then returns lean_box(0x77) (thr) or a fresh closure (thc,
    as ov2 does). */
-static lean_object *thobs, *thclo;
-static uintptr_t thaddr;
+static lean_object *thobs;
+static uintptr_t thaddr, thcloaddr;
 static int thshared;
 static char thslots[64];
+/* the thunk's whole header (m_rc included) before forcing, which the
+   code must see unchanged */
+static unsigned char thhdr[8];
 static void thsee(void) {
     if (was_freed(thaddr)) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
+    char hdr = memcmp(thhdr, (unsigned char *)thobs, 8) ? '!' : 'h';
     /* and a shared closure's count, which its release has dropped (an
-       exclusive one is freed, which the free log shows) */
-    if (thshared) snprintf(thslots, sizeof thslots, "%zx.%zx.%d", (size_t)lean_to_thunk(thobs)->m_value,
-        (size_t)lean_to_thunk(thobs)->m_closure, thclo->m_rc);
-    else snprintf(thslots, sizeof thslots, "%zx.%zx.-", (size_t)lean_to_thunk(thobs)->m_value,
-        (size_t)lean_to_thunk(thobs)->m_closure);
+       exclusive one is freed, which the free log shows; a shared one
+       freed is recorded F, before any read of it) */
+    if (thshared && was_freed(thcloaddr))
+        snprintf(thslots, sizeof thslots, "%zx.%zx.F.%c", (size_t)lean_to_thunk(thobs)->m_value,
+            (size_t)lean_to_thunk(thobs)->m_closure, hdr);
+    else if (thshared) snprintf(thslots, sizeof thslots, "%zx.%zx.%d.%c", (size_t)lean_to_thunk(thobs)->m_value,
+        (size_t)lean_to_thunk(thobs)->m_closure, ((lean_object *)thcloaddr)->m_rc, hdr);
+    else snprintf(thslots, sizeof thslots, "%zx.%zx.-.%c", (size_t)lean_to_thunk(thobs)->m_value,
+        (size_t)lean_to_thunk(thobs)->m_closure, hdr);
 }
 static lean_object *thr(lean_object *a) { apcall("thr"); aparg(a); thsee(); return lean_box(0x77); }
 static lean_object *thc(lean_object *a) { apcall("thc"); aparg(a); thsee(); return apfresh(); }
@@ -971,7 +979,8 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     if (trc == 2) lean_inc_ref(t);
     uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
     apfix[1] = apfix[2] = apfix[3] = NULL;
-    thobs = t; thaddr = (uintptr_t)t; thclo = c; thshared = crc == 2; strcpy(thslots, "-");
+    thobs = t; thaddr = (uintptr_t)t; thcloaddr = (uintptr_t)c; thshared = crc == 2; strcpy(thslots, "-");
+    memcpy(thhdr, (unsigned char *)t, 8);
     /* the thunk's header bytes after m_rc, which forcing keeps */
     unsigned char th[4];
     memcpy(th, (unsigned char *)t + 4, 4);
