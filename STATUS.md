@@ -138,7 +138,9 @@ None yet.
   from the release's shapes) or a persistent one; captured tasks with
   tracked counts (excluded, as from `DropPre`); one balance across
   `lean_apply_1`'s release and call (each is balanced on its own); and
-  `lean_apply_n` beyond the saturated one-argument case; contracts for the
+  correctness and count theorems for `lean_apply_n` beyond the saturated
+  one-argument case (its contract, `Apply`, covers every case, and the
+  fixtures check it); contracts for the
   other big-number entry points (`lean_int_big_neg`, `succ`, bit
   operations, shifts, `pow`, `gcd`, conversions to and from strings).
 

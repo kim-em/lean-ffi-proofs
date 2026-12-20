@@ -286,19 +286,30 @@ def ReachBacked (V : AllocView) (ws : List Nat) : Prop :=
 
 /-- One step of a call, with the references the call holds before (`L`)
 and after (`L'`): a balanced step (`RCBalanced`) that consumes only
-references the call holds and gives the call those it produces. Its
-objects' allocations are kept or ended within it: an object that
-survives the step keeps its block records and its allocator backing,
-and an object new in it is allocator-backed. A step is a logical
-decomposition, not a runtime operation: an in-place reuse of an
-exclusive object as another constructor is the end of one object and
-the start of another at the same address. -/
+references the call holds and gives the call those it produces, to
+objects it reaches from those it holds, to new objects, or to objects
+without a tracked count (a persistent global). Its objects'
+allocations are kept, ended or started within it:
+- an object that survives the step keeps its block records and its
+  allocator backing;
+- an object the step frees is in the free domain: allocator-backed,
+  packable and not a task (`DropPre`'s storage clause);
+- an object new in the step is allocator-backed, in fresh storage apart
+  from everything of the step's input view.
+A step is a logical decomposition, not a runtime operation: an in-place
+reuse of an exclusive object as another constructor is the end of one
+object and the start of another at the same address. -/
 def CallStep (V V' : AllocView) (L L' : Nat → Nat) : Prop :=
   ∃ c p, RCBalanced V.heap V'.heap c p ∧ (∀ q, c q ≤ L q) ∧
     L' = (fun q => (if V.heap q = none then 0 else L q - c q) + p q) ∧
+    (∀ q, 0 < p q → Reachable V.heap (fun d => 0 < L d ∧ ¬ IsScalar d) q ∨ V.heap q = none ∨
+      ∃ o, V.heap q = some o ∧ (rcKind o.1.rc).logical = none) ∧
     (∀ q o o', V.heap q = some o → V'.heap q = some o' →
       (∀ n, (q, n) ∈ V'.blocks ↔ (q, n) ∈ V.blocks) ∧ (AllocBacked V q o → AllocBacked V' q o')) ∧
-    ∀ q o', V.heap q = none → V'.heap q = some o' → AllocBacked V' q o'
+    (∀ q o, V.heap q = some o → V'.heap q = none →
+      AllocBacked V q o ∧ Packable q ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) ∧
+    ∀ q o', V.heap q = none → V'.heap q = some o' →
+      AllocBacked V' q o' ∧ ∀ n, (q, n) ∈ V'.blocks → V.Apart q n
 
 /-- A call as a sequence of such steps, from the references it starts
 with to those it ends with. Each object's lifetime is within the
@@ -335,9 +346,10 @@ There the code's domain holds and it has a return. Every return's
 state is consistent (`AllocView.WF`). The call is a sequence of
 balanced steps (`CallSteps`) that starts holding the arguments'
 references (`argRefs`) and ends holding exactly the result's (`retRef`),
-so it neither leaks nor over-releases, and keeps or ends each
+so it neither leaks nor over-releases, and keeps, ends or starts each
 allocation within a step. Every object of the input outside what the
-arguments reach is unchanged or freed (`FrameOK`). What the result
+arguments reach is unchanged or freed (`FrameOK`), and the caller's
+pending blocks and their bytes are left alone. What the result
 reaches is allocator-backed wherever a drop could free it
 (`ReachBacked`). A non-scalar result is live. So the next runtime call can follow, drop or apply the result,
 and a spec cannot make `Computes1` hold by having an empty domain, no
@@ -356,6 +368,7 @@ def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List 
         CallSteps V (argRefs (fixed ++ [aw])) V' (retRef r) ∧
         FrameOK V.heap V'.heap (fun q =>
           Reachable V.heap (fun d => d ∈ fixed ++ [aw] ∧ ¬ IsScalar d) q ∨ V.heap q = none) ∧
+        (∀ b ∈ V.pending, b ∈ V'.pending ∧ ∀ i, i < b.2 → rd' (b.1 + i) = rd (b.1 + i)) ∧
         ReachBacked V' [r] ∧ (¬ IsScalar r → (V'.heap r).isSome)
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
@@ -882,7 +895,7 @@ theorem CallSteps.sound {V V' : AllocView} {L L' E : Nat → Nat} (h : CallSteps
   induction h with
   | refl => exact ⟨hS, hE⟩
   | @step V₀ V₁ _ L₀ L₁ _ hst _ ih =>
-    obtain ⟨c, p, hB, hc, rfl, -, -⟩ := hst
+    obtain ⟨c, p, hB, hc, rfl, -, -, -, -⟩ := hst
     refine ih ?_ fun q hq => RCBalanced.live_of_held hS hB (hE q hq) (by have := hc q; omega)
     refine (RCSoundMT.of_rcBalanced hS hB fun q =>
       Nat.le_trans (hc q) (Nat.le_add_left _ _)).mono_ext fun q => ?_
@@ -900,9 +913,9 @@ theorem CallSteps.keepsBacking {V V' : AllocView} {L L' : Nat → Nat} (h : Call
   | refl V => exact KeepsBacking.refl V
   | @step V₀ V₁ _ _ _ _ hst _ ih =>
     refine KeepsBacking.trans (fun q o₁ ho₁ hl hb => ?_) ih
-    obtain ⟨c, p, hB, -, -, hsurv, hnew⟩ := hst
+    obtain ⟨c, p, hB, -, -, -, hsurv, -, hnew⟩ := hst
     cases h0 : V₀.heap q with
-    | none => exact hnew q o₁ h0 ho₁
+    | none => exact (hnew q o₁ h0 ho₁).1
     | some o =>
       obtain ⟨S, S', -, -, hs, -, -⟩ := hB
       obtain ⟨-, -, hstep⟩ := hs q o o₁ h0 ho₁
@@ -910,10 +923,17 @@ theorem CallSteps.keepsBacking {V V' : AllocView} {L L' : Nat → Nat} (h : Call
       obtain ⟨n, hn, -⟩ := CountStep.logical hstep hn'
       exact (hsurv q o o₁ h0 ho₁).2 (hb o h0 (by simp [hn]))
 
-/-- A drop of a reference the call holds is a step of the call. -/
+/-- An object of a consistent view is at an object address. -/
+theorem AllocView.WF.not_isScalar {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {a : Nat}
+    {o : Obj} (ho : V.heap a = some o) : ¬ IsScalar a := by
+  obtain ⟨⟨-, h8, -⟩, -⟩ := hV.1.objAt ho
+  unfold IsScalar; omega
+
+/-- A drop of a reference the call holds, within the free domain of what
+it reaches (`ReachBacked`), is a step of the call. -/
 theorem DecRef.callStep {V V' : AllocView} {rd rd' : ByteReader} {ext L : Nat → Nat} {a : Nat}
     (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (hL : 1 ≤ L a)
-    (h : DecRef a V rd (.ok (V', rd'))) :
+    (hbk : ReachBacked V [a]) (h : DecRef a V rd (.ok (V', rd'))) :
     CallStep V V' L (fun q => (if V.heap q = none then 0 else L q - single a q) + 0) := by
   have hsub : ∀ b ∈ V'.blocks, b ∈ V.blocks := fun b hb => by
     obtain ⟨oa, -, h⟩ := h
@@ -923,9 +943,14 @@ theorem DecRef.callStep {V V' : AllocView} {rd rd' : ByteReader} {ext L : Nat �
       · obtain ⟨_, -, he, -, -⟩ := h; rw [he] at hb; exact hb
     · obtain ⟨F, H', -, he, -⟩ := h
       rw [he] at hb; exact (List.mem_filter.mp hb).1
-  refine ⟨single a, fun _ => 0, (DecRef.rcBalanced hV hS hext h).1, fun q => ?_, rfl,
+  have hB := (DecRef.rcBalanced hV hS hext h).1
+  have ha : ¬ IsScalar a := by
+    obtain ⟨oa, hoa, -⟩ := h
+    exact hV.not_isScalar hoa
+  refine ⟨single a, fun _ => 0, hB, fun q => ?_, rfl, fun q hq => absurd hq (by simp),
     fun q o o' hq hq' => ⟨fun n => ⟨hsub _, fun hb =>
-      DecRef.blocks_of_live h hb (by simp [hq'])⟩, fun hab => ?_⟩, fun q o' hq hq' => ?_⟩
+      DecRef.blocks_of_live h hb (by simp [hq'])⟩, fun hab => ?_⟩, fun q o hq hq' => ?_,
+    fun q o' hq hq' => ?_⟩
   · by_cases hqa : q = a
     · subst hqa; simpa using hL
     · simp [single_ne hqa]
@@ -936,6 +961,18 @@ theorem DecRef.callStep {V V' : AllocView} {rd rd' : ByteReader} {ext L : Nat �
     simp only at eb eo; subst eb
     exact AllocBacked.transfer hab rfl (Obj.extent_of_other b' eo)
       (fun n hn => DecRef.blocks_of_live h hn (by simp [hq']))
+  · -- what the drop frees is reachable from `a`, with a tracked count
+    obtain ⟨S, S', -, -, -, hfree, -⟩ := hB
+    obtain ⟨hdc, hlog, -, -⟩ := hfree q o hq hq'
+    have hr : Reachable V.heap (fun d => d ∈ [a] ∧ ¬ IsScalar d) q := by
+      clear hq hq' hlog
+      induction hdc with
+      | root h0 =>
+        rename_i x
+        have : x = a := Classical.byContradiction fun hx => by simp [single_ne hx] at h0
+        subst this; exact .root ⟨by simp, ha⟩
+      | child _ hb hm ih => exact .edge ih hb hm
+    exact hbk q hr o hq (by simp [hlog])
   · obtain ⟨o₀, h0, -⟩ := DecRef.sub h q o' hq'
     rw [hq] at h0; cases h0
 
@@ -951,8 +988,14 @@ theorem AllocCtor.callStep {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteRea
   have hc0 : (fun c => (ctorObj tag []).2.refs.count c) = fun _ => 0 := by
     funext c; simp [ctorObj, ObjBody.refs, ObjBody.fields]
   rw [hc0] at hB
+  have hap : V.Apart p (ctorObj tag []).extent := by
+    obtain ⟨⟨-, -, -, hap, -, -⟩, -⟩ := ha
+    simpa [ctorObj, Obj.extent, ctorSize, Layout.ctorObjsOff] using hap
   refine ⟨fun _ => 0, single p, hB, fun _ => Nat.zero_le _, rfl,
-    fun q o o' hq hq' => ?_, fun q o' hq hq' => ?_⟩
+    fun q hq => .inr (.inl (by
+      have : q = p := Classical.byContradiction fun e => by simp [single_ne e] at hq
+      rw [this]; exact hp)),
+    fun q o o' hq hq' => ?_, fun q o hq hq' => ?_, fun q o' hq hq' => ?_⟩
   · have hqp : q ≠ p := fun e => by rw [e, hp] at hq; cases hq
     simp only [AllocView.publish, hqp, ite_false, hH, hq, Option.some.injEq] at hq'
     subst hq'
@@ -960,11 +1003,21 @@ theorem AllocCtor.callStep {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteRea
       intro n
       simp only [AllocView.publish, List.mem_cons, Prod.mk.injEq, hqp, false_and, false_or, hbl]
     exact ⟨hmem, fun hab => AllocBacked.transfer hab rfl rfl fun n hn => (hmem n).mpr hn⟩
+  · -- nothing is freed
+    have hqp : q ≠ p := fun e => by rw [e, hp] at hq; cases hq
+    simp [AllocView.publish, hqp, hH, hq] at hq'
   · by_cases hqp : q = p
     · subst hqp
       simp only [AllocView.publish, ite_true, Option.some.injEq] at hq'
       subst hq'
-      exact ⟨_, List.mem_cons_self ..⟩
+      refine ⟨⟨_, List.mem_cons_self ..⟩, fun n hn => ?_⟩
+      simp only [AllocView.publish, List.mem_cons, Prod.mk.injEq, true_and] at hn
+      rcases hn with rfl | hn
+      · exact hap
+      · -- a recorded block holds an object, and none was at `p`
+        rw [hbl] at hn
+        obtain ⟨o, ho, -⟩ := (hV.2.2.2.2 _ hn).1
+        rw [hp] at ho; cases ho
     · simp only [AllocView.publish, hqp, ite_false, hH, hq] at hq'; cases hq'
 
 /-- A release that frees the closure leaves the caller with no other
@@ -1065,7 +1118,7 @@ theorem apply1_sound {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr 
     ReleaseClosure.reachBacked ho hpos hself hfns hrel hB hbk
   obtain ⟨-, -, hall⟩ := hacc x a V₁ rd₁ ext₁ own₁ hx ha₁
     (fun hns => hlive₁ a (fun h1 => (hex h1).2) (hal hns)) hfix₁ hcap₁ hV₁ hS₁ hown₁ hcnt₁ hbk₁
-  obtain ⟨hWF', hrun, hfr, hrb, hres'⟩ := hall r V' rd' hpost
+  obtain ⟨hWF', hrun, hfr, -, hrb, hres'⟩ := hall r V' rd' hpost
   have hcons : ∀ q, argRefs (fixed ++ [a]) q ≤ ext₁ q := fun q => by
     unfold argRefs; split
     · exact Nat.zero_le _
