@@ -80,7 +80,8 @@ The main entry points:
   - `T.leanSet_*`: in-place update of a structure's object field (any number of fields). It
     needs `RCSound`, `Uniq` and `Ref` (the caller holds the only reference), and a new word
     other than the object's own address. It is generated under the same conditions as `LeanRepr.Local`
-    (below), and not for a field another field's type depends on.
+    (below), for a structure without a recursive field, and not for a field another field's
+    type depends on.
 
   It also generates `LeanRepr.Local` when each non-recursive object field's type has a
   `LeanRepr.Local` instance and each scalar field's `repr` reads no heap at the values its
@@ -88,7 +89,8 @@ The main entry points:
   whose statement names what is not imported publicly is not generated. The handler's module
   documentation lists these cases. Any other lemma that does not elaborate is an error naming
   the type and the lemma, except in the few cases listed there (a constructor with an
-  instance or class-typed field, a private instance shadowing a field's public one).
+  instance or class-typed field, a type with an instance parameter, a private instance
+  shadowing a field's public one).
   `set_option deriving.leanRepr.lemmas.lenient true` drops every such lemma instead.
   On a name clash, the indexed names `T.leanFieldIdx_<cidx>_<i>` and so on are used
   instead (the handler's module documentation). `tests/LeanObjectModelTests/DeriveFields.lean`

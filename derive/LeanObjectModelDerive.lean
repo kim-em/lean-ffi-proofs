@@ -130,8 +130,9 @@ depth and heartbeat budget scaled with the number of constructors and of
 fields (from the defaults, or the current values if larger), since a
 construction's proof and the locality proof's match grow with them. Like
 any theorem, a lemma takes the section's instance variables (`variable
-[LeanRepr C]`), without the unused-variable linter's warning, but no
-`include`d variable.
+[LeanRepr C]`) and `include`d ones, those it does not use without the
+unused-variable linter's warning (and `leanLocal`, which could not pass
+an `include`d variable to `leanFrame`, is not generated with any).
 
 Not generated, by design (and checked before any is elaborated):
 - in a module, a lemma whose statement names what is not imported
@@ -147,9 +148,7 @@ Not generated, by design (and checked before any is elaborated):
   object field's type has no `LeanRepr.Local` instance or a scalar
   field's `repr` reads the heap (for a wrapper, its `LeanRepr.Local`
   instance when its field's type has none);
-- the update lemma of a field another field's type depends on;
-- the update lemmas of a structure with an instance parameter and a
-  private field (the updated value is stated with the projections).
+- the update lemma of a field another field's type depends on.
 
 In a module, when a field type's `LeanRepr` instance found in the public
 scope differs from the one found privately (a private instance
@@ -162,9 +161,13 @@ naming the type and the lemma: a bug of the handler. The exceptions are a
 lemma about a constructor with an instance-implicit field or a field
 whose type is a class (a local instance the later fields'
 representations may use; and `leanFrame` and `leanLocal` for a type with
-such a constructor), and every lemma of a type whose field instances
-differ between the public and private scope (as above): such a lemma is
-dropped if it does not elaborate. `set_option
+such a constructor); every lemma of a type with an instance parameter
+(the lemmas bind the parameters untyped, as `{i}`, which is no local
+instance for the statement, and a structure with a private field states
+an update with `{ s with … }`, which finds the instance again); and every
+lemma of a type whose field instances differ between the public and
+private scope (as above): such a lemma is dropped if it does not
+elaborate. `set_option
 deriving.leanRepr.lemmas.lenient true` drops every lemma that does not
 elaborate, with its errors, instead.
 
@@ -490,6 +493,9 @@ structure OptCmd where
   deps : Array Name := #[]
   /-- A private helper. -/
   helper : Bool := false
+  /-- Whether it uses `leanFrame` without passing the section's `include`d
+  variables (which it takes): not generated with any. -/
+  framed : Bool := false
   cmd : Command
 
 /-- `none` if every constant of `names` is visible where a generated
@@ -507,31 +513,45 @@ leave the instance argument out: it is after the last explicit one.) -/
 def mkLocal (ty : Expr) : MetaM Expr := do
   instantiateMVars (← mkAppOptM ``LeanObjectModel.LeanRepr.Local #[ty, none])
 
-/-- `k` in the telescope of constructor `c`'s type, with instances
-`[LeanRepr α]` and `[LeanRepr.Local α]` for each parameter `α` that `used`
-marks, as the generated binders have them: the parameters and fields. -/
+/-- `k` with an instance `[LeanRepr.Local α]` for each parameter `α` of
+`ps` that `used` marks. -/
+def withLocalInsts {α : Type} (ps : Array Expr) (used : Array Bool) (k : TermElabM α)
+    (j : Nat := 0) : TermElabM α := do
+  if h : j < ps.size then
+    if used.getD j false && (← whnf (← inferType ps[j])) == .sort 1 then
+      withLocalDecl `instLocal .instImplicit (← mkLocal ps[j]) fun _ =>
+        withLocalInsts ps used k (j + 1)
+    else withLocalInsts ps used k (j + 1)
+  else k
+termination_by ps.size - j
+
+/-- `k` in the telescope of constructor `c`'s type, with an instance
+`[LeanRepr α]` for each parameter `α` that `used` marks, as the base
+definitions have them: the parameters and fields, and a function adding
+the `[LeanRepr.Local α]` instances the locality proofs also have. (Each
+field's representation is the one found without the latter.) -/
 def inCtor {α : Type} (indVal : InductiveVal) (c : Name) (used : Array Bool)
-    (k : Array Expr → Array Expr → TermElabM α) : TermElabM α := do
+    (k : Array Expr → Array Expr → (TermElabM Bool → TermElabM Bool) → TermElabM α) :
+    TermElabM α := do
   let cinfo ← getConstInfoCtor c
   forallTelescopeReducing cinfo.type fun xs _ => do
     let ps := xs.extract 0 indVal.numParams
     let rec go (j : Nat) : TermElabM α := do
       if h : j < ps.size then
         if used.getD j false && (← whnf (← inferType ps[j])) == .sort 1 then
-          withLocalDecl `inst .instImplicit (← mkAppM ``LeanObjectModel.LeanRepr #[ps[j]]) fun _ => do
-            withLocalDecl `instLocal .instImplicit (← mkLocal ps[j])
-              fun _ => go (j + 1)
+          withLocalDecl `inst .instImplicit (← mkAppM ``LeanObjectModel.LeanRepr #[ps[j]]) fun _ =>
+            go (j + 1)
         else go (j + 1)
-      else k ps (xs.extract indVal.numParams xs.size)
+      else k ps (xs.extract indVal.numParams xs.size) (withLocalInsts ps used)
     go 0
 
 /-- Whether a type has a `LeanRepr.Local` instance (for its `LeanRepr`
 instance in the current scope), in the scope of the proofs, which may use
 a private one. -/
-def hasLocal (ty : Expr) : TermElabM Bool := do
+def hasLocal (ty : Expr) (withLoc : TermElabM Bool → TermElabM Bool) : TermElabM Bool := do
   try
     let cls ← mkLocal ty
-    return (← withExporting (isExporting := false) (synthInstance? cls)).isSome
+    withLoc do return (← withExporting (isExporting := false) (synthInstance? cls)).isSome
   catch _ => return false
 
 /-- Why the locality proof (`leanFrame`, the `LeanRepr.Local` instance)
@@ -544,13 +564,13 @@ def localWhy (indVal : InductiveVal) (cs : Array Ctor) (used : Array Bool) :
   unless ((← getEnv).setExporting false).contains ``LeanObjectModel.LeanRepr.Local do
     return some m!"`LeanObjectModel.LeanRepr.Local` is not imported"
   for c in cs do
-    let why ← inCtor indVal c.name used fun _ fs => do
+    let why ← inCtor indVal c.name used fun _ fs withLoc => do
       for i in [0:c.fields.size] do
         let x := fs[i]!
         let ty ← instantiateMVars (← inferType x)
         match c.fields[i]! with
         | .object _ false =>
-          unless ← hasLocal ty do
+          unless ← hasLocal ty withLoc do
             return some m!"the type of field {i + 1} of `{c.name}` has no `LeanRepr.Local` instance:{indentD (← ppExpr ty)}"
         | .scalar k _ off =>
           -- (At the values the field's bytes give, as the conjunct reads it.)
@@ -577,7 +597,7 @@ def instMismatch (indVal : InductiveVal) (cs : Array Ctor) (used : Array Bool) (
     TermElabM (Option MessageData) := do
   unless isPublic && (← getEnv).header.isModule do return none
   for c in cs do
-    let why ← inCtor indVal c.name used fun _ fs => do
+    let why ← inCtor indVal c.name used fun _ fs _ => do
       for i in [0:c.fields.size] do
         if c.fields[i]! matches .erased | .object _ true then continue
         let cls ← mkAppM ``LeanObjectModel.LeanRepr #[← inferType fs[i]!]
@@ -623,13 +643,19 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   -- `LeanRepr` instances the (public) representation found.
   let mis ← instMismatch indVal cs used isPublic
   let helperSkip := proofWhy <|> lw <|> mis
-  let instMay (c : Ctor) : Option MessageData :=
-    (if c.instField then some m!"`{c.name}` has an instance-implicit field, a local instance \
-      the fields' representations may use" else none) <|> mis
-  let anyInst : Option MessageData := ((cs.find? (·.instField)).bind instMay) <|> mis
-  let nm (n : String) : Name := T ++ Name.mkSimple n
   let instParam ← forallBoundedTelescope indVal.type indVal.numParams fun xs _ =>
     xs.anyM fun x => return (← x.fvarId!.getDecl).binderInfo.isInstImplicit
+  -- (The generated lemmas bind the parameters untyped, as `{i}`, which is no
+  -- local instance until its type is known: a field type's representation
+  -- that needs one is not found in the statement.)
+  let paramMay : Option MessageData :=
+    if instParam then some m!"`{T}` has an instance parameter, bound untyped" else none
+  let instMay (c : Ctor) : Option MessageData :=
+    (if c.instField then some m!"`{c.name}` has an instance-implicit field, a local instance \
+      the fields' representations may use" else none) <|>
+    paramMay <|> mis
+  let anyInst : Option MessageData := ((cs.find? (·.instField)).bind instMay) <|> paramMay <|> mis
+  let nm (n : String) : Name := T ++ Name.mkSimple n
   let isStruct := isStructure env T && cs.size == 1
   let root (s : String) := mkIdent (`_root_ ++ T ++ Name.mkSimple s)
   let ref (s : String) := mkIdent (T ++ Name.mkSimple s)
@@ -906,13 +932,14 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         -- instance parameter (which the structure instance would find again,
         -- possibly as another instance), the constructor applied to `v` and
         -- the other projections (not for private ones).
-        let upd ← if instParam then
+        let upd ← if instParam && projOk then
             `(@$(mkCIdent c.name) $params* $(← (List.range idx).toArray.mapM fun i' =>
                 if i' == i then pure (⟨vV⟩ : TSyntax `term) else `(@$(mkCIdent projs[i']!) $params* $sV))*)
           else `(({ $sV with $fname:ident := $vV } : $tApp))
         let skipF := setSkip <|> (if c.dependedOn[i]! then
-            some m!"another field's type depends on field {i + 1}" else none) <|>
-          (if instParam && !projOk then
+            some m!"another field's type depends on field {i + 1}" else none)
+        -- (Stated with `{ s with … }`, which finds the instance again.)
+        let mayF := instMay c <|> (if instParam && !projOk then
             some m!"`{T}` has an instance parameter and a private field" else none)
         let (dSet, pf) ← match viaConjs with
           | some (_, nConjs, nConjsLocal) =>
@@ -946,7 +973,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
               obtain ⟨hp, ht, ho, hl, hsl, hP⟩ :=
                 LeanObjectModel.CtorObjAt.of_at (t := $t) (n := $n) (s := $sz) hs hH
               exact $pf))
-        out := out.push { name := nm nSet, skip := skipF, mayFail := instMay c, deps := dSet, cmd := (← `(
+        out := out.push { name := nm nSet, skip := skipF, mayFail := mayF, deps := dSet, cmd := (← `(
           /-- In-place update of an object field: replacing the field's word, in
           an object nothing else refers to (an exclusive object the caller
           holds a reference to, `Uniq.sole`), by a word `q` holding `v`
@@ -1117,7 +1144,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   let nLocal := (pick taken #["leanLocal"] #["leanLocalIdx"])[0]!
   if localOn then
     let dLocal := #[nm nFrame]
-    out := out.push { name := nm nLocal, skip := frameSkip, mayFail := anyInst, deps := dLocal, cmd := (← `(
+    out := out.push { name := nm nLocal, skip := frameSkip, mayFail := anyInst, deps := dLocal, framed := true, cmd := (← `(
       instance $(root nLocal):ident $(base ++ localB):bracketedBinder* :
           LeanObjectModel.LeanRepr.Local $tApp :=
         ⟨fun hag h => $(root nFrame) _ _ hag h⟩)) }
@@ -1233,9 +1260,9 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array OptCmd))
         if !localOn then return #[]
         let skip ← match ← notVisible isPublic [``LeanObjectModel.LeanRepr.Local] with
           | some why => pure (some why)
-          | none => inCtor indVal c.name used fun _ fs => do
+          | none => inCtor indVal c.name used fun _ fs withLoc => do
             let ty ← instantiateMVars (← inferType fs[info.fieldIdx]!)
-            if ← hasLocal ty then return none
+            if ← hasLocal ty withLoc then return none
             return some m!"the field's type has no `LeanRepr.Local` instance:{indentD (← ppExpr ty)}"
         let localB ← localB
         let n ← localName T
@@ -1359,7 +1386,9 @@ def handlerCore (typeNames : Array Name) : CommandElabM Bool := do
             unless lenient do
               logError m!"deriving LeanRepr: preparing the lemmas for `{T}` failed:{indentD ex.toMessageData}{hint}"
             pure #[]
-          let r ← try liftTermElabM <| tryCatchRuntimeEx mkOpt fun ex =>
+          -- (In the section's context, with its variables, as the generated
+          -- proofs see them.)
+          let r ← try runTermElabM fun _ => tryCatchRuntimeEx mkOpt fun ex =>
               if ex.isInterrupt then throw ex else throw ex
             catch ex => fail ex
           ok.set true
@@ -1370,6 +1399,10 @@ def handlerCore (typeNames : Array Name) : CommandElabM Bool := do
       for o in opt do
         if let some why := o.skip then
           trace[Elab.Deriving.leanRepr] "(not generated: {why}) {o.name}"
+          absent := absent.push o.name
+          continue
+        if o.framed && !(← getScope).includedVars.isEmpty then
+          trace[Elab.Deriving.leanRepr] "(not generated: `include`d variables) {o.name}"
           absent := absent.push o.name
           continue
         if let some d := o.deps.find? absent.contains then
@@ -1386,11 +1419,12 @@ def handlerCore (typeNames : Array Name) : CommandElabM Bool := do
         let ok ← IO.mkRef false
         try
           withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
-          -- (No lemma takes an `include`d section variable: none uses one.
-          -- A section's instance variables it does not use are included, as
-          -- for any theorem, without the linter's warning.)
+          -- (A lemma takes the section's variables as any theorem would,
+          -- `include`d and instance ones it does not use included, without
+          -- the linter's warning; a private helper, which its uses apply
+          -- positionally, no `include`d one.)
           withScope (fun sc =>
-              { sc with includedVars := [], omittedVars := [],
+              { sc with includedVars := if o.helper then [] else sc.includedVars,
                         opts := sc.opts.setBool `linter.unusedSectionVars false }) do
             elabCommand o.cmd
           ok.set true
@@ -1423,7 +1457,8 @@ def limits (typeNames : Array Name) (rd hb : Nat) : CoreM (Nat × Nat) := do
       k := max k iv.ctors.length
       for c in iv.ctors do
         if let some (.ctorInfo ci) := (← getEnv).find? c then m := max m ci.numFields
-  return (max rd (512 + 8 * m), if hb == 0 then 0 else hb * (1 + (k + m) / 128))
+  return (if rd == 0 then 0 else max rd (512 + 8 * m),
+    if hb == 0 then 0 else hb * (1 + (k + m) / 128))
 
 @[inherit_doc handlerCore]
 def handler (typeNames : Array Name) : CommandElabM Bool := do

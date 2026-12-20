@@ -699,6 +699,45 @@ example [LeanRepr C0] [LeanReprDec C0] {x : S1} (h : p ⇝[view] x) (hs : ¬ IsS
   S1.leanInv_obj h hs ht
 end
 
+section
+variable [LeanRepr C0] [LeanReprDec C0] [LeanRepr.Local C0]
+
+/-- Its locality from the section's `Local` instance. -/
+structure SC where
+  c : C0
+  k : UInt8
+deriving LeanRepr
+end
+
+/-- A `Prop` class. -/
+class PK : Prop where
+
+instance : PK := ⟨⟩
+
+/-- An instance parameter and a private field: the update stated with
+`{ s with … }`. -/
+structure PF [PK] where
+  n : Nat
+  private m : Nat
+deriving LeanRepr
+
+section
+variable [Inhabited Bool]
+
+omit [Inhabited Bool] in
+/-- Its lemmas do not take the omitted instance. -/
+structure OB where
+  n : Nat
+  b : UInt8
+deriving LeanRepr
+
+end
+
+open Lean in
+run_meta do
+  if ((← getConstInfo ``OB.leanSet_n).type.find? (·.isConstOf ``Inhabited)).isSome then
+    throwError "OB.leanSet_n takes the omitted instance"
+
 /-- A class with an instance parameter. -/
 class Cls [i : Inhabited Nat] where
   a : Nat
@@ -739,7 +778,8 @@ deriving LeanRepr
 open Lean in
 run_meta do
   let env ← getEnv
-  for n in [``DepA.leanSet_n, ``Cls.leanSet_a, ``Cls.leanFrame, ``DepF.leanSet_n,
+  for n in [``SC.leanSet_c, ``SC.leanFrame, ``SC.leanLocal, ``PF.leanSet_n, ``OB.leanSet_n,
+      ``DepA.leanSet_n, ``Cls.leanSet_a, ``Cls.leanFrame, ``DepF.leanSet_n,
       ``RT.leanLocal, ``GI.leanInv_a, ``HasU8h.leanFrame, ``HasU8h.leanSet_a,
       ``RecS.leanField_n, ``RecS.leanFrame, ``RootS.leanSet_a, ``RootS.leanFrame,
       ``InclS.leanSet_a, ``InclS.leanFrame, ``MP.leanFrame, ``MP.leanSet_a] do
