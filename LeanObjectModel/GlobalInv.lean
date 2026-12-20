@@ -19,9 +19,9 @@ deleted have a state of their own, deletion in progress.
 
 - `InFlight`: one entry of the ledger. Its `weight` is `-1` when the
   count is behind the references (an edge written before its
-  increment, `incPending`; an edge still in an object being freed whose
-  child has already received its drop, or a pointer copied out of an
-  object to be freed without a count, `stale`; an increment skipped at a
+  increment, `incPending`; an edge still in its object whose ownership
+  has been given up, its drop pending or done, or a pointer copied out of
+  an object to be freed without a count, `stale`; an increment skipped at a
   frozen count, `skippedInc`), and `+1` when it is ahead (a released
   reference whose decrement is pending, `decPending`; a drop skipped at
   a sticky count, `skippedDrop`; a reference held by an object outside
@@ -63,7 +63,7 @@ With an empty ledger and nothing being deleted it implies `RCSoundMT`
 as it does with only nonnegative entries on tracked counts
 (`GlobalCount.rcSoundMT`); it is stronger, its counts exact and its
 sticky bands read. Preservation is proved at the granularity PLAN.md
-describes: each atomic RC step of the runtime, an increment's check
+describes: of `GlobalCount` by each atomic RC step of the runtime, an increment's check
 (`GlobalCount.acquire`) and its atomic add (`GlobalCount.commitInc`)
 separately, a drop's check (`GlobalCount.release`), its commit
 (`GlobalCount.commitDec`, `GlobalCount.commitDec_final`) or its skip
@@ -74,7 +74,9 @@ whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
 `GlobalInv.decRef`). Not covered: `lean_mark_mt` and
 `lean_mark_persistent`, which reset counts (a single-threaded count
 past `-LEAN_RC_STICKY_DROP` becomes `LEAN_RC_STICKY`) and are excluded
-from the premise until their contracts are written.
+from the premise until their contracts are written. On a view, `GlobalInv` also needs the
+allocation record of an object entering deletion
+(`GlobalInv.commitDec_final`).
 
 The invariant does not tie an entry to the operation of a particular
 thread: with entries chosen freely, every heap in which no thread holds
@@ -882,9 +884,28 @@ theorem GlobalCount.settleUnread (h : GlobalCount H held (L ++ List.replicate k 
     (fun src c => by rw [List.count_append]; exact Nat.le_add_right _ _)
   rwa [LeanHeap.setRc_self ho] at h'
 
+/-- A pending or skipped drop of `a` (any entry about it but a `stale`
+one) whose count is not read (persistent, or overflowed single-threaded:
+the drop writes nothing) settles without a write. With `releaseEdge`,
+this is `lean_del_core`'s drop of a persistent child. -/
+theorem GlobalCount.dropUnread (h : GlobalCount H held (x :: L) D) {o : Obj}
+    (ho : H x.target = some o) (hn : rawCount o.1.rc = none) (hxs : x.src = none) :
+    GlobalCount H held L D := by
+  have h' := h.setRc ho o.1.rc (fun c hca => ⟨rfl, by
+      rw [ledgerAt_cons]; simp [show x.target ≠ c from fun e => hca e.symm]⟩)
+    (fun _ m' hm' => by rw [hn] at hm'; cases hm')
+    (fun c _ hU => hU.of_ledger rfl (fun y hy _ => .inl (List.mem_cons_of_mem _ hy)) (fun src => by
+      rw [List.count_cons]
+      have : x ≠ .stale src c := fun e => by subst e; cases hxs
+      simp [this]))
+    (fun src c => by rw [List.count_cons]; exact Nat.le_add_right _ _)
+  rwa [LeanHeap.setRc_self ho] at h'
+
 /-- `lean_inc_ref_n(o, n)` as one step (the owning thread's store to a
 single-threaded count, or a multi-threaded increment with no other
-thread's step between its check and its add), by threads acquiring `n`
+thread's step during the whole operation: the huge path checks again
+between chunks, and under interference each chunk is an `acquire` and a
+`commitInc`), by threads acquiring `n`
 references: the count moves by the modelled primitive, and the
 increments it skips (at a frozen count) are ledger entries. -/
 theorem GlobalCount.inc (h : GlobalCount H held L D) {a : Nat} {o : Obj} (ho : H a = some o)
@@ -1398,6 +1419,24 @@ theorem GlobalCount.free (h : GlobalCount H held L D) {p : Nat} (hpD : p ∈ D) 
     · rw [hcount src c hs]
       simp only [LeanHeap.erase, hs, ite_false]; exact hstl src c
 
+/-- `lean_dealloc` of an object at raw count 1 whose one reference the
+freeing thread holds and whose edges are all `stale` (the exclusive
+source of `lean_copy_expand_array`, after `copyStale` of each element):
+the reference is consumed and the object freed in one step, with its
+`stale` entries. It is `release`, `commitDec_final` and `free` composed. -/
+theorem GlobalCount.freeDirect (h : GlobalCount H held L D) {p : Nat} {op : Obj}
+    (hp : H p = some op) (hm : rawCount op.1.rc = some 1) (hheld : held p = 1)
+    (hs : ∀ x ∈ L, x.target = p → x.src.isSome)
+    (hst : ∀ c, L.count (.stale p c) = op.2.refs.count c) :
+    GlobalCount (H.erase p) (fun c => held c - if c = p then 1 else 0)
+      (L.filter fun x => x.src ≠ some p) D := by
+  have h₁ := h.release (a := p) (by omega) (.decPending p) rfl rfl rfl
+  have h₂ := h₁.commitDec_final hp hm (by simp [hheld]) hs op.1.rc
+  rw [LeanHeap.setRc_self hp] at h₂
+  have h₃ := h₂.free (p := p) List.mem_cons_self hp hst
+  have e : (p :: D).erase p = D := by simp
+  rwa [e] at h₃
+
 /-- A write to the whole header of an object being deleted, its body
 kept (the worklist's `set_next` overwrites `m_rc` and `m_cs_sz`). -/
 theorem GlobalCount.setHdr_deleting (h : GlobalCount H held L D) {a : Nat} (haD : a ∈ D)
@@ -1752,7 +1791,7 @@ variable {held : Nat → Nat} {L : List InFlight} {D : List Nat} {V V' : AllocVi
   {rd rd' : ByteReader}
 
 /-- `lean_inc_ref_n` (`IncRefN`) on an object not being deleted, with no
-other thread's step between its check and its add, by a thread
+other thread's step during the whole operation (`GlobalCount.inc`), by a thread
 acquiring `n` references; its skipped increments are `skippedInc`
 entries. Only the target's count is required in range: the other
 headers may be the deletion worklist's. -/
@@ -1772,6 +1811,17 @@ theorem GlobalInv.inc (h : GlobalInv V held L D) {w : Nat} (hw : ¬ IsScalar w)
       (L ++ List.replicate k (.skippedInc w)) D := by
   simp only [Inc, hw, ite_false] at hi
   exact h.incRefN hwD hr hi
+
+/-- `GlobalCount.commitDec_final` on a view: the object entering
+deletion must have its allocation record. -/
+theorem GlobalInv.commitDec_final {a : Nat} (h : GlobalInv V held (.decPending a :: L) D)
+    {o : Obj} (ho : V.heap a = some o) (hm : rawCount o.1.rc = some 1) (h0 : held a = 0)
+    (hs : ∀ x ∈ L, x.target = a → x.src.isSome) (r : Int) (hb : ∃ n, (a, n) ∈ V.blocks) :
+    GlobalInv { V with heap := V.heap.setRc a r } held L (a :: D) :=
+  ⟨h.1.commitDec_final ho hm h0 hs r, fun c hc => by
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact hb
+    · exact h.2 c hc⟩
 
 /-- `lean_dec_ref` of a live object whose count does not reach zero
 (`DecRefLive`), by a thread holding the dropped reference. -/

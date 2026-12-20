@@ -139,14 +139,43 @@ example : RCSoundMT ((LeanHeap.ofList l₁).setRc 0x300 (-2)) (heldOf hl₁) := 
   exact (h.commitInc (o := (⟨-1, 8, 0, 0⟩, .ctor [] [])) rfl (m := 1) (by decide)
     (fun m' h' => by rw [hr] at h'; cases h'; rfl)).rcSoundMT_nil
 
+/-- The exclusive path of the same copy: `A` (count 1, held once) has had
+its element copied into `R` without a count (`GlobalCount.copyStale`);
+then `lean_dealloc` frees `A` directly (`GlobalCount.freeDirect`), and
+the counts are sound. -/
+def l₁' : List (Nat × Obj) :=
+  [(0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x200, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x300, (⟨-1, 8, 0, 0⟩, .ctor [] []))]
+
+theorem copied : GlobalCount (.ofList l₁') (heldOf [(0x100, 1), (0x200, 1)])
+    [.stale 0x200 0x300] [] :=
+  globalCount_of_check (by decide)
+
+example : RCSoundMT ((LeanHeap.ofList l₁').erase 0x200)
+    (fun c => heldOf [(0x100, 1), (0x200, 1)] c - if c = 0x200 then 1 else 0) := by
+  have h := copied.freeDirect (p := 0x200) (op := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300]))
+    rfl (by decide) (by decide) (by decide) (fun c => by
+      have hr : (ObjBody.array 1 [0x300]).refs = [0x300] := by decide
+      show List.count (InFlight.stale 0x200 c) [.stale 0x200 0x300] =
+        List.count c (ObjBody.array 1 [0x300]).refs
+      rw [hr]
+      by_cases hc : c = 0x300
+      · subst hc; decide
+      · simp [Ne.symm hc])
+  have e : ([InFlight.stale 0x200 0x300].filter fun x => x.src ≠ some 0x200) = [] := by decide
+  rw [e] at h
+  exact h.rcSoundMT_nil
+
 /-! ## A deletion in progress -/
 
 /-- The object `P` (at `0x100`) is being deleted: its last reference is
-gone and its header is the worklist's. Its child `c` (at `0x300`,
+gone and it is the worklist's sole node (`set_next(P, nullptr)` zeroes
+`m_rc` and `m_cs_sz`). Its child `c` (at `0x300`,
 single-threaded with count 2) is also referenced by `Q` (at `0x200`),
 which a thread holds. -/
 def l₂ : List (Nat × Obj) :=
-  [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] [])), (0x200, (⟨1, 16, 1, 0⟩, .ctor [0x300] [])),
+  [(0x100, (⟨0, 0, 1, 0⟩, .ctor [0x300] [])), (0x200, (⟨1, 16, 1, 0⟩, .ctor [0x300] [])),
     (0x300, (⟨2, 8, 0, 0⟩, .ctor [] []))]
 
 def hl₂ : List (Nat × Nat) := [(0x200, 1)]
@@ -172,12 +201,12 @@ are sound. -/
 example : RCSoundMT ((((LeanHeap.ofList l₂)).setRc 0x300 1).erase 0x100) (heldOf hl₂) := by
   -- the drop of the edge `P → c`: `stale`, with the decrement pending
   have h₁ := deleting.releaseEdge (p := 0x100) (c := 0x300)
-    (op := (⟨0, 16, 1, 0⟩, .ctor [0x300] [])) rfl (by decide) (.decPending 0x300) rfl rfl rfl
+    (op := (⟨0, 0, 1, 0⟩, .ctor [0x300] [])) rfl (by decide) (.decPending 0x300) rfl rfl rfl
   -- the decrement commits: 2 → 1
   have h₂ := h₁.commitDec (o := (⟨2, 8, 0, 0⟩, .ctor [] [])) (r := 1) (m := 1) rfl
     (by decide) (by decide)
   -- `P` is freed, its stale edge with it
-  have h₃ := h₂.free (p := 0x100) (op := (⟨0, 16, 1, 0⟩, .ctor [0x300] [])) (by simp) rfl
+  have h₃ := h₂.free (p := 0x100) (op := (⟨0, 0, 1, 0⟩, .ctor [0x300] [])) (by simp) rfl
     (fun c => by
       have hr : (ObjBody.ctor [0x300] []).refs = [0x300] := by decide
       show List.count (InFlight.stale 0x100 c) [.stale 0x100 0x300] =
@@ -198,13 +227,13 @@ The second has dropped the child to 0 and freed it, and `P₂`; the first
 has dropped its edge (now `stale`) and not yet freed `P₁` (at `0x100`).
 The child's address `0x300` has no object; the edge to it is discounted
 by its `stale` entry. -/
-theorem outlived : GlobalCount (.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] []))])
+theorem outlived : GlobalCount (.ofList [(0x100, (⟨0, 0, 1, 0⟩, .ctor [0x300] []))])
     (heldOf []) [.stale 0x100 0x300] [0x100] :=
   globalCount_of_check (by decide)
 
 /-- The child's address is reused by a fresh allocation, the `stale`
 edge still pointing to it (`GlobalCount.alloc`). -/
-example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] []))]).set 0x300
+example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 0, 1, 0⟩, .ctor [0x300] []))]).set 0x300
     (⟨1, 8, 0, 0⟩, .ctor [] [])) (fun c => heldOf [] c + if c = 0x300 then 1 else 0)
     [.stale 0x100 0x300] [0x100] :=
   outlived.alloc rfl _ (by decide) (by decide)
