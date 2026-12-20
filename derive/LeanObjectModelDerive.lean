@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import LeanObjectModel.Repr.Derive
+public import LeanObjectModel.CtorFields
 public import Lean.Elab.Deriving.Basic
 public import Lean.Elab.Deriving.Util
 public import Lean.Compiler.LCNF.ToImpureType
@@ -49,7 +49,35 @@ bare parameters, whose ABI the compiler can choose differently in
 different contexts. An accepted wrapper is represented as its field. Directly recursive types
 are supported, also through reducible aliases (the generated definitions recurse structurally). Instances
 `[LeanRepr α]` are required only for the parameters some relevant field
-mentions.
+mentions, and not for those of a field whose type's `LeanRepr` and
+`LeanReprDec` instances are found without them (`CPtr α`, for a `CPtr`
+whose `α` is phantom).
+
+It also generates theorems, proved in the user's module from the generic
+facts of `LeanObjectModel.CtorFields`, for each constructor stored as an
+object (`C` below; `[C_]` is the constructor's name, omitted for a
+structure, whose lemmas take `{s : T}` and name its projections):
+
+- `T.leanTag_C`: from `p ⇝[view] C y…`, `view (p + 7) = some tag`;
+- `T.leanAddr_C`: `ObjAddrOK p size`, the object's aligned extent;
+- `T.leanField_[C_]f`: for an object field, the word at its offset holds a
+  value below `2 ^ 64` that represents the field (`q ⇝[view] y`); for a
+  `usize` or scalar field, its bytes, and a heap in which they represent
+  it; and `T.leanField_[C_]f_of_word` / `_of_bytes`: any word (bytes)
+  read there represents it;
+- `T.leanMk_C`: an object at `w` with the tag, object-field count and
+  scalar-area size, whose fields represent `y…`, represents `C y…`;
+- `T.leanInv_C`, for a type with several constructors: from
+  `p ⇝[view] x` and the tag byte (for an object constructor) or the box
+  (for a nullary one), `x = C y…`.
+
+And, when they elaborate (otherwise they are dropped, with no error):
+the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
+each field type's `Local` instance and each scalar's `repr` to read no
+heap by unfolding; and, for a structure, `T.leanSet_f` for each object
+field `f` no other field's type depends on: overwriting field `f` of an
+unshared object (`Uniq`, `RCSound`, `Ref`) with a word representing `v`
+gives `{ s with f := v }`.
 
 Use: in a non-module file, `import LeanObjectModelDerive`; in a module, `public
 import LeanObjectModel` and `meta import LeanObjectModelDerive` (the handler runs at
@@ -73,14 +101,14 @@ open Lean.Elab.Deriving (mkInductArgNames mkInductiveApp mkImplicitBinders)
 
 namespace LeanObjectModel.Derive
 
-/-- The `ScalarKind` of a layout's scalar field type. -/
-def scalarKind (ty : Expr) : TermElabM (TSyntax `term) := do
-  if ty == irU8 then `(LeanObjectModel.ScalarKind.u8)
-  else if ty == irU16 then `(LeanObjectModel.ScalarKind.u16)
-  else if ty == irU32 then `(LeanObjectModel.ScalarKind.u32)
-  else if ty == irU64 then `(LeanObjectModel.ScalarKind.u64)
-  else if ty == irF32 then `(LeanObjectModel.ScalarKind.f32)
-  else if ty == irF64 then `(LeanObjectModel.ScalarKind.f64)
+/-- The `ScalarKind` of a layout's scalar field type, and its size. -/
+def scalarKind (ty : Expr) : TermElabM (TSyntax `term × Nat) := do
+  if ty == irU8 then return (← `(LeanObjectModel.ScalarKind.u8), 1)
+  else if ty == irU16 then return (← `(LeanObjectModel.ScalarKind.u16), 2)
+  else if ty == irU32 then return (← `(LeanObjectModel.ScalarKind.u32), 4)
+  else if ty == irU64 then return (← `(LeanObjectModel.ScalarKind.u64), 8)
+  else if ty == irF32 then return (← `(LeanObjectModel.ScalarKind.f32), 4)
+  else if ty == irF64 then return (← `(LeanObjectModel.ScalarKind.f64), 8)
   else throwError "deriving LeanRepr: unexpected scalar field type {ty}"
 
 /-- `a ∧ b ∧ ... ∧ True`-free conjunction; `True` if empty. -/
@@ -104,13 +132,27 @@ def instBinders (indVal : InductiveVal) (argNames : Array Name) (used : Array Bo
         if dec then bs := bs.push (← `(bracketedBinder| [LeanObjectModel.LeanReprDec $a]))
     return bs
 
+/-- Instance binders `[LeanRepr.Local α]` for the same parameters as
+`instBinders`, for the generated `LeanRepr.Local` instance and the
+update lemmas. -/
+def localBinders (indVal : InductiveVal) (argNames : Array Name) (used : Array Bool) :
+    TermElabM (Array (TSyntax ``Parser.Term.bracketedBinder)) :=
+  forallBoundedTelescope indVal.type indVal.numParams fun xs _ => do
+    let mut bs := #[]
+    for i in [0:xs.size] do
+      let ty ← whnf (← inferType xs[i]!)
+      if ty == .sort 1 && used.getD i false then
+        bs := bs.push (← `(bracketedBinder| [LeanObjectModel.LeanRepr.Local $(mkIdent argNames[i]!)]))
+    return bs
+
 /-- What a constructor's field is, for the generated definitions. -/
 inductive Field where
   | erased
   /-- An object field at index `i`; `recursive` if its type is the type being derived. -/
   | object (i : Nat) (recursive : Bool)
-  /-- A `usize` or scalar field of kind `k` at byte offset `off` of the scalar area. -/
-  | scalar (k : TSyntax `term) (off : Nat)
+  /-- A `usize` or scalar field of kind `k` (of `size` bytes) at byte offset `off` of the
+  scalar area. -/
+  | scalar (k : TSyntax `term) (size off : Nat)
   deriving Inhabited
 
 /-- A constructor: its name, index, layout sizes and fields. -/
@@ -122,6 +164,8 @@ structure Ctor where
   fields : Array Field
   /-- For each field, the parameters its type mentions. -/
   params : Array (Array Nat)
+  /-- Each field's binder name in the constructor's type. -/
+  names : Array Name
   deriving Inhabited
 
 /-- The constructors of `indVal`, from the compiler's layouts. -/
@@ -135,12 +179,24 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
     let info := layout.ctorInfo
     -- Each field's type, normalized (reducible definitions such as
     -- `abbrev`s unfolded) to tell whether it is `T` itself, and the
-    -- parameters it mentions.
+    -- parameters whose instances its representation needs: none if its
+    -- `LeanRepr` and `LeanReprDec` instances are found with no instance
+    -- for any parameter (`CPtr α` for a `CPtr` whose `α` is phantom),
+    -- and otherwise those it mentions.
     let types ← forallTelescopeReducing cinfo.type fun xs _ =>
       (xs.extract cinfo.numParams xs.size).mapM fun x => do
         let ty ← instantiateMVars (← whnfR (← inferType x))
         let ps := (List.range cinfo.numParams).toArray.filter fun j => ty.containsFVar xs[j]!.fvarId!
-        return (ty, ps)
+        let closed ← if ps.isEmpty || ty.getAppFn.isConstOf T then pure false
+          else if (← whnf (← inferType ty)) != .sort 1 then pure false
+          else
+            let r ← synthInstance? (mkApp (mkConst ``LeanObjectModel.LeanRepr) ty)
+            match r with
+            | none => pure false
+            | some r =>
+              pure (← synthInstance?
+                (mkApp2 (mkConst ``LeanObjectModel.LeanReprDec) ty r)).isSome
+        return (ty, if closed then #[] else ps, (← x.fvarId!.getDecl).userName)
     if types.size != layout.fieldInfo.size then
       throwError "deriving LeanRepr: the layout of `{c}` has {layout.fieldInfo.size} fields, not {types.size}"
     let mut fields := #[]
@@ -153,15 +209,18 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
       let f ← match fi with
         | .erased => pure .erased
         | .object j _ => pure (.object j recursive)
-        | .usize j => pure (.scalar (← `(LeanObjectModel.ScalarKind.u64)) (8 * (j - info.size)))
-        | .scalar _ off ty => pure (.scalar (← scalarKind ty) (8 * info.usize + off))
+        | .usize j => pure (.scalar (← `(LeanObjectModel.ScalarKind.u64)) 8 (8 * (j - info.size)))
+        | .scalar _ off ty =>
+          let (k, sz) ← scalarKind ty
+          pure (.scalar k sz (8 * info.usize + off))
         | .void => throwError "deriving LeanRepr: field {i + 1} of `{c}` has type `void`, which is not supported"
         | .spilled .. => throwError "deriving LeanRepr: `{c}` has more than `LEAN_MAX_CTOR_NUM_OBJS` object fields; spilled fields are not supported"
       if recursive && !(f matches .object ..) then
         throwError "deriving LeanRepr: the recursive field {i + 1} of `{c}` is not an object field"
       fields := fields.push f
     return { name := c, cidx := info.cidx, size := info.size,
-             scSize := 8 * info.usize + info.ssize, fields, params := types.map (·.2) }
+             scSize := 8 * info.usize + info.ssize, fields, params := types.map (·.2.1),
+             names := types.map (·.2.2) }
 
 /-- `@C _ ... _ x₁ ... xₙ`, with `_` for the parameters and erased fields. -/
 def ctorPattern (indVal : InductiveVal) (c : Ctor) :
@@ -191,7 +250,7 @@ def boxedBody (boxedFn : Ident) (c : Ctor) (vars : Array Ident) (H w : Ident) :
     | .erased => pure ()
     | .object j false => conj := conj.push (← `(LeanObjectModel.LeanRepr.boxed $H $x (List.getD $objs $(quote j) 0)))
     | .object j true => conj := conj.push (← `($boxedFn $H $x (List.getD $objs $(quote j) 0)))
-    | .scalar k off =>
+    | .scalar k _ off =>
       conj := conj.push (← `(LeanObjectModel.LeanRepr.repr $H $x (LeanObjectModel.scalarField $k $sc $(quote off))))
   `(LeanObjectModel.CtorObjAt $H $w $(quote c.cidx) $(quote c.size) $(quote c.scSize)
       fun ($objs : List Nat) ($sc : List UInt8) => $(← mkAnd conj))
@@ -245,8 +304,321 @@ partial def checkWrapperField (T : Name) (ty : Expr) : TermElabM Unit := do
       checkWrapperField T (← instantiateMVars fieldTy)
   | _ => reject "is not headed by a type constant"
 
+/-- `h.2.2.1`: conjunct `i` of `m` right-nested conjuncts (as `mkAnd`
+builds them). -/
+def conjProj (h : TSyntax `term) (i m : Nat) : TermElabM (TSyntax `term) := do
+  let mut t := h
+  for _ in [0:i] do t ← `(($t).2)
+  if i + 1 < m then t ← `(($t).1)
+  return t
+
+/-- The conjunct of each relevant field (`none` for an erased one), and
+their number. -/
+def conjIdx (c : Ctor) : Array (Option Nat) × Nat := Id.run do
+  let mut out := #[]
+  let mut k := 0
+  for f in c.fields do
+    match f with
+    | .erased => out := out.push none
+    | _ => out := out.push (some k); k := k + 1
+  return (out, k)
+
+/-- A field's name in lemma names: its binder name, or `f{i}`. -/
+def fieldLabel (c : Ctor) (i : Nat) : String :=
+  match c.names[i]! with
+  | .str .anonymous s => if c.names[i]!.hasMacroScopes then s!"f{i}" else s
+  | _ => s!"f{i}"
+
+/-- The constructor's last name component. -/
+def ctorLabel (c : Ctor) : String :=
+  match c.name with
+  | .str _ s => s
+  | _ => s!"c{c.cidx}"
+
+/-- `align8 n`. -/
+def align8' (n : Nat) : Nat := (n + 7) / 8 * 8
+
+/-- The anonymous-constructor proof of a constructor fact at `w` whose
+object is `hdr`, `objs`, `sc`, from the facts `hw`, `hH`, `ht`, `ho`,
+`hl`, `hs` and the conjuncts. -/
+def ctorProof (hw hdr objs sc hH ht ho hl hs : TSyntax `term) (cs : Array (TSyntax `term)) :
+    TermElabM (TSyntax `term) := do
+  let cs ← if cs.isEmpty then pure #[← `(trivial)] else pure cs
+  `(⟨$hw, $hdr, $objs, $sc, $hH, $ht, $ho, $hl, $hs, $cs,*⟩)
+
+/-- The lemmas for a type of constructor objects (one with a constructor
+holding relevant fields): through a view, each object constructor's tag
+byte and address, and each relevant field's word or bytes; the inversion
+(for more than one constructor); the construction of each object
+constructor at the heap level; and, as `optional` commands (kept only if
+they elaborate), the `LeanRepr.Local` instance and, for a structure, the
+in-place update of each object field. -/
+def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
+    (implicits reprB localB : Array (TSyntax ``Parser.Term.bracketedBinder)) (tApp : TSyntax `term) :
+    TermElabM (Array Command × Array Command) := do
+  let T := indVal.name
+  let env ← getEnv
+  let isStruct := isStructure env T && cs.size == 1
+  let root (s : String) := mkIdent (`_root_ ++ T ++ Name.mkSimple s)
+  let ref (s : String) := mkIdent (T ++ Name.mkSimple s)
+  let params : Array (TSyntax `term) := (argNames.extract 0 indVal.numParams).map (⟨mkIdent ·⟩)
+  let view := mkIdent `view
+  let p := mkIdent `p
+  let h := mkIdent `h
+  let sV := mkIdent `s
+  let vb : Array (TSyntax ``Parser.Term.bracketedBinder) :=
+    #[← `(bracketedBinder| {$view : LeanObjectModel.ByteReader}), ← `(bracketedBinder| {$p : Nat})]
+  let base := implicits ++ reprB
+  let mut req : Array Command := #[]
+  let mut opt : Array Command := #[]
+  let structFields := if isStruct then getStructureFields env T else #[]
+  for c in cs do
+    if c.size == 0 && c.scSize == 0 then continue
+    let (cidx, idx) := (conjIdx c, c.fields.size)
+    let (ci, m) := cidx
+    let t := quote c.cidx
+    let n := quote c.size
+    let sz := quote c.scSize
+    -- The value, its binders, and each field's value.
+    let ys : Array Ident := (List.range idx).toArray.map fun i => mkIdent (Name.mkSimple s!"y{i}")
+    let ctorApp ← `(@$(mkCIdent c.name) $params* $ys*)
+    let (val, valB, fv) ← if isStruct then do
+        let fv ← (List.range idx).toArray.mapM fun i =>
+          `($(mkCIdent (T ++ structFields[i]!)) $sV)
+        pure ((⟨sV⟩ : TSyntax `term), #[← `(bracketedBinder| {$sV : $tApp})], fv)
+      else do
+        let bs ← ys.mapM fun y => `(bracketedBinder| {$y : _})
+        pure (ctorApp, bs, ys.map (⟨·⟩))
+    let pre := if isStruct then "" else ctorLabel c ++ "_"
+    -- `hb` for the whole object, and for conjunct `k`.
+    -- (A structure's representation unfolds at a variable, by structure eta.)
+    let hbAll ← `(fun _ h => h)
+    let hbConj (k : Nat) : TermElabM (TSyntax `term) := do
+      let proj ← conjProj (← `(hP)) k m
+      `(fun _ h => LeanObjectModel.CtorObjAt.mono h fun _ _ _ _ hP => $proj)
+    let hv ← `(LeanObjectModel.ValueAt $view $p $val)
+    -- The tag byte and the address.
+    req := req.push (← `(
+      /-- The tag byte, at `p + 7`, through the view. -/
+      theorem $(root s!"leanTag_{ctorLabel c}") $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
+          $view ($p + 7) = some (UInt8.ofNat $t) :=
+        LeanObjectModel.ValueAt.ctor_tag (t := $t) (n := $n) (s := $sz) $hbAll $h))
+    req := req.push (← `(
+      /-- The object's address and extent. -/
+      theorem $(root s!"leanAddr_{ctorLabel c}") $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
+          LeanObjectModel.ObjAddrOK $p $(quote (align8' (8 + 8 * c.size + c.scSize))) :=
+        LeanObjectModel.ValueAt.ctor_addr (t := $t) (n := $n) (s := $sz) $hbAll $h))
+    -- Each relevant field.
+    for i in [0:idx] do
+      let some k := ci[i]! | continue
+      let name := pre ++ fieldLabel c i
+      let hb ← hbConj k
+      match c.fields[i]! with
+      | .erased => pure ()
+      | .object j _ =>
+        let a := quote (8 + 8 * j)
+        req := req.push (← `(
+          /-- An object field: the word at its offset holds it, through the view. -/
+          theorem $(root s!"leanField_{name}") $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
+              ∃ q, LeanObjectModel.WordAt $view ($p + $a) q ∧ q < 2 ^ 64 ∧
+                LeanObjectModel.ValueAt $view q $(fv[i]!) :=
+            LeanObjectModel.ValueAt.ctor_field (t := $t) (n := $n) (s := $sz) (j := $(quote j)) $hb
+              (by decide) rfl $h))
+        req := req.push (← `(
+          /-- Any word below `2 ^ 64` read at an object field's offset holds it. -/
+          theorem $(root s!"leanField_{name}_of_word") $(base ++ vb ++ valB):bracketedBinder*
+              {q : Nat} ($h : $hv) (hw : LeanObjectModel.WordAt $view ($p + $a) q) (hq : q < 2 ^ 64) :
+              LeanObjectModel.ValueAt $view q $(fv[i]!) :=
+            LeanObjectModel.ValueAt.ctor_field_of_word (t := $t) (n := $n) (s := $sz) (j := $(quote j))
+              $hb (by decide) rfl $h hw hq))
+      | .scalar kk ksz off =>
+        let a := quote (8 + 8 * c.size + off)
+        req := req.push (← `(
+          /-- A scalar field: the bytes at its offset encode it, through the view. -/
+          theorem $(root s!"leanField_{name}") $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
+              ∃ bs : List UInt8, bs.length = $(quote ksz) ∧ LeanObjectModel.BytesAt $view ($p + $a) bs ∧
+                ∃ H, LeanObjectModel.LeanRepr.repr H $(fv[i]!)
+                  (LeanObjectModel.ScalarKind.abiVal $kk (LeanObjectModel.ofLeBytes bs)) :=
+            LeanObjectModel.ValueAt.ctor_scalar (t := $t) (n := $n) (s := $sz) (k := $kk)
+              (off := $(quote off)) $hb (by decide) rfl $h))
+        req := req.push (← `(
+          /-- Any bytes of the field's size read at its offset encode it. -/
+          theorem $(root s!"leanField_{name}_of_bytes") $(base ++ vb ++ valB):bracketedBinder*
+              {bs : List UInt8} ($h : $hv) (hbs : LeanObjectModel.BytesAt $view ($p + $a) bs)
+              (hl : bs.length = $(quote ksz)) :
+              ∃ H, LeanObjectModel.LeanRepr.repr H $(fv[i]!)
+                (LeanObjectModel.ScalarKind.abiVal $kk (LeanObjectModel.ofLeBytes bs)) :=
+            LeanObjectModel.ValueAt.ctor_scalar_of_bytes (t := $t) (n := $n) (s := $sz) (k := $kk)
+              (off := $(quote off)) $hb (by decide) rfl $h hbs hl))
+    -- Construction, at the heap level.
+    let qs : Array Ident := (List.range c.size).toArray.map fun j => mkIdent (Name.mkSimple s!"q{j}")
+    let Hh := mkIdent `H
+    let w := mkIdent `w
+    let hdr := mkIdent `hdr
+    let sc := mkIdent `sc
+    let mut hyps : Array (TSyntax ``Parser.Term.bracketedBinder) := #[]
+    let mut conjPfs : Array (TSyntax `term) := #[]
+    for i in [0:idx] do
+      let hi := mkIdent (Name.mkSimple s!"h_{fieldLabel c i}")
+      match c.fields[i]! with
+      | .erased => pure ()
+      | .object j _ =>
+        hyps := hyps.push (← `(bracketedBinder| ($hi : LeanObjectModel.LeanRepr.boxed $Hh $(ys[i]!) $(qs[j]!))))
+        conjPfs := conjPfs.push hi
+      | .scalar kk _ off =>
+        hyps := hyps.push (← `(bracketedBinder| ($hi : LeanObjectModel.LeanRepr.repr $Hh $(ys[i]!)
+          (LeanObjectModel.scalarField $kk $sc $(quote off)))))
+        conjPfs := conjPfs.push hi
+    let qsT : Array (TSyntax `term) := qs.map (⟨·⟩)
+    let pf ← ctorProof (← `(hw)) hdr (← `([$qsT,*])) sc (← `(hH)) (← `(ht)) (← `(ho)) (← `(rfl))
+      (← `(hsc)) conjPfs
+    let ysB ← ys.mapM fun y => `(bracketedBinder| {$y : _})
+    let qsB ← qs.mapM fun q => `(bracketedBinder| {$q : Nat})
+    req := req.push (← `(
+      /-- Construction: an object at `w` with the constructor's tag, object
+      fields holding the arguments and a scalar area encoding them holds
+      the constructor's value. -/
+      theorem $(root s!"leanMk_{ctorLabel c}") $(base):bracketedBinder* {$Hh : LeanObjectModel.LeanHeap}
+          {$w : Nat} {$hdr : LeanObjectModel.ObjHdr} $qsB:bracketedBinder* {$sc : List UInt8}
+          $ysB:bracketedBinder* (hw : LeanObjectModel.IsObjPtr $w)
+          (hH : $Hh $w = some ($hdr, .ctor [$qsT,*] $sc)) (ht : ($hdr).tag = $t) (ho : ($hdr).other = $n)
+          (hsc : ($sc).length = $sz) $hyps:bracketedBinder* :
+          LeanObjectModel.LeanRepr.boxed $Hh $ctorApp $w := $pf))
+    -- The in-place update of an object field, for a structure.
+    if isStruct then
+      let objs := mkIdent `objs
+      for i in [0:idx] do
+        let .object j _ := c.fields[i]! | continue
+        let fname := mkIdent structFields[i]!
+        let vV := mkIdent `v
+        let qV := mkIdent `q
+        let mut pfs : Array (TSyntax `term) := #[]
+        for i' in [0:idx] do
+          let some k := ci[i']! | continue
+          let proj ← conjProj (← `(hP)) k m
+          match c.fields[i']! with
+          | .erased => pure ()
+          | .object j' _ =>
+            if j' == j then
+              pfs := pfs.push (← `(LeanObjectModel.CtorObjAt.set_self hno (by rw [hl]; decide) hq hv))
+            else
+              pfs := pfs.push (← `(LeanObjectModel.CtorObjAt.set_other hno hp hH (by rw [hl]; decide)
+                (by decide) $proj))
+          | .scalar .. => pfs := pfs.push proj
+        let pf ← ctorProof (← `(hp)) hdr (← `(List.set $objs $(quote j) $qV)) sc
+          (← `(LeanObjectModel.CtorObjAt.set_at)) (← `(ht)) (← `(ho)) (← `(by simp [hl])) (← `(hsl)) pfs
+        opt := opt.push (← `(
+          /-- In-place update of an object field: replacing the field's word, in
+          an object nothing else refers to (an exclusive object the caller
+          holds a reference to, `Uniq.sole`), by a word `q` holding `v`
+          gives the updated structure. -/
+          theorem $(root s!"leanSet_{fieldLabel c i}") $(base ++ localB):bracketedBinder*
+              {$Hh : LeanObjectModel.LeanHeap} {ext : Nat → Nat} {$p $qV : Nat}
+              {$hdr : LeanObjectModel.ObjHdr} {$objs : List Nat} {$sc : List UInt8} {$sV : $tApp} {$vV : _}
+              (hS : LeanObjectModel.RCSound $Hh ext) (hu : LeanObjectModel.Uniq $Hh $p)
+              (hr : LeanObjectModel.Ref ext $p) (hs : LeanObjectModel.LeanRepr.boxed $Hh $sV $p)
+              (hH : $Hh $p = some ($hdr, .ctor $objs $sc))
+              (hv : LeanObjectModel.LeanRepr.boxed $Hh $vV $qV) (hq : $qV ≠ $p) :
+              LeanObjectModel.LeanRepr.boxed
+                (LeanObjectModel.LeanHeap.set $Hh $p ($hdr, .ctor (List.set $objs $(quote j) $qV) $sc))
+                { $sV with $fname:ident := $vV } $p := by
+            have hno := (LeanObjectModel.Uniq.sole hS hu hr).2
+            cases $sV:ident
+            obtain ⟨hp, ht, ho, hl, hsl, hP⟩ :=
+              LeanObjectModel.CtorObjAt.of_at (t := $t) (n := $n) (s := $sz) hs hH
+            exact $pf))
+  -- The inversion, for more than one constructor.
+  if cs.size ≥ 2 then
+    let x := mkIdent `x
+    for c in cs do
+      let idx := c.fields.size
+      let ys : Array Ident := (List.range idx).toArray.map fun i => mkIdent (Name.mkSimple s!"y{i}")
+      let mut pargs : Array (TSyntax `term) := #[]
+      for _ in [0:indVal.numParams] do pargs := pargs.push (← `(_))
+      let ysT : Array (TSyntax `term) := ys.map (⟨·⟩)
+      let pat ← `(@$(mkCIdent c.name) $(pargs ++ ysT)*)
+      let concl ← ys.foldrM (fun y acc => `(∃ $y:ident, $acc))
+        (← `($x = @$(mkCIdent c.name) $params* $ys*))
+      let okBody ← if ys.isEmpty then `(rfl) else `(⟨$ysT,*, rfl⟩)
+      let mut alts : Array (TSyntax ``Parser.Term.matchAlt) := #[]
+      let nullary := c.size == 0 && c.scSize == 0
+      for c' in cs do
+        let mut args : Array (TSyntax `term) := #[]
+        for _ in [0:indVal.numParams + c'.fields.size] do args := args.push (← `(_))
+        let pat' ← `(@$(mkCIdent c'.name) $args*)
+        if c'.cidx == c.cidx then
+          alts := alts.push (← `(Parser.Term.matchAltExpr| | $pat, _ => $okBody))
+        else
+          let nullary' := c'.size == 0 && c'.scSize == 0
+          let body ← match nullary, nullary' with
+            | false, false =>
+              `((LeanObjectModel.ValueAt.ctor_tag_ne (t := $(quote c'.cidx)) (n := $(quote c'.size))
+                  (s := $(quote c'.scSize)) (fun _ h => h) h ht (by decide)).elim)
+            | false, true =>
+              `((hs ((LeanObjectModel.ValueAt.box_eq (c := $(quote c'.cidx)) (fun _ h => h) h) ▸
+                  LeanObjectModel.box_isScalar $(quote c'.cidx))).elim)
+            | true, false =>
+              `(((LeanObjectModel.ValueAt.ctor_not_scalar (t := $(quote c'.cidx)) (n := $(quote c'.size))
+                  (s := $(quote c'.scSize)) (fun _ h => h) h) (hp ▸ LeanObjectModel.box_isScalar $(quote c.cidx))).elim)
+            | true, true =>
+              `(absurd (LeanObjectModel.box_injective (by decide) (by decide)
+                  (hp.symm.trans (LeanObjectModel.ValueAt.box_eq (c := $(quote c'.cidx)) (fun _ h => h) h)))
+                  (by decide))
+          alts := alts.push (← `(Parser.Term.matchAltExpr| | $pat', h => $body))
+      let hyps ← if nullary then
+          pure #[← `(bracketedBinder| (hp : $p = LeanObjectModel.box $(quote c.cidx)))]
+        else pure #[← `(bracketedBinder| (hs : ¬ LeanObjectModel.IsScalar $p)),
+          ← `(bracketedBinder| (ht : $view ($p + 7) = some (UInt8.ofNat $(quote c.cidx))))]
+      req := req.push (← `(
+        /-- Inversion: the word read, and for an object its tag byte, give the constructor. -/
+        theorem $(root s!"leanInv_{ctorLabel c}") $(base ++ vb):bracketedBinder* {$x : $tApp}
+            ($h : LeanObjectModel.ValueAt $view $p $x) $hyps:bracketedBinder* : $concl :=
+          match $x:ident, $h:ident with $alts:matchAlt*))
+  -- Locality, by recursion on the value.
+  let H := mkIdent `H
+  let H' := mkIdent `H'
+  let w := mkIdent `w
+  let frameRef := ref "leanFrame"
+  let mut alts : Array (TSyntax ``Parser.Term.matchAlt) := #[]
+  for c in cs do
+    let (pat, vars) ← ctorPattern indVal c
+    if c.size == 0 && c.scSize == 0 then
+      alts := alts.push (← `(Parser.Term.matchAltExpr| | $pat, _, _, h => h))
+      continue
+    let (ci, m) := conjIdx c
+    let mut pfs : Array (TSyntax `term) := #[]
+    for i in [0:c.fields.size] do
+      let some k := ci[i]! | continue
+      let proj ← conjProj (← `(hP)) k m
+      match c.fields[i]! with
+      | .erased => pure ()
+      | .object j false =>
+        pfs := pfs.push (← `(LeanObjectModel.LeanRepr.Local.frame (hfr $(quote j) (by decide)) $proj))
+      | .object j true =>
+        pfs := pfs.push (← `($frameRef $(vars[i]!) _ (hfr $(quote j) (by decide)) $proj))
+      | .scalar .. => pfs := pfs.push proj
+    -- One conjunct is the proof itself (it may be an equation, which `⟨_⟩`
+    -- would take apart).
+    let pf ← match pfs.size with
+      | 0 => `(trivial)
+      | 1 => pure pfs[0]!
+      | _ => `(⟨$pfs,*⟩)
+    alts := alts.push (← `(Parser.Term.matchAltExpr| | $pat, _, hag, h =>
+      LeanObjectModel.CtorObjAt.frame (t := $(quote c.cidx)) (n := $(quote c.size))
+        (s := $(quote c.scSize)) hag h fun _ _ _ hfr hP => $pf))
+  opt := opt.push (← `(
+    /-- The representation reads only the shapes of its footprint. -/
+    theorem $(root "leanFrame") $(base ++ localB):bracketedBinder* {$H $H' : LeanObjectModel.LeanHeap} :
+        ∀ (x : $tApp) ($w : Nat), (∀ a, LeanObjectModel.Footprint $H $w a → LeanObjectModel.SameShape $H $H' a) →
+          LeanObjectModel.LeanRepr.boxed $H x $w → LeanObjectModel.LeanRepr.boxed $H' x $w
+      $alts:matchAlt*))
+  opt := opt.push (← `(
+    instance $(base ++ localB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
+      ⟨fun hag h => $frameRef _ _ hag h⟩))
+  return (req, opt)
+
 /-- The commands for one inductive type. -/
-def mkCmds (T : Name) : CommandElabM (Array Command) := do
+def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -278,6 +650,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
     let used := (List.range indVal.numParams).toArray.map fun j => usedLists.any (·.contains j)
     let reprB ← instBinders indVal argNames used false
     let decB ← instBinders indVal argNames used true
+    let localB ← localBinders indVal argNames used
     let tApp ← mkInductiveApp indVal argNames
     let H := mkIdent `H
     let w := mkIdent `w
@@ -307,7 +680,10 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
             | $pat => inferInstanceAs (Decidable $reprBody)
           decBoxed := fun $H $x $w => match $x:ident with
             | $pat => inferInstanceAs (Decidable (LeanObjectModel.LeanRepr.boxed $H $f $w)))
-      return #[inst, dec]
+      let localInst ← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
+          LeanObjectModel.LeanRepr.Local $tApp :=
+        ⟨fun {_ _ x _} hag h => match x, h with | $pat, h => LeanObjectModel.LeanRepr.Local.frame hag h⟩)
+      return (#[inst, dec], #[localInst])
     let irType ← nameToImpureType T
     -- An enumeration, or a type with one constructor and no relevant fields.
     let enumKind? : Option (TSyntax `term × TSyntax `term) ←
@@ -336,7 +712,9 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
       let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp where
           decRepr := fun _ _ _ => inferInstanceAs (Decidable (_ = _))
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
-      return #[cidxDef, inst, dec]
+      let localInst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
+        ⟨fun _ h => h⟩)
+      return (#[cidxDef, inst, dec], #[localInst])
     unless irType == irObject || irType == irTObject do
       throwError "deriving LeanRepr: unexpected IR type {irType} of `{T}`"
     -- Constructor objects.
@@ -369,7 +747,8 @@ def mkCmds (T : Name) : CommandElabM (Array Command) := do
         LeanObjectModel.LeanRepr.ofBoxedR $domFn $boxedFn)
     let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp :=
         ⟨LeanObjectModel.decOfBoxed ($decFn), $decFn⟩)
-    return #[boxedDef, domDef, decDef, inst, dec]
+    let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB localB tApp
+    return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt)
 
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/
@@ -377,15 +756,37 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
   withScope (fun sc => { sc with
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
-      for cmd in ← mkCmds T do
-        let before := (← get).messages.toList.filter (·.severity == .error) |>.length
+      let (req, opt) ← mkCmds T
+      let errors : CommandElabM Nat := do
+        return (← get).messages.toList.filter (·.severity == .error) |>.length
+      for cmd in req do
+        trace[Elab.Deriving.leanRepr] "{cmd}"
+        let before ← errors
         elabCommand cmd
         -- Stop at the first failing definition (a field type without a
         -- `LeanRepr` instance, say) rather than repeating its error.
-        if ((← get).messages.toList.filter (·.severity == .error)).length > before then
+        if (← errors) > before then
           return
+      -- The optional commands (the `LeanRepr.Local` instance and the update
+      -- lemmas) need each scalar field's `repr` to read no heap, by
+      -- unfolding, and the object fields' types to have `LeanRepr.Local`
+      -- instances. One that does not elaborate is dropped, with its errors.
+      for cmd in opt do
+        trace[Elab.Deriving.leanRepr] "(optional) {cmd}"
+        let saved ← get
+        modify fun st => { st with messages := {} }
+        -- Synchronously, so that a failing proof's errors are in the log
+        -- before the check (asynchronous proofs report theirs later).
+        withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
+          elabCommand cmd
+        if (← get).messages.hasErrors then
+          set saved
+        else
+          modify fun st => { st with messages := saved.messages ++ st.messages }
   return true
 
-initialize registerDerivingHandler ``LeanObjectModel.LeanRepr handler
+initialize
+  registerDerivingHandler ``LeanObjectModel.LeanRepr handler
+  registerTraceClass `Elab.Deriving.leanRepr
 
 end LeanObjectModel.Derive
