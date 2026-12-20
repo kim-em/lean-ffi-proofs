@@ -23,10 +23,14 @@ transfers:
   threads' references `held`, the ledger `L` and the objects `D` being
   deleted; the dropping invocation's references `own` (those it may end,
   as in `OwnsRef`: not its callers', nor borrowed ones) are among
-  `held`, one of them to `a`; no ledger entry is about an object the drop
-  can free, an object with a tracked count reachable from `a`, but a
-  `stale` edge from an object it cannot free (`DropLedgerOK`); and, on
-  each object the drop can free, `DropPre`'s storage conditions and the
+  `held`, one of them to `a`; no ledger entry is about an object whose
+  count the drop can exhaust (`DropExhausts`: a tracked count no greater
+  than its references from objects reachable from `a` and the dropped
+  one) but a `stale` edge, and none discounts an edge of such an object
+  (`DropLedgerOK`); a pending transfer on a child the drop only
+  decrements is allowed; the objects reachable from `a` are laid out as
+  objects (`DropLayout`); and, on each object the drop can free,
+  `DropPre`'s storage conditions and the
   supported kinds `Encodes` gives `DropPre` (no task, no external
   object, whose finalizer the model does not describe).
 - Under it, a drop (`DecRef`, `DecRefCold` in its domain), as one step,
@@ -49,7 +53,11 @@ transfers:
   `DropPreGlobal` state with nothing being deleted, whose holdings add
   to `ext` the slack `RCSoundMT` allows and whose ledger has only
   `skippedInc` entries, on sticky counts, which `RCSoundMT` does not
-  read (`DropPre.toDropPreGlobal`).
+  read (`DropPre.toDropPreGlobal`). That direction is an accounting
+  completion: it chooses holdings and a ledger that make the counts
+  balance; it does not establish `DropPreGlobal` for an existing caller
+  whose actual other threads hold other references or have other
+  transfers in flight.
 
 `DropLedgerOK` is a premise on the other threads (the ownership
 discipline of `GlobalInv.lean`), which `GlobalCount` alone does not
@@ -82,12 +90,32 @@ namespace LeanObjectModel
 
 /-! ## The domain -/
 
-/-- No ledger entry is about an object the drop of `a` can free (an
-object with a tracked count reachable from `a`) but a `stale` edge, and
-no entry discounts an edge of such an object. -/
+/-- The drop of `a` can exhaust the count of `c`: `c` has a tracked
+count no greater than its references from some objects reachable from
+`a` (each counted once) and the dropped one. Every object a deletion
+from `a` frees is such an object (`Deletion.dropExhausts`): the
+deletion drops each of its references from the objects it frees, all
+reachable from `a`. -/
+def DropExhausts (H : LeanHeap) (a c : Nat) : Prop :=
+  ∃ o n, H c = some o ∧ (rcKind o.1.rc).logical = some n ∧
+    ∃ R : List Nat, R.Nodup ∧ (∀ b ∈ R, Reachable H (· = a) b) ∧ n ≤ edgesFrom H R c + single a c
+
+/-- No ledger entry is about an object whose count the drop of `a` can
+exhaust (`DropExhausts`) but a `stale` edge, and no entry discounts an
+edge of such an object. Entries about other objects, a pending
+increment on a child whose count the drop cannot exhaust say, are
+allowed. -/
 def DropLedgerOK (L : List InFlight) (H : LeanHeap) (a : Nat) : Prop :=
-  ∀ x ∈ L, ∀ c o, Reachable H (· = a) c → H c = some o → (rcKind o.1.rc).logical.isSome →
-    (x.target = c → x.src.isSome) ∧ x.src ≠ some c
+  ∀ x ∈ L, ∀ c, DropExhausts H a c → (x.target = c → x.src.isSome) ∧ x.src ≠ some c
+
+/-- The objects a drop of the reference to `a` touches are laid out as
+objects: each object reachable from `a` is at an object address with
+its extent, and distinct ones are apart. (A count update writes `m_rc`
+at each surviving object whose count changes, which needs those fields
+apart.) -/
+def DropLayout (H : LeanHeap) (a : Nat) : Prop :=
+  ∀ c o, Reachable H (· = a) c → H c = some o → ObjAddrOK c o.extent ∧
+    ∀ d od, Reachable H (· = a) d → H d = some od → c ≠ d → c + o.extent ≤ d ∨ d + od.extent ≤ c
 
 /-- The domain of a drop of the reference to `a` over the global
 invariant (`DropPre` with `GlobalInv` for `RCSoundMT`): the invariant
@@ -96,37 +124,58 @@ objects `D` being deleted; the dropping invocation's references `own`,
 those it may end (`OwnsRef`'s `own`: its owned arguments and the
 references calls returned to it, not its callers' and not borrowed
 ones), are among `held`, one of them to `a`; no entry of the ledger is
-about what the drop can free but a `stale` edge from an object it
-cannot free (`DropLedgerOK`); and every object the drop can free, an
-object reachable from `a` with a tracked count, is allocator-backed
+about an object whose count the drop can exhaust but a `stale` edge
+from an object whose count it cannot (`DropLedgerOK`); the objects the
+drop touches are laid out as objects (`DropLayout`, which `DropPre`
+users have from `AllocView.WF`); and every object the drop can free,
+an object reachable from `a` with a tracked count, is allocator-backed
 with its allocation size, at a packable address, and neither a task
 (as in `DropPre`) nor an external object (whose finalizer the model
 does not describe; in `DropPre` `Encodes` excludes it). -/
 def DropPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (V : AllocView) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L V.heap a ∧
+  DropLayout V.heap a ∧
   ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
     AllocBacked V c o ∧ Packable c ∧
       ∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs
 
 /-! ## The ledger condition -/
 
+/-- Every object a deletion frees has a count the drop can exhaust. -/
+theorem Deletion.dropExhausts {H H' : LeanHeap} {a : Nat} {F : List Nat} (hD : Deletion H a F H')
+    {c : Nat} (hc : c ∈ F) : DropExhausts H a c := by
+  obtain ⟨o, n, ho, hn, hle⟩ := hD.count_le hc
+  exact ⟨o, n, ho, hn, F, hD.nodup, fun b hb => hD.reachable hb, hle⟩
+
 /-- An empty ledger has no entry about what the drop can free. -/
 theorem DropLedgerOK.nil (H : LeanHeap) (a : Nat) : DropLedgerOK [] H a :=
   fun _ hx => by cases hx
+
+/-- A sufficient form: no entry other than a `stale` one is about an
+object with a tracked count reachable from `a`, and no entry discounts
+an edge of one. -/
+theorem DropLedgerOK.of_reachable {L : List InFlight} {H : LeanHeap} {a : Nat}
+    (h : ∀ x ∈ L, ∀ c o, Reachable H (· = a) c → H c = some o → (rcKind o.1.rc).logical.isSome →
+      (x.target = c → x.src.isSome) ∧ x.src ≠ some c) :
+    DropLedgerOK L H a := by
+  rintro x hx c ⟨o, n, ho, hn, R, -, hR, hle⟩
+  have hca : Reachable H (· = a) c := by
+    by_cases e : c = a
+    · exact .root e
+    · rw [single_ne e] at hle
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      obtain ⟨b, hb, ob, hob, hr⟩ := edgesFrom_pos (show 0 < edgesFrom H R c by omega)
+      exact .edge (hR b hb) hob hr
+  exact h x hx c o hca ho (by simp [hn])
 
 /-- What a deletion needs of the ledger (`GlobalCount.deletion`): every
 entry about an object it frees is a `stale` edge, and no entry
 discounts an edge of an object it frees. -/
 theorem DropLedgerOK.deletion {L : List InFlight} {H : LeanHeap} {a : Nat}
     (h : DropLedgerOK L H a) {F : List Nat} {H' : LeanHeap} (hD : Deletion H a F H') :
-    ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c := by
-  intro x hx
-  refine ⟨fun ht => ?_, fun c hc => ?_⟩
-  · obtain ⟨o, n, ho, hn, -⟩ := hD.count_le ht
-    exact (h x hx _ o (hD.reachable ht) ho (by simp [hn])).1 rfl
-  · obtain ⟨o, n, ho, hn, -⟩ := hD.count_le hc
-    exact (h x hx c o (hD.reachable hc) ho (by simp [hn])).2
+    ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c := fun x hx =>
+  ⟨fun ht => (h x hx _ (hD.dropExhausts ht)).1 rfl, fun c hc => (h x hx c (hD.dropExhausts hc)).2⟩
 
 /-! ## Accessors -/
 
@@ -157,7 +206,7 @@ theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V)
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
   exact ⟨⟨h.1.1.rcSoundMT hL, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho],
-    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
+    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
 
 /-- The empty ledger: `DropPreGlobal` with nothing in flight and nothing
 being deleted is within `DropPre`. -/
@@ -171,8 +220,10 @@ holds no reference to an address without an object is a
 `ext` plus the slack `RCSoundMT` allows (a count above its references,
 as references some thread holds), and its ledger has only `skippedInc`
 entries, on objects with an untracked raw count (a sticky count below
-its references, which `RCSoundMT` does not read). Existing users of
-`DropPre` lose nothing: they meet the new domain. -/
+its references, which `RCSoundMT` does not read). This is an accounting
+completion, chosen to make the counts balance, not the actual threads'
+holdings and transfers: it shows the new domain is no narrower than the
+old as a set of heaps, not that an existing caller's run meets it. -/
 theorem DropPre.toDropPreGlobal {ext : Nat → Nat} {rd : ByteReader} (hV : V.WF rd)
     (h : DropPre ext own a V) (hdead : ∀ c, V.heap c = none → ext c = 0) :
     ∃ held L, (∀ c, ext c ≤ held c) ∧
@@ -231,7 +282,9 @@ theorem DropPre.toDropPreGlobal {ext : Nat → Nat} {rd : ByteReader} (hV : V.WF
   refine ⟨fun c => ext c + slack c, L, fun c => Nat.le_add_right _ _, hLk,
     ⟨⟨S, hS, fun c o n ho _ hn => ?_, List.nodup_nil, (fun _ h => by cases h),
       fun c hcn => ?_, (fun src c => by rw [hLs]; exact Nat.zero_le _)⟩, (fun _ h => by cases h)⟩,
-    fun q => Nat.le_trans (hown q) (Nat.le_add_right _ _), ha, fun x hx c o _ ho hl => ?_,
+    fun q => Nat.le_trans (hown q) (Nat.le_add_right _ _), ha,
+    DropLedgerOK.of_reachable fun x hx c o _ ho hl => ?_,
+    fun c o _ ho => ⟨(hV.1.objAt ho).1, fun d od _ hod hne => hV.1.2.2 c d o od ho hod hne⟩,
     fun c hc o ho hl => let ⟨h1, h2, h3⟩ := hreach c hc o ho hl; ⟨h1, h2, fun sz fs => ⟨h3 sz fs, ?_⟩⟩⟩
   · -- the count, corrected by its holdings and entries
     have hcS : c ∈ S := hS.2 c (by simp [ho])

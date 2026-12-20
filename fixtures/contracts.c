@@ -456,7 +456,9 @@ static void graph(const char *call, const node *g, int n) {
    graph, mark it from node 0, take `incs` further references to node
    `inc` (lean_inc_ref, the references another thread would hold; inc -1
    for none), then record the drop of node 0 as a del record of the
-   counts the runtime left, which the del check reads as its graph. */
+   counts the runtime left, which the del check reads as its graph. The
+   check covers the count-and-free projection of DropBy (which nodes are
+   freed, the survivors' counts), not the survivors' other bytes. */
 static void markdrop(const char *call, const node *g, int n, int inc, int incs) {
     lean_object *objs[8];
     node m[8];

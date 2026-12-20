@@ -9,14 +9,17 @@ import LeanObjectModelTests.GlobalInv
 # A drop's domain over the global invariant, on a small heap
 
 Non-vacuity of `DropPreGlobal` and of its facts: a thread drops its
-reference to a constructor `P`, whose child, a shared `UInt64` box, a
-thread still holds, while another thread is paused mid-transfer
-(`lean_copy_expand_array` between writing an element and incrementing
-it, the state `GlobalInv`'s tests call `paused`). `RCSoundMT` fails
+reference to a constructor `P`, whose children are a shared `UInt64`
+box, which the thread still holds, and an object `c` that another
+thread, paused mid-transfer, is copying (`lean_copy_expand_array`
+between writing `c` into its fresh result and incrementing it, the
+state `GlobalInv`'s tests call `paused`). The pending increment is
+about `c`, which the drop reaches but whose count it cannot exhaust:
+the source array still holds a reference to it. `RCSoundMT` fails
 there, so `DropPre` does not hold; `DropPreGlobal` does. The drop frees
-`P` and decrements the box; the global invariant holds after it, with
-the transfer still in its ledger, `P` is unreferenced, and the box's
-value is read from the bytes after the drop.
+`P` and decrements the box and `c`; the global invariant holds after
+it, with the transfer still in its ledger, `P` is unreferenced, and the
+box's value is read from the bytes after the drop.
 -/
 
 namespace LeanObjectModelTests.DropGlobal
@@ -26,13 +29,22 @@ open LeanObjectModel LeanObjectModelTests.GlobalInv
 /-- A box of `7`, with the count `rc`. -/
 def box (rc : Int) : Obj := (⟨rc, 16, 0, 0⟩, .ctor [] (leBytes 8 7))
 
-/-- The constructor `P` (at `0x400`), whose one field is the box (at
-`0x40`). -/
-def P : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+/-- The copied object `c` (at `0x300`), multi-threaded at `rc`. -/
+def cobj (rc : Int) : Obj := (⟨rc, 8, 0, 0⟩, .ctor [] [])
 
-/-- `P`, the box at count 2 (the edge from `P` and a thread's
-reference), and the paused copy of `GlobalInv`'s tests. -/
-def l : List (Nat × Obj) := (0x400, P) :: (0x40, box 2) :: l₁
+/-- The constructor `P` (at `0x400`), whose fields are the box (at
+`0x40`) and `c`. -/
+def P : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x40, 0x300] [])
+
+/-- `P`; the box at count 2 (the edge from `P` and a thread's
+reference); the copy's fresh result (`0x100`) and shared source array
+(`0x200`), each with `c` as its element; and `c` at `-2`, counting its
+edges from `P` and the source, the fresh result's not yet. -/
+def l : List (Nat × Obj) :=
+  [(0x400, P), (0x40, box 2),
+    (0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x200, (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x300, cobj (-2))]
 
 /-- The dropping thread holds `P` and the box; the copying thread holds
 its fresh result and the source array twice. -/
@@ -44,11 +56,13 @@ def own : Nat → Nat := heldOf [(0x400, 1), (0x40, 1)]
 /-- The transfer in flight: the copied element's increment. -/
 def L : List InFlight := [.incPending 0x300]
 
-def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
+def V : AllocView := ⟨.ofList l, [], [(0x400, 24), (0x40, 16), (0x300, 8)]⟩
 
 theorem heap_P : V.heap 0x400 = some P := rfl
 
 theorem heap_box : V.heap 0x40 = some (box 2) := rfl
+
+theorem heap_c : V.heap 0x300 = some (cobj (-2)) := rfl
 
 theorem inv : GlobalInv V (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
@@ -57,21 +71,24 @@ theorem inv : GlobalInv V (heldOf hl) L [] :=
 the drop is outside `DropPre`. -/
 example : ¬ DropPre (heldOf hl) own 0x400 V := by
   rintro ⟨⟨⟨S, hS, hb⟩, -⟩, -⟩
-  have := hb 0x300 _ 1 rfl (by decide)
+  have := hb 0x300 _ 2 rfl (by decide)
   rw [edgesFrom_support hS ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩] at this
   revert this; decide
 
-/-- What the drop can reach: `P` and the box. -/
-theorem reach {c : Nat} (h : Reachable V.heap (· = 0x400) c) : c = 0x400 ∨ c = 0x40 := by
+/-- What the drop can reach: `P`, the box and `c`. -/
+theorem reach {c : Nat} (h : Reachable V.heap (· = 0x400) c) :
+    c = 0x400 ∨ c = 0x40 ∨ c = 0x300 := by
   induction h with
   | root h => exact .inl h
   | edge _ ho hb ih =>
-    rcases ih with rfl | rfl
+    rcases ih with rfl | rfl | rfl
     · rw [heap_P] at ho; cases ho
       simp [P, ObjBody.refs, ObjBody.fields, IsScalar] at hb
       exact .inr hb
     · rw [heap_box] at ho; cases ho
       simp [box, ObjBody.refs, ObjBody.fields] at hb
+    · rw [heap_c] at ho; cases ho
+      simp [cobj, ObjBody.refs, ObjBody.fields] at hb
 
 theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
   simp only [own, heldOf, hl, List.lookup]
@@ -83,17 +100,43 @@ theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
       have e2 : (q == 0x40) = false := beq_false_of_ne h2
       simp [e1, e2]
 
+/-- The drop cannot exhaust `c`'s count: of its two counted references,
+only `P`'s is from an object the drop reaches. -/
+theorem not_exhausts : ¬ DropExhausts V.heap 0x400 0x300 := by
+  rintro ⟨o, n, ho, hn, R, hR, hreach, hle⟩
+  rw [heap_c] at ho; cases ho
+  have hn2 : n = 2 := by
+    have e : (rcKind (cobj (-2)).1.rc).logical = some 2 := by decide
+    rw [e] at hn; exact (Option.some.inj hn).symm
+  have hsub : ∀ b ∈ R, b ∈ [0x400, 0x40, 0x300] := fun b hb => by
+    rcases reach (hreach b hb) with rfl | rfl | rfl <;> simp
+  have := edgesFrom_le_of_sub (H := V.heap) hR (by decide) hsub 0x300
+  have h1 : edgesFrom V.heap [0x400, 0x40, 0x300] 0x300 = 1 := by decide
+  have h2 : single 0x400 0x300 = 0 := single_ne (by decide)
+  omega
+
+/-- The objects of `l` are aligned and pairwise disjoint. -/
+theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
+    ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
+  decide
+
 /-- The drop is in the domain over the global invariant. -/
 theorem pre : DropPreGlobal (heldOf hl) own L [] 0x400 V := by
-  refine ⟨inv, own_le, by decide, fun x hx c o hc _ _ => ?_,
+  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
     fun c hc o ho _ => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
-    rcases reach hc with rfl | rfl <;> simp [InFlight.target, InFlight.src]
-  · rcases reach hc with rfl | rfl
+    refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
+    simp only [InFlight.target] at ht; subst ht
+    exact absurd hc not_exhausts
+  · obtain ⟨k1, k2⟩ := layout (c, o) (mem_of_lookup ho)
+    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
+  · rcases reach hc with rfl | rfl | rfl
     · rw [heap_P] at ho; cases ho
-      exact ⟨⟨16, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [P]⟩
+      exact ⟨⟨24, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [P]⟩
     · rw [heap_box] at ho; cases ho
       exact ⟨⟨16, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [box]⟩
+    · rw [heap_c] at ho; cases ho
+      exact ⟨⟨8, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [cobj]⟩
 
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
 theorem wf : ∃ rd, V.WF rd := by
@@ -110,15 +153,18 @@ theorem wf : ∃ rd, V.WF rd := by
     | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
   · simp [V] at hq
 
-/-- The heap after the drop: `P` freed, the box at count 1. -/
+/-- The heap after the drop: `P` freed, the box at count 1, `c` at `-1`
+(the paused copy of `GlobalInv`'s tests, `l₁`). -/
 def l' : List (Nat × Obj) := (0x40, box 1) :: l₁
 
 def H' : LeanHeap := .ofList l'
 
-theorem H'_eq {c : Nat} (h1 : c ≠ 0x400) (h2 : c ≠ 0x40) : H' c = V.heap c := by
+theorem H'_eq {c : Nat} (h1 : c ≠ 0x400) (h2 : c ≠ 0x40) (h3 : c ≠ 0x300) :
+    H' c = V.heap c := by
   have e1 : (c == 0x400) = false := beq_false_of_ne h1
   have e2 : (c == 0x40) = false := beq_false_of_ne h2
-  simp only [H', V, LeanHeap.ofList, l', l, List.lookup, e1, e2]
+  have e3 : (c == 0x300) = false := beq_false_of_ne h3
+  simp only [H', V, LeanHeap.ofList, l', l, l₁, List.lookup, e1, e2, e3]
 
 theorem del : Deletion V.heap 0x400 [0x400] H' where
   nodup := by decide
@@ -136,7 +182,7 @@ theorem del : Deletion V.heap 0x400 [0x400] H' where
   survivors := by
     intro c o hc hcF
     have hm := mem_of_lookup hc
-    simp only [l, l₁, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+    simp only [l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp at hcF
     all_goals exact ⟨_, by decide, rfl⟩
@@ -146,33 +192,47 @@ theorem del : Deletion V.heap 0x400 [0x400] H' where
     · subst h1; rw [heap_P] at hc; cases hc
     · by_cases h2 : c = 0x40
       · subst h2; rw [heap_box] at hc; cases hc
-      · rw [H'_eq h1 h2, hc]
+      · by_cases h3 : c = 0x300
+        · subst h3; rw [heap_c] at hc; cases hc
+        · rw [H'_eq h1 h2 h3, hc]
 
-/-- The bytes after the drop: the box's `m_rc` holds 1. -/
+/-- The bytes after the drop: the box's `m_rc` holds 1, `c`'s `-1`. -/
 def rd' (rd : ByteReader) : ByteReader := fun x =>
-  if 0x40 ≤ x ∧ x < 0x44 then (rcBytes 1)[x - 0x40]? else rd x
+  if 0x40 ≤ x ∧ x < 0x44 then (rcBytes 1)[x - 0x40]?
+  else if 0x300 ≤ x ∧ x < 0x304 then (rcBytes (-1))[x - 0x300]? else rd x
 
 theorem bytes (rd : ByteReader) : DeletionBytes V.blocks V.heap H' [0x400] rd (rd' rd) := by
   have changed : ∀ c o o', V.heap c = some o → H' c = some o' → o'.1.rc ≠ o.1.rc →
-      c = 0x40 ∧ o' = box 1 := by
+      (c = 0x40 ∧ o' = box 1) ∨ (c = 0x300 ∧ o' = cobj (-1)) := by
     intro c o o' hc hc' hne
     by_cases h1 : c = 0x400
     · subst h1; cases hc'
     · by_cases h2 : c = 0x40
-      · subst h2; cases hc'; exact ⟨rfl, rfl⟩
-      · rw [H'_eq h1 h2, hc] at hc'; cases hc'; exact absurd rfl hne
+      · subst h2; cases hc'; exact .inl ⟨rfl, rfl⟩
+      · by_cases h3 : c = 0x300
+        · subst h3; cases hc'; exact .inr ⟨rfl, rfl⟩
+        · rw [H'_eq h1 h2 h3, hc] at hc'; cases hc'; exact absurd rfl hne
   refine ⟨fun x _ _ hrc => ?_, fun c o o' hc hc' hne => ?_⟩
-  · have := hrc 0x40 (box 2) (box 1) rfl rfl (by decide)
+  · have k1 := hrc 0x40 (box 2) (box 1) rfl rfl (by decide)
+    have k2 := hrc 0x300 (cobj (-2)) (cobj (-1)) rfl rfl (by decide)
     simp only [rd']
     split
     · omega
-    · rfl
-  · obtain ⟨rfl, rfl⟩ := changed c o o' hc hc' hne
-    intro i hi
-    have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
-    simp only [rd', show 0x40 ≤ 0x40 + i ∧ 0x40 + i < 0x44 by omega, and_self, ↓reduceIte,
-      Nat.add_sub_cancel_left]
-    exact List.getElem?_eq_getElem hi
+    · split
+      · omega
+      · rfl
+  · rcases changed c o o' hc hc' hne with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · intro i hi
+      have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+      simp only [rd', show 0x40 ≤ 0x40 + i ∧ 0x40 + i < 0x44 by omega, and_self, ↓reduceIte,
+        Nat.add_sub_cancel_left]
+      exact List.getElem?_eq_getElem hi
+    · intro i hi
+      have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+      simp only [rd', show ¬ (0x40 ≤ 0x300 + i ∧ 0x300 + i < 0x44) by omega,
+        show 0x300 ≤ 0x300 + i ∧ 0x300 + i < 0x304 by omega, and_self, ↓reduceIte,
+        Nat.add_sub_cancel_left]
+      exact List.getElem?_eq_getElem hi
 
 /-- The view after the drop. -/
 def V' : AllocView := { V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ [0x400] }
@@ -202,41 +262,49 @@ example : ∃ rd, V.WF rd ∧ DecRef 0x400 V rd (.ok (V', rd' rd)) ∧
   exact ⟨rd, hV, drop rd, ⟨L₂, hG⟩, h1, fun S' hS' => ⟨L₂, h3 S' hS'⟩, hv, hb⟩
 
 /-- The state after the drop, computed directly: `P` gone, the box at
-count 1 held once, the copy still paused, its transfer the only entry.
-Once its increment commits, the counts are sound again. -/
+count 1 held once, `c` at `-1`, the copy still paused, its transfer the
+only entry. Once its increment commits, the counts are sound again. -/
 example : GlobalCount H' (heldOf [(0x40, 1), (0x100, 1), (0x200, 2)]) L [] ∧
     RCSoundMT (H'.setRc 0x300 (-2)) (heldOf [(0x40, 1), (0x100, 1), (0x200, 2)]) := by
   have h : GlobalCount H' (heldOf [(0x40, 1), (0x100, 1), (0x200, 2)])
       ([] ++ List.replicate 1 (.incPending 0x300)) [] :=
     globalCount_of_check (by decide)
   have hr : rawCount (-2) = some 2 := by decide
-  exact ⟨h, (h.commitInc (o := (⟨-1, 8, 0, 0⟩, .ctor [] [])) rfl (m := 1) (by decide)
+  exact ⟨h, (h.commitInc (o := cobj (-1)) rfl (m := 1) (by decide)
     (fun m' h' => by rw [hr] at h'; cases h'; rfl)).rcSoundMT_nil⟩
 
-/-- With nothing in flight the new domain is the old one: the dropping
-thread's state alone, `P` and the box with an empty ledger, is in both. -/
+/-- A constructor whose one field is the box. -/
+def P₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+/-- The dropping thread's state alone, `P₀` and the box with nothing in
+flight: `DropPreGlobal` with an empty ledger gives `DropPre`. -/
 example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400
-    ⟨.ofList [(0x400, P), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩ := by
+    ⟨.ofList [(0x400, P₀), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩ := by
   apply DropPreGlobal.toDropPre_nil
   refine ⟨⟨globalCount_of_check (by decide),
     fun _ h => by cases h⟩, fun q => Nat.le_refl _, by decide, DropLedgerOK.nil _ _,
-    fun c hc o ho _ => ?_⟩
+    fun c o _ ho => ?_, fun c hc o ho _ => ?_⟩
+  · have key : ∀ p ∈ [(0x400, P₀), (0x40, box 2)], ObjAddrOK p.1 p.2.extent ∧
+        ∀ q ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ q.1 →
+          p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by decide
+    obtain ⟨k1, k2⟩ := key (c, o) (mem_of_lookup ho)
+    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
   have hc' : c = 0x400 ∨ c = 0x40 := by
     clear ho
     induction hc with
     | root h => exact .inl h
     | edge _ ho' hb ih =>
       rcases ih with rfl | rfl
-      · have : (AllocView.heap ⟨.ofList [(0x400, P), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩)
-            0x400 = some P := rfl
+      · have : (AllocView.heap ⟨.ofList [(0x400, P₀), (0x40, box 2)], [],
+            [(0x400, 16), (0x40, 16)]⟩) 0x400 = some P₀ := rfl
         rw [this] at ho'; cases ho'
-        simp [P, ObjBody.refs, ObjBody.fields, IsScalar] at hb
+        simp [P₀, ObjBody.refs, ObjBody.fields, IsScalar] at hb
         exact .inr hb
-      · have : (AllocView.heap ⟨.ofList [(0x400, P), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩)
-            0x40 = some (box 2) := rfl
+      · have : (AllocView.heap ⟨.ofList [(0x400, P₀), (0x40, box 2)], [],
+            [(0x400, 16), (0x40, 16)]⟩) 0x40 = some (box 2) := rfl
         rw [this] at ho'; cases ho'
         simp [box, ObjBody.refs, ObjBody.fields] at hb
   rcases hc' with rfl | rfl <;> cases ho <;>
-    exact ⟨⟨16, by simp⟩, by unfold Packable; decide, fun _ _ => by simp [P, box]⟩
+    exact ⟨⟨16, by simp⟩, by unfold Packable; decide, fun _ _ => by simp [P₀, box]⟩
 
 end LeanObjectModelTests.DropGlobal
