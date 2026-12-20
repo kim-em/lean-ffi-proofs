@@ -290,6 +290,38 @@ run_meta do
   if env.contains `LeanObjectModelDeriveFieldsTests.Many.leanInv_obj then
     throwError "unexpected Many.leanInv_obj"
 
+/-- An instance parameter, passed to the projections. -/
+structure InstParam [i : Inhabited Nat] where
+  n : Nat
+  k : UInt8
+deriving LeanObjectModel.LeanRepr
+
+example [Inhabited Nat] {s : InstParam} (h : p ⇝[view] s) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.n) :=
+  InstParam.leanField_n h
+
+/-- A wrapper is local, and so is a type storing one. -/
+structure Wrapped where
+  n : Nat
+deriving LeanObjectModel.LeanRepr
+
+structure HoldsWrapped where
+  w : Wrapped
+  k : UInt8
+deriving LeanObjectModel.LeanRepr
+
+example : LeanRepr.Local Wrapped := inferInstance
+example : LeanRepr.Local HoldsWrapped := inferInstance
+
+/-- A constructor named `leanFrame`: the locality proof takes the fallback
+name. -/
+inductive FrameClash where
+  | leanFrame (n : Nat)
+  | other (s : String)
+deriving LeanObjectModel.LeanRepr
+
+example : LeanRepr.Local FrameClash := inferInstance
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

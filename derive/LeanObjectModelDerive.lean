@@ -89,12 +89,16 @@ the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
 each field type's `Local` instance and each scalar's `repr` to read no
 heap by unfolding; and, for a structure, `T.leanSet_f` for each object
 field `f` no other field's type depends on: overwriting field `f` of an
-unshared object (`Uniq`, `RCSound`, `Ref`) with a word representing `v`
-gives `{ s with f := v }`.
+unshared object (`Uniq`, `RCSound`, `Ref`) with a word `q` representing
+`v`, other than the object's own address (`q ≠ p`: exclusivity rules out
+references to `p` in the old heap, not storing `p` itself), gives
+`{ s with f := v }`.
 
 Use: in a non-module file, `import LeanObjectModelDerive`; in a module, `public
-import LeanObjectModel` and `meta import LeanObjectModelDerive` (the handler runs at
-compile time only). Then `deriving LeanRepr` (or `deriving instance
+import LeanObjectModel` (at least `LeanObjectModel.CtorFields`, which the
+generated lemmas' statements and proofs name) and `meta import
+LeanObjectModelDerive` (the handler runs at compile time only); without
+it, deriving stops with an error saying so. Then `deriving LeanRepr` (or `deriving instance
 LeanObjectModel.LeanRepr for T`) adds `LeanRepr` and `LeanReprDec` instances.
 
 This handler is not trusted (`docs/TRUST.md`): the definitions it
@@ -419,10 +423,12 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         if (conjIdx c).1[i]!.isSome then fieldNames c i else #[]) ++
     (if cs.size ≥ 2 then cs.map ("leanInv_" ++ ctorLabel ·) else #[]) ++
     (if isStruct then (List.range (cs[0]!.fields.size)).toArray.map
-      (fun i => "leanSet_" ++ fieldLabel cs[0]! i) else #[])
-  let mut taken : Array String := #["leanBoxed", "leanDom", "leanDecBoxed", "leanCidx", "leanFrame"]
+      (fun i => "leanSet_" ++ fieldLabel cs[0]! i) else #[]) ++ #["leanFrame"]
+  let mut taken : Array String := #["leanBoxed", "leanDom", "leanDecBoxed", "leanCidx"]
+  -- (In a private scope the theorems get private names.)
   let bad (taken : Array String) (n : String) : Bool :=
-    taken.contains n || env.contains (T ++ Name.mkSimple n)
+    taken.contains n || env.contains (T ++ Name.mkSimple n) ||
+      env.contains (mkPrivateName env (T ++ Name.mkSimple n))
   let pick (taken : Array String) (prefs fbs : Array String) : Array String :=
     if prefs.any fun n => (preferred.filter (· == n)).size > 1 || bad taken n then
       Id.run do
@@ -448,7 +454,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     let ctorApp ← `(@$(mkCIdent c.name) $params* $ys*)
     let (val, valB, fv) ← if useProj then do
         let fv ← (List.range idx).toArray.mapM fun i =>
-          `($(mkCIdent projs[i]!) $sV)
+          `(@$(mkCIdent projs[i]!) $params* $sV)
         pure ((⟨sV⟩ : TSyntax `term), #[← `(bracketedBinder| {$sV : $tApp})], fv)
       else do
         let bs ← ys.mapM fun y => `(bracketedBinder| {$y : _})
@@ -586,7 +592,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
           /-- In-place update of an object field: replacing the field's word, in
           an object nothing else refers to (an exclusive object the caller
           holds a reference to, `Uniq.sole`), by a word `q` holding `v`
-          gives the updated structure. -/
+          other than `p` itself, gives the updated structure. -/
           theorem $(root nSet) $(base ++ localB):bracketedBinder*
               {$Hh : LeanObjectModel.LeanHeap} {ext : Nat → Nat} {$p $qV : Nat}
               {$hdr : LeanObjectModel.ObjHdr} {$objs : List Nat} {$sc : List UInt8} {$sV : $tApp} {$vV : _}
@@ -657,7 +663,9 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   let H := mkIdent `H
   let H' := mkIdent `H'
   let w := mkIdent `w
-  let frameRef := ref "leanFrame"
+  let nFrame := (pick taken #["leanFrame"] #["leanFrameIdx"])[0]!
+  taken := taken.push nFrame
+  let frameRef := ref nFrame
   let mut alts : Array (TSyntax ``Parser.Term.matchAlt) := #[]
   for c in cs do
     let (pat, vars) ← ctorPattern indVal c
@@ -687,7 +695,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         (s := $(quote c.scSize)) hag h fun _ _ _ hfr hP => $pf))
   opt := opt.push (← `(
     /-- The representation reads only the shapes of its footprint. -/
-    theorem $(root "leanFrame") $(base ++ localB):bracketedBinder* {$H $H' : LeanObjectModel.LeanHeap} :
+    theorem $(root nFrame) $(base ++ localB):bracketedBinder* {$H $H' : LeanObjectModel.LeanHeap} :
         ∀ (x : $tApp) ($w : Nat), (∀ a, LeanObjectModel.Footprint $H $w a → LeanObjectModel.SameShape $H $H' a) →
           LeanObjectModel.LeanRepr.boxed $H x $w → LeanObjectModel.LeanRepr.boxed $H' x $w
       $alts:matchAlt*))
@@ -696,8 +704,10 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
       ⟨fun hag h => $frameRef _ _ hag h⟩))
   return (req, opt)
 
-/-- The commands for one inductive type. -/
-def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
+/-- The commands for one inductive type: the required and the optional
+commands, and whether the required ones include lemmas (which name
+`LeanObjectModel.CtorFields`). -/
+def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Bool) := do
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -761,8 +771,8 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
             | $pat => inferInstanceAs (Decidable (LeanObjectModel.LeanRepr.boxed $H $f $w)))
       let localInst ← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
           LeanObjectModel.LeanRepr.Local $tApp :=
-        ⟨fun {_ _ x _} hag h => match x, h with | $pat, h => LeanObjectModel.LeanRepr.Local.frame hag h⟩)
-      return (#[inst, dec], #[localInst])
+        ⟨fun {_ _ x _} hag h => match x, h with | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)
+      return (#[inst, dec], #[localInst], false)
     let irType ← nameToImpureType T
     -- An enumeration, or a type with one constructor and no relevant fields.
     let enumKind? : Option (TSyntax `term × TSyntax `term) ←
@@ -793,7 +803,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
       let localInst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
         ⟨fun _ h => h⟩)
-      return (#[cidxDef, inst, dec], #[localInst])
+      return (#[cidxDef, inst, dec], #[localInst], false)
     unless irType == irObject || irType == irTObject do
       throwError "deriving LeanRepr: unexpected IR type {irType} of `{T}`"
     -- Constructor objects.
@@ -827,15 +837,30 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
     let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp :=
         ⟨LeanObjectModel.decOfBoxed ($decFn), $decFn⟩)
     let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB localB tApp
-    return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt)
+    return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt, true)
+
+/-- Whether `LeanObjectModel.CtorFields`'s lemmas can be named here. -/
+def ctorFieldsVisible : CommandElabM Bool := do
+  try
+    -- (As a public statement would, in a module.)
+    liftTermElabM <| withExporting do
+      let _ ← Term.withoutErrToSorry <| Term.elabTerm (← `(@LeanObjectModel.ValueAt.ctor_tag)) none
+    return true
+  catch _ => return false
 
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/
+
 def handler (typeNames : Array Name) : CommandElabM Bool := do
   withScope (fun sc => { sc with
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
-      let (req, opt) ← mkCmds T
+      let (req, opt, lemmas) ← mkCmds T
+      -- The lemmas name `CtorFields`, which a module must import publicly.
+      if lemmas && !(← ctorFieldsVisible) then
+        throwError "deriving LeanRepr: the generated lemmas for `{T}` need \
+          `LeanObjectModel.CtorFields`; in a module, add `public import LeanObjectModel` \
+          (or `public import LeanObjectModel.CtorFields`)"
       let errors : CommandElabM Nat := do
         return (← get).messages.toList.filter (·.severity == .error) |>.length
       for cmd in req do
