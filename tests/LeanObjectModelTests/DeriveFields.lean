@@ -344,6 +344,25 @@ example {a : Nat} {b : Family a} (h : p ⇝[view] Dep.mk a b) :
     ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] b) :=
   Dep.leanField_d h
 
+/-- A constructor-local instance a later field's representation needs:
+deriving succeeds (the lemmas that cannot use it are not generated). -/
+class Tagged (α : Type) : Prop where
+
+instance {α : Type} [Tagged α] : LeanRepr (Wrap α) where
+  repr _ _ v := v = .obj 3
+  boxed _ _ w := w = 3
+
+instance {α : Type} [Tagged α] : LeanReprDec (Wrap α) where
+  decRepr _ _ v := inferInstanceAs (Decidable (v = .obj 3))
+  decBoxed _ _ w := inferInstanceAs (Decidable (w = 3))
+
+inductive LocalInst (α : Type) where
+  | mk [c : Tagged α] (w : Wrap α)
+  | none
+deriving LeanObjectModel.LeanRepr
+
+example {α : Type} [LeanRepr α] : LeanRepr (LocalInst α) := inferInstance
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

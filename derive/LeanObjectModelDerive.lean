@@ -54,7 +54,9 @@ mentions (even if that field's type's own instance does not need them:
 `α` is phantom).
 
 It also generates theorems, proved in the user's module from the generic
-facts of `LeanObjectModel.CtorFields`, for a type with at least one
+facts of `LeanObjectModel.CtorFields`, each kept only if it elaborates
+(otherwise dropped, with no error, so the lemmas never make deriving
+fail; the tests check they are generated for the usual shapes), for a type with at least one
 constructor stored as an object (not an enumeration, a wrapper or a
 type that is `lean_box(0)`); for each such constructor (`C` below;
 `[C_]` is the constructor's name, omitted for a structure, whose lemmas
@@ -87,8 +89,7 @@ type depends on an earlier field; otherwise, and in
   view may hold any byte there), and for a nullary one `p = box cidx`,
   `x = C y…`.
 
-And, when they elaborate (otherwise they are dropped, with no error):
-the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
+And, likewise when they elaborate: the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
 each non-recursive object field's type to have a `Local` instance and
 each scalar field's `repr` to unfold to a proposition that reads no
 heap (and which, like the update lemmas, takes `[LeanRepr.Local α]` for
@@ -102,11 +103,13 @@ references to `p` in the old heap, not storing `p` itself), gives
 `{ s with f := v }`.
 
 Use: in a non-module file, `import LeanObjectModelDerive`; in a module, `public
-import LeanObjectModel` (at least `LeanObjectModel.CtorFields`, which the
-generated lemmas' statements and proofs name) and `meta import
-LeanObjectModelDerive` (the handler runs at compile time only); without
-it, only the definitions and instances are generated, not the lemmas. Then `deriving LeanRepr` (or `deriving instance
-LeanObjectModel.LeanRepr for T`) adds `LeanRepr` and `LeanReprDec` instances.
+import LeanObjectModel` and `meta import LeanObjectModelDerive` (the handler
+runs at compile time only). Then `deriving LeanRepr` (or `deriving instance
+LeanObjectModel.LeanRepr for T`) adds `LeanRepr` and `LeanReprDec` instances,
+and the lemmas. The definitions and instances need only `LeanObjectModel.Repr.Derive`;
+the lemmas' statements name `LeanObjectModel.PointsTo`'s vocabulary and their
+proofs `LeanObjectModel.CtorFields`, and a lemma that cannot (a public
+one in a module without those imports public, say) is not generated.
 
 This handler is not trusted (`docs/TRUST.md`): the definitions it
 generates are the trusted statements, and they sit in the user's module.
@@ -705,10 +708,10 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
       ⟨fun hag h => $frameRef _ _ hag h⟩))
   return (req, opt)
 
-/-- The commands for one inductive type: the required and the optional
-commands, and how many of the required ones are definitions and
-instances (the rest are lemmas, which name `LeanObjectModel.CtorFields`). -/
-def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Nat) := do
+/-- The commands for one inductive type: the required ones (the
+definitions and instances) and the optional ones (the lemmas and the
+`LeanRepr.Local` instance), which are kept only if they elaborate. -/
+def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -773,7 +776,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Nat) := 
       let localInst ← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
           LeanObjectModel.LeanRepr.Local $tApp :=
         ⟨fun {_ _ x _} hag h => match x, h with | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)
-      return (#[inst, dec], #[localInst], 2)
+      return (#[inst, dec], #[localInst])
     let irType ← nameToImpureType T
     -- An enumeration, or a type with one constructor and no relevant fields.
     let enumKind? : Option (TSyntax `term × TSyntax `term) ←
@@ -804,7 +807,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Nat) := 
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
       let localInst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
         ⟨fun _ h => h⟩)
-      return (#[cidxDef, inst, dec], #[localInst], 3)
+      return (#[cidxDef, inst, dec], #[localInst])
     unless irType == irObject || irType == irTObject do
       throwError "deriving LeanRepr: unexpected IR type {irType} of `{T}`"
     -- Constructor objects.
@@ -838,23 +841,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Nat) := 
     let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp :=
         ⟨LeanObjectModel.decOfBoxed ($decFn), $decFn⟩)
     let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB localB tApp
-    return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt, 5)
-
-/-- Whether the generated lemmas can be elaborated here: their statements
-name `ValueAt` and the byte-reader vocabulary (which, in a module, must
-be imported publicly, as a public statement needs), and their proofs
-name `LeanObjectModel.CtorFields` (imported at all). -/
-def lemmasVisible : CommandElabM Bool := do
-  let canName (exporting : Bool) (t : TSyntax `term) : CommandElabM Bool := do
-    try
-      liftTermElabM <| withExporting (isExporting := exporting) do
-        let _ ← Term.withoutErrToSorry <| Term.elabTerm t none
-      return true
-    catch _ => return false
-  let stmt ← [← `(@LeanObjectModel.ValueAt), ← `(@LeanObjectModel.WordAt),
-    ← `(@LeanObjectModel.BytesAt), ← `(@LeanObjectModel.ObjAddrOK),
-    ← `(@LeanObjectModel.ScalarKind.abiVal), ← `(@LeanObjectModel.ofLeBytes)].allM (canName true)
-  return stmt && (← canName false (← `(@LeanObjectModel.ValueAt.ctor_tag)))
+    return (#[boxedDef, domDef, decDef, inst, dec], req ++ opt)
 
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/
@@ -863,11 +850,7 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
   withScope (fun sc => { sc with
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
-      let (req, opt, nBase) ← mkCmds T
-      -- Without the lemmas' vocabulary, only the definitions and instances.
-      let (req, opt) ← if nBase < req.size && !(← lemmasVisible) then
-          pure (req.extract 0 nBase, #[])
-        else pure (req, opt)
+      let (req, opt) ← mkCmds T
       let errors : CommandElabM Nat := do
         return (← get).messages.toList.filter (·.severity == .error) |>.length
       for cmd in req do
@@ -878,10 +861,10 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
         -- `LeanRepr` instance, say) rather than repeating its error.
         if (← errors) > before then
           return
-      -- The optional commands (the `LeanRepr.Local` instance and the update
-      -- lemmas) need each scalar field's `repr` to read no heap, by
-      -- unfolding, and the object fields' types to have `LeanRepr.Local`
-      -- instances. One that does not elaborate is dropped, with its errors.
+      -- The optional commands: the lemmas and the `LeanRepr.Local`
+      -- instance. One that does not elaborate (the lemmas' vocabulary not
+      -- imported, say, or a field type without `LeanRepr.Local`) is
+      -- dropped, with its errors, so the lemmas never make deriving fail.
       for cmd in opt do
         trace[Elab.Deriving.leanRepr] "(optional) {cmd}"
         let saved ← get

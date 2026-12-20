@@ -199,8 +199,10 @@ end ValueAt
 /-! ## Locality -/
 
 /-- A constructor fact in a heap with the same shapes on its footprint:
-the object is the same, and each field's footprint is inside it, so the
-fields' facts can be moved along (`LeanRepr.Local.frame`). -/
+the object has the same tag, `m_other` and body there (`SameShape`; its
+count and `m_cs_sz` may differ, so they are not carried across), and
+each field's footprint is inside its footprint, so the fields' facts can
+be moved along (`LeanRepr.Local.frame`). -/
 theorem CtorObjAt.frame {H H' : LeanHeap} {w t n s : Nat} {P Q : List Nat → List UInt8 → Prop}
     (hag : ∀ a, Footprint H w a → SameShape H H' a) (h : CtorObjAt H w t n s P)
     (hPQ : ∀ objs sc, objs.length = n →
