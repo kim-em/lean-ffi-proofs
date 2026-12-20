@@ -49,10 +49,11 @@
 #   `.lake/packages/leanffi_core/core` prefix above, which is rewritten
 #   only where `core` is followed by `/`, the end of the line, a space, a
 #   quote or `)`, `,`, `;`, `:`) lose that directory.
-# - A name quoted on one side only by `'` (`'LeanFFICore` or
-#   `leanffi_core'`) is left alone, since `'` continues a Lean
-#   identifier; a name quoted on both sides (`'leanffi_core'` in TOML or
-#   shell), outside an identifier, is renamed.
+# - A name right before a closing `'` (`'core/LeanFFICore'`,
+#   `"leanffi_core'"`) is left alone, since there `'` can be a Lean
+#   prime (`LeanFFI'`); rename it by hand. A name right after an opening
+#   `'`, outside an identifier, is renamed (`'leanffi_core'` in TOML or
+#   shell, `'LeanFFICore:static'`, `'LeanFFICore/*.lean'`).
 # - Review what the boundaries cannot see: Lean's letterlike symbols
 #   outside `[:alnum:]` (`LeanFFI℘` is one Lean identifier, and is
 #   renamed), and escaped components (`«LeanFFI.helper»` is one
@@ -91,3 +92,18 @@ s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙ
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFIDerive'([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelDerive'\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFI'([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModel'\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFI'([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModel'\2/g
+# A name right after an opening `'` (itself after a non-identifier
+# character) and before a non-identifier character: `'LeanFFICore:static'`,
+# `'LeanFFICore/*.lean'`.
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'lean_object_model\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'lean_object_model\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelTests\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelTests\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFICore([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModel\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFICore([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModel\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFIDeriveTypes([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelDeriveTypes\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFIDeriveTypes([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelDeriveTypes\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFIDerive([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelDerive\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFIDerive([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModelDerive\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFI([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModel\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])'LeanFFI([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1'LeanObjectModel\2/g

@@ -481,10 +481,15 @@ Phases are those of the four-repository plan, shared with
      their coverage. Restating `asm_extern`'s own predicates over them
      is `asm_extern`'s work, once it requires this package, which is a
      cross-repo dependency, not this milestone's exit.
+   - The borrowed-entry part of `RCSound` (every object reachable from a
+     borrowed argument has a sound count), which the C top-level
+     contract requires, is delivered in this milestone, ahead of
+     milestone 3's full `RCSound`.
    - Exit: the footprint lemmas proved; fixtures pass for every type and
      value domain delivered so far.
    - *Moved to kim-em/lean-c-ffi-proofs:* the `c` part (layouts proved
-     from `lean.h`, `DecodesC`, the memory-aware top-level contract, the
+     from `lean.h`, `DecodesC`, the memory-aware top-level contract and
+     how it requires the borrowed-entry counts, the
      read accessors of the `lean.h` library, the smoke test), its needs,
      the C examples of the exit (asm_extern's FNV1a and Utf8Hash in C),
      and the binding cases.
