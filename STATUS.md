@@ -52,9 +52,9 @@ and its exit are on main.
       They are generated for the usual shapes, and a lemma that does
       not elaborate is dropped. No inversion lemma is generated for
       enumerations or beyond 32 constructors. No update lemma is
-      generated for a field another field's type depends on, for a
-      field whose type is not `LeanRepr.Local` (`HasOpaque`), or beyond
-      32 relevant fields;
+      generated for a field another field's type depends on, when the
+      updated field's type or any other object field's type is not
+      `LeanRepr.Local` (`HasOpaque`), or beyond 32 relevant fields;
     - the footprint lemmas proved (half of the exit).
   - Gap, in the exit ("fixtures pass for every type and value domain
     delivered so far"): `scripts/fixtures.sh` passes (112 fixtures,
@@ -63,7 +63,9 @@ and its exit are on main.
     `AbiVal`, is observed only for two derived types: `derived_color`
     (`uint8_t`) and `derived_meters_raw` (`uint64_t`). lean-c-ffi-proofs's
     scalar fixtures pass only `uint64_t`. The builtin scalars returned
-    unboxed have no fixture, and no open PR adds them.
+    unboxed have no fixture, and no open PR adds them. The fixtures are
+    compiled by the host compiler. The clang extern-profile check of
+    `sizeof` and `offsetof` (PLAN.md, *Testing*) is still planned.
   - Not a bullet on main: `BaseIO` and `IO` at an `@[export]` boundary
     (PLAN.md's open item, decision 24 a). #39 would add it as a
     milestone 2 bullet, with its content.
@@ -71,7 +73,11 @@ and its exit are on main.
   - On main:
     - the allocator and panic contracts (`Runtime.lean`:
       `AllocSmallObjectCore`, `AllocObject`, `MiMalloc`, `AllocCtor`,
-      `NoReturn`, `IncHeartbeat`; non-vacuity `allocCtor_satisfiable`);
+      `NoReturn`, `IncHeartbeat`; non-vacuity `allocCtor_satisfiable`).
+      The size preconditions of `AllocSmallObjectCore` (positive,
+      8-aligned, at most `MI_SMALL_SIZE_MAX`) and `AllocObject` (at
+      least the header) are in their documentation only, not in the
+      definitions;
     - `RCSound`, and `RCBalanced` with `produced` for results
       (`ResultFacts.lean`: `Inc.rcBalanced`,
       `AllocView.WF.ctorResult_rcBalanced`, `RCSound.of_rcBalanced`);
@@ -81,13 +87,14 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the exit: the contract fixtures pass (`contractcheck`, 3794
-      records, with mutation self-tests). They check successful
-      allocations and counts. No fixture checks a standalone
-      `mi_malloc` return (null included), `lean_inc_heartbeat` or a
-      panic response, though PLAN.md's *Testing* asks for a fixture per
-      contract.
+    - the contract fixtures, which pass (`contractcheck`, 3794 records,
+      with mutation self-tests). They check successful allocations and
+      counts.
   - Gaps:
+    - the exit ("contract fixtures pass"). PLAN.md's *Testing* asks for
+      a fixture per contract, and none checks a standalone `mi_malloc`
+      return (null included), `lean_inc_heartbeat` or a panic response.
+      No open PR adds them;
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
       request gets a positive modelled extent. `MiMalloc` passes the
       size to `AllocView.Allocated`, which needs `0 < n`, so at size 0
@@ -98,7 +105,9 @@ and its exit are on main.
       text is still against v4.37.0's `lean.h`, not the pinned
       v4.38.0-rc1. No open PR updates it.
 - **Milestone 4:**
-  - On main, every bullet of this package's part:
+  - On main, a contract for each bullet. `lean_dec_ref_cold`'s
+    planned entry invariant, the shared count with its ledger, is not
+    on main (the gap below):
     - the drop and deletion contract (`DropBy`, `Deletion`, `DecRef`,
       `DecRefCold`), `FreeObject`, `MiFree`, the copies and the three
       `ensure_exclusive` functions (`Runtime.lean`);
@@ -135,9 +144,15 @@ and its exit are on main.
       (`lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the
       `lean_int_big_*` counterparts with `ediv`/`emod`, and construction
       from `uint64`/`size_t`/`int64`), with their facts (`BigNum.lean`)
-      and contract fixtures;
-    - closures (`ObjBody.closure`) and `lean_apply_n` (`Apply`, the
-      general case, through `CodeSpecs`). `IsFun` (tagged-scalar
+      and contract fixtures. The binary operations' domains
+      (`NatBigPre`, `IntBigPre`) need one big operand and `TempSafe`
+      counts on both, so an operand in the sticky-drop band, say, is
+      outside them;
+    - closures (`ObjBody.closure`) and `lean_apply_n`. `Apply` models
+      under-, exact- and over-application, through `CodeSpecs`, but its
+      domain `ApplyPre` is the saturated case only
+      (`fixed.length + args.length = ar`). Under- and over-application
+      have no entry contract. `IsFun` (tagged-scalar
       captures) and `apply1_correct` cover one argument applied to a
       closure missing exactly one. The closure must be single-threaded
       with a positive count and not among its own fixed arguments, and
@@ -147,7 +162,8 @@ and its exit are on main.
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
-      `DropPre` excludes task deletion. PLAN.md's contract table names
+      `DropPre` excludes task deletion. No contract fixture exercises
+      these two getters. PLAN.md's contract table names
       `lean_thunk_get_core`, which has no contract on main. These
       contracts do not make an extern with a `Thunk` or `Task` argument
       bindable (PLAN.md);
@@ -171,14 +187,21 @@ and its exit are on main.
     - `Interleaved.boxed`: a local representation survives an
       interleaving whose steps, the call's and the others', are all
       `Rely` on its footprint;
-    - `CallBalanced.trans`, `CallBalanced.rely` and `CallRun.balanced`.
+    - `CallBalanced.trans` and `CallBalanced.rely`;
+    - `CallRun.balanced`, for a run whose own steps are all balanced on
+      one write set `W`, and whose other threads' steps are `Rely` on
+      `W`, so none of them reuses an address of `W`. Different write
+      sets per step are not composed.
 
     Missing:
     - the heap invariant that the runtime and the other threads
       preserve: the signed ledger of transfers in flight, and the
       deletion-in-progress state. #40 defines `GlobalInv` with per-step
       preservation lemmas. That the runtime and the other threads
-      preserve it stays a trusted premise either way;
+      preserve it stays a trusted premise either way. So does the bound
+      on pending adjustments that keeps a frozen count shared (PLAN.md's
+      trust table, the global-count row). Neither main nor #40 states
+      it: #40's lemmas assume headroom;
     - the link from the accounting to the runtime's steps. `Rely` does
       not require other threads' count changes to be the modelled
       primitives, and `CallRun` does not require `CountsFollow`;

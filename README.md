@@ -66,7 +66,8 @@ The main entry points:
   `Footprint.lean` has the footprint lemmas over a full encoding, and `View.lean` has them over
   a view of the reachable footprints (`EncodesView`, below).
 - **The value-level assertion.** `p ⇝[mem] x` (`ValueAt`, `PointsTo.lean`), with read,
-  uniqueness and converse lemmas. Both consumers state their object facts with it.
+  uniqueness and converse lemmas. `asm_extern` states its object facts with it, and
+  lean-c-ffi-proofs is to.
 - **`deriving LeanRepr`** for user structures and inductives. It generates the representation
   and, for a type `T` with a constructor stored as an object, lemmas usually named:
   - `T.leanField_*`, with `_of_word` and `_of_bytes`: object and scalar field reads;
@@ -106,11 +107,12 @@ Prerequisites, as on CI (`ubuntu-latest`):
 - [elan](https://github.com/leanprover/elan), which installs the toolchain that `lean-toolchain`
   pins;
 - `python3`;
-- Bash, and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
+- Bash 4.4 or later (`mapfile -d`), and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
   lists). macOS's BSD tools do not work;
 - a writable `/var/tmp` that allows running the fixture binaries built there;
-- for the fixtures, a host C compiler with GNU C17 (`$CC`, default `cc`). The toolchain's `leanc`
-  links them, with `--wrap`;
+- for the fixtures, a 64-bit little-endian System V host (x86-64 or AArch64 Linux), a host C
+  compiler with GNU C17 (`$CC`, default `cc`), and a linker that accepts GNU `--wrap` (the
+  toolchain's `leanc` passes it). A macOS host does not qualify;
 - for `scripts/check.sh`, also Python 3.11 or later (`scripts/no-dependencies.py` reads
   `lakefile.toml` with `tomllib`), and `git` (the source audit lists the files with
   `git ls-files`).
