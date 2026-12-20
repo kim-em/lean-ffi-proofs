@@ -411,21 +411,26 @@ milestone named.
 - Milestone 4 (RC ledger, round 19): references owned by out-of-scope
   objects (an `external` object retaining a shared `ByteArray`) count in
   the MT count but are neither supported heap edges nor thread-held;
-  how the ledger accounts for them (ghost roots, say).
+  how the ledger accounts for them (ghost roots, say). Settled by
+  `GlobalInv`: `ghost` entries (`docs/TRUST.md`, the `GlobalCount` row).
 - Milestone 4 (RC ledger; milestone 4's exit waits on it, since a
   sequential entry can follow an earlier interleaving that left this
   state): an MT count can leave the sticky-drop band
   and return (a drop passes its check at `LEAN_RC_STICKY_DROP + 1`, an
   increment moves the count to the threshold, a second drop skips its
   write, then the first commits), leaving one count of slack with no
-  transfer pending; how the ledger records the skipped drop.
+  transfer pending; how the ledger records the skipped drop. Settled by
+  `GlobalInv`: the second drop's `skippedDrop` entry, exact because the
+  raw count reads the bands (`docs/TRUST.md`, the `GlobalCount` row).
 - Milestone 4 (RC ledger; milestone 4's exit waits on it, since a
   thread can be paused mid-transfer before a sequential call begins):
   ownership transfers that write no count
   (`lean_copy_expand_array` copies an exclusive array's MT child pointer
   and then frees the old array, so both arrays hold the pointer between
   the copy and the free); how the ledger records them, in the invariant
-  used at milestone 4's entry and in milestone 5's interference.
+  used at milestone 4's entry and in milestone 5's interference. Settled
+  by `GlobalInv`: `stale` and `incPending` entries (`docs/TRUST.md`, the
+  `GlobalCount` row).
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
 - `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a, from
