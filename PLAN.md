@@ -97,12 +97,15 @@ kim-em/lean-c-ffi-proofs; the text here states each answer.
   - **Toolchain:** the pin shared with `asm_extern`, `lean-c-frontend` and
     `lean-verified-c-compiler`, now `leanprover/lean4:v4.38.0-rc1`. Bump it
     together with them.
+  - Dependencies are pinned by commit and fetched from GitHub, never
+    through local paths.
   - **Dependencies:** none, beyond Lean core and `Std`. CI checks that
     the Lake manifest lists no packages and that the Lake configuration
     has no `require` (`scripts/no-dependencies.py`), so this repository
-    cannot acquire a C dependency. (The rules on pinning the frontend
-    and on the path dependency of `c` on `core` moved to
-    kim-em/lean-c-ffi-proofs.)
+    cannot acquire a C dependency. (The rule on pinning the frontend
+    moved to kim-em/lean-c-ffi-proofs. The one local-path exception, `c`
+    requiring `core` through `../core`, is retired: there is no `c` in
+    this repository.)
 - **Proofs:** no `sorry`, no `axiom`, and no project `@[extern]` or
   `@[implemented_by]`. Every theorem a consumer relies on prints only
   `propext`, `Classical.choice` and `Quot.sound` under `#print axioms`,

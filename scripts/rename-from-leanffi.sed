@@ -6,10 +6,11 @@
 # expression script (`sed -E`, GNU or BSD sed). Apply it to every
 # tracked file that mentions the old names, for example
 #
-#   git grep -lz -E 'LeanFFI|leanffi_core' | xargs -0 sed -i -E -f rename-from-leanffi.sed --
+#   git grep -Ilz -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f rename-from-leanffi.sed --
 #
-# (BSD sed spells in-place editing `-i ''`). It is a textual rewrite:
-# review its diff.
+# (`-I` skips binary files; BSD sed spells in-place editing `-i ''`). Run
+# it in a UTF-8 locale, so that `[:alnum:]` includes non-ASCII letters.
+# It is a textual rewrite: review its diff.
 #
 # It renames:
 # - the Lake package `leanffi_core` to `lean_object_model`, and paths
@@ -23,8 +24,8 @@
 #   every other `LeanFFI.` name, and the names the `deriving LeanRepr`
 #   handler generates, which follow them).
 # Each is renamed only as a whole Lean identifier component: a name that
-# merely contains one, such as a local `pinnedLeanFFICore`, `LeanFFI'` or
-# `leanffiCore`, is left alone, as are the C side's `LeanFFIC`,
+# merely contains one, such as a local `pinnedLeanFFICore`, `LeanFFI'`,
+# `LeanFFI₁` or `leanffiCore`, is left alone, as are the C side's `LeanFFIC`,
 # `LeanFFICTests` and `leanffi_c` (now in kim-em/lean-c-ffi-proofs).
 #
 # Not done here, by hand:
@@ -36,27 +37,41 @@
 #     require lean_object_model from git "https://github.com/kim-em/lean-object-model" @ "NEWREV"
 #   where NEWREV is a commit of kim-em/lean-object-model that contains
 #   the split (the old revisions have the package under `core/`).
-# - Then run `lake update lean_object_model` in every workspace with its
-#   own `lake-manifest.json` (nested test projects included), rather than
-#   editing the manifests by hand.
+# - Then run `lake update lean_object_model` in the root workspace first,
+#   and only then in every nested workspace with its own
+#   `lake-manifest.json` (test projects that inherit the dependency from
+#   the root package), rather than editing the manifests by hand: a
+#   nested update run first can inherit the root's stale entry.
 # - Other paths into the dependency's checkout under `core/` (beyond the
 #   `.lake/packages/leanffi_core/core` prefix above) lose that directory.
+# - A name quoted on one side only by `'` (`'LeanFFICore` or
+#   `leanffi_core'`) is left alone, since `'` continues a Lean
+#   identifier; a name quoted on both sides (`'leanffi_core'` in TOML or
+#   shell) is renamed.
 #
 # Each rule matches a name between characters that cannot continue a
-# Lean identifier (letters, digits, `_`, `'`, `!`, `?`). It runs twice,
+# Lean identifier (letters, digits, `_`, `'`, `!`, `?`, and the
+# subscripts Lean allows). It runs twice,
 # since one character between two occurrences can serve as the boundary
 # of only one of them per pass. Longest names first, so that the
 # prefixes do not rewrite them.
-s#packages/leanffi_core/core([^[:alnum:]_'!?]|$)#packages/lean_object_model\1#g
-s/(^|[^[:alnum:]_'!?])leanffi_core([^[:alnum:]_'!?]|$)/\1lean_object_model\2/g
-s/(^|[^[:alnum:]_'!?])leanffi_core([^[:alnum:]_'!?]|$)/\1lean_object_model\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFICoreTests([^[:alnum:]_'!?]|$)/\1LeanObjectModelTests\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFICoreTests([^[:alnum:]_'!?]|$)/\1LeanObjectModelTests\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFICore([^[:alnum:]_'!?]|$)/\1LeanObjectModel\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFICore([^[:alnum:]_'!?]|$)/\1LeanObjectModel\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFIDeriveTypes([^[:alnum:]_'!?]|$)/\1LeanObjectModelDeriveTypes\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFIDeriveTypes([^[:alnum:]_'!?]|$)/\1LeanObjectModelDeriveTypes\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFIDerive([^[:alnum:]_'!?]|$)/\1LeanObjectModelDerive\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFIDerive([^[:alnum:]_'!?]|$)/\1LeanObjectModelDerive\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFI([^[:alnum:]_'!?]|$)/\1LeanObjectModel\2/g
-s/(^|[^[:alnum:]_'!?])LeanFFI([^[:alnum:]_'!?]|$)/\1LeanObjectModel\2/g
+s#packages/leanffi_core/core(/|$|[^[:alnum:]_.-])#packages/lean_object_model\1#g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelTests\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelTests\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICore([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModel\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICore([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModel\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFIDeriveTypes([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelDeriveTypes\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFIDeriveTypes([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelDeriveTypes\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFIDerive([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelDerive\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFIDerive([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelDerive\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFI([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModel\2/g
+s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFI([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModel\2/g
+# Names quoted on both sides by `'`.
+s/'leanffi_core'/'lean_object_model'/g
+s/'LeanFFICoreTests'/'LeanObjectModelTests'/g
+s/'LeanFFICore'/'LeanObjectModel'/g
+s/'LeanFFIDeriveTypes'/'LeanObjectModelDeriveTypes'/g
+s/'LeanFFIDerive'/'LeanObjectModelDerive'/g
+s/'LeanFFI'/'LeanObjectModel'/g

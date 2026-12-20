@@ -4,7 +4,7 @@
 particular never a C one: the C side lives in kim-em/lean-c-ffi-proofs,
 which depends on this repository, not the other way round.
 
-Usage: python3 -I scripts/no-dependencies.py [--self-test] ROOT
+Usage: python3 -I scripts/no-dependencies.py [--self-test] ROOT  (Python 3.11 or later)
 
 Fails (exit 1) unless the Lake manifest ROOT/lake-manifest.json has an
 empty `packages` list, ROOT/lakefile.toml, parsed as TOML, has no
@@ -19,7 +19,10 @@ import os
 import shutil
 import sys
 import tempfile
-import tomllib
+
+if sys.version_info < (3, 11):
+    sys.exit("no-dependencies: needs Python 3.11 or later (tomllib)")
+import tomllib  # noqa: E402
 
 
 def check(root):

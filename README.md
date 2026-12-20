@@ -37,7 +37,8 @@ See also [PLAN.md](PLAN.md).
 
 ## Checking
 
-`scripts/check.sh` runs everything CI runs:
+`scripts/check.sh` runs everything CI runs (it needs Python 3.11 or later, and a host C compiler
+for the fixtures):
 - checks that the package has no dependencies (`scripts/no-dependencies.py`,
   with its self-test);
 - builds the library, the `deriving LeanRepr` handler and the tests;
