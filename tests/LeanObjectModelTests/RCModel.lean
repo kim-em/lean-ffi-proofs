@@ -9,8 +9,9 @@ import LeanObjectModel
 
 `RCModel` copies, verbatim apart from `abbrev` → `def` where it does not
 matter and without the docstrings and proofs, the count functions,
-the classification of counts, `refCount`, and the runs (`Op`, `run`,
-`runIdeal`, `tracks`) of Lean's `tests/verif/Verif/runtime/RC.lean`
+the classification of counts, `refCount`, the runs (`Op`, `run`,
+`runIdeal`, `tracks`) and `lean_mark_mt`'s count (`isUnshared`,
+`markMtRc`) of Lean's `tests/verif/Verif/runtime/RC.lean`
 (leanprover/lean4 at 98f26184b4, identical to v4.38.0-rc1's, whose
 `lean.h` RC code it models). The `#guard`s check that `LeanObjectModel.incRefN` and
 `LeanObjectModel.decRef` agree with them on every count near a threshold and

@@ -21,9 +21,10 @@ This differential check generates heaps (sharing, cycles, self-loops,
 single- and multi-threaded, persistent, sticky-band, frozen and
 overflowed counts, counts next to `INT_MAX` and to the drop threshold),
 external references, some of them borrowed, and sequences of steps on
-them: `lean_inc_ref_n`, `lean_dec_ref`, `lean_dec_ref_cold`, and a call
-with a borrowed parameter that keeps it or not. Each step runs on two
-sides.
+them: `lean_inc_ref_n`, `lean_dec_ref`, `lean_dec_ref_cold`, a call
+with a borrowed parameter that keeps it or not, and the markings
+`lean_mark_mt` and `lean_mark_persistent`, after which the other steps go
+on. Each step runs on two sides.
 
 - *The package*: the step as the contracts give it (`IncRefN`, `DropBy`
   with `decRef` or `decRefCold`, the deletion `delLoop` gives with its
@@ -33,7 +34,13 @@ sides.
   a cold one, on the view whose allocator blocks are the nodes), and a
   borrowed call against `BorrowedLive`, each by a Boolean check proved
   to imply the predicate (`LeanObjectModelTests.RCChecks`,
-  `dropPre_nodes`, `decRefColdPre_nodes`).
+  `dropPre_nodes`, `decRefColdPre_nodes`). A marking runs as `MarkMt` or
+  `MarkPersistent` gives it: the counts of a marked list rewritten
+  (`LeanHeap.markRc`, with `markMtRc` or 0), the list checked to be the
+  contract's `MarkSet` (`markMt_of_B`, `markPersistent_of_B`). Its heaps
+  are checked against `RCSoundMT` (not `RCBalanced`: it moves counts and
+  no references), and the run counts the markings in the contracts'
+  domains (`markMtPre_of_B`, `markPre_of_B`).
 - *Lean's model*: each object's count, from its initial `m_rc`, runs the
   `Op`s it has received under `RCModel.run`: an increment's `.inc n`, a
   drop's `.dec` (on `lean_dec_ref_cold`'s domain, `rc == 1` or negative,
@@ -42,10 +49,16 @@ sides.
   (`leanFrees`). That lift of the one-object model to a heap is the
   deletion rule only (a freed object drops each of its references); it
   uses none of the package's deletion definitions, and the references
-  are the generator's, not `ObjBody.refs`.
+  are the generator's, not `ObjBody.refs`. A marking rebases each
+  object it visits at the count it leaves: the model's `markMtRc` for
+  `lean_mark_mt`; for `lean_mark_persistent`, which the model does not
+  cover, 0, its `isPersistent` count. The model does not say which
+  objects a marking visits, so that walk (`leanMarks`) is written here
+  over the generator's references and the model's counts (`isUnshared`,
+  or not `isPersistent`), apart from the package's `markClosure`.
 
-They must agree after every step: the same objects freed; each live
-object's count the same `m_rc`; `rcKind`'s class the model's
+They must agree after every step: the same objects freed (and marked);
+each live object's count the same `m_rc`; `rcKind`'s class the model's
 (`RCModelTest.kindAgrees`); and where the count is tracked, the
 package's logical count, the model's `refCountNat` and its `runIdeal`
 equal, and equal to the object's references plus the slack it was
@@ -180,6 +193,10 @@ inductive Step where
   | dec (k : Nat)
   | cold (k : Nat)
   | borrow (k : Nat) (keep : Bool)
+  /-- `lean_mark_mt` of node `k` -/
+  | markMt (k : Nat)
+  /-- `lean_mark_persistent` of node `k` -/
+  | markPer (k : Nat)
   deriving Repr, BEq, Inhabited
 
 def incAmounts : List Nat :=
@@ -195,6 +212,10 @@ def genStep (live : List (Nat × Int)) (ext own : Array Nat) : Gen Step := do
   let (k, rc) ← if !tracked.isEmpty && (← below 4) != 0 then pick tracked else pick live
   let owned := live.filter fun (i, r) => own[i]! > 0 &&
     ((logicalOf r).isSome || tracked.all fun (j, _) => own[j]! == 0)
+  -- one step in 16 a marking, from a node mostly still tracked: one in
+  -- three of them `lean_mark_persistent`
+  if (← below 16) == 0 then
+    return if (← below 3) == 0 then .markPer k else .markMt k
   match ← below 10 with
   | 0 | 1 | 2 | 3 | 4 =>
     if own[k]! > 0 then return .dec k
@@ -228,6 +249,12 @@ inductive Mutation where
   | delDedup
   /-- the deletion frees everything the root reaches -/
   | delReach
+  /-- `lean_mark_mt` marks its argument and walks no further -/
+  | markShallow
+  /-- `lean_mark_mt` leaves a count it would freeze unchanged -/
+  | markKeep
+  /-- `lean_mark_persistent` writes a count of 1 rather than 0 -/
+  | perNonzero
   deriving BEq, Repr, Inhabited
 
 /-- The mutations, each with the steps (a regular expression on the
@@ -235,7 +262,8 @@ step's name) on which its disagreement must be reported. -/
 def Mutation.all : List (String × Mutation × String) :=
   [("cold-sticky", .coldSticky, "cold"), ("mt-dec", .mtDec, "dec"), ("inc-wrap", .incWrap, "inc"),
    ("del-skip", .delSkip, "dec|cold"), ("del-dedup", .delDedup, "dec|cold"),
-   ("del-reach", .delReach, "dec|cold")]
+   ("del-reach", .delReach, "dec|cold"), ("mark-shallow", .markShallow, "markMt"),
+   ("mark-keep", .markKeep, "markMt"), ("per-nonzero", .perNonzero, "markPer")]
 
 def pIncRefN (m : Mutation) (rc : Int) (n : Nat) : Int :=
   if m == .incWrap && n > Layout.rcIncMax && 0 < rc then wrap32 (rc + n) else incRefN rc n
@@ -248,6 +276,14 @@ def pDecRefCold (m : Mutation) (rc : Int) : Option Int :=
 def pDecRef (m : Mutation) (rc : Int) : Option Int :=
   if m == .mtDec && rc < -1 && Layout.rcStickyDrop < rc then some (rc - 1)
   else decRef rc
+
+/-- A marking's test and count: `lean_mark_mt`'s (`isUnshared`,
+`markMtRc`) or `lean_mark_persistent`'s (`hasRc`, 0), as the contracts
+`MarkMt` and `MarkPersistent` give them, or mutated. -/
+def pMarkFns (m : Mutation) (per : Bool) : (Int → Bool) × (Int → Int) :=
+  if per then (hasRc, fun _ => if m == .perNonzero then 1 else 0)
+  else (isUnshared, fun rc => if m == .markKeep && (rc < 0 || -rc ≤ Layout.rcStickyDrop) then rc
+    else markMtRc rc)
 
 /-- The nodes reachable from `a`, in a breadth-first order. -/
 def reach (H : LeanHeap) : Nat → List Nat → List Nat → List Nat
@@ -264,6 +300,8 @@ structure PStep where
   consumed : Nat → Nat
   produced : Nat → Nat
   fuel : Nat
+  /-- a marking's marked addresses -/
+  marked : List Nat
 
 def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String PStep := do
   let H := (nodeHeap live).1
@@ -280,16 +318,16 @@ def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String 
   | .inc k n =>
     let o ← get k
     let nf : Nat → Nat := fun c => if c = nodeAddr k then n else 0
-    return ⟨setAt k (pIncRefN m o.1.rc n), [], zero, nf, fuel⟩
+    return ⟨setAt k (pIncRefN m o.1.rc n), [], zero, nf, fuel, []⟩
   | .borrow k keep =>
     let o ← get k
-    if keep then return ⟨setAt k (pIncRefN m o.1.rc 1), [], zero, one k, fuel⟩
-    return ⟨live, [], zero, zero, fuel⟩
+    if keep then return ⟨setAt k (pIncRefN m o.1.rc 1), [], zero, one k, fuel, []⟩
+    return ⟨live, [], zero, zero, fuel, []⟩
   | .dec k | .cold k =>
     let o ← get k
     let f := match st with | .cold _ => pDecRefCold m | _ => pDecRef m
     match f o.1.rc with
-    | some rc' => return ⟨setAt k rc', [], one k, zero, fuel⟩
+    | some rc' => return ⟨setAt k rc', [], one k, zero, fuel, []⟩
     | none =>
       let a := nodeAddr k
       let cnt₀ : Nat → Int := fun c => ((H c).map (·.1.rc)).getD 0
@@ -306,7 +344,17 @@ def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String 
         let some rc' := decN p.1.rc (drops (nodeAddr i))
           | throw s!"node {i} survives the deletion with no count"
         live' := live' ++ [(i, ({ p.1 with rc := rc' }, p.2))]
-      return ⟨live', F, one k, zero, fuel⟩
+      return ⟨live', F, one k, zero, fuel, []⟩
+  | .markMt k | .markPer k =>
+    let _ ← get k
+    let (P, f) := pMarkFns m (st matches .markPer _)
+    -- the marked list `markMt_of_B` and `markPersistent_of_B` take, or
+    -- under `markShallow` the argument alone
+    let M := if m == .markShallow && st matches .markMt _ then markStart P H (nodeAddr k)
+      else markClosure P H fuel (markStart P H (nodeAddr k))
+    let H' := H.markRc M f
+    let live' := live.map fun (i, p) => (i, ((H' (nodeAddr i)).getD p))
+    return ⟨live', [], zero, zero, fuel, M⟩
 
 /-- An array indexed by node, as a function on node addresses. -/
 def arrFn (n : Nat) (arr : Array Nat) (a : Nat) : Nat :=
@@ -358,6 +406,81 @@ theorem decRefColdPre_nodes {V : AllocView} {S : List Nat} {n : Nat} {ext : Nat 
     DecRefColdPre ext (arrFn n own) p V :=
   decRefColdPre_of_B hS (fun _ hq => arrFn_zero hq) h
 
+/-! ### Markings
+
+A marking runs as `MarkMt` or `MarkPersistent` gives it: the heap after
+is the heap with the marked list's counts rewritten (`LeanHeap.markRc`),
+for a list `markStepB` makes a `MarkSet`; the bytes are not modelled
+here, and `markWrites_exists` gives a reader for them. -/
+
+/-- The marked list `M` is the contract's: a `MarkSet` (`markSetCheck`),
+its counts' bytes apart. -/
+def markStepB (P : Int → Bool) (H : LeanHeap) (M : List Nat) : Bool :=
+  markSetCheck P H M && decide (M.Pairwise fun c d => c + 4 ≤ d ∨ d + 4 ≤ c)
+
+theorem markWrites_of_B {P : Int → Bool} {f : Int → Int} {V : AllocView} {rd : ByteReader}
+    {a fuel : Nat} {M : List Nat} (hM : M = markClosure P V.heap fuel (markStart P V.heap a))
+    (h : markStepB P V.heap M = true) :
+    ∃ rd', MarkSet P V.heap a M ∧ MarkWrites M f V rd { V with heap := V.heap.markRc M f } rd' := by
+  simp only [markStepB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨rd', hw⟩ := markWrites_exists V rd f h.2
+  subst hM
+  exact ⟨rd', markSet_of_check h.1, hw⟩
+
+/-- A marking `markStepB` accepts is `lean_mark_mt`'s, by `MarkMt`. -/
+theorem markMt_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M : List Nat}
+    (hM : M = markClosure isUnshared V.heap fuel (markStart isUnshared V.heap a))
+    (h : markStepB isUnshared V.heap M = true) :
+    ∃ rd', MarkMt a V rd (.ok ({ V with heap := V.heap.markRc M markMtRc }, rd')) := by
+  obtain ⟨rd', hS, hw⟩ := markWrites_of_B (f := markMtRc) (rd := rd) hM h
+  exact ⟨rd', M, hS, hw⟩
+
+/-- A marking `markStepB` accepts is `lean_mark_persistent`'s, by
+`MarkPersistent`. -/
+theorem markPersistent_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M : List Nat}
+    (hM : M = markClosure hasRc V.heap fuel (markStart hasRc V.heap a))
+    (h : markStepB hasRc V.heap M = true) :
+    ∃ rd', MarkPersistent a V rd (.ok ({ V with heap := V.heap.markRc M fun _ => 0 }, rd')) := by
+  obtain ⟨rd', hS, hw⟩ := markWrites_of_B (f := fun _ => 0) (rd := rd) hM h
+  exact ⟨rd', M, hS, hw⟩
+
+/-- `MarkPre` on a marked list: the argument a scalar or live, the
+pushes within the inline worklist, no external object marked. -/
+def markPreB (H : LeanHeap) (a : Nat) (M : List Nat) : Bool :=
+  (decide (IsScalar a) || (H a).isSome) && decide (MarkFits H M) &&
+  M.all fun c => match H c with
+    | some (_, .sealed .external _ _) => false
+    | _ => true
+
+theorem markPre_of_B {P : Int → Bool} {V : AllocView} {a : Nat} {M : List Nat}
+    (hM : MarkSet P V.heap a M) (h : markPreB V.heap a M = true) : MarkPre P a V := by
+  simp only [markPreB, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
+    List.all_eq_true] at h
+  obtain ⟨⟨hl, hf⟩, hx⟩ := h
+  refine ⟨hl, fun M' hM' => ⟨MarkFits.of_perm (hM.perm hM') hf, ?_⟩⟩
+  intro c hc o ho sz fs he
+  have := hx c ((hM.mem_iff hM' c).mpr hc)
+  obtain ⟨hd, b⟩ := o
+  simp only at he
+  subst he
+  simp [ho] at this
+
+/-- `MarkMtPre` on a marked list, over the support `S`. -/
+def markMtPreB (H : LeanHeap) (S : List Nat) (ext : Nat → Nat) (a : Nat) (M : List Nat) : Bool :=
+  markPreB H a M && M.all fun c => match H c with
+    | some o => decide (0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc ∧
+        o.1.rc = edgesFrom H S c + ext c)
+    | none => true
+
+theorem markMtPre_of_B {V : AllocView} {S : List Nat} {ext : Nat → Nat} {a : Nat} {M : List Nat}
+    (hS : Support V.heap S) (hM : MarkSet isUnshared V.heap a M)
+    (h : markMtPreB V.heap S ext a M = true) : MarkMtPre ext a V := by
+  simp only [markMtPreB, Bool.and_eq_true, List.all_eq_true] at h
+  refine ⟨markPre_of_B hM h.1, S, hS, fun M' hM' c hc o ho => ?_⟩
+  have := h.2 c ((hM.mem_iff hM' c).mpr hc)
+  simp only [ho, decide_eq_true_eq] at this
+  exact this
+
 /-! ## Lean's model -/
 
 /-- The objects Lean's model frees in a step: the least set `N` of the
@@ -381,6 +504,28 @@ def leanFrees (rc0 : Array Int32) (children : Array (List Nat)) (freed : Array B
     N := N'
   return (N, withDrops N)
 
+/-- The objects a marking visits on Lean's model's side. The model gives
+only the count `lean_mark_mt` leaves on an object it visits
+(`RCModel.markMtRc`) and says which objects it visits is not modelled, so
+this is the walk object.cpp makes, written here over the generator's
+references and the model's counts `cur` (`none` once freed): pop an
+object, and if it is live, not yet marked and `pass`es, mark it and push
+its references. -/
+def leanMarks (cur : Array (Option Int32)) (children : Array (List Nat)) (pass : Int32 → Bool)
+    (root : Nat) : List Nat := Id.run do
+  let mut M : List Nat := []
+  let mut todo : List Nat := [root]
+  -- each object is marked once, and pushes at most its references
+  for _ in List.range (1 + cur.size * (1 + (children.toList.map List.length).sum)) do
+    match todo with
+    | [] => break
+    | c :: rest =>
+      todo := rest
+      if !M.contains c && (cur[c]?.join.any pass) then
+        M := M ++ [c]
+        todo := children[c]! ++ todo
+  return M
+
 /-! ## One case -/
 
 /-- What a run exercised. -/
@@ -400,6 +545,14 @@ structure Coverage where
   saturations : Nat := 0
   neverFreedSteps : Nat := 0
   cycleLeaks : Nat := 0
+  markMts : Nat := 0
+  markPers : Nat := 0
+  markWalks : Nat := 0
+  markStops : Nat := 0
+  markFreezes : Nat := 0
+  markMtDomain : Nat := 0
+  markPerDomain : Nat := 0
+  stepsOnMarked : Nat := 0
   deriving Repr
 
 def Coverage.fields (c : Coverage) : List (String × Nat) :=
@@ -410,7 +563,13 @@ def Coverage.fields (c : Coverage) : List (String × Nat) :=
    ("deletions dropping a shared object twice", c.sharedDrops),
    ("multi-threaded final drops", c.mtFinalDrops), ("saturations", c.saturations),
    ("steps on a never-freed count", c.neverFreedSteps),
-   ("cycles left alive by the drops", c.cycleLeaks)]
+   ("cycles left alive by the drops", c.cycleLeaks), ("mt markings", c.markMts),
+   ("persistent markings", c.markPers), ("markings of several objects", c.markWalks),
+   ("markings stopped at an object they leave", c.markStops),
+   ("counts frozen by lean_mark_mt", c.markFreezes),
+   ("mt markings in MarkMtPre's domain", c.markMtDomain),
+   ("persistent markings in MarkPersistentPre's domain", c.markPerDomain),
+   ("steps on a marked object", c.stepsOnMarked)]
 
 /-- The node indices reachable from `todo` along `children`. -/
 def reachIdx (children : Array (List Nat)) : Nat → List Nat → List Nat → List Nat
@@ -437,8 +596,14 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
   let mut own := cs.own
   -- the model's own record of the references held outside the heap
   let mut extM := cs.ext
+  -- each object's count on the model's side is `run` of the adjustments
+  -- `ops` it received since `base`, its count at the start or as the last
+  -- marking left it; its ideal count, `runIdeal` of them from `ideal0`
+  let mut base := rc0
+  let mut ideal0 : Array (Option Nat) := rc0.map fun r => some (RCModel.refCountNat r)
   let mut ops : Array (List RCModel.Op) := Array.replicate n []
   let mut freed : Array Bool := Array.replicate n false
+  let mut marked : Array Bool := Array.replicate n false
   let mut cov := { cov with cases := cov.cases + 1 }
   let mut errs : List String := []
   -- the objects are well formed; the initial classification
@@ -457,7 +622,9 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       | none => genStep (live.map fun (i, o) => (i, o.1.rc)) ext own
     let what := s!"step {t} {repr st}"
     cov := { cov with steps := cov.steps + 1 }
-    let k := match st with | .inc k _ | .dec k | .cold k | .borrow k _ => k
+    let k := match st with
+      | .inc k _ | .dec k | .cold k | .borrow k _ | .markMt k | .markPer k => k
+    let isMark := st matches .markMt _ | .markPer _
     let a := nodeAddr k
     let (H, S) := nodeHeap live
     let extF := arrFn n ext
@@ -467,6 +634,7 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       break
     let rc := o.1.rc
     if (logicalOf rc).isNone then cov := { cov with neverFreedSteps := cov.neverFreedSteps + 1 }
+    if marked[k]! && !isMark then cov := { cov with stepsOnMarked := cov.stepsOnMarked + 1 }
     -- the package side, and its predicates
     match st with
     | .inc _ n =>
@@ -478,6 +646,8 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       cov := { cov with borrows := cov.borrows + 1 }
       unless borrowedLiveB H [.borrowed, .borrowed] [.obj a, .obj (box 3)] do
         errs := errs ++ [s!"prop: {what}: not BorrowedLive"]
+    | .markMt _ => cov := { cov with markMts := cov.markMts + 1 }
+    | .markPer _ => cov := { cov with markPers := cov.markPers + 1 }
     match st with
     | .dec _ =>
       unless dropPreB (nodeView live) S addrs extF ownF a do
@@ -497,6 +667,7 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       | .inc _ n => (0, n)
       | .dec _ | .cold _ => (1, 0)
       | .borrow _ keep => (0, if keep then 1 else 0)
+      | .markMt _ | .markPer _ => (0, 0)
     -- (and nothing at the borrowed call's boxed scalar, or at null)
     for c in box 3 :: 0 :: addrs do
       let want := if c = a then (cM, pM) else (0, 0)
@@ -506,7 +677,27 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       ext[i]! + ps.produced (nodeAddr i) - ps.consumed (nodeAddr i)
     let own' := (Array.range n).map fun i =>
       own[i]! + ps.produced (nodeAddr i) - ps.consumed (nodeAddr i)
-    if let some e := checkAccounting what live ps.live' extF (arrFn n ext') ps.consumed
+    if isMark then
+      -- a marking: `MarkMt` or `MarkPersistent` (`markMt_of_B`,
+      -- `markPersistent_of_B`), `RCSoundMT` kept, and whether the call is
+      -- in its domain (`markMtPre_of_B`, `markPre_of_B`). It moves counts
+      -- without moving references, so it is no `RCBalanced` step.
+      let P := if st matches .markPer _ then hasRc else isUnshared
+      unless markStepB P H ps.marked do
+        errs := errs ++ [s!"prop: {what}: the marked list {ps.marked} is not a MarkSet"]
+      unless rcSoundMTB H S extF && rcSoundMTB H' S' (arrFn n ext') do
+        errs := errs ++ [s!"prop: {what}: the heap before or after is not RCSoundMT"]
+      if ps.marked.length > 1 then cov := { cov with markWalks := cov.markWalks + 1 }
+      if ps.marked.any fun c => ((H c).map (·.2.refs)).getD [] |>.any (!ps.marked.contains ·) then
+        cov := { cov with markStops := cov.markStops + 1 }
+      if st matches .markMt _ then
+        if markMtPreB H S extF a ps.marked then cov := { cov with markMtDomain := cov.markMtDomain + 1 }
+        if ps.marked.any fun c => ((H' c).map fun p => (logicalOf p.1.rc).isNone).getD false then
+          cov := { cov with markFreezes := cov.markFreezes + 1 }
+      else if markPreB H a ps.marked then
+        cov := { cov with markPerDomain := cov.markPerDomain + 1 }
+      marked := marked.mapIdx fun i b => b || ps.marked.contains (nodeAddr i)
+    else if let some e := checkAccounting what live ps.live' extF (arrFn n ext') ps.consumed
         ps.produced ps.F then
       errs := errs ++ [s!"prop: {e}"]
     unless ps.F.isEmpty do
@@ -526,13 +717,31 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       | .inc _ n => [.inc (USize.ofNat n)]
       | .dec _ | .cold _ => [.dec]
       | .borrow _ keep => if keep then [.inc 1] else []
+      | .markMt _ | .markPer _ => []
     if freed[k]! then errs := errs ++ [s!"lean: {what}: node {k} adjusted after the model freed it"]
-    let ops1 := ops.modify k (· ++ lop)
+    let mut ops1 := ops.modify k (· ++ lop)
     extM := extM.modify k fun e => match st with
       | .inc _ n => e + n
       | .dec _ | .cold _ => e - 1
       | .borrow _ keep => if keep then e + 1 else e
-    let (N, ops2) := leanFrees rc0 cs.children freed ops1
+      | .markMt _ | .markPer _ => e
+    -- a marking rebases each object it visits at the count it leaves:
+    -- `RCModel.markMtRc`, or for `lean_mark_persistent`, which the model
+    -- does not cover, its persistent count 0 (`RCModel.isPersistent`)
+    if isMark then
+      let cur := (Array.range n).map fun i =>
+        if freed[i]! then none else RCModel.run (some base[i]!) ops1[i]!
+      let per := st matches .markPer _
+      let MM := leanMarks cur cs.children (if per then (!RCModel.isPersistent ·) else RCModel.isUnshared) k
+      let pM := (List.range n).filter fun i => ps.marked.contains (nodeAddr i)
+      unless pM.mergeSort (· ≤ ·) == MM.mergeSort (· ≤ ·) do
+        errs := errs ++ [s!"lean: {what}: the package marks {pM}, the model {MM}"]
+      for c in MM do
+        let some v := cur[c]! | pure ()
+        base := base.set! c (if per then 0 else RCModel.markMtRc v)
+        ideal0 := ideal0.set! c (RCModel.runIdeal ideal0[c]! ops1[c]!)
+        ops1 := ops1.set! c []
+    let (N, ops2) := leanFrees base cs.children freed ops1
     -- a freed object's references go to objects the model has not freed
     for d in N do
       for c in cs.children[d]! do
@@ -547,8 +756,8 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
     unless pFreed.mergeSort (· ≤ ·) == N.mergeSort (· ≤ ·) do
       errs := errs ++ [s!"lean: {what}: the package frees {pFreed}, the model {N}"]
     for i in List.range n do
-      let v := RCModel.run (some rc0[i]!) ops[i]!
-      let ideal := RCModel.runIdeal (some (RCModel.refCountNat rc0[i]!)) ops[i]!
+      let v := RCModel.run (some base[i]!) ops[i]!
+      let ideal := RCModel.runIdeal ideal0[i]! ops[i]!
       unless RCModel.tracks v ideal do
         errs := errs ++ [s!"lean: {what}: node {i}: the model's run does not track its ideal"]
       match H' (nodeAddr i), v with
@@ -564,7 +773,7 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
           let refs := indegM i + extM[i]! + cs.slack[i]!
           unless lg == RCModel.refCountNat r && ideal == some lg && lg == refs do
             errs := errs ++ [s!"lean: {what}: node {i} logical {lg}, the model's {RCModel.refCountNat r} (ideal {ideal}), its references {refs}"]
-        else if (logicalOf rc).isSome && i == k then
+        else if (logicalOf rc).isSome && i == k && !isMark then
           cov := { cov with saturations := cov.saturations + 1 }
       | some _, none => errs := errs ++ [s!"lean: {what}: node {i} live, the model frees it"]
       | none, some _ => errs := errs ++ [s!"lean: {what}: node {i} freed, the model keeps it"]
@@ -615,6 +824,13 @@ def witness : Mutation → Case × List Step × String
   -- a root whose child is on a cycle the drop leaves alive
   | .delReach => (mkCase [1, 2, 1] [[1], [2], [1]] [1, 0, 0], [.dec 0],
       "the package frees [0, 1, 2], the model [0]")
+  -- a single-threaded root and its single-threaded child: both shared
+  | .markShallow => (mkCase [1, 1] [[1], []] [1, 0], [.markMt 0], "node 1 count 1, the model -1")
+  -- a count too large to negate above the sticky band: frozen
+  | .markKeep => (mkCase [Layout.intMax] [[]] [1], [.markMt 0],
+      s!"node 0 count {Layout.intMax}, the model {Layout.rcSticky}")
+  -- a count of 2 made persistent
+  | .perNonzero => (mkCase [2] [[]] [2], [.markPer 0], "node 0 count 1, the model 0")
   | .none => (mkCase [1] [[]] [1], [.dec 0], "")
 
 /-- Run the witness of `w` under the mutation `m`: its errors. -/
