@@ -61,7 +61,7 @@ while read -r m steps; do
     mark-shallow) want="node 1 count 1, the model -1" ;;
     mark-keep) want="node 0 count 2147483647, the model -1879048192" ;;
     per-nonzero) want="node 0 count 1, the model 0" ;;
-    mark-extra) want="the package marks the addresses \[4096, 4097\], the model \[4096\]" ;;
+    mark-extra) want="the package marks the addresses \[4096, 4104\], the model \[4096\]" ;;
     *) echo "self-test: no witness for the mutation $m"; exit 1 ;;
   esac
   grep -q "^witness: $m detected: .*$want" <<<"$out" ||

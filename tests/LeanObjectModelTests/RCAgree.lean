@@ -260,7 +260,8 @@ inductive Mutation where
   /-- `lean_mark_persistent` writes a count of 1 rather than 0 -/
   | perNonzero
   /-- `lean_mark_mt` lists an address past its argument's among those it
-  marked, which holds no object, so that no count changes -/
+  marked, which holds no object, apart from every count, so that no
+  count changes and the list still passes `markStepB` -/
   | markExtra
   deriving BEq, Repr, Inhabited
 
@@ -311,7 +312,7 @@ structure PStep where
   /-- a marking's marked addresses -/
   marked : List Nat
 
-def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String PStep := do
+def pStep (m : Mutation) (n : Nat) (live : List (Nat × Obj)) (st : Step) : Except String PStep := do
   let H := (nodeHeap live).1
   let fuel := live.length + 1
   let setAt (k : Nat) (rc : Int) :=
@@ -360,10 +361,11 @@ def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String 
     -- under `markShallow` the argument alone
     let M := if m == .markShallow && st matches .markMt _ then markStart P H (nodeAddr k)
       else markClosure P H fuel (markStart P H (nodeAddr k))
-    let M := if m == .markExtra && st matches .markMt _ then M ++ [nodeAddr k + 1] else M
+    let M := if m == .markExtra && st matches .markMt _ then M ++ [nodeAddr k + 8] else M
     let H' := H.markRc M f
-    -- the heap after as it is: a node it lost is missing, not restored
-    let live' := live.filterMap fun (i, _) => (H' (nodeAddr i)).map (i, ·)
+    -- the heap after as it is, at every node's address: a node it lost is
+    -- missing, not restored, and one it brought back is there
+    let live' := (List.range n).filterMap fun i => (H' (nodeAddr i)).map (i, ·)
     return ⟨live', [], zero, zero, fuel, M⟩
 
 /-- An array indexed by node, as a function on node addresses. -/
@@ -423,8 +425,11 @@ is the heap with the marked list's counts rewritten (`LeanHeap.markRc`),
 for a list `markStepB` makes a `MarkSet`; the bytes are not modelled
 here, and `markWrites_exists` gives a reader for them. -/
 
-/-- The marked list `M` is the contract's: a `MarkSet` (`markSetCheck`),
-its counts' bytes apart. -/
+/-- The checks on a marked list `M`: no duplicates and closed
+(`markSetCheck`), its counts' bytes apart. Alone they do not make `M` a
+`MarkSet` (`[]` passes): with `M` the list `markClosure` computes from
+`markStart`, which gives the root and reachability, they do
+(`markWrites_of_B`'s premise `hM`, which `pStep` meets unmutated). -/
 def markStepB (P : Int → Bool) (H : LeanHeap) (M : List Nat) : Bool :=
   markSetCheck P H M && decide (M.Pairwise fun c d => c + 4 ≤ d ∨ d + 4 ≤ c)
 
@@ -675,7 +680,7 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       unless decRefColdPreB (nodeView live) S addrs extF ownF a do
         errs := errs ++ [s!"prop: {what}: outside DecRefColdPre"]
     | _ => pure ()
-    let r := pStep m live st
+    let r := pStep m n live st
     if let .error e := r then
       errs := errs ++ [s!"prop: {what}: {e}"]
       break
@@ -854,7 +859,7 @@ def witness : Mutation → Case × List Step × String
   | .perNonzero => (mkCase [2] [[]] [2], [.markPer 0], "node 0 count 1, the model 0")
   -- a lone root: its count marked right, and one address more listed
   | .markExtra => (mkCase [1] [[]] [1], [.markMt 0],
-      "the package marks the addresses [4096, 4097], the model [4096]")
+      "the package marks the addresses [4096, 4104], the model [4096]")
   | .none => (mkCase [1] [[]] [1], [.dec 0], "")
 
 /-- Run the witness of `w` under the mutation `m`: its errors. -/
@@ -866,6 +871,8 @@ def runWitness (m w : Mutation) : List String :=
 #guard Mutation.all.all fun (_, w, _) => (runWitness .none w).isEmpty
 #guard Mutation.all.all fun (_, w, _) =>
   (runWitness w w).any fun e => (e.splitOn (witness w).2.2).length > 1
+-- `mark-extra`'s witness fails the marked-set comparison only
+#guard (runWitness .markExtra .markExtra).length == 1
 
 /-- Run `cases` cases from `seed`; the coverage and the first errors. -/
 def runAll (m : Mutation) (seed : UInt64) (cases : Nat) : Coverage × List String := Id.run do
