@@ -29,10 +29,11 @@ sides.
   with `decRef` or `decRefCold`, the deletion `delLoop` gives with its
   survivors at `decN`), on the heap. The heaps before and after are
   checked against `RCSoundMT`, the step against `RCBalanced`, a freeing
-  drop against `Deletion`, a drop against `OwnsRef`'s accounting and
-  `DecRefColdPre`'s count, and a borrowed call against `BorrowedLive`,
-  each by a Boolean check proved to imply the predicate
-  (`LeanObjectModelTests.RCChecks`, `ownsRef_nodes`).
+  drop against `Deletion`, a drop against `DropPre` (`DecRefColdPre` for
+  a cold one, on the view whose allocator blocks are the nodes), and a
+  borrowed call against `BorrowedLive`, each by a Boolean check proved
+  to imply the predicate (`LeanObjectModelTests.RCChecks`,
+  `dropPre_nodes`, `decRefColdPre_nodes`).
 - *Lean's model*: each object's count, from its initial `m_rc`, runs the
   `Op`s it has received under `RCModel.run`: an increment's `.inc n`, a
   drop's `.dec` (on `lean_dec_ref_cold`'s domain, `rc == 1` or negative,
@@ -47,9 +48,11 @@ They must agree after every step: the same objects freed; each live
 object's count the same `m_rc`; `rcKind`'s class the model's
 (`RCModelTest.kindAgrees`); and where the count is tracked, the
 package's logical count, the model's `refCountNat` and its `runIdeal`
-equal, and equal to the object's references in the heap and outside it
-plus the slack it was generated with. The model's own `tracks` holds
-throughout.
+equal, and equal to the object's references plus the slack it was
+generated with. Those references are the model side's own: from the
+objects the model keeps (the generator's references) and outside the
+heap (as the steps took and dropped them), which must also be the
+package's `ext`. The model's own `tracks` holds throughout.
 
 `tests/RCAgree.lean` is the executable; `--mutate` runs the package side
 with a mutated primitive, which the agreement must report
@@ -151,14 +154,19 @@ def genCase : Gen Case := do
     slack := slack.push (match logicalOf rc with | some m => m - base | none => 0)
     let fs := children[i]!.map nodeAddr
     let shape ← below 6
+    let ctor (ws : List Nat) : Obj :=
+      (⟨rc, align8 (Layout.ctorObjsOff + 8 * ws.length), ws.length, 0⟩, .ctor ws [])
     let o : Obj :=
-      if shape == 0 then (⟨rc, 0, Layout.tagArray, Layout.tagArray⟩, .array fs.length fs)
+      if shape == 0 then (⟨rc, 0, 0, Layout.tagArray⟩, .array (fs.length + 1) fs)
+      -- a thunk: forced (`m_value`, null `m_closure`), unforced (null
+      -- `m_value`, `m_closure`), or both slots set
+      else if shape == 1 && fs.length == 1 then
+        (⟨rc, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 (if rc % 2 == 0 then fs ++ [0] else 0 :: fs))
       else if shape == 1 && fs.length == 2 then
-        (⟨rc, 0, 0, Layout.tagThunk⟩, .sealed .thunk 24 fs)
-      else if shape == 2 then
-        -- a boxed scalar among the fields, which is no reference
-        (⟨rc, 0, fs.length + 1, 0⟩, .ctor (box 3 :: fs) [])
-      else (⟨rc, 0, fs.length, 0⟩, .ctor fs [])
+        (⟨rc, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 fs)
+      -- a boxed scalar among the fields, which is no reference
+      else if shape == 2 then ctor (box 3 :: fs)
+      else ctor fs
     objs := objs.push o
   return ⟨objs, children, ext, own, slack⟩
 
@@ -173,8 +181,8 @@ inductive Step where
   deriving Repr, BEq
 
 def incAmounts : List Nat :=
-  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 0xffff, 0x10000, 0x10001, 0x7fffffff,
-   0x80000000, 0xffffffff]
+  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 0xffff, 0x10000, 0x10001, 0x7fffffff,
+   0x80000000, 0xffffffff, 0x100000000, 0x100000001]
 
 /-- A step on the live nodes `live` (index, count), from the references
 `own`: a drop only of an owned reference, a cold one only on
@@ -219,9 +227,12 @@ inductive Mutation where
   | delReach
   deriving BEq, Repr, Inhabited
 
-def Mutation.all : List (String × Mutation) :=
-  [("cold-sticky", .coldSticky), ("mt-dec", .mtDec), ("inc-wrap", .incWrap),
-   ("del-skip", .delSkip), ("del-dedup", .delDedup), ("del-reach", .delReach)]
+/-- The mutations, each with the steps (a regular expression on the
+step's name) on which its disagreement must be reported. -/
+def Mutation.all : List (String × Mutation × String) :=
+  [("cold-sticky", .coldSticky, "cold"), ("mt-dec", .mtDec, "dec"), ("inc-wrap", .incWrap, "inc"),
+   ("del-skip", .delSkip, "dec|cold"), ("del-dedup", .delDedup, "dec|cold"),
+   ("del-reach", .delReach, "dec|cold")]
 
 def pIncRefN (m : Mutation) (rc : Int) (n : Nat) : Int :=
   if m == .incWrap && n > Layout.rcIncMax && 0 < rc then wrap32 (rc + n) else incRefN rc n
@@ -233,9 +244,7 @@ def pDecRefCold (m : Mutation) (rc : Int) : Option Int :=
 
 def pDecRef (m : Mutation) (rc : Int) : Option Int :=
   if m == .mtDec && rc < -1 && Layout.rcStickyDrop < rc then some (rc - 1)
-  else if 1 < rc then some (rc - 1)
-  else if rc ≠ 0 then pDecRefCold m rc
-  else some rc
+  else decRef rc
 
 /-- The nodes reachable from `a`, in a breadth-first order. -/
 def reach (H : LeanHeap) : Nat → List Nat → List Nat → List Nat
@@ -281,7 +290,8 @@ def pStep (m : Mutation) (live : List (Nat × Obj)) (st : Step) : Except String 
     | none =>
       let a := nodeAddr k
       let cnt₀ : Nat → Int := fun c => ((H c).map (·.1.rc)).getD 0
-      let some F := (if m == .delReach then some (reach H fuel [] [a])
+      let some F := (if m == .delReach then
+          some (reach H ((live.map fun p => p.2.2.refs.length).sum + fuel) [] [a])
         else delLoop H fuel cnt₀ a []) | throw "no deletion"
       let drops (c : Nat) : Nat :=
         if m == .delDedup then
@@ -308,12 +318,23 @@ theorem arrFn_zero {n : Nat} {arr : Array Nat} {a : Nat}
     exact h (List.mem_map.2 ⟨x, hx, by simpa using hxa⟩)
   simp [arrFn, this]
 
-/-- `ownsRefB` over the nodes is `OwnsRef`. -/
-theorem ownsRef_nodes {H : LeanHeap} {S : List Nat} {n : Nat} {ext : Nat → Nat}
-    {own : Array Nat} {p : Nat} (hS : Support H S)
-    (h : ownsRefB H S ((List.range n).map nodeAddr) ext (arrFn n own) p = true) :
-    OwnsRef (AllocView.ofHeap H) ext (arrFn n own) p :=
-  ownsRef_of_B (V := AllocView.ofHeap H) hS (fun _ hq => arrFn_zero hq) h
+/-- The view of the live nodes: each an allocator block of its extent. -/
+def nodeView (live : List (Nat × Obj)) : AllocView :=
+  ⟨(nodeHeap live).1, [], live.map fun (i, o) => (nodeAddr i, o.extent)⟩
+
+/-- `dropPreB` over the nodes is `DropPre`. -/
+theorem dropPre_nodes {V : AllocView} {S : List Nat} {n : Nat} {ext : Nat → Nat}
+    {own : Array Nat} {p : Nat} (hS : Support V.heap S)
+    (h : dropPreB V S ((List.range n).map nodeAddr) ext (arrFn n own) p = true) :
+    DropPre ext (arrFn n own) p V :=
+  dropPre_of_B hS (fun _ hq => arrFn_zero hq) h
+
+/-- `decRefColdPreB` over the nodes is `DecRefColdPre`. -/
+theorem decRefColdPre_nodes {V : AllocView} {S : List Nat} {n : Nat} {ext : Nat → Nat}
+    {own : Array Nat} {p : Nat} (hS : Support V.heap S)
+    (h : decRefColdPreB V S ((List.range n).map nodeAddr) ext (arrFn n own) p = true) :
+    DecRefColdPre ext (arrFn n own) p V :=
+  decRefColdPre_of_B hS (fun _ hq => arrFn_zero hq) h
 
 /-! ## Lean's model -/
 
@@ -390,12 +411,15 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
   let mut live : List (Nat × Obj) := (List.range n).zip cs.objs.toList
   let mut ext := cs.ext
   let mut own := cs.own
+  -- the model's own record of the references held outside the heap
+  let mut extM := cs.ext
   let mut ops : Array (List RCModel.Op) := Array.replicate n []
   let mut freed : Array Bool := Array.replicate n false
   let mut cov := { cov with cases := cov.cases + 1 }
   let mut errs : List String := []
-  -- the initial classification
+  -- the objects are well formed; the initial classification
   for i in List.range n do
+    unless decide cs.objs[i]!.WF do errs := errs ++ [s!"gen: node {i} is not Obj.WF"]
     unless RCModelTest.kindAgrees rc0[i]! do
       errs := errs ++ [s!"lean: node {i}'s count {rc0[i]!} classified unlike the model"]
   for t in List.range nsteps do
@@ -419,16 +443,18 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
       cov := { cov with incs := cov.incs + 1 }
       if n > Layout.rcIncMax then cov := { cov with hugeIncs := cov.hugeIncs + 1 }
     | .dec _ => cov := { cov with decs := cov.decs + 1 }
-    | .cold _ =>
-      cov := { cov with colds := cov.colds + 1 }
-      unless rc == 1 || rc < 0 do errs := errs ++ [s!"prop: {what}: outside DecRefColdPre"]
+    | .cold _ => cov := { cov with colds := cov.colds + 1 }
     | .borrow _ _ =>
       cov := { cov with borrows := cov.borrows + 1 }
       unless borrowedLiveB H [.borrowed, .borrowed] [.obj a, .obj (box 3)] do
         errs := errs ++ [s!"prop: {what}: not BorrowedLive"]
     match st with
-    | .dec _ | .cold _ =>
-      unless ownsRefB H S addrs extF ownF a do errs := errs ++ [s!"prop: {what}: not OwnsRef"]
+    | .dec _ =>
+      unless dropPreB (nodeView live) S addrs extF ownF a do
+        errs := errs ++ [s!"prop: {what}: outside DropPre"]
+    | .cold _ =>
+      unless decRefColdPreB (nodeView live) S addrs extF ownF a do
+        errs := errs ++ [s!"prop: {what}: outside DecRefColdPre"]
     | _ => pure ()
     let r := pStep m live st
     if let .error e := r then
@@ -458,6 +484,10 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
       | .borrow _ keep => if keep then [.inc 1] else []
     if freed[k]! then errs := errs ++ [s!"lean: {what}: node {k} adjusted after the model freed it"]
     let ops1 := ops.modify k (· ++ lop)
+    extM := extM.modify k fun e => match st with
+      | .inc _ n => e + n
+      | .dec _ | .cold _ => e - 1
+      | .borrow _ keep => if keep then e + 1 else e
     let (N, ops2) := leanFrees rc0 cs.children freed ops1
     -- a freed object's references go to objects the model has not freed
     for d in N do
@@ -466,6 +496,9 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
           errs := errs ++ [s!"lean: {what}: node {d} drops node {c}, which the model freed"]
     ops := ops2
     freed := freed.mapIdx fun i b => b || N.contains i
+    -- the references to each object from the objects the model keeps
+    let indegM (c : Nat) : Nat :=
+      ((List.range n).filter (!freed[·]!) |>.map fun d => cs.children[d]!.count c).sum
     let pFreed := ((List.range n).filter fun i => ps.F.contains (nodeAddr i))
     unless pFreed.mergeSort (· ≤ ·) == N.mergeSort (· ≤ ·) do
       errs := errs ++ [s!"lean: {what}: the package frees {pFreed}, the model {N}"]
@@ -482,13 +515,15 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
         unless RCModelTest.kindAgrees r do
           errs := errs ++ [s!"lean: {what}: node {i}'s count {r} classified unlike the model"]
         if let some lg := logicalOf p.1.rc then
-          let refs := edgesFrom H' S' (nodeAddr i) + ext'[i]! + cs.slack[i]!
+          let refs := indegM i + extM[i]! + cs.slack[i]!
           unless lg == RCModel.refCountNat r && ideal == some lg && lg == refs do
             errs := errs ++ [s!"lean: {what}: node {i} logical {lg}, the model's {RCModel.refCountNat r} (ideal {ideal}), its references {refs}"]
         else if (logicalOf rc).isSome && i == k then
           cov := { cov with saturations := cov.saturations + 1 }
       | some _, none => errs := errs ++ [s!"lean: {what}: node {i} live, the model frees it"]
       | none, some _ => errs := errs ++ [s!"lean: {what}: node {i} freed, the model keeps it"]
+      if !freed[i]! && ext'[i]! != extM[i]! then
+        errs := errs ++ [s!"lean: {what}: node {i} held {ext'[i]!} times outside the heap, by the steps {extM[i]!}"]
     -- a cycle the drops left alive: the drop of the last outside
     -- reference to an object on a cycle with a tracked count leaves it live
     if (st matches .dec _ | .cold _) && ext'[k]! == 0 && onCycle cs.children k &&

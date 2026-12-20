@@ -115,7 +115,8 @@ def counts : List Int32 :=
 
 /-- Increments at and next to the chunk size, and a few large ones. -/
 def incs : List Nat :=
-  [0, 1, 2, 0xffff, 0x10000, 0x10001, 0x20000, 0x7fffffff, 0x80000000, 0xffffffff, 0x123456]
+  [0, 1, 2, 0xffff, 0x10000, 0x10001, 0x20000, 0x7fffffff, 0x80000000, 0xffffffff, 0x123456,
+   0x100000000, 0x100000001]
 
 def incAgrees (rc : Int32) (n : Nat) : Bool :=
   LeanObjectModel.incRefN rc.toInt n == (RCModel.incRefN rc (USize.ofNat n)).toInt

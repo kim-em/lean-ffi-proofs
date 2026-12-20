@@ -13,8 +13,9 @@ check of `LeanObjectModelTests.RCAgree` on `N` generated cases (default
 disagreement, and if some feature (frees, sharing, cycles, saturation,
 sticky counts, borrowed calls ...) was never exercised. With
 `--mutate NAME` the package side runs a mutated primitive, and the run
-must fail with a disagreement with Lean's model (`lean:`), which
-`scripts/check.sh` checks for each of `--list-mutations`.
+must fail with a disagreement with Lean's model (`lean:`) on a step of
+the kinds `--list-mutations` gives for it, which `scripts/check.sh`
+checks for each.
 -/
 
 open RCAgree
@@ -28,7 +29,7 @@ def parseArgs : List String → Option (Nat × UInt64 × Option String)
 
 def main (args : List String) : IO UInt32 := do
   if args == ["--list-mutations"] then
-    for (n, _) in Mutation.all do IO.println n
+    for (n, _, steps) in Mutation.all do IO.println s!"{n} {steps}"
     return 0
   let some (cases, seed, mname) := parseArgs args
     | IO.eprintln "usage: rcagree [--cases N] [--seed S] [--mutate NAME] | --list-mutations"
@@ -36,7 +37,7 @@ def main (args : List String) : IO UInt32 := do
   let m ← match mname with
     | none => pure Mutation.none
     | some n => match Mutation.all.lookup n with
-      | some m => pure m
+      | some (m, _) => pure m
       | none => do IO.eprintln s!"rcagree: no mutation {n}"; return 2
   let (cov, errs) := runAll m (if seed == 0 then 1 else seed) cases
   for e in errs do IO.println e

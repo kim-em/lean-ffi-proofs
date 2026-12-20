@@ -139,33 +139,44 @@ and its exit are on main.
       `scripts/check.sh`). `RCModel.lean` copies verbatim the model's
       count functions, classification, `refCount`, `run`, `runIdeal`
       and `tracks` (`tests/verif/Verif/runtime/RC.lean` at
-      v4.38.0-rc1), and checks `rcKind` against its classification at
-      every threshold. `rcagree` generates 4000 heaps (sharing, cycles
-      and self-loops; single- and multi-threaded, persistent, sticky
+      v4.38.0-rc1). It checks `rcKind` against that classification at
+      every threshold. `rcagree` generates 4000 well-formed heaps:
+      sharing, cycles and self-loops; constructors, arrays and thunks
+      with null slots; single- and multi-threaded, persistent, sticky
       band, frozen and overflowed counts, and counts next to `INT_MAX`
-      and the drop threshold) with external references, some borrowed,
-      and runs about 60000 steps of `lean_inc_ref_n`, `lean_dec_ref`,
-      `lean_dec_ref_cold` and borrowed calls. Each step runs as the
-      contracts give it (`IncRefN`, `DropBy`, `delLoop` and `decN`), and
-      is checked against `RCSoundMT`, `RCBalanced`, `Deletion`,
-      `OwnsRef`'s accounting, `DecRefColdPre`'s count and `BorrowedLive`.
-      Each check is Boolean, proved to imply its predicate. The same step
-      also runs per object under the model's `run`. A freed object
-      drops one reference to each of its children, iterated to the
-      least fixpoint, which uses none of the package's deletion
-      definitions. The two must agree on the freed set and on every live
-      count. Where a count is tracked, the package's logical count, the
-      model's `refCountNat` and its `runIdeal` must be equal, and equal
-      to the object's references plus its generated slack. The model's
-      `tracks` must hold. Each of six mutated primitives (no sticky test
-      in `lean_dec_ref_cold`, a decrementing multi-threaded drop, no
-      saturation in `lean_inc_ref_huge_n`, and deletions that skip a
-      drop, drop a shared child once, or free all the root reaches) must
-      produce a disagreement. The model has no heap, no `lean_mark_mt`
-      contract here to compare its `markMtRc` with, and no
-      concurrency. So the agreement covers counts and the deletion rule.
-      It covers neither bytes (`RcUpdate`, `DeletionBytes`, which the
-      contract fixtures check against the runtime) nor interleavings.
+      and the drop threshold. Each has external references, some of
+      them borrowed. On them it runs about 62000 steps of
+      `lean_inc_ref_n` (amounts past `UINT32_MAX`), `lean_dec_ref`,
+      `lean_dec_ref_cold` and borrowed calls.
+      - Each step runs as the contracts give it (`IncRefN`, `DropBy`,
+        `delLoop` and `decN`). It is checked against `RCSoundMT`,
+        `RCBalanced`, `Deletion`, `DropPre` or `DecRefColdPre` (on a
+        view whose allocator blocks are the nodes) and `BorrowedLive`.
+        Each check is Boolean, proved to imply its predicate.
+      - The same step also runs per object under the model's `run`. A
+        freed object drops one reference to each of its children,
+        iterated to the least fixpoint. That lift uses none of the
+        package's deletion definitions.
+      - The two must agree on the freed set and on every live count.
+        Where a count is tracked, the package's logical count, the
+        model's `refCountNat` and its `runIdeal` must be equal. They
+        must also equal the object's references plus its generated
+        slack, with the references counted on the model side: from the
+        objects the model keeps, and from outside the heap as the steps
+        took and dropped them. The package's `ext` must match the
+        latter. The model's `tracks` must hold.
+      - Six mutated primitives must each produce a disagreement on a
+        step of the kind it mutates. They are: no sticky test in
+        `lean_dec_ref_cold`; a decrementing multi-threaded drop; no
+        saturation in `lean_inc_ref_huge_n`; and deletions that skip a
+        drop, drop a shared child once, or free all the root reaches.
+      - Not covered. The model has no heap, and this package has no
+        `lean_mark_mt` contract to compare the model's `markMtRc` with.
+        The pinned file is sequential: its prose announces a section on
+        interleavings, but the file has none. So the agreement covers
+        counts and the deletion rule. It covers neither bytes
+        (`RcUpdate`, `DeletionBytes`, which the contract fixtures check
+        against the runtime) nor interleavings.
   - Gaps:
     - the exit ("contract fixtures pass") waits on the next item;
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size

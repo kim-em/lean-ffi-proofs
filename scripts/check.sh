@@ -38,13 +38,15 @@ echo "self-test: the axiom check rejects every probe"
 lake build rcagree
 lake exe rcagree
 nmut=0
-for m in $(lake exe rcagree --list-mutations); do
+mutations=$(lake exe rcagree --list-mutations)
+while read -r m steps; do
   if out=$(lake exe rcagree --mutate "$m"); then
     echo "self-test: rcagree accepted the mutation $m"; exit 1
   fi
-  grep -q '^lean:' <<<"$out" || { echo "self-test: the mutation $m disagreed with no model count"; echo "$out"; exit 1; }
+  grep -Eq "^lean: step [0-9]+ RCAgree\.Step\.($steps) " <<<"$out" ||
+    { echo "self-test: the mutation $m disagreed with the model on no $steps step"; echo "$out"; exit 1; }
   nmut=$((nmut + 1))
-done
+done <<<"$mutations"
 [ "$nmut" -gt 0 ] || { echo "self-test: rcagree lists no mutations"; exit 1; }
 echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations"
 scripts/fixtures.sh

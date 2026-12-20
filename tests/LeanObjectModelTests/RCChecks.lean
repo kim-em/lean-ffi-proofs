@@ -7,10 +7,11 @@ import LeanObjectModel
 /-!
 # Boolean checks of the RC predicates
 
-Boolean forms of `RCSoundMT`, `RCBalanced`, `Deletion`, `OwnsRef`'s
-counting part and `BorrowedLive` on finite heaps, each proved to imply
-the predicate (`rcSoundMT_of_B`, `rcBalanced_of_B`, `deletion_of_B`,
-`ownsRef_of_B`, `borrowedLive_of_B`), so that a check that passes them
+Boolean forms of `RCSoundMT`, `RCBalanced`, `Deletion`, `OwnsRef`,
+`DropPre`, `DecRefColdPre` and `BorrowedLive` on finite heaps, each
+proved to imply the predicate (`rcSoundMT_of_B`, `rcBalanced_of_B`,
+`deletion_of_B`, `ownsRef_of_B`, `dropPre_of_B`, `decRefColdPre_of_B`,
+`borrowedLive_of_B`), so that a check that passes them
 has checked the predicates themselves. The contract check
 (`tests/ContractCheck.lean`) runs them on the runtime's heaps, and the
 agreement check with Lean's RC model (`tests/RCAgree.lean`) on generated
@@ -232,6 +233,65 @@ theorem ownsRef_of_B {V : AllocView} {S Q : List Nat} {ext own : Nat → Nat} {p
   by_cases hm : q ∈ Q
   · exact hq q hm
   · simp [hQ q hm]
+
+/-- `AllocBacked`. -/
+def allocBackedB (V : AllocView) (c : Nat) (o : Obj) : Bool :=
+  match o.2 with
+  | .ctor .. | .sealed .thunk .. | .sealed .ref .. => V.blocks.any (·.1 == c)
+  | _ => V.blocks.contains (c, o.extent)
+
+theorem allocBacked_of_B {V : AllocView} {c : Nat} {o : Obj} (h : allocBackedB V c o = true) :
+    AllocBacked V c o := by
+  obtain ⟨hd, b⟩ := o
+  unfold allocBackedB at h
+  unfold AllocBacked
+  cases b with
+  | sealed k size fs =>
+    cases k <;> simp_all [List.any_eq_true]
+  | _ => simp_all [List.any_eq_true]
+
+/-- `DropPre` over the support `S` of the heap and the addresses `Q`
+outside which `own` is zero: every object of `S`, not only those the
+root reaches, with a tracked count is allocator-backed, packable and not
+a task. -/
+def dropPreB (V : AllocView) (S Q : List Nat) (ext own : Nat → Nat) (a : Nat) : Bool :=
+  ownsRefB V.heap S Q ext own a && (V.heap a).isSome &&
+  S.all fun c => match V.heap c with
+    | some o => !(rcKind o.1.rc).logical.isSome ||
+      (allocBackedB V c o && decide (c < 2 ^ 48) && match o.2 with
+        | .sealed .task _ _ => false
+        | _ => true)
+    | none => true
+
+theorem dropPre_of_B {V : AllocView} {S Q : List Nat} {ext own : Nat → Nat} {a : Nat}
+    (hS : Support V.heap S) (hQ : ∀ q, q ∉ Q → own q = 0)
+    (h : dropPreB V S Q ext own a = true) : DropPre ext own a V := by
+  simp only [dropPreB, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨ho, hl⟩, hall⟩ := h
+  refine ⟨ownsRef_of_B hS hQ ho, hl, fun c _ o hc ht => ?_⟩
+  have := hall c (hS.2 c (by simp [hc]))
+  simp only [hc, ht, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at this
+  obtain ⟨⟨hb, hp⟩, htask⟩ := this
+  refine ⟨allocBacked_of_B hb, hp, fun size fs he => ?_⟩
+  simp [he] at htask
+
+/-- `DecRefColdPre`. -/
+def decRefColdPreB (V : AllocView) (S Q : List Nat) (ext own : Nat → Nat) (a : Nat) : Bool :=
+  dropPreB V S Q ext own a && match V.heap a with
+    | some o => o.1.rc == 1 || decide (o.1.rc < 0)
+    | none => false
+
+theorem decRefColdPre_of_B {V : AllocView} {S Q : List Nat} {ext own : Nat → Nat} {a : Nat}
+    (hS : Support V.heap S) (hQ : ∀ q, q ∉ Q → own q = 0)
+    (h : decRefColdPreB V S Q ext own a = true) : DecRefColdPre ext own a V := by
+  simp only [decRefColdPreB, Bool.and_eq_true] at h
+  obtain ⟨hd, hc⟩ := h
+  refine ⟨dropPre_of_B hS hQ hd, ?_⟩
+  cases ha : V.heap a with
+  | none => simp [ha] at hc
+  | some o =>
+    simp only [ha, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    exact ⟨o, rfl, hc⟩
 
 /-- `BorrowedLive`: each borrowed object argument is a scalar or live. -/
 def borrowedLiveB (H : LeanHeap) (own : List Own) (args : List AbiVal) : Bool :=
