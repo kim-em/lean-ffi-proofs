@@ -279,8 +279,9 @@ and its exit are on main.
     - ownership transfers that write no count.
 
     The exit waits on the last two. `GlobalInv` gives each its ledger
-    entry, but `DropPre` still states its counts as `RCSoundMT`, a
-    lower bound that does not account for the ledger. The exit itself, `xorInto` in C, is
+    entry, and `DropPreGlobal` restates a drop's domain over it;
+    `DropPre` still states its counts as `RCSoundMT`, a lower bound that
+    does not account for the ledger. The exit itself, `xorInto` in C, is
     kim-em/lean-c-ffi-proofs's.
 - **Milestone 5:**
   - On main:
@@ -468,6 +469,37 @@ and its exit are on main.
     holdings, deletion list) per step, and does not carry it from one
     step to the next; safe publication (`SafelyPublished`) is a
     premise, to be derived in kim-em/lean-c-ffi-proofs.
+  - A drop's domain over the global invariant
+    (`LeanObjectModel/DropGlobal.lean`, `DropPreGlobal`: the invariant,
+    the dropping invocation's references among the threads',
+    `DropLedgerOK`, no ledger entry about an object whose count the drop
+    can exhaust (`DropExhausts`, the worklist's count check closed over
+    what it could free) but a `stale` edge from one it cannot, a premise
+    on the other threads, `DropLayout`, `DropBodies` (what it can free
+    encoded, whole body, in the bytes), `DropCounts` (the counts it
+    reads in the bytes), `DropBlocks` (the blocks it can free valid),
+    `DropBlocksSole` (each the only size recorded at its address and
+    apart from every other block), and, as conservatively as `DropPre`,
+    no task or external object among what it reaches): the drop as one
+    step keeps `GlobalInv`, frees only objects whose global count it
+    takes to zero (held by no other thread, every survivor's edge to
+    them `stale`, `Unreferenced` after), and a value a thread still
+    holds whose graph has no `stale` source is read from the bytes after
+    it, given a consistent view of the whole heap before it
+    (`AllocView.WF`, which a state with another thread's `stale` slot to
+    a freed object lacks) (`DropPreGlobal.decRef`,
+    `DropPreGlobal.freed`, `DropPreGlobal.valueAt`). With an empty
+    ledger and nothing being deleted it gives `DropPre`
+    (`DropPreGlobal.toDropPre_nil`), and every `DropPre` state of a
+    consistent view whose `ext` holds nothing at an address without an
+    object is a `DropPreGlobal` state, the slack added to the holdings
+    and only `skippedInc` entries on sticky counts in its ledger
+    (`DropPre.toDropPreGlobal`, an accounting completion, not a
+    derivation for an existing caller's threads). Non-vacuity with a
+    copy paused mid-transfer on a child the drop decrements, which
+    `DropPre` rejects, and contract fixtures of drops on graphs
+    `lean_mark_mt` shared, checking which objects are freed and the
+    survivors' counts.
 
     Missing:
     - for the global invariant: `lean_mark_mt` outside its count domain
@@ -535,8 +567,12 @@ and its exit are on main.
   between threads on the objects it bounds. The global invariant
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when
   nothing is being deleted and no entry lowers a tracked count
-  (`GlobalCount.rcSoundMT`); the drop contract's domain is not yet
-  restated over `GlobalInv`.
+  (`GlobalCount.rcSoundMT`). The drop's domain is restated over
+  `GlobalInv` (`DropPreGlobal`); the other domains that assume
+  `RCSoundMT` (the frees' `FreeRight`, the copies, `ensure_exclusive`,
+  the big-number and closure contracts) are not, and `DropLedgerOK`,
+  like `commitDec_final`'s hypotheses, is a premise on the other
+  threads, not derived from a per-thread account of the ledger.
 
 ## Waiting on
 
