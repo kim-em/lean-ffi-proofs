@@ -3,13 +3,9 @@
 PLAN.md, *The trust story*, gives the design. This file lists each
 trusted definition that exists so far, with its evidence. The C side's
 trusted inputs (the frozen units, the header lock, the frozen `lean.h`
-and the statement's definitions) are listed in kim-em/lean-c-ffi-proofs's
-trust document; they moved there with the `c` package. Until that
-repository publishes it, the frozen units, the header lock and the
-frozen `lean.h` are in this file's pre-split copy, at commit 653b64a,
-and the statement's definitions (`LeanFnSpec`, `LeanCImplements`,
-`LeanEnv`) in the pre-split `PLAN.md`'s *The statement* (and in closed
-PR #31's draft of this file). Changes to this
+and the statement's definitions) are listed in [lean-c-ffi-proofs's
+TRUST.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/TRUST.md); they moved there with the `c` package. This
+file's pre-split text is at commit 653b64a, as history. Changes to this
 file, and to the definitions it lists, wait for the human
 (`needs-human-review`).
 
@@ -116,5 +112,6 @@ file, and to the definitions it lists, wait for the human
 
 `verified_extern` uses these definitions, through
 kim-em/lean-c-ffi-proofs, at a `clang` level and an `lvcc` level; that
-repository's plan and trust document state what each level adds. The
+repository's [PLAN.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/PLAN.md) and [TRUST.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/TRUST.md) state what
+each level adds. The
 rows of *Trusted definitions* hold at both.

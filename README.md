@@ -14,7 +14,10 @@ Lean core and `Std`:
 
 **The split.** This repository was kim-em/lean-ffi-proofs. Its `core` package is now this
 repository. The `c` package (`LeanEnv`, the `lean.h` specification library and `LeanCImplements`)
-moved to [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs), which depends on this
+moved to [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs)
+([PLAN.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/PLAN.md),
+[STATUS.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/STATUS.md),
+[TRUST.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/TRUST.md)), which depends on this
 repository. The names changed with the split: the package `leanffi_core` is now `lean_object_model`,
 the library `LeanFFICore` is now `LeanObjectModel`, and the namespace `LeanFFI` is now
 `LeanObjectModel`. `scripts/rename-from-leanffi.sed` renames downstream code (GNU sed:
@@ -25,8 +28,8 @@ what to change by hand: re-pin the Lake `require` to a revision with the split, 
 script has renamed the manifests, run `lake update lean_object_model` in each workspace that uses
 the dependency, in dependency order: the root first, then each nested workspace after every
 workspace it inherits from. Skip workspaces that do not use it; one that inherits it but whose
-manifest has no entry for it yet, or has no manifest, takes a plain `lake update` instead. Keep the script out of
-its own file list (the header's command excludes it).
+manifest has no entry for it yet, or has no manifest, takes a plain `lake update` instead. Keep the
+script out of its own file list (the header's command excludes it).
 
 **Status.** No milestone is complete yet; [STATUS.md](STATUS.md) has
 the details.
@@ -225,8 +228,8 @@ write `p.toNat ⇝[memReader m] b`.
 
 ## Stating and proving `LeanCImplements`
 
-This moved to [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs) with the `c`
-package.
+This moved to lean-c-ffi-proofs with the `c` package: see its [README.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/README.md) and
+[PLAN.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/PLAN.md).
 
 Sibling repositories:
 - [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs): the C side, `LeanEnv`, the

@@ -8,11 +8,17 @@ the C fixtures, and the `bridge/` drafts) now lives in
 kim-em/lean-c-ffi-proofs, which depends on this repository. This
 repository has no C dependency, and CI checks that its Lake manifest
 lists no packages. The sections of this plan that were about `c` have
-moved there; each place they stood says so. Until kim-em/lean-c-ffi-proofs
-publishes its own plan, status and trust document, the moved text is in
-the pre-split copies of this repository's files at commit 653b64a:
-<https://github.com/kim-em/lean-object-model/blob/653b64a/PLAN.md>,
-`STATUS.md` and `docs/TRUST.md`.
+moved to [lean-c-ffi-proofs's PLAN.md][cplan]; each place they stood
+says so. That repository's [STATUS.md][cstatus], [TRUST.md][ctrust] and
+[README.md][creadme] hold the C side's status, trusted inputs and usage.
+The pre-split text of this repository's files is at commit 653b64a, as
+history ([PLAN.md at 653b64a][oldplan]).
+
+[cplan]: https://github.com/kim-em/lean-c-ffi-proofs/blob/main/PLAN.md
+[cstatus]: https://github.com/kim-em/lean-c-ffi-proofs/blob/main/STATUS.md
+[ctrust]: https://github.com/kim-em/lean-c-ffi-proofs/blob/main/TRUST.md
+[creadme]: https://github.com/kim-em/lean-c-ffi-proofs/blob/main/README.md
+[oldplan]: https://github.com/kim-em/lean-object-model/blob/653b64a/PLAN.md
 
 ## Goal
 
@@ -162,7 +168,7 @@ runtime contracts.
 | from milestone 5, for totality of concurrent calls: the invocation's thread is scheduled fairly and the runtime makes progress (without it, the concurrent guarantee is safety and correctness on return) | a premise stated to users |
 | `LEAN_ABORT_ON_NONLINEAR` is unset in the environment, since the runtime reads it with `getenv` and then panics on copying a linear-marked array | a condition of the guarantee, stated to users |
 
-*Moved to kim-em/lean-c-ffi-proofs:* the rows about the frontend's
+*Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the rows about the frontend's
 layout of `lean.h` and about `LeanEnv.topLevel`, the *Guarantee levels*
 table, the image-level premises of `toImage`, and the stack-exhaustion
 outcome (a witnessed fault is a permitted outcome, which a stack-bound
@@ -339,7 +345,8 @@ This is the package that was `core`.
 
 ## Moved: the `c` package
 
-The section on the `c` package moved to kim-em/lean-c-ffi-proofs: the
+The section on the `c` package moved to [lean-c-ffi-proofs's
+PLAN.md][cplan] (*The packages*, `c`): the
 layouts proved from `lean.h` (with the header profile, the header lock
 and the header providers), `DecodesC`, the runtime contracts as a
 contract library for `lean.h` (`LeanEnv.contracts`; the contracts
@@ -410,7 +417,7 @@ milestone named.
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
 
-*Moved to kim-em/lean-c-ffi-proofs:* the two milestone 2 items on the
+*Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the two milestone 2 items on the
 intake test.
 
 ## Testing
@@ -435,7 +442,7 @@ intake test.
 - **Non-vacuity** theorems for the representations and the contracts
   (*The package*).
 
-*Moved to kim-em/lean-c-ffi-proofs:* non-vacuity of `LeanEnv` and of
+*Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* non-vacuity of `LeanEnv` and of
 each `LeanCImplements` example, and the C examples under `examples/`.
 
 ## Coordination
@@ -450,7 +457,7 @@ each `LeanCImplements` example, and the C examples under `examples/`.
   `cross-repo`, with the exact interface and the milestone it blocks.
   Keep `STATUS.md` with the same headings.
 
-*Moved to kim-em/lean-c-ffi-proofs:* the producers (`lean-c-frontend`
+*Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the producers (`lean-c-frontend`
 milestone 16 and `lean-verified-c-compiler` milestone 14 and the rest),
 the order of the `c` parts' work, and the expected-dependencies table,
 all of whose rows are about the C side.
@@ -465,7 +472,7 @@ Phases are those of the four-repository plan, shared with
    - The package, CI, `docs/TRUST.md`, `docs/SOURCES.md`, `STATUS.md`.
    - `core`: `Own`, the scalar `LeanRepr` instances, and the empty heap
      facts a scalar call needs.
-   - *Moved to kim-em/lean-c-ffi-proofs:* the `c` part (`LeanEnv`,
+   - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the `c` part (`LeanEnv`,
      `LeanCImplements` for full-domain scalar signatures, `LeanFnSpec.of`,
      `link` and `transport`, the header lock), its needs, and the exit
      (SipHash-1-3 and FNV-1a in C).
@@ -487,7 +494,7 @@ Phases are those of the four-repository plan, shared with
      milestone 3's full `RCSound`.
    - Exit: the footprint lemmas proved; fixtures pass for every type and
      value domain delivered so far.
-   - *Moved to kim-em/lean-c-ffi-proofs:* the `c` part (layouts proved
+   - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the `c` part (layouts proved
      from `lean.h`, `DecodesC`, the memory-aware top-level contract and
      how it requires the borrowed-entry counts, the
      read accessors of the `lean.h` library, the smoke test), its needs,
@@ -499,13 +506,13 @@ Phases are those of the four-repository plan, shared with
      results; `lean_inc` of borrowed children.
    - Draft the relaxed-atomic RC proposal.
    - Exit: contract fixtures pass.
-   - *Moved to kim-em/lean-c-ffi-proofs:* the needs (all in the
+   - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the needs (all in the
      compiler) and the C examples of the exit, with the non-vacuity of
      `LeanEnv`.
 4. **Owned arguments and destructive update** (phase 4).
    - `lean_dec_ref_cold`, free and copy contracts; `ref`, `uniq`,
      `exclusive_frame`; `consumed` in `RCBalanced`; `reuses`.
-   - *Moved to kim-em/lean-c-ffi-proofs:* the exit (`xorInto` in C, with
+   - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the exit (`xorInto` in C, with
      `rc_balance` closing its RC goals) and its needs. The condition that
      `LEAN_ABORT_ON_NONLINEAR` is unset stays in *The trust story*.
 5. **Shared, persistent and big objects; closures** (phase 5).
@@ -569,12 +576,14 @@ Phases are those of the four-repository plan, shared with
      possible, but not bindable.
    - Exit, this package's part of the source-level first exit: the
      closure and thunk contracts and the interference argument.
-   - *Moved to kim-em/lean-c-ffi-proofs:* the compiler and image needs
+   - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the compiler and image needs
      (milestone 10's concurrency fragment, the synchronization evidence
      the concurrent boundary carries, the concurrent per-invocation statement and
      image guarantee, totality under fair scheduling), the rest of the
-     exits, the concurrent theorem form, the checked prototype of
-     `lean_initialize_runtime_module`, and the C examples of the exit.
+     exits, the concurrent theorem form, the note that the checked
+     prototype of `lean_initialize_runtime_module` is
+     `lean-verified-c-compiler`'s (its runtime entry table, milestone 14),
+     not this plan's, and the C examples of the exit.
 
 Phase 6 (the function-level compiler theorem, AArch64) is outside this
 plan until `lean-verified-c-compiler` states the theorem.

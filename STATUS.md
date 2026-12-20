@@ -3,10 +3,9 @@
 This repository was kim-em/lean-ffi-proofs, whose `core` package it now
 is (PLAN.md, *The split*). The status of the `c` package, its header
 lock, the C fixtures and milestone 1's statement and proofs (branch
-`lvcc-bridge`, `bridge/`) moved to kim-em/lean-c-ffi-proofs's
-`STATUS.md`, as did the deviations and open items about `c`. Until
-that repository publishes it, they are in this file's pre-split copy,
-at commit 653b64a.
+`lvcc-bridge`, `bridge/`) moved to [lean-c-ffi-proofs's
+STATUS.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/STATUS.md), as did the deviations and open items about
+`c`. This file's pre-split text is at commit 653b64a, as history.
 
 ## Toolchain
 
