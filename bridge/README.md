@@ -372,6 +372,35 @@ theorem lffi_siphash13_leanCImplementsFrom :
   functions are as in the unit), then the statement, by `rfl` and
   `decide +kernel` for the intake.
 
+## Coverage, startup, link and transport
+
+- `Coverage.lean`: the gate's check `LeanTy.argsCheck`, with
+  `of_pre_iff` (`(of sig f).toCSpec.pre e ↔ argsCheck sig.args e.args`,
+  so `pre` is decidable); `of_pre_of_shapes` (every C-typed argument
+  tuple of a full-domain signature meets `pre`; `LeanTy.Full`: not
+  `Bool`, and `USize` only when `System.Platform.numBits = 64`);
+  `of_pre_bool_two` (a `Bool` argument 2 is refused); `of_post_exists`
+  (on every admitted entry some result meets `post`).
+- `Startup.lean`: `startupOK_of_noStatics` (`C.StartupOK` in every
+  memory, for units with no object definitions) and
+  `startupEstablishes_consBelowFn` (`C.StartupEstablishes L (EnvClosed ∧
+  ConsBelowFn L)` for units that pass the evaluated `fnBlocksCheck`);
+  `leanStartup_of_checks` packages both. `Examples/StartupFixtures.lean`
+  applies it to FNV-1a, SipHash-1-3 and both linked, and exhibits a
+  startup memory of each fixture unit (`fnv_start`, `sip_start`), so
+  neither obligation is vacuous.
+- `Link.lean`, `Examples/Link.lean`: lvcc has no link-monotonicity
+  theorem for `CImplementsFrom`, so the generic `link` is not stated.
+  The fixtures' proofs are parametric in the link, so they hold in larger
+  unit lists: `lffi_fnv1a_word_link` (FNV-1a at any position),
+  `lffi_siphash13_link` (SipHash-1-3 first), and both linked
+  (`sip_fnv_fnv`, `sip_fnv_sip`).
+- `Transport.lean`: `LeanImplementsAdmittedFrom Inv units admitted` and
+  `transport`. This is definitional at the pin, since `LeanEnv` does not
+  read `admitted` (deviation 3). `Examples/FixturesImage.lean` has
+  `fixtures_image`: both fixtures admitted together under one invariant,
+  together with their startup.
+
 ## What is not covered
 
 - Results that are not integers: float, pointer, `void`, or aggregate

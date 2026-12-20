@@ -19,9 +19,9 @@ namespace LffiBridge.Examples.Fnv1a
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic LffiBridge.Logic
 
-theorem fnv_not_noreturn (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (d : FunctionDecl)
+theorem fnv_not_noreturn {u : Nat} (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (d : FunctionDecl)
     (hsym : d.symbol = "lffi_fnv1a_word") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(0, d)]) :
+    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(u, d)]) :
     ¬ Linked.NoreturnFn ⟨T, us, pr⟩ d := by
   rintro (h | ⟨_, _, h, h'⟩)
   · rw [hnoret] at h; cases h
@@ -40,14 +40,14 @@ declaration of `lffi_fnv1a_word` is a definition `d` (unit 0) of type
 `fType`, not `_Noreturn`, with body `fBody`: a `spec` whose `post` holds
 of the result `fnv1aWord w` for an entry with the one argument `w` that
 meets `spec.pre`. -/
-theorem fnv_impl_at (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec) (spec : CallSpec)
+theorem fnv_impl_at {u : Nat} (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec) (spec : CallSpec)
     (hpost : ∀ ent (w : BitVec 64), spec.pre ent → ent.args = [.mk 64 w] → ∀ mf tr,
       spec.post ent (some (.mk 64 (fnv1aWord (.ofBitVec w)).toBitVec)) mf tr)
     (d : FunctionDecl) (hty : d.type = fType) (hsym : d.symbol = "lffi_fnv1a_word") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(0, d)])
-    (hdefs : Linked.funDefs ⟨T, us, pr⟩ fSym = [(0, d, fBody)]) :
+    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(u, d)])
+    (hdefs : Linked.funDefs ⟨T, us, pr⟩ fSym = [(u, d, fBody)]) :
     CImplementsFrom ⟨T, us, pr⟩ E (fun m => m.EnvClosed ∧ ConsBelow m) fSym spec := by
-  refine LffiBridge.cImplementsFrom_of_exec (u := 0) (body := fBody) (n := 8) hdefs rfl
+  refine LffiBridge.cImplementsFrom_of_exec (u := u) (body := fBody) (n := 8) hdefs rfl
     ⟨fnv_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
   intro stk m log fa args ops m₁ m₂ vs a' m₃ bs _ hw hc hcb _ hpre hd hb
   obtain ⟨w, rfl, hE⟩ := fnv_body us pr E d stk log fa args ops m₁ m₂ vs a' m₃ bs hw hcb hd hb
@@ -59,14 +59,14 @@ theorem fnv_impl_at (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) 
 /-- `fnv_impl_at`, relative to `ConsBelowFn` (`LffiBridge/Logic/FnBlocks.lean`):
 the body adds and frees blocks of its own only (`Agree`), so it keeps the
 units' function blocks. -/
-theorem fnv_impl_at_fn (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec) (spec : CallSpec)
+theorem fnv_impl_at_fn {u : Nat} (us : List Ast.Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec) (spec : CallSpec)
     (hpost : ∀ ent (w : BitVec 64), spec.pre ent → ent.args = [.mk 64 w] → ∀ mf tr,
       spec.post ent (some (.mk 64 (fnv1aWord (.ofBitVec w)).toBitVec)) mf tr)
     (d : FunctionDecl) (hty : d.type = fType) (hsym : d.symbol = "lffi_fnv1a_word") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(0, d)])
-    (hdefs : Linked.funDefs ⟨T, us, pr⟩ fSym = [(0, d, fBody)]) :
+    (hdecls : Linked.funDecls ⟨T, us, pr⟩ fSym = [(u, d)])
+    (hdefs : Linked.funDefs ⟨T, us, pr⟩ fSym = [(u, d, fBody)]) :
     CImplementsFrom ⟨T, us, pr⟩ E (fun m => m.EnvClosed ∧ ConsBelowFn ⟨T, us, pr⟩ m) fSym spec := by
-  refine LffiBridge.cImplementsFrom_of_exec (u := 0) (body := fBody) (n := 8) hdefs rfl
+  refine LffiBridge.cImplementsFrom_of_exec (u := u) (body := fBody) (n := 8) hdefs rfl
     ⟨fnv_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
   intro stk m log fa args ops m₁ m₂ vs a' m₃ bs _ hw hc hcb _ hpre hd hb
   obtain ⟨w, rfl, hE⟩ := fnv_body us pr E d stk log fa args ops m₁ m₂ vs a' m₃ bs hw hcb.1 hd hb

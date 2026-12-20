@@ -37,3 +37,10 @@ import LffiBridge.Examples.SipHashRound
 import LffiBridge.Examples.SipHashBody
 import LffiBridge.Examples.SipHashStatement
 import LffiBridge.Examples.NoFnBlock
+import LffiBridge.Coverage
+import LffiBridge.Startup
+import LffiBridge.Link
+import LffiBridge.Transport
+import LffiBridge.Examples.StartupFixtures
+import LffiBridge.Examples.Link
+import LffiBridge.Examples.FixturesImage
