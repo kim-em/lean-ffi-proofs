@@ -190,8 +190,10 @@ write `p.toNat ⇝[memReader m] b`.
   - `ValueAt.array_ofView ws hl hok hsz hws H₀ hel hword hdisA` needs
     `[LeanRepr.Local α]`. This package has it for the scalars, `ByteArray`,
     `FloatArray`, `String`, `Nat` and `Int`, and for `Option`, `×`, `⊕`,
-    `Except`, `List` and `Array` of local types. `deriving LeanRepr` does
-    not provide it. The theorem takes the element words `ws` and one heap
+    `Except`, `List` and `Array` of local types. `deriving LeanRepr`
+    provides it when its generated proof elaborates (each non-recursive
+    object field's type local, each scalar's `repr` reading no heap;
+    directly recursive fields are handled by the proof's recursion). The theorem takes the element words `ws` and one heap
     `H₀` that sees every element:
     `hel i hw hx : EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i]`
     (`hw : i < ws.length`, `hx : i < xs.size`),

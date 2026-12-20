@@ -79,9 +79,13 @@ file, and to the definitions it lists, wait for the human
 - The `deriving LeanRepr` handler (`derive/LeanObjectModelDerive.lean`, lib
   `LeanObjectModelDerive`). It is meta code (`initialize`), outside the prefixes
   `#check_axioms_under` covers; `scripts/audit.sh` scans its source for
-  the forbidden constructs like every package source. What it generates
-  is trusted (above), and three separate checks apply to it, none of
-  which validates a layout:
+  the forbidden constructs like every package source. The layout
+  definitions and representation instances it generates (`T.leanBoxed`,
+  `T.leanDom`, the `LeanRepr` instances) are trusted (above). The
+  theorems it generates (field reads, tag, construction, inversion,
+  update, and the `LeanRepr.Local` proofs) are kernel-checked in the
+  user's module from those definitions and add no trust. Three separate
+  checks apply to what it generates, none of which validates a layout:
   - `#check_axioms_under P₁ ...` (`tools/AxiomCheck.lean`) selects
     the constants of the environment, imported ones included, by their
     defining module: those whose module name starts with one of the

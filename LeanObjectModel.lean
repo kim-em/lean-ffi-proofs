@@ -27,3 +27,4 @@ public import LeanObjectModel.Ownership
 public import LeanObjectModel.BigNum
 public import LeanObjectModel.Closure
 public import LeanObjectModel.Interference
+public import LeanObjectModel.CtorFields
