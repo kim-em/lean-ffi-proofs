@@ -216,6 +216,80 @@ deriving LeanObjectModel.LeanRepr
 
 example {α : Type} [LeanRepr α] : LeanRepr (UsesGood α) := inferInstance
 
+/-- A fallback name that a field already has, and constructors whose
+tag lemmas would collide (with another constructor's, and with each
+other's last name component). -/
+structure Clash2 where
+  x : String
+  x_of_word : String
+  leanFieldIdx_0_0 : String
+deriving LeanObjectModel.LeanRepr
+
+inductive Clash3 where
+  | node (n : Nat)
+  | leanTag_node (n : Nat)
+  | inner.foo (n : Nat)
+  | outer.foo (n : Nat)
+deriving LeanObjectModel.LeanRepr
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  for n in [``Clash2.leanFieldIdx_0_0', ``Clash2.leanFieldIdx_0_0_of_word',
+      ``Clash2.leanField_leanFieldIdx_0_0, ``Clash3.leanTag_node, ``Clash3.leanTag_leanTag_node,
+      ``Clash3.leanTagIdx_2, ``Clash3.leanTagIdx_3, ``Clash3.leanInvIdx_3] do
+    unless env.contains n do throwError "missing {n}"
+
+/-- Repeated binder names in a constructor. -/
+inductive Twice where
+  | nums (a : Nat) (a : String)
+  | none
+deriving LeanObjectModel.LeanRepr
+
+example {H : LeanHeap} {w q0 q1 : Nat} {hdr : ObjHdr} {sc : List UInt8} {a : Nat} {b : String}
+    (hw : IsObjPtr w) (hH : H w = some (hdr, .ctor [q0, q1] sc)) (ht : hdr.tag = 0)
+    (ho : hdr.other = 2) (hsc : sc.length = 0) (h0 : LeanRepr.boxed H a q0)
+    (h1 : LeanRepr.boxed H b q1) : LeanRepr.boxed H (Twice.nums a b) w :=
+  Twice.leanMk_nums hw hH ht ho hsc h0 h1
+
+/-- A class with stored fields: its lemmas use the constructor. -/
+class RecClass (α : Type) where
+  a : α
+  b : UInt32
+deriving LeanObjectModel.LeanRepr
+
+example {α : Type} [LeanRepr α] {a : α} {b : UInt32} (h : p ⇝[view] RecClass.mk a b) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] a) :=
+  RecClass.leanField_a h
+
+/-- An update of a field of the parameter type stays in the same type. -/
+structure Parametric (α : Type) where
+  a : α
+  b : Nat
+deriving LeanObjectModel.LeanRepr
+
+example {α : Type} [LeanRepr α] [LeanRepr.Local α] {H : LeanHeap} {ext : Nat → Nat} {q : Nat}
+    {hdr : ObjHdr} {objs : List Nat} {sc : List UInt8} {s : Parametric α} {v : α}
+    (hS : RCSound H ext) (hu : Uniq H p) (hr : Ref ext p) (hs : LeanRepr.boxed H s p)
+    (hH : H p = some (hdr, .ctor objs sc)) (hv : LeanRepr.boxed H v q) (hq : q ≠ p) :
+    LeanRepr.boxed (H.set p (hdr, .ctor (objs.set 0 q) sc)) { s with a := v } p :=
+  Parametric.leanSet_a hS hu hr hs hH hv hq
+
+/-- Beyond 32 constructors, no inversion lemmas (the other lemmas are
+generated). -/
+inductive Many where
+  | obj (n : Nat)
+  | c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7 | c8 | c9 | c10 | c11 | c12 | c13 | c14 | c15
+  | c16 | c17 | c18 | c19 | c20 | c21 | c22 | c23 | c24 | c25 | c26 | c27 | c28 | c29 | c30 | c31
+deriving LeanObjectModel.LeanRepr
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  unless env.contains ``Many.leanField_obj_n do throwError "missing Many.leanField_obj_n"
+  if env.contains `LeanObjectModelDeriveFieldsTests.Many.leanInv_obj then
+    throwError "unexpected Many.leanInv_obj"
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

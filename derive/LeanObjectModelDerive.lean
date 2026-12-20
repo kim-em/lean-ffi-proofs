@@ -66,15 +66,20 @@ take `{s : T}` and name its projections unless one is private):
   value below `2 ^ 64` that represents the field (`q ⇝[view] y`); for a
   `usize` or scalar field, its bytes, and a heap in which they represent
   it; and `T.leanField_[C_]f_of_word` / `_of_bytes`: any word (bytes)
-  read there represents it. The scalar forms give only *some* heap in
+  read there represents it, given (for a word) `q < 2 ^ 64`, since
+  `WordAt` sees only the low eight bytes, or (for bytes) the field's
+  exact length, since `BytesAt` holds of any prefix. The scalar forms give only *some* heap in
   which the bytes represent the field, not one tied to the view: enough
   for the builtin scalars, whose `repr` reads no heap. If two fields'
   names collide (`x` and `x_of_word`, say), both of each are named
-  `T.leanFieldIdx_<cidx>_<i>` instead, `i` the field's index;
+  `T.leanFieldIdx_<cidx>_<i>` instead, `i` the field's index (and
+  likewise `leanTagIdx_<cidx>` and so on for the other lemmas, with
+  `'`s added if a fallback is taken too);
 - `T.leanMk_C`: an object at `w` with the tag, object-field count and
   scalar-area size, whose fields represent `y…`, represents `C y…`;
 - `T.leanInv_C`, for each constructor (object or nullary) of such a
-  type with several constructors: from `p ⇝[view] x`, for an object
+  type with several constructors, and at most `maxInvCtors` (32) of them
+  (each inversion matches on every constructor): from `p ⇝[view] x`, for an object
   constructor `¬ IsScalar p` and the tag byte at `p + 7` (a scalar's
   view may hold any byte there), and for a nullary one `p = box cidx`,
   `x = C y…`.
@@ -198,14 +203,12 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
         let closed ← if ps.isEmpty || ty.getAppFn.isConstOf T then pure false
           else if (← whnf (← inferType ty)) != .sort 1 then pure false
           else
-            -- Only the type's parameters' instances (which the generated
-            -- definitions bind, implicitly) may be used: not an earlier
-            -- field's, which they erase. A failed or exhausted search keeps
-            -- the binders.
-            let params := xs.extract 0 cinfo.numParams
+            -- With no local instances: not an earlier field's, which the
+            -- generated definitions erase, nor an instance parameter's,
+            -- which they bind as an ordinary implicit. A failed or
+            -- exhausted search keeps the binders.
             let synth (e : Expr) : MetaM (Option Expr) :=
-              withReader (fun ctx => { ctx with
-                  localInstances := ctx.localInstances.filter fun li => params.contains li.fvar }) do
+              withReader (fun ctx => { ctx with localInstances := #[] }) do
                 tryCatchRuntimeEx (synthInstance? e) fun ex =>
                   if ex.isInterrupt then throw ex else pure none
             match ← synth (mkApp (mkConst ``LeanObjectModel.LeanRepr) ty) with
@@ -362,6 +365,10 @@ def ctorProof (hw hdr objs sc hH ht ho hl hs : TSyntax `term) (cs : Array (TSynt
   let cs ← if cs.isEmpty then pure #[← `(trivial)] else pure cs
   `(⟨$hw, $hdr, $objs, $sc, $hH, $ht, $ho, $hl, $hs, $cs,*⟩)
 
+/-- Inversion lemmas are generated for types with at most this many
+constructors (each matches on every constructor). -/
+def maxInvCtors : Nat := 32
+
 /-- The lemmas for a type of constructor objects (one with a constructor
 holding relevant fields): through a view, each object constructor's tag
 byte and address, and each relevant field's word or bytes; the inversion
@@ -391,28 +398,48 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   -- A structure's lemmas are stated with its projections, unless one is
   -- private (or missing): then, like an inductive's, with the constructor.
   let projs : Array Name := structFields.filterMap (getProjFnForField? env T ·)
-  let useProj := isStruct && projs.size == structFields.size && !projs.any isPrivateName
-  -- Field lemma names: `leanField_[C_]f` and its converse, unless two
-  -- fields' names (or an existing declaration) collide; then
-  -- `leanFieldIdx_<cidx>_<i>` for both, `i` the field's index.
+  -- (A class's projections take the receiver instance-implicitly.)
+  let useProj := isStruct && !isClass env T && projs.size == structFields.size &&
+    !projs.any isPrivateName
+  -- The lemmas' names. Each has a preferred name and an index-based
+  -- fallback: the preferred one is used unless it is preferred for two
+  -- lemmas, exists already, or is taken; a fallback that is taken gets
+  -- `'`s. A field's read and its converse are named together.
   let fieldNames (c : Ctor) (i : Nat) : Array String :=
     let b := "leanField_" ++ (if isStruct then "" else ctorLabel c ++ "_") ++ fieldLabel c i
     match c.fields[i]! with
     | .object .. => #[b, b ++ "_of_word"]
     | .scalar .. => #[b, b ++ "_of_bytes"]
     | .erased => #[]
-  let allNames := cs.flatMap fun c =>
-    if c.size == 0 && c.scSize == 0 then #[] else
+  let objCtors := cs.filter fun c => !(c.size == 0 && c.scSize == 0)
+  let preferred : Array String :=
+    objCtors.flatMap (fun c =>
+      #["leanTag_" ++ ctorLabel c, "leanAddr_" ++ ctorLabel c, "leanMk_" ++ ctorLabel c] ++
       (List.range c.fields.size).toArray.flatMap fun i =>
-        if (conjIdx c).1[i]!.isSome then fieldNames c i else #[]
-  let fieldName (c : Ctor) (i : Nat) : String :=
-    let ns := fieldNames c i
-    if ns.any fun n => (allNames.filter (· == n)).size > 1 || env.contains (T ++ Name.mkSimple n)
-    then s!"leanFieldIdx_{c.cidx}_{i}" else ns[0]!
+        if (conjIdx c).1[i]!.isSome then fieldNames c i else #[]) ++
+    (if cs.size ≥ 2 then cs.map ("leanInv_" ++ ctorLabel ·) else #[]) ++
+    (if isStruct then (List.range (cs[0]!.fields.size)).toArray.map
+      (fun i => "leanSet_" ++ fieldLabel cs[0]! i) else #[])
+  let mut taken : Array String := #["leanBoxed", "leanDom", "leanDecBoxed", "leanCidx", "leanFrame"]
+  let bad (taken : Array String) (n : String) : Bool :=
+    taken.contains n || env.contains (T ++ Name.mkSimple n)
+  let pick (taken : Array String) (prefs fbs : Array String) : Array String :=
+    if prefs.any fun n => (preferred.filter (· == n)).size > 1 || bad taken n then
+      Id.run do
+        let mut ns := fbs
+        for _ in [0:64] do
+          if !ns.any (bad taken) then break
+          ns := ns.map (· ++ "'")
+        return ns
+    else prefs
   for c in cs do
     if c.size == 0 && c.scSize == 0 then continue
     let (cidx, idx) := (conjIdx c, c.fields.size)
     let (ci, m) := cidx
+    let nTag := (pick taken #["leanTag_" ++ ctorLabel c] #[s!"leanTagIdx_{c.cidx}"])[0]!
+    taken := taken.push nTag
+    let nAddr := (pick taken #["leanAddr_" ++ ctorLabel c] #[s!"leanAddrIdx_{c.cidx}"])[0]!
+    taken := taken.push nAddr
     let t := quote c.cidx
     let n := quote c.size
     let sz := quote c.scSize
@@ -436,18 +463,24 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     -- The tag byte and the address.
     req := req.push (← `(
       /-- The tag byte, at `p + 7`, through the view. -/
-      theorem $(root s!"leanTag_{ctorLabel c}") $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
+      theorem $(root nTag) $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
           $view ($p + 7) = some (UInt8.ofNat $t) :=
         LeanObjectModel.ValueAt.ctor_tag (t := $t) (n := $n) (s := $sz) $hbAll $h))
     req := req.push (← `(
       /-- The object's address and extent. -/
-      theorem $(root s!"leanAddr_{ctorLabel c}") $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
+      theorem $(root nAddr) $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
           LeanObjectModel.ObjAddrOK $p $(quote (align8' (8 + 8 * c.size + c.scSize))) :=
         LeanObjectModel.ValueAt.ctor_addr (t := $t) (n := $n) (s := $sz) $hbAll $h))
     -- Each relevant field.
     for i in [0:idx] do
       let some k := ci[i]! | continue
-      let name := fieldName c i
+      let ns := pick taken (fieldNames c i)
+        (#[s!"leanFieldIdx_{c.cidx}_{i}"].flatMap fun b => match c.fields[i]! with
+          | .object .. => #[b, b ++ "_of_word"]
+          | _ => #[b, b ++ "_of_bytes"])
+      taken := taken ++ ns
+      let name := ns[0]!
+      let name' := ns[1]!
       let hb ← hbConj k
       match c.fields[i]! with
       | .erased => pure ()
@@ -462,7 +495,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
               (by decide) rfl $h))
         req := req.push (← `(
           /-- Any word below `2 ^ 64` read at an object field's offset holds it. -/
-          theorem $(root (name ++ "_of_word")) $(base ++ vb ++ valB):bracketedBinder*
+          theorem $(root name') $(base ++ vb ++ valB):bracketedBinder*
               {q : Nat} ($h : $hv) (hw : LeanObjectModel.WordAt $view ($p + $a) q) (hq : q < 2 ^ 64) :
               LeanObjectModel.ValueAt $view q $(fv[i]!) :=
             LeanObjectModel.ValueAt.ctor_field_of_word (t := $t) (n := $n) (s := $sz) (j := $(quote j))
@@ -479,7 +512,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
               (off := $(quote off)) $hb (by decide) rfl $h))
         req := req.push (← `(
           /-- Any bytes of the field's size read at its offset encode it. -/
-          theorem $(root (name ++ "_of_bytes")) $(base ++ vb ++ valB):bracketedBinder*
+          theorem $(root name') $(base ++ vb ++ valB):bracketedBinder*
               {bs : List UInt8} ($h : $hv) (hbs : LeanObjectModel.BytesAt $view ($p + $a) bs)
               (hl : bs.length = $(quote ksz)) :
               ∃ H, LeanObjectModel.LeanRepr.repr H $(fv[i]!)
@@ -494,8 +527,10 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     let sc := mkIdent `sc
     let mut hyps : Array (TSyntax ``Parser.Term.bracketedBinder) := #[]
     let mut conjPfs : Array (TSyntax `term) := #[]
+    let labels := (List.range idx).toArray.map (fieldLabel c ·)
+    let dupLabels := labels.any fun l => (labels.filter (· == l)).size > 1
     for i in [0:idx] do
-      let hi := mkIdent (Name.mkSimple s!"h_{fieldLabel c i}")
+      let hi := mkIdent (Name.mkSimple (if dupLabels then s!"h{i}" else s!"h_{labels[i]!}"))
       match c.fields[i]! with
       | .erased => pure ()
       | .object j _ =>
@@ -510,11 +545,13 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
       (← `(hsc)) conjPfs
     let ysB ← ys.mapM fun y => `(bracketedBinder| {$y : _})
     let qsB ← qs.mapM fun q => `(bracketedBinder| {$q : Nat})
+    let nMk := (pick taken #["leanMk_" ++ ctorLabel c] #[s!"leanMkIdx_{c.cidx}"])[0]!
+    taken := taken.push nMk
     req := req.push (← `(
       /-- Construction: an object at `w` with the constructor's tag, object
       fields holding the arguments and a scalar area encoding them holds
       the constructor's value. -/
-      theorem $(root s!"leanMk_{ctorLabel c}") $(base):bracketedBinder* {$Hh : LeanObjectModel.LeanHeap}
+      theorem $(root nMk) $(base):bracketedBinder* {$Hh : LeanObjectModel.LeanHeap}
           {$w : Nat} {$hdr : LeanObjectModel.ObjHdr} $qsB:bracketedBinder* {$sc : List UInt8}
           $ysB:bracketedBinder* (hw : LeanObjectModel.IsObjPtr $w)
           (hH : $Hh $w = some ($hdr, .ctor [$qsT,*] $sc)) (ht : ($hdr).tag = $t) (ho : ($hdr).other = $n)
@@ -541,6 +578,8 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
               pfs := pfs.push (← `(LeanObjectModel.CtorObjAt.set_other hno hp hH (by rw [hl]; decide)
                 (by decide) $proj))
           | .scalar .. => pfs := pfs.push proj
+        let nSet := (pick taken #["leanSet_" ++ fieldLabel c i] #[s!"leanSetIdx_{i}"])[0]!
+        taken := taken.push nSet
         let pf ← ctorProof (← `(hp)) hdr (← `(List.set $objs $(quote j) $qV)) sc
           (← `(LeanObjectModel.CtorObjAt.set_at)) (← `(ht)) (← `(ho)) (← `(by simp [hl])) (← `(hsl)) pfs
         opt := opt.push (← `(
@@ -548,7 +587,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
           an object nothing else refers to (an exclusive object the caller
           holds a reference to, `Uniq.sole`), by a word `q` holding `v`
           gives the updated structure. -/
-          theorem $(root s!"leanSet_{fieldLabel c i}") $(base ++ localB):bracketedBinder*
+          theorem $(root nSet) $(base ++ localB):bracketedBinder*
               {$Hh : LeanObjectModel.LeanHeap} {ext : Nat → Nat} {$p $qV : Nat}
               {$hdr : LeanObjectModel.ObjHdr} {$objs : List Nat} {$sc : List UInt8} {$sV : $tApp} {$vV : _}
               (hS : LeanObjectModel.RCSound $Hh ext) (hu : LeanObjectModel.Uniq $Hh $p)
@@ -557,14 +596,16 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
               (hv : LeanObjectModel.LeanRepr.boxed $Hh $vV $qV) (hq : $qV ≠ $p) :
               LeanObjectModel.LeanRepr.boxed
                 (LeanObjectModel.LeanHeap.set $Hh $p ($hdr, .ctor (List.set $objs $(quote j) $qV) $sc))
-                { $sV with $fname:ident := $vV } $p := by
+                ({ $sV with $fname:ident := $vV } : $tApp) $p := by
             have hno := (LeanObjectModel.Uniq.sole hS hu hr).2
             cases $sV:ident
             obtain ⟨hp, ht, ho, hl, hsl, hP⟩ :=
               LeanObjectModel.CtorObjAt.of_at (t := $t) (n := $n) (s := $sz) hs hH
             exact $pf))
   -- The inversion, for more than one constructor.
-  if cs.size ≥ 2 then
+  -- (Each inversion matches on every constructor, so their total size is
+  -- quadratic: not generated beyond `maxInvCtors` constructors.)
+  if cs.size ≥ 2 && cs.size ≤ maxInvCtors then
     let x := mkIdent `x
     for c in cs do
       let idx := c.fields.size
@@ -605,9 +646,11 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
           pure #[← `(bracketedBinder| (hp : $p = LeanObjectModel.box $(quote c.cidx)))]
         else pure #[← `(bracketedBinder| (hs : ¬ LeanObjectModel.IsScalar $p)),
           ← `(bracketedBinder| (ht : $view ($p + 7) = some (UInt8.ofNat $(quote c.cidx))))]
+      let nInv := (pick taken #["leanInv_" ++ ctorLabel c] #[s!"leanInvIdx_{c.cidx}"])[0]!
+      taken := taken.push nInv
       req := req.push (← `(
         /-- Inversion: the word read, and for an object its tag byte, give the constructor. -/
-        theorem $(root s!"leanInv_{ctorLabel c}") $(base ++ vb):bracketedBinder* {$x : $tApp}
+        theorem $(root nInv) $(base ++ vb):bracketedBinder* {$x : $tApp}
             ($h : LeanObjectModel.ValueAt $view $p $x) $hyps:bracketedBinder* : $concl :=
           match $x:ident, $h:ident with $alts:matchAlt*))
   -- Locality, by recursion on the value.
