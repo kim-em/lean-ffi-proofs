@@ -228,8 +228,10 @@ inductive RCEnvStep (Q : Nat → Prop) (L : List InFlight) : LeanHeap → LeanHe
 
 /-- Another thread's step, from a state of the global invariant within
 the headroom bound, in which the call's `hc` references protect every
-object of `Q` there is (an address of `Q` without an object, one the call
-allocates later, say, is only kept as it is). The ledger, holdings and
+object of `Q` there is, unless it is persistent (count 0: no step
+writes it, and nothing frees it; a call may borrow one with no counted
+owner left); an address of `Q` without an object, one the call
+allocates later, say, is only kept as it is. The ledger, holdings and
 deletion list are the global state's at that step: the claim (trusted,
 docs/TRUST.md) is that every step another thread's RC primitives take is
 an `RCEnvStep` from it. Each step's state is chosen afresh: `EnvRC` is a
@@ -237,7 +239,8 @@ condition on the heap's steps, and does not carry the RC state from one
 step to the next (`GlobalInv.lean`'s step lemmas do). -/
 def EnvRC (Q : Nat → Prop) (hc : Nat → Nat) (H H' : LeanHeap) : Prop :=
   ∃ held L D, GlobalCount H held L D ∧ Headroom H L D ∧
-    (∀ a o, Q a → H a = some o → a ∉ D ∧ Protects H held hc L a) ∧ RCEnvStep Q L H H'
+    (∀ a o, Q a → H a = some o → a ∉ D ∧ (o.1.rc = 0 ∨ Protects H held hc L a)) ∧
+    RCEnvStep Q L H H'
 
 /-- The headroom bound reads the ledger as a multiset. -/
 theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
@@ -284,6 +287,7 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     refine Rely.setRc fun ha o' ho' => ?_
     rw [ho] at ho'; cases ho'
     obtain ⟨haD, hp⟩ := hQ a o ha ho
+    have hp := hp.resolve_left (by omega)
     have hn := rawCount_neg (by omega) hst
     have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
     unfold RelyCount; simp only [show o.1.rc < 0 by omega, ite_true]
@@ -339,7 +343,13 @@ that footprint, so that what other objects of `H` hold, a `stale` slot
 outliving its target in an unrelated deletion, say, does not matter).
 `EncodesView` checks the reader along stable edges (`ObjBody.stableFields`)
 only, so this covers what `ValueAt` reads, not reads through a
-closure's captures or an opaque object's slots. Under a weak memory model this needs a happens-before edge from each
+closure's captures or an opaque object's slots. It bundles two premises
+of different kinds: that the cut-down heap encodes at all (structural:
+closed, disjoint, each object laid out; a dangling slot anywhere in the
+physical footprint, even behind an opaque edge, breaks it), a fact about
+`H` the call has to supply; and that the reader agrees with that
+encoding along the stable footprint (visibility), which is what
+happens-before edges give. Under a weak memory model this needs a happens-before edge from each
 object's initialisation, and from each ownership handoff, to the call: it
 is a premise here, to be discharged with the C memory model (the module
 docstring). -/

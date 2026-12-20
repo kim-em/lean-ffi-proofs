@@ -65,9 +65,9 @@ theorem protects (rc : Int) (held : List (Nat × Nat)) (L : List InFlight)
     (h : 1 + acquiring L 0x40 + staleTo L 0x40 ≤
       heldOf held 0x40 + L.count (.skippedDrop 0x40) + L.count (.ghost 0x40)) {a : Nat} {o : Obj}
     (ha : Footprint H₀ 0x40 a) (_ : LeanHeap.ofList (l rc) a = some o) :
-    a ∉ ([] : List Nat) ∧ Protects (.ofList (l rc)) (heldOf held) hc L a := by
+    a ∉ ([] : List Nat) ∧ (o.1.rc = 0 ∨ Protects (.ofList (l rc)) (heldOf held) hc L a) := by
   obtain rfl := footprint ha
-  refine ⟨by simp, [0x40], ⟨by simp, fun b hb => ?_⟩, ?_⟩
+  refine ⟨by simp, Or.inr ⟨[0x40], ⟨by simp, fun b hb => ?_⟩, ?_⟩⟩
   · exact (mem_l (Option.isSome_iff_exists.mp hb).choose_spec).1 ▸ List.mem_singleton_self _
   · have : edgesFrom (LeanHeap.ofList (l rc)) [0x40] 0x40 = 0 := by
       simp [edgesFrom, LeanHeap.ofList, l, box, ObjBody.refs, ObjBody.fields]
