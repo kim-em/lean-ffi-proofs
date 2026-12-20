@@ -113,7 +113,13 @@ None yet.
   `TempSafe`) with their facts; closures
   (`ObjBody.closure`), `lean_apply_n` through a heap interpretation
   (`CodeSpecs`, `IsFun`, `Apply`, `apply1_correct`: an extern applying a
-  closure argument computes the function), completed tasks and forced
+  closure argument computes the function), closures capturing heap
+  objects (`IsFun`'s capture invariant, local to what the captures reach,
+  `CapturesLocal`, kept by the release, `ReleaseClosure.capture`; function
+  values are local, `LeanRepr.ofCode_local`) with the reference counts
+  through `lean_apply_1` (`ReleaseClosure.rcBalanced`: the closure's
+  reference consumed, one per capture produced for the code; and
+  `apply1_sound`), completed tasks and forced
   thunks (`ThunkGet`, `TaskGet`), with `DropPre` excluding task
   deletion; the interference argument's statement (`Rely`, `Interleaved`,
   the interference-tolerant frame `Interleaved.boxed`, per-call
@@ -123,9 +129,11 @@ None yet.
   `lean_apply_n`. Not yet: the concurrent global invariant (signed
   ledger of transfers in flight, deletion in progress) and any
   concurrent theorem about a call (see *Waiting on*); thunk forcing and
-  task waiting; external objects; closures capturing heap objects as
-  function values (`IsFun` covers scalar captures only: a capture
-  invariant through the release is still to state); contracts for the
+  task waiting; external objects; `apply1_correct` and `apply1_sound`
+  for a multi-threaded closure, whose final drop can delete what only it
+  reaches (`apply1_of_release` covers it given the survival of what the
+  captures and the argument reach), and for `lean_apply_n` beyond the
+  saturated one-argument case; contracts for the
   other big-number entry points (`lean_int_big_neg`, `succ`, bit
   operations, shifts, `pow`, `gcd`, conversions to and from strings).
 
