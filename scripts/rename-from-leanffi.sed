@@ -97,8 +97,8 @@
 # since one character between two occurrences can serve as the boundary
 # of only one of them per pass. Longest names first, so that the
 # prefixes do not rewrite them.
-s#(^|[][[:space:]/'"`=:({,;]|:-|\$\{[[:alnum:]_]+:?[-=?+])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
-s#(^|[][[:space:]/'"`=:({,;]|:-|\$\{[[:alnum:]_]+:?[-=?+])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
+s#(^|[][[:space:]/'"`=:({,;<>|&]|:-|\$\{[[:alnum:]_]+:?[-=?+])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:<>|&])#\1.lake/packages/lean_object_model\2#g
+s#(^|[][[:space:]/'"`=:({,;<>|&]|:-|\$\{[[:alnum:]_]+:?[-=?+])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:<>|&])#\1.lake/packages/lean_object_model\2#g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelTests\2/g
