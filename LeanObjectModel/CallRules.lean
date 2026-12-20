@@ -62,10 +62,14 @@ projected state agrees with the execution's on every object and byte
 outside the storage the call holds exclusively (objects it holds at
 count 1, and its raw blocks); inside it, the projection follows these
 conventions:
-- each runtime helper call is one step, recorded by its effect: the
-  order of the frees inside one (`lean_dec_ref_known` frees an object's
-  fields before the object, `DecRef` records the deletion as a whole)
-  is not part of the trace;
+- a call of a primitive helper (`lean_inc_ref_n`, `lean_dec_ref` and
+  its `_known` form, the allocators, `lean_free_object`) is one step,
+  recorded by its effect: the order of the frees inside one
+  (`lean_dec_ref_known` frees an object's fields before the object,
+  `DecRef` records the deletion as a whole) is not part of the trace.
+  A composite helper (the copies, `lean_ensure_exclusive_*`,
+  `lean_array_uset`, `lean_array_push`) projects onto several steps,
+  with the intermediate states its primitive parts reach;
 - a slot of an exclusive object whose reference the code moves out or
   drops before overwriting the slot, or never overwrites (reset/reuse:
   `ExpandResetReuse` takes a projected field's reference without an RC
@@ -175,7 +179,9 @@ def MarkKept (other other' : Nat) : Prop :=
 /-- The layout changes an in-place update makes: a constructor to a
 constructor with the same object-field count and scalar area (a field set, or
 reset/reuse at the same size, `ResetReuse.mayReuse`; a tag change
-included), an array, a scalar array of the same element size, or a
+included; the model keeps a constructor's scalars as bytes, so the
+compiler's separate `usize` and fixed-width checks are coarsened to
+the total), an array, a scalar array of the same element size, or a
 string to one of its kind, with `m_cs_sz` kept and the linearity mark
 kept or set (`MarkKept`). Closures and opaque objects are not updated
 in place. -/
@@ -187,6 +193,17 @@ def InPlace (o o' : Obj) : Prop :=
   | .sarray .., .sarray .. => MarkKept o.1.other o'.1.other
   | .string .., .string .. => MarkKept o.1.other o'.1.other
   | _, _ => False
+
+/-- A constructor's padding, the bytes of its last word past its
+fields and scalars, is zero, as `lean_alloc_ctor_memory` leaves it and
+field stores keep it (`lean_sharecommon_eq` compares it). Other kinds
+have no padding here. -/
+def ZeroPadded (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
+  ∀ objs sc, o.2 = .ctor objs sc →
+    ∀ x, p + Layout.ctorObjsOff + 8 * objs.length + sc.length ≤ x → x < p + o.extent → rd x = some 0
+
+/-- The largest request mimalloc grants, `PTRDIFF_MAX`. -/
+def mallocMax : Nat := 2 ^ 63 - 1
 
 /-- One operation of a call (decision 26 b′), under the storage
 environment `E` and the declared globals `G`. Each changes the view and
@@ -204,9 +221,10 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
       0 < s.held a → DecRef a s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
   /-- An allocation of a raw block of `n` bytes at a packable address
-  (user-space addresses are below `2 ^ 48`). -/
+  (user-space addresses are below `2 ^ 48`), no larger than mimalloc
+  grants. -/
   | alloc {s : CallState} {n p : Nat} {V' : AllocView} {rd' : ByteReader} :
-      Packable p → s.view.Allocated E s.bytes n p V' rd' →
+      Packable p → n ≤ mallocMax → s.view.Allocated E s.bytes n p V' rd' →
       CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw⟩
   /-- Writes of `m` bytes at `q`, inside a raw block the call owns. -/
   | init {s : CallState} {p n q m : Nat} {rd' : ByteReader} :
@@ -218,6 +236,7 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
   slots. -/
   | publish {s : CallState} {p : Nat} {o : Obj} :
       (p, o.extent) ∈ s.raw → ObjAt s.bytes p o → o.1.rc = 1 → AllocHeader o →
+      ZeroPadded s.bytes p o →
       (∀ size fs, o.2 ≠ .sealed .task size fs) → (∀ q, o.2.refs.count q ≤ s.held q) →
       CallStep E G s ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + if q = p then 1 else 0, s.raw.erase (p, o.extent)⟩
@@ -232,7 +251,7 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
       o'.extent = o.extent → InPlace o o' → AllocBacked s.view a o' →
       (∀ size fs, o'.2 ≠ .sealed .task size fs) →
       a ∉ o'.2.refs → (∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) →
-      WritesOnly s.bytes rd' a o.extent → ObjAt rd' a o' →
+      WritesOnly s.bytes rd' a o.extent → ObjAt rd' a o' → ZeroPadded rd' a o' →
       CallStep E G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩
   /-- `lean_free_object(a)` of an object `o` the call holds exclusively,
@@ -262,10 +281,16 @@ inductive CallEnd where
   memory (`lean_mk_empty_byte_array` with a capacity that is not a
   scalar, `lean_bignum_panic_out_of_memory` past `BigNat`'s bound). -/
   | outOfMemory (n : Nat)
-  /-- A terminal panic (`lean_internal_panic`, or `lean_panic_fn` when
-  `LEAN_ABORT_ON_PANIC` is set or `lean_set_exit_on_panic(true)` was
-  called, which exits through `lean_io_exit`). A `panic!` whose
-  `lean_panic_fn` returns its default is not an end: the call goes on. -/
+  /-- A runtime failure that ends the process whatever the
+  configuration: `lean_internal_panic` and its forms other than out of
+  memory (`lean_internal_panic_overflow` when a size computation
+  overflows, as `lean_alloc_array`'s for a capacity past `2 ^ 60`;
+  `lean_internal_panic_unreachable`). -/
+  | internal
+  /-- A terminal `panic!`: `lean_panic_fn` when `LEAN_ABORT_ON_PANIC` is
+  set or `lean_set_exit_on_panic(true)` was called, which exits through
+  `lean_io_exit`. A `panic!` whose `lean_panic_fn` returns its default is
+  not an end: the call goes on. -/
   | panic
 
 /-- What a call's configuration allows besides out of memory: whether
@@ -275,10 +300,11 @@ structure CallPolicy where
 
 /-- The ends a policy permits: out of memory at an allocation of a
 positive size, which mimalloc may refuse in any state (apparent room in
-the view does not force it to succeed), and a terminal panic when the
-configuration allows one. -/
+the view does not force it to succeed), an unconditional runtime
+failure, and a terminal `panic!` when the configuration allows one. -/
 def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
   | .outOfMemory n => 0 < n
+  | .internal => True
   | .panic => P.panics
 
 /-- What an adapter observes of a call: the states its execution

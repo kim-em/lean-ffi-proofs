@@ -122,12 +122,12 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
     · rfl
     · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
   refine ⟨⟨_, none⟩, by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
-    .step (.alloc hpk ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
+    .step (.alloc hpk (by unfold mallocMax; decide) ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
     .step (.init (p := p) (n := 33) (q := p) (m := (strObj 1).encode.length) List.mem_cons_self
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)
       (ObjAt.of_encode (by rw [strObj_extent]; exact hok) (by decide) (by decide)
-        (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, .inl rfl⟩ (by simp [strObj]) (by simp [strObj, ObjBody.refs,
+        (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, .inl rfl⟩ (fun _ _ h => nomatch h) (by simp [strObj]) (by simp [strObj, ObjBody.refs,
           ObjBody.fields])) <| .refl _, rfl, rfl, ?_, ?_⟩
   · funext q
     simp only [CallState.entry, h0, resultRefs]
