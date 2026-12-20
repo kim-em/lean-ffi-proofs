@@ -500,11 +500,42 @@ and its exit are on main.
     `DropPre` rejects, and contract fixtures of drops on graphs
     `lean_mark_mt` shared, checking which objects are freed and the
     survivors' counts.
+  - The frees', the scalar-array and string copies' and their
+    `ensure_exclusive`'s domains over the global invariant
+    (`LeanObjectModel/GlobalDomains.lean`: `FreeRightGlobal`,
+    `FreeObjectPreGlobal`, `MiFreePreGlobal`, `CopySarrayPreGlobal`,
+    `CopyStringPreGlobal`, `SarrayEnsureExclusivePreGlobal`,
+    `StringEnsureExclusivePreGlobal`), with exclusivity stated globally
+    (`GlobalExclusive`: at count 1, the invocation's reference the only
+    one, no transfer in flight, in one state; for an object the
+    invocation owns a reference to, from `m_rc == 1` and the premise
+    `StaleOnly`, that every entry about the object is a `stale` edge,
+    the ownership discipline that makes `lean_is_exclusive`'s test of
+    `m_rc` sound, which neither that test nor `GlobalInv` supplies; that
+    no thread acquires it before an in-place update ends is the same
+    discipline, not derived). Each call keeps the invariant as one step
+    (the free handing the freed object's non-`stale` edges to the
+    invocation, `GlobalCount.freeOwned`; the copies through
+    `DropPreGlobal.addFresh`, assuming every object at least a header
+    long), the result of a copy or `ensure_exclusive` is
+    `GlobalExclusive`, and in that state no other value without a
+    `stale` source reaches it. From a consistent view the result
+    represents the argument's `ByteArray` or `String`, and a value a
+    thread still holds after the call at another word, whose graph has
+    no `stale` source, is read as before (a surviving object with a
+    `stale` slot to a freed one is not covered). With an empty ledger
+    each gives the old domain (`mi_free`'s raw-block arm not restated,
+    the object arm requiring exactly one valid block at the object,
+    apart from every other block, and no pending block there; the
+    copies' drop domain, `DropPreGlobal`, requires the same of each
+    block the drop can free, `DropBlocksSole`). Non-vacuity with a copy
+    paused mid-transfer, which the old domains reject, and a state where
+    `m_rc == 1` without `StaleOnly` is not exclusive.
 
     Missing:
     - for the global invariant: `lean_mark_mt` outside its count domain
-      (the sticky resets), the copies, `ensure_exclusive`, the
-      big-number and closure contracts as whole steps. Using it with
+      (the sticky resets), the array copy and
+      `lean_ensure_exclusive_array`, the big-number and closure contracts as whole steps. Using it with
       `Rely` beyond `RelyRC.lean`'s read-only calls needs a `Footprint`
       restricted to owning edges (today's follows physical slots, stale
       edges included). That the runtime and the other threads preserve
@@ -568,11 +599,13 @@ and its exit are on main.
   (`GlobalCount`) records such transfers, and gives `RCSoundMT` when
   nothing is being deleted and no entry lowers a tracked count
   (`GlobalCount.rcSoundMT`). The drop's domain is restated over
-  `GlobalInv` (`DropPreGlobal`); the other domains that assume
-  `RCSoundMT` (the frees' `FreeRight`, the copies, `ensure_exclusive`,
-  the big-number and closure contracts) are not, and `DropLedgerOK`,
-  like `commitDec_final`'s hypotheses, is a premise on the other
-  threads, not derived from a per-thread account of the ledger.
+  `GlobalInv` (`DropPreGlobal`), as are the frees', the scalar-array
+  and string copies' and their `ensure_exclusive`'s
+  (`LeanObjectModel/GlobalDomains.lean`); the other domains that assume
+  `RCSoundMT` (the array copy, `lean_ensure_exclusive_array`, the
+  big-number and closure contracts) are not, and `DropLedgerOK` and
+  `StaleOnly`, like `commitDec_final`'s hypotheses, are premises on the
+  other threads, not derived from a per-thread account of the ledger.
 
 ## Waiting on
 
