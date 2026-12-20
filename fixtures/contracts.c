@@ -80,11 +80,11 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         FREES as for apply (node 0 the closure, node 1 the thunk); VAL
         the thunk's m_value after (sW, or r:CODE.ARITY.NFIXED for the
         closure the code returned), CLO its m_closure, RET whether the result is m_value
-        (1); TRC' the thunk's count after, CRC' the closure's (F freed);
+        and the thunk's header bytes other than m_rc are unchanged (1); TRC' the thunk's count after, CRC' the closure's (F freed);
         VRC the value's count after (- for a scalar); AGAIN a second
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
         logged; whether it returned the same word, 1; whether both slots
-        are unchanged, 1; the thunk's and the value's counts after it, as
+        and the header bytes other than m_rc are unchanged, 1; the thunk's and the value's counts after it, as
         TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
@@ -947,24 +947,39 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
     apfix[1] = apfix[2] = apfix[3] = NULL;
     thobs = t; strcpy(thslots, "-");
+    /* the thunk's header bytes after m_rc, which forcing keeps */
+    unsigned char th[4];
+    memcpy(th, (unsigned char *)t + 4, 4);
     aplog[0] = 0; apnew = 0; apnew_at = 0;
     nlog = 0; logging = 1;
     lean_object *r = via == 'o' ? lean_thunk_get_own(t) : lean_thunk_get(t);
     logging = 0;
+#ifdef MUTATE_THUNKHDR
+    /* the self-test's mutation: forcing changing the thunk's m_other */
+    ((unsigned char *)t)[6] ^= 1;
+#endif
+    /* a freed thunk or value: fail at once, before reading it */
+    if (was_freed(addrs[1])) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
     printf("thunk %c %s %d %d %s", via, name, trc, crc, aplog[0] ? aplog : "-");
     apfrees(addrs, 4);
     lean_object *v = lean_to_thunk(t)->m_value;
+    if (!lean_is_scalar(v) && was_freed((uintptr_t)v)) {
+        fprintf(stderr, "contracts: forcing freed its value\n"); exit(1);
+    }
     if (lean_is_scalar(v)) printf(" s%zx", (size_t)v);
     else if ((uintptr_t)v == apnew)
         printf(" r:%s.%x.%x", codename(lean_closure_fun(v)), lean_closure_arity(v), lean_closure_num_fixed(v));
     else printf(" ?");
-    printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure, r == v, t->m_rc);
+    printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure,
+        r == v && !memcmp(th, (unsigned char *)t + 4, 4), t->m_rc);
     if (was_freed(addrs[0])) printf(" F"); else printf(" %d", c->m_rc);
     if (lean_is_scalar(v)) printf(" -"); else printf(" %d", v->m_rc);
     aplog[0] = 0; nlog = 0; logging = 1;
     lean_object *r2 = lean_thunk_get(t);
     logging = 0;
-    int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL;
+    if (nlog) { fprintf(stderr, "contracts: a forced thunk's get freed\n"); exit(1); }
+    int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t + 4, 4);
     printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
     if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
     printf(" %s\n", thslots);
@@ -1001,6 +1016,10 @@ static void iowait1(char kind, int trc, int vrc, int mt) {
     nlog = 0; logging = 1;
     lean_object *r = lean_io_wait(t);
     logging = 0;
+    /* a freed task or value: fail at once, before reading it */
+    if (was_freed(addrs[0]) || (vn && was_freed(addrs[1]))) {
+        fprintf(stderr, "contracts: lean_io_wait freed its task or value\n"); exit(1);
+    }
 #ifdef MUTATE_TASKVALUE
     /* the self-test's mutation: the wait changing its string's byte */
     if (vn) ((char *)lean_string_cstr(v))[0] ^= 1;

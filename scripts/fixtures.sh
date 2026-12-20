@@ -715,6 +715,13 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-tv" > "$work/contracts-tv.txt"
 if .lake/build/bin/contractcheck "$work/contracts-tv.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a changed task value was not reported"; exit 1
 fi
+# Forcing that changes the thunk's m_other must be reported.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_THUNKHDR -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-th.o"
+"$tc/bin/leanc" "$work/contracts-th.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-th"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-th" > "$work/contracts-th.txt"
+if .lake/build/bin/contractcheck "$work/contracts-th.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a changed thunk header was not reported"; exit 1
+fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
 "$tc/bin/leanc" "$work/contracts-ng.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ng"

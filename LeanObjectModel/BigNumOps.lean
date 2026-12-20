@@ -330,8 +330,8 @@ def NatBigToDecimal (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
   ∃ n, IsNat V.heap a n ∧ StringResult E (Nat.repr n) V rd out
 
 /-- `lean_nat_big_to_decimal`'s domain: a big `Nat` (not a tagged
-scalar: for one, the export returns a cached string of count 0, not a
-fresh one) with a `TempSafe` count. -/
+scalar: for some, small ones, the export returns a cached string of
+count 0, not a fresh one) with a `TempSafe` count. -/
 def NatBigToDecimalPre (a : Nat) (V : AllocView) : Prop := NatBigUnPre a V ∧ ¬ IsScalar a
 
 /-! ## Facts: the inline paths -/

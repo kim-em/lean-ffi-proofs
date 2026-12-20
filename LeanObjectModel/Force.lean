@@ -32,8 +32,9 @@ to the invocation), and whose every return leaves the thunk in place,
 still unforced, with its tag, `m_other` and an unshared count, and
 returns a non-null value. Outside it, and so outside every contract
 here:
-- a thunk shared between threads (multi-threaded or persistent count,
-  before or after the call): its forcing calls `mark_mt` on the result
+- forcing an unforced thunk shared between threads (multi-threaded or
+  persistent count, before or after the call; a forced shared thunk is
+  `ThunkGet`'s, in `ThunkGetAnyPre`): its forcing calls `mark_mt` on the result
   and, if another thread forces it concurrently, step 3 waits for that
   thread to publish `m_value`, which changes an owning heap edge, not an
   RC field; this needs the interference model's rely for thunks (`Rely`
