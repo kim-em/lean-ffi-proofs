@@ -99,22 +99,56 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 3794 records,
-      with mutation self-tests). They check successful allocations and
-      counts.
+    - the contract fixtures, which pass (`contractcheck`, 3897 records,
+      with mutation self-tests). Each milestone 3 contract has one:
+      - successful allocations;
+      - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
+        addresses, apart from each other and from live objects. The
+        heap's blocks in use gain exactly the block returned (by
+        mimalloc's block visitor), and nothing else is written. Three
+        sizes too large return null;
+      - `lean_inc_heartbeat`;
+      - the panic entry points (`NoReturn`), each in a child process:
+        the three `lean_internal_panic*` functions (called through
+        pointers without `LEAN_NORETURN`, so that a return would be
+        seen), `lean.h`'s checked size arithmetic (inline, so a return
+        there would be undefined rather than seen), and
+        `lean_alloc_object`'s out-of-memory arm. Each must end the
+        process with a failure exit status or `SIGABRT` (all exit with
+        status 1);
+      - `lean_inc` of a heap object (`Inc`'s object arm, only `m_rc`
+        written) at every kind of count;
+      - the count primitives.
+    - the runtime's RC steps against this package's RC predicates. The
+      contract fixtures check They check every deletion record, and
+      four runs of `lean_inc`, `lean_dec` and `lean_dec_ref_cold` on
+      graphs (single- and multi-threaded, persistent, in the sticky-drop
+      band, a cycle the drops leave alive). Each step is checked against
+      `Inc`, `DecRef` or `DecRefCold` (`Deletion`'s order and
+      survivors). Every live node's recorded bytes must be `ObjAt` the
+      model's object, with its spare capacity untouched. The heap's
+      blocks in use must lose exactly the freed nodes and gain none. Its
+      heaps before and after are checked against
+      `RCSoundMT` and the step against `RCBalanced`, with the external
+      references it consumes or produces. The Boolean checks are proved
+      to imply the predicates (`rcSoundMT_of_B`, `rcBalanced_of_B` in
+      `tests/ContractCheck.lean`).
   - Gaps:
-    - the exit ("contract fixtures pass"). PLAN.md's *Testing* asks for
-      a fixture per contract. None checks a standalone `mi_malloc`
-      return (null included), `lean_inc` of a heap object (the
-      standalone `lean_inc` records pass tagged scalars), the call
-      `lean_inc_heartbeat`, or a panic response. PLAN.md's *Testing*
-      also asks for agreement with Lean's RC model for `RCSound` and
-      the `lean_dec_ref_cold` contract. `RCModel.lean` compares only the
-      count-update functions. No open PR adds these;
+    - the exit ("contract fixtures pass") waits on the next two items;
+    - agreement with Lean's RC model (PLAN.md, *Testing*: `RCSound` and
+      the `lean_dec_ref_cold` contract against
+      `tests/verif/Verif/runtime/RC.lean` on its states). `RCModel.lean`
+      compares only the count-update functions. The checks above
+      compare the runtime with this package's predicates, not those
+      predicates with Lean's model. No open PR adds it;
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
       request gets a positive modelled extent. `MiMalloc` passes the
       size to `AllocView.Allocated`, which needs `0 < n`, so at size 0
-      the contract allows only a null return. No open PR changes it;
+      the contract allows only a null return. The pinned runtime
+      returns a fresh, distinct 8-aligned block whose `mi_usable_size`
+      is 8 (six calls in the contract fixtures), which the contract
+      does not admit. The fixtures check those blocks against PLAN.md's
+      row instead. No open PR changes the contract;
     - the relaxed-atomic RC proposal (`docs/upstream/relaxed-rc.md`) is
       against the pinned v4.38.0-rc1 and has header-level measurements
       (Lean programs' generated C and the inline RC paths, built
@@ -145,11 +179,14 @@ and its exit are on main.
       carry an allocation trace;
     - `rc_balance` (`FreeFacts.lean`);
     - contract fixtures: spot checks of `lean_free_object`, the drops
-      and the copies, with the allocator frees they make logged. No
-      fixture checks `mi_free` or `mi_free_size` of a raw pending
-      block. `MiFreePre`'s pending-block case checks membership and
-      size, not who owns the block: that the caller owns it is an
-      assumption about how the view was built.
+      and the copies, with the allocator frees they make logged; and
+      `mi_free` and `mi_free_size` of raw pending blocks from
+      `mi_malloc`. Exactly that block is freed, with its allocation size
+      for the sized form. mimalloc's block visitor shows it out of use
+      afterwards, and its neighbours still in use and unchanged. `MiFreePre`'s
+      pending-block case checks membership and size, not who owns the
+      block: that the caller owns it is an assumption about how the
+      view was built.
   - Restrictions: the copies assume `LEAN_ABORT_ON_NONLINEAR` unset
     (PLAN.md, *The trust story*; `scripts/fixtures.sh` unsets it).
     `DropPre` needs the reachable tracked objects at `Packable`
@@ -191,8 +228,12 @@ and its exit are on main.
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
-      `DropPre` excludes task deletion. No contract fixture exercises
-      these two getters. PLAN.md's contract table names
+      `DropPre` excludes task deletion. Contract fixtures call both on
+      objects built completed (`lean_thunk_pure`, `lean_task_pure`)
+      holding a tagged scalar or a string, single-threaded, marked
+      multi-threaded or persistent. They check the result, that nothing
+      is freed, and that the object's and its value's bytes are
+      unchanged. PLAN.md's contract table names
       `lean_thunk_get_core`, which has no contract on main. These
       contracts do not make an extern with a `Thunk` or `Task` argument
       bindable (PLAN.md);

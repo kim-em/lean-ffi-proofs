@@ -80,6 +80,45 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         (rec1, rec2, rec3, recm of arity 18) return lean_box(0x77) and keep
         their arguments; ov2 and ovm (arity 17) return a fresh closure of
         rec1 with no fixed arguments.
+  mframe ADDR EXT       a live object (two: a constructor and a string)
+        the allocator calls below must leave alone, its address and extent
+  malloc SZ ADDR USABLE NFREES FRAME   mi_malloc(SZ): the address (0 for
+        null), mi_usable_size (- for null), the frees logged during the
+        call, and whether the mframe objects and every earlier block
+        (each filled with its own byte, all kept live to the end of the
+        run) are unchanged (1). Sizes from 1 to 2^20, six of 0, and three
+        too large (SIZE_MAX, PTRDIFF_MAX + 1, 2^62)
+  mifree CALL SZ FREES FRAME   mi_free (CALL f) or mi_free_size (s) of a
+        raw block of SZ bytes from mi_malloc, between two more of its
+        size: FREES as for del (node 0 the block, 1 and 2 its
+        neighbours), FRAME whether the neighbours and the mframe objects
+        are unchanged (1)
+  heartbeat N NFREES FRAME   lean_inc_heartbeat N times, likewise
+  panic NAME STATUS     a panic entry point called in a child process:
+        exit:N or signal:N, or returned when the call came back. NAME oom
+        (lean_internal_panic_out_of_memory), overflow
+        (lean_internal_panic_overflow), internal (lean_internal_panic),
+        mulchecked and addchecked (lean.h's lean_usize_mul_checked and
+        lean_usize_add_checked overflowing), allocobject
+        (lean_alloc_object of 2^62 bytes, its out-of-memory arm)
+  incobj RC RC' BEFORE AFTER   lean_inc of a constructor (one field
+        lean_box(5), eight scalar bytes 01..08) at count RC: its 24 bytes
+        before and after
+  tget VK TRC OBJ VAL RES FREES OBJ' VAL'   lean_thunk_get of a forced
+        thunk (lean_thunk_pure, node 0) holding lean_box(7) (VK s) or the
+        string "hi" (VK t, node 1), at count TRC (1, 2, or through
+        lean_mark_mt or lean_mark_persistent, with its value): OBJ its
+        header and two slots, each slot printed as for carray (a node's
+        address as 4096 * (I + 1)), VAL the value's bytes (- for a
+        scalar), RES the result (nI or sW), FREES as for del, OBJ' and
+        VAL' the same bytes after
+  taskget VK TRC OBJ VAL RES FREES OBJ' VAL'   likewise for lean_task_get
+        of a completed task (lean_task_pure): its slots m_value and m_imp
+  rcrun NODES EXT STEP...   an RC run on a graph (NODES as for del) with
+        the external references EXT (I.K: K references to node I, the
+        fixture's): each STEP OP/FREES/AFTER, OP iN (lean_inc), dN
+        (lean_dec) or cN (lean_dec_ref_cold) of node N, FREES as for del,
+        AFTER I.RC for every node still live after the step
 */
 #include <lean/lean.h>
 #include <stdio.h>
@@ -87,6 +126,9 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/wait.h>
 
 void lean_initialize_runtime_module(void);
 lean_object *initialize_Init(uint8_t builtin);
@@ -111,9 +153,17 @@ static void note(void *p, long long n) {
 /* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
    inner call is the same free, and is not logged again. */
 static int inner;
-void __wrap_mi_free(void *p) { if (!inner) note(p, -1); __real_mi_free(p); }
+#if defined(MUTATE_RCNOFREE) || defined(MUTATE_DELNOFREE)
+/* fixtures.sh's self-test: the free of this block logged but not made */
+static uintptr_t nofree;
+#define NOFREE(p) if ((uintptr_t)(p) == nofree) return
+#else
+#define NOFREE(p) (void)0
+#endif
+void __wrap_mi_free(void *p) { if (!inner) note(p, -1); if (!inner) { NOFREE(p); } __real_mi_free(p); }
 void __wrap_mi_free_size(void *p, size_t n) {
     note(p, (long long)n);
+    NOFREE(p);
     inner = 1; __real_mi_free_size(p, n); inner = 0;
 }
 
@@ -139,23 +189,56 @@ static int was_freed(uintptr_t a) {
    tagged scalar -f). */
 typedef struct { char kind; int rc; unsigned cap; int nf; long long f[4]; } node;
 
-static lean_object *mk(char kind, unsigned nf, unsigned cap) {
+/* The bytes of a node that its representation reads (header, sizes,
+   fields or data), and its whole extent, from the node's description
+   rather than its header, so that a corrupted header cannot widen a
+   read. */
+static size_t node_used(char kind, unsigned nf, unsigned cap) {
     switch (kind) {
-    case 'c': return lean_alloc_ctor(0, nf, 0);
-    case 'a': return lean_alloc_array(nf, cap);
-    case 's': {
-        size_t sz = cap < 3 ? cap : 3;
-        lean_object *o = lean_alloc_sarray(1, sz, cap);
-        memcpy(lean_sarray_cptr(o), "abc", sz);
-        return o;
-    }
-    default: {
-        lean_object *o = lean_alloc_string(3, cap, 2);
-        memcpy((char *)lean_string_cstr(o), "hi", 3);
-        return o;
-    }
+    case 'c': case 'a': return (kind == 'c' ? 8 : sizeof(lean_array_object)) + 8 * (size_t)nf;
+    case 's': return sizeof(lean_sarray_object) + (cap < 3 ? cap : 3);
+    default: return sizeof(lean_string_object) + 3;
     }
 }
+static size_t node_extent(char kind, unsigned nf, unsigned cap) {
+    switch (kind) {
+    case 'c': return 8 + 8 * (size_t)nf;
+    case 'a': return sizeof(lean_array_object) + 8 * (size_t)cap;
+    case 's': return sizeof(lean_sarray_object) + cap;
+    default: return sizeof(lean_string_object) + cap;
+    }
+}
+
+/* A node: its spare capacity (an array's slots past its size, a byte
+   array's or a string's bytes past its data) filled with 0x5a, so that
+   a write there shows. */
+static lean_object *mk(char kind, unsigned nf, unsigned cap) {
+    lean_object *o;
+    switch (kind) {
+    case 'c': return lean_alloc_ctor(0, nf, 0);
+    case 'a': o = lean_alloc_array(nf, cap); break;
+    case 's': {
+        size_t sz = cap < 3 ? cap : 3;
+        o = lean_alloc_sarray(1, sz, cap);
+        memcpy(lean_sarray_cptr(o), "abc", sz);
+        break;
+    }
+    default:
+        o = lean_alloc_string(3, cap, 2);
+        memcpy((char *)lean_string_cstr(o), "hi", 3);
+    }
+    size_t u = node_used(kind, nf, cap), e = node_extent(kind, nf, cap);
+    memset((unsigned char *)o + u, 0x5a, e - u);
+    return o;
+}
+
+static int block_live(const void *p);
+static void view_before(void);
+static int canary_same(void);
+static lean_object *canary[2];
+static void view_after(uintptr_t r, const uintptr_t *addrs, int n);
+static void view_print(void);
+static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
 static void graph(const char *call, const node *g, int n) {
     lean_object *objs[8];
@@ -176,19 +259,54 @@ static void graph(const char *call, const node *g, int n) {
             if (g[i].f[j] >= 0) printf(".n%lld", g[i].f[j]); else printf(".s%llx", -g[i].f[j]);
         }
     }
+    int frame0 = canary_same();
+    view_before();
     nlog = 0; logging = 1;
+#ifdef MUTATE_DELNOFREE
+    nofree = addrs[0];
+#endif
     if (call[0] == 'd') lean_dec_ref(objs[0]); else lean_dec_ref_cold(objs[0]);
+#ifdef MUTATE_DELNOFREE
+    nofree = 0;
+#endif
     logging = 0;
+#ifdef MUTATE_DELFRAME
+    /* fixtures.sh's self-test: a deletion that writes the frame */
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
+    view_after(0, addrs, n);
     frees(addrs, n);
+    /* a node is read only while the log does not show it freed and the
+       heap has its block in use */
+    int dead[8], gone = 0;
+    for (int i = 0; i < n; i++) {
+        dead[i] = was_freed(addrs[i]) || !block_live((void *)addrs[i]);
+        gone |= dead[i] != was_freed(addrs[i]);
+    }
     int any = 0;
     for (int i = 0; i < n; i++) {
-        if (was_freed(addrs[i])) continue;
+        if (dead[i]) continue;
         /* not freed: the object is still live, so its pointer is valid */
         printf("%s%d.%d", any ? "," : " ", i, objs[i]->m_rc);
         any = 1;
     }
     if (!any) printf(" -");
-    printf("\n");
+    /* and the survivors' bytes, as rcrun records them; then the nodes
+       in use (- for none), the view's change, and whether the canaries
+       are unchanged (1) */
+    printf(" ");
+    hexlive(objs, g, dead, addrs, n);
+    any = 0;
+    for (int i = 0; i < n; i++) {
+        if (block_live((void *)addrs[i])) { printf("%s%d", any ? "," : " ", i); any = 1; }
+    }
+    if (!any) printf(" -");
+    view_print();
+    if (gone) printf("!");
+    printf(" %d\n", frame0 && canary_same());
+#ifdef MUTATE_DELFRAME
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
 }
 
 static void hexobj(lean_object *o, size_t n) { printf(" "); hex(o, n); }
@@ -659,6 +777,614 @@ static void applies(void) {
     apply1case('n', "-", NULL, 0, 0, 17, 1);
 }
 
+/* Milestone 3's allocator and panic entry points, lean_inc of an
+   object, the RC runs, milestone 4's raw-block frees and milestone 5's
+   getters of completed thunks and tasks. */
+
+/* The frame a call must leave alone: two live objects (a constructor
+   and a string), snapshotted, and the raw blocks `mallocs` holds, each
+   filled with its own byte. */
+static lean_object *canary[2];
+static size_t canary_n[2];
+static unsigned char canary_snap[2][64];
+static void canary_init(void) {
+    canary[0] = lean_alloc_ctor(3, 2, 8);
+    lean_ctor_set(canary[0], 0, lean_box(1));
+    lean_ctor_set(canary[0], 1, lean_box(2));
+    lean_ctor_set_uint64(canary[0], 2 * sizeof(void *), 0x1122334455667788ULL);
+    canary[1] = lean_mk_string("canary");
+    for (int i = 0; i < 2; i++) {
+        canary_n[i] = lean_object_byte_size(canary[i]);
+        memcpy(canary_snap[i], canary[i], canary_n[i]);
+    }
+}
+/* The canaries unchanged: each still in use (by the heap's block
+   visitor) before its bytes are read; once one is gone, never read
+   again. */
+static int canary_gone;
+static int canary_same(void) {
+    for (int i = 0; !canary_gone && i < 2; i++) if (!block_live(canary[i])) canary_gone = 1;
+    if (canary_gone) return 0;
+    for (int i = 0; i < 2; i++) if (memcmp(canary_snap[i], canary[i], canary_n[i])) return 0;
+    return 1;
+}
+enum { MAXBLK = 32 };
+static unsigned char *blk[MAXBLK];
+static size_t blksz[MAXBLK];
+static int nblk;
+static int blocks_same(void) {
+    for (int k = 0; k < nblk; k++)
+        for (size_t i = 0; i < blksz[k]; i++) if (blk[k][i] != (unsigned char)(k + 1)) return 0;
+    return 1;
+}
+
+/* Whether p lies in a block mimalloc's main heap has in use: its block
+   visitor, which skips the blocks on the free lists, so that a free is
+   seen ending the block's lifetime, not only as a call. */
+static uintptr_t visit_want;
+static int visit_seen;
+static long visit_n;
+static bool visit_block(const mi_heap_t *h, const mi_heap_area_t *a, void *b, size_t n, void *arg) {
+    (void)h; (void)a; (void)arg;
+    if (b) visit_n++;
+    if (b && (uintptr_t)b <= visit_want && visit_want < (uintptr_t)b + n) visit_seen = 1;
+    return true;
+}
+/* The view's change across a call: the blocks the main heap has in
+   use before and after it (sorted addresses, by its block visitor),
+   and the blocks added and removed, printed as ` A:R`, each list of
+   tokens `,`-separated or - when empty: r the call's result, I node I
+   (the addresses the caller saved), ? any other block. Nothing between
+   view_before and view_after may allocate (printf among them), so that
+   the fixture's own allocations stay out of the view. */
+enum { MAXBS = 1 << 17, MAXD = 32 };
+static uintptr_t bs_a[MAXBS], bs_b[MAXBS], *bs_cur;
+static long bs_na, bs_nb, bs_n;
+static bool visit_collect(const mi_heap_t *h, const mi_heap_area_t *a, void *b, size_t n, void *arg) {
+    (void)h; (void)a; (void)n; (void)arg;
+    if (!b) return true;
+    if (bs_n >= MAXBS) { fprintf(stderr, "contracts: too many blocks in use\n"); exit(1); }
+    bs_cur[bs_n++] = (uintptr_t)b;
+    return true;
+}
+static int cmpw(const void *x, const void *y) {
+    uintptr_t a = *(const uintptr_t *)x, b = *(const uintptr_t *)y;
+    return a < b ? -1 : a > b;
+}
+static void bs_take(uintptr_t *dst, long *n) {
+    bs_cur = dst; bs_n = 0;
+    mi_heap_visit_blocks(mi_heap_main(), true, visit_collect, NULL);
+    *n = bs_n;
+    qsort(dst, (size_t)*n, sizeof *dst, cmpw);
+}
+static void view_before(void) { bs_take(bs_a, &bs_na); }
+static char view_tok[2][MAXD * 16 + 16];
+static void view_tokadd(char *buf, uintptr_t w, uintptr_t r, const uintptr_t *addrs, int n, int *cnt) {
+    size_t l = strlen(buf);
+    if (*cnt >= MAXD) { if (*cnt == MAXD) { snprintf(buf + l, 16, ",?"); (*cnt)++; } return; }
+    const char *sep = (*cnt)++ ? "," : "";
+    if (r && w == r) { snprintf(buf + l, 16, "%sr", sep); return; }
+    for (int i = 0; i < n; i++) if (addrs[i] == w) { snprintf(buf + l, 16, "%s%d", sep, i); return; }
+    snprintf(buf + l, 16, "%s?", sep);
+}
+static void view_after(uintptr_t r, const uintptr_t *addrs, int n) {
+    bs_take(bs_b, &bs_nb);
+    int na = 0, nr = 0;
+    view_tok[0][0] = view_tok[1][0] = 0;
+    long i = 0, j = 0;
+    while (i < bs_na || j < bs_nb) {
+        if (j >= bs_nb || (i < bs_na && bs_a[i] < bs_b[j])) view_tokadd(view_tok[1], bs_a[i++], r, addrs, n, &nr);
+        else if (i >= bs_na || bs_b[j] < bs_a[i]) view_tokadd(view_tok[0], bs_b[j++], r, addrs, n, &na);
+        else { i++; j++; }
+    }
+}
+static void view_print_bare(void) {
+    printf("%s:%s", view_tok[0][0] ? view_tok[0] : "-", view_tok[1][0] ? view_tok[1] : "-");
+}
+static void view_print(void) { printf(" "); view_print_bare(); }
+static int block_live(const void *p) {
+    visit_want = (uintptr_t)p; visit_seen = 0;
+    mi_heap_visit_blocks(mi_heap_main(), true, visit_block, NULL);
+    return visit_seen;
+}
+
+/* mi_malloc of each size, the blocks kept live to the end: its address
+   (0 for null), mi_usable_size, the frees logged during the call, and
+   whether the canaries and every earlier block are unchanged (1; - when
+   the call freed, which ends the run's mallocs, so that nothing freed is
+   read or freed again). A block is filled over its requested size (no
+   further than its usable size); a zero-size block is not accessed,
+   though the checker gives it its usable size as its extent. The
+   too-large sizes go through a volatile, so that the
+   compiler sees no constant above PTRDIFF_MAX. */
+static void mallocs(void) {
+    for (int i = 0; i < 2; i++) printf("mframe %zx %zx\n", (size_t)canary[i], canary_n[i]);
+    static volatile size_t huge[] = {SIZE_MAX, (size_t)PTRDIFF_MAX + 1, (size_t)1 << 62};
+    size_t szs[] = {1, 7, 8, 24, 100, 1024, 4096, 70000, (size_t)1 << 20, 0, 0, 0, 0, 0, 0};
+    const size_t nszs = sizeof szs / sizeof szs[0];
+    for (size_t i = 0; i < nszs + 3; i++) {
+        size_t sz = i < nszs ? szs[i] : huge[i - nszs];
+        view_before();
+        nlog = 0; logging = 1;
+        void *p = mi_malloc(sz);
+#ifdef MUTATE_LEAK
+        /* fixtures.sh's self-test: a call that leaves a block allocated */
+        if (!mi_malloc(64)) exit(1);
+#endif
+        logging = 0;
+        view_after((uintptr_t)p, NULL, 0);
+        printf("malloc %zx %zx ", sz, (size_t)p);
+        size_t us = p ? mi_usable_size(p) : 0;
+        if (p) printf("%zx", us); else printf("-");
+        if (nlog) {
+            /* a call that freed: nothing earlier is read or freed again */
+            printf(" %d -", nlog);
+            view_print();
+            printf("\n");
+            nblk = 0;
+            return;
+        }
+        printf(" 0 %d", canary_same() && blocks_same());
+        view_print();
+        printf("\n");
+        /* a block over a live one: reported, then neither touched nor
+           kept, and the run ends (nothing is freed twice) */
+        for (int k = 0; p && k < nblk; k++) {
+            size_t ka = (size_t)blk[k], kn = blksz[k] ? blksz[k] : 1, pn = sz > us ? us : sz;
+            if (pn == 0) pn = 1;
+            if (!((size_t)p + pn <= ka || ka + kn <= (size_t)p)) { nblk = 0; return; }
+        }
+        if (p && nblk < MAXBLK) {
+            /* a zero-size block's bytes are never touched: its C object
+               has no bytes, whatever mi_usable_size says */
+            size_t fill = sz > us ? us : sz;
+            memset(p, nblk + 1, fill);
+            blk[nblk] = p; blksz[nblk] = fill; nblk++;
+        }
+    }
+    for (int k = 0; k < nblk; k++) mi_free(blk[k]);
+    nblk = 0;
+}
+
+/* mi_free (CALL f) or mi_free_size (CALL s) of a raw block of SZ bytes
+   from mi_malloc, between two others of its size: the frees logged
+   (node 0 the block, 1 and 2 its neighbours); LIFE B.A.N, whether the
+   block was in use before the call (B), after it (A), and both
+   neighbours after it (N), by the heap's block visitor; and whether the
+   neighbours and the canaries are unchanged (1; - unless the call freed
+   exactly the block, so that nothing else freed is read). */
+static void mifree(char call, size_t sz) {
+    unsigned char *b[3];
+    for (int i = 0; i < 3; i++) {
+        b[i] = mi_malloc(sz);
+        if (!b[i]) { fprintf(stderr, "contracts: mifree's setup allocation failed\n"); exit(1); }
+        memset(b[i], 0x40 + i, sz);
+    }
+    uintptr_t addrs[3] = {(uintptr_t)b[1], (uintptr_t)b[0], (uintptr_t)b[2]};
+    int before = block_live(b[1]);
+    view_before();
+    nlog = 0; logging = 1;
+#ifdef MUTATE_NOFREE
+    /* fixtures.sh's self-test: a free logged but not made */
+    note(b[1], call == 's' ? (long long)sz : -1);
+#else
+    if (call == 's') mi_free_size(b[1], sz); else mi_free(b[1]);
+#endif
+#ifdef MUTATE_LEAK
+    /* fixtures.sh's self-test: a call that leaves a block allocated */
+    if (!mi_malloc(64)) exit(1);
+#endif
+    logging = 0;
+    view_after(0, addrs, 3);
+    int only = nlog == 1 && logp[0] == addrs[0];
+    int after = block_live((void *)addrs[0]);
+    int nb = block_live((void *)addrs[1]) && block_live((void *)addrs[2]);
+    printf("mifree %c %zx", call, sz);
+    frees(addrs, 3);
+    printf(" %d.%d.%d", before, after, nb);
+    /* a neighbour freed (logged or not): nothing is read or freed again */
+    if (!only || !nb) { printf(" -"); view_print(); printf("\n"); return; }
+    int frame = canary_same();
+    for (int i = 0; i < 3; i += 2)
+        for (size_t j = 0; j < sz; j++) if (b[i][j] != 0x40 + i) frame = 0;
+    printf(" %d", frame);
+    view_print();
+    printf("\n");
+    mi_free(b[0]); mi_free(b[2]);
+}
+
+/* lean_inc_heartbeat, N times: the frees logged and whether the
+   canaries and a live raw block are unchanged after every call (1; -
+   when one freed). */
+static void heartbeat(int n) {
+    unsigned char *b = mi_malloc(64);
+    if (!b) { fprintf(stderr, "contracts: heartbeat's setup allocation failed\n"); exit(1); }
+    memset(b, 1, 64);
+    blk[0] = b; blksz[0] = 64; nblk = 1;
+    int same = 1;
+    view_before();
+    for (int i = 0; i < n; i++) {
+        nlog = 0; logging = 1;
+        lean_inc_heartbeat();
+#ifdef MUTATE_LEAK
+        /* fixtures.sh's self-test: a call that leaves a block allocated */
+        if (!mi_malloc(64)) exit(1);
+#endif
+        logging = 0;
+#ifdef MUTATE_HEARTBEAT
+        /* fixtures.sh's self-test: a heartbeat that writes the frame,
+           and undoes it at the next call */
+        b[0] ^= 1;
+#endif
+        if (nlog) {
+            view_after(0, NULL, 0);
+            printf("heartbeat %d %d -", n, nlog); view_print(); printf("\n");
+            nblk = 0; return;
+        }
+        same &= canary_same() && blocks_same();
+    }
+    view_after(0, NULL, 0);
+    printf("heartbeat %d 0 %d", n, same);
+    view_print();
+    printf("\n");
+    nblk = 0;
+    mi_free(b);
+}
+
+/* A panic entry point, in a child process (its stderr discarded): how
+   the child ended, exit:N or signal:N, or `returned` when the call
+   came back (the child then says so through a pipe). The exported entry
+   points are called through volatile pointers of types without
+   LEAN_NORETURN, so that the compiler cannot assume they do not return
+   and the code after each call stays reachable; MUTATE_PANIC points them
+   at functions that return. lean.h's checked arithmetic is inline and
+   calls lean_internal_panic_overflow directly, so a return there would
+   be undefined, not observed: those records show only that the call
+   ends the process. */
+static size_t panic_huge(void) { static volatile size_t h = (size_t)1 << 62; return h; }
+#ifdef MUTATE_PANIC
+static void panic_ret0(void) {}
+static void panic_ret1(char const *m) { (void)m; }
+static void (*volatile panic_oom)(void) = panic_ret0;
+static void (*volatile panic_ovf)(void) = panic_ret0;
+static void (*volatile panic_msg)(char const *) = panic_ret1;
+#else
+static void (*volatile panic_oom)(void) = lean_internal_panic_out_of_memory;
+static void (*volatile panic_ovf)(void) = lean_internal_panic_overflow;
+static void (*volatile panic_msg)(char const *) = lean_internal_panic;
+#endif
+static void panic1(const char *name) {
+    int fd[2];
+    if (pipe(fd)) { perror("pipe"); exit(1); }
+    fflush(stdout); fflush(stderr);
+    pid_t pid = fork();
+    if (pid < 0) { perror("fork"); exit(1); }
+    if (pid == 0) {
+        close(fd[0]);
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) dup2(dn, 2);
+        if (!strcmp(name, "oom")) panic_oom();
+        else if (!strcmp(name, "overflow")) panic_ovf();
+        else if (!strcmp(name, "internal")) panic_msg("contract fixture");
+        else if (!strcmp(name, "mulchecked")) (void)lean_usize_mul_checked(panic_huge(), 8);
+        else if (!strcmp(name, "addchecked")) (void)lean_usize_add_checked(SIZE_MAX, panic_huge());
+        else if (!strcmp(name, "allocobject")) (void)lean_alloc_object(panic_huge());
+        if (write(fd[1], "R", 1) != 1) _exit(3);
+        _exit(0);
+    }
+    close(fd[1]);
+    char c;
+    int returned = read(fd[0], &c, 1) == 1;
+    close(fd[0]);
+    int st;
+    if (waitpid(pid, &st, 0) < 0) { perror("waitpid"); exit(1); }
+    printf("panic %s ", name);
+    if (returned) printf("returned\n");
+    else if (WIFEXITED(st)) printf("exit:%d\n", WEXITSTATUS(st));
+    else if (WIFSIGNALED(st)) printf("signal:%d\n", WTERMSIG(st));
+    else printf("?\n");
+}
+
+/* lean_inc of a constructor (one field lean_box(5), eight scalar bytes
+   0x0807060504030201) at count RC: its 24 bytes before and after, the
+   frees logged, and whether the canaries are unchanged (1; - when it
+   freed). */
+static void incobj(int rc) {
+    lean_object *o = lean_alloc_ctor(0, 1, 8);
+    lean_ctor_set(o, 0, lean_box(5));
+    lean_ctor_set_uint64(o, sizeof(void *), 0x0807060504030201ULL);
+    o->m_rc = rc;
+    uintptr_t oa = (uintptr_t)o;
+    unsigned char before[24];
+    memcpy(before, o, 24);
+    uintptr_t ia[1] = {oa};
+    view_before();
+    nlog = 0; logging = 1;
+    lean_inc(o);
+#ifdef MUTATE_LEAK
+    /* fixtures.sh's self-test: a call that leaves a block allocated */
+    if (!mi_malloc(64)) exit(1);
+#endif
+    logging = 0;
+    view_after(0, ia, 1);
+#ifdef MUTATE_INC
+    /* fixtures.sh's self-test: an increment that writes the frame */
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
+    if (nlog) {
+        printf("incobj %d - ", rc);
+        hex(before, 24);
+        printf(" - %d -", nlog);
+        view_print();
+        printf("\n");
+        return;
+    }
+    printf("incobj %d %d ", rc, o->m_rc);
+    hex(before, 24);
+    printf(" ");
+    hex((void *)oa, 24);
+    printf(" 0 %d", canary_same());
+    view_print();
+    printf("\n");
+#ifdef MUTATE_INC
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
+}
+
+/* An object's 8 header bytes and then its n slot words, each word that
+   is node I's address (in addrs) printed as 4096 * (I + 1), a tagged
+   scalar or null as it is, and any other word as `?`. */
+static void hexslots(const unsigned char *p, int n, const uintptr_t *addrs, int nn) {
+    printf(" ");
+    hex(p, 8);
+    for (int j = 0; j < n; j++) {
+        uintptr_t w;
+        memcpy(&w, p + 8 + (size_t)j * sizeof(w), sizeof(w));
+        int known = (w & 1) != 0 || w == 0;
+        for (int i = 0; !known && i < nn; i++)
+            if (w == addrs[i]) { w = 4096 * (uintptr_t)(i + 1); known = 1; }
+        if (known) hex(&w, sizeof(w)); else printf("?");
+    }
+}
+
+/* A word as a token: nI for node I, sW for a tagged scalar, ? else. */
+static void wordtok(lean_object *w, const uintptr_t *addrs, int nn) {
+    if (lean_is_scalar(w)) { printf(" s%zx", (size_t)w); return; }
+    for (int i = 0; i < nn; i++) if ((uintptr_t)w == addrs[i]) { printf(" n%d", i); return; }
+    printf(" ?");
+}
+
+/* lean_thunk_get of a forced thunk (lean_thunk_pure, KIND tget) or
+   lean_task_get of a completed task (lean_task_pure, KIND taskget),
+   node 0, whose value (node 1) is lean_box(7) (VK s) or the string "hi"
+   (VK t), at count MODE: 1, 2, m (lean_mark_mt, the value too) or p
+   (lean_mark_persistent, the value too). Recorded: the object's header
+   and two slots before, the value's bytes before (- for a scalar), the
+   result, the frees, and both again after. */
+static void getcompleted(int task, char vk, char mode) {
+    lean_object *v = vk == 's' ? lean_box(7) : mk('t', 0, 3);
+    lean_object *t = task ? lean_task_pure(v) : lean_thunk_pure(v);
+    if (mode == '2') lean_inc_ref(t);
+    if (mode == 'm') lean_mark_mt(t);
+    if (mode == 'p') lean_mark_persistent(t);
+    uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    int nn = vk == 's' ? 1 : 2;
+    size_t vn = sizeof(lean_string_object) + 3;
+    unsigned char tb[24], vb[64];
+    memcpy(tb, t, 24);
+    if (vk != 's') memcpy(vb, v, vn);
+    int trc = t->m_rc;
+    view_before();
+    nlog = 0; logging = 1;
+    lean_object *r = task ? lean_task_get(t) : lean_thunk_get(t);
+#ifdef MUTATE_LEAK
+    /* fixtures.sh's self-test: a call that leaves a block allocated */
+    if (!mi_malloc(64)) exit(1);
+#endif
+    logging = 0;
+    view_after(0, addrs, nn);
+#ifdef MUTATE_GET
+    /* fixtures.sh's self-test: a get that clears the value slot */
+    if (!task) lean_to_thunk(t)->m_value = NULL; else lean_to_task(t)->m_value = NULL;
+#endif
+#ifdef MUTATE_GETFRAME
+    /* fixtures.sh's self-test: a get that writes the frame */
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
+    if (was_freed(addrs[0]) || (nn > 1 && was_freed(addrs[1]))) {
+        fprintf(stderr, "contracts: a get freed its object or value\n"); exit(1);
+    }
+    int frame = canary_same();
+    printf("%s %c %d", task ? "taskget" : "tget", vk, trc);
+    hexslots(tb, 2, addrs, nn);
+    if (vk == 's') printf(" -"); else { printf(" "); hex(vb, vn); }
+    wordtok(r, addrs, nn);
+    frees(addrs, nn);
+    hexslots((const unsigned char *)t, 2, addrs, nn);
+    if (vk == 's') printf(" -"); else { printf(" "); hex(v, vn); }
+    printf(" %d", frame);
+    view_print();
+    printf("\n");
+#ifdef MUTATE_GET
+    if (!task) lean_to_thunk(t)->m_value = v; else lean_to_task(t)->m_value = v;
+#endif
+#ifdef MUTATE_GETFRAME
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
+    /* the fixture's own reference (two at count 2); persistent ones leak */
+    /* (not when the get changed them: they are left to the process's end) */
+    int intact = !memcmp(tb, t, 24) && (vk == 's' || !memcmp(vb, v, vn)) && nlog == 0;
+    if (mode != 'p' && intact) { if (mode == '2') lean_dec_ref(t); lean_dec_ref(t); }
+}
+
+/* A word as hexslots prints it: node I's address as 4096 * (I + 1), a
+   tagged scalar or null as it is, any other word as `?`. */
+static void hexword(uintptr_t w, const uintptr_t *addrs, int nn) {
+    int known = (w & 1) != 0 || w == 0;
+    for (int i = 0; !known && i < nn; i++)
+        if (w == addrs[i]) { w = 4096 * (uintptr_t)(i + 1); known = 1; }
+    if (known) hex(&w, sizeof(w)); else printf("?");
+}
+
+/* A graph node's bytes, I:BYTES:SPARE, read within the bounds its
+   description gives (node_used, node_extent), not its header's: BYTES
+   what its representation reads (a constructor's header and fields, an
+   array's header, sizes and elements, each pointer word printed by
+   hexword; a byte array's or a string's header, sizes and data, its NUL
+   included), SPARE the bytes after them up to its extent (- for none),
+   which mk filled with 0x5a. */
+static void hexnode(lean_object *o, const node *g, const uintptr_t *addrs, int nn) {
+    const unsigned char *p = (const unsigned char *)o;
+    size_t u = node_used(g->kind, g->nf, g->cap), e = node_extent(g->kind, g->nf, g->cap);
+    if (g->kind == 'c' || g->kind == 'a') {
+        size_t h = g->kind == 'c' ? 8 : sizeof(lean_array_object);
+        hex(p, h);
+        for (size_t off = h; off < u; off += 8) {
+            uintptr_t w;
+            memcpy(&w, p + off, sizeof(w));
+            hexword(w, addrs, nn);
+        }
+    } else hex(p, u);
+    printf(":");
+    if (e > u) hex(p + u, e - u); else printf("-");
+}
+
+/* The bytes of every live node, - for none. */
+static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n) {
+    int any = 0;
+    for (int i = 0; i < n; i++) {
+        if (dead[i]) continue;
+        printf("%s%d:", any ? "," : "", i);
+        hexnode(objs[i], &g[i], addrs, n);
+        any = 1;
+    }
+    if (!any) printf("-");
+}
+
+/* An RC run: the graph g (as for `graph`), with the external references
+   EXT (I.K, K references to node I, the fixture's), its nodes' bytes
+   (INIT, as hexlive prints them), then the steps ops, iN lean_inc, dN
+   lean_dec, cN lean_dec_ref_cold of node N, each recorded as
+   OP/FREES/INUSE/VIEW/FRAME/AFTER: the frees during the step (as for
+   del); the nodes whose blocks the heap still has in use, by its block
+   visitor (- for none); the view's change (A:R, as view_print prints
+   it, without its leading space); whether the canaries are unchanged (1); and the
+   bytes of the nodes still live after it. A node is read only while the
+   free log does not show it freed and the heap has its block in use. A
+   step that changes a surviving node past its count ends the run. */
+static void rcrun(const node *g, int n, const char *ext, const char *const *ops, int nops) {
+    lean_object *objs[8];
+    uintptr_t addrs[8];
+    int dead[8] = {0};
+    for (int i = 0; i < n; i++) { objs[i] = mk(g[i].kind, g[i].nf, g[i].cap); addrs[i] = (uintptr_t)objs[i]; }
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < g[i].nf; j++) {
+            lean_object *w = g[i].f[j] >= 0 ? objs[g[i].f[j]] : (lean_object *)(size_t)(-g[i].f[j]);
+            if (g[i].kind == 'c') lean_ctor_set(objs[i], j, w);
+            else lean_array_set_core(objs[i], j, w);
+        }
+        objs[i]->m_rc = g[i].rc;
+    }
+    printf("rcrun ");
+    for (int i = 0; i < n; i++) {
+        printf("%s%c.%d.%x", i ? "," : "", g[i].kind, g[i].rc, g[i].cap);
+        for (int j = 0; j < g[i].nf; j++) {
+            if (g[i].f[j] >= 0) printf(".n%lld", g[i].f[j]); else printf(".s%llx", -g[i].f[j]);
+        }
+    }
+    printf(" %s ", ext);
+    /* each node's bytes after m_rc, which no step of a run changes */
+    unsigned char snapb[8][128];
+    for (int i = 0; i < n; i++) {
+        if (!block_live(objs[i])) { fprintf(stderr, "contracts: an rcrun node not in use\n"); exit(1); }
+        size_t e = node_extent(g[i].kind, g[i].nf, g[i].cap);
+        if (e > sizeof snapb[i]) { fprintf(stderr, "contracts: an rcrun node too large\n"); exit(1); }
+        memcpy(snapb[i], objs[i], e);
+    }
+    hexlive(objs, g, dead, addrs, n);
+    for (int s = 0; s < nops; s++) {
+        int k = atoi(ops[s] + 1);
+        if (k < 0 || k >= n || dead[k]) { fprintf(stderr, "contracts: rcrun step on a dead node\n"); exit(1); }
+#ifdef MUTATE_RCNOFREE
+        nofree = ops[s][0] == 'c' ? addrs[k] : 0;
+#endif
+        view_before();
+        nlog = 0; logging = 1;
+        if (ops[s][0] == 'i') lean_inc(objs[k]);
+        else if (ops[s][0] == 'd') lean_dec(objs[k]);
+        else lean_dec_ref_cold(objs[k]);
+#ifdef MUTATE_RCALLOC
+        /* fixtures.sh's self-test: a step that leaves a block allocated */
+        if (!mi_malloc(64)) exit(1);
+#endif
+        logging = 0;
+        view_after(0, addrs, n);
+#ifdef MUTATE_RCTAG
+        /* fixtures.sh's self-test: a drop that changes a survivor's tag */
+        if (ops[s][0] == 'd' && n > 1 && !was_freed(addrs[n - 1]) && g[n - 1].kind == 'c')
+            objs[n - 1]->m_tag = 7;
+#endif
+        printf(" %s/", ops[s]);
+        if (nlog == 0) printf("-");
+        for (int i = 0; i < nlog; i++) {
+            int q = -1;
+            for (int j = 0; j < n; j++) if (addrs[j] == logp[i] && !dead[j]) q = j;
+            printf("%s", i ? "," : "");
+            if (q < 0) printf("?"); else printf("%d", q);
+            if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
+        }
+#ifdef MUTATE_RCNOFREE
+        nofree = 0;
+#endif
+        printf("/");
+        int any = 0;
+        for (int i = 0; i < n; i++) {
+            if (dead[i]) continue;
+            int inuse = block_live((void *)addrs[i]);
+            if (inuse) { printf("%s%d", any ? "," : "", i); any = 1; }
+            if (was_freed(addrs[i]) || !inuse) dead[i] = 1;
+        }
+        if (!any) printf("-");
+        printf("/");
+        view_print_bare();
+        printf("/%d/", canary_same());
+        hexlive(objs, g, dead, addrs, n);
+        /* a survivor changed past its count: the run ends here, so that
+           no later step runs on a damaged graph */
+        int damaged = 0;
+        for (int i = 0; i < n; i++)
+            if (!dead[i] && memcmp(snapb[i] + 4, (unsigned char *)objs[i] + 4,
+                                   node_extent(g[i].kind, g[i].nf, g[i].cap) - 4)) damaged = 1;
+        if (damaged) break;
+    }
+    printf("\n");
+}
+
+static void rcruns(void) {
+    const int MT1 = -1, STICKY = INT_MIN + 0x10000000 + 5;
+    /* a chain, the node 1 also held outside: increments, drops, a cold
+       drop at count 1 */
+    { node g[] = {{'c', 1, 0, 1, {1}}, {'t', 2, 6, 0, {0}}};
+      const char *ops[] = {"i0", "i1", "d0", "d1", "d0", "c1"};
+      rcrun(g, 2, "0.1,1.1", ops, 6); }
+    /* a multi-threaded diamond: cold drop of the root, then the shared
+       array's last reference */
+    { node g[] = {{'c', MT1, 0, 2, {1, 2}}, {'c', MT1, 0, 1, {3}}, {'c', MT1, 0, 1, {3}},
+                  {'a', -2, 1, 1, {-7}}};
+      const char *ops[] = {"i3", "i0", "d0", "c0", "d3"};
+      rcrun(g, 4, "0.1", ops, 5); }
+    /* a cycle the drop leaves alive, still exactly counted */
+    { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 2, 0, 1, {2}}, {'c', 1, 0, 1, {1}}};
+      const char *ops[] = {"d0", "i1", "i2", "d1", "d2"};
+      rcrun(g, 3, "0.1", ops, 5); }
+    /* a shared byte array twice in an array, a persistent child, and
+       one in the sticky-drop band (increments apply, drops do not) */
+    { node g[] = {{'a', 1, 4, 4, {1, 1, 2, 3}}, {'s', 3, 8, 0, {0}}, {'c', 0, 0, 0, {0}},
+                  {'c', STICKY, 0, 0, {0}}};
+      const char *ops[] = {"i2", "d1", "i0", "d0", "i3", "d2", "d0", "d3"};
+      rcrun(g, 4, "0.1,1.1", ops, 8); }
+}
+
 int main(void) {
     lean_initialize_runtime_module();
     /* `Init` too, as every Lean program initializes it before its code
@@ -668,6 +1394,8 @@ int main(void) {
        [2^30, 2^31) (TRUST.md). */
     if (!lean_io_result_is_ok(initialize_Init(1))) return 1;
     lean_io_mark_end_initialization();
+    /* the frame the later fixtures check (the del graphs on) */
+    canary_init();
     nums();
     applies();
     apfrees_selftest();
@@ -817,5 +1545,25 @@ int main(void) {
         frees(&oa, 1);
         printf("\n");
     }
+    mallocs();
+    static const size_t fsz[] = {8, 24, 100, 1024, 4096, 70000};
+    for (size_t i = 0; i < sizeof fsz / sizeof fsz[0]; i++) { mifree('f', fsz[i]); mifree('s', fsz[i]); }
+    heartbeat(1);
+    heartbeat(1000);
+    static const char *panics[] = {"oom", "overflow", "internal", "mulchecked", "addchecked",
+        "allocobject"};
+    for (size_t i = 0; i < sizeof panics / sizeof panics[0]; i++) panic1(panics[i]);
+    for (size_t b = 0; b < sizeof base / sizeof base[0]; b++)
+        for (int d = -1; d <= 1; d++) {
+            long long c = base[b] + d;
+            if (c >= INT_MIN && c <= INT_MAX) incobj((int)c);
+        }
+    static const char modes[] = {'1', '2', 'm', 'p'};
+    for (int task = 0; task <= 1; task++)
+        for (size_t m = 0; m < sizeof modes; m++) {
+            getcompleted(task, 's', modes[m]);
+            getcompleted(task, 't', modes[m]);
+        }
+    rcruns();
     return 0;
 }
