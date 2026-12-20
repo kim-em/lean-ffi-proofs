@@ -648,6 +648,9 @@ def imp(l):
     p = l.split(" "); p[3] = p[3][:-16] + "0820000000000000"; p[7] = p[3]; return " ".join(p)
 mutate("taskimp", "taskget s 1 ", imp)
 PY
+# (the sticky-band mutations delete or rewrite the records the sticky
+# coverage checks require: coverage is their check)
+coverage_only="numstickysub numstickymod"
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numdigit numbool numrc numcap numesz numclaim \
     numalias numnoinc numoprc numcmprc numsticky numzerofree numzeronew numnoops numstickysub numstickymod \
@@ -657,8 +660,16 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
     cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
     thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore; do
-  if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
+  if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+  # a mutation must fail a record's own check, not only the coverage
+  # check (which a result-word prefix could satisfy), unless it removes
+  # the records coverage requires
+  case " $coverage_only " in *" $m "*) continue ;; esac
+  if ! grep -v -e '^contractcheck: no record starting ' -e '^contractcheck: only [0-9]* ' <<<"$out" |
+      grep -q '^contractcheck: '; then
+    echo "contracts self-test: the $m mutation was reported only by coverage"; exit 1
   fi
 done
 # Milestones 3 to 5's mutations, each reported with its own diagnostic.

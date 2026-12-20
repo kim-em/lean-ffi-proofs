@@ -394,7 +394,12 @@ counts are checked by `checkOpRc`, whatever the result. -/
 def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8) (mayShare : Bool)
     (mustShare : Bool) (res : String) (opl : List (Nat × Nat × Nat × Int × Int))
     (shareB : Bool := false) : Option String :=
-  if small then
+  -- slots holding one object (a call with the same argument twice) agree
+  -- on its extent and its counts before and after
+  if opl.any (fun (_, d, e, b, a) => opl.any fun (_, d', e', b', a') =>
+      d == d' && (e, b, a) != (e', b', a')) then
+    some s!"{what}: two slots at one address disagree on its extent or counts"
+  else if small then
     if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then
       (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: expected the box {boxOf}, got {res}"

@@ -548,8 +548,9 @@ static void num_res(lean_object *r) {
 }
 static void num_bool(int b) { printf(" b%d", b); num_ops(); }
 /* A call with its frees logged: the record's head, the call, its result. */
+static const char *num_x;
 #define NUM(T, OP, X, Y, A, B, CALL, OUT) do { \
-        snap(A, B); printf("num %s %s %s %s", T, OP, X, Y); \
+        snap(A, B); num_x = X; printf("num %s %s %s %s", T, OP, X, Y); \
         nlog = 0; logging = 1; __typeof__(CALL) r_ = (CALL); logging = 0; num_nofree(); OUT(r_); \
     } while (0)
 /* The self-test's mutation: lean_nat_big_mul(1, 2^64) returning its
@@ -694,6 +695,11 @@ static lean_object *corrupt(lean_object *r, lean_object *a) {
 
 /* A string result: tADDR:BYTES:KIND, as num_res. */
 static void num_str(lean_object *r) {
+    /* read no further than the expected string: a string object whose
+       m_size is the input's digits and the NUL, else no bytes */
+    if (lean_is_scalar(r) || lean_ptr_tag(r) != LeanString || lean_string_size(r) != strlen(num_x) + 1) {
+        printf(" t?"); num_ops(); return;
+    }
     printf(" t%zx:", (size_t)r); hex(r, sizeof(lean_string_object) + lean_string_size(r));
     int k = -1;
     for (int i = 0; i < 2; i++) if (ops[i] && opaddr[i] == (uintptr_t)r) k = i;
@@ -825,6 +831,16 @@ static void nums5(void) {
         nlog = 0; logging = 1; r_cstr = lean_cstr_to_int(ci[i]); logging = 0; num_res(r_cstr);
         lean_dec(r_cstr);
     }
+    /* long numerals, past the parser's 1024-digit split: the 4000-digit
+       mix, unsigned and negated */
+    static char ld[4002];
+    ld[0] = '-'; memcpy(ld + 1, dd[2], 4001);
+    snap(NULL, NULL); printf("num n cstr %s -", dd[2]);
+    nlog = 0; logging = 1; r_cstr = lean_cstr_to_nat(dd[2]); logging = 0; num_res(r_cstr);
+    lean_dec(r_cstr);
+    snap(NULL, NULL); printf("num i cstr %s -", ld);
+    nlog = 0; logging = 1; r_cstr = lean_cstr_to_int(ld); logging = 0; num_res(r_cstr);
+    lean_dec(r_cstr);
 }
 
 /* Closure code for the apply fixtures: each logs its name, the number
@@ -1049,6 +1065,11 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     if (vn2 > sizeof vb2) { fprintf(stderr, "contracts: a thunk value too large\n"); exit(1); }
     if (vn2) memcpy(vb2, (unsigned char *)v + 4, vn2);
     int crc0 = was_freed(addrs[0]) ? 0 : c->m_rc;
+    /* the counts cleanup relies on: the value's the call's reference
+       (one more after lean_thunk_get_own), the closure's dropped */
+    int vrc1 = lean_is_scalar(v) ? 0 : v->m_rc;
+    int clean = (lean_is_scalar(v) || vrc1 == (via == 'o' ? 2 : 1)) &&
+        (crc == 2 ? crc0 == 1 : crc0 == 0) && (trc == 0 || t->m_rc == trc) && r == v;
     aplog[0] = 0; nlog = 0; logging = 1;
     int trc0 = t->m_rc;
     lean_object *r2 = lean_thunk_get(t);
@@ -1071,8 +1092,13 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     int kept3 = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
         !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2)) &&
         (!crc0 || (c->m_rc == crc0 && !memcmp(cb, (unsigned char *)c + 4, sizeof cb)));
-    if (r3 != v || !kept3 || t->m_rc != trc0) printf(" ?\n");
+    if (r3 != v || !kept3 || t->m_rc != trc0) { printf(" ?\n"); clean = 0; }
     else if (lean_is_scalar(v)) printf(" -\n"); else printf(" %d\n", v->m_rc);
+    if (!lean_is_scalar(v) && v->m_rc != vrc1 + 1) clean = 0;
+    /* a record the checker will reject: leak rather than drop references
+       whose counts are wrong (a drop could free the value or the thunk
+       and touch freed storage before the checker reports) */
+    if (!clean) return;
     lean_dec(r3);
     if (via == 'o') lean_dec(r);
     if (crc == 2) lean_dec(c);
