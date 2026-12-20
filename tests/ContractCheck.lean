@@ -1423,9 +1423,12 @@ def coverage (lines : List String) : List String := Id.run do
     | ["ctor", tag, n, ssz, _, _, _] => do pure (← hexVal tag, ← hexVal n, ← hexVal ssz)
     | _ => none
   let atBound : List (String × (Nat × Nat × Nat → Bool)) :=
-    [("the largest tag", fun (t, _, _) => t == Layout.maxCtorTag),
-      ("the most fields", fun (_, n, _) => n == Layout.maxCtorNumObjs),
-      ("the largest scalar size", fun (_, _, s) => s == Layout.maxCtorScalarsSize),
+    [("the largest tag alone", fun (t, n, s) => t == Layout.maxCtorTag &&
+        n < Layout.maxCtorNumObjs && s < Layout.maxCtorScalarsSize),
+      ("the most fields alone", fun (t, n, s) => n == Layout.maxCtorNumObjs &&
+        t < Layout.maxCtorTag && s < Layout.maxCtorScalarsSize),
+      ("the largest scalar size alone", fun (t, n, s) => s == Layout.maxCtorScalarsSize &&
+        t < Layout.maxCtorTag && n < Layout.maxCtorNumObjs),
       ("all three bounds", fun (t, n, s) => t == Layout.maxCtorTag && n == Layout.maxCtorNumObjs &&
         s == Layout.maxCtorScalarsSize)]
   for (what, p) in atBound do
