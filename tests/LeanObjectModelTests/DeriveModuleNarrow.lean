@@ -9,8 +9,9 @@ meta import LeanObjectModelDerive
 
 /-! `deriving LeanRepr` in a module that imports only the representation
 vocabulary (`LeanObjectModel.Repr.Derive`): enumerations and wrappers
-derive, and so does a type of constructor objects, without the lemmas,
-whose statements need `LeanObjectModel.PointsTo` publicly. -/
+derive, and so does a type of constructor objects, without the lemmas
+whose statements name `LeanObjectModel.PointsTo`'s vocabulary (the
+tag, address and field lemmas). -/
 
 @[expose] public section
 

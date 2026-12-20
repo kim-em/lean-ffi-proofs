@@ -106,10 +106,13 @@ Use: in a non-module file, `import LeanObjectModelDerive`; in a module, `public
 import LeanObjectModel` and `meta import LeanObjectModelDerive` (the handler
 runs at compile time only). Then `deriving LeanRepr` (or `deriving instance
 LeanObjectModel.LeanRepr for T`) adds `LeanRepr` and `LeanReprDec` instances,
-and the lemmas. The definitions and instances need only `LeanObjectModel.Repr.Derive`;
-the lemmas' statements name `LeanObjectModel.PointsTo`'s vocabulary and their
-proofs `LeanObjectModel.CtorFields`, and a lemma that cannot (a public
-one in a module without those imports public, say) is not generated.
+and the lemmas. The definitions and instances need only
+`LeanObjectModel.Repr.Derive`. Each lemma is generated if it elaborates
+where it is declared: in a module, a public lemma's statement needs what
+it names imported publicly (`ValueAt` and the byte-reader vocabulary of
+`LeanObjectModel.PointsTo` for the tag, address, field and inversion
+lemmas; only `Repr.Derive`'s for `leanMk`), while its proof may use
+private imports (`LeanObjectModel.CtorFields`, and the rest).
 
 This handler is not trusted (`docs/TRUST.md`): the definitions it
 generates are the trusted statements, and they sit in the user's module.
@@ -709,9 +712,10 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   return (req, opt)
 
 /-- The commands for one inductive type: the required ones (the
-definitions and instances) and the optional ones (the lemmas and the
-`LeanRepr.Local` instance), which are kept only if they elaborate. -/
-def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
+definitions and instances), and the preparation of the optional ones (the
+lemmas and the `LeanRepr.Local` instance), which are kept only if they
+elaborate. -/
+def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)) := do
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -743,7 +747,9 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
     let used := (List.range indVal.numParams).toArray.map fun j => usedLists.any (·.contains j)
     let reprB ← instBinders indVal argNames used false
     let decB ← instBinders indVal argNames used true
-    let localB ← localBinders indVal argNames used
+    -- (The optional commands are prepared only after the required ones
+    -- elaborate, by `mkOpt`, so their preparation cannot block them.)
+    let localB : TermElabM _ := localBinders indVal argNames used
     let tApp ← mkInductiveApp indVal argNames
     let H := mkIdent `H
     let w := mkIdent `w
@@ -773,10 +779,13 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
             | $pat => inferInstanceAs (Decidable $reprBody)
           decBoxed := fun $H $x $w => match $x:ident with
             | $pat => inferInstanceAs (Decidable (LeanObjectModel.LeanRepr.boxed $H $f $w)))
-      let localInst ← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
-          LeanObjectModel.LeanRepr.Local $tApp :=
-        ⟨fun {_ _ x _} hag h => match x, h with | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)
-      return (#[inst, dec], #[localInst])
+      let mkOpt : TermElabM (Array Command) := do
+        let localB ← localB
+        return #[← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
+            LeanObjectModel.LeanRepr.Local $tApp :=
+          ⟨fun {_ _ x _} hag h => match x, h with
+            | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)]
+      return (#[inst, dec], mkOpt)
     let irType ← nameToImpureType T
     -- An enumeration, or a type with one constructor and no relevant fields.
     let enumKind? : Option (TSyntax `term × TSyntax `term) ←
@@ -805,9 +814,10 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
       let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp where
           decRepr := fun _ _ _ => inferInstanceAs (Decidable (_ = _))
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
-      let localInst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
-        ⟨fun _ h => h⟩)
-      return (#[cidxDef, inst, dec], #[localInst])
+      let mkOpt : TermElabM (Array Command) := do
+        return #[← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
+          ⟨fun _ h => h⟩)]
+      return (#[cidxDef, inst, dec], mkOpt)
     unless irType == irObject || irType == irTObject do
       throwError "deriving LeanRepr: unexpected IR type {irType} of `{T}`"
     -- Constructor objects.
@@ -840,8 +850,10 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command) := do
         LeanObjectModel.LeanRepr.ofBoxedR $domFn $boxedFn)
     let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp :=
         ⟨LeanObjectModel.decOfBoxed ($decFn), $decFn⟩)
-    let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB localB tApp
-    return (#[boxedDef, domDef, decDef, inst, dec], req ++ opt)
+    let mkOpt : TermElabM (Array Command) := do
+      let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB (← localB) tApp
+      return req ++ opt
+    return (#[boxedDef, domDef, decDef, inst, dec], mkOpt)
 
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/
@@ -850,7 +862,7 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
   withScope (fun sc => { sc with
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
-      let (req, opt) ← mkCmds T
+      let (req, mkOpt) ← mkCmds T
       let errors : CommandElabM Nat := do
         return (← get).messages.toList.filter (·.severity == .error) |>.length
       for cmd in req do
@@ -865,14 +877,30 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
       -- instance. One that does not elaborate (the lemmas' vocabulary not
       -- imported, say, or a field type without `LeanRepr.Local`) is
       -- dropped, with its errors, so the lemmas never make deriving fail.
+      -- Their preparation is best-effort too: a failure (a timeout, say)
+      -- leaves none.
+      let opt ← do
+        let saved ← get
+        try liftTermElabM <| tryCatchRuntimeEx mkOpt fun ex =>
+            if ex.isInterrupt then throw ex else pure #[]
+        catch ex =>
+          set saved
+          if ex.isInterrupt then throw ex
+          pure #[]
       for cmd in opt do
         trace[Elab.Deriving.leanRepr] "(optional) {cmd}"
         let saved ← get
         modify fun st => { st with messages := {} }
         -- Synchronously, so that a failing proof's errors are in the log
-        -- before the check (asynchronous proofs report theirs later).
-        withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
-          elabCommand cmd
+        -- before the check (asynchronous proofs report theirs later). On
+        -- any exception (an interrupt), the state, log included, is restored
+        -- before it propagates.
+        try
+          withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
+            elabCommand cmd
+        catch ex =>
+          set saved
+          throw ex
         if (← get).messages.hasErrors then
           set saved
         else
