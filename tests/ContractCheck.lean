@@ -79,8 +79,8 @@ def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj 
 
 /-- A node, rejected when malformed: a count outside 32 bits, a field of
 a byte array or string, more elements than an array's capacity, a string
-without room for `hi` and its NUL, an untagged scalar `sW`, or a null
-slot `z` outside a thunk or a ref. -/
+without room for `hi` and its NUL, an untagged or wider than 64-bit
+scalar `sW`, or a null slot `z` outside a thunk or a ref. -/
 def parseNode (s : String) : Option Obj :=
   match s.splitOn "." with
   | k :: rc :: cap :: fs => do
@@ -92,7 +92,7 @@ def parseNode (s : String) : Option Obj :=
     if k == "t" && cap < 3 then none
     if fs.any (· == "z") && !(k == "h" || k == "r") then none
     let ws ← fs.mapM parseField
-    if (fs.zip ws).any fun (f, w) => f.startsWith "s" && w % 2 == 0 then none
+    if (fs.zip ws).any fun (f, w) => f.startsWith "s" && (w % 2 == 0 || 2 ^ 64 ≤ w) then none
     nodeObj k rc cap ws
   | _ => none
 
@@ -263,7 +263,10 @@ proved), its pushes must fit the inline worklist (`MarkFits`, decided:
 the domain), nothing is freed, and each node, observed once, in order,
 has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
 heap), and every other byte unchanged (`MarkWrites`'s frame, as the
-harness compares it). -/
+harness compares it). The heap is a projection of the graph, its
+counts and references: its headers (`m_cs_sz` 0, say) are not those of an
+`Obj.WF` heap, so this checks the contract's endpoints on that projection,
+not `AllocView.WF`, the domains' supplemental premise. -/
 def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
     (after : List (Nat × Option (Int × Bool))) : Option String := Id.run do
   if nodes.isEmpty then return some "mark: no nodes"

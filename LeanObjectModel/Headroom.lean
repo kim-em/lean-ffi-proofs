@@ -17,8 +17,10 @@ commit of pending increments leaves a multi-threaded count strictly
 above `LEAN_RC_STUCK_ST` (`GlobalCount.commitInc_mt`'s hypothesis), and
 once the count has frozen, every later commit of a pending drop leaves it
 at or below `LEAN_RC_STICKY_DROP`. This file states the bound over the
-ledger, as the trusted definition `Headroom`, and derives those
-hypotheses from it.
+ledger, per state, as the trusted definition `Headroom`, and derives
+those hypotheses from it: the first at every commit, the second while
+the count is frozen or has a reference uncounted by a skipped
+increment (not over the whole history; see below).
 
 `Headroom H L D` asks of every multi-threaded count above
 `LEAN_RC_STUCK_ST`, outside the objects `D` being deleted (whose headers
@@ -58,11 +60,18 @@ the count above `LEAN_RC_STICKY_DROP`, and a frozen count is
 `0x10000000` below that threshold: lifting it back needs that many
 checked drops in flight at once, one per thread. Both arguments assume
 that a check sees the count's latest value, or one so recent that the
-adjustments checked against older values stay within the margin: the
-checks are relaxed loads, and a thread with no happens-before edge from
-the write that froze the count may check an older value and commit
-after it. The bound on adjustments checked against values from before
-the freeze is part of the trusted premise.
+adjustments checked against older values stay within the margin. In the
+pinned runtime the checks read `m_rc` through `lean_internal_get_rc`
+(lean.h:393-403): a plain load outside TSan builds, which races with
+the atomic adds and has no defined value under the C memory model, and a
+sequentially consistent load under TSan. Under the relaxed-atomic
+reading `docs/upstream/relaxed-rc.md` proposes, a thread with no
+happens-before edge from the write that froze the count may check an
+older value and commit after it. Either way, the bound on adjustments
+checked against values from before the freeze is part of the trusted
+premise, and the guarantee is per state: a count once frozen that loses
+the bound's protection (no skipped increment, above `LEAN_RC_STICKY`)
+is not followed further.
 
 The ledger does not tell checked entries from unchecked ones: an
 `incPending` entry is a reference made before its increment, whether its

@@ -70,7 +70,12 @@ take the call as one step of the global invariant. That is the
 has no step inside a call): no other thread steps on an object the walk
 reads or writes, from the call's start to its end (the graph is the
 caller's alone, as for an object about to be shared, or the program is
-quiescent there, as at initialization). Other threads' steps during the
+quiescent there, as at initialization), and no other thread resumes RC
+operations on those objects without a happens-before edge from the
+call's end (synchronized publication: `m_rc` is written with plain
+stores, and another thread's drop that read an older count could
+otherwise commit an add of 1 against the 0 `lean_mark_persistent`
+wrote). Other threads' steps during the
 call then touch nothing the walk reads or writes, so they commute with
 it, and the execution is equivalent to one in which they run before or
 after the call, which is then one step from a state to a state related

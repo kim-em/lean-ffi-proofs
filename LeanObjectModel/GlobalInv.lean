@@ -60,12 +60,16 @@ other entry about it is `stale` (`GlobalCount.commitDec_final`'s
 hypotheses, which `GlobalCount` alone does not imply). The headroom bound: every commit of the
 increments and drops pending on a multi-threaded count leaves it
 strictly above `LEAN_RC_STUCK_ST` (below it the count would no longer
-be read, and a pending drop could make it readable again), and, once
-the count has frozen, every later commit leaves it at or below
+be read, and a pending drop could make it readable again), and, while
+the count is frozen or a skipped increment has left a reference
+uncounted, every commit of a drop leaves it at or below
 `LEAN_RC_STICKY_DROP` (above it, a reference a skipped increment
 acquired would be uncounted on a tracked count, and its final drop could free a
-held object); `Headroom.lean` states it over the ledger (`Headroom`) and
-derives these hypotheses from it. And `Interference.lean`'s `Footprint` follows physical slots,
+held object); `Headroom.lean` states it over the ledger, per state
+(`Headroom`), and derives these hypotheses from it. A guarantee over the
+whole history (a count that once froze never thaws) needs more than that
+per-state bound, an observation premise on the checks
+(`Headroom.lean`), and is not claimed. And `Interference.lean`'s `Footprint` follows physical slots,
 `stale` ones included: combining it with this invariant needs protected
 reachability through owning edges only, not done here.
 
