@@ -17,11 +17,11 @@ word against `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
 `CopyExpandArray` and the `ensure_exclusive` contracts; and the
 big-number calls (milestone 5) against `BigResult` (`NatResultFrom`,
-`IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`; and
-the marking helpers (milestone 5) against `MarkMt` and `MarkPersistent`, and
+`IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`, and
 the other entry points of `LeanObjectModel.BigNumOps` (a decimal string
 against `StringResult`); and thunk forcing and `lean_io_wait` against
-`ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`).
+`ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`); and
+the marking helpers (milestone 5) against `MarkMt` and `MarkPersistent`.
 
 Milestone 3's other contracts: `mi_malloc` against `MiMalloc` (at size 0,
 its reserved arm), `lean_inc_heartbeat` against `IncHeartbeat`, the panic entry
@@ -264,7 +264,7 @@ the domain), nothing is freed, and each node, observed once, in order,
 has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
 heap), and every other byte unchanged (`MarkWrites`'s frame, as the
 harness compares it). The heap is a projection of the graph, its
-counts and references: its headers (`m_cs_sz` 0, say) are not those of an
+counts and references: its headers (`m_cs_sz` 0 but for constructors, say) are not those of an
 `Obj.WF` heap, so this checks the contract's endpoints on that projection,
 not `AllocView.WF`, the domains' supplemental premise. -/
 def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
@@ -291,7 +291,6 @@ def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Na
     unless some got == want do return some s!"mark {call}: node {i} count {got}, model {want}"
     unless same do return some s!"mark {call}: node {i} changed beyond its count"
   return none
-
 
 /-- Check the argument's fate after a copy: the drop `lean_dec` of a
 count `rc` (`DecRef`): freed with its size, or its new count. -/

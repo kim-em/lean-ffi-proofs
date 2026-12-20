@@ -340,7 +340,6 @@ static void view_after(uintptr_t r, const uintptr_t *addrs, int n);
 static void view_print(void);
 static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
-
 /* The object's initialized bytes, for the marking's frame check: the
    spare capacity of an array, byte array or string is not compared. */
 static size_t objsize(char kind, unsigned nf, unsigned cap) {
