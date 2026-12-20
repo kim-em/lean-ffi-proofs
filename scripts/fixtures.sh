@@ -523,6 +523,8 @@ mutate("thunkagainrc", "thunk g thc 1 1 ", field(13, lambda p: p[:-1] + "2"))
 # the cached closure of another code, a second get that clears a slot
 mutate("thunkshape", "thunk g thc 1 1 ", field(7, lambda p: p.replace("rec1", "rec2")))
 mutate("thunkagainslots", "thunk g thr 1 1 ", field(13, lambda p: p.replace("-.0.1.1.", "-.0.1.0.")))
+# an owned read of a forced thunk without its increment
+mutate("thunkcachedown", "thunk g thc 1 1 ", field(15, lambda p: "1"))
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -631,7 +633,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
-    cstrsep thunkagainrc thunkshape thunkagainslots; do
+    cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

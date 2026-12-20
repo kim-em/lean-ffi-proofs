@@ -73,7 +73,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         bdec (lean_nat_big_to_decimal(A)), whose RES is tADDR:BYTES:KIND
         with BYTES the string's header, m_size, m_capacity, m_length and
         its m_size bytes.
-  thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN INSIDE   a
+  thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN INSIDE OWN   a
         thunk of a fresh closure of CODE (arity 1, no fixed arguments,
         count CRC: 1 exclusive, 2 shared) with count TRC, forced by
         lean_thunk_get (VIA g) or lean_thunk_get_own (VIA o). CALLS and
@@ -87,7 +87,9 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
         logged; whether it returned the same word, 1; whether both slots,
         the header bytes other than m_rc, a heap value's bytes other
-        than m_rc and a surviving closure's count and bytes are unchanged, 1; the thunk's and the value's counts after it, as
+        than m_rc and a surviving closure's count and bytes are unchanged, 1;
+        OWN the value's count after a further lean_thunk_get_own (- for
+        a scalar); the thunk's and the value's counts after it, as
         TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
@@ -715,6 +717,8 @@ static void nums5(void) {
         NUM("n", "lxor", x, y, a, b, lean_nat_lxor(a, b), num_res);
         NUM("n", "shiftr", x, y, a, b, lean_nat_shiftr(a, b), num_res);
         NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        /* both arguments the same object */
+        if (i == j) NUM("n", "gcd", x, x, a, a, lean_nat_gcd(a, a), num_res);
         if (is_big(a) || is_big(b)) {
             NUM("n", "bland", x, y, a, b, lean_nat_big_land(a, b), num_res);
             NUM("n", "blor", x, y, a, b, lean_nat_big_lor(a, b), num_res);
@@ -940,6 +944,7 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
 static lean_object *thobs;
 static char thslots[64];
 static void thsee(void) {
+    if (was_freed((uintptr_t)thobs)) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
     snprintf(thslots, sizeof thslots, "%zx.%zx", (size_t)lean_to_thunk(thobs)->m_value,
         (size_t)lean_to_thunk(thobs)->m_closure);
 }
@@ -1010,7 +1015,12 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
         (!crc0 || (c->m_rc == crc0 && !memcmp(cb, (unsigned char *)c + 4, sizeof cb)));
     printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
     if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
-    printf(" %s\n", thslots);
+    printf(" %s", thslots);
+    /* an owned read of the forced thunk (lean_thunk_get_own's cached
+       path): the value's count after it, then the reference dropped */
+    lean_object *r3 = lean_thunk_get_own(t);
+    if (lean_is_scalar(v)) printf(" -\n"); else printf(" %d\n", v->m_rc);
+    lean_dec(r3);
     if (via == 'o') lean_dec(r);
     if (crc == 2) lean_dec(c);
     if (trc == 2) lean_dec(t);

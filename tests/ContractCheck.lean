@@ -429,7 +429,9 @@ def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8
       let some (_, d, _, _, ra) := opl.find? (·.1 == k) | return some s!"{what}: no operand {k}"
       unless d == a && rc == ra do
         return some s!"{what}: the shared result's count {rc}, the operand's {ra}"
-      return (opl.filterMap fun op => checkOpRc what (op.1 == k) op).head?
+      -- the increment is the result object's: every slot holding it (both,
+      -- for a call with the same argument twice) shows it
+      return (opl.filterMap fun op => checkOpRc what (op.2.1 == a) op).head?
     | _, _ => some s!"{what}: expected a big number, got {res}"
 
 /-- Check a `lean_nat_big_to_decimal` result against `StringResult`'s
@@ -898,7 +900,7 @@ second `lean_thunk_get` is `ThunkGet`'s: no call, no free, the same
 word. While the code runs, both of the thunk's slots are null
 (`ThunkForce` applies the closure to the view `setThunk t hdr size 0 0`). -/
 def checkThunk (via code : String) (trc crc : Int)
-    (calls frees val clo ret trc' crc' vrc again inside : String) : Option String := Id.run do
+    (calls frees val clo ret trc' crc' vrc again inside own : String) : Option String := Id.run do
   let what := s!"thunk {via} {code} {trc} {crc}"
   unless via == "g" || via == "o" do return some s!"{what}: unknown entry point"
   unless decide (Unshared trc) && (crc == 1 || crc == 2) do return some s!"{what}: outside the domain"
@@ -921,6 +923,11 @@ def checkThunk (via code : String) (trc crc : Int)
   unless again == s!"-.0.1.1.{trc}.{vrc'}" do
     return some s!"{what}: a second lean_thunk_get did {again}, model -.0.1.1.{trc}.{vrc'}"
   unless inside == "0.0" do return some s!"{what}: the thunk's slots {inside} while the code ran"
+  -- a further `lean_thunk_get_own` of the forced thunk: `ThunkGet`, then `Inc`
+  let own' := match vrc.toInt? with
+    | some v => toString (incRefN v 1)
+    | none => "-"
+  unless own == own' do return some s!"{what}: an owned cached read left the value's count {own}, model {own'}"
   return none
 
 /-- Check an `iowait` record against `IoWait` (`lean_task_get_own`): the
@@ -953,9 +960,9 @@ def checkLine (line : String) : Option String :=
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
   | ["num", t, op, x, y, res, ops, frees] => checkNum t op x y res ops frees
-  | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again, inside] =>
+  | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again, inside, own] =>
     match trc.toInt?, crc.toInt? with
-    | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again inside
+    | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again inside own
     | _, _ => some s!"bad thunk line {line}"
   | ["iowait", kind, trc, vrc, res, trc', vrc', frees, kept] =>
     match trc.toInt? with
