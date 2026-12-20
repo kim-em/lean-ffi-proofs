@@ -62,3 +62,9 @@ srcDir = "tests"
 name = "fixturecheck"
 root = "FixtureCheck"
 srcDir = "tests"
+
+# The layout constants as a C header (`scripts/layout-check.sh`).
+[[lean_exe]]
+name = "layoutheader"
+root = "LayoutHeader"
+srcDir = "tests"

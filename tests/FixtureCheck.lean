@@ -21,7 +21,11 @@ trusted definitions' decision procedures:
   `LeanRepr.repr`), and does not represent a different one. Closures,
   thunks and tasks have no `LeanRepr`; for them the check is of their
   function pointer, arity and fixed arguments (`closureAt`, against the
-  dumped `fn` addresses), or their kind and object slots (`sealedAt`).
+  dumped `fn` addresses), or their kind and object slots (`sealedAt`);
+- every builtin scalar type's boundary values, passed unboxed between C
+  and Lean's compiled code across an `@[export]` and an `@[extern]`
+  boundary in both directions: the C value is the `AbiVal` that
+  `LeanRepr.repr` relates to the Lean value and to no other (`Abi`).
 -/
 
 open LeanObjectModel
@@ -98,11 +102,23 @@ structure Fixture where
   root : Nat
   objs : List DObj
 
-/-- The dump's records: the fixtures, and the addresses of named C
-functions (`fn NAME ADDR`). -/
+/-- A scalar passed unboxed (`abi DIR T INDEX KIND BITS`): entry `index`
+of type `ty`'s table, returned by Lean (`dir = "ret"`) or passed by Lean
+to an `@[extern]` C function (`"ext"`), with its C type's `AbiVal`
+constructor `kind` and its bits. -/
+structure AbiRec where
+  dir : String
+  ty : String
+  index : Nat
+  kind : String
+  bits : Nat
+
+/-- The dump's records: the fixtures, the addresses of named C
+functions (`fn NAME ADDR`), and the unboxed scalars. -/
 structure Dump where
   fixtures : List Fixture
   fns : List (String × Nat)
+  abis : List AbiRec := []
 
 def hexVal (s : String) : Option Nat :=
   s.foldl (fun acc c => acc.bind fun n =>
@@ -123,8 +139,12 @@ def hexBytes (s : String) : Option (Array (Option UInt8)) := Id.run do
 def parse (text : String) : Except String Dump := do
   let mut fs : Array Fixture := #[]
   let mut fns : List (String × Nat) := []
+  let mut abis : Array AbiRec := #[]
   for line in text.splitOn "\n" do
     match line.splitOn " " with
+    | ["abi", dir, ty, i, kind, bits] =>
+      let (some index, some bits) := (hexVal i, hexVal bits) | throw s!"bad abi line {line}"
+      abis := abis.push { dir, ty, index, kind, bits }
     | ["fn", name, a] =>
       let some a := hexVal a | throw s!"bad fn line {line}"
       fns := fns ++ [(name, a)]
@@ -139,7 +159,7 @@ def parse (text : String) : Except String Dump := do
       fs := fs.pop.push { f with objs := f.objs ++ [{ addr := a, size := n, scalars := ss, bytes := bs }] }
     | [""] => pure ()
     | _ => throw s!"unparsed line {line.take 40}"
-  return ⟨fs.toList, fns⟩
+  return ⟨fs.toList, fns, abis.toList⟩
 
 /-- The dumped bytes: each object's salient bytes, and nothing else. -/
 def reader (objs : List DObj) : ByteReader := fun a =>
@@ -243,6 +263,144 @@ def someOf (p : LeanHeap → Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
   match H w with
   | some (h, .ctor [f] []) => h.tag == 1 && p H f
   | _ => false
+
+/-! ## The scalar ABI
+
+The tables of `LeanObjectModelDeriveTypes.ScalarFx`, which
+`fixtures/Values.lean` repeats. For entry `i` of type `t`'s table:
+- the `abi ret t i` and `abi ext t i` records are its C value, returned
+  by `lean_fx_ret_t` and received by `lom_fx_ext_t`;
+- the fixture `abi_arg_t_i` is `some` of the value Lean received from C
+  as `lean_fx_arg_t`'s argument, the C value `lean_fx_ret_t` returned for
+  entry `i`;
+- the fixture `abi_via_t_i` is `some` of the value Lean's code received
+  from `lom_fx_ext_t`, which returned the C value of entry `i + 1`.
+
+Each record's `AbiVal` must be one that `LeanRepr.repr` relates to its
+entry, not to any different entry of the table, and not at another
+constructor with the same bits. -/
+namespace Abi
+open LeanObjectModelDeriveTypes LeanObjectModelDeriveTypes.ScalarFx
+
+/-- The heap a scalar's `repr` is read in: scalars read none
+(`LeanRepr.HeapIndep`). -/
+def H0 : LeanHeap := LeanHeap.ofList []
+
+/-- The `AbiVal` of a record: its constructor, with bits that fit it. -/
+def abiVal (kind : String) (bits : Nat) : Option AbiVal :=
+  let fits (n : Nat) (v : AbiVal) := if bits < 2 ^ n then some v else none
+  match kind with
+  | "u8" => fits 8 (.u8 (UInt8.ofNat bits))
+  | "u16" => fits 16 (.u16 (UInt16.ofNat bits))
+  | "u32" => fits 32 (.u32 (UInt32.ofNat bits))
+  | "u64" => fits 64 (.u64 (UInt64.ofNat bits))
+  | "f32" => fits 32 (.f32 (UInt32.ofNat bits))
+  | "f64" => fits 64 (.f64 (UInt64.ofNat bits))
+  | "obj" => fits 64 (.obj bits)
+  | _ => none
+
+def kinds : List String := ["u8", "u16", "u32", "u64", "f32", "f64", "obj"]
+
+/-- One type's table, and the checks of its entries. -/
+structure Table where
+  name : String
+  size : Nat
+  /-- Entry `i` is `repr`esented by `v`. -/
+  repr : Nat → AbiVal → Bool
+  /-- An entry different from entry `i` is `repr`esented by `v`. -/
+  reprOther : Nat → AbiVal → Bool
+  /-- The root represents `some` of entry `i`. -/
+  someAt : Nat → LeanHeap → Nat → Bool
+  /-- Either relation accepts `some` of an entry different from entry `i`. -/
+  someOther : Nat → LeanHeap → Nat → Bool
+
+def table {α : Type} [LeanRepr α] [LeanReprDec α] [DecidableEq α] [Inhabited α]
+    (name : String) (xs : Array α) : Table where
+  name
+  size := xs.size
+  repr i v := decide (LeanRepr.repr H0 xs[i]! v)
+  reprOther i v := (List.range xs.size).any fun j =>
+    !decide (xs[j]! = xs[i]!) && decide (LeanRepr.repr H0 xs[j]! v)
+  someAt i := holds (some xs[i]!)
+  someOther i H w := (List.range xs.size).any fun j =>
+    !decide (xs[j]! = xs[i]!) && accepts (some xs[j]!) H w
+
+def tables : List Table :=
+  [table "u8" u8s, table "u16" u16s, table "u32" u32s, table "u64" u64s, table "usize" usizes,
+   table "i8" i8s, table "i16" i16s, table "i32" i32s, table "i64" i64s, table "isize" isizes,
+   table "float" floats, table "float32" float32s, table "bool" bools, table "char" chars,
+   table "unit" units]
+
+/-- Floats C passed by their bits (`dump.c`'s `abi_f64_in`, `abi_f32_in`):
+NaNs with payloads, and -0.0. -/
+def f64In : List Nat :=
+  [0x7ff4000000000001, 0xfff8000000000001, 0x7fffffffffffffff, 0xffffffffffffffff, 0x8000000000000000]
+def f32In : List Nat := [0x7fa00001, 0xffc00001, 0x7fffffff, 0xffffffff, 0x80000000]
+
+def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
+
+/-- The `AllScalars` values that differ from `scalarsAt i` in exactly one
+field, each field in turn, to another entry of its table. -/
+def scalarsOff (i : Nat) : List AllScalars :=
+  let x := scalarsAt i
+  let k := i + 1
+  let pick {α : Type} [Inhabited α] [DecidableEq α] (xs : Array α) (cur : α) : List α :=
+    (List.range xs.size).filterMap fun j =>
+      let y := xs[(k + j) % xs.size]!
+      if y = cur then none else some y
+  let first {α : Type} [Inhabited α] [DecidableEq α] (xs : Array α) (cur : α) : List α :=
+    (pick xs cur).take 1
+  (first u8s x.u8).map ({ x with u8 := · }) ++ (first u16s x.u16).map ({ x with u16 := · }) ++
+  (first u32s x.u32).map ({ x with u32 := · }) ++ (first u64s x.u64).map ({ x with u64 := · }) ++
+  (first usizes x.usize).map ({ x with usize := · }) ++ (first i8s x.i8).map ({ x with i8 := · }) ++
+  (first i16s x.i16).map ({ x with i16 := · }) ++ (first i32s x.i32).map ({ x with i32 := · }) ++
+  (first i64s x.i64).map ({ x with i64 := · }) ++
+  (first isizes x.isize).map ({ x with isize := · }) ++
+  (first floats x.float).map ({ x with float := · }) ++
+  (first float32s x.float32).map ({ x with float32 := · }) ++
+  (first bools x.bool).map ({ x with bool := · }) ++ (first chars x.char).map ({ x with char := · })
+
+/-- The scalar ABI fixtures, as `expected`'s entries. -/
+def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat → Bool)) :=
+  (tables.flatMap fun t => (List.range t.size).flatMap fun i =>
+    let j := (i + 1) % t.size
+    [(s!"abi_arg_{t.name}_{hex i}", t.someAt i, t.someOther i),
+     (s!"abi_via_{t.name}_{hex i}", t.someAt j, t.someOther j)]) ++
+  (f64In.map fun b => (s!"abi_bits_float_{hex b}", holds (some (Float.ofBits (UInt64.ofNat b))),
+    fun H w => accepts (some (Float.ofBits 0)) H w || accepts (some (Float.ofBits 0x3ff0000000000000)) H w)) ++
+  (f32In.map fun b => (s!"abi_bits_float32_{hex b}", holds (some (Float32.ofBits (UInt32.ofNat b))),
+    fun H w => accepts (some (Float32.ofBits 0)) H w || accepts (some (Float32.ofBits 0x3f800000)) H w)) ++
+  ((List.range scalarsCount).map fun i =>
+    (s!"abi_scalars_{hex i}", holds (scalarsAt i), holdsAny (scalarsOff i)))
+
+/-- The checks of the `abi` records: each table's entries are each
+recorded exactly once per direction, and each record's value is its
+entry's. Returns the failures. -/
+def check (recs : List AbiRec) : List String := Id.run do
+  let mut bad := []
+  for r in recs do
+    unless ["ret", "ext"].contains r.dir do bad := bad ++ [s!"unknown direction {r.dir}"]
+    unless tables.any (·.name == r.ty) do bad := bad ++ [s!"unknown type {r.ty}"]
+  for t in tables do
+    for dir in ["ret", "ext"] do
+      let rs := recs.filter fun r => r.ty == t.name && r.dir == dir
+      unless (rs.map (·.index)).mergeSort == List.range t.size do
+        bad := bad ++ [s!"{dir} {t.name}: entries {rs.map (·.index)}, not 0 to {t.size - 1}"]
+      for r in rs do
+        let some v := abiVal r.kind r.bits
+          | bad := bad ++ [s!"{dir} {t.name} {r.index}: no AbiVal {r.kind} of {hex r.bits}"]; continue
+        unless r.index < t.size && t.repr r.index v do
+          bad := bad ++ [s!"{dir} {t.name} {r.index}: {repr v} does not represent its entry"]
+        if t.reprOther r.index v then
+          bad := bad ++ [s!"{dir} {t.name} {r.index}: {repr v} also represents another entry"]
+        for k in kinds do
+          if k != r.kind then
+            if let some v' := abiVal k r.bits then
+              if t.repr r.index v' then
+                bad := bad ++ [s!"{dir} {t.name} {r.index}: also represented at kind {k}"]
+  return bad
+
+end Abi
 
 /-- Each fixture's expected value, and a different value it must not
 represent. -/
@@ -476,6 +634,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln s!"fixturecheck: {e}"; return 1
   let fs := d.fixtures
   let mut bad := 0
+  let expected := expected ++ Abi.expected
   for e in fnChecks d do
     IO.eprintln s!"fixturecheck: closure function: {e}"; bad := bad + 1
   for (name, good, wrong) in expected do
@@ -495,5 +654,8 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"fixturecheck: heap self-test: {e}"; bad := bad + 1
   for e in sealedMutations fs do
     IO.eprintln s!"fixturecheck: sealed-object self-test: {e}"; bad := bad + 1
-  IO.println s!"fixturecheck: {expected.length} fixtures, {fs.foldl (· + ·.objs.length) 0} objects, {bad} failures"
+  for e in Abi.check d.abis do
+    IO.eprintln s!"fixturecheck: scalar ABI: {e}"; bad := bad + 1
+  IO.println s!"fixturecheck: {expected.length} fixtures, {fs.foldl (· + ·.objs.length) 0} objects, \
+    {d.abis.length} unboxed scalars, {bad} failures"
   return if bad == 0 then 0 else 1

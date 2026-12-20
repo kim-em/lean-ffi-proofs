@@ -6,6 +6,8 @@
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
 # - the runtime fixtures;
+# - the layout check of `Layout` against lean.h, per compiler, and its
+#   self-test;
 # - the source audit and its self-test.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,5 +34,6 @@ for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImpl
 done
 echo "self-test: the axiom check rejects every probe"
 scripts/fixtures.sh
+scripts/layout-check.sh
 scripts/audit-selftest.sh
 scripts/audit.sh

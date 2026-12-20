@@ -57,16 +57,25 @@ and its exit are on main.
       updated field's type or any other object field's type is not
       `LeanRepr.Local` (`HasOpaque`), or beyond 32 relevant fields;
     - the footprint lemmas proved (half of the exit).
-  - Gap, in the exit ("fixtures pass for every type and value domain
-    delivered so far"): `scripts/fixtures.sh` passes (112 fixtures,
-    211 objects). It checks every delivered type in the heap, boxed
-    scalars included. The unboxed scalar ABI, `LeanRepr.repr` at an
-    `AbiVal`, is observed only for two derived types: `derived_color`
-    (`uint8_t`) and `derived_meters_raw` (`uint64_t`). lean-c-ffi-proofs's
-    scalar fixtures pass only `uint64_t`. The builtin scalars returned
-    unboxed have no fixture, and no open PR adds them. The fixtures are
-    compiled by the host compiler. The clang extern-profile check of
-    `sizeof` and `offsetof` (PLAN.md, *Testing*) is still planned.
+  - The exit's fixtures ("fixtures pass for every type and value domain
+    delivered so far"): `scripts/fixtures.sh` passes (348 fixtures,
+    561 objects, 214 unboxed scalars). It checks every delivered type in
+    the heap, boxed scalars included, and the unboxed scalar ABI
+    (`LeanRepr.repr` at an `AbiVal`) of every builtin scalar type at its
+    boundary values (zero, the extremes, both sides of the sign bit; for
+    the floats both zeros, the infinities, subnormals and NaNs with
+    payloads; for `Char` the surrogate gap's edges and `0x10ffff`):
+    returned and taken by `@[export]` functions, and taken and returned
+    by `@[extern]` C functions, with every scalar type also as a field
+    of one derived constructor. Lean's compiled `Float.ofBits` gives the
+    canonical NaN, so NaN payloads cross only from C to Lean (into a
+    box). `scripts/layout-check.sh` checks every `Layout` constant, and
+    `OpaqueKind`'s sizes and slots, against `lean.h` (54 constants,
+    generated from the Lean definitions) with the toolchain's clang
+    under the extern profile's flags and the host's clang and gcc. It
+    is clang's layout of `lean.h` with the toolchain's headers, not
+    lean-c-frontend's. lean-c-ffi-proofs's scalar fixtures pass only
+    `uint64_t`.
   - Not a bullet on main: `BaseIO` and `IO` at an `@[export]` boundary
     (PLAN.md's open item, decision 24 a). #39 would add it as a
     milestone 2 bullet, with its content.
@@ -263,8 +272,10 @@ and its exit are on main.
 - `scripts/rename-from-leanffi.sed` renames downstream code from the
   pre-split names (`leanffi_core`, `LeanFFICore`, `LeanFFI`).
 - `scripts/check.sh` runs locally everything CI runs.
-- `scripts/fixtures.sh`: runtime objects checked against `Encodes` and
-  `LeanRepr` (needs a host C compiler).
+- `scripts/fixtures.sh`: runtime objects and unboxed scalars checked
+  against `Encodes` and `LeanRepr` (needs a host C compiler).
+- `scripts/layout-check.sh`: `Layout`'s constants checked against
+  `lean.h` by each C compiler present.
 
 ## Open items
 

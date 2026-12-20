@@ -129,6 +129,7 @@ Run the scripts from a checkout. They find the repository root themselves.
 - builds the library, the `deriving LeanRepr` handler and the tests;
 - runs the axiom check (`#check_axioms_under`) and its self-test;
 - runs the fixtures and their self-tests;
+- runs the layout check and its self-test (`scripts/layout-check.sh`, below);
 - audits the sources for forbidden constructs, with the audit's self-test.
 
 **The axiom check** selects declarations by their defining module's
@@ -158,6 +159,14 @@ of the pinned toolchain (`lean-toolchain`). It builds `fixturecheck` and
   fixture's root it checks that the heap represents the expected value
   and not a chosen wrong one. Closures and thunks, which have no
   `LeanRepr`, are checked by kind and object slots.
+- The scalar ABI: every builtin scalar type (`UInt8` to `UInt64`,
+  `USize`, `Int8` to `Int64`, `ISize`, `Float`, `Float32`, `Bool`,
+  `Char`, `Unit`) at its boundary values, passed unboxed between C and
+  Lean's compiled code as an `@[export]` function's result and argument
+  and an `@[extern]` function's argument and result. Each C value must
+  be the `AbiVal` that `LeanRepr.repr` relates to the Lean value, and to
+  no other value of the table. Also every scalar type in one derived
+  constructor (`AllScalars`), at its scalar offsets.
 
 **Contract fixtures.** These are spot checks, not a validation of the
 full contracts.
@@ -174,6 +183,19 @@ the script names any mutation that was wrongly accepted.
 
 The host C compiler (`$CC`, default `cc`) compiles the C. The script
 explains why it uses that compiler and not the toolchain's.
+
+### The layout check
+
+`scripts/layout-check.sh` checks every constant of `LeanObjectModel.Layout`,
+and the opaque kinds' sizes and slots, against the pinned `lean.h`.
+`lake exe layoutheader` prints them as a C header, and
+`fixtures/layout.c` compares each with `lean.h`'s structs and macros
+(`offsetof`, `sizeof` and `_Static_assert`; the header's bit-fields at
+run time), citing the `lean.h` line. It is compiled and run with the
+toolchain's clang under the extern profile's flags (GNU C17, `-O2
+-fPIC -DNDEBUG`, only the toolchain's own headers), and with the host's
+clang and gcc when installed. Its self-test perturbs one constant at a
+time and requires the check to fail.
 
 ## Using this package from `asm_extern`
 
