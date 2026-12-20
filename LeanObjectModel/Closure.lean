@@ -334,6 +334,10 @@ legal run of the operation rules (decision 26 b′, `CallPost`).
 
 This is an endpoint guarantee: a spec describes outcomes, not
 executions, so it can only say that some legal observation ends there.
+Nor does it check an abort's reason, which `Outcome.abort` does not
+carry: any abort has a legal observation (an `internal` end). An abort
+ends the process, so no caller observes the difference; the panic
+policy constrains the actual execution, under the projection premise.
 The frame at every state of the actual execution (`CallPost.trace`)
 rests on the stronger premise of `CallRules.lean`, that the code's
 executions project onto the rules, which the fixtures are to check
@@ -343,13 +347,14 @@ place that choice is made for code specs. -/
 def CodeSpec.Legal (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∀ out, spec.Post args V rd out → ∃ obs, CallPost .anyRoom spec.globals spec.policy args V rd obs out
 
-/-- The last state of an observation from `s₀`. -/
-def CallObs.last (obs : CallObs) (s₀ : CallState) : CallState := obs.states.getLast?.getD s₀
-
 /-- `spec` on `args` from `V` and `rd` has an outcome, with a legal
 observation, that is a return, or an abort only because an allocation
-of a size mimalloc may grant (`n ≤ mallocMax`) could not be: the state
-the run reached has no free block of `n` bytes at a packable address.
+of a size mimalloc may grant (`n ≤ mallocMax`) could not be: the entry
+view has no free block of `n` bytes at a packable address. Room is
+judged at entry, not at the state the run reached, so a witness cannot
+exhaust memory itself to qualify; the price is that a spec must return
+where its code's own earlier allocations would leave no room for a
+later one but the entry had it.
 
 This is the one place question 3 is decided (its default, a: out of
 memory is decided at the allocation, not by a room threshold at
@@ -364,7 +369,7 @@ them are outside the spec's domain (`LeanRepr.Dom` bounds sizes). -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∃ out obs, spec.Post args V rd out ∧ CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
     (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧ n ≤ mallocMax ∧
-      ∀ p, Packable p → ¬ (obs.last (CallState.entry args V rd)).view.FreshBlock .anyRoom n p)
+      ∀ p, Packable p → ¬ V.FreshBlock .anyRoom n p)
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain: from every entry state of

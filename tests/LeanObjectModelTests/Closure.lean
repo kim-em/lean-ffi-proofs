@@ -286,10 +286,11 @@ example {rd rd' : ByteReader} {V' : AllocView} {r : Nat}
 
 /-! ## A closure whose code allocates -/
 
-/-- The spec of code of a `Unit` argument returning a fresh empty string
-(`fun () => ""` compiled without sharing the literal): it allocates and
-fills a 33-byte string block wherever one is free, and runs out of
-memory where none is. -/
+/-- A model-only spec of code of a `Unit` argument returning a fresh
+empty string: it allocates and fills a 33-byte string block wherever one
+is free, and runs out of memory where none is. A satisfiability witness
+for an allocating `IsFun`, not the contract of compiled `fun () => ""`
+(whose allocation mimalloc may refuse even where a block is free). -/
 def emptyStrSpec : CodeSpec where
   Pre _ _ _ := True
   Post args V rd
@@ -334,7 +335,7 @@ example : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
         exact ⟨.ok (p, _, _), obs, ⟨rfl, hf, hpk, rfl, rfl⟩, hobs, fun h => nomatch h⟩
       · refine ⟨.abort, _, fun p hpk hf => h ⟨p, hpk, hf⟩, emptyStr_oom _ V rd,
           fun _ => ⟨33, rfl, by unfold mallocMax; decide, fun p hpk hf => h ⟨p, hpk, ?_⟩⟩⟩
-        simpa [CallObs.last, CallState.entry] using hf
+        exact hf
   intro _ aw V rd r V' rd' _ _ hpost
   obtain ⟨-, hf, -, rfl, -⟩ := hpost
   obtain ⟨-, -, ⟨h0, h8, hlt⟩, -⟩ := hf
