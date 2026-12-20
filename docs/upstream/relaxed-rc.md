@@ -537,7 +537,7 @@ Every run alternates which build goes first; 7 runs of each benchmark
 with each header. `bigadd`'s row is from a second set of 7 runs, after
 fixing the benchmark: its first version read a digit of each sum after
 `BigNat.take`, which made `take` copy the result every iteration
-(0.745 s against 0.876 s, +18%, in `results.json`). Wall time and
+(0.745 s against 0.876 s, +18%, in the first set). Wall time and
 user+system CPU are for the whole
 process (the micro rows report the driver's own elapsed time divided by the
 number of inc+dec pairs each thread runs, so with T threads it is not
@@ -577,7 +577,7 @@ percent as noise: the byte-identical `micro-shared-16` row moved by
 For the single-threaded programs the table shows wall time only.
 Their CPU medians are within about 2% of wall and move the same way
 except `rbmap`, whose CPU median moved +3.4% against +1.3% by wall
-(all in `results.json`).
+(all from the same runs).
 
 What the numbers show:
 
