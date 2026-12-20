@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanFFICore.Repr
 import LeanCFrontendEmbed
+import LeanCFrontend.Check.WellTyped
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.C.CallSpec
@@ -29,8 +30,9 @@ builds against lvcc 00d3b2ff.
   specification of the Lean function `f` and the `C.CallSpec` it states.
 * `LeanEnv area admitted`: the `C.EnvSpec` of a Lean caller.
 * `LeanCImplements units sym spec`: every unit's slice intake rejects
-  nothing, `sym` has one definition, and for every admissible area the
-  post-intake units implement `spec.toCSpec` at `sym` in `LeanEnv`.
+  nothing, `sym` has one definition, every unit's frozen program is well
+  typed, and for every admissible area the post-intake units implement
+  `spec.toCSpec` at `sym` in `LeanEnv`.
 
 ## Interim deviations from PLAN.md (decision 18)
 
@@ -42,9 +44,8 @@ Each is tied to the upstream issue that removes it.
    `unitOpts`); `Inv` is `Mem.EnvClosed` (`C.CImplements`); `reuses` and
    `others` are empty. `area` is quantified inside the definition, which
    folds in `LeanCImplementsAll`, and the intake is a conjunct of it, which
-   folds in `FrozenUnits.intake`. `FrozenUnits.typed` (`WellTyped`) is not
-   part of the statement: the `c` package's tests check it of each frozen
-   AST, and the binder checks it on replay.
+   folds in `FrozenUnits.intake`; so is `WellTyped` of each frozen
+   program, which folds in `FrozenUnits.typed`.
 2. **The intake classification.** PLAN.md asks for the occurrence-keyed
    `systemFiles` intake. That intake is only in lvcc's untrusted `Driver`,
    and it needs the manifest, which an `Embed.Included` names but does
@@ -419,6 +420,10 @@ def Defined (L : VerifiedCC.C.Linked) (sym : String) : Prop :=
   `FrozenUnits.intake`: a successful intake, not a pruned unit returned
   with rejections);
 - `sym` has exactly one definition in the post-intake link;
+- every unit's frozen program (before intake) is well typed, as the
+  frontend's kernel-checkable checker proves it (`Check.WellTyped` at the
+  first exit's target; PLAN.md's `FrozenUnits.typed`, required at both
+  levels: an accepted AST need not describe valid C);
 - for every admissible image area, the post-intake link implements
   `spec.toCSpec` at the external symbol `sym`, in `LeanEnv area [(sym,
   spec)]` (`C.CImplements`, under `Mem.EnvClosed`).
@@ -427,6 +432,7 @@ Exactly three explicit arguments and no implicit ones: `units` at index
 0, `sym` (a string literal in bindings) at index 1, `spec` at index 2. -/
 def LeanCImplements (units : List Embed.Included) (sym : String) (spec : LeanFnSpec) : Prop :=
   (∀ u ∈ units, (intake u).2 = #[]) ∧ Defined (linkOf units) sym ∧
+    (∀ u ∈ units, Check.WellTyped Target.x86_64_linux u.elaborated.program) ∧
     ∀ area, AreaAdmissible units area →
       VerifiedCC.C.CImplements (linkOf units) (LeanEnv area [(sym, spec)]) ⟨none, sym⟩ spec.toCSpec
 
@@ -439,6 +445,7 @@ give the locals room (`LffiBridge/BridgeInv.lean`). -/
 def LeanCImplementsFrom (Inv : VerifiedCC.C.Mem → Prop) (units : List Embed.Included) (sym : String)
     (spec : LeanFnSpec) : Prop :=
   (∀ u ∈ units, (intake u).2 = #[]) ∧ Defined (linkOf units) sym ∧
+    (∀ u ∈ units, Check.WellTyped Target.x86_64_linux u.elaborated.program) ∧
     ∀ area, AreaAdmissible units area →
       VerifiedCC.C.CImplementsFrom (linkOf units) (LeanEnv area [(sym, spec)]) (fun m => m.EnvClosed ∧ Inv m)
         ⟨none, sym⟩ spec.toCSpec

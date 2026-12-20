@@ -96,7 +96,7 @@ theorem of_sip_post (ent : VerifiedCC.C.CallEntry) (w₀ w₁ w₂ : BitVec 64)
 
 /-- **`lffi_siphash13` implements `siphash13` for a Lean caller, relative
 to `ConsBelowFn`**: the included unit's intake rejects nothing, it
-defines `lffi_siphash13` once, and for every admissible area the
+defines `lffi_siphash13` once, it is well typed, and for every admissible area the
 post-intake link implements `LeanFnSpec.of`'s `CallSpec` in `LeanEnv`
 from every admitted entry whose memory records placement constraints
 about allocated blocks only and holds the units' function blocks where
@@ -104,7 +104,8 @@ the link puts them, and keeps that so. -/
 theorem lffi_siphash13_leanCImplementsFrom :
     LeanCImplementsFrom (LffiBridge.Logic.ConsBelowFn (linkOf [SipHash.unit])) [SipHash.unit] "lffi_siphash13"
       (LeanFnSpec.of ⟨[.uint64, .uint64, .uint64], .uint64⟩ siphash13) := by
-  refine ⟨?_, ⟨0, (intake SipHash.unit).1.functions[1]!, _, rfl⟩, fun area _ => ?_⟩
+  refine ⟨?_, ⟨0, (intake SipHash.unit).1.functions[1]!, _, rfl⟩,
+    List.forall_mem_singleton.mpr SipHash.unit_wellTyped, fun area _ => ?_⟩
   · intro u hu
     rw [List.mem_singleton] at hu
     subst hu

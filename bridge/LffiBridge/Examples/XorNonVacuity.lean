@@ -145,7 +145,7 @@ theorem runs : ∃ sn c, Star (openLTS LXi EXi) (.wait [] m0, [])
 /-- **`LeanCImplements` is not vacuous**: the included `lffi_xor` unit does
 not implement the identity on `UInt64`. -/
 theorem not_leanCImplements_id : ¬ LeanFFI.LeanCImplements [XorIncluded.unit] "lffi_xor" idSpec := by
-  rintro ⟨-, -, hI⟩
+  rintro ⟨-, -, -, hI⟩
   have hpre : idSpec.toCSpec.pre ⟨[], [.mk 64 0], [], m0.envView⟩ :=
     LeanFFI.LeanFnSpec.of_pre.mpr ⟨[.u64 0], ((0 : UInt64), ()), rfl, ⟨rfl, trivial⟩, ⟨trivial, trivial⟩⟩
   obtain ⟨hT, -⟩ := hI (fun _ => False) trivial [] m0 [] 64 [.mk 64 0] [] trivial (fnMem_minv _)

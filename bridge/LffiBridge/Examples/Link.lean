@@ -24,7 +24,7 @@ their statements, with the area quantifier:
   `both'_leanStartup`).
 
 The other units need no proof of their own (only the statement's intake
-conjunct): the fixture bodies never call them. PLAN.md's condition that
+and typing conjuncts): the fixture bodies never call them. PLAN.md's condition that
 the units neither call nor reach each other's symbols is not needed for
 these statements either: they are about calls in from the environment,
 and the fixture bodies make no external references.
@@ -49,18 +49,25 @@ theorem fnv_decls (pre post : List Embed.Included) (hn : noExtFn (pre ++ post) "
 contains FNV-1a's unit and declares no other external `lffi_fnv1a_word`**,
 relative to `ConsBelowFn` of that list's link. -/
 theorem lffi_fnv1a_word_link (pre post : List Embed.Included) (hi : ∀ u ∈ pre ++ post, (intake u).2 = #[])
+    (ht : ∀ u ∈ pre ++ post, Check.WellTyped Target.x86_64_linux u.elaborated.program)
     (hn : noExtFn (pre ++ post) "lffi_fnv1a_word" = true) :
     LeanCImplementsFrom (ConsBelowFn (linkOf (pre ++ Fnv1a.unit :: post))) (pre ++ Fnv1a.unit :: post)
       "lffi_fnv1a_word" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ Fnv1a.fnv1aWord) := by
   have hdecls := fnv_decls pre post hn
   have hdefs := funDefs_of_funDecls (body := Fnv1a.fBody) hdecls rfl
-  refine ⟨?_, defined_of_funDefs hdefs, fun area _ => ?_⟩
+  refine ⟨?_, defined_of_funDefs hdefs, ?_, fun area _ => ?_⟩
   · intro u hu
     rcases List.mem_append.mp hu with h | h
     · exact hi u (List.mem_append_left _ h)
     · rcases List.mem_cons.mp h with rfl | h
       · exact Fnv1aStatement.lffi_fnv1a_word_leanCImplementsFrom.1 _ (List.mem_singleton_self _)
       · exact hi u (List.mem_append_right _ h)
+  · intro u hu
+    rcases List.mem_append.mp hu with h | h
+    · exact ht u (List.mem_append_left _ h)
+    · rcases List.mem_cons.mp h with rfl | h
+      · exact Fnv1a.unit_wellTyped
+      · exact ht u (List.mem_append_right _ h)
   · exact Fnv1a.fnv_impl_at_fn _ _ _ _ (fun ent w _ hargs mf tr => Fnv1aStatement.of_fnv_post ent w hargs mf tr)
       ((intake Fnv1a.unit).1.functions[0]!) rfl rfl rfl hdecls hdefs
 
@@ -108,16 +115,21 @@ theorem sip_defR (post : List Embed.Included) :
 starts with SipHash-1-3's unit and declares no other external
 `lffi_siphash13`**, relative to `ConsBelowFn` of that list's link. -/
 theorem lffi_siphash13_link (post : List Embed.Included) (hi : ∀ u ∈ post, (intake u).2 = #[])
+    (ht : ∀ u ∈ post, Check.WellTyped Target.x86_64_linux u.elaborated.program)
     (hn : noExtFn post "lffi_siphash13" = true) :
     LeanCImplementsFrom (ConsBelowFn (linkOf (SipHash.unit :: post))) (SipHash.unit :: post)
       "lffi_siphash13" (LeanFnSpec.of ⟨[.uint64, .uint64, .uint64], .uint64⟩ SipHash.siphash13) := by
   have hdecls := sip_decls post hn
   have hdefs := funDefs_of_funDecls (body := SipHash.fBody) hdecls rfl
-  refine ⟨?_, defined_of_funDefs hdefs, fun area _ => ?_⟩
+  refine ⟨?_, defined_of_funDefs hdefs, ?_, fun area _ => ?_⟩
   · intro u hu
     rcases List.mem_cons.mp hu with rfl | h
     · exact SipHashStatement.lffi_siphash13_leanCImplementsFrom.1 _ (List.mem_singleton_self _)
     · exact hi u h
+  · intro u hu
+    rcases List.mem_cons.mp hu with rfl | h
+    · exact SipHash.unit_wellTyped
+    · exact ht u h
   · exact SipHash.sip_impl_at _ _ _ _
       (fun ent w₀ w₁ w₂ _ hargs mf tr => SipHashStatement.of_sip_post ent w₀ w₁ w₂ hargs mf tr)
       ((intake SipHash.unit).1.functions[1]!) rfl rfl rfl hdecls hdefs (sip_resolve post) (sip_defR post)
@@ -134,6 +146,7 @@ theorem sip_fnv_fnv :
       rw [List.append_nil, List.mem_singleton] at hu
       subst hu
       exact SipHashStatement.lffi_siphash13_leanCImplementsFrom.1 _ (List.mem_singleton_self _))
+    (List.forall_mem_singleton.mpr SipHash.unit_wellTyped)
     (by decide +kernel)
 
 /-- `lffi_siphash13`, in the link of both fixtures. -/
@@ -145,6 +158,7 @@ theorem sip_fnv_sip :
       rw [List.mem_singleton] at hu
       subst hu
       exact Fnv1aStatement.lffi_fnv1a_word_leanCImplementsFrom.1 _ (List.mem_singleton_self _))
+    (List.forall_mem_singleton.mpr Fnv1a.unit_wellTyped)
     (by decide +kernel)
 
 end LffiBridge.Examples.Link

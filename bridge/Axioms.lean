@@ -9,6 +9,9 @@ import LffiBridge
 #print axioms LffiBridge.Examples.Xor.lffi_xor_spec
 #print axioms LffiBridge.Examples.Xor.xor_spec_at
 #print axioms LffiBridge.Examples.XorIncluded.lffi_xor_included_spec
+#print axioms LffiBridge.Examples.XorIncluded.unit_wellTyped
+#print axioms LffiBridge.Examples.Fnv1a.unit_wellTyped
+#print axioms LffiBridge.Examples.SipHash.unit_wellTyped
 #print axioms LffiBridge.Examples.Xor.xor_impl_at
 #print axioms LeanFFI.LeanFnSpec.of_post
 #print axioms LeanFFI.LeanFnSpec.of_covers

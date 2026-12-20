@@ -41,12 +41,15 @@ namespace LeanFFI
 open LeanCFrontend VerifiedCC.C
 
 /-- **The statement for an admitted list**, relative to `Inv`: the units'
-intake rejects nothing, and every admitted symbol is defined once and,
+intake rejects nothing, their frozen programs are well typed, and every
+admitted symbol is defined once and,
 for every admissible area, implements its spec in the environment that
 admits the whole list, under the one invariant `EnvClosed ∧ Inv`. -/
 def LeanImplementsAdmittedFrom (Inv : Mem → Prop) (units : List Embed.Included)
     (admitted : List (String × LeanFnSpec)) : Prop :=
-  (∀ u ∈ units, (intake u).2 = #[]) ∧ ∀ p ∈ admitted, Defined (linkOf units) p.1 ∧
+  (∀ u ∈ units, (intake u).2 = #[]) ∧
+    (∀ u ∈ units, Check.WellTyped Target.x86_64_linux u.elaborated.program) ∧
+    ∀ p ∈ admitted, Defined (linkOf units) p.1 ∧
     ∀ area, AreaAdmissible units area →
       CImplementsFrom (linkOf units) (LeanEnv area admitted) (fun m => m.EnvClosed ∧ Inv m) ⟨none, p.1⟩
         p.2.toCSpec
@@ -60,31 +63,33 @@ theorem LeanCImplementsFrom.transport {Inv : Mem → Prop} {units : List Embed.I
     ∀ area, AreaAdmissible units area →
       CImplementsFrom (linkOf units) (LeanEnv area admitted) (fun m => m.EnvClosed ∧ Inv m) ⟨none, sym⟩
         spec.toCSpec :=
-  h.2.2
+  h.2.2.2
 
 set_option linter.unusedVariables false in
 /-- `transport`, for `LeanCImplements` (the invariant `EnvClosed`). -/
 theorem LeanCImplements.transport {units : List Embed.Included} {sym : String} {spec : LeanFnSpec}
     (h : LeanCImplements units sym spec) {admitted : List (String × LeanFnSpec)} (hmem : (sym, spec) ∈ admitted) :
     ∀ area, AreaAdmissible units area → CImplements (linkOf units) (LeanEnv area admitted) ⟨none, sym⟩ spec.toCSpec :=
-  h.2.2
+  h.2.2.2
 
 /-- **`LeanCImplements` is `LeanCImplementsFrom` with the trivial
 invariant**, up to the invariant's form (`EnvClosed ∧ True`). -/
 theorem LeanCImplements.toFrom {units : List Embed.Included} {sym : String} {spec : LeanFnSpec}
     (h : LeanCImplements units sym spec) : LeanCImplementsFrom (fun _ => True) units sym spec := by
-  refine ⟨h.1, h.2.1, fun area ha => ?_⟩
-  have hc := h.2.2 area ha
+  refine ⟨h.1, h.2.1, h.2.2.1, fun area ha => ?_⟩
+  have hc := h.2.2.2 area ha
   intro stk m log fa args ops hs hw hi hsym hok hpre hadm
   obtain ⟨ht, hk⟩ := hc stk m log fa args ops hs hw (fun m₁ h₁ => (hi m₁ h₁).1) hsym hok hpre hadm
   exact ⟨ht, ⟨fun t ev c stk' m' h₁ h₂ h₃ h₄ => ⟨hk.yield t ev c stk' m' h₁ h₂ h₃ h₄, trivial⟩,
     fun t r sn c stk' m' h₁ h₂ h₃ => ⟨hk.ret t r sn c stk' m' h₁ h₂ h₃, trivial⟩⟩⟩
 
 /-- **The statement for an admitted list, from one theorem per admitted
-symbol** over the same units and the same `Inv`. -/
+symbol** over the same units and the same `Inv` (the units' intake and
+typing conjuncts from one of them, or directly when `admitted` is empty). -/
 theorem LeanImplementsAdmittedFrom.of_each {Inv : Mem → Prop} {units : List Embed.Included}
     {admitted : List (String × LeanFnSpec)} (hu : ∀ u ∈ units, (intake u).2 = #[])
+    (ht : ∀ u ∈ units, Check.WellTyped Target.x86_64_linux u.elaborated.program)
     (h : ∀ p ∈ admitted, LeanCImplementsFrom Inv units p.1 p.2) : LeanImplementsAdmittedFrom Inv units admitted :=
-  ⟨hu, fun p hp => ⟨(h p hp).2.1, (h p hp).transport hp⟩⟩
+  ⟨hu, ht, fun p hp => ⟨(h p hp).2.1, (h p hp).transport hp⟩⟩
 
 end LeanFFI

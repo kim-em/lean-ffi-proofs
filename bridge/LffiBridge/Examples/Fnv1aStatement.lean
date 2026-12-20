@@ -98,14 +98,15 @@ theorem of_fnv_post (ent : VerifiedCC.C.CallEntry) (w : BitVec 64) (hargs : ent.
 
 /-- **`lffi_fnv1a_word` implements `fnv1aWord` for a Lean caller,
 relative to `ConsBelow`**: the included unit's intake rejects nothing,
-it defines `lffi_fnv1a_word` once, and for every admissible area the
+it defines `lffi_fnv1a_word` once, it is well typed, and for every admissible area the
 post-intake link implements `LeanFnSpec.of`'s `CallSpec` in `LeanEnv`
 from every admitted entry whose memory records placement constraints
 about allocated blocks only, and keeps that so. -/
 theorem lffi_fnv1a_word_leanCImplementsFrom :
     LeanCImplementsFrom LffiBridge.Logic.ConsBelow [Fnv1a.unit] "lffi_fnv1a_word"
       (LeanFnSpec.of ⟨[.uint64], .uint64⟩ fnv1aWord) := by
-  refine ⟨?_, ⟨0, (intake Fnv1a.unit).1.functions[0]!, _, rfl⟩, fun area _ => ?_⟩
+  refine ⟨?_, ⟨0, (intake Fnv1a.unit).1.functions[0]!, _, rfl⟩,
+    List.forall_mem_singleton.mpr Fnv1a.unit_wellTyped, fun area _ => ?_⟩
   · intro u hu
     rw [List.mem_singleton] at hu
     subst hu
@@ -120,7 +121,8 @@ too, `LffiBridge/Logic/FnBlocks.lean`). -/
 theorem lffi_fnv1a_word_leanCImplementsFrom_fn :
     LeanCImplementsFrom (LffiBridge.Logic.ConsBelowFn (linkOf [Fnv1a.unit])) [Fnv1a.unit] "lffi_fnv1a_word"
       (LeanFnSpec.of ⟨[.uint64], .uint64⟩ fnv1aWord) := by
-  refine ⟨lffi_fnv1a_word_leanCImplementsFrom.1, lffi_fnv1a_word_leanCImplementsFrom.2.1, fun area _ => ?_⟩
+  refine ⟨lffi_fnv1a_word_leanCImplementsFrom.1, lffi_fnv1a_word_leanCImplementsFrom.2.1,
+    lffi_fnv1a_word_leanCImplementsFrom.2.2.1, fun area _ => ?_⟩
   exact fnv_impl_at_fn _ _ _ _ (fun ent w _ hargs mf tr => of_fnv_post ent w hargs mf tr)
     ((intake Fnv1a.unit).1.functions[0]!) rfl rfl rfl rfl rfl
 

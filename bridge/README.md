@@ -92,6 +92,7 @@ def LeanFnSpec.toCSpec (s : LeanFnSpec) : VerifiedCC.C.CallSpec
 def LeanEnv (area : Nat → Prop) (admitted : List (String × LeanFnSpec)) : VerifiedCC.C.EnvSpec
 def LeanCImplements (units : List LeanCFrontend.Embed.Included) (sym : String) (spec : LeanFnSpec) : Prop :=
   (∀ u ∈ units, (intake u).2 = #[]) ∧ Defined (linkOf units) sym ∧
+    (∀ u ∈ units, Check.WellTyped Target.x86_64_linux u.elaborated.program) ∧
     ∀ area, AreaAdmissible units area →
       VerifiedCC.C.CImplements (linkOf units) (LeanEnv area [(sym, spec)]) ⟨none, sym⟩ spec.toCSpec
 ```
@@ -128,6 +129,8 @@ proved theorem.
 - `LeanEnv area _`: every external function gets the `noCallback`
   fallback, which forbids `callIn` responses. `imageArea` is `area` and
   `topLevel` is `True`.
+- The typing conjunct is the frontend's `Check.WellTyped` of each frozen
+  program, before intake, on `x86_64-linux` (PLAN.md's `FrozenUnits.typed`).
 - `intake u` is `Slice.intake` of `u.elaborated.program`, with system
   headers `systemFiles u.record`. `linkOf units` is
   `Main.srcOf Target.x86_64_linux` of the post-intake programs under
@@ -151,8 +154,10 @@ the details.
 1. **The 3-argument shape.** `cfg`, `Inv`, `reuses` and `others` are
    fixed at milestone 1's only values. `area` is quantified inside the
    definition, which folds in `LeanCImplementsAll`. The intake is a
-   conjunct, which folds in `FrozenUnits.intake`. `FrozenUnits.typed` is
-   left out.
+   conjunct, which folds in `FrozenUnits.intake`, and so is `WellTyped`
+   of each frozen program, which folds in `FrozenUnits.typed`. Each
+   fixture unit proves it once, next to its constant (`unit_wellTyped`,
+   one `decide +kernel` of the frontend's checker).
 2. **Intake.** System headers are classified by a filename set read
    from the record: files found by an angle-bracket `#include`,
    `#include_next` or `#import`, other than the primary file. This

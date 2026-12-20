@@ -19,7 +19,8 @@ link `L'` (more units, disjoint symbols, every external reference of
 or on main (no theorem relates the statements of two `Linked`s). The
 generic `link` is therefore not stated here. What is proved:
 * here, the parts of the statement that are about the units' syntax:
-  the intake conjunct of a concatenation (`intake_append`), the
+  the intake and typing conjuncts of a concatenation (`intake_append`,
+  `wellTyped_append`), the
   declarations of an external symbol in a link where one unit alone
   declares it (`funDecls_none_split`), and with it the `Defined`
   conjunct;
@@ -42,6 +43,16 @@ theorem linkOf_units (units : List Embed.Included) : (linkOf units).units = unit
 /-- The intake conjunct of a concatenation. -/
 theorem intake_append {A B : List Embed.Included} (hA : ∀ u ∈ A, (intake u).2 = #[])
     (hB : ∀ u ∈ B, (intake u).2 = #[]) : ∀ u ∈ A ++ B, (intake u).2 = #[] := by
+  intro u hu
+  rcases List.mem_append.mp hu with h | h
+  · exact hA u h
+  · exact hB u h
+
+/-- The typing conjunct of a concatenation. -/
+theorem wellTyped_append {A B : List Embed.Included}
+    (hA : ∀ u ∈ A, Check.WellTyped Target.x86_64_linux u.elaborated.program)
+    (hB : ∀ u ∈ B, Check.WellTyped Target.x86_64_linux u.elaborated.program) :
+    ∀ u ∈ A ++ B, Check.WellTyped Target.x86_64_linux u.elaborated.program := by
   intro u hu
   rcases List.mem_append.mp hu with h | h
   · exact hA u h

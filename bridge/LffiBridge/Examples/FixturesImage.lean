@@ -33,7 +33,7 @@ abbrev admitted : List (String × LeanFnSpec) :=
 theorem fixtures_image :
     LeanImplementsAdmittedFrom (ConsBelowFn (linkOf units)) units admitted ∧
       LeanStartup (ConsBelowFn (linkOf units)) units := by
-  refine ⟨LeanImplementsAdmittedFrom.of_each Link.sip_fnv_sip.1 fun p hp => ?_,
+  refine ⟨LeanImplementsAdmittedFrom.of_each Link.sip_fnv_sip.1 Link.sip_fnv_sip.2.2.1 fun p hp => ?_,
     StartupFixtures.both'_leanStartup⟩
   simp only [admitted, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl

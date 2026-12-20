@@ -37,12 +37,13 @@ theorem of_xor_post (ent : VerifiedCC.C.CallEntry) (w : BitVec 64) (hargs : ent.
 
 /-- **`lffi_xor` implements `fun x : UInt64 => x ^^^ 0x5555555555555555`
 for a Lean caller**: the included unit's intake rejects nothing, it
-defines `lffi_xor` once, and for every admissible area the post-intake
+defines `lffi_xor` once, it is well typed, and for every admissible area the post-intake
 link implements `LeanFnSpec.of`'s `CallSpec` in `LeanEnv`. -/
 theorem lffi_xor_leanCImplements :
     LeanCImplements [XorIncluded.unit] "lffi_xor"
       (LeanFnSpec.of ⟨[.uint64], .uint64⟩ (fun x : UInt64 => x ^^^ 0x5555555555555555)) := by
-  refine ⟨?_, ⟨0, (intake XorIncluded.unit).1.functions[0]!, _, rfl⟩, fun area _ => ?_⟩
+  refine ⟨?_, ⟨0, (intake XorIncluded.unit).1.functions[0]!, _, rfl⟩,
+    List.forall_mem_singleton.mpr XorIncluded.unit_wellTyped, fun area _ => ?_⟩
   · intro u hu
     rw [List.mem_singleton] at hu
     subst hu

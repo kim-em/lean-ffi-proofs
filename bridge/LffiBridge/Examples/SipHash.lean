@@ -9,6 +9,7 @@ bridge's lean.h-free copy `c/src/siphash13_stdint.c`, its AST, and the
 Lean function it computes.
 -/
 import LeanCFrontendEmbed
+import LeanCFrontend.Check.Soundness
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Frontend.Slice
 
@@ -79,6 +80,13 @@ def prog : Ast.Program := (VerifiedCC.Frontend.Slice.intake (fun _ => false) uni
 
 -- The slice rejects nothing.
 #guard (VerifiedCC.Frontend.Slice.intake (fun _ => false) unit.elaborated.program).2.isEmpty
+
+/-- **The frozen program is well typed** (`LeanCImplements`'s `WellTyped`
+conjunct, PLAN.md's `FrozenUnits.typed`): one kernel reduction of the
+frontend's checker on the frozen literal (`decide +kernel`, no
+`native_decide`). -/
+theorem unit_wellTyped : Check.WellTyped Target.x86_64_linux unit.elaborated.program :=
+  Check.wellTyped_of_isOk (by decide +kernel)
 
 /-! ### Its AST
 
