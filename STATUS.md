@@ -463,6 +463,11 @@ and its exit are on main.
     say) reads the value it held at entry (`Interleaved.valueAt_rc`),
     given the named safe-publication premise (`SafelyPublished`, to be
     derived under the C memory model elsewhere), with a non-vacuity run.
+    Accepted limitations (decision 35 a): the `ValueAt` stability is
+    only for the view's own heap; `EnvRC` picks its RC state (ledger,
+    holdings, deletion list) per step, and does not carry it from one
+    step to the next; safe publication (`SafelyPublished`) is a
+    premise, to be derived in kim-em/lean-c-ffi-proofs.
 
     Missing:
     - for the global invariant: `lean_mark_mt` outside its count domain
