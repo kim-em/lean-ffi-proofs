@@ -23,9 +23,12 @@ the IR, but `EmitC` emits no C parameter for it, and a `Void` field has
 no slot (`getCtorLayout`: a `void` field). So, at the C function of a
 declared `@[export]` entry point or standard named `@[extern "sym"]`
 entry point `f : A₁ → ⋯ → Aₙ → M α` with `M` one of `BaseIO`, `EIO ε`
-and `IO`, and no `Aᵢ` of IR type `void` (`EmitC` drops every `void`
-parameter, so an explicit `ST.Internal.Void σ` parameter has no C
-argument either; such signatures are out of scope):
+and `IO`, whose type is closed (no type parameters: a value parameter
+of a type parameter `β` is a `lean_object *` whatever `β` is
+instantiated to, not `β`'s `repr`), and no `Aᵢ` of IR type `void`
+(`EmitC` drops every `void` parameter, so an explicit `ST.Internal.Void
+σ` parameter has no C argument either; such signatures are out of
+scope):
 - **parameters**: those of `A₁ … Aₙ`, passed as at any entry point
   (each `Aᵢ`'s `repr`; an irrelevant one, `Own.erased`, as `lean_box(0)`
   by an `@[export]` and omitted by an `@[extern]`, `paramsWithoutErased`),
@@ -52,10 +55,11 @@ argument either; such signatures are out of scope):
 state an `IO α` result without decoding the error.
 
 Scope, as for the derived representations (docs/TRUST.md): the declared
-entry point, at a closed result type `α`. Of the `@[extern]` forms, only
-a single standard named symbol (`@[extern "sym"]`): `@[extern c "sym"]`
-keeps erased parameters in its declaration but not at its calls, and
-inline and ad-hoc externs are emitted through templates. The `_boxed` wrapper the
+entry point, at a closed type. Of the `@[extern]` forms, only a single
+standard named symbol (`@[extern "sym"]`): `@[extern c "sym"]` keeps
+erased parameters in its declaration but not at its calls, inline
+externs are expanded from their templates, and ad-hoc ones have no
+direct C call (`EmitC.emitFap` rejects them). The `_boxed` wrapper the
 compiler generates (which takes the world as a `lean_object *`), and the
 other entry points the optimizer generates, are out of scope. Ownership
 is not stated here: an object result, an `EIO` result object included,

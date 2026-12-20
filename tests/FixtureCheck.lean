@@ -668,9 +668,12 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
     fun H w => eio (.ok (some 4) : Except String (Option Nat)) H w ||
       eio (.error "zero" : Except String (Option Nat)) H w ||
       accepts (.ok (some 5) : Except String (Option Nat)) H w ||
+      -- the same payload at the other tag
+      eio (.error (some 5) : Except (Option Nat) (Option Nat)) H w ||
       decide (BaseIOResult H (some 5 : Option Nat) (.obj w))),
   ("io_eio_error", fun H w => eio (.error "zero" : Except String (Option Nat)) H w && ioError H w,
     fun H w => eio (.error "zerp" : Except String (Option Nat)) H w || ioOkAny H w ||
+      eio (.ok "zero" : Except String String) H w ||
       accepts (.error "zero" : Except String (Option Nat)) H w),
   ("io_ok", fun H w => ioOk (15 : UInt64) H w && !ioError H w,
     fun H w => ioOk (16 : UInt64) H w || ioError H w),
