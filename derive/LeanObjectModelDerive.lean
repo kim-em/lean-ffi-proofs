@@ -107,6 +107,10 @@ unshared object (`Uniq`, `RCSound`, `Ref`) with a word `q` representing
 references to `p` in the old heap, not storing `p` itself), gives
 `{ s with f := v }`.
 
+`set_option deriving.leanRepr.lemmas false` leaves out every lemma and
+the `Local` instance (the base handler's output only), for a module that
+declares its own under those names.
+
 Use: in a non-module file, `import LeanObjectModelDerive`; in a module, `public
 import LeanObjectModel` and `meta import LeanObjectModelDerive` (the handler
 runs at compile time only). Then `deriving LeanRepr` (or `deriving instance
@@ -753,12 +757,20 @@ register_option deriving.leanRepr.local : Bool := {
     enumeration's proof is inline in the instance)"
 }
 
+register_option deriving.leanRepr.lemmas : Bool := {
+  defValue := true
+  descr := "whether `deriving LeanRepr` generates its lemmas and the `LeanRepr.Local` instance \
+    (off: only the definitions and the `LeanRepr` and `LeanReprDec` instances, as before \
+    the lemmas existed, for a module that declares its own with the same names)"
+}
+
 /-- The commands for one inductive type: the required ones (the
 definitions and instances), and the preparation of the optional ones (the
 lemmas and the `LeanRepr.Local` instance), which are kept only if they
 elaborate. -/
 def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)) := do
   let localOn := deriving.leanRepr.local.get (← getOptions)
+  let lemmasOn := deriving.leanRepr.lemmas.get (← getOptions)
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -829,7 +841,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
             LeanObjectModel.LeanRepr.Local $tApp :=
           ⟨fun {_ _ x _} hag h => match x, h with
             | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)]
-      return (#[inst, dec], mkOpt)
+      return (#[inst, dec], if lemmasOn then mkOpt else pure #[])
     let irType ← nameToImpureType T
     -- An enumeration, or a type with one constructor and no relevant fields.
     let enumKind? : Option (TSyntax `term × TSyntax `term) ←
@@ -863,7 +875,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
         return #[← `(instance $(root (← localName T)):ident $(implicits ++ reprB):bracketedBinder* :
             LeanObjectModel.LeanRepr.Local $tApp :=
           ⟨fun _ h => h⟩)]
-      return (#[cidxDef, inst, dec], mkOpt)
+      return (#[cidxDef, inst, dec], if lemmasOn then mkOpt else pure #[])
     unless irType == irObject || irType == irTObject do
       throwError "deriving LeanRepr: unexpected IR type {irType} of `{T}`"
     -- Constructor objects.
@@ -899,7 +911,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
     let mkOpt : TermElabM (Array Command) := do
       let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB (← localB) tApp localOn
       return req ++ opt
-    return (#[boxedDef, domDef, decDef, inst, dec], mkOpt)
+    return (#[boxedDef, domDef, decDef, inst, dec], if lemmasOn then mkOpt else pure #[])
 
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/

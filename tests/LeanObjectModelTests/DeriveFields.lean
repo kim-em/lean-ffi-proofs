@@ -393,6 +393,18 @@ deriving LeanObjectModel.LeanRepr
 
 example : LeanRepr.Local WrapLL := inferInstance
 
+-- `deriving.leanRepr.lemmas false`: no lemmas, so a hand-written
+-- `leanFrame` keeps its name.
+set_option deriving.leanRepr.lemmas false in
+structure NoLemmas where
+  s : String
+  k : UInt8
+deriving LeanObjectModel.LeanRepr
+
+theorem NoLemmas.leanFrame : True := trivial
+
+example : LeanReprDec NoLemmas := inferInstance
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

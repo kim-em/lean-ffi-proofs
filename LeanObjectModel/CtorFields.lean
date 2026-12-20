@@ -225,7 +225,8 @@ theorem CtorObjAt.frame {H H' : LeanHeap} {w t n s : Nat} {P Q : List Nat → Li
 An object nothing refers to (`NoRefsTo H p`; `Uniq.sole` gives it for an
 exclusive object the caller holds a reference to) is outside every other
 word's footprint (`NoRefsTo.not_footprint`), so replacing it keeps every
-fact at another word. -/
+`LeanRepr.Local` fact at another word (a fact that reads only its
+footprint's shapes; another representation could read `H p` itself). -/
 
 /-- Replacing the object at `p` keeps the shapes of another word's
 footprint. -/
