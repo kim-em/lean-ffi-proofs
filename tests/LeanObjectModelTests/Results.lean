@@ -44,23 +44,13 @@ example {E : RuntimeEnv} {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader} {ex
       LeanRepr.boxed (V'.publish p (ctorObj 1 [b])).heap (some x) p := by
   obtain ⟨hb, hd, cap, hob, -⟩ := id hx
   have hlive : V.heap.Live b := by simp [LeanHeap.Live, hob]
-  refine ⟨(ctorResult_of_inc_rcBalanced hV hS hinc ha (by simp [hlive])).1, b, ?_, ?_⟩
+  obtain ⟨hB, hsh, -⟩ := ctorResult_of_inc_rcBalanced hV hS.support hinc ha (by simp [hlive])
+  refine ⟨hB, b, ?_, ?_⟩
   · have hpub : (V'.publish p (ctorObj 1 [b])).heap p = some (ctorObj 1 [b]) := by
       simp [AllocView.publish]
     obtain ⟨⟨-, -, ⟨h0, h8, hlt⟩, -⟩, -⟩ := ha
     exact ⟨⟨h0, h8, by simp only [addrSpace, ctorSize, align8] at hlt; omega⟩, _, hpub, rfl, rfl⟩
-  · -- the increment changes counts only, then the allocation adds an object
-    have hV₁ := hV.incEach hinc
-    obtain ⟨hp, hV'⟩ := AllocCtor.fresh hV₁ ha
-    have hx₁ : LeanRepr.boxed V₁.heap x b :=
-      LeanRepr.Local.frame (fun c _ => IncEach.sameShape hinc c) hx
-    have hl₁ : V₁.heap.Live b := by
-      have := IncEach.sameShape hinc b
-      unfold SameShape at this; rw [hob] at this
-      cases h : V₁.heap b <;> simp_all [LeanHeap.Live]
-    have := LeanRepr.Local.publish (o := ctorObj 1 [b]) (V := V') (p := p)
-      (by rw [hV']; exact hV₁.1.2.1) (by rw [hV']; exact fun _ => hl₁) (by rw [hV']; exact hp)
-      (by rw [hV']; exact hx₁)
-    exact this
+  · -- every object of the input keeps its shape (heap monotonicity)
+    exact LeanRepr.Local.mono hV.1.2.1 (fun _ => hlive) hsh hx
 
 end LeanObjectModelTests
