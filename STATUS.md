@@ -15,119 +15,120 @@ STATUS.md](https://github.com/kim-em/lean-c-ffi-proofs/blob/main/STATUS.md), as 
 
 ## Milestones complete
 
-None yet.
+Audited against PLAN.md's *Milestones* (this package's parts, and
+the exits that stayed here) at main 6c9b322, whose CI run passed
+(`scripts/check.sh`: build, axiom check, fixtures, audit).
+
+- **Milestone 1:** the package, CI, `docs/TRUST.md`,
+  `docs/SOURCES.md` and this file; `Own` and `AbiVal`
+  (`LeanObjectModel/Basic.lean`); the scalar `LeanRepr` instances
+  (`LeanObjectModel/Repr.lean`) with their heap independence
+  (`LeanRepr.HeapIndep`, the empty-heap facts a scalar call needs) and
+  non-vacuity (for the floats `FloatBits.float_ofBits_toBits`). The exit
+  moved to kim-em/lean-c-ffi-proofs.
+- **Milestone 2:** `LeanHeap`, `Encodes` and `Layout`
+  (`Heap.lean`, `Encodes.lean`, `Layout.lean`); `LeanRepr` for
+  `ByteArray`, `FloatArray`, `String` and `Array α`
+  (`Repr/Objects.lean`); the byte-reader footprint lemmas
+  (`Footprint.lean`, and over a view `View.lean` and `PointsTo.lean`,
+  with a constructor's `m_tag` in its footprint, decision 23 a);
+  `RCSound` and `BorrowedLive` for the borrowed-entry counts
+  (`RC.lean`); the per-type lemmas from `deriving LeanRepr` (decision
+  21 a: `leanField_*`, `leanTag_*`, `leanAddr_*`, `leanMk_*`,
+  `leanInv_*`, `leanSet_*`, from the generic lemmas of
+  `CtorFields.lean`; tested on `Rec`, `Shape` and an abstract machine in
+  `tests/LeanObjectModelTests/DeriveFields.lean`). Exit: the footprint
+  lemmas are proved, and `scripts/fixtures.sh` passes (112 fixtures,
+  211 objects, every delivered type). Not part of it yet: `BaseIO` and
+  `IO` at an `@[export]` boundary (PLAN.md's open item, decision 24 a),
+  which #39 would add as a milestone 2 bullet.
+- **Milestone 3:** the allocator and panic contracts
+  (`Runtime.lean`: `AllocSmallObjectCore`, `AllocObject`, `MiMalloc`,
+  `AllocCtor`, `NoReturn`, `IncHeartbeat`; non-vacuity
+  `allocCtor_satisfiable`); `RCSound`, and `RCBalanced` with `produced`
+  for results (`ResultFacts.lean`: `Inc.rcBalanced`,
+  `AllocView.WF.ctorResult_rcBalanced`, `RCSound.of_rcBalanced`);
+  `deriving LeanRepr` (`derive/`); small `Nat` and `Option` results
+  (`RuntimeFacts.some_nat_result`); `lean_inc` of borrowed children
+  (`ctorResult_of_inc_rcBalanced`, `_rcSound`, `_rcSoundMT`); heap
+  monotonicity of the representations (`Mono.lean`); the relaxed-atomic
+  RC proposal drafted (`docs/upstream/relaxed-rc.md`; its text still
+  cites v4.37.0's `lean.h`). Exit: the contract fixtures pass
+  (`contractcheck`, 3794 records, with mutation self-tests).
 
 ## In progress
 
-- **Milestone 1:** `Own`, `AbiVal`, the layout constants, the
-  heap model's types, `LeanRepr` with the scalar instances, their heap
-  independence and non-vacuity (for the floats through
-  `FloatBits.float_ofBits_toBits`); the axiom check, the audit and their
-  self-tests (`scripts/check.sh`).
-- **Milestone 2:** `Encodes` over an abstract byte reader;
-  `LeanRepr` for `ByteArray`, `FloatArray`, `String`, `Array α`, small
-  `Nat` and `Int`, `Option`, `Prod`, `Sum`, `Except` and `List`, with
-  decision procedures; the footprint lemmas for `ByteArray`, `FloatArray`,
-  `String` and `Array α`; the runtime fixtures (`scripts/fixtures.sh`:
-  81 values, built by the runtime's constructors, by Lean's compiled code
-  including static closed terms, and read back from compacted regions;
-  closures and thunks among them). For `asm_extern` (its milestone 11):
-  `EncodesView H roots view`, a view that holds only the footprints of
-  the objects reachable from `roots` through constructor fields and
-  array elements (of the header only a constructor's `m_tag`; no `m_rc`,
-  no `m_capacity`, no NUL), with the
-  footprint lemmas over it
-  (`ByteArray`, `FloatArray`, `String`, `Array α`, and the payloads of
-  an `Array UInt64`'s or `Array Float`'s boxes), monotonicity,
-  uniqueness of the value at an address for the types with
-  `LeanRepr.ViewUnique`, a masked reader (`maskView`), and a converse
-  for finite heaps (`encodesView_ofList_iff`, decidably
-  `EncodesViewList.toView`), with constructors of a heap from a view
-  for each representation (`IsByteArray.ofView`, `IsFloatArray.ofView`,
-  `IsString.ofView`, `IsArray.ofView_uint64`, `IsArray.ofView_float`).
-- **Milestone 3:** the count primitives (`incRefN`, `decRef`),
-  agreeing with Lean's own RC model and with the runtime (contract
-  fixtures); `RCSound`, `RCBalanced` and `FrameOK`; the runtime contracts
-  over an `AllocView` (allocation, panics, heartbeat, `lean_alloc_ctor`,
-  `lean_inc`, count updates), with frame lemmas, preservation of the
-  view's consistency, constructor results (`AllocView.WF.ctorResult`) and
-  non-vacuity (`some_nat_result`); `deriving LeanRepr` (separate branch
-  `m3-derive`); the relaxed-atomic RC proposal draft
-  (`docs/upstream/relaxed-rc.md`); the RC discipline's lemmas for
-  results (`RCBalanced` with `produced`, `LeanObjectModel/ResultFacts.lean`):
-  `lean_inc_ref_n` accounts for `n` added references on every path
-  (`incRefN_countStep`, a relation between count kinds: a tracked count
-  moves by `n` unless it saturates, into the stuck range or the sticky
-  bands; on a persistent, frozen or stuck count the modelled increment
-  leaves the count unchanged, as the runtime skips the write, and the
-  skipped increment still produces its references), `lean_inc`,
-  `lean_inc_ref_n` and `IncEach` produce the references they add to live
-  objects and keep every shape (`Inc.rcBalanced`, `IncRefN.rcBalanced`,
-  `IncEach.rcBalanced`), a constructor result produces its own reference,
-  consumes its fields' and keeps the input's shapes
-  (`AllocView.WF.ctorResult_rcBalanced`; these balances need a
-  consistent view, not sound counts; the counts stay sound, `RCSound` or
-  `RCSoundMT`, when the caller held the fields' references,
-  `ctorResult_rcSound`, `ctorResult_rcSoundMT`), and with its
-  borrowed children incremented first it only produces
-  (`ctorResult_of_inc_rcBalanced`, `ctorResult_of_inc_rcSound`,
-  `ctorResult_of_inc_rcSoundMT`); `RCSound` survives a balanced step
-  (`RCSound.of_rcBalanced`); heap
-  monotonicity of the representations (`LeanObjectModel/Mono.lean`): a
-  local representation holds in any heap agreeing with its own on its
-  footprint (`LeanRepr.Local.of_agree`), and, in a closed heap and at a
-  tagged scalar or an object of the heap, survives every step that keeps
-  the shapes of the objects already there (`LeanRepr.Local.mono`,
-  `of_extends`, `of_set_fresh`, `publish`, `addObj`, `setRc`).
-- **Milestone 4:** the drop and deletion contract (`DropBy`,
-  `Deletion`: `lean_dec_ref` and `lean_dec_ref_cold`), `lean_free_object`,
-  `mi_free`, `mi_free_size`, the copies and `ensure_exclusive` for byte
-  arrays, strings and arrays; preservation of the view's consistency,
-  `RCBalanced` (with `consumed` and `produced`) and the frame for drops,
-  frees, the byte-array, string and array copies
-  (`lean_copy_expand_array_nonlinear` on both its paths:
-  `CopyExpandArray.facts`) and the three `ensure_exclusive` functions
-  (`*EnsureExclusive.facts`, with the fresh copy's allocator block, the
-  survivors' block records and shape preservation, so `IsArray` moves to
-  the result, `CopyExpandArray.isArray` and `ArrayEnsureExclusive.isArray`,
-  and the result is in the next copy's domain,
-  `CopyExpandArray.dropPre_result`);
-  `RCBalanced.trans`, `RCBalanced.trans_new`,
-  `RCBalanced.of_payload` and `RCSoundMT.of_rcBalanced` for composition;
-  `Ref`, `Uniq`, `exclusive_frame`, `LeanRepr.Local` for every instance,
-  `Reuses`; the `rc_balance` tactic and its tests, and a core-level model
-  of an in-place update (`inPlaceUpdate`, which proves pointer reuse
-  only, until the contracts carry an allocation trace); contract fixtures
-  for each new contract, with mutation self-tests. (`xorInto` in C is
-  kim-em/lean-c-ffi-proofs's.)
-- **Milestone 5:** big numbers as v4.38.0-rc1 builds them
-  (`ByteArray`s holding their `BigNat`: `IsBigNum`, `bigNatBytes`,
-  `bigIntBytes`), `LeanRepr Nat` and `Int` for all values, and the
-  boundary contracts (construction from `uint64`/`size_t`/`int64`,
-  `lean_nat_big_add`/`sub`/`mul`/`div`/`mod`,
-  `lean_int_big_add`/`sub`/`mul`/`div`/`mod`/`ediv`/`emod`, the inline
-  `lean_nat_add` and the comparisons; results fresh, `NewBig`, or for the
-  remainders possibly the first argument, `SharedBig`; a `Nat` zero
-  divisor answered without allocating; domains restricted to argument
-  counts the primitives' temporary references leave unchanged,
-  `TempSafe`) with their facts; closures
-  (`ObjBody.closure`), `lean_apply_n` through a heap interpretation
-  (`CodeSpecs`, `IsFun`, `Apply`, `apply1_correct`: an extern applying a
-  closure argument computes the function), completed tasks and forced
-  thunks (`ThunkGet`, `TaskGet`), with `DropPre` excluding task
-  deletion; the interference argument's statement (`Rely`, `Interleaved`,
-  the interference-tolerant frame `Interleaved.boxed`, per-call
-  accounting `CallBalanced`, `CallRun`). Fixtures: 112 values (211 objects), a task completed by the task manager among them,
-  big numbers built by the runtime, by Lean code and by compaction;
-  contract fixtures for the big-number entry points and for
-  `lean_apply_n`. Not yet: the concurrent global invariant (signed
-  ledger of transfers in flight, deletion in progress) and any
-  concurrent theorem about a call (see *Waiting on*); thunk forcing and
-  task waiting; external objects; closures capturing heap objects as
-  function values (`IsFun` covers scalar captures only: a capture
-  invariant through the release is still to state); contracts for the
-  other big-number entry points (`lean_int_big_neg`, `succ`, bit
-  operations, shifts, `pow`, `gcd`, conversions to and from strings).
+- **Milestone 4:** every bullet of this package's part is on main: the
+  drop and deletion contract (`DropBy`, `Deletion`, `DecRef`,
+  `DecRefCold`), `FreeObject`, `MiFree`, the copies and the three
+  `ensure_exclusive` functions (`Runtime.lean`), with consistency,
+  `RCBalanced` (`consumed` and `produced`) and frame facts
+  (`FreeFacts.lean`, `CopyFacts.lean`: `CopyExpandArray.facts`,
+  `*EnsureExclusive.facts`); `Ref`, `Uniq`, `exclusive_frame`,
+  `LeanRepr.Local` for every instance, `Reuses` (`Ownership.lean`; the
+  in-place example `inPlaceUpdate` proves pointer reuse only, until the
+  contracts carry an allocation trace); `rc_balance`; contract fixtures
+  for each new contract. Gap: PLAN.md's three milestone 4 open items on
+  the RC ledger (out-of-scope references, the sticky-drop slack, and
+  ownership transfers that write no count; the exit waits on the last
+  two) are not settled on main. #40's ledger entries settle them. The
+  exit itself (`xorInto` in C) is kim-em/lean-c-ffi-proofs's.
+- **Milestone 5:**
+  - On main:
+    - big numbers (`ByteArray`s holding their `BigNat`: `IsBigNum`,
+      `bigNatBytes`, `bigIntBytes`) and `LeanRepr Nat` and `Int` for
+      all values;
+    - contracts for the operations PLAN.md enumerates
+      (`lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the
+      `lean_int_big_*` counterparts with `ediv`/`emod`, and construction
+      from `uint64`/`size_t`/`int64`), with their facts
+      (`BigNum.lean`) and contract fixtures;
+    - closures (`ObjBody.closure`) and `lean_apply_n` through a heap
+      interpretation (`CodeSpecs`, `IsFun`, `Apply`, `apply1_correct`),
+      for closures whose captures are tagged scalars;
+    - forced thunks and completed tasks (`ThunkGet`, `TaskGet`,
+      `thunkGet_correct`, `taskGet_correct`), with `DropPre` excluding
+      task deletion;
+    - `lean_inc_ref_huge_n`, through `IncRefN`.
+  - The interference argument (`Interference.lean`). Stated:
+    - `Rely`, the steps other threads may take on the objects a call
+      protects;
+    - `Interleaved`, the call's steps and theirs in any order;
+    - per-call accounting, `CallBalanced`, `CountsFollow` and `CallRun`.
+
+    Proved: `Rely.setRc`, `Rely.not_exclusive`, `Rely.keeps_held`,
+    `Interleaved.rely`, the interference-tolerant frame `FrameOK.rely`,
+    `Interleaved.boxed` (a local representation survives the
+    interleaving), `CallBalanced.trans`, `CallBalanced.rely` and
+    `CallRun.balanced`.
+
+    Missing:
+    - the heap invariant the runtime and the other threads preserve:
+      the signed ledger of transfers in flight and the
+      deletion-in-progress state (#40 defines it, `GlobalInv`, with
+      per-step preservation lemmas). That they preserve it stays a
+      trusted premise either way;
+    - any theorem about a call that uses `Rely` or `CallRun`, and a
+      non-vacuity example for them;
+    - the safe-publication premise (a happens-before edge from each
+      object's initialisation and each ownership handoff to the call).
+      It is not stated here. The synchronization evidence the
+      concurrent boundary carries moved to kim-em/lean-c-ffi-proofs.
+  - Gaps:
+    - closures capturing heap objects as function values (#38, which
+      conflicts with main and needs a rebase onto the split);
+    - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's
+      contract table, phase 5). No open PR has them;
+    - multi-threaded and persistent objects under the relaxed-atomic RC
+      mode, and any concurrent theorem about a call (see *Waiting on*).
+  - Beyond PLAN.md's milestone 5 list, in open PRs:
+    - the other big-number entry points (#37, #41);
+    - forcing a thunk on the single-threaded path, and `lean_io_wait`
+      (#37).
+  - Exit ("the closure and thunk contracts and the interference
+    argument"): the thunk contracts are met, for completed thunks as
+    PLAN.md scopes them. The closure contracts are partial (#38). The
+    interference argument is stated without its invariant (#40).
 
 ## Available
 
@@ -142,23 +143,33 @@ None yet.
 ## Open items
 
 - `RCSoundMT`, the domain of a drop, assumes no reference is in flight
-  between threads (PLAN.md's open item on the ledger's transfer
-  entries).
+  between threads (PLAN.md's open items on the ledger's entries; #40
+  would settle them).
+- `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a): #39.
 
 ## Waiting on
 
-- **Milestone 5, concurrency:** the relaxed-atomic RC change
-  (`docs/upstream/relaxed-rc.md`) in a Lean release, and
-  `lean-verified-c-compiler` milestone 10 (the concurrent
-  per-invocation source statement, a `[from lean-ffi-proofs]` request
-  on kim-em/lean-verified-c-compiler#236, now kim-em/lean-c-ffi-proofs's
-  to follow). The interference statement in
-  `LeanObjectModel/Interference.lean` depends on neither; the theorems
-  about calls made from several threads wait on both.
+- **Milestone 5, concurrency:**
+  - the relaxed-atomic RC change (`docs/upstream/relaxed-rc.md`) in a
+    Lean release. It is still a draft: Kim opens it on
+    leanprover/lean4, and no upstream PR exists yet;
+  - `lean-verified-c-compiler` milestone 10: the concurrent
+    per-invocation source statement. Requested as `[from
+    lean-ffi-proofs]` in kim-em/lean-verified-c-compiler#236, and now
+    kim-em/lean-c-ffi-proofs's to follow.
+
+  The interference statement (`LeanObjectModel/Interference.lean`)
+  waits on neither, nor does #40's global invariant. Multi-threaded and
+  persistent objects under the relaxed-atomic mode, and the theorems
+  about calls made from several threads, wait on both.
+- **Review:** #37, #38, #39, #40 and #41 change trusted definitions
+  (`needs-human-review`). #41 is stacked on #37, and #38 must be rebased
+  onto main first.
 
 ## Coordination
 
-- kim-em/asm_extern#124: what asm_extern is expected to do with `core`
-  (this package), and when. asm_extern is to apply
-  `scripts/rename-from-leanffi.sed` in one PR once the split merges.
-- kim-em/lean-c-ffi-proofs requires this package.
+- kim-em/asm_extern#124 tracks what asm_extern does with this package.
+  asm_extern now requires `lean_object_model` at 6c9b322 and imports
+  `LeanObjectModel`.
+- kim-em/lean-c-ffi-proofs requires this package. Its pin, 4d80782, is
+  a commit of the split's branch and not on main.
