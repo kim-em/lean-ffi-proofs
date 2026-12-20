@@ -236,22 +236,23 @@ None yet.
   `LeanFFICore/Interference.lean` depends on neither; the theorems
   about calls made from several threads wait on both.
 
-- **`c` package, every milestone:** the C-level part of
-  `lean-verified-c-compiler` milestone 14 (`CImplements`, `CallInTotal`,
-  minimal `c_exec`), proposed in kim-em/lean-verified-c-compiler#236 and
-  asked to be published before `toImage` in
-  kim-em/lean-verified-c-compiler#261. Both are open. In milestone 1,
-  `LeanEnv`, `LeanCImplements`, `LeanFnSpec.of` and its coverage proofs,
-  `LeanCImplements.link` and `.transport`, and the exit's proofs for the
-  two fixtures wait on them; so does `c`'s requirement of the compiler,
-  which also needs the frontend pins reconciled (*Open items*).
+- **`c` package, milestone 1's statement and proofs.**
+  lean-verified-c-compiler (lvcc) has published `CImplements`, `CallInTotal`, `CImplementsFrom` (#495) and `c_exec` (#704). The statement layer and proofs are drafted on branch `lvcc-bridge`, in `bridge/`, a standalone project against lvcc 00d3b2ff:
+  - `LeanCImplements`, `LeanFnSpec.of` and `LeanEnv`;
+  - the call-in bridge, offered upstream as lvcc PR #884 for #729;
+  - `lffi_xor`, FNV-1a and SipHash-1-3 proved end to end.
+
+  They move into `c` once each of these is met:
+  - **the statement's shape (decision 18):** the human's decision;
+  - **equal frontend pins:** lvcc's repin, lvcc #728;
+  - **the fixtures' include (decision 19):** the proofs use `<stdint.h>` copies, because the compiler's intake of a `lean.h` unit takes 124 s and 21.5 GB.
+
+  Until lvcc #799 is fixed, plain `CImplements` is false for any function with a local or an internal call. So FNV-1a and SipHash are proved under `CImplementsFrom (EnvClosed ∧ ConsBelow ∧ FnBlocks)`.
 - **`c` package:** `lean-c-frontend` milestone 16 (kim-em/lean-c-frontend#225:
   `include_c`, pinned environments, the frozen AST, typedef names; and
   declaration provenance, kim-em/lean-c-frontend#194) is published and
   used by `c` (milestone 1's header lock and fixtures). It is no longer a
   blocker.
-- **`core`, merge:** kim-em/lean-ffi-proofs#10 (`EncodesView`, for
-  asm_extern) changes `docs/TRUST.md` and waits for the human.
 
 ## Coordination
 
