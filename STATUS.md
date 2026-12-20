@@ -105,10 +105,16 @@ and its exit are on main.
       size to `AllocView.Allocated`, which needs `0 < n`, so at size 0
       the contract allows only a null return. No open PR changes it;
     - the relaxed-atomic RC proposal (`docs/upstream/relaxed-rc.md`) is
-      drafted, but its benchmark table is all `TODO` (PLAN.md,
-      *Concurrency*, asks for a benchmark of Lean's test suite). Its
-      text is still against v4.37.0's `lean.h`, not the pinned
-      v4.38.0-rc1. No open PR updates it.
+      against the pinned v4.38.0-rc1 and has header-level measurements
+      (Lean programs' generated C and the inline RC paths, built
+      against each header). They find a cost the draft had not
+      predicted: the patch stops compilers hoisting the exclusivity
+      check out of `ByteArray` update loops, which v4.38.0-rc1 relies
+      on for big-number loops such as addition (a benchmark built
+      around a copy of the digit-addition loop is 20% slower as a
+      whole).
+      The benchmark of Lean's test suite that PLAN.md, *Concurrency*,
+      asks for is still not run: it needs two full Lean builds.
 - **Milestone 4:**
   - On main, a contract for each bullet. `lean_dec_ref_cold`'s
     planned entry invariant, the shared count with its ledger, is not
