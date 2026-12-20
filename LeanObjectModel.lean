@@ -11,6 +11,7 @@ public import LeanObjectModel.FloatBits
 public import LeanObjectModel.Repr
 public import LeanObjectModel.Encodes
 public import LeanObjectModel.Repr.Objects
+public import LeanObjectModel.Repr.IO
 public import LeanObjectModel.Footprint
 public import LeanObjectModel.View
 public import LeanObjectModel.PointsTo

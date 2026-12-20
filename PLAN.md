@@ -435,14 +435,6 @@ milestone named.
   premises and the use with `Rely` stay open as that row states.
 - Milestone 5: the marking helpers on graphs larger than their inline
   worklist (the contract is restricted to graphs that fit it until then).
-- `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a, from
-  nerodia's ABI assumptions): `@[export f] def f (x : α) : BaseIO β`
-  compiles to a C function with no world argument that returns `β`'s
-  value directly (`size_t f(size_t)` for nerodia's `USize` wrappers),
-  and `IO β` returns a result object. The model has no representation
-  for `BaseIO` or `IO` and no spec relating an export's C signature to
-  its Lean type, so these conventions are not covered yet; which
-  milestone states them is open.
 
 *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the two milestone 2 items on the
 intake test.
@@ -546,6 +538,22 @@ Phases are those of the four-repository plan, shared with
      `m_tag` byte joins its footprint for the tag and inversion lemmas
      (decision 23 a); `m_rc` and the other header bytes stay outside
      every footprint.
+   - `BaseIO`, `EIO` and `IO` at an `@[export]` or `@[extern]` boundary
+     (decision 24 a, from nerodia's ABI assumptions;
+     `LeanObjectModel/Repr/IO.lean`; exports and standard named
+     externs of closed non-dependent types with no explicit `void` parameter, which
+     `EmitC` would drop too): the C function has the declared
+     parameters, as at any entry point, and no world argument (`size_t f(size_t)` for
+     nerodia's `USize` wrappers); a `BaseIO α` result is `α`'s `repr`
+     (`ST.Out` is a trivial structure), an `EIO ε α` or `IO α` result a
+     constructor object with one object field, tag 0 for `ok` and 1 for
+     `error` (`EST.Out`, `lean_io_result_mk_ok`). Tested against the IR
+     and the C the compiler emits for real `@[export]` declarations
+     (`@[extern]` ones share `EmitC`'s declaration code, but the audit
+     forbids them here), and against fixtures built by compiled code and
+     by `lean.h`'s constructors. Relating a contract's ownership list and
+     result to an entry point of these types is the statement's
+     (kim-em/lean-c-ffi-proofs).
    - Exit: the footprint lemmas proved; fixtures pass for every type and
      value domain delivered so far.
    - *Moved to [lean-c-ffi-proofs's PLAN.md][cplan]:* the `c` part (layouts proved

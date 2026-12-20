@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.Repr.Objects
+public import LeanObjectModel.Repr.IO
 
 /-!
 # Deciding representations
@@ -460,5 +461,47 @@ def decIsList {α : Type} [LeanRepr α] [LeanReprDec α] (H : LeanHeap) :
 
 instance {α : Type} [LeanRepr α] [LeanReprDec α] : LeanReprDec (List α) :=
   ⟨decOfBoxed fun H xs w => decIsList H xs w, fun H xs w => decIsList H xs w⟩
+
+/-! ### `BaseIO` and `EIO` results -/
+
+instance {σ α : Type} [LeanRepr α] [LeanReprDec α] : LeanReprDec (ST.Out σ α) :=
+  ⟨fun H o v => LeanReprDec.decRepr H o.val v, fun H o w => LeanReprDec.decBoxed H o.val w⟩
+
+instance (H : LeanHeap) (w : Nat) (ok : Bool) (Q : Nat → Prop) [DecidablePred Q] :
+    Decidable (∃ f, IsIOResult H w ok f ∧ Q f) :=
+  inferInstanceAs (Decidable (∃ f, CtorAt H w (if ok then 0 else 1) [f] ∧ Q f))
+
+instance {ε α : Type} [LeanRepr ε] [LeanReprDec ε] [LeanRepr α] [LeanReprDec α]
+    (H : LeanHeap) (w : Nat) (r : Except ε α) : Decidable (IsEIOResult H w r) :=
+  match r with
+  | .ok a => inferInstanceAs (Decidable (∃ f, IsIOResult H w true f ∧ LeanRepr.boxed H a f))
+  | .error e => inferInstanceAs (Decidable (∃ f, IsIOResult H w false f ∧ LeanRepr.boxed H e f))
+
+instance {ε σ α : Type} [LeanRepr ε] [LeanReprDec ε] [LeanRepr α] [LeanReprDec α] :
+    LeanReprDec (EST.Out ε σ α) :=
+  have d : ∀ H (o : EST.Out ε σ α) w, Decidable (LeanRepr.boxed H o w) := fun H o w =>
+    match o with
+    | .ok a _ => inferInstanceAs (Decidable (IsEIOResult H w (.ok a : Except ε α)))
+    | .error e _ => inferInstanceAs (Decidable (IsEIOResult H w (.error e : Except ε α)))
+  ⟨decOfBoxed d, d⟩
+
+instance {α : Type} [LeanRepr α] [LeanReprDec α] (H : LeanHeap) (a : α) (v : AbiVal) :
+    Decidable (BaseIOResult H a v) := inferInstanceAs (Decidable (LeanRepr.repr H a v))
+
+instance {ε α : Type} [LeanRepr ε] [LeanReprDec ε] [LeanRepr α] [LeanReprDec α]
+    (H : LeanHeap) (r : Except ε α) (v : AbiVal) : Decidable (EIOResult H r v) :=
+  match v with
+  | .obj w => decidable_of_iff (IsEIOResult H w r) ⟨fun h => ⟨w, rfl, h⟩, fun ⟨_, h, h'⟩ => by cases h; exact h'⟩
+  | .u8 _ | .u16 _ | .u32 _ | .u64 _ | .f32 _ | .f64 _ => isFalse (by rintro ⟨_, h, _⟩; cases h)
+
+instance {α : Type} [LeanRepr α] [LeanReprDec α] (H : LeanHeap) (a : α) (v : AbiVal) :
+    Decidable (IOResultOk H a v) :=
+  decidable_of_iff (EIOResult H (.ok a : Except Unit α) v) eioResult_ok_iff
+
+instance (H : LeanHeap) (v : AbiVal) : Decidable (IOResultError H v) :=
+  match v with
+  | .obj w => decidable_of_iff (∃ f, IsIOResult H w false f ∧ True)
+      ⟨fun ⟨f, h, _⟩ => ⟨w, f, rfl, h⟩, fun ⟨_, f, h, h'⟩ => by cases h; exact ⟨f, h', trivial⟩⟩
+  | .u8 _ | .u16 _ | .u32 _ | .u64 _ | .f32 _ | .f64 _ => isFalse (by rintro ⟨_, _, h, _⟩; cases h)
 
 end LeanObjectModel
