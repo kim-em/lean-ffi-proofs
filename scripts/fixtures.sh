@@ -457,6 +457,124 @@ mutate_all("numstickymod", lambda l: l.startswith(
                "num n bmod 18446744073709551616 340282366920938463463374607431768211456 m")
            and l.split(" ")[5].endswith(":a0") and inband(int(opsof(l)[0][3]))
            and int(opsof(l)[0][4]) != int(opsof(l)[0][3]) - 1, onlyinc)
+# Milestone 5's other entry points: a gcd shared with the wrong operand,
+# a bitwise and claimed to be its operand, a shift's digit flipped, a
+# huge right shift and a huge power of 1 answered otherwise, those
+# answers and a scalar gcd with a free (they allocate nothing), a
+# negation's and a conversion's digit flipped, a decimal string's digit,
+# capacity below its NUL, and count 2, and a successor off by one
+def a1to0(l):
+    p = l.split(" "); a, bs, k = p[5].split(":"); assert k == "a1", k
+    p[5] = ":".join([a, bs, "a0"]); return " ".join(p)
+mutate("gcdop", "num n gcd 0 9223372036854775808 ", a1to0)
+mutate("landshare", "num n bland 18446744073709551615 18446744073709551615 ",
+       field(5, res(lambda a, bs, k: (a, bs, "a0"))))
+mutate("shiftdigit", "num n bshiftl 1267650600228229401496703205381 130 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("shiftrbig", "num n bshiftr 5 18446744073709551616 ", field(5, lambda p: "s3"))
+mutate("powhuge", "num n pow 1 18446744073709551616 ", field(5, lambda p: "s1"))
+mutate("powfree", "num n pow 1 18446744073709551616 ", field(7, lambda p: "1"))
+mutate("gcdfree", "num n gcd 5 5 ", field(7, lambda p: "1"))
+mutate("negdigit", "num i bneg 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("cstrdigit", "num n cstr 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("decdigit", "num n bdec 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, bs[:-4] + flip(bs[-4:-2]) + bs[-2:], k))))
+def deccap(a, bs, k):
+    size = int.from_bytes(bytes.fromhex(bs[16:32]), "little")
+    return (a, bs[:32] + (size - 1).to_bytes(8, "little").hex() + bs[48:], k)
+mutate("deccap", "num n bdec 1267650600228229401496703205381 ", field(5, res(deccap)))
+mutate("decrc", "num n bdec 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, "02" + bs[2:], k))))
+mutate("succ", "num n bsucc 5 ", field(5, lambda p: "sf"))
+# Thunks: the closure slot left set, the call before an exclusive
+# closure's release, the value not the code's result, lean_thunk_get_own
+# without its increment, the thunk's count changed, a second get that
+# calls again; lean_io_wait without the task's drop or the value's
+# increment
+mutate("thunkclo", "thunk g thr 1 1 ", field(8, lambda p: "40"))
+mutate("thunkorder", "thunk g thr 1 1 ", field(5, lambda p: p.replace("thr@1", "thr@0")))
+mutate("thunkval", "thunk g thc 1 1 ", field(7, lambda p: "?"))
+mutate("thunkown", "thunk o thc 1 1 ", field(12, lambda p: "1"))
+mutate("thunktrc", "thunk g thr 2 1 ", field(10, lambda p: "1"))
+mutate("thunkagain", "thunk g thr 1 1 ", field(13, lambda p: "thr@0:.s1.0.1.1.1.-"))
+mutate("iowaittrc", "iowait t 2 1 ", field(5, lambda p: "2"))
+mutate("iowaitinc", "iowait t 2 1 ", field(6, lambda p: "1"))
+# the slots seen by the code (the closure slot still set), a shared
+# value's increment done as a single-threaded one, a task whose value is
+# cleared by the wait; a free on the inline successor, negation and a
+# huge right shift of a scalar; and a power of 2 by more than UINT_MAX
+# (it panics), answered as for 0 and 1
+mutate("thunkinside", "thunk g thr 1 1 ", field(14, lambda p: "0.40.-.h"))
+# a shared closure dropped after its code ran
+mutate("thunkreldrop", "thunk g thr 1 2 ", field(14, lambda p: "0.0.2.h"))
+mutate("thunkinsidehdr", "thunk g thr 1 1 ", field(14, lambda p: "0.0.-.!"))
+# a stuck thunk's fresh value marked multi-threaded (is_unshared as rc > 0)
+mutate("thunkstuckmt", "thunk g thc -2147418112 1 ", field(12, lambda p: "-1"))
+# a decimal string whose input and output are the same non-numeral
+# (an underscore numeral, which String.toNat? accepts, in both the input
+# and the string's bytes, of the same length)
+def underscore(l):
+    x = "340282366920938463463374607431768211456"; y = x[:34] + "_" + x[35:]
+    return l.replace(x, y, 1).replace(x.encode().hex(), y.encode().hex(), 1)
+mutate("decunderscore", "num n bdec 340282366920938463463374607431768211456 ", underscore)
+# gcd(2^64, 2^128) claimed to share the 2^128 operand, the result's
+# bytes kept and the increment moved to that operand
+def wrongshare(l):
+    p = l.split(" "); a, bs, k = p[5].split(":")
+    o = [x.split(".") for x in p[6].split(",")]
+    o[0][4] = o[0][3]; o[1][4] = str(int(o[1][3]) + 1)
+    p[6] = ",".join(".".join(x) for x in o)
+    p[5] = ":".join(["m" + o[1][1], (int(o[1][4]) % 2 ** 32).to_bytes(4, "little").hex() + bs[8:], "a1"])
+    return " ".join(p)
+mutate("gcdwrongshare", "num n gcd 18446744073709551616 340282366920938463463374607431768211456 m", wrongshare,
+       lambda l: l.split(" ")[5].endswith(":a0"))
+# the same for gcd(2^64, 3 * 2^64), whose operands have one extent: only
+# the operand's value tells
+mutate("gcdwrongvalue", "num n gcd 18446744073709551616 55340232221128654848 m", wrongshare,
+       lambda l: l.split(" ")[5].endswith(":a0"))
+# the long C numerals' records deleted (the 40-digit prefixes of the
+# other coverage entries do not stand in for them)
+mutate_all("cstrshort", lambda l: l.startswith(("num n cstr ", "num i cstr ")) and len(l.split(" ")[3]) > 1024,
+           lambda l: None)
+mutate_all("decshort", lambda l: l.startswith("num n bdec ") and len(l.split(" ")[3]) > 1024, lambda l: None)
+# both slots of gcd(2^64, 2^128) at one address with the same counts
+def alias(l):
+    p = l.split(" "); o = [x.split(".") for x in p[6].split(",")]
+    o[1][1:] = o[0][1:]; p[6] = ",".join(".".join(x) for x in o); return " ".join(p)
+mutate("gcdaliasvalue", "num n gcd 18446744073709551616 340282366920938463463374607431768211456 m", alias,
+       lambda l: l.split(" ")[5].endswith(":a0"))
+# an owned cached read of a multi-threaded thunk without its increment
+mutate("thunkmtinc", "thunkmt ", field(7, lambda p: "-1"))
+mutate("thunkinsidefreed", "thunk g thr 1 2 ", field(14, lambda p: "0.0.F.h"))
+mutate("iowaitmt", "iowait t -2 -1 ", field(6, lambda p: "0"))
+mutate("iowaitkept", "iowait t 2 1 ", field(8, lambda p: "0"))
+mutate("succfree", "num n succ 5 ", field(7, lambda p: "1"))
+mutate("negfree", "num i neg -1 ", field(7, lambda p: "1"))
+mutate("shiftrfree", "num n shiftr 5 18446744073709551616 ", field(7, lambda p: "1"))
+def pow2(l):
+    p = l.split(" "); p[3] = "2"; p[5] = "s5"; return " ".join(p)
+mutate("powdomain", "num n pow 1 4294967296 ", pow2)
+# a C numeral with a separator (outside the domain), a second get that
+# increments the value, an io_wait that changes its string's bytes
+mutate("cstrsep", "num n cstr 1267650600228229401496703205381 ",
+       field(3, lambda p: "1_267650600228229401496703205381"))
+mutate("thunkagainrc", "thunk g thc 1 1 ", field(13, lambda p: p[:-1] + "2"))
+# the cached closure of another code, a second get that clears a slot
+mutate("thunkshape", "thunk g thc 1 1 ", field(7, lambda p: p.replace("rec1", "rec2")))
+mutate("thunkagainslots", "thunk g thr 1 1 ", field(13, lambda p: p.replace("-.0.1.1.", "-.0.1.0.")))
+# an owned read of a forced thunk without its increment
+mutate("thunkcachedown", "thunk g thc 1 1 ", field(15, lambda p: "1"))
+mutate("thunkcachedword", "thunk g thr 1 1 ", field(15, lambda p: "?"))
+# a milestone 5 operand outside the TempSafe counts
+mutate("m5oprc", "num n bshiftr 5 18446744073709551616 ",
+       field(6, lambda p: p.replace(".1.1", ".-1073741825.-1073741826")))
+# the aliased gcd records removed
+mutate_all("noaliasgcd", lambda l: l.startswith("num n gcd ") and l.split(" ")[3] == l.split(" ")[4]
+           and len(l.split(" ")[6].split(",")) == 2
+           and l.split(" ")[6].split(",")[0].split(".")[1] == l.split(" ")[6].split(",")[1].split(".")[1],
+           lambda l: None)
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -558,13 +676,31 @@ def imp(l):
     p = l.split(" "); p[3] = p[3][:-16] + "0820000000000000"; p[7] = p[3]; return " ".join(p)
 mutate("taskimp", "taskget s 1 ", imp)
 PY
+# (the sticky-band mutations delete or rewrite the records the sticky
+# coverage checks require, and cstrshort and decshort delete the long numerals':
+# coverage is their check)
+coverage_only="numstickysub numstickymod cstrshort decshort"
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numdigit numbool numrc numcap numesz numclaim \
     numalias numnoinc numoprc numcmprc numsticky numzerofree numzeronew numnoops numstickysub numstickymod \
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
-    applyzero applyrefree; do
-  if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
+    applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
+    cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
+    iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
+    cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
+    thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore \
+    gcdwrongshare thunkmtinc gcdwrongvalue cstrshort gcdaliasvalue \
+    decshort; do
+  if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+  # a mutation must fail a record's own check, not only the coverage
+  # check (which a result-word prefix could satisfy), unless it removes
+  # the records coverage requires
+  case " $coverage_only " in *" $m "*) continue ;; esac
+  if ! grep -v -e '^contractcheck: no record starting ' -e '^contractcheck: only [0-9]* ' <<<"$out" |
+      grep -q '^contractcheck: '; then
+    echo "contracts self-test: the $m mutation was reported only by coverage"; exit 1
   fi
 done
 # Milestones 3 to 5's mutations, each reported with its own diagnostic.
@@ -631,6 +767,27 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sh" > "$work/contracts-sh.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-sh.txt" && { echo "contracts self-test: the sharing mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-sh.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a product that is its operand was not reported"; exit 1
+fi
+# A big-number call that changes its borrowed operand's bytes
+# (lean_nat_big_to_decimal flipping a digit byte) must fail the run.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OPERAND -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-op.o"
+"$tc/bin/leanc" "$work/contracts-op.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-op"
+if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-op" > "$work/contracts-op.txt" 2>/dev/null; then
+  echo "contracts self-test: a changed operand was not reported"; exit 1
+fi
+# lean_io_wait changing its string value's bytes must be reported.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_TASKVALUE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-tv.o"
+"$tc/bin/leanc" "$work/contracts-tv.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-tv"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-tv" > "$work/contracts-tv.txt"
+if .lake/build/bin/contractcheck "$work/contracts-tv.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a changed task value was not reported"; exit 1
+fi
+# Forcing that changes the thunk's m_other must be reported.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_THUNKHDR -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-th.o"
+"$tc/bin/leanc" "$work/contracts-th.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-th"
+env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-th" > "$work/contracts-th.txt"
+if .lake/build/bin/contractcheck "$work/contracts-th.txt" >/dev/null 2>&1; then
+  echo "contracts self-test: a changed thunk header was not reported"; exit 1
 fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"

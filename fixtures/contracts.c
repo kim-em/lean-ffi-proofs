@@ -64,6 +64,48 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         records repeat some calls with the big operands' counts set to
         other values first (multi-threaded, persistent, stuck, at the
         sticky-drop threshold and just above it, and 2^30 either side).
+        Milestone 5's other entry points use the same record: OP succ,
+        land, lor, lxor, shiftl, shiftr (the inline lean_nat_* functions)
+        and bsucc, bland, blor, bxor, bshiftl, bshiftr (lean_nat_big_*),
+        pow, gcd (lean_nat_pow, lean_nat_gcd), for `Int`s neg and bneg
+        (lean_int_neg, lean_int_big_neg), cstr (lean_cstr_to_nat or
+        lean_cstr_to_int of the C string A, recorded as written), and
+        bdec (lean_nat_big_to_decimal(A)), whose RES is tADDR:BYTES:KIND
+        with BYTES the string's header, m_size, m_capacity, m_length and
+        its m_size bytes.
+  thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN INSIDE OWN   a
+        thunk of a fresh closure of CODE (arity 1, no fixed arguments,
+        count CRC: 1 exclusive, 2 shared) with count TRC, forced by
+        lean_thunk_get (VIA g) or lean_thunk_get_own (VIA o). CALLS and
+        FREES as for apply (node 0 the closure, node 1 the thunk); VAL
+        the thunk's m_value after (sW, or r:CODE.ARITY.NFIXED for the
+        closure the code returned, r! if its bytes after m_rc changed
+        since its allocation), CLO its m_closure, RET whether the result is m_value
+        and the thunk's header bytes other than m_rc are unchanged (1); TRC' the thunk's count after, CRC' the closure's (F freed, ? if
+        its bytes after m_rc changed);
+        VRC the value's count after (- for a scalar); AGAIN a second
+        lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
+        logged; whether it returned the same word, 1; whether both slots,
+        the header bytes other than m_rc, a heap value's bytes other
+        than m_rc and a surviving closure's count and bytes are unchanged, 1;
+        OWN the value's count after a further lean_thunk_get_own (- for
+        a scalar; ? if it returned another word or changed anything
+        else: a free, a slot, a header byte, a closure, another count); the thunk's and the value's counts after it, as
+        TRC' and VRC); INSIDE the
+        thunk's m_value.m_closure.CRC when the code ran (CRC a shared
+        closure's count then, - for an exclusive one). The codes thr and
+        thc return lean_box(0x77) and a fresh closure of rec1.
+  iowait KIND TRC VRC RES TRC' VRC' FREES KEPT   lean_io_wait of a
+        completed task (lean_task_pure) of count TRC (single- or, through
+        lean_mark_mt, multi-threaded, its value then too) whose value is
+        a tagged scalar (KIND s, VRC -) or a string of count VRC (KIND
+        t): RES same when it returns the value, TRC' and VRC' the counts
+        after, FREES as for del (node 0 the task, node 1 the value), KEPT
+        1 when the task still holds its value and a null m_imp, its
+        header bytes other than m_rc and a string value's bytes other
+        than m_rc are unchanged.
+        A big-number call that changes a borrowed operand's bytes other
+        than m_rc fails the run, as one that frees it does.
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
         to N arguments lean_box(0x100 + i), through lean_apply_N (VIA k,
         N = 1, 2, 3) or lean_apply_n (VIA n; lean_apply_m above 16), of a
@@ -143,12 +185,15 @@ static void hex(const void *p, size_t n) {
    free ends the block's lifetime, and compared only as integers. */
 void __real_mi_free(void *p);
 void __real_mi_free_size(void *p, size_t n);
-enum { MAXLOG = 64 };
+enum { MAXLOG = 1 << 16 };
 static int logging, nlog;
 static uintptr_t logp[MAXLOG];
 static long long logsz[MAXLOG];
 static void note(void *p, long long n) {
-    if (logging && nlog < MAXLOG) { logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++; }
+    if (!logging) return;
+    /* a full log would hide later frees: fail at once */
+    if (nlog == MAXLOG) { fprintf(stderr, "contracts: the free log is full\n"); exit(1); }
+    logp[nlog] = (uintptr_t)p; logsz[nlog] = n; nlog++;
 }
 /* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
    inner call is the same free, and is not logged again. */
@@ -445,12 +490,21 @@ static lean_object *ops[2];
 static uintptr_t opaddr[2];
 static size_t opext[2];
 static int oprc[2];
+/* The operands' bytes after m_rc through their extent: the rest of the
+   header, m_size, m_capacity, the data and the spare capacity, which a
+   borrowed operand keeps. */
+enum { MAXOP = 4096 };
+static unsigned char opbytes[2][MAXOP];
+static size_t oplen[2];
 static void snap(lean_object *a, lean_object *b) {
     ops[0] = a; ops[1] = b;
     for (int i = 0; i < 2; i++) {
         lean_object *x = ops[i];
         if (!x || lean_is_scalar(x)) { ops[i] = NULL; continue; }
         opaddr[i] = (uintptr_t)x; opext[i] = lean_object_byte_size(x); oprc[i] = x->m_rc;
+        oplen[i] = opext[i] - 4;
+        if (oplen[i] > MAXOP) { fprintf(stderr, "contracts: an operand too large to snapshot\n"); exit(1); }
+        memcpy(opbytes[i], (unsigned char *)x + 4, oplen[i]);
     }
 }
 /* A borrowed operand freed by the call: fail at once, before reading a
@@ -465,6 +519,13 @@ static void num_freed(uintptr_t p, const char *which) {
 }
 static void num_nofree(void) {
     for (int i = 0; i < 2; i++) if (ops[i]) num_freed(opaddr[i], "operand");
+    /* a borrowed operand changed beyond its count: fail at once */
+    for (int i = 0; i < 2; i++)
+        if (ops[i] && memcmp(opbytes[i], (unsigned char *)ops[i] + 4, oplen[i])) {
+            fprintf(stderr, "contracts: a big-number call changed its operand %d\n", i);
+            fflush(stdout);
+            exit(1);
+        }
 }
 static void num_ops(void) {
     int any = 0;
@@ -487,8 +548,9 @@ static void num_res(lean_object *r) {
 }
 static void num_bool(int b) { printf(" b%d", b); num_ops(); }
 /* A call with its frees logged: the record's head, the call, its result. */
+static const char *num_x;
 #define NUM(T, OP, X, Y, A, B, CALL, OUT) do { \
-        snap(A, B); printf("num %s %s %s %s", T, OP, X, Y); \
+        snap(A, B); num_x = X; printf("num %s %s %s %s", T, OP, X, Y); \
         nlog = 0; logging = 1; __typeof__(CALL) r_ = (CALL); logging = 0; num_nofree(); OUT(r_); \
     } while (0)
 /* The self-test's mutation: lean_nat_big_mul(1, 2^64) returning its
@@ -506,6 +568,7 @@ static lean_object *share(lean_object *r, lean_object *b, const char *x, const c
 static lean_object *mknat(const char *s) { return lean_cstr_to_nat(s); }
 static lean_object *mkint(const char *s) { return lean_cstr_to_int(s); }
 static int is_big(lean_object *o) { return !lean_is_scalar(o); }
+static lean_object *r_cstr;
 
 static void nums(void) {
     lean_object *r;
@@ -619,6 +682,186 @@ static void nums(void) {
     }
 }
 
+/* The self-test's mutation: lean_nat_big_to_decimal changing a digit
+   byte of its operand. */
+static lean_object *corrupt(lean_object *r, lean_object *a) {
+#ifdef MUTATE_OPERAND
+    lean_sarray_cptr(a)[0] ^= 1;
+#else
+    (void)a;
+#endif
+    return r;
+}
+
+/* A string result: tADDR:BYTES:KIND, as num_res. */
+static void num_str(lean_object *r) {
+    /* read no further than the expected string: a string object whose
+       m_size is the input's digits and the NUL, else no bytes */
+    if (lean_is_scalar(r) || lean_ptr_tag(r) != LeanString || lean_string_size(r) != strlen(num_x) + 1) {
+        printf(" t?"); num_ops(); return;
+    }
+    printf(" t%zx:", (size_t)r); hex(r, sizeof(lean_string_object) + lean_string_size(r));
+    int k = -1;
+    for (int i = 0; i < 2; i++) if (ops[i] && opaddr[i] == (uintptr_t)r) k = i;
+    if (k < 0) printf(":new"); else printf(":a%d", k);
+    num_ops();
+}
+
+/* Milestone 5's other big-number entry points: the inline functions on
+   every pair (shifts and powers on bounded amounts and exponents, as
+   larger ones panic or exhaust memory), the exports themselves where
+   lean.h calls them (and on scalars, which they accept), the
+   conversions from C strings, and to a decimal string. */
+static void nums5(void) {
+    static const char *ns[] = {"0", "1", "5", "9223372036854775806", "9223372036854775807",
+        "9223372036854775808", "18446744073709551615", "18446744073709551616",
+        "340282366920938463463374607431768211456", "1267650600228229401496703205381"};
+    const size_t nn = sizeof ns / sizeof ns[0];
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
+        const char *x = ns[i], *y = ns[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "land", x, y, a, b, lean_nat_land(a, b), num_res);
+        NUM("n", "lor", x, y, a, b, lean_nat_lor(a, b), num_res);
+        NUM("n", "lxor", x, y, a, b, lean_nat_lxor(a, b), num_res);
+        NUM("n", "shiftr", x, y, a, b, lean_nat_shiftr(a, b), num_res);
+        NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        /* both arguments the same object */
+        if (i == j) NUM("n", "gcd", x, x, a, a, lean_nat_gcd(a, a), num_res);
+        if (is_big(a) || is_big(b)) {
+            NUM("n", "bland", x, y, a, b, lean_nat_big_land(a, b), num_res);
+            NUM("n", "blor", x, y, a, b, lean_nat_big_lor(a, b), num_res);
+            NUM("n", "bxor", x, y, a, b, lean_nat_big_xor(a, b), num_res);
+            NUM("n", "bshiftr", x, y, a, b, lean_nat_big_shiftr(a, b), num_res);
+        }
+        lean_dec(a); lean_dec(b);
+    }
+    for (size_t i = 0; i < nn; i++) {
+        const char *x = ns[i];
+        lean_object *a = mknat(x);
+        NUM("n", "succ", x, "-", a, NULL, lean_nat_succ(a), num_res);
+        NUM("n", "bsucc", x, "-", a, NULL, lean_nat_big_succ(a), num_res);
+        if (is_big(a)) NUM("n", "bdec", x, "-", a, NULL, corrupt(lean_nat_big_to_decimal(a), a), num_str);
+        lean_dec(a);
+    }
+    /* a big gcd that neither operand holds: gcd(6 * 2^64, 10 * 2^64) = 2^65 */
+    {
+        const char *x = "110680464442257309696", *y = "184467440737095516160";
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        NUM("n", "gcd", y, x, b, a, lean_nat_gcd(b, a), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    /* a shared gcd whose operands have one extent: gcd(2^64, 3 * 2^64) = 2^64 */
+    {
+        const char *x = "18446744073709551616", *y = "55340232221128654848";
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    /* the inline right shift's word path edge: shifts of 63, 64 and 65 */
+    static const char *rs[] = {"63", "64", "65"};
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < 3; j++) {
+        const char *x = ns[i], *y = rs[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "shiftr", x, y, a, b, lean_nat_shiftr(a, b), num_res);
+        if (is_big(a)) NUM("n", "bshiftr", x, y, a, b, lean_nat_big_shiftr(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    /* decimal strings of 4000 digits (over 160 limbs: toDecimal's
+       decimalPows/chunksRec path): 10^3999, 10^4000 - 1, and a mix with
+       runs of zeros (which the chunks' padding must keep) */
+    static char dd[3][4001];
+    for (int k = 0; k < 4000; k++) {
+        dd[0][k] = k ? '0' : '1';
+        dd[1][k] = '9';
+        dd[2][k] = k == 0 ? '7' : (k / 37) % 3 == 0 ? '0' : (char)('0' + (k * 31 + 7) % 10);
+    }
+    for (int i = 0; i < 3; i++) {
+        dd[i][4000] = 0;
+        lean_object *a = mknat(dd[i]);
+        NUM("n", "bdec", dd[i], "-", a, NULL, corrupt(lean_nat_big_to_decimal(a), a), num_str);
+        lean_dec(a);
+    }
+    /* shifts up to 130 bits, a zero shifted by more than UINT_MAX, and
+       a shift of the word path's edge (2^62 << 1 overflows the small
+       range) */
+    static const char *sh[] = {"0", "1", "2", "5", "62", "63", "64", "65", "130"};
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < sizeof sh / sizeof sh[0]; j++) {
+        const char *x = ns[i], *y = sh[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "shiftl", x, y, a, b, lean_nat_shiftl(a, b), num_res);
+        NUM("n", "bshiftl", x, y, a, b, lean_nat_big_shiftl(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    static const char *zsh[] = {"4294967296", "18446744073709551616"};
+    for (size_t j = 0; j < 2; j++) {
+        lean_object *a = mknat("0"), *b = mknat(zsh[j]);
+        NUM("n", "shiftl", "0", zsh[j], a, b, lean_nat_shiftl(a, b), num_res);
+        NUM("n", "bshiftl", "0", zsh[j], a, b, lean_nat_big_shiftl(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    {
+        lean_object *a = mknat("4611686018427387904"), *b = mknat("1");
+        NUM("n", "shiftl", "4611686018427387904", "1", a, b, lean_nat_shiftl(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    /* powers: small exponents of every base, and exponents above
+       UINT_MAX of 0 and 1 */
+    static const char *ex[] = {"0", "1", "2", "3", "64"};
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < sizeof ex / sizeof ex[0]; j++) {
+        const char *x = ns[i], *y = ex[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "pow", x, y, a, b, lean_nat_pow(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    static const char *hx[] = {"4294967296", "18446744073709551616", "1267650600228229401496703205381"};
+    for (size_t i = 0; i < 2; i++) for (size_t j = 0; j < 3; j++) {
+        const char *x = ns[i], *y = hx[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "pow", x, y, a, b, lean_nat_pow(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    static const char *is[] = {"0", "-1", "2147483647", "2147483648", "-2147483648", "-2147483649",
+        "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381",
+        "1267650600228229401496703205381"};
+    for (size_t i = 0; i < sizeof is / sizeof is[0]; i++) {
+        const char *x = is[i];
+        lean_object *a = mkint(x);
+        NUM("i", "neg", x, "-", a, NULL, lean_int_neg(a), num_res);
+        NUM("i", "bneg", x, "-", a, NULL, lean_int_big_neg(a), num_res);
+        lean_dec(a);
+    }
+    /* the conversions from C strings: leading zeros, and an `Int`'s -0 */
+    static const char *cn[] = {"0", "007", "9223372036854775807", "9223372036854775808",
+        "000018446744073709551616", "1267650600228229401496703205381"};
+    for (size_t i = 0; i < sizeof cn / sizeof cn[0]; i++) {
+        snap(NULL, NULL); printf("num n cstr %s -", cn[i]);
+        nlog = 0; logging = 1; r_cstr = lean_cstr_to_nat(cn[i]); logging = 0; num_res(r_cstr);
+        lean_dec(r_cstr);
+    }
+    static const char *ci[] = {"0", "-0", "-007", "2147483647", "-2147483648", "-2147483649",
+        "-1267650600228229401496703205381", "000018446744073709551616"};
+    for (size_t i = 0; i < sizeof ci / sizeof ci[0]; i++) {
+        snap(NULL, NULL); printf("num i cstr %s -", ci[i]);
+        nlog = 0; logging = 1; r_cstr = lean_cstr_to_int(ci[i]); logging = 0; num_res(r_cstr);
+        lean_dec(r_cstr);
+    }
+    /* long numerals, past the parser's 1024-digit split: the 4000-digit
+       mix, unsigned and negated */
+    static char ld[4002], keep[4002];
+    ld[0] = '-'; memcpy(ld + 1, dd[2], 4001); memcpy(keep, ld, 4002);
+    snap(NULL, NULL); printf("num n cstr %s -", dd[2]);
+    nlog = 0; logging = 1; r_cstr = lean_cstr_to_nat(dd[2]); logging = 0; num_res(r_cstr);
+    lean_dec(r_cstr);
+    snap(NULL, NULL); printf("num i cstr %s -", ld);
+    nlog = 0; logging = 1; r_cstr = lean_cstr_to_int(ld); logging = 0; num_res(r_cstr);
+    lean_dec(r_cstr);
+    /* the borrowed numerals unchanged, through their NULs */
+    if (memcmp(ld, keep, 4002) || memcmp(dd[2], keep + 1, 4001)) {
+        fprintf(stderr, "contracts: a conversion changed its C string\n"); exit(1);
+    }
+}
+
 /* Closure code for the apply fixtures: each logs its name, the number
    of frees logged so far (which tells a release before the call from
    one after) and its arguments. */
@@ -647,9 +890,12 @@ static lean_object *rec3(lean_object *a, lean_object *b, lean_object *c) {
    free of an input at the same address. */
 static uintptr_t apnew;
 static int apnew_at;
+static unsigned char apnew_bytes[20];
 static lean_object *apfresh(void) {
     lean_object *c = lean_alloc_closure((void *)rec1, 1, 0);
     apnew = (uintptr_t)c; apnew_at = nlog;
+    /* its bytes after m_rc, for the thunk fixtures' check of the cached closure */
+    memcpy(apnew_bytes, (unsigned char *)c + 4, sizeof apnew_bytes);
     return c;
 }
 static lean_object *ov2(lean_object *a, lean_object *b) {
@@ -750,6 +996,239 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
         for (unsigned j = 0; j < lean_closure_num_fixed(r); j++) aparg(lean_closure_get(r, j));
         printf(" c%s.%x.%x.%d%s\n", codename(lean_closure_fun(r)), lean_closure_arity(r),
             r->m_cs_sz, r->m_rc, aplog);
+    }
+}
+
+/* The thunk fixtures' codes: each records the thunk's slots at entry
+   (thslots), then returns lean_box(0x77) (thr) or a fresh closure (thc,
+   as ov2 does). */
+static lean_object *thobs;
+static uintptr_t thaddr, thcloaddr;
+static int thshared;
+static char thslots[64];
+/* the thunk's whole header (m_rc included) before forcing, which the
+   code must see unchanged */
+static unsigned char thhdr[8];
+static void thsee(void) {
+    if (was_freed(thaddr)) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
+    char hdr = memcmp(thhdr, (unsigned char *)thobs, 8) ? '!' : 'h';
+    /* and a shared closure's count, which its release has dropped (an
+       exclusive one is freed, which the free log shows; a shared one
+       freed is recorded F, before any read of it) */
+    if (thshared && was_freed(thcloaddr))
+        snprintf(thslots, sizeof thslots, "%zx.%zx.F.%c", (size_t)lean_to_thunk(thobs)->m_value,
+            (size_t)lean_to_thunk(thobs)->m_closure, hdr);
+    else if (thshared) snprintf(thslots, sizeof thslots, "%zx.%zx.%d.%c", (size_t)lean_to_thunk(thobs)->m_value,
+        (size_t)lean_to_thunk(thobs)->m_closure, ((lean_object *)thcloaddr)->m_rc, hdr);
+    else snprintf(thslots, sizeof thslots, "%zx.%zx.-.%c", (size_t)lean_to_thunk(thobs)->m_value,
+        (size_t)lean_to_thunk(thobs)->m_closure, hdr);
+}
+static lean_object *thr(lean_object *a) { apcall("thr"); aparg(a); thsee(); return lean_box(0x77); }
+static lean_object *thc(lean_object *a) { apcall("thc"); aparg(a); thsee(); return apfresh(); }
+
+/* lean_thunk_get (VIA 'g') or lean_thunk_get_own ('o') of an unforced
+   thunk of count trc, of a closure of `code` with count crc. */
+static void thunk1(char via, const char *name, void *code, int trc, int crc) {
+    lean_object *c = lean_alloc_closure(code, 1, 0);
+    if (crc == 2) lean_inc_ref(c);
+    /* the closure's bytes after m_rc, which a surviving closure keeps */
+    unsigned char cb[20];
+    memcpy(cb, (unsigned char *)c + 4, sizeof cb);
+    lean_object *t = lean_mk_thunk(c);
+    if (trc == 2) lean_inc_ref(t);
+    /* trc 0: a stuck single-threaded count (never freed; leaked) */
+    if (trc == 0) t->m_rc = LEAN_RC_STUCK_ST;
+    uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
+    apfix[1] = apfix[2] = apfix[3] = NULL;
+    thobs = t; thaddr = (uintptr_t)t; thcloaddr = (uintptr_t)c; thshared = crc == 2; strcpy(thslots, "-");
+    memcpy(thhdr, (unsigned char *)t, 8);
+    /* the thunk's header bytes after m_rc, which forcing keeps */
+    unsigned char th[4];
+    memcpy(th, (unsigned char *)t + 4, 4);
+    aplog[0] = 0; apnew = 0; apnew_at = 0;
+    nlog = 0; logging = 1;
+    lean_object *r = via == 'o' ? lean_thunk_get_own(t) : lean_thunk_get(t);
+    logging = 0;
+#ifdef MUTATE_THUNKHDR
+    /* the self-test's mutation: forcing changing the thunk's m_other */
+    ((unsigned char *)t)[6] ^= 1;
+#endif
+    /* a freed thunk or value: fail at once, before reading it */
+    if (was_freed(addrs[1])) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
+    printf("thunk %c %s %d %d %s", via, name, trc == 0 ? LEAN_RC_STUCK_ST : trc, crc, aplog[0] ? aplog : "-");
+    apfrees(addrs, 4);
+    lean_object *v = lean_to_thunk(t)->m_value;
+    /* (the returned closure may reuse the released closure's block:
+       only a free logged after its allocation is one of it) */
+    if (!lean_is_scalar(v)) {
+        int freed = 0;
+        for (int i = (uintptr_t)v == apnew ? apnew_at : 0; i < nlog; i++)
+            if (logp[i] == (uintptr_t)v) freed = 1;
+        if (freed) { fprintf(stderr, "contracts: forcing freed its value\n"); exit(1); }
+    }
+    if (lean_is_scalar(v)) printf(" s%zx", (size_t)v);
+    else if ((uintptr_t)v == apnew && memcmp(apnew_bytes, (unsigned char *)v + 4, sizeof apnew_bytes)) {
+        /* the cached closure's layout changed: stop before sizing it */
+        fprintf(stderr, "contracts: forcing changed its value's bytes\n"); exit(1);
+    }
+    else if ((uintptr_t)v == apnew)
+        printf(" r:%s.%x.%x", codename(lean_closure_fun(v)), lean_closure_arity(v), lean_closure_num_fixed(v));
+    else {
+        /* neither a scalar nor the code's live result (a missing
+           publication leaves null): fail before reading it */
+        fprintf(stderr, "contracts: forcing left m_value %p, not the code's result\n", (void *)v); exit(1);
+    }
+    printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure,
+        r == v && !memcmp(th, (unsigned char *)t + 4, 4), t->m_rc);
+    if (was_freed(addrs[0])) printf(" F");
+    else if (memcmp(cb, (unsigned char *)c + 4, sizeof cb)) printf(" ?");
+    else printf(" %d", c->m_rc);
+    if (lean_is_scalar(v)) printf(" -"); else printf(" %d", v->m_rc);
+    /* a heap value's bytes after m_rc, which the second get keeps */
+    unsigned char vb2[64];
+    size_t vn2 = lean_is_scalar(v) ? 0 : lean_object_byte_size(v) - 4;
+    if (vn2 > sizeof vb2) { fprintf(stderr, "contracts: a thunk value too large\n"); exit(1); }
+    if (vn2) memcpy(vb2, (unsigned char *)v + 4, vn2);
+    int crc0 = was_freed(addrs[0]) ? 0 : c->m_rc;
+    /* the counts cleanup relies on: the value's the call's reference
+       (one more after lean_thunk_get_own), the closure's dropped */
+    int vrc1 = lean_is_scalar(v) ? 0 : v->m_rc;
+    int clean = (lean_is_scalar(v) || vrc1 == (via == 'o' ? 2 : 1)) &&
+        (crc == 2 ? crc0 == 1 : crc0 == 0) && (trc == 0 || t->m_rc == trc) && r == v;
+    aplog[0] = 0; nlog = 0; logging = 1;
+    int trc0 = t->m_rc;
+    lean_object *r2 = lean_thunk_get(t);
+    logging = 0;
+    if (nlog) { fprintf(stderr, "contracts: a forced thunk's get freed\n"); exit(1); }
+    int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2)) &&
+        (!crc0 || (c->m_rc == crc0 && !memcmp(cb, (unsigned char *)c + 4, sizeof cb)));
+    printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
+    if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
+    printf(" %s", thslots);
+    /* a cache the second get changed: stop (and leak) before another
+       read, which could wait forever on an emptied m_value */
+    if (!kept || r2 != r) { printf(" ?\n"); return; }
+    /* an owned read of the forced thunk (lean_thunk_get_own's cached
+       path): the value's count after it, then the reference dropped */
+    aplog[0] = 0; nlog = 0; logging = 1;
+    lean_object *r3 = lean_thunk_get_own(t);
+    logging = 0;
+    if (aplog[0]) { fprintf(stderr, "contracts: an owned cached read called the code\n"); exit(1); }
+    if (nlog) { fprintf(stderr, "contracts: an owned cached read freed\n"); exit(1); }
+    /* the cached path changes only the value's count */
+    int kept3 = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2)) &&
+        (!crc0 || (c->m_rc == crc0 && !memcmp(cb, (unsigned char *)c + 4, sizeof cb)));
+    if (r3 != v || !kept3 || t->m_rc != trc0) { printf(" ?\n"); clean = 0; }
+    else if (lean_is_scalar(v)) printf(" -\n"); else printf(" %d\n", v->m_rc);
+    if (!lean_is_scalar(v) && v->m_rc != vrc1 + 1) clean = 0;
+    /* a record the checker will reject: leak rather than drop references
+       whose counts are wrong (a drop could free the value or the thunk
+       and touch freed storage before the checker reports) */
+    if (!clean) return;
+    lean_dec(r3);
+    if (via == 'o') lean_dec(r);
+    if (crc == 2) lean_dec(c);
+    if (trc == 2) lean_dec(t);
+    lean_dec(t);
+}
+
+lean_object *lean_io_wait(lean_object *t);
+
+/* lean_io_wait of a completed task, whose value is lean_box(7) (kind
+   's') or a fresh string with one more reference when vrc is 2 ('t'):
+   single-threaded at count trc, or (mt) marked multi-threaded by
+   lean_mark_mt, which marks its value too, and then incremented trc
+   times. The tasks are not freed (their deletion is outside the
+   contracts). */
+static void iowait1(char kind, int trc, int vrc, int mt) {
+    lean_object *v = kind == 's' ? lean_box(7) : lean_mk_string("v");
+    if (kind == 't' && vrc == 2) lean_inc_ref(v);
+    lean_object *t = lean_task_pure(v);
+    if (mt) { lean_mark_mt(t); for (int i = 0; i < trc; i++) lean_inc_ref(t); }
+    else t->m_rc = trc;
+    uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    /* a string value's bytes after m_rc, which the wait keeps */
+    unsigned char vb[64];
+    size_t vn = kind == 't' ? lean_object_byte_size(v) - 4 : 0;
+    if (vn > sizeof vb) { fprintf(stderr, "contracts: a task value too large\n"); exit(1); }
+    if (vn) memcpy(vb, (unsigned char *)v + 4, vn);
+    unsigned char tb[4];
+    memcpy(tb, (unsigned char *)t + 4, 4);
+    printf("iowait %c %d ", kind, t->m_rc);
+    if (kind == 's') printf("-"); else printf("%d", v->m_rc);
+    nlog = 0; logging = 1;
+    lean_object *r = lean_io_wait(t);
+    logging = 0;
+    /* a freed task or value: fail at once, before reading it */
+    if (was_freed(addrs[0]) || (vn && was_freed(addrs[1]))) {
+        fprintf(stderr, "contracts: lean_io_wait freed its task or value\n"); exit(1);
+    }
+#ifdef MUTATE_TASKVALUE
+    /* the self-test's mutation: the wait changing its string's byte */
+    if (vn) ((char *)lean_string_cstr(v))[0] ^= 1;
+#endif
+    printf(" %s %d ", r == v ? "same" : "other", t->m_rc);
+    if (kind == 's') printf("-"); else printf("%d", v->m_rc);
+    frees(addrs, 2);
+    /* the task stays completed: its value and a null m_imp */
+    printf(" %d\n", lean_to_task(t)->m_value == v && lean_to_task(t)->m_imp == NULL &&
+        (!vn || !memcmp(vb, (unsigned char *)v + 4, vn)) && !memcmp(tb, (unsigned char *)t + 4, 4));
+}
+
+/* Cached reads of a forced thunk marked multi-threaded (lean_mark_mt
+   marks its value, a fresh string, too): a borrowed read, then an owned
+   one. Record: thunkmt TRC VRC SAME KEPT FREES SAME' VRC' KEPT' FREES',
+   KEPT the slots, the header bytes, the thunk's count and the value's
+   bytes after m_rc (and, for the borrowed read, its count). */
+static void thunkmt1(void) {
+    lean_object *v = lean_mk_string("v");
+    lean_object *t = lean_thunk_pure(v);
+    lean_mark_mt(t);
+    uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    unsigned char th[8], vb[64];
+    size_t vn = lean_object_byte_size(v) - 4;
+    if (vn > sizeof vb) { fprintf(stderr, "contracts: a thunk value too large\n"); exit(1); }
+    memcpy(th, (unsigned char *)t, 8); memcpy(vb, (unsigned char *)v + 4, vn);
+    int vrc = v->m_rc;
+    printf("thunkmt %d %d", t->m_rc, vrc);
+    nlog = 0; logging = 1;
+    lean_object *r = lean_thunk_get(t);
+    logging = 0;
+    if (was_freed(addrs[0]) || was_freed(addrs[1])) { fprintf(stderr, "contracts: a cached read freed\n"); exit(1); }
+    int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t, 8) && !memcmp(vb, (unsigned char *)v + 4, vn);
+    printf(" %d %d", r == v, kept && v->m_rc == vrc);
+    frees(addrs, 2);
+    /* a cache the borrowed read changed: stop (and leak) before the
+       owned read, which could wait forever on an emptied m_value */
+    if (r != v || !kept) { printf(" 0 ? 0 -\n"); return; }
+    nlog = 0; logging = 1;
+    lean_object *r2 = lean_thunk_get_own(t);
+    logging = 0;
+    if (was_freed(addrs[0]) || was_freed(addrs[1])) { fprintf(stderr, "contracts: a cached read freed\n"); exit(1); }
+    int kept2 = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
+        !memcmp(th, (unsigned char *)t, 8) && !memcmp(vb, (unsigned char *)v + 4, vn);
+    printf(" %d %d %d", r2 == v, v->m_rc, kept2);
+    frees(addrs, 2);
+    printf("\n");
+    /* (leaked: an MT object's drop is outside these fixtures) */
+}
+
+static void thunks(void) {
+    thunkmt1();
+    static const struct { const char *name; void *code; } cs[] = {
+        {"thr", (void *)thr}, {"thc", (void *)thc}};
+    for (size_t i = 0; i < 2; i++) for (int trc = 0; trc <= 2; trc++) for (int crc = 1; crc <= 2; crc++) {
+        thunk1('g', cs[i].name, cs[i].code, trc, crc);
+        thunk1('o', cs[i].name, cs[i].code, trc, crc);
+    }
+    static const struct { int trc, mt; } ts[] = {{2, 0}, {3, 0}, {1, 1}, {2, 1}};
+    for (size_t i = 0; i < 4; i++) {
+        iowait1('s', ts[i].trc, 0, ts[i].mt);
+        iowait1('t', ts[i].trc, 1, ts[i].mt);
+        iowait1('t', ts[i].trc, 2, ts[i].mt);
     }
 }
 
@@ -1397,7 +1876,9 @@ int main(void) {
     /* the frame the later fixtures check (the del graphs on) */
     canary_init();
     nums();
+    nums5();
     applies();
+    thunks();
     apfrees_selftest();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,

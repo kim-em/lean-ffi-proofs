@@ -16,7 +16,10 @@ checks each runtime call against the model: counts against `incRefN`,
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
 `CopyExpandArray` and the `ensure_exclusive` contracts; and the
 big-number calls (milestone 5) against `BigResult` (`NatResultFrom`,
-`IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`.
+`IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`, and
+the other entry points of `LeanObjectModel.BigNumOps` (a decimal string
+against `StringResult`); and thunk forcing and `lean_io_wait` against
+`ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`).
 
 Milestone 3's other contracts: `mi_malloc` against `MiMalloc` (and, at
 size 0, which the contract leaves to its null arm, against PLAN.md's
@@ -383,13 +386,24 @@ small value, `lean_box` of it (`small`, `boxOf`); else a big number at
 `ADDR` whose bytes are `ObjAt` a `ByteArray` holding `bytes`
 (`IsBigNum`). A fresh one (`NewBig`) is `bigObj` (count 1, `m_cs_sz` 0,
 element size 1) at a block apart from the big operands; a shared one
-(`SharedBig`, only when `mayShare`) is the first operand, its count the
-operand's after the call. When `mustShare` (a zero divisor of
+(`SharedBig`, only when `mayShare`) is the first operand, or, when
+`shareB` (`lean_nat_gcd`), the second, its count the operand's after
+the call. When `mustShare` (a zero divisor of
 `lean_nat_big_mod`) the result must be the first operand. The operands'
 counts are checked by `checkOpRc`, whatever the result. -/
 def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8) (mayShare : Bool)
-    (mustShare : Bool) (res : String) (opl : List (Nat × Nat × Nat × Int × Int)) : Option String :=
-  if small then
+    (mustShare : Bool) (res : String) (opl : List (Nat × Nat × Nat × Int × Int))
+    (shareB : Bool := false) (opBytes : List (List UInt8) := []) : Option String :=
+  -- slots holding one object (a call with the same argument twice) agree
+  -- on its extent and its counts before and after
+  if opl.any (fun (_, d, e, b, a) => opl.any fun (_, d', e', b', a') =>
+      d == d' && (e, b, a) != (e', b', a')) then
+    some s!"{what}: two slots at one address disagree on its extent or counts"
+  -- and on its value: one object cannot hold two inputs
+  else if opl.any (fun (k, d, _) => opl.any fun (k', d', _) =>
+      d == d' && opBytes[k]? != opBytes[k']?) then
+    some s!"{what}: two slots at one address hold different inputs"
+  else if small then
     if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then
       (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: expected the box {boxOf}, got {res}"
@@ -418,12 +432,83 @@ def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8
         -- last, so that a self-test reaching it has passed every other check
         if mustShare then return some s!"{what}: a fresh result where the contract returns operand 0"
         return none
-      unless mayShare && kind == "a0" do return some s!"{what}: the result is operand {kind}"
-      let some (_, d, _, _, ra) := opl.find? (·.1 == 0) | return some s!"{what}: no operand 0"
+      unless (mayShare && kind == "a0") || (shareB && kind == "a1") do
+        return some s!"{what}: the result is operand {kind}"
+      let k := if kind == "a0" then 0 else 1
+      let some (_, d, e, _, ra) := opl.find? (·.1 == k) | return some s!"{what}: no operand {k}"
       unless d == a && rc == ra do
         return some s!"{what}: the shared result's count {rc}, the operand's {ra}"
-      return (opl.filterMap fun op => checkOpRc what (op.1 == 0) op).head?
+      -- `SharedBig`: the operand already held the result, in its extent
+      unless o.extent == e do
+        return some s!"{what}: the shared result's extent {o.extent}, the operand's {e}"
+      if let some ob := opBytes[k]? then
+        unless ob == bytes do
+          return some s!"{what}: operand {k}'s value is not the result's"
+      -- the increment is the result object's: every slot holding it (both,
+      -- for a call with the same argument twice) shows it
+      return (opl.filterMap fun op => checkOpRc what (op.2.1 == a) op).head?
     | _, _ => some s!"{what}: expected a big number, got {res}"
+
+/-- Check a `lean_nat_big_to_decimal` result against `StringResult`'s
+return: a string at `ADDR` that is `ObjAt` its bytes `strObj cap s`
+(count 1, `m_cs_sz` 0, `m_other` 0, the string's bytes, length and NUL)
+with room for its NUL, fresh: apart from the operand, whose count is
+unchanged (`checkOpRc`). -/
+def checkStrRes (what : String) (s : String) (res : String)
+    (opl : List (Nat × Nat × Nat × Int × Int)) : Option String :=
+  match (res.drop 1).toString.splitOn ":", res.startsWith "t" with
+  | [a, bs, kind], true => Id.run do
+    let (some a, some bs) := (hexVal a, hexBytes bs) | return some s!"{what}: bad result {res}"
+    if bs.length < 32 then return some s!"{what}: {bs.length} bytes"
+    unless kind == "new" do return some s!"{what}: the string result is operand {kind}"
+    let cap := ofLeBytes ((bs.drop 16).take 8)
+    let o := strObj cap s
+    unless decide (s.utf8ByteSize + 1 ≤ cap) do return some s!"{what}: capacity {cap}"
+    unless decide (ObjAt (readerAt a bs) a o) do
+      return some s!"{what}: the result is not the contract's string {repr o}"
+    for (_, d, e, _, _) in opl do
+      unless a + o.extent ≤ d || d + e ≤ a do
+        return some s!"{what}: the fresh string at {a} overlaps an operand at {d}"
+    return (opl.filterMap (checkOpRc what false)).head?
+  | _, _ => some s!"{what}: expected a string, got {res}"
+
+/-! Reference values for milestone 5's entry points, computed without
+the runtime functions under test (`Nat.gcd`, `Nat.pow`, the bitwise
+operations, the shifts and `Nat.repr` compile to them): from `+`, `*`,
+`/`, `%` and the machine bytes' operations, which other records check. -/
+
+/-- Bytewise `f` of two `Nat`s, least significant byte first. -/
+def refBitwise (f : UInt8 → UInt8 → UInt8) : Nat → Nat → Nat → Nat
+  | 0, _, _ => 0
+  | fuel + 1, a, b =>
+    if a == 0 && b == 0 then 0
+    else (f (a % 256).toUInt8 (b % 256).toUInt8).toNat + 256 * refBitwise f fuel (a / 256) (b / 256)
+
+def refPow (a : Nat) : Nat → Nat
+  | 0 => 1
+  | e + 1 => a * refPow a e
+
+/-- Euclid's algorithm by `%`. -/
+def refGcd : Nat → Nat → Nat → Nat
+  | 0, a, _ => a
+  | fuel + 1, a, b => if b == 0 then a else refGcd fuel b (a % b)
+
+/-- The largest shift or exponent the checker evaluates. -/
+def refMax : Nat := 8192
+
+/-- `PowOK`, executable (the base's power-of-two exponent found by
+halving). -/
+def refPowOK (a b : Nat) : Bool :=
+  if b ≤ uintMax then
+    match exp2 (a + 1) a with
+    | some k => k == 0 || b ≤ (2 ^ 64 - 1) / k
+    | none => true
+  else a ≤ 1
+where
+  /-- `some k` when `a = 2 ^ k`. -/
+  exp2 : Nat → Nat → Option Nat
+    | 0, _ => none
+    | fuel + 1, a => if a == 1 then some 0 else if a != 0 && a % 2 == 0 then (exp2 fuel (a / 2)).map (· + 1) else none
 
 /-- Check a `num` record: the result against the contract, every big
 operand's count, and, where the contract allocates nothing (the `Nat`
@@ -437,12 +522,18 @@ def checkNum (t op x y res ops frees : String) : Option String :=
   | some opl, some nfree =>
   -- exactly the big operands are recorded, in order (none for a
   -- conversion from a machine integer)
-  let conv := op == "u64" || op == "usize" || op == "i64"
+  let conv := op == "u64" || op == "usize" || op == "i64" || op == "cstr"
   let bigs : List Nat := if conv then [] else
     (if t == "n" then [x.toNat?.any (fun v => !decide (SmallNat v)), y != "-" && y.toNat?.any (fun v => !decide (SmallNat v))]
      else [x.toInt?.any (fun v => !decide (SmallInt v)), y != "-" && y.toInt?.any (fun v => !decide (SmallInt v))]
     ).zipIdx.filterMap fun (b, i) => if b then some i else none
   if opl.map (·.1) != bigs then some s!"{what}: operands {opl.map (·.1)} recorded, expected {bigs}" else
+  -- milestone 5's entry points are fixtured only inside their domains'
+  -- `TempSafe` counts (no out-of-domain probes for them)
+  let m5 := ["succ", "bsucc", "land", "lor", "lxor", "bland", "blor", "bxor", "shiftl", "bshiftl",
+    "shiftr", "bshiftr", "pow", "gcd", "neg", "bneg", "cstr", "bdec"]
+  if m5.contains op && opl.any (fun (_, _, _, rb, _) => !decide (TempSafeRc rb)) then
+    some s!"{what}: an operand's count outside the domain" else
   let noAlloc := if nfree == 0 then none else some s!"{what}: {nfree} frees, expected none"
   let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: returned {res}, expected {b}"
@@ -450,8 +541,12 @@ def checkNum (t op x y res ops frees : String) : Option String :=
   if t == "n" then
     match x.toNat?, (if y == "-" then some 0 else y.toNat?) with
     | some a, some b =>
-      let nat (n : Nat) (share := false) (must := false) :=
-        checkNumRes what (decide (SmallNat n)) (box n) (bigNatBytes n) share must res opl
+      let nat (n : Nat) (share := false) (must := false) (shareB := false) :=
+        checkNumRes what (decide (SmallNat n)) (box n) (bigNatBytes n) share must res opl shareB
+          [bigNatBytes a, bigNatBytes b]
+      let scalars := decide (SmallNat a) && (y == "-" || decide (SmallNat b))
+      -- the inline paths on tagged scalars allocate nothing
+      let inl := if scalars then noAlloc else none
       match op with
       | "add" | "badd" => nat (a + b)
       | "sub" | "bsub" => nat (a - b)
@@ -464,6 +559,50 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "eq" | "beq" => both (bool (decide (a = b))) noAlloc
       | "lt" | "blt" => both (bool (decide (a < b))) noAlloc
       | "le" | "ble" => both (bool (decide (a ≤ b))) noAlloc
+      -- milestone 5's other entry points (`LeanObjectModel.BigNumOps`)
+      | "succ" => both (nat (a + 1)) (if decide (SmallNat (a + 1)) then inl else none)
+      | "bsucc" => nat (a + 1)
+      | "land" => both (nat (refBitwise (· &&& ·) (a + b + 1) a b)) inl
+      | "lor" => both (nat (refBitwise (· ||| ·) (a + b + 1) a b)) inl
+      | "lxor" => both (nat (refBitwise (· ^^^ ·) (a + b + 1) a b)) inl
+      | "bland" => nat (refBitwise (· &&& ·) (a + b + 1) a b)
+      | "blor" => nat (refBitwise (· ||| ·) (a + b + 1) a b)
+      | "bxor" => nat (refBitwise (· ^^^ ·) (a + b + 1) a b)
+      | "shiftl" | "bshiftl" =>
+        -- `NatBigShiftlPre`: a nonzero value shifted by more than `UINT_MAX` panics
+        if a != 0 && b > uintMax then some s!"{what}: outside the domain"
+        else if a != 0 && b > refMax then some s!"{what}: a shift too large to check"
+        else
+          let r := if a == 0 then 0 else a * refPow 2 b
+          let free := if op == "shiftl" then
+              a == 0 || (scalars && decide (SmallNat r))
+            else a == 0
+          both (nat r) (if free then noAlloc else none)
+      | "shiftr" | "bshiftr" =>
+        let r := if b ≥ refMax then (if a < refPow 2 refMax then some 0 else none) else some (a / refPow 2 b)
+        match r with
+        | none => some s!"{what}: a shift too large to check"
+        | some r =>
+          -- a shift that is not a tagged scalar is answered without allocating
+          let free := (op == "shiftr" && scalars) || !decide (SmallNat b)
+          both (nat r) (if free then noAlloc else none)
+      | "pow" =>
+        if !refPowOK a b then some s!"{what}: outside the domain"
+        else if b ≤ uintMax then
+          if b > refMax then some s!"{what}: an exponent too large to check" else nat (refPow a b)
+        else both (nat a) noAlloc
+      | "gcd" => both (nat (refGcd (a + b + 1) a b) (share := true) (shareB := true)) inl
+      | "cstr" =>
+        let bs := x.toUTF8.toList
+        if decide (IsDecimal bs) then nat (decimalValue bs) else some s!"{what}: outside the domain"
+      -- the input's canonical decimal text is the expected string: digits
+      -- only (`IsDecimal`, not `String.toNat?`'s underscores), no leading
+      -- zero, and the value big
+      | "bdec" =>
+        let bs := x.toUTF8.toList
+        if !decide (IsDecimal bs) || decide (SmallNat (decimalValue bs)) || x.startsWith "0" then
+          some s!"{what}: not a canonical big decimal"
+        else checkStrRes what x res opl
       | _ => some s!"{what}: unknown operation"
     | _, _ => some s!"{what}: bad arguments"
   else
@@ -471,7 +610,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
     | some a, some b =>
       let int (i : Int) (share := false) :=
         checkNumRes what (decide (SmallInt i)) (box (i % 2 ^ 32).toNat) (bigIntBytes i) share false
-          res opl
+          res opl (opBytes := [bigIntBytes a, bigIntBytes b])
       match op with
       | "add" | "badd" => int (a + b)
       | "sub" | "bsub" => int (a - b)
@@ -481,6 +620,12 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "ediv" | "bediv" => int (a / b)
       | "emod" | "bemod" => int (a % b) (share := true)
       | "i64" => int a
+      | "neg" =>
+        both (int (0 - a)) (if decide (SmallInt a) && decide (SmallInt (0 - a)) then noAlloc else none)
+      | "bneg" => int (0 - a)
+      | "cstr" =>
+        let bs := x.toUTF8.toList
+        if decide (IsIntDecimal bs) then int (intDecimalValue bs) else some s!"{what}: outside the domain"
       | "beq" => bool (decide (a = b))
       | "blt" => bool (decide (a < b))
       | "ble" => bool (decide (a ≤ b))
@@ -500,8 +645,8 @@ def hexs (w : Nat) : String := String.ofList (Nat.toDigits 16 w)
 
 /-- What the fixture codes return. -/
 def codeRet : String → Option SVal
-  | "rec1" | "rec2" | "rec3" | "recm" => some (.sc s!"s{hexs (box 0x77)}")
-  | "ov2" | "ovm" => some (.cl "rec1" 1 [] "r" true)
+  | "rec1" | "rec2" | "rec3" | "recm" | "thr" => some (.sc s!"s{hexs (box 0x77)}")
+  | "ov2" | "ovm" | "thc" => some (.cl "rec1" 1 [] "r" true)
   | _ => none
 
 def closureExt (ar nf : Nat) : Nat :=
@@ -768,6 +913,89 @@ def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' fr
   unless frame == "1" do return some s!"{what}: the frame changed"
   unless viewIs view [] [] do return some s!"{what}: the heap's blocks changed {view}"
   return none
+/-- Check a `thunk` record against `ThunkForce` (`lean_thunk_get_core`
+on the single-threaded path; `ThunkGetOwn` for `lean_thunk_get_own`):
+its application is `Apply`'s, run by `simApply` on the thunk's closure
+and `lean_box(0)`, with the same call (after the release of an exclusive
+closure) and frees; then the thunk holds the result in `m_value`, its
+`m_closure` null and its count unchanged (the domain: `Unshared`, before
+and after), and returns `m_value`; the value's count is the call's
+reference, incremented once by `lean_thunk_get_own` (`Inc`); and a
+second `lean_thunk_get` is `ThunkGet`'s: no call, no free, the same
+word. While the code runs, both of the thunk's slots are null
+(`ThunkForce` applies the closure to the view `setThunk t hdr size 0 0`). -/
+def checkThunk (via code : String) (trc crc : Int)
+    (calls frees val clo ret trc' crc' vrc again inside own : String) : Option String := Id.run do
+  let what := s!"thunk {via} {code} {trc} {crc}"
+  unless via == "g" || via == "o" do return some s!"{what}: unknown entry point"
+  unless decide (Unshared trc) && (crc == 1 || crc == 2) do return some s!"{what}: outside the domain"
+  let some (r, calls', frees') := simApply 3 (.cl code 1 [] "0" (crc == 1)) [s!"s{hexs (box 0)}"] [] []
+    | return some s!"{what}: no model run"
+  let disp (l : List String) := if l.isEmpty then "-" else ",".intercalate l
+  unless calls == disp calls' do return some s!"{what}: calls {calls}, model {disp calls'}"
+  unless frees == disp frees' do return some s!"{what}: frees {frees}, model {disp frees'}"
+  let (val', vrc') := match r with
+    | .sc w => (w, "-")
+    | .cl c a fx label _ => (s!"{label}:{c}.{hexs a}.{hexs fx.length}",
+        toString (if via == "o" then incRefN 1 1 else 1))
+  unless val == val' do return some s!"{what}: m_value {val}, model {val'}"
+  unless clo == "0" do return some s!"{what}: m_closure {clo} after the forcing"
+  unless ret == "1" do return some s!"{what}: the result is not m_value"
+  unless trc'.toInt? == some trc do return some s!"{what}: the thunk's count became {trc'}"
+  let crc'' := if crc == 1 then "F" else "1"
+  unless crc' == crc'' do return some s!"{what}: the closure's count after {crc'}, model {crc''}"
+  unless vrc == vrc' do return some s!"{what}: the value's count {vrc}, model {vrc'}"
+  unless again == s!"-.0.1.1.{trc}.{vrc'}" do
+    return some s!"{what}: a second lean_thunk_get did {again}, model -.0.1.1.{trc}.{vrc'}"
+  -- a shared closure is released (2 to 1) before its code runs
+  let inside' := s!"0.0.{if crc == 1 then "-" else "1"}.h"
+  unless inside == inside' do
+    return some s!"{what}: the thunk's slots, the closure's count and the thunk's header {inside} while the code ran, model {inside'}"
+  -- a further `lean_thunk_get_own` of the forced thunk: `ThunkGet`, then `Inc`
+  let own' := match vrc.toInt? with
+    | some v => toString (incRefN v 1)
+    | none => "-"
+  unless own == own' do return some s!"{what}: an owned cached read left the value's count {own}, model {own'}"
+  return none
+
+/-- Check an `iowait` record against `IoWait` (`lean_task_get_own`): the
+task's value returned, incremented (`Inc`), and the task dropped
+(`DecRef`), without deleting it (`IoWaitPre`); nothing freed; the task
+still completed with its value, and a string value's other bytes
+unchanged (`IoWait` changes only counts). -/
+def checkIoWait (kind : String) (trc : Int) (vrc res trc' vrc' frees kept : String) :
+    Option String :=
+  let what := s!"iowait {kind} {trc} {vrc}"
+  if kept != "1" then some s!"{what}: the task's slots changed" else
+  match decRef trc with
+  | none => some s!"{what}: outside the domain (the drop deletes the task)"
+  | some t' =>
+    if res != "same" then some s!"{what}: returned another word than the value"
+    else if trc'.toInt? != some t' then some s!"{what}: the task's count {trc'}, model {t'}"
+    else if frees != "-" then some s!"{what}: frees {frees}"
+    else match kind, vrc.toInt? with
+      | "s", _ => if vrc == "-" && vrc' == "-" then none else some s!"{what}: a scalar's count"
+      | "t", some v =>
+        if vrc'.toInt? == some (incRefN v 1) then none
+        else some s!"{what}: the value's count {vrc'}, model {incRefN v 1}"
+      | _, _ => some s!"{what}: bad record"
+
+/-- Check a `thunkmt` record: cached reads of a forced thunk marked
+multi-threaded are `ThunkGet` (the word `m_value`, nothing changed,
+nothing freed) and `ThunkGetOwn` (`ThunkGet`, then `Inc` of the value:
+`incRefN` on its multi-threaded count). -/
+def checkThunkMt (trc vrc : Int) (same kept frees same' vrc' kept' frees' : String) :
+    Option String :=
+  let what := s!"thunkmt {trc} {vrc}"
+  -- the fixture's live multi-threaded counts (a frozen or persistent
+  -- count would not show the increment)
+  if trc != -1 || vrc != -1 then some s!"{what}: not the fixture's live multi-threaded counts -1"
+  else if same != "1" || kept != "1" then some s!"{what}: a borrowed cached read changed the thunk or its value"
+  else if frees != "-" || frees' != "-" then some s!"{what}: a cached read freed"
+  else if same' != "1" || kept' != "1" then some s!"{what}: an owned cached read changed the thunk"
+  else if vrc'.toInt? != some (incRefN vrc 1) then
+    some s!"{what}: an owned cached read left the value's count {vrc'}, model {incRefN vrc 1}"
+  else none
 
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
@@ -777,6 +1005,18 @@ def checkLine (line : String) : Option String :=
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
   | ["num", t, op, x, y, res, ops, frees] => checkNum t op x y res ops frees
+  | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again, inside, own] =>
+    match trc.toInt?, crc.toInt? with
+    | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again inside own
+    | _, _ => some s!"bad thunk line {line}"
+  | ["thunkmt", trc, vrc, same, kept, frees, same', vrc', kept', frees'] =>
+    match trc.toInt?, vrc.toInt? with
+    | some trc, some vrc => checkThunkMt trc vrc same kept frees same' vrc' kept' frees'
+    | _, _ => some s!"bad thunkmt line {line}"
+  | ["iowait", kind, trc, vrc, res, trc', vrc', frees, kept] =>
+    match trc.toInt? with
+    | some trc => checkIoWait kind trc vrc res trc' vrc' frees kept
+    | none => some s!"bad iowait line {line}"
   -- `apfrees` on synthetic logs (two frees of one address): the returned
   -- closure's label only for a free after its recorded allocation
   | ["apfreetest", name, labels] =>
@@ -916,7 +1156,8 @@ def coverage (lines : List String) : List String := Id.run do
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
-      ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4)] do
+      ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
+      ("thunk", 24), ("thunkmt", 1), ("iowait", 12)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -951,6 +1192,43 @@ def coverage (lines : List String) : List String := Id.run do
       "num i bsub ", "num i bmul ", "num i bdiv ", "num i bmod ", "num i bediv ", "num i bemod ",
       "num i i64 2147483648 - m"] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- milestone 5's other entry points: each export, the inline word
+  -- paths' edges (an overflowing shift, a huge shift of zero, a huge
+  -- right shift, a huge exponent of 1), big strings and both conversions
+  for p in ["num n bsucc ", "num n bland ", "num n blor ", "num n bxor ", "num n bshiftl ",
+      "num n bshiftr ", "num n pow ", "num n gcd ", "num i bneg ", "num n bdec ", "num n cstr ",
+      "num i cstr ", "num n shiftl 4611686018427387904 1 m", "num n shiftl 0 18446744073709551616 s1",
+      "num n bshiftr 5 18446744073709551616 s1", "num n pow 1 18446744073709551616 s3",
+      "num n succ 9223372036854775807 - m", "num i bneg -2147483648 - m", "num n cstr 007 - s",
+      "num i cstr -0 - s1 ", "num n land 5 1 s", "num n lor 5 1 s", "num n lxor 5 1 s",
+      "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "thunk g thc -2147418112 1 ", "thunk o thc -2147418112 2 ",
+      "num n shiftr 5 64 ",
+      "num n gcd 110680464442257309696 184467440737095516160 m",
+      "num n gcd 184467440737095516160 110680464442257309696 m", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 ",
+      "iowait s 2 - ", "iowait t 2 1 ", "iowait t 3 2 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- the decimal paths' thresholds, by the inputs themselves: the parser's
+  -- split past 1024 digits (unsigned, and signed after the `-`), the
+  -- formatter's `decimalPows`/`chunksRec` path from 160 limbs
+  let arg (l : String) := ((l.splitOn " ")[3]?).getD ""
+  unless lines.any fun l => l.startsWith "num n cstr " && (arg l).length > 1024 do
+    bad := bad ++ ["no num n cstr record past 1024 digits"]
+  unless lines.any fun l => l.startsWith "num i cstr -" && (arg l).length > 1025 do
+    bad := bad ++ ["no negative num i cstr record past 1024 digits"]
+  unless lines.any fun l => l.startsWith "num n bdec " &&
+      decimalValue (arg l).toUTF8.toList ≥ 2 ^ (64 * 160) do
+    bad := bad ++ ["no num n bdec record of 160 limbs"]
+  -- gcds that are their first operand, and their second
+  for k in ["a0", "a1"] do
+    unless lines.any fun l => l.startsWith "num n gcd " && ((l.splitOn " ")[5]?.any (·.endsWith s!":{k}")) do
+      bad := bad ++ [s!"no gcd whose result is operand {k}"]
+  -- and a gcd of one big object with itself, returning it
+  unless lines.any fun l => l.startsWith "num n gcd " && ((l.splitOn " ")[5]?.any (·.startsWith "m")) &&
+      ((l.splitOn " ")[5]?.any fun r => r.endsWith ":a0" || r.endsWith ":a1") &&
+      match ((l.splitOn " ")[6]?.bind parseOps) with
+      | some [(_, d0, _, _, _), (_, d1, _, _, _)] => d0 == d1
+      | _ => false do
+    bad := bad ++ ["no gcd of one object with itself"]
   -- remainders that are their first operand, `Nat` and `Int`
   for p in ["num n bmod ", "num i bmod ", "num i bemod "] do
     unless lines.any fun l => l.startsWith p && ((l.splitOn " ")[5]?.any (·.endsWith ":a0")) do
