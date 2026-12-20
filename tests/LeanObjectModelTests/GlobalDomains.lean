@@ -112,8 +112,9 @@ example : ¬ FreeRight V (heldOf hl) own 0x600 := fun h => not_rcSoundMT h.1.1
 /-- and inside its restatement over the global invariant, from bytes
 encoding the heap. -/
 theorem freeRight {rd : ByteReader} (hV : V.WF rd) : FreeObjectPreGlobal V (heldOf hl) own L [] 0x600 rd :=
-  ⟨⟨inv, own_le, by decide, staleOnly (by decide), ⟨8, by simp [V]⟩,
-    fun n hn => hV.2.2.2.2 _ hn, Q, heap_Q, rfl⟩,
+  ⟨⟨inv, own_le, by decide, staleOnly (by decide),
+    ⟨8, by simp [V], hV.2.2.2.2 _ (by simp [V]), fun m hm => by simp [V] at hm; omega⟩,
+    Q, heap_Q, rfl⟩,
     Q, heap_Q, trivial, ⟨8, by simp [V]⟩, hV.1.objAt heap_Q⟩
 
 /-- The invocation holds the one reference to `Q`, and its free keeps

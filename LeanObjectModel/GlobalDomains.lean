@@ -25,9 +25,10 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   give this by itself: a single-threaded count of 1 with an
   `incPending` entry balances two held references, one of them another
   thread's acquisition whose increment is pending
-  (`tests/LeanObjectModelTests/GlobalDomains.lean`). It does with the
-  ledger condition `StaleOnly L a`: every entry about `a` is a `stale`
-  edge (`GlobalInv.exclusive`).
+  (`tests/LeanObjectModelTests/GlobalDomains.lean`). It does, for an
+  object the invocation owns a reference to (a borrowed one at count 1
+  is its lender's), with the ledger condition `StaleOnly L a`: every
+  entry about `a` is a `stale` edge (`GlobalInv.exclusive`).
 - **The ledger condition is what makes `lean_is_exclusive` sound.**
   `lean_is_exclusive(o)` (lean.h:790-796) reads only `m_rc`: it is
   `m_rc == 1` on a single-threaded object and false on every other (a
@@ -235,10 +236,11 @@ the threads' references `held`, the ledger `L` and the objects `D`
 being deleted; the invocation's references `own` (those it may end) are
 among `held`, one of them to `p`; every entry about `p` is a `stale`
 edge (`StaleOnly`: no other thread has a transfer in flight on it, the
-`lean_is_exclusive` premise); its storage is an allocator block of `V`,
-and every block recorded at it is valid (`AllocView.BlockOK`: it holds
-the object and is apart from every other object and pending block, so
-the free, which may overwrite the whole block, writes nothing else, as
+`lean_is_exclusive` premise); its storage is one allocator block of
+`V`, the only block recorded at `p` (so the size the domain checks is
+the one the free uses), and valid (`AllocView.BlockOK`: it holds the
+object and is apart from every other object and pending block, so the
+free, which may overwrite the whole block, writes nothing else, as
 `DropBlocks` says of a deletion's blocks); and its count is the
 single-threaded 1 of that reference. Then the
 invocation holds the one reference to `p` (`GlobalExclusive`), and every
@@ -246,7 +248,7 @@ edge to `p` is a `stale` one, which may outlive it. -/
 def FreeRightGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (p : Nat) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own p ∧ StaleOnly L p ∧
-    (∃ n, (p, n) ∈ V.blocks) ∧ (∀ n, (p, n) ∈ V.blocks → V.BlockOK (p, n)) ∧
+    (∃ n, (p, n) ∈ V.blocks ∧ V.BlockOK (p, n) ∧ ∀ m, (p, m) ∈ V.blocks → m = n) ∧
     ∃ o, V.heap p = some o ∧ o.1.rc = 1
 
 /-- `lean_free_object(o)`'s domain over the global invariant: the right
@@ -261,13 +263,15 @@ def FreeObjectPreGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFli
 
 /-- `mi_free(p)` and `mi_free_size(p, n)`'s domain over the global
 invariant, for an object: the right to free it, for the sized form
-allocated with that size. (`MiFreePre`'s other arm, a pending raw block
+allocated with that size, and no pending record at its address (so the
+free is the object's, not a raw block's). (`MiFreePre`'s other arm, a pending raw block
 the caller owns, is not restated: the view does not record which
 thread a pending block belongs to, and the invariant reads no pending
 block, `GlobalInv.freePending`.) -/
 def MiFreePreGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (p : Nat) (sz : Option Nat) : Prop :=
-  FreeRightGlobal V held own L D p ∧ ∀ m, sz = some m → (p, m) ∈ V.blocks
+  FreeRightGlobal V held own L D p ∧ (∀ m, sz = some m → (p, m) ∈ V.blocks) ∧
+    ∀ q ∈ V.pending, q.1 ≠ p
 
 section Frees
 
@@ -276,7 +280,7 @@ variable {V V' : AllocView} {rd rd' : ByteReader} {held own : Nat → Nat} {L : 
 
 theorem FreeRightGlobal.exclusive (h : FreeRightGlobal V held own L D p) :
     GlobalExclusive V.heap held own L p := by
-  obtain ⟨hG, hown, hp, hL, -, -, _, ho, hrc⟩ := h
+  obtain ⟨hG, hown, hp, hL, -, _, ho, hrc⟩ := h
   exact hG.exclusive hown hp hL ho hrc
 
 /-- With nothing being deleted and no entry lowering a tracked count,
@@ -285,8 +289,8 @@ the right to free over the global invariant is the right to free, with
 theorem FreeRightGlobal.toFreeRight (h : FreeRightGlobal V held own L [] p)
     (hL : ∀ c o n, V.heap c = some o → (rcKind o.1.rc).logical = some n → 0 ≤ ledgerAt L c)
     (hno : ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs) : FreeRight V held own p := by
-  obtain ⟨hG, hown, hp, -, hb, -, o, ho, hrc⟩ := h
-  exact ⟨⟨hG.1.rcSoundMT hL, hown, hp⟩, hb, o, ho, hrc, hno⟩
+  obtain ⟨hG, hown, hp, -, ⟨n, hn, -⟩, o, ho, hrc⟩ := h
+  exact ⟨⟨hG.1.rcSoundMT hL, hown, hp⟩, ⟨n, hn⟩, o, ho, hrc, hno⟩
 
 /-- The empty ledger: the right to free over the global invariant with
 nothing in flight and nothing being deleted is `FreeRight`. -/
@@ -301,7 +305,7 @@ theorem FreeObjectPreGlobal.toFreeObjectPre_nil (h : FreeObjectPreGlobal V held 
 
 theorem MiFreePreGlobal.toMiFreePre_nil {sz : Option Nat} (h : MiFreePreGlobal V held own [] [] p sz) :
     MiFreePre V held own p sz :=
-  .inr ⟨h.1.toFreeRight_nil, h.2⟩
+  .inr ⟨h.1.toFreeRight_nil, h.2.1⟩
 
 /-- The free of a pending block changes nothing the invariant reads. -/
 theorem GlobalInv.freePending (h : GlobalInv V held L D) (P : List (Nat × Nat)) :
@@ -400,7 +404,7 @@ theorem FreeRightGlobal.freeObject (h : FreeRightGlobal V held own L D p)
       ∀ q, own q + (op.2.refs.count q - L.count (.stale p q)) - single p q ≤
         held q + (op.2.refs.count q - L.count (.stale p q)) - single p q := by
   have hx := h.exclusive
-  obtain ⟨hG, hown, -, hL, -, -, o, ho, hrc⟩ := h
+  obtain ⟨hG, hown, -, hL, -, o, ho, hrc⟩ := h
   obtain ⟨o', n, ho', hn, rfl, -⟩ := hf
   rw [ho] at ho'; cases ho'
   have hpD : p ∉ D := (hG.1.held_live (by rw [hx.2.2.1]; exact Nat.le_refl _)).1
@@ -424,17 +428,17 @@ theorem FreeObjectPreGlobal.freeObject (h : FreeObjectPreGlobal V held own L D p
   exact ⟨op, h1, h2, h3, h4⟩
 
 /-- `mi_free` and `mi_free_size` of an object, in their domain over the
-global invariant: `FreeRightGlobal.freeObject`'s; an outcome that frees
-a pending block instead changes nothing the invariant reads. -/
+global invariant: `FreeRightGlobal.freeObject`'s (no pending record is
+at the address, so the outcome is the object's free). -/
 theorem MiFreePreGlobal.miFree {sz : Option Nat} (h : MiFreePreGlobal V held own L D p sz)
     (hf : MiFree p V rd (.ok (V', rd'))) :
-    GlobalInv V' held L D ∨ ∃ op, V.heap p = some op ∧ held p = 1 ∧
+    ∃ op, V.heap p = some op ∧ held p = 1 ∧
       GlobalInv V' (fun c => held c + (op.2.refs.count c - L.count (.stale p c)) - single p c)
         (L.filter fun x => x.src ≠ some p) D := by
-  rcases hf with ⟨n, -, rfl, -⟩ | hf
-  · exact .inl (h.1.1.freePending _)
+  rcases hf with ⟨n, hn, -⟩ | hf
+  · exact absurd rfl (h.2.2 _ hn)
   · obtain ⟨op, h1, h2, -, h4, -⟩ := h.1.freeObject hf
-    exact .inr ⟨op, h1, h2, h4⟩
+    exact ⟨op, h1, h2, h4⟩
 
 /-- A value some thread holds at a word other than the freed object,
 whose graph has no `stale` source, is read after the free as before
@@ -715,9 +719,9 @@ theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V
 
 /-- The values, from a consistent view: a value the fresh object
 represents is read from the bytes after the drop and holds after it; and
-a value some thread holds at another word, whose graph has no `stale`
-source, is read after the drop as before (`p ⇝[rd'] x`, through the heap
-before it) and holds after it. -/
+a value some thread still holds after the drop at another word, whose
+graph has no `stale` source, is read after the drop as before
+(`p ⇝[rd'] x`, through the heap before it) and holds after it. -/
 theorem freshThenDropGlobal_valueAt {E : RuntimeEnv} {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (hV : V.WF rd) (h : DropPreGlobal held own L D a V rd)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
@@ -845,8 +849,8 @@ theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V r
 /-- `lean_copy_sarray_nonlinear` from a consistent view, in its domain
 over the global invariant: a `ByteArray` `a` represents, the copy
 represents too, read from the bytes after the call; and a value some
-thread holds at another word, whose graph has no `stale` source, is read
-after the call as before and holds after it. -/
+thread still holds after the call, at another word, whose graph has no
+`stale` source, is read after the call as before and holds after it. -/
 theorem CopySarrayPreGlobal.valueAt (hV : V.WF rd) (h : CopySarrayPreGlobal held own L D a cap V rd)
     (hc : CopySarray E a cap V rd (.ok (r, V', rd'))) :
     (∀ x : ByteArray, IsByteArray V.heap a x → (r ⇝[rd'] x) ∧ IsByteArray V'.heap r x) ∧
@@ -1019,8 +1023,8 @@ theorem StringEnsureExclusivePreGlobal.facts (h : StringEnsureExclusivePreGlobal
 /-- `lean_sarray_ensure_exclusive` from a consistent view, in its domain
 over the global invariant: the result represents the `ByteArray` `a`
 represents, read from the bytes after the call; and a value some thread
-holds at another word, whose graph has no `stale` source, is read after
-the call as before and holds after it. -/
+still holds after the call, at another word, whose graph has no `stale`
+source, is read after the call as before and holds after it. -/
 theorem SarrayEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
     (h : SarrayEnsureExclusivePreGlobal held own L D a V rd)
     (he : SarrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
