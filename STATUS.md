@@ -407,7 +407,9 @@ and its exit are on main.
     (`GlobalCount.commitInc_headroom`, `Headroom.commitDec_frozen`).
     Drops' commits and skips keep it, and increments' commits too when
     the increments that freeze a count leave its pending drops in bound
-    (`Headroom.commitInc`'s extra hypothesis).
+    (`Headroom.commitInc`'s extra hypothesis). Accepted limitation
+    (decision 35 a): the headroom guarantee holds per state, not over an
+    object's history.
   - The marking helpers (`LeanObjectModel/Mark.lean`): contracts for
     `lean_mark_mt` and `lean_mark_persistent` (`MarkMt`,
     `MarkPersistent`, with their domains), contract fixtures (markings
@@ -418,7 +420,8 @@ and its exit are on main.
     kept with the call as one step (the quiescence premise, unstated as
     a hypothesis) from a consistent view under `MarkQuiet`
     (`GlobalInv.markMt`, `GlobalInv.markPersistent`), and a persistent
-    object never freed.
+    object never freed. Accepted limitation (decision 35 a): marking
+    assumes quiescence, documented rather than stated as a hypothesis.
 
     Missing:
     - for the global invariant: `lean_mark_mt` outside its count domain
