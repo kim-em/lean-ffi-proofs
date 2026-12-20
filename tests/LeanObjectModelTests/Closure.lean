@@ -174,7 +174,7 @@ example : ApplyUnderPre sndExt sndExt 0x40 [box 0] sndView := by
   have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
     (by decide)
   refine ⟨by simp, hd.1, fun a ha => ?_, fun a ha hn => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩,
-    0x2000, 2, [], rfl, by decide⟩
+    0x2000, 2, [], rfl, by decide, by decide⟩
   · by_cases h : a = 0x40
     · subst h; decide
     · have : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
@@ -250,7 +250,7 @@ example (E : RuntimeEnv) (rd : ByteReader) :
     (by decide)
   have ho : idView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := rfl
   refine ⟨⟨hd.1, fun a ha => ?_, fun a ha hn => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [],
-    idSpec, ho, by decide, by decide, rfl, fun n V₀ rd₀ _ => ⟨trivial, fun g V₂ rd₂ hp => ?_⟩⟩, ?_⟩
+    idSpec, ho, by decide, by decide, by decide, rfl, fun n V₀ rd₀ _ => ⟨trivial, fun g V₂ rd₂ hp => ?_⟩⟩, ?_⟩
   · by_cases h : a = 0x40
     · subst h; decide
     · have h0 : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)

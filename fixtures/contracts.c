@@ -149,8 +149,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         arguments lean_box(0x100 + i) (lean_box(0) for i = 0), then, when
         N2 > 0, the result applied to the next N2 (under-application
         followed by saturation, over-application or another
-        under-application). CALLS, FREES (frees labelled ? for the closure
-        fix_args built), FRC and RES as for apply.
+        under-application). CALLS, FREES (the closure the first step's
+        fix_args built labelled 1), FRC and RES as for apply.
   mframe ADDR EXT       a live object (two: a constructor and a string)
         the allocator calls below must leave alone, its address and extent
   malloc SZ ADDR USABLE NFREES FRAME   mi_malloc(SZ): the address (0 for
@@ -1538,6 +1538,8 @@ static void apchaincase(char via, const char *name, void *code, unsigned ar, uns
     apnew = 0; apnew_at = 0;
     nlog = 0; logging = 1;
     lean_object *r = apvia(via, f, n1, as);
+    /* the closure fix_args built, labelled 1 in the free log */
+    if (!lean_is_scalar(r) && (uintptr_t)r != apnew) addrs[1] = (uintptr_t)r;
     if (n2 > 0) r = apvia(via, r, n2, as + n1);
     logging = 0;
     printf("apchain %c %s %x %x %d %x %x %s", via, name, ar, nf, rc, n1, n2, aplog[0] ? aplog : "-");
@@ -1558,7 +1560,8 @@ static void apchains(void) {
         /* one step: saturated (an erased capture), under-applied (the
            result a closure missing one), over-applied (the code returns a
            closure, applied to the rest) */
-        {"rec2", (void *)rec2, 2, 1, 1, 0}, {"rec3", (void *)rec3, 3, 1, 1, 0},
+        {"rec2", (void *)rec2, 2, 1, 1, 0}, {"rec3", (void *)rec3, 3, 2, 1, 0},
+        {"rec3", (void *)rec3, 3, 1, 1, 0},
         {"ov2", (void *)ov2, 2, 1, 2, 0},
         /* two steps: under-application, then saturation, over-application,
            or under-application again */

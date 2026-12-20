@@ -33,9 +33,9 @@ arguments (`ScalarArg`), whose representation reads no heap:
   representing `g x` as a function value (`LeanRepr.ofCode`). The
   callee-effect assumption is `IsFun`'s, unchanged (`Accepts1` and
   `Computes1`), and the code's effect on the heap is unconstrained by it;
-  so, for a shared closure, which `apply_oversat` drops after the call,
-  `apply_over2_correct` leaves open the case where that drop frees the
-  closure the code returned.
+  for a shared closure, which `apply_oversat` drops after the call, that
+  the drop left the returned closure alive comes from the successful
+  application of it that follows.
 
 `IsFun2`'s saturated application is `apply2_correct`.
 -/
@@ -452,54 +452,38 @@ theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {
     · obtain ⟨-, -, rfl, -⟩ := hret; exact .inl rfl
     · exact .inr hret
 
+/-- A successful application of a non-scalar word starts from a live
+closure. -/
+theorem Apply.closure_of_ok {S : CodeSpecs} {E : RuntimeEnv} {f : Nat} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {out : Nat × AllocView × ByteReader} (hp : ¬ IsScalar f)
+    (h : Apply S E f args V rd (.ok out)) : (V.heap f).isSome := by
+  obtain ⟨-, h⟩ := h
+  simp only [ApplyAux] at h
+  rw [ite_eq_right_of_eq_false _ _ (eq_false hp)] at h
+  obtain ⟨hdr, fn, ar, fixed, ho, -⟩ := h
+  simp [ho]
+
 /-- Over-application of two arguments to a closure missing one, whose
 code returns a function value (`LeanRepr.ofCode`): `lean_apply_2(f, a,
 b)` (`apply_oversat`), on a closure representing `g : α → β → γ` this
 way and tagged scalars representing `x` and `y`, returns the
-representation of `g x y`, unless `f` was shared and its drop after the
-call freed the closure the code returned. That case is not excluded by
-the code's spec (`Accepts1` and `Computes1` constrain neither what the
-code does to `f` nor what the returned closure is reachable from). -/
+representation of `g x y`, whatever `f`'s count. A shared `f` is dropped
+after the call, which could free the closure the code returned (the
+code's spec does not exclude it); a successful application of that
+closure shows it was not freed. -/
 theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a b r : Nat} {g : α → β → γ}
     {x : α} {y : β} (hf : @IsFun α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
     (hx : LeanRepr.Dom x) (hy : LeanRepr.Dom y) (ha : ScalarArg x a) (hb : ScalarArg y b)
-    (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) :
-    LeanRepr.boxed V'.heap (g x y) r ∨
-      ∃ w V₂ rd₂ V₃ rd₃, IsFun S V₂.heap w (g x) ∧ DecRef f V₂ rd₂ (.ok (V₃, rd₃)) ∧
-        V₃.heap w = none := by
+    (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x y) r := by
   obtain ⟨w, V₂, rd₂, V₃, rd₃, hw, hrel, happ⟩ :=
     @apply_over1 α (β → γ) _ (LeanRepr.ofCode S) S E V rd f a [b] g x _ hf hx ha (by simp) h
   have hw : IsFun S V₂.heap w (g x) := hw
-  have hfin : IsFun S V₃.heap w (g x) → LeanRepr.boxed V'.heap (g x y) r :=
-    fun hw₃ => apply1_scalar hw₃ hy hb happ
-  rcases hrel with he | hdec
-  · exact .inl (hfin (by rw [he]; exact hw))
-  · cases hl : V₃.heap w with
-    | none => exact .inr ⟨w, V₂, rd₂, V₃, rd₃, hw, hdec, hl⟩
-    | some _ =>
-      exact .inl (hfin (IsFun.of_sameShape (DropBy.sameShape_of_live hdec (by simp [hl])) hw))
-
-/-- `apply_over2_correct` for an exclusive closure: the result
-represents `g x y`. -/
-theorem apply_over2_exclusive {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
-    {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a b r : Nat} {g : α → β → γ}
-    {x : α} {y : β} (hf : @IsFun α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
-    (hx : LeanRepr.Dom x) (hy : LeanRepr.Dom y) (ha : ScalarArg x a) (hb : ScalarArg y b)
-    (hex : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → hdr.rc = 1)
-    (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x y) r := by
-  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, -, hs, -, hcomp⟩ := id hf
-  obtain ⟨spec', hs', n, V₀, rd₀, -, -, hpost⟩ := Apply.over_one ho hp.not_isScalar (by simp) h
-  rw [hs] at hs'; cases hs'
-  rcases hpost with ⟨-, hab⟩ | ⟨w, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
-  · cases hab
-  have hw : IsFun S V₂.heap w (g x) := hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _) hpost
-  have hrc := hex _ _ _ _ ho
-  have : V₃.heap = V₂.heap := by
-    simp only [OverReturn, List.length_cons, List.length_nil, hrc, ↓reduceIte] at hret
-    split at hret
-    · rw [hret.1]
-    · obtain ⟨-, -, rfl, -⟩ := hret; rfl
-  exact apply1_scalar (by rw [this]; exact hw) hy hb happ
+  have hw₃ : IsFun S V₃.heap w (g x) := by
+    rcases hrel with he | hdec
+    · rw [he]; exact hw
+    · exact IsFun.of_sameShape
+        (DropBy.sameShape_of_live hdec (Apply.closure_of_ok hw.not_isScalar happ)) hw
+  exact apply1_scalar hw₃ hy hb happ
 
 end LeanObjectModel

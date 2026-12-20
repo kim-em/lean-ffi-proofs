@@ -646,10 +646,13 @@ mutate("applyrefree", "apply n ovm 11 0 1 12 ", field(8, lambda p: p.replace("r.
 # Applications with tagged-scalar captures, in one or two steps: the
 # second step's arguments reordered after the first's, an
 # under-application's closure of another code, the closure fix_args
-# built not freed by the step that saturates it
+# built not freed by the step that saturates it, or another block freed
+# in its place, and two distinct captures swapped
 mutate("apchainargs", "apchain k rec3 3 1 1 1 1 ", field(8, lambda p: p.replace(".s1.s203", ".s203.s1")))
 mutate("apchainres", "apchain k rec3 3 0 1 1 1 ", field(11, lambda p: p.replace("crec3", "crec2")))
 mutate("apchainfree", "apchain k rec3 3 1 1 1 1 ", field(9, lambda p: p.split(",")[0]))
+mutate("apchainother", "apchain k rec3 3 1 1 1 1 ", field(9, lambda p: p.replace(",1.", ",?.")))
+mutate("apchaincap", "apchain k rec3 3 2 1 1 0 ", field(8, lambda p: p.replace(".s1.s103.", ".s103.s1.")))
 # Milestone 3: mi_malloc returning an unaligned block, a block over a
 # live one (the 7-byte request at the 1-byte one's address), a null
 # return that changed the frame, a call that freed, a zero-size block
@@ -786,7 +789,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     gcdwrongshare thunkmtinc gcdwrongvalue cstrshort gcdaliasvalue \
     decshort omuldigit divxfloor divxfree idivx powmod7 powmod0 log2 tzbig tzint sizebig hashsmall \
     nonneg btoint inttoint tointrc tonatdrop tonatfree tonatnew deckeep decnone decfield \
-    apchainargs apchainres apchainfree; do
+    apchainargs apchainres apchainfree apchainother apchaincap; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

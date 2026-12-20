@@ -111,7 +111,7 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 6264 records,
+    - the contract fixtures, which pass (`contractcheck`, 6268 records,
       with mutation self-tests). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
@@ -297,12 +297,14 @@ and its exit are on main.
         spec's domain, and the result is that of applying what it
         returned to the rest. `apply_over2_correct`, for a closure
         representing `g : α → β → γ` as a closure missing one argument
-        whose code returns an `IsFun` closure: the result represents
-        `g x y`, unless the closure was shared and its drop after the
-        call freed the closure the code returned. The callee-effect
-        assumption is `IsFun`'s (`Accepts1`, `Computes1`), which does
-        not exclude that case; `apply_over2_exclusive` has no such case;
-      - contract fixtures: 38 applications with tagged-scalar captures
+        whose code returns an `IsFun` closure: a successful result
+        represents `g x y`. The callee-effect assumption is `IsFun`'s
+        (`Accepts1`, `Computes1`). It does not exclude that a shared
+        closure's drop after the call frees the closure the code
+        returned, so it does not show that a shared call succeeds (no
+        progress statement is made for any arity); a successful one
+        shows that the returned closure survived;
+      - contract fixtures: 42 applications with tagged-scalar captures
         and arguments, the first of each `lean_box(0)`, in one step or
         two (an under-application followed by saturation,
         over-application, through `lean_apply_m` too, or another

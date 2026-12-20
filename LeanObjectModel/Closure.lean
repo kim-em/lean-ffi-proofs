@@ -251,11 +251,14 @@ than `args` (`fix_args`, apply.cpp:14-38), which runs no code: the
 invocation owns `f` and a reference for each occurrence of a word among
 `f` and the arguments (the arguments' references move to the new
 closure), every non-scalar argument is a live object, and `f`'s release
-is within its domain (`DropPre`, as for `ApplyPre`). -/
+is within its domain (`DropPre`, as for `ApplyPre`). The arity check
+adds `m_num_fixed` and the argument count as C `unsigned`s, so their sum
+is below `2 ^ 32`. -/
 def ApplyUnderPre (ext own : Nat → Nat) (f : Nat) (args : List Nat) (V : AllocView) : Prop :=
   args ≠ [] ∧ OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
     (∀ a ∈ args, ¬ IsScalar a → (V.heap a).isSome) ∧ DropPre ext own f V ∧
-    ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length + args.length < ar
+    ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length + args.length < ar ∧
+      fixed.length + args.length < 2 ^ 32
 
 /-- The domain of `lean_apply_n(f, args)` for a closure that takes fewer
 than `args`, `k` of them, compositionally: the ownership, liveness and
@@ -266,13 +269,14 @@ from there, `Rest g V₂ rd₂` holds. `Rest` is the caller's: the domain of
 what follows the return (for `apply_oversat`, `f`'s release after the
 call; then the application of `g` to the remaining arguments), which
 depends on what the code did to the heap, so it is not derived here from
-the code's spec. -/
+the code's spec. As for `ApplyUnderPre`, the sum of `m_num_fixed` and
+the argument count is below `2 ^ 32`. -/
 def ApplyOverPre (S : CodeSpecs) (Rest : Nat → AllocView → ByteReader → Prop) (ext own : Nat → Nat)
     (f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
     (∀ a ∈ args, ¬ IsScalar a → (V.heap a).isSome) ∧ DropPre ext own f V ∧
     ∃ hdr fn ar fixed spec, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length < ar ∧
-      ar < fixed.length + args.length ∧ S fn = some spec ∧
+      ar < fixed.length + args.length ∧ fixed.length + args.length < 2 ^ 32 ∧ S fn = some spec ∧
       ∀ n V₀ rd₀, OverCall (decide (Layout.closureMaxArgs < args.length)) f hdr fn ar fixed n V rd V₀ rd₀ →
         spec.Pre (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ ∧
         ∀ g V₂ rd₂, spec.Post (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ (.ok (g, V₂, rd₂)) →
