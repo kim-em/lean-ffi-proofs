@@ -308,9 +308,21 @@ This is the package that was `core`.
   modelled heap and outside the guarantee.
 
   Only the toolchain's mimalloc build (`LEAN_MIMALLOC`) is modelled, and
-  the fixtures use it. (The process ends a spec permits, `LeanFnSpec`'s
-  `ends`, and the two shapes of an out-of-memory end moved with the
-  statement.)
+  the fixtures use it. The contracts give an allocation's failure in one
+  of two shapes:
+  - a terminal response of a trusted allocating runtime call: the
+    pinned `lean_alloc_object`, the copy helpers that allocate inside,
+    and from milestone 5 the allocating big-number operations
+    (`lean_nat_big_add` allocates its result `ByteArray`)
+    panic within the pending call and never return, so the process end
+    is that call's own response, and those contracts list it;
+  - a visible failure followed by an explicit panic: `mi_malloc`
+    returns null, and the code then calls the out-of-memory panic.
+
+  The allocator contracts give their failure responses as distinct
+  responses. (The process ends a spec permits, `LeanFnSpec`'s `ends`,
+  and how the trace carries these responses to `CallInTotal` and
+  `toImage` moved with the statement.)
 
   | Function | Contract | Phase |
   |---|---|---|

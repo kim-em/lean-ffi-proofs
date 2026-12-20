@@ -6,19 +6,18 @@
 # cannot list or scan the sources.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
-# NUL-delimited, so that paths are literal (no `core.quotePath` quoting).
-git ls-files -z --cached --others --exclude-standard '*.lean' > /dev/null ||
+# NUL-delimited, so that paths are literal (no `core.quotePath` quoting),
+# and listed once, into a file, so that a failed listing fails the audit.
+lst=$(mktemp -p /var/tmp audit-list.XXXXXX); trap 'rm -f "$lst"' EXIT
+git ls-files -z --cached --others --exclude-standard '*.lean' > "$lst" ||
   { echo "audit: cannot list the sources"; exit 2; }
 # The package's sources, outside the audit probe (the untrusted
 # `deriving LeanRepr` handler in derive/ included); the checking tools in
-# tools/ get the header check only.
-# Byte-wise (`LC_ALL=C`): in a UTF-8 locale, grep would take a path with
-# an invalid UTF-8 byte for binary and drop it, and sort could merge two
-# distinct paths.
-mapfile -d '' -t files < <(git ls-files -z --cached --others --exclude-standard '*.lean' |
-  LC_ALL=C grep -zv '^probe/' | LC_ALL=C grep -zv '^tools/' | LC_ALL=C sort -zu)
-mapfile -d '' -t tools < <(git ls-files -z --cached --others --exclude-standard '*.lean' |
-  LC_ALL=C grep -zE '^tools/' | LC_ALL=C sort -zu)
+# tools/ get the header check only. Byte-wise (`LC_ALL=C`): in a UTF-8
+# locale, grep would take a path with an invalid UTF-8 byte for binary
+# and drop it, and sort could merge two distinct paths.
+mapfile -d '' -t files < <(LC_ALL=C grep -zv '^probe/' "$lst" | LC_ALL=C grep -zv '^tools/' | LC_ALL=C sort -zu)
+mapfile -d '' -t tools < <(LC_ALL=C grep -zE '^tools/' "$lst" | LC_ALL=C sort -zu)
 [ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean sources found"; exit 2; }
 python3 -I scripts/audit_source.py "${files[@]}"
 if [ "${#tools[@]}" -gt 0 ]; then python3 -I scripts/audit_source.py --header-only "${tools[@]}"; fi

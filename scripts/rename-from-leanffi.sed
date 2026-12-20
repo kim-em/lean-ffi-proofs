@@ -6,7 +6,7 @@
 # expression script (`sed -E`, GNU or BSD sed). Apply it to every
 # tracked file that mentions the old names, for example
 #
-#   files() { git grep -Ilz "$@" -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed'; }
+#   files() { git grep --no-color -Ilz "$@" -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed'; }
 #   { files; files --untracked; } | LC_ALL=C sort -zu |
 #     xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f /PATH/TO/rename-from-leanffi.sed --
 #
@@ -15,7 +15,7 @@
 #   { files; files --untracked; } | LC_ALL=C sort -zu |
 #     xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f /PATH/TO/rename-from-leanffi.sed --
 #
-# (`-I` skips binary files; the plain `git grep` lists every tracked
+# (`-I` skips binary files, `--no-color` keeps escapes out of the names; the plain `git grep` lists every tracked
 # file, ignore rules notwithstanding, and `--untracked` adds untracked
 # files, such as locally generated Lake manifests, that are not ignored;
 # pass ignored untracked ones explicitly; the pathspec keeps a copy of
@@ -97,8 +97,8 @@
 # since one character between two occurrences can serve as the boundary
 # of only one of them per pass. Longest names first, so that the
 # prefixes do not rewrite them.
-s#(^|[^[:alnum:]_])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
-s#(^|[^[:alnum:]_])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
+s#(^|[][[:space:]/'"`=:({,;]|:-)\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
+s#(^|[][[:space:]/'"`=:({,;]|:-)\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelTests\2/g
