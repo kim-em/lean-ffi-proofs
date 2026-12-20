@@ -13,9 +13,9 @@ git ls-files -z --cached --others --exclude-standard '*.lean' > /dev/null ||
 # `deriving LeanRepr` handler in derive/ included); the checking tools in
 # tools/ get the header check only.
 mapfile -d '' -t files < <(git ls-files -z --cached --others --exclude-standard '*.lean' |
-  grep -zv '^probe/' | grep -zv '^tools/' | sort -zu)
+  grep -zv '^probe/' | grep -zv '^tools/' | LC_ALL=C sort -zu)
 mapfile -d '' -t tools < <(git ls-files -z --cached --others --exclude-standard '*.lean' |
-  grep -zE '^tools/' | sort -zu)
+  grep -zE '^tools/' | LC_ALL=C sort -zu)
 [ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean sources found"; exit 2; }
 python3 -I scripts/audit_source.py "${files[@]}"
 if [ "${#tools[@]}" -gt 0 ]; then python3 -I scripts/audit_source.py --header-only "${tools[@]}"; fi

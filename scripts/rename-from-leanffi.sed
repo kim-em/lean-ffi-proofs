@@ -7,12 +7,12 @@
 # tracked file that mentions the old names, for example
 #
 #   files() { git grep -Ilz "$@" -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed'; }
-#   { files; files --untracked; } | sort -zu |
+#   { files; files --untracked; } | LC_ALL=C sort -zu |
 #     xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f /PATH/TO/rename-from-leanffi.sed --
 #
 # with GNU sed, or with BSD sed (macOS), whose `-i` takes a suffix:
 #
-#   { files; files --untracked; } | sort -zu |
+#   { files; files --untracked; } | LC_ALL=C sort -zu |
 #     xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f /PATH/TO/rename-from-leanffi.sed --
 #
 # (`-I` skips binary files; the plain `git grep` lists every tracked
@@ -64,6 +64,11 @@
 #   says `leanffi_core` fails with an unknown package. A workspace that
 #   inherits the dependency but whose manifest has no entry for it yet,
 #   or has no manifest, takes a plain `lake update` instead.
+# - Documentation that records the pin: the old repository, revision
+#   and `core/` subdirectory (in asm_extern, the pin table of
+#   `DEPENDENCIES.md`, which its trust manual,
+#   `manual/Manual/Trust.lean`, points to). The script renames only the
+#   package name there.
 # - Other paths into the dependency's checkout under `core/` (beyond the
 #   `.lake/packages/leanffi_core/core` prefix above, which is rewritten
 #   only where `core` is followed by `/`, the end of the line, a space, a
@@ -80,10 +85,12 @@
 #
 # Each rule matches a name between characters that cannot continue a
 # Lean identifier (letters, digits, `_`, `'`, `!`, `?`, and the
-# subscripts Lean allows). It runs twice,
+# subscripts Lean allows); the checkout-path rule, first, matches between
+# path boundaries. Each runs twice,
 # since one character between two occurrences can serve as the boundary
 # of only one of them per pass. Longest names first, so that the
 # prefixes do not rewrite them.
+s#(^|[^[:alnum:]_])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
 s#(^|[^[:alnum:]_])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:])#\1.lake/packages/lean_object_model\2#g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
