@@ -774,6 +774,12 @@ def decfield(p):
     a, cb, f = p.split(":", 2)
     return ":".join([a, cb[:16] + "d307" + cb[20:], "s7d3"])
 mutate("decfield", "own dec 315f303030 2 ", field(4, decfield))
+# Markings: lean_mark_mt walking past a shared child, a count at
+# -LEAN_RC_STICKY_DROP negated instead of frozen, and lean_mark_persistent
+# walking past a persistent child
+mutate("markstop", "mark mt c.1.0.n1,c.-3.0.n2,", field(3, lambda p: p.replace("2.1", "2.-1")))
+mutate("markfreeze", "mark mt c.1610612736.", field(3, lambda p: p.replace("0.-1879048192", "0.-1610612736")))
+mutate("markper", "mark per c.1.0.n1.n2.n3,", field(3, lambda p: p.replace("5.1", "5.0")))
 PY
 # (the sticky-band mutations delete or rewrite the records the sticky
 # coverage checks require, and cstrshort and decshort delete the long numerals':
@@ -791,7 +797,8 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     gcdwrongshare thunkmtinc gcdwrongvalue cstrshort gcdaliasvalue \
     decshort omuldigit divxfloor divxfree idivx powmod7 powmod0 log2 tzbig tzint sizebig hashsmall \
     nonneg btoint inttoint tointrc tonatdrop tonatfree tonatnew deckeep decnone decfield \
-    apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew; do
+    apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew \
+    markstop markfreeze markper; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

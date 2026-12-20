@@ -25,3 +25,4 @@ import LeanObjectModelTests.Closure
 import LeanObjectModelTests.Force
 import LeanObjectModelTests.Tokens
 import LeanObjectModelTests.GlobalInv
+import LeanObjectModelTests.Mark

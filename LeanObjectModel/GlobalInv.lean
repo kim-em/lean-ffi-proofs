@@ -64,7 +64,8 @@ be read, and a pending drop could make it readable again), and, once
 the count has frozen, every later commit leaves it at or below
 `LEAN_RC_STICKY_DROP` (above it, a reference a skipped increment
 acquired would be uncounted on a tracked count, and its final drop could free a
-held object). And `Interference.lean`'s `Footprint` follows physical slots,
+held object); `Headroom.lean` states it over the ledger (`Headroom`) and
+derives these hypotheses from it. And `Interference.lean`'s `Footprint` follows physical slots,
 `stale` ones included: combining it with this invariant needs protected
 reachability through owning edges only, not done here.
 
@@ -85,10 +86,11 @@ two slots and needs a `stale` entry for the extra one, are instances of
 the deletion loop (`GlobalCount.releaseEdge`), a free
 (`GlobalCount.free`), an allocation; and the sequential contracts as
 whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
-`GlobalInv.decRef`). Not covered: `lean_mark_mt` and
-`lean_mark_persistent`, which reset counts (a single-threaded count
-past `-LEAN_RC_STICKY_DROP` becomes `LEAN_RC_STICKY`) and are excluded
-from the premise until their contracts are written; an entry state
+`GlobalInv.decRef`); the marking helpers are steps too
+(`GlobalInv.markMt`, `GlobalInv.markPersistent`, `Mark.lean`). Not
+covered: `lean_mark_mt` outside its domain, which resets counts (a
+single-threaded count of `-LEAN_RC_STICKY_DROP` or more becomes
+`LEAN_RC_STICKY`) and is excluded from the premise; an entry state
 whose counts carry an unaccounted marking reset (an object marked at
 exactly `-LEAN_RC_STICKY_DROP` references reads `LEAN_RC_STICKY`) is
 outside the guarantee. On a view, `GlobalInv` also needs the

@@ -14,7 +14,8 @@ the classification of counts, `refCount`, and the runs (`Op`, `run`,
 (leanprover/lean4 at 98f26184b4, identical to v4.38.0-rc1's, whose
 `lean.h` RC code it models). The `#guard`s check that `LeanObjectModel.incRefN` and
 `LeanObjectModel.decRef` agree with them on every count near a threshold and
-every increment near a chunk boundary.
+every increment near a chunk boundary, and `LeanObjectModel.markMtRc` with
+its `markMtRc` on the unshared counts `lean_mark_mt` marks.
 -/
 
 namespace RCModel
@@ -103,6 +104,13 @@ abbrev tracks : Option Int32 → Option Nat → Bool
   | some rc, none => isNeverFreed rc
   | some rc, some k => isNeverFreed rc || refCountNat rc == k
 
+abbrev isUnshared (rc : Int32) : Bool := rc > 0 || rc ≤ LEAN_RC_STUCK_ST
+
+abbrev markMtRc (rc : Int32) : Int32 :=
+  if isUnshared rc then
+    if rc < 0 || -rc ≤ LEAN_RC_STICKY_DROP then LEAN_RC_STICKY else -rc
+  else rc
+
 end RCModel
 
 namespace RCModelTest
@@ -131,6 +139,16 @@ def coldAgrees (rc : Int32) : Bool :=
   rc == 1 || LeanObjectModel.decRefCold rc.toInt == (RCModel.decRefCold rc).map Int32.toInt
 
 #guard counts.all coldAgrees
+
+/-- `lean_mark_mt`'s count (`LeanObjectModel.markMtRc`, on the unshared
+counts it marks) and its test (`LeanObjectModel.isUnshared`). -/
+def markAgrees (rc : Int32) : Bool :=
+  LeanObjectModel.isUnshared rc.toInt == RCModel.isUnshared rc &&
+    (!RCModel.isUnshared rc || LeanObjectModel.markMtRc rc.toInt == (RCModel.markMtRc rc).toInt)
+
+#guard counts.all markAgrees
+#guard (counts ++ [Int32.ofInt (-(-2 ^ 31 + 0x20000000)), Int32.ofInt (-(-2 ^ 31 + 0x20000000) - 1)]).all
+  markAgrees
 
 end RCModelTest
 

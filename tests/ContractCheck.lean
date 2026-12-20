@@ -17,7 +17,8 @@ word against `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and
 `FreeObject`; and copies against `CopySarray`, `CopyString`,
 `CopyExpandArray` and the `ensure_exclusive` contracts; and the
 big-number calls (milestone 5) against `BigResult` (`NatResultFrom`,
-`IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`, and
+`IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`; and
+the marking helpers (milestone 5) against `MarkMt` and `MarkPersistent`, and
 the other entry points of `LeanObjectModel.BigNumOps` (a decimal string
 against `StringResult`); and thunk forcing and `lean_io_wait` against
 `ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`).
@@ -235,6 +236,46 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
   if let some e := checkAccounting s!"del {call}" live live' one (fun _ => 0) one (fun _ => 0) F then
     return some e
   return none
+
+/-- The objects a marking from `r` marks (`MarkReach`), by rounds that
+add every unlisted object a listed one refers to whose count `P`
+accepts, from `M`, for at most `fuel` rounds. -/
+def markClosure (P : Int → Bool) (H : LeanHeap) : Nat → List Nat → List Nat
+  | 0, M => M
+  | fuel + 1, M =>
+    let new := ((M.flatMap fun c => ((H c).map (·.2.refs)).getD []).filter fun b =>
+      (H b).any (P ·.1.rc) && !M.contains b).eraseDups
+    if new.isEmpty then M else markClosure P H fuel (M ++ new)
+
+/-- Check a `mark` record against `MarkMt` (CALL `mt`) or
+`MarkPersistent` (`per`) of node 0: the marked list computed by
+`markClosure` must be a `MarkSet` (no duplicates, the root when it
+passes, closed under references), its pushes must fit the inline
+worklist (`MarkFits`, the domain), and each node's count after the call
+must be `markMtRc` (or 0) of its count when marked, else unchanged. -/
+def checkMark (call : String) (nodes : List Obj) (after : List (Nat × Int)) : Option String := Id.run do
+  let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  let r := nodeAddr 0
+  let some (P, f) := (if call == "mt" then some (isUnshared, markMtRc)
+    else if call == "per" then some (hasRc, fun _ => 0) else none) | return some s!"mark {call}?"
+  let M := markClosure P H (nodes.length + 1) (if (H r).any (P ·.1.rc) then [r] else [])
+  unless M.Nodup do return some "mark: a node marked twice"
+  for c in M do
+    let some o := H c | return some "mark: marked a non-node"
+    unless P o.1.rc do return some "mark: marked a count the traversal skips"
+    for b in o.2.refs do
+      if (H b).any (P ·.1.rc) && !M.contains b then
+        return some s!"mark: the marked list is not closed at node {b / 4096 - 1}"
+  let pushes := (M.map fun c => ((H c).map fun o => o.2.markPushes).getD 0).sum
+  unless 1 + pushes ≤ markWorklistInline do
+    return some s!"mark: {1 + pushes} pushes, outside MarkPre's inline worklist"
+  for i in List.range nodes.length do
+    let some o := nodes[i]? | return some "mark: bad node"
+    let want := if M.contains (nodeAddr i) then f o.1.rc else o.1.rc
+    let got := (after.find? (·.1 == i)).map (·.2)
+    unless got == some want do return some s!"mark {call}: node {i} count {got}, model {want}"
+  return none
+
 
 /-- Check the argument's fate after a copy: the drop `lean_dec` of a
 count `rc` (`DecRef`): freed with its size, or its new count. -/
@@ -1373,6 +1414,13 @@ def checkLine (line : String) : Option String :=
     | some rc, some other, some cap0, some elems, some ercs =>
       checkCArray call rc other cap0 (exp == "1") elems fresh res same frees inrc ercs before after
     | _, _, _, _, _ => some s!"bad line {line}"
+  | ["mark", call, nodes, after] =>
+    match parseList nodes parseNode,
+      parseList after fun s => match s.splitOn "." with
+        | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
+        | _ => none with
+    | some nodes, some after => checkMark call nodes after
+    | _, _ => some s!"bad line {line}"
   | ["fobj", k, n, frees] =>
     match hexVal n, parseList frees parseFree with
     | some n, some [(0, sz)] =>
@@ -1447,6 +1495,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apchain", 44), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
+      ("mark", 14),
       ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
@@ -1622,6 +1671,14 @@ def coverage (lines : List String) : List String := Id.run do
       bad := bad ++ [s!"no rcrun step {p}"]
   unless lines.any (·.startsWith "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ") do
     bad := bad ++ ["no rcrun record of a cycle"]
+  -- markings through both helpers: lean_mark_mt stopping at a shared and
+  -- at a persistent child, freezing a large and an overflowed count, and
+  -- on a shared root; lean_mark_persistent through a multi-threaded child
+  -- and on a persistent root
+  for p in ["mark mt c.1.0.n1.n2.s5,", "mark mt c.1.0.n1,c.-3.0.n2,", "mark mt c.1.0.n1,c.0.0.n2,",
+      s!"mark mt c.{-Layout.rcStickyDrop}.", s!"mark mt c.{Layout.rcStuckSt}.", "mark mt c.-2.",
+      "mark per c.1.0.n1.n2.n3,c.-2.", "mark per c.0."] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad
