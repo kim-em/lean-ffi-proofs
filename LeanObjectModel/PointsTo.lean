@@ -25,7 +25,8 @@ it is `BoxedBytes`. The type is that of `x`, so `p ⇝[view] (b : ByteArray)`
 is the `p ⇝ v : α` of PLAN.md.
 
 Like `EncodesView`, it reads only the footprints of the objects reached
-from `p` (`Obj.footprint`): no header, `m_rc`, `m_capacity` or NUL.
+from `p` (`Obj.footprint`): of the header only a constructor's tag byte
+`m_tag`; no `m_rc`, no other header byte, no `m_capacity` or NUL.
 
 - **Read lemmas**, over the value: `ValueAt.byteArray_size`,
   `ValueAt.byteArray_get`, `ValueAt.string_size`, `ValueAt.string_length`,
@@ -438,6 +439,14 @@ theorem ValueAt.box_word {α : Type} [LeanRepr α] {x : α} {v : Nat}
     ObjAddrOK p 16 ∧ WordAt view (p + Layout.ctorObjsOff) v :=
   let ⟨H, hV, h⟩ := h; BoxedBytes.word_footprintView hV .self (hb H h)
 
+/-- A box's tag byte, at `p + 7`, is 0. -/
+theorem ValueAt.box_tag {α : Type} [LeanRepr α] {x : α} {bs : List UInt8}
+    (hb : ∀ H, LeanRepr.boxed H x p → BoxedBytes H p bs) (h : p ⇝[view] x) :
+    view (p + Layout.offTag) = some 0 := by
+  obtain ⟨H, hV, h⟩ := h
+  obtain ⟨-, hdr, hH, ht, -⟩ := hb H h
+  simpa [ht] using hV.ctor_tag .self hH
+
 variable {x : UInt64}
 
 /-- A boxed `UInt64` is a 16-byte object: `p` is nonzero, 8-aligned, and
@@ -449,6 +458,10 @@ theorem ValueAt.uint64_addr (h : p ⇝[view] x) : ObjAddrOK p 16 :=
 @[simp] theorem ValueAt.uint64_payload (h : p ⇝[view] x) :
     WordAt view (p + Layout.ctorObjsOff) x.toNat :=
   (h.box_word fun _ h => h).2
+
+/-- The box's tag byte, at `p + 7`, is 0. -/
+theorem ValueAt.uint64_tag (h : p ⇝[view] x) : view (p + Layout.offTag) = some 0 :=
+  h.box_tag fun _ h => h
 
 /-- Any word read at `p + 8` is the value. -/
 theorem ValueAt.uint64_of_word (h : p ⇝[view] x) {n : Nat}
@@ -485,6 +498,11 @@ theorem ValueAt.float_addr {x : Float} (h : p ⇝[view] x) : ObjAddrOK p 16 :=
 theorem ValueAt.float_payload {x : Float} (h : p ⇝[view] x) :
     ∃ bits : UInt64, Float.ofBits bits = x ∧ WordAt view (p + Layout.ctorObjsOff) bits.toNat :=
   let ⟨_, hV, bits, hx, hb⟩ := h; ⟨bits, hx, (BoxedBytes.word_footprintView hV .self hb).2⟩
+
+/-- The box's tag byte, at `p + 7`, is 0. -/
+theorem ValueAt.float_tag {x : Float} (h : p ⇝[view] x) : view (p + Layout.offTag) = some 0 := by
+  obtain ⟨H, hV, bits, -, -, hdr, hH, ht, -⟩ := h
+  simpa [ht] using hV.ctor_tag .self hH
 
 /-- Any word read at `p + 8` decodes to the value. -/
 theorem ValueAt.float_of_word {x : Float} (h : p ⇝[view] x) {n : Nat}
@@ -648,7 +666,8 @@ theorem ValueAt.arrayUInt64_ofView {xs : Array UInt64} (ws : List Nat) (hl : ws.
     (hsz : WordAt view (p + Layout.offSize) xs.size)
     (hws : WordsAt view (p + Layout.arrayDataOff) ws)
     (hbox : ∀ i (hw : i < ws.length) (hx : i < xs.size),
-      ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat)
+      ObjAddrOK ws[i] 16 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+        WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat)
     (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
       ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
     (hdisA : ∀ i (hi : i < ws.length),
@@ -663,7 +682,8 @@ theorem ValueAt.arrayFloat_ofView {xs : Array Float} (ws : List Nat) (bits : Lis
     (hsz : WordAt view (p + Layout.offSize) xs.size)
     (hws : WordsAt view (p + Layout.arrayDataOff) ws)
     (hbox : ∀ i (hw : i < ws.length) (hb : i < bits.length),
-      ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) bits[i].toNat)
+      ObjAddrOK ws[i] 16 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+        WordAt view (ws[i] + Layout.ctorObjsOff) bits[i].toNat)
     (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
       ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
     (hdisA : ∀ i (hi : i < ws.length),
@@ -693,10 +713,10 @@ theorem ValueAt.arrayEmpty_ofView {α : Type} [LeanRepr α]
   IsArray.ofView_empty hok hsz
 
 set_option linter.unusedSimpArgs false in
-/-- A view holding a box's payload word `v` at `p + 8` sees a heap
-holding that box at `p`. -/
+/-- A view holding a box's tag byte (0) at `p + 7` and payload word `v`
+at `p + 8` sees a heap holding that box at `p`. -/
 theorem boxedBytes_ofView {v : Nat} (hok : ObjAddrOK p 16)
-    (hw : WordAt view (p + Layout.ctorObjsOff) v) :
+    (ht : view (p + Layout.offTag) = some 0) (hw : WordAt view (p + Layout.ctorObjsOff) v) :
     ∃ H, EncodesView H (· = p) view ∧ BoxedBytes H p (leBytes 8 v) := by
   have hbWF : (boxObj v).WF ∧ (boxObj v).extent = 16 := by
     simp [boxObj, Obj.WF, Obj.extent, ObjBody.fields, align8, Layout.ctorObjsOff, Layout.intMin,
@@ -711,24 +731,26 @@ theorem boxedBytes_ofView {v : Nat} (hok : ObjAddrOK p 16)
   · simp
   · simp only [List.mem_singleton, forall_eq]
     intro _
-    simp only [FootAt, boxObj, Obj.footprint, List.mem_singleton, forall_eq, wordBytes,
-      List.flatMap_nil, List.nil_append]
-    exact hw
+    simp only [FootAt, boxObj, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
+      forall_eq_or_imp, forall_eq, wordBytes, List.flatMap_nil, List.nil_append]
+    exact ⟨byteAt_single ht, hw⟩
   · exact ⟨⟨hok'.1, hok'.2.1, by omega⟩, (boxObj v).1, by simp [LeanHeap.ofList, List.lookup, boxObj],
       rfl, rfl⟩
 
-/-- A view holding a `UInt64` at `p + 8`, with `p` a 16-byte object
-address, holds the box. -/
+/-- A view holding a `UInt64` at `p + 8`, and the box's tag byte 0 at
+`p + 7`, with `p` a 16-byte object address, holds the box. -/
 theorem ValueAt.uint64_ofView {x : UInt64} (hok : ObjAddrOK p 16)
+    (ht : view (p + Layout.offTag) = some 0)
     (hw : WordAt view (p + Layout.ctorObjsOff) x.toNat) : p ⇝[view] x :=
-  boxedBytes_ofView hok hw
+  boxedBytes_ofView hok ht hw
 
-/-- A view holding a binary64 encoding of a `Float` at `p + 8`, with `p`
-a 16-byte object address, holds the box. -/
+/-- A view holding a binary64 encoding of a `Float` at `p + 8`, and the
+box's tag byte 0 at `p + 7`, with `p` a 16-byte object address, holds
+the box. -/
 theorem ValueAt.float_ofView {x : Float} (bits : UInt64) (hx : Float.ofBits bits = x)
-    (hok : ObjAddrOK p 16) (hw : WordAt view (p + Layout.ctorObjsOff) bits.toNat) :
-    p ⇝[view] x :=
-  let ⟨H, hV, hb⟩ := boxedBytes_ofView hok hw; ⟨H, hV, bits, hx, hb⟩
+    (hok : ObjAddrOK p 16) (ht : view (p + Layout.offTag) = some 0)
+    (hw : WordAt view (p + Layout.ctorObjsOff) bits.toNat) : p ⇝[view] x :=
+  let ⟨H, hV, hb⟩ := boxedBytes_ofView hok ht hw; ⟨H, hV, bits, hx, hb⟩
 
 end Converse
 

@@ -61,10 +61,11 @@ captures are not followed either.
   `IsString.unique` and `IsArray.unique` for element types with
   `LeanRepr.ViewUnique` (`UInt8` ... `UInt64`, `Float`, `ByteArray`,
   `FloatArray`, `String`, and arrays of these): the value at an address
-  is determined by the footprint, in any heap. Not every representation
-  is: no header byte is in a footprint, so a constructor's tag is not,
-  and `.inl 7` and `.inr 7 : Sum UInt8 UInt8` can have the same
-  footprint in two heaps.
+  is determined by the footprint, in any heap. It is not proved for
+  constructor types: a constructor's tag byte is in its footprint, so
+  `.inl 7` and `.inr 7 : Sum UInt8 UInt8` have different footprints, but
+  `m_other` and the object's size are in none, which a type-generic
+  statement would need.
 - **Converse.** `encodesView_ofList_iff`, for a finite heap, and its
   decidable sufficient form `EncodesViewList.toView`, which reads only
   the view's footprints (the reader that encodes the heap is built,
@@ -89,11 +90,13 @@ under the ownership discipline of the module docstring.
 - A scalar array: `m_size`, and its data.
 - A string: `m_size`, `m_length` and the UTF-8 bytes, not the NUL.
 - An array: `m_size`, and its element words.
-- A constructor object: its object fields and its scalar area, not the
-  padding after them. The fields are what a reader of a `List` or an
-  `Option` reads. A boxed `UInt64`, `USize` or `Float` (`BoxedBytes`) is
-  one, so the footprint of an array's elements includes the eight
-  payload bytes of each box.
+- A constructor object: its tag byte `m_tag` (header byte 7), its object
+  fields and its scalar area, not the padding after them. The fields are
+  what a reader of a `List` or an `Option` reads, and the tag is what a
+  reader dispatching on the constructor (`lean_obj_tag`, `lean_ptr_tag`)
+  reads. A boxed `UInt64`, `USize` or `Float` (`BoxedBytes`) is one, so
+  the footprint of an array's elements includes the tag byte (0) and the
+  eight payload bytes of each box.
 - A big number, a closure or an opaque object: nothing. A thunk's
   slots, a ref's value and a task's value change while they are shared.
   A big number's struct and a closure's fields do not, but no
@@ -101,12 +104,19 @@ under the ownership discipline of the module docstring.
   through the runtime's big-number functions, and a closure's through
   `lean_apply_*`). External objects are not encoded at all (`BodyAt`).
 
-No header byte is part of a footprint (`asm_extern` reads none): `m_rc`
-changes while an object is shared, and the representations read
-`m_tag` and `m_other` from the heap (`H`), not from bytes. Nor is an
-array's or a string's `m_capacity`. -/
+Of the header, only a constructor's `m_tag` is part of a footprint
+(decision 23 a). It is fixed while the object is shared: it is written
+at allocation and changed only by `lean_ctor_set_tag`, which the
+compiler's reset/reuse applies to an exclusive cell (lean.h:907). No other header
+byte is: not `m_rc` (bytes 0-3), which changes while an object is
+shared, so a reader of a borrowed object's footprint never reads its
+count (`asm_extern`'s soundness argument for borrowed objects rests on
+this), nor `m_cs_sz` or `m_other` (bytes 4-6), which the representations
+read from the heap (`H`), not from bytes, nor any header byte of a
+non-constructor object. Nor is an array's or a string's `m_capacity`. -/
 def Obj.footprint : Obj → List (Nat × List UInt8)
-  | (_, .ctor objs scalars) => [(Layout.ctorObjsOff, wordBytes objs ++ scalars)]
+  | (h, .ctor objs scalars) =>
+    [(Layout.offTag, [UInt8.ofNat h.tag]), (Layout.ctorObjsOff, wordBytes objs ++ scalars)]
   | (_, .array _ elems) =>
     [(Layout.offSize, leBytes 8 elems.length), (Layout.arrayDataOff, wordBytes elems)]
   | (h, .sarray _ data) =>
@@ -115,6 +125,25 @@ def Obj.footprint : Obj → List (Nat × List UInt8)
     [(Layout.offSize, leBytes 8 (data.length + 1)), (Layout.offLength, leBytes 8 length),
       (Layout.stringDataOff, data)]
   | (_, .closure ..) | (_, .sealed ..) => []
+
+/-- No footprint holds a header byte other than a constructor's `m_tag`:
+every span starts at byte 7 or later, so `m_rc` (bytes 0-3), `m_cs_sz`
+and `m_other` (bytes 4-6) are in none. -/
+theorem Obj.footprint_ge (o : Obj) : ∀ s ∈ o.footprint, Layout.offTag ≤ s.1 := by
+  obtain ⟨h, b⟩ := o
+  cases b <;> simp [Obj.footprint, Layout.offTag, Layout.ctorObjsOff, Layout.offSize,
+    Layout.arrayDataOff, Layout.sarrayDataOff, Layout.offLength, Layout.stringDataOff]
+
+/-- The only span that starts inside the header is a constructor's tag
+byte. -/
+theorem Obj.footprint_hdr (o : Obj) (s : Nat × List UInt8) (hs : s ∈ o.footprint)
+    (h : s.1 < Layout.hdrSize) :
+    s = (Layout.offTag, [UInt8.ofNat o.1.tag]) ∧ ∃ objs sc, o.2 = .ctor objs sc := by
+  obtain ⟨hd, b⟩ := o
+  cases b <;> simp only [Obj.footprint, List.mem_cons, List.not_mem_nil, or_false] at hs <;>
+    rcases hs with rfl | rfl | rfl <;>
+    simp_all [Layout.offTag, Layout.ctorObjsOff, Layout.offSize, Layout.offLength, Layout.hdrSize,
+      Layout.arrayDataOff, Layout.sarrayDataOff, Layout.stringDataOff]
 
 /-- The stable edges of a body: a constructor's object fields and an
 array's elements, which change only while the object is exclusive. Not
@@ -190,14 +219,31 @@ theorem WordAt.unique {a v v' : Nat} (h : WordAt rd a v) (h' : WordAt rd a v')
   rw [ofLeBytes_leBytes, ofLeBytes_leBytes, Nat.mod_eq_of_lt hv, Nat.mod_eq_of_lt hv'] at this
   exact this
 
+/-- A reader holding a header holds its tag byte, at `Layout.offTag`. -/
+theorem hdr_tagAt {a : Nat} {h : ObjHdr} (hh : BytesAt rd a (hdrBytes h)) :
+    BytesAt rd (a + Layout.offTag) [UInt8.ofNat h.tag] := by
+  intro i hi
+  have hl : i = 0 := by simpa using hi
+  subst hl
+  have := hh Layout.offTag (by simp [hdrBytes, rcBytes, Layout.offTag])
+  simpa [hdrBytes, rcBytes, Layout.offTag] using this
+
+/-- One byte, as `BytesAt`. -/
+theorem byteAt_single {a : Nat} {b : UInt8} (h : rd a = some b) : BytesAt rd a [b] := by
+  intro i hi
+  have hl : i = 0 := by simpa using hi
+  subst hl; simpa using h
+
 /-- An encoded object's footprint holds its bytes. -/
 theorem ObjAt.footAt {a : Nat} {o : Obj} (h : ObjAt rd a o) : FootAt rd a o := by
-  obtain ⟨-, -, -, hbody⟩ := h
+  obtain ⟨-, -, hhdr, hbody⟩ := h
   obtain ⟨hd, b⟩ := o
   intro s hs
   cases b with
   | ctor objs sc =>
-    simp only [Obj.footprint, List.mem_singleton] at hs; subst hs
+    simp only [Obj.footprint, List.mem_cons, List.not_mem_nil, or_false] at hs
+    rcases hs with rfl | rfl
+    · exact hdr_tagAt hhdr
     obtain ⟨h1, h2⟩ := hbody
     exact BytesAt.append.mpr ⟨h1, by simpa [wordBytes_length, Nat.add_assoc] using h2⟩
   | array cap elems =>
@@ -265,6 +311,13 @@ theorem Encodes.toView (hE : Encodes H rd) : EncodesView H roots rd :=
 theorem EncodesView.footAt (hV : EncodesView H roots view) {a : Nat} {o : Obj}
     (hr : H.Reaches roots a) (h : H a = some o) : FootAt view a o :=
   (encodesView_iff.mp hV).2 a o hr h
+
+/-- A reachable constructor object's tag byte (`m_tag`, header byte 7) is
+in the view: the only header byte that is (`Obj.footprint`). -/
+theorem EncodesView.ctor_tag (hV : EncodesView H roots view) {a : Nat} {hdr : ObjHdr}
+    {objs : List Nat} {sc : List UInt8} (hr : H.Reaches roots a)
+    (h : H a = some (hdr, .ctor objs sc)) : view (a + Layout.offTag) = some (UInt8.ofNat hdr.tag) := by
+  simpa using hV.footAt hr h _ (List.mem_cons_self ..) 0 (by simp)
 
 /-- Some reader encodes the heap of a view. -/
 theorem EncodesView.encodes (hV : EncodesView H roots view) : ∃ rd, Encodes H rd :=
@@ -396,7 +449,8 @@ theorem IsArray.footprintView {α : Type} [LeanRepr α] {xs : Array α}
   exact ⟨ws, hlen, hok, hlen ▸ hf.1, hf.2, fun i hw hx => ⟨hel i hw hx, hp.elem hH hw⟩⟩
 
 /-- The footprint of a box (`lean_box_uint64`, `lean_box_float`, ...):
-its payload bytes at offset 8. Its header is not part of it. -/
+its payload bytes at offset 8 (its tag byte, 0, is in it too:
+`EncodesView.ctor_tag`). -/
 theorem BoxedBytes.footprintView {w : Nat} {bs : List UInt8} (hV : EncodesView H roots view)
     (hw : H.Reaches roots w) (h : BoxedBytes H w bs) :
     ObjAddrOK w (Layout.ctorObjsOff + bs.length) ∧ BytesAt view (w + Layout.ctorObjsOff) bs := by
@@ -404,9 +458,9 @@ theorem BoxedBytes.footprintView {w : Nat} {bs : List UInt8} (hV : EncodesView H
   obtain ⟨-, hdr, hH, -, -⟩ := h
   obtain ⟨⟨h0, h8, hext⟩, -⟩ := hE.objAt hH
   have hf := hV.footAt hw hH
-  simp only [FootAt, Obj.footprint, List.mem_singleton, forall_eq, wordBytes, List.flatMap_nil,
-    List.nil_append] at hf
-  refine ⟨⟨h0, h8, ?_⟩, hf⟩
+  simp only [FootAt, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+    forall_eq, wordBytes, List.flatMap_nil, List.nil_append] at hf
+  refine ⟨⟨h0, h8, ?_⟩, hf.2⟩
   have := align8_ge (Layout.ctorObjsOff + 8 * ([] : List Nat).length + bs.length)
   simp only [Obj.extent] at hext
   simp only [List.length_nil, Nat.mul_zero, Nat.add_zero] at this hext
@@ -454,9 +508,9 @@ For the types below, the value at an address is determined by the bytes
 of its footprint: two representation facts, in two heaps, under views
 that agree on the first heap's reachable footprints, give the same
 value. `LeanRepr.ViewUnique α` says so of an element type, which
-`IsArray.unique` needs. It holds for the types proved below, not for
-every `LeanRepr`: the constructor tag is in the header, which no
-footprint includes, so `Sum UInt8 UInt8` does not have it. -/
+`IsArray.unique` needs. It is proved for the types below. Constructor
+types are not covered: their tag byte is in the footprint, but
+`m_other` and the object's size are not. -/
 
 /-- The boxed representation of `α` is determined by a view: in any two
 heaps that the view sees from the word, the word represents at most one
@@ -1027,7 +1081,7 @@ def arrayHdr : ObjHdr := ⟨1, 0, 0, Layout.tagArray⟩
 
 set_option linter.unusedSimpArgs false in
 /-- A view that holds an array's footprint, element words `ws`, and at
-each a box's payload `vs[i]`, is a view, from any roots, of a heap
+each a box's tag byte (0) and payload `vs[i]`, is a view, from any roots, of a heap
 holding the array at `p` and a box at each `ws[i]`. Two elements may
 share a box; distinct boxes, and the array, must not overlap. -/
 theorem IsArray.boxesView {ws vs : List Nat} (hlen : ws.length = vs.length)
@@ -1035,7 +1089,8 @@ theorem IsArray.boxesView {ws vs : List Nat} (hlen : ws.length = vs.length)
     (hsz : WordAt view (p + Layout.offSize) ws.length)
     (hws : WordsAt view (p + Layout.arrayDataOff) ws)
     (hbox : ∀ i (hw : i < ws.length) (hv : i < vs.length),
-      ObjAddrOK ws[i] 16 ∧ vs[i] < 2 ^ 64 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) vs[i])
+      ObjAddrOK ws[i] 16 ∧ vs[i] < 2 ^ 64 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+        WordAt view (ws[i] + Layout.ctorObjsOff) vs[i])
     (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
       ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
     (hdisA : ∀ i (hi : i < ws.length),
@@ -1076,7 +1131,7 @@ theorem IsArray.boxesView {ws vs : List Nat} (hlen : ws.length = vs.length)
       (lookup_isSome_of_mem (hmem.mpr (.inr ⟨i, hw, hv, rfl, rfl⟩)))
     rcases hH ho with ⟨he, -⟩ | ⟨j, hj, hjv, he, rfl⟩
     · have := hdisA i hw; simp only [Layout.arrayDataOff] at this; omega
-    · have e := (hbox i hw hv).2.2.unique (he ▸ (hbox j hj hjv).2.2) (hbox i hw hv).2.1
+    · have e := (hbox i hw hv).2.2.2.unique (he ▸ (hbox j hj hjv).2.2.2) (hbox i hw hv).2.1
         (hbox j hj hjv).2.1
       exact (show LeanHeap.ofList l ws[i] = some (boxObj vs[j]) from ho).trans (by rw [e])
   have hbWF : ∀ v, (boxObj v).WF ∧ (boxObj v).extent = 16 := fun v => by
@@ -1113,21 +1168,22 @@ theorem IsArray.boxesView {ws vs : List Nat} (hlen : ws.length = vs.length)
     · simp only [FootAt, arr, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
         forall_eq_or_imp, forall_eq]
       exact ⟨hsz, hws⟩
-    · simp only [FootAt, boxObj, Obj.footprint, List.mem_singleton, forall_eq, wordBytes,
-        List.flatMap_nil, List.nil_append]
-      exact (hbox i hw hv).2.2
+    · simp only [FootAt, boxObj, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
+        forall_eq_or_imp, forall_eq, wordBytes, List.flatMap_nil, List.nil_append]
+      exact ⟨byteAt_single (hbox i hw hv).2.2.1, (hbox i hw hv).2.2.2⟩
   · have hk := (hbox i hw hv).1
     exact ⟨⟨hk.1, hk.2.1, hlt i hw⟩, _, hbx i hw hv, rfl, rfl⟩
 
 /-- A view that holds an `Array UInt64`'s full footprint (that of
-`IsArray.footprintView_uint64`) is a view, from any roots, of a heap
+`IsArray.footprintView_uint64`, and each box's tag byte, 0) is a view, from any roots, of a heap
 holding it there, if distinct boxes, and the array, do not overlap. -/
 theorem IsArray.ofView_uint64 {xs : Array UInt64} (ws : List Nat) (hl : ws.length = xs.size)
     (hok : ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size))
     (hsz : WordAt view (p + Layout.offSize) xs.size)
     (hws : WordsAt view (p + Layout.arrayDataOff) ws)
     (hbox : ∀ i (hw : i < ws.length) (hx : i < xs.size),
-      ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat)
+      ObjAddrOK ws[i] 16 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+        WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat)
     (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
       ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
     (hdisA : ∀ i (hi : i < ws.length),
@@ -1136,9 +1192,9 @@ theorem IsArray.ofView_uint64 {xs : Array UInt64} (ws : List Nat) (hl : ws.lengt
   have hvl : ws.length = (xs.toList.map UInt64.toNat).length := by simp [hl]
   obtain ⟨H, hV, hH, hb⟩ := IsArray.boxesView (roots := roots) hvl (hl ▸ hok) (hl ▸ hsz) hws
     (fun i hw hv => by
-      obtain ⟨h1, h2⟩ := hbox i hw (hl ▸ hw)
+      obtain ⟨h1, ht, h2⟩ := hbox i hw (hl ▸ hw)
       simp only [List.getElem_map, Array.getElem_toList]
-      exact ⟨h1, UInt64.toNat_lt _, h2⟩) hdis (fun i hi => hl ▸ hdisA i hi)
+      exact ⟨h1, UInt64.toNat_lt _, ht, h2⟩) hdis (fun i hi => hl ▸ hdisA i hi)
   refine ⟨H, hV, ⟨?_, _, _, ws, hH, rfl, hl, fun i hw hx => ?_⟩⟩
   · have := hok; simp only [ObjAddrOK, addrSpace, Layout.arrayDataOff] at this
     exact ⟨this.1, this.2.1, by omega⟩
@@ -1147,7 +1203,7 @@ theorem IsArray.ofView_uint64 {xs : Array UInt64} (ws : List Nat) (hl : ws.lengt
     exact this
 
 /-- A view that holds an `Array Float`'s full footprint (that of
-`IsArray.footprintView_float`), with the binary64 encodings `bits` of
+`IsArray.footprintView_float`, and each box's tag byte, 0), with the binary64 encodings `bits` of
 the elements, is a view, from any roots, of a heap holding it there, if
 distinct boxes, and the array, do not overlap. -/
 theorem IsArray.ofView_float {xs : Array Float} (ws : List Nat) (bits : List UInt64)
@@ -1157,7 +1213,8 @@ theorem IsArray.ofView_float {xs : Array Float} (ws : List Nat) (bits : List UIn
     (hsz : WordAt view (p + Layout.offSize) xs.size)
     (hws : WordsAt view (p + Layout.arrayDataOff) ws)
     (hbox : ∀ i (hw : i < ws.length) (hb : i < bits.length),
-      ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) bits[i].toNat)
+      ObjAddrOK ws[i] 16 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+        WordAt view (ws[i] + Layout.ctorObjsOff) bits[i].toNat)
     (hdis : ∀ i j (hi : i < ws.length) (hj : j < ws.length), ws[i] ≠ ws[j] →
       ws[i] + 16 ≤ ws[j] ∨ ws[j] + 16 ≤ ws[i])
     (hdisA : ∀ i (hi : i < ws.length),
@@ -1166,9 +1223,9 @@ theorem IsArray.ofView_float {xs : Array Float} (ws : List Nat) (bits : List UIn
   have hvl : ws.length = (bits.map UInt64.toNat).length := by simp [hl, hbl]
   obtain ⟨H, hV, hH, hb⟩ := IsArray.boxesView (roots := roots) hvl (hl ▸ hok) (hl ▸ hsz) hws
     (fun i hw hv => by
-      obtain ⟨h1, h2⟩ := hbox i hw (by simp at hv; exact hv)
+      obtain ⟨h1, ht, h2⟩ := hbox i hw (by simp at hv; exact hv)
       simp only [List.getElem_map]
-      exact ⟨h1, UInt64.toNat_lt _, h2⟩) hdis (fun i hi => hl ▸ hdisA i hi)
+      exact ⟨h1, UInt64.toNat_lt _, ht, h2⟩) hdis (fun i hi => hl ▸ hdisA i hi)
   refine ⟨H, hV, ⟨?_, _, _, ws, hH, rfl, hl, fun i hw hx => ?_⟩⟩
   · have := hok; simp only [ObjAddrOK, addrSpace, Layout.arrayDataOff] at this
     exact ⟨this.1, this.2.1, by omega⟩

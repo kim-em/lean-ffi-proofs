@@ -6,8 +6,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 
 /-! Tests of `EncodesView`: views that hold only the footprint, with no
-header (`m_rc` undefined), no `m_capacity` and no NUL, are views of
-their heaps, and the footprint lemmas and uniqueness apply to them. -/
+header byte but a constructor's `m_tag` (`m_rc` undefined), no
+`m_capacity` and no NUL, are views of their heaps, and the footprint
+lemmas and uniqueness apply to them. -/
 
 namespace LeanObjectModelTests.View
 
@@ -86,13 +87,14 @@ example : ¬ EncodesView (.ofList strHeap) (· = 0x40)
   have := hV.footAt (o := strObj) .self rfl
   revert this; decide
 
-/-! ## An `Array UInt64`: the element box's payload, not its header -/
+/-! ## An `Array UInt64`: the element box's tag byte and payload, not the rest of its header -/
 
 def arrHeap : List (Nat × Obj) :=
   [(0x40, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x80])),
    (0x80, (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 7)))]
 
-def arrView : ByteReader := viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x88, leBytes 8 7)]
+def arrView : ByteReader :=
+  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x87, [0]), (0x88, leBytes 8 7)]
 
 theorem arrView_ok : EncodesView (.ofList arrHeap) (· = 0x40) arrView :=
   EncodesViewList.toView (S := [0x40, 0x80]) (by decide) (by decide) fun _ h => .inl (by simp [h])
@@ -101,8 +103,25 @@ theorem arrView_ok : EncodesView (.ofList arrHeap) (· = 0x40) arrView :=
 example : EncodesViewAll (.ofList arrHeap) arrView :=
   EncodesViewList.toViewAll (by decide) (by decide)
 
-/-- Neither header is in the view. -/
-example : arrView 0x40 = none ∧ arrView 0x80 = none := by decide
+/-- The array's header is not in the view; of the box's, only its tag
+byte `m_tag` (byte 7) is. -/
+example : (∀ i < 8, arrView (0x40 + i) = none) ∧ (∀ i < 7, arrView (0x80 + i) = none) ∧
+    arrView (0x80 + Layout.offTag) = some 0 := by decide
+
+/-- So a full 8-byte header read (`movq (%rax), %rax` on the box, as
+`asm_extern`'s `readBoxRc` does) reads bytes outside the footprint: the
+exact-footprint view, which is a view of the heap (`arrView_ok`), holds
+no word at the box's header. -/
+example : ¬ ∃ v, WordAt arrView 0x80 v := fun ⟨_, h⟩ => by
+  have := h 0 (by simp)
+  rw [show arrView (0x80 + 0) = none by decide] at this
+  cases this
+
+/-- The same in general: no footprint span starts below byte 7, so none
+covers `m_rc`, `m_cs_sz` or `m_other`, and the one that starts in the
+header is a constructor's tag byte. -/
+example (o : Obj) (s : Nat × List UInt8) (hs : s ∈ o.footprint) (i : Nat) :
+    Layout.offTag ≤ s.1 + i := Nat.le_trans (o.footprint_ge s hs) (Nat.le_add_right _ _)
 
 theorem arr_isArray : IsArray (.ofList arrHeap) 0x40 #[(7 : UInt64)] :=
   ⟨by decide, _, 1, [0x80], rfl, rfl, rfl, fun i hw _ => by
@@ -168,7 +187,8 @@ example : ¬ EncodesView (.ofList thunkHeap) (· = 0xC0) (fun _ => none) := fun 
 /-! ## Constructors from a view
 
 Each `ofView` builds a heap from the footprint alone, here for the
-views above, none of which holds a header, `m_capacity` or a NUL. -/
+views above, none of which holds a header byte other than a box's
+`m_tag`, an `m_capacity` or a NUL. -/
 
 /-- A `FloatArray` holding `1.5` (`0x3FF8000000000000`). -/
 def floatView : ByteReader :=
@@ -205,8 +225,8 @@ example : ∃ H, EncodesView H (· = 0x40) arrView ∧ IsArray H 0x40 #[(7 : UIn
 
 /-- Two elements sharing one box, and a second box: `#[7, 7, 9]`. -/
 def arr3View : ByteReader :=
-  viewOf [(0x48, leBytes 8 3), (0x58, wordBytes [0x80, 0x80, 0x90]), (0x88, leBytes 8 7),
-    (0x98, leBytes 8 9)]
+  viewOf [(0x48, leBytes 8 3), (0x58, wordBytes [0x80, 0x80, 0x90]), (0x87, [0]), (0x88, leBytes 8 7),
+    (0x97, [0]), (0x98, leBytes 8 9)]
 
 example : ∃ H, EncodesView H (· = 0x40) arr3View ∧ IsArray H 0x40 #[(7 : UInt64), 7, 9] := by
   refine IsArray.ofView_uint64 [0x80, 0x80, 0x90] rfl (by decide) (by decide) (by decide)
@@ -227,7 +247,8 @@ example : ∃ H, EncodesView H (· = 0x40) arr3View ∧ IsArray H 0x40 #[(7 : UI
 
 /-- `#[1.5] : Array Float`, with its box at `0x80`. -/
 def farrView : ByteReader :=
-  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x88, leBytes 8 0x3FF8000000000000)]
+  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x87, [0]),
+    (0x88, leBytes 8 0x3FF8000000000000)]
 
 example : ∃ H, EncodesView H (· = 0x40) farrView ∧
     IsArray H 0x40 #[Float.ofBits 0x3FF8000000000000] :=
