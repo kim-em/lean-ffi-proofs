@@ -13,13 +13,16 @@ public import LeanObjectModel.Mono
 # A drop's domain over the global invariant
 
 `DropPre` (`Runtime.lean`) states a drop's domain with `RCSoundMT`, a
-whole-heap bound that assumes no reference is in flight between threads
-on the objects it bounds; it fails while another thread is paused
-mid-transfer (`tests/LeanObjectModelTests/GlobalInv.lean`). Here the
-domain is restated over `GlobalInv`, whose signed ledger records such
-transfers:
+whole-heap lower bound: each tracked count is at least its references.
+A transfer in flight can leave a count behind its references, and then
+the bound fails: another thread paused in a copy after writing an
+element and before incrementing it, say
+(`tests/LeanObjectModelTests/GlobalInv.lean`). A transfer that leaves
+the count ahead, a release whose decrement is not yet committed, keeps
+the bound. Here the domain is restated over `GlobalInv`, whose signed
+ledger records transfers either way:
 
-- `DropPreGlobal held own L D a V`: the global invariant holds with the
+- `DropPreGlobal held own L D a V rd`: the global invariant holds with the
   threads' references `held`, the ledger `L` and the objects `D` being
   deleted; the dropping invocation's references `own` (those it may end,
   as in `OwnsRef`: not its callers', nor borrowed ones) are among
@@ -33,11 +36,17 @@ transfers:
   objects reachable from `a` are laid out as objects (`DropLayout`);
   those it can free are encoded, header and whole body, in the bytes the
   drop starts from (`DropBodies`: the deletion walks the slots the
-  header gives, so a fresh array still being filled is excluded); and,
-  on each object the drop can free,
-  `DropPre`'s storage conditions and the
-  supported kinds `Encodes` gives `DropPre` (no task, no external
-  object, whose finalizer the model does not describe).
+  header gives, so a fresh array still being filled is excluded); the
+  counts of the objects reachable from `a`, which the drop branches on,
+  are those in the bytes (`DropCounts`); the allocator blocks it can
+  free are valid, holding their object and apart from everything else
+  (`DropBlocks`); and, on each object reachable from `a` with a tracked
+  count, `DropPre`'s storage conditions and the supported kinds
+  `Encodes` gives `DropPre` (no task, no external object, whose
+  finalizer the model does not describe). These storage conditions are
+  `DropPre`'s, kept as conservative as it: they also apply to objects
+  the drop only decrements, so a drop of one of two references to a
+  task, which never deactivates it, is outside the domain.
 - Under it, a drop (`DecRef`, `DecRefCold` in its domain), as one step,
   keeps the global invariant, the dropped reference gone and each drop
   skipped at a sticky or frozen count a `skippedDrop` entry
@@ -139,6 +148,29 @@ objects it does not reach, are unconstrained. -/
 def DropBodies (rd : ByteReader) (H : LeanHeap) (a : Nat) : Prop :=
   ∀ c o, DropExhausts H a c → H c = some o → ObjAt rd c o
 
+/-- The counts the drop of `a` reads are in the bytes `rd`: each object
+reachable from `a` has its `m_rc` field holding its abstract count. The
+root's drop, and each drop of a child by the deletion loop, branches on
+the count it reads (`lean_dec_ref`, lean.h:749-754), so the abstract
+count must be the one in memory. Only `m_rc` is constrained: a survivor's
+body need not be initialized. -/
+def DropCounts (rd : ByteReader) (H : LeanHeap) (a : Nat) : Prop :=
+  ∀ c o, Reachable H (· = a) c → H c = some o → BytesAt rd c (rcBytes o.1.rc)
+
+/-- An encoded object's `m_rc` field holds its count. -/
+theorem ObjAt.rcBytes {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt rd c o) :
+    BytesAt rd c (LeanObjectModel.rcBytes o.1.rc) :=
+  (BytesAt.append.mp (BytesAt.append.mp h.2.2.1).1).1
+
+/-- The allocator blocks the drop of `a` can free are valid
+(`AllocView.BlockOK`): each block recorded at an object whose count the
+drop can exhaust holds that object and is apart from every other object
+and pending block. `DeletionBytes` lets a deletion overwrite a freed
+object's whole block, so a block overlapping a survivor would let the
+survivor's bytes change. -/
+def DropBlocks (V : AllocView) (a : Nat) : Prop :=
+  ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.BlockOK (c, n)
+
 /-- The domain of a drop of the reference to `a` over the global
 invariant (`DropPre` with `GlobalInv` for `RCSoundMT`): the invariant
 holds with the threads' references `held`, the ledger `L` and the
@@ -150,7 +182,9 @@ about an object whose count the drop can exhaust but a `stale` edge
 from an object whose count it cannot (`DropLedgerOK`); the objects the
 drop touches are laid out as objects (`DropLayout`, which `DropPre`
 users have from `AllocView.WF`); those it can free are encoded in the
-bytes `rd` the drop starts from (`DropBodies`, likewise); and every object the drop can free,
+bytes `rd` the drop starts from (`DropBodies`, likewise), the counts it
+reads are those in `rd` (`DropCounts`), and the blocks it can free are
+valid (`DropBlocks`); and every object the drop can free,
 an object reachable from `a` with a tracked count, is allocator-backed
 with its allocation size, at a packable address, and neither a task
 (as in `DropPre`) nor an external object (whose finalizer the model
@@ -158,7 +192,7 @@ does not describe; in `DropPre` `Encodes` excludes it). -/
 def DropPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L V.heap a ∧
-  DropLayout V.heap a ∧ DropBodies rd V.heap a ∧
+  DropLayout V.heap a ∧ DropBodies rd V.heap a ∧ DropCounts rd V.heap a ∧ DropBlocks V a ∧
   ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
     AllocBacked V c o ∧ Packable c ∧
       ∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs
@@ -248,7 +282,7 @@ theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V rd)
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
   exact ⟨⟨h.1.1.rcSoundMT hL, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho],
-    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
+    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
 
 /-- The empty ledger: `DropPreGlobal` with nothing in flight and nothing
 being deleted is within `DropPre`. -/
@@ -328,6 +362,8 @@ theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF rd)
     DropLedgerOK.of_reachable fun x hx c o _ ho hl => ?_,
     fun c o _ ho => ⟨(hV.1.objAt ho).1, fun d od _ hod hne => hV.1.2.2 c d o od ho hod hne⟩,
     fun c o _ ho => hV.1.objAt ho,
+    fun c o _ ho => (hV.1.objAt ho).rcBytes,
+    fun c n _ hb => hV.2.2.2.2 _ hb,
     fun c hc o ho hl => let ⟨h1, h2, h3⟩ := hreach c hc o ho hl; ⟨h1, h2, fun sz fs => ⟨h3 sz fs, ?_⟩⟩⟩
   · -- the count, corrected by its holdings and entries
     have hcS : c ∈ S := hS.2 c (by simp [ho])

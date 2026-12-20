@@ -129,7 +129,8 @@ theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
 encoding the heap. -/
 theorem pre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x400 V rd := by
   refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
-    fun c o _ ho => hV.1.objAt ho, fun c hc o ho _ => ?_⟩
+    fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
+    fun c n _ hb => hV.2.2.2.2 _ hb, fun c hc o ho _ => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
@@ -291,12 +292,24 @@ example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400
   apply DropPreGlobal.toDropPre_nil (rd := rd)
   refine ⟨⟨globalCount_of_check (by decide),
     fun _ h => by cases h⟩, fun q => Nat.le_refl _, by decide, DropLedgerOK.nil _ _,
-    fun c o _ ho => ?_, fun c o _ ho => hE.objAt ho, fun c hc o ho _ => ?_⟩
+    fun c o _ ho => ?_, fun c o _ ho => hE.objAt ho, fun c o _ ho => (hE.objAt ho).rcBytes,
+    fun c n _ hb => ?_, fun c hc o ho _ => ?_⟩
   · have key : ∀ p ∈ [(0x400, P₀), (0x40, box 2)], ObjAddrOK p.1 p.2.extent ∧
         ∀ q ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ q.1 →
           p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by decide
     obtain ⟨k1, k2⟩ := key (c, o) (mem_of_lookup ho)
     exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
+  · have key : ∀ b ∈ [((0x400 : Nat), (16 : Nat)), (0x40, 16)],
+        ((LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+        (∀ p ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ b.1 →
+          b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+      decide
+    obtain ⟨k1, k2, k3⟩ := key (c, n) hb
+    unfold AllocView.BlockOK
+    refine ⟨?_, fun d od hd hne => k2 (d, od) (mem_of_lookup hd) hne, fun q hq => by simp at hq, k3⟩
+    cases hH : LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] c with
+    | none => simp only [hH] at k1; cases k1
+    | some o => simp only [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
   have hc' : c = 0x400 ∨ c = 0x40 := by
     clear ho
     induction hc with
