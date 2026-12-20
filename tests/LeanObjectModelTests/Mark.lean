@@ -39,6 +39,14 @@ theorem mem_of_heap {c : Nat} {o : Obj} (h : V.heap c = some o) : (c, o) ∈ l :
 theorem before : GlobalInv V (heldOf hl) [] [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
+/-- Every reference is to an object, and nothing is being deleted: the
+walk's premise `MarkQuiet` holds of any marked list. -/
+theorem quiet (M : List Nat) : MarkQuiet V.heap [] M := by
+  intro c _
+  refine ⟨by simp, fun o ho b hb => ⟨?_, by simp⟩⟩
+  have key : ∀ p ∈ l, ∀ b ∈ p.2.2.refs, (l.lookup b).isSome := by decide
+  exact key _ (mem_of_heap ho) b hb
+
 /-- `lean_mark_mt` from `R` marks `R` and `C`, and stops at `S`, which is
 shared already. -/
 theorem markSetMt : MarkSet isUnshared V.heap 0x100 [0x100, 0x200] where
@@ -97,9 +105,19 @@ multi-threaded counts of exactly their references. -/
 example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
     GlobalInv V' (heldOf hl) [] [] ∧ RCSoundMT V'.heap (heldOf hl) := by
   obtain ⟨rd', h⟩ := markMt_ok rd
-  have hG := before.markMt (fun M hM c hc _ o ho => ((pre.2.choose_spec.2) M hM c hc o ho).imp_right
-    And.left) h
+  have hG := (before.markMt (fun M _ => quiet M) (fun M hM c hc o ho =>
+    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h).1
   exact ⟨_, rd', h, hG, hG.1.rcSoundMT_nil⟩
+
+/-- After it, every reference from a marked object is to a shared one:
+`C` and `S` are both multi-threaded. -/
+example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
+    ∃ M, MarkSet isUnshared V.heap 0x100 M ∧ ∀ c ∈ M, ∀ o', V'.heap c = some o' →
+      ∀ b ∈ o'.2.refs, b ∉ ([] : List Nat) ∧
+        ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
+  obtain ⟨rd', h⟩ := markMt_ok rd
+  exact ⟨_, rd', h, (before.markMt (fun M _ => quiet M) (fun M hM c hc o ho =>
+    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h).2⟩
 
 example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
     ∃ M S, MarkSet isUnshared V.heap 0x100 M ∧ Support V'.heap S ∧ ∀ c ∈ M, ∃ o' n,
@@ -140,21 +158,24 @@ example (rd : ByteReader) : ∃ V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')
   obtain ⟨rd', hw⟩ := markWrites_exists V rd (fun _ => 0) (M := [0x100, 0x200, 0x300]) (by decide)
   have h : MarkPersistent 0x100 V rd (.ok (_, rd')) := ⟨_, markSetPer, hw⟩
   obtain ⟨M, hM, hnf⟩ := MarkPersistent.never_freed h
-  exact ⟨_, rd', h, before.markPersistent h, fun c hc => hnf c ((markSetPer.mem_iff hM c).mp hc)⟩
+  exact ⟨_, rd', h, (before.markPersistent (fun M _ => ⟨quiet M, fun _ _ => by simp⟩) h).1,
+    fun c hc => hnf c ((markSetPer.mem_iff hM c).mp hc)⟩
 
 /-! ## The headroom bound -/
 
 /-- `Headroom` on a finite heap, as a check. -/
-def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) : Prop :=
-  ∀ p ∈ l, p.2.1.rc < 0 → Layout.rcStuckSt < p.2.1.rc →
+def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) : Prop :=
+  ∀ p ∈ l, p.1 ∉ D → p.2.1.rc < 0 → Layout.rcStuckSt < p.2.1.rc →
     Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ p.2.1.rc - L.count (.incPending p.1) ∧
-    (.skippedInc p.1 ∈ L → p.2.1.rc + L.count (.decPending p.1) ≤ Layout.rcStickyDrop)
+    (p.2.1.rc - L.count (.incPending p.1) ≤ Layout.rcSticky ∨ .skippedInc p.1 ∈ L →
+      p.2.1.rc + L.count (.decPending p.1) ≤ Layout.rcStickyDrop)
 
-instance (l : List (Nat × Obj)) (L : List InFlight) : Decidable (HeadroomCheck l L) := by
+instance (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) :
+    Decidable (HeadroomCheck l L D) := by
   unfold HeadroomCheck; exact inferInstance
 
-theorem headroom_of_check {l : List (Nat × Obj)} {L : List InFlight} (h : HeadroomCheck l L) :
-    Headroom (.ofList l) L :=
+theorem headroom_of_check {l : List (Nat × Obj)} {L : List InFlight} {D : List Nat}
+    (h : HeadroomCheck l L D) : Headroom (.ofList l) L D :=
   fun a o ha => h (a, o) (mem_of_lookup ha)
 
 /-- `S` with a drop and two increments in flight: the other thread
@@ -162,26 +183,46 @@ released its reference (the add of 1 pending), then acquired two, held
 from their check, whose atomic add is pending. -/
 example : GlobalCount (.ofList l) (heldOf [(0x100, 1), (0x300, 2)])
     ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] ∧
-    Headroom (.ofList l) ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) :=
+    Headroom (.ofList l) ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] :=
   ⟨globalCount_of_check (by decide), headroom_of_check (by decide)⟩
 
 /-- The increments commit, as one atomic add of 2, with no headroom
 hypothesis left to discharge (`GlobalCount.commitInc_headroom`), and the
 bound still holds after (`Headroom.commitInc`). -/
-example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] :=
+example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] [] :=
   (headroom_of_check (l := l) (L := [.decPending 0x300] ++ List.replicate 2 (.incPending 0x300))
-    (by decide)).commitInc (o := (⟨-2, 8, 0, 0⟩, .ctor [] [])) rfl (by decide)
+    (D := []) (by decide)).commitInc (o := (⟨-2, 8, 0, 0⟩, .ctor [] [])) rfl (by decide)
 
 /-- A frozen count (below `LEAN_RC_STICKY`) with a skipped increment and
 a drop in flight: the bound holds, and the drop's commit leaves the count
 where no drop frees it. -/
 def lf : List (Nat × Obj) := [(0x300, (⟨Layout.rcSticky - 5, 8, 0, 0⟩, .ctor [] []))]
 
-example : Headroom (.ofList lf) [.skippedInc 0x300, .decPending 0x300] ∧
+example : Headroom (.ofList lf) [.skippedInc 0x300, .decPending 0x300] [] ∧
     decRefCold (Layout.rcSticky - 5 + 1) = some (Layout.rcSticky - 5 + 1) := by
-  have hH := headroom_of_check (l := lf) (L := [.skippedInc 0x300, .decPending 0x300]) (by decide)
+  have hH := headroom_of_check (l := lf) (L := [.skippedInc 0x300, .decPending 0x300]) (D := [])
+    (by decide)
   exact ⟨hH, (hH.commitDec_frozen (a := 0x300) (o := (⟨Layout.rcSticky - 5, 8, 0, 0⟩, .ctor [] [])) rfl
-    (by decide) (by decide) (by simp) (by simp)).2.2⟩
+    (by simp) (by decide) (by decide) (.inr (by simp)) (by simp)).2.2⟩
+
+/-- Frozen before any check has seen it: an increment pending and a drop
+pending at `LEAN_RC_STICKY`. The bound already covers the drop, and the
+increment's check, which skips it, keeps the bound (`Headroom.skipInc`). -/
+def lz : List (Nat × Obj) := [(0x300, (⟨Layout.rcSticky, 8, 0, 0⟩, .ctor [] []))]
+
+example : Headroom (.ofList lz) [.skippedInc 0x300, .decPending 0x300] [] :=
+  (headroom_of_check (l := lz) (L := [.incPending 0x300, .decPending 0x300]) (D := [])
+    (by decide)).skipInc (o := (⟨Layout.rcSticky, 8, 0, 0⟩, .ctor [] [])) rfl (by decide)
+
+/-- An object being deleted is not bound: its header is the worklist's
+link, here a word that reads as a count too close to `LEAN_RC_STUCK_ST`,
+which would break the bound on a live object. -/
+def ld : List (Nat × Obj) := [(0x300, (⟨Layout.rcStuckSt + 1, 8, 0, 0⟩, .ctor [] []))]
+
+example : Headroom (.ofList ld) [] [0x300] ∧ ¬ Headroom (.ofList ld) [] [] := by
+  refine ⟨headroom_of_check (by decide), fun h => ?_⟩
+  have := (h 0x300 _ rfl (by simp) (by decide) (by decide)).1
+  revert this; decide
 
 /-- Lean's `frozen_shared_count_stays_shared` at its limit. -/
 example : Layout.rcStuckSt < Layout.rcSticky - 4094 * Layout.rcIncMax :=

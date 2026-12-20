@@ -20,8 +20,9 @@ at or below `LEAN_RC_STICKY_DROP`. This file states the bound over the
 ledger, as the trusted definition `Headroom`, and derives those
 hypotheses from it.
 
-`Headroom H L` asks of every multi-threaded count above
-`LEAN_RC_STUCK_ST`:
+`Headroom H L D` asks of every multi-threaded count above
+`LEAN_RC_STUCK_ST`, outside the objects `D` being deleted (whose headers
+hold the deletion worklist's links, not counts):
 - no underflow: with all its pending increments (`incPending` entries,
   one per reference) committed, it stays at or above `LEAN_RC_STICKY`
   less 4094 maximal increments (`LEAN_RC_INC_MAX` each), which Lean's own
@@ -29,44 +30,60 @@ hypotheses from it.
   shows is strictly above `LEAN_RC_STUCK_ST`, so the count stays
   multi-threaded, out of the overflowed single-threaded range and away
   from wraparound;
-- no thaw: once an increment has been skipped at a frozen count (a
-  `skippedInc` entry, a reference the count does not include), all its
-  pending drops (`decPending` entries) committed leave it at or below
-  `LEAN_RC_STICKY_DROP`, so no drop frees it.
+- no thaw: once the count is frozen, all its pending drops (`decPending`
+  entries) committed leave it at or below `LEAN_RC_STICKY_DROP`, so no
+  drop frees it. Frozen here means: with its pending increments committed
+  it is at or below `LEAN_RC_STICKY` (where every increment's check
+  skips), or an increment has been skipped (a `skippedInc` entry, a
+  reference the count does not include). The first disjunct holds from
+  the moment the count freezes, before any increment's check has seen
+  it, so a skip (`GlobalCount.skipInc`, at a count its check found at or
+  below `LEAN_RC_STICKY`) keeps the bound (`Headroom.skipInc`).
 
-Why the runtime keeps it (the evidence of its TRUST.md row). An increment
-adds only after a check that found the count above `LEAN_RC_STICKY`, by
-at most `LEAN_RC_INC_MAX` per check (lean.h:722-739; the huge path checks
-each chunk), and a thread has at most one atomic add in flight. So the
-count less its checked increments in flight never falls below
-`LEAN_RC_STICKY` less one chunk per thread: a check lowers it by its
-chunk from above `LEAN_RC_STICKY` less the others in flight, a commit
-leaves it unchanged, a drop raises it. With at most 4094 threads
-adjusting one count at once (the margin lean.h's comment on
-`LEAN_RC_STUCK_ST` names) that is the first clause, for the checked
-increments. Likewise a drop commits only after a check that found the
-count above `LEAN_RC_STICKY_DROP`, adding 1, and a frozen count is at or
-below `LEAN_RC_STICKY`, `0x10000000` below that threshold: lifting it
-back needs that many drops in flight at once, one per thread. The bound
-counts every `incPending` and `decPending` entry, checked or not: an edge
-published before its increment, or removed before its drop, has not been
-checked, and when it is, at a frozen count, it is skipped. So `Headroom` is stronger
-than the runtime needs, and holds while each count has fewer than
-`4094 * LEAN_RC_INC_MAX` references published but not yet counted near
-the frozen band (a single `lean_copy_expand_array` of one shared element
-2^28 times would exceed it), and fewer than `0x10000000` drops pending.
-That the runtime's states satisfy it is trusted, with the rest of the
-global count's premise.
+What the runtime's margin gives, and what this premise adds. An
+increment adds only after a check that found the count above
+`LEAN_RC_STICKY`, by at most `LEAN_RC_INC_MAX` per check (lean.h:722-739;
+the huge path checks each chunk), and a thread has at most one atomic
+add in flight. So the count less its *checked* increments in flight
+never falls below `LEAN_RC_STICKY` less one chunk per thread, and with
+at most 4094 threads adjusting one count at once (the margin lean.h's
+comment on `LEAN_RC_STUCK_ST` names) that is the first clause for the
+checked increments. Likewise a drop commits only after a check that found
+the count above `LEAN_RC_STICKY_DROP`, and a frozen count is
+`0x10000000` below that threshold: lifting it back needs that many
+checked drops in flight at once, one per thread.
+
+The ledger does not tell checked entries from unchecked ones: an
+`incPending` entry is a reference made before its increment, whether its
+check has run or not (an edge written before its increment, as
+`lean_copy_expand_array` writes each element, and `lean_mk_array` fills
+every slot before its one `lean_inc_n`). So `Headroom` bounds all of
+them, and it does not follow from the runtime's margin: it is a premise
+on the workload. A program can break it while the runtime stays safe:
+`lean_mk_array` of `4094 * LEAN_RC_INC_MAX` copies of an object at
+`LEAN_RC_STICKY - 2` has all but one of those references pending before
+its first check, so the count less its pending increments is below the
+bound, though that check then finds the count frozen and skips. The
+premise holds when, near the frozen band, a count plus its references
+written but not yet counted stays within `4094 * LEAN_RC_INC_MAX` of
+`LEAN_RC_STICKY`, and a frozen count has fewer than `0x10000000` drops
+pending; outside it these files say nothing. A ledger kind for an
+increment past its check would let the bound on checked entries follow
+from the margin, with unchecked ones bounded by the check's skip; that is
+a change to `GlobalInv.lean`'s ledger, not made here. That the runtime's
+states satisfy `Headroom` is trusted, with the rest of the global count's
+premise.
 
 What is proved: the hypotheses of the commit steps follow from it
 (`Headroom.commitInc_stays_shared`, `GlobalCount.commitInc_headroom`;
 `Headroom.commitDec_frozen`: a frozen count stays out of every drop's
-reach), and commits keep it (`Headroom.commitInc`, `Headroom.commitDec`):
-only acquisitions, releases and skips consume headroom, which is what
-the trusted bound limits. The ownership discipline that keeps a drop
-from overflowing a multi-threaded count into the single-threaded range
-(the final drop happens only with no holder and only `stale` entries) is
-a separate premise, `GlobalCount.commitDec_final`'s.
+reach), and commits and skips keep it (`Headroom.commitInc`,
+`Headroom.commitDec`, `Headroom.skipInc`): only acquisitions and
+releases consume headroom, which is what the premise limits. The
+ownership discipline that keeps a drop from overflowing a
+multi-threaded count into the single-threaded range (the final drop
+happens only with no holder and only `stale` entries) is a separate
+premise, `GlobalCount.commitDec_final`'s.
 -/
 
 @[expose] public section
@@ -86,48 +103,58 @@ theorem frozen_shared_count_stays_shared {rc : Int} {k : Nat} (hk : k ≤ 4094)
 allows (lean.h:708-713). -/
 def headroomIncs : Nat := 4094
 
-/-- The headroom bound (trusted; PLAN.md's trust table, docs/TRUST.md):
-on every multi-threaded count above `LEAN_RC_STUCK_ST`, all its pending
-increments committed leave it at or above `LEAN_RC_STICKY` less
-`headroomIncs` maximal increments; and once one of its increments has
-been skipped at a frozen count, all its pending drops committed leave it
-at or below `LEAN_RC_STICKY_DROP`. -/
-def Headroom (H : LeanHeap) (L : List InFlight) : Prop :=
-  ∀ a o, H a = some o → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
+/-- The headroom bound (trusted, a premise on the workload; PLAN.md's
+trust table, docs/TRUST.md): on every multi-threaded count above
+`LEAN_RC_STUCK_ST` outside the objects `D` being deleted, all its
+pending increments committed leave it at or above `LEAN_RC_STICKY` less
+`headroomIncs` maximal increments; and once it is frozen (at or below
+`LEAN_RC_STICKY` with its pending increments committed, or with an
+increment skipped), all its pending drops committed leave it at or below
+`LEAN_RC_STICKY_DROP`. -/
+def Headroom (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :=
+  ∀ a o, H a = some o → a ∉ D → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
     Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ o.1.rc - L.count (.incPending a) ∧
-    (.skippedInc a ∈ L → o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
+    (o.1.rc - L.count (.incPending a) ≤ Layout.rcSticky ∨ .skippedInc a ∈ L →
+      o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
 
 section Headroom
 
-variable {H : LeanHeap} {L : List InFlight} {a : Nat} {o : Obj}
+variable {H : LeanHeap} {L : List InFlight} {D : List Nat} {a : Nat} {o : Obj}
 
 /-- A commit of some of the pending increments of a multi-threaded
 count leaves it multi-threaded, strictly above `LEAN_RC_STUCK_ST`. -/
-theorem Headroom.commitInc_stays_shared (hH : Headroom H L) (ho : H a = some o)
+theorem Headroom.commitInc_stays_shared (hH : Headroom H L D) (ho : H a = some o) (haD : a ∉ D)
     (hrc : o.1.rc < 0) (hst : Layout.rcStuckSt < o.1.rc) {k : Nat}
     (hk : k ≤ L.count (.incPending a)) : Layout.rcStuckSt < o.1.rc - k ∧ o.1.rc - k < 0 := by
-  have h1 := (hH a o ho hrc hst).1
+  have h1 := (hH a o ho haD hrc hst).1
   refine ⟨frozen_shared_count_stays_shared (k := headroomIncs) (by decide) (by omega), by omega⟩
 
 /-- `GlobalCount.commitInc_mt` with its headroom hypothesis discharged
-by the bound. -/
-theorem GlobalCount.commitInc_headroom {held : Nat → Nat} {D : List Nat} {k : Nat}
+by the bound (a pending increment is about an object not being deleted,
+`GlobalCount.target_live`). -/
+theorem GlobalCount.commitInc_headroom {held : Nat → Nat} {k : Nat}
     (h : GlobalCount H held (L ++ List.replicate k (.incPending a)) D)
-    (hH : Headroom H (L ++ List.replicate k (.incPending a))) (ho : H a = some o)
+    (hH : Headroom H (L ++ List.replicate k (.incPending a)) D) (ho : H a = some o)
     (hrc : o.1.rc < 0) (hst : Layout.rcStuckSt < o.1.rc) (hchunk : k ≤ Layout.rcIncMax) :
-    GlobalCount (H.setRc a (o.1.rc - k)) held L D :=
-  h.commitInc_mt ho hrc (hH.commitInc_stays_shared ho hrc hst (by
-    rw [List.count_append, List.count_replicate_self]; omega)).1 hchunk
+    GlobalCount (H.setRc a (o.1.rc - k)) held L D := by
+  refine h.commitInc_mt ho hrc ?_ hchunk
+  rcases Nat.eq_zero_or_pos k with hk0 | hk0
+  · subst hk0; simpa using hst
+  · have hm : InFlight.incPending a ∈ L ++ List.replicate k (.incPending a) :=
+      List.mem_append_right _ (List.mem_replicate.mpr ⟨by omega, rfl⟩)
+    exact (hH.commitInc_stays_shared ho (h.target_live hm rfl).1 hrc hst (by
+      rw [List.count_append, List.count_replicate_self]; omega)).1
 
-/-- Once an increment of `a` has been skipped at a frozen count, a commit
-of a pending drop leaves the count at or below `LEAN_RC_STICKY_DROP`,
-where every later drop writes nothing (`decRef`, `decRefCold`): no drop
-frees it. -/
-theorem Headroom.commitDec_frozen (hH : Headroom H L) (ho : H a = some o) (hrc : o.1.rc < 0)
-    (hst : Layout.rcStuckSt < o.1.rc) (hsk : .skippedInc a ∈ L) (hd : .decPending a ∈ L) :
+/-- Once a count is frozen, a commit of a pending drop leaves it at or
+below `LEAN_RC_STICKY_DROP`, where every later drop writes nothing
+(`decRef`, `decRefCold`): no drop frees it. -/
+theorem Headroom.commitDec_frozen (hH : Headroom H L D) (ho : H a = some o) (haD : a ∉ D)
+    (hrc : o.1.rc < 0) (hst : Layout.rcStuckSt < o.1.rc)
+    (hfz : o.1.rc - L.count (.incPending a) ≤ Layout.rcSticky ∨ .skippedInc a ∈ L)
+    (hd : .decPending a ∈ L) :
     o.1.rc + 1 ≤ Layout.rcStickyDrop ∧ decRef (o.1.rc + 1) = some (o.1.rc + 1) ∧
       decRefCold (o.1.rc + 1) = some (o.1.rc + 1) := by
-  have h2 := (hH a o ho hrc hst).2 hsk
+  have h2 := (hH a o ho haD hrc hst).2 hfz
   have hpos := List.count_pos_iff.mpr hd
   have hle : o.1.rc + 1 ≤ Layout.rcStickyDrop := by omega
   have h1 : o.1.rc + 1 ≠ 1 := by omega
@@ -139,9 +166,9 @@ theorem Headroom.commitDec_frozen (hH : Headroom H L) (ho : H a = some o) (hrc :
 
 /-- Committing `k` pending increments of a multi-threaded count keeps
 the bound: the count falls by as much as its pending increments do. -/
-theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.incPending a)))
-    (ho : H a = some o) (hrc : o.1.rc < 0) : Headroom (H.setRc a (o.1.rc - k)) L := by
-  intro c oc hc hrc' hst'
+theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.incPending a)) D)
+    (ho : H a = some o) (hrc : o.1.rc < 0) : Headroom (H.setRc a (o.1.rc - k)) L D := by
+  intro c oc hc hcD hrc' hst'
   have hcnt : ∀ x : InFlight, (∀ b, x ≠ .incPending b) →
       (L ++ List.replicate k (InFlight.incPending a)).count x = L.count x := fun x hx => by
     rw [List.count_append, List.count_eq_zero_of_not_mem (fun hm => hx a
@@ -153,38 +180,62 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
     simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hc
     subst hc
     simp only at hrc' hst' ⊢
-    obtain ⟨h1, h2⟩ := hH c o ho hrc (by omega)
-    rw [List.count_append, List.count_replicate_self] at h1
+    obtain ⟨h1, h2⟩ := hH c o ho hcD hrc (by omega)
+    rw [List.count_append, List.count_replicate_self] at h1 h2
     rw [hcnt _ (fun b => by simp)] at h2
-    exact ⟨by push_cast at h1; omega, fun hs => by have := h2 (hmem _ hs); omega⟩
+    refine ⟨by push_cast at h1; omega, fun hs => ?_⟩
+    have := h2 (hs.imp (fun h => by push_cast; omega) (hmem _))
+    omega
   · simp only [LeanHeap.setRc, hca, ite_false] at hc
-    obtain ⟨h1, h2⟩ := hH c oc hc hrc' hst'
-    rw [List.count_append, List.count_replicate] at h1
-    simp only [beq_iff_eq, InFlight.incPending.injEq, show a ≠ c from fun e => hca e.symm,
-      ite_false, Nat.add_zero] at h1
+    obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
+    have hk : (L ++ List.replicate k (InFlight.incPending a)).count (.incPending c) =
+        L.count (.incPending c) := by
+      rw [List.count_append, List.count_replicate]
+      simp [show a ≠ c from fun e => hca e.symm]
+    rw [hk] at h1 h2
     rw [hcnt _ (fun b => by simp)] at h2
-    exact ⟨h1, fun hs => h2 (hmem _ hs)⟩
+    exact ⟨h1, fun hs => h2 (hs.imp id (hmem _))⟩
 
 /-- Committing a pending drop of a multi-threaded count keeps the bound:
 the count rises by as much as its pending drops fall. -/
-theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L)) (ho : H a = some o)
-    (hst : Layout.rcStuckSt < o.1.rc) : Headroom (H.setRc a (o.1.rc + 1)) L := by
-  intro c oc hc hrc' hst'
+theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L) D) (ho : H a = some o)
+    (hst : Layout.rcStuckSt < o.1.rc) : Headroom (H.setRc a (o.1.rc + 1)) L D := by
+  intro c oc hc hcD hrc' hst'
   by_cases hca : c = a
   · subst hca
     simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hc
     subst hc
     simp only at hrc' hst' ⊢
-    obtain ⟨h1, h2⟩ := hH c o ho (by omega) hst
-    rw [List.count_cons] at h1 h2
-    simp only [beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true] at h1 h2
-    exact ⟨by omega, fun hs => by have := h2 (List.mem_cons_of_mem _ hs); omega⟩
+    obtain ⟨h1, h2⟩ := hH c o ho hcD (by omega) hst
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true,
+      List.mem_cons, false_or] at h1 h2
+    refine ⟨by omega, fun hs => ?_⟩
+    have := h2 (hs.imp (fun h => by omega) id)
+    omega
   · simp only [LeanHeap.setRc, hca, ite_false] at hc
-    obtain ⟨h1, h2⟩ := hH c oc hc hrc' hst'
-    rw [List.count_cons] at h1 h2
-    simp only [beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, InFlight.decPending.injEq,
-      show a ≠ c from fun e => hca e.symm] at h1 h2
-    exact ⟨h1, fun hs => h2 (List.mem_cons_of_mem _ hs)⟩
+    obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
+      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm, List.mem_cons,
+      false_or] at h1 h2
+    exact ⟨h1, h2⟩
+
+/-- An increment's check that finds the count at or below
+`LEAN_RC_STICKY` skips it (`GlobalCount.skipInc`), and keeps the bound:
+the count was already frozen, so its drops were already bounded. -/
+theorem Headroom.skipInc (hH : Headroom H (.incPending a :: L) D) (ho : H a = some o)
+    (hfz : o.1.rc ≤ Layout.rcSticky) : Headroom H (.skippedInc a :: L) D := by
+  intro c oc hc hcD hrc' hst'
+  obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
+  by_cases hca : c = a
+  · subst hca
+    rw [ho] at hc; cases hc
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true]
+      at h1 h2 ⊢
+    exact ⟨by omega, fun _ => h2 (.inl (by omega))⟩
+  · simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
+      InFlight.incPending.injEq, InFlight.skippedInc.injEq, List.mem_cons,
+      show c ≠ a from hca, show a ≠ c from fun e => hca e.symm, false_or] at h1 h2 ⊢
+    exact ⟨h1, h2⟩
 
 end Headroom
 

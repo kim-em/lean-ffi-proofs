@@ -86,8 +86,9 @@ two slots and needs a `stale` entry for the extra one, are instances of
 the deletion loop (`GlobalCount.releaseEdge`), a free
 (`GlobalCount.free`), an allocation; and the sequential contracts as
 whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
-`GlobalInv.decRef`); the marking helpers are steps too
-(`GlobalInv.markMt`, `GlobalInv.markPersistent`, `Mark.lean`). Not
+`GlobalInv.decRef`); the marking helpers are steps too, under the
+walk's premise (`GlobalInv.markMt`, `GlobalInv.markPersistent`,
+`MarkQuiet`, `Mark.lean`). Not
 covered: `lean_mark_mt` outside its domain, which resets counts (a
 single-threaded count of `-LEAN_RC_STICKY_DROP` or more becomes
 `LEAN_RC_STICKY`) and is excluded from the premise; an entry state
