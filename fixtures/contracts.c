@@ -464,6 +464,15 @@ static void markdrop(const char *call, const node *g, int n, int inc, int incs) 
     node m[8];
     build(g, n, objs);
     lean_mark_mt(objs[0]);
+    /* every node is reachable from node 0: the marking must have made
+       each single-threaded one multi-threaded and left each already
+       multi-threaded one as it was, or the record would not test the
+       multi-threaded paths */
+    for (int i = 0; i < n; i++)
+        if (g[i].rc > 0 ? objs[i]->m_rc >= 0 : objs[i]->m_rc != g[i].rc) {
+            fprintf(stderr, "contracts: markdrop node %d at %d after the marking\n", i, objs[i]->m_rc);
+            exit(1);
+        }
     for (int k = 0; inc >= 0 && k < incs; k++) lean_inc_ref(objs[inc]);
     for (int i = 0; i < n; i++) { m[i] = g[i]; m[i].rc = objs[i]->m_rc; }
     drop_record(call, m, n, objs);

@@ -100,30 +100,36 @@ theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
       have e2 : (q == 0x40) = false := beq_false_of_ne h2
       simp [e1, e2]
 
-/-- The drop cannot exhaust `c`'s count: of its two counted references,
-only `P`'s is from an object the drop reaches. -/
-theorem not_exhausts : ¬ DropExhausts V.heap 0x400 0x300 := by
-  rintro ⟨o, n, ho, hn, R, hR, hreach, hle⟩
-  rw [heap_c] at ho; cases ho
-  have hn2 : n = 2 := by
-    have e : (rcKind (cobj (-2)).1.rc).logical = some 2 := by decide
-    rw [e] at hn; exact (Option.some.inj hn).symm
-  have hsub : ∀ b ∈ R, b ∈ [0x400, 0x40, 0x300] := fun b hb => by
-    rcases reach (hreach b hb) with rfl | rfl | rfl <;> simp
-  have := edgesFrom_le_of_sub (H := V.heap) hR (by decide) hsub 0x300
-  have h1 : edgesFrom V.heap [0x400, 0x40, 0x300] 0x300 = 1 := by decide
-  have h2 : single 0x400 0x300 = 0 := single_ne (by decide)
-  omega
+/-- The only object whose count the drop can exhaust is `P`: the box
+and `c` each have a second counted reference, from a thread or from the
+source array, so `P`'s edge alone does not exhaust them. -/
+theorem exhausts_eq {c : Nat} (h : DropExhausts V.heap 0x400 c) : c = 0x400 := by
+  induction h with
+  | @mk c o n R ho hn hR _ hle ih =>
+    by_cases e : c = 0x400
+    · exact e
+    have key : ∀ p ∈ l, p.1 ≠ 0x400 → (rcKind p.2.1.rc).logical.all
+        fun n => edgesFrom V.heap [0x400] p.1 + single 0x400 p.1 < n := by decide
+    have k := key (c, o) (mem_of_lookup ho) e
+    rw [hn] at k
+    have hlt : edgesFrom V.heap [0x400] c + single 0x400 c < n := by simpa using k
+    have := edgesFrom_le_of_sub (H := V.heap) (S := [0x400]) hR (by decide)
+      (fun b hb => by simp [ih b hb]) c
+    omega
+
+theorem not_exhausts : ¬ DropExhausts V.heap 0x400 0x300 := fun h => by
+  have := exhausts_eq h; omega
 
 /-- The objects of `l` are aligned and pairwise disjoint. -/
 theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
     ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
   decide
 
-/-- The drop is in the domain over the global invariant. -/
-theorem pre : DropPreGlobal (heldOf hl) own L [] 0x400 V := by
+/-- The drop is in the domain over the global invariant, from bytes
+encoding the heap. -/
+theorem pre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x400 V rd := by
   refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
-    fun c hc o ho _ => ?_⟩
+    fun c o _ ho => hV.1.objAt ho, fun c hc o ho _ => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
@@ -255,9 +261,9 @@ example : ∃ rd, V.WF rd ∧ DecRef 0x400 V rd (.ok (V', rd' rd)) ∧
       (heldOf hl 0x400 - single 0x400 0x400 : Nat) + ledgerAt (L ++ L₂) 0x400 = 0) ∧
     ValueAt (rd' rd) 0x40 (7 : UInt64) ∧ LeanRepr.boxed V'.heap (7 : UInt64) 0x40 := by
   obtain ⟨rd, hV⟩ := wf
-  obtain ⟨L₂, -, hG, -, hfr⟩ := pre.decRef (drop rd)
+  obtain ⟨L₂, -, hG, -, hfr⟩ := (pre hV).decRef (drop rd)
   obtain ⟨h1, -, h3⟩ := hfr 0x400 (by simp [heap_P]) rfl
-  obtain ⟨hv, hb⟩ := pre.valueAt hV (drop rd) boxed₀ (by decide)
+  obtain ⟨hv, hb⟩ := (pre hV).valueAt hV (drop rd) boxed₀ (by decide)
     (fun y hy b hs => by simp only [L, List.mem_singleton] at hy; subst hy; cases hs)
   exact ⟨rd, hV, drop rd, ⟨L₂, hG⟩, h1, fun S' hS' => ⟨L₂, h3 S' hS'⟩, hv, hb⟩
 
@@ -280,10 +286,12 @@ def P₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
 flight: `DropPreGlobal` with an empty ledger gives `DropPre`. -/
 example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400
     ⟨.ofList [(0x400, P₀), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩ := by
-  apply DropPreGlobal.toDropPre_nil
+  obtain ⟨rd, hE⟩ := (encodes_ofList_exists (l := [(0x400, P₀), (0x40, box 2)]) (by decide)).mpr
+    (by decide)
+  apply DropPreGlobal.toDropPre_nil (rd := rd)
   refine ⟨⟨globalCount_of_check (by decide),
     fun _ h => by cases h⟩, fun q => Nat.le_refl _, by decide, DropLedgerOK.nil _ _,
-    fun c o _ ho => ?_, fun c hc o ho _ => ?_⟩
+    fun c o _ ho => ?_, fun c o _ ho => hE.objAt ho, fun c hc o ho _ => ?_⟩
   · have key : ∀ p ∈ [(0x400, P₀), (0x40, box 2)], ObjAddrOK p.1 p.2.extent ∧
         ∀ q ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ q.1 →
           p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by decide
