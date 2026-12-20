@@ -262,7 +262,7 @@ example (E : RuntimeEnv) (rd : ByteReader) :
     simp only [List.nil_append, List.length_nil, Nat.sub_zero, List.take, List.cons.injEq,
       and_true] at h1
     subst h1
-    exact ⟨box_isScalar 0, by simp, by simp [box_isScalar]⟩
+    exact ⟨box_isScalar 0, by simp, by decide, by simp [box_isScalar]⟩
   · let V₀ := idView.retire 0x40 24
     let V₃ : AllocView := { V₀ with pending := V₀.pending.erase (0x40, 24) }
     refine ⟨V₃, rd, ⟨by simp, ?_⟩⟩

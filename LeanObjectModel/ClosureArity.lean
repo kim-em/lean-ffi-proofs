@@ -262,7 +262,7 @@ theorem applyErased_satisfiable {S : CodeSpecs} {E : RuntimeEnv} {f : Nat} {args
     {V : AllocView} {rd : ByteReader} (hpre : ApplyErasedPre f args) :
     Apply S E f args V rd (.ok (f, V, rd)) ∧
       ∀ out, Apply S E f args V rd out → out = .ok (f, V, rd) := by
-  obtain ⟨hf, hne, hs⟩ := hpre
+  obtain ⟨hf, hne, -, hs⟩ := hpre
   have hun : ∀ out, Apply S E f args V rd out ↔
       match out with
       | .abort => False

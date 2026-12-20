@@ -111,7 +111,7 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 6268 records,
+    - the contract fixtures, which pass (`contractcheck`, 6270 records,
       with mutation self-tests). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
@@ -304,7 +304,7 @@ and its exit are on main.
         returned, so it does not show that a shared call succeeds (no
         progress statement is made for any arity); a successful one
         shows that the returned closure survived;
-      - contract fixtures: 42 applications with tagged-scalar captures
+      - contract fixtures: 44 applications with tagged-scalar captures
         and arguments, the first of each `lean_box(0)`, in one step or
         two (an under-application followed by saturation,
         over-application, through `lean_apply_m` too, or another

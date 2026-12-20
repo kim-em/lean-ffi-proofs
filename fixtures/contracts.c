@@ -1573,11 +1573,13 @@ static void apchains(void) {
         apchaincase('n', cs[i].name, cs[i].code, cs[i].ar, cs[i].nf, rc, cs[i].n1, cs[i].n2);
     }
     /* Through lean_apply_n only: a code of arity 18, under-applied, then
-       saturated through lean_apply_16 (apply_exact) or lean_apply_m; and
+       saturated through lean_apply_16 (apply_exact) or lean_apply_m, one
+       of them from two distinct captures; and
        an over-application through lean_apply_m after an
        under-application */
     static const struct { const char *name; void *code; unsigned ar, nf, n1, n2; } ms[] = {
         {"recm", (void *)recm, 18, 1, 1, 16}, {"recm", (void *)recm, 18, 0, 1, 17},
+        {"recm", (void *)recm, 18, 2, 1, 15},
         {"ov2", (void *)ov2, 2, 0, 1, 17}};
     for (size_t i = 0; i < sizeof ms / sizeof ms[0]; i++) for (int rc = 1; rc <= 2; rc++)
         apchaincase('n', ms[i].name, ms[i].code, ms[i].ar, ms[i].nf, rc, ms[i].n1, ms[i].n2);

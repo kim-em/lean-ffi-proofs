@@ -285,9 +285,9 @@ def ApplyOverPre (S : CodeSpecs) (Rest : Nat → AllocView → ByteReader → Pr
 /-- The domain of `lean_apply_n(f, args)` for a tagged scalar `f`, an
 erased function (`if (lean_is_scalar(f)) { lean_dec(a1); ... return f;
 }`), restricted to tagged-scalar arguments, whose `lean_dec` does
-nothing. -/
+nothing. The count is a C `unsigned`. -/
 def ApplyErasedPre (f : Nat) (args : List Nat) : Prop :=
-  IsScalar f ∧ args ≠ [] ∧ ∀ a ∈ args, IsScalar a
+  IsScalar f ∧ args ≠ [] ∧ args.length < 2 ^ 32 ∧ ∀ a ∈ args, IsScalar a
 
 /-! ## The heap interpretation of function values -/
 

@@ -1444,7 +1444,7 @@ def coverage (lines : List String) : List String := Id.run do
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 10), ("small", 5), ("object", 6),
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
-      ("apply", 57), ("apchain", 42), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
+      ("apply", 57), ("apchain", 44), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
       ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
@@ -1599,7 +1599,7 @@ def coverage (lines : List String) : List String := Id.run do
   -- under-application, exclusive and shared
   for p in ["apchain k rec2 2 1 1 1 0 ", "apchain k rec3 3 2 1 1 0 ", "apchain k rec3 3 1 2 1 0 ", "apchain k ov2 2 1 1 2 0 ",
       "apchain k rec3 3 1 1 1 1 ", "apchain n rec3 3 0 2 1 2 ", "apchain k ov2 2 0 1 1 2 ",
-      "apchain k rec3 3 0 2 1 1 ", "apchain n recm 12 1 1 1 10 ", "apchain n recm 12 0 2 1 11 ",
+      "apchain k rec3 3 0 2 1 1 ", "apchain n recm 12 1 1 1 10 ", "apchain n recm 12 0 2 1 11 ", "apchain n recm 12 2 1 1 f ",
       "apchain n ov2 2 0 1 1 11 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- a null `mi_malloc`, a zero-size one, both frees of a raw block; each
