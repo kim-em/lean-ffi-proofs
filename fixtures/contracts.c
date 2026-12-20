@@ -45,6 +45,14 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         argument. ERCS: I.BEFORE.AFTER for each element node, AFTER F when
         it was freed. BEFORE and AFTER as for copy, the argument's first
         24 bytes and its elements, printed as RES.
+  mark CALL NODES FREES AFTER   lean_mark_mt (CALL mt) or
+        lean_mark_persistent (per) of node 0 of a graph (milestone 5).
+        NODES as for del, with more kinds: l a closure of the fields as
+        its fixed arguments, h a thunk (fields m_value, m_closure), r a
+        ref (m_value), k a completed task (m_value), and a field z a null
+        slot. FREES as for del. AFTER: I.RC.S for every node, S 1 when
+        its bytes other than m_rc are those before the call, or I.F when
+        it was freed.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
   num T OP A B RES OPS FREES   a big-number call (milestone 5) on the `Nat`s
@@ -263,9 +271,19 @@ static int was_freed(uintptr_t a) {
     return 0;
 }
 
-/* A graph node: kind, count, capacity and fields (>= 0 a node, < 0 the
-   tagged scalar -f). */
+/* A graph node: kind, count, capacity and fields (>= 0 a node, NUL a
+   null slot, otherwise < 0 the tagged scalar -f). */
 typedef struct { char kind; int rc; unsigned cap; int nf; long long f[4]; } node;
+#define NUL (-(1LL << 62))
+
+static lean_object *dummy_fn(lean_object *x) { return x; }
+
+static lean_object *sealed(unsigned sz, uint8_t tag) {
+    lean_object *o = lean_alloc_small_object(sz);
+    memset((char *)o + sizeof(lean_object), 0, sz - sizeof(lean_object));
+    lean_set_st_header(o, tag, 0);
+    return o;
+}
 
 /* The bytes of a node that its representation reads (header, sizes,
    fields or data), and its whole extent, from the node's description
@@ -301,6 +319,10 @@ static lean_object *mk(char kind, unsigned nf, unsigned cap) {
         memcpy(lean_sarray_cptr(o), "abc", sz);
         break;
     }
+    case 'l': return lean_alloc_closure((void *)dummy_fn, nf + 1, nf);
+    case 'h': return sealed(sizeof(lean_thunk_object), LeanThunk);
+    case 'r': return sealed(sizeof(lean_ref_object), LeanRef);
+    case 'k': return sealed(sizeof(lean_task_object), LeanTask);
     default:
         o = lean_alloc_string(3, cap, 2);
         memcpy((char *)lean_string_cstr(o), "hi", 3);
@@ -318,25 +340,63 @@ static void view_after(uintptr_t r, const uintptr_t *addrs, int n);
 static void view_print(void);
 static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
-static void graph(const char *call, const node *g, int n) {
-    lean_object *objs[8];
-    uintptr_t addrs[8];
-    for (int i = 0; i < n; i++) { objs[i] = mk(g[i].kind, g[i].nf, g[i].cap); addrs[i] = (uintptr_t)objs[i]; }
+/* The object's initialized bytes, for the marking's frame check: the
+   spare capacity of an array, byte array or string is not compared. */
+static size_t objsize(char kind, unsigned nf, unsigned cap) {
+    switch (kind) {
+    case 'c': return sizeof(lean_ctor_object) + 8 * nf;
+    case 'a': return sizeof(lean_array_object) + 8 * nf;
+    case 's': return sizeof(lean_sarray_object) + (cap < 3 ? cap : 3);
+    case 'l': return sizeof(lean_closure_object) + 8 * nf;
+    case 'h': return sizeof(lean_thunk_object);
+    case 'r': return sizeof(lean_ref_object);
+    case 'k': return sizeof(lean_task_object);
+    default: return sizeof(lean_string_object) + 3;
+    }
+}
+
+static void setf(char kind, lean_object *o, int j, lean_object *w) {
+    switch (kind) {
+    case 'c': lean_ctor_set(o, j, w); break;
+    case 'l': lean_closure_set(o, j, w); break;
+    case 'h': if (j == 0) lean_to_thunk(o)->m_value = w; else lean_to_thunk(o)->m_closure = w; break;
+    case 'r': lean_to_ref(o)->m_value = w; break;
+    case 'k': lean_to_task(o)->m_value = w; break;
+    default: lean_array_set_core(o, j, w);
+    }
+}
+
+static void build(const node *g, int n, lean_object **objs) {
+    for (int i = 0; i < n; i++) objs[i] = mk(g[i].kind, g[i].nf, g[i].cap);
     for (int i = 0; i < n; i++) {
         for (int j = 0; j < g[i].nf; j++) {
-            lean_object *w = g[i].f[j] >= 0 ? objs[g[i].f[j]] : (lean_object *)(size_t)(-g[i].f[j]);
-            if (g[i].kind == 'c') lean_ctor_set(objs[i], j, w);
-            else lean_array_set_core(objs[i], j, w);
+            long long f = g[i].f[j];
+            lean_object *w = f == NUL ? NULL : f >= 0 ? objs[f] : (lean_object *)(size_t)(-f);
+            setf(g[i].kind, objs[i], j, w);
         }
         objs[i]->m_rc = g[i].rc;
     }
-    printf("del %s ", call);
+}
+
+static void print_nodes(const node *g, int n) {
     for (int i = 0; i < n; i++) {
         printf("%s%c.%d.%x", i ? "," : "", g[i].kind, g[i].rc, g[i].cap);
         for (int j = 0; j < g[i].nf; j++) {
-            if (g[i].f[j] >= 0) printf(".n%lld", g[i].f[j]); else printf(".s%llx", -g[i].f[j]);
+            long long f = g[i].f[j];
+            if (f == NUL) printf(".z");
+            else if (f >= 0) printf(".n%lld", f);
+            else printf(".s%llx", -f);
         }
     }
+}
+
+static void graph(const char *call, const node *g, int n) {
+    lean_object *objs[8];
+    uintptr_t addrs[8];
+    build(g, n, objs);
+    for (int i = 0; i < n; i++) addrs[i] = (uintptr_t)objs[i];
+    printf("del %s ", call);
+    print_nodes(g, n);
     int frame0 = canary_same();
     view_before();
     nlog = 0; logging = 1;
@@ -385,6 +445,36 @@ static void graph(const char *call, const node *g, int n) {
 #ifdef MUTATE_DELFRAME
     ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
 #endif
+}
+
+/* A marking: build the graph as for del, save every node's bytes, mark
+   from node 0 with the free log on, and print the frees and every node's
+   count after, and whether its other bytes are unchanged (a node freed
+   is not read). Nothing is freed: the marked objects leak. */
+static void mark(const char *call, const node *g, int n) {
+    lean_object *objs[8];
+    uintptr_t addrs[8];
+    unsigned char before[8][128];
+    size_t sz[8];
+    build(g, n, objs);
+    for (int i = 0; i < n; i++) {
+        addrs[i] = (uintptr_t)objs[i];
+        sz[i] = objsize(g[i].kind, g[i].nf, g[i].cap);
+        if (sz[i] > sizeof before[i]) { fprintf(stderr, "contracts: mark node too big\n"); exit(1); }
+        memcpy(before[i], objs[i], sz[i]);
+    }
+    printf("mark %s ", call);
+    print_nodes(g, n);
+    nlog = 0; logging = 1;
+    if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
+    logging = 0;
+    frees(addrs, n);
+    for (int i = 0; i < n; i++) {
+        if (was_freed(addrs[i])) { printf("%s%d.F", i ? "," : " ", i); continue; }
+        int same = memcmp((char *)before[i] + 4, (char *)objs[i] + 4, sz[i] - 4) == 0;
+        printf("%s%d.%d.%d", i ? "," : " ", i, objs[i]->m_rc, same);
+    }
+    printf("\n");
 }
 
 static void hexobj(lean_object *o, size_t n) { printf(" "); hex(o, n); }
@@ -2342,6 +2432,47 @@ int main(void) {
        apart from a move of the references without increments or drops. */
     carray('c', MT1, 0, 6, 0, els, 4, LEAN_RC_STICKY_DROP + 1);
     carray('e', MT1, 0, 6, 0, els, 4, LEAN_RC_STICKY_DROP + 1);
+    /* Markings (milestone 5). lean_mark_mt stops at a shared or persistent
+       count, freezes an overflowed count and one whose negation would
+       reach LEAN_RC_STICKY_DROP; lean_mark_persistent walks through
+       multi-threaded and sticky counts and stops at a persistent one. */
+    {
+        const int SD = INT_MIN + 0x20000000, ST = INT_MIN + 0x10000, STK = INT_MIN + 0x10000000;
+        { node g[] = {{'c', 1, 0, 3, {1, 2, -5}}, {'c', 2, 0, 0, {0}}, {'s', 1, 8, 0, {0}}};
+          mark("mt", g, 3); }
+        { node g[] = {{'c', 1, 0, 1, {1}}, {'c', -3, 0, 1, {2}}, {'c', 1, 0, 0, {0}}}; mark("mt", g, 3); }
+        { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 0, 0, 1, {2}}, {'c', 1, 0, 0, {0}}}; mark("mt", g, 3); }
+        { node g[] = {{'c', -SD, 0, 1, {1}}, {'c', -SD - 1, 0, 0, {0}}}; mark("mt", g, 2); }
+        { node g[] = {{'c', INT_MAX, 0, 0, {0}}}; mark("mt", g, 1); }
+        { node g[] = {{'c', ST, 0, 1, {1}}, {'c', INT_MIN + 5, 0, 0, {0}}}; mark("mt", g, 2); }
+        { node g[] = {{'c', ST + 1, 0, 1, {1}}, {'c', 1, 0, 0, {0}}}; mark("mt", g, 2); }
+        { node g[] = {{'c', -2, 0, 1, {1}}, {'c', 1, 0, 0, {0}}}; mark("mt", g, 2); }
+        { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 2, 0, 1, {0}}}; mark("mt", g, 2); }
+        { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 1, 0, 1, {3}}, {'c', 1, 0, 1, {3}},
+                      {'c', 2, 0, 0, {0}}}; mark("mt", g, 4); }
+        { node g[] = {{'a', 1, 4, 3, {1, 1, -3}}, {'t', 2, 6, 0, {0}}}; mark("mt", g, 2); }
+        { node g[] = {{'c', 1, 0, 3, {1, 2, 3}}, {'c', -2, 0, 1, {4}}, {'c', 0, 0, 1, {5}},
+                      {'c', STK, 0, 0, {0}}, {'c', 3, 0, 0, {0}}, {'c', 1, 0, 0, {0}}};
+          mark("per", g, 6); }
+        { node g[] = {{'c', 0, 0, 1, {1}}, {'c', 1, 0, 0, {0}}}; mark("per", g, 2); }
+        { node g[] = {{'c', 1, 0, 1, {1}}, {'c', -1, 0, 1, {0}}}; mark("per", g, 2); }
+        { node g[] = {{'a', -1, 2, 2, {1, 2}}, {'s', 1, 4, 0, {0}}, {'t', 1, 6, 0, {0}}};
+          mark("per", g, 3); }
+        /* through a closure's captures, a thunk's slots (each null or
+           not), a ref's value (taken or not) and a completed task's value */
+        { node g[] = {{'l', 1, 0, 2, {1, -7}}, {'h', 1, 0, 2, {2, 3}}, {'c', 1, 0, 0, {0}},
+                      {'l', 1, 0, 1, {4}}, {'c', 1, 0, 0, {0}}};
+          mark("mt", g, 5); }
+        { node g[] = {{'c', 1, 0, 3, {1, 2, 3}}, {'h', 1, 0, 2, {NUL, 4}}, {'h', 1, 0, 2, {5, NUL}},
+                      {'r', 1, 0, 1, {NUL}}, {'l', 1, 0, 0, {0}}, {'c', 2, 0, 0, {0}}};
+          mark("mt", g, 6); }
+        { node g[] = {{'r', 1, 0, 1, {1}}, {'k', 1, 0, 1, {2}}, {'c', 1, 0, 1, {3}},
+                      {'c', -2, 0, 0, {0}}};
+          mark("mt", g, 4); }
+        { node g[] = {{'k', -1, 0, 1, {1}}, {'h', 1, 0, 2, {2, 3}}, {'r', 1, 0, 1, {4}},
+                      {'l', -3, 0, 1, {4}}, {'c', 1, 0, 0, {0}}};
+          mark("per", g, 5); }
+    }
     /* lean_free_object of each contracted kind */
     static const struct { char k; unsigned n; } fo[] = {{'c', 0}, {'c', 3}, {'a', 0}, {'a', 5},
         {'s', 7}, {'s', 16}, {'t', 4}, {'t', 9}};

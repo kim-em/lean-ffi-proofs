@@ -774,6 +774,20 @@ def decfield(p):
     a, cb, f = p.split(":", 2)
     return ":".join([a, cb[:16] + "d307" + cb[20:], "s7d3"])
 mutate("decfield", "own dec 315f303030 2 ", field(4, decfield))
+# Markings: lean_mark_mt walking past a shared child, a count at
+# -LEAN_RC_STICKY_DROP negated instead of frozen, and lean_mark_persistent
+# walking past a persistent child
+mutate("markstop", "mark mt c.1.0.n1,c.-3.0.n2,", field(4, lambda p: p.replace("2.1", "2.-1")))
+mutate("markfreeze", "mark mt c.1610612736.", field(4, lambda p: p.replace("0.-1879048192", "0.-1610612736")))
+mutate("markper", "mark per c.1.0.n1.n2.n3,", field(4, lambda p: p.replace("5.1", "5.0")))
+# ... a walk that skips a completed task's value, a node's bytes beyond
+# its count changed, and a node freed
+mutate("marktask", "mark mt r.1.0.n1,k.1.0.n2,", field(4, lambda p: p.replace("2.-1.1", "2.1.1")))
+mutate("markbytes", "mark mt c.1.0.n1,c.-3.0.n2,", field(4, lambda p: p.replace("0.-1.1", "0.-1.0")))
+mutate("markfree", "mark mt c.1.0.n1,c.-3.0.n2,", field(3, lambda p: p.replace("-", "1.10")))
+# and malformed records: a field on a byte array, an untagged scalar
+mutate("markbadfield", "mark mt c.1.0.n1.n2.s5,", field(2, lambda p: p.replace(",s.1.8", ",s.1.8.n9")))
+mutate("markeven", "mark mt c.1.0.n1.n2.s5,", field(2, lambda p: p.replace(".s5,", ".s4,")))
 PY
 # (the sticky-band mutations delete or rewrite the records the sticky
 # coverage checks require, and cstrshort and decshort delete the long numerals':
@@ -791,7 +805,9 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     gcdwrongshare thunkmtinc gcdwrongvalue cstrshort gcdaliasvalue \
     decshort omuldigit divxfloor divxfree idivx powmod7 powmod0 log2 tzbig tzint sizebig hashsmall \
     nonneg btoint inttoint tointrc tonatdrop tonatfree tonatnew deckeep decnone decfield \
-    apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew; do
+    apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew \
+    markstop markfreeze markper marktask markbytes \
+    markfree markbadfield markeven; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

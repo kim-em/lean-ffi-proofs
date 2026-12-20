@@ -60,11 +60,16 @@ other entry about it is `stale` (`GlobalCount.commitDec_final`'s
 hypotheses, which `GlobalCount` alone does not imply). The headroom bound: every commit of the
 increments and drops pending on a multi-threaded count leaves it
 strictly above `LEAN_RC_STUCK_ST` (below it the count would no longer
-be read, and a pending drop could make it readable again), and, once
-the count has frozen, every later commit leaves it at or below
+be read, and a pending drop could make it readable again), and, while
+the count is frozen or a skipped increment has left a reference
+uncounted, every commit of a drop leaves it at or below
 `LEAN_RC_STICKY_DROP` (above it, a reference a skipped increment
 acquired would be uncounted on a tracked count, and its final drop could free a
-held object). And `Interference.lean`'s `Footprint` follows physical slots,
+held object); `Headroom.lean` states it over the ledger, per state
+(`Headroom`), and derives these hypotheses from it. A guarantee over the
+whole history (a count that once froze never thaws) needs more than that
+per-state bound, an observation premise on the checks
+(`Headroom.lean`), and is not claimed. And `Interference.lean`'s `Footprint` follows physical slots,
 `stale` ones included: combining it with this invariant needs protected
 reachability through owning edges only, not done here.
 
@@ -85,10 +90,12 @@ two slots and needs a `stale` entry for the extra one, are instances of
 the deletion loop (`GlobalCount.releaseEdge`), a free
 (`GlobalCount.free`), an allocation; and the sequential contracts as
 whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
-`GlobalInv.decRef`). Not covered: `lean_mark_mt` and
-`lean_mark_persistent`, which reset counts (a single-threaded count
-past `-LEAN_RC_STICKY_DROP` becomes `LEAN_RC_STICKY`) and are excluded
-from the premise until their contracts are written; an entry state
+`GlobalInv.decRef`); the marking helpers are steps too, the call taken
+as one step under a quiescence premise (`GlobalInv.markMt`,
+`GlobalInv.markPersistent`, `MarkQuiet`, `Mark.lean`). Not
+covered: `lean_mark_mt` outside its domain, which resets counts (a
+single-threaded count of `-LEAN_RC_STICKY_DROP` or more becomes
+`LEAN_RC_STICKY`) and is excluded from the premise; an entry state
 whose counts carry an unaccounted marking reset (an object marked at
 exactly `-LEAN_RC_STICKY_DROP` references reads `LEAN_RC_STICKY`) is
 outside the guarantee. On a view, `GlobalInv` also needs the

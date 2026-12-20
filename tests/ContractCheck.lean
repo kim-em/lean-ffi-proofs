@@ -20,7 +20,8 @@ big-number calls (milestone 5) against `BigResult` (`NatResultFrom`,
 `IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`, and
 the other entry points of `LeanObjectModel.BigNumOps` (a decimal string
 against `StringResult`); and thunk forcing and `lean_io_wait` against
-`ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`).
+`ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`); and
+the marking helpers (milestone 5) against `MarkMt` and `MarkPersistent`.
 
 Milestone 3's other contracts: `mi_malloc` against `MiMalloc` (at size 0,
 its reserved arm), `lean_inc_heartbeat` against `IncHeartbeat`, the panic entry
@@ -50,31 +51,49 @@ def hexBytes (s : String) : Option (List UInt8) :=
 
 /-! ## Graphs, deletions and copies -/
 
-/-- A field: `nI` node `I`, `sW` the tagged scalar `W`. -/
+/-- A field: `nI` node `I`, `sW` the tagged scalar `W`, `z` a null slot. -/
 def parseField (s : String) : Option Nat :=
   if s.startsWith "n" then (s.drop 1).toString.toNat?.map nodeAddr
   else if s.startsWith "s" then hexVal (s.drop 1).toString
+  else if s == "z" then some 0
   else none
 
 /-- The object a fixture builds for a node (contracts.c, `mk`): a
 constructor of tag 0 with its fields (`m_cs_sz` the size
 `lean_alloc_ctor` writes), an array, a byte array holding `abc` (up to
-its capacity), or the string `hi`. -/
+its capacity), the string `hi`; for the markings, a closure of its
+fields as fixed arguments, a thunk (`m_value`, `m_closure`), a ref
+(`m_value`), a completed task (`m_value`). Only the counts and the
+references of these are checked. -/
 def nodeObj (kind : String) (rc : Int) (cap : Nat) (fs : List Nat) : Option Obj :=
-  match kind with
-  | "c" => some (⟨rc, align8 (ctorSize fs.length 0), fs.length, 0⟩, .ctor fs [])
-  | "a" => some (⟨rc, 0, 0, Layout.tagArray⟩, .array cap fs)
-  | "s" => some (⟨rc, 0, 1, Layout.tagScalarArray⟩, .sarray cap ([97, 98, 99].take cap))
-  | "t" => some (⟨rc, 0, 0, Layout.tagString⟩, .string cap 2 [104, 105])
-  | _ => none
+  match kind, fs with
+  | "c", _ => some (⟨rc, align8 (ctorSize fs.length 0), fs.length, 0⟩, .ctor fs [])
+  | "a", _ => some (⟨rc, 0, 0, Layout.tagArray⟩, .array cap fs)
+  | "s", _ => some (⟨rc, 0, 1, Layout.tagScalarArray⟩, .sarray cap ([97, 98, 99].take cap))
+  | "t", _ => some (⟨rc, 0, 0, Layout.tagString⟩, .string cap 2 [104, 105])
+  | "l", _ => some (⟨rc, 0, 0, Layout.tagClosure⟩, .closure 0 (fs.length + 1) fs)
+  | "h", [_, _] => some (⟨rc, 0, 0, Layout.tagThunk⟩, .sealed .thunk 24 fs)
+  | "r", [_] => some (⟨rc, 0, 0, Layout.tagRef⟩, .sealed .ref 16 fs)
+  | "k", [v] => if v == 0 then none else some (⟨rc, 0, 0, Layout.tagTask⟩, .sealed .task 24 fs)
+  | _, _ => none
 
+/-- A node, rejected when malformed: a count outside 32 bits, a field of
+a byte array or string, more elements than an array's capacity, a string
+without room for `hi` and its NUL, an untagged or wider than 64-bit
+scalar `sW`, or a null slot `z` outside a thunk or a ref. -/
 def parseNode (s : String) : Option Obj :=
   match s.splitOn "." with
   | k :: rc :: cap :: fs => do
     let rc ← rc.toInt?
     let cap ← hexVal cap
-    let fs ← fs.mapM parseField
-    nodeObj k rc cap fs
+    if rc < -2 ^ 31 || 2 ^ 31 ≤ rc then none
+    if (k == "s" || k == "t") && !fs.isEmpty then none
+    if k == "a" && cap < fs.length then none
+    if k == "t" && cap < 3 then none
+    if fs.any (· == "z") && !(k == "h" || k == "r") then none
+    let ws ← fs.mapM parseField
+    if (fs.zip ws).any fun (f, w) => f.startsWith "s" && (w % 2 == 0 || 2 ^ 64 ≤ w) then none
+    nodeObj k rc cap ws
   | _ => none
 
 /-- A `-`-or-`,`-separated list. -/
@@ -234,6 +253,43 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
   if let some e := liveMatches s!"del {call}" live' bytes then return some e
   if let some e := checkAccounting s!"del {call}" live live' one (fun _ => 0) one (fun _ => 0) F then
     return some e
+  return none
+
+/-- Check a `mark` record against `MarkMt` (CALL `mt`) or
+`MarkPersistent` (`per`) of node 0: the graph is well formed (a node 0,
+every reference to a node), the marked list computed by `markClosure`
+must pass `markSetCheck`, which makes it a `MarkSet` (`markSet_of_check`,
+proved), its pushes must fit the inline worklist (`MarkFits`, decided:
+the domain), nothing is freed, and each node, observed once, in order,
+has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
+heap), and every other byte unchanged (`MarkWrites`'s frame, as the
+harness compares it). The heap is a projection of the graph, its
+counts and references: its headers (`m_cs_sz` 0 but for constructors, say) are not those of an
+`Obj.WF` heap, so this checks the contract's endpoints on that projection,
+not `AllocView.WF`, the domains' supplemental premise. -/
+def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
+    (after : List (Nat × Option (Int × Bool))) : Option String := Id.run do
+  if nodes.isEmpty then return some "mark: no nodes"
+  let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  for o in nodes do
+    for b in o.2.refs do
+      unless (H b).isSome do return some s!"mark: a reference {b} to no node"
+  unless frees.isEmpty do return some "mark: the call freed a node"
+  unless after.map (·.1) == List.range nodes.length do
+    return some "mark: AFTER does not list each node once, in order"
+  let r := nodeAddr 0
+  let some (P, f) := (if call == "mt" then some (isUnshared, markMtRc)
+    else if call == "per" then some (hasRc, fun _ => 0) else none) | return some s!"mark {call}?"
+  let M := markClosure P H (nodes.length + 1) (markStart P H r)
+  -- `markSet_of_check`: passing this makes `M` a `MarkSet`
+  unless markSetCheck P H M do return some "mark: the marked list is not a MarkSet"
+  unless decide (MarkFits H M) do return some "mark: pushes outside MarkPre's inline worklist"
+  for (i, a) in after do
+    let some (got, same) := a | return some s!"mark {call}: node {i} freed"
+    -- the count `MarkWrites` gives the node: `LeanHeap.markRc`'s
+    let want := ((H.markRc M f) (nodeAddr i)).map (·.1.rc)
+    unless some got == want do return some s!"mark {call}: node {i} count {got}, model {want}"
+    unless same do return some s!"mark {call}: node {i} changed beyond its count"
   return none
 
 /-- Check the argument's fate after a copy: the drop `lean_dec` of a
@@ -1373,6 +1429,16 @@ def checkLine (line : String) : Option String :=
     | some rc, some other, some cap0, some elems, some ercs =>
       checkCArray call rc other cap0 (exp == "1") elems fresh res same frees inrc ercs before after
     | _, _, _, _, _ => some s!"bad line {line}"
+  | ["mark", call, nodes, frees, after] =>
+    match parseList nodes parseNode, parseList frees parseFree,
+      parseList after fun s => match s.splitOn "." with
+        | [i, "F"] => do pure (← i.toNat?, none)
+        | [i, rc, b] => do
+          let same ← if b == "1" then some true else if b == "0" then some false else none
+          pure (← i.toNat?, some (← rc.toInt?, same))
+        | _ => none with
+    | some nodes, some frees, some after => checkMark call nodes frees after
+    | _, _, _ => some s!"bad line {line}"
   | ["fobj", k, n, frees] =>
     match hexVal n, parseList frees parseFree with
     | some n, some [(0, sz)] =>
@@ -1447,6 +1513,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apchain", 44), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
+      ("mark", 18),
       ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
@@ -1622,6 +1689,16 @@ def coverage (lines : List String) : List String := Id.run do
       bad := bad ++ [s!"no rcrun step {p}"]
   unless lines.any (·.startsWith "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ") do
     bad := bad ++ ["no rcrun record of a cycle"]
+  -- markings through both helpers: lean_mark_mt stopping at a shared and
+  -- at a persistent child, freezing a large and an overflowed count, and
+  -- on a shared root; lean_mark_persistent through a multi-threaded child
+  -- and on a persistent root
+  for p in ["mark mt c.1.0.n1.n2.s5,", "mark mt c.1.0.n1,c.-3.0.n2,", "mark mt c.1.0.n1,c.0.0.n2,",
+      s!"mark mt c.{-Layout.rcStickyDrop}.", s!"mark mt c.{Layout.rcStuckSt}.", "mark mt c.-2.",
+      "mark per c.1.0.n1.n2.n3,c.-2.", "mark per c.0.", "mark mt l.1.0.n1.s7,h.1.0.n2.n3,",
+      "mark mt c.1.0.n1.n2.n3,h.1.0.z.n4,h.1.0.n5.z,r.1.0.z,", "mark mt r.1.0.n1,k.1.0.n2,",
+      "mark per k.-1.0.n1,h."] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad

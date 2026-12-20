@@ -111,7 +111,7 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 6270 records,
+    - the contract fixtures, which pass (`contractcheck`, 6289 records,
       with mutation self-tests). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
@@ -187,8 +187,9 @@ and its exit are on main.
         `lean_dec_ref_cold`; a decrementing multi-threaded drop; no
         saturation in `lean_inc_ref_huge_n`; and deletions that skip a
         drop, drop each survivor at most once, or free all the root reaches.
-      - Not covered. The model has no heap, and this package has no
-        `lean_mark_mt` contract to compare the model's `markMtRc` with.
+      - Not covered. The model has no heap; its `markMtRc` is compared
+        with `lean_mark_mt`'s count (`markMtRc`) count by count only
+        (`RCModelTest.markAgrees`).
         The pinned file is sequential: its prose announces a section on
         interleavings, but the file has none. So the agreement covers
         counts and the deletion rule. It covers neither bytes
@@ -392,17 +393,40 @@ and its exit are on main.
     non-vacuity with a transfer in flight, a deletion in progress, a
     `stale` edge outliving its target, and a skipped drop. The
     final decrement's ownership conditions (no holder, only `stale`
-    entries) are a premise of `commitDec_final`, not derived.
+    entries) are a premise of `commitDec_final`, not derived. The
+    headroom bound its atomic-step claim assumes (every commit of
+    pending increments and drops leaves a multi-threaded count strictly
+    above `LEAN_RC_STUCK_ST`, and, while it is frozen or has an
+    uncounted reference from a skipped increment, at or below
+    `LEAN_RC_STICKY_DROP`: a per-state bound, not a history) is a
+    trusted premise on the workload over the ledger (`Headroom`,
+    `LeanObjectModel/Headroom.lean`, with Lean's
+    `frozen_shared_count_stays_shared` on `Int`; it counts unchecked
+    pending increments too, so it does not follow from `lean.h`'s
+    margin). The commit steps' hypotheses follow from it
+    (`GlobalCount.commitInc_headroom`, `Headroom.commitDec_frozen`).
+    Drops' commits and skips keep it, and increments' commits too when
+    the increments that freeze a count leave its pending drops in bound
+    (`Headroom.commitInc`'s extra hypothesis). Accepted limitation
+    (decision 35 a): the headroom guarantee holds per state, not over an
+    object's history.
+  - The marking helpers (`LeanObjectModel/Mark.lean`): contracts for
+    `lean_mark_mt` and `lean_mark_persistent` (`MarkMt`,
+    `MarkPersistent`, with their domains), contract fixtures (markings
+    through every modelled kind the walk traverses, bytes and frees
+    checked, with mutation self-tests; promises have no model), and
+    their facts: the view's consistency and every value kept,
+    `RCSoundMT` kept and the marked counts exact, the global invariant
+    kept with the call as one step (the quiescence premise, unstated as
+    a hypothesis) from a consistent view under `MarkQuiet`
+    (`GlobalInv.markMt`, `GlobalInv.markPersistent`), and a persistent
+    object never freed. Accepted limitation (decision 35 a): marking
+    assumes quiescence, documented rather than stated as a hypothesis.
 
     Missing:
-    - for the global invariant: the headroom bound its atomic-step claim
-      assumes (every commit of pending increments and drops leaves a
-      multi-threaded count strictly above `LEAN_RC_STUCK_ST`, and, once
-      it has frozen, at or below `LEAN_RC_STICKY_DROP`; PLAN.md's trust
-      table, the global-count row), which is not proved; the marking
-      helpers (excluded from the premise), the copies,
-      `ensure_exclusive`, the big-number and closure contracts as whole
-      steps. Using it with `Rely` needs a `Footprint` restricted to
+    - for the global invariant: `lean_mark_mt` outside its count domain
+      (the sticky resets), the copies, `ensure_exclusive`, the
+      big-number and closure contracts as whole steps. Using it with `Rely` needs a `Footprint` restricted to
       owning edges (today's follows physical slots, stale edges
       included), and a per-call held count that excludes pending and
       skipped acquisitions. That the runtime and the other threads
@@ -428,15 +452,10 @@ and its exit are on main.
       callee-effect contract, left for decision 26;
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
-    - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's
-      contract table, phase 5). Both are restricted to graphs that fit
-      the inline worklist, with every task completed. `lean_mark_mt`
-      also needs exact accounting and counts that negate above the
-      sticky band. `lean_mark_persistent` needs no other thread able to
-      hold or acquire a reference into the graph, and no RC adjustment
-      pending. Larger graphs, and the sticky and overflowed counts, stay
-      deferred (PLAN.md, *Open for the implementing PRs*). No open PR
-      has them;
+    - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
+      the inline worklist, and `lean_mark_mt` outside its count domain
+      (the sticky resets), stay deferred (PLAN.md, *Open for the
+      implementing PRs*);
     - multi-threaded and persistent objects under the relaxed-atomic RC
       mode, and any concurrent theorem about a call (see *Waiting on*).
   - Exit ("the closure and thunk contracts and the interference

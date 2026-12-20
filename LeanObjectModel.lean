@@ -36,3 +36,5 @@ public import LeanObjectModel.ClosureArity
 public import LeanObjectModel.Interference
 public import LeanObjectModel.CtorFields
 public import LeanObjectModel.GlobalInv
+public import LeanObjectModel.Mark
+public import LeanObjectModel.Headroom
