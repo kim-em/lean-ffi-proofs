@@ -18,8 +18,9 @@ declarations of this module,
   `EST.Out.error` have tags 0 and 1, one object field and a `void` one,
   and no scalar area (the compiler's persisted layouts).
 
-`@[extern]` declarations cannot be tested here: the source audit forbids
-them in this repository. `EmitC` declares them through the same
+`@[extern]` declarations cannot be added here: the source audit forbids
+them in this repository; a call of `Init`'s `IO.initializing` is checked
+instead. `EmitC` declares them through the same
 `emitFnDeclAux` as exports, which drops the `void` parameters
 (`Lean/Compiler/LCNF/EmitC.lean` 460-525 at v4.38.0-rc1); a probe outside
 the repository showed `size_t f(size_t)` for `USize → BaseIO USize`.
@@ -49,9 +50,18 @@ open LeanObjectModel
   if x == 0 then throw "zero" else pure (x * 2)
 @[export lom_io_borrow] def ioBorrow (x : USize) (s : String) : IO UInt8 :=
   pure (x.toUInt8 + s.length.toUInt8)
--- An irrelevant parameter: an `@[export]` passes it, as `lean_box(0)`.
-@[export lom_io_base_erased] def baseErased (x : UInt64) (_h : x ≠ 0) : BaseIO UInt64 := pure x
+-- An irrelevant parameter: an `@[export]` keeps a `lean_object *` slot for
+-- it (`Own.erased`; Lean's own calls go through a `___redArg` helper
+-- without it, out of scope).
+@[export lom_io_base_erased] def baseErased (x : UInt64) (_h : True) : BaseIO UInt64 := pure x
 @[export lom_io_base_u64_noarg] def baseU64NoArg : BaseIO UInt64 := pure 5
+
+/-- A call of a standard named extern of `Init` (`IO.initializing`,
+`lean_io_initializing`, a nullary `BaseIO Bool`): `EmitC`'s call path
+(`emitFap`). -/
+@[export lom_io_calls] def calls (x : UInt64) : BaseIO UInt64 := do
+  let b ← IO.initializing
+  pure (if b then x else x + 1)
 
 open Lean Compiler.LCNF in
 run_meta do
@@ -106,6 +116,16 @@ run_meta do
       | _ => l
     unless defs.map sigOf == [d] do
       throwError "`{d}` is defined as {defs}"
+  -- The call: no argument, no world.
+  let some body := (← emitC (← getMainModule)).splitOn "lom_io_calls(uint64_t v_" |>.drop 1 |>.head?
+    | throwError "no definition of lom_io_calls"
+  let body := (body.splitOn "\n}\n")[0]!
+  for c in ["= lean_io_initializing();"] do
+    unless (body.splitOn c).length > 1 do throwError "lom_io_calls does not contain `{c}`:{body}"
+  unless lines.contains "uint8_t lean_io_initializing();" ||
+      lines.contains "LEAN_EXPORT uint8_t lean_io_initializing();" do
+    throwError "lean_io_initializing is not declared as `uint8_t lean_io_initializing()`: \
+      {lines.filter fun l => (l.splitOn "lean_io_initializing").length > 1}"
   -- Each entry point is declared once (a second, wider declaration would
   -- be a conflict the C compiler reports, but say so here).
   for f in ["lom_io_base_usize(", "lom_io_io_nat(", "lom_io_borrow("] do
