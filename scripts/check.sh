@@ -5,6 +5,8 @@
 # - the library, the `deriving LeanRepr` handler and the tests;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
+# - the agreement of the RC predicates with Lean's own RC model
+#   (`rcagree`), and its self-test on mutated package primitives;
 # - the runtime fixtures;
 # - the layout check of `Layout` against lean.h, per compiler, and its
 #   self-test;
@@ -33,6 +35,18 @@ for n in probeAxiom usesAxiom probeImplemented probeOpaque usesSorry privateImpl
   grep -q "AuditProbe.$n:" <<<"$out" || { echo "self-test: $n not reported"; echo "$out"; exit 1; }
 done
 echo "self-test: the axiom check rejects every probe"
+lake build rcagree
+lake exe rcagree
+nmut=0
+for m in $(lake exe rcagree --list-mutations); do
+  if out=$(lake exe rcagree --mutate "$m"); then
+    echo "self-test: rcagree accepted the mutation $m"; exit 1
+  fi
+  grep -q '^lean:' <<<"$out" || { echo "self-test: the mutation $m disagreed with no model count"; echo "$out"; exit 1; }
+  nmut=$((nmut + 1))
+done
+[ "$nmut" -gt 0 ] || { echo "self-test: rcagree lists no mutations"; exit 1; }
+echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations"
 scripts/fixtures.sh
 scripts/layout-check.sh
 scripts/audit-selftest.sh

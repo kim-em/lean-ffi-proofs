@@ -132,15 +132,42 @@ and its exit are on main.
       `RCSoundMT` and the step against `RCBalanced`, with the external
       references it consumes or produces. The Boolean checks are proved
       to imply the predicates (`rcSoundMT_of_B`, `rcBalanced_of_B` in
-      `tests/ContractCheck.lean`).
+      `tests/LeanObjectModelTests/RCChecks.lean`).
+    - agreement of the RC predicates with Lean's RC model (PLAN.md,
+      *Testing*), by a differential check (`rcagree`,
+      `tests/LeanObjectModelTests/RCAgree.lean`, run by
+      `scripts/check.sh`). `RCModel.lean` copies verbatim the model's
+      count functions, classification, `refCount`, `run`, `runIdeal`
+      and `tracks` (`tests/verif/Verif/runtime/RC.lean` at
+      v4.38.0-rc1), and checks `rcKind` against its classification at
+      every threshold. `rcagree` generates 4000 heaps (sharing, cycles
+      and self-loops; single- and multi-threaded, persistent, sticky
+      band, frozen and overflowed counts, and counts next to `INT_MAX`
+      and the drop threshold) with external references, some borrowed,
+      and runs about 60000 steps of `lean_inc_ref_n`, `lean_dec_ref`,
+      `lean_dec_ref_cold` and borrowed calls. Each step runs as the
+      contracts give it (`IncRefN`, `DropBy`, `delLoop` and `decN`), and
+      is checked against `RCSoundMT`, `RCBalanced`, `Deletion`,
+      `OwnsRef`'s accounting, `DecRefColdPre`'s count and `BorrowedLive`.
+      Each check is Boolean, proved to imply its predicate. The same step
+      also runs per object under the model's `run`. A freed object
+      drops one reference to each of its children, iterated to the
+      least fixpoint, which uses none of the package's deletion
+      definitions. The two must agree on the freed set and on every live
+      count. Where a count is tracked, the package's logical count, the
+      model's `refCountNat` and its `runIdeal` must be equal, and equal
+      to the object's references plus its generated slack. The model's
+      `tracks` must hold. Each of six mutated primitives (no sticky test
+      in `lean_dec_ref_cold`, a decrementing multi-threaded drop, no
+      saturation in `lean_inc_ref_huge_n`, and deletions that skip a
+      drop, drop a shared child once, or free all the root reaches) must
+      produce a disagreement. The model has no heap, no `lean_mark_mt`
+      contract here to compare its `markMtRc` with, and no
+      concurrency. So the agreement covers counts and the deletion rule.
+      It covers neither bytes (`RcUpdate`, `DeletionBytes`, which the
+      contract fixtures check against the runtime) nor interleavings.
   - Gaps:
-    - the exit ("contract fixtures pass") waits on the next two items;
-    - agreement with Lean's RC model (PLAN.md, *Testing*: `RCSound` and
-      the `lean_dec_ref_cold` contract against
-      `tests/verif/Verif/runtime/RC.lean` on its states). `RCModel.lean`
-      compares only the count-update functions. The checks above
-      compare the runtime with this package's predicates, not those
-      predicates with Lean's model. No open PR adds it;
+    - the exit ("contract fixtures pass") waits on the next item;
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
       request gets a positive modelled extent. `MiMalloc` passes the
       size to `AllocView.Allocated`, which needs `0 < n`, so at size 0
