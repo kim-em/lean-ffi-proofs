@@ -215,6 +215,10 @@ file, and to the definitions it lists, wait for the human
   QArray
   decIsList
   QCtorObj
+  # a statement helper of GlobalInv.lean's preservation lemmas: the
+  # skipped increments `IncRefN`'s step adds to the ledger (not in
+  # `GlobalCount`'s definition)
+  incSkipped
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
