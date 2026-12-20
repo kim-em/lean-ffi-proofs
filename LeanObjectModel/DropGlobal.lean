@@ -21,41 +21,47 @@ transfers:
 
 - `DropPreGlobal held own L D a V`: the global invariant holds with the
   threads' references `held`, the ledger `L` and the objects `D` being
-  deleted; the dropping thread's references `own` are among `held`, one
-  of them to `a`; no ledger entry stands in the way of the deletion the
-  drop can make (`DropLedgerOK`: every entry about an object it can free
-  is a `stale` edge, and none discounts an edge of such an object); and
-  `DropPre`'s storage conditions on what the drop can free.
+  deleted; the dropping invocation's references `own` (those it may end,
+  as in `OwnsRef`: not its callers', nor borrowed ones) are among
+  `held`, one of them to `a`; no ledger entry is about an object the drop
+  can free, an object with a tracked count reachable from `a`, but a
+  `stale` edge from an object it cannot free (`DropLedgerOK`); and, on
+  each object the drop can free, `DropPre`'s storage conditions and the
+  supported kinds `Encodes` gives `DropPre` (no task, no external
+  object, whose finalizer the model does not describe).
 - Under it, a drop (`DecRef`, `DecRefCold` in its domain), as one step,
   keeps the global invariant, the dropped reference gone and each drop
   skipped at a sticky or frozen count a `skippedDrop` entry
   (`DropPreGlobal.decRef`); it frees only objects whose global count it
   takes to zero: no other thread holds one, every edge to one from a
-  survivor is a `stale` one, and after the drop it is `Unreferenced`
-  with its references, held, from the heap and in the ledger, summing to
-  zero (`DropPreGlobal.decRef_freed`, `DropPreGlobal.freed`); and a value
-  some thread still holds whose graph has no `stale` source is read from
+  survivor is a `stale` one, and after the drop it is `Unreferenced`,
+  its references, held, from the heap and in the ledger, summing to zero
+  (`DropPreGlobal.decRef`, `DropPreGlobal.freed`); and a value some
+  thread still holds, whose graph has no `stale` source, is read from
   the bytes after the drop as before, from a consistent view
   (`DropPreGlobal.valueAt`).
 - The old domain is the special case: with nothing being deleted and an
   empty ledger (or one that lowers no tracked count), `DropPreGlobal`
-  gives `DropPre` (`DropPreGlobal.toDropPre_nil`,
+  gives `DropPre` with `held` as `ext` (`DropPreGlobal.toDropPre_nil`,
   `DropPreGlobal.toDropPre`), so every fact proved under `DropPre`
-  applies; and every `DropPre` state of a consistent view, with no
-  reference held to an address without an object, is a `DropPreGlobal`
-  state whose ledger holds only `ghost` entries (the slack `RCSoundMT`
-  allows) and `skippedInc` entries (on sticky counts, which `RCSoundMT`
-  does not read), none about an object the drop can free
-  (`DropPre.toDropPreGlobal`).
+  applies. Conversely, a `DropPre` state of a consistent view in which
+  `ext` holds no reference to an address without an object is a
+  `DropPreGlobal` state with nothing being deleted, whose holdings add
+  to `ext` the slack `RCSoundMT` allows and whose ledger has only
+  `skippedInc` entries, on sticky counts, which `RCSoundMT` does not
+  read (`DropPre.toDropPreGlobal`).
 
-`DropLedgerOK` quantifies over the deletions the contract admits;
-`DropLedgerOK.of_reachable` gives it from the objects with a tracked
-count reachable from the root, and `DropLedgerOK.nil` for an empty
-ledger. It is a premise on the other threads (the ownership discipline
-of `GlobalInv.lean`): an acquisition pending or skipped on an object
-the drop frees, or a `stale` edge of a freed object, is not a state the
-runtime reaches when the dropping thread holds the last counted
-reference, and `GlobalCount` alone does not exclude it.
+`DropLedgerOK` is a premise on the other threads (the ownership
+discipline of `GlobalInv.lean`), which `GlobalCount` alone does not
+imply: no other thread has an acquisition pending or skipped, a drop
+pending, or a lasting correction on what the drop can free, and none
+of those objects has an edge whose ownership is elsewhere. It is
+stated over the objects reachable from the root, not over the
+deletions `Deletion` admits: a ledger can make every deletion
+impossible (a freed object with a `stale` slot to a child would have
+its child's count exhausted twice), which a condition on the admitted
+deletions would not exclude. `DropLedgerOK.deletion` gives what the
+deletion needs of it.
 
 The drop is one step, as `GlobalInv.decRef` takes it: the sequential
 contract `DropBy`, uninterrupted. Its atomic steps are
@@ -76,41 +82,46 @@ namespace LeanObjectModel
 
 /-! ## The domain -/
 
-/-- No ledger entry stands in the way of a deletion the drop of `a` can
-make: every entry about an object it frees is a `stale` edge, and no
-entry discounts an edge of an object it frees. -/
+/-- No ledger entry is about an object the drop of `a` can free (an
+object with a tracked count reachable from `a`) but a `stale` edge, and
+no entry discounts an edge of such an object. -/
 def DropLedgerOK (L : List InFlight) (H : LeanHeap) (a : Nat) : Prop :=
-  ∀ F H', Deletion H a F H' → ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c
+  ∀ x ∈ L, ∀ c o, Reachable H (· = a) c → H c = some o → (rcKind o.1.rc).logical.isSome →
+    (x.target = c → x.src.isSome) ∧ x.src ≠ some c
 
 /-- The domain of a drop of the reference to `a` over the global
 invariant (`DropPre` with `GlobalInv` for `RCSoundMT`): the invariant
 holds with the threads' references `held`, the ledger `L` and the
-objects `D` being deleted; the dropping thread's references `own` are
-among `held` (its portion: borrowed references are in neither), one of
-them to `a`; no entry of the ledger stands in the way of the deletion
-(`DropLedgerOK`); and, as in `DropPre`, every object the drop can free,
-an object reachable from `a` with a tracked count, is allocator-backed
-with its allocation size, at a packable address, and not a task. -/
+objects `D` being deleted; the dropping invocation's references `own`,
+those it may end (`OwnsRef`'s `own`: its owned arguments and the
+references calls returned to it, not its callers' and not borrowed
+ones), are among `held`, one of them to `a`; no entry of the ledger is
+about what the drop can free but a `stale` edge from an object it
+cannot free (`DropLedgerOK`); and every object the drop can free, an
+object reachable from `a` with a tracked count, is allocator-backed
+with its allocation size, at a packable address, and neither a task
+(as in `DropPre`) nor an external object (whose finalizer the model
+does not describe; in `DropPre` `Encodes` excludes it). -/
 def DropPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (V : AllocView) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L V.heap a ∧
   ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
-    AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
+    AllocBacked V c o ∧ Packable c ∧
+      ∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs
 
 /-! ## The ledger condition -/
 
-/-- An empty ledger stands in the way of nothing. -/
+/-- An empty ledger has no entry about what the drop can free. -/
 theorem DropLedgerOK.nil (H : LeanHeap) (a : Nat) : DropLedgerOK [] H a :=
-  fun _ _ _ _ hx => by cases hx
+  fun _ hx => by cases hx
 
-/-- `DropLedgerOK` from the objects the drop can free: no entry other
-than a `stale` one is about an object with a tracked count reachable
-from `a`, and no entry discounts an edge of one. -/
-theorem DropLedgerOK.of_reachable {L : List InFlight} {H : LeanHeap} {a : Nat}
-    (h : ∀ x ∈ L, ∀ c o, Reachable H (· = a) c → H c = some o → (rcKind o.1.rc).logical.isSome →
-      (x.target = c → x.src.isSome) ∧ x.src ≠ some c) :
-    DropLedgerOK L H a := by
-  intro F H' hD x hx
+/-- What a deletion needs of the ledger (`GlobalCount.deletion`): every
+entry about an object it frees is a `stale` edge, and no entry
+discounts an edge of an object it frees. -/
+theorem DropLedgerOK.deletion {L : List InFlight} {H : LeanHeap} {a : Nat}
+    (h : DropLedgerOK L H a) {F : List Nat} {H' : LeanHeap} (hD : Deletion H a F H') :
+    ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c := by
+  intro x hx
   refine ⟨fun ht => ?_, fun c hc => ?_⟩
   · obtain ⟨o, n, ho, hn, -⟩ := hD.count_le ht
     exact (h x hx _ o (hD.reachable ht) ho (by simp [hn])).1 rfl
@@ -145,7 +156,8 @@ theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V)
     (hL : ∀ c o n, V.heap c = some o → (rcKind o.1.rc).logical = some n → 0 ≤ ledgerAt L c) :
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
-  exact ⟨⟨h.1.1.rcSoundMT hL, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho], h.2.2.2.2⟩
+  exact ⟨⟨h.1.1.rcSoundMT hL, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho],
+    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
 
 /-- The empty ledger: `DropPreGlobal` with nothing in flight and nothing
 being deleted is within `DropPre`. -/
@@ -153,102 +165,102 @@ theorem DropPreGlobal.toDropPre_nil (h : DropPreGlobal held own [] [] a V) :
     DropPre held own a V :=
   h.toDropPre fun _ _ _ _ _ => Int.le_refl _
 
-/-- Conversely, a `DropPre` state of a consistent view in which no
-reference is held to an address without an object is a `DropPreGlobal`
-state with nothing being deleted, whose ledger has only `ghost` entries
-(the slack `RCSoundMT` allows a count above its references) and
-`skippedInc` entries (a sticky count below its references, which
-`RCSoundMT` does not read), none about an object the drop can free.
-Existing users of `DropPre` lose nothing: they meet the new domain. -/
+/-- Conversely, a `DropPre` state of a consistent view in which `ext`
+holds no reference to an address without an object is a
+`DropPreGlobal` state with nothing being deleted: its holdings are
+`ext` plus the slack `RCSoundMT` allows (a count above its references,
+as references some thread holds), and its ledger has only `skippedInc`
+entries, on objects with an untracked raw count (a sticky count below
+its references, which `RCSoundMT` does not read). Existing users of
+`DropPre` lose nothing: they meet the new domain. -/
 theorem DropPre.toDropPreGlobal {ext : Nat → Nat} {rd : ByteReader} (hV : V.WF rd)
     (h : DropPre ext own a V) (hdead : ∀ c, V.heap c = none → ext c = 0) :
-    ∃ L, (∀ x ∈ L, (∃ c, x = .ghost c) ∨ ∃ c, x = .skippedInc c) ∧
-      (∀ F H', Deletion V.heap a F H' → ∀ x ∈ L, x.target ∉ F) ∧
-      DropPreGlobal ext own L [] a V := by
+    ∃ held L, (∀ c, ext c ≤ held c) ∧
+      (∀ x ∈ L, ∃ c o, x = .skippedInc c ∧ V.heap c = some o ∧ (rcKind o.1.rc).logical = none) ∧
+      DropPreGlobal held own L [] a V := by
   obtain ⟨⟨hS₀, hown, ha⟩, -, hreach⟩ := h
   obtain ⟨S, hS, hc⟩ := hS₀
   let H := V.heap
   let e : Nat → Nat := fun c => edgesFrom H S c + ext c
+  let slack : Nat → Nat := fun c => match H c with
+    | some o => match rawCount o.1.rc with
+      | some n => n - e c
+      | none => 0
+    | none => 0
   let f : Nat → List InFlight := fun c => match H c with
     | some o => match rawCount o.1.rc with
-      | some n => if e c ≤ n then List.replicate (n - e c) (.ghost c)
-          else List.replicate (e c - n) (.skippedInc c)
+      | some n => List.replicate (e c - n) (.skippedInc c)
       | none => []
     | none => []
-  have hf : ∀ d, ∀ x ∈ f d, x.target = d ∧ ((∃ c, x = .ghost c) ∨ ∃ c, x = .skippedInc c) :=
-    fun d x hx => by
-      simp only [f] at hx
+  -- an entry is a `skippedInc` on an untracked count
+  have hf : ∀ d, ∀ x ∈ f d, x.target = d ∧ ∃ o, x = .skippedInc d ∧ H d = some o ∧
+      (rcKind o.1.rc).logical = none := fun d x hx => by
+    simp only [f] at hx
+    split at hx
+    · next o ho =>
       split at hx
-      · split at hx
-        · split at hx
-          · rw [List.eq_of_mem_replicate hx]; exact ⟨rfl, .inl ⟨d, rfl⟩⟩
-          · rw [List.eq_of_mem_replicate hx]; exact ⟨rfl, .inr ⟨d, rfl⟩⟩
-        · cases hx
+      · next n hn =>
+        have hx' := List.eq_of_mem_replicate hx
+        refine ⟨by rw [hx']; rfl, o, hx', ho, ?_⟩
+        refine Option.eq_none_iff_forall_ne_some.mpr fun m hl => ?_
+        · have h1 := hc d o m ho hl
+          have hmn : m = n := Option.some.inj (by rw [← hn, rawCount_of_logical hl])
+          rw [hmn] at h1
+          have h2 : 0 < e d - n := by
+            rcases Nat.eq_zero_or_pos (e d - n) with h0 | h0
+            · rw [h0] at hx; cases hx
+            · exact h0
+          simp only [e, H] at h2; omega
       · cases hx
-  have hfn : ∀ d, H d = none → f d = [] := fun d hd => by simp only [f, hd]
+    · cases hx
   let L := S.flatMap f
   have hLx : ∀ x ∈ L, ∃ d, x ∈ f d := fun x hx => by
     obtain ⟨d, -, hx⟩ := List.mem_flatMap.mp hx; exact ⟨d, hx⟩
-  have hLt : ∀ x ∈ L, (H x.target).isSome := fun x hx => by
-    obtain ⟨d, hx⟩ := hLx x hx
-    rw [(hf d x hx).1]
-    cases hd : H d with
-    | none => rw [hfn d hd] at hx; cases hx
-    | some _ => rfl
   have hLs : ∀ src c, L.count (.stale src c) = 0 := fun src c =>
     List.count_eq_zero_of_not_mem fun hm => by
       obtain ⟨d, hx⟩ := hLx _ hm
-      rcases (hf d _ hx).2 with ⟨_, h1⟩ | ⟨_, h1⟩ <;> cases h1
+      obtain ⟨-, _, h1, -⟩ := hf d _ hx; cases h1
   have hledger : ∀ c, ledgerAt L c = if c ∈ S then ledgerAt (f c) c else 0 :=
     ledgerAt_flatMap hS.1 fun d x hx => (hf d x hx).1
-  -- an object the drop can free has no entry
-  have hfree : ∀ F H', Deletion H a F H' → ∀ c ∈ F, f c = [] := fun F H' hD c hcF => by
-    have hRS : RCSoundMT V.heap ext := ⟨S, hS, hc⟩
-    have hB : RCBalanced V.heap H' (single a) (fun _ => 0) :=
-      Deletion.rcBalanced hV.1 hRS (Nat.le_trans ha (hown a)) hD
-    obtain ⟨S₀, S₀', hS₀, -, -, hfr, -⟩ := hB
-    obtain ⟨o, ho⟩ := hD.mem_live hcF
-    obtain ⟨-, hlog, -⟩ := hfr c o ho (hD.freed c hcF)
-    rw [edgesFrom_support hS₀ hS] at hlog
-    have hle := hc c o _ ho hlog
-    have hsa : single a c ≤ ext c := by
-      by_cases hca : c = a
-      · subst hca; simp only [single_self]; exact Nat.le_trans ha (hown c)
-      · rw [single_ne hca]; exact Nat.zero_le _
-    have hraw := rawCount_of_logical hlog
-    simp only [f, ho, hraw]
-    have he : e c = edgesFrom V.heap S c + ext c := rfl
-    have hext : ext c = single a c := by omega
-    simp only [he, hext, Nat.le_refl, ↓reduceIte, Nat.sub_self, List.replicate_zero]
-  have hnotF : ∀ F H', Deletion H a F H' → ∀ x ∈ L, x.target ∉ F := fun F H' hD x hx ht => by
-    obtain ⟨d, hxd⟩ := hLx x hx
-    rw [(hf d x hxd).1] at ht
-    rw [hfree F H' hD d ht] at hxd; cases hxd
-  refine ⟨L, fun x hx => by obtain ⟨d, hx⟩ := hLx x hx; exact (hf d x hx).2, hnotF,
+  have hslack0 : ∀ c, H c = none → slack c = 0 := fun c hn => by simp only [slack, hn]
+  have hLk : ∀ x ∈ L, ∃ c o, x = .skippedInc c ∧ H c = some o ∧ (rcKind o.1.rc).logical = none :=
+    fun x hx => by
+      obtain ⟨d, hx⟩ := hLx x hx
+      obtain ⟨-, o, h1, h2, h3⟩ := hf d x hx
+      exact ⟨d, o, h1, h2, h3⟩
+  refine ⟨fun c => ext c + slack c, L, fun c => Nat.le_add_right _ _, hLk,
     ⟨⟨S, hS, fun c o n ho _ hn => ?_, List.nodup_nil, (fun _ h => by cases h),
       fun c hcn => ?_, (fun src c => by rw [hLs]; exact Nat.zero_le _)⟩, (fun _ h => by cases h)⟩,
-    hown, ha, fun F H' hD x hx => ⟨fun ht => absurd ht (hnotF F H' hD x hx), fun c _ hs => ?_⟩,
-    hreach⟩
-  · -- the count, corrected by its entries
+    fun q => Nat.le_trans (hown q) (Nat.le_add_right _ _), ha, fun x hx c o _ ho hl => ?_,
+    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := hreach c hc o ho hl; ⟨h1, h2, fun sz fs => ⟨h3 sz fs, ?_⟩⟩⟩
+  · -- the count, corrected by its holdings and entries
     have hcS : c ∈ S := hS.2 c (by simp [ho])
     rw [hledger]; simp only [hcS, ↓reduceIte]
-    simp only [f, H, ho, hn]
-    split
-    · rw [ledgerAt_replicate]; simp only [InFlight.target, InFlight.weight, ite_true]
-      simp only [e, H] at *; push_cast; omega
-    · rw [ledgerAt_replicate]; simp only [InFlight.target, InFlight.weight, ite_true]
-      simp only [e, H] at *; push_cast; omega
+    simp only [f, slack, H, ho, hn]
+    rw [ledgerAt_replicate]; simp only [InFlight.target, InFlight.weight, ite_true]
+    simp only [e, H]; push_cast; omega
   · -- an address without an object is unreferenced
     have hnone : H c = none := hcn.resolve_left (by simp)
-    refine ⟨hdead c hnone, fun x hx ht => ?_, fun b ob hb => ?_⟩
-    · have := hLt x hx; rw [ht, hnone] at this; cases this
+    refine ⟨by simp only [hdead c hnone, hslack0 c hnone], fun x hx ht => ?_, fun b ob hb => ?_⟩
+    · obtain ⟨d, hxd⟩ := hLx x hx
+      obtain ⟨h1, o, -, h2, -⟩ := hf d x hxd
+      rw [ht] at h1; subst h1; rw [hnone] at h2; cases h2
     · rw [hLs, List.count_eq_zero]
       intro hm
       have := hV.1.2.1 b ob hb c hm
       simp [LeanHeap.Live, H, hnone] at this
-  · -- no entry is `stale`
+  · -- no entry is about a tracked count, and none is `stale`
     obtain ⟨d, hxd⟩ := hLx x hx
-    rcases (hf d x hxd).2 with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [InFlight.src] at hs
+    obtain ⟨h1, o', h2, h3, h4⟩ := hf d x hxd
+    refine ⟨fun ht => ?_, by rw [h2]; simp [InFlight.src]⟩
+    rw [h1] at ht; subst ht
+    have h3' : V.heap d = some o' := h3
+    rw [ho] at h3'; cases h3'; rw [h4] at hl; cases hl
+  · -- an object of an encoded heap is not external
+    intro he
+    have := (hV.1.objAt ho).2.2.2
+    rw [show o = (o.1, o.2) from rfl, he] at this
+    exact this
 
 end Special
 
@@ -272,7 +284,7 @@ theorem DropPreGlobal.freed (h : DropPreGlobal held own L D a V) {F : List Nat} 
     (∀ b ob, V.heap b = some ob → b ∉ F → ob.2.refs.count c = L.count (.stale b c)) ∧
     ∃ o n, V.heap c = some o ∧ (rcKind o.1.rc).logical = some n ∧
       n ≤ edgesFrom V.heap F c + single a c := by
-  have hLF := h.2.2.2.1 F H' hD
+  have hLF := h.2.2.2.1.deletion hD
   obtain ⟨-, L₂, hL₂, -, hG⟩ := h.1.1.deletion hD h.held_pos hLF
   have hU := hG.unref (.inr (hD.freed c hc))
   have hL₂s : ∀ b, L₂.count (.stale b c) = 0 := fun b =>
@@ -299,7 +311,7 @@ theorem DropPreGlobal.freed (h : DropPreGlobal held own L D a V) {F : List Nat} 
 
 /-- A drop in the domain (`lean_dec_ref`, `lean_dec`), as one step:
 - it keeps the global invariant, the dropped reference gone from the
-  threads' and from the dropping thread's, and each drop skipped at a
+  threads' and from the dropping invocation's, and each drop skipped at a
   sticky or frozen count a `skippedDrop` entry;
 - every object it frees was held by no thread but through the dropped
   reference, every surviving object's edges to it are `stale` entries,
@@ -316,7 +328,7 @@ theorem DropPreGlobal.decRef (h : DropPreGlobal held own L D a V)
         (∀ b ob, V.heap b = some ob → (V'.heap b).isSome → ob.2.refs.count c = L.count (.stale b c)) ∧
         ∀ S', Support V'.heap S' →
           (edgesFrom V'.heap S' c : Int) + (held c - single a c : Nat) + ledgerAt (L ++ L₂) c = 0 := by
-  obtain ⟨L₂, hL₂, hG⟩ := h.1.decRef h.held_pos h.2.2.2.1 hd
+  obtain ⟨L₂, hL₂, hG⟩ := h.1.decRef h.held_pos (fun _ _ hD => h.2.2.2.1.deletion hD) hd
   refine ⟨L₂, hL₂, hG, fun q => Nat.sub_le_sub_right (h.2.1 q) _, fun c hc hc' => ?_⟩
   have hzero : ∀ S', Support V'.heap S' →
       (edgesFrom V'.heap S' c : Int) + (held c - single a c : Nat) + ledgerAt (L ++ L₂) c = 0 :=

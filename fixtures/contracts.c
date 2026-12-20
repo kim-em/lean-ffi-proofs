@@ -2502,16 +2502,17 @@ int main(void) {
     /* Drops on graphs lean_mark_mt has shared: the root's final drop
        frees what only it reaches, through lean_dec_ref's and
        lean_dec_ref_cold's multi-threaded paths; a child another
-       reference keeps (shared before the marking, so not marked, or
-       taken after it) survives with its count decremented; a root with
-       a further reference only loses one; a child the marking froze at
-       the sticky band keeps its count. */
+       reference keeps (multi-threaded before the marking, which stops
+       there, or taken after it) survives with its count decremented; a
+       root with a further reference only loses one, its children's
+       counts unchanged; a child the marking froze at the sticky band
+       keeps its count. */
     {
         const int SD = INT_MIN + 0x20000000;
         { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 1, 0, 1, {3}}, {'a', 1, 2, 1, {3}},
                       {'s', 2, 8, 0, {0}}};
           markdrop("dec", g, 4, -1, 0); markdrop("cold", g, 4, -1, 0); }
-        { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 2, 0, 0, {0}}, {'t', 1, 6, 0, {0}}};
+        { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', -2, 0, 0, {0}}, {'t', 1, 6, 0, {0}}};
           markdrop("dec", g, 3, -1, 0); }
         { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 1, 0, 0, {0}}, {'c', 1, 0, 0, {0}}};
           markdrop("dec", g, 3, 2, 1); markdrop("cold", g, 3, 2, 2); }
