@@ -324,6 +324,26 @@ theorem arrFn_zero {n : Nat} {arr : Array Nat} {a : Nat}
 def nodeView (live : List (Nat × Obj)) : AllocView :=
   ⟨(nodeHeap live).1, [], live.map fun (i, o) => (nodeAddr i, o.extent)⟩
 
+/-- The heap and view clauses of `DropBy`'s freeing arm: `deletionB`, and
+the view after is the view's heap replaced and its blocks less the
+freed ones. -/
+def dropViewB (V V' : AllocView) (a : Nat) (F S S' : List Nat) (fuel : Nat) : Bool :=
+  deletionB V.heap a F V'.heap S S' fuel && V'.pending == V.pending &&
+  V'.blocks == V.blocks.filter (fun b => !F.contains b.1)
+
+theorem dropView_of_B {V V' : AllocView} {a : Nat} {F S S' : List Nat} {fuel : Nat}
+    (hS : Support V.heap S) (hS' : Support V'.heap S')
+    (h : dropViewB V V' a F S S' fuel = true) :
+    Deletion V.heap a F V'.heap ∧
+      V' = { V with heap := V'.heap, blocks := V.blocks.filter fun b => b.1 ∉ F } := by
+  simp only [dropViewB, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hd, hp⟩, hb⟩ := h
+  refine ⟨deletion_of_B hS hS' hd, ?_⟩
+  obtain ⟨H', P', B'⟩ := V'
+  simp only at hp hb ⊢
+  subst hp hb
+  congr 1
+
 /-- `dropPreB` over the nodes is `DropPre`. -/
 theorem dropPre_nodes {V : AllocView} {S : List Nat} {n : Nat} {ext : Nat → Nat}
     {own : Array Nat} {p : Nat} (hS : Support V.heap S)
@@ -477,7 +497,8 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       | .inc _ n => (0, n)
       | .dec _ | .cold _ => (1, 0)
       | .borrow _ keep => (0, if keep then 1 else 0)
-    for c in addrs do
+    -- (and nothing at the borrowed call's boxed scalar, or at null)
+    for c in box 3 :: 0 :: addrs do
       let want := if c = a then (cM, pM) else (0, 0)
       unless (ps.consumed c, ps.produced c) == want do
         errs := errs ++ [s!"lean: {what}: node {c / 4096 - 1} consumed and produced {(ps.consumed c, ps.produced c)}, the step {want}"]
@@ -492,9 +513,8 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       cov := { cov with frees := cov.frees + 1 }
       if st matches .cold _ then cov := { cov with coldFrees := cov.coldFrees + 1 }
       -- `DropBy`'s view: the freed objects' allocator blocks go
-      unless (nodeView ps.live').blocks ==
-          (nodeView live).blocks.filter (fun b => !ps.F.contains b.1) do
-        errs := errs ++ [s!"prop: {what}: the blocks after are not the view's less the freed"]
+      unless dropViewB (nodeView live) (nodeView ps.live') a ps.F S S' ps.fuel do
+        errs := errs ++ [s!"prop: {what}: the view after is not DropBy's"]
       if ps.F.length > 1 then cov := { cov with multiFrees := cov.multiFrees + 1 }
       if rc == -1 then cov := { cov with mtFinalDrops := cov.mtFinalDrops + 1 }
       if addrs.any (fun c => edgesFrom H ps.F c > 1) then
@@ -538,10 +558,10 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
           errs := errs ++ [s!"lean: {what}: node {i} count {p.1.rc}, the model {r}"]
         unless RCModelTest.kindAgrees r do
           errs := errs ++ [s!"lean: {what}: node {i}'s count {r} classified unlike the model"]
+        if edgesFrom H' S' (nodeAddr i) != indegM i then
+          errs := errs ++ [s!"lean: {what}: node {i} has {edgesFrom H' S' (nodeAddr i)} references in the heap, the model {indegM i}"]
         if let some lg := logicalOf p.1.rc then
           let refs := indegM i + extM[i]! + cs.slack[i]!
-          if edgesFrom H' S' (nodeAddr i) != indegM i then
-            errs := errs ++ [s!"lean: {what}: node {i} has {edgesFrom H' S' (nodeAddr i)} references in the heap, the model {indegM i}"]
           unless lg == RCModel.refCountNat r && ideal == some lg && lg == refs do
             errs := errs ++ [s!"lean: {what}: node {i} logical {lg}, the model's {RCModel.refCountNat r} (ideal {ideal}), its references {refs}"]
         else if (logicalOf rc).isSome && i == k then

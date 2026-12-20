@@ -46,7 +46,17 @@ while read -r m steps; do
   if out=$(lake exe rcagree --mutate "$m"); then
     echo "self-test: rcagree accepted the mutation $m"; exit 1
   fi
-  grep -q "^witness: $m detected: " <<<"$out" ||
+  # each witness's disagreement, named here independently of the executable
+  case $m in
+    cold-sticky) want="node 0 count -1610612735, the model -1610612736" ;;
+    mt-dec) want="node 0 count -4, the model -2" ;;
+    inc-wrap) want="node 0 count -2147483644, the model -2147418112" ;;
+    del-skip) want="node 1 count 2, the model 1" ;;
+    del-dedup) want="node 1 count 3, the model 1" ;;
+    del-reach) want="the package frees \[0, 1, 2\], the model \[0\]" ;;
+    *) echo "self-test: no witness for the mutation $m"; exit 1 ;;
+  esac
+  grep -q "^witness: $m detected: .*$want" <<<"$out" ||
     { echo "self-test: the witness of the mutation $m did not detect it"; echo "$out"; exit 1; }
   grep -Eq "^lean: step [0-9]+ RCAgree\.Step\.($steps) " <<<"$out" ||
     { echo "self-test: the mutation $m disagreed with the model on no $steps step"; echo "$out"; exit 1; }

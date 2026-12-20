@@ -153,8 +153,9 @@ and its exit are on main.
         `RCBalanced`, `Deletion`, `DropPre` or `DecRefColdPre` (on a
         view whose allocator blocks are the nodes) and `BorrowedLive`.
         Each check is Boolean, proved to imply its predicate. A freeing
-        drop must also leave `DropBy`'s view: the blocks less the freed
-        ones.
+        drop is checked against `DropBy`'s heap and view clauses
+        (`dropView_of_B`: the `Deletion`, and the view's blocks less
+        the freed ones).
       - The same step also runs per object under the model's `run`. A
         freed object drops one reference to each of its children,
         iterated to the least fixpoint. That lift uses none of the
