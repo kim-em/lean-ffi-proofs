@@ -91,28 +91,34 @@ theorem CallState.entry_lift {s : CallState} {args : List Nat} (hle : ∀ q, arg
 reference per occurrence of each non-scalar argument word calls code
 that returns `r` under the rules; its run, from the caller's state, is
 a legal run of the caller to the returned state, the arguments'
-references spent and the result's held. -/
+references spent and the result's held, through the callee's observed
+states lifted (`CallState.lift`). -/
 theorem CallPost.nest {E : RuntimeEnv} {G G' : Nat → Prop} {P : CallPolicy} (hG : ∀ q, G q → G' q)
     {s : CallState} {args : List Nat} {obs : CallObs} {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (hle : ∀ q, argRefs args q ≤ s.held q)
     (h : CallPost E G P args s.view s.bytes obs (.ok (r, V', rd'))) :
-    ∃ tr, LegalRun E G' s tr ⟨V', rd', fun q => s.held q - argRefs args q + resultRefs r q, s.raw⟩ := by
+    LegalRun E G' s (obs.states.map (CallState.lift (fun q => s.held q - argRefs args q) s.raw))
+      ⟨V', rd', fun q => s.held q - argRefs args q + resultRefs r q, s.raw⟩ := by
   obtain ⟨-, -, t, hrun, hv, hb, hh, hr⟩ := h
   have := hrun.lift hG (fun q => s.held q - argRefs args q) s.raw
   rw [CallState.entry_lift hle] at this
   have e : t.lift (fun q => s.held q - argRefs args q) s.raw =
       ⟨V', rd', fun q => s.held q - argRefs args q + resultRefs r q, s.raw⟩ := by
     simp only [CallState.lift, hv, hb, hh, hr, List.nil_append]
-  exact ⟨_, e ▸ this⟩
+  exact e ▸ this
 
-/-- An abort of a nested call ends a legal prefix of the caller. -/
+/-- An abort of a nested call ends a legal prefix of the caller: the
+callee's observed states lifted, ending at the lift of the state its
+run reached. -/
 theorem CallPost.nest_abort {E : RuntimeEnv} {G G' : Nat → Prop} {P : CallPolicy}
     (hG : ∀ q, G q → G' q) {s : CallState} {args : List Nat} {obs : CallObs}
     (hle : ∀ q, argRefs args q ≤ s.held q) (h : CallPost E G P args s.view s.bytes obs .abort) :
-    ∃ tr t, LegalRun E G' s tr t := by
+    ∃ t, LegalRun E G (CallState.entry args s.view s.bytes) obs.states t ∧
+      LegalRun E G' s (obs.states.map (CallState.lift (fun q => s.held q - argRefs args q) s.raw))
+        (t.lift (fun q => s.held q - argRefs args q) s.raw) := by
   obtain ⟨⟨t, hrun⟩, -⟩ := h
   have := hrun.lift hG (fun q => s.held q - argRefs args q) s.raw
   rw [CallState.entry_lift hle] at this
-  exact ⟨_, _, this⟩
+  exact ⟨t, hrun, this⟩
 
 end LeanObjectModel

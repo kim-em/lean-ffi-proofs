@@ -84,13 +84,11 @@ namespace LeanObjectModel
 
 /-- What calling a function pointer with owned argument words does: its
 domain `Pre` and its outcomes `Post`, over the same states as the
-runtime contracts; the initialized globals its code may read
-(`globals`, none by default), and whether its configuration lets it end
-in a terminal `panic!` (`panics`, not by default). -/
+runtime contracts; and whether its configuration lets it end in a
+terminal `panic!` (`panics`, not by default). -/
 structure CodeSpec where
   Pre : List Nat → AllocView → ByteReader → Prop
   Post : List Nat → AllocView → ByteReader → Outcome (Nat × AllocView × ByteReader) → Prop
-  globals : Nat → Prop := fun _ => False
   panics : Prop := False
 
 /-- The specs of the function pointers closures may hold; `none` for
@@ -320,19 +318,28 @@ environment is geometric room). A code spec has no environment of its
 own: the adapter's `RuntimeEnv` refines it. -/
 def RuntimeEnv.anyRoom : RuntimeEnv := ⟨fun _ _ => True⟩
 
+/-- The globals a code spec's code may read: none yet. A spec declaring
+its own would restrict its entry states (`EntryOK` asks for them live),
+and so could erase its domain by declaring an address nothing can hold;
+declared globals need a global environment validated against the
+caller's heap, which is future work. So code reading a global (a
+getter of a persistent constant) is not yet an `IsFun`. -/
+def CodeSpec.globals (_ : CodeSpec) : Nat → Prop := fun _ => False
+
 /-- The configuration of `spec`'s code. -/
 def CodeSpec.policy (spec : CodeSpec) : CallPolicy := ⟨spec.panics⟩
 
-/-- Every outcome of `spec` on `args` from `V` and `rd` obeys the
-operation rules (decision 26 b′, `CallPost`), for an observation of the
-execution it comes from.
+/-- Every outcome of `spec` on `args` from `V` and `rd` is the end of a
+legal run of the operation rules (decision 26 b′, `CallPost`).
 
-This is the one place question 1 of the stage-1 review is decided (its
-default, a): the observation is the projection of that execution, which
-the trusted premise that the code meets its spec supplies. A spec
-describes outcomes, not executions, so here it can only say that an
-observation exists; (a) and (b), an existential run, agree at this
-level and differ in what the fixtures record and check. -/
+This is an endpoint guarantee: a spec describes outcomes, not
+executions, so it can only say that some legal observation ends there.
+The frame at every state of the actual execution (`CallPost.trace`)
+rests on the stronger premise of `CallRules.lean`, that the code's
+executions project onto the rules, which the fixtures are to check
+(question 1 of the stage-1 review, default a); a caller that needs
+the intermediate states carries that premise, not this. This is the one
+place that choice is made for code specs. -/
 def CodeSpec.Legal (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∀ out, spec.Post args V rd out → ∃ obs, CallPost .anyRoom spec.globals spec.policy args V rd obs out
 
@@ -341,20 +348,23 @@ def CallObs.last (obs : CallObs) (s₀ : CallState) : CallState := obs.states.ge
 
 /-- `spec` on `args` from `V` and `rd` has an outcome, with a legal
 observation, that is a return, or an abort only because an allocation
-could not be granted: out of memory for `n` bytes where the state the
-run reached has no free block of `n` bytes at a packable address, or
-`n` is past what mimalloc grants.
+of a size mimalloc may grant (`n ≤ mallocMax`) could not be: the state
+the run reached has no free block of `n` bytes at a packable address.
 
 This is the one place question 3 is decided (its default, a: out of
 memory is decided at the allocation, not by a room threshold at
-entry). So a spec cannot pass by aborting where its code would return,
-and a huge copy, `BigNat`'s cap and an unboxed byte-array capacity are
-each an out-of-memory end where they fail. -/
+entry). A spec cannot pass by aborting everywhere: at an entry with
+room for any such block (a small heap) it must return. The request's
+size is the spec's word: a spec could abort with an invented size
+where the heap is too fragmented for it but not for the code's actual
+request; only the trusted premise excludes that. Ends past a runtime
+size check (`BigNat`'s cap, an unboxed byte-array capacity, an array
+size that overflows) are not out of memory here: arguments that reach
+them are outside the spec's domain (`LeanRepr.Dom` bounds sizes). -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∃ out obs, spec.Post args V rd out ∧ CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
-    (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧
-      (mallocMax < n ∨ ∀ p, Packable p →
-        ¬ (obs.last (CallState.entry args V rd)).view.FreshBlock .anyRoom n p))
+    (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧ n ≤ mallocMax ∧
+      ∀ p, Packable p → ¬ (obs.last (CallState.entry args V rd)).view.FreshBlock .anyRoom n p)
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain: from every entry state of

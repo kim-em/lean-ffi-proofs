@@ -364,20 +364,26 @@ and its exit are on main.
       observed state of a legal run does, for returns and aborts alike
       (`LegalRun.summary`, `CallPost.trace`), and a return leaves a
       consistent view, `RCSoundMT` for the caller's references plus the
-      result, a live result in a drop's domain, and the shapes and bytes
-      the caller keeps (`CallPost.summary`). Legal runs for an identity
+      result, a live result (in a drop's domain when it reaches no
+      task with a tracked count), and the shapes and bytes the caller
+      keeps (`CallPost.summary`). Legal runs for an identity
       callee, a `String`-allocating one, one dropping a capture and a
       getter of a persistent global
       (`tests/LeanObjectModelTests/CallRules.lean`). A call the code
       makes to code obeying the rules is a legal run of its own
       (`CallNest.lean`, `CallPost.nest`, proved). A drop is restricted to
-      references reaching no task (`TaskFree`), not the call's whole
-      reach. `IsFun`'s `Accepts1` is stated on the rules
+      references reaching no task with a tracked count (`TaskFree`), not
+      the call's whole reach. `IsFun`'s code reads no global yet (a
+      spec declaring its own could erase its domain). `IsFun`'s `Accepts1` is stated on the rules
       (`CodeSpec.Legal`, `CodeSpec.Progress`: a return, or out of memory
       where no block is free), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap; `apply1_callPost` gives the rules'
-      outcome at an application. Not covered yet: externs the code
+      outcome at an application, from an entry state (`EntryOK`) after
+      the release, which `ApplyPre` does not yet supply, and in the
+      geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
+      caller's run under another environment needs its allocations to
+      be that environment's fresh blocks. Not covered yet: externs the code
       calls, first-use initialization of a global (`lean_obj_once`), and
       closures capturing heap objects (#38); no fixture runs compiled
       closures against the rules (stage 3);

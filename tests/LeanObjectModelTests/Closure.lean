@@ -333,7 +333,7 @@ example : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
           V rd hf hpk
         exact ⟨.ok (p, _, _), obs, ⟨rfl, hf, hpk, rfl, rfl⟩, hobs, fun h => nomatch h⟩
       · refine ⟨.abort, _, fun p hpk hf => h ⟨p, hpk, hf⟩, emptyStr_oom _ V rd,
-          fun _ => ⟨33, rfl, .inr fun p hpk hf => h ⟨p, hpk, ?_⟩⟩⟩
+          fun _ => ⟨33, rfl, by unfold mallocMax; decide, fun p hpk hf => h ⟨p, hpk, ?_⟩⟩⟩
         simpa [CallObs.last, CallState.entry] using hf
   intro _ aw V rd r V' rd' _ _ hpost
   obtain ⟨-, hf, -, rfl, -⟩ := hpost

@@ -112,8 +112,8 @@ it, and reaches the returned state by a legal run of its own
 example (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd : ByteReader) :
     ∃ tr, LegalRun E G (CallState.entry [0x40] V rd) tr
       ⟨V, rd, fun q => argRefs [0x40] q - argRefs [0x40] q + resultRefs 0x40 q, []⟩ :=
-  CallPost.nest (fun _ h => h) (fun _ => Nat.le_refl _)
-    (identity_callPost E G P (x := 0x40) (by decide) V rd)
+  ⟨_, CallPost.nest (fun _ h => h) (fun _ => Nat.le_refl _)
+    (identity_callPost E G P (x := 0x40) (by decide) V rd)⟩
 
 /-! ## A callee that allocates a `String` -/
 
