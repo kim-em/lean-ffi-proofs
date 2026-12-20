@@ -679,8 +679,11 @@ silently mutates a shared value, and nothing reports it outside debug
 builds. The compiler can create such sharing too: without
 `@[never_extract]`, Lean's closed-term extraction could lift an
 `ensureExclusive` of a constant buffer into a cached, persistent
-constant, which every later call would then share (`ByteArray.markLinear`
-is `@[never_extract]` for the same reason). Both externs here carry it.
+constant, which every later call would then share (`ByteArray.markLinear`,
+which also returns its argument with a guarantee about its RC, is
+`@[never_extract]`). Both externs here carry it
+(added after the timings; the generated C of all three programs is
+byte-identical with and without it).
 Keeping such a primitive internal to `Init` limits who can call it, but
 each call still needs an audit. A verified FFI contract for it would
 need exclusivity as a precondition.
