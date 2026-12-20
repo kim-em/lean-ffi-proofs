@@ -16,6 +16,18 @@ checks each runtime call against the model: counts against `incRefN`,
 `CopyExpandArray` and the `ensure_exclusive` contracts; and the
 big-number calls (milestone 5) against `BigResult` (`NatResultFrom`,
 `IntResultFrom`) and the comparisons of `LeanObjectModel.BigNum`.
+
+Milestone 3's other contracts: `mi_malloc` against `MiMalloc` (and, at
+size 0, which the contract leaves to its null arm, against PLAN.md's
+row), `lean_inc_heartbeat` against `IncHeartbeat`, the panic entry
+points against `NoReturn`, and `lean_inc` of an object against `Inc`;
+RC runs of increments and drops against `Inc`, `DecRef` and
+`DecRefCold`, each step's heaps, like every deletion's, against
+`RCSoundMT` and `RCBalanced` (*RC accounting on observed heaps*).
+Milestone 4's `mi_free` and `mi_free_size` of a raw pending block
+against `MiFree`, and milestone 5's `lean_thunk_get` of a forced thunk
+and `lean_task_get` of a completed task against `ThunkGet` and
+`TaskGet`.
 -/
 
 open LeanObjectModel
@@ -83,6 +95,151 @@ def freeSize (o : Obj) : Option Nat :=
   | .ctor .. => none
   | _ => some o.extent
 
+/-! ## RC accounting on observed heaps
+
+PLAN.md's *Testing* asks that `RCSound` and the `lean_dec_ref_cold`
+contract agree with the RC model. Here the heaps before and after each
+recorded drop and increment (the `del` and `rcrun` records) are checked
+against `RCSoundMT` and `RCBalanced` themselves: `rcSoundMTB` and
+`rcBalancedB` are Boolean checks over a heap's support, and
+`rcSoundMT_of_B` and `rcBalanced_of_B` prove that passing them gives the
+package's predicates. -/
+
+instance (k k' : RcKind) (d : Int) : Decidable (CountStep k k' d) := by
+  unfold CountStep; split <;> infer_instance
+
+/-- A finite heap's addresses are its support. -/
+theorem support_ofList {l : List (Nat × Obj)} (h : (l.map (·.1)).Nodup) :
+    Support (LeanHeap.ofList l) (l.map (·.1)) := by
+  refine ⟨h, fun a ha => ?_⟩
+  induction l with
+  | nil => simp [LeanHeap.ofList_nil_apply] at ha
+  | cons p l ih =>
+    obtain ⟨b, o⟩ := p
+    rw [LeanHeap.ofList_cons_apply] at ha
+    by_cases hab : a = b
+    · simp [hab]
+    · simp only [hab, ite_false] at ha
+      simp only [List.map_cons, List.nodup_cons] at h
+      exact List.mem_cons_of_mem _ (ih h.2 ha)
+
+/-- `RCSoundMT`'s bound at every address of `S`. -/
+def rcSoundMTB (H : LeanHeap) (S : List Nat) (ext : Nat → Nat) : Bool :=
+  S.all fun a => match H a with
+    | some o => match (rcKind o.1.rc).logical with
+      | some n => decide (edgesFrom H S a + ext a ≤ n)
+      | none => true
+    | none => true
+
+theorem rcSoundMT_of_B {H : LeanHeap} {S : List Nat} {ext : Nat → Nat} (hS : Support H S)
+    (h : rcSoundMTB H S ext = true) : RCSoundMT H ext := by
+  refine ⟨S, hS, fun a o n ha hn => ?_⟩
+  have := List.all_eq_true.1 h a (hS.2 a (by simp [ha]))
+  simpa [ha, hn] using this
+
+/-- Each object of `F`, in order, is consumed or referred to by an
+object before it (or in `seen`). -/
+def closedB (H : LeanHeap) (consumed : Nat → Nat) : List Nat → List Nat → Bool
+  | _, [] => true
+  | seen, c :: cs =>
+    (decide (0 < consumed c) || seen.any fun b => (H b).any fun o => decide (c ∈ o.2.refs)) &&
+      closedB H consumed (c :: seen) cs
+
+theorem closure_of_closedB {H : LeanHeap} {consumed : Nat → Nat} :
+    ∀ {seen F : List Nat}, (∀ b ∈ seen, DeletionClosure H consumed b) →
+      closedB H consumed seen F = true → ∀ c ∈ F, DeletionClosure H consumed c
+  | _, [], _, _, _, hc => absurd hc List.not_mem_nil
+  | seen, c :: cs, hs, h, d, hd => by
+    simp only [closedB, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
+      List.any_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    have hc : DeletionClosure H consumed c := by
+      rcases h1 with h1 | ⟨b, hb, hob⟩
+      · exact .root h1
+      · cases ho : H b with
+        | none => simp [ho] at hob
+        | some o =>
+          simp only [ho, Option.any_some, decide_eq_true_eq] at hob
+          exact .child (hs b hb) ho hob
+    have hrest := closure_of_closedB (seen := c :: seen) (fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact hc
+      · exact hs b hb) h2
+    rcases List.mem_cons.1 hd with rfl | hd
+    · exact hc
+    · exact hrest d hd
+
+/-- `RCBalanced`'s three clauses over the supports `S` and `S'`, the
+freed objects listed, in an order `closedB` accepts, in `F`. -/
+def rcBalancedB (H H' : LeanHeap) (S S' : List Nat) (consumed produced : Nat → Nat)
+    (F : List Nat) : Bool :=
+  closedB H consumed [] F &&
+  S.all (fun a => match H a, H' a with
+    | some o, some o' => decide (o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧
+        CountStep (rcKind o.1.rc) (rcKind o'.1.rc)
+          ((edgesFrom H' S' a : Int) - edgesFrom H S a - consumed a + produced a))
+    | some o, none => decide (a ∈ F ∧
+        (rcKind o.1.rc).logical = some (edgesFrom H S a + consumed a) ∧
+        edgesFrom H' S' a = 0 ∧ produced a = 0)
+    | none, _ => true) &&
+  S'.all (fun a => match H a, H' a with
+    | none, some o' =>
+      decide (rcKind o'.1.rc = .st (edgesFrom H' S' a + produced a) ∧ consumed a = 0)
+    | _, _ => true)
+
+theorem rcBalanced_of_B {H H' : LeanHeap} {S S' : List Nat} {consumed produced : Nat → Nat}
+    {F : List Nat} (hS : Support H S) (hS' : Support H' S')
+    (h : rcBalancedB H H' S S' consumed produced F = true) : RCBalanced H H' consumed produced := by
+  simp only [rcBalancedB, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨hc, h1⟩, h2⟩ := h
+  refine ⟨S, S', hS, hS', fun a o o' ha ha' => ?_, fun a o ha ha' => ?_, fun a o' ha ha' => ?_⟩
+  · have := h1 a (hS.2 a (by simp [ha]))
+    simp only [ha, ha', decide_eq_true_eq] at this
+    exact this
+  · have := h1 a (hS.2 a (by simp [ha]))
+    simp only [ha, ha', decide_eq_true_eq] at this
+    exact ⟨closure_of_closedB (by simp) hc a this.1, this.2⟩
+  · have := h2 a (hS'.2 a (by simp [ha']))
+    simp only [ha, ha', decide_eq_true_eq] at this
+    exact this
+
+/-- The heap of the live nodes `(I, o)`, node `I` at `nodeAddr I`, and its
+support. -/
+def nodeHeap (live : List (Nat × Obj)) : LeanHeap × List Nat :=
+  let l := live.map fun (i, o) => (nodeAddr i, o)
+  (LeanHeap.ofList l, l.map (·.1))
+
+/-- The accounting of one recorded step from the live nodes `live` to
+`live'`, with the external references `ext` before and `ext'` after:
+both heaps `RCSoundMT` (by `rcSoundMTB` over their supports, distinct
+by construction: `support_ofList`), and the step `RCBalanced` with the
+step's `consumed` and `produced` (by `rcBalancedB`, the freed nodes in
+the order `F`). -/
+def checkAccounting (what : String) (live live' : List (Nat × Obj)) (ext ext' : Nat → Nat)
+    (consumed produced : Nat → Nat) (F : List Nat) : Option String :=
+  let (H, S) := nodeHeap live
+  let (H', S') := nodeHeap live'
+  if !(decide S.Nodup && decide S'.Nodup) then some s!"{what}: a node listed twice"
+  else if !rcSoundMTB H S ext then some s!"{what}: the heap before is not RCSoundMT"
+  else if !rcSoundMTB H' S' ext' then some s!"{what}: the heap after is not RCSoundMT"
+  else if !rcBalancedB H H' S S' consumed produced F then some s!"{what}: the step is not RCBalanced"
+  else none
+
+-- The accounting checks reject: an undercounted child, a count that
+-- moves without a reference change, and a freed object nothing consumed
+-- or referred to.
+#guard rcSoundMTB (nodeHeap [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))]).1
+  (nodeHeap [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))]).2
+  (fun a => if a = nodeAddr 1 then 1 else 0) == false
+#guard checkAccounting "t" [(0, (⟨2, 0, 0, 0⟩, .ctor [] []))] [(0, (⟨3, 0, 0, 0⟩, .ctor [] []))]
+  (fun _ => 1) (fun _ => 1) (fun _ => 0) (fun _ => 0) [] |>.isSome
+#guard checkAccounting "t" [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))] []
+  (fun a => if a = nodeAddr 0 ∨ a = nodeAddr 1 then 1 else 0) (fun _ => 0)
+  (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isSome
+#guard checkAccounting "t" [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))] []
+  (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
+  (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isNone
+
 /-- Check a `del` record against `DropBy`: when the count primitive frees
 the root, the logged frees `F` must satisfy each field of `Deletion`
 (`lifo` by running `delLoop` itself)
@@ -129,6 +286,13 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
       | some rc', some r => unless rc' == r do return some s!"del: node {i} count {r}, model {rc'}"
       | none, _ => return some s!"del: node {i} survives, but its drops exhaust its count"
       | some rc', none => return some s!"del: node {i} has no count, model {rc'}"
+  -- the accounting: the caller's one reference to the root, consumed
+  let live := (List.range nodes.length).zip nodes
+  let live' := live.filterMap fun (i, o) =>
+    if F.contains (nodeAddr i) then none else (rcAfter i).map fun r => (i, ({ o.1 with rc := r }, o.2))
+  let one := fun c => if c = a then 1 else 0
+  if let some e := checkAccounting s!"del {call}" live live' one (fun _ => 0) one (fun _ => 0) F then
+    return some e
   return none
 
 /-- The bytes `s` at `base`, then `extra`. -/
@@ -474,6 +638,180 @@ def checkApply (via code : String) (ar nf rc n : Nat) (calls frees fixrc frc res
   unless res == res' do return some s!"{what}: result {res}, model {res'}"
   return none
 
+/-! ## Milestone 3: allocation, panics, `lean_inc` of an object, RC runs -/
+
+/-- Check the `malloc` records against `MiMalloc`, the blocks all kept
+live to the end, so apart from each other and from the `mframe`
+objects. Each call frees nothing and leaves the frame unchanged (those
+objects and every earlier block: `Allocated`'s `WritesOnly`, or the null
+arm's `V' = V ∧ rd' = rd`), and returns null or a fresh block at an
+object address (`ObjAddrOK`) apart from everything live (`Apart`). A
+zero-size request is outside `MiMalloc`'s fresh arm (`Allocated` needs
+`0 < n`, so the contract admits only null there), and the runtime
+returns a fresh block: it is checked against PLAN.md's `mi_malloc` row
+instead, a positive extent (mimalloc's usable size) at an object
+address, apart from the rest. -/
+def checkMallocs (lines : List String) : List String := Id.run do
+  let mut bad := []
+  let mut live : List (Nat × Nat) := []
+  for l in lines do
+    match l.splitOn " " with
+    | ["mframe", a, n] =>
+      match hexVal a, hexVal n with
+      | some a, some n => live := live ++ [(a, n)]
+      | _, _ => bad := bad ++ [s!"bad line {l}"]
+    | ["malloc", sz, a, us, nf, frame] =>
+      match hexVal sz, hexVal a with
+      | some sz, some a =>
+        let what := s!"malloc {hexs sz}"
+        if nf != "0" then bad := bad ++ [s!"{what}: {nf} frees"]
+        if frame != "1" then bad := bad ++ [s!"{what}: the frame changed"]
+        if a == 0 then
+          if us != "-" then bad := bad ++ [s!"{what}: a usable size for null"]
+        else
+          let ext := if sz == 0 then (hexVal us).getD 0 else sz
+          if ext == 0 then bad := bad ++ [s!"{what}: a zero-size block with no extent"]
+          else if !decide (ObjAddrOK a ext) then bad := bad ++ [s!"{what}: not at an object address"]
+          else if live.any fun (b, n) => !(a + ext ≤ b || b + n ≤ a) then
+            bad := bad ++ [s!"{what}: the block overlaps a live one"]
+          live := live ++ [(a, ext)]
+      | _, _ => bad := bad ++ [s!"bad line {l}"]
+    | _ => pure ()
+  return bad
+
+/-- Check an `incobj` record against `Inc`'s object arm: the bytes before
+are `ObjAt` the constructor the fixture built, at count `rc` (a pointer,
+not a tagged scalar), and the call is `RcUpdate (incRefN · 1)`: the
+count after is `incRefN rc 1`, the first four bytes hold it (`rcBytes`)
+and the object's other bytes are unchanged. -/
+def checkIncObj (rc rc' : Int) (before after : String) : Option String := Id.run do
+  let what := s!"incobj {rc}"
+  let (some bb, some ab) := (hexBytes before, hexBytes after) | return some s!"{what}: bad bytes"
+  let o : Obj := (⟨rc, 24, 1, 0⟩, .ctor [box 5] [1, 2, 3, 4, 5, 6, 7, 8])
+  unless decide (ObjAt (readerAt 4096 bb) 4096 o) do
+    return some s!"{what}: the object is not ObjAt its bytes"
+  let m := incRefN rc 1
+  unless rc' == m do return some s!"{what}: runtime {rc'}, model {m}"
+  unless ab.length == bb.length && ab.drop 4 == bb.drop 4 && ab.take 4 == rcBytes m do
+    return some s!"{what}: the bytes after are not the object at count {m}"
+  return none
+
+/-- One `rcrun` step, `OP/FREES/AFTER`. -/
+def parseStep (s : String) : Option (Char × Nat × List (Nat × Option Nat) × List (Nat × Int)) :=
+  match s.splitOn "/" with
+  | [op, fr, af] => do
+    let c ← op.toList.head?
+    let k ← (op.drop 1).toString.toNat?
+    let fr ← parseList fr parseFree
+    let af ← parseList af fun s => match s.splitOn "." with
+      | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
+      | _ => none
+    pure (c, k, fr, af)
+  | _ => none
+
+/-- Check an `rcrun` record: from the graph `nodes` and the external
+references `ext0` (node, number), each step against its contract, from
+the model's state: `iN` is `Inc` (`incRefN rc 1`, nothing freed), `dN`
+`DecRef` and `cN` `DecRefCold` (`DropBy`: the count primitive's count,
+or the deletion `delLoop` gives, its survivors at `decN` of their
+dropped references and its blocks freed with `freeSize`). A drop needs
+an external reference to its node (`OwnsRef`), a cold one also
+`DecRefColdPre`'s count. The frees and the live counts after each step
+must be the model's, and the step's accounting must pass
+`checkAccounting`, with the external references moved: `Inc` produces
+one, a drop consumes one. -/
+def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (steps : List String) :
+    Option String := Id.run do
+  let mut live : List (Nat × Obj) := (List.range nodes.length).zip nodes
+  let mut ext : Nat → Nat := fun c => ((ext0.find? fun (i, _) => nodeAddr i = c).map (·.2)).getD 0
+  if steps.isEmpty then return some "rcrun: no steps"
+  for st in steps do
+    let what := s!"rcrun {st}"
+    let some (op, k, frees, after) := parseStep st | return some s!"bad rcrun step {st}"
+    let some o := (live.find? (·.1 == k)).map (·.2) | return some s!"{what}: node {k} is not live"
+    let a := nodeAddr k
+    let H := (nodeHeap live).1
+    let one : Nat → Nat := fun c => if c = a then 1 else 0
+    let setAt (rc : Int) := live.map fun (i, p) => if i == k then (i, ({ p.1 with rc }, p.2)) else (i, p)
+    let mut model : List (Nat × Obj) := []
+    let mut F : List Nat := []
+    let mut consumed : Nat → Nat := fun _ => 0
+    let mut produced : Nat → Nat := fun _ => 0
+    if op == 'i' then
+      model := setAt (incRefN o.1.rc 1)
+      produced := one
+    else
+      unless op == 'd' || op == 'c' do return some s!"{what}: unknown step"
+      if ext a == 0 then return some s!"{what}: a drop without an owned reference (OwnsRef)"
+      if op == 'c' && !(o.1.rc == 1 || o.1.rc < 0) then return some s!"{what}: outside DecRefColdPre"
+      consumed := one
+      let f := if op == 'c' then decRefCold else decRef
+      match f o.1.rc with
+      | some rc' => model := setAt rc'
+      | none =>
+        let cnt₀ : Nat → Int := fun c => ((H c).map (·.1.rc)).getD 0
+        let some F' := delLoop H (live.length + 1) cnt₀ a [] | return some s!"{what}: no model deletion"
+        F := F'
+        for (i, p) in live do
+          if F'.contains (nodeAddr i) then continue
+          let some rc' := decN p.1.rc (edgesFrom H F' (nodeAddr i))
+            | return some s!"{what}: node {i} survives the model's deletion with no count"
+          model := model ++ [(i, ({ p.1 with rc := rc' }, p.2))]
+    let modelFrees := F.filterMap fun c =>
+      (live.find? fun q => nodeAddr q.1 == c).map fun (i, p) => (i, freeSize p)
+    unless frees == modelFrees do return some s!"{what}: frees {frees}, model {modelFrees}"
+    let counts := model.map fun (i, p) => (i, p.1.rc)
+    unless after == counts do return some s!"{what}: counts {after}, model {counts}"
+    let ext' : Nat → Nat := fun c => ext c + produced c - consumed c
+    if let some e := checkAccounting what live model ext ext' consumed produced F then return some e
+    live := model
+    ext := ext'
+  return none
+
+/-! ## Milestone 5: completed thunks and tasks -/
+
+/-- A header from its eight bytes. -/
+def hdrOfBytes (bs : List UInt8) : ObjHdr :=
+  let le (off n : Nat) := ofLeBytes ((bs.drop off).take n)
+  let rc32 := le 0 4
+  ⟨if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32, le 4 2, le 6 1, le 7 1⟩
+
+/-- Check a `tget` (`ThunkGet`) or `taskget` (`TaskGet`) record. The
+object's bytes before must be `ObjAt` a forced thunk, its slots
+`m_value` and `m_closure` (in `ThunkGetPre`: a nonzero `m_value`), or a
+completed task (`BodyAt`: a null `m_imp`), at the recorded count; its
+value a tagged scalar or node 1, `ObjAt` the string the fixture built.
+Then the contract's return: the result is the stored value, and nothing
+changes (`V' = V`, `rd' = rd`): no free, and the object's and the value's
+bytes after are those before. -/
+def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' : String) :
+    Option String := Id.run do
+  let what := s!"{if task then "taskget" else "tget"} {vk} {trc}"
+  if ob.contains '?' || ob'.contains '?' then return some s!"{what}: an unrecognized pointer in a slot"
+  let some bs := hexBytes ob | return some s!"{what}: bad bytes"
+  unless bs.length == 24 do return some s!"{what}: {bs.length} bytes"
+  let hdr := hdrOfBytes bs
+  unless hdr.rc == trc do return some s!"{what}: count {hdr.rc}, recorded as {trc}"
+  let v := ofLeBytes ((bs.drop 8).take 8)
+  let c := ofLeBytes ((bs.drop 16).take 8)
+  let o : Obj := (hdr, if task then .sealed .task 24 [v] else .sealed .thunk 24 [v, c])
+  unless decide (ObjAt (readerAt 4096 bs) 4096 o) do
+    return some s!"{what}: the object is not ObjAt its bytes: {repr o}"
+  if v == 0 then return some s!"{what}: outside the domain (no value)"
+  if vk == "s" then
+    unless decide (IsScalar v) && vb == "-" do return some s!"{what}: the value is not a tagged scalar"
+  else
+    unless v == nodeAddr 1 do return some s!"{what}: the value is not node 1"
+    let some vbs := hexBytes vb | return some s!"{what}: bad value bytes"
+    let some vo := nodeObj "t" (hdrOfBytes vbs).rc 3 [] | return some s!"{what}: no value object"
+    unless decide (ObjAt (readerAt (nodeAddr 1) vbs) (nodeAddr 1) vo) do
+      return some s!"{what}: the value is not ObjAt its bytes"
+  unless parseField res == some v do return some s!"{what}: returned {res}, the stored value is {v}"
+  unless frees == "-" do return some s!"{what}: frees {frees}"
+  unless ob' == ob do return some s!"{what}: the object changed"
+  unless vb' == vb do return some s!"{what}: the value changed"
+  return none
+
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
   match line.splitOn " " with
@@ -557,6 +895,47 @@ def checkLine (line : String) : Option String :=
         else some s!"fobj {k} {n}: size {sz}, model {freeSize o}"
       | none => some s!"bad line {line}"
     | _, _ => some s!"bad line {line}"
+  -- checked across lines by `checkMallocs`
+  | ["mframe", _, _] | ["malloc", _, _, _, _, _] => none
+  | ["mifree", call, sz, frees, frame] =>
+    match hexVal sz with
+    | some n =>
+      -- `MiFree`'s pending-block arm: exactly that block freed, by the
+      -- sized form with its allocation size (`MiFreePre`), its
+      -- neighbours and the frame unchanged (`WritesOnly`)
+      let want := if call == "s" then s!"0.{hexs n}" else "0.-"
+      if !(call == "s" || call == "f") then some s!"bad line {line}"
+      else if frees != want then some s!"mifree {call} {sz}: frees {frees}, model {want}"
+      else if frame != "1" then some s!"mifree {call} {sz}: a neighbour or the frame changed"
+      else none
+    | none => some s!"bad line {line}"
+  -- `IncHeartbeat`: it returns, and changes nothing in the view or the bytes
+  | ["heartbeat", n, nf, frame] =>
+    if n.toNat?.isNone then some s!"bad line {line}"
+    else if nf == "0" && frame == "1" then none
+    else some s!"heartbeat {n}: {nf} frees, frame {frame}"
+  -- `NoReturn`: the call ends the process (its `.ok` arm is `False`)
+  | ["panic", name, status] =>
+    if status.startsWith "exit:" || status.startsWith "signal:" then none
+    else some s!"panic {name}: {status}"
+  | ["incobj", rc, rc', before, after] =>
+    match rc.toInt?, rc'.toInt? with
+    | some rc, some rc' => checkIncObj rc rc' before after
+    | _, _ => some s!"bad line {line}"
+  | ["tget", vk, trc, ob, vb, res, frees, ob', vb'] =>
+    match trc.toInt? with
+    | some trc => checkGet false vk trc ob vb res frees ob' vb'
+    | none => some s!"bad line {line}"
+  | ["taskget", vk, trc, ob, vb, res, frees, ob', vb'] =>
+    match trc.toInt? with
+    | some trc => checkGet true vk trc ob vb res frees ob' vb'
+    | none => some s!"bad line {line}"
+  | "rcrun" :: nodes :: ext :: steps =>
+    match parseList nodes parseNode, parseList ext fun s => match s.splitOn "." with
+        | [i, k] => do pure (← i.toNat?, ← k.toNat?)
+        | _ => none with
+    | some nodes, some ext => checkRcRun nodes ext steps
+    | _, _ => some s!"bad line {line}"
   | [""] => none
   | _ => some s!"unparsed line {line}"
 
@@ -567,7 +946,8 @@ def coverage (lines : List String) : List String := Id.run do
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 9), ("small", 5), ("object", 6),
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
-      ("apply", 57), ("apfreetest", 3)] do
+      ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
+      ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -636,6 +1016,20 @@ def coverage (lines : List String) : List String := Id.run do
       "apply n recm 12 0 2 11 ", "apply n ov2 2 0 1 11 ", "apply n ovm 11 0 1 12 ", "apply k - ",
       "apply n - 0 0 1 11 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- a null `mi_malloc`, a zero-size one, both frees of a raw block; each
+  -- panic entry point; `lean_inc` of multi-threaded, persistent and
+  -- overflowing counts; completed thunks and tasks holding an object, at
+  -- every kind of count; RC runs with cold drops and a surviving cycle
+  for p in ["malloc ffffffffffffffff 0 - ", "malloc 0 ", "mifree f ", "mifree s ", "panic oom ",
+      "panic overflow ", "panic internal ", "panic mulchecked ", "panic addchecked ",
+      "panic allocobject ", "incobj -1 ", "incobj 0 ", "incobj 2147483647 ", "tget t 2 ",
+      "tget t -1 ", "tget t 0 ", "taskget t 2 ", "taskget t -1 ", "taskget t 0 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  unless lines.any fun l => l.startsWith "malloc 0 " && (l.splitOn " ")[2]? != some "0" do
+    bad := bad ++ ["no zero-size mi_malloc record"]
+  for p in [" c0/0.-,", " c1/1.", " d0/0.-/1.1,2.1"] do
+    unless lines.any fun l => l.startsWith "rcrun " && (l.splitOn p).length > 1 do
+      bad := bad ++ [s!"no rcrun step {p}"]
   for w in ["1", "b", "ffffffffffffffff"] do
     unless lines.contains s!"incscalar {w}" do bad := bad ++ [s!"no incscalar {w} record"]
   return bad
@@ -643,7 +1037,7 @@ def coverage (lines : List String) : List String := Id.run do
 def main (args : List String) : IO UInt32 := do
   let [path] := args | IO.eprintln "usage: contractcheck OUT"; return 2
   let lines := (← IO.FS.readFile path).splitOn "\n"
-  let bad := lines.filterMap checkLine ++ coverage lines
+  let bad := lines.filterMap checkLine ++ checkMallocs lines ++ coverage lines
   for b in bad do IO.eprintln s!"contractcheck: {b}"
   let n := (lines.filter (· != "")).length
   IO.println s!"contractcheck: {n} runtime calls, {bad.length} failures"
