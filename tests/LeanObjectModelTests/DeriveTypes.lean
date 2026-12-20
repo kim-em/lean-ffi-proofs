@@ -98,12 +98,13 @@ def isizes : Array ISize := #[0, 1, -1, 0x0123456789abcdef, 9223372036854775807,
 /-- +0, -0, 1, -1.5, +inf, -inf, the largest finite, the least subnormal,
 the least normal, the quiet NaN, a signalling NaN with a payload and a
 negative NaN with a payload. -/
-def floats : Array Float := (#[0, 0x8000000000000000, 0x3ff0000000000000, 0xbff8000000000000,
+def floatBits : Array UInt64 := #[0, 0x8000000000000000, 0x3ff0000000000000, 0xbff8000000000000,
   0x7ff0000000000000, 0xfff0000000000000, 0x7fefffffffffffff, 1, 0x0010000000000000,
-  0x7ff8000000000000, 0x7ff4000000000001, 0xfff8000000000001] : Array UInt64).map Float.ofBits
-def float32s : Array Float32 := (#[0, 0x80000000, 0x3f800000, 0xbfc00000, 0x7f800000, 0xff800000,
-  0x7f7fffff, 1, 0x00800000, 0x7fc00000, 0x7fa00001, 0xffc00001] : Array UInt32).map
-  Float32.ofBits
+  0x7ff8000000000000, 0x7ff4000000000001, 0xfff8000000000001]
+def floats : Array Float := floatBits.map Float.ofBits
+def float32Bits : Array UInt32 := #[0, 0x80000000, 0x3f800000, 0xbfc00000, 0x7f800000, 0xff800000,
+  0x7f7fffff, 1, 0x00800000, 0x7fc00000, 0x7fa00001, 0xffc00001]
+def float32s : Array Float32 := float32Bits.map Float32.ofBits
 def bools : Array Bool := #[false, true]
 def chars : Array Char := #[0, 0x41, 0x7f, 0x80, 0xe9, 0xd7ff, 0xe000, 0xfffd, 0x10000,
   0x10ffff].map Char.ofNat

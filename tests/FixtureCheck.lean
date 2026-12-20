@@ -414,12 +414,28 @@ def check (recs : List AbiRec) : List String := Id.run do
         -- nor as the object word of its box, were it a tagged scalar
         if r.kind != "obj" && t.repr r.index (.obj (box r.bits)) then
           bad := bad ++ [s!"{dir} {t.name} {r.index}: also represented by the word {hex (box r.bits)}"]
+  -- A float Lean's code returned or passed that is not a NaN has the bits
+  -- of its literal vector (`floatBits`, `float32Bits`), so that a
+  -- conversion that lost a boundary case on both sides shows.
+  for (ty, vec, nan) in [("float", floatBits.toList.map (·.toNat),
+        fun b : Nat => b / 2 ^ 52 % 2 ^ 11 == 2 ^ 11 - 1 && b % 2 ^ 52 != 0),
+      ("float32", float32Bits.toList.map (·.toNat),
+        fun b : Nat => b / 2 ^ 23 % 2 ^ 8 == 2 ^ 8 - 1 && b % 2 ^ 23 != 0)] do
+    for r in recs.filter fun r => r.ty == ty && (r.dir == "ret" || r.dir == "ext") do
+      match vec[r.index]? with
+      | some b => unless nan b || r.bits == b do
+          bad := bad ++ [s!"{r.dir} {ty} {r.index}: bits {hex r.bits}, not its vector's {hex b}"]
+      | none => pure ()
   -- The floats C passed by their bits: the bits of each argument are
   -- its test vector's, at the float kinds, and `repr`esent its value.
+  -- Each represents its expected value, and no other value of its table.
   let floatIn : List (String × String × List Nat × (Nat → AbiVal → Bool)) :=
-    [("float", "f64", f64In, fun i v => decide (LeanRepr.repr H0 (Float.ofBits (UInt64.ofNat f64Want[i]!)) v)),
-     ("float32", "f32", f32In,
-      fun i v => decide (LeanRepr.repr H0 (Float32.ofBits (UInt32.ofNat f32Want[i]!)) v))]
+    [("float", "f64", f64In, fun i v =>
+        let x := Float.ofBits (UInt64.ofNat f64Want[i]!)
+        decide (LeanRepr.repr H0 x v) && !floats.any fun y => !decide (y = x) && decide (LeanRepr.repr H0 y v)),
+     ("float32", "f32", f32In, fun i v =>
+        let x := Float32.ofBits (UInt32.ofNat f32Want[i]!)
+        decide (LeanRepr.repr H0 x v) && !float32s.any fun y => !decide (y = x) && decide (LeanRepr.repr H0 y v))]
   for (ty, kind, vecs, ok) in floatIn do
     let rs := recs.filter fun r => r.dir == "in" && r.ty == ty
     unless (rs.map (·.index)).mergeSort == List.range vecs.length do
@@ -429,7 +445,8 @@ def check (recs : List AbiRec) : List String := Id.run do
         bad := bad ++ [s!"in {ty} {r.index}: C passed {r.kind} {hex r.bits}, not its test vector"]
       match abiVal r.kind r.bits with
       | some v =>
-        unless ok r.index v do bad := bad ++ [s!"in {ty} {r.index}: {repr v} does not represent its value"]
+        unless ok r.index v do
+          bad := bad ++ [s!"in {ty} {r.index}: {repr v} does not represent its value alone"]
       | none => bad := bad ++ [s!"in {ty} {r.index}: no AbiVal {r.kind} of {hex r.bits}"]
   return bad
 

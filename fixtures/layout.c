@@ -185,6 +185,17 @@ int main(void) {
             }
         }
     }
+    /* m_cs_sz (lean.h:190) is little-endian, as `hdrBytes` reads it. */
+    {
+        lean_object o;
+        __builtin_memset(&o, 0, sizeof o);
+        o.m_cs_sz = 0x0201;
+        if (byte_at(&o, LOM_offCsSz) != 1 || byte_at(&o, LOM_offCsSz + 1) != 2) {
+            printf("layout: lean.h:190 m_cs_sz: 0x0201 is bytes %02x %02x\n", byte_at(&o, LOM_offCsSz),
+                   byte_at(&o, LOM_offCsSz + 1));
+            bad = 1;
+        }
+    }
     /* m_rc (lean.h:189), little-endian at offRc. */
     lean_object o;
     __builtin_memset(&o, 0, sizeof o);

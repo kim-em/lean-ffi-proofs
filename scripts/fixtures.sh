@@ -131,9 +131,20 @@ with open(f"{work}/abi_types.h", "w") as f:
         f.write(f"#define ABI_T_{t} {ty}\n")
     f.write("#define ABI_TYPES(X) " + " ".join(f"X({t})" for t in order) + "\n")
 if len(order) != 15: print(f"fixtures: {len(order)} scalar ABI types in Values.c, not 15"); bad = 1
+# dump.c records a 4-byte scalar area for the Float32 boxes these build
+# (`note_box`, `lean_f32`): each must box with `lean_box_float32` (whose
+# request, sizeof(float), the script checks in lean.h), and allocate no
+# scalar constructor of its own.
+for f in ["lean_fx_arg_float32", "lean_fx_via_float32", "lean_fx_f32"]:
+    body = funcs.get(f, "")
+    if "lean_box_float32(" not in body or re.search(r"lean_alloc_ctor\(\d+, 0, ", body):
+        print(f"fixtures: {f} does not box its Float32 with lean_box_float32 alone"); bad = 1
 sys.exit(bad)
 PY
 python3 -I "$work/sizes.py" "$work"
+awk '/^static inline lean_obj_res lean_box_float32\(float v\) \{$/,/^}$/' "$tc/include/lean/lean.h" |
+  grep -qF 'lean_alloc_ctor(0, 0, sizeof(float));' ||
+  { echo "fixtures: lean.h's lean_box_float32 does not allocate sizeof(float) scalar bytes"; exit 1; }
 # Its self-test: one builder allocating a wider scalar area (same extent).
 mkdir "$work/mut-sizes"
 python3 -I - "$work" <<'PY'
