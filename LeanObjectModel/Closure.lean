@@ -49,7 +49,16 @@ contract.
 `IsFun S H w g` is the heap interpretation of a one-argument function
 value: `w` is a closure missing one argument whose code computes `g`.
 `apply1_correct` is the statement an extern applying a closure argument
-needs: the result of `lean_apply_1` represents `g x`.
+needs: the result of `lean_apply_1` represents `g x`. `IsFun2` is a
+closure missing two arguments; `LeanRepr.erased` is how an erased
+argument is passed (`lean_box(0)`).
+
+The domains are `ApplyPre` (saturated), `ApplyUnderPre` (`fix_args`, no
+code runs), `ApplyOverPre` (the code's domain at the state `OverCall`
+gives, and the caller's domain `Rest` for what follows its return) and
+`ApplyErasedPre` (a tagged-scalar function and tagged-scalar
+arguments). Their theorems, for tagged-scalar captures and arguments,
+are in `ClosureArity.lean`.
 
 Here thunks and tasks are contracted only when completed (`ThunkGet`,
 `TaskGet`). `Force.lean` adds the single-threaded forcing of an
@@ -137,6 +146,31 @@ def DecEach : List Nat → AllocView → ByteReader → AllocView → ByteReader
 
 /-! ## Application -/
 
+/-- The state from which an over-application calls the closure `f`
+(header `hdr`, the closure `fn ar fixed`): through `lean_apply_m`
+(`releaseFirst`, more than 16 arguments) after its release
+(`ReleaseClosure`); through `lean_apply_k` (`apply_oversat`) with an
+exclusive `f` retired, its block (of size `n`, its extent) reserved
+(`AllocView.retire`), and with a shared `f`'s fixed arguments
+incremented. -/
+def OverCall (releaseFirst : Bool) (f : Nat) (hdr : ObjHdr) (fn ar : Nat) (fixed : List Nat) (n : Nat)
+    (V : AllocView) (rd : ByteReader) (V₀ : AllocView) (rd₀ : ByteReader) : Prop :=
+  if releaseFirst then ReleaseClosure f V rd V₀ rd₀
+  else if hdr.rc = 1 then (f, n) ∈ V.blocks ∧ n = Obj.extent (hdr, .closure fn ar fixed) ∧
+    V₀ = V.retire f n ∧ rd₀ = rd
+  else IncEach (ObjBody.closure fn ar fixed).refs V rd V₀ rd₀
+
+/-- What an over-application does with `f` after its code returns, from
+`V` to `V'`: nothing through `lean_apply_m` (`f` was released before the
+call); through `apply_oversat`, an exclusive `f`'s retired block freed
+(`FreeRetired`, `rd₀` the bytes at the call), a shared `f` dropped. -/
+def OverReturn (releaseFirst : Bool) (f : Nat) (hdr : ObjHdr) (n : Nat) (rd₀ : ByteReader)
+    (V : AllocView) (rd : ByteReader) (V' : AllocView) (rd' : ByteReader) : Prop :=
+  if releaseFirst then V' = V ∧ rd' = rd
+  else if hdr.rc = 1 then FreeRetired f n rd₀ V rd V' rd'
+  else DecRef f V rd (.ok (V', rd'))
+
+
 /-- Which arm of `apply.cpp` an application of a closure with `nfixed`
 fixed arguments and arity `ar` to `n` arguments takes: `fix_args`, a
 saturated call, or an over-application that releases the closure before
@@ -173,29 +207,15 @@ def ApplyAux (S : CodeSpecs) (E : RuntimeEnv) :
         -- saturated: release, then call
         ∃ spec, S fn = some spec ∧ ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧
           spec.Pre (fixed ++ args) V₁ rd₁ ∧ spec.Post (fixed ++ args) V₁ rd₁ out
-      | .over true =>
-        -- over-applied through `lean_apply_m`: saturate first (release,
-        -- then call), then apply the result to the rest
-        ∃ spec, S fn = some spec ∧ ∃ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ ∧
-          spec.Pre (fixed ++ args.take k) V₁ rd₁ ∧
-          ((spec.Post (fixed ++ args.take k) V₁ rd₁ .abort ∧ out = .abort) ∨
-           ∃ g V₂ rd₂, spec.Post (fixed ++ args.take k) V₁ rd₁ (.ok (g, V₂, rd₂)) ∧
-             ApplyAux S E fuel g (args.drop k) V₂ rd₂ out)
-      | .over false =>
-        -- over-applied through `lean_apply_k` (`apply_oversat`): a shared
-        -- `f`'s fixed arguments are incremented, an exclusive `f` retired
-        -- (its block, of its extent, reserved); the code is called with
-        -- the arguments it takes; then `f` is freed or dropped, and the
-        -- result applied to the rest
-        ∃ spec, S fn = some spec ∧
-        ∃ n V₀ rd₀, (if hdr.rc = 1 then (f, n) ∈ V.blocks ∧
-              n = Obj.extent (hdr, .closure fn ar fixed) ∧ V₀ = V.retire f n ∧ rd₀ = rd
-            else IncEach (ObjBody.closure fn ar fixed).refs V rd V₀ rd₀) ∧
+      | .over releaseFirst =>
+        -- over-applied: the code is called with the arguments it takes,
+        -- from the state `OverCall` gives, and after its return
+        -- (`OverReturn`) the result is applied to the rest
+        ∃ spec, S fn = some spec ∧ ∃ n V₀ rd₀, OverCall releaseFirst f hdr fn ar fixed n V rd V₀ rd₀ ∧
           spec.Pre (fixed ++ args.take k) V₀ rd₀ ∧
           ((spec.Post (fixed ++ args.take k) V₀ rd₀ .abort ∧ out = .abort) ∨
            ∃ g V₂ rd₂ V₃ rd₃, spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)) ∧
-             (if hdr.rc = 1 then FreeRetired f n rd₀ V₂ rd₂ V₃ rd₃
-              else DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧
+             OverReturn releaseFirst f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
              ApplyAux S E fuel g (args.drop k) V₃ rd₃ out)
 
 /-- `lean_apply_n(f, args.length, args)` (apply.cpp), and `lean_apply_k`
@@ -225,6 +245,52 @@ def ApplyPre (S : CodeSpecs) (ext own : Nat → Nat) (f : Nat) (args : List Nat)
     ∃ hdr fn ar fixed spec, V.heap f = some (hdr, .closure fn ar fixed) ∧
       fixed.length + args.length = ar ∧ S fn = some spec ∧
       ∀ V₁ rd₁, ReleaseClosure f V rd V₁ rd₁ → spec.Pre (fixed ++ args) V₁ rd₁
+
+/-- The domain of `lean_apply_n(f, args)` for a closure that takes more
+than `args` (`fix_args`, apply.cpp:14-38), which runs no code: the
+invocation owns `f` and a reference for each occurrence of a word among
+`f` and the arguments (the arguments' references move to the new
+closure), every non-scalar argument is a live object, and `f`'s release
+is within its domain (`DropPre`, as for `ApplyPre`). The arity check
+adds `m_num_fixed` and the argument count as C `unsigned`s, so their sum
+is below `2 ^ 32`. -/
+def ApplyUnderPre (ext own : Nat → Nat) (f : Nat) (args : List Nat) (V : AllocView) : Prop :=
+  args ≠ [] ∧ OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
+    (∀ a ∈ args, a < 2 ^ 64 ∧ (¬ IsScalar a → (V.heap a).isSome)) ∧ DropPre ext own f V ∧
+    ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length + args.length < ar ∧
+      fixed.length + args.length < 2 ^ 32
+
+/-- The domain of `lean_apply_n(f, args)` for a closure that takes fewer
+than `args`, `k` of them, compositionally: the ownership, liveness and
+release clauses of `ApplyPre`; the code's spec's domain holds at every
+state from which the runtime calls it (`OverCall`, for the arm
+`applyCase` picks); and after every return `(g, V₂, rd₂)` of the code
+from there, `Rest g V₂ rd₂` holds. `Rest` is the caller's: the domain of
+what follows the return (for `apply_oversat`, `f`'s release after the
+call; then the application of `g` to the remaining arguments), which
+depends on what the code did to the heap, so it is not derived here from
+the code's spec. So this is the domain of the call's prefix: it puts the
+whole application in domain only with a `Rest` that implies the domain
+of that release and of the remaining application (`Rest := True`, say,
+does not). As for `ApplyUnderPre`, the sum of `m_num_fixed` and
+the argument count is below `2 ^ 32`. -/
+def ApplyOverPre (S : CodeSpecs) (Rest : Nat → AllocView → ByteReader → Prop) (ext own : Nat → Nat)
+    (f : Nat) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
+  OwnsRef V ext own f ∧ (∀ a, ¬ IsScalar a → (f :: args).count a ≤ own a) ∧
+    (∀ a ∈ args, a < 2 ^ 64 ∧ (¬ IsScalar a → (V.heap a).isSome)) ∧ DropPre ext own f V ∧
+    ∃ hdr fn ar fixed spec, V.heap f = some (hdr, .closure fn ar fixed) ∧ fixed.length < ar ∧
+      ar < fixed.length + args.length ∧ fixed.length + args.length < 2 ^ 32 ∧ S fn = some spec ∧
+      ∀ n V₀ rd₀, OverCall (decide (Layout.closureMaxArgs < args.length)) f hdr fn ar fixed n V rd V₀ rd₀ →
+        spec.Pre (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ ∧
+        ∀ g V₂ rd₂, spec.Post (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ (.ok (g, V₂, rd₂)) →
+          Rest g V₂ rd₂
+
+/-- The domain of `lean_apply_n(f, args)` for a tagged scalar `f`, an
+erased function (`if (lean_is_scalar(f)) { lean_dec(a1); ... return f;
+}`), restricted to tagged-scalar arguments, whose `lean_dec` does
+nothing. The count is a C `unsigned`, and the words are 64-bit. -/
+def ApplyErasedPre (f : Nat) (args : List Nat) : Prop :=
+  IsScalar f ∧ f < 2 ^ 64 ∧ args ≠ [] ∧ args.length < 2 ^ 32 ∧ ∀ a ∈ args, IsScalar a ∧ a < 2 ^ 64
 
 /-! ## The heap interpretation of function values -/
 
@@ -287,6 +353,69 @@ an instance a user installs locally. -/
     LeanRepr (α → β) where
   repr H g v := ∃ w, v = .obj w ∧ IsFun S H w g
   boxed H g w := IsFun S H w g
+
+/-! ## Erased arguments, and functions of two arguments -/
+
+/-- The representation of an argument the compiler erases (a type, a
+proposition or a proof: `IRType.erased`, IR/Basic.lean:47 and
+130-137): it is passed as `lean_box(0)` (`Arg.toCString` of an erased
+argument, LCNF/EmitC.lean:163-166, and an erased binding, `emitErased`,
+726-728), whatever the value, in every slot that code passes it (an
+entry point the compiler reduces, `_rarg`, omits erased arguments
+altogether; by IR/Basic.lean:132-133 it is safe only in full
+applications, not as a closure's code). A Lean binder of such a type is modelled
+by a `Type` standing for it (`PLift p` for a proof of `p`, say), with
+this representation as a local instance. -/
+@[reducible] def LeanRepr.erased (α : Type) : LeanRepr α where
+  repr _ _ v := v = .obj (box 0)
+  boxed _ _ w := w = box 0
+
+/-- The code `spec`, with the fixed arguments `fixed` and two more
+arguments representing `x` and `y`, returns the representation of
+`g x y`, from every state in which the arguments represent them. -/
+def CodeSpec.Computes2 {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] (spec : CodeSpec)
+    (fixed : List Nat) (g : α → β → γ) : Prop :=
+  ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (r : Nat) (V' : AllocView)
+    (rd' : ByteReader), LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw →
+    LeanRepr.boxed V.heap y bw → spec.Post (fixed ++ [aw, bw]) V rd (.ok (r, V', rd')) →
+      LeanRepr.boxed V'.heap (g x y) r
+
+/-- `CodeSpec.Accepts1` for two arguments: in every consistent state in
+which the arguments represent any `x` and `y` in the domain (each a
+live object when it is not a tagged scalar) and the caller owns a
+reference for each occurrence of a word among the arguments, the spec's
+domain holds and it has a return with a consistent view and sound
+counts (the arguments' references consumed and the result's owned:
+`afterCall`), every input object still counted there, and a non-scalar
+result, live. -/
+def CodeSpec.Accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (fixed : List Nat) :
+    Prop :=
+  ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
+    LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
+    (¬ IsScalar aw → (V.heap aw).isSome) → (¬ IsScalar bw → (V.heap bw).isSome) →
+    V.WF rd → RCSoundMT V.heap ext →
+    (∀ q, own q ≤ ext q) → (∀ w, ¬ IsScalar w → (fixed ++ [aw, bw]).count w ≤ own w) →
+    spec.Pre (fixed ++ [aw, bw]) V rd ∧
+      ∃ r V' rd', spec.Post (fixed ++ [aw, bw]) V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
+        RCSoundMT V'.heap (afterCall ext (fixed ++ [aw, bw]) r) ∧
+        (∀ q, (V.heap q).isSome → 0 < afterCall ext (fixed ++ [aw, bw]) r q → (V'.heap q).isSome) ∧
+        (¬ IsScalar r → (V'.heap r).isSome)
+
+/-- The word `w` represents the Lean function `g : α → β → γ` under the
+code specs `S` as a closure missing exactly two arguments (`IsFun`'s
+restrictions: tagged-scalar captures, a spec that accepts every pair of
+arguments in the domain and computes `g` from its fixed arguments).
+
+This is one representation of such a function, not every one: Lean may
+also compile a value of type `α → β → γ` to a closure missing one
+argument whose code returns a closure (`IsFun`, with `LeanRepr.ofCode`
+for `β → γ`), so a binding of a two-argument function argument cannot
+rest on `IsFun2` alone. -/
+def IsFun2 {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] (S : CodeSpecs) (H : LeanHeap)
+    (w : Nat) (g : α → β → γ) : Prop :=
+  IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 2) fixed) ∧
+    hdr.tag = Layout.tagClosure ∧ (∀ c ∈ fixed, IsScalar c) ∧ S fn = some spec ∧
+    spec.Accepts2 (α := α) (β := β) fixed ∧ spec.Computes2 fixed g
 
 /-! ## Facts -/
 

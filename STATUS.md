@@ -111,7 +111,7 @@ and its exit are on main.
     - `lean_inc` of borrowed children (`ctorResult_of_inc_rcBalanced`,
       `_rcSound`, `_rcSoundMT`);
     - heap monotonicity of the representations (`Mono.lean`);
-    - the contract fixtures, which pass (`contractcheck`, 6226 records,
+    - the contract fixtures, which pass (`contractcheck`, 6270 records,
       with mutation self-tests). Each milestone 3 contract has one:
       - successful allocations;
       - standalone `mi_malloc` (`MiMalloc`): fresh blocks at object
@@ -264,17 +264,57 @@ and its exit are on main.
       counts on both, so an operand in the sticky-drop band, say, is
       outside them;
     - closures (`ObjBody.closure`) and `lean_apply_n`. `Apply` models
-      under-, exact- and over-application, through `CodeSpecs`, but its
-      domain `ApplyPre` is the saturated case only
-      (`fixed.length + args.length = ar`) on a heap closure. Under- and
-      over-application, and a tagged scalar standing for an erased
-      function, are modelled but have no entry contract. `IsFun` (tagged-scalar
-      captures) and `apply1_correct` cover one argument applied to a
-      closure missing exactly one. The closure must be single-threaded
-      with a positive count and not among its own fixed arguments, and
-      the argument's footprint must avoid it. For a multi-threaded
-      closure, `apply1_of_release` needs the argument to survive the
-      release;
+      under-, exact- and over-application, through `CodeSpecs`. Its
+      domains: `ApplyPre`, the saturated case
+      (`fixed.length + args.length = ar`) on a heap closure;
+      `ApplyUnderPre`, under-application (`fix_args`, no code runs);
+      `ApplyOverPre`, over-application, with the code's domain at the
+      state the runtime calls it from (`OverCall`) and a caller-supplied
+      domain for what follows its return; and `ApplyErasedPre`, a tagged
+      scalar standing for an erased function, applied to tagged scalars.
+      `IsFun` (tagged-scalar captures) and `apply1_correct` cover one
+      argument applied to a closure missing exactly one. The closure must
+      be single-threaded with a positive count and not among its own
+      fixed arguments, and the argument's footprint must avoid it. For a
+      multi-threaded closure, `apply1_of_release` needs the argument to
+      survive the release;
+    - other arities, for tagged-scalar captures and tagged-scalar
+      arguments (`ScalarArg`, `ClosureArity.lean`):
+      - `apply1_scalar`: `apply1_correct` without the count conditions;
+      - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
+        `apply1_erased` applies a closure to one; `Apply.scalar` and
+        `applyErased_satisfiable` cover the erased function;
+      - under-application: `FixArgs.result` (the new closure holds the
+        old fixed arguments, then the new ones), and
+        `applyUnder_correct`: a single-threaded closure representing
+        `g : α → β → γ` (`IsFun2`, missing two arguments) applied to `x`
+        returns a closure representing `g x` (`IsFun`). For a
+        multi-threaded closure, `applyUnder_of_live` needs the new
+        closure to survive the release;
+      - `apply2_correct`, `IsFun2`'s saturated application;
+      - over-application, compositionally (`Apply.over`,
+        `Apply.over_one`, `apply_over1`): the code is called within its
+        spec's domain, and the result is that of applying what it
+        returned to the rest. `ApplyOverPre` covers the call's prefix:
+        what follows the code's return is a domain `Rest` the caller
+        supplies. `apply_over2_correct`, for a closure missing one
+        argument whose code computes `g : α → β → γ` returning an
+        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`, which
+        no code allocating its result can meet, below): a successful
+        result represents `g x y`. The first call's code is assumed only
+        to compute (`Computes1`); the returned closure is an `IsFun`, with
+        `Accepts1`. Neither callee assumption excludes that a shared
+        closure's drop after the call frees the closure the code
+        returned, so it does not show that a shared call succeeds (no
+        progress statement is made for any arity); a successful one
+        shows that the returned closure survived;
+      - contract fixtures: 44 applications with tagged-scalar captures
+        and arguments (a single capture and the first argument
+        `lean_box(0)`), in one step or
+        two (an under-application followed by saturation,
+        over-application, through `lean_apply_m` too, or another
+        under-application), checked against `Apply`'s simulation run
+        twice, with mutation self-tests;
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -377,6 +417,15 @@ and its exit are on main.
       call. It is not stated here. The synchronization evidence the
       concurrent boundary carries moved to kim-em/lean-c-ffi-proofs.
   - Gaps:
+    - `CodeSpec.Accepts1` (and `Accepts2`) ask for a successful return
+      from every consistent state, a heap with no room for a fresh
+      object included, so no code that must allocate its result (a
+      function value, a `String`) can meet them, and an `IsFun` for such
+      a function cannot hold. `IsFun` is satisfiable for codes whose
+      results need no allocation (the identity closure, `snd'`). The
+      over-application theorems avoid it (`ComputesAt`). Letting the
+      spec abort when out of memory is a change to the trusted
+      callee-effect contract, left for decision 26;
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
     - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's
@@ -395,7 +444,9 @@ and its exit are on main.
     - the thunk contract is on main for forced thunks, as PLAN.md's
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
-    - the closure contracts are partial (#38);
+    - the closure contracts are partial: captures of heap objects (#38),
+      and the other arities only for tagged-scalar captures and
+      arguments;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.
