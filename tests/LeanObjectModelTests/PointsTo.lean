@@ -105,7 +105,8 @@ example {rd : ByteReader} {p : Nat} {b : ByteArray} (h : ByteArrayAt rd p b) :
 /-! ## An `Array UInt64` whose two elements share one box -/
 
 def arrView : ByteReader :=
-  viewOf [(0x48, leBytes 8 2), (0x58, leBytes 8 0x80), (0x60, leBytes 8 0x80), (0x88, leBytes 8 7)]
+  viewOf [(0x48, leBytes 8 2), (0x58, leBytes 8 0x80), (0x60, leBytes 8 0x80), (0x87, [0]),
+    (0x88, leBytes 8 7)]
 
 theorem arr_at : 0x40 ⇝[arrView] #[(7 : UInt64), 7] :=
   ValueAt.arrayUInt64_ofView [0x80, 0x80] rfl (by decide) (by decide) (by decide)
@@ -135,15 +136,19 @@ example {xs : Array UInt64} (h : 0x40 ⇝[arrView] xs) : xs = #[7, 7] :=
 
 /-! ## Boxes -/
 
-def boxView : ByteReader := viewOf [(0x88, leBytes 8 0x3FF8000000000000)]
+def boxView : ByteReader := viewOf [(0x87, [0]), (0x88, leBytes 8 0x3FF8000000000000)]
 
 theorem uint64_at : 0x80 ⇝[boxView] (0x3FF8000000000000 : UInt64) :=
-  ValueAt.uint64_ofView (by decide) (by decide)
+  ValueAt.uint64_ofView (by decide) (by decide) (by decide)
 
 theorem float_at : 0x80 ⇝[boxView] Float.ofBits 0x3FF8000000000000 :=
-  ValueAt.float_ofView 0x3FF8000000000000 rfl (by decide) (by decide)
+  ValueAt.float_ofView 0x3FF8000000000000 rfl (by decide) (by decide) (by decide)
 
 example : ObjAddrOK 0x80 16 := float_at.float_addr
+
+/-- The box's tag byte is read through the view. -/
+example : boxView (0x80 + Layout.offTag) = some 0 := uint64_at.uint64_tag
+example : boxView (0x80 + Layout.offTag) = some 0 := float_at.float_tag
 
 /-- The same bytes read as either box. -/
 example {x : Float} (h : 0x80 ⇝[boxView] x) : x = Float.ofBits 0x3FF8000000000000 :=
@@ -215,11 +220,11 @@ example : 0x80 ⇝[bytesArrView] (⟨#[1, 2]⟩ : ByteArray) :=
   bytesArr_at.array_elem_of_word (i := 1) (by decide) (by decide) (by decide)
 
 /-- An element whose object reaches another: `some b` is a constructor
-at `0x80` whose field is the `ByteArray` at `0xA0`. `H₀` also holds an
+at `0x80` (tag byte 1) whose field is the `ByteArray` at `0xA0`. `H₀` also holds an
 unrelated empty `ByteArray` at `0x40`, where the array goes; it is
 discarded, since no word reaches it. -/
 def optView : ByteReader :=
-  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x88, leBytes 8 0xA0),
+  viewOf [(0x48, leBytes 8 1), (0x58, leBytes 8 0x80), (0x87, [1]), (0x88, leBytes 8 0xA0),
     (0xA8, leBytes 8 2), (0xB8, [1, 2])]
 
 def optHeap : List (Nat × Obj) :=

@@ -34,7 +34,8 @@ None yet.
   closures and thunks among them). For `asm_extern` (its milestone 11):
   `EncodesView H roots view`, a view that holds only the footprints of
   the objects reachable from `roots` through constructor fields and
-  array elements (no header, no `m_capacity`, no NUL), with the
+  array elements (of the header only a constructor's `m_tag`; no `m_rc`,
+  no `m_capacity`, no NUL), with the
   footprint lemmas over it
   (`ByteArray`, `FloatArray`, `String`, `Array α`, and the payloads of
   an `Array UInt64`'s or `Array Float`'s boxes), monotonicity,
