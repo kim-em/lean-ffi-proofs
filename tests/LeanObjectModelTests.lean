@@ -28,3 +28,4 @@ import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.Mark
 import LeanObjectModelTests.RelyRC
 import LeanObjectModelTests.DropGlobal
+import LeanObjectModelTests.GlobalDomains

@@ -40,3 +40,4 @@ public import LeanObjectModel.Mark
 public import LeanObjectModel.Headroom
 public import LeanObjectModel.RelyRC
 public import LeanObjectModel.DropGlobal
+public import LeanObjectModel.GlobalDomains
