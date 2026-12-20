@@ -130,7 +130,7 @@ encoding the heap. -/
 theorem pre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x400 V rd := by
   refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
     fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c hc o ho _ => ?_⟩
+    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
@@ -293,7 +293,7 @@ example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400
   refine ⟨⟨globalCount_of_check (by decide),
     fun _ h => by cases h⟩, fun q => Nat.le_refl _, by decide, DropLedgerOK.nil _ _,
     fun c o _ ho => ?_, fun c o _ ho => hE.objAt ho, fun c o _ ho => (hE.objAt ho).rcBytes,
-    fun c n _ hb => ?_, fun c hc o ho _ => ?_⟩
+    fun c n _ hb => ?_, fun c n _ hb => ?_, fun c hc o ho _ => ?_⟩
   · have key : ∀ p ∈ [(0x400, P₀), (0x40, box 2)], ObjAddrOK p.1 p.2.extent ∧
         ∀ q ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ q.1 →
           p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by decide
@@ -310,6 +310,11 @@ example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400
     cases hH : LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] c with
     | none => simp only [hH] at k1; cases k1
     | some o => simp only [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hb
+    refine ⟨fun m hm => ?_, fun b hb' hne => ?_⟩
+    · simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm; omega
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb'
+      rcases hb' with rfl | rfl <;> simp only at hne ⊢ <;> omega
   have hc' : c = 0x400 ∨ c = 0x40 := by
     clear ho
     induction hc with

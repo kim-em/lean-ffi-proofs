@@ -40,7 +40,10 @@ ledger records transfers either way:
   counts of the objects reachable from `a`, which the drop branches on,
   are those in the bytes (`DropCounts`); the allocator blocks it can
   free are valid, holding their object and apart from everything else
-  (`DropBlocks`); and, on each object reachable from `a` with a tracked
+  (`DropBlocks`), and each is the only block at its address and apart
+  from every other block, another allocator's included
+  (`DropBlocksSole`: `BlockOK` separates a block from the other
+  objects, not from their blocks); and, on each object reachable from `a` with a tracked
   count, `DropPre`'s storage conditions and the supported kinds
   `Encodes` gives `DropPre` (no task, no external object, whose
   finalizer the model does not describe). These storage conditions are
@@ -171,6 +174,59 @@ survivor's bytes change. -/
 def DropBlocks (V : AllocView) (a : Nat) : Prop :=
   ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.BlockOK (c, n)
 
+/-- The block `(c, n)` is the only allocator block of `V` at `c`, and
+apart from every block of `V` at another address. `AllocView.BlockOK`
+separates a block from the other objects' extents, not from their
+blocks, which may extend past them; a consistent view has both
+conditions (`AllocView.WF.soleBlock`), but the global domains do not
+assume one. -/
+def AllocView.SoleBlock (V : AllocView) (c n : Nat) : Prop :=
+  (∀ m, (c, m) ∈ V.blocks → m = n) ∧
+    ∀ b ∈ V.blocks, b.1 ≠ c → c + n ≤ b.1 ∨ b.1 + b.2 ≤ c
+
+/-- Each allocator block the drop of `a` can free is the only block at
+its address and apart from every other block (`AllocView.SoleBlock`),
+other allocators' blocks included: the deletion frees the size the
+object's header gives, and `DeletionBytes` lets it overwrite every
+block recorded at a freed object, so a second, larger record there, or
+another block overlapping it, would let it write past the block the
+runtime frees. -/
+def DropBlocksSole (V : AllocView) (a : Nat) : Prop :=
+  ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.SoleBlock c n
+
+/-- Blocks at distinct addresses, each valid (`AllocView.BlockOK`), are
+each sole at their address and apart from one another. -/
+theorem AllocView.soleBlock_of_blockOK {V : AllocView} (hnd : (V.blocks.map (·.1)).Nodup)
+    (hok : ∀ b ∈ V.blocks, V.BlockOK b) {c n : Nat} (hb : (c, n) ∈ V.blocks) :
+    V.SoleBlock c n := by
+  refine ⟨fun m hm => ?_, fun b hb' hne => ?_⟩
+  · have hp := List.pairwise_map.mp hnd
+    have key : ∀ (l : List (Nat × Nat)), l.Pairwise (fun x y => x.1 ≠ y.1) →
+        (c, m) ∈ l → (c, n) ∈ l → m = n := by
+      intro l hl
+      induction l with
+      | nil => intro h; cases h
+      | cons x l ih =>
+        intro h1 h2
+        rw [List.pairwise_cons] at hl
+        rcases List.mem_cons.mp h1 with e1 | h1 <;> rcases List.mem_cons.mp h2 with e2 | h2
+        · rw [← e1] at e2; cases e2; rfl
+        · exact absurd (by rw [← e1]) (hl.1 _ h2)
+        · exact absurd (by rw [← e2]) (hl.1 _ h1)
+        · exact ih hl.2 h1 h2
+    exact key _ hp hm hb
+  · obtain ⟨⟨o, ho, -⟩, hap, -⟩ := hok _ hb
+    obtain ⟨⟨o', ho', -⟩, hap', -⟩ := hok _ hb'
+    have k := hap b.1 o' ho' hne
+    have k' := hap' c o ho (Ne.symm hne)
+    simp only at k k'
+    omega
+
+/-- A consistent view's blocks are each sole at their address. -/
+theorem AllocView.WF.soleBlock {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {c n : Nat}
+    (hb : (c, n) ∈ V.blocks) : V.SoleBlock c n :=
+  AllocView.soleBlock_of_blockOK hV.2.2.2.1 hV.2.2.2.2 hb
+
 /-- The domain of a drop of the reference to `a` over the global
 invariant (`DropPre` with `GlobalInv` for `RCSoundMT`): the invariant
 holds with the threads' references `held`, the ledger `L` and the
@@ -184,7 +240,8 @@ drop touches are laid out as objects (`DropLayout`, which `DropPre`
 users have from `AllocView.WF`); those it can free are encoded in the
 bytes `rd` the drop starts from (`DropBodies`, likewise), the counts it
 reads are those in `rd` (`DropCounts`), and the blocks it can free are
-valid (`DropBlocks`); and every object the drop can free,
+valid (`DropBlocks`), each the only block at its address and apart from
+every other block (`DropBlocksSole`); and every object the drop can free,
 an object reachable from `a` with a tracked count, is allocator-backed
 with its allocation size, at a packable address, and neither a task
 (as in `DropPre`) nor an external object (whose finalizer the model
@@ -193,7 +250,7 @@ def DropPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a
     (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L V.heap a ∧
   DropLayout V.heap a ∧ DropBodies rd V.heap a ∧ DropCounts rd V.heap a ∧ DropBlocks V a ∧
-  ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
+  DropBlocksSole V a ∧ ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
     AllocBacked V c o ∧ Packable c ∧
       ∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs
 
@@ -282,7 +339,7 @@ theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V rd)
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
   exact ⟨⟨h.1.1.rcSoundMT hL, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho],
-    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
+    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
 
 /-- The empty ledger: `DropPreGlobal` with nothing in flight and nothing
 being deleted is within `DropPre`. -/
@@ -363,7 +420,7 @@ theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF rd)
     fun c o _ ho => ⟨(hV.1.objAt ho).1, fun d od _ hod hne => hV.1.2.2 c d o od ho hod hne⟩,
     fun c o _ ho => hV.1.objAt ho,
     fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb,
+    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb,
     fun c hc o ho hl => let ⟨h1, h2, h3⟩ := hreach c hc o ho hl; ⟨h1, h2, fun sz fs => ⟨h3 sz fs, ?_⟩⟩⟩
   · -- the count, corrected by its holdings and entries
     have hcS : c ∈ S := hS.2 c (by simp [ho])
