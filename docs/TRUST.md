@@ -106,7 +106,12 @@ file, and to the definitions it lists, wait for the human
   `T.leanDom`, the `LeanRepr` instances) are trusted (above). The
   theorems it generates (field reads, tag, construction, inversion,
   update, and the `LeanRepr.Local` proofs) are kernel-checked in the
-  user's module from those definitions and add no trust. Nor do its
+  user's module from those definitions and add no trust. Neither do the
+  private per-type helpers it generates for those proofs
+  (`T.leanCtorWord`, `T.leanConjs`, `T.leanConjsLocal`): they are proof
+  devices, which no trusted statement mentions, built on the untrusted
+  generic helpers of `CtorFields.lean` (`Conj`, `Conjs`, `ConjLocal`,
+  `AllLocal`, `ConjUpd`, and the lemma `CtorObjAt.set_conjs`). Nor do its
   decision procedure `T.leanDecBoxed` and the `LeanReprDec` instance
   built from it: like every `LeanReprDec` instance, they produce
   `Decidable` values, which carry a kernel-checked proof of the
@@ -177,6 +182,12 @@ file, and to the definitions it lists, wait for the human
   HeapListOK
   EncodesViewList
   maskView
+  # proof devices of the derived update and frame lemmas, CtorFields.lean
+  Conj
+  Conjs
+  ConjLocal
+  AllLocal
+  ConjUpd
   # a theorem's proof helper, Balance.lean
   incRefN_one_countStep.incRefN_range'
   # proved properties
