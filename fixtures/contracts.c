@@ -81,12 +81,13 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         the thunk's m_value after (sW, or r:CODE.ARITY.NFIXED for the
         closure the code returned, r! if its bytes after m_rc changed
         since its allocation), CLO its m_closure, RET whether the result is m_value
-        and the thunk's header bytes other than m_rc are unchanged (1); TRC' the thunk's count after, CRC' the closure's (F freed);
+        and the thunk's header bytes other than m_rc are unchanged (1); TRC' the thunk's count after, CRC' the closure's (F freed, ? if
+        its bytes after m_rc changed);
         VRC the value's count after (- for a scalar); AGAIN a second
         lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
         logged; whether it returned the same word, 1; whether both slots,
         the header bytes other than m_rc, a heap value's bytes other
-        than m_rc and a surviving closure's count are unchanged, 1; the thunk's and the value's counts after it, as
+        than m_rc and a surviving closure's count and bytes are unchanged, 1; the thunk's and the value's counts after it, as
         TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
@@ -950,6 +951,9 @@ static lean_object *thc(lean_object *a) { apcall("thc"); aparg(a); thsee(); retu
 static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     lean_object *c = lean_alloc_closure(code, 1, 0);
     if (crc == 2) lean_inc_ref(c);
+    /* the closure's bytes after m_rc, which a surviving closure keeps */
+    unsigned char cb[20];
+    memcpy(cb, (unsigned char *)c + 4, sizeof cb);
     lean_object *t = lean_mk_thunk(c);
     if (trc == 2) lean_inc_ref(t);
     uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
@@ -987,7 +991,9 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     else printf(" ?");
     printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure,
         r == v && !memcmp(th, (unsigned char *)t + 4, 4), t->m_rc);
-    if (was_freed(addrs[0])) printf(" F"); else printf(" %d", c->m_rc);
+    if (was_freed(addrs[0])) printf(" F");
+    else if (memcmp(cb, (unsigned char *)c + 4, sizeof cb)) printf(" ?");
+    else printf(" %d", c->m_rc);
     if (lean_is_scalar(v)) printf(" -"); else printf(" %d", v->m_rc);
     /* a heap value's bytes after m_rc, which the second get keeps */
     unsigned char vb2[64];
@@ -1001,7 +1007,7 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     if (nlog) { fprintf(stderr, "contracts: a forced thunk's get freed\n"); exit(1); }
     int kept = lean_to_thunk(t)->m_value == v && lean_to_thunk(t)->m_closure == NULL &&
         !memcmp(th, (unsigned char *)t + 4, 4) && (!vn2 || !memcmp(vb2, (unsigned char *)v + 4, vn2)) &&
-        (!crc0 || c->m_rc == crc0);
+        (!crc0 || (c->m_rc == crc0 && !memcmp(cb, (unsigned char *)c + 4, sizeof cb)));
     printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
     if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
     printf(" %s\n", thslots);

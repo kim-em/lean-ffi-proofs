@@ -148,8 +148,10 @@ def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd :
       Inc r V₁ rd₁ (.ok (V', rd'))
 
 /-- An unforced thunk at `w` whose closure represents `g : Unit → α`
-(`IsFun`), single-threaded (a positive count: `apply1_correct`'s
-premise). Its value, once forced, represents `g ()`. -/
+(`IsFun`), the closure with a positive count (`apply1_correct`'s
+premise). Its value, once forced, represents `g ()`. Nothing here
+constrains the thunk's own count: `ThunkForcePre` is what excludes a
+shared thunk from the forcing domain. -/
 def IsUnforcedThunk {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
