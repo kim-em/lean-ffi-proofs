@@ -24,6 +24,8 @@ mentions the old names, the `lake-manifest.json` files included, untracked ones 
 what to change by hand: re-pin the Lake `require` to a revision with the split, then, once the
 script has renamed the manifests, run `lake update lean_object_model` in each workspace in
 dependency order: the root first, then each nested workspace after every workspace it inherits from.
+A nested workspace with no manifest yet takes a plain `lake update` instead. Keep the script out of
+its own file list (the header's command excludes it).
 
 **Status.** No milestone is complete yet; [STATUS.md](STATUS.md) has
 the details.

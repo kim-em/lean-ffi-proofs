@@ -6,15 +6,16 @@
 # expression script (`sed -E`, GNU or BSD sed). Apply it to every
 # tracked file that mentions the old names, for example
 #
-#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f rename-from-leanffi.sed --
+#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed' | xargs -0 env LC_ALL=C.UTF-8 sed -i -E -f /PATH/TO/rename-from-leanffi.sed --
 #
 # with GNU sed, or with BSD sed (macOS), whose `-i` takes a suffix:
 #
-#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' | xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f rename-from-leanffi.sed --
+#   git grep -Ilz --untracked -E 'LeanFFI|leanffi_core' -- ':!*rename-from-leanffi.sed' | xargs -0 env LC_ALL=en_US.UTF-8 sed -i '' -E -f /PATH/TO/rename-from-leanffi.sed --
 #
 # (`-I` skips binary files; `--untracked` includes untracked files, such
 # as locally generated Lake manifests, that are not ignored; pass ignored
-# ones explicitly). Run
+# ones explicitly; the pathspec keeps a copy of this script out of its own
+# rewrite, and it is best kept outside the checkout). Run
 # it in an installed UTF-8 locale, so that `[:alnum:]` includes non-ASCII
 # letters: `C.UTF-8` on Linux, `en_US.UTF-8` on macOS, or another that
 # `locale -a` lists. If the locale is not installed, sed falls back to
