@@ -928,7 +928,10 @@ def checkThunk (via code : String) (trc crc : Int)
   unless vrc == vrc' do return some s!"{what}: the value's count {vrc}, model {vrc'}"
   unless again == s!"-.0.1.1.{trc}.{vrc'}" do
     return some s!"{what}: a second lean_thunk_get did {again}, model -.0.1.1.{trc}.{vrc'}"
-  unless inside == "0.0" do return some s!"{what}: the thunk's slots {inside} while the code ran"
+  -- a shared closure is released (2 to 1) before its code runs
+  let inside' := s!"0.0.{if crc == 1 then "-" else "1"}"
+  unless inside == inside' do
+    return some s!"{what}: the thunk's slots and the closure's count {inside} while the code ran, model {inside'}"
   -- a further `lean_thunk_get_own` of the forced thunk: `ThunkGet`, then `Inc`
   let own' := match vrc.toInt? with
     | some v => toString (incRefN v 1)
