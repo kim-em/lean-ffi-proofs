@@ -163,12 +163,16 @@ In `src/runtime` at v4.38.0-rc1:
 - The runtime's atomic read-modify-writes (`fetch_add` in `dec` and
   `lean_dec_ref_cold`, `fetch_sub` in `lean_inc_ref_huge_n`, all
   through `lean_get_rc_mt_addr`) are already atomic and unchanged.
-  Every other runtime write of `m_rc` is a plain store through
-  `lean_internal_set_rc`, which the patch makes atomic: fresh objects through
-  `lean_set_st_header` or `lean_set_non_heap_header` (`io.cpp`,
-  `sharecommon.cpp`, `compact.cpp`) or `lean_set_task_header`
-  (`object.cpp:1229`), and already-created single-threaded objects
-  through `sharecommon.cpp`'s `inc_st` (lines 304-316).
+  Every other runtime write of `m_rc` is a plain store, which the
+  patch makes atomic. Most already go through `lean_internal_set_rc`:
+  fresh objects through `lean_set_st_header` or
+  `lean_set_non_heap_header` (`io.cpp`, `sharecommon.cpp`,
+  `compact.cpp`) or `lean_set_task_header` (`object.cpp:1229`), and
+  existing objects in `lean_inc_ref_huge_n`, `lean_mark_mt`,
+  `lean_mark_persistent` and `sharecommon.cpp`'s `inc_st` (lines
+  304-316). The single-threaded path of the child `dec` calls
+  `lean_internal_sub_rc`, which writes `m_rc` directly today and
+  through `lean_internal_set_rc` after the patch.
 
 ## The patch
 
@@ -351,9 +355,12 @@ done
 ```
 
 The same comparison was repeated with the host's clang 15.0.7 and GCC
-11.5 (x86-64, C). Each compiler showed the same pattern for `t.c`:
-identical, except for the extra `mov` in `lean_is_exclusive` and
-`lean_is_shared` and the reload in `lean_dec_ref_known`. For `loop.c`,
+11.5 (x86-64, C). Both showed the same pattern for `t.c`: identical,
+except for the extra `mov` in `lean_is_exclusive` and `lean_is_shared`
+and the reload in `lean_dec_ref_known`. GCC also lays
+`lean_dec_ref_known` out differently with the patch (it drops the
+original's sign test before the comparison with 1 and reorders the
+child-decrement branches). For `loop.c`,
 see the last item below.
 
 **AArch64: identical for the first six functions.** For example,
@@ -602,8 +609,8 @@ What the numbers show:
 - `ByteArray` update loops are slower, because the exclusivity check
   is no longer hoisted. The `bytes` process is 2.8x slower (its
   original loop is also vectorised). The `bigadd` process, built around
-  a copy of the big-number digit-addition loop (the loop
-  v4.38.0-rc1's hoisting was added for), is 20% slower by median
+  a copy of the big-number digit-addition loop (a loop that
+  benefits from v4.38.0-rc1's hoisting), is 20% slower by median
   wall time. That is the whole program: each iteration also allocates
   and zeroes the result (`zeros`), shrinks it in place with
   `BigNat.take` (where `BigNat.add` normalises instead) and reads a
@@ -622,8 +629,8 @@ What they do not show:
   digit loop whose baseline hoists the check, would lose it as the
   `bigadd` copy does (a prediction from codegen); how
   much that costs real `Nat` arithmetic was not measured, and need not
-  be `bigadd`'s 20%: `Nat` addition also boxes, normalises and
-  dispatches, and multiplication and division have their own loops.
+  be `bigadd`'s 20%: `Nat` addition also normalises its result
+  and dispatches between the small and big representations, and multiplication and division have their own loops.
 - AArch64, or any compiler other than clang 23, except as codegen.
 - Elaboration-heavy workloads (`stage2`, the test suite), which are
   what the full plan measures.
@@ -684,11 +691,15 @@ to whatever is run: it is where the measurements above predict a cost.
 | `make bench`, per-benchmark (`measurements.jsonl`) | not run | not run | |
 | `libleanshared.so` text size | not run | not run | |
 
-Expectation: within noise, except for code dominated by `ByteArray`
-update loops whose check the original header lets the compiler
-hoist, such as the big-number addition loop, where the
-`bigadd` program above, built around a copy of the digit-addition loop,
-was 20% slower as a whole, and the vectorisable `bytes` loop 2.8x.
+Expectation: the measurements above found a cost in loops of
+scalar-array updates whose exclusivity check the original header lets
+the compiler hoist: the `bigadd` program, built around a copy of the
+big-number digit-addition loop, was 20% slower as a whole, and the
+vectorisable `bytes` loop 2.8x. The same codegen change shows up in
+other such loops (for example a `lean_float_array_uset` loop with clang 23), whose
+cost was not measured.
+Elsewhere these runs resolved no difference, which is not the same as
+showing there is none; the full plan is what would settle it.
 The draft should not go upstream claiming "no measurable cost"
 unless those loops are changed to keep the check out of the loop
 (see *Codegen comparison*).
