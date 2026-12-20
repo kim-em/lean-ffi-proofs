@@ -859,6 +859,39 @@ def checkApply (via code : String) (ar nf rc n : Nat) (calls frees fixrc frc res
   unless res == res' do return some s!"{what}: result {res}, model {res'}"
   return none
 
+/-- Check an `apchain` record: an application of a closure with
+tagged-scalar fixed arguments (the first `lean_box(0)`) to `n1` tagged
+scalars, then of its result to `n2` more, against the simulation of
+`Apply` run twice, the second from the first's result (a `fix_args`
+closure is exclusive, so the second step frees it): the calls, the
+frees, the closure's own count after and the result. -/
+def checkApChain (via code : String) (ar nf rc n1 n2 : Nat) (calls frees frc res : String) :
+    Option String := Id.run do
+  let what := s!"apchain {via} {code} {ar} {nf} {rc} {n1} {n2}"
+  if n1 == 0 then return some s!"{what}: an application to no arguments"
+  unless via == "k" || via == "n" do return some s!"{what}: unknown entry point"
+  if via == "k" && !(n1 ≤ 3 && n2 ≤ 3) then return some s!"{what}: no lean_apply_k case"
+  let fixed := (List.range nf).map fun j => s!"s{hexs (box (if j == 0 then 0 else 0x80 + j))}"
+  let arg (i : Nat) := s!"s{hexs (box (if i == 0 then 0 else 0x100 + i))}"
+  let args1 := (List.range n1).map arg
+  let args2 := (List.range n2).map fun i => arg (n1 + i)
+  let v : SVal := .cl code ar fixed "0" (rc == 1)
+  let some (r1, calls1, frees1) := simApply (n1 + 2) v args1 [] []
+    | return some s!"{what}: no model run"
+  let some (r, calls', frees') := if n2 == 0 then some (r1, calls1, frees1)
+      else simApply (n2 + 2) r1 args2 calls1 frees1
+    | return some s!"{what}: no model run of the second step"
+  let disp (l : List String) := if l.isEmpty then "-" else ",".intercalate l
+  unless calls == disp calls' do return some s!"{what}: calls {calls}, model {disp calls'}"
+  unless frees == disp frees' do return some s!"{what}: frees {frees}, model {disp frees'}"
+  let frc' := if rc == 1 then "F" else "1"
+  unless frc == frc' do return some s!"{what}: closure count after {frc}, model {frc'}"
+  let res' := match r with
+    | .sc w => w
+    | .cl c a fx _ _ => s!"c{c}.{hexs a}.{hexs objectCsSz}.1{String.join (fx.map ("." ++ ·))}"
+  unless res == res' do return some s!"{what}: result {res}, model {res'}"
+  return none
+
 /-! ## Milestone 3: allocation, panics, `lean_inc` of an object, RC runs -/
 
 /-- Check the `malloc` records against `MiMalloc`, the blocks all kept
@@ -1248,6 +1281,11 @@ def checkLine (line : String) : Option String :=
     match hexVal ar, hexVal nf, rc.toNat?, hexVal n with
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
+  | ["apchain", via, code, ar, nf, rc, n1, n2, calls, frees, frc, res] =>
+    match hexVal ar, hexVal nf, rc.toNat?, hexVal n1, hexVal n2 with
+    | some ar, some nf, some rc, some n1, some n2 =>
+      checkApChain via code ar nf rc n1 n2 calls frees frc res
+    | _, _, _, _, _ => some s!"bad apchain line {line}"
   | ["num", t, op, x, y, res, ops, frees] => checkNum t op x y res ops frees
   | ["own", op, x, rc, res, after, frees] => checkOwn op x rc res after frees
   | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again, inside, own] =>
@@ -1402,7 +1440,7 @@ def coverage (lines : List String) : List String := Id.run do
   let mut bad := []
   for (k, n) in [("inc", 400), ("dec", 35), ("cold", 35), ("ctor", 10), ("small", 5), ("object", 6),
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
-      ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
+      ("apply", 57), ("apchain", 38), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
       ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
@@ -1550,6 +1588,15 @@ def coverage (lines : List String) : List String := Id.run do
       "apply k ov2 2 0 1 3 ", "apply n ov2 2 1 2 2 ", "apply n ov2 2 1 1 10 ", "apply n recm 12 1 1 11 ",
       "apply n recm 12 0 2 11 ", "apply n ov2 2 0 1 11 ", "apply n ovm 11 0 1 12 ", "apply k - ",
       "apply n - 0 0 1 11 "] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- tagged-scalar captures: saturated, under- and over-applied in one
+  -- step; an under-application followed by saturation, over-application
+  -- and another under-application; through lean_apply_m after an
+  -- under-application, exclusive and shared
+  for p in ["apchain k rec2 2 1 1 1 0 ", "apchain k rec3 3 1 2 1 0 ", "apchain k ov2 2 1 1 2 0 ",
+      "apchain k rec3 3 1 1 1 1 ", "apchain n rec3 3 0 2 1 2 ", "apchain k ov2 2 0 1 1 2 ",
+      "apchain k rec3 3 0 2 1 1 ", "apchain n recm 12 1 1 1 10 ", "apchain n recm 12 0 2 1 11 ",
+      "apchain n ov2 2 0 1 1 11 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- a null `mi_malloc`, a zero-size one, both frees of a raw block; each
   -- panic entry point; `lean_inc` of multi-threaded, persistent and

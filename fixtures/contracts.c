@@ -141,6 +141,16 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         (rec1, rec2, rec3, recm of arity 18) return lean_box(0x77) and keep
         their arguments; ov2 and ovm (arity 17) return a fresh closure of
         rec1 with no fixed arguments.
+  apchain VIA CODE AR NF RC N1 N2 CALLS FREES FRC RES   an application
+        with tagged-scalar captures and arguments, in one or two steps:
+        a closure of CODE, arity AR, count RC, with NF fixed arguments
+        lean_box(0x80 + j) (lean_box(0), an erased argument, for j = 0),
+        applied through lean_apply_N (VIA k) or lean_apply_n (VIA n) to N1
+        arguments lean_box(0x100 + i) (lean_box(0) for i = 0), then, when
+        N2 > 0, the result applied to the next N2 (under-application
+        followed by saturation, over-application or another
+        under-application). CALLS, FREES (frees labelled ? for the closure
+        fix_args built), FRC and RES as for apply.
   mframe ADDR EXT       a live object (two: a constructor and a string)
         the allocator calls below must leave alone, its address and extent
   malloc SZ ADDR USABLE NFREES FRAME   mi_malloc(SZ): the address (0 for
@@ -1505,6 +1515,71 @@ static void applies(void) {
     apply1case('n', "-", NULL, 0, 0, 17, 1);
 }
 
+/* An application through lean_apply_1/2/3 (via 'k') or lean_apply_n. */
+static lean_object *apvia(char via, lean_object *f, unsigned n, lean_object **as) {
+    return via == 'n' ? lean_apply_n(f, n, as)
+        : n == 1 ? lean_apply_1(f, as[0]) : n == 2 ? lean_apply_2(f, as[0], as[1])
+        : lean_apply_3(f, as[0], as[1], as[2]);
+}
+
+/* The apchain records: a closure of `code` with tagged-scalar fixed
+   arguments (the first lean_box(0)), applied to n1 tagged scalars (the
+   first lean_box(0)), then its result to n2 more. */
+static void apchaincase(char via, const char *name, void *code, unsigned ar, unsigned nf, int rc,
+                        unsigned n1, unsigned n2) {
+    lean_object *as[18];
+    apfix[1] = apfix[2] = apfix[3] = NULL;
+    for (unsigned i = 0; i < 18; i++) as[i] = lean_box(i == 0 ? 0 : 0x100 + i);
+    lean_object *f = lean_alloc_closure(code, ar, nf);
+    for (unsigned j = 0; j < nf; j++) lean_closure_set(f, j, lean_box(j == 0 ? 0 : 0x80 + j));
+    if (rc == 2) lean_inc_ref(f);
+    uintptr_t addrs[4] = {(uintptr_t)f, 0, 0, 0};
+    aplog[0] = 0;
+    apnew = 0; apnew_at = 0;
+    nlog = 0; logging = 1;
+    lean_object *r = apvia(via, f, n1, as);
+    if (n2 > 0) r = apvia(via, r, n2, as + n1);
+    logging = 0;
+    printf("apchain %c %s %x %x %d %x %x %s", via, name, ar, nf, rc, n1, n2, aplog[0] ? aplog : "-");
+    apfrees(addrs, 4);
+    if (was_freed(addrs[0])) printf(" F");
+    else printf(" %d", f->m_rc);
+    if (lean_is_scalar(r)) printf(" s%zx\n", (size_t)r);
+    else {
+        aplog[0] = 0;
+        for (unsigned j = 0; j < lean_closure_num_fixed(r); j++) aparg(lean_closure_get(r, j));
+        printf(" c%s.%x.%x.%d%s\n", codename(lean_closure_fun(r)), lean_closure_arity(r),
+            r->m_cs_sz, r->m_rc, aplog);
+    }
+}
+
+static void apchains(void) {
+    static const struct { const char *name; void *code; unsigned ar, nf, n1, n2; } cs[] = {
+        /* one step: saturated (an erased capture), under-applied (the
+           result a closure missing one), over-applied (the code returns a
+           closure, applied to the rest) */
+        {"rec2", (void *)rec2, 2, 1, 1, 0}, {"rec3", (void *)rec3, 3, 1, 1, 0},
+        {"ov2", (void *)ov2, 2, 1, 2, 0},
+        /* two steps: under-application, then saturation, over-application,
+           or under-application again */
+        {"rec3", (void *)rec3, 3, 1, 1, 1}, {"rec3", (void *)rec3, 3, 0, 1, 2},
+        {"rec3", (void *)rec3, 3, 0, 2, 1}, {"ov2", (void *)ov2, 2, 0, 1, 2},
+        {"rec3", (void *)rec3, 3, 0, 1, 1}};
+    for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) for (int rc = 1; rc <= 2; rc++) {
+        apchaincase('k', cs[i].name, cs[i].code, cs[i].ar, cs[i].nf, rc, cs[i].n1, cs[i].n2);
+        apchaincase('n', cs[i].name, cs[i].code, cs[i].ar, cs[i].nf, rc, cs[i].n1, cs[i].n2);
+    }
+    /* Through lean_apply_n only: a code of arity 18, under-applied, then
+       saturated through lean_apply_16 (apply_exact) or lean_apply_m; and
+       an over-application through lean_apply_m after an
+       under-application */
+    static const struct { const char *name; void *code; unsigned ar, nf, n1, n2; } ms[] = {
+        {"recm", (void *)recm, 18, 1, 1, 16}, {"recm", (void *)recm, 18, 0, 1, 17},
+        {"ov2", (void *)ov2, 2, 0, 1, 17}};
+    for (size_t i = 0; i < sizeof ms / sizeof ms[0]; i++) for (int rc = 1; rc <= 2; rc++)
+        apchaincase('n', ms[i].name, ms[i].code, ms[i].ar, ms[i].nf, rc, ms[i].n1, ms[i].n2);
+}
+
 /* Milestone 3's allocator and panic entry points, lean_inc of an
    object, the RC runs, milestone 4's raw-block frees and milestone 5's
    getters of completed thunks and tasks. */
@@ -2130,6 +2205,7 @@ int main(void) {
     owned();
     applies();
     thunks();
+    apchains();
     apfrees_selftest();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,

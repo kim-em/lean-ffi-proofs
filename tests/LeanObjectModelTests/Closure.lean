@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
+import LeanObjectModelTests.RCChecks
 
 /-!
 # Closures (milestone 5)
@@ -94,6 +95,189 @@ example (E : RuntimeEnv) (rd : ByteReader) :
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], rfl, ?_⟩
   rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
   exact ⟨_, 24, rfl, by simp [idView], rfl, fun _ _ => rfl⟩
+
+/-! ## Applications at other arities -/
+
+/-- A small `Nat`'s box represents it in every heap. -/
+theorem scalarArg_small {n : Nat} (hn : SmallNat n) : ScalarArg n (box n) :=
+  ⟨box_isScalar n, fun _ => (IsNat.small hn).mpr rfl⟩
+
+/-- The spec of code of two arguments, the first erased, returning the
+second: its domain is every state. -/
+def sndSpec : CodeSpec where
+  Pre _ _ _ := True
+  Post args V rd
+    | .ok (r, V', rd') => args = [box 0, r] ∧ V' = V ∧ rd' = rd
+    | .abort => False
+
+def sndSpecs : CodeSpecs := fun fn => if fn = 0x2000 then some sndSpec else none
+
+/-- A Lean function with an irrelevant first parameter (a proof, here
+`PLift True`), compiled to code of two arguments. -/
+def snd' (_ : PLift True) (n : Nat) : Nat := n
+
+/-- An exclusive closure of `snd'`'s code with no fixed arguments, at 0x40. -/
+def sndClosure : LeanHeap :=
+  LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 []))]
+
+/-- `IsFun2` is satisfiable, with an erased first parameter: the closure
+represents `snd'`, with a spec that accepts every pair of arguments and
+returns. -/
+theorem snd_isFun2 :
+    @IsFun2 (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, by simp, rfl,
+    fun _ _ aw bw V rd ext own _ _ hax _ _ hlive hV hS hle hcnt =>
+      ⟨trivial, bw, V, rd, ⟨by simp [show aw = box 0 from hax], rfl, rfl⟩, hV, ?_, fun _ h _ => h,
+        hlive⟩, ?_⟩
+  · -- the erased argument holds no reference, and the second is handed back
+    have hax : aw = box 0 := hax
+    subst hax
+    have : afterCall ext ([] ++ [box 0, bw]) bw = ext := by
+      funext q
+      simp only [afterCall, List.nil_append]
+      by_cases hs : IsScalar q
+      · have : ¬ (q = bw ∧ ¬ IsScalar bw) := fun ⟨e, h⟩ => h (e ▸ hs)
+        simp [hs, this]
+      · have hq0 : box 0 ≠ q := fun e => hs (e ▸ box_isScalar 0)
+        have h1 := hcnt q hs; have h2 := hle q
+        by_cases hq : q = bw
+        · subst hq
+          have hc : List.count q [box 0, q] = 1 := by simp [hq0]
+          rw [List.nil_append, hc] at h1
+          simp only [hs, hc, true_and, not_false_eq_true, ↓reduceIte]
+          omega
+        · have hc : List.count q [box 0, bw] = 0 := by simp [hq0, Ne.symm hq]
+          simp only [hs, hc, hq, false_and, ↓reduceIte]
+          omega
+    rw [this]; exact hS
+  intro x y aw bw V rd r V' rd' _ _ _ hby hpost
+  obtain ⟨h1, rfl, -⟩ := hpost
+  simp only [List.nil_append, List.cons.injEq, and_true] at h1
+  rw [← h1.2]; exact hby
+
+/-- `snd'`'s closure, allocator-backed with its extent. -/
+def sndView : AllocView := ⟨sndClosure, [], [(0x40, 24)]⟩
+
+/-- The closure `fix_args` builds from `sndClosure` and `lean_box(0)`. -/
+def sndPartial : Obj := fixArgsObj 0x2000 2 [box 0]
+
+/-- The owner's references: one to the closure at 0x40. -/
+def sndExt : Nat → Nat := fun q => if q = 0x40 then 1 else 0
+
+theorem sndExt_zero : ∀ q, q ∉ [0x40] → sndExt q = 0 := fun q hq => by
+  simp only [List.mem_singleton] at hq; simp [sndExt, hq]
+
+/-- `lean_apply_1(f, lean_box(0))` on `snd'`'s closure is in the domain
+of an under-application. -/
+example : ApplyUnderPre sndExt sndExt 0x40 [box 0] sndView := by
+  have hS : Support sndView.heap [0x40] := RCChecks.support_ofList (l := [(0x40, _)]) (by decide)
+  have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
+    (by decide)
+  refine ⟨by simp, hd.1, fun a ha => ?_, fun a ha hn => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩,
+    0x2000, 2, [], rfl, by decide⟩
+  · by_cases h : a = 0x40
+    · subst h; decide
+    · have : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
+      simp [Ne.symm h, Ne.symm this]
+  · simp only [List.mem_singleton] at ha; exact absurd (ha ▸ box_isScalar 0) hn
+
+/-- `fix_args` has an actual return: from `snd'`'s exclusive closure and
+an erased argument, a fresh closure at 0x100 holding `lean_box(0)`, the
+old closure freed. -/
+theorem snd_under (E : RuntimeEnv) (hE : E.Fresh 0x100 32) (rd : ByteReader) :
+    Apply1 sndSpecs E 0x40 (box 0) sndView rd
+      (.ok (0x100, (sndView.addObj 0x100 sndPartial).freeObj 0x40,
+        writeBytes rd 0x100 sndPartial.encode)) := by
+  have ho : sndView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 []) := rfl
+  unfold Apply1
+  rw [Apply.under_iff ho (by decide) (by simp) (by decide)]
+  have he : sndPartial.extent = 32 := by decide
+  have hlen : sndPartial.encode.length ≤ 32 := he ▸ Obj.encode_length_le (by decide)
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [], ho, ?_, writeBytes rd 0x100 sndPartial.encode,
+    ?_, ?_, ?_⟩
+  · show sndView.FreshBlock E sndPartial.extent 0x100
+    rw [he]
+    refine ⟨by decide, hE, by decide, ?_, by simp [sndView], ?_⟩
+    · intro a o h
+      by_cases ha : a = 0x40
+      · subst ha; rw [ho] at h; cases h; decide
+      · simp only [sndView, sndClosure, LeanHeap.ofList, List.lookup] at h
+        split at h
+        · simp_all
+        · cases h
+    · intro b hb; simp only [sndView, List.mem_singleton] at hb; subst hb; decide
+  · show WritesOnly rd _ 0x100 sndPartial.extent
+    rw [he]; exact fun x hx => writeBytes_writesOnly rd 0x100 sndPartial.encode x (by omega)
+  · show ObjAt _ 0x100 sndPartial
+    exact ObjAt.of_encode (by decide) (by decide) (by decide) (writeBytes_bytesAt _ _ _)
+  · show ReleaseClosure 0x40 (sndView.addObj 0x100 sndPartial) _ _ _
+    refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [], by simp [AllocView.addObj, LeanHeap.set, ho], ?_⟩
+    rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
+    exact ⟨(⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 []), 24,
+      by simp [AllocView.addObj, LeanHeap.set, ho], by simp [AllocView.addObj, sndView], rfl,
+      fun _ _ => rfl⟩
+
+/-- The fresh closure represents the partially applied function, and
+applying it to a small `n` returns the representation of `n`. -/
+example (E : RuntimeEnv) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (hn : SmallNat n)
+    (h : Apply1 sndSpecs E 0x100 (box n) ((sndView.addObj 0x100 sndPartial).freeObj 0x40)
+      (writeBytes rd 0x100 sndPartial.encode) (.ok (r, V', rd'))) :
+    r = box n := by
+  have hf := @applyUnder_correct (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs E sndView _ rd _
+    0x40 (box 0) 0x100 snd' ⟨trivial⟩ snd_isFun2 trivial (scalarArg_erased _)
+    (fun hdr _ _ _ h => by cases h; decide) (snd_under E hE rd)
+  have := apply1_scalar hf (nat_dom n (by
+    have : digitCount n ≤ 1 := by
+      simp only [digitCount]
+      split
+      · omega
+      · have := Nat.log2_lt (n := n) (k := 63) (by omega) |>.mpr (by
+          simp only [SmallNat, Layout.maxSmallNat] at hn; omega)
+        omega
+    simp only [Layout.bigMaxBytes]; omega)) (scalarArg_small hn) h
+  exact (IsNat.small hn).mp this
+
+/-- Over-application is satisfiable: the identity closure, applied to
+`lean_box(0)` and `lean_box(3)` (`apply_oversat`), returns `lean_box(0)`,
+which then drops `lean_box(3)` as an erased function. -/
+example (E : RuntimeEnv) (rd : ByteReader) :
+    ApplyOverPre idSpecs (fun g _ _ => ApplyErasedPre g [box 3]) sndExt sndExt 0x40 [box 0, box 3]
+      idView rd ∧
+    ∃ V' rd', Apply idSpecs E 0x40 [box 0, box 3] idView rd (.ok (box 0, V', rd')) := by
+  have hS : Support idView.heap [0x40] := RCChecks.support_ofList (l := [(0x40, _)]) (by decide)
+  have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
+    (by decide)
+  have ho : idView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := rfl
+  refine ⟨⟨hd.1, fun a ha => ?_, fun a ha hn => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [],
+    idSpec, ho, by decide, by decide, rfl, fun n V₀ rd₀ _ => ⟨trivial, fun g V₂ rd₂ hp => ?_⟩⟩, ?_⟩
+  · by_cases h : a = 0x40
+    · subst h; decide
+    · have h0 : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
+      have h3 : a ≠ box 3 := fun e => ha (e ▸ box_isScalar 3)
+      simp [sndExt, Ne.symm h, Ne.symm h0, Ne.symm h3]
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl <;> exact absurd (box_isScalar _) hn
+  · obtain ⟨h1, -, -⟩ := hp
+    simp only [List.nil_append, List.length_nil, Nat.sub_zero, List.take, List.cons.injEq,
+      and_true] at h1
+    subst h1
+    exact ⟨box_isScalar 0, by simp, by simp [box_isScalar]⟩
+  · let V₀ := idView.retire 0x40 24
+    let V₃ : AllocView := { V₀ with pending := V₀.pending.erase (0x40, 24) }
+    refine ⟨V₃, rd, ⟨by simp, ?_⟩⟩
+    rw [applyAux_closure ho (by decide)]
+    have hcase : applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false := by decide
+    rw [hcase]
+    have hpost : idSpec.Post ([] ++ List.take (1 - ([] : List Nat).length) [box 0, box 3]) V₀ rd
+        (.ok (box 0, V₀, rd)) := by simp [idSpec]
+    refine ⟨idSpec, rfl, 24, V₀, rd, ?_, trivial, .inr ⟨box 0, V₀, rd, V₃, rd, hpost, ?_, ?_⟩⟩
+    · simp [OverCall, idView, V₀, Obj.extent, Layout.closureObjsOff]
+    · simp [OverReturn, FreeRetired, V₀, V₃, AllocView.retire, WritesOnly]
+    · rw [show [box 0, box 3].length = 1 + 1 from rfl]
+      simp only [List.length_nil, Nat.sub_zero, List.drop, ApplyAux]
+      rw [ite_eq_left_of_eq_true _ _ (eq_true (box_isScalar 0))]
+      simp [DecEach, box_isScalar]
 
 /-- A forced thunk at 0x40 holding the small `Nat` 7, and its closure
 slot null. -/
