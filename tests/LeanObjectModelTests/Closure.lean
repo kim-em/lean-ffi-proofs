@@ -59,6 +59,7 @@ def idClosure : LeanHeap :=
 /-- The identity code accepts every argument: it hands it back, which
 obeys the rules with no operation (`CallPost.returnArg`). -/
 theorem idSpec_accepts1 {α : Type} [LeanRepr α] : idSpec.Accepts1 (α := α) [] := by
+  refine ⟨by simp, ?_⟩
   intro _ aw V rd _ _ _ hw _
   have hx : aw < addrSpace := hw aw (by simp)
   refine ⟨trivial, fun out hpost => ?_, ⟨.ok (aw, V, rd), ⟨[], none⟩, ⟨rfl, rfl, rfl⟩,
@@ -129,7 +130,7 @@ returns. -/
 theorem snd_isFun2 :
     @IsFun2 (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, by simp, rfl,
-    fun _ _ aw bw V rd _ _ _ hax _ hw _ => ?_, ?_⟩
+    ⟨by simp, fun _ _ aw bw V rd _ _ _ hax _ hw _ => ?_⟩, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
     have hax : aw = box 0 := hax
     subst hax
@@ -220,7 +221,7 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat} {
     r = box n := by
   have hf := @applyUnder_correct (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs E sndView _ rd _
     0x40 (box 0) 0x100 snd' ⟨trivial⟩ snd_isFun2 trivial (scalarArg_erased _)
-    (fun hdr _ _ _ h => by cases h; decide) (snd_under E hE rd)
+    (by unfold box addrSpace; decide) (fun hdr _ _ _ h => by cases h; decide) (snd_under E hE rd)
   have := apply1_scalar hf (nat_dom n (by
     have : digitCount n ≤ 1 := by
       simp only [digitCount]
@@ -318,7 +319,7 @@ the case #60's stopgap was for): the closure represents
 free, and runs out of memory only where none is. -/
 example : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, rfl, rfl, by simp, rfl,
-    fun _ aw V rd _ _ hax _ _ => ?_, ?_⟩
+    ⟨by simp, fun _ aw V rd _ _ hax _ _ => ?_⟩, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     refine ⟨trivial, fun out hpost => ?_, ?_⟩

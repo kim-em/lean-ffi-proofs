@@ -356,9 +356,12 @@ exhaust memory itself to qualify; the price is that a spec must return
 where its code's own earlier allocations would leave no room for a
 later one but the entry had it.
 
-This is the one place question 3 is decided (its default, a: out of
-memory is decided at the allocation, not by a room threshold at
-entry). A spec cannot pass by aborting everywhere: at an entry with
+This is the one place question 3 is decided. Its default, a, puts out
+of memory at a failed allocation, not at a fixed room threshold like
+#60's; but which allocation may fail is judged against the entry
+view's free storage, not the reached state's (above), so a genuine
+failure of a second allocation that a first used up the room for does
+not witness progress. A spec cannot pass by aborting everywhere: at an entry with
 room for any such block (a small heap) it must return. The request's
 size is the spec's word: a spec could abort with an invented size
 where the heap is too fragmented for it but not for the code's actual
@@ -387,9 +390,11 @@ its domain holds, every outcome obeys the operation rules
 no block is free (`CodeSpec.Progress`). The rules' summary
 (`CallPost.summary`) then gives the caller what it needs to go on. So a
 spec cannot make `Computes1` hold by having an empty domain, no
-outcome, or only broken return states. -/
+outcome, or only broken return states. The fixed arguments are 64-bit
+words, required rather than assumed, so a capture past the word size
+cannot empty the entry states. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat) : Prop :=
-  ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
+  (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
     LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → (∀ w ∈ fixed ++ [aw], w < addrSpace) →
     EntryOK F spec.globals (fixed ++ [aw]) V rd →
     spec.Pre (fixed ++ [aw]) V rd ∧ spec.Legal (fixed ++ [aw]) V rd ∧ spec.Progress (fixed ++ [aw]) V rd
@@ -449,7 +454,7 @@ domain, the spec's domain holds, its outcomes obey the rules, and it has
 a return or an out-of-memory end where no block is free. -/
 def CodeSpec.Accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (fixed : List Nat) :
     Prop :=
-  ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
+  (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
     LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
     (∀ w ∈ fixed ++ [aw, bw], w < addrSpace) → EntryOK F spec.globals (fixed ++ [aw, bw]) V rd →
     spec.Pre (fixed ++ [aw, bw]) V rd ∧ spec.Legal (fixed ++ [aw, bw]) V rd ∧
@@ -510,7 +515,7 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpec
     ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec),
       V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
       ReleaseClosure f V rd V₁ rd₁ ∧ (∀ c ∈ fixed, IsScalar c) ∧
-      ∀ F, LeanRepr.boxed V₁.heap x a → (∀ w ∈ fixed ++ [a], w < addrSpace) →
+      ∀ F, LeanRepr.boxed V₁.heap x a → a < addrSpace →
         EntryOK F spec.globals (fixed ++ [a]) V₁ rd₁ →
         ∃ obs, CallPost .anyRoom spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) := by
   obtain ⟨hp, hdr, fn, fixed, spec, ho, -, hsc, hs, hacc, -⟩ := hf
@@ -523,8 +528,11 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpec
   simp only [hcase] at h
   obtain ⟨spec', hs', V₁, rd₁, hrel, -, hpost⟩ := h
   rw [hs] at hs'; cases hs'
-  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, ho, hs, hrel, hsc, fun F hax hw hentry =>
-    (hacc x a V₁ rd₁ F hx hax hw hentry).2.1 _ hpost⟩
+  refine ⟨V₁, rd₁, hdr, fn, fixed, spec, ho, hs, hrel, hsc, fun F hax ha hentry =>
+    (hacc.2 x a V₁ rd₁ F hx hax (fun w hw => ?_) hentry).2.1 _ hpost⟩
+  rcases List.mem_append.mp hw with hw | hw
+  · exact hacc.1 w hw
+  · simp only [List.mem_singleton] at hw; subst hw; exact ha
 
 /-- Releasing an exclusive closure frees only its block, so a
 representation whose footprint avoids the closure survives it. -/

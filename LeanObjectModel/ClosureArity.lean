@@ -334,11 +334,15 @@ theorem FixArgs.result {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V V' : Al
 for the second. -/
 theorem CodeSpec.accepts1_of_accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
     {fixed : List Nat} {x : α} {a : Nat} (h : spec.Accepts2 (α := α) (β := β) fixed)
-    (hx : LeanRepr.Dom x) (ha : ScalarArg x a) : spec.Accepts1 (α := β) (fixed ++ [a]) := by
-  intro y bw V rd F hy hb hw hentry
+    (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace) :
+    spec.Accepts1 (α := β) (fixed ++ [a]) := by
+  refine ⟨fun c hc => ?_, fun y bw V rd F hy hb hw hentry => ?_⟩
+  · rcases List.mem_append.mp hc with hc | hc
+    · exact h.1 c hc
+    · simp only [List.mem_singleton] at hc; subst hc; exact ha'
   have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
   rw [e] at hw hentry ⊢
-  exact h x y a bw V rd F hx hy (ha.2 _) hb hw hentry
+  exact h.2 x y a bw V rd F hx hy (ha.2 _) hb hw hentry
 
 /-- `Computes2` with a tagged-scalar first argument representing `x`,
 fixed, is `Computes1` for `g x`. -/
@@ -357,7 +361,7 @@ closure: `lean_apply_1(f, a)` on a closure representing
 representing `g x`. -/
 theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β → γ} {x : α}
-    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
+    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) (hlive : (V'.heap r).isSome) :
     IsFun S V'.heap r (g x) := by
   obtain ⟨hp, hdr, fn, fixed, spec, ho, -, hsc, hs, hacc, hcomp⟩ := hf
@@ -367,7 +371,7 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
   have e : fixed.length + 2 = (fixed ++ [a]).length + 1 := by simp
   rw [e] at ho'
   refine ⟨hrp, hdr', fn, fixed ++ [a], spec, ho', ht, fun c hc => ?_, hs,
-    CodeSpec.accepts1_of_accepts2 hacc hx ha, CodeSpec.computes1_of_computes2 hcomp hx ha⟩
+    CodeSpec.accepts1_of_accepts2 hacc hx ha ha', CodeSpec.computes1_of_computes2 hcomp hx ha⟩
   rcases List.mem_append.mp hc with hc | hc
   · exact hsc c hc
   · simp only [List.mem_singleton] at hc; subst hc; exact ha.1
@@ -378,10 +382,10 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
 representing `x` returns a fresh closure representing `g x`. -/
 theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β → γ} {x : α}
-    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
+    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → 0 < hdr.rc)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : IsFun S V'.heap r (g x) := by
-  refine applyUnder_of_live hf hx ha h ?_
+  refine applyUnder_of_live hf hx ha ha' h ?_
   obtain ⟨hp, hdr, fn, fixed, spec, ho, -, hsc, -⟩ := hf
   have hself : f ∉ fixed := fun hm => hp.not_isScalar (hsc f hm)
   have h := (Apply.under_iff ho hp.not_isScalar (by simp) (by simp)).mp h
