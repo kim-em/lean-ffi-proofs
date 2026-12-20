@@ -513,6 +513,12 @@ def checkNum (t op x y res ops frees : String) : Option String :=
      else [x.toInt?.any (fun v => !decide (SmallInt v)), y != "-" && y.toInt?.any (fun v => !decide (SmallInt v))]
     ).zipIdx.filterMap fun (b, i) => if b then some i else none
   if opl.map (·.1) != bigs then some s!"{what}: operands {opl.map (·.1)} recorded, expected {bigs}" else
+  -- milestone 5's entry points are fixtured only inside their domains'
+  -- `TempSafe` counts (no out-of-domain probes for them)
+  let m5 := ["succ", "bsucc", "land", "lor", "lxor", "bland", "blor", "bxor", "shiftl", "bshiftl",
+    "shiftr", "bshiftr", "pow", "gcd", "neg", "bneg", "cstr", "bdec"]
+  if m5.contains op && opl.any (fun (_, _, _, rb, _) => !decide (TempSafeRc rb)) then
+    some s!"{what}: an operand's count outside the domain" else
   let noAlloc := if nfree == 0 then none else some s!"{what}: {nfree} frees, expected none"
   let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: returned {res}, expected {b}"
@@ -1158,6 +1164,13 @@ def coverage (lines : List String) : List String := Id.run do
   for k in ["a0", "a1"] do
     unless lines.any fun l => l.startsWith "num n gcd " && ((l.splitOn " ")[5]?.any (·.endsWith s!":{k}")) do
       bad := bad ++ [s!"no gcd whose result is operand {k}"]
+  -- and a gcd of one big object with itself, returning it
+  unless lines.any fun l => l.startsWith "num n gcd " && ((l.splitOn " ")[5]?.any (·.startsWith "m")) &&
+      ((l.splitOn " ")[5]?.any fun r => r.endsWith ":a0" || r.endsWith ":a1") &&
+      match ((l.splitOn " ")[6]?.bind parseOps) with
+      | some [(_, d0, _, _, _), (_, d1, _, _, _)] => d0 == d1
+      | _ => false do
+    bad := bad ++ ["no gcd of one object with itself"]
   -- remainders that are their first operand, `Nat` and `Int`
   for p in ["num n bmod ", "num i bmod ", "num i bemod "] do
     unless lines.any fun l => l.startsWith p && ((l.splitOn " ")[5]?.any (·.endsWith ":a0")) do

@@ -89,7 +89,7 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         the header bytes other than m_rc, a heap value's bytes other
         than m_rc and a surviving closure's count and bytes are unchanged, 1;
         OWN the value's count after a further lean_thunk_get_own (- for
-        a scalar); the thunk's and the value's counts after it, as
+        a scalar; ? if it returned another word); the thunk's and the value's counts after it, as
         TRC' and VRC); INSIDE the
         thunk's m_value.m_closure when the code ran. The codes thr and
         thc return lean_box(0x77) and a fresh closure of rec1.
@@ -1019,7 +1019,8 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     /* an owned read of the forced thunk (lean_thunk_get_own's cached
        path): the value's count after it, then the reference dropped */
     lean_object *r3 = lean_thunk_get_own(t);
-    if (lean_is_scalar(v)) printf(" -\n"); else printf(" %d\n", v->m_rc);
+    if (r3 != v) printf(" ?\n");
+    else if (lean_is_scalar(v)) printf(" -\n"); else printf(" %d\n", v->m_rc);
     lean_dec(r3);
     if (via == 'o') lean_dec(r);
     if (crc == 2) lean_dec(c);

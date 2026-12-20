@@ -525,6 +525,15 @@ mutate("thunkshape", "thunk g thc 1 1 ", field(7, lambda p: p.replace("rec1", "r
 mutate("thunkagainslots", "thunk g thr 1 1 ", field(13, lambda p: p.replace("-.0.1.1.", "-.0.1.0.")))
 # an owned read of a forced thunk without its increment
 mutate("thunkcachedown", "thunk g thc 1 1 ", field(15, lambda p: "1"))
+mutate("thunkcachedword", "thunk g thr 1 1 ", field(15, lambda p: "?"))
+# a milestone 5 operand outside the TempSafe counts
+mutate("m5oprc", "num n bshiftr 5 18446744073709551616 ",
+       field(6, lambda p: p.replace(".1.1", ".-1073741825.-1073741826")))
+# the aliased gcd records removed
+mutate_all("noaliasgcd", lambda l: l.startswith("num n gcd ") and l.split(" ")[3] == l.split(" ")[4]
+           and len(l.split(" ")[6].split(",")) == 2
+           and l.split(" ")[6].split(",")[0].split(".")[1] == l.split(" ")[6].split(",")[1].split(".")[1],
+           lambda l: None)
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -633,7 +642,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
-    cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown; do
+    cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
