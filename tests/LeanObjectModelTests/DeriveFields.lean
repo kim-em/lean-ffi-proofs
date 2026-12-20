@@ -495,7 +495,9 @@ predicate; a field whose type depends on another only through an
 for values never stored; an explicit field of a class type; a directly
 recursive structure; a helper name that the current namespace shadows;
 `include`d section variables; a `match_pattern` name that a generated
-binder could be read as. -/
+binder could be read as; instances from section variables; a class with
+an instance parameter; a dependency through a definition that ignores
+its argument; and a type without `ctorIdx`. -/
 
 namespace Regress
 
@@ -679,10 +681,66 @@ structure MP where
   b : UInt8
 deriving LeanRepr
 
+/-- A type the section's instance variables give a representation. -/
+structure C0 where
+  n : Nat
+
+section
+variable [LeanRepr C0] [LeanReprDec C0]
+
+/-- Its lemmas take the section's instances. -/
+inductive S1 where
+  | obj (x : C0)
+  | none
+deriving LeanRepr
+
+example [LeanRepr C0] [LeanReprDec C0] {x : S1} (h : p ⇝[view] x) (hs : ¬ IsScalar p)
+    (ht : view (p + 7) = some 0) : ∃ y, x = .obj y :=
+  S1.leanInv_obj h hs ht
+end
+
+/-- A class with an instance parameter. -/
+class Cls [i : Inhabited Nat] where
+  a : Nat
+  b : Nat
+deriving LeanRepr
+
+/-- Ignores its argument, not reducibly. -/
+def FamD (_ : Nat) : Type := String
+
+instance {n : Nat} : LeanRepr (FamD n) := inferInstanceAs (LeanRepr String)
+instance {n : Nat} : LeanReprDec (FamD n) := inferInstanceAs (LeanReprDec String)
+instance {n : Nat} : LeanRepr.Local (FamD n) := inferInstanceAs (LeanRepr.Local String)
+
+/-- `d`'s type mentions `n` only through `FamD`, so `n` has an update lemma. -/
+structure DepF where
+  n : Nat
+  d : FamD n
+deriving LeanRepr
+
+/-- Derived from a namespace with its own `RT.leanFrame`. -/
+structure RT where
+  a : Nat
+  b : UInt8
+
+namespace Client
+/-- Shadows the generated theorem's name relative to this namespace. -/
+def RT.leanFrame : Nat := 0
+deriving instance LeanRepr for Regress.RT
+end Client
+
+set_option genCtorIdx false in
+/-- Without `ctorIdx`: the inversions match, binding `y0`. -/
+inductive GI where
+  | a (n : Nat)
+  | b
+deriving LeanRepr
+
 open Lean in
 run_meta do
   let env ← getEnv
-  for n in [``DepA.leanSet_n, ``HasU8h.leanFrame, ``HasU8h.leanSet_a,
+  for n in [``DepA.leanSet_n, ``Cls.leanSet_a, ``Cls.leanFrame, ``DepF.leanSet_n,
+      ``RT.leanLocal, ``GI.leanInv_a, ``HasU8h.leanFrame, ``HasU8h.leanSet_a,
       ``RecS.leanField_n, ``RecS.leanFrame, ``RootS.leanSet_a, ``RootS.leanFrame,
       ``InclS.leanSet_a, ``InclS.leanFrame, ``MP.leanFrame, ``MP.leanSet_a] do
     unless env.contains n do throwError "missing {n}"

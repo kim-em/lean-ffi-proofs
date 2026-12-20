@@ -101,9 +101,12 @@ And: the `LeanRepr.Local` instance
 `T.leanLocal` (unless `set_option deriving.leanRepr.local false`, for a
 type whose new instance would change instance resolution elsewhere) and
 `T.leanFrame`, its proof, which needs
-each non-recursive object field's type to have a `Local` instance and
-each scalar field's `repr` to unfold to a proposition that reads no
-heap (and which, like the update lemmas, takes `[LeanRepr.Local α]` for
+each non-recursive object field's type to have a `Local` instance (for
+the `LeanRepr` instance the representation uses; in a module, a private
+one will do, as only the proofs use it) and each scalar field's `repr`,
+at the values its bytes give, to unfold to a proposition that reads no
+heap (a scalar type's own `Local` instance is neither needed nor enough,
+as `Local` speaks only of `boxed`) (and which, like the update lemmas, takes `[LeanRepr.Local α]` for
 each parameter `α` that a relevant field's type mentions, even where that
 field's own instance does not need it); and, for a structure without
 a recursive field, `T.leanSet_f`, with any number of fields, for each
@@ -116,7 +119,19 @@ parameter, the constructor applied to `v` and the other projections).
 Each is one step from the private helpers `T.leanConjs` (the
 representation's conjuncts, with the object field each reads) and
 `T.leanConjsLocal` (their locality), so their total size grows only with
-their statements (each of which names every field).
+their statements (each of which names every field). (Where those helpers
+are not generated because of a private instance, below, each update
+lemma has a direct proof instead, which names every field.)
+
+A field "depends" on another when its type changes, up to definitional
+equality, with the other's value (an argument an `abbrev` or a definition
+ignores is no dependency). The generated declarations get a recursion
+depth and heartbeat budget scaled with the number of constructors and of
+fields (from the defaults, or the current values if larger), since a
+construction's proof and the locality proof's match grow with them. Like
+any theorem, a lemma takes the section's instance variables (`variable
+[LeanRepr C]`), without the unused-variable linter's warning, but no
+`include`d variable.
 
 Not generated, by design (and checked before any is elaborated):
 - in a module, a lemma whose statement names what is not imported
@@ -133,20 +148,25 @@ Not generated, by design (and checked before any is elaborated):
   field's `repr` reads the heap (for a wrapper, its `LeanRepr.Local`
   instance when its field's type has none);
 - the update lemma of a field another field's type depends on;
-- the update lemmas when, in a module, a field type's `LeanRepr` instance
-  found in the public scope differs from the one found privately (a
-  private instance shadowing a public one), since their proofs would see
-  the other one (`leanFrame` then takes the slower general proof).
+- the update lemmas of a structure with an instance parameter and a
+  private field (the updated value is stated with the projections).
+
+In a module, when a field type's `LeanRepr` instance found in the public
+scope differs from the one found privately (a private instance
+shadowing a public one), the private helpers are not generated, since
+they would see the other one: `leanFrame`, the update lemmas and the
+inversions then take the slower direct proofs.
 
 Any other lemma (or the instance) that does not elaborate is an error,
 naming the type and the lemma: a bug of the handler. The exceptions are a
-lemma about a constructor with an instance-implicit field, a local
-instance the later fields' representations may use (and `leanFrame` and
-`leanLocal` for a type with such a constructor), and every lemma of a type
-whose field instances differ between the public and private scope (as
-above): such a lemma is dropped if it does not elaborate. `set_option deriving.leanRepr.lemmas.lenient true`
-drops every lemma that does not elaborate, with its errors, instead. No
-lemma takes an `include`d section variable.
+lemma about a constructor with an instance-implicit field or a field
+whose type is a class (a local instance the later fields'
+representations may use; and `leanFrame` and `leanLocal` for a type with
+such a constructor), and every lemma of a type whose field instances
+differ between the public and private scope (as above): such a lemma is
+dropped if it does not elaborate. `set_option
+deriving.leanRepr.lemmas.lenient true` drops every lemma that does not
+elaborate, with its errors, instead.
 
 `set_option deriving.leanRepr.lemmas false` leaves out every lemma and
 the `Local` instance (the base handler's output only), for a module that
@@ -269,8 +289,14 @@ def ctors (indVal : InductiveVal) : TermElabM (Array Ctor) := do
       -- argument an `abbrev` ignores is no dependency.)
       let tys ← fs.mapM fun x => do
         Meta.transform (← instantiateMVars (← inferType x)) (pre := fun e => return .continue (← whnfR e))
-      let dependedOn := (List.range fs.size).toArray.map fun i =>
-        (List.range fs.size).any fun i' => i' != i && tys[i']!.containsFVar fs[i]!.fvarId!
+      -- (And an argument a definition ignores: the type is unchanged, up to
+      -- definitional equality, by substituting another value.)
+      let dependedOn ← (List.range fs.size).toArray.mapM fun i => do
+        (List.range fs.size).anyM fun i' => do
+          unless i' != i && tys[i']!.containsFVar fs[i]!.fvarId! do return false
+          let ty ← instantiateMVars (← inferType fs[i']!)
+          withLocalDeclD `z (← inferType fs[i]!) fun z => do
+            return !(← isDefEq ty (ty.replaceFVar fs[i]! z))
       -- (A field whose type is a class is a local instance for the later
       -- fields, whatever its binder.)
       let instField ← fs.anyM fun x => do
@@ -308,7 +334,8 @@ def ctorPattern (indVal : InductiveVal) (c : Ctor) :
   for _ in [0:indVal.numParams] do args := args.push (← `(_))
   let mut vars := #[]
   for i in [0:c.fields.size] do
-    let v := mkIdent (Name.mkSimple s!"x{i}")
+    -- (Fresh: a `match_pattern` definition `x0` in scope is no binder.)
+    let v := mkIdent (← MonadQuotation.addMacroScope (Name.mkSimple s!"x{i}"))
     vars := vars.push v
     match c.fields[i]! with
     | .erased => args := args.push (← `(_))
@@ -461,8 +488,7 @@ structure OptCmd where
   mayFail : Option MessageData := none
   /-- The generated declarations it uses: it is not generated without them. -/
   deps : Array Name := #[]
-  /-- A private helper: elaborated without the section's variables, which
-  its uses do not pass. -/
+  /-- A private helper. -/
   helper : Bool := false
   cmd : Command
 
@@ -499,10 +525,13 @@ def inCtor {α : Type} (indVal : InductiveVal) (c : Name) (used : Array Bool)
       else k ps (xs.extract indVal.numParams xs.size)
     go 0
 
-/-- Whether a type has a `LeanRepr.Local` instance. -/
+/-- Whether a type has a `LeanRepr.Local` instance (for its `LeanRepr`
+instance in the current scope), in the scope of the proofs, which may use
+a private one. -/
 def hasLocal (ty : Expr) : TermElabM Bool := do
   try
-    return (← synthInstance? (← mkLocal ty)).isSome
+    let cls ← mkLocal ty
+    return (← withExporting (isExporting := false) (synthInstance? cls)).isSome
   catch _ => return false
 
 /-- Why the locality proof (`leanFrame`, the `LeanRepr.Local` instance)
@@ -845,12 +874,28 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
             $tApp → List (Option Nat × LeanObjectModel.Conj)
           $defAlts:matchAlt*)) }
       let dConjs := #[nm nConjs]
+      -- (Its parameters explicit, as its uses pass them: some constructor's
+      -- arguments need not mention them.)
+      let explicitPs ← (argNames.extract 0 indVal.numParams).mapM fun a =>
+        `(bracketedBinder| ($(mkIdent a)))
       out := out.push { name := nm nConjsLocal, mayFail := instMay c, deps := dConjs, helper := true, cmd := (← `(
         /-- The conjuncts of the representation are local. -/
-        private theorem $(root nConjsLocal) $(base ++ localB):bracketedBinder* $locB:bracketedBinder* :
+        private theorem $(root nConjsLocal) $(explicitPs ++ reprB ++ localB):bracketedBinder*
+            $locB:bracketedBinder* :
             LeanObjectModel.AllLocal $n ($(root nConjs) $locArg) := $locPf)) }
+    -- The in-place update of each object field of a structure: one step
+    -- from the helpers, or, where they are not generated for a reason
+    -- that leaves the update provable (a private instance in scope that
+    -- they could pick up), a direct proof, which names every field (so
+    -- their total size is quadratic).
+    let viaConjs := conjHelpers.find? (·.1 == c.cidx)
+    let oldSet := viaConjs.isNone && proofWhy.isNone && lw.isNone && mis.isSome &&
+      !c.fields.any (· matches .object _ true)
+    if isStruct && (viaConjs.isSome || oldSet) then
+      let objs := mkIdent `objs
+      let hcs : Array Ident := (List.range m).toArray.map fun k => mkIdent (Name.mkSimple s!"hc{k}")
+      let projOk := projs.size == structFields.size && !projs.any isPrivateName
       for i in [0:idx] do
-        unless isStruct do continue
         let .object j _ := c.fields[i]! | continue
         let fname := mkIdent structFields[i]!
         let vV := mkIdent `v
@@ -859,15 +904,48 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         taken := taken.push nSet
         -- The updated value: `{ s with f := v }`, or, for a structure with an
         -- instance parameter (which the structure instance would find again,
-        -- possibly as another instance), the constructor applied to the
-        -- projections.
-        let upd ← if instParam && useProj then
-            `(@$(mkCIdent c.name) $params* $((List.range idx).toArray.map fun i' =>
-                if i' == i then (⟨vV⟩ : TSyntax `term) else fv[i']!)*)
+        -- possibly as another instance), the constructor applied to `v` and
+        -- the other projections (not for private ones).
+        let upd ← if instParam then
+            `(@$(mkCIdent c.name) $params* $(← (List.range idx).toArray.mapM fun i' =>
+                if i' == i then pure (⟨vV⟩ : TSyntax `term) else `(@$(mkCIdent projs[i']!) $params* $sV))*)
           else `(({ $sV with $fname:ident := $vV } : $tApp))
-        let skipF := setSkip <|> if c.dependedOn[i]! then
-            some m!"another field's type depends on field {i + 1}" else none
-        let dSet := #[nm nConjs, nm nConjsLocal]
+        let skipF := setSkip <|> (if c.dependedOn[i]! then
+            some m!"another field's type depends on field {i + 1}" else none) <|>
+          (if instParam && !projOk then
+            some m!"`{T}` has an instance parameter and a private field" else none)
+        let (dSet, pf) ← match viaConjs with
+          | some (_, nConjs, nConjsLocal) =>
+            pure (#[nm nConjs, nm nConjsLocal], ← `(term|
+              LeanObjectModel.CtorObjAt.set_conjs (t := $t) (n := $n) (s := $sz) (j := $(quote j))
+                ($(root nConjsLocal) $params* $sV) (LeanObjectModel.Uniq.sole hS hu hr).2 hs hH rfl hv hq))
+          | none =>
+            let mut pfs : Array (TSyntax `term) := #[]
+            for i' in [0:idx] do
+              let some k := ci[i']! | continue
+              let proj : TSyntax `term := ⟨hcs[k]!⟩
+              match c.fields[i']! with
+              | .erased => pure ()
+              | .object j' _ =>
+                if j' == j then
+                  pfs := pfs.push (← `(LeanObjectModel.CtorObjAt.set_self hno (by rw [hl]; decide) hq hv))
+                else
+                  pfs := pfs.push (← `(LeanObjectModel.CtorObjAt.set_other hno hp hH (by rw [hl]; decide)
+                    (by decide) $proj))
+              | .scalar .. => pfs := pfs.push proj
+            let pf ← ctorProof (← `(hp)) hdr (← `(List.set $objs $(quote j) $qV)) sc
+              (← `(LeanObjectModel.CtorObjAt.set_at)) (← `(ht)) (← `(ho)) (← `(by simp [hl])) (← `(hsl)) pfs
+            let hcT : Array (TSyntax `term) := hcs.map (⟨·.raw⟩)
+            let pf ← match hcs.size with
+              | 0 => pure pf
+              | 1 => `(have $(hcs[0]!):ident := hP; $pf)
+              | _ => `(match hP with | ⟨$hcT,*⟩ => $pf)
+            pure (#[], ← `(term| by
+              have hno := (LeanObjectModel.Uniq.sole hS hu hr).2
+              cases $sV:ident
+              obtain ⟨hp, ht, ho, hl, hsl, hP⟩ :=
+                LeanObjectModel.CtorObjAt.of_at (t := $t) (n := $n) (s := $sz) hs hH
+              exact $pf))
         out := out.push { name := nm nSet, skip := skipF, mayFail := instMay c, deps := dSet, cmd := (← `(
           /-- In-place update of an object field: replacing the field's word, in
           an object nothing else refers to (an exclusive object the caller
@@ -882,9 +960,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
               (hv : LeanObjectModel.LeanRepr.boxed $Hh $vV $qV) (hq : $qV ≠ $p) :
               LeanObjectModel.LeanRepr.boxed
                 (LeanObjectModel.LeanHeap.set $Hh $p ($hdr, .ctor (List.set $objs $(quote j) $qV) $sc))
-                $upd $p :=
-            LeanObjectModel.CtorObjAt.set_conjs (t := $t) (n := $n) (s := $sz) (j := $(quote j))
-              ($(root nConjsLocal) $sV) (LeanObjectModel.Uniq.sole hS hu hr).2 hs hH rfl hv hq)) }
+                $upd $p := $pf)) }
   -- The inversion, for more than one constructor: through the constructor
   -- index (`T.ctorIdx`, and each constructor's `C.elim`), which one
   -- lemma, `leanCtorWord`, reads from the word by a single match, so
@@ -895,7 +971,9 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   -- below 256 (there is no inversion beyond).
   let objIdxOk := cs.all fun c => (c.size == 0 && c.scSize == 0) || c.cidx < 256
   let ctorIdxFn := T ++ `ctorIdx
-  let viaIdx := env.contains ctorIdxFn && cs.all fun c => env.contains (c.name ++ `elim)
+  -- (Not through a private helper that could see another instance.)
+  let viaIdx := env.contains ctorIdxFn && cs.all (fun c => env.contains (c.name ++ `elim)) &&
+    mis.isNone
   if cs.size ≥ 2 && objIdxOk then
     let x := mkIdent `x
     let nWord ← if viaIdx then do
@@ -945,7 +1023,11 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         | none => do
           let mut pargs : Array (TSyntax `term) := #[]
           for _ in [0:indVal.numParams] do pargs := pargs.push (← `(_))
-          let pat ← `(@$(mkCIdent c.name) $(pargs ++ ysT)*)
+          -- (Fresh binders: a `match_pattern` definition `y0` in scope is none.)
+          let ysF : Array (TSyntax `term) ← (List.range idx).toArray.mapM fun i =>
+            return ⟨mkIdent (← MonadQuotation.addMacroScope (Name.mkSimple s!"y{i}"))⟩
+          let pat ← `(@$(mkCIdent c.name) $(pargs ++ ysF)*)
+          let okBody ← if ysF.isEmpty then `(rfl) else `(⟨$ysF,*, rfl⟩)
           let mut alts : Array (TSyntax ``Parser.Term.matchAlt) := #[]
           for c' in cs do
             let mut args : Array (TSyntax `term) := #[]
@@ -996,11 +1078,10 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
       let mut pargs : Array (TSyntax `term) := #[]
       for _ in [0:indVal.numParams] do pargs := pargs.push (← `(_))
       let pat ← `(@$(mkCIdent c.name) $(pargs ++ ys)*)
-      -- (Explicitly applied: the parameters are not found from the arguments.)
-      let mut insts : Array (TSyntax `term) := #[]
-      for _ in [0:reprB.size + localB.size] do insts := insts.push (← `(_))
-      let arg ← if isStruct then `((@$(root nCL) $params* $insts* $pat))
-        else `((@$(root nCL) $params* $insts* $ys*))
+      -- (The parameters passed: a constructor's arguments need not mention
+      -- them. The instances, the section's included, are found.)
+      let arg ← if isStruct then `(($(root nCL) $params* $pat))
+        else `(($(root nCL) $params* $ys*))
       alts := alts.push (← `(Parser.Term.matchAltExpr| | $pat, _, hag, h =>
         LeanObjectModel.CtorObjAt.frame (t := $(quote c.cidx)) (n := $(quote c.size))
           (s := $(quote c.scSize)) hag h fun _ sc _ hfr hP => LeanObjectModel.Conjs.frame (sc := sc) $arg hfr hP))
@@ -1039,7 +1120,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     out := out.push { name := nm nLocal, skip := frameSkip, mayFail := anyInst, deps := dLocal, cmd := (← `(
       instance $(root nLocal):ident $(base ++ localB):bracketedBinder* :
           LeanObjectModel.LeanRepr.Local $tApp :=
-        ⟨fun hag h => $frameRef _ _ hag h⟩)) }
+        ⟨fun hag h => $(root nFrame) _ _ hag h⟩)) }
   return out
 
 /-- The `LeanRepr.Local` instance's name for a wrapper or an enumeration:
@@ -1242,7 +1323,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array OptCmd))
 /-- The handler: one set of definitions per type, exposed (in a module) so
 that importers can unfold the layout statements. -/
 
-def handler (typeNames : Array Name) : CommandElabM Bool := do
+def handlerCore (typeNames : Array Name) : CommandElabM Bool := do
   withScope (fun sc => { sc with
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
@@ -1305,10 +1386,12 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
         let ok ← IO.mkRef false
         try
           withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
-          -- (No lemma takes an `include`d section variable: none uses one.)
-          withScope (fun sc => if o.helper then
-              { sc with varDecls := #[], varUIds := #[], includedVars := [], omittedVars := [] }
-            else { sc with includedVars := [], omittedVars := [] }) do
+          -- (No lemma takes an `include`d section variable: none uses one.
+          -- A section's instance variables it does not use are included, as
+          -- for any theorem, without the linter's warning.)
+          withScope (fun sc =>
+              { sc with includedVars := [], omittedVars := [],
+                        opts := sc.opts.setBool `linter.unusedSectionVars false }) do
             elabCommand o.cmd
           ok.set true
         finally
@@ -1328,6 +1411,31 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
         else
           modify fun st => { st with messages := saved.messages ++ st.messages }
   return true
+
+/-- The recursion depth and heartbeats the generated declarations get: the
+defaults (or the current values, if larger), scaled with the number of
+constructors and of fields of the largest one, since some proofs (a
+construction's, the locality proof's match) grow with them. -/
+def limits (typeNames : Array Name) (rd hb : Nat) : CoreM (Nat × Nat) := do
+  let mut (k, m) := (0, 0)
+  for T in typeNames do
+    if let some (.inductInfo iv) := (← getEnv).find? T then
+      k := max k iv.ctors.length
+      for c in iv.ctors do
+        if let some (.ctorInfo ci) := (← getEnv).find? c then m := max m ci.numFields
+  return (max rd (512 + 8 * m), if hb == 0 then 0 else hb * (1 + (k + m) / 128))
+
+@[inherit_doc handlerCore]
+def handler (typeNames : Array Name) : CommandElabM Bool := do
+  let rd := (← get).maxRecDepth
+  let hb := maxHeartbeats.get (← getOptions)
+  let (rd', hb') ← liftCoreM (limits typeNames rd hb)
+  modify fun s => { s with maxRecDepth := rd' }
+  try
+    withScope (fun sc => { sc with opts := maxRecDepth.set (maxHeartbeats.set sc.opts hb') rd' }) do
+      handlerCore typeNames
+  finally
+    modify fun s => { s with maxRecDepth := rd }
 
 initialize
   registerDerivingHandler ``LeanObjectModel.LeanRepr handler
