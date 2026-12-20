@@ -56,8 +56,9 @@ step for a call whose references protect what it reads.
   among such steps. `Interleaved.valueAt_rc`: a call whose own steps are
   `Rely` steps on what it reads (a call that only reads, say,
   `Interleaved.reads_valueAt`) reads the value it held at entry,
-  whatever RC traffic other threads interleave, and the object stays
-  multi-threaded, never exclusive, with at least the call's references.
+  whatever RC traffic other threads interleave; and an object that is
+  multi-threaded at entry with a count covering the call's references
+  stays multi-threaded, never exclusive, with at least those references.
 
 The safe-publication premise. Sound counts and an unchanged abstract
 heap do not give the call's reads under a weak memory model: a
@@ -66,12 +67,24 @@ store races with the extern's payload reads (PLAN.md, milestone 5,
 *Needs*). The heap here is one sequentially consistent view, so what a
 call's thread reads has to be tied to it by a premise: `SafelyPublished
 H p rd`, the reader the call's thread sees holds the footprint of `p`'s
-graph in `H` (`H` cut down to that footprint, `LeanHeap.footOf`), which a happens-before edge from each object's
-initialisation and from each handoff to the call gives. It is a named
-hypothesis of `Interleaved.valueAt_rc`; deriving it from happens-before
-edges needs the C memory model, and belongs with the concurrent
-per-invocation statement (kim-em/lean-c-ffi-proofs, from
-`lean-verified-c-compiler`'s milestone 10), not here.
+graph in `H` (`H` cut down to that footprint, `LeanHeap.footOf`). It
+has two parts: that cut-down heap encodes at all (a structural fact the
+call supplies: a dangling slot anywhere in the physical footprint breaks
+it, however well the bytes are published), and the reader agrees with
+it along the stable footprint (visibility), which a happens-before edge
+from each object's initialisation and from each handoff to the call
+gives. It is a named hypothesis of `Interleaved.valueAt_rc`; deriving the
+visibility part from happens-before edges needs the C memory model, and
+belongs with the concurrent per-invocation statement
+(kim-em/lean-c-ffi-proofs, from `lean-verified-c-compiler`'s milestone
+10), not here.
+
+The same handoff carries the trusted coverage claim (`EnvRC`): an
+object reaches other threads only after `lean_mark_mt` and a
+synchronized handoff (`Mark.lean`'s quiescence premise), so their RC
+checks see the multi-threaded count. A thread that received it without
+one could read the old single-threaded count and take the non-atomic
+path, a step that is no `RCEnvStep`; that is outside the claim.
 -/
 
 @[expose] public section
@@ -228,9 +241,10 @@ inductive RCEnvStep (Q : Nat → Prop) (L : List InFlight) : LeanHeap → LeanHe
 
 /-- Another thread's step, from a state of the global invariant within
 the headroom bound, in which the call's `hc` references protect every
-object of `Q` there is, unless it is persistent (count 0: no step
-writes it, and nothing frees it; a call may borrow one with no counted
-owner left); an address of `Q` without an object, one the call
+object of `Q` there is, unless it is persistent (count 0: no RC step
+writes it, and no drop reclaims it, so a call may borrow one with no
+counted owner left; a compacted region's storage can still be released
+by `lean_compacted_region_free`, which `View.lean` already excludes); an address of `Q` without an object, one the call
 allocates later, say, is only kept as it is. The ledger, holdings and
 deletion list are the global state's at that step: the claim (trusted,
 docs/TRUST.md) is that every step another thread's RC primitives take is
