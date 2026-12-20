@@ -301,9 +301,9 @@ and its exit are on main.
         argument whose code computes `g : α → β → γ` returning an
         `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`, which
         no code allocating its result can meet, below): a successful
-        result
-        represents `g x y`. The callee-effect assumption is `IsFun`'s
-        (`Accepts1`, `Computes1`). It does not exclude that a shared
+        result represents `g x y`. The first call's code is assumed only
+        to compute (`Computes1`); the returned closure is an `IsFun`, with
+        `Accepts1`. Neither callee assumption excludes that a shared
         closure's drop after the call frees the closure the code
         returned, so it does not show that a shared call succeeds (no
         progress statement is made for any arity); a successful one

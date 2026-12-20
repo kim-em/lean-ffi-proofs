@@ -360,7 +360,10 @@ an instance a user installs locally. -/
 proposition or a proof: `IRType.erased`, IR/Basic.lean:47 and
 130-137): it is passed as `lean_box(0)` (`Arg.toCString` of an erased
 argument, LCNF/EmitC.lean:163-166, and an erased binding, `emitErased`,
-726-728), whatever the value. A Lean binder of such a type is modelled
+726-728), whatever the value, in every slot that code passes it (an
+entry point the compiler reduces, `_rarg`, omits erased arguments
+altogether; by IR/Basic.lean:132-133 it is safe only in full
+applications, not as a closure's code). A Lean binder of such a type is modelled
 by a `Type` standing for it (`PLift p` for a proof of `p`, say), with
 this representation as a local instance. -/
 @[reducible] def LeanRepr.erased (α : Type) : LeanRepr α where

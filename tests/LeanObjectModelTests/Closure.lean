@@ -113,7 +113,11 @@ def sndSpec : CodeSpec where
 def sndSpecs : CodeSpecs := fun fn => if fn = 0x2000 then some sndSpec else none
 
 /-- A Lean function with an irrelevant first parameter (a proof, here
-`PLift True`), compiled to code of two arguments. -/
+`PLift True`). `sndSpec` is a synthetic spec for code of two arguments
+that hands its second back: a satisfiability witness, not a claim about
+the code Lean compiles `snd'` to (whose `lean_inc` and `lean_dec` of the
+argument need not cancel at every count, at the sticky-drop threshold
+say). -/
 def snd' (_ : PLift True) (n : Nat) : Nat := n
 
 /-- An exclusive closure of `snd'`'s code with no fixed arguments, at 0x40. -/

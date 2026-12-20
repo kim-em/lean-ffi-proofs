@@ -31,9 +31,10 @@ arguments (`ScalarArg`), whose representation reads no heap:
   `apply_over1` specializes it to a closure computing `g` (`ComputesAt`,
   `IsFun` without `Accepts1`)
   and `apply_over2_correct` to two arguments, with the code's result
-  representing `g x` as a function value (`LeanRepr.ofCode`). The
-  callee-effect assumption is `IsFun`'s, unchanged (`Accepts1` and
-  `Computes1`), and the code's effect on the heap is unconstrained by it;
+  representing `g x` as a function value (`LeanRepr.ofCode`). The first
+  call's code is assumed only to compute (`Computes1`); the closure it
+  returns is an `IsFun`, with `Accepts1`. Neither constrains the code's
+  effect on the heap;
   for a shared closure, which `apply_oversat` drops after the call, that
   the drop left the returned closure alive comes from the successful
   application of it that follows.
@@ -426,20 +427,21 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 
 /-! ## Over-application -/
 
-/-- `IsFun` without `Accepts1`: a closure missing one argument whose code
-computes `g` (`Computes1`). The over-application theorems need only
+/-- `IsFun` without `Accepts1`: a closure missing one argument, with
+tagged-scalar captures, whose code computes `g` (`Computes1`). The over-application theorems need only
 this. (`Accepts1` asks for a return from every consistent state, a heap
 with no room for a fresh object included, so an `IsFun` whose code must
 allocate its result, a function value say, cannot hold.) -/
 def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧
-    S fn = some spec ∧ spec.Computes1 fixed g
+    hdr.tag = Layout.tagClosure ∧ (∀ c ∈ fixed, IsScalar c) ∧ S fn = some spec ∧
+    spec.Computes1 fixed g
 
 theorem IsFun.computesAt {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs} {H : LeanHeap}
     {w : Nat} {g : α → β} (h : IsFun S H w g) : ComputesAt S H w g := by
-  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, -, hs, -, hc⟩ := h
-  exact ⟨hp, hdr, fn, fixed, spec, ho, hs, hc⟩
+  obtain ⟨hp, hdr, fn, fixed, spec, ho, ht, hsc, hs, -, hc⟩ := h
+  exact ⟨hp, hdr, fn, fixed, spec, ho, ht, hsc, hs, hc⟩
 
 /-- Over-application of a closure computing `g` (`ComputesAt`), with a
 tagged scalar representing `x` first: the code returns a word `w`
@@ -456,7 +458,7 @@ theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {
     (h : Apply S E f (a :: rest) V rd (.ok out)) :
     ∃ w V₂ rd₂ V₃ rd₃, LeanRepr.boxed V₂.heap (g x) w ∧
       (V₃.heap = V₂.heap ∨ DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧ Apply S E w rest V₃ rd₃ (.ok out) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, ho, hs, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, ho, -, -, hs, hcomp⟩ := hf
   obtain ⟨spec', hs', n, V₀, rd₀, -, -, hpost⟩ := Apply.over_one ho hp.not_isScalar hrest h
   rw [hs] at hs'; cases hs'
   rcases hpost with ⟨-, hab⟩ | ⟨w, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
