@@ -541,7 +541,7 @@ Phases are those of the four-repository plan, shared with
    - `BaseIO`, `EIO` and `IO` at an `@[export]` or `@[extern]` boundary
      (decision 24 a, from nerodia's ABI assumptions;
      `LeanObjectModel/Repr/IO.lean`; exports and standard named
-     externs of closed types with no explicit `void` parameter, which
+     externs of closed non-dependent types with no explicit `void` parameter, which
      `EmitC` would drop too): the C function has the declared
      parameters, as at any entry point, and no world argument (`size_t f(size_t)` for
      nerodia's `USize` wrappers); a `BaseIO α` result is `α`'s `repr`

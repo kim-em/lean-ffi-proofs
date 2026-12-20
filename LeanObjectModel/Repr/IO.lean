@@ -23,9 +23,12 @@ the IR, but `EmitC` emits no C parameter for it, and a `Void` field has
 no slot (`getCtorLayout`: a `void` field). So, at the C function of a
 declared `@[export]` entry point or standard named `@[extern "sym"]`
 entry point `f : A₁ → ⋯ → Aₙ → M α` with `M` one of `BaseIO`, `EIO ε`
-and `IO`, whose type is closed (no type parameters: a value parameter
-of a type parameter `β` is a `lean_object *` whatever `β` is
-instantiated to, not `β`'s `repr`), and no `Aᵢ` of IR type `void`
+and `IO`, whose type is closed and non-dependent: each `Aᵢ`, `ε` and
+`α` is a closed type mentioning no parameter (the compiler lowers the
+declared type, so a value parameter of a type parameter `β` is a
+`lean_object *` whatever `β` is instantiated to, and a `BaseIO (if b
+then UInt64 else UInt8)` result is boxed even when `b` is true; neither
+is the instantiated type's `repr`), and no `Aᵢ` of IR type `void`
 (`EmitC` drops every `void` parameter, so an explicit `ST.Internal.Void
 σ` parameter has no C argument either; such signatures are out of
 scope):
@@ -55,7 +58,7 @@ scope):
 state an `IO α` result without decoding the error.
 
 Scope, as for the derived representations (docs/TRUST.md): the declared
-entry point, at a closed type. Of the `@[extern]` forms, only a single
+entry point, at a closed non-dependent type. Of the `@[extern]` forms, only a single
 standard named symbol (`@[extern "sym"]`): `@[extern c "sym"]` keeps
 erased parameters in its declaration but not at its calls, inline
 externs are expanded from their templates, and ad-hoc ones have no
