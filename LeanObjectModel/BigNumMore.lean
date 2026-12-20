@@ -57,7 +57,7 @@ The theorems: each contract's return represents the mathematical value
 `intDecNonneg_correct`, `natToInt_correct`, `intToInt_correct`,
 `bigIntToNat_correct`, `intToNat_correct`, `decodeDecimalLit_correct`)
 and keeps the view consistent; and the domains are non-vacuous
-(`natReadPre_dom`, `natPowModPre_dom`; for the owned conversions,
+(`natInlinePre_dom`, `natReadPre_dom`, `natPowModPre_dom`; for the owned conversions,
 `bigIntToNatPre_dom` and `decodeDecimalLitPre_dom` in
 `tests/LeanObjectModelTests/BigNum.lean`, on one-object views whose
 counts are sound).
@@ -82,10 +82,24 @@ def NatOverflowMul (E : RuntimeEnv) (n1 n2 : UInt64) (V : AllocView) (rd : ByteR
 `n1 * n2` in a 64-bit `size_t`. -/
 def mulWord (a1 a2 : Nat) : Nat := (unbox a1 * unbox a2) % 2 ^ 64
 
+/-- The domain of the inline `lean_nat_mul` and `lean_nat_div_exact`: two
+`Nat`s, with `TempSafe` counts unless both are tagged scalars (the
+`lean_nat_big_*` call then takes temporary references, `NatBigPre`). -/
+def NatInlinePre (a1 a2 : Nat) (V : AllocView) : Prop :=
+  (∃ n1 n2, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2) ∧
+    (¬ (IsScalar a1 ∧ IsScalar a2) → TempSafe V.heap a1 ∧ TempSafe V.heap a2)
+
+/-- The domain of the inline `lean_int_div_exact`: two `Int`s, with
+`TempSafe` counts unless both are tagged scalars (`IntBigPre`). -/
+def IntInlinePre (a1 a2 : Nat) (V : AllocView) : Prop :=
+  (∃ i1 i2, IsInt V.heap a1 i1 ∧ IsInt V.heap a2 i2) ∧
+    (¬ (IsScalar a1 ∧ IsScalar a2) → TempSafe V.heap a1 ∧ TempSafe V.heap a2)
+
 /-- `lean_nat_mul(a1, a2)` (lean.h:1916-1930, inline): for two tagged
 scalars, `a1` itself when its payload is 0; `lean_box` of the word
 product when it is small and did not wrap (`r / n1 == n2`); else
-`lean_nat_overflow_mul`. Otherwise `lean_nat_big_mul`. -/
+`lean_nat_overflow_mul`. Otherwise `lean_nat_big_mul`. Its domain is
+`NatInlinePre`. -/
 def NatMul (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then
@@ -105,7 +119,8 @@ abbrev NatBigDivExact := NatBigDiv
 
 /-- `lean_nat_div_exact(a1, a2)` (lean.h:1945-1957, inline), the
 implementation of `Nat.divExact`: for two tagged scalars `lean_box` of
-the word quotient, 0 for a zero divisor; else `lean_nat_big_div_exact`. -/
+the word quotient, 0 for a zero divisor; else `lean_nat_big_div_exact`.
+Its domain is `NatInlinePre`. -/
 def NatDivExact (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then
@@ -121,7 +136,7 @@ abbrev IntBigDivExact := IntBigDiv
 /-- `lean_int_div_exact(a1, a2)` (lean.h:2216-2237, inline) on the 64-bit
 target: for two tagged scalars `lean_box(0)` for a zero divisor, else
 `lean_int64_to_int` of the 64-bit quotient (C's `/` rounds toward zero);
-else `lean_int_big_div_exact`. -/
+else `lean_int_big_div_exact`. Its domain is `IntInlinePre`. -/
 def IntDivExact (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then
@@ -825,8 +840,15 @@ the box of a small one. -/
 theorem natReadPre_dom (n : Nat) (h : SmallNat n) (V : AllocView) : NatReadPre (box n) V :=
   ⟨n, (IsNat.small h).mpr rfl⟩
 
+/-- The inline multiplication's and exact division's domain is not
+empty: two boxes, in the empty view. -/
+theorem natInlinePre_dom : NatInlinePre (box 3) (box 4) (.ofHeap .empty) :=
+  ⟨⟨3, 4, (IsNat.small (by decide)).mpr rfl, (IsNat.small (by decide)).mpr rfl⟩,
+    fun h => absurd ⟨by decide, by decide⟩ h⟩
+
 /-- `lean_nat_powmod`'s domain is not empty: `3 ^ 4 % 5` on boxes, in
 the empty view. -/
+
 theorem natPowModPre_dom : NatPowModPre (box 3) (box 4) (box 5) (.ofHeap .empty) :=
   ⟨3, 4, 5, (IsNat.small (by decide)).mpr rfl, (IsNat.small (by decide)).mpr rfl,
     (IsNat.small (by decide)).mpr rfl, fun h => absurd h (by decide), fun _ =>

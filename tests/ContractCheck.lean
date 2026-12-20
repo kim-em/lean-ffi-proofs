@@ -532,39 +532,47 @@ def refHash (a : Nat) : UInt64 :=
   | [] => 0
   | d :: ds => ds.foldl (fun h w => mixHash64 h w.toUInt64) d.toUInt64
 
-/-- `a ^ e % m` by square and multiply on the bits of `e`, for `m > 0`. -/
-def refPowMod (m : Nat) : Nat → Nat → Nat → Nat
-  | 0, _, _ => 1 % m
-  | fuel + 1, a, e => if e == 0 then 1 % m
-    else
-      let r := refPowMod m fuel (a * a % m) (e / 2)
-      if e % 2 == 1 then r * a % m else r
+/-- The bit length, by shifts. -/
+def refBits : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, a => if a == 0 then 0 else 1 + refBits fuel (a >>> 1)
+
+/-- The quotient rounding down and the remainder, for `b > 0`, by binary
+long division with shifts, comparisons and subtractions (never `Nat`'s
+`/` or `%`, which `lean_nat_big_div`/`mod` implement, through the
+`Big.divMod` the exact divisions and `lean_nat_powmod` use). -/
+def refDivMod (a b : Nat) : Nat × Nat :=
+  (List.range (refBits (a + 1) a)).reverse.foldl (fun (q, r) i =>
+    let r := (r <<< 1) + (if a.testBit i then 1 else 0)
+    if r ≥ b then ((q <<< 1) + 1, r - b) else (q <<< 1, r)) (0, 0)
+
+/-- The quotient rounding down, 0 for a zero divisor (`refDivMod`). -/
+def refDiv (a b : Nat) : Nat := if b == 0 then 0 else (refDivMod a b).1
+
+/-- The remainder, for `b > 0` (`refDivMod`). -/
+def refMod (a b : Nat) : Nat := (refDivMod a b).2
+
 
 /-- The 30-bit limbs, least significant first, by division. -/
 def refLimbs : Nat → Nat → List Nat
   | 0, _ => []
   | fuel + 1, a => if a == 0 then [] else a % 2 ^ 30 :: refLimbs fuel (a / 2 ^ 30)
 
-/-- A product from the limbs' products, each below `2 ^ 60` and so a
-tagged scalar's (`lean_nat_mul`'s inline path, never
-`lean_nat_overflow_mul`), shifted and summed. -/
+/-- A product from the limbs' products, each below `2 ^ 60` and computed
+as `UInt64`s (never `lean_nat_mul` or `lean_nat_overflow_mul`), shifted
+and summed. -/
 def refMul (a b : Nat) : Nat :=
   let la := refLimbs (a + 1) a; let lb := refLimbs (b + 1) b
-  (la.zipIdx.flatMap fun (x, i) => lb.zipIdx.map fun (y, j) => (x * y) <<< (30 * (i + j))).sum
+  (la.zipIdx.flatMap fun (x, i) => lb.zipIdx.map fun (y, j) => (x.toUInt64 * y.toUInt64).toNat <<< (30 * (i + j))).sum
 
-/-- The bit length, by shifts. -/
-def refBits : Nat → Nat → Nat
-  | 0, _ => 0
-  | fuel + 1, a => if a == 0 then 0 else 1 + refBits fuel (a >>> 1)
-
-/-- The quotient rounding down, 0 for a zero divisor, by binary long
-division with shifts, comparisons and subtractions (never `Nat`'s `/`,
-which `lean_nat_big_div` implements, the exact divisions' code). -/
-def refDiv (a b : Nat) : Nat :=
-  if b == 0 then 0 else
-  ((List.range (refBits (a + 1) a)).reverse.foldl (fun (q, r) i =>
-    let r := (r <<< 1) + (if a.testBit i then 1 else 0)
-    if r ≥ b then ((q <<< 1) + 1, r - b) else (q <<< 1, r)) (0, 0)).1
+/-- `a ^ e % m` by square and multiply on the bits of `e`, for `m > 0`,
+with `refMul` and `refMod` (not `Big.mul` or `Big.divMod`). -/
+def refPowMod (m : Nat) : Nat → Nat → Nat → Nat
+  | 0, _, _ => refMod 1 m
+  | fuel + 1, a, e => if e == 0 then refMod 1 m
+    else
+      let r := refPowMod m fuel (refMod (refMul a a) m) (e >>> 1)
+      if e.testBit 0 then refMod (refMul r a) m else r
 
 /-- Division rounding toward zero, from the magnitudes. -/
 def refTDiv (a b : Int) : Int :=
@@ -631,7 +639,11 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       match op with
       | "add" | "badd" => nat (a + b)
       | "sub" | "bsub" => nat (a - b)
-      | "mul" | "bmul" => nat (refMul a b)
+      | "mul" | "bmul" =>
+        -- two tagged scalars with a small product (or a zero first
+        -- argument): `lean_nat_mul`'s inline path, allocating nothing
+        both (nat (refMul a b))
+          (if op == "mul" && scalars && (a == 0 || decide (SmallNat (refMul a b))) then noAlloc else none)
       | "div" | "bdiv" => both (nat (a / b)) (if b == 0 then noAlloc else none)
       | "mod" | "bmod" =>
         both (nat (a % b) (share := true) (must := b == 0 && !(decide (SmallNat a))))
@@ -734,7 +746,13 @@ def checkNum (t op x y res ops frees : String) : Option String :=
           false res opl) noAlloc
       | "nonneg" | "bnonneg" => both (bool (decide (0 ≤ a))) noAlloc
       | "btoint" =>
-        if 0 ≤ a && a < 2 ^ 64 then int a else some s!"{what}: not a machine word"
+        -- from the text as a `Nat`: the parsed `Int` is built by
+        -- `Int.ofNat`, which reaches `lean_big_size_t_to_int`
+        match x.toNat? with
+        | some n =>
+          if n < 2 ^ 64 then checkNumRes what (decide (n < 2 ^ 31)) (box n) (bigNatBytes n) false false res opl
+          else some s!"{what}: not a machine word"
+        | none => some s!"{what}: not a machine word"
       | "bint" => if -2 ^ 31 ≤ a && a < 2 ^ 31 then int a else some s!"{what}: not a C int"
       | "inttoint" =>
         if -2 ^ 31 ≤ a && a < 2 ^ 31 then both (int a) noAlloc else some s!"{what}: not a C int"
@@ -1147,33 +1165,37 @@ def checkOwn (op x rc res after frees : String) : Option String :=
     | some a =>
       if decide (SmallNat a) then
         if rc != "-" || after != "-" then some s!"{what}: a scalar recorded with a count"
-        else if decide (SmallInt (a : Int)) then
+        -- a non-negative `Int`'s bytes are its `Nat`'s (`bigIntBytes_ofNat`),
+        -- taken from the `Nat`: `(a : Int)` is `lean_nat_to_int` itself
+        else if a < 2 ^ 31 then
           if res == s!"s{String.ofList (Nat.toDigits 16 (box a))}" && frees == "0" then none
           else some s!"{what}: expected the argument, got {res} with {frees} frees"
-        else checkNumRes what false 0 (bigIntBytes a) false false res []
+        else checkNumRes what false 0 (bigNatBytes a) false false res []
       else match rc.toInt? with
-        | some r => checkOwnSame what (bigIntBytes a) r res after frees
+        | some r => checkOwnSame what (bigNatBytes a) r res after frees
         | none => some s!"{what}: bad count"
   | "tonat" | "btonat" =>
-    match x.toInt? with
+    -- the value from the text as a `Nat` (`Int.toNat` is
+    -- `lean_big_int_to_nat` itself)
+    match (if x.startsWith "-" then some none else (x.toNat?).map some) with
     | none => some s!"{what}: bad argument"
-    | some i =>
-      if i < 0 then some s!"{what}: outside the domain"
-      else if decide (SmallInt i) then
+    | some none => some s!"{what}: outside the domain"
+    | some (some n) =>
+      if n < 2 ^ 31 then
         if op == "btonat" then some s!"{what}: outside the domain"
         else if rc == "-" && after == "-" && frees == "0" &&
-            res == s!"s{String.ofList (Nat.toDigits 16 (box i.toNat))}" then none
+            res == s!"s{String.ofList (Nat.toDigits 16 (box n))}" then none
         else some s!"{what}: expected the argument, got {res} {after} {frees}"
       else match rc.toInt? with
         | none => some s!"{what}: bad count"
         | some r =>
-          if decide (SmallNat i.toNat) then
-            if res != s!"s{String.ofList (Nat.toDigits 16 (box i.toNat))}" then
-              some s!"{what}: returned {res}, expected the box of {i}"
+          if decide (SmallNat n) then
+            if res != s!"s{String.ofList (Nat.toDigits 16 (box n))}" then
+              some s!"{what}: returned {res}, expected the box of {n}"
             else checkDropAfter what r after <|>
               (if frees == (if after == "F" then "1" else "0") then none
                else some s!"{what}: {frees} frees")
-          else checkOwnSame what (bigNatBytes i.toNat) r res after frees
+          else checkOwnSame what (bigNatBytes n) r res after frees
   | "dec" =>
     match (if x == "-" then some [] else hexBytes x), rc.toInt? with
     | some bs, some r =>
