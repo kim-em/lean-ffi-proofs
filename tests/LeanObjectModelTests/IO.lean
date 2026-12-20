@@ -105,6 +105,11 @@ run_meta do
     -- And defined with the same parameter types (in C, the declaration
     -- `f()` does not fix the parameter count; the definition does).
     let name := (d.splitOn "(")[0]!
+    -- the only declaration of the symbol
+    let sym := (name.splitOn " ").getLast! ++ "("
+    let ds := lines.filter fun l =>
+      (l.splitOn sym).length > 1 && l.endsWith ";" && (l.splitOn " = ").length == 1
+    unless ds == [d] do throwError "{sym}: declared as {ds}"
     let defs := lines.filter fun l => l.startsWith (name ++ "(") && l.endsWith "){"
     let sigOf (l : String) : String :=
       match l.splitOn "(" with
@@ -126,12 +131,6 @@ run_meta do
       lines.contains "LEAN_EXPORT uint8_t lean_io_initializing();" do
     throwError "lean_io_initializing is not declared as `uint8_t lean_io_initializing()`: \
       {lines.filter fun l => (l.splitOn "lean_io_initializing").length > 1}"
-  -- Each entry point is declared once (a second, wider declaration would
-  -- be a conflict the C compiler reports, but say so here).
-  for f in ["lom_io_base_usize(", "lom_io_io_nat(", "lom_io_borrow("] do
-    let ds := lines.filter fun l =>
-      (l.splitOn f).length > 1 && l.endsWith ";" && (l.splitOn " = ").length == 1
-    unless ds.length == 1 do throwError "{f}: declared {ds.length} times: {ds}"
   -- The layouts.
   let some info ← hasTrivialImpureStructure? ``ST.Out | throwError "ST.Out is not trivial"
   unless info.fieldIdx == 0 do throwError "ST.Out is represented as field {info.fieldIdx}"
