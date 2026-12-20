@@ -53,9 +53,21 @@ None yet.
   view's consistency, constructor results (`AllocView.WF.ctorResult`) and
   non-vacuity (`some_nat_result`); `deriving LeanRepr` (separate branch
   `m3-derive`); the relaxed-atomic RC proposal draft
-  (`docs/upstream/relaxed-rc.md`). Not yet: the RC discipline's lemmas for
-  results (`RCBalanced` with `produced`), and heap monotonicity of the
-  object representations.
+  (`docs/upstream/relaxed-rc.md`); the RC discipline's lemmas for
+  results (`RCBalanced` with `produced`, `LeanObjectModel/ResultFacts.lean`):
+  `lean_inc_ref_n` moves a count by `n` on every path, sticky and
+  overflowing ones included (`incRefN_countStep`), `lean_inc`,
+  `lean_inc_ref_n` and `IncEach` produce the references they add
+  (`Inc.rcBalanced`, `IncRefN.rcBalanced`, `IncEach.rcBalanced`), a
+  constructor result produces its own reference and consumes its
+  fields' (`AllocView.WF.ctorResult_rcBalanced`), and with its borrowed
+  children incremented first it only produces
+  (`ctorResult_of_inc_rcBalanced`); heap monotonicity of the
+  representations (`LeanObjectModel/Mono.lean`): in a closed heap, a
+  local representation survives every step that keeps the shapes of the
+  objects already there (`LeanRepr.Local.mono`, `of_extends`,
+  `of_set_fresh`, `publish`, `addObj`), and holds in any heap agreeing
+  with its own on its footprint (`LeanRepr.Local.of_agree`).
 - **Milestone 4:** the drop and deletion contract (`DropBy`,
   `Deletion`: `lean_dec_ref` and `lean_dec_ref_cold`), `lean_free_object`,
   `mi_free`, `mi_free_size`, the copies and `ensure_exclusive` for byte
