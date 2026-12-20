@@ -21,4 +21,5 @@ import LeanObjectModelTests.Ownership
 import LeanObjectModelTests.Results
 import LeanObjectModelTests.BigNum
 import LeanObjectModelTests.Closure
+import LeanObjectModelTests.Force
 import LeanObjectModelTests.Tokens

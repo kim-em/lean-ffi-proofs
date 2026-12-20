@@ -276,13 +276,28 @@ and its exit are on main.
       holding a tagged scalar or a string, single-threaded, marked
       multi-threaded or persistent. They check the result, that nothing
       is freed, and that the object's and its value's bytes are
-      unchanged. PLAN.md's contract table names
-      `lean_thunk_get_core`, which has no contract on main. These
+      unchanged. These
       contracts do not make an extern with a `Thunk` or `Task` argument
       bindable (PLAN.md);
     - `lean_inc_ref_huge_n` as `lean_inc_ref_n` dispatches to it, above
       `LEAN_RC_INC_MAX`, through `IncRefN`. A direct call below that
-      threshold has no contract.
+      threshold has no contract;
+    - the single-threaded forcing of an unforced thunk (`ThunkForce`,
+      `ThunkGetAny`, `ThunkGetOwn`, `thunkForce_correct`) and
+      `lean_io_wait` on a completed task (`IoWait`, `ioWait_correct`),
+      with contract fixtures (`Force.lean`). Forcing a thunk shared
+      between threads (its `mark_mt` of the result, and the wait for
+      another thread's `m_value`) and waiting on a pending task need the
+      concurrent invariant, a rely in which another thread changes an
+      owning heap edge, and a progress premise for that thread;
+    - the other big-number entry points (`lean_nat_succ`, `lean_int_neg`,
+      the bit operations, the shifts, `lean_nat_pow`, `lean_nat_gcd`,
+      which may return either argument, `lean_cstr_to_nat`/`int`,
+      `lean_nat_big_to_decimal`; `LeanObjectModel.BigNumOps`), with
+      contract fixtures. The remaining big-number exports
+      (`lean_nat_powmod`, `lean_nat_log2`, the exact divisions,
+      `String.Slice.toNat?`, `lean_decode_decimal_lit` and the others
+      listed in docs/TRUST.md) have none.
   - The interference argument (`Interference.lean`). Stated:
     - `Rely`, the steps other threads may take on the objects a call
       protects. The protected set and the held counts are parameters,
@@ -331,8 +346,6 @@ and its exit are on main.
   - Gaps:
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
-    - `lean_nat_big_shiftl`, which PLAN.md's big-number row cites with
-      its domain (shifts up to `UINT_MAX`): #37;
     - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's
       contract table, phase 5). Both are restricted to graphs that fit
       the inline worklist, with every task completed. `lean_mark_mt`
@@ -345,14 +358,12 @@ and its exit are on main.
     - multi-threaded and persistent objects under the relaxed-atomic RC
       mode, and any concurrent theorem about a call (see *Waiting on*).
   - Beyond PLAN.md's milestone 5 list, in open PRs:
-    - the other big-number entry points (#37, #41);
-    - forcing a thunk on the single-threaded path, and `lean_io_wait` on
-      a completed task (#37). Waiting for a pending task stays out.
+    - more big-number entry points (#41).
   - Exit ("the closure and thunk contracts and the interference
     argument"):
     - the thunk contract is on main for forced thunks, as PLAN.md's
-      milestone 5 scopes it, but not for `lean_thunk_get_core`, which
-      its contract table names (#37 adds it, single-threaded);
+      milestone 5 scopes it, and for `lean_thunk_get_core`, which its
+      contract table names, on the single-threaded path;
     - the closure contracts are partial (#38);
     - the interference argument is stated without its invariant (#40)
       or its link to the runtime's steps.

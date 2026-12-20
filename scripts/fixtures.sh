@@ -457,6 +457,50 @@ mutate_all("numstickymod", lambda l: l.startswith(
                "num n bmod 18446744073709551616 340282366920938463463374607431768211456 m")
            and l.split(" ")[5].endswith(":a0") and inband(int(opsof(l)[0][3]))
            and int(opsof(l)[0][4]) != int(opsof(l)[0][3]) - 1, onlyinc)
+# Milestone 5's other entry points: a gcd shared with the wrong operand,
+# a bitwise and claimed to be its operand, a shift's digit flipped, a
+# huge right shift and a huge power of 1 answered otherwise, those
+# answers and a scalar gcd with a free (they allocate nothing), a
+# negation's and a conversion's digit flipped, a decimal string's digit,
+# capacity below its NUL, and count 2, and a successor off by one
+def a1to0(l):
+    p = l.split(" "); a, bs, k = p[5].split(":"); assert k == "a1", k
+    p[5] = ":".join([a, bs, "a0"]); return " ".join(p)
+mutate("gcdop", "num n gcd 0 9223372036854775808 ", a1to0)
+mutate("landshare", "num n bland 18446744073709551615 18446744073709551615 ",
+       field(5, res(lambda a, bs, k: (a, bs, "a0"))))
+mutate("shiftdigit", "num n bshiftl 1267650600228229401496703205381 130 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("shiftrbig", "num n bshiftr 5 18446744073709551616 ", field(5, lambda p: "s3"))
+mutate("powhuge", "num n pow 1 18446744073709551616 ", field(5, lambda p: "s1"))
+mutate("powfree", "num n pow 1 18446744073709551616 ", field(7, lambda p: "1"))
+mutate("gcdfree", "num n gcd 5 5 ", field(7, lambda p: "1"))
+mutate("negdigit", "num i bneg 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("cstrdigit", "num n cstr 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("decdigit", "num n bdec 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, bs[:-4] + flip(bs[-4:-2]) + bs[-2:], k))))
+def deccap(a, bs, k):
+    size = int.from_bytes(bytes.fromhex(bs[16:32]), "little")
+    return (a, bs[:32] + (size - 1).to_bytes(8, "little").hex() + bs[48:], k)
+mutate("deccap", "num n bdec 1267650600228229401496703205381 ", field(5, res(deccap)))
+mutate("decrc", "num n bdec 1267650600228229401496703205381 ",
+       field(5, res(lambda a, bs, k: (a, "02" + bs[2:], k))))
+mutate("succ", "num n bsucc 5 ", field(5, lambda p: "sf"))
+# Thunks: the closure slot left set, the call before an exclusive
+# closure's release, the value not the code's result, lean_thunk_get_own
+# without its increment, the thunk's count changed, a second get that
+# calls again; lean_io_wait without the task's drop or the value's
+# increment
+mutate("thunkclo", "thunk g rec1 1 1 ", field(8, lambda p: "40"))
+mutate("thunkorder", "thunk g rec1 1 1 ", field(5, lambda p: p.replace("rec1@1", "rec1@0")))
+mutate("thunkval", "thunk g thc 1 1 ", field(7, lambda p: "?"))
+mutate("thunkown", "thunk o thc 1 1 ", field(12, lambda p: "1"))
+mutate("thunktrc", "thunk g rec1 2 1 ", field(10, lambda p: "1"))
+mutate("thunkagain", "thunk g rec1 1 1 ", field(13, lambda p: "rec1@0:.s1.0.1"))
+mutate("iowaittrc", "iowait t 2 1 ", field(5, lambda p: "2"))
+mutate("iowaitinc", "iowait t 2 1 ", field(6, lambda p: "1"))
 # Closures: a shared closure freed, the code's arguments reordered, an
 # under-application's closure with another argument, an exclusive
 # closure's fixed argument incremented, an under-application's result of
@@ -562,7 +606,9 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     srcbyte srcelem mtelems truncate move numdigit numbool numrc numcap numesz numclaim \
     numalias numnoinc numoprc numcmprc numsticky numzerofree numzeronew numnoops numstickysub numstickymod \
     applyfree applyargs applyfix applyrc applycode applyfrc applyorder applyscalar \
-    applyzero applyrefree; do
+    applyzero applyrefree gcdop landshare shiftdigit shiftrbig powhuge powfree gcdfree negdigit \
+    cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
+    iowaittrc iowaitinc; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

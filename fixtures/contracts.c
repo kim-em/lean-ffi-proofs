@@ -64,6 +64,31 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         records repeat some calls with the big operands' counts set to
         other values first (multi-threaded, persistent, stuck, at the
         sticky-drop threshold and just above it, and 2^30 either side).
+        Milestone 5's other entry points use the same record: OP succ,
+        land, lor, lxor, shiftl, shiftr (the inline lean_nat_* functions)
+        and bsucc, bland, blor, bxor, bshiftl, bshiftr (lean_nat_big_*),
+        pow, gcd (lean_nat_pow, lean_nat_gcd), for `Int`s neg and bneg
+        (lean_int_neg, lean_int_big_neg), cstr (lean_cstr_to_nat or
+        lean_cstr_to_int of the C string A, recorded as written), and
+        bdec (lean_nat_big_to_decimal(A)), whose RES is tADDR:BYTES:KIND
+        with BYTES the string's header, m_size, m_capacity, m_length and
+        its m_size bytes.
+  thunk VIA CODE TRC CRC CALLS FREES VAL CLO RET TRC' CRC' VRC AGAIN   a
+        thunk of a fresh closure of CODE (arity 1, no fixed arguments,
+        count CRC: 1 exclusive, 2 shared) with count TRC, forced by
+        lean_thunk_get (VIA g) or lean_thunk_get_own (VIA o). CALLS and
+        FREES as for apply (node 0 the closure, node 1 the thunk); VAL
+        the thunk's m_value after (sW, or r for the closure the code
+        returned), CLO its m_closure, RET whether the result is m_value
+        (1); TRC' the thunk's count after, CRC' the closure's (F freed);
+        VRC the value's count after (- for a scalar); AGAIN a second
+        lean_thunk_get: CALLS.FREES.SAME (- for no calls; the frees
+        logged; whether it returned the same word, 1).
+  iowait KIND TRC VRC RES TRC' VRC' FREES   lean_io_wait of a completed
+        task (lean_task_pure) of count TRC whose value is a tagged scalar
+        (KIND s, VRC -) or a fresh string of count VRC (KIND t): RES same
+        when it returns the value, TRC' and VRC' the counts after, FREES
+        as for del (node 0 the task, node 1 the value).
   apply VIA CODE AR NF RC N CALLS FREES FIXRC FRC RES   an application
         to N arguments lean_box(0x100 + i), through lean_apply_N (VIA k,
         N = 1, 2, 3) or lean_apply_n (VIA n; lean_apply_m above 16), of a
@@ -506,6 +531,7 @@ static lean_object *share(lean_object *r, lean_object *b, const char *x, const c
 static lean_object *mknat(const char *s) { return lean_cstr_to_nat(s); }
 static lean_object *mkint(const char *s) { return lean_cstr_to_int(s); }
 static int is_big(lean_object *o) { return !lean_is_scalar(o); }
+static lean_object *r_cstr;
 
 static void nums(void) {
     lean_object *r;
@@ -616,6 +642,115 @@ static void nums(void) {
         NUM("i", "bmod", x, y, a, b, lean_int_big_mod(a, b), num_res);
         a->m_rc = 1; b->m_rc = 1;
         lean_dec(a); lean_dec(b);
+    }
+}
+
+/* A string result: tADDR:BYTES:KIND, as num_res. */
+static void num_str(lean_object *r) {
+    printf(" t%zx:", (size_t)r); hex(r, sizeof(lean_string_object) + lean_string_size(r));
+    int k = -1;
+    for (int i = 0; i < 2; i++) if (ops[i] && opaddr[i] == (uintptr_t)r) k = i;
+    if (k < 0) printf(":new"); else printf(":a%d", k);
+    num_ops();
+}
+
+/* Milestone 5's other big-number entry points: the inline functions on
+   every pair (shifts and powers on bounded amounts and exponents, as
+   larger ones panic or exhaust memory), the exports themselves where
+   lean.h calls them (and on scalars, which they accept), the
+   conversions from C strings, and to a decimal string. */
+static void nums5(void) {
+    static const char *ns[] = {"0", "1", "5", "9223372036854775806", "9223372036854775807",
+        "9223372036854775808", "18446744073709551615", "18446744073709551616",
+        "340282366920938463463374607431768211456", "1267650600228229401496703205381"};
+    const size_t nn = sizeof ns / sizeof ns[0];
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < nn; j++) {
+        const char *x = ns[i], *y = ns[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "land", x, y, a, b, lean_nat_land(a, b), num_res);
+        NUM("n", "lor", x, y, a, b, lean_nat_lor(a, b), num_res);
+        NUM("n", "lxor", x, y, a, b, lean_nat_lxor(a, b), num_res);
+        NUM("n", "shiftr", x, y, a, b, lean_nat_shiftr(a, b), num_res);
+        NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        if (is_big(a) || is_big(b)) {
+            NUM("n", "bland", x, y, a, b, lean_nat_big_land(a, b), num_res);
+            NUM("n", "blor", x, y, a, b, lean_nat_big_lor(a, b), num_res);
+            NUM("n", "bxor", x, y, a, b, lean_nat_big_xor(a, b), num_res);
+            NUM("n", "bshiftr", x, y, a, b, lean_nat_big_shiftr(a, b), num_res);
+        }
+        lean_dec(a); lean_dec(b);
+    }
+    for (size_t i = 0; i < nn; i++) {
+        const char *x = ns[i];
+        lean_object *a = mknat(x);
+        NUM("n", "succ", x, "-", a, NULL, lean_nat_succ(a), num_res);
+        NUM("n", "bsucc", x, "-", a, NULL, lean_nat_big_succ(a), num_res);
+        if (is_big(a)) NUM("n", "bdec", x, "-", a, NULL, lean_nat_big_to_decimal(a), num_str);
+        lean_dec(a);
+    }
+    /* shifts up to 130 bits, a zero shifted by more than UINT_MAX, and
+       a shift of the word path's edge (2^62 << 1 overflows the small
+       range) */
+    static const char *sh[] = {"0", "1", "2", "5", "62", "63", "64", "65", "130"};
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < sizeof sh / sizeof sh[0]; j++) {
+        const char *x = ns[i], *y = sh[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "shiftl", x, y, a, b, lean_nat_shiftl(a, b), num_res);
+        NUM("n", "bshiftl", x, y, a, b, lean_nat_big_shiftl(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    static const char *zsh[] = {"4294967296", "18446744073709551616"};
+    for (size_t j = 0; j < 2; j++) {
+        lean_object *a = mknat("0"), *b = mknat(zsh[j]);
+        NUM("n", "shiftl", "0", zsh[j], a, b, lean_nat_shiftl(a, b), num_res);
+        NUM("n", "bshiftl", "0", zsh[j], a, b, lean_nat_big_shiftl(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    {
+        lean_object *a = mknat("4611686018427387904"), *b = mknat("1");
+        NUM("n", "shiftl", "4611686018427387904", "1", a, b, lean_nat_shiftl(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    /* powers: small exponents of every base, and exponents above
+       UINT_MAX of 0 and 1 */
+    static const char *ex[] = {"0", "1", "2", "3", "64"};
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < sizeof ex / sizeof ex[0]; j++) {
+        const char *x = ns[i], *y = ex[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "pow", x, y, a, b, lean_nat_pow(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    static const char *hx[] = {"4294967296", "18446744073709551616", "1267650600228229401496703205381"};
+    for (size_t i = 0; i < 2; i++) for (size_t j = 0; j < 3; j++) {
+        const char *x = ns[i], *y = hx[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "pow", x, y, a, b, lean_nat_pow(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    static const char *is[] = {"0", "-1", "2147483647", "2147483648", "-2147483648", "-2147483649",
+        "9223372036854775807", "-9223372036854775808", "-1267650600228229401496703205381",
+        "1267650600228229401496703205381"};
+    for (size_t i = 0; i < sizeof is / sizeof is[0]; i++) {
+        const char *x = is[i];
+        lean_object *a = mkint(x);
+        NUM("i", "neg", x, "-", a, NULL, lean_int_neg(a), num_res);
+        NUM("i", "bneg", x, "-", a, NULL, lean_int_big_neg(a), num_res);
+        lean_dec(a);
+    }
+    /* the conversions from C strings: leading zeros, and an `Int`'s -0 */
+    static const char *cn[] = {"0", "007", "9223372036854775807", "9223372036854775808",
+        "000018446744073709551616", "1267650600228229401496703205381"};
+    for (size_t i = 0; i < sizeof cn / sizeof cn[0]; i++) {
+        snap(NULL, NULL); printf("num n cstr %s -", cn[i]);
+        nlog = 0; logging = 1; r_cstr = lean_cstr_to_nat(cn[i]); logging = 0; num_res(r_cstr);
+        lean_dec(r_cstr);
+    }
+    static const char *ci[] = {"0", "-0", "-007", "2147483647", "-2147483648", "-2147483649",
+        "-1267650600228229401496703205381", "000018446744073709551616"};
+    for (size_t i = 0; i < sizeof ci / sizeof ci[0]; i++) {
+        snap(NULL, NULL); printf("num i cstr %s -", ci[i]);
+        nlog = 0; logging = 1; r_cstr = lean_cstr_to_int(ci[i]); logging = 0; num_res(r_cstr);
+        lean_dec(r_cstr);
     }
 }
 
@@ -750,6 +885,78 @@ static void apply1case(char via, const char *name, void *code, unsigned ar, unsi
         for (unsigned j = 0; j < lean_closure_num_fixed(r); j++) aparg(lean_closure_get(r, j));
         printf(" c%s.%x.%x.%d%s\n", codename(lean_closure_fun(r)), lean_closure_arity(r),
             r->m_cs_sz, r->m_rc, aplog);
+    }
+}
+
+/* The thunk fixtures' code returning a fresh closure (as ov2 does). */
+static lean_object *thc(lean_object *a) { apcall("thc"); aparg(a); return apfresh(); }
+
+/* lean_thunk_get (VIA 'g') or lean_thunk_get_own ('o') of an unforced
+   thunk of count trc, of a closure of `code` with count crc. */
+static void thunk1(char via, const char *name, void *code, int trc, int crc) {
+    lean_object *c = lean_alloc_closure(code, 1, 0);
+    if (crc == 2) lean_inc_ref(c);
+    lean_object *t = lean_mk_thunk(c);
+    if (trc == 2) lean_inc_ref(t);
+    uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
+    apfix[1] = apfix[2] = apfix[3] = NULL;
+    aplog[0] = 0; apnew = 0; apnew_at = 0;
+    nlog = 0; logging = 1;
+    lean_object *r = via == 'o' ? lean_thunk_get_own(t) : lean_thunk_get(t);
+    logging = 0;
+    printf("thunk %c %s %d %d %s", via, name, trc, crc, aplog[0] ? aplog : "-");
+    apfrees(addrs, 4);
+    lean_object *v = lean_to_thunk(t)->m_value;
+    if (lean_is_scalar(v)) printf(" s%zx", (size_t)v);
+    else if ((uintptr_t)v == apnew) printf(" r");
+    else printf(" ?");
+    printf(" %zx %d %d", (size_t)lean_to_thunk(t)->m_closure, r == v, t->m_rc);
+    if (was_freed(addrs[0])) printf(" F"); else printf(" %d", c->m_rc);
+    if (lean_is_scalar(v)) printf(" -"); else printf(" %d", v->m_rc);
+    aplog[0] = 0; nlog = 0; logging = 1;
+    lean_object *r2 = lean_thunk_get(t);
+    logging = 0;
+    printf(" %s.%d.%d\n", aplog[0] ? aplog : "-", nlog, r2 == r);
+    if (via == 'o') lean_dec(r);
+    if (crc == 2) lean_dec(c);
+    if (trc == 2) lean_dec(t);
+    lean_dec(t);
+}
+
+lean_object *lean_io_wait(lean_object *t);
+
+/* lean_io_wait of a completed task of count trc, whose value is
+   lean_box(7) (kind 's') or a fresh string of count vrc ('t'). The
+   tasks are not freed (their deletion is outside the contracts). */
+static void iowait1(char kind, int trc, int vrc) {
+    lean_object *v = kind == 's' ? lean_box(7) : lean_mk_string("v");
+    if (kind == 't' && vrc == 2) lean_inc_ref(v);
+    lean_object *t = lean_task_pure(v);
+    t->m_rc = trc;
+    uintptr_t addrs[2] = {(uintptr_t)t, (uintptr_t)v};
+    nlog = 0; logging = 1;
+    lean_object *r = lean_io_wait(t);
+    logging = 0;
+    printf("iowait %c %d ", kind, trc);
+    if (kind == 's') printf("-"); else printf("%d", vrc);
+    printf(" %s %d ", r == v ? "same" : "other", t->m_rc);
+    if (kind == 's') printf("-"); else printf("%d", v->m_rc);
+    frees(addrs, 2);
+    printf("\n");
+}
+
+static void thunks(void) {
+    static const struct { const char *name; void *code; } cs[] = {
+        {"rec1", (void *)rec1}, {"thc", (void *)thc}};
+    for (size_t i = 0; i < 2; i++) for (int trc = 1; trc <= 2; trc++) for (int crc = 1; crc <= 2; crc++) {
+        thunk1('g', cs[i].name, cs[i].code, trc, crc);
+        thunk1('o', cs[i].name, cs[i].code, trc, crc);
+    }
+    static const int trcs[] = {2, 3, -2};
+    for (size_t i = 0; i < 3; i++) {
+        iowait1('s', trcs[i], 0);
+        iowait1('t', trcs[i], 1);
+        iowait1('t', trcs[i], 2);
     }
 }
 
@@ -1397,7 +1604,9 @@ int main(void) {
     /* the frame the later fixtures check (the del graphs on) */
     canary_init();
     nums();
+    nums5();
     applies();
+    thunks();
     apfrees_selftest();
     static const long long base[] = {0, 1, 2, 3, -1, -2, 100, -100, INT_MAX, INT_MAX - 1,
         INT_MIN, (long long)INT_MIN + 0x10000000, (long long)INT_MIN + 0x20000000,

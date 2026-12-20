@@ -51,11 +51,13 @@ value: `w` is a closure missing one argument whose code computes `g`.
 `apply1_correct` is the statement an extern applying a closure argument
 needs: the result of `lean_apply_1` represents `g x`.
 
-Thunks and tasks are contracted only when completed (`ThunkGet`,
-`TaskGet`): forcing a shared thunk can wait for another thread to
-publish its value, which these milestones do not model (PLAN.md), so
-`lean_thunk_get_core` is outside every domain, and `lean_task_get` is
-contracted only for a task whose value is set.
+Here thunks and tasks are contracted only when completed (`ThunkGet`,
+`TaskGet`). `Force.lean` adds the single-threaded forcing of an
+unforced thunk (`lean_thunk_get_core`, `ThunkForce`) and `lean_io_wait`
+on a completed task; forcing a shared thunk can wait for another thread
+to publish its value, which these milestones do not model (PLAN.md), so
+it is outside every domain, and `lean_task_get` is contracted only for
+a task whose value is set.
 -/
 
 @[expose] public section
@@ -392,7 +394,7 @@ theorem apply1_correct {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRep
 
 /-- `lean_thunk_get(t)` (lean.h:1744-1748, inline) on a forced thunk
 (`m_value` set): its value, borrowed, with no effect. An unforced
-thunk's `lean_thunk_get_core` is outside the domain (`ThunkGetPre`). -/
+thunk's `lean_thunk_get_core` is `ThunkForce` (`Force.lean`). -/
 def ThunkGet (t : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => False
