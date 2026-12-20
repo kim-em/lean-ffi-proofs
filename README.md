@@ -218,8 +218,7 @@ write `p.toNat ⇝[memReader m] b`.
 - `IsX.unique` says the footprint determines the value. `IsArray.unique`
   needs `LeanRepr.ViewUnique` for its element type, which holds for the
   scalar, `ByteArray`, `FloatArray`, `String` and `Array` instances. It
-  is not proved for constructor types such as `Sum UInt8 UInt8`: their
-  tag byte is in the footprint, but `m_other` is not.
+  is not provided for constructor types such as `Sum UInt8 UInt8`.
 
 **Building test heaps.**
 - One object: `IsByteArray.ofView`, `IsFloatArray.ofView` or

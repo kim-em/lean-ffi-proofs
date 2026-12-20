@@ -61,11 +61,10 @@ captures are not followed either.
   `IsString.unique` and `IsArray.unique` for element types with
   `LeanRepr.ViewUnique` (`UInt8` ... `UInt64`, `Float`, `ByteArray`,
   `FloatArray`, `String`, and arrays of these): the value at an address
-  is determined by the footprint, in any heap. It is not proved for
-  constructor types: a constructor's tag byte is in its footprint, so
-  `.inl 7` and `.inr 7 : Sum UInt8 UInt8` have different footprints, but
-  `m_other` and the object's size are in none, which a type-generic
-  statement would need.
+  is determined by the footprint, in any heap. Uniqueness lemmas for
+  constructor types are not provided here; a constructor's tag byte is in
+  its footprint, so `.inl 7` and `.inr 7 : Sum UInt8 UInt8` have
+  different footprints.
 - **Converse.** `encodesView_ofList_iff`, for a finite heap, and its
   decidable sufficient form `EncodesViewList.toView`, which reads only
   the view's footprints (the reader that encodes the heap is built,
@@ -518,9 +517,8 @@ For the types below, the value at an address is determined by the bytes
 of its footprint: two representation facts, in two heaps, under views
 that agree on the first heap's reachable footprints, give the same
 value. `LeanRepr.ViewUnique α` says so of an element type, which
-`IsArray.unique` needs. It is proved for the types below. Constructor
-types are not covered: their tag byte is in the footprint, but
-`m_other` and the object's size are not. -/
+`IsArray.unique` needs. It is proved for the types below; lemmas for
+constructor types are not provided here. -/
 
 /-- The boxed representation of `α` is determined by a view: in any two
 heaps that the view sees from the word, the word represents at most one
