@@ -12,8 +12,9 @@ check of `LeanObjectModelTests.RCAgree` on `N` generated cases (default
 4000) and prints what they exercised. Without `--mutate` it fails on any
 disagreement, and if some feature (frees, sharing, cycles, saturation,
 sticky counts, borrowed calls ...) was never exercised. With
-`--mutate NAME` the package side runs a mutated primitive, and the run
-must fail with a disagreement with Lean's model (`lean:`) on a step of
+`--mutate NAME` the package side runs a mutated primitive: its witness
+(`RCAgree.witness`) must give the disagreement it is built for, and the
+run must fail with a disagreement with Lean's model (`lean:`) on a step of
 the kinds `--list-mutations` gives for it, which `scripts/check.sh`
 checks for each.
 -/
@@ -39,6 +40,18 @@ def main (args : List String) : IO UInt32 := do
     | some n => match Mutation.all.lookup n with
       | some (m, _) => pure m
       | none => do IO.eprintln s!"rcagree: no mutation {n}"; return 2
+  -- the witnesses: unmutated, each agrees; mutated, the mutation's own
+  -- gives the disagreement it is built for
+  if m == .none then
+    for (n, w, _) in Mutation.all do
+      for e in runWitness .none w do
+        IO.println s!"witness {n}: {e}"
+        return 1
+  else
+    let want := (witness m).2.2
+    match (runWitness m m).find? fun e => (e.splitOn want).length > 1 with
+    | some e => IO.println s!"witness: {mname.getD ""} detected: {e}"
+    | none => IO.println s!"witness: {mname.getD ""} not detected ({want})"
   let (cov, errs) := runAll m (if seed == 0 then 1 else seed) cases
   for e in errs do IO.println e
   let summary := ", ".intercalate (cov.fields.map fun (k, v) => s!"{v} {k}")

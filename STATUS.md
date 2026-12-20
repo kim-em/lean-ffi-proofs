@@ -152,7 +152,9 @@ and its exit are on main.
         `delLoop` and `decN`). It is checked against `RCSoundMT`,
         `RCBalanced`, `Deletion`, `DropPre` or `DecRefColdPre` (on a
         view whose allocator blocks are the nodes) and `BorrowedLive`.
-        Each check is Boolean, proved to imply its predicate.
+        Each check is Boolean, proved to imply its predicate. A freeing
+        drop must also leave `DropBy`'s view: the blocks less the freed
+        ones.
       - The same step also runs per object under the model's `run`. A
         freed object drops one reference to each of its children,
         iterated to the least fixpoint. That lift uses none of the
@@ -163,10 +165,12 @@ and its exit are on main.
         must also equal the object's references plus its generated
         slack, with the references counted on the model side: from the
         objects the model keeps, and from outside the heap as the steps
-        took and dropped them. The package's `ext` must match the
-        latter. The model's `tracks` must hold.
+        took and dropped them. The package's `edgesFrom` and `ext` must
+        match those, and each step's consumed and produced references
+        must be the step's own. The model's `tracks` must hold.
       - Six mutated primitives must each produce a disagreement on a
-        step of the kind it mutates. They are: no sticky test in
+        step of the kind it mutates, and the specific disagreement on a
+        hand-made witness (`RCAgree.witness`), which agrees unmutated. They are: no sticky test in
         `lean_dec_ref_cold`; a decrementing multi-threaded drop; no
         saturation in `lean_inc_ref_huge_n`; and deletions that skip a
         drop, drop each survivor at most once, or free all the root reaches.

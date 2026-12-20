@@ -180,7 +180,7 @@ inductive Step where
   | dec (k : Nat)
   | cold (k : Nat)
   | borrow (k : Nat) (keep : Bool)
-  deriving Repr, BEq
+  deriving Repr, BEq, Inhabited
 
 def incAmounts : List Nat :=
   [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 0xffff, 0x10000, 0x10001, 0x7fffffff,
@@ -371,6 +371,7 @@ structure Coverage where
   hugeIncs : Nat := 0
   decs : Nat := 0
   colds : Nat := 0
+  coldFrees : Nat := 0
   borrows : Nat := 0
   frees : Nat := 0
   multiFrees : Nat := 0
@@ -383,7 +384,8 @@ structure Coverage where
 
 def Coverage.fields (c : Coverage) : List (String × Nat) :=
   [("cases", c.cases), ("steps", c.steps), ("incs", c.incs), ("huge incs", c.hugeIncs),
-   ("drops", c.decs), ("cold drops", c.colds), ("borrowed calls", c.borrows),
+   ("drops", c.decs), ("cold drops", c.colds), ("freeing cold drops", c.coldFrees),
+   ("borrowed calls", c.borrows),
    ("freeing drops", c.frees), ("deletions freeing several", c.multiFrees),
    ("deletions dropping a shared object twice", c.sharedDrops),
    ("multi-threaded final drops", c.mtFinalDrops), ("saturations", c.saturations),
@@ -404,9 +406,9 @@ def onCycle (children : Array (List Nat)) (c : Nat) : Bool :=
 /-- Run a case of `nsteps` steps from the generator's state. The errors
 are tagged `lean:` (disagreement with Lean's model), `prop:` (a step
 outside the package's predicates) or `gen:`. -/
-def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
-    Gen (Coverage × List String) := do
-  let cs ← genCase
+def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps : Nat)
+    (cov : Coverage) : Gen (Coverage × List String) := do
+  let nsteps := (script.map List.length).getD nsteps
   let n := cs.objs.size
   let addrs := (List.range n).map nodeAddr
   let rc0 : Array Int32 := cs.objs.map fun o => Int32.ofInt o.1.rc
@@ -430,7 +432,9 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
       errs := errs ++ [s!"lean: node {i}'s count {rc0[i]!} classified unlike the model"]
   for t in List.range nsteps do
     if live.isEmpty || !errs.isEmpty then break
-    let st ← genStep (live.map fun (i, o) => (i, o.1.rc)) ext own
+    let st ← match script with
+      | some l => pure l[t]!
+      | none => genStep (live.map fun (i, o) => (i, o.1.rc)) ext own
     let what := s!"step {t} {repr st}"
     cov := { cov with steps := cov.steps + 1 }
     let k := match st with | .inc k _ | .dec k | .cold k | .borrow k _ => k
@@ -486,6 +490,11 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
       errs := errs ++ [s!"prop: {e}"]
     unless ps.F.isEmpty do
       cov := { cov with frees := cov.frees + 1 }
+      if st matches .cold _ then cov := { cov with coldFrees := cov.coldFrees + 1 }
+      -- `DropBy`'s view: the freed objects' allocator blocks go
+      unless (nodeView ps.live').blocks ==
+          (nodeView live).blocks.filter (fun b => !ps.F.contains b.1) do
+        errs := errs ++ [s!"prop: {what}: the blocks after are not the view's less the freed"]
       if ps.F.length > 1 then cov := { cov with multiFrees := cov.multiFrees + 1 }
       if rc == -1 then cov := { cov with mtFinalDrops := cov.mtFinalDrops + 1 }
       if addrs.any (fun c => edgesFrom H ps.F c > 1) then
@@ -531,6 +540,8 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
           errs := errs ++ [s!"lean: {what}: node {i}'s count {r} classified unlike the model"]
         if let some lg := logicalOf p.1.rc then
           let refs := indegM i + extM[i]! + cs.slack[i]!
+          if edgesFrom H' S' (nodeAddr i) != indegM i then
+            errs := errs ++ [s!"lean: {what}: node {i} has {edgesFrom H' S' (nodeAddr i)} references in the heap, the model {indegM i}"]
           unless lg == RCModel.refCountNat r && ideal == some lg && lg == refs do
             errs := errs ++ [s!"lean: {what}: node {i} logical {lg}, the model's {RCModel.refCountNat r} (ideal {ideal}), its references {refs}"]
         else if (logicalOf rc).isSome && i == k then
@@ -548,6 +559,53 @@ def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) :
     ext := ext'
     own := own'
   return (cov, errs)
+
+/-- A generated case of up to 16 steps. -/
+def runCase (m : Mutation) (nsteps : Nat) (cov : Coverage) : Gen (Coverage × List String) := do
+  runCaseWith m (← genCase) none nsteps cov
+
+/-- A hand-made case: constructor nodes of counts `rcs` and references
+`children`, each external reference owned. -/
+def mkCase (rcs : List Int) (children : List (List Nat)) (ext : List Nat) : Case :=
+  let indeg (c : Nat) : Nat := (children.map fun cs => cs.count c).sum
+  let objs := (rcs.zip children).map fun (rc, cs) =>
+    ((⟨rc, align8 (Layout.ctorObjsOff + 8 * cs.length), cs.length, 0⟩,
+      .ctor (cs.map nodeAddr) []) : Obj)
+  let slack := (List.range rcs.length).map fun i =>
+    match logicalOf (rcs.getD i 0) with
+    | some m => m - (indeg i + ext.getD i 0)
+    | none => 0
+  ⟨objs.toArray, children.toArray, ext.toArray, ext.toArray, slack.toArray⟩
+
+/-- For each mutation, a case on which it gives a disagreement only it
+gives, and that disagreement. -/
+def witness : Mutation → Case × List Step × String
+  -- a cold drop at the drop threshold: the count must not move
+  | .coldSticky => (mkCase [Layout.rcStickyDrop] [[]] [1], [.cold 0],
+      s!"node 0 count {Layout.rcStickyDrop + 1}, the model {Layout.rcStickyDrop}")
+  -- a drop of a multi-threaded count of 3
+  | .mtDec => (mkCase [-3] [[]] [3], [.dec 0], "node 0 count -4, the model -2")
+  -- a huge increment past `INT_MAX`
+  | .incWrap => (mkCase [5] [[]] [5], [.inc 0 0x7fffffff],
+      s!"node 0 count {wrap32 (5 + 0x7fffffff)}, the model {Layout.rcStuckSt}")
+  -- a root with three fields to one child, also held outside: the
+  -- child survives at 1; one drop too few leaves it at 2, one drop at 3
+  | .delSkip => (mkCase [1, 4] [[1, 1, 1], []] [1, 1], [.dec 0], "node 1 count 2, the model 1")
+  | .delDedup => (mkCase [1, 4] [[1, 1, 1], []] [1, 1], [.dec 0], "node 1 count 3, the model 1")
+  -- a root whose child is on a cycle the drop leaves alive
+  | .delReach => (mkCase [1, 2, 1] [[1], [2], [1]] [1, 0, 0], [.dec 0],
+      "the package frees [0, 1, 2], the model [0]")
+  | .none => (mkCase [1] [[]] [1], [.dec 0], "")
+
+/-- Run the witness of `w` under the mutation `m`: its errors. -/
+def runWitness (m w : Mutation) : List String :=
+  let (cs, steps, _) := witness w
+  ((runCaseWith m cs (some steps) 0 {}).run' 1).2
+
+-- Unmutated, every witness agrees; mutated, each gives its disagreement.
+#guard Mutation.all.all fun (_, w, _) => (runWitness .none w).isEmpty
+#guard Mutation.all.all fun (_, w, _) =>
+  (runWitness w w).any fun e => (e.splitOn (witness w).2.2).length > 1
 
 /-- Run `cases` cases from `seed`; the coverage and the first errors. -/
 def runAll (m : Mutation) (seed : UInt64) (cases : Nat) : Coverage × List String := Id.run do

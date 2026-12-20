@@ -46,11 +46,13 @@ while read -r m steps; do
   if out=$(lake exe rcagree --mutate "$m"); then
     echo "self-test: rcagree accepted the mutation $m"; exit 1
   fi
+  grep -q "^witness: $m detected: " <<<"$out" ||
+    { echo "self-test: the witness of the mutation $m did not detect it"; echo "$out"; exit 1; }
   grep -Eq "^lean: step [0-9]+ RCAgree\.Step\.($steps) " <<<"$out" ||
     { echo "self-test: the mutation $m disagreed with the model on no $steps step"; echo "$out"; exit 1; }
   nmut=$((nmut + 1))
 done <<<"$mutations"
-echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations"
+echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations, on its witness and on generated steps"
 scripts/fixtures.sh
 scripts/layout-check.sh
 scripts/audit-selftest.sh
