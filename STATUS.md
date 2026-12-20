@@ -112,8 +112,9 @@ and its exit are on main.
       band, a cycle the drops leave alive). Each step is checked against
       `Inc`, `DecRef` or `DecRefCold` (`Deletion`'s order and
       survivors). Every live node's recorded bytes must be `ObjAt` the
-      model's object, with its spare capacity untouched, and the heap's
-      blocks in use must be exactly the model's live nodes. Its heaps before and after are checked against
+      model's object, with its spare capacity untouched. The heap's
+      blocks in use must be exactly the model's live nodes, one block
+      fewer per free and none allocated. Its heaps before and after are checked against
       `RCSoundMT` and the step against `RCBalanced`, with the external
       references it consumes or produces. The Boolean checks are proved
       to imply the predicates (`rcSoundMT_of_B`, `rcBalanced_of_B` in

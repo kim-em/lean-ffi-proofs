@@ -153,7 +153,7 @@ static void note(void *p, long long n) {
 /* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
    inner call is the same free, and is not logged again. */
 static int inner;
-#ifdef MUTATE_RCNOFREE
+#if defined(MUTATE_RCNOFREE) || defined(MUTATE_DELNOFREE)
 /* fixtures.sh's self-test: the free of this block logged but not made */
 static uintptr_t nofree;
 #define NOFREE(p) if ((uintptr_t)(p) == nofree) return
@@ -233,6 +233,7 @@ static lean_object *mk(char kind, unsigned nf, unsigned cap) {
 }
 
 static int block_live(const void *p);
+static long block_count(void);
 static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
 static void graph(const char *call, const node *g, int n) {
@@ -254,24 +255,43 @@ static void graph(const char *call, const node *g, int n) {
             if (g[i].f[j] >= 0) printf(".n%lld", g[i].f[j]); else printf(".s%llx", -g[i].f[j]);
         }
     }
+    long before = block_count();
     nlog = 0; logging = 1;
+#ifdef MUTATE_DELNOFREE
+    nofree = addrs[0];
+#endif
     if (call[0] == 'd') lean_dec_ref(objs[0]); else lean_dec_ref_cold(objs[0]);
+#ifdef MUTATE_DELNOFREE
+    nofree = 0;
+#endif
     logging = 0;
+    long delta = block_count() - before;
     frees(addrs, n);
+    /* a node is read only while the log does not show it freed and the
+       heap has its block in use */
+    int dead[8], gone = 0;
+    for (int i = 0; i < n; i++) {
+        dead[i] = was_freed(addrs[i]) || !block_live((void *)addrs[i]);
+        gone |= dead[i] != was_freed(addrs[i]);
+    }
     int any = 0;
     for (int i = 0; i < n; i++) {
-        if (was_freed(addrs[i])) continue;
+        if (dead[i]) continue;
         /* not freed: the object is still live, so its pointer is valid */
         printf("%s%d.%d", any ? "," : " ", i, objs[i]->m_rc);
         any = 1;
     }
     if (!any) printf(" -");
-    /* and the survivors' bytes, as rcrun records them */
-    int dead[8];
-    for (int i = 0; i < n; i++) dead[i] = was_freed(addrs[i]);
+    /* and the survivors' bytes, as rcrun records them; then the nodes
+       in use (- for none) and the change in the heap's blocks in use */
     printf(" ");
     hexlive(objs, g, dead, addrs, n);
-    printf("\n");
+    any = 0;
+    for (int i = 0; i < n; i++) {
+        if (block_live((void *)addrs[i])) { printf("%s%d", any ? "," : " ", i); any = 1; }
+    }
+    if (!any) printf(" -");
+    printf(" %ld%s\n", delta, gone ? "!" : "");
 }
 
 static void hexobj(lean_object *o, size_t n) { printf(" "); hex(o, n); }
@@ -763,7 +783,13 @@ static void canary_init(void) {
         memcpy(canary_snap[i], canary[i], canary_n[i]);
     }
 }
+/* The canaries unchanged: each still in use (by the heap's block
+   visitor) before its bytes are read; once one is gone, never read
+   again. */
+static int canary_gone;
 static int canary_same(void) {
+    for (int i = 0; !canary_gone && i < 2; i++) if (!block_live(canary[i])) canary_gone = 1;
+    if (canary_gone) return 0;
     for (int i = 0; i < 2; i++) if (memcmp(canary_snap[i], canary[i], canary_n[i])) return 0;
     return 1;
 }
@@ -782,10 +808,18 @@ static int blocks_same(void) {
    seen ending the block's lifetime, not only as a call. */
 static uintptr_t visit_want;
 static int visit_seen;
+static long visit_n;
 static bool visit_block(const mi_heap_t *h, const mi_heap_area_t *a, void *b, size_t n, void *arg) {
     (void)h; (void)a; (void)arg;
+    if (b) visit_n++;
     if (b && (uintptr_t)b <= visit_want && visit_want < (uintptr_t)b + n) visit_seen = 1;
     return true;
+}
+/* The number of blocks the main heap has in use. */
+static long block_count(void) {
+    visit_want = 0; visit_n = 0;
+    mi_heap_visit_blocks(mi_heap_main(), true, visit_block, NULL);
+    return visit_n;
 }
 static int block_live(const void *p) {
     visit_want = (uintptr_t)p; visit_seen = 0;
@@ -822,6 +856,13 @@ static void mallocs(void) {
             return;
         }
         printf(" 0 %d\n", canary_same() && blocks_same());
+        /* a block over a live one: reported, then neither touched nor
+           kept, and the run ends (nothing is freed twice) */
+        for (int k = 0; p && k < nblk; k++) {
+            size_t ka = (size_t)blk[k], kn = blksz[k] ? blksz[k] : 1, pn = sz > us ? us : sz;
+            if (pn == 0) pn = 1;
+            if (!((size_t)p + pn <= ka || ka + kn <= (size_t)p)) { nblk = 0; return; }
+        }
         if (p && nblk < MAXBLK) {
             /* a zero-size block's bytes are never touched: its C object
                has no bytes, whatever mi_usable_size says */
@@ -843,7 +884,11 @@ static void mallocs(void) {
    exactly the block, so that nothing else freed is read). */
 static void mifree(char call, size_t sz) {
     unsigned char *b[3];
-    for (int i = 0; i < 3; i++) { b[i] = mi_malloc(sz); memset(b[i], 0x40 + i, sz); }
+    for (int i = 0; i < 3; i++) {
+        b[i] = mi_malloc(sz);
+        if (!b[i]) { fprintf(stderr, "contracts: mifree's setup allocation failed\n"); exit(1); }
+        memset(b[i], 0x40 + i, sz);
+    }
     uintptr_t addrs[3] = {(uintptr_t)b[1], (uintptr_t)b[0], (uintptr_t)b[2]};
     int before = block_live(b[1]);
     nlog = 0; logging = 1;
@@ -870,23 +915,27 @@ static void mifree(char call, size_t sz) {
 }
 
 /* lean_inc_heartbeat, N times: the frees logged and whether the
-   canaries and a live raw block are unchanged (1; - when it freed). */
+   canaries and a live raw block are unchanged after every call (1; -
+   when one freed). */
 static void heartbeat(int n) {
     unsigned char *b = mi_malloc(64);
+    if (!b) { fprintf(stderr, "contracts: heartbeat's setup allocation failed\n"); exit(1); }
     memset(b, 1, 64);
     blk[0] = b; blksz[0] = 64; nblk = 1;
-    nlog = 0; logging = 1;
-    for (int i = 0; i < n; i++) lean_inc_heartbeat();
-    logging = 0;
+    int same = 1;
+    for (int i = 0; i < n; i++) {
+        nlog = 0; logging = 1;
+        lean_inc_heartbeat();
+        logging = 0;
 #ifdef MUTATE_HEARTBEAT
-    /* fixtures.sh's self-test: a heartbeat that writes the frame */
-    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+        /* fixtures.sh's self-test: a heartbeat that writes the frame,
+           and undoes it at the next call */
+        b[0] ^= 1;
 #endif
-    if (nlog) { printf("heartbeat %d %d -\n", n, nlog); nblk = 0; return; }
-    printf("heartbeat %d 0 %d\n", n, canary_same() && blocks_same());
-#ifdef MUTATE_HEARTBEAT
-    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
-#endif
+        if (nlog) { printf("heartbeat %d %d -\n", n, nlog); nblk = 0; return; }
+        same &= canary_same() && blocks_same();
+    }
+    printf("heartbeat %d 0 %d\n", n, same);
     nblk = 0;
     mi_free(b);
 }
@@ -1053,7 +1102,9 @@ static void getcompleted(int task, char vk, char mode) {
     ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
 #endif
     /* the fixture's own reference (two at count 2); persistent ones leak */
-    if (mode != 'p') { if (mode == '2') lean_dec_ref(t); lean_dec_ref(t); }
+    /* (not when the get changed them: they are left to the process's end) */
+    int intact = !memcmp(tb, t, 24) && (vk == 's' || !memcmp(vb, v, vn)) && nlog == 0;
+    if (mode != 'p' && intact) { if (mode == '2') lean_dec_ref(t); lean_dec_ref(t); }
 }
 
 /* A word as hexslots prints it: node I's address as 4096 * (I + 1), a
@@ -1104,11 +1155,13 @@ static void hexlive(lean_object *const *objs, const node *g, const int *dead, co
    EXT (I.K, K references to node I, the fixture's), its nodes' bytes
    (INIT, as hexlive prints them), then the steps ops, iN lean_inc, dN
    lean_dec, cN lean_dec_ref_cold of node N, each recorded as
-   OP/FREES/INUSE/FRAME/AFTER: the frees during the step (as for del);
-   the nodes whose blocks the heap still has in use, by its block
-   visitor (- for none); whether the canaries are unchanged (1); and the
+   OP/FREES/INUSE/DELTA/FRAME/AFTER: the frees during the step (as for
+   del); the nodes whose blocks the heap still has in use, by its block
+   visitor (- for none); the change in the number of blocks the heap has
+   in use; whether the canaries are unchanged (1); and the
    bytes of the nodes still live after it. A node is read only while the
-   free log does not show it freed and the heap has its block in use. */
+   free log does not show it freed and the heap has its block in use. A
+   step that changes a surviving node past its count ends the run. */
 static void rcrun(const node *g, int n, const char *ext, const char *const *ops, int nops) {
     lean_object *objs[8];
     uintptr_t addrs[8];
@@ -1130,8 +1183,14 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
         }
     }
     printf(" %s ", ext);
-    for (int i = 0; i < n; i++)
+    /* each node's bytes after m_rc, which no step of a run changes */
+    unsigned char snapb[8][128];
+    for (int i = 0; i < n; i++) {
         if (!block_live(objs[i])) { fprintf(stderr, "contracts: an rcrun node not in use\n"); exit(1); }
+        size_t e = node_extent(g[i].kind, g[i].nf, g[i].cap);
+        if (e > sizeof snapb[i]) { fprintf(stderr, "contracts: an rcrun node too large\n"); exit(1); }
+        memcpy(snapb[i], objs[i], e);
+    }
     hexlive(objs, g, dead, addrs, n);
     for (int s = 0; s < nops; s++) {
         int k = atoi(ops[s] + 1);
@@ -1139,11 +1198,17 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
 #ifdef MUTATE_RCNOFREE
         nofree = ops[s][0] == 'c' ? addrs[k] : 0;
 #endif
+        long before = block_count();
         nlog = 0; logging = 1;
         if (ops[s][0] == 'i') lean_inc(objs[k]);
         else if (ops[s][0] == 'd') lean_dec(objs[k]);
         else lean_dec_ref_cold(objs[k]);
         logging = 0;
+        long delta = block_count() - before;
+#ifdef MUTATE_RCALLOC
+        /* fixtures.sh's self-test: a step that leaves a block allocated */
+        delta += mi_malloc(64) != NULL;
+#endif
 #ifdef MUTATE_RCTAG
         /* fixtures.sh's self-test: a drop that changes a survivor's tag */
         if (ops[s][0] == 'd' && n > 1 && !was_freed(addrs[n - 1]) && g[n - 1].kind == 'c')
@@ -1170,8 +1235,15 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
             if (was_freed(addrs[i]) || !inuse) dead[i] = 1;
         }
         if (!any) printf("-");
-        printf("/%d/", canary_same());
+        printf("/%ld/%d/", delta, canary_same());
         hexlive(objs, g, dead, addrs, n);
+        /* a survivor changed past its count: the run ends here, so that
+           no later step runs on a damaged graph */
+        int damaged = 0;
+        for (int i = 0; i < n; i++)
+            if (!dead[i] && memcmp(snapb[i] + 4, (unsigned char *)objs[i] + 4,
+                                   node_extent(g[i].kind, g[i].nf, g[i].cap) - 4)) damaged = 1;
+        if (damaged) break;
     }
     printf("\n");
 }

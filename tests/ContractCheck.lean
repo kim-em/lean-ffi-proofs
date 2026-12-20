@@ -234,9 +234,15 @@ def checkAccounting (what : String) (live live' : List (Nat × Obj)) (ext ext' :
   (fun a => if a = nodeAddr 1 then 1 else 0) == false
 #guard checkAccounting "t" [(0, (⟨2, 0, 0, 0⟩, .ctor [] []))] [(0, (⟨3, 0, 0, 0⟩, .ctor [] []))]
   (fun _ => 1) (fun _ => 1) (fun _ => 0) (fun _ => 0) [] |>.isSome
-#guard checkAccounting "t" [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))] []
-  (fun a => if a = nodeAddr 0 ∨ a = nodeAddr 1 then 1 else 0) (fun _ => 0)
+#guard checkAccounting "t" [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] []))]
+  [] (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
   (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isSome
+-- (that one only for reachability: the self-cycle's count is its own edge)
+#guard rcBalancedB (nodeHeap [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] []))]).1
+  (nodeHeap []).1 [nodeAddr 0, nodeAddr 1] [] (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
+  [nodeAddr 0, nodeAddr 1] == false
+#guard closedB (nodeHeap [(0, (⟨1, 0, 0, 0⟩, .ctor [] [])), (1, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] []))]).1
+  (fun a => if a = nodeAddr 0 then 1 else 0) [] [nodeAddr 0, nodeAddr 1] == false
 #guard checkAccounting "t" [(0, (⟨1, 0, 1, 0⟩, .ctor [nodeAddr 1] [])), (1, (⟨1, 0, 0, 0⟩, .ctor [] []))] []
   (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0)
   (fun a => if a = nodeAddr 0 then 1 else 0) (fun _ => 0) [nodeAddr 0, nodeAddr 1] |>.isNone
@@ -251,6 +257,17 @@ def parseLive (s : String) : Option (List (Nat × String × String)) :=
     | [i, b, sp] => i.toNat?.map (·, b, sp)
     | _ => none
 
+/-- The bytes of a node's object that its representation reads, which
+the fixture records before its spare capacity: a constructor's whole
+extent, an array's header, sizes and elements, a byte array's or a
+string's header, sizes and data (a string's NUL included). -/
+def usedLen (o : Obj) : Nat :=
+  match o.2 with
+  | .array _ elems => Layout.arrayDataOff + 8 * elems.length
+  | .sarray _ data => Layout.sarrayDataOff + data.length
+  | .string _ _ data => Layout.stringDataOff + data.length + 1
+  | _ => o.extent
+
 /-- The recorded bytes of the live nodes are exactly the nodes of `live`,
 in order, each `ObjAt` its object at its node address (pointer words
 recorded as `nodeAddr` of their node; an unrecognized one fails), and
@@ -264,6 +281,8 @@ def liveMatches (what : String) (live : List (Nat × Obj)) (obs : List (Nat × S
   for ((i, o), (_, b, sp)) in live.zip obs do
     if b.contains '?' then return some s!"{what}: an unrecognized pointer in node {i}"
     let some bs := hexBytes b | return some s!"{what}: bad bytes of node {i}"
+    unless bs.length == usedLen o do
+      return some s!"{what}: node {i}'s bytes end at {bs.length}, its representation's at {usedLen o}"
     unless decide (ObjAt (readerAt (nodeAddr i) bs) (nodeAddr i) o) do
       return some s!"{what}: node {i} is not ObjAt the model's object, count {o.1.rc}"
     let fill := String.join (List.replicate (o.extent - bs.length) "5a")
@@ -282,7 +301,8 @@ the root, the logged frees `F` must satisfy each field of `Deletion`
 must be freed with the size `FreeObject` gives; otherwise nothing is
 freed and the root's count is the primitive's. -/
 def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
-    (after : List (Nat × Int)) (bytes : List (Nat × String × String)) : Option String := Id.run do
+    (after : List (Nat × Int)) (bytes : List (Nat × String × String)) (inuse : List Nat)
+    (delta : String) : Option String := Id.run do
   let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
   let a := nodeAddr 0
   let some root := nodes.head? | return some "del: no nodes"
@@ -290,6 +310,13 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
   if call == "cold" && !(root.1.rc == 1 || root.1.rc < 0) then
     return some "del cold: outside DecRefColdPre"
   unless refsOK nodes do return some "del: a field refers to no node"
+  -- the frees end the blocks' lifetimes, and nothing is allocated: the
+  -- heap has in use exactly the nodes not freed, and one block fewer
+  -- per free
+  let survivors := (List.range nodes.length).filter fun i => !frees.any (·.1 == i)
+  unless inuse == survivors do return some s!"del: blocks in use {inuse}, model {survivors}"
+  unless delta == toString (-(frees.length : Int)) do
+    return some s!"del: the heap's blocks in use changed by {delta}, model {-(frees.length : Int)}"
   let F := frees.map fun p => nodeAddr p.1
   let rcAfter (i : Nat) : Option Int := (after.find? (·.1 == i)).map (·.2)
   let live := (List.range nodes.length).zip nodes
@@ -738,17 +765,17 @@ def checkIncObj (rc rc' : Int) (before after : String) : Option String := Id.run
     return some s!"{what}: the bytes after are not the object at count {m}"
   return none
 
-/-- One `rcrun` step, `OP/FREES/INUSE/FRAME/AFTER`. -/
-def parseStep (s : String) :
-    Option (Char × Nat × List (Nat × Option Nat) × List Nat × String × List (Nat × String × String)) :=
+/-- One `rcrun` step, `OP/FREES/INUSE/DELTA/FRAME/AFTER`. -/
+def parseStep (s : String) : Option (Char × Nat × List (Nat × Option Nat) × List Nat × String ×
+    String × List (Nat × String × String)) :=
   match s.splitOn "/" with
-  | [op, fr, iu, frame, af] => do
+  | [op, fr, iu, delta, frame, af] => do
     let c ← op.toList.head?
     let k ← (op.drop 1).toString.toNat?
     let fr ← parseList fr parseFree
     let iu ← parseList iu String.toNat?
     let af ← parseLive af
-    pure (c, k, fr, iu, frame, af)
+    pure (c, k, fr, iu, delta, frame, af)
   | _ => none
 
 /-- Check an `rcrun` record. The graph `nodes` must refer only to its
@@ -760,7 +787,8 @@ its survivors at `decN` of their dropped references and its blocks freed
 with `freeSize`). A drop needs an external reference to its node, from
 `ext0` (node, number) and the steps so far (`OwnsRef`), a cold one also
 `DecRefColdPre`'s count. The frees must be the model's, the blocks the
-heap still has in use exactly the model's live nodes, the frame
+heap still has in use exactly the model's live nodes (and it has one
+block fewer per free: nothing is allocated), the frame
 unchanged, and the bytes of the live nodes after each step `ObjAt` the
 model's objects (headers and fields, not only counts, and spare
 capacity untouched: `liveMatches`), so that the heaps the step's
@@ -775,7 +803,8 @@ def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (init : List (Nat �
   if steps.isEmpty then return some "rcrun: no steps"
   for st in steps do
     let what := s!"rcrun {(st.splitOn "/").head!}"
-    let some (op, k, frees, inuse, frame, after) := parseStep st | return some s!"bad rcrun step {st}"
+    let some (op, k, frees, inuse, delta, frame, after) := parseStep st
+      | return some s!"bad rcrun step {st}"
     let some o := (live.find? (·.1 == k)).map (·.2) | return some s!"{what}: node {k} is not live"
     let a := nodeAddr k
     let H := (nodeHeap live).1
@@ -812,6 +841,8 @@ def checkRcRun (nodes : List Obj) (ext0 : List (Nat × Nat)) (init : List (Nat �
     -- the model's live nodes; and nothing outside the nodes is written
     unless inuse == model.map (·.1) do
       return some s!"{what}: blocks in use {inuse}, model {model.map (·.1)}"
+    unless delta == toString (-(F.length : Int)) do
+      return some s!"{what}: the heap's blocks in use changed by {delta}, model {-(F.length : Int)}"
     unless frame == "1" do return some s!"{what}: the frame changed"
     if let some e := liveMatches what model after then return some e
     let ext' : Nat → Nat := fun c => ext c + produced c - consumed c
@@ -917,13 +948,14 @@ def checkLine (line : String) : Option String :=
     match hexVal w with
     | some w => if decide (IsScalar w) then none else some s!"incscalar {w}: not a tagged scalar"
     | none => some s!"bad line {line}"
-  | ["del", call, nodes, frees, after, bytes] =>
+  | ["del", call, nodes, frees, after, bytes, inuse, delta] =>
     match parseList nodes parseNode, parseList frees parseFree,
       parseList after (fun s => match s.splitOn "." with
         | [i, rc] => do pure (← i.toNat?, ← rc.toInt?)
-        | _ => none), parseLive bytes with
-    | some nodes, some frees, some after, some bytes => checkDel call nodes frees after bytes
-    | _, _, _, _ => some s!"bad line {line}"
+        | _ => none), parseLive bytes, parseList inuse String.toNat? with
+    | some nodes, some frees, some after, some bytes, some inuse =>
+      checkDel call nodes frees after bytes inuse delta
+    | _, _, _, _, _ => some s!"bad line {line}"
   | ["copy", k, call, rc, other, cap0, sz, cap, fresh, res, frees, inrc, before, after] =>
     match rc.toInt?, hexVal other, hexVal cap0, hexVal sz, hexVal cap with
     | some rc, some other, some cap0, some sz, some cap =>
