@@ -46,135 +46,177 @@ theorem mem_of_lookup {β : Type} {l : List (Nat × β)} {a : Nat} {v : β} (h :
       rw [this] at h
       exact List.mem_cons_of_mem _ (ih h)
 
-/-- What `GlobalCount` asks of a finite heap, as a decidable check. -/
+/-- What `Unreferenced` asks of an address of a finite heap. -/
+def UnrefCheck (l : List (Nat × Obj)) (hl : List (Nat × Nat)) (L : List InFlight) (a : Nat) : Prop :=
+  heldOf hl a = 0 ∧ (∀ x ∈ L, x.target = a → x.src.isSome) ∧
+    ∀ p ∈ l, p.2.2.refs.count a = L.count (.stale p.1 a)
+
+/-- What `GlobalCount` asks of a finite heap, as a decidable check:
+`Unreferenced` is checked at the addresses being deleted or mentioned
+(by an edge or an entry) without an object; at every other address
+without one it holds when no thread holds it. -/
 def Check (l : List (Nat × Obj)) (hl : List (Nat × Nat)) (L : List InFlight) (D : List Nat) : Prop :=
   (l.map (·.1)).Nodup ∧ D.Nodup ∧
   (∀ p ∈ l, p.1 ∉ D → (rawCount p.2.1.rc).all fun (n : Nat) => decide ((n : Int) =
     edgesFrom (.ofList l) (l.map (·.1)) p.1 + heldOf hl p.1 + ledgerAt L p.1)) ∧
-  (∀ a ∈ D, (LeanHeap.ofList l a).isSome ∧
-    (edgesFrom (.ofList l) (l.map (·.1)) a : Int) + heldOf hl a + ledgerAt L a = 0) ∧
-  (∀ q ∈ hl, (LeanHeap.ofList l q.1).isSome) ∧
-  (∀ x ∈ L, (LeanHeap.ofList l x.target).isSome) ∧
+  (∀ a ∈ D, (LeanHeap.ofList l a).isSome) ∧
+  (∀ a ∈ D ++ L.map InFlight.target ++ l.flatMap (fun p => p.2.2.refs),
+    a ∈ D ∨ LeanHeap.ofList l a = none → UnrefCheck l hl L a) ∧
+  (∀ q ∈ hl, q.2 ≠ 0 → (LeanHeap.ofList l q.1).isSome) ∧
   (∀ x ∈ L, ∀ src ∈ x.src.toList, L.count (.stale src x.target) ≤
     ((LeanHeap.ofList l src).map fun o => o.2.refs.count x.target).getD 0)
 
 instance (l : List (Nat × Obj)) (hl : List (Nat × Nat)) (L : List InFlight) (D : List Nat) :
     Decidable (Check l hl L D) := by
-  unfold Check; exact inferInstance
+  unfold Check UnrefCheck; exact inferInstance
 
 theorem globalCount_of_check {l : List (Nat × Obj)} {hl : List (Nat × Nat)} {L : List InFlight}
     {D : List Nat} (h : Check l hl L D) : GlobalCount (.ofList l) (heldOf hl) L D := by
-  obtain ⟨hnd, hD, hc, hdel, hheld, ht, hst⟩ := h
+  obtain ⟨hnd, hD, hc, hdel, hU, hheld, hst⟩ := h
   refine ⟨l.map (·.1), ⟨hnd, fun a ha => lookup_isSome_mem ha⟩, fun a o n ha haD hn => ?_, hD,
-    hdel, fun a ha => ?_, ht, fun src a => ?_⟩
+    hdel, fun a ha => ?_, fun src a => ?_⟩
   · have := hc (a, o) (mem_of_lookup ha) haD
     simp only [hn, Option.all_some, decide_eq_true_eq] at this; exact this
-  · cases hq : hl.lookup a with
-    | none => simp [heldOf, hq]
-    | some v =>
-      have := hheld (a, v) (mem_of_lookup hq)
-      simp only [LeanHeap.ofList] at this ha; rw [ha] at this; cases this
+  · by_cases hm : a ∈ D ++ L.map InFlight.target ++ l.flatMap (fun p => p.2.2.refs)
+    · obtain ⟨h0, hs, hr⟩ := hU a hm ha
+      exact ⟨h0, hs, fun c oc hc => hr (c, oc) (mem_of_lookup hc)⟩
+    · simp only [List.mem_append, List.mem_map, List.mem_flatMap, not_or, not_exists,
+        not_and] at hm
+      obtain ⟨⟨haD, hat⟩, har⟩ := hm
+      have hnone : LeanHeap.ofList l a = none := ha.resolve_left haD
+      refine ⟨?_, fun x hx hxa => absurd hxa (hat x hx), fun c oc hc => ?_⟩
+      · cases hq : hl.lookup a with
+        | none => simp [heldOf, hq]
+        | some v =>
+          simp only [heldOf, hq, Option.getD_some]
+          refine Classical.byContradiction fun hv => ?_
+          have := hheld (a, v) (mem_of_lookup hq) hv
+          rw [hnone] at this; cases this
+      · rw [List.count_eq_zero_of_not_mem (har (c, oc) (mem_of_lookup hc)),
+          List.count_eq_zero_of_not_mem fun hm => hat _ hm rfl]
   · by_cases hm : InFlight.stale src a ∈ L
     · exact hst _ hm src (by simp [InFlight.src])
     · rw [List.count_eq_zero_of_not_mem hm]; exact Nat.zero_le _
 
 /-! ## A transfer in flight -/
 
-/-- `lean_copy_expand_array` of a shared array `A` (at 32) paused after
-writing its element `c` (at 64, multi-threaded with count 1, the one
-reference from `A`) into the fresh result `R` (at 16), before the
-increment. The thread holds `A` and `R`. -/
+/-- `lean_copy_expand_array` of a shared array `A` (at `0x200`, count 2,
+both references held) paused after writing its element `c` (at `0x300`,
+multi-threaded with count 1, the one reference from `A`) into the fresh
+result `R` (at `0x100`), before the increment: `A` is not exclusive, so
+the elements are copied with increments. -/
 def l₁ : List (Nat × Obj) :=
-  [(16, (⟨1, 0, 0, 0⟩, .array 1 [64])), (32, (⟨1, 0, 0, 0⟩, .array 1 [64])),
-    (64, (⟨-1, 0, 0, 0⟩, .ctor [] []))]
+  [(0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x200, (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x300, (⟨-1, 8, 0, 0⟩, .ctor [] []))]
 
-def hl₁ : List (Nat × Nat) := [(16, 1), (32, 1)]
+def hl₁ : List (Nat × Nat) := [(0x100, 1), (0x200, 2)]
 
 /-- The paused state satisfies the invariant, with an `incPending` entry. -/
-theorem paused : GlobalCount (.ofList l₁) (heldOf hl₁) [.incPending 64] [] :=
+theorem paused : GlobalCount (.ofList l₁) (heldOf hl₁) [.incPending 0x300] [] :=
   globalCount_of_check (by decide)
 
 /-- Without the entry it does not: the count is behind the edges. -/
 example : ¬ GlobalCount (.ofList l₁) (heldOf hl₁) [] [] := by
   rintro ⟨S, hS, hc, -⟩
-  have := hc 64 _ 1 rfl (by simp) (by decide)
+  have := hc 0x300 _ 1 rfl (by simp) (by decide)
   rw [edgesFrom_support hS ⟨by decide, fun a ha => lookup_isSome_mem (l := l₁) ha⟩] at this
   revert this; decide
 
 /-- Nor does `RCSoundMT`, which assumes no transfer in flight. -/
 example : ¬ RCSoundMT (.ofList l₁) (heldOf hl₁) := by
   rintro ⟨S, hS, hb⟩
-  have := hb 64 _ 1 rfl (by decide)
+  have := hb 0x300 _ 1 rfl (by decide)
   rw [edgesFrom_support hS ⟨by decide, fun a ha => lookup_isSome_mem (l := l₁) ha⟩] at this
   revert this; decide
 
-/-- Once the increment commits (`GlobalCount.commitInc`), the ledger is
-empty and the counts are sound again. -/
-example : RCSoundMT ((LeanHeap.ofList l₁).setRc 64 (incRefN (-1) 1)) (heldOf hl₁) := by
-  have h := paused.commitInc (a := 64) (o := (⟨-1, 0, 0, 0⟩, .ctor [] [])) rfl (by simp)
-    (by unfold RcRange; decide) (by simp)
-  have e : ([InFlight.incPending 64].erase (.incPending 64) ++
-      List.replicate (incSkipped (-1) 1) (.skippedInc 64)) = [] := by decide
-  rw [e] at h
-  exact h.rcSoundMT_nil
+/-- Once the atomic add commits (`GlobalCount.commitInc`, `-1` to `-2`),
+the ledger is empty and the counts are sound again. -/
+example : RCSoundMT ((LeanHeap.ofList l₁).setRc 0x300 (-2)) (heldOf hl₁) := by
+  have h : GlobalCount (.ofList l₁) (heldOf hl₁) ([] ++ List.replicate 1 (.incPending 0x300)) [] :=
+    paused
+  exact (h.commitInc (o := (⟨-1, 8, 0, 0⟩, .ctor [] [])) rfl (m := 1) (by decide)
+    (by decide)).rcSoundMT_nil
 
 /-! ## A deletion in progress -/
 
-/-- The object `P` (at 16) is being deleted: its last reference is gone
-and its header is the worklist's. Its child `c` (at 64, single-threaded
-with count 2) is also referenced by `Q` (at 32), which a thread holds. -/
+/-- The object `P` (at `0x100`) is being deleted: its last reference is
+gone and its header is the worklist's. Its child `c` (at `0x300`,
+single-threaded with count 2) is also referenced by `Q` (at `0x200`),
+which a thread holds. -/
 def l₂ : List (Nat × Obj) :=
-  [(16, (⟨0, 0, 1, 0⟩, .ctor [64] [])), (32, (⟨1, 0, 1, 0⟩, .ctor [64] [])),
-    (64, (⟨2, 0, 0, 0⟩, .ctor [] []))]
+  [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] [])), (0x200, (⟨1, 16, 1, 0⟩, .ctor [0x300] [])),
+    (0x300, (⟨2, 8, 0, 0⟩, .ctor [] []))]
 
-def hl₂ : List (Nat × Nat) := [(32, 1)]
+def hl₂ : List (Nat × Nat) := [(0x200, 1)]
 
-theorem deleting : GlobalCount (.ofList l₂) (heldOf hl₂) [] [16] :=
+theorem deleting : GlobalCount (.ofList l₂) (heldOf hl₂) [] [0x100] :=
   globalCount_of_check (by decide)
 
-/-- An object whose references are not all gone cannot be in deletion. -/
-example : ¬ GlobalCount (.ofList l₂) (heldOf hl₂) [] [16, 32] := by
-  rintro ⟨S, hS, -, -, hD, -⟩
-  have := (hD 32 (by simp)).2
-  rw [edgesFrom_support hS ⟨by decide, fun a ha => lookup_isSome_mem (l := l₂) ha⟩] at this
+/-- An object a thread holds cannot be in deletion. -/
+example : ¬ GlobalCount (.ofList l₂) (heldOf hl₂) [] [0x100, 0x200] := fun h => by
+  have := h.held_deleting (a := 0x200) (by simp)
+  revert this; decide
+
+/-- Nor can one whose count is made up by a negative entry: Codex's
+edgeless object, held once, with a `skippedInc` entry netting it to 0. -/
+example : ¬ GlobalCount (.ofList [(0x100, (⟨1, 8, 0, 0⟩, .ctor [] []))]) (heldOf [(0x100, 1)])
+    [.skippedInc 0x100] [0x100] := fun h => by
+  have := h.held_deleting (a := 0x100) (by simp)
   revert this; decide
 
 /-- `lean_del_core` drops `P`'s child, `c`'s decrement commits, and `P`
 is freed: nothing is being deleted, the ledger is empty, and the counts
 are sound. -/
-example : RCSoundMT ((((LeanHeap.ofList l₂)).setRc 64 1).erase 16) (heldOf hl₂) := by
+example : RCSoundMT ((((LeanHeap.ofList l₂)).setRc 0x300 1).erase 0x100) (heldOf hl₂) := by
   -- the drop of the edge `P → c`: `stale`, with the decrement pending
-  have h₁ := deleting.releaseEdge (p := 16) (c := 64) (op := (⟨0, 0, 1, 0⟩, .ctor [64] [])) rfl
-    (by decide) (by decide) (.decPending 64) rfl rfl
+  have h₁ := deleting.releaseEdge (p := 0x100) (c := 0x300)
+    (op := (⟨0, 16, 1, 0⟩, .ctor [0x300] [])) rfl (by decide) (.decPending 0x300) rfl rfl rfl
   -- the decrement commits: 2 → 1
-  have h₂ := h₁.commitDec (a := 64) (o := (⟨2, 0, 0, 0⟩, .ctor [] [])) (r := 1) (m := 1) rfl
-    (by simp) (by simp) (by decide) (by decide)
-  have e₂ : [InFlight.decPending 64, .stale 16 64].erase (.decPending 64) = [.stale 16 64] := by
-    decide
-  rw [e₂] at h₂
+  have h₂ := h₁.commitDec (o := (⟨2, 8, 0, 0⟩, .ctor [] [])) (r := 1) (m := 1) rfl
+    (by decide) (by decide)
   -- `P` is freed, its stale edge with it
-  have h₃ := h₂.free (p := 16) (op := (⟨0, 0, 1, 0⟩, .ctor [64] [])) (by simp) rfl
-    (by decide) (fun c => by
-      have hr : (ObjBody.ctor [64] []).refs = [64] := by decide
-      show List.count (InFlight.stale 16 c) [.stale 16 64] = List.count c (ObjBody.ctor [64] []).refs
+  have h₃ := h₂.free (p := 0x100) (op := (⟨0, 16, 1, 0⟩, .ctor [0x300] [])) (by simp) rfl
+    (fun c => by
+      have hr : (ObjBody.ctor [0x300] []).refs = [0x300] := by decide
+      show List.count (InFlight.stale 0x100 c) [.stale 0x100 0x300] =
+        List.count c (ObjBody.ctor [0x300] []).refs
       rw [hr]
-      by_cases hc : c = 64
+      by_cases hc : c = 0x300
       · subst hc; decide
       · simp [Ne.symm hc])
-  have e₃ : ([InFlight.stale 16 64].filter fun x => x.src ≠ some 16) = [] := by decide
-  have e₄ : [16].erase 16 = [] := rfl
+  have e₃ : ([InFlight.stale 0x100 0x300].filter fun x => x.src ≠ some 0x100) = [] := by decide
+  have e₄ : [0x100].erase 0x100 = [] := rfl
   rw [e₃, e₄] at h₃
   exact h₃.rcSoundMT_nil
+
+/-! ## A stale edge outliving its target -/
+
+/-- Two threads delete parents `P₁` and `P₂` of a multi-threaded child.
+The second has dropped the child to 0 and freed it, and `P₂`; the first
+has dropped its edge (now `stale`) and not yet freed `P₁` (at `0x100`).
+The child's address `0x300` has no object; the edge to it is discounted
+by its `stale` entry. -/
+theorem outlived : GlobalCount (.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] []))])
+    (heldOf []) [.stale 0x100 0x300] [0x100] :=
+  globalCount_of_check (by decide)
+
+/-- The child's address is reused by a fresh allocation, the `stale`
+edge still pointing to it (`GlobalCount.alloc`). -/
+example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] []))]).set 0x300
+    (⟨1, 8, 0, 0⟩, .ctor [] [])) (fun c => heldOf [] c + if c = 0x300 then 1 else 0)
+    [.stale 0x100 0x300] [0x100] :=
+  outlived.alloc rfl _ (by decide) (by decide)
 
 /-! ## A drop skipped at a sticky count -/
 
 /-- A multi-threaded object at `LEAN_RC_STICKY_DROP`, in the sticky-drop
 band, after a drop that wrote nothing: the count is one ahead of the
 references the threads hold, a `skippedDrop` entry. -/
-def l₃ : List (Nat × Obj) := [(16, (⟨Layout.rcStickyDrop, 0, 0, 0⟩, .ctor [] []))]
+def l₃ : List (Nat × Obj) := [(0x100, (⟨Layout.rcStickyDrop, 8, 0, 0⟩, .ctor [] []))]
 
-example : GlobalCount (.ofList l₃) (heldOf [(16, Int.toNat (-Layout.rcStickyDrop) - 1)])
-    [.skippedDrop 16] [] :=
+example : GlobalCount (.ofList l₃) (heldOf [(0x100, Int.toNat (-Layout.rcStickyDrop) - 1)])
+    [.skippedDrop 0x100] [] :=
   globalCount_of_check (by decide)
 
 end LeanObjectModelTests.GlobalInv
