@@ -57,16 +57,27 @@ the runtime's helpers, not of Lean IR instructions:
 states it projects to and how it ended) is a legal run to its outcome.
 The load-bearing claim is that **every actual execution** of the
 compiled code projects onto these operations, its allocator events
-included, and that the adapter's observation is that projection. Two
-conventions are part of the projection:
-- a reference in a slot of an object the call holds exclusively that
-  the code drops before overwriting the slot (reset/reuse's `lean_dec`
-  of a discarded field, `lean_array_uset`) is projected as the `write`
-  moving it out of the slot, then the `drop`. The execution is
-  sequential and the two commute: the write touches only the exclusive
-  object's bytes, the drop only counts (and storage it frees, never the
-  exclusive object, which the call still holds); so the observed states
-  differ from the projected ones only in the intermediate state;
+included, and that the adapter's observation is that projection. A
+projected state agrees with the execution's on every object and byte
+outside the storage the call holds exclusively (objects it holds at
+count 1, and its raw blocks); inside it, the projection follows these
+conventions:
+- each runtime helper call is one step, recorded by its effect: the
+  order of the frees inside one (`lean_dec_ref_known` frees an object's
+  fields before the object, `DecRef` records the deletion as a whole)
+  is not part of the trace;
+- a slot of an exclusive object whose reference the code moves out or
+  drops before overwriting the slot, or never overwrites (reset/reuse:
+  `ExpandResetReuse` takes a projected field's reference without an RC
+  call and drops the discarded fields at the reset, then sets the
+  fields, possibly after allocations, and skips a set of a field to
+  its own old value; `lean_array_uset`'s drop of the old element) is
+  projected as a `write` of a tagged scalar into the slot at the point
+  the reference leaves it, moving the reference to the call, and the
+  later store, if any, as a `write` of its new value. Until the store
+  the projected bytes of the slot differ from the execution's; nothing
+  outside the exclusive object can tell, and they agree again once the
+  slot is set;
 - an increment or decrement the compiler elides because its object is
   persistent (EmitC skips `lean_inc`/`lean_dec` of a value it knows is
   persistent, such as an initialized global) is projected as the
@@ -135,19 +146,25 @@ def CallState.Reads (G : Nat → Prop) (s : CallState) : Nat → Prop :=
 /-- The header and slots the runtime's allocator and initializer leave in
 a fresh object of this kind. `lean_alloc_object` (arrays, scalar arrays,
 strings, closures) sets `m_cs_sz` to 0, and `m_other` to 0 but for a
-scalar array, whose `m_other` is its element size, unmarked;
+scalar array, whose `m_other` is its element size; a copy
+(`lean_copy_expand_array`, `lean_copy_sarray`, `lean_copy_string`)
+carries its source's linearity mark over before it fills the payload, so
+an array, scalar array or string may be published marked;
 `lean_alloc_small_object` (opaque objects) sets `m_cs_sz` to the
-struct's size and `m_other` to 0, and a fresh thunk has exactly one of
-its slots set (`lean_mk_thunk`, `lean_thunk_pure`); a constructor's
+struct's size and `m_other` to 0, a fresh thunk has exactly one of
+its slots set (`lean_mk_thunk`, `lean_thunk_pure`), and a fresh ref its
+value (`lean_st_mk_ref`); a constructor's
 `m_cs_sz` and `m_other` are its extent and object-field count, which
 `Obj.WF` already fixes. -/
 def AllocHeader (o : Obj) : Prop :=
   match o.2 with
   | .ctor .. => True
   | .sealed .thunk size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ (fs.filter (· != 0)).length = 1
+  | .sealed .ref size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ ∀ w ∈ fs, w ≠ 0
   | .sealed _ size _ => o.1.csSz = size ∧ o.1.other = 0
-  | .sarray .. => o.1.csSz = objectCsSz ∧ o.1.other < Layout.linearMarkMask
-  | _ => o.1.csSz = objectCsSz ∧ o.1.other = 0
+  | .sarray .. => o.1.csSz = objectCsSz
+  | .closure .. => o.1.csSz = objectCsSz ∧ o.1.other = 0
+  | _ => o.1.csSz = objectCsSz ∧ (o.1.other = 0 ∨ o.1.other = Layout.linearMarkMask)
 
 /-- `m_other` after an in-place update of an array, a scalar array or a
 string: unchanged, or the linearity mark set (`lean_array_mark_linear`
@@ -156,7 +173,7 @@ def MarkKept (other other' : Nat) : Prop :=
   other' = other ∨ (other < Layout.linearMarkMask ∧ other' = other + Layout.linearMarkMask)
 
 /-- The layout changes an in-place update makes: a constructor to a
-constructor with the same object-field count (a field set, or
+constructor with the same object-field count and scalar area (a field set, or
 reset/reuse at the same size, `ResetReuse.mayReuse`; a tag change
 included), an array, a scalar array of the same element size, or a
 string to one of its kind, with `m_cs_sz` kept and the linearity mark
@@ -165,7 +182,7 @@ in place. -/
 def InPlace (o o' : Obj) : Prop :=
   o'.1.csSz = o.1.csSz ∧
   match o.2, o'.2 with
-  | .ctor .., .ctor .. => o'.1.other = o.1.other
+  | .ctor _ sc, .ctor _ sc' => o'.1.other = o.1.other ∧ sc'.length = sc.length
   | .array .., .array .. => MarkKept o.1.other o'.1.other
   | .sarray .., .sarray .. => MarkKept o.1.other o'.1.other
   | .string .., .string .. => MarkKept o.1.other o'.1.other

@@ -39,7 +39,8 @@ part that a later step restores is not a legal run.
 `RCSoundMT` for the caller's references plus the result's
 (`RC balance`, derived from the rules, not trusted); the result live
 and in the domain of a drop; the frame; the reserved blocks still
-pending. `CallPost.keeps_repr` carries a local representation fact at
+pending. `CallPost.keeps_dropStorage` carries the caller's drop domain
+through the call. `CallPost.keeps_repr` carries a local representation fact at
 a word the caller refers to through the call. `CallInv.dropPre` shows
 that every drop a legal run makes is in `DecRef`'s domain.
 
@@ -102,12 +103,14 @@ def ProtByte (F : CallFrame) (V : AllocView) (x : Nat) : Prop :=
     ∃ c o, Protected F V.heap c ∧ V.heap c = some o ∧ c + 4 ≤ x ∧ x < c + o.extent
 
 /-- The caller's part is unchanged from `s` to `s'`: the objects its
-references reach keep their shapes and their allocator blocks, and the
-bytes it keeps their values. -/
+references reach keep their shapes and their allocator blocks, and
+none starts being tracked, and the bytes it keeps their values. -/
 structure StepFrame (F : CallFrame) (s s' : CallState) : Prop where
   shape : ∀ c, Protected F s.view.heap c → SameShape s.view.heap s'.view.heap c
   bytes : ∀ x, ProtByte F s.view x → s'.bytes x = s.bytes x
   blocks : ∀ c n, Protected F s.view.heap c → (c, n) ∈ s.view.blocks → (c, n) ∈ s'.view.blocks
+  tracked : ∀ c o', Protected F s.view.heap c → s'.view.heap c = some o' →
+    (rcKind o'.1.rc).logical.isSome → ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome
 
 /-! ## Generic facts -/
 
@@ -463,7 +466,7 @@ theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI :
     rcases hP _ hm with h | h <;> simp at h <;> omega
   refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, ?_, ?_, ?_, ?_, hI.storage⟩,
     ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb => ?_) fun c o _ ho => ?_),
-      fun _ _ _ h => h⟩⟩
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
   · exact List.nodup_cons.mpr ⟨fun hm => hnot (hI.raw_pending _ hm), hI.raw_nodup⟩
   · intro b hb
     rcases List.mem_cons.mp hb with rfl | hb
@@ -495,7 +498,7 @@ theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv F G s
   refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup, hI.raw_pending,
     hI.raw_packable, hI.reserved, hI.storage⟩,
     ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
-      fun _ _ _ h => h⟩⟩
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
   · obtain ⟨h1, h2⟩ := hI.reserved b hb'
     have hne : b ≠ (p, n) := fun e => h2 (e ▸ hb)
     obtain ⟨-, -, -, hpp⟩ := hI.wf.2.2.1 _ hpend
@@ -517,7 +520,7 @@ theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv F G s)
   refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup.erase _, ?_,
     fun b hb' => hI.raw_packable b (List.mem_of_mem_erase hb'), ?_, hI.storage⟩,
     ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
-      fun _ _ _ h => h⟩⟩
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
   · intro b hb'
     obtain ⟨hne, hb''⟩ := (List.Nodup.mem_erase_iff hI.raw_nodup).mp hb'
     exact (List.mem_erase_of_ne hne).mpr (hI.raw_pending b hb'')
@@ -544,9 +547,25 @@ theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI 
   obtain ⟨oa, ha, rfl, hw, -⟩ := h
   have hlive : ∀ c, (s.view.heap.setRc a (incRefN oa.1.rc n)).Live c ↔ s.view.heap.Live c :=
     fun c => setRc_live
+  have htrk : ∀ c o', s.view.heap.setRc a (incRefN oa.1.rc n) c = some o' →
+      (rcKind o'.1.rc).logical.isSome → ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome := by
+    intro c o' ho' ht
+    obtain ⟨o₀, h0, -, -, hne⟩ := setRc_some ho'
+    refine ⟨o₀, h0, ?_⟩
+    by_cases hca : c = a
+    · subst hca
+      rw [ha] at h0; cases h0
+      simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+      subst ho'
+      obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+      obtain ⟨m₀, hm₀, -⟩ := (incRefN_countStep (Obj.rcRange (hI.wf.1.1 c oa ha).2.1) n).logical
+        (n' := m) hm
+      simp [hm₀]
+    · rw [hne hca] at ht; exact ht
   refine ⟨⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => (hlive q).mpr (hI.ext_live q hq),
     hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_⟩,
-    ⟨fun c _ => setRc_sameShape _ _ _ c, fun x hx => hw x (hI.rc_apart ha hx), fun _ _ _ h => h⟩⟩
+    ⟨fun c _ => setRc_sameShape _ _ _ c, fun x hx => hw x (hI.rc_apart ha hx), fun _ _ _ h => h,
+      fun c o' _ ho' ht => htrk c o' ho' ht⟩⟩
   · have : s.view.heap x ≠ none := by
       have := (hlive x).mp hx; simp only [LeanHeap.Live] at this
       intro h0; rw [h0] at this; cases this
@@ -614,7 +633,8 @@ theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : Ca
     exact SameShape.of_same ho ho' hb hot htg
   refine ⟨⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => ?_, hI.globals, hI.raw_nodup,
     fun b hb => hpend ▸ hI.raw_pending b hb, hI.raw_packable,
-    fun b hb => hpend ▸ hI.reserved b hb, ?_⟩, ⟨hshape, fun x hx => ?_, fun c n hc hn => ?_⟩⟩
+    fun b hb => hpend ▸ hI.reserved b hb, ?_⟩, ⟨hshape, fun x hx => ?_, fun c n hc hn => ?_,
+      fun c o' _ ho' ht => ?_⟩⟩
   · have : s.view.heap x ≠ none := by
       have := hback x hx; intro h0; rw [h0] at this; cases this
     simp only [this, ite_false, Nat.add_zero]
@@ -672,6 +692,8 @@ theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : Ca
   · obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hprot c hc)
     obtain ⟨o, -, -, -, -, -, hbl⟩ := hsurv c o' ho'
     exact hbl n hn
+  · obtain ⟨o, h0, -, -, -, htr, -⟩ := hsurv c o' ho'
+    exact ⟨o, h0, htr ht⟩
 
 theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p, o.extent) ∈ s.raw)
     (ho : ObjAt s.bytes p o) (h1 : o.1.rc = 1) (hnt : ∀ size fs, o.2 ≠ .sealed .task size fs)
@@ -711,7 +733,8 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p
   have hpm : (p, o.extent) ∈ s.view.pending := hpend
   refine ⟨⟨hwf, ?_, fun q hq => ?_, fun q hq => hlive' q (hI.ext_live q hq), hI.globals,
     hnd.erase _, fun b hb => ?_, fun b hb => hI.raw_packable b (List.mem_of_mem_erase hb),
-    fun b hb => ?_, ?_⟩, ⟨fun c hc => ?_, fun _ _ => rfl, fun _ _ _ hn => List.mem_cons_of_mem _ hn⟩⟩
+    fun b hb => ?_, ?_⟩, ⟨fun c hc => ?_, fun _ _ => rfl, fun _ _ _ hn => List.mem_cons_of_mem _ hn,
+      fun c o' hc ho' ht => ?_⟩⟩
   · -- the counts: the new object has its own reference, and its slots the moved ones
     obtain ⟨S, hS, hb⟩ := hI.sound
     let S₁ := p :: S.erase p
@@ -778,6 +801,9 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p
       exact ⟨o', ho', ‹_›, rfl, rfl⟩
   · have hcp : c ≠ p := fun e => hnl (e ▸ Protected.live hI hc)
     unfold SameShape; rw [hH']; simp [hcp]
+  · have hcp : c ≠ p := fun e => hnl (e ▸ Protected.live hI hc)
+    rw [hH'] at ho'; simp only [hcp, ite_false] at ho'
+    exact ⟨o', ho', ht⟩
 
 theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallInv F G s)
     (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1)
@@ -812,7 +838,7 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
   refine ⟨⟨hwf, ?_, fun q hq => hlive' q (hlive_of q hq), fun q hq => hlive' q (hI.ext_live q hq),
     hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_⟩,
     ⟨fun c hc => ?_, fun x hx => hw x (hx.out (fun b hb => ?_) (hI.obj_apart ha hnp)),
-      fun _ _ _ h => h⟩⟩
+      fun _ _ _ h => h, fun c o'' hc ho'' ht => ?_⟩⟩
   · obtain ⟨S, hS, hb⟩ := hI.sound
     have haS : a ∈ S := hS.2 a (by simp [ha])
     have hS' : Support (s.view.heap.set a o') S := ⟨hS.1, fun c hc => by
@@ -874,6 +900,9 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
   · rcases hI.reserved_apart hb ha with h | h
     · exact .inr h
     · exact .inl h
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
+    exact ⟨o'', ho'', ht⟩
 
 theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
     (hI : CallInv F G s) (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1)
@@ -897,7 +926,7 @@ theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader
       (fun e => by subst e; omega) (hI.ext_live q hq), hI.globals, hI.raw_nodup, hI.raw_pending,
     hI.raw_packable, hI.reserved, ?_⟩,
     ⟨fun c hc => ?_, fun x hx => hw x (hx.out (fun b hb => ?_) (fun d od hd hod => ?_)),
-      fun c n hc hn => ?_⟩⟩
+      fun c n hc hn => ?_, fun c o' hc ho' ht => ?_⟩⟩
   · obtain ⟨S, hS, hb⟩ := hI.sound
     have haS : a ∈ S := hS.2 a (by simp [ha])
     have hS' : Support (s.view.freeObj a).heap S := ⟨hS.1, fun c hc => by
@@ -959,6 +988,9 @@ theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader
     · exact .inr h
   · have hca : c ≠ a := fun e => hnp (e ▸ hc)
     simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq]; exact ⟨hn, hca⟩
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    rw [hH'] at ho'; simp only [hca, ite_false] at ho'
+    exact ⟨o', ho', ht⟩
 
 end Steps
 
@@ -979,13 +1011,16 @@ theorem CallStep.inv {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s s' :
   | freeRaw hb hw => exact CallStep.inv_freeRaw hI hb hw
 
 theorem StepFrame.refl (F : CallFrame) (s : CallState) : StepFrame F s s :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ h => h⟩
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ h => h, fun _ o _ h ht => ⟨o, h, ht⟩⟩
 
 theorem StepFrame.trans {F : CallFrame} {s₁ s₂ s₃ : CallState} (h₁ : StepFrame F s₁ s₂)
     (h₂ : StepFrame F s₂ s₃) : StepFrame F s₁ s₃ :=
   ⟨fun c hc => (h₁.shape c hc).trans (h₂.shape c ((Protected.of_shape h₁.shape).mpr hc)),
     fun x hx => (h₂.bytes x ((ProtByte.of_shape h₁.shape).mpr hx)).trans (h₁.bytes x hx),
-    fun c n hc hn => h₂.blocks c n ((Protected.of_shape h₁.shape).mpr hc) (h₁.blocks c n hc hn)⟩
+    fun c n hc hn => h₂.blocks c n ((Protected.of_shape h₁.shape).mpr hc) (h₁.blocks c n hc hn),
+    fun c o hc ho ht => by
+      obtain ⟨o₂, h₂', ht₂⟩ := h₂.tracked c o ((Protected.of_shape h₁.shape).mpr hc) ho ht
+      exact h₁.tracked c o₂ hc h₂' ht₂⟩
 
 /-- **Every state of a legal run** keeps the invariant, and the caller's
 part as it was at the run's start: the frame holds at each state of the
@@ -1063,6 +1098,28 @@ theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F
     hf.shape, hf.bytes, hf.blocks⟩
   have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
   exact ⟨hI.held_live r hpos, hheld ▸ hI.dropPre hpos⟩
+
+/-- The caller's references keep their drop domain: what they reach in
+the domain of a drop at entry (`DropStorage`) still is after a return,
+so a drop the caller makes after the call (over-application's of a
+closure it kept) has the storage facts it had. -/
+theorem CallPost.keeps_dropStorage {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {obs : CallObs} (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd')))
+    (hS : DropStorage V (0 < F.ext ·)) : DropStorage V' (0 < F.ext ·) := by
+  obtain ⟨-, -, s, hrun, rfl, rfl, -, -⟩ := h
+  obtain ⟨-, hf, -⟩ := hrun.summary hentry
+  intro c hc o' ho' ht
+  have hc0 : Protected F V.heap c := (Protected.of_shape hf.shape).mp hc
+  obtain ⟨o, ho, hto⟩ := hf.tracked c o' hc0 ho' ht
+  have hsh := hf.shape c hc0
+  have he := hsh.extent ho ho'
+  have hb : o'.2 = o.2 := by
+    unfold SameShape at hsh; rw [ho, ho'] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact hsh.2.2.symm
+  obtain ⟨hab, hpk, hnt⟩ := hS c hc0 o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk, hb ▸ hnt⟩
 
 /-- A representation fact the caller holds through a reference it keeps
 survives the call. -/

@@ -127,7 +127,7 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)
       (ObjAt.of_encode (by rw [strObj_extent]; exact hok) (by decide) (by decide)
-        (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, rfl⟩ (by simp [strObj]) (by simp [strObj, ObjBody.refs,
+        (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, .inl rfl⟩ (by simp [strObj]) (by simp [strObj, ObjBody.refs,
           ObjBody.fields])) <| .refl _, rfl, rfl, ?_, ?_⟩
   · funext q
     simp only [CallState.entry, h0, resultRefs]
@@ -230,6 +230,14 @@ example (E : RuntimeEnv) (P : CallPolicy) :
     (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
   obtain ⟨-, -, -, -, -, hsh, -⟩ := h.summary entry_drop
   exact hsh 0x40 (.root (by simp))
+
+/-- The caller's own reference keeps its drop domain across the call. -/
+example (E : RuntimeEnv) (P : CallPolicy) :
+    DropStorage { strView 2 with heap := (strView 2).heap.setRc 0x40 1 }
+      (0 < (fun q => if q = 0x40 then 1 else 0 : Nat → Nat) ·) := by
+  obtain ⟨_, h⟩ := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
+    (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
+  exact h.keeps_dropStorage entry_drop (strView_storage 2 _)
 
 /-- The same at every observed state, here the one after the drop:
 `CallPost.trace` holds for returns and aborts alike. -/
