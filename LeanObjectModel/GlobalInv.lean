@@ -57,10 +57,10 @@ other entry about it is `stale` (`GlobalCount.commitDec_final`'s
 hypotheses, which `GlobalCount` alone does not imply). The headroom bound: every commit of the
 increments and drops pending on a multi-threaded count leaves it
 strictly above `LEAN_RC_STUCK_ST` (below it the count would no longer
-be read, and a pending drop could make it readable again), and none
-carries a frozen count back above
-`LEAN_RC_STICKY_DROP` (where a reference a skipped increment acquired
-would be uncounted on a tracked count, and its final drop could free a
+be read, and a pending drop could make it readable again), and, once
+the count has frozen, every later commit leaves it at or below
+`LEAN_RC_STICKY_DROP` (above it, a reference a skipped increment
+acquired would be uncounted on a tracked count, and its final drop could free a
 held object). And `Interference.lean`'s `Footprint` follows physical slots,
 `stale` ones included: combining it with this invariant needs protected
 reachability through owning edges only, not done here.
@@ -872,7 +872,8 @@ theorem GlobalCount.acquire (h : GlobalCount H held L D) (haD : a ∉ D)
 /-- `k` pending increments of `a` commit (one atomic add, which writes
 whatever the count is then: a check passed before other threads moved
 the count into the frozen band still writes), moving the raw count up by
-`k`. -/
+`k`. The write `r` is the caller's to establish (for a multi-threaded
+count, `GlobalCount.commitInc_mt` fixes it to the runtime's `fetch_sub`). -/
 theorem GlobalCount.commitInc (h : GlobalCount H held (L ++ List.replicate k (.incPending a)) D)
     {o : Obj} (ho : H a = some o) {r : Int} {m : Nat} (hm : rawCount o.1.rc = some m)
     (hr : ∀ m', rawCount r = some m' → m' = m + k) :
@@ -906,11 +907,12 @@ theorem GlobalCount.settleUnread (h : GlobalCount H held (L ++ List.replicate k 
     (fun src c => by rw [List.count_append]; exact Nat.le_add_right _ _)
   rwa [LeanHeap.setRc_self ho] at h'
 
-/-- A pending or skipped drop of `a` (any entry about it but a `stale`
-one) whose count is not read (persistent, or overflowed single-threaded:
-the drop writes nothing) settles without a write. With `releaseEdge`,
-this is `lean_del_core`'s drop of a persistent child. -/
-theorem GlobalCount.dropUnread (h : GlobalCount H held (x :: L) D) {o : Obj}
+/-- The ledger erasure under `GlobalCount.dropUnread` and
+`GlobalCount.settleUnread`: any entry but a `stale` one, about an object
+whose count is not read, can go with `GlobalCount` kept. Not a runtime
+step itself: erasing an entry that records a real owner (a `ghost`)
+keeps the invariant but not the ledger's meaning. -/
+theorem GlobalCount.eraseUnread (h : GlobalCount H held (x :: L) D) {o : Obj}
     (ho : H x.target = some o) (hn : rawCount o.1.rc = none) (hxs : x.src = none) :
     GlobalCount H held L D := by
   have h' := h.setRc ho o.1.rc (fun c hca => ⟨rfl, by
@@ -922,6 +924,27 @@ theorem GlobalCount.dropUnread (h : GlobalCount H held (x :: L) D) {o : Obj}
       simp [this]))
     (fun src c => by rw [List.count_cons]; exact Nat.le_add_right _ _)
   rwa [LeanHeap.setRc_self ho] at h'
+
+/-- A pending or skipped drop of `a` whose count is not read
+(persistent, or overflowed single-threaded: the drop writes nothing)
+settles without a write. With `releaseEdge`, this is `lean_del_core`'s
+drop of a persistent child. -/
+theorem GlobalCount.dropUnread (h : GlobalCount H held (x :: L) D)
+    (hx : x = .decPending a ∨ x = .skippedDrop a) {o : Obj}
+    (ho : H a = some o) (hn : rawCount o.1.rc = none) : GlobalCount H held L D := by
+  rcases hx with rfl | rfl
+  · exact h.eraseUnread ho hn rfl
+  · exact h.eraseUnread ho hn rfl
+
+/-- `commitInc` at the value the runtime writes to a multi-threaded
+count: `lean_inc_ref_n`'s `fetch_sub` of `k`, kept strictly above
+`LEAN_RC_STUCK_ST` by the headroom bound. -/
+theorem GlobalCount.commitInc_mt (h : GlobalCount H held (L ++ List.replicate k (.incPending a)) D)
+    {o : Obj} (ho : H a = some o) (hrc : o.1.rc < 0) (hk : Layout.rcStuckSt < o.1.rc - k) :
+    GlobalCount (H.setRc a (o.1.rc - k)) held L D :=
+  h.commitInc ho (m := (-o.1.rc).toNat) (rawCount_neg hrc (by omega)) fun m' hm' => by
+    rw [rawCount_neg (by omega) hk] at hm'
+    simp only [Option.some.injEq] at hm'; omega
 
 /-- `lean_inc_ref_n(o, n)` as one step (the owning thread's store to a
 single-threaded count, or a multi-threaded increment with no other
@@ -1554,7 +1577,11 @@ deleted elsewhere is freed. -/
 theorem GlobalCount.deletion (h : GlobalCount H held L D) {a : Nat} {F : List Nat} {H' : LeanHeap}
     (hD : Deletion H a F H') (hheld : 1 ≤ held a)
     (hLF : ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c) :
-    (∀ c ∈ D, c ∉ F) ∧ ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c ∧ c ∉ F) ∧
+    (∀ c ∈ D, c ∉ F) ∧ ∃ L₂, (∀ x ∈ L₂, ∃ c oc, x = .skippedDrop c ∧ c ∉ F ∧ H c = some oc ∧
+        (rawCount oc.1.rc).isSome ∧ (rcKind oc.1.rc).logical = none) ∧
+      (∀ c oc, H c = some oc → ledgerAt L₂ c =
+        if c ∉ F ∧ (rawCount oc.1.rc).isSome ∧ (rcKind oc.1.rc).logical = none then
+          (edgesFrom H F c : Int) else 0) ∧
       GlobalCount H' (fun c => held c - single a c) (L ++ L₂) D := by
   obtain ⟨S, hS, hc, hnd, hDc, hU0, hst⟩ := h
   have haF := hD.root_mem
@@ -1648,6 +1675,15 @@ theorem GlobalCount.deletion (h : GlobalCount H held L D) {a : Nat} {F : List Na
     split
     · rw [ledgerAt_replicate]; simp [InFlight.target, InFlight.weight]
     · rfl
+  have hfo : ∀ d, ∀ x ∈ f d, ∃ oc, H d = some oc ∧ d ∉ F ∧ (rawCount oc.1.rc).isSome ∧
+      (rcKind oc.1.rc).logical = none := fun d x hx => by
+    simp only [f] at hx
+    split at hx
+    · next oc hoc =>
+      split at hx
+      · next hcond => exact ⟨oc, hoc, hcond⟩
+      · cases hx
+    · cases hx
   have hL2t : ∀ x ∈ S.flatMap f, ∃ d, x = .skippedDrop d ∧ d ∉ F ∧ 0 < edgesFrom H F d :=
     fun x hx => by
       obtain ⟨d, -, hx⟩ := List.mem_flatMap.mp hx
@@ -1657,10 +1693,11 @@ theorem GlobalCount.deletion (h : GlobalCount H held L D) {a : Nat} {F : List Na
       obtain ⟨d, h1, -⟩ := hL2t _ hm; cases h1
   have hsa : ∀ c, c ∉ F → held c - single a c = held c := fun c hcF => by
     simp [single_ne fun (e : c = a) => hcF (by rw [e]; exact haF)]
-  refine ⟨S.flatMap f, fun x hx => ?_, R, hR', fun c o' n hc' hcD hn => ?_, hnd,
+  refine ⟨S.flatMap f, fun x hx => ?_, hL2, R, hR', fun c o' n hc' hcD hn => ?_, hnd,
     fun c hcD => ?_, fun c hcn => ?_, fun src c => ?_⟩
-  · obtain ⟨d, rfl, hdF, -⟩ := hL2t x hx
-    exact ⟨d, rfl, hdF⟩
+  · obtain ⟨d, -, hx⟩ := List.mem_flatMap.mp hx
+    obtain ⟨oc, hoc, hdF, h1, h2⟩ := hfo d x hx
+    exact ⟨d, oc, (hf d x hx).1, hdF, hoc, h1, h2⟩
   · -- a survivor
     obtain ⟨hcF, oc, hoc, -⟩ := hsurv c o' hc'
     obtain ⟨rc', hdec, h'⟩ := hD.survivors c oc hoc hcF
@@ -1874,13 +1911,17 @@ theorem GlobalInv.decRef (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a
     (hL : ∀ F H', Deletion V.heap a F H' → ∀ x ∈ L,
       (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c)
     (hd : DecRef a V rd (.ok (V', rd'))) :
-    ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
+    ∃ L₂, (∀ x ∈ L₂, ∃ c oc, x = .skippedDrop c ∧ V.heap c = some oc ∧
+        (rawCount oc.1.rc).isSome) ∧
       GlobalInv V' (fun c => held c - single a c) (L ++ L₂) D := by
   obtain ⟨o, ho, hm⟩ := hd
   split at hm
   · next rc' hdec =>
-    obtain ⟨L₂, -, hL₂, hG⟩ := h.1.dropLive ho ha hdec
-    refine ⟨L₂, fun x hx => ⟨a, hL₂ x hx⟩, ?_⟩
+    obtain ⟨L₂, hL₂e, hL₂, hG⟩ := h.1.dropLive ho ha hdec
+    refine ⟨L₂, fun x hx => ⟨a, o, hL₂ x hx, ho, ?_⟩, ?_⟩
+    · subst hL₂e; split at hx
+      · next hy => exact hy.1
+      · cases hx
     split at hm
     · next he =>
       obtain ⟨rfl, rfl⟩ := hm
@@ -1890,8 +1931,10 @@ theorem GlobalInv.decRef (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ held a
       rw [ho] at h₀; cases h₀
       exact ⟨hG, h.2⟩
   · obtain ⟨F, H', hDel, rfl, -⟩ := hm
-    obtain ⟨hDF, L₂, hL₂, hG⟩ := h.1.deletion hDel ha (hL F H' hDel)
-    refine ⟨L₂, fun x hx => (hL₂ x hx).imp fun _ h => h.1, hG, fun c hc => ?_⟩
+    obtain ⟨hDF, L₂, hL₂, -, hG⟩ := h.1.deletion hDel ha (hL F H' hDel)
+    refine ⟨L₂, fun x hx => ?_, hG, fun c hc => ?_⟩
+    · obtain ⟨c, oc, h1, -, h2, h3, -⟩ := hL₂ x hx
+      exact ⟨c, oc, h1, h2, h3⟩
     obtain ⟨n, hn⟩ := h.2 c hc
     exact ⟨n, List.mem_filter.mpr ⟨hn, by simp [hDF c hc]⟩⟩
 
@@ -1902,7 +1945,8 @@ theorem GlobalInv.decRefCold (h : GlobalInv V held L D) {a : Nat} (ha : 1 ≤ he
       (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c)
     (hroot : ∀ o, V.heap a = some o → o.1.rc = 1 ∨ o.1.rc < 0)
     (hd : DecRefCold a V rd (.ok (V', rd'))) :
-    ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
+    ∃ L₂, (∀ x ∈ L₂, ∃ c oc, x = .skippedDrop c ∧ V.heap c = some oc ∧
+        (rawCount oc.1.rc).isSome) ∧
       GlobalInv V' (fun c => held c - single a c) (L ++ L₂) D :=
   h.decRef ha hL (DecRefCold.toDecRef hroot hd)
 
