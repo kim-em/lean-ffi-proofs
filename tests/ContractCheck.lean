@@ -510,6 +510,82 @@ where
     | 0, _ => none
     | fuel + 1, a => if a == 1 then some 0 else if a != 0 && a % 2 == 0 then (exp2 fuel (a / 2)).map (· + 1) else none
 
+/-- `⌊log₂ a⌋` by halving (0 for 0). -/
+def refLog2 : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, a => if a < 2 then 0 else 1 + refLog2 fuel (a / 2)
+
+/-- The zero bits below the lowest set bit, by halving (0 for 0). -/
+def refTZ : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, a => if a == 0 || a % 2 == 1 then 0 else 1 + refTZ fuel (a / 2)
+
+/-- The 64-bit digits, least significant first, by shifts and masks (not
+`/` and `%`, `Big.divMod`). -/
+def refDigits : Nat → Nat → List Nat
+  | 0, _ => []
+  | fuel + 1, a => if a == 0 then [] else (a &&& (2 ^ 64 - 1)) :: refDigits fuel (a >>> 64)
+
+/-- `lean_nat_big_hash`'s fold of the digits with the transcribed
+`lean_uint64_mix_hash` (`mixHash64`, the contract's). -/
+def refHash (a : Nat) : UInt64 :=
+  match refDigits (a + 1) a with
+  | [] => 0
+  | d :: ds => ds.foldl (fun h w => mixHash64 h w.toUInt64) d.toUInt64
+
+/-- The bit length, by shifts. -/
+def refBits : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, a => if a == 0 then 0 else 1 + refBits fuel (a >>> 1)
+
+/-- The quotient rounding down and the remainder, for `b > 0`, by binary
+long division with shifts, comparisons and subtractions (never `Nat`'s
+`/` or `%`, which `lean_nat_big_div`/`mod` implement, through the
+`Big.divMod` the exact divisions and `lean_nat_powmod` use). -/
+def refDivMod (a b : Nat) : Nat × Nat :=
+  (List.range (refBits (a + 1) a)).reverse.foldl (fun (q, r) i =>
+    let r := (r <<< 1) + (if a.testBit i then 1 else 0)
+    if r ≥ b then ((q <<< 1) + 1, r - b) else (q <<< 1, r)) (0, 0)
+
+/-- The quotient rounding down, 0 for a zero divisor (`refDivMod`). -/
+def refDiv (a b : Nat) : Nat := if b == 0 then 0 else (refDivMod a b).1
+
+/-- The remainder, for `b > 0` (`refDivMod`). -/
+def refMod (a b : Nat) : Nat := (refDivMod a b).2
+
+
+/-- The 30-bit limbs, least significant first, by shifts and masks (not
+`/` and `%`, `Big.divMod`). -/
+def refLimbs : Nat → Nat → List Nat
+  | 0, _ => []
+  | fuel + 1, a => if a == 0 then [] else (a &&& (2 ^ 30 - 1)) :: refLimbs fuel (a >>> 30)
+
+/-- A product from the limbs' products, each below `2 ^ 60` and computed
+as `UInt64`s (never `lean_nat_mul` or `lean_nat_overflow_mul`), shifted
+and summed. -/
+def refMul (a b : Nat) : Nat :=
+  let la := refLimbs (a + 1) a; let lb := refLimbs (b + 1) b
+  (la.zipIdx.flatMap fun (x, i) => lb.zipIdx.map fun (y, j) => (x.toUInt64 * y.toUInt64).toNat <<< (30 * (i + j))).sum
+
+/-- `a ^ e` by repeated `refMul` (not `Big.mul`, `lean_nat_pow`'s). -/
+def refPowMul (a : Nat) : Nat → Nat
+  | 0 => 1
+  | e + 1 => refMul a (refPowMul a e)
+
+/-- `a ^ e % m` by square and multiply on the bits of `e`, for `m > 0`,
+with `refMul` and `refMod` (not `Big.mul` or `Big.divMod`). -/
+def refPowMod (m : Nat) : Nat → Nat → Nat → Nat
+  | 0, _, _ => refMod 1 m
+  | fuel + 1, a, e => if e == 0 then refMod 1 m
+    else
+      let r := refPowMod m fuel (refMod (refMul a a) m) (e >>> 1)
+      if e.testBit 0 then refMod (refMul r a) m else r
+
+/-- Division rounding toward zero, from the magnitudes. -/
+def refTDiv (a b : Int) : Int :=
+  let q : Int := (refDiv a.natAbs b.natAbs : Nat)
+  if (a < 0) == (b < 0) then q else -q
+
 /-- Check a `num` record: the result against the contract, every big
 operand's count, and, where the contract allocates nothing (the `Nat`
 comparisons, a zero divisor of `lean_nat_big_div` and
@@ -522,23 +598,45 @@ def checkNum (t op x y res ops frees : String) : Option String :=
   | some opl, some nfree =>
   -- exactly the big operands are recorded, in order (none for a
   -- conversion from a machine integer)
-  let conv := op == "u64" || op == "usize" || op == "i64" || op == "cstr"
+  let conv := op == "u64" || op == "usize" || op == "i64" || op == "cstr" || op == "omul" ||
+    op == "btoint" || op == "bint" || op == "inttoint"
+  -- `lean_nat_powmod`'s exponent and modulus are `E:M`
+  let args := if op == "powmod" then x :: y.splitOn ":" else [x, y]
   let bigs : List Nat := if conv then [] else
-    (if t == "n" then [x.toNat?.any (fun v => !decide (SmallNat v)), y != "-" && y.toNat?.any (fun v => !decide (SmallNat v))]
-     else [x.toInt?.any (fun v => !decide (SmallInt v)), y != "-" && y.toInt?.any (fun v => !decide (SmallInt v))]
-    ).zipIdx.filterMap fun (b, i) => if b then some i else none
+    (args.map fun s => s != "-" && if t == "n" then s.toNat?.any (fun v => !decide (SmallNat v))
+      else s.toInt?.any (fun v => !decide (SmallInt v))).zipIdx.filterMap fun (b, i) => if b then some i else none
   if opl.map (·.1) != bigs then some s!"{what}: operands {opl.map (·.1)} recorded, expected {bigs}" else
   -- milestone 5's entry points are fixtured only inside their domains'
   -- `TempSafe` counts (no out-of-domain probes for them)
   let m5 := ["succ", "bsucc", "land", "lor", "lxor", "bland", "blor", "bxor", "shiftl", "bshiftl",
-    "shiftr", "bshiftr", "pow", "gcd", "neg", "bneg", "cstr", "bdec"]
+    "shiftr", "bshiftr", "pow", "gcd", "neg", "bneg", "cstr", "bdec", "divx", "bdivx", "powmod",
+    "log2", "tz", "size", "hash", "bhash", "nonneg", "bnonneg"]
   if m5.contains op && opl.any (fun (_, _, _, rb, _) => !decide (TempSafeRc rb)) then
     some s!"{what}: an operand's count outside the domain" else
   let noAlloc := if nfree == 0 then none else some s!"{what}: {nfree} frees, expected none"
+  let agree (c e : UInt64) : Option String :=
+    if c == e then none else some s!"{what}: the contract's value {c} is not the expected {e}"
   let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: returned {res}, expected {b}"
   let both (a b : Option String) := a <|> b
-  if t == "n" then
+  let word (w : UInt64) := if res == s!"w{String.ofList (Nat.toDigits 16 w.toNat)}" then
+      (opl.filterMap (checkOpRc what false)).head?
+    else some s!"{what}: returned {res}, expected the word {w}"
+  if op == "powmod" then
+    match args.mapM String.toNat? with
+    | some [a, e, m] =>
+      let nat (n : Nat) := checkNumRes what (decide (SmallNat n)) (box n) (bigNatBytes n) false false
+        res opl (opBytes := [bigNatBytes a, bigNatBytes e, bigNatBytes m])
+      if m == 0 then
+        -- `lean_nat_pow`'s answer (`NatPow`)
+        if !refPowOK a e then some s!"{what}: outside the domain"
+        else if e ≤ uintMax then
+          if e > refMax then some s!"{what}: an exponent too large to check" else nat (refPowMul a e)
+        else both (nat a) noAlloc
+      else if m == 1 then both (nat 0) noAlloc
+      else nat (refPowMod m (e + 1) a e)
+    | _ => some s!"{what}: bad arguments"
+  else if t == "n" then
     match x.toNat?, (if y == "-" then some 0 else y.toNat?) with
     | some a, some b =>
       let nat (n : Nat) (share := false) (must := false) (shareB := false) :=
@@ -550,7 +648,11 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       match op with
       | "add" | "badd" => nat (a + b)
       | "sub" | "bsub" => nat (a - b)
-      | "mul" | "bmul" => nat (a * b)
+      | "mul" | "bmul" =>
+        -- two tagged scalars with a small product (or a zero first
+        -- argument): `lean_nat_mul`'s inline path, allocating nothing
+        both (nat (refMul a b))
+          (if op == "mul" && scalars && (a == 0 || decide (SmallNat (refMul a b))) then noAlloc else none)
       | "div" | "bdiv" => both (nat (a / b)) (if b == 0 then noAlloc else none)
       | "mod" | "bmod" =>
         both (nat (a % b) (share := true) (must := b == 0 && !(decide (SmallNat a))))
@@ -592,6 +694,25 @@ def checkNum (t op x y res ops frees : String) : Option String :=
           if b > refMax then some s!"{what}: an exponent too large to check" else nat (refPow a b)
         else both (nat a) noAlloc
       | "gcd" => both (nat (refGcd (a + b + 1) a b) (share := true) (shareB := true)) inl
+      -- `LeanObjectModel.BigNumMore`
+      | "omul" =>
+        if a < 2 ^ 64 && b < 2 ^ 64 then nat (refMul a b) else some s!"{what}: not machine words"
+      | "divx" | "bdivx" =>
+        both (nat (refDiv a b)) (if b == 0 || (op == "divx" && scalars) then noAlloc else none)
+      | "log2" => both (nat (refLog2 (a + 1) a)) noAlloc
+      | "tz" => both (nat (refTZ (a + 1) a)) noAlloc
+      -- the contract's value (`NatSizeInBytes`, `natHash`, `bigHash`) must
+      -- also be the independent one the runtime's is compared with
+      | "size" =>
+        let e := if decide (SmallNat a) then 8 else (8 * (refDigits (a + 1) a).length).toUInt64
+        agree (natSizeBytes a) e <|>
+          both (word e) noAlloc
+      | "hash" =>
+        let e := if decide (SmallNat a) then a.toUInt64 else refHash a
+        agree (natHash a) e <|> both (word e) noAlloc
+      | "bhash" =>
+        if decide (SmallNat a) then some s!"{what}: outside the domain"
+        else agree (bigHash a) (refHash a) <|> both (word (refHash a)) noAlloc
       | "cstr" =>
         let bs := x.toUTF8.toList
         if decide (IsDecimal bs) then nat (decimalValue bs) else some s!"{what}: outside the domain"
@@ -629,6 +750,27 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "beq" => bool (decide (a = b))
       | "blt" => bool (decide (a < b))
       | "ble" => bool (decide (a ≤ b))
+      -- `LeanObjectModel.BigNumMore`
+      | "divx" | "bdivx" =>
+        let q := refTDiv a b
+        let scalars := decide (SmallInt a) && decide (SmallInt b)
+        both (int q) (if op == "divx" && scalars && decide (SmallInt q) then noAlloc else none)
+      | "tz" =>
+        both (checkNumRes what (decide (SmallNat (refTZ (a.natAbs + 1) a.natAbs)))
+          (box (refTZ (a.natAbs + 1) a.natAbs)) (bigNatBytes (refTZ (a.natAbs + 1) a.natAbs)) false
+          false res opl) noAlloc
+      | "nonneg" | "bnonneg" => both (bool (decide (0 ≤ a))) noAlloc
+      | "btoint" =>
+        -- from the text as a `Nat`: the parsed `Int` is built by
+        -- `Int.ofNat`, which reaches `lean_big_size_t_to_int`
+        match x.toNat? with
+        | some n =>
+          if n < 2 ^ 64 then checkNumRes what (decide (n < 2 ^ 31)) (box n) (bigNatBytes n) false false res opl
+          else some s!"{what}: not a machine word"
+        | none => some s!"{what}: not a machine word"
+      | "bint" => if -2 ^ 31 ≤ a && a < 2 ^ 31 then int a else some s!"{what}: not a C int"
+      | "inttoint" =>
+        if -2 ^ 31 ≤ a && a < 2 ^ 31 then both (int a) noAlloc else some s!"{what}: not a C int"
       | _ => some s!"{what}: unknown operation"
     | _, _ => some s!"{what}: bad arguments"
 
@@ -997,6 +1139,111 @@ def checkThunkMt (trc vrc : Int) (same kept frees same' vrc' kept' frees' : Stri
     some s!"{what}: an owned cached read left the value's count {vrc'}, model {incRefN vrc 1}"
   else none
 
+/-- The operand's count after an owned call that drops it (`DecRef`):
+`decRef`'s count, or freed (`F`, with the operand among the frees). -/
+def checkDropAfter (what : String) (rc : Int) (after : String) : Option String :=
+  match decRef rc with
+  | none => if after == "F" then none else some s!"{what}: count {rc} dropped to {after}, model freed"
+  | some rc' => if after == toString rc' then none
+    else some s!"{what}: count {rc} dropped to {after}, model {rc'}"
+
+/-- An owned call's result that is its operand (`BigIntToNat`'s big
+case, `NatToInt`'s): `mADDR:BYTES:a0` holding `bytes`, its count the
+one it had, nothing freed. -/
+def checkOwnSame (what : String) (bytes : List UInt8) (rc : Int) (res after frees : String) :
+    Option String :=
+  match (res.drop 1).toString.splitOn ":", res.startsWith "m" with
+  | [a, bs, "a0"], true => Id.run do
+    let (some a, some bs) := (hexVal a, hexBytes bs) | return some s!"{what}: bad result {res}"
+    if bs.length < 24 then return some s!"{what}: {bs.length} bytes"
+    let le (off n : Nat) := ofLeBytes ((bs.drop off).take n)
+    let rc32 := le 0 4
+    let rc' : Int := if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32
+    let o : Obj := (⟨rc', le 4 2, le 6 1, le 7 1⟩, .sarray (le 16 8) (bs.drop 24))
+    unless decide (ObjAt (readerAt a bs) a o) do return some s!"{what}: not ObjAt its bytes"
+    unless decide (IsBigNum (LeanHeap.ofList [(a, o)]) a bytes) do
+      return some s!"{what}: the result does not hold {bytes}"
+    unless rc' == rc && after == toString rc do
+      return some s!"{what}: the operand's count {rc} became {rc'} / {after}"
+    unless frees == "0" do return some s!"{what}: {frees} frees"
+    return none
+  | _, _ => some s!"{what}: expected the operand itself, got {res}"
+
+/-- Check an `own` record (`LeanObjectModel.BigNumMore`'s owned
+conversions): `NatToInt`, `IntToNat`, `BigIntToNat`, `DecodeDecimalLit`. -/
+def checkOwn (op x rc res after frees : String) : Option String :=
+  let what := s!"own {op} {x} {rc}"
+  match op with
+  | "toint" =>
+    match x.toNat? with
+    | none => some s!"{what}: bad argument"
+    | some a =>
+      if decide (SmallNat a) then
+        if rc != "-" || after != "-" then some s!"{what}: a scalar recorded with a count"
+        -- a non-negative `Int`'s bytes are its `Nat`'s (`bigIntBytes_ofNat`),
+        -- taken from the `Nat`: `(a : Int)` is `lean_nat_to_int` itself
+        else if a < 2 ^ 31 then
+          if res == s!"s{String.ofList (Nat.toDigits 16 (box a))}" && frees == "0" then none
+          else some s!"{what}: expected the argument, got {res} with {frees} frees"
+        else checkNumRes what false 0 (bigNatBytes a) false false res []
+      else match rc.toInt? with
+        | some r => checkOwnSame what (bigNatBytes a) r res after frees
+        | none => some s!"{what}: bad count"
+  | "tonat" | "btonat" =>
+    -- the value from the text as a `Nat` (`Int.toNat` is
+    -- `lean_big_int_to_nat` itself)
+    match (if x.startsWith "-" then some none else (x.toNat?).map some) with
+    | none => some s!"{what}: bad argument"
+    | some none => some s!"{what}: outside the domain"
+    | some (some n) =>
+      if n < 2 ^ 31 then
+        if op == "btonat" then some s!"{what}: outside the domain"
+        else if rc == "-" && after == "-" && frees == "0" &&
+            res == s!"s{String.ofList (Nat.toDigits 16 (box n))}" then none
+        else some s!"{what}: expected the argument, got {res} {after} {frees}"
+      else match rc.toInt? with
+        | none => some s!"{what}: bad count"
+        | some r =>
+          if decide (SmallNat n) then
+            if res != s!"s{String.ofList (Nat.toDigits 16 (box n))}" then
+              some s!"{what}: returned {res}, expected the box of {n}"
+            else checkDropAfter what r after <|>
+              (if frees == (if after == "F" then "1" else "0") then none
+               else some s!"{what}: {frees} frees")
+          else checkOwnSame what (bigNatBytes n) r res after frees
+  | "dec" =>
+    match (if x == "-" then some [] else hexBytes x), rc.toInt? with
+    | some bs, some r =>
+      checkDropAfter what r after <|>
+      match decimalLitValue bs with
+      | none =>
+        if res != "s1" then some s!"{what}: returned {res}, expected none"
+        else if frees != (if after == "F" then "1" else "0") then some s!"{what}: {frees} frees"
+        else none
+      | some n =>
+        match (res.drop 1).toString.splitOn ":", res.startsWith "c" with
+        | a :: cb :: field, true => Id.run do
+          let fres := ":".intercalate field
+          let (some a, some cb) := (hexVal a, hexBytes cb) | return some s!"{what}: bad result {res}"
+          let w := if fres.startsWith "s" then hexVal (fres.drop 1).toString
+            else ((fres.drop 1).toString.splitOn ":").head?.bind hexVal
+          let some w := w | return some s!"{what}: bad field {fres}"
+          unless decide (ObjAt (readerAt a cb) a (ctorObj 1 [w])) do
+            return some s!"{what}: the result is not the constructor some {w}"
+          -- a big field's block (its extent, from its capacity) is apart
+          -- from the constructor's
+          if let [_, fb, _] := (fres.drop 1).toString.splitOn ":" then
+            if let some fb := hexBytes fb then
+              let fo : Obj := (⟨1, 0, 1, Layout.tagScalarArray⟩,
+                .sarray (ofLeBytes ((fb.drop 16).take 8)) (fb.drop 24))
+              let ext := Obj.extent fo
+              unless a + 16 ≤ w || w + ext ≤ a do
+                return some s!"{what}: the constructor at {a} overlaps its field at {w}"
+          return checkNumRes what (decide (SmallNat n)) (box n) (bigNatBytes n) false false fres []
+        | _, _ => some s!"{what}: expected some, got {res}"
+    | _, _ => some s!"{what}: bad argument or count"
+  | _ => some s!"{what}: unknown operation"
+
 /-- The failure a line shows, if any. -/
 def checkLine (line : String) : Option String :=
   match line.splitOn " " with
@@ -1005,6 +1252,7 @@ def checkLine (line : String) : Option String :=
     | some ar, some nf, some rc, some n => checkApply via code ar nf rc n calls frees fixrc frc res
     | _, _, _, _ => some s!"bad apply line {line}"
   | ["num", t, op, x, y, res, ops, frees] => checkNum t op x y res ops frees
+  | ["own", op, x, rc, res, after, frees] => checkOwn op x rc res after frees
   | ["thunk", via, code, trc, crc, calls, frees, val, clo, ret, trc', crc', vrc, again, inside, own] =>
     match trc.toInt?, crc.toInt? with
     | some trc, some crc => checkThunk via code trc crc calls frees val clo ret trc' crc' vrc again inside own
@@ -1157,7 +1405,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
-      ("thunk", 24), ("thunkmt", 1), ("iowait", 12)] do
+      ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -1207,6 +1455,31 @@ def coverage (lines : List String) : List String := Id.run do
       "num n gcd 184467440737095516160 110680464442257309696 m", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 ",
       "iowait s 2 - ", "iowait t 2 1 ", "iowait t 3 2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- `LeanObjectModel.BigNumMore`: each entry point, a word product past
+  -- the small range, a zero divisor, the modular power's three paths, a
+  -- big hash, the scalar `Int` divisor of `-2^31`, the owned conversions'
+  -- three outcomes (a freed and a kept operand, the operand itself), and
+  -- the decimal literal's paths (none, at most 19 digits boxed and big,
+  -- more digits big and boxed, the 4000-digit literal)
+  for p in ["num n omul 18446744073709551615 18446744073709551615 m", "num n divx ", "num n bdivx ",
+      "num n bdivx 340282366920938463463374607431768211456 0 s1 ", "num i divx -2147483648 -1 m",
+      "num i bdivx ", "num n powmod 5 64:0 m", "num n powmod 5 3:1 s1 ", "num n powmod 5 3:7 s",
+      "num n powmod 1267650600228229401496703205381 18446744073709551616:1267650600228229401496703205381 ",
+      "num n log2 ", "num n tz 55340232221128654848 ", "num i tz -6 ", "num n size 18446744073709551616 - w10 ",
+      "num n hash ", "num n bhash ", "num i nonneg ", "num i bnonneg -1267650600228229401496703205381 - b0 ",
+      "num i btoint 18446744073709551615 - m", "num i bint -2147483648 - ", "num i inttoint ",
+      "own toint 2147483648 - m", "own toint 9223372036854775808 1 m", "own btonat 9223372036854775807 1 s",
+      "own btonat 9223372036854775807 2 s", "own tonat 18446744073709551616 2 m", "own tonat 5 - s",
+      "own dec 313261 1 s1 F ", "own dec - 1 c", "own dec 39323233333732303336383534373735383038 1 c",
+      "own dec 3138343436373434303733373039353531363135 2 c",
+      "own dec 3030303030303030303030303030303030303030303035 1 c"] do
+    unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- a literal past 2000 digits, the `_` not counted (`Big.ofDigitsDC`'s path)
+  unless lines.any fun l => l.startsWith "own dec " &&
+      match hexBytes (((l.splitOn " ")[2]?).getD "") with
+      | some bs => (decimalLitValue bs).isSome && (bs.filter fun c => decide (IsDigit c)).length > 2000
+      | none => false do
+    bad := bad ++ ["no own dec record past 2000 digits"]
   -- the decimal paths' thresholds, by the inputs themselves: the parser's
   -- split past 1024 digits (unsigned, and signed after the `-`), the
   -- formatter's `decimalPows`/`chunksRec` path from 160 limbs

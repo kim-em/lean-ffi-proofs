@@ -28,6 +28,7 @@ public import LeanObjectModel.Mono
 public import LeanObjectModel.ResultFacts
 public import LeanObjectModel.BigNum
 public import LeanObjectModel.BigNumOps
+public import LeanObjectModel.BigNumMore
 public import LeanObjectModel.Force
 public import LeanObjectModel.Closure
 public import LeanObjectModel.Interference

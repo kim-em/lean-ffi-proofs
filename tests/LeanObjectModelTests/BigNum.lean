@@ -75,4 +75,111 @@ theorem lt_correct {V V' : AllocView} {rd rd' : ByteReader} {a1 a2 m n : Nat} {b
     (h : NatDecLt a1 a2 V rd (.ok (b, V', rd'))) : b = decide (m < n) ∧ V' = V ∧ rd' = rd :=
   natDecLt_correct h1 h2 h
 
+/-! ## The owned conversions' domains (`LeanObjectModel.BigNumMore`) -/
+
+/-- An owned one-object view: `o` at 0x40, an allocator-backed block of
+its extent, with the count `o` has. -/
+def ownedView (o : Obj) : AllocView := ⟨LeanHeap.ofList [(0x40, o)], [], [(0x40, o.extent)]⟩
+
+/-- The view's counts are sound for one reference held by the caller,
+when `o` refers to nothing and its count is 1 or 2. -/
+theorem ownedView_sound (o : Obj) (hr : o.2.refs = []) (hc : o.1.rc = 1 ∨ o.1.rc = 2) :
+    RCSoundMT (ownedView o).heap (single 0x40) := by
+  refine ⟨[0x40], ⟨by simp, fun a ha => ?_⟩, fun a o' n ha hn => ?_⟩
+  · simp only [ownedView, LeanHeap.ofList, List.lookup] at ha
+    split at ha
+    · rename_i h; simp at h; simp [h]
+    · simp at ha
+  · simp only [ownedView, LeanHeap.ofList, List.lookup] at ha
+    split at ha
+    · rename_i h
+      simp only [beq_iff_eq] at h; subst h; cases ha
+      have he : edgesFrom (LeanHeap.ofList [(0x40, o)]) [0x40] 0x40 = 0 := by
+        simp [edgesFrom, LeanHeap.ofList, hr]
+      simp only [ownedView, he, single_self, Nat.zero_add]
+      rcases hc with h | h <;> rw [h] at hn <;> simp [rcKind, RcKind.logical] at hn <;> omega
+    · simp at ha
+
+/-- `DropPre` holds of the caller's one owned reference to 0x40 in an
+owned view. -/
+theorem ownedView_dropPre (o : Obj) (hr : o.2.refs = []) (hc : o.1.rc = 1 ∨ o.1.rc = 2)
+    (ht : ∀ size fs, o.2 ≠ .sealed .task size fs) :
+    DropPre (single 0x40) (single 0x40) 0x40 (ownedView o) := by
+  have h40 : (ownedView o).heap 0x40 = some o := by simp [ownedView, LeanHeap.ofList]
+  refine ⟨⟨ownedView_sound o hr hc, fun _ => Nat.le_refl _, by simp [single]⟩,
+    by simp [LeanHeap.Live, h40], fun c hc' o' ho' _ => ?_⟩
+  have := Reachable.eq_of_leaf h40 hr hc'
+  subst this
+  rw [h40] at ho'; cases ho'
+  refine ⟨?_, by unfold Packable; decide, ht⟩
+  unfold AllocBacked
+  split <;> simp [ownedView]
+
+/-- The big `Int` `2 ^ 64`, a `ByteArray` of its sixteen bytes at count 1. -/
+def int64Obj : Obj := bigObj 1 16 (bigIntBytes (2 ^ 64))
+
+/-- `lean_big_int_to_nat`'s domain is not empty: `2 ^ 64`, owned. -/
+theorem bigIntToNatPre_dom : BigIntToNatPre (single 0x40) (single 0x40) 0x40 (ownedView int64Obj) :=
+  ⟨⟨2 ^ 64, by decide, by decide, fun h => absurd h (by decide)⟩, by decide,
+    (ownedView_dropPre _ (by simp [int64Obj, bigObj, ObjBody.refs, ObjBody.fields])
+      (.inl rfl) (by simp [int64Obj, bigObj])).1⟩
+
+/-- A big `Int` whose value, `2 ^ 40`, is a small `Nat`. -/
+def int40Obj : Obj := bigObj 1 8 (bigIntBytes (2 ^ 40))
+
+/-- The domain's dropping path is not empty either: `2 ^ 40`, owned. -/
+theorem bigIntToNatPre_dom_small :
+    BigIntToNatPre (single 0x40) (single 0x40) 0x40 (ownedView int40Obj) :=
+  have hd := ownedView_dropPre _ (by simp [int40Obj, bigObj, ObjBody.refs, ObjBody.fields])
+    (.inl rfl) (by simp [int40Obj, bigObj])
+  ⟨⟨2 ^ 40, by decide, by decide, fun _ => hd⟩, by decide, hd.1⟩
+
+/-- Its contract has a return there: `2 ^ 64` itself, a big `Nat`. -/
+theorem bigIntToNat_satisfiable (rd : ByteReader) :
+    BigIntToNat 0x40 (ownedView int64Obj) rd (.ok (0x40, ownedView int64Obj, rd)) ∧
+      IsNat (ownedView int64Obj).heap 0x40 (2 ^ 64) :=
+  ⟨⟨2 ^ 64, by decide, by simp only [show ¬ SmallNat (2 ^ 64 : Int).toNat by decide, ite_false]⟩,
+    by decide⟩
+
+/-- The string `"1_2"`, at count `rc`. -/
+def litObj (rc : Int) : Obj := (⟨rc, 0, 0, Layout.tagString⟩, .string 4 3 "1_2".toUTF8.data.toList)
+
+/-- `lean_decode_decimal_lit`'s domain is not empty: `"1_2"`, owned. -/
+theorem decodeDecimalLitPre_dom :
+    DecodeDecimalLitPre (single 0x40) (single 0x40) 0x40 (ownedView (litObj 2)) :=
+  ⟨⟨"1_2", ⟨by decide, ⟨2, 0, 0, Layout.tagString⟩, 4, by
+    simp only [ownedView, LeanHeap.ofList, List.lookup, litObj]; decide, rfl⟩, by decide, by decide⟩,
+    ownedView_dropPre _ (by simp [litObj, ObjBody.refs, ObjBody.fields]) (.inr rfl)
+      (by simp [litObj])⟩
+
+-- the literal's value, its underscores dropped; other bytes give `none`
+#guard decimalLitValue "1_2".toUTF8.data.toList = some 12
+#guard decimalLitValue "__".toUTF8.data.toList = some 0
+#guard decimalLitValue "".toUTF8.data.toList = some 0
+#guard decimalLitValue "0x1".toUTF8.data.toList = none
+#guard decimalLitValue "1 2".toUTF8.data.toList = none
+
+/-- A literal's call that drops a shared string: its count 2 becomes 1,
+and the result is `some 12`, whose box the contract's `NatResult` gives
+before a fresh constructor. Here: the contract's drop has a return. -/
+theorem decodeDecimalLit_drop (rd : ByteReader) :
+    ∃ V₁ rd₁, DecRef 0x40 (ownedView (litObj 2)) rd (.ok (V₁, rd₁)) := by
+  obtain ⟨rd₁, hw, hb⟩ := writeRc_exists rd 0x40 1
+  exact ⟨_, rd₁, litObj 2, rfl, by
+    simp only [litObj, show decRef 2 = some 1 by decide, show ((1 : Int) = 2) = False by decide,
+      ite_false]
+    exact ⟨litObj 2, rfl, rfl, hw, hb⟩⟩
+
+/-- `lean_nat_mul` on two big values is correct. -/
+example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+    (h2 : IsNat V.heap a2 n2) (h : NatMul E a1 a2 V rd (.ok (r, V', rd'))) :
+    IsNat V'.heap r (n1 * n2) :=
+  (natMul_correct hV hS h1 h2 h).2.1
+
+-- the transcribed hash: one digit is itself, two are mixed
+#guard bigHash (2 ^ 63) = 2 ^ 63
+#guard bigHash (2 ^ 64 + 5) = mixHash64 5 1
+#guard bigDigits (2 ^ 128 + 2 ^ 64 * 3 + 7) = [7, 3, 1]
+
 end LeanObjectModelTests

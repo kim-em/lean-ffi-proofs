@@ -675,6 +675,42 @@ mutate("tgetframe", "tget t 1 ", field(9, lambda p: "0"))
 def imp(l):
     p = l.split(" "); p[3] = p[3][:-16] + "0820000000000000"; p[7] = p[3]; return " ".join(p)
 mutate("taskimp", "taskget s 1 ", imp)
+# LeanObjectModel.BigNumMore: a digit of an overflowing word product, an
+# exact quotient that is not the floor (12 / 5), a zero divisor's
+# quotient with a free, an Int quotient rounded down (-12 / 5 is -2),
+# modular powers with a wrong value (a modulus of 7, of 0), a bit length,
+# trailing zeros (of 3 * 2^64, of -6), a size, a small hash, a sign, a
+# conversion's digit, lean_int_to_int's word
+mutate("omuldigit", "num n omul 18446744073709551615 18446744073709551615 ",
+       field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("divxfloor", "num n divx 12 5 ", field(5, lambda p: "s7"))
+mutate("divxfree", "num n bdivx 340282366920938463463374607431768211456 0 ", field(7, lambda p: "1"))
+mutate("idivx", "num i divx -12 6 ", field(5, lambda p: "s5"))
+mutate("powmod7", "num n powmod 5 3:7 ", field(5, lambda p: "s3"))
+mutate("powmod0", "num n powmod 5 64:0 ", field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("log2", "num n log2 1267650600228229401496703205381 ", field(5, lambda p: "s3"))
+mutate("tzbig", "num n tz 55340232221128654848 ", field(5, lambda p: "s83"))
+mutate("tzint", "num i tz -6 ", field(5, lambda p: "s1"))
+mutate("sizebig", "num n size 18446744073709551616 ", field(5, lambda p: "w8"))
+mutate("hashsmall", "num n hash 5 ", field(5, lambda p: "w6"))
+mutate("nonneg", "num i bnonneg -1267650600228229401496703205381 ", field(5, lambda p: "b1"))
+mutate("btoint", "num i btoint 18446744073709551615 ", field(5, res(lambda a, bs, k: (a, flip(bs), k))))
+mutate("inttoint", "num i inttoint -1 ", field(5, lambda p: "s1"))
+# the owned conversions: a big Nat's Int with its count moved, a small
+# Int's Nat not dropped, a last reference not freed, a fresh Int where
+# the operand is returned, and the decimal literal's string kept, a
+# non-literal's none for a literal, and a literal's value claimed by
+# another constructor field
+mutate("tointrc", "own toint 9223372036854775808 1 ", field(5, lambda p: "2"))
+mutate("tonatdrop", "own btonat 9223372036854775807 2 ", field(5, lambda p: "2"))
+mutate("tonatfree", "own btonat 9223372036854775807 1 ", field(5, lambda p: "1"))
+mutate("tonatnew", "own tonat 18446744073709551616 2 ", field(4, lambda p: p.replace(":a0", ":new")))
+mutate("deckeep", "own dec 30 2 ", field(5, lambda p: "2"))
+mutate("decnone", "own dec 313261 2 ", field(2, lambda p: "313233"))
+def decfield(p):
+    a, cb, f = p.split(":", 2)
+    return ":".join([a, cb[:16] + "d307" + cb[20:], "s7d3"])
+mutate("decfield", "own dec 315f303030 2 ", field(4, decfield))
 PY
 # (the sticky-band mutations delete or rewrite the records the sticky
 # coverage checks require, and cstrshort and decshort delete the long numerals':
@@ -690,7 +726,8 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
     thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore \
     gcdwrongshare thunkmtinc gcdwrongvalue cstrshort gcdaliasvalue \
-    decshort; do
+    decshort omuldigit divxfloor divxfree idivx powmod7 powmod0 log2 tzbig tzint sizebig hashsmall \
+    nonneg btoint inttoint tointrc tonatdrop tonatfree tonatnew deckeep decnone decfield; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -698,8 +735,10 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
   # check (which a result-word prefix could satisfy), unless it removes
   # the records coverage requires
   case " $coverage_only " in *" $m "*) continue ;; esac
+  # (not grep -q: under pipefail its early exit can fail the pipeline
+  # through grep -v's SIGPIPE on a long report)
   if ! grep -v -e '^contractcheck: no record starting ' -e '^contractcheck: only [0-9]* ' <<<"$out" |
-      grep -q '^contractcheck: '; then
+      grep '^contractcheck: ' >/dev/null; then
     echo "contracts self-test: the $m mutation was reported only by coverage"; exit 1
   fi
 done
@@ -767,6 +806,24 @@ env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sh" > "$work/contracts-sh.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-sh.txt" && { echo "contracts self-test: the sharing mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-sh.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a product that is its operand was not reported"; exit 1
+fi
+# lean_nat_big_hash with a result bit flipped, and lean_decode_decimal_lit
+# returning a small literal's value one more, must be reported.
+for m in HASH DECODE; do
+  "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
+  "$tc/bin/leanc" "$work/contracts-$m.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-$m"
+  env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-$m" > "$work/contracts-$m.txt"
+  cmp -s "$work/contracts.txt" "$work/contracts-$m.txt" && { echo "contracts self-test: the $m mutation changed nothing"; exit 1; }
+  if .lake/build/bin/contractcheck "$work/contracts-$m.txt" >/dev/null 2>&1; then
+    echo "contracts self-test: the $m mutation was not reported"; exit 1
+  fi
+done
+# lean_decode_decimal_lit changing a byte of a string that survives
+# (count 2) must fail the run.
+"$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OWNBYTE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ob.o"
+"$tc/bin/leanc" "$work/contracts-ob.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts-ob"
+if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ob" > "$work/contracts-ob.txt" 2>/dev/null; then
+  echo "contracts self-test: a changed owned operand was not reported"; exit 1
 fi
 # A big-number call that changes its borrowed operand's bytes
 # (lean_nat_big_to_decimal flipping a digit byte) must fail the run.
