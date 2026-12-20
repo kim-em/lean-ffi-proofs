@@ -155,7 +155,7 @@ theorem copied : GlobalCount (.ofList l₁') (heldOf [(0x100, 1), (0x200, 1)])
 example : RCSoundMT ((LeanHeap.ofList l₁').erase 0x200)
     (fun c => heldOf [(0x100, 1), (0x200, 1)] c - if c = 0x200 then 1 else 0) := by
   have h := copied.freeDirect (p := 0x200) (op := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300]))
-    rfl (by decide) (by decide) (by decide) (fun c => by
+    rfl rfl (by decide) (by decide) (fun c => by
       have hr : (ObjBody.array 1 [0x300]).refs = [0x300] := by decide
       show List.count (InFlight.stale 0x200 c) [.stale 0x200 0x300] =
         List.count c (ObjBody.array 1 [0x300]).refs
@@ -201,7 +201,7 @@ are sound. -/
 example : RCSoundMT ((((LeanHeap.ofList l₂)).setRc 0x300 1).erase 0x100) (heldOf hl₂) := by
   -- the drop of the edge `P → c`: `stale`, with the decrement pending
   have h₁ := deleting.releaseEdge (p := 0x100) (c := 0x300)
-    (op := (⟨0, 0, 1, 0⟩, .ctor [0x300] [])) rfl (by decide) (.decPending 0x300) rfl rfl rfl
+    (op := (⟨0, 0, 1, 0⟩, .ctor [0x300] [])) rfl (by decide) (.decPending 0x300) (.inl rfl)
   -- the decrement commits: 2 → 1
   have h₂ := h₁.commitDec (o := (⟨2, 8, 0, 0⟩, .ctor [] [])) (r := 1) (m := 1) rfl
     (by decide) (by decide)

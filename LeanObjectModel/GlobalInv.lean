@@ -47,7 +47,10 @@ deleted have a state of their own, deletion in progress.
 
 The heap is the abstract one (`LeanHeap`): during an operation, an
 object's body lists the references written so far (a fresh array's
-initialized slots), not the bytes `m_size` covers, so the invariant is
+initialized slots), not the bytes `m_size` covers: an array slot
+enters the view when it is written and leaves it when the logical size
+shrinks past it (`lean_array_pop` drops the last element and leaves the
+pointer's bytes in place), so the invariant is
 about the abstract count view, not preservation of the byte-level
 `AllocView.WF` mid-operation.
 
@@ -938,9 +941,11 @@ theorem GlobalCount.dropUnread (h : GlobalCount H held (x :: L) D)
 
 /-- `commitInc` at the value the runtime writes to a multi-threaded
 count: `lean_inc_ref_n`'s `fetch_sub` of `k`, kept strictly above
-`LEAN_RC_STUCK_ST` by the headroom bound. -/
+`LEAN_RC_STUCK_ST` by the headroom bound, for one chunk (at most
+`LEAN_RC_INC_MAX`: a larger increment is several chunks, each checked). -/
 theorem GlobalCount.commitInc_mt (h : GlobalCount H held (L ++ List.replicate k (.incPending a)) D)
-    {o : Obj} (ho : H a = some o) (hrc : o.1.rc < 0) (hk : Layout.rcStuckSt < o.1.rc - k) :
+    {o : Obj} (ho : H a = some o) (hrc : o.1.rc < 0) (hk : Layout.rcStuckSt < o.1.rc - k)
+    (_hchunk : k ≤ Layout.rcIncMax) :
     GlobalCount (H.setRc a (o.1.rc - k)) held L D :=
   h.commitInc ho (m := (-o.1.rc).toNat) (rawCount_neg hrc (by omega)) fun m' hm' => by
     rw [rawCount_neg (by omega) hk] at hm'
@@ -984,8 +989,11 @@ theorem GlobalCount.inc (h : GlobalCount H held L D) {a : Nat} {o : Obj} (ho : H
 says so: a drop that passed its check, its decrement pending
 (`decPending`), or one skipped at a sticky count (`skippedDrop`). -/
 theorem GlobalCount.release (h : GlobalCount H held L D) {a : Nat} (ha : 1 ≤ held a)
-    (x : InFlight) (hxt : x.target = a) (hxw : x.weight = 1) (hxs : x.src = none) :
+    (x : InFlight) (hx : x = .decPending a ∨ x = .skippedDrop a) :
     GlobalCount H (fun c => held c - if c = a then 1 else 0) (x :: L) D := by
+  have hxt : x.target = a := by rcases hx with rfl | rfl <;> rfl
+  have hxw : x.weight = 1 := by rcases hx with rfl | rfl <;> rfl
+  have hxs : x.src = none := by rcases hx with rfl | rfl <;> rfl
   refine h.ledger (fun c => ?_) (fun c _ hU => ?_) (fun src c => ?_)
   · rw [ledgerAt_cons]
     by_cases hca : c = a
@@ -1000,8 +1008,9 @@ theorem GlobalCount.release (h : GlobalCount H held L D) {a : Nat} (ha : 1 ≤ h
 /-- A pending decrement commits on an object not being deleted, leaving
 it alive: the `decPending` entry goes and the raw count drops by one
 (`lean_dec_ref_cold`'s atomic add to a multi-threaded count, or the
-owning thread's store to a single-threaded one, `rawCount_dec_st`,
-`rawCount_dec_mt`). -/
+owning thread's store to a single-threaded one). The written count `r`
+is the caller's to establish; `GlobalCount.commitDec_mt` and
+`GlobalCount.commitDec_st` fix it to the runtime's. -/
 theorem GlobalCount.commitDec (h : GlobalCount H held (.decPending a :: L) D) {o : Obj}
     (ho : H a = some o) {r : Int} {m : Nat}
     (hm : rawCount o.1.rc = some (m + 1)) (hr : rawCount r = some m) :
@@ -1027,6 +1036,24 @@ theorem rawCount_dec_mt {rc : Int} {m : Nat} (h : rawCount rc = some (m + 1)) (h
   rcases rawCount_some h with ⟨h1, -⟩ | ⟨-, h1, h2⟩
   · omega
   · rw [rawCount_neg (by omega) (by omega)]; congr 1; omega
+
+/-- `commitDec` at the value the runtime writes: the atomic add of 1 to
+a multi-threaded count (`lean_dec_ref_cold`), which keeps its sign. -/
+theorem GlobalCount.commitDec_mt (h : GlobalCount H held (.decPending a :: L) D) {o : Obj}
+    (ho : H a = some o) (hrc : o.1.rc < -1) (hst : Layout.rcStuckSt < o.1.rc) :
+    GlobalCount (H.setRc a (o.1.rc + 1)) held L D :=
+  h.commitDec ho (m := (-o.1.rc).toNat - 1)
+    (by rw [rawCount_neg (by omega) hst]; congr 1; omega)
+    (by rw [rawCount_neg (by omega) (by omega)]; congr 1; omega)
+
+/-- `commitDec` at the value the owning thread writes to a
+single-threaded count above 1 (`lean_dec_ref`'s `m_rc--`). -/
+theorem GlobalCount.commitDec_st (h : GlobalCount H held (.decPending a :: L) D) {o : Obj}
+    (ho : H a = some o) (hrc : 1 < o.1.rc) :
+    GlobalCount (H.setRc a (o.1.rc - 1)) held L D :=
+  h.commitDec ho (m := o.1.rc.toNat - 1)
+    (by rw [rawCount_pos (by omega)]; congr 1; omega)
+    (by rw [rawCount_pos (by omega)]; congr 1; omega)
 
 /-- A pending decrement commits on an object whose raw count is 1, when
 no thread holds it and every other entry about it is `stale`. These
@@ -1093,8 +1120,11 @@ edge from `p` to `c` becomes `stale`, and the drop is pending
 the object is freed. -/
 theorem GlobalCount.releaseEdge (h : GlobalCount H held L D) {p c : Nat} {op : Obj}
     (hp : H p = some op) (hlt : L.count (.stale p c) < op.2.refs.count c)
-    (x : InFlight) (hxt : x.target = c) (hxw : x.weight = 1) (hxs : x.src = none) :
+    (x : InFlight) (hx : x = .decPending c ∨ x = .skippedDrop c) :
     GlobalCount H held (x :: .stale p c :: L) D := by
+  have hxt : x.target = c := by rcases hx with rfl | rfl <;> rfl
+  have hxw : x.weight = 1 := by rcases hx with rfl | rfl <;> rfl
+  have hxs : x.src = none := by rcases hx with rfl | rfl <;> rfl
   have hst := h.stale_le
   refine h.ledger (fun d => ?_) (fun d _ hU => ?_) (fun src d => ?_)
   · rw [ledgerAt_cons, ledgerAt_cons, hxt, hxw]
@@ -1414,7 +1444,11 @@ theorem GlobalCount.alloc (h : GlobalCount H held L D) {p : Nat} (hp : H p = non
     · simp only [LeanHeap.set, hs, ite_false]; exact hst src c
 
 /-- An object being deleted is freed once the drops of all its edges are
-done (each is a `stale` entry, which goes with it). `stale` entries
+done (each is a `stale` entry, which goes with it). That the deletion
+loop has finished each drop (`lean_del_core`'s `dec` returns before the
+parent is freed) is a runtime ordering premise: `hst` says only that the
+parent no longer owns the edges, and a drop still pending stays as its
+`decPending` entry. `stale` entries
 about it may stay: edges to it from objects whose own deletion is in
 progress, which go with those objects. -/
 theorem GlobalCount.free (h : GlobalCount H held L D) {p : Nat} (hpD : p ∈ D) {op : Obj}
@@ -1476,12 +1510,13 @@ source of `lean_copy_expand_array`, after `copyStale` of each element):
 the reference is consumed and the object freed in one step, with its
 `stale` entries. It is `release`, `commitDec_final` and `free` composed. -/
 theorem GlobalCount.freeDirect (h : GlobalCount H held L D) {p : Nat} {op : Obj}
-    (hp : H p = some op) (hm : rawCount op.1.rc = some 1) (hheld : held p = 1)
+    (hp : H p = some op) (hrc : op.1.rc = 1) (hheld : held p = 1)
     (hs : ∀ x ∈ L, x.target = p → x.src.isSome)
     (hst : ∀ c, L.count (.stale p c) = op.2.refs.count c) :
     GlobalCount (H.erase p) (fun c => held c - if c = p then 1 else 0)
       (L.filter fun x => x.src ≠ some p) D := by
-  have h₁ := h.release (a := p) (by omega) (.decPending p) rfl rfl rfl
+  have hm : rawCount op.1.rc = some 1 := by rw [hrc]; decide
+  have h₁ := h.release (a := p) (by omega) (.decPending p) (.inl rfl)
   have h₂ := h₁.commitDec_final hp hm (by simp [hheld]) hs op.1.rc
   rw [LeanHeap.setRc_self hp] at h₂
   have h₃ := h₂.free (p := p) List.mem_cons_self hp hst
