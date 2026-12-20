@@ -8,8 +8,11 @@ the C fixtures, and the `bridge/` drafts) now lives in
 kim-em/lean-c-ffi-proofs, which depends on this repository. This
 repository has no C dependency, and CI checks that its Lake manifest
 lists no packages. The sections of this plan that were about `c` have
-moved there; each place they stood says so, and the full pre-split plan
-is this file at commit 653b64a.
+moved there; each place they stood says so. Until kim-em/lean-c-ffi-proofs
+publishes its own plan, status and trust document, the moved text is in
+the pre-split copies of this repository's files at commit 653b64a:
+<https://github.com/kim-em/lean-object-model/blob/653b64a/PLAN.md>,
+`STATUS.md` and `docs/TRUST.md`.
 
 ## Goal
 
@@ -150,7 +153,7 @@ runtime contracts.
 | `Encodes`: the runtime builds objects as the heap model says | layouts proved from `lean.h`'s AST (in kim-em/lean-c-ffi-proofs); fixtures against the runtime's objects (load-bearing at that repository's `clang` level) |
 | `LeanRepr` instances for core types | fixtures: values built by Lean code, by the runtime and by compaction |
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
-| the runtime-function contracts (about ten, *The runtime contracts, by function*) | fixtures per allocator path; the RC model in Lean's tests |
+| the runtime-function contracts (about ten, *Runtime contracts*) | fixtures per allocator path; the RC model in Lean's tests |
 | no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself); and state an entry reads that another thread initialised reaches it through a happens-before edge (safe publication), and conflicting accesses of calls on different threads (two write-only calls to one private `static` included) are ordered by happens-before, in a multithreaded host with only sequential certificates too, at both levels | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
 | from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger, which milestone 4 defines with its entry cases (a sequential call can begin with another thread paused mid-transfer) and milestone 5 proves preserved by interference, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a fully frozen MT count (`LEAN_RC_STICKY`, not a snapshot inside the drop band, which a drop that passed its check can move back out of) is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which do not show that the separately built runtime starts with the right ledger or bounds pending adjustments; stated in `docs/TRUST.md` until a runtime proof discharges it |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which supply atomic operations and a refinement theorem but no proof that the separately built runtime's threads keep this discipline; stated in `docs/TRUST.md` until a runtime proof discharges it |
@@ -281,7 +284,7 @@ This is the package that was `core`.
   `asm_extern`'s own predicates (`leanByteArray`, `leanString`, in
   `AsmExtern/ABI/Object.lean`) live in `asm_extern`, which requires
   this package, so that it never depends on Kraken.
-- **The runtime contracts, by function** (from `c`'s *Runtime
+- **Runtime contracts**, by function (from `c`'s *Runtime
   contracts*; their instantiation as `LeanEnv.contracts`, a contract
   library for `lean.h`'s `LEAN_EXPORT` declarations checked against
   them, moved to kim-em/lean-c-ffi-proofs):

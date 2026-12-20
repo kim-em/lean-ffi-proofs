@@ -4,7 +4,9 @@ PLAN.md, *The trust story*, gives the design. This file lists each
 trusted definition that exists so far, with its evidence. The C side's
 trusted inputs (the frozen units, the header lock, the frozen `lean.h`
 and the statement's definitions) are listed in kim-em/lean-c-ffi-proofs's
-trust document; they moved there with the `c` package. Changes to this
+trust document; they moved there with the `c` package. Until that
+repository publishes it, they are in this file's pre-split copy, at
+commit 653b64a. Changes to this
 file, and to the definitions it lists, wait for the human
 (`needs-human-review`).
 
