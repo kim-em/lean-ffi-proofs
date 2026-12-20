@@ -6,12 +6,16 @@
 # cannot list or scan the sources.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
-listing=$(git ls-files --cached --others --exclude-standard '*.lean') || { echo "audit: cannot list the sources"; exit 2; }
+# NUL-delimited, so that paths are literal (no `core.quotePath` quoting).
+git ls-files -z --cached --others --exclude-standard '*.lean' > /dev/null ||
+  { echo "audit: cannot list the sources"; exit 2; }
 # The package's sources, outside the audit probe (the untrusted
 # `deriving LeanRepr` handler in derive/ included); the checking tools in
 # tools/ get the header check only.
-mapfile -t files < <(grep -v '^probe/' <<<"$listing" | grep -v '^tools/' | sort -u)
-mapfile -t tools < <(grep -E '^tools/' <<<"$listing" | sort -u)
+mapfile -d '' -t files < <(git ls-files -z --cached --others --exclude-standard '*.lean' |
+  grep -zv '^probe/' | grep -zv '^tools/' | sort -zu)
+mapfile -d '' -t tools < <(git ls-files -z --cached --others --exclude-standard '*.lean' |
+  grep -zE '^tools/' | sort -zu)
 [ "${#files[@]}" -gt 0 ] || { echo "audit: no Lean sources found"; exit 2; }
 python3 -I scripts/audit_source.py "${files[@]}"
 if [ "${#tools[@]}" -gt 0 ]; then python3 -I scripts/audit_source.py --header-only "${tools[@]}"; fi
