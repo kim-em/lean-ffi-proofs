@@ -788,6 +788,14 @@ mutate("markfree", "mark mt c.1.0.n1,c.-3.0.n2,", field(3, lambda p: p.replace("
 # and malformed records: a field on a byte array, an untagged scalar
 mutate("markbadfield", "mark mt c.1.0.n1.n2.s5,", field(2, lambda p: p.replace(",s.1.8", ",s.1.8.n9")))
 mutate("markeven", "mark mt c.1.0.n1.n2.s5,", field(2, lambda p: p.replace(".s5,", ".s4,")))
+# drops on graphs lean_mark_mt shared: a survivor's multi-threaded count
+# not decremented, a frozen child's count moved, the root's final
+# multi-threaded drop leaving it unfreed, and a child's count changed by
+# a drop the root survives
+mutate("mtdropsurv", "del dec c.-1.0.n1.n2,c.-1.0,c.-2.0", field(4, lambda p: p.replace("2.-1", "2.-2")))
+mutate("mtdropfrozen", "del dec c.-1.0.n1,c.-1879048192.0", field(4, lambda p: "1.-1879048191"))
+mutate("mtdropfree", "del cold c.-1.0.n1.n2,c.-1.0.n3,a.-1.2.n3,s.-2.8", field(3, lambda p: p.replace("0.-,", "")))
+mutate("mtdroproot", "del dec c.-2.0.n1,c.-1.0", field(4, lambda p: p.replace("1.-1", "1.-2")))
 PY
 # (the sticky-band mutations delete or rewrite the records the sticky
 # coverage checks require, and cstrshort and decshort delete the long numerals':
@@ -807,7 +815,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     nonneg btoint inttoint tointrc tonatdrop tonatfree tonatnew deckeep decnone decfield \
     apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew \
     markstop markfreeze markper marktask markbytes \
-    markfree markbadfield markeven; do
+    markfree markbadfield markeven mtdropsurv mtdropfrozen mtdropfree mtdroproot; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
