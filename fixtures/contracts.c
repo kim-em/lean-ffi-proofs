@@ -340,18 +340,17 @@ static void view_after(uintptr_t r, const uintptr_t *addrs, int n);
 static void view_print(void);
 static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
-/* The object's initialized bytes, for the marking's frame check: the
-   spare capacity of an array, byte array or string is not compared. */
+/* The object's initialized bytes, for the marking's frame check: an
+   array's, byte array's or string's whole extent, its spare capacity
+   included (`mk` fills it). */
 static size_t objsize(char kind, unsigned nf, unsigned cap) {
     switch (kind) {
-    case 'c': return sizeof(lean_ctor_object) + 8 * nf;
-    case 'a': return sizeof(lean_array_object) + 8 * nf;
-    case 's': return sizeof(lean_sarray_object) + (cap < 3 ? cap : 3);
+    case 'c': case 'a': case 's': case 't': return node_extent(kind, nf, cap);
     case 'l': return sizeof(lean_closure_object) + 8 * nf;
     case 'h': return sizeof(lean_thunk_object);
     case 'r': return sizeof(lean_ref_object);
     case 'k': return sizeof(lean_task_object);
-    default: return sizeof(lean_string_object) + 3;
+    default: return 0;
     }
 }
 

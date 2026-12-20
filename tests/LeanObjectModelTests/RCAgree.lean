@@ -212,10 +212,14 @@ def genStep (live : List (Nat × Int)) (ext own : Array Nat) : Gen Step := do
   let (k, rc) ← if !tracked.isEmpty && (← below 4) != 0 then pick tracked else pick live
   let owned := live.filter fun (i, r) => own[i]! > 0 &&
     ((logicalOf r).isSome || tracked.all fun (j, _) => own[j]! == 0)
-  -- one step in 16 a marking, from a node mostly still tracked: one in
-  -- three of them `lean_mark_persistent`
+  -- one step in 16 a marking: one in three of them
+  -- `lean_mark_persistent`, from a node mostly still tracked, the others
+  -- `lean_mark_mt`, mostly from an unshared node, which it marks
   if (← below 16) == 0 then
-    return if (← below 3) == 0 then .markPer k else .markMt k
+    if (← below 3) == 0 then return .markPer k
+    let unshared := live.filter fun (_, r) => isUnshared r
+    if !unshared.isEmpty && (← below 4) != 0 then return .markMt (← pick unshared).1
+    return .markMt k
   match ← below 10 with
   | 0 | 1 | 2 | 3 | 4 =>
     if own[k]! > 0 then return .dec k
@@ -567,8 +571,8 @@ def Coverage.fields (c : Coverage) : List (String × Nat) :=
    ("persistent markings", c.markPers), ("markings of several objects", c.markWalks),
    ("markings stopped at an object they leave", c.markStops),
    ("counts frozen by lean_mark_mt", c.markFreezes),
-   ("mt markings in MarkMtPre's domain", c.markMtDomain),
-   ("persistent markings in MarkPersistentPre's domain", c.markPerDomain),
+   ("mt markings marking in MarkMtPre's domain", c.markMtDomain),
+   ("persistent markings marking in MarkPersistentPre's domain", c.markPerDomain),
    ("steps on a marked object", c.stepsOnMarked)]
 
 /-- The node indices reachable from `todo` along `children`. -/
@@ -691,10 +695,10 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       if ps.marked.any fun c => ((H c).map (·.2.refs)).getD [] |>.any (!ps.marked.contains ·) then
         cov := { cov with markStops := cov.markStops + 1 }
       if st matches .markMt _ then
-        if markMtPreB H S extF a ps.marked then cov := { cov with markMtDomain := cov.markMtDomain + 1 }
+        if !ps.marked.isEmpty && markMtPreB H S extF a ps.marked then cov := { cov with markMtDomain := cov.markMtDomain + 1 }
         if ps.marked.any fun c => ((H' c).map fun p => (logicalOf p.1.rc).isNone).getD false then
           cov := { cov with markFreezes := cov.markFreezes + 1 }
-      else if markPreB H a ps.marked then
+      else if !ps.marked.isEmpty && markPreB H a ps.marked then
         cov := { cov with markPerDomain := cov.markPerDomain + 1 }
       marked := marked.mapIdx fun i b => b || ps.marked.contains (nodeAddr i)
     else if let some e := checkAccounting what live ps.live' extF (arrFn n ext') ps.consumed
@@ -733,9 +737,10 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
         if freed[i]! then none else RCModel.run (some base[i]!) ops1[i]!
       let per := st matches .markPer _
       let MM := leanMarks cur cs.children (if per then (!RCModel.isPersistent ·) else RCModel.isUnshared) k
-      let pM := (List.range n).filter fun i => ps.marked.contains (nodeAddr i)
-      unless pM.mergeSort (· ≤ ·) == MM.mergeSort (· ≤ ·) do
-        errs := errs ++ [s!"lean: {what}: the package marks {pM}, the model {MM}"]
+      -- the package's marked addresses themselves, so that one outside
+      -- the heap shows
+      unless ps.marked.mergeSort (· ≤ ·) == (MM.map nodeAddr).mergeSort (· ≤ ·) do
+        errs := errs ++ [s!"lean: {what}: the package marks {ps.marked.map (· / 4096 - 1)}, the model {MM}"]
       for c in MM do
         let some v := cur[c]! | pure ()
         base := base.set! c (if per then 0 else RCModel.markMtRc v)
