@@ -131,7 +131,8 @@ theorem arr_isArray : IsArray (.ofList arrHeap) 0x40 #[(7 : UInt64)] :=
 /-- The element's box holds `7` at offset 8, in the view. -/
 example : ∃ w, ObjAddrOK w 16 ∧ WordAt arrView (w + Layout.ctorObjsOff) 7 := by
   obtain ⟨ws, hl, -, -, -, hel⟩ := arr_isArray.footprintView_uint64 arrView_ok .self
-  exact ⟨_, hel 0 (by simp [hl]) (by decide)⟩
+  have := hel 0 (by simp [hl]) (by decide)
+  exact ⟨_, this.1, this.2.2⟩
 
 /-- Every heap the view sees holds `#[7]` there, if any `Array UInt64`. -/
 example {H : LeanHeap} {xs : Array UInt64} (hV : EncodesView H (· = 0x40) arrView)

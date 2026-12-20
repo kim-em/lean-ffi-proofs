@@ -474,33 +474,43 @@ theorem BoxedBytes.word_footprintView {w v : Nat} (hV : EncodesView H roots view
   have := h.footprintView hV hw
   simpa [Layout.ctorObjsOff, WordAt] using this
 
+/-- A box's tag byte, 0, is in the view. -/
+theorem BoxedBytes.tag_footprintView {w : Nat} {bs : List UInt8} (hV : EncodesView H roots view)
+    (hw : H.Reaches roots w) (h : BoxedBytes H w bs) : view (w + Layout.offTag) = some 0 := by
+  obtain ⟨-, hdr, hH, ht, -⟩ := h
+  simpa [ht] using hV.ctor_tag hw hH
+
 /-- The full footprint of an `Array UInt64`: `m_size`, the element
-words, and at each the box's payload, the element. -/
+words, and at each the box's tag byte (0) and payload, the element. -/
 theorem IsArray.footprintView_uint64 {xs : Array UInt64} (hV : EncodesView H roots view)
     (hp : H.Reaches roots p) (h : IsArray H p xs) :
     ∃ ws : List Nat, ws.length = xs.size ∧
       ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size) ∧
       WordAt view (p + Layout.offSize) xs.size ∧ WordsAt view (p + Layout.arrayDataOff) ws ∧
       ∀ i (hw : i < ws.length) (hx : i < xs.size),
-        ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat := by
+        ObjAddrOK ws[i] 16 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+          WordAt view (ws[i] + Layout.ctorObjsOff) xs[i].toNat := by
   obtain ⟨ws, hl, hok, hsz, hws, hel⟩ := h.footprintView hV hp
-  exact ⟨ws, hl, hok, hsz, hws, fun i hw hx =>
-    (hel i hw hx).1.word_footprintView hV (hel i hw hx).2⟩
+  refine ⟨ws, hl, hok, hsz, hws, fun i hw hx => ?_⟩
+  have hb := (hel i hw hx).1.word_footprintView hV (hel i hw hx).2
+  exact ⟨hb.1, (hel i hw hx).1.tag_footprintView hV (hel i hw hx).2, hb.2⟩
 
 /-- The full footprint of an `Array Float`: `m_size`, the element
-words, and at each the box's payload, some binary64 encoding of the
-element. -/
+words, and at each the box's tag byte (0) and payload, some binary64
+encoding of the element. -/
 theorem IsArray.footprintView_float {xs : Array Float} (hV : EncodesView H roots view)
     (hp : H.Reaches roots p) (h : IsArray H p xs) :
     ∃ ws : List Nat, ws.length = xs.size ∧
       ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size) ∧
       WordAt view (p + Layout.offSize) xs.size ∧ WordsAt view (p + Layout.arrayDataOff) ws ∧
       ∀ i (hw : i < ws.length) (hx : i < xs.size), ∃ bits : UInt64, Float.ofBits bits = xs[i] ∧
-        ObjAddrOK ws[i] 16 ∧ WordAt view (ws[i] + Layout.ctorObjsOff) bits.toNat := by
+        ObjAddrOK ws[i] 16 ∧ view (ws[i] + Layout.offTag) = some 0 ∧
+          WordAt view (ws[i] + Layout.ctorObjsOff) bits.toNat := by
   obtain ⟨ws, hl, hok, hsz, hws, hel⟩ := h.footprintView hV hp
   refine ⟨ws, hl, hok, hsz, hws, fun i hw hx => ?_⟩
   obtain ⟨⟨bits, hb, hbx⟩, hr⟩ := hel i hw hx
-  exact ⟨bits, hb, hbx.word_footprintView hV hr⟩
+  have hw' := hbx.word_footprintView hV hr
+  exact ⟨bits, hb, hw'.1, hbx.tag_footprintView hV hr, hw'.2⟩
 
 /-! ## Uniqueness
 
@@ -1268,9 +1278,9 @@ and sees, in one heap `H₀`, each element `xs[i]` at its word `ws[i]`
 is a view of a heap holding the array at `p`.
 
 The elements must share one heap: two facts `ws[i] ⇝[view] xs[i]` with
-their own heaps need not be compatible (the tag of a `Sum`'s constructor
-is in no footprint, and two elements' objects may overlap), so no heap
-need hold both. In `H₀`, a shared box is one object. The other
+their own heaps need not be compatible (they may disagree on what no
+footprint holds, such as `m_other`, and two elements' objects may
+overlap), so no heap need hold both. In `H₀`, a shared box is one object. The other
 hypotheses are what the array object adds to `H₀`: each word is a
 tagged scalar below `2 ^ 64` or an object of `H₀`, and the array does
 not overlap the objects reached from the words (`Reachable`, through
