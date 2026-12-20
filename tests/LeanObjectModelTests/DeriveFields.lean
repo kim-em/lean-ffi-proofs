@@ -322,6 +322,28 @@ deriving LeanObjectModel.LeanRepr
 
 example : LeanRepr.Local FrameClash := inferInstance
 
+/-- A field whose type depends on an earlier field, with a
+higher-priority instance at the projection: the lemmas use the
+constructor form, with the representation's instance. -/
+def Family (_ : Nat) : Type := String
+
+instance (n : Nat) : LeanRepr (Family n) := inferInstanceAs (LeanRepr String)
+instance (n : Nat) : LeanReprDec (Family n) := inferInstanceAs (LeanReprDec String)
+
+structure Dep where
+  n : Nat
+  d : Family n
+
+instance (priority := high) {s : Dep} : LeanRepr (Family s.n) where
+  repr _ _ _ := False
+  boxed _ _ _ := False
+
+deriving instance LeanObjectModel.LeanRepr for Dep
+
+example {a : Nat} {b : Family a} (h : p ⇝[view] Dep.mk a b) :
+    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] b) :=
+  Dep.leanField_d h
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function

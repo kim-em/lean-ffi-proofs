@@ -9,8 +9,8 @@ meta import LeanObjectModelDerive
 
 /-! `deriving LeanRepr` in a module that imports only the representation
 vocabulary (`LeanObjectModel.Repr.Derive`): enumerations and wrappers
-derive, and a type of constructor objects, whose generated lemmas need
-`LeanObjectModel.CtorFields`, stops with an error saying so. -/
+derive, and so does a type of constructor objects, without the lemmas,
+which need `LeanObjectModel.CtorFields`. -/
 
 @[expose] public section
 
@@ -26,10 +26,13 @@ structure Pair where
   key : String
   tag : UInt8
 
-/--
-error: deriving LeanRepr: the generated lemmas for `LeanObjectModelTests.DeriveModuleNarrow.Pair` need `LeanObjectModel.CtorFields`, and their statements `LeanObjectModel.PointsTo` publicly; in a module, add `public import LeanObjectModel` (or `public import LeanObjectModel.CtorFields`)
--/
-#guard_msgs in
 deriving instance LeanRepr for Pair
+
+example : LeanReprDec Pair := inferInstance
+
+open Lean in
+run_meta do
+  if (← getEnv).contains `LeanObjectModelTests.DeriveModuleNarrow.Pair.leanTag_mk then
+    throwError "unexpected Pair.leanTag_mk"
 
 end LeanObjectModelTests.DeriveModuleNarrow

@@ -59,7 +59,8 @@ constructor stored as an object (not an enumeration, a wrapper or a
 type that is `lean_box(0)`); for each such constructor (`C` below;
 `[C_]` is the constructor's name, omitted for a structure, whose lemmas
 take `{s : T}` and name its projections, in the tag, address and field
-lemmas, unless one is private or `T` is a class; otherwise, and in
+lemmas, unless one is private, `T` is a class, or a non-`Prop` field's
+type depends on an earlier field; otherwise, and in
 `leanMk`, they take the constructor's arguments):
 
 - `T.leanTag_C`: from `p ⇝[view] C y…`, `view (p + 7) = some tag`;
@@ -89,7 +90,11 @@ lemmas, unless one is private or `T` is a class; otherwise, and in
 And, when they elaborate (otherwise they are dropped, with no error):
 the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
 each non-recursive object field's type to have a `Local` instance and
-each scalar field's `repr` to unfold to a proposition that reads no heap; and, for a structure, `T.leanSet_f` for each object
+each scalar field's `repr` to unfold to a proposition that reads no
+heap (and which, like the update lemmas, takes `[LeanRepr.Local α]` for
+each parameter `α` that a relevant field's type mentions, even where that
+field's own instance does not need it); and, for a structure,
+`T.leanSet_f` for each object
 field `f` no other field's type depends on: overwriting field `f` of an
 unshared object (`Uniq`, `RCSound`, `Ref`) with a word `q` representing
 `v`, other than the object's own address (`q ≠ p`: exclusivity rules out
@@ -100,7 +105,7 @@ Use: in a non-module file, `import LeanObjectModelDerive`; in a module, `public
 import LeanObjectModel` (at least `LeanObjectModel.CtorFields`, which the
 generated lemmas' statements and proofs name) and `meta import
 LeanObjectModelDerive` (the handler runs at compile time only); without
-it, deriving stops with an error saying so. Then `deriving LeanRepr` (or `deriving instance
+it, only the definitions and instances are generated, not the lemmas. Then `deriving LeanRepr` (or `deriving instance
 LeanObjectModel.LeanRepr for T`) adds `LeanRepr` and `LeanReprDec` instances.
 
 This handler is not trusted (`docs/TRUST.md`): the definitions it
@@ -387,7 +392,19 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   -- private (or missing): then, like an inductive's, with the constructor.
   let projs : Array Name := structFields.filterMap (getProjFnForField? env T ·)
   -- (A class's projections take the receiver instance-implicitly.)
-  let useProj := isStruct && !isClass env T && projs.size == structFields.size &&
+  -- (A field whose type depends on an earlier one would get its instance
+  -- found again at the projection, possibly a different one than the
+  -- representation's, found at the constructor's binder.)
+  let dependent ← if isStruct then
+      forallTelescopeReducing (← getConstInfoCtor cs[0]!.name).type fun xs _ => do
+        let fs := xs.extract indVal.numParams xs.size
+        let mut dep := false
+        for i in [0:fs.size] do
+          let ty ← inferType fs[i]!
+          if !(← isProp ty) && (fs.extract 0 i).any (ty.containsFVar ·.fvarId!) then dep := true
+        return dep
+    else pure false
+  let useProj := isStruct && !isClass env T && !dependent && projs.size == structFields.size &&
     !projs.any isPrivateName
   -- The lemmas' names. Each has a preferred name and an index-based
   -- fallback: the preferred one is used unless it is preferred for two
@@ -689,9 +706,9 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   return (req, opt)
 
 /-- The commands for one inductive type: the required and the optional
-commands, and whether the required ones include lemmas (which name
-`LeanObjectModel.CtorFields`). -/
-def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Bool) := do
+commands, and how many of the required ones are definitions and
+instances (the rest are lemmas, which name `LeanObjectModel.CtorFields`). -/
+def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Nat) := do
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -756,7 +773,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Bool) :=
       let localInst ← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
           LeanObjectModel.LeanRepr.Local $tApp :=
         ⟨fun {_ _ x _} hag h => match x, h with | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)
-      return (#[inst, dec], #[localInst], false)
+      return (#[inst, dec], #[localInst], 2)
     let irType ← nameToImpureType T
     -- An enumeration, or a type with one constructor and no relevant fields.
     let enumKind? : Option (TSyntax `term × TSyntax `term) ←
@@ -787,7 +804,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Bool) :=
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
       let localInst ← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
         ⟨fun _ h => h⟩)
-      return (#[cidxDef, inst, dec], #[localInst], false)
+      return (#[cidxDef, inst, dec], #[localInst], 3)
     unless irType == irObject || irType == irTObject do
       throwError "deriving LeanRepr: unexpected IR type {irType} of `{T}`"
     -- Constructor objects.
@@ -821,7 +838,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × Array Command × Bool) :=
     let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp :=
         ⟨LeanObjectModel.decOfBoxed ($decFn), $decFn⟩)
     let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB localB tApp
-    return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt, true)
+    return (#[boxedDef, domDef, decDef, inst, dec] ++ req, opt, 5)
 
 /-- Whether the generated lemmas can be elaborated here: their statements
 name `ValueAt` and the byte-reader vocabulary (which, in a module, must
@@ -846,12 +863,11 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
   withScope (fun sc => { sc with
       attrs := Unhygienic.run `(Parser.Term.attrInstance| expose) :: sc.attrs }) do
     for T in typeNames do
-      let (req, opt, lemmas) ← mkCmds T
-      if lemmas && !(← lemmasVisible) then
-        throwError "deriving LeanRepr: the generated lemmas for `{T}` need \
-          `LeanObjectModel.CtorFields`, and their statements `LeanObjectModel.PointsTo` \
-          publicly; in a module, add `public import LeanObjectModel` (or \
-          `public import LeanObjectModel.CtorFields`)"
+      let (req, opt, nBase) ← mkCmds T
+      -- Without the lemmas' vocabulary, only the definitions and instances.
+      let (req, opt) ← if nBase < req.size && !(← lemmasVisible) then
+          pure (req.extract 0 nBase, #[])
+        else pure (req, opt)
       let errors : CommandElabM Nat := do
         return (← get).messages.toList.filter (·.severity == .error) |>.length
       for cmd in req do
