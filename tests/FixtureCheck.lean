@@ -269,6 +269,14 @@ def baseIOScalar {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (mk : UInt6
       !decide (BaseIOResult H x (.obj w))
   | none => false
 
+/-- Either relation accepts `x` for the dumped scalar result: `BaseIOResult`
+at the C value read from the box, or `boxed` at the box, each on its own. -/
+def baseIOScalarAccepts {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (mk : UInt64 → AbiVal)
+    (H : LeanHeap) (w : Nat) : Bool :=
+  match rawU64 H w with
+  | some r => decide (BaseIOResult H x (mk (UInt64.ofNat r))) || decide (LeanRepr.boxed H x w)
+  | none => true
+
 /-- The root is the `EIO` result `r` (`EIOResult`). -/
 def eio {ε α : Type} [LeanRepr ε] [LeanReprDec ε] [LeanRepr α] [LeanReprDec α] (r : Except ε α)
     (H : LeanHeap) (w : Nat) : Bool :=
@@ -647,8 +655,8 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
   -- `BaseIO` results: the value's own representation, scalars returned
   -- as their C type (boxed by the dumper) and objects directly, not in a
   -- result object
-  ("io_base_usize", baseIOScalar (42 : USize) .u64, baseIOScalar (41 : USize) .u64),
-  ("io_base_u64", baseIOScalar (35 : UInt64) .u64, baseIOScalar (36 : UInt64) .u64),
+  ("io_base_usize", baseIOScalar (42 : USize) .u64, baseIOScalarAccepts (41 : USize) .u64),
+  ("io_base_u64", baseIOScalar (35 : UInt64) .u64, baseIOScalarAccepts (36 : UInt64) .u64),
   ("io_base_opt", fun H w => decide (BaseIOResult H (some 6 : Option Nat) (.obj w)) &&
       holds (some 6 : Option Nat) H w,
     fun H w => decide (BaseIOResult H (some 5 : Option Nat) (.obj w)) ||

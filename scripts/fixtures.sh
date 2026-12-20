@@ -151,6 +151,15 @@ for f, sig in sigs.items():
     decls = [l for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(.*\);$", l)]
     if decls != [f"LEAN_EXPORT {sig};"]:
         print(f"fixtures: {f} is declared as {decls} in Values.c, not {sig}"); bad = 1
+    # and defined so: in C, the declaration `f()` does not fix the
+    # parameter count; the definition does (parameter names dropped)
+    defs = [l for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(.*\)\{{$", l)]
+    def tys(l):
+        ps = l[l.index("(") + 1:l.rindex(")")]
+        return [] if not ps else [p.rsplit(" ", 1)[0] for p in ps.split(", ")]
+    if len(defs) != 1 or defs[0][:defs[0].index("(")] != f"LEAN_EXPORT {sig[:sig.index('(')]}" \
+            or tys(defs[0]) != tys(sig):
+        print(f"fixtures: {f} is defined as {defs} in Values.c, not {sig}"); bad = 1
 sys.exit(bad)
 PY
 python3 -I "$work/sizes.py" "$work"
@@ -191,6 +200,14 @@ sed 's/^LEAN_EXPORT size_t lean_fx_base_usize(size_t);$/LEAN_EXPORT size_t lean_
 cmp -s "$work/Values.c" "$work/mut-world/Values.c" && { echo "fixtures self-test: the world mutation changed nothing"; exit 1; }
 if python3 -I "$work/sizes.py" "$work/mut-world" >/dev/null; then
   echo "fixtures self-test: a world parameter of lean_fx_base_usize was not reported"; exit 1
+fi
+# And the nullary `IO` export defined with a world parameter (its
+# declaration unchanged).
+mkdir "$work/mut-world-def"
+sed 's/^LEAN_EXPORT lean_object\* lean_fx_io_noarg(){$/LEAN_EXPORT lean_object* lean_fx_io_noarg(lean_object* v_w_){/' "$work/Values.c" > "$work/mut-world-def/Values.c"
+cmp -s "$work/Values.c" "$work/mut-world-def/Values.c" && { echo "fixtures self-test: the world definition mutation changed nothing"; exit 1; }
+if python3 -I "$work/sizes.py" "$work/mut-world-def" >/dev/null; then
+  echo "fixtures self-test: a world parameter in the definition of lean_fx_io_noarg was not reported"; exit 1
 fi
 # The dumper calls them with the same types.
 for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);' \

@@ -49,6 +49,9 @@ open LeanObjectModel
   if x == 0 then throw "zero" else pure (x * 2)
 @[export lom_io_borrow] def ioBorrow (x : USize) (s : String) : IO UInt8 :=
   pure (x.toUInt8 + s.length.toUInt8)
+-- An irrelevant parameter: an `@[export]` passes it, as `lean_box(0)`.
+@[export lom_io_base_erased] def baseErased (x : UInt64) (_h : x ≠ 0) : BaseIO UInt64 := pure x
+@[export lom_io_base_u64_noarg] def baseU64NoArg : BaseIO UInt64 := pure 5
 
 open Lean Compiler.LCNF in
 run_meta do
@@ -68,6 +71,8 @@ run_meta do
   ir ``ioNoArg #[.void] .object
   ir ``eioStr #[.tobject, .void] .object
   ir ``ioBorrow #[.usize, .object, .void] .object
+  ir ``baseErased #[.uint64, .erased, .void] .uint64
+  ir ``baseU64NoArg #[.void] .uint64
   -- The C: no world parameter anywhere.
   let lines := (← emitC (← getMainModule)).splitOn "\n"
   for d in ["LEAN_EXPORT size_t lom_io_base_usize(size_t);",
@@ -80,11 +85,27 @@ run_meta do
       "LEAN_EXPORT lean_object* lom_io_io_u64(uint64_t);",
       "LEAN_EXPORT lean_object* lom_io_io_noarg();",
       "LEAN_EXPORT lean_object* lom_io_eio_str(lean_object*);",
-      "LEAN_EXPORT lean_object* lom_io_borrow(size_t, lean_object*);"] do
+      "LEAN_EXPORT lean_object* lom_io_borrow(size_t, lean_object*);",
+      "LEAN_EXPORT uint64_t lom_io_base_erased(uint64_t, lean_object*);",
+      "LEAN_EXPORT uint64_t lom_io_base_u64_noarg();"] do
     unless lines.contains d do
       throwError "the emitted C does not declare `{d}`; its declarations of lom_io_*: \
         {lines.filter fun l => (l.splitOn "lom_io_").length > 1 && l.endsWith ";" &&
           (l.splitOn " = ").length == 1}"
+    -- And defined with the same parameter types (in C, the declaration
+    -- `f()` does not fix the parameter count; the definition does).
+    let name := (d.splitOn "(")[0]!
+    let defs := lines.filter fun l => l.startsWith (name ++ "(") && l.endsWith "){"
+    let sigOf (l : String) : String :=
+      match l.splitOn "(" with
+      | [head, rest] =>
+        let ps := (rest.splitOn ")")[0]!
+        let tys := if ps.isEmpty then [] else (ps.splitOn ", ").map fun p =>
+          " ".intercalate (p.splitOn " ").dropLast
+        head ++ "(" ++ ", ".intercalate tys ++ ");"
+      | _ => l
+    unless defs.map sigOf == [d] do
+      throwError "`{d}` is defined as {defs}"
   -- Each entry point is declared once (a second, wider declaration would
   -- be a conflict the C compiler reports, but say so here).
   for f in ["lom_io_base_usize(", "lom_io_io_nat(", "lom_io_borrow("] do

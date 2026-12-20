@@ -541,7 +541,7 @@ Phases are those of the four-repository plan, shared with
    - `BaseIO`, `EIO` and `IO` at an `@[export]` or `@[extern]` boundary
      (decision 24 a, from nerodia's ABI assumptions;
      `LeanObjectModel/Repr/IO.lean`): the C function has the declared
-     parameters and no world argument (`size_t f(size_t)` for
+     parameters, as at any entry point, and no world argument (`size_t f(size_t)` for
      nerodia's `USize` wrappers); a `BaseIO α` result is `α`'s `repr`
      (`ST.Out` is a trivial structure), an `EIO ε α` or `IO α` result a
      constructor object with one object field, tag 0 for `ok` and 1 for

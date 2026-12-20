@@ -23,11 +23,13 @@ the IR, but `EmitC` emits no C parameter for it, and a `Void` field has
 no slot (`getCtorLayout`: a `void` field). So, at the C function of a
 declared `@[export]` or `@[extern]` entry point `f : A₁ → ⋯ → Aₙ → M α`
 with `M` one of `BaseIO`, `EIO ε` and `IO`:
-- **parameters**: exactly the `n` parameters of `A₁ … Aₙ`, each `Aᵢ`'s
-  `repr`, and no world argument (`size_t f(size_t)` for `USize → BaseIO
-  USize`, `lean_object *f(void)` for `n = 0`). The ownership list
-  (`List Own`) of such an entry point has `n` entries: none for the
-  world, not even `erased`;
+- **parameters**: those of `A₁ … Aₙ`, passed as at any entry point
+  (each `Aᵢ`'s `repr`; an irrelevant one, `Own.erased`, as `lean_box(0)`
+  by an `@[export]` and omitted by an `@[extern]`, `paramsWithoutErased`),
+  and no world argument: `size_t f(size_t)` for `USize → BaseIO USize`,
+  `lean_object *f()` for a nullary `IO α`, `uint64_t f()` for a nullary
+  `BaseIO UInt64`. The ownership list (`List Own`) of such an entry point
+  has an entry for each `Aᵢ` and none for the world, not even `erased`;
 - **a `BaseIO α` result** is `α`'s `repr` (`BaseIOResult`): `ST.Out σ α`
   has one relevant field, so the compiler represents it as that field (a
   trivial structure, `hasTrivialImpureStructure?`), and a `BaseIO UInt64`
