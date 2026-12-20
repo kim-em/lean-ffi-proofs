@@ -664,16 +664,21 @@ three parts (sources in the appendix):
 So the remedy is not only "a change to `Init.Data.Nat.Big`": it also
 needs a C primitive that does not check, in `lean.h` or in the runtime.
 It also has a safety cost. The unchecked store is modelled in Lean as
-the checked one, so its C code is correct only when the array is
-exclusive, and neither Lean's type system nor its compiler enforces
-that. The obligation moves from a runtime check to whoever writes each
-loop: the array has to flow linearly from `ensureExclusive` through the
-loop. If any other reference survives (for example, a later use of the
-value before the loop, for which the compiler inserts an increment),
-the store silently mutates a shared value, and nothing reports it
-outside debug builds. A primitive like this would have to stay internal
-to `Init`, or every use of it would need an audit. A verified FFI
-contract for it would need exclusivity as a precondition.
+the checked one, so its C code is correct only when the array it is
+given is exclusive at that store, and neither Lean's type system nor its
+compiler enforces that. The obligation moves from a runtime check to
+whoever writes each loop. The buffer that `ensureExclusive` returns,
+and each store's result after it, must have no other reference until
+the last unchecked store. Other references to the value passed *into*
+`ensureExclusive` are harmless, since they make it copy. The hazards are
+sharing the checked buffer before a store (keeping an intermediate
+value alive past the next store, storing it in another object, passing
+it to a function that keeps it) and calling an unchecked store on an
+array whose exclusivity nothing established. Either way the store
+silently mutates a shared value, and nothing reports it outside debug
+builds. Keeping such a primitive internal to `Init` limits who can call
+it, but each call still needs an audit. A verified FFI contract for it
+would need exclusivity as a precondition.
 
 **Codegen.** The same flags as before (`-O3 -DNDEBUG`; the Lean
 programs with `leanc`'s flags), against `companion/lean`:
@@ -683,8 +688,8 @@ programs with `leanc`'s flags), against `companion/lean`:
 | `loop.c`'s `f_fill64` (rewritten as below) | clang 23 x86-64 and AArch64, clang 15, GCC 11 | one check, then no `m_rc` load (see above) | a load of `m_rc` per iteration | one check, then a vectorised loop with no `m_rc` load, on all four |
 | `bytes`, the timed fill loop (inlined into `main`'s loop) | clang 23 | one check, vectorised, first word peeled | load and branch per word, scalar | one check, vectorised, no peel |
 | same | GCC 11 | one check, first word scalar, rest vectorised | load and branch per word, scalar | one check, vectorised |
-| `bigadd`, `addLoop`/`addTail` | clang 23 | no `m_rc` load in the digit loop | load, compare and branch per digit | no check in the loops at all; one in `addCore` |
-| same | GCC 11 | `m_rc` loaded once, kept in a register | reloaded per digit | as for clang 23 |
+| `bigadd`, `addLoop`/`addTail` | clang 23 | no `m_rc` load in the digit loop; the result buffer is checked at the peeled first digit and again before the final carry | load, compare and branch per digit | no check in the digit loops (which clang inlines into `addCore` and unrolls); the result buffer is checked before them, in `zeros`'s in-place shrink and in `ensureExclusive` |
+| same | GCC 11 | `m_rc` loaded once, kept in a register | reloaded per digit | no check in the digit loops; the same two checks before them |
 
 The rewritten probe is:
 
@@ -722,28 +727,37 @@ builds printed the same result in every run.
 
 - **`bigadd`.** The unchecked store recovers the regression, and more:
   it was faster than the original in 6 of 7 paired runs (ratio 0.93 to
-  1.01). Its loops have no check at all, and the original still checks
-  once per `addLoop` call and peels the first digit for it. Why it is
-  faster was not investigated further. The patched build's cost here
+  1.01). Its code is not the original's: clang inlines the digit loops
+  into `addCore` and unrolls them, with no check in them, while the
+  original peels the first digit to check there. Why it is faster was
+  not investigated further. The patched build's cost here
   was +14.5%, against +20% in the earlier set of runs on a quieter
   host. Seven runs do not pin it down more closely than that.
 - **`bytes`.** The unchecked store recovers most of the 2.8x. It was
   still 8-16% slower than the original in every paired run. The two
-  vector loops are the same instructions. What differs is where they
-  start. The original peels the first word, so its 16-byte stores begin
-  at data offset 8, 32 bytes into the object. The unchecked version
-  starts at word 0, 24 bytes into the object, so presumably every
-  vector store is misaligned. To test that, a variant (`bytes_c1`)
-  stores word 0 before the loop, so the vector loop starts at word 1.
-  In 7 more runs of the same kind, with only `bytes` at original,
-  unchecked and the variant, it took 0.517 s [0.505, 0.562] against the
-  original's 0.535 [0.509, 0.548] (-3.4%), while the plain unchecked
-  version took 0.601 [0.564, 0.631] (+12.3%). So the residual comes from
-  store alignment, not from the unchecked store itself.
+  vector loops use the same vector store instructions. One thing that
+  differs is where they start. The original peels the first word, so
+  its 16-byte stores begin at data offset 8, 32 bytes into the object.
+  The unchecked version starts at word 0, 24 bytes into the object, so
+  presumably every vector store is misaligned. To test that, a variant
+  (`bytes_c1`) stores word 0 before the loop, so the vector loop starts
+  at word 1. In 7 more runs of the same kind, with only `bytes` at
+  original, unchecked and the variant, the variant took 0.517 s
+  [0.505, 0.562] against the original's 0.535 [0.509, 0.548] (-3.4%),
+  while the plain unchecked version took 0.601 [0.564, 0.631] (+12.3%).
+  That supports alignment as the explanation but does not isolate it:
+  the variant's loop also differs in other ways (like the original's, it
+  has a conditional exit between pairs of vector stores, and it has a
+  short scalar tail).
 
-What this shows: on these two loops, one check before the loop plus
-unchecked stores gets back the original header's codegen and its run
-time under the patched header.
+What this shows: on these two loops, under the patched header, one
+check before the loop plus unchecked stores gets back what the original
+header's hoisting gave: inner loops with no load of `m_rc`, vectorised
+for `bytes`, under clang 23 and GCC 11. The code is not identical to
+the original's. In time, `bigadd` recovered fully (5.5% faster than the
+original). `bytes` recovered most of the 2.8x but stayed 11% slower,
+and only the variant that also stores the first word before the loop
+matched the original.
 
 What it does not show:
 
