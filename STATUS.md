@@ -55,8 +55,8 @@ and its exit are on main.
       an object field's type is not `LeanRepr.Local` (`HasOpaque`);
     - the footprint lemmas proved (half of the exit).
   - The exit's fixtures ("fixtures pass for every type and value domain
-    delivered so far"): `scripts/fixtures.sh` passes (348 fixtures,
-    561 objects, 224 scalar ABI records, `Unit`'s two of them its
+    delivered so far"): `scripts/fixtures.sh` passes (358 fixtures,
+    578 objects, 224 scalar ABI records, `Unit`'s two of them its
     tagged object `lean_box(0)`). It checks every delivered type in
     the heap, boxed scalars included, and the unboxed scalar ABI
     (`LeanRepr.repr` at an `AbiVal`) of every builtin scalar type at its
