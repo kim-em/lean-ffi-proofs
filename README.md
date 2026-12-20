@@ -18,8 +18,9 @@ moved to [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs), which
 repository. The names changed with the split: the package `leanffi_core` is now
 `lean_object_model`, the library `LeanFFICore` is now `LeanObjectModel`, and the namespace
 `LeanFFI` is now `LeanObjectModel`. `scripts/rename-from-leanffi.sed` renames downstream code
-(GNU sed: `sed -i -f scripts/rename-from-leanffi.sed FILE...`). Its header says how to change the
-Lake `require` by hand.
+(`sed -i -E -f scripts/rename-from-leanffi.sed -- FILE...`). Its header says which files to apply
+it to, and what to change by hand: the Lake `require`, to a revision with the split, and the
+manifests, by `lake update`.
 
 **Status.** No milestone is complete yet; [STATUS.md](STATUS.md) has
 the details.

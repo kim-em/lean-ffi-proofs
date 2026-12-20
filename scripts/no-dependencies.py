@@ -7,17 +7,19 @@ which depends on this repository, not the other way round.
 Usage: python3 -I scripts/no-dependencies.py [--self-test] ROOT
 
 Fails (exit 1) unless the Lake manifest ROOT/lake-manifest.json has an
-empty `packages` list, ROOT/lakefile.toml has no `[[require]]`, and
-there is no ROOT/lakefile.lean. With `--self-test`, checks instead that
-copies of ROOT's files with a package, with a require, and with a
-`lakefile.lean` are each rejected.
+empty `packages` list, ROOT/lakefile.toml, parsed as TOML, has no
+`require` field (in whatever spelling: `[[require]]`, `[["require"]]`,
+an inline `require = [...]`), and there is no ROOT/lakefile.lean. With
+`--self-test`, checks instead that copies of ROOT's files with a
+package, with each spelling of a require, and with a `lakefile.lean`
+are each rejected.
 """
 import json
 import os
-import re
 import shutil
 import sys
 import tempfile
+import tomllib
 
 
 def check(root):
@@ -27,9 +29,10 @@ def check(root):
     if pkgs != []:
         names = [p.get("name") for p in pkgs] if isinstance(pkgs, list) else pkgs
         bad.append(f"lake-manifest.json lists packages: {names}")
-    with open(os.path.join(root, "lakefile.toml")) as f:
-        if re.search(r"^\s*\[\[\s*require\s*\]\]", f.read(), re.M):
-            bad.append("lakefile.toml has a [[require]]")
+    with open(os.path.join(root, "lakefile.toml"), "rb") as f:
+        config = tomllib.load(f)
+    if "require" in config:
+        bad.append(f"lakefile.toml requires: {config['require']}")
     if os.path.exists(os.path.join(root, "lakefile.lean")):
         bad.append("there is a lakefile.lean")
     return bad
@@ -46,9 +49,12 @@ def self_test(root):
         m["packages"] = [{"name": "lean_c_ffi_proofs", "type": "git"}]
         json.dump(m, open(p, "w"))
 
-    def require(d):
-        with open(os.path.join(d, "lakefile.toml"), "a") as f:
-            f.write('\n[[require]]\nname = "lean_c_ffi_proofs"\n')
+    def requirer(text, top=False):
+        def mutate(d):
+            p = os.path.join(d, "lakefile.toml")
+            old = open(p).read()
+            open(p, "w").write(text + old if top else old + text)
+        return mutate
 
     def lean_config(d):
         open(os.path.join(d, "lakefile.lean"), "w").write("import Lake\n")
@@ -58,12 +64,17 @@ def self_test(root):
         d = os.path.join(base, "unchanged"); os.mkdir(d); copy(d)
         if check(d):
             print("no-dependencies self-test: the unchanged copy was rejected"); status = 1
-        for name, mutate in (("package", package), ("require", require), ("lakefile.lean", lean_config)):
+        cases = (("package", package),
+                 ("[[require]]", requirer('\n[[require]]\nname = "lean_c_ffi_proofs"\n')),
+                 ('[["require"]]', requirer('\n[["require"]]\nname = "lean_c_ffi_proofs"\n')),
+                 ("inline require", requirer('require = [{ name = "lean_c_ffi_proofs" }]\n', top=True)),
+                 ("lakefile.lean", lean_config))
+        for name, mutate in cases:
             d = os.path.join(base, name); os.mkdir(d); copy(d); mutate(d)
             if not check(d):
                 print(f"no-dependencies self-test: a {name} was accepted"); status = 1
     if status == 0:
-        print("no-dependencies self-test: a package, a require and a lakefile.lean are reported")
+        print("no-dependencies self-test: a package, three spellings of a require and a lakefile.lean are reported")
     return status
 
 

@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 
 /-!
-# `core`'s syntax reserves no common identifiers
+# The package's syntax reserves no common identifiers
 
 `rc_balance`'s `freed` and `new` keywords are non-reserved, so a module
 that imports `LeanObjectModel` can still use them as names (asm_extern's

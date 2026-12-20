@@ -30,4 +30,5 @@ Nothing else is used. In particular, nothing in the exclusion of
   headers that the header lock hashes.)
 - ISO C: N1570, and the C17 final draft.
 - The System V AMD64 psABI, for bit-field allocation and the calling
-  convention, and the ELF gABI.
+  convention. (The ELF gABI, for the image-level work, moved to
+  kim-em/lean-c-ffi-proofs.)

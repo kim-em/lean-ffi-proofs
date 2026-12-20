@@ -82,7 +82,8 @@ kim-em/lean-c-ffi-proofs; the text here states each answer.
     `lean-verified-c-compiler`, `asm_extern` and kim-em/lean-c-ffi-proofs,
     with their documentation;
   - the ISO C standards (N1570, the C17 final draft), the System V AMD64
-    psABI and the ELF gABI.
+    psABI, and the ELF gABI (for the image-level work, now
+    kim-em/lean-c-ffi-proofs's).
 - **Excluded.** The same exclusion as `lean-verified-c-compiler`'s
   *Ground rules*: do not use any publication whose primary subject is an
   existing verified C compiler, its memory models, or systems derived from
@@ -131,19 +132,22 @@ kim-em/lean-c-ffi-proofs.)
 
 ## The trust story
 
-What a user of this package's definitions trusts from this repository,
-listed in `docs/TRUST.md` with each item's evidence. A statement built
-on them, such as kim-em/lean-c-ffi-proofs's `LeanCImplements` or
-`asm_extern`'s specs, trusts these rows and what its own repository
-adds. kim-em/lean-c-ffi-proofs defines the guarantee levels (`clang`
-and `lvcc`); the rows hold at both.
+What a user of `LeanCImplements` (kim-em/lean-c-ffi-proofs) trusts
+from this repository, listed in `docs/TRUST.md` with each item's
+evidence. The rows hold at both of that repository's guarantee levels
+(`clang` and `lvcc`). Another statement built on this package trusts
+the rows its definitions use: a footprint fact of `asm_extern`'s, say,
+rests on the `Encodes` and `LeanRepr` rows, and the premises about
+calls (the sequential and multi-threaded rows, closures,
+`LEAN_ABORT_ON_NONLINEAR`) concern statements about calls through the
+runtime contracts.
 
 | Trusted | Evidence |
 |---|---|
 | `Encodes`: the runtime builds objects as the heap model says | layouts proved from `lean.h`'s AST (in kim-em/lean-c-ffi-proofs); fixtures against the runtime's objects (load-bearing at that repository's `clang` level) |
 | `LeanRepr` instances for core types | fixtures: values built by Lean code, by the runtime and by compaction |
 | derived `LeanRepr` reads the compiler's `ctorLayoutExt` | the same data the compiler emits from; fixtures |
-| the runtime-function contracts (about ten, *Runtime contracts over `LeanHeap` and `AllocView`*; kim-em/lean-c-ffi-proofs tabulates them) | fixtures per allocator path; the RC model in Lean's tests |
+| the runtime-function contracts (about ten, *The runtime contracts, by function*) | fixtures per allocator path; the RC model in Lean's tests |
 | no other thread acts during a call (the compiler's sequential target). An MT-tagged argument is allowed, concurrent interference is not. This stays the premise of every certificate without a concurrent one covering both its private state and the heap, after milestone 5 too (a scalar extern mutating a private `static` can race with itself); and state an entry reads that another thread initialised reaches it through a happens-before edge (safe publication), and conflicting accesses of calls on different threads (two write-only calls to one private `static` included) are ordered by happens-before, in a multithreaded host with only sequential certificates too, at both levels | the compiler's sequential theorem; from milestone 5 the next rows replace it only for concurrent certificates |
 | from milestone 4, at entry: a live (not sticky) MT object's logical count is the global number of its outstanding references, in the heap and held by every thread, corrected, at sequential entry as during interference, by the one signed ledger, which milestone 4 defines with its entry cases (a sequential call can begin with another thread paused mid-transfer) and milestone 5 proves preserved by interference, with all its cases (deletion in progress included) (a thread paused inside `lean_del_core` before the call can leave a decremented child still in its parent): minus each physical edge already written but awaiting its increment (`lean_copy_expand_array` writes a child pointer into its fresh result before incrementing the child), plus each obligation whose physical edge has gone but whose decrement is still pending; each call owns a portion; a fully frozen MT count (`LEAN_RC_STICKY`, not a snapshot inside the drop band, which a drop that passed its check can move back out of) is never freed, given lean.h's own bound on the sum of the adjustments that have passed the sticky check but not yet done their RMW (one `lean_inc_ref_n` can subtract up to `LEAN_RC_INC_MAX`): that sum stays below the headroom that keeps a frozen MT count multi-threaded, out of the single-threaded overflow range and away from wraparound, as `frozen_shared_count_stays_shared` states | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which do not show that the separately built runtime starts with the right ledger or bounds pending adjustments; stated in `docs/TRUST.md` until a runtime proof discharges it |
 | from milestone 5: during a call, on the objects reachable from the call's references, other threads change only RC fields of MT objects, by the modelled primitives, preserving that global count, and free none of them; elsewhere they may free, allocate and write objects they hold exclusively (milestone 5) | Lean's runtime, kept after the relaxed-atomic RC proposal and `lean-verified-c-compiler` milestone 10 too, which supply atomic operations and a refinement theorem but no proof that the separately built runtime's threads keep this discipline; stated in `docs/TRUST.md` until a runtime proof discharges it |
@@ -154,7 +158,9 @@ and `lvcc`); the rows hold at both.
 
 *Moved to kim-em/lean-c-ffi-proofs:* the rows about the frontend's
 layout of `lean.h` and about `LeanEnv.topLevel`, the *Guarantee levels*
-table, and the image-level premises of `toImage`.
+table, the image-level premises of `toImage`, and the stack-exhaustion
+outcome (a witnessed fault is a permitted outcome, which a stack-bound
+certificate rules out only with an entry headroom premise).
 
 ## The package
 
@@ -272,22 +278,68 @@ This is the package that was `core`.
   `asm_extern`'s own predicates (`leanByteArray`, `leanString`, in
   `AsmExtern/ABI/Object.lean`) live in `asm_extern`, which requires
   this package, so that it never depends on Kraken.
-- **The value-level assertion** `p ⇝ v : α` and its read lemmas live
-  here (`LeanObjectModel/PointsTo.lean`, `p ⇝[view] v`, over a byte
-  reader). They depend on nothing in `c_exec`, so `asm_extern` uses them
-  too, and kim-em/lean-c-ffi-proofs states its value facts with them
-  over its memory's reader. (This was part of `c`'s *Proof tools*.)
+- **The runtime contracts, by function** (from `c`'s *Runtime
+  contracts*; their instantiation as `LeanEnv.contracts`, a contract
+  library for `lean.h`'s `LEAN_EXPORT` declarations checked against
+  them, moved to kim-em/lean-c-ffi-proofs):
+
+  | Function | Contract | Phase |
+  |---|---|---|
+  | `lean_alloc_small_object_core` | `pre`: a positive, 8-aligned size of at most `MI_SMALL_SIZE_MAX`. A fresh 8-aligned block of that size, with `m_cs_sz` initialised as the pinned mimalloc path does; on failure, the process ends through the out-of-memory panic | 3 |
+  | `lean_alloc_object` | `pre`: a size of at least the object header. A fresh 8-aligned block of that size, with `m_cs_sz` set to zero; on failure, the process ends through the out-of-memory panic | 3 |
+  | `mi_malloc` | a fresh 8-aligned block of the requested size, or null; a zero-size request that succeeds gets a positive modelled extent (the allocator's minimum block), which the free contract carries, since the compiler's `Mem.EnvOps.alloc` needs a positive extent | 3 |
+  | `lean_inc_heartbeat` | no object-heap writes; returns | 3 |
+
+  The runtime's heartbeat counter (a thread-local that
+  `lean_inc_heartbeat` and `lean_alloc_small_object_core` increment, and
+  that Lean code can read through `IO.getNumHeartbeats`) is outside the
+  modelled heap and outside the guarantee.
+
+  Only the toolchain's mimalloc build (`LEAN_MIMALLOC`) is modelled, and
+  the fixtures use it. (The process ends a spec permits, `LeanFnSpec`'s
+  `ends`, and the two shapes of an out-of-memory end moved with the
+  statement.)
+
+  | Function | Contract | Phase |
+  |---|---|---|
+  | `lean_internal_panic*`, `lean_internal_panic_out_of_memory` | no return: `abort` or `exit` only | 3 |
+  | `mi_free`, `mi_free_size` | `pre` (on `AllocView`): the pointer is the base of a live block that the toolchain's mimalloc allocated, not an object inside a compacted region; for `mi_free_size`, the size it was allocated with (the runtime's own `lean_dealloc` uses it; `free_sized` is a weak wrapper around plain `free`, a different allocator, and has no contract in this profile); and the caller holds the right to end the block's lifetime: for an initialised object, the last reference, held exclusively; for a raw block that never became an object (a temporary from `mi_malloc`), exclusive ownership of the block, which the allocation's response grants. Response: the free of exactly that block | 4 |
+  | `lean_free_object` | restricted to the tags proved: scalar arrays, strings and arrays, whose block size the runtime derives from the header and capacity, and for which `pre` requires that size to agree with the live allocation at the object's base in `AllocView`; and constructors, which the pinned mimalloc path frees through `lean_free_small_object` with `mi_free` and no size (the tag and field counts do not give the scalar payload size), for which `pre` requires only a live allocation at the object's base. In both cases the caller holds the right to end its lifetime. Response: the free of exactly that block. Closures follow with milestone 5; big numbers are scalar arrays on the pinned runtime | 4 |
+  | `lean_dec_ref_cold` | `pre`: `RCSound`, extended to multi-threaded objects by the shared-count invariant (part of the trusted concurrency assumption); the caller holds a reference; the root is single-threaded with `rc == 1`, an overflowed single-threaded count (`LEAN_RC_STUCK_ST`, for which the runtime returns without writing), or multi-threaded (a single-threaded root with `rc > 1` below the overflow is `lean_dec_ref`'s inline path, not this helper's); and every object the call can touch, surviving children included, has a supported tag and count; and every block the deletion closure can free is live allocator-backed storage in `AllocView`, with the right to free it (a header built in a stack block, or an object created inside the unit and not allocated, is excluded), as for `lean_free_object`. Response, as a function of shared memory, following Lean's RC model: for a single-threaded `rc == 1` object, or a multi-threaded final drop from `-1`, the frees and child-count writes of the deletion closure, where a surviving multi-threaded child gets an atomic decrement; for a multi-threaded object above the final drop, one atomic decrement; no write at a sticky count. `external` objects (which run a registered finalizer) and promises (which are deactivated) are not supported tags until contracts for those effects exist | 4 |
+  | `lean_copy_{sarray,string,expand_array}_nonlinear` | `pre`, per helper as the pinned runtime requires: the requested capacity is at least the original size (for `lean_copy_expand_array`, the expanded capacity it computes), and the byte size of that capacity stays within the runtime's checked size arithmetic, which otherwise panics in a way that is not an out-of-memory end. Consumes the argument; returns a fresh exclusive copy | 4 |
+  | `lean_inc_ref_huge_n`, `lean_mark_mt`, `lean_mark_persistent` | RC writes only, for the marking helpers restricted to graphs their inline worklist holds (beyond it, `buffer<object*>` grows with C++ `new[]`, an allocation the contract does not model); `lean_mark_persistent` keeps the block's `AllocView` entry and removes the right to free it. `lean_mark_mt` negates a live single-threaded count rather than recomputing it, so `pre` requires exact accounting (count equal to the modelled references, no slack that `RCSound` would allow) for every object it newly shares. The pinned runtime sets `LEAN_RC_STICKY` instead when the negated count would reach `LEAN_RC_STICKY_DROP` or below, and for an overflowed single-threaded count; those cases are outside the contract's domain (`pre` requires every newly shared count to negate above the sticky band) until the contract and `RCBalanced` model them. `lean_mark_mt` and `lean_mark_persistent` traverse every descendant and call `lean_task_get` on a task, so `pre` requires every task in the traversed graph to be completed, and, for `lean_mark_persistent`, which sets counts to 0, that, from entry until marking finishes, no other thread holds or can acquire a reference into the graph (through a shared container outside it, say) and no RC adjustment on the graph is in flight or can begin (a decrement whose edge is already removed can pass its sticky check and commit after the 0 is written, so the milestone 5 ledger must show none pending); other graphs are deferred | 5 |
+  | the supported big-number operations, for the pinned runtime: after the milestone 1 toolchain move to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253), a big `Nat` is a `ByteArray` object holding its `BigNat` (`Init.Data.Nat.Big`) and a big `Int` the `BigNat` of its magnitude followed by a sign byte `1` when negative, and the primitives are Lean code (`Init.Data.Nat.BigRuntime`, glue proved correct for every lawful `NumRepr`, over the runtime's `NumRepr`, trusted lawful) that allocate through Lean's allocator and end the process through Lean's out-of-memory panic; enumerated with their domains in `docs/`: `lean_nat_big_{add,sub,mul,div,mod,eq,lt,le}`, the `lean_int_big_*` counterparts and `lean_big_usize_to_nat` | per operation: on its domain, the result represents the mathematical value, and the allocating ones have the out-of-memory terminal response. An operation with a non-OOM failure is restricted to the domain where it has none (`lean_nat_big_shiftl` panics for a nonzero input shifted by more than `UINT_MAX`, so its contract covers shifts up to `UINT_MAX`), and a binding's coverage proof uses those domains: an extern that can reach such a call outside it is not bindable. Bodies opaque, with an explicit representation relation for entry arguments: a big `Nat` or `Int` built by the runtime represents the integer its `ByteArray` payload encodes (the `BigNat` digits, and the sign byte for `Int`), a stated trusted premise with fixtures, since tag and size alone do not identify the value at entry. The runtime pinned when this milestone starts is rechecked against this representation | 5 |
+  | `lean_apply_*`, `lean_thunk_get_core`, `lean_task_get` | under a heap interpretation of closures and thunks. Thunks and tasks only when already completed: forcing a shared thunk can wait for another thread to publish its value, which changes an owning heap edge, not an RC field, and needs an interference model and a progress premise for the worker that these milestones do not give | 5 |
+
+  Externs are compiled with `-DNDEBUG`, so `lean_notify_assert` needs no
+  contract.
+- **Proof tools** (from `c`'s *Proof tools*, which put them on
+  `lean-verified-c-compiler`'s `c_exec`; their use there moved):
+  - assertions in the logic only: `p ↦ₒ ⟨hdr, body⟩`, `ref p` (one
+    counted reference), `p ⇝ v : α` (duplicable `Repr`), `uniq p`
+    (from `lean_is_exclusive(p) == 1`), with soundness against
+    `RCBalanced` and `FrameOK`. The value-level assertion `p ⇝ v : α`
+    and its read lemmas live here (`LeanObjectModel/PointsTo.lean`,
+    `p ⇝[view] v`, over a byte reader). They depend on nothing in
+    `c_exec`, so `asm_extern` uses them too, and kim-em/lean-c-ffi-proofs
+    states its value facts with them over its memory's reader;
+  - `exclusive_frame`: writing an object preserves every representation
+    fact whose footprint is disjoint from it, given `uniq p` together
+    with the right to mutate (`p` is owned or reused, not borrowed). The
+    count check alone (`lean_is_exclusive`) does not say who holds the
+    reference, so it is not enough;
+  - `rc_balance`, which closes RC goals over a symbolic heap;
+  - the `lean_repr` simp set.
 
 ## Moved: the `c` package
 
 The section on the `c` package moved to kim-em/lean-c-ffi-proofs: the
 layouts proved from `lean.h` (with the header profile, the header lock
 and the header providers), `DecodesC`, the runtime contracts as a
-contract library for `lean.h` (`LeanEnv.contracts`, with the table of
-functions, contracts and phases, which are instances of this package's
-contracts over `LeanHeap` and `AllocView`), `LeanEnv`, the `lean.h`
-specification library, the proof tools on `c_exec` (but for the
-value-level assertion, above), the statement (`LeanFnSpec`,
+contract library for `lean.h` (`LeanEnv.contracts`; the contracts
+themselves, by function, stay above), `LeanEnv`, the `lean.h`
+specification library, the proof tools' use on `c_exec` (the tools
+stay above), the statement (`LeanFnSpec`,
 `LeanCImplements`, callbacks, `toCSpec`, `reuses` on the trace), and the
 `lean.h` smoke test.
 
@@ -366,7 +418,8 @@ intake test.
   trust story*), so the harness is also compiled by clang with the
   extern profile (GNU C17, `-DNDEBUG`), and checks `sizeof` and
   `offsetof` of `lean.h`'s structs against this package's layout
-  constants.
+  constants. (That clang-profile check is planned: `scripts/fixtures.sh`
+  compiles with the host compiler and is not it, as the script says.)
 - **Contract fixtures**: for each runtime contract, a C driver that calls
   the function on fixtures, with a counting build of the runtime where
   needed, and checks the response against the contract.
@@ -382,7 +435,7 @@ each `LeanCImplements` example, and the C examples under `examples/`.
 ## Coordination
 
 - **Order of work.** This package depends on nothing upstream, so its
-  parts of milestones 1–5 start at once.
+  parts of milestones 1–4 start at once.
 - **Consumers.** `asm_extern` and kim-em/lean-c-ffi-proofs (and through
   it `verified_extern`).
 - Requests follow the companion plans' *Coordination* rules: an issue in
@@ -450,10 +503,16 @@ Phases are those of the four-repository plan, shared with
      no-interference premise for concurrent certificates (not the
      premise that the separately built runtime keeps the count ledger
      and the heap invariant, which stays trusted).
-   - Needs: the relaxed-atomic RC change in a Lean release; and an
-     interference argument, stated here, that the runtime and other
-     threads preserve the heap invariant. A refinement theorem alone
-     does not give that.
+   - Needs: the relaxed-atomic RC change in a Lean release; safe
+     publication of the objects a call reads: sound counts and valid
+     bytes do not give the compiler's data-race-free premise (a
+     `ByteArray` initialised by one thread and handed off through a
+     relaxed store races with the extern's payload reads), so the
+     interference premise requires a happens-before edge from each
+     object's initialisation and from each ownership handoff to the
+     call; and an interference argument, stated here, that the runtime
+     and other threads preserve the heap invariant. A refinement theorem
+     alone does not give that.
    - `RCBalanced` and `FrameOK`
      cannot carry over unchanged: another thread's drop can fall between
      a call's entry and return, and other threads can change objects
@@ -500,8 +559,8 @@ Phases are those of the four-repository plan, shared with
    - Exit, this package's part of the source-level first exit: the
      closure and thunk contracts and the interference argument.
    - *Moved to kim-em/lean-c-ffi-proofs:* the compiler and image needs
-     (milestone 10's concurrency fragment, safe publication at the
-     concurrent boundary, the concurrent per-invocation statement and
+     (milestone 10's concurrency fragment, the synchronization evidence
+     the concurrent boundary carries, the concurrent per-invocation statement and
      image guarantee, totality under fair scheduling), the rest of the
      exits, the concurrent theorem form, the checked prototype of
      `lean_initialize_runtime_module`, and the C examples of the exit.

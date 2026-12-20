@@ -6,7 +6,7 @@ import LeanObjectModel
 import LeanObjectModelTests
 import AxiomCheck
 
-/-! The axiom check of `core`'s library and tests (`scripts/check.sh`). -/
+/-! The axiom check of the library and its tests (`scripts/check.sh`). -/
 
 #check_axioms_under LeanObjectModel
 #check_axioms_under LeanObjectModelTests

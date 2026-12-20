@@ -85,7 +85,7 @@ lean_object *lean_fx_bignat_list(lean_object *);
 lean_object *lean_fx_task(lean_object *);
 lean_object *lean_cstr_to_nat(char const *);
 
-/* The layout `core` assumes for a closure and a task (Layout.offFun ...,
+/* The layout this package assumes for a closure and a task (Layout.offFun ...,
    OpaqueKind.slots). */
 _Static_assert(offsetof(lean_closure_object, m_fun) == 8, "m_fun");
 _Static_assert(offsetof(lean_closure_object, m_arity) == 16, "m_arity");

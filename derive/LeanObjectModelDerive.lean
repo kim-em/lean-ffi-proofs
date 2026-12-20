@@ -14,7 +14,7 @@ public import Lean.Compiler.LCNF.Util
 /-!
 # `deriving LeanRepr`
 
-A derive handler for `LeanObjectModel.LeanRepr` (PLAN.md, *`core`*, decision
+A derive handler for `LeanObjectModel.LeanRepr` (PLAN.md, *The package*, decision
 Q-I a). It reads the layout the compiler persisted for each constructor
 (`Lean.Compiler.LCNF.getCtorLayout`, the `ctorLayoutExt` that `EmitC`
 emits from), and the type's IR representation (`nameToImpureType`,

@@ -8,8 +8,7 @@ relaxedAutoImplicit = false
 warningAsError = true
 
 # The heap model, layouts, value representation, RC discipline and
-# runtime contracts (PLAN.md, *The packages*, `core`). Lean core and Std
-# only.
+# runtime contracts (PLAN.md, *The package*). Lean core and Std only.
 [[lean_lib]]
 name = "LeanObjectModel"
 
