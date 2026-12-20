@@ -22,30 +22,35 @@ step for a call whose references protect what it reads.
   the ledger by entry kind, and `GlobalCount.count_ge` bounds a raw
   count below by what the threads hold beyond their acquisitions, the
   edges that are not `stale`, and the drops pending.
-- `Protects`: the per-call count `GlobalCount.held_le`'s docstring asks
-  for. The call's `hc a` references to `a` are committed ones (among
-  what the threads hold beyond every pending or skipped acquisition), and
-  the call holds one, or an owning (not `stale`) edge keeps `a`, as an
-  edge from an object the call protects does. Then a protected count
-  with a drop pending is at least 2 and covers the call's references and
-  that drop (`GlobalCount.protects_count`): no other thread's drop of a
-  protected object is the final one, so `RCEnvStep` need not describe
-  one.
+- `Protects`: a per-state bound on a protected count, the per-call
+  count `GlobalCount.held_le`'s docstring asks for: the committed
+  references (held, and edges that are not `stale`, less every pending
+  or skipped acquisition, whether a thread's or an edge written before
+  its increment) are at least the call's references, and at least one.
+  Then a protected count with a drop pending is at least 2 and covers
+  the call's references and that drop (`GlobalCount.protects_count`): no
+  other thread's drop of a protected object is the final one, so
+  `RCEnvStep` need not describe one. It is arithmetic, asked of every
+  state, not an ownership argument.
 - `RCEnvStep`, `EnvRC`: another thread's step: the atomic add of
   pending increments (`lean_inc_ref_n`'s `fetch_sub`, at its wrapped
   32-bit value) or of a pending drop (`lean_dec_ref_cold`'s add of 1,
   not the final one) on a multi-threaded count, a step that writes no
   count (a check, an acquisition, a release, a skip), or any step that
   leaves the protected objects alone (`Rely`'s *elsewhere*: frees,
-  allocations, final drops of objects the call does not reach); taken
-  from a state of the global invariant within the headroom bound in
-  which the call's references protect every protected object.
+  allocations, final drops of objects the call does not reach), the
+  ledger's entries matched up to reordering; taken from a state of the
+  global invariant within the headroom bound in which the call's
+  references protect every protected object there is. It
+  over-approximates the runtime (a commit of increments whose check has
+  not run is admitted), which only strengthens what is proved; and it
+  constrains each step's heap, choosing its RC state afresh.
 - `EnvRC.rely`: each such step is a `Rely` step. `RCEnvStep.globalCount`:
   its count-writing steps are the ledger's (`GlobalCount.commitInc_headroom`,
   `GlobalCount.commitDec_mt`), so the global invariant carries on.
 - `CallRun.balanced_rc`: the per-call accounting of `CallRun` holds
-  among such steps. `Interleaved.valueAt_rc`: a call whose own steps
-  keep the shapes of what it reads (a call that only reads, say,
+  among such steps. `Interleaved.valueAt_rc`: a call whose own steps are
+  `Rely` steps on what it reads (a call that only reads, say,
   `Interleaved.reads_valueAt`) reads the value it held at entry,
   whatever RC traffic other threads interleave, and the object stays
   multi-threaded, never exclusive, with at least the call's references.
@@ -57,7 +62,7 @@ store races with the extern's payload reads (PLAN.md, milestone 5,
 *Needs*). The heap here is one sequentially consistent view, so what a
 call's thread reads has to be tied to it by a premise: `SafelyPublished
 H p rd`, the reader the call's thread sees holds the footprint of `p`'s
-graph in `H`, which a happens-before edge from each object's
+graph in `H` (`H` cut down to that footprint, `LeanHeap.footOf`), which a happens-before edge from each object's
 initialisation and from each handoff to the call gives. It is a named
 hypothesis of `Interleaved.valueAt_rc`; deriving it from happens-before
 edges needs the C memory model, and belongs with the concurrent
@@ -158,13 +163,17 @@ end Counts
 
 /-! ## The call's protection -/
 
-/-- The call's `hc a` references to `a` protect it against other
-threads' drops: they are among the threads' committed references (none
-of them a pending or skipped acquisition, of the call's or another
-thread's), and the call holds one, or an edge to `a` that is not
-`stale` keeps one (an owning edge from an object the call protects). -/
+/-- A per-state bound on `a`'s count that keeps other threads' drops
+from reaching the call's `hc a` references: the committed references
+to `a` (what the threads hold and the edges that are not `stale`, less
+every pending or skipped acquisition, a thread's or an edge's) are at
+least the call's, and at least one. It is arithmetic, re-established at
+every step (`EnvRC` asks it of each state): it does not say which
+committed references are the call's, which is the ownership
+discipline's, nor that what keeps `a` stays (an edge from an object
+another thread is deleting can turn `stale` at the next step). -/
 def Protects (H : LeanHeap) (held hc : Nat → Nat) (L : List InFlight) (a : Nat) : Prop :=
-  hc a + acquiring L a ≤ held a ∧ (1 ≤ hc a ∨ ∃ S, Support H S ∧ staleTo L a < edgesFrom H S a)
+  ∃ S, Support H S ∧ max (hc a) 1 + acquiring L a + staleTo L a ≤ held a + edgesFrom H S a
 
 /-- A protected count with a drop pending covers the call's references
 and that drop, and is at least 2: the drop is not the final one. -/
@@ -173,44 +182,62 @@ theorem GlobalCount.protects_count {H : LeanHeap} {held hc : Nat → Nat} {L : L
     {o : Obj} {n : Nat} (ho : H a = some o) (haD : a ∉ D) (hn : rawCount o.1.rc = some n)
     (hd : .decPending a ∈ L) : (hc a : Int) + 1 ≤ n ∧ 2 ≤ n := by
   have hpos := List.count_pos_iff.mpr hd
-  obtain ⟨hcnt, hk⟩ := hp
-  rcases hk with hk | ⟨S, hS, hlt⟩
-  · obtain ⟨S, hS, -⟩ := id h
-    have := h.count_ge hS ho haD hn
-    omega
-  · have := h.count_ge hS ho haD hn
-    omega
+  obtain ⟨S, hS, hk⟩ := hp
+  have := h.count_ge hS ho haD hn
+  have := h.staleTo_le hS a
+  have : hc a ≤ max (hc a) 1 := Nat.le_max_left _ _
+  have : 1 ≤ max (hc a) 1 := Nat.le_max_right _ _
+  omega
 
 /-! ## Other threads' RC steps -/
 
 /-- One step of another thread, relative to the protected objects `Q`,
-from a ledger `L`: the atomic add of `k` pending increments to a
-multi-threaded count (`fetch_sub`, its 32-bit wrapped value), one chunk
-of at most `LEAN_RC_INC_MAX`; the atomic add of 1 of a pending drop to a
-multi-threaded count that does not reach 0 (on a protected object, by
-`GlobalCount.protects_count`, none does); a step that writes no count
-(an increment's or a drop's check, a skip, an acquisition, a release:
-they change only the ledger and what the threads hold); or any step
-that leaves the objects of `Q` alone. -/
+from a ledger `L` (a multiset: `GlobalCount.perm`, so the entries a step
+consumes are matched up to reordering): the atomic add of `k` pending
+increments to a multi-threaded count (`fetch_sub`, its 32-bit wrapped
+value), one chunk of at most `LEAN_RC_INC_MAX`; the atomic add of 1 of a
+pending drop to a multi-threaded count that does not reach 0 (on a
+protected object, by `GlobalCount.protects_count`, none does); a step
+that writes no count (an increment's or a drop's check, a skip, an
+acquisition, a release: they change only the ledger and what the threads
+hold); or any step that leaves the objects of `Q` alone.
+
+It over-approximates: the ledger does not record which pending
+increments passed their check, so a commit of any of them is admitted,
+including one whose check, not yet run, would find the count frozen and
+skip. More environment steps only strengthen what is proved of a call
+among them. -/
 inductive RCEnvStep (Q : Nat → Prop) (L : List InFlight) : LeanHeap → LeanHeap → Prop
   | commitInc {H : LeanHeap} {a k : Nat} {o : Obj} {L₀ : List InFlight} :
-      L = L₀ ++ List.replicate k (.incPending a) → H a = some o → o.1.rc < 0 →
+      L.Perm (L₀ ++ List.replicate k (.incPending a)) → H a = some o → o.1.rc < 0 →
       Layout.rcStuckSt < o.1.rc → k ≤ Layout.rcIncMax →
       RCEnvStep Q L H (H.setRc a (wrap32 (o.1.rc - k)))
   | commitDec {H : LeanHeap} {a : Nat} {o : Obj} {L₀ : List InFlight} :
-      L = .decPending a :: L₀ → H a = some o → o.1.rc < -1 → Layout.rcStuckSt < o.1.rc →
+      L.Perm (.decPending a :: L₀) → H a = some o → o.1.rc < -1 → Layout.rcStuckSt < o.1.rc →
       RCEnvStep Q L H (H.setRc a (o.1.rc + 1))
   | noWrite {H : LeanHeap} : RCEnvStep Q L H H
   | away {H H' : LeanHeap} : (∀ a, Q a → H' a = H a) → RCEnvStep Q L H H'
 
 /-- Another thread's step, from a state of the global invariant within
 the headroom bound, in which the call's `hc` references protect every
-object of `Q`. The ledger, holdings and deletion list are the global
-state's at that step: the claim (trusted, docs/TRUST.md) is that every
-step another thread's RC primitives take is an `RCEnvStep` from it. -/
+object of `Q` there is (an address of `Q` without an object, one the call
+allocates later, say, is only kept as it is). The ledger, holdings and
+deletion list are the global state's at that step: the claim (trusted,
+docs/TRUST.md) is that every step another thread's RC primitives take is
+an `RCEnvStep` from it. Each step's state is chosen afresh: `EnvRC` is a
+condition on the heap's steps, and does not carry the RC state from one
+step to the next (`GlobalInv.lean`'s step lemmas do). -/
 def EnvRC (Q : Nat → Prop) (hc : Nat → Nat) (H H' : LeanHeap) : Prop :=
   ∃ held L D, GlobalCount H held L D ∧ Headroom H L D ∧
-    (∀ a, Q a → a ∉ D ∧ Protects H held hc L a) ∧ RCEnvStep Q L H H'
+    (∀ a o, Q a → H a = some o → a ∉ D ∧ Protects H held hc L a) ∧ RCEnvStep Q L H H'
+
+/-- The headroom bound reads the ledger as a multiset. -/
+theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
+    (h : Headroom H L D) (hp : L.Perm L') : Headroom H L' D := by
+  intro a o ho haD hrc hst
+  obtain ⟨h1, h2⟩ := h a o ho haD hrc hst
+  rw [← hp.count_eq, ← hp.count_eq]
+  exact ⟨h1, fun hs => h2 (hs.imp id hp.mem_iff.mpr)⟩
 
 /-- Under the headroom bound, the atomic add of pending increments to a
 multi-threaded count does not wrap. -/
@@ -240,19 +267,17 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
   obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
   cases hs with
   | commitInc hL ho hrc hst _ =>
-    subst hL
-    obtain ⟨hw, -, hneg⟩ := hH.wrap32_commitInc hG ho hrc hst
+    obtain ⟨hw, -, hneg⟩ := (hH.perm hL).wrap32_commitInc (hG.perm hL) ho hrc hst
     refine Rely.setRc fun _ o' ho' => ?_
     rw [ho] at ho'; cases ho'
     unfold RelyCount; simp only [hrc, ite_true, hw]
     exact ⟨hneg, fun hle => by omega⟩
   | @commitDec a o L₀ hL ho hrc hst =>
-    subst hL
     refine Rely.setRc fun ha o' ho' => ?_
     rw [ho] at ho'; cases ho'
-    obtain ⟨haD, hp⟩ := hQ a ha
+    obtain ⟨haD, hp⟩ := hQ a o ha ho
     have hn := rawCount_neg (by omega) hst
-    have := hG.protects_count hp ho haD hn List.mem_cons_self
+    have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
     unfold RelyCount; simp only [show o.1.rc < 0 by omega, ite_true]
     exact ⟨by omega, fun _ => by omega⟩
   | noWrite => exact Rely.refl Q H
@@ -273,12 +298,10 @@ theorem RCEnvStep.globalCount {Q : Nat → Prop} {held : Nat → Nat} {L : List 
     (∃ L', GlobalCount H' held L' D) ∨ H' = H ∨ ∀ a, Q a → H' a = H a := by
   cases hs with
   | @commitInc a k o L₀ hL ho hrc hst hk =>
-    subst hL
-    obtain ⟨hw, -, -⟩ := hH.wrap32_commitInc hG ho hrc hst
-    left; rw [hw]; exact ⟨L₀, hG.commitInc_headroom hH ho hrc hst hk⟩
+    obtain ⟨hw, -, -⟩ := (hH.perm hL).wrap32_commitInc (hG.perm hL) ho hrc hst
+    left; rw [hw]; exact ⟨L₀, (hG.perm hL).commitInc_headroom (hH.perm hL) ho hrc hst hk⟩
   | commitDec hL ho hrc hst =>
-    subst hL
-    left; exact ⟨_, hG.commitDec_mt ho hrc hst⟩
+    left; exact ⟨_, (hG.perm hL).commitDec_mt ho hrc hst⟩
   | noWrite => right; left; rfl
   | away he => right; right; exact he
 
@@ -294,20 +317,34 @@ theorem CallRun.balanced_rc
     (h : CallRun step (EnvRC (fun a => a ∈ W) hc) H H' c p d) : CallBalanced H H' W c p d :=
   h.balanced (held := hc) hstep fun _ _ he => he.rely
 
+open Classical in
+/-- `H` cut down to the footprint of `p`: the objects the call reads
+from `p`, and nothing else. -/
+noncomputable def LeanHeap.footOf (H : LeanHeap) (p : Nat) : LeanHeap := fun a =>
+  if Footprint H p a then H a else none
+
 /-- The safe-publication premise (PLAN.md, milestone 5, *Needs*), at
 the heap level: the reader `rd` the call's thread sees holds the
-footprint of the graph of `p` in `H` (`EncodesView`). Under a weak
-memory model this needs a happens-before edge from each object's
-initialisation, and from each ownership handoff, to the call: it is a
-premise here, to be discharged with the C memory model (the module
+footprint of the graph of `p` in `H` (`EncodesView` of `H` cut down to
+that footprint, so that what other objects of `H` hold, a `stale` slot
+outliving its target in an unrelated deletion, say, does not matter).
+Under a weak memory model this needs a happens-before edge from each
+object's initialisation, and from each ownership handoff, to the call: it
+is a premise here, to be discharged with the C memory model (the module
 docstring). -/
 def SafelyPublished (H : LeanHeap) (p : Nat) (rd : ByteReader) : Prop :=
-  EncodesView H (· = p) rd
+  EncodesView (H.footOf p) (· = p) rd
+
+theorem LeanHeap.footOf_sameShape {H : LeanHeap} {p a : Nat} (h : Footprint H p a) :
+    SameShape H (H.footOf p) a := by
+  unfold SameShape LeanHeap.footOf; simp [h]
 
 /-- A call holding references to `p` reads, at the end of a run among
 other threads' RC steps, the value `p` held at entry, when its own steps
-keep the shapes of what `p` reaches and its thread's reader is safely
-published; and `p`, multi-threaded at entry with the call's references
+are `Rely` steps on what `p` reaches (they keep those objects' shapes and
+`m_cs_sz`, and move their counts only as `RelyCount` allows: a call
+whose own steps move a count otherwise needs its own frame argument) and
+its thread's reader is safely published; and `p`, multi-threaded at entry with the call's references
 counted, stays multi-threaded, never exclusive (`lean_is_exclusive` is
 false), with at least the call's references, whatever the other threads'
 increments and drops in between. -/
@@ -321,7 +358,8 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
         (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) := by
   have hr := hrun.rely hown fun _ _ he => he.rely
   have hb := LeanRepr.boxed_rely hr hx
-  refine ⟨⟨H', hpub, hb⟩, hb, fun hp o o' ho ho' hmt hle => ?_⟩
+  refine ⟨⟨H'.footOf p, hpub, LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩,
+    hb, fun hp o o' ho ho' hmt hle => ?_⟩
   have hq : Footprint H p p := Reachable.root ⟨rfl, hp⟩
   have hc' := ((hr p hq).2 o o' ho ho').2
   unfold RelyCount at hc'; simp only [hmt, ite_true] at hc'

@@ -14,7 +14,10 @@ another thread commits a pending drop, acquires a reference and commits
 its increment. Every step is an `EnvRC` step (global invariant, headroom
 bound, the call's protection), the run is a `Rely` run, and a reader of
 the box's footprint (the safe-publication premise) sees `7` at the end;
-the box stays multi-threaded with at least the call's reference.
+the box stays multi-threaded with at least the call's reference. This
+is non-vacuity of the heap-level statement: `EnvRC` takes each step's RC
+state afresh, and a separate example shows the states chain through the
+global invariant's step lemmas.
 -/
 
 namespace LeanObjectModelTests.RelyRC
@@ -59,27 +62,32 @@ theorem footprint {a : Nat} (h : Footprint H₀ 0x40 a) : a = 0x40 := by
     simp [ObjBody.refs, ObjBody.fields] at hb
 
 theorem protects (rc : Int) (held : List (Nat × Nat)) (L : List InFlight)
-    (h : 1 + acquiring L 0x40 ≤ heldOf held 0x40) {a : Nat} (ha : Footprint H₀ 0x40 a) :
+    (h : 1 + acquiring L 0x40 + staleTo L 0x40 ≤ heldOf held 0x40) {a : Nat} {o : Obj}
+    (ha : Footprint H₀ 0x40 a) (_ : LeanHeap.ofList (l rc) a = some o) :
     a ∉ ([] : List Nat) ∧ Protects (.ofList (l rc)) (heldOf held) hc L a := by
   obtain rfl := footprint ha
-  exact ⟨by simp, by simpa [hc, heldOf] using h, .inl (by decide)⟩
+  refine ⟨by simp, [0x40], ⟨by simp, fun b hb => ?_⟩, ?_⟩
+  · exact (mem_l (Option.isSome_iff_exists.mp hb).choose_spec).1 ▸ List.mem_singleton_self _
+  · have : edgesFrom (LeanHeap.ofList (l rc)) [0x40] 0x40 = 0 := by
+      simp [edgesFrom, LeanHeap.ofList, l, box, ObjBody.refs, ObjBody.fields]
+    rw [this]; simpa [hc, heldOf] using h
 
 /-- The other thread's pending drop commits: `-3` becomes `-2`. -/
 theorem step₁ : EnvRC (Footprint H₀ 0x40) hc H₀ (.ofList (l (-2))) := by
   refine ⟨heldOf [(0x40, 2)], [.decPending 0x40], [], globalCount_of_check (by decide),
-    fun a o ha haD hrc hst => ?_, fun a ha => protects _ _ _ (by decide) ha, ?_⟩
+    fun a o ha haD hrc hst => ?_, fun a o ha ho => protects _ _ _ (by decide) ha ho, ?_⟩
   · obtain ⟨rfl, rfl⟩ := mem_l ha
     exact ⟨by decide, fun h => by revert h; decide⟩
   · have e : (box (-3)).1.rc + 1 = -2 := by decide
     rw [← setRc_l (-3) (-2), ← e]
-    exact .commitDec (H := LeanHeap.ofList (l (-3))) (a := 0x40) (L₀ := []) (o := box (-3)) rfl rfl
+    exact .commitDec (H := LeanHeap.ofList (l (-3))) (a := 0x40) (L₀ := []) (o := box (-3)) (.refl _) rfl
       (by decide) (by decide)
 
 /-- It acquires a reference: held from its check, its atomic add pending.
 No count is written. -/
 theorem step₂ : EnvRC (Footprint H₀ 0x40) hc (.ofList (l (-2))) (.ofList (l (-2))) := by
   refine ⟨heldOf [(0x40, 3)], [.incPending 0x40], [], globalCount_of_check (by decide),
-    fun a o ha haD hrc hst => ?_, fun a ha => protects _ _ _ (by decide) ha, .noWrite⟩
+    fun a o ha haD hrc hst => ?_, fun a o ha ho => protects _ _ _ (by decide) ha ho, .noWrite⟩
   obtain ⟨rfl, rfl⟩ := mem_l ha
   exact ⟨by decide, fun h => by revert h; decide⟩
 
@@ -88,13 +96,13 @@ becomes `-3`. -/
 theorem step₃ : EnvRC (Footprint H₀ 0x40) hc (.ofList (l (-2))) H₀ := by
   refine ⟨heldOf [(0x40, 3)], [] ++ List.replicate 1 (.incPending 0x40), [],
     globalCount_of_check (by decide), fun a o ha haD hrc hst => ?_,
-    fun a ha => protects _ _ _ (by decide) ha, ?_⟩
+    fun a o ha ho => protects _ _ _ (by decide) ha ho, ?_⟩
   · obtain ⟨rfl, rfl⟩ := mem_l ha
     exact ⟨by decide, fun h => by revert h; decide⟩
   · have e : wrap32 ((box (-2)).1.rc - (1 : Nat)) = -3 := by decide
     show RCEnvStep _ _ _ (LeanHeap.ofList (l (-3)))
     rw [← setRc_l (-2) (-3), ← e]
-    exact .commitInc (H := LeanHeap.ofList (l (-2))) (a := 0x40) (o := box (-2)) rfl rfl (by decide)
+    exact .commitInc (H := LeanHeap.ofList (l (-2))) (a := 0x40) (L₀ := []) (o := box (-2)) (.refl _) rfl (by decide)
       (by decide) (by decide)
 
 /-- The run: the drop commits, the call reads, the other thread acquires
@@ -107,8 +115,22 @@ tag byte and payload. -/
 def view : ByteReader := fun x =>
   if x = 0x47 then some 0 else if 0x48 ≤ x ∧ x < 0x50 then (leBytes 8 7)[x - 0x48]? else none
 
-theorem published : SafelyPublished H₀ 0x40 view :=
-  EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
+theorem footOf₀ : H₀.footOf 0x40 = H₀ := by
+  funext a
+  unfold LeanHeap.footOf
+  by_cases h : a = 0x40
+  · subst h
+    have hf : Footprint H₀ 0x40 0x40 := Reachable.root ⟨rfl, by decide⟩
+    simp [hf]
+  · have : H₀ a = none := by
+      cases hH : H₀ a with
+      | none => rfl
+      | some o => exact absurd (mem_l hH).1 h
+    split <;> simp [this]
+
+theorem published : SafelyPublished H₀ 0x40 view := by
+  unfold SafelyPublished; rw [footOf₀]
+  exact EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
 
 theorem boxed₀ : LeanRepr.boxed H₀ (7 : UInt64) 0x40 :=
   ⟨by decide, (box (-3)).1, rfl, rfl, rfl⟩
@@ -119,6 +141,19 @@ example : ValueAt view 0x40 (7 : UInt64) ∧ LeanRepr.boxed H₀ (7 : UInt64) 0x
     (box (-3)).1.rc < 0 ∧ (box (-3)).1.rc ≠ 1 ∧ (hc 0x40 : Int) ≤ -(box (-3)).1.rc := by
   obtain ⟨hv, hb, hk⟩ := Interleaved.reads_valueAt run boxed₀ published
   exact ⟨hv, hb, hk (by decide) _ _ rfl rfl (by decide) (by decide)⟩
+
+/-- The ledgers the steps' witnesses use are the ones the global
+invariant's step lemmas carry: the drop's commit (`commitDec_mt`) from
+the entry state, then the acquisition (`acquire`), give the state the
+increment's commit starts from (`EnvRC` itself chooses each step's state
+afresh). -/
+example : GlobalCount (.ofList (l (-2))) (fun c => heldOf [(0x40, 2)] c + if c = 0x40 then 1 else 0)
+    ([] ++ List.replicate 1 (.incPending 0x40)) [] := by
+  have h1 := (globalCount_of_check (l := l (-3)) (hl := [(0x40, 2)]) (L := [.decPending 0x40])
+    (D := []) (by decide)).commitDec_mt (L := []) (o := box (-3)) rfl (by decide) (by decide)
+  have e : (box (-3)).1.rc + 1 = -2 := by decide
+  rw [e, setRc_l] at h1
+  exact h1.acquire (by simp) rfl 1 (.incPending 0x40) rfl rfl rfl
 
 /-- And each step is a `Rely` step, the intermediate heap included. -/
 example : Rely (Footprint H₀ 0x40) hc H₀ (.ofList (l (-2))) := step₁.rely
