@@ -26,3 +26,4 @@ import LeanObjectModelTests.Force
 import LeanObjectModelTests.Tokens
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.Mark
+import LeanObjectModelTests.RelyRC
