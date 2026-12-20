@@ -389,10 +389,10 @@ static void print_nodes(const node *g, int n) {
     }
 }
 
-static void graph(const char *call, const node *g, int n) {
-    lean_object *objs[8];
+/* The del record of a drop of node 0 of the built objects `objs`,
+   described by `g` (their counts as they are at the call). */
+static void drop_record(const char *call, const node *g, int n, lean_object **objs) {
     uintptr_t addrs[8];
-    build(g, n, objs);
     for (int i = 0; i < n; i++) addrs[i] = (uintptr_t)objs[i];
     printf("del %s ", call);
     print_nodes(g, n);
@@ -444,6 +444,27 @@ static void graph(const char *call, const node *g, int n) {
 #ifdef MUTATE_DELFRAME
     ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
 #endif
+}
+
+static void graph(const char *call, const node *g, int n) {
+    lean_object *objs[8];
+    build(g, n, objs);
+    drop_record(call, g, n, objs);
+}
+
+/* A drop on a graph lean_mark_mt has shared (milestone 5): build the
+   graph, mark it from node 0, take `incs` further references to node
+   `inc` (lean_inc_ref, the references another thread would hold; inc -1
+   for none), then record the drop of node 0 as a del record of the
+   counts the runtime left, which the del check reads as its graph. */
+static void markdrop(const char *call, const node *g, int n, int inc, int incs) {
+    lean_object *objs[8];
+    node m[8];
+    build(g, n, objs);
+    lean_mark_mt(objs[0]);
+    for (int k = 0; inc >= 0 && k < incs; k++) lean_inc_ref(objs[inc]);
+    for (int i = 0; i < n; i++) { m[i] = g[i]; m[i].rc = objs[i]->m_rc; }
+    drop_record(call, m, n, objs);
 }
 
 /* A marking: build the graph as for del, save every node's bytes, mark
@@ -2477,6 +2498,27 @@ int main(void) {
         { node g[] = {{'k', -1, 0, 1, {1}}, {'h', 1, 0, 2, {2, 3}}, {'r', 1, 0, 1, {4}},
                       {'l', -3, 0, 1, {4}}, {'c', 1, 0, 0, {0}}};
           mark("per", g, 5); }
+    }
+    /* Drops on graphs lean_mark_mt has shared: the root's final drop
+       frees what only it reaches, through lean_dec_ref's and
+       lean_dec_ref_cold's multi-threaded paths; a child another
+       reference keeps (shared before the marking, so not marked, or
+       taken after it) survives with its count decremented; a root with
+       a further reference only loses one; a child the marking froze at
+       the sticky band keeps its count. */
+    {
+        const int SD = INT_MIN + 0x20000000;
+        { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 1, 0, 1, {3}}, {'a', 1, 2, 1, {3}},
+                      {'s', 2, 8, 0, {0}}};
+          markdrop("dec", g, 4, -1, 0); markdrop("cold", g, 4, -1, 0); }
+        { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 2, 0, 0, {0}}, {'t', 1, 6, 0, {0}}};
+          markdrop("dec", g, 3, -1, 0); }
+        { node g[] = {{'c', 1, 0, 2, {1, 2}}, {'c', 1, 0, 0, {0}}, {'c', 1, 0, 0, {0}}};
+          markdrop("dec", g, 3, 2, 1); markdrop("cold", g, 3, 2, 2); }
+        { node g[] = {{'c', 1, 0, 1, {1}}, {'c', 1, 0, 0, {0}}};
+          markdrop("dec", g, 2, 0, 1); markdrop("cold", g, 2, 0, 1); }
+        { node g[] = {{'c', 1, 0, 1, {1}}, {'c', -SD, 0, 0, {0}}};
+          markdrop("dec", g, 2, -1, 0); }
     }
     /* lean_free_object of each contracted kind */
     static const struct { char k; unsigned n; } fo[] = {{'c', 0}, {'c', 3}, {'a', 0}, {'a', 5},
