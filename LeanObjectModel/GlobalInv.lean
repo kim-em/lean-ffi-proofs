@@ -51,6 +51,13 @@ initialized slots), not the bytes `m_size` covers, so the invariant is
 about the abstract count view, not preservation of the byte-level
 `AllocView.WF` mid-operation.
 
+Two premises bound the claim. The headroom bound: the increments pending
+on a multi-threaded count never take it to `LEAN_RC_STUCK_ST` (where it
+would no longer be read, and a pending drop could make it readable
+again). And `Interference.lean`'s `Footprint` follows physical slots,
+`stale` ones included: combining it with this invariant needs protected
+reachability through owning edges only, not done here.
+
 With an empty ledger and nothing being deleted it implies `RCSoundMT`
 (`GlobalCount.rcSoundMT_nil`, and `RCSound`, `GlobalCount.rcSound_nil`),
 as it does with only nonnegative entries on tracked counts
@@ -106,14 +113,15 @@ inductive InFlight where
   drop that passed its check (`lean_dec_ref_cold` reads the count, then
   adds 1 atomically), or an edge removed before its drop. Weight `+1`. -/
   | decPending (a : Nat)
-  /-- An edge to `a` still in the object at `src`, which the count of
-  `a` no longer includes: `src` is being deleted and `a` has received
-  its drop (`lean_del_core` drops the children before freeing the
-  parent), or the edge was copied into another object without a count
-  and `src` is to be freed (`lean_copy_expand_array`'s exclusive path),
-  or its slot is about to be cleared (`lean_ctor_release` drops a child,
-  then clears the slot). It goes with the edge: when the slot is cleared
-  or `src` is freed, and it may outlive `a`. Weight `-1`. -/
+  /-- An edge to `a` still in the object at `src` whose ownership has
+  been given up: its drop has begun (paired with a `decPending` until the
+  decrement commits, or a `skippedDrop` if it wrote nothing) or is done
+  (`lean_del_core` drops the children before freeing the parent;
+  `lean_ctor_release` drops a child, then clears the slot), or the edge
+  was copied into another object without a count and `src` is to be
+  freed (`lean_copy_expand_array`'s exclusive path). It goes with the
+  edge, when the slot is cleared or `src` is freed, and may outlive `a`.
+  Weight `-1`. -/
   | stale (src a : Nat)
   /-- A drop of a reference to `a` that wrote nothing, at a sticky or
   frozen count: the count still includes the reference. Weight `+1`. -/
@@ -858,6 +866,22 @@ theorem GlobalCount.commitInc (h : GlobalCount H held (L ++ List.replicate k (.i
       have := List.eq_of_mem_replicate hm; simp at this, Nat.add_zero]
   · rw [List.count_append]; exact Nat.le_add_right _ _
 
+/-- `k` pending increments of `a` whose count is not read (persistent,
+or overflowed single-threaded: `lean_inc` writes nothing) settle without
+a write. -/
+theorem GlobalCount.settleUnread (h : GlobalCount H held (L ++ List.replicate k (.incPending a)) D)
+    {o : Obj} (ho : H a = some o) (hn : rawCount o.1.rc = none) :
+    GlobalCount H held L D := by
+  have hne : ∀ c, c ≠ a → ledgerAt (L ++ List.replicate k (.incPending a)) c = ledgerAt L c :=
+    fun c hca => by rw [ledgerAt_append, ledgerAt_replicate]; simp [InFlight.target, Ne.symm hca]
+  have h' := h.setRc ho o.1.rc (fun c hca => ⟨rfl, (hne c hca).symm⟩)
+    (fun _ m' hm' => by rw [hn] at hm'; cases hm')
+    (fun c _ hU => hU.of_ledger rfl (fun x hx _ => .inl (List.mem_append_left _ hx)) (fun src => by
+      rw [List.count_append, List.count_eq_zero_of_not_mem (l := List.replicate k _) fun hm => by
+        have := List.eq_of_mem_replicate hm; simp at this, Nat.add_zero]))
+    (fun src c => by rw [List.count_append]; exact Nat.le_add_right _ _)
+  rwa [LeanHeap.setRc_self ho] at h'
+
 /-- `lean_inc_ref_n(o, n)` as one step (the owning thread's store to a
 single-threaded count, or a multi-threaded increment with no other
 thread's step between its check and its add), by threads acquiring `n`
@@ -1121,8 +1145,11 @@ theorem refsCount_set_ge {H : LeanHeap} {p : Nat} {op : Obj} (hp : H p = some op
 /-- An edge to `a`, an allocated object not being deleted, is written
 into the object at `p` before its increment (`lean_copy_expand_array`
 filling its fresh result from a shared source; `lean_mk_array` filling
-`n` slots before its one `lean_inc_ref_n`): an `incPending` entry
-records it, its increment not yet checked. The check settles it: passed,
+its slots after the first, which takes the owned argument (`moveIn`),
+before its `lean_inc_ref_n(v, n - 1)`): an `incPending` entry records
+it, its increment not yet checked. An increment of an unread count
+(persistent, or overflowed single-threaded) writes nothing and settles
+it too (`GlobalCount.settleUnread`). The check settles it: passed,
 by the atomic add (`GlobalCount.commitInc`); finding a frozen count, as a
 `skippedInc` (`GlobalCount.swapEntry`). -/
 theorem GlobalCount.publish (h : GlobalCount H held L D) {p a : Nat} {op : Obj}
@@ -1370,6 +1397,35 @@ theorem GlobalCount.free (h : GlobalCount H held L D) {p : Nat} (hpD : p ∈ D) 
     · subst hs; rw [hcount0]; exact Nat.zero_le _
     · rw [hcount src c hs]
       simp only [LeanHeap.erase, hs, ite_false]; exact hstl src c
+
+/-- A write to the whole header of an object being deleted, its body
+kept (the worklist's `set_next` overwrites `m_rc` and `m_cs_sz`). -/
+theorem GlobalCount.setHdr_deleting (h : GlobalCount H held L D) {a : Nat} (haD : a ∈ D)
+    {o : Obj} (ho : H a = some o) (hdr : ObjHdr) :
+    GlobalCount (H.set a (hdr, o.2)) held L D := by
+  have hst := h.stale_le
+  obtain ⟨S, hS, hc, hnd, hDl, hU0, -⟩ := h
+  have hrefs : ∀ c, ((H.set a (hdr, o.2)) c).map (fun o => o.2.refs) = (H c).map fun o => o.2.refs :=
+    fun c => by
+      by_cases hca : c = a
+      · subst hca; simp [LeanHeap.set, ho]
+      · simp [LeanHeap.set, hca]
+  have hcount : ∀ c d, (((H.set a (hdr, o.2)) c).map fun o => o.2.refs.count d).getD 0 =
+      ((H c).map fun o => o.2.refs.count d).getD 0 := fun c d => by
+    by_cases hca : c = a
+    · subst hca; simp [LeanHeap.set, ho]
+    · simp [LeanHeap.set, hca]
+  refine ⟨S, hS.set (hS.2 a (by simp [ho])) _, fun c o' n hc' hcD hn => ?_, hnd,
+    fun c hcD => LeanHeap.set_live (hDl c hcD), fun c hcn => ?_, fun src c => ?_⟩
+  · have hca : c ≠ a := fun e => hcD (e ▸ haD)
+    simp only [LeanHeap.set, hca, ite_false] at hc'
+    rw [edgesFrom_congr (fun b _ => hrefs b)]; exact hc c o' n hc' hcD hn
+  · have hcn' : c ∈ D ∨ H c = none := hcn.imp id fun hn => by
+      have hcp : c ≠ a := fun e => by subst e; simp [LeanHeap.set] at hn
+      simpa [LeanHeap.set, hcp] using hn
+    exact (hU0 c hcn').step (fun src => hst src c) rfl (fun x hx _ => .inl hx)
+      fun c' => by rw [hcount]
+  · rw [hcount]; exact hst src c
 
 end Writes
 /-! ## Drops as whole steps -/

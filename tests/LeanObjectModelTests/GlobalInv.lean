@@ -209,20 +209,27 @@ example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x30
     [.stale 0x100 0x300] [0x100] :=
   outlived.alloc rfl _ (by decide) (by decide)
 
-/-- The slot holding the `stale` edge is cleared (`GlobalCount.unlinkStale`,
-as `lean_ctor_release` does after dropping the child): the edge and its
-entry go together. -/
-example : GlobalCount ((LeanHeap.ofList [(0x100, (⟨0, 16, 1, 0⟩, .ctor [0x300] []))]).set 0x100
-    (⟨0, 16, 1, 0⟩, .ctor [] [])) (heldOf []) [] [0x100] :=
-  outlived.unlinkStale (op := (⟨0, 16, 1, 0⟩, .ctor [0x300] [])) rfl (.ctor [] []) fun c => by
-    have h1 : (ObjBody.ctor [] []).refs = [] := by decide
+/-- A live constructor a thread holds (at `0x100`), in
+`lean_ctor_release`: it has dropped its multi-threaded child (at
+`0x300`), which another thread's drop then freed, and not yet cleared
+the slot, which still holds the edge (`stale`). -/
+theorem releasing : GlobalCount (.ofList [(0x100, (⟨1, 16, 1, 0⟩, .ctor [0x300] []))])
+    (heldOf [(0x100, 1)]) [.stale 0x100 0x300] [] :=
+  globalCount_of_check (by decide)
+
+/-- The slot is overwritten with `lean_box(0)` (`GlobalCount.unlinkStale`):
+the edge and its entry go together, and the counts are sound. -/
+example : RCSoundMT ((LeanHeap.ofList [(0x100, (⟨1, 16, 1, 0⟩, .ctor [0x300] []))]).set 0x100
+    (⟨1, 16, 1, 0⟩, .ctor [1] [])) (heldOf [(0x100, 1)]) :=
+  (releasing.unlinkStale (op := (⟨1, 16, 1, 0⟩, .ctor [0x300] [])) rfl (.ctor [1] []) fun c => by
+    have h1 : (ObjBody.ctor [1] []).refs = [] := by decide
     have h2 : (ObjBody.ctor [0x300] []).refs = [0x300] := by decide
-    show List.count c (ObjBody.ctor [] []).refs + _ =
+    show List.count c (ObjBody.ctor [1] []).refs + _ =
       List.count c (ObjBody.ctor [0x300] []).refs
     rw [h1, h2]
     by_cases hc : c = 0x300
     · subst hc; decide
-    · simp [hc, Ne.symm hc]
+    · simp [hc, Ne.symm hc]).rcSoundMT_nil
 
 /-! ## A drop skipped at a sticky count -/
 
