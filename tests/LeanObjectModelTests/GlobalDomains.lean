@@ -89,22 +89,39 @@ theorem staleOnly {a : Nat} (ha : a ≠ 0x300) : StaleOnly L a := fun x hx hxa =
   simp only [L, List.mem_singleton] at hx; subst hx
   exact absurd hxa.symm (by simpa [InFlight.target] using ha)
 
+/-- Some bytes encode the heap, and the view's blocks are its objects'. -/
+theorem wf : ∃ rd, V.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_⟩
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
 /-! ## Frees -/
 
 /-- The free of `Q` is outside `FreeRight`, -/
 example : ¬ FreeRight V (heldOf hl) own 0x600 := fun h => not_rcSoundMT h.1.1
 
-/-- and inside its restatement over the global invariant. -/
-theorem freeRight : FreeObjectPreGlobal V (heldOf hl) own L [] 0x600 :=
+/-- and inside its restatement over the global invariant, from bytes
+encoding the heap. -/
+theorem freeRight {rd : ByteReader} (hV : V.WF rd) : FreeObjectPreGlobal V (heldOf hl) own L [] 0x600 rd :=
   ⟨⟨inv, own_le, by decide, staleOnly (by decide), ⟨8, by simp [V]⟩, Q, heap_Q, rfl⟩,
-    Q, heap_Q, trivial, ⟨8, by simp [V]⟩⟩
+    Q, heap_Q, trivial, ⟨8, by simp [V]⟩, hV.1.objAt heap_Q⟩
 
 /-- The invocation holds the one reference to `Q`, and its free keeps
 the invariant, the copy's transfer still in the ledger. -/
 example : GlobalExclusive V.heap (heldOf hl) own L 0x600 ∧
     GlobalInv (V.freeObj 0x600) (fun c => heldOf hl c - single 0x600 c)
       (L.filter fun x => x.src ≠ some 0x600) [] := by
-  refine ⟨freeRight.1.exclusive, ?_⟩
+  obtain ⟨rd, hV⟩ := wf
+  refine ⟨(freeRight hV).1.exclusive, ?_⟩
   have hG := inv.1.freeOwned (op := Q) heap_Q rfl (by decide) (staleOnly (by decide)) rfl
   refine ⟨?_, fun _ h => by cases h⟩
   have e : (fun c => heldOf hl c + (Q.2.refs.count c - L.count (.stale 0x600 c)) - single 0x600 c) =
@@ -143,27 +160,12 @@ theorem dropPre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own
     exact ⟨by simp [AllocBacked, V, bytes, Obj.extent, Layout.sarrayDataOff, ObjHdr.elemSize,
       Layout.linearMarkMask], by unfold Packable; decide, fun _ _ => by simp [bytes]⟩
 
-/-- Some bytes encode the heap, and the view's blocks are its objects'. -/
-theorem wf : ∃ rd, V.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_⟩
-  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
-    decide
-  obtain ⟨k1, k2, k3⟩ := key b hb
-  unfold AllocView.BlockOK
-  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
-  · cases hH : LeanHeap.ofList l b.1 with
-    | none => rw [hH] at k1; cases k1
-    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
-  · simp [V] at hq
-
 /-- The copy of `A` is outside `CopySarrayPre`, -/
 example : ¬ CopySarrayPre (heldOf hl) own 0x500 3 V := fun h => not_rcSoundMT h.2.1.1
 
 /-- and inside its restatement over the global invariant. -/
 theorem copyPre {rd : ByteReader} (hV : V.WF rd) : CopySarrayPreGlobal (heldOf hl) own L [] 0x500 3 V rd :=
-  ⟨⟨_, _, _, heap_A, by decide, by decide⟩, dropPre hV⟩
+  ⟨⟨_, _, _, heap_A, hV.1.objAt heap_A, by decide, by decide⟩, dropPre hV⟩
 
 /-- `lean_sarray_ensure_exclusive` of `A` (the copy path) and of `B`
 (`B` returned as is) are outside `SarrayEnsureExclusivePre`, -/
@@ -179,8 +181,8 @@ example : ∃ rd, SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd
     GlobalExclusive V.heap (heldOf hl) own L 0x700 := by
   obtain ⟨rd, hV⟩ := wf
   have hB : SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd :=
-    ⟨inv, own_le, by decide, _, heap_B, fun _ => staleOnly (by decide), fun h => absurd rfl h⟩
-  exact ⟨rd, ⟨inv, own_le, by decide, _, heap_A, fun h => absurd h (by decide),
+    ⟨inv, own_le, by decide, _, _, _, heap_B, fun _ => staleOnly (by decide), fun h => absurd rfl h⟩
+  exact ⟨rd, ⟨inv, own_le, by decide, _, _, _, heap_A, fun h => absurd h (by decide),
     fun _ => copyPre hV⟩, hB, hB.exclusive heap_B rfl⟩
 
 /-! ## Why `StaleOnly`: a count of 1 is not exclusivity under `GlobalInv` alone -/
@@ -200,7 +202,7 @@ example : (LeanHeap.ofList [(0x700, bytes 1)]) 0x700 = some (bytes 1) ∧ (bytes
     ¬ GlobalExclusive (.ofList [(0x700, bytes 1)]) (heldOf [(0x700, 2)]) (heldOf [(0x700, 1)])
       [.incPending 0x700] 0x700 ∧
     ¬ StaleOnly [.incPending 0x700] 0x700 :=
-  ⟨rfl, rfl, by decide, fun h => by have := h.2.1; revert this; decide,
+  ⟨rfl, rfl, by decide, fun h => by have := h.2.2.1; revert this; decide,
     fun h => by have := h _ List.mem_cons_self rfl; simp [InFlight.src] at this⟩
 
 end LeanObjectModelTests.GlobalDomains

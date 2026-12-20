@@ -15,17 +15,16 @@ milestone 4 domains that assume `RCSoundMT` are restated here the same
 way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
 `CopyString`, `*EnsureExclusive`) unchanged:
 
-- **Exclusivity** (`GlobalExclusive`). The invocation holds the one
-  reference to `a`: its own reference is the only one any thread holds
-  (`own a = 1`, `held a = 1`), and, that reference aside, `a` is
-  `Unreferenced`: every ledger entry about it is a `stale` edge, and
-  each object's edges to it are exactly its `stale` entries, slots whose
-  drops are done and which nothing reads through. So its global count
-  is 1 and no transfer is in flight on it. Under `GlobalInv`, a count of
-  1 does not give this by itself: a single-threaded count of 1 with an
+- **Exclusivity** (`GlobalExclusive`). In the state at hand, `a` is an
+  object at the single-threaded count 1, the invocation's reference is
+  the only one any thread holds (`own a = 1`, `held a = 1`), and, that
+  reference aside, `a` is `Unreferenced`: every ledger entry about it is
+  a `stale` edge, and each object's edges to it are exactly its `stale`
+  entries, slots whose drops are done. So its global count is 1 and no
+  transfer is in flight on it. Under `GlobalInv`, a count of 1 does not
+  give this by itself: a single-threaded count of 1 with an
   `incPending` entry balances two held references, one of them another
-  thread's acquisition whose increment is pending, and an in-place
-  update would then race with that thread
+  thread's acquisition whose increment is pending
   (`tests/LeanObjectModelTests/GlobalDomains.lean`). It does with the
   ledger condition `StaleOnly L a`: every entry about `a` is a `stale`
   edge (`GlobalInv.exclusive`).
@@ -40,53 +39,76 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   boundary, has finished its own. That is what `StaleOnly` says of the
   ledger, which does not tie entries to threads; it is a premise on the
   other threads, like `DropLedgerOK`, not derived from `GlobalInv`.
+- **Exclusivity is a property of one state.** `GlobalInv` does not say
+  which thread may start an acquisition (`GlobalCount.acquire` adds an
+  `incPending` entry for any live object), and `held` does not count
+  borrowed aliases. That no other thread acquires an exclusive object
+  between `ensure_exclusive` and the end of an in-place update of it is
+  the same ownership discipline (a single-threaded object is its
+  owning thread's alone), not derived here. What is proved of the state:
+  an exclusive object is reached by no value, held at another word,
+  whose graph has no `stale` source (`GlobalExclusive.not_reachable`);
+  and a write to a scalar array's bytes keeps `GlobalInv`, which counts
+  references only (`GlobalInv.setSarray`).
 - **Frees** (`FreeRightGlobal`, `FreeObjectPreGlobal`,
   `MiFreePreGlobal`): `FreeRight` with `GlobalInv` for `RCSoundMT` and
   `StaleOnly` on the freed object for its "no object refers to it" (a
-  `stale` slot to it may outlive it, as `GlobalInv` allows). The free
-  keeps `GlobalInv`, the freed object's non-`stale` edges becoming the
-  freeing invocation's references (`lean_free_object` leaves the fields
-  to the caller) and its `stale` entries going with it
-  (`FreeRightGlobal.freeObject`, `MiFreePreGlobal.miFree`); a value some
-  thread holds whose graph has no `stale` source is read after the free
-  as before (`FreeRightGlobal.valueAt`).
+  `stale` slot to it may outlive it, as `GlobalInv` allows);
+  `lean_free_object`'s domain also has the object encoded in the bytes
+  (it reads the tag and size fields). The free keeps `GlobalInv`, the
+  freed object's non-`stale` edges becoming the freeing invocation's
+  references (`lean_free_object` leaves the fields to the caller) and
+  its `stale` entries going with it (`FreeRightGlobal.freeObject`,
+  `MiFreePreGlobal.miFree`); a value some thread holds whose graph has
+  no `stale` source is read after the free as before
+  (`FreeRightGlobal.valueAt`). The raw-block arm of `MiFreePre` is not
+  restated: the view does not record which thread a pending block
+  belongs to, and `GlobalInv` reads no pending block
+  (`GlobalInv.freePending`).
 - **Copies** (`CopySarrayPreGlobal`, `CopyStringPreGlobal`): the copies'
-  shape conditions with `DropPreGlobal` for `DropPre`. The copy keeps
-  `GlobalInv`, the argument's reference consumed and the copy's
-  produced, the copy unchanged by the drop that ends the call
-  (`CopySarrayPreGlobal.copy`, `CopyStringPreGlobal.copy`); from a
-  consistent view, the copy represents the argument's `ByteArray` or
-  `String` and is read from the bytes after the call, and a value a
-  thread holds whose graph has no `stale` source is read after it as
-  before (`CopySarrayPreGlobal.valueAt`, `CopyStringPreGlobal.valueAt`,
+  shape conditions, the argument encoded in the bytes (the copy reads
+  its size and payload), with `DropPreGlobal` for `DropPre`. The copy
+  keeps `GlobalInv`, the argument's reference consumed and the copy's
+  produced, the copy unchanged by the drop that ends the call and
+  `GlobalExclusive` after it (`CopySarrayPreGlobal.copy`,
+  `CopyStringPreGlobal.copy`); from a consistent view, the copy
+  represents the argument's `ByteArray` or `String` and is read from the
+  bytes after the call, and a value a thread holds whose graph has no
+  `stale` source is read after it as before
+  (`CopySarrayPreGlobal.valueAt`, `CopyStringPreGlobal.valueAt`,
   `freshThenDropGlobal_valueAt`).
 - **`ensure_exclusive`** (`SarrayEnsureExclusivePreGlobal`,
-  `StringEnsureExclusivePreGlobal`): an exclusive argument (`m_rc == 1`)
-  with `StaleOnly`, else the copy's domain. Either way the call keeps
-  `GlobalInv` and its result is `GlobalExclusive` after it
-  (`SarrayEnsureExclusivePreGlobal.facts`), so an in-place update of the
-  result keeps `GlobalInv` (`GlobalExclusive.setSarray`) and is reached
-  by no other value whose graph has no `stale` source
-  (`GlobalExclusive.not_reachable`).
+  `StringEnsureExclusivePreGlobal`): a scalar array (a string) that is
+  exclusive (`m_rc == 1`) with `StaleOnly`, else in the copy's domain.
+  Either way the call keeps `GlobalInv` and its result is
+  `GlobalExclusive` after it (`SarrayEnsureExclusivePreGlobal.facts`).
 - The old domains are the empty-ledger case (`*.toFreeRight`,
   `*_nil`, `*.toCopySarrayPre`, ...): with nothing in flight and nothing
   being deleted, each gives the existing domain with `held` as `ext`, so
   every fact proved under it applies. No existing statement changes.
 
-The facts about copies assume, besides the domain, that the objects of
-the heap are well formed (`Obj.WF`, which `Encodes` gives) and that no
-object reachable from the argument has an edge to an address without
-an object (`ReachClosed`, which a closed heap has): the allocator may
-hand out an address a `stale` edge still points to, and the drop's
-conservative storage conditions (`DropPreGlobal`'s last conjunct, from
-`DropPre`) would then apply to the fresh copy. Neither is part of a
-domain.
+The whole-step facts about copies assume, besides the domain, that
+every object of the heap has an extent of at least a header (every
+well-formed one has, and so does a constructor still being filled):
+the allocator's fresh block is apart from every object, and that must
+put it off every object's address. The general form
+(`DropPreGlobal.addFresh`, `freshThenDropGlobal`) also assumes that no
+object the dropped one reaches has an edge to an address without an
+object (`ReachClosed`), since the allocator may hand out an address a
+`stale` edge still points to, and the drop's conservative storage
+conditions (`DropPreGlobal`'s last conjunct, from `DropPre`) would then
+apply to the fresh object; a scalar array or string reaches only itself
+(`reachClosed_of_leaf`). Neither is part of a domain.
 
 Not restated here: `lean_copy_expand_array_nonlinear` and
-`lean_ensure_exclusive_array` (the array copy increments each element,
-or, on its exclusive path, moves them; as one step under `GlobalInv`
-those need a whole-step form of `IncEach` and of the move, which
-`GlobalInv.lean` has only per element).
+`lean_ensure_exclusive_array`. The array copy's shared path increments
+each element (`IncEach`) before the drop; as one step under
+`GlobalInv` that needs a whole-step form of `IncEach` (`GlobalCount.inc`
+is per object), and to keep the drop's domain across it, that the
+increments make no element's count exhaustible (the logical count
+monotone under `incIter`) and that each changed header's object stays
+encoded. Its exclusive path moves the elements (`GlobalCount.copyStale`
+per element, then `GlobalCount.freeDirect`).
 -/
 
 @[expose] public section
@@ -102,13 +124,22 @@ def StaleOnly (L : List InFlight) (a : Nat) : Prop :=
 
 theorem StaleOnly.nil (a : Nat) : StaleOnly [] a := fun _ h => by cases h
 
-/-- The invocation holds the one reference to `a`: it is the only
-reference any thread holds (`own a = 1`, `held a = 1`), and, that
-reference aside, `a` is `Unreferenced`: every entry about it is a
-`stale` edge, and each object's edges to it are exactly its `stale`
-entries. Its global count is 1, and no transfer is in flight on it. -/
+/-- The invocation holds the one reference to `a`, in the state at
+hand: `a` is an object at the single-threaded count 1 (what
+`lean_is_exclusive` tests); the invocation's reference is the only one
+any thread holds (`own a = 1`, `held a = 1`); and, that reference
+aside, `a` is `Unreferenced`: every entry about it is a `stale` edge,
+and each object's edges to it are exactly its `stale` entries. Its
+global count is 1, and no transfer is in flight on it.
+
+This is a property of one state. That no other thread starts an
+acquisition of `a` before an update of it ends (through a borrowed
+alias, which `held` does not count, or a `stale` slot) is the ownership
+discipline, not stated here: a single-threaded object is its owning
+thread's alone. -/
 def GlobalExclusive (H : LeanHeap) (held own : Nat → Nat) (L : List InFlight) (a : Nat) : Prop :=
-  own a = 1 ∧ held a = 1 ∧ Unreferenced H (fun c => held c - single a c) L a
+  (∃ o, H a = some o ∧ o.1.rc = 1) ∧ own a = 1 ∧ held a = 1 ∧
+    Unreferenced H (fun c => held c - single a c) L a
 
 section Exclusive
 
@@ -139,7 +170,7 @@ theorem GlobalCount.exclusive (h : GlobalCount H held L D) (hown : ∀ q, own q 
     unreferenced_of_balance hS (fun src => hst src a) (by simp only [single_self]; omega) hL
       (by omega)
   have h2 := hown a
-  exact ⟨by omega, h1, hU⟩
+  exact ⟨⟨o, ho, hrc⟩, by omega, h1, hU⟩
 
 theorem GlobalInv.exclusive (h : GlobalInv V held L D) (hown : ∀ q, own q ≤ held q)
     (ha : 1 ≤ own a) (hL : StaleOnly L a) {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) :
@@ -148,18 +179,19 @@ theorem GlobalInv.exclusive (h : GlobalInv V held L D) (hown : ∀ q, own q ≤ 
 
 /-- An exclusive object's only entries are `stale` edges. -/
 theorem GlobalExclusive.staleOnly (h : GlobalExclusive H held own L a) : StaleOnly L a :=
-  h.2.2.2.1
+  h.2.2.2.2.1
 
 /-- With an empty ledger, nothing refers to an exclusive object. -/
 theorem GlobalExclusive.no_refs_nil (h : GlobalExclusive H held own [] a) :
     ∀ c oc, H c = some oc → a ∉ oc.2.refs := fun c oc hc hm => by
-  have := h.2.2.2.2 c oc hc
+  have := h.2.2.2.2.2 c oc hc
   simp only [List.count_nil] at this
   have := List.count_pos_iff.mpr hm; omega
 
 /-- An exclusive object is reached by no value whose graph has no
-`stale` source, held at another word: its only edges are `stale`. An
-in-place update of it does not race with any other holder. -/
+`stale` source, held at another word: its only edges are `stale`. So,
+in this state, no other value's graph contains it; that this lasts
+through an update is the ownership discipline (`GlobalExclusive`). -/
 theorem GlobalExclusive.not_reachable (h : GlobalExclusive H held own L a) {q : Nat} (hq : q ≠ a)
     (hst : ∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable H (· = q) b) :
     ¬ Reachable H (· = q) a := by
@@ -167,15 +199,17 @@ theorem GlobalExclusive.not_reachable (h : GlobalExclusive H held own L a) {q : 
   cases hr with
   | root e => exact hq e.symm
   | @edge b _ ob hb hob hm =>
-    have k := h.2.2.2.2 b ob hob
+    have k := h.2.2.2.2.2 b ob hob
     have hpos := List.count_pos_iff.mpr hm
     rw [k] at hpos
     exact hst _ (List.count_pos_iff.mp hpos) b rfl hb
 
-/-- An in-place update of an exclusive scalar array (`lean_sarray_uset`
-and friends: its bytes and size, nothing it refers to) keeps the
-invariant. -/
-theorem GlobalExclusive.setSarray (h : GlobalInv V held L D) {hdr : ObjHdr} {cap : Nat}
+/-- A write to a scalar array's bytes and size (`lean_sarray_uset` and
+friends, an in-place update of an exclusive one; nothing it refers to
+changes) keeps the invariant. The invariant counts references only, so
+this needs no exclusivity: exclusivity is what makes the write
+invisible to other threads. -/
+theorem GlobalInv.setSarray (h : GlobalInv V held L D) {hdr : ObjHdr} {cap : Nat}
     {data : List UInt8} (ha : V.heap a = some (hdr, .sarray cap data)) (cap' : Nat)
     (data' : List UInt8) :
     GlobalInv { V with heap := V.heap.set a (hdr, .sarray cap' data') } held L D := by
@@ -205,18 +239,25 @@ def FreeRightGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight)
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own p ∧ StaleOnly L p ∧
     (∃ n, (p, n) ∈ V.blocks) ∧ ∃ o, V.heap p = some o ∧ o.1.rc = 1
 
-/-- `lean_free_object(o)`'s domain over the global invariant. -/
+/-- `lean_free_object(o)`'s domain over the global invariant: the right
+to free, at a contracted kind whose block was allocated with the size
+the free derives (`AllocBacked`), and the object encoded in the bytes
+`rd` the free starts from (`ObjAt`: `lean_free_object` dispatches on the
+stored tag and derives the size from the stored header and capacity). -/
 def FreeObjectPreGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
-    (p : Nat) : Prop :=
-  FreeRightGlobal V held own L D p ∧ ∃ o, V.heap p = some o ∧ FreeObjectKind o.2 ∧ AllocBacked V p o
+    (p : Nat) (rd : ByteReader) : Prop :=
+  FreeRightGlobal V held own L D p ∧
+    ∃ o, V.heap p = some o ∧ FreeObjectKind o.2 ∧ AllocBacked V p o ∧ ObjAt rd p o
 
 /-- `mi_free(p)` and `mi_free_size(p, n)`'s domain over the global
-invariant: a pending block, which holds no object (as `AllocView.WF`
-says of every pending block), or an object with the right to free it. -/
+invariant, for an object: the right to free it, for the sized form
+allocated with that size. (`MiFreePre`'s other arm, a pending raw block
+the caller owns, is not restated: the view does not record which
+thread a pending block belongs to, and the invariant reads no pending
+block, `GlobalInv.freePending`.) -/
 def MiFreePreGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (p : Nat) (sz : Option Nat) : Prop :=
-  (∃ n, (p, n) ∈ V.pending ∧ V.heap p = none ∧ ∀ m, sz = some m → m = n) ∨
-  (FreeRightGlobal V held own L D p ∧ ∀ m, sz = some m → (p, m) ∈ V.blocks)
+  FreeRightGlobal V held own L D p ∧ ∀ m, sz = some m → (p, m) ∈ V.blocks
 
 section Frees
 
@@ -243,13 +284,18 @@ theorem FreeRightGlobal.toFreeRight_nil (h : FreeRightGlobal V held own [] [] p)
     FreeRight V held own p :=
   h.toFreeRight (fun _ _ _ _ _ => Int.le_refl _) h.exclusive.no_refs_nil
 
-theorem FreeObjectPreGlobal.toFreeObjectPre_nil (h : FreeObjectPreGlobal V held own [] [] p) :
-    FreeObjectPre V held own p :=
-  ⟨h.1.toFreeRight_nil, h.2⟩
+theorem FreeObjectPreGlobal.toFreeObjectPre_nil (h : FreeObjectPreGlobal V held own [] [] p rd) :
+    FreeObjectPre V held own p := by
+  obtain ⟨hr, o, h1, h2, h3, -⟩ := h
+  exact ⟨hr.toFreeRight_nil, o, h1, h2, h3⟩
 
 theorem MiFreePreGlobal.toMiFreePre_nil {sz : Option Nat} (h : MiFreePreGlobal V held own [] [] p sz) :
     MiFreePre V held own p sz :=
-  h.imp (fun ⟨n, h1, _, h3⟩ => ⟨n, h1, h3⟩) fun h => ⟨h.1.toFreeRight_nil, h.2⟩
+  .inr ⟨h.1.toFreeRight_nil, h.2⟩
+
+/-- The free of a pending block changes nothing the invariant reads. -/
+theorem GlobalInv.freePending (h : GlobalInv V held L D) (P : List (Nat × Nat)) :
+    GlobalInv { V with pending := P } held L D := h
 
 /-- The `stale` entries of an object's every edge. -/
 theorem ledgerAt_map_stale (p : Nat) (l : List Nat) (c : Nat) :
@@ -347,18 +393,19 @@ theorem FreeRightGlobal.freeObject (h : FreeRightGlobal V held own L D p)
   obtain ⟨hG, hown, -, hL, -, o, ho, hrc⟩ := h
   obtain ⟨o', n, ho', hn, rfl, -⟩ := hf
   rw [ho] at ho'; cases ho'
-  have hpD : p ∉ D := (hG.1.held_live (by rw [hx.2.1]; exact Nat.le_refl _)).1
-  refine ⟨o, ho, hx.2.1, hx.1, ⟨hG.1.freeOwned ho hrc hx.2.1 hL (hx.2.2.2.2 p o ho), fun c hc => ?_⟩,
+  have hpD : p ∉ D := (hG.1.held_live (by rw [hx.2.2.1]; exact Nat.le_refl _)).1
+  refine ⟨o, ho, hx.2.2.1, hx.2.1, ⟨hG.1.freeOwned ho hrc hx.2.2.1 hL (hx.2.2.2.2.2 p o ho),
+    fun c hc => ?_⟩,
     fun q => ?_⟩
   · obtain ⟨m, hm⟩ := hG.2 c hc
     have hcp : c ≠ p := fun e => hpD (e ▸ hc)
     exact ⟨m, List.mem_filter.mpr ⟨hm, by simp [hcp]⟩⟩
   · have := hown q
     by_cases hq : q = p
-    · subst hq; simp only [single_self]; have := hx.1; omega
+    · subst hq; simp only [single_self]; have := hx.2.1; omega
     · simp only [single_ne hq]; omega
 
-theorem FreeObjectPreGlobal.freeObject (h : FreeObjectPreGlobal V held own L D p)
+theorem FreeObjectPreGlobal.freeObject (h : FreeObjectPreGlobal V held own L D p rd)
     (hf : FreeObject p V rd (.ok (V', rd'))) :
     ∃ op, V.heap p = some op ∧ held p = 1 ∧ own p = 1 ∧
       GlobalInv V' (fun c => held c + (op.2.refs.count c - L.count (.stale p c)) - single p c)
@@ -366,22 +413,18 @@ theorem FreeObjectPreGlobal.freeObject (h : FreeObjectPreGlobal V held own L D p
   obtain ⟨op, h1, h2, h3, h4, -⟩ := h.1.freeObject hf
   exact ⟨op, h1, h2, h3, h4⟩
 
-/-- `mi_free` and `mi_free_size` in their domain over the global
-invariant: the free of a pending block changes nothing the invariant
-reads; the free of an object is `FreeRightGlobal.freeObject`'s. -/
+/-- `mi_free` and `mi_free_size` of an object, in their domain over the
+global invariant: `FreeRightGlobal.freeObject`'s; an outcome that frees
+a pending block instead changes nothing the invariant reads. -/
 theorem MiFreePreGlobal.miFree {sz : Option Nat} (h : MiFreePreGlobal V held own L D p sz)
-    (hG : GlobalInv V held L D) (hf : MiFree p V rd (.ok (V', rd'))) :
+    (hf : MiFree p V rd (.ok (V', rd'))) :
     GlobalInv V' held L D ∨ ∃ op, V.heap p = some op ∧ held p = 1 ∧
       GlobalInv V' (fun c => held c + (op.2.refs.count c - L.count (.stale p c)) - single p c)
         (L.filter fun x => x.src ≠ some p) D := by
   rcases hf with ⟨n, -, rfl, -⟩ | hf
-  · exact .inl hG
-  · rcases h with ⟨n, -, hn, -⟩ | ⟨hr, -⟩
-    · -- a pending block holds no object
-      obtain ⟨o, n', ho, -⟩ := hf
-      rw [hn] at ho; cases ho
-    · obtain ⟨op, h1, h2, -, h4, -⟩ := hr.freeObject hf
-      exact .inr ⟨op, h1, h2, h4⟩
+  · exact .inl (h.1.1.freePending _)
+  · obtain ⟨op, h1, h2, -, h4, -⟩ := h.1.freeObject hf
+    exact .inr ⟨op, h1, h2, h4⟩
 
 /-- A value some thread holds at a word other than the freed object,
 whose graph has no `stale` source, is read after the free as before
@@ -418,6 +461,19 @@ def ReachClosed (H : LeanHeap) (a : Nat) : Prop :=
 
 theorem LeanHeap.Closed.reachClosed {H : LeanHeap} (h : H.Closed) (a : Nat) : ReachClosed H a :=
   fun c o _ ho x hx => h c o ho x hx
+
+/-- An object without references reaches only itself, so its reach is
+closed. -/
+theorem reachClosed_of_leaf {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = some o)
+    (hrefs : o.2.refs = []) : ReachClosed H a := by
+  intro c oc hc hoc x hx
+  have hca : c = a := by
+    clear hoc hx
+    induction hc with
+    | root e => exact e
+    | @edge b d ob _ hb hm ih =>
+      subst ih; rw [ha] at hb; cases hb; rw [hrefs] at hm; cases hm
+  subst hca; rw [ha] at hoc; cases hoc; rw [hrefs] at hx; cases hx
 
 theorem rcBytes_length (rc : Int) : (rcBytes rc).length = 4 := by simp [rcBytes]
 
@@ -478,10 +534,12 @@ theorem dropExhausts_set_fresh (hr : H r = none) (hrc : o.1.rc = 1) (har : a ≠
 /-- The drop's domain survives the addition of a fresh object (`r`, a
 fresh block, filled with `o` at count 1 and no references) that the
 allocating thread holds: the invocation owns the fresh reference too.
-The heap's objects are well formed and nothing `a` reaches refers to an
-address without an object. -/
+Every object of the heap has an extent of at least a header (as every
+well-formed one has, `Obj.extent_ge`; a constructor still being filled
+has too), and nothing `a` reaches refers to an address without an
+object. -/
 theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D a V rd)
-    (hobj : ∀ c o, V.heap c = some o → o.WF) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hcl : ReachClosed V.heap a)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : o.2.refs = []) (hrc : o.1.rc = 1) :
     V.heap r = none ∧ a ≠ r ∧
@@ -491,7 +549,7 @@ theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D 
   have hrnone : V.heap r = none := by
     cases hH : V.heap r with
     | none => rfl
-    | some o' => have := hap r o' hH; have := Obj.extent_ge (hobj r o' hH); omega
+    | some o' => have := hap r o' hH; have := hext r o' hH; omega
   have har : a ≠ r := fun e => by
     obtain ⟨-, oa, hoa⟩ := h.live; rw [e, hrnone] at hoa; cases hoa
   have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
@@ -520,7 +578,7 @@ theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D 
     exact (hbod c oc hE hoc).frame (hag c oc hoc)
   · obtain ⟨hcr, hR⟩ := hreach hc
     rw [hset c hcr] at hoc
-    have h8 := Obj.extent_ge (hobj c oc hoc)
+    have h8 := hext c oc hoc
     exact BytesAt.frame (hag c oc hoc) (Nat.le_refl _) (by rw [rcBytes_length]; omega)
       (hcnt c oc hR hoc)
   · obtain ⟨hcr, hE⟩ := hexh hc
@@ -596,10 +654,11 @@ invariant (the shape of the scalar-array and string copies), as one
 step: the invariant holds after it, the dropped reference consumed and
 the fresh one produced, the invocation owning it; the fresh object is
 unchanged by the drop, and the invocation holds the one reference to it
-(`GlobalExclusive`). The heap's objects are well formed and nothing the
-dropped object reaches refers to an address without an object. -/
+(`GlobalExclusive`). Every object has an extent of at least a header,
+and nothing the dropped object reaches refers to an address without an
+object. -/
 theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V rd)
-    (hobj : ∀ c o, V.heap c = some o → o.WF) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hcl : ReachClosed V.heap a)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
     (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
@@ -610,7 +669,7 @@ theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   have hown₀ := h.2.1
-  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hobj hcl hf hw ho hrefs hrc
+  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hext hcl hf hw ho hrefs hrc
   have hUr := h.1.1.unref (.inr hrnone)
   obtain ⟨L₂, hL₂, hG, hown, -⟩ := h₁.decRef hd
   -- the fresh object survives the drop unchanged
@@ -661,7 +720,8 @@ theorem freshThenDropGlobal_valueAt {E : RuntimeEnv} {α : Type} [LeanRepr α] [
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have hcl := hV.1.2.1
   obtain ⟨hrnone, har, h₁⟩ :=
-    h.addFresh (fun c o hc => (hV.1.objAt hc).2.1) (hcl.reachClosed a) hf hw ho hrefs hrc
+    h.addFresh (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1) (hcl.reachClosed a) hf hw ho hrefs
+      hrc
   have hV₁ := (hV.addObj hf hw ho (by simp [hrefs])).1
   have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
     simp [AllocView.addObj, LeanHeap.set, hc]
@@ -705,18 +765,23 @@ end Fresh
 /-- `lean_copy_sarray_nonlinear(a, cap)`'s domain over the global
 invariant (`CopySarrayPre` with `DropPreGlobal` for `DropPre`): `a` is a
 live scalar array holding at most `cap` elements, within
-`lean_alloc_sarray`'s checked arithmetic, and the drop of `a` that ends
-the call is within its domain over the global invariant. -/
+`lean_alloc_sarray`'s checked arithmetic, encoded in the bytes `rd` the
+call starts from (the copy reads its size and elements; a surviving
+argument's body is not otherwise constrained by the drop's domain), and
+the drop of `a` that ends the call is within its domain over the global
+invariant. -/
 def CopySarrayPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a cap : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
-  (∃ h cap0 data, V.heap a = some (h, .sarray cap0 data) ∧ data.length / h.elemSize ≤ cap ∧
-    Layout.sarrayDataOff + h.elemSize * cap < 2 ^ 64) ∧ DropPreGlobal held own L D a V rd
+  (∃ h cap0 data, V.heap a = some (h, .sarray cap0 data) ∧ ObjAt rd a (h, .sarray cap0 data) ∧
+    data.length / h.elemSize ≤ cap ∧ Layout.sarrayDataOff + h.elemSize * cap < 2 ^ 64) ∧
+    DropPreGlobal held own L D a V rd
 
 /-- `lean_copy_string_nonlinear(s, cap)`'s domain over the global
 invariant, likewise. -/
 def CopyStringPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (s cap : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
-  (∃ h cap0 len data, V.heap s = some (h, .string cap0 len data) ∧ data.length + 1 ≤ cap ∧
+  (∃ h cap0 len data, V.heap s = some (h, .string cap0 len data) ∧
+    ObjAt rd s (h, .string cap0 len data) ∧ data.length + 1 ≤ cap ∧
     Layout.stringDataOff + cap < 2 ^ 64) ∧ DropPreGlobal held own L D s V rd
 
 section Copies
@@ -725,12 +790,14 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a cap r : 
   {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
 
 theorem CopySarrayPreGlobal.toCopySarrayPre_nil (h : CopySarrayPreGlobal held own [] [] a cap V rd) :
-    CopySarrayPre held own a cap V :=
-  ⟨h.1, h.2.toDropPre_nil⟩
+    CopySarrayPre held own a cap V := by
+  obtain ⟨⟨hd, c0, d, ha, -, h1, h2⟩, hp⟩ := h
+  exact ⟨⟨hd, c0, d, ha, h1, h2⟩, hp.toDropPre_nil⟩
 
 theorem CopyStringPreGlobal.toCopyStringPre_nil (h : CopyStringPreGlobal held own [] [] a cap V rd) :
-    CopyStringPre held own a cap V :=
-  ⟨h.1, h.2.toDropPre_nil⟩
+    CopyStringPre held own a cap V := by
+  obtain ⟨⟨hd, c0, n, d, ha, -, h1, h2⟩, hp⟩ := h
+  exact ⟨⟨hd, c0, n, d, ha, h1, h2⟩, hp.toDropPre_nil⟩
 
 /-- `lean_copy_sarray_nonlinear` in its domain over the global
 invariant, as one step: the invariant holds after it, `a`'s reference
@@ -738,7 +805,7 @@ consumed and the copy's produced, owned by the invocation; the copy,
 `a`'s elements at count 1, is unchanged by the drop that ends the call,
 and the invocation holds the one reference to it. -/
 theorem CopySarrayPreGlobal.copy (h : CopySarrayPreGlobal held own L D a cap V rd)
-    (hobj : ∀ c o, V.heap c = some o → o.WF) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hc : CopySarray E a cap V rd (.ok (r, V', rd'))) :
     ∃ hdr cap0 data, V.heap a = some (hdr, .sarray cap0 data) ∧ V.heap r = none ∧ a ≠ r ∧
       ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
@@ -748,11 +815,11 @@ theorem CopySarrayPreGlobal.copy (h : CopySarrayPreGlobal held own L D a cap V r
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   obtain ⟨hdr, cap0, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
-  exact ⟨hdr, cap0, data, ha, freshThenDropGlobal h.2 hobj hcl hf hw ho
+  exact ⟨hdr, cap0, data, ha, freshThenDropGlobal h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
     (by simp [copySarrayObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V rd)
-    (hobj : ∀ c o, V.heap c = some o → o.WF) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hc : CopyString E a cap V rd (.ok (r, V', rd'))) :
     ∃ hdr cap0 len data, V.heap a = some (hdr, .string cap0 len data) ∧ V.heap r = none ∧ a ≠ r ∧
       ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
@@ -762,7 +829,7 @@ theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V r
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   obtain ⟨hdr, cap0, len, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
-  exact ⟨hdr, cap0, len, data, ha, freshThenDropGlobal h.2 hobj hcl hf hw ho
+  exact ⟨hdr, cap0, len, data, ha, freshThenDropGlobal h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
     (by simp [copyStringObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 /-- `lean_copy_sarray_nonlinear` from a consistent view, in its domain
@@ -824,23 +891,25 @@ end Copies
 /-- `lean_sarray_ensure_exclusive(a)`'s domain over the global invariant
 (`SarrayEnsureExclusivePre` with `GlobalInv` for `RCSoundMT`): the
 invariant holds, the invocation owns its reference to `a` (the result
-is that reference when `a` is exclusive); an `a` that `lean_is_exclusive`
-finds exclusive (`m_rc == 1`) has only `stale` entries in the ledger
-(`StaleOnly`, the premise that a single-threaded object is its owning
-thread's alone), which makes it `GlobalExclusive`
-(`GlobalInv.exclusive`); any other `a` is copied at its capacity, in
-that copy's domain over the global invariant. -/
+is that reference when `a` is exclusive), and `a` is a scalar array; an
+`a` that `lean_is_exclusive` finds exclusive (`m_rc == 1`) has only
+`stale` entries in the ledger (`StaleOnly`, the premise that a
+single-threaded object is its owning thread's alone), which makes it
+`GlobalExclusive` (`GlobalInv.exclusive`); any other `a` is copied at
+its capacity, in that copy's domain over the global invariant. -/
 def SarrayEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
-  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ ∃ o, V.heap a = some o ∧
-    (o.1.rc = 1 → StaleOnly L a) ∧ (o.1.rc ≠ 1 → CopySarrayPreGlobal held own L D a o.2.capacity V rd)
+  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧
+    ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧ (hdr.rc = 1 → StaleOnly L a) ∧
+      (hdr.rc ≠ 1 → CopySarrayPreGlobal held own L D a cap V rd)
 
 /-- `lean_string_ensure_exclusive(s)`'s domain over the global invariant,
-likewise. -/
+likewise, for a string. -/
 def StringEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (s : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
-  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own s ∧ ∃ o, V.heap s = some o ∧
-    (o.1.rc = 1 → StaleOnly L s) ∧ (o.1.rc ≠ 1 → CopyStringPreGlobal held own L D s o.2.capacity V rd)
+  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own s ∧
+    ∃ hdr cap len data, V.heap s = some (hdr, .string cap len data) ∧ (hdr.rc = 1 → StaleOnly L s) ∧
+      (hdr.rc ≠ 1 → CopyStringPreGlobal held own L D s cap V rd)
 
 section Exclusive
 
@@ -849,13 +918,13 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat}
 
 theorem SarrayEnsureExclusivePreGlobal.toSarrayEnsureExclusivePre_nil
     (h : SarrayEnsureExclusivePreGlobal held own [] [] a V rd) : SarrayEnsureExclusivePre held own a V := by
-  obtain ⟨hG, hown, ha, o, ho, -, hc⟩ := h
-  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, o, ho, fun hne => (hc hne).toCopySarrayPre_nil⟩
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, hc⟩ := h
+  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopySarrayPre_nil⟩
 
 theorem StringEnsureExclusivePreGlobal.toStringEnsureExclusivePre_nil
     (h : StringEnsureExclusivePreGlobal held own [] [] a V rd) : StringEnsureExclusivePre held own a V := by
-  obtain ⟨hG, hown, ha, o, ho, -, hc⟩ := h
-  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, o, ho, fun hne => (hc hne).toCopyStringPre_nil⟩
+  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, hc⟩ := h
+  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopyStringPre_nil⟩
 
 theorem add_single_sub_single (f : Nat → Nat) (a : Nat) :
     (fun c => f c + single a c - single a c) = f := funext fun c => by omega
@@ -865,79 +934,74 @@ theorem add_single_sub_single (f : Nat → Nat) (a : Nat) :
 transfer is in flight on it. -/
 theorem SarrayEnsureExclusivePreGlobal.exclusive (h : SarrayEnsureExclusivePreGlobal held own L D a V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) : GlobalExclusive V.heap held own L a := by
-  obtain ⟨hG, hown, ha, o', ho', hx, -⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho', hx, -⟩ := h
   rw [ho] at ho'; cases ho'
   exact hG.exclusive hown ha (hx hrc) ho hrc
 
 /-- `lean_sarray_ensure_exclusive` in its domain over the global
 invariant, as one step: the invariant holds after it, `a`'s reference
 replaced by the result's, the invocation owning it, and the invocation
-holds the one reference to the result (`GlobalExclusive`: its global
-count is 1, no transfer in flight on it), so an in-place update of it
-races with no other thread (`GlobalExclusive.setSarray`,
-`GlobalExclusive.not_reachable`). An exclusive `a` is returned as is,
-nothing changed; otherwise the result is a fresh copy of `a`'s elements.
-The heap's objects are well formed and nothing `a` reaches refers to an
-address without an object. -/
+holds the one reference to the result (`GlobalExclusive`: at count 1,
+its global count 1, no transfer in flight on it, in the state after the
+call). An exclusive `a` is returned as is, nothing changed; otherwise
+the result is a fresh copy of `a`'s elements. Every object of the heap
+has an extent of at least a header. -/
 theorem SarrayEnsureExclusivePreGlobal.facts (h : SarrayEnsureExclusivePreGlobal held own L D a V rd)
-    (hobj : ∀ c o, V.heap c = some o → o.WF) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (he : SarrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
       GlobalInv V' (fun c => held c + single r c - single a c) (L ++ L₂) D ∧
       (∀ q, own q + single r q - single a q ≤ held q + single r q - single a q) ∧
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r ∧
-      ∃ o, V.heap a = some o ∧ (o.1.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
-        (o.1.rc ≠ 1 → V.heap r = none ∧ ∃ hdr cap0 data, o = (hdr, .sarray cap0 data) ∧
-          V'.heap r = some (copySarrayObj hdr o.2.capacity data)) := by
-  obtain ⟨o, ho, hm⟩ := he
+      ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧
+        (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
+        (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copySarrayObj hdr cap data)) := by
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho, hx, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
   split at hm
   · next hrc =>
     cases hm
-    have hx := h.exclusive ho hrc
-    refine ⟨[], (fun _ h => by cases h), ?_, ?_, ?_, o, ho, fun _ => ⟨rfl, rfl, rfl, rfl⟩,
-      fun e => absurd hrc e⟩
-    · simp only [List.append_nil, add_single_sub_single]; exact h.1
-    · intro q; have := h.2.1 q; omega
-    · simp only [List.append_nil, add_single_sub_single]; exact hx
+    refine ⟨[], (fun _ h => by cases h), ?_, ?_, ?_, hdr, cap, data, ho,
+      fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun e => absurd hrc e⟩
+    · simp only [List.append_nil, add_single_sub_single]; exact hG
+    · intro q; have := hown q; omega
+    · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc) ho hrc
   · next hrc =>
-    obtain ⟨-, -, -, o', ho', -, hc⟩ := h
-    rw [ho] at ho'; cases ho'
-    obtain ⟨hdr, cap0, data, ha, hrn, -, L₂, hL₂, hG, hown, hr, hx⟩ := (hc hrc).copy hobj hcl hm
-    rw [ho] at ha; cases ha
-    exact ⟨L₂, hL₂, hG, hown, hx, _, ho, fun e => absurd e hrc, fun _ => ⟨hrn, hdr, cap0, data, rfl, hr⟩⟩
+    obtain ⟨hdr', cap0, data', ha', hrn, -, L₂, hL₂, hG', hown', hr, hx'⟩ := (hc hrc).copy hext hm
+    rw [ho] at ha'; cases ha'
+    exact ⟨L₂, hL₂, hG', hown', hx', hdr, cap, data, ho, fun e => absurd e hrc, fun _ => ⟨hrn, hr⟩⟩
 
 /-- `lean_string_ensure_exclusive`, as `SarrayEnsureExclusivePreGlobal.facts`. -/
 theorem StringEnsureExclusivePreGlobal.facts (h : StringEnsureExclusivePreGlobal held own L D a V rd)
-    (hobj : ∀ c o, V.heap c = some o → o.WF) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (he : StringEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedDrop c) ∧
       GlobalInv V' (fun c => held c + single r c - single a c) (L ++ L₂) D ∧
       (∀ q, own q + single r q - single a q ≤ held q + single r q - single a q) ∧
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r ∧
-      ∃ o, V.heap a = some o ∧ (o.1.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
-        (o.1.rc ≠ 1 → V.heap r = none ∧ ∃ hdr cap0 len data, o = (hdr, .string cap0 len data) ∧
-          V'.heap r = some (copyStringObj hdr o.2.capacity len data)) := by
-  obtain ⟨o, ho, hm⟩ := he
+      ∃ hdr cap len data, V.heap a = some (hdr, .string cap len data) ∧
+        (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
+        (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyStringObj hdr cap len data)) := by
+  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, hx, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
   split at hm
   · next hrc =>
     cases hm
-    obtain ⟨hG, hown, ha, o', ho', hx, -⟩ := h
-    rw [ho] at ho'; cases ho'
-    refine ⟨[], (fun _ h => by cases h), ?_, ?_, ?_, o, ho, fun _ => ⟨rfl, rfl, rfl, rfl⟩,
-      fun e => absurd hrc e⟩
+    refine ⟨[], (fun _ h => by cases h), ?_, ?_, ?_, hdr, cap, len, data, ho,
+      fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun e => absurd hrc e⟩
     · simp only [List.append_nil, add_single_sub_single]; exact hG
     · intro q; have := hown q; omega
     · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc) ho hrc
   · next hrc =>
-    obtain ⟨-, -, -, o', ho', -, hc⟩ := h
-    rw [ho] at ho'; cases ho'
-    obtain ⟨hdr, cap0, len, data, ha, hrn, -, L₂, hL₂, hG, hown, hr, hx⟩ :=
-      (hc hrc).copy hobj hcl hm
-    rw [ho] at ha; cases ha
-    exact ⟨L₂, hL₂, hG, hown, hx, _, ho, fun e => absurd e hrc,
-      fun _ => ⟨hrn, hdr, cap0, len, data, rfl, hr⟩⟩
+    obtain ⟨hdr', cap0, len', data', ha', hrn, -, L₂, hL₂, hG', hown', hr, hx'⟩ :=
+      (hc hrc).copy hext hm
+    rw [ho] at ha'; cases ha'
+    exact ⟨L₂, hL₂, hG', hown', hx', hdr, cap, len, data, ho, fun e => absurd e hrc,
+      fun _ => ⟨hrn, hr⟩⟩
 
 /-- `lean_sarray_ensure_exclusive` from a consistent view, in its domain
 over the global invariant: the result represents the `ByteArray` `a`
@@ -952,14 +1016,13 @@ theorem SarrayEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨o, ho, hm⟩ := he
+  obtain ⟨-, -, -, hdr, cap, data, ho, -, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
   split at hm
   · cases hm
     exact ⟨fun x hx => ⟨⟨_, hV.1.toView, hx⟩, hx⟩, fun x _ _ hx _ _ => ⟨⟨_, hV.1.toView, hx⟩, hx⟩⟩
-  · next hrc =>
-    obtain ⟨-, -, -, o', ho', -, hc⟩ := h
-    rw [ho] at ho'; cases ho'
-    exact (hc hrc).valueAt hV hm
+  · next hrc => exact (hc hrc).valueAt hV hm
 
 /-- `lean_string_ensure_exclusive` from a consistent view, as
 `SarrayEnsureExclusivePreGlobal.valueAt`, for a `String`. -/
@@ -971,14 +1034,13 @@ theorem StringEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨o, ho, hm⟩ := he
+  obtain ⟨-, -, -, hdr, cap, len, data, ho, -, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
   split at hm
   · cases hm
     exact ⟨fun x hx => ⟨⟨_, hV.1.toView, hx⟩, hx⟩, fun x _ _ hx _ _ => ⟨⟨_, hV.1.toView, hx⟩, hx⟩⟩
-  · next hrc =>
-    obtain ⟨-, -, -, o', ho', -, hc⟩ := h
-    rw [ho] at ho'; cases ho'
-    exact (hc hrc).valueAt hV hm
+  · next hrc => exact (hc hrc).valueAt hV hm
 
 end Exclusive
 
