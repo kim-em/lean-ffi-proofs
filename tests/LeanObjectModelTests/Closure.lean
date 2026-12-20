@@ -147,7 +147,7 @@ theorem someSpec_returns {aw : Nat} {V : AllocView} {rd : ByteReader} {ext : Nat
   let V₁ : AllocView := { V with pending := (p, 16) :: V.pending }
   let rd₂ := writeBytes rd₁ (p + 8) (leBytes 8 aw)
   have halloc : AllocCtor anyFresh 1 [aw].length 0 V rd (.ok (p, V₁, rd₁)) := by
-    refine ⟨⟨by rw [hsz]; omega, trivial, by rw [hsz]; exact hok, by rw [hsz]; exact hap,
+    refine fun _ => ⟨⟨by rw [hsz]; omega, trivial, by rw [hsz]; exact hok, by rw [hsz]; exact hap,
       by simp only [V₁, hsz], ?_⟩, ?_, fun h => absurd h (by rw [hsz]; simp [ctorSize, Layout.ctorObjsOff])⟩
     · rw [hsz]; have := writeBytes_writesOnly rd p someBytes; rwa [hlen] at this
     · exact (BytesAt.append.mp (writeBytes_bytesAt rd p someBytes)).1
@@ -160,7 +160,8 @@ theorem someSpec_returns {aw : Nat} {V : AllocView} {rd : ByteReader} {ext : Nat
   have hres := hV.ctorResult (tag := 1) halloc (by decide) (by simp [Layout.maxCtorNumObjs]) hw hf hfs
   have hrefs : ∀ c, (ctorObj 1 [aw]).2.refs.count c = 0 := fun c => by
     simp [ctorObj, ObjBody.refs, ObjBody.fields, haw.1]
-  have hS' := hV.ctorResult_rcSoundMT hS halloc (fun f hf => (hfs f hf).2) (fun c => by
+  have hS' := hV.ctorResult_rcSoundMT hS halloc (by decide) (by simp [Layout.maxCtorNumObjs])
+    (fun f hf => (hfs f hf).2) (fun c => by
     rw [hrefs c]; exact Nat.zero_le _)
   have hp : ¬ IsScalar p := fun h => by simp only [IsScalar] at h; have := hok.2.1; omega
   have hH : ∀ c, (V₁.publish p (ctorObj 1 [aw])).heap c =
@@ -202,7 +203,8 @@ theorem some_isFun : IsFun someSpecs someClosure 0x40 (some : Bool → Option Bo
       exact .inl (someSpec_returns ⟨hax ▸ box_isScalar _, hax ▸ box_lt _⟩ hV hS hdead hok hap)
     · exact .inr ⟨hroom, trivial⟩
   intro x aw V rd r V' rd' _ hax hpost
-  obtain ⟨b, V₁, rd₁, hargs, ⟨⟨-, -, hok, -⟩, -⟩, -, -, rfl⟩ := hpost
+  obtain ⟨b, V₁, rd₁, hargs, halloc, -, -, rfl⟩ := hpost
+  obtain ⟨⟨-, -, hok, -⟩, -⟩ := halloc (by decide)
   simp only [List.nil_append, List.cons.injEq, and_true] at hargs
   subst hargs
   refine ⟨aw, ⟨⟨hok.1, hok.2.1, ?_⟩, ⟨1, align8 (ctorSize 1 0), 1, 1⟩, by simp [AllocView.publish, ctorObj],
