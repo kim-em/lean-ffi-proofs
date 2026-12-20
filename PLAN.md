@@ -615,7 +615,8 @@ is, not how much of it remains.
   after linking and proves `AreaAdmissible` there; at the `clang` level
   no area is constructed, the quantifier stays, and footprint
   admissibility is a stated premise (`verified_extern`). Producing bindable
-  `LeanCImplementsAll` theorems is this repository's milestone 1 exit;
+  `LeanCImplementsAll` theorems (in milestone 1's form, below) is this
+  repository's milestone 1 exit;
   accepting and instantiating them is `verified_extern`'s milestone 1,
   downstream of it.
 
@@ -646,8 +647,9 @@ is, not how much of it remains.
   bridge to `CImplements.toImage`, a separate dependency.
 
   **Milestone 1's form (decision 18).** The statement milestone 1
-  publishes, and the one `verified_extern`'s decoder reads, has three
-  explicit arguments and no implicit ones:
+  publishes has three explicit arguments and no implicit ones, the shape
+  `verified_extern` agreed its decoder will read (its decoder still reads
+  an earlier stand-in, and does not yet read `LeanCImplementsFrom`):
 
   ```lean
   def LeanCImplements (units : List Embed.Included) (sym : String) (s : LeanFnSpec) : Prop :=
@@ -667,10 +669,14 @@ is, not how much of it remains.
   `sym` have exactly one definition in that link: `C.CImplements` holds
   vacuously of a symbol the units do not define. `LeanCImplementsFrom
   Inv` is the same with `C.CImplementsFrom` under `EnvClosed ∧ Inv`.
-  The general form above stays the target. Where milestone 1's form
+  At milestone 1 these two are the bindable theorems: wherever milestone
+  1 asks for `LeanCImplementsAll`, it means them, with no separate
+  wrapper. The general form above, with `FrozenUnits` and
+  `LeanCImplementsAll`, stays the longer-term target. Where milestone 1's form
   differs from it, the difference is interim, and the upstream issue
   that removes it is named:
-  1. **Fixed parameters** (compiler #913). `cfg` is the first exit's
+  1. **Fixed parameters** (compiler #913, for `others` and `link`).
+     `cfg` is the first exit's
      configuration (`Profile.base`, `x86_64-linux`, no PIC), its only
      value at milestone 1. `Inv` is `EnvClosed` alone in
      `LeanCImplements` (plain `C.CImplements`) and `EnvClosed ∧ Inv` in
@@ -682,54 +688,74 @@ is, not how much of it remains.
      3). Once it does, `transport` needs the compiler's `topLevel`
      monotonicity, and a generic `LeanCImplements.link` needs its link
      monotonicity, both requested in compiler #913. Until then, `link`
-     is proved for the fixtures' unit lists.
+     is proved for the fixtures' unit lists only: FNV-1a's unit at any
+     position of a list, SipHash-1-3's unit first (its body proofs fix
+     the unit index of its internal callee). `cfg` and `reuses` have no
+     upstream issue: they are fixed at their only milestone-1 values,
+     and return as parameters when a milestone needs another value.
   2. **System headers by filename** (compiler #731). The intake is
      `Slice.intake` with system headers classified by a filename set read
-     from the unit's record (the files an angle-bracket inclusion found),
+     from the unit's record (the files an angle-bracket `#include`,
+     `#include_next` or `#import` found, other than the primary file),
      not the occurrence-keyed `systemFiles`. The occurrence-keyed intake
      is only in the compiler's untrusted driver until compiler #731. The
-     error is lenient in one direction only: a user header included with
-     `<…>` is taken as a system header, so intake prunes its unused
-     internal definitions instead of rejecting them.
+     classification errs both ways. A user header included with `<…>` is
+     taken as a system header, so intake prunes its unused
+     internal-linkage definitions rather than checking them (definitions
+     that are used, or carry symbol attributes, are kept and checked). A
+     system header reached only by `"…"` is taken as a user header, so
+     its definitions are checked, which can only add rejections. The
+     binder's replay still checks the post-intake identity (above).
   3. **Simplifications, sound at milestone 1** (compiler #237 for the
      first).
      - `LeanEnv`'s top-level contract is `True`. At the compiler pin
        the bridge builds against (00d3b2ff), `EnvSpec.topLevel` sees no
        memory, so it cannot restrict the called symbols or check `Pre`.
        Compiler #237's memory-aware contracts have since landed on its
-       main (790795e). The gate described in milestone 1 is added at the
-       first compiler pin that has them. For full-domain scalar types
-       nothing is lost: `C.CImplements` already assumes `s.pre` of every
-       call it covers.
+       main (790795e): they give `topLevel` the shared view, so at the
+       first compiler pin with them the gate can restrict the called
+       symbols and check `Pre`. The scalar placement admission of
+       milestone 1's gate is a different condition: the shared view does
+       not show the private blocks and placement constraints it depends
+       on, and until a top-level check can state it, the statement relies
+       on `C.CImplements`' own premise, which assumes `CallAdmits` and
+       `s.pre` of every call it covers. For full-domain scalar types the
+       `True` top level therefore loses no covered call.
      - `AreaAdmissible` is `True`. Milestone 1's C-level proofs use no
        property of the area, and a stronger `AreaAdmissible` only weakens
        the statement, so these proofs stay valid.
      - `toCSpec` reads `Pre` and `Spec` at `LeanHeap.empty`. The scalar
        representations read no heap, and `DecodesC` is milestone 2's.
   4. **`CImplementsFrom` for functions with a local or an internal call**
-     (compiler #799). At the compiler's pin, plain `C.CImplements` is
-     false for any function that declares a local or calls a function of
-     its own unit: the compiler's memory invariant admits starting
-     memories where the local cannot be placed or the callee's function
-     block does not exist. Until compiler #799 is fixed, such functions
+     (compiler #799). At the compiler's pin, plain `C.CImplements`
+     cannot be proved for a function whose admitted calls reach a local's
+     allocation or a call to a function of its own unit: the compiler's
+     memory invariant admits starting memories where the local cannot be
+     placed (`NoRoom.badMem_summary`, a concrete such memory) or the
+     callee's function block does not exist (`NoFnBlock.noFnMem_summary`,
+     and `first_call_wrong`: from it, SipHash-1-3's first internal call
+     steps only to `.wrong`; that the run from entry reaches that call is
+     argued in the module's comment, not proved). Until compiler #799 is fixed, such functions
      (FNV-1a and SipHash-1-3 among them) are stated as
      `LeanCImplementsFrom (ConsBelowFn (linkOf units)) units sym s`,
      with `ConsBelowFn L := ConsBelow ∧ FnBlocks L`. `ConsBelow` says
      that the memory's placement constraints are about allocated blocks
      only. `FnBlocks L` says that each function the units define has its
-     live function block where the link puts it. Together with
-     `EnvClosed` they say that the starting memory is one that a real
-     startup could produce. Startup establishes them
-     (`startupEstablishes_consBelowFn`: `StartupEstablishes` of `EnvClosed
-     ∧ ConsBelowFn L` for units whose function blocks pass
-     `fnBlocksCheck`, with an actual startup memory built for each
-     fixture as non-vacuity). That the environment's operations between
+     live function block where the link puts it. Every startup memory
+     has both properties, and the compiler's invariant alone gives
+     neither; not every memory with them is a startup memory. Startup
+     establishes them (`startupEstablishes_consBelowFn`:
+     `StartupEstablishes` of `EnvClosed ∧ ConsBelowFn L` for units whose
+     function blocks pass `fnBlocksCheck`), and a startup memory of each
+     fixture unit is built as non-vacuity (`fnv_start`, `sip_start`). That the environment's operations between
      calls preserve `ConsBelowFn` is not argued yet: it is left to the
      image level, as for any `Inv` (*One admitted environment per
      image*). A function with no local and no internal call (`lffi_xor`)
      uses plain `LeanCImplements`. When compiler #799 is fixed, only the
      definition's body changes, not the bindings' statements.
-  5. **Where it lives** (compiler #728). The definitions are drafted on
+  5. **Where it lives** (compiler #728). The definitions belong to the C
+     package, `c` here, wherever the repository's split puts it. They
+     are drafted on
      branch `lvcc-bridge`, in `bridge/`, a standalone project against
      compiler 00d3b2ff, and so against its frontend pin 92db491. They
      move into `c` once compiler #728 repins the compiler's frontend to
@@ -1035,7 +1061,8 @@ milestone named.
   milestone 16 (`include_c`, the header lock, and #213's support for the
   toolchain's Clang headers). #200's occurrence-keyed `systemFiles`
   gates the scalar proofs (the `FrozenUnits` slice witness, at both
-  levels); its `elaboratePinned` serves the compiler's pinned-source
+  levels), except in milestone 1's interim form, which classifies by
+  filename until compiler #731 (*The statement*); its `elaboratePinned` serves the compiler's pinned-source
   replay, which only the `lvcc` level needs. The
   rest also wait on the C-level part of compiler milestone 14
   (`CImplements`, `CallInTotal` and `c_exec`, which
@@ -1121,7 +1148,8 @@ Phases are those of the four-repository plan, shared with
      gates only `lvcc` allocation bindings, not any milestone here;
      `lean-c-frontend` milestone 16's `include_c`.
    - Exit: SipHash-1-3 and FNV-1a on a `UInt64` word, in C, with
-     `LeanCImplementsAll` proved for `LeanFnSpec.of` of their
+     `LeanCImplementsAll` (in milestone 1's form, `LeanCImplements` or
+     `LeanCImplementsFrom` itself) proved for `LeanFnSpec.of` of their
      prototypes, with `link` and `transport` keeping the area
      quantifier, published so that `verified_extern` can bind them, and
      standard axioms only; with them, `StartupOK` and `StartupEstablishes`
