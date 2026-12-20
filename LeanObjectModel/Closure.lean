@@ -364,8 +364,14 @@ size is the spec's word: a spec could abort with an invented size
 where the heap is too fragmented for it but not for the code's actual
 request; only the trusted premise excludes that. Ends past a runtime
 size check (`BigNat`'s cap, an unboxed byte-array capacity, an array
-size that overflows) are not out of memory here: arguments that reach
-them are outside the spec's domain (`LeanRepr.Dom` bounds sizes). -/
+size that overflows) are not out of memory here: a closure whose code
+can reach one needs a representation domain (`LeanRepr.Dom`) that
+excludes those arguments; the standard instances' domains (`Nat`'s is
+everything) do not. The size of the failed request is also the spec's
+word: at an entry whose free storage is fragmented (a reserved block
+near the top of the packable range, say), a spec can claim a request
+too large for any gap where the code's would fit; tying the size to the
+code needs a declared request bound, a question for Kim. -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∃ out obs, spec.Post args V rd out ∧ CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
     (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧ n ≤ mallocMax ∧
@@ -501,7 +507,8 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpec
     {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β} {x : α}
     (hf : IsFun S V.heap f g) (hx : LeanRepr.Dom x)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) :
-    ∃ (V₁ : AllocView) (rd₁ : ByteReader) (fixed : List Nat) (spec : CodeSpec),
+    ∃ (V₁ : AllocView) (rd₁ : ByteReader) (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec),
+      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
       ReleaseClosure f V rd V₁ rd₁ ∧ (∀ c ∈ fixed, IsScalar c) ∧
       ∀ F, LeanRepr.boxed V₁.heap x a → (∀ w ∈ fixed ++ [a], w < addrSpace) →
         EntryOK F spec.globals (fixed ++ [a]) V₁ rd₁ →
@@ -516,7 +523,7 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpec
   simp only [hcase] at h
   obtain ⟨spec', hs', V₁, rd₁, hrel, -, hpost⟩ := h
   rw [hs] at hs'; cases hs'
-  exact ⟨V₁, rd₁, fixed, spec, hrel, hsc, fun F hax hw hentry =>
+  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, ho, hs, hrel, hsc, fun F hax hw hentry =>
     (hacc x a V₁ rd₁ F hx hax hw hentry).2.1 _ hpost⟩
 
 /-- Releasing an exclusive closure frees only its block, so a

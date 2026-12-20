@@ -91,9 +91,10 @@ conventions:
 Nothing here checks the claim; the fixtures are to run real compiled
 closures against it.
 
-Not covered yet: a call the code makes itself (an application of a
-closure, an over-application whose retired closure stays reserved
-during the inner call, an extern), the copies and `ensure_exclusive` as
+Not covered yet: an application through `lean_apply_*` the code makes
+(its release of the closure, an over-application's retired closure
+reserved during the inner call; a direct call to code obeying the rules
+is a legal run of the caller, `CallPost.nest`), an extern, the copies and `ensure_exclusive` as
 single steps (they are runs of these operations), the first-use
 initialization of a global (`lean_obj_once`'s cold path, which marks
 the new object persistent): globals are initialized before the call.

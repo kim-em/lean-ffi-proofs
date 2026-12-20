@@ -370,8 +370,10 @@ and its exit are on main.
       callee, a `String`-allocating one, one dropping a capture and a
       getter of a persistent global
       (`tests/LeanObjectModelTests/CallRules.lean`). A call the code
-      makes to code obeying the rules is a legal run of its own
-      (`CallNest.lean`, `CallPost.nest`, proved). A drop is restricted to
+      makes directly to code obeying the rules, from the callee's
+      entry, is a legal run of its own (`CallNest.lean`, `CallPost.nest`,
+      proved); an application through `lean_apply_*` also releases the
+      closure, which is not yet projected onto the rules. A drop is restricted to
       references reaching no task with a tracked count (`TaskFree`), not
       the call's whole reach. `IsFun`'s code reads no global yet (a
       spec declaring its own could erase its domain). `IsFun`'s `Accepts1` is stated on the rules

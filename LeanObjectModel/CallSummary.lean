@@ -24,8 +24,10 @@ frames' and the declared globals'), and the blocks it has reserved
 the view consistent, the counts sound for `ext` plus the call's tokens,
 every token and every reference in `ext` to a live object, the raw
 blocks the call's and pending, the reserved blocks pending and not the
-call's, and everything the call can read in the domain of a drop
-(`DropStorage`). `EntryOK` is that invariant at entry.
+call's, and everything the call can read allocator-backed and packable
+(`DropStorage`, a drop's storage conditions; that a drop reaches no
+task is asked of each drop, `TaskFree`). `EntryOK` is that invariant at
+entry.
 
 Each step also keeps the caller's part (`StepFrame`): every object
 reachable from `ext` (`Protected`) keeps its shape and its allocator
@@ -37,9 +39,10 @@ part that a later step restores is not a legal run.
 
 `CallPost.summary` is the theorem for a return: the view consistent;
 `RCSoundMT` for the caller's references plus the result's
-(`RC balance`, derived from the rules, not trusted); the result live
-and in the domain of a drop; the frame; the reserved blocks still
-pending. `CallPost.keeps_dropStorage` carries the caller's drop domain
+(`RC balance`, derived from the rules, not trusted); the result live,
+and in the domain of a drop when it reaches no task (`TaskFree`); the
+frame; the reserved blocks still pending. `CallPost.keeps_dropStorage`
+carries the storage conditions of the caller's drops
 through the call. `CallPost.keeps_repr` carries a local representation fact at
 a word the caller refers to through the call. `CallInv.dropPre` shows
 that every drop a legal run makes is in `DecRef`'s domain.
@@ -88,7 +91,7 @@ frame `F` and globals `G`: the invariant at the entry state. So the
 arguments' references are the call's (`argRefs`), on top of `F.ext`; the
 non-scalar arguments are live; every global is referred to from
 outside (its variable's reference); and the arguments' and globals'
-reach is in the domain of a drop. -/
+reach is allocator-backed and packable (`DropStorage`). -/
 abbrev EntryOK (F : CallFrame) (G : Nat → Prop) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
   CallInv F G (CallState.entry args V rd)
@@ -1055,7 +1058,7 @@ theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI :
 sound for the caller's references plus the arguments', live non-scalar
 arguments, the caller's references to live objects, globals referred to
 from outside, the reserved blocks pending, and what the arguments and
-globals reach in the domain of a drop. -/
+globals reach allocator-backed and packable. -/
 theorem entryOK_of {F : CallFrame} {G : Nat → Prop} {args : List Nat} {V : AllocView}
     {rd : ByteReader} (hV : V.WF rd) (hS : RCSoundMT V.heap (fun q => F.ext q + argRefs args q))
     (hargs : ∀ a ∈ args, ¬ IsScalar a → V.heap.Live a) (hext : ∀ q, 0 < F.ext q → V.heap.Live q)
@@ -1124,10 +1127,11 @@ theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F
   have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
   exact ⟨hI.held_live r hpos, fun hT => hheld ▸ hI.dropPre hpos hT⟩
 
-/-- The caller's references keep their drop domain: what they reach in
-the domain of a drop at entry (`DropStorage`) still is after a return,
-so a drop the caller makes after the call (over-application's of a
-closure it kept) has the storage facts it had. -/
+/-- The caller's references keep the storage conditions of a drop: what
+they reach allocator-backed and packable at entry (`DropStorage`) still
+is after a return, so a drop the caller makes after the call
+(over-application's of a closure it kept) has the storage facts it had;
+it still needs `TaskFree`. -/
 theorem CallPost.keeps_dropStorage {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy}
     {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
     {obs : CallObs} (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd')))

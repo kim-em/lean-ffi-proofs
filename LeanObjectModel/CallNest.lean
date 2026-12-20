@@ -9,11 +9,14 @@ public import LeanObjectModel.CallSummary
 /-!
 # Nested calls under the operation rules (decision 26 b′, stage 2)
 
-A call the code makes to other code that obeys the rules (an
-application of a closure it holds, say) needs no rule of its own: the
-callee's legal run, with the caller's other tokens and raw blocks
-carried alongside (`CallState.lift`), is a legal run of the caller
-(`LegalRun.lift`). So a caller that passes the callee one reference per
+A call the code makes directly to other code that obeys the rules, once
+it has the callee's argument tokens in hand, needs no rule of its own:
+the callee's legal run, from the callee's entry, with the caller's
+other tokens and raw blocks carried alongside (`CallState.lift`), is a
+legal run of the caller (`LegalRun.lift`). This lifts the code's run
+only: an application through `lean_apply_*` also consumes and releases
+the closure (`ReleaseClosure`), whose projection onto the rules (a
+`free`, or the captures' retains and a `drop`) is not derived here. So a caller that passes the callee one reference per
 occurrence of each non-scalar argument word, from the tokens it holds,
 reaches by a legal run the state the callee returns, holding its other
 tokens and the result's (`CallPost.nest`); an abort of the callee is
