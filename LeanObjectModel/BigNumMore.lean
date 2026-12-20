@@ -300,9 +300,11 @@ def NatToInt (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
 /-- `lean_big_int_to_nat(a)`'s domain: `a` is a big non-negative `Int`
 (`lean.h` asserts that the value is non-negative; the export reads a
 negative one's magnitude, and a tagged scalar's word as a pointer), and
-the invocation owns the reference the call may drop (`DropPre`). -/
+the invocation owns its reference (`OwnsRef`), with `DropPre` for a value
+that is a small `Nat`, the one path that drops it. -/
 def BigIntToNatPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
-  (∃ i, IsInt V.heap a i ∧ 0 ≤ i) ∧ ¬ IsScalar a ∧ DropPre ext own a V
+  (∃ i, IsInt V.heap a i ∧ 0 ≤ i ∧ (SmallNat i.toNat → DropPre ext own a V)) ∧ ¬ IsScalar a ∧
+    OwnsRef V ext own a
 
 /-- `lean_big_int_to_nat(a)` (BigRuntime.lean:551-552, `NumRepr.intToNat`,
 341-342), which consumes `a`: for a value that is a small `Nat`,
@@ -700,14 +702,15 @@ theorem bigIntToNat_correct {V V' : AllocView} {rd rd' : ByteReader} {ext own : 
       if SmallNat i.toNat then RCBalanced V.heap V'.heap (single a) (fun _ => 0) ∧
         FrameOK V.heap V'.heap (Reachable V.heap (· = a))
       else r = a ∧ V' = V ∧ rd' = rd := by
-  obtain ⟨⟨j, hj, h0⟩, -, ⟨hS, hle, hown⟩, -⟩ := hpre
+  obtain ⟨⟨j, hj, h0, hdrop⟩, -, -⟩ := hpre
   obtain ⟨k, hk, h⟩ := h
   have e1 := ha.unique hj
   have e2 := ha.unique hk
   subst e1; subst e2
-  have hext : 1 ≤ ext a := Nat.le_trans hown (hle a)
   split at h
   · rename_i hs
+    obtain ⟨⟨hS, hle, hown⟩, -⟩ := hdrop hs
+    have hext : 1 ≤ ext a := Nat.le_trans hown (hle a)
     obtain ⟨V₁, rd₁, he, hd⟩ := h
     cases he
     exact ⟨hV.drop hS hext hd, (IsNat.small hs).mpr rfl, by

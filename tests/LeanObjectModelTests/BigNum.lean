@@ -120,9 +120,19 @@ def int64Obj : Obj := bigObj 1 16 (bigIntBytes (2 ^ 64))
 
 /-- `lean_big_int_to_nat`'s domain is not empty: `2 ^ 64`, owned. -/
 theorem bigIntToNatPre_dom : BigIntToNatPre (single 0x40) (single 0x40) 0x40 (ownedView int64Obj) :=
-  ⟨⟨2 ^ 64, by decide, by decide⟩, by decide,
-    ownedView_dropPre _ (by simp [int64Obj, bigObj, ObjBody.refs, ObjBody.fields])
-      (.inl rfl) (by simp [int64Obj, bigObj])⟩
+  ⟨⟨2 ^ 64, by decide, by decide, fun h => absurd h (by decide)⟩, by decide,
+    (ownedView_dropPre _ (by simp [int64Obj, bigObj, ObjBody.refs, ObjBody.fields])
+      (.inl rfl) (by simp [int64Obj, bigObj])).1⟩
+
+/-- A big `Int` whose value, `2 ^ 40`, is a small `Nat`. -/
+def int40Obj : Obj := bigObj 1 8 (bigIntBytes (2 ^ 40))
+
+/-- The domain's dropping path is not empty either: `2 ^ 40`, owned. -/
+theorem bigIntToNatPre_dom_small :
+    BigIntToNatPre (single 0x40) (single 0x40) 0x40 (ownedView int40Obj) :=
+  have hd := ownedView_dropPre _ (by simp [int40Obj, bigObj, ObjBody.refs, ObjBody.fields])
+    (.inl rfl) (by simp [int40Obj, bigObj])
+  ⟨⟨2 ^ 40, by decide, by decide, fun _ => hd⟩, by decide, hd.1⟩
 
 /-- Its contract has a return there: `2 ^ 64` itself, a big `Nat`. -/
 theorem bigIntToNat_satisfiable (rd : ByteReader) :

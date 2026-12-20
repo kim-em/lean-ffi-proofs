@@ -552,9 +552,23 @@ def refMul (a b : Nat) : Nat :=
   let la := refLimbs (a + 1) a; let lb := refLimbs (b + 1) b
   (la.zipIdx.flatMap fun (x, i) => lb.zipIdx.map fun (y, j) => (x * y) <<< (30 * (i + j))).sum
 
+/-- The bit length, by shifts. -/
+def refBits : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, a => if a == 0 then 0 else 1 + refBits fuel (a >>> 1)
+
+/-- The quotient rounding down, 0 for a zero divisor, by binary long
+division with shifts, comparisons and subtractions (never `Nat`'s `/`,
+which `lean_nat_big_div` implements, the exact divisions' code). -/
+def refDiv (a b : Nat) : Nat :=
+  if b == 0 then 0 else
+  ((List.range (refBits (a + 1) a)).reverse.foldl (fun (q, r) i =>
+    let r := (r <<< 1) + (if a.testBit i then 1 else 0)
+    if r ≥ b then ((q <<< 1) + 1, r - b) else (q <<< 1, r)) (0, 0)).1
+
 /-- Division rounding toward zero, from the magnitudes. -/
 def refTDiv (a b : Int) : Int :=
-  let q : Int := (a.natAbs / b.natAbs : Nat)
+  let q : Int := (refDiv a.natAbs b.natAbs : Nat)
   if (a < 0) == (b < 0) then q else -q
 
 /-- Check a `num` record: the result against the contract, every big
@@ -617,7 +631,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       match op with
       | "add" | "badd" => nat (a + b)
       | "sub" | "bsub" => nat (a - b)
-      | "mul" | "bmul" => nat (a * b)
+      | "mul" | "bmul" => nat (refMul a b)
       | "div" | "bdiv" => both (nat (a / b)) (if b == 0 then noAlloc else none)
       | "mod" | "bmod" =>
         both (nat (a % b) (share := true) (must := b == 0 && !(decide (SmallNat a))))
@@ -663,7 +677,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "omul" =>
         if a < 2 ^ 64 && b < 2 ^ 64 then nat (refMul a b) else some s!"{what}: not machine words"
       | "divx" | "bdivx" =>
-        both (nat (a / b)) (if b == 0 || (op == "divx" && scalars) then noAlloc else none)
+        both (nat (refDiv a b)) (if b == 0 || (op == "divx" && scalars) then noAlloc else none)
       | "log2" => both (nat (refLog2 (a + 1) a)) noAlloc
       | "tz" => both (nat (refTZ (a + 1) a)) noAlloc
       | "size" =>
