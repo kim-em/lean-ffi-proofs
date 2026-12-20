@@ -205,6 +205,15 @@ def ZeroPadded (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
 /-- The largest request mimalloc grants, `PTRDIFF_MAX`. -/
 def mallocMax : Nat := 2 ^ 63 - 1
 
+/-- No task with a tracked count is reachable from `a`: the part of a
+drop's domain (`DropPre`) the rules ask of each drop rather than of
+everything the call can read (decision 26 b′, question 5 a), since
+the deletion of a task (`deactivate_task`) is not modelled. A call may
+read, retain and pass on a task it does not drop. -/
+def TaskFree (H : LeanHeap) (a : Nat) : Prop :=
+  ∀ c, Reachable H (· = a) c → ∀ o, H c = some o → (rcKind o.1.rc).logical.isSome →
+    ∀ size fs, o.2 ≠ .sealed .task size fs
+
 /-- One operation of a call (decision 26 b′), under the storage
 environment `E` and the declared globals `G`. Each changes the view and
 the bytes as the runtime contract it names does, or, for the code's own
@@ -216,9 +225,10 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
   | retain {s : CallState} {a n : Nat} {V' : AllocView} {rd' : ByteReader} :
       s.Reads G a → n < addrSpace → IncRefN a n s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw⟩
-  /-- `lean_dec_ref(a)` of a reference the call holds. -/
+  /-- `lean_dec_ref(a)` of a reference the call holds, reaching no
+  task (`TaskFree`). -/
   | drop {s : CallState} {a : Nat} {V' : AllocView} {rd' : ByteReader} :
-      0 < s.held a → DecRef a s.view s.bytes (.ok (V', rd')) →
+      0 < s.held a → TaskFree s.view.heap a → DecRef a s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
   /-- An allocation of a raw block of `n` bytes at a packable address
   (user-space addresses are below `2 ^ 48`), no larger than mimalloc

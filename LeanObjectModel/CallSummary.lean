@@ -62,10 +62,12 @@ structure CallFrame where
 
 /-- The objects reachable from `roots`, with a tracked count, are in
 the domain of a drop (`DropPre`'s storage conditions): allocator-backed
-with their allocation size, at a packable address, and not tasks. -/
+with their allocation size, and at a packable address. That they are
+not tasks is asked of each drop (`TaskFree`), not of the call's whole
+reach. -/
 def DropStorage (V : AllocView) (roots : Nat → Prop) : Prop :=
   ∀ c, Reachable V.heap roots c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
-    AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
+    AllocBacked V c o ∧ Packable c
 
 /-- The invariant of a call with frame `F` and globals `G`, which every
 operation keeps (`CallStep.inv`). -/
@@ -208,7 +210,7 @@ and a count that was tracked if it is, or is an object `Q` covers. -/
 theorem DropStorage.transfer {V V' : AllocView} {R R' Q : Nat → Prop} (hS : DropStorage V R)
     (hreach : ∀ c, Reachable V'.heap R' c → Reachable V.heap R c ∨ Q c)
     (hQ : ∀ c o', Q c → V'.heap c = some o' → (rcKind o'.1.rc).logical.isSome →
-      AllocBacked V' c o' ∧ Packable c ∧ ∀ size fs, o'.2 ≠ .sealed .task size fs)
+      AllocBacked V' c o' ∧ Packable c)
     (hobj : ∀ c o', V'.heap c = some o' → (rcKind o'.1.rc).logical.isSome → Reachable V.heap R c →
       ¬ Q c → ∃ o, V.heap c = some o ∧ (rcKind o.1.rc).logical.isSome ∧ o'.2 = o.2 ∧
         o'.extent = o.extent)
@@ -219,8 +221,8 @@ theorem DropStorage.transfer {V V' : AllocView} {R R' Q : Nat → Prop} (hS : Dr
   · exact hQ c o' hq ho' ht
   · have hr := (hreach c hc).resolve_right hq
     obtain ⟨o, ho, ht0, hb, he⟩ := hobj c o' ho' ht hr hq
-    obtain ⟨hab, hpk, hnt⟩ := hS c hr o ho ht0
-    exact ⟨hab.transfer hb he fun n hn => hkeep c n (by simp [ho']) hq hn, hpk, hb ▸ hnt⟩
+    obtain ⟨hab, hpk⟩ := hS c hr o ho ht0
+    exact ⟨hab.transfer hb he fun n hn => hkeep c n (by simp [ho']) hq hn, hpk⟩
 
 /-- The protected objects of a later view are those of the earlier one,
 when the earlier ones keep their shapes. -/
@@ -696,7 +698,7 @@ theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : Ca
     exact ⟨o, h0, htr ht⟩
 
 theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p, o.extent) ∈ s.raw)
-    (ho : ObjAt s.bytes p o) (h1 : o.1.rc = 1) (hnt : ∀ size fs, o.2 ≠ .sealed .task size fs)
+    (ho : ObjAt s.bytes p o) (h1 : o.1.rc = 1)
     (hle : ∀ q, o.2.refs.count q ≤ s.held q) :
     CallInv F G ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ ∧
@@ -796,7 +798,7 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p
         · next hap => exact .inl (.edge (hp.resolve_right hap) ha' hb)
     · subst hq
       rw [hH'] at ho'; simp only [ite_true, Option.some.injEq] at ho'; subst ho'
-      exact ⟨AllocBacked.of_extent List.mem_cons_self, hI.raw_packable _ hraw, hnt⟩
+      exact ⟨AllocBacked.of_extent List.mem_cons_self, hI.raw_packable _ hraw⟩
     · rw [hH'] at ho'; simp only [hq, ite_false] at ho'
       exact ⟨o', ho', ‹_›, rfl, rfl⟩
   · have hcp : c ≠ p := fun e => hnl (e ▸ Protected.live hI hc)
@@ -808,7 +810,7 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p
 theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallInv F G s)
     (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1)
     (he : o'.extent = o.extent) (hab : AllocBacked s.view a o')
-    (hnt : ∀ size fs, o'.2 ≠ .sealed .task size fs) (hself : a ∉ o'.2.refs)
+    (hself : a ∉ o'.2.refs)
     (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
     (hw : WritesOnly s.bytes rd' a o.extent) (ho' : ObjAt rd' a o') :
     CallInv F G ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
@@ -891,7 +893,7 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
       dsimp only at hoc
       rw [hH'] at hoc; simp only [ite_true, Option.some.injEq] at hoc; subst hoc
       have ht : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
-      exact ⟨hab, (hI.storage c (.root (.inl hh)) o ha ht).2.1, hnt⟩
+      exact ⟨hab, (hI.storage c (.root (.inl hh)) o ha ht).2⟩
     · dsimp only at hoc
       rw [hH'] at hoc; simp only [hq, ite_false] at hoc
       exact ⟨oc, hoc, ‹_›, rfl, rfl⟩
@@ -1001,12 +1003,12 @@ theorem CallStep.inv {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s s' :
     (hI : CallInv F G s) (h : CallStep E G s s') : CallInv F G s' ∧ StepFrame F s s' := by
   cases h with
   | retain hr _ h => exact CallStep.inv_retain hI hr h
-  | drop hh h => exact CallStep.inv_drop hI hh h
+  | drop hh _ h => exact CallStep.inv_drop hI hh h
   | alloc hp _ h => exact CallStep.inv_alloc hI hp h
   | init hb hq hm hw => exact CallStep.inv_init hI hb hq hm hw
-  | publish hr ho h1 _ _ hnt hle => exact CallStep.inv_publish hI hr ho h1 hnt hle
-  | write hh ha h1 h1' he _ hab hnt hself hle hw ho' _ =>
-    exact CallStep.inv_write hI hh ha h1 h1' he hab hnt hself hle hw ho'
+  | publish hr ho h1 _ _ _ hle => exact CallStep.inv_publish hI hr ho h1 hle
+  | write hh ha h1 h1' he _ hab _ hself hle hw ho' _ =>
+    exact CallStep.inv_write hI hh ha h1 h1' he hab hself hle hw ho'
   | free hh ha h1 _ h => exact CallStep.inv_free hI hh ha h1 h
   | freeRaw hb hw => exact CallStep.inv_freeRaw hI hb hw
 
@@ -1039,14 +1041,15 @@ theorem LegalRun.summary {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s�
     · obtain ⟨hIt, hft⟩ := hall t ht
       exact ⟨hIt, hf₁.trans hft⟩
 
-/-- A reference the call holds is in the domain of a drop: so every
-`drop` of a legal run from a state satisfying the invariant is within
-`DecRef`'s domain (`DropPre`). -/
+/-- A reference the call holds, reaching no task, is in the domain of a
+drop: so every `drop` of a legal run from a state satisfying the
+invariant is within `DecRef`'s domain (`DropPre`). -/
 theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
-    {a : Nat} (ha : 0 < s.held a) :
+    {a : Nat} (ha : 0 < s.held a) (hT : TaskFree s.view.heap a) :
     DropPre (fun q => F.ext q + s.held q) s.held a s.view :=
-  ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha,
-    fun c hc => hI.storage c (hc.mono_roots fun _ hq => .inl (hq ▸ ha))⟩
+  ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha, fun c hc o ho ht =>
+    have h := hI.storage c (hc.mono_roots fun _ hq => .inl (hq ▸ ha)) o ho ht
+    ⟨h.1, h.2, hT c hc o ho ht⟩⟩
 
 /-- The entry conditions from their parts: a consistent view, counts
 sound for the caller's references plus the arguments', live non-scalar
@@ -1065,13 +1068,35 @@ theorem entryOK_of {F : CallFrame} {G : Nat → Prop} {args : List Nat} {V : All
   · omega
   · exact hargs q (List.count_pos_iff.mp hq) ‹_›
 
+/-- The arguments' references are the result's when every argument
+but the last, `x`, is a tagged scalar. -/
+theorem argRefs_scalars_append {l : List Nat} (hl : ∀ w ∈ l, IsScalar w) (x : Nat) :
+    argRefs (l ++ [x]) = resultRefs x := by
+  funext q
+  simp only [argRefs, resultRefs]
+  by_cases hs : IsScalar q
+  · have : ¬ (q = x ∧ ¬ IsScalar x) := fun ⟨e, h⟩ => h (e ▸ hs)
+    simp [hs, this]
+  · have hl0 : l.count q = 0 := List.count_eq_zero.mpr fun hm => hs (hl q hm)
+    by_cases hq : q = x
+    · subst hq; simp [hs, hl0]
+    · simp [hs, hl0, hq, Ne.symm hq]
+
+/-- A call that hands its last argument back, its others tagged
+scalars, with no operation, obeys the rules. -/
+theorem CallPost.returnArg {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {l : List Nat}
+    {x : Nat} {V : AllocView} {rd : ByteReader} (hl : ∀ w ∈ l, IsScalar w) (hx : x < addrSpace) :
+    CallPost E G P (l ++ [x]) V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
+  ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_scalars_append hl x, rfl⟩
+
 /-- **The call summary** (decision 26 b′): a return of `r` from a call
 whose code obeys the rules (`CallPost`), from a state satisfying the
 entry conditions with frame `F`, leaves
 - a consistent view;
 - sound counts for the caller's references plus the result's
   (`RCSoundMT`; the arguments' references were the call's to spend);
-- a non-scalar result live and in the domain of a drop;
+- a non-scalar result live, and in the domain of a drop when it
+  reaches no task;
 - every object the caller refers to live;
 - the caller's reserved blocks pending;
 - every object the caller's references reach with its shape and its
@@ -1083,7 +1108,7 @@ theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F
     (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
     V'.WF rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
       (¬ IsScalar r → V'.heap.Live r ∧
-        DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V') ∧
+        (TaskFree V'.heap r → DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V')) ∧
       (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
       (∀ c, Protected F V.heap c → SameShape V.heap V'.heap c) ∧
       (∀ x, ProtByte F V x → rd' x = rd x) ∧
@@ -1097,7 +1122,7 @@ theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F
   refine ⟨hI.wf, hheld ▸ hI.sound, fun hr => ?_, hI.ext_live, fun b hb => (hI.reserved b hb).1,
     hf.shape, hf.bytes, hf.blocks⟩
   have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
-  exact ⟨hI.held_live r hpos, hheld ▸ hI.dropPre hpos⟩
+  exact ⟨hI.held_live r hpos, fun hT => hheld ▸ hI.dropPre hpos hT⟩
 
 /-- The caller's references keep their drop domain: what they reach in
 the domain of a drop at entry (`DropStorage`) still is after a return,
@@ -1118,8 +1143,8 @@ theorem CallPost.keeps_dropStorage {E : RuntimeEnv} {G : Nat → Prop} {P : Call
     unfold SameShape at hsh; rw [ho, ho'] at hsh
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
     exact hsh.2.2.symm
-  obtain ⟨hab, hpk, hnt⟩ := hS c hc0 o ho hto
-  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk, hb ▸ hnt⟩
+  obtain ⟨hab, hpk⟩ := hS c hc0 o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
 
 /-- A representation fact the caller holds through a reference it keeps
 survives the call. -/

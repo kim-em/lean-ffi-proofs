@@ -159,21 +159,7 @@ theorem lazy_force (E : RuntimeEnv) (rd : ByteReader) :
 theorem lazy_unforced : IsUnforcedThunk idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
   refine ⟨by decide, thunkHdr, 24, 0x40, rfl, rfl, ?_, fun hc fn ar fixed ho => ?_⟩
   · refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, rfl, rfl, by simp, rfl,
-      fun _ aw V rd ext own _ _ hlive hV hS hle hcnt =>
-        ⟨trivial, aw, V, rd, ⟨rfl, rfl, rfl⟩, hV, ?_, fun _ h _ => h, hlive⟩, ?_⟩
-    · have : afterCall ext ([] ++ [aw]) aw = ext := by
-        funext q
-        simp only [afterCall, List.nil_append]
-        by_cases hq : q = aw
-        · subst hq
-          by_cases hs : IsScalar q
-          · simp [hs]
-          · have := hcnt q hs; have := hle q
-            simp only [List.nil_append, List.count_singleton_self] at *
-            simp [hs]; omega
-        · have hq' : ¬ aw = q := fun h => hq h.symm
-          simp [hq, hq']
-      rw [this]; exact hS
+      idSpec_accepts1, ?_⟩
     intro x aw V rd r V' rd' _ hx hpost
     obtain ⟨h1, rfl, -⟩ := hpost
     simp only [List.nil_append, List.cons.injEq, and_true] at h1

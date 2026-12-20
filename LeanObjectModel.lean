@@ -29,6 +29,7 @@ public import LeanObjectModel.Ownership
 public import LeanObjectModel.Mono
 public import LeanObjectModel.ResultFacts
 public import LeanObjectModel.CallSummary
+public import LeanObjectModel.CallNest
 public import LeanObjectModel.BigNum
 public import LeanObjectModel.BigNumOps
 public import LeanObjectModel.BigNumMore

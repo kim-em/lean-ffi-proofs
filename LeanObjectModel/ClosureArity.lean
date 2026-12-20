@@ -33,8 +33,8 @@ arguments (`ScalarArg`), whose representation reads no heap:
   and `apply_over2_correct` to two arguments, with the code's result
   representing `g x` as a function value (`LeanRepr.ofCode`). The first
   call's code is assumed only to compute (`Computes1`); the closure it
-  returns is an `IsFun`, with `Accepts1`. Neither constrains the code's
-  effect on the heap;
+  returns is an `IsFun`, with `Accepts1`. Neither theorem uses the
+  code's effect contract (`CodeSpec.Legal`; `apply1_callPost` does);
   for a shared closure, which `apply_oversat` drops after the call, that
   the drop left the returned closure alive comes from the successful
   application of it that follows.
@@ -335,10 +335,10 @@ for the second. -/
 theorem CodeSpec.accepts1_of_accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
     {fixed : List Nat} {x : α} {a : Nat} (h : spec.Accepts2 (α := α) (β := β) fixed)
     (hx : LeanRepr.Dom x) (ha : ScalarArg x a) : spec.Accepts1 (α := β) (fixed ++ [a]) := by
-  intro y bw V rd ext own hy hb hlive hV hS hle hcnt
+  intro y bw V rd F hy hb hw hentry
   have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
-  rw [e] at hcnt ⊢
-  exact h x y a bw V rd ext own hx hy (ha.2 _) hb (fun hn => absurd ha.1 hn) hlive hV hS hle hcnt
+  rw [e] at hw hentry ⊢
+  exact h x y a bw V rd F hx hy (ha.2 _) hb hw hentry
 
 /-- `Computes2` with a tagged-scalar first argument representing `x`,
 fixed, is `Computes1` for `g x`. -/
@@ -428,10 +428,10 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 /-! ## Over-application -/
 
 /-- `IsFun` without `Accepts1`: a closure missing one argument, with
-tagged-scalar captures, whose code computes `g` (`Computes1`). The over-application theorems need only
-this. (`Accepts1` asks for a return from every consistent state, a heap
-with no room for a fresh object included, so an `IsFun` whose code must
-allocate its result, a function value say, cannot hold.) -/
+tagged-scalar captures, whose code computes `g` (`Computes1`). The
+over-application theorems need only this, so they are stated with it:
+it is implied by `IsFun` (`IsFun.computesAt`), whose code may allocate
+and run out of memory (`CodeSpec.Progress`). -/
 def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧
