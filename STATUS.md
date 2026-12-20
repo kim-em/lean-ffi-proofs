@@ -111,7 +111,7 @@ and its exit are on main.
       predicted: the patch stops compilers hoisting the exclusivity
       check out of `ByteArray` update loops, which v4.38.0-rc1 relies
       on for its big-number digit loops (a benchmark built around a copy
-      of the digit-addition loop is 18% slower as a whole).
+      of the digit-addition loop is 20% slower as a whole).
       The benchmark of Lean's test suite that PLAN.md, *Concurrency*,
       asks for is still not run: it needs two full Lean builds.
 - **Milestone 4:**
