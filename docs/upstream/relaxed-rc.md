@@ -670,7 +670,9 @@ compiler enforces that. The obligation moves from a runtime check to
 whoever writes each loop. The buffer that `ensureExclusive` returns,
 and each store's result after it, must have no other reference until
 the last unchecked store. Other references to the value passed *into*
-`ensureExclusive` are harmless, since they make it copy. The hazards are
+`ensureExclusive` are harmless, since they make it copy (or, for an
+array marked with `ByteArray.markLinear` while `LEAN_ABORT_ON_NONLINEAR`
+is set, abort, as the checked store would). The hazards are
 sharing the checked buffer before a store (keeping an intermediate
 value alive past the next store, storing it in another object, passing
 it to a function that keeps it) and calling an unchecked store on an
@@ -690,7 +692,8 @@ need exclusivity as a precondition.
 
 One more difference from the original: the `fill64` and `f_fill64`
 written here call `ensureExclusive` even when the loop stores nothing
-(`i >= n`, `n == 0`), so a shared array is copied for nothing. A real
+(`i >= n`, `n == 0`), so a shared array is copied (or, if marked
+linear, may abort) for nothing. A real
 version should check only when it stores, as `bytes_c1` below does.
 The measured fills always store.
 
@@ -701,9 +704,9 @@ programs with `leanc`'s flags), against `companion/lean`:
 |---|---|---|---|---|
 | `loop.c`'s `f_fill64` (rewritten as below) | clang 23 x86-64 and AArch64, clang 15, GCC 11 | one check, then no `m_rc` load (see above) | a load of `m_rc` per iteration | one check, then a vectorised loop with no `m_rc` load, on all four |
 | `bytes`, the timed fill loop (inlined into `main`'s loop) | clang 23 | one check, vectorised, first word peeled | load and branch per word, scalar | one check, vectorised, no peel |
-| same | GCC 11 | one check, first and last words scalar, the rest vectorised | load and branch per word, scalar | one check, vectorised |
+| same | GCC 11 | one check, then vectorised (with scalar first and last words when the input was already exclusive; the copy path differs) | load and branch per word, scalar | one check, vectorised |
 | `bigadd`, `addLoop`/`addTail` | clang 23 | no `m_rc` load in the digit loop; the result buffer is checked in `zeros`'s shrink, at the peeled first digit, and again before the final carry | load, compare and branch per digit | no check in the digit loops (which clang inlines into `addCore` and unrolls); the result buffer is checked before them, in `zeros`'s in-place shrink and in `ensureExclusive` |
-| same | GCC 11 | no per-digit reload of `m_rc` (the digit loop tests a register, or nothing); the result buffer is checked in `zeros`'s shrink and reloaded in `addTail` before the final carry | reloaded per digit | no check in the digit loops; the same two checks before them |
+| same | GCC 11 | no per-digit reload of `m_rc` (the digit loop tests a register, or nothing); the result buffer is checked in `zeros`'s shrink, loaded once more before the first digit, and reloaded in `addTail` before the final carry | reloaded per digit | no check in the digit loops; the same two checks before them |
 
 The rewritten probe is:
 
