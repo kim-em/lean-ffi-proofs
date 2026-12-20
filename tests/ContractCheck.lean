@@ -1204,7 +1204,8 @@ def coverage (lines : List String) : List String := Id.run do
       "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "thunk g thc -2147418112 1 ", "thunk o thc -2147418112 2 ",
       "num n shiftr 5 64 ",
       "num n gcd 110680464442257309696 184467440737095516160 m",
-      "num n gcd 184467440737095516160 110680464442257309696 m", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
+      "num n gcd 184467440737095516160 110680464442257309696 m", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 ",
+      "iowait s 2 - ", "iowait t 2 1 ", "iowait t 3 2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- the decimal paths' thresholds, by the inputs themselves: the parser's
   -- split past 1024 digits (unsigned, and signed after the `-`), the

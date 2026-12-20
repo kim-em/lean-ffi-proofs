@@ -848,14 +848,18 @@ static void nums5(void) {
     }
     /* long numerals, past the parser's 1024-digit split: the 4000-digit
        mix, unsigned and negated */
-    static char ld[4002];
-    ld[0] = '-'; memcpy(ld + 1, dd[2], 4001);
+    static char ld[4002], keep[4002];
+    ld[0] = '-'; memcpy(ld + 1, dd[2], 4001); memcpy(keep, ld, 4002);
     snap(NULL, NULL); printf("num n cstr %s -", dd[2]);
     nlog = 0; logging = 1; r_cstr = lean_cstr_to_nat(dd[2]); logging = 0; num_res(r_cstr);
     lean_dec(r_cstr);
     snap(NULL, NULL); printf("num i cstr %s -", ld);
     nlog = 0; logging = 1; r_cstr = lean_cstr_to_int(ld); logging = 0; num_res(r_cstr);
     lean_dec(r_cstr);
+    /* the borrowed numerals unchanged, through their NULs */
+    if (memcmp(ld, keep, 4002) || memcmp(dd[2], keep + 1, 4001)) {
+        fprintf(stderr, "contracts: a conversion changed its C string\n"); exit(1);
+    }
 }
 
 /* Closure code for the apply fixtures: each logs its name, the number
@@ -1063,8 +1067,10 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
         if (freed) { fprintf(stderr, "contracts: forcing freed its value\n"); exit(1); }
     }
     if (lean_is_scalar(v)) printf(" s%zx", (size_t)v);
-    else if ((uintptr_t)v == apnew && memcmp(apnew_bytes, (unsigned char *)v + 4, sizeof apnew_bytes))
-        printf(" r!");
+    else if ((uintptr_t)v == apnew && memcmp(apnew_bytes, (unsigned char *)v + 4, sizeof apnew_bytes)) {
+        /* the cached closure's layout changed: stop before sizing it */
+        fprintf(stderr, "contracts: forcing changed its value's bytes\n"); exit(1);
+    }
     else if ((uintptr_t)v == apnew)
         printf(" r:%s.%x.%x", codename(lean_closure_fun(v)), lean_closure_arity(v), lean_closure_num_fixed(v));
     else {
