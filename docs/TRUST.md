@@ -235,6 +235,10 @@ file, and to the definitions it lists, wait for the human
   # `Accepts1`)
   ScalarArg
   ComputesAt
+  # the executable marked list of the contract fixtures, Mark.lean
+  markClosure
+  markStart
+  markSetCheck
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
