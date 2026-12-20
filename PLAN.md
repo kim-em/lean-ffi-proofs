@@ -645,6 +645,107 @@ is, not how much of it remains.
   invariant-relative `toImage` that #236 now specifies, or a checked
   bridge to `CImplements.toImage`, a separate dependency.
 
+  **Milestone 1's form (decision 18).** The statement milestone 1
+  publishes, and the one `verified_extern`'s decoder reads, has three
+  explicit arguments and no implicit ones:
+
+  ```lean
+  def LeanCImplements (units : List Embed.Included) (sym : String) (s : LeanFnSpec) : Prop :=
+    (∀ u ∈ units, (intake u).2 = #[]) ∧ Defined (linkOf units) sym ∧
+      (∀ u ∈ units, Check.WellTyped .x86_64_linux u.elaborated.program) ∧
+      ∀ area, AreaAdmissible units area →
+        C.CImplements (linkOf units) (LeanEnv area [(sym, s)]) ⟨none, sym⟩ s.toCSpec
+  ```
+
+  A binding states `LeanCImplements units "sym" (LeanFnSpec.of sig f)`:
+  `units` is argument 0, `sym` (a string literal) argument 1 and `s`
+  argument 2, and `f` is argument 1 of `LeanFnSpec.of`. The `units` are
+  the `include_c` constants themselves, so the form folds in
+  `FrozenUnits`: its `intake` and `typed` fields are the first and third
+  conjuncts, and `linkOf` links the post-intake units. It folds in
+  `LeanCImplementsAll` too, as the area quantifier. `Defined` asks that
+  `sym` have exactly one definition in that link: `C.CImplements` holds
+  vacuously of a symbol the units do not define. `LeanCImplementsFrom
+  Inv` is the same with `C.CImplementsFrom` under `EnvClosed ∧ Inv`.
+  The general form above stays the target. Where milestone 1's form
+  differs from it, the difference is interim, and the upstream issue
+  that removes it is named:
+  1. **Fixed parameters** (compiler #913). `cfg` is the first exit's
+     configuration (`Profile.base`, `x86_64-linux`, no PIC), its only
+     value at milestone 1. `Inv` is `EnvClosed` alone in
+     `LeanCImplements` (plain `C.CImplements`) and `EnvClosed ∧ Inv` in
+     `LeanCImplementsFrom Inv`. `reuses` is empty: no scalar call reuses
+     an argument. `others` is empty, and the admitted list is instead the
+     statement `LeanImplementsAdmittedFrom Inv units admitted`, reached
+     by `transport` from one theorem per admitted symbol. `transport` is
+     definitional while `LeanEnv` does not read the admitted list (item
+     3). Once it does, `transport` needs the compiler's `topLevel`
+     monotonicity, and a generic `LeanCImplements.link` needs its link
+     monotonicity, both requested in compiler #913. Until then, `link`
+     is proved for the fixtures' unit lists.
+  2. **System headers by filename** (compiler #731). The intake is
+     `Slice.intake` with system headers classified by a filename set read
+     from the unit's record (the files an angle-bracket inclusion found),
+     not the occurrence-keyed `systemFiles`. The occurrence-keyed intake
+     is only in the compiler's untrusted driver until compiler #731. The
+     error is lenient in one direction only: a user header included with
+     `<…>` is taken as a system header, so intake prunes its unused
+     internal definitions instead of rejecting them.
+  3. **Simplifications, sound at milestone 1** (compiler #237 for the
+     first).
+     - `LeanEnv`'s top-level contract is `True`. At the compiler pin
+       the bridge builds against (00d3b2ff), `EnvSpec.topLevel` sees no
+       memory, so it cannot restrict the called symbols or check `Pre`.
+       Compiler #237's memory-aware contracts have since landed on its
+       main (790795e). The gate described in milestone 1 is added at the
+       first compiler pin that has them. For full-domain scalar types
+       nothing is lost: `C.CImplements` already assumes `s.pre` of every
+       call it covers.
+     - `AreaAdmissible` is `True`. Milestone 1's C-level proofs use no
+       property of the area, and a stronger `AreaAdmissible` only weakens
+       the statement, so these proofs stay valid.
+     - `toCSpec` reads `Pre` and `Spec` at `LeanHeap.empty`. The scalar
+       representations read no heap, and `DecodesC` is milestone 2's.
+  4. **`CImplementsFrom` for functions with a local or an internal call**
+     (compiler #799). At the compiler's pin, plain `C.CImplements` is
+     false for any function that declares a local or calls a function of
+     its own unit: the compiler's memory invariant admits starting
+     memories where the local cannot be placed or the callee's function
+     block does not exist. Until compiler #799 is fixed, such functions
+     (FNV-1a and SipHash-1-3 among them) are stated as
+     `LeanCImplementsFrom (ConsBelowFn (linkOf units)) units sym s`,
+     with `ConsBelowFn L := ConsBelow ∧ FnBlocks L`. `ConsBelow` says
+     that the memory's placement constraints are about allocated blocks
+     only. `FnBlocks L` says that each function the units define has its
+     live function block where the link puts it. Together with
+     `EnvClosed` they say that the starting memory is one that a real
+     startup could produce. Startup establishes them
+     (`startupEstablishes_consBelowFn`: `StartupEstablishes` of `EnvClosed
+     ∧ ConsBelowFn L` for units whose function blocks pass
+     `fnBlocksCheck`, with an actual startup memory built for each
+     fixture as non-vacuity). That the environment's operations between
+     calls preserve `ConsBelowFn` is not argued yet: it is left to the
+     image level, as for any `Inv` (*One admitted environment per
+     image*). A function with no local and no internal call (`lffi_xor`)
+     uses plain `LeanCImplements`. When compiler #799 is fixed, only the
+     definition's body changes, not the bindings' statements.
+  5. **Where it lives** (compiler #728). The definitions are drafted on
+     branch `lvcc-bridge`, in `bridge/`, a standalone project against
+     compiler 00d3b2ff, and so against its frontend pin 92db491. They
+     move into `c` once compiler #728 repins the compiler's frontend to
+     `c`'s (85c8b06 or later), since `c` must have one frontend before it
+     requires the compiler (*Language and dependencies*). The
+     `WellTyped` conjunct is the frontend's `Check.WellTyped`, which is
+     the same at both commits. Each `<stdint.h>` fixture unit proves it
+     with one `decide +kernel` of the frontend's checker, in at most 4 s
+     of kernel time (0.4 s for `lffi_xor`, 0.9 s for FNV-1a, 3.7 s for
+     SipHash-1-3). A `lean.h` unit proves it in parts, as `c`'s tests do
+     (about 30 s of wall time).
+
+  In the same form, `ends` is a predicate over the invocation's trace,
+  whose last event is the process end (`C.CallSpec.ends`'s shape), rather
+  than a separate `ProcessEnd` argument.
+
   **`LeanFnSpec.of f`**, for a Lean function `f`, is the spec that
   binding needs. Its `own` is computed from `f`'s signature as written.
   Its ABI classification is an explicit input, a `LeanSig` (the C
@@ -969,14 +1070,18 @@ Phases are those of the four-repository plan, shared with
      that restricts which symbols are called, checks `Pre`, and admits a
      `callIn` only when its operations leave a legal placement for each
      parameter (compiler milestone 14's scalar admission condition,
-     without which `callInUB` fires before the body);
-     `LeanCImplements` for
+     without which `callInUB` fires before the body; `True` until the
+     compiler pin has #237's memory-aware contracts, *The statement*,
+     milestone 1's form, item 3);
+     `LeanCImplements`, in milestone 1's 3-argument form, for
      full-domain scalar signatures (`Pre` is `True` for types every ABI
      value of which represents a Lean value, such as `UInt64`; a
      two-constructor enum lowers to `uint8_t`, whose `2` represents
      nothing, so other scalars check their representation in the gate: the
      gate checks the symbol and `Pre`, trivially for full-domain types); `LeanFnSpec.of` for scalar
-     signatures, with its coverage proofs; `LeanCImplements.link` and
+     signatures, with its coverage proofs; `LeanCImplements.link` (for
+     the fixtures' unit lists until compiler #913, milestone 1's form,
+     item 1) and
      `.transport`; the header-lock mechanism and the records of the
      scalar fixtures. The `lean.h` elaboration test and its record need
      only the frontend, so they may land with the skeleton; the smoke
@@ -999,11 +1104,15 @@ Phases are those of the four-repository plan, shared with
      occurrence-aware, taking the frozen occurrence-keyed `systemFiles`
      (a header with both user and system occurrences cannot be
      classified by a filename predicate), which compiler milestone 14's
-     first exit includes (#236). `WellTyped` (an accepted frozen AST
+     first exit includes (#236). Until that intake is in the compiler's
+     specification (compiler #731), milestone 1's form classifies by
+     filename (its item 2). `WellTyped` (an accepted frozen AST
      need not describe valid C) is required at both levels: the clang
      facet prints the AST without re-elaborating it, so `FrozenUnits`
      carries `WellTyped` evidence, or checked provenance from well-typed
-     elaboration, before printing. The rest of the complete checked intake (the
+     elaboration, before printing. Milestone 1's form has it as a
+     conjunct of `LeanCImplements`, so every bound theorem carries it.
+     The rest of the complete checked intake (the
      driver's checks on the frontend's recorded facts, some before
      pruning) is the `lvcc` level's, which the image check runs before
      replay; a unit can pass the slice and fail it, and is then not
@@ -1018,7 +1127,13 @@ Phases are those of the four-repository plan, shared with
      standard axioms only; with them, `StartupOK` and `StartupEstablishes`
      proofs for the fixture units (no static state, so a lemma for units
      without statics discharges both), which `verified_extern`'s binder
-     lifts to the linked unit list in its integration exit.
+     lifts to the linked unit list in its integration exit. Until
+     compiler #799 is fixed, both fixtures (each declares a local, and
+     SipHash-1-3 calls a function of its own unit) are proved as
+     `LeanCImplementsFrom (ConsBelowFn (linkOf units))`, with
+     `StartupEstablishes` of `EnvClosed ∧ ConsBelowFn`
+     (`startupEstablishes_consBelowFn`; milestone 1's form, item 4). They are published from
+     `c` once compiler #728 repins the compiler's frontend (its item 5).
 2. **The heap model and borrowed reads** (phase 2).
    - `core`: `LeanHeap`, `Encodes`, layouts, `LeanRepr` for `ByteArray`,
      `String`, `FloatArray` and `Array` of scalars; the byte-reader

@@ -242,8 +242,9 @@ None yet.
   - the call-in bridge, offered upstream as lvcc PR #884 for #729;
   - `lffi_xor`, FNV-1a and SipHash-1-3 proved end to end.
 
+  The statement's shape is decision 18's (a): the 3-argument form, with the interim deviations PLAN.md lists (*The statement*, *Milestone 1's form*), and a `WellTyped` conjunct, proved for each fixture unit (`lvcc-bridge` f0056df).
+
   They move into `c` once each of these is met:
-  - **the statement's shape (decision 18):** the human's decision;
   - **equal frontend pins:** lvcc's repin, lvcc #728;
   - **the fixtures' include (decision 19):** the proofs use `<stdint.h>` copies, because the compiler's intake of a `lean.h` unit takes 124 s and 21.5 GB.
 
