@@ -262,8 +262,9 @@ must pass `markSetCheck`, which makes it a `MarkSet` (`markSet_of_check`,
 proved), its pushes must fit the inline worklist (`MarkFits`, decided:
 the domain), nothing is freed, and each node, observed once, in order,
 has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
-heap), and every other byte unchanged (`MarkWrites`'s frame, as the
-harness compares it). The heap is a projection of the graph, its
+heap), and every other byte of the graph's nodes unchanged, their
+spare capacity included (`MarkWrites`'s frame on the nodes, as the
+harness compares it: bytes outside the nodes are not observed). The heap is a projection of the graph, its
 counts and references: its headers (`m_cs_sz` 0 but for constructors, say) are not those of an
 `Obj.WF` heap, so this checks the contract's endpoints on that projection,
 not `AllocView.WF`, the domains' supplemental premise. -/

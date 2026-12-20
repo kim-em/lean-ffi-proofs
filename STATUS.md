@@ -159,7 +159,9 @@ and its exit are on main.
       and the drop threshold. Each has external references, some of
       them borrowed. On them it runs about 62000 steps of
       `lean_inc_ref_n` (amounts past `UINT32_MAX`), `lean_dec_ref`,
-      `lean_dec_ref_cold` and borrowed calls.
+      `lean_dec_ref_cold` and borrowed calls, and markings among them:
+      about 2600 of `lean_mark_mt` and 1300 of `lean_mark_persistent`,
+      with the other steps going on after them.
       - Each step runs as the contracts give it (`IncRefN`, `DropBy`,
         `delLoop` and `decN`). It is checked against `RCSoundMT`,
         `RCBalanced`, `Deletion`, `DropPre` or `DecRefColdPre` (on a
@@ -181,20 +183,49 @@ and its exit are on main.
         took and dropped them. The package's `edgesFrom` and `ext` must
         match those, and each step's consumed and produced references
         must be the step's own. The model's `tracks` must hold.
-      - Six mutated primitives must each produce a disagreement on a
+      - The markings. The package runs each as
+        `MarkMt` or `MarkPersistent` gives it: the counts of a marked
+        list rewritten (`LeanHeap.markRc`), the list checked to be the
+        contract's `MarkSet` (`markMt_of_B`, `markPersistent_of_B`), and
+        the heaps before and after checked against `RCSoundMT` (a
+        marking moves counts without moving references, so it is no
+        `RCBalanced` step). About 300 of the `lean_mark_mt` calls mark
+        something in `MarkMtPre`'s domain, and about 1150 of the
+        `lean_mark_persistent` calls in `MarkPersistentPre`'s
+        (`markMtPre_of_B`, `markPre_of_B`). The other calls mark
+        nothing, or fail `MarkFits`'s bound on the pushes (a
+        conservative bound: the walk pops as it goes, and `rcagree`
+        does not measure the worklist's peak), or freeze a count, or
+        mark a count with slack.
+        The model side rebases each object it visits at the model's
+        `markMtRc`; Lean's model has nothing for `lean_mark_persistent`,
+        so there the count it leaves is 0, the model's `isPersistent`
+        state, and only the later steps on it (no count moves, nothing
+        frees it) test the model. The model does not say which objects a
+        marking visits: that walk (`leanMarks`) is written in the test,
+        over the generator's references and the model's `isUnshared` or
+        `isPersistent`, apart from the package's `markClosure`. The
+        marked sets must agree, as must the counts, classifications and
+        freed sets after the marking and after every later step.
+      - Ten mutated primitives must each produce a disagreement on a
         step of the kind it mutates, and the specific disagreement on a
         hand-made witness (`RCAgree.witness`), which agrees unmutated. They are: no sticky test in
         `lean_dec_ref_cold`; a decrementing multi-threaded drop; no
-        saturation in `lean_inc_ref_huge_n`; and deletions that skip a
-        drop, drop each survivor at most once, or free all the root reaches.
-      - Not covered. The model has no heap; its `markMtRc` is compared
-        with `lean_mark_mt`'s count (`markMtRc`) count by count only
-        (`RCModelTest.markAgrees`).
+        saturation in `lean_inc_ref_huge_n`; deletions that skip a
+        drop, drop each survivor at most once, or free all the root
+        reaches; and a `lean_mark_mt` that marks only
+        its argument, one that leaves a count it would freeze unchanged,
+        one that lists an address holding no object among those it
+        marked (no count changes, so only the marked sets disagree), and
+        a `lean_mark_persistent` that writes 1 rather than 0.
+      - Not covered. The model has no heap, and no persistent marking.
         The pinned file is sequential: its prose announces a section on
         interleavings, but the file has none. So the agreement covers
-        counts and the deletion rule. It covers neither bytes
-        (`RcUpdate`, `DeletionBytes`, which the contract fixtures check
-        against the runtime) nor interleavings.
+        counts, the deletion rule and the marked counts. It covers
+        neither bytes (`RcUpdate`, `DeletionBytes`, `MarkWrites`'s
+        bytes, which the contract fixtures check against the runtime:
+        for a marking, only the graph's nodes, spare capacity included,
+        not the rest of the frame) nor interleavings.
   - Gaps:
     - the exit ("contract fixtures pass") no longer waits on anything:
       its last item, `mi_malloc` of size 0, is closed (`MiMalloc`'s
