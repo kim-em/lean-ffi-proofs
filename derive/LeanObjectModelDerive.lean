@@ -76,8 +76,9 @@ type depends on an earlier field; otherwise, and in
   exact length, since `BytesAt` holds of any prefix. The scalar forms give only *some* heap in
   which the bytes represent the field, not one tied to the view: enough
   for the builtin scalars, whose `repr` reads no heap. If two fields'
-  names collide (`x` and `x_of_word`, say), both of each are named
-  `T.leanFieldIdx_<cidx>_<i>` instead, `i` the field's index (and
+  names collide (`x` and `x_of_word`, say), that field's are named
+  `T.leanFieldIdx_<cidx>_<i>` and `T.leanFieldIdx_<cidx>_<i>_of_word`
+  (or `_of_bytes`) instead, `i` the field's index (and
   likewise `leanTagIdx_<cidx>` and so on for the other lemmas, with
   `'`s added if a fallback is taken too);
 - `T.leanMk_C`: an object at `w` with the tag, object-field count and
@@ -89,7 +90,10 @@ type depends on an earlier field; otherwise, and in
   view may hold any byte there), and for a nullary one `p = box cidx`,
   `x = C y…`.
 
-And, likewise when they elaborate: the `LeanRepr.Local` instance (and `T.leanFrame`, its proof), which needs
+And, likewise when they elaborate: the `LeanRepr.Local` instance
+`T.leanLocal` (unless `set_option deriving.leanRepr.local false`, for a
+type whose new instance would change instance resolution elsewhere) and
+`T.leanFrame`, its proof, which needs
 each non-recursive object field's type to have a `Local` instance and
 each scalar field's `repr` to unfold to a proposition that reads no
 heap (and which, like the update lemmas, takes `[LeanRepr.Local α]` for
@@ -376,8 +380,8 @@ constructor at the heap level; and, as `optional` commands (kept only if
 they elaborate), the `LeanRepr.Local` instance and, for a structure, the
 in-place update of each object field. -/
 def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
-    (implicits reprB localB : Array (TSyntax ``Parser.Term.bracketedBinder)) (tApp : TSyntax `term) :
-    TermElabM (Array Command × Array Command) := do
+    (implicits reprB localB : Array (TSyntax ``Parser.Term.bracketedBinder)) (tApp : TSyntax `term)
+    (localOn : Bool) : TermElabM (Array Command × Array Command) := do
   let T := indVal.name
   let env ← getEnv
   let isStruct := isStructure env T && cs.size == 1
@@ -430,7 +434,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         if (conjIdx c).1[i]!.isSome then fieldNames c i else #[]) ++
     (if cs.size ≥ 2 then cs.map ("leanInv_" ++ ctorLabel ·) else #[]) ++
     (if isStruct then (List.range (cs[0]!.fields.size)).toArray.map
-      (fun i => "leanSet_" ++ fieldLabel cs[0]! i) else #[]) ++ #["leanFrame"]
+      (fun i => "leanSet_" ++ fieldLabel cs[0]! i) else #[]) ++ #["leanFrame", "leanLocal"]
   let mut taken : Array String := #["leanBoxed", "leanDom", "leanDecBoxed", "leanCidx"]
   -- (In a private scope the theorems get private names.)
   let bad (taken : Array String) (n : String) : Bool :=
@@ -706,16 +710,26 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
         ∀ (x : $tApp) ($w : Nat), (∀ a, LeanObjectModel.Footprint $H $w a → LeanObjectModel.SameShape $H $H' a) →
           LeanObjectModel.LeanRepr.boxed $H x $w → LeanObjectModel.LeanRepr.boxed $H' x $w
       $alts:matchAlt*))
-  opt := opt.push (← `(
-    instance $(base ++ localB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
-      ⟨fun hag h => $frameRef _ _ hag h⟩))
+  let nLocal := (pick taken #["leanLocal"] #["leanLocalIdx"])[0]!
+  if localOn then
+    opt := opt.push (← `(
+      instance $(root nLocal):ident $(base ++ localB):bracketedBinder* :
+          LeanObjectModel.LeanRepr.Local $tApp :=
+        ⟨fun hag h => $frameRef _ _ hag h⟩))
   return (req, opt)
+
+register_option deriving.leanRepr.local : Bool := {
+  defValue := true
+  descr := "whether `deriving LeanRepr` adds the `LeanRepr.Local` instance (`T.leanLocal`) \
+    when its proof elaborates; the lemmas, `T.leanFrame` included, are generated either way"
+}
 
 /-- The commands for one inductive type: the required ones (the
 definitions and instances), and the preparation of the optional ones (the
 lemmas and the `LeanRepr.Local` instance), which are kept only if they
 elaborate. -/
 def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)) := do
+  let localOn := deriving.leanRepr.local.get (← getOptions)
   liftTermElabM do
     let indVal ← getConstInfoInduct T
     if isPrivateName T then throwError "deriving LeanRepr: `{T}` is private"
@@ -781,7 +795,8 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
             | $pat => inferInstanceAs (Decidable (LeanObjectModel.LeanRepr.boxed $H $f $w)))
       let mkOpt : TermElabM (Array Command) := do
         let localB ← localB
-        return #[← `(instance $(implicits ++ reprB ++ localB):bracketedBinder* :
+        if !localOn then return #[]
+        return #[← `(instance $(root "leanLocal"):ident $(implicits ++ reprB ++ localB):bracketedBinder* :
             LeanObjectModel.LeanRepr.Local $tApp :=
           ⟨fun {_ _ x _} hag h => match x, h with
             | $pat, h => LeanObjectModel.LeanRepr.Local.frame (x := $f) hag h⟩)]
@@ -815,7 +830,9 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
           decRepr := fun _ _ _ => inferInstanceAs (Decidable (_ = _))
           decBoxed := fun _ _ _ => inferInstanceAs (Decidable (_ = _)))
       let mkOpt : TermElabM (Array Command) := do
-        return #[← `(instance $(implicits ++ reprB):bracketedBinder* : LeanObjectModel.LeanRepr.Local $tApp :=
+        if !localOn then return #[]
+        return #[← `(instance $(root "leanLocal"):ident $(implicits ++ reprB):bracketedBinder* :
+            LeanObjectModel.LeanRepr.Local $tApp :=
           ⟨fun _ h => h⟩)]
       return (#[cidxDef, inst, dec], mkOpt)
     unless irType == irObject || irType == irTObject do
@@ -851,7 +868,7 @@ def mkCmds (T : Name) : CommandElabM (Array Command × TermElabM (Array Command)
     let dec ← `(instance $(implicits ++ decB):bracketedBinder* : LeanObjectModel.LeanReprDec $tApp :=
         ⟨LeanObjectModel.decOfBoxed ($decFn), $decFn⟩)
     let mkOpt : TermElabM (Array Command) := do
-      let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB (← localB) tApp
+      let (req, opt) ← lemmaCmds indVal cs argNames implicits reprB (← localB) tApp localOn
       return req ++ opt
     return (#[boxedDef, domDef, decDef, inst, dec], mkOpt)
 
@@ -879,14 +896,19 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
       -- dropped, with its errors, so the lemmas never make deriving fail.
       -- Their preparation is best-effort too: a failure (a timeout, say)
       -- leaves none.
+      -- (`try … finally` with a flag, so that the state is restored on every
+      -- exit but success: `catch` does not see interrupts.)
       let opt ← do
         let saved ← get
-        try liftTermElabM <| tryCatchRuntimeEx mkOpt fun ex =>
-            if ex.isInterrupt then throw ex else pure #[]
-        catch ex =>
-          set saved
-          if ex.isInterrupt then throw ex
-          pure #[]
+        let ok ← IO.mkRef false
+        try
+          let r ← try liftTermElabM <| tryCatchRuntimeEx mkOpt fun ex =>
+              if ex.isInterrupt then throw ex else pure #[]
+            catch ex => if ex.isInterrupt then throw ex else pure #[]
+          ok.set true
+          pure r
+        finally
+          unless (← ok.get) do set saved
       for cmd in opt do
         trace[Elab.Deriving.leanRepr] "(optional) {cmd}"
         let saved ← get
@@ -895,12 +917,13 @@ def handler (typeNames : Array Name) : CommandElabM Bool := do
         -- before the check (asynchronous proofs report theirs later). On
         -- any exception (an interrupt), the state, log included, is restored
         -- before it propagates.
+        let ok ← IO.mkRef false
         try
           withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
             elabCommand cmd
-        catch ex =>
-          set saved
-          throw ex
+          ok.set true
+        finally
+          unless (← ok.get) do set saved
         if (← get).messages.hasErrors then
           set saved
         else

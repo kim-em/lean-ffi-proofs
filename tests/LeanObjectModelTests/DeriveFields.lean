@@ -363,6 +363,28 @@ deriving LeanObjectModel.LeanRepr
 
 example {α : Type} [LeanRepr α] : LeanRepr (LocalInst α) := inferInstance
 
+/-- The generated instance is `T.leanLocal`, so a hand-written one with
+Lean's default name can coexist; and `deriving.leanRepr.local false`
+leaves the instance out (the lemmas, `leanFrame` included, stay). -/
+structure HandLocal where
+  n : Nat
+deriving LeanObjectModel.LeanRepr
+
+instance instLocalHandLocal : LeanRepr.Local HandLocal := HandLocal.leanLocal
+
+set_option deriving.leanRepr.local false in
+structure NoLocal where
+  s : String
+  k : UInt8
+deriving LeanObjectModel.LeanRepr
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  unless env.contains ``NoLocal.leanFrame do throwError "missing NoLocal.leanFrame"
+  if env.contains `LeanObjectModelDeriveFieldsTests.NoLocal.leanLocal then
+    throwError "unexpected NoLocal.leanLocal"
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function
