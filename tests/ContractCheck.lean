@@ -21,9 +21,8 @@ the other entry points of `LeanObjectModel.BigNumOps` (a decimal string
 against `StringResult`); and thunk forcing and `lean_io_wait` against
 `ThunkForce`, `ThunkGetOwn` and `IoWait` (`LeanObjectModel.Force`).
 
-Milestone 3's other contracts: `mi_malloc` against `MiMalloc` (and, at
-size 0, which the contract leaves to its null arm, against PLAN.md's
-row), `lean_inc_heartbeat` against `IncHeartbeat`, the panic entry
+Milestone 3's other contracts: `mi_malloc` against `MiMalloc` (at size 0,
+its reserved arm), `lean_inc_heartbeat` against `IncHeartbeat`, the panic entry
 points against `NoReturn`, and `lean_inc` of an object against `Inc`;
 RC runs of increments and drops against `Inc`, `DecRef` and
 `DecRefCold`, each step's heaps, like every deletion's, against
@@ -868,11 +867,9 @@ objects and every earlier block: `Allocated`'s `WritesOnly`, or the null
 arm's `V' = V ∧ rd' = rd`), and returns null or a fresh block at an
 object address (`ObjAddrOK`) apart from everything live (`Apart`), at
 least as large as requested (its `mi_usable_size`). A
-zero-size request is outside `MiMalloc`'s fresh arm (`Allocated` needs
-`0 < n`, so the contract admits only null there), and the runtime
-returns a fresh block: it is checked against PLAN.md's `mi_malloc` row
-instead, a positive extent (mimalloc's usable size) at an object
-address, apart from the rest. -/
+zero-size request takes `MiMalloc`'s reserved arm (`AllocView.Reserved`
+of `miMallocExtent 0` bytes): a block whose usable size covers that
+extent, at an object address, apart from the rest. -/
 def checkMallocs (lines : List String) : List String := Id.run do
   let mut bad := []
   let mut live : List (Nat × Nat) := []
@@ -895,9 +892,8 @@ def checkMallocs (lines : List String) : List String := Id.run do
         if a == 0 then
           if us != "-" then bad := bad ++ [s!"{what}: a usable size for null"]
         else
-          let ext := if sz == 0 then (hexVal us).getD 0 else sz
-          if ext == 0 then bad := bad ++ [s!"{what}: a zero-size block with no extent"]
-          else if !((hexVal us).any (sz ≤ ·)) then bad := bad ++ [s!"{what}: usable size {us}"]
+          let ext := miMallocExtent sz
+          if !((hexVal us).any (ext ≤ ·)) then bad := bad ++ [s!"{what}: usable size {us}"]
           else if !decide (ObjAddrOK a ext) then bad := bad ++ [s!"{what}: not at an object address"]
           else if live.any fun (b, n) => !(a + ext ≤ b || b + n ≤ a) then
             bad := bad ++ [s!"{what}: the block overlaps a live one"]

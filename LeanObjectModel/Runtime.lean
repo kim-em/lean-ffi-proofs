@@ -38,9 +38,12 @@ Contracts of functions `lean.h` defines inline (`lean_alloc_ctor`,
 they are theorems about `lean.h`'s code. The heartbeat counter that
 `lean_alloc_small_object_core` increments is not modelled.
 
-Non-vacuity: `AllocView.WF` is preserved by every contract's returns and
-by `AllocView.publish`, and the empty view has returns of each
-allocation contract (`allocCtor_satisfiable`).
+Non-vacuity: `AllocView.WF` is preserved by every contract's returns
+within its domain (`AllocSmallObjectCore` and `AllocObject` claim
+nothing about a call outside theirs, `AllocSmallObjectCorePre` and
+`AllocObjectPre`) and by `AllocView.publish`, and the empty view has
+returns of `lean_alloc_ctor` and `mi_malloc(0)` (`allocCtor_satisfiable`,
+`miMalloc_zero_satisfiable`).
 -/
 
 @[expose] public section
@@ -119,6 +122,23 @@ def AllocView.Allocated (E : RuntimeEnv) (V : AllocView) (rd : ByteReader) (n p 
   0 < n ∧ E.Fresh p n ∧ ObjAddrOK p n ∧ V.Apart p n ∧
     V' = { V with pending := (p, n) :: V.pending } ∧ WritesOnly rd rd' p n
 
+/-- A block of `n > 0` bytes at `p` is reserved: an object address apart
+from everything in `V`, recorded as pending, with only its bytes
+changed, but, unlike `Allocated`, no fresh storage the caller may write
+or read. A successful `mi_malloc(0)` is so: its block is mimalloc's
+smallest, but the pointer "shall not be used to access an object"
+(N1570 7.22.3p1), and `mimalloc.h` declares `mi_malloc` with
+`alloc_size(1)`, so the compiler takes the object to be empty. The
+caller may only free it. The view does not record the difference: the
+block is a pending entry like an allocated one, so nothing here stops
+`AllocView.publish` from making it an object should its bytes encode
+one. Access rights are the adapter's (`RuntimeEnv.Fresh`), which gives
+none here, so a caller cannot write the header publishing presupposes. -/
+def AllocView.Reserved (V : AllocView) (rd : ByteReader) (n p : Nat) (V' : AllocView)
+    (rd' : ByteReader) : Prop :=
+  0 < n ∧ ObjAddrOK p n ∧ V.Apart p n ∧
+    V' = { V with pending := (p, n) :: V.pending } ∧ WritesOnly rd rd' p n
+
 /-! ## Allocation -/
 
 /-- An allocation's result: the block's address, the view and the reader. -/
@@ -130,25 +150,65 @@ def smallObjectCsSz (sz : Nat) : Nat := sz
 /-- The `m_cs_sz` `lean_alloc_object` writes: 0 (not a small object). -/
 def objectCsSz : Nat := 0
 
-/-- `lean_alloc_small_object_core(sz)` (mimalloc.cpp), for `0 < sz`,
-`sz % 8 = 0` and `sz ≤ MI_SMALL_SIZE_MAX`: a fresh block of `sz` bytes
-whose `m_cs_sz` is `sz`, or an abort (out of memory). -/
+/-- The sizes `lean_alloc_small_object_core` takes: "a positive multiple
+of `LEAN_OBJECT_SIZE_DELTA` of at most `MI_SMALL_SIZE_MAX`" (lean.h:531-532),
+as mimalloc.cpp:42 asserts. -/
+def AllocSmallObjectCorePre (sz : Nat) : Prop :=
+  0 < sz ∧ sz % Layout.objectSizeDelta = 0 ∧ sz ≤ Layout.miSmallSizeMax
+
+instance (sz : Nat) : Decidable (AllocSmallObjectCorePre sz) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
+/-- `lean_alloc_small_object_core(sz)` (mimalloc.cpp:39-51): for a size
+in its domain (`AllocSmallObjectCorePre`), a fresh block of `sz` bytes
+whose `m_cs_sz` is `sz`, or an abort (out of memory). Outside the domain
+the contract says nothing: any outcome is allowed. -/
 def AllocSmallObjectCore (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
-  | .ok (p, V', rd') => V.Allocated E rd sz p V' rd' ∧
+  | .ok (p, V', rd') => AllocSmallObjectCorePre sz → V.Allocated E rd sz p V' rd' ∧
       BytesAt rd' (p + Layout.offCsSz) (leBytes 2 (smallObjectCsSz sz))
 
-/-- `mi_malloc(sz)`: null, changing nothing, or a fresh block. It never
+/-- The size a successful `mi_malloc(sz)` block is recorded with: `sz`,
+or, for a zero-size request, mimalloc's smallest block
+(`Layout.miMinBlock`), since a pending block has a positive extent
+(`AllocView.WF`). At size 0 this is the block's extent for tracking and
+freeing only, not storage the caller may access (`AllocView.Reserved`). mimalloc returns "a unique pointer if called
+with size 0" (`doc/mimalloc-doc.h:142` at v3.6.1): `mi_malloc`
+(`src/alloc/alloc.c:372`) takes the small path for every size up to
+`MI_SMALL_SIZE_MAX` (`_mi_theap_malloc_zero`, 335-349), which serves 0
+from the one-word bin (184-217) in Lean's unpadded build (`MI_SECURE`
+0, `MI_DEBUG` 0, so `MI_PADDING` 0, `include/mimalloc/types.h:127-133`);
+a padded build adds the padding first, so its block is larger still. -/
+def miMallocExtent (sz : Nat) : Nat := if sz = 0 then Layout.miMinBlock else sz
+
+/-- `mi_malloc(sz)`: null, changing nothing, or, for `0 < sz`, a fresh
+block of `sz` bytes; for `sz = 0`, a non-null block of
+`miMallocExtent 0` bytes that is reserved (`AllocView.Reserved`), not
+fresh storage the caller may access. Null means out of memory, or
+a size above mimalloc's limit (`EOVERFLOW`,
+`src/alloc/alloc-generic.c:376-381, 453-454` at v3.6.1). It never
 aborts. -/
 def MiMalloc (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => False
-  | .ok (p, V', rd') => (p = 0 ∧ V' = V ∧ rd' = rd) ∨ V.Allocated E rd sz p V' rd'
+  | .ok (p, V', rd') => (p = 0 ∧ V' = V ∧ rd' = rd) ∨
+      (0 < sz ∧ V.Allocated E rd sz p V' rd') ∨
+      (sz = 0 ∧ V.Reserved rd (miMallocExtent 0) p V' rd')
 
-/-- `lean_alloc_object(sz)` (object.cpp), for `8 ≤ sz`: `mi_malloc`, an
-abort if it returns null, and `m_cs_sz` set to 0. -/
+/-- The sizes `lean_alloc_object` takes: at least a header, since it
+writes `m_cs_sz` (object.cpp:372, bytes 4-5 of the 8-byte `lean_object`,
+lean.h:188-193). `lean.h` states no bound; every caller in it passes a
+struct size of at least 16 (lean.h:1002, 1048, 1259, 1580). -/
+def AllocObjectPre (sz : Nat) : Prop := Layout.hdrSize ≤ sz
+
+instance (sz : Nat) : Decidable (AllocObjectPre sz) :=
+  inferInstanceAs (Decidable (_ ≤ _))
+
+/-- `lean_alloc_object(sz)` (object.cpp:366-379): for a size in its
+domain (`AllocObjectPre`), `mi_malloc`, an abort if it returns null, and
+`m_cs_sz` set to 0. Outside the domain the contract says nothing. -/
 def AllocObject (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
-  | .ok (p, V', rd') => V.Allocated E rd sz p V' rd' ∧
+  | .ok (p, V', rd') => AllocObjectPre sz → V.Allocated E rd sz p V' rd' ∧
       BytesAt rd' (p + Layout.offCsSz) (leBytes 2 objectCsSz)
 
 /-- A call that never returns. -/
@@ -454,11 +514,21 @@ def FreeObject (p : Nat) (V : AllocView) (rd : ByteReader) :
 
 /-- `mi_free(p)` and `mi_free_size(p, n)` (PLAN.md, *Runtime contracts*):
 the base of a pending block of the toolchain's mimalloc (a raw block the
-caller owns exclusively), of size `n` for the sized form, or of an
+caller owns exclusively), for the sized form of a size `m` whose
+modelled extent `miMallocExtent m` is the block's, so `mi_malloc(0)`'s
+block is freed with size 0, or of an
 object with the right to free it (`FreeRight`), for the sized form
-allocated with that size. -/
+allocated with that size.
+
+For a pending block this is slightly weaker than "the size it was
+requested with" (PLAN.md's `mi_free` row): an 8-byte block may be freed
+with size 0, and `mi_malloc(0)`'s with size 8. Both sizes are at most
+`MI_SMALL_SIZE_MAX`, so mimalloc v3.6.1's `mi_free_size` takes the same
+path for both, `mi_free_small` for a block of a small page
+(`src/alloc/free.c:417-426`), and its debug check (396-414) accepts both
+(at most the usable size, which is at least 8, in a small page). -/
 def MiFreePre (V : AllocView) (ext own : Nat → Nat) (p : Nat) (sz : Option Nat) : Prop :=
-  (∃ n, (p, n) ∈ V.pending ∧ ∀ m, sz = some m → m = n) ∨
+  (∃ n, (p, n) ∈ V.pending ∧ ∀ m, sz = some m → miMallocExtent m = n) ∨
   (FreeRight V ext own p ∧ ∀ m, sz = some m → (p, m) ∈ V.blocks)
 
 /-- `mi_free(p)`, `mi_free_size(p, n)`: the free of exactly that block. -/

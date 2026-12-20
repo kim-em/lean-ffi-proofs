@@ -2,6 +2,8 @@
 # Everything CI runs (PLAN.md, *CI*), runnable locally:
 # - the package's manifest lists no packages (it has no dependencies, so
 #   in particular no C one);
+# - docs/TRUST.md's coverage of the library's definitions, and its
+#   self-test;
 # - the library, the `deriving LeanRepr` handler and the tests;
 # - the axiom and forbidden-construct check on the library and tests,
 #   and its self-test on the audit probe;
@@ -16,6 +18,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 python3 -I scripts/no-dependencies.py .
 python3 -I scripts/no-dependencies.py --self-test .
+python3 -I scripts/trust-coverage.py .
+python3 -I scripts/trust-coverage.py --self-test .
 lake build LeanObjectModel LeanObjectModelDerive LeanObjectModelTests
 # The axiom check runs when CheckAxioms.lean elaborates. `lake build Checks`
 # prints nothing when the artifact cache already holds that module, so

@@ -85,11 +85,17 @@ and its exit are on main.
   - On main:
     - the allocator and panic contracts (`Runtime.lean`:
       `AllocSmallObjectCore`, `AllocObject`, `MiMalloc`, `AllocCtor`,
-      `NoReturn`, `IncHeartbeat`; non-vacuity `allocCtor_satisfiable`).
-      The size preconditions of `AllocSmallObjectCore` (positive,
-      8-aligned, at most `MI_SMALL_SIZE_MAX`) and `AllocObject` (at
-      least the header) are in their documentation only, not in the
-      definitions;
+      `NoReturn`, `IncHeartbeat`; non-vacuity `allocCtor_satisfiable`
+      and `miMalloc_zero_satisfiable`). The size preconditions of
+      `AllocSmallObjectCore` (positive, 8-aligned, at most
+      `MI_SMALL_SIZE_MAX`) and `AllocObject` (at least the header) are
+      definitions (`AllocSmallObjectCorePre`, `AllocObjectPre`), outside
+      which the contracts claim nothing. `MiMalloc` at size 0 returns
+      null or a reserved block of mimalloc's smallest size
+      (`miMallocExtent`, `AllocView.Reserved`: freeable, not accessible),
+      as PLAN.md's row says; the contract fixtures' zero-size calls are
+      checked against it. Those of `AllocCtor` (`tag`, `n` and `ssz`
+      bounds) are still in its documentation only;
     - `RCSound`, and `RCBalanced` with `produced` for results
       (`ResultFacts.lean`: `Inc.rcBalanced`,
       `AllocView.WF.ctorResult_rcBalanced`, `RCSound.of_rcBalanced`);
@@ -183,15 +189,10 @@ and its exit are on main.
         (`RcUpdate`, `DeletionBytes`, which the contract fixtures check
         against the runtime) nor interleavings.
   - Gaps:
-    - the exit ("contract fixtures pass") waits on the next item;
-    - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
-      request gets a positive modelled extent. `MiMalloc` passes the
-      size to `AllocView.Allocated`, which needs `0 < n`, so at size 0
-      the contract allows only a null return. The pinned runtime
-      returns a fresh, distinct 8-aligned block whose `mi_usable_size`
-      is 8 (six calls in the contract fixtures), which the contract
-      does not admit. The fixtures check those blocks against PLAN.md's
-      row instead. No open PR changes the contract;
+    - the exit ("contract fixtures pass") no longer waits on anything:
+      its last item, `mi_malloc` of size 0, is closed (`MiMalloc`'s
+      reserved arm, `AllocView.Reserved`, against which the contract
+      fixtures' zero-size calls are checked);
     - the relaxed-atomic RC proposal (`docs/upstream/relaxed-rc.md`) is
       against the pinned v4.38.0-rc1 and has header-level measurements
       (Lean programs' generated C and the inline RC paths, built
