@@ -520,10 +520,11 @@ def refTZ : Nat → Nat → Nat
   | 0, _ => 0
   | fuel + 1, a => if a == 0 || a % 2 == 1 then 0 else 1 + refTZ fuel (a / 2)
 
-/-- The 64-bit digits, least significant first, by division. -/
+/-- The 64-bit digits, least significant first, by shifts and masks (not
+`/` and `%`, `Big.divMod`). -/
 def refDigits : Nat → Nat → List Nat
   | 0, _ => []
-  | fuel + 1, a => if a == 0 then [] else a % 2 ^ 64 :: refDigits fuel (a / 2 ^ 64)
+  | fuel + 1, a => if a == 0 then [] else (a &&& (2 ^ 64 - 1)) :: refDigits fuel (a >>> 64)
 
 /-- `lean_nat_big_hash`'s fold of the digits with the transcribed
 `lean_uint64_mix_hash` (`mixHash64`, the contract's). -/
@@ -553,10 +554,11 @@ def refDiv (a b : Nat) : Nat := if b == 0 then 0 else (refDivMod a b).1
 def refMod (a b : Nat) : Nat := (refDivMod a b).2
 
 
-/-- The 30-bit limbs, least significant first, by division. -/
+/-- The 30-bit limbs, least significant first, by shifts and masks (not
+`/` and `%`, `Big.divMod`). -/
 def refLimbs : Nat → Nat → List Nat
   | 0, _ => []
-  | fuel + 1, a => if a == 0 then [] else a % 2 ^ 30 :: refLimbs fuel (a / 2 ^ 30)
+  | fuel + 1, a => if a == 0 then [] else (a &&& (2 ^ 30 - 1)) :: refLimbs fuel (a >>> 30)
 
 /-- A product from the limbs' products, each below `2 ^ 60` and computed
 as `UInt64`s (never `lean_nat_mul` or `lean_nat_overflow_mul`), shifted
@@ -607,6 +609,8 @@ def checkNum (t op x y res ops frees : String) : Option String :=
   if m5.contains op && opl.any (fun (_, _, _, rb, _) => !decide (TempSafeRc rb)) then
     some s!"{what}: an operand's count outside the domain" else
   let noAlloc := if nfree == 0 then none else some s!"{what}: {nfree} frees, expected none"
+  let agree (c e : UInt64) : Option String :=
+    if c == e then none else some s!"{what}: the contract's value {c} is not the expected {e}"
   let bool (b : Bool) := if res == s!"b{if b then 1 else 0}" then (opl.filterMap (checkOpRc what false)).head?
     else some s!"{what}: returned {res}, expected {b}"
   let both (a b : Option String) := a <|> b
@@ -692,12 +696,18 @@ def checkNum (t op x y res ops frees : String) : Option String :=
         both (nat (refDiv a b)) (if b == 0 || (op == "divx" && scalars) then noAlloc else none)
       | "log2" => both (nat (refLog2 (a + 1) a)) noAlloc
       | "tz" => both (nat (refTZ (a + 1) a)) noAlloc
+      -- the contract's value (`NatSizeInBytes`, `natHash`, `bigHash`) must
+      -- also be the independent one the runtime's is compared with
       | "size" =>
-        both (word (if decide (SmallNat a) then 8 else (8 * (refDigits (a + 1) a).length).toUInt64))
-          noAlloc
-      | "hash" => both (word (if decide (SmallNat a) then a.toUInt64 else refHash a)) noAlloc
+        let e := if decide (SmallNat a) then 8 else (8 * (refDigits (a + 1) a).length).toUInt64
+        agree (if decide (SmallNat a) then 8 else UInt64.ofNat (8 * digitCount a)) e <|>
+          both (word e) noAlloc
+      | "hash" =>
+        let e := if decide (SmallNat a) then a.toUInt64 else refHash a
+        agree (natHash a) e <|> both (word e) noAlloc
       | "bhash" =>
-        if decide (SmallNat a) then some s!"{what}: outside the domain" else both (word (refHash a)) noAlloc
+        if decide (SmallNat a) then some s!"{what}: outside the domain"
+        else agree (bigHash a) (refHash a) <|> both (word (refHash a)) noAlloc
       | "cstr" =>
         let bs := x.toUTF8.toList
         if decide (IsDecimal bs) then nat (decimalValue bs) else some s!"{what}: outside the domain"
