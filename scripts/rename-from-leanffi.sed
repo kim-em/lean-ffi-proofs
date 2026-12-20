@@ -27,10 +27,7 @@
 # It is a textual rewrite: review its diff.
 #
 # It renames:
-# - the Lake package `leanffi_core` to `lean_object_model`, and paths
-#   into its checkout, `.lake/packages/leanffi_core/core/...`, to
-#   `.lake/packages/lean_object_model/...` (the package is now at the
-#   repository root);
+# - the Lake package `leanffi_core` to `lean_object_model`;
 # - the libraries `LeanFFICore`, `LeanFFICoreTests` and `LeanFFIDerive`
 #   to `LeanObjectModel`, `LeanObjectModelTests` and
 #   `LeanObjectModelDerive`, with their module prefixes;
@@ -49,7 +46,15 @@
 # keep them, so there apply the namespace rule by hand, name by name, or
 # restore those names after the rewrite.
 #
-# Not done here, by hand:
+# It renames names only, not paths. Not done here, by hand:
+# - Paths into the dependency: the package moved from the old
+#   repository's `core/` subdirectory to the new repository's root, so
+#   every path under `core/` loses that directory (`core/LeanFFICore/X.lean`
+#   becomes `LeanObjectModel/X.lean`, and the checkout
+#   `.lake/packages/leanffi_core/core/...`, which the script turns into
+#   `.lake/packages/lean_object_model/core/...`, becomes
+#   `.lake/packages/lean_object_model/...`). To find them, search for
+#   `lean_object_model/core` and `core/` after the rewrite.
 # - A Lake `require` of the old repository names its URL, a revision
 #   from before the split, and the `core` subdirectory, which no longer
 #   exists. Change
@@ -76,10 +81,6 @@
 #   `DEPENDENCIES.md`, which its trust manual,
 #   `manual/Manual/Trust.lean`, points to). The script renames only the
 #   package name there.
-# - Other paths into the dependency's checkout under `core/` (beyond the
-#   `.lake/packages/leanffi_core/core` prefix above, which is rewritten
-#   only where `core` is followed by `/`, the end of the line, a space, a
-#   quote or `)`, `}`, `]`, `,`, `;`, `:`) lose that directory.
 # - A name right before a closing `'` (`'core/LeanFFICore'`,
 #   `"leanffi_core'"`) is left alone, since there `'` can be a Lean
 #   prime (`LeanFFI'`); rename it by hand. A name right after an opening
@@ -92,13 +93,10 @@
 #
 # Each rule matches a name between characters that cannot continue a
 # Lean identifier (letters, digits, `_`, `'`, `!`, `?`, and the
-# subscripts Lean allows); the checkout-path rule, first, matches between
-# path boundaries. Each runs twice,
+# subscripts Lean allows). Each runs twice,
 # since one character between two occurrences can serve as the boundary
 # of only one of them per pass. Longest names first, so that the
 # prefixes do not rewrite them.
-s#(^|[][[:space:]/'"`=:({,;<>|&]|:-|\$\{[[:alnum:]_]+:?[-=?+])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:<>|&])#\1.lake/packages/lean_object_model\2#g
-s#(^|[][[:space:]/'"`=:({,;<>|&]|:-|\$\{[[:alnum:]_]+:?[-=?+])\.lake/packages/leanffi_core/core(/|$|[][:space:]'"`)},;:<>|&])#\1.lake/packages/lean_object_model\2#g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])leanffi_core([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1lean_object_model\2/g
 s/(^|[^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ])LeanFFICoreTests([^[:alnum:]_'!?₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢᵣᵤᵥᵦᵧᵨᵩᵪⱼ]|$)/\1LeanObjectModelTests\2/g
