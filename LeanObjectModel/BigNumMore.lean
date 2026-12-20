@@ -202,14 +202,17 @@ def IntTrailingZeros (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ i, IsInt V.heap a i ∧ out = .ok (box (Int.trailingZeros i), V, rd)
 
+/-- The size `lean_nat_size_in_bytes` gives `n`: 8 for a small one, else
+eight bytes per 64-bit digit. -/
+def natSizeBytes (n : Nat) : UInt64 := if SmallNat n then 8 else UInt64.ofNat (8 * digitCount n)
+
 /-- `lean_nat_size_in_bytes(a)` (BigRuntime.lean:540-541,
 `NumRepr.natSizeInBytes`, 322-325), which the kernel's size limits read:
 8 for a tagged scalar on the 64-bit target, else the `ByteArray`'s size,
 eight bytes per 64-bit digit; no allocation, no write. -/
 def NatSizeInBytes (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (UInt64 × AllocView × ByteReader)) : Prop :=
-  ∃ n, IsNat V.heap a n ∧
-    out = .ok (if SmallNat n then 8 else UInt64.ofNat (8 * digitCount n), V, rd)
+  ∃ n, IsNat V.heap a n ∧ out = .ok (natSizeBytes n, V, rd)
 
 /-- `lean_uint64_mix_hash(h, k)` (lean.h:2608-2617), transcribed. -/
 def mixHash64 (h k : UInt64) : UInt64 :=

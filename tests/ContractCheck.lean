@@ -567,6 +567,11 @@ def refMul (a b : Nat) : Nat :=
   let la := refLimbs (a + 1) a; let lb := refLimbs (b + 1) b
   (la.zipIdx.flatMap fun (x, i) => lb.zipIdx.map fun (y, j) => (x.toUInt64 * y.toUInt64).toNat <<< (30 * (i + j))).sum
 
+/-- `a ^ e` by repeated `refMul` (not `Big.mul`, `lean_nat_pow`'s). -/
+def refPowMul (a : Nat) : Nat → Nat
+  | 0 => 1
+  | e + 1 => refMul a (refPowMul a e)
+
 /-- `a ^ e % m` by square and multiply on the bits of `e`, for `m > 0`,
 with `refMul` and `refMod` (not `Big.mul` or `Big.divMod`). -/
 def refPowMod (m : Nat) : Nat → Nat → Nat → Nat
@@ -626,7 +631,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
         -- `lean_nat_pow`'s answer (`NatPow`)
         if !refPowOK a e then some s!"{what}: outside the domain"
         else if e ≤ uintMax then
-          if e > refMax then some s!"{what}: an exponent too large to check" else nat (refPow a e)
+          if e > refMax then some s!"{what}: an exponent too large to check" else nat (refPowMul a e)
         else both (nat a) noAlloc
       else if m == 1 then both (nat 0) noAlloc
       else nat (refPowMod m (e + 1) a e)
@@ -700,7 +705,7 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       -- also be the independent one the runtime's is compared with
       | "size" =>
         let e := if decide (SmallNat a) then 8 else (8 * (refDigits (a + 1) a).length).toUInt64
-        agree (if decide (SmallNat a) then 8 else UInt64.ofNat (8 * digitCount a)) e <|>
+        agree (natSizeBytes a) e <|>
           both (word e) noAlloc
       | "hash" =>
         let e := if decide (SmallNat a) then a.toUInt64 else refHash a
@@ -1469,7 +1474,11 @@ def coverage (lines : List String) : List String := Id.run do
       "own dec 3138343436373434303733373039353531363135 2 c",
       "own dec 3030303030303030303030303030303030303030303035 1 c"] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
-  unless lines.any fun l => l.startsWith "own dec " && (((l.splitOn " ")[2]?).getD "").length > 4000 do
+  -- a literal past 2000 digits, the `_` not counted (`Big.ofDigitsDC`'s path)
+  unless lines.any fun l => l.startsWith "own dec " &&
+      match hexBytes (((l.splitOn " ")[2]?).getD "") with
+      | some bs => (decimalLitValue bs).isSome && (bs.filter fun c => decide (IsDigit c)).length > 2000
+      | none => false do
     bad := bad ++ ["no own dec record past 2000 digits"]
   -- the decimal paths' thresholds, by the inputs themselves: the parser's
   -- split past 1024 digits (unsigned, and signed after the `-`), the
