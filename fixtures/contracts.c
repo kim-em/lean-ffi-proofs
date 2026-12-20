@@ -153,9 +153,17 @@ static void note(void *p, long long n) {
 /* mimalloc's mi_free_size calls mi_free, through the wrapper too: that
    inner call is the same free, and is not logged again. */
 static int inner;
-void __wrap_mi_free(void *p) { if (!inner) note(p, -1); __real_mi_free(p); }
+#ifdef MUTATE_RCNOFREE
+/* fixtures.sh's self-test: the free of this block logged but not made */
+static uintptr_t nofree;
+#define NOFREE(p) if ((uintptr_t)(p) == nofree) return
+#else
+#define NOFREE(p) (void)0
+#endif
+void __wrap_mi_free(void *p) { if (!inner) note(p, -1); if (!inner) { NOFREE(p); } __real_mi_free(p); }
 void __wrap_mi_free_size(void *p, size_t n) {
     note(p, (long long)n);
+    NOFREE(p);
     inner = 1; __real_mi_free_size(p, n); inner = 0;
 }
 
@@ -181,23 +189,51 @@ static int was_freed(uintptr_t a) {
    tagged scalar -f). */
 typedef struct { char kind; int rc; unsigned cap; int nf; long long f[4]; } node;
 
-static lean_object *mk(char kind, unsigned nf, unsigned cap) {
+/* The bytes of a node that its representation reads (header, sizes,
+   fields or data), and its whole extent, from the node's description
+   rather than its header, so that a corrupted header cannot widen a
+   read. */
+static size_t node_used(char kind, unsigned nf, unsigned cap) {
     switch (kind) {
-    case 'c': return lean_alloc_ctor(0, nf, 0);
-    case 'a': return lean_alloc_array(nf, cap);
-    case 's': {
-        size_t sz = cap < 3 ? cap : 3;
-        lean_object *o = lean_alloc_sarray(1, sz, cap);
-        memcpy(lean_sarray_cptr(o), "abc", sz);
-        return o;
-    }
-    default: {
-        lean_object *o = lean_alloc_string(3, cap, 2);
-        memcpy((char *)lean_string_cstr(o), "hi", 3);
-        return o;
-    }
+    case 'c': case 'a': return (kind == 'c' ? 8 : sizeof(lean_array_object)) + 8 * (size_t)nf;
+    case 's': return sizeof(lean_sarray_object) + (cap < 3 ? cap : 3);
+    default: return sizeof(lean_string_object) + 3;
     }
 }
+static size_t node_extent(char kind, unsigned nf, unsigned cap) {
+    switch (kind) {
+    case 'c': return 8 + 8 * (size_t)nf;
+    case 'a': return sizeof(lean_array_object) + 8 * (size_t)cap;
+    case 's': return sizeof(lean_sarray_object) + cap;
+    default: return sizeof(lean_string_object) + cap;
+    }
+}
+
+/* A node: its spare capacity (an array's slots past its size, a byte
+   array's or a string's bytes past its data) filled with 0x5a, so that
+   a write there shows. */
+static lean_object *mk(char kind, unsigned nf, unsigned cap) {
+    lean_object *o;
+    switch (kind) {
+    case 'c': return lean_alloc_ctor(0, nf, 0);
+    case 'a': o = lean_alloc_array(nf, cap); break;
+    case 's': {
+        size_t sz = cap < 3 ? cap : 3;
+        o = lean_alloc_sarray(1, sz, cap);
+        memcpy(lean_sarray_cptr(o), "abc", sz);
+        break;
+    }
+    default:
+        o = lean_alloc_string(3, cap, 2);
+        memcpy((char *)lean_string_cstr(o), "hi", 3);
+    }
+    size_t u = node_used(kind, nf, cap), e = node_extent(kind, nf, cap);
+    memset((unsigned char *)o + u, 0x5a, e - u);
+    return o;
+}
+
+static int block_live(const void *p);
+static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n);
 
 static void graph(const char *call, const node *g, int n) {
     lean_object *objs[8];
@@ -230,6 +266,11 @@ static void graph(const char *call, const node *g, int n) {
         any = 1;
     }
     if (!any) printf(" -");
+    /* and the survivors' bytes, as rcrun records them */
+    int dead[8];
+    for (int i = 0; i < n; i++) dead[i] = was_freed(addrs[i]);
+    printf(" ");
+    hexlive(objs, g, dead, addrs, n);
     printf("\n");
 }
 
@@ -755,10 +796,11 @@ static int block_live(const void *p) {
 /* mi_malloc of each size, the blocks kept live to the end: its address
    (0 for null), mi_usable_size, the frees logged during the call, and
    whether the canaries and every earlier block are unchanged (1; - when
-   the call freed, so that nothing freed is read). A block is filled
-   over its requested size, or, for a zero-size request, its usable
-   size, the extent the checker gives it (and no further than its usable
-   size). The too-large sizes go through a volatile, so that the
+   the call freed, which ends the run's mallocs, so that nothing freed is
+   read or freed again). A block is filled over its requested size (no
+   further than its usable size); a zero-size block is not accessed,
+   though the checker gives it its usable size as its extent. The
+   too-large sizes go through a volatile, so that the
    compiler sees no constant above PTRDIFF_MAX. */
 static void mallocs(void) {
     for (int i = 0; i < 2; i++) printf("mframe %zx %zx\n", (size_t)canary[i], canary_n[i]);
@@ -773,10 +815,17 @@ static void mallocs(void) {
         printf("malloc %zx %zx ", sz, (size_t)p);
         size_t us = p ? mi_usable_size(p) : 0;
         if (p) printf("%zx", us); else printf("-");
-        if (nlog) printf(" %d -\n", nlog);
-        else printf(" 0 %d\n", canary_same() && blocks_same());
+        if (nlog) {
+            /* a call that freed: nothing earlier is read or freed again */
+            printf(" %d -\n", nlog);
+            nblk = 0;
+            return;
+        }
+        printf(" 0 %d\n", canary_same() && blocks_same());
         if (p && nblk < MAXBLK) {
-            size_t fill = sz == 0 || sz > us ? us : sz;
+            /* a zero-size block's bytes are never touched: its C object
+               has no bytes, whatever mi_usable_size says */
+            size_t fill = sz > us ? us : sz;
             memset(p, nblk + 1, fill);
             blk[nblk] = p; blksz[nblk] = fill; nblk++;
         }
@@ -807,11 +856,12 @@ static void mifree(char call, size_t sz) {
     logging = 0;
     int only = nlog == 1 && logp[0] == addrs[0];
     int after = block_live((void *)addrs[0]);
-    int nb = only && block_live(b[0]) && block_live(b[2]);
+    int nb = block_live((void *)addrs[1]) && block_live((void *)addrs[2]);
     printf("mifree %c %zx", call, sz);
     frees(addrs, 3);
     printf(" %d.%d.%d", before, after, nb);
-    if (!only) { printf(" -\n"); return; }
+    /* a neighbour freed (logged or not): nothing is read or freed again */
+    if (!only || !nb) { printf(" -\n"); return; }
     int frame = canary_same();
     for (int i = 0; i < 3; i += 2)
         for (size_t j = 0; j < sz; j++) if (b[i][j] != 0x40 + i) frame = 0;
@@ -980,9 +1030,14 @@ static void getcompleted(int task, char vk, char mode) {
     /* fixtures.sh's self-test: a get that clears the value slot */
     if (!task) lean_to_thunk(t)->m_value = NULL; else lean_to_task(t)->m_value = NULL;
 #endif
+#ifdef MUTATE_GETFRAME
+    /* fixtures.sh's self-test: a get that writes the frame */
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
+#endif
     if (was_freed(addrs[0]) || (nn > 1 && was_freed(addrs[1]))) {
         fprintf(stderr, "contracts: a get freed its object or value\n"); exit(1);
     }
+    int frame = canary_same();
     printf("%s %c %d", task ? "taskget" : "tget", vk, trc);
     hexslots(tb, 2, addrs, nn);
     if (vk == 's') printf(" -"); else { printf(" "); hex(vb, vn); }
@@ -990,9 +1045,12 @@ static void getcompleted(int task, char vk, char mode) {
     frees(addrs, nn);
     hexslots((const unsigned char *)t, 2, addrs, nn);
     if (vk == 's') printf(" -"); else { printf(" "); hex(v, vn); }
-    printf("\n");
+    printf(" %d\n", frame);
 #ifdef MUTATE_GET
     if (!task) lean_to_thunk(t)->m_value = v; else lean_to_task(t)->m_value = v;
+#endif
+#ifdef MUTATE_GETFRAME
+    ((unsigned char *)canary[1])[sizeof(lean_string_object)] ^= 1;
 #endif
     /* the fixture's own reference (two at count 2); persistent ones leak */
     if (mode != 'p') { if (mode == '2') lean_dec_ref(t); lean_dec_ref(t); }
@@ -1007,28 +1065,36 @@ static void hexword(uintptr_t w, const uintptr_t *addrs, int nn) {
     if (known) hex(&w, sizeof(w)); else printf("?");
 }
 
-/* A graph node's bytes, as far as its representation reads them: a
-   constructor's header and fields, an array's header, sizes and
-   elements, each pointer word printed by hexword; a byte array's or a
-   string's header, sizes and m_size data bytes (its NUL included). */
-static void hexnode(lean_object *o, char kind, const uintptr_t *addrs, int nn) {
-    if (kind == 'c') {
-        hex(o, 8);
-        for (unsigned j = 0; j < lean_ctor_num_objs(o); j++) hexword((uintptr_t)lean_ctor_get(o, j), addrs, nn);
-    } else if (kind == 'a') {
-        hex(o, sizeof(lean_array_object));
-        for (size_t j = 0; j < lean_array_size(o); j++) hexword((uintptr_t)lean_array_get_core(o, j), addrs, nn);
-    } else if (kind == 's') hex(o, sizeof(lean_sarray_object) + lean_sarray_size(o));
-    else hex(o, sizeof(lean_string_object) + lean_string_size(o));
+/* A graph node's bytes, I:BYTES:SPARE, read within the bounds its
+   description gives (node_used, node_extent), not its header's: BYTES
+   what its representation reads (a constructor's header and fields, an
+   array's header, sizes and elements, each pointer word printed by
+   hexword; a byte array's or a string's header, sizes and data, its NUL
+   included), SPARE the bytes after them up to its extent (- for none),
+   which mk filled with 0x5a. */
+static void hexnode(lean_object *o, const node *g, const uintptr_t *addrs, int nn) {
+    const unsigned char *p = (const unsigned char *)o;
+    size_t u = node_used(g->kind, g->nf, g->cap), e = node_extent(g->kind, g->nf, g->cap);
+    if (g->kind == 'c' || g->kind == 'a') {
+        size_t h = g->kind == 'c' ? 8 : sizeof(lean_array_object);
+        hex(p, h);
+        for (size_t off = h; off < u; off += 8) {
+            uintptr_t w;
+            memcpy(&w, p + off, sizeof(w));
+            hexword(w, addrs, nn);
+        }
+    } else hex(p, u);
+    printf(":");
+    if (e > u) hex(p + u, e - u); else printf("-");
 }
 
-/* The bytes of every live node, I:BYTES, - for none. */
+/* The bytes of every live node, - for none. */
 static void hexlive(lean_object *const *objs, const node *g, const int *dead, const uintptr_t *addrs, int n) {
     int any = 0;
     for (int i = 0; i < n; i++) {
         if (dead[i]) continue;
         printf("%s%d:", any ? "," : "", i);
-        hexnode(objs[i], g[i].kind, addrs, n);
+        hexnode(objs[i], &g[i], addrs, n);
         any = 1;
     }
     if (!any) printf("-");
@@ -1038,9 +1104,11 @@ static void hexlive(lean_object *const *objs, const node *g, const int *dead, co
    EXT (I.K, K references to node I, the fixture's), its nodes' bytes
    (INIT, as hexlive prints them), then the steps ops, iN lean_inc, dN
    lean_dec, cN lean_dec_ref_cold of node N, each recorded as
-   OP/FREES/AFTER: the frees during the step (as for del), and the bytes
-   of the nodes still live after it. A node is read only while the free
-   log does not show it freed. */
+   OP/FREES/INUSE/FRAME/AFTER: the frees during the step (as for del);
+   the nodes whose blocks the heap still has in use, by its block
+   visitor (- for none); whether the canaries are unchanged (1); and the
+   bytes of the nodes still live after it. A node is read only while the
+   free log does not show it freed and the heap has its block in use. */
 static void rcrun(const node *g, int n, const char *ext, const char *const *ops, int nops) {
     lean_object *objs[8];
     uintptr_t addrs[8];
@@ -1062,10 +1130,15 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
         }
     }
     printf(" %s ", ext);
+    for (int i = 0; i < n; i++)
+        if (!block_live(objs[i])) { fprintf(stderr, "contracts: an rcrun node not in use\n"); exit(1); }
     hexlive(objs, g, dead, addrs, n);
     for (int s = 0; s < nops; s++) {
         int k = atoi(ops[s] + 1);
         if (k < 0 || k >= n || dead[k]) { fprintf(stderr, "contracts: rcrun step on a dead node\n"); exit(1); }
+#ifdef MUTATE_RCNOFREE
+        nofree = ops[s][0] == 'c' ? addrs[k] : 0;
+#endif
         nlog = 0; logging = 1;
         if (ops[s][0] == 'i') lean_inc(objs[k]);
         else if (ops[s][0] == 'd') lean_dec(objs[k]);
@@ -1085,8 +1158,19 @@ static void rcrun(const node *g, int n, const char *ext, const char *const *ops,
             if (q < 0) printf("?"); else printf("%d", q);
             if (logsz[i] < 0) printf(".-"); else printf(".%llx", logsz[i]);
         }
-        for (int i = 0; i < n; i++) if (was_freed(addrs[i])) dead[i] = 1;
+#ifdef MUTATE_RCNOFREE
+        nofree = 0;
+#endif
         printf("/");
+        int any = 0;
+        for (int i = 0; i < n; i++) {
+            if (dead[i]) continue;
+            int inuse = block_live((void *)addrs[i]);
+            if (inuse) { printf("%s%d", any ? "," : "", i); any = 1; }
+            if (was_freed(addrs[i]) || !inuse) dead[i] = 1;
+        }
+        if (!any) printf("-");
+        printf("/%d/", canary_same());
         hexlive(objs, g, dead, addrs, n);
     }
     printf("\n");

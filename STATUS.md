@@ -105,22 +105,27 @@ and its exit are on main.
       - `lean_inc` of a heap object (`Inc`'s object arm, only `m_rc`
         written) at every kind of count;
       - the count primitives.
-    - agreement with the RC model (PLAN.md, *Testing*): `RCModel.lean`
-      compares the count-update functions with Lean's
-      `tests/verif/Verif/runtime/RC.lean`. The contract fixtures check
-      the runtime's own steps. They check every deletion record, and
+    - the runtime's RC steps against this package's RC predicates. The
+      contract fixtures check They check every deletion record, and
       four runs of `lean_inc`, `lean_dec` and `lean_dec_ref_cold` on
       graphs (single- and multi-threaded, persistent, in the sticky-drop
       band, a cycle the drops leave alive). Each step is checked against
       `Inc`, `DecRef` or `DecRefCold` (`Deletion`'s order and
-      survivors), with every live node's recorded bytes `ObjAt` the
-      model's object. Its heaps before and after are checked against
+      survivors). Every live node's recorded bytes must be `ObjAt` the
+      model's object, with its spare capacity untouched, and the heap's
+      blocks in use must be exactly the model's live nodes. Its heaps before and after are checked against
       `RCSoundMT` and the step against `RCBalanced`, with the external
       references it consumes or produces. The Boolean checks are proved
       to imply the predicates (`rcSoundMT_of_B`, `rcBalanced_of_B` in
       `tests/ContractCheck.lean`).
   - Gaps:
-    - the exit ("contract fixtures pass") waits on the next item;
+    - the exit ("contract fixtures pass") waits on the next two items;
+    - agreement with Lean's RC model (PLAN.md, *Testing*: `RCSound` and
+      the `lean_dec_ref_cold` contract against
+      `tests/verif/Verif/runtime/RC.lean` on its states). `RCModel.lean`
+      compares only the count-update functions. The checks above
+      compare the runtime with this package's predicates, not those
+      predicates with Lean's model. No open PR adds it;
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
       request gets a positive modelled extent. `MiMalloc` passes the
       size to `AllocView.Allocated`, which needs `0 < n`, so at size 0

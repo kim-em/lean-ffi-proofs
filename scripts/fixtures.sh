@@ -415,15 +415,31 @@ def step(op, g):
 mutate("rcafter", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0:02000000", "/0:03000000")))
 mutate("rcorder", "rcrun c.-1.0.n1.n2,", step("c0", lambda t: t.replace("c0/0.-,2.-,1.-/", "c0/0.-,1.-,2.-/")))
 mutate("rcext", "rcrun c.1.0.n1,t.2.6 ", field(2, lambda p: "0.1,1.2"))
-mutate("rccycle", "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ", step("d0", lambda t: "d0/0.-,1.-,2.-/-"))
+mutate("rccycle", "rcrun c.1.0.n1,c.2.0.n2,c.1.0.n1 ", step("d0", lambda t: "d0/0.-,1.-,2.-/-/1/-"))
+# an increment's step with a node's block no longer in use, the frame
+# changed, or a byte of a string's spare capacity written; a deletion's
+# survivor whose field now refers to itself (counts unchanged)
+mutate("rcinuse", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/1/", "/0/1/")))
+mutate("rcframe", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace("/0,1/1/", "/0,1/0/")))
+mutate("rcspare", "rcrun c.1.0.n1,t.2.6 ", step("i0", lambda t: t.replace(":5a5a5a", ":5a5a5b")))
+mutate("delbytes", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ",
+       field(5, lambda p: p.replace("2:010000001000010000200000", "2:010000001000010000300000")))
 mutate("rcsticky", "rcrun a.1.4.", step("i3", lambda t: t.replace(",3:04000090", ",3:05000090")))
-mutate("delacct", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", field(2, lambda p: p + ".n1"))
+def twice(l):
+    # node 2 with a second field to node 1, in the graph and in its
+    # recorded bytes (header and fields), so that only the accounting
+    # sees node 1 referred to more often than its count
+    p = l.split(" "); p[2] += ".n1"
+    p[5] = p[5].replace("2:01000000100001000020000000000000", "2:010000001800020000200000000000000020000000000000")
+    return " ".join(p)
+mutate("delacct", "del dec c.1.0.n1,c.2.0.n2,c.1.0.n1 ", twice)
 # Milestone 5: a completed thunk's get returning another word, freeing,
 # or changing its value's bytes; a completed task's m_imp set (only
 # `ObjAt` rejects it: before and after agree)
 mutate("tgetres", "tget t 1 ", field(5, lambda p: "s11"))
 mutate("tgetfree", "tget t 1 ", field(6, lambda p: "1.-"))
 mutate("tgetvalue", "tget t 1 ", field(8, flip))
+mutate("tgetframe", "tget t 1 ", field(9, lambda p: "0"))
 def imp(l):
     p = l.split(" "); p[3] = p[3][:-16] + "0820000000000000"; p[7] = p[3]; return " ".join(p)
 mutate("taskimp", "taskget s 1 ", imp)
@@ -464,6 +480,11 @@ rcafter|rcrun i0: node 0 is not ObjAt the model's object
 rcorder|rcrun c0: frees
 rcext|rcrun i0: the heap before is not RCSoundMT
 rccycle|rcrun d0: frees
+rcinuse|rcrun i0: blocks in use [0], model [0, 1]
+rcframe|rcrun i0: the frame changed
+rcspare|rcrun i0: node 1's spare capacity changed
+delbytes|del dec: node 2 is not ObjAt the model's object
+tgetframe|tget t 1: the frame changed
 rcsticky|rcrun i3: node 3 is not ObjAt the model's object
 delacct|del dec: the heap before is not RCSoundMT
 tgetres|tget t 1: returned s11
@@ -499,8 +520,9 @@ if .lake/build/bin/contractcheck "$work/contracts-ng.txt" >/dev/null 2>&1; then
 fi
 # Builds of the driver that break a contract: a heartbeat or a
 # lean_inc that writes the frame, panic entry points that return, a get
-# of a completed thunk or task that clears its value slot, a raw free
-# logged but not made, and a drop that changes a survivor's tag. Each
+# of a completed thunk or task that clears its value slot or writes the
+# frame, a raw free logged but not made, the same for a cold drop's root
+# in the RC runs, and a drop that changes a survivor's tag. Each
 # must be reported with its own diagnostics.
 while IFS='|' read -r m wants; do
   "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
@@ -521,6 +543,8 @@ PANIC|panic oom: returned;panic overflow: returned;panic internal: returned
 GET|tget s 1: the object changed;tget t 1: the object changed;taskget s 1: the object changed;taskget t 1: the object changed
 NOFREE|mifree f 8: in use before, after, neighbours 1.1.1;mifree s 8: in use before, after, neighbours 1.1.1
 RCTAG|rcrun d0: node 2 is not ObjAt the model's object
+RCNOFREE|rcrun c1: blocks in use [1], model [];rcrun c0: blocks in use
+GETFRAME|tget s 1: the frame changed;taskget t 1: the frame changed
 MUT
 # A change to m_rc alone must not matter: representations never read it.
 "$check" "$work/mut-rc-only.txt" >/dev/null || { echo "fixtures self-test: an m_rc change was reported"; exit 1; }
