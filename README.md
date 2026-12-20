@@ -68,7 +68,10 @@ The main entry points:
 - **The value-level assertion.** `p ⇝[mem] x` (`ValueAt`, `PointsTo.lean`), with read,
   uniqueness and converse lemmas. `asm_extern` states its object facts with it, and
   lean-c-ffi-proofs is to.
-- **`deriving LeanRepr`** for user structures and inductives. It generates the representation
+- **`deriving LeanRepr`** for user structures and inductives. Some types are rejected with an
+  error, among them indexed families, mutual and nested inductives, and single-field wrappers over
+  a bare parameter or a definition; the handler's module documentation lists them. It generates
+  the representation
   and, for a type `T` with a constructor stored as an object, lemmas usually named:
   - `T.leanField_*`, with `_of_word` and `_of_bytes`: object and scalar field reads;
   - `T.leanTag_*` and `T.leanAddr_*`: the tag byte and the address;
@@ -76,15 +79,16 @@ The main entry points:
   - `T.leanInv_*`: inversion, for 2 to 32 constructors;
   - `T.leanSet_*`: in-place update of a structure's object field. It needs `RCSound`, `Uniq`
     and `Ref` (the caller holds the only reference), and a new word other than the object's own
-    address.
+    address. It is generated only when the object fields' types are `LeanRepr.Local`.
 
   It also generates `LeanRepr.Local`, when its proof elaborates. A lemma that does not elaborate
   is dropped without an error. On a name clash, the indexed names `T.leanFieldIdx_<cidx>_<i>` and so on are used
   instead (the handler's module documentation). `tests/LeanObjectModelTests/DeriveFields.lean`
   shows each lemma.
 - **The RC discipline** (`RC.lean`): `RCSound`, `RCBalanced` (`consumed` and `produced`) and
-  `FrameOK`. The ownership predicates `Ref`, `Uniq` and `exclusive_frame` are in
-  `Ownership.lean`, and the `rc_balance` tactic is in `FreeFacts.lean`.
+  `FrameOK`. The ownership predicates `Ref`, `Uniq` and `RightToMutate` are in `Ownership.lean`,
+  with the framing theorem `exclusive_frame`, which needs the right to mutate, not only an
+  exclusive count, and the `rc_balance` tactic is in `FreeFacts.lean`.
 - **The runtime contracts** over an `AllocView`: allocation, panics and count updates, drops and
   deletion, frees, the copies and `ensure_exclusive` (`Runtime.lean`, with their facts in
   `RuntimeFacts.lean`, `ResultFacts.lean`, `FreeFacts.lean` and `CopyFacts.lean`). The
@@ -106,7 +110,7 @@ here. That is planned, not yet on its main. `asm_extern` requires it in its
 Prerequisites, as on CI (`ubuntu-latest`):
 - [elan](https://github.com/leanprover/elan), which installs the toolchain that `lean-toolchain`
   pins;
-- `python3`;
+- Python 3.6 or later (`python3`);
 - Bash 4.4 or later (`mapfile -d`), and GNU `mktemp`, `sed`, `grep` and `sort` (`mktemp -p`, `sed '0,/re/'`, NUL-delimited
   lists). macOS's BSD tools do not work;
 - a writable `/var/tmp` that allows running the fixture binaries built there;

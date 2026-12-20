@@ -25,7 +25,8 @@ and its exit are on main.
   (`LeanObjectModel/Basic.lean`); the scalar `LeanRepr` instances
   (`LeanObjectModel/Repr.lean`) with their heap independence
   (`LeanRepr.HeapIndep`, the empty-heap facts a scalar call needs) and
-  non-vacuity (for the floats `FloatBits.float_ofBits_toBits`). The exit
+  non-vacuity (for the floats `FloatBits.float_ofBits_toBits` and
+  `FloatBits.float32_ofBits_toBits`). The exit
   moved to kim-em/lean-c-ffi-proofs.
 
 ## In progress
@@ -92,9 +93,13 @@ and its exit are on main.
       counts.
   - Gaps:
     - the exit ("contract fixtures pass"). PLAN.md's *Testing* asks for
-      a fixture per contract, and none checks a standalone `mi_malloc`
-      return (null included), `lean_inc_heartbeat` or a panic response.
-      No open PR adds them;
+      a fixture per contract. None checks a standalone `mi_malloc`
+      return (null included), `lean_inc` of a heap object (the
+      standalone `lean_inc` records pass tagged scalars), the call
+      `lean_inc_heartbeat`, or a panic response. PLAN.md's *Testing*
+      also asks for agreement with Lean's RC model for `RCSound` and
+      the `lean_dec_ref_cold` contract. `RCModel.lean` compares only the
+      count-update functions. No open PR adds these;
     - `mi_malloc` of size 0. PLAN.md's row says a successful zero-size
       request gets a positive modelled extent. `MiMalloc` passes the
       size to `AllocView.Allocated`, which needs `0 < n`, so at size 0
@@ -125,7 +130,13 @@ and its exit are on main.
     - contract fixtures: spot checks of `lean_free_object`, the drops
       and the copies, with the allocator frees they make logged. No
       fixture checks `mi_free` or `mi_free_size` of a raw pending
-      block.
+      block. `MiFreePre`'s pending-block case checks membership and
+      size, not who owns the block: that the caller owns it is an
+      assumption about how the view was built.
+  - Restrictions: the copies assume `LEAN_ABORT_ON_NONLINEAR` unset
+    (PLAN.md, *The trust story*; `scripts/fixtures.sh` unsets it).
+    `DropPre` needs the reachable tracked objects at `Packable`
+    addresses, not the whole 64-bit space.
   - Gap: PLAN.md's three milestone 4 open items on the RC ledger:
     - out-of-scope references;
     - the sticky-drop slack;
@@ -151,8 +162,9 @@ and its exit are on main.
     - closures (`ObjBody.closure`) and `lean_apply_n`. `Apply` models
       under-, exact- and over-application, through `CodeSpecs`, but its
       domain `ApplyPre` is the saturated case only
-      (`fixed.length + args.length = ar`). Under- and over-application
-      have no entry contract. `IsFun` (tagged-scalar
+      (`fixed.length + args.length = ar`) on a heap closure. Under- and
+      over-application, and a tagged scalar standing for an erased
+      function, are modelled but have no entry contract. `IsFun` (tagged-scalar
       captures) and `apply1_correct` cover one argument applied to a
       closure missing exactly one. The closure must be single-threaded
       with a positive count and not among its own fixed arguments, and
@@ -197,7 +209,11 @@ and its exit are on main.
     - the heap invariant that the runtime and the other threads
       preserve: the signed ledger of transfers in flight, and the
       deletion-in-progress state. #40 defines `GlobalInv` with per-step
-      preservation lemmas. That the runtime and the other threads
+      preservation lemmas. Using it with `Rely` needs more, as #40 says:
+      a `Footprint` restricted to owning edges (today's follows
+      physical slots, stale edges included), and a per-call held count
+      that excludes pending and skipped acquisitions. That the runtime
+      and the other threads
       preserve it stays a trusted premise either way. So does the bound
       on pending adjustments that keeps a frozen count shared (PLAN.md's
       trust table, the global-count row). Neither main nor #40 states
