@@ -113,7 +113,7 @@ example : ¬ FreeRight V (heldOf hl) own 0x600 := fun h => not_rcSoundMT h.1.1
 encoding the heap. -/
 theorem freeRight {rd : ByteReader} (hV : V.WF rd) : FreeObjectPreGlobal V (heldOf hl) own L [] 0x600 rd :=
   ⟨⟨inv, own_le, by decide, staleOnly (by decide),
-    ⟨8, by simp [V], hV.2.2.2.2 _ (by simp [V]), fun m hm => by simp [V] at hm; omega⟩,
+    ⟨8, by simp [V], hV.2.2.2.2 _ (by simp [V]), ⟨fun m hm => by simp [V] at hm; omega, by simp [V]⟩⟩,
     Q, heap_Q, rfl⟩,
     Q, heap_Q, trivial, ⟨8, by simp [V]⟩, hV.1.objAt heap_Q⟩
 
@@ -167,7 +167,9 @@ example : ¬ CopySarrayPre (heldOf hl) own 0x500 3 V := fun h => not_rcSoundMT h
 
 /-- and inside its restatement over the global invariant. -/
 theorem copyPre {rd : ByteReader} (hV : V.WF rd) : CopySarrayPreGlobal (heldOf hl) own L [] 0x500 3 V rd :=
-  ⟨⟨_, _, _, heap_A, hV.1.objAt heap_A, by decide, by decide⟩, dropPre hV⟩
+  ⟨⟨_, _, _, heap_A, hV.1.objAt heap_A, by decide, by decide⟩,
+    fun c n _ hn => ⟨fun m hm => by simp [V] at hn hm; omega, by simp [V] at hn ⊢; omega⟩,
+    dropPre hV⟩
 
 /-- `lean_sarray_ensure_exclusive` of `A` (the copy path) and of `B`
 (`B` returned as is) are outside `SarrayEnsureExclusivePre`, -/

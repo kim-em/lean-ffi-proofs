@@ -57,14 +57,16 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
 - **Frees** (`FreeRightGlobal`, `FreeObjectPreGlobal`,
   `MiFreePreGlobal`): `FreeRight` with `GlobalInv` for `RCSoundMT` and
   `StaleOnly` on the freed object for its "no object refers to it" (a
-  `stale` slot to it may outlive it, as `GlobalInv` allows), and every
-  block recorded at it valid (`AllocView.BlockOK`, so the free writes
-  nothing else); `lean_free_object`'s domain also has the object encoded
-  in the bytes (it reads the tag and size fields). The free keeps `GlobalInv`, the
+  `stale` slot to it may outlive it, as `GlobalInv` allows), and one
+  block recorded at it, valid (`AllocView.BlockOK`, so the free writes
+  nothing else) and apart from every other block
+  (`AllocView.SoleBlock`); `lean_free_object`'s domain also has the
+  object encoded in the bytes (it reads the tag and size fields). The
+  free keeps `GlobalInv`, the
   freed object's non-`stale` edges becoming the freeing invocation's
   references (`lean_free_object` leaves the fields to the caller) and
   its `stale` entries going with it (`FreeRightGlobal.freeObject`,
-  `MiFreePreGlobal.miFree`); a value some thread holds whose graph has
+  `MiFreePreGlobal.miFree`); a value some thread still holds whose graph has
   no `stale` source is read after the free as before
   (`FreeRightGlobal.valueAt`). The raw-block arm of `MiFreePre` is not
   restated: the view does not record which thread a pending block
@@ -72,13 +74,15 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   (`GlobalInv.freePending`).
 - **Copies** (`CopySarrayPreGlobal`, `CopyStringPreGlobal`): the copies'
   shape conditions, the argument encoded in the bytes (the copy reads
-  its size and payload), with `DropPreGlobal` for `DropPre`. The copy
+  its size and payload), with `DropPreGlobal` for `DropPre` and each
+  block the drop can free the sole one at its address
+  (`DropBlocksSole`). The copy
   keeps `GlobalInv`, the argument's reference consumed and the copy's
   produced, the copy unchanged by the drop that ends the call and
   `GlobalExclusive` after it (`CopySarrayPreGlobal.copy`,
   `CopyStringPreGlobal.copy`); from a consistent view, the copy
   represents the argument's `ByteArray` or `String` and is read from the
-  bytes after the call, and a value a thread holds whose graph has no
+  bytes after the call, and a value a thread still holds whose graph has no
   `stale` source is read after it as before
   (`CopySarrayPreGlobal.valueAt`, `CopyStringPreGlobal.valueAt`,
   `freshThenDropGlobal_valueAt`).
@@ -230,6 +234,15 @@ end Exclusive
 
 /-! ## Frees -/
 
+/-- The block `(c, n)` is the only allocator block of `V` at `c`, and
+apart from every block of `V` at another address. `AllocView.BlockOK`
+separates a block from the other objects' extents, not from their
+blocks, which may extend past them; `AllocView.WF` has neither
+condition for a view the global domains do not assume consistent. -/
+def AllocView.SoleBlock (V : AllocView) (c n : Nat) : Prop :=
+  (∀ m, (c, m) ∈ V.blocks → m = n) ∧
+    ∀ b ∈ V.blocks, b.1 ≠ c → c + n ≤ b.1 ∨ b.1 + b.2 ≤ c
+
 /-- The right to free the object at `p` over the global invariant
 (`FreeRight` with `GlobalInv` for `RCSoundMT`): the invariant holds with
 the threads' references `held`, the ledger `L` and the objects `D`
@@ -238,7 +251,8 @@ among `held`, one of them to `p`; every entry about `p` is a `stale`
 edge (`StaleOnly`: no other thread has a transfer in flight on it, the
 `lean_is_exclusive` premise); its storage is one allocator block of
 `V`, the only block recorded at `p` (so the size the domain checks is
-the one the free uses), and valid (`AllocView.BlockOK`: it holds the
+the one the free uses) and apart from every other block (so `p` is not
+inside another allocation; `AllocView.SoleBlock`), and valid (`AllocView.BlockOK`: it holds the
 object and is apart from every other object and pending block, so the
 free, which may overwrite the whole block, writes nothing else, as
 `DropBlocks` says of a deletion's blocks); and its count is the
@@ -248,7 +262,7 @@ edge to `p` is a `stale` one, which may outlive it. -/
 def FreeRightGlobal (V : AllocView) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (p : Nat) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own p ∧ StaleOnly L p ∧
-    (∃ n, (p, n) ∈ V.blocks ∧ V.BlockOK (p, n) ∧ ∀ m, (p, m) ∈ V.blocks → m = n) ∧
+    (∃ n, (p, n) ∈ V.blocks ∧ V.BlockOK (p, n) ∧ V.SoleBlock p n) ∧
     ∃ o, V.heap p = some o ∧ o.1.rc = 1
 
 /-- `lean_free_object(o)`'s domain over the global invariant: the right
@@ -776,6 +790,15 @@ end Fresh
 
 /-! ## The scalar-array and string copies -/
 
+/-- Each allocator block the drop of `a` can free is the only block at
+its address and apart from every other block (`AllocView.SoleBlock`):
+the deletion frees the size the object's header gives, and
+`DeletionBytes` lets it overwrite every block recorded at a freed
+object, so a second, larger record there would let it write past the
+block the runtime frees. -/
+def DropBlocksSole (V : AllocView) (a : Nat) : Prop :=
+  ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.SoleBlock c n
+
 /-- `lean_copy_sarray_nonlinear(a, cap)`'s domain over the global
 invariant (`CopySarrayPre` with `DropPreGlobal` for `DropPre`): `a` is a
 live scalar array holding at most `cap` elements, within
@@ -783,12 +806,13 @@ live scalar array holding at most `cap` elements, within
 call starts from (the copy reads its size and elements; a surviving
 argument's body is not otherwise constrained by the drop's domain), and
 the drop of `a` that ends the call is within its domain over the global
-invariant. -/
+invariant, each block it can free the sole one at its address
+(`DropBlocksSole`). -/
 def CopySarrayPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a cap : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
   (∃ h cap0 data, V.heap a = some (h, .sarray cap0 data) ∧ ObjAt rd a (h, .sarray cap0 data) ∧
     data.length / h.elemSize ≤ cap ∧ Layout.sarrayDataOff + h.elemSize * cap < 2 ^ 64) ∧
-    DropPreGlobal held own L D a V rd
+    DropBlocksSole V a ∧ DropPreGlobal held own L D a V rd
 
 /-- `lean_copy_string_nonlinear(s, cap)`'s domain over the global
 invariant, likewise. -/
@@ -796,7 +820,7 @@ def CopyStringPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List N
     (V : AllocView) (rd : ByteReader) : Prop :=
   (∃ h cap0 len data, V.heap s = some (h, .string cap0 len data) ∧
     ObjAt rd s (h, .string cap0 len data) ∧ data.length + 1 ≤ cap ∧
-    Layout.stringDataOff + cap < 2 ^ 64) ∧ DropPreGlobal held own L D s V rd
+    Layout.stringDataOff + cap < 2 ^ 64) ∧ DropBlocksSole V s ∧ DropPreGlobal held own L D s V rd
 
 section Copies
 
@@ -805,12 +829,12 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a cap r : 
 
 theorem CopySarrayPreGlobal.toCopySarrayPre_nil (h : CopySarrayPreGlobal held own [] [] a cap V rd) :
     CopySarrayPre held own a cap V := by
-  obtain ⟨⟨hd, c0, d, ha, -, h1, h2⟩, hp⟩ := h
+  obtain ⟨⟨hd, c0, d, ha, -, h1, h2⟩, -, hp⟩ := h
   exact ⟨⟨hd, c0, d, ha, h1, h2⟩, hp.toDropPre_nil⟩
 
 theorem CopyStringPreGlobal.toCopyStringPre_nil (h : CopyStringPreGlobal held own [] [] a cap V rd) :
     CopyStringPre held own a cap V := by
-  obtain ⟨⟨hd, c0, n, d, ha, -, h1, h2⟩, hp⟩ := h
+  obtain ⟨⟨hd, c0, n, d, ha, -, h1, h2⟩, -, hp⟩ := h
   exact ⟨⟨hd, c0, n, d, ha, h1, h2⟩, hp.toDropPre_nil⟩
 
 /-- `lean_copy_sarray_nonlinear` in its domain over the global
@@ -829,7 +853,7 @@ theorem CopySarrayPreGlobal.copy (h : CopySarrayPreGlobal held own L D a cap V r
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   obtain ⟨hdr, cap0, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
-  exact ⟨hdr, cap0, data, ha, freshThenDropGlobal h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
+  exact ⟨hdr, cap0, data, ha, freshThenDropGlobal h.2.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
     (by simp [copySarrayObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V rd)
@@ -843,7 +867,7 @@ theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V r
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   obtain ⟨hdr, cap0, len, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
-  exact ⟨hdr, cap0, len, data, ha, freshThenDropGlobal h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
+  exact ⟨hdr, cap0, len, data, ha, freshThenDropGlobal h.2.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
     (by simp [copyStringObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 /-- `lean_copy_sarray_nonlinear` from a consistent view, in its domain
@@ -862,7 +886,7 @@ theorem CopySarrayPreGlobal.valueAt (hV : V.WF rd) (h : CopySarrayPreGlobal held
   have hrefs : (copySarrayObj hdr cap data).2.refs = [] := by
     simp [copySarrayObj, ObjBody.refs, ObjBody.fields]
   refine ⟨fun x hx => ?_, fun x p hpr hx hp hst =>
-    (freshThenDropGlobal_valueAt hV h.2 hf hw ho hrefs rfl hd).2 x p hpr hx hp hst⟩
+    (freshThenDropGlobal_valueAt hV h.2.2 hf hw ho hrefs rfl hd).2 x p hpr hx hp hst⟩
   obtain ⟨hp, hdr₀, cap₀, ha₀, ht, he⟩ := hx
   rw [ha] at ha₀; cases ha₀
   have hok := ho.1
@@ -871,7 +895,7 @@ theorem CopySarrayPreGlobal.valueAt (hV : V.WF rd) (h : CopySarrayPreGlobal held
     ⟨⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩,
       (copySarrayObj hdr cap x.data.toList).1, cap, by simp [LeanHeap.set, copySarrayObj], rfl,
       by simpa [copySarrayObj, ObjHdr.elemSize] using he⟩
-  exact (freshThenDropGlobal_valueAt hV h.2 hf hw ho hrefs rfl hd).1 x hx₁
+  exact (freshThenDropGlobal_valueAt hV h.2.2 hf hw ho hrefs rfl hd).1 x hx₁
 
 /-- `lean_copy_string_nonlinear` from a consistent view, in its domain
 over the global invariant: as `CopySarrayPreGlobal.valueAt`, for the
@@ -887,7 +911,7 @@ theorem CopyStringPreGlobal.valueAt (hV : V.WF rd) (h : CopyStringPreGlobal held
   have hrefs : (copyStringObj hdr cap len data).2.refs = [] := by
     simp [copyStringObj, ObjBody.refs, ObjBody.fields]
   refine ⟨fun x hx => ?_, fun x p hpr hx hp hst =>
-    (freshThenDropGlobal_valueAt hV h.2 hf hw ho hrefs rfl hd).2 x p hpr hx hp hst⟩
+    (freshThenDropGlobal_valueAt hV h.2.2 hf hw ho hrefs rfl hd).2 x p hpr hx hp hst⟩
   obtain ⟨hp, hdr₀, cap₀, ha₀, ht⟩ := hx
   rw [ha] at ha₀; cases ha₀
   have hok := ho.1
@@ -896,7 +920,7 @@ theorem CopyStringPreGlobal.valueAt (hV : V.WF rd) (h : CopyStringPreGlobal held
     ⟨⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩,
       (copyStringObj hdr cap x.length x.toUTF8.data.toList).1, cap,
       by simp [LeanHeap.set, copyStringObj], rfl⟩
-  exact (freshThenDropGlobal_valueAt hV h.2 hf hw ho hrefs rfl hd).1 x hx₁
+  exact (freshThenDropGlobal_valueAt hV h.2.2 hf hw ho hrefs rfl hd).1 x hx₁
 
 end Copies
 
