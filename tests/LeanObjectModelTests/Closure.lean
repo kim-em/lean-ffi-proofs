@@ -61,7 +61,7 @@ example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
     simp only [List.nil_append, List.cons.injEq, and_true] at h1
     subst h1
     -- returning the argument hands its reference back: no step
-    refine ⟨hV, ?_, KeepsBacking.refl _, hbk, hlive⟩
+    refine ⟨hV, ?_, fun _ _ => .inl rfl, hbk, hlive⟩
     rw [List.nil_append, argRefs_singleton]
     exact .refl _ _
   intro x aw V rd r V' rd' _ hx _ hpost
@@ -141,7 +141,7 @@ theorem isFun_capHeap (rc : Int) :
         by_cases h8 : q = 0x80
         · subst h8; simp [hn, hbq]
         · simp [hq, h8, Ne.symm h8, hbq]
-    exact ⟨hV, he ▸ .refl _ _, KeepsBacking.refl _, hbk.mono (by simp),
+    exact ⟨hV, he ▸ .refl _ _, fun _ _ => .inl rfl, hbk.mono (by simp),
       fun _ => hfix 0x80 (by simp) hn⟩
   · intro x aw V rd r V' rd' _ _ hcap hpost
     obtain ⟨c, u, h1, rfl, rfl, rfl⟩ := hpost
@@ -239,7 +239,7 @@ theorem capApply_sound {E : RuntimeEnv} {rd rd' : ByteReader} {V' : AllocView} {
     by_cases hq : w = 0x40
     · subst hq; simp [hb]
     · simp [single_ne hq, Ne.symm hq, hb]
-  obtain ⟨h1, h2, h3, h4, -, -, -⟩ := apply1_sound (x := ()) (S := constSpecs) (V := capViewRc rc)
+  obtain ⟨h1, h2, h3, h4, -, -, -, -⟩ := apply1_sound (x := ()) (S := constSpecs) (V := capViewRc rc)
     (isFun_capHeap rc) trivial rfl (fun hs => absurd (box_isScalar 0) hs) hV hS hown hcnt
     (capView_backed rc)
     (fun hdr fn ar fixed ho => by
@@ -335,6 +335,35 @@ theorem shared_apply (E : RuntimeEnv) (rd : ByteReader) :
 the result's) from 1 to 2. -/
 example : (sharedV₁.heap 0x40).map (·.1.rc) = some 1 ∧ (sharedV₁.heap 0x80).map (·.1.rc) = some 2 := by
   decide
+
+/-! ### A callee that spends its capture -/
+
+/-- A code that drops the reference it holds to a capture `c` (freeing
+it if that was the last) and then allocates a fresh constructor `p` as
+its result, possibly at the freed address: its call is a sequence of
+two steps, from holding `c`'s reference to holding exactly `p`'s. -/
+theorem drop_then_alloc {E : RuntimeEnv} {V V₁ V₂ : AllocView} {rd rd₁ rd₂ : ByteReader}
+    {ext : Nat → Nat} {c p tag : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hext : 1 ≤ ext c) (hD : DecRef c V rd (.ok (V₁, rd₁)))
+    (hA : AllocCtor E tag 0 0 V₁ rd₁ (.ok (p, V₂, rd₂))) :
+    CallSteps V (single c) (V₂.publish p (ctorObj tag [])) (retRef p) := by
+  have hV₁ := hV.drop hS hext hD
+  have hp : ¬ IsScalar p := by
+    obtain ⟨⟨-, -, ⟨-, h8, -⟩, -⟩, -⟩ := hA
+    unfold IsScalar; omega
+  have h₁ := DecRef.callStep (L := single c) hV hS hext (by simp) hD
+  have e₁ : (fun q => (if V.heap q = none then 0 else single c q - single c q) + 0) =
+      fun _ => 0 := by funext q; split <;> simp
+  rw [e₁] at h₁
+  have h₂ := AllocCtor.callStep (L := fun _ => 0) hV₁ hA
+  have e₂ : (fun q => (if V₁.heap q = none then 0 else (0 : Nat) - 0) + single p q) = retRef p := by
+    funext q
+    unfold retRef
+    by_cases hq : q = p
+    · subst hq; split <;> simp [hp]
+    · split <;> simp [hq, single_ne hq]
+  rw [e₂] at h₂
+  exact .step h₁ (.step h₂ (.refl _ _))
 
 /-- A forced thunk at 0x40 holding the small `Nat` 7, and its closure
 slot null. -/
