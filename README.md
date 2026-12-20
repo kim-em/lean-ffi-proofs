@@ -35,7 +35,7 @@ Keep the script out of its own file list (the header's command excludes it). It 
 definitions in the namespace `LeanFFI` (`LeanFFI.LeanCImplements`, `LeanFFI.LeanFnSpec`,
 `LeanFFI.LeanEnv`), which code that also uses them must keep.
 
-**Status.** This package's part of milestone 1 is complete. Milestones 2–5 are in progress.
+**Status.** This package's parts of milestones 1 and 2 are complete. Milestones 3–5 are in progress.
 Some of their remaining items are in open PRs, some have no PR yet, and the concurrent ones wait
 on a Lean release and on compiler work. [STATUS.md](STATUS.md) has the per-milestone evidence and
 the gaps.

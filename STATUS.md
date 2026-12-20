@@ -28,10 +28,7 @@ and its exit are on main.
   non-vacuity (for the floats `FloatBits.float_ofBits_toBits` and
   `FloatBits.float32_ofBits_toBits`). The exit
   moved to kim-em/lean-c-ffi-proofs.
-
-## In progress
-
-- **Milestone 2:**
+- **Milestone 2** (complete by decision 33 a, with the derive limits below):
   - On main:
     - `LeanHeap`, `Encodes` and `Layout` (`Heap.lean`,
       `Encodes.lean`, `Layout.lean`);
@@ -78,9 +75,12 @@ and its exit are on main.
     is clang's layout of `lean.h` with the toolchain's headers, not
     lean-c-frontend's. lean-c-ffi-proofs's scalar fixtures pass only
     `uint64_t`.
-  - Not a bullet on main: `BaseIO` and `IO` at an `@[export]` boundary
+  - Not part of milestone 2's exit: `BaseIO` and `IO` at an `@[export]` boundary
     (PLAN.md's open item, decision 24 a). #39 would add it as a
     milestone 2 bullet, with its content.
+
+## In progress
+
 - **Milestone 3:**
   - On main:
     - the allocator and panic contracts (`Runtime.lean`:
