@@ -163,8 +163,10 @@ theorem ValueAt.ctor_field_of_word {β : Type} [LeanRepr β] {y : β} {j a q : N
 
 /-- A scalar field of kind `k` at offset `off` of the scalar area: the
 `k.size` bytes at `p + 8 + 8 * n + off` (written `p + a`) encode it. The
-field's `repr` is stated in the heap the view sees; for the scalar types
-it reads no heap. -/
+field's `repr` holds in some heap (the one `p ⇝[view] x` is witnessed
+by), with no fact tying it to the view or to a heap the caller knows:
+enough for the scalar types, whose `repr` reads no heap, not for a custom
+scalar representation that reads one. -/
 theorem ValueAt.ctor_scalar {β : Type} [LeanRepr β] {y : β} {k : ScalarKind} {off a : Nat}
     (hb : ∀ H, LeanRepr.boxed H x p →
       CtorObjAt H p t n s fun _ sc => LeanRepr.repr H y (scalarField k sc off))

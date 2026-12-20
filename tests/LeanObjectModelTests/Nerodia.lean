@@ -21,8 +21,9 @@ constructor instead of nerodia's two (over its own `Py` types).
 The checks:
 - `deriving LeanRepr` accepts each, and each derived `repr` is that of
   the inner `USize`, `.u64` of its value (by `rfl`);
-- the compiler agrees: in the IR, each is a `usize` parameter and
-  result.
+- the compiler agrees: in the IR, each is a `usize` parameter and a
+  `usize` result, and a function taking all six has six `usize`
+  parameters.
 
 The `BaseIO α` convention at an `@[export]` boundary (the C function
 takes no world argument and returns `α`'s value directly; `IO α` returns
@@ -101,6 +102,15 @@ example (H : LeanHeap) {α : Type} (a : CPyBaseResult α) (w : Nat) :
 
 /-! ## The compiler agrees -/
 
+/-- Each wrapper as a parameter and as the result. -/
+def idNullableAddr (a : NullableAddr) : NullableAddr := a
+def idAddr (a : Addr) : Addr := a
+def idNullableCPtr (a : NullableCPtr Nat) : NullableCPtr Nat := a
+def idCPtr (a : CPtr Nat) : CPtr Nat := a
+def idCPyBaseResult (a : CPyBaseResult Unit) : CPyBaseResult Unit := a
+def idCPyResult (a : CPyResult Unit) : CPyResult Unit := a
+
+/-- All six as parameters of one function. -/
 def idAll (a : NullableAddr) (b : Addr) (c : NullableCPtr Nat) (d : CPtr Nat)
     (e : CPyBaseResult Unit) (f : CPyResult Unit) : CPyBaseResult Unit :=
   if a.toUSize = b.toUSize && c.nullableAddr.toUSize = d.nullableAddr.toUSize &&
@@ -110,13 +120,16 @@ def idAll (a : NullableAddr) (b : Addr) (c : NullableCPtr Nat) (d : CPtr Nat)
 
 open Lean in
 run_meta do
-  let some d := IR.findEnvDecl (← getEnv) ``idAll | throwError "no IR for idAll"
-  unless d.params.all (·.ty == .usize) && d.resultType == .usize do
-    throwError "idAll: {d.params.map (·.ty)} → {d.resultType}"
+  let check (n : Name) (ps : Array IR.IRType) : MetaM Unit := do
+    let some d := IR.findEnvDecl (← getEnv) n | throwError "no IR for {n}"
+    unless d.params.map (·.ty) == ps && d.resultType == .usize do
+      throwError "{n}: {d.params.map (·.ty)} → {d.resultType}"
+  for n in [``idNullableAddr, ``idAddr, ``idNullableCPtr, ``idCPtr, ``idCPyBaseResult,
+      ``idCPyResult] do
+    check n #[.usize]
+  check ``idAll #[.usize, .usize, .usize, .usize, .usize, .usize]
   -- `BaseIO Addr`: a `usize` and the erased world in the IR (the C
   -- signature drops the world: `size_t f(size_t)`), and a `usize` result.
-  let some d := IR.findEnvDecl (← getEnv) ``ioAddr | throwError "no IR for ioAddr"
-  unless d.params.map (·.ty) == #[.usize, .void] && d.resultType == .usize do
-    throwError "ioAddr: {d.params.map (·.ty)} → {d.resultType}"
+  check ``ioAddr #[.usize, .void]
 
 end LeanObjectModelNerodiaTests

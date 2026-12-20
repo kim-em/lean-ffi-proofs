@@ -157,6 +157,65 @@ run_meta do
     if env.contains n then throwError "unexpected {n}"
   unless env.contains ``HasOpaque.leanMk_mk do throwError "missing HasOpaque.leanMk_mk"
 
+/-! ## Names and binders
+
+Two fields whose lemma names would collide get index-based names; a
+structure with a private field gets its lemmas stated with the
+constructor; and an erased instance field does not stand in for the
+parameter instances the generated definitions need. -/
+
+structure Clash where
+  x : String
+  x_of_word : String
+deriving LeanObjectModel.LeanRepr
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  for n in [``Clash.leanFieldIdx_0_0, ``Clash.leanFieldIdx_0_0_of_word,
+      ``Clash.leanFieldIdx_0_1, ``Clash.leanFieldIdx_0_1_of_word] do
+    unless env.contains n do throwError "missing {n}"
+  if env.contains `LeanObjectModelDeriveFieldsTests.Clash.leanField_x then
+    throwError "unexpected Clash.leanField_x"
+
+example {s : Clash} (h : p ⇝[view] s) : ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.x_of_word) :=
+  Clash.leanFieldIdx_0_1 h
+
+structure WithPrivate where
+  private secret : String
+  n : Nat
+deriving LeanObjectModel.LeanRepr
+
+example {a : String} {b : Nat} (h : p ⇝[view] WithPrivate.mk a b) :
+    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] b) :=
+  WithPrivate.leanField_n h
+
+/-- A `Prop` class that a `LeanRepr` instance gives. -/
+class Good (α : Type) : Prop where
+
+instance {α : Type} [LeanRepr α] : Good α := ⟨⟩
+
+/-- Represented only under `Good α`. -/
+structure Wrap (α : Type) where
+  val : Nat
+
+instance {α : Type} [Good α] : LeanRepr (Wrap α) where
+  repr _ _ v := v = .obj 1
+  boxed _ _ w := w = 1
+
+instance {α : Type} [Good α] : LeanReprDec (Wrap α) where
+  decRepr _ _ v := inferInstanceAs (Decidable (v = .obj 1))
+  decBoxed _ _ w := inferInstanceAs (Decidable (w = 1))
+
+/-- The erased `[g : Good α]` would find `LeanRepr (Wrap α)`, but the
+generated definitions drop it: `[LeanRepr α]` stays required. -/
+structure UsesGood (α : Type) where
+  [g : Good α]
+  w : Wrap α
+deriving LeanObjectModel.LeanRepr
+
+example {α : Type} [LeanRepr α] : LeanRepr (UsesGood α) := inferInstance
+
 /-! ## An abstract machine: mirror a `Tree` node
 
 The C function
