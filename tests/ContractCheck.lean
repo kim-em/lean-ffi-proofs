@@ -1144,7 +1144,8 @@ def coverage (lines : List String) : List String := Id.run do
       "num i cstr ", "num n shiftl 4611686018427387904 1 m", "num n shiftl 0 18446744073709551616 s1",
       "num n bshiftr 5 18446744073709551616 s1", "num n pow 1 18446744073709551616 s3",
       "num n succ 9223372036854775807 - m", "num i bneg -2147483648 - m", "num n cstr 007 - s",
-      "num i cstr -0 - s1 ", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
+      "num i cstr -0 - s1 ", "num n land 5 1 s", "num n lor 5 1 s", "num n lxor 5 1 s",
+      "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- gcds that are their first operand, and their second
   for k in ["a0", "a1"] do
