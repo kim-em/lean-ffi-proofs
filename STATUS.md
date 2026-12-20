@@ -232,16 +232,23 @@ and its exit are on main.
       reserved arm, `AllocView.Reserved`, against which the contract
       fixtures' zero-size calls are checked);
     - the relaxed-atomic RC proposal (`docs/upstream/relaxed-rc.md`) is
-      against the pinned v4.38.0-rc1 and has header-level measurements
-      (Lean programs' generated C and the inline RC paths, built
-      against each header). They find a cost the draft had not
-      predicted: the patch stops compilers hoisting the exclusivity
-      check out of `ByteArray` update loops, which v4.38.0-rc1 relies
-      on for big-number loops such as addition (a benchmark built
-      around a copy of the digit-addition loop is 20% slower as a
-      whole).
-      The benchmark of Lean's test suite that PLAN.md, *Concurrency*,
-      asks for is still not run: it needs two full Lean builds.
+      not to be opened (decision 32 b), because of its measured cost
+      (#46, #52): the patch stops compilers hoisting the exclusivity
+      check out of `ByteArray` update loops, which v4.38.0-rc1 relies on
+      for big-number loops such as addition. It stays for reference.
+      Instead, `docs/TRUST.md` states the `m_rc` premise: `lean.h`'s
+      plain reads and writes of `m_rc` behave as relaxed atomic loads
+      and stores. `scripts/rc-codegen-check.sh` backs it, at `-O2` and
+      `-O3`: with the toolchain's clang for x86-64 and AArch64, each RC
+      function's code is that built against the draft's patch except
+      for the recorded differences (`fixtures/rc_codegen.expected`);
+      with the host's GCC and clang (x86-64), a check of the accesses'
+      shape only: each function's `m_rc` accesses are single aligned
+      32-bit accesses and match the patch's up to the known kinds of
+      difference (GCC's `lean_dec_ref_known`: the first only; the
+      loops partly). The separately built
+      runtime's own accesses are not covered: they stay with Lean's
+      runtime rows.
 - **Milestone 4:**
   - On main, a contract for each bullet. `lean_dec_ref_cold`'s
     planned entry invariant, the shared count with its ledger, is not
@@ -566,8 +573,8 @@ and its exit are on main.
       the inline worklist, and `lean_mark_mt` outside its count domain
       (the sticky resets), stay deferred (PLAN.md, *Open for the
       implementing PRs*);
-    - multi-threaded and persistent objects under the relaxed-atomic RC
-      mode, and any concurrent theorem about a call (see *Waiting on*).
+    - multi-threaded and persistent objects under the `m_rc` premise,
+      and any concurrent theorem about a call (see *Waiting on*).
   - Exit ("the closure and thunk contracts and the interference
     argument"):
     - the thunk contract is on main for forced thunks, as PLAN.md's
@@ -591,6 +598,8 @@ and its exit are on main.
   against `Encodes` and `LeanRepr` (needs a host C compiler).
 - `scripts/layout-check.sh`: `Layout`'s constants checked against
   `lean.h` by each C compiler present.
+- `scripts/rc-codegen-check.sh`: the codegen check behind the `m_rc`
+  premise (`docs/TRUST.md`), with its self-test.
 
 ## Open items
 
@@ -610,19 +619,18 @@ and its exit are on main.
 ## Waiting on
 
 - **Milestone 5, concurrency:**
-  - the relaxed-atomic RC change (`docs/upstream/relaxed-rc.md`) in a
-    Lean release. It is still a draft: Kim opens it on
-    leanprover/lean4, and no upstream PR exists yet;
   - `lean-verified-c-compiler` milestone 10: the concurrent
     per-invocation source statement. Requested as `[from
     lean-ffi-proofs]` in kim-em/lean-verified-c-compiler#236, and now
     kim-em/lean-c-ffi-proofs's to follow.
 
-  The interference statement (`LeanObjectModel/Interference.lean`)
-  waits on neither, nor does the global invariant
-  (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and
-  persistent objects under the relaxed-atomic mode, and the theorems
-  about calls made from several threads, wait on both.
+  No Lean release is waited on: the `m_rc` premise (`docs/TRUST.md`,
+  decision 32 b) replaces the relaxed-atomic RC change. The
+  interference statement (`LeanObjectModel/Interference.lean`) does
+  not wait on milestone 10, nor does the global invariant
+  (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent
+  objects under the `m_rc` premise, and the theorems about calls made
+  from several threads, do.
 - **Review:** #37, #38, #39, #40 and #41 change trusted definitions
   (`needs-human-review`). #41 is stacked on #37, and #38 must be rebased
   onto main first.

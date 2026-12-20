@@ -12,6 +12,9 @@
 # - the runtime fixtures;
 # - the layout check of `Layout` against lean.h, per compiler, and its
 #   self-test;
+# - the codegen check behind the m_rc premise (docs/TRUST.md): lean.h's
+#   plain m_rc accesses against relaxed atomics, per compiler and target,
+#   and its self-test;
 # - the source audit and its self-test.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -73,5 +76,6 @@ done <<<"$mutations"
 echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations, on its witness and on generated steps"
 scripts/fixtures.sh
 scripts/layout-check.sh
+scripts/rc-codegen-check.sh
 scripts/audit-selftest.sh
 scripts/audit.sh

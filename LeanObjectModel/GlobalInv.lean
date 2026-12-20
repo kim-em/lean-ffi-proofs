@@ -113,8 +113,9 @@ state.
 The definitions do not depend on the memory model: they are predicates
 on states of the interleaving the interference argument
 (`Interference.lean`) is stated over, with the count primitives as
-`RC.lean` transcribes them, which the relaxed-atomic RC proposal
-(`docs/upstream/relaxed-rc.md`) leaves value for value. That the
+`RC.lean` transcribes them, which the `m_rc` premise
+(`docs/TRUST.md`: `lean.h`'s plain `m_rc` accesses behave as relaxed
+atomics) leaves value for value. That the
 separately built runtime starts in, and keeps, this invariant is the
 trusted runtime premise (PLAN.md's trust table), not proved here.
 -/
@@ -978,7 +979,7 @@ theorem GlobalCount.commitInc_mt (h : GlobalCount H held (L ++ List.replicate k 
 single-threaded count, or a multi-threaded increment whose checks
 observe the count its adds apply to, as in a sequential execution; no
 other thread's step during the call is not enough under the
-relaxed-atomic proposal, where a check may read a stale count. The huge
+`m_rc` premise's relaxed accesses, where a check may read a stale count. The huge
 path checks again
 between chunks; under interference each chunk that passes its check is a
 `commitInc` of entries already recorded (by `acquire`, or `publish` for
