@@ -676,9 +676,20 @@ value alive past the next store, storing it in another object, passing
 it to a function that keeps it) and calling an unchecked store on an
 array whose exclusivity nothing established. Either way the store
 silently mutates a shared value, and nothing reports it outside debug
-builds. Keeping such a primitive internal to `Init` limits who can call
-it, but each call still needs an audit. A verified FFI contract for it
-would need exclusivity as a precondition.
+builds. The compiler can create such sharing too: without
+`@[never_extract]`, Lean's closed-term extraction could lift an
+`ensureExclusive` of a constant buffer into a cached, persistent
+constant, which every later call would then share (`ByteArray.markLinear`
+is `@[never_extract]` for the same reason). Both externs here carry it.
+Keeping such a primitive internal to `Init` limits who can call it, but
+each call still needs an audit. A verified FFI contract for it would
+need exclusivity as a precondition.
+
+One more difference from the original: the `fill64` and `f_fill64`
+written here call `ensureExclusive` even when the loop stores nothing
+(`i >= n`, `n == 0`), so a shared array is copied for nothing. A real
+version should check only when it stores, as `bytes_c1` below does.
+The measured fills always store.
 
 **Codegen.** The same flags as before (`-O3 -DNDEBUG`; the Lean
 programs with `leanc`'s flags), against `companion/lean`:
@@ -687,9 +698,9 @@ programs with `leanc`'s flags), against `companion/lean`:
 |---|---|---|---|---|
 | `loop.c`'s `f_fill64` (rewritten as below) | clang 23 x86-64 and AArch64, clang 15, GCC 11 | one check, then no `m_rc` load (see above) | a load of `m_rc` per iteration | one check, then a vectorised loop with no `m_rc` load, on all four |
 | `bytes`, the timed fill loop (inlined into `main`'s loop) | clang 23 | one check, vectorised, first word peeled | load and branch per word, scalar | one check, vectorised, no peel |
-| same | GCC 11 | one check, first word scalar, rest vectorised | load and branch per word, scalar | one check, vectorised |
-| `bigadd`, `addLoop`/`addTail` | clang 23 | no `m_rc` load in the digit loop; the result buffer is checked at the peeled first digit and again before the final carry | load, compare and branch per digit | no check in the digit loops (which clang inlines into `addCore` and unrolls); the result buffer is checked before them, in `zeros`'s in-place shrink and in `ensureExclusive` |
-| same | GCC 11 | `m_rc` loaded once, kept in a register | reloaded per digit | no check in the digit loops; the same two checks before them |
+| same | GCC 11 | one check, first and last words scalar, the rest vectorised | load and branch per word, scalar | one check, vectorised |
+| `bigadd`, `addLoop`/`addTail` | clang 23 | no `m_rc` load in the digit loop; the result buffer is checked in `zeros`'s shrink, at the peeled first digit, and again before the final carry | load, compare and branch per digit | no check in the digit loops (which clang inlines into `addCore` and unrolls); the result buffer is checked before them, in `zeros`'s in-place shrink and in `ensureExclusive` |
+| same | GCC 11 | no per-digit reload of `m_rc` (the digit loop tests a register, or nothing); the result buffer is checked in `zeros`'s shrink and reloaded in `addTail` before the final carry | reloaded per digit | no check in the digit loops; the same two checks before them |
 
 The rewritten probe is:
 
@@ -733,7 +744,7 @@ builds printed the same result in every run.
   not investigated further. The patched build's cost here
   was +14.5%, against +20% in the earlier set of runs on a quieter
   host. Seven runs do not pin it down more closely than that.
-- **`bytes`.** The unchecked store recovers most of the 2.8x. It was
+- **`bytes`.** The unchecked store recovers most of the 2.7x seen in these runs. It was
   still 8-16% slower than the original in every paired run. The two
   vector loops use the same vector store instructions. One thing that
   differs is where they start. The original peels the first word, so
@@ -755,7 +766,7 @@ check before the loop plus unchecked stores gets back what the original
 header's hoisting gave: inner loops with no load of `m_rc`, vectorised
 for `bytes`, under clang 23 and GCC 11. The code is not identical to
 the original's. In time, `bigadd` recovered fully (5.5% faster than the
-original). `bytes` recovered most of the 2.8x but stayed 11% slower,
+original). `bytes` recovered most of the 2.7x but stayed 11% slower,
 and only the variant that also stores the first word before the loop
 matched the original.
 
@@ -1044,11 +1055,11 @@ static inline lean_obj_res lean_byte_array_uset_uint64_le_unchecked(lean_obj_arg
 (`ByteArray.usetUInt64LEUnchecked`, `lean_byte_array_uset_uint64_le_unchecked`). -/
 
 /-- Returns `a`, copied if it is shared, so that the result is exclusive. -/
-@[extern "lean_sarray_ensure_exclusive"]
+@[never_extract, extern "lean_sarray_ensure_exclusive"]
 def ByteArray.ensureExclusive (a : ByteArray) : ByteArray := a
 
 /-- `usetUInt64LE` without the exclusivity check. Callers must own `a` exclusively. -/
-@[extern "lean_byte_array_uset_uint64_le_unchecked"]
+@[never_extract, extern "lean_byte_array_uset_uint64_le_unchecked"]
 def ByteArray.usetUInt64LEUnchecked (a : ByteArray) (i : USize) (v : UInt64)
     (h : i.toNat + 8 ≤ a.size) : ByteArray :=
   a.usetUInt64LE i v h
@@ -1109,11 +1120,11 @@ stores start 8 bytes later (an alignment experiment). -/
 
 ```lean
 /-- Returns `a`, copied if it is shared, so that the result is exclusive. -/
-@[extern "lean_sarray_ensure_exclusive"]
+@[never_extract, extern "lean_sarray_ensure_exclusive"]
 def _root_.ByteArray.ensureExclusive (a : ByteArray) : ByteArray := a
 
 /-- `usetUInt64LE` without the exclusivity check. Callers must own `a` exclusively. -/
-@[extern "lean_byte_array_uset_uint64_le_unchecked"]
+@[never_extract, extern "lean_byte_array_uset_uint64_le_unchecked"]
 def _root_.ByteArray.usetUInt64LEUnchecked (a : ByteArray) (i : USize) (v : UInt64)
     (h : i.toNat + 8 ≤ a.size) : ByteArray :=
   a.usetUInt64LE i v h
