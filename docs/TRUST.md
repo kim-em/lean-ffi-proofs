@@ -247,6 +247,9 @@ file, and to the definitions it lists, wait for the human
   markClosure
   markStart
   markSetCheck
+  # a hypothesis of GlobalDomains.lean's general fresh-then-drop lemmas,
+  # part of no domain
+  ReachClosed
   # anonymous instances: decisions carry their proofs (the three that
   # trusted definitions compute with are named in their rows, which take
   # precedence over these patterns); Local is proved
