@@ -442,7 +442,8 @@ theorem markWrites_of_B {P : Int → Bool} {f : Int → Int} {V : AllocView} {rd
   subst hM
   exact ⟨rd', markSet_of_check h.1, hw⟩
 
-/-- A marking `markStepB` accepts is `lean_mark_mt`'s, by `MarkMt`. -/
+/-- A marking of the list `markClosure` computes (`hM`) that `markStepB`
+accepts is `lean_mark_mt`'s, by `MarkMt`. -/
 theorem markMt_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M : List Nat}
     (hM : M = markClosure isUnshared V.heap fuel (markStart isUnshared V.heap a))
     (h : markStepB isUnshared V.heap M = true) :
@@ -450,7 +451,8 @@ theorem markMt_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M : List N
   obtain ⟨rd', hS, hw⟩ := markWrites_of_B (f := markMtRc) (rd := rd) hM h
   exact ⟨rd', M, hS, hw⟩
 
-/-- A marking `markStepB` accepts is `lean_mark_persistent`'s, by
+/-- A marking of the list `markClosure` computes (`hM`) that `markStepB`
+accepts is `lean_mark_persistent`'s, by
 `MarkPersistent`. -/
 theorem markPersistent_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M : List Nat}
     (hM : M = markClosure hasRc V.heap fuel (markStart hasRc V.heap a))
@@ -708,7 +710,13 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       -- without moving references, so it is no `RCBalanced` step.
       let P := if st matches .markPer _ then hasRc else isUnshared
       unless markStepB P H ps.marked do
-        errs := errs ++ [s!"prop: {what}: the marked list {ps.marked} is not a MarkSet"]
+        errs := errs ++ [s!"prop: {what}: the marked list {ps.marked} fails markStepB (duplicated, not closed, or counts overlapping)"]
+      -- a marking writes counts only: every object, its count aside, as
+      -- it was
+      for (i, p) in live do
+        let same := (H' (nodeAddr i)).any fun p' =>
+          decide (({ p'.1 with rc := 0 }, p'.2) = (({ p.1 with rc := 0 }, p.2) : Obj))
+        unless same do errs := errs ++ [s!"prop: {what}: node {i} changed beyond its count"]
       unless rcSoundMTB H S extF && rcSoundMTB H' S' (arrFn n ext') do
         errs := errs ++ [s!"prop: {what}: the heap before or after is not RCSoundMT"]
       if ps.marked.length > 1 then cov := { cov with markWalks := cov.markWalks + 1 }
@@ -873,6 +881,18 @@ def runWitness (m w : Mutation) : List String :=
   (runWitness w w).any fun e => (e.splitOn (witness w).2.2).length > 1
 -- `mark-extra`'s witness fails the marked-set comparison only
 #guard (runWitness .markExtra .markExtra).length == 1
+
+/-- A heap where `lean_mark_mt` must stop at a multi-threaded child with
+an unshared grandchild behind it (outside the generator's heaps, whose
+shared objects' children are shared or persistent). -/
+def stopCase : Case := mkCase [1, -2, 1] [[1], [2], []] [1, 0, 0]
+
+-- both sides mark the root alone, and agree
+#guard (pStep .none 3 ((List.range 3).zip stopCase.objs.toList) (.markMt 0)).toOption.map
+  (·.marked) == some [nodeAddr 0]
+#guard leanMarks (stopCase.objs.map fun o => some (Int32.ofInt o.1.rc)) stopCase.children
+  RCModel.isUnshared 0 == [0]
+#guard ((runCaseWith .none stopCase (some [.markMt 0]) 0 {}).run' 1).2.isEmpty
 
 /-- Run `cases` cases from `seed`; the coverage and the first errors. -/
 def runAll (m : Mutation) (seed : UInt64) (cases : Nat) : Coverage × List String := Id.run do
