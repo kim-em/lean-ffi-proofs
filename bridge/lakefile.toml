@@ -19,3 +19,8 @@ relaxedAutoImplicit = false
 
 [[lean_lib]]
 name = "LffiBridge"
+
+[[lean_lib]]
+name = "Scratch"
+srcDir = "scratch"
+roots = ["LeanHUnit"]
