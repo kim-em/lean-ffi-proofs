@@ -3,8 +3,12 @@
 Status: Draft. Kim opens it on leanprover/lean4 once milestone 3 has the
 proof that motivates it.
 
-Everything below is against the pinned toolchain, v4.37.0
-(`include/lean/lean.h`, lines 380-433 and 714-805).
+Everything below is against the pinned toolchain, v4.38.0-rc1
+(`include/lean/lean.h`, lines 393-442 and 721-819, and Lean's sources at
+the tag `v4.38.0-rc1`). The RC code of these ranges is unchanged from
+v4.37.0, only moved; what v4.38.0-rc1 adds that matters here is the
+exclusivity-check hoisting in `ByteArray` updates (see *Codegen
+comparison*), which this patch defeats.
 
 ## Motivation
 
@@ -105,24 +109,64 @@ about the atomic cast stated below), and the theorem applies.
   the object. lean-c-ffi-proofs' C proofs use the C11 header, and the C
   semantics they are proved in must support that assumption.
 
-After the patch, every access to `m_rc` in `lean.h` is atomic. That
-includes header initialisation (`lean_set_st_header`,
-`lean_set_non_heap_header`), which goes through `lean_internal_set_rc`.
-v4.37.0's `src/runtime/object.cpp` accesses `m_rc` only through these
-helpers and `lean_get_rc_mt_addr`. The one exception is the deletion
-worklist (`set_next`/`get_next`, `memcpy` over the header), which only
-touches dead objects owned by the freeing thread. The upstream PR should
-re-check the rest of `src/runtime`.
+After the patch, every access to `m_rc` that `lean.h` executes is
+atomic, header initialisation (`lean_set_st_header`,
+`lean_set_non_heap_header`) included, which goes through
+`lean_internal_set_rc`. There is one exception, and it is not a race. It
+is new in
+v4.38.0-rc1: `lean_sarray_ensure_exclusive` (lean.h:1297) ends with
+`LEAN_ASSUME(r->m_rc == 1)` on the copy `lean_copy_sarray_nonlinear` has
+just returned. Under Clang `__builtin_assume` does not evaluate its
+argument; under GCC `LEAN_ASSUME` is `if (!(x)) __builtin_unreachable()`,
+a plain read. Either way `r` is a fresh object no other thread can
+reach yet, so a plain read of it is ordered before any other thread's
+access and is not a data race. The patch leaves it alone: as an atomic
+load it would be a side effect, which `__builtin_assume` ignores (with
+a `-Wassume` warning). With the patch the assumption no longer has an
+effect anyway (see *Codegen comparison*).
+
+In `src/runtime` at v4.38.0-rc1:
+
+- `object.cpp` accesses `m_rc` only through these helpers and
+  `lean_get_rc_mt_addr`. The one exception is the deletion worklist
+  (`set_next`/`get_next`, `memcpy` over the header), which only touches
+  dead objects owned by the freeing thread. Its helper calls change with
+  the patch: `dec` (object.cpp:340, the child decrement of
+  `lean_del_core`), `lean_dec_ref_cold`, `lean_inc_ref_huge_n`,
+  `is_unshared`, `lean_mark_mt` and `lean_mark_persistent` all read the
+  count through `lean_internal_get_rc`, so the runtime has to be rebuilt
+  with the patched header. `dec` reads the count twice, as
+  `lean_dec_ref` did: today the compiler can merge the two plain reads
+  into one load, and with the patch they are two relaxed loads, unless
+  `dec` gets the same read-once rewrite. The patch does not include
+  that rewrite; the upstream PR should.
+- `sharecommon.cpp` also goes through the helpers.
+- `compact.cpp:259` (`object_compactor::copy_object`) copies an object
+  into the compacted region with `memcpy(mem, o, sz)`, which reads the
+  source object's `m_rc` non-atomically before `lean_set_non_heap_header`
+  overwrites the copy's. That is a race if another thread holds `o` and
+  adjusts its count at the same time. The upstream PR should either
+  start the copy after the header or say why the compactor never runs
+  concurrently with other holders.
+- Every other header write (`io.cpp`, `sharecommon.cpp`, `compact.cpp`)
+  initialises a fresh object through `lean_set_st_header` or
+  `lean_set_non_heap_header`.
 
 ## The patch
 
-Against v4.37.0's `src/include/lean/lean.h` (generated with `diff -u` of
-the toolchain's `include/lean/lean.h` and an edited copy).
+Against v4.38.0-rc1's `src/include/lean/lean.h` (generated with
+`diff -u` of the toolchain's `include/lean/lean.h` and an edited copy).
+The hunks are the v4.37.0 draft's, at the new line numbers; `patch`
+applies the v4.37.0 version with offsets and no fuzz.
+The patch leaves the multi-threaded read-modify-writes and their
+orderings alone (the relaxed `fetch_sub` of `lean_inc_ref_n`, the
+`acq_rel` `fetch_add` of `lean_dec_ref_cold`). On a multi-threaded
+object the only change is the load that picks the path.
 
 ```diff
 --- a/src/include/lean/lean.h
 +++ b/src/include/lean/lean.h
-@@ -388,8 +388,10 @@
+@@ -397,8 +397,10 @@
  #else
      return atomic_load_explicit((_Atomic(int)*)(&(o)->m_rc), memory_order_seq_cst);
  #endif
@@ -134,7 +178,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
  #endif
  }
  
-@@ -400,8 +402,10 @@
+@@ -409,8 +411,10 @@
  #else
      atomic_store_explicit((_Atomic(int)*)(&(o)->m_rc), rc, memory_order_seq_cst);
  #endif
@@ -146,7 +190,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
  #endif
  }
  
-@@ -417,7 +421,9 @@
+@@ -426,7 +430,9 @@
      // deterministically into the negative "sticky" range instead of being undefined behavior.
      // The wrapped value is detected and frozen in `lean_inc_ref_n`, which keeps `add` small enough
      // for the wrap to land inside the sticky range (see `LEAN_RC_INC_MAX`).
@@ -157,7 +201,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
  #endif
  }
  
-@@ -429,7 +435,8 @@
+@@ -438,7 +444,8 @@
      atomic_fetch_sub_explicit((_Atomic(int)*)(&(o)->m_rc), sub, memory_order_seq_cst);
  #endif
  #else
@@ -167,7 +211,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
  #endif
  }
  
-@@ -720,9 +727,13 @@
+@@ -728,9 +735,13 @@
          lean_inc_ref_huge_n(o, n);
          return;
      }
@@ -184,7 +228,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
  #ifdef __cplusplus
          std::atomic_fetch_sub_explicit(lean_get_rc_mt_addr(o), n, std::memory_order_relaxed);
  #else
-@@ -739,9 +750,11 @@
+@@ -747,9 +758,11 @@
  
  // sync with tests/verif/Verif/runtime/RC.lean (`decRef`)
  static inline LEAN_ALWAYS_INLINE void lean_dec_ref(lean_object * o) {
@@ -199,7 +243,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
          lean_dec_ref_cold(o);
      }
  }
-@@ -781,11 +794,8 @@
+@@ -788,11 +801,8 @@
  static inline lean_external_object * lean_to_external(lean_object * o) { assert(lean_is_external(o)); return (lean_external_object*)(o); }
  
  static inline bool lean_is_exclusive(lean_object * o) {
@@ -213,7 +257,7 @@ the toolchain's `include/lean/lean.h` and an edited copy).
  }
  
  static inline uint8_t lean_is_exclusive_obj(lean_object * o) {
-@@ -797,11 +807,8 @@
+@@ -811,11 +821,8 @@
  }
  
  static inline bool lean_is_shared(lean_object * o) {
@@ -230,7 +274,8 @@ the toolchain's `include/lean/lean.h` and an edited copy).
 ```
 
 The patched header compiles without warnings as C11 (`-Wall -Wextra`),
-as C++11 and C++20, and with `-fsanitize=thread` in C and C++.
+as C++11 and C++20, and with `-fsanitize=thread` in C and C++ (checked
+with the host's GCC 11.5 and clang 15.0.7).
 
 ## Codegen comparison
 
@@ -244,31 +289,54 @@ void f_inc_n(lean_object *o) { lean_inc_ref_n(o, 5); }
 void f_inc_n_var(lean_object *o, size_t n) { lean_inc_ref_n(o, n); }
 bool f_excl(lean_object *o) { return lean_is_exclusive(o); }
 bool f_shared(lean_object *o) { return lean_is_shared(o); }
+void f_dec_known(lean_object *o) { lean_dec_ref_known(o, 2); }
+```
+
+and `loop.c`, the loop shape that v4.38.0-rc1's comments on
+`LEAN_ASSUME` and `lean_unaligned_uint64` (lean.h:1301 and 1385-1390) are
+written for:
+
+```c
+#include <lean/lean.h>
+lean_object *f_fill64(lean_object *a, size_t n, uint64_t v) {
+  for (size_t i = 0; i < n; i++) a = lean_byte_array_uset_uint64_le(a, 8*i, v + i);
+  return a;
+}
+lean_object *f_fill8(lean_object *a, size_t n) {
+  for (size_t i = 0; i < n; i++) a = lean_byte_array_uset(a, i, (uint8_t)i);
+  return a;
+}
 ```
 
 This uses the toolchain's own clang (23.1.3, the compiler `leanc` uses)
 and its bundled compiler headers. In C mode `lean.h` needs no libc
 headers. `orig/lean` holds a copy of the toolchain's `include/lean`, and
-`patched/lean` holds the same copy with the patch applied:
+`patched/lean` holds the same copy with the patch applied. `-DNDEBUG`
+is how Lake's release builds and Lean's own build compile C; without
+it, the only extra differences are the line numbers passed to
+`__assert_fail`.
 
 ```sh
-T=~/.elan/toolchains/leanprover--lean4---v4.37.0
+T=~/.elan/toolchains/leanprover--lean4---v4.38.0-rc1
 for tgt in x86_64-linux-gnu aarch64-linux-gnu; do
-  for d in orig patched; do
-    $T/bin/clang --target=$tgt -O3 -S -nostdinc -isystem $T/include/clang \
-      -I $d t.c -o $d.$tgt.s
+  for f in t loop; do
+    for d in orig patched; do
+      $T/bin/clang --target=$tgt -O3 -DNDEBUG -S -nostdinc -isystem $T/include/clang \
+        -I $d $f.c -o $d.$f.$tgt.s
+    done
+    diff orig.$f.$tgt.s patched.$f.$tgt.s   # after stripping directives and comments
   done
-  diff orig.$tgt.s patched.$tgt.s   # after stripping directives and comments
 done
 ```
 
-The same comparison was repeated with the host's clang 15.0.7 (x86-64,
-C and `clang++ -std=c++20`) and GCC 11.5 (x86-64). Each compiler
-showed the same pattern: identical, except for the extra `mov` in
-`lean_is_exclusive` and `lean_is_shared`.
+The same comparison was repeated with the host's clang 15.0.7 and GCC
+11.5 (x86-64, C). Each compiler showed the same pattern for `t.c`:
+identical, except for the extra `mov` in `lean_is_exclusive` and
+`lean_is_shared` and the reload in `lean_dec_ref_known`. For `loop.c`,
+see the last item below.
 
-**AArch64: identical.** All six functions produce the same
-instructions. For example, `lean_dec_ref`:
+**AArch64: identical for the first six functions.** For example,
+`lean_dec_ref`:
 
 ```
 ldr  w8, [x0]
@@ -312,8 +380,64 @@ sete  %al                 cmpl  $1, %eax
 
 `lean_is_shared` is the same, with `$2` and `setge`. The work is
 unchanged: one load, one compare. A `cmp` with a memory operand already
-decodes to a load and a compare, so the cost should be a few bytes of
-code and nothing measurable. The benchmark should confirm this.
+decodes to a load and a compare, so the cost is a few bytes of code.
+
+**Both targets: a reload in `lean_dec_ref_known`.** It tests
+`lean_is_exclusive(o)` and, when that fails, calls `lean_dec_ref(o)`.
+The original's two plain reads merge into one; the patch's two relaxed
+loads do not, so the shared path loads the count twice (on AArch64 an
+extra `ldr`, on x86-64 a `movl`/`cmpl` pair where the original reused
+the flags of the first compare). The patch could read the count once
+here too, by testing `rc == 1` and then `rc > 1` on the same value; it
+does not yet.
+
+**Both targets: the exclusivity check is no longer hoisted out of
+`ByteArray` update loops. This is a real cost.** v4.38.0-rc1 added
+`LEAN_ASSUME(r->m_rc == 1)` to `lean_sarray_ensure_exclusive` and the
+`lean_unaligned_uint64` store type to `lean_byte_array_uset_uint64_le`
+so that, in a loop of updates, the compiler can check `m_rc` once and
+run the rest of the loop without it. Nothing stops it reusing a plain
+load: no store in the loop can change `m_rc`. A relaxed atomic load is
+different: another thread may legally store to the location between
+iterations, and neither LLVM nor GCC merges or hoists atomic loads even
+when the C11 model would allow it. So with the patch every iteration
+loads and tests the count again. `f_fill64` on x86-64 with clang 23:
+
+```
+orig: one check, then a check-free loop      patched: a check in every iteration
+  cmpl  $1, (%rax)                          .LBB0_3:
+  je    .LBB0_3                               movl  (%rax), %ecx      # m_rc
+  ...   # call lean_copy_sarray_nonlinear     cmpl  $1, %ecx
+.LBB0_3:                                      je    .LBB0_4
+  movq  %rdx, 24(%rax)                        ...   # call lean_copy_sarray_nonlinear
+  ...                                       .LBB0_4:
+.LBB0_5:                                      leaq  (%rbx,%r15), %rcx
+  leaq  (%rdx,%rcx), %rdi                     movq  %rcx, 24(%rax,%r15,8)
+  movq  %rdi, 32(%rax,%rcx,8)                 incq  %r15
+  incq  %rcx                                  cmpq  %r15, %r14
+  cmpq  %rcx, %rsi                            jne   .LBB0_3
+  jne   .LBB0_5
+```
+
+AArch64 (clang 23) and clang 15 behave the same way. GCC 11 goes
+further with the original header: it hoists the check and vectorises
+the store loop with SSE2; with the patch it emits the same scalar loop
+with a check per iteration. Clang 23 also vectorises the original's
+loop in the compiled Lean `bytes` benchmark below (its `l_fill64` and
+boxed wrapper), and cannot vectorise the patched one.
+The Lean loop that matters is the digit loop of the
+new Lean-implemented big numbers (`Init.Data.Nat.Big`, for example
+`BigNat.addLoop`, whose `BigNat.set` is `usetUInt64LE`). Compiled
+against the original header, its loop body has no load of `m_rc`;
+against the patched one it has a load, a compare and a branch per digit
+(measured below).
+
+Ways to keep the hoisting, none of them tried here: an unchecked
+`uset` variant that the digit loops call after one exclusivity check
+before the loop (a change to `Init.Data.Nat.Big`, not to `lean.h`); or
+the Lean compiler hoisting `lean_is_exclusive` out of loops itself.
+Making `lean_is_exclusive` a plain read again is not one of them: it is
+called on multi-threaded objects, whose counts other threads update.
 
 **Why not an RMW for the single-threaded path.** Here the same relaxed
 increment of an `int *` is written both ways, in a standalone file
@@ -329,16 +453,128 @@ AArch64 -mno-outline-    ldxr; add; stxr; cbnz loop     ldr; add; str
   atomics
 ```
 
-## Benchmark plan
+## Benchmarks
 
-Not run here; the commands are for a human on a quiet machine. Use the
-same commit with and without the patch, and the same compiler and flags.
-The test and bench targets are the ones `tests/README.md` documents at
-v4.37.0.
+### What was run here, and what it does not cover
+
+The benchmark the plan below describes (two full Lean builds, then
+`stage2`, the test suite and the bench suite on each) was not run. It
+needs the runtime and every Lean library rebuilt against each header,
+and three timed `stage2` builds per tree at `-j$(nproc)`, which is not
+something to do on a shared host. What was run instead takes the
+generated C of Lean programs and the inline RC paths, and compiles them
+against each header:
+
+- **Lean programs.** Each program is compiled once to C by the pinned
+  toolchain's `lean`, then compiled twice by the toolchain's clang 23
+  with `leanc`'s flags plus `-O3 -DNDEBUG` (as
+  `tests/compile_bench/run_bench.sh` does), once with `-I orig` and once
+  with `-I patched`, and linked by `leanc` against the toolchain's
+  unmodified libraries. So the inline RC code in the programs' own
+  functions is patched, but the runtime (`lean_dec_ref_cold`,
+  `lean_del_core` and its child `dec`, `lean_mark_mt`) and the
+  precompiled `Init`/`Std` code they call (including `Nat` big-number
+  arithmetic) are the original in both builds. The two binaries'
+  objects differ in every program (from 261 to 4059 changed instruction
+  lines), so the comparison is not vacuous.
+  - Seven from `tests/compile_bench` at v4.38.0-rc1, with the arguments
+    their `.init.sh` uses under `TEST_BENCH`: `binarytrees` (21; up to
+    nine tasks, so some objects multi-threaded), `binarytrees.st` (21),
+    `deriv` (10), `rbmap` (2000000), `qsort` (400), `const_fold` (23,
+    `LEAN_STACK_SIZE_KB=4194304`) and `unionfind` (3000000).
+  - Three written for this measurement (sources in the appendix):
+    `bytes`, a proof-indexed `ByteArray.usetUInt64LE` fill loop over
+    64 KiB, 400000 times; `bigadd`, a verbatim copy of
+    `Init.Data.Nat.Big.Basic`'s `addTail`/`addLoop`/`addCore` adding two
+    4096-digit numbers 200000 times, each sum feeding the next; and
+    `mtshare`, 8 dedicated tasks that each turn a 10000-element array of
+    multi-threaded boxed values into a list and drop it (an atomic
+    increment per element inline, an atomic decrement per element in
+    the runtime), on one shared array (500 times each, contended) or on
+    an array per task (2000 times each, uncontended).
+- **Microbenchmark of the inline paths.** `rc_loop.c` (appendix) runs
+  `lean_inc_ref(o); lean_dec_ref(o);` in a loop, with a compiler
+  barrier after each call so that the original header's plain path
+  cannot cancel the pair. A driver runs it on T threads: each on its
+  own single-threaded object (`st`), its own multi-threaded object
+  (`mt`, uncontended atomics), or one multi-threaded object shared by
+  all (`shared`). Its loop compiles to **byte-identical objects** with
+  the two headers, as the codegen comparison predicts, so its rows are a
+  control: they show this host's noise, not the patch.
+
+Every run alternates which build goes first; 7 runs of each benchmark
+with each header. Wall time and user+system CPU are for the whole
+process (the micro rows report the driver's own ns per inc+dec pair).
+
+**Hardware and conditions.** AMD EPYC 9R14 (Zen 4), 2 sockets of 96
+cores, one thread per core, 2 NUMA nodes, 1 MiB L2 per core, a KVM guest
+running Amazon Linux 2023 (kernel 6.12). The host was shared with other
+jobs: the load average was 100-107 throughout (on 192 cores). Runs were
+under `nice`, in a 32 GiB memory-capped scope, with
+`LEAN_NUM_THREADS=8`, not pinned to cores. Treat differences of a few
+percent as noise: the byte-identical `micro-shared-16` row moved by
+15%.
+
+| Benchmark | Metric | original median [min, max] | patched median [min, max] | change |
+|---|---|---|---|---|
+| `binarytrees` 21 | wall s | 1.198 [1.047, 1.270] | 1.186 [0.946, 1.232] | -1.0% (noise) |
+| `binarytrees` 21 | CPU s | 4.527 [4.306, 5.050] | 4.470 [4.037, 4.842] | -1.3% (noise) |
+| `binarytrees.st` 21 | wall s | 3.904 [3.762, 4.180] | 3.904 [3.717, 4.148] | 0.0% |
+| `deriv` 10 | wall s | 1.050 [0.878, 1.289] | 0.993 [0.859, 1.198] | -5.4% (noise) |
+| `rbmap` 2000000 | wall s | 0.691 [0.655, 0.780] | 0.701 [0.676, 0.745] | +1.3% (noise) |
+| `qsort` 400 | wall s | 1.721 [1.644, 1.787] | 1.716 [1.680, 1.794] | -0.3% (noise) |
+| `const_fold` 23 | wall s | 1.751 [1.624, 2.027] | 1.724 [1.601, 2.202] | -1.6% (noise) |
+| `unionfind` 3000000 | wall s | 1.730 [1.636, 2.167] | 1.739 [1.625, 1.936] | +0.6% (noise) |
+| `bytes` 400000 | wall s | 0.463 [0.460, 0.537] | 1.308 [1.271, 1.430] | **+182%** |
+| `bigadd` 200000 | wall s | 0.745 [0.715, 0.857] | 0.876 [0.837, 0.918] | **+18%** |
+| `mtshare` shared, 8 tasks | wall s | 0.757 [0.525, 0.845] | 0.721 [0.651, 0.797] | -4.8% (noise) |
+| `mtshare` shared, 8 tasks | CPU s | 5.578 [3.950, 6.586] | 5.525 [4.857, 6.101] | -0.9% (noise) |
+| `mtshare` private, 8 tasks | wall s | 0.297 [0.253, 0.379] | 0.289 [0.267, 0.357] | -2.5% (noise) |
+| `mtshare` private, 8 tasks | CPU s | 2.091 [1.872, 2.436] | 2.066 [1.870, 2.389] | -1.2% (noise) |
+| micro `st`, 1 thread (control) | ns/pair | 0.558 [0.542, 0.580] | 0.559 [0.543, 0.628] | identical code |
+| micro `mt`, 1 thread (control) | ns/pair | 4.278 [4.162, 4.960] | 4.378 [4.179, 4.784] | identical code |
+| micro `mt`, 16 threads (control) | ns/pair | 4.468 [4.199, 5.275] | 4.533 [4.187, 5.161] | identical code |
+| micro `shared`, 8 threads (control) | ns/pair | 85.7 [68.5, 122.8] | 89.9 [71.8, 121.9] | identical code |
+| micro `shared`, 16 threads (control) | ns/pair | 204.1 [170.1, 226.8] | 235.8 [176.1, 263.9] | identical code |
+
+The single-threaded programs' CPU times match their wall times to
+within 1%, and are omitted.
+
+What the numbers show:
+
+- On the seven standard programs, and on the multi-threaded RC traffic
+  of `mtshare`, no difference stands out from this host's noise. That
+  is what the codegen comparison predicts: on the paths they exercise
+  the code is the same or one `mov` longer.
+- `ByteArray` update loops are slower, because the exclusivity check
+  is no longer hoisted. The pure fill loop is 2.8x slower (here the
+  original is also vectorised); the big-number digit-addition loop,
+  which is what v4.38.0-rc1's hoisting was added for, is 18% slower,
+  including its allocation of the result.
+
+What they do not show:
+
+- Anything about the runtime or the libraries rebuilt with the patch:
+  `lean_dec_ref_cold`, `lean_del_core` and `Init`'s big-number code
+  were the toolchain's in both builds. In particular `Nat` arithmetic
+  on big numbers in a real program calls `Init`'s precompiled digit
+  loops, which would pay the `bigadd` cost once `Init` is rebuilt; that
+  is inferred from `bigadd`, not measured.
+- AArch64, or any compiler other than clang 23, except as codegen.
+- Elaboration-heavy workloads (`stage2`, the test suite), which are
+  what the full plan measures.
+- Small effects: a difference of a few percent is below what this
+  shared host resolves.
+
+### Full benchmark plan (not run)
+
+For a human on a quiet machine. Use the same commit with and without
+the patch, and the same compiler and flags. The test and bench targets
+are the ones `tests/README.md` documents at v4.38.0-rc1.
 
 ```sh
-git clone https://github.com/leanprover/lean4 && cd lean4 && git checkout v4.37.0
-git worktree add ../lean4-relaxed v4.37.0
+git clone https://github.com/leanprover/lean4 && cd lean4 && git checkout v4.38.0-rc1
+git worktree add ../lean4-relaxed v4.38.0-rc1
 git -C ../lean4-relaxed apply /path/to/relaxed-rc.patch
 for tree in . ../lean4-relaxed; do
   (cd $tree && cmake --preset release && make -C build/release -j"$(nproc)" stage1)
@@ -372,16 +608,184 @@ size build/release/stage1/lib/lean/libleanshared.so \
 ```
 
 The maintainers' PR benchmark runner can replace the local runs of steps
-1 and 3 once the PR is open.
+1 and 3 once the PR is open. Add a big-number benchmark (for example
+`Nat` multiplication and addition of numbers of a few thousand digits)
+to whatever is run: it is where the measurements above predict a cost.
 
-| Measurement | v4.37.0 | patched | change |
+| Measurement | v4.38.0-rc1 | patched | change |
 |---|---|---|---|
-| `stage2` build, wall (median of 3) | TODO | TODO | TODO |
-| `stage2` build, user CPU (median of 3) | TODO | TODO | TODO |
-| `make test`, wall | TODO | TODO | TODO |
-| `make bench`, per-benchmark (`measurements.jsonl`) | TODO | TODO | TODO |
-| `libleanshared.so` text size | TODO | TODO | TODO |
+| `stage2` build, wall (median of 3) | not run | not run | |
+| `stage2` build, user CPU (median of 3) | not run | not run | |
+| `make test`, wall | not run | not run | |
+| `make bench`, per-benchmark (`measurements.jsonl`) | not run | not run | |
+| `libleanshared.so` text size | not run | not run | |
 
-Expectation: no change on AArch64, where the code is identical. On x86-64
-the only difference is in code that inlines `lean_is_exclusive` or
-`lean_is_shared`, and it should be within noise.
+Expectation: within noise, except for code dominated by `ByteArray`
+update loops, the big-number digit loops above all, which the
+measurements above put at about 18% slower for addition and more for
+loops simple enough to vectorise. The draft should not go upstream
+claiming "no measurable cost" unless the digit loops are changed to
+keep the check out of the loop (see *Codegen comparison*).
+
+## Appendix: benchmark sources
+
+`bytes.lean`:
+
+```lean
+/-! Fills a `ByteArray` in place with `usetUInt64LE` in a `USize`-indexed loop whose bounds come from
+proofs, the shape of `Init.Data.Nat.Big`'s limb loops (`BigNat.set`), and whose exclusivity check
+v4.38.0-rc1's `lean.h` lets the C compiler hoist (`LEAN_ASSUME` in `lean_sarray_ensure_exclusive`,
+`lean_unaligned_uint64`). -/
+
+theorem size_uset64 (b : ByteArray) (i : USize) (v : UInt64) (h) :
+    (b.usetUInt64LE i v h).size = b.size := by
+  simp [ByteArray.usetUInt64LE]
+
+theorem ok {a : ByteArray} {n i : USize} (hn : n.toNat * 8 ≤ a.size) (hn2 : n.toNat * 8 < USize.size)
+    (hi : i < n) : (8 * i).toNat + 8 ≤ a.size := by
+  have hi' : i.toNat < n.toNat := hi
+  have h8 : (8 : USize).toNat = 8 := by
+    rcases System.Platform.numBits_eq with h | h <;> simp [USize.toNat_ofNat, h]
+  have hs : USize.size = 2 ^ System.Platform.numBits := USize.size_eq_two_pow
+  rw [USize.toNat_mul, h8, Nat.mod_eq_of_lt (by omega)]; omega
+
+partial def fill64 (a : ByteArray) (n : USize) (hn : n.toNat * 8 ≤ a.size)
+    (hn2 : n.toNat * 8 < USize.size) (i : USize) (v : UInt64) : ByteArray :=
+  if hi : i < n then
+    fill64 (a.usetUInt64LE (8 * i) (v + i.toUInt64) (ok hn hn2 hi)) n
+      (by rw [size_uset64]; exact hn) hn2 (i + 1) v
+  else a
+
+def words : Nat := 1 <<< 13            -- 64 KiB: fits in L2, so the loop, not memory, is measured
+
+def main (xs : List String) : IO Unit := do
+  let reps := xs.head!.toNat!
+  let mut a := ByteArray.mk (Array.replicate (8 * words) 0)
+  let mut acc : UInt64 := 0
+  for r in [0:reps] do
+    let n := words.toUSize
+    if h : n.toNat * 8 ≤ a.size ∧ n.toNat * 8 < USize.size then
+      a := fill64 a n h.1 h.2 0 r.toUInt64
+    acc := acc + a[0]!.toUInt64 + a[8 * words - 1]!.toUInt64
+  IO.println acc
+```
+
+`bigadd.lean`:
+
+```lean
+/-! The limb-addition loop of v4.38.0-rc1's `Init.Data.Nat.Big.Basic` (`addTail`, `addLoop`,
+`addCore`, copied verbatim apart from the namespace), compiled here so that its inlined
+`BigNat.set` (`lean_byte_array_uset_uint64_le`) is built against the header under test.
+`Nat` addition on big numbers calls the copy precompiled into the toolchain's `libInit`, which this
+benchmark does not use. -/
+open Lean.Runtime.Big Lean.Runtime.Big.BigNat
+
+namespace Bench
+
+def addTail (a : BigNat) (la i : USize) (hla : la.toNat = a.n) (k : UInt64) (c : BigNat)
+    (hc : a.n < c.n) (hi : i.toNat ≤ la.toNat) : BigNat :=
+  if h : i < la then
+    have hi' := USize.lt_iff_toNat_lt.mp h
+    let p := addc (a.get i (by omega)) 0 k
+    addTail a la (i+1) hla p.2 (c.set i (by omega) p.1) (by simp; omega)
+      (by rw [toNat_succ_of_lt h]; omega)
+  else c.set i (by have := not_lt_toNat h; omega) k
+termination_by la.toNat - i.toNat
+decreasing_by rw [toNat_succ_of_lt h]; omega
+
+def addLoop (a b : BigNat) (la lb i : USize) (hla : la.toNat = a.n) (hlb : lb.toNat = b.n)
+    (hab : b.n ≤ a.n) (k : UInt64) (c : BigNat) (hc : a.n < c.n) (hi : i.toNat ≤ lb.toNat) : BigNat :=
+  if h : i < lb then
+    have hi' := USize.lt_iff_toNat_lt.mp h
+    let p := addc (a.get i (by omega)) (b.get i (by omega)) k
+    addLoop a b la lb (i+1) hla hlb hab p.2 (c.set i (by omega) p.1)
+      (by simp; omega) (by rw [toNat_succ_of_lt h]; omega)
+  else addTail a la i hla k c hc (by have := not_lt_toNat h; omega)
+termination_by lb.toNat - i.toNat
+decreasing_by rw [toNat_succ_of_lt h]; omega
+
+def addCore (a b : BigNat) (hab : b.n ≤ a.n) (h : (a.n + 1) * 8 ≤ maxBytes) : BigNat :=
+  addLoop a b a.usize b.usize 0 (usize_toNat a) (usize_toNat b) hab 0
+    (zeros (a.usize + 1) (by rw [usize_succ_toNat]; exact h))
+    (by rw [n_zeros, usize_succ_toNat]; omega) (by simp)
+
+/-- Digits `seed * (i + 1)`, written with the same `set`. -/
+partial def fillLoop (a : BigNat) (i : USize) (seed : UInt64) : BigNat :=
+  if h : i.toNat < a.n then fillLoop (a.set i h (seed * (i.toUInt64 + 1))) (i + 1) seed else a
+
+end Bench
+
+def digits : Nat := 4096   -- 32 KiB per operand
+
+/-- `reps` additions, each feeding the next (its low `k` digits), so none can be hoisted. -/
+partial def go (a b : BigNat) (k : USize) (reps : Nat) (acc : UInt64) : UInt64 :=
+  if reps = 0 then acc else
+  if hab : b.n ≤ a.n then
+    if h2 : (a.n + 1) * 8 ≤ maxBytes then
+      let c := Bench.addCore a b hab h2
+      if hk : k.toNat ≤ c.n then go (c.take k hk) b k (reps - 1) (acc + c.bytes[8 * (reps % digits)]!.toUInt64)
+      else acc
+    else acc
+  else acc
+
+def main (xs : List String) : IO Unit := do
+  let reps := xs.head!.toNat!
+  let k := digits.toUSize
+  if h : k.toNat * 8 ≤ maxBytes then
+    let a := Bench.fillLoop (zeros k h) 0 0x9e3779b97f4a7c15
+    let b := Bench.fillLoop (zeros k h) 0 0xc2b2ae3d27d4eb4f
+    IO.println (go a b k reps 0)
+```
+
+`mtshare.lean`:
+
+```lean
+/-! Multi-threaded RC traffic: `T` tasks share one array of boxed values, so the array and its
+elements are marked multi-threaded when the closures are spawned. Each task repeatedly copies
+the elements into a fresh list (an atomic increment per element) and drops it (an atomic
+decrement per element through `lean_dec_ref_cold`). With `shared = false` each task gets its own
+array, also multi-threaded, so the atomics are uncontended. -/
+
+structure Box where
+  val : Nat
+  tag : String
+
+def collect (a : Array Box) : List Box := a.foldr (· :: ·) []
+
+partial def work (a : Array Box) (reps : Nat) (acc : Nat) : Nat :=
+  if reps = 0 then acc
+  else
+    let l := collect a
+    work a (reps - 1) (acc + (l.headD ⟨0, ""⟩).val + l.length)
+
+def mkArr (k n : Nat) : Array Box := (Array.range n).map fun i => ⟨i + k, toString i⟩
+
+def main (xs : List String) : IO Unit := do
+  let [t, n, reps, mode] := xs | throw (.userError "usage: T N REPS shared|private")
+  let (t, n, reps) := (t.toNat!, n.toNat!, reps.toNat!)
+  let shared := mkArr 0 n
+  let tasks := (List.range t).map fun k =>
+    let a := if mode == "shared" then shared else mkArr (k + 1) n
+    Task.spawn (prio := .dedicated) fun _ => work a reps 0
+  IO.println (tasks.foldl (fun acc tk => acc + tk.get) 0)
+```
+
+`rc_loop.c`, compiled with the toolchain's clang as above; the driver
+(`rc_micro.c`, host GCC, `-O2 -fPIC`, linked by `leanc`) only starts the
+threads, times them with `CLOCK_MONOTONIC` and checks the final
+counts:
+
+```c
+/* The timed loop, in its own translation unit so that it includes only lean.h and is compiled by
+   the toolchain's clang exactly as leanc compiles generated code. A compiler barrier after each call
+   stops the compiler from cancelling the increment against the decrement (it could on the original
+   header's plain single-threaded path, not on the patched header's atomic accesses). */
+#include <lean/lean.h>
+#define BAR() __asm__ __volatile__("" ::: "memory")
+void rc_loop(lean_object *o, long iters) {
+  for (long i = 0; i < iters; i++) {
+    lean_inc_ref(o); BAR();
+    lean_dec_ref(o); BAR();
+  }
+}
+```
