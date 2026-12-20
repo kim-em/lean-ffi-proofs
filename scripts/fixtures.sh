@@ -530,6 +530,21 @@ def wrongshare(l):
     return " ".join(p)
 mutate("gcdwrongshare", "num n gcd 18446744073709551616 340282366920938463463374607431768211456 m", wrongshare,
        lambda l: l.split(" ")[5].endswith(":a0"))
+# the same for gcd(2^64, 3 * 2^64), whose operands have one extent: only
+# the operand's value tells
+mutate("gcdwrongvalue", "num n gcd 18446744073709551616 55340232221128654848 m", wrongshare,
+       lambda l: l.split(" ")[5].endswith(":a0"))
+# the long C numerals' records deleted (the 40-digit prefixes of the
+# other coverage entries do not stand in for them)
+mutate_all("cstrshort", lambda l: l.startswith(("num n cstr ", "num i cstr ")) and len(l.split(" ")[3]) > 1024,
+           lambda l: None)
+mutate_all("decshort", lambda l: l.startswith("num n bdec ") and len(l.split(" ")[3]) > 1024, lambda l: None)
+# both slots of gcd(2^64, 2^128) at one address with the same counts
+def alias(l):
+    p = l.split(" "); o = [x.split(".") for x in p[6].split(",")]
+    o[1][1:] = o[0][1:]; p[6] = ",".join(".".join(x) for x in o); return " ".join(p)
+mutate("gcdaliasvalue", "num n gcd 18446744073709551616 340282366920938463463374607431768211456 m", alias,
+       lambda l: l.split(" ")[5].endswith(":a0"))
 # an owned cached read of a multi-threaded thunk without its increment
 mutate("thunkmtinc", "thunkmt ", field(7, lambda p: "-1"))
 mutate("thunkinsidefreed", "thunk g thr 1 2 ", field(14, lambda p: "0.0.F.h"))
@@ -662,8 +677,9 @@ def imp(l):
 mutate("taskimp", "taskget s 1 ", imp)
 PY
 # (the sticky-band mutations delete or rewrite the records the sticky
-# coverage checks require: coverage is their check)
-coverage_only="numstickysub numstickymod"
+# coverage checks require, and cstrshort and decshort delete the long numerals':
+# coverage is their check)
+coverage_only="numstickysub numstickymod cstrshort decshort"
 for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ensurecap reuse \
     srcbyte srcelem mtelems truncate move numdigit numbool numrc numcap numesz numclaim \
     numalias numnoinc numoprc numcmprc numsticky numzerofree numzeronew numnoops numstickysub numstickymod \
@@ -673,7 +689,8 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
     cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
     thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore \
-    gcdwrongshare thunkmtinc; do
+    gcdwrongshare thunkmtinc gcdwrongvalue cstrshort gcdaliasvalue \
+    decshort; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

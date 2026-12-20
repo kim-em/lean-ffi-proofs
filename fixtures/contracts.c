@@ -751,6 +751,13 @@ static void nums5(void) {
         NUM("n", "gcd", y, x, b, a, lean_nat_gcd(b, a), num_res);
         lean_dec(a); lean_dec(b);
     }
+    /* a shared gcd whose operands have one extent: gcd(2^64, 3 * 2^64) = 2^64 */
+    {
+        const char *x = "18446744073709551616", *y = "55340232221128654848";
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "gcd", x, y, a, b, lean_nat_gcd(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
     /* the inline right shift's word path edge: shifts of 63, 64 and 65 */
     static const char *rs[] = {"63", "64", "65"};
     for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < 3; j++) {
@@ -1093,6 +1100,9 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     printf(" %s.%d.%d.%d.%d.", aplog[0] ? aplog : "-", nlog, r2 == r, kept, t->m_rc);
     if (lean_is_scalar(v)) printf("-"); else printf("%d", v->m_rc);
     printf(" %s", thslots);
+    /* a cache the second get changed: stop (and leak) before another
+       read, which could wait forever on an emptied m_value */
+    if (!kept || r2 != r) { printf(" ?\n"); return; }
     /* an owned read of the forced thunk (lean_thunk_get_own's cached
        path): the value's count after it, then the reference dropped */
     aplog[0] = 0; nlog = 0; logging = 1;
@@ -1185,6 +1195,9 @@ static void thunkmt1(void) {
         !memcmp(th, (unsigned char *)t, 8) && !memcmp(vb, (unsigned char *)v + 4, vn);
     printf(" %d %d", r == v, kept && v->m_rc == vrc);
     frees(addrs, 2);
+    /* a cache the borrowed read changed: stop (and leak) before the
+       owned read, which could wait forever on an emptied m_value */
+    if (r != v || !kept) { printf(" 0 ? 0 -\n"); return; }
     nlog = 0; logging = 1;
     lean_object *r2 = lean_thunk_get_own(t);
     logging = 0;

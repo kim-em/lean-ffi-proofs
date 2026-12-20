@@ -399,6 +399,10 @@ def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8
   if opl.any (fun (_, d, e, b, a) => opl.any fun (_, d', e', b', a') =>
       d == d' && (e, b, a) != (e', b', a')) then
     some s!"{what}: two slots at one address disagree on its extent or counts"
+  -- and on its value: one object cannot hold two inputs
+  else if opl.any (fun (k, d, _) => opl.any fun (k', d', _) =>
+      d == d' && opBytes[k]? != opBytes[k']?) then
+    some s!"{what}: two slots at one address hold different inputs"
   else if small then
     if res == s!"s{String.ofList (Nat.toDigits 16 boxOf)}" then
       (opl.filterMap (checkOpRc what false)).head?
@@ -983,7 +987,9 @@ nothing freed) and `ThunkGetOwn` (`ThunkGet`, then `Inc` of the value:
 def checkThunkMt (trc vrc : Int) (same kept frees same' vrc' kept' frees' : String) :
     Option String :=
   let what := s!"thunkmt {trc} {vrc}"
-  if decide (Unshared trc) || decide (Unshared vrc) then some s!"{what}: not multi-threaded"
+  -- the fixture's live multi-threaded counts (a frozen or persistent
+  -- count would not show the increment)
+  if trc != -1 || vrc != -1 then some s!"{what}: not the fixture's live multi-threaded counts -1"
   else if same != "1" || kept != "1" then some s!"{what}: a borrowed cached read changed the thunk or its value"
   else if frees != "-" || frees' != "-" then some s!"{what}: a cached read freed"
   else if same' != "1" || kept' != "1" then some s!"{what}: an owned cached read changed the thunk"
@@ -1196,9 +1202,21 @@ def coverage (lines : List String) : List String := Id.run do
       "num n succ 9223372036854775807 - m", "num i bneg -2147483648 - m", "num n cstr 007 - s",
       "num i cstr -0 - s1 ", "num n land 5 1 s", "num n lor 5 1 s", "num n lxor 5 1 s",
       "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "thunk g thc -2147418112 1 ", "thunk o thc -2147418112 2 ",
-      "num n shiftr 5 64 ", "num n cstr 7000000000000000000000000000000000000", "num i cstr -7000000000000000000000000000000000000",
-      "num n gcd 110680464442257309696 184467440737095516160 m", "num n gcd 184467440737095516160 110680464442257309696 m", "num n bdec 1000000000000000000000000000000000000000", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
+      "num n shiftr 5 64 ",
+      "num n gcd 110680464442257309696 184467440737095516160 m",
+      "num n gcd 184467440737095516160 110680464442257309696 m", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
+  -- the decimal paths' thresholds, by the inputs themselves: the parser's
+  -- split past 1024 digits (unsigned, and signed after the `-`), the
+  -- formatter's `decimalPows`/`chunksRec` path from 160 limbs
+  let arg (l : String) := ((l.splitOn " ")[3]?).getD ""
+  unless lines.any fun l => l.startsWith "num n cstr " && (arg l).length > 1024 do
+    bad := bad ++ ["no num n cstr record past 1024 digits"]
+  unless lines.any fun l => l.startsWith "num i cstr -" && (arg l).length > 1025 do
+    bad := bad ++ ["no negative num i cstr record past 1024 digits"]
+  unless lines.any fun l => l.startsWith "num n bdec " &&
+      decimalValue (arg l).toUTF8.toList ≥ 2 ^ (64 * 160) do
+    bad := bad ++ ["no num n bdec record of 160 limbs"]
   -- gcds that are their first operand, and their second
   for k in ["a0", "a1"] do
     unless lines.any fun l => l.startsWith "num n gcd " && ((l.splitOn " ")[5]?.any (·.endsWith s!":{k}")) do
