@@ -279,3 +279,16 @@ open ScalarFx
 @[export lean_fx_io_u64] def ioU64 (n : Nat) : IO UInt64 :=
   if n == 0 then throw (.userError "zero") else pure (n.toUInt64 * 3)
 @[export lean_fx_io_noarg] def ioNoArg : IO String := pure "io"
+-- `IO.Error` values (`LeanObjectModel.Repr.IOError`), built by Lean's
+-- code: a constructor with a filename, one with an errno code only
+-- (`resourceBusy`: its tag and field count are no other constructor's
+-- that the builder allocates, so `scripts/fixtures.sh` finds it), a
+-- `userError`, and `unexpectedEof`. And an `IO` action that fails in the
+-- runtime (`lean_io_prim_handle_mk`, through `lean_decode_io_error`).
+@[export lean_fx_io_errs] def ioErrs (n : Nat) : List IO.Error :=
+  [.alreadyExists (some (toString n)) n.toUInt32 "d", .resourceBusy (n.toUInt32 + 1) (toString n),
+   .noFileOrDirectory (toString n) (n.toUInt32 + 2) "d", .userError (toString n), .unexpectedEof]
+-- The path is relative: `scripts/fixtures.sh` runs the dumper in its
+-- fresh scratch directory, where `lom-missing` does not exist.
+@[export lean_fx_io_missing] def ioMissing (_ : Unit) : IO Unit := do
+  let _ ← IO.FS.Handle.mk "lom-missing/x" .read

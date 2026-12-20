@@ -35,6 +35,7 @@ files are), whose `m_rc` is 0.
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
 
 lean_object *initialize_Values(uint8_t builtin);
 lean_object *lean_compacted_region_save(b_lean_obj_arg fname, b_lean_obj_arg key,
@@ -91,6 +92,9 @@ lean_object *lean_fx_base_opt(lean_object *);
 lean_object *lean_fx_eio(lean_object *);
 lean_object *lean_fx_io_u64(lean_object *);
 lean_object *lean_fx_io_noarg(void);
+/* `IO.Error` values built by Lean's code, and a failing `IO` action. */
+lean_object *lean_fx_io_errs(lean_object *);
+lean_object *lean_fx_io_missing(lean_object *);
 lean_object *lean_cstr_to_nat(char const *);
 lean_object *lean_fx_scalars(lean_object *);
 
@@ -134,6 +138,20 @@ static void note_tree(lean_object *t) {
     if (lean_ptr_tag(t) == 0) { note_scalars(t, SSZ_TREE_LEAF); return; } /* leaf */
     note_scalars(t, SSZ_TREE_NODE); /* node */
     note_tree(lean_ctor_get(t, 0)); note_tree(lean_ctor_get(t, 1));
+}
+/* An `IO.Error` (LeanObjectModel.Repr.IOError): a constructor with an
+   errno code has a 4-byte scalar area (its UInt32), `userError` none;
+   `unexpectedEof` is `lean_box(17)`. The sizes are from derived_sizes.h,
+   checked against the allocations in Values.c's `lean_fx_io_errs`;
+   scripts/fixtures.sh checks the C of the runtime's constructor functions
+   (`lean_mk_io_*`, from the toolchain's Init/System/IOError.lean) and
+   tests/LeanObjectModelTests/IOError.lean their IR against the same
+   layouts.
+   A filename `some f` is an `Option` without scalars. */
+static void note_ioerr(lean_object *e) {
+    if (lean_is_scalar(e)) return;
+    if (lean_ptr_tag(e) == 18) { note_scalars(e, SSZ_IOERR_USER); return; }
+    note_scalars(e, lean_ctor_num_objs(e) == 2 ? SSZ_IOERR_FILE : SSZ_IOERR_CODE);
 }
 static unsigned scalar_size(lean_object *o) {
     for (int i = 0; i < ss_n; i++) if (ss_obj[i] == o) return ss_size[i];
@@ -563,9 +581,81 @@ int main(int argc, char **argv) {
     fixture("io_ok", io_ok[1]);
     fixture("io_noarg", io_ok[2]);
     fixture("io_mk_ok", io_ok[3]);
+    /* The `IO` error of Lean's `throw (.userError "zero")`, an `IO.Error`. */
+    note_ioerr(lean_io_result_get_error(io_err[1]));
     fixture("io_eio_error", io_err[0]);
     fixture("io_error", io_err[1]);
     fixture("io_mk_error", io_err[2]);
+    /* `IO.Error` values from the runtime's own constructors: the
+       `lean_mk_io_*` functions `Init` exports for the runtime's C, one
+       fixture each, every constructor covered (codes 0x1a2b3c40 + i, four
+       distinct nonzero bytes, filename "f", details "d"). */
+    {
+        typedef lean_object *(*mk_file)(lean_object *, uint32_t, lean_object *);
+        typedef lean_object *(*mk_code)(uint32_t, lean_object *);
+        static const struct { const char *name; mk_file f; } files[] = {
+            {"already_exists_file", lean_mk_io_error_already_exists_file},
+            {"inappropriate_type_file", lean_mk_io_error_inappropriate_type_file},
+            {"interrupted", lean_mk_io_error_interrupted},
+            {"invalid_argument_file", lean_mk_io_error_invalid_argument_file},
+            {"no_file_or_directory", lean_mk_io_error_no_file_or_directory},
+            {"no_such_thing_file", lean_mk_io_error_no_such_thing_file},
+            {"permission_denied_file", lean_mk_io_error_permission_denied_file},
+            {"resource_exhausted_file", lean_mk_io_error_resource_exhausted_file}};
+        static const struct { const char *name; mk_code f; } codes[] = {
+            {"already_exists", lean_mk_io_error_already_exists},
+            {"hardware_fault", lean_mk_io_error_hardware_fault},
+            {"illegal_operation", lean_mk_io_error_illegal_operation},
+            {"inappropriate_type", lean_mk_io_error_inappropriate_type},
+            {"invalid_argument", lean_mk_io_error_invalid_argument},
+            {"no_such_thing", lean_mk_io_error_no_such_thing},
+            {"other_error", lean_mk_io_error_other_error},
+            {"permission_denied", lean_mk_io_error_permission_denied},
+            {"protocol_error", lean_mk_io_error_protocol_error},
+            {"resource_busy", lean_mk_io_error_resource_busy},
+            {"resource_exhausted", lean_mk_io_error_resource_exhausted},
+            {"resource_vanished", lean_mk_io_error_resource_vanished},
+            {"time_expired", lean_mk_io_error_time_expired},
+            {"unsatisfied_constraints", lean_mk_io_error_unsatisfied_constraints},
+            {"unsupported_operation", lean_mk_io_error_unsupported_operation}};
+        char name[64];
+        for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+            lean_object *e = files[i].f(lean_mk_string("f"), 0x1a2b3c40 + i, lean_mk_string("d"));
+            note_ioerr(e); snprintf(name, sizeof name, "ioerr_%s", files[i].name); fixture(name, e);
+        }
+        for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; i++) {
+            lean_object *e = codes[i].f(0x1a2b3c40 + i, lean_mk_string("d"));
+            note_ioerr(e); snprintf(name, sizeof name, "ioerr_%s", codes[i].name); fixture(name, e);
+        }
+        lean_object *e = lean_mk_io_user_error(lean_mk_string("boom"));
+        note_ioerr(e); fixture("ioerr_user", e);
+        fixture("ioerr_eof", lean_mk_io_error_eof(lean_box(0)));
+        /* lean_decode_io_error (src/runtime/io.cpp), the runtime's errno
+           decoder, with and without a filename; details are libuv's
+           uv_strerror text. An unknown errno is an `otherError`. */
+        static const struct { const char *name; int err; int file; } decs[] = {
+            {"dec_enoent", ENOENT, 1}, {"dec_eacces", EACCES, 0}, {"dec_eexist", EEXIST, 1},
+            {"dec_eintr", EINTR, 0}, {"dec_eio", EIO, 0}, {"dec_ebusy", EBUSY, 0},
+            {"dec_unknown", 4000, 0}};
+        lean_object *fn = lean_mk_string("f");
+        for (unsigned i = 0; i < sizeof decs / sizeof decs[0]; i++) {
+            e = lean_decode_io_error(decs[i].err, decs[i].file ? fn : NULL);
+            note_ioerr(e); snprintf(name, sizeof name, "ioerr_%s", decs[i].name); fixture(name, e);
+        }
+        /* Built by Lean's code. */
+        lean_object *l = lean_fx_io_errs(lean_box(5));
+        for (lean_object *c = l; !lean_is_scalar(c); c = lean_ctor_get(c, 1)) note_ioerr(lean_ctor_get(c, 0));
+        fixture("ioerr_lean", l);
+        /* An `IO` action that failed in the runtime: an error result whose
+           field is the decoded `IO.Error`. */
+        /* scripts/fixtures.sh runs this program in its fresh scratch
+           directory (from mktemp), so the relative path `lom-missing/x`
+           fails with ENOENT whatever the host's filesystem holds. */
+        lean_object *r = lean_fx_io_missing(lean_box(0));
+        if (!lean_io_result_is_error(r)) { fprintf(stderr, "dump: lean_fx_io_missing did not fail\n"); return 1; }
+        note_ioerr(lean_io_result_get_error(r));
+        fixture("ioerr_missing", r);
+    }
     d = lean_fx_tree(lean_box(5)); note_tree(d);
     fixture("derived_tree", d);
     if (!(c = compacted(dir, "cmp_tree", lean_fx_tree(lean_box(5))))) return 1;

@@ -54,8 +54,10 @@ scope):
   so an `EIO` result is never the `Except` of the same outcome
   (`eioResult_not_except`).
 
-`IO.Error` has no `LeanRepr` instance; `IOResultOk` and `IOResultError`
-state an `IO α` result without decoding the error.
+`IOResultOk` and `IOResultError` state an `IO α` result without
+decoding the error. `IO.Error`'s representation, derived, is in
+`LeanObjectModel.Repr.IOError`, with which `EIOResult` at `ε := IO.Error`
+decodes it.
 
 Scope, as for the derived representations (docs/TRUST.md): the declared
 entry point, at a closed non-dependent type. Of the `@[extern]` forms, only a single

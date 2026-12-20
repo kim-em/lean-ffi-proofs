@@ -55,8 +55,8 @@ and its exit are on main.
       an object field's type is not `LeanRepr.Local` (`HasOpaque`);
     - the footprint lemmas proved (half of the exit).
   - The exit's fixtures ("fixtures pass for every type and value domain
-    delivered so far"): `scripts/fixtures.sh` passes (358 fixtures,
-    578 objects, 224 scalar ABI records, `Unit`'s two of them its
+    delivered so far"): `scripts/fixtures.sh` passes (392 fixtures,
+    674 objects, 224 scalar ABI records, `Unit`'s two of them its
     tagged object `lean_box(0)`). It checks every delivered type in
     the heap, boxed scalars included, and the unboxed scalar ABI
     (`LeanRepr.repr` at an `AbiVal`) of every builtin scalar type at its
@@ -83,6 +83,18 @@ and its exit are on main.
     IR and emitted C of real `@[export]` declarations
     (`tests/LeanObjectModelTests/IO.lean`: no world parameter) and by ten
     fixtures (`io_*`), with tag-flip self-tests.
+  - Beyond milestone 2's exit: `IO.Error`'s representation (decision 29 b;
+    `LeanObjectModel/Repr/IOError.lean`, `needs-human-review`): derived
+    (`deriving instance LeanRepr for IO.Error`), with its generated field,
+    tag, address, construction and inversion lemmas, `leanFrame` and
+    `LeanRepr.Local`; and the reads of an `EIO` result through a view
+    (`ValueAt.estOut_*`, `EIOResult.error_reads`: an `IO` error result's
+    field is `ValueAt` the thrown `IO.Error`). Checked against the
+    compiler's layouts and the IR of `Init`'s `lean_mk_io_*` constructor
+    functions (`tests/LeanObjectModelTests/IOError.lean`), and by 34
+    fixtures (`ioerr_*`: every constructor from the runtime's own
+    constructor functions, `lean_decode_io_error`, Lean's code and a
+    failing `IO` action), with errno-code and tag self-tests.
 
 ## In progress
 

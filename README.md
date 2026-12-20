@@ -63,6 +63,12 @@ The main entry points:
   (`AbiVal`) or a field word represents a value of `α` in a heap (`LeanHeap`). Instances exist for
   the scalars, `ByteArray`, `FloatArray`, `String`, `Array α`, `Nat`, `Int` (big numbers
   included), `Option`, `Prod`, `Sum`, `Except` and `List` (`Repr/Objects.lean`).
+- **`IO` results.** `BaseIOResult`, `EIOResult`, `IOResultOk` and `IOResultError`
+  (`Repr/IO.lean`) give a `BaseIO`, `EIO` or `IO` entry point's C result, which has no world.
+  `IO.Error` has a derived `LeanRepr`, with its generated lemmas (`IO.Error.leanField_*`,
+  `leanInv_*` and so on). `Repr/IOError.lean` also reads an `EIO` result through a view:
+  `ValueAt.estOut_*` and `EIOResult.error_reads`, whose field is `ValueAt` the thrown
+  value (for an `IO α` result, the `IO.Error`).
 - **Bytes.** `Encodes` (`Encodes.lean`) relates a heap to the bytes a reader sees.
   `Footprint.lean` has the footprint lemmas over a full encoding, and `View.lean` has them over
   a view of the reachable footprints (`EncodesView`, below).
