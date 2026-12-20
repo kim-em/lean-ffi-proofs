@@ -38,3 +38,4 @@ public import LeanObjectModel.CtorFields
 public import LeanObjectModel.GlobalInv
 public import LeanObjectModel.Mark
 public import LeanObjectModel.Headroom
+public import LeanObjectModel.RelyRC

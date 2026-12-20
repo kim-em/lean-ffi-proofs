@@ -453,24 +453,40 @@ and its exit are on main.
     (`GlobalInv.markMt`, `GlobalInv.markPersistent`), and a persistent
     object never freed. Accepted limitation (decision 35 a): marking
     assumes quiescence, documented rather than stated as a hypothesis.
+  - Other threads' RC primitives as interference
+    (`LeanObjectModel/RelyRC.lean`): their count-writing steps are the
+    invariant's, and each is a `Rely` step (`EnvRC.rely`) for a call
+    whose references protect what it reads (`Protects`, the per-call
+    count with pending and skipped acquisitions excluded, under which no
+    drop of a protected object is the final one); a call among them
+    whose own steps are `Rely` steps on its footprint (a read-only call,
+    say) reads the value it held at entry (`Interleaved.valueAt_rc`),
+    given the named safe-publication premise (`SafelyPublished`, to be
+    derived under the C memory model elsewhere), with a non-vacuity run.
+    Accepted limitations (decision 35 a): the `ValueAt` stability is
+    only for the view's own heap; `EnvRC` picks its RC state (ledger,
+    holdings, deletion list) per step, and does not carry it from one
+    step to the next; safe publication (`SafelyPublished`) is a
+    premise, to be derived in kim-em/lean-c-ffi-proofs.
 
     Missing:
     - for the global invariant: `lean_mark_mt` outside its count domain
       (the sticky resets), the copies, `ensure_exclusive`, the
-      big-number and closure contracts as whole steps. Using it with `Rely` needs a `Footprint` restricted to
-      owning edges (today's follows physical slots, stale edges
-      included), and a per-call held count that excludes pending and
-      skipped acquisitions. That the runtime and the other threads
-      preserve it stays a trusted premise;
-    - the link from the accounting to the runtime's steps. `Rely` does
-      not require other threads' count changes to be the modelled
-      primitives, and `CallRun` does not require `CountsFollow`;
-    - any theorem about a call that uses `Rely` or `CallRun`, and a
-      non-vacuity example for them;
-    - the safe-publication premise: a happens-before edge from each
-      object's initialisation, and from each ownership handoff, to the
-      call. It is not stated here. The synchronization evidence the
-      concurrent boundary carries moved to kim-em/lean-c-ffi-proofs.
+      big-number and closure contracts as whole steps. Using it with
+      `Rely` beyond `RelyRC.lean`'s read-only calls needs a `Footprint`
+      restricted to owning edges (today's follows physical slots, stale
+      edges included). That the runtime and the other threads preserve
+      it stays a trusted premise;
+    - the link from the accounting to the runtime's steps beyond the RC
+      primitives (`RelyRC.lean`). `Rely` alone does not require other
+      threads' count changes to be the modelled primitives, and
+      `CallRun` does not require `CountsFollow`;
+    - any theorem about a call that writes, using `Rely` or `CallRun`;
+    - a derivation of the safe-publication premise (`SafelyPublished`,
+      named but assumed): a happens-before edge from each object's
+      initialisation, and from each ownership handoff, to the call. The
+      synchronization evidence the concurrent boundary carries moved to
+      kim-em/lean-c-ffi-proofs.
   - Gaps:
     - `CodeSpec.Accepts1` (and `Accepts2`) ask for a successful return
       from every consistent state, a heap with no room for a fresh
