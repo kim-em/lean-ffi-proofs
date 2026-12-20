@@ -41,6 +41,32 @@ theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv} {V V' : AllocView} {rd 
       | edge _ _ _ ih => exact ih
     exact key c hc
 
+/-- Every call on tagged scalars may be made from the empty view, holding
+no reference. -/
+theorem callOK_empty {args : List Nat} (hs : ∀ a ∈ args, IsScalar a) (rd : ByteReader) :
+    CallOK args (.ofHeap .empty) rd (fun _ => 0) (fun _ => 0) := by
+  refine ⟨AllocView.wf_empty rd, ⟨[], ⟨List.nodup_nil, fun a h => by simp [AllocView.ofHeap,
+    LeanHeap.empty] at h⟩, fun a o n h => by simp [AllocView.ofHeap, LeanHeap.empty] at h⟩,
+    fun _ _ => rfl, fun _ => Nat.le_refl _, fun w hw => ?_⟩
+  exact Nat.le_of_eq (List.count_eq_zero.mpr fun hm => hw (hs w hm))
+
+/-- The empty view has room for a block of up to `2 ^ 64 - 8` bytes, at 8. -/
+theorem hasRoom_empty {n : Nat} (hn : n ≤ addrSpace - 8) : (AllocView.ofHeap .empty).HasRoom n :=
+  ⟨8, ⟨by decide, by decide, by simp only [addrSpace] at hn ⊢; omega⟩,
+    fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
+    by simp [AllocView.ofHeap], by simp [AllocView.ofHeap]⟩
+
+/-- Every consistent view has room for no bytes, at the end of the
+address space. -/
+theorem _root_.LeanObjectModel.AllocView.WF.hasRoom_zero {V : AllocView} {rd : ByteReader}
+    (hV : V.WF rd) : V.HasRoom 0 :=
+  ⟨addrSpace, ⟨by decide, by decide, by simp⟩, fun _ _ h => .inr (hV.1.objAt h).1.2.2,
+    fun b hb => .inr (hV.2.2.1 b hb).2.1.2.2, fun b hb => .inr (hV.2.2.2.2 b hb).2.2.2.2.2⟩
+
+/-- A `Bool`'s box represents it in every heap. -/
+theorem scalarArg_bool (b : Bool) : ScalarArg b (box (if b then 1 else 0)) :=
+  ⟨box_isScalar _, fun _ => rfl⟩
+
 /-- The spec of code returning its argument unchanged: its domain is
 every state, so it accepts every argument. -/
 def idSpec : CodeSpec where
@@ -59,8 +85,10 @@ def idClosure : LeanHeap :=
 with a spec that accepts every argument and returns. -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, rfl, rfl, by simp, rfl,
-    fun _ aw V rd ext own _ _ hlive hV hS hle hcnt =>
-      ⟨trivial, aw, V, rd, ⟨rfl, rfl, rfl⟩, hV, ?_, fun _ h _ => h, hlive⟩, ?_⟩
+    ⟨fun _ => 0, fun _ aw V rd ext own _ hb hl hok => ⟨aw, V, rd, ext, own, hb, hl, hok,
+      hok.1.hasRoom_zero⟩,
+    fun _ aw V rd ext own _ _ hlive ⟨hV, hS, _, hle, hcnt⟩ =>
+      ⟨trivial, .inl ⟨aw, V, rd, ⟨rfl, rfl, rfl⟩, hV, ?_, fun _ h _ => h, hlive⟩⟩⟩, ?_⟩
   · -- returning the argument hands its reference back: the counts are unchanged
     have : afterCall ext ([] ++ [aw]) aw = ext := by
       funext q
@@ -79,6 +107,107 @@ example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   subst h1; exact hx
+
+/-! ## A code that allocates its result -/
+
+/-- An environment in which every range is fresh storage: the spec below
+allocates anywhere apart from the view. -/
+def anyFresh : RuntimeEnv := ⟨fun _ _ => True⟩
+
+/-- The spec of code returning `some b` for a `Bool` argument `b`:
+`lean_alloc_ctor(1, 1, 0)` at a fresh block apart from the view, its
+field written and the constructor published; or an abort, out of memory,
+from any state. -/
+def someSpec : CodeSpec where
+  Pre _ _ _ := True
+  Post args V rd
+    | .ok (r, V', rd') => ∃ b V₁ rd₁, args = [b] ∧ AllocCtor anyFresh 1 1 0 V rd (.ok (r, V₁, rd₁)) ∧
+        WritesOnly rd₁ rd' (r + 8) 8 ∧ WordsAt rd' (r + 8) [b] ∧ V' = V₁.publish r (ctorObj 1 [b])
+    | .abort => True
+
+def someSpecs : CodeSpecs := fun fn => if fn = 0x3000 then some someSpec else none
+
+/-- An exclusive closure of `someSpec`'s code, at 0x40. -/
+def someClosure : LeanHeap :=
+  LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x3000 1 []))]
+
+/-- The bytes `lean_alloc_ctor(1, 1, 0)` leaves: its header and a zero
+field. -/
+def someBytes : List UInt8 := hdrBytes (ctorHdr 1 1 0) ++ List.replicate 8 0
+
+/-- From a consistent state with room for its 16 bytes, `someSpec` has a
+return: the constructor, published at the room's address. -/
+theorem someSpec_returns {aw : Nat} {V : AllocView} {rd : ByteReader} {ext : Nat → Nat} {p : Nat}
+    (haw : IsScalar aw ∧ aw < addrSpace) (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hdead : ∀ q, V.heap q = none → ext q = 0) (hok : ObjAddrOK p 16) (hap : V.Apart p 16) :
+    someSpec.Returns ([] ++ [aw]) V rd ext := by
+  have hlen : someBytes.length = 16 := by decide
+  have hsz : align8 (ctorSize [aw].length 0) = 16 := by simp [align8, ctorSize, Layout.ctorObjsOff]
+  let rd₁ := writeBytes rd p someBytes
+  let V₁ : AllocView := { V with pending := (p, 16) :: V.pending }
+  let rd₂ := writeBytes rd₁ (p + 8) (leBytes 8 aw)
+  have halloc : AllocCtor anyFresh 1 [aw].length 0 V rd (.ok (p, V₁, rd₁)) := by
+    refine ⟨⟨by rw [hsz]; omega, trivial, by rw [hsz]; exact hok, by rw [hsz]; exact hap,
+      by simp only [V₁, hsz], ?_⟩, ?_, fun h => absurd h (by rw [hsz]; simp [ctorSize, Layout.ctorObjsOff])⟩
+    · rw [hsz]; have := writeBytes_writesOnly rd p someBytes; rwa [hlen] at this
+    · exact (BytesAt.append.mp (writeBytes_bytesAt rd p someBytes)).1
+  have hw : WritesOnly rd₁ rd₂ (p + 8) (8 * [aw].length) := by
+    have := writeBytes_writesOnly rd₁ (p + 8) (leBytes 8 aw); simpa using this
+  have hf : WordsAt rd₂ (p + 8) [aw] := by
+    simpa [WordsAt, wordBytes] using writeBytes_bytesAt rd₁ (p + 8) (leBytes 8 aw)
+  have hfs : ∀ f ∈ [aw], f < addrSpace ∧ (IsScalar f ∨ V.heap.Live f) := fun f hf => by
+    simp only [List.mem_singleton] at hf; subst hf; exact ⟨haw.2, .inl haw.1⟩
+  have hres := hV.ctorResult (tag := 1) halloc (by decide) (by simp [Layout.maxCtorNumObjs]) hw hf hfs
+  have hrefs : ∀ c, (ctorObj 1 [aw]).2.refs.count c = 0 := fun c => by
+    simp [ctorObj, ObjBody.refs, ObjBody.fields, haw.1]
+  have hS' := hV.ctorResult_rcSoundMT hS halloc (fun f hf => (hfs f hf).2) (fun c => by
+    rw [hrefs c]; exact Nat.zero_le _)
+  have hp : ¬ IsScalar p := fun h => by simp only [IsScalar] at h; have := hok.2.1; omega
+  have hH : ∀ c, (V₁.publish p (ctorObj 1 [aw])).heap c =
+      if c = p then some (ctorObj 1 [aw]) else V.heap c := fun c => by simp [AllocView.publish, V₁]
+  refine ⟨p, V₁.publish p (ctorObj 1 [aw]), rd₂, ⟨aw, V₁, rd₁, by simp, halloc, hw, hf, rfl⟩, hres.1,
+    ?_, fun q hq _ => ?_, fun _ => by simp [hres.2]⟩
+  · -- the call consumes no reference (its argument is a tagged scalar) and produces the result's
+    have e : afterCall ext ([] ++ [aw]) p = fun c =>
+        (if V.heap c = none then 0 else ext c - (ctorObj 1 [aw]).2.refs.count c) + single p c := by
+      funext c
+      have hc : (if IsScalar c then 0 else ([] ++ [aw]).count c) = 0 := by
+        split
+        · rfl
+        · rename_i hc
+          exact List.count_eq_zero.mpr fun hm => hc (by simp at hm; exact hm ▸ haw.1)
+      simp only [afterCall, hc, hrefs, Nat.sub_zero, single]
+      by_cases hn : V.heap c = none
+      · simp [hn, hdead c hn, hp]
+      · simp [hn, hp]
+    rw [e]; exact hS'
+  · rw [hH]; split
+    · simp
+    · exact hq
+
+/-- `IsFun` is satisfiable by a code that allocates its result: the
+closure represents `some : Bool → Option Bool`, with a spec that has a
+possible return, a fresh constructor, from every callable state with
+room for it, and allows an abort (out of memory) from every state, with
+room or without. -/
+theorem some_isFun : IsFun someSpecs someClosure 0x40 (some : Bool → Option Bool) := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], someSpec, rfl, rfl, by simp, rfl,
+    ⟨fun _ => 16, fun x _ _ _ _ _ _ _ _ _ => ⟨_, .ofHeap .empty, fun _ => none, _, _, (scalarArg_bool x).2 _,
+      fun h => absurd (scalarArg_bool x).1 h, callOK_empty (by simp [(scalarArg_bool x).1]) _,
+      hasRoom_empty (by simp [addrSpace])⟩,
+    fun x aw V rd ext own _ hax _ ⟨hV, hS, hdead, _, _⟩ => ⟨trivial, ?_⟩⟩, ?_⟩
+  · by_cases hroom : V.HasRoom 16
+    · obtain ⟨p, hok, hap⟩ := hroom
+      have hax : aw = box (if x then 1 else 0) := hax
+      exact .inl (someSpec_returns ⟨hax ▸ box_isScalar _, hax ▸ box_lt _⟩ hV hS hdead hok hap)
+    · exact .inr ⟨hroom, trivial⟩
+  intro x aw V rd r V' rd' _ hax hpost
+  obtain ⟨b, V₁, rd₁, hargs, ⟨⟨-, -, hok, -⟩, -⟩, -, -, rfl⟩ := hpost
+  simp only [List.nil_append, List.cons.injEq, and_true] at hargs
+  subst hargs
+  refine ⟨aw, ⟨⟨hok.1, hok.2.1, ?_⟩, ⟨1, align8 (ctorSize 1 0), 1, 1⟩, by simp [AllocView.publish, ctorObj],
+    rfl, rfl⟩, hax⟩
+  have := hok.2.2; simp only [addrSpace, align8, ctorSize, Layout.ctorObjsOff] at this; omega
 
 /-- The identity closure, allocator-backed with its extent. -/
 def idView : AllocView := ⟨idClosure, [], [(0x40, 24)]⟩
@@ -130,9 +259,11 @@ returns. -/
 theorem snd_isFun2 :
     @IsFun2 (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, by simp, rfl,
-    fun _ _ aw bw V rd ext own _ _ hax _ _ hlive hV hS hle hcnt =>
-      ⟨trivial, bw, V, rd, ⟨by simp [show aw = box 0 from hax], rfl, rfl⟩, hV, ?_, fun _ h _ => h,
-        hlive⟩, ?_⟩
+    ⟨fun _ _ => 0, fun _ _ aw bw V rd ext own _ _ ha hb hla hlb hok =>
+      ⟨aw, bw, V, rd, ext, own, ha, hb, hla, hlb, hok, hok.1.hasRoom_zero⟩,
+    fun _ _ aw bw V rd ext own _ _ hax _ _ hlive ⟨hV, hS, _, hle, hcnt⟩ =>
+      ⟨trivial, .inl ⟨bw, V, rd, ⟨by simp [show aw = box 0 from hax], rfl, rfl⟩, hV, ?_,
+        fun _ h _ => h, hlive⟩⟩⟩, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
     have hax : aw = box 0 := hax
     subst hax

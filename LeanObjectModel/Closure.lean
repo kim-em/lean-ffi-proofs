@@ -309,32 +309,79 @@ returned an owned `r`: `ext`, less the consumed ones, plus the result. -/
 def afterCall (ext : Nat → Nat) (args : List Nat) (r : Nat) (q : Nat) : Nat :=
   ext q - (if IsScalar q then 0 else args.count q) + (if q = r ∧ ¬ IsScalar r then 1 else 0)
 
+/-- `V` has room for a fresh block of `n` bytes: an object-address range
+of `n` bytes apart from every object, reserved block and allocator block
+of `V`. This tests the view at a call's entry, not an allocation's
+outcome: a code may free first and allocate in what it released. -/
+def AllocView.HasRoom (V : AllocView) (n : Nat) : Prop := ∃ p, ObjAddrOK p n ∧ V.Apart p n
+
+/-- `spec`, called on `args` from `V`, has a return whose state is
+consistent (`AllocView.WF`) with sound counts (`RCSoundMT`, the
+arguments' references consumed and the result's owned: `afterCall`), in
+which every object of the input still counted there, and a non-scalar
+result, is live; so that the next runtime call can follow it. -/
+def CodeSpec.Returns (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader)
+    (ext : Nat → Nat) : Prop :=
+  ∃ r V' rd', spec.Post args V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
+    RCSoundMT V'.heap (afterCall ext args r) ∧
+    (∀ q, (V.heap q).isSome → 0 < afterCall ext args r q → (V'.heap q).isSome) ∧
+    (¬ IsScalar r → (V'.heap r).isSome)
+
+/-- The conditions under which a code is called on `args` from `V`: the
+state is consistent, the counts are sound for the references `ext` held
+outside the heap, which are to its objects (an address with no object
+holds no reference, and a fresh object's only one is the result's), and
+the caller owns, among them, a reference for each occurrence of a word
+among the arguments. -/
+def CallOK (args : List Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat) : Prop :=
+  V.WF rd ∧ RCSoundMT V.heap ext ∧ (∀ q, V.heap q = none → ext q = 0) ∧ (∀ q, own q ≤ ext q) ∧
+    ∀ w, ¬ IsScalar w → args.count w ≤ own w
+
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
-argument representing any `x` in the domain, and returns: in every
-consistent state in which the argument represents `x` (a live object
-when it is not a tagged scalar) and the caller owns a reference for each
-occurrence of a word among the arguments, its domain holds and it has a
-return whose state is consistent (`AllocView.WF`) with sound counts
-(`RCSoundMT`, the arguments' references consumed and the result's
-owned: `afterCall`), in which every object of the input still counted
-there, and a non-scalar result, is live; so that the next runtime call
-can follow it. So a spec cannot make `Computes1` hold by
-having an empty domain, no outcome, or only broken return states. -/
+argument representing any `x` in the domain, and returns unless out of
+memory: in every state in which the argument represents `x` (a live
+object when it is not a tagged scalar) and the code may be called
+(`CallOK`), its domain holds, and it has a return (`CodeSpec.Returns`)
+or, when the state has no room for `need x` bytes (`AllocView.HasRoom`,
+a threshold chosen with the proof, below), an abort, as `lean_alloc_object` and
+`lean_alloc_small_object` abort when the allocator returns null
+(`lean_internal_panic_out_of_memory`). `need x` must fit: if the code
+may be called on `x` at all, some such state has room for it, so the
+spec has a return for every `x` it can be called on. So a spec cannot
+make `Computes1` hold by having an empty domain, no outcome, or only
+broken return states, in a state with room.
+
+`need` is chosen with the proof of `Accepts1`, not declared by the spec
+or tied to its allocations: a `need` larger than the code's excuses
+more states (one that fits only in the sparsest callable state excuses
+nearly all), so this only bounds the excuse by the address space. That
+the spec is the code's is the trusted premise (`IsFun`). `Accepts1`
+asks for a possible return where there is room, and forbids nothing: a
+spec may allow an abort from any state, as the allocator contracts do.
+Room is a range apart from the view, not the adapter's fresh storage
+(`RuntimeEnv`, which a `CodeSpec` does not see), and `Returns` needs only
+one return there: that `Post` covers every block the allocator may hand
+out is part of the trusted premise that the spec is the code's. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat) : Prop :=
-  ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
-    LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → (¬ IsScalar aw → (V.heap aw).isSome) →
-    V.WF rd → RCSoundMT V.heap ext →
-    (∀ q, own q ≤ ext q) → (∀ w, ¬ IsScalar w → (fixed ++ [aw]).count w ≤ own w) →
-    spec.Pre (fixed ++ [aw]) V rd ∧
-      ∃ r V' rd', spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
-        RCSoundMT V'.heap (afterCall ext (fixed ++ [aw]) r) ∧
-        (∀ q, (V.heap q).isSome → 0 < afterCall ext (fixed ++ [aw]) r q → (V'.heap q).isSome) ∧
-        (¬ IsScalar r → (V'.heap r).isSome)
+  ∃ need : α → Nat,
+    (∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
+      LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → (¬ IsScalar aw → (V.heap aw).isSome) →
+      CallOK (fixed ++ [aw]) V rd ext own →
+      ∃ aw V rd ext own, LeanRepr.boxed V.heap x aw ∧
+        (¬ IsScalar aw → (V.heap aw).isSome) ∧ CallOK (fixed ++ [aw]) V rd ext own ∧
+        V.HasRoom (need x)) ∧
+    ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
+      LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → (¬ IsScalar aw → (V.heap aw).isSome) →
+      CallOK (fixed ++ [aw]) V rd ext own →
+      spec.Pre (fixed ++ [aw]) V rd ∧
+        (spec.Returns (fixed ++ [aw]) V rd ext ∨
+          ¬ V.HasRoom (need x) ∧ spec.Post (fixed ++ [aw]) V rd .abort)
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
 specs `S`: a closure missing exactly one argument, whose captures are
 tagged scalars, and whose function pointer has a spec that accepts every
-argument in the domain and computes `g` from its fixed arguments.
+argument in the domain (returning unless out of memory, `Accepts1`) and
+computes `g` from its fixed arguments.
 
 Captures are restricted to tagged scalars, so that what the code reads
 from them does not depend on the heap: `Accepts1` and `Computes1`
@@ -380,26 +427,30 @@ def CodeSpec.Computes2 {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
     LeanRepr.boxed V.heap y bw → spec.Post (fixed ++ [aw, bw]) V rd (.ok (r, V', rd')) →
       LeanRepr.boxed V'.heap (g x y) r
 
-/-- `CodeSpec.Accepts1` for two arguments: in every consistent state in
-which the arguments represent any `x` and `y` in the domain (each a
-live object when it is not a tagged scalar) and the caller owns a
-reference for each occurrence of a word among the arguments, the spec's
-domain holds and it has a return with a consistent view and sound
-counts (the arguments' references consumed and the result's owned:
-`afterCall`), every input object still counted there, and a non-scalar
-result, live. -/
+/-- `CodeSpec.Accepts1` for two arguments: in every state in which the
+arguments represent any `x` and `y` in the domain (each a live object
+when it is not a tagged scalar) and the code may be called (`CallOK`),
+the spec's domain holds and it has a return (`CodeSpec.Returns`) or,
+when the state has no room for `need x y` bytes,
+an abort (out of memory); and if the code may be called on `x` and `y`
+at all, some such state has room for `need x y`. -/
 def CodeSpec.Accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (fixed : List Nat) :
     Prop :=
-  ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
-    LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
-    (¬ IsScalar aw → (V.heap aw).isSome) → (¬ IsScalar bw → (V.heap bw).isSome) →
-    V.WF rd → RCSoundMT V.heap ext →
-    (∀ q, own q ≤ ext q) → (∀ w, ¬ IsScalar w → (fixed ++ [aw, bw]).count w ≤ own w) →
-    spec.Pre (fixed ++ [aw, bw]) V rd ∧
-      ∃ r V' rd', spec.Post (fixed ++ [aw, bw]) V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
-        RCSoundMT V'.heap (afterCall ext (fixed ++ [aw, bw]) r) ∧
-        (∀ q, (V.heap q).isSome → 0 < afterCall ext (fixed ++ [aw, bw]) r q → (V'.heap q).isSome) ∧
-        (¬ IsScalar r → (V'.heap r).isSome)
+  ∃ need : α → β → Nat,
+    (∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
+      LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
+      (¬ IsScalar aw → (V.heap aw).isSome) → (¬ IsScalar bw → (V.heap bw).isSome) →
+      CallOK (fixed ++ [aw, bw]) V rd ext own →
+      ∃ aw bw V rd ext own, LeanRepr.boxed V.heap x aw ∧ LeanRepr.boxed V.heap y bw ∧
+        (¬ IsScalar aw → (V.heap aw).isSome) ∧ (¬ IsScalar bw → (V.heap bw).isSome) ∧
+        CallOK (fixed ++ [aw, bw]) V rd ext own ∧ V.HasRoom (need x y)) ∧
+    ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (ext own : Nat → Nat),
+      LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
+      (¬ IsScalar aw → (V.heap aw).isSome) → (¬ IsScalar bw → (V.heap bw).isSome) →
+      CallOK (fixed ++ [aw, bw]) V rd ext own →
+      spec.Pre (fixed ++ [aw, bw]) V rd ∧
+        (spec.Returns (fixed ++ [aw, bw]) V rd ext ∨
+          ¬ V.HasRoom (need x y) ∧ spec.Post (fixed ++ [aw, bw]) V rd .abort)
 
 /-- The word `w` represents the Lean function `g : α → β → γ` under the
 code specs `S` as a closure missing exactly two arguments (`IsFun`'s

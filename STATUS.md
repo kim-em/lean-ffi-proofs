@@ -277,7 +277,16 @@ and its exit are on main.
       be single-threaded with a positive count and not among its own
       fixed arguments, and the argument's footprint must avoid it. For a
       multi-threaded closure, `apply1_of_release` needs the argument to
-      survive the release;
+      survive the release. `Accepts1` (and `Accepts2`) ask for a
+      possible return from every state the code may be called from
+      (`CallOK`, the argument represented and live) that has room for
+      `need x` bytes (`AllocView.HasRoom`), and accept an abort, out of
+      memory, from one without; they forbid no abort. `need x` must fit
+      in some callable state when there is one, but it is chosen with
+      the proof, not declared by the spec, so a large one excuses nearly
+      every state: the bound is the address space. `some_isFun`
+      (tests) is an `IsFun` for a code that allocates its result (a
+      fresh `some b`);
     - other arities, for tagged-scalar captures and tagged-scalar
       arguments (`ScalarArg`, `ClosureArity.lean`):
       - `apply1_scalar`: `apply1_correct` without the count conditions;
@@ -300,7 +309,7 @@ and its exit are on main.
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
         `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`, which
-        no code allocating its result can meet, below): a successful
+        `IsFun.computesAt` gives): a successful
         result represents `g x y`. The first call's code is assumed only
         to compute (`Computes1`); the returned closure is an `IsFun`, with
         `Accepts1`. Neither callee assumption excludes that a shared
@@ -417,15 +426,20 @@ and its exit are on main.
       call. It is not stated here. The synchronization evidence the
       concurrent boundary carries moved to kim-em/lean-c-ffi-proofs.
   - Gaps:
-    - `CodeSpec.Accepts1` (and `Accepts2`) ask for a successful return
-      from every consistent state, a heap with no room for a fresh
-      object included, so no code that must allocate its result (a
-      function value, a `String`) can meet them, and an `IsFun` for such
-      a function cannot hold. `IsFun` is satisfiable for codes whose
-      results need no allocation (the identity closure, `snd'`). The
-      over-application theorems avoid it (`ComputesAt`). Letting the
-      spec abort when out of memory is a change to the trusted
-      callee-effect contract, left for decision 26;
+    - the out-of-memory end of `Accepts1` (and `Accepts2`) is a
+      threshold on room at the call's entry, chosen with the proof, not
+      an abort at a failed allocation (that is the operation-rule
+      redesign of decision 26, b′). So it misses ends the runtime has
+      that no entry threshold describes: a shared argument's copy that
+      needs a second block of the input's size (an object of half the
+      address space returns when exclusive and can only abort when
+      shared), and `lean_bignum_panic_out_of_memory` at the `BigNat`
+      size cap (`n + 1` on the largest representable `Nat` has no
+      representable result in any heap), and paths that call
+      `lean_internal_panic_out_of_memory` without allocating
+      (`lean_mk_empty_byte_array` on a capacity that is not a tagged
+      scalar, lean.h 1331-1334). A spec for such a code cannot meet
+      `Accepts1` on those inputs;
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
     - contracts for `lean_mark_mt` and `lean_mark_persistent` (PLAN.md's

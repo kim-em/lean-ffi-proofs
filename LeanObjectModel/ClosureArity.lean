@@ -29,7 +29,7 @@ arguments (`ScalarArg`), whose representation reads no heap:
   `OverCall` gives, within the code spec's `Pre`), and, after its return
   and `OverReturn`, the application of the result to the rest.
   `apply_over1` specializes it to a closure computing `g` (`ComputesAt`,
-  `IsFun` without `Accepts1`)
+  `IsFun` without `Accepts1`, which `IsFun.computesAt` gives)
   and `apply_over2_correct` to two arguments, with the code's result
   representing `g x` as a function value (`LeanRepr.ofCode`). The first
   call's code is assumed only to compute (`Computes1`); the closure it
@@ -335,10 +335,21 @@ for the second. -/
 theorem CodeSpec.accepts1_of_accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
     {fixed : List Nat} {x : α} {a : Nat} (h : spec.Accepts2 (α := α) (β := β) fixed)
     (hx : LeanRepr.Dom x) (ha : ScalarArg x a) : spec.Accepts1 (α := β) (fixed ++ [a]) := by
-  intro y bw V rd ext own hy hb hlive hV hS hle hcnt
-  have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
-  rw [e] at hcnt ⊢
-  exact h x y a bw V rd ext own hx hy (ha.2 _) hb (fun hn => absurd ha.1 hn) hlive hV hS hle hcnt
+  obtain ⟨need, hat, h⟩ := h
+  have e : ∀ bw, fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
+  refine ⟨need x, fun y bw V rd ext own hy hb hlive hok => ?_, fun y bw V rd ext own hy hb hlive hok => ?_⟩
+  · rw [e] at hok
+    obtain ⟨aw, bw, V, rd, ext, own, -, hb, -, hlive, ⟨hV, hS, hdead, hle, hcnt⟩, hroom⟩ :=
+      hat x y a bw V rd ext own hx hy (ha.2 _) hb (fun hn => absurd ha.1 hn) hlive hok
+    refine ⟨bw, V, rd, ext, own, hb, hlive, ⟨hV, hS, hdead, hle, fun w hw => ?_⟩, hroom⟩
+    have ha0 : [a].count w = 0 := List.count_eq_zero.mpr fun hm => hw (by
+      simp only [List.mem_singleton] at hm; exact hm ▸ ha.1)
+    have := hcnt w hw
+    simp only [List.count_append, List.count_cons, List.count_nil] at this ⊢
+    simp only [List.count_singleton] at ha0
+    omega
+  · rw [e] at hok ⊢
+    exact h x y a bw V rd ext own hx hy (ha.2 _) hb (fun hn => absurd ha.1 hn) hlive hok
 
 /-- `Computes2` with a tagged-scalar first argument representing `x`,
 fixed, is `Computes1` for `g x`. -/
@@ -428,10 +439,10 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 /-! ## Over-application -/
 
 /-- `IsFun` without `Accepts1`: a closure missing one argument, with
-tagged-scalar captures, whose code computes `g` (`Computes1`). The over-application theorems need only
-this. (`Accepts1` asks for a return from every consistent state, a heap
-with no room for a fresh object included, so an `IsFun` whose code must
-allocate its result, a function value say, cannot hold.) -/
+tagged-scalar captures, whose code computes `g` (`Computes1`). The
+over-application theorems need only this, and `IsFun.computesAt` gives
+it from an `IsFun` (which a code allocating its result can meet, since
+`Accepts1` lets it abort when out of memory). -/
 def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧
