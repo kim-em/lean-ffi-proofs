@@ -31,17 +31,6 @@ lake build layoutheader >/dev/null
 .lake/build/bin/layoutheader > "$work/lom_layout.h"
 names=$(sed -n 's/^#define \(LOM_[A-Za-z0-9_]*\) .*/\1/p' "$work/lom_layout.h")
 [ "$(wc -l <<<"$names")" -ge 50 ] || { echo "layout: only $(wc -l <<<"$names") constants generated"; exit 1; }
-# Each macro in a CHECK(...) of layout.c or its table of bit-fields
-# checked at run time, or else in its NOT_LEAN_H list, and not both.
-checked=0; unchecked=()
-for n in $names; do
-  c=$(grep -cE "^CHECK\(.*\b$n\b|^ *\{\"lean\.h:[0-9]+ [^\"]*\", $n," fixtures/layout.c || true)
-  u=$(grep -cxF "NOT_LEAN_H($n)" fixtures/layout.c || true)
-  if [ "$c" -gt 0 ] && [ "$u" = 0 ]; then checked=$((checked + 1))
-  elif [ "$c" = 0 ] && [ "$u" = 1 ]; then unchecked+=("$n")
-  else echo "layout: fixtures/layout.c neither checks $n nor lists it as not lean.h's (or both)"; exit 1
-  fi
-done
 flags=(-O2 -fPIC -std=gnu17 -DNDEBUG -Wall -Werror)
 compilers=("$tc/bin/clang")
 for c in clang gcc; do
@@ -51,24 +40,48 @@ done
 # (A clang driver warns, here an error, that it would rather choose another
 # GCC installation's libstdc++; this C has no use for either.)
 check() {
-  local extra=()
+  local extra=() inc=()
   case "$(env -i LC_ALL=C "$2" --version 2>/dev/null | head -1)" in
     *clang*) extra=(-Wno-unknown-warning-option -Wno-gcc-install-dir-libstdcxx);;
   esac
   if [ "$2" = "$tc/bin/clang" ]; then
-    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" -nostdinc -isystem "$tc/include/clang" \
-      -I"$tc/include" -I"$1" -c fixtures/layout.c -o "$1/layout.o" 2>"$1/cc.log" &&
+    inc=(-nostdinc -isystem "$tc/include/clang" -I"$tc/include" -I"$1")
+    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -E fixtures/layout.c -o "$1/layout.i" 2>"$1/cc.log" &&
+    env -i LC_ALL=C "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -c fixtures/layout.c -o "$1/layout.o" 2>>"$1/cc.log" &&
       "$tc/bin/leanc" "$1/layout.o" -o "$1/layout" 2>>"$1/cc.log"
   else
-    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" -I"$tc/include" -I"$1" \
-      fixtures/layout.c -o "$1/layout" 2>"$1/cc.log"
+    inc=(-I"$tc/include" -I"$1")
+    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" -E fixtures/layout.c \
+      -o "$1/layout.i" 2>"$1/cc.log" &&
+    env -i LC_ALL=C PATH=/usr/bin:/bin "$2" "${flags[@]}" "${extra[@]}" "${inc[@]}" fixtures/layout.c \
+      -o "$1/layout" 2>>"$1/cc.log"
   fi && "$1/layout"
+}
+# coverage DIR: from layout.c as the compiler preprocessed it (DIR/layout.i),
+# every generated macro must be named in a surviving CHECK or FIELD marker
+# ("<<" "A" "|" "B" ">>") or else in a NOT_LEAN_H marker, and not both.
+coverage() {
+  python3 -I - "$1/layout.i" "$work/lom_layout.h" <<'PY'
+import re, sys
+pre, hdr = (open(f).read() for f in sys.argv[1:])
+names = re.findall(r"^#define (LOM_\w+) ", hdr, re.M)
+checked, skipped = set(), set()
+for a, b in re.findall(r'"<<" "((?:[^"\\]|\\.)*)" "\|" "((?:[^"\\]|\\.)*)" ">>"', pre):
+    checked |= set(re.findall(r"\bLOM_\w+", a + " " + b))
+skipped = set(re.findall(r'"<<NOT_LEAN_H" "(LOM_\w+)" ">>"', pre))
+bad = [n for n in names if (n in checked) == (n in skipped)]
+if bad or len(names) < 50:
+    print(f"layout: neither checked nor listed as not lean.h's (or both): {bad}; {len(names)} generated")
+    sys.exit(1)
+print(f"{len([n for n in names if n in checked])} {' '.join(n for n in names if n in skipped)}")
+PY
 }
 for cc in "${compilers[@]}"; do
   echo "layout: $cc ($(env -i LC_ALL=C PATH=/usr/bin:/bin "$cc" --version 2>/dev/null | head -1))"
   check "$work" "$cc" || { cat "$work/cc.log"; echo "layout: the check failed with $cc"; exit 1; }
+  cov=$(coverage "$work") || { echo "$cov"; exit 1; }
 done
-echo "layout: $checked constants checked with ${#compilers[@]} compilers; not lean.h's: ${unchecked[*]}"
+echo "layout: ${cov%% *} constants checked with each of ${#compilers[@]} compilers; not lean.h's: ${cov#* }"
 # Self-test: one constant off by one, each rejected at the stage meant:
 # a static assertion naming it (ctorObjsOff, rcSticky), or a binary that
 # builds and runs and reports the bit-field (offTag, m_tag's byte).

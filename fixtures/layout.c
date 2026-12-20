@@ -9,7 +9,8 @@ The layout check (PLAN.md, *Testing*): every constant of
 toolchain's lean.h as this compiler lays it out. lom_layout.h is
 generated from the Lean definitions (`lake exe layoutheader`), and
 scripts/layout-check.sh requires this file to check every macro in it,
-in a CHECK, or to list it in a NOT_LEAN_H.
+in a CHECK (or a FIELD, at run time), or to list it in a NOT_LEAN_H, as
+each compiler preprocesses this file.
 
 Line numbers are those of lean.h in leanprover/lean4:v4.38.0-rc1 (SHA-256
 2bb87584084a860720c0ee06976fbe1b669ab959e1c27cf8202a7f3e2f12ebd5, which
@@ -28,7 +29,10 @@ int printf(const char *, ...);
 /* `a` and `b` are the same integer: equal, and of the same sign (so that a
    negative C value cannot equal a large unsigned Lean one). */
 #define SAME(a, b) (((a) < 0) == ((b) < 0) && (a) == (b))
-#define CHECK(a, b, what) _Static_assert(SAME(a, b), what)
+/* The message names both sides as written, between << and >>, so that
+   scripts/layout-check.sh can tell, from this file as each compiler
+   preprocesses it, which constants are checked. */
+#define CHECK(a, b, what) _Static_assert(SAME(a, b), what "<<" #a "|" #b ">>")
 
 /* Object tags (lean.h:127-139; 250 is unused, lean.h:134). */
 CHECK(LeanMaxCtorTag, LOM_maxCtorTag, "lean.h:127 LeanMaxCtorTag");
@@ -67,7 +71,20 @@ CHECK(offsetof(lean_string_object, m_size), LOM_offSize, "lean.h:250 string m_si
 CHECK(offsetof(lean_string_object, m_capacity), LOM_offCapacity, "lean.h:251 string m_capacity");
 CHECK(offsetof(lean_string_object, m_length), LOM_offLength, "lean.h:252 string m_length");
 CHECK(offsetof(lean_string_object, m_data), LOM_stringDataOff, "lean.h:253 string m_data");
-CHECK(sizeof(size_t), 8, "lean.h:235-252 m_size, m_capacity and m_length are words");
+#define WIDTH(T, m) sizeof(((T *)0)->m)
+CHECK(sizeof(lean_array_object), LOM_arrayDataOff, "lean.h:233-238 sizeof(lean_array_object)");
+CHECK(sizeof(lean_sarray_object), LOM_sarrayDataOff, "lean.h:241-246 sizeof(lean_sarray_object)");
+CHECK(sizeof(lean_string_object), LOM_stringDataOff, "lean.h:248-254 sizeof(lean_string_object)");
+/* `BodyAt` (Encodes.lean) reads these as 8-byte words. */
+CHECK(WIDTH(lean_array_object, m_size), 8, "lean.h:235 array m_size is a word");
+CHECK(WIDTH(lean_array_object, m_capacity), 8, "lean.h:236 array m_capacity is a word");
+CHECK(WIDTH(lean_sarray_object, m_size), 8, "lean.h:243 sarray m_size is a word");
+CHECK(WIDTH(lean_sarray_object, m_capacity), 8, "lean.h:244 sarray m_capacity is a word");
+CHECK(WIDTH(lean_string_object, m_size), 8, "lean.h:250 string m_size is a word");
+CHECK(WIDTH(lean_string_object, m_capacity), 8, "lean.h:251 string m_capacity is a word");
+CHECK(WIDTH(lean_string_object, m_length), 8, "lean.h:252 string m_length is a word");
+CHECK(WIDTH(lean_sarray_object, m_data[0]), 1, "lean.h:245 sarray m_data is bytes");
+CHECK(WIDTH(lean_string_object, m_data[0]), 1, "lean.h:253 string m_data is bytes");
 CHECK(LEAN_LINEAR_MARK_MASK, LOM_linearMarkMask, "lean.h:258 LEAN_LINEAR_MARK_MASK");
 
 /* lean_closure_object (lean.h:260-266). */
@@ -77,6 +94,9 @@ CHECK(sizeof(((lean_closure_object *)0)->m_arity), 2, "lean.h:263 m_arity is 16-
 CHECK(offsetof(lean_closure_object, m_num_fixed), LOM_offNumFixed, "lean.h:264 closure m_num_fixed");
 CHECK(sizeof(((lean_closure_object *)0)->m_num_fixed), 2, "lean.h:264 m_num_fixed is 16-bit");
 CHECK(offsetof(lean_closure_object, m_objs), LOM_closureObjsOff, "lean.h:265 closure m_objs");
+CHECK(sizeof(lean_closure_object), LOM_closureObjsOff, "lean.h:260-266 sizeof(lean_closure_object)");
+CHECK(WIDTH(lean_closure_object, m_fun), 8, "lean.h:262 m_fun is a word");
+CHECK(WIDTH(lean_closure_object, m_objs[0]), 8, "lean.h:265 a capture is a word");
 CHECK(LEAN_CLOSURE_MAX_ARGS, LOM_closureMaxArgs, "lean.h:48 LEAN_CLOSURE_MAX_ARGS");
 
 /* The opaque kinds (`OpaqueKind.fixedSize`, `.slots`): `BodyAt`
@@ -85,13 +105,18 @@ CHECK(LEAN_CLOSURE_MAX_ARGS, LOM_closureMaxArgs, "lean.h:48 LEAN_CLOSURE_MAX_ARG
 CHECK(sizeof(lean_ref_object), LOM_fixedSize_ref, "lean.h:268-271 sizeof(lean_ref_object)");
 CHECK(offsetof(lean_ref_object, m_value), LOM_hdrSize, "lean.h:270 ref m_value");
 CHECK(LOM_slots_ref, 1, "lean.h:270 a ref's one slot, m_value");
+CHECK(WIDTH(lean_ref_object, m_value), 8, "lean.h:270 ref m_value is a word");
 CHECK(sizeof(lean_thunk_object), LOM_fixedSize_thunk, "lean.h:273-277 sizeof(lean_thunk_object)");
 CHECK(offsetof(lean_thunk_object, m_value), LOM_hdrSize, "lean.h:275 thunk m_value");
 CHECK(offsetof(lean_thunk_object, m_closure), LOM_hdrSize + 8, "lean.h:276 thunk m_closure");
 CHECK(LOM_slots_thunk, 2, "lean.h:275-276 a thunk's two slots, m_value and m_closure");
+CHECK(WIDTH(lean_thunk_object, m_value), 8, "lean.h:275 thunk m_value is a word");
+CHECK(WIDTH(lean_thunk_object, m_closure), 8, "lean.h:276 thunk m_closure is a word");
 CHECK(sizeof(lean_task_object), LOM_fixedSize_task, "lean.h:346-351 sizeof(lean_task_object)");
 CHECK(offsetof(lean_task_object, m_value), LOM_hdrSize, "lean.h:348 task m_value");
 CHECK(offsetof(lean_task_object, m_imp), LOM_hdrSize + 8 * LOM_slots_task, "lean.h:350 task m_imp");
+CHECK(WIDTH(lean_task_object, m_value), 8, "lean.h:348 task m_value is a word");
+CHECK(WIDTH(lean_task_object, m_imp), 8, "lean.h:350 task m_imp is a word");
 CHECK(sizeof(lean_external_object), LOM_fixedSize_external, "lean.h:369-373 sizeof(lean_external_object)");
 CHECK(LOM_slots_external, 0, "lean.h:371-372 an external object's m_class and m_data are not slots");
 CHECK(LOM_tag_thunk, LeanThunk, "lean.h:135 OpaqueKind.thunk's tag");
@@ -120,7 +145,8 @@ CHECK(LEAN_RC_STUCK_ST, LOM_rcStuckSt, "lean.h:716 LEAN_RC_STUCK_ST");
 /* Not lean.h's, so not checked here: a big number's digit size and byte
    bound are `Init.Data.Nat.Big`'s (Layout.lean). scripts/layout-check.sh
    reports these separately. */
-#define NOT_LEAN_H(n)
+#define NOT_LEAN_H(n) \
+    static const char *const not_lean_h_##n __attribute__((unused)) = "<<NOT_LEAN_H" #n ">>";
 NOT_LEAN_H(LOM_bigDigitBytes)
 NOT_LEAN_H(LOM_bigMaxBytes)
 
@@ -135,10 +161,11 @@ int main(void) {
     int bad = 0;
     /* The bit-fields (lean.h:190-192): each one alone set to all ones, the
        bytes it occupies are all ones and the others zero. */
-    struct { const char *name; unsigned long long off, len; } fields[] = {
-        {"lean.h:190 m_cs_sz", LOM_offCsSz, 2},
-        {"lean.h:191 m_other", LOM_offOther, 1},
-        {"lean.h:192 m_tag", LOM_offTag, 1},
+#define FIELD(what, n, len) {what, "<<" #n "|" "run" ">>", n, len}
+    struct { const char *name, *mark; unsigned long long off, len; } fields[] = {
+        FIELD("lean.h:190 m_cs_sz", LOM_offCsSz, 2),
+        FIELD("lean.h:191 m_other", LOM_offOther, 1),
+        FIELD("lean.h:192 m_tag", LOM_offTag, 1),
     };
     for (unsigned f = 0; f < 3; f++) {
         lean_object o;

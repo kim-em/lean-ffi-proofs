@@ -143,6 +143,7 @@ def parse (text : String) : Except String Dump := do
   for line in text.splitOn "\n" do
     match line.splitOn " " with
     | ["abi", dir, ty, i, kind, bits] =>
+      if i.isEmpty || bits.isEmpty then throw s!"bad abi line {line}"
       let (some index, some bits) := (hexVal i, hexVal bits) | throw s!"bad abi line {line}"
       abis := abis.push { dir, ty, index, kind, bits }
     | ["fn", name, a] =>
@@ -332,8 +333,10 @@ def tables : List Table :=
    table "unit" units]
 
 /-- Floats C passed by their bits (`dump.c`'s `abi_f64_in`, `abi_f32_in`):
-NaNs with payloads, and -0.0. Each fixture checks that the bits C passed
-`repr`esent the value, and that Lean's box of what it received does. -/
+NaNs with payloads, and -0.0. The `abi in` records are the bits of each
+argument C passed, which must be its vector's and `repr`esent its value;
+the fixture `abi_bits_T_BITS` is Lean's box of what it received, which
+must hold that value (any NaN encoding being the NaN). -/
 def f64In : List Nat :=
   [0x7ff4000000000001, 0xfff8000000000001, 0x7fffffffffffffff, 0xffffffffffffffff, 0x8000000000000000]
 def f32In : List Nat := [0x7fa00001, 0xffc00001, 0x7fffffff, 0xffffffff, 0x80000000]
@@ -367,13 +370,9 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
     let j := (i + 1) % t.size
     [(s!"abi_arg_{t.name}_{hex i}", t.someAt i, t.someOther i),
      (s!"abi_via_{t.name}_{hex i}", t.someAt j, t.someOther j)]) ++
-  (f64In.map fun b => (s!"abi_bits_float_{hex b}", fun H w =>
-      decide (LeanRepr.repr H0 (Float.ofBits (UInt64.ofNat b)) (.f64 (UInt64.ofNat b))) &&
-        holds (some (Float.ofBits (UInt64.ofNat b))) H w,
+  (f64In.map fun b => (s!"abi_bits_float_{hex b}", holds (some (Float.ofBits (UInt64.ofNat b))),
     fun H w => accepts (some (Float.ofBits 0)) H w || accepts (some (Float.ofBits 0x3ff0000000000000)) H w)) ++
-  (f32In.map fun b => (s!"abi_bits_float32_{hex b}", fun H w =>
-      decide (LeanRepr.repr H0 (Float32.ofBits (UInt32.ofNat b)) (.f32 (UInt32.ofNat b))) &&
-        holds (some (Float32.ofBits (UInt32.ofNat b))) H w,
+  (f32In.map fun b => (s!"abi_bits_float32_{hex b}", holds (some (Float32.ofBits (UInt32.ofNat b))),
     fun H w => accepts (some (Float32.ofBits 0)) H w || accepts (some (Float32.ofBits 0x3f800000)) H w)) ++
   ((List.range scalarsCount).map fun i =>
     (s!"abi_scalars_{hex i}", holds (scalarsAt i), holdsAny (scalarsOff i)))
@@ -384,7 +383,7 @@ entry's. Returns the failures. -/
 def check (recs : List AbiRec) : List String := Id.run do
   let mut bad := []
   for r in recs do
-    unless ["ret", "ext"].contains r.dir do bad := bad ++ [s!"unknown direction {r.dir}"]
+    unless ["ret", "ext", "in"].contains r.dir do bad := bad ++ [s!"unknown direction {r.dir}"]
     unless tables.any (·.name == r.ty) do bad := bad ++ [s!"unknown type {r.ty}"]
   for t in tables do
     for dir in ["ret", "ext"] do
@@ -406,6 +405,22 @@ def check (recs : List AbiRec) : List String := Id.run do
         -- nor as the object word of its box, were it a tagged scalar
         if r.kind != "obj" && t.repr r.index (.obj (box r.bits)) then
           bad := bad ++ [s!"{dir} {t.name} {r.index}: also represented by the word {hex (box r.bits)}"]
+  -- The floats C passed by their bits: the bits of each argument are
+  -- its test vector's, at the float kinds, and `repr`esent its value.
+  let floatIn : List (String × String × List Nat × (Nat → AbiVal → Bool)) :=
+    [("float", "f64", f64In, fun b v => decide (LeanRepr.repr H0 (Float.ofBits (UInt64.ofNat b)) v)),
+     ("float32", "f32", f32In, fun b v => decide (LeanRepr.repr H0 (Float32.ofBits (UInt32.ofNat b)) v))]
+  for (ty, kind, vecs, ok) in floatIn do
+    let rs := recs.filter fun r => r.dir == "in" && r.ty == ty
+    unless (rs.map (·.index)).mergeSort == List.range vecs.length do
+      bad := bad ++ [s!"in {ty}: entries {rs.map (·.index)}, not 0 to {vecs.length - 1}"]
+    for r in rs do
+      unless r.kind == kind && vecs[r.index]? == some r.bits do
+        bad := bad ++ [s!"in {ty} {r.index}: C passed {r.kind} {hex r.bits}, not its test vector"]
+      match abiVal r.kind r.bits with
+      | some v =>
+        unless ok r.bits v do bad := bad ++ [s!"in {ty} {r.index}: {repr v} does not represent its value"]
+      | none => bad := bad ++ [s!"in {ty} {r.index}: no AbiVal {r.kind} of {hex r.bits}"]
   return bad
 
 end Abi
@@ -665,5 +680,5 @@ def main (args : List String) : IO UInt32 := do
   for e in Abi.check d.abis do
     IO.eprintln s!"fixturecheck: scalar ABI: {e}"; bad := bad + 1
   IO.println s!"fixturecheck: {expected.length} fixtures, {fs.foldl (· + ·.objs.length) 0} objects, \
-    {d.abis.length} unboxed scalars, {bad} failures"
+    {d.abis.length} scalar ABI records, {bad} failures"
   return if bad == 0 then 0 else 1

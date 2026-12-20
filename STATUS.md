@@ -59,7 +59,7 @@ and its exit are on main.
     - the footprint lemmas proved (half of the exit).
   - The exit's fixtures ("fixtures pass for every type and value domain
     delivered so far"): `scripts/fixtures.sh` passes (348 fixtures,
-    561 objects, 214 scalar ABI records, `Unit`'s two of them its
+    561 objects, 224 scalar ABI records, `Unit`'s two of them its
     tagged object `lean_box(0)`). It checks every delivered type in
     the heap, boxed scalars included, and the unboxed scalar ABI
     (`LeanRepr.repr` at an `AbiVal`) of every builtin scalar type at its
@@ -69,8 +69,8 @@ and its exit are on main.
     returned and taken by `@[export]` functions, and taken and returned
     by `@[extern]` C functions, with every scalar type also as a field
     of one derived constructor. Lean's compiled `Float.ofBits` gives the
-    canonical NaN, so NaN payloads cross only from C to Lean (into a
-    box). `scripts/layout-check.sh` checks every `Layout` constant but the
+    canonical NaN, so NaN payloads cross only from C to Lean (recorded
+    from the C argument's bits, and into a box). `scripts/layout-check.sh` checks every `Layout` constant but the
     two big-number ones (`Init`'s, not `lean.h`'s), and `OpaqueKind`'s
     sizes, slots and tags, against `lean.h` (56 constants, generated
     from the Lean definitions) with the toolchain's clang

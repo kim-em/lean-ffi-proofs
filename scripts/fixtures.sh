@@ -157,9 +157,11 @@ fi
 mkdir "$work/mut-abi"
 sed 's/^LEAN_EXPORT lean_object\* lean_fx_arg_i16(uint16_t);$/LEAN_EXPORT lean_object* lean_fx_arg_i16(uint32_t);/' "$work/Values.c" > "$work/mut-abi/Values.c"
 cmp -s "$work/Values.c" "$work/mut-abi/Values.c" && { echo "fixtures self-test: the ABI type mutation changed nothing"; exit 1; }
-if python3 -I "$work/sizes.py" "$work/mut-abi" >/dev/null; then
+if out=$(python3 -I "$work/sizes.py" "$work/mut-abi"); then
   echo "fixtures self-test: a wrong parameter type of lean_fx_arg_i16 was not reported"; exit 1
 fi
+grep -qF "fixtures: lean_fx_arg_i16 is ('lean_object*', 'uint32_t') in Values.c, not ('lean_object*', 'uint16_t')" <<<"$out" ||
+  { echo "fixtures self-test: the wrong type of lean_fx_arg_i16 was not the report"; echo "$out"; exit 1; }
 # The dumper calls them with the same types.
 for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);'; do
   grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
@@ -259,13 +261,32 @@ def via(b):
     return b[:16] + "03" + b[18:]
 mutate("abi-via", "abi_via_u32_6", via)
 mutate("abi-field", "abi_scalars_5", lambda b: b[:80] + "%02x" % (int(b[80:82], 16) ^ 1) + b[82:])
+# And a signalling NaN C passed recorded as the canonical one, and a
+# record with its index and bits left empty.
+abirec("abi-in", "abi in float 0 f64 7ff4000000000001", lambda l: l.replace("7ff4000000000001", "7ff8000000000000"))
+abirec("abi-empty", "abi ret u8 0 u8 0", lambda l: "abi ret u8  u8 ")
 PY
-for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign \
-    abi-bits abi-kind abi-missing abi-nan abi-via abi-field; do
+for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
 done
+# The scalar ABI's corruptions, each with the report it must cause.
+while IFS='|' read -r m want; do
+  if out=$("$check" "$work/mut-$m.txt" 2>&1); then
+    echo "fixtures self-test: the $m corruption was not reported"; exit 1
+  fi
+  grep -qF "$want" <<<"$out" || { echo "fixtures self-test: the $m corruption did not report $want"; echo "$out"; exit 1; }
+done <<'EOF2'
+abi-bits|scalar ABI: ret i16 4: LeanObjectModel.AbiVal.u16 32766 does not represent its entry
+abi-kind|scalar ABI: ext u8 3: LeanObjectModel.AbiVal.u16 127 does not represent its entry
+abi-missing|scalar ABI: ext char: entries
+abi-nan|scalar ABI: ret float 9: LeanObjectModel.AbiVal.f64 9218868437227405312 does not represent its entry
+abi-via|abi_via_u32_6 does not represent its expected value
+abi-field|abi_scalars_5 does not represent its expected value
+abi-in|scalar ABI: in float 0: C passed f64 7ff8000000000000, not its test vector
+abi-empty|bad abi line
+EOF2
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
 "$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -o "$work/contracts"

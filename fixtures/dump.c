@@ -186,8 +186,9 @@ static void fixture(const char *name, lean_object *root) {
    every function of t agrees on it). A value crossing the boundary
    unboxed is recorded as
      abi DIR T INDEX KIND BITS
-   where DIR is `ret` (lean_fx_ret_t's result) or `ext` (the argument
-   Lean's code passed to the @[extern] function lom_fx_ext_t), KIND the
+   where DIR is `ret` (lean_fx_ret_t's result), `ext` (the argument
+   Lean's code passed to the @[extern] function lom_fx_ext_t) or `in` (a
+   float this program passed by its bits, below), KIND the
    AbiVal constructor of the C type (ABI_KIND) and BITS its bits, in hex. */
 #include "abi_types.h"
 #define ABI_KIND(x) _Generic((x), uint8_t: "u8", uint16_t: "u16", uint32_t: "u32", \
@@ -244,7 +245,9 @@ static void abi_fixture(const char *dir, const char *t, const char *x, lean_obje
         abi_fixture("via", #t, x, lean_fx_via_##t(lean_box(i)), ABI_KIND(abi_res_##t[i])); \
     } }
 /* Floats C passes by their bits: NaNs with payloads (signalling,
-   negative, all ones) and -0.0, none of which Lean's code produced. */
+   negative, all ones), which Lean's compiled code does not produce (its
+   `Float.ofBits` gives the canonical NaN), and -0.0. Each is recorded,
+   as `abi in T INDEX KIND BITS`, from the bits of the argument itself. */
 static const uint64_t abi_f64_in[] = {0x7ff4000000000001ULL, 0xfff8000000000001ULL,
                                       0x7fffffffffffffffULL, 0xffffffffffffffffULL, 0x8000000000000000ULL};
 static const uint32_t abi_f32_in[] = {0x7fa00001U, 0xffc00001U, 0x7fffffffU, 0xffffffffU, 0x80000000U};
@@ -539,11 +542,13 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof abi_f64_in / sizeof abi_f64_in[0]; i++) {
         char x[32]; double v; snprintf(x, sizeof x, "%llx", (unsigned long long)abi_f64_in[i]);
         memcpy(&v, &abi_f64_in[i], 8);
+        printf("abi in float %zx %s %llx\n", i, ABI_KIND(v), ABI_BITS(v));
         abi_fixture("bits", "float", x, lean_fx_arg_float(v), "f64");
     }
     for (size_t i = 0; i < sizeof abi_f32_in / sizeof abi_f32_in[0]; i++) {
         char x[32]; float v; snprintf(x, sizeof x, "%x", abi_f32_in[i]);
         memcpy(&v, &abi_f32_in[i], 4);
+        printf("abi in float32 %zx %s %llx\n", i, ABI_KIND(v), ABI_BITS(v));
         abi_fixture("bits", "float32", x, lean_fx_arg_float32(v), "f32");
     }
     /* Every scalar type in one constructor, at the scalar offsets the
