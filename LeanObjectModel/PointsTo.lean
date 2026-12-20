@@ -16,7 +16,7 @@ represents `x`:
   `∃ H, EncodesView H (· = p) view ∧ LeanRepr.boxed H x p`.
 
 It is the value-level assertion of PLAN.md (*Proof tools*, `p ⇝ v : α`),
-shared by the C proofs (`c`) and the assembly proofs (`asm_extern`). It
+shared by the C proofs (kim-em/lean-c-ffi-proofs) and the assembly proofs (`asm_extern`). It
 is generic over `[LeanRepr α]`, through `LeanRepr.boxed`, so for an
 object type it is the existing representation predicate (`IsByteArray`,
 `IsString`, `IsArray`, ...; `valueAt_byteArray` ... unfold it), and for

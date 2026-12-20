@@ -7,7 +7,7 @@ import LeanObjectModel
 /-!
 # The contract check (PLAN.md, *Testing*)
 
-`contractcheck OUT` reads the output of `core/fixtures/contracts.c` and
+`contractcheck OUT` reads the output of `fixtures/contracts.c` and
 checks each runtime call against the model: counts against `incRefN`,
 `decRef` and `decRefCold`, `lean_alloc_ctor`'s header and padding word against
 `AllocCtor`, and `m_cs_sz` against `AllocSmallObjectCore` and

@@ -23,7 +23,7 @@ language.
 
 lean-verified-c-compiler's concurrency theorem is stated for
 data-race-free programs. A program containing this race has undefined
-behaviour, so the theorem says nothing about it, and lean-ffi-proofs
+behaviour, so the theorem says nothing about it, and lean-c-ffi-proofs
 cannot discharge its multi-threaded-object assumption (PLAN.md,
 *Concurrency, and the upstream proposal*) through `lean.h`'s own RC
 code. If every access to `m_rc` is atomic, even relaxed, the program
@@ -102,7 +102,7 @@ about the atomic cast stated below), and the theorem applies.
   assumption, the same one the multi-threaded path relies on today: the
   compiler (GCC, Clang) gives `_Atomic(int)` the layout of `int` and
   treats atomic accesses through the cast pointer as atomic accesses to
-  the object. lean-ffi-proofs' C proofs use the C11 header, and the C
+  the object. lean-c-ffi-proofs' C proofs use the C11 header, and the C
   semantics they are proved in must support that assumption.
 
 After the patch, every access to `m_rc` in `lean.h` is atomic. That

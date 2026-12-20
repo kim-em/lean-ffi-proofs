@@ -1,48 +1,52 @@
-# lean-ffi-proofs
+# lean-object-model
 
-A Lean 4 library for proving that foreign functions written against Lean's runtime compute their
-Lean definitions and follow Lean's reference-counting discipline. It covers C code that uses
-`lean.h`, and x86-64 assembly proved with `asm_extern`. The C proof is in
-`lean-verified-c-compiler`'s C semantics. At `verified_extern`'s default `clang` level it stops
-there, and clang and the frontend's C printer are trusted; at the `lvcc` level `lean-cc`'s
-correctness theorem carries it to the bytes of an image that passed the image check.
+A Lean 4 library of Lean's object model, for proofs about code that works with Lean objects in
+memory: the object layouts of `lean.h`, the heap model, the representation of Lean values
+(`LeanRepr`, with `deriving LeanRepr`), the reference-counting discipline, and the contracts of the
+runtime functions over the heap model. `asm_extern` uses it for x86-64 assembly, and
+[lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs) for C written against `lean.h`.
 
-It has two Lake packages, in the directories `core/` and `c/`:
-- `leanffi_core` (in `core/`) has no C dependency. It holds the heap model, object layouts, `LeanRepr`, the RC
-  discipline and the runtime contracts.
-- `leanffi_c` (in `c/`) holds the C-side proofs: `LeanEnv`, the `lean.h` specification library, `rc_balance` and
-  `LeanCImplements`.
+It is one Lake package, `lean_object_model`, at the repository root, with no dependencies beyond
+Lean core and `Std`:
+- `LeanObjectModel`, the library (namespace `LeanObjectModel`);
+- `LeanObjectModelDerive`, the `deriving LeanRepr` handler (`derive/`);
+- `LeanObjectModelTests`, the tests (`tests/`).
+
+**The split.** This repository was kim-em/lean-ffi-proofs. Its `core` package is now this
+repository. The `c` package (`LeanEnv`, the `lean.h` specification library and `LeanCImplements`)
+moved to [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs), which depends on this
+repository. The names changed with the split: the package `leanffi_core` is now
+`lean_object_model`, the library `LeanFFICore` is now `LeanObjectModel`, and the namespace
+`LeanFFI` is now `LeanObjectModel`. `scripts/rename-from-leanffi.sed` renames downstream code
+(GNU sed: `sed -i -f scripts/rename-from-leanffi.sed FILE...`). Its header says how to change the
+Lake `require` by hand.
 
 **Status.** No milestone is complete yet; [STATUS.md](STATUS.md) has
 the details.
-- `core` work in progress across milestones 1–3:
+- Work in progress across milestones 1–3:
   - the heap encoding;
   - `LeanRepr` for the common types, with `deriving LeanRepr`;
   - the RC primitives and discipline;
   - allocation and count-update contracts, spot-checked against the
     runtime;
   - the footprint-only view that `asm_extern` uses.
-- The `core` parts of milestones 4 and 5 are in review.
-- `c` has its milestone 1 parts that need only `lean-c-frontend`: the
-  header lock, and SipHash-1-3 and FNV-1a in C, frozen with `include_c`.
-  `LeanEnv` and `LeanCImplements` wait on `lean-verified-c-compiler`'s
-  C-level milestone 14.
+- This package's parts of milestones 4 and 5 are in review.
 
 See also [PLAN.md](PLAN.md).
 
 ## Checking
 
 `scripts/check.sh` runs everything CI runs:
-- builds `core` and its tests;
-- runs the axiom check (`#check_axioms_under`);
+- checks that the package has no dependencies (`scripts/no-dependencies.py`,
+  with its self-test);
+- builds the library, the `deriving LeanRepr` handler and the tests;
+- runs the axiom check (`#check_axioms_under`) and its self-test;
 - runs the fixtures and their self-tests;
-- for `c` (`scripts/check-c.sh`): replays the header lock, builds the
-  library and its tests, runs the axiom check and the fixtures' C;
-- audits the sources for forbidden constructs.
+- audits the sources for forbidden constructs, with the audit's self-test.
 
 **The axiom check** selects declarations by their defining module's
-prefix, `LeanFFICore`, `LeanFFICoreTests`, `LeanFFIC` and
-`LeanFFICTests`.
+prefix, `LeanObjectModel` and `LeanObjectModelTests` (whole name
+components, so `LeanObjectModelDerive` is not selected).
 - A selected declaration may use only the three standard axioms,
   transitively.
 - It must not itself be an axiom, `opaque`, `@[extern]` or
@@ -55,11 +59,11 @@ prefix, `LeanFFICore`, `LeanFFICoreTests`, `LeanFFIC` and
 ### The runtime fixtures
 
 `scripts/fixtures.sh` runs only the fixtures, against the real runtime
-of the pinned toolchain (`core/lean-toolchain`).
+of the pinned toolchain (`lean-toolchain`).
 
 **Encoding fixtures.**
-- `core/fixtures/Values.lean` is compiled with `lean -c`.
-- `core/fixtures/dump.c` dumps the salient bytes of values built by the
+- `fixtures/Values.lean` is compiled with `lean -c`.
+- `fixtures/dump.c` dumps the salient bytes of values built by the
   runtime, by Lean's compiled code, as static closed terms and from
   compacted regions.
 - `fixturecheck` decides that each dump is an `Encodes` heap. At each
@@ -69,12 +73,12 @@ of the pinned toolchain (`core/lean-toolchain`).
 
 **Contract fixtures.** These are spot checks, not a validation of the
 full contracts.
-- `core/fixtures/contracts.c` calls the runtime's allocation and count
+- `fixtures/contracts.c` calls the runtime's allocation and count
   functions on selected cases around the count thresholds and on both
   allocator paths.
 - `contractcheck` compares the observed counts with the functions in
-  `core/LeanFFICore/RC.lean`, and the observed allocation fields with
-  the helpers of `core/LeanFFICore/Runtime.lean`. It does not establish
+  `LeanObjectModel/RC.lean`, and the observed allocation fields with
+  the helpers of `LeanObjectModel/Runtime.lean`. It does not establish
   the contracts' freshness or frame conditions.
 
 **Self-tests.** Both checkers must reject a set of mutated dumps, and
@@ -83,11 +87,11 @@ the script names any mutation that was wrongly accepted.
 The host C compiler (`$CC`, default `cc`) compiles the C. The script
 explains why it uses that compiler and not the toolchain's.
 
-## Using `core` from `asm_extern`
+## Using this package from `asm_extern`
 
 `asm_extern` states its object facts over a snapshot of memory. Since
 other threads may change reference counts, those facts must not depend
-on `m_rc`. `core/LeanFFICore/View.lean` gives a view of the heap
+on `m_rc`. `LeanObjectModel/View.lean` gives a view of the heap
 restricted to each object's footprint:
 - a scalar array's `m_size` and data;
 - a string's `m_size`, `m_length` and bytes;
@@ -107,7 +111,7 @@ other byte. The snapshot reader, or `maskView`, is what makes headers,
   over `mem`, and likewise for `IsFloatArray`, `IsString` and `IsArray`.
 - `BoxedBytes.footprintView` gives a box's payload bytes.
 
-**The value-level assertion.** `core/LeanFFICore/PointsTo.lean` names
+**The value-level assertion.** `LeanObjectModel/PointsTo.lean` names
 that fact `p ⇝[mem] x` (`ValueAt mem p x`), which C proofs use too. It is
 `∃ H, EncodesView H (· = p) mem ∧ LeanRepr.boxed H x p`, so it works for
 any `LeanRepr` type. The address is a `Nat` and the type is `x`'s, as in
@@ -168,7 +172,7 @@ write `p.toNat ⇝[memReader m] b`.
   - `ValueAt.arrayEmpty_ofView hok hsz : p ⇝[view] (#[] : Array α)`, for
     any element type, from `m_size = 0` at `p + 8`.
   - `ValueAt.array_ofView ws hl hok hsz hws H₀ hel hword hdisA` needs
-    `[LeanRepr.Local α]`. `core` has it for the scalars, `ByteArray`,
+    `[LeanRepr.Local α]`. This package has it for the scalars, `ByteArray`,
     `FloatArray`, `String`, `Nat` and `Int`, and for `Option`, `×`, `⊕`,
     `Except`, `List` and `Array` of local types. `deriving LeanRepr` does
     not provide it. The theorem takes the element words `ws` and one heap
@@ -187,7 +191,7 @@ write `p.toNat ⇝[memReader m] b`.
     `EncodesViewList.toView` gives only the view half of `hel`. The
     `boxed` half and `hdisA` are separate. For a concrete heap and an
     element type with `LeanReprDec`, `boxed` is `decide +revert` once the
-    index is fixed (core/tests/LeanFFICoreTests/PointsTo.lean, `optArr_at`).
+    index is fixed (tests/LeanObjectModelTests/PointsTo.lean, `optArr_at`).
   - The elements need one heap. Separate facts `ws[i] ⇝[view] xs[i]`,
     each with its own heap, do not give the array: a `Sum`'s tag is in no
     footprint, so `w ⇝[view] .inl 7` and `w ⇝[view] .inr 7` can both hold.
@@ -209,30 +213,23 @@ write `p.toNat ⇝[memReader m] b`.
 - A whole finite heap: `EncodesViewList.toView`, or `.toViewAll`, from
   the decidable `EncodesViewList` and a no-duplicate-address proof.
 
-`asm_extern` depends on `leanffi_core` alone, with no C dependency.
+`asm_extern` depends on `lean_object_model` alone, with no C dependency.
 
 ## Stating and proving `LeanCImplements`
 
-This lives in the `c` package, whose proofs have not started yet: they need
-`lean-verified-c-compiler`'s `CImplements` and `CallInTotal`. The
-intended shape is in PLAN.md (*Goal*, and *The packages*, `c`).
-- An extern's C file is embedded with `include_c`.
-- Its specification is a `LeanRepr`-typed relation between the Lean
-  function and the C function's behaviour under `LeanEnv`.
-- The proof discharges the C-level obligations with the `lean.h`
-  specification library and `rc_balance`.
-
-This section will be filled in with a worked example when the package
-lands.
+This moved to [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs) with the `c`
+package.
 
 Sibling repositories:
+- [lean-c-ffi-proofs](https://github.com/kim-em/lean-c-ffi-proofs): the C side, `LeanEnv`, the
+  `lean.h` specification library and `LeanCImplements`, which uses this package.
 - [lean-c-frontend](https://github.com/kim-em/lean-c-frontend): C preprocessing, parsing and
   elaboration, and `include_c`.
 - [lean-verified-c-compiler](https://github.com/kim-em/lean-verified-c-compiler): `lean-cc`, a
   verified C compiler, and its C function specifications.
 - [verified_extern](https://github.com/kim-em/verified_extern): the `@[verified_extern]`
-  attribute, which binds a proof here to a Lean declaration.
+  attribute, which binds a proof to a Lean declaration.
 - [asm_extern](https://github.com/kim-em/asm_extern): verified assembly behind `@[extern]`,
-  which uses `core`.
+  which uses this package.
 
 Licensed under the Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).

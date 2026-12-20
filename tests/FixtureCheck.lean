@@ -8,7 +8,7 @@ import LeanObjectModelTests.DeriveTypes
 /-!
 # The fixture check (PLAN.md, *Testing*)
 
-`fixturecheck DUMP` reads the output of `core/fixtures/dump.c`, which
+`fixturecheck DUMP` reads the output of `fixtures/dump.c`, which
 holds the bytes of objects built by the pinned runtime, by Lean's compiled
 code (static closed terms included), and read back from compacted
 regions. For each fixture

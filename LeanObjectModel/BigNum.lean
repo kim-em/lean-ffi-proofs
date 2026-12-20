@@ -28,7 +28,7 @@ initialized, as it is before any Lean program's code runs: the
 primitives read `System.Platform.numBits`, a constant of `Init.Prelude`,
 and before its initializer has run they box only the `Int`s of
 magnitude below `2 ^ 30`, returning the others below `2 ^ 31` as big
-objects (`core/fixtures/contracts.c` observed this). The contracts
+objects (`fixtures/contracts.c` observed this). The contracts
 assume an initialized `Init`.
 
 A contract says which value a result represents and where it lives,

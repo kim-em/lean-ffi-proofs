@@ -9,8 +9,8 @@ module
 
 The constants of the pinned toolchain's `include/lean/lean.h`
 (`leanprover/lean4:v4.38.0-rc1`) on the 64-bit target, as plain definitions.
-`core` states them; the `c` package proves each one from the frontend's
-layout of `lean.h` (PLAN.md, *`c`*, *Layouts proved*). Line numbers refer
+This package states them; kim-em/lean-c-ffi-proofs proves each one from the frontend's
+layout of `lean.h` (its PLAN.md, *Layouts proved*). Line numbers refer
 to that `lean.h`.
 -/
 

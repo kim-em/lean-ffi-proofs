@@ -15,7 +15,7 @@ before the call, its arguments and its outcome (PLAN.md, *Runtime
 contracts over `LeanHeap`*). The state is an `AllocView`: the heap's
 objects, and the blocks the allocator has handed out that are not yet
 objects (`pending`), together with the byte reader. Nothing here depends
-on a semantics: `c` instantiates the contracts for the C semantics, and
+on a semantics: kim-em/lean-c-ffi-proofs instantiates the contracts for the C semantics, and
 `asm_extern` for Kraken.
 
 The reader is the caller-visible projection of memory: what the extern
@@ -24,7 +24,7 @@ and its caller may read. It excludes the runtime's private memory
 counter) and `errno` (which a failing `mi_malloc` sets), which calls
 change freely, so no proof can conclude anything about them; each adapter defines the projection
 for its memory model. Where storage comes from is the adapter's too: a
-`RuntimeEnv` says which ranges are fresh writable storage (in `c`, a
+`RuntimeEnv` says which ranges are fresh writable storage (in lean-c-ffi-proofs, a
 fresh block of the environment, with its provenance; in `asm_extern`, a
 writable range apart from the live frame), and every allocation returns
 one.
@@ -34,7 +34,7 @@ exits). A correctness statement over these contracts holds for every
 outcome, so an abort is allowed wherever the runtime may abort.
 
 Contracts of functions `lean.h` defines inline (`lean_alloc_ctor`,
-`lean_inc`) are stated too, for consumers without a C semantics; in `c`
+`lean_inc`) are stated too, for consumers without a C semantics; in lean-c-ffi-proofs
 they are theorems about `lean.h`'s code. The heartbeat counter that
 `lean_alloc_small_object_core` increments is not modelled.
 

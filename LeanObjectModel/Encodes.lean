@@ -12,7 +12,7 @@ public import LeanObjectModel.Heap
 `Encodes H rd` says that the byte reader `rd` holds the objects of `H`
 as the runtime lays them out (`lean.h`, on the 64-bit little-endian
 target). It is stated over an abstract reader `rd : Nat → Option UInt8`,
-so one definition serves the C memory (`DecodesC`, in `c`) and Kraken's
+so one definition serves the C memory (`DecodesC`, in kim-em/lean-c-ffi-proofs) and Kraken's
 memory (`asm_extern`).
 
 Each object is at a nonzero, 8-aligned address with its extent inside
