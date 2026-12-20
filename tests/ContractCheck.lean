@@ -579,9 +579,12 @@ def checkNum (t op x y res ops frees : String) : Option String :=
       | "cstr" =>
         let bs := x.toUTF8.toList
         if decide (IsDecimal bs) then nat (decimalValue bs) else some s!"{what}: outside the domain"
-      -- the input's canonical decimal text is the expected string
+      -- the input's canonical decimal text is the expected string: digits
+      -- only (`IsDecimal`, not `String.toNat?`'s underscores), no leading
+      -- zero, and the value big
       | "bdec" =>
-        if (x.toNat?.map fun n => decide (SmallNat n)) != some false || (x.startsWith "0") then
+        let bs := x.toUTF8.toList
+        if !decide (IsDecimal bs) || decide (SmallNat (decimalValue bs)) || x.startsWith "0" then
           some s!"{what}: not a canonical big decimal"
         else checkStrRes what x res opl
       | _ => some s!"{what}: unknown operation"
@@ -1117,7 +1120,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
-      ("thunk", 16), ("iowait", 12)] do
+      ("thunk", 24), ("iowait", 12)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
@@ -1161,7 +1164,8 @@ def coverage (lines : List String) : List String := Id.run do
       "num n bshiftr 5 18446744073709551616 s1", "num n pow 1 18446744073709551616 s3",
       "num n succ 9223372036854775807 - m", "num i bneg -2147483648 - m", "num n cstr 007 - s",
       "num i cstr -0 - s1 ", "num n land 5 1 s", "num n lor 5 1 s", "num n lxor 5 1 s",
-      "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
+      "num n shiftr 5 1 s", "thunk g thc 1 1 ", "thunk o thc 2 2 ", "thunk g thc -2147418112 1 ", "thunk o thc -2147418112 2 ",
+      "num n shiftr 5 64 ", "num n bdec 1000000000000000000000000000000000000000", "num n shiftr 9223372036854775807 64 ", "num n bshiftr 18446744073709551616 64 ", "iowait t -2 -1 ", "iowait t -3 -2 "] do
     unless lines.any (·.startsWith p) do bad := bad ++ [s!"no record starting {p}"]
   -- gcds that are their first operand, and their second
   for k in ["a0", "a1"] do

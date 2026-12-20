@@ -510,6 +510,15 @@ mutate("thunkinside", "thunk g thr 1 1 ", field(14, lambda p: "0.40.-.h"))
 # a shared closure dropped after its code ran
 mutate("thunkreldrop", "thunk g thr 1 2 ", field(14, lambda p: "0.0.2.h"))
 mutate("thunkinsidehdr", "thunk g thr 1 1 ", field(14, lambda p: "0.0.-.!"))
+# a stuck thunk's fresh value marked multi-threaded (is_unshared as rc > 0)
+mutate("thunkstuckmt", "thunk g thc -2147418112 1 ", field(12, lambda p: "-1"))
+# a decimal string whose input and output are the same non-numeral
+# (an underscore numeral, which String.toNat? accepts, in both the input
+# and the string's bytes, of the same length)
+def underscore(l):
+    x = "340282366920938463463374607431768211456"; y = x[:34] + "_" + x[35:]
+    return l.replace(x, y, 1).replace(x.encode().hex(), y.encode().hex(), 1)
+mutate("decunderscore", "num n bdec 340282366920938463463374607431768211456 ", underscore)
 mutate("thunkinsidefreed", "thunk g thr 1 2 ", field(14, lambda p: "0.0.F.h"))
 mutate("iowaitmt", "iowait t -2 -1 ", field(6, lambda p: "0"))
 mutate("iowaitkept", "iowait t 2 1 ", field(8, lambda p: "0"))
@@ -647,7 +656,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     cstrdigit decdigit deccap decrc succ thunkclo thunkorder thunkval thunkown thunktrc thunkagain \
     iowaittrc iowaitinc thunkinside iowaitmt iowaitkept succfree negfree shiftrfree powdomain \
     cstrsep thunkagainrc thunkshape thunkagainslots thunkcachedown thunkcachedword m5oprc noaliasgcd thunkreldrop \
-    thunkinsidehdr thunkinsidefreed; do
+    thunkinsidehdr thunkinsidefreed thunkstuckmt decunderscore; do
   if .lake/build/bin/contractcheck "$work/cmut-$m.txt" >/dev/null 2>&1; then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi

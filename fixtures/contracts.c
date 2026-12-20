@@ -185,7 +185,7 @@ static void hex(const void *p, size_t n) {
    free ends the block's lifetime, and compared only as integers. */
 void __real_mi_free(void *p);
 void __real_mi_free_size(void *p, size_t n);
-enum { MAXLOG = 1024 };
+enum { MAXLOG = 1 << 16 };
 static int logging, nlog;
 static uintptr_t logp[MAXLOG];
 static long long logsz[MAXLOG];
@@ -493,7 +493,7 @@ static int oprc[2];
 /* The operands' bytes after m_rc through their extent: the rest of the
    header, m_size, m_capacity, the data and the spare capacity, which a
    borrowed operand keeps. */
-enum { MAXOP = 512 };
+enum { MAXOP = 4096 };
 static unsigned char opbytes[2][MAXOP];
 static size_t oplen[2];
 static void snap(lean_object *a, lean_object *b) {
@@ -737,6 +737,30 @@ static void nums5(void) {
         if (is_big(a)) NUM("n", "bdec", x, "-", a, NULL, corrupt(lean_nat_big_to_decimal(a), a), num_str);
         lean_dec(a);
     }
+    /* the inline right shift's word path edge: shifts of 63, 64 and 65 */
+    static const char *rs[] = {"63", "64", "65"};
+    for (size_t i = 0; i < nn; i++) for (size_t j = 0; j < 3; j++) {
+        const char *x = ns[i], *y = rs[j];
+        lean_object *a = mknat(x), *b = mknat(y);
+        NUM("n", "shiftr", x, y, a, b, lean_nat_shiftr(a, b), num_res);
+        if (is_big(a)) NUM("n", "bshiftr", x, y, a, b, lean_nat_big_shiftr(a, b), num_res);
+        lean_dec(a); lean_dec(b);
+    }
+    /* decimal strings of 4000 digits (over 160 limbs: toDecimal's
+       decimalPows/chunksRec path): 10^3999, 10^4000 - 1, and a mix with
+       runs of zeros (which the chunks' padding must keep) */
+    static char dd[3][4001];
+    for (int k = 0; k < 4000; k++) {
+        dd[0][k] = k ? '0' : '1';
+        dd[1][k] = '9';
+        dd[2][k] = k == 0 ? '7' : (k / 37) % 3 == 0 ? '0' : (char)('0' + (k * 31 + 7) % 10);
+    }
+    for (int i = 0; i < 3; i++) {
+        dd[i][4000] = 0;
+        lean_object *a = mknat(dd[i]);
+        NUM("n", "bdec", dd[i], "-", a, NULL, corrupt(lean_nat_big_to_decimal(a), a), num_str);
+        lean_dec(a);
+    }
     /* shifts up to 130 bits, a zero shifted by more than UINT_MAX, and
        a shift of the word path's edge (2^62 << 1 overflows the small
        range) */
@@ -977,6 +1001,8 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
     memcpy(cb, (unsigned char *)c + 4, sizeof cb);
     lean_object *t = lean_mk_thunk(c);
     if (trc == 2) lean_inc_ref(t);
+    /* trc 0: a stuck single-threaded count (never freed; leaked) */
+    if (trc == 0) t->m_rc = LEAN_RC_STUCK_ST;
     uintptr_t addrs[4] = {(uintptr_t)c, (uintptr_t)t, 0, 0};
     apfix[1] = apfix[2] = apfix[3] = NULL;
     thobs = t; thaddr = (uintptr_t)t; thcloaddr = (uintptr_t)c; thshared = crc == 2; strcpy(thslots, "-");
@@ -994,7 +1020,7 @@ static void thunk1(char via, const char *name, void *code, int trc, int crc) {
 #endif
     /* a freed thunk or value: fail at once, before reading it */
     if (was_freed(addrs[1])) { fprintf(stderr, "contracts: forcing freed its thunk\n"); exit(1); }
-    printf("thunk %c %s %d %d %s", via, name, trc, crc, aplog[0] ? aplog : "-");
+    printf("thunk %c %s %d %d %s", via, name, trc == 0 ? LEAN_RC_STUCK_ST : trc, crc, aplog[0] ? aplog : "-");
     apfrees(addrs, 4);
     lean_object *v = lean_to_thunk(t)->m_value;
     /* (the returned closure may reuse the released closure's block:
@@ -1100,7 +1126,7 @@ static void iowait1(char kind, int trc, int vrc, int mt) {
 static void thunks(void) {
     static const struct { const char *name; void *code; } cs[] = {
         {"thr", (void *)thr}, {"thc", (void *)thc}};
-    for (size_t i = 0; i < 2; i++) for (int trc = 1; trc <= 2; trc++) for (int crc = 1; crc <= 2; crc++) {
+    for (size_t i = 0; i < 2; i++) for (int trc = 0; trc <= 2; trc++) for (int crc = 1; crc <= 2; crc++) {
         thunk1('g', cs[i].name, cs[i].code, trc, crc);
         thunk1('o', cs[i].name, cs[i].code, trc, crc);
     }
