@@ -1,0 +1,162 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Lean
+import LeanObjectModel
+
+/-!
+# `BaseIO`, `EIO` and `IO` at an `@[export]` boundary
+
+The compiler agrees with `LeanObjectModel.Repr.IO`: for real `@[export]`
+declarations of this module,
+- the IR has the world as a `void` parameter, and the C `EmitC` emits for
+  them (the declaration lines of this module's C, generated here) has no
+  world parameter, and returns the result type's C type: the value's
+  own for `BaseIO`, a `lean_object *` for `EIO` and `IO`;
+- `ST.Out` is a trivial structure over `val`, and `EST.Out.ok` and
+  `EST.Out.error` have tags 0 and 1, one object field and a `void` one,
+  and no scalar area (the compiler's persisted layouts).
+
+`@[extern]` declarations cannot be tested here: the source audit forbids
+them in this repository. `EmitC` declares them through the same
+`emitFnDeclAux` as exports, which drops the `void` parameters
+(`Lean/Compiler/LCNF/EmitC.lean` 460-525 at v4.38.0-rc1); a probe outside
+the repository showed `size_t f(size_t)` for `USize → BaseIO USize`.
+
+Then, on concrete heaps: the results represent what they should and not
+what they should not, and each predicate is satisfiable in an encoded
+heap. The runtime fixtures (`scripts/fixtures.sh`) check the same
+predicates against objects built by compiled code.
+-/
+
+namespace LeanObjectModelIOTests
+
+open LeanObjectModel
+
+@[export lom_io_base_usize] def baseUSize (x : USize) : BaseIO USize := pure (x + 1)
+@[export lom_io_base_u64] def baseU64 (x : UInt64) : BaseIO UInt64 := pure (x * 3)
+@[export lom_io_base_bool] def baseBool (x : Nat) : BaseIO Bool := pure (x == 3)
+@[export lom_io_base_float] def baseFloat (x : Nat) : BaseIO Float := pure x.toFloat
+@[export lom_io_base_nat] def baseNat (x : Nat) : BaseIO Nat := pure (x + 1)
+@[export lom_io_base_noarg] def baseNoArg : BaseIO Nat := pure 7
+@[export lom_io_io_nat] def ioNat (x : Nat) : IO Nat :=
+  if x == 0 then throw (.userError "zero") else pure (x + 1)
+@[export lom_io_io_u64] def ioU64 (x : UInt64) : IO UInt64 :=
+  if x == 0 then throw (.userError "zero") else pure (x + 1)
+@[export lom_io_io_noarg] def ioNoArg : IO Unit := pure ()
+@[export lom_io_eio_str] def eioStr (x : Nat) : EIO String Nat :=
+  if x == 0 then throw "zero" else pure (x * 2)
+@[export lom_io_borrow] def ioBorrow (x : USize) (s : String) : IO UInt8 :=
+  pure (x.toUInt8 + s.length.toUInt8)
+
+open Lean Compiler.LCNF in
+run_meta do
+  -- The IR: the declared parameters, then the world as `void`.
+  let ir (n : Name) (ps : Array IR.IRType) (r : IR.IRType) : MetaM Unit := do
+    let some d := IR.findEnvDecl (← getEnv) n | throwError "no IR for {n}"
+    unless d.params.map (·.ty) == ps && d.resultType == r do
+      throwError "{n}: {d.params.map (·.ty)} → {d.resultType}"
+  ir ``baseUSize #[.usize, .void] .usize
+  ir ``baseU64 #[.uint64, .void] .uint64
+  ir ``baseBool #[.tobject, .void] .uint8
+  ir ``baseFloat #[.tobject, .void] .float
+  ir ``baseNat #[.tobject, .void] .tobject
+  ir ``baseNoArg #[.void] .tobject
+  ir ``ioNat #[.tobject, .void] .object
+  ir ``ioU64 #[.uint64, .void] .object
+  ir ``ioNoArg #[.void] .object
+  ir ``eioStr #[.tobject, .void] .object
+  ir ``ioBorrow #[.usize, .object, .void] .object
+  -- The C: no world parameter anywhere.
+  let lines := (← emitC (← getMainModule)).splitOn "\n"
+  for d in ["LEAN_EXPORT size_t lom_io_base_usize(size_t);",
+      "LEAN_EXPORT uint64_t lom_io_base_u64(uint64_t);",
+      "LEAN_EXPORT uint8_t lom_io_base_bool(lean_object*);",
+      "LEAN_EXPORT double lom_io_base_float(lean_object*);",
+      "LEAN_EXPORT lean_object* lom_io_base_nat(lean_object*);",
+      "LEAN_EXPORT lean_object* lom_io_base_noarg();",
+      "LEAN_EXPORT lean_object* lom_io_io_nat(lean_object*);",
+      "LEAN_EXPORT lean_object* lom_io_io_u64(uint64_t);",
+      "LEAN_EXPORT lean_object* lom_io_io_noarg();",
+      "LEAN_EXPORT lean_object* lom_io_eio_str(lean_object*);",
+      "LEAN_EXPORT lean_object* lom_io_borrow(size_t, lean_object*);"] do
+    unless lines.contains d do
+      throwError "the emitted C does not declare `{d}`; its declarations of lom_io_*: \
+        {lines.filter fun l => (l.splitOn "lom_io_").length > 1 && l.endsWith ";" &&
+          (l.splitOn " = ").length == 1}"
+  -- Each entry point is declared once (a second, wider declaration would
+  -- be a conflict the C compiler reports, but say so here).
+  for f in ["lom_io_base_usize(", "lom_io_io_nat(", "lom_io_borrow("] do
+    let ds := lines.filter fun l =>
+      (l.splitOn f).length > 1 && l.endsWith ";" && (l.splitOn " = ").length == 1
+    unless ds.length == 1 do throwError "{f}: declared {ds.length} times: {ds}"
+  -- The layouts.
+  let some info ← hasTrivialImpureStructure? ``ST.Out | throwError "ST.Out is not trivial"
+  unless info.fieldIdx == 0 do throwError "ST.Out is represented as field {info.fieldIdx}"
+  if (← hasTrivialImpureStructure? ``EST.Out).isSome then throwError "EST.Out is trivial"
+  for (c, tag) in [(``EST.Out.ok, 0), (``EST.Out.error, 1)] do
+    let l ← getCtorLayout c
+    unless l.ctorInfo.cidx == tag && l.ctorInfo.size == 1 && l.ctorInfo.usize == 0 &&
+        l.ctorInfo.ssize == 0 do
+      throwError "{c}: cidx {l.ctorInfo.cidx}, {l.ctorInfo.size} object fields, \
+        usize {l.ctorInfo.usize}, ssize {l.ctorInfo.ssize}"
+    unless l.fieldInfo.size == 2 && l.fieldInfo[0]! matches .object 0 _ &&
+        l.fieldInfo[1]! matches .void do
+      throwError "{c}: the fields are not an object and a void"
+
+/-! ## The definitions, read -/
+
+-- A `BaseIO USize` result is a `size_t`, a `BaseIO Nat` one a `lean_object *`.
+example (H : LeanHeap) (x : USize) (v : AbiVal) :
+    BaseIOResult H x v ↔ v = .u64 (UInt64.ofNat x.toNat) := Iff.rfl
+example (H : LeanHeap) (n : Nat) (v : AbiVal) :
+    BaseIOResult H n v ↔ ∃ w, v = .obj w ∧ IsNat H w n := Iff.rfl
+-- As a field, `ST.Out` is its value's boxed form.
+example (H : LeanHeap) (s : ST.Internal.Void IO.RealWorld) (x : UInt64) (w : Nat) :
+    LeanRepr.boxed H (ST.Out.mk x s) w ↔ BoxedBytes H w (leBytes 8 x.toNat) := Iff.rfl
+
+/-! ## Concrete heaps -/
+
+/-- `ok 5` at `0x40`; `error "e"` at `0x80`, the string at `0xc0`; a
+boxed `UInt64` 9 at `0x100` and `ok` of it at `0x140`. -/
+def heap : List (Nat × Obj) :=
+  [(0x40, (⟨1, 16, 1, 0⟩, .ctor [box 5] [])),
+   (0x80, (⟨1, 16, 1, 1⟩, .ctor [0xc0] [])),
+   (0xc0, (⟨1, 0, 0, Layout.tagString⟩, .string 2 1 [101])),
+   (0x100, (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 9))),
+   (0x140, (⟨1, 16, 1, 0⟩, .ctor [0x100] []))]
+
+abbrev H : LeanHeap := .ofList heap
+
+example : EIOResult H (.ok 5 : Except String Nat) (.obj 0x40) := by decide
+example : IOResultOk H (5 : Nat) (.obj 0x40) := by decide
+example : EIOResult H (.error "e" : Except String Nat) (.obj 0x80) := by decide
+example : IOResultError H (.obj 0x80) := by decide
+example : IOResultOk H (9 : UInt64) (.obj 0x140) := by decide
+example (s : ST.Internal.Void IO.RealWorld) :
+    LeanRepr.repr H (EST.Out.ok (ε := String) (σ := IO.RealWorld) (5 : Nat) s) (.obj 0x40) :=
+  (eioResult_ok_iff_out s).mp (by decide)
+-- not a different value, not the other constructor, not an `Except`
+example : ¬ EIOResult H (.ok 6 : Except String Nat) (.obj 0x40) := by decide
+example : ¬ EIOResult H (.error "f" : Except String Nat) (.obj 0x80) := by decide
+example : ¬ EIOResult H (.error "e" : Except String Nat) (.obj 0x40) := by decide
+example : ¬ IOResultError H (.obj 0x40) := by decide
+example : ¬ IOResultOk H (8 : UInt64) (.obj 0x140) := by decide
+example : ¬ LeanRepr.repr H (Except.ok 5 : Except String Nat) (.obj 0x40) := by decide
+example : ¬ LeanRepr.repr H (Except.error "e" : Except String Nat) (.obj 0x80) := by decide
+-- the box is the value, not its result object
+example : ¬ IOResultOk H (9 : UInt64) (.obj 0x100) := by decide
+example : ¬ BaseIOResult H (9 : UInt64) (.obj 0x140) := by decide
+example : BaseIOResult H (9 : UInt64) (.u64 9) := by decide
+
+/-- Non-vacuity: the heap is encoded by some reader. -/
+theorem heap_encoded : ∃ rd, Encodes H rd := (encodes_ofList_exists (by decide)).mpr (by decide)
+
+theorem nonvacuous :
+    (∃ rd, Encodes H rd) ∧ EIOResult H (.ok 5 : Except String Nat) (.obj 0x40) ∧
+      EIOResult H (.error "e" : Except String Nat) (.obj 0x80) ∧
+      IOResultOk H (9 : UInt64) (.obj 0x140) :=
+  ⟨heap_encoded, by decide, by decide, by decide⟩
+
+end LeanObjectModelIOTests

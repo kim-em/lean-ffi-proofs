@@ -75,9 +75,14 @@ and its exit are on main.
     is clang's layout of `lean.h` with the toolchain's headers, not
     lean-c-frontend's. lean-c-ffi-proofs's scalar fixtures pass only
     `uint64_t`.
-  - Not part of milestone 2's exit: `BaseIO` and `IO` at an `@[export]` boundary
-    (PLAN.md's open item, decision 24 a). #39 would add it as a
-    milestone 2 bullet, with its content.
+  - Beyond milestone 2's exit: `BaseIO` and `IO` at an `@[export]`
+    boundary (decision 24 a;
+    `LeanObjectModel/Repr/IO.lean`, `needs-human-review`):
+    `BaseIOResult`, `EIOResult`, `IOResultOk`, `IOResultError` and the
+    `LeanRepr` instances of `ST.Out` and `EST.Out`; checked against the
+    IR and emitted C of real `@[export]` declarations
+    (`tests/LeanObjectModelTests/IO.lean`: no world parameter) and by ten
+    fixtures (`io_*`), with tag-flip self-tests.
 
 ## In progress
 
@@ -415,7 +420,6 @@ and its exit are on main.
   nothing is being deleted and no entry lowers a tracked count
   (`GlobalCount.rcSoundMT`); the drop contract's domain is not yet
   restated over `GlobalInv`.
-- `BaseIO` and `IO` at an `@[export]` boundary (decision 24 a): #39.
 
 ## Waiting on
 

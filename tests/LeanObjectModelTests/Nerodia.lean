@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModelDerive
+import LeanObjectModel.Repr.IO
 
 /-!
 # nerodia's pointer wrappers are plain `usize`
@@ -31,9 +32,10 @@ The checks:
 
 The `BaseIO α` convention at an `@[export]` boundary (the C function
 takes no world argument and returns `α`'s value directly; `IO α` returns
-a result object instead) is checked here only as the compiler's IR: the
-model gives `BaseIO` and `IO` no representation and no function spec
-covers an `@[export]` boundary (an open item in `PLAN.md`).
+a result object instead) is `LeanObjectModel.Repr.IO`'s `BaseIOResult`:
+for `BaseIO Addr`, the inner `USize`'s `.u64`. The IR check below and
+`tests/LeanObjectModelTests/IO.lean` (which also checks the emitted C
+signatures) show the compiler agrees.
 -/
 
 namespace LeanObjectModelNerodiaTests
@@ -103,6 +105,10 @@ example (H : LeanHeap) {α : Type} [LeanRepr α] (a : CPyResult α) (v : AbiVal)
 /-- As a field word, each is the boxed `USize`. -/
 example (H : LeanHeap) {α : Type} [LeanRepr α] (a : CPyBaseResult α) (w : Nat) :
     LeanRepr.boxed H a w ↔ LeanRepr.boxed H a.nullableAddr.toUSize w := Iff.rfl
+
+/-- A `BaseIO Addr` entry point returns the inner `USize`, as a `size_t`. -/
+example (H : LeanHeap) (a : Addr) (v : AbiVal) :
+    BaseIOResult H a v ↔ v = .u64 (UInt64.ofNat a.toUSize.toNat) := Iff.rfl
 
 /-! ## The compiler agrees -/
 

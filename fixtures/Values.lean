@@ -267,3 +267,15 @@ open ScalarFx
 @[export lean_fx_len_unit] def fxLen_unit (_ : Unit) : Nat := units.size
 -- Every scalar type in one constructor object, at its scalar offset.
 @[export lean_fx_scalars] def mkScalars (i : Nat) : AllScalars := scalarsAt i
+-- `BaseIO`, `EIO` and `IO` results (`LeanObjectModel.Repr.IO`): the C
+-- functions take no world argument. A `BaseIO` result is the value's own
+-- C type (`size_t`, `uint64_t`, `lean_object *`), an `EIO` or `IO` one an
+-- `ok`/`error` result object.
+@[export lean_fx_base_usize] def baseUSize (x : USize) : BaseIO USize := pure (x + 1)
+@[export lean_fx_base_u64] def baseU64 (n : Nat) : BaseIO UInt64 := pure (n.toUInt64 * 7)
+@[export lean_fx_base_opt] def baseOpt (n : Nat) : BaseIO (Option Nat) := pure (some (n + 1))
+@[export lean_fx_eio] def eioOpt (n : Nat) : EIO String (Option Nat) :=
+  if n == 0 then throw "zero" else pure (some n)
+@[export lean_fx_io_u64] def ioU64 (n : Nat) : IO UInt64 :=
+  if n == 0 then throw (.userError "zero") else pure (n.toUInt64 * 3)
+@[export lean_fx_io_noarg] def ioNoArg : IO String := pure "io"

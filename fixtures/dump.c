@@ -84,6 +84,13 @@ lean_object *lean_fx_bignat(lean_object *);
 lean_object *lean_fx_bigint(lean_object *);
 lean_object *lean_fx_bignat_list(lean_object *);
 lean_object *lean_fx_task(lean_object *);
+/* `BaseIO`, `EIO` and `IO` exports: no world argument. */
+size_t lean_fx_base_usize(size_t);
+uint64_t lean_fx_base_u64(lean_object *);
+lean_object *lean_fx_base_opt(lean_object *);
+lean_object *lean_fx_eio(lean_object *);
+lean_object *lean_fx_io_u64(lean_object *);
+lean_object *lean_fx_io_noarg(void);
 lean_object *lean_cstr_to_nat(char const *);
 lean_object *lean_fx_scalars(lean_object *);
 
@@ -531,6 +538,34 @@ int main(int argc, char **argv) {
     fixture("derived_meters", lean_fx_meters(lean_box(5)));
     /* A single-field structure returned as a uint64_t, boxed here. */
     fixture("derived_meters_raw", box_u64(lean_fx_meters_raw(lean_box(5))));
+    /* `BaseIO` results, returned as the value's own C type (the scalars
+       boxed here), and `EIO`/`IO` result objects, `ok` and `error`. */
+    fixture("io_base_usize", box_usize(lean_fx_base_usize(41)));
+    fixture("io_base_u64", box_u64(lean_fx_base_u64(lean_box(5))));
+    fixture("io_base_opt", lean_fx_base_opt(lean_box(5)));
+    /* lean.h's accessors agree: `is_ok`/`is_error` and the value or error
+       in field 0. */
+    lean_object *io_ok[] = {lean_fx_eio(lean_box(5)), lean_fx_io_u64(lean_box(5)), lean_fx_io_noarg(),
+                            lean_io_result_mk_ok(lean_box(7))};
+    lean_object *io_err[] = {lean_fx_eio(lean_box(0)), lean_fx_io_u64(lean_box(0)),
+                             lean_io_result_mk_error(lean_mk_string("e"))};
+    for (unsigned i = 0; i < 4; i++)
+        if (!lean_io_result_is_ok(io_ok[i]) || lean_io_result_is_error(io_ok[i]) ||
+            lean_io_result_get_value(io_ok[i]) != lean_ctor_get(io_ok[i], 0)) {
+            fprintf(stderr, "dump: ok result %u disagrees with lean.h\n", i); return 1;
+        }
+    for (unsigned i = 0; i < 3; i++)
+        if (lean_io_result_is_ok(io_err[i]) || !lean_io_result_is_error(io_err[i]) ||
+            lean_io_result_get_error(io_err[i]) != lean_ctor_get(io_err[i], 0)) {
+            fprintf(stderr, "dump: error result %u disagrees with lean.h\n", i); return 1;
+        }
+    fixture("io_eio_ok", io_ok[0]);
+    fixture("io_ok", io_ok[1]);
+    fixture("io_noarg", io_ok[2]);
+    fixture("io_mk_ok", io_ok[3]);
+    fixture("io_eio_error", io_err[0]);
+    fixture("io_error", io_err[1]);
+    fixture("io_mk_error", io_err[2]);
     d = lean_fx_tree(lean_box(5)); note_tree(d);
     fixture("derived_tree", d);
     if (!(c = compacted(dir, "cmp_tree", lean_fx_tree(lean_box(5))))) return 1;

@@ -259,6 +259,31 @@ def ctorBytes (bs : List UInt8) (n : Nat) (H : LeanHeap) (w : Nat) : Bool :=
   | some (h, .ctor [] sc) => sc == bs && h.csSz == n && Obj.extent (h, ObjBody.ctor [] sc) == n
   | _ => false
 
+/-- A `BaseIO` scalar result `x`, returned as the C value `mk r` and
+boxed by the dumper: `BaseIOResult` at that value, and `boxed` at the
+box; not `BaseIOResult` at the box's object word. -/
+def baseIOScalar {α : Type} [LeanRepr α] [LeanReprDec α] (x : α) (mk : UInt64 → AbiVal)
+    (H : LeanHeap) (w : Nat) : Bool :=
+  match rawU64 H w with
+  | some r => decide (BaseIOResult H x (mk (UInt64.ofNat r))) && decide (LeanRepr.boxed H x w) &&
+      !decide (BaseIOResult H x (.obj w))
+  | none => false
+
+/-- The root is the `EIO` result `r` (`EIOResult`). -/
+def eio {ε α : Type} [LeanRepr ε] [LeanReprDec ε] [LeanRepr α] [LeanReprDec α] (r : Except ε α)
+    (H : LeanHeap) (w : Nat) : Bool :=
+  decide (EIOResult H r (.obj w))
+
+/-- The root is an `ok` result of `a` (`IOResultOk`). -/
+def ioOk {α : Type} [LeanRepr α] [LeanReprDec α] (a : α) (H : LeanHeap) (w : Nat) : Bool :=
+  decide (IOResultOk H a (.obj w))
+
+/-- The root is an `error` result (`IOResultError`). -/
+def ioError (H : LeanHeap) (w : Nat) : Bool := decide (IOResultError H (.obj w))
+
+/-- The root is an `ok` result of some value. -/
+def ioOkAny (H : LeanHeap) (w : Nat) : Bool := decide (∃ f, IsIOResult H w true f ∧ True)
+
 /-- The object at `w` is `some` of something satisfying `p`. -/
 def someOf (p : LeanHeap → Nat → Bool) (H : LeanHeap) (w : Nat) : Bool :=
   match H w with
@@ -618,7 +643,35 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
           decide (LeanRepr.repr H (Derived.meters 5001 (by decide)) (.u64 (UInt64.ofNat r)))
       | none => true),
   ("cmp_tree", holds Derived.tree5, holdsAny Derived.tree5Off),
-  ("cmp_shapes", holds Derived.shapes5, holdsAny Derived.shapes5Off)
+  ("cmp_shapes", holds Derived.shapes5, holdsAny Derived.shapes5Off),
+  -- `BaseIO` results: the value's own representation, scalars returned
+  -- as their C type (boxed by the dumper) and objects directly, not in a
+  -- result object
+  ("io_base_usize", baseIOScalar (42 : USize) .u64, baseIOScalar (41 : USize) .u64),
+  ("io_base_u64", baseIOScalar (35 : UInt64) .u64, baseIOScalar (36 : UInt64) .u64),
+  ("io_base_opt", fun H w => decide (BaseIOResult H (some 6 : Option Nat) (.obj w)) &&
+      holds (some 6 : Option Nat) H w,
+    fun H w => decide (BaseIOResult H (some 5 : Option Nat) (.obj w)) ||
+      ioOk (some 6 : Option Nat) H w || ioOkAny H w),
+  -- `EIO` and `IO` results: tag 0 `ok`, tag 1 `error`, one field; never
+  -- the `Except` of the same outcome, whose tags are the other way round
+  ("io_eio_ok", fun H w => eio (.ok (some 5) : Except String (Option Nat)) H w &&
+      ioOk (some 5 : Option Nat) H w && !ioError H w,
+    fun H w => eio (.ok (some 4) : Except String (Option Nat)) H w ||
+      eio (.error "zero" : Except String (Option Nat)) H w ||
+      accepts (.ok (some 5) : Except String (Option Nat)) H w ||
+      decide (BaseIOResult H (some 5 : Option Nat) (.obj w))),
+  ("io_eio_error", fun H w => eio (.error "zero" : Except String (Option Nat)) H w && ioError H w,
+    fun H w => eio (.error "zerp" : Except String (Option Nat)) H w || ioOkAny H w ||
+      accepts (.error "zero" : Except String (Option Nat)) H w),
+  ("io_ok", fun H w => ioOk (15 : UInt64) H w && !ioError H w,
+    fun H w => ioOk (16 : UInt64) H w || ioError H w),
+  ("io_error", fun H w => ioError H w && !ioOkAny H w, ioOkAny),
+  ("io_noarg", ioOk "io", fun H w => ioOk "oi" H w || ioError H w),
+  ("io_mk_ok", fun H w => ioOk (7 : Nat) H w && eio (.ok 7 : Except String Nat) H w,
+    fun H w => ioOk (8 : Nat) H w || ioError H w),
+  ("io_mk_error", eio (.error "e" : Except String Nat),
+    fun H w => eio (.error "f" : Except String Nat) H w || ioOkAny H w)
 ]
 
 /-- The byte checks of sealed objects: with the decoded object fixed,

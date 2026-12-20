@@ -139,6 +139,18 @@ for f in ["lean_fx_arg_float32", "lean_fx_via_float32", "lean_fx_f32"]:
     body = funcs.get(f, "")
     if "lean_box_float32(" not in body or re.search(r"lean_alloc_ctor\(\d+, 0, ", body):
         print(f"fixtures: {f} does not box its Float32 with lean_box_float32 alone"); bad = 1
+# `BaseIO`, `EIO` and `IO` exports (`LeanObjectModel.Repr.IO`): declared
+# with no world parameter, a `BaseIO` one returning its value's C type.
+sigs = {"lean_fx_base_usize": "size_t lean_fx_base_usize(size_t)",
+        "lean_fx_base_u64": "uint64_t lean_fx_base_u64(lean_object*)",
+        "lean_fx_base_opt": "lean_object* lean_fx_base_opt(lean_object*)",
+        "lean_fx_eio": "lean_object* lean_fx_eio(lean_object*)",
+        "lean_fx_io_u64": "lean_object* lean_fx_io_u64(lean_object*)",
+        "lean_fx_io_noarg": "lean_object* lean_fx_io_noarg()"}
+for f, sig in sigs.items():
+    decls = [l for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(.*\);$", l)]
+    if decls != [f"LEAN_EXPORT {sig};"]:
+        print(f"fixtures: {f} is declared as {decls} in Values.c, not {sig}"); bad = 1
 sys.exit(bad)
 PY
 python3 -I "$work/sizes.py" "$work"
@@ -173,8 +185,17 @@ if out=$(python3 -I "$work/sizes.py" "$work/mut-abi"); then
 fi
 grep -qF "fixtures: lean_fx_arg_i16 is ('lean_object*', 'uint32_t') in Values.c, not ('lean_object*', 'uint16_t')" <<<"$out" ||
   { echo "fixtures self-test: the wrong type of lean_fx_arg_i16 was not the report"; echo "$out"; exit 1; }
+# And a `BaseIO` export with the world as a parameter.
+mkdir "$work/mut-world"
+sed 's/^LEAN_EXPORT size_t lean_fx_base_usize(size_t);$/LEAN_EXPORT size_t lean_fx_base_usize(size_t, lean_object*);/' "$work/Values.c" > "$work/mut-world/Values.c"
+cmp -s "$work/Values.c" "$work/mut-world/Values.c" && { echo "fixtures self-test: the world mutation changed nothing"; exit 1; }
+if python3 -I "$work/sizes.py" "$work/mut-world" >/dev/null; then
+  echo "fixtures self-test: a world parameter of lean_fx_base_usize was not reported"; exit 1
+fi
 # The dumper calls them with the same types.
-for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);'; do
+for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);' \
+    'size_t lean_fx_base_usize(size_t);' 'uint64_t lean_fx_base_u64(lean_object *);' \
+    'lean_object *lean_fx_io_noarg(void);'; do
   grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
 done
 # And a single-field structure's builder returning an object, not its scalar.
@@ -216,6 +237,15 @@ def rec_tag(b):
     assert b[12:16] == "0200", b  # m_other = 2, m_tag = 0
     return b[:14] + "01" + b[16:]
 mutate("rec-tag", "derived_rec", rec_tag)
+# An `EIO` result's tag flipped (`ok` read as `error`), and an `error`'s
+# flipped to `ok`.
+def io_tag(t):
+    def f(b):
+        assert b[12:16] == "01" + t, b  # m_other = 1, m_tag
+        return b[:14] + ("01" if t == "00" else "00") + b[16:]
+    return f
+mutate("io-ok-tag", "io_eio_ok", io_tag("00"))
+mutate("io-error-tag", "io_error", io_tag("01"))
 def nul(b):
     # str_ascii is "hello" with capacity 6: its NUL is byte 37, the last.
     assert b[74:76] == "00" and len(b) == 76, b
@@ -280,7 +310,7 @@ abirec("abi-noindex", "abi ret u8 0 u8 0", lambda l: "abi ret u8  u8 0")
 abirec("abi-nobits", "abi ret u8 0 u8 0", lambda l: "abi ret u8 0 u8 ")
 abirec("abi-inty", "abi in float 0 f64 7ff4000000000001", lambda l: l + "\nabi in u8 0 u8 0")
 PY
-for m in payload size cssz pointer tag rec-tag nul scalar digit topdigit nosign; do
+for m in payload size cssz pointer tag rec-tag io-ok-tag io-error-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
     echo "fixtures self-test: the $m corruption was not reported"; exit 1
   fi
