@@ -140,7 +140,8 @@ returns a fresh empty string, from any state with a fresh block at a
 packable address `p`: `lean_alloc_object`, the string's bytes written
 into its block, and its publication. -/
 theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView)
-    (rd : ByteReader) {p : Nat} (hfresh : V.FreshBlock E 33 p) (hpk : Packable p) :
+    (rd : ByteReader) {p : Nat} (hfresh : V.FreshBlock E 33 p) (hpk : Packable p)
+    (hu : p + 33 ≤ userMax) :
     CallPost E G P [box 0] V rd (allocStrObs V rd p) (.ok (p,
       ({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1),
       writeBytes rd p (strObj 1).encode)) := by
@@ -153,7 +154,7 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
     · rfl
     · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
   refine ⟨by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
-    .step (.alloc hpk (by unfold mallocMax; decide) ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
+    .step (.alloc hpk hu ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
     .step (.init (p := p) (n := 33) (q := p) (m := (strObj 1).encode.length) List.mem_cons_self
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)
@@ -194,7 +195,7 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
       DropPre (fun q => 0 + resultRefs 0x40 q) (resultRefs 0x40) 0x40 V' := by
   have h := allocString_callPost E (fun _ => False) P (.ofHeap .empty) (fun _ => none) (p := 0x40)
     ⟨by decide, hE, by decide, fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
-      by simp [AllocView.ofHeap], by simp [AllocView.ofHeap]⟩ (by unfold Packable; decide)
+      by simp [AllocView.ofHeap], by simp [AllocView.ofHeap]⟩ (by unfold Packable; decide) (by decide)
   obtain ⟨hwf, -, hr, -⟩ := h.summary entry_empty
   refine ⟨_, _, hwf, (hr (by decide)).1, (hr (by decide)).2 (taskFree_of fun c o ho => ?_)⟩
   simp only [AllocView.publish] at ho

@@ -216,13 +216,16 @@ above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
 resource failures, and the model's cutoff is too high by the padding. -/
 def mallocMax : Nat := 2 ^ 63 - 1
 
-/-- The size of the user address space the model's allocations live in
-(packable addresses are below it, x86-64 Linux's 47-bit user space with
-room to spare): a request larger than it cannot be served by any
-amount of free storage, so its failure is a size rejection, not a
-resource failure, though it is below `mallocMax` (a `ByteArray` of
-capacity `2 ^ 60` passes Lean's own checks and asks for `2 ^ 60 + 24`
-bytes). -/
+/-- The end of the user address space the model's allocations live in,
+the packable range: every granted block lies below it (`CallStep.alloc`),
+so does every gap counted as room (`AllocView.Room`), and a request
+larger than it cannot be served by any amount of free storage, so its
+failure is a size rejection, not a resource failure, though it is below
+`mallocMax` (a `ByteArray` of capacity `2 ^ 60` passes Lean's own checks
+and asks for `2 ^ 60 + 24` bytes). The model takes a 48-bit user space
+(aarch64's 48-bit and x86-64's five-level layouts reach it); on
+four-level x86-64 (`2 ^ 47`) blocks and gaps between the two are not
+realizable, so a room premise there may be one no state meets. -/
 def userMax : Nat := 2 ^ 48
 
 /-- No task with a tracked count is reachable from `a`: the part of a
@@ -250,11 +253,11 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
   | drop {s : CallState} {a : Nat} {V' : AllocView} {rd' : ByteReader} :
       0 < s.held a → TaskFree s.view.heap a → DecRef a s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
-  /-- An allocation of a raw block of `n` bytes at a packable address
-  (user-space addresses are below `2 ^ 48`), no larger than mimalloc
-  grants. -/
+  /-- An allocation of a raw block of `n` bytes at a packable address,
+  wholly in the user address space (`userMax`, so no larger than
+  mimalloc grants). -/
   | alloc {s : CallState} {n p : Nat} {V' : AllocView} {rd' : ByteReader} :
-      Packable p → n ≤ mallocMax → s.view.Allocated E s.bytes n p V' rd' →
+      Packable p → p + n ≤ userMax → s.view.Allocated E s.bytes n p V' rd' →
       CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw⟩
   /-- Writes of `m` bytes at `q`, inside a raw block the call owns. -/
   | init {s : CallState} {p n q m : Nat} {rd' : ByteReader} :

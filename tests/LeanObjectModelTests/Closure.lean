@@ -333,7 +333,7 @@ compiled `fun () => ""`. -/
 def emptyStrSpec : CodeSpec where
   Pre _ _ _ := True
   Exec args V rd obs
-    | .ok (r, V', rd') => args = [box 0] ∧ V.FreshBlock .anyRoom 33 r ∧ Packable r ∧
+    | .ok (r, V', rd') => args = [box 0] ∧ V.FreshBlock .anyRoom 33 r ∧ Packable r ∧ r + 33 ≤ userMax ∧
         V' = ({ V with pending := (r, 33) :: V.pending } : AllocView).publish r (strObj 1) ∧
         rd' = writeBytes rd r (strObj 1).encode ∧ obs = allocStrObs V rd r
     | .abort => obs = ⟨[], some (.outOfMemory 33)⟩
@@ -358,13 +358,14 @@ theorem emptyStr_accepts {V : AllocView} {rd : ByteReader} :
     emptyStrSpec.Legal [box 0] V rd ∧ emptyStrSpec.Progress [box 0] V rd := by
   refine ⟨fun obs out hx => ?_, ⟨⟨[], some (.outOfMemory 33)⟩, .abort, rfl⟩, fun obs hx => ⟨33, hx ▸ rfl⟩,
     fun hroom => by
-      rcases hroom with h | ⟨p, hpk, -, hf⟩
+      rcases hroom with h | ⟨p, hpk, hu, hf⟩
       · cases h
-      · exact ⟨_, p, _, _, rfl, hf.shrink (by decide) (show 33 ≤ 40 by decide), hpk, rfl, rfl, rfl⟩⟩
+      · exact ⟨_, p, _, _, rfl, hf.shrink (by decide) (show 33 ≤ 40 by decide), hpk,
+          by have : p + 40 ≤ userMax := hu; omega, rfl, rfl, rfl⟩⟩
   match out, hx with
-  | .ok (r, V', rd'), ⟨_, hf, hpk, h2, h3, h4⟩ =>
+  | .ok (r, V', rd'), ⟨_, hf, hpk, hu, h2, h3, h4⟩ =>
     subst h2 h3 h4
-    exact ⟨allocString_callPost .anyRoom _ _ V rd hf hpk, Nat.le_of_eq (allocStrObs_demand _ _ _ _ rfl)⟩
+    exact ⟨allocString_callPost .anyRoom _ _ V rd hf hpk hu, Nat.le_of_eq (allocStrObs_demand _ _ _ _ rfl)⟩
   | .abort, hx => subst hx; exact ⟨emptyStr_oom _ V rd, Nat.le_refl 40⟩
 
 /-- `IsFun` holds for code that allocates its result (decision 26 b′;
@@ -379,7 +380,7 @@ theorem emptyStr_isFun : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit
     subst hax
     exact ⟨trivial, emptyStr_accepts⟩
   intro _ aw V rd r V' rd' _ _ _ hpost
-  obtain ⟨_, -, hf, -, rfl, -⟩ := hpost
+  obtain ⟨_, -, hf, -, -, rfl, -⟩ := hpost
   obtain ⟨-, -, ⟨h0, h8, hlt⟩, -⟩ := hf
   exact emptyString_repr V ⟨h0, h8, by unfold addrSpace at hlt; omega⟩
 
@@ -387,7 +388,7 @@ theorem emptyStr_isFun : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit
 under the allocator premise (`CodeSpec.returns`). -/
 example {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hx : emptyStrSpec.Exec [box 0] V rd obs out)
-    {grants : AllocResponse} (hA : AllocServes V 40 grants)
+    {grants : AllocResponse} (hA : AllocServes V (CallState.entry [box 0] V rd) 40 grants)
     (hF : obs.Follows grants) (hroom : V.Room 40) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
   let ⟨r, V', rd', h, _⟩ := CodeSpec.returns emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
@@ -810,7 +811,8 @@ and room for 40 bytes with the allocator premise suffices for a return
 theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h2 : h.rc = 2) :
     copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort ∧
-      ∀ obs out grants, copySpec.Exec [0x40] V rd obs out → AllocServes V 40 grants →
+      ∀ obs out grants, copySpec.Exec [0x40] V rd obs out →
+        AllocServes V (CallState.entry [0x40] V rd) 40 grants →
         obs.Follows grants → V.Room 40 →
           ∃ r V' rd', out = .ok (r, V', rd') := by
   have hb : copySpec.bound [0x40] V.heap = 40 := by
@@ -827,12 +829,12 @@ theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
 
 /-- Code whose execution rejects a request for its size before calling
 the allocator: `lean_mk_empty_byte_array` of a capacity that is not a
-scalar (`2 ^ 63` bytes), which panics out of memory whatever the free
-storage. -/
+scalar (`2 ^ 63`), which panics out of memory whatever the free
+storage: a request of `2 ^ 63 + 24` bytes, the header included. -/
 def rejectSpec : CodeSpec where
   Pre _ _ _ := True
-  Exec _ _ _ obs out := obs = ⟨[], some (.sizeRejected (2 ^ 63))⟩ ∧ out = .abort
-  bound _ _ := align8 (2 ^ 63)
+  Exec _ _ _ obs out := obs = ⟨[], some (.sizeRejected (2 ^ 63 + 24))⟩ ∧ out = .abort
+  bound _ _ := align8 (2 ^ 63 + 24)
 
 /-- Its execution is a legal end (a size rejection is permitted)... -/
 theorem reject_legal {args : List Nat} {V : AllocView} {rd : ByteReader} :

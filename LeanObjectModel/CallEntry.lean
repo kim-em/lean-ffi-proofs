@@ -209,7 +209,7 @@ allocation, and the block it adds is a packable, positive request
 mimalloc may grant, of fresh storage. -/
 theorem CallStep.grant_alloc {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
     (h : CallStep E G s t) :
-    ∀ b ∈ s.grant t, Packable b.1 ∧ 0 < b.2 ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+    ∀ b ∈ s.grant t, Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ E.Fresh b.1 b.2 := by
   intro b hb
   unfold CallState.grant at hb
   split at hb
@@ -229,7 +229,7 @@ theorem CallStep.grant_alloc {E : RuntimeEnv} {G : Nat → Prop} {s t : CallStat
 request mimalloc may grant, of fresh storage. -/
 theorem LegalRun.grants_ok {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
     {tr : List CallState} (h : LegalRun E G s tr t) :
-    ∀ b ∈ s.grants tr, Packable b.1 ∧ 0 < b.2 ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+    ∀ b ∈ s.grants tr, Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ E.Fresh b.1 b.2 := by
   induction h with
   | refl => intro b hb; simp [CallState.grants] at hb
   | step hs _ ih =>
@@ -247,7 +247,7 @@ theorem CallPost.requests_ok {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy
     {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : CallPost E G P args V rd obs out) :
     (∀ b ∈ (CallState.entry args V rd).grants obs.states,
-      Packable b.1 ∧ 0 < b.2 ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2) ∧
+      Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ E.Fresh b.1 b.2) ∧
     ∀ n, obs.ending = some (.outOfMemory n) → 0 < n ∧ n ≤ userMax := by
   match out, h with
   | .ok _, ⟨_, hnone, _, hrun, _⟩ =>

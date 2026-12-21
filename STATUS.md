@@ -413,8 +413,11 @@ and its exit are on main.
       (`CodeSpec.Legal`, `CodeSpec.Progress`, over the spec's
       executions, decision 45: each execution a legal run within the
       spec's relocation-invariant resource bound, `CodeSpec.bound`,
-      and each returning or ending in a resource failure; under the
-      allocator premise `AllocServes` and the termination premise it
+      and each returning or ending in a resource failure; proved: an
+      execution the spec lists returns under the allocator premise
+      `AllocServes`; trusted: that a runtime call's execution is listed
+      and follows the allocator's answers (the adapter's projection
+      obligation, docs/TRUST.md), and that it ends (termination). So it
       returns from an entry with one free gap of its bound,
       `CodeSpec.returns`, `apply1_returns`, and without the allocator
       premise where the bound is 0; regressions for relocated captures, exclusive and

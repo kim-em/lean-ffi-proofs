@@ -413,7 +413,7 @@ def CodeSpec.Legal (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : Byt
 in the packable range, so every word-aligned block it is split into is
 at a packable address (none needed for `n = 0`). -/
 def AllocView.Room (V : AllocView) (n : Nat) : Prop :=
-  n = 0 ∨ ∃ p, Packable p ∧ p + n ≤ 2 ^ 48 ∧ V.FreshBlock .anyRoom n p
+  n = 0 ∨ ∃ p, Packable p ∧ p + n ≤ userMax ∧ V.FreshBlock .anyRoom n p
 
 /-- `spec` on `args` from `V` and `rd` has an execution, and every one of
 its executions returns or ends in a resource failure (`outOfMemory`: a
@@ -468,19 +468,21 @@ frees alike). -/
 abbrev AllocResponse := List CallState → Nat → Prop
 
 /-- **The allocator premise** (decision 45, docs/TRUST.md), on the
-allocator's answers from an entry view `V`, before the call runs:
+allocator's answers from the call's entry state `s` in the view `V`,
+before the call runs, for each run from `s` so far:
 where `V` has one free gap of `B` bytes, it grants every positive
 request that, with the call's earlier grants (freed or not), totals at
 most `B` bytes (each rounded to a word). mimalloc does not promise this
 (its pages and segments are not one gap); it is the premise under which
 a return is claimed. -/
-def AllocServes (V : AllocView) (B : Nat) (grants : AllocResponse) : Prop :=
-  V.Room B → ∀ (s : CallState) tr n, 0 < n →
-    ((((s.grants tr).map (·.2)) ++ [n]).map align8).sum ≤ B → grants tr n
+def AllocServes (V : AllocView) (s : CallState) (B : Nat) (grants : AllocResponse) : Prop :=
+  V.Room B → ∀ tr n, 0 < n → ((((s.grants tr).map (·.2)) ++ [n]).map align8).sum ≤ B → grants tr n
 
-/-- The observation `obs` from `s` follows the allocator's answers: its
+/-- The observation's failure agrees with the allocator's answers: its
 resource failure, if any, is a request the allocator refuses after the
-run that led to it (part of the adapter's projection obligation). -/
+run that led to it. This checks the failure only, which is what a
+return needs; that the whole execution, its grants included, ran under
+those answers is part of the adapter's projection obligation. -/
 def CallObs.Follows (obs : CallObs) (grants : AllocResponse) : Prop :=
   ∀ n, obs.ending = some (.outOfMemory n) → ¬ grants obs.states n
 
@@ -516,7 +518,7 @@ premise (docs/TRUST.md). -/
 theorem CodeSpec.returns {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
     {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} {grants : AllocResponse}
     (hL : spec.Legal args V rd) (hP : spec.Progress args V rd) (hx : spec.Exec args V rd obs out)
-    (hA : AllocServes V (spec.bound args V.heap) grants)
+    (hA : AllocServes V (CallState.entry args V rd) (spec.bound args V.heap) grants)
     (hF : obs.Follows grants) (hroom : V.Room (spec.bound args V.heap)) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost .anyRoom spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
@@ -526,7 +528,7 @@ theorem CodeSpec.returns {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd
     obtain ⟨n, hn⟩ := hP.2.1 obs hx
     have hd := (hL obs _ hx).2
     rw [CallObs.demand_oom hn] at hd
-    exact absurd (hA hroom _ _ n ((hL obs _ hx).1.requests_ok.2 n hn).1 hd) (hF n hn)
+    exact absurd (hA hroom _ n ((hL obs _ hx).1.requests_ok.2 n hn).1 hd) (hF n hn)
 
 /-- A legal spec with progress whose bound is 0 at an entry returns
 there, with no premise on the allocator or on room (the execution
@@ -1317,7 +1319,8 @@ theorem apply1_returns {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs
     (ha' : a < addrSpace) (hentry : EntryOK F G [f, a] V rd)
     (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
     (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs out)
-    {grants : AllocResponse} (hA : AllocServes V₁ (spec.bound (fixed ++ [a]) V₁.heap) grants)
+    {grants : AllocResponse}
+    (hA : AllocServes V₁ (CallState.entry (fixed ++ [a]) V₁ rd₁) (spec.bound (fixed ++ [a]) V₁.heap) grants)
     (hF : obs.Follows grants)
     (hroom : V₁.Room (spec.bound (fixed ++ [a]) V₁.heap)) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
