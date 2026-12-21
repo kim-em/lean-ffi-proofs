@@ -3868,21 +3868,33 @@ references, and an assumed step's exclusive ones, are among all the
 other threads'). That only over-approximates them: each step of one
 thread, from what it holds and reaches (`Accessible.of_thread`,
 `GlobalExclusive.accessible`), is such a step. -/
-def OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) : Prop :=
-  EnvStep A Q hf c p s.g s'.g ∧
-    (∀ q, c q + s.mine q + hf q ≤ s.g.held q) ∧
-    (∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q) ∧
-    s'.mine = s.mine ∧
-    (∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
-      s.g.V.heap x = none ∨ Accessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x)) ∧
-    (∀ x o' y, s'.g.V.heap x = some o' →
-      ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
-      s.g.V.heap y = none ∨ Accessible hf s y) ∧
-    (∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x ≠ s.g.V.heap x →
-      s.mine x + hf x = 0) ∧
-    ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
-      o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = true → Visible hf s x →
-      Visible hf s y
+structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) :
+    Prop where
+  /-- The modelled step of the other threads. -/
+  step : EnvStep A Q hf c p s.g s'.g
+  /-- It consumes none of the call's references, nor the caller's. -/
+  notCall : ∀ q, c q + s.mine q + hf q ≤ s.g.held q
+  /-- On an object of `Q` the caller holds, none whose increment is pending. -/
+  notPending : ∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q
+  /-- The call's references are unchanged. -/
+  mine_eq : s'.mine = s.mine
+  /-- Each object it changes, or acquires a reference to, was absent before it, is
+  `Accessible`, or, for a deletion's step alone, is reached from an object being
+  deleted (`DelAccess`). -/
+  access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
+    s.g.V.heap x = none ∨ Accessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x)
+  /-- Each object an object it writes gains slots to was absent before it or is
+  `Accessible`. -/
+  stores : ∀ x o' y, s'.g.V.heap x = some o' →
+    ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
+    s.g.V.heap y = none ∨ Accessible hf s y
+  /-- A single-threaded object it changes is not one the call or its caller holds. -/
+  notHeld : ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x ≠ s.g.V.heap x →
+    s.mine x + hf x = 0
+  /-- A visible unshared object it writes gains references only to visible objects. -/
+  visibleGain : ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
+    o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = true → Visible hf s x →
+    Visible hf s y
 
 /-- **One thread's reach is the other threads' pooled reach.** What an
 owning-edge path reaches from the references `own` of one other thread
@@ -4392,7 +4404,7 @@ theorem OtherStep.newD {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q 
   rcases h.1.deleting with ⟨hD, -⟩ | hdl
   · rw [hD] at hx'; exact absurd hx' hx
   obtain ⟨-, -, -, ⟨hc1, hh1⟩ | ⟨-, b, hb, ob, hob, hlt⟩⟩ := hdl.D_new hsh hx' hx
-  · exact .inl (.root (.inl (by have := h.2.1 x; omega)))
+  · exact .inl (.root (.inl (by have := h.notCall x; omega)))
   · exact .inr (.edge (.root hb) hob hlt trivial)
 
 /-- What owning edges reach after another thread's step, from roots that
@@ -4438,15 +4450,15 @@ theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
   have hheld := h.1.held
   refine h.reach_back hsh (fun r hr => ?_) hz
   rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-  · rw [h.2.2.2.1, hheld] at hr
+  · rw [h.mine_eq, hheld] at hr
     by_cases h' : s.mine r + hf r < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
-    · exact (h.2.2.2.2.1 r (.inr (by omega))).imp_right (Or.imp_right And.right)
+    · exact (h.access r (.inr (by omega))).imp_right (Or.imp_right And.right)
   · by_cases e : s'.g.V.heap r = s.g.V.heap r
     · rw [e] at ho'
       refine .inr (.inl (.root (.inr ⟨⟨o', ho', h0⟩, fun hr => ?_⟩)))
       have := h.1.D_back hr hrD; rw [e, ho'] at this; cases this
-    · exact (h.2.2.2.2.1 r (.inl e)).imp_right (Or.imp_right And.right)
+    · exact (h.access r (.inl e)).imp_right (Or.imp_right And.right)
 
 /-- What is being deleted from after another thread's step was being
 deleted from, or reached by the other threads, before it
@@ -4756,7 +4768,7 @@ theorem GRun.call {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
     obtain ⟨h1, h2, h3, h4, h5⟩ := ih hd₁
-    exact ⟨h1, h2, h3, fun q => by rw [h4 q, hs.2.2.2.1], hr.trans h5⟩
+    exact ⟨h1, h2, h3, fun q => by rw [h4 q, hs.mine_eq], hr.trans h5⟩
 
 /-- **Reading a protected object among other threads.** A value whose
 footprint the caller protects (`Q`) at the start of the call's run,

@@ -531,7 +531,7 @@ drop that would free the box is not an `OtherStep`. -/
 theorem drop_caller_rejected (rd : ByteReader) {p : Nat → Nat} {s' : RunState} :
     ¬ OtherStep A Q caller (single 0x40) p (sNeg rd) s' := by
   intro h
-  have := h.2.1 0x40
+  have := h.notCall 0x40
   simp [sNeg, caller, heldOf, List.lookup] at this
 
 /-! ## A paused array copy elsewhere (committedness on held objects of `Q`)
