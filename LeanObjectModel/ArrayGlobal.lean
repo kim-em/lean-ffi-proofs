@@ -16,24 +16,26 @@ file restates the remaining milestone 4 domains that assume
 `lean_ensure_exclusive_array`, the same way, with the contracts
 (`CopyExpandArray`, `ArrayEnsureExclusive`) unchanged:
 
-- **The domains** (`CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`):
-  `CopyExpandArrayPre` with `DropPreGlobal` for `DropPre`, the argument
-  encoded in the bytes (the copy reads its size and elements), and each
-  element an allocated object not being deleted and no ledger entry
-  from the argument (a shared argument's elements are incremented, so
-  each slot must be an owning edge, not a `stale` one whose target may
-  be gone); `ensure_exclusive`'s as the scalar array's
-  (`StaleOnly` at `m_rc == 1`, else the copy's domain at its capacity).
-  The drop's ledger condition (`DropLedgerOK`) is read on the heap after
-  the copy's increments (`DropPreGlobalAt`, `copyIncs`): the shared
-  path's drop is made after them, when an element another thread is
-  acquiring may no longer be exhaustible. An exclusive argument is not
-  read beyond its count by `ensure_exclusive`, so only the copy's domain
-  has it encoded.
-  On the exclusive path the drop's domain can exhaust the argument, so
-  its ledger condition (`DropLedgerOK`) makes every entry about the
-  argument a `stale` edge and none from it, and the argument is
-  `GlobalExclusive` (`CopyArrayPreGlobal.exclusive`).
+- **The domains** (`CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`),
+  split by path, each asking what that path of the runtime needs. On
+  both: `GlobalInv`, the invocation's reference to `a`, `a` an array
+  encoded in the bytes (the copy reads its size and elements), the
+  copy's size within the checked arithmetic, and no ledger entry from
+  `a` (every slot the copy reads is an owning edge, not a `stale` one
+  whose target may be gone). The exclusive path (`m_rc == 1`) frees
+  `a`'s block alone, so it asks what that free asks, as
+  `FreeRightGlobal` does: `StaleOnly` on `a` (which makes it
+  `GlobalExclusive`, `CopyArrayPreGlobal.exclusive`) and `a`'s block,
+  of its extent, valid and sole; nothing of what `a` reaches. The
+  shared path asks each element allocated and not being deleted (it is
+  incremented), and the drop of `a` within its domain, what that drop
+  can free read on the heap after the copy's increments
+  (`DropPreGlobalAt`): an element another thread is acquiring, or one
+  the copy's increment keeps alive, is no longer one the drop can free,
+  so neither its ledger entries nor its encoding nor its block is
+  constrained. `ensure_exclusive`'s domain is the scalar array's: at
+  `m_rc == 1` only `StaleOnly` and the count's bytes, else the copy's
+  domain at its capacity.
 - **The exclusive path** (`m_rc == 1`): the elements move to the fresh
   copy with no count, then the old block is freed. As one step
   (`GlobalCount.moveFresh`): a fresh object without references
@@ -51,12 +53,11 @@ file restates the remaining milestone 4 domains that assume
   does not take stays as a `skippedInc` entry, on a count the increments
   leave untracked); and `a` is dropped (`DropPreGlobal.decRef`). The
   drop's domain holds after the increments
-  (`DropPreGlobalAt.freshIncEach`, the ledger condition read on the heap
-  after the increments, `DropPreGlobalAt`): the increments make nothing the drop
-  can exhaust that it could not before, the logical count not
-  decreasing under `incIter` (`incIter_logical`), and an object the
-  drop can free stays encoded across its count's rewrite
-  (`ObjAt.withRc`), the increments' other writes apart from it.
+  (`DropPreGlobalAt.freshIncEach`, what the drop can free read on the
+  heap after the increments, `DropPreGlobalAt`): the fresh copy adds
+  nothing the drop can exhaust, and an object the drop can free stays
+  encoded across its count's rewrite (`ObjAt.withRc`), the increments'
+  other writes apart from it.
 - **What is proved**: each call keeps `GlobalInv` as one step (the
   entries it adds to the ledger are `skippedInc` or `skippedDrop` ones,
   none at `m_rc == 1`; which skips they record is not stated, as entries
@@ -69,11 +70,14 @@ file restates the remaining milestone 4 domains that assume
   argument, and a value a thread still holds after the call at another
   word, whose graph has no `stale` source, is read as before
   (`CopyArrayPreGlobal.valueAt`, `ArrayEnsureExclusivePreGlobal.valueAt`).
-- With an empty ledger and nothing being deleted, each domain implies
-  the old one (`CopyArrayPreGlobal.toCopyExpandArrayPre_nil`,
+- With an empty ledger and nothing being deleted, on the shared path
+  each domain implies the old one (`CopyArrayPreGlobal.toCopyExpandArrayPre_nil`,
   `ArrayEnsureExclusivePreGlobal.toArrayEnsureExclusivePre_nil`); not
   conversely, since `RCSoundMT` allows a count above its references and
-  `GlobalInv` does not.
+  `GlobalInv` does not. On the exclusive path it gives `OwnsRef` and
+  `a`'s block (`CopyArrayPreGlobal.exclusive_nil`), not the rest of
+  `CopyExpandArrayPre`'s `DropPre`: the storage conditions of a
+  recursive drop, which that path does not make.
 
 The whole-step facts assume, besides the domain, what a consistent view
 has: every object at least a header long (the allocator's fresh block,
@@ -399,16 +403,24 @@ theorem ReachClosed.live {H : LeanHeap} {a c : Nat} (hcl : ReachClosed H a) (ha 
   | root e => subst e; exact ha
   | edge hb hob hm => exact hcl _ _ hb hob _ hm
 
-/-- `DropPreGlobal` with its ledger condition (`DropLedgerOK`) read on
-the heap `H'` instead of `V.heap`: the drop that ends a shared copy is
-made after the copy's increments, so what it can exhaust is read on the
-heap after them (`LeanHeap.incEach`), where an increment can only
-shrink it. On `V.heap` it is `DropPreGlobal` (`DropPreGlobalAt.self`). -/
+/-- `DropPreGlobal` with what the drop can free read on the heap `H'`
+instead of `V.heap`: the drop that ends a shared copy is made after the
+copy's increments (`LeanHeap.incEach`), where an increment can only
+shrink what it can exhaust. So the conditions on the objects the drop
+can free, its ledger condition (`DropLedgerOK`), their encoding
+(`DropBodies`'s, the bytes and objects read in `rd` and `V`, before the
+copy) and their blocks (`DropBlocks`'s and `DropBlocksSole`'s), select
+those objects by what the drop can exhaust in `H'`. The conditions on
+what the drop reaches (`DropLayout`, `DropCounts`, and `DropPre`'s
+storage conditions) are as in `DropPreGlobal`. On `V.heap` it is
+`DropPreGlobal` (`DropPreGlobalAt.self`). -/
 def DropPreGlobalAt (H' : LeanHeap) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L H' a ∧
-  DropLayout V.heap a ∧ DropBodies rd V.heap a ∧ DropCounts rd V.heap a ∧ DropBlocks V a ∧
-  DropBlocksSole V a ∧ ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
+  DropLayout V.heap a ∧ (∀ c o, DropExhausts H' a c → V.heap c = some o → ObjAt rd c o) ∧
+  DropCounts rd V.heap a ∧ (∀ c n, DropExhausts H' a c → (c, n) ∈ V.blocks → V.BlockOK (c, n)) ∧
+  (∀ c n, DropExhausts H' a c → (c, n) ∈ V.blocks → V.SoleBlock c n) ∧
+  ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
     (rcKind o.1.rc).logical.isSome → AllocBacked V c o ∧ Packable c ∧
       ∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs
 
@@ -421,21 +433,28 @@ theorem DropPreGlobalAt.live {H' : LeanHeap} {held own : Nat → Nat} {L : List 
     (h : DropPreGlobalAt H' held own L D a V rd) : a ∉ D ∧ ∃ o, V.heap a = some o :=
   h.1.1.held_live (Nat.le_trans h.2.2.1 (h.2.1 a))
 
-/-- With an empty ledger the heap the ledger condition is read on does
-not matter. -/
-theorem DropPreGlobalAt.nil {H' : LeanHeap} {held own : Nat → Nat} {D : List Nat} {a : Nat}
-    {V : AllocView} {rd : ByteReader} (h : DropPreGlobalAt H' held own [] D a V rd) :
-    DropPreGlobal held own [] D a V rd :=
-  ⟨h.1, h.2.1, h.2.2.1, And.intro (fun x (hx : x ∈ ([] : List InFlight)) => by cases hx) h.2.2.2.2⟩
+/-- The empty ledger: with nothing in flight and nothing being deleted,
+`DropPreGlobalAt` is within `DropPre`, whatever heap what the drop can
+free is read on (`DropPre` reads none). -/
+theorem DropPreGlobalAt.toDropPre_nil {H' : LeanHeap} {held own : Nat → Nat} {a : Nat}
+    {V : AllocView} {rd : ByteReader} (h : DropPreGlobalAt H' held own [] [] a V rd) :
+    DropPre held own a V := by
+  obtain ⟨-, o, ho⟩ := h.live
+  exact ⟨⟨h.1.1.rcSoundMT_nil, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho],
+    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2.2.2.2.2 c hc o ho hl
+      ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
 
-/-- The ledger condition read before increments implies it read after
+/-- What the drop can free read before increments implies it read after
 them: an increment makes no count exhaustible (`DropExhausts.of_incEach`). -/
 theorem DropPreGlobal.at_incEach {held own : Nat → Nat} {L : List InFlight} {D : List Nat}
     {a : Nat} {V : AllocView} {rd : ByteReader} (h : DropPreGlobal held own L D a V rd)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc) (ws : List Nat) :
-    DropPreGlobalAt (V.heap.incEach ws) held own L D a V rd :=
-  ⟨h.1, h.2.1, h.2.2.1, And.intro (fun x hx c hc => h.2.2.2.1 x hx c (hc.of_incEach hrange))
-    h.2.2.2.2⟩
+    DropPreGlobalAt (V.heap.incEach ws) held own L D a V rd := by
+  obtain ⟨hG, hown, ha, hL, hlay, hbod, hcnt, hblk, hsole, hsto⟩ := h
+  exact ⟨hG, hown, ha, fun x hx c hc => hL x hx c (hc.of_incEach hrange), hlay,
+    fun c o hc ho => hbod c o (hc.of_incEach hrange) ho, hcnt,
+    fun c n hc hb => hblk c n (hc.of_incEach hrange) hb,
+    fun c n hc hb => hsole c n (hc.of_incEach hrange) hb, hsto⟩
 
 section Transport
 
@@ -493,15 +512,15 @@ theorem freshIncEach_heap {H : LeanHeap} (hr : H r = none) (hrc : o.1.rc = 1) (h
   have hdr : d ≠ r := fun e => by have := hcl.live ha hR; rw [e, hr] at this; cases this
   exact ⟨hdr, hR, by simpa [LeanHeap.set, hdr] using hd⟩
 
-/-- The drop's domain over the global invariant, its ledger condition
-read on the heap after the increments (`DropPreGlobalAt`), is
+/-- The drop's domain over the global invariant, what it can free read
+on the heap after the increments (`DropPreGlobalAt`), is
 `DropPreGlobal` after the copy's writes and increments: a fresh object
 `o` at `r` (count 1) whose references `a` reaches, then `lean_inc` of
 each of its references (`IncEach`), with the invariant after them
-given. The increments make no count the drop reads exhaustible that was
-not (the logical count
-does not decrease, `incIter_logical`), and each object the drop can
-free keeps its encoding, its count rewritten (`ObjAt.withRc`). Every
+given. What the drop can exhaust after the writes and increments it
+can exhaust on the heap after the increments alone
+(`freshIncEach_heap`), and each such object keeps its encoding, its
+count rewritten (`ObjAt.withRc`). Every
 object of the heap has an extent of at least a header and a count in
 `m_rc`'s range, and nothing `a` reaches refers to an address without an
 object. -/
@@ -568,7 +587,7 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
     obtain ⟨hcr, hE⟩ := hexh₂ c hc
     obtain ⟨o₁, ho₁, rfl⟩ := hobj₂ c oc hcr hoc
     have hR := hE.reachable
-    have hoa₁ := (hbod c o₁ hE ho₁).frame (hag₁ c o₁ ho₁)
+    have hoa₁ := (hbod c o₁ (by rw [hH₂] at hc; exact hexhI c hc) ho₁).frame (hag₁ c o₁ ho₁)
     by_cases hch : incIter o₁.1.rc (o.2.refs.count c) = o₁.1.rc
     · rw [hch]
       exact hoa₁.frame fun x h1 h2 => hag₂ c o₁ hR ho₁ x h1 h2 fun hne => absurd hch hne
@@ -596,7 +615,7 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
       rcases List.mem_cons.mp hb with e | hb
       · cases e; exact absurd rfl hcr
       · exact hb
-    obtain ⟨⟨o₁, ho₁, hle₁⟩, hapart, hpend, hok⟩ := hblk c n hE hb'
+    obtain ⟨⟨o₁, ho₁, hle₁⟩, hapart, hpend, hok⟩ := hblk c n (by rw [hH₂] at hc; exact hexhI c hc) hb'
     refine ⟨⟨_, by rw [hV₂c c hcr]; exact LeanHeap.incEach_of_some ho₁,
       by rw [Obj.extent_setRc]; exact hle₁⟩, fun d od hd hne => ?_, by rw [hP₂]; exact hpend, hok⟩
     by_cases hdr : d = r
@@ -610,7 +629,7 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
       rcases List.mem_cons.mp hb with e | hb
       · cases e; exact absurd rfl hcr
       · exact hb
-    obtain ⟨hs1, hs2⟩ := hsole c n hE hb'
+    obtain ⟨hs1, hs2⟩ := hsole c n (by rw [hH₂] at hc; exact hexhI c hc) hb'
     refine ⟨fun m hm => ?_, fun b hb₂ hne => ?_⟩
     · rw [hB₂] at hm
       rcases List.mem_cons.mp hm with e | hm
@@ -658,72 +677,78 @@ theorem DropExhausts.of_rc_one {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = so
 
 /-! ## The array copy -/
 
-/-- The references the copy of `a` increments: none on the exclusive
-path (`m_rc == 1`), `a`'s on the shared one. -/
-def copyIncs (H : LeanHeap) (a : Nat) : List Nat :=
-  match H a with
-  | some o => if o.1.rc = 1 then [] else o.2.refs
-  | none => []
-
-theorem copyIncs_of_rc_one {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = some o)
-    (h : o.1.rc = 1) : copyIncs H a = [] := by simp [copyIncs, ha, h]
-
-theorem copyIncs_of_ne {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = some o)
-    (h : o.1.rc ≠ 1) : copyIncs H a = o.2.refs := by simp [copyIncs, ha, h]
-
 /-- `lean_copy_expand_array_nonlinear(a, expand)`'s domain over the
-global invariant (`CopyExpandArrayPre` with `DropPreGlobal` for
-`DropPre`): `a` is a live array, encoded in the bytes `rd` the call
-starts from (the copy reads its size and elements), the copy's block
-size `24 + 8 * cap'` within `lean_alloc_array`'s checked arithmetic;
-each element is an allocated object not being deleted, and no ledger
-entry is from `a` (a shared `a`'s elements are incremented: each slot is
-an owning edge, not a `stale` one whose target may have been freed and
-its address reused); and `a`'s end, the drop of a shared `a` or
-the `lean_dealloc` of an exclusive one, is within the drop's domain over
-the global invariant, its ledger condition read on the heap after the
-copy's increments (`DropPreGlobalAt`; none on the exclusive path, where
-it is `DropPreGlobal`, `CopyArrayPreGlobal.dropPre_of_rc_one`). For an exclusive `a` (`m_rc == 1`) the drop can
-exhaust `a`, so that domain's ledger condition (`DropLedgerOK`) makes
-every entry about `a` a `stale` edge and none from `a`: with the
-invocation's reference, `a` is `GlobalExclusive`, the `lean_is_exclusive`
-premise. -/
+global invariant, split by path (object.cpp:2424-2456). On both: the
+invariant holds, the invocation owns its reference to `a` (among `held`,
+one of `own`), `a` is an array encoded in the bytes `rd` the call starts
+from (`lean_is_exclusive` reads its count, the copy its size and
+elements), the copy's block size `24 + 8 * cap'` is within
+`lean_alloc_array`'s checked arithmetic, and no ledger entry is from `a`
+(each slot the copy reads is an owning edge, not a `stale` one whose
+target may have been freed and its address reused: the shared path
+increments it, the exclusive one moves it).
+- **Exclusive** (`m_rc == 1`): the elements move to the copy with no
+  count and `a`'s block is freed (`lean_dealloc`). The domain asks what
+  that free asks (as `FreeRightGlobal`): every entry about `a` a `stale`
+  edge (`StaleOnly`, the `lean_is_exclusive` premise; with the
+  invocation's reference, `a` is `GlobalExclusive`), and `a`'s block
+  allocated with its extent (`lean_dealloc` passes the size from the
+  header, `AllocBacked`), valid (`AllocView.BlockOK`) and the only block
+  at `a`, apart from every other (`AllocView.SoleBlock`). Nothing is
+  asked of the objects `a` reaches: no count of theirs is read or
+  written, and nothing of theirs is freed.
+- **Shared** (any other count): each element is an allocated object
+  not being deleted (its count is incremented), and the drop of `a`
+  that ends the call is within the drop's domain over the global
+  invariant, what that drop can free read on the heap after the copy's
+  increments (`DropPreGlobalAt`). -/
 def CopyArrayPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (expand : Bool) (V : AllocView) (rd : ByteReader) : Prop :=
-  (∃ h cap elems, V.heap a = some (h, .array cap elems) ∧ ObjAt rd a (h, .array cap elems) ∧
-    Layout.arrayDataOff + 8 * expandCap cap expand < 2 ^ 64 ∧
-    (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧ (V.heap c).isSome) ∧
-    ∀ x ∈ L, x.src ≠ some a) ∧
-  DropPreGlobalAt (V.heap.incEach (copyIncs V.heap a)) held own L D a V rd
+  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧
+  ∃ h cap elems, V.heap a = some (h, .array cap elems) ∧ ObjAt rd a (h, .array cap elems) ∧
+    Layout.arrayDataOff + 8 * expandCap cap expand < 2 ^ 64 ∧ (∀ x ∈ L, x.src ≠ some a) ∧
+    (h.rc = 1 → StaleOnly L a ∧ (a, Obj.extent (h, .array cap elems)) ∈ V.blocks ∧
+      V.BlockOK (a, Obj.extent (h, .array cap elems)) ∧
+      V.SoleBlock a (Obj.extent (h, .array cap elems))) ∧
+    (h.rc ≠ 1 → (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧ (V.heap c).isSome) ∧
+      DropPreGlobalAt (V.heap.incEach (ObjBody.array cap elems).refs) held own L D a V rd)
 
 section Copy
 
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat} {expand : Bool}
   {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
 
+/-- The empty ledger, on the shared path: with nothing in flight and
+nothing being deleted, the domain implies `CopyExpandArrayPre` (not
+conversely: `RCSoundMT` allows a count above its references). -/
 theorem CopyArrayPreGlobal.toCopyExpandArrayPre_nil
-    (h : CopyArrayPreGlobal held own [] [] a expand V rd) : CopyExpandArrayPre held own a expand V := by
-  obtain ⟨⟨hd, cap, elems, ha, -, h1, -, -⟩, hp⟩ := h
-  exact ⟨⟨hd, cap, elems, ha, h1⟩, hp.nil.toDropPre_nil⟩
+    (h : CopyArrayPreGlobal held own [] [] a expand V rd)
+    (hrc : ∀ o, V.heap a = some o → o.1.rc ≠ 1) : CopyExpandArrayPre held own a expand V := by
+  obtain ⟨-, -, -, hdr, cap, elems, ha, -, hsz, -, -, hsh⟩ := h
+  exact ⟨⟨hdr, cap, elems, ha, hsz⟩, (hsh (hrc _ ha)).2.toDropPre_nil⟩
 
-/-- On the exclusive path the copy increments nothing: the drop's domain
-is `DropPreGlobal`. -/
-theorem CopyArrayPreGlobal.dropPre_of_rc_one (h : CopyArrayPreGlobal held own L D a expand V rd)
-    {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) : DropPreGlobal held own L D a V rd := by
-  have hd := h.2
-  rw [copyIncs_of_rc_one ho hrc, LeanHeap.incEach_nil] at hd
-  exact hd
+/-- The empty ledger, on the exclusive path: the invocation owns its
+reference to `a` (`OwnsRef`), and `a` is allocator-backed with its
+extent: what `CopyExpandArrayPre`'s `DropPre` says of `a` there, but
+that `a` is packable, which only the deletion worklist needs. (`DropPre`
+also asks the storage conditions of every object `a` reaches with a
+tracked count, which the exclusive path neither frees nor reads the
+count of.) -/
+theorem CopyArrayPreGlobal.exclusive_nil (h : CopyArrayPreGlobal held own [] [] a expand V rd)
+    {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) :
+    OwnsRef V held own a ∧ AllocBacked V a o := by
+  obtain ⟨hG, hown, ha, hdr, cap, elems, ha', -, -, -, hx, -⟩ := h
+  rw [ho] at ha'; cases ha'
+  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, (hx hrc).2.1⟩
 
 /-- An exclusive argument of the copy is `GlobalExclusive`, and nothing
 in the ledger is from it. -/
 theorem CopyArrayPreGlobal.exclusive (h : CopyArrayPreGlobal held own L D a expand V rd) {o : Obj}
     (ho : V.heap a = some o) (hrc : o.1.rc = 1) :
     GlobalExclusive V.heap held own L a ∧ ∀ x ∈ L, x.src ≠ some a := by
-  have hE := DropExhausts.of_rc_one ho hrc
-  have hd := h.dropPre_of_rc_one ho hrc
-  have hLa := fun x hx => hd.2.2.2.1 x hx a hE
-  exact ⟨hd.1.1.exclusive hd.2.1 hd.2.2.1 (fun x hx => (hLa x hx).1) ho hrc,
-    fun x hx => (hLa x hx).2⟩
+  obtain ⟨hG, hown, ha, hdr, cap, elems, ha', -, -, hns, hx, -⟩ := h
+  rw [ho] at ha'; cases ha'
+  exact ⟨hG.exclusive hown ha (hx hrc).1 ho hrc, hns⟩
 
 /-- The shared path up to the drop: the copy's writes and increments,
 as one step, keep the invariant (the fresh reference held and owned, the
@@ -743,8 +768,9 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
           (rcKind oc.1.rc).logical = none) ∧
         DropPreGlobal (fun c => held c + single r c) (fun c => own c + single r c) (L ++ L₃) D a
           V₂ rd₂ := by
-  obtain ⟨⟨hdr₀, cap₀, elems₀, ha₀, -, -, hlive, -⟩, hd⟩ := h
+  obtain ⟨-, -, -, hdr₀, cap₀, elems₀, ha₀, -, -, -, -, hsh⟩ := h
   rw [ha] at ha₀; cases ha₀
+  obtain ⟨hlive, hd⟩ := hsh h1
   have hrnone : V.heap r = none := by
     cases hH : V.heap r with
     | none => rfl
@@ -767,7 +793,7 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
       (rcKind oc.1.rc).logical = none := fun x hx => by
     obtain ⟨c, oc, e, hoc, hn⟩ := hL₃ x hx
     exact ⟨c, oc, e, by rw [hH₂]; exact hoc, hn⟩
-  rw [copyIncs_of_ne ha h1, ← hrefs] at hd
+  rw [← hrefs] at hd
   obtain ⟨-, -, h₂⟩ := hd.freshIncEach (own₂ := fun c => own c + single r c) hext hrange hcl hf hw
     hrc hwsR hinc hGI₂ (fun q => Nat.add_le_add_right (hd.2.1 q) _)
     (by simp only [single_ne har, Nat.add_zero]; exact hd.2.2.1) fun x hx => by
@@ -806,21 +832,21 @@ theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal held own L D a expand V 
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   have hx₀ := fun {o : Obj} => h.exclusive (o := o)
-  obtain ⟨⟨hdr, cap, elems, ha₀, hoa₀, hsz₀, hlive, hnsrc⟩, hd⟩ := h
+  have h' := h
+  obtain ⟨hG, hown₀, hown₁, hdr, cap, elems, ha₀, -, -, -, -, -⟩ := h
   obtain ⟨hdr', cap', elems', ha, hf, rd₁, hw, ho, hrest⟩ := hc
   rw [ha₀] at ha; cases ha
   generalize hodef : copyArrayObj hdr (expandCap cap expand) elems = o at hf hw ho hrest
   have hrefs : o.2.refs = (ObjBody.array cap elems).refs := by subst hodef; rfl
   have hrc : o.1.rc = 1 := by subst hodef; rfl
-  have hown₀ := hd.2.1
   have hrnone : V.heap r = none := by
     cases hH : V.heap r with
     | none => rfl
     | some o' => have := hf.2.2.2.1 r o' hH; have := hext r o' hH; have := hf.1; omega
   have har : a ≠ r := fun e => by rw [e, hrnone] at ha₀; cases ha₀
-  have hUr := hd.1.1.unref (.inr hrnone)
+  have hUr := hG.1.unref (.inr hrnone)
   have hrD : r ∉ D := fun hm => by
-    obtain ⟨_, e⟩ := hd.1.1.deleting_live hm; rw [hrnone] at e; cases e
+    obtain ⟨_, e⟩ := hG.1.deleting_live hm; rw [hrnone] at e; cases e
   have hownr : own r = 0 := by have := hown₀ r; have := hUr.1; omega
   have hsr : single a r = 0 := single_ne (Ne.symm har)
   refine ⟨hdr, cap, elems, ha₀, hrnone, har, ?_⟩
@@ -829,21 +855,21 @@ theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal held own L D a expand V 
     next h1 =>
     obtain ⟨rfl, -⟩ := hrest
     obtain ⟨hx, hns⟩ := hx₀ ha₀ h1
-    have hG := hd.1.1.moveFresh ha₀ h1 hx.2.2.1 hx.staleOnly hns hrnone o (by rw [hrc]; decide)
+    have hG₁ := hG.1.moveFresh ha₀ h1 hx.2.2.1 hx.staleOnly hns hrnone o (by rw [hrc]; decide)
       hrefs
     have hr' : ((V.addObj r o).freeObj a).heap r = some o := by
       simp [AllocView.freeObj, AllocView.addObj, LeanHeap.erase, LeanHeap.set, Ne.symm har]
-    have haD : a ∉ D := hd.live.1
+    have haD : a ∉ D := (hG.1.held_live (Nat.le_trans hown₁ (hown₀ a))).1
     have hG' : GlobalInv ((V.addObj r o).freeObj a) (fun c => held c + single r c - single a c)
-        L D := ⟨hG, fun c hc => by
-      obtain ⟨n, hn⟩ := hd.1.2 c hc
+        L D := ⟨hG₁, fun c hc => by
+      obtain ⟨n, hn⟩ := hG.2 c hc
       have hca : c ≠ a := fun e => haD (e ▸ hc)
       exact ⟨n, by simp [AllocView.freeObj, AllocView.addObj, hn, hca]⟩⟩
     have hown' : ∀ q, own q + single r q - single a q ≤ held q + single r q - single a q :=
       fun q => by have := hown₀ q; omega
     refine ⟨[], by simp, fun _ => rfl, by simpa using hG', hown', by rw [hr', hodef], ?_⟩
     simp only [List.append_nil]
-    exact hG.exclusive hown' (by simp [hownr, hsr]) hUr.2.1 hr' hrc
+    exact hG₁.exclusive hown' (by simp [hownr, hsr]) hUr.2.1 hr' hrc
   · -- shared: the copy's edges, their increments, then the drop of `a`
     next h1 =>
     obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
@@ -852,8 +878,7 @@ theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal held own L D a expand V 
     have hwsR : ∀ w ∈ o.2.refs, Reachable V.heap (· = a) w := fun w hw =>
       .edge (.root rfl) ha₀ (hrefs ▸ hw)
     obtain ⟨-, -, hH₂, L₃, hL₃, h₂⟩ :=
-      CopyArrayPreGlobal.afterInc ⟨⟨hdr, cap, elems, ha₀, hoa₀, hsz₀, hlive, hnsrc⟩, hd⟩ hext hrange hcl ha₀
-        h1 hf hw hrefs hrc hinc
+      CopyArrayPreGlobal.afterInc h' hext hrange hcl ha₀ h1 hf hw hrefs hrc hinc
     obtain ⟨L₄, hL₄, hG', hown', -⟩ := h₂.decRef hdec
     -- the copy survives the drop
     obtain ⟨hV₂r, -, hreach₂, hexh₂, -, -⟩ :=
@@ -913,7 +938,8 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat}
 theorem ArrayEnsureExclusivePreGlobal.toArrayEnsureExclusivePre_nil
     (h : ArrayEnsureExclusivePreGlobal held own [] [] a V rd) : ArrayEnsureExclusivePre held own a V := by
   obtain ⟨hG, hown, ha, hdr, cap, elems, ho, -, hc⟩ := h
-  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopyExpandArrayPre_nil⟩
+  exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopyExpandArrayPre_nil
+    fun o' ho' => by rw [ho] at ho'; cases ho'; exact hne⟩
 
 theorem ArrayEnsureExclusivePreGlobal.exclusive (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) : GlobalExclusive V.heap held own L a := by
@@ -1031,7 +1057,7 @@ theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α]
     Obj.rcRange (hV.1.objAt hc).2.1
   have hx₀ := fun {o : Obj} => h.exclusive (o := o)
   have h' := h
-  obtain ⟨⟨hdr, cap, elems, ha₀, -, -, -, -⟩, hd⟩ := h
+  obtain ⟨hG, -, -, hdr, cap, elems, ha₀, -, -, -, -, -⟩ := h
   obtain ⟨hdr', cap', elems', ha, hf, rd₁, hw, ho, hrest⟩ := hc
   rw [ha₀] at ha; cases ha
   generalize hodef : copyArrayObj hdr (expandCap cap expand) elems = o at hf hw ho hrest
@@ -1137,7 +1163,7 @@ theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α]
           | stale src c =>
             simp only [InFlight.src, Option.some.injEq] at hb; subst hb
             have k1 := List.count_pos_iff.mpr hy
-            have k2 := hd.1.1.stale_le src c
+            have k2 := hG.1.stale_le src c
             rw [hrnone] at k2; simp only [Option.map_none, Option.getD_none] at k2; omega
           | _ => simp [InFlight.src] at hb
         · exact hsta y hy b hb hbR

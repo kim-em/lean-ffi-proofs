@@ -159,17 +159,21 @@ theorem dropPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
         fun _ _ => by simp [leaf]⟩
 
 /-- The copy of `A` (shared) and of `B` (exclusive) are in the copy's
-domain over the global invariant. -/
+domain over the global invariant: `A` with the drop's domain after the
+increments, `B` with its own block. -/
 theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
     (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
     CopyArrayPreGlobal (heldOf hl) own L [] p false V rd := by
   have hq : (V.heap q).isSome := by rcases hp with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
-  refine ⟨?_, (dropPre hV hp).at_incEach (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1) _⟩
+  have hd := (dropPre hV hp).at_incEach (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
   rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · refine ⟨_, _, _, heap_A, hV.1.objAt heap_A, by decide, fun c hc => ⟨by simp, ?_⟩, noSrc _⟩
+  · refine ⟨inv, own_le, by decide, _, _, _, heap_A, hV.1.objAt heap_A, by decide, noSrc _,
+      fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, hd _⟩⟩
     simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hq
-  · refine ⟨_, _, _, heap_B, hV.1.objAt heap_B, by decide, fun c hc => ⟨by simp, ?_⟩, noSrc _⟩
-    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hq
+  · have hb : (0x700, 32) ∈ V.blocks := by simp [V]
+    exact ⟨inv, own_le, by decide, _, _, _, heap_B, hV.1.objAt heap_B, by decide, noSrc _,
+      fun _ => ⟨staleOnly (by decide), hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
+      fun h => absurd rfl h⟩
 
 /-! ## The copy -/
 
@@ -216,7 +220,8 @@ theorem ensurePre {rd : ByteReader} (hV : V.WF rd) :
       ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd :=
   ⟨⟨inv, own_le, by decide, _, _, _, heap_A,
     fun h => absurd h (by decide), fun _ => copyPre hV (.inl ⟨rfl, rfl⟩)⟩,
-   ⟨inv, own_le, by decide, _, _, _, heap_B, fun _ => ⟨staleOnly (by decide), by decide, (hV.1.objAt heap_B).rcBytes⟩,
+   ⟨inv, own_le, by decide, _, _, _, heap_B,
+      fun _ => ⟨staleOnly (by decide), by decide, (hV.1.objAt heap_B).rcBytes⟩,
       fun h => absurd rfl h⟩⟩
 
 /-- and inside its restatement over the global invariant. -/
@@ -369,10 +374,10 @@ theorem layout₂ : ∀ p ∈ l₂, ObjAddrOK p.1 p.2.extent ∧
 theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
     CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd := by
   have hA : V₂.heap 0x500 = some (arr (-1) 0x800) := rfl
-  refine ⟨⟨_, _, _, hA, hV.1.objAt hA, by decide, fun c hc => ⟨by simp, ?_⟩,
-    by simp [L₂, InFlight.src]⟩, ?_⟩
+  refine ⟨inv₂, own_le₂, by decide, _, _, _, hA, hV.1.objAt hA, by decide,
+    by simp [L₂, InFlight.src], fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
   · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; rfl
-  have hci : copyIncs V₂.heap 0x500 = [0x800] := rfl
+  have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   rw [hci]
   refine ⟨inv₂, own_le₂, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
     fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
@@ -403,6 +408,225 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
       GlobalExclusive V'.heap (fun c => heldOf hl₂ c + single r c - single 0x500 c)
         (fun c => own₂ c + single r c - single 0x500 c) (L₂ ++ L') r := by
   obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := (copyPre₂ hV).copy
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
+  exact ⟨L', hG, hx⟩
+
+/-! ## The exclusive path asks nothing of what the array reaches -/
+
+/-- `B₃` (`0x500`), single-threaded at 1, with its element `0x800`
+multi-threaded at `-1`: another thread holds `0x800` and has not made its
+acquisition's increment (`incPending`), and `0x800` has no allocator
+block recorded (a block of another allocator, say). The exclusive path
+moves `B₃`'s element to the copy with no count and frees `B₃` alone, so
+neither the pending entry nor the element's storage matters to it. -/
+def l₃ : List (Nat × Obj) := [(0x500, arr 1 0x800), (0x800, leaf (-1))]
+
+def hl₃ : List (Nat × Nat) := [(0x500, 1), (0x800, 1)]
+
+def own₃ : Nat → Nat := heldOf [(0x500, 1)]
+
+def L₃ : List InFlight := [.incPending 0x800]
+
+def V₃ : AllocView := ⟨.ofList l₃, [], [(0x500, 32)]⟩
+
+theorem inv₃ : GlobalInv V₃ (heldOf hl₃) L₃ [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+theorem own_le₃ (q : Nat) : own₃ q ≤ heldOf hl₃ q := by
+  simp only [own₃, heldOf, hl₃, List.lookup]
+  by_cases h1 : q = 0x500
+  · subst h1; decide
+  · by_cases h2 : q = 0x800
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+theorem wf₃ : ∃ rd, V₃.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l₃) (by decide)).mpr (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₃], by decide, fun b hb => ?_⟩
+  have key : ∀ b ∈ V₃.blocks, ((LeanHeap.ofList l₃ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l₃, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l₃ b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V₃] at hq
+
+/-- A drop of `B₃` could exhaust `0x800` (`B₃` at 1, `0x800`'s logical
+count its one edge from `B₃`), -/
+theorem exhausts₃ : DropExhausts V₃.heap 0x500 0x800 :=
+  .mk (n := 1) [0x500] rfl rfl (by decide)
+    (fun b hb => by
+      simp only [List.mem_singleton] at hb; subst hb
+      exact .mk (n := 1) [] rfl rfl List.nodup_nil (fun _ h => by cases h) (by decide))
+    (by decide)
+
+/-- so the drop's domain, which the exclusive path asked before it was
+split by path, rejects the pending entry on `0x800` (and would ask
+`0x800` to be allocator-backed), -/
+example (rd : ByteReader) : ¬ DropPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 V₃ rd := fun h => by
+  have := (h.2.2.2.1 _ (List.mem_singleton_self _) 0x800 exhausts₃).1 rfl
+  simp [InFlight.src] at this
+
+/-- while the copy's domain accepts the call: `B₃` is `GlobalExclusive`,
+with its own block. -/
+theorem copyPre₃ {rd : ByteReader} (hV : V₃.WF rd) :
+    CopyArrayPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd := by
+  have hA : V₃.heap 0x500 = some (arr 1 0x800) := rfl
+  have hb : (0x500, 32) ∈ V₃.blocks := by simp [V₃]
+  refine ⟨inv₃, own_le₃, by decide, _, _, _, hA, hV.1.objAt hA, by decide,
+    by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
+    fun h => absurd rfl h⟩
+  simp only [L₃, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxa
+
+/-- The whole-step fact applies: should the copy of `B₃` return, the
+invariant holds after it with the other thread's pending acquisition
+unchanged in the ledger (no entry added), and the result is exclusive. -/
+example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V₃.WF rd)
+    (hc : CopyExpandArray E 0x500 false V₃ rd (.ok (r, V', rd'))) :
+    GlobalInv V' (fun c => heldOf hl₃ c + single r c - single 0x500 c) L₃ [] ∧
+      GlobalExclusive V'.heap (fun c => heldOf hl₃ c + single r c - single 0x500 c)
+        (fun c => own₃ c + single r c - single 0x500 c) L₃ r := by
+  obtain ⟨hdr, cap, elems, ha, -, -, L', -, hL', hG, -, -, hx⟩ := (copyPre₃ hV).copy
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
+  have : hdr.rc = 1 := by
+    have e : V₃.heap 0x500 = some (arr 1 0x800) := rfl
+    rw [e] at ha; cases ha; rfl
+  rw [hL' this, List.append_nil] at hG hx
+  exact ⟨hG, hx⟩
+
+/-! ## The shared path's drop: what it can free, after the increments -/
+
+/-- A three-byte `ByteArray` at the count `rc`. -/
+def sarr (rc : Int) : Obj := (⟨rc, 0, 1, Layout.tagScalarArray⟩, .sarray 3 [1, 2, 3])
+
+/-- `A₄` (`0x500`), multi-threaded at `-1`, with its element `0x800`, a
+multi-threaded `ByteArray` at `-1` whose one reference is `A₄`'s edge. -/
+def l₄ : List (Nat × Obj) := [(0x500, arr (-1) 0x800), (0x800, sarr (-1))]
+
+def hl₄ : List (Nat × Nat) := [(0x500, 1)]
+
+def V₄ : AllocView := ⟨.ofList l₄, [], [(0x500, 32), (0x800, 27)]⟩
+
+/-- The bytes: the heap's, but the element's first payload byte
+unreadable (not yet written, say). The copy increments the element to
+`-2` before dropping `A₄`, so the drop does not free it and the runtime
+never reads its payload. -/
+def rd₄ : ByteReader := fun x => if x = 0x818 then none else readerOf l₄ x
+
+theorem inv₄ : GlobalInv V₄ (heldOf hl₄) [] [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+theorem wf₄ : ∃ rd, V₄.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l₄) (by decide)).mpr (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₄], by decide, fun b hb => ?_⟩
+  have key : ∀ b ∈ V₄.blocks, ((LeanHeap.ofList l₄ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l₄, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l₄ b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V₄] at hq
+
+/-- Before the copy, the drop of `A₄` can exhaust its element, -/
+theorem exhausts₄ : DropExhausts V₄.heap 0x500 0x800 :=
+  .mk (n := 1) [0x500] rfl rfl (by decide)
+    (fun b hb => by
+      simp only [List.mem_singleton] at hb; subst hb
+      exact .mk (n := 1) [] rfl rfl List.nodup_nil (fun _ h => by cases h) (by decide))
+    (by decide)
+
+/-- so the condition on what the drop can free read before the
+increments asks the element's whole encoding, which `rd₄` lacks: -/
+example : ¬ DropBodies rd₄ V₄.heap 0x500 := fun h => by
+  have := h 0x800 _ exhausts₄ rfl
+  revert this; decide
+
+/-- After the increments, the only object the drop of `A₄` can exhaust
+is `A₄`. -/
+theorem exhausts_eq₄ {c : Nat} (h : DropExhausts (V₄.heap.incEach [0x800]) 0x500 c) :
+    c = 0x500 := by
+  induction h with
+  | @mk c o n R ho hn hR _ hle ih =>
+    by_cases e : c = 0x500
+    · exact e
+    have key : ∀ p ∈ l₄, p.1 ≠ 0x500 → ((V₄.heap.incEach [0x800]) p.1).all fun o =>
+        (rcKind o.1.rc).logical.all fun n =>
+          edgesFrom (V₄.heap.incEach [0x800]) [0x500] p.1 + single 0x500 p.1 < n := by decide
+    obtain ⟨o₁, ho₁, -⟩ := LeanHeap.incEach_some ho
+    have k := key (c, o₁) (mem_of_lookup ho₁) e
+    simp only [ho, Option.all_some, hn] at k
+    have hlt : edgesFrom (V₄.heap.incEach [0x800]) [0x500] c + single 0x500 c < n := by simpa using k
+    have := edgesFrom_le_of_sub (H := V₄.heap.incEach [0x800]) (S := [0x500]) hR (by decide)
+      (fun b hb => by simp [ih b hb]) c
+    omega
+
+theorem reach₄ {c : Nat} (h : Reachable V₄.heap (· = 0x500) c) : c = 0x500 ∨ c = 0x800 := by
+  induction h with
+  | root h => exact .inl h
+  | edge _ ho hb ih =>
+    rcases ih with rfl | rfl
+    · have e : V₄.heap 0x500 = some (arr (-1) 0x800) := rfl
+      rw [e] at ho; cases ho
+      simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hb; exact .inr hb
+    · have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
+      rw [e] at ho; cases ho
+      simp [sarr, ObjBody.refs, ObjBody.fields] at hb
+
+theorem layout₄ : ∀ p ∈ l₄, ObjAddrOK p.1 p.2.extent ∧
+    ∀ q ∈ l₄, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
+  decide
+
+/-- The copy's domain, which reads what the drop can free after the
+increments, accepts the call from `rd₄`. -/
+theorem copyPre₄ {rd : ByteReader} (hV : V₄.WF rd) :
+    CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := by
+  have hA : V₄.heap 0x500 = some (arr (-1) 0x800) := rfl
+  have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
+  refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
+    (by decide : ObjAt rd₄ 0x500 (arr (-1) 0x800)), by decide, by simp, fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; rfl
+  rw [hci]
+  refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, fun x hx => by simp at hx, fun c o _ ho => ?_,
+    fun c o hc ho => ?_, fun c o hc ho => ?_, fun c n hc hb => hV.2.2.2.2 _ hb,
+    fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  · obtain ⟨k1, k2⟩ := layout₄ (c, o) (mem_of_lookup ho)
+    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
+  · have := exhausts_eq₄ hc; subst this
+    rw [hA] at ho; cases ho; decide
+  · rcases reach₄ hc with rfl | rfl
+    · rw [hA] at ho; cases ho; decide
+    · have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
+      rw [e] at ho; cases ho; decide
+  · rcases reach₄ hc with rfl | rfl
+    · rw [hA] at ho; cases ho
+      exact ⟨show (0x500, 32) ∈ V₄.blocks by simp [V₄], by unfold Packable; decide,
+        fun _ _ => by simp [arr]⟩
+    · have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
+      rw [e] at ho; cases ho
+      exact ⟨show (0x800, 27) ∈ V₄.blocks by simp [V₄], by unfold Packable; decide,
+        fun _ _ => by simp [sarr]⟩
+
+example : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ :=
+  let ⟨_, hV⟩ := wf₄; copyPre₄ hV
+
+/-- The whole-step fact applies from `rd₄`: should the copy of `A₄`
+return, the invariant holds after it and the result is exclusive. (The
+heap facts the theorem assumes are those of a consistent view of the
+same heap, from other bytes.) -/
+example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V₄.WF rd)
+    (hc : CopyExpandArray E 0x500 false V₄ rd₄ (.ok (r, V', rd'))) :
+    ∃ L', GlobalInv V' (fun c => heldOf hl₄ c + single r c - single 0x500 c) ([] ++ L') [] ∧
+      GlobalExclusive V'.heap (fun c => heldOf hl₄ c + single r c - single 0x500 c)
+        (fun c => heldOf hl₄ c + single r c - single 0x500 c) ([] ++ L') r := by
+  obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := (copyPre₄ hV).copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
     (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
   exact ⟨L', hG, hx⟩

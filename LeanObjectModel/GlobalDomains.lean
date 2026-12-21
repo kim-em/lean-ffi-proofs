@@ -88,7 +88,10 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   `freshThenDropGlobal_valueAt`).
 - **`ensure_exclusive`** (`SarrayEnsureExclusivePreGlobal`,
   `StringEnsureExclusivePreGlobal`): a scalar array (a string) that is
-  exclusive (`m_rc == 1`) with `StaleOnly`, else in the copy's domain.
+  exclusive (`m_rc == 1`) with `StaleOnly` and its `m_rc` field holding
+  the count at an object address (the only bytes `lean_is_exclusive`
+  reads; the argument is returned as is, so its size and payload need not
+  be initialized), else in the copy's domain.
   Either way the call keeps `GlobalInv` and its result is
   `GlobalExclusive` after it (`SarrayEnsureExclusivePreGlobal.facts`).
 - The old domains are the empty-ledger case (`*.toFreeRight`,
@@ -918,21 +921,24 @@ end Copies
 /-! ## `ensure_exclusive` -/
 
 /-- `lean_sarray_ensure_exclusive(a)`'s domain over the global invariant
-(`SarrayEnsureExclusivePre` with `GlobalInv` for `RCSoundMT`): the
-invariant holds, the invocation owns its reference to `a` (the result
-is that reference when `a` is exclusive), and `a` is a scalar array,
-encoded in the bytes `rd` the call starts from (`lean_is_exclusive`
-reads its `m_rc`, the copy its size and payload); an
-`a` that `lean_is_exclusive` finds exclusive (`m_rc == 1`) has only
+(`SarrayEnsureExclusivePre` with `GlobalInv` for `RCSoundMT`), split by
+path: the invariant holds, the invocation owns its reference to `a` (the
+result is that reference when `a` is exclusive), and `a` is a scalar
+array. An `a` that `lean_is_exclusive` finds exclusive (`m_rc == 1`) is
+returned with only its `m_rc` field read: that field, at an object
+address, holds the count (`ObjAddrOK a 8`, `BytesAt`), and `a` has only
 `stale` entries in the ledger (`StaleOnly`, the premise that a
 single-threaded object is its owning thread's alone), which makes it
-`GlobalExclusive` (`GlobalInv.exclusive`); any other `a` is copied at
-its capacity, in that copy's domain over the global invariant. -/
+`GlobalExclusive` (`GlobalInv.exclusive`); its size and payload need not
+be initialized. Any other `a` is copied at its capacity, in that copy's
+domain over the global invariant (which has `a` encoded in the bytes:
+the copy reads its size and payload). -/
 def SarrayEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧
-    ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧ ObjAt rd a (hdr, .sarray cap data) ∧
-      (hdr.rc = 1 → StaleOnly L a) ∧ (hdr.rc ≠ 1 → CopySarrayPreGlobal held own L D a cap V rd)
+    ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧
+      (hdr.rc = 1 → StaleOnly L a ∧ ObjAddrOK a 8 ∧ BytesAt rd a (rcBytes hdr.rc)) ∧
+      (hdr.rc ≠ 1 → CopySarrayPreGlobal held own L D a cap V rd)
 
 /-- `lean_string_ensure_exclusive(s)`'s domain over the global invariant,
 likewise, for a string. -/
@@ -940,7 +946,7 @@ def StringEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) 
     (s : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own s ∧
     ∃ hdr cap len data, V.heap s = some (hdr, .string cap len data) ∧
-      ObjAt rd s (hdr, .string cap len data) ∧ (hdr.rc = 1 → StaleOnly L s) ∧
+      (hdr.rc = 1 → StaleOnly L s ∧ ObjAddrOK s 8 ∧ BytesAt rd s (rcBytes hdr.rc)) ∧
       (hdr.rc ≠ 1 → CopyStringPreGlobal held own L D s cap V rd)
 
 section Exclusive
@@ -950,12 +956,12 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat}
 
 theorem SarrayEnsureExclusivePreGlobal.toSarrayEnsureExclusivePre_nil
     (h : SarrayEnsureExclusivePreGlobal held own [] [] a V rd) : SarrayEnsureExclusivePre held own a V := by
-  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, -, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, hc⟩ := h
   exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopySarrayPre_nil⟩
 
 theorem StringEnsureExclusivePreGlobal.toStringEnsureExclusivePre_nil
     (h : StringEnsureExclusivePreGlobal held own [] [] a V rd) : StringEnsureExclusivePre held own a V := by
-  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, -, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, hc⟩ := h
   exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne => (hc hne).toCopyStringPre_nil⟩
 
 theorem add_single_sub_single (f : Nat → Nat) (a : Nat) :
@@ -966,9 +972,9 @@ theorem add_single_sub_single (f : Nat → Nat) (a : Nat) :
 transfer is in flight on it. -/
 theorem SarrayEnsureExclusivePreGlobal.exclusive (h : SarrayEnsureExclusivePreGlobal held own L D a V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) : GlobalExclusive V.heap held own L a := by
-  obtain ⟨hG, hown, ha, hdr, cap, data, ho', -, hx, -⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho', hx, -⟩ := h
   rw [ho] at ho'; cases ho'
-  exact hG.exclusive hown ha (hx hrc) ho hrc
+  exact hG.exclusive hown ha (hx hrc).1 ho hrc
 
 /-- `lean_sarray_ensure_exclusive` in its domain over the global
 invariant, as one step: the invariant holds after it, `a`'s reference
@@ -989,7 +995,7 @@ theorem SarrayEnsureExclusivePreGlobal.facts (h : SarrayEnsureExclusivePreGlobal
       ∃ hdr cap data, V.heap a = some (hdr, .sarray cap data) ∧
         (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
         (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copySarrayObj hdr cap data)) := by
-  obtain ⟨hG, hown, ha, hdr, cap, data, ho, -, hx, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, data, ho, hx, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
@@ -999,7 +1005,7 @@ theorem SarrayEnsureExclusivePreGlobal.facts (h : SarrayEnsureExclusivePreGlobal
       fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun e => absurd hrc e⟩
     · simp only [List.append_nil, add_single_sub_single]; exact hG
     · intro q; have := hown q; omega
-    · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc) ho hrc
+    · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc).1 ho hrc
   · next hrc =>
     obtain ⟨hdr', cap0, data', ha', hrn, -, L₂, hL₂, hG', hown', hr, hx'⟩ := (hc hrc).copy hext hm
     rw [ho] at ha'; cases ha'
@@ -1017,7 +1023,7 @@ theorem StringEnsureExclusivePreGlobal.facts (h : StringEnsureExclusivePreGlobal
       ∃ hdr cap len data, V.heap a = some (hdr, .string cap len data) ∧
         (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd ∧ L₂ = []) ∧
         (hdr.rc ≠ 1 → V.heap r = none ∧ V'.heap r = some (copyStringObj hdr cap len data)) := by
-  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, -, hx, hc⟩ := h
+  obtain ⟨hG, hown, ha, hdr, cap, len, data, ho, hx, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
@@ -1027,7 +1033,7 @@ theorem StringEnsureExclusivePreGlobal.facts (h : StringEnsureExclusivePreGlobal
       fun _ => ⟨rfl, rfl, rfl, rfl⟩, fun e => absurd hrc e⟩
     · simp only [List.append_nil, add_single_sub_single]; exact hG
     · intro q; have := hown q; omega
-    · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc) ho hrc
+    · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc).1 ho hrc
   · next hrc =>
     obtain ⟨hdr', cap0, len', data', ha', hrn, -, L₂, hL₂, hG', hown', hr, hx'⟩ :=
       (hc hrc).copy hext hm
@@ -1048,7 +1054,7 @@ theorem SarrayEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨-, -, -, hdr, cap, data, ho, -, -, hc⟩ := h
+  obtain ⟨-, -, -, hdr, cap, data, ho, -, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm
@@ -1066,7 +1072,7 @@ theorem StringEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨-, -, -, hdr, cap, len, data, ho, -, -, hc⟩ := h
+  obtain ⟨-, -, -, hdr, cap, len, data, ho, -, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
   split at hm

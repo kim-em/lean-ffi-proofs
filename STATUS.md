@@ -598,8 +598,9 @@ and its exit are on main.
     the ownership discipline that makes `lean_is_exclusive`'s test of
     `m_rc` sound, which neither that test nor `GlobalInv` supplies; that
     no thread acquires it before an in-place update ends is the same
-    discipline, not derived). Each call keeps the invariant as one step
-    (the free handing the freed object's non-`stale` edges to the
+    discipline, not derived; at `m_rc == 1` `ensure_exclusive`'s domain
+    asks of the bytes only the count's, at an object address). Each call
+    keeps the invariant as one step (the free handing the freed object's non-`stale` edges to the
     invocation, `GlobalCount.freeOwned`; the copies through
     `DropPreGlobal.addFresh`, assuming every object at least a header
     long), the result of a copy or `ensure_exclusive` is
@@ -618,12 +619,16 @@ and its exit are on main.
     `m_rc == 1` without `StaleOnly` is not exclusive.
   - The array copy's and `lean_ensure_exclusive_array`'s domains over
     the global invariant (`LeanObjectModel/ArrayGlobal.lean`:
-    `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`): the drop's
-    domain covering both paths as `DropPre` does, its ledger condition
-    read on the heap after the copy's increments (`DropPreGlobalAt`),
-    each element allocated and not being deleted, no ledger entry from
-    the argument, and at `m_rc == 1` for `ensure_exclusive` only the
-    count's bytes, at an object address, and `StaleOnly`. Each call
+    `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`), split by
+    path: on both, the argument encoded and no ledger entry from it; on
+    the exclusive path (`m_rc == 1`) only what freeing the argument's
+    block needs (`StaleOnly`, and its block of its extent, valid and
+    sole), nothing of what it reaches; on the shared path each element
+    allocated and not being deleted, and the drop's domain with what the
+    drop can free (its ledger condition, encoding and blocks) read on
+    the heap after the copy's increments (`DropPreGlobalAt`); and at
+    `m_rc == 1` for `ensure_exclusive` only the count's bytes, at an
+    object address, and `StaleOnly`. Each call
     keeps the invariant as one step (adding only `skippedInc` and
     `skippedDrop` entries, which skips they record not stated) and its
     result is `GlobalExclusive`.
@@ -643,10 +648,15 @@ and its exit are on main.
     argument's `Array` when no `stale` source is reachable from it, and a
     value a thread still holds after the call at another word, whose
     graph has no `stale` source, is read as before. With an empty ledger
-    each implies the old domain. Non-vacuity with a copy paused
-    mid-transfer on both paths, and with an element's pending
-    acquisition that the drop's ledger condition read before the
-    increments would reject (the domains, the step lemmas, and the
+    each implies the old domain on the shared path; on the exclusive path
+    the copy's gives `OwnsRef` and the argument's block, not the
+    recursive drop's storage conditions `CopyExpandArrayPre` asks there.
+    Non-vacuity with a copy paused mid-transfer on both paths, with an
+    element's pending acquisition that the drop's ledger condition read
+    before the increments would reject, on the shared path and (with the
+    element not allocator-backed) on the exclusive one, and with a shared
+    copy whose element's payload is unreadable, which the drop's
+    encoding condition read before the increments would reject (the domains, the step lemmas, and the
     whole-step facts applied to a hypothetical outcome; no run of the
     calls is built).
   - The milestone 4 ownership lemmas over the global invariant
