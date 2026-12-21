@@ -881,7 +881,9 @@ and its exit are on main.
     reaches, stores and changes. Other threads' steps are the
     primitives, a marking of nothing protected (`lean_mark_mt` with its
     sticky resets, the corrections it records exact up to order,
-    `EnvMark.ledger_perm`), or an assumed step
+    `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk, task) to an
+    object outside `Q` the caller does not retain, its invariant
+    derived (`EnvStep.write`), or an assumed step
     (`EnvStep.assumed`: non-RC writes to objects the thread holds
     exclusively, and allocation in fresh storage, freeing nothing and
     keeping the ledger, trusted to keep the invariant). A call's run
