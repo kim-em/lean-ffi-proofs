@@ -672,7 +672,7 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
   have hd' := (h.discipline hd).2.1
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
-  obtain ⟨fresh, hmv⟩ := h.1.1.rcMove
+  obtain ⟨fresh, hmv⟩ := (h.facts hd.inv).move
   exact ⟨o', ho', (hmv.2.2 a o o' ho ho').2.frozen hfz⟩
 
 /-- **Along a run of the call among other threads, from a state of the

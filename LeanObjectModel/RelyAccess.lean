@@ -301,11 +301,13 @@ object (`GlobalCount`'s `Unreferenced`). -/
 theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
     (s.g.V.heap z).isSome ∧ Accessible hf s z := by
-  obtain ⟨hp, -, hcm, hm, -⟩ := h
-  obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-  have hL := hp.1.ledger (R := fun _ => False)
-  have hnp := hp.1.noNewPersistent
-  have hheld := hp.2.1
+  have hF := h.facts hinv
+  have hcm := hF.consumed
+  have hm := hF.mine
+  obtain ⟨fresh, hmv⟩ := hF.move
+  have hL := hF.ledger (fun _ => False)
+  have hnp := hF.noNewPersistent
+  have hheld := hF.held
   have hG := hinv.1
   induction hz with
   | @root r hr =>
@@ -318,7 +320,7 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
       | none => have := (hG.unref (.inr e)).1; omega
       | some _ => rfl
     · obtain ⟨o, ho, h0'⟩ := hnp r o' ho' h0
-      exact ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, h0'⟩, by rw [← hp.2.2.1]; exact hrD⟩)⟩
+      exact ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, h0'⟩, by rw [← hF.D]; exact hrD⟩)⟩
   | @edge y z o' _ ho' hlt _ ih =>
     obtain ⟨hy, ihy⟩ := ih
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
@@ -338,13 +340,13 @@ primitive keeps the deletion list, the bodies of what survives and the
 theorem OwnStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
     (s.g.V.heap z).isSome ∧ DelAccess s z := by
-  obtain ⟨hp, -⟩ := h
-  obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-  have hL := hp.1.ledger (R := fun _ => False)
+  have hF := h.facts hinv
+  obtain ⟨fresh, hmv⟩ := hF.move
+  have hL := hF.ledger (fun _ => False)
   have hG := hinv.1
   induction hz with
   | @root r hr =>
-    rw [hp.2.2.1] at hr
+    rw [hF.D] at hr
     obtain ⟨o, ho⟩ := hG.deleting_live hr
     exact ⟨by rw [ho]; rfl, .root hr⟩
   | @edge y z o' _ ho' hlt _ ih =>

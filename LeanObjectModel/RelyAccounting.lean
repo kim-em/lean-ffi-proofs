@@ -960,10 +960,54 @@ theorem TRun.accounted
 
 end Runs
 
+/-- **An allocator step of the call's is accounted**, on its exact
+write set: nothing but an adoption changes the heap, and an adoption's
+new object, absent before, with no ledger entry from its address,
+holds exactly the references the step consumes (they move into its
+slots) and is the reference it produces. -/
+theorem AllocStep.accountedOn {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    (hst : ∀ x o, s.V.heap x = none → s'.V.heap x = some o → ∀ y, s.L.count (.stale x y) = 0) :
+    ∃ W, AccountedOn s.V.heap s.L s'.V.heap s'.L W c p := by
+  obtain ⟨hL, -, -⟩ := h.kept
+  have hH := h.heap
+  cases h with
+  | @adopt _ _ a o _ _ ha _ _ _ hV =>
+    have ha' : s'.V.heap a = some o := by rw [hV, AllocView.publish_heap]; simp [LeanHeap.set]
+    have hne : ∀ x, x ≠ a → s'.V.heap x = s.V.heap x := fun x e => by
+      rw [hV, AllocView.publish_heap]; simp [LeanHeap.set, e]
+    refine ⟨[a], ⟨by simp, fun x => ?_⟩, fun b hb y => by rw [hL], fun x ox ox' hx hx' => ?_⟩
+    · by_cases e : x = a
+      · subst e; simp [ha, ha']
+      · simp [e, hne x e]
+    · have e : x ≠ a := fun e => by rw [e, ha] at hx; cases hx
+      rw [hne x e, hx] at hx'; cases hx'
+      refine countStep_congr (countStep_refl _) ?_
+      simp [ownedEdgesFrom, ha, ha', hL, hst a o ha ha' x, single_ne e]
+  | _ =>
+    have hH' : ∀ x, s'.V.heap x = s.V.heap x := fun x => by
+      rcases hH x with e | ⟨-, -, -, -, -, e⟩
+      · exact e
+      · have := congrFun e x; simp at this
+    refine ⟨[], ⟨by simp, fun x => by simp [hH']⟩, fun b _ y => by rw [hL],
+      fun x ox ox' hx hx' => ?_⟩
+    rw [hH', hx] at hx'; cases hx'
+    exact countStep_congr (countStep_refl _) (by simp [ownedEdgesFrom])
+
+/-- **Every kind of the call's own step is accounted**, on its exact
+write set (`Prim.accounting`, `AllocStep.accountedOn`). -/
+theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q hf c p s s') :
+    ∃ d, StepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
+  cases h with
+  | prim hp => exact hp.1.accounting
+  | alloc ha _ _ _ _ _ _ hst =>
+    obtain ⟨_, hW⟩ := ha.accountedOn hst
+    exact ⟨_, hW.stepAccounted⟩
+
 /-- **A call's accounting over its run.** For a traced run of a call's
 own steps (`OwnStep`) among any other threads' steps, each own step's
 logical change is `StepAccounted` from its states' heaps and ledgers
-(`Prim.accounting`), on its exact write set, and they accumulate along
+(`OwnStep.accounting`), on its exact write set, and they accumulate along
 the trace with the run's consumed and produced references (`ARun`);
 the other threads' steps add nothing. The change is fixed by the
 initial state and the trace together (`ARun.unique`): the trace records
@@ -974,7 +1018,7 @@ theorem TRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnStep A Q hf) env tr c p s s') :
     ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
-  h.accounted fun _ _ _ _ hs => hs.1.1.accounting
+  h.accounted fun _ _ _ _ hs => hs.accounting
 
 /-- `TRun.accounting` for a run, at one of its traces (`GRun.iff_trace`). -/
 theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
@@ -1000,7 +1044,7 @@ theorem TRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
           ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
     ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
-  obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.1.1.accounting
+  obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting
   exact ⟨d, hd.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h.1),
     hd.balanced hW (fun _ _ _ _ h => h.2) (fun _ _ _ _ h => h.2)⟩
 
