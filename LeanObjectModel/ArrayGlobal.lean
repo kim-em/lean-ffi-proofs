@@ -77,7 +77,12 @@ file restates the remaining milestone 4 domains that assume
   the bytes after the call, when no `stale` source is reachable from the
   argument, and a value a thread still holds after the call at another
   word, whose graph has no `stale` source, is read as before
-  (`CopyArrayPreGlobal.valueAt`, `ArrayEnsureExclusivePreGlobal.valueAt`).
+  (`CopyArrayPreGlobal.valueAt`, `ArrayEnsureExclusivePreGlobal.valueAt`);
+  and likewise from the footprint alone, the argument and the value read
+  through heaps of the reading thread of the same shape as the heap
+  before the call on what they reach, with no consistent view of the
+  whole heap (`CopyArrayPreGlobal.valueAt_foot`,
+  `ArrayEnsureExclusivePreGlobal.valueAt_foot`).
 - With an empty ledger and nothing being deleted, the copy's domain on
   the shared path implies `CopyExpandArrayPre`, which states the drop's
   domain (`DropPre`) before the increments, when what the drop could
@@ -1315,6 +1320,326 @@ theorem ArrayEnsureExclusivePreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRep
   · cases hm
     exact ⟨fun xs hx _ => ⟨⟨_, hV.1.toView, hx⟩, hx⟩, fun x _ _ hx _ _ => ⟨⟨_, hV.1.toView, hx⟩, hx⟩⟩
   · next hrc => exact (hc hrc).valueAt hV hm
+
+/-- `CopyArrayPreGlobal.valueAt` from the footprint alone, with no
+consistent view of the whole heap:
+- an `Array` that `a` represents in a heap `Ha` of the reading thread
+  read from the bytes before the call (`EncodesView Ha (· = a) rd`),
+  agreeing with the heap before the call on what `a` reaches, the copy
+  represents too, read from the bytes after the call, when no `stale`
+  source is reachable from `a` (through the copy and what `a`'s elements
+  reach in `Ha`);
+- a value read through a heap `H` of the reading thread that agrees with
+  the heap before the call on what it reaches, some thread still holding
+  it after the call at another word, whose graph has no `stale` source,
+  is read after the call as before and holds after it.
+Neither the heap before the call nor the bytes need be consistent
+elsewhere. The fresh block is apart from every object (`FreshBlock`); on
+the exclusive path `a`'s block is apart from every other object
+(`BlockOK`); on the shared path each increment writes only an element's
+count word, apart from every other object (`IncCountApart`), and the
+drop writes nothing of what survives it (`DropPreGlobal.agree_body`). As
+`CopyArrayPreGlobal.copy`, every object is at least a header long with
+its count in `m_rc`'s range, and, on the shared path, what `a` reaches
+is closed. -/
+theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
+    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (hcl : ∀ o, V.heap a = some o → o.1.rc ≠ 1 → ReachClosed V.heap a)
+    (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    (∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
+      (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
+      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+    ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat) (H : LeanHeap), p ≠ r →
+      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      (∀ c, Reachable H (· = p) c → SameShape H V.heap c) →
+      ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  have hx₀ := fun {o : Obj} => h.exclusive (o := o)
+  have h' := h
+  obtain ⟨hG, -, -, hdr, cap, elems, ha₀, -, -, -, hexcl, hshared⟩ := h
+  obtain ⟨hdr', cap', elems', ha, hf, rd₁, hw, ho, hrest⟩ := hc
+  rw [ha₀] at ha; cases ha
+  generalize hodef : copyArrayObj hdr (expandCap cap expand) elems = o at hf hw ho hrest
+  have hrefs : o.2.refs = (ObjBody.array cap elems).refs := by subst hodef; rfl
+  have hstab : o.2.stableFields = elems := by subst hodef; rfl
+  have hrc : o.1.rc = 1 := by subst hodef; rfl
+  have htag : o.1.tag = Layout.tagArray := by subst hodef; rfl
+  have hob : o = (o.1, .array (expandCap cap expand) elems) := by subst hodef; rfl
+  have hrnone : V.heap r = none := by
+    cases hH : V.heap r with
+    | none => rfl
+    | some o' => have := hf.2.2.2.1 r o' hH; have := hext r o' hH; have := hf.1; omega
+  have har : a ≠ r := fun e => by rw [e, hrnone] at ha₀; cases ha₀
+  have hptr : IsObjPtr r := by
+    have hok := ho.1; have := hf.1
+    exact ⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩
+  have hsub : ∀ x ∈ o.2.refs, x ∈ (hdr, ObjBody.array cap elems).2.refs := fun x hx => hrefs ▸ hx
+  have hset : ∀ c, c ≠ r → (V.heap.set r o) c = V.heap c := fun c hc => by
+    simp [LeanHeap.set, hc]
+  -- an object of the heap is apart from the fresh block
+  have hag₁ : ∀ c oc, V.heap c = some oc → ∀ y, c ≤ y → y < c + oc.extent → rd₁ y = rd y :=
+    fun c oc hc y h1 h2 => hw y (by rcases hf.2.2.2.1 c oc hc with h3 | h3 <;> omega)
+  -- what a value at another word reaches avoids the fresh copy
+  have hnr : ∀ p (H : LeanHeap), p ≠ r → (∀ c, Reachable H (· = p) c → SameShape H V.heap c) →
+      H.Closed → ∀ c, Reachable V.heap (· = p) c → c ≠ r := fun p H hpr hH hHc c hc => by
+    have hclp : ReachClosed V.heap p := ReachClosed.of_shape hHc hH
+    cases hc with
+    | root e => rw [e]; exact hpr
+    | @edge b _ ob hb' hb hm =>
+      intro e; subst e
+      have := hclp b ob hb' hb _ hm; simp [hrnone] at this
+  -- the copy's representation and view, through `a`'s
+  have hres : ∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
+      (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
+      ∃ Hr : LeanHeap, IsArray Hr r xs ∧ EncodesView Hr (· = r) rd₁ ∧
+        ∀ c, Reachable Hr (· = r) c → SameShape Hr (V.heap.set r o) c := by
+    intro xs Ha hEa hxa hHa
+    obtain ⟨H₀, hE₀v, hsub₀, heq₀⟩ := hEa.restrict
+    obtain ⟨rd₀, hE₀⟩ := hE₀v.encodes
+    have hHa₀ : ∀ c, Reachable Ha (· = a) c → SameShape Ha H₀ c := fun c hc => by
+      unfold SameShape; rw [heq₀ c hc]
+    -- an object of `H₀` is one of the heap's, of the same shape
+    have hH₀ : ∀ c oc, H₀ c = some oc → SameShape H₀ V.heap c := fun c oc hc => by
+      obtain ⟨hR, hc'⟩ := hsub₀ c oc hc
+      have k := hHa c hR; unfold SameShape at k ⊢; rw [hc, ← hc']; exact k
+    have hH₀r : H₀ r = none := by
+      cases e : H₀ r with
+      | none => rfl
+      | some oc => have := (hH₀ r oc e).isSome; rw [e, hrnone] at this; cases this
+    obtain ⟨hdrA, hH₀a⟩ : ∃ hdrA, H₀ a = some (hdrA, .array cap elems) := by
+      obtain ⟨-, hdA, capA, wsA, hoA, -⟩ := hxa
+      have k := hHa a (.root rfl)
+      unfold SameShape at k; rw [hoA, ha₀] at k
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, ObjBody.array.injEq] at k
+      obtain ⟨-, -, rfl, rfl⟩ := k
+      exact ⟨hdA, by rw [heq₀ a (.root rfl)]; exact hoA⟩
+    -- apart from the fresh block
+    have hap : ∀ c oc, H₀ c = some oc → r + o.extent ≤ c ∨ c + oc.extent ≤ r := fun c oc hc => by
+      obtain ⟨oc', hc', -, he⟩ := (hH₀ c oc hc).obj hc
+      rw [← he]; exact hf.2.2.2.1 c oc' hc'
+    have hHr_r : (H₀.set r o) r = some o := by simp [LeanHeap.set]
+    have hHr_c : ∀ c, c ≠ r → (H₀.set r o) c = H₀ c := fun c hc => by simp [LeanHeap.set, hc]
+    have hliveR : ∀ x, (H₀ x).isSome → ((H₀.set r o) x).isSome := fun x hx => by
+      by_cases hxr : x = r
+      · subst hxr; simp [hHr_r]
+      · rw [hHr_c x hxr]; exact hx
+    obtain ⟨rdX, hEX⟩ : ∃ rdX, Encodes (H₀.set r o) rdX := by
+      refine encodes_exists_iff.mpr ⟨fun c oc hc => ?_, fun c oc hc x hx => ?_,
+        fun c d oc od hc hd hne => ?_⟩
+      · by_cases hcr : c = r
+        · subst hcr; rw [hHr_r] at hc; cases hc; exact ⟨ho.1, ho.2.1, ho.encodable⟩
+        · rw [hHr_c c hcr] at hc
+          have k := hE₀.objAt hc; exact ⟨k.1, k.2.1, k.encodable⟩
+      · by_cases hcr : c = r
+        · subst hcr; rw [hHr_r] at hc; cases hc
+          exact hliveR x (hE₀.2.1 a _ hH₀a x (by rw [hrefs] at hx; exact hx))
+        · rw [hHr_c c hcr] at hc; exact hliveR x (hE₀.2.1 c oc hc x hx)
+      · by_cases hcr : c = r
+        · subst hcr
+          have hdr : d ≠ c := fun e => hne e.symm
+          rw [hHr_r] at hc; cases hc; rw [hHr_c d hdr] at hd
+          exact hap d od hd
+        · rw [hHr_c c hcr] at hc
+          by_cases hdr : d = r
+          · subst hdr; rw [hHr_r] at hd; cases hd
+            rcases hap c oc hc with h3 | h3
+            · exact .inr h3
+            · exact .inl h3
+          · rw [hHr_c d hdr] at hd; exact hE₀.2.2 c d oc od hc hd hne
+    -- what the copy reaches through stable edges is itself or what `a` reaches
+    have hreach : ∀ c, (H₀.set r o).Reaches (· = r) c → c = r ∨ H₀.Reaches (· = a) c := by
+      intro c hc
+      induction hc with
+      | root e => exact .inl e
+      | @step b d ob _ hb hm ih =>
+        by_cases hbr : b = r
+        · subst hbr; rw [hHr_r] at hb; cases hb; rw [hstab] at hm
+          exact .inr (.step (.root rfl) hH₀a hm)
+        · rw [hHr_c b hbr] at hb
+          rcases ih with e | hR
+          · exact absurd e hbr
+          · exact .inr (.step hR hb hm)
+    refine ⟨H₀.set r o, ?_, hEX.toView_of_footAt fun c oc hr hc => ?_, fun c hc => ?_⟩
+    · have hxa₀ : IsArray H₀ a xs :=
+        LeanRepr.Local.frame (x := xs) (fun c hc => hHa₀ c hc.reachable) hxa
+      have k := hxa₀.to_fresh (cap' := expandCap cap expand) (hdr' := o.1) hE₀.2.1 hH₀r hH₀a hptr
+        htag
+      rw [← hob] at k; exact k
+    · by_cases hcr : c = r
+      · subst hcr; rw [hHr_r] at hc; cases hc; exact ho.footAt
+      · rw [hHr_c c hcr] at hc
+        have hR := (hreach c hr).resolve_left hcr
+        obtain ⟨oc', hc', -, he⟩ := (hH₀ c oc hc).obj hc
+        exact FootAt.of_agree_body' (hE₀.objAt hc) (hE₀v.footAt hR hc) fun y h1 h2 =>
+          hag₁ c oc' hc' y (by omega) (by rw [he]; exact h2)
+    · rcases reachable_fresh_copy (hE₀.2.1.reachClosed a) hH₀a hH₀r hsub hc with rfl | hR
+      · unfold SameShape; rw [hHr_r]; simp [LeanHeap.set]
+      · by_cases hcr : c = r
+        · subst hcr; unfold SameShape; rw [hHr_r]; simp [LeanHeap.set]
+        · have hRa := hR.to_shape hHa₀
+          have k := hHa c hRa
+          unfold SameShape at k ⊢
+          rw [hHr_c c hcr, hset c hcr, heq₀ c hRa]; exact k
+  split at hrest
+  · -- exclusive: the copy, then the free of `a`'s block
+    next h1 =>
+    obtain ⟨rfl, hw'⟩ := hrest
+    obtain ⟨hx, -⟩ := hx₀ ha₀ h1
+    obtain ⟨-, hblk, hok, -⟩ := hexcl h1
+    have hH' : ((V.addObj r o).freeObj a).heap = (V.heap.set r o).erase a := rfl
+    -- `a`'s block is apart from every other object, and from the fresh block
+    have hag₂ : ∀ c oc, V.heap c = some oc → c ≠ a → ∀ y, c ≤ y → y < c + oc.extent →
+        rd' y = rd₁ y := fun c oc hc hca y h1 h2 => hw' y (by
+      rcases hok.2.1 c oc hc hca with h3 | h3 <;> simp only at h3 <;> omega)
+    have hagr : ∀ y, r ≤ y → y < r + o.extent → rd' y = rd₁ y := fun y h1 h2 => hw' y (by
+      rcases hf.2.2.2.2.2 _ hblk with h3 | h3 <;> simp only at h3 <;> omega)
+    refine ⟨fun xs Ha hEa hxa hHa hsta => ?_, fun x p H hpr hE hxp hH hp hst => ?_⟩
+    · obtain ⟨Hr, hxr, hEr, hHr⟩ := hres xs Ha hEa hxa hHa
+      obtain ⟨rdA, hEA⟩ := hEa.encodes
+      have hcla : ReachClosed V.heap a := ReachClosed.of_shape hEA.2.1 hHa
+      -- the copy reaches neither `a` nor what it was not built from
+      have hna : ∀ c, Reachable (V.heap.set r o) (· = r) c → c ≠ a := by
+        intro c hc
+        induction hc with
+        | root e => rw [e]; exact Ne.symm har
+        | @edge b c ob hR hb hm ih =>
+          intro e; rw [e] at hm
+          have key : ∃ b' ob', V.heap b' = some ob' ∧ a ∈ ob'.2.refs ∧
+              Reachable V.heap (· = a) b' := by
+            rcases reachable_fresh_copy hcla ha₀ hrnone hsub hR with rfl | hbR
+            · simp only [LeanHeap.set, ite_true, Option.some.injEq] at hb; subst hb
+              exact ⟨a, _, ha₀, hsub _ hm, .root rfl⟩
+            · have hbr : b ≠ r := fun e => by
+                have := hcla.live (by simp [ha₀]) hbR; rw [e, hrnone] at this; cases this
+              exact ⟨b, ob, by rw [← hset b hbr]; exact hb, hm, hbR⟩
+          obtain ⟨b', ob', hb', hm', hbR'⟩ := key
+          have k := hx.2.2.2.2.2 b' ob' hb'
+          have hpos := List.count_pos_iff.mpr hm'
+          rw [k] at hpos
+          exact hsta _ (List.count_pos_iff.mp hpos) b' rfl hbR'
+      have hEr' : EncodesView Hr (· = r) rd' := hEr.of_agree_shape hHr fun c oc hR hc y h1 h2 => by
+        by_cases hcr : c = r
+        · subst hcr; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
+          exact hagr y (by omega) h2
+        · rw [hset c hcr] at hc; exact hag₂ c oc hc (hna c hR) y (by omega) h2
+      refine ⟨⟨Hr, hEr', hxr⟩, LeanRepr.Local.frame (x := xs) (fun c hc => ?_) hxr⟩
+      have hR := hc.reachable
+      have hca := hna c (hR.of_shape hHr)
+      have k := hHr c hR
+      unfold SameShape at k ⊢; rw [hH']; simp only [LeanHeap.erase, hca, ite_false]; exact k
+    · obtain ⟨rd₀, hE₀⟩ := hE.encodes
+      have hpa : p ≠ a := fun e => by
+        subst e; have := hp (by simp [ha₀]); rw [hx.2.2.1, single_self] at this; omega
+      have hna : ∀ c, Reachable V.heap (· = p) c → c ≠ a := fun c hc e =>
+        hx.not_reachable hpa hst (e ▸ hc)
+      have hnr' := hnr p H hpr hH hE₀.2.1
+      have hE' : EncodesView H (· = p) rd' := hE.of_agree_shape hH fun c oc hR hc y h1 h2 => by
+        rw [hag₂ c oc hc (hna c hR) y (by omega) h2, hag₁ c oc hc y (by omega) h2]
+      refine ⟨hE', ⟨_, hE', hxp⟩, LeanRepr.Local.frame (fun c hc => ?_) hxp⟩
+      have hR := (hc.reachable).of_shape hH
+      have k := hH c hc.reachable
+      unfold SameShape at k ⊢; rw [hH']
+      simp only [LeanHeap.erase, hna c hR, ite_false, LeanHeap.set, hnr' c hR]; exact k
+  · -- shared: the copy and its increments, then the drop of `a`
+    next h1 =>
+    have hcl' := hcl _ ha₀ h1
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
+    rw [← hrefs] at hinc
+    obtain ⟨-, -, hH₂, L₃, hL₃, h₂⟩ :=
+      CopyArrayPreGlobal.afterInc h' hext hrange hcl' ha₀ h1 hf hw hrefs hrc hinc
+    obtain ⟨hcw, -⟩ := hshared h1
+    have hws : ∀ w ∈ o.2.refs, Reachable V.heap (· = a) w := fun w hw =>
+      .edge (.root rfl) ha₀ (hsub w hw)
+    obtain ⟨-, -, -, -, -, hchg⟩ := freshIncEach_heap hrnone hrc har hcl' (by simp [ha₀]) hws hrange
+    -- the increments write only their elements' count words, each apart from every other object
+    have hag₃ : ∀ c oc, (V.heap.set r o) c = some oc → ∀ y, c + 4 ≤ y → y < c + oc.extent →
+        rd₂ y = rd₁ y := fun c oc hc y h1 h2 => hinc.2.1 y fun d od hd hne => by
+      obtain ⟨hdr', -, hd', hdw⟩ := hchg d od hd hne
+      by_cases hdc : d = c
+      · subst hdc; exact .inr h1
+      · obtain ⟨hob, -, -⟩ := (hcw d (hrefs ▸ hdw)).2.2 od hd' (incRefN_ne_of_incIter_ne hne)
+        by_cases hcr : c = r
+        · subst hcr; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
+          have := hext d od hd'; rcases hf.2.2.2.1 d od hd' with h3 | h3 <;> omega
+        · rw [hset c hcr] at hc
+          rcases hob c oc hc (Ne.symm hdc) with h4 | h4 <;> omega
+    have hst₃ : ∀ y ∈ L₃, y.src = none := fun y hy => by
+      obtain ⟨c, _, rfl, -⟩ := hL₃ y hy; rfl
+    have hshape₂ : ∀ c, SameShape (V.heap.set r o) V₂.heap c := fun c => by
+      rw [hH₂]; exact LeanHeap.incEach_sameShape _ _ c
+    refine ⟨fun xs Ha hEa hxa hHa hsta => ?_, fun x p H hpr hE hxp hH hp hst => ?_⟩
+    · obtain ⟨Hr, hxr, hEr, hHr⟩ := hres xs Ha hEa hxa hHa
+      have hEr₂ : EncodesView Hr (· = r) rd₂ :=
+        hEr.of_agree_shape hHr fun c oc _ hc y h1 h2 => hag₃ c oc hc y h1 h2
+      refine (fun k => ⟨k.2.1, k.2.2⟩) (h₂.valueAt_foot (x := xs) hdec hEr₂ hxr
+        (fun c hc => (hHr c hc).trans (hshape₂ c)) (fun _ => by simp [single_ne (Ne.symm har)])
+        fun y hy b hb hR => ?_)
+      rcases List.mem_append.mp hy with hy | hy
+      · rw [hH₂] at hR
+        rcases reachable_fresh_copy hcl' ha₀ hrnone hsub hR.of_incEach with rfl | hbR
+        · -- no `stale` entry is from the fresh copy
+          cases y with
+          | stale src c =>
+            simp only [InFlight.src, Option.some.injEq] at hb; subst hb
+            have k1 := List.count_pos_iff.mpr hy
+            have k2 := hG.1.stale_le src c
+            rw [hrnone] at k2; simp only [Option.map_none, Option.getD_none] at k2; omega
+          | _ => simp [InFlight.src] at hb
+        · exact hsta y hy b hb hbR
+      · rw [hst₃ y hy] at hb; cases hb
+    · obtain ⟨rd₀, hE₀⟩ := hE.encodes
+      have hnr' := hnr p H hpr hH hE₀.2.1
+      have hclp : ReachClosed V.heap p := ReachClosed.of_shape hE₀.2.1 hH
+      have hE₂ : EncodesView H (· = p) rd₂ := hE.of_agree_shape hH fun c oc hR hc y h1 h2 => by
+        rw [hag₃ c oc (by rw [hset c (hnr' c hR)]; exact hc) y h1 h2, hag₁ c oc hc y (by omega) h2]
+      refine h₂.valueAt_foot hdec hE₂ hxp (fun c hc => ?_) (fun hl => ?_) fun y hy b hb hR => ?_
+      · have k := hH c hc
+        have k2 := hshape₂ c
+        unfold SameShape at k k2 ⊢
+        rw [← k2, hset c (hnr' c (hc.of_shape hH))]; exact k
+      · have hl' : (V.heap p).isSome := by
+          rw [hH₂] at hl
+          rw [← hset p hpr]; exact Option.isSome_iff_ne_none.mpr fun e =>
+            by rw [LeanHeap.incEach_none.mpr e] at hl; cases hl
+        have := hp hl'; simp only [single_ne hpr]; omega
+      · rcases List.mem_append.mp hy with hy | hy
+        · rw [hH₂] at hR
+          exact hst y hy b hb (reachable_set_fresh hrnone hpr hclp hR.of_incEach).2
+        · rw [hst₃ y hy] at hb; cases hb
+
+/-- `ArrayEnsureExclusivePreGlobal.valueAt` from the footprint alone, as
+`CopyArrayPreGlobal.valueAt_foot`; on the exclusive path the result is
+`a` itself, read from the bytes before the call. -/
+theorem ArrayEnsureExclusivePreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
+    (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (hcl : ∀ o, V.heap a = some o → o.1.rc ≠ 1 → ReachClosed V.heap a)
+    (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    (∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
+      (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
+      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+    ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat) (H : LeanHeap), p ≠ r →
+      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      (∀ c, Reachable H (· = p) c → SameShape H V.heap c) →
+      ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨-, -, -, hdr, cap, elems, ho, -, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
+  split at hm
+  · cases hm
+    exact ⟨fun xs Ha hEa hxa hHa _ =>
+        ⟨⟨_, hEa, hxa⟩, LeanRepr.Local.frame (x := xs) (fun c hc => hHa c hc.reachable) hxa⟩,
+      fun x _ _ _ hE hx hH _ _ =>
+        ⟨hE, ⟨_, hE, hx⟩, LeanRepr.Local.frame (fun c hc => hH c hc.reachable) hx⟩⟩
+  · next hrc => exact (hc hrc).valueAt_foot hext hrange hcl hm
 
 end Values
 

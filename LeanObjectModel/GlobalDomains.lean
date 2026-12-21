@@ -67,8 +67,9 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   references (`lean_free_object` leaves the fields to the caller) and
   its `stale` entries going with it (`FreeRightGlobal.freeObject`,
   `MiFreePreGlobal.miFree`); a value some thread still holds whose graph has
-  no `stale` source is read after the free as before
-  (`FreeRightGlobal.valueAt`). The raw-block arm of `MiFreePre` is not
+  no `stale` source is read after the free as before, from a consistent
+  view (`FreeRightGlobal.valueAt`) or from its footprint alone
+  (`FreeRightGlobal.valueAt_foot`). The raw-block arm of `MiFreePre` is not
   restated: the view does not record which thread a pending block
   belongs to, and `GlobalInv` reads no pending block
   (`GlobalInv.freePending`).
@@ -85,7 +86,8 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   bytes after the call, and a value a thread still holds whose graph has no
   `stale` source is read after it as before
   (`CopySarrayPreGlobal.valueAt`, `CopyStringPreGlobal.valueAt`,
-  `freshThenDropGlobal_valueAt`).
+  `freshThenDropGlobal_valueAt`); and likewise from the footprint alone
+  (`*.valueAt_foot`, `freshThenDropGlobal_valueAt_foot`).
 - **`ensure_exclusive`** (`SarrayEnsureExclusivePreGlobal`,
   `StringEnsureExclusivePreGlobal`): a scalar array (a string) that is
   exclusive (`m_rc == 1`) with `StaleOnly` and its `m_rc` field holding
@@ -93,7 +95,9 @@ way, with the contracts (`FreeObject`, `MiFree`, `CopySarray`,
   reads; the argument is returned as is, so its size and payload need not
   be initialized), else in the copy's domain.
   Either way the call keeps `GlobalInv` and its result is
-  `GlobalExclusive` after it (`SarrayEnsureExclusivePreGlobal.facts`).
+  `GlobalExclusive` after it (`SarrayEnsureExclusivePreGlobal.facts`),
+  and the values are as the copy's, from a consistent view or from the
+  footprint alone (`*.valueAt`, `*.valueAt_foot`).
 - The old domains are the empty-ledger case (`*.toFreeRight`,
   `*_nil`, `*.toCopySarrayPre`, ...): with nothing in flight and nothing
   being deleted, each gives the existing domain with `held` as `ext`, so
@@ -110,6 +114,20 @@ object (`ReachClosed`), since the allocator may hand out an address a
 `stale` edge still points to, and the fresh object could then be one
 the drop touches (`DropTouches`), its count word then asked; a scalar array or string reaches only itself
 (`reachClosed_of_leaf`). Neither is part of a domain.
+
+The value statements come in two forms. `*.valueAt` assumes a
+consistent view of the whole heap before the call (`AllocView.WF`).
+`*.valueAt_foot` assumes only what `p ⇝[rd] x` says, through a heap `H`
+of the reading thread (`EncodesView H (· = p) rd`) of the same shape as
+the heap before the call on what `p` reaches (`SameShape`: the thread's
+heap may record counts other threads have since moved): the heap before
+the call need be neither encoded nor closed, and the bytes need hold
+only the value's footprints and what the call reads. The separation of
+what the call writes from what the value reaches comes from the call's
+domain (`BlockOK` and `SoleBlock` of a freed block, `FreshBlock` of a
+fresh one, `DropPreGlobal.agree_body` of a drop). The copies' forms keep
+the whole-step facts' assumptions above, which are of the abstract heap,
+not of the bytes.
 
 `lean_copy_expand_array_nonlinear` and `lean_ensure_exclusive_array`
 are restated in `ArrayGlobal.lean`: the shared path's increments as one
@@ -465,6 +483,37 @@ theorem FreeRightGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (h
   refine BytesAt.agree (hoa.footAt s hs) (FootAt.of_agree_body hoa (fun y h1 h2 => hw y ?_) s hs)
   rcases (hV.2.2.2.2 _ hn).2.1 c oc hc hcp with h3 | h3 <;> simp only at h3 <;> omega
 
+/-- `FreeRightGlobal.valueAt` from the footprint alone: the value read
+through a heap `H` of the reading thread (`EncodesView H (· = q) rd`)
+that agrees with the heap before the free on what `q` reaches, with no
+consistent view of the whole heap (that heap need not be encoded or
+closed). The free writes only the freed object's block, which the
+domain pins (`SoleBlock`: the only size recorded at `p`) and keeps apart
+from every other object (`BlockOK`). The view after the free is of the
+same heap `H`. -/
+theorem FreeRightGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
+    (h : FreeRightGlobal V held own L D p) (hf : FreeObject p V rd (.ok (V', rd'))) {x : α}
+    {q : Nat} {H : LeanHeap} (hE : EncodesView H (· = q) rd) (hx : LeanRepr.boxed H x q)
+    (hH : ∀ c, Reachable H (· = q) c → SameShape H V.heap c) (hq : q ≠ p)
+    (hst : ∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = q) b) :
+    EncodesView H (· = q) rd' ∧ (q ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x q := by
+  have hnr : ∀ c, Reachable V.heap (· = q) c → c ≠ p := fun c hc e =>
+    h.exclusive.not_reachable hq hst (e ▸ hc)
+  obtain ⟨-, -, -, -, ⟨n₀, -, hok, hsole⟩, -⟩ := h
+  obtain ⟨o, n, ho, hn, rfl, hw⟩ := hf
+  obtain rfl := hsole.1 n hn
+  obtain ⟨rd₀, hE₀⟩ := hE.encodes
+  have hxV : LeanRepr.boxed V.heap x q :=
+    LeanRepr.Local.frame (fun c hc => hH c hc.reachable) hx
+  have hshape : ∀ c, c ≠ p → SameShape V.heap (V.heap.erase p) c := fun c hc => by
+    unfold SameShape; simp [LeanHeap.erase, hc]
+  have hE' := hE.of_agree_body fun c oc hr hc y h1 h2 => hw y (by
+    have hR := hr.reachable hE₀ (by simp [hc])
+    obtain ⟨oc', hcV, -, hext⟩ := (hH c hR).obj hc
+    rcases hok.2.1 c oc' hcV (hnr c (hR.of_shape hH)) with h3 | h3 <;> simp only at h3 <;> omega)
+  exact ⟨hE', ⟨_, hE', hx⟩,
+    LeanRepr.Local.frame (fun c hc => hshape c (hnr c hc.reachable)) hxV⟩
+
 end Frees
 
 /-! ## A fresh object, then a drop: the copies' shape -/
@@ -477,6 +526,20 @@ def ReachClosed (H : LeanHeap) (a : Nat) : Prop :=
 
 theorem LeanHeap.Closed.reachClosed {H : LeanHeap} (h : H.Closed) (a : Nat) : ReachClosed H a :=
   fun c o _ ho x hx => h c o ho x hx
+
+/-- A heap agreeing with a closed heap on what `p` reaches there is
+closed on what `p` reaches. -/
+theorem ReachClosed.of_shape {H H' : LeanHeap} {p : Nat} (hcl : H.Closed)
+    (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c) : ReachClosed H' p := by
+  intro c oc hr hc x hx
+  have hR := hr.to_shape hH
+  have hs : SameShape H' H c := (hH c hR).symm
+  obtain ⟨oc', hc', he, -⟩ := hs.obj hc
+  have hx' : x ∈ oc'.2.refs := by simp only [ObjBody.refs] at hx ⊢; rw [he]; exact hx
+  have hl := hcl c oc' hc' x hx'
+  unfold LeanHeap.Live at hl
+  show (H' x).isSome
+  rw [(hH x (.edge hR hc' hx')).isSome]; exact hl
 
 /-- An object without references reaches only itself, so its reach is
 closed. -/
@@ -814,6 +877,94 @@ theorem freshThenDropGlobal_valueAt {E : RuntimeEnv} {α : Type} [LeanRepr α] [
       have := hp hl; simp only [single_ne hpr]; omega
     · exact hstp y hy b hb (reachable_set_fresh hrnone hpr (hcl.reachClosed p) hR).2
 
+/-- `freshThenDropGlobal_valueAt` from the footprint alone, with no
+consistent view of the whole heap: the fresh object's value is read
+through the heap holding only it (it has no references); another value
+through a heap `H` of the reading thread (`EncodesView H (· = p) rd`)
+that agrees with the heap before the call on what `p` reaches (that heap
+need not be encoded or closed). The fresh block is apart from every
+object (`FreshBlock`), and the drop writes nothing of what survives it
+(`DropPreGlobal.agree_body`). As `freshThenDropGlobal`, this assumes
+every object at least a header long, and the dropped object's reach
+closed. -/
+theorem freshThenDropGlobal_valueAt_foot {E : RuntimeEnv} {α : Type} [LeanRepr α]
+    [LeanRepr.Local α] (h : DropPreGlobal held own L D a V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hcl : ReachClosed V.heap a)
+    (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
+    (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
+    (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
+    (∀ x : α, LeanRepr.boxed (V.heap.set r o) x r → (r ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x r) ∧
+    ∀ (x : α) (p : Nat) (H : LeanHeap), p ≠ r → EncodesView H (· = p) rd →
+      LeanRepr.boxed H x p → (∀ c, Reachable H (· = p) c → SameShape H V.heap c) →
+      ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hext hcl hf hw ho hrefs hrc
+  have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
+    simp [AllocView.addObj, LeanHeap.set, hc]
+  have hst := h.1.1.stale_le
+  refine ⟨fun x hx => ?_, fun x p H hpr hE hx hH hp hstp => ?_⟩
+  · -- the heap holding only the fresh object
+    let Hr : LeanHeap := LeanHeap.empty.set r o
+    have hHr : Hr r = some o := by simp [Hr, LeanHeap.set]
+    have hEr : Encodes Hr rd₁ := by
+      refine ⟨fun c oc hc => ?_, fun c oc hc y hy => ?_, fun c d oc od hc hd' hne => ?_⟩
+      · by_cases hcr : c = r
+        · subst hcr; rw [hHr] at hc; cases hc; exact ho
+        · simp [Hr, LeanHeap.set, hcr, LeanHeap.empty] at hc
+      · by_cases hcr : c = r
+        · subst hcr; rw [hHr] at hc; cases hc; rw [hrefs] at hy; cases hy
+        · simp [Hr, LeanHeap.set, hcr, LeanHeap.empty] at hc
+      · exfalso
+        by_cases hcr : c = r
+        · subst hcr
+          by_cases hdr : d = c
+          · exact hne hdr.symm
+          · simp [Hr, LeanHeap.set, hdr, LeanHeap.empty] at hd'
+        · simp [Hr, LeanHeap.set, hcr, LeanHeap.empty] at hc
+    have hRr := fun {c} (hc : Reachable Hr (· = r) c) => hc.eq_of_leaf hHr hrefs
+    have hxr : LeanRepr.boxed Hr x r := LeanRepr.Local.frame (fun c hc => by
+      have := (hc.reachable).eq_of_leaf (by simp [LeanHeap.set] : (V.heap.set r o) r = some o) hrefs
+      subst this; unfold SameShape; simp [Hr, LeanHeap.set]) hx
+    refine (fun k => ⟨k.2.1, k.2.2⟩) (h₁.valueAt_foot hd hEr.toView hxr
+      (fun c hc => by
+        obtain rfl := hRr hc
+        unfold SameShape; simp [Hr, AllocView.addObj, LeanHeap.set])
+      (fun _ => by simp [single_ne (Ne.symm har)]) fun y hy b hb hR => ?_)
+    -- the fresh object reaches only itself, and no `stale` entry is from it
+    have hbr : b = r := hR.eq_of_leaf (by simp [AllocView.addObj, LeanHeap.set]) hrefs
+    cases y with
+    | stale src c =>
+      simp only [InFlight.src, Option.some.injEq] at hb
+      have k1 := List.count_pos_iff.mpr hy
+      have k2 := hst src c
+      have hsr : src = r := by subst hbr; first | exact hb | exact hb.symm
+      rw [hsr, hrnone] at k2; simp only [Option.map_none, Option.getD_none] at k2; rw [hsr] at k1
+      omega
+    | _ => simp [InFlight.src] at hb
+  · obtain ⟨rd₀, hE₀⟩ := hE.encodes
+    have hclp : ReachClosed V.heap p := ReachClosed.of_shape hE₀.2.1 hH
+    -- what `p` reaches is not at the fresh address
+    have hnr : ∀ c, Reachable H (· = p) c → c ≠ r := fun c hc => by
+      cases hc with
+      | root e => rw [e]; exact hpr
+      | @edge b _ ob hb' hb hm =>
+        intro e; subst e
+        have hl := hE₀.2.1 b ob hb _ hm
+        unfold LeanHeap.Live at hl
+        rw [← (hH _ (.edge hb' hb hm)).isSome, hrnone] at hl; cases hl
+    -- the fresh write is apart from every object
+    have hE₁ : EncodesView H (· = p) rd₁ := hE.of_agree_body fun c oc hr hc y h1 h2 => hw y (by
+      have hR := hr.reachable hE₀ (by simp [hc])
+      obtain ⟨oc', hcV, -, hext⟩ := (hH c hR).obj hc
+      rcases hf.2.2.2.1 c oc' hcV with h3 | h3 <;> omega)
+    refine h₁.valueAt_foot hd hE₁ hx (fun c hc => by
+        have k := hH c hc; unfold SameShape at k ⊢; rw [hset c (hnr c hc)]; exact k)
+      (fun hl => ?_) fun y hy b hb hR => ?_
+    · rw [hset p hpr] at hl
+      have := hp hl; simp only [single_ne hpr]; omega
+    · exact hstp y hy b hb (reachable_set_fresh hrnone hpr hclp hR).2
+
 end Fresh
 
 /-! ## The scalar-array and string copies -/
@@ -940,6 +1091,65 @@ theorem CopyStringPreGlobal.valueAt (hV : V.WF rd) (h : CopyStringPreGlobal held
       (copyStringObj hdr cap x.length x.toUTF8.data.toList).1, cap,
       by simp [LeanHeap.set, copyStringObj], rfl⟩
   exact (freshThenDropGlobal_valueAt hV h.2 hf hw ho hrefs rfl hd).1 x hx₁
+
+/-- `CopySarrayPreGlobal.valueAt` from the footprint alone
+(`freshThenDropGlobal_valueAt_foot`): another value is read through a
+heap `H` of the reading thread that agrees with the heap before the
+call on what it reaches, with no consistent view of the whole heap.
+As `CopySarrayPreGlobal.copy`, every object is at least a header long. -/
+theorem CopySarrayPreGlobal.valueAt_foot (h : CopySarrayPreGlobal held own L D a cap V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hc : CopySarray E a cap V rd (.ok (r, V', rd'))) :
+    (∀ x : ByteArray, IsByteArray V.heap a x → (r ⇝[rd'] x) ∧ IsByteArray V'.heap r x) ∧
+    ∀ {α : Type} [LeanRepr α] [LeanRepr.Local α] (x : α) (p : Nat) (H : LeanHeap), p ≠ r →
+      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      (∀ c, Reachable H (· = p) c → SameShape H V.heap c) → ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨hdr, cap0, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
+  have hrefs : (copySarrayObj hdr cap data).2.refs = [] := by
+    simp [copySarrayObj, ObjBody.refs, ObjBody.fields]
+  have k := fun {α : Type} [LeanRepr α] [LeanRepr.Local α] =>
+    freshThenDropGlobal_valueAt_foot (α := α) h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho hrefs
+      rfl hd
+  refine ⟨fun x hx => ?_, fun x p H hpr hE hx hH hp hst => k.2 x p H hpr hE hx hH hp hst⟩
+  obtain ⟨hp, hdr₀, cap₀, ha₀, ht, he⟩ := hx
+  rw [ha] at ha₀; cases ha₀
+  have hok := ho.1
+  have hpos := hf.1
+  have hx₁ : LeanRepr.boxed (V.heap.set r (copySarrayObj hdr cap x.data.toList)) x r :=
+    ⟨⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩,
+      (copySarrayObj hdr cap x.data.toList).1, cap, by simp [LeanHeap.set, copySarrayObj], rfl,
+      by simpa [copySarrayObj, ObjHdr.elemSize] using he⟩
+  exact k.1 x hx₁
+
+/-- `CopyStringPreGlobal.valueAt` from the footprint alone, as
+`CopySarrayPreGlobal.valueAt_foot`. -/
+theorem CopyStringPreGlobal.valueAt_foot (h : CopyStringPreGlobal held own L D a cap V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hc : CopyString E a cap V rd (.ok (r, V', rd'))) :
+    (∀ x : String, IsString V.heap a x → (r ⇝[rd'] x) ∧ IsString V'.heap r x) ∧
+    ∀ {α : Type} [LeanRepr α] [LeanRepr.Local α] (x : α) (p : Nat) (H : LeanHeap), p ≠ r →
+      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      (∀ c, Reachable H (· = p) c → SameShape H V.heap c) → ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨hdr, cap0, len, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
+  have hrefs : (copyStringObj hdr cap len data).2.refs = [] := by
+    simp [copyStringObj, ObjBody.refs, ObjBody.fields]
+  have k := fun {α : Type} [LeanRepr α] [LeanRepr.Local α] =>
+    freshThenDropGlobal_valueAt_foot (α := α) h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho hrefs
+      rfl hd
+  refine ⟨fun x hx => ?_, fun x p H hpr hE hx hH hp hst => k.2 x p H hpr hE hx hH hp hst⟩
+  obtain ⟨hp, hdr₀, cap₀, ha₀, ht⟩ := hx
+  rw [ha] at ha₀; cases ha₀
+  have hok := ho.1
+  have hpos := hf.1
+  have hx₁ : LeanRepr.boxed (V.heap.set r (copyStringObj hdr cap x.length x.toUTF8.data.toList)) x r :=
+    ⟨⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩,
+      (copyStringObj hdr cap x.length x.toUTF8.data.toList).1, cap,
+      by simp [LeanHeap.set, copyStringObj], rfl⟩
+  exact k.1 x hx₁
 
 end Copies
 
@@ -1104,6 +1314,62 @@ theorem StringEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
   · cases hm
     exact ⟨fun x hx => ⟨⟨_, hV.1.toView, hx⟩, hx⟩, fun x _ _ hx _ _ => ⟨⟨_, hV.1.toView, hx⟩, hx⟩⟩
   · next hrc => exact (hc hrc).valueAt hV hm
+
+/-- `SarrayEnsureExclusivePreGlobal.valueAt` from the footprint alone
+(`CopySarrayPreGlobal.valueAt_foot` on the copy path): another value is
+read through a heap `H` of the reading thread that agrees with the heap
+before the call on what it reaches, with no consistent view of the whole
+heap; the argument's `ByteArray` is read from the result when the
+argument's is read before the call (on the exclusive path the result is
+the argument, unchanged, and the bytes are those before). As
+`SarrayEnsureExclusivePreGlobal.facts`, every object is at least a
+header long. -/
+theorem SarrayEnsureExclusivePreGlobal.valueAt_foot
+    (h : SarrayEnsureExclusivePreGlobal held own L D a V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (he : SarrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    (∀ x : ByteArray, IsByteArray V.heap a x → (a ⇝[rd] x) →
+      (r ⇝[rd'] x) ∧ IsByteArray V'.heap r x) ∧
+    ∀ {α : Type} [LeanRepr α] [LeanRepr.Local α] (x : α) (p : Nat) (H : LeanHeap), p ≠ r →
+      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      (∀ c, Reachable H (· = p) c → SameShape H V.heap c) → ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨-, -, -, hdr, cap, data, ho, -, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
+  split at hm
+  · cases hm
+    exact ⟨fun x hx hv => ⟨hv, hx⟩, fun x _ _ _ hE hx hH _ _ =>
+      ⟨hE, ⟨_, hE, hx⟩, LeanRepr.Local.frame (fun c hc =>
+        hH c hc.reachable) hx⟩⟩
+  · next hrc =>
+    have k := (hc hrc).valueAt_foot hext hm
+    exact ⟨fun x hx _ => k.1 x hx, k.2⟩
+
+/-- `StringEnsureExclusivePreGlobal.valueAt` from the footprint alone, as
+`SarrayEnsureExclusivePreGlobal.valueAt_foot`, for a `String`. -/
+theorem StringEnsureExclusivePreGlobal.valueAt_foot
+    (h : StringEnsureExclusivePreGlobal held own L D a V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (he : StringEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    (∀ x : String, IsString V.heap a x → (a ⇝[rd] x) → (r ⇝[rd'] x) ∧ IsString V'.heap r x) ∧
+    ∀ {α : Type} [LeanRepr α] [LeanRepr.Local α] (x : α) (p : Nat) (H : LeanHeap), p ≠ r →
+      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      (∀ c, Reachable H (· = p) c → SameShape H V.heap c) → ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨-, -, -, hdr, cap, len, data, ho, -, hc⟩ := h
+  obtain ⟨o, ho', hm⟩ := he
+  rw [ho] at ho'; cases ho'
+  split at hm
+  · cases hm
+    exact ⟨fun x hx hv => ⟨hv, hx⟩, fun x _ _ _ hE hx hH _ _ =>
+      ⟨hE, ⟨_, hE, hx⟩, LeanRepr.Local.frame (fun c hc =>
+        hH c hc.reachable) hx⟩⟩
+  · next hrc =>
+    have k := (hc hrc).valueAt_foot hext hm
+    exact ⟨fun x hx _ => k.1 x hx, k.2⟩
 
 end Exclusive
 

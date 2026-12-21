@@ -323,4 +323,86 @@ example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400 V₀ := by
   rcases hc' with rfl | rfl <;> cases ho <;>
     exact ⟨⟨16, by simp [V₀]⟩, by unfold Packable; decide, fun _ _ => by simp [P₀, box]⟩
 
+/-! ## From the footprint alone
+
+The drop above, from bytes that encode only what the drop reads and the
+box's footprint: `P`, the box and `c`'s count word. The copy's arrays at
+`0x100` and `0x200` are not in them, so they encode no consistent view
+of the heap (`AllocView.WF`). The thread reads the box through its own
+heap, holding only the box at a count it last saw, 5: its count has
+moved since, but not its shape. `DropPreGlobal.valueAt_foot` still reads
+the box after the drop. -/
+
+/-- The bytes `rd` restricted to `P`, the box and `c`'s count word. -/
+def rdF (rd : ByteReader) : ByteReader := fun x =>
+  if (0x400 ≤ x ∧ x < 0x418) ∨ (0x40 ≤ x ∧ x < 0x50) ∨ (0x300 ≤ x ∧ x < 0x304) then rd x
+  else none
+
+theorem rdF_eq {rd : ByteReader} {x : Nat}
+    (h : (0x400 ≤ x ∧ x < 0x418) ∨ (0x40 ≤ x ∧ x < 0x50) ∨ (0x300 ≤ x ∧ x < 0x304)) :
+    rdF rd x = rd x := by
+  simp only [rdF, h, ite_true]
+
+/-- The restricted bytes encode no consistent view: the source array's
+header is not in them. -/
+theorem rdF_not_wf (rd : ByteReader) : ¬ V.WF (rdF rd) := fun h => by
+  have k := (h.1.objAt (show V.heap 0x100 = some (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])
+    from rfl)).2.2.1 0 (by simp [hdrBytes, rcBytes, leBytes])
+  simp only [rdF] at k
+  split at k
+  · omega
+  · cases k
+
+/-- The drop is in its domain from the restricted bytes. -/
+theorem preF {rd : ByteReader} (hV : V.WF rd) :
+    DropPreGlobal (heldOf hl) own L [] 0x400 V (rdF rd) := by
+  have hp := pre hV
+  refine ⟨hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1, fun c hc => ?_, fun c hc o ho => ?_⟩
+  · have hc' : c = 0x400 ∨ c = 0x40 ∨ c = 0x300 := by
+      rcases hc with rfl | ⟨b, ob, hb, hob, hm⟩
+      · exact .inl rfl
+      · obtain rfl := exhausts_eq hb
+        rw [heap_P] at hob; cases hob
+        simp [P, ObjBody.refs, ObjBody.fields, IsScalar] at hm
+        exact .inr hm
+    obtain ⟨o, ho, h1, h2, h3, h4, h5⟩ := hp.2.2.2.2.1 c hc
+    refine ⟨o, ho, h1, h2, Agree.bytesAt (fun x hx1 hx2 => rdF_eq ?_) h3, h4, h5⟩
+    rw [rcBytes_length] at hx2
+    omega
+  · obtain rfl := exhausts_eq hc
+    obtain ⟨hoa, rest⟩ := hp.2.2.2.2.2 _ hc o ho
+    rw [heap_P] at ho; cases ho
+    have he : P.extent = 24 := by decide
+    exact ⟨hoa.frame fun x h1 h2 => rdF_eq (by rw [he] at h2; omega), rest⟩
+
+/-- The reading thread's heap: the box, at the count it last saw. -/
+def Ht : LeanHeap := .ofList [(0x40, box 5)]
+
+/-- The box is read after the drop, through the thread's heap, from bytes
+that encode no consistent view. -/
+example : ∃ rd, ¬ V.WF rd ∧ DropPreGlobal (heldOf hl) own L [] 0x400 V rd ∧
+    EncodesView Ht (· = 0x40) rd ∧ ∃ rd'', DecRef 0x400 V rd (.ok (V', rd'')) ∧
+    EncodesView Ht (· = 0x40) rd'' ∧ ValueAt rd'' 0x40 (7 : UInt64) ∧
+    LeanRepr.boxed V'.heap (7 : UInt64) 0x40 := by
+  obtain ⟨rd, hV⟩ := wf
+  have hF := preF hV
+  have hHt : Ht 0x40 = some (box 5) := rfl
+  have hEt : EncodesView Ht (· = 0x40) (rdF rd) := by
+    obtain ⟨rdt, hEt⟩ := (encodes_ofList_exists (l := [(0x40, box 5)]) (by decide)).mpr (by decide)
+    refine hEt.toView_of_footAt fun c oc _ hc => ?_
+    have hm := mem_of_lookup hc
+    simp only [List.mem_singleton, Prod.mk.injEq] at hm
+    obtain ⟨rfl, rfl⟩ := hm
+    have hoa := hV.1.objAt heap_box
+    have k : FootAt (rdF rd) 0x40 (box 2) := FootAt.of_agree_body' hoa hoa.footAt
+      fun y h1 h2 => rdF_eq (by have : (box 2).extent = 16 := (by decide); omega)
+    exact k
+  have hxt : LeanRepr.boxed Ht (7 : UInt64) 0x40 := ⟨by decide, (box 5).1, rfl, rfl, rfl⟩
+  have hH : ∀ c, Reachable Ht (· = 0x40) c → SameShape Ht V.heap c := fun c hc => by
+    obtain rfl := hc.eq_of_leaf hHt rfl
+    unfold SameShape; rw [hHt, heap_box]; rfl
+  obtain ⟨hE', hv, hb⟩ := hF.valueAt_foot (drop (rdF rd)) hEt hxt hH (by decide)
+    (fun y hy b hs => by simp only [L, List.mem_singleton] at hy; subst hy; cases hs)
+  exact ⟨rdF rd, rdF_not_wf rd, hF, hEt, rd' (rdF rd), drop (rdF rd), hE', hv, hb⟩
+
 end LeanObjectModelTests.DropGlobal

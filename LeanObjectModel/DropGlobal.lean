@@ -76,8 +76,13 @@ ledger records transfers either way:
   the bytes after the drop as before, from a consistent view of the
   whole heap before the drop (`DropPreGlobal.valueAt`, which assumes
   `AllocView.WF`; a state in which some other thread's object has a
-  `stale` slot to a freed object has none, so the statement does not
-  cover it).
+  `stale` slot to a freed object has none, so that statement does not
+  cover it), and from its footprint alone (`DropPreGlobal.valueAt_foot`:
+  the value read, as `p ⇝[rd] x` says, through a heap of the reading
+  thread of the same shape as the drop's on what the value reaches, the
+  drop's heap neither encoded nor closed, the bytes holding only the
+  value's footprints and what the drop reads; the separation of what
+  the drop writes comes from its domain, `DropPreGlobal.agree_body`).
 - The sequential domain is the special case: with nothing being deleted
   and an empty ledger (or one that lowers no tracked count),
   `DropPreGlobal` gives `DropPre` with `held` as `ext`
@@ -118,8 +123,11 @@ contract `DropBy`, uninterrupted. Its atomic steps are
 
 `AllocView.WF` is not a consequence: the global invariant lets a
 `stale` edge outlive its target, so after a deletion the heap need not
-be closed. The value statement assumes a consistent view before the
-drop, and reads the value through the heap before it.
+be closed. `DropPreGlobal.valueAt` assumes a consistent view before the
+drop, and reads the value through the heap before it;
+`DropPreGlobal.valueAt_foot` assumes none, and reads the value through
+the reading thread's heap, which may record counts other threads have
+since moved (`SameShape`).
 -/
 
 @[expose] public section
@@ -769,6 +777,238 @@ theorem DropPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV 
       LeanRepr.Local.frame (fun c hc => hshape c (hRF c hc.reachable)) hx⟩
     have hcF := hRF c (hr.reachable hV.1 (by simp [hc]))
     exact BytesAt.agree ((hV.1.objAt hc).footAt s hs) (Deletion.footAt_survivor hV hB hc hcF s hs)
+
+/-! ### From the footprint alone
+
+The statements above assume a consistent view of the whole heap
+(`AllocView.WF`). The ones below assume only what `p ⇝[rd] x` says,
+through a heap `H` of the reading thread that agrees with the drop's
+heap on what `p` reaches: the footprints of the objects reached from `p`
+are in the bytes, and some reader encodes `H` (`EncodesView`). The drop's
+heap itself need be neither encoded nor closed (another thread's
+`stale` edge may have outlived its target). The separation of what the
+drop writes from the objects the value reaches comes from the drop's
+domain: a count it changes has its word apart from every other object
+(`CountWordAt`), and a block it frees is apart from every other object
+(`DropFrees`). -/
+
+/-- A view that agrees with `rd` from byte 4 of an object to its end
+holds the object's footprint if `rd` does, for an object some reader
+encodes (so its footprint lies within its extent). -/
+theorem FootAt.of_agree_body' {rd₀ rd rd' : ByteReader} {c : Nat} {o : Obj} (hoa : ObjAt rd₀ c o)
+    (hf : FootAt rd c o) (hag : ∀ x, c + 4 ≤ x → x < c + o.extent → rd' x = rd x) :
+    FootAt rd' c o := by
+  let m : ByteReader := fun x => if c + 4 ≤ x ∧ x < c + o.extent then rd₀ x else none
+  have hm : FootAt m c o := FootAt.of_agree_body hoa fun x h1 h2 => by simp [m, h1, h2]
+  intro s hs i hi
+  have hmi := hm s hs i hi
+  have hin : c + 4 ≤ c + s.1 + i ∧ c + s.1 + i < c + o.extent := by
+    by_cases hn : c + 4 ≤ c + s.1 + i ∧ c + s.1 + i < c + o.extent
+    · exact hn
+    · simp only [m, hn, ite_false] at hmi; cases hmi
+  rw [hag _ hin.1 hin.2]; exact hf s hs i hi
+
+/-- A view of `H` from `p` stays one in a reader that agrees with it from
+byte 4 to the end of each object reached from `p`. -/
+theorem EncodesView.of_agree_body {H : LeanHeap} {p : Nat} {rd rd' : ByteReader}
+    (hE : EncodesView H (· = p) rd)
+    (hk : ∀ c oc, H.Reaches (· = p) c → H c = some oc →
+      ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y) : EncodesView H (· = p) rd' := by
+  obtain ⟨rd₀, hE₀⟩ := hE.encodes
+  exact hE.congr fun c oc hr hc s hs =>
+    BytesAt.agree (hE.footAt hr hc s hs)
+      (FootAt.of_agree_body' (hE₀.objAt hc) (hE.footAt hr hc) (hk c oc hr hc) s hs)
+
+/-- Two heaps of the same shape at `c` have objects there with the same
+body and extent. -/
+theorem SameShape.obj {H H' : LeanHeap} {c : Nat} (h : SameShape H H' c) {oc : Obj}
+    (hc : H c = Option.some oc) :
+    ∃ oc', H' c = Option.some oc' ∧ oc'.2 = oc.2 ∧ oc'.extent = oc.extent := by
+  obtain ⟨hd, b⟩ := oc
+  obtain ⟨hd', h1, -, h2⟩ := h.some hc
+  refine ⟨_, h1, rfl, ?_⟩
+  cases b <;> simp [Obj.extent, ObjHdr.elemSize, h2]
+
+theorem SameShape.isSome {H H' : LeanHeap} {c : Nat} (h : SameShape H H' c) :
+    (H' c).isSome = (H c).isSome := by
+  unfold SameShape at h
+  cases h1 : H c <;> cases h2 : H' c <;> simp_all
+
+/-- What `H` reaches a heap of the same shape on what `H` reaches
+reaches. -/
+theorem Reachable.of_shape {H H' : LeanHeap} {p : Nat}
+    (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c) {c : Nat} (h : Reachable H (· = p) c) :
+    Reachable H' (· = p) c := by
+  induction h with
+  | root e => exact .root e
+  | @edge b d ob hr hb hm ih =>
+    obtain ⟨ob', hb', he, -⟩ := (hH b hr).obj hb
+    exact .edge ih hb' (by simp only [ObjBody.refs] at hm ⊢; rw [he]; exact hm)
+
+/-- What a heap of the same shape as `H` on what `p` reaches in `H`
+reaches, `H` reaches: the two reaches are the same. -/
+theorem Reachable.to_shape {H H' : LeanHeap} {p : Nat}
+    (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c) {c : Nat} (h : Reachable H' (· = p) c) :
+    Reachable H (· = p) c := by
+  induction h with
+  | root e => exact .root e
+  | @edge b d ob _ hb hm ih =>
+    have hs : SameShape H' H b := (hH b ih).symm
+    obtain ⟨ob', hb', he, -⟩ := hs.obj hb
+    exact .edge ih hb' (by simp only [ObjBody.refs] at hm ⊢; rw [he]; exact hm)
+
+/-- A view of `H` from `p` stays one in a reader that agrees with it from
+byte 4 to the end of each object reached from `p` in a heap `H'` of the
+same shape on what `p` reaches (so with the same extents there). -/
+theorem EncodesView.of_agree_shape {H H' : LeanHeap} {p : Nat} {rd rd' : ByteReader}
+    (hE : EncodesView H (· = p) rd) (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c)
+    (hk : ∀ c oc, Reachable H' (· = p) c → H' c = some oc →
+      ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y) : EncodesView H (· = p) rd' := by
+  obtain ⟨rd₀, hE₀⟩ := hE.encodes
+  refine hE.of_agree_body fun c oc hr hc y h1 h2 => ?_
+  have hR := hr.reachable hE₀ (by simp [hc])
+  obtain ⟨oc', hc', -, he⟩ := (hH c hR).obj hc
+  exact hk c oc' (hR.of_shape hH) hc' y h1 (he ▸ h2)
+
+/-- A heap some reader encodes, whose footprints from `roots` a view
+holds, is viewed by it. -/
+theorem Encodes.toView_of_footAt {H : LeanHeap} {roots : Nat → Prop} {rd view : ByteReader}
+    (hE : Encodes H rd) (hf : ∀ c o, H.Reaches roots c → H c = some o → FootAt view c o) :
+    EncodesView H roots view :=
+  ⟨rd, hE, fun c o hr hc s hs => BytesAt.agree ((hE.objAt hc).footAt s hs) (hf c o hr hc s hs)⟩
+
+/-- A view of `H` from `p` is one of `H` restricted to what `p` reaches. -/
+theorem EncodesView.restrict {H : LeanHeap} {p : Nat} {view : ByteReader}
+    (hE : EncodesView H (· = p) view) :
+    ∃ H₀ : LeanHeap, EncodesView H₀ (· = p) view ∧
+      (∀ c o, H₀ c = some o → Reachable H (· = p) c ∧ H c = some o) ∧
+      (∀ c, Reachable H (· = p) c → H₀ c = H c) := by
+  classical
+  obtain ⟨rd₀, hE₀, hag⟩ := hE
+  let H₀ : LeanHeap := fun c => if Reachable H (· = p) c then H c else none
+  have hsub : ∀ c o, H₀ c = some o → Reachable H (· = p) c ∧ H c = some o := fun c o h => by
+    by_cases hc : Reachable H (· = p) c
+    · simp only [H₀, hc, ite_true] at h; exact ⟨hc, h⟩
+    · simp only [H₀, hc, ite_false] at h; cases h
+  have heq : ∀ c, Reachable H (· = p) c → H₀ c = H c := fun c hc => by simp [H₀, hc]
+  have hreach : ∀ c, H₀.Reaches (· = p) c → H.Reaches (· = p) c := fun c h => by
+    induction h with
+    | root e => exact .root e
+    | step _ hb hm ih => exact .step ih (hsub _ _ hb).2 hm
+  refine ⟨H₀, ⟨rd₀, ⟨fun c o h => hE₀.objAt (hsub c o h).2, fun c o h x hx => ?_,
+    fun c d oc od hc hd hne => hE₀.2.2 c d oc od (hsub c oc hc).2 (hsub d od hd).2 hne⟩,
+    fun c o hr hc => hag c o (hreach c hr) (hsub c o hc).2⟩, hsub, heq⟩
+  obtain ⟨hR, hc'⟩ := hsub c o h
+  have hl := hE₀.2.1 c o hc' x hx
+  show (H₀ x).isSome
+  rw [heq x (.edge hR hc' hx)]; exact hl
+
+theorem decN_of_fixed {rc : Int} (h : decRef rc = some rc) (k : Nat) : decN rc k = some rc := by
+  induction k with
+  | zero => rfl
+  | succ k ih => simp [decN, ih, h]
+
+/-- A drop in its domain writes nothing, from byte 4 to its end, of an
+object that survives it: a count it changes has its word apart from
+every other object (`CountWordAt`), and a block it frees is apart from
+every other object (`DropFrees`). This reads no consistent view. -/
+theorem DropPreGlobal.agree_body (h : DropPreGlobal held own L D a V rd)
+    (hd : DecRef a V rd (.ok (V', rd'))) {c : Nat} {oc : Obj} (hc : V.heap c = some oc)
+    (hs : (V'.heap c).isSome) : ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y := by
+  intro y h1 h2
+  -- the count word of a touched object whose count moves is apart from `c`
+  have hcw : ∀ d od, DropTouches V.heap a d → V.heap d = some od →
+      LeanObjectModel.decRef od.1.rc ≠ some od.1.rc →
+      d ≠ c → y < d ∨ d + 4 ≤ y := by
+    intro d od ht hod hne hdc
+    obtain ⟨od', hod', -, -, -, -, hap⟩ := h.2.2.2.2.1 d ht
+    rw [hod] at hod'; cases hod'
+    rcases (hap hne).1 c oc hc (Ne.symm hdc) with h3 | h3 <;> omega
+  obtain ⟨o, ho, hm⟩ := hd
+  split at hm
+  · next rc' hdec =>
+    split at hm
+    · obtain ⟨-, rfl⟩ := hm; rfl
+    · next hne =>
+      obtain ⟨o₀, ho₀, -, hw, -⟩ := hm
+      rw [ho] at ho₀; cases ho₀
+      refine hw y ?_
+      by_cases hca : a = c
+      · subst hca; omega
+      · exact hcw a o (Or.inl rfl) ho (by rw [hdec]; exact fun e => hne (Option.some.inj e)) hca
+  · obtain ⟨F, H', hD, rfl, hB⟩ := hm
+    have hcF : c ∉ F := fun e => by simp [hD.freed c e] at hs
+    refine hB.1 y (fun d hd od hod => ?_) (fun d hd n hn => ?_) (fun d od od' hod hod' hne => ?_)
+    · have hdc : c ≠ d := fun e => hcF (e ▸ hd)
+      obtain ⟨-, hab, -, -, hbl⟩ := h.2.2.2.2.2 d (hD.dropExhausts hd) od hod
+      have hn : ∃ n, (d, n) ∈ V.blocks := by
+        obtain ⟨hdr, b⟩ := od
+        unfold AllocBacked at hab
+        cases b <;> first | exact hab | exact ⟨_, hab⟩ | (split at hab <;> first | exact hab | exact ⟨_, hab⟩)
+      obtain ⟨n, hn⟩ := hn
+      obtain ⟨⟨o', ho', hle⟩, hap, -⟩ := (hbl n hn).1
+      simp only at ho' hle hap
+      rw [hod] at ho'; cases ho'
+      rcases hap c oc hc hdc with h3 | h3 <;> omega
+    · have hdc : c ≠ d := fun e => hcF (e ▸ hd)
+      obtain ⟨od, hod⟩ := hD.mem_live hd
+      obtain ⟨-, -, -, -, hbl⟩ := h.2.2.2.2.2 d (hD.dropExhausts hd) od hod
+      rcases (hbl n hn).1.2.1 c oc hc hdc with h3 | h3 <;> simp only at h3 <;> omega
+    · by_cases hdc : d = c
+      · subst hdc; omega
+      · have hdF : d ∉ F := fun e => by simp [hD.freed d e] at hod'
+        obtain ⟨rc', hdec, h'⟩ := hD.survivors d od hod hdF
+        rw [h'] at hod'; cases hod'
+        have hpos : 0 < edgesFrom V.heap F d := by
+          apply Nat.pos_of_ne_zero; intro e
+          rw [e] at hdec; cases hdec; exact hne rfl
+        obtain ⟨b, hb, ob, hob, hm⟩ := edgesFrom_pos hpos
+        refine hcw d od (Or.inr ⟨b, ob, hD.dropExhausts hb, hob, hm⟩) hod (fun e => ?_) hdc
+        rw [decN_of_fixed e] at hdec; cases hdec; exact hne rfl
+
+/-- A value some thread still holds after the drop, whose graph has no
+`stale` source, is read after the drop as before and holds in the heap
+after it, from its footprint alone: `EncodesView H (· = p) rd` for a
+heap `H` holding the value that agrees with the drop's heap on what `p`
+reaches, as `p ⇝[rd] x` says with such a heap, with no consistent view
+of the whole heap (the drop's heap need not be encoded or closed). The
+view after the drop is of the same heap `H`. With `H` the drop's heap
+and a consistent view, this is `DropPreGlobal.valueAt`. -/
+theorem DropPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
+    (h : DropPreGlobal held own L D a V rd) (hd : DecRef a V rd (.ok (V', rd'))) {x : α} {p : Nat}
+    {H : LeanHeap} (hE : EncodesView H (· = p) rd) (hx : LeanRepr.boxed H x p)
+    (hH : ∀ c, Reachable H (· = p) c → SameShape H V.heap c)
+    (hp : (V.heap p).isSome → single a p < held p)
+    (hst : ∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) :
+    EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  obtain ⟨rd₀, hE₀⟩ := hE.encodes
+  have hxV : LeanRepr.boxed V.heap x p := LeanRepr.Local.frame (fun c hc => hH c hc.reachable) hx
+  -- what `p` reaches survives the drop, and keeps its shape
+  have hshape : ∀ c, Reachable V.heap (· = p) c → SameShape V.heap V'.heap c := by
+    intro c hr
+    obtain ⟨o, ho, hm⟩ := id hd
+    unfold SameShape
+    split at hm
+    · split at hm
+      · obtain ⟨rfl, -⟩ := hm; rfl
+      · obtain ⟨o₀, -, rfl, -, -⟩ := hm
+        by_cases hca : c = a
+        · subst hca; simp only [LeanHeap.setRc, ite_true]; cases V.heap c <;> rfl
+        · simp only [LeanHeap.setRc, hca, ite_false]
+    · obtain ⟨F, H', hD, rfl, -⟩ := hm
+      cases hc : V.heap c with
+      | none => dsimp only; rw [hD.absent c hc]
+      | some oc =>
+        obtain ⟨rc', -, h'⟩ := hD.survivors c oc hc (h.reach_survives hD hp hst hr)
+        dsimp only; rw [h']; rfl
+  have hE' := hE.of_agree_body fun c oc hr hc => by
+    have hR := hr.reachable hE₀ (by simp [hc])
+    obtain ⟨oc', hcV, -, hext⟩ := (hH c hR).obj hc
+    have hs := (hshape c (hR.of_shape hH)).isSome
+    rw [hcV] at hs
+    rw [← hext]
+    exact h.agree_body hd hcV (by rw [hs]; rfl)
+  exact ⟨hE', ⟨_, hE', hx⟩, LeanRepr.Local.frame (fun c hc => hshape c hc.reachable) hxV⟩
 
 end Values
 

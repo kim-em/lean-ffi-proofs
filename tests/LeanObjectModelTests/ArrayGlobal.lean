@@ -1019,4 +1019,50 @@ example (rd : ByteReader) (hb : BytesAt rd 0x500 (rcBytes 0)) :
       [(0x500, 32)]⟩ rd 0x500 :=
   ⟨_, rfl, by decide, by unfold RcRange; decide, hb, by decide, fun h => absurd rfl h⟩
 
+/-! ## The value statements from the footprint alone generalize those from a consistent view
+
+From a consistent view, the heap before the call is its own reader's
+heap, read from the bytes before the call (`AllocView.WF`'s encoding),
+and every object is at least a header long with its count in range, the
+heap closed: `CopyArrayPreGlobal.valueAt_foot` and
+`ArrayEnsureExclusivePreGlobal.valueAt_foot` give `CopyArrayPreGlobal.valueAt`
+and `ArrayEnsureExclusivePreGlobal.valueAt`. -/
+
+section Foot
+
+variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat} {expand : Bool}
+  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
+
+example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
+    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    (∀ xs : Array α, IsArray V.heap a xs →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
+      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+    ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat), p ≠ r →
+      LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  have k := h.valueAt_foot (α := α) (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1)
+    (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1) (fun _ _ _ => hV.1.2.1.reachClosed a) hc
+  exact ⟨fun xs hx hsta => k.1 xs V.heap hV.1.toView hx (fun _ _ => rfl) hsta,
+    fun x p hpr hx hp hst => (k.2 x p V.heap hpr hV.1.toView hx (fun _ _ => rfl) hp hst).2⟩
+
+example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
+    (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+    (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
+    (∀ xs : Array α, IsArray V.heap a xs →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
+      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+    ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat), p ≠ r →
+      LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
+      (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
+      (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+  have k := h.valueAt_foot (α := α) (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1)
+    (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1) (fun _ _ _ => hV.1.2.1.reachClosed a) he
+  exact ⟨fun xs hx hsta => k.1 xs V.heap hV.1.toView hx (fun _ _ => rfl) hsta,
+    fun x p hpr hx hp hst => (k.2 x p V.heap hpr hV.1.toView hx (fun _ _ => rfl) hp hst).2⟩
+
+end Foot
+
 end LeanObjectModelTests.ArrayGlobal
