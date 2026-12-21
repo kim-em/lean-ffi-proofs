@@ -1279,10 +1279,11 @@ and its exit are on main.
   (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent
   objects under the `m_rc` premise, and the theorems about calls made
   from several threads, do.
-- **Open PRs changing trusted definitions:** #64 (heap captures), #68
-  (allocation events and failure causes, stacked on #64) and #70 (the
-  address profile, which changes the core API and is agreed with both
-  adapters).
+- **Open PRs changing trusted definitions:** #77 (the caller's
+  entry state for closure applications), #78 (the runtime's RC
+  primitives as Rely steps), #79 (large-graph and sticky-reset
+  marking), #80 (closure arities from a caller's entry state, stacked
+  on #77) and #82 (a concrete allocator relation).
 
 ## Coordination
 
