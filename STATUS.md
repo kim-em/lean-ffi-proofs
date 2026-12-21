@@ -415,21 +415,31 @@ and its exit are on main.
       spec's relocation-invariant resource bound, `CodeSpec.bound`,
       and each returning or ending in a resource failure; proved: an
       execution the spec lists returns under the allocator premise
-      `AllocServes`; trusted: that a runtime call's execution is listed
-      and follows the allocator's answers (the adapter's projection
+      `AllocServes`, service on the prefixes an abstract allocator
+      relation fixed at the call's entry reaches (`AllocRel`); trusted:
+      that a runtime call's execution is listed and its grants, frees
+      and refusal are that relation's (the adapter's projection
       obligation, docs/TRUST.md), and that it ends (termination). So it
       returns from an entry with one free gap of its bound,
       `CodeSpec.returns`, `apply1_returns`, and without the allocator
-      premise where the bound is 0; regressions for relocated captures, exclusive and
-      shared copy paths, a size rejection before any allocation and two
-      blocks live together), so code allocating its result is an
+      premise where the bound is 0; a binding's return promise asks
+      for room at every callee entry its precondition reaches
+      (`RoomAfter`: `apply1_returns_on` through the release,
+      `apply_over2_first_returns` through `OverCall`); `userMax` is
+      the placeholder for #70's address-profile top, bounding granted
+      ranges, room and the largest resource failure (`oomMax`);
+      regressions for relocated captures, exclusive and
+      shared copy paths, a size rejection before any allocation, two
+      blocks live together, a persistent closure left in the only gap
+      and an unreachable placement), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap, and so is a closure capturing a heap
       string (`fun () => s`). `IsFun` also asks that the closure and its
       capture graph be realizable (`ClosureRealizable`, decision 46 d: a
       consistent view with their shapes); a binding promising calls on a
-      declared domain asks `CallableOn`, an entry state of the saturated
-      call per argument, which makes `Accepts1` substantive (a capture
+      declared domain asks `CallableOn`, per argument a caller state
+      whose release reaches an entry of the saturated call with room
+      for the code's bound, which makes `Accepts1` substantive (a capture
       leaving no room for a `String` argument is not `CallableOn`, in the
       tests); `apply1_callPost` gives the rules'
       outcome at an application from the caller's entry state

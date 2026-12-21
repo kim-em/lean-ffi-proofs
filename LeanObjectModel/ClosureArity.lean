@@ -829,4 +829,92 @@ theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanR
     apply1_callPost_of hw₃ hy (fun _ _ => hb.2 _) hb' hE₃ happ
   exact ⟨hres, w, V₃, rd₃, hw₃, hE₃, happ⟩
 
+/-- The first call of an over-application through `apply_oversat` with
+tagged-scalar arguments starts from an entry state: from the caller's
+on `f`, `a` and `b`, `OverCall` retires an exclusive `f` (its block
+reserved by the frame) or increments a shared one's fixed arguments
+(its reference kept by the frame). -/
+theorem OverCall.entryOK_oversat {F : CallFrame} {V V₀ : AllocView} {rd rd₀ : ByteReader}
+    {f a b n fn : Nat} {hdr : ObjHdr} {fixed : List Nat}
+    (hI : EntryOK F (fun _ => False) [f, a, b] V rd) (hp : ¬ IsScalar f) (ha : IsScalar a)
+    (hb : IsScalar b) (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed))
+    (hcall : OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀) :
+    ∃ F' : CallFrame, EntryOK F' (fun _ => False) (fixed ++ [a]) V₀ rd₀ := by
+  have hhf : 0 < argRefs [f, a, b] f := argRefs_pos (by simp) hp
+  have hab : ∀ q, ¬ IsScalar q → q ≠ a ∧ q ≠ b := fun q hq =>
+    ⟨fun e => hq (e ▸ ha), fun e => hq (e ▸ hb)⟩
+  have hrel : ∀ q, argRefs [f, a, b] q - (if q = f then 1 else 0) +
+      (ObjBody.closure fn (fixed.length + 1) fixed).refs.count q = argRefs (fixed ++ [a]) q := by
+    intro q
+    rw [argRefs_release hp [a, b] q]
+    exact congrFun (argRefs_congr fun q hq => by
+      obtain ⟨h1, h2⟩ := hab q hq
+      simp [List.count_append, Ne.symm h1, Ne.symm h2]) q
+  unfold OverCall at hcall
+  simp only [Bool.false_eq_true, ite_false] at hcall
+  split at hcall
+  · rename_i h1
+    obtain ⟨hn, rfl, rfl, rfl⟩ := hcall
+    obtain ⟨hI₀, -⟩ := CallInv.retire hI hhf ho h1 hn
+    exact ⟨_, CallInv.of_held hrel hI₀⟩
+  · have hI₁ := CallInv.incEach hI (ws := (ObjBody.closure fn (fixed.length + 1) fixed).refs)
+      (fun c hc => ⟨hI.wf.1.2.1 f _ ho c hc, .edge (.root (.inl hhf)) ho hc⟩) hcall
+    have hsplit : ∀ q, argRefs [f, a, b] q + (ObjBody.closure fn (fixed.length + 1) fixed).refs.count q =
+        argRefs (fixed ++ [a]) q + single f q := fun q => by
+      have := hrel q
+      have : (if q = f then 1 else 0) ≤ argRefs [f, a, b] q := by
+        split
+        · subst_vars; exact hhf
+        · exact Nat.zero_le _
+      simp only [single]; omega
+    exact ⟨_, (CallInv.of_held hsplit hI₁).frame_out⟩
+
+/-- **An over-application's first call returns** (decision 45):
+`lean_apply_2(f, a, b)` through `apply_oversat`, on a closure
+representing `g : α → β → γ` with a code returning a function value and
+tagged scalars, from any caller state the binding's precondition `P`
+admits: the code's execution from the state `OverCall` gives (the
+retired or incremented closure, `OverCall.entryOK_oversat`) returns,
+where the binding established room for the code's bound at every such
+state (`RoomAfter` through `OverCall`) and the allocator serves it, and
+the returned closure represents `g x`. -/
+theorem apply_over2_first_returns {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
+    {S : CodeSpecs} {F : CallFrame} {G : Nat → Prop} {P : AllocView → ByteReader → Prop}
+    {V V₀ : AllocView} {rd rd₀ : ByteReader} {f a b n : Nat} {g : α → β → γ} {x : α}
+    {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {obs : CallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : @IsFun α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ScalarArg x a) (hb : IsScalar b) (ha' : a < addrSpace) (hentry : EntryOK F G [f, a, b] V rd)
+    (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed))
+    (hs : S fn = some spec)
+    (hroom : RoomAfter P (OverCall false f hdr fn (fixed.length + 1) fixed n)
+      fun V₀ => spec.bound (fixed ++ [a]) V₀.heap)
+    (hcall : OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀)
+    (hexec : spec.Exec (fixed ++ [a]) V₀ rd₀ obs out) {A : AllocRel}
+    (hA : AllocServes V₀ (CallState.entry (fixed ++ [a]) V₀ rd₀) (spec.bound (fixed ++ [a]) V₀.heap) A)
+    (hF : obs.Follows (CallState.entry (fixed ++ [a]) V₀ rd₀) A) :
+    ∃ w V₂ rd₂, out = .ok (w, V₂, rd₂) ∧
+      CallPost .anyRoom spec.globals spec.policy (fixed ++ [a]) V₀ rd₀ obs (.ok (w, V₂, rd₂)) ∧
+      IsFun S V₂.heap w (g x) := by
+  have hp := hf.1
+  obtain ⟨-, hdr', fn', fixed', spec', Cap, ho', -, hs', hself, hloc, hcap, hacc, -, hcomp⟩ := hf
+  rw [ho] at ho'
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
+  obtain ⟨rfl, rfl, -, rfl⟩ := ho'
+  rw [hs] at hs'; cases hs'
+  have hI := hentry.no_globals
+  have hhf : 0 < argRefs [f, a, b] f := argRefs_pos (by simp) hp.not_isScalar
+  have hno : hdr.rc = 1 → NoRefsTo V.heap f := fun h1 => (hI.exclusive ho h1 hhf).2.2
+  have hcap₀ : Cap V₀.heap :=
+    OverCall.capture (releaseFirst := false) ho (fun h => absurd h (by decide)) hself hno hloc hcap hcall
+  obtain ⟨F', hE₀⟩ := OverCall.entryOK_oversat hI hp.not_isScalar ha.1 hb ho hcall
+  have hw₀ : ∀ c ∈ fixed ++ [a], c < addrSpace := fun c hc => by
+    rcases List.mem_append.mp hc with hc | hc
+    · exact hacc.1 c hc
+    · simp only [List.mem_singleton] at hc; subst hc; exact ha'
+  obtain ⟨-, hL, hPr⟩ := hacc.2 x a V₀ rd₀ F' hx (ha.2 _) hw₀ hcap₀ hE₀
+  obtain ⟨w, V₂, rd₂, rfl, hcp⟩ :=
+    CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ hP hcall)
+  exact ⟨w, V₂, rd₂, rfl, hcp, hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _) hcap₀ ⟨obs, hexec⟩⟩
+
 end LeanObjectModel

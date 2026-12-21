@@ -216,17 +216,32 @@ above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
 resource failures, and the model's cutoff is too high by the padding. -/
 def mallocMax : Nat := 2 ^ 63 - 1
 
-/-- The end of the user address space the model's allocations live in,
-the packable range: every granted block lies below it (`CallStep.alloc`),
-so does every gap counted as room (`AllocView.Room`), and a request
-larger than it cannot be served by any amount of free storage, so its
-failure is a size rejection, not a resource failure, though it is below
-`mallocMax` (a `ByteArray` of capacity `2 ^ 60` passes Lean's own checks
-and asks for `2 ^ 60 + 24` bytes). The model takes a 48-bit user space
-(aarch64's 48-bit and x86-64's five-level layouts reach it); on
-four-level x86-64 (`2 ^ 47`) blocks and gaps between the two are not
-realizable, so a room premise there may be one no state meets. -/
+/-- The end of the storage coordinates the model's allocations live
+in: the placeholder for the target address profile's `top` (#70,
+`docs/design/address-profile.md`), one named definition for the three
+places the profile bounds storage: every granted block lies wholly
+below it (`CallStep.alloc`), so does every gap counted as room
+(`AllocView.Room`), and the largest resource failure is derived from it
+(`oomMax`). When the profile lands, this becomes the profile's `top`,
+and nothing else changes. It is `2 ^ 48` (aarch64 with a 48-bit user
+VA); on four-level x86-64 (`2 ^ 47`) blocks and gaps between the two
+are not realizable, so a room premise there may be one no state meets,
+which the profile corrects.
+
+It is not `Packable`'s bound, which is the runtime's worklist encoding
+of an object's base (six header bytes, object.cpp `get_next`), `2 ^ 48`
+whatever the profile: a granted block's base must be packable
+(`CallStep.alloc`), and so must every start a room witness offers
+(`AllocView.Room`). -/
 def userMax : Nat := 2 ^ 48
+
+/-- The largest request a resource failure may be of: the largest range
+free storage can hold, from the first nonzero aligned coordinate (8) to
+`userMax`, within the allocator build's own ceiling (`mallocMax`). A
+larger request fails whatever the storage, a size rejection (a
+`ByteArray` of scalar capacity `userMax - 24` passes Lean's own checks
+and asks for `userMax` bytes). -/
+def oomMax : Nat := min (userMax - 8) mallocMax
 
 /-- No task with a tracked count is reachable from `a`: the part of a
 drop's domain (`DropPre`) the rules ask of each drop rather than of
@@ -313,8 +328,8 @@ the end's (decision 45 C): the allocator ran out of storage
 (`sizeRejected`). -/
 inductive CallEnd where
   /-- A resource failure: a request of `n` bytes that free storage could
-  serve (`n ≤ userMax - 8`, the largest block a nonzero aligned address
-  below `userMax` starts, within the allocator's limit) for which the
+  serve (`n ≤ oomMax`, the largest block free storage can hold, within
+  the allocator's limit) for which the
   allocator returned null, and the
   runtime ended the process (`lean_internal_panic_out_of_memory`, from
   `lean_alloc_object`, `lean_alloc_small_object` and the other
@@ -325,7 +340,8 @@ inductive CallEnd where
   checked overflow (`lean_internal_panic_overflow`, as
   `lean_alloc_array`'s for a capacity past `2 ^ 60`), a size past the
   allocator's limit (`mallocMax`, for which mimalloc returns null
-  whatever its state) or past the user address space (`userMax`), a capacity that is not a scalar
+  whatever its state) or past the largest block free storage holds
+  (`oomMax`), a capacity that is not a scalar
   (`lean_mk_empty_byte_array` calls `lean_internal_panic_out_of_memory`
   before any allocation), and `BigNat`'s size cap
   (`lean_bignum_panic_out_of_memory`). `n` is the request's
@@ -353,7 +369,7 @@ state (apparent room in the view does not force it to succeed); a size
 rejection; an unconditional runtime failure; and a terminal `panic!`
 when the configuration allows one. -/
 def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
-  | .outOfMemory n => 0 < n ∧ n ≤ userMax - 8
+  | .outOfMemory n => 0 < n ∧ n ≤ oomMax
   | .sizeRejected _ => True
   | .internal => True
   | .panic => P.panics
