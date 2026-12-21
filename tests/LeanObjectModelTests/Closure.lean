@@ -22,7 +22,7 @@ representing `g : Nat → Nat` and a small `n`: the result represents
 theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {f n r : Nat} {g : Nat → Nat} (hf : IsFun S V.heap f g) (hn : SmallNat n)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply1 S E f (box n) V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g n) r := by
   have hb : LeanRepr.boxed V.heap n (box n) := (IsNat.small hn).mpr rfl
   refine apply1_correct hf (nat_dom n ?_) hb hst (fun c hc => ?_) h

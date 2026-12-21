@@ -12,7 +12,7 @@ public import LeanObjectModel.Closure
 `lean_apply_n` beyond the saturated case of `apply1_correct`, for
 tagged-scalar arguments (`ScalarArg`), whose representation reads no
 heap. The closures' captures may be heap objects; every theorem here
-asks for the closure to be single-threaded and, when exclusive,
+asks for the closure not to be multi-threaded and, when exclusive, to be
 unreferenced (`OwnsRef.noRefsTo` gives this from the domains' sound
 counts), so that its release keeps the capture invariant
 (`ReleaseClosure.capture`):
@@ -42,7 +42,7 @@ counts), so that its release keeps the capture invariant
   code's effect contract (`CodeSpec.Legal`; `apply1_callPost` does), so
   `apply_over2_correct` concludes `g x y` only where `f`'s release after
   the call left alive what the returned closure reaches and that closure
-  is single-threaded (and, when exclusive, unreferenced) at its
+  is not multi-threaded (and, when exclusive, unreferenced) at its
   application.
 
 `IsFun2`'s saturated application is `apply2_correct`.
@@ -238,11 +238,11 @@ theorem FixArgs.result_of_live {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V
   obtain ⟨hdr', ho', ht, -⟩ := hs.some hnew
   exact ⟨hdr', ho', ht⟩
 
-/-- `fix_args` of a single-threaded closure (not among its own fixed
-arguments): the new closure is in the heap after the release. -/
+/-- `fix_args` of a closure that is not multi-threaded (not among its
+own fixed arguments): the new closure is in the heap after the release. -/
 theorem FixArgs.result {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
-    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 < hdr.rc) (hself : f ∉ fixed)
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 ≤ hdr.rc) (hself : f ∉ fixed)
     (h : FixArgs E f args V rd (.ok (r, V', rd'))) :
     IsObjPtr r ∧ r ≠ f ∧
       ∃ hdr', V'.heap r = some (hdr', .closure fn ar (fixed ++ args)) ∧ hdr'.tag = Layout.tagClosure := by
@@ -290,7 +290,7 @@ theorem CapturesLocal.append {fixed : List Nat} {Cap : LeanHeap → Prop} (h : C
   fun H H' hsh => h H H' fun d ⟨c, hc, hd⟩ => hsh d ⟨c, List.mem_append_left _ hc, hd⟩
 
 /-- Under-application represents the partially applied function:
-`lean_apply_1(f, a)` on a single-threaded closure representing
+`lean_apply_1(f, a)` on a closure, not multi-threaded, representing
 `g : α → β → γ` (`IsFun2`, missing two arguments; when exclusive, no
 object refers to it, which `OwnsRef.noRefsTo` gives from `ApplyUnderPre`)
 whose captures reach only well-formed live objects (as in a consistent
@@ -301,7 +301,7 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β → γ} {x : α}
     (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (hreach : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
       ∀ d, (∃ c ∈ fixed, Footprint V.heap c d) → ∃ o, V.heap d = some o ∧ o.WF)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : IsFun S V'.heap r (g x) := by
@@ -353,7 +353,7 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
 
 /-! ## Tagged-scalar and erased arguments -/
 
-/-- `lean_apply_1(f, a)` on a single-threaded closure representing `g`
+/-- `lean_apply_1(f, a)` on a closure, not multi-threaded, representing `g`
 (when exclusive, unreferenced) and a tagged scalar representing `x`
 returns the representation of `g x`: a tagged scalar's representation
 survives any release, and the captures' invariant this one. -/
@@ -361,7 +361,7 @@ theorem apply1_scalar {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β} {x : α}
     (hf : IsFun S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x) r := by
   obtain ⟨hdr, fn, fixed, spec, Cap, V₁, rd₁, ho, -, hself, hloc, hcap, -, hc, hrel, -, hpost⟩ :=
     apply1_cases hf h
@@ -370,21 +370,21 @@ theorem apply1_scalar {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
     (ReleaseClosure.capture ho hpos hself hno hloc hcap hrel) hpost
 
 /-- Applying a closure to an erased argument: `lean_apply_1(f,
-lean_box(0))`, on a single-threaded closure representing `g` whose
+lean_box(0))`, on a closure, not multi-threaded, representing `g` whose
 parameter is erased (`LeanRepr.erased`), returns the representation of
 `g x` for every `x`. -/
 theorem apply1_erased {α β : Type} [LeanRepr β] {S : CodeSpecs} {E : RuntimeEnv}
     {V V' : AllocView} {rd rd' : ByteReader} {f r : Nat} {g : α → β}
     (hf : @IsFun α β (LeanRepr.erased α) _ S V.heap f g)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply1 S E f (box 0) V rd (.ok (r, V', rd'))) (x : α) : LeanRepr.boxed V'.heap (g x) r :=
   @apply1_scalar α β (LeanRepr.erased α) _ S E V V' rd rd' f (box 0) r g x hf trivial
     (scalarArg_erased x) hst h
 
 /-! ## Saturated application of two arguments -/
 
-/-- `lean_apply_2(f, a, b)` on a single-threaded closure representing
+/-- `lean_apply_2(f, a, b)` on a closure, not multi-threaded, representing
 `g : α → β → γ` (when exclusive, unreferenced) and tagged scalars
 representing `x` and `y` returns the representation of `g x y`. -/
 theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
@@ -392,7 +392,7 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
     {x : α} {y : β} (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (hy : LeanRepr.Dom y)
     (ha : ScalarArg x a) (hb : ScalarArg y b)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) :
     LeanRepr.boxed V'.heap (g x y) r := by
   obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, -, hcomp⟩ := hf
@@ -422,14 +422,14 @@ theorem IsFun.computesAt {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpe
   obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, ht, hs, hself, hloc, hcap, -, hc⟩ := h
   exact ⟨hp, hdr, fn, fixed, spec, Cap, ho, ht, hs, hself, hloc, hcap, hc⟩
 
-/-- The state from which an over-application calls a single-threaded
-closure (when exclusive, unreferenced) keeps its capture invariant:
+/-- The state from which an over-application calls a closure that is not
+multi-threaded (when exclusive, unreferenced) keeps its capture invariant:
 through `lean_apply_m` it is the release's; an exclusive closure's
 retirement erases only its object, which its captures do not reach; a
 shared one's increments change only counts. -/
 theorem OverCall.capture {releaseFirst : Bool} {f n : Nat} {hdr : ObjHdr} {fn ar : Nat}
     {fixed : List Nat} {V V₀ : AllocView} {rd rd₀ : ByteReader} {Cap : LeanHeap → Prop}
-    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 < hdr.rc) (hself : f ∉ fixed)
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 ≤ hdr.rc) (hself : f ∉ fixed)
     (hno : hdr.rc = 1 → NoRefsTo V.heap f) (hloc : CapturesLocal fixed Cap) (hcap : Cap V.heap)
     (h : OverCall releaseFirst f hdr fn ar fixed n V rd V₀ rd₀) : Cap V₀.heap := by
   unfold OverCall at h
@@ -444,23 +444,32 @@ theorem OverCall.capture {releaseFirst : Bool} {f n : Nat} {hdr : ObjHdr} {fn ar
       simp [SameShape, AllocView.retire, LeanHeap.erase, hdf]
     · exact hloc _ _ (fun d _ => IncEach.sameShape h d) hcap
 
-/-- Over-application of a single-threaded closure computing `g`
-(`ComputesAt`; when exclusive, unreferenced), with a tagged scalar
-representing `x` first: the code returns a word `w` representing `g x`
-in the heap it returns (`Computes1`, from whatever state `OverCall`
-called it in), and the application's result is that of applying `w` to
-the rest, after `f`'s release. That release leaves the heap as the code
-returned it (through `lean_apply_m`, which released `f` before the
-call, or for an exclusive `f`, whose retired block is freed), or drops
-a shared `f`. -/
+/-- Over-application of a closure computing `g` (`ComputesAt`; not
+multi-threaded and, when exclusive, unreferenced), with a tagged scalar
+representing `x` first: the code is called from the state `OverCall`
+gives and returns a word `w` representing `g x` in the heap it returns
+(`Computes1`), and the application's result is that of applying `w` to
+the rest, after `f`'s release (`OverReturn`). That release leaves the
+heap as the code returned it (through `lean_apply_m`, which released `f`
+before the call, or for an exclusive `f`, whose retired block is freed),
+or drops a shared `f`. The call's outcome is exposed, so a caller can
+use what it knows of it (an `ApplyOverPre`'s `Rest`, or the rules'
+summary). -/
 theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {E : RuntimeEnv}
     {V : AllocView} {rd : ByteReader} {f a : Nat} {rest : List Nat} {g : α → δ} {x : α}
     {out : Nat × AllocView × ByteReader}
     (hf : ComputesAt S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (hrest : rest ≠ [])
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply S E f (a :: rest) V rd (.ok out)) :
-    ∃ w V₂ rd₂ V₃ rd₃, LeanRepr.boxed V₂.heap (g x) w ∧
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
+      (rd₀ : ByteReader) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView) (rd₃ : ByteReader),
+      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
+      OverCall (decide (Layout.closureMaxArgs < rest.length + 1)) f hdr fn (fixed.length + 1) fixed n
+        V rd V₀ rd₀ ∧
+      spec.Post (fixed ++ [a]) V₀ rd₀ (.ok (w, V₂, rd₂)) ∧
+      OverReturn (decide (Layout.closureMaxArgs < rest.length + 1)) f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
+      LeanRepr.boxed V₂.heap (g x) w ∧
       (V₃.heap = V₂.heap ∨ DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧ Apply S E w rest V₃ rd₃ (.ok out) := by
   obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, hcomp⟩ := hf
   obtain ⟨hpos, hno⟩ := hst _ _ _ _ ho
@@ -468,8 +477,9 @@ theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {
   rw [hs] at hs'; cases hs'
   rcases hpost with ⟨-, hab⟩ | ⟨w, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
   · cases hab
-  refine ⟨w, V₂, rd₂, V₃, rd₃, hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _)
-    (OverCall.capture ho hpos hself hno hloc hcap hcall) hpost, ?_, happ⟩
+  refine ⟨hdr, fn, fixed, spec, n, V₀, rd₀, w, V₂, rd₂, V₃, rd₃, ho, hs, hcall, hpost, hret,
+    hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _) (OverCall.capture ho hpos hself hno hloc hcap hcall) hpost,
+    ?_, happ⟩
   unfold OverReturn at hret
   split at hret
   · exact .inl (by rw [hret.1])
@@ -490,36 +500,46 @@ theorem Apply.closure_of_ok {S : CodeSpecs} {E : RuntimeEnv} {f : Nat} {args : L
 
 /-- Over-application of two arguments to a closure missing one, whose
 code returns a function value (`LeanRepr.ofCode`): `lean_apply_2(f, a,
-b)` (`apply_oversat`), on a single-threaded closure computing
-`g : α → β → γ` this way (`ComputesAt`; when exclusive, unreferenced)
-and tagged scalars representing `x` and `y`: the code returns a closure
-`w` representing `g x`, `f`'s release follows, and the result is that
-of `lean_apply_1(w, b)`. It represents `g x y` when `f`'s release left
-alive what `w` reaches, and `w` is single-threaded and, when exclusive,
-unreferenced at its application. Neither follows from `ComputesAt`,
-which gives the code no effect contract: a shared `f` is dropped after
-the call, which could free what the returned closure reaches, and the
-code may leave the returned closure's count anything. With sound counts
-both hold; for an exclusive `f`, whose retired block is freed, the
-release changes no object. -/
+b)` (`apply_oversat`), on a closure computing `g : α → β → γ` this way
+(`ComputesAt`; not multi-threaded and, when exclusive, unreferenced)
+and tagged scalars representing `x` and `y`: the code, called from the
+state `OverCall` gives, returns a closure `w` representing `g x`, `f`'s
+release follows (`OverReturn`), and the result is that of
+`lean_apply_1(w, b)`; the call's outcome is exposed, as in
+`apply_over1`. The result represents `g x y` when `f`'s release left
+alive what `w` reaches, and `w` is not multi-threaded and, when
+exclusive, unreferenced at its application. Neither follows from
+`ComputesAt`, which gives the code no effect contract (a shared `f` is
+dropped after the call, which could free what the returned closure
+reaches, and the code may leave the returned closure's count anything);
+both are facts about the counts after the call, which a caller derives
+from what it knows of the call's outcome. For an exclusive `f`, whose
+retired block is freed, the release changes no object. -/
 theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a b r : Nat} {g : α → β → γ}
     {x : α} {y : β} (hf : @ComputesAt α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
     (hx : LeanRepr.Dom x) (hy : LeanRepr.Dom y) (ha : ScalarArg x a) (hb : ScalarArg y b)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) :
-    ∃ w V₂ rd₂ V₃ rd₃, IsFun S V₂.heap w (g x) ∧
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
+      (rd₀ : ByteReader) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView) (rd₃ : ByteReader),
+      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
+      OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀ ∧
+      spec.Post (fixed ++ [a]) V₀ rd₀ (.ok (w, V₂, rd₂)) ∧
+      OverReturn false f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
+      IsFun S V₂.heap w (g x) ∧
       (V₃.heap = V₂.heap ∨ DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧
       Apply1 S E w b V₃ rd₃ (.ok (r, V', rd')) ∧
       ((∀ c, Footprint V₂.heap w c → (V₂.heap c).isSome → (V₃.heap c).isSome) →
         (∀ hdr fn ar fixed, V₃.heap w = some (hdr, .closure fn ar fixed) →
-          0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V₃.heap w)) →
+          0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V₃.heap w)) →
         LeanRepr.boxed V'.heap (g x y) r) := by
-  obtain ⟨w, V₂, rd₂, V₃, rd₃, hw, hrel, happ⟩ :=
-    @apply_over1 α (β → γ) _ (LeanRepr.ofCode S) S E V rd f a [b] g x _ hf hx ha (by simp) hst h
+  obtain ⟨hdr, fn, fixed, spec, n, V₀, rd₀, w, V₂, rd₂, V₃, rd₃, ho, hs, hcall, hpost, hret, hw, hrel,
+    happ⟩ := @apply_over1 α (β → γ) _ (LeanRepr.ofCode S) S E V rd f a [b] g x _ hf hx ha (by simp) hst h
   have hw : IsFun S V₂.heap w (g x) := hw
-  refine ⟨w, V₂, rd₂, V₃, rd₃, hw, hrel, happ, fun hkeep hst' => ?_⟩
+  refine ⟨hdr, fn, fixed, spec, n, V₀, rd₀, w, V₂, rd₂, V₃, rd₃, ho, hs, hcall, hpost, hret, hw, hrel,
+    happ, fun hkeep hst' => ?_⟩
   have hw₃ : IsFun S V₃.heap w (g x) := by
     rcases hrel with he | hdec
     · exact IsFun.frame (fun c _ => by simp [SameShape, he]) hw
