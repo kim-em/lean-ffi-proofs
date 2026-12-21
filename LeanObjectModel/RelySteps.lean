@@ -58,7 +58,14 @@ multi-threaded object of `Q` retained by the caller's references through
 owning edges (`Retained`, `OwnedReach`: edges that are not all `stale`;
 the roots and the objects on the way need not be in `Q`); and every
 single-threaded object of `Q` beyond the other threads' reach
-(`Accessible`: from what they hold, or from a persistent object). Each modelled step keeps it, given the steps' rules
+(`Accessible`: from what they hold, or from a persistent object); and
+every `stale` entry's source, over the whole heap, being deleted, or
+not `Visible` (not reached through owning edges from the call's or the
+caller's references, nor from a shared object, multi-threaded or
+persistent, off the deletion list), in the middle of an operation on
+it by the other thread holding it (`staleSource`: so no `stale` source
+is reached through what the call holds, or a persistent object off the
+deletion list). Each modelled step keeps it, given the steps' rules
 (`OwnStep.discipline`, `OtherStep.discipline`, through
 `Discipline.step`), and is then a `Rely` step on `Q`:
 - nothing in `Q` is freed: what the caller retains survives
@@ -73,15 +80,36 @@ single-threaded object of `Q` beyond the other threads' reach
   references and `staleTo_le`, bounds it below by `mine + hf`;
 - a single-threaded object of `Q` is unchanged: the call's own steps
   are asked not to change one, and another thread's step changes only
-  what it can reach, which excludes it.
+  what it can reach, which excludes it;
+- a `stale` source keeps its status: no step adds a `stale` entry (a
+  `LedgerStep` appends skips and corrections, or drops a freed object's
+  entries), the deletion list is kept, and no step makes an old object
+  visible that was not (`OwnStep.visible_back`,
+  `OtherStep.visible_back`): no primitive shares an object
+  (`Prim.noNewShared`), a copy's fresh result holds only its source's
+  references (`Prim.fresh_refs`), the call's new references are to what
+  it reached or to its fresh results, a marking shares only objects with
+  no `stale` slot whose children it marks or are shared already
+  (`EnvStep.shares`), an assumed step's fresh objects are unshared, or
+  shared and holding only shared references off the deletion list (a
+  compacted region's), and an object gains an owning edge only by a slot write, into a shared
+  object to a shared one, or into a visible unshared one to a visible
+  one.
 No step relation asks anything of the state after it about `Q`'s
 protection. The rules are the ownership discipline's, about the step
 itself: another thread consumes none of the call's or the caller's
 references, nor a pending one of an object of `Q` the caller holds
-(`OtherStep`), changes and acquires only what it can reach, and stores
-only references to what it can reach (a persistent object included); a marking marks
-nothing in `Q` (its quiescence); a slot write writes no object of `Q`
-and none the caller retains (`EnvStep.write`); the call's own steps consume only its
+(`OtherStep`), changes and acquires only what it can reach, stores
+only references to what it can reach (a persistent object included),
+and links into an unshared object the call may see only what the call
+may see (such an object is the call's thread's; the holders of `stale`
+sources, whose remaining steps on them do not progress during the call
+in this model, their frees aside, are beyond the call's sight); a
+marking marks nothing in `Q` (its quiescence) and no `stale` source; a
+slot write writes no object of `Q` and none the caller retains, and
+stores into a shared object only shared ones (`EnvStep.write`); an
+assumed step's fresh objects are unshared, or shared with only shared
+references off the deletion list; the call's own steps consume only its
 references, change no single-threaded object of `Q`, and change or
 acquire only what the call reaches (`CallAccessible`). That every
 primitive records skipped increments only at untracked counts
@@ -106,7 +134,13 @@ no pending task), and its completion (`resolve_core`), by a worker that
 reaches it through the scheduler's queue without a reference, is no
 step here; were it one, it would need, as a slot write does, the task
 outside `Q` and not retained by the caller, but would replace the access
-rule by the scheduler's.
+rule by the scheduler's. Also excluded from the runtime correspondence:
+split marking. A marking is one whole step (`EnvMark`); a
+`lean_mark_mt` paused part way, a parent's `m_rc` written -1 and a
+child not yet visited (`object.cpp` 689-702), is no state here, and
+`OtherStep`'s rule on unshared visible objects rests on shared objects
+having only shared owning descendants, which holds between whole
+markings only (follow-up 4).
 
 What stays assumed: `EnvStep.assumed`, other threads' writes that are
 not RC primitives to objects they hold exclusively (a constructor's
@@ -864,6 +898,335 @@ theorem Prim.noNewPersistent {c p : Nat → Nat} {s : GState} {V' : AllocView} {
     · cases hm; exact .refl _
     · exact hm.noNewPersistent hext hrange
 
+/-- A primitive gives no object it keeps a new reference: a surviving
+object keeps its body (`RCMove`). -/
+theorem Prim.no_gain {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : Prim A c p s V' rd' L') {x : Nat} {o o' : Obj}
+    (ho : s.V.heap x = some o) (ho' : V'.heap x = some o') (y : Nat) :
+    o'.2.refs.count y = o.2.refs.count y := by
+  obtain ⟨_, hmv⟩ := h.rcMove
+  rw [(hmv.2.2 x o o' ho ho').1]
+
+/-! ## No primitive shares an object
+
+An object is shared when its count is multi-threaded or persistent
+(`isUnshared` false: object.cpp's `is_unshared`, Mark.lean); a stuck
+single-threaded count (`LEAN_RC_STUCK_ST` or below) is unshared. The RC
+primitives never share an object: a single-threaded count stays
+positive, or overflows to the stuck band (`lean_inc_ref_n`'s wrap, by at
+most `LEAN_RC_INC_MAX`, or `lean_inc_ref_huge_n`'s stick), a stuck one
+is never changed, and a copy's fresh result is at count 1. Only a
+marking shares an object (`EnvMark`). -/
+
+theorem isUnshared_iff (rc : Int) : isUnshared rc = true ↔ 0 < rc ∨ rc ≤ Layout.rcStuckSt := by
+  simp [isUnshared]
+
+theorem isUnshared_decRefCold {rc rc' : Int} (h : decRefCold rc = some rc')
+    (hu : isUnshared rc = true) : isUnshared rc' = true := by
+  rw [isUnshared_iff] at hu ⊢
+  have e1 : Layout.rcStuckSt = -2147483648 + 65536 := by decide
+  have e2 : Layout.rcStickyDrop = -2147483648 + 536870912 := by decide
+  rw [e1] at hu ⊢
+  unfold decRefCold at h
+  by_cases h1 : rc ≠ 1
+  · simp only [h1, ite_true, ne_eq, not_false_eq_true] at h
+    by_cases h2 : 0 ≤ rc ∨ rc ≤ Layout.rcStickyDrop
+    · simp only [h2, ite_true, Option.some.injEq] at h; omega
+    · simp only [h2, ite_false] at h
+      rw [e2] at h2; omega
+  · simp only [h1, ite_false] at h
+    simp only [ne_eq, Decidable.not_not] at h1
+    subst h1; cases h
+
+theorem isUnshared_decRef {rc rc' : Int} (h : decRef rc = some rc') (hu : isUnshared rc = true) :
+    isUnshared rc' = true := by
+  unfold decRef at h
+  split at h
+  · rw [isUnshared_iff] at hu ⊢; simp only [Option.some.injEq] at h; omega
+  · split at h
+    · exact isUnshared_decRefCold h hu
+    · simp only [Option.some.injEq] at h; exact h ▸ hu
+
+theorem isUnshared_decN {rc rc' : Int} {k : Nat} (h : decN rc k = some rc')
+    (hu : isUnshared rc = true) : isUnshared rc' = true := by
+  induction k generalizing rc' with
+  | zero => simp only [decN, Option.some.injEq] at h; exact h ▸ hu
+  | succ k ih =>
+    simp only [decN] at h
+    cases hk : decN rc k with
+    | none => rw [hk] at h; cases h
+    | some r => rw [hk] at h; exact isUnshared_decRef h (ih hk)
+
+theorem isUnshared_incRefN {rc : Int} (n : Nat) (hr : RcRange rc) (hu : isUnshared rc = true) :
+    isUnshared (incRefN rc n) = true := by
+  rw [isUnshared_iff] at hu
+  have e1 : Layout.rcStuckSt = -2147483648 + 65536 := by decide
+  have e2 : Layout.rcSticky = -2147483648 + 268435456 := by decide
+  have e3 : Layout.rcIncMax = 65536 := rfl
+  simp only [RcRange, Layout.intMin, Layout.intMax] at hr
+  rw [e1] at hu
+  have hnu : ¬ 0 < rc → ¬ isUnstuckMt rc = true := fun h0 => by
+    simp only [isUnstuckMt, Bool.and_eq_true, decide_eq_true_eq, e2]; omega
+  unfold incRefN
+  by_cases hn : n > Layout.rcIncMax
+  · simp only [hn, ite_true]
+    unfold incRefHugeN
+    by_cases h0 : 0 < rc
+    · simp only [h0, ite_true]
+      by_cases hb : (n : Int) > Layout.intMax - rc
+      · simp only [hb, ite_true]; exact (isUnshared_iff _).mpr (.inr (Int.le_refl _))
+      · simp only [hb, ite_false]; rw [isUnshared_iff]; omega
+    · simp only [h0, ite_false]
+      rw [incRefHugeMt_of_not (hnu h0), isUnshared_iff, e1]; exact hu
+  · simp only [hn, ite_false]
+    rw [e3] at hn
+    by_cases h0 : 0 < rc
+    · simp only [h0, ite_true]
+      rw [isUnshared_iff, e1]
+      simp only [wrap32]; omega
+    · simp only [h0, ite_false, hnu h0]
+      rw [isUnshared_iff, e1]; exact hu
+
+theorem isUnshared_incIter {rc : Int} (k : Nat) (hr : RcRange rc) (hu : isUnshared rc = true) :
+    isUnshared (incIter rc k) = true := by
+  have key : RcRange (incIter rc k) ∧ isUnshared (incIter rc k) = true := by
+    induction k with
+    | zero => exact ⟨hr, hu⟩
+    | succ k ih => exact ⟨incRefN_one_range ih.1, isUnshared_incRefN 1 ih.1 ih.2⟩
+  exact key.2
+
+/-- An object shared after a step was there, and shared, before it. -/
+def NoNewShared (H H' : LeanHeap) : Prop :=
+  ∀ c o', H' c = some o' → isUnshared o'.1.rc = false →
+    ∃ o, H c = some o ∧ isUnshared o.1.rc = false
+
+theorem NoNewShared.refl (H : LeanHeap) : NoNewShared H H := fun _ o' h h0 => ⟨o', h, h0⟩
+
+theorem NoNewShared.trans {H₁ H₂ H₃ : LeanHeap} (h₁ : NoNewShared H₁ H₂)
+    (h₂ : NoNewShared H₂ H₃) : NoNewShared H₁ H₃ := fun c o h h0 =>
+  let ⟨_, h₂', e₂⟩ := h₂ c o h h0; h₁ c _ h₂' e₂
+
+theorem NoNewShared.setRc {H : LeanHeap} {a : Nat} {o : Obj} {r : Int} (ho : H a = some o)
+    (h : isUnshared o.1.rc = true → isUnshared r = true) : NoNewShared H (H.setRc a r) := by
+  intro c o' hc h0'
+  by_cases e : c = a
+  · subst e
+    simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hc
+    subst hc
+    exact ⟨o, ho, Bool.eq_false_iff.mpr fun hu => by
+      have := h hu; simp only at h0'; rw [this] at h0'; cases h0'⟩
+  · simp only [LeanHeap.setRc, e, ite_false] at hc; exact ⟨o', hc, h0'⟩
+
+theorem NoNewShared.set_fresh {H : LeanHeap} {r : Nat} (o : Obj) (h : isUnshared o.1.rc = true) :
+    NoNewShared H (H.set r o) := by
+  intro c o' hc h0
+  by_cases e : c = r
+  · subst e; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
+    rw [h] at h0; cases h0
+  · simp only [LeanHeap.set, e, ite_false] at hc; exact ⟨o', hc, h0⟩
+
+theorem NoNewShared.erase {H : LeanHeap} (p : Nat) : NoNewShared H (H.erase p) := by
+  intro c o' hc h0
+  by_cases e : c = p
+  · simp [LeanHeap.erase, e] at hc
+  · simp only [LeanHeap.erase, e, ite_false] at hc; exact ⟨o', hc, h0⟩
+
+theorem Deletion.noNewShared {H H' : LeanHeap} {a : Nat} {F : List Nat}
+    (hD : Deletion H a F H') : NoNewShared H H' := by
+  intro c o' hc' h0
+  cases hc : H c with
+  | none => rw [hD.absent c hc] at hc'; cases hc'
+  | some oc =>
+    have hcF : c ∉ F := fun hm => by rw [hD.freed c hm] at hc'; cases hc'
+    obtain ⟨rc', hk, e⟩ := hD.survivors c oc hc hcF
+    rw [hc'] at e; cases e
+    exact ⟨oc, rfl, Bool.eq_false_iff.mpr fun hu => by
+      have := isUnshared_decN hk hu; simp only at h0; rw [this] at h0; cases h0⟩
+
+theorem DropBy.noNewShared {f : Int → Option Int} {a : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hf : ∀ rc rc', f rc = some rc' → isUnshared rc = true → isUnshared rc' = true)
+    (h : DropBy f a V rd (.ok (V', rd'))) : NoNewShared V.heap V'.heap := by
+  obtain ⟨o, ho, hm⟩ := h
+  split at hm
+  · next rc' hrc =>
+    split at hm
+    · obtain ⟨rfl, -⟩ := hm; exact .refl _
+    · obtain ⟨o₀, h₀, rfl, -, -⟩ := hm
+      rw [ho] at h₀; cases h₀
+      exact .setRc ho (hf _ _ hrc)
+  · obtain ⟨F, H', hD, rfl, -⟩ := hm
+    exact hD.noNewShared
+
+theorem IncEach.noNewShared {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (h : IncEach ws V rd V' rd') : NoNewShared V.heap V'.heap := by
+  obtain ⟨rfl, -, -⟩ := h
+  intro c o' hc h0
+  cases ho : V.heap c with
+  | none => simp [ho] at hc
+  | some o =>
+    simp only [ho, Option.map_some, Option.some.injEq] at hc
+    subst hc
+    exact ⟨o, rfl, Bool.eq_false_iff.mpr fun hu => by
+      have := isUnshared_incIter (ws.count c) (hrange c o ho) hu
+      simp only at h0; rw [this] at h0; cases h0⟩
+
+theorem CopyExpandArray.noNewShared {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
+    {V V' : AllocView} {rd rd' : ByteReader}
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) : NoNewShared V.heap V'.heap := by
+  obtain ⟨hdr, cap, elems, ha, hf, rd₁, -, -, hrest⟩ := h
+  have h₁ : NoNewShared V.heap (V.heap.set r (copyArrayObj hdr (expandCap cap expand) elems)) :=
+    .set_fresh _ (by simp [copyArrayObj, isUnshared])
+  split at hrest
+  · obtain ⟨rfl, -⟩ := hrest
+    exact h₁.trans (.erase _)
+  · obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
+    refine (h₁.trans (hinc.noNewShared fun c o hc => ?_)).trans
+      (DropBy.noNewShared (fun _ _ h => isUnshared_decRef h) hdec)
+    have hc' : V.heap.set r (copyArrayObj hdr (expandCap cap expand) elems) c = some o := hc
+    by_cases e : c = r
+    · subst e; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc'; subst hc'
+      simp [RcRange, copyArrayObj, Layout.intMin, Layout.intMax]
+    · simp only [LeanHeap.set, e, ite_false] at hc'; exact hrange c o hc'
+
+/-- **No primitive shares an object**: an object multi-threaded or
+persistent after a primitive was there, and so, before it. -/
+theorem Prim.noNewShared {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : Prim A c p s V' rd' L') : NoNewShared s.V.heap V'.heap := by
+  have hdr := fun {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+      (hd : DecRef a V rd (.ok (V', rd'))) =>
+    DropBy.noNewShared (fun _ _ h => isUnshared_decRef h) hd
+  cases h with
+  | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
+    obtain ⟨o₁, ho₁, rfl, -, -⟩ := hi
+    rw [ho] at ho₁; cases ho₁
+    exact .setRc ho (isUnshared_incRefN n hr)
+  | decRefLive _ _ _ _ hd =>
+    obtain ⟨o, rc', ho, hdec, o₀, h₀, rfl, -, -⟩ := hd
+    rw [ho] at h₀; cases h₀
+    exact .setRc ho (isUnshared_decRef hdec)
+  | decRef _ hd _ _ => exact hdr hd
+  | decRefCold _ _ hd _ _ => exact DropBy.noNewShared (fun _ _ h => isUnshared_decRefCold h) hd
+  | freeObject _ _ hf => obtain ⟨o, n, -, -, rfl, -⟩ := hf; exact .erase _
+  | miFree hp _ hf =>
+    rcases hf with ⟨n, hn, -⟩ | hf
+    · exact absurd rfl (hp.2.2 _ hn)
+    · obtain ⟨o, n, -, -, rfl, -⟩ := hf; exact .erase _
+  | copySarray _ _ hc _ _ =>
+    obtain ⟨_, _, _, _, hf, _, _, _, hd⟩ := hc
+    exact (NoNewShared.set_fresh _ (by simp [copySarrayObj, isUnshared])).trans (hdr hd)
+  | copyString _ _ hc _ _ =>
+    obtain ⟨_, _, _, _, _, hf, _, _, _, hd⟩ := hc
+    exact (NoNewShared.set_fresh _ (by simp [copyStringObj, isUnshared])).trans (hdr hd)
+  | copyArray _ _ hrange hc _ _ _ => exact hc.noNewShared hrange
+  | sarrayEnsure _ _ he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; exact .refl _
+    · obtain ⟨_, _, _, _, hf, _, _, _, hd⟩ := hm
+      exact (NoNewShared.set_fresh _ (by simp [copySarrayObj, isUnshared])).trans (hdr hd)
+  | stringEnsure _ _ he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; exact .refl _
+    · obtain ⟨_, _, _, _, _, hf, _, _, _, hd⟩ := hm
+      exact (NoNewShared.set_fresh _ (by simp [copyStringObj, isUnshared])).trans (hdr hd)
+  | arrayEnsure _ _ hrange he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; exact .refl _
+    · exact hm.noNewShared hrange
+
+/-! ## A primitive's fresh objects -/
+
+/-- A heap move with no fresh address gives no object to an address
+without one. -/
+theorem RCMove.no_fresh {H H' : LeanHeap} (h : RCMove H H' fun _ => False) {x : Nat} {o' : Obj}
+    (hx : H x = none) (hx' : H' x = some o') : False := by
+  rw [h.1 x hx id] at hx'; cases hx'
+
+/-- After a fresh object `o` at `r` and a heap move with no fresh
+address, an object at an address that had none is `o`'s body. -/
+theorem RCMove.fresh_body {H H' : LeanHeap} {r : Nat} {o : Obj}
+    (h : RCMove (H.set r o) H' fun _ => False) {x : Nat} {o' : Obj}
+    (hx : H x = none) (hx' : H' x = some o') : o'.2 = o.2 := by
+  by_cases e : x = r
+  · subst e
+    rw [(h.2.2 x o o' (by simp [LeanHeap.set]) hx').1]
+  · exact (h.no_fresh (by simp [LeanHeap.set, e, hx]) hx').elim
+
+/-- `lean_copy_expand_array`'s fresh object holds its source's
+references. -/
+theorem CopyExpandArray.fresh_refs {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
+    {V V' : AllocView} {rd rd' : ByteReader} (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) {x : Nat} {o' : Obj}
+    (hx : V.heap x = none) (hx' : V'.heap x = some o') :
+    ∃ oa, V.heap a = some oa ∧ o'.2.refs = oa.2.refs := by
+  obtain ⟨hdr, cap, elems, ha, hf, rd₁, -, -, hrest⟩ := h
+  have hr := hf.heap_none hext
+  have har : a ≠ r := fun e => by rw [e, hr] at ha; cases ha
+  have hm : RCMove (V.heap.set r (copyArrayObj hdr (expandCap cap expand) elems)) V'.heap
+      fun _ => False := by
+    split at hrest
+    · next h1 =>
+      obtain ⟨rfl, -⟩ := hrest
+      refine RCMove.erase fun o ho => ?_
+      simp only [LeanHeap.set, har, ite_false, ha, Option.some.injEq] at ho
+      subst ho; simp only [h1]; decide
+    · obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
+      exact hinc.rcMove.trans hdec.rcMove
+  exact ⟨_, ha, by rw [hm.fresh_body hx hx']; rfl⟩
+
+/-- **A primitive's fresh objects hold only its operands' references**:
+an object at an address that had none before the primitive (a copy's
+result) holds references only to what an object it consumes a
+reference to holds (the array copy's elements; a scalar-array or string
+copy holds none). -/
+theorem Prim.fresh_refs {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : Prim A c p s V' rd' L') {x : Nat} {o' : Obj}
+    (hx : s.V.heap x = none) (hx' : V'.heap x = some o') {z : Nat}
+    (hz : 0 < o'.2.refs.count z) :
+    ∃ a oa, 0 < c a ∧ s.V.heap a = some oa ∧ 0 < oa.2.refs.count z := by
+  cases h with
+  | incRefN _ _ _ _ _ _ hi => exact (hi.rcMove.no_fresh hx hx').elim
+  | decRefLive _ _ _ _ hd => exact (hd.rcMove.no_fresh hx hx').elim
+  | decRef _ hd _ _ => exact (hd.rcMove.no_fresh hx hx').elim
+  | decRefCold _ _ hd _ _ => exact (hd.rcMove.no_fresh hx hx').elim
+  | freeObject hp _ hf => exact ((hf.rcMove hp.1.not_persistent).no_fresh hx hx').elim
+  | miFree hp _ hf => exact ((hf.rcMove hp).no_fresh hx hx').elim
+  | copySarray _ _ hc _ _ =>
+    obtain ⟨_, _, _, _, _, _, _, _, hd⟩ := hc
+    rw [hd.rcMove.fresh_body hx hx'] at hz
+    simp [copySarrayObj, ObjBody.refs, ObjBody.fields] at hz
+  | copyString _ _ hc _ _ =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, hd⟩ := hc
+    rw [hd.rcMove.fresh_body hx hx'] at hz
+    simp [copyStringObj, ObjBody.refs, ObjBody.fields] at hz
+  | copyArray _ hext _ hc _ _ _ =>
+    obtain ⟨oa, ha, e⟩ := hc.fresh_refs hext hx hx'
+    exact ⟨_, oa, by simp, ha, by rw [← e]; exact hz⟩
+  | sarrayEnsure _ _ he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; rw [hx] at hx'; cases hx'
+    · obtain ⟨_, _, _, _, _, _, _, _, hd⟩ := hm
+      rw [hd.rcMove.fresh_body hx hx'] at hz
+      simp [copySarrayObj, ObjBody.refs, ObjBody.fields] at hz
+  | stringEnsure _ _ he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; rw [hx] at hx'; cases hx'
+    · obtain ⟨_, _, _, _, _, _, _, _, _, hd⟩ := hm
+      rw [hd.rcMove.fresh_body hx hx'] at hz
+      simp [copyStringObj, ObjBody.refs, ObjBody.fields] at hz
+  | arrayEnsure _ hext _ he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; rw [hx] at hx'; cases hx'
+    · obtain ⟨oa, ha, e⟩ := hm.fresh_refs hext hx hx'
+      exact ⟨_, oa, by simp, ha, by rw [← e]; exact hz⟩
+
 /-- Each primitive consumes only references the threads hold. -/
 theorem Prim.consumed_le {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : Prim A c p s V' rd' L') (q : Nat) : c q ≤ s.held q := by
@@ -1451,6 +1814,15 @@ theorem OwnedReach.isSome {H : LeanHeap} {held : Nat → Nat} {L : List InFlight
     | none => have := (hG.unref (.inr hx)).2.2 y o ho; omega
     | some _ => rfl
 
+/-- Owning reach from roots each reached from other roots is reach from
+those. -/
+theorem OwnedReach.trans_roots {H : LeanHeap} {L : List InFlight} {P roots roots' : Nat → Prop}
+    (hr : ∀ r, roots r → OwnedReach H L P roots' r) {x : Nat} (h : OwnedReach H L P roots x) :
+    OwnedReach H L P roots' x := by
+  induction h with
+  | root h => exact hr _ h
+  | edge _ ho hlt hP ih => exact .edge ih ho hlt hP
+
 /-! ## Other threads' steps -/
 
 /-- What the caller's references retain: by owning edges (`OwnedReach`),
@@ -1507,7 +1879,11 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   untracked counts, `Prim.skipsUntracked`);
 - a marking (`EnvMark`) whose marked objects are outside `Q` (the
   quiescence premise: no other thread reaches the marked graph, and the
-  caller reaches `Q`);
+  caller reaches `Q`) and have no `stale` slot (the traversal follows
+  every slot of what it marks, so a slot whose ownership is elsewhere,
+  mid `lean_ctor_release` or a reset cell's, is not in a graph being
+  marked: its holder is in the middle of an operation on it, and marks
+  nothing meanwhile; a deletion's node is not reached by a reference);
 - an assumed step (trusted, docs/TRUST.md): a write by another thread to
   objects it holds exclusively that is not an RC primitive (a
   constructor's fields being set, an in-place update after
@@ -1519,8 +1895,16 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   it (`AllocView.Apart`), and it frees nothing (a free is a `Prim`). It
   keeps the count of every object that stays (a count changes only by
   an RC primitive), every allocation record (`blocks`), and every
-  pending block, unless it became an allocation record. It
-  keeps the global invariant, the ledger and the deletion list (it is
+  pending block, unless it became an allocation record. An object it
+  allocates is unshared (`lean_alloc_object` writes a count of 1; its
+  publication is a marking), or is shared and each reference it holds is
+  to a shared object off the deletion list: a compacted region read by
+  `lean_compacted_region_read` (`compact.cpp`, `region_reader`;
+  `module.cpp`, `read_module_data`) appears with its objects persistent
+  (`m_rc = 0`) and no marking, and its objects' references are to
+  objects of the region, or of the regions it was compacted against
+  (`dep_regions`, read before it, persistent too); a persistent object
+  is never freed, so none is on the deletion list. It keeps the global invariant, the ledger and the deletion list (it is
   not an RC adjustment), and changes the threads' holdings by its own
   consumed and produced references. These are the steps of the
   interference premise this file does not derive; that the bytes it
@@ -1535,9 +1919,17 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   every one the new slots hold is consumed (`c`, held), so a swap of a
   slot's value for the same value consumes the writer's reference and
   returns the slot's. No slot written is `stale`. A reference stored
-  into a shared object (count 0 or below) is to a shared one, marked
-  before (`lean_st_ref_swap` and `lean_st_ref_set` call `lean_mark_mt`
-  first, io.cpp:1576-1603, a `mark` step). The ledger and the deletion
+  into a shared object (multi-threaded or persistent, `isUnshared`
+  false) is to a shared one: a shared ref's or thunk's value is marked
+  before it is stored (`lean_st_ref_put`'s and `lean_st_ref_swap`'s
+  `lean_mark_mt` on `ref_maybe_mt`, io.cpp:1529-1603;
+  `lean_thunk_get_core`'s on `!is_unshared(t)`, object.cpp:569; a
+  `mark` step), and `lean_st_ref_get`'s write-back restores the value
+  the ref held, shared as what a shared object holds is. A stuck
+  single-threaded ref (`LEAN_RC_STUCK_ST` or below) takes the atomic
+  path too, but is unshared: its value may be unshared (stored before
+  its count stuck), and `lean_st_ref_get` writes it back unmarked, so
+  the rule does not cover it. The ledger and the deletion
   list are kept, and the global invariant follows (`EnvStep.inv`, by
   `GlobalCount.setBody`); its bytes are not stated.
 Not a step: the completion of a pending task (`resolve_core`), by the
@@ -1553,7 +1945,8 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStep A Q hf c p s s'
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
-      s'.D = s.D → (∀ x ∈ M, ¬ Q x) → EnvStep A Q hf (fun _ => 0) (fun _ => 0) s s'
+      s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
+      EnvStep A Q hf (fun _ => 0) (fun _ => 0) s s'
   | assumed {c p own : Nat → Nat} {s s' : GState} : (∀ q, own q ≤ s.held q) →
       (∀ x, s'.V.heap x ≠ s.V.heap x → s.V.heap x = none ∨ GlobalExclusive s.V.heap s.held own s.L x) →
       s'.held = (fun q => s.held q + p q - c q) → (∀ q, c q ≤ s.held q) → (s.Inv → s'.Inv) →
@@ -1565,6 +1958,9 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (∀ x o o', s.V.heap x = some o → s'.V.heap x = some o' → o'.1.rc = o.1.rc) →
       (∀ b ∈ s.V.blocks, b ∈ s'.V.blocks) →
       (∀ b ∈ s.V.pending, b ∈ s'.V.pending ∨ b ∈ s'.V.blocks) →
+      (∀ x o', s.V.heap x = none → s'.V.heap x = some o' → isUnshared o'.1.rc = true ∨
+        ∀ z, 0 < o'.2.refs.count z →
+          ∃ oz, s'.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ z ∉ s.D) →
       EnvStep A Q hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
       s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x → ¬ Retained hf s x →
@@ -1572,7 +1968,8 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (∀ y, c y = b.refs.count y) → (∀ y, p y = o.2.refs.count y) →
       (∀ y, c y ≤ s.held y) → s'.held = (fun y => s.held y + p y - c y) →
       (∀ y, s.L.count (.stale x y) = 0) → s'.L = s.L → s'.D = s.D →
-      (o.1.rc ≤ 0 → ∀ y, 0 < c y → ∃ oy, s.V.heap y = some oy ∧ oy.1.rc ≤ 0) →
+      (isUnshared o.1.rc = false →
+        ∀ y, 0 < c y → ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false) →
       EnvStep A Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
@@ -1634,6 +2031,116 @@ theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | write _ _ _ _ _ _ _ _ _ _ _ h _ _ =>
     rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .refl _ _, .refl _ _⟩
 
+/-- A marked object is allocated. -/
+theorem MarkReach.isSome {P : Int → Bool} {H : LeanHeap} {r c : Nat} (h : MarkReach P H r c) :
+    (H c).isSome := by
+  cases h with
+  | root ho _ => rw [ho]; rfl
+  | child _ _ _ hb _ => rw [hb]; rfl
+
+/-- What a marking marks is allocated, and a child of a marked object is
+marked or shared already: `lean_mark_mt` marks every unshared child,
+`lean_mark_persistent` every child not persistent (`MarkSet.closed`). -/
+theorem EnvMark.closed {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') :
+    (∀ c ∈ M, (s.V.heap c).isSome) ∧
+      ∀ c ∈ M, ∀ o, s.V.heap c = some o → ∀ b ∈ o.2.refs, ∀ ob, s.V.heap b = some ob →
+        b ∈ M ∨ isUnshared ob.1.rc = false := by
+  cases h with
+  | markMt _ _ _ _ hM _ =>
+    refine ⟨fun c hc => (hM.sound c hc).isSome, fun c hc o ho b hb ob hob => ?_⟩
+    by_cases hu : isUnshared ob.1.rc = true
+    · exact .inl (hM.closed c hc o ho b hb ob hob hu)
+    · exact .inr (by simpa using hu)
+  | markPersistent _ _ _ hM _ =>
+    refine ⟨fun c hc => (hM.sound c hc).isSome, fun c hc o ho b hb ob hob => ?_⟩
+    by_cases hu : hasRc ob.1.rc = true
+    · exact .inl (hM.closed c hc o ho b hb ob hob hu)
+    · simp only [hasRc, bne_iff_ne, ne_eq, Decidable.not_not] at hu
+      exact .inr (by rw [hu]; decide)
+
+/-- **What another thread's step shares, and links into shared
+objects.** Its marked objects `M` (none but a marking's) have no `stale`
+slot, are allocated, and have each child marked or shared already, and
+keep their bodies; an object shared after it is marked or was shared
+before it (no primitive shares an object, `Prim.noNewShared`; an
+assumed step keeps the counts of the objects it keeps, and a fresh object
+it shares, a compacted region's, holds references only to shared objects
+off the deletion list; a slot write keeps its object's header); and a reference
+an object shared before it gains (a slot write's into a shared ref or
+thunk) is one it consumes, to an object shared before it (the
+publication rule). -/
+theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') : ∃ M : List Nat,
+      (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) ∧ (∀ m ∈ M, (s.V.heap m).isSome) ∧
+      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ∀ b ∈ o.2.refs, ∀ ob, s.V.heap b = some ob →
+        b ∈ M ∨ isUnshared ob.1.rc = false) ∧
+      (∀ m o o', m ∈ M → s.V.heap m = some o → s'.V.heap m = some o' → o'.2 = o.2) ∧
+      (∀ r o', s'.V.heap r = some o' → isUnshared o'.1.rc = false →
+        r ∈ M ∨ (∃ o, s.V.heap r = some o ∧ isUnshared o.1.rc = false) ∨ s.V.heap r = none) ∧
+      (∀ r o', s.V.heap r = none → s'.V.heap r = some o' → isUnshared o'.1.rc = false →
+        ∀ z, 0 < o'.2.refs.count z →
+          ∃ oz, s'.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ z ∉ s.D) ∧
+      (∀ x o o' y, s.V.heap x = some o → s'.V.heap x = some o' →
+        o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = false →
+        ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ 0 < c y) := by
+  cases h with
+  | prim hp =>
+    obtain ⟨fresh, hmv⟩ := hp.1.rcMove
+    refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ _ _ => nofun, fun r o' ho' hs => .inr (.inl (hp.1.noNewShared r o' ho' hs)),
+      fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_⟩
+    · obtain ⟨o, ho, -⟩ := hp.1.noNewShared r o' ho' hs
+      rw [hr] at ho; cases ho
+    · rw [(hmv.2.2 x o o' ho ho').1] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+  | @mark M _ _ hm _ _ _ hst =>
+    obtain ⟨hl, hc⟩ := hm.closed
+    refine ⟨_, hst, hl, hc, fun _ _ _ _ ho ho' => hm.body ho ho', fun r o' ho' hs => ?_,
+      fun r o' hr ho' _ => ?_, fun x o o' y ho ho' hlt _ => ?_⟩
+    · by_cases hr : r ∈ M
+      · exact .inl hr
+      · rw [hm.heap_eq hr] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
+    · by_cases hrM : r ∈ M
+      · have := hl r hrM; rw [hr] at this; cases this
+      · rw [hm.heap_eq hrM, hr] at ho'; cases ho'
+    · rw [hm.body ho ho'] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+  | assumed _ hx _ _ _ _ _ _ _ _ _ hrc _ _ hfr =>
+    refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
+      fun x o o' y ho ho' hlt hs => ?_⟩
+    · cases ho : s.V.heap r with
+      | none => exact .inr (.inr rfl)
+      | some o => exact .inr (.inl ⟨o, rfl, by rw [← hrc r o o' ho ho']; exact hs⟩)
+    · rcases hfr r o' hr ho' with hu | hz
+      · rw [hu] at hs; cases hs
+      · exact hz
+    · by_cases e : s'.V.heap x = s.V.heap x
+      · rw [e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+      rcases hx x e with h0 | ⟨⟨o₁, ho₁, h1⟩, -⟩
+      · rw [ho] at h0; cases h0
+      · rw [ho] at ho₁; cases ho₁; rw [h1] at hs; cases hs
+  | @write _ _ _ _ x o b hx _ _ _ _ hV hc _ _ _ _ _ _ hpub =>
+    have hne : ∀ a, a ≠ x → s'.V.heap a = s.V.heap a := fun a hne => by
+      rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
+    have hx' : s'.V.heap x = some (o.1, b) := by rw [hV]; simp [LeanHeap.set]
+    refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ _ _ => nofun, fun r o' ho' hs => .inr (.inl ?_), fun r o' hr ho' _ => ?_,
+      fun y oy oy' z ho ho' hlt hs => ?_⟩
+    · by_cases e : r = x
+      · subst e; rw [hx'] at ho'; cases ho'; exact ⟨o, hx, hs⟩
+      · rw [hne r e] at ho'; exact ⟨o', ho', hs⟩
+    · by_cases e : r = x
+      · subst e; rw [hx] at hr; cases hr
+      · rw [hne r e, hr] at ho'; cases ho'
+    · by_cases e : y = x
+      · subst e
+        rw [hx] at ho; cases ho; rw [hx'] at ho'; cases ho'
+        have hlt' : o.2.refs.count z < b.refs.count z := hlt
+        have hcz : 0 < c z := by rw [hc z]; omega
+        obtain ⟨oz, hoz, hsz⟩ := hpub hs z hcz
+        exact ⟨oz, hoz, hsz, hcz⟩
+      · rw [hne y e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
 /-! ## Calls among other threads -/
 
 /-- A state of a call's run: the global state and the call's own
@@ -1655,10 +2162,116 @@ abbrev Accessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
 /-- What the call can reach: by owning edges (`OwnedReach`) from an
 address of which the call or its caller holds a reference
 (`0 < mine r + hf r`: the caller's borrowed arguments included), or from
-a persistent object. -/
+a persistent object off the deletion list. -/
 abbrev CallAccessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
-    0 < s.mine r + hf r ∨ ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0
+    0 < s.mine r + hf r ∨ (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D
+
+/-- An unreferenced object (no thread holds it, beyond `held'`, and each
+edge to it is `stale`) that is not persistent is beyond the call's reach,
+when the call and its caller hold none of it beyond `held'`. -/
+theorem CallAccessible.not_of_unreferenced {hf held' : Nat → Nat} {s : RunState} {y : Nat}
+    (hU : Unreferenced s.g.V.heap held' s.g.L y) (hroot : s.mine y + hf y ≤ held' y)
+    (hnp : ∀ o, s.g.V.heap y = some o → o.1.rc ≠ 0) : ¬ CallAccessible hf s y := by
+  intro h
+  cases h with
+  | root hr =>
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
+    · have := hU.1; omega
+    · exact hnp o ho h0
+  | edge _ hy hlt _ => rw [hU.2.2 _ _ hy] at hlt; exact Nat.lt_irrefl _ hlt
+
+/-- What the call may come to see: by owning edges (`OwnedReach`) from
+an address of which the call or its caller holds a reference
+(`0 < mine r + hf r`), or from a shared object off the deletion list
+(multi-threaded or persistent, `isUnshared` false, `is_unshared`:
+any thread may reach a shared object, so what hangs from it by owning
+edges may reach the call through a step of another thread). A stuck
+single-threaded count (`LEAN_RC_STUCK_ST` or below) is unshared: such an
+object is one thread's, as a single-threaded one is. Everything the call
+reaches is visible (`CallAccessible.visible`); no step makes an old
+object visible that was not (`OwnStep.visible_back`,
+`OtherStep.visible_back`). -/
+abbrev Visible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
+  OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
+    0 < s.mine r + hf r ∨ (∃ o, s.g.V.heap r = some o ∧ isUnshared o.1.rc = false) ∧ r ∉ s.g.D
+
+/-- What the call reaches is visible: a persistent count is shared. -/
+theorem CallAccessible.visible {hf : Nat → Nat} {s : RunState} {x : Nat}
+    (h : CallAccessible hf s x) : Visible hf s x :=
+  h.trans_roots fun r hr => .root (by
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, hD⟩
+    · exact .inl hr
+    · exact .inr ⟨⟨o, ho, by rw [h0]; decide⟩, hD⟩)
+
+/-- An owning edge is to an allocated object off the deletion list. -/
+theorem GlobalCount.owning_live {H : LeanHeap} {held : Nat → Nat} {L : List InFlight} {D : List Nat}
+    (hG : GlobalCount H held L D) {y x : Nat} {o : Obj} (ho : H y = some o)
+    (hlt : L.count (.stale y x) < o.2.refs.count x) : (H x).isSome ∧ x ∉ D := by
+  refine ⟨?_, fun hxD => ?_⟩
+  · cases hx : H x with
+    | none => have := (hG.unref (.inr hx)).2.2 y o ho; omega
+    | some _ => rfl
+  · have := (hG.unref (.inl hxD)).2.2 y o ho; omega
+
+/-- What is visible is allocated and off the deletion list, under the
+global invariant with the call's and the caller's references among the
+threads'. -/
+theorem Visible.live {hf : Nat → Nat} {s : RunState} (hG : GlobalCount s.g.V.heap s.g.held s.g.L s.g.D)
+    (hge : ∀ q, s.mine q + hf q ≤ s.g.held q) {x : Nat} (h : Visible hf s x) :
+    (s.g.V.heap x).isSome ∧ x ∉ s.g.D := by
+  cases h with
+  | root hr =>
+    rcases hr with hr | ⟨⟨o, ho, -⟩, hD⟩
+    · obtain ⟨hD, _, h⟩ := hG.held_live (a := x) (by have := hge x; omega)
+      exact ⟨by rw [h]; rfl, hD⟩
+    · exact ⟨by rw [ho]; rfl, hD⟩
+  | edge _ ho hlt _ => exact hG.owning_live ho hlt
+
+/-- **A closed set beyond the call's sight**: an object of a set `P`
+closed under owning-edge parents (an object with an owning edge into
+`P` is in `P`), none of whose objects the call or its caller holds a
+reference to, and none shared off the deletion list, is not visible. -/
+theorem Visible.not_of {hf : Nat → Nat} {s : RunState} {P : Nat → Prop}
+    (hroot : ∀ z, P z → s.mine z + hf z = 0 ∧
+      ∀ o, s.g.V.heap z = some o → z ∉ s.g.D → isUnshared o.1.rc = true)
+    (hclosed : ∀ z w ow, P z → s.g.V.heap w = some ow →
+      s.g.L.count (.stale w z) < ow.2.refs.count z → P w)
+    {x : Nat} (hx : P x) : ¬ Visible hf s x := by
+  intro hv
+  induction hv with
+  | root hr =>
+    obtain ⟨h0, hu⟩ := hroot _ hx
+    rcases hr with hr | ⟨⟨o, ho, hs⟩, hD⟩
+    · omega
+    · rw [hu o ho hD] at hs; cases hs
+  | edge _ hy hlt _ ih => exact ih (hclosed _ _ _ hx hy hlt)
+
+/-- A primitive meets `OtherStep`'s rule on gained references: it gains
+none (`Prim.no_gain`). -/
+theorem EnvPrim.gain {c p hf : Nat → Nat} {s s' : RunState} (h : EnvPrim A c p s.g s'.g) :
+    ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
+      o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = true → Visible hf s x →
+      Visible hf s y :=
+  fun _ _ _ y ho ho' hlt _ _ => absurd hlt (by rw [h.1.no_gain ho ho' y]; exact Nat.lt_irrefl _)
+
+/-- **Where `stale` edges live, beyond the call's reach.** An object
+being deleted that is not persistent, or one another thread holds
+exclusively (`GlobalExclusive` for references `own` beside the call's
+and its caller's), is not `CallAccessible`, under the global invariant
+and the references partitioned by thread. (The discipline's
+`staleSource` admits every source that is not `Visible`, at any count.) -/
+theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hinv : s.g.Inv)
+    (hge : ∀ q, s.mine q + hf q ≤ s.g.held q) {y : Nat}
+    (h : (y ∈ s.g.D ∧ ∀ o, s.g.V.heap y = some o → o.1.rc ≠ 0) ∨
+      ∃ own : Nat → Nat, (∀ q, s.mine q + hf q + own q ≤ s.g.held q) ∧
+        GlobalExclusive s.g.V.heap s.g.held own s.g.L y) :
+    ¬ CallAccessible hf s y := by
+  rcases h with ⟨hy, hnp⟩ | ⟨own, hown, ⟨oy, hoy, hrc⟩, h1, -, hU⟩
+  · exact CallAccessible.not_of_unreferenced (hinv.1.unref (.inl hy)) (hge y) hnp
+  · refine CallAccessible.not_of_unreferenced hU ?_ fun o ho => by
+      rw [hoy] at ho; cases ho; omega
+    have := hown y; simp only [single_self]; omega
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -1697,6 +2310,61 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   alone: the other threads cannot reach it (`Accessible`). A handoff to
   another thread is a marking (`lean_mark_mt`), which needs quiescence
   and does not mark `Q`.
+- `staleSource`: the source of every `stale` entry (an object with an
+  edge whose ownership is elsewhere, over any object, of `Q` or not) is
+  being deleted (whatever its header, which the worklist overwrites:
+  a node's `m_rc` may be zeroed, as may a multi-threaded root's by its
+  final decrement), or is not `Visible`: not reached through owning
+  edges from the call's or the caller's references, nor from a shared
+  object (multi-threaded or persistent) off the deletion list. The
+  source may be at any count, single-threaded or stuck, and its
+  references, and its owning ancestors, are other threads'. The runtime
+  writes a `stale` edge only in the middle of an operation on its
+  source: by the thread that deletes it (`lean_del_core`, the source on
+  the worklist), or by the one thread holding it, at any count, between
+  a slot's drop and its store (`lean_ctor_release`, `lean_array_uset`,
+  `lean_array_uswap`'s middle state, `lean_st_ref_put`'s single-threaded
+  path, which drops the old value before it stores the new one, a
+  stuck-single-threaded ref included, `lean_copy_expand_array`'s
+  exclusive path between the copy and the source's free), and by the
+  compiled code's reset/reuse, whose reset cell keeps the dropped fields
+  as `stale` slots until it is reused or freed, across calls. Such a
+  source is unshared (the single-threaded paths; a shared ref takes
+  `lean_st_ref_put`'s atomic path), and its owning ancestors are its
+  holder's unshared objects, or objects being deleted: no shared object
+  has an owning path to it, and the call reaches it only through a
+  reference the call or its caller holds to it or an ancestor. A caller
+  holding such a cell (or a reference to a source mid-operation, or to
+  an owning ancestor of one) is in the discipline with that reference
+  counted outside `hf` (`hf c = 0`, the reference among the other
+  threads' `held` beside the call's): `hf` is the caller's references
+  the call may read through, and the caller does not read through a
+  cell with `stale` slots during the call. A source reached from the
+  call's or the caller's references, or from a shared object, is outside
+  this (the tests' `not_discipline_parent`, `not_discipline_shared`). So
+  what the call rules read, from the call's and the caller's references
+  and the persistent objects off the deletion list, is what the call
+  reaches through owning edges, none of it a `stale` source
+  (`CallState.Reads.callAccessible_of_discipline`). No step adds a
+  `stale` entry (`LedgerStep`; a free removes its object's), the
+  deletion list is kept, and no step makes an old object visible that
+  was not (`OwnStep.visible_back`, `OtherStep.visible_back`): no
+  primitive shares an object (`Prim.noNewShared`), and a copy's fresh
+  result holds only its source's references; a marking shares only
+  objects with no `stale` slot (`EnvStep.mark`), whose children it
+  marks or are shared already (`MarkSet.closed`); an assumed step's
+  fresh objects are unshared, or shared with only shared references
+  off the deletion list (a compacted region's); a slot write into a shared object stores
+  only shared ones, and one into an unshared object links nothing
+  visible to what was not (`OtherStep`). So a source keeps its status
+  (`Discipline.staleSource_step`). While a call runs, the holders'
+  remaining steps on their sources (the store completing a slot, a
+  reuse) and the deletions already running do not progress in this
+  model, beyond a source's free; they come with allocation, free and
+  slot completion as modelled steps (follow-up 4). A marking is one
+  whole step (`EnvMark`): `lean_mark_mt` paused part way, a parent
+  marked and its children not yet, is not represented, and comes with
+  split marking in follow-up 4.
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -1710,6 +2378,7 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
     o.1.rc ≤ Layout.rcStickyDrop
   retained : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → Retained hf s.g a
   owned : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s a
+  staleSource : ∀ y x, 0 < s.g.L.count (.stale y x) → y ∈ s.g.D ∨ ¬ Visible hf s y
 
 /-- A step of the call itself: a modelled primitive in its domain
 (`EnvPrim`, legal under its sequential contract over the global
@@ -1744,7 +2413,26 @@ discipline's rules for it:
 - a single-threaded object it changes is not one the call or its
   caller holds;
 - a slot write (`EnvStep.write`, relative to the caller's `hf`) writes
-  no object of `Q` and none the caller retains.
+  no object of `Q` and none the caller retains;
+- an unshared object it writes (single-threaded or stuck, `isUnshared`)
+  that the call may see (`Visible`) gains references only to objects
+  the call may see. In the runtime, between whole markings, such an
+  object is the call's thread's: what hangs by owning edges from a
+  shared object is shared once a marking completes (`lean_mark_mt`
+  marks what it reaches, and a shared object's slot takes only marked
+  values, `EnvStep.write`), so a visible unshared object is reached
+  from the call's or the caller's references through unshared objects,
+  which no other thread writes, nor do the caller's suspended frames.
+  This holds only because a marking is one whole step here: paused part
+  way (`object.cpp` 689-702, a parent's `m_rc` already -1, a child not
+  yet visited), a marking thread's unshared child is visible to an
+  unrelated call; split marking is excluded from the correspondence
+  (follow-up 4). (A write into a shared object stores only shared
+  references, which are visible, by `EnvStep.write`'s publication
+  rule; no other step adds a reference to an object it keeps, but an
+  assumed step's, to an object another thread holds exclusively, which
+  is not visible.) This keeps the call from coming to see a `stale`
+  source it could not see before (`OtherStep.visible_back`).
 So another thread cannot adjust, acquire, write or link to an object
 reached only through the call's or the caller's references. The other
 threads are pooled: one step may act for several of them (its consumed
@@ -1761,8 +2449,11 @@ def OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' 
     (∀ x o' y, s'.g.V.heap x = some o' →
       ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
       s.g.V.heap y = none ∨ Accessible hf s y) ∧
-    ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x ≠ s.g.V.heap x →
-      s.mine x + hf x = 0
+    (∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x ≠ s.g.V.heap x →
+      s.mine x + hf x = 0) ∧
+    ∀ x o o' y, s.g.V.heap x = some o → s'.g.V.heap x = some o' →
+      o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = true → Visible hf s x →
+      Visible hf s y
 
 /-- **One thread's reach is the other threads' pooled reach.** What an
 owning-edge path reaches from the references `own` of one other thread
@@ -1863,6 +2554,169 @@ theorem GlobalExclusive.not_retained {s : RunState} {own : Nat → Nat} {x : Nat
     | edge _ hy hlt _ => have := hu _ _ hy; omega
   | edge _ hy hlt _ => have := hu _ _ hy; omega
 
+/-- In the discipline, a visible object has no `stale` slot: it is off
+the deletion list (`Visible.live`), so not a `stale` source. -/
+theorem Discipline.noStale {s : RunState} (hd : Discipline Q hf s) {x : Nat} (hv : Visible hf s x)
+    (z : Nat) : s.g.L.count (.stale x z) = 0 := by
+  rcases Nat.eq_zero_or_pos (s.g.L.count (.stale x z)) with h | h
+  · exact h
+  · rcases hd.staleSource x z h with hD | hn
+    · exact absurd hD (Visible.live hd.inv.1 hd.held_ge hv).2
+    · exact absurd hv hn
+
+/-- **The call's own steps make nothing old visible that was not.** What
+is visible after an `OwnStep` from a state of the discipline was
+visible before it, or is fresh (a copy's result), holding only
+references to what was visible before it: the call's references after
+the step are its references before it, or ones it produced, to what it
+reached (`OwnStep`'s access clause) or to a fresh object, whose
+references are its source's (`Prim.fresh_refs`), a reference the call
+consumed, whose edges are owning (it is visible, so no `stale` source);
+no primitive shares an object (`Prim.noNewShared`); and an old object
+keeps its body and its `stale` entries. -/
+theorem OwnStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+    (hd : Discipline Q hf s) {x : Nat} (hx : Visible hf s' x) :
+    ((s.g.V.heap x).isSome ∧ Visible hf s x) ∨
+      (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧
+        ∀ z, 0 < o'.2.refs.count z → (s.g.V.heap z).isSome ∧ Visible hf s z) := by
+  obtain ⟨hp, -, hcm, hm, hca⟩ := h
+  obtain ⟨fresh, hmv⟩ := hp.1.rcMove
+  have hL := hp.1.ledger (R := fun _ => False)
+  have hG := hd.inv.1
+  have hfresh : ∀ r o', s.g.V.heap r = none → s'.g.V.heap r = some o' →
+      ∀ z, 0 < o'.2.refs.count z → (s.g.V.heap z).isSome ∧ Visible hf s z := by
+    intro r o' hr hr' z hz
+    obtain ⟨a, oa, hca0, ha, hza⟩ := hp.1.fresh_refs hr hr' hz
+    have hva : Visible hf s a := .root (.inl (by have := hcm a; omega))
+    have h0 := hd.noStale hva z
+    have hlt : s.g.L.count (.stale a z) < oa.2.refs.count z := by omega
+    exact ⟨(hG.owning_live ha hlt).1, .edge hva ha hlt trivial⟩
+  induction hx with
+  | @root r hr =>
+    rcases hr with hr | ⟨⟨o', ho', hsh⟩, hrD⟩
+    · rw [hm] at hr; dsimp only at hr
+      by_cases hp0 : p r = 0
+      · have hv : Visible hf s r := .root (.inl (by omega))
+        exact .inl ⟨(Visible.live hG hd.held_ge hv).1, hv⟩
+      · rcases hca r (.inr (by omega)) with h0 | hca'
+        · obtain ⟨-, o', ho'⟩ := hp.inv.1.held_live (a := r) (by
+            rw [hp.2.1]; dsimp only; have := hcm r; have := hd.held_ge r; omega)
+          exact .inr ⟨h0, o', ho', hfresh r o' h0 ho'⟩
+        · have hv := hca'.visible
+          exact .inl ⟨(Visible.live hG hd.held_ge hv).1, hv⟩
+    · obtain ⟨o, ho, hsh0⟩ := hp.1.noNewShared r o' ho' hsh
+      have hrD' : r ∉ s.g.D := by rw [← hp.2.2.1]; exact hrD
+      exact .inl ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, hsh0⟩, hrD'⟩)⟩
+  | @edge y z o' _ ho' hlt _ ih =>
+    rcases ih with ⟨hy, hv⟩ | ⟨-, oy', hoy', hch⟩
+    · cases ho : s.g.V.heap y with
+      | none => rw [ho] at hy; cases hy
+      | some o =>
+        have e := (hmv.2.2 y o o' ho ho').1
+        rw [e] at hlt
+        have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by
+          rw [← hL.stale (by rw [ho']; rfl)]; exact hlt
+        exact .inl ⟨(hG.owning_live ho hlt').1, .edge hv ho hlt' trivial⟩
+    · rw [hoy'] at ho'; cases ho'
+      exact .inl (hch z (by omega))
+
+/-- **Other threads' steps make nothing old visible that was not, beyond
+what they mark.** What is visible after an `OtherStep` from a state of
+the discipline is allocated before it, and was visible before it or is
+marked by it (`EnvStep.shares`; a marked object has no `stale` slot),
+or is fresh and shared:
+the call's references are kept; an object shared after the step was
+shared before it, is marked, or is fresh; a marked object's children are marked or
+shared already; an old object keeps its `stale` entries, and gains an
+owning edge only by a slot write, into a shared object to a shared one
+(the publication rule), or into an unshared visible one to a visible
+one (`OtherStep`'s rule). A fresh object visible after it is shared (an
+assumed step's compacted region): the call holds no reference to it, no
+old object gains an owning edge to it from a visible one, and a shared
+fresh object's references are to shared objects off the deletion list,
+fresh ones or old ones visible before it or marked. -/
+theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+    (hd : Discipline Q hf s) : ∃ M : List Nat, (∀ m ∈ M, ∀ x, s.g.L.count (.stale m x) = 0) ∧
+      ∀ x, Visible hf s' x → ((s.g.V.heap x).isSome ∧ (Visible hf s x ∨ x ∈ M)) ∨
+        (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧ isUnshared o'.1.rc = false) := by
+  obtain ⟨he, -, -, hm, -, -, -, hgain⟩ := h
+  obtain ⟨M, hMs, hMl, hMc, hMb, hsh, hfr, hpub⟩ := he.shares
+  obtain ⟨R, -, hL, -⟩ := he.ledger
+  have hG := hd.inv.1
+  have hDe := he.deleting
+  -- an object shared after the step, off the deletion list
+  have hshared : ∀ r o', s'.g.V.heap r = some o' → isUnshared o'.1.rc = false → r ∉ s.g.D →
+      ((s.g.V.heap r).isSome ∧ (Visible hf s r ∨ r ∈ M)) ∨
+        (s.g.V.heap r = none ∧ ∃ o', s'.g.V.heap r = some o' ∧ isUnshared o'.1.rc = false) := by
+    intro r o' ho' hs hrD
+    rcases hsh r o' ho' hs with hM | ⟨o, ho, hs0⟩ | h0
+    · exact .inl ⟨hMl r hM, .inr hM⟩
+    · exact .inl ⟨by rw [ho]; rfl, .inl (.root (.inr ⟨⟨o, ho, hs0⟩, hrD⟩))⟩
+    · exact .inr ⟨h0, o', ho', hs⟩
+  refine ⟨M, hMs, fun x hx => ?_⟩
+  induction hx with
+  | @root r hr =>
+    rcases hr with hr | ⟨⟨o', ho', hs⟩, hrD⟩
+    · rw [hm] at hr
+      have hv : Visible hf s r := .root (.inl hr)
+      exact .inl ⟨(Visible.live hG hd.held_ge hv).1, .inl hv⟩
+    · exact hshared r o' ho' hs (by rw [← hDe]; exact hrD)
+  | @edge y z o' _ ho' hlt _ ih =>
+    rcases ih with ⟨hy, ih⟩ | ⟨hy0, oy', hoy', hsy⟩
+    · cases ho : s.g.V.heap y with
+      | none => rw [ho] at hy; cases hy
+      | some o =>
+        refine .inl ?_
+        have hst : s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) :=
+          hL.stale (by rw [ho']; rfl) z
+        rcases ih with hv | hM
+        · by_cases hg : o.2.refs.count z < o'.2.refs.count z
+          · by_cases hu : isUnshared o.1.rc = true
+            · have hvz := hgain y o o' z ho ho' hg hu hv
+              exact ⟨(Visible.live hG hd.held_ge hvz).1, .inl hvz⟩
+            · obtain ⟨oz, hoz, hsz, hcz⟩ := hpub y o o' z ho ho' hg (by simpa using hu)
+              have hzD := (hG.held_live (a := z) (by have := he.consumed_le z; omega)).1
+              exact ⟨by rw [hoz]; rfl, .inl (.root (.inr ⟨⟨oz, hoz, hsz⟩, hzD⟩))⟩
+          · have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by omega
+            exact ⟨(hG.owning_live ho hlt').1, .inl (.edge hv ho hlt' trivial)⟩
+        · have e := hMb y o o' hM ho ho'
+          have h0 := hMs y hM z
+          have hz : 0 < o.2.refs.count z := by rw [← e]; omega
+          have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by omega
+          obtain ⟨hzs, hzD⟩ := hG.owning_live ho hlt'
+          cases hoz : s.g.V.heap z with
+          | none => rw [hoz] at hzs; cases hzs
+          | some oz =>
+            rcases hMc y hM o ho z (List.count_pos_iff.mp hz) oz hoz with hzM | hsz
+            · exact ⟨rfl, .inr hzM⟩
+            · exact ⟨rfl, .inl (.root (.inr ⟨⟨oz, hoz, hsz⟩, hzD⟩))⟩
+    · rw [hoy'] at ho'; cases ho'
+      obtain ⟨oz, hoz, hsz, hzD⟩ := hfr y _ hy0 hoy' hsy z (by omega)
+      exact hshared z oz hoz hsz hzD
+
+/-- **The `stale` sources keep their status** across a step from a
+state of the discipline, into a state of the global invariant, that
+keeps the deletion list and the `stale` entries of what stays
+allocated (no step adds one, `LedgerStep.stale`), when a source off
+the deletion list visible after the step was visible before it. -/
+theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
+    (hinv' : s'.g.Inv) (hD : s'.g.D = s.g.D)
+    (hstale : ∀ y z, (s'.g.V.heap y).isSome → s'.g.L.count (.stale y z) = s.g.L.count (.stale y z))
+    (hback : ∀ y x, 0 < s.g.L.count (.stale y x) → y ∉ s.g.D → Visible hf s' y → Visible hf s y) :
+    ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y := by
+  intro y x hpos'
+  have hy : (s'.g.V.heap y).isSome := by
+    have := hinv'.1.stale_le y x
+    cases e : s'.g.V.heap y with
+    | none => rw [e] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+    | some _ => rfl
+  have hpos : 0 < s.g.L.count (.stale y x) := by rw [← hstale y x hy]; exact hpos'
+  by_cases hyD : y ∈ s.g.D
+  · exact .inl (hD ▸ hyD)
+  rcases hd.staleSource y x hpos with hyD' | hnv
+  · exact absurd hyD' hyD
+  · exact .inr fun hv => hnv (hback y x hpos hyD hv)
+
 /-- The common core of the step theorems: a step from a state of the
 discipline that keeps the global invariant, the deletion list, the
 partition and the committed references, the objects of `Q` up to
@@ -1870,7 +2724,8 @@ partition and the committed references, the objects of `Q` up to
 bodies of what the caller retains, the `stale` entries of what stays
 allocated, and records skipped increments only at untracked counts, is a `Rely` step on `Q` into a state of the discipline, given
 that the other threads cannot reach a single-threaded object of `Q`
-after it. -/
+after it, and that its `stale` sources are as the discipline asks
+(`Discipline.staleSource_step`). -/
 theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g.Inv)
     (hD : s'.g.D = s.g.D)
     (hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
@@ -1883,7 +2738,8 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
     (hstale : ∀ y z, (s'.g.V.heap y).isSome → s'.g.L.count (.stale y z) = s.g.L.count (.stale y z))
     (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
     (hreset : ∀ a d, Q a → .reset a d ∈ s'.g.L → .reset a d ∈ s.g.L)
-    (howned : ∀ a o, Q a → s'.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s' a) :
+    (howned : ∀ a o, Q a → s'.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s' a)
+    (hsrc : ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' := by
   have hG := hd.inv.1
   have hG' := hinv'.1
@@ -1913,7 +2769,7 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
     have := ((hmove a o o' hq ho ho').2 (by simp only [Layout.rcStickyDrop, Layout.intMin] at hle; omega)).2.2 hle
     omega
   refine ⟨fun a hq => ?_, ⟨hinv', hge, hcom, fun a hq => ?_, fun a hq => by rw [hD]; exact hd.notDeleting a hq,
-    hskipped, hunder, fun a o' hq ho' hneg => ?_, howned⟩⟩
+    hskipped, hunder, fun a o' hq ho' hneg => ?_, howned, hsrc⟩⟩
   · obtain ⟨o, ho⟩ := hobj a hq
     by_cases hneg : o.1.rc < 0
     · obtain ⟨haD, ⟨o', ho'⟩, -⟩ := hsurv (hd.retained a o hq ho hneg)
@@ -1987,7 +2843,8 @@ objects, into a state of the discipline (so of the global invariant). -/
 theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨hp, hst, hcm, hm, -⟩ := h
+  have hvb := fun {x : Nat} (hx : Visible hf s' x) => h.visible_back hd hx
+  obtain ⟨hp, hst, hcm, hm, hca⟩ := h
   obtain ⟨fresh, hmv⟩ := hp.1.rcMove
   have hL := hp.1.ledger (R := fun _ => False)
   have hmove : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
@@ -2028,7 +2885,14 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
         rw [e] at hlt
         refine .edge ih ho ?_ trivial
         rw [← hL.stale (by rw [ho']; rfl)]; exact hlt
-  obtain ⟨hr, hd'⟩ := hd.step hp.inv hp.2.2.1 hge hcom hmove hkeep
+  -- a `stale` source off the deletion list visible after the step was visible before it
+  have hsrc := hd.staleSource_step hp.inv hp.2.2.1 (fun y z hy => hL.stale hy z)
+    fun y x hx _ hv => by
+      rcases hvb hv with ⟨-, h⟩ | ⟨h0, -⟩
+      · exact h
+      · have := hd.inv.1.stale_le y x
+        rw [h0] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+  obtain ⟨hr, hd'⟩ := hd.step (hsrc := hsrc) hp.inv hp.2.2.1 hge hcom hmove hkeep
     (fun a o o' _ ho ho' => by rw [(hmv.2.2 a o o' ho ho').1]) (fun y z hy => hL.stale hy z)
     hp.1.skipsUntracked (fun a d _ hx => hL.reset (fun h => h) hx) fun a o' hq ho' hpos hz =>
       hd.owned a o' hq (hd.st_back hmove hkeep hq ho' hpos) hpos (hacc hz)
@@ -2042,7 +2906,8 @@ step's rules, not from a premise about the state after it. -/
 theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨he, hcm, hcmQ, hm, hch, hstore, -⟩ := h
+  obtain ⟨M, hMs, hvb⟩ := h.visible_back hd
+  obtain ⟨he, hcm, hcmQ, hm, hch, hstore, -, -⟩ := h
   obtain ⟨R, hRQ, hL, hskip⟩ := he.ledger
   have hinv' := he.inv hd.inv
   -- the other threads cannot reach a single-threaded object of `Q`, so do not change it
@@ -2125,7 +2990,15 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
         · cases h0
         refine .inr (.edge ih ho ?_ trivial)
         rw [← hL.stale (by rw [ho']; rfl)]; exact Nat.lt_of_lt_of_le hlt hg
-  obtain ⟨hr, hd'⟩ := hd.step hinv' he.deleting hge hcom hmove hkeep hbody
+  -- a `stale` source off the deletion list visible after the step was visible before it
+  have hsrc' := hd.staleSource_step hinv' he.deleting (fun y z hy => hL.stale hy z)
+    fun y x hx _ hv => by
+      rcases hvb y hv with ⟨-, h | hM⟩ | ⟨h0, -⟩
+      · exact h
+      · have := hMs y hM x; omega
+      · have := hd.inv.1.stale_le y x
+        rw [h0] at this; simp only [Option.map_none, Option.getD_none] at this; omega
+  obtain ⟨hr, hd'⟩ := hd.step (hsrc := hsrc') hinv' he.deleting hge hcom hmove hkeep hbody
     (fun y z hy => hL.stale hy z) hskip (fun a d hq hx => hL.reset (fun hR => hRQ a hR hq) hx)
     fun a o' hq ho' hpos hz => by
       have ho := hd.st_back hmove hkeep hq ho' hpos
@@ -2228,15 +3101,6 @@ copy's increments are of its source's edges, which are owning (its
 domain, `CopyArrayPreGlobal`, has no entry from the source). -/
 
 section Reach
-
-/-- Owning reach from roots each reached from other roots is reach from
-those. -/
-theorem OwnedReach.trans_roots {H : LeanHeap} {L : List InFlight} {P roots roots' : Nat → Prop}
-    (hr : ∀ r, roots r → OwnedReach H L P roots' r) {x : Nat} (h : OwnedReach H L P roots x) :
-    OwnedReach H L P roots' x := by
-  induction h with
-  | root h => exact hr _ h
-  | edge _ ho hlt hP ih => exact .edge ih ho hlt hP
 
 /-- Owning reach depends only on the objects' references (and the
 ledger), not on their counts. -/

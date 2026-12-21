@@ -307,7 +307,9 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     show mine 0x400 + caller 0x400 < held₀ 0x400; decide
   refine ⟨.prim ⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl, ?_⟩,
     fun q => ?_, fun q _ _ => ?_, rfl, fun x hx => .inr ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_⟩
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => absurd hlt (by
+      rw [Prim.no_gain (.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips) ho ho' y]
+      exact Nat.lt_irrefl _)⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -426,6 +428,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s₀])
 
 /-- A reader holding the box's tag byte and payload. -/
 def view : ByteReader := fun x =>
@@ -510,6 +513,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [sNeg])
 
 /-- Freeing the box is not a `Rely` step for the caller. -/
 theorem freeing_not_rely (rd : ByteReader) {H' : LeanHeap} (h : H' 0x40 = none) :
@@ -576,6 +580,7 @@ theorem discipline : Discipline Q hf s where
     subst ha
     exact .edge (.root (by decide)) ArrayGlobal.heap_A (by decide) trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s, ArrayGlobal.L])
 
 /-- The earlier committedness failed here, at the element whose
 increment is pending. -/
@@ -628,6 +633,7 @@ theorem discipline_v : Discipline Q hf sv where
     exact .edge (.root (by decide)) (rfl : sv.g.V.heap 0x500 = some (arr (-1) 0x800)) (by decide)
       trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [sv, ArrayGlobal.L])
 
 /-- The third thread's drop of its reference to `0x300` meets both
 consumption rules of `OtherStep`. -/
@@ -685,6 +691,7 @@ theorem discipline : Discipline Q hf s where
     subst ha
     exact .edge (.root (by decide)) (rfl : s.g.V.heap 0x400 = some P) (by decide) trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
 
 /-- The earlier `Retained`, with roots and paths inside `Q`, did not
 reach the box. -/
@@ -886,6 +893,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
   undercount a o d ha ho _ _ := by subst ha; rw [frozen ho]; decide
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; rw [frozen ho] at h; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp)
 
 /-- A tracked count (`-2`) with a negative correction: a state of the
 invariant (two references counted of three held), outside the
@@ -994,6 +1002,7 @@ theorem discipline : Discipline Q hf s where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
 
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
@@ -1002,7 +1011,7 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl
       (fun _ y hy => ?_),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_⟩
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already
@@ -1035,6 +1044,13 @@ theorem step : OtherStep A Q hf c p s s' := by
       simp at hy
   · obtain rfl := heap_ne hx
     cases ho; exact absurd hrc (by decide)
+  · -- the one object written, `g`, is persistent: shared
+    by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 /-- The relaxed frame condition holds on the box across the write. -/
 example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
@@ -1042,11 +1058,18 @@ example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
 /-- Publication: had `v` been single-threaded (count 1), unmarked, its
 store into the shared `g` would break the write's premise
 (`lean_st_ref_set` marks it first). -/
-example : ¬ (g₀.1.rc ≤ 0 → ∀ y, 0 < c y → ∃ oy,
-    LeanHeap.ofList [(0x40, box (-1)), (0x80, box 1), (0x100, g₀)] y = some oy ∧ oy.1.rc ≤ 0) :=
+example : ¬ (isUnshared g₀.1.rc = false →
+    ∀ y, 0 < c y → ∃ oy, LeanHeap.ofList [(0x40, box (-1)), (0x80, box 1), (0x100, g₀)] y = some oy ∧
+      isUnshared oy.1.rc = false) :=
   fun h => by
     obtain ⟨oy, hy, hr⟩ := h (by decide) 0x80 (by rw [c_eq]; decide)
     cases hy; exact absurd hr (by decide)
+
+/-- A stuck single-threaded ref (`LEAN_RC_STUCK_ST`) takes the atomic
+path (its count is negative) but is unshared: the publication rule does
+not cover it (`lean_st_ref_get` writes back a value stored before its
+count stuck, unmarked). -/
+example : isUnshared Layout.rcStuckSt = true ∧ Layout.rcStuckSt < 0 := by decide
 
 /-! A same-pointer swap: `g` already holds `v`, and the writer, holding a
 second reference to `v`, swaps `v` in. The transfers are per slot: the
@@ -1146,7 +1169,7 @@ def s : RunState :=
 theorem reach_only {x : Nat} (h : CallAccessible (heldOf [(0x40, 1)]) s x) : x = 0x40 := by
   induction h with
   | @root r hr =>
-    rcases hr with hr | ⟨o, ho, h0⟩
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
     · by_cases e : r = 0x40
       · exact e
       · simp [s, heldOf, List.lookup, beq_false_of_ne e] at hr

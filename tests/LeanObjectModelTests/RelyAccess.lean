@@ -24,15 +24,47 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
 - a stale-only path (`RelyAccounting`'s tests' `C`, held by the call,
   whose one edge, to a leaf another thread holds, is `stale`): the
   leaf is in the call rules' reads, not in `CallAccessible`, in a state
-  of the global invariant and of the discipline, so neither gives the
-  bridge's condition;
+  of the global invariant, which does not give the bridge's condition;
+  the state is outside the discipline (`C` is a `stale` source the call
+  holds, `not_disciplineS`), the negative test of its `staleSource`;
+- `stale` sources the discipline admits: the same heap with `C` held by
+  another thread, in the middle of `lean_ctor_release`, the call holding
+  the leaf (`disciplineX`), the bridge applying with no edge premise,
+  the rule kept across the call's `lean_inc_ref` of the leaf (`C`'s
+  entry staying) and across the other thread's `lean_free_object` of
+  `C` (the entry going with it); the same state read as a reset cell
+  the caller holds, in the discipline with the caller's reference
+  outside `hf` and outside it with that reference in `hf`
+  (`not_discipline_reset`); a ref mid `lean_st_ref_put`, at count 2 and
+  not exclusive, with a `stale` slot to its old value, which the call
+  holds (`RefPut`), in the discipline, the bridge applying and the ref
+  not reached; the same mid-state on a ref held through a constructor's
+  field (`RefInStruct`), in the discipline, neither the constructor nor
+  the ref `Visible`, the bridge applying and neither reached, outside
+  it with the constructor held by the call (`not_discipline_parent`)
+  and with the constructor shared (`not_discipline_shared`, the
+  negative test of `Visible`'s shared roots), and in it with the
+  constructor at a stuck single-threaded count (`StuckParent`); a
+  source whose owning ancestor is on the deletion list, its header
+  zeroed (`AncestorDeleting`, a ref cycle broken by a deletion), in the
+  discipline; the source's holder's drop of the ref's old value, which
+  frees it and decrements the constructor, an owning ancestor of the
+  source (`NestedDrop`), an `OtherStep` into a state of the discipline,
+  the `stale` entry staying; another thread's load of a compacted
+  region of two persistent objects during the call (`RegionLoad`), an
+  assumed step and an `OtherStep` into a state of the discipline, the
+  region's objects visible and the `stale` source not; and a source being deleted whose header
+  the worklist zeroed (`DeletingSource`), in the discipline, the bridge
+  reading nothing on the deletion list, and with the node's dropped
+  field held by the call (`DeletingBeside`), read, the read stopping
+  there;
 - the protected corollary on `RelySteps`' tests' run (another thread's
   drop of `P`, then the call's increment of the protected box), on the
   write set `[box]`, with nothing asked of the other thread's step: the
   box's accumulated change `+1`;
 - the bridge's premises: a legal run (one `retain`) reading through the
-  stale-only path, and a declared global another thread holds, read and
-  not reached.
+  stale-only path, from a state outside the discipline, and a declared
+  global another thread holds, read and not reached.
 -/
 
 namespace LeanObjectModelTests.RelyAccess
@@ -70,6 +102,7 @@ theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD r
   undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [sD])
 
 /-- **The call's drop of `P`, with no access premise** (`GRun.dropCall`):
 its deletion frees `P` and decrements the box. -/
@@ -117,6 +150,7 @@ theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
   undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [sC, LeanObjectModelTests.RelyAccounting.Copy.g])
 
 theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
   simp only [own, heldOf, List.lookup, single]
@@ -216,7 +250,7 @@ theorem reach_only {rd : ByteReader} {x : Nat} (h : CallAccessible (fun _ => 0) 
     x = 0x600 := by
   induction h with
   | @root r hr =>
-    rcases hr with hr | ⟨o, ho, h0⟩
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
     · simp only [sS, own, heldOf, List.lookup, Nat.add_zero] at hr
       by_cases e : r = 0x600
       · exact e
@@ -237,19 +271,16 @@ theorem leaf_not_reached (rd : ByteReader) :
     (cs rd).Reads (fun _ => False) 0x800 ∧ ¬ CallAccessible (fun _ => 0) (sS rd) 0x800 :=
   ⟨leaf_read rd, fun h => by have := reach_only h; omega⟩
 
-/-- The state is one of the global invariant and of the discipline: the
-bridge's condition (no `stale` edge from what the call reads) follows
-from neither. -/
-theorem disciplineS (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sS rd) where
-  inv := inv
-  held_ge q := own_le q
-  committed _ h := h.elim
-  present _ h := h.elim
-  notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
-  retained _ _ h := h.elim
-  owned _ _ h := h.elim
+/-- **The state is outside the discipline** (a negative test of
+`Discipline.staleSource`): `C`, the source of the `stale` entry, is the
+call's own, neither being deleted nor held by other threads alone. It is a state of the global invariant, which therefore does not
+give the bridge's condition (no `stale` edge from what the call reads);
+the discipline does (`CallState.Reads.callAccessible_of_discipline`). -/
+theorem not_disciplineS (rd : ByteReader) : ¬ Discipline (fun _ => False) (fun _ => 0) (sS rd) :=
+  fun hd => by
+    rcases hd.staleSource 0x600 0x800 (show 0 < List.count _ L by decide) with hD | hn
+    · simp [sS, s] at hD
+    · exact hn (.root (.inl (show 0 < own 0x600 + 0 by decide)))
 
 /-- The bridge's condition fails exactly there: `C`'s edge to the leaf is
 all `stale`. -/
@@ -267,9 +298,11 @@ The call rules' step relation has no ledger, so legality does not
 exclude the read: from the call state over this heap, `lean_inc_ref` of
 the leaf is a legal `retain` (`CallStep.retain`, the leaf in `Reads`),
 and a legal run, though the leaf is not `CallAccessible` and the state
-is one of the global invariant and the discipline. What excludes it is
-where `stale` edges live (`CallAccessible.not_of_staleSource`), and here
-the source `C` is the call's own. -/
+is one of the global invariant. What excludes it is where `stale` edges
+live, the discipline's `staleSource` (no `stale` source is `Visible`):
+here the source `C` is the call's own, and the state is outside the
+discipline (`not_disciplineS`). This is the test that the rule is
+needed. -/
 
 /-- The bytes after the leaf's count moves to `2`. -/
 def bump (rd : ByteReader) : ByteReader := fun x =>
@@ -289,16 +322,1046 @@ theorem incLeaf (rd : ByteReader) : IncRefN 0x800 1 V rd (.ok (Vb, bump rd)) := 
     exact List.getElem?_eq_getElem hi
 
 /-- **A legal run through the `stale` edge**: the call's `retain` of the
-leaf, one legal step, which reads it through `C`'s all-`stale` edge. -/
+leaf, one legal step, which reads it through `C`'s all-`stale` edge, in
+a state of the global invariant outside the discipline. -/
 theorem legal_stale_read (rd : ByteReader) :
     LegalRun (A := A) (.anyRoom A) (fun _ => False) (cs rd)
       [⟨Vb, bump rd, fun q => own q + if q = 0x800 then 1 else 0, [], []⟩]
       ⟨Vb, bump rd, fun q => own q + if q = 0x800 then 1 else 0, [], []⟩ ∧
-    ¬ CallAccessible (fun _ => 0) (sS rd) 0x800 ∧ Discipline (fun _ => False) (fun _ => 0) (sS rd) :=
+    ¬ CallAccessible (fun _ => 0) (sS rd) 0x800 ∧
+      ¬ Discipline (fun _ => False) (fun _ => 0) (sS rd) :=
   ⟨.step (.retain (leaf_read rd) (by decide) (incLeaf rd)) (.refl _),
-    (leaf_not_reached rd).2, disciplineS rd⟩
+    (leaf_not_reached rd).2, not_disciplineS rd⟩
 
 end StalePath
+
+/-! ## `stale` sources the discipline admits
+
+`RelyAccounting`'s tests' heap again, with `C` held by another thread,
+in the middle of `lean_ctor_release(C, 0)`: it has dropped `C`'s field,
+the leaf, whose one reference is now the call's, and not yet cleared the
+slot, which still holds the edge (`stale`). `C` is a `stale` source held
+exclusively by another thread: the state is in the discipline, and the
+call's reads are its owning reach with no edge premise. The rule is kept
+across the call's `lean_inc_ref` of the leaf (an `OwnStep`, `C`'s entry
+staying) and across the other thread's `lean_free_object` of `C` (an
+`OtherStep`, the entry going with `C`). -/
+
+section StaleSources
+
+open LeanObjectModelTests.RelyAccounting.Stale
+
+/-- The call's reference, to the leaf. -/
+def callLeaf : Nat → Nat := heldOf [(0x800, 1)]
+
+/-- The run state: another thread holds `C` (the one reference to it,
+`own`), the call the leaf. -/
+def sX (rd : ByteReader) : RunState := ⟨s rd, callLeaf⟩
+
+theorem callLeaf_own (q : Nat) : callLeaf q + 0 + own q ≤ heldOf hl q := by
+  simp only [callLeaf, own, heldOf, hl, List.lookup]
+  by_cases h1 : q = 0x600
+  · subst h1; decide
+  · by_cases h2 : q = 0x800
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+/-- `C` is the other thread's exclusively: count 1, its one reference,
+and no edge to it. -/
+theorem C_exclusive : GlobalExclusive V.heap (heldOf hl) own L 0x600 := by
+  refine ⟨⟨C, rfl, rfl⟩, by decide, by decide, by decide, by decide, fun c oc hc => ?_⟩
+  have key : ∀ p ∈ l, p.2.2.refs.count 0x600 = L.count (.stale p.1 0x600) := by decide
+  exact key (c, oc) (mem_of_lookup hc)
+
+/-- The only `stale` entry is `C`'s. -/
+theorem stale_src {y x : Nat} (h : 0 < L.count (.stale y x)) : y = 0x600 := by
+  have := List.count_pos_iff.mp h
+  simp only [L, List.mem_singleton, InFlight.stale.injEq] at this
+  exact this.1
+
+/-- **A `stale` source another thread holds exclusively**: the state is
+in the discipline. Read as a reset cell (`C`'s field dropped by
+`reset`, its slot `stale` until `reuse`) that the caller holds, the
+caller's reference is counted outside `hf` (`hf C = 0`): it is not one
+the call may read through. -/
+theorem disciplineX (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sX rd) where
+  inv := inv
+  held_ge q := Nat.le_trans (Nat.le_add_right _ _) (callLeaf_own q)
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y _ h := by
+    obtain rfl := stale_src h
+    refine .inr (Visible.not_of (P := (· = 0x600)) (fun z hz => ?_) (fun z w ow hz hw hlt => ?_) rfl)
+    · subst hz; exact ⟨show callLeaf 0x600 + 0 = 0 by decide, fun o ho _ => by cases ho; decide⟩
+    · subst hz
+      have key : ∀ p ∈ l, p.2.2.refs.count 0x600 = 0 := by decide
+      have : ow.2.refs.count 0x600 = 0 := key (w, ow) (mem_of_lookup hw)
+      omega
+
+/-- The call state over the same heap: the call holds the leaf. -/
+def csX (rd : ByteReader) : CallState := ⟨V, rd, callLeaf, [], []⟩
+
+/-- **The bridge, discharged by the discipline**: whatever the call
+reads is `CallAccessible`, with no edge premise. -/
+example (rd : ByteReader) {x : Nat} (h : (csX rd).Reads (fun _ => False) x) :
+    CallAccessible (fun _ => 0) (sX rd) x :=
+  (h.callAccessible_of_discipline (disciplineX rd) rfl fun q hq => by
+    rcases hq with hq | hq
+    · exact .inl (by simpa [sX, csX] using hq)
+    · exact hq.elim).1
+
+/-- The leaf's count word is its own storage. -/
+theorem apartLeaf : V.CountApart 0x800 := by
+  refine ⟨fun d od hd hne => ?_, fun q hq => by simp [V] at hq, fun b hb hne => ?_⟩
+  · have key : ∀ p ∈ l, p.1 ≠ 0x800 → 0x800 + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ 0x800 := by decide
+    exact key (d, od) (mem_of_lookup hd) hne
+  · have key : ∀ b ∈ V.blocks, b.1 ≠ 0x800 → 0x800 + 4 ≤ b.1 ∨ b.1 + b.2 ≤ 0x800 := by decide
+    exact key b hb hne
+
+/-- The call's `lean_inc_ref` of the leaf, in its domain. -/
+theorem incLeafPrim {rd : ByteReader} (hV : V.WF A rd) :
+    Prim A (fun _ => 0) (fun q => if q = 0x800 then 1 else 0) (sX rd).g Vb (bump rd) L := by
+  have hp := Prim.incRefN (A := A) (s := (sX rd).g) (a := 0x800) (n := 1) (o := leaf) (by simp [sX, s]) rfl
+    (by simp [RcRange, leaf, Layout.intMin, Layout.intMax])
+    ⟨leaf, rfl, by decide, by simp [RcRange, leaf, Layout.intMin, Layout.intMax],
+      (hV.1.objAt (show V.heap 0x800 = some leaf from rfl)).rcBytes, by decide, fun _ => apartLeaf⟩
+    (fun _ _ _ => apartLeaf) (by decide) (incLeaf rd)
+  have e : (sX rd).g.L ++ List.replicate (incSkipped leaf.1.rc 1) (.skippedInc 0x800) = L :=
+    show L ++ _ = L by decide
+  rw [e] at hp
+  exact hp
+
+/-- **The rule across the call's step**: its `lean_inc_ref` of the leaf
+is an `OwnStep` (the leaf the call's own), after which `C`'s `stale`
+entry stays and the state is in the discipline (`OwnStep.discipline`):
+`C` is still the other thread's exclusively. -/
+example {rd : ByteReader} (hV : V.WF A rd) :
+    ∃ s', OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0)
+        (fun q => if q = 0x800 then 1 else 0) (sX rd) s' ∧
+      0 < s'.g.L.count (.stale 0x600 0x800) ∧ Discipline (fun _ => False) (fun _ => 0) s' := by
+  obtain ⟨L', h⟩ := (incLeafPrim hV).ownStep (Q := fun _ => False) (hf := fun _ => 0) inv
+    (fun _ => Nat.zero_le _) (fun _ _ h => h.elim) fun _ x hx => by
+      have : x = 0x800 := Classical.byContradiction fun e => by simp [e] at hx
+      subst this; exact .root (.inl (show 0 < callLeaf 0x800 + 0 by decide))
+  refine ⟨_, h, ?_, (h.discipline (disciplineX rd)).2.1⟩
+  rw [h.1.1.ledger (R := fun _ => False) |>.stale (y := 0x600) rfl 0x800]
+  show 0 < List.count _ L
+  decide
+
+/-- **The rule across the other thread's step**: its `lean_free_object`
+of `C` is an `OtherStep`, the `stale` entry going with `C`, into a state
+of the discipline (`OtherStep.discipline`). -/
+example {rd : ByteReader} (hV : V.WF A rd) :
+    ∃ s', OtherStep A (fun _ => False) (fun _ => 0) (single 0x600)
+        (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) (sX rd) s' ∧
+      Discipline (fun _ => False) (fun _ => 0) s' := by
+  obtain ⟨L', hE⟩ := (freePrim hV).envPrim inv
+  have hne : ∀ x, (V.freeObj 0x600).heap x ≠ V.heap x → x = 0x600 := fun x hx =>
+    Classical.byContradiction fun e => hx (by simp [AllocView.freeObj, LeanHeap.erase, e])
+  have hp0 : ∀ q, C.2.refs.count q - L.count (.stale 0x600 q) = 0 := fun q => by
+    by_cases hq : q = 0x800
+    · subst hq; decide
+    · simp [C, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm hq]
+  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (single 0x600)
+      (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) (sX rd)
+      ⟨⟨V.freeObj 0x600, rd, fun q => (s rd).held q + (C.2.refs.count q - L.count (.stale 0x600 q)) -
+        single 0x600 q, L', (s rd).D⟩, callLeaf⟩ := by
+    refine ⟨.prim hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+      fun x o _ _ hx => ?_, hE.gain⟩
+    · have := callLeaf_own q
+      show single 0x600 q + callLeaf q + 0 ≤ heldOf hl q
+      by_cases e : q = 0x600
+      · subst e; revert this; decide
+      · rw [single_ne e]; omega
+    · rcases hx with hx | hx
+      · obtain rfl := hne x hx
+        exact .inr (.root (.inl (show callLeaf 0x600 + 0 < heldOf hl 0x600 by decide)))
+      · have := hp0 x; simp only at hx; omega
+    · -- after the free only the leaf is allocated, with no fields
+      by_cases e : x = 0x600
+      · subst e; simp [AllocView.freeObj, LeanHeap.erase] at hx
+      · have hx' : V.heap x = some o' := by
+          simpa [AllocView.freeObj, LeanHeap.erase, e] using hx
+        rw [show (sX rd).g.V.heap x = V.heap x from rfl, hx'] at hy
+        simp at hy
+    · obtain rfl := hne x hx; rfl
+  exact ⟨_, hstep, (hstep.discipline (disciplineX rd)).2.1⟩
+
+/-- **The caller's reference to a reset cell counts outside `hf`**: with
+the caller's reference to `C` in `hf`, the state is outside the
+discipline (the source is the caller's). -/
+theorem not_discipline_reset (rd : ByteReader) :
+    ¬ Discipline (fun _ => False) (heldOf [(0x600, 1)]) (sX rd) := fun hd => by
+  rcases hd.staleSource 0x600 0x800 (show 0 < List.count _ L by decide) with hD | hn
+  · simp [sX, s] at hD
+  · exact hn (.root (.inl (show 0 < callLeaf 0x600 + heldOf [(0x600, 1)] 0x600 by decide)))
+
+end StaleSources
+
+/-! ## A `stale` source at count 2: `lean_st_ref_put`
+
+The single-threaded path of `lean_st_ref_put(r, v')` drops the ref's
+old value `v` before storing `v'`. In between, `r` (at `0x200`, held
+twice by its one thread, count 2) has a `stale` slot to `v` (at
+`0x300`), whose remaining reference the call holds. `r` is not
+`GlobalExclusive` (its count is 2), and the state is in the
+discipline: `r` is single-threaded, the call and its caller hold none
+of it, and no owning edge points to it. -/
+
+namespace RefPut
+
+/-- The ref, its slot still `v`. -/
+def r : Obj := (⟨2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x300])
+
+/-- The old value. -/
+def v : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
+
+def l : List (Nat × Obj) := [(0x200, r), (0x300, v)]
+
+def hl : List (Nat × Nat) := [(0x200, 2), (0x300, 1)]
+
+def L : List InFlight := [.stale 0x200 0x300]
+
+def V : AllocView := ⟨.ofList l, [], [(0x200, 16), (0x300, 8)]⟩
+
+/-- The call's reference, to `v`. -/
+def callV : Nat → Nat := heldOf [(0x300, 1)]
+
+def sr (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, []⟩, callV⟩
+
+theorem inv : GlobalInv V (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+theorem callV_le (q : Nat) : callV q + 0 ≤ heldOf hl q := by
+  simp only [callV, heldOf, hl, List.lookup]
+  by_cases h1 : q = 0x200
+  · subst h1; decide
+  · by_cases h2 : q = 0x300
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+/-- `r` is not exclusive, whatever references are counted as its
+holder's. -/
+example (own : Nat → Nat) : ¬ GlobalExclusive V.heap (heldOf hl) own L 0x200 :=
+  fun ⟨⟨o, ho, h1⟩, _⟩ => by cases ho; exact absurd h1 (by decide)
+
+/-- **Mid `lean_st_ref_put`, in the discipline.** -/
+theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sr rd) where
+  inv := inv
+  held_ge := callV_le
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [sr, L, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    refine .inr (Visible.not_of (P := (· = 0x200)) (fun z hz => ?_) (fun z w ow hz hw hlt => ?_) rfl)
+    · subst hz; exact ⟨show callV 0x200 + 0 = 0 by decide, fun o ho _ => by cases ho; decide⟩
+    · subst hz
+      have key : ∀ p ∈ l, p.2.2.refs.count 0x200 = 0 := by decide
+      have : ow.2.refs.count 0x200 = 0 := key (w, ow) (mem_of_lookup hw)
+      omega
+
+/-- The call state: the call holds `v`. -/
+def csr (rd : ByteReader) : CallState := ⟨V, rd, callV, [], []⟩
+
+/-- **The bridge**: what the call reads is `CallAccessible` and off the
+deletion list, with no edge premise; `r` is not read. -/
+example (rd : ByteReader) :
+    (csr rd).Reads (fun _ => False) 0x300 ∧
+      (∀ x, (csr rd).Reads (fun _ => False) x → CallAccessible (fun _ => 0) (sr rd) x) ∧
+      ¬ CallAccessible (fun _ => 0) (sr rd) 0x200 := by
+  have hroots : ∀ q, 0 < (csr rd).held q ∨ False →
+      0 < (sr rd).mine q + 0 ∨ (∃ o, (sr rd).g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ (sr rd).g.D :=
+    fun q hq => by
+      rcases hq with hq | hq
+      · exact .inl (by simpa [sr, csr] using hq)
+      · exact hq.elim
+  refine ⟨.root (.inl (show 0 < callV 0x300 by decide)),
+    fun x h => (h.callAccessible_of_discipline (discipline rd) rfl hroots).1, ?_⟩
+  rcases (discipline rd).staleSource 0x200 0x300 (show 0 < List.count _ L by decide) with hD | hn
+  · simp [sr] at hD
+  · exact fun h => hn h.visible
+
+end RefPut
+
+/-! ## A `stale` source held through a field: `lean_st_ref_put` on a ref in a structure
+
+A constructor `S` (at `0x100`), held once by another thread, has a ref
+`r` (at `0x200`) as its field; that thread, in `lean_st_ref_put(r, v')`
+(the ref borrowed), has dropped `r`'s old value `v` (at `0x300`), whose
+remaining reference the call holds, and not yet stored `v'`. `r` has an
+owning edge into it, from `S`. The state is in the discipline: `S` and
+`r` are unshared, held by neither the call nor its caller, and closed
+under owning-edge parents, so neither is `Visible`; the bridge applies,
+and neither `S` nor `r` is reached. With `S` held by the call instead,
+`r` is visible through `S`'s owning edge, and the state is outside the
+discipline (`not_discipline_parent`); likewise with `S` shared
+(`not_discipline_shared`). At a stuck single-threaded count `S` is
+unshared, and the state is in the discipline (`StuckParent`). -/
+
+namespace RefInStruct
+
+/-- `S`, at the count `rc`. -/
+def Sc (rc : Int) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [0x200] [])
+
+def S : Obj := Sc 1
+
+/-- The ref, at count 1 (its edge from `S`), its slot still `v`. -/
+def r : Obj := (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x300])
+
+def v : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
+
+/-- The heap, with `S` at the count `rc`. -/
+def lc (rc : Int) : List (Nat × Obj) := [(0x100, Sc rc), (0x200, r), (0x300, v)]
+
+def l : List (Nat × Obj) := lc 1
+
+def hl : List (Nat × Nat) := [(0x100, 1), (0x300, 1)]
+
+def L : List InFlight := [.stale 0x200 0x300]
+
+def Vc (rc : Int) : AllocView := ⟨.ofList (lc rc), [], [(0x100, 16), (0x200, 16), (0x300, 8)]⟩
+
+def V : AllocView := Vc 1
+
+theorem inv : GlobalInv V (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+/-- The call's reference, to `v`. -/
+def callV : Nat → Nat := heldOf [(0x300, 1)]
+
+def src (rc : Int) (rd : ByteReader) : RunState := ⟨⟨Vc rc, rd, heldOf hl, L, []⟩, callV⟩
+
+def sr (rd : ByteReader) : RunState := src 1 rd
+
+theorem callV_le (q : Nat) : callV q + 0 ≤ heldOf hl q := by
+  simp only [callV, heldOf, hl, List.lookup]
+  by_cases h1 : q = 0x100
+  · subst h1; decide
+  · by_cases h2 : q = 0x300
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+/-- `S` and `r` are not visible, for `S` at any unshared count: the call
+holds neither, neither is shared, and the only owning edge into them is
+`S`'s, to `r`. -/
+theorem hidden {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader) {z : Nat}
+    (hz : z = 0x100 ∨ z = 0x200) : ¬ Visible (fun _ => 0) (src rc rd) z := by
+  refine Visible.not_of (P := fun z => z = 0x100 ∨ z = 0x200) (fun z hz => ?_)
+    (fun z w ow hz hw hlt => ?_) hz
+  · rcases hz with rfl | rfl
+    · exact ⟨show callV 0x100 + 0 = 0 by decide, fun o ho _ => by cases ho; exact hu⟩
+    · exact ⟨show callV 0x200 + 0 = 0 by decide, fun o ho _ => by cases ho; decide⟩
+  · rcases hz with rfl | rfl
+    · have key : ∀ p ∈ lc rc, p.2.2.refs.count 0x100 = 0 := by
+        simp [lc, Sc, r, v, ObjBody.refs, ObjBody.fields, IsScalar]
+      have : ow.2.refs.count 0x100 = 0 := key (w, ow) (mem_of_lookup hw); omega
+    · have key : ∀ p ∈ lc rc, p.1 = 0x100 ∨ p.2.2.refs.count 0x200 = 0 := by
+        simp [lc, Sc, r, v, ObjBody.refs, ObjBody.fields, IsScalar]
+      have key' : w = 0x100 ∨ ow.2.refs.count 0x200 = 0 := key (w, ow) (mem_of_lookup hw)
+      rcases key' with e | e
+      · exact .inl e
+      · rw [e] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+
+/-- The discipline at `S`'s count `rc`, given the global invariant
+there. -/
+theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
+    (hinv : GlobalInv (Vc rc) (heldOf hl) L []) :
+    Discipline (fun _ => False) (fun _ => 0) (src rc rd) where
+  inv := hinv
+  held_ge := callV_le
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [src, L, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    exact .inr (hidden hu rd (.inr rfl))
+
+/-- **Mid `lean_st_ref_put` on a ref held through a field, in the
+discipline.** -/
+theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sr rd) :=
+  discipline_at (by decide) rd inv
+
+/-- The call state: the call holds `v`. -/
+def csr (rd : ByteReader) : CallState := ⟨V, rd, callV, [], []⟩
+
+/-- **The bridge**: what the call reads (`v`) is `CallAccessible`, with
+no edge premise; neither `S` nor `r` is reached. -/
+example (rd : ByteReader) :
+    (csr rd).Reads (fun _ => False) 0x300 ∧
+      (∀ x, (csr rd).Reads (fun _ => False) x → CallAccessible (fun _ => 0) (sr rd) x) ∧
+      ¬ CallAccessible (fun _ => 0) (sr rd) 0x100 ∧ ¬ CallAccessible (fun _ => 0) (sr rd) 0x200 := by
+  have hroots : ∀ q, 0 < (csr rd).held q ∨ False →
+      0 < (sr rd).mine q + 0 ∨ (∃ o, (sr rd).g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ (sr rd).g.D :=
+    fun q hq => by
+      rcases hq with hq | hq
+      · exact .inl (by simpa [sr, src, csr] using hq)
+      · exact hq.elim
+  exact ⟨.root (.inl (show 0 < callV 0x300 by decide)),
+    fun x h => (h.callAccessible_of_discipline (discipline rd) rfl hroots).1,
+    fun h => hidden (by decide) rd (.inl rfl) h.visible,
+    fun h => hidden (by decide) rd (.inr rfl) h.visible⟩
+
+/-- **The parent held by the call**: with the call holding `S` (and `v`),
+the state is outside the discipline: `r` is visible through `S`'s owning
+edge. -/
+theorem not_discipline_parent (rd : ByteReader) :
+    ¬ Discipline (fun _ => False) (fun _ => 0) ⟨⟨V, rd, heldOf hl, L, []⟩, heldOf hl⟩ := fun hd => by
+  rcases hd.staleSource 0x200 0x300 (show 0 < List.count _ L by decide) with hD | hn
+  · simp at hD
+  · exact hn (.edge (.root (.inl (show 0 < heldOf hl 0x100 + 0 by decide))) (o := S) rfl
+      (show List.count (InFlight.stale 0x100 0x200) L < List.count 0x200 S.2.refs by decide) trivial)
+
+/-- **A source reached from a shared object**: with `S` multi-threaded
+(count `-1`, held by another thread), `r` is visible through `S`'s
+owning edge from a shared root, and the state, one of the global
+invariant, is outside the discipline. (In the runtime it is not
+reached: `lean_mark_mt` marks `S`'s field with it, and a shared ref
+takes `lean_st_ref_put`'s atomic path, which leaves no `stale` slot.) -/
+theorem not_discipline_shared (rd : ByteReader) :
+    GlobalInv (Vc (-1)) (heldOf hl) L [] ∧
+      ¬ Discipline (fun _ => False) (fun _ => 0) (src (-1) rd) := by
+  refine ⟨⟨globalCount_of_check (by decide), fun _ h => by cases h⟩, fun hd => ?_⟩
+  rcases hd.staleSource 0x200 0x300 (show 0 < List.count _ L by decide) with hD | hn
+  · simp [src] at hD
+  · exact hn (.edge (.root (.inr ⟨⟨Sc (-1), rfl, by decide⟩, by simp [src]⟩)) (o := Sc (-1)) rfl
+      (show List.count (InFlight.stale 0x100 0x200) L < List.count 0x200 (Sc (-1)).2.refs by decide)
+      trivial)
+
+end RefInStruct
+
+/-! ## A stuck single-threaded parent
+
+`RefInStruct`'s state with `S` at `LEAN_RC_STUCK_ST`, a single-threaded
+count that overflowed and stuck: unshared, so `S` and `r` are not
+visible, and the state is in the discipline. -/
+
+namespace StuckParent
+
+open RefInStruct
+
+theorem inv : GlobalInv (Vc Layout.rcStuckSt) (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+/-- **A stuck parent, in the discipline.** -/
+theorem discipline (rd : ByteReader) :
+    Discipline (fun _ => False) (fun _ => 0) (src Layout.rcStuckSt rd) :=
+  discipline_at (by decide) rd inv
+
+end StuckParent
+
+/-! ## An owning ancestor on the deletion list
+
+A ref cycle broken by a deletion: `w` (at `0x400`) holds `S` (at
+`0x100`), which holds the ref `r` (at `0x200`), whose slot held `v` (at
+`0x300`), which held `w`. A `lean_st_ref_put(r, v')` dropped `v`, whose
+deletion freed it and dropped its last reference to `w`, which is on
+the deletion worklist, its header zeroed, its field `S` not yet
+dropped; `r`'s slot is `stale`, its target freed. The source `r` is off
+the deletion list, and its owning ancestor `w` is on it: `w` is no root
+of `Visible` (a zeroed header reads as persistent, but a shared root is
+off the deletion list), and nothing has an owning edge to it, so the
+state is in the discipline. -/
+
+namespace AncestorDeleting
+
+open RefInStruct (S r)
+
+/-- `w`, on the worklist, its header zeroed, its field `S`. -/
+def w : Obj := (⟨0, 16, 1, 0⟩, .ctor [0x100] [])
+
+def l : List (Nat × Obj) := [(0x400, w), (0x100, S), (0x200, r)]
+
+def L : List InFlight := [.stale 0x200 0x300]
+
+def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x100, 16), (0x200, 16)]⟩
+
+def sa (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [], L, [0x400]⟩, fun _ => 0⟩
+
+/-- `r` is reached from `w` through owning edges. -/
+example (rd : ByteReader) :
+    OwnedReach (sa rd).g.V.heap (sa rd).g.L (fun _ => True) (· = 0x400) 0x200 ∧ 0x400 ∈ (sa rd).g.D :=
+  ⟨.edge (y := 0x100) (o := S)
+    (.edge (y := 0x400) (o := w) (.root rfl) rfl
+      (show List.count (InFlight.stale 0x400 0x100) L < List.count 0x100 w.2.refs by decide) trivial)
+    rfl (show List.count (InFlight.stale 0x100 0x200) L < List.count 0x200 S.2.refs by decide) trivial,
+    List.mem_singleton_self _⟩
+
+/-- **An owning ancestor on the deletion list, in the discipline.** -/
+theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sa rd) where
+  inv := ⟨globalCount_of_check (l := l) (hl := []) (L := L) (D := [0x400]) (by decide), fun a h => by
+    obtain rfl : a = 0x400 := List.mem_singleton.mp h
+    exact ⟨16, List.mem_cons_self⟩⟩
+  held_ge _ := Nat.zero_le _
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [sa, L, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    refine .inr (Visible.not_of (P := (· ∈ [0x400, 0x100, 0x200])) (fun z hz => ?_)
+      (fun z w ow _ hw _ => ?_) (by decide))
+    · refine ⟨rfl, fun o ho hD => ?_⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hz
+      rcases hz with rfl | rfl | rfl
+      · exact absurd (List.mem_singleton_self _) hD
+      · cases ho; decide
+      · cases ho; decide
+    · have key : ∀ p ∈ l, p.1 ∈ [0x400, 0x100, 0x200] := by decide
+      exact key (w, ow) (mem_of_lookup hw)
+
+end AncestorDeleting
+
+/-! ## A nested drop under a `stale` source: another thread's step
+
+`lean_st_ref_put(r, v')` on a ref `r` (at `0x200`) held through the
+field of a constructor `S` (at `0x100`), its old value `v` (at `0x300`)
+holding `S` (a closure capturing it, say): the putting thread holds `S`
+once and `v` once (the reference it is dropping), `S`'s count 2 its
+reference and `v`'s edge, and `r`'s slot is `stale`. The thread's drop
+of `v` frees `v` and decrements `S`, an owning ancestor of the source
+`r`: an `OtherStep` (`r`, `S` and `v` are its, beyond the call's sight),
+after which `r`'s `stale` entry stays and the state is in the
+discipline. -/
+
+namespace NestedDrop
+
+open RefInStruct (r)
+
+/-- `S`, at count `rc`. -/
+def Sc (rc : Int) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [0x200] [])
+
+/-- The old value, holding `S`. -/
+def v : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x100] [])
+
+def l : List (Nat × Obj) := [(0x100, Sc 2), (0x200, r), (0x300, v)]
+
+def hl : List (Nat × Nat) := [(0x100, 1), (0x300, 1)]
+
+/-- The dropping invocation's reference, to `v`. -/
+def own : Nat → Nat := heldOf [(0x300, 1)]
+
+def L : List InFlight := [.stale 0x200 0x300]
+
+def V : AllocView := ⟨.ofList l, [], [(0x100, 16), (0x200, 16), (0x300, 16)]⟩
+
+theorem heap_v : V.heap 0x300 = some v := rfl
+
+theorem inv : GlobalInv V (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+def sn (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, []⟩, fun _ => 0⟩
+
+/-- `S`, `r` and `v` are not visible: the call holds none, none is shared. -/
+theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sn rd) where
+  inv := inv
+  held_ge _ := Nat.zero_le _
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [sn, L, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    refine .inr (Visible.not_of (P := (· ∈ [0x100, 0x200, 0x300])) (fun z hz => ?_)
+      (fun z w ow _ hw _ => ?_) (by decide))
+    · refine ⟨rfl, fun o ho _ => ?_⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hz
+      rcases hz with rfl | rfl | rfl <;> cases ho <;> decide
+    · have key : ∀ p ∈ l, p.1 ∈ [0x100, 0x200, 0x300] := by decide
+      exact key (w, ow) (mem_of_lookup hw)
+
+theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
+  simp only [own, heldOf, hl, List.lookup]
+  by_cases h1 : q = 0x300
+  · subst h1; decide
+  · by_cases h2 : q = 0x100
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+/-- The only object the drop of `v` can exhaust is `v`: `S` keeps its
+holder's reference. -/
+theorem exhausts_eq {c : Nat} (h : DropExhausts V.heap 0x300 c) : c = 0x300 := by
+  induction h with
+  | @mk c o n R ho hn hR _ hle ih =>
+    by_cases e : c = 0x300
+    · exact e
+    have key : ∀ p ∈ l, p.1 ≠ 0x300 → (rcKind p.2.1.rc).logical.all
+        fun n => edgesFrom V.heap [0x300] p.1 + single 0x300 p.1 < n := by decide
+    have k := key (c, o) (mem_of_lookup ho) e
+    rw [hn] at k
+    have hlt : edgesFrom V.heap [0x300] c + single 0x300 c < n := by simpa using k
+    have hle' : n ≤ edgesFrom V.heap R c + single 0x300 c := hle
+    have := edgesFrom_le_of_sub (H := V.heap) (S := [0x300]) hR (by decide)
+      (fun b hb => by simp [ih b hb]) c
+    omega
+
+theorem pre {rd : ByteReader} (hV : V.WF A rd) : DropPreGlobal A (heldOf hl) own L [] 0x300 V rd := by
+  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, hV.dropCountWords rfl,
+    hV.dropFrees fun c hc o ho => ?_⟩
+  · simp only [L, List.mem_singleton] at hx; subst hx
+    obtain rfl := exhausts_eq hc
+    exact ⟨fun _ => rfl, by simp [InFlight.src]⟩
+  · obtain rfl := exhausts_eq hc
+    rw [heap_v] at ho; cases ho
+    exact ⟨⟨16, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [v]⟩
+
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
+/-- The heap after the drop: `v` freed, `S` at count 1. -/
+def l' : List (Nat × Obj) := [(0x100, Sc 1), (0x200, r)]
+
+def H' : LeanHeap := .ofList l'
+
+theorem H'_eq {c : Nat} (h1 : c ≠ 0x100) (h2 : c ≠ 0x200) (h3 : c ≠ 0x300) :
+    H' c = V.heap c := by
+  simp only [H', V, LeanHeap.ofList, l', l, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2,
+    beq_false_of_ne h3]
+
+theorem del : Deletion V.heap 0x300 [0x300] H' where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    refine ⟨v, rfl, ?_⟩
+    simp [edgesFrom]
+    decide
+  freed := by
+    intro c hc
+    simp only [List.mem_singleton] at hc; subst hc; rfl
+  survivors := by
+    intro c o hc hcF
+    have hm := mem_of_lookup hc
+    simp only [l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨_, by decide, rfl⟩
+    · exact ⟨_, by decide, rfl⟩
+    · simp at hcF
+  absent := by
+    intro c hc
+    by_cases h1 : c = 0x100
+    · subst h1; cases hc
+    · by_cases h2 : c = 0x200
+      · subst h2; cases hc
+      · by_cases h3 : c = 0x300
+        · subst h3; cases hc
+        · rw [H'_eq h1 h2 h3, hc]
+
+/-- The bytes after the drop: `S`'s `m_rc` holds 1. -/
+def rd' (rd : ByteReader) : ByteReader := fun x =>
+  if 0x100 ≤ x ∧ x < 0x104 then (rcBytes 1)[x - 0x100]? else rd x
+
+theorem bytes (rd : ByteReader) : DeletionBytes V.blocks V.heap H' [0x300] rd (rd' rd) := by
+  have changed : ∀ c o o', V.heap c = some o → H' c = some o' → o'.1.rc ≠ o.1.rc →
+      c = 0x100 ∧ o' = Sc 1 := by
+    intro c o o' hc hc' hne
+    by_cases h1 : c = 0x100
+    · subst h1; cases hc'; exact ⟨rfl, rfl⟩
+    · by_cases h2 : c = 0x200
+      · subst h2; cases hc; cases hc'; exact absurd rfl hne
+      · by_cases h3 : c = 0x300
+        · subst h3; cases hc'
+        · rw [H'_eq h1 h2 h3, hc] at hc'; cases hc'; exact absurd rfl hne
+  refine ⟨fun x _ _ hrc => ?_, fun c o o' hc hc' hne => ?_⟩
+  · have k1 := hrc 0x100 (Sc 2) (Sc 1) rfl rfl (by decide)
+    simp only [rd']
+    split
+    · omega
+    · rfl
+  · obtain ⟨rfl, rfl⟩ := changed c o o' hc hc' hne
+    intro i hi
+    have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+    simp only [rd', show 0x100 ≤ 0x100 + i ∧ 0x100 + i < 0x104 by omega, and_self, ↓reduceIte,
+      Nat.add_sub_cancel_left]
+    exact List.getElem?_eq_getElem hi
+
+def V' : AllocView := { V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ [0x300] }
+
+theorem drop (rd : ByteReader) : DecRef 0x300 V rd (.ok (V', rd' rd)) :=
+  ⟨v, rfl, ⟨[0x300], H', del, rfl, bytes rd⟩⟩
+
+theorem skips : DropSkips V.heap H' 0x300 [] := by
+  refine .inr ⟨[0x300], del, by simp, fun c => ?_⟩
+  simp only [List.count_nil, deletionSkipped]
+  by_cases h1 : c = 0x100
+  · subst h1; decide
+  by_cases h2 : c = 0x200
+  · subst h2; decide
+  by_cases h3 : c = 0x300
+  · subst h3; decide
+  · simp [V, l, LeanHeap.ofList, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2,
+      beq_false_of_ne h3]
+
+/-- The drop, a primitive in its domain. -/
+theorem dropPrim {rd : ByteReader} (hV : V.WF A rd) :
+    Prim A (single 0x300) (fun _ => 0) (sn rd).g V' (rd' rd) (L ++ []) :=
+  .decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips
+
+theorem changed {x : Nat} (hx : H' x ≠ V.heap x) : x = 0x100 ∨ x = 0x300 := by
+  by_cases h1 : x = 0x100
+  · exact .inl h1
+  by_cases h3 : x = 0x300
+  · exact .inr h3
+  by_cases h2 : x = 0x200
+  · subst h2; exact absurd rfl hx
+  · exact absurd (H'_eq h1 h2 h3) hx
+
+/-- **The nested drop, an `OtherStep`**: the putting thread's drop of `v`
+frees `v` and decrements `S`, an owning ancestor of the `stale` source
+`r`; the state after it is in the discipline, with `r`'s entry still
+there. -/
+example {rd : ByteReader} (hV : V.WF A rd) :
+    ∃ s', OtherStep A (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd) s' ∧
+      s'.g.V.heap 0x100 ≠ (sn rd).g.V.heap 0x100 ∧ 0 < s'.g.L.count (.stale 0x200 0x300) ∧
+      Discipline (fun _ => False) (fun _ => 0) s' := by
+  obtain ⟨L', hE⟩ := (dropPrim hV).envPrim inv
+  have hmv := (drop rd).rcMove
+  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd)
+      ⟨⟨V', rd' rd, fun q => heldOf hl q + 0 - single 0x300 q, L', []⟩, fun _ => 0⟩ := by
+    refine ⟨.prim hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+      fun _ _ _ _ _ => rfl, hE.gain⟩
+    · have := own_le q
+      show single 0x300 q + 0 + 0 ≤ heldOf hl q
+      by_cases e : q = 0x300
+      · subst e; decide
+      · rw [single_ne e]; omega
+    · rcases hx with hx | hx
+      · rcases changed hx with rfl | rfl
+        · exact .inr (.root (.inl (show 0 + 0 < heldOf hl 0x100 by decide)))
+        · exact .inr (.root (.inl (show 0 + 0 < heldOf hl 0x300 by decide)))
+      · exact absurd hx (Nat.lt_irrefl 0)
+    · -- a drop stores nothing
+      cases hx0 : V.heap x with
+      | none => rw [hmv.1 x hx0 id] at hx; cases hx
+      | some o =>
+        rw [show (sn rd).g.V.heap x = V.heap x from rfl, hx0] at hy
+        rw [(hmv.2.2 x o o' hx0 hx).1] at hy
+        exact absurd hy (Nat.lt_irrefl _)
+  refine ⟨_, hstep, show H' 0x100 ≠ V.heap 0x100 by decide, ?_,
+    (hstep.discipline (discipline rd)).2.1⟩
+  rw [hE.1.ledger (R := fun _ => False) |>.stale (y := 0x200) rfl 0x300]
+  show 0 < List.count _ (L ++ [])
+  decide
+
+end NestedDrop
+
+/-! ## A compacted region loaded during a call: another thread's step
+
+In `RefInStruct`'s state (in the discipline, the ref `r` a `stale`
+source), another thread reads a compacted region (`lean_compacted_region_read`):
+a constructor `P` (at `0x400`) holding a constructor `w` (at `0x500`),
+both persistent from the start (`m_rc = 0`), with no marking, and in no
+allocation record. It is an assumed step, whose fresh objects are shared
+with references only to shared ones off the deletion list, and an
+`OtherStep`; the state after it is in the discipline. `P` and `w` are
+visible after it (a fresh shared root, and its owning edge), and the
+source `r` is not. -/
+
+namespace RegionLoad
+
+open RefInStruct (callV callV_le hl L)
+
+def P : Obj := (⟨0, 16, 1, 0⟩, .ctor [0x500] [])
+
+def w : Obj := (⟨0, 8, 0, 0⟩, .ctor [] [])
+
+theorem P_refs : P.2.refs = [0x500] := rfl
+
+theorem w_refs : w.2.refs = [] := rfl
+
+theorem P_only {z : Nat} (hz : 0 < P.2.refs.count z) : z = 0x500 :=
+  Classical.byContradiction fun e => by
+    rw [P_refs, List.count_eq_zero_of_not_mem (by simpa using e)] at hz
+    exact Nat.lt_irrefl 0 hz
+
+def l' : List (Nat × Obj) := RefInStruct.l ++ [(0x400, P), (0x500, w)]
+
+def V' : AllocView := { RefInStruct.V with heap := .ofList l' }
+
+theorem inv' : GlobalInv V' (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+def s' (rd : ByteReader) : RunState := ⟨⟨V', rd, heldOf hl, L, []⟩, callV⟩
+
+theorem heap_eq {x : Nat} (h4 : x ≠ 0x400) (h5 : x ≠ 0x500) :
+    V'.heap x = RefInStruct.V.heap x := by
+  by_cases h1 : x = 0x100
+  · subst h1; rfl
+  by_cases h2 : x = 0x200
+  · subst h2; rfl
+  by_cases h3 : x = 0x300
+  · subst h3; rfl
+  simp only [V', RefInStruct.V, RefInStruct.Vc, LeanHeap.ofList, l', RefInStruct.l,
+    RefInStruct.lc, List.cons_append, List.nil_append, List.lookup, beq_false_of_ne h1,
+    beq_false_of_ne h2, beq_false_of_ne h3, beq_false_of_ne h4, beq_false_of_ne h5]
+
+/-- What the step changes is the region's objects. -/
+theorem fresh {x : Nat} (hx : V'.heap x ≠ RefInStruct.V.heap x) : x = 0x400 ∨ x = 0x500 := by
+  by_cases h4 : x = 0x400
+  · exact .inl h4
+  by_cases h5 : x = 0x500
+  · exact .inr h5
+  exact absurd (heap_eq h4 h5) hx
+
+theorem old_none {x : Nat} (h : x = 0x400 ∨ x = 0x500) : RefInStruct.V.heap x = none := by
+  rcases h with rfl | rfl <;> rfl
+
+/-- An object the step keeps is unchanged. -/
+theorem kept {x : Nat} {o : Obj} (ho : RefInStruct.V.heap x = some o) : V'.heap x = some o := by
+  by_cases h : x = 0x400 ∨ x = 0x500
+  · rw [old_none h] at ho; cases ho
+  · rw [heap_eq (fun e => h (.inl e)) (fun e => h (.inr e)), ho]
+
+theorem apart {x : Nat} {o' : Obj} (h : x = 0x400 ∨ x = 0x500) (ho' : V'.heap x = some o') :
+    RefInStruct.V.Apart x o'.extent := by
+  refine ⟨fun a o ha => ?_, fun b hb => by simp [RefInStruct.V, RefInStruct.Vc] at hb,
+    fun b hb => ?_⟩
+  · have key : ∀ p ∈ RefInStruct.l, ∀ q ∈ [(0x400, P), (0x500, w)],
+        q.1 + q.2.extent ≤ p.1 ∨ p.1 + p.2.extent ≤ q.1 := by decide
+    rcases h with rfl | rfl <;> cases ho' <;>
+      first
+      | exact key (a, o) (mem_of_lookup ha) (0x400, P) (by simp)
+      | exact key (a, o) (mem_of_lookup ha) (0x500, w) (by simp)
+  · have key : ∀ b ∈ RefInStruct.V.blocks, ∀ q ∈ [(0x400, P), (0x500, w)],
+        q.1 + q.2.extent ≤ b.1 ∨ b.1 + b.2 ≤ q.1 := by decide
+    rcases h with rfl | rfl <;> cases ho' <;>
+      first
+      | exact key b hb (0x400, P) (by simp)
+      | exact key b hb (0x500, w) (by simp)
+
+/-- **The region's load, an `OtherStep`**, into a state of the
+discipline: `P` and `w` are visible after it, the source `r` not. -/
+example (rd : ByteReader) :
+    OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (RefInStruct.sr rd)
+      (s' rd) ∧ Discipline (fun _ => False) (fun _ => 0) (s' rd) ∧
+      Visible (fun _ => 0) (s' rd) 0x400 ∧ Visible (fun _ => 0) (s' rd) 0x500 ∧
+      ¬ Visible (fun _ => 0) (s' rd) 0x200 := by
+  have hE : EnvStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (RefInStruct.sr rd).g (s' rd).g := by
+    refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _)
+      (fun x hx => .inl (old_none (fresh hx))) rfl (fun _ => Nat.zero_le _) (fun _ => inv') rfl rfl
+      (fun x o' hx ho' => ?_) (fun x o ho => ⟨o, kept ho⟩) (fun b hb hn => absurd hb hn)
+      (fun b hb hn => absurd hb hn) (fun x o o' ho ho' => ?_) (fun b hb => hb)
+      (fun b hb => .inl hb) (fun x o' hx ho' => ?_)
+    · change V'.heap x = some o' at ho'
+      change RefInStruct.V.heap x = none at hx
+      refine apart ?_ ho'
+      refine Classical.byContradiction fun h => ?_
+      have : V'.heap x = RefInStruct.V.heap x := heap_eq (fun e => h (.inl e)) (fun e => h (.inr e))
+      rw [this] at ho'; exact absurd (hx.symm.trans ho') (by simp)
+    · change V'.heap x = some o' at ho'
+      change RefInStruct.V.heap x = some o at ho
+      rw [kept ho] at ho'; cases ho'; rfl
+    · change V'.heap x = some o' at ho'
+      change RefInStruct.V.heap x = none at hx
+      refine .inr fun z hz => ?_
+      have hx' : x = 0x400 ∨ x = 0x500 := Classical.byContradiction fun h => by
+        rw [heap_eq (fun e => h (.inl e)) (fun e => h (.inr e))] at ho'
+        exact absurd (hx.symm.trans ho') (by simp)
+      rcases hx' with rfl | rfl <;> cases ho'
+      · obtain rfl := P_only hz
+        exact ⟨w, rfl, rfl, by simp [RefInStruct.sr, RefInStruct.src]⟩
+      · rw [w_refs] at hz; exact absurd hz (Nat.lt_irrefl 0)
+  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (RefInStruct.sr rd) (s' rd) := by
+    refine ⟨hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+      fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_⟩
+    · have := callV_le q; show 0 + callV q + 0 ≤ heldOf hl q; omega
+    · rcases hx with hx | hx
+      · exact .inl (old_none (fresh hx))
+      · exact absurd hx (Nat.lt_irrefl 0)
+    · change V'.heap x = some o' at hx
+      by_cases h : x = 0x400 ∨ x = 0x500
+      · have hy0 : ((RefInStruct.V.heap x).map fun o => o.2.refs.count y).getD 0 = 0 := by
+          rw [old_none h]; rfl
+        change _ < _ at hy
+        rw [show (RefInStruct.sr rd).g.V.heap x = RefInStruct.V.heap x from rfl, hy0] at hy
+        rcases h with rfl | rfl <;> cases hx
+        · obtain rfl := P_only hy; exact .inl rfl
+        · rw [w_refs] at hy; exact absurd hy (Nat.lt_irrefl 0)
+      · rw [heap_eq (fun e => h (.inl e)) (fun e => h (.inr e))] at hx
+        rw [show (RefInStruct.sr rd).g.V.heap x = RefInStruct.V.heap x from rfl, hx] at hy
+        exact absurd hy (Nat.lt_irrefl _)
+    · exact absurd (kept ho) (by rw [← ho]; exact hne)
+    · change V'.heap x = some o' at ho'
+      rw [kept ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+  have hv : Visible (fun _ => 0) (s' rd) 0x400 := .root (.inr ⟨⟨P, rfl, rfl⟩, by simp [s']⟩)
+  have hd := (hstep.discipline (RefInStruct.discipline rd)).2.1
+  refine ⟨hstep, hd, hv, .edge hv rfl (show L.count _ < P.2.refs.count 0x500 by decide) trivial,
+    fun h => ?_⟩
+  have h0 : L.count (.stale 0x200 0x300) = 0 := hd.noStale h 0x300
+  exact absurd h0 (by decide)
+
+end RegionLoad
+
+
+/-! ## A `stale` source being deleted
+
+`GlobalInv`'s tests' `outlived`, on a view: a constructor `P₁` (at
+`0x100`) on the deletion worklist as its sole node, its header's count
+zeroed (`set_next(P₁, nullptr)`), its drop of its field done (the edge
+`stale`), the field's object freed by another thread's deletion (a
+`stale` edge may outlive its target). The state is in the discipline,
+whatever the header: the field's source is being deleted. A persistent
+root of the bridge is off the deletion list, so `P₁`, which reads as
+persistent, is no root, and nothing the call reads is on the list. -/
+
+namespace DeletingSource
+
+/-- `P₁`, its header's count zeroed by the worklist. -/
+def P₁ : Obj := (⟨0, 0, 1, 0⟩, .ctor [0x300] [])
+
+def l : List (Nat × Obj) := [(0x100, P₁)]
+
+def sd : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x100, 16)]⟩, fun _ => none, heldOf [], [.stale 0x100 0x300], [0x100]⟩,
+    fun _ => 0⟩
+
+/-- **A `stale` source being deleted, its header zeroed**: in the
+discipline. -/
+theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
+  inv := ⟨globalCount_of_check (l := l) (hl := []) (D := [0x100]) (by decide), fun a h => by
+    obtain rfl : a = 0x100 := List.mem_singleton.mp h
+    exact ⟨16, List.mem_singleton_self _⟩⟩
+  held_ge _ := Nat.zero_le _
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [sd, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    exact .inl (List.mem_singleton_self _)
+
+/-- `P₁` reads as persistent, but it is no root of `CallAccessible`, nor
+reached: a persistent root is off the deletion list, which `P₁` is not
+(the bridge's `hroots` asks the same). -/
+example : ¬ CallAccessible (fun _ => 0) sd 0x100 ∧ 0x100 ∈ sd.g.D := by
+  refine ⟨fun h => ?_, List.mem_singleton_self _⟩
+  cases h with
+  | root hr =>
+    rcases hr with hr | ⟨-, hD⟩
+    · exact absurd hr (Nat.lt_irrefl 0)
+    · exact hD (List.mem_singleton_self _)
+  | @edge y _ o _ hy hlt _ =>
+    by_cases e : y = 0x100
+    · subst e; cases hy; simp [P₁, ObjBody.refs, ObjBody.fields, IsScalar] at hlt
+    · simp [sd, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at hy
+
+/-- A call state over this heap holding nothing, with no globals: what
+it reads (nothing) is `CallAccessible` and off the deletion list. -/
+example (rd : ByteReader) {x : Nat}
+    (h : (⟨sd.g.V, rd, fun _ => 0, [], []⟩ : CallState).Reads (fun _ => False) x) :
+    CallAccessible (fun _ => 0) sd x ∧ x ∉ sd.g.D :=
+  h.callAccessible_of_discipline discipline rfl fun _ hq => by
+    rcases hq with hq | hq
+    · exact absurd hq (Nat.lt_irrefl 0)
+    · exact hq.elim
+
+end DeletingSource
+
+/-! ## A deletion beside the call's reads
+
+The worklist's node `P₁` (at `0x100`, its header zeroed) has dropped its
+field `w` (at `0x300`), whose remaining reference the call holds; the
+edge from `P₁` is `stale`. The call reads `w` and stops there: `w` has
+no fields, and `P₁`, on the deletion list, is not read. -/
+
+namespace DeletingBeside
+
+open DeletingSource (P₁)
+
+/-- The field, now the call's. -/
+def w : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
+
+def l : List (Nat × Obj) := [(0x100, P₁), (0x300, w)]
+
+def hl : List (Nat × Nat) := [(0x300, 1)]
+
+def sd : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x100, 16), (0x300, 8)]⟩, fun _ => none, heldOf hl, [.stale 0x100 0x300],
+    [0x100]⟩, heldOf hl⟩
+
+theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (D := [0x100]) (by decide), fun a h => by
+    obtain rfl : a = 0x100 := List.mem_singleton.mp h
+    exact ⟨16, List.mem_cons_self⟩⟩
+  held_ge _ := Nat.le_refl _
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [sd, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    exact .inl (List.mem_singleton_self _)
+
+/-- The call state: the call holds `w`. -/
+def csd (rd : ByteReader) : CallState := ⟨sd.g.V, rd, heldOf hl, [], []⟩
+
+/-- **The call reads `w`, and nothing on the deletion list**: by the
+bridge, every read is `CallAccessible` and off the list, so `P₁` is not
+read. -/
+example (rd : ByteReader) :
+    (csd rd).Reads (fun _ => False) 0x300 ∧ CallAccessible (fun _ => 0) sd 0x300 ∧
+      ¬ (csd rd).Reads (fun _ => False) 0x100 := by
+  have hb : ∀ {x}, (csd rd).Reads (fun _ => False) x → CallAccessible (fun _ => 0) sd x ∧ x ∉ sd.g.D :=
+    fun h => h.callAccessible_of_discipline discipline rfl fun q hq => by
+      rcases hq with hq | hq
+      · exact .inl (by simpa [sd, csd] using hq)
+      · exact hq.elim
+  have hr : (csd rd).Reads (fun _ => False) 0x300 := .root (.inl (show 0 < heldOf hl 0x300 by decide))
+  exact ⟨hr, (hb hr).1, fun h => (hb h).2 (List.mem_singleton_self _)⟩
+
+end DeletingBeside
 
 /-! ## The bridge's root premise
 
@@ -323,7 +1386,7 @@ theorem global_not_reached (rd : ByteReader) : ¬ CallAccessible (fun _ => 0) (s
   intro h
   cases h with
   | root hr =>
-    rcases hr with hr | ⟨o, ho, h0⟩
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
     · simp [sg] at hr
     · cases ho; exact absurd h0 (by decide)
   | @edge y _ o _ hy hlt _ =>
