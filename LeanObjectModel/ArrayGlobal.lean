@@ -1377,7 +1377,12 @@ its count in `m_rc`'s range, and, on the shared path, nothing `a`
 reaches has an edge to the fresh address (which
 `CopyArrayPreGlobal.afterInc` needs to keep the fresh copy out of what
 the drop touches; a `stale` edge to any other address without an object
-is allowed); both statements assume these. -/
+is allowed); both statements assume these. The relaxation serves
+the statement about other values: the argument's `Array` is read
+through a heap that encodes it (so is closed) with the same shape on
+what the argument reaches, which a `stale` edge from there to an
+address without an object rules out (as does that statement's own
+premise that no `stale` source is reachable from the argument). -/
 theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)

@@ -75,8 +75,10 @@ file, and to the definitions it lists, wait for the human
 - The lemmas about a drop's domain over the global invariant
   (`LeanObjectModel/DropGlobal.lean`), and about the frees', copies' and
   `ensure_exclusive`'s (`LeanObjectModel/GlobalDomains.lean`,
-  `LeanObjectModel/ArrayGlobal.lean`), with their hypothesis
-  `ReachClosed`.
+  `LeanObjectModel/ArrayGlobal.lean`), with their hypotheses
+  `ReachClosed` (the frees', the scalar-array and string copies' and
+  `freshThenDropGlobal`'s) and, for the array copy's shared path, that
+  nothing the argument reaches has an edge to the fresh address.
 - The global invariant's lemmas (`LeanObjectModel/GlobalInv.lean`), its
   proof device `incSkipped` (the increments a modelled `lean_inc_ref_n`
   skips), and its test checker (`Check`, `UnrefCheck`, `heldOf`,

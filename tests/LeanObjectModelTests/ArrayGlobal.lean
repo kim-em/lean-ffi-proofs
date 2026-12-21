@@ -1038,8 +1038,8 @@ def ctor₁ (rc : Int) (f : Nat) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [f] [])
 
 /-- `A₆` (`0x500`), multi-threaded at `-1`, with its element `0x800`, a
 multi-threaded constructor at `-1` whose field is a `stale` edge to
-`0x300`, where no object is (freed, say, after another thread's drop
-whose decrement it skipped). -/
+`0x300`, where no object is (freed by a completed final drop, say,
+that left this slot in place, recorded by the ledger's `stale` entry). -/
 def l₆ : List (Nat × Obj) := [(0x500, arr (-1) 0x800), (0x800, ctor₁ (-1) 0x300)]
 
 def hl₆ : List (Nat × Nat) := [(0x500, 1)]
@@ -1163,7 +1163,7 @@ def avoid₆ : RuntimeEnv := ⟨fun p _ => p ≠ 0x300⟩
 allocator, though what `A₆` reaches is not closed: the invariant holds
 after it, the `stale` entry still in the ledger, and the result is
 exclusive. -/
-example {rd' : ByteReader} {r : Nat} {V' : AllocView}
+theorem copy₆ {rd' : ByteReader} {r : Nat} {V' : AllocView}
     (hc : CopyExpandArray avoid₆ 0x500 false V₆ rd₆ (.ok (r, V', rd'))) :
     ∃ L', GlobalInv V' (fun c => heldOf hl₆ c + single r c - single 0x500 c) (L₆ ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₆ c + single r c - single 0x500 c)
@@ -1177,6 +1177,129 @@ example {rd' : ByteReader} {r : Nat} {V' : AllocView}
     (fun c o hc => (heap₆ c o hc).1) (fun c o hc => (heap₆ c o hc).2)
     (fun _ _ _ => avoids₆ hr₀ hf.2.1) hc
   exact ⟨L', hG, hx⟩
+
+/-! ## A run of the shared copy from `rd₆` -/
+
+/-- The copy of `A₆`: its header and element in a fresh array at
+`0xa00`. -/
+def o₆ : Obj := copyArrayObj (arr (-1) 0x800).1 (expandCap 1 false) [0x800]
+
+/-- The bytes after the copy is written: the copy at `0xa00`, `rd₆`
+elsewhere. -/
+def rd₆₁ : ByteReader := fun x =>
+  if 0xa00 ≤ x ∧ x < 0xa20 then readerOf [(0xa00, o₆)] x else rd₆ x
+
+/-- The view after the element's increment (`-1` to `-2`). -/
+def incHeap₆ : LeanHeap := fun c =>
+  ((V₆.addObj 0xa00 o₆).heap c).map fun o => ({ o.1 with rc := incIter o.1.rc ([0x800].count c) }, o.2)
+
+def V₆₂ : AllocView := { (V₆.addObj 0xa00 o₆) with heap := incHeap₆ }
+
+/-- The bytes after the increment: the element's `m_rc` holds `-2`. -/
+def rd₆₂ : ByteReader := fun x =>
+  if 0x800 ≤ x ∧ x < 0x804 then (rcBytes (-2))[x - 0x800]? else rd₆₁ x
+
+theorem V₆₂_heap_e : V₆₂.heap 0x800 = some ({ (ctor₁ (-1) 0x300).1 with rc := -2 }, (ctor₁ (-1) 0x300).2) := rfl
+
+theorem V₆₂_heap_A : V₆₂.heap 0x500 = some (arr (-1) 0x800) := rfl
+
+theorem inc₆ : IncEach (ObjBody.array 1 [0x800]).refs (V₆.addObj 0xa00 o₆) rd₆₁ V₆₂ rd₆₂ := by
+  have hrefs : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
+  rw [hrefs]
+  refine ⟨rfl, fun x hx => ?_, fun c o hc hne => ?_⟩
+  · have k := hx 0x800 (ctor₁ (-1) 0x300) rfl (by decide)
+    simp only [rd₆₂]; split
+    · omega
+    · rfl
+  · by_cases h : c = 0x800
+    · subst h
+      have e : (V₆.addObj 0xa00 o₆).heap 0x800 = some (ctor₁ (-1) 0x300) := rfl
+      rw [e] at hc; cases hc; decide
+    · simp only [List.count_singleton, beq_iff_eq, Ne.symm h, ite_false, incIter] at hne
+      exact absurd rfl hne
+
+/-- The heap after the drop of `A₆`: `A₆` freed, the element back at `-1`. -/
+def H₆' : LeanHeap := fun c =>
+  if c = 0x500 then none else if c = 0x800 then some (ctor₁ (-1) 0x300) else V₆₂.heap c
+
+theorem del₆ : Deletion V₆₂.heap 0x500 [0x500] H₆' where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    refine ⟨_, V₆₂_heap_A, ?_⟩
+    simp [edgesFrom]
+    decide
+  freed := by
+    intro c hc
+    simp only [List.mem_singleton] at hc; subst hc; rfl
+  survivors := by
+    intro c o hc hcF
+    have hc5 : c ≠ 0x500 := fun e => hcF (by simp [e])
+    by_cases h8 : c = 0x800
+    · subst h8; rw [V₆₂_heap_e] at hc; cases hc; exact ⟨-1, by decide, rfl⟩
+    · have he : edgesFrom V₆₂.heap [0x500] c = 0 := by
+        simp [edgesFrom, V₆₂_heap_A, arr, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm h8]
+      exact ⟨o.1.rc, by rw [he]; rfl, by simp [H₆', hc5, h8, hc]⟩
+  absent := by
+    intro c hc
+    simp only [H₆']
+    split
+    · rfl
+    · split
+      · next h8 => subst h8; rw [V₆₂_heap_e] at hc; cases hc
+      · exact hc
+
+/-- The bytes after the drop: the element's `m_rc` holds `-1` again. -/
+def rd₆' : ByteReader := fun x =>
+  if 0x800 ≤ x ∧ x < 0x804 then (rcBytes (-1))[x - 0x800]? else rd₆₂ x
+
+/-- The view after the drop. -/
+def V₆' : AllocView := { V₆₂ with heap := H₆', blocks := V₆₂.blocks.filter fun b => b.1 ∉ [0x500] }
+
+theorem bytes₆ : DeletionBytes V₆₂.blocks V₆₂.heap H₆' [0x500] rd₆₂ rd₆' := by
+  have changed : ∀ c o o', V₆₂.heap c = some o → H₆' c = some o' → o'.1.rc ≠ o.1.rc →
+      c = 0x800 ∧ o' = ctor₁ (-1) 0x300 := by
+    intro c o o' hc hc' hne
+    by_cases h5 : c = 0x500
+    · subst h5; cases hc'
+    · by_cases h8 : c = 0x800
+      · subst h8; cases hc'; exact ⟨rfl, rfl⟩
+      · simp only [H₆', h5, h8, ite_false] at hc'; rw [hc] at hc'; cases hc'; exact absurd rfl hne
+  refine ⟨fun x _ _ hrc => ?_, fun c o o' hc hc' hne => ?_⟩
+  · have k := hrc 0x800 _ (ctor₁ (-1) 0x300) V₆₂_heap_e rfl (by decide)
+    simp only [rd₆']; split
+    · omega
+    · rfl
+  · obtain ⟨rfl, rfl⟩ := changed c o o' hc hc' hne
+    decide
+
+/-- A run of the shared path in the model, from `rd₆` (what the source reaches not
+closed): the copy written into a fresh block at `0xa00`,
+the element incremented, then `A₆` dropped, which frees `A₆` and takes
+the element back to `-1`. -/
+theorem run₆ : CopyExpandArray avoid₆ 0x500 false V₆ rd₆ (.ok (0xa00, V₆', rd₆')) := by
+  refine ⟨(arr (-1) 0x800).1, 1, [0x800], rfl, ?_⟩
+  refine ⟨⟨by decide, show (0xa00 : Nat) ≠ 0x300 by decide, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
+    fun b hb => ?_⟩, rd₆₁, fun x hx => ?_, by decide, ?_⟩
+  · have hm := mem_of_lookup hc
+    simp only [l₆, List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with e | e <;> cases e <;> decide
+  · simp only [V₆, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl <;> decide
+  · have hx' : ¬ (0xa00 ≤ x ∧ x < 0xa20) := by
+      have : (copyArrayObj (arr (-1) 0x800).1 (expandCap 1 false) [0x800]).extent = 32 := by decide
+      rw [this] at hx; omega
+    simp only [rd₆₁, hx', ite_false]
+  · exact ⟨V₆₂, rd₆₂, inc₆, _, V₆₂_heap_A, [0x500], H₆', del₆, rfl, bytes₆⟩
+
+/-- and the whole-step fact for it. -/
+example : ∃ L', GlobalInv V₆' (fun c => heldOf hl₆ c + single 0xa00 c - single 0x500 c) (L₆ ++ L') [] ∧
+      GlobalExclusive V₆'.heap (fun c => heldOf hl₆ c + single 0xa00 c - single 0x500 c)
+        (fun c => heldOf hl₆ c + single 0xa00 c - single 0x500 c) (L₆ ++ L') 0xa00 :=
+  copy₆ run₆
 
 /-! ## The value statements from the footprint alone generalize those from a consistent view
 
