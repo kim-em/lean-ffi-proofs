@@ -1,0 +1,543 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.RelySteps
+
+/-!
+# The safe-publication premise of a run, derived up to visibility (milestone 5)
+
+`GRun.valueAt` (`RelySteps.lean`) reads a protected value at the end of
+a call's run through a reader given with its publication premise,
+`SafelyPublished A s'.g.V.heap w rd`. That premise has two parts
+(`RelyRC.lean`, `safelyPublished_iff_readerAgrees`): a structural one,
+that the heap cut down to `w`'s footprint is encoded at all, and a
+visibility one, that the reading thread's reader agrees with that
+encoding along the cut-down heap's stable footprint
+(`ReaderAgrees (s'.g.V.heap.footOf w) w rd rd'`). This file derives
+the structural part in the run's own bytes `s'.g.rd`, so that only the
+visibility part, the memory model's, remains.
+
+**The run's bytes stay laid out, off the deletion list and what the call
+may not see.** The global heap need not be closed (a `stale` slot may
+outlive its target, `Laid.lean`), so the invariant on the bytes is
+`AllocView.WF` without the closure; and two kinds of object need not be
+encoded at all. One on the deletion list (`GState.D`): the deletion
+worklist links its nodes through their headers (`set_next`,
+`object.cpp`, writes the next node over `m_rc` and `m_cs_sz`, zeroing
+both for the last), so a node queued and not yet popped holds no header
+any reader encodes (its `m_cs_sz` is no longer its size, which `Obj.WF`
+asks). And one the call may not see (not `Visible`): another thread's
+private object, which its compiled code may be midway through updating
+by several stores (`lean_string_push`, lean.h:1642-1663, overwrites the
+old NUL terminator before it updates `m_size`). The invariant,
+`RunState.Laid`, is `AllocView.LaidOff` with these as its exceptions:
+every visible object encoded at its address, every object at an object
+address and apart from the others, the blocks and pending blocks as
+`AllocView.WF` has them. Every modelled step keeps it. A primitive, a
+marking and a slot write keep the layout off any exceptions (`Prim.laid`,
+from `Laid.lean`'s lemmas; `EnvMark.laid`, from its domain, which has
+every object it reads encoded, the run's layout supplying all but the
+marked ones, `RunState.Laid.markTested`; `EnvStep.write`'s byte premises: it
+writes only the object's storage, which encodes the new slots), and so
+off the exceptions present before the step that it does not mark; what
+is visible after a step is fresh, was visible before it or is marked by
+it (`OwnStep.visible_back`, `OtherStep.visible_back`). An assumed step
+keeps the layout off what the call's and the caller's references do not
+see by its trusted premise (`EnvStep.assumed`, as its global invariant
+is). No step changes the deletion list. So a run from a laid-out state
+of the discipline ends in one (`GRun.laid`). The deletion-only layout,
+`GState.Laid`, implies it (`GState.Laid.runLaid`), but a state with
+another thread's private object mid-update is not of that form.
+
+**Closure: no dangling slot in the footprint.** `Footprint` follows
+every physical slot, `stale` ones included, and one slot to a freed
+address breaks the cut-down heap's encoding: given a layout off some
+exceptions, the cut-down heap of a footprint off them is encoded
+exactly when no slot of an object of the footprint dangles
+(`LeanHeap.LaidOff.footOf_encodes_iff`). Under the discipline both hold
+of the footprint of an object the call may see (`Visible`, which
+includes what the call reaches, `CallAccessible.visible`, and an object
+the caller holds a reference to): a visible object is off the deletion
+list and, by the discipline's `staleSource`, no `stale` source
+(`Discipline.noStale`), so each of its slots is an owning edge, to a
+visible, allocated object off the deletion list
+(`Discipline.footprint_visible`, `Visible.live`). A footprint that is
+not visible (a `stale` source's, another thread's object mid
+`lean_ctor_release`) may dangle or be mid-update, and its cut-down heap
+need not encode; a protected footprint is asked to be of an object
+visible at the end (one the call or its caller holds, or a field
+borrowed from one, `GRun.valueAt_run_held` for the first), since the
+discipline does not make every object of `Q` visible.
+
+**What is derived.** `GRun.footEncodes`, `GRun.safelyPublished_run`:
+from the discipline and the layout at entry (`RunState.Laid`), the
+run's bytes at the end encode the cut-down heap of the footprint of an
+object visible at the end, so `SafelyPublished` holds of `s'.g.rd`
+itself; `GRun.safelyPublished_visible`, `GRun.safelyPublished_reach`:
+likewise, for what is visible, or reached, at the end.
+`GRun.valueAt_run`: a protected value visible at the end read through the
+run's own bytes, with no publication premise. `GRun.valueAt_agrees`:
+read through the reading thread's reader, given only `ReaderAgrees`
+with the run's bytes, along the cut-down heap's stable footprint, which
+in a laid heap is the whole heap's (`GRun.readerAgrees_footOf_iff`).
+
+**The boundary.** `ReaderAgrees` is what remains: that the reading
+thread's reader holds, at each byte of the stable footprint, what the
+run's sequentially consistent bytes hold. It is exactly what a
+happens-before edge from each object's initialisation, and from each
+ownership handoff, to the call gives under the C memory model, and is
+discharged there (kim-em/lean-c-ffi-proofs, `lean-verified-c-compiler`'s
+milestone 10), not here; so is the refinement of a compiled call's
+execution by a `GRun` (`RelySteps.lean`'s boundary).
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+variable {A : AddrProfile}
+
+/-! ## The run's bytes stay laid out -/
+
+/-- **The deletion-only layout of a global state** (trusted,
+docs/TRUST.md): the bytes lay out the view off the deletion list
+(`AllocView.LaidOff` with the exceptions `s.D`). Every object off the
+list is encoded at its address; an object on it is only at an object
+address, apart from the others, its bytes unconstrained: the deletion
+worklist has written its link over the node's header (`set_next`,
+object.cpp:329-332, writes `m_rc` and `m_cs_sz`), so a queued node's
+header encodes nothing. The blocks and pending blocks are as
+`AllocView.WF` has them. A state in which another thread is midway
+through a multi-store update of an object of its own is not of this
+form (that object's bytes encode neither its old value nor its new
+one); the layout a run keeps, which admits it, is `RunState.Laid`. -/
+def GState.Laid (A : AddrProfile) (s : GState) : Prop := s.V.LaidOff A (· ∈ s.D) s.rd
+
+/-- A state whose bytes lay out the whole view is laid out. -/
+theorem GState.Laid.of_laid {s : GState} (h : s.V.Laid A s.rd) : s.Laid A := h.laidOff
+
+/-- **The layout of a run's state** (trusted, docs/TRUST.md): the bytes
+lay out the view off the deletion list and off what the call may not
+see (`AllocView.LaidOff` with the exceptions `a ∈ s.g.D ∨ ¬ Visible hf
+s a`). Every object the call may see is encoded at its address (a
+visible object is off the list, `Visible.live`). Two kinds of object
+need not be:
+- one on the deletion list, as in `GState.Laid`: the worklist has
+  written its link over the node's header (`set_next`,
+  object.cpp:329-332);
+- one the call may not see (not reached by owning edges from the
+  call's or its caller's references, nor from a shared object off the
+  list): another thread's private object, whose compiled code may be
+  midway through a multi-store update of it. `lean_string_push`
+  (lean.h:1642-1663) writes the new character over the old NUL
+  terminator, then the new NUL, then `m_size`: between the stores, the
+  string's bytes encode no string of the model. Nothing the call reads
+  depends on such an object's bytes, and the other thread completes its
+  update before the object is shared or handed over (a handoff is a
+  release of the thread's reference, after its stores).
+Every object, encoded or not, is at an object address and apart from
+the others; the blocks and pending blocks are as `AllocView.WF` has
+them. -/
+def RunState.Laid (A : AddrProfile) (hf : Nat → Nat) (s : RunState) : Prop :=
+  s.g.V.LaidOff A (fun a => a ∈ s.g.D ∨ ¬ Visible hf s a) s.g.rd
+
+/-- A state whose bytes lay out the whole view is laid out. -/
+theorem RunState.Laid.of_laid {hf : Nat → Nat} {s : RunState} (h : s.g.V.Laid A s.g.rd) :
+    s.Laid A hf := h.laidOff
+
+/-- A state laid out off its deletion list is laid out. -/
+theorem GState.Laid.runLaid {hf : Nat → Nat} {s : RunState} (h : s.g.Laid A) : s.Laid A hf :=
+  h.mono fun _ h => .inl h
+
+/-- Every primitive keeps the layout, by its contract, whatever the
+exceptions. -/
+theorem Prim.laid {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : AllocView}
+    {rd' : ByteReader} {L' : List InFlight} (h : Prim A c p s V' rd' L')
+    (hV : s.V.LaidOff A X s.rd) : V'.LaidOff A X rd' := by
+  cases h with
+  | incRefN _ _ _ _ _ _ hi => exact hV.incRefN hi
+  | decRefLive _ _ _ _ hd => exact hV.decRefLive hd
+  | decRef _ hd _ _ => exact hV.drop hd
+  | decRefCold _ hroot hd _ _ => exact hV.decRefCold hroot hd
+  | freeObject _ _ hf => exact hV.freeObject hf
+  | miFree _ _ hf => exact hV.miFree hf
+  | copySarray _ _ hc _ _ => exact hV.copySarray hc
+  | copyString _ _ hc _ _ => exact hV.copyString hc
+  | copyArray _ _ _ hc _ _ _ => exact hV.copyExpandArray hc
+  | sarrayEnsure _ _ he _ _ _ => exact hV.sarrayEnsure he
+  | stringEnsure _ _ he _ _ _ => exact hV.stringEnsure he
+  | arrayEnsure _ _ _ he _ _ _ => exact hV.arrayEnsure he
+
+/-- A marking keeps the layout, whatever the exceptions: it writes only
+the counts of objects it marks, which its domain has encoded. -/
+theorem EnvMark.laid {X : Nat → Prop} {M : List Nat} {s : GState} {V' : AllocView}
+    {rd' : ByteReader} {L' : List InFlight} (h : EnvMark A M s V' rd' L')
+    (hV : s.V.LaidOff A X s.rd) : V'.LaidOff A X rd' := by
+  cases h with
+  | markMt _ _ _ _ _ hm => exact hV.markMt hm
+  | markPersistent _ _ _ _ hm => exact hV.markPersistent hm
+
+/-- **A run's layout supplies a marking's domain but for what it
+marks.** In a state laid out off its deletion list and what the call
+may not see, a marking whose marked objects are encoded (the marking
+thread's own unshared objects, which it is not midway through updating)
+reads only encoded objects (`EnvMark`'s domain): an object the walk
+tests and does not mark is the root or a child of a marked object whose
+count the walk skips, so shared (`isUnshared` false; for
+`lean_mark_persistent`, a persistent count), and off the deletion list
+by the quiescence premise (`MarkQuiet`: the walk reads no node of the
+deletion list, whose header the worklist has overwritten; a thread
+marks only what it holds, which is off the list), so visible. -/
+theorem RunState.Laid.markTested {hf : Nat → Nat} {s : RunState} {P : Int → Bool} {w : Nat}
+    {M : List Nat} (hV : s.Laid A hf) (hP : ∀ rc, P rc = false → isUnshared rc = false)
+    (hM : MarkSet P s.g.V.heap w M) (hq : MarkQuiet s.g.V.heap s.g.D w M)
+    (hown : ∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o) :
+    s.g.V.LaidOff A (¬ MarkTested s.g.V.heap w M ·) s.g.rd := by
+  refine ⟨⟨fun a o ho hX => ?_, hV.1.2⟩, hV.2⟩
+  have hT : MarkTested s.g.V.heap w M a := Classical.byContradiction hX
+  by_cases haM : a ∈ M
+  · exact hown a haM o ho
+  have hP' : P o.1.rc = true → a ∈ M := fun e => by
+    rcases hT with rfl | h | ⟨m, hm, om, hom, hb⟩
+    · exact hM.root o ho e
+    · exact h
+    · exact hM.closed m hm om hom a hb o ho e
+  have hsh : isUnshared o.1.rc = false := hP _ (by
+    cases e : P o.1.rc
+    · rfl
+    · exact absurd (hP' e) haM)
+  have hD : a ∉ s.g.D := by
+    rcases hT with rfl | h | ⟨m, hm, om, hom, hb⟩
+    · have h8 := (hV.1.ok ho).1.2.1
+      exact (hq.1 (by simp only [IsScalar]; omega)).2
+    · exact absurd h haM
+    · exact ((hq.2 m hm).2 om hom a hb).2
+  exact hV.1.objAt ho fun h => h.elim hD fun hv => hv (.root (.inr ⟨⟨o, ho, hsh⟩, hD⟩))
+
+/-- `lean_mark_persistent` skips a persistent count, which is shared. -/
+theorem hasRc_skip : ∀ rc, hasRc rc = false → isUnshared rc = false := fun rc h => by
+  simp only [hasRc, bne_eq_false_iff_eq] at h; subst h; decide
+
+/-- A slot write keeps the object's extent. -/
+theorem SlotWrite.extent {h : ObjHdr} {b b' : ObjBody} (hs : SlotWrite b b') :
+    Obj.extent (h, b') = Obj.extent (h, b) := by
+  cases hs <;> rfl
+
+/-- Replacing the body of the object at `x` by one of the same extent,
+writing only `x`'s storage, keeps the layout when the new object is
+encoded. -/
+theorem AllocView.LaidOff.slotWrite {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {x : Nat} {o : Obj} {b : ObjBody} (hV : V.LaidOff A X rd) (hx : V.heap x = some o)
+    (he : Obj.extent (o.1, b) = o.extent)
+    (hw : WritesOnly rd rd' x o.extent) (ho : ObjAt A rd x o → ObjAt A rd' x (o.1, b)) :
+    ({ V with heap := V.heap.set x (o.1, b) } : AllocView).LaidOff A X rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
+  have hox := hE.ok hx
+  have hset : ∀ c oc, (V.heap.set x (o.1, b)) c = some oc →
+      (c = x ∧ oc = (o.1, b)) ∨ (c ≠ x ∧ V.heap c = some oc) := fun c oc h => by
+    simp only [LeanHeap.set] at h; split at h
+    · cases h; exact .inl ⟨by assumption, rfl⟩
+    · exact .inr ⟨by assumption, h⟩
+  have hext : ∀ c oc, (V.heap.set x (o.1, b)) c = some oc →
+      ∃ o₀, V.heap c = some o₀ ∧ oc.extent = o₀.extent := fun c oc h => by
+    rcases hset c oc h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · exact ⟨o, hx, he⟩
+    · exact ⟨oc, h, rfl⟩
+  refine ⟨⟨fun c oc h hX => ?_, fun c oc h => ?_, fun c d oc od hc hd hne => ?_⟩, hnd,
+    fun q hq => ?_, hbnd,
+    fun bk hbk => (hblive bk hbk).of_sub (fun o' h => ?_) (fun c o' h => hext c o' h)
+      (fun _ h => h), hW.of_agree hw (by have := hox.1.2.2; omega)⟩
+  · rcases hset c oc h with ⟨rfl, rfl⟩ | ⟨hcx, h⟩
+    · exact ho (hE.objAt hx hX)
+    · refine (hE.objAt h hX).frame fun y h1 h2 => hw y ?_
+      rcases hE.2.2 x c o oc hx h (Ne.symm hcx) with h3 | h3 <;> omega
+  · obtain ⟨oc₀, hc₀, hec⟩ := hext c oc h
+    rw [hec]; exact hE.ok hc₀
+  · obtain ⟨oc₀, hc₀, hec⟩ := hext c oc hc
+    obtain ⟨od₀, hd₀, hed⟩ := hext d od hd
+    rw [hec, hed]; exact hE.2.2 c d oc₀ od₀ hc₀ hd₀ hne
+  · obtain ⟨h0, hok, hqH, hqP⟩ := hb q hq
+    refine ⟨h0, hok, fun c oc hc => ?_, hqP⟩
+    obtain ⟨oc₀, hc₀, hec⟩ := hext c oc hc
+    rw [hec]; exact hqH c oc₀ hc₀
+  · by_cases e : bk.1 = x
+    · rw [e] at h ⊢; rw [hx] at h; cases h
+      exact ⟨(o.1, b), by simp [LeanHeap.set], he⟩
+    · exact ⟨o', by simp [LeanHeap.set, e, h], rfl⟩
+
+/-- **Every other thread's step keeps the layout**, whatever the
+exceptions, but an assumed step: a primitive and a marking by their
+contracts, a slot write by its byte premises. An assumed step keeps the
+layout off the deletion list and what references among the other
+threads' do not see, by its premise. -/
+theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') :
+    (∀ X : Nat → Prop, s.V.LaidOff A X s.rd → s'.V.LaidOff A X s'.rd) ∨
+      ∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
+        s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
+        s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd := by
+  cases h with
+  | prim h => exact .inl fun _ hV => h.1.laid hV
+  | mark hm _ _ _ _ => exact .inl fun _ hV => hm.laid hV
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
+  | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ hw ho =>
+    exact .inl fun _ hV => by rw [hV']; exact hV.slotWrite hx (SlotWrite.extent hsw) hw ho
+
+/-- **The call's own steps keep the run's layout**: a primitive keeps
+the layout off the exceptions restricted to the objects present before
+it, and what the call may see after it is fresh or was visible before
+(`OwnStep.visible_back`). -/
+theorem OwnStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+    s'.Laid A hf := by
+  have hD := h.1.2.2.1
+  refine (h.1.1.laid hV.present).mono_on fun a _ hX =>
+    (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
+  rw [hD]
+  rcases h.visible_back hd hv with ⟨-, hv0⟩ | ⟨h0, -⟩
+  · exact hX.1.resolve_right (not_not_intro hv0)
+  · simp [h0] at hX
+
+/-- **Other threads' steps keep the run's layout.** What the call may
+see after the step was present and visible before it, or marked by it,
+or is fresh (`OtherStep.visible_back`); a marked object is encoded
+before the step (`EnvStep.shares`), so the layout before it holds off
+the exceptions restricted to present, unmarked objects, and a step
+keeps that. An assumed step keeps the layout off what the call's and
+the caller's references do not see, by its premise: they are among the
+references its own consumed ones leave (`OtherStep`). -/
+theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+    s'.Laid A hf := by
+  obtain ⟨M, -, hvb, hMo⟩ := h.visible_back hd
+  have hD := h.1.deleting
+  have hm : s'.mine = s.mine := h.2.2.2.1
+  rcases h.1.laidOff with hl | hl
+  · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
+      ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
+    refine (hl _ (hV.present.inter hM)).mono_on fun a _ hX =>
+      (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
+    rw [hD]
+    rcases hvb a hv with ⟨-, hv0 | haM⟩ | ⟨h0, -⟩
+    · exact hX.1.1.resolve_right (not_not_intro hv0)
+    · exact absurd haM hX.2
+    · simp [h0] at hX
+  · have h' := hl (fun r => s.mine r + hf r) (fun q => by have := h.2.1 q; omega) hV
+    show s'.g.V.LaidOff A (fun a => a ∈ s'.g.D ∨ ¬ s'.g.Sees (fun r => s'.mine r + hf r) a) s'.g.rd
+    rw [hm]; exact h'
+
+/-- **A run keeps the layout of its bytes**: from a state of the
+discipline laid out off its deletion list and what the call may not
+see, the run's bytes at the end lay out its heap off its deletion list
+and what the call may not see there. -/
+theorem GRun.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (hV : s.Laid A hf) : s'.Laid A hf := by
+  induction h with
+  | done => exact hV
+  | own hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
+
+/-! ## Closure of a footprint -/
+
+/-- **The structural part, exactly**: in bytes that lay out `H`, the
+heap cut down to `p`'s footprint is encoded if and only if no slot of an
+object of the footprint dangles (every reference of it is to an object
+of `H`). -/
+theorem LeanHeap.LaidOut.footOf_encodes_iff {H : LeanHeap} {rd : ByteReader} {p : Nat}
+    (hL : H.LaidOut A rd) :
+    Encodes A (H.footOf p) rd ↔
+      ∀ y o, Footprint H p y → H y = some o → ∀ r ∈ o.2.refs, H.Live r := by
+  have hlive : ∀ r, Footprint H p r → ((H.footOf p).Live r ↔ H.Live r) := fun r hr => by
+    simp only [LeanHeap.Live, LeanHeap.footOf, hr, ite_true]
+  constructor
+  · intro hE y o hy ho r hr
+    have hy' : H.footOf p y = some o := by simp only [LeanHeap.footOf, hy, ite_true]; exact ho
+    exact (hlive r (.edge hy ho hr)).mp (hE.2.1 y o hy' r hr)
+  · intro hcl
+    refine ⟨fun a o h => hL.objAt (LeanHeap.footOf_some h).2, fun y o h r hr => ?_,
+      fun a b oa ob ha hb hne => hL.2 a b oa ob (LeanHeap.footOf_some ha).2
+        (LeanHeap.footOf_some hb).2 hne⟩
+    obtain ⟨hy, hy'⟩ := LeanHeap.footOf_some h
+    exact (hlive r (.edge hy hy' hr)).mpr (hcl y o hy hy' r hr)
+
+/-- **The structural part, off the exceptions**: in bytes that lay out
+`H` off `X`, the heap cut down to a footprint off `X` is encoded if and
+only if no slot of an object of the footprint dangles. -/
+theorem LeanHeap.LaidOff.footOf_encodes_iff {X : Nat → Prop} {H : LeanHeap} {rd : ByteReader}
+    {p : Nat} (hL : H.LaidOff A X rd) (hX : ∀ y, Footprint H p y → ¬ X y) :
+    Encodes A (H.footOf p) rd ↔
+      ∀ y o, Footprint H p y → H y = some o → ∀ r ∈ o.2.refs, H.Live r := by
+  have hL' : (H.footOf p).LaidOut A rd :=
+    ⟨fun a o h => hL.objAt (LeanHeap.footOf_some h).2 (hX a (LeanHeap.footOf_some h).1),
+      fun a b oa ob ha hb hne => hL.2.2 a b oa ob (LeanHeap.footOf_some ha).2
+        (LeanHeap.footOf_some hb).2 hne⟩
+  have hlive : ∀ r, Footprint H p r → ((H.footOf p).Live r ↔ H.Live r) := fun r hr => by
+    simp only [LeanHeap.Live, LeanHeap.footOf, hr, ite_true]
+  constructor
+  · intro hE y o hy ho r hr
+    have hy' : H.footOf p y = some o := by simp only [LeanHeap.footOf, hy, ite_true]; exact ho
+    exact (hlive r (.edge hy ho hr)).mp (hE.2.1 y o hy' r hr)
+  · intro hcl
+    refine hL'.encodes fun y o h r hr => ?_
+    obtain ⟨hy, hy'⟩ := LeanHeap.footOf_some h
+    exact (hlive r (.edge hy hy' hr)).mpr (hcl y o hy hy' r hr)
+
+section Discipline
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+
+/-- Under the discipline, what is physically reachable from a visible
+object is visible: a visible object is no `stale` source
+(`Discipline.noStale`), so each of its slots is an owning edge. -/
+theorem Discipline.footprint_visible (hd : Discipline Q hf s) {w : Nat} (hw : Visible hf s w)
+    {y : Nat} (hy : Footprint s.g.V.heap w y) : Visible hf s y := by
+  induction hy with
+  | root h => rw [h.1]; exact hw
+  | @edge a b o _ ho hb ih =>
+    exact .edge ih ho (by rw [hd.noStale ih b]; exact List.count_pos_iff.mpr hb) trivial
+
+/-- A footprint is of an address that is not a tagged scalar. -/
+theorem Footprint.nonscalar {H : LeanHeap} {w y : Nat} (h : Footprint H w y) : ¬ IsScalar w := by
+  induction h with
+  | root h => obtain ⟨rfl, h⟩ := h; exact h
+  | edge _ _ _ ih => exact ih
+
+/-- At a state of the discipline laid out off its deletion list and what
+the call may not see, the heap cut down to the footprint of a visible
+object (or of a scalar, whose footprint is empty) is encoded in its
+bytes: what the footprint reaches is visible (so off the deletion list,
+`Visible.live`). -/
+theorem Discipline.footEncodes_visible (hd : Discipline Q hf s) (hV : s.Laid A hf)
+    {w : Nat} (hw : ¬ IsScalar w → Visible hf s w) : Encodes A (s.g.V.heap.footOf w) s.g.rd := by
+  have hv : ∀ y, Footprint s.g.V.heap w y → Visible hf s y := fun _ hy =>
+    hd.footprint_visible (hw hy.nonscalar) hy
+  exact (hV.1.footOf_encodes_iff fun y hy hX =>
+      hX.elim (Visible.live hd.inv.1 hd.held_ge (hv y hy)).2 (· (hv y hy))).mpr
+    fun _ _ hy ho _ hr => (Visible.live hd.inv.1 hd.held_ge (hv _ (.edge hy ho hr))).1
+
+end Discipline
+
+/-- What a heap with the same shapes along `w`'s footprint reaches from
+`w`, the first reaches. -/
+theorem Footprint.back_of_shapes {H H' : LeanHeap} {w a : Nat}
+    (hag : ∀ a, Footprint H w a → SameShape H H' a) (h : Footprint H' w a) : Footprint H w a := by
+  induction h with
+  | root h => exact Reachable.root h
+  | @edge a b o _ ho hb ih =>
+    obtain ⟨hd, bd⟩ := o
+    obtain ⟨hd', ho', -, -⟩ := SameShape.some (H := H') (H' := H) (hag a ih).symm ho
+    exact Reachable.edge ih ho' hb
+
+/-! ## A run's safe publication -/
+
+section Run
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
+
+/-- A footprint protected at the run's entry is protected at its end:
+the run is a `Rely` step on `Q`, which keeps the shapes along it. -/
+theorem GRun.footprint_protected (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) {w : Nat} (hQ : ∀ a, Footprint s.g.V.heap w a → Q a) :
+    ∀ a, Footprint s'.g.V.heap w a → Q a := by
+  have hr := (h.call hd).2.2.2.2
+  exact fun a ha => hQ a (Footprint.back_of_shapes (fun b hb => (hr b (hQ b hb)).1) ha)
+
+/-- **The structural part, derived**: from the discipline and the
+layout at entry, the run's own bytes at the end encode the heap cut down
+to the footprint of an object the call may see at the end (`Visible`:
+one the call or its caller holds, or one reached from such through
+owning edges, a borrowed field included), unless it is a scalar: what
+its footprint reaches is visible. -/
+theorem GRun.footEncodes (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : ¬ IsScalar w → Visible hf s' w) :
+    Encodes A (s'.g.V.heap.footOf w) s'.g.rd :=
+  (h.call hd).1.footEncodes_visible (h.laid hd hV) hw
+
+/-- An object the caller holds a reference to is visible. -/
+theorem Visible.of_held {hf : Nat → Nat} {s : RunState} {w : Nat} (hw : 0 < hf w) :
+    Visible hf s w :=
+  .root (.inl (by omega))
+
+/-- **The run's bytes are safely published** on the footprint of an
+object visible at the end: `SafelyPublished` of `s'.g.rd`, with no
+publication premise. -/
+theorem GRun.safelyPublished_run (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : ¬ IsScalar w → Visible hf s' w) :
+    SafelyPublished A s'.g.V.heap w s'.g.rd :=
+  .of_encodes (h.footEncodes hd hV hw)
+
+/-- The run's bytes are safely published on the footprint of what the
+call may see at the end (`Visible`), protected or not. -/
+theorem GRun.safelyPublished_visible (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : Visible hf s' w) :
+    SafelyPublished A s'.g.V.heap w s'.g.rd :=
+  .of_encodes ((h.call hd).1.footEncodes_visible (h.laid hd hV) fun _ => hw)
+
+/-- And on the footprint of what the call reaches at the end
+(`CallAccessible`). -/
+theorem GRun.safelyPublished_reach (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} (hw : CallAccessible hf s' w) :
+    SafelyPublished A s'.g.V.heap w s'.g.rd :=
+  h.safelyPublished_visible hd hV hw.visible
+
+/-- **Reading a protected object through the run's bytes**: `GRun.valueAt`
+with the reader `s'.g.rd`, the run's own bytes, and no publication
+premise; the layout at entry is asked instead, and that the object is
+visible at the end (unless `w` is a scalar): held by the call or its
+caller, or reached from such, as a field borrowed from a held object
+is. -/
+theorem GRun.valueAt_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (hV : s.Laid A hf) (hw : ¬ IsScalar w → Visible hf s' w)
+    (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
+    (hx : LeanRepr.boxed s.g.V.heap x w) :
+    ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
+      (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
+        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hf w : Int) ≤ -o'.1.rc) :=
+  h.valueAt hd hQ hx (h.safelyPublished_run hd hV hw)
+
+/-- `GRun.valueAt_run` for an object the caller holds a reference to. -/
+theorem GRun.valueAt_run_held {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (hV : s.Laid A hf) (hw : ¬ IsScalar w → 0 < hf w) (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
+    (hx : LeanRepr.boxed s.g.V.heap x w) :
+    ValueAt A s'.g.rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
+      (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
+        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hf w : Int) ≤ -o'.1.rc) :=
+  h.valueAt_run hd hV (fun hs => .of_held (hw hs)) hQ hx
+
+/-- In a run's end state, agreement along the cut-down heap's stable
+footprint and along the whole heap's are the same premise: the layout
+puts no object at a tagged scalar's address. -/
+theorem GRun.readerAgrees_footOf_iff (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) (hV : s.Laid A hf) {w : Nat} {rd : ByteReader} :
+    ReaderAgrees (s'.g.V.heap.footOf w) w rd s'.g.rd ↔ ReaderAgrees s'.g.V.heap w rd s'.g.rd :=
+  LeanObjectModel.readerAgrees_footOf_iff fun a o ho => by
+    have h8 := ((h.laid hd hV).1.ok ho).1.2.1
+    simp only [IsScalar]; omega
+
+/-- **Reading through the reading thread's reader, given only the
+visibility premise**: `GRun.valueAt` for a reader `rd` that agrees with
+the run's bytes along the cut-down heap's stable footprint
+(`ReaderAgrees`; the whole heap's is the same, `GRun.readerAgrees_footOf_iff`). That
+premise is exactly what happens-before edges from each object's
+initialisation and from each ownership handoff to the call must give,
+discharged with the C memory model in kim-em/lean-c-ffi-proofs
+(`lean-verified-c-compiler`'s milestone 10), not here. -/
+theorem GRun.valueAt_agrees {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat}
+    {rd : ByteReader} (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s')
+    (hd : Discipline Q hf s) (hV : s.Laid A hf) (hw : ¬ IsScalar w → Visible hf s' w)
+    (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
+    (hx : LeanRepr.boxed s.g.V.heap x w) (hag : ReaderAgrees (s'.g.V.heap.footOf w) w rd s'.g.rd) :
+    ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
+      (¬ IsScalar w → ∀ o o', s.g.V.heap w = some o → s'.g.V.heap w = some o' → o.1.rc < 0 →
+        (hf w : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hf w : Int) ≤ -o'.1.rc) :=
+  h.valueAt hd hQ hx (.of_readerAgrees (h.footEncodes hd hV hw) hag)
+
+end Run
+
+end LeanObjectModel

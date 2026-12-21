@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.ArrayGlobal
+public import LeanObjectModel.Laid
 public import LeanObjectModel.Mark
 public import LeanObjectModel.RelyRC
 public import LeanObjectModel.RelySkips
@@ -147,7 +148,9 @@ not RC primitives to objects they hold exclusively (a constructor's
 fields set, an in-place update after `ensure_exclusive`), and their
 allocation and initialisation of their own objects, trusted to keep the
 global invariant and to change the holdings by that thread's own
-references (that it leaves `Q` alone follows from the discipline); the
+references (that it leaves `Q` alone follows from the discipline), and
+to keep the bytes' layout of what other references see (`GState.Sees`,
+`AllocView.LaidOff`: the objects' encodings, not every byte); the
 discipline at the call's entry; that every step another thread takes is
 an `EnvStep` obeying `OtherStep`'s rules (the trusted coverage claim of
 `RelyRC.lean` and the trust table's interference row: that compiled
@@ -171,7 +174,9 @@ caller protects is read at the end, by a safely published reader
 (`SafelyPublished`), as it was at entry. That reader is the reading
 thread's, supplied with its publication premise: the run's own bytes
 (`GState.rd`) are those the primitives' contracts are stated on, and are
-not claimed to be what the reading thread sees. `GRun.once`,
+not claimed to be what the reading thread sees. `RelyPublish.lean`
+derives the premise's structural part in the run's own bytes
+(`GRun.valueAt_run`), leaving its visibility part (`ReaderAgrees`). `GRun.once`,
 `GRun.primCall`, `GRun.dropCall` and `GRun.copySarrayCall`: a
 single-primitive call, with other threads' steps before and after its
 primitive.
@@ -1324,8 +1329,25 @@ theorem Prim.envPrim {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : By
 
 /-! ## The marking helpers -/
 
+/-- The objects a marking from `w` that marks `M` reads (trusted,
+docs/TRUST.md): the root, each marked object, and each object a marked
+one refers to. The walk reads the count of the root and of every child
+it pops (`lean_mark_mt`'s `is_unshared` test, `lean_mark_persistent`'s
+`lean_has_rc`), including those it then skips, already shared or
+persistent, and the header and fields of each object it marks. -/
+def MarkTested (H : LeanHeap) (w : Nat) (M : List Nat) (a : Nat) : Prop :=
+  a = w ∨ a ∈ M ∨ ∃ m ∈ M, ∃ o, H m = some o ∧ a ∈ o.2.refs
+
 /-- `lean_mark_mt` or `lean_mark_persistent` as one step that returns,
-under the quiescence premise (`Mark.lean`), from a consistent view, in
+under the quiescence premise (`Mark.lean`), from bytes that lay out the
+view with every object it reads encoded (`AllocView.LaidOff` with the
+exceptions outside `MarkTested`: the walk reads the counts of the root
+and of each child it pops, skipped ones included, and each marked
+object's header and fields, so their bytes must be the objects' and not
+only their ghost state; the rest of the heap need not be encoded, so a
+marking may run while another thread's private object is midway through
+an update; in a run, the run's layout supplies all but the marked
+objects, `RunState.Laid.markTested`), in
 the contracts' domains (`MarkPre`: the argument a tagged scalar or an
 object, no external object marked; any graph size, the worklist growing
 past its inline slots) and in those `GlobalInv.markMt` and
@@ -1339,11 +1361,13 @@ fails aborts the process (the uncaught premise, `MarkResult.uncaught`),
 and is no step. -/
 inductive EnvMark (A : AddrProfile) (M : List Nat) (s : GState) (V' : AllocView) (rd' : ByteReader) :
     List InFlight → Prop
-  | markMt {w : Nat} {S : List Nat} : s.V.WF A s.rd → MarkPre isUnshared w s.V →
+  | markMt {w : Nat} {S : List Nat} : s.V.LaidOff A (¬ MarkTested s.V.heap w M ·) s.rd →
+      MarkPre isUnshared w s.V →
       (∀ M, MarkSet isUnshared s.V.heap w M → MarkQuiet s.V.heap s.D w M) → Support s.V.heap S →
       MarkSet isUnshared s.V.heap w M → MarkMt w s.V s.rd (.ok (V', rd')) →
       EnvMark A M s V' rd' (s.L ++ markResetLedger s.V.heap S s.held s.L M)
-  | markPersistent {w : Nat} : s.V.WF A s.rd → MarkPre hasRc w s.V →
+  | markPersistent {w : Nat} : s.V.LaidOff A (¬ MarkTested s.V.heap w M ·) s.rd →
+      MarkPre hasRc w s.V →
       (∀ M, MarkSet hasRc s.V.heap w M → MarkQuiet s.V.heap s.D w M ∧
         ∀ c ∈ M, .incPending c ∉ s.L ∧ .decPending c ∉ s.L) →
       MarkSet hasRc s.V.heap w M → MarkPersistent w s.V s.rd (.ok (V', rd')) →
@@ -1370,10 +1394,18 @@ names, `MarkSet.perm`). -/
 theorem EnvMark.inv {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : EnvMark A M s V' rd' L') (hinv : s.Inv) : GlobalInv V' s.held L' s.D := by
   cases h with
-  | markMt hV _ hq hS hM hm =>
-    obtain ⟨M₀, hM₀, hG, -⟩ := hinv.markMt hV hq hS hm
+  | markMt _ _ hq hS hM hm =>
+    obtain ⟨M₀, hM₀, hG, -⟩ := hinv.markMtInv hq hS hm
     exact ⟨hG.1.perm (List.Perm.append_left _ ((hM₀.perm hM).filterMap _)), hG.2⟩
-  | markPersistent hV _ hq _ hm => exact (hinv.markPersistent hV hq hm).1
+  | markPersistent _ _ hq _ hm => exact (hinv.markPersistentInv hq hm).1
+
+/-- Every object a marking marks is encoded before it (its domain). -/
+theorem EnvMark.marked_objAt {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') :
+    ∀ m ∈ M, ∀ o, s.V.heap m = some o → ObjAt A s.rd m o := by
+  cases h with
+  | markMt hV => exact fun m hm o ho => hV.1.objAt ho fun h => h (.inr (.inl hm))
+  | markPersistent hV => exact fun m hm o ho => hV.1.objAt ho fun h => h (.inr (.inl hm))
 
 /-- A marking changes only the objects it marks. -/
 theorem EnvMark.heap_eq {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
@@ -1831,6 +1863,15 @@ reference (`1 ≤ hf r`). -/
 abbrev Retained (hf : Nat → Nat) (g : GState) : Nat → Prop :=
   OwnedReach g.V.heap g.L (fun _ => True) fun r => 1 ≤ hf r
 
+/-- What a holder of the references `R` may come to see in `g`: by
+owning edges (`OwnedReach`) from an address of which `R` holds a
+reference, or from a shared object off the deletion list. `Visible hf s`
+is `s.g.Sees` of the call's and its caller's references
+(`fun r => s.mine r + hf r`). -/
+abbrev GState.Sees (g : GState) (R : Nat → Nat) : Nat → Prop :=
+  OwnedReach g.V.heap g.L (fun _ => True) fun r =>
+    0 < R r ∨ (∃ o, g.V.heap r = some o ∧ isUnshared o.1.rc = false) ∧ r ∉ g.D
+
 /-- The slot writes of shared objects that are not RC primitives, by
 the lifecycle each kind's slots follow in the runtime; the kind and size
 are kept, and the header with them (the write is `(o.1, b')`):
@@ -1906,10 +1947,29 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   (`dep_regions`, read before it, persistent too); a persistent object
   is never freed, so none is on the deletion list. It keeps the global invariant, the ledger and the deletion list (it is
   not an RC adjustment), and changes the threads' holdings by its own
-  consumed and produced references. These are the steps of the
-  interference premise this file does not derive; that the bytes it
-  writes are those objects' own is not stated (the heap-level `Rely`
-  reads no bytes);
+  consumed and produced references. It keeps the layout of what other
+  references see (trusted as its global invariant is): for any
+  references `R` beside the ones it consumes (`R q + c q ≤ held q`), if
+  every object `R` sees before it (`GState.Sees`, owning edges from
+  `R`'s addresses and from shared objects) off the deletion list is
+  encoded (`AllocView.LaidOff`), so is every one `R` sees after it,
+  every object at an object address and disjoint from the others, its
+  blocks and pending blocks well formed. The exceptions are the
+  deletion list's nodes, whose headers the worklist has overwritten
+  (`set_next` zeroes `m_rc` and `m_cs_sz`), and the objects `R` does
+  not see: compiled code's stores in progress (a `lean_string_push`
+  between overwriting the old NUL and writing `m_size`, lean.h:1642-1663)
+  touch only its thread's private objects, unshared and reached by no
+  reference but that thread's, which such an `R` does not see; a step
+  that leaves such a store in progress consumes, and produces back, its
+  thread's references to the object it writes, so that no `R` beside
+  them sees it. That is a fact
+  about encodings, not a byte frame: a byte no object's encoding pins
+  (an array's unused capacity, say, the slot at `0x58` of an empty
+  capacity-1 array at `0x40`) may change, even of an object in `Q`, and
+  a compiler refinement must not rely on this step to keep any byte
+  beyond the objects' encodings. These are
+  the steps of the interference premise this file does not derive;
 - a slot write (`SlotWrite`, by each kind's lifecycle) by another thread
   to an object it may share, not being deleted (an `IO.Ref`'s set, swap,
   take or get, a thunk's forcing), its header kept, of an object outside
@@ -1931,7 +1991,11 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   its count stuck), and `lean_st_ref_get` writes it back unmarked, so
   the rule does not cover it. The ledger and the deletion
   list are kept, and the global invariant follows (`EnvStep.inv`, by
-  `GlobalCount.setBody`); its bytes are not stated.
+  `GlobalCount.setBody`). Its bytes: it writes only the object's own
+  storage (`WritesOnly` of its extent: the runtime stores one word into
+  `m_value` or `m_closure`), and an object encoded before it is encoded
+  after it with its new slots (each a word, as the stored pointer or
+  boxed scalar is); so the layout is kept (`EnvStep.laidOff`).
 Not a step: the completion of a pending task (`resolve_core`), by the
 scheduler's worker, which reaches the task through its queue without a
 reference (`lean_task_spawn`'s `keep_alive = false`). A pending task's
@@ -1961,6 +2025,9 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (∀ x o', s.V.heap x = none → s'.V.heap x = some o' → isUnshared o'.1.rc = true ∨
         ∀ z, 0 < o'.2.refs.count z →
           ∃ oz, s'.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ z ∉ s.D) →
+      (∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
+        s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
+        s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd) →
       EnvStep A Q hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
       s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x → ¬ Retained hf s x →
@@ -1970,6 +2037,7 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (∀ y, s.L.count (.stale x y) = 0) → s'.L = s.L → s'.D = s.D →
       (isUnshared o.1.rc = false →
         ∀ y, 0 < c y → ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false) →
+      WritesOnly s.rd s'.rd x o.extent → (ObjAt A s.rd x o → ObjAt A s'.rd x (o.1, b)) →
       EnvStep A Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
@@ -2083,20 +2151,21 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
           ∃ oz, s'.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ z ∉ s.D) ∧
       (∀ x o o' y, s.V.heap x = some o → s'.V.heap x = some o' →
         o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = false →
-        ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ 0 < c y) := by
+        ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ 0 < c y) ∧
+      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ObjAt A s.rd m o) := by
   cases h with
   | prim hp =>
     obtain ⟨fresh, hmv⟩ := hp.1.rcMove
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => .inr (.inl (hp.1.noNewShared r o' ho' hs)),
-      fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_⟩
+      fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun⟩
     · obtain ⟨o, ho, -⟩ := hp.1.noNewShared r o' ho' hs
       rw [hr] at ho; cases ho
     · rw [(hmv.2.2 x o o' ho ho').1] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   | @mark M _ _ hm _ _ _ hst =>
     obtain ⟨hl, hc⟩ := hm.closed
     refine ⟨_, hst, hl, hc, fun _ _ _ _ ho ho' => hm.body ho ho', fun r o' ho' hs => ?_,
-      fun r o' hr ho' _ => ?_, fun x o o' y ho ho' hlt _ => ?_⟩
+      fun r o' hr ho' _ => ?_, fun x o o' y ho ho' hlt _ => ?_, hm.marked_objAt⟩
     · by_cases hr : r ∈ M
       · exact .inl hr
       · rw [hm.heap_eq hr] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
@@ -2107,7 +2176,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | assumed _ hx _ _ _ _ _ _ _ _ _ hrc _ _ hfr =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
-      fun x o o' y ho ho' hlt hs => ?_⟩
+      fun x o o' y ho ho' hlt hs => ?_, fun _ => nofun⟩
     · cases ho : s.V.heap r with
       | none => exact .inr (.inr rfl)
       | some o => exact .inr (.inl ⟨o, rfl, by rw [← hrc r o o' ho ho']; exact hs⟩)
@@ -2125,7 +2194,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     have hx' : s'.V.heap x = some (o.1, b) := by rw [hV]; simp [LeanHeap.set]
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => .inr (.inl ?_), fun r o' hr ho' _ => ?_,
-      fun y oy oy' z ho ho' hlt hs => ?_⟩
+      fun y oy oy' z ho ho' hlt hs => ?_, fun _ => nofun⟩
     · by_cases e : r = x
       · subst e; rw [hx'] at ho'; cases ho'; exact ⟨o, hx, hs⟩
       · rw [hne r e] at ho'; exact ⟨o', ho', hs⟩
@@ -2637,10 +2706,11 @@ fresh object's references are to shared objects off the deletion list,
 fresh ones or old ones visible before it or marked. -/
 theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) : ∃ M : List Nat, (∀ m ∈ M, ∀ x, s.g.L.count (.stale m x) = 0) ∧
-      ∀ x, Visible hf s' x → ((s.g.V.heap x).isSome ∧ (Visible hf s x ∨ x ∈ M)) ∨
-        (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧ isUnshared o'.1.rc = false) := by
+      (∀ x, Visible hf s' x → ((s.g.V.heap x).isSome ∧ (Visible hf s x ∨ x ∈ M)) ∨
+        (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧ isUnshared o'.1.rc = false)) ∧
+      ∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o := by
   obtain ⟨he, -, -, hm, -, -, -, hgain⟩ := h
-  obtain ⟨M, hMs, hMl, hMc, hMb, hsh, hfr, hpub⟩ := he.shares
+  obtain ⟨M, hMs, hMl, hMc, hMb, hsh, hfr, hpub, hMo⟩ := he.shares
   obtain ⟨R, -, hL, -⟩ := he.ledger
   have hG := hd.inv.1
   have hDe := he.deleting
@@ -2653,7 +2723,7 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
     · exact .inl ⟨hMl r hM, .inr hM⟩
     · exact .inl ⟨by rw [ho]; rfl, .inl (.root (.inr ⟨⟨o, ho, hs0⟩, hrD⟩))⟩
     · exact .inr ⟨h0, o', ho', hs⟩
-  refine ⟨M, hMs, fun x hx => ?_⟩
+  refine ⟨M, hMs, fun x hx => ?_, hMo⟩
   induction hx with
   | @root r hr =>
     rcases hr with hr | ⟨⟨o', ho', hs⟩, hrD⟩
@@ -2906,7 +2976,7 @@ step's rules, not from a premise about the state after it. -/
 theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨M, hMs, hvb⟩ := h.visible_back hd
+  obtain ⟨M, hMs, hvb, -⟩ := h.visible_back hd
   obtain ⟨he, hcm, hcmQ, hm, hch, hstore, -, -⟩ := h
   obtain ⟨R, hRQ, hL, hskip⟩ := he.ledger
   have hinv' := he.inv hd.inv
