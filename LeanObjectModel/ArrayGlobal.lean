@@ -31,8 +31,9 @@ file restates the remaining milestone 4 domains that assume
   its extent, valid and sole; none of the recursive drop's checks on
   what `a` reaches (what `GlobalInv` and the block's validity imply of
   it, its elements live say, still holds). The shared path asks each
-  element not being deleted with a count that can be read and written
-  (`CountWordAt`: it is incremented), and the drop of `a` within the
+  element not being deleted with a count that can be read
+  (`CountWordAt`) and, where the increment changes it, written
+  (`IncCountApart`), and the drop of `a` within the
   drop's worklist domain evaluated after the copy's increments
   (`DropPreGlobalAt` on the heap after them): an element another thread
   is acquiring, or one the copy's increment keeps alive, is no longer
@@ -88,8 +89,10 @@ file restates the remaining milestone 4 domains that assume
   above its references and `GlobalInv` does not. On the exclusive path
   the copy's domain gives `OwnsRef` and `a`'s block
   (`CopyArrayPreGlobal.exclusive_nil`), not the rest of
-  `CopyExpandArrayPre`'s `DropPre`: `a` packable, which only the
-  deletion worklist needs.
+  `CopyExpandArrayPre`'s `DropPre`: its storage conditions on what a
+  drop of `a` could free besides `a` (its elements and below, whose
+  counts the worklist could exhaust), none of which the exclusive path
+  frees or counts.
 
 The whole-step facts assume, besides the domain, what a consistent view
 has: every object at least a header long (the allocator's fresh block,
@@ -449,7 +452,7 @@ conditions (on its own heap, `H = V.heap`, there are none:
 theorem DropPreGlobalAt.toDropPre_nil {H : LeanHeap} {held own : Nat → Nat} {a : Nat}
     {V : AllocView} {rd : ByteReader} (h : DropPreGlobalAt H held own [] [] a V rd)
     (hfree : ∀ c, DropExhausts V.heap a c → ¬ DropExhausts H a c → ∀ o, V.heap c = some o →
-      AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
+      AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
   refine ⟨⟨h.1.1.rcSoundMT_nil, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho], fun c hc o ho => ?_⟩
@@ -525,11 +528,22 @@ theorem freshIncEach_heap {H : LeanHeap} (hr : H r = none) (hrc : o.1.rc = 1) (h
   have hdr : d ≠ r := fun e => by have := hcl.live ha hR; rw [e, hr] at this; cases this
   exact ⟨hdr, hR, by simpa [LeanHeap.set, hdr] using hd, List.count_pos_iff.mp hpos⟩
 
+/-- An increment that leaves a count unchanged leaves it unchanged however
+often it is repeated. -/
+theorem incRefN_ne_of_incIter_ne {rc : Int} {k : Nat} (h : incIter rc k ≠ rc) :
+    incRefN rc 1 ≠ rc := fun h1 => by
+  have : ∀ m, incIter rc m = rc := fun m => by
+    induction m with
+    | zero => rfl
+    | succ m ih => simp only [incIter]; rw [ih]; exact h1
+  exact h (this k)
+
 /-- The drop's domain over the global invariant, what it can free and
 touches read on the heap after the increments (`DropPreGlobalAt`), is
 `DropPreGlobal` after the copy's writes and increments: a fresh object
 `o` at `r` (count 1) whose references `a` reaches, each with a count
-that can be read and written (`CountWordAt`), then `lean_inc` of each of
+that can be read and, where `lean_inc` changes it, written
+(`CountWordAt`, `IncCountApart`), then `lean_inc` of each of
 its references (`IncEach`), with the invariant after them given. What
 the drop can exhaust or touch after the writes and increments it can on
 the heap after the increments alone (`freshIncEach_heap`); each object
@@ -541,7 +555,7 @@ a count in `m_rc`'s range, and nothing `a` reaches refers to an address
 without an object. -/
 theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
     (h : DropPreGlobalAt (V.heap.incEach o.2.refs) held own L D a V rd)
-    (hcw : ∀ w ∈ o.2.refs, CountWordAt V rd w)
+    (hcw : ∀ w ∈ o.2.refs, CountWordAt V rd w ∧ IncCountApart V w)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc) (hcl : ReachClosed V.heap a)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (hrc : o.1.rc = 1)
@@ -582,17 +596,30 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
       obtain ⟨-, -, hd', hdw⟩ := hchg d od hd hne
       by_cases hdc : d = c
       · subst hdc; rw [hoc] at hd'; cases hd'; exact .inr (h3 hne)
-      · obtain ⟨-, -, -, -, -, hob, -, -⟩ := hcw d hdw
+      · obtain ⟨hob, -, -⟩ := (hcw d hdw).2 od hd' (incRefN_ne_of_incIter_ne hne)
         rcases hob c oc hoc (Ne.symm hdc) with h4 | h4 <;> omega
+  -- a count word apart before the writes and increments is apart after them
+  have hca₂ : ∀ c o₁, V.heap c = some o₁ → V.CountApart c → V₂.CountApart c :=
+      fun c o₁ ho₁ ⟨hob, hpe, hbl⟩ => by
+    have h8 := hext c o₁ ho₁
+    have hk := hap c o₁ ho₁
+    refine ⟨fun d od hd hne => ?_, by rw [hP₂]; exact hpe, fun b hb hne => ?_⟩
+    · by_cases hdr : d = r
+      · subst hdr; rw [hV₂r] at hd; cases hd; omega
+      · obtain ⟨o₁', ho₁', rfl⟩ := hobj₂ d od hdr hd
+        rw [Obj.extent_setRc]; exact hob d o₁' ho₁' hne
+    · rw [hB₂] at hb
+      rcases List.mem_cons.mp hb with rfl | hb
+      · simp only; omega
+      · exact hbl b hb hne
   -- a count word before the writes and increments is one after them
   have hcw₂ : ∀ c, CountWordAt V rd c → CountWordAt V₂ rd₂ c := fun c hc => by
-    obtain ⟨o₁, ho₁, hok, hrr, hby, hob, hpe, hbl⟩ := hc
+    obtain ⟨o₁, ho₁, hok, hrr, hby, hca⟩ := hc
     have hcr : c ≠ r := fun e => by rw [e, hrnone] at ho₁; cases ho₁
     have h8 := hext c o₁ ho₁
     have hk := hap c o₁ ho₁
     refine ⟨_, by rw [hV₂c c hcr]; exact LeanHeap.incEach_of_some ho₁, hok,
-      (incIter_countStep hrr _).2, ?_, fun d od hd hne => ?_, by rw [hP₂]; exact hpe,
-      fun b hb hne => ?_⟩
+      (incIter_countStep hrr _).2, ?_, fun hdec => hca₂ c o₁ ho₁ ?_⟩
     · by_cases hch : incIter o₁.1.rc (o.2.refs.count c) = o₁.1.rc
       · show BytesAt rd₂ c (rcBytes (incIter o₁.1.rc (o.2.refs.count c)))
         rw [hch]
@@ -602,14 +629,10 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
           hw _ (by omega)]
         exact hby i hi
       · exact hinc.2.2 c o₁ (by rw [hadd c hcr]; exact ho₁) hch
-    · by_cases hdr : d = r
-      · subst hdr; rw [hV₂r] at hd; cases hd; omega
-      · obtain ⟨o₁', ho₁', rfl⟩ := hobj₂ d od hdr hd
-        rw [Obj.extent_setRc]; exact hob d o₁' ho₁' hne
-    · rw [hB₂] at hb
-      rcases List.mem_cons.mp hb with rfl | hb
-      · simp only; omega
-      · exact hbl b hb hne
+    · by_cases hch : incIter o₁.1.rc (o.2.refs.count c) = o₁.1.rc
+      · exact hca (by rw [← hch]; exact hdec)
+      · obtain ⟨-, -, -, hcw'⟩ := hchg c o₁ (by simpa [LeanHeap.set, hcr] using ho₁) hch
+        exact (hcw c hcw').2 o₁ ho₁ (incRefN_ne_of_incIter_ne hch)
   refine ⟨hrnone, har, hG, hown₂, ha₂, fun x hx c hc => ?_, fun c hc => ?_,
     fun c hc oc hoc => ?_⟩
   · -- the ledger: the old entries, and skipped increments on untracked counts
@@ -741,11 +764,12 @@ increments it, the exclusive one moves it).
   elements live and not being deleted, `a`'s block apart from their
   extents) still holds.
 - **Shared** (any other count): each element is an allocated object not
-  being deleted whose count can be read and written (`CountWordAt`: in
-  `m_rc`'s range and in its bytes, the increment's model being the
-  runtime's only on that range, and its count word apart from every
-  other object, pending block and block, since `IncEach` changes no
-  other byte), and the drop of `a` that ends the call is within the
+  being deleted whose count can be read (`CountWordAt`: in `m_rc`'s
+  range and in its bytes, the increment's model being the runtime's only
+  on that range) and, where the increment changes it, written
+  (`IncCountApart`: its count word apart from every other object,
+  pending block and block, since `IncEach` changes no other byte; a
+  persistent, frozen or stuck count is only read), and the drop of `a` that ends the call is within the
   drop's domain over the global invariant, what that drop can free and
   touches selected on the heap after the copy's increments
   (`DropPreGlobalAt`, the worklist's domain): an element the increment
@@ -759,7 +783,8 @@ def CopyArrayPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Na
     (h.rc = 1 → StaleOnly L a ∧ (a, Obj.extent (h, .array cap elems)) ∈ V.blocks ∧
       V.BlockOK (a, Obj.extent (h, .array cap elems)) ∧
       V.SoleBlock a (Obj.extent (h, .array cap elems))) ∧
-    (h.rc ≠ 1 → (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧ CountWordAt V rd c) ∧
+    (h.rc ≠ 1 → (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧ CountWordAt V rd c ∧
+        IncCountApart V c) ∧
       DropPreGlobalAt (V.heap.incEach (ObjBody.array cap elems).refs) held own L D a V rd)
 
 section Copy
@@ -782,7 +807,7 @@ theorem CopyArrayPreGlobal.toCopyExpandArrayPre_nil {hdr : ObjHdr} {cap : Nat}
     (ha : V.heap a = some (hdr, .array cap elems)) (hrc : hdr.rc ≠ 1)
     (hfree : ∀ c, DropExhausts V.heap a c →
       ¬ DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c → ∀ o, V.heap c = some o →
-        AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
+        AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
     CopyExpandArrayPre held own a expand V := by
   obtain ⟨-, -, -, hdr', cap', elems', ha', -, hsz, -, -, hsh⟩ := h
   rw [ha] at ha'; cases ha'
@@ -802,10 +827,9 @@ theorem CopyArrayPreGlobal.toCopyExpandArrayPre_nil_of_not_one {hdr : ObjHdr} {c
 
 /-- The empty ledger, on the exclusive path: the invocation owns its
 reference to `a` (`OwnsRef`), and `a` is allocator-backed with its
-extent: what `CopyExpandArrayPre`'s `DropPre` says of `a` there, but
-that `a` is packable, which only the deletion worklist needs. (`DropPre`
-also asks the storage conditions of every object a drop of `a` could
-free, which the exclusive path does not free.) -/
+extent: what `CopyExpandArrayPre`'s `DropPre` says of `a` there.
+(`DropPre` also asks the storage conditions of every other object a drop
+of `a` could free, which the exclusive path does not free.) -/
 theorem CopyArrayPreGlobal.exclusive_nil (h : CopyArrayPreGlobal held own [] [] a expand V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) :
     OwnsRef V held own a ∧ AllocBacked V a o := by
@@ -849,10 +873,10 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
     | some o' => have := hf.2.2.2.1 r o' hH; have := hext r o' hH; have := hf.1; omega
   have har : a ≠ r := fun e => by rw [e, hrnone] at ha; cases ha
   have hws : ∀ w ∈ o.2.refs, w ∉ D ∧ (V.heap w).isSome := fun w hw => by
-    obtain ⟨hwD, ow, how, -⟩ := hlive w (hrefs ▸ hw); exact ⟨hwD, by simp [how]⟩
+    obtain ⟨hwD, ⟨ow, how, -⟩, -⟩ := hlive w (hrefs ▸ hw); exact ⟨hwD, by simp [how]⟩
   have hG₁ := hd.1.1.publishFresh hrnone o (by rw [hrc]; decide) hws
   obtain ⟨L₃, hL₃, hG₂⟩ := hG₁.commitEach (L := L) fun w hw => by
-    obtain ⟨hwD, ow, how, -, hwr', -⟩ := hlive w (hrefs ▸ hw)
+    obtain ⟨hwD, ⟨ow, how, -, hwr', -⟩, -⟩ := hlive w (hrefs ▸ hw)
     have hwr : w ≠ r := fun e => by rw [e, hrnone] at how; cases how
     exact ⟨hwD, ow, by simp [LeanHeap.set, hwr, how], hwr'⟩
   have hH₂ : V₂.heap = (V.heap.set r o).incEach o.2.refs := by rw [hinc.1]; rfl
@@ -1019,7 +1043,7 @@ theorem ArrayEnsureExclusivePreGlobal.toArrayEnsureExclusivePre_nil
       ∀ c, DropExhausts V.heap a c →
         ¬ DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c →
         ∀ o, V.heap c = some o →
-          AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
+          AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
     ArrayEnsureExclusivePre held own a V := by
   obtain ⟨hG, hown, ha, hdr, cap, elems, ho, -, hc⟩ := h
   exact ⟨⟨hG.1.rcSoundMT_nil, hown, ha⟩, _, ho, fun hne =>

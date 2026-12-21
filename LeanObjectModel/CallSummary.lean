@@ -1054,7 +1054,7 @@ theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI :
     DropPre (fun q => F.ext q + s.held q) s.held a s.view :=
   ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha, fun c hc o ho =>
     have h := hI.storage c (hc.reachable.mono_roots fun _ hq => .inl (hq ▸ ha)) o ho (hc.tracked ho)
-    ⟨h.1, h.2, hT c hc.reachable o ho (hc.tracked ho)⟩⟩
+    ⟨h.1, fun _ => h.2, hT c hc.reachable o ho (hc.tracked ho)⟩⟩
 
 /-- The entry conditions from their parts: a consistent view, counts
 sound for the caller's references plus the arguments', live non-scalar

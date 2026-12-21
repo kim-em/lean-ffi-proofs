@@ -486,8 +486,10 @@ free, one whose count the deletion worklist can exhaust
 (`DropExhausts`), is allocator-backed with its allocation size
 (`AllocBacked`: a header built in a stack block, or a compacted or
 image-resident object, is never freed: those have count 0 or are
-excluded here) at a packable address (the worklist links what it
-enqueues through its header), and is not a task. Objects the drop only
+excluded here), at a packable address unless it is the root (the
+worklist links what it enqueues through its header, object.cpp:329-332;
+`lean_dec_ref_cold` hands the root to `lean_del_core` directly,
+object.cpp:478-483), and is not a task. Objects the drop only
 decrements, and objects past them, which the worklist never visits, are
 unconstrained (a drop of one of two references to a task, which never
 deactivates it, is within the domain). Every object of an encoded heap
@@ -503,7 +505,7 @@ a consistent view (`AllocView.WF`). -/
 def DropPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
   OwnsRef V ext own a ∧ V.heap.Live a ∧
   ∀ c, DropExhausts V.heap a c → ∀ o, V.heap c = some o →
-    AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
+    AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
 
 /-- `lean_dec_ref(o)` (lean.h:749-755) on a live object, including the
 freeing path through `lean_dec_ref_cold`; `lean_dec` on an object. -/

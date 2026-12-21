@@ -739,7 +739,7 @@ theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd r
   have htr := hc.tracked ho
   rcases hback c hc.reachable with rfl | ⟨hcR, hcl'⟩
   · rw [hr] at ho; cases ho
-    exact ⟨hbl, hpk, fun _ _ e => by simp [copyArrayObj] at e⟩
+    exact ⟨hbl, fun _ => hpk, fun _ _ e => by simp [copyArrayObj] at e⟩
   · have hcr : c ≠ r := fun e => by rw [e] at hcl'; simp [LeanHeap.Live, hrn] at hcl'
     obtain ⟨hd, b⟩ := o
     rcases hsh c hcr with hs | ⟨-, hn, -⟩
@@ -753,7 +753,7 @@ theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd r
         simp [hm]
       obtain ⟨hab, hpc, hnt⟩ := hdp c hcR _ h₀ htr₀
       exact ⟨hab.transfer rfl (Obj.extent_of_other b hot.symm)
-        (fun n hn => hkeep _ hn (by simp [ho])), hpc, hnt⟩
+        (fun n hn => hkeep _ hn (by simp [ho])), fun _ => hpc, hnt⟩
     · rw [hn] at ho; cases ho
 
 end LeanObjectModel

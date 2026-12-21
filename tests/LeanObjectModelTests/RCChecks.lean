@@ -273,7 +273,7 @@ theorem dropPre_of_B {V : AllocView} {S Q : List Nat} {ext own : Nat → Nat} {a
   have := hall c (hS.2 c (by simp [hc]))
   simp only [hc, ht, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at this
   obtain ⟨⟨hb, hp⟩, htask⟩ := this
-  refine ⟨allocBacked_of_B hb, hp, fun size fs he => ?_⟩
+  refine ⟨allocBacked_of_B hb, fun _ => hp, fun size fs he => ?_⟩
   simp [he] at htask
 
 /-- `DecRefColdPre`. -/

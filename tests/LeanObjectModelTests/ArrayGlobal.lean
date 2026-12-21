@@ -108,6 +108,15 @@ theorem staleOnly {a : Nat} (ha : a ≠ 0x300) : StaleOnly L a := fun x hx hxa =
   simp only [L, List.mem_singleton] at hx; subst hx
   exact absurd hxa.symm (by simpa [InFlight.target] using ha)
 
+/-- A count word of a heap given as a list apart from everything else,
+from decidable checks over the list. -/
+theorem countApart_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × Nat)} {c : Nat}
+    (hobj : ∀ p ∈ l, p.1 ≠ c → c + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ c)
+    (hpe : ∀ q ∈ pend, c + 4 ≤ q.1 ∨ q.1 + q.2 ≤ c)
+    (hbl : ∀ b ∈ blocks, b.1 ≠ c → c + 4 ≤ b.1 ∨ b.1 + b.2 ≤ c) :
+    AllocView.CountApart ⟨.ofList l, pend, blocks⟩ c :=
+  ⟨fun d od hd hne => hobj (d, od) (mem_of_lookup hd) hne, hpe, hbl⟩
+
 /-- A count word of a heap given as a list, from decidable checks over
 the list. -/
 theorem countWordAt_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × Nat)}
@@ -117,7 +126,7 @@ theorem countWordAt_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × N
     (hpe : ∀ q ∈ pend, c + 4 ≤ q.1 ∨ q.1 + q.2 ≤ c)
     (hbl : ∀ b ∈ blocks, b.1 ≠ c → c + 4 ≤ b.1 ∨ b.1 + b.2 ≤ c) :
     CountWordAt ⟨.ofList l, pend, blocks⟩ rd c :=
-  ⟨o, hc, hok, hr, hb, fun d od hd hne => hobj (d, od) (mem_of_lookup hd) hne, hpe, hbl⟩
+  ⟨o, hc, hok, hr, hb, fun _ => countApart_ofList hobj hpe hbl⟩
 
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
 theorem wf : ∃ rd, V.WF rd := by
@@ -187,7 +196,8 @@ theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
   rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · refine ⟨inv, own_le, by decide, _, _, _, heap_A, (hV.1.objAt heap_A).arraySourceAt,
       by decide, noSrc _, fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, hd _⟩⟩
-    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hV.countWordAt heap_e
+    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc
+    exact ⟨hV.countWordAt heap_e, hV.incCountApart _⟩
   · have hb : (0x700, 32) ∈ V.blocks := by simp [V]
     exact ⟨inv, own_le, by decide, _, _, _, heap_B, (hV.1.objAt heap_B).arraySourceAt, by decide,
       noSrc _,
@@ -398,7 +408,8 @@ theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
     Obj.rcRange (hV.1.objAt hc).2.1
   refine ⟨inv₂, own_le₂, by decide, _, _, _, hA, (hV.1.objAt hA).arraySourceAt, by decide,
     by simp [L₂, InFlight.src], fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
-  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hV.countWordAt rfl
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc
+    exact ⟨hV.countWordAt (c := 0x800) rfl, hV.incCountApart _⟩
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   rw [hci]
   refine ⟨inv₂, own_le₂, by decide, fun x hx c hc => ?_,
@@ -715,7 +726,8 @@ theorem copyPre₄ : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x50
   refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
     (by decide : ObjAt rd₄ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide, by simp,
     fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
-  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact countWord₄
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc
+    exact ⟨countWord₄, fun _ _ _ => countApart_ofList (by decide) (by simp) (by decide)⟩
   rw [hci]
   refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, fun x hx => by simp at hx,
     fun c hc => ?_, fun c hc o ho => ?_⟩
@@ -891,7 +903,7 @@ example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) 
   obtain ⟨rfl, h₁⟩ := h₀
   cases h₁
   obtain ⟨hl, -⟩ := hsh (by decide)
-  obtain ⟨-, oc, hoc, -, hr, -⟩ := hl 0x800 (by decide)
+  obtain ⟨-, ⟨oc, hoc, -, hr, -⟩, -⟩ := hl 0x800 (by decide)
   cases hoc
   revert hr; unfold RcRange; decide
 
@@ -916,7 +928,7 @@ def pad : Obj := (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 0))
 reach (`pad`, at `0x7f8`, outside the drop's graph) is rejected:
 `lean_inc`'s write of the element's `m_rc` would change that object's
 bytes, which `IncEach` keeps. (The proof goes through the element's
-`CountWordAt` alone.) -/
+`IncCountApart` alone.) -/
 example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
     ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x7f8, pad)], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
@@ -927,7 +939,8 @@ example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) 
   obtain ⟨rfl, h₁⟩ := h₀
   cases h₁
   obtain ⟨hl, -⟩ := hsh (by decide)
-  obtain ⟨-, -, -, -, -, -, hsep, -, -⟩ := hl 0x800 (by decide)
+  obtain ⟨-, -, hinc⟩ := hl 0x800 (by decide)
+  obtain ⟨hsep, -, -⟩ := hinc (leaf (-1)) rfl (by decide)
   have := hsep 0x7f8 pad rfl (by decide)
   revert this; decide
 
@@ -938,10 +951,11 @@ object element (its one slot a tagged scalar), and an object the array
 does not reach (`pad`, at `0x4f8`) whose last bytes overlap `S`'s count
 word. The copy of `S` takes the shared path: it increments nothing,
 and its drop of `S` only decrements `S`'s count, writing `m_rc` at
-`0x500`, which would change `pad`'s bytes. -/
+`0x500`, which would change `pad`'s bytes. `pad` has no block record,
+so only the count word's separation from other objects rejects it. -/
 def l₅ : List (Nat × Obj) := [(0x500, (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1])), (0x4f8, pad)]
 
-def V₅ : AllocView := ⟨.ofList l₅, [], [(0x500, 32), (0x4f8, 16)]⟩
+def V₅ : AllocView := ⟨.ofList l₅, [], [(0x500, 32)]⟩
 
 /-- The copy's domain rejects it, through the drop's count word of the
 root (`DropPreGlobalAt.countWord`), -/
@@ -953,7 +967,9 @@ example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
   simp only [Prod.mk.injEq] at h₀
   obtain ⟨rfl, h₁⟩ := h₀
   cases h₁
-  obtain ⟨-, -, -, -, -, hsep, -, -⟩ := (hsh (by decide)).2.countWord
+  obtain ⟨o, ho, -, -, -, hca⟩ := (hsh (by decide)).2.countWord
+  rw [e] at ho; cases ho
+  obtain ⟨hsep, -, -⟩ := hca (by decide)
   have := hsep 0x4f8 pad rfl (by decide)
   revert this; decide
 
@@ -961,8 +977,19 @@ example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
 count must not write another object's bytes. -/
 example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
     ¬ DropPreGlobal held own L [] 0x500 V₅ rd := fun h => by
-  obtain ⟨-, -, -, -, -, hsep, -, -⟩ := DropPreGlobalAt.countWord h
+  obtain ⟨o, ho, -, -, -, hca⟩ := DropPreGlobalAt.countWord h
+  have e : V₅.heap 0x500 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1]) := rfl
+  rw [e] at ho; cases ho
+  obtain ⟨hsep, -, -⟩ := hca (by decide)
   have := hsep 0x4f8 pad rfl (by decide)
   revert this; decide
+
+/-- A persistent count (`m_rc == 0`) is only read by a drop (`decRef`
+leaves it): the same overlap at count 0 leaves its count word readable
+(`CountWordAt`), with no separation asked. -/
+example (rd : ByteReader) (hb : BytesAt rd 0x500 (rcBytes 0)) :
+    CountWordAt ⟨.ofList [(0x500, (⟨0, 0, 0, Layout.tagArray⟩, .array 1 [1])), (0x4f8, pad)], [],
+      [(0x500, 32)]⟩ rd 0x500 :=
+  ⟨_, rfl, by decide, by unfold RcRange; decide, hb, fun h => absurd rfl h⟩
 
 end LeanObjectModelTests.ArrayGlobal

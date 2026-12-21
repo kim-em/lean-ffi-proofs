@@ -563,17 +563,20 @@ and its exit are on main.
     what it could free), no ledger entry about it but a `stale` edge
     from one it cannot (`DropLedgerOK`, a premise on the other threads),
     and the object encoded, whole body, in the bytes, allocator-backed,
-    packable, not a task or external object, in valid blocks each the
+    packable unless it is the root (which `lean_dec_ref_cold` hands to
+    `lean_del_core` without enqueueing it), not a task or external object, in valid blocks each the
     only size at its address and apart from every other block
     (`DropFrees`); where it reads or moves a count, the root's and each
     reference of an object it can free (`DropTouches`), the count in
-    range and in the bytes, its word apart from every other object,
-    pending block and block (`CountWordAt`, `DropCountWords`), a
-    surviving root's included; nothing else of an object it only
+    range and in the bytes, and, where the drop changes it, its word
+    apart from every other object, pending block and block
+    (`CountWordAt`, `DropCountWords`), a surviving root's included; a
+    persistent or sticky count is only read; nothing else of an object it only
     decrements, nor of what that references). The sequential `DropPre`
     is the same worklist domain: its storage conditions are on what the
     drop can exhaust, not on everything the root reaches (a drop of one
-    of two references to a task is in it). The drop as one
+    of two references to a task is in it), and packability not on the
+    root. The drop as one
     step keeps `GlobalInv`, frees only objects whose global count it
     takes to zero (held by no other thread, every survivor's edge to
     them `stale`, `Unreferenced` after), and a value a thread still
@@ -630,15 +633,19 @@ and its exit are on main.
     `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`). The copy's
     domain is split by path: on both, the fields of the argument the
     copy reads in the bytes (`ArraySourceAt`: count, linearity mark,
-    size, capacity and occupied element words, with its shape, size
-    arithmetic and exact block, on the x86-64 release profile; not
+    size, capacity and occupied element words, with its shape and size
+    arithmetic, on the x86-64 release profile; not
     bytes 4-5, `m_cs_sz`, or `m_tag`, which an assertion-enabled build
-    reads) and no ledger entry from it; on the exclusive path
+    reads) and no ledger entry from it; the argument's exact block is
+    asked where it is freed: on the exclusive path, or through the
+    drop's `DropFrees` on the shared one (a source the copy leaves alive
+    needs no block record); on the exclusive path
     (`m_rc == 1`) only what freeing the argument's block needs
     (`StaleOnly`, and its block of its extent, valid and sole), none of
     the recursive drop's checks on what it reaches; on the shared path
-    each element not being deleted, with a count that can be read and
-    written (`CountWordAt`), and the drop's worklist domain evaluated on
+    each element not being deleted, with a count that can be read
+    (`CountWordAt`) and, where the increment changes it, written
+    (`IncCountApart`), and the drop's worklist domain evaluated on
     the heap after the copy's increments (`DropPreGlobalAt`): an element
     the increments keep alive is only decremented, so only its count is
     checked, and the source's own count word, which its final drop
@@ -664,13 +671,15 @@ and its exit are on main.
     argument's `Array` when no `stale` source is reachable from it, and a
     value a thread still holds after the call at another word, whose
     graph has no `stale` source, is read as before. With an empty ledger
-    `ensure_exclusive`'s domain implies the old one, and the copy's does
-    on the shared path when what the drop could free before the
+    `ensure_exclusive`'s domain implies the old one on the reuse path,
+    and, like the copy's, on the copy path when what the drop could free before the
     increments but not after has `DropPre`'s storage conditions
     (vacuous unless the argument's count is a tracked count of one;
     `toCopyExpandArrayPre_nil_of_not_one`); on the exclusive path the
-    copy's gives `OwnsRef` and the argument's block, not the argument's
-    packability, which `CopyExpandArrayPre`'s `DropPre` asks there. A
+    copy's gives `OwnsRef` and the argument's block, not `DropPre`'s
+    storage conditions on what the argument's drop could free besides
+    the argument (its elements and below, whose counts the worklist
+    could exhaust), which `CopyExpandArrayPre` asks there. A
     value statement from the footprint alone, without a consistent view
     of the whole heap, is not proved.
     Non-vacuity with a copy paused mid-transfer on both paths, with an

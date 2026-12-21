@@ -557,21 +557,17 @@ theorem dropTouches_set_fresh (hr : H r = none) (hrc : o.1.rc = 1) (har : a ≠ 
   · obtain ⟨hbr, hb'⟩ := dropExhausts_set_fresh hr hrc har hcl hb
     exact .inr ⟨b, ob, hb', by simpa [LeanHeap.set, hbr] using hob, hm⟩
 
-/-- A count word stays readable and writable across the addition of a
-fresh object, whose block is apart from every object, when every object
-is at least a header long. -/
-theorem CountWordAt.addObj {E : RuntimeEnv} {c : Nat} (h : CountWordAt V rd c)
-    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hf : V.FreshBlock E o.extent r)
-    (hw : WritesOnly rd rd₁ r o.extent) : CountWordAt (V.addObj r o) rd₁ c := by
-  obtain ⟨oc, hoc, hok, hrr, hby, hob, hpe, hbl⟩ := h
+/-- A count word apart from everything else stays so across the addition
+of a fresh object, whose block is apart from every object, when every
+object is at least a header long. -/
+theorem AllocView.CountApart.addObj {E : RuntimeEnv} {c : Nat} {oc : Obj} (h : V.CountApart c)
+    (hoc : V.heap c = some oc) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hf : V.FreshBlock E o.extent r) : (V.addObj r o).CountApart c := by
+  obtain ⟨hob, hpe, hbl⟩ := h
   obtain ⟨hn0, -, -, hap, -, -⟩ := hf
   have h8 := hext c oc hoc
   have hk := hap c oc hoc
-  have hcr : c ≠ r := fun e => by subst e; omega
-  refine ⟨oc, by simp [AllocView.addObj, LeanHeap.set, hcr, hoc], hok, hrr, fun i hi => ?_,
-    fun d od hd hne => ?_, hpe, fun b hb hne => ?_⟩
-  · rw [rcBytes_length] at hi
-    rw [hw _ (by omega)]; exact hby i (by rw [rcBytes_length]; exact hi)
+  refine ⟨fun d od hd hne => ?_, hpe, fun b hb hne => ?_⟩
   · by_cases hdr : d = r
     · subst hdr
       simp only [AllocView.addObj, LeanHeap.set, ite_true, Option.some.injEq] at hd; subst hd; omega
@@ -579,6 +575,23 @@ theorem CountWordAt.addObj {E : RuntimeEnv} {c : Nat} (h : CountWordAt V rd c)
   · rcases List.mem_cons.mp hb with rfl | hb
     · simp only; omega
     · exact hbl b hb hne
+
+/-- A count word stays readable and writable across the addition of a
+fresh object, whose block is apart from every object, when every object
+is at least a header long. -/
+theorem CountWordAt.addObj {E : RuntimeEnv} {c : Nat} (h : CountWordAt V rd c)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hf : V.FreshBlock E o.extent r)
+    (hw : WritesOnly rd rd₁ r o.extent) : CountWordAt (V.addObj r o) rd₁ c := by
+  obtain ⟨oc, hoc, hok, hrr, hby, hca⟩ := h
+  have hf₀ := hf
+  obtain ⟨hn0, -, -, hap, -, -⟩ := hf
+  have h8 := hext c oc hoc
+  have hk := hap c oc hoc
+  have hcr : c ≠ r := fun e => by subst e; omega
+  refine ⟨oc, by simp [AllocView.addObj, LeanHeap.set, hcr, hoc], hok, hrr, fun i hi => ?_,
+    fun hd => (hca hd).addObj hoc hext hf₀⟩
+  rw [rcBytes_length] at hi
+  rw [hw _ (by omega)]; exact hby i (by rw [rcBytes_length]; exact hi)
 
 /-- The drop's domain survives the addition of a fresh object (`r`, a
 fresh block, filled with `o` at count 1 and no references) that the
