@@ -939,11 +939,12 @@ It is judged at the code's entry, not where a particular caller's
 release leads: the saturated application (`ReleaseClosure`) and both
 over-application paths (`OverCall`) reach compatible entries
 (`ReleaseClosure.callEntry`, `OverCall.callEntry`), so the bound covers
-them (`CallableOnN.release_bound`, `CallableOnN.overCall_bound`). Room
+them (`CallableOnN.releaseBound_le`, `CallableOnN.overCallBound_le`). Room
 for a particular call, a closure its release leaves in place or a
 retired over-application block counting against it, is a return
 promise's (`RoomAfter`, with the transition's own bound: `ReleaseBound`,
-`OverCallBound`), not this one's (`persistent_gap_room`, tests).
+`OverCallBound`), not this one's (`persistent_gap_callable`, `persistent_gap_no_room`,
+tests).
 
 The room witness is indexed by the concrete prefix because room does
 not move with the arguments: an argument boxed near the edge of the
@@ -959,20 +960,20 @@ the captures leave no room for an argument, or `D` has no tuple, this
 fails or is vacuous, and the binding cannot promise a call.
 
 The prefix clause is a strength a binding pays even if it only
-saturates: a prefix argument whose representation leaves no room beside
-it (a string with a capacity filling the range, say) at some compatible
-entry makes the tuple not callable, though other representations of it
-leave room. It is what lets every under-application inherit the
+saturates: a prefix argument whose representation, kept, leaves no
+compatible entry room for the required bound (a string with a capacity
+filling the range, under a positive bound, say) makes the tuple not
+callable, though other representations of it leave room. It is what lets every under-application inherit the
 promise. This predicate does not check that `w` is a valid closure
 (its tag, its arity above its captures, a realizable capture graph):
 `IsFunN` supplies that, and the code's progress, where a conclusion
 needs them (`IsFunN.accepts_of_callable`); the bound and restriction
 lemmas (`CallableOnN.bound`, `CallableOnN.restrict`) do not establish
-them. A compatible entry is not a state a caller reaches by applying
-this closure: it need not hold the closure, and the closure and the
-arguments may not fit in one caller's state (a capture-free closure
-beside an argument filling the range, say), so the promise is about
-the code's entries; that the runtime's callee states are among them is
+them. A compatible entry need not be a state a caller reaches by
+applying this closure (the release's callee state is one, but one need
+not hold the closure, and the closure and the arguments may not fit in
+one caller's state: a capture-free closure beside an argument filling
+the range, say), so the promise is about the code's entries; that the runtime's callee states are among them is
 `ReleaseClosure.callEntry` and `OverCall.callEntry`. -/
 def CallableOnN (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy) (H : LeanHeap)
     (w : Nat) (D : ReprTy.Args ts → Prop) : Prop :=

@@ -1015,8 +1015,8 @@ and its exit are on main.
       `ReleaseClosure.callEntry` and `OverCall.callEntry`, and an
       under-application's closure inherits it on the suffixes in the
       original domain with a compatible entry of its own,
-      `applyUnderN_callable`; a compatible entry is the code's, not one
-      a caller reaches by applying the closure);
+      `applyUnderN_callable`; a compatible entry is the code's, which
+      need not be one a caller reaches by applying the closure);
     - the interference argument is stated, with its invariant
       (`GlobalInv`), used with `Rely` in theorems about a call among
       other threads (`GRun.call`, `GRun.valueAt`), and linked to the
