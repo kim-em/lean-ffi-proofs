@@ -195,10 +195,10 @@ value, once forced, represents `g ()`. This is a
 representation, shape-local like `IsFun`: nothing here constrains a
 count, the thunk's or its closure's. `ThunkForcePre` is what excludes a
 shared thunk from the forcing domain. -/
-def IsUnforcedThunk (A : AddrProfile) {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
+def IsUnforcedThunk (E : RuntimeEnv A) {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
-    hdr.tag = Layout.tagThunk ∧ IsFun A S .none H c g
+    hdr.tag = Layout.tagThunk ∧ IsFun E S .none H c g
 
 /-! ## Waiting on a completed task -/
 
@@ -250,7 +250,7 @@ itself), it still represents `g ()` once stored, and the thunk is
 forced to it. -/
 theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : CodeSpecs}
     {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {t r : Nat}
-    {g : Unit → α} (ht : IsUnforcedThunk A S V.heap t g) (hpre : ThunkForcePre S E ext own t V rd)
+    {g : Unit → α} (ht : IsUnforcedThunk E S V.heap t g) (hpre : ThunkForcePre S E ext own t V rd)
     (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
     ∃ (V₂ : AllocView) (hdr₂ : ObjHdr) (size : Nat), V' = V₂.setThunk t hdr₂ size r 0 ∧
       V₂.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧ LeanRepr.boxed V₂.heap (g ()) r ∧
@@ -268,7 +268,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
     obtain ⟨-, hdrc, fn, fixed, spec, Cap, hΓr, hc, -⟩ := hf
     rw [hth] at hc; cases hc
   have hc0 := AllocView.setThunk_heap_ne V hdr size 0 0 hct
-  have hf' : IsFun A S .none (V.setThunk t hdr size 0 0).heap c g :=
+  have hf' : IsFun E S .none (V.setThunk t hdr size 0 0).heap c g :=
     IsFun.frame (fun a ha => by
       have hat : a ≠ t := hpre' a (Reachable.mono_roots (fun x hx => hx.1) ha)
       simp [SameShape, AllocView.setThunk_heap_ne V hdr size 0 0 hat]) hf
@@ -288,7 +288,7 @@ footprint avoids the thunk, after it too, with the thunk forced to
 theorem thunkGetAny_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : CodeSpecs}
     {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {t r : Nat}
     {g : Unit → α}
-    (ht : IsForcedThunk V.heap t (g ()) ∨ (IsUnforcedThunk A S V.heap t g ∧ ThunkForcePre S E ext own t V rd))
+    (ht : IsForcedThunk V.heap t (g ()) ∨ (IsUnforcedThunk E S V.heap t g ∧ ThunkForcePre S E ext own t V rd))
     (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) :
     ∃ V₂ : AllocView, LeanRepr.boxed V₂.heap (g ()) r ∧
       ((∀ a, Footprint V₂.heap r a → a ≠ t) →
