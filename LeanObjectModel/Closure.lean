@@ -430,11 +430,15 @@ def CodeSpec.Computes1 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSp
     LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → Cap V.heap → Γ.inv V.heap →
       spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) → LeanRepr.boxed V'.heap (g x) r
 
-/-- The storage a code spec's allocations may use in the address profile
-`A`: any range within the profile, apart from the view, at an object
-address (`AllocView.FreshBlock` in this environment is geometric room
-below `A.top`). A code spec has no environment of its own: the adapter's
-`RuntimeEnv A` refines it. -/
+/-- The widest environment of the address profile `A`: any range within
+the profile, apart from the view, at an object address
+(`AllocView.FreshBlock` in this environment is geometric room below
+`A.top`). A code spec has no environment of its own: its legality is
+judged under the adapter's `RuntimeEnv A` (`CodeSpec.Legal E`), which
+refines this one (`CallStep.anyRoom`, `LegalRun.anyRoom`). Room for a
+bound (`AllocView.Room`) and the allocator premise (`AllocServes`) are
+stated here, in geometric terms: they say where storage exists, not
+which of it the adapter's allocator grants. -/
 @[reducible] def RuntimeEnv.anyRoom (A : AddrProfile) : RuntimeEnv A :=
   ⟨A.RangeOK, A.RangeOK, fun _ _ h => h, fun _ _ h => h⟩
 
@@ -468,9 +472,13 @@ theorem LegalRun.anyRoom {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
 def CodeSpec.policy (spec : CodeSpec) : CallPolicy := ⟨spec.panics⟩
 
 /-- Every execution of `spec` on `args` from `V` and `rd` is observed as
-a legal run of the operation rules to its outcome (decision 26 b′,
-`CallPost`), and asks the allocator for at most the spec's bound
-(`CallObs.demand`, decision 45 A).
+a legal run of the operation rules under the environment `E` to its
+outcome (decision 26 b′, `CallPost E`), and asks the allocator for at
+most the spec's bound (`CallObs.demand`, decision 45 A). `E` is the
+adapter's: each allocation of the run is one of its grants
+(`RuntimeEnv.Fresh`, `RuntimeEnv.Reserve`), so a spec legal under a
+narrower environment is legal under a wider one, down to the profile's
+geometric room (`RuntimeEnv.anyRoom`), and not conversely.
 
 The observation is the execution's (decision 45 B): `Legal`, `Progress`
 and the allocation summary constrain the same executions, so an abort's

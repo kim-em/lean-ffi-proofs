@@ -485,10 +485,11 @@ and its exit are on main.
       included, with no count premise, for an `IsFun` under no globals;
       a closure reading globals is applied by `apply1_callPost`, from an
       entry state holding the environment's globals and a separate proof
-      of its invariant), and in the
-      geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
-      caller's run under another environment needs its allocations to
-      be that environment's fresh blocks. Not covered yet: externs the code
+      of its invariant), under the environment the code's legality is
+      judged in (`CodeSpec.Legal E`, the adapter's; the tests' specs are
+      legal under the profile's geometric room, `RuntimeEnv.anyRoom`, and
+      `copySpec_not_legal_noAt80` shows a narrower environment is a real
+      restriction). Not covered yet: externs the code
       calls and first-use initialization of a global (`lean_obj_once`). The closure fixtures (stage
       3, `scripts/closures.sh`) trace the calls of compiled closures'
       code at the count, allocation, store and free helpers (the codes calling
@@ -939,25 +940,33 @@ and its exit are on main.
   profile, so allocations, zero-size reservations and big-number
   scratch storage are), `AllocView.Reserved E` (`E.Reserve`), `CStrAt A`,
   and in the call rules `oomMax A`, `CallEnd.Permitted A`,
-  `RuntimeEnv.anyRoom A`, `AllocView.Room A`, `CodeSpec.Legal A`,
-  `CodeSpec.Progress A`, `IsFun A`, `CallableOn A` (replacing #68's
-  `userMax`). Every runtime contract keeps `WF A` (the
-  `AllocView.WF.*` theorems, generic over `A`), and `CallStep.inv`
-  keeps it at every state of a call; the closure application contracts
-  (`Apply*`), and those that run a closure's code through them
-  (`ThunkForce`, `ThunkGetAny`, `ThunkGetOwn`), do not yet ask for the
-  callee's legality, so they do not. Wraparound: no range within a profile wraps
+  `RuntimeEnv.anyRoom A`, `AllocView.Room A`, `CodeSpec.Progress A`,
+  `CallableOn A` (replacing #68's `userMax`), and under the adapter's
+  environment `CodeSpec.Legal E`, `IsFun E`, `IsFun2 E`,
+  `LeanRepr.ofCode E` and `IsUnforcedThunk E`. The call rules have a
+  free-only reservation (`CallState.resv`, the `reserve` and
+  `freeReserved` steps for `mi_malloc(0)` and `mi_free_size(p, 0)`,
+  `CallInv`'s clauses for it, and a return asks `resv = []`). Every
+  runtime contract keeps `WF A` (the `AllocView.WF.*` theorems, generic
+  over `A`), and `CallStep.inv` keeps it at every state of a call. The
+  closure application contracts (`Apply*`), and those that run a
+  closure's code through them (`ThunkForce`, `ThunkGetAny`,
+  `ThunkGetOwn`), accept any post of the callee's spec, and keep it
+  given the callees' legality (`CodeSpecs.Legal E S`) and packable
+  grants (`RuntimeEnv.Packable`): from an entry state they end in one
+  (`Apply.entryOK`, `Apply.wf`, `ThunkForce.entryOK`, `ThunkGetAny.wf`,
+  `ThunkGetOwn.wf`, `LeanObjectModel/ApplyInv.lean`, through every arm
+  of `apply.cpp` and every depth of over-application). The read lemmas
+  of `p ⇝[A; view] x` have `simp` forms that take the profile from a
+  local `AddrProfile.InScope` instance, so `simp [h]` uses them
+  (`ValueAt.InScope.*`). Wraparound: no range within a profile wraps
   (`top ≤ 2 ^ 64`). Non-canonical addresses and LAM: the adapter's
   deployment premises, not stated over the model. Both adapters use
   `x86_64_4level`. The fixture, contract and closure checks of dumped
   bytes run at the host's profile (`CallCheck.A`): `x86_64_4level` on
   x86-64, `aarch64_va48` on AArch64. Open (step 2 of
-  `docs/design/address-profile.md` left for follow-ups): a free-only
-  reservation in the call rules (`CallState.resv`, `reserve` and
-  `freeReserved` steps, `CallInv`'s and `CallPost`'s clauses for it);
-  `CodeSpec.Legal` under the adapter's environment rather than the
-  profile's geometric room, and the `Apply*` contracts taking the
-  callee's legality; and `AllocView.retire`'s ownership premise.
+  `docs/design/address-profile.md`): `AllocView.retire`'s ownership
+  premise.
 
 ## Waiting on
 
