@@ -938,7 +938,8 @@ and its exit are on main.
     `GlobalCount.adopt`, its layout, `AllocStep.laidOff`, its admission
     as an `OtherStep`, `AllocStep.otherStep`, the tokens well formed
     along a run, `GRun.tokens`, and the bytes of the call's and the
-    caller's pending blocks kept along it, `GRun.pendingBytes`), or an
+    caller's untokened pending blocks kept along a run from a state
+    whose bytes lay out the view, `GRun.pendingBytes`), or an
     assumed
     step (`EnvStep.assumed`: non-RC writes to objects the thread holds
     exclusively, and persistent objects appearing outside the allocator,

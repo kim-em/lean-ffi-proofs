@@ -675,8 +675,10 @@ theorem GRun.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
 No step writes a byte of a pending block but an allocator step, and that
 only of the block its token names (`init`, `free`) or of a new block
 (`alloc`, `reserve`): in bytes that lay out the view, a pending block is
-apart from every object and allocation record, and every other step
-writes only objects, the blocks it frees and fresh blocks. Along a run,
+apart from every object and allocation record, every modelled step but
+an allocator one writes only objects, the blocks it frees and fresh
+blocks, and an assumed step may write elsewhere but keeps every pending
+block's bytes by its premise. Along a run from a laid-out state,
 so, the bytes of a block pending with no token, the call's or its
 caller's, are kept (`GRun.pendingBytes`). -/
 

@@ -1845,14 +1845,29 @@ theorem wfC : ∃ rd, Vc.WF A rd := by
   refine ⟨by decide, by decide, fun a o h => by simp [Vc, LeanHeap.ofList] at h, fun c hc hne => ?_⟩
   simp only [Vc, List.mem_singleton] at hc; exact absurd hc hne
 
-/-- The caller's block stays pending, untokened, its bytes kept, across
-the other thread's allocation, write and free. -/
+/-- The caller's block filled with `0xAB`. -/
+def seed (rd : ByteReader) : ByteReader :=
+  fun x => if 0x100 ≤ x ∧ x < 0x108 then some 0xAB else rd x
+
+theorem seed_writes (rd : ByteReader) : WritesOnly rd (seed rd) 0x100 8 := fun x hx => by
+  simp only [seed]; split
+  · omega
+  · rfl
+
+/-- The caller's block, filled with `0xAB`, stays pending, untokened,
+and filled, across the other thread's allocation, write and free. -/
 example : ∃ rd, (0x100, 8) ∈ (c₂ rd).g.V.pending ∧ (0x100, 8) ∉ (c₂ rd).g.raw ++ (c₂ rd).g.resv ∧
-    ∀ x, 0x100 ≤ x → x < 0x108 → (c₂ rd).g.rd x = rd x := by
+    ∀ x, 0x100 ≤ x → x < 0x108 → (c₂ rd).g.rd x = some 0xAB := by
   obtain ⟨rd, hV⟩ := wfC
-  obtain ⟨h1, h2, h3⟩ := (runC rd).pendingBytes (disciplineC rd) hV.laid.laidOff
+  have hL : (c₀ (seed rd)).Laid A (fun _ => 0) :=
+    hV.laid.laidOff.writePending (p := 0x100) (n := 8) (by simp [c₀, Vc]) (Nat.le_refl _)
+      (Nat.le_refl _) (seed_writes rd)
+  obtain ⟨h1, h2, h3⟩ := (runC (seed rd)).pendingBytes (disciplineC (seed rd)) hL
     (b := (0x100, 8)) (by simp [c₀, Vc]) (by simp [c₀])
-  exact ⟨rd, h1, h2, h3⟩
+  refine ⟨seed rd, h1, h2, fun x hx hx' => ?_⟩
+  rw [h3 x hx hx']; simp only [c₀, seed]; split
+  · rfl
+  · omega
 
 end AllocLifecycle
 
