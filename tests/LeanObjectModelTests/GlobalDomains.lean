@@ -140,24 +140,16 @@ theorem reach_A {c : Nat} (h : Reachable V.heap (· = 0x500) c) : c = 0x500 := b
     subst ih; rw [heap_A] at ho; cases ho
     simp [bytes, ObjBody.refs, ObjBody.fields] at hb
 
-/-- The objects of `l` are aligned and pairwise disjoint. -/
-theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
-    ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
-  decide
-
 /-- The drop of `A` that ends its copy is in its domain over the global
 invariant, from bytes encoding the heap. -/
 theorem dropPre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x500 V rd := by
-  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
-    fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, hV.dropCountWords rfl,
+    hV.dropFrees fun c hc o ho => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
     exact absurd (reach_A hc.reachable) (by decide)
-  · obtain ⟨k1, k2⟩ := layout (c, o) (LeanObjectModelTests.GlobalInv.mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (LeanObjectModelTests.GlobalInv.mem_of_lookup hod) hne⟩
-  · obtain rfl := reach_A hc
+  · obtain rfl := reach_A hc.reachable
     rw [heap_A] at ho; cases ho
     exact ⟨by simp [AllocBacked, V, bytes, Obj.extent, Layout.sarrayDataOff, ObjHdr.elemSize,
       Layout.linearMarkMask], by unfold Packable; decide, fun _ _ => by simp [bytes]⟩
@@ -183,9 +175,10 @@ example : ∃ rd, SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd
     GlobalExclusive V.heap (heldOf hl) own L 0x700 := by
   obtain ⟨rd, hV⟩ := wf
   have hB : SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd :=
-    ⟨inv, own_le, by decide, _, _, _, heap_B, hV.1.objAt heap_B, fun _ => staleOnly (by decide),
+    ⟨inv, own_le, by decide, _, _, _, heap_B,
+      fun _ => ⟨staleOnly (by decide), by decide, (hV.1.objAt heap_B).rcBytes⟩,
       fun h => absurd rfl h⟩
-  exact ⟨rd, ⟨inv, own_le, by decide, _, _, _, heap_A, hV.1.objAt heap_A, fun h => absurd h (by decide),
+  exact ⟨rd, ⟨inv, own_le, by decide, _, _, _, heap_A, fun h => absurd h (by decide),
     fun _ => copyPre hV⟩, hB, hB.exclusive heap_B rfl⟩
 
 /-! ## Why `StaleOnly`: a count of 1 is not exclusivity under `GlobalInv` alone -/
@@ -207,5 +200,68 @@ example : (LeanHeap.ofList [(0x700, bytes 1)]) 0x700 = some (bytes 1) ∧ (bytes
     ¬ StaleOnly [.incPending 0x700] 0x700 :=
   ⟨rfl, rfl, by decide, fun h => by have := h.2.2.1; revert this; decide,
     fun h => by have := h _ List.mem_cons_self rfl; simp [InFlight.src] at this⟩
+
+/-! ## `ensure_exclusive` at count 1 reads only the count -/
+
+/-- `rd` with the byte at `k` unreadable. -/
+def blank (rd : ByteReader) (k : Nat) : ByteReader := fun x => if x = k then none else rd x
+
+/-- `B`'s first payload byte unreadable (not yet written, say): `B` is no
+longer encoded in the bytes, which the domain asked before it was split
+by path, -/
+example (rd : ByteReader) : ¬ ObjAt (blank rd 0x718) 0x700 (bytes 1) := fun h => by
+  have := h.2.2.2.2.2 0 (by decide)
+  simp [blank, Layout.sarrayDataOff] at this
+
+/-- `rd` with only the four bytes of the count at `a` readable. -/
+def countOnly (rd : ByteReader) (a : Nat) : ByteReader := fun x =>
+  if a ≤ x ∧ x < a + 4 then rd x else none
+
+/-- but `lean_sarray_ensure_exclusive` of `B`, which reads only `B`'s
+`m_rc`, is in its domain over the global invariant, from bytes holding
+nothing but that count, -/
+example : ∃ rd, SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V (countOnly rd 0x700) := by
+  obtain ⟨rd, hV⟩ := wf
+  have hb := (hV.1.objAt heap_B).rcBytes
+  refine ⟨rd, inv, own_le, by decide, _, _, _, heap_B,
+    fun _ => ⟨staleOnly (by decide), by decide, fun i hi => ?_⟩, fun h => absurd rfl h⟩
+  have hi4 : i < 4 := by simpa [rcBytes_length] using hi
+  have hin : 0x700 ≤ 0x700 + i ∧ 0x700 + i < 0x700 + 4 := ⟨by omega, by omega⟩
+  simp only [countOnly, hin, and_self, ite_true]; exact hb i hi
+
+/-- and outside it from bytes without the count: the count is read. -/
+example : ¬ SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V (fun _ => none) := by
+  rintro ⟨-, -, -, hdr, cap, data, ho, hx, -⟩
+  rw [heap_B] at ho; cases ho
+  have := (hx rfl).2.2 0 (by decide)
+  simp at this
+
+/-- A string at 0x700, single-threaded at 1, held once. -/
+def str : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 8 2 [104, 105])
+
+theorem str_objAt : ObjAt (readerOf [(0x700, str)]) 0x700 str := by decide
+
+/-- Bytes with only its count readable do not encode it, -/
+example : ¬ ObjAt (countOnly (readerOf [(0x700, str)]) 0x700) 0x700 str := by decide
+
+def strV : AllocView := ⟨.ofList [(0x700, str)], [], [(0x700, 40)]⟩
+
+/-- but `lean_string_ensure_exclusive` of it is in its domain over the
+global invariant, -/
+example : StringEnsureExclusivePreGlobal (heldOf [(0x700, 1)]) (heldOf [(0x700, 1)]) [] []
+    0x700 strV (countOnly (readerOf [(0x700, str)]) 0x700) :=
+  ⟨⟨globalCount_of_check (by decide), fun _ h => by cases h⟩, fun _ => Nat.le_refl _, by decide,
+    _, _, _, _, rfl, fun _ => ⟨StaleOnly.nil _, by decide, by decide⟩, fun h => absurd rfl h⟩
+
+/-- and outside it from bytes holding another count (2) where `m_rc` is. -/
+example : ¬ StringEnsureExclusivePreGlobal (heldOf [(0x700, 1)]) (heldOf [(0x700, 1)]) [] []
+    0x700 strV (readerOf [(0x700, ((⟨2, 0, 0, Layout.tagString⟩, .string 8 2 [104, 105]) : Obj))]) := by
+  rintro ⟨-, -, -, hdr, cap, len, data, ho, hx, -⟩
+  have h₀ := Option.some.inj ((rfl : strV.heap 0x700 = some str).symm.trans ho)
+  simp only [str, Prod.mk.injEq] at h₀
+  obtain ⟨rfl, h₁⟩ := h₀
+  cases h₁
+  have := (hx rfl).2.2
+  revert this; decide
 
 end LeanObjectModelTests.GlobalDomains

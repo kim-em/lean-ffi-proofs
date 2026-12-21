@@ -190,6 +190,65 @@ theorem Deletion.no_dangling {rd : ByteReader} {ext : Nat → Nat} (hE : Encodes
 
 end Deletion
 
+/-! ## What a deletion can free -/
+
+/-- Every object a deletion frees has a count the drop can exhaust. -/
+theorem Deletion.dropExhausts {H H' : LeanHeap} {a : Nat} {F : List Nat} (hD : Deletion H a F H')
+    {c : Nat} (hc : c ∈ F) : DropExhausts H a c := by
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
+  clear hc
+  induction i using Nat.strongRecOn with
+  | _ i ih =>
+    obtain ⟨o, ho, hd⟩ := hD.order i hi
+    obtain ⟨n, hn, hle⟩ := decN_eq_none_iff.mp hd
+    refine .mk (F.take i) ho hn (hD.nodup.sublist (List.take_sublist i F)) (fun b hb => ?_) hle
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hb
+    simp only [List.length_take] at hj
+    rw [List.getElem_take]
+    exact ih j (by omega) (by omega)
+
+/-- An object whose count the drop can exhaust has a tracked count. -/
+theorem DropExhausts.tracked {H : LeanHeap} {a c : Nat} {o : Obj} (h : DropExhausts H a c)
+    (ho : H c = some o) : (rcKind o.1.rc).logical.isSome := by
+  cases h with
+  | mk _ ho' hn _ _ _ => rw [ho] at ho'; cases ho'; simp [hn]
+
+/-- An object at the single-threaded count 1 is one its drop can exhaust. -/
+theorem DropExhausts.of_rc_one {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = some o)
+    (hrc : o.1.rc = 1) : DropExhausts H a a :=
+  .mk (n := 1) [] ha (by rw [hrc]; decide) List.nodup_nil (fun _ h => by cases h) (by simp [edgesFrom])
+
+/-- If the drop can exhaust anything, its root has a tracked count of
+one reference: the least fixpoint starts at the root, with no other
+object's drop to count. -/
+theorem DropExhausts.root {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :
+    ∃ o, H a = some o ∧ (rcKind o.1.rc).logical = some 1 := by
+  induction h with
+  | @mk c o n R ho hn _ _ hle ih =>
+    cases R with
+    | nil =>
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      by_cases e : c = a
+      · subst e
+        simp only [edgesFrom, List.map_nil, List.sum_nil, ite_true, Nat.zero_add] at hle
+        exact ⟨o, ho, by rw [hn, show n = 1 by omega]⟩
+      · simp only [edgesFrom, List.map_nil, List.sum_nil, e, ite_false] at hle; omega
+    | cons b R => exact ih b List.mem_cons_self
+
+/-- Every object whose count the drop can exhaust is reachable from the
+root. -/
+theorem DropExhausts.reachable {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :
+    Reachable H (· = a) c := by
+  induction h with
+  | @mk c o n R _ hn _ _ hle ih =>
+    by_cases e : c = a
+    · exact .root e
+    · simp only [e, ite_false, Nat.add_zero] at hle
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      obtain ⟨b, hb, ob, hob, hr⟩ := edgesFrom_pos (show 0 < edgesFrom H R c by omega)
+      exact .edge (ih b hb) hob hr
+
+
 /-! ## Consistency of the view -/
 
 /-- Filtering the allocator blocks keeps their addresses distinct. -/

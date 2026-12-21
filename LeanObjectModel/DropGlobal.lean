@@ -26,30 +26,44 @@ ledger records transfers either way:
   threads' references `held`, the ledger `L` and the objects `D` being
   deleted; the dropping invocation's references `own` (those it may end,
   as in `OwnsRef`: not its callers', nor borrowed ones) are among
-  `held`, one of them to `a`; no ledger entry is about an object whose
-  count the drop can exhaust (`DropExhausts`: a tracked count no greater
-  than its references from objects whose counts the drop can exhaust
-  and the dropped one, the worklist's count check closed over what it
-  could free) but a `stale` edge, and none discounts an edge of such an
-  object (`DropLedgerOK`); a pending transfer on a child the drop only
-  decrements, or on what a surviving object references, is allowed; the
-  objects reachable from `a` are laid out as objects (`DropLayout`);
-  those it can free are encoded, header and whole body, in the bytes the
-  drop starts from (`DropBodies`: the deletion walks the slots the
-  header gives, so a fresh array still being filled is excluded); the
-  counts of the objects reachable from `a`, which the drop branches on,
-  are those in the bytes (`DropCounts`); the allocator blocks it can
-  free are valid, holding their object and apart from everything else
-  (`DropBlocks`), and each is the only size recorded at its address
-  and apart from every other block, another allocator's included
-  (`DropBlocksSole`: `BlockOK` separates a block from the other
-  objects, not from their blocks); and, on each object reachable from
-  `a` with a tracked count, `DropPre`'s storage conditions and the supported kinds
-  `Encodes` gives `DropPre` (no task, no external object, whose
-  finalizer the model does not describe). These storage conditions are
-  `DropPre`'s, kept as conservative as it: they also apply to objects
-  the drop only decrements, so a drop of one of two references to a
-  task, which never deactivates it, is outside the domain.
+  `held`, one of them to `a`; and the drop is in the deletion worklist's
+  domain (object.cpp:317-353 at v4.38.0-rc1), each check made where the
+  worklist makes the access it guards (the whole-object encoding of
+  what it frees is conservative: a scalar array is freed by its
+  capacity, object.cpp:402-404, its payload not read):
+  - where it can enqueue or free an object, one whose count it can
+    exhaust (`DropExhausts`: a tracked count no greater than its
+    references from objects whose counts the drop can exhaust and the
+    dropped one, the worklist's count check closed over what it could
+    free): no ledger entry is about the object but a `stale` edge, and
+    none discounts an edge of it (`DropLedgerOK`); and it is encoded,
+    header and whole body, in the bytes the drop starts from (the
+    deletion walks the slots its header gives, so a fresh array still
+    being filled is excluded), allocator-backed with its allocation
+    size, at a packable address unless it is the root (only what the
+    worklist enqueues is linked through its header), of a kind whose
+    deletion is the
+    worklist's (no task, no external object), and each of its blocks
+    valid and the only size recorded at its address, apart from every
+    other block (`DropFrees`);
+  - where it reads, and may move, a count: the root's, and each
+    reference of an object it can free (`DropTouches`), the count is in
+    `m_rc`'s range and in its bytes, and, where the drop changes it (a
+    tracked count), its word is the object's own storage, apart from
+    every other object, pending block and block (`CountWordAt`,
+    `DropCountWords`), so that a count write, a surviving root's
+    included, changes nothing else; a persistent or sticky count is
+    only read;
+  - nothing of an object the drop only decrements but its count, and
+    nothing of what such an object references: the worklist never
+    visits a survivor's fields, so a pending transfer on a child the
+    drop only decrements, or below a surviving object, is allowed, and
+    a drop of one of two references to a task, which never deactivates
+    it, is within the domain.
+  `DropPreGlobalAt H` selects what the drop can free and touches on
+  another heap `H`, the objects and bytes still read in `V` and `rd`: a
+  shared array copy's final drop is made after the copy's increments,
+  on which its domain is evaluated (`ArrayGlobal.lean`).
 - Under it, a drop (`DecRef`, `DecRefCold` in its domain), as one step,
   keeps the global invariant, the dropped reference gone and each drop
   skipped at a sticky or frozen count a `skippedDrop` entry
@@ -64,11 +78,15 @@ ledger records transfers either way:
   `AllocView.WF`; a state in which some other thread's object has a
   `stale` slot to a freed object has none, so the statement does not
   cover it).
-- The old domain is the special case: with nothing being deleted and an
-  empty ledger (or one that lowers no tracked count), `DropPreGlobal`
-  gives `DropPre` with `held` as `ext` (`DropPreGlobal.toDropPre_nil`,
-  `DropPreGlobal.toDropPre`), so every fact proved under `DropPre`
-  applies. Conversely, a `DropPre` state of a consistent view in which
+- The sequential domain is the special case: with nothing being deleted
+  and an empty ledger (or one that lowers no tracked count),
+  `DropPreGlobal` gives `DropPre` with `held` as `ext`
+  (`DropPreGlobal.toDropPre_nil`, `DropPreGlobal.toDropPre`), so every
+  fact proved under `DropPre` applies. `DropPre` is the same worklist
+  domain, its storage conditions on what the drop can exhaust; it asks
+  nothing of the bytes, since a sequential drop's users have a
+  consistent view, which has every count word and encoding
+  (`AllocView.WF.dropCountWords`, `AllocView.WF.dropFrees`). Conversely, a `DropPre` state of a consistent view in which
   `ext` holds no reference to an address without an object is a
   `DropPreGlobal` state with nothing being deleted, whose holdings add
   to `ext` the slack `RCSoundMT` allows and whose ledger has only
@@ -84,8 +102,8 @@ discipline of `GlobalInv.lean`), which `GlobalCount` alone does not
 imply: no other thread has an acquisition pending or skipped, a drop
 pending, or a lasting correction on what the drop can free, and none
 of those objects has an edge whose ownership is elsewhere. It is
-stated over the objects reachable from the root, not over the
-deletions `Deletion` admits: a ledger can make every deletion
+stated over the objects the drop can exhaust, not over the deletions
+`Deletion` admits: a ledger can make every deletion
 impossible (a freed object with a `stale` slot to a child would have
 its child's count exhausted twice), which a condition on the admitted
 deletions would not exclude. `DropLedgerOK.deletion` gives what the
@@ -110,19 +128,6 @@ namespace LeanObjectModel
 
 /-! ## The domain -/
 
-/-- The drop of `a` can exhaust the count of `c`: `c` has a tracked
-count no greater than its references from some objects whose counts the
-drop can exhaust (each counted once) and the dropped one. This is the
-deletion worklist's count check, closed over the objects it could free;
-an object referenced from one the drop only decrements (a survivor) is
-not counted through it. Every object a deletion from `a` frees is such
-an object (`Deletion.dropExhausts`), and each is reachable from `a`
-(`DropExhausts.reachable`). -/
-inductive DropExhausts (H : LeanHeap) (a : Nat) : Nat → Prop
-  | mk {c : Nat} {o : Obj} {n : Nat} (R : List Nat) : H c = some o →
-      (rcKind o.1.rc).logical = some n → R.Nodup → (∀ b ∈ R, DropExhausts H a b) →
-      n ≤ edgesFrom H R c + single a c → DropExhausts H a c
-
 /-- No ledger entry is about an object whose count the drop of `a` can
 exhaust (`DropExhausts`) but a `stale` edge, and no entry discounts an
 edge of such an object. Entries about other objects, a pending
@@ -131,48 +136,10 @@ allowed. -/
 def DropLedgerOK (L : List InFlight) (H : LeanHeap) (a : Nat) : Prop :=
   ∀ x ∈ L, ∀ c, DropExhausts H a c → (x.target = c → x.src.isSome) ∧ x.src ≠ some c
 
-/-- The objects a drop of the reference to `a` touches are laid out as
-objects: each object reachable from `a` is at an object address with
-its extent, and distinct ones are apart. (A count update writes `m_rc`
-at each surviving object whose count changes, which needs those fields
-apart.) -/
-def DropLayout (H : LeanHeap) (a : Nat) : Prop :=
-  ∀ c o, Reachable H (· = a) c → H c = some o → ObjAddrOK c o.extent ∧
-    ∀ d od, Reachable H (· = a) d → H d = some od → c ≠ d → c + o.extent ≤ d ∨ d + od.extent ≤ c
-
-/-- The objects the drop of `a` can free are encoded in the bytes `rd`:
-each object whose count it can exhaust is at its address with its
-header and its whole body (`ObjAt`). The deletion reads a freed
-object's fields as the runtime's header says (`lean_del_core` walks
-`m_size` slots of an array), so an object whose abstract body lists
-fewer slots than its bytes hold, a fresh array still being filled say,
-is not one the drop may free. Objects the drop only decrements, and
-objects it does not reach, are unconstrained. -/
-def DropBodies (rd : ByteReader) (H : LeanHeap) (a : Nat) : Prop :=
-  ∀ c o, DropExhausts H a c → H c = some o → ObjAt rd c o
-
-/-- The counts the drop of `a` reads are in the bytes `rd`: each object
-reachable from `a` has its `m_rc` field holding its abstract count. The
-root's drop, and each drop of a child by the deletion loop, branches on
-the count it reads (`lean_dec_ref`, lean.h:749-754), so the abstract
-count must be the one in memory. Only `m_rc` is constrained: a survivor's
-body need not be initialized. -/
-def DropCounts (rd : ByteReader) (H : LeanHeap) (a : Nat) : Prop :=
-  ∀ c o, Reachable H (· = a) c → H c = some o → BytesAt rd c (rcBytes o.1.rc)
-
 /-- An encoded object's `m_rc` field holds its count. -/
 theorem ObjAt.rcBytes {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt rd c o) :
     BytesAt rd c (LeanObjectModel.rcBytes o.1.rc) :=
   (BytesAt.append.mp (BytesAt.append.mp h.2.2.1).1).1
-
-/-- The allocator blocks the drop of `a` can free are valid
-(`AllocView.BlockOK`): each block recorded at an object whose count the
-drop can exhaust holds that object and is apart from every other object
-and pending block. `DeletionBytes` lets a deletion overwrite a freed
-object's whole block, so a block overlapping a survivor would let the
-survivor's bytes change. -/
-def DropBlocks (V : AllocView) (a : Nat) : Prop :=
-  ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.BlockOK (c, n)
 
 /-- Every allocator block of `V` recorded at `c` has size `n` (records
 may repeat, but none at `c` is of another size; `AllocView.WF`'s
@@ -185,18 +152,6 @@ assume one. -/
 def AllocView.SoleBlock (V : AllocView) (c n : Nat) : Prop :=
   (∀ m, (c, m) ∈ V.blocks → m = n) ∧
     ∀ b ∈ V.blocks, b.1 ≠ c → c + n ≤ b.1 ∨ b.1 + b.2 ≤ c
-
-/-- Each allocator block the drop of `a` can free is the only size
-recorded at its address and apart from every other block
-(`AllocView.SoleBlock`), other allocators' blocks included.
-`DeletionBytes` lets the deletion overwrite every block recorded at a
-freed object, so a second, larger record there would let it write past
-the block the runtime frees (a sized free passes the size the header
-gives; constructors, thunks and refs are freed unsized,
-`AllocBacked`), and a block at a surviving address overlapping a freed
-one would have its bytes changed by writes within the freed block. -/
-def DropBlocksSole (V : AllocView) (a : Nat) : Prop :=
-  ∀ c n, DropExhausts V.heap a c → (c, n) ∈ V.blocks → V.SoleBlock c n
 
 /-- Blocks at distinct addresses, each valid (`AllocView.BlockOK`), are
 each sole at their address and apart from one another. -/
@@ -231,63 +186,118 @@ theorem AllocView.WF.soleBlock {V : AllocView} {rd : ByteReader} (hV : V.WF rd) 
     (hb : (c, n) ∈ V.blocks) : V.SoleBlock c n :=
   AllocView.soleBlock_of_blockOK hV.2.2.2.1 hV.2.2.2.2 hb
 
+/-- The drop of `a` reads, and may move, the count of `c`: `c` is `a`,
+whose count the drop reads and moves (`lean_dec_ref`, lean.h:749-754),
+or a reference of an object whose count the drop can exhaust
+(`DropExhausts`), which the worklist drops once it frees that object
+(`dec`, object.cpp:340-353). The fields of an object the drop only
+decrements are never read, so what it references is not touched. -/
+def DropTouches (H : LeanHeap) (a c : Nat) : Prop :=
+  c = a ∨ ∃ b ob, DropExhausts H a b ∧ H b = some ob ∧ c ∈ ob.2.refs
+
+/-- The count word of `c` (`m_rc`, the bytes `c` to `c + 4`) is apart
+from everything else of `V`: every other object's extent, every pending
+block, and every allocator block recorded at another address. A write
+of the count then changes no other object's bytes and no storage the
+allocator or another thread holds. -/
+def AllocView.CountApart (V : AllocView) (c : Nat) : Prop :=
+  (∀ d od, V.heap d = some od → d ≠ c → c + 4 ≤ d ∨ d + od.extent ≤ c) ∧
+  (∀ q ∈ V.pending, c + 4 ≤ q.1 ∨ q.1 + q.2 ≤ c) ∧
+  ∀ b ∈ V.blocks, b.1 ≠ c → c + 4 ≤ b.1 ∨ b.1 + b.2 ≤ c
+
+/-- The count of the object at `c` can be read, and written where a drop
+changes it: `c` holds an object, at an object address with a header's
+room and extending over a header at least (so the count word is the
+object's own storage, whatever its body), whose count is in `m_rc`'s range (`RcRange`) and is what its
+`m_rc` bytes in `rd` hold (so the count the runtime branches on is the
+abstract one); and, when a drop of a reference to it changes the count
+or frees it (`decRef`, lean.h:745-752, and the worklist's `dec`,
+object.cpp:340-353, which agree on it: a tracked count), its count word
+is its own storage, apart from everything else of `V`
+(`AllocView.CountApart`). A persistent or sticky count is only read,
+so its word need not be apart. Nothing else of the object is asked: a
+surviving object's body need not be initialized. -/
+def CountWordAt (V : AllocView) (rd : ByteReader) (c : Nat) : Prop :=
+  ∃ o, V.heap c = some o ∧ ObjAddrOK c Layout.hdrSize ∧ RcRange o.1.rc ∧
+    BytesAt rd c (rcBytes o.1.rc) ∧ Layout.hdrSize ≤ o.extent ∧
+    (decRef o.1.rc ≠ some o.1.rc → V.CountApart c)
+
+/-- An increment of the count of the object at `c` (`lean_inc_ref`,
+lean.h:717-721, `incRefN` with `1`), where it changes the count, writes
+only the count's own word, apart from everything else of `V`
+(`AllocView.CountApart`); a persistent, frozen or stuck count is only
+read. -/
+def IncCountApart (V : AllocView) (c : Nat) : Prop :=
+  ∀ o, V.heap c = some o → incRefN o.1.rc 1 ≠ o.1.rc → V.CountApart c
+
+/-- Every count the drop of `a` touches (`DropTouches`, what the
+drop can exhaust selected on `H`) can be read, and written where the
+drop changes it
+(`CountWordAt`, in `V` and `rd`): the root's, and each reference of
+an object the drop can free. -/
+def DropCountWords (H : LeanHeap) (V : AllocView) (rd : ByteReader) (a : Nat) : Prop :=
+  ∀ c, DropTouches H a c → CountWordAt V rd c
+
+/-- What the drop of `a` can free (`DropExhausts`, selected on `H`), in
+`V` and `rd`: each such object is encoded, header and whole body, in
+the bytes (`ObjAt`: the deletion reads a freed object's fields as the
+runtime's header says, `lean_del_core` walking `m_size` slots of an
+array, so an object whose abstract body lists fewer slots than its
+bytes hold, a fresh array still being filled say, is not one the drop
+may free); allocator-backed with its allocation size (`AllocBacked`),
+at a packable address unless it is the root (`Packable`: the worklist
+links what it enqueues through its header, object.cpp:329-332, and
+`lean_dec_ref_cold` hands the root to `lean_del_core` directly,
+object.cpp:478-483; for the others it is conservative, `set_next`
+packing the previous head, so only an enqueued object a later one
+links to needs it), and neither a task (whose deletion is not the
+worklist's, as in `DropPre`) nor an external object (whose finalizer
+the model does not describe; in `DropPre` `Encodes` excludes it); and
+each of its blocks valid (`AllocView.BlockOK`: `DeletionBytes` lets the
+deletion overwrite a freed object's whole block, so a block overlapping
+another object would let its bytes change) and the only size recorded
+at its address, apart from every other block (`AllocView.SoleBlock`: a
+second, larger record would let the deletion write past the block the
+runtime frees, and a block at another address overlapping it would have
+its bytes changed). -/
+def DropFrees (H : LeanHeap) (V : AllocView) (rd : ByteReader) (a : Nat) : Prop :=
+  ∀ c, DropExhausts H a c → ∀ o, V.heap c = some o →
+    ObjAt rd c o ∧ AllocBacked V c o ∧ (c ≠ a → Packable c) ∧
+    (∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs) ∧
+    ∀ n, (c, n) ∈ V.blocks → V.BlockOK (c, n) ∧ V.SoleBlock c n
+
 /-- The domain of a drop of the reference to `a` over the global
-invariant (`DropPre` with `GlobalInv` for `RCSoundMT`): the invariant
-holds with the threads' references `held`, the ledger `L` and the
-objects `D` being deleted; the dropping invocation's references `own`,
-those it may end (`OwnsRef`'s `own`: its owned arguments and the
-references calls returned to it, not its callers' and not borrowed
-ones), are among `held`, one of them to `a`; no entry of the ledger is
-about an object whose count the drop can exhaust but a `stale` edge
-from an object whose count it cannot (`DropLedgerOK`); the objects the
-drop touches are laid out as objects (`DropLayout`, which `DropPre`
-users have from `AllocView.WF`); those it can free are encoded in the
-bytes `rd` the drop starts from (`DropBodies`, likewise), the counts it
-reads are those in `rd` (`DropCounts`), and the blocks it can free are
-valid (`DropBlocks`), each the only size recorded at its address and
-apart from every other block (`DropBlocksSole`); and every object the drop can free,
-an object reachable from `a` with a tracked count, is allocator-backed
-with its allocation size, at a packable address, and neither a task
-(as in `DropPre`) nor an external object (whose finalizer the model
-does not describe; in `DropPre` `Encodes` excludes it). -/
+invariant, what the drop can free and what it touches selected on the
+heap `H` (the drop's own heap, `DropPreGlobal`, or the heap after a
+copy's increments, on which a shared copy's final drop is made), the
+objects and bytes read in `V` and `rd`: the invariant holds with the
+threads' references `held`, the ledger `L` and the objects `D` being
+deleted; the dropping invocation's references `own`, those it may end
+(`OwnsRef`'s `own`: its owned arguments and the references calls
+returned to it, not its callers' and not borrowed ones), are among
+`held`, one of them to `a`; no entry of the ledger is about an object
+whose count the drop can exhaust but a `stale` edge from an object
+whose count it cannot (`DropLedgerOK`); every count the drop touches
+can be read, and written where it changes (`DropCountWords`); and what it can free is
+encoded, allocator-backed, packable unless it is the root, of a
+supported kind and in valid, sole blocks (`DropFrees`). This is the deletion worklist's domain
+(object.cpp:317-353): the checks on a freed object are made where the
+worklist can enqueue or free one, those on a count wherever it reads
+or moves one; an object the drop only decrements has only its count
+checked, and what it references nothing. -/
+def DropPreGlobalAt (H : LeanHeap) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
+    (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
+  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L H a ∧
+    DropCountWords H V rd a ∧ DropFrees H V rd a
+
+/-- The domain of a drop of the reference to `a` over the global
+invariant (`DropPre` with `GlobalInv` for `RCSoundMT`):
+`DropPreGlobalAt` on the drop's own heap. -/
 def DropPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
-  GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L V.heap a ∧
-  DropLayout V.heap a ∧ DropBodies rd V.heap a ∧ DropCounts rd V.heap a ∧ DropBlocks V a ∧
-  DropBlocksSole V a ∧ ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
-    AllocBacked V c o ∧ Packable c ∧
-      ∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs
+  DropPreGlobalAt V.heap held own L D a V rd
 
 /-! ## The ledger condition -/
-
-/-- Every object a deletion frees has a count the drop can exhaust. -/
-theorem Deletion.dropExhausts {H H' : LeanHeap} {a : Nat} {F : List Nat} (hD : Deletion H a F H')
-    {c : Nat} (hc : c ∈ F) : DropExhausts H a c := by
-  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
-  clear hc
-  induction i using Nat.strongRecOn with
-  | _ i ih =>
-    obtain ⟨o, ho, hd⟩ := hD.order i hi
-    obtain ⟨n, hn, hle⟩ := decN_eq_none_iff.mp hd
-    refine .mk (F.take i) ho hn (hD.nodup.sublist (List.take_sublist i F)) (fun b hb => ?_) ?_
-    · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hb
-      simp only [List.length_take] at hj
-      rw [List.getElem_take]
-      exact ih j (by omega) (by omega)
-    · simpa [single] using hle
-
-/-- Every object whose count the drop can exhaust is reachable from the
-root. -/
-theorem DropExhausts.reachable {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :
-    Reachable H (· = a) c := by
-  induction h with
-  | @mk c o n R _ hn _ _ hle ih =>
-    by_cases e : c = a
-    · exact .root e
-    · rw [single_ne e] at hle
-      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
-      obtain ⟨b, hb, ob, hob, hr⟩ := edgesFrom_pos (show 0 < edgesFrom H R c by omega)
-      exact .edge (ih b hb) hob hr
 
 /-- An empty ledger has no entry about what the drop can free. -/
 theorem DropLedgerOK.nil (H : LeanHeap) (a : Nat) : DropLedgerOK [] H a :=
@@ -312,6 +322,82 @@ theorem DropLedgerOK.deletion {L : List InFlight} {H : LeanHeap} {a : Nat}
     ∀ x ∈ L, (x.target ∈ F → x.src.isSome) ∧ ∀ c ∈ F, x.src ≠ some c := fun x hx =>
   ⟨fun ht => (h x hx _ (hD.dropExhausts ht)).1 rfl, fun c hc => (h x hx c (hD.dropExhausts hc)).2⟩
 
+/-! ## What the drop touches -/
+
+/-- What the drop can exhaust it touches: the root, or a reference of
+an object it can exhaust. -/
+theorem DropExhausts.touches {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :
+    DropTouches H a c := by
+  cases h with
+  | @mk c o n R _ hn _ hR hle =>
+    by_cases e : c = a
+    · exact .inl e
+    · simp only [e, ite_false, Nat.add_zero] at hle
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      obtain ⟨b, hb, ob, hob, hr⟩ := edgesFrom_pos (show 0 < edgesFrom H R c by omega)
+      exact .inr ⟨b, ob, hR b hb, hob, hr⟩
+
+/-- What the drop touches is reachable from the root. -/
+theorem DropTouches.reachable {H : LeanHeap} {a c : Nat} (h : DropTouches H a c) :
+    Reachable H (· = a) c := by
+  rcases h with e | ⟨b, ob, hb, hob, hm⟩
+  · exact .root e
+  · exact .edge hb.reachable hob hm
+
+/-- In a consistent view, every object's count word is apart from
+everything else. -/
+theorem AllocView.WF.countApart {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {c : Nat}
+    {o : Obj} (ho : V.heap c = some o) : V.CountApart c := by
+  have hoa := hV.1.objAt ho
+  have h8 := Obj.extent_ge hoa.2.1
+  refine ⟨fun d od hod hne => ?_, fun q hq => ?_, fun b hb hne => ?_⟩
+  · rcases hV.1.2.2 c d o od ho hod (Ne.symm hne) with h | h <;> omega
+  · rcases (hV.2.2.1 q hq).2.2.1 c o ho with h | h <;> omega
+  · rcases (hV.2.2.2.2 b hb).2.1 c o ho (Ne.symm hne) with h | h <;> omega
+
+/-- In a consistent view, every object's count word can be read and
+written. -/
+theorem AllocView.WF.countWordAt {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {c : Nat}
+    {o : Obj} (ho : V.heap c = some o) : CountWordAt V rd c := by
+  have hoa := hV.1.objAt ho
+  have h8 := Obj.extent_ge hoa.2.1
+  obtain ⟨h1, h2, h3⟩ := hoa.1
+  exact ⟨o, ho, ⟨h1, h2, by simp only [Layout.hdrSize]; omega⟩, Obj.rcRange hoa.2.1, hoa.rcBytes,
+    by simp only [Layout.hdrSize]; omega, fun _ => hV.countApart ho⟩
+
+/-- In a consistent view, every object's increment writes only its count
+word. -/
+theorem AllocView.WF.incCountApart {V : AllocView} {rd : ByteReader} (hV : V.WF rd) (c : Nat) :
+    IncCountApart V c := fun _ ho _ => hV.countApart ho
+
+/-- In a consistent view, every count the drop of a live object touches
+can be read and written. -/
+theorem AllocView.WF.dropCountWords {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {a : Nat}
+    (ha : (V.heap a).isSome) : DropCountWords V.heap V rd a := fun c hc => by
+  rcases hc with rfl | ⟨b, ob, -, hob, hm⟩
+  · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp ha; exact hV.countWordAt ho
+  · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hV.1.2.1 b ob hob c hm)
+    exact hV.countWordAt ho
+
+/-- An encoded object is not an external one (whose body the model does
+not describe). -/
+theorem ObjAt.not_external {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt rd c o)
+    (size : Nat) (fs : List Nat) : o.2 ≠ .sealed .external size fs := fun he => by
+  have := h.2.2.2
+  rw [show o = (o.1, o.2) from rfl, he] at this
+  exact this
+
+/-- In a consistent view, what the drop can free (selected on any heap)
+is encoded, of a supported kind and in valid, sole blocks, when it has
+`DropPre`'s storage conditions. -/
+theorem AllocView.WF.dropFrees {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {H : LeanHeap}
+    {a : Nat} (hst : ∀ c, DropExhausts H a c → ∀ o, V.heap c = some o →
+      AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
+    DropFrees H V rd a := fun c hc o ho =>
+  let ⟨h1, h2, h3⟩ := hst c hc o ho
+  ⟨hV.1.objAt ho, h1, h2, fun sz fs => ⟨h3 sz fs, (hV.1.objAt ho).not_external sz fs⟩,
+    fun _ hb => ⟨hV.2.2.2.2 _ hb, hV.soleBlock hb⟩⟩
+
 /-! ## Accessors -/
 
 section Accessors
@@ -319,12 +405,27 @@ section Accessors
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a : Nat} {V : AllocView}
   {rd : ByteReader}
 
-theorem DropPreGlobal.held_pos (h : DropPreGlobal held own L D a V rd) : 1 ≤ held a :=
+theorem DropPreGlobalAt.held_pos {H : LeanHeap} (h : DropPreGlobalAt H held own L D a V rd) :
+    1 ≤ held a :=
   Nat.le_trans h.2.2.1 (h.2.1 a)
 
 /-- The dropped reference is to an allocated object not being deleted. -/
-theorem DropPreGlobal.live (h : DropPreGlobal held own L D a V rd) : a ∉ D ∧ ∃ o, V.heap a = some o :=
+theorem DropPreGlobalAt.live {H : LeanHeap} (h : DropPreGlobalAt H held own L D a V rd) :
+    a ∉ D ∧ ∃ o, V.heap a = some o :=
   h.1.1.held_live h.held_pos
+
+theorem DropPreGlobal.held_pos (h : DropPreGlobal held own L D a V rd) : 1 ≤ held a :=
+  DropPreGlobalAt.held_pos h
+
+/-- The dropped reference is to an allocated object not being deleted. -/
+theorem DropPreGlobal.live (h : DropPreGlobal held own L D a V rd) : a ∉ D ∧ ∃ o, V.heap a = some o :=
+  DropPreGlobalAt.live h
+
+/-- The root's count word can be read, and written where a drop changes
+it. -/
+theorem DropPreGlobalAt.countWord {H : LeanHeap} (h : DropPreGlobalAt H held own L D a V rd) :
+    CountWordAt V rd a :=
+  h.2.2.2.2.1 a (.inl rfl)
 
 end Accessors
 
@@ -343,7 +444,8 @@ theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V rd)
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
   exact ⟨⟨h.1.1.rcSoundMT hL, h.2.1, h.2.2.1⟩, by simp [LeanHeap.Live, ho],
-    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := h.2.2.2.2.2.2.2.2.2 c hc o ho hl; ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
+    fun c hc o ho => let ⟨_, h1, h2, h3, _⟩ := h.2.2.2.2.2 c hc o ho
+      ⟨h1, h2, fun sz fs => (h3 sz fs).1⟩⟩
 
 /-- The empty ledger: `DropPreGlobal` with nothing in flight and nothing
 being deleted is within `DropPre`. -/
@@ -366,7 +468,7 @@ theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF rd)
     ∃ held L, (∀ c, ext c ≤ held c) ∧
       (∀ x ∈ L, ∃ c o, x = .skippedInc c ∧ V.heap c = some o ∧ (rcKind o.1.rc).logical = none) ∧
       DropPreGlobal held own L [] a V rd := by
-  obtain ⟨⟨hS₀, hown, ha⟩, -, hreach⟩ := h
+  obtain ⟨⟨hS₀, hown, ha⟩, hlive, hreach⟩ := h
   obtain ⟨S, hS, hc⟩ := hS₀
   let H := V.heap
   let e : Nat → Nat := fun c => edgesFrom H S c + ext c
@@ -421,11 +523,7 @@ theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF rd)
       fun c hcn => ?_, (fun src c => by rw [hLs]; exact Nat.zero_le _)⟩, (fun _ h => by cases h)⟩,
     fun q => Nat.le_trans (hown q) (Nat.le_add_right _ _), ha,
     DropLedgerOK.of_reachable fun x hx c o _ ho hl => ?_,
-    fun c o _ ho => ⟨(hV.1.objAt ho).1, fun d od _ hod hne => hV.1.2.2 c d o od ho hod hne⟩,
-    fun c o _ ho => hV.1.objAt ho,
-    fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb,
-    fun c hc o ho hl => let ⟨h1, h2, h3⟩ := hreach c hc o ho hl; ⟨h1, h2, fun sz fs => ⟨h3 sz fs, ?_⟩⟩⟩
+    hV.dropCountWords hlive, hV.dropFrees hreach⟩
   · -- the count, corrected by its holdings and entries
     have hcS : c ∈ S := hS.2 c (by simp [ho])
     rw [hledger]; simp only [hcS, ↓reduceIte]
@@ -449,11 +547,6 @@ theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF rd)
     rw [h1] at ht; subst ht
     have h3' : V.heap d = some o' := h3
     rw [ho] at h3'; cases h3'; rw [h4] at hl; cases hl
-  · -- an object of an encoded heap is not external
-    intro he
-    have := (hV.1.objAt ho).2.2.2
-    rw [show o = (o.1, o.2) from rfl, he] at this
-    exact this
 
 end Special
 

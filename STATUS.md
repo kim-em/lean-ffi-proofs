@@ -291,8 +291,9 @@ and its exit are on main.
       view was built.
   - Restrictions: the copies assume `LEAN_ABORT_ON_NONLINEAR` unset
     (PLAN.md, *The trust story*; `scripts/fixtures.sh` unsets it).
-    `DropPre` needs the reachable tracked objects at `Packable`
-    addresses, not the whole 64-bit space.
+    `DropPre` needs the objects other than the root whose counts the
+    drop can exhaust at `Packable` addresses (conservatively: only those
+    `set_next` links need it), not the whole 64-bit space.
   - Gap: PLAN.md's three milestone 4 open items on the RC ledger:
     - out-of-scope references;
     - the sticky-drop slack;
@@ -555,17 +556,30 @@ and its exit are on main.
     step to the next; safe publication (`SafelyPublished`) is a
     premise, to be derived in kim-em/lean-c-ffi-proofs.
   - A drop's domain over the global invariant
-    (`LeanObjectModel/DropGlobal.lean`, `DropPreGlobal`: the invariant,
-    the dropping invocation's references among the threads',
-    `DropLedgerOK`, no ledger entry about an object whose count the drop
+    (`LeanObjectModel/DropGlobal.lean`, `DropPreGlobal`, derived from
+    the deletion worklist, object.cpp:317-353: the invariant, the
+    dropping invocation's references among the threads'; where the
+    worklist can enqueue or free an object, one whose count the drop
     can exhaust (`DropExhausts`, the worklist's count check closed over
-    what it could free) but a `stale` edge from one it cannot, a premise
-    on the other threads, `DropLayout`, `DropBodies` (what it can free
-    encoded, whole body, in the bytes), `DropCounts` (the counts it
-    reads in the bytes), `DropBlocks` (the blocks it can free valid),
-    `DropBlocksSole` (each the only size recorded at its address and
-    apart from every other block), and, as conservatively as `DropPre`,
-    no task or external object among what it reaches): the drop as one
+    what it could free), no ledger entry about it but a `stale` edge
+    from one it cannot (`DropLedgerOK`, a premise on the other threads),
+    and the object encoded, whole body, in the bytes, allocator-backed,
+    packable unless it is the root (which `lean_dec_ref_cold` hands to
+    `lean_del_core` without enqueueing it; for the rest conservative,
+    since `set_next` packs the previous head), not a task or external
+    object, in valid blocks each the
+    only size at its address and apart from every other block
+    (`DropFrees`); where it reads or moves a count, the root's and each
+    reference of an object it can free (`DropTouches`), the count in
+    range and in the bytes, within an object at least a header long,
+    and, where the drop changes it, its word apart from every other object, pending block and block
+    (`CountWordAt`, `DropCountWords`), a surviving root's included; a
+    persistent or sticky count is only read; nothing else of an object it only
+    decrements, nor of what that references). The sequential `DropPre`
+    is the same worklist domain: its storage conditions are on what the
+    drop can exhaust, not on everything the root reaches (a drop of one
+    of two references to a task is in it), and packability not on the
+    root. The drop as one
     step keeps `GlobalInv`, frees only objects whose global count it
     takes to zero (held by no other thread, every survivor's edge to
     them `stale`, `Unreferenced` after), and a value a thread still
@@ -598,8 +612,9 @@ and its exit are on main.
     the ownership discipline that makes `lean_is_exclusive`'s test of
     `m_rc` sound, which neither that test nor `GlobalInv` supplies; that
     no thread acquires it before an in-place update ends is the same
-    discipline, not derived). Each call keeps the invariant as one step
-    (the free handing the freed object's non-`stale` edges to the
+    discipline, not derived; at `m_rc == 1` `ensure_exclusive`'s domain
+    asks of the bytes only the count's, at an object address). Each call
+    keeps the invariant as one step (the free handing the freed object's non-`stale` edges to the
     invocation, `GlobalCount.freeOwned`; the copies through
     `DropPreGlobal.addFresh`, assuming every object at least a header
     long), the result of a copy or `ensure_exclusive` is
@@ -613,17 +628,36 @@ and its exit are on main.
     the object arm requiring exactly one valid block at the object,
     apart from every other block, and no pending block there; the
     copies' drop domain, `DropPreGlobal`, requires the same of each
-    block the drop can free, `DropBlocksSole`). Non-vacuity with a copy
+    block the drop can free, `DropFrees`). Non-vacuity with a copy
     paused mid-transfer, which the old domains reject, and a state where
     `m_rc == 1` without `StaleOnly` is not exclusive.
   - The array copy's and `lean_ensure_exclusive_array`'s domains over
     the global invariant (`LeanObjectModel/ArrayGlobal.lean`:
-    `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`): the drop's
-    domain covering both paths as `DropPre` does, its ledger condition
-    read on the heap after the copy's increments (`DropPreGlobalAt`),
-    each element allocated and not being deleted, no ledger entry from
-    the argument, and at `m_rc == 1` for `ensure_exclusive` only the
-    count's bytes, at an object address, and `StaleOnly`. Each call
+    `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`). The copy's
+    domain is split by path: on both, the fields of the argument the
+    copy reads in the bytes (`ArraySourceAt`: count, linearity mark,
+    size, capacity and occupied element words, with its shape and size
+    arithmetic, on the x86-64 release profile; not
+    bytes 4-5, `m_cs_sz`, or `m_tag`, which an assertion-enabled build
+    reads) and no ledger entry from it; the argument's exact block is
+    asked where it is freed: on the exclusive path, or through the
+    drop's `DropFrees` on the shared one (a source the copy leaves alive
+    needs no block record); on the exclusive path
+    (`m_rc == 1`) only what freeing the argument's block needs
+    (`StaleOnly`, and its block of its extent, valid and sole), none of
+    the recursive drop's checks on what it reaches; on the shared path
+    each element not being deleted, with a count that can be read
+    (`CountWordAt`) and, where the increment changes it, written
+    (`IncCountApart`), and the drop's worklist domain evaluated on
+    the heap after the copy's increments (`DropPreGlobalAt`): an element
+    the increments keep alive is not freed by the drop, its count
+    touched and checked through the source's slots only if the source
+    is itself freed (an element that is the source itself is touched as
+    the drop's root), and the source's own count word, which its final drop
+    writes unless the count is persistent or sticky, is then apart from
+    every other object. `ensure_exclusive`'s domain
+    at `m_rc == 1` asks only the count's bytes, at an object address,
+    and `StaleOnly`, else the copy's. Each call
     keeps the invariant as one step (adding only `skippedInc` and
     `skippedDrop` entries, which skips they record not stated) and its
     result is `GlobalExclusive`.
@@ -643,12 +677,34 @@ and its exit are on main.
     argument's `Array` when no `stale` source is reachable from it, and a
     value a thread still holds after the call at another word, whose
     graph has no `stale` source, is read as before. With an empty ledger
-    each implies the old domain. Non-vacuity with a copy paused
-    mid-transfer on both paths, and with an element's pending
-    acquisition that the drop's ledger condition read before the
-    increments would reject (the domains, the step lemmas, and the
-    whole-step facts applied to a hypothetical outcome; no run of the
-    calls is built).
+    `ensure_exclusive`'s domain implies the old one on the reuse path,
+    and, like the copy's, on the copy path when what the drop could free before the
+    increments but not after has `DropPre`'s storage conditions
+    (vacuous unless the argument's count is a tracked count of one;
+    `toCopyExpandArrayPre_nil_of_not_one`); on the exclusive path the
+    copy's gives `OwnsRef` and the argument's block, not `DropPre`'s
+    storage conditions on what the argument's drop could free besides
+    the argument (its elements and below, whose counts the worklist
+    could exhaust), which `CopyExpandArrayPre` asks there. A
+    value statement from the footprint alone, without a consistent view
+    of the whole heap, is not proved.
+    Non-vacuity with a copy paused mid-transfer on both paths, with an
+    element's pending acquisition that the drop's ledger condition read
+    before the increments would reject, on the shared path and (with the
+    element not allocator-backed) on the exclusive one, and with a shared
+    copy whose element's payload is unreadable and whose block records
+    are invalid and not sole, which the drop's encoding and block
+    conditions read before the increments would reject, the rejection
+    of an element count outside `m_rc`'s range, of an element count word
+    overlapping an object the array does not reach, and of a shared
+    source at count 2 with no object element whose count word overlaps
+    an object it does not reach (by the copy's domain and the
+    standalone drop's; `DropLayout` on main compared only reachable
+    objects and admitted it), an exclusive copy from bytes without the
+    source's `m_cs_sz` and `m_tag`, and the scalar-array and string
+    `ensure_exclusive` at count 1 from bytes holding only the count; for
+    the relaxed exclusive and shared copies a run of the modelled call
+    is built, and the whole-step facts are applied to it.
   - The milestone 4 ownership lemmas over the global invariant
     (`LeanObjectModel/OwnershipGlobal.lean`, theorems only, no new
     definition): `Uniq.sole_global` (with `Uniq`, a held reference and
