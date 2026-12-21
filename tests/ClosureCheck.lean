@@ -546,7 +546,7 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
       needs (after && last) "an end without a snapshot before it, or not the call's last record"
       unless 0 < n do throw s!"{what}: out of memory at a request of 0 bytes"
       unless req = n do throw s!"{what}: the allocator refused {n} bytes, the helper requested {req}"
-      unless n ≤ oomMax do throw s!"{what}: out of memory at {n} bytes, past the largest block (a size rejection)"
+      unless n ≤ oomMax A do throw s!"{what}: out of memory at {n} bytes, past the largest block (a size rejection)"
       return .abort (.outOfMemory n)
   throw s!"{cl.fixture} {cl.fn}: the call did not end"
 
@@ -554,10 +554,15 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
 (an argument's index, `new` for a block of the call, or `other`). -/
 def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act × List String) := do
   let rd := reader (cl.objs ++ cl.reserved)
+  -- every dumped byte is a coordinate of the replay's profile
+  -- (`ByteReader.Within`, part of `AllocView.WF A`)
+  for o in cl.objs ++ cl.reserved do
+    unless o.addr + o.bytes.size ≤ A.top do
+      throw s!"{cl.fixture} {cl.fn}: the bytes dumped at {o.addr} reach past the profile's top"
   let mut heap : List (Nat × Obj) := []
   for o in cl.objs do
     let some obj := decode o | throw s!"{cl.fixture} {cl.fn}: cannot decode the entry object at {o.addr}"
-    unless decide (ObjAt rd o.addr obj) do
+    unless decide (ObjAt A rd o.addr obj) do
       throw s!"{cl.fixture} {cl.fn}: the entry object at {o.addr} is not ObjAt its bytes"
     unless obj.extent = o.size do
       throw s!"{cl.fixture} {cl.fn}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
@@ -565,7 +570,7 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
   unless (heap.map (·.1)).Nodup do throw s!"{cl.fixture} {cl.fn}: an entry object twice"
   -- the entry heap is closed and disjoint, so `Encodes` holds of it
   -- (`encodes_ofList_iff`)
-  unless decide (EncodesList heap rd) do
+  unless decide (EncodesList A heap rd) do
     throw s!"{cl.fixture} {cl.fn}: the entry objects are not a closed, disjoint heap"
   for w in cl.args ++ cl.keeps do
     unless decide (IsScalar w) ∨ heap.any (·.1 = w) do
@@ -589,6 +594,8 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
     let isClosure : Bool := match o.2 with | .closure .. => true | _ => false
     unless isClosure ∧ o.1.rc = 1 ∧ o.extent = b.size do
       throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} is not a live exclusive closure of its size"
+    unless decide (ObjAddrOK A b.addr b.size) do
+      throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} is not at an object address of the profile"
     unless apartB ⟨heap, pending, blocks, rd, [], []⟩ b.addr b.size do
       throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} overlaps the entry's storage"
     pending := pending ++ [(b.addr, b.size)]

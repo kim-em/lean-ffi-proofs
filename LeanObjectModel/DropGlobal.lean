@@ -22,7 +22,7 @@ the count ahead, a release whose decrement is not yet committed, keeps
 the bound. Here the domain is restated over `GlobalInv`, whose signed
 ledger records transfers either way:
 
-- `DropPreGlobal held own L D a V rd`: the global invariant holds with the
+- `DropPreGlobal A held own L D a V rd`: the global invariant holds with the
   threads' references `held`, the ledger `L` and the objects `D` being
   deleted; the dropping invocation's references `own` (those it may end,
   as in `OwnsRef`: not its callers', nor borrowed ones) are among
@@ -60,7 +60,7 @@ ledger records transfers either way:
     drop only decrements, or below a surviving object, is allowed, and
     a drop of one of two references to a task, which never deactivates
     it, is within the domain.
-  `DropPreGlobalAt H` selects what the drop can free and touches on
+  `DropPreGlobalAt A H` selects what the drop can free and touches on
   another heap `H`, the objects and bytes still read in `V` and `rd`: a
   shared array copy's final drop is made after the copy's increments,
   on which its domain is evaluated (`ArrayGlobal.lean`).
@@ -78,7 +78,7 @@ ledger records transfers either way:
   `AllocView.WF`; a state in which some other thread's object has a
   `stale` slot to a freed object has none, so that statement does not
   cover it), and from its footprint alone (`DropPreGlobal.valueAt_foot`:
-  the value read, as `p ⇝[rd] x` says, through a heap of the reading
+  the value read, as `p ⇝[A; rd] x` says, through a heap of the reading
   thread of the same shape as the drop's on what the value reaches, the
   drop's heap neither encoded nor closed, the bytes holding only the
   value's footprints and what the drop's domain asks of them (count
@@ -135,6 +135,8 @@ since moved (`SameShape`).
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## The domain -/
 
 /-- No ledger entry is about an object whose count the drop of `a` can
@@ -146,7 +148,7 @@ def DropLedgerOK (L : List InFlight) (H : LeanHeap) (a : Nat) : Prop :=
   ∀ x ∈ L, ∀ c, DropExhausts H a c → (x.target = c → x.src.isSome) ∧ x.src ≠ some c
 
 /-- An encoded object's `m_rc` field holds its count. -/
-theorem ObjAt.rcBytes {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt rd c o) :
+theorem ObjAt.rcBytes {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt A rd c o) :
     BytesAt rd c (LeanObjectModel.rcBytes o.1.rc) :=
   (BytesAt.append.mp (BytesAt.append.mp h.2.2.1).1).1
 
@@ -165,7 +167,7 @@ def AllocView.SoleBlock (V : AllocView) (c n : Nat) : Prop :=
 /-- Blocks at distinct addresses, each valid (`AllocView.BlockOK`), are
 each sole at their address and apart from one another. -/
 theorem AllocView.soleBlock_of_blockOK {V : AllocView} (hnd : (V.blocks.map (·.1)).Nodup)
-    (hok : ∀ b ∈ V.blocks, V.BlockOK b) {c n : Nat} (hb : (c, n) ∈ V.blocks) :
+    (hok : ∀ b ∈ V.blocks, V.BlockOK A b) {c n : Nat} (hb : (c, n) ∈ V.blocks) :
     V.SoleBlock c n := by
   refine ⟨fun m hm => ?_, fun b hb' hne => ?_⟩
   · have hp := List.pairwise_map.mp hnd
@@ -191,9 +193,9 @@ theorem AllocView.soleBlock_of_blockOK {V : AllocView} (hnd : (V.blocks.map (·.
     omega
 
 /-- A consistent view's blocks are each sole at their address. -/
-theorem AllocView.WF.soleBlock {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {c n : Nat}
+theorem AllocView.WF.soleBlock {V : AllocView} {rd : ByteReader} (hV : V.WF A rd) {c n : Nat}
     (hb : (c, n) ∈ V.blocks) : V.SoleBlock c n :=
-  AllocView.soleBlock_of_blockOK hV.2.2.2.1 hV.2.2.2.2 hb
+  AllocView.soleBlock_of_blockOK hV.2.2.2.1 hV.2.2.2.2.1 hb
 
 /-- The drop of `a` reads, and may move, the count of `c`: `c` is `a`,
 whose count the drop reads and moves (`lean_dec_ref`, lean.h:749-754),
@@ -226,8 +228,8 @@ is its own storage, apart from everything else of `V`
 (`AllocView.CountApart`). A persistent or sticky count is only read,
 so its word need not be apart. Nothing else of the object is asked: a
 surviving object's body need not be initialized. -/
-def CountWordAt (V : AllocView) (rd : ByteReader) (c : Nat) : Prop :=
-  ∃ o, V.heap c = some o ∧ ObjAddrOK c Layout.hdrSize ∧ RcRange o.1.rc ∧
+def CountWordAt (A : AddrProfile) (V : AllocView) (rd : ByteReader) (c : Nat) : Prop :=
+  ∃ o, V.heap c = some o ∧ ObjAddrOK A c Layout.hdrSize ∧ RcRange o.1.rc ∧
     BytesAt rd c (rcBytes o.1.rc) ∧ Layout.hdrSize ≤ o.extent ∧
     (decRef o.1.rc ≠ some o.1.rc → V.CountApart c)
 
@@ -244,8 +246,8 @@ drop can exhaust selected on `H`) can be read, and written where the
 drop changes it
 (`CountWordAt`, in `V` and `rd`): the root's, and each reference of
 an object the drop can free. -/
-def DropCountWords (H : LeanHeap) (V : AllocView) (rd : ByteReader) (a : Nat) : Prop :=
-  ∀ c, DropTouches H a c → CountWordAt V rd c
+def DropCountWords (A : AddrProfile) (H : LeanHeap) (V : AllocView) (rd : ByteReader) (a : Nat) : Prop :=
+  ∀ c, DropTouches H a c → CountWordAt A V rd c
 
 /-- What the drop of `a` can free (`DropExhausts`, selected on `H`), in
 `V` and `rd`: each such object is encoded, header and whole body, in
@@ -269,11 +271,11 @@ at its address, apart from every other block (`AllocView.SoleBlock`: a
 second, larger record would let the deletion write past the block the
 runtime frees, and a block at another address overlapping it would have
 its bytes changed). -/
-def DropFrees (H : LeanHeap) (V : AllocView) (rd : ByteReader) (a : Nat) : Prop :=
+def DropFrees (A : AddrProfile) (H : LeanHeap) (V : AllocView) (rd : ByteReader) (a : Nat) : Prop :=
   ∀ c, DropExhausts H a c → ∀ o, V.heap c = some o →
-    ObjAt rd c o ∧ AllocBacked V c o ∧ (c ≠ a → Packable c) ∧
+    ObjAt A rd c o ∧ AllocBacked V c o ∧ (c ≠ a → Packable c) ∧
     (∀ size fs, o.2 ≠ .sealed .task size fs ∧ o.2 ≠ .sealed .external size fs) ∧
-    ∀ n, (c, n) ∈ V.blocks → V.BlockOK (c, n) ∧ V.SoleBlock c n
+    ∀ n, (c, n) ∈ V.blocks → V.BlockOK A (c, n) ∧ V.SoleBlock c n
 
 /-- The domain of a drop of the reference to `a` over the global
 invariant, what the drop can free and what it touches selected on the
@@ -294,17 +296,17 @@ supported kind and in valid, sole blocks (`DropFrees`). This is the deletion wor
 worklist can enqueue or free one, those on a count wherever it reads
 or moves one; an object the drop only decrements has only its count
 checked, and what it references nothing. -/
-def DropPreGlobalAt (H : LeanHeap) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
+def DropPreGlobalAt (A : AddrProfile) (H : LeanHeap) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧ DropLedgerOK L H a ∧
-    DropCountWords H V rd a ∧ DropFrees H V rd a
+    DropCountWords A H V rd a ∧ DropFrees A H V rd a
 
 /-- The domain of a drop of the reference to `a` over the global
 invariant (`DropPre` with `GlobalInv` for `RCSoundMT`):
 `DropPreGlobalAt` on the drop's own heap. -/
-def DropPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
+def DropPreGlobal (A : AddrProfile) (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
-  DropPreGlobalAt V.heap held own L D a V rd
+  DropPreGlobalAt A V.heap held own L D a V rd
 
 /-! ## The ledger condition -/
 
@@ -355,19 +357,19 @@ theorem DropTouches.reachable {H : LeanHeap} {a c : Nat} (h : DropTouches H a c)
 
 /-- In a consistent view, every object's count word is apart from
 everything else. -/
-theorem AllocView.WF.countApart {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {c : Nat}
+theorem AllocView.WF.countApart {V : AllocView} {rd : ByteReader} (hV : V.WF A rd) {c : Nat}
     {o : Obj} (ho : V.heap c = some o) : V.CountApart c := by
   have hoa := hV.1.objAt ho
   have h8 := Obj.extent_ge hoa.2.1
   refine ⟨fun d od hod hne => ?_, fun q hq => ?_, fun b hb hne => ?_⟩
   · rcases hV.1.2.2 c d o od ho hod (Ne.symm hne) with h | h <;> omega
   · rcases (hV.2.2.1 q hq).2.2.1 c o ho with h | h <;> omega
-  · rcases (hV.2.2.2.2 b hb).2.1 c o ho (Ne.symm hne) with h | h <;> omega
+  · rcases (hV.2.2.2.2.1 b hb).2.1 c o ho (Ne.symm hne) with h | h <;> omega
 
 /-- In a consistent view, every object's count word can be read and
 written. -/
-theorem AllocView.WF.countWordAt {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {c : Nat}
-    {o : Obj} (ho : V.heap c = some o) : CountWordAt V rd c := by
+theorem AllocView.WF.countWordAt {V : AllocView} {rd : ByteReader} (hV : V.WF A rd) {c : Nat}
+    {o : Obj} (ho : V.heap c = some o) : CountWordAt A V rd c := by
   have hoa := hV.1.objAt ho
   have h8 := Obj.extent_ge hoa.2.1
   obtain ⟨h1, h2, h3⟩ := hoa.1
@@ -376,13 +378,13 @@ theorem AllocView.WF.countWordAt {V : AllocView} {rd : ByteReader} (hV : V.WF rd
 
 /-- In a consistent view, every object's increment writes only its count
 word. -/
-theorem AllocView.WF.incCountApart {V : AllocView} {rd : ByteReader} (hV : V.WF rd) (c : Nat) :
+theorem AllocView.WF.incCountApart {V : AllocView} {rd : ByteReader} (hV : V.WF A rd) (c : Nat) :
     IncCountApart V c := fun _ ho _ => hV.countApart ho
 
 /-- In a consistent view, every count the drop of a live object touches
 can be read and written. -/
-theorem AllocView.WF.dropCountWords {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {a : Nat}
-    (ha : (V.heap a).isSome) : DropCountWords V.heap V rd a := fun c hc => by
+theorem AllocView.WF.dropCountWords {V : AllocView} {rd : ByteReader} (hV : V.WF A rd) {a : Nat}
+    (ha : (V.heap a).isSome) : DropCountWords A V.heap V rd a := fun c hc => by
   rcases hc with rfl | ⟨b, ob, -, hob, hm⟩
   · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp ha; exact hV.countWordAt ho
   · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hV.1.2.1 b ob hob c hm)
@@ -390,7 +392,7 @@ theorem AllocView.WF.dropCountWords {V : AllocView} {rd : ByteReader} (hV : V.WF
 
 /-- An encoded object is not an external one (whose body the model does
 not describe). -/
-theorem ObjAt.not_external {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt rd c o)
+theorem ObjAt.not_external {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt A rd c o)
     (size : Nat) (fs : List Nat) : o.2 ≠ .sealed .external size fs := fun he => by
   have := h.2.2.2
   rw [show o = (o.1, o.2) from rfl, he] at this
@@ -399,13 +401,13 @@ theorem ObjAt.not_external {rd : ByteReader} {c : Nat} {o : Obj} (h : ObjAt rd c
 /-- In a consistent view, what the drop can free (selected on any heap)
 is encoded, of a supported kind and in valid, sole blocks, when it has
 `DropPre`'s storage conditions. -/
-theorem AllocView.WF.dropFrees {V : AllocView} {rd : ByteReader} (hV : V.WF rd) {H : LeanHeap}
+theorem AllocView.WF.dropFrees {V : AllocView} {rd : ByteReader} (hV : V.WF A rd) {H : LeanHeap}
     {a : Nat} (hst : ∀ c, DropExhausts H a c → ∀ o, V.heap c = some o →
       AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
-    DropFrees H V rd a := fun c hc o ho =>
+    DropFrees A H V rd a := fun c hc o ho =>
   let ⟨h1, h2, h3⟩ := hst c hc o ho
   ⟨hV.1.objAt ho, h1, h2, fun sz fs => ⟨h3 sz fs, (hV.1.objAt ho).not_external sz fs⟩,
-    fun _ hb => ⟨hV.2.2.2.2 _ hb, hV.soleBlock hb⟩⟩
+    fun _ hb => ⟨hV.2.2.2.2.1 _ hb, hV.soleBlock hb⟩⟩
 
 /-! ## Accessors -/
 
@@ -414,26 +416,26 @@ section Accessors
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a : Nat} {V : AllocView}
   {rd : ByteReader}
 
-theorem DropPreGlobalAt.held_pos {H : LeanHeap} (h : DropPreGlobalAt H held own L D a V rd) :
+theorem DropPreGlobalAt.held_pos {H : LeanHeap} (h : DropPreGlobalAt A H held own L D a V rd) :
     1 ≤ held a :=
   Nat.le_trans h.2.2.1 (h.2.1 a)
 
 /-- The dropped reference is to an allocated object not being deleted. -/
-theorem DropPreGlobalAt.live {H : LeanHeap} (h : DropPreGlobalAt H held own L D a V rd) :
+theorem DropPreGlobalAt.live {H : LeanHeap} (h : DropPreGlobalAt A H held own L D a V rd) :
     a ∉ D ∧ ∃ o, V.heap a = some o :=
   h.1.1.held_live h.held_pos
 
-theorem DropPreGlobal.held_pos (h : DropPreGlobal held own L D a V rd) : 1 ≤ held a :=
+theorem DropPreGlobal.held_pos (h : DropPreGlobal A held own L D a V rd) : 1 ≤ held a :=
   DropPreGlobalAt.held_pos h
 
 /-- The dropped reference is to an allocated object not being deleted. -/
-theorem DropPreGlobal.live (h : DropPreGlobal held own L D a V rd) : a ∉ D ∧ ∃ o, V.heap a = some o :=
+theorem DropPreGlobal.live (h : DropPreGlobal A held own L D a V rd) : a ∉ D ∧ ∃ o, V.heap a = some o :=
   DropPreGlobalAt.live h
 
 /-- The root's count word can be read, and written where a drop changes
 it. -/
-theorem DropPreGlobalAt.countWord {H : LeanHeap} (h : DropPreGlobalAt H held own L D a V rd) :
-    CountWordAt V rd a :=
+theorem DropPreGlobalAt.countWord {H : LeanHeap} (h : DropPreGlobalAt A H held own L D a V rd) :
+    CountWordAt A V rd a :=
   h.2.2.2.2.1 a (.inl rfl)
 
 end Accessors
@@ -448,7 +450,7 @@ variable {held own : Nat → Nat} {L : List InFlight} {a : Nat} {V : AllocView}
 /-- With nothing being deleted and no entry lowering a tracked count,
 the domain over the global invariant is within `DropPre`, with the
 threads' references as `ext`: every fact proved under `DropPre` applies. -/
-theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V rd)
+theorem DropPreGlobal.toDropPre (h : DropPreGlobal A held own L [] a V rd)
     (hL : ∀ c o n, V.heap c = some o → (rcKind o.1.rc).logical = some n → 0 ≤ ledgerAt L c) :
     DropPre held own a V := by
   obtain ⟨-, o, ho⟩ := h.live
@@ -458,7 +460,7 @@ theorem DropPreGlobal.toDropPre (h : DropPreGlobal held own L [] a V rd)
 
 /-- The empty ledger: `DropPreGlobal` with nothing in flight and nothing
 being deleted is within `DropPre`. -/
-theorem DropPreGlobal.toDropPre_nil (h : DropPreGlobal held own [] [] a V rd) :
+theorem DropPreGlobal.toDropPre_nil (h : DropPreGlobal A held own [] [] a V rd) :
     DropPre held own a V :=
   h.toDropPre fun _ _ _ _ _ => Int.le_refl _
 
@@ -472,11 +474,11 @@ its references, which `RCSoundMT` does not read). This is an accounting
 completion, chosen to make the counts balance, not the actual threads'
 holdings and transfers: it shows the new domain is no narrower than the
 old as a set of heaps, not that an existing caller's run meets it. -/
-theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF rd)
+theorem DropPre.toDropPreGlobal {ext : Nat → Nat} (hV : V.WF A rd)
     (h : DropPre ext own a V) (hdead : ∀ c, V.heap c = none → ext c = 0) :
     ∃ held L, (∀ c, ext c ≤ held c) ∧
       (∀ x ∈ L, ∃ c o, x = .skippedInc c ∧ V.heap c = some o ∧ (rcKind o.1.rc).logical = none) ∧
-      DropPreGlobal held own L [] a V rd := by
+      DropPreGlobal A held own L [] a V rd := by
   obtain ⟨⟨hS₀, hown, ha⟩, hlive, hreach⟩ := h
   obtain ⟨S, hS, hc⟩ := hS₀
   let H := V.heap
@@ -572,7 +574,7 @@ dropped reference, every entry about it is a `stale` edge from a
 surviving object, and each survivor's edges to it are exactly its
 `stale` entries to it; its tracked count is at most its references from
 the freed objects and the dropped one. -/
-theorem DropPreGlobal.freed (h : DropPreGlobal held own L D a V rd) {F : List Nat} {H' : LeanHeap}
+theorem DropPreGlobal.freed (h : DropPreGlobal A held own L D a V rd) {F : List Nat} {H' : LeanHeap}
     (hD : Deletion V.heap a F H') {c : Nat} (hc : c ∈ F) :
     held c = single a c ∧
     (∀ x ∈ L, x.target = c → ∃ b, b ∉ F ∧ (V.heap b).isSome ∧ x = .stale b c) ∧
@@ -612,7 +614,7 @@ theorem DropPreGlobal.freed (h : DropPreGlobal held own L D a V rd) {F : List Na
   reference, every surviving object's edges to it are `stale` entries,
   and after the drop its global count (its references from the heap,
   held, and its ledger entries) is zero. -/
-theorem DropPreGlobal.decRef (h : DropPreGlobal held own L D a V rd)
+theorem DropPreGlobal.decRef (h : DropPreGlobal A held own L D a V rd)
     (hd : DecRef a V rd (.ok (V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c oc, x = .skippedDrop c ∧ V.heap c = some oc ∧
         (rawCount oc.1.rc).isSome) ∧
@@ -650,7 +652,7 @@ theorem DropPreGlobal.decRef (h : DropPreGlobal held own L D a V rd)
 
 /-- `lean_dec_ref_cold` called directly, in its domain (the root
 single-threaded at 1, or negative): `DropPreGlobal.decRef`'s invariant. -/
-theorem DropPreGlobal.decRefCold (h : DropPreGlobal held own L D a V rd)
+theorem DropPreGlobal.decRefCold (h : DropPreGlobal A held own L D a V rd)
     (hroot : ∀ o, V.heap a = some o → o.1.rc = 1 ∨ o.1.rc < 0)
     (hd : DecRefCold a V rd (.ok (V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c oc, x = .skippedDrop c ∧ V.heap c = some oc ∧
@@ -666,7 +668,7 @@ end Drop
 
 /-- The objects reachable from `p` through stable edges are reachable
 through references, in a heap whose objects are at object addresses. -/
-theorem LeanHeap.Reaches.reachable {H : LeanHeap} {rd : ByteReader} (hE : Encodes H rd) {p c : Nat}
+theorem LeanHeap.Reaches.reachable {H : LeanHeap} {rd : ByteReader} (hE : Encodes A H rd) {p c : Nat}
     (h : H.Reaches (· = p) c) (hc : (H c).isSome) : Reachable H (· = p) c := by
   induction h with
   | root h => exact .root h
@@ -687,10 +689,10 @@ theorem Footprint.reachable {H : LeanHeap} {p c : Nat} (h : Footprint H p c) :
 
 /-- A view that agrees with `rd` from byte 4 of an object to its end
 holds the object's footprint (which starts at byte 7). -/
-theorem FootAt.of_agree_body {rd rd' : ByteReader} {c : Nat} {o : Obj} (hoa : ObjAt rd c o)
+theorem FootAt.of_agree_body {rd rd' : ByteReader} {c : Nat} {o : Obj} (hoa : ObjAt A rd c o)
     (hag : ∀ x, c + 4 ≤ x → x < c + o.extent → rd' x = rd x) : FootAt rd' c o := by
   let rd'' : ByteReader := fun x => if x < c + 4 then rd x else rd' x
-  have hoa'' : ObjAt rd'' c o := hoa.frame fun x h1 h2 => by
+  have hoa'' : ObjAt A rd'' c o := hoa.frame fun x h1 h2 => by
     simp only [rd'']; split
     · rfl
     · exact hag x (by omega) h2
@@ -704,7 +706,7 @@ theorem FootAt.of_agree_body {rd rd' : ByteReader} {c : Nat} {o : Obj} (hoa : Ob
 /-- A surviving object's footprint is unchanged by a deletion's bytes,
 from a consistent view. -/
 theorem Deletion.footAt_survivor {V : AllocView} {rd rd' : ByteReader} {F : List Nat}
-    {H' : LeanHeap} (hV : V.WF rd) (hB : DeletionBytes V.blocks V.heap H' F rd rd')
+    {H' : LeanHeap} (hV : V.WF A rd) (hB : DeletionBytes V.blocks V.heap H' F rd rd')
     {c : Nat} {o : Obj} (hc : V.heap c = some o) (hcF : c ∉ F) : FootAt rd' c o := by
   have hE := hV.1
   refine FootAt.of_agree_body (hE.objAt hc) fun x h1 h2 =>
@@ -712,7 +714,7 @@ theorem Deletion.footAt_survivor {V : AllocView} {rd rd' : ByteReader} {F : List
   · have hdc : d ≠ c := fun e => hcF (e ▸ hd)
     rcases hE.2.2 c d o od hc hod (Ne.symm hdc) with h3 | h3 <;> omega
   · have hdc : c ≠ d := fun e => hcF (e ▸ hd)
-    rcases (hV.2.2.2.2 _ hn).2.1 c o hc hdc with h3 | h3 <;> simp only at h3 <;> omega
+    rcases (hV.2.2.2.2.1 _ hn).2.1 c o hc hdc with h3 | h3 <;> simp only at h3 <;> omega
   · by_cases hdc : d = c
     · subst hdc; omega
     · have := Obj.extent_ge (hE.objAt hod).2.1
@@ -726,7 +728,7 @@ variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a : Nat}
 /-- In the domain, a deletion frees nothing reachable from a word some
 thread still holds after the drop (or a word with no object), when no
 `stale` entry has its source among those objects. -/
-theorem DropPreGlobal.reach_survives (h : DropPreGlobal held own L D a V rd) {F : List Nat}
+theorem DropPreGlobal.reach_survives (h : DropPreGlobal A held own L D a V rd) {F : List Nat}
     {H' : LeanHeap} (hD : Deletion V.heap a F H') {p : Nat}
     (hp : (V.heap p).isSome → single a p < held p)
     (hst : ∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b)
@@ -745,15 +747,15 @@ theorem DropPreGlobal.reach_survives (h : DropPreGlobal held own L D a V rd) {F 
     exact hst _ (List.count_pos_iff.mp h1) b rfl hb
 
 /-- A value some thread still holds after the drop, whose graph has no
-`stale` source, is read after the drop as before (`p ⇝[rd'] x`, through
+`stale` source, is read after the drop as before (`p ⇝[A; rd'] x`, through
 the heap before it) and holds in the heap after it, from a consistent
 view. A value not reached by a deletion keeps its bytes; a count update
 writes only `m_rc`, which no footprint holds. -/
-theorem DropPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
-    (h : DropPreGlobal held own L D a V rd) (hd : DecRef a V rd (.ok (V', rd'))) {x : α} {p : Nat}
+theorem DropPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF A rd)
+    (h : DropPreGlobal A held own L D a V rd) (hd : DecRef a V rd (.ok (V', rd'))) {x : α} {p : Nat}
     (hx : LeanRepr.boxed V.heap x p) (hp : (V.heap p).isSome → single a p < held p)
     (hst : ∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) :
-    (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+    (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   obtain ⟨o, ho, hm⟩ := hd
   split at hm
   · next rc' hdec =>
@@ -782,7 +784,7 @@ theorem DropPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV 
 /-! ### From the footprint alone
 
 The statements above assume a consistent view of the whole heap
-(`AllocView.WF`). The ones below assume what `p ⇝[rd] x` says, through
+(`AllocView.WF`). The ones below assume what `p ⇝[A; rd] x` says, through
 a heap `H` of the reading thread: the footprints of the objects `p`
 reaches through stable edges (`LeanHeap.Reaches`) are in the bytes, and
 some reader encodes `H` (`EncodesView`); and that `H` has the drop's
@@ -799,7 +801,7 @@ domain: a count it changes has its word apart from every other object
 /-- A view that agrees with `rd` from byte 4 of an object to its end
 holds the object's footprint if `rd` does, for an object some reader
 encodes (so its footprint lies within its extent). -/
-theorem FootAt.of_agree_body' {rd₀ rd rd' : ByteReader} {c : Nat} {o : Obj} (hoa : ObjAt rd₀ c o)
+theorem FootAt.of_agree_body' {rd₀ rd rd' : ByteReader} {c : Nat} {o : Obj} (hoa : ObjAt A rd₀ c o)
     (hf : FootAt rd c o) (hag : ∀ x, c + 4 ≤ x → x < c + o.extent → rd' x = rd x) :
     FootAt rd' c o := by
   let m : ByteReader := fun x => if c + 4 ≤ x ∧ x < c + o.extent then rd₀ x else none
@@ -815,9 +817,9 @@ theorem FootAt.of_agree_body' {rd₀ rd rd' : ByteReader} {c : Nat} {o : Obj} (h
 /-- A view of `H` from `p` stays one in a reader that agrees with it from
 byte 4 to the end of each object reached from `p`. -/
 theorem EncodesView.of_agree_body {H : LeanHeap} {p : Nat} {rd rd' : ByteReader}
-    (hE : EncodesView H (· = p) rd)
+    (hE : EncodesView A H (· = p) rd)
     (hk : ∀ c oc, H.Reaches (· = p) c → H c = some oc →
-      ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y) : EncodesView H (· = p) rd' := by
+      ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y) : EncodesView A H (· = p) rd' := by
   obtain ⟨rd₀, hE₀⟩ := hE.encodes
   exact hE.congr fun c oc hr hc s hs =>
     BytesAt.agree (hE.footAt hr hc s hs)
@@ -854,9 +856,9 @@ theorem Reachable.to_shape {H H' : LeanHeap} {p : Nat}
 byte 4 to the end of each object reached from `p` in a heap `H'` of the
 same shape on what `p` reaches (so with the same extents there). -/
 theorem EncodesView.of_agree_shape {H H' : LeanHeap} {p : Nat} {rd rd' : ByteReader}
-    (hE : EncodesView H (· = p) rd) (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c)
+    (hE : EncodesView A H (· = p) rd) (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c)
     (hk : ∀ c oc, Reachable H' (· = p) c → H' c = some oc →
-      ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y) : EncodesView H (· = p) rd' := by
+      ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y) : EncodesView A H (· = p) rd' := by
   obtain ⟨rd₀, hE₀⟩ := hE.encodes
   refine hE.of_agree_body fun c oc hr hc y h1 h2 => ?_
   have hR := hr.reachable hE₀ (by simp [hc])
@@ -866,14 +868,14 @@ theorem EncodesView.of_agree_shape {H H' : LeanHeap} {p : Nat} {rd rd' : ByteRea
 /-- A heap some reader encodes, whose footprints from `roots` a view
 holds, is viewed by it. -/
 theorem Encodes.toView_of_footAt {H : LeanHeap} {roots : Nat → Prop} {rd view : ByteReader}
-    (hE : Encodes H rd) (hf : ∀ c o, H.Reaches roots c → H c = some o → FootAt view c o) :
-    EncodesView H roots view :=
+    (hE : Encodes A H rd) (hf : ∀ c o, H.Reaches roots c → H c = some o → FootAt view c o) :
+    EncodesView A H roots view :=
   ⟨rd, hE, fun c o hr hc s hs => BytesAt.agree ((hE.objAt hc).footAt s hs) (hf c o hr hc s hs)⟩
 
 /-- A view of `H` from `p` is one of `H` restricted to what `p` reaches. -/
 theorem EncodesView.restrict {H : LeanHeap} {p : Nat} {view : ByteReader}
-    (hE : EncodesView H (· = p) view) :
-    ∃ H₀ : LeanHeap, EncodesView H₀ (· = p) view ∧
+    (hE : EncodesView A H (· = p) view) :
+    ∃ H₀ : LeanHeap, EncodesView A H₀ (· = p) view ∧
       (∀ c o, H₀ c = some o → Reachable H (· = p) c ∧ H c = some o) ∧
       (∀ c, Reachable H (· = p) c → H₀ c = H c) := by
   classical
@@ -905,7 +907,7 @@ theorem decN_of_fixed {rc : Int} (h : decRef rc = some rc) (k : Nat) : decN rc k
 object that survives it: a count it changes has its word apart from
 every other object (`CountWordAt`), and a block it frees is apart from
 every other object (`DropFrees`). This reads no consistent view. -/
-theorem DropPreGlobal.agree_body (h : DropPreGlobal held own L D a V rd)
+theorem DropPreGlobal.agree_body (h : DropPreGlobal A held own L D a V rd)
     (hd : DecRef a V rd (.ok (V', rd'))) {c : Nat} {oc : Obj} (hc : V.heap c = some oc)
     (hs : (V'.heap c).isSome) : ∀ y, c + 4 ≤ y → y < c + oc.extent → rd' y = rd y := by
   intro y h1 h2
@@ -961,19 +963,19 @@ theorem DropPreGlobal.agree_body (h : DropPreGlobal held own L D a V rd)
 
 /-- A value some thread still holds after the drop, whose graph has no
 `stale` source, is read after the drop as before and holds in the heap
-after it, from its footprint alone: `EncodesView H (· = p) rd` for a
+after it, from its footprint alone: `EncodesView A H (· = p) rd` for a
 heap `H` holding the value that agrees with the drop's heap on what `p`
-reaches, as `p ⇝[rd] x` says with such a heap, with no consistent view
+reaches, as `p ⇝[A; rd] x` says with such a heap, with no consistent view
 of the whole heap (the drop's heap need not be encoded or closed). The
 view after the drop is of the same heap `H`. With `H` the drop's heap
 and a consistent view, this is `DropPreGlobal.valueAt`. -/
 theorem DropPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
-    (h : DropPreGlobal held own L D a V rd) (hd : DecRef a V rd (.ok (V', rd'))) {x : α} {p : Nat}
-    {H : LeanHeap} (hE : EncodesView H (· = p) rd) (hx : LeanRepr.boxed H x p)
+    (h : DropPreGlobal A held own L D a V rd) (hd : DecRef a V rd (.ok (V', rd'))) {x : α} {p : Nat}
+    {H : LeanHeap} (hE : EncodesView A H (· = p) rd) (hx : LeanRepr.boxed H x p)
     (hH : ∀ c, Reachable H (· = p) c → SameShape H V.heap c)
     (hp : (V.heap p).isSome → single a p < held p)
     (hst : ∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) :
-    EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+    EncodesView A H (· = p) rd' ∧ (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   obtain ⟨rd₀, hE₀⟩ := hE.encodes
   have hxV : LeanRepr.boxed V.heap x p := LeanRepr.Local.frame (fun c hc => hH c hc.reachable) hx
   -- what `p` reaches survives the drop, and keeps its shape

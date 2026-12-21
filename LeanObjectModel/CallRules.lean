@@ -124,6 +124,8 @@ globals are read-only roots of authority.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-- The references a call's arguments transfer: one per occurrence of
 each word among `args` that is not a tagged scalar. -/
 def argRefs (args : List Nat) (q : Nat) : Nat := if IsScalar q then 0 else args.count q
@@ -216,32 +218,24 @@ above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
 resource failures, and the model's cutoff is too high by the padding. -/
 def mallocMax : Nat := 2 ^ 63 - 1
 
-/-- The end of the storage coordinates the model's allocations live
-in: the placeholder for the target address profile's `top` (#70,
-`docs/design/address-profile.md`), one named definition for the three
-places the profile bounds storage: every granted block lies wholly
-below it (`CallStep.alloc`), so does every gap counted as room
+/-- The largest request a resource failure may be of, in the address
+profile `A`: the largest range free storage can hold, from the first
+nonzero aligned coordinate (8) to the profile's `top`, within the
+allocator build's own ceiling (`mallocMax`). A larger request fails
+whatever the storage, a size rejection (in `aarch64_va48`, a
+`ByteArray` of scalar capacity `2 ^ 48 - 24` passes Lean's own checks
+and asks for `2 ^ 48` bytes).
+
+The profile bounds storage in three places: every granted block lies
+wholly below `A.top` (`CallStep.alloc`, through the grant's
+`RuntimeEnv.fresh_ok`), so does every gap counted as room
 (`AllocView.Room`), and the largest resource failure is derived from it
-(`oomMax`). When the profile lands, this becomes the profile's `top`,
-and nothing else changes. It is `2 ^ 48` (aarch64 with a 48-bit user
-VA); on four-level x86-64 (`2 ^ 47`) blocks and gaps between the two
-are not realizable, so a room premise there may be one no state meets,
-which the profile corrects.
-
-It is not `Packable`'s bound, which is the runtime's worklist encoding
-of an object's base (six header bytes, object.cpp `get_next`), `2 ^ 48`
-whatever the profile: a granted block's base must be packable
-(`CallStep.alloc`), and so must every start a room witness offers
-(`AllocView.Room`). -/
-def userMax : Nat := 2 ^ 48
-
-/-- The largest request a resource failure may be of: the largest range
-free storage can hold, from the first nonzero aligned coordinate (8) to
-`userMax`, within the allocator build's own ceiling (`mallocMax`). A
-larger request fails whatever the storage, a size rejection (a
-`ByteArray` of scalar capacity `userMax - 24` passes Lean's own checks
-and asks for `userMax` bytes). -/
-def oomMax : Nat := min (userMax - 8) mallocMax
+(here). `Packable`'s bound is not the profile's: it is the runtime's
+worklist encoding of an object's base (six header bytes, object.cpp
+`get_next`), `2 ^ 48` whatever the profile; a granted block's base must
+be packable (`CallStep.alloc`), and so must every start a room witness
+offers (`AllocView.Room`). -/
+def oomMax (A : AddrProfile) : Nat := min (A.top - 8) mallocMax
 
 /-- No task with a tracked count is reachable from `a`: the part of a
 drop's domain (`DropPre`) the rules ask of each drop rather than of
@@ -257,7 +251,7 @@ environment `E` and the declared globals `G`. Each changes the view and
 the bytes as the runtime contract it names does, or, for the code's own
 writes, only inside storage the call owns, and moves the call's tokens
 as described in the module docstring. -/
-inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState → Prop
+inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallState → Prop
   /-- `lean_inc_ref_n(a, n)` of an object the call can read, `n` a
   `size_t`. -/
   | retain {s : CallState} {a n : Nat} {V' : AllocView} {rd' : ByteReader} :
@@ -269,11 +263,12 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
       0 < s.held a → TaskFree s.view.heap a → DecRef a s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
   /-- An allocation of a raw block of `n` bytes at a packable address,
-  wholly below `userMax` (the address profile's top), and no larger
+  wholly below the profile's `top` (which the grant implies,
+  `RuntimeEnv.fresh_ok`; stated for the grant lemmas), and no larger
   than the allocator build grants (`mallocMax`, its own per-request
   ceiling, which the profile's range does not imply in a wide one). -/
   | alloc {s : CallState} {n p : Nat} {V' : AllocView} {rd' : ByteReader} :
-      Packable p → p + n ≤ userMax → n ≤ mallocMax → s.view.Allocated E s.bytes n p V' rd' →
+      Packable p → p + n ≤ A.top → n ≤ mallocMax → s.view.Allocated E s.bytes n p V' rd' →
       CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw⟩
   /-- Writes of `m` bytes at `q`, inside a raw block the call owns. -/
   | init {s : CallState} {p n q m : Nat} {rd' : ByteReader} :
@@ -284,7 +279,7 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
   the reference to it and moves one token into each of its reference
   slots. -/
   | publish {s : CallState} {p : Nat} {o : Obj} :
-      (p, o.extent) ∈ s.raw → ObjAt s.bytes p o → o.1.rc = 1 → AllocHeader o →
+      (p, o.extent) ∈ s.raw → ObjAt A s.bytes p o → o.1.rc = 1 → AllocHeader o →
       ZeroPadded s.bytes p o →
       (∀ size fs, o.2 ≠ .sealed .task size fs) → (∀ q, o.2.refs.count q ≤ s.held q) →
       CallStep E G s ⟨s.view.publish p o, s.bytes,
@@ -300,7 +295,7 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
       o'.extent = o.extent → InPlace o o' → AllocBacked s.view a o' →
       (∀ size fs, o'.2 ≠ .sealed .task size fs) →
       a ∉ o'.2.refs → (∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) →
-      WritesOnly s.bytes rd' a o.extent → ObjAt rd' a o' → ZeroPadded rd' a o' →
+      WritesOnly s.bytes rd' a o.extent → ObjAt A rd' a o' → ZeroPadded rd' a o' →
       CallStep E G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩
   /-- `lean_free_object(a)` of an object `o` the call holds exclusively,
@@ -317,7 +312,7 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
 
 /-- A run of operations from `s` through the states `tr`, in order, to
 the last one. -/
-inductive LegalRun (E : RuntimeEnv) (G : Nat → Prop) : CallState → List CallState → CallState → Prop
+inductive LegalRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallState → CallState → Prop
   | refl (s : CallState) : LegalRun E G s [] s
   | step {s₁ s₂ s₃ : CallState} {tr : List CallState} :
       CallStep E G s₁ s₂ → LegalRun E G s₂ tr s₃ → LegalRun E G s₁ (s₂ :: tr) s₃
@@ -329,7 +324,7 @@ the end's (decision 45 C): the allocator ran out of storage
 (`sizeRejected`). -/
 inductive CallEnd where
   /-- A resource failure: a request of `n` bytes that free storage could
-  serve (`n ≤ oomMax`, the largest block free storage can hold, within
+  serve (`n ≤ oomMax A`, the largest block free storage can hold, within
   the allocator's limit) for which the
   allocator returned null, and the
   runtime ended the process (`lean_internal_panic_out_of_memory`, from
@@ -342,7 +337,7 @@ inductive CallEnd where
   `lean_alloc_array`'s for a capacity past `2 ^ 60`), a size past the
   allocator's limit (`mallocMax`, for which mimalloc returns null
   whatever its state) or past the largest block free storage holds
-  (`oomMax`), a capacity that is not a scalar
+  (`oomMax A`), a capacity that is not a scalar
   (`lean_mk_empty_byte_array` calls `lean_internal_panic_out_of_memory`
   before any allocation), and `BigNat`'s size cap
   (`lean_bignum_panic_out_of_memory`). `n` is the request's
@@ -369,8 +364,8 @@ positive size the allocator may grant, which mimalloc may refuse in any
 state (apparent room in the view does not force it to succeed); a size
 rejection; an unconditional runtime failure; and a terminal `panic!`
 when the configuration allows one. -/
-def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
-  | .outOfMemory n => 0 < n ∧ n ≤ oomMax
+def CallEnd.Permitted (A : AddrProfile) (P : CallPolicy) : CallEnd → Prop
+  | .outOfMemory n => 0 < n ∧ n ≤ oomMax A
   | .sizeRejected _ => True
   | .internal => True
   | .panic => P.panics
@@ -421,12 +416,12 @@ raw block, with no end reason; an abort ends the run in a permitted
 end. The observation is the projection of the actual execution, which
 the adapter supplies; the summary's frame holds at each of its states
 (`CallPost.trace`). -/
-def CallPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
+def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
     (rd : ByteReader) (obs : CallObs) : Outcome (Nat × AllocView × ByteReader) → Prop
   | .ok (r, V', rd') => r < addrSpace ∧ obs.ending = none ∧
       ∃ s, LegalRun E G (CallState.entry args V rd) obs.states s ∧
         s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = []
   | .abort => (∃ s, LegalRun E G (CallState.entry args V rd) obs.states s) ∧
-      ∃ why, obs.ending = some why ∧ why.Permitted P
+      ∃ why, obs.ending = some why ∧ why.Permitted A P
 
 end LeanObjectModel

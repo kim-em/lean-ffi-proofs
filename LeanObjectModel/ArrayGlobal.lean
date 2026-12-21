@@ -119,6 +119,8 @@ result's graph.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## Increments of each reference -/
 
 /-- The heap after `IncEach ws`: each object's count has had one
@@ -443,7 +445,7 @@ drop can exhaust on its own heap but not on `H` have `DropPre`'s storage
 conditions (on its own heap, `H = V.heap`, there are none:
 `DropPreGlobal.toDropPre_nil`). -/
 theorem DropPreGlobalAt.toDropPre_nil {H : LeanHeap} {held own : Nat → Nat} {a : Nat}
-    {V : AllocView} {rd : ByteReader} (h : DropPreGlobalAt H held own [] [] a V rd)
+    {V : AllocView} {rd : ByteReader} (h : DropPreGlobalAt A H held own [] [] a V rd)
     (hfree : ∀ c, DropExhausts V.heap a c → ¬ DropExhausts H a c → ∀ o, V.heap c = some o →
       AllocBacked V c o ∧ (c ≠ a → Packable c) ∧ ∀ size fs, o.2 ≠ .sealed .task size fs) :
     DropPre held own a V := by
@@ -458,9 +460,9 @@ theorem DropPreGlobalAt.toDropPre_nil {H : LeanHeap} {held own : Nat → Nat} {a
 it read after them: an increment makes no count exhaustible
 (`DropExhausts.of_incEach`). -/
 theorem DropPreGlobal.at_incEach {held own : Nat → Nat} {L : List InFlight} {D : List Nat}
-    {a : Nat} {V : AllocView} {rd : ByteReader} (h : DropPreGlobal held own L D a V rd)
+    {a : Nat} {V : AllocView} {rd : ByteReader} (h : DropPreGlobal A held own L D a V rd)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc) (ws : List Nat) :
-    DropPreGlobalAt (V.heap.incEach ws) held own L D a V rd := by
+    DropPreGlobalAt A (V.heap.incEach ws) held own L D a V rd := by
   obtain ⟨hG, hown, ha, hL, hcw, hfr⟩ := h
   exact ⟨hG, hown, ha, fun x hx c hc => hL x hx c (hc.of_incEach hrange),
     fun c hc => hcw c (hc.of_incEach hrange), fun c hc => hfr c (hc.of_incEach hrange)⟩
@@ -539,9 +541,9 @@ object. Every object of the heap has an extent of at least a header and
 a count in `m_rc`'s range. Nothing the drop can exhaust refers to the
 fresh address, an edge to which would make it a count the drop touches,
 which `DropCountWords` has readable (`DropCountWords.avoids`). -/
-theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
-    (h : DropPreGlobalAt (V.heap.incEach o.2.refs) held own L D a V rd)
-    (hcw : ∀ w ∈ o.2.refs, CountWordAt V rd w ∧ IncCountApart V w)
+theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv A}
+    (h : DropPreGlobalAt A (V.heap.incEach o.2.refs) held own L D a V rd)
+    (hcw : ∀ w ∈ o.2.refs, CountWordAt A V rd w ∧ IncCountApart V w)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (hrc : o.1.rc = 1)
@@ -550,7 +552,7 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
     (hG : GlobalInv V₂ held₂ L₂ D) (hown₂ : ∀ q, own₂ q ≤ held₂ q) (ha₂ : 1 ≤ own₂ a)
     (hL₂ : ∀ x ∈ L₂, x ∈ L ∨ ∃ c oc, x = .skippedInc c ∧ V₂.heap c = some oc ∧
       (rcKind oc.1.rc).logical = none) :
-    V.heap r = none ∧ a ≠ r ∧ DropPreGlobal held₂ own₂ L₂ D a V₂ rd₂ := by
+    V.heap r = none ∧ a ≠ r ∧ DropPreGlobal A held₂ own₂ L₂ D a V₂ rd₂ := by
   obtain ⟨hn0, -, -, hap, hpap, hbap⟩ := hf
   have hrnone : V.heap r = none := by
     cases hH : V.heap r with
@@ -601,7 +603,7 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
       · simp only; omega
       · exact hbl b hb hne
   -- a count word before the writes and increments is one after them
-  have hcw₂ : ∀ c, CountWordAt V rd c → CountWordAt V₂ rd₂ c := fun c hc => by
+  have hcw₂ : ∀ c, CountWordAt A V rd c → CountWordAt A V₂ rd₂ c := fun c hc => by
     obtain ⟨o₁, ho₁, hok, hrr, hby, hx, hca⟩ := hc
     have hcr : c ≠ r := fun e => by rw [e, hrnone] at ho₁; cases ho₁
     have h8 := hext c o₁ ho₁
@@ -720,14 +722,14 @@ here); another compiled target may load a
 wider span for the mark. Of `m_other` only the mark bit is asked
 (`linearMark`, the bit `lean_array_is_marked_linear` tests, the one the
 copy keeps): the byte is read, its other bits are not used. -/
-def ArraySourceAt (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
-  ObjAddrOK a o.extent ∧ o.WF ∧ BytesAt rd a (rcBytes o.1.rc) ∧
+def ArraySourceAt (A : AddrProfile) (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
+  ObjAddrOK A a o.extent ∧ o.WF ∧ BytesAt rd a (rcBytes o.1.rc) ∧
     (∃ v : UInt8, rd (a + Layout.offOther) = some v ∧ linearMark v.toNat = linearMark o.1.other) ∧
     BodyAt rd a o
 
 /-- An encoded object has the copy's source fields. -/
-theorem ObjAt.arraySourceAt {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt rd a o) :
-    ArraySourceAt rd a o := by
+theorem ObjAt.arraySourceAt {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
+    ArraySourceAt A rd a o := by
   refine ⟨h.1, h.2.1, h.rcBytes, ⟨UInt8.ofNat o.1.other, ?_, ?_⟩, h.2.2.2⟩
   · have k := h.2.2.1 Layout.offOther
       (by simp [hdrBytes, rcBytes_length, leBytes_length, Layout.offOther])
@@ -772,22 +774,22 @@ increments it, the exclusive one moves it).
   (`DropPreGlobalAt`, the worklist's domain): an element the increment
   keeps alive is only decremented by the drop, so only its count is
   checked, and nothing it references. -/
-def CopyArrayPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
+def CopyArrayPreGlobal (A : AddrProfile) (held own : Nat → Nat) (L : List InFlight) (D : List Nat) (a : Nat)
     (expand : Bool) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧
-  ∃ h cap elems, V.heap a = some (h, .array cap elems) ∧ ArraySourceAt rd a (h, .array cap elems) ∧
+  ∃ h cap elems, V.heap a = some (h, .array cap elems) ∧ ArraySourceAt A rd a (h, .array cap elems) ∧
     Layout.arrayDataOff + 8 * expandCap cap expand < 2 ^ 64 ∧ (∀ x ∈ L, x.src ≠ some a) ∧
     (h.rc = 1 → StaleOnly L a ∧ (a, Obj.extent (h, .array cap elems)) ∈ V.blocks ∧
-      V.BlockOK (a, Obj.extent (h, .array cap elems)) ∧
+      V.BlockOK A (a, Obj.extent (h, .array cap elems)) ∧
       V.SoleBlock a (Obj.extent (h, .array cap elems))) ∧
-    (h.rc ≠ 1 → (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧ CountWordAt V rd c ∧
+    (h.rc ≠ 1 → (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧ CountWordAt A V rd c ∧
         IncCountApart V c) ∧
-      DropPreGlobalAt (V.heap.incEach (ObjBody.array cap elems).refs) held own L D a V rd)
+      DropPreGlobalAt A (V.heap.incEach (ObjBody.array cap elems).refs) held own L D a V rd)
 
 section Copy
 
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat} {expand : Bool}
-  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
+  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv A}
 
 /-- The empty ledger, on the shared path: with nothing in flight and
 nothing being deleted, the domain implies `CopyExpandArrayPre`, when
@@ -800,7 +802,7 @@ other count no condition is added
 (`CopyArrayPreGlobal.toCopyExpandArrayPre_nil_of_not_one`). Not
 conversely: `RCSoundMT` allows a count above its references. -/
 theorem CopyArrayPreGlobal.toCopyExpandArrayPre_nil {hdr : ObjHdr} {cap : Nat}
-    {elems : List Nat} (h : CopyArrayPreGlobal held own [] [] a expand V rd)
+    {elems : List Nat} (h : CopyArrayPreGlobal A held own [] [] a expand V rd)
     (ha : V.heap a = some (hdr, .array cap elems)) (hrc : hdr.rc ≠ 1)
     (hfree : ∀ c, DropExhausts V.heap a c →
       ¬ DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c → ∀ o, V.heap c = some o →
@@ -815,7 +817,7 @@ not a tracked one of a single reference (any single-threaded count above
 1, a multi-threaded count of more than one reference, or a persistent
 one): no condition is added. -/
 theorem CopyArrayPreGlobal.toCopyExpandArrayPre_nil_of_not_one {hdr : ObjHdr} {cap : Nat}
-    {elems : List Nat} (h : CopyArrayPreGlobal held own [] [] a expand V rd)
+    {elems : List Nat} (h : CopyArrayPreGlobal A held own [] [] a expand V rd)
     (ha : V.heap a = some (hdr, .array cap elems)) (hrc : hdr.rc ≠ 1)
     (h1 : (rcKind hdr.rc).logical ≠ some 1) : CopyExpandArrayPre held own a expand V :=
   h.toCopyExpandArrayPre_nil ha hrc fun c hc => by
@@ -827,7 +829,7 @@ reference to `a` (`OwnsRef`), and `a` is allocator-backed with its
 extent: what `CopyExpandArrayPre`'s `DropPre` says of `a` there.
 (`DropPre` also asks the storage conditions of every other object a drop
 of `a` could free, which the exclusive path does not free.) -/
-theorem CopyArrayPreGlobal.exclusive_nil (h : CopyArrayPreGlobal held own [] [] a expand V rd)
+theorem CopyArrayPreGlobal.exclusive_nil (h : CopyArrayPreGlobal A held own [] [] a expand V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) :
     OwnsRef V held own a ∧ AllocBacked V a o := by
   obtain ⟨hG, hown, ha, hdr, cap, elems, ha', -, -, -, hx, -⟩ := h
@@ -836,7 +838,7 @@ theorem CopyArrayPreGlobal.exclusive_nil (h : CopyArrayPreGlobal held own [] [] 
 
 /-- An exclusive argument of the copy is `GlobalExclusive`, and nothing
 in the ledger is from it. -/
-theorem CopyArrayPreGlobal.exclusive (h : CopyArrayPreGlobal held own L D a expand V rd) {o : Obj}
+theorem CopyArrayPreGlobal.exclusive (h : CopyArrayPreGlobal A held own L D a expand V rd) {o : Obj}
     (ho : V.heap a = some o) (hrc : o.1.rc = 1) :
     GlobalExclusive V.heap held own L a ∧ ∀ x ∈ L, x.src ≠ some a := by
   obtain ⟨hG, hown, ha, hdr, cap, elems, ha', -, -, hns, hx, -⟩ := h
@@ -849,7 +851,7 @@ increments' skips as `skippedInc` entries on untracked counts), and the
 drop of `a` that ends the call is in its domain. -/
 theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader} {o : Obj}
     {hdr : ObjHdr} {cap : Nat} {elems : List Nat}
-    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (ha : V.heap a = some (hdr, .array cap elems)) (h1 : hdr.rc ≠ 1)
@@ -859,7 +861,7 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
     V.heap r = none ∧ a ≠ r ∧ V₂.heap = (V.heap.set r o).incEach o.2.refs ∧
       ∃ L₃, (∀ x ∈ L₃, ∃ c oc, x = .skippedInc c ∧ V₂.heap c = some oc ∧
           (rcKind oc.1.rc).logical = none) ∧
-        DropPreGlobal (fun c => held c + single r c) (fun c => own c + single r c) (L ++ L₃) D a
+        DropPreGlobal A (fun c => held c + single r c) (fun c => own c + single r c) (L ++ L₃) D a
           V₂ rd₂ := by
   obtain ⟨-, -, -, hdr₀, cap₀, elems₀, ha₀, -, -, -, -, hsh⟩ := h
   rw [ha] at ha₀; cases ha₀
@@ -903,7 +905,7 @@ increments refers to `r`, an address without an object, nor is any of
 domain has each of their counts readable at an object
 (`DropCountWords`, `CountWordAt`). -/
 theorem CopyArrayPreGlobal.shared_fresh {hdr : ObjHdr} {cap : Nat} {elems : List Nat}
-    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (ha : V.heap a = some (hdr, .array cap elems)) (h1 : hdr.rc ≠ 1) (hrn : V.heap r = none) :
     (∀ c oc, DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c →
       V.heap.incEach (ObjBody.array cap elems).refs c = some oc → r ∉ oc.2.refs) ∧
@@ -933,7 +935,7 @@ header and a count in `m_rc`'s range; nothing is asked of what `a`
 reaches (a `stale` edge from there may point to the fresh address: the
 domain's `DropCountWords` keeps such an edge off what the drop can
 exhaust, `CopyArrayPreGlobal.shared_fresh`). -/
-theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal held own L D a expand V rd)
+theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
@@ -1039,17 +1041,17 @@ object address and holding the count) has only `stale` entries in the ledger
 (`StaleOnly`), which makes it `GlobalExclusive`; any other `a` is
 copied at its capacity, in that copy's domain over the global
 invariant. -/
-def ArrayEnsureExclusivePreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
+def ArrayEnsureExclusivePreGlobal (A : AddrProfile) (held own : Nat → Nat) (L : List InFlight) (D : List Nat)
     (a : Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   GlobalInv V held L D ∧ (∀ q, own q ≤ held q) ∧ 1 ≤ own a ∧
     ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧
-      (hdr.rc = 1 → StaleOnly L a ∧ ObjAddrOK a 8 ∧ BytesAt rd a (rcBytes hdr.rc)) ∧
-      (hdr.rc ≠ 1 → CopyArrayPreGlobal held own L D a false V rd)
+      (hdr.rc = 1 → StaleOnly L a ∧ ObjAddrOK A a 8 ∧ BytesAt rd a (rcBytes hdr.rc)) ∧
+      (hdr.rc ≠ 1 → CopyArrayPreGlobal A held own L D a false V rd)
 
 section Ensure
 
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat}
-  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
+  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv A}
 
 /-- The empty ledger: with nothing in flight and nothing being deleted,
 the domain implies `ArrayEnsureExclusivePre` when, on the copy's path,
@@ -1057,7 +1059,7 @@ what the drop of `a` could free before the copy's increments but not
 after them has `DropPre`'s storage conditions
 (`CopyArrayPreGlobal.toCopyExpandArrayPre_nil`). -/
 theorem ArrayEnsureExclusivePreGlobal.toArrayEnsureExclusivePre_nil
-    (h : ArrayEnsureExclusivePreGlobal held own [] [] a V rd)
+    (h : ArrayEnsureExclusivePreGlobal A held own [] [] a V rd)
     (hfree : ∀ hdr cap elems, V.heap a = some (hdr, .array cap elems) → hdr.rc ≠ 1 →
       ∀ c, DropExhausts V.heap a c →
         ¬ DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c →
@@ -1071,14 +1073,14 @@ theorem ArrayEnsureExclusivePreGlobal.toArrayEnsureExclusivePre_nil
 /-- The empty ledger, at a count other than a tracked one of a single
 reference on the copy's path: no condition is added. -/
 theorem ArrayEnsureExclusivePreGlobal.toArrayEnsureExclusivePre_nil_of_not_one
-    (h : ArrayEnsureExclusivePreGlobal held own [] [] a V rd)
+    (h : ArrayEnsureExclusivePreGlobal A held own [] [] a V rd)
     (h1 : ∀ o, V.heap a = some o → o.1.rc ≠ 1 → (rcKind o.1.rc).logical ≠ some 1) :
     ArrayEnsureExclusivePre held own a V :=
   h.toArrayEnsureExclusivePre_nil fun hdr cap elems ho hne c hc => by
     obtain ⟨o, ho', hn⟩ := hc.root
     rw [ho] at ho'; cases ho'; exact absurd hn (h1 _ ho hne)
 
-theorem ArrayEnsureExclusivePreGlobal.exclusive (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+theorem ArrayEnsureExclusivePreGlobal.exclusive (h : ArrayEnsureExclusivePreGlobal A held own L D a V rd)
     {o : Obj} (ho : V.heap a = some o) (hrc : o.1.rc = 1) : GlobalExclusive V.heap held own L a := by
   obtain ⟨hG, hown, ha, hdr, cap, elems, ho', hx, -⟩ := h
   rw [ho] at ho'; cases ho'
@@ -1091,7 +1093,7 @@ holds the one reference to the result (`GlobalExclusive`, in the state
 after the call). An exclusive `a` is returned as is, nothing changed;
 otherwise the result is a fresh copy of `a`'s elements at its capacity
 (`CopyArrayPreGlobal.copy`). -/
-theorem ArrayEnsureExclusivePreGlobal.facts (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+theorem ArrayEnsureExclusivePreGlobal.facts (h : ArrayEnsureExclusivePreGlobal A held own L D a V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
@@ -1165,7 +1167,7 @@ theorem IsArray.to_fresh {α : Type} [LeanRepr α] [LeanRepr.Local α] {H : Lean
 section Values
 
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat} {expand : Bool}
-  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
+  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv A}
 
 /-- `lean_copy_expand_array_nonlinear` from a consistent view, in its
 domain over the global invariant:
@@ -1176,16 +1178,16 @@ domain over the global invariant:
 - a value some thread still holds after the call, at another word,
   whose graph has no `stale` source, is read after the call as before and
   holds after it. -/
-theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
-    (h : CopyArrayPreGlobal held own L D a expand V rd)
+theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF A rd)
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
     (∀ xs : Array α, IsArray V.heap a xs →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
-      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+      (r ⇝[A; rd'] xs) ∧ IsArray V'.heap r xs) ∧
     ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat), p ≠ r →
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
-      (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+      (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have hcl := hV.1.2.1
   have hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent := fun c o hc =>
     Obj.extent_ge (hV.1.objAt hc).2.1
@@ -1206,7 +1208,7 @@ theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α]
   have har : a ≠ r := fun e => by rw [e, hrnone] at ha₀; cases ha₀
   have hptr : IsObjPtr r := by
     have hok := ho.1; have := hf.1
-    exact ⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩
+    exact ⟨hok.1, hok.2.1, by have := hok.2.2; have _htl := A.top_le; (try simp only [addrSpace] at this); omega⟩
   have hsub : ∀ x ∈ o.2.refs, x ∈ (hdr, ObjBody.array cap elems).2.refs := fun x hx => hrefs ▸ hx
   -- the representation at the fresh copy, before what ends the call
   have hfresh : ∀ xs : Array α, IsArray V.heap a xs → IsArray (V.heap.set r o) r xs := fun xs hx => by
@@ -1322,15 +1324,15 @@ theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α]
 over the global invariant: as `CopyArrayPreGlobal.valueAt`, the result
 `a` itself when `a` is exclusive. -/
 theorem ArrayEnsureExclusivePreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α]
-    (hV : V.WF rd) (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+    (hV : V.WF A rd) (h : ArrayEnsureExclusivePreGlobal A held own L D a V rd)
     (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     (∀ xs : Array α, IsArray V.heap a xs →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
-      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+      (r ⇝[A; rd'] xs) ∧ IsArray V'.heap r xs) ∧
     ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat), p ≠ r →
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
-      (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+      (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   obtain ⟨-, -, -, hdr, cap, elems, ho, -, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'
@@ -1342,7 +1344,7 @@ theorem ArrayEnsureExclusivePreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRep
 /-- `CopyArrayPreGlobal.valueAt` from the footprint alone, with no
 consistent view of the whole heap:
 - an `Array` that `a` represents in a heap `Ha` of the reading thread
-  read from the bytes before the call (`EncodesView Ha (· = a) rd`),
+  read from the bytes before the call (`EncodesView A Ha (· = a) rd`),
   of the same shape as the heap before the call on what `a` reaches,
   the copy represents too, read from the bytes after the call, when no
   `stale` source is reachable from `a`;
@@ -1371,20 +1373,20 @@ the argument reaches no edge to an address without an object, and no
 there) has the whole-step facts and the statement about other values,
 not the one about the argument's `Array`. -/
 theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
-    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
-    (∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
+    (∀ (xs : Array α) (Ha : LeanHeap), EncodesView A Ha (· = a) rd → IsArray Ha a xs →
       (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
-      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+      (r ⇝[A; rd'] xs) ∧ IsArray V'.heap r xs) ∧
     ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat) (H : LeanHeap), p ≠ r →
-      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      EncodesView A H (· = p) rd → LeanRepr.boxed H x p →
       (∀ c, Reachable H (· = p) c → SameShape H V.heap c) →
       ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
-      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+      EncodesView A H (· = p) rd' ∧ (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have hx₀ := fun {o : Obj} => h.exclusive (o := o)
   have h' := h
   obtain ⟨hG, -, -, hdr, cap, elems, ha₀, -, -, -, hexcl, hshared⟩ := h
@@ -1403,7 +1405,7 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
   have har : a ≠ r := fun e => by rw [e, hrnone] at ha₀; cases ha₀
   have hptr : IsObjPtr r := by
     have hok := ho.1; have := hf.1
-    exact ⟨hok.1, hok.2.1, by have := hok.2.2; simp only [addrSpace] at this; omega⟩
+    exact ⟨hok.1, hok.2.1, by have := hok.2.2; have := A.top_le; omega⟩
   have hsub : ∀ x ∈ o.2.refs, x ∈ (hdr, ObjBody.array cap elems).2.refs := fun x hx => hrefs ▸ hx
   have hset : ∀ c, c ≠ r → (V.heap.set r o) c = V.heap c := fun c hc => by
     simp [LeanHeap.set, hc]
@@ -1420,9 +1422,9 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
       intro e; subst e
       have := hclp b ob hb' hb _ hm; simp [hrnone] at this
   -- the copy's representation and view, through `a`'s
-  have hres : ∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
+  have hres : ∀ (xs : Array α) (Ha : LeanHeap), EncodesView A Ha (· = a) rd → IsArray Ha a xs →
       (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
-      ∃ Hr : LeanHeap, IsArray Hr r xs ∧ EncodesView Hr (· = r) rd₁ ∧
+      ∃ Hr : LeanHeap, IsArray Hr r xs ∧ EncodesView A Hr (· = r) rd₁ ∧
         ∀ c, Reachable Hr (· = r) c → SameShape Hr (V.heap.set r o) c := by
     intro xs Ha hEa hxa hHa
     obtain ⟨H₀, hE₀v, hsub₀, heq₀⟩ := hEa.restrict
@@ -1454,7 +1456,7 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
       by_cases hxr : x = r
       · subst hxr; simp [hHr_r]
       · rw [hHr_c x hxr]; exact hx
-    obtain ⟨rdX, hEX⟩ : ∃ rdX, Encodes (H₀.set r o) rdX := by
+    obtain ⟨rdX, hEX⟩ : ∃ rdX, Encodes A (H₀.set r o) rdX := by
       refine encodes_exists_iff.mpr ⟨fun c oc hc => ?_, fun c oc hc x hx => ?_,
         fun c d oc od hc hd hne => ?_⟩
       · by_cases hcr : c = r
@@ -1548,7 +1550,7 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
           have hpos := List.count_pos_iff.mpr hm'
           rw [k] at hpos
           exact hsta _ (List.count_pos_iff.mp hpos) b' rfl hbR'
-      have hEr' : EncodesView Hr (· = r) rd' := hEr.of_agree_shape hHr fun c oc hR hc y h1 h2 => by
+      have hEr' : EncodesView A Hr (· = r) rd' := hEr.of_agree_shape hHr fun c oc hR hc y h1 h2 => by
         by_cases hcr : c = r
         · subst hcr; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
           exact hagr y (by omega) h2
@@ -1564,7 +1566,7 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
       have hna : ∀ c, Reachable V.heap (· = p) c → c ≠ a := fun c hc e =>
         hx.not_reachable hpa hst (e ▸ hc)
       have hnr' := hnr p H hpr hH hE₀.2.1
-      have hE' : EncodesView H (· = p) rd' := hE.of_agree_shape hH fun c oc hR hc y h1 h2 => by
+      have hE' : EncodesView A H (· = p) rd' := hE.of_agree_shape hH fun c oc hR hc y h1 h2 => by
         rw [hag₂ c oc hc (hna c hR) y (by omega) h2, hag₁ c oc hc y (by omega) h2]
       refine ⟨hE', ⟨_, hE', hxp⟩, LeanRepr.Local.frame (fun c hc => ?_) hxp⟩
       have hR := (hc.reachable).of_shape hH
@@ -1601,7 +1603,7 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
       rw [hH₂]; exact LeanHeap.incEach_sameShape _ _ c
     refine ⟨fun xs Ha hEa hxa hHa hsta => ?_, fun x p H hpr hE hxp hH hp hst => ?_⟩
     · obtain ⟨Hr, hxr, hEr, hHr⟩ := hres xs Ha hEa hxa hHa
-      have hEr₂ : EncodesView Hr (· = r) rd₂ :=
+      have hEr₂ : EncodesView A Hr (· = r) rd₂ :=
         hEr.of_agree_shape hHr fun c oc _ hc y h1 h2 => hag₃ c oc hc y h1 h2
       refine (fun k => ⟨k.2.1, k.2.2⟩) (h₂.valueAt_foot (x := xs) hdec hEr₂ hxr
         (fun c hc => (hHr c hc).trans (hshape₂ c)) (fun _ => by simp [single_ne (Ne.symm har)])
@@ -1624,7 +1626,7 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
     · obtain ⟨rd₀, hE₀⟩ := hE.encodes
       have hnr' := hnr p H hpr hH hE₀.2.1
       have hclp : ReachClosed V.heap p := ReachClosed.of_shape hE₀.2.1 hH
-      have hE₂ : EncodesView H (· = p) rd₂ := hE.of_agree_shape hH fun c oc hR hc y h1 h2 => by
+      have hE₂ : EncodesView A H (· = p) rd₂ := hE.of_agree_shape hH fun c oc hR hc y h1 h2 => by
         rw [hag₃ c oc (by rw [hset c (hnr' c hR)]; exact hc) y h1 h2, hag₁ c oc hc y (by omega) h2]
       refine h₂.valueAt_foot hdec hE₂ hxp (fun c hc => ?_) (fun hl => ?_) fun y hy b hb hR => ?_
       · have k := hH c hc
@@ -1645,20 +1647,20 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
 `CopyArrayPreGlobal.valueAt_foot`; on the exclusive path the result is
 `a` itself, read from the bytes before the call. -/
 theorem ArrayEnsureExclusivePreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
-    (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+    (h : ArrayEnsureExclusivePreGlobal A held own L D a V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
-    (∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
+    (∀ (xs : Array α) (Ha : LeanHeap), EncodesView A Ha (· = a) rd → IsArray Ha a xs →
       (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
-      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+      (r ⇝[A; rd'] xs) ∧ IsArray V'.heap r xs) ∧
     ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat) (H : LeanHeap), p ≠ r →
-      EncodesView H (· = p) rd → LeanRepr.boxed H x p →
+      EncodesView A H (· = p) rd → LeanRepr.boxed H x p →
       (∀ c, Reachable H (· = p) c → SameShape H V.heap c) →
       ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
-      EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+      EncodesView A H (· = p) rd' ∧ (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   obtain ⟨-, -, -, hdr, cap, elems, ho, -, hc⟩ := h
   obtain ⟨o, ho', hm⟩ := he
   rw [ho] at ho'; cases ho'

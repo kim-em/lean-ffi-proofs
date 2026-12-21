@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.Basic
+public import LeanObjectModel.Address
 public import LeanObjectModel.Layout
 public import LeanObjectModel.Heap
 public import LeanObjectModel.FloatBits

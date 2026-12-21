@@ -43,6 +43,8 @@ it.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## Counts and soundness across a balanced step -/
 
 /-- A count step that ends at a tracked count starts at one, and moves
@@ -180,9 +182,9 @@ theorem incHeap_some {H : LeanHeap} {ws : List Nat} {c : Nat} {o' : Obj}
 
 /-- `lean_inc` of each of a list of references keeps the view consistent. -/
 theorem AllocView.WF.incEach {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
-    (hV : V.WF rd) (h : IncEach ws V rd V' rd') : V'.WF rd' := by
+    (hV : V.WF A rd) (h : IncEach ws V rd V' rd') : V'.WF A rd' := by
   obtain ⟨rfl, hw, hrc⟩ := h
-  obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   -- another object is apart from the bytes the increments write
   have hother : ∀ c hd b d od x, V.heap c = some (hd, b) → V.heap d = some od → d ≠ c →
       c ≤ x → x < c + Obj.extent (hd, b) → x < d ∨ d + 4 ≤ x := by
@@ -191,7 +193,8 @@ theorem AllocView.WF.incEach {ws : List Nat} {V V' : AllocView} {rd rd' : ByteRe
     rcases hE.2.2 c d _ od h0 hod (Ne.symm hdc) with h3 | h3 <;> omega
   refine ⟨⟨fun c o' h => ?_, fun c o' h x hx => ?_, fun c d oc od hc hd' hne => ?_⟩, hnd,
     fun p hp => ?_, hbnd, fun b hbm => (hblive b hbm).of_sub (fun o h => ?_) (fun c o' h => ?_)
-      fun _ h => h⟩
+      (fun _ h => h), hW.of_eq_above fun x hx => hw x fun c o hc _ => .inr (by
+        have := (hE.objAt hc).1.2.2; have := Obj.extent_ge (hE.objAt hc).2.1; omega)⟩
   · obtain ⟨hd, b, h0, rfl⟩ := incHeap_some h
     have hoa := hE.objAt h0
     by_cases hch : incIter hd.rc (ws.count c) = hd.rc
@@ -228,7 +231,7 @@ step is balanced, producing the reference to `o`, which it creates and
 leaves unchanged; every other object keeps its shape, and its count when
 `o` does not refer to it. -/
 theorem IncEach.fresh {V V₂ : AllocView} {rd rd₁ rd₂ : ByteReader} {ext : Nat → Nat} {r : Nat}
-    {o : Obj} (hE : Encodes V.heap rd) (hS : RCSoundMT V.heap ext) (hr : V.heap r = none)
+    {o : Obj} (hE : Encodes A V.heap rd) (hS : RCSoundMT V.heap ext) (hr : V.heap r = none)
     (hrefs : ∀ x ∈ o.2.refs, V.heap.Live x) (hrc : o.1.rc = 1)
     (h : IncEach o.2.refs (V.addObj r o) rd₁ V₂ rd₂) :
     RCBalanced V.heap V₂.heap (fun _ => 0) (single r) ∧ Reshape V.heap V₂.heap [] [r] ∧
@@ -290,7 +293,7 @@ theorem DecRef.keeps {V V' : AllocView} {rd rd' : ByteReader} {a r : Nat}
 frees only the root: every other freed object would be referred to,
 through a chain of freed objects, by one of the root's references. -/
 theorem Deletion.subset_root {H H' : LeanHeap} {a : Nat} {F : List Nat} {rd : ByteReader}
-    {ext : Nat → Nat} (hE : Encodes H rd) (hS : RCSoundMT H ext) (hext : 1 ≤ ext a)
+    {ext : Nat → Nat} (hE : Encodes A H rd) (hS : RCSoundMT H ext) (hext : 1 ≤ ext a)
     (hD : Deletion H a F H') {r : Nat} {o oa : Obj} (hr : H' r = some o) (ha : H a = some oa)
     (hsub : ∀ x ∈ oa.2.refs, x ∈ o.2.refs) : ∀ x ∈ F, x = a := by
   intro x hx
@@ -323,7 +326,7 @@ theorem setRc_sameShape (H : LeanHeap) (a : Nat) (r : Int) (c : Nat) :
 the shape of every other object, and either keeps the root's or frees
 it, leaving nothing that refers to it. -/
 theorem DecRef.shape {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat}
-    {o oa : Obj} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    {o oa : Obj} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (h : DecRef a V rd (.ok (V', rd'))) (hr : V'.heap r = some o) (ha : V.heap a = some oa)
     (hsub : ∀ x ∈ oa.2.refs, x ∈ o.2.refs) :
     (∀ c, c ≠ a → SameShape V.heap V'.heap c) ∧
@@ -357,11 +360,11 @@ held no object) changes. Every surviving object keeps its block record,
 and every object other than the copy keeps its
 shape (so the objects the elements reach do), except `a` itself when it
 is freed, which nothing referred to. -/
-theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+theorem CopyExpandArray.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (hblk : ∀ o, V.heap a = some o → o.1.rc = 1 → (a, o.extent) ∈ V.blocks)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
-    ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V'.WF rd' ∧
+    ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V'.WF A rd' ∧
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copyArrayObj hdr (expandCap cap expand) elems) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
@@ -524,11 +527,11 @@ theorem CopyExpandArray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
 
 /-- `CopyExpandArray.facts` in the contract's domain, which supplies the
 caller's reference and an exclusive argument's block. -/
-theorem CopyExpandArray.facts_of_pre {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext own : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
+theorem CopyExpandArray.facts_of_pre {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext own : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF A rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
-    ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V'.WF rd' ∧
+    ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V'.WF A rd' ∧
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copyArrayObj hdr (expandCap cap expand) elems) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
@@ -555,11 +558,11 @@ is a fresh copy at `a`'s capacity, in an allocator block of its extent,
 and every object other than the copy keeps its shape, except a freed
 `a`, which nothing referred to. Nothing outside `a`'s reach and the
 fresh storage changes. -/
-theorem ArrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF rd)
+theorem ArrayEnsureExclusive.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF A rd)
     (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .array cap elems))
     (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
+    V'.WF A rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
       (∃ hdr' cap', V'.heap r = some (hdr', .array cap' elems) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag) ∧
       (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧
@@ -589,12 +592,12 @@ theorem ArrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' :
 /-- `lean_string_ensure_exclusive(s)` on a string, as
 `ArrayEnsureExclusive.facts`: the result has `s`'s bytes and length, and
 a fresh copy is in an allocator block of its extent. -/
-theorem StringEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+theorem StringEnsureExclusive.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {s r : Nat} {hdr : ObjHdr} {cap len : Nat} {data : List UInt8}
-    (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext s)
+    (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext s)
     (hs : V.heap s = some (hdr, .string cap len data))
     (h : StringEnsureExclusive E s V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ RCBalanced V.heap V'.heap (single s) (single r) ∧
+    V'.WF A rd' ∧ RCBalanced V.heap V'.heap (single s) (single r) ∧
       (∃ hdr' cap', V'.heap r = some (hdr', .string cap' len data) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag) ∧
       (hdr.rc = 1 → r = s ∧ V' = V ∧ rd' = rd) ∧
@@ -626,7 +629,7 @@ original array freed with nothing referring to it: the elements'
 footprints avoid both. -/
 theorem IsArray.of_copy {α : Type} [LeanRepr α] [LeanRepr.Local α] {V V' : AllocView}
     {rd rd' : ByteReader} {a r cap cap' : Nat} {hdr hdr' : ObjHdr} {elems : List Nat}
-    {xs : Array α} (hV : V.WF rd) (hW : V'.WF rd') (ha : V.heap a = some (hdr, .array cap elems))
+    {xs : Array α} (hV : V.WF A rd) (hW : V'.WF A rd') (ha : V.heap a = some (hdr, .array cap elems))
     (hrn : V.heap r = none) (hr : V'.heap r = some (hdr', .array cap' elems))
     (htag : hdr'.tag = Layout.tagArray)
     (hsh : ∀ c, c ≠ r → SameShape V.heap V'.heap c ∨
@@ -637,7 +640,7 @@ theorem IsArray.of_copy {α : Type} [LeanRepr α] [LeanRepr.Local α] {V V' : Al
   have hptr : IsObjPtr r := by
     obtain ⟨⟨h0, h8, hlt⟩, hwf, -⟩ := hW.1.objAt hr
     have := Obj.extent_ge hwf
-    exact ⟨h0, h8, by simp only [addrSpace] at hlt; omega⟩
+    exact ⟨h0, h8, by have _htl := A.top_le; (try simp only [addrSpace] at hlt); omega⟩
   refine ⟨hptr, hdr', cap', elems, hr, htag, hlen, fun i hi hxi => ?_⟩
   refine LeanRepr.Local.frame (fun c hc => ?_) (hel i hi hxi)
   -- every object of an element's footprint is referred to by an object
@@ -656,9 +659,9 @@ theorem IsArray.of_copy {α : Type} [LeanRepr α] [LeanRepr.Local α] {V V' : Al
 
 /-- `lean_copy_expand_array_nonlinear` in its domain carries an array
 representation with local elements to the copy. -/
-theorem CopyExpandArray.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
+theorem CopyExpandArray.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
     {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat} {a r : Nat} {expand : Bool}
-    {xs : Array α} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a expand V)
+    {xs : Array α} (hV : V.WF A rd) (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
     IsArray V'.heap r xs := by
   obtain ⟨hdr, cap, elems, ha, hW, -, hr, -, hrn, -, -, hsh⟩ := CopyExpandArray.facts_of_pre hV hpre h
@@ -666,9 +669,9 @@ theorem CopyExpandArray.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E
 
 /-- `lean_ensure_exclusive_array` carries an array representation with
 local elements to its result. -/
-theorem ArrayEnsureExclusive.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
+theorem ArrayEnsureExclusive.isArray {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
     {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat} {xs : Array α}
-    (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
     IsArray V'.heap r xs := by
   obtain ⟨-, hdr, cap, elems, ha, -⟩ := id hx
@@ -867,8 +870,8 @@ it could only if the argument's drop could exhaust it before the copy
 (`DropExhausts.root`), the caller's, and no object referred to it; but
 the result's drop could only reach it through an edge to it, which the
 copy keeps or duplicates from one before it. -/
-theorem CopyExpandArray.not_exhausts_arg {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext own : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
+theorem CopyExpandArray.not_exhausts_arg {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext own : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF A rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) : ¬ DropExhausts V'.heap r a := by
   intro hx
@@ -906,8 +909,8 @@ could (`DropExhausts.of_copy`), so it has `DropPre`'s storage conditions
 there, and keeps its body and block. The argument itself is not one
 the result's drop can free (`CopyExpandArray.not_exhausts_arg`), so its
 own exemption from packability as a root is not needed here. -/
-theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext own ext' own' : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
+theorem CopyExpandArray.dropPre_result {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext own ext' own' : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF A rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
     (hown : OwnsRef V' ext' own' r) : DropPre ext' own' r V' := by

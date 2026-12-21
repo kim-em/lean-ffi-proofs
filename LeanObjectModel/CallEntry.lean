@@ -24,16 +24,18 @@ that the code's effect contract (`CallPost`) and its summary apply.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-- The invariant depends on the tokens only through their counts. -/
 theorem CallInv.of_held {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
     {held held' : Nat → Nat} {raw : List (Nat × Nat)} (e : ∀ q, held q = held' q)
-    (h : CallInv F G ⟨V, rd, held, raw⟩) : CallInv F G ⟨V, rd, held', raw⟩ := by
+    (h : CallInv A F G ⟨V, rd, held, raw⟩) : CallInv A F G ⟨V, rd, held', raw⟩ := by
   have : held = held' := funext e
   subst this; exact h
 
 /-- A call that reads no global keeps the invariant of one that may. -/
-theorem CallInv.no_globals {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s) :
-    CallInv F (fun _ => False) s :=
+theorem CallInv.no_globals {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s) :
+    CallInv A F (fun _ => False) s :=
   { hI with
     globals := fun _ h => h.elim
     storage := fun c hc => hI.storage c (hc.mono_roots fun _ hq => hq.imp_right False.elim) }
@@ -48,8 +50,8 @@ theorem Reachable.or_roots {H : LeanHeap} {R R' : Nat → Prop} {c : Nat}
 /-- References `e` the call holds move to its frame: the caller keeps
 them through the call. -/
 theorem CallInv.frame_out {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
-    {held e : Nat → Nat} {raw : List (Nat × Nat)} (hI : CallInv F G ⟨V, rd, fun q => held q + e q, raw⟩) :
-    CallInv ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩ := by
+    {held e : Nat → Nat} {raw : List (Nat × Nat)} (hI : CallInv A F G ⟨V, rd, fun q => held q + e q, raw⟩) :
+    CallInv A ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩ := by
   refine ⟨hI.wf, hI.sound.mono fun x _ => by dsimp only; omega, fun q (hq : 0 < held q) =>
     hI.held_live q (show 0 < held q + e q by omega), fun q hq => ?_, fun g hg => by have := hI.globals g hg; dsimp only; omega,
     hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, fun c hc => hI.storage c
@@ -65,9 +67,9 @@ caller's tokens, when what they reach is in the domain of a drop and the
 frame without them still refers to every global. -/
 theorem CallInv.frame_in {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
     {held e : Nat → Nat} {raw : List (Nat × Nat)}
-    (hI : CallInv ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩)
+    (hI : CallInv A ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩)
     (hG : ∀ g, G g → 0 < F.ext g) (hS : DropStorage V (0 < e ·)) :
-    CallInv F G ⟨V, rd, fun q => held q + e q, raw⟩ := by
+    CallInv A F G ⟨V, rd, fun q => held q + e q, raw⟩ := by
   refine ⟨hI.wf, hI.sound.mono fun x _ => by dsimp only; omega, fun q hq => ?_, fun q hq =>
     hI.ext_live q (by dsimp only; omega), hG, hI.raw_nodup, hI.raw_pending, hI.raw_packable,
     hI.reserved, fun c hc => ?_⟩
@@ -89,9 +91,9 @@ theorem CallInv.frame_in {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd 
 /-- `lean_inc` of each of the references `ws` (`IncEach`), each an object
 the call can read, keeps the invariant: the call gains the references. -/
 theorem CallInv.incEach {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {rd rd' : ByteReader}
-    {held : Nat → Nat} {raw : List (Nat × Nat)} {ws : List Nat} (hI : CallInv F G ⟨V, rd, held, raw⟩)
+    {held : Nat → Nat} {raw : List (Nat × Nat)} {ws : List Nat} (hI : CallInv A F G ⟨V, rd, held, raw⟩)
     (hws : ∀ c ∈ ws, V.heap.Live c ∧ Reachable V.heap (fun q => 0 < held q ∨ G q) c)
-    (h : IncEach ws V rd V' rd') : CallInv F G ⟨V', rd', fun q => held q + ws.count q, raw⟩ := by
+    (h : IncEach ws V rd V' rd') : CallInv A F G ⟨V', rd', fun q => held q + ws.count q, raw⟩ := by
   have hwf := hI.wf.incEach h
   have hB := (IncEach.rcBalanced hI.wf h).1
   have hS' := RCSoundMT.of_rcBalanced hI.sound hB fun x => Nat.zero_le _
@@ -136,10 +138,10 @@ theorem CallInv.incEach {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {r
 
 /-- A return leaves the call holding exactly its result: the state it
 returns in is an entry state of a call on the result alone. -/
-theorem CallPost.entryOK_result {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+theorem CallPost.entryOK_result {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
     {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
-    (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
-    EntryOK F G [r] V' rd' := by
+    (hentry : EntryOK A F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
+    EntryOK A F G [r] V' rd' := by
   obtain ⟨-, -, s, hrun, rfl, rfl, hheld, hraw⟩ := h
   obtain ⟨hI, -, -⟩ := hrun.summary hentry
   have e : s = ⟨s.view, s.bytes, s.held, s.raw⟩ := rfl
@@ -166,9 +168,9 @@ by the caller after the call (`mi_free`, writing only the block), is no
 longer reserved: the invariant holds of the frame without it. -/
 theorem CallInv.unreserve {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
     {held : Nat → Nat} {p n : Nat}
-    (hI : CallInv ⟨F.ext, (p, n) :: F.reserved⟩ G ⟨V, rd, held, []⟩) (hnot : (p, n) ∉ F.reserved)
+    (hI : CallInv A ⟨F.ext, (p, n) :: F.reserved⟩ G ⟨V, rd, held, []⟩) (hnot : (p, n) ∉ F.reserved)
     (hw : WritesOnly rd rd' p n) :
-    CallInv F G ⟨{ V with pending := V.pending.erase (p, n) }, rd', held, []⟩ := by
+    CallInv A F G ⟨{ V with pending := V.pending.erase (p, n) }, rd', held, []⟩ := by
   have hp : (p, n) ∈ V.pending := (hI.reserved _ List.mem_cons_self).1
   refine ⟨hI.wf.freePending hp hw, hI.sound, hI.held_live, hI.ext_live, hI.globals, List.nodup_nil,
     (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ⟨?_, List.not_mem_nil⟩, hI.storage⟩
@@ -178,9 +180,9 @@ theorem CallInv.unreserve {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd
 /-- The caller's references keep the storage conditions of a drop for
 any roots among them (`CallPost.keeps_dropStorage` for some of the
 frame's references). -/
-theorem CallPost.keeps_dropStorage_of {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy}
+theorem CallPost.keeps_dropStorage_of {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
     {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
-    {obs : CallObs} {R : Nat → Prop} (hR : ∀ q, R q → 0 < F.ext q) (hentry : EntryOK F G args V rd)
+    {obs : CallObs} {R : Nat → Prop} (hR : ∀ q, R q → 0 < F.ext q) (hentry : EntryOK A F G args V rd)
     (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) (hS : DropStorage V R) : DropStorage V' R := by
   obtain ⟨-, -, s, hrun, rfl, rfl, -, -⟩ := h
   obtain ⟨-, hf, -⟩ := hrun.summary hentry
@@ -207,9 +209,9 @@ theorem CallPost.keeps_dropStorage_of {E : RuntimeEnv} {G : Nat → Prop} {P : C
 /-- A step that lengthens the raw blocks by one at the head is an
 allocation, and the block it adds is a packable, positive request
 mimalloc may grant, of fresh storage. -/
-theorem CallStep.grant_alloc {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
+theorem CallStep.grant_alloc {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
     (h : CallStep E G s t) :
-    ∀ b ∈ s.grant t, Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+    ∀ b ∈ s.grant t, Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ A.top ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
   intro b hb
   unfold CallState.grant at hb
   split at hb
@@ -227,9 +229,9 @@ theorem CallStep.grant_alloc {E : RuntimeEnv} {G : Nat → Prop} {s t : CallStat
 
 /-- Every block granted along a legal run is a packable, positive
 request mimalloc may grant, of fresh storage. -/
-theorem LegalRun.grants_ok {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
+theorem LegalRun.grants_ok {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
     {tr : List CallState} (h : LegalRun E G s tr t) :
-    ∀ b ∈ s.grants tr, Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+    ∀ b ∈ s.grants tr, Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ A.top ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
   induction h with
   | refl => intro b hb; simp [CallState.grants] at hb
   | step hs _ ih =>
@@ -243,12 +245,12 @@ theorem LegalRun.grants_ok {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
 are positive and within the user address space: each granted block's, and the
 request of a resource failure (the proved summary of decision 45 B, in
 place of declared sizes). -/
-theorem CallPost.requests_ok {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+theorem CallPost.requests_ok {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : CallPost E G P args V rd obs out) :
     (∀ b ∈ (CallState.entry args V rd).grants obs.states,
-      Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2) ∧
-    ∀ n, obs.ending = some (.outOfMemory n) → 0 < n ∧ n ≤ oomMax := by
+      Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ A.top ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2) ∧
+    ∀ n, obs.ending = some (.outOfMemory n) → 0 < n ∧ n ≤ oomMax A := by
   match out, h with
   | .ok _, ⟨_, hnone, _, hrun, _⟩ =>
     exact ⟨hrun.grants_ok, fun n hn => by rw [hnone] at hn; cases hn⟩

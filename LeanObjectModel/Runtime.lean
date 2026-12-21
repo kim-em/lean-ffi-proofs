@@ -23,11 +23,17 @@ and its caller may read. It excludes the runtime's private memory
 (mimalloc's metadata and free lists, `lean_g_tls` with the heartbeat
 counter) and `errno` (which a failing `mi_malloc` sets), which calls
 change freely, so no proof can conclude anything about them; each adapter defines the projection
-for its memory model. Where storage comes from is the adapter's too: a
-`RuntimeEnv` says which ranges are fresh writable storage (in lean-c-ffi-proofs, a
+for its memory model. Its addresses are coordinates of the target's
+address profile `A` (`LeanObjectModel.Address`, docs/TRUST.md's address
+profile premise): the reader holds bytes only below `A.top`
+(`ByteReader.Within`, part of `AllocView.WF A`), and each coordinate
+names one memory byte, so no two of them differ only in bits the
+hardware ignores. Where storage comes from is the adapter's too: a
+`RuntimeEnv A` says which ranges are fresh writable storage (in lean-c-ffi-proofs, a
 fresh block of the environment, with its provenance; in `asm_extern`, a
-writable range apart from the live frame), and every allocation returns
-one.
+writable range apart from the live frame), and which may only be
+reserved and freed, each within the profile (`RuntimeEnv.fresh_ok`,
+`RuntimeEnv.reserve_ok`), and every allocation returns one.
 
 An outcome is a return, or an abort (out of memory, or a panic that
 exits). A correctness statement over these contracts holds for every
@@ -49,6 +55,8 @@ returns of `lean_alloc_ctor` and `mi_malloc(0)` (`allocCtor_satisfiable`,
 @[expose] public section
 
 namespace LeanObjectModel
+
+variable {A : AddrProfile}
 
 /-- How a runtime call ends. -/
 inductive Outcome (α : Type) where
@@ -90,36 +98,45 @@ def AllocView.Apart (V : AllocView) (p n : Nat) : Prop :=
 object address within the address space (`ObjAddrOK`, as for pending
 blocks), and apart from every other object and every pending block (so
 the ranges of two blocks are apart too). -/
-def AllocView.BlockOK (V : AllocView) (b : Nat × Nat) : Prop :=
+def AllocView.BlockOK (A : AddrProfile) (V : AllocView) (b : Nat × Nat) : Prop :=
   (∃ o, V.heap b.1 = some o ∧ o.extent ≤ b.2) ∧
   (∀ c oc, V.heap c = some oc → c ≠ b.1 → b.1 + b.2 ≤ c ∨ c + oc.extent ≤ b.1) ∧
-  (∀ q ∈ V.pending, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1) ∧ ObjAddrOK b.1 b.2
+  (∀ q ∈ V.pending, b.1 + b.2 ≤ q.1 ∨ q.1 + q.2 ≤ b.1) ∧ ObjAddrOK A b.1 b.2
 
-/-- `V` is consistent with `rd`: the heap is encoded, the pending
+/-- `V` is consistent with `rd` in the profile `A`: the heap is
+encoded, the pending
 blocks are nonempty, distinct, at object addresses, and apart from each
 other and from the heap's objects, and the allocator-backed objects are
 distinct objects of the heap, each block apart from everything else
-(`BlockOK`). -/
-def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
-  Encodes V.heap rd ∧ V.pending.Nodup ∧
-  (∀ b ∈ V.pending, 0 < b.2 ∧ ObjAddrOK b.1 b.2 ∧
+(`BlockOK`), and the reader holds bytes only at the profile's
+coordinates (`ByteReader.Within`). -/
+def AllocView.WF (A : AddrProfile) (V : AllocView) (rd : ByteReader) : Prop :=
+  Encodes A V.heap rd ∧ V.pending.Nodup ∧
+  (∀ b ∈ V.pending, 0 < b.2 ∧ ObjAddrOK A b.1 b.2 ∧
     (∀ a o, V.heap a = some o → b.1 + b.2 ≤ a ∨ a + o.extent ≤ b.1) ∧
     ∀ c ∈ V.pending, c ≠ b → b.1 + b.2 ≤ c.1 ∨ c.1 + c.2 ≤ b.1) ∧
-  (V.blocks.map (·.1)).Nodup ∧ ∀ b ∈ V.blocks, V.BlockOK b
+  (V.blocks.map (·.1)).Nodup ∧ (∀ b ∈ V.blocks, V.BlockOK A b) ∧ rd.Within A
 
 /-- What an adapter supplies about storage: `Fresh p n` says the `n`
 bytes from `p` are fresh writable storage, apart from everything the
 caller can reach (the C environment's new block, or a range apart from
-the live frame). -/
-structure RuntimeEnv where
+the live frame); `Reserve p n` says they are storage the allocator may
+reserve, granting the caller only the right to free it (a zero-size
+`mi_malloc`'s block, `AllocView.Reserved`). Both grants admit only
+ranges of the profile `A` (`fresh_ok`, `reserve_ok`), so every block a
+contract hands out or reserves is in it. -/
+structure RuntimeEnv (A : AddrProfile) where
   Fresh : Nat → Nat → Prop
+  Reserve : Nat → Nat → Prop
+  fresh_ok : ∀ p n, Fresh p n → A.RangeOK p n
+  reserve_ok : ∀ p n, Reserve p n → A.RangeOK p n
 
 /-- A fresh block of `n > 0` bytes at `p` is handed out: fresh storage
 (`E.Fresh`) at an object address, apart from everything in `V`, and only
 its bytes change. Zero-size requests are outside the contracts. -/
-def AllocView.Allocated (E : RuntimeEnv) (V : AllocView) (rd : ByteReader) (n p : Nat)
+def AllocView.Allocated (E : RuntimeEnv A) (V : AllocView) (rd : ByteReader) (n p : Nat)
     (V' : AllocView) (rd' : ByteReader) : Prop :=
-  0 < n ∧ E.Fresh p n ∧ ObjAddrOK p n ∧ V.Apart p n ∧
+  0 < n ∧ E.Fresh p n ∧ ObjAddrOK A p n ∧ V.Apart p n ∧
     V' = { V with pending := (p, n) :: V.pending } ∧ WritesOnly rd rd' p n
 
 /-- A block of `n > 0` bytes at `p` is reserved: an object address apart
@@ -132,11 +149,13 @@ smallest, but the pointer "shall not be used to access an object"
 caller may only free it. The view does not record the difference: the
 block is a pending entry like an allocated one, so nothing here stops
 `AllocView.publish` from making it an object should its bytes encode
-one. Access rights are the adapter's (`RuntimeEnv.Fresh`), which gives
-none here, so a caller cannot write the header publishing presupposes. -/
-def AllocView.Reserved (V : AllocView) (rd : ByteReader) (n p : Nat) (V' : AllocView)
+one. Access rights are the adapter's: the reservation is storage the
+environment lets the allocator reserve (`E.Reserve`), which grants only
+the right to free it, not `RuntimeEnv.Fresh`'s access, so a caller
+cannot write the header publishing presupposes. -/
+def AllocView.Reserved (E : RuntimeEnv A) (V : AllocView) (rd : ByteReader) (n p : Nat) (V' : AllocView)
     (rd' : ByteReader) : Prop :=
-  0 < n ∧ ObjAddrOK p n ∧ V.Apart p n ∧
+  0 < n ∧ E.Reserve p n ∧ ObjAddrOK A p n ∧ V.Apart p n ∧
     V' = { V with pending := (p, n) :: V.pending } ∧ WritesOnly rd rd' p n
 
 /-! ## Allocation -/
@@ -163,7 +182,7 @@ instance (sz : Nat) : Decidable (AllocSmallObjectCorePre sz) :=
 in its domain (`AllocSmallObjectCorePre`), a fresh block of `sz` bytes
 whose `m_cs_sz` is `sz`, or an abort (out of memory). Outside the domain
 the contract says nothing: any outcome is allowed. -/
-def AllocSmallObjectCore (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def AllocSmallObjectCore (E : RuntimeEnv A) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
   | .ok (p, V', rd') => AllocSmallObjectCorePre sz → V.Allocated E rd sz p V' rd' ∧
       BytesAt rd' (p + Layout.offCsSz) (leBytes 2 (smallObjectCsSz sz))
@@ -183,16 +202,17 @@ def miMallocExtent (sz : Nat) : Nat := if sz = 0 then Layout.miMinBlock else sz
 
 /-- `mi_malloc(sz)`: null, changing nothing, or, for `0 < sz`, a fresh
 block of `sz` bytes; for `sz = 0`, a non-null block of
-`miMallocExtent 0` bytes that is reserved (`AllocView.Reserved`), not
+`miMallocExtent 0` bytes that is reserved (`AllocView.Reserved`), in
+storage the environment lets the allocator reserve (`E.Reserve`), not
 fresh storage the caller may access. Null means out of memory, or
 a size above mimalloc's limit (`EOVERFLOW`,
 `src/alloc/alloc-generic.c:376-381, 453-454` at v3.6.1). It never
 aborts. -/
-def MiMalloc (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def MiMalloc (E : RuntimeEnv A) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => False
   | .ok (p, V', rd') => (p = 0 ∧ V' = V ∧ rd' = rd) ∨
       (0 < sz ∧ V.Allocated E rd sz p V' rd') ∨
-      (sz = 0 ∧ V.Reserved rd (miMallocExtent 0) p V' rd')
+      (sz = 0 ∧ V.Reserved E rd (miMallocExtent 0) p V' rd')
 
 /-- The sizes `lean_alloc_object` takes: at least a header, since it
 writes `m_cs_sz` (object.cpp:372, bytes 4-5 of the 8-byte `lean_object`,
@@ -206,7 +226,7 @@ instance (sz : Nat) : Decidable (AllocObjectPre sz) :=
 /-- `lean_alloc_object(sz)` (object.cpp:366-379): for a size in its
 domain (`AllocObjectPre`), `mi_malloc`, an abort if it returns null, and
 `m_cs_sz` set to 0. Outside the domain the contract says nothing. -/
-def AllocObject (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def AllocObject (E : RuntimeEnv A) (sz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
   | .ok (p, V', rd') => AllocObjectPre sz → V.Allocated E rd sz p V' rd' ∧
       BytesAt rd' (p + Layout.offCsSz) (leBytes 2 objectCsSz)
@@ -261,7 +281,7 @@ nothing: any outcome is allowed. The block comes from
 `lean_alloc_small_object` (lean.h:541-562): `lean_alloc_small_object_core`
 up to `MI_SMALL_SIZE_MAX` (545-547), else `mi_malloc`, an abort on null,
 and `m_cs_sz` set to the aligned size (548-554). -/
-def AllocCtor (E : RuntimeEnv) (tag n ssz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
+def AllocCtor (E : RuntimeEnv A) (tag n ssz : Nat) (V : AllocView) (rd : ByteReader) : AllocResult → Prop
   | .abort => True
   | .ok (p, V', rd') => AllocCtorPre tag n ssz →
       V.Allocated E rd (align8 (ctorSize n ssz)) p V' rd' ∧
@@ -344,8 +364,8 @@ def AllocView.freeObj (V : AllocView) (p : Nat) : AllocView :=
 may hand out: fresh storage at an object address, apart from everything
 in `V` (`AllocView.Allocated`, for a block that a helper fills before it
 returns). -/
-def AllocView.FreshBlock (E : RuntimeEnv) (V : AllocView) (n p : Nat) : Prop :=
-  0 < n ∧ E.Fresh p n ∧ ObjAddrOK p n ∧ V.Apart p n
+def AllocView.FreshBlock (E : RuntimeEnv A) (V : AllocView) (n p : Nat) : Prop :=
+  0 < n ∧ E.Fresh p n ∧ ObjAddrOK A p n ∧ V.Apart p n
 
 /-- The references the deletion loop drops from a body, in the order it
 drops them (`lean_del_core`, `lean_del_core_other`, object.cpp:386-444):
@@ -462,6 +482,13 @@ def AllocBacked (V : AllocView) (c : Nat) (o : Obj) : Prop :=
 bytes (`push_back`, `get_next`, object.cpp:287-338): an object the loop
 can enqueue must have an address below `2 ^ 48`. -/
 def Packable (c : Nat) : Prop := c < 2 ^ 48
+
+/-- In a profile no wider than `2 ^ 48`, the base of a nonempty range in
+it is packable. (`RangeOK (2 ^ 48) 0` holds, `Packable (2 ^ 48)` does
+not.) -/
+theorem AddrProfile.packable_of_le {A : AddrProfile} {p n : Nat} (hA : A.top ≤ 2 ^ 48) (hn : 0 < n)
+    (h : A.RangeOK p n) : Packable p := by
+  unfold Packable; unfold AddrProfile.RangeOK at h; omega
 
 /-- The drop of `a` can exhaust the count of `c`: `c` has a tracked
 count no greater than its references from some objects whose counts the
@@ -641,12 +668,12 @@ def CopySarrayPre (ext own : Nat → Nat) (a cap : Nat) (V : AllocView) : Prop :
 
 /-- `lean_copy_sarray_nonlinear(a, cap)`: a fresh block `r` filled with
 the copy and published, then `lean_dec(a)`. -/
-def CopySarray (E : RuntimeEnv) (a cap : Nat) (V : AllocView) (rd : ByteReader) :
+def CopySarray (E : RuntimeEnv A) (a cap : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => True
   | .ok (r, V', rd') => ∃ h cap0 data, V.heap a = some (h, .sarray cap0 data) ∧
     V.FreshBlock E (copySarrayObj h cap data).extent r ∧ ∃ rd₁,
-      WritesOnly rd rd₁ r (copySarrayObj h cap data).extent ∧ ObjAt rd₁ r (copySarrayObj h cap data) ∧
+      WritesOnly rd rd₁ r (copySarrayObj h cap data).extent ∧ ObjAt A rd₁ r (copySarrayObj h cap data) ∧
       DecRef a (V.addObj r (copySarrayObj h cap data)) rd₁ (.ok (V', rd'))
 
 /-- `lean_copy_string_nonlinear(s, cap)`'s domain: `s` is a live string
@@ -658,13 +685,13 @@ def CopyStringPre (ext own : Nat → Nat) (s cap : Nat) (V : AllocView) : Prop :
 
 /-- `lean_copy_string_nonlinear(s, cap)`: the copy, then
 `lean_dec_ref(s)`. -/
-def CopyString (E : RuntimeEnv) (s cap : Nat) (V : AllocView) (rd : ByteReader) :
+def CopyString (E : RuntimeEnv A) (s cap : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => True
   | .ok (r, V', rd') => ∃ h cap0 len data, V.heap s = some (h, .string cap0 len data) ∧
     V.FreshBlock E (copyStringObj h cap len data).extent r ∧ ∃ rd₁,
       WritesOnly rd rd₁ r (copyStringObj h cap len data).extent ∧
-      ObjAt rd₁ r (copyStringObj h cap len data) ∧
+      ObjAt A rd₁ r (copyStringObj h cap len data) ∧
       DecRef s (V.addObj r (copyStringObj h cap len data)) rd₁ (.ok (V', rd'))
 
 /-- `lean_copy_expand_array_nonlinear(a, expand)`'s domain: `a` is a live
@@ -697,12 +724,12 @@ the copy at a fresh block `r`; then, when `a` is exclusive
 (`lean_is_exclusive`), the elements' references move to the copy and
 `a`'s block is freed with no count change (`lean_dealloc`); otherwise
 each element gets a `lean_inc` and `a` a `lean_dec`. -/
-def CopyExpandArray (E : RuntimeEnv) (a : Nat) (expand : Bool) (V : AllocView) (rd : ByteReader) :
+def CopyExpandArray (E : RuntimeEnv A) (a : Nat) (expand : Bool) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => True
   | .ok (r, V', rd') => ∃ h cap elems, V.heap a = some (h, .array cap elems) ∧
     let o := copyArrayObj h (expandCap cap expand) elems
-    V.FreshBlock E o.extent r ∧ ∃ rd₁, WritesOnly rd rd₁ r o.extent ∧ ObjAt rd₁ r o ∧
+    V.FreshBlock E o.extent r ∧ ∃ rd₁, WritesOnly rd rd₁ r o.extent ∧ ObjAt A rd₁ r o ∧
       if h.rc = 1 then
         V' = (V.addObj r o).freeObj a ∧ WritesOnly rd₁ rd' a (Obj.extent (h, .array cap elems))
       else ∃ V₂ rd₂, IncEach (ObjBody.array cap elems).refs (V.addObj r o) rd₁ V₂ rd₂ ∧
@@ -713,19 +740,19 @@ it is exclusive (`lean_is_exclusive`: a single-threaded count of 1),
 else a copy at its capacity. v4.38.0-rc1 adds `LEAN_ASSUME(r->m_rc == 1)`
 after the copy, which the copy's fresh count of 1 (`copySarrayObj`)
 meets. -/
-def SarrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def SarrayEnsureExclusive (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap a = some o ∧
     if o.1.rc = 1 then out = .ok (a, V, rd) else CopySarray E a o.2.capacity V rd out
 
 /-- `lean_string_ensure_exclusive(s)` (lean.h:1618-1621). -/
-def StringEnsureExclusive (E : RuntimeEnv) (s : Nat) (V : AllocView) (rd : ByteReader)
+def StringEnsureExclusive (E : RuntimeEnv A) (s : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap s = some o ∧
     if o.1.rc = 1 then out = .ok (s, V, rd) else CopyString E s o.2.capacity V rd out
 
 /-- `lean_ensure_exclusive_array(a)` (lean.h:1168-1171). -/
-def ArrayEnsureExclusive (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def ArrayEnsureExclusive (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ o, V.heap a = some o ∧
     if o.1.rc = 1 then out = .ok (a, V, rd) else CopyExpandArray E a false V rd out

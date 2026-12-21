@@ -26,6 +26,8 @@ Under `RCSoundMT`, with the caller holding the dropped reference:
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## Edges -/
 
 theorem edgesFrom_take_le (H : LeanHeap) (F : List Nat) (i a : Nat) :
@@ -136,7 +138,7 @@ theorem Deletion.reachable (hD : Deletion H a F H') {c : Nat} (hc : c ∈ F) :
 
 /-- A deletion under `RCSoundMT`, with the caller holding the dropped
 reference, is balanced: the root's reference is consumed. -/
-theorem Deletion.rcBalanced {rd : ByteReader} {ext : Nat → Nat} (hE : Encodes H rd)
+theorem Deletion.rcBalanced {rd : ByteReader} {ext : Nat → Nat} (hE : Encodes A H rd)
     (hS : RCSoundMT H ext) (hext : 1 ≤ ext a) (hD : Deletion H a F H') :
     RCBalanced H H' (single a) (fun _ => 0) := by
   have haF := hD.root_mem
@@ -179,7 +181,7 @@ theorem Deletion.frame (hD : Deletion H a F H') : FrameOK H H' (Reachable H (· 
     exact .inl (by rw [h'])
 
 /-- Nothing that survives a deletion refers to a freed object. -/
-theorem Deletion.no_dangling {rd : ByteReader} {ext : Nat → Nat} (hE : Encodes H rd)
+theorem Deletion.no_dangling {rd : ByteReader} {ext : Nat → Nat} (hE : Encodes A H rd)
     (hS : RCSoundMT H ext) (hext : 1 ≤ ext a) (hD : Deletion H a F H') {c r : Nat} {o' : Obj}
     (hc : H' c = some o') (hr : r ∈ o'.2.refs) : r ∉ F := fun hrF => by
   obtain ⟨S, S', -, hS', -, hfree, -⟩ := hD.rcBalanced hE hS hext
@@ -259,10 +261,10 @@ theorem blocks_filter_nodup {bs : List (Nat × Nat)} (h : (bs.map (·.1)).Nodup)
 /-- A deletion under `RCSoundMT`, with the caller holding the dropped
 reference, keeps the view consistent. -/
 theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a : Nat} {F : List Nat} {H' : LeanHeap} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    {a : Nat} {F : List Nat} {H' : LeanHeap} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (hD : Deletion V.heap a F H') (hB : DeletionBytes V.blocks V.heap H' F rd rd') :
-    ({ V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ F } : AllocView).WF rd' := by
-  obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
+    ({ V with heap := H', blocks := V.blocks.filter fun b => b.1 ∉ F } : AllocView).WF A rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   have surv : ∀ c o', H' c = some o' → ∃ hd b rc', V.heap c = some (hd, b) ∧ c ∉ F ∧
       decN hd.rc (edgesFrom V.heap F c) = some rc' ∧ o' = ({ hd with rc := rc' }, b) := by
     intro c o' h'
@@ -294,7 +296,11 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
       have := Obj.extent_ge (hE.objAt hod).2.1
       rcases hE.2.2 c d _ od h hod (Ne.symm hdc) with h3 | h3 <;> omega
   refine ⟨⟨fun c o' h' => ?_, fun c o' h' r hr => ?_, fun c d oc od hc hd' hne => ?_⟩, hnd,
-    fun p hp => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_⟩
+    fun p hp => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_, hW.of_eq_above fun x hx =>
+      hB.1 x (fun d _ od hod => .inr (by have := (hE.objAt hod).1.2.2; omega))
+        (fun d _ n hn => .inr (by have := (hblive _ hn).2.2.2.2.2; simp only at this; omega))
+        (fun d od _ hod _ _ => .inr (by
+          have := (hE.objAt hod).1.2.2; have := Obj.extent_ge (hE.objAt hod).2.1; omega))⟩
   · obtain ⟨hd, b, rc', h, hc, hdec, rfl⟩ := surv c o' h'
     have hoa := hE.objAt h
     have hr := (decN_countStep (Obj.rcRange hoa.2.1) hdec).2
@@ -339,8 +345,8 @@ theorem AllocView.WF.deletion {V : AllocView} {rd rd' : ByteReader} {ext : Nat �
 /-- Every drop keeps the view consistent, under `RCSoundMT` with the
 caller holding the dropped reference. -/
 theorem AllocView.WF.drop {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a : Nat}
-    (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
-    (h : DecRef a V rd (.ok (V', rd'))) : V'.WF rd' := by
+    (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (h : DecRef a V rd (.ok (V', rd'))) : V'.WF A rd' := by
   obtain ⟨o, ho, h⟩ := h
   split at h
   · next rc' hd =>
@@ -372,7 +378,7 @@ theorem decN_one (rc : Int) : decN rc 1 = decRef rc := by simp [decN]
 /-- A drop is balanced, consuming the dropped reference, and changes
 nothing outside the root's reach. -/
 theorem DecRef.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a : Nat}
-    (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (h : DecRef a V rd (.ok (V', rd'))) :
     RCBalanced V.heap V'.heap (single a) (fun _ => 0) ∧
       FrameOK V.heap V'.heap (Reachable V.heap (· = a)) := by
@@ -423,17 +429,18 @@ theorem DecRefCold.toDecRef {a : Nat} {V : AllocView} {rd : ByteReader}
 /-- Freeing an object with the right to free it keeps the view
 consistent. -/
 theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
-    (hV : V.WF rd) (hn : (p, n) ∈ V.blocks)
+    (hV : V.WF A rd) (hn : (p, n) ∈ V.blocks)
     (hno : ∀ c oc, V.heap c = some oc → p ∉ oc.2.refs) (hw : WritesOnly rd rd' p n) :
-    (V.freeObj p).WF rd' := by
-  obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
+    (V.freeObj p).WF A rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   have hsub : ∀ c oc, (V.heap.erase p) c = some oc → c ≠ p ∧ V.heap c = some oc :=
     fun c oc h => by
       simp only [LeanHeap.erase] at h; split at h
       · cases h
       · exact ⟨by assumption, h⟩
   refine ⟨⟨fun c oc h => ?_, fun c oc h r hr => ?_, fun c d oc od hc hd hne => ?_⟩, hnd,
-    fun q hq => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_⟩
+    fun q hq => ?_, blocks_filter_nodup hbnd _, fun c hc => ?_,
+    hW.of_agree hw (by have := (hblive _ hn).2.2.2.2.2; simpa using this)⟩
   · obtain ⟨hcp, h⟩ := hsub c oc h
     refine (hE.objAt h).frame fun x h1 h2 => hw x ?_
     rcases (hblive _ hn).2.1 c oc h hcp with h3 | h3 <;> simp only at h3 <;> omega
@@ -452,28 +459,28 @@ theorem AllocView.WF.freeObj {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
 /-- `lean_free_object` and the free of an object's block, with the right
 to free, keep the view consistent. -/
 theorem AllocView.WF.freeObject {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
-    {p : Nat} (hV : V.WF rd) (hr : FreeRight V ext own p) (h : FreeObject p V rd (.ok (V', rd'))) :
-    V'.WF rd' := by
+    {p : Nat} (hV : V.WF A rd) (hr : FreeRight V ext own p) (h : FreeObject p V rd (.ok (V', rd'))) :
+    V'.WF A rd' := by
   obtain ⟨o, n, ho, hn, rfl, hw⟩ := h
   obtain ⟨-, -, o', ho', -, hno⟩ := hr
   exact hV.freeObj hn hno hw
 
 /-- Freeing a pending block keeps the view consistent. -/
 theorem AllocView.WF.freePending {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
-    (hV : V.WF rd) (hp : (p, n) ∈ V.pending) (hw : WritesOnly rd rd' p n) :
-    ({ V with pending := V.pending.erase (p, n) } : AllocView).WF rd' := by
-  obtain ⟨hE, hnd, hb, hbl⟩ := hV
-  obtain ⟨-, -, hpH, -⟩ := hb _ hp
-  refine ⟨hE.writesOnly hw hpH, hnd.erase _, fun q hq => ?_, hbl.1, fun b hb' =>
-    (hbl.2 b hb').of_sub (fun o ho => ⟨o, ho, rfl⟩) (fun c o h => ⟨o, h, rfl⟩)
-      fun _ h => List.mem_of_mem_erase h⟩
+    (hV : V.WF A rd) (hp : (p, n) ∈ V.pending) (hw : WritesOnly rd rd' p n) :
+    ({ V with pending := V.pending.erase (p, n) } : AllocView).WF A rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hbl, hW⟩ := hV
+  obtain ⟨-, hpok, hpH, -⟩ := hb _ hp
+  refine ⟨hE.writesOnly hw hpH, hnd.erase _, fun q hq => ?_, hbnd, fun b hb' =>
+    (hbl b hb').of_sub (fun o ho => ⟨o, ho, rfl⟩) (fun c o h => ⟨o, h, rfl⟩)
+      (fun _ h => List.mem_of_mem_erase h), hW.of_agree hw hpok.2.2⟩
   obtain ⟨h0, hok, hqH, hqP⟩ := hb q (List.mem_of_mem_erase hq)
   exact ⟨h0, hok, hqH, fun c hc hne => hqP c (List.mem_of_mem_erase hc) hne⟩
 
 /-- `mi_free` and `mi_free_size` in their domain keep the view
 consistent. -/
 theorem AllocView.WF.miFree {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
-    {p : Nat} {sz : Option Nat} (hV : V.WF rd) (hpre : MiFreePre V ext own p sz) (h : MiFree p V rd (.ok (V', rd'))) : V'.WF rd' := by
+    {p : Nat} {sz : Option Nat} (hV : V.WF A rd) (hpre : MiFreePre V ext own p sz) (h : MiFree p V rd (.ok (V', rd'))) : V'.WF A rd' := by
   rcases h with ⟨n, hp, rfl, hw⟩ | h
   · exact hV.freePending hp hw
   · obtain ⟨o, n', ho, hn', rfl, hw⟩ := h
@@ -516,11 +523,11 @@ theorem DecRef.sub {V V' : AllocView} {rd rd' : ByteReader} {a : Nat}
 
 /-- Adding a fresh object in a fresh block, whose references are to
 objects of the heap, keeps the view consistent. -/
-theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteReader} {r : Nat}
-    {o : Obj} (hV : V.WF rd) (hf : V.FreshBlock E o.extent r)
-    (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
-    (hrefs : ∀ x ∈ o.2.refs, V.heap.Live x) : (V.addObj r o).WF rd₁ ∧ V.heap r = none := by
-  obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
+theorem AllocView.WF.addObj {E : RuntimeEnv A} {V : AllocView} {rd rd₁ : ByteReader} {r : Nat}
+    {o : Obj} (hV : V.WF A rd) (hf : V.FreshBlock E o.extent r)
+    (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt A rd₁ r o)
+    (hrefs : ∀ x ∈ o.2.refs, V.heap.Live x) : (V.addObj r o).WF A rd₁ ∧ V.heap r = none := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   obtain ⟨-, -, hrok, hH, hP, hPB⟩ := hf
   have h8 := Obj.extent_ge ho.2.1
   have hrnone : V.heap r = none := by
@@ -535,7 +542,8 @@ theorem AllocView.WF.addObj {E : RuntimeEnv} {V : AllocView} {rd rd₁ : ByteRea
   have hlive : ∀ x, V.heap.Live x → (V.heap.set r o).Live x := fun x hx => by
     simp only [LeanHeap.Live, LeanHeap.set] at hx ⊢; split <;> simp_all
   refine ⟨⟨⟨fun c oc h => ?_, fun c oc h x hx => ?_, fun c d oc od hc hd hne => ?_⟩, hnd,
-    fun q hq => ?_, List.nodup_cons.mpr ⟨fun hm => ?_, hbnd⟩, fun c hc => ?_⟩, hrnone⟩
+    fun q hq => ?_, List.nodup_cons.mpr ⟨fun hm => ?_, hbnd⟩, fun c hc => ?_,
+    hW.of_agree hw hrok.2.2⟩, hrnone⟩
   · rcases hset c oc h with ⟨rfl, rfl⟩ | ⟨hcr, h⟩
     · exact ho
     · refine (hE.objAt h).frame fun x h1 h2 => hw x ?_
@@ -673,12 +681,12 @@ extent, every surviving object keeps its block record, and nothing
 outside the dropped object's reach and the fresh storage changes, which
 held no object. This is the shape of the scalar-array and string
 copies. -/
-theorem freshThenDrop {E : RuntimeEnv} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
-    {ext : Nat → Nat} {a r : Nat} {o : Obj} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+theorem freshThenDrop {E : RuntimeEnv A} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
+    {ext : Nat → Nat} {a r : Nat} {o : Obj} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (ha : V.heap.Live a) (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent)
-    (ho : ObjAt rd₁ r o) (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
+    (ho : ObjAt A rd₁ r o) (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
     (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
-    V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧ V'.heap r = some o ∧
+    V'.WF A rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧ V'.heap r = some o ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
       V.heap r = none ∧ (r, o.extent) ∈ V'.blocks ∧
       ∀ b ∈ V.blocks, V'.heap b.1 ≠ none → b ∈ V'.blocks := by
@@ -740,10 +748,10 @@ the copy holds `a`'s elements at count 1, in an allocator block of its
 extent, every surviving object keeps its block record, and nothing
 outside `a`'s reach and the fresh storage (which held no object)
 changes. -/
-theorem CopySarray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {a cap r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+theorem CopySarray.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a cap r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (h : CopySarray E a cap V rd (.ok (r, V', rd'))) :
-    ∃ hdr cap0 data, V.heap a = some (hdr, .sarray cap0 data) ∧ V'.WF rd' ∧
+    ∃ hdr cap0 data, V.heap a = some (hdr, .sarray cap0 data) ∧ V'.WF A rd' ∧
       RCBalanced V.heap V'.heap (single a) (single r) ∧
       V'.heap r = some (copySarrayObj hdr cap data) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = a) c ∨ V.heap c = none) ∧
@@ -754,10 +762,10 @@ theorem CopySarray.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReade
     (by simp [copySarrayObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 /-- `lean_copy_string_nonlinear`, as `CopySarray.facts`. -/
-theorem CopyString.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {s cap r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext s)
+theorem CopyString.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {s cap r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext s)
     (h : CopyString E s cap V rd (.ok (r, V', rd'))) :
-    ∃ hdr cap0 len data, V.heap s = some (hdr, .string cap0 len data) ∧ V'.WF rd' ∧
+    ∃ hdr cap0 len data, V.heap s = some (hdr, .string cap0 len data) ∧ V'.WF A rd' ∧
       RCBalanced V.heap V'.heap (single s) (single r) ∧
       V'.heap r = some (copyStringObj hdr cap len data) ∧
       FrameOK V.heap V'.heap (fun c => Reachable V.heap (· = s) c ∨ V.heap c = none) ∧
@@ -787,11 +795,11 @@ the final view and bytes equal to the initial ones (pointer reuse; that
 no block was allocated and freed on the way needs an allocation trace,
 PLAN.md, *Proof tools*); otherwise it is fresh, in an allocator block of
 its extent. Every surviving object keeps its block record. -/
-theorem SarrayEnsureExclusive.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} (hV : V.WF rd)
+theorem SarrayEnsureExclusive.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} (hV : V.WF A rd)
     (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .sarray cap data))
     (h : SarrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
+    V'.WF A rd' ∧ RCBalanced V.heap V'.heap (single a) (single r) ∧
       (∃ hdr' cap', V'.heap r = some (hdr', .sarray cap' data) ∧ hdr'.rc = 1 ∧
         hdr'.tag = hdr.tag ∧ hdr'.other = hdr.other) ∧
       (hdr.rc = 1 → r = a ∧ V' = V ∧ rd' = rd) ∧

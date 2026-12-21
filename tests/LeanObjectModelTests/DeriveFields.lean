@@ -22,39 +22,43 @@ namespace LeanObjectModelDeriveFieldsTests
 
 open LeanObjectModel LeanObjectModelDeriveTypes
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 variable {view : ByteReader} {p : Nat}
 
 /-! ## A structure: `Rec` -/
 
 /-- An object field: the word at `p + 8` holds the `String`. -/
-example {s : Rec} (h : p ⇝[view] s) : ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.name) :=
+example {s : Rec} (h : p ⇝[A; view] s) : ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] s.name) :=
   Rec.leanField_name h
 
 /-- The second object field, `n : Nat`, at `p + 16`. -/
-example {s : Rec} (h : p ⇝[view] s) {q : Nat} (hq : WordAt view (p + 16) q) (hq' : q < 2 ^ 64) :
-    q ⇝[view] s.n :=
+example {s : Rec} (h : p ⇝[A; view] s) {q : Nat} (hq : WordAt view (p + 16) q) (hq' : q < 2 ^ 64) :
+    q ⇝[A; view] s.n :=
   Rec.leanField_n_of_word h hq hq'
 
 /-- Scalar fields, in the scalar area from `p + 24`: sorted by size, so
 `count : USize` comes first (offset 0) and `small : UInt8` at offset
 30. -/
-example {s : Rec} (h : p ⇝[view] s) {bs : List UInt8} (hb : BytesAt view (p + 24) bs)
+example {s : Rec} (h : p ⇝[A; view] s) {bs : List UInt8} (hb : BytesAt view (p + 24) bs)
     (hl : bs.length = 8) : ∃ H, LeanRepr.repr H s.count (ScalarKind.u64.abiVal (ofLeBytes bs)) :=
   Rec.leanField_count_of_bytes h hb hl
 
-example {s : Rec} (h : p ⇝[view] s) {bs : List UInt8} (hb : BytesAt view (p + 54) bs)
+example {s : Rec} (h : p ⇝[A; view] s) {bs : List UInt8} (hb : BytesAt view (p + 54) bs)
     (hl : bs.length = 1) : ∃ H, LeanRepr.repr H s.small (ScalarKind.u8.abiVal (ofLeBytes bs)) :=
   Rec.leanField_small_of_bytes h hb hl
 
 /-- A scalar read pins the value: `UInt8`'s representation is its ABI
 value. -/
-example {s : Rec} (h : p ⇝[view] s) {b : UInt8} (hb : BytesAt view (p + 54) [b]) : s.small = b := by
+example {s : Rec} (h : p ⇝[A; view] s) {b : UInt8} (hb : BytesAt view (p + 54) [b]) : s.small = b := by
   obtain ⟨_, hr⟩ := Rec.leanField_small_of_bytes h hb rfl
   simpa [LeanRepr.repr, ScalarKind.abiVal, ofLeBytes] using hr.symm
 
 /-- The tag byte, at `p + 7`, and the address. -/
-example {s : Rec} (h : p ⇝[view] s) : view (p + 7) = some (UInt8.ofNat 0) := Rec.leanTag_mk h
-example {s : Rec} (h : p ⇝[view] s) : ObjAddrOK p 56 := Rec.leanAddr_mk h
+example {s : Rec} (h : p ⇝[A; view] s) : view (p + 7) = some (UInt8.ofNat 0) := Rec.leanTag_mk h
+example {s : Rec} (h : p ⇝[A; view] s) : ObjAddrOK A p 56 := Rec.leanAddr_mk h
 
 /-- Construction: an object with tag 0, two object fields and a 32-byte
 scalar area holding the encodings. -/
@@ -98,27 +102,27 @@ run_meta do
 
 /-- Inversion on the tag byte: a non-scalar word whose tag reads 2 holds
 a `rect`. -/
-example {α : Type} [LeanRepr α] {x : Shape α} (h : p ⇝[view] x) (hs : ¬ IsScalar p)
+example {α : Type} [LeanRepr α] {x : Shape α} (h : p ⇝[A; view] x) (hs : ¬ IsScalar p)
     (ht : view (p + 7) = some 2) : ∃ w h' a c, x = .rect w h' a c :=
   Shape.leanInv_rect h hs ht
 
 /-- Inversion on the boxed scalar: `box 0` holds `empty`. -/
-example {α : Type} [LeanRepr α] {x : Shape α} (h : (box 0) ⇝[view] x) : x = .empty :=
+example {α : Type} [LeanRepr α] {x : Shape α} (h : (box 0) ⇝[A; view] x) : x = .empty :=
   Shape.leanInv_empty h rfl
 
 /-- A `circle`'s object field, of the parameter type, and its `UInt32`. -/
-example {α : Type} [LeanRepr α] {r : UInt32} {l : α} (h : p ⇝[view] Shape.circle r l) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] l) :=
+example {α : Type} [LeanRepr α] {r : UInt32} {l : α} (h : p ⇝[A; view] Shape.circle r l) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] l) :=
   Shape.leanField_circle_label h
 
-example {α : Type} [LeanRepr α] {r : UInt32} {l : α} (h : p ⇝[view] Shape.circle r l) :
+example {α : Type} [LeanRepr α] {r : UInt32} {l : α} (h : p ⇝[A; view] Shape.circle r l) :
     view (p + 7) = some 1 :=
   Shape.leanTag_circle h
 
 /-- `rect` has no object fields: its scalars start at `p + 8`, the `USize`
 first, then the two `UInt16`s and the enumeration's byte. -/
 example {α : Type} [LeanRepr α] {w h' : UInt16} {a : USize} {c : Color}
-    (h : p ⇝[view] (Shape.rect w h' a c : Shape α)) {bs : List UInt8}
+    (h : p ⇝[A; view] (Shape.rect w h' a c : Shape α)) {bs : List UInt8}
     (hb : BytesAt view (p + 20) bs) (hl : bs.length = 1) :
     ∃ H, LeanRepr.repr H c (ScalarKind.u8.abiVal (ofLeBytes bs)) :=
   Shape.leanField_rect_c_of_bytes h hb hl
@@ -146,7 +150,7 @@ structure HasOpaque where
   k : UInt8
 deriving LeanObjectModel.LeanRepr
 
-example {s : HasOpaque} (h : p ⇝[view] s) : ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.o) :=
+example {s : HasOpaque} (h : p ⇝[A; view] s) : ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] s.o) :=
   HasOpaque.leanField_o h
 
 open Lean in
@@ -178,7 +182,7 @@ run_meta do
   if env.contains `LeanObjectModelDeriveFieldsTests.Clash.leanField_x then
     throwError "unexpected Clash.leanField_x"
 
-example {s : Clash} (h : p ⇝[view] s) : ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.x_of_word) :=
+example {s : Clash} (h : p ⇝[A; view] s) : ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] s.x_of_word) :=
   Clash.leanFieldIdx_0_1 h
 
 structure WithPrivate where
@@ -186,8 +190,8 @@ structure WithPrivate where
   n : Nat
 deriving LeanObjectModel.LeanRepr
 
-example {a : String} {b : Nat} (h : p ⇝[view] WithPrivate.mk a b) :
-    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] b) :=
+example {a : String} {b : Nat} (h : p ⇝[A; view] WithPrivate.mk a b) :
+    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] b) :=
   WithPrivate.leanField_n h
 
 /-- A `Prop` class that a `LeanRepr` instance gives. -/
@@ -258,8 +262,8 @@ class RecClass (α : Type) where
   b : UInt32
 deriving LeanObjectModel.LeanRepr
 
-example {α : Type} [LeanRepr α] {a : α} {b : UInt32} (h : p ⇝[view] RecClass.mk a b) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] a) :=
+example {α : Type} [LeanRepr α] {a : α} {b : UInt32} (h : p ⇝[A; view] RecClass.mk a b) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] a) :=
   RecClass.leanField_a h
 
 /-- An update of a field of the parameter type stays in the same type. -/
@@ -294,11 +298,11 @@ inductive Many where
   | final (s : String) (k : UInt16)
 deriving LeanObjectModel.LeanRepr
 
-example {x : Many} (h : p ⇝[view] x) (hs : ¬ IsScalar p) (ht : view (p + 7) = some (UInt8.ofNat 39)) :
+example {x : Many} (h : p ⇝[A; view] x) (hs : ¬ IsScalar p) (ht : view (p + 7) = some (UInt8.ofNat 39)) :
     ∃ s k, x = .final s k :=
   Many.leanInv_final h hs ht
 
-example {x : Many} (h : p ⇝[view] x) (hp : p = box 37) : x = .c35 :=
+example {x : Many} (h : p ⇝[A; view] x) (hp : p = box 37) : x = .c35 :=
   Many.leanInv_c35 h hp
 
 /-- Forty object fields and a scalar. -/
@@ -353,7 +357,7 @@ example {H : LeanHeap} {ext : Nat → Nat} {q : Nat} {hdr : ObjHdr} {objs : List
     LeanRepr.boxed (H.set p (hdr, .ctor (objs.set 39 q) sc)) { s with f39 := v } p :=
   Wide.leanSet_f39 hS hu hr hs hH hv hq
 
-example {s : Wide} (h : p ⇝[view] s) {bs : List UInt8} (hb : BytesAt view (p + 328) bs)
+example {s : Wide} (h : p ⇝[A; view] s) {bs : List UInt8} (hb : BytesAt view (p + 328) bs)
     (hl : bs.length = 1) : ∃ H, LeanRepr.repr H s.k (ScalarKind.u8.abiVal (ofLeBytes bs)) :=
   Wide.leanField_k_of_bytes h hb hl
 
@@ -378,8 +382,8 @@ structure InstParam [i : Inhabited Nat] where
   k : UInt8
 deriving LeanObjectModel.LeanRepr
 
-example [Inhabited Nat] {s : InstParam} (h : p ⇝[view] s) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.n) :=
+example [Inhabited Nat] {s : InstParam} (h : p ⇝[A; view] s) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] s.n) :=
   InstParam.leanField_n h
 
 /-- A wrapper is local, and so is a type storing one. -/
@@ -422,8 +426,8 @@ instance (priority := high) {s : Dep} : LeanRepr (Family s.n) where
 
 deriving instance LeanObjectModel.LeanRepr for Dep
 
-example {a : Nat} {b : Family a} (h : p ⇝[view] Dep.mk a b) :
-    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] b) :=
+example {a : Nat} {b : Family a} (h : p ⇝[A; view] Dep.mk a b) :
+    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] b) :=
   Dep.leanField_d h
 
 /-- A constructor-local instance a later field's representation needs:
@@ -694,7 +698,7 @@ inductive S1 where
   | none
 deriving LeanRepr
 
-example [LeanRepr C0] [LeanReprDec C0] {x : S1} (h : p ⇝[view] x) (hs : ¬ IsScalar p)
+example [LeanRepr C0] [LeanReprDec C0] {x : S1} (h : p ⇝[A; view] x) (hs : ¬ IsScalar p)
     (ht : view (p + 7) = some 0) : ∃ y, x = .obj y :=
   S1.leanInv_obj h hs ht
 end
@@ -808,11 +812,11 @@ then builds an object. Each step is a generated lemma. -/
 
 /-- The reads: after the tag check, `t` is a `node`, and the words and
 bytes read are its fields. -/
-example {t : Tree} (h : p ⇝[view] t) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 1)
+example {t : Tree} (h : p ⇝[A; view] t) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 1)
     {ql qr : Nat} (hl : WordAt view (p + 8) ql) (hl' : ql < 2 ^ 64)
     (hr : WordAt view (p + 16) qr) (hr' : qr < 2 ^ 64)
     {bs : List UInt8} (hb : BytesAt view (p + 24) bs) (hbl : bs.length = 4) :
-    ∃ l v r, t = .node l v r ∧ (ql ⇝[view] l) ∧ (qr ⇝[view] r) ∧
+    ∃ l v r, t = .node l v r ∧ (ql ⇝[A; view] l) ∧ (qr ⇝[A; view] r) ∧
       v = UInt32.ofNat (ofLeBytes bs) := by
   obtain ⟨l, v, r, rfl⟩ := Tree.leanInv_node h hs ht
   refine ⟨l, v, r, rfl, Tree.leanField_node_l_of_word h hl hl',

@@ -31,6 +31,10 @@ namespace LeanObjectModelIOErrorTests
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-! ## The layouts -/
 
 /-- A field of a constructor layout, as stated here: an object field at
@@ -196,45 +200,45 @@ section Lemmas
 variable {view : ByteReader} {p q : Nat}
 
 -- tags, extents, field reads and inversions
-example {m : String} (h : p ⇝[view] IO.Error.userError m) : view (p + 7) = some (UInt8.ofNat 18) :=
+example {m : String} (h : p ⇝[A; view] IO.Error.userError m) : view (p + 7) = some (UInt8.ofNat 18) :=
   IO.Error.leanTag_userError h
-example {m : String} (h : p ⇝[view] IO.Error.userError m) : ObjAddrOK p 16 :=
+example {m : String} (h : p ⇝[A; view] IO.Error.userError m) : ObjAddrOK A p 16 :=
   IO.Error.leanAddr_userError h
-example {m : String} (h : p ⇝[view] IO.Error.userError m) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] m) :=
+example {m : String} (h : p ⇝[A; view] IO.Error.userError m) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] m) :=
   IO.Error.leanField_userError_msg h
-example {m : String} (h : p ⇝[view] IO.Error.userError m) (hw : WordAt view (p + 8) q)
-    (hq : q < 2 ^ 64) : q ⇝[view] m :=
+example {m : String} (h : p ⇝[A; view] IO.Error.userError m) (hw : WordAt view (p + 8) q)
+    (hq : q < 2 ^ 64) : q ⇝[A; view] m :=
   IO.Error.leanField_userError_msg_of_word h hw hq
-example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.alreadyExists fn c d) :
-    ObjAddrOK p 32 := IO.Error.leanAddr_alreadyExists h
-example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.alreadyExists fn c d) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] fn) :=
+example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.alreadyExists fn c d) :
+    ObjAddrOK A p 32 := IO.Error.leanAddr_alreadyExists h
+example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.alreadyExists fn c d) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] fn) :=
   IO.Error.leanField_alreadyExists_filename h
-example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.alreadyExists fn c d) :
-    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] d) :=
+example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.alreadyExists fn c d) :
+    ∃ q, WordAt view (p + 16) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] d) :=
   IO.Error.leanField_alreadyExists_details h
 -- the errno code: the four bytes after the two object fields
-example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.alreadyExists fn c d) :
+example {fn : Option String} {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.alreadyExists fn c d) :
     ∃ bs, bs.length = 4 ∧ BytesAt view (p + 24) bs ∧
       ∃ H, LeanRepr.repr H c (ScalarKind.u32.abiVal (ofLeBytes bs)) :=
   IO.Error.leanField_alreadyExists_osCode h
-example {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.otherError c d) :
+example {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.otherError c d) :
     ∃ bs, bs.length = 4 ∧ BytesAt view (p + 16) bs ∧
       ∃ H, LeanRepr.repr H c (ScalarKind.u32.abiVal (ofLeBytes bs)) :=
   IO.Error.leanField_otherError_osCode h
-example {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.otherError c d) {bs : List UInt8}
+example {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.otherError c d) {bs : List UInt8}
     (hb : BytesAt view (p + 16) bs) (hl : bs.length = 4) :
     ∃ H, LeanRepr.repr H c (ScalarKind.u32.abiVal (ofLeBytes bs)) :=
   IO.Error.leanField_otherError_osCode_of_bytes h hb hl
-example {fn : String} {c : UInt32} {d : String} (h : p ⇝[view] IO.Error.noFileOrDirectory fn c d) :
+example {fn : String} {c : UInt32} {d : String} (h : p ⇝[A; view] IO.Error.noFileOrDirectory fn c d) :
     view (p + 7) = some (UInt8.ofNat 11) := IO.Error.leanTag_noFileOrDirectory h
 -- which constructor the word shows
-example {e : IO.Error} (h : p ⇝[view] e) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 18) :
+example {e : IO.Error} (h : p ⇝[A; view] e) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 18) :
     ∃ m, e = IO.Error.userError m := IO.Error.leanInv_userError h hs ht
-example {e : IO.Error} (h : p ⇝[view] e) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 11) :
+example {e : IO.Error} (h : p ⇝[A; view] e) (hs : ¬ IsScalar p) (ht : view (p + 7) = some 11) :
     ∃ fn c d, e = IO.Error.noFileOrDirectory fn c d := IO.Error.leanInv_noFileOrDirectory h hs ht
-example {e : IO.Error} (h : p ⇝[view] e) (hp : p = box 17) : e = IO.Error.unexpectedEof :=
+example {e : IO.Error} (h : p ⇝[A; view] e) (hp : p = box 17) : e = IO.Error.unexpectedEof :=
   IO.Error.leanInv_unexpectedEof h hp
 -- construction and locality
 example {H : LeanHeap} {w q0 : Nat} {hdr : ObjHdr} {m : String} (hp : IsObjPtr w)
@@ -250,18 +254,18 @@ example {H H' : LeanHeap} (e : IO.Error) (w : Nat) (hs : ∀ a, Footprint H w a 
 result's tag byte is 1 and its field is `ValueAt` the `IO.Error`. -/
 example {α : Type} [LeanRepr α] {H : LeanHeap} {e : IO.Error} {v : AbiVal}
     (h : EIOResult H (.error e : Except IO.Error α) v)
-    (hV : ∀ p, v = .obj p → EncodesView H (· = p) view) :
+    (hV : ∀ p, v = .obj p → EncodesView A H (· = p) view) :
     ∃ p, v = .obj p ∧ view (p + 7) = some 1 ∧
-      ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] e) :=
+      ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] e) :=
   EIOResult.error_reads h hV
 
 /-- And, when that error is a `userError m`, down to the message's
 string object: the error object's tag byte 18 and its field. -/
 example {α : Type} [LeanRepr α] {H : LeanHeap} {m : String} {p : Nat}
     (h : EIOResult H (.error (IO.userError m) : Except IO.Error α) (.obj p))
-    (hV : EncodesView H (· = p) view) :
+    (hV : EncodesView A H (· = p) view) :
     ∃ q, WordAt view (p + 8) q ∧ view (q + 7) = some (UInt8.ofNat 18) ∧
-      ∃ r, WordAt view (q + 8) r ∧ (r ⇝[view] m) := by
+      ∃ r, WordAt view (q + 8) r ∧ (r ⇝[A; view] m) := by
   obtain ⟨_, hp, -, q, hq, -, he⟩ := EIOResult.error_reads h fun _ e => by cases e; exact hV
   cases hp
   obtain ⟨r, hr, -, hm⟩ := IO.Error.leanField_userError_msg he
@@ -269,7 +273,7 @@ example {α : Type} [LeanRepr α] {H : LeanHeap} {m : String} {p : Nat}
 
 /-- Conversely, a result object whose tag byte is 1 is an error, and a
 thrown `IO.Error` whose tag byte is 18 is a `userError`. -/
-example {α : Type} {o : EST.Out IO.Error IO.RealWorld α} [LeanRepr α] (h : p ⇝[view] o)
+example {α : Type} {o : EST.Out IO.Error IO.RealWorld α} [LeanRepr α] (h : p ⇝[A; view] o)
     (ht : view (p + 7) = some 1) : ∃ e s, o = .error e s :=
   h.estOut_inv_error ht
 
@@ -312,12 +316,12 @@ example : ¬ LeanRepr.boxed H (IO.userError "e") (box 17) := by decide
 example : ¬ EIOResult H (.error (IO.userError "f") : Except IO.Error Nat) (.obj 0x140) := by decide
 example : ¬ EIOResult H (.ok 0 : Except IO.Error Nat) (.obj 0x140) := by decide
 
-theorem heap_encoded : ∃ rd, Encodes H rd := (encodes_ofList_exists (by decide)).mpr (by decide)
+theorem heap_encoded : ∃ rd, Encodes A H rd := (encodes_ofList_exists (A := A) (by decide)).mpr (by decide)
 
 /-- Non-vacuity: an encoded heap in which an `IO` error result holds a
 `userError`, and the errno-carrying constructors are represented. -/
 theorem nonvacuous :
-    (∃ rd, Encodes H rd) ∧
+    (∃ rd, Encodes A H rd) ∧
       EIOResult H (.error (IO.userError "e") : Except IO.Error Nat) (.obj 0x140) ∧
       LeanRepr.boxed H (IO.Error.noFileOrDirectory "e" 2 "e") 0x80 ∧
       LeanRepr.boxed H (IO.Error.alreadyExists none 17 "e") 0x100 :=

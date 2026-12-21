@@ -12,6 +12,10 @@ namespace LeanObjectModelTests
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-! The count paths `incRefN_countStep` covers. -/
 
 -- a single-threaded count past `INT_MAX` overflows into the stuck range
@@ -32,7 +36,7 @@ example : CountStep (rcKind (-1)) (rcKind (incRefN (-1) (2 ^ 31))) (2 ^ 31 : Nat
 
 /-- `IncEach` produces no reference to a word with no object: the
 produced ledger is zero at 8, which holds none. -/
-example {V V' : AllocView} {rd rd' : ByteReader} (hV : V.WF rd) (h8 : V.heap 8 = none)
+example {V V' : AllocView} {rd rd' : ByteReader} (hV : V.WF A rd) (h8 : V.heap 8 = none)
     (h : IncEach [8] V rd V' rd') : RCBalanced V.heap V'.heap (fun _ => 0) (fun _ => 0) := by
   have e : (fun c => if (V.heap c).isSome then [8].count c else 0) = fun _ => 0 := by
     funext c
@@ -47,8 +51,8 @@ example {V V' : AllocView} {rd rd' : ByteReader} (hV : V.WF rd) (h8 : V.heap 8 =
 the reference to the result, and the result represents `some x`, since
 `b`'s representation survives the increment and the allocation (heap
 monotonicity). -/
-example {E : RuntimeEnv} {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader}
-    {b p : Nat} {x : ByteArray} (hV : V.WF rd)
+example {E : RuntimeEnv A} {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader}
+    {b p : Nat} {x : ByteArray} (hV : V.WF A rd)
     (hx : LeanRepr.boxed V.heap x b)
     (hinc : IncEach (ctorObj 1 [b]).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E 1 1 0 V₁ rd₁ (.ok (p, V', rd'))) :
@@ -61,7 +65,7 @@ example {E : RuntimeEnv} {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader}
   · have hpub : (V'.publish p (ctorObj 1 [b])).heap p = some (ctorObj 1 [b]) := by
       simp [AllocView.publish]
     obtain ⟨⟨-, -, ⟨h0, h8, hlt⟩, -⟩, -⟩ := ha (by decide)
-    exact ⟨⟨h0, h8, by simp only [addrSpace, ctorSize, align8] at hlt; omega⟩, _, hpub, rfl, rfl⟩
+    exact ⟨⟨h0, h8, by have := A.top_le; simp only [ctorSize, align8] at hlt; (try simp only [addrSpace]); omega⟩, _, hpub, rfl, rfl⟩
   · -- every object of the input keeps its shape (heap monotonicity)
     exact LeanRepr.Local.mono hV.1.2.1 (fun _ => hlive) hsh hx
 

@@ -17,6 +17,10 @@ namespace LeanObjectModelTests
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 def thunkHdr : ObjHdr := ⟨1, 24, 0, Layout.tagThunk⟩
 
 /-- An unforced thunk at 0x80 whose closure is the identity closure at
@@ -42,7 +46,7 @@ theorem clearedView_heap (a : Nat) : clearedView.heap a =
 
 /-- Applying the identity closure to `lean_box(0)` in the cleared view:
 the closure is freed and `lean_box(0)` returned. -/
-theorem lazy_apply (E : RuntimeEnv) (rd : ByteReader) :
+theorem lazy_apply (E : RuntimeEnv A) (rd : ByteReader) :
     Apply1 idSpecs E 0x40 (box 0) clearedView rd (.ok (box 0, clearedView.freeObj 0x40, rd)) := by
   have h40 : clearedView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
     rw [clearedView_heap]; decide
@@ -57,7 +61,7 @@ theorem lazy_apply (E : RuntimeEnv) (rd : ByteReader) :
 
 /-- Every return of that application is the identity's: `lean_box(0)`,
 with the closure freed. -/
-theorem lazy_apply_inv {E : RuntimeEnv} {rd rd₂ : ByteReader} {r : Nat} {V₂ : AllocView}
+theorem lazy_apply_inv {E : RuntimeEnv A} {rd rd₂ : ByteReader} {r : Nat} {V₂ : AllocView}
     (h : Apply1 idSpecs E 0x40 (box 0) clearedView rd (.ok (r, V₂, rd₂))) :
     r = box 0 ∧ V₂ = clearedView.freeObj 0x40 := by
   obtain ⟨-, h⟩ := h
@@ -86,7 +90,7 @@ theorem lazy_apply_inv {E : RuntimeEnv} {rd rd₂ : ByteReader} {r : Nat} {V₂ 
 def lazyExt : Nat → Nat := single 0x80
 
 /-- `ThunkForcePre` is satisfiable: the thunk is in the domain. -/
-theorem lazy_pre (E : RuntimeEnv) (rd : ByteReader) :
+theorem lazy_pre (E : RuntimeEnv A) (rd : ByteReader) :
     ThunkForcePre idSpecs E lazyExt (fun _ => 0) 0x80 lazyView rd := by
   have h40v : lazyView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
     decide
@@ -141,7 +145,7 @@ theorem lazy_pre (E : RuntimeEnv) (rd : ByteReader) :
 
 /-- `lean_thunk_get_core` on the thunk has an actual return: `lean_box(0)`,
 the thunk forced to it. -/
-theorem lazy_force (E : RuntimeEnv) (rd : ByteReader) :
+theorem lazy_force (E : RuntimeEnv A) (rd : ByteReader) :
     ∃ rd₁ rd', ThunkForce idSpecs E 0x80 lazyView rd
       (.ok (box 0, (clearedView.freeObj 0x40).setThunk 0x80 thunkHdr 24 (box 0) 0, rd')) ∧
       WordAt rd₁ (0x80 + 16) 0 := by
@@ -157,7 +161,7 @@ theorem lazy_force (E : RuntimeEnv) (rd : ByteReader) :
   simp [AllocView.freeObj, LeanHeap.erase, clearedView_heap]
 
 /-- The thunk represents `fun () => ()`, unforced. -/
-theorem lazy_unforced : IsUnforcedThunk idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
+theorem lazy_unforced : IsUnforcedThunk A idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
   refine ⟨by decide, thunkHdr, 24, 0x40, rfl, rfl, ?_⟩
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial, idSpec_accepts1,
@@ -169,7 +173,7 @@ theorem lazy_unforced : IsUnforcedThunk idSpecs lazyView.heap 0x80 (fun (_ : Uni
 
 /-- And so, by `thunkForce_correct`, its forcing returns `()`'s
 representation and leaves it forced to `()`. -/
-example (E : RuntimeEnv) (rd rd' : ByteReader) (r : Nat) (V' : AllocView)
+example (E : RuntimeEnv A) (rd rd' : ByteReader) (r : Nat) (V' : AllocView)
     (h : ThunkForce idSpecs E 0x80 lazyView rd (.ok (r, V', rd'))) :
     r = box 0 ∧ IsForcedThunk V'.heap 0x80 () := by
   obtain ⟨V₂, hdr₂, size, -, -, hx, hfin⟩ :=

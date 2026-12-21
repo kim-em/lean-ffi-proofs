@@ -67,10 +67,10 @@ lemmas, unless one is private, `T` is a class, or a non-`Prop` field's
 type depends on an earlier field; otherwise, and in
 `leanMk`, they take the constructor's arguments):
 
-- `T.leanTag_C`: from `p ⇝[view] C y…`, `view (p + 7) = some tag`;
-- `T.leanAddr_C`: `ObjAddrOK p size`, the object's aligned extent;
+- `T.leanTag_C`: from `p ⇝[A; view] C y…`, `view (p + 7) = some tag`;
+- `T.leanAddr_C`: `ObjAddrOK A p size`, the object's aligned extent;
 - `T.leanField_[C_]f`: for an object field, the word at its offset holds a
-  value below `2 ^ 64` that represents the field (`q ⇝[view] y`); for a
+  value below `2 ^ 64` that represents the field (`q ⇝[A; view] y`); for a
   `usize` or scalar field, its bytes, and a heap in which they represent
   it; and `T.leanField_[C_]f_of_word` / `_of_bytes`: any word (bytes)
   read there represents it, given (for a word) `q < 2 ^ 64`, since
@@ -88,7 +88,7 @@ type depends on an earlier field; otherwise, and in
 - `T.leanInv_C`, for each constructor (object or nullary) of such a
   type with several constructors, any number of them (but no object
   constructor of index 256 or more, whose tag byte would not be its
-  index): from `p ⇝[view] x`, for an object
+  index): from `p ⇝[A; view] x`, for an object
   constructor `¬ IsScalar p` and the tag byte at `p + 7` (a scalar's
   view may hold any byte there), and for a nullary one `p = box cidx`,
   `x = C y…`. Each is one step from the private helper
@@ -636,7 +636,8 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     if (env.setExporting false).contains ``LeanObjectModel.CtorObjAt.set_conjs then none
     else some m!"`LeanObjectModel.CtorFields` is not imported"
   let viewSkip := (← notVisible isPublic [``LeanObjectModel.ValueAt, ``LeanObjectModel.WordAt,
-    ``LeanObjectModel.BytesAt, ``LeanObjectModel.ObjAddrOK, ``LeanObjectModel.ByteReader]) <|> proofWhy
+    ``LeanObjectModel.BytesAt, ``LeanObjectModel.ObjAddrOK, ``LeanObjectModel.ByteReader,
+    ``LeanObjectModel.AddrProfile]) <|> proofWhy
   let localVis ← notVisible isPublic [``LeanObjectModel.LeanRepr.Local]
   let lw ← if localVis.isSome then pure localVis else localWhy indVal cs used
   let frameSkip := (← notVisible isPublic [``LeanObjectModel.Footprint, ``LeanObjectModel.SameShape]) <|>
@@ -665,11 +666,14 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
   let ref (s : String) := mkIdent (T ++ Name.mkSimple s)
   let params : Array (TSyntax `term) := (argNames.extract 0 indVal.numParams).map (⟨mkIdent ·⟩)
   let view := mkIdent `view
+  -- The address profile; renamed if a type parameter is already called `A`.
+  let prof := mkIdent (if argNames.contains `A then `A_prof else `A)
   let p := mkIdent `p
   let h := mkIdent `h
   let sV := mkIdent `s
   let vb : Array (TSyntax ``Parser.Term.bracketedBinder) :=
-    #[← `(bracketedBinder| {$view : LeanObjectModel.ByteReader}), ← `(bracketedBinder| {$p : Nat})]
+    #[← `(bracketedBinder| {$prof : LeanObjectModel.AddrProfile}),
+      ← `(bracketedBinder| {$view : LeanObjectModel.ByteReader}), ← `(bracketedBinder| {$p : Nat})]
   let base := implicits ++ reprB
   let mut out : Array OptCmd := #[]
   -- The constructors with conjunct helpers: index, `leanConjs`'s and `leanConjsLocal`'s names.
@@ -757,7 +761,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     let hbConj (k : Nat) : TermElabM (TSyntax `term) := do
       let proj ← conjProj (← `(hP)) k m
       `(fun _ h => LeanObjectModel.CtorObjAt.mono h fun _ _ _ _ hP => $proj)
-    let hv ← `(LeanObjectModel.ValueAt $view $p $val)
+    let hv ← `(LeanObjectModel.ValueAt $prof $view $p $val)
     -- The tag byte and the address.
     out := out.push { name := nm nTag, skip := viewSkip, mayFail := instMay c, deps := #[], cmd := (← `(
       /-- The tag byte, at `p + 7`, through the view. -/
@@ -767,7 +771,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
     out := out.push { name := nm nAddr, skip := viewSkip, mayFail := instMay c, deps := #[], cmd := (← `(
       /-- The object's address and extent. -/
       theorem $(root nAddr) $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
-          LeanObjectModel.ObjAddrOK $p $(quote (align8' (8 + 8 * c.size + c.scSize))) :=
+          LeanObjectModel.ObjAddrOK $prof $p $(quote (align8' (8 + 8 * c.size + c.scSize))) :=
         LeanObjectModel.ValueAt.ctor_addr (t := $t) (n := $n) (s := $sz) $hbAll $h)) }
     -- Each relevant field.
     for i in [0:idx] do
@@ -788,14 +792,14 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
           /-- An object field: the word at its offset holds it, through the view. -/
           theorem $(root name) $(base ++ vb ++ valB):bracketedBinder* ($h : $hv) :
               ∃ q, LeanObjectModel.WordAt $view ($p + $a) q ∧ q < 2 ^ 64 ∧
-                LeanObjectModel.ValueAt $view q $(fv[i]!) :=
+                LeanObjectModel.ValueAt $prof $view q $(fv[i]!) :=
             LeanObjectModel.ValueAt.ctor_field (t := $t) (n := $n) (s := $sz) (j := $(quote j)) $hb
               (by decide) rfl $h)) }
         out := out.push { name := nm name', skip := viewSkip, mayFail := instMay c, deps := #[], cmd := (← `(
           /-- Any word below `2 ^ 64` read at an object field's offset holds it. -/
           theorem $(root name') $(base ++ vb ++ valB):bracketedBinder*
               {q : Nat} ($h : $hv) (hw : LeanObjectModel.WordAt $view ($p + $a) q) (hq : q < 2 ^ 64) :
-              LeanObjectModel.ValueAt $view q $(fv[i]!) :=
+              LeanObjectModel.ValueAt $prof $view q $(fv[i]!) :=
             LeanObjectModel.ValueAt.ctor_field_of_word (t := $t) (n := $n) (s := $sz) (j := $(quote j))
               $hb (by decide) rfl $h hw hq)) }
       | .scalar kk ksz off =>
@@ -1026,7 +1030,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
           /-- The constructor index of the value a word holds: a nullary
           constructor's word is its box, an object's tag byte is its index. -/
           private theorem $(root nWord) $(base ++ vb):bracketedBinder* {$x : $tApp}
-              ($h : LeanObjectModel.ValueAt $view $p $x) :
+              ($h : LeanObjectModel.ValueAt $prof $view $p $x) :
               ($ci < 2 ^ 63 ∧ $p = LeanObjectModel.box $ci) ∨
                 ($ci < 256 ∧ ¬ LeanObjectModel.IsScalar $p ∧ $view ($p + 7) = some (UInt8.ofNat $ci)) :=
             match $x:ident, $h:ident with $alts:matchAlt*)) }
@@ -1089,7 +1093,7 @@ def lemmaCmds (indVal : InductiveVal) (cs : Array Ctor) (argNames : Array Name)
       out := out.push { name := nm nInv, skip := viewSkip, mayFail := mis, deps := nWord.toArray.map nm, cmd := (← `(
         /-- Inversion: the word read, and for an object its tag byte, give the constructor. -/
         theorem $(root nInv) $(base ++ vb):bracketedBinder* {$x : $tApp}
-            ($h : LeanObjectModel.ValueAt $view $p $x) $hyps:bracketedBinder* : $concl := $pf)) }
+            ($h : LeanObjectModel.ValueAt $prof $view $p $x) $hyps:bracketedBinder* : $concl := $pf)) }
   -- Locality, by recursion on the value.
   let H := mkIdent `H
   let H' := mkIdent `H'

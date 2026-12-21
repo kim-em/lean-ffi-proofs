@@ -9,7 +9,7 @@ public import LeanObjectModel.Repr.Objects
 /-!
 # Footprint lemmas
 
-From `Encodes H rd` and a representation fact, the bytes of the object's
+From `Encodes A H rd` and a representation fact, the bytes of the object's
 read-only footprint (PLAN.md, *Footprint lemmas, for asm_extern*). These
 are stated over the byte reader only, with no Kraken import. They are
 the shape of `asm_extern`'s `leanByteArray`, `leanFloatArray` and
@@ -29,11 +29,13 @@ converse.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 variable {H : LeanHeap} {rd : ByteReader} {p : Nat}
 
 /-- The footprint of a `ByteArray`: `m_size` and the bytes. -/
-theorem IsByteArray.footprint {x : ByteArray} (hE : Encodes H rd) (h : IsByteArray H p x) :
-    ObjAddrOK p (Layout.sarrayDataOff + x.size) ∧ WordAt rd (p + Layout.offSize) x.size ∧
+theorem IsByteArray.footprint {x : ByteArray} (hE : Encodes A H rd) (h : IsByteArray H p x) :
+    ObjAddrOK A p (Layout.sarrayDataOff + x.size) ∧ WordAt rd (p + Layout.offSize) x.size ∧
       BytesAt rd (p + Layout.sarrayDataOff) x.data.toList := by
   obtain ⟨-, hdr, cap, hH, _, he⟩ := h
   obtain ⟨⟨h0, h8, hext⟩, hwf, _, hsz, _, hdata⟩ := hE.objAt hH
@@ -43,15 +45,15 @@ theorem IsByteArray.footprint {x : ByteArray} (hE : Encodes H rd) (h : IsByteArr
   have hs : x.size = x.data.toList.length := by rw [Array.length_toList]; rfl
   simp only [he, Nat.div_one] at hsz
   refine ⟨⟨h0, h8, ?_⟩, ?_, hdata⟩
-  · have hext' : p + (24 + cap) ≤ 2 ^ 64 := hext
-    show p + (24 + x.size) ≤ 2 ^ 64; omega
+  · have hext' : p + (24 + cap) ≤ A.top := hext
+    show p + (24 + x.size) ≤ A.top; omega
   · rwa [hs]
 
 /-- The footprint of a `FloatArray`: `m_size`, and one binary64
 encoding of each element. -/
-theorem IsFloatArray.footprint {x : FloatArray} (hE : Encodes H rd) (h : IsFloatArray H p x) :
+theorem IsFloatArray.footprint {x : FloatArray} (hE : Encodes A H rd) (h : IsFloatArray H p x) :
     ∃ ws : List UInt64, ws.map Float.ofBits = x.data.toList ∧
-      ObjAddrOK p (Layout.sarrayDataOff + 8 * ws.length) ∧
+      ObjAddrOK A p (Layout.sarrayDataOff + 8 * ws.length) ∧
       WordAt rd (p + Layout.offSize) ws.length ∧
       BytesAt rd (p + Layout.sarrayDataOff) (wordBytes (ws.map UInt64.toNat)) := by
   obtain ⟨-, hdr, cap, ws, hws, hH, _, he⟩ := h
@@ -60,15 +62,15 @@ theorem IsFloatArray.footprint {x : FloatArray} (hE : Encodes H rd) (h : IsFloat
   have hle := hwf.2.2.2.2.2.2.2.2.2
   simp only [Obj.extent, he, wordBytes_length, List.length_map] at hext hle hsz
   refine ⟨ws, hws, ⟨h0, h8, ?_⟩, ?_, hdata⟩
-  · have hext' : p + (24 + 8 * cap) ≤ 2 ^ 64 := hext
-    show p + (24 + 8 * ws.length) ≤ 2 ^ 64; omega
+  · have hext' : p + (24 + 8 * cap) ≤ A.top := hext
+    show p + (24 + 8 * ws.length) ≤ A.top; omega
   · rwa [Nat.mul_div_cancel_left _ (by decide)] at hsz
 
 /-- The footprint of a `String`: `m_size` (the bytes and the NUL),
 `m_length` (the number of characters) and the UTF-8 bytes, without the
 NUL. -/
-theorem IsString.footprint {s : String} (hE : Encodes H rd) (h : IsString H p s) :
-    ObjAddrOK p (Layout.stringDataOff + s.toUTF8.size) ∧
+theorem IsString.footprint {s : String} (hE : Encodes A H rd) (h : IsString H p s) :
+    ObjAddrOK A p (Layout.stringDataOff + s.toUTF8.size) ∧
       WordAt rd (p + Layout.offSize) (s.toUTF8.size + 1) ∧
       WordAt rd (p + Layout.offLength) s.length ∧
       BytesAt rd (p + Layout.stringDataOff) s.toUTF8.data.toList := by
@@ -79,18 +81,18 @@ theorem IsString.footprint {s : String} (hE : Encodes H rd) (h : IsString H p s)
   simp only [Obj.extent] at hext
   have hs : s.toUTF8.size = s.toUTF8.data.toList.length := by rw [Array.length_toList]; rfl
   refine ⟨⟨h0, h8, ?_⟩, ?_, hlen, (BytesAt.append.mp hdata).1⟩
-  · have hext' : p + (32 + cap) ≤ 2 ^ 64 := hext
-    show p + (32 + s.toUTF8.size) ≤ 2 ^ 64; omega
+  · have hext' : p + (32 + cap) ≤ A.top := hext
+    show p + (32 + s.toUTF8.size) ≤ A.top; omega
   · rwa [hs]
 
 /-- The immediate footprint of an `Array α`: `m_size` and the element
 words, each of which represents its element in `H`. The bytes of boxed
 elements (`UInt64`, `Float`) are in `LeanObjectModel.View`
 (`IsArray.footprintView_uint64`, `IsArray.footprintView_float`). -/
-theorem IsArray.footprint {α : Type} [LeanRepr α] {xs : Array α} (hE : Encodes H rd)
+theorem IsArray.footprint {α : Type} [LeanRepr α] {xs : Array α} (hE : Encodes A H rd)
     (h : IsArray H p xs) :
     ∃ ws : List Nat, ws.length = xs.size ∧
-      ObjAddrOK p (Layout.arrayDataOff + 8 * xs.size) ∧
+      ObjAddrOK A p (Layout.arrayDataOff + 8 * xs.size) ∧
       WordAt rd (p + Layout.offSize) xs.size ∧ WordsAt rd (p + Layout.arrayDataOff) ws ∧
       ∀ i (hw : i < ws.length) (hx : i < xs.size), LeanRepr.boxed H xs[i] ws[i] := by
   obtain ⟨-, hdr, cap, ws, hH, _, hlen, hel⟩ := h
@@ -99,7 +101,7 @@ theorem IsArray.footprint {α : Type} [LeanRepr α] {xs : Array α} (hE : Encode
   have hle := hwf.2.2.2.2.2.2.2
   simp only [Obj.extent] at hext
   refine ⟨ws, hlen, ⟨h0, h8, ?_⟩, hlen ▸ hsz, hdata, hel⟩
-  have hext' : p + (24 + 8 * cap) ≤ 2 ^ 64 := hext
-  show p + (24 + 8 * xs.size) ≤ 2 ^ 64; omega
+  have hext' : p + (24 + 8 * cap) ≤ A.top := hext
+  show p + (24 + 8 * xs.size) ≤ A.top; omega
 
 end LeanObjectModel

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.DeriveTypes
+import LeanObjectModelTests.CallCheck
 
 /-!
 # The fixture check (PLAN.md, *Testing*)
@@ -16,7 +17,7 @@ it decodes the objects into a `LeanHeap` and checks, by evaluating the
 trusted definitions' decision procedures:
 - every object is `ObjAt` its address in the dumped bytes (`Obj.WF`
   included), and its `Obj.extent` is the runtime's `lean_object_byte_size`;
-- the heap is closed and disjoint, so `Encodes H rd` holds;
+- the heap is closed and disjoint, so `Encodes A H rd` holds;
 - the root represents the expected Lean value (`LeanRepr.boxed` and
   `LeanRepr.repr`), and does not represent a different one. Closures,
   thunks and tasks have no `LeanRepr`; for them the check is of their
@@ -29,6 +30,9 @@ trusted definitions' decision procedures:
 -/
 
 open LeanObjectModel
+
+/-- The address profile these checks run at: the host's (`CallCheck.A`). -/
+private abbrev A : AddrProfile := CallCheck.A
 
 /-! Values of the derived types (`LeanObjectModelTests.DeriveTypes`), as
 `fixtures/Values.lean` builds them at `n = 5`, and for each, the values
@@ -209,13 +213,13 @@ def checkObjs (name : String) (objs : List DObj) : Except String LeanHeap := do
   let mut decoded : List (Nat × Obj) := []
   for o in objs do
     let some obj := decode o | throw s!"{name}: cannot decode the object at {o.addr}"
-    unless decide (ObjAt rd o.addr obj) do
+    unless decide (ObjAt A rd o.addr obj) do
       throw s!"{name}: the object at {o.addr} is not ObjAt its bytes: {repr obj}"
     unless obj.extent = o.size do
       throw s!"{name}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
     decoded := decoded ++ [(o.addr, obj)]
   unless (decoded.map (·.1)).Nodup do throw s!"{name}: an address is dumped twice"
-  unless decide (EncodesList decoded rd) do throw s!"{name}: the heap is not Encodes"
+  unless decide (EncodesList A decoded rd) do throw s!"{name}: the heap is not Encodes"
   return .ofList decoded
 
 def checkHeap (f : Fixture) : Except String LeanHeap := checkObjs f.name f.objs
@@ -785,10 +789,10 @@ def sealedMutations (fs : List Fixture) : List String := Id.run do
     let some o := f.objs.find? isSealed
       | bad := bad ++ [s!"{name}: no sealed object"]; continue
     let some obj := decode o | bad := bad ++ [s!"{name}: cannot decode"]; continue
-    unless decide (ObjAt rd o.addr obj) do bad := bad ++ [s!"{name}: not ObjAt"]; continue
+    unless decide (ObjAt A rd o.addr obj) do bad := bad ++ [s!"{name}: not ObjAt"]; continue
     for off in offs do
       let rd' : ByteReader := fun a => if a = o.addr + off then (rd a).map (· ^^^ 2) else rd a
-      if decide (ObjAt rd' o.addr obj) then
+      if decide (ObjAt A rd' o.addr obj) then
         bad := bad ++ [s!"{name}: a change at offset {off} was not rejected"]
   return bad
 

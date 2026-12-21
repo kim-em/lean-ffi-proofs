@@ -44,6 +44,10 @@ namespace LeanObjectModelTests.ArrayGlobal
 
 open LeanObjectModel LeanObjectModelTests.GlobalInv
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- A one-element array at the count `rc`. -/
 def arr (rc : Int) (e : Nat) : Obj := (⟨rc, 0, 0, Layout.tagArray⟩, .array 1 [e])
 
@@ -121,20 +125,20 @@ theorem countApart_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × Na
 the list. -/
 theorem countWordAt_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × Nat)}
     {rd : ByteReader} {c : Nat} {o : Obj} (hc : LeanHeap.ofList l c = some o)
-    (hok : ObjAddrOK c Layout.hdrSize) (hr : RcRange o.1.rc) (hb : BytesAt rd c (rcBytes o.1.rc))
+    (hok : ObjAddrOK A c Layout.hdrSize) (hr : RcRange o.1.rc) (hb : BytesAt rd c (rcBytes o.1.rc))
     (hx : Layout.hdrSize ≤ o.extent)
     (hobj : ∀ p ∈ l, p.1 ≠ c → c + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ c)
     (hpe : ∀ q ∈ pend, c + 4 ≤ q.1 ∨ q.1 + q.2 ≤ c)
     (hbl : ∀ b ∈ blocks, b.1 ≠ c → c + 4 ≤ b.1 ∨ b.1 + b.2 ≤ c) :
-    CountWordAt ⟨.ofList l, pend, blocks⟩ rd c :=
+    CountWordAt A ⟨.ofList l, pend, blocks⟩ rd c :=
   ⟨o, hc, hok, hr, hb, hx, fun _ => countApart_ofList hobj hpe hbl⟩
 
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
-theorem wf : ∃ rd, V.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_⟩
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_, hW⟩
   have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
@@ -145,7 +149,7 @@ theorem wf : ∃ rd, V.WF rd := by
   · simp [V] at hq
 
 /-- The objects of `l` are aligned and pairwise disjoint. -/
-theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
+theorem layout : ∀ p ∈ l, ObjAddrOK A p.1 p.2.extent ∧
     ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
   decide
 
@@ -163,9 +167,9 @@ theorem reach {p q : Nat} (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x
 invariant, from bytes encoding the heap: the pre-copy domain from which
 `A`'s copy's post-increment drop domain is established (`at_incEach`);
 `B`'s copy is exclusive and drops nothing. -/
-theorem dropPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
+theorem dropPre {rd : ByteReader} (hV : V.WF A rd) {p q : Nat}
     (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
-    DropPreGlobal (heldOf hl) own L [] p V rd := by
+    DropPreGlobal A (heldOf hl) own L [] p V rd := by
   refine ⟨inv, own_le, by rcases hp with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide, fun x hx c hc => ?_,
     hV.dropCountWords (by rcases hp with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> rfl),
     hV.dropFrees fun c hc o ho => ?_⟩
@@ -192,9 +196,9 @@ theorem dropPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
 /-- The copy of `A` (shared) and of `B` (exclusive) are in the copy's
 domain over the global invariant: `A` with the drop's domain after the
 increments, `B` with its own block. -/
-theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
+theorem copyPre {rd : ByteReader} (hV : V.WF A rd) {p q : Nat}
     (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
-    CopyArrayPreGlobal (heldOf hl) own L [] p false V rd := by
+    CopyArrayPreGlobal A (heldOf hl) own L [] p false V rd := by
   have hd := (dropPre hV hp).at_incEach (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
   rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · refine ⟨inv, own_le, by decide, _, _, _, heap_A, (hV.1.objAt heap_A).arraySourceAt,
@@ -204,7 +208,7 @@ theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
   · have hb : (0x700, 32) ∈ V.blocks := by simp [V]
     exact ⟨inv, own_le, by decide, _, _, _, heap_B, (hV.1.objAt heap_B).arraySourceAt, by decide,
       noSrc _,
-      fun _ => ⟨staleOnly (by decide), hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
+      fun _ => ⟨staleOnly (by decide), hb, hV.2.2.2.2.1 _ hb, hV.soleBlock hb⟩,
       fun h => absurd rfl h⟩
 
 /-! ## The copy -/
@@ -217,8 +221,8 @@ example : ¬ CopyExpandArrayPre (heldOf hl) own 0x500 false V ∧
 /-- and inside its restatement over the global invariant, where `B`, on
 the exclusive path, is exclusive in the global sense, nothing in the
 ledger from it. -/
-example : ∃ rd, CopyArrayPreGlobal (heldOf hl) own L [] 0x500 false V rd ∧
-    CopyArrayPreGlobal (heldOf hl) own L [] 0x700 false V rd ∧
+example : ∃ rd, CopyArrayPreGlobal A (heldOf hl) own L [] 0x500 false V rd ∧
+    CopyArrayPreGlobal A (heldOf hl) own L [] 0x700 false V rd ∧
     GlobalExclusive V.heap (heldOf hl) own L 0x700 := by
   obtain ⟨rd, hV⟩ := wf
   have hB := copyPre hV (.inr ⟨rfl, rfl⟩)
@@ -228,7 +232,7 @@ example : ∃ rd, CopyArrayPreGlobal (heldOf hl) own L [] 0x500 false V rd ∧
 (shared) or `B` (exclusive) return, the invariant holds after it, the
 paused thread's transfer still in the ledger, and the result is
 exclusive. -/
-example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V.WF rd)
+example {rd rd' : ByteReader} {E : RuntimeEnv A} {r : Nat} {V' : AllocView} (hV : V.WF A rd)
     {p q : Nat} (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900)
     (hc : CopyExpandArray E p false V rd (.ok (r, V', rd'))) :
     ∃ L₂, GlobalInv V' (fun c => heldOf hl c + single r c - single p c) (L ++ L₂) [] ∧
@@ -247,9 +251,9 @@ example : ¬ ArrayEnsureExclusivePre (heldOf hl) own 0x500 V ∧
     ¬ ArrayEnsureExclusivePre (heldOf hl) own 0x700 V :=
   ⟨fun h => not_rcSoundMT h.1.1, fun h => not_rcSoundMT h.1.1⟩
 
-theorem ensurePre {rd : ByteReader} (hV : V.WF rd) :
-    ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd ∧
-      ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd :=
+theorem ensurePre {rd : ByteReader} (hV : V.WF A rd) :
+    ArrayEnsureExclusivePreGlobal A (heldOf hl) own L [] 0x500 V rd ∧
+      ArrayEnsureExclusivePreGlobal A (heldOf hl) own L [] 0x700 V rd :=
   ⟨⟨inv, own_le, by decide, _, _, _, heap_A,
     fun h => absurd h (by decide), fun _ => copyPre hV (.inl ⟨rfl, rfl⟩)⟩,
    ⟨inv, own_le, by decide, _, _, _, heap_B,
@@ -257,8 +261,8 @@ theorem ensurePre {rd : ByteReader} (hV : V.WF rd) :
       fun h => absurd rfl h⟩⟩
 
 /-- and inside its restatement over the global invariant. -/
-example : ∃ rd, ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd ∧
-    ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd ∧
+example : ∃ rd, ArrayEnsureExclusivePreGlobal A (heldOf hl) own L [] 0x500 V rd ∧
+    ArrayEnsureExclusivePreGlobal A (heldOf hl) own L [] 0x700 V rd ∧
     GlobalExclusive V.heap (heldOf hl) own L 0x700 := by
   obtain ⟨rd, hV⟩ := wf
   exact ⟨rd, (ensurePre hV).1, (ensurePre hV).2, (ensurePre hV).2.exclusive heap_B rfl⟩
@@ -267,12 +271,12 @@ example : ∃ rd, ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd 
 of `A` (copied) or `B` (returned as is) return, the invariant holds
 after it, the paused transfer still in the ledger, and the result is
 exclusive. -/
-example {rd rd' : ByteReader} {E : RuntimeEnv} {p r : Nat} {V' : AllocView} (hV : V.WF rd)
+example {rd rd' : ByteReader} {E : RuntimeEnv A} {p r : Nat} {V' : AllocView} (hV : V.WF A rd)
     (hp : p = 0x500 ∨ p = 0x700) (he : ArrayEnsureExclusive E p V rd (.ok (r, V', rd'))) :
     ∃ L₂, GlobalInv V' (fun c => heldOf hl c + single r c - single p c) (L ++ L₂) [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl c + single r c - single p c)
         (fun c => own c + single r c - single p c) (L ++ L₂) r := by
-  have h : ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] p V rd := by
+  have h : ArrayEnsureExclusivePreGlobal A (heldOf hl) own L [] p V rd := by
     rcases hp with rfl | rfl
     · exact (ensurePre hV).1
     · exact (ensurePre hV).2
@@ -349,7 +353,7 @@ theorem exhausts₂ : DropExhausts V₂.heap 0x500 0x800 :=
 
 /-- so `A₂`'s copy is outside the domain that reads the drop's ledger
 condition before the increments: -/
-example (rd : ByteReader) : ¬ DropPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 V₂ rd := fun h => by
+example (rd : ByteReader) : ¬ DropPreGlobal A (heldOf hl₂) own₂ L₂ [] 0x500 V₂ rd := fun h => by
   have := (h.2.2.2.1 _ (List.mem_singleton_self _) 0x800 exhausts₂).1 rfl
   simp [InFlight.src] at this
 
@@ -385,11 +389,11 @@ theorem reach₂ {c : Nat} (h : Reachable V₂.heap (· = 0x500) c) : c = 0x500 
       rw [e] at ho; cases ho
       simp [leaf, ObjBody.refs, ObjBody.fields] at hb
 
-theorem wf₂ : ∃ rd, V₂.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l₂) (by decide)).mpr (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V₂], by decide, fun b hb => ?_⟩
+theorem wf₂ : ∃ rd, V₂.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l₂) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₂], by decide, fun b hb => ?_, hW⟩
   have key : ∀ b ∈ V₂.blocks, ((LeanHeap.ofList l₂ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ l₂, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+      (∀ p ∈ l₂, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
@@ -399,13 +403,13 @@ theorem wf₂ : ∃ rd, V₂.WF rd := by
     | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
   · simp [V₂] at hq
 
-theorem layout₂ : ∀ p ∈ l₂, ObjAddrOK p.1 p.2.extent ∧
+theorem layout₂ : ∀ p ∈ l₂, ObjAddrOK A p.1 p.2.extent ∧
     ∀ q ∈ l₂, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
   decide
 
 /-- and inside `CopyArrayPreGlobal`, which reads it after them. -/
-theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
-    CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd := by
+theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF A rd) :
+    CopyArrayPreGlobal A (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd := by
   have hA : V₂.heap 0x500 = some (arr (-1) 0x800) := rfl
   have hrange : ∀ c o, V₂.heap c = some o → RcRange o.1.rc := fun _ _ hc =>
     Obj.rcRange (hV.1.objAt hc).2.1
@@ -425,13 +429,13 @@ theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
     exact ⟨show (0x500, 32) ∈ V₂.blocks by simp [V₂], by unfold Packable; decide,
       fun _ _ => by simp [arr]⟩
 
-example : ∃ rd, CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd :=
+example : ∃ rd, CopyArrayPreGlobal A (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd :=
   let ⟨rd, hV⟩ := wf₂; ⟨rd, copyPre₂ hV⟩
 
 /-- The whole-step fact applies to it: should the copy of `A₂` return,
 the invariant holds after it, the other thread's pending acquisition
 still in the ledger, and the result is exclusive. -/
-example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V₂.WF rd)
+example {rd rd' : ByteReader} {E : RuntimeEnv A} {r : Nat} {V' : AllocView} (hV : V₂.WF A rd)
     (hc : CopyExpandArray E 0x500 false V₂ rd (.ok (r, V', rd'))) :
     ∃ L', GlobalInv V' (fun c => heldOf hl₂ c + single r c - single 0x500 c) (L₂ ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₂ c + single r c - single 0x500 c)
@@ -470,11 +474,11 @@ theorem own_le₃ (q : Nat) : own₃ q ≤ heldOf hl₃ q := by
     · subst h2; decide
     · simp [beq_false_of_ne h1, beq_false_of_ne h2]
 
-theorem wf₃ : ∃ rd, V₃.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l₃) (by decide)).mpr (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V₃], by decide, fun b hb => ?_⟩
+theorem wf₃ : ∃ rd, V₃.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l₃) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₃], by decide, fun b hb => ?_, hW⟩
   have key : ∀ b ∈ V₃.blocks, ((LeanHeap.ofList l₃ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ l₃, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+      (∀ p ∈ l₃, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
@@ -496,25 +500,25 @@ theorem exhausts₃ : DropExhausts V₃.heap 0x500 0x800 :=
 /-- so the drop's domain, which the exclusive path asked before it was
 split by path, rejects the pending entry on `0x800` (and would ask
 `0x800` to be allocator-backed), -/
-example (rd : ByteReader) : ¬ DropPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 V₃ rd := fun h => by
+example (rd : ByteReader) : ¬ DropPreGlobal A (heldOf hl₃) own₃ L₃ [] 0x500 V₃ rd := fun h => by
   have := (h.2.2.2.1 _ (List.mem_singleton_self _) 0x800 exhausts₃).1 rfl
   simp [InFlight.src] at this
 
 /-- while the copy's domain accepts the call: `B₃` is `GlobalExclusive`,
 with its own block. -/
-theorem copyPre₃ {rd : ByteReader} (hV : V₃.WF rd) :
-    CopyArrayPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd := by
+theorem copyPre₃ {rd : ByteReader} (hV : V₃.WF A rd) :
+    CopyArrayPreGlobal A (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd := by
   have hA : V₃.heap 0x500 = some (arr 1 0x800) := rfl
   have hb : (0x500, 32) ∈ V₃.blocks := by simp [V₃]
   refine ⟨inv₃, own_le₃, by decide, _, _, _, hA, (hV.1.objAt hA).arraySourceAt, by decide,
-    by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
+    by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2.1 _ hb, hV.soleBlock hb⟩,
     fun h => absurd rfl h⟩
   simp only [L₃, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxa
 
 /-- The whole-step fact applies: should the copy of `B₃` return, the
 invariant holds after it with the other thread's pending acquisition
 unchanged in the ledger (no entry added), and the result is exclusive. -/
-example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V₃.WF rd)
+example {rd rd' : ByteReader} {E : RuntimeEnv A} {r : Nat} {V' : AllocView} (hV : V₃.WF A rd)
     (hc : CopyExpandArray E 0x500 false V₃ rd (.ok (r, V', rd'))) :
     GlobalInv V' (fun c => heldOf hl₃ c + single r c - single 0x500 c) L₃ [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₃ c + single r c - single 0x500 c)
@@ -539,16 +543,16 @@ def rd₃ : ByteReader := fun x =>
   else if x = 0x506 then some 0x05 else readerOf l₃ x
 
 /-- `B₃` is not encoded in `rd₃` (its header is not all there), -/
-example : ¬ ObjAt rd₃ 0x500 (arr 1 0x800) := by decide
+example : ¬ ObjAt A rd₃ 0x500 (arr 1 0x800) := by decide
 
 /-- but the fields the copy reads are, -/
-theorem source₃ : ArraySourceAt rd₃ 0x500 (arr 1 0x800) :=
+theorem source₃ : ArraySourceAt A rd₃ 0x500 (arr 1 0x800) :=
   ⟨by decide, by decide, by decide, ⟨0x05, rfl, by decide⟩, by decide⟩
 
 /-- A byte 6 whose linearity mark (its top bit) disagrees with `B₃`'s
 unmarked header is not the source's: the copy would build a marked
 result. -/
-example : ¬ ArraySourceAt (fun x => if x = 0x506 then some 0x85 else rd₃ x) 0x500 (arr 1 0x800) := by
+example : ¬ ArraySourceAt A (fun x => if x = 0x506 then some 0x85 else rd₃ x) 0x500 (arr 1 0x800) := by
   rintro ⟨-, -, -, ⟨v, hv, hm⟩, -⟩
   simp only [show (0x500 : Nat) + Layout.offOther = 0x506 by decide, ite_true,
     Option.some.injEq] at hv
@@ -556,12 +560,12 @@ example : ¬ ArraySourceAt (fun x => if x = 0x506 then some 0x85 else rd₃ x) 0
   revert hm; decide
 
 /-- so the copy's domain accepts the call from `rd₃`. -/
-theorem copyPre₃' {rd : ByteReader} (hV : V₃.WF rd) :
-    CopyArrayPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd₃ := by
+theorem copyPre₃' {rd : ByteReader} (hV : V₃.WF A rd) :
+    CopyArrayPreGlobal A (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd₃ := by
   have hA : V₃.heap 0x500 = some (arr 1 0x800) := rfl
   have hb : (0x500, 32) ∈ V₃.blocks := by simp [V₃]
   refine ⟨inv₃, own_le₃, by decide, _, _, _, hA, source₃, by decide,
-    by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
+    by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2.1 _ hb, hV.soleBlock hb⟩,
     fun h => absurd rfl h⟩
   simp only [L₃, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxa
 
@@ -573,8 +577,8 @@ elsewhere. -/
 def rd₃₁ : ByteReader := fun x =>
   if 0xa00 ≤ x ∧ x < 0xa20 then readerOf [(0xa00, o₃)] x else rd₃ x
 
-/-- An allocator that hands out any block. -/
-def anyFresh : RuntimeEnv := ⟨fun _ _ => True⟩
+/-- An allocator that hands out any block of the profile. -/
+abbrev anyFresh : RuntimeEnv A := .anyRoom A
 
 /-- A run of the exclusive path in the model: the copy written into a
 fresh block at `0xa00`, then `B₃`'s block freed (its bytes left as they
@@ -582,7 +586,7 @@ were), -/
 theorem run₃ : CopyExpandArray anyFresh 0x500 false V₃ rd₃
     (.ok (0xa00, (V₃.addObj 0xa00 o₃).freeObj 0x500, rd₃₁)) := by
   refine ⟨(arr 1 0x800).1, 1, [0x800], rfl, ?_⟩
-  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₃] at hq,
+  refine ⟨⟨by decide, by decide, by decide, fun c oc hc => ?_, fun q hq => by simp [V₃] at hq,
     fun b hb => ?_⟩, rd₃₁, fun x hx => ?_, by decide, ?_⟩
   · have hm := mem_of_lookup hc
     simp only [l₃, List.mem_cons, List.not_mem_nil, or_false] at hm
@@ -598,7 +602,7 @@ theorem run₃ : CopyExpandArray anyFresh 0x500 false V₃ rd₃
 pending acquisition unchanged in the ledger, and the copy is exclusive.
 (The whole-step theorem's heap facts are those of a consistent view of
 the same heap, from other bytes.) -/
-example {rd : ByteReader} (hV : V₃.WF rd) :
+example {rd : ByteReader} (hV : V₃.WF A rd) :
     GlobalInv ((V₃.addObj 0xa00 o₃).freeObj 0x500)
         (fun c => heldOf hl₃ c + single 0xa00 c - single 0x500 c) L₃ [] ∧
       GlobalExclusive ((V₃.addObj 0xa00 o₃).freeObj 0x500).heap
@@ -642,11 +646,11 @@ def rd₄ : ByteReader := fun x => if x = 0x818 then none else readerOf l₄ x
 theorem inv₄ : GlobalInv V₄ (heldOf hl₄) [] [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
-theorem wf₄ : ∃ rd, V₄w.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l₄) (by decide)).mpr (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V₄w], by decide, fun b hb => ?_⟩
+theorem wf₄ : ∃ rd, V₄w.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l₄) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₄w], by decide, fun b hb => ?_, hW⟩
   have key : ∀ b ∈ V₄w.blocks, ((LeanHeap.ofList l₄ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ l₄, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+      (∀ p ∈ l₄, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
@@ -667,8 +671,8 @@ theorem exhausts₄ : DropExhausts V₄.heap 0x500 0x800 :=
 /-- so the conditions on what the drop can free read before the
 increments ask the element's whole encoding, which `rd₄` lacks, and its
 records to be valid and sole, which they are not: -/
-example : ¬ (∀ o, V₄.heap 0x800 = some o → ObjAt rd₄ 0x800 o) ∧
-    ¬ DropFrees V₄.heap V₄ rd₄ 0x500 := by
+example : ¬ (∀ o, V₄.heap 0x800 = some o → ObjAt A rd₄ 0x800 o) ∧
+    ¬ DropFrees A V₄.heap V₄ rd₄ 0x500 := by
   have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
   refine ⟨fun h => ?_, fun h => ?_⟩
   · have := h _ e
@@ -681,7 +685,7 @@ example : ¬ (∀ o, V₄.heap 0x800 = some o → ObjAt rd₄ 0x800 o) ∧
 /-- (and each of the two records' checks fails on its own: the shorter
 does not hold the element, and the longer is not the only size recorded
 there) -/
-example : ¬ V₄.BlockOK (0x800, 16) ∧ ¬ V₄.SoleBlock 0x800 27 := by
+example : ¬ V₄.BlockOK A (0x800, 16) ∧ ¬ V₄.SoleBlock 0x800 27 := by
   have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨o, ho, hle⟩ := h.1
@@ -721,13 +725,13 @@ theorem reach₄ {c : Nat} (h : Reachable V₄.heap (· = 0x500) c) : c = 0x500 
       rw [e] at ho; cases ho
       simp [sarr, ObjBody.refs, ObjBody.fields] at hb
 
-theorem layout₄ : ∀ p ∈ l₄, ObjAddrOK p.1 p.2.extent ∧
+theorem layout₄ : ∀ p ∈ l₄, ObjAddrOK A p.1 p.2.extent ∧
     ∀ q ∈ l₄, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
   decide
 
 /-- The element's count word, readable from `rd₄` and apart from
 everything else of `V₄`. -/
-theorem countWord₄ : CountWordAt V₄ rd₄ 0x800 :=
+theorem countWord₄ : CountWordAt A V₄ rd₄ 0x800 :=
   countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide) (by decide)
     (by simp) (by decide)
 
@@ -735,11 +739,11 @@ theorem countWord₄ : CountWordAt V₄ rd₄ 0x800 :=
 after the increments, accepts the call from `rd₄`: the drop frees `A₄`
 alone, and touches the element's count, not its payload or its
 records. -/
-theorem copyPre₄ : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := by
+theorem copyPre₄ : CopyArrayPreGlobal A (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := by
   have hA : V₄.heap 0x500 = some (arr (-1) 0x800) := rfl
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
-    (by decide : ObjAt rd₄ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide, by simp,
+    (by decide : ObjAt A rd₄ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide, by simp,
     fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
   · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc
     exact ⟨countWord₄, fun _ _ _ => countApart_ofList (by decide) (by simp) (by decide)⟩
@@ -771,7 +775,7 @@ theorem copyPre₄ : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x50
     · simp only [V₄, List.mem_cons, List.not_mem_nil, or_false] at hb
       rcases hb with rfl | rfl | rfl <;> simp_all
 
-example : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := copyPre₄
+example : CopyArrayPreGlobal A (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := copyPre₄
 
 /-! ## A run of the shared copy from `rd₄` -/
 
@@ -877,7 +881,7 @@ the element incremented, then `A₄` dropped, which frees `A₄` and takes
 the element back to `-1`; its payload is never read. -/
 theorem run₄ : CopyExpandArray anyFresh 0x500 false V₄ rd₄ (.ok (0xa00, V₄', rd₄')) := by
   refine ⟨(arr (-1) 0x800).1, 1, [0x800], rfl, ?_⟩
-  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₄] at hq,
+  refine ⟨⟨by decide, by decide, by decide, fun c oc hc => ?_, fun q hq => by simp [V₄] at hq,
     fun b hb => ?_⟩, rd₄₁, fun x hx => ?_, by decide, ?_⟩
   · have hm := mem_of_lookup hc
     simp only [l₄, List.mem_cons, List.not_mem_nil, or_false] at hm
@@ -893,7 +897,7 @@ theorem run₄ : CopyExpandArray anyFresh 0x500 false V₄ rd₄ (.ok (0xa00, V�
 /-- and its facts, from `rd₄`: the invariant holds after it and the copy
 is exclusive. (The whole-step theorem's heap facts are those of a
 consistent view of the same heap, from other bytes.) -/
-example {rd : ByteReader} (hV : V₄w.WF rd) :
+example {rd : ByteReader} (hV : V₄w.WF A rd) :
     ∃ L', GlobalInv V₄' (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c) ([] ++ L') [] ∧
       GlobalExclusive V₄'.heap (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c)
         (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c) ([] ++ L') 0xa00 := by
@@ -908,7 +912,7 @@ them apart) is rejected: the model's increment would not be the
 runtime's. (The state fails other conjuncts too; the proof goes through
 the range conjunct alone, so it pins that conjunct's presence and
 form.) -/
-example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
+example (rd : ByteReader) : ¬ CopyArrayPreGlobal A (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
     ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (2 ^ 31))], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
   have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (2 ^ 31))]) 0x500 =
@@ -926,7 +930,7 @@ example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) 
 return, the invariant holds after it and the result is exclusive. (The
 heap facts the theorem assumes are those of a consistent view of the
 same heap, from other bytes.) -/
-example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V₄w.WF rd)
+example {rd rd' : ByteReader} {E : RuntimeEnv A} {r : Nat} {V' : AllocView} (hV : V₄w.WF A rd)
     (hc : CopyExpandArray E 0x500 false V₄ rd₄ (.ok (r, V', rd'))) :
     ∃ L', GlobalInv V' (fun c => heldOf hl₄ c + single r c - single 0x500 c) ([] ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₄ c + single r c - single 0x500 c)
@@ -949,7 +953,7 @@ overlap (below), and the proof goes through the increment's
 (`IncCountApart`). The state fails other conjuncts too (the source has
 no block, and the empty ledger does not balance the counts): this pins
 that conjunct's presence and form, not that it is the only reason. -/
-example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
+example (rd : ByteReader) : ¬ CopyArrayPreGlobal A (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
     ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop), (0x7f8, pad)], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
   have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop), (0x7f8, pad)]) 0x500 =
@@ -967,7 +971,7 @@ example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) 
 /-- The element's count word there, which a drop only reads, is
 readable without separation. -/
 example (rd : ByteReader) (hb : BytesAt rd 0x800 (rcBytes Layout.rcStickyDrop)) :
-    CountWordAt ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop),
+    CountWordAt A ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop),
       (0x7f8, pad)], [], []⟩ rd 0x800 :=
   ⟨_, rfl, by decide, by unfold RcRange; decide, hb, by decide, fun h => absurd (by decide) h⟩
 
@@ -987,7 +991,7 @@ def V₅ : AllocView := ⟨.ofList l₅, [], [(0x500, 32)]⟩
 /-- The copy's domain rejects it, through the drop's count word of the
 root (`DropPreGlobalAt.countWord`), -/
 example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
-    ¬ CopyArrayPreGlobal held own L [] 0x500 false V₅ rd := by
+    ¬ CopyArrayPreGlobal A held own L [] 0x500 false V₅ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
   have e : V₅.heap 0x500 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1]) := rfl
   have h₀ := Option.some.inj (e.symm.trans ha)
@@ -1003,7 +1007,7 @@ example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
 /-- and so does the standalone drop's domain: a drop that only moves a
 count must not write another object's bytes. -/
 example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
-    ¬ DropPreGlobal held own L [] 0x500 V₅ rd := fun h => by
+    ¬ DropPreGlobal A held own L [] 0x500 V₅ rd := fun h => by
   obtain ⟨o, ho, -, -, -, -, hca⟩ := DropPreGlobalAt.countWord h
   have e : V₅.heap 0x500 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1]) := rfl
   rw [e] at ho; cases ho
@@ -1015,7 +1019,7 @@ example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
 leaves it): the same overlap at count 0 leaves its count word readable
 (`CountWordAt`), with no separation asked. -/
 example (rd : ByteReader) (hb : BytesAt rd 0x500 (rcBytes 0)) :
-    CountWordAt ⟨.ofList [(0x500, (⟨0, 0, 0, Layout.tagArray⟩, .array 1 [1])), (0x4f8, pad)], [],
+    CountWordAt A ⟨.ofList [(0x500, (⟨0, 0, 0, Layout.tagArray⟩, .array 1 [1])), (0x4f8, pad)], [],
       [(0x500, 32)]⟩ rd 0x500 :=
   ⟨_, rfl, by decide, by unfold RcRange; decide, hb, by decide, fun h => absurd rfl h⟩
 
@@ -1076,16 +1080,16 @@ theorem exhausts_eq₆ {c : Nat} (h : DropExhausts (V₆.heap.incEach [0x800]) 0
       (fun b hb => by simp [ih b hb]) c
     omega
 
-theorem countWord₆ : CountWordAt V₆ rd₆ 0x800 :=
+theorem countWord₆ : CountWordAt A V₆ rd₆ 0x800 :=
   countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide) (by decide)
     (by simp) (by decide)
 
 /-- The copy of `A₆` is in the shared path's domain: -/
-theorem copyPre₆ : CopyArrayPreGlobal (heldOf hl₆) (heldOf hl₆) L₆ [] 0x500 false V₆ rd₆ := by
+theorem copyPre₆ : CopyArrayPreGlobal A (heldOf hl₆) (heldOf hl₆) L₆ [] 0x500 false V₆ rd₆ := by
   have hA : V₆.heap 0x500 = some (arr (-1) 0x800) := rfl
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   refine ⟨inv₆, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
-    (by decide : ObjAt rd₆ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide,
+    (by decide : ObjAt A rd₆ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide,
     by simp [L₆, InFlight.src], fun h => absurd h (by decide),
     fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
   · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc
@@ -1124,7 +1128,7 @@ returns a copy, not an abort), though what `A₆` reaches is not closed,
 whatever address the allocator hands out, `0x300` included: the
 invariant holds after it, the `stale` entry still in the ledger, and the
 result is exclusive. -/
-theorem copy₆ {E : RuntimeEnv} {rd' : ByteReader} {r : Nat} {V' : AllocView}
+theorem copy₆ {E : RuntimeEnv A} {rd' : ByteReader} {r : Nat} {V' : AllocView}
     (hc : CopyExpandArray E 0x500 false V₆ rd₆ (.ok (r, V', rd'))) :
     ∃ L', GlobalInv V' (fun c => heldOf hl₆ c + single r c - single 0x500 c) (L₆ ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₆ c + single r c - single 0x500 c)
@@ -1238,7 +1242,7 @@ the element incremented, then `A₆` dropped, which frees `A₆` and takes
 the element back to `-1`. -/
 theorem run₆ : CopyExpandArray anyFresh 0x500 false V₆ rd₆ (.ok (0x300, V₆', rd₆')) := by
   refine ⟨(arr (-1) 0x800).1, 1, [0x800], rfl, ?_⟩
-  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
+  refine ⟨⟨by decide, by decide, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
     fun b hb => ?_⟩, rd₆₁, fun x hx => ?_, by decide, ?_⟩
   · have hm := mem_of_lookup hc
     simp only [l₆, List.mem_cons, List.not_mem_nil, or_false] at hm
@@ -1269,33 +1273,33 @@ and `ArrayEnsureExclusivePreGlobal.valueAt`. -/
 section Foot
 
 variable {held own : Nat → Nat} {L : List InFlight} {D : List Nat} {a r : Nat} {expand : Bool}
-  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv}
+  {V V' : AllocView} {rd rd' : ByteReader} {E : RuntimeEnv A}
 
-example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
-    (h : CopyArrayPreGlobal held own L D a expand V rd)
+example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF A rd)
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
     (∀ xs : Array α, IsArray V.heap a xs →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
-      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+      (r ⇝[A; rd'] xs) ∧ IsArray V'.heap r xs) ∧
     ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat), p ≠ r →
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
-      (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+      (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have k := h.valueAt_foot (α := α) (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1)
     (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1) hc
   exact ⟨fun xs hx hsta => k.1 xs V.heap hV.1.toView hx (fun _ _ => rfl) hsta,
     fun x p hpr hx hp hst => (k.2 x p V.heap hpr hV.1.toView hx (fun _ _ => rfl) hp hst).2⟩
 
-example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
-    (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
+example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF A rd)
+    (h : ArrayEnsureExclusivePreGlobal A held own L D a V rd)
     (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     (∀ xs : Array α, IsArray V.heap a xs →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = a) b) →
-      (r ⇝[rd'] xs) ∧ IsArray V'.heap r xs) ∧
+      (r ⇝[A; rd'] xs) ∧ IsArray V'.heap r xs) ∧
     ∀ {β : Type} [LeanRepr β] [LeanRepr.Local β] (x : β) (p : Nat), p ≠ r →
       LeanRepr.boxed V.heap x p → ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
-      (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
+      (p ⇝[A; rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have k := h.valueAt_foot (α := α) (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1)
     (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1) he
   exact ⟨fun xs hx hsta => k.1 xs V.heap hV.1.toView hx (fun _ _ => rfl) hsta,

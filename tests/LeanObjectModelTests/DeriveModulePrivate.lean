@@ -20,13 +20,17 @@ namespace LeanObjectModelTests.DeriveModulePrivate
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+abbrev A : AddrProfile := .aarch64_va48
+
 structure Pair where
   key : String
   tag : UInt8
   deriving LeanRepr
 
-theorem pair_key {view : ByteReader} {p : Nat} {s : Pair} (h : p ⇝[view] s) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] s.key) :=
+theorem pair_key {view : ByteReader} {p : Nat} {s : Pair} (h : p ⇝[A; view] s) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] s.key) :=
   Pair.leanField_key h
 
 end LeanObjectModelTests.DeriveModulePrivate

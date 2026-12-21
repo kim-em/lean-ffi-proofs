@@ -65,6 +65,8 @@ and the domains and returns are non-vacuous (`NatResult.satisfiable`,
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## Unary operations -/
 
 /-- The domain of a unary `lean_nat_big_*` call: the argument represents
@@ -74,13 +76,13 @@ def NatBigUnPre (a : Nat) (V : AllocView) : Prop := (∃ n, IsNat V.heap a n) �
 /-- `lean_nat_big_succ(a)` (BigRuntime.lean:480-481, `NumRepr.natSucc`,
 250-251): the successor, fresh. `lean.h` calls it for a big `a` only;
 the export computes it for any. -/
-def NatBigSucc (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def NatBigSucc (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n, IsNat V.heap a n ∧ NatResult E (n + 1) V rd out
 
 /-- `lean_nat_succ(a)` (lean.h:1889-1894, inline): for a tagged scalar,
 `lean_usize_to_nat(lean_unbox(a) + 1)`, else `lean_nat_big_succ`. -/
-def NatSucc (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def NatSucc (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a then USizeToNat E (UInt64.ofNat (unbox a + 1)) V rd out else NatBigSucc E a V rd out
 
@@ -91,7 +93,7 @@ def IntBigUnPre (a : Nat) (V : AllocView) : Prop := (∃ i, IsInt V.heap a i) �
 353-355): the negation, fresh (the sign byte appended to, or trimmed
 from, a copy of the magnitude; boxed when it is small, as for
 `-2 ^ 31`). -/
-def IntBigNeg (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def IntBigNeg (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ i, IsInt V.heap a i ∧ IntResult E (-i) V rd out
 
@@ -102,7 +104,7 @@ def scalarToInt (w : Nat) : Int :=
 
 /-- `lean_int_neg(a)` (lean.h:2153-2159, inline): for a tagged scalar,
 `lean_int64_to_int(-lean_scalar_to_int64(a))`, else `lean_int_big_neg`. -/
-def IntNeg (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def IntNeg (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a then Int64ToInt E (Int64.ofInt (-scalarToInt a)) V rd out else IntBigNeg E a V rd out
 
@@ -110,27 +112,27 @@ def IntNeg (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
 
 /-- `lean_nat_big_land(a1, a2)` (BigRuntime.lean:513-514, `Big.land`,
 Basic.lean:524-526): bitwise and, fresh. Its domain is `NatBigPre`. -/
-abbrev NatBigLand := NatBigBinop (· &&& ·)
+abbrev NatBigLand (E : RuntimeEnv A) := NatBigBinop (· &&& ·) E
 /-- `lean_nat_big_lor(a1, a2)` (BigRuntime.lean:516-517). -/
-abbrev NatBigLor := NatBigBinop (· ||| ·)
+abbrev NatBigLor (E : RuntimeEnv A) := NatBigBinop (· ||| ·) E
 /-- `lean_nat_big_xor(a1, a2)` (BigRuntime.lean:519-520). -/
-abbrev NatBigXor := NatBigBinop (· ^^^ ·)
+abbrev NatBigXor (E : RuntimeEnv A) := NatBigBinop (· ^^^ ·) E
 
 /-- `lean_nat_land(a1, a2)` (lean.h:2018-2024, inline): for two tagged
 scalars the `and` of the words, else `lean_nat_big_land`. -/
-def NatLand (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatLand (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then out = .ok (a1 &&& a2, V, rd) else NatBigLand E a1 a2 V rd out
 
 /-- `lean_nat_lor(a1, a2)` (lean.h:2026-2032, inline): the `or` of the
 words. -/
-def NatLor (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatLor (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then out = .ok (a1 ||| a2, V, rd) else NatBigLor E a1 a2 V rd out
 
 /-- `lean_nat_lxor(a1, a2)` (lean.h:2034-2040, inline):
 `lean_box(lean_unbox(a1) ^ lean_unbox(a2))`. -/
-def NatLxor (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatLxor (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then out = .ok (box (unbox a1 ^^^ unbox a2), V, rd)
   else NatBigXor E a1 a2 V rd out
@@ -154,7 +156,7 @@ def NatBigShiftlPre (a1 a2 : Nat) (V : AllocView) : Prop :=
 /-- `lean_nat_big_shiftl(a1, a2)` (BigRuntime.lean:522-523,
 `NumRepr.natShiftLeft`, 286-289): `lean_box(0)` for a zero `a1`, before
 any allocation; otherwise `a1 * 2 ^ a2`, fresh. -/
-def NatBigShiftl (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatBigShiftl (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n1 n2, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2 ∧
     if n1 = 0 then out = .ok (box 0, V, rd) else NatResult E (n1 <<< n2) V rd out
@@ -167,7 +169,7 @@ def shlWord (a1 a2 : Nat) : Nat := (unbox a1 <<< unbox a2) % 2 ^ 64
 `a1` itself; for two tagged scalars with a shift below 64 whose word
 shift `r` keeps every bit (`r >> s2 == s1`) and is small, `lean_box(r)`;
 else `lean_nat_big_shiftl`. -/
-def NatShiftl (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatShiftl (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ unbox a1 = 0 then out = .ok (a1, V, rd)
   else if IsScalar a1 ∧ IsScalar a2 ∧ unbox a2 < 64 ∧ shlWord a1 a2 ≤ Layout.maxSmallNat ∧
@@ -183,7 +185,7 @@ def NatBigShiftrPre (a1 a2 : Nat) (V : AllocView) : Prop :=
 `NumRepr.natShiftRight`, 291-293): `lean_box(0)` for a shift that is not
 a tagged scalar, without reading `a1` (it exceeds the bit length of any
 `Nat`, `natShiftr_correct`); otherwise `a1 / 2 ^ a2`, fresh. -/
-def NatBigShiftr (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatBigShiftr (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n1 n2, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2 ∧
     if IsScalar a2 then NatResult E (n1 >>> n2) V rd out else out = .ok (box 0, V, rd)
@@ -191,7 +193,7 @@ def NatBigShiftr (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader
 /-- `lean_nat_shiftr(a1, a2)` (lean.h:2074-2083, inline): for two
 tagged scalars, `lean_box` of the word shift, 0 for a shift of 64 or
 more; else `lean_nat_big_shiftr`. -/
-def NatShiftr (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatShiftr (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   if IsScalar a1 ∧ IsScalar a2 then
     out = .ok (box (if unbox a2 < 64 then unbox a1 >>> unbox a2 else 0), V, rd)
@@ -218,7 +220,7 @@ def NatPowPre (a1 a2 : Nat) (V : AllocView) : Prop :=
 295-307), on any `Nat`s: for an exponent above `UINT_MAX` (a base of 0
 or 1, by the domain) `a1` itself, a tagged scalar, before any
 allocation; otherwise `a1 ^ a2`, fresh. -/
-def NatPow (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatPow (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n1 n2, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2 ∧
     if n2 ≤ uintMax then NatResult E (n1 ^ n2) V rd out else out = .ok (a1, V, rd)
@@ -228,7 +230,7 @@ def NatPow (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
 represent `Nat`s, `TempSafe` counts): for two tagged scalars `lean_box`
 of their gcd, without allocating; otherwise the gcd, fresh or either
 argument with one more reference. -/
-def NatGcd (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
+def NatGcd (E : RuntimeEnv A) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n1 n2, IsNat V.heap a1 n1 ∧ IsNat V.heap a2 n2 ∧
     if IsScalar a1 ∧ IsScalar a2 then out = .ok (box (Nat.gcd n1 n2), V, rd)
@@ -238,13 +240,16 @@ def NatGcd (E : RuntimeEnv) (a1 a2 : Nat) (V : AllocView) (rd : ByteReader)
 
 /-- `rd` holds the NUL-terminated C string `bs` at `p`: its bytes, none of
 them NUL, then a NUL, at a non-null address whose whole span through the
-NUL is within the address space (`strlen(p)` reads it). That the span is
-storage the caller may read (its provenance) is the caller's obligation,
-as for every borrowed byte range. -/
-def CStrAt (rd : ByteReader) (p : Nat) (bs : List UInt8) : Prop :=
-  BytesAt rd p (bs ++ [0]) ∧ (∀ c ∈ bs, c ≠ 0) ∧ 0 < p ∧ p + bs.length + 1 ≤ 2 ^ 64
+NUL is within the address profile `A` (`AddrProfile.RangeOK`: `strlen(p)`
+reads it, and a standalone borrowed span, not under `AllocView.WF`, gets
+its range from here). That the span is storage the caller may read (its
+provenance) is the caller's obligation, as for every borrowed byte
+range. -/
+def CStrAt (A : AddrProfile) (rd : ByteReader) (p : Nat) (bs : List UInt8) : Prop :=
+  BytesAt rd p (bs ++ [0]) ∧ (∀ c ∈ bs, c ≠ 0) ∧ 0 < p ∧ A.RangeOK p (bs.length + 1)
 
-instance (rd : ByteReader) (p : Nat) (bs : List UInt8) : Decidable (CStrAt rd p bs) := by
+instance (A : AddrProfile) (rd : ByteReader) (p : Nat) (bs : List UInt8) :
+    Decidable (CStrAt A rd p bs) := by
   unfold CStrAt; infer_instance
 
 /-- An ASCII decimal digit. -/
@@ -265,15 +270,15 @@ decimal numeral, short enough for `lean_alloc_string`'s checked size
 arithmetic (`lean_mk_string` copies it into a `String`). Any other
 string panics (`lean_bignum_panic_invalid_numeral`, object.cpp:
 1446-1448), not an out-of-memory end. -/
-def CstrToNatPre (p : Nat) (rd : ByteReader) : Prop :=
-  ∃ bs, CStrAt rd p bs ∧ IsDecimal bs ∧ Layout.stringDataOff + bs.length + 1 < 2 ^ 64
+def CstrToNatPre (A : AddrProfile) (p : Nat) (rd : ByteReader) : Prop :=
+  ∃ bs, CStrAt A rd p bs ∧ IsDecimal bs ∧ Layout.stringDataOff + bs.length + 1 < 2 ^ 64
 
 /-- `lean_cstr_to_nat(p)` (object.cpp:1455-1457: `lean_mk_string`, then
 `NumRepr.natOfDecimal`, BigRuntime.lean:195-198): the numeral's value,
 fresh. The `String` and the digits' `ByteArray` are temporaries. -/
-def CstrToNat (E : RuntimeEnv) (p : Nat) (V : AllocView) (rd : ByteReader)
+def CstrToNat (E : RuntimeEnv A) (p : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
-  ∃ bs, CStrAt rd p bs ∧ NatResult E (decimalValue bs) V rd out
+  ∃ bs, CStrAt A rd p bs ∧ NatResult E (decimalValue bs) V rd out
 
 /-- An `Int` numeral (`NumRepr.intOfDecimal`, BigRuntime.lean:204-210):
 a decimal numeral, after an optional `-`; and its value. -/
@@ -291,14 +296,14 @@ def intDecimalValue (bs : List UInt8) : Int :=
   | ds => decimalValue ds
 
 /-- The domain of `lean_cstr_to_int(p)`, as `CstrToNatPre`'s. -/
-def CstrToIntPre (p : Nat) (rd : ByteReader) : Prop :=
-  ∃ bs, CStrAt rd p bs ∧ IsIntDecimal bs ∧ Layout.stringDataOff + bs.length + 1 < 2 ^ 64
+def CstrToIntPre (A : AddrProfile) (p : Nat) (rd : ByteReader) : Prop :=
+  ∃ bs, CStrAt A rd p bs ∧ IsIntDecimal bs ∧ Layout.stringDataOff + bs.length + 1 < 2 ^ 64
 
 /-- `lean_cstr_to_int(p)` (object.cpp:1504-1506, through
 `NumRepr.intOfDecimal`): the numeral's value, fresh (`-0` is 0). -/
-def CstrToInt (E : RuntimeEnv) (p : Nat) (V : AllocView) (rd : ByteReader)
+def CstrToInt (E : RuntimeEnv A) (p : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
-  ∃ bs, CStrAt rd p bs ∧ IntResult E (intDecimalValue bs) V rd out
+  ∃ bs, CStrAt A rd p bs ∧ IntResult E (intDecimalValue bs) V rd out
 
 /-- A string object holding `s`, as `lean_alloc_string` builds it
 (lean.h:1579-1586): count 1, `m_cs_sz` 0 (`lean_alloc_object`), no
@@ -309,13 +314,13 @@ def strObj (cap : Nat) (s : String) : Obj :=
 /-- A fresh allocator-backed object `o` at `r`: a fresh block filled
 with `o` and published at count 1; besides its bytes only scratch
 storage changes (`NewBig`'s shape, for any object). -/
-def NewObj (E : RuntimeEnv) (o : Obj) (V : AllocView) (rd : ByteReader) (r : Nat) (V' : AllocView)
+def NewObj (E : RuntimeEnv A) (o : Obj) (V : AllocView) (rd : ByteReader) (r : Nat) (V' : AllocView)
     (rd' : ByteReader) : Prop :=
   V.FreshBlock E o.extent r ∧ ∃ rd₁, ScratchOnly E V rd rd₁ ∧ WritesOnly rd₁ rd' r o.extent ∧
-    ObjAt rd' r o ∧ V' = V.addObj r o
+    ObjAt A rd' r o ∧ V' = V.addObj r o
 
 /-- A fresh `String` result holding `s`, or an abort. -/
-def StringResult (E : RuntimeEnv) (s : String) (V : AllocView) (rd : ByteReader) :
+def StringResult (E : RuntimeEnv A) (s : String) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => True
   | .ok (r, V', rd') => ∃ cap, s.utf8ByteSize + 1 ≤ cap ∧ NewObj E (strObj cap s) V rd r V' rd'
@@ -325,7 +330,7 @@ def StringResult (E : RuntimeEnv) (s : String) (V : AllocView) (rd : ByteReader)
 `Nat.repr` calls for a `Nat` of at least `2 ^ 64`: the decimal
 representation, a fresh string (`renderDecimal` appends the chunks to a
 copy of the top one). Its domain is `NatBigToDecimalPre`. -/
-def NatBigToDecimal (E : RuntimeEnv) (a : Nat) (V : AllocView) (rd : ByteReader)
+def NatBigToDecimal (E : RuntimeEnv A) (a : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ n, IsNat V.heap a n ∧ StringResult E (Nat.repr n) V rd out
 
@@ -340,16 +345,16 @@ theorem IsNat.box_of_small {H : LeanHeap} {n : Nat} (h : SmallNat n) : IsNat H (
   (IsNat.small h).mpr rfl
 
 /-- A tagged scalar's result, with no write, is a `NatResult`'s return. -/
-theorem NatResult.of_box {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n : Nat}
+theorem NatResult.of_box {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {n : Nat}
     (h : SmallNat n) : NatResult E n V rd (.ok (box n, V, rd)) := by
   simp [NatResultFrom, BigResult, h, ScratchOnly]
 
-theorem IntResult.of_box {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {i : Int}
+theorem IntResult.of_box {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {i : Int}
     (h : SmallInt i) : IntResult E i V rd (.ok (box (i % 2 ^ 32).toNat, V, rd)) := by
   simp [IntResultFrom, BigResult, h, ScratchOnly]
 
 /-- `lean_usize_to_nat` returns the representation of `n`. -/
-theorem usizeToNat_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n : UInt64}
+theorem usizeToNat_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {n : UInt64}
     {out : Outcome (Nat × AllocView × ByteReader)} (h : USizeToNat E n V rd out) :
     NatResult E n.toNat V rd out := by
   simp only [USizeToNat] at h
@@ -358,7 +363,7 @@ theorem usizeToNat_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n 
   · exact h.2
 
 /-- `lean_int64_to_int` returns the representation of `n`. -/
-theorem int64ToInt_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n : Int64}
+theorem int64ToInt_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {n : Int64}
     {out : Outcome (Nat × AllocView × ByteReader)} (h : Int64ToInt E n V rd out) :
     IntResult E n.toInt V rd out := by
   simp only [Int64ToInt] at h
@@ -367,7 +372,7 @@ theorem int64ToInt_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n 
   · exact h
 
 /-- `lean_nat_succ` returns the representation of the successor. -/
-theorem natSucc_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a n : Nat}
+theorem natSucc_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a n : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (ha : IsNat V.heap a n)
     (h : NatSucc E a V rd out) : NatResult E (n + 1) V rd out := by
   simp only [NatSucc] at h
@@ -394,7 +399,7 @@ theorem IsInt.scalarToInt {H : LeanHeap} {w : Nat} {i : Int} (h : IsInt H w i) (
   split <;> omega
 
 /-- `lean_int_neg` returns the representation of the negation. -/
-theorem intNeg_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a : Nat} {i : Int}
+theorem intNeg_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a : Nat} {i : Int}
     {out : Outcome (Nat × AllocView × ByteReader)} (ha : IsInt V.heap a i)
     (h : IntNeg E a V rd out) : IntResult E (-i) V rd out := by
   simp only [IntNeg] at h
@@ -434,7 +439,7 @@ theorem smallNat_of_lt {n : Nat} (h : n < 2 ^ 63) : SmallNat n := by
   simp only [SmallNat, Layout.maxSmallNat]; omega
 
 /-- `lean_nat_land` returns the representation of the bitwise and. -/
-theorem natLand_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natLand_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatLand E a1 a2 V rd out) : NatResult E (n1 &&& n2) V rd out := by
   simp only [NatLand] at h
@@ -450,7 +455,7 @@ theorem natLand_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2
     rw [h1.unique e1, h2.unique e2]; exact h
 
 /-- `lean_nat_lor` returns the representation of the bitwise or. -/
-theorem natLor_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natLor_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatLor E a1 a2 V rd out) : NatResult E (n1 ||| n2) V rd out := by
   simp only [NatLor] at h
@@ -467,7 +472,7 @@ theorem natLor_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 
     rw [h1.unique e1, h2.unique e2]; exact h
 
 /-- `lean_nat_lxor` returns the representation of the exclusive or. -/
-theorem natLxor_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natLxor_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatLxor E a1 a2 V rd out) : NatResult E (n1 ^^^ n2) V rd out := by
   simp only [NatLxor] at h
@@ -494,7 +499,7 @@ theorem shlWord_eq {s1 s2 : Nat} (h : ((s1 <<< s2) % 2 ^ 64) >>> s2 = s1) :
 
 /-- `lean_nat_shiftl` returns the representation of `n1 <<< n2`, on its
 domain: `lean_nat_big_shiftl`'s when it calls it. -/
-theorem natShiftl_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natShiftl_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatShiftl E a1 a2 V rd out) :
     NatResult E (n1 <<< n2) V rd out := by
@@ -536,7 +541,7 @@ theorem IsNat.shiftRight_big {H : LeanHeap} {a n m : Nat} (h : IsNat H a n) (hm 
     exact Nat.lt_of_lt_of_le hd (Nat.pow_le_pow_right (by decide) (by omega))
 
 /-- `lean_nat_shiftr` returns the representation of `n1 >>> n2`. -/
-theorem natShiftr_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natShiftr_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatShiftr E a1 a2 V rd out) :
     NatResult E (n1 >>> n2) V rd out := by
@@ -566,7 +571,7 @@ theorem natShiftr_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 
 
 /-- `lean_nat_pow` returns the representation of `n1 ^ n2` on its
 domain. -/
-theorem natPow_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natPow_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (hok : PowOK n1 n2) (h : NatPow E a1 a2 V rd out) :
     NatResult E (n1 ^ n2) V rd out := by
@@ -585,7 +590,7 @@ theorem natPow_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 
     rw [hpow, h, (IsNat.small hs).mp h1]; exact NatResult.of_box hs
 
 /-- `lean_nat_gcd` returns the representation of the gcd. -/
-theorem natGcd_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
+theorem natGcd_result {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a1 a2 n1 n2 : Nat}
     {out : Outcome (Nat × AllocView × ByteReader)} (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatGcd E a1 a2 V rd out) :
     NatResultFrom [a1, a2] E (Nat.gcd n1 n2) V rd out := by
@@ -607,73 +612,73 @@ theorem natGcd_result {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a1 a2 
 /-- `lean_nat_succ` is correct: the view stays consistent, the result
 represents `n + 1`, the call produces only its result's reference and
 changes no object. -/
-theorem natSucc_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a n r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (ha : IsNat V.heap a n)
+theorem natSucc_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a n r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (ha : IsNat V.heap a n)
     (h : NatSucc E a V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n + 1) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n + 1) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n + 1) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natSucc_result ha h)
 
 /-- `lean_int_neg` is correct. -/
-theorem intNeg_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a r : Nat} {i : Int} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (ha : IsInt V.heap a i)
+theorem intNeg_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a r : Nat} {i : Int} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (ha : IsInt V.heap a i)
     (h : IntNeg E a V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsInt V'.heap r (-i) ∧
+    V'.WF A rd' ∧ IsInt V'.heap r (-i) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallInt (-i) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   IntResult.facts hV hS (intNeg_result ha h)
 
 /-- `lean_nat_land` is correct. -/
-theorem natLand_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natLand_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatLand E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n1 &&& n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n1 &&& n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n1 &&& n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natLand_result h1 h2 h)
 
 /-- `lean_nat_lor` is correct. -/
-theorem natLor_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natLor_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatLor E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n1 ||| n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n1 ||| n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n1 ||| n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natLor_result h1 h2 h)
 
 /-- `lean_nat_lxor` is correct. -/
-theorem natLxor_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natLxor_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatLxor E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n1 ^^^ n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n1 ^^^ n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n1 ^^^ n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natLxor_result h1 h2 h)
 
 /-- `lean_nat_shiftl` is correct. -/
-theorem natShiftl_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natShiftl_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatShiftl E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n1 <<< n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n1 <<< n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n1 <<< n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natShiftl_result h1 h2 h)
 
 /-- `lean_nat_shiftr` is correct. -/
-theorem natShiftr_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natShiftr_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatShiftr E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n1 >>> n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n1 >>> n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n1 >>> n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natShiftr_result h1 h2 h)
 
 /-- `lean_nat_pow` is correct on its domain. -/
-theorem natPow_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natPow_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (hok : PowOK n1 n2) (h : NatPow E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (n1 ^ n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (n1 ^ n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if SmallNat (n1 ^ n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o :=
   NatResult.facts hV hS (natPow_result h1 h2 hok h)
@@ -681,18 +686,18 @@ theorem natPow_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
 /-- `lean_nat_gcd` is correct: the result represents the gcd, and every
 object is unchanged but the argument the result may be (whose count
 then has the result's reference). -/
-theorem natGcd_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+theorem natGcd_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatGcd E a1 a2 V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (Nat.gcd n1 n2) ∧
+    V'.WF A rd' ∧ IsNat V'.heap r (Nat.gcd n1 n2) ∧
       RCBalanced V.heap V'.heap (fun _ => 0)
         (fun c => if SmallNat (Nat.gcd n1 n2) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → c ∉ [a1, a2] → V'.heap c = some o :=
   NatResultFrom.facts hV hS (natGcd_result h1 h2 h)
 
 /-- A reader holds at most one C string at an address. -/
-theorem CStrAt.unique {rd : ByteReader} {p : Nat} {bs bs' : List UInt8} (h : CStrAt rd p bs)
-    (h' : CStrAt rd p bs') : bs = bs' := by
+theorem CStrAt.unique {rd : ByteReader} {p : Nat} {bs bs' : List UInt8} (h : CStrAt A rd p bs)
+    (h' : CStrAt A rd p bs') : bs = bs' := by
   obtain ⟨h1, n1, -⟩ := h
   obtain ⟨h2, n2, -⟩ := h'
   have at_ : ∀ (l : List UInt8), BytesAt rd p (l ++ [0]) → ∀ i (hi : i < l.length),
@@ -713,10 +718,10 @@ theorem CStrAt.unique {rd : ByteReader} {p : Nat} {bs bs' : List UInt8} (h : CSt
 
 /-- `lean_cstr_to_nat` is correct: the result represents the numeral's
 value, the view stays consistent and no object changes. -/
-theorem cstrToNat_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {p r : Nat} {bs : List UInt8} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
-    (hp : CStrAt rd p bs) (h : CstrToNat E p V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsNat V'.heap r (decimalValue bs) ∧
+theorem cstrToNat_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {p r : Nat} {bs : List UInt8} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
+    (hp : CStrAt A rd p bs) (h : CstrToNat E p V rd (.ok (r, V', rd'))) :
+    V'.WF A rd' ∧ IsNat V'.heap r (decimalValue bs) ∧
       RCBalanced V.heap V'.heap (fun _ => 0)
         (fun c => if SmallNat (decimalValue bs) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o := by
@@ -725,10 +730,10 @@ theorem cstrToNat_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteRead
   exact NatResult.facts hV hS h
 
 /-- `lean_cstr_to_int` is correct. -/
-theorem cstrToInt_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {p r : Nat} {bs : List UInt8} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
-    (hp : CStrAt rd p bs) (h : CstrToInt E p V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsInt V'.heap r (intDecimalValue bs) ∧
+theorem cstrToInt_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {p r : Nat} {bs : List UInt8} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
+    (hp : CStrAt A rd p bs) (h : CstrToInt E p V rd (.ok (r, V', rd'))) :
+    V'.WF A rd' ∧ IsInt V'.heap r (intDecimalValue bs) ∧
       RCBalanced V.heap V'.heap (fun _ => 0)
         (fun c => if SmallInt (intDecimalValue bs) then 0 else single r c) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o := by
@@ -739,17 +744,17 @@ theorem cstrToInt_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteRead
 /-- A fresh object with no references, at count 1: the view stays
 consistent, the call produces exactly its reference, and no other object
 changes. -/
-theorem NewObj.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {o : Obj} {r : Nat} (hrefs : o.2.refs = []) (hrc : o.1.rc = 1) (hV : V.WF rd)
+theorem NewObj.facts {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {o : Obj} {r : Nat} (hrefs : o.2.refs = []) (hrc : o.1.rc = 1) (hV : V.WF A rd)
     (hS : RCSoundMT V.heap ext) (h : NewObj E o V rd r V' rd') :
-    V'.WF rd' ∧ V'.heap r = some o ∧ IsObjPtr r ∧ V.heap r = none ∧
+    V'.WF A rd' ∧ V'.heap r = some o ∧ IsObjPtr r ∧ V.heap r = none ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (single r) ∧ ∀ c, c ≠ r → V'.heap c = V.heap c := by
   obtain ⟨hf, rd₁, hsc, hw, ho, rfl⟩ := h
   obtain ⟨hV', hnone⟩ := (hV.scratch hsc).addObj hf hw ho (by simp [hrefs])
   have hcl := hV.1.2.1
   have hptr : IsObjPtr r := by
     obtain ⟨hpos, -, ⟨hr0, hr8, hrlt⟩, -⟩ := hf
-    exact ⟨hr0, hr8, by simp only [addrSpace] at hrlt; omega⟩
+    exact ⟨hr0, hr8, by have _htl := A.top_le; (try simp only [addrSpace] at hrlt); omega⟩
   have hother : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c :=
     fun c hc => by simp [AllocView.addObj, LeanHeap.set, hc]
   refine ⟨hV', by simp [AllocView.addObj, LeanHeap.set], hptr, hnone, ?_, hother⟩
@@ -766,10 +771,10 @@ theorem NewObj.facts {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {
 /-- `lean_nat_big_to_decimal` is correct: the result is a fresh string
 representing `Nat.repr n`, the view stays consistent, the call produces
 only its result's reference and changes no object. -/
-theorem natBigToDecimal_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {ext : Nat → Nat} {a n r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+theorem natBigToDecimal_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext : Nat → Nat} {a n r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (ha : IsNat V.heap a n) (h : NatBigToDecimal E a V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ IsString V'.heap r (Nat.repr n) ∧
+    V'.WF A rd' ∧ IsString V'.heap r (Nat.repr n) ∧
       RCBalanced V.heap V'.heap (fun _ => 0) (single r) ∧
       ∀ c o, V.heap c = some o → V'.heap c = some o := by
   obtain ⟨m, hm, cap, -, h⟩ := h
@@ -784,7 +789,7 @@ theorem natBigToDecimal_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : By
 
 /-- A fresh object `o` written over a fresh block is a `NewObj` return,
 when its bytes fill its extent. -/
-theorem NewObj.of_write {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {r : Nat} {o : Obj}
+theorem NewObj.of_write {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {r : Nat} {o : Obj}
     (hwf : o.WF) (henc : o.Encodable) (hlen : o.encode.length = o.extent)
     (hf : V.FreshBlock E o.extent r) :
     NewObj E o V rd r (V.addObj r o) (writeBytes rd r o.encode) := by
@@ -807,22 +812,22 @@ theorem bigObj_encode_length (bytes : List UInt8) :
 
 /-- A fresh object written over a fresh block keeps a consistent view
 consistent, and lives at a pointer. -/
-theorem NewObj.wf {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {o : Obj} {r : Nat}
-    (hrefs : o.2.refs = []) (hV : V.WF rd) (h : NewObj E o V rd r V' rd') :
-    V'.WF rd' ∧ V'.heap r = some o ∧ IsObjPtr r := by
+theorem NewObj.wf {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {o : Obj} {r : Nat}
+    (hrefs : o.2.refs = []) (hV : V.WF A rd) (h : NewObj E o V rd r V' rd') :
+    V'.WF A rd' ∧ V'.heap r = some o ∧ IsObjPtr r := by
   obtain ⟨hf, rd₁, hsc, hw, ho, rfl⟩ := h
   obtain ⟨hV', -⟩ := (hV.scratch hsc).addObj hf hw ho (by simp [hrefs])
   obtain ⟨hpos, -, ⟨hr0, hr8, hrlt⟩, -⟩ := hf
   exact ⟨hV', by simp [AllocView.addObj, LeanHeap.set], hr0, hr8,
-    by simp only [addrSpace] at hrlt; omega⟩
+    by have _htl := A.top_le; (try simp only [addrSpace] at hrlt); omega⟩
 
 /-- Every big `Nat` within `BigNat`'s bound is a return of `NatResult`
 wherever the allocator has a fresh block for it, and the return
 represents it in a consistent view. -/
-theorem NatResult.satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {n r : Nat}
-    (hV : V.WF rd) (hbig : ¬ SmallNat n) (hb : 8 * digitCount n ≤ Layout.bigMaxBytes)
+theorem NatResult.satisfiable {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {n r : Nat}
+    (hV : V.WF A rd) (hbig : ¬ SmallNat n) (hb : 8 * digitCount n ≤ Layout.bigMaxBytes)
     (hf : V.FreshBlock E (bigObj 1 (bigNatBytes n).length (bigNatBytes n)).extent r) :
-    ∃ V' rd', NatResult E n V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧ IsNat V'.heap r n := by
+    ∃ V' rd', NatResult E n V rd (.ok (r, V', rd')) ∧ V'.WF A rd' ∧ IsNat V'.heap r n := by
   have hn := NewObj.of_write (rd := rd) ((bigObj_wf _ _).mpr (Nat.le_refl _)) trivial
     (bigObj_encode_length _) hf
   obtain ⟨h1, h2, h3⟩ := hn.wf (by simp [bigObj, ObjBody.refs, ObjBody.fields]) hV
@@ -835,10 +840,10 @@ theorem NatResult.satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader}
 
 /-- Every big `Int` within `BigNat`'s bound is a return of `IntResult`
 likewise. -/
-theorem IntResult.satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {i : Int} {r : Nat}
-    (hV : V.WF rd) (hbig : ¬ SmallInt i) (hb : 8 * digitCount i.natAbs ≤ Layout.bigMaxBytes)
+theorem IntResult.satisfiable {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {i : Int} {r : Nat}
+    (hV : V.WF A rd) (hbig : ¬ SmallInt i) (hb : 8 * digitCount i.natAbs ≤ Layout.bigMaxBytes)
     (hf : V.FreshBlock E (bigObj 1 (bigIntBytes i).length (bigIntBytes i)).extent r) :
-    ∃ V' rd', IntResult E i V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧ IsInt V'.heap r i := by
+    ∃ V' rd', IntResult E i V rd (.ok (r, V', rd')) ∧ V'.WF A rd' ∧ IsInt V'.heap r i := by
   have hn := NewObj.of_write (rd := rd) ((bigObj_wf _ _).mpr (Nat.le_refl _)) trivial
     (bigObj_encode_length _) hf
   obtain ⟨h1, h2, h3⟩ := hn.wf (by simp [bigObj, ObjBody.refs, ObjBody.fields]) hV
@@ -871,25 +876,27 @@ theorem strObj_wf (s : String) : (strObj (s.utf8ByteSize + 1) s).WF ∧
 /-- `lean_nat_big_to_decimal`'s contract has a return for every big `Nat`
 wherever the allocator has a fresh block for its string, and the return
 represents `Nat.repr n` in a consistent view. -/
-theorem natBigToDecimal_satisfiable {E : RuntimeEnv} {V : AllocView} {rd : ByteReader} {a n r : Nat}
-    (hV : V.WF rd) (ha : IsNat V.heap a n) (hpre : NatBigToDecimalPre a V)
+theorem natBigToDecimal_satisfiable {E : RuntimeEnv A} {V : AllocView} {rd : ByteReader} {a n r : Nat}
+    (hV : V.WF A rd) (ha : IsNat V.heap a n) (hpre : NatBigToDecimalPre a V)
     (hf : V.FreshBlock E (strObj ((Nat.repr n).utf8ByteSize + 1) (Nat.repr n)).extent r) :
-    NatBigToDecimalPre a V ∧ ∃ V' rd', NatBigToDecimal E a V rd (.ok (r, V', rd')) ∧ V'.WF rd' ∧
+    NatBigToDecimalPre a V ∧ ∃ V' rd', NatBigToDecimal E a V rd (.ok (r, V', rd')) ∧ V'.WF A rd' ∧
       IsString V'.heap r (Nat.repr n) := by
   obtain ⟨hwf, hlen⟩ := strObj_wf (Nat.repr n)
   have hn := NewObj.of_write (rd := rd) hwf trivial hlen hf
   obtain ⟨h1, h2, h3⟩ := hn.wf (by simp [strObj, ObjBody.refs, ObjBody.fields]) hV
   exact ⟨hpre, _, _, ⟨n, ha, _, Nat.le_refl _, hn⟩, h1, h3, _, _, h2, rfl⟩
 
-/-- `lean_cstr_to_nat`'s domain is not empty: the C string "1". -/
-theorem cstrToNat_dom :
-    CstrToNatPre 0x1000 (fun x => if x = 0x1000 then some 49 else if x = 0x1001 then some 0 else none) :=
-  ⟨[49], by decide, by decide, by decide⟩
+/-- `lean_cstr_to_nat`'s domain is not empty: the C string "1", in any
+profile that holds it. -/
+theorem cstrToNat_dom (hA : 0x1002 ≤ A.top) :
+    CstrToNatPre A 0x1000 (fun x => if x = 0x1000 then some 49 else if x = 0x1001 then some 0 else none) :=
+  ⟨[49], ⟨by decide, by decide, by decide, hA⟩, by decide, by decide⟩
 
-/-- `lean_cstr_to_int`'s domain is not empty: the C string "-1". -/
-theorem cstrToInt_dom :
-    CstrToIntPre 0x1000 (fun x => if x = 0x1000 then some 45 else if x = 0x1001 then some 49
+/-- `lean_cstr_to_int`'s domain is not empty: the C string "-1", in any
+profile that holds it. -/
+theorem cstrToInt_dom (hA : 0x1003 ≤ A.top) :
+    CstrToIntPre A 0x1000 (fun x => if x = 0x1000 then some 45 else if x = 0x1001 then some 49
       else if x = 0x1002 then some 0 else none) :=
-  ⟨[45, 49], by decide, by decide, by decide⟩
+  ⟨[45, 49], ⟨by decide, by decide, by decide, hA⟩, by decide, by decide⟩
 
 end LeanObjectModel

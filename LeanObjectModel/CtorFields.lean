@@ -24,7 +24,7 @@ which a derived type meets by unfolding; `ValueAt.box_eq` takes
 `∀ H, LeanRepr.boxed H x p → p = box c`, and the locality and update
 lemmas take `CtorObjAt` facts in a given heap.
 
-- **Through a view** (`p ⇝[view] x`): the tag byte (`ValueAt.ctor_tag`,
+- **Through a view** (`p ⇝[A; view] x`): the tag byte (`ValueAt.ctor_tag`,
   at `p + 7`, which is in the footprint), the address
   (`ValueAt.ctor_addr`), an object field's word and the value it holds
   (`ValueAt.ctor_field`, `ValueAt.ctor_field_of_word`), a scalar's bytes
@@ -49,6 +49,8 @@ lemmas take `CtorObjAt` facts in a given heap.
 @[expose] public section
 
 namespace LeanObjectModel
+
+variable {A : AddrProfile}
 
 variable {view : ByteReader} {p : Nat}
 
@@ -85,10 +87,10 @@ theorem CtorObjAt.of_at {H : LeanHeap} {w t n s : Nat} {P : List Nat → List UI
 (each below `2 ^ 64` and reached), and its scalar area are in the view,
 and its extent fits. -/
 theorem CtorObjAt.footprintView {H : LeanHeap} {roots : Nat → Prop} {t n s : Nat}
-    {P : List Nat → List UInt8 → Prop} (hV : EncodesView H roots view)
+    {P : List Nat → List UInt8 → Prop} (hV : EncodesView A H roots view)
     (hp : H.Reaches roots p) (h : CtorObjAt H p t n s P) :
     ∃ hdr objs sc, H p = some (hdr, .ctor objs sc) ∧ objs.length = n ∧ sc.length = s ∧
-      P objs sc ∧ ObjAddrOK p (align8 (Layout.ctorObjsOff + 8 * n + s)) ∧
+      P objs sc ∧ ObjAddrOK A p (align8 (Layout.ctorObjsOff + 8 * n + s)) ∧
       view (p + Layout.offTag) = some (UInt8.ofNat t) ∧
       WordsAt view (p + Layout.ctorObjsOff) objs ∧
       BytesAt view (p + Layout.ctorObjsOff + 8 * n) sc ∧
@@ -113,7 +115,7 @@ variable {α : Type} [LeanRepr α] {x : α} {t n s : Nat}
 
 /-- The tag byte, at `p + 7`, is the constructor's tag. -/
 theorem ValueAt.ctor_tag {P : LeanHeap → List Nat → List UInt8 → Prop}
-    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[view] x) :
+    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[A; view] x) :
     view (p + Layout.offTag) = some (UInt8.ofNat t) :=
   let ⟨H, hV, h⟩ := h
   let ⟨_, _, _, _, _, _, _, _, ht, _⟩ := (hb H h).footprintView hV .self; ht
@@ -121,28 +123,28 @@ theorem ValueAt.ctor_tag {P : LeanHeap → List Nat → List UInt8 → Prop}
 /-- The object's extent fits: `p` is nonzero and 8-aligned, and its
 rounded size `align8 (8 + 8 * n + s)` ends within `2 ^ 64`. -/
 theorem ValueAt.ctor_addr {P : LeanHeap → List Nat → List UInt8 → Prop}
-    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[view] x) :
-    ObjAddrOK p (align8 (Layout.ctorObjsOff + 8 * n + s)) :=
+    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[A; view] x) :
+    ObjAddrOK A p (align8 (Layout.ctorObjsOff + 8 * n + s)) :=
   let ⟨H, hV, h⟩ := h
   let ⟨_, _, _, _, _, _, _, hok, _⟩ := (hb H h).footprintView hV .self; hok
 
 /-- The word `p` itself (the pointer, not a word loaded from address
 `p`, which would be the header) is an object, not a tagged scalar. -/
 theorem ValueAt.ctor_not_scalar {P : LeanHeap → List Nat → List UInt8 → Prop}
-    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[view] x) :
+    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[A; view] x) :
     ¬ IsScalar p :=
   let ⟨H, _, h⟩ := h; (hb H h).1.not_isScalar
 
 /-- Another constructor's tag is not read. -/
 theorem ValueAt.ctor_tag_ne {P : LeanHeap → List Nat → List UInt8 → Prop} {t' : Nat}
-    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[view] x)
+    (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (h : p ⇝[A; view] x)
     (ht : view (p + Layout.offTag) = some (UInt8.ofNat t')) (hne : UInt8.ofNat t ≠ UInt8.ofNat t') :
     False :=
   hne (Option.some.inj ((h.ctor_tag hb).symm.trans ht))
 
 /-- A nullary constructor's word is its box. -/
 theorem ValueAt.box_eq {c : Nat} (hb : ∀ H, LeanRepr.boxed H x p → p = box c)
-    (h : p ⇝[view] x) : p = box c :=
+    (h : p ⇝[A; view] x) : p = box c :=
   let ⟨H, _, h⟩ := h; hb H h
 
 /-- An object field `j`: the word at `p + 8 + 8 * j` (written `p + a`)
@@ -150,8 +152,8 @@ is a word below `2 ^ 64` that holds the field. -/
 theorem ValueAt.ctor_field {β : Type} [LeanRepr β] {y : β} {j a : Nat}
     (hb : ∀ H, LeanRepr.boxed H x p →
       CtorObjAt H p t n s fun objs _ => LeanRepr.boxed H y (objs.getD j 0))
-    (hj : j < n) (ha : a = Layout.ctorObjsOff + 8 * j) (h : p ⇝[view] x) :
-    ∃ q, WordAt view (p + a) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] y) := by
+    (hj : j < n) (ha : a = Layout.ctorObjsOff + 8 * j) (h : p ⇝[A; view] x) :
+    ∃ q, WordAt view (p + a) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] y) := by
   obtain ⟨H, hV, h⟩ := h
   obtain ⟨-, objs, -, hH, hl, -, hy, -, -, hws, -, hq⟩ := (hb H h).footprintView hV .self
   have hj' : j < objs.length := hl ▸ hj
@@ -165,21 +167,21 @@ theorem ValueAt.ctor_field {β : Type} [LeanRepr β] {y : β} {j a : Nat}
 theorem ValueAt.ctor_field_of_word {β : Type} [LeanRepr β] {y : β} {j a q : Nat}
     (hb : ∀ H, LeanRepr.boxed H x p →
       CtorObjAt H p t n s fun objs _ => LeanRepr.boxed H y (objs.getD j 0))
-    (hj : j < n) (ha : a = Layout.ctorObjsOff + 8 * j) (h : p ⇝[view] x)
-    (hw : WordAt view (p + a) q) (hq : q < 2 ^ 64) : q ⇝[view] y := by
+    (hj : j < n) (ha : a = Layout.ctorObjsOff + 8 * j) (h : p ⇝[A; view] x)
+    (hw : WordAt view (p + a) q) (hq : q < 2 ^ 64) : q ⇝[A; view] y := by
   obtain ⟨q', hw', hq', hv⟩ := h.ctor_field hb hj ha
   rwa [hw.unique hw' hq hq']
 
 /-- A scalar field of kind `k` at offset `off` of the scalar area: the
 `k.size` bytes at `p + 8 + 8 * n + off` (written `p + a`) encode it. The
-field's `repr` holds in some heap (the one `p ⇝[view] x` is witnessed
+field's `repr` holds in some heap (the one `p ⇝[A; view] x` is witnessed
 by), with no fact tying it to the view or to a heap the caller knows:
 enough for the scalar types, whose `repr` reads no heap, not for a custom
 scalar representation that reads one. -/
 theorem ValueAt.ctor_scalar {β : Type} [LeanRepr β] {y : β} {k : ScalarKind} {off a : Nat}
     (hb : ∀ H, LeanRepr.boxed H x p →
       CtorObjAt H p t n s fun _ sc => LeanRepr.repr H y (scalarField k sc off))
-    (hoff : off + k.size ≤ s) (ha : a = Layout.ctorObjsOff + 8 * n + off) (h : p ⇝[view] x) :
+    (hoff : off + k.size ≤ s) (ha : a = Layout.ctorObjsOff + 8 * n + off) (h : p ⇝[A; view] x) :
     ∃ bs : List UInt8, bs.length = k.size ∧ BytesAt view (p + a) bs ∧
       ∃ H, LeanRepr.repr H y (k.abiVal (ofLeBytes bs)) := by
   obtain ⟨H, hV, h⟩ := h
@@ -193,7 +195,7 @@ theorem ValueAt.ctor_scalar_of_bytes {β : Type} [LeanRepr β] {y : β} {k : Sca
     {off a : Nat} {bs : List UInt8}
     (hb : ∀ H, LeanRepr.boxed H x p →
       CtorObjAt H p t n s fun _ sc => LeanRepr.repr H y (scalarField k sc off))
-    (hoff : off + k.size ≤ s) (ha : a = Layout.ctorObjsOff + 8 * n + off) (h : p ⇝[view] x)
+    (hoff : off + k.size ≤ s) (ha : a = Layout.ctorObjsOff + 8 * n + off) (h : p ⇝[A; view] x)
     (hbs : BytesAt view (p + a) bs) (hl : bs.length = k.size) :
     ∃ H, LeanRepr.repr H y (k.abiVal (ofLeBytes bs)) := by
   obtain ⟨bs', hl', hbs', hy⟩ := h.ctor_scalar hb hoff ha
@@ -214,14 +216,14 @@ index from it. -/
 /-- An object constructor's word shows its index. -/
 theorem ValueAt.ctorWord_obj {P : LeanHeap → List Nat → List UInt8 → Prop}
     (hb : ∀ H, LeanRepr.boxed H x p → CtorObjAt H p t n s (P H)) (ht : t < 256)
-    (h : p ⇝[view] x) :
+    (h : p ⇝[A; view] x) :
     (t < 2 ^ 63 ∧ p = box t) ∨
       (t < 256 ∧ ¬ IsScalar p ∧ view (p + Layout.offTag) = some (UInt8.ofNat t)) :=
   .inr ⟨ht, h.ctor_not_scalar hb, h.ctor_tag hb⟩
 
 /-- A nullary constructor's word shows its index. -/
 theorem ValueAt.ctorWord_box {c : Nat} (hb : ∀ H, LeanRepr.boxed H x p → p = box c)
-    (hc : c < 2 ^ 63) (h : p ⇝[view] x) :
+    (hc : c < 2 ^ 63) (h : p ⇝[A; view] x) :
     (c < 2 ^ 63 ∧ p = box c) ∨
       (c < 256 ∧ ¬ IsScalar p ∧ view (p + Layout.offTag) = some (UInt8.ofNat c)) :=
   .inl ⟨hc, h.box_eq hb⟩

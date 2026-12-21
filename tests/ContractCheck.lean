@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.RCChecks
+import LeanObjectModelTests.CallCheck
 
 /-!
 # The contract check (PLAN.md, *Testing*)
@@ -36,6 +37,9 @@ and `lean_task_get` of a completed task against `ThunkGet` and
 -/
 
 open LeanObjectModel RCChecks
+
+/-- The address profile these checks run at: the host's (`CallCheck.A`). -/
+private abbrev A : AddrProfile := CallCheck.A
 
 def hexVal (s : String) : Option Nat :=
   if s.isEmpty then none else
@@ -170,7 +174,7 @@ def liveMatches (what : String) (live : List (Nat × Obj)) (obs : List (Nat × S
     let some bs := hexBytes b | return some s!"{what}: bad bytes of node {i}"
     unless bs.length == usedLen o do
       return some s!"{what}: node {i}'s bytes end at {bs.length}, its representation's at {usedLen o}"
-    unless decide (ObjAt (readerAt (nodeAddr i) bs) (nodeAddr i) o) do
+    unless decide (ObjAt A (readerAt (nodeAddr i) bs) (nodeAddr i) o) do
       return some s!"{what}: node {i} is not ObjAt the model's object, count {o.1.rc}"
     let fill := String.join (List.replicate (o.extent - bs.length) "5a")
     unless sp == (if fill.isEmpty then "-" else fill) do
@@ -315,7 +319,7 @@ def checkSource (what : String) (inp : Obj) (fresh inrc before after : String) :
   if before.contains '?' || after.contains '?' then
     return some s!"{what}: an unrecognized pointer in the argument's elements"
   let some bb := hexBytes before | return some s!"{what}: bad argument bytes"
-  unless decide (ObjAt (readerAt 4096 bb) 4096 inp) do
+  unless decide (ObjAt A (readerAt 4096 bb) 4096 inp) do
     return some s!"{what}: the argument is not ObjAt its bytes before the call"
   let survives := inrc != "F" && fresh == "new"
   if after == "-" then
@@ -325,7 +329,7 @@ def checkSource (what : String) (inp : Obj) (fresh inrc before after : String) :
   let some r := inrc.toInt? | return some s!"{what}: bad count {inrc}"
   unless ab.length == bb.length && ab.drop 4 == bb.drop 4 do
     return some s!"{what}: the surviving argument changed apart from m_rc"
-  unless decide (ObjAt (readerAt 4096 ab) 4096 ({ inp.1 with rc := r }, inp.2)) do
+  unless decide (ObjAt A (readerAt 4096 ab) 4096 ({ inp.1 with rc := r }, inp.2)) do
     return some s!"{what}: the surviving argument is not ObjAt its bytes at count {r}"
   return none
 
@@ -360,10 +364,10 @@ def checkCopy (k call : String) (rc : Int) (other cap0 sz cap : Nat)
   if call == "e" && rc == 1 then
     unless fresh == "same" && frees == "-" && inrc == "1" do
       return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
-    unless decide (ObjAt rd 4096 inp) do return some s!"{what}: the argument changed"
+    unless decide (ObjAt A rd 4096 inp) do return some s!"{what}: the argument changed"
     return none
   unless fresh == "new" do return some s!"{what}: not copied"
-  unless decide (ObjAt rd 4096 out) do
+  unless decide (ObjAt A rd 4096 out) do
     return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
   checkDrop what inp frees inrc
 
@@ -398,11 +402,11 @@ def checkCArray (call : String) (rc : Int) (other cap0 : Nat) (exp : Bool) (elem
   if call == "e" && rc == 1 then
     unless fresh == "same" && frees == "-" && inrc == "1" && unchanged do
       return some s!"{what}: exclusive, but {fresh} {frees} {inrc}"
-    unless decide (ObjAt rd 4096 inp) do return some s!"{what}: the argument changed"
+    unless decide (ObjAt A rd 4096 inp) do return some s!"{what}: the argument changed"
     return none
   unless fresh == "new" do return some s!"{what}: not copied"
   let out := copyArrayObj h (expandCap cap0 (call == "c" && exp)) elems
-  unless decide (ObjAt rd 4096 out) do
+  unless decide (ObjAt A rd 4096 out) do
     return some s!"{what}: the copy is not ObjAt its bytes: {repr out}"
   if rc == 1 then
     -- the elements' references move to the copy; `a`'s block is freed
@@ -474,13 +478,13 @@ def checkNumRes (what : String) (small : Bool) (boxOf : Nat) (bytes : List UInt8
       let hdr : ObjHdr := ⟨rc, le 4 2, le 6 1, le 7 1⟩
       let cap := le 16 8
       let o : Obj := (hdr, .sarray cap (bs.drop 24))
-      unless decide (ObjAt (readerAt a bs) a o) do
+      unless decide (ObjAt A (readerAt a bs) a o) do
         return some s!"{what}: the result is not ObjAt its bytes: {repr o}"
       unless decide (IsBigNum (LeanHeap.ofList [(a, o)]) a bytes) do
         return some s!"{what}: the result does not hold {bytes}"
       if kind == "new" then
         unless hdr.other % Layout.linearMarkMask == 1 &&
-            decide (ObjAt (readerAt a bs) a (bigObj hdr.other cap bytes)) do
+            decide (ObjAt A (readerAt a bs) a (bigObj hdr.other cap bytes)) do
           return some s!"{what}: a fresh result is not the contract's object: {repr hdr}"
         for (_, d, e, _, _) in opl do
           unless a + o.extent ≤ d || d + e ≤ a do
@@ -521,7 +525,7 @@ def checkStrRes (what : String) (s : String) (res : String)
     let cap := ofLeBytes ((bs.drop 16).take 8)
     let o := strObj cap s
     unless decide (s.utf8ByteSize + 1 ≤ cap) do return some s!"{what}: capacity {cap}"
-    unless decide (ObjAt (readerAt a bs) a o) do
+    unless decide (ObjAt A (readerAt a bs) a o) do
       return some s!"{what}: the result is not the contract's string {repr o}"
     for (_, d, e, _, _) in opl do
       unless a + o.extent ≤ d || d + e ≤ a do
@@ -990,7 +994,7 @@ def checkMallocs (lines : List String) : List String := Id.run do
         else
           let ext := miMallocExtent sz
           if !((hexVal us).any (ext ≤ ·)) then bad := bad ++ [s!"{what}: usable size {us}"]
-          else if !decide (ObjAddrOK a ext) then bad := bad ++ [s!"{what}: not at an object address"]
+          else if !decide (ObjAddrOK A a ext) then bad := bad ++ [s!"{what}: not at an object address"]
           else if live.any fun (b, n) => !(a + ext ≤ b || b + n ≤ a) then
             bad := bad ++ [s!"{what}: the block overlaps a live one"]
           live := live ++ [(a, ext)]
@@ -1007,7 +1011,7 @@ def checkIncObj (rc rc' : Int) (before after : String) : Option String := Id.run
   let what := s!"incobj {rc}"
   let (some bb, some ab) := (hexBytes before, hexBytes after) | return some s!"{what}: bad bytes"
   let o : Obj := (⟨rc, 24, 1, 0⟩, .ctor [box 5] [1, 2, 3, 4, 5, 6, 7, 8])
-  unless decide (ObjAt (readerAt 4096 bb) 4096 o) do
+  unless decide (ObjAt A (readerAt 4096 bb) 4096 o) do
     return some s!"{what}: the object is not ObjAt its bytes"
   let m := incRefN rc 1
   unless rc' == m do return some s!"{what}: runtime {rc'}, model {m}"
@@ -1129,7 +1133,7 @@ def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' fr
   let v := ofLeBytes ((bs.drop 8).take 8)
   let c := ofLeBytes ((bs.drop 16).take 8)
   let o : Obj := (hdr, if task then .sealed .task 24 [v] else .sealed .thunk 24 [v, c])
-  unless decide (ObjAt (readerAt 4096 bs) 4096 o) do
+  unless decide (ObjAt A (readerAt 4096 bs) 4096 o) do
     return some s!"{what}: the object is not ObjAt its bytes: {repr o}"
   if v == 0 then return some s!"{what}: outside the domain (no value)"
   if vk == "s" then
@@ -1138,7 +1142,7 @@ def checkGet (task : Bool) (vk : String) (trc : Int) (ob vb res frees ob' vb' fr
     unless v == nodeAddr 1 do return some s!"{what}: the value is not node 1"
     let some vbs := hexBytes vb | return some s!"{what}: bad value bytes"
     let some vo := nodeObj "t" (hdrOfBytes vbs).rc 3 [] | return some s!"{what}: no value object"
-    unless decide (ObjAt (readerAt (nodeAddr 1) vbs) (nodeAddr 1) vo) do
+    unless decide (ObjAt A (readerAt (nodeAddr 1) vbs) (nodeAddr 1) vo) do
       return some s!"{what}: the value is not ObjAt its bytes"
   unless parseField res == some v do return some s!"{what}: returned {res}, the stored value is {v}"
   unless frees == "-" do return some s!"{what}: frees {frees}"
@@ -1252,7 +1256,7 @@ def checkOwnSame (what : String) (bytes : List UInt8) (rc : Int) (res after free
     let rc32 := le 0 4
     let rc' : Int := if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32
     let o : Obj := (⟨rc', le 4 2, le 6 1, le 7 1⟩, .sarray (le 16 8) (bs.drop 24))
-    unless decide (ObjAt (readerAt a bs) a o) do return some s!"{what}: not ObjAt its bytes"
+    unless decide (ObjAt A (readerAt a bs) a o) do return some s!"{what}: not ObjAt its bytes"
     unless decide (IsBigNum (LeanHeap.ofList [(a, o)]) a bytes) do
       return some s!"{what}: the result does not hold {bytes}"
     unless rc' == rc && after == toString rc do
@@ -1320,7 +1324,7 @@ def checkOwn (op x rc res after frees : String) : Option String :=
           let w := if fres.startsWith "s" then hexVal (fres.drop 1).toString
             else ((fres.drop 1).toString.splitOn ":").head?.bind hexVal
           let some w := w | return some s!"{what}: bad field {fres}"
-          unless decide (ObjAt (readerAt a cb) a (ctorObj 1 [w])) do
+          unless decide (ObjAt A (readerAt a cb) a (ctorObj 1 [w])) do
             return some s!"{what}: the result is not the constructor some {w}"
           -- a big field's block (its extent, from its capacity) is apart
           -- from the constructor's

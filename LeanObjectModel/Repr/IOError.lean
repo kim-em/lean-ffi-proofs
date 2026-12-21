@@ -58,6 +58,8 @@ has no slot (`LeanObjectModel.Repr.IO`).
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 deriving instance LeanRepr for IO.Error
 
 /-! ## The reads of an `EIO` result -/
@@ -86,8 +88,8 @@ theorem estOut_error_boxed {H : LeanHeap} {e : ε} {s : ST.Internal.Void σ} {w 
 a view that encodes its heap from the result: the result object is
 `ValueAt` the `ok` outcome (whatever the erased state `s`). -/
 theorem EIOResult.valueAt_ok {H : LeanHeap} {a : α} (h : EIOResult H (.ok a : Except ε α) (.obj p))
-    (hV : EncodesView H (· = p) view) (s : ST.Internal.Void σ) :
-    p ⇝[view] (EST.Out.ok (ε := ε) a s) := by
+    (hV : EncodesView A H (· = p) view) (s : ST.Internal.Void σ) :
+    p ⇝[A; view] (EST.Out.ok (ε := ε) a s) := by
   obtain ⟨w, hw, hr⟩ := h
   cases hw
   exact ⟨H, hV, hr⟩
@@ -95,27 +97,27 @@ theorem EIOResult.valueAt_ok {H : LeanHeap} {a : α} (h : EIOResult H (.ok a : E
 /-- The C result of an `EIO` entry point that threw `e`: the result
 object is `ValueAt` the `error` outcome. -/
 theorem EIOResult.valueAt_error {H : LeanHeap} {e : ε}
-    (h : EIOResult H (.error e : Except ε α) (.obj p)) (hV : EncodesView H (· = p) view)
-    (s : ST.Internal.Void σ) : p ⇝[view] (EST.Out.error (α := α) e s) := by
+    (h : EIOResult H (.error e : Except ε α) (.obj p)) (hV : EncodesView A H (· = p) view)
+    (s : ST.Internal.Void σ) : p ⇝[A; view] (EST.Out.error (α := α) e s) := by
   obtain ⟨w, hw, hr⟩ := h
   cases hw
   exact ⟨H, hV, hr⟩
 
 theorem ValueAt.estOut_ok_tag {a : α} {s : ST.Internal.Void σ}
-    (h : p ⇝[view] (EST.Out.ok (ε := ε) a s)) : view (p + Layout.offTag) = some 0 :=
+    (h : p ⇝[A; view] (EST.Out.ok (ε := ε) a s)) : view (p + Layout.offTag) = some 0 :=
   h.ctor_tag fun _ => estOut_ok_boxed
 
 theorem ValueAt.estOut_error_tag {e : ε} {s : ST.Internal.Void σ}
-    (h : p ⇝[view] (EST.Out.error (α := α) e s)) : view (p + Layout.offTag) = some 1 :=
+    (h : p ⇝[A; view] (EST.Out.error (α := α) e s)) : view (p + Layout.offTag) = some 1 :=
   h.ctor_tag fun _ => estOut_error_boxed
 
 /-- The result object's extent, 16 bytes, fits. -/
-theorem ValueAt.estOut_addr {o : EST.Out ε σ α} (h : p ⇝[view] o) : ObjAddrOK p 16 := by
+theorem ValueAt.estOut_addr {o : EST.Out ε σ α} (h : p ⇝[A; view] o) : ObjAddrOK A p 16 := by
   cases o with
   | ok a s => exact h.ctor_addr fun _ => estOut_ok_boxed
   | error e s => exact h.ctor_addr fun _ => estOut_error_boxed
 
-theorem ValueAt.estOut_not_scalar {o : EST.Out ε σ α} (h : p ⇝[view] o) : ¬ IsScalar p := by
+theorem ValueAt.estOut_not_scalar {o : EST.Out ε σ α} (h : p ⇝[A; view] o) : ¬ IsScalar p := by
   cases o with
   | ok a s => exact h.ctor_not_scalar fun _ => estOut_ok_boxed
   | error e s => exact h.ctor_not_scalar fun _ => estOut_error_boxed
@@ -123,36 +125,36 @@ theorem ValueAt.estOut_not_scalar {o : EST.Out ε σ α} (h : p ⇝[view] o) : �
 /-- The value of an `ok` result: the word at `p + 8`
 (`lean_io_result_get_value`). -/
 theorem ValueAt.estOut_ok_field {a : α} {s : ST.Internal.Void σ}
-    (h : p ⇝[view] (EST.Out.ok (ε := ε) a s)) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] a) :=
+    (h : p ⇝[A; view] (EST.Out.ok (ε := ε) a s)) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] a) :=
   h.ctor_field (fun _ => estOut_ok_boxed) (by decide) rfl
 
 theorem ValueAt.estOut_ok_field_of_word {a : α} {s : ST.Internal.Void σ} {q : Nat}
-    (h : p ⇝[view] (EST.Out.ok (ε := ε) a s)) (hw : WordAt view (p + 8) q) (hq : q < 2 ^ 64) :
-    q ⇝[view] a :=
+    (h : p ⇝[A; view] (EST.Out.ok (ε := ε) a s)) (hw : WordAt view (p + 8) q) (hq : q < 2 ^ 64) :
+    q ⇝[A; view] a :=
   h.ctor_field_of_word (fun _ => estOut_ok_boxed) (by decide) rfl hw hq
 
 /-- The thrown value of an `error` result: the word at `p + 8`
 (`lean_io_result_get_error`). For an `IO α` result, an `IO.Error`. -/
 theorem ValueAt.estOut_error_field {e : ε} {s : ST.Internal.Void σ}
-    (h : p ⇝[view] (EST.Out.error (α := α) e s)) :
-    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] e) :=
+    (h : p ⇝[A; view] (EST.Out.error (α := α) e s)) :
+    ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] e) :=
   h.ctor_field (fun _ => estOut_error_boxed) (by decide) rfl
 
 theorem ValueAt.estOut_error_field_of_word {e : ε} {s : ST.Internal.Void σ} {q : Nat}
-    (h : p ⇝[view] (EST.Out.error (α := α) e s)) (hw : WordAt view (p + 8) q)
-    (hq : q < 2 ^ 64) : q ⇝[view] e :=
+    (h : p ⇝[A; view] (EST.Out.error (α := α) e s)) (hw : WordAt view (p + 8) q)
+    (hq : q < 2 ^ 64) : q ⇝[A; view] e :=
   h.ctor_field_of_word (fun _ => estOut_error_boxed) (by decide) rfl hw hq
 
 /-- Tag byte 0 shows an `ok` result (`lean_io_result_is_ok`). -/
-theorem ValueAt.estOut_inv_ok {o : EST.Out ε σ α} (h : p ⇝[view] o)
+theorem ValueAt.estOut_inv_ok {o : EST.Out ε σ α} (h : p ⇝[A; view] o)
     (ht : view (p + Layout.offTag) = some 0) : ∃ a s, o = .ok a s := by
   cases o with
   | ok a s => exact ⟨a, s, rfl⟩
   | error e s => exact (h.ctor_tag_ne (fun _ => estOut_error_boxed) ht (by decide)).elim
 
 /-- Tag byte 1 shows an `error` result (`lean_io_result_is_error`). -/
-theorem ValueAt.estOut_inv_error {o : EST.Out ε σ α} (h : p ⇝[view] o)
+theorem ValueAt.estOut_inv_error {o : EST.Out ε σ α} (h : p ⇝[A; view] o)
     (ht : view (p + Layout.offTag) = some 1) : ∃ e s, o = .error e s := by
   cases o with
   | ok a s => exact (h.ctor_tag_ne (fun _ => estOut_ok_boxed) ht (by decide)).elim
@@ -162,9 +164,9 @@ theorem ValueAt.estOut_inv_error {o : EST.Out ε σ α} (h : p ⇝[view] o)
 `v`: a pointer `p`, its tag byte 1, and the word at `p + 8`, which is
 `ValueAt` the thrown value (for `IO`, the `IO.Error`). -/
 theorem EIOResult.error_reads {H : LeanHeap} {e : ε} {v : AbiVal}
-    (h : EIOResult H (.error e : Except ε α) v) (hV : ∀ p, v = .obj p → EncodesView H (· = p) view) :
+    (h : EIOResult H (.error e : Except ε α) v) (hV : ∀ p, v = .obj p → EncodesView A H (· = p) view) :
     ∃ p, v = .obj p ∧ view (p + Layout.offTag) = some 1 ∧
-      ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] e) := by
+      ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] e) := by
   obtain ⟨p, rfl, hr⟩ := h
   obtain ⟨s⟩ := (inferInstance : Nonempty (ST.Internal.Void IO.RealWorld))
   have hv := EIOResult.valueAt_error (α := α) ⟨p, rfl, hr⟩ (hV p rfl) s
@@ -173,9 +175,9 @@ theorem EIOResult.error_reads {H : LeanHeap} {e : ε} {v : AbiVal}
 /-- The reads of an `EIO` entry point's `ok` result: tag byte 0, and the
 word at `p + 8` `ValueAt` the returned value. -/
 theorem EIOResult.ok_reads {H : LeanHeap} {a : α} {v : AbiVal}
-    (h : EIOResult H (.ok a : Except ε α) v) (hV : ∀ p, v = .obj p → EncodesView H (· = p) view) :
+    (h : EIOResult H (.ok a : Except ε α) v) (hV : ∀ p, v = .obj p → EncodesView A H (· = p) view) :
     ∃ p, v = .obj p ∧ view (p + Layout.offTag) = some 0 ∧
-      ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[view] a) := by
+      ∃ q, WordAt view (p + 8) q ∧ q < 2 ^ 64 ∧ (q ⇝[A; view] a) := by
   obtain ⟨p, rfl, hr⟩ := h
   obtain ⟨s⟩ := (inferInstance : Nonempty (ST.Internal.Void IO.RealWorld))
   have hv := EIOResult.valueAt_ok (ε := ε) ⟨p, rfl, hr⟩ (hV p rfl) s
