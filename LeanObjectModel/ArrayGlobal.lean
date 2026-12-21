@@ -37,8 +37,9 @@ file restates the remaining milestone 4 domains that assume
   drop's worklist domain evaluated after the copy's increments
   (`DropPreGlobalAt` on the heap after them): an element another thread
   is acquiring, or one the copy's increment keeps alive, is no longer
-  one the drop can free: its count is touched (and checked) only if the
-  source is itself freed, and the drop does not follow its edges (an
+  one the drop can free: its count is touched (and checked) through the
+  source's slots only if the source is itself freed (one that is the
+  source itself is touched as the drop's root), and the drop does not follow its edges (an
   object it refers to is still checked if reached another way, as
   another element or through what the drop frees). `ensure_exclusive`'s domain is the scalar array's: at
   `m_rc == 1` only `StaleOnly` and the count's bytes, else the copy's
