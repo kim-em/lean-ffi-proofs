@@ -1055,7 +1055,7 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun h => by cases h) (by decide) (fun h => absurd (retained_only h) (by decide)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => ?_) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl⟩
@@ -1164,12 +1164,35 @@ theorem swap : EnvStep A Q hf cw cw sw sw' :=
       rw [cw_eq] at hy
       by_cases e : y = 0x80
       · subst e; exact ⟨box (-2), rfl, by decide⟩
-      · simp [e] at hy) (fun _ _ => rfl) (fun h => h) rfl rfl
+      · simp [e] at hy) (fun _ _ => rfl) (fun h => h) rfl rfl (.inl rfl)
 
 example : sw'.Inv ∧ sw'.held = sw.held ∧ cw 0x80 = 1 :=
   ⟨swap.inv ⟨globalCount_of_check (l := lw) (hl := hl) (by decide), fun _ h => by cases h⟩
       (.empty rfl rfl),
     funext fun y => Nat.add_sub_cancel (n := heldOf hl y) (m := cw y), by decide⟩
+
+/-! A regression test for a byte write with no change of the object (Codex,
+PR #103). A same-word write leaves the heap as it is, so neither of
+`OtherStep`'s rules on what a step changes (`access`, `notHeld`) sees it.
+Had it been free to change other bytes of the object's storage (one
+`ObjAt` ignores, at `0x10F` here), another thread could rewrite the bytes
+of an object only the call reaches. Every other premise of `write` holds
+for the same-pointer swap above with such bytes: they are within `g`'s
+storage, and `ObjAt` over the empty reader asks nothing. The byte premise
+(`s'.rd = s.rd ∨ b ≠ o.2`) rejects it. -/
+
+def rdX : ByteReader := fun x => if x = 0x10F then some 0 else none
+
+example : WritesOnly (fun _ => none) rdX 0x100 gv.extent ∧
+    ¬ (rdX = (fun _ => none) ∨ gv.2 ≠ gv.2) := by
+  have he : gv.extent = 16 := by decide
+  refine ⟨fun x hx => ?_, fun h => ?_⟩
+  · simp only [rdX]; split
+    · omega
+    · rfl
+  · rcases h with h | h
+    · have := congrFun h 0x10F; simp [rdX] at this
+    · exact h rfl
 
 end RefSet
 

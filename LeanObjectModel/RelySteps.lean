@@ -3579,7 +3579,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   storage (`WritesOnly` of its extent: the runtime stores one word into
   `m_value` or `m_closure`), and an object encoded before it is encoded
   after it with its new slots (each a word, as the stored pointer or
-  boxed scalar is); so the layout is kept (`EnvStep.laidOff`).
+  boxed scalar is); so the layout is kept (`EnvStep.laidOff`). It
+  writes no byte unless its slots change: a write of the same word
+  changes no byte, so a byte change is a change of the object, which
+  `OtherStep`'s rule on what a step changes then covers.
 - an allocator step (`AllocStep`): another thread's block allocation,
   its writes inside the blocks it owns, an adoption, a free of a block
   it owns. Its bytes keep the layout off what the references beside its
@@ -3648,7 +3651,7 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (isUnshared o.1.rc = false →
         ∀ y, 0 < c y → ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false) →
       WritesOnly s.rd s'.rd x o.extent → (ObjAt A s.rd x o → ObjAt A s'.rd x (o.1, b)) →
-      s'.raw = s.raw → s'.resv = s.resv → EnvStep A Q hf c p s s'
+      s'.raw = s.raw → s'.resv = s.resv → (s'.rd = s.rd ∨ b ≠ o.2) → EnvStep A Q hf c p s s'
   | del {c : Nat → Nat} {s s' : GState} : DelStep A c s s' → s'.raw = s.raw → s'.resv = s.resv →
       EnvStep A Q hf c (fun _ => 0) s s'
   | alloc {c p : Nat → Nat} {s s' : GState} : AllocStep A c p s s' → EnvStep A Q hf c p s s'
