@@ -1024,11 +1024,27 @@ and its exit are on main.
     after the increments, a drop's `DropLedgerOK` is asked only where it
     drops, and every object is at least a header long (true of every
     well-formed object, `Obj.extent_ge`) where a fresh block is
-    allocated. The ledger is the contracts': the temporary references a
-    big-number contract abstracts as balanced (`tempRun_balanced`) would
-    record a cancelling `skippedInc`/`skippedDrop` pair at a frozen
-    count with a tracked raw count, which these steps do not record (the contracts do not
-    expose those steps). Non-vacuity on the closure tests' runs
+    allocated. A big-number call's ledger is at the call's granularity
+    (`LeanObjectModel/BigTemp.lean`, trusted definitions): the
+    temporary references its primitives take to an argument, which at a
+    frozen tracked count record a `skippedInc` and a `skippedDrop` each
+    (`tempSkips`, as the RC steps record them: `incSkipped_frozen`,
+    `DropSkips.frozen`), are erased at the boundary, each open
+    `skippedInc` with its private reference and each completed pair
+    together; a shared result's `lean_inc` and its skips, and every
+    other entry, stay. The erasure is a projection sound at every state
+    of the call's window under the interference assumption for
+    big-number calls (`BigTempQuiet`: the argument stays frozen through
+    the temporaries' checks, the temporaries stay private, no marking
+    runs on it; not a consequence of `Discipline`, stated in
+    docs/TRUST.md): `GlobalInv` holds with the temporaries exactly when
+    it holds without them, and so do `Headroom`, every `DropLedgerOK`,
+    and `StaleOnly` of every other object (`BigTempQuiet.project`).
+    The regression (`tests/LeanObjectModelTests/BigTemp.lean`): after
+    another thread's checked drop commits the argument's count from
+    `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1` mid-call, an open
+    `skippedInc` makes `Headroom` reject pending drops the erased state
+    admits. Non-vacuity on the closure tests' runs
     (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
     run of a shared release (whose tracked fixed argument skips nothing,
     for any run), and
@@ -1093,7 +1109,10 @@ and its exit are on main.
       `GRun.valueAt` tied to the run's bytes (it is the reading
       thread's, given with `SafelyPublished`); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s);
+      `RelyRC.lean`'s); and `BigTempQuiet` (a big-number argument
+      frozen at the call's entry stays frozen, its temporaries private,
+      no marking on it, through the call) derived from the interference
+      rules rather than assumed;
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;

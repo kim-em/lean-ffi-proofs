@@ -53,13 +53,15 @@ together: that it is the caller's own is the interference rules'
 business), and a drop has `DropPreGlobal`'s ledger condition
 (`DropLedgerOK`), asked only on the path that drops.
 
-The ledger is the contracts' own. A big-number contract abstracts the
-temporary references the runtime's code takes and drops on its
-arguments into no count change (`TempSafe`, `tempRun_balanced` in
-`BigNum.lean`); at a frozen count with a tracked raw count such a pair
-would skip both, a `skippedInc` and a `skippedDrop` cancelling in the
-count, and those are not recorded here. Recording them needs contracts that expose the
-temporary steps.
+The ledger is at the call's granularity (`BigTemp.lean`): the
+temporary references the runtime's code takes and drops on an argument
+(`TempSafe`, `tempRun_balanced` in `BigNum.lean`), which at a frozen
+tracked count record a `skippedInc` and a `skippedDrop` each
+(`tempSkips`), are erased at the call's boundary, each open one with its
+private reference and each completed pair together; a shared result's
+`lean_inc` and its skips (`IncEachSkips`) stay. The erasure is sound at
+every state of the call's window under the interference assumption for
+big-number calls (`BigTempQuiet.project`).
 -/
 
 @[expose] public section
