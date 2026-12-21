@@ -295,30 +295,58 @@ theorem EntryOK.replace_scalar {F : CallFrame} {G : Nat → Prop} {l m : List Na
     · exact .inl (by dsimp only at hx; rw [he x]; omega)
     · exact .inr hx
 
+/-- An entry state depends on its arguments only through their
+references. -/
+theorem EntryOK.of_argRefs {F : CallFrame} {G : Nat → Prop} {args args' : List Nat} {V : AllocView}
+    {rd : ByteReader} (e : argRefs args = argRefs args') (h : EntryOK F G args V rd) :
+    EntryOK F G args' V rd := by
+  unfold EntryOK CallState.entry at *; rw [← e]; exact h
+
+/-- `Inhabited2` with a tagged-scalar first argument, fixed, is
+`Inhabited1` for the second. -/
+theorem CodeSpec.inhabited1_of_inhabited2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
+    {fixed : List Nat} {H : LeanHeap} {x : α} {a : Nat}
+    (h : spec.Inhabited2 (α := α) (β := β) fixed H) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
+    (ha' : a < addrSpace) : spec.Inhabited1 (α := β) (fixed ++ [a]) H := by
+  intro y hy ⟨bw, V, rd, F, hb, hbw, hent⟩
+  have e : argRefs [bw] = argRefs [a, bw] := by
+    have := argRefs_replace_scalar [] [bw] (aw := bw) ha.1
+    funext q; simp only [List.nil_append] at this
+    have h0 := this q
+    simp only [argRefs] at h0 ⊢
+    by_cases hq : IsScalar q
+    · simp [hq]
+    · have haq : a ≠ q := fun e => hq (e ▸ ha.1)
+      simp [hq, List.count_cons, haq]
+  obtain ⟨aw', bw', V', rd', F', -, hb', hw', hsh, hent'⟩ :=
+    h x y hx hy ⟨a, bw, V, rd, F, ha.2 _, hb, ha', hbw, hent.of_argRefs e⟩
+  have e1 : fixed ++ [aw', bw'] = fixed ++ aw' :: [bw'] := rfl
+  rw [e1] at hent'
+  have e2 : fixed ++ [a] ++ [bw'] = fixed ++ a :: [bw'] := by simp
+  refine ⟨bw', V', rd', _, hb', fun w hw => ?_, fun d ⟨c, hc, hd⟩ => ?_, e2 ▸ hent'.replace_scalar ha.1⟩
+  · rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_append.mp hw with hw | hw
+      · exact hw' w (List.mem_append_left _ hw)
+      · simp only [List.mem_singleton] at hw; subst hw; exact ha'
+    · simp only [List.mem_singleton] at hw; subst hw; exact hw' _ (by simp)
+  · rcases List.mem_append.mp hc with hc | hc
+    · exact hsh d ⟨c, hc, hd⟩
+    · simp only [List.mem_singleton] at hc; subst hc
+      exact absurd hd (Footprint.not_of_isScalar ha.1)
+
 /-- `Accepts2` with a tagged-scalar first argument, fixed, is `Accepts1`
 for the second, under the same capture invariant. -/
 theorem CodeSpec.accepts1_of_accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
     {fixed : List Nat} {Cap : LeanHeap → Prop} {x : α} {a : Nat}
     (h : spec.Accepts2 (α := α) (β := β) fixed Cap) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
     (ha' : a < addrSpace) : spec.Accepts1 (α := β) (fixed ++ [a]) Cap := by
-  refine ⟨fun c hc => ?_, fun y bw V rd F hy hb hw hcap hentry => ?_, fun y hy => ?_⟩
+  refine ⟨fun c hc => ?_, fun y bw V rd F hy hb hw hcap hentry => ?_⟩
   · rcases List.mem_append.mp hc with hc | hc
     · exact h.1 c hc
     · simp only [List.mem_singleton] at hc; subst hc; exact ha'
-  · have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
-    rw [e] at hw hentry ⊢
-    exact h.2.1 x y a bw V rd F hx hy (ha.2 _) hb hw hcap hentry
-  · obtain ⟨aw, bw, V, rd, F, -, hb, hw, hcap, hentry⟩ := h.2.2 x y hx hy
-    refine ⟨bw, V, rd, ⟨fun q => F.ext q + argRefs [aw] q, F.reserved⟩, hb, fun w hw' => ?_, hcap, ?_⟩
-    · rcases List.mem_append.mp hw' with hw' | hw'
-      · rcases List.mem_append.mp hw' with hw' | hw'
-        · exact hw w (List.mem_append_left _ hw')
-        · simp only [List.mem_singleton] at hw'; subst hw'; exact ha'
-      · simp only [List.mem_singleton] at hw'; subst hw'; exact hw _ (by simp)
-    · have e : fixed ++ [a] ++ [bw] = fixed ++ a :: [bw] := by simp
-      have e' : fixed ++ [aw, bw] = fixed ++ aw :: [bw] := rfl
-      rw [e]; rw [e'] at hentry
-      exact hentry.replace_scalar ha.1
+  have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
+  rw [e] at hw hentry ⊢
+  exact h.2 x y a bw V rd F hx hy (ha.2 _) hb hw hcap hentry
 
 /-- `Computes2` with a tagged-scalar first argument representing `x`,
 fixed, is `Computes1` for `g x`, under the same capture invariant. -/
@@ -352,7 +380,7 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     (hreach : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
       ∀ d, (∃ c ∈ fixed, Footprint V.heap c d) → ∃ o, V.heap d = some o ∧ o.WF)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : IsFun S V'.heap r (g x) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, hacc, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, hacc, hinh, hcomp⟩ := hf
   obtain ⟨hpos, hno⟩ := hst _ _ _ _ ho
   have hfa := (Apply.under_iff ho hp.not_isScalar (by simp) (by simp)).mp h
   obtain ⟨hrp, hrf, hdr', ho', ht⟩ := FixArgs.result ho hpos hself hfa
@@ -373,14 +401,16 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     rcases List.mem_append.mp hm with hm | hm
     · exact hfixr hm
     · simp only [List.mem_singleton] at hm; subst hm; exact hrp.not_isScalar ha.1
-  have hcapA : Cap (V.addObj r (fixArgsObj fn (fixed.length + 2) (fixed ++ [a]))).heap :=
-    hloc _ _ (fun d hd => by
-      obtain ⟨o, hdd, hwf⟩ := hreach _ _ _ _ ho d hd
-      simp [SameShape, AllocView.addObj, LeanHeap.set, hne d o hdd hwf]) hcap
   have hfA : (V.addObj r (fixArgsObj fn (fixed.length + 2) (fixed ++ [a]))).heap f =
       some (hdr, .closure fn (fixed.length + 2) fixed) := by
     simp [AllocView.addObj, LeanHeap.set, Ne.symm hrf, ho]
-  have hcap' : Cap V'.heap := by
+  -- every capture invariant survives the allocation and the release
+  have hkeep : ∀ C : LeanHeap → Prop, CapturesLocal fixed C → C V.heap → C V'.heap := by
+    intro Cap hloc hcap
+    have hcapA : Cap (V.addObj r (fixArgsObj fn (fixed.length + 2) (fixed ++ [a]))).heap :=
+      hloc _ _ (fun d hd => by
+        obtain ⟨o, hdd, hwf⟩ := hreach _ _ _ _ ho d hd
+        simp [SameShape, AllocView.addObj, LeanHeap.set, hne d o hdd hwf]) hcap
     rcases hno with hno | hsc
     · have hnoA : hdr.rc = 1 →
           NoRefsTo (V.addObj r (fixArgsObj fn (fixed.length + 2) (fixed ++ [a]))).heap f :=
@@ -398,8 +428,15 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     · exact hloc _ _ (fun d ⟨c, hc, hd⟩ => absurd hd (Footprint.not_of_isScalar (hsc c hc))) hcap
   have e : fixed.length + 2 = (fixed ++ [a]).length + 1 := by simp
   rw [e] at ho'
-  exact ⟨hrp, hdr', fn, fixed ++ [a], spec, Cap, ho', ht, hs, hra, hloc.append [a], hcap',
-    CodeSpec.accepts1_of_accepts2 hacc hx ha ha', CodeSpec.computes1_of_computes2 hcomp hx ha⟩
+  have hsh := hkeep _ (CapturesLocal.shapes fixed V.heap) fun _ _ => rfl
+  refine ⟨hrp, hdr', fn, fixed ++ [a], spec, Cap, ho', ht, hs, hra, hloc.append [a],
+    hkeep Cap hloc hcap, CodeSpec.accepts1_of_accepts2 hacc hx ha ha',
+    (CodeSpec.inhabited1_of_inhabited2 hinh hx ha ha').frame fun d ⟨c, hc, hd⟩ => ?_,
+    CodeSpec.computes1_of_computes2 hcomp hx ha⟩
+  rcases List.mem_append.mp hc with hc | hc
+  · exact hsh d ⟨c, hc, hd⟩
+  · simp only [List.mem_singleton] at hc; subst hc
+    exact absurd hd (Footprint.not_of_isScalar ha.1)
 
 /-- Under-application of a closure whose captures are tagged scalars, of
 any count, unless the release freed the new closure: `lean_apply_1(f,
@@ -412,7 +449,7 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     (hsc : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → ∀ c ∈ fixed, IsScalar c)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) (hlive : (V'.heap r).isSome) :
     IsFun S V'.heap r (g x) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, hacc, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, hacc, hinh, hcomp⟩ := hf
   have hsc := hsc _ _ _ _ ho
   have h := (Apply.under_iff ho hp.not_isScalar (by simp) (by simp)).mp h
   obtain ⟨hrp, -, himp⟩ := FixArgs.result_of_live ho h
@@ -425,7 +462,13 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     · simp only [List.mem_singleton] at hm; subst hm; exact hrp.not_isScalar ha.1
   exact ⟨hrp, hdr', fn, fixed ++ [a], spec, Cap, ho', ht, hs, hra, hloc.append [a],
     hloc _ _ (fun d ⟨c, hc, hd⟩ => absurd hd (Footprint.not_of_isScalar (hsc c hc))) hcap,
-    CodeSpec.accepts1_of_accepts2 hacc hx ha ha', CodeSpec.computes1_of_computes2 hcomp hx ha⟩
+    CodeSpec.accepts1_of_accepts2 hacc hx ha ha',
+    (CodeSpec.inhabited1_of_inhabited2 hinh hx ha ha').frame (fun d ⟨c, hc, hd⟩ => by
+      rcases List.mem_append.mp hc with hc | hc
+      · exact absurd hd (Footprint.not_of_isScalar (hsc c hc))
+      · simp only [List.mem_singleton] at hc; subst hc
+        exact absurd hd (Footprint.not_of_isScalar ha.1)),
+    CodeSpec.computes1_of_computes2 hcomp hx ha⟩
 
 /-! ## Tagged-scalar and erased arguments -/
 
@@ -473,7 +516,7 @@ theorem apply2_of_release {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRep
       ReleaseClosure f V rd V₁ rd₁ ∧
       ((∀ d, (∃ c ∈ fixed, Footprint V.heap c d) → SameShape V.heap V₁.heap d) →
         LeanRepr.boxed V'.heap (g x y) r) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, -, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, -, -, hcomp⟩ := hf
   obtain ⟨spec', hs', V₁, rd₁, hrel, -, hpost⟩ := Apply.exact ho hp.not_isScalar (by simp) h
   rw [hs] at hs'; cases hs'
   exact ⟨hdr, fn, fixed, V₁, rd₁, ho, hrel, fun hsh =>
@@ -490,7 +533,7 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
       (0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f)) ∨ ∀ c ∈ fixed, IsScalar c)
     (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) :
     LeanRepr.boxed V'.heap (g x y) r := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, -, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, -, -, hcomp⟩ := hf
   obtain ⟨spec', hs', V₁, rd₁, hrel, -, hpost⟩ := Apply.exact ho hp.not_isScalar (by simp) h
   rw [hs] at hs'; cases hs'
   exact hcomp x y a b V₁ rd₁ r V' rd' hx hy (ha.2 _) (hb.2 _)
@@ -513,7 +556,7 @@ def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : L
 
 theorem IsFun.computesAt {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs} {H : LeanHeap}
     {w : Nat} {g : α → β} (h : IsFun S H w g) : ComputesAt S H w g := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, ht, hs, hself, hloc, hcap, -, hc⟩ := h
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, ht, hs, hself, hloc, hcap, -, -, hc⟩ := h
   exact ⟨hp, hdr, fn, fixed, spec, Cap, ho, ht, hs, hself, hloc, hcap, hc⟩
 
 /-- The state from which an over-application calls a closure (when

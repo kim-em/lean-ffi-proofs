@@ -412,10 +412,10 @@ and its exit are on main.
       where no block is free), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap, and so is a closure capturing a heap
-      string (`fun () => s`). `Accepts1` also asks for an entry state
-      satisfying `EntryOK` and the capture invariant for every argument
-      in the domain (decision 46 c; the tests build them for `Nat`,
-      small and big, `Unit` and the captured string); `apply1_callPost` gives the rules'
+      string (`fun () => s`). `IsFun` also asks that an argument with an
+      entry state of its own have one alongside the actual captures
+      (`CodeSpec.Inhabited1`, decision 46 c; immediate with no captures,
+      built for the captured string in the tests); `apply1_callPost` gives the rules'
       outcome at an application, from an entry state (`EntryOK`) after
       the release, which `ApplyPre` does not yet supply, and in the
       geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
