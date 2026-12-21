@@ -28,7 +28,9 @@ ledger records transfers either way:
   as in `OwnsRef`: not its callers', nor borrowed ones) are among
   `held`, one of them to `a`; and the drop is in the deletion worklist's
   domain (object.cpp:317-353 at v4.38.0-rc1), each check made where the
-  worklist makes the access it guards:
+  worklist makes the access it guards (the whole-object encoding of
+  what it frees is conservative: a scalar array is freed by its
+  capacity, object.cpp:402-404, its payload not read):
   - where it can enqueue or free an object, one whose count it can
     exhaust (`DropExhausts`: a tracked count no greater than its
     references from objects whose counts the drop can exhaust and the

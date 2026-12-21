@@ -38,7 +38,9 @@ file restates the remaining milestone 4 domains that assume
   (`DropPreGlobalAt` on the heap after them): an element another thread
   is acquiring, or one the copy's increment keeps alive, is no longer
   one the drop can free: its count is touched (and checked) only if the
-  source is itself freed, and nothing it references is. `ensure_exclusive`'s domain is the scalar array's: at
+  source is itself freed, and the drop does not follow its edges (an
+  object it refers to is still checked if reached another way, as
+  another element or through what the drop frees). `ensure_exclusive`'s domain is the scalar array's: at
   `m_rc == 1` only `StaleOnly` and the count's bytes, else the copy's
   domain at its capacity.
 - **The exclusive path** (`m_rc == 1`): the elements move to the fresh
@@ -729,7 +731,8 @@ capacity. An assertion-enabled build reads `m_tag` too (`lean_to_array`'s
 `assert(lean_is_array(o))`, lean.h:781), for which `ObjAt` suffices
 (`ObjAt.arraySourceAt`; it also asks `m_cs_sz`, which no build reads
 here); another compiled target may load a
-wider span for the mark. -/
+wider span for the mark. The whole of `m_other` is asked, though
+`lean_array_is_marked_linear` tests only its top bit: conservative. -/
 def ArraySourceAt (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
   ObjAddrOK a o.extent ∧ o.WF ∧ BytesAt rd a (rcBytes o.1.rc) ∧
     rd (a + Layout.offOther) = some (UInt8.ofNat o.1.other) ∧ BodyAt rd a o
