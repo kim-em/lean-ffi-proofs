@@ -51,13 +51,16 @@ their primitives.
 - **Borrowed reads**: `lean_thunk_get` of a forced thunk and
   `lean_task_get` of a completed task change nothing
   (`ThunkGet.globalInv`, `TaskGet.globalInv`, `ThunkGetAny.globalInv_forced`).
+  The owned `ThunkGetOwn` (the read, then a `lean_inc` of the value) is
+  not here.
 
-The domains are stated over `GlobalInv` directly: the thread holds the
-references it gives up (`held`); no ledger entry is from the closure
-(`x.src ≠ some f`, as `CopyArrayPreGlobal` asks of the array), so its
-references are to live objects not being deleted; an exclusive closure's
-entries are `stale` edges (`StaleOnly`); a shared closure's fixed
-arguments have counts in `m_rc`'s range (`RcRange`), and the drop that
+The domains are stated over `GlobalInv` directly: the references given
+up are among those the threads hold (`held`, all threads' together); an
+exclusive closure's entries are `stale` edges (`StaleOnly`) and none is
+from it (`x.src ≠ some f`, as `CopyArrayPreGlobal` asks of the array),
+so its references are to live objects not being deleted; a shared
+closure's fixed arguments are allocated, not being deleted, at counts in
+`m_rc`'s range (`RcRange`), entries from it allowed, and the drop that
 ends the shared release has `DropPreGlobal`'s ledger condition
 (`DropLedgerOK`) on the heap after the increments. Running the
 closure's code, and the calls that compose these steps with it, are not

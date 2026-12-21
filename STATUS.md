@@ -936,8 +936,8 @@ and its exit are on main.
     different changes; and a write set with a duplicate, on which the
     run's change is not balanced
     (`tests/LeanObjectModelTests/RelyAccounting.lean`).
-  - The closure and big-number contracts that run no code, as whole
-    steps over the global invariant (`LeanObjectModel/ClosureGlobal.lean`,
+  - The closure and big-number contracts listed below, which run no
+    code, as whole steps over the global invariant (`LeanObjectModel/ClosureGlobal.lean`,
     `BigNumGlobal.lean`, theorems only, no new definition), each with
     the ledger its contract's own steps leave exact: the ledger after
     the step is the one before with the skips those primitives record
@@ -976,8 +976,8 @@ and its exit are on main.
     well-formed object, `Obj.extent_ge`) where a fresh block is
     allocated. The ledger is the contracts': the temporary references a
     big-number contract abstracts as balanced (`tempRun_balanced`) would
-    record a cancelling `skippedInc`/`skippedDrop` pair at a sticky or
-    frozen count, which these steps do not record (the contracts do not
+    record a cancelling `skippedInc`/`skippedDrop` pair at a frozen
+    count with a tracked raw count, which these steps do not record (the contracts do not
     expose those steps). Non-vacuity on the closure tests' runs
     (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
     run of a shared release (whose tracked fixed argument skips nothing,
@@ -985,8 +985,9 @@ and its exit are on main.
     `lean_big_int_to_nat` returning its argument
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). Not here: the
     calls that run a closure's code (`lean_apply_*`, thunk forcing) as
-    whole steps, which need the call rules' steps over `GlobalInv`, and
-    `DecEach` (a list of drops) as one step.
+    whole steps, which need the call rules' steps over `GlobalInv`;
+    `DecEach` (a list of drops) as one step; and the owned
+    `ThunkGetOwn` (the borrowed read, then a `lean_inc` of the value).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

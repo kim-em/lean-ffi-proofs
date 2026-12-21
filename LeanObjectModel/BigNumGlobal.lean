@@ -56,9 +56,9 @@ business), and a drop has `DropPreGlobal`'s ledger condition
 The ledger is the contracts' own. A big-number contract abstracts the
 temporary references the runtime's code takes and drops on its
 arguments into no count change (`TempSafe`, `tempRun_balanced` in
-`BigNum.lean`); at a sticky or frozen count such a pair would skip, a
-`skippedInc` and a `skippedDrop` cancelling in the count, and those are
-not recorded here. Recording them needs contracts that expose the
+`BigNum.lean`); at a frozen count with a tracked raw count such a pair
+would skip both, a `skippedInc` and a `skippedDrop` cancelling in the
+count, and those are not recorded here. Recording them needs contracts that expose the
 temporary steps.
 -/
 
@@ -431,13 +431,19 @@ theorem NatShiftr.globalInv {a1 a2 n1 n2 : Nat} (h : GlobalInv V held L D)
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D :=
   NatResult.globalInv h hext (natShiftr_result h1 h2 hn)
 
-/-- `lean_nat_pow`, on its domain (`PowOK`: an exponent too large for
-the big path only with a base of 0 or 1, returned as it is). -/
+/-- `lean_nat_pow`: an exponent too large for the big path only with a
+base of 0 or 1 (`PowOK`'s second half), returned as it is. -/
 theorem NatPow.globalInv {a1 a2 n1 n2 : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (h1 : IsNat V.heap a1 n1)
-    (h2 : IsNat V.heap a2 n2) (hok : PowOK n1 n2) (hn : NatPow E a1 a2 V rd (.ok (r, V', rd'))) :
-    GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D :=
-  NatResult.globalInv h hext (natPow_result h1 h2 hok hn)
+    (h2 : IsNat V.heap a2 n2) (hok : uintMax < n2 → n1 ≤ 1)
+    (hn : NatPow E a1 a2 V rd (.ok (r, V', rd'))) :
+    GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D := by
+  by_cases hle : n2 ≤ uintMax
+  · obtain ⟨m1, m2, e1, e2, hr⟩ := hn
+    rw [← h2.unique e2] at hr
+    simp only [hle, ite_true] at hr
+    exact NatResult.globalInv h hext hr
+  · exact NatResult.globalInv h hext (natPow_result h1 h2 ⟨fun h' => absurd h' hle, hok⟩ hn)
 
 /-- `lean_nat_gcd`: a result that may be either argument (the one
 returned then not being deleted, at a count in `m_rc`'s range), with its
@@ -495,13 +501,19 @@ theorem IntDivExact.globalInv {a1 a2 : Nat} {i1 i2 : Int} (h : GlobalInv V held 
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D :=
   IntResult.globalInv h hext (intDivExact_result h1 h2 hn)
 
-/-- `lean_nat_pow_mod`, on its domain (`PowOK` for a zero modulus). -/
+/-- `lean_nat_pow_mod`: for a zero modulus `lean_nat_pow`'s condition. -/
 theorem NatPowMod.globalInv {a1 a2 a3 n1 n2 n3 : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (h1 : IsNat V.heap a1 n1)
-    (h2 : IsNat V.heap a2 n2) (h3 : IsNat V.heap a3 n3) (hok : n3 = 0 → PowOK n1 n2)
+    (h2 : IsNat V.heap a2 n2) (h3 : IsNat V.heap a3 n3) (hok : n3 = 0 → uintMax < n2 → n1 ≤ 1)
     (hn : NatPowMod E a1 a2 a3 V rd (.ok (r, V', rd'))) :
-    GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D :=
-  NatResult.globalInv h hext (natPowMod_result h1 h2 h3 hok hn)
+    GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D := by
+  obtain ⟨m1, m2, m3, e1, e2, e3, hr⟩ := hn
+  rw [← h3.unique e3] at hr
+  split at hr
+  · next h0 => exact NatPow.globalInv h hext h1 h2 (hok h0) hr
+  · split at hr
+    · exact NatResult.globalInv (E := E) (n := 0) h hext (NatResult.of_box_eq (by decide) hr)
+    · exact NatResult.globalInv h hext hr
 
 theorem BigSizeTToInt.globalInv {n : UInt64} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
