@@ -782,10 +782,13 @@ theorem DropPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV 
 /-! ### From the footprint alone
 
 The statements above assume a consistent view of the whole heap
-(`AllocView.WF`). The ones below assume only what `p ⇝[rd] x` says,
-through a heap `H` of the reading thread that agrees with the drop's
-heap on what `p` reaches: the footprints of the objects reached from `p`
-are in the bytes, and some reader encodes `H` (`EncodesView`). The drop's
+(`AllocView.WF`). The ones below assume what `p ⇝[rd] x` says, through
+a heap `H` of the reading thread: the footprints of the objects `p`
+reaches through stable edges (`LeanHeap.Reaches`) are in the bytes, and
+some reader encodes `H` (`EncodesView`); and that `H` has the drop's
+heap's shape (`SameShape`) on every object `p` reaches through any
+reference (`Reachable`, which also follows a thunk's closure or a task's
+fields, whose bytes the view does not ask). The drop's
 heap itself need be neither encoded nor closed (another thread's
 `stale` edge may have outlived its target). The separation of what the
 drop writes from the objects the value reaches comes from the drop's
