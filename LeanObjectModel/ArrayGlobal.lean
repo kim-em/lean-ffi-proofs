@@ -898,8 +898,9 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
   exact ⟨hrnone, har, hH₂, L₃, hL₃', h₂⟩
 
 /-- On the shared path, nothing the drop of `a` can exhaust after the
-increments refers to an address without an object, nor is any element
-of `a` one: the domain has each of their counts readable
+increments refers to `r`, an address without an object, nor is any of
+`a`'s references (its elements that are not tagged scalars) `r`: the
+domain has each of their counts readable at an object
 (`DropCountWords`, `CountWordAt`). -/
 theorem CopyArrayPreGlobal.shared_fresh {hdr : ObjHdr} {cap : Nat} {elems : List Nat}
     (h : CopyArrayPreGlobal held own L D a expand V rd)
@@ -1357,10 +1358,15 @@ count word, apart from every other object (`IncCountApart`), and the
 drop writes nothing of what survives it past its count word
 (`DropPreGlobal.agree_body`). As
 `CopyArrayPreGlobal.copy`, every object is at least a header long with
-its count in `m_rc`'s range; both statements assume these, and nothing
-of what `a` reaches (the argument's `Array` is read through a heap that
-encodes it, so is closed, with the same shape on what the argument
-reaches, so what it reaches has no edge to the fresh address there). -/
+its count in `m_rc`'s range; the call's premises ask nothing of what
+`a` reaches. The statement about the argument's `Array` keeps its own
+premises, which are stronger: it is read through a heap that encodes it,
+so is closed, with the same shape on what the argument reaches, so that
+the argument reaches no edge to an address without an object, and no
+`stale` source is reachable from it. A run whose source reaches a
+`stale` edge to an address without an object (the copy possibly placed
+there) has the whole-step facts and the statement about other values,
+not the one about the argument's `Array`. -/
 theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
