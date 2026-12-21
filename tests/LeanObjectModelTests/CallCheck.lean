@@ -43,10 +43,16 @@ namespace CallCheck
 
 open LeanObjectModel
 
-/-- The address profile the replay runs at: the host's (x86-64,
-four-level paging), which both adapters use, as `closurecheck` checks
-the compiled closures' traces at it. -/
-abbrev A : AddrProfile := .x86_64_4level
+/-- The address profile the checks of dumped bytes run at: the host's.
+The dumps (`fixturecheck`, `contractcheck`, `closurecheck`) are of the
+pinned runtime running on the machine the checks run on, a 64-bit Linux
+host (`README.md`, *Prerequisites*): x86-64 with four-level paging (the
+profile both adapters use), or AArch64 with 48-bit virtual addresses,
+whose user mappings reach `2 ^ 48`, past x86-64's `2 ^ 47`. It is chosen
+by the target Lean was built for, so it is not a constant the theorems
+here can compute with; they hold at any profile. -/
+def A : AddrProfile :=
+  if System.Platform.target.startsWith "aarch64" then .aarch64_va48 else .x86_64_4level
 
 /-! ## States -/
 

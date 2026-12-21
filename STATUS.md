@@ -905,7 +905,9 @@ and its exit are on main.
   callee's legality, so they do not. Wraparound: no range within a profile wraps
   (`top ≤ 2 ^ 64`). Non-canonical addresses and LAM: the adapter's
   deployment premises, not stated over the model. Both adapters use
-  `x86_64_4level`; the fixtures run at it. Open (step 2 of
+  `x86_64_4level`. The fixture, contract and closure checks of dumped
+  bytes run at the host's profile (`CallCheck.A`): `x86_64_4level` on
+  x86-64, `aarch64_va48` on AArch64. Open (step 2 of
   `docs/design/address-profile.md` left for follow-ups): a free-only
   reservation in the call rules (`CallState.resv`, `reserve` and
   `freeReserved` steps, `CallInv`'s and `CallPost`'s clauses for it);

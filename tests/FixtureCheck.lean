@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.DeriveTypes
+import LeanObjectModelTests.CallCheck
 
 /-!
 # The fixture check (PLAN.md, *Testing*)
@@ -30,9 +31,8 @@ trusted definitions' decision procedures:
 
 open LeanObjectModel
 
-/-- The address profile these checks run at: the host's (x86-64, four-level
-paging), which both adapters use. -/
-private abbrev A : AddrProfile := .x86_64_4level
+/-- The address profile these checks run at: the host's (`CallCheck.A`). -/
+private abbrev A : AddrProfile := CallCheck.A
 
 /-! Values of the derived types (`LeanObjectModelTests.DeriveTypes`), as
 `fixtures/Values.lean` builds them at `n = 5`, and for each, the values

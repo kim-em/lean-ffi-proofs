@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.RCChecks
+import LeanObjectModelTests.CallCheck
 
 /-!
 # The contract check (PLAN.md, *Testing*)
@@ -37,9 +38,8 @@ and `lean_task_get` of a completed task against `ThunkGet` and
 
 open LeanObjectModel RCChecks
 
-/-- The address profile these checks run at: the host's (x86-64, four-level
-paging), which both adapters use. -/
-private abbrev A : AddrProfile := .x86_64_4level
+/-- The address profile these checks run at: the host's (`CallCheck.A`). -/
+private abbrev A : AddrProfile := CallCheck.A
 
 def hexVal (s : String) : Option Nat :=
   if s.isEmpty then none else

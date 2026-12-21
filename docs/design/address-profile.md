@@ -7,7 +7,10 @@ default argument, so the library is explicit in `A` everywhere and
 *Migration* item 2 below is dropped). Implemented: the profile, the
 signature changes of the table below but the `CallState.resv` rows,
 `RangeOK` through every grant and standalone span, `WF A` kept by every
-contract and call step, #68's `userMax` replaced by the profile's `top`
+contract and call step but application and thunk forcing (`Apply*`,
+`ThunkForce`, `ThunkGetAny`, `ThunkGetOwn`: they accept the callee's
+post, which nothing yet requires to be legal, so a callee's reader may
+hold a byte at `A.top`), #68's `userMax` replaced by the profile's `top`
 (`oomMax A`, `CallStep.alloc`, `AllocView.Room A`), and the tests listed
 at the end. Not yet: the free-only reservation in the call rules
 (`CallState.resv`, the `reserve` and `freeReserved` steps, and their
@@ -26,7 +29,7 @@ definition says that the reader's coordinates are free of aliases. A flat
 projection of AArch64 memory under Top Byte Ignore, or of x86-64 memory
 under `LAM_U48`, therefore satisfies `AllocView.WF` with an object at `8` and
 its alias at `8 + 2 ^ 56`. `Inc 8` then allows no return the hardware
-can produce (`tests/LeanObjectModelTests/Untagged.lean`,
+can produce (`tests/LeanObjectModelTests/AddressProfile.lean`,
 `inc_rejects_tbi`). Wraparound is ruled out for objects and blocks by
 `ObjAddrOK`, but not for `Scratch`, which only `E.Fresh` bounds. A
 separate gap, not a wraparound one, was that the zero-size `mi_malloc`
@@ -190,7 +193,9 @@ and `ObjAddrOK A` for every object, pending block and allocator block.
   - the copies (`CopySarray`, `CopyString`, `CopyExpandArray`, `IncEach`:
     a granted range, then the other effects);
   - the big-number contracts (`ScratchOnly` through `E.Fresh`);
-  - the closure contracts (`Apply*`, `FixArgs`, `FreeRetired`).
+  - the closure contracts (`FixArgs`, `FreeRetired`), and `Apply*` and
+    thunk forcing only once they take the callee's legality (*Status*:
+    not yet; today they accept any post of the callee's spec).
 
   The existing `AllocView.WF.*` theorems (RuntimeFacts.lean and others)
   become these, generalised over `A`.
