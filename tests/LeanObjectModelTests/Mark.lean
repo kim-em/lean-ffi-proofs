@@ -263,10 +263,10 @@ def lw : List (Nat × Obj) :=
 
 def W : AllocView := .ofHeap (.ofList lw)
 
-theorem wfW : ∃ rd, W.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := lw) (by decide)).mpr (by decide)
+theorem wfW : ∃ rd, W.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := lw) (by decide) (by decide)
   exact ⟨rd, h, List.nodup_nil, by simp [W, AllocView.ofHeap], by simp [W, AllocView.ofHeap],
-    by simp [W, AllocView.ofHeap]⟩
+    by simp [W, AllocView.ofHeap], hW⟩
 
 theorem markSetW : MarkSet isUnshared W.heap 0x100
     (markClosure isUnshared W.heap 3 (markStart isUnshared W.heap 0x100)) :=
@@ -285,7 +285,7 @@ example : (markWalkExec isUnshared markMtRc 40 (.start W.heap 0x100)).map (·.re
 
 /-- On `W`, in the domain, `lean_mark_mt` may abort, and may return, as
 may `lean_mark_persistent`. -/
-example : ∃ rd, W.WF rd ∧ MarkMtPre 0x100 W ∧ MarkMt 0x100 W rd .abort ∧
+example : ∃ rd, W.WF A rd ∧ MarkMtPre 0x100 W ∧ MarkMt 0x100 W rd .abort ∧
     (∃ V' rd', MarkMt 0x100 W rd (.ok (V', rd'))) ∧ MarkPersistent 0x100 W rd .abort := by
   obtain ⟨rd, hV⟩ := wfW
   obtain ⟨rd', hw⟩ := markWrites_exists W rd markMtRc
@@ -340,16 +340,16 @@ theorem markSetR {rc : Int} (hu : isUnshared rc = true) :
 with the corrections `markResetLedger` gives, and the break without
 them. -/
 theorem resetCase {rc : Int} {hl : List (Nat × Nat)} (hu : isUnshared rc = true)
-    (hr : markMtResets rc = true) (hok : HeapListOK (lr rc)) (hG : Check (lr rc) hl [] [])
+    (hr : markMtResets rc = true) (hok : HeapListOK A (lr rc)) (hG : Check (lr rc) hl [] [])
     (hH : HeadroomCheck (lr rc) [] [])
     (hgap : ((0x70000000 : Int) = edgesFrom (Vr rc).heap [0x100] 0x100 + heldOf hl 0x100) → False) :
-    ∃ rd V' rd', (Vr rc).WF rd ∧ MarkMtPre 0x100 (Vr rc) ∧ MarkMt 0x100 (Vr rc) rd (.ok (V', rd')) ∧
+    ∃ rd V' rd', (Vr rc).WF A rd ∧ MarkMtPre 0x100 (Vr rc) ∧ MarkMt 0x100 (Vr rc) rd (.ok (V', rd')) ∧
       GlobalInv V' (heldOf hl) (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] ∧
       Headroom V'.heap (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] ∧
       ¬ GlobalCount V'.heap (heldOf hl) [] [] := by
-  obtain ⟨rd, hE⟩ := (encodes_ofList_exists (l := lr rc) (by simp [lr])).mpr hok
-  have hV : (Vr rc).WF rd := ⟨hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap],
-    by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap]⟩
+  obtain ⟨rd, hE, hW⟩ := HeapListOK.encodes_within (l := lr rc) (by simp [lr]) hok
+  have hV : (Vr rc).WF A rd := ⟨hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap],
+    by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap], hW⟩
   have hM := markSetR hu
   obtain ⟨rd', hw⟩ := markWrites_exists (Vr rc) rd markMtRc (M := [0x100]) (by decide)
   have hm : MarkMt 0x100 (Vr rc) rd (.ok (_, rd')) := ⟨_, hM, hw⟩

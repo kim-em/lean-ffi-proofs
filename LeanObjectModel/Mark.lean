@@ -1130,7 +1130,7 @@ theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     {S : List Nat} (hS : Support V.heap S)
     (hm : MarkMt w V rd (.ok (V', rd'))) :
     ∃ M, MarkSet isUnshared V.heap w M ∧
-      GlobalInv V' held (L ++ markResetLedger V.heap S held L M) D ∧ V'.WF rd' ∧
+      GlobalInv V' held (L ++ markResetLedger V.heap S held L M) D ∧ V'.WF A rd' ∧
       ∀ c ∈ M, ∀ o', V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
   have hwf := MarkMt.wf hV hm
@@ -1164,7 +1164,7 @@ theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
 count it marks single-threaded and negating above the sticky band. The
 ledger is unchanged. -/
 theorem GlobalInv.markMt_inBand {held : Nat → Nat} {L : List InFlight} {D : List Nat}
-    (h : GlobalInv V held L D) (hV : V.WF rd)
+    (h : GlobalInv V held L D) (hV : V.WF A rd)
     (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
     (hdom : ∀ M, MarkSet isUnshared V.heap w M → ∀ c ∈ M, ∀ o, V.heap c = some o →
       0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc)
