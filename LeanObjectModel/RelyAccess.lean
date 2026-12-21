@@ -27,14 +27,25 @@ object behind it is read but not owned
 global invariant and of the discipline). Physical reach is owning reach
 when every physical edge from what it reaches is owning
 (`Reachable.ownedReach`); `CallState.Reads.callAccessible` is the
-bridge, for a call state over the run state's heap whose roots are the
-call's or its caller's references or persistent objects. That condition
-is a hypothesis: neither the global invariant nor the discipline gives
-it. `GlobalInv` allows a `stale` edge from any object (`stale_le` only
-bounds the entries by the slots), the discipline constrains only the
-caller's protected objects, and the runtime's rule that a `stale` edge
-lives only in an object its thread holds exclusively, in one being
-deleted or in a source being freed is not part of either.
+bridge, for a call state over the run state's heap. It has two
+premises. The roots' (`hroots`): every reference the call state holds,
+and every declared global (`G`), is the call's or its caller's
+(`0 < mine + hf`) or persistent; a global another thread holds at a
+tracked count is read but not reached (the tests' `GlobalRoot`). The
+edges': every physical edge from what the call reads is owning. That
+one is a hypothesis: neither the global invariant nor the discipline
+gives it (`GlobalInv` allows a `stale` edge from any object, `stale_le`
+only bounding the entries by the slots; the discipline constrains only
+the caller's protected objects), and nor does the call's legality: a
+call state has no ledger, and a legal run (`LegalRun`, one `retain`)
+reads through an all-`stale` edge of a state of the invariant and the
+discipline (the tests' `legal_stale_read`). It follows from where the
+runtime's `stale` edges live: when no `stale` entry's source is
+`CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
+which holds of a source being deleted and not persistent, or held
+exclusively by another thread, a source being freed among them
+(`CallAccessible.not_of_staleSource`). That every source is one of these
+is the runtime's discipline, not stated in `GlobalInv` or `Discipline`.
 
 **Other threads and the write set.** `TRun.balanced` asks each other
 thread's step to keep the bodies and the `stale` entries at the write
@@ -99,8 +110,11 @@ state `cs` over the run state's heap whose roots (a reference it holds,
 or a declared global, `G`) the call or its caller holds, or are
 persistent, when every physical edge from what the call reads is owning
 (`hedge`; `CallState.Reads.callAccessible_of_noStale` for no `stale`
-entry from what it reads). That condition is not derived: `GlobalInv`
-and `Discipline` admit a `stale` edge from an object the call reads
+entry from what it reads, `CallState.Reads.callAccessible_of_staleSources`
+for no `stale` source the call reaches). Both premises are needed:
+without `hroots` a global another thread holds is read and not reached;
+the edge condition is not derived, `GlobalInv`, `Discipline` and a legal
+run all admitting a `stale` edge from an object the call reads
 (`tests/LeanObjectModelTests/RelyAccess.lean`). -/
 theorem CallState.Reads.callAccessible {G : Nat → Prop} {cs : CallState} {hf : Nat → Nat}
     {s : RunState} (hH : cs.view.heap = s.g.V.heap)
@@ -122,6 +136,65 @@ theorem CallState.Reads.callAccessible_of_noStale {G : Nat → Prop} {cs : CallS
     {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x :=
   h.callAccessible hH hroots fun y _ x hy _ hm => by
     rw [hns y hy x]; exact List.count_pos_iff.mpr hm
+
+/-- An unreferenced object (no thread holds it, beyond `held'`, and each
+edge to it is `stale`) that is not persistent is beyond the call's reach,
+when the call and its caller hold none of it beyond `held'`. -/
+theorem CallAccessible.not_of_unreferenced {hf held' : Nat → Nat} {s : RunState} {y : Nat}
+    (hU : Unreferenced s.g.V.heap held' s.g.L y) (hroot : s.mine y + hf y ≤ held' y)
+    (hnp : ∀ o, s.g.V.heap y = some o → o.1.rc ≠ 0) : ¬ CallAccessible hf s y := by
+  intro h
+  cases h with
+  | root hr =>
+    rcases hr with hr | ⟨o, ho, h0⟩
+    · have := hU.1; omega
+    · exact hnp o ho h0
+  | edge _ hy hlt _ => rw [hU.2.2 _ _ hy] at hlt; exact Nat.lt_irrefl _ hlt
+
+/-- **Where `stale` edges live, beyond the call's reach.** An object
+being deleted that is not persistent, or one another thread holds
+exclusively (`GlobalExclusive` for references `own` beside the call's
+and its caller's), is not `CallAccessible`, under the global invariant
+and the references partitioned by thread. These are the runtime's
+sources of `stale` edges, a source being freed among the exclusive
+ones. -/
+theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hinv : s.g.Inv)
+    (hge : ∀ q, s.mine q + hf q ≤ s.g.held q) {y : Nat}
+    (h : (y ∈ s.g.D ∧ ∀ o, s.g.V.heap y = some o → o.1.rc ≠ 0) ∨
+      ∃ own : Nat → Nat, (∀ q, s.mine q + hf q + own q ≤ s.g.held q) ∧
+        GlobalExclusive s.g.V.heap s.g.held own s.g.L y) :
+    ¬ CallAccessible hf s y := by
+  rcases h with ⟨hy, hnp⟩ | ⟨own, hown, ⟨oy, hoy, hrc⟩, h1, -, hU⟩
+  · exact CallAccessible.not_of_unreferenced (hinv.1.unref (.inl hy)) (hge y) hnp
+  · refine CallAccessible.not_of_unreferenced hU ?_ fun o ho => by
+      rw [hoy] at ho; cases ho; omega
+    have := hown y; simp only [single_self]; omega
+
+/-- **The bridge from the sources of `stale` edges.** When no object the
+call reaches is the source of a `stale` entry (as when every source is
+one `CallAccessible.not_of_staleSource` excludes: being deleted, or
+another thread's exclusive object), every physical edge the call reads
+is owning, and the call rules' reads are `CallAccessible`, given the
+roots' premise `hroots` (each reference the call state holds, and each
+declared global, is the call's or its caller's, or persistent). The
+call rules alone do not give this: a call state has no ledger, and a
+legal run reads through an all-`stale` edge of a state that has one
+(`tests/LeanObjectModelTests/RelyAccess.lean`). -/
+theorem CallState.Reads.callAccessible_of_staleSources {G : Nat → Prop} {cs : CallState}
+    {hf : Nat → Nat} {s : RunState} (hH : cs.view.heap = s.g.V.heap)
+    (hroots : ∀ q, 0 < cs.held q ∨ G q →
+      0 < s.mine q + hf q ∨ ∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0)
+    (hsrc : ∀ y x, 0 < s.g.L.count (.stale y x) → ¬ CallAccessible hf s y)
+    {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x := by
+  unfold CallState.Reads at h
+  rw [hH] at h
+  induction h with
+  | root hr => exact .root (hroots _ hr)
+  | @edge y z o _ hy hm ih =>
+    refine .edge ih hy ?_ trivial
+    rcases Nat.eq_zero_or_pos (s.g.L.count (.stale y z)) with h0 | h0
+    · rw [h0]; exact List.count_pos_iff.mpr hm
+    · exact absurd ih (hsrc y z h0)
 
 /-- Conversely, what the call reaches it reads, for a call state over
 the run state's heap whose roots include the call's and its caller's

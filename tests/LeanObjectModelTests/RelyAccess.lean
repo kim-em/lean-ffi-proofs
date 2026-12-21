@@ -29,7 +29,10 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
 - the protected corollary on `RelySteps`' tests' run (another thread's
   drop of `P`, then the call's increment of the protected box), on the
   write set `[box]`, with nothing asked of the other thread's step: the
-  box's accumulated change `+1`.
+  box's accumulated change `+1`;
+- the bridge's premises: a legal run (one `retain`) reading through the
+  stale-only path, and a declared global another thread holds, read and
+  not reached.
 -/
 
 namespace LeanObjectModelTests.RelyAccess
@@ -258,7 +261,77 @@ example (rd : ByteReader) :
   show List.count (InFlight.stale 0x600 0x800) L < List.count 0x800 C.2.refs → False
   decide
 
+/-! ### A legal call reads through the `stale` edge
+
+The call rules' step relation has no ledger, so legality does not
+exclude the read: from the call state over this heap, `lean_inc_ref` of
+the leaf is a legal `retain` (`CallStep.retain`, the leaf in `Reads`),
+and a legal run, though the leaf is not `CallAccessible` and the state
+is one of the global invariant and the discipline. What excludes it is
+where `stale` edges live (`CallAccessible.not_of_staleSource`), and here
+the source `C` is the call's own. -/
+
+/-- The bytes after the leaf's count moves to `2`. -/
+def bump (rd : ByteReader) : ByteReader := fun x =>
+  if 0x800 ≤ x ∧ x < 0x804 then (rcBytes (incRefN leaf.1.rc 1))[x - 0x800]? else rd x
+
+/-- The view after the increment. -/
+def Vb : AllocView := { V with heap := V.heap.setRc 0x800 (incRefN leaf.1.rc 1) }
+
+theorem incLeaf (rd : ByteReader) : IncRefN 0x800 1 V rd (.ok (Vb, bump rd)) := by
+  refine ⟨leaf, rfl, rfl, fun x hx => ?_, fun i hi => ?_⟩
+  · simp only [bump]; split
+    · omega
+    · rfl
+  · have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+    simp only [bump, show 0x800 ≤ 0x800 + i ∧ 0x800 + i < 0x804 by omega, and_self, ↓reduceIte,
+      Nat.add_sub_cancel_left]
+    exact List.getElem?_eq_getElem hi
+
+/-- **A legal run through the `stale` edge**: the call's `retain` of the
+leaf, one legal step, which reads it through `C`'s all-`stale` edge. -/
+theorem legal_stale_read (rd : ByteReader) :
+    LegalRun (A := A) (.anyRoom A) (fun _ => False) (cs rd)
+      [⟨Vb, bump rd, fun q => own q + if q = 0x800 then 1 else 0, [], []⟩]
+      ⟨Vb, bump rd, fun q => own q + if q = 0x800 then 1 else 0, [], []⟩ ∧
+    ¬ CallAccessible (fun _ => 0) (sS rd) 0x800 ∧ Discipline (fun _ => False) (fun _ => 0) (sS rd) :=
+  ⟨.step (.retain (leaf_read rd) (by decide) (incLeaf rd)) (.refl _),
+    (leaf_not_reached rd).2, disciplineS rd⟩
+
 end StalePath
+
+/-! ## The bridge's root premise
+
+A declared global another thread holds, at a tracked count, with no
+edges: read by the call rules (a root, `G`), not `CallAccessible`. The
+bridge needs each global held by the call or its caller, or persistent
+(`hroots`). -/
+
+namespace GlobalRoot
+
+open LeanObjectModelTests.RelyAccounting.Stale (leaf)
+
+def Vg : AllocView := ⟨.ofList [(0x800, leaf)], [], [(0x800, 8)]⟩
+
+def sg (rd : ByteReader) : RunState := ⟨⟨Vg, rd, heldOf [(0x800, 1)], [], []⟩, fun _ => 0⟩
+
+def csg (rd : ByteReader) : CallState := ⟨Vg, rd, fun _ => 0, [], []⟩
+
+theorem global_read (rd : ByteReader) : (csg rd).Reads (· = 0x800) 0x800 := .root (.inr rfl)
+
+theorem global_not_reached (rd : ByteReader) : ¬ CallAccessible (fun _ => 0) (sg rd) 0x800 := by
+  intro h
+  cases h with
+  | root hr =>
+    rcases hr with hr | ⟨o, ho, h0⟩
+    · simp [sg] at hr
+    · cases ho; exact absurd h0 (by decide)
+  | @edge y _ o _ hy hlt _ =>
+    by_cases e : y = 0x800
+    · subst e; cases hy; simp [sg, leaf, ObjBody.refs, ObjBody.fields] at hlt
+    · simp [sg, Vg, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at hy
+
+end GlobalRoot
 
 /-! ## The protected corollary, with another thread's step -/
 

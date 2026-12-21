@@ -899,11 +899,18 @@ and its exit are on main.
     increment needs a premise, that the call reaches its operand
     (`OwnPrimStep`, `GRun.callPrim`; `GRun.dropCall` and
     `GRun.copySarrayCall` have no access premise). The call rules'
-    physical reads (`CallState.Reads`) are `CallAccessible` when every
-    physical edge from what the call reads is owning
-    (`CallState.Reads.callAccessible`, `RelyAccess.lean`), a
-    hypothesis: `GlobalInv` and the discipline allow a `stale` edge from
-    an object the call reads. Runs with a pending task are excluded: its null
+    physical reads (`CallState.Reads`) are `CallAccessible` under two
+    premises (`CallState.Reads.callAccessible`, `RelyAccess.lean`): the
+    call state's references and its declared globals are the call's
+    or its caller's, or persistent (`hroots`: a global another thread
+    holds at a tracked count is read and not reached); and every
+    physical edge from what the call reads is owning, a hypothesis:
+    `GlobalInv`, the discipline and the call's legality (a call state
+    has no ledger; a legal one-`retain` run reads through an
+    all-`stale` edge) all allow one. It follows when no `stale` entry's
+    source is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
+    as for a source being deleted or held exclusively by another thread
+    (`CallAccessible.not_of_staleSource`). Runs with a pending task are excluded: its null
     result is not represented under `GlobalInv`, and task completion
     and the scheduler's access to tasks are not steps. A call's run
     (`GRun`) keeps the discipline and the invariant, gives the held
@@ -960,6 +967,8 @@ and its exit are on main.
     an increment whose operand the call reaches only through an owning
     edge, a stale-only path read by the call rules and not
     `CallAccessible` in a state of the invariant and the discipline,
+    through which a legal run (`LegalRun`, a `retain`) reads, a
+    global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
     nothing asked of it (`tests/LeanObjectModelTests/RelyAccess.lean`).
   - The closure and big-number contracts listed below, which run no
@@ -1055,8 +1064,9 @@ and its exit are on main.
       `TRun.balanced_protected`); the condition of the bridge from the
       call rules' reads (no all-`stale` edge from what the call reads),
       which needs a discipline on where `stale` edges live (objects
-      another thread holds exclusively, being deleted or being freed),
-      in neither `GlobalInv` nor `Discipline`; the closure and big-number contracts as
+      another thread holds exclusively, being deleted or being freed,
+      from which it follows, `CallAccessible.not_of_staleSource`), in
+      neither `GlobalInv`, `Discipline` nor the call rules' legality; the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)

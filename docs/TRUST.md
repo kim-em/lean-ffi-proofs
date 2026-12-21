@@ -95,8 +95,13 @@ file, and to the definitions it lists, wait for the human
   moves of the primitives; `LeanObjectModel/RelyAccounting.lean`, with
   its proof device `AccountedOn`, a step's accounting on a given write
   set; `LeanObjectModel/RelyAccess.lean`, the bridge from the call
-  rules' reads to `CallAccessible` and the protected write set's
-  corollary of `TRun.balanced`), and
+  rules' reads to `CallAccessible`, under its two premises, the roots'
+  (each held reference and declared global the call's or its caller's,
+  or persistent) and the edges' (every physical edge read owning: a
+  hypothesis, which `GlobalInv`, `Discipline` and a legal `LegalRun`
+  all fail to give, derived when no `stale` source is reached by the
+  call, `CallAccessible.not_of_staleSource`), and the protected write
+  set's corollary of `TRun.balanced`), and
   their test checkers (`HeadroomCheck`, `tests/LeanObjectModelTests/Mark.lean`;
   `markClosure`, `markStart` and `markSetCheck` in `Mark.lean`, whose
   passing makes the computed list a `MarkSet`, `markSet_of_check`; and
