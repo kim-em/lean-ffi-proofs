@@ -1966,6 +1966,100 @@ example : ∃ rd, (c₂ rd).hfTok (0x100, 8) ∧ (0x100, 8) ∈ (c₂ rd).g.raw 
   · rfl
   · omega
 
+/-- Another thread's step that frees the caller's token is not an
+`OtherStep`: the other threads use no token of the call's or the
+caller's (`OtherStep.tokens`). -/
+example (rd : ByteReader) {c p : Nat → Nat} {s' : RunState} (hr : s'.g.raw = [])
+    (hv : s'.g.resv = []) : ¬ OtherStep A (fun _ => False) (fun _ => 0) c p (c₀ rd) s' := fun h => by
+  have := (h.tokens (0x100, 8) (.inr rfl)).1
+  rw [hr, hv] at this; cases this
+
+/-! ### The call's own allocation
+
+Non-vacuity of `OwnStep.alloc`: the call itself allocates the block at
+`0x40` (its token now the call's, `mineTok`), initializes it, and adopts
+`C` there, the one reference to it the call's (`mine`). Each step is an
+`OwnStep` (`OwnStep.alloc`), the run a `GRun` of the call's steps, and
+`GRun.call` gives the discipline after each, with the token partition
+(`Discipline.tokens`, `OwnStep.tokens_part`). -/
+
+def o₁ (rd : ByteReader) : RunState :=
+  ⟨(a₁ rd).g, fun _ => 0,
+    fun b => ((a₀ rd).mineTok b ∨ b ∉ (a₀ rd).g.raw ++ (a₀ rd).g.resv) ∧
+      b ∈ (a₁ rd).g.raw ++ (a₁ rd).g.resv, fun _ => False⟩
+
+def o₂ (rd : ByteReader) : RunState :=
+  ⟨(a₁ rd).g, fun _ => 0,
+    fun b => ((o₁ rd).mineTok b ∨ b ∉ (a₁ rd).g.raw ++ (a₁ rd).g.resv) ∧
+      b ∈ (a₁ rd).g.raw ++ (a₁ rd).g.resv, fun _ => False⟩
+
+def o₃ (rd : ByteReader) : RunState :=
+  ⟨(a₃ rd).g, fun q => 0 + single 0x40 q - C.2.refs.count q,
+    fun b => ((o₂ rd).mineTok b ∨ b ∉ (a₁ rd).g.raw ++ (a₁ rd).g.resv) ∧
+      b ∈ (a₃ rd).g.raw ++ (a₃ rd).g.resv, fun _ => False⟩
+
+/-- The call's allocation: the new block its token. -/
+theorem ownAlloc (rd : ByteReader) :
+    OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (o₁ rd) :=
+  .alloc (alloc rd) (fun _ => Nat.zero_le _) rfl (fun _ hb => by simp [a₀] at hb) rfl rfl
+    fun _ _ _ h => by simp [o₁, a₁, V₁, V, LeanHeap.ofList] at h
+
+/-- The call's initialization of its block. -/
+theorem ownInit (rd : ByteReader) :
+    OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (o₁ rd) (o₂ rd) :=
+  .alloc (init rd) (fun _ => Nat.zero_le _) rfl
+    (fun _ hb hn => absurd ⟨.inr (by simp [a₀]), hb⟩ hn) rfl rfl
+    fun _ _ _ h => by simp [o₂, a₁, V₁, V, LeanHeap.ofList] at h
+
+/-- The call's adoption of `C` in its block, from bytes laying it out. -/
+theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
+    OwnStep A (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q) (single 0x40)
+      (o₂ rd) (o₃ rd) := by
+  refine .alloc (adopt rd) (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl
+    (fun _ hb hn => absurd ⟨.inl ⟨.inr (by simp [a₀]), hb⟩, hb⟩ hn) rfl rfl
+    fun x o _ h => ?_
+  simp only [o₃, a₃, V₃, AllocView.publish] at h
+  split at h
+  · rename_i e; subst e; cases h; exact hC
+  · simp [V₁, V, LeanHeap.ofList] at h
+
+theorem ownRun {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
+    ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+      c p (a₀ rd) (o₃ rd) :=
+  ⟨_, _, .own (ownAlloc rd) (.own (ownInit rd) (.own (ownAdopt hC) (.done _)))⟩
+
+/-- After its allocation the state is in the discipline, the block the
+call's token and not the caller's; after the adoption `C` is published
+at `0x40`, the call's one reference, and the token spent. -/
+example : ∃ rd, Discipline (fun _ => False) (fun _ => 0) (o₁ rd) ∧ (o₁ rd).mineTok (0x40, 8) ∧
+    ¬ (o₁ rd).hfTok (0x40, 8) ∧ Discipline (fun _ => False) (fun _ => 0) (o₃ rd) ∧
+    (o₃ rd).g.V.heap 0x40 = some C ∧ (o₃ rd).mine 0x40 = 1 ∧ ∀ b, ¬ (o₃ rd).mineTok b := by
+  obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
+  have hC : ObjAt A rd 0x40 C := hE.objAt (by simp [LeanHeap.ofList])
+  obtain ⟨_, _, hr⟩ := ownRun hC
+  refine ⟨rd, ((GRun.own (ownAlloc rd) (.done _)).call (discipline rd)).1,
+    ⟨.inr (by simp [a₀]), by simp [a₁]⟩, fun h => h, (hr.call (discipline rd)).1,
+    by simp [o₃, a₃, V₃, AllocView.publish], by simp [o₃, C, ObjBody.refs, ObjBody.fields],
+    fun b h => ?_⟩
+  have := h.2
+  simp only [a₃, List.append_nil] at this
+  rw [show C.extent = 8 by decide, List.erase_cons_head] at this
+  cases this
+
+/-- The call's adoption is accounted (`OwnStep.accounting`), its new
+object's absent ledger entries derived from the global invariant before
+it, and its facts give the reference it produces held after it
+(`OwnStep.facts`). -/
+example : ∃ rd d, StepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).g.V.heap (o₃ rd).g.L
+      (fun q => C.2.refs.count q) (single 0x40) d ∧ (o₃ rd).g.held 0x40 = 1 := by
+  obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
+  have hC : ObjAt A rd 0x40 C := hE.objAt (by simp [LeanHeap.ofList])
+  have hinv := ((GRun.own (ownAlloc rd) (.own (ownInit rd) (.done _))).call (discipline rd)).1.inv
+  obtain ⟨d, hd⟩ := (ownAdopt hC).accounting hinv
+  refine ⟨rd, d, hd, ?_⟩
+  rw [((ownAdopt hC).facts hinv).held]
+  simp [o₂, a₁, C, ObjBody.refs, ObjBody.fields]; rfl
+
 end AllocLifecycle
 
 end LeanObjectModelTests.RelySteps
