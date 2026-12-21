@@ -30,6 +30,31 @@ names=$(python3 -I scripts/closures.py "$work/Closures.c" "$work/ClosuresT.c")
 # applications, and the closure one code returns.
 want="l_clKeep___boxed l_clPanic___boxed l_clSel l_mkConst___lam__0 l_mkId___redArg___lam__0___boxed l_mkPair___redArg___lam__0 l_mkScal___lam__0 l_mkTwo___redArg___lam__0"
 [ "$(echo $names)" = "$want" ] || { echo "closures: the codes wrapped are $(echo $names), not $want"; exit 1; }
+# The audit rejects an untraced call anywhere in a code's body: here
+# before the last return of l_clPanic (its panic branch) and of l_clSel
+# (its second branch).
+for fn in l_clPanic l_clSel; do
+  python3 -I - "$work/Closures.c" "$fn" "$work/bad.c" <<'PY'
+import re, sys
+src, fn, dst = sys.argv[1:]
+L = open(src).read().split("\n")
+i = next(k for k, l in enumerate(L) if re.match(rf"LEAN_EXPORT lean_object\* {fn}\(.*\)\{{$", l))
+depth, j, last = 0, i, None
+while True:
+    depth += L[j].count("{") - L[j].count("}")
+    if L[j].startswith("return "): last = j
+    if depth == 0 and j > i: break
+    j += 1
+var = re.match(r"return (\w+);", L[last]).group(1)
+L.insert(last, f"lean_mark_mt({var});")
+open(dst, "w").write("\n".join(L))
+PY
+  if out=$(python3 -I scripts/closures.py "$work/bad.c" "$work/badT.c"); then
+    echo "closures self-test: an untraced call in $fn was not rejected"; exit 1
+  fi
+  grep -q "the codes call \['lean_mark_mt'\]" <<<"$out" ||
+    { echo "closures self-test: an untraced call in $fn was rejected for another reason: $out"; exit 1; }
+done
 flags=(-std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -Ifixtures)
 # The emitted C's own warnings (unused labels and variables) are not the
 # fixtures'; an undeclared function (an untraced primitive the shim
@@ -67,29 +92,47 @@ steps: panic_returns l_clPanic___boxed: drop@0
 EOF
 diff <(grep "^steps: " <<<"$out") "$work/steps.want" ||
   { echo "closures: the fixtures' calls are not the expected ones"; exit 1; }
-# The calls' arguments: the heap capture is the first argument of its
-# code, and a scalar capture is the tagged scalar 7.
-python3 -I - "$work/run.txt" <<'PY' || exit 1
+# The calls' arguments, against the driver's kept objects (in the order
+# it made them): the heap capture is the first argument of its code, a
+# scalar capture the tagged scalar 7; and the capture's count at entry
+# shows the path the application took (2: the exclusive closure freed and
+# its reference passed on; 3: the shared closure, kept by the driver,
+# still holding one, and the runtime's increment passed on; 3 too for the
+# over-application, whose closure is released only after the call).
+cat > "$work/args.py" <<'PY'
 import sys
+mode, path = sys.argv[1], sys.argv[2]
 calls, fx = [], None
-for l in open(sys.argv[1]).read().split("\n"):
+for l in open(path).read().split("\n"):
     w = l.split(" ")
     if w[0] == "fixture": fx = w[1]
-    elif w[0] == "call": calls.append({"fx": fx, "args": [], "keeps": []})
+    elif w[0] == "call": calls.append({"fx": fx, "args": [], "keeps": [], "rc": {}})
     elif w[0] in ("arg", "keep"): calls[-1][w[0] + "s"].append(int(w[1], 16))
-s, a, b, c, e, msg = calls[0]["keeps"]  # in the driver's order
-want = {("identity", 0): [s], ("alloc", 0): [s], ("scalar_capture", 0): [2 * 7 + 1, s],
-        ("heap_capture_exclusive", 0): [c, s], ("heap_capture_shared", 0): [c, s],
-        ("under", 0): [a, b], ("over", 0): [c, a], ("over", 1): [c, b],
-        ("over_other", 0): [e, a], ("over_other", 1): [a, b], ("panic_returns", 0): [msg, 2 * 5 + 1]}
+    elif w[0] == "obj": calls[-1]["rc"][int(w[1], 16)] = int.from_bytes(bytes.fromhex(w[4][:8]), "little")
+ks = calls[0]["keeps"] if calls else []
+if mode == "run":
+    s, a, b, c, e, msg = ks
+    want = {("identity", 0): [s], ("alloc", 0): [s], ("scalar_capture", 0): [2 * 7 + 1, s],
+            ("heap_capture_exclusive", 0): [c, s], ("heap_capture_shared", 0): [c, s],
+            ("under", 0): [a, b], ("over", 0): [c, a], ("over", 1): [c, b],
+            ("over_other", 0): [e, a], ("over_other", 1): [a, b], ("panic_returns", 0): [msg, 2 * 5 + 1]}
+    rcs = {("heap_capture_exclusive", 0): (c, 2), ("heap_capture_shared", 0): (c, 3), ("over", 0): (c, 3)}
+elif mode == "oom":
+    c, s = ks
+    want, rcs = {("oom", 0): [c, s]}, {("oom", 0): (c, 2)}
+else:
+    msg, = ks
+    want, rcs = {("panic", 0): [msg, 2 * 0 + 1]}, {}
 seen = {}
 for cl in calls:
-    fx, args = cl["fx"], cl["args"]
-    k = (fx, seen.get(fx, 0)); seen[fx] = k[1] + 1
-    if want.get(k) != args:
-        sys.exit(f"closures: call {k} has the arguments {args}, not {want.get(k)}")
+    k = (cl["fx"], seen.get(cl["fx"], 0)); seen[cl["fx"]] = k[1] + 1
+    if want.get(k) != cl["args"]:
+        sys.exit(f"closures: call {k} has the arguments {cl['args']}, not {want.get(k)}")
+    if k in rcs and cl["rc"].get(rcs[k][0]) != rcs[k][1]:
+        sys.exit(f"closures: call {k}'s capture has the count {cl['rc'].get(rcs[k][0])} at entry, not {rcs[k][1]}")
 if len(calls) != len(want): sys.exit(f"closures: {len(calls)} calls, not {len(want)}")
 PY
+python3 -I "$work/args.py" run "$work/run.txt"
 
 # Out of memory at the call's first allocation: the runtime's
 # lean_internal_panic_out_of_memory reports it and exits with 1.
@@ -103,6 +146,8 @@ grep -q "^closurecheck: oom l_mkConst___lam__0 ends in out of memory at 24 bytes
   { echo "closures: the out-of-memory end was not checked"; echo "$out"; exit 1; }
 grep -q "^closurecheck: 1 calls (0 returns, 1 aborts), .*, 0 failures$" <<<"$out" ||
   { echo "$out"; exit 1; }
+grep -qx "steps: oom l_mkConst___lam__0: " <<<"$out" || { echo "closures: the out-of-memory prefix"; echo "$out"; exit 1; }
+python3 -I "$work/args.py" oom "$work/oom.txt"
 
 # A terminal panic (lean_set_exit_on_panic: lean_panic_fn prints the
 # message and exits with 1; no backtrace), permitted only by a policy
@@ -115,6 +160,8 @@ set -e
 out=$("$check" --panics "$work/panic.txt") || { echo "$out"; exit 1; }
 grep -q "^closurecheck: panic l_clPanic___boxed ends in a panic$" <<<"$out" ||
   { echo "closures: the panic end was not checked"; echo "$out"; exit 1; }
+grep -qx "steps: panic l_clPanic___boxed: " <<<"$out" || { echo "closures: the panic's prefix"; echo "$out"; exit 1; }
+python3 -I "$work/args.py" panic "$work/panic.txt"
 if out=$("$check" "$work/panic.txt" 2>&1); then
   echo "closures self-test: a panic was accepted under a policy without panics"; exit 1
 fi
@@ -128,7 +175,7 @@ env -u LEAN_ABORT_ON_PANIC LEAN_BACKTRACE=0 "$work/closures" panic-returns > "$w
 if out=$("$check" --panics "$work/pret.txt" 2>&1); then
   echo "closures: a panic that returns was accepted"; exit 1
 fi
-grep -q "panic_returns_default l_clPanic___boxed record [0-9]*: the runtime's allocation or free in a panic that returns" <<<"$out" ||
+grep -q "panic_returns_default l_clPanic___boxed record [0-9]*: the runtime's allocation or free inside the call as it reports a panic" <<<"$out" ||
   { echo "closures: a panic that returns was rejected for another reason"; echo "$out"; exit 1; }
 
 # Corrupted traces: each must be rejected.
@@ -188,7 +235,9 @@ elif name == "count-low":     # an entry count below the references it must cove
     i = first(rf"obj {a} ", s); m = L[i].split(); L[i] = " ".join(m[:4] + ["01000000" + m[4][8:]])
 elif name == "store-entry":   # a store into an argument
     s = fixture("alloc"); a = L[first(r"arg ", s)].split()[1]
-    L.insert(first(r"op alloc ", s), f"op store {a}")
+    L.insert(first(r"op alloc ", s), f"op store {a} 8")
+elif name == "store-outside": # a store past the end of the block
+    i = first(r"op store ", fixture("alloc")); m = L[i].split(); L[i] = f"op store {m[2]} 18"
 else:
     sys.exit(f"mutate: no mutation {name}")
 open(dst, "w").write("\n".join(L))
@@ -206,12 +255,12 @@ while IFS='|' read -r m want; do
     { echo "closures self-test: the mutation $m was rejected for another reason"; echo "$out"; exit 1; }
   nmut=$((nmut + 1))
 done <<'MUTATIONS'
-inc-count|identity [^ ]* record [0-9]+: byte [0-9]+ is 4, the replayed state's \(some 5\)
-drop-op|identity [^ ]* record [0-9]+: byte [0-9]+ is 3, the replayed state's \(some 4\)
-dup-op|identity [^ ]* record [0-9]+: byte [0-9]+ is 3, the replayed state's \(some 2\)
+inc-count|identity [^ ]* record [0-9]+: byte [0-9]+ is 3, the replayed state's \(some 4\)
+drop-op|identity [^ ]* record [0-9]+: byte [0-9]+ is 2, the replayed state's \(some 3\)
+dup-op|identity [^ ]* record [0-9]+: byte [0-9]+ is 2, the replayed state's \(some 1\)
 freeing|identity [^ ]* record [0-9]+: a drop that frees [0-9]+ is not replayed
 ret-wrong|alloc [^ ]* record [0-9]+: the return of [0-9]+ does not hold exactly its reference
-rc-byte|identity [^ ]* record [0-9]+: byte [0-9]+ is 5, the replayed state's \(some 4\)
+rc-byte|identity [^ ]* record [0-9]+: byte [0-9]+ is 4, the replayed state's \(some 3\)
 entry-write|identity [^ ]* record [0-9]+: byte [0-9]+ is 110, the replayed state's \(some 111\)
 alloc-hidden|alloc [^ ]* record [0-9]+: the snapshot has an untracked region
 mem-omitted|alloc [^ ]* record [0-9]+: the snapshot omits the region
@@ -224,6 +273,7 @@ unread|identity [^ ]* record [0-9]+: byte [0-9]+ of a tracked region not read
 keep-write|identity [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
 count-low|identity [^ ]*: the count 1 at [0-9]+ is below the 2 references the entry assumes
 store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which is not an unpublished block
+store-outside|alloc [^ ]* record [0-9]+: a store at offset 24 of the 24-byte block at [0-9]+
 MUTATIONS
 sed 's/^end oom 18$/end oom 0/' "$work/oom.txt" > "$work/mut.txt"
 cmp -s "$work/oom.txt" "$work/mut.txt" && { echo "closures self-test: the oom mutation changed nothing"; exit 1; }

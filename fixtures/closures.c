@@ -31,11 +31,13 @@ Output, one record per line, numbers in hex:
   op alloc P N SSZ      lean_alloc_ctor (SSZ its scalar size) or
                         lean_alloc_closure (SSZ 0) of a block of N bytes at
                         P, the one allocation the allocator made for it
-  op store A            lean_ctor_set or lean_closure_set into A
+  op store A OFF        lean_ctor_set or lean_closure_set into A, of the
+                        8-byte slot at offset OFF
   op hidden alloc P N | op hidden free P   an allocation or free inside
                         the call that no operation above accounts for
                         (the trace stops after a free)
   panic                 lean_panic_fn or lean_panic_fn_borrowed was called
+                        (with a tagged-scalar default)
   op panic alloc P N | op panic free P   an allocation or free by the
                         runtime while it reports the panic
   op panic returned     the panic returned its default
@@ -200,9 +202,14 @@ void lom_op_alloc(lean_object *o, size_t n, unsigned ssz) {
     printf("op alloc %zx %zx %x\n", (size_t)o, n, ssz); lom_snap();
 }
 
-void lom_op_store(lean_object *o) {
+void lom_op_store(lean_object *o, size_t off) {
     if (!tracing()) return;
-    printf("op store %zx\n", (size_t)o);
+    printf("op store %zx %zx\n", (size_t)o, off);
+}
+
+void lom_op_unsupported(const char *what) {
+    if (!tracing()) return;
+    printf("op hidden %s\n", what); stop();
 }
 
 void lom_op_panic(void) {
@@ -242,17 +249,24 @@ void __wrap_mi_free(void *p) { note_free(p); __real_mi_free(p); }
 void __wrap_mi_free_size(void *p, size_t n) { note_free(p); __real_mi_free_size(p, n); }
 
 /* A string the driver keeps one reference to, so that no traced drop
-   frees it; each call tracks it. */
+   frees it; each call tracks it. The driver passes others (`own`) and
+   drops every result, so that a count at a call's entry is the kept
+   reference and what the application passes. */
 static lean_object *str(const char *s) {
     lean_object *o = lean_mk_string(s);
-    lean_inc(o);
     if (nkeep == MAXK) { fprintf(stderr, "closures: too many kept objects\n"); exit(2); }
     keep[nkeep++] = o;
     return o;
 }
 static lean_object *own(lean_object *o) { lean_inc(o); return o; }
+/* An object the driver holds a reference to already, tracked from now. */
+static void keep_obj(lean_object *o) {
+    if (nkeep == MAXK) { fprintf(stderr, "closures: too many kept objects\n"); exit(2); }
+    keep[nkeep++] = o;
+}
 
 static void fixture(const char *name) { printf("fixture %s\n", name); }
+static void drop(lean_object *r) { lean_dec(r); }
 
 static void run(void) {
     lean_object *s = str("hello"), *a = str("first"), *b = str("second"), *c = str("captured");
@@ -260,33 +274,33 @@ static void run(void) {
     lean_object *f;
 
     fixture("identity"); /* a static closure of no captures, through lean_apply_1 */
-    lom_call_s(lom_mk_id(lean_box(0)), own(s));
+    drop(lom_call_s(lom_mk_id(lean_box(0)), own(s)));
 
     fixture("alloc"); /* allocates its result, a pair of the argument twice */
-    lom_call_p(lom_mk_pair(lean_box(0)), own(s));
+    drop(lom_call_p(lom_mk_pair(lean_box(0)), own(s)));
 
     fixture("scalar_capture"); /* a tagged-scalar capture */
-    lom_call_n(lom_mk_scal(lean_box(7)), own(s));
+    drop(lom_call_n(lom_mk_scal(lean_box(7)), own(s)));
 
     fixture("heap_capture_exclusive"); /* the closure freed, its capture passed on */
-    lom_call_p(lom_mk_const(own(c)), own(s));
+    drop(lom_call_p(lom_mk_const(own(c)), own(s)));
 
     fixture("heap_capture_shared"); /* the capture incremented, the closure dropped */
-    f = lom_mk_const(own(c)); lean_inc(f);
-    lom_call_p(f, own(s));
+    f = lom_mk_const(own(c)); lean_inc(f); keep_obj(f);
+    drop(lom_call_p(f, own(s)));
 
     fixture("under"); /* lean_apply_1 of a closure missing two, then saturation */
     f = lom_call_under(lom_mk_two(lean_box(0)), own(a));
-    lom_call_p(f, own(b));
+    drop(lom_call_p(f, own(b)));
 
     fixture("over"); /* lean_apply_2 of a closure missing one: two calls */
-    lom_call_over(lom_mk_sel(own(c)), own(a), own(b));
+    drop(lom_call_over(lom_mk_sel(own(c)), own(a), own(b)));
 
     fixture("over_other"); /* the other branch: the empty capture dropped */
-    lom_call_over(lom_mk_sel(own(e)), own(a), own(b));
+    drop(lom_call_over(lom_mk_sel(own(e)), own(a), own(b)));
 
     fixture("panic_returns"); /* no panic: the message dropped */
-    lom_call_k(lom_mk_panic(own(msg)), lean_box(5));
+    drop(lom_call_k(lom_mk_panic(own(msg)), lean_box(5)));
 }
 
 int main(int argc, char **argv) {
@@ -298,8 +312,9 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "run")) { run(); return 0; }
     if (argc == 3 && !strcmp(argv[1], "oom")) {
         oom_at = strtol(argv[2], NULL, 10);
+        lean_object *c = str("captured"), *s = str("hello");
         fixture("oom");
-        lom_call_p(lom_mk_const(str("captured")), str("hello"));
+        lom_call_p(lom_mk_const(own(c)), own(s));
         fprintf(stderr, "closures: the simulated failure did not end the process\n");
         return 2;
     }
@@ -308,14 +323,14 @@ int main(int argc, char **argv) {
            lean_panic_fn_borrowed formats its message inside the call, an
            allocation the replay rejects */
         fixture("panic_returns_default");
-        lom_call_k(lom_mk_panic(str("boom")), lean_box(0));
+        lom_call_k(lom_mk_panic(own(str("boom"))), lean_box(0));
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "panic")) {
         /* a terminal panic: lean_panic_fn exits through lean_io_exit */
         lean_set_exit_on_panic(true);
         fixture("panic");
-        lom_call_k(lom_mk_panic(str("boom")), lean_box(0));
+        lom_call_k(lom_mk_panic(own(str("boom"))), lean_box(0));
         fprintf(stderr, "closures: the panic did not end the process\n");
         return 2;
     }

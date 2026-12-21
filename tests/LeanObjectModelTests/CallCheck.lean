@@ -148,34 +148,53 @@ theorem ofList_cons (p : Nat) (o : Obj) (l : List (Nat × Obj)) :
 
 /-! ## Decided conditions -/
 
-/-- What the objects at `s` refer to, iterated `k` times. -/
-def reachList (heap : List (Nat × Obj)) : Nat → List Nat → List Nat
-  | 0, s => s
-  | k + 1, s => reachList heap k (s ++ s.flatMap fun q => ((heap.lookup q).map (·.2.refs)).getD [])
+/-- The addresses reachable from the worklist `todo`, each expanded once
+(`seen`: those expanded), within `k` worklist steps. -/
+def reachList (heap : List (Nat × Obj)) : Nat → List Nat → List Nat → List Nat
+  | 0, _, seen => seen
+  | _ + 1, [], seen => seen
+  | k + 1, q :: todo, seen =>
+    if q ∈ seen then reachList heap k todo seen
+    else reachList heap k (todo ++ ((heap.lookup q).map (·.2.refs)).getD []) (q :: seen)
 
 theorem reachList_sound {heap : List (Nat × Obj)} {R : Nat → Prop} :
-    ∀ k s, (∀ y ∈ s, Reachable (LeanHeap.ofList heap) R y) →
-      ∀ x ∈ reachList heap k s, Reachable (LeanHeap.ofList heap) R x
-  | 0, _, hs, x, hx => hs x hx
-  | k + 1, s, hs, x, hx => by
-    refine reachList_sound k _ (fun y hy => ?_) x hx
-    rcases List.mem_append.mp hy with hy | hy
-    · exact hs y hy
-    · obtain ⟨q, hq, hy⟩ := List.mem_flatMap.mp hy
-      cases ho : heap.lookup q with
-      | none => simp [ho] at hy
-      | some o =>
-        simp only [ho, Option.map_some, Option.getD_some] at hy
-        exact Reachable.edge (hs q hq) ho hy
+    ∀ k todo seen, (∀ y ∈ todo, Reachable (LeanHeap.ofList heap) R y) →
+      (∀ y ∈ seen, Reachable (LeanHeap.ofList heap) R y) →
+      ∀ x ∈ reachList heap k todo seen, Reachable (LeanHeap.ofList heap) R x
+  | 0, _, _, _, hs, x, hx => hs x hx
+  | _ + 1, [], _, _, hs, x, hx => hs x hx
+  | k + 1, q :: todo, seen, ht, hs, x, hx => by
+    simp only [reachList] at hx
+    have hq := ht q List.mem_cons_self
+    split at hx
+    · exact reachList_sound k todo seen (fun y hy => ht y (List.mem_cons_of_mem _ hy)) hs x hx
+    · refine reachList_sound k _ (q :: seen) (fun y hy => ?_) (fun y hy => ?_) x hx
+      · rcases List.mem_append.mp hy with hy | hy
+        · exact ht y (List.mem_cons_of_mem _ hy)
+        · cases ho : heap.lookup q with
+          | none => simp [ho] at hy
+          | some o =>
+            simp only [ho, Option.map_some, Option.getD_some] at hy
+            exact Reachable.edge hq ho hy
+      · rcases List.mem_cons.mp hy with rfl | hy
+        · exact hq
+        · exact hs y hy
 
-/-- The addresses a call holding `c.held` can read, by `k` rounds. -/
+/-- The addresses a call holding `c.held` holds tokens to. -/
 def heldRoots (c : CS) : List Nat := (c.held.map (·.1)).filter fun q => decide (0 < heldFn c.held q)
 
-theorem reads_of_reach {G : Nat → Prop} {c : CS} {a : Nat}
-    (h : a ∈ reachList c.heap (c.heap.length + 1) (heldRoots c)) : c.st.Reads G a :=
-  reachList_sound (R := fun q => 0 < heldFn c.held q ∨ G q) _ _ (fun y hy => by
+/-- Enough worklist steps to expand everything reachable: the roots and
+every reference slot once each. -/
+def reachFuel (c : CS) : Nat := (heldRoots c).length + (c.heap.map (·.2.2.refs.length)).sum + 1
+
+/-- What a call holding `c.held` can read, as far as the heap list
+reaches. -/
+def readable (c : CS) : List Nat := reachList c.heap (reachFuel c) (heldRoots c) []
+
+theorem reads_of_reach {G : Nat → Prop} {c : CS} {a : Nat} (h : a ∈ readable c) : c.st.Reads G a :=
+  reachList_sound (R := fun q => 0 < heldFn c.held q ∨ G q) _ _ _ (fun y hy => by
     simp only [heldRoots, List.mem_filter, decide_eq_true_eq] at hy
-    exact Reachable.root (.inl hy.2)) a h
+    exact Reachable.root (.inl hy.2)) (fun _ h => by simp at h) a h
 
 /-- No object of the heap is a task. -/
 def noTasks (heap : List (Nat × Obj)) : Bool :=
@@ -259,7 +278,7 @@ def CS.step (c : CS) : Act → Option CS
   | .retain a n =>
     match c.heap.lookup a with
     | some o =>
-      if a ∈ reachList c.heap (c.heap.length + 1) (heldRoots c) ∧ n < addrSpace then
+      if a ∈ readable c ∧ n < addrSpace then
         let rc := incRefN o.1.rc n
         some { c with
                heap := setRcL c.heap a rc,

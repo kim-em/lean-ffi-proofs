@@ -13,7 +13,8 @@ checks each call against the operation rules (`CallRules.lean`), by
 replaying it on `CallCheck.CS`:
 - the entry: the objects the arguments and the driver's kept objects
   reach decode, each `ObjAt` its dumped bytes with the runtime's extent,
-  and every argument that is not a tagged scalar is one of them; each
+  they are a closed and disjoint heap (`EncodesList`), and every argument
+  that is not a tagged scalar is one of them; each
   single-threaded count covers the references the entry assumes (the
   call's tokens, the references from the entry objects, and the
   driver's own), so the handoff supplied the ownership the replay
@@ -24,8 +25,9 @@ replaying it on `CallCheck.CS`:
   (`lean_inc_ref_n` a `retain`, a `lean_dec_ref` that does not free a
   `drop`, `lean_alloc_ctor` and `lean_alloc_closure` an `alloc`); the
   code's writes into its blocks become `init` steps of the bytes a
-  snapshot shows there, and every store into a slot must be into a
-  block not yet published; a block becomes an object (`publish`) when an
+  snapshot shows there (not inside a count helper, and inside an
+  allocation only into the new block), and every store into a slot
+  must be into a block not yet published, within it; a block becomes an object (`publish`) when an
   operation names it or the call returns, the blocks it refers to first
   (a cycle among them is rejected);
 - every operation has a snapshot right before and after it, and a
@@ -41,8 +43,7 @@ replaying it on `CallCheck.CS`:
   call satisfies `CallPost` for the replayed states
   (`CallCheck.callPost_ok_of_check`); an end (out of memory at a
   positive size, or, with `--panics`, a terminal panic: a trace that
-  stops after a `panic`, but for allocations and frees of its own by the
-  runtime as it reports it) satisfies it as an abort
+  stops at a `panic`) satisfies it as an abort
   (`CallCheck.callPost_abort_of_check`).
 A freeing drop, an allocation or free by the runtime inside the call
 (or one a traced helper does not report), a panic that returns, or any
@@ -122,7 +123,7 @@ inductive Ev where
   | dec (a : Nat)
   | decFree (a : Nat)
   | alloc (p n ss : Nat)
-  | store (a : Nat)
+  | store (a off : Nat)
   | hidden (what : String)
   | panic
   | panicAlloc (p : Nat)
@@ -187,8 +188,9 @@ def parse (text : String) : Except String (List Call) := do
     | ["op", "alloc", p, n, ss] =>
       let (some p, some n, some ss) := (hexVal p, hexVal n, hexVal ss) | bad
       calls ← ev calls (.alloc p n ss)
-    | ["op", "store", a] => let some a := hexVal a | bad
-                            calls ← ev calls (.store a)
+    | ["op", "store", a, off] =>
+      let (some a, some off) := (hexVal a, hexVal off) | bad
+      calls ← ev calls (.store a off)
     | "op" :: "hidden" :: rest => calls ← ev calls (.hidden (" ".intercalate rest))
     | ["panic"] => calls ← ev calls .panic
     | ["op", "panic", "alloc", p, _] => let some p := hexVal p | bad
@@ -240,10 +242,13 @@ partial def publish (p : Nat) (what : String) (path : List Nat := []) : M Unit :
     publish q what (p :: path)
   step (.publish p o) s!"{what}: publish at {p}"
 
-/-- Bring the blocks to the snapshot's bytes (`init`), and compare every
-tracked byte: each region is in the snapshot with its size, and a byte
-is unread only where the entry dump did not read it. -/
-def snapshot (mem : List (Nat × Array (Option UInt8))) (what : String) : M Unit := do
+/-- Bring the blocks to the snapshot's bytes (`init`), those `writable`
+allows, and compare every tracked byte: each region is in the snapshot
+with its size, and a byte is unread only where the entry dump did not
+read it. Right after a count helper no block may have changed, and right
+after an allocation only the new one (the helper's own writes). -/
+def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Bool) (what : String) :
+    M Unit := do
   let r ← get
   for (a, n, dumped) in r.regions do
     let some bs := mem.lookup a | throw s!"{what}: the snapshot omits the region at {a}"
@@ -258,6 +263,7 @@ def snapshot (mem : List (Nat × Array (Option UInt8))) (what : String) : M Unit
     if bs.length != n then throw s!"{what}: the block at {p} has {bs.length} bytes, not {n}"
     let cur := (← get).c.bytes
     if (List.range n).any fun i => cur (p + i) != bs[i]? then
+      unless writable p do throw s!"{what}: the block at {p} changed inside a helper that may not write it"
       step (.init p bs) s!"{what}: init at {p}"
   let c := (← get).c
   for (a, bs) in mem do
@@ -272,17 +278,10 @@ inductive Ending where
   | ret (r : Nat)
   | abort (why : CallEnd)
 
-/-- After a `panic` at index `k`: the rest is only the runtime's
-allocations and frees as it reports the panic, freeing only what it
-allocated there. -/
-def terminalPanic (evs : Array Ev) (k : Nat) : Bool := Id.run do
-  let mut mine : List Nat := []
-  for e in evs.extract (k + 1) do
-    match e with
-    | .panicAlloc p => mine := p :: mine
-    | .panicFree p => if p ∉ mine then return false
-    | _ => return false
-  return true
+/-- A `panic` at index `k` is terminal: it is the call's last record
+(the runtime made no allocation or free inside the call as it reported
+it, and did not return). -/
+def terminalPanic (evs : Array Ev) (k : Nat) : Bool := k + 1 = evs.size
 
 def replay (panics : Bool) (cl : Call) : M Ending := do
   let evs := cl.evs
@@ -294,7 +293,13 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
     let last := k + 1 = evs.size
     let needs (b : Bool) (s : String) : M Unit := unless b do throw s!"{what}: {s}"
     match e with
-    | .snap m => snapshot m what
+    | .snap m =>
+      let prev := if k = 0 then none else some evs[k - 1]!
+      let writable : Nat → Bool := match prev with
+        | some (.inc ..) | some (.dec ..) => fun _ => false
+        | some (.alloc p ..) => (· == p)
+        | _ => fun _ => true
+      snapshot m writable what
     | .inc a n =>
       needs (after && before) "an operation without a snapshot before and after it"
       publish a what; step (.retain a n) what
@@ -307,15 +312,16 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
       step (.alloc p n) what
       modify fun r => { r with ss := (p, ss) :: r.ss, regions := r.regions ++ [(p, n, none)],
                                fresh := p :: r.fresh }
-    | .store a =>
-      if (← isRaw a).isNone then throw s!"{what}: a store into {a}, which is not an unpublished block"
+    | .store a off =>
+      let some n ← isRaw a | throw s!"{what}: a store into {a}, which is not an unpublished block"
+      unless 8 ≤ off ∧ off + 8 ≤ n do throw s!"{what}: a store at offset {off} of the {n}-byte block at {a}"
     | .hidden w => throw s!"{what}: the runtime's {w} inside the call"
     | .panic =>
       needs after "a panic without a snapshot before it"
       if terminalPanic evs k then
         if panics then return .abort .panic
         throw s!"{what}: a terminal panic under a policy without panics"
-    | .panicAlloc _ | .panicFree _ => throw s!"{what}: the runtime's allocation or free in a panic that returns"
+    | .panicAlloc _ | .panicFree _ => throw s!"{what}: the runtime's allocation or free inside the call as it reports a panic"
     | .panicReturned => throw s!"{what}: a panic that returns runs lean_panic_fn inside the call"
     | .ret r =>
       needs (after && last) "a return without a snapshot before it, or not the call's last record"
@@ -344,6 +350,10 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
       throw s!"{cl.fixture} {cl.fn}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
     heap := heap ++ [(o.addr, obj)]
   unless (heap.map (·.1)).Nodup do throw s!"{cl.fixture} {cl.fn}: an entry object twice"
+  -- the entry heap is closed and disjoint, so `Encodes` holds of it
+  -- (`encodes_ofList_iff`)
+  unless decide (EncodesList heap rd) do
+    throw s!"{cl.fixture} {cl.fn}: the entry objects are not a closed, disjoint heap"
   for w in cl.args ++ cl.keeps do
     unless decide (IsScalar w) ∨ heap.any (·.1 = w) do
       throw s!"{cl.fixture} {cl.fn}: the argument or kept object {w} is not a dumped object"

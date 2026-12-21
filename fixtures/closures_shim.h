@@ -33,7 +33,8 @@ void lom_alloc_check(size_t n);
 void lom_op_alloc(lean_object *o, size_t n, unsigned ssz);
 void lom_op_panic(void);
 void lom_op_panic_returned(void);
-void lom_op_store(lean_object *o);
+void lom_op_store(lean_object *o, size_t off);
+void lom_op_unsupported(const char *what);
 
 static inline void lom_inc_ref_n(lean_object *o, size_t n) {
     lom_snap(); lean_inc_ref_n(o, n); lom_op_inc(o, n);
@@ -70,14 +71,26 @@ static inline lean_object *lom_alloc_closure(void *fun, unsigned arity, unsigned
     lom_op_alloc(o, n, 0);
     return o;
 }
+/* A panic's default must be a tagged scalar: the runtime would retain
+   (lean_panic_fn_borrowed) or drop a heap default untraced. */
 static inline lean_object *lom_panic_fn(lean_object *d, lean_object *msg) {
-    lom_snap(); lom_op_panic(); lean_object *r = lean_panic_fn(d, msg); lom_op_panic_returned(); return r;
+    lom_snap();
+    if (!lean_is_scalar(d)) lom_op_unsupported("panic with a heap default");
+    lom_op_panic(); lean_object *r = lean_panic_fn(d, msg); lom_op_panic_returned(); return r;
 }
 static inline lean_object *lom_panic_fn_borrowed(lean_object *d, lean_object *msg) {
-    lom_snap(); lom_op_panic(); lean_object *r = lean_panic_fn_borrowed(d, msg); lom_op_panic_returned(); return r;
+    lom_snap();
+    if (!lean_is_scalar(d)) lom_op_unsupported("panic with a heap default");
+    lom_op_panic(); lean_object *r = lean_panic_fn_borrowed(d, msg); lom_op_panic_returned(); return r;
 }
-static inline void lom_ctor_set(lean_object *o, unsigned i, lean_object *v) { lom_op_store(o); lean_ctor_set(o, i, v); }
-static inline void lom_closure_set(lean_object *o, unsigned i, lean_object *v) { lom_op_store(o); lean_closure_set(o, i, v); }
+/* A store, with the offset of the slot it writes (a constructor's
+   fields after its 8-byte header, a closure's after its 24). */
+static inline void lom_ctor_set(lean_object *o, unsigned i, lean_object *v) {
+    lom_op_store(o, sizeof(lean_ctor_object) + sizeof(void *) * i); lean_ctor_set(o, i, v);
+}
+static inline void lom_closure_set(lean_object *o, unsigned i, lean_object *v) {
+    lom_op_store(o, sizeof(lean_closure_object) + sizeof(void *) * i); lean_closure_set(o, i, v);
+}
 
 #define lean_inc_ref_n lom_inc_ref_n
 #define lean_inc_ref lom_inc_ref

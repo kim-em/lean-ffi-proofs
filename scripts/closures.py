@@ -37,12 +37,16 @@ TRACED = {"lean_inc_ref_n", "lean_inc_ref", "lean_inc_n", "lean_inc", "lean_dec_
           "lean_ctor_set", "lean_closure_set"}
 PURE = {"lean_ctor_get", "lean_closure_get", "lean_box", "lean_unbox", "lean_is_scalar",
         "lean_unsigned_to_nat", "lean_nat_dec_eq", "lean_string_utf8_byte_size"}
-bodies, cur = {}, None
+bodies, cur, depth = {}, None, 0
 for l in src.split("\n"):
-    m = re.match(r"(?:LEAN_EXPORT |static )?[\w\* ]*?\b(\w+)\([^;]*\)\{$", l)
-    if m: cur = m.group(1); bodies[cur] = []
-    if cur: bodies[cur].append(l)
-    if l == "}": cur = None
+    if cur is None:
+        m = re.match(r"(?:LEAN_EXPORT |static )?[\w\* ]*?\b(\w+)\([^;]*\)\{$", l)
+        if m: cur, depth = m.group(1), 0; bodies[cur] = []
+    if cur is not None:
+        bodies[cur].append(l)
+        depth += l.count("{") - l.count("}")
+        if depth == 0: cur = None
+if cur is not None: print(f"closures.py: the body of {cur} does not end"); sys.exit(1)
 seen, todo, bad = set(), list(names), set()
 while todo:
     f = todo.pop()
