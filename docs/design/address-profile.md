@@ -19,9 +19,11 @@ under LAM, therefore satisfies `AllocView.WF` with an object at `8` and
 its alias at `8 + 2 ^ 56`. `Inc 8` then allows no return the hardware
 can produce (`tests/LeanObjectModelTests/Untagged.lean`,
 `inc_rejects_tbi`). Wraparound is ruled out for objects and blocks by
-`ObjAddrOK`, but not for `Scratch`, which only `E.Fresh` bounds. Until
-this note's fix, it was also not ruled out for the zero-size `mi_malloc`
-reservation, which took no grant at all.
+`ObjAddrOK`, but not for `Scratch`, which only `E.Fresh` bounds. A
+separate gap, not a wraparound one, was that the zero-size `mi_malloc`
+reservation took no adapter grant. It was bounded only by `ObjAddrOK`'s
+`2 ^ 64`, so under #70's `E.Untagged` it could still sit at `2 ^ 48`.
+This step closes it (`RuntimeEnv.Reserve`, below).
 
 ## Principle
 
@@ -51,14 +53,23 @@ namespace AddrProfile
 adapter whose coordinates are already free of aliases (no ignored
 address bits, one mapping per byte). This is the migration default. -/
 def flat : AddrProfile := ⟨2 ^ 64, by decide, by decide⟩
-/-- x86-64, four-level paging (with LAM off, `LAM_U48` or `LAM_U57`:
-LAM changes how an access resolves, not which coordinates exist). -/
+/-- x86-64, four-level paging. With LAM off, or with LAM in either mode,
+the user coordinates are `[0, 2 ^ 47)`. LAM masks only eligible data
+addresses (not instruction fetches or branch targets), and paging
+canonicality is checked after the metadata field is replaced by the
+sign bit. So under `LAM_U57` with four-level paging, bits 56:47 must
+still equal bit 63, and a data access at `2 ^ 56 + 8` faults (Intel SDM
+Vol. 3A, 4.4-4.5.2). -/
 def x86_64_4level : AddrProfile := ⟨2 ^ 47, by decide, by decide⟩
-/-- x86-64, five-level paging (`LAM_U57` likewise); under `LAM_U48` use
-`x86_64_4level`, since bit 47 is then the sign bit. -/
+/-- x86-64, five-level paging, with LAM off or `LAM_U57`. Under
+`LAM_U48` use `x86_64_4level`, since bit 47 is then the sign bit. -/
 def x86_64_5level : AddrProfile := ⟨2 ^ 56, by decide, by decide⟩
-/-- AArch64 Linux with a 48-bit and with a 52-bit user VA (TBI strips bits
-56-63 when an access resolves). -/
+/-- AArch64 Linux with an active 48-bit or 52-bit user VA. The profile
+is a deployment check, not a build option: a kernel built for 52 bits
+can fall back to 48 at boot. TBI for user data is a separate setting
+from VA width, and with it on an access ignores bits 56-63 when it
+resolves. Ignoring the top byte does not mean an access passes MTE tag
+checking, and MTE is out of scope. -/
 def aarch64_va48 : AddrProfile := ⟨2 ^ 48, by decide, by decide⟩
 def aarch64_va52 : AddrProfile := ⟨2 ^ 52, by decide, by decide⟩
 
@@ -74,6 +85,9 @@ def ByteReader.Within (A : AddrProfile) (rd : ByteReader) : Prop :=
 
 `ByteReader` itself stays `Nat → Option UInt8`. Membership is a proved
 support restriction (`Within`), carried by `AllocView.WF`, not a subtype.
+`AddrProfile` and `RangeOK` live in `Address.lean`, which `Encodes.lean`
+imports. `ByteReader.Within` is defined in `Encodes.lean`, after
+`ByteReader`.
 That keeps `fun x => ...` readers and the decision procedures
 (`readerOf`, `EncodesList`, `decide`) working.
 
@@ -94,6 +108,11 @@ The profile is written `A` below, since `P` is already `CallPolicy` in
 | `Allocated`, `FreshBlock`, `Scratch`, `ScratchOnly` | unchanged in shape, over `E : RuntimeEnv A` | each range now comes with `RangeOK` from the grant |
 | `RuntimeEnv.anyRoom` | `RuntimeEnv.anyRoom A := ⟨A.RangeOK, A.RangeOK, id, id⟩` | the closure legality and progress checks (`CodeSpec.Legal`, `CodeSpec.Progress`) use the profile's placement, not every range |
 | `CallState`, `CallStep E G`, `LegalRun`, `CallInv F G s`, `CallPost E G P ...` | the same, over `E : RuntimeEnv A`; `CallInv` gets its `wf` at `A` | closure by construction (below) |
+| `CodeSpec.Legal`, `CodeSpec.Progress`, `ApplyPre` and the `Apply*` contracts | over `E : RuntimeEnv A`; `Apply*` takes the callee's `spec.Legal E` (and its entry premises) as a premise | today the exact-arity arm (`Closure.lean:215-218`) accepts any post of the callee's spec, including one with `pending = [(A.top, 8)]`. Closure of `WF A` through `Apply` needs the callee to be legal under the adapter's `E`, not under geometric room |
+| the abort side of `CodeSpec.Progress` (`.outOfMemory n`, `Closure.lean:378-381`) | `n` must be a request that fits the profile: `∃ p, 0 < p ∧ p % 8 = 0 ∧ A.RangeOK p n` | otherwise an always-aborting spec passes with `n = 2 ^ 47` under `x86_64_4level` |
+| `CallState`, `CallStep` | gain a free-only reservation: a `reserve` step (`MiMalloc`'s zero-size arm, under `E.Reserve`) adds the block to a new `CallState.resv`, and a `freeReserved` step (`mi_free_size(p, 0)`) consumes it. `init` and `publish` see only `raw`, never `resv` | today the only step that adds a block is `alloc`, which needs `Fresh`, so `mi_malloc(0); mi_free_size(p, 0)` cannot be projected |
+| `CStrAt rd p bs` (`p + bs.length + 1 ≤ 2 ^ 64`, `BigNumOps.lean:245`) and the conversions that take it (`CstrToNatPre`, ...) | `CStrAt A rd p bs` with `A.RangeOK p (bs.length + 1)` | a standalone borrowed span, not under `WF`. Today a string at `x86_64_4level.top` satisfies `CstrToNatPre`. Every other standalone span gets the same treatment |
+| size bounds such as `Layout.stringDataOff + cap < 2 ^ 64` (`GlobalDomains.lean:805, 814`, `ArrayGlobal.lean:694`, `BigNumMore.lean:366`) | unchanged | these bound `size_t` arithmetic in the runtime, not a range. The range the allocation then returns is `RangeOK` through `Fresh` |
 | `IsObjPtr w` (`w < 2 ^ 64`), `AbiVal`, `AbiVal.toC`, `box` | unchanged | words stay 64-bit; `AbiVal.toC` is not touched |
 | `Packable c` (`c < 2 ^ 48`) | unchanged, a separate runtime constraint | see below |
 | `addrSpace` | kept for words (`IsObjPtr`, `n < addrSpace` in `CallStep.retain`); no longer used for storage ranges | |
@@ -108,8 +127,10 @@ object or block is.
 `Packable` is not an address-domain condition. It is the runtime's
 pointer encoding: object.cpp's `get_next` and `set_next` (287-322) keep a
 worklist link in six header bytes. It stays a separate premise. In
-profiles with `top ≤ 2 ^ 48` it follows from `RangeOK` (a lemma
-`AddrProfile.packable_of_le`). In wide profiles (`x86_64_5level`,
+profiles with `top ≤ 2 ^ 48` it follows from `RangeOK` for a nonempty
+range (`AddrProfile.packable_of_le : A.top ≤ 2 ^ 48 → 0 < n →
+A.RangeOK p n → Packable p`). `RangeOK (2 ^ 48) 0` holds, but
+`Packable (2 ^ 48)` does not. In wide profiles (`x86_64_5level`,
 `aarch64_va52`) it is a real restriction, and it is stated as a
 deployment premise: the runtime, as built, cannot free objects above
 `2 ^ 48` through the worklist.
@@ -135,14 +156,19 @@ and `ObjAddrOK A` for every object, pending block and allocator block.
 - Primitive effects, proved once:
   - `WritesOnly` inside a `RangeOK` range keeps `Within`.
   - `setRc` keeps extents.
-  - `publish` moves a pending range, which is admitted, into the heap.
-  - `freeObj` and `retire` only remove ranges.
+  - `publish p o` moves an admitted range into the heap, given its
+    premise `(p, o.extent) ∈ V.pending`.
+  - `freeObj` only removes ranges. `retire p n` prepends `(p, n)` to
+    `pending` (`Closure.lean:136-137`), so it keeps `WF A` only given
+    `(p, n) ∈ V.blocks`, which its one caller (`OverCall`) has.
   - `Allocated` and `Reserved` add a range granted by `E`, so it is
     `RangeOK`.
 - The public contracts follow from these:
   - `IncRefN`, `Inc`, `DecRefLive`;
-  - `DropBy` (`Deletion`, `DeletionBytes`: byte changes confined to
-    freed, admitted blocks);
+  - `DropBy` (`Deletion`, `DeletionBytes`: byte changes are confined to
+    the freed, admitted blocks and to the `m_rc` bytes of surviving
+    objects whose counts the deletion lowers, `Runtime.lean:419-430`;
+    both are inside admitted ranges);
   - `FreeObject`, `MiFree`, `MiMalloc`, `AllocCtor`, `AllocObject`;
   - the copies (`CopySarray`, `CopyString`, `CopyExpandArray`, `IncEach`:
     a granted range, then the other effects);
@@ -166,10 +192,16 @@ and `ObjAddrOK A` for every object, pending block and allocator block.
    `LeanObjectModel.lean`) provides the old arities at `AddrProfile.flat`:
    `abbrev Compat.Encodes := Encodes .flat`, ..., and the notation
    `p ⇝[view] x` for `p ⇝[.flat; view] x`. Lemmas apply unchanged,
-   because the abbreviations unfold reducibly. Code that imports it
-   compiles as before and keeps today's meaning, which is sound only for
-   an alias-free adapter. It is deprecated once both adapters have
-   switched, and then removed.
+   because the abbreviations unfold reducibly. The compatibility is of
+   arities and names, not exact meaning: `WF .flat` adds
+   `rd.Within .flat`, so a reader with a byte at or above `2 ^ 64` is
+   rejected where today it is not. Theorems that build a `WF` view from
+   an arbitrary reader (`AllocView.wf_empty rd`, `RuntimeFacts.lean:443`)
+   gain the premise `rd.Within A`. `RuntimeEnv` constructions gain grant
+   proofs, and `CallState` gains `resv`. So downstream proofs may need
+   small edits even under `Compat`. Everything at `.flat` stays sound
+   only for an alias-free adapter. The module is deprecated once both
+   adapters have switched, and then removed.
 3. `RuntimeEnv` constructions gain the grant proofs. A test environment
    uses `RuntimeEnv.anyRoom A`, or `⟨F, R, hF, hR⟩`.
 4. `untaggedBound`, `ByteReader.Untagged`, `AllocView.Untagged` and
@@ -225,18 +257,33 @@ and `Reserve` gives the right to free only.
 **asm_extern (x86-64 assembly via Kraken).**
 - Profile `x86_64_4level`, with LAM's mode a declared deployment
   assumption. With LAM off, a non-canonical access faults. Under
-  `LAM_U48` or `LAM_U57`, an access resolves by masking to its
-  coordinate.
+  `LAM_U48` or `LAM_U57`, an eligible data access is masked and then
+  checked for canonicality (so under `LAM_U57` with four-level paging,
+  `2 ^ 56 + 8` still faults). An instruction fetch or branch target is
+  never masked.
 - Prove that every Kraken access resolves to a coordinate or a fault.
 - The reader holds one entry per coordinate. An instruction that uses an
   admitted tagged alias then affects that same entry. This matches the
   peer project's "memory holds only untagged addresses" assumption.
 - Lean pointers crossing the runtime ABI are canonical, untagged
   coordinates, as are the pointers stored in reference fields.
+- Kraken's memory is flat. `Mem.loadInt` and `MachineData.store` use the
+  raw address, so under LAM a data load at `8 + 2 ^ 57` finds no byte in
+  Kraken, while the hardware reads byte `8`. There are two options:
+  - (i) The proved subset is canonical accesses only. Every effective
+    address the code forms is already an untagged coordinate, and a
+    tagged access is outside the theorem.
+  - (ii) A resolution layer at the execution boundary. Each data
+    access's effective address (after the address arithmetic) is
+    resolved under the active LAM mode, over its full span, to
+    coordinates or a fault. Instruction fetches and branch targets are
+    not masked. A proof relates this to Kraken's flat accesses.
+
+  (i) is recommended first.
 - The deployment assumptions exclude a second mapping of the heap's
   backing store (no `mremap` or shared aliasing of admitted ranges).
 - The checked example also covers a write through a tagged alias under
-  LAM, if LAM is supported.
+  LAM, if option (ii) is taken.
 
 ## Questions for the adapter sessions
 
