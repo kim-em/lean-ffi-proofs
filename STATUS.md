@@ -423,7 +423,10 @@ and its exit are on main.
       call's entry (`AllocRel`) refuses no request that fits the bound
       on the legal prefixes it reaches (it need not answer; the return
       also needs the observation to follow the relation,
-      `CallObs.Follows`); trusted:
+      `CallObs.Follows`; both hold at once for a concrete relation, a
+      bump allocator over the room's gap, `bumpA_serves`, and the
+      empty-string code's allocating execution, `allocStr_follows`);
+      trusted:
       that a runtime call's executions are exactly the listed ones
       (every actual one listed, every listed one actual) and that their
       grants, frees and refusal are that relation's on legal prefixes
@@ -437,7 +440,8 @@ and its exit are on main.
       profile's `top` (#70) bounds granted ranges, room and the largest
       resource failure (`oomMax A`);
       regressions for relocated captures, exclusive and
-      shared copy paths, a size rejection before any allocation, two
+      shared copy paths (a successful shared copy among the
+      executions, `copy_shared_returns`), a size rejection before any allocation, two
       blocks live together, a persistent closure left in the only gap
       and an unreachable placement), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),

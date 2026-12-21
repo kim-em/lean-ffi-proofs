@@ -897,7 +897,7 @@ theorem copy_exclusive_no_oom {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b 
 
 /-- A shared argument: the copy's request may fail for lack of storage,
 and room for 40 bytes with the allocator premise suffices for a return
-(the witness here is the model's, not a successful copy). -/
+(a successful copy is among the executions, `copy_shared_returns`). -/
 theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h2 : h.rc = 2) :
     copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort ∧
@@ -914,6 +914,84 @@ theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     obtain ⟨r, V', rd', e, -⟩ := CodeSpec.returns legalSpec_legal
       (legalSpec_progress (legalSpec_ret (l := []) (by simp) (by decide))) hx hA hF hroom
     exact ⟨r, V', rd', e⟩
+
+/-- The view after the copy's block at 0x80 is allocated. -/
+abbrev copyV₁ : AllocView := { strView 2 with pending := (0x80, 33) :: (strView 2).pending }
+
+/-- The view after the copy, an empty string at count 1, is published. -/
+abbrev copyV₃ : AllocView := copyV₁.publish 0x80 (strObj 1)
+
+/-- The tokens after the publication: the argument's and the copy's. -/
+def copyHeld₃ (q : Nat) : Nat := argRefs [0x40] q - (strObj 1).2.refs.count q + if q = 0x80 then 1 else 0
+
+/-- The observation of a successful copy of the shared string at 0x40
+(count 2): `lean_alloc_object` of 33 bytes at 0x80, the copy's bytes
+written there, its publication, and the drop of the argument's
+reference (2 to 1). -/
+def copyObs (rd : ByteReader) : CallObs :=
+  ⟨[⟨copyV₁, rd, argRefs [0x40], [(0x80, 33)]⟩,
+    ⟨copyV₁, writeBytes rd 0x80 (strObj 1).encode, argRefs [0x40], [(0x80, 33)]⟩,
+    ⟨copyV₃, writeBytes rd 0x80 (strObj 1).encode, copyHeld₃, [(0x80, 33)].erase (0x80, (strObj 1).extent)⟩,
+    ⟨{ copyV₃ with heap := copyV₃.heap.setRc 0x40 1 },
+      writeBytes (writeBytes rd 0x80 (strObj 1).encode) 0x40 (rcBytes 1),
+      fun q => copyHeld₃ q - (if q = 0x40 then 1 else 0), [(0x80, 33)].erase (0x80, (strObj 1).extent)⟩],
+    none⟩
+
+/-- **A successful shared copy**: the copy path of a shared argument has a
+returning execution, the copy at 0x80, which asks for its 40 bytes,
+within the bound. This shows that a successful copy is among the spec's
+executions; `copy_shared`'s return guarantee does not require one (the
+spec, `legalSpec`, also lists returning the argument with no operation,
+which follows any allocator). -/
+theorem copy_shared_returns (rd : ByteReader) :
+    copySpec.Exec [0x40] (strView 2) rd (copyObs rd)
+      (.ok (0x80, { copyV₃ with heap := copyV₃.heap.setRc 0x40 1 },
+        writeBytes (writeBytes rd 0x80 (strObj 1).encode) 0x40 (rcBytes 1))) := by
+  have hok : ObjAddrOK A 0x80 33 := by decide
+  have hap : (strView 2).Apart 0x80 33 := by
+    refine ⟨fun c o hc => ?_, fun b hb => by simp [strView] at hb, fun b hb => ?_⟩
+    · obtain ⟨rfl, rfl⟩ := strView_heap 2 c o hc; decide
+    · simp only [strView, List.mem_singleton] at hb; subst hb; decide
+  have hlen : (strObj 1).encode.length ≤ 33 := strObj_extent 1 ▸ Obj.encode_length_le (by decide)
+  have h40 : copyV₃.heap 0x40 = some (strObj 2) := by
+    simp [AllocView.publish, strView, LeanHeap.ofList]
+  have hdrop : DecRef 0x40 copyV₃ (writeBytes rd 0x80 (strObj 1).encode)
+      (.ok ({ copyV₃ with heap := copyV₃.heap.setRc 0x40 1 },
+        writeBytes (writeBytes rd 0x80 (strObj 1).encode) 0x40 (rcBytes 1))) :=
+    ⟨strObj 2, h40, by
+      simp only [strObj, decRef_st (show (1 : Int) < 2 by decide)]
+      exact ⟨strObj 2, h40, rfl, fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes 1) x
+        (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+  have hT : TaskFree copyV₃.heap 0x40 := taskFree_of fun c o ho => by
+    simp only [AllocView.publish] at ho
+    split at ho
+    · cases ho; simp [strObj]
+    · obtain ⟨rfl, rfl⟩ := strView_heap 2 c o ho; simp [strObj]
+  refine ⟨⟨by decide, rfl, _,
+    .step (.alloc (by unfold Packable; decide) (by decide) (by decide) ⟨by decide, by decide, hok, hap, rfl,
+      fun _ _ => rfl⟩) <|
+    .step (.init (p := 0x80) (n := 33) (q := 0x80) (m := (strObj 1).encode.length) List.mem_cons_self
+      (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd 0x80 _)) <|
+    .step (.publish (p := 0x80) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)
+      (ObjAt.of_encode (by rw [strObj_extent]; exact hok) (by decide) (by decide)
+        (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, .inl rfl⟩ (fun _ _ h => nomatch h) (by simp [strObj])
+        (by simp [strObj, ObjBody.refs, ObjBody.fields])) <|
+    .step (.drop (by simp [copyHeld₃, argRefs, IsScalar, strObj, ObjBody.refs, ObjBody.fields]) hT hdrop) <| .refl _, rfl, rfl, ?_, ?_⟩,
+    ?_, fun h => nomatch h⟩
+  · funext q
+    simp only [copyHeld₃, argRefs, resultRefs, strObj, ObjBody.refs, ObjBody.fields, List.filter_nil,
+      List.count_nil, Nat.sub_zero]
+    by_cases h4 : q = 0x40
+    · subst h4; simp [IsScalar]
+    · by_cases h8 : q = 0x80
+      · subst h8; simp [IsScalar]
+      · by_cases hs : IsScalar q
+        · simp [hs, h4, h8]
+        · simp [hs, h4, h8, Ne.symm h4]
+  · simp [strObj_extent]
+  · show _ ≤ copyBound [0x40] (strView 2).heap
+    simp [copyBound, strView, LeanHeap.ofList, strObj, copyObs, CallObs.demand, CallObs.requests,
+      CallState.grants, CallState.grant, CallState.entry, align8, Obj.extent, Layout.stringDataOff]
 
 /-! ### A size rejection before any allocation -/
 
@@ -1066,6 +1144,58 @@ runs, are what the premise constrains. -/
 theorem twoGrants_reachable (rd : ByteReader) :
     firstFitA.Reaches (CallState.entry [box 0] gapView rd) [] (twoGrantStates rd) := by
   simp [AllocRel.Reaches, firstFitA, twoGrantStates, CallState.grant, CallState.entry]
+
+/-! ### A concrete allocator that serves (decision 45 B) -/
+
+/-- A bump allocator for a call entered at `s` whose view has one free gap
+of `B` bytes at `p`: each positive request is answered with the next
+word-aligned address in the gap after the run's earlier grants (freed or
+not), while they and it fit in the gap, and refused otherwise. The
+premise constrains only refusals: whether an answer is a legal grant is
+checked by the run itself (the `alloc` step asks that the block it
+returns be fresh), not by the premise, so an answer at an occupied
+address leads to no legal run. -/
+def bumpA (s : CallState) (p B : Nat) : AllocRel := fun pre n r =>
+  r = if ((((s.grants pre).map (·.2)) ++ [n]).map align8).sum ≤ B then
+    some (p + (((s.grants pre).map (·.2)).map align8).sum) else none
+
+/-- It satisfies the allocator premise: the premise is not vacuous. -/
+theorem bumpA_serves (s : CallState) (G : Nat → Prop) (p B : Nat) :
+    AllocServes A s G B (bumpA s p B) := by
+  intro _ tr n _ _ _ hsum h
+  simp only [bumpA] at h
+  rw [ite_eq_left_of_eq_true _ _ (eq_true hsum)] at h
+  cases h
+
+/-- The empty-string code's allocating execution, from the empty view
+with the gap at 0x40, follows it: its one grant, 33 bytes at 0x40, is
+the allocator's first answer. -/
+theorem allocStr_follows (rd : ByteReader) :
+    (allocStrObs (.ofHeap .empty) rd 0x40).Follows (CallState.entry [box 0] (.ofHeap .empty) rd)
+      (bumpA (CallState.entry [box 0] (.ofHeap .empty) rd) 0x40 40) := by
+  refine ⟨?_, fun n h => nomatch h⟩
+  simp [allocStrObs, AllocRel.Reaches, CallState.grant, CallState.grants, CallState.entry, bumpA,
+    align8, strObj_extent]
+
+/-- So both premises of `CodeSpec.returns` hold at once for that code,
+with room for its bound: the empty view has a free gap of 40 bytes at
+0x40, the bump allocator serves it, and the code's allocating execution
+follows the allocator and returns. -/
+example (rd : ByteReader) :
+    (AllocView.ofHeap .empty).Room A 40 ∧
+      AllocServes A (CallState.entry [box 0] (.ofHeap .empty) rd) emptyStrSpec.globals 40
+        (bumpA (CallState.entry [box 0] (.ofHeap .empty) rd) 0x40 40) ∧
+      ∃ r V' rd', emptyStrSpec.Exec [box 0] (.ofHeap .empty) rd (allocStrObs (.ofHeap .empty) rd 0x40)
+          (.ok (r, V', rd')) ∧
+        (allocStrObs (.ofHeap .empty) rd 0x40).Follows (CallState.entry [box 0] (.ofHeap .empty) rd)
+          (bumpA (CallState.entry [box 0] (.ofHeap .empty) rd) 0x40 40) := by
+  have hap : ∀ n, (AllocView.ofHeap .empty).Apart 0x40 n := fun _ =>
+    ⟨fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap],
+      by simp [AllocView.ofHeap]⟩
+  refine ⟨.inr ⟨0x40, by decide, fun q _ hq => by unfold Packable; omega,
+      ⟨by decide, by decide, by decide, hap 40⟩⟩, bumpA_serves _ _ _ _, _, _, _,
+    ⟨rfl, ⟨by decide, by decide, by decide, hap 33⟩, by unfold Packable; decide, by decide, rfl, rfl, rfl⟩,
+    allocStr_follows rd⟩
 
 /-! ### The largest resource failure (decision 45 C) -/
 
