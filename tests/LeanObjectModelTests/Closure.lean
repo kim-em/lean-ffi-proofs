@@ -650,7 +650,7 @@ theorem persistent_gap_not_callable : ¬ CallableOn wideSpecs wideHeap 0x40 (fun
   obtain ⟨hE₁, hcsh⟩ := ReleaseClosure.captures_shape (by decide) ho' hwv hsh hentry hrel
   have hw : ∀ c ∈ ([] : List Nat) ++ [aw], c < addrSpace := fun c hc => by
     simp only [List.nil_append, List.mem_singleton] at hc; subst hc; exact haw
-  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V rd F G V₁ rd₁ hwv hsh haw hax₀ hentry hrel hax
+  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V rd F G V₁ rd₁ hwv hsh haw hax₀ hentry hrel
   -- the release leaves the persistent closure in place
   have hV : V.heap 0x40 = some wideClosure := hwv.trans ho'
   have h1 : V₁.heap 0x40 ≠ none := by

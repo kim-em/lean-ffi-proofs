@@ -685,8 +685,9 @@ from some frame and globals), and a release of the closure
 (`ReleaseClosure`, at its count) to a callee entry at which `aw`
 represents `x` and the view has one free gap of `B` bytes, a bound on
 the code's resource bound at every callee entry such a caller state's
-release reaches (any frame, globals and aliasing), not at callee entries
-no release of this closure reaches. Room is judged in the state the
+release reaches (any frame, globals and aliasing, whatever the
+argument's representation after the release), not at callee entries no
+release of this closure reaches. Room is judged in the state the
 application reaches, so a closure its release leaves in place (shared
 or persistent) is in the view, not left out of a compatible frame
 (`persistent_gap_not_callable`, tests). The code's entry state is
@@ -706,8 +707,7 @@ def CallableOn {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat
         (V₁ : AllocView) (rd₁ : ByteReader),
         V.heap w = H w → (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) →
         aw < addrSpace → LeanRepr.boxed V.heap x aw → EntryOK F G [w, aw] V rd →
-        ReleaseClosure w V rd V₁ rd₁ → LeanRepr.boxed V₁.heap x aw →
-        spec.bound (fixed ++ [aw]) V₁.heap ≤ B) ∧
+        ReleaseClosure w V rd V₁ rd₁ → spec.bound (fixed ++ [aw]) V₁.heap ≤ B) ∧
       ∃ (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame) (G : Nat → Prop)
         (V₁ : AllocView) (rd₁ : ByteReader),
       V.heap w = H w ∧ (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧
@@ -795,8 +795,8 @@ def CallableOn2 {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : 
         (V₁ : AllocView) (rd₁ : ByteReader),
         V.heap w = H w → (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) →
         aw < addrSpace → bw < addrSpace → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
-        EntryOK F G [w, aw, bw] V rd → ReleaseClosure w V rd V₁ rd₁ → LeanRepr.boxed V₁.heap x aw →
-        LeanRepr.boxed V₁.heap y bw → spec.bound (fixed ++ [aw, bw]) V₁.heap ≤ B) ∧
+        EntryOK F G [w, aw, bw] V rd → ReleaseClosure w V rd V₁ rd₁ →
+        spec.bound (fixed ++ [aw, bw]) V₁.heap ≤ B) ∧
       ∃ (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame) (G : Nat → Prop)
         (V₁ : AllocView) (rd₁ : ByteReader),
       V.heap w = H w ∧ (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧
@@ -1303,7 +1303,7 @@ theorem IsFun.accepts_of_callable {α β : Type} [LeanRepr α] [LeanRepr β] {S 
     · exact hacc.1 c hc
     · simp only [List.mem_singleton] at hc; subst hc; exact haw
   have hE : EntryOK F spec.globals (fixed ++ [aw]) V₁ rd₁ := hE₁.no_globals
-  replace hroom := hroom.mono (hB aw V rd F G V₁ rd₁ hwv hsh haw hax₀ hentry hrel hax)
+  replace hroom := hroom.mono (hB aw V rd F G V₁ rd₁ hwv hsh haw hax₀ hentry hrel)
   obtain ⟨h1, h2, h3⟩ := hacc.2 x aw V₁ rd₁ F hx hax hw (hloc _ _ hcsh hcap) hE
   exact ⟨hdr, fn, fixed, spec, aw, V₁, rd₁, ho, hs, hax, h1, h2, h3, hroom⟩
 
@@ -1351,7 +1351,7 @@ theorem IsFun2.accepts_of_callable {α β γ : Type} [LeanRepr α] [LeanRepr β]
       · exact haw
       · exact hbw
   have hE : EntryOK F spec.globals (fixed ++ [aw, bw]) V₁ rd₁ := hE₁.no_globals
-  replace hroom := hroom.mono (hB aw bw V rd F G V₁ rd₁ hwv hsh haw hbw hax₀ hby₀ hentry hrel hax hby)
+  replace hroom := hroom.mono (hB aw bw V rd F G V₁ rd₁ hwv hsh haw hbw hax₀ hby₀ hentry hrel)
   obtain ⟨h1, h2, h3⟩ := hacc.2 x y aw bw V₁ rd₁ F hx hy hax hby hw (hloc _ _ hcsh hcap) hE
   exact ⟨hdr, fn, fixed, spec, aw, bw, V₁, rd₁, ho, hs, hax, hby, h1, h2, h3, hroom⟩
 

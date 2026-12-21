@@ -419,8 +419,11 @@ and its exit are on main.
       spec's relocation-invariant resource bound, `CodeSpec.bound`,
       and each returning or ending in a resource failure; proved: an
       execution the spec lists returns under the allocator premise
-      `AllocServes`, service on the prefixes an abstract allocator
-      relation fixed at the call's entry reaches (`AllocRel`); trusted:
+      `AllocServes`, that an abstract allocator relation fixed at the
+      call's entry (`AllocRel`) refuses no request that fits the bound
+      on the legal prefixes it reaches (it need not answer; the return
+      also needs the observation to follow the relation,
+      `CallObs.Follows`); trusted:
       that a runtime call's executions are exactly the listed ones
       (every actual one listed, every listed one actual) and that their
       grants, frees and refusal are that relation's on legal prefixes
