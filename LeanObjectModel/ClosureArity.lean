@@ -734,13 +734,13 @@ invariant: the closure's object is gone, its references are the call's
 tokens, and its block is reserved by the frame, a block the frame did
 not reserve before. -/
 theorem CallInv.retire {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
-    {held : Nat → Nat} {f n : Nat} {o : Obj} (hI : CallInv A F G ⟨V, rd, held, []⟩) (hh : 0 < held f)
+    {held : Nat → Nat} {f n : Nat} {o : Obj} (hI : CallInv A F G ⟨V, rd, held, [], []⟩) (hh : 0 < held f)
     (ho : V.heap f = some o) (h1 : o.1.rc = 1) (hn : (f, n) ∈ V.blocks) :
     CallInv A ⟨F.ext, (f, n) :: F.reserved⟩ G
-      ⟨V.retire f n, rd, fun q => held q - (if q = f then 1 else 0) + o.2.refs.count q, []⟩ ∧
+      ⟨V.retire f n, rd, fun q => held q - (if q = f then 1 else 0) + o.2.refs.count q, [], []⟩ ∧
       (f, n) ∉ F.reserved := by
   have hfree : FreeObject f V rd (.ok (V.freeObj f, rd)) := ⟨o, n, ho, hn, rfl, fun _ _ => rfl⟩
-  have hI' := (CallStep.inv_free (s := ⟨V, rd, held, []⟩) hI hh ho h1 hfree).1
+  have hI' := (CallStep.inv_free (s := ⟨V, rd, held, [], []⟩) hI hh ho h1 hfree).1
   obtain ⟨⟨o', ho', hle⟩, hobj, hpend, hok⟩ := hI.wf.2.2.2.2.1 _ hn
   rw [ho] at ho'; cases ho'
   have h8 := Obj.extent_ge (hI.wf.1.objAt ho).2.1
@@ -760,7 +760,8 @@ theorem CallInv.retire {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : 
     obtain ⟨-, -, hH, -⟩ := hI.wf.2.2.1 _ (hI.reserved _ hm).1
     rcases hH f o ho with h | h <;> simp at h <;> omega
   refine ⟨⟨hwf, hI'.sound, hI'.held_live, hI'.ext_live, hI'.globals, hI'.raw_nodup,
-    (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_, hI'.storage⟩, hnot⟩
+    (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_, hI'.storage, List.nodup_nil,
+    (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ _ h => nomatch h⟩, hnot⟩
   rcases List.mem_cons.mp hb with rfl | hb
   · exact ⟨List.mem_cons_self, List.not_mem_nil⟩
   · exact ⟨List.mem_cons_of_mem _ (hI'.reserved b hb).1, List.not_mem_nil⟩
@@ -1115,7 +1116,7 @@ theorem apply_over1 {α δ : Type} [LeanRepr α] [LeanRepr δ] {S : CodeSpecs} {
         have hh₂ : 0 < argRefs [w] f + (argRefs rest f + single f f) := by
           simp only [single, ite_true]; omega
         have hI₃ := (CallStep.inv_drop
-          (s := ⟨V₂, rd₂, fun q => argRefs [w] q + (argRefs rest q + single f q), []⟩) hI₂ hh₂ hret).1
+          (s := ⟨V₂, rd₂, fun q => argRefs [w] q + (argRefs rest q + single f q), [], []⟩) hI₂ hh₂ hret).1
         have hkeep := CallInv.drop_keeps hI₂ hh₂ hret
         refine ⟨CallInv.of_held (fun q => ?_) hI₃,
           fun d hd => CallInv.drop_keeps_frame hI₂ hh₂ hret d (hd.mono_roots fun q hq => ?_),

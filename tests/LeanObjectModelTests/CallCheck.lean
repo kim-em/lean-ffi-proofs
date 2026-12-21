@@ -72,7 +72,7 @@ structure CS where
 
 /-- The call state a concrete state stands for. -/
 def CS.st (c : CS) : CallState :=
-  ⟨⟨.ofList c.heap, c.pending, c.blocks⟩, c.bytes, heldFn c.held, c.raw⟩
+  ⟨⟨.ofList c.heap, c.pending, c.blocks⟩, c.bytes, heldFn c.held, c.raw, []⟩
 
 /-- The entry tokens of arguments `args`: one entry per occurrence's
 word, counting its occurrences. -/
@@ -585,7 +585,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
                           held := (a, heldFn c.held a + n) :: c.held }) =
             ⟨{ c.st.view with heap := c.st.view.heap.setRc a (incRefN o.1.rc n) },
               writeBytes c.bytes a (rcBytes (incRefN o.1.rc n)),
-              fun q => c.st.held q + if q = a then n else 0, c.st.raw⟩ := by
+              fun q => c.st.held q + if q = a then n else 0, c.st.raw, c.st.resv⟩ := by
           simp only [CS.st, ofList_setRcL, heldFn_cons]
           congr 1
           funext q; split <;> simp_all
@@ -607,7 +607,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
           · next hsame =>
             cases h
             have e' : (CS.st { c with held := (a, heldFn c.held a - 1) :: c.held }) =
-                ⟨c.st.view, c.st.bytes, fun q => c.st.held q - if q = a then 1 else 0, c.st.raw⟩ := by
+                ⟨c.st.view, c.st.bytes, fun q => c.st.held q - if q = a then 1 else 0, c.st.raw, c.st.resv⟩ := by
               simp only [CS.st, heldFn_cons]; congr 1; funext q; split <;> simp_all
             rw [e']
             refine CallStep.drop hc.1 (taskFree_of_noTasks hc.2 a) ⟨o, ho, ?_⟩
@@ -619,7 +619,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
                                bytes := writeBytes c.bytes a (rcBytes rc'),
                                held := (a, heldFn c.held a - 1) :: c.held }) =
                 ⟨{ c.st.view with heap := c.st.view.heap.setRc a rc' }, writeBytes c.bytes a (rcBytes rc'),
-                  fun q => c.st.held q - if q = a then 1 else 0, c.st.raw⟩ := by
+                  fun q => c.st.held q - if q = a then 1 else 0, c.st.raw, c.st.resv⟩ := by
               simp only [CS.st, ofList_setRcL, heldFn_cons]; congr 1; funext q; split <;> simp_all
             rw [e']
             refine CallStep.drop hc.1 (taskFree_of_noTasks hc.2 a) ⟨o, ho, ?_⟩
@@ -728,7 +728,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
                         raw := c.raw.erase (p, o.extent) }) =
           ⟨c.st.view.publish p o, c.st.bytes,
             fun q => c.st.held q - o.2.refs.count q + (if q = p then 1 else 0),
-            c.st.raw.erase (p, o.extent)⟩ := by
+            c.st.raw.erase (p, o.extent), c.st.resv⟩ := by
         simp only [CS.st, AllocView.publish, ofList_cons, heldFn_publish]
       rw [e]
       refine CallStep.publish hraw hat hrc hah (zeroPadded_of_B hzp) (notTask_of_B hnt) (fun q => ?_)
@@ -809,7 +809,7 @@ theorem callPost_ok_of_check {G : Nat → Prop} {P : CallPolicy} {args : List Na
   rw [entryCS_st] at hl
   have hr := hret
   simp only [retB, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at hr
-  exact ⟨hr.1.1, rfl, _, hl, rfl, rfl, held_of_retB hret, hr.1.2⟩
+  exact ⟨hr.1.1, rfl, _, hl, rfl, rfl, held_of_retB hret, hr.1.2, rfl⟩
 
 /-- **An accepted abort satisfies the trusted effect contract**: a legal
 prefix, and an end the policy permits. -/

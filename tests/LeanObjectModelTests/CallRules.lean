@@ -92,7 +92,7 @@ operation: the argument's reference is the result's. -/
 theorem identity_callPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) {x : Nat}
     (hx : x < addrSpace) (V : AllocView) (rd : ByteReader) :
     CallPost E G P [x] V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
-  ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_singleton x, rfl⟩
+  ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_singleton x, rfl, rfl⟩
 
 /-- An ordinary entry: the identity applied to an exclusive string. -/
 theorem entry_id : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [0x40] (strView 1)
@@ -115,7 +115,7 @@ it, and reaches the returned state by a legal run of its own
 (`CallPost.nest`). -/
 example (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd : ByteReader) :
     ∃ tr, LegalRun E G (CallState.entry [0x40] V rd) tr
-      ⟨V, rd, fun q => argRefs [0x40] q - argRefs [0x40] q + resultRefs 0x40 q, []⟩ :=
+      ⟨V, rd, fun q => argRefs [0x40] q - argRefs [0x40] q + resultRefs 0x40 q, [], []⟩ :=
   ⟨_, CallPost.nest (fun _ h => h) (fun _ => Nat.le_refl _)
     (identity_callPost E G P (x := 0x40) (by decide) V rd)⟩
 
@@ -125,13 +125,13 @@ example (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (
 writes an empty string into it and publishes it: an allocation, a write
 inside the raw block, and the publication. -/
 def allocStrObs (V : AllocView) (rd : ByteReader) (p : Nat) : CallObs :=
-  ⟨[⟨{ V with pending := (p, 33) :: V.pending }, rd, argRefs [box 0], [(p, 33)]⟩,
+  ⟨[⟨{ V with pending := (p, 33) :: V.pending }, rd, argRefs [box 0], [(p, 33)], []⟩,
     ⟨{ V with pending := (p, 33) :: V.pending }, writeBytes rd p (strObj 1).encode, argRefs [box 0],
-      [(p, 33)]⟩,
+      [(p, 33)], []⟩,
     ⟨({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1),
       writeBytes rd p (strObj 1).encode,
       fun q => argRefs [box 0] q - (strObj 1).2.refs.count q + if q = p then 1 else 0,
-      [(p, 33)].erase (p, (strObj 1).extent)⟩], none⟩
+      [(p, 33)].erase (p, (strObj 1).extent), []⟩], none⟩
 
 /-- It asks for one 33-byte block: 40 bytes, rounded to a word. -/
 theorem allocStrObs_demand (V : AllocView) (rd : ByteReader) (p : Nat) (s : CallState)
@@ -217,7 +217,7 @@ theorem dropCapture_callPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPoli
     ∃ s, CallPost E G P [c, x] V rd ⟨[s], none⟩ (.ok (x, V₁, rd₁)) := by
   have hpos : 0 < (CallState.entry [c, x] V rd).held c := by
     simp [CallState.entry, argRefs, hc]
-  refine ⟨_, hx, rfl, _, .step (.drop hpos hT h) (.refl _), rfl, rfl, ?_, rfl⟩
+  refine ⟨_, hx, rfl, _, .step (.drop hpos hT h) (.refl _), rfl, rfl, ?_, rfl, rfl⟩
   funext q
   simp only [CallState.entry, argRefs, resultRefs]
   by_cases hqc : q = c
@@ -306,7 +306,7 @@ theorem getter_callPost (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
   refine ⟨_, by unfold addrSpace; decide, rfl, _,
     .step (.retain (a := 0x40) (n := 1) (.root (.inr rfl)) (by unfold addrSpace; decide)
       ⟨strObj 0, rfl, rfl, fun x hx => writeBytes_writesOnly rd 0x40 _ x (by simpa [rcBytes] using hx),
-        writeBytes_bytesAt _ _ _⟩) (.refl _), rfl, rfl, ?_, rfl⟩
+        writeBytes_bytesAt _ _ _⟩) (.refl _), rfl, rfl, ?_, rfl, rfl⟩
   funext q
   simp only [CallState.entry, h0, resultRefs]
   by_cases hq : q = 0x40
@@ -339,5 +339,53 @@ example (E : RuntimeEnv A) (P : CallPolicy) : ∃ V', V'.heap.Live 0x40 ∧
   obtain ⟨o₀, h0, hb0, -, -⟩ := setRc_some ho
   obtain ⟨rfl, rfl⟩ := strView_heap 0 c o₀ h0
   rw [hb0]; simp [strObj]
+
+/-! ## A zero-size allocation: reserved, then freed -/
+
+/-- The view and reader after `mi_malloc(0)` reserved its block at
+`0x1000` in an empty view. -/
+def resvView : AllocView := { AllocView.ofHeap .empty with pending := [(0x1000, miMallocExtent 0)] }
+
+/-- The states of `mi_malloc(0); mi_free_size(p, 0)` from an empty
+view: the reservation, then its free. -/
+def resvStates (rd : ByteReader) : List CallState :=
+  [⟨resvView, rd, argRefs [box 0], [], [(0x1000, miMallocExtent 0)]⟩,
+   ⟨{ resvView with pending := resvView.pending.erase (0x1000, miMallocExtent 0) }, rd,
+     argRefs [box 0], [], [(0x1000, miMallocExtent 0)].erase (0x1000, miMallocExtent 0)⟩]
+
+/-- The reservation (`MiMalloc`'s zero-size arm, under `RuntimeEnv.Reserve`). -/
+theorem resv_step (rd : ByteReader) :
+    CallStep (.anyRoom A) (fun _ => False) (CallState.entry [box 0] (.ofHeap .empty) rd)
+      ⟨resvView, rd, argRefs [box 0], [], [(0x1000, miMallocExtent 0)]⟩ :=
+  .reserve ⟨by decide, by decide, by decide,
+    ⟨fun _ _ h => by simp [CallState.entry, AllocView.ofHeap, LeanHeap.empty] at h,
+      fun _ h => by simp [CallState.entry, AllocView.ofHeap] at h,
+      fun _ h => by simp [CallState.entry, AllocView.ofHeap] at h⟩, rfl, fun _ _ => rfl⟩
+
+/-- `mi_malloc(0); mi_free_size(p, 0)` is a legal run that returns: the
+reservation projects onto `reserve`, its free onto `freeReserved`. -/
+theorem resv_free_callPost (P : CallPolicy) (rd : ByteReader) :
+    CallPost (.anyRoom A) (fun _ => False) P [box 0] (.ofHeap .empty) rd ⟨resvStates rd, none⟩
+      (.ok (box 0, { resvView with pending := [] }, rd)) :=
+  ⟨by unfold addrSpace box; decide, rfl, _,
+    .step (resv_step rd) (.step (.freeReserved List.mem_cons_self fun _ _ => rfl) (.refl _)),
+    by simp [resvView], rfl, argRefs_singleton (box 0), rfl, by simp⟩
+
+/-- A call that reserves and returns without freeing the block does not:
+its block would be left where no one can free it. -/
+theorem resv_return_rejected (P : CallPolicy) (rd : ByteReader) (r : Nat) (V' : AllocView)
+    (rd' : ByteReader) :
+    ¬ CallPost (.anyRoom A) (fun _ => False) P [box 0] (.ofHeap .empty) rd
+      ⟨[⟨resvView, rd, argRefs [box 0], [], [(0x1000, miMallocExtent 0)]⟩], none⟩ (.ok (r, V', rd')) := by
+  rintro ⟨-, -, s, hrun, -, -, -, -, hresv⟩
+  cases hrun with
+  | step _ hrun => cases hrun; simp at hresv
+
+/-- No call frees a block its caller reserved (`freeReserved` frees only
+the call's own, `CallState.resv`): the invariant keeps the frame's
+reserved blocks out of the call's (`CallInv.reserved_resv`), and an
+entry has none of its own. -/
+example {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s) {b : Nat × Nat}
+    (hb : b ∈ F.reserved) : b ∉ s.resv := hI.reserved_resv b hb
 
 end LeanObjectModelTests

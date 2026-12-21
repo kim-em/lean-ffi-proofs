@@ -28,8 +28,8 @@ variable {A : AddrProfile}
 
 /-- The invariant depends on the tokens only through their counts. -/
 theorem CallInv.of_held {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
-    {held held' : Nat → Nat} {raw : List (Nat × Nat)} (e : ∀ q, held q = held' q)
-    (h : CallInv A F G ⟨V, rd, held, raw⟩) : CallInv A F G ⟨V, rd, held', raw⟩ := by
+    {held held' : Nat → Nat} {raw resv : List (Nat × Nat)} (e : ∀ q, held q = held' q)
+    (h : CallInv A F G ⟨V, rd, held, raw, resv⟩) : CallInv A F G ⟨V, rd, held', raw, resv⟩ := by
   have : held = held' := funext e
   subst this; exact h
 
@@ -70,13 +70,13 @@ theorem CallInv.widenGlobals {F : CallFrame} {G G' : Nat → Prop} {s : CallStat
 /-- References `e` the call holds move to its frame: the caller keeps
 them through the call. -/
 theorem CallInv.frame_out {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
-    {held e : Nat → Nat} {raw : List (Nat × Nat)} (hI : CallInv A F G ⟨V, rd, fun q => held q + e q, raw⟩) :
-    CallInv A ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩ := by
+    {held e : Nat → Nat} {raw resv : List (Nat × Nat)} (hI : CallInv A F G ⟨V, rd, fun q => held q + e q, raw, resv⟩) :
+    CallInv A ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw, resv⟩ := by
   refine ⟨hI.wf, hI.sound.mono fun x _ => by dsimp only; omega, fun q (hq : 0 < held q) =>
     hI.held_live q (show 0 < held q + e q by omega), fun q hq => ?_, fun g hg => by have := hI.globals g hg; dsimp only; omega,
     hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, fun c hc => hI.storage c
       (hc.mono_roots fun q hq => hq.imp_left fun (h : 0 < held q) =>
-        show 0 < held q + e q by omega)⟩
+        show 0 < held q + e q by omega), hI.resv_nodup, hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩
   have hq : 0 < F.ext q + e q := hq
   by_cases h : 0 < F.ext q
   · exact hI.ext_live q h
@@ -86,13 +86,13 @@ theorem CallInv.frame_out {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd
 caller's tokens, when what they reach is in the domain of a drop and the
 frame without them still refers to every global. -/
 theorem CallInv.frame_in {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
-    {held e : Nat → Nat} {raw : List (Nat × Nat)}
-    (hI : CallInv A ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩)
+    {held e : Nat → Nat} {raw resv : List (Nat × Nat)}
+    (hI : CallInv A ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw, resv⟩)
     (hG : ∀ g, G g → 0 < F.ext g) (hS : DropStorage V (0 < e ·)) :
-    CallInv A F G ⟨V, rd, fun q => held q + e q, raw⟩ := by
+    CallInv A F G ⟨V, rd, fun q => held q + e q, raw, resv⟩ := by
   refine ⟨hI.wf, hI.sound.mono fun x _ => by dsimp only; omega, fun q hq => ?_, fun q hq =>
     hI.ext_live q (by dsimp only; omega), hG, hI.raw_nodup, hI.raw_pending, hI.raw_packable,
-    hI.reserved, fun c hc => ?_⟩
+    hI.reserved, fun c hc => ?_, hI.resv_nodup, hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩
   · dsimp only at hq
     by_cases h : 0 < held q
     · exact hI.held_live q h
@@ -111,9 +111,9 @@ theorem CallInv.frame_in {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd 
 /-- `lean_inc` of each of the references `ws` (`IncEach`), each an object
 the call can read, keeps the invariant: the call gains the references. -/
 theorem CallInv.incEach {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {rd rd' : ByteReader}
-    {held : Nat → Nat} {raw : List (Nat × Nat)} {ws : List Nat} (hI : CallInv A F G ⟨V, rd, held, raw⟩)
+    {held : Nat → Nat} {raw resv : List (Nat × Nat)} {ws : List Nat} (hI : CallInv A F G ⟨V, rd, held, raw, resv⟩)
     (hws : ∀ c ∈ ws, V.heap.Live c ∧ Reachable V.heap (fun q => 0 < held q ∨ G q) c)
-    (h : IncEach ws V rd V' rd') : CallInv A F G ⟨V', rd', fun q => held q + ws.count q, raw⟩ := by
+    (h : IncEach ws V rd V' rd') : CallInv A F G ⟨V', rd', fun q => held q + ws.count q, raw, resv⟩ := by
   have hwf := hI.wf.incEach h
   have hB := (IncEach.rcBalanced hI.wf h).1
   have hS' := RCSoundMT.of_rcBalanced hI.sound hB fun x => Nat.zero_le _
@@ -134,7 +134,7 @@ theorem CallInv.incEach {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {r
     simp [hm₀]
   refine ⟨hwf, hS'.mono fun x hx => ?_, fun q hq => (hlive q).mpr ?_,
     fun q hq => (hlive q).mpr (hI.ext_live q hq), hI.globals, hI.raw_nodup, hI.raw_pending,
-    hI.raw_packable, hI.reserved, ?_⟩
+    hI.raw_packable, hI.reserved, ?_, hI.resv_nodup, hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩
   · have : V.heap x ≠ none := by
       have := (hlive x).mp hx; simp only [LeanHeap.Live] at this
       intro h0; rw [h0] at this; cases this
@@ -162,10 +162,10 @@ theorem CallPost.entryOK_result {E : RuntimeEnv A} {G : Nat → Prop} {P : CallP
     {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
     (hentry : EntryOK A F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
     EntryOK A F G [r] V' rd' := by
-  obtain ⟨-, -, s, hrun, rfl, rfl, hheld, hraw⟩ := h
+  obtain ⟨-, -, s, hrun, rfl, rfl, hheld, hraw, hresv⟩ := h
   obtain ⟨hI, -, -⟩ := hrun.summary hentry
-  have e : s = ⟨s.view, s.bytes, s.held, s.raw⟩ := rfl
-  rw [e, hheld, hraw] at hI
+  have e : s = ⟨s.view, s.bytes, s.held, s.raw, s.resv⟩ := rfl
+  rw [e, hheld, hraw, hresv] at hI
   exact CallInv.of_held (fun q => by
     simp only [argRefs, resultRefs, List.count_singleton]
     by_cases hq : IsScalar q
@@ -188,12 +188,13 @@ by the caller after the call (`mi_free`, writing only the block), is no
 longer reserved: the invariant holds of the frame without it. -/
 theorem CallInv.unreserve {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
     {held : Nat → Nat} {p n : Nat}
-    (hI : CallInv A ⟨F.ext, (p, n) :: F.reserved⟩ G ⟨V, rd, held, []⟩) (hnot : (p, n) ∉ F.reserved)
+    (hI : CallInv A ⟨F.ext, (p, n) :: F.reserved⟩ G ⟨V, rd, held, [], []⟩) (hnot : (p, n) ∉ F.reserved)
     (hw : WritesOnly rd rd' p n) :
-    CallInv A F G ⟨{ V with pending := V.pending.erase (p, n) }, rd', held, []⟩ := by
+    CallInv A F G ⟨{ V with pending := V.pending.erase (p, n) }, rd', held, [], []⟩ := by
   have hp : (p, n) ∈ V.pending := (hI.reserved _ List.mem_cons_self).1
   refine ⟨hI.wf.freePending hp hw, hI.sound, hI.held_live, hI.ext_live, hI.globals, List.nodup_nil,
-    (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ⟨?_, List.not_mem_nil⟩, hI.storage⟩
+    (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ⟨?_, List.not_mem_nil⟩, hI.storage,
+    List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ _ h => nomatch h⟩
   have hbp : b ≠ (p, n) := fun e => hnot (e ▸ hb)
   exact (List.mem_erase_of_ne hbp).mpr (hI.reserved b (List.mem_cons_of_mem _ hb)).1
 

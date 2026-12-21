@@ -1224,8 +1224,8 @@ theorem argRefs_release {f fn ar : Nat} {fixed : List Nat} (hf : ¬ IsScalar f) 
 whatever its other tokens and the caller's references reach: those
 objects are not freed. -/
 theorem CallInv.drop_keeps_frame {F : CallFrame} {G : Nat → Prop} {V V' : AllocView}
-    {rd rd' : ByteReader} {held : Nat → Nat} {raw : List (Nat × Nat)} {f : Nat}
-    (hI : CallInv A F G ⟨V, rd, held, raw⟩) (hh : 0 < held f) (h : DecRef f V rd (.ok (V', rd'))) :
+    {rd rd' : ByteReader} {held : Nat → Nat} {raw resv : List (Nat × Nat)} {f : Nat}
+    (hI : CallInv A F G ⟨V, rd, held, raw, resv⟩) (hh : 0 < held f) (h : DecRef f V rd (.ok (V', rd'))) :
     ∀ d, Reachable V.heap (fun q => single f q < F.ext q + held q) d → SameShape V.heap V'.heap d := by
   obtain ⟨-, hsurv, hkeep, hrefs, -⟩ :=
     DecRef.char (T := fun q => F.ext q + held q) hI.wf hI.sound (show 1 ≤ F.ext f + held f by omega) h
@@ -1248,7 +1248,7 @@ theorem CallInv.drop_keeps_frame {F : CallFrame} {G : Nat → Prop} {V V' : Allo
 /-- A drop the call makes of a reference it holds keeps the shape of
 whatever its other tokens reach: those objects are not freed. -/
 theorem CallInv.drop_keeps {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {rd rd' : ByteReader}
-    {held : Nat → Nat} {raw : List (Nat × Nat)} {f : Nat} (hI : CallInv A F G ⟨V, rd, held, raw⟩)
+    {held : Nat → Nat} {raw resv : List (Nat × Nat)} {f : Nat} (hI : CallInv A F G ⟨V, rd, held, raw, resv⟩)
     (hh : 0 < held f) (h : DecRef f V rd (.ok (V', rd'))) :
     ∀ d, Reachable V.heap (fun q => single f q < held q) d → SameShape V.heap V'.heap d :=
   fun d hd => hI.drop_keeps_frame hh h d (hd.mono_roots fun q (hq : single f q < held q) =>
@@ -1295,7 +1295,7 @@ theorem ReleaseClosure.entryOK {F : CallFrame} {G : Nat → Prop} {f : Nat} {arg
       ⟨hI.wf.1.2.1 f _ ho c hc, .edge (.root (.inl hhf)) ho hc⟩) hinc
     have hh₂ : 0 < argRefs (f :: args) f + (ObjBody.closure fn ar fixed).refs.count f := by omega
     have hI₃ := (CallStep.inv_drop (s := ⟨V₂, rd₂, fun q => argRefs (f :: args) q +
-      (ObjBody.closure fn ar fixed).refs.count q, []⟩) hI₂ hh₂ hdec).1
+      (ObjBody.closure fn ar fixed).refs.count q, [], []⟩) hI₂ hh₂ hdec).1
     have e : ∀ q, argRefs (f :: args) q + (ObjBody.closure fn ar fixed).refs.count q -
         (if q = f then 1 else 0) = argRefs (fixed ++ args) q := fun q => by
       have := argRefs_release (fn := fn) (ar := ar) (fixed := fixed) hf args q

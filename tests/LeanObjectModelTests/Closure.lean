@@ -436,7 +436,7 @@ theorem returnFixed_callPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPoli
       by_cases hqc : q = c
       · subst hqc; simp [hq, Ne.symm hqs]
       · simp [hq, Ne.symm hqc, Ne.symm hqs]; exact fun e => absurd e hqc
-  exact ⟨hc, rfl, _, .refl _, rfl, rfl, e, rfl⟩
+  exact ⟨hc, rfl, _, .refl _, rfl, rfl, e, rfl, rfl⟩
 
 /-- `constHeap` as a caller's view: both objects allocator-backed with
 their extents. -/
@@ -1114,12 +1114,12 @@ def copyHeld₃ (q : Nat) : Nat := argRefs [0x40] q - (strObj 1).2.refs.count q 
 written there, its publication, and the drop of the argument's
 reference (2 to 1). -/
 def copyObs (rd : ByteReader) : CallObs :=
-  ⟨[⟨copyV₁, rd, argRefs [0x40], [(0x80, 33)]⟩,
-    ⟨copyV₁, writeBytes rd 0x80 (strObj 1).encode, argRefs [0x40], [(0x80, 33)]⟩,
-    ⟨copyV₃, writeBytes rd 0x80 (strObj 1).encode, copyHeld₃, [(0x80, 33)].erase (0x80, (strObj 1).extent)⟩,
+  ⟨[⟨copyV₁, rd, argRefs [0x40], [(0x80, 33)], []⟩,
+    ⟨copyV₁, writeBytes rd 0x80 (strObj 1).encode, argRefs [0x40], [(0x80, 33)], []⟩,
+    ⟨copyV₃, writeBytes rd 0x80 (strObj 1).encode, copyHeld₃, [(0x80, 33)].erase (0x80, (strObj 1).extent), []⟩,
     ⟨{ copyV₃ with heap := copyV₃.heap.setRc 0x40 1 },
       writeBytes (writeBytes rd 0x80 (strObj 1).encode) 0x40 (rcBytes 1),
-      fun q => copyHeld₃ q - (if q = 0x40 then 1 else 0), [(0x80, 33)].erase (0x80, (strObj 1).extent)⟩],
+      fun q => copyHeld₃ q - (if q = 0x40 then 1 else 0), [(0x80, 33)].erase (0x80, (strObj 1).extent), []⟩],
     none⟩
 
 /-- **A successful shared copy**: the copy path of a shared argument has a
@@ -1252,7 +1252,7 @@ theorem gap_no_room64 : ¬ gapView.Room A 64 := by
 /-- Allocating the first block in the gap at 0x1000, then failing the
 second request: a legal execution of `twoSpec` from `gapView`. -/
 def twoObs (rd : ByteReader) : CallObs :=
-  ⟨[⟨{ gapView with pending := [(0x1000, 32)] }, rd, argRefs [box 0], [(0x1000, 32)]⟩],
+  ⟨[⟨{ gapView with pending := [(0x1000, 32)] }, rd, argRefs [box 0], [(0x1000, 32)], []⟩],
     some (.outOfMemory 32)⟩
 
 /-- Its demand counts both blocks, live together: 64 bytes. -/
@@ -1282,16 +1282,16 @@ theorem two_overlap (rd : ByteReader) :
 /-- Two blocks granted while both are live: the first at 0x1000, the
 second at 0x2000. -/
 def twoGrantStates (rd : ByteReader) : List CallState :=
-  [⟨{ gapView with pending := [(0x1000, 32)] }, rd, argRefs [box 0], [(0x1000, 32)]⟩,
+  [⟨{ gapView with pending := [(0x1000, 32)] }, rd, argRefs [box 0], [(0x1000, 32)], []⟩,
    ⟨{ gapView with pending := [(0x2000, 32), (0x1000, 32)] }, rd, argRefs [box 0],
-     [(0x2000, 32), (0x1000, 32)]⟩]
+     [(0x2000, 32), (0x1000, 32)], []⟩]
 
 /-- They are a legal run from the entry, and both grants are events of
 it, so its demand is 64 bytes. -/
 theorem two_grants (rd : ByteReader) :
     LegalRun (.anyRoom A) (fun _ => False) (CallState.entry [box 0] gapView rd) (twoGrantStates rd)
         (⟨{ gapView with pending := [(0x2000, 32), (0x1000, 32)] }, rd, argRefs [box 0],
-          [(0x2000, 32), (0x1000, 32)]⟩) ∧
+          [(0x2000, 32), (0x1000, 32)], []⟩) ∧
       (CallState.entry [box 0] gapView rd).grants (twoGrantStates rd) = [(0x1000, 32), (0x2000, 32)] ∧
       CallObs.demand ⟨twoGrantStates rd, none⟩ (CallState.entry [box 0] gapView rd) = 64 := by
   refine ⟨.step (.alloc (by unfold Packable; decide) (by decide) (by decide)
@@ -1319,7 +1319,7 @@ premise asks nothing after it (such as granting 24 more bytes in the
 16 left behind). -/
 theorem offset_unreachable (rd : ByteReader) :
     ¬ firstFitA.Reaches (CallState.entry [box 0] gapView rd) []
-      [⟨{ gapView with pending := [(0x1008, 8)] }, rd, argRefs [box 0], [(0x1008, 8)]⟩] := by
+      [⟨{ gapView with pending := [(0x1008, 8)] }, rd, argRefs [box 0], [(0x1008, 8)], []⟩] := by
   rintro ⟨h, -⟩
   have := h (0x1008, 8) (by simp [CallState.grant, CallState.entry]) rfl
   simp at this
