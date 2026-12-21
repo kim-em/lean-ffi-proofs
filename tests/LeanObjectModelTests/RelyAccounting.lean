@@ -10,8 +10,8 @@ import LeanObjectModelTests.RelySteps
 /-!
 # A writing call's accounting, on small heaps
 
-Non-vacuity of `Prim.accounting`, `GRun.accounting` and `GRun.balanced`
-(`RelyAccounting.lean`), each on a concrete heap:
+Non-vacuity of `Prim.accounting`, `TRun.accounting`, `TRun.balanced` and
+`ARun.unique` (`RelyAccounting.lean`), each on a concrete heap:
 - a drop freeing a constructor with a child (`RelySteps`' tests' drop of
   `P`): the write set is `P`'s address, and the child's logical change
   is `-1`, its edge from `P` gone, which its count follows;
@@ -25,8 +25,15 @@ Non-vacuity of `Prim.accounting`, `GRun.accounting` and `GRun.balanced`
   gives `0`, which it does;
 - an interleaved run, one other thread's step (`RelySteps`' tests' drop
   of `P`) between two own steps (increments of the box): the
-  accumulated accounting on the run's states (`ARun`), `+2` on the box
-  over an empty write set.
+  accumulated accounting on the run's trace (`ARun`), `+2` on the box
+  over an empty write set;
+- the trace fixes the change: two drops of a shared constructor `K` (at
+  `-2`, with an owning edge to a surviving box), the call's and another
+  thread's, in either order. The two runs have the same endpoints,
+  ledgers and totals, and so the same `GRun` indices, and different
+  traces; the call's change on the box is `0` when it drops first (a
+  live decrement) and `-1` when it drops second (its drop frees `K`),
+  each fixed by its trace.
 -/
 
 namespace LeanObjectModelTests.RelyAccounting
@@ -308,9 +315,9 @@ whose accumulated logical change is `+2` on the box and nothing
 elsewhere, balanced end to end on the empty write set (the call's steps
 write no body), the other thread's step outside the call's ledger. -/
 theorem interleaved {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ c p d, ARun (OwnStep A Q caller) (OtherStep A Q caller) c p d (sPre rd) (s₂ rd) ∧
+    ∃ tr c p d, ARun (OwnStep A Q caller) (OtherStep A Q caller) tr c p d (sPre rd) (s₂ rd) ∧
       CallOwnedBalanced VPre.heap [] H₂ [] [] c p d ∧ d 0x40 = 2 ∧ ∀ a, a ≠ 0x40 → d a = 0 := by
-  have hrun := GRun.own (own := fun c p s₁ s₂ => OwnStep A Q caller c p s₁ s₂ ∧
+  have hrun := TRun.own (own := fun c p s₁ s₂ => OwnStep A Q caller c p s₁ s₂ ∧
       ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ ([] : List Nat))
     (env := fun c p s₁ s₂ => OtherStep A Q caller c p s₁ s₂ ∧ ∀ b ∈ ([] : List Nat),
       (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
@@ -318,8 +325,8 @@ theorem interleaved {rd : ByteReader} (hV : V₀.WF A rd) :
     ⟨ownPre hV, pre_bodies rd⟩
     (.env ⟨envStep hV, fun _ h => absurd h List.not_mem_nil⟩
       (.own ⟨ownStep rd, own_bodies rd⟩ (.done _)))
-  obtain ⟨d, hR, hB⟩ := GRun.balanced List.nodup_nil hrun
-  refine ⟨_, _, d, hR, hB, ?_, ?_⟩
+  obtain ⟨d, hR, hB⟩ := TRun.balanced List.nodup_nil hrun
+  refine ⟨_, _, _, d, hR, hB, ?_, ?_⟩
   · rw [hB]; simp [ownedEdgesFrom_nil]
   · intro a ha
     rw [hB]; simp [ownedEdgesFrom_nil, ha]
@@ -329,7 +336,7 @@ example : ∃ (rd : ByteReader) (c p : Nat → Nat) (d : Nat → Int),
     GRun (OwnStep A Q caller) (OtherStep A Q caller) c p (sPre rd) (s₂ rd) ∧
     CallRun OwnAccounted (EnvHeaps (OtherStep A Q caller)) VPre.heap H₂ c p d ∧ d 0x40 = 2 := by
   obtain ⟨rd, hV⟩ := wf₀
-  obtain ⟨c, p, d, hR, -, h, -⟩ := interleaved hV
+  obtain ⟨_, c, p, d, hR, -, h, -⟩ := interleaved hV
   exact ⟨rd, c, p, d, hR.grun, hR.callRun, h⟩
 
 end Interleaved
@@ -531,5 +538,321 @@ theorem copy_accounting :
     (rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [g]; decide)
 
 end Copy
+
+/-! ## The trace fixes the change: two orders of two drops -/
+
+namespace Order
+
+open LeanObjectModelTests.RelySteps (box)
+
+/-- A constructor (at `0x400`) with one field, the box at `0x40`. -/
+def K (rc : Int) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [0x40] [])
+
+/-- `K` multi-threaded at `-2`, held by the call and by another thread;
+the box at `-2`, its edge from `K` and a third reference. -/
+def l₀ : List (Nat × Obj) := [(0x400, K (-2)), (0x40, box (-2))]
+
+def l₁ : List (Nat × Obj) := [(0x400, K (-1)), (0x40, box (-2))]
+
+def l₂ : List (Nat × Obj) := [(0x40, box (-1))]
+
+def blocks : List (Nat × Nat) := [(0x400, 16), (0x40, 16)]
+
+def V₀ : AllocView := ⟨.ofList l₀, [], blocks⟩
+
+def V₁ : AllocView := ⟨.ofList l₁, [], blocks⟩
+
+def H₂ : LeanHeap := .ofList l₂
+
+def V₂ : AllocView := { V₁ with heap := H₂, blocks := V₁.blocks.filter fun b => b.1 ∉ [0x400] }
+
+def held₀ : Nat → Nat := heldOf [(0x400, 2), (0x40, 1)]
+
+def held₁ : Nat → Nat := heldOf [(0x400, 1), (0x40, 1)]
+
+def held₂ : Nat → Nat := heldOf [(0x40, 1)]
+
+/-- The bytes with the count word at `a` holding `rc`. -/
+def setRcAt (rd : ByteReader) (a : Nat) (rc : Int) : ByteReader := fun x =>
+  if a ≤ x ∧ x < a + 4 then (rcBytes rc)[x - a]? else rd x
+
+theorem setRcAt_at (rd : ByteReader) (a : Nat) (rc : Int) : BytesAt (setRcAt rd a rc) a (rcBytes rc) := by
+  intro i hi
+  have hi' : i < 4 := by simpa [rcBytes, leBytes] using hi
+  simp only [setRcAt, show a ≤ a + i ∧ a + i < a + 4 by omega, and_self, ↓reduceIte,
+    Nat.add_sub_cancel_left]
+  exact List.getElem?_eq_getElem hi
+
+theorem setRcAt_writes (rd : ByteReader) (a : Nat) (rc : Int) : WritesOnly rd (setRcAt rd a rc) a 4 := by
+  intro x hx
+  simp only [setRcAt]
+  split
+  · omega
+  · rfl
+
+theorem wf₀ : ∃ rd, V₀.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l₀) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₀], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ V₀.blocks, ((LeanHeap.ofList l₀ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l₀, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l₀ b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V₀] at hq
+
+theorem setRc₀ : V₁ = { V₀ with heap := V₀.heap.setRc 0x400 ((fun _ => (-1 : Int)) (K (-2)).1.rc) } := by
+  show (⟨_, _, _⟩ : AllocView) = ⟨_, _, _⟩
+  congr 1
+  funext x
+  by_cases h1 : x = 0x400
+  · subst h1; rfl
+  · have e1 : (x == 0x400) = false := beq_false_of_ne h1
+    simp [LeanHeap.setRc, V₀, l₀, l₁, LeanHeap.ofList, List.lookup, e1, h1]
+
+/-- The first drop (`lean_dec_ref` of `K`, `-2` to `-1`): a live
+decrement, whoever makes it. -/
+theorem rcUpd (rd : ByteReader) :
+    RcUpdate (fun _ => -1) 0x400 V₀ rd V₁ (setRcAt rd 0x400 (-1)) :=
+  ⟨K (-2), rfl, setRc₀, setRcAt_writes _ _ _, setRcAt_at _ _ _⟩
+
+theorem wf₁ {rd : ByteReader} (hV : V₀.WF A rd) : V₁.WF A (setRcAt rd 0x400 (-1)) :=
+  hV.rcUpdate (rcUpd rd) fun _ _ => by simp [Layout.intMin, Layout.intMax]
+
+def s₀ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], []⟩, fun _ => 0⟩
+
+def s₁ (rd : ByteReader) : RunState := ⟨⟨V₁, setRcAt rd 0x400 (-1), held₁, [], []⟩, fun _ => 0⟩
+
+def s₂ (rd : ByteReader) : RunState :=
+  ⟨⟨V₂, setRcAt (setRcAt rd 0x400 (-1)) 0x40 (-1), held₂, [], []⟩, fun _ => 0⟩
+
+/-- The steps, by either thread: a modelled primitive (`EnvPrim`). -/
+abbrev Step (c p : Nat → Nat) (s s' : RunState) : Prop := EnvPrim A c p s.g s'.g
+
+theorem step₁ {rd : ByteReader} (hV : V₀.WF A rd) :
+    Step (single 0x400) (fun _ => 0) (s₀ rd) (s₁ rd) := by
+  have hL : (s₀ rd).g.L ++
+      (if (rawCount (K (-2)).1.rc).isSome ∧ (-1 : Int) = (K (-2)).1.rc then [.skippedDrop 0x400] else []) =
+      [] := show ([] : List InFlight) ++ _ = [] by decide
+  have hp := Prim.decRefLive (s := (s₀ rd).g) (a := 0x400) (o := K (-2)) (rc' := -1)
+    (show 1 ≤ held₀ 0x400 by decide) rfl (by decide) (hV.countWordAt rfl)
+    ⟨K (-2), -1, rfl, by decide, rcUpd rd⟩
+  rw [hL] at hp
+  refine ⟨hp, ?_, rfl,
+    show GlobalInv V₁ held₁ [] [] from ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩⟩
+  funext q
+  show held₁ q = held₀ q + 0 - single 0x400 q
+  simp only [held₀, held₁, heldOf, List.lookup, Nat.add_zero]
+  by_cases h1 : q = 0x400
+  · subst h1; decide
+  · by_cases h2 : q = 0x40
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2, single_ne h1]
+
+/-- What the second drop of `K` can exhaust: `K` alone. -/
+theorem exhausts_eq {c : Nat} (h : DropExhausts V₁.heap 0x400 c) : c = 0x400 := by
+  induction h with
+  | @mk c o n R ho hn hR _ hle ih =>
+    by_cases e : c = 0x400
+    · exact e
+    have key : ∀ p ∈ l₁, p.1 ≠ 0x400 → (rcKind p.2.1.rc).logical.all
+        fun n => edgesFrom V₁.heap [0x400] p.1 + single 0x400 p.1 < n := by decide
+    have k := key (c, o) (mem_of_lookup ho) e
+    rw [hn] at k
+    have hlt : edgesFrom V₁.heap [0x400] c + single 0x400 c < n := by simpa using k
+    have hle' : n ≤ edgesFrom V₁.heap R c + single 0x400 c := hle
+    have := edgesFrom_le_of_sub (H := V₁.heap) (S := [0x400]) hR (by decide)
+      (fun b hb => by simp [ih b hb]) c
+    omega
+
+theorem other_le (q : Nat) : heldOf [(0x400, 1)] q ≤ held₁ q := by
+  simp only [held₁, heldOf, List.lookup]
+  by_cases h1 : q = 0x400
+  · subst h1; decide
+  · by_cases h2 : q = 0x40
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+theorem pre {rd : ByteReader} (hV : V₁.WF A rd) :
+    DropPreGlobal A held₁ (heldOf [(0x400, 1)]) [] [] 0x400 V₁ rd := by
+  refine ⟨⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩, other_le, by decide,
+    DropLedgerOK.nil _ _, hV.dropCountWords rfl, hV.dropFrees fun c hc o ho => ?_⟩
+  obtain rfl := exhausts_eq hc
+  cases ho
+  exact ⟨⟨16, by simp [V₁, blocks]⟩, by unfold Packable; decide, fun _ _ => by simp [K]⟩
+
+theorem del : Deletion V₁.heap 0x400 [0x400] H₂ where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    refine ⟨K (-1), rfl, ?_⟩
+    simp [edgesFrom]
+    decide
+  freed := by
+    intro c hc
+    simp only [List.mem_singleton] at hc; subst hc; rfl
+  survivors := by
+    intro c o hc hcF
+    have hm := mem_of_lookup hc
+    simp only [l₁, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp at hcF
+    · exact ⟨_, by decide, rfl⟩
+  absent := by
+    intro c hc
+    by_cases h1 : c = 0x400
+    · subst h1; cases hc
+    · by_cases h2 : c = 0x40
+      · subst h2; cases hc
+      · have e2 : (c == 0x40) = false := beq_false_of_ne h2
+        simp [H₂, LeanHeap.ofList, l₂, List.lookup, e2]
+
+theorem bytes (rd : ByteReader) :
+    DeletionBytes V₁.blocks V₁.heap H₂ [0x400] rd (setRcAt rd 0x40 (-1)) := by
+  have changed : ∀ c o o', V₁.heap c = some o → H₂ c = some o' → o'.1.rc ≠ o.1.rc →
+      c = 0x40 ∧ o' = box (-1) := by
+    intro c o o' hc hc' hne
+    by_cases h2 : c = 0x40
+    · subst h2; cases hc'; exact ⟨rfl, rfl⟩
+    · have e2 : (c == 0x40) = false := beq_false_of_ne h2
+      simp [H₂, LeanHeap.ofList, l₂, List.lookup, e2] at hc'
+  refine ⟨fun x _ _ hrc => ?_, fun c o o' hc hc' hne => ?_⟩
+  · have k := hrc 0x40 (box (-2)) (box (-1)) rfl rfl (by decide)
+    exact setRcAt_writes rd 0x40 (-1) x (by omega)
+  · obtain ⟨rfl, rfl⟩ := changed c o o' hc hc' hne
+    exact setRcAt_at rd 0x40 (-1)
+
+theorem skips : DropSkips V₁.heap V₂.heap 0x400 [] := by
+  refine .inr ⟨[0x400], del, by simp, fun c => ?_⟩
+  simp only [List.count_nil, deletionSkipped]
+  by_cases h1 : c = 0x400
+  · subst h1; decide
+  by_cases h2 : c = 0x40
+  · subst h2; decide
+  · have e1 : (c == 0x400) = false := beq_false_of_ne h1
+    have e2 : (c == 0x40) = false := beq_false_of_ne h2
+    simp [V₁, l₁, LeanHeap.ofList, List.lookup, e1, e2]
+
+/-- The second drop (`lean_dec_ref` of `K`, from `-1`): it frees `K` and
+decrements the box, whoever makes it. -/
+theorem step₂ {rd : ByteReader} (hV : V₀.WF A rd) :
+    Step (single 0x400) (fun _ => 0) (s₁ rd) (s₂ rd) := by
+  have hp := Prim.decRef (s := (s₁ rd).g) (L₂ := []) (pre (wf₁ hV))
+    ⟨K (-1), rfl, ⟨[0x400], H₂, del, rfl, bytes _⟩⟩ (by simp) skips
+  refine ⟨hp, ?_, rfl,
+    show GlobalInv V₂ held₂ [] [] from ⟨globalCount_of_check (l := l₂) (by decide), fun _ h => by cases h⟩⟩
+  funext q
+  show held₂ q = held₁ q + 0 - single 0x400 q
+  simp only [held₁, held₂, heldOf, List.lookup, Nat.add_zero]
+  by_cases h1 : q = 0x400
+  · subst h1; decide
+  · by_cases h2 : q = 0x40
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2, single_ne h1]
+
+/-- The call drops first: its step is the live decrement. -/
+def trFirst (rd : ByteReader) : List RunStep :=
+  [⟨true, single 0x400, fun _ => 0, s₁ rd⟩, ⟨false, single 0x400, fun _ => 0, s₂ rd⟩]
+
+/-- The call drops second: its step frees `K`. -/
+def trSecond (rd : ByteReader) : List RunStep :=
+  [⟨false, single 0x400, fun _ => 0, s₁ rd⟩, ⟨true, single 0x400, fun _ => 0, s₂ rd⟩]
+
+/-- The two runs have the same endpoints, ledgers and totals (the same
+`GRun` indices) and different traces. -/
+theorem runs {rd : ByteReader} (hV : V₀.WF A rd) :
+    TRun Step Step (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
+      (fun q => (fun _ => 0) q + (fun _ => 0) q) (s₀ rd) (s₂ rd) ∧
+    TRun Step Step (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
+      (fun q => (fun _ => 0) q + (fun _ => 0) q) (s₀ rd) (s₂ rd) ∧
+    trFirst rd ≠ trSecond rd :=
+  ⟨.own (step₁ hV) (.env (step₂ hV) (.done _)), .env (step₁ hV) (.own (step₂ hV) (.done _)),
+    fun h => by cases h⟩
+
+theorem writes₁ : WritesExactly V₀.heap V₁.heap [] := by
+  refine ⟨List.nodup_nil, fun x => ?_⟩
+  simp only [List.not_mem_nil, false_iff, Decidable.not_not]
+  by_cases h1 : x = 0x400
+  · subst h1; rfl
+  by_cases h2 : x = 0x40
+  · subst h2; rfl
+  · have e1 : (x == 0x400) = false := beq_false_of_ne h1
+    have e2 : (x == 0x40) = false := beq_false_of_ne h2
+    simp [V₀, V₁, l₀, l₁, LeanHeap.ofList, List.lookup, e1, e2]
+
+theorem writes₂ : WritesExactly V₁.heap V₂.heap [0x400] := by
+  refine ⟨List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, fun x => ?_⟩
+  by_cases h1 : x = 0x400
+  · subst h1; decide
+  by_cases h2 : x = 0x40
+  · subst h2; decide
+  · have e1 : (x == 0x400) = false := beq_false_of_ne h1
+    have e2 : (x == 0x40) = false := beq_false_of_ne h2
+    simp [V₁, V₂, H₂, l₁, l₂, LeanHeap.ofList, List.lookup, e1, e2, h1]
+
+/-- When the call drops first, its change on the box is `0`. -/
+theorem first_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
+    (h : ARun Step Step (trFirst rd) c p d (s₀ rd) (s₂ rd)) : d 0x40 = 0 := by
+  cases h with
+  | own _ ha h' =>
+    cases h' with
+    | env _ h'' =>
+      cases h''
+      obtain ⟨W, hW, -, hB, -⟩ := ha
+      have hp := hW.perm writes₁
+      show _ + 0 = 0
+      rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s₀, s₁]; decide
+
+/-- When the call drops second, its drop frees `K`, and its change on the
+box is `-1`. -/
+theorem second_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
+    (h : ARun Step Step (trSecond rd) c p d (s₀ rd) (s₂ rd)) : d 0x40 = -1 := by
+  cases h with
+  | env _ h' =>
+    cases h' with
+    | own _ ha h'' =>
+      cases h''
+      obtain ⟨W, hW, -, hB, -⟩ := ha
+      have hp := hW.perm writes₂
+      show _ + 0 = -1
+      rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s₁, s₂]; decide
+
+/-- **The two orders.** Each traced run is accounted, its change fixed by
+its trace (`ARun.unique`), and the changes differ on the box: `0` when
+the call drops first, `-1` when it drops second. -/
+theorem orders {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∃ d₁ d₂, ARun Step Step (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ (s₀ rd) (s₂ rd) ∧
+      ARun Step Step (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ (s₀ rd) (s₂ rd) ∧
+      d₁ 0x40 = 0 ∧ d₂ 0x40 = -1 ∧ d₁ ≠ d₂ := by
+  obtain ⟨hA, hB, -⟩ := runs hV
+  obtain ⟨d₁, h₁⟩ := hA.accounted fun _ _ _ _ h => h.1.accounting
+  obtain ⟨d₂, h₂⟩ := hB.accounted fun _ _ _ _ h => h.1.accounting
+  have e₁ := first_box h₁
+  have e₂ := second_box h₂
+  exact ⟨d₁, d₂, h₁, h₂, e₁, e₂, fun h => by rw [h] at e₁; omega⟩
+
+/-- Uniqueness on each trace. -/
+example {rd : ByteReader} {c p c' p' : Nat → Nat} {d d' : Nat → Int}
+    (h : ARun Step Step (trSecond rd) c p d (s₀ rd) (s₂ rd))
+    (h' : ARun Step Step (trSecond rd) c' p' d' (s₀ rd) (s₂ rd)) : d = d' := h.unique h'
+
+example : ∃ (rd : ByteReader) (d₁ d₂ : Nat → Int),
+    ARun Step Step (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ (s₀ rd) (s₂ rd) ∧
+      ARun Step Step (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ (s₀ rd) (s₂ rd) ∧ d₁ ≠ d₂ := by
+  obtain ⟨rd, hV⟩ := wf₀
+  obtain ⟨d₁, d₂, h₁, h₂, -, -, h⟩ := orders hV
+  exact ⟨rd, d₁, d₂, h₁, h₂, h⟩
+
+end Order
 
 end LeanObjectModelTests.RelyAccounting

@@ -916,16 +916,20 @@ and its exit are on main.
     are the only primitives whose write set has `stale` entries), and
     the physical counts of its surviving objects follow that change
     (`CountsFollow`) (`Prim.accounting`, `StepAccounted`); over a call's
-    run the own steps' changes accumulate on the run's own states and
-    ledgers (`GRun.accounting`, `ARun`; its heaps' `CallRun`,
+    run the own steps' changes accumulate along its trace (`TRun`, the
+    run with its steps labelled, the call's or another thread's), on the
+    run's own states and ledgers (`TRun.accounting`, `ARun`), the trace
+    fixing the change (`ARun.unique`; its heaps' `CallRun`,
     `ARun.callRun`), balanced on `W` end to end when the own steps
     write within `W` and the other threads' steps keep the bodies and
-    the `stale` entries at `W` (`GRun.balanced`, `GRun.balanced_rely`).
+    the `stale` entries at `W` (`TRun.balanced`, `TRun.balanced_rely`).
     Non-vacuity: a drop freeing a constructor with a child, a shared
     array copy with a repeated element, a free with a `stale` edge that
     the physical-only `CallBalanced` cannot account for (no ledger it
-    balances is followed by the counts), and an interleaved run with
-    another thread's step between two own steps
+    balances is followed by the counts), an interleaved run with
+    another thread's step between two own steps, and two orders of two
+    drops of a shared constructor with the same `GRun` indices and
+    different changes, each fixed by its trace
     (`tests/LeanObjectModelTests/RelyAccounting.lean`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
@@ -950,8 +954,8 @@ and its exit are on main.
       threads' non-RC writes to objects they hold exclusively, and
       their allocation): `Rely` alone does not require other threads'
       count changes to be the modelled primitives, and `CallRun` does
-      not require `CountsFollow` (the accounted run of a `GRun`,
-      `GRun.accounting`, does of the call's own steps);
+      not require `CountsFollow` (the accounted run of a traced run,
+      `TRun.accounting`, does of the call's own steps);
     - for a call among other threads (`GRun.call`): that other threads'
       steps keep the domain of the call's next own step (its bytes,
       `DropLedgerOK`, `StaleOnly`), which is a hypothesis at each own

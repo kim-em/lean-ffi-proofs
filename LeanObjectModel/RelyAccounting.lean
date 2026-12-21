@@ -69,18 +69,23 @@ final drop's decrements, one per edge from what it frees, so an
 element occurring `k` times in the array moves by `k` less the edges
 the drop removes (`incIter_countStep`, `CountStep.trans`).
 
-**Over a run** (`GRun.accounting`). The call's own steps, each
-`StepAccounted` from its states' heaps and ledgers, accumulate along the
-run's own states (`ARun`: a `GRun` with each own step's accounting,
-whose logical change each step's states fix, `StepAccounted.unique`)
-with the run's consumed and produced references; other threads' steps
-add nothing. Its heaps' `CallRun` follows (`ARun.callRun`).
-`GRun.balanced`: when the call's own steps write only within a list `W`
-and the other threads' steps keep, at each address of `W`, its object's
-body (or its absence) and its `stale` entries (as `CallRun.balanced`
-asks of them, a `Rely` step on `W` keeping the bodies, `Rely.bodies`),
-the accumulated change is `CallOwnedBalanced` on `W` from the run's
-first state to its last (`ARun.balanced`).
+**Over a run** (`TRun.accounting`). A run's trace (`TRun`: a `GRun`
+with its steps labelled, the call's or another thread's, with their
+consumed and produced references and the states after them,
+`GRun.iff_trace`) fixes which steps are the call's. Along it, the
+call's own steps, each `StepAccounted` from its states' heaps and
+ledgers, accumulate with the run's consumed and produced references
+(`ARun`); other threads' steps add nothing. The trace fixes the
+accumulated change (`ARun.unique`): without it, the same endpoints and
+totals can come from interleavings with different changes (a drop of a
+shared constructor that frees it when the call's drop is the second,
+and not when it is the first). Its heaps' `CallRun` follows
+(`ARun.callRun`). `TRun.balanced`: when the call's own steps write only
+within a list `W` and the other threads' steps keep, at each address of
+`W`, its object's body (or its absence) and its `stale` entries (as
+`CallRun.balanced` asks of them, a `Rely` step on `W` keeping the
+bodies, `Rely.bodies`), the accumulated change is `CallOwnedBalanced`
+on `W` from the run's first state to its last (`ARun.balanced`).
 -/
 
 @[expose] public section
@@ -776,25 +781,51 @@ theorem StepAccounted.balanced_of_sub {H H' : LeanHeap} {L L' : List InFlight} {
 
 /-! ## Over a run -/
 
-/-- A call's run with each own step's accounting, on the run's own
-states: `ARun own env c p d s s'` is a `GRun own env c p s s'` in which
+/-- One step of a call's run, as recorded in its trace: whose step it is
+(`own`: the call's, else another thread's), what it consumed and
+produced, and the state after it. -/
+structure RunStep where
+  own : Bool
+  c : Nat → Nat
+  p : Nat → Nat
+  post : RunState
+
+/-- A run with its trace: `TRun own env tr c p s s'` is a `GRun own env c p
+s s'` whose steps, in order, are the labelled steps `tr` (each own step
+an `own` one, each other thread's an `env` one, with its consumed and
+produced references and the state after it). The trace fixes the
+interleaving: which steps are the call's. -/
+inductive TRun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) :
+    List RunStep → (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop
+  | done (s : RunState) : TRun own env [] (fun _ => 0) (fun _ => 0) s s
+  | own {tr : List RunStep} {c p c' p' : Nat → Nat} {s s₁ s₂ : RunState} : own c p s s₁ →
+      TRun own env tr c' p' s₁ s₂ →
+      TRun own env (⟨true, c, p, s₁⟩ :: tr) (fun q => c q + c' q) (fun q => p q + p' q) s s₂
+  | env {tr : List RunStep} {c p c' p' : Nat → Nat} {s s₁ s₂ : RunState} : env c p s s₁ →
+      TRun own env tr c' p' s₁ s₂ → TRun own env (⟨false, c, p, s₁⟩ :: tr) c' p' s s₂
+
+/-- A run with its trace and each own step's accounting:
+`ARun own env tr c p d s s'` is a `TRun own env tr c p s s'` in which
 each own step from `s₁` to `s₂` also has the logical change `d₁`,
 `StepAccounted` from `s₁`'s heap and ledger to `s₂`'s, and `d` is the
 sum of the own steps' changes; other threads' steps add nothing. The
-ledgers are the run's: each own step's `d₁` is fixed by its states
-(`StepAccounted.unique`). -/
+trace fixes `d` (`ARun.unique`). -/
 inductive ARun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) :
-    (Nat → Nat) → (Nat → Nat) → (Nat → Int) → RunState → RunState → Prop
-  | done (s : RunState) : ARun own env (fun _ => 0) (fun _ => 0) (fun _ => 0) s s
-  | own {c p c' p' : Nat → Nat} {d d' : Nat → Int} {s s₁ s₂ : RunState} : own c p s s₁ →
-      StepAccounted s.g.V.heap s.g.L s₁.g.V.heap s₁.g.L c p d → ARun own env c' p' d' s₁ s₂ →
-      ARun own env (fun q => c q + c' q) (fun q => p q + p' q) (fun q => d q + d' q) s s₂
-  | env {c p c' p' : Nat → Nat} {d' : Nat → Int} {s s₁ s₂ : RunState} : env c p s s₁ →
-      ARun own env c' p' d' s₁ s₂ → ARun own env c' p' d' s s₂
+    List RunStep → (Nat → Nat) → (Nat → Nat) → (Nat → Int) → RunState → RunState → Prop
+  | done (s : RunState) : ARun own env [] (fun _ => 0) (fun _ => 0) (fun _ => 0) s s
+  | own {tr : List RunStep} {c p c' p' : Nat → Nat} {d d' : Nat → Int} {s s₁ s₂ : RunState} :
+      own c p s s₁ → StepAccounted s.g.V.heap s.g.L s₁.g.V.heap s₁.g.L c p d →
+      ARun own env tr c' p' d' s₁ s₂ →
+      ARun own env (⟨true, c, p, s₁⟩ :: tr) (fun q => c q + c' q) (fun q => p q + p' q)
+        (fun q => d q + d' q) s s₂
+  | env {tr : List RunStep} {c p c' p' : Nat → Nat} {d' : Nat → Int} {s s₁ s₂ : RunState} :
+      env c p s s₁ → ARun own env tr c' p' d' s₁ s₂ →
+      ARun own env (⟨false, c, p, s₁⟩ :: tr) c' p' d' s s₂
 
 /-- The call's own steps of a run, as `CallRun` steps (`ARun.callRun`):
 each is `StepAccounted` for some ledgers before and after it
-(`CallRun`'s steps carry heaps only; `ARun` keeps the run's). -/
+(`CallRun`'s steps carry heaps only; `ARun` keeps the run's states and
+its trace). -/
 abbrev OwnAccounted (H H' : LeanHeap) (c p : Nat → Nat) (d : Nat → Int) : Prop :=
   ∃ L L', StepAccounted H L H' L' c p d
 
@@ -803,41 +834,80 @@ abbrev EnvHeaps (env : (Nat → Nat) → (Nat → Nat) → RunState → RunState
     Prop :=
   ∃ c p s s', env c p s s' ∧ s.g.V.heap = H ∧ s'.g.V.heap = H'
 
-theorem GRun.mono {own own' env env' : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
-    (ho : ∀ c p s s', own c p s s' → own' c p s s') (he : ∀ c p s s', env c p s s' → env' c p s s')
-    {c p : Nat → Nat} {s s' : RunState} (h : GRun own env c p s s') : GRun own' env' c p s s' := by
+section Runs
+
+variable {own own' env env' : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+  {tr : List RunStep} {c p : Nat → Nat} {d : Nat → Int} {s s' : RunState}
+
+theorem GRun.mono (ho : ∀ c p s s', own c p s s' → own' c p s s')
+    (he : ∀ c p s s', env c p s s' → env' c p s s') (h : GRun own env c p s s') :
+    GRun own' env' c p s s' := by
   induction h with
   | done s => exact .done s
   | own hs _ ih => exact .own (ho _ _ _ _ hs) ih
   | env hs _ ih => exact .env (he _ _ _ _ hs) ih
 
-section ARun
-
-variable {own own' env env' : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
-  {c p : Nat → Nat} {d : Nat → Int} {s s' : RunState}
+theorem TRun.mono (ho : ∀ c p s s', own c p s s' → own' c p s s')
+    (he : ∀ c p s s', env c p s s' → env' c p s s') (h : TRun own env tr c p s s') :
+    TRun own' env' tr c p s s' := by
+  induction h with
+  | done s => exact .done s
+  | own hs _ ih => exact .own (ho _ _ _ _ hs) ih
+  | env hs _ ih => exact .env (he _ _ _ _ hs) ih
 
 theorem ARun.mono (ho : ∀ c p s s', own c p s s' → own' c p s s')
-    (he : ∀ c p s s', env c p s s' → env' c p s s') (h : ARun own env c p d s s') :
-    ARun own' env' c p d s s' := by
+    (he : ∀ c p s s', env c p s s' → env' c p s s') (h : ARun own env tr c p d s s') :
+    ARun own' env' tr c p d s s' := by
   induction h with
   | done s => exact .done s
   | own hs ha _ ih => exact .own (ho _ _ _ _ hs) ha ih
   | env hs _ ih => exact .env (he _ _ _ _ hs) ih
 
-/-- An accounted run is a run. -/
-theorem ARun.grun (h : ARun own env c p d s s') : GRun own env c p s s' := by
+theorem TRun.grun (h : TRun own env tr c p s s') : GRun own env c p s s' := by
+  induction h with
+  | done s => exact .done s
+  | own hs _ ih => exact .own hs ih
+  | env hs _ ih => exact .env hs ih
+
+/-- Every run has a trace, and a traced run is a run. -/
+theorem GRun.iff_trace : GRun own env c p s s' ↔ ∃ tr, TRun own env tr c p s s' := by
+  refine ⟨fun h => ?_, fun ⟨_, h⟩ => h.grun⟩
+  induction h with
+  | done s => exact ⟨_, .done s⟩
+  | own hs _ ih => obtain ⟨tr, h⟩ := ih; exact ⟨_, .own hs h⟩
+  | env hs _ ih => obtain ⟨tr, h⟩ := ih; exact ⟨_, .env hs h⟩
+
+/-- An accounted run is a run with the same trace. -/
+theorem ARun.trun (h : ARun own env tr c p d s s') : TRun own env tr c p s s' := by
   induction h with
   | done s => exact .done s
   | own hs _ _ ih => exact .own hs ih
   | env hs _ ih => exact .env hs ih
 
+theorem ARun.grun (h : ARun own env tr c p d s s') : GRun own env c p s s' := h.trun.grun
+
+/-- **The trace fixes the accumulated change.** Two accounted runs with
+the same trace (and so the same own steps, with their states) have the
+same change: each own step's is fixed by its states
+(`StepAccounted.unique`). -/
+theorem ARun.unique (h : ARun own env tr c p d s s') {c' p' : Nat → Nat} {d' : Nat → Int}
+    (h' : ARun own env tr c' p' d' s s') : d = d' := by
+  induction h generalizing c' p' d' with
+  | done s => cases h'; rfl
+  | own _ ha _ ih =>
+    cases h' with
+    | own _ ha' h'' => rw [ha.unique ha', ih h'']
+  | env _ _ ih =>
+    cases h' with
+    | env _ h'' => exact ih h''
+
 /-- Its heaps' `CallRun`, the accumulated change the same. -/
-theorem ARun.callRun (h : ARun own env c p d s s') :
+theorem ARun.callRun (h : ARun own env tr c p d s s') :
     CallRun OwnAccounted (EnvHeaps env) s.g.V.heap s'.g.V.heap c p d := by
   induction h with
   | done s => exact .done _
   | own _ ha _ ih => exact .own ⟨_, _, ha⟩ ih
-  | @env c p c' p' d' s₀ s₁ s₂ hs _ ih => exact .env ⟨c, p, s₀, s₁, hs, rfl, rfl⟩ ih
+  | @env tr c p c' p' d' s₀ s₁ s₂ hs _ ih => exact .env ⟨c, p, s₀, s₁, hs, rfl, rfl⟩ ih
 
 /-- **End to end.** When every own step of the call writes only within
 `W` (a list without duplicates), and every other thread's step keeps,
@@ -850,23 +920,19 @@ theorem ARun.balanced {W : List Nat} (hW : W.Nodup)
     (henv : ∀ c p s₁ s₂, env c p s₁ s₂ → ∀ b ∈ W,
       (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
         ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a))
-    (h : ARun own env c p d s s') :
+    (h : ARun own env tr c p d s s') :
     CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
   induction h with
   | done s => exact fun a => by simp
   | own hs ha _ ih => exact (ha.balanced_of_sub hW (hown _ _ _ _ hs)).trans ih
   | env hs _ ih => exact ih.keep_left (henv _ _ _ _ hs)
 
-end ARun
-
-/-- **A call's accounting over its run.** A run whose own steps are
-each `StepAccounted` from their states' heaps and ledgers is an
-accounted run. -/
-theorem GRun.accounted {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+/-- A traced run whose own steps are each `StepAccounted` from their
+states' heaps and ledgers is an accounted run with the same trace. -/
+theorem TRun.accounted
     (hacc : ∀ c p s₁ s₂, own c p s₁ s₂ →
       ∃ d, StepAccounted s₁.g.V.heap s₁.g.L s₂.g.V.heap s₂.g.L c p d)
-    {c p : Nat → Nat} {s s' : RunState} (h : GRun own env c p s s') :
-    ∃ d, ARun own env c p d s s' := by
+    (h : TRun own env tr c p s s') : ∃ d, ARun own env tr c p d s s' := by
   induction h with
   | done s => exact ⟨_, .done s⟩
   | own hs _ ih =>
@@ -877,48 +943,60 @@ theorem GRun.accounted {own env : (Nat → Nat) → (Nat → Nat) → RunState �
     obtain ⟨d', hd'⟩ := ih
     exact ⟨_, .env hs hd'⟩
 
-/-- **A call's accounting over its run.** For a run of a call's own
-steps (`OwnStep`) among any other threads' steps, each own step's
+end Runs
+
+/-- **A call's accounting over its run.** For a traced run of a call's
+own steps (`OwnStep`) among any other threads' steps, each own step's
 logical change is `StepAccounted` from its states' heaps and ledgers
-(`Prim.accounting`), on its exact write set, and they accumulate with
-the run's consumed and produced references (`ARun`); the other threads'
-steps add nothing. Its heaps' `CallRun` follows (`ARun.callRun`). -/
+(`Prim.accounting`), on its exact write set, and they accumulate along
+the trace with the run's consumed and produced references (`ARun`);
+the other threads' steps add nothing. The change is fixed by the trace
+(`ARun.unique`); its heaps' `CallRun` follows (`ARun.callRun`). -/
+theorem TRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
+    {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnStep A Q hf) env tr c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
+  h.accounted fun _ _ _ _ hs => hs.1.1.accounting
+
+/-- `TRun.accounting` for a run, at one of its traces (`GRun.iff_trace`). -/
 theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
     {s s' : RunState} (h : GRun (OwnStep A Q hf) env c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env c p d s s' :=
-  h.accounted fun _ _ _ _ hs => hs.1.1.accounting
+    ∃ tr d, ARun (OwnStep A Q hf) env tr c p d s s' :=
+  let ⟨tr, ht⟩ := GRun.iff_trace.mp h
+  let ⟨d, hd⟩ := ht.accounting
+  ⟨tr, d, hd⟩
 
-/-- **End to end**, for a `GRun`: when every own step writes only
+/-- **End to end**, for a traced run: when every own step writes only
 within `W` and every other thread's step keeps the bodies and the
-`stale` entries at `W`, the accounted run's change is
+`stale` entries at `W`, the accounted run's change on its trace is
 `CallOwnedBalanced` on `W` from the run's first state to its last. -/
-theorem GRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
+theorem TRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
-    {c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
+    {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ ∀ b ∈ W,
         (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
-          ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env c p d s s' ∧
+          ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
   obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.1.1.accounting
   exact ⟨d, hd.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h.1),
     hd.balanced hW (fun _ _ _ _ h => h.2) (fun _ _ _ _ h => h.2)⟩
 
-/-- `GRun.balanced` with the other threads' steps `Rely` steps on `W`
+/-- `TRun.balanced` with the other threads' steps `Rely` steps on `W`
 (as `CallRun.balanced` asks) that keep the `stale` entries from `W`. -/
-theorem GRun.balanced_rely {Q : Nat → Prop} {hf held : Nat → Nat}
+theorem TRun.balanced_rely {Q : Nat → Prop} {hf held : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
-    {c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
+    {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ Rely (fun a => a ∈ W) held s₁.g.V.heap s₂.g.V.heap ∧
-        ∀ b ∈ W, ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env c p d s s' ∧
+        ∀ b ∈ W, ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d :=
-  GRun.balanced hW (h.mono (fun _ _ _ _ h => h) fun _ _ _ _ ⟨he, hr, hst⟩ =>
+  TRun.balanced hW (h.mono (fun _ _ _ _ h => h) fun _ _ _ _ ⟨he, hr, hst⟩ =>
     ⟨he, fun b hb => ⟨hr.bodies b hb, hst b hb⟩⟩)
 
 end LeanObjectModel
