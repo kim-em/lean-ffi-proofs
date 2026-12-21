@@ -45,9 +45,9 @@ where the runtime's `stale` edges live: when no `stale` entry's source
 is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
 which holds of a source being deleted and not persistent, or held
 exclusively by another thread (`CallAccessible.not_of_staleSource`,
-`RelySteps.lean`), or single-threaded and held by other threads alone
-with every edge to it `stale`, at any count
-(`CallAccessible.not_of_heldSource`). The discipline's `staleSource`,
+`RelySteps.lean`), or in a private region of other threads'
+single-threaded objects closed under owning-edge parents, at any count
+(`PrivateRegion.not_callAccessible`). The discipline's `staleSource`,
 kept by every modelled step, puts every source on the deletion list
 (whatever its header) or in the last case (mid `lean_ctor_release`,
 `lean_array_uset`, `lean_st_ref_put`, or a reset cell, the caller's
@@ -184,9 +184,8 @@ induction on the reads: a read object is not being deleted (a root the
 call or its caller holds has a reference, which nothing being deleted
 has; a child read through an edge from an object off the list would,
 if being deleted, make that edge `stale`, its source then off the list
-and, by the discipline's `staleSource`, a single-threaded object held
-by other threads alone with every edge to it `stale`, which the call
-does not reach, `CallAccessible.not_of_heldSource`), so no `stale` source is read and
+and, by the discipline's `staleSource`, in a private region, which the
+call does not reach, `PrivateRegion.not_callAccessible`), so no `stale` source is read and
 every edge read is owning. The deletion list's headers are not read
 (a worklist node's count may be zeroed), so a persistent root needs
 `∉ D`. `tests/LeanObjectModelTests/RelyAccess.lean`'s `legal_stale_read`
@@ -210,9 +209,9 @@ theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : 
     have h0 : s.g.L.count (.stale y z) = 0 := by
       rcases Nat.eq_zero_or_pos (s.g.L.count (.stale y z)) with h0 | h0
       · exact h0
-      rcases hd.staleSource y z h0 with hyD' | hex
+      rcases hd.staleSource y z h0 with hyD' | ⟨P, hPy, hP⟩
       · exact absurd hyD' hyD
-      · exact absurd hca (CallAccessible.not_of_heldSource hex)
+      · exact absurd hca (hP.not_callAccessible hPy)
     have hpos := List.count_pos_iff.mpr hm
     refine ⟨.edge hca hy (by rw [h0]; exact hpos) trivial, fun hzD => ?_⟩
     have := (hd.inv.1.unref (.inl hzD)).2.2 y o hy

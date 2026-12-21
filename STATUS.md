@@ -885,17 +885,20 @@ and its exit are on main.
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
     other threads, and every `stale` entry's source being deleted
-    (whatever its header) or single-threaded at any count, held by other
-    threads alone (a caller's reset cell or reference to a source
-    mid-operation counted outside `hf`), with every edge to it `stale`,
-    in the middle of an operation on it, `staleSource`; the other
-    threads pooled),
+    (whatever its header) or, at any count, in a private region of
+    other threads' single-threaded objects off the deletion list, closed
+    under owning-edge parents (`PrivateRegion`: a structure holding a ref
+    mid-`lean_st_ref_put` with the ref; a caller's reset cell or
+    reference to a source mid-operation counted outside `hf`), in the
+    middle of an operation on it, `staleSource`; the other threads
+    pooled),
     which every own step and every other thread's step keeps
     and from which each is a `Rely` step (`OwnStep.discipline`,
     `OtherStep.discipline`), under step rules on what a step consumes,
     reaches, stores and changes (another thread's step leaving a
-    `stale` source outside the deletion list alone unless it frees it:
-    its holder is mid-operation on it, and the rules alone, the threads
+    `stale` source outside the deletion list, and the objects from which
+    it is reached through owning edges, alone unless it frees the
+    source: its holder is mid-operation on it, and the rules alone, the threads
     pooled, would let that holder's other steps acquire, mark or link
     it; so the holder's remaining steps on it, and the deletions already
     running, do not progress during a call, the free aside). Other threads' steps are the
@@ -933,8 +936,7 @@ and its exit are on main.
     `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
     as for a source being deleted and not persistent, or held
     exclusively by another thread (`CallAccessible.not_of_staleSource`),
-    or single-threaded and held by other threads alone with every edge
-    to it `stale` (`CallAccessible.not_of_heldSource`;
+    or in a private region (`PrivateRegion.not_callAccessible`;
     a persistent source on the deletion list is still reached, as a
     persistent root). Under the discipline (`staleSource`: every
     source being deleted, whatever its header, or in the last case) the bridge needs only `hroots`, with a persistent root
@@ -1006,7 +1008,9 @@ and its exit are on main.
     the same state as a caller's reset cell (in with `hf C = 0`, out
     with the caller's reference in `hf`), a ref at count 2 mid
     `lean_st_ref_put` with a `stale` slot to the old value the call
-    holds, and one being deleted, its header zeroed by the worklist,
+    holds, the same on a ref held through a constructor's field (in
+    with the region of both, out with the constructor held by the
+    call), and one being deleted, its header zeroed by the worklist,
     the call reading the node's dropped field and stopping there; a
     global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
@@ -1138,9 +1142,9 @@ and its exit are on main.
       other references to the source) and the deletions already running
       do not progress in this model (`OtherStep` keeps such a source's
       count and references, a free aside); they come with allocation,
-      free and slot completion as modelled steps (follow-up 4). A
-      single-threaded source with an owning edge into it (a ref stored
-      in a field, mid `lean_st_ref_put`) is outside the discipline;
+      free and slot completion as modelled steps (follow-up 4), and
+      neither do those holders' steps on the objects from which their
+      sources are reached (`OtherStep` keeps them);
     - for the global invariant: the calls that run a closure's code
       (`lean_apply_*` and thunk forcing) as whole steps, composing
       `ClosureGlobal.lean`'s steps with the code's own runs
