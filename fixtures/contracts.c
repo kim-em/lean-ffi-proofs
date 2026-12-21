@@ -2712,8 +2712,14 @@ int main(void) {
            there instead. The two walks' requests and final heaps agree. */
         g[1] = cnode(1, 16, -3); g[2] = cnode(1, 16, -3); g[3] = cnode(1, 0, 0);
         g[0] = (node){'c', 1, 0, 3, {1, 2, 3}}; bigmark("mt", g, 4); bigmark("per", g, 4);
-        g[0] = (node){'a', 1, 3, 3, {1, 2, 3}}; bigmark("mt", g, 4);
-        g[0] = (node){'l', 1, 0, 3, {1, 2, 3}}; bigmark("mt", g, 4);
+        g[0] = (node){'a', 1, 3, 3, {1, 2, 3}}; bigmark("mt", g, 4); bigmark("per", g, 4);
+        g[0] = (node){'l', 1, 0, 3, {1, 2, 3}}; bigmark("mt", g, 4); bigmark("per", g, 4);
+        /* a reset before a growth: the count, frozen at LEAN_RC_STICKY,
+           is written before the pushes, so a caught failure at the 17th
+           shows it; likewise an overflowed count and INT_MAX */
+        g[0] = cnode(0x60000000, 17, -3); bigmark("mt", g, 1);
+        g[0] = cnode(INT_MAX, 17, -3); bigmark("mt", g, 1);
+        g[0] = cnode(INT_MIN + 0x10000, 17, -3); bigmark("mt", g, 1);
     }
     /* The resets: lean_mark_mt freezes a single-threaded count of
        -LEAN_RC_STICKY_DROP (0x60000000) or more at LEAN_RC_STICKY, and an
