@@ -937,9 +937,12 @@ release or `apply_oversat`'s retirement or increments, an entry state by
 code's bound at every such state (`RoomAfter` through `OverCallBound`,
 with the retired block or the shared closure in the view) and the
 allocator serves it, and its result represents `g` applied to `xs`. The
-continuation, the returned value applied to the rest, is an application
-from the entry state `apply_overN` gives, with its own return promise
-(`applyN_returns_on` or this, again). -/
+continuation, the returned value applied to the rest, is another
+application with its own return promise (`applyN_returns_on` or this,
+again), from the state after `f`'s release; `apply_overN` recovers that
+entry state from an application already known to succeed as a whole,
+not from the first call's return alone. `rest` is nonempty, as in
+`apply_overN`: with none, the runtime saturates instead. -/
 theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
     {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f n : Nat} {args rest : List Nat} {g : ReprTy.Fun ts δ}
@@ -948,7 +951,8 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
     (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
     (ha : ∀ H, (∀ d, (∃ c ∈ args, Footprint V.heap c d) → SameShape V.heap H d) →
       ReprTy.ArgsBoxed H ts xs args)
-    (ha' : ∀ w ∈ args, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: (args ++ rest)) V rd)
+    (ha' : ∀ w ∈ args, w < addrSpace) (_hrest : rest ≠ [])
+    (hentry : EntryOK A F Γ.roots (f :: (args ++ rest)) V rd)
     (hΓ : Γ.inv V.heap) (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed))
     (hs : S fn = some spec) (hroom : RoomAfter A P
       (OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args))
@@ -1012,8 +1016,8 @@ theorem apply_over2_first_returns {E : RuntimeEnv A} {α β γ : Type} [LeanRepr
   letI : LeanRepr (β → γ) := LeanRepr.ofCode E S Γ
   exact apply_overN_first_returns (ts := [ReprTy.of α]) (xs := (x, ())) (args := [a]) (rest := [b]) hf
     ⟨hx, trivial⟩ (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
-    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ hP ho hs hroom hcall
-      hexec hA hF
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') (by simp) hentry hΓ hP ho hs
+      hroom hcall hexec hA hF
 
 /-! ## Over-application from a caller's entry state -/
 

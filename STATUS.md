@@ -1004,14 +1004,19 @@ and its exit are on main.
       (with no entry state) keeps its count premise and tagged-scalar
       arguments; a return is proved for a saturated call at any arity
       (`applyN_returns_on`) and the first call of an over-application
-      at any arity, either arm (`apply_overN_first_returns`); the
-      application of the first call's result is an application from the
-      entry state `apply_overN` gives, with its own promise. A binding's
+      at any arity, on the arm the runtime takes
+      (`apply_overN_first_returns`); the application of the first
+      call's result is another application with its own promise, whose
+      entry state `apply_overN` recovers only from an application known
+      to succeed as a whole. A binding's
       callability is one code-entry predicate at any arity
       (`CallableOnN`, with `CallableOn` and `CallableOn2` its cases; the
       runtime's callee states are its compatible entries,
       `ReleaseClosure.callEntry` and `OverCall.callEntry`, and an
-      under-application's closure inherits it, `applyUnderN_callable`);
+      under-application's closure inherits it on the suffixes in the
+      original domain with a compatible entry of its own,
+      `applyUnderN_callable`; a compatible entry is the code's, not one
+      a caller reaches by applying the closure);
     - the interference argument is stated, with its invariant
       (`GlobalInv`), used with `Rely` in theorems about a call among
       other threads (`GRun.call`, `GRun.valueAt`), and linked to the

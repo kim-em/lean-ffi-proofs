@@ -950,8 +950,10 @@ not move with the arguments: an argument boxed near the edge of the
 range leaves a different gap than one in the middle, and
 `bound_relocated` moves the bound but not `Room`. With it, an
 under-application's new closure, whose captures are the old ones and
-the prefix it was given, inherits callability on the rest
-(`CallableOnN.fixArgs`). The code's domain, rules and progress at a
+the prefix it was given, inherits callability on the suffixes that,
+after the prefix, are in `D` and have a compatible entry of its code
+(`CallableOnN.restrict`, `applyUnderN_callable`; a successful
+under-application does not make that domain inhabited). The code's domain, rules and progress at a
 compatible entry are `IsFunN`'s (`IsFunN.accepts_of_callable`). Where
 the captures leave no room for an argument, or `D` has no tuple, this
 fails or is vacuous, and the binding cannot promise a call.
@@ -963,7 +965,15 @@ entry makes the tuple not callable, though other representations of it
 leave room. It is what lets every under-application inherit the
 promise. This predicate does not check that `w` is a valid closure
 (its tag, its arity above its captures, a realizable capture graph):
-that is `IsFunN`'s, which every theorem using it also assumes. -/
+`IsFunN` supplies that, and the code's progress, where a conclusion
+needs them (`IsFunN.accepts_of_callable`); the bound and restriction
+lemmas (`CallableOnN.bound`, `CallableOnN.restrict`) do not establish
+them. A compatible entry is not a state a caller reaches by applying
+this closure: it need not hold the closure, and the closure and the
+arguments may not fit in one caller's state (a capture-free closure
+beside an argument filling the range, say), so the promise is about
+the code's entries; that the runtime's callee states are among them is
+`ReleaseClosure.callEntry` and `OverCall.callEntry`. -/
 def CallableOnN (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy) (H : LeanHeap)
     (w : Nat) (D : ReprTy.Args ts → Prop) : Prop :=
   ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
