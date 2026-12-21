@@ -925,9 +925,10 @@ and its exit are on main.
     and the other threads' steps keep the bodies and the `stale`
     entries at `W` (`TRun.balanced`, `TRun.balanced_rely`).
     Non-vacuity: a drop freeing a constructor with a child, a shared
-    array copy with a repeated element, a free with a `stale` edge that
-    the physical-only `CallBalanced` cannot account for (no ledger it
-    balances is followed by the counts), an interleaved run with
+    array copy with a repeated element, a free with a `stale` edge to a leaf
+    at a tracked count that the physical-only `CallBalanced` cannot
+    account for (no ledger it balances is followed by the counts; at an
+    untracked count the counts would not catch the wrong release), an interleaved run with
     another thread's step between two own steps, and two orders of two
     drops of a shared constructor, the call's under `OwnStep`, with the
     same `GRun` indices and different changes, each fixed by its initial

@@ -21,9 +21,12 @@ its ownership is elsewhere and no count was written for it. A free
 (`lean_free_object`, `mi_free`) hands the thread only the edges of the
 freed object that are not `stale` (`Prim.freeObject`'s produced
 references), so with physical slots the free of an object holding a
-`stale` edge to `b` would record a release of `b` that no count follows
-(`tests/LeanObjectModelTests/RelyAccounting.lean` has such a free, which
-physical-only accounting cannot meet). `ownedEdgesFrom H L W a` counts,
+`stale` edge to `b` would record a release of `b` that the thread never
+made. That is wrong as ownership accounting whatever `b`'s count; the
+counts expose it when `b` survives at a tracked count, which then does
+not move (`tests/LeanObjectModelTests/RelyAccounting.lean` has such a
+free, which physical-only accounting cannot meet; at a persistent or
+otherwise untracked count `CountsFollow` alone would not catch it). `ownedEdgesFrom H L W a` counts,
 from each object at `W`, its slots to `a` less its `stale` entries to
 `a` (at most the slots under the global invariant, so the difference is
 exact there), and `CallOwnedBalanced` is `CallBalanced` over them, with
@@ -40,7 +43,11 @@ from `H` to `H'` (`(H x).map Prod.snd ≠ (H' x).map Prod.snd`): only
 bodies are compared, so an object whose count alone changes is not in
 `W` (its count change is what the ledger accounts for), and one that
 appears or disappears is. A transition determines its exact write set up to order
-(`WritesExactly.perm`), and so the ledger (`StepAccounted.unique`).
+(`WritesExactly.perm`), and so the change: `StepAccounted.unique` fixes
+`d` given both heaps, both ledgers and the consumed and produced
+references `c` and `p` (the heaps alone do not: `lean_inc_ref_n` of a
+persistent object by 1 or by 2 leaves the same heap and ledger, with
+`d` 1 or 2).
 
 **Per step** (`Prim.accounting`). Every primitive in its domain is
 `StepAccounted`: for its exact write set `W`, its logical change `d`
@@ -958,8 +965,11 @@ own steps (`OwnStep`) among any other threads' steps, each own step's
 logical change is `StepAccounted` from its states' heaps and ledgers
 (`Prim.accounting`), on its exact write set, and they accumulate along
 the trace with the run's consumed and produced references (`ARun`);
-the other threads' steps add nothing. The change is fixed by the trace
-(`ARun.unique`); its heaps' `CallRun` follows (`ARun.callRun`). -/
+the other threads' steps add nothing. The change is fixed by the
+initial state and the trace together (`ARun.unique`): the trace records
+only the states after the steps, so the same trace from another initial
+state can have another change. Its heaps' `CallRun` follows
+(`ARun.callRun`). -/
 theorem TRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnStep A Q hf) env tr c p s s') :
