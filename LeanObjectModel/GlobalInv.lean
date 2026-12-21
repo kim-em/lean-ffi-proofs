@@ -92,13 +92,14 @@ the deletion loop (`GlobalCount.releaseEdge`), a free
 whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
 `GlobalInv.decRef`); the marking helpers are steps too, the call taken
 as one step under a quiescence premise (`GlobalInv.markMt`,
-`GlobalInv.markPersistent`, `MarkQuiet`, `Mark.lean`). Not
-covered: `lean_mark_mt` outside its domain, which resets counts (a
-single-threaded count of `-LEAN_RC_STICKY_DROP` or more becomes
-`LEAN_RC_STICKY`) and is excluded from the premise; an entry state
-whose counts carry an unaccounted marking reset (an object marked at
-exactly `-LEAN_RC_STICKY_DROP` references reads `LEAN_RC_STICKY`) is
-outside the guarantee. On a view, `GlobalInv` also needs the
+`GlobalInv.markPersistent`, `MarkQuiet`, `Mark.lean`), its count
+resets included: `lean_mark_mt` writes `LEAN_RC_STICKY` (read as
+`0x70000000`) over a single-threaded count of `-LEAN_RC_STICKY_DROP` or
+more and over an overflowed one, and its step adds the lasting
+corrections (`skippedDrop` or `skippedInc` entries, `markResetLedger`)
+that make up the difference to the object's references; without them
+the invariant breaks exactly when that difference is not zero
+(`GlobalCount.markMt_iff`). On a view, `GlobalInv` also needs the
 allocation record of an object entering deletion
 (`GlobalInv.commitDec_final`).
 

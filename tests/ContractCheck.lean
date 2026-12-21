@@ -259,12 +259,35 @@ def checkDel (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat
     return some e
   return none
 
+/-- The traversal of a fixture graph run to its end, with fuel for every
+push and the last pop. -/
+def markWalk (P : Int → Bool) (f : Int → Int) (H : LeanHeap) (nodes : List Obj) : Option MarkWalk :=
+  markWalkExec P f (2 + (nodes.map fun o => o.2.markPushList.length).sum) (.start H (nodeAddr 0))
+
+/-- Check a `markfail` record: a marking whose `k`-th worklist growth
+failed may end only by aborting (`MarkMt`'s and `MarkPersistent`'s abort
+clause), and a `k`-th growth must be one the walk makes (`MarkSpills`). -/
+def checkMarkFail (call : String) (nodes : List Obj) (k : Nat) (fin : String) : Option String :=
+  Id.run do
+  if nodes.isEmpty then return some "markfail: no nodes"
+  let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  let some (P, f) := (if call == "mt" then some (isUnshared, markMtRc)
+    else if call == "per" then some (hasRc, fun _ => 0) else none) | return some s!"markfail {call}?"
+  let some t := markWalk P f H nodes | return some "markfail: the walk does not end"
+  unless 0 < k && k ≤ t.reqs.length do
+    return some s!"markfail {call}: growth {k} failed, the walk makes {t.reqs.length}"
+  unless fin == "abort" do return some s!"markfail {call}: growth {k} failed, the call ended {fin}"
+  return none
+
 /-- Check a `mark` record against `MarkMt` (CALL `mt`) or
 `MarkPersistent` (`per`) of node 0: the graph is well formed (a node 0,
 every reference to a node), the marked list computed by `markClosure`
 must pass `markSetCheck`, which makes it a `MarkSet` (`markSet_of_check`,
-proved), its pushes must fit the inline worklist (`MarkFits`, decided:
-the domain), nothing is freed, and each node, observed once, in order,
+proved); the traversal run to its end (`markWalkExec`, a `MarkRun`,
+`markWalkExec_run`) must have made exactly the worklist growth requests
+`reqs` the runtime made (`operator new[]`'s, in order: the contracts'
+abort clause, `MarkSpills`, rests on them), and leave each node the
+count the `MarkSet` gives it; nothing is freed, and each node, observed once, in order,
 has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
 heap), and every other byte of the graph's nodes unchanged, their
 spare capacity included (`MarkWrites`'s frame on the nodes, as the
@@ -273,7 +296,7 @@ counts and references: its headers (`m_cs_sz` 0 but for constructors, say) are n
 `Obj.WF` heap, so this checks the contract's endpoints on that projection,
 not `AllocView.WF`, the domains' supplemental premise. -/
 def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Nat))
-    (after : List (Nat × Option (Int × Bool))) : Option String := Id.run do
+    (after : List (Nat × Option (Int × Bool))) (reqs : List Nat) : Option String := Id.run do
   if nodes.isEmpty then return some "mark: no nodes"
   let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
   for o in nodes do
@@ -288,7 +311,12 @@ def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Na
   let M := markClosure P H (nodes.length + 1) (markStart P H r)
   -- `markSet_of_check`: passing this makes `M` a `MarkSet`
   unless markSetCheck P H M do return some "mark: the marked list is not a MarkSet"
-  unless decide (MarkFits H M) do return some "mark: pushes outside MarkPre's inline worklist"
+  let some t := markWalk P f H nodes | return some "mark: the walk does not end"
+  unless t.reqs == reqs do
+    return some s!"mark {call}: worklist requests {reqs}, the walk's {t.reqs}"
+  for i in List.range nodes.length do
+    unless (t.heap (nodeAddr i)).map (·.1.rc) == ((H.markRc M f) (nodeAddr i)).map (·.1.rc) do
+      return some s!"mark {call}: the walk leaves node {i} unlike the MarkSet"
   for (i, a) in after do
     let some (got, same) := a | return some s!"mark {call}: node {i} freed"
     -- the count `MarkWrites` gives the node: `LeanHeap.markRc`'s
@@ -1434,16 +1462,20 @@ def checkLine (line : String) : Option String :=
     | some rc, some other, some cap0, some elems, some ercs =>
       checkCArray call rc other cap0 (exp == "1") elems fresh res same frees inrc ercs before after
     | _, _, _, _, _ => some s!"bad line {line}"
-  | ["mark", call, nodes, frees, after] =>
+  | ["mark", call, nodes, frees, after, reqs] =>
     match parseList nodes parseNode, parseList frees parseFree,
-      parseList after fun s => match s.splitOn "." with
+      parseList after (fun s => match s.splitOn "." with
         | [i, "F"] => do pure (← i.toNat?, none)
         | [i, rc, b] => do
           let same ← if b == "1" then some true else if b == "0" then some false else none
           pure (← i.toNat?, some (← rc.toInt?, same))
-        | _ => none with
-    | some nodes, some frees, some after => checkMark call nodes frees after
-    | _, _, _ => some s!"bad line {line}"
+        | _ => none), parseList reqs hexVal with
+    | some nodes, some frees, some after, some reqs => checkMark call nodes frees after reqs
+    | _, _, _, _ => some s!"bad line {line}"
+  | ["markfail", call, nodes, k, fin] =>
+    match parseList nodes parseNode, k.toNat? with
+    | some nodes, some k => checkMarkFail call nodes k fin
+    | _, _ => some s!"bad line {line}"
   | ["fobj", k, n, frees] =>
     match hexVal n, parseList frees parseFree with
     | some n, some [(0, sz)] =>
@@ -1518,9 +1550,23 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apchain", 44), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
-      ("mark", 18),
+      ("mark", 49), ("markfail", 26),
       ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
+  -- markings whose worklist grows three times, a lean_mark_persistent
+  -- one that grows, a failed growth after an earlier one succeeded, and
+  -- lean_mark_mt's resets at the boundary and of an overflowed count
+  let markReqs := lines.filterMap fun l => match l.splitOn " " with
+    | ["mark", call, _, _, _, reqs] => (parseList reqs hexVal).map (call, ·.length)
+    | _ => none
+  unless markReqs.any (·.2 ≥ 3) do bad := bad ++ ["no marking whose worklist grows three times"]
+  unless markReqs.any fun (c, n) => c == "per" && n ≥ 1 do
+    bad := bad ++ ["no lean_mark_persistent whose worklist grows"]
+  unless lines.any (fun l => l.startsWith "markfail " && (l.splitOn " ")[3]? == some "2") do
+    bad := bad ++ ["no failed second growth"]
+  for rc in ["1610612735", "1610612736", "-2147483648"] do
+    unless lines.any (·.startsWith s!"mark mt c.{rc}.") do
+      bad := bad ++ [s!"no lean_mark_mt of a count {rc}"]
   -- a padded constructor in reused, poisoned storage on each allocator
   -- path: `lean_alloc_small_object_core` and `mi_malloc`
   let poisoned (small : Bool) := lines.filter fun l => l.startsWith "ctor " &&

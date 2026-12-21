@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import LeanObjectModel.GlobalInv
+public import LeanObjectModel.Headroom
 public import LeanObjectModel.PointsTo
 
 /-!
@@ -31,19 +31,31 @@ can read (PLAN.md, *Runtime contracts*, the row of `lean_mark_mt` and
   and only those four bytes of each change.
 - `MarkMt` and `MarkPersistent`: the contracts, with the count
   `lean_mark_mt` writes (`markMtRc`, Lean's own `markMtRc`) and 0.
-- `MarkPre`, `MarkMtPre`, `MarkPersistentPre`: their domains. The
-  worklist is a `buffer<object*>` with 16 inline slots (`buffer.h`);
-  beyond them it grows with C++ `new[]`, an allocation the contract does
-  not model, so the domain bounds the pushes (`MarkFits`). External
-  objects (whose `m_foreach` allocates a closure) are excluded; `Encodes`
-  admits only completed tasks, on which `lean_task_get` returns the
-  value without waiting. `lean_mark_mt` keeps a single-threaded count's
-  value rather than recomputing it, so its domain asks that count to
-  be exact (the references in the heap and those held outside it), and to
-  negate above the sticky band: the pinned runtime freezes a count of
-  `-LEAN_RC_STICKY_DROP` or more, and an overflowed single-threaded
-  count, at `LEAN_RC_STICKY`, which `markMtRc` describes but the facts
-  here exclude. The domains are supplemental to `AllocView.WF`, which
+- `MarkWalk`, `MarkStep`, `MarkRun`: the traversal's loop itself, with
+  its worklist, a `buffer<object*>` (`buffer.h`) of 16 inline slots
+  that, pushed when full, doubles with `new char[8 * 2cap]`
+  (`MarkWalk.push`); the words pushed are `ObjBody.markPushList`, in the
+  C order. `MarkSpills`: the walk makes such a request. The contracts
+  abort exactly there: a request may fail (`new[]` throws
+  `std::bad_alloc`, which nothing in the pinned runtime catches, so the
+  process ends; a C++ caller that caught it would see a partial marking,
+  which the contracts do not describe), and the walk is deterministic
+  (`MarkStep.det`), so on a graph whose pushes never fill the inline
+  slots no abort is allowed (`markSpills_iff`). The request is freed
+  before the call returns, and its storage is the C++ allocator's, not
+  caller-visible (`Runtime.lean`: the reader excludes the runtime's
+  private memory), so a return is described as before.
+- `MarkPre`, `MarkMtPre`, `MarkPersistentPre`: their domains, for any
+  graph size. External objects (whose `m_foreach` allocates a closure)
+  are excluded; `Encodes` admits only completed tasks, on which
+  `lean_task_get` returns the value without waiting. `lean_mark_mt`'s
+  domain includes the *resets* (`markMtResets`): it writes
+  `LEAN_RC_STICKY` over a single-threaded count of `-LEAN_RC_STICKY_DROP`
+  (`0x60000000`) or more and over an overflowed single-threaded count
+  (`markMtRc`, object.cpp:695-697), whatever its references. It keeps a
+  count it does not reset rather than recomputing it, so `MarkMt.exact`
+  asks that count to be exact and in band (`MarkMtInBand`, a fact's
+  hypothesis, not a domain). The domains are supplemental to `AllocView.WF`, which
   every use of a contract assumes, as for the other runtime contracts
   (`Runtime.lean`): under it every reference of an object is to an
   object (`Encodes` is closed), so a null or dangling slot, which the C
@@ -54,9 +66,14 @@ The facts: both keep the view consistent (`MarkMt.wf`,
 `MarkPersistent.wf`) and every representation, so a value read before
 is read after (`MarkMt.valueAt`, `MarkPersistent.valueAt`: only `m_rc`
 bytes change, and no footprint holds one); `lean_mark_mt` keeps
-`RCSoundMT` and makes every count it marks a multi-threaded count of
-exactly its references (`MarkMt.rcSoundMT`, `MarkMt.exact`), and keeps the
-global invariant (`GlobalInv.markMt`); `lean_mark_persistent` keeps it
+`RCSoundMT` (`MarkMt.rcSoundMT`: a reset count is frozen, no logical
+count), makes every count it marks in band a multi-threaded count of
+exactly its references (`MarkMt.exact`), and keeps the global invariant
+with its resets' corrections in the ledger (`GlobalInv.markMt`,
+`markResetLedger`; without them `GlobalCount`, a whole-heap invariant,
+breaks exactly when a reset object's references and corrections are not
+the `0x70000000` `LEAN_RC_STICKY` reads as, `GlobalCount.markMt_iff`)
+and the headroom bound (`Headroom.markMt`); `lean_mark_persistent` keeps it
 too (`GlobalInv.markPersistent`), and a persistent object is never freed:
 no count primitive moves a count of 0 (`incRefN_zero`, `decRef_zero`,
 `decRefCold_zero`), a drop of it writes nothing (`DropBy.persistent`), no
@@ -152,25 +169,70 @@ structure MarkSet (P : Int → Bool) (H : LeanHeap) (r : Nat) (M : List Nat) : P
   closed : ∀ c ∈ M, ∀ o, H c = some o → ∀ b ∈ o.2.refs, ∀ ob, H b = some ob →
     P ob.1.rc = true → b ∈ M
 
-/-- The words the traversal pushes for a marked object: each of a
-constructor's object fields, an array's elements and a closure's fixed
-arguments (tagged scalars included, popped and skipped), a thunk's or a
-ref's non-null slots, a task's value. -/
-def ObjBody.markPushes : ObjBody → Nat
-  | .sealed .thunk _ fs | .sealed .ref _ fs => (fs.filter (· != 0)).length
-  | b => b.fields.length
+/-- The words the traversal pushes for a marked object, in the order it
+pushes them (object.cpp:617-660 and 699-720): a constructor's object
+fields, an array's elements and a closure's fixed arguments, first to
+last (tagged scalars included, popped and skipped); a thunk's
+`m_closure`, then its `m_value`, each when not null (the body lists
+`m_value` first, at offset 8); a ref's `m_value` when not null; a
+task's value. -/
+def ObjBody.markPushList : ObjBody → List Nat
+  | .sealed .thunk _ fs => fs.reverse.filter (· != 0)
+  | .sealed .ref _ fs => fs.filter (· != 0)
+  | b => b.fields
 
 /-- The inline slots of the traversal's worklist, `buffer<object*>`'s
 `INITIAL_SIZE` (`src/runtime/buffer.h`). -/
 def markWorklistInline : Nat := 16
 
-/-- The traversal never outgrows its inline worklist: all its pushes,
-the root's and every marked object's, fit at once. -/
-def MarkFits (H : LeanHeap) (M : List Nat) : Prop :=
-  1 + (M.map fun c => ((H c).map fun o => o.2.markPushes).getD 0).sum ≤ markWorklistInline
+/-- A state of the traversal: the heap with the counts written so far,
+the worklist (`todo`, its last pushed word first), the worklist's
+capacity, and the growth requests made so far, in bytes, in order. -/
+structure MarkWalk where
+  heap : LeanHeap
+  todo : List Nat
+  cap : Nat
+  reqs : List Nat
 
-instance (H : LeanHeap) (M : List Nat) : Decidable (MarkFits H M) := by
-  unfold MarkFits; exact inferInstance
+/-- The traversal's first state from `w`: `w` pushed onto the inline
+worklist, no request made. (`lean_mark_mt` returns before creating the
+worklist when `w` is a tagged scalar or shared; the walk's first pop
+then skips it, which writes and requests nothing either.) -/
+def MarkWalk.start (H : LeanHeap) (w : Nat) : MarkWalk := ⟨H, [w], markWorklistInline, []⟩
+
+/-- `buffer::push_back` (buffer.h): into a full worklist, the buffer
+first grows to twice its capacity, `new char[sizeof(T) * new_capacity]`,
+a request of `8 * (2 * cap)` bytes. -/
+def MarkWalk.push (s : MarkWalk) (w : Nat) : MarkWalk :=
+  if s.todo.length < s.cap then { s with todo := w :: s.todo }
+  else { s with todo := w :: s.todo, cap := 2 * s.cap, reqs := s.reqs ++ [8 * (2 * s.cap)] }
+
+/-- One iteration of the traversal's loop (object.cpp:604-666 and
+687-720), which marks the counts `P` accepts with `f`: pop the last
+word; a tagged scalar, or an object whose count `P` rejects, is skipped;
+otherwise its count becomes `f` of it, and its words are pushed. A word
+that is neither a tagged scalar nor an object of the heap has no step
+(the C loop would read a header there; the domains exclude it). -/
+inductive MarkStep (P : Int → Bool) (f : Int → Int) : MarkWalk → MarkWalk → Prop
+  | skip {s : MarkWalk} {x : Nat} {rest : List Nat} : s.todo = x :: rest →
+      (IsScalar x ∨ ∃ o, s.heap x = some o ∧ P o.1.rc = false) →
+      MarkStep P f s { s with todo := rest }
+  | mark {s : MarkWalk} {x : Nat} {rest : List Nat} {o : Obj} : s.todo = x :: rest →
+      ¬ IsScalar x → s.heap x = some o → P o.1.rc = true →
+      MarkStep P f s (o.2.markPushList.foldl MarkWalk.push
+        { s with heap := s.heap.setRc x (f o.1.rc), todo := rest })
+
+/-- A run of the traversal's loop: some iterations, in order. -/
+inductive MarkRun (P : Int → Bool) (f : Int → Int) : MarkWalk → MarkWalk → Prop
+  | refl (s : MarkWalk) : MarkRun P f s s
+  | step {s t u : MarkWalk} : MarkStep P f s t → MarkRun P f t u → MarkRun P f s u
+
+/-- The traversal from `w` makes a growth request: some state it reaches
+has made one. Each request may fail (`new[]` throws `std::bad_alloc`,
+which nothing in the runtime catches, and the process ends), so this is
+when the contracts allow an abort. -/
+def MarkSpills (P : Int → Bool) (f : Int → Int) (H : LeanHeap) (w : Nat) : Prop :=
+  ∃ s, MarkRun P f (MarkWalk.start H w) s ∧ s.reqs ≠ []
 
 /-! ## An executable marked list (for the contract fixtures; not trusted) -/
 
@@ -250,6 +312,155 @@ theorem markSet_of_check {P : Int → Bool} {H : LeanHeap} {r fuel : Nat}
     simp only [hob, Option.any_some, hp, Bool.not_true, Bool.false_or, List.contains_iff_mem] at this
     exact this
 
+/-! ## The traversal run to its end (for the fixtures and the tests; not trusted) -/
+
+/-- The traversal run to its end, for at most `fuel` iterations: its
+final state, or `none` (out of fuel, or a word that is no object). -/
+def markWalkExec (P : Int → Bool) (f : Int → Int) : Nat → MarkWalk → Option MarkWalk
+  | 0, _ => none
+  | fuel + 1, s =>
+    match s.todo with
+    | [] => some s
+    | x :: rest =>
+      if IsScalar x then markWalkExec P f fuel { s with todo := rest }
+      else match s.heap x with
+        | none => none
+        | some o =>
+          if P o.1.rc then
+            markWalkExec P f fuel (o.2.markPushList.foldl MarkWalk.push
+              { s with heap := s.heap.setRc x (f o.1.rc), todo := rest })
+          else markWalkExec P f fuel { s with todo := rest }
+
+section Walk
+
+variable {P : Int → Bool} {f : Int → Int}
+
+/-- A final state of `markWalkExec` is a run's, with the worklist
+empty. -/
+theorem markWalkExec_run : ∀ (fuel : Nat) (s t : MarkWalk), markWalkExec P f fuel s = some t →
+    MarkRun P f s t ∧ t.todo = []
+  | 0, _, _, h => by simp [markWalkExec] at h
+  | fuel + 1, s, t, h => by
+    simp only [markWalkExec] at h
+    split at h
+    · next he => cases h; exact ⟨.refl _, he⟩
+    · next x rest he =>
+      split at h
+      · next hx =>
+        obtain ⟨hr, ht⟩ := markWalkExec_run fuel _ t h
+        exact ⟨.step (.skip he (.inl hx)) hr, ht⟩
+      · next hx =>
+        split at h
+        · cases h
+        · next o ho =>
+          split at h
+          · next hp =>
+            obtain ⟨hr, ht⟩ := markWalkExec_run fuel _ t h
+            exact ⟨.step (.mark he hx ho hp) hr, ht⟩
+          · next hp =>
+            obtain ⟨hr, ht⟩ := markWalkExec_run fuel _ t h
+            exact ⟨.step (.skip he (.inr ⟨o, ho, by simpa using hp⟩)) hr, ht⟩
+
+/-- The traversal is deterministic. -/
+theorem MarkStep.det {s t t' : MarkWalk} (h : MarkStep P f s t) (h' : MarkStep P f s t') :
+    t = t' := by
+  cases h with
+  | skip he hs =>
+    cases h' with
+    | skip he' _ => rw [he] at he'; cases he'; rfl
+    | mark he' hx ho hp =>
+      rw [he] at he'; cases he'
+      rcases hs with hs | ⟨o', ho', hp'⟩
+      · exact absurd hs hx
+      · rw [ho] at ho'; cases ho'; rw [hp] at hp'; cases hp'
+  | mark he hx ho hp =>
+    cases h' with
+    | skip he' hs =>
+      rw [he] at he'; cases he'
+      rcases hs with hs | ⟨o', ho', hp'⟩
+      · exact absurd hs hx
+      · rw [ho] at ho'; cases ho'; rw [hp] at hp'; cases hp'
+    | mark he' _ ho' _ => rw [he] at he'; cases he'; rw [ho] at ho'; cases ho'; rfl
+
+/-- No iteration follows an empty worklist. -/
+theorem MarkStep.todo_ne {s t : MarkWalk} (h : MarkStep P f s t) : s.todo ≠ [] := by
+  cases h with
+  | skip he _ => rw [he]; simp
+  | mark he _ _ _ => rw [he]; simp
+
+theorem MarkWalk.push_reqs (s : MarkWalk) (w : Nat) : s.reqs <+: (s.push w).reqs := by
+  unfold MarkWalk.push; split
+  · exact List.prefix_refl _
+  · exact List.prefix_append _ _
+
+theorem MarkWalk.foldl_push_reqs : ∀ (ws : List Nat) (s : MarkWalk),
+    s.reqs <+: (ws.foldl MarkWalk.push s).reqs
+  | [], _ => List.prefix_refl _
+  | w :: ws, s => (s.push_reqs w).trans (MarkWalk.foldl_push_reqs ws _)
+
+/-- The requests made only grow. -/
+theorem MarkStep.reqs {s t : MarkWalk} (h : MarkStep P f s t) : s.reqs <+: t.reqs := by
+  cases h with
+  | skip => exact List.prefix_refl _
+  | mark he hx ho hp =>
+    rename_i x rest o
+    have := MarkWalk.foldl_push_reqs o.2.markPushList
+      { s with heap := s.heap.setRc x (f o.1.rc), todo := rest }
+    exact this
+
+theorem MarkRun.reqs {s t : MarkWalk} (h : MarkRun P f s t) : s.reqs <+: t.reqs := by
+  induction h with
+  | refl => exact List.prefix_refl _
+  | step hs _ ih => exact hs.reqs.trans ih
+
+/-- Every state a run reaches is on the way to its end. -/
+theorem MarkRun.to_end {s t u : MarkWalk} (ht : MarkRun P f s t) (he : t.todo = [])
+    (hu : MarkRun P f s u) : MarkRun P f u t := by
+  induction hu generalizing t with
+  | refl => exact ht
+  | step hs _ ih =>
+    cases ht with
+    | refl => exact absurd he hs.todo_ne
+    | step hs' ht' => rw [hs.det hs'] at *; exact ih ht' he
+
+/-- The traversal from `w` makes a growth request exactly when, run to
+its end, it has made one: on a graph whose pushes never fill the inline
+worklist the contracts allow no abort. -/
+theorem markSpills_iff {H : LeanHeap} {w fuel : Nat} {t : MarkWalk}
+    (h : markWalkExec P f fuel (.start H w) = some t) : MarkSpills P f H w ↔ t.reqs ≠ [] := by
+  obtain ⟨hr, he⟩ := markWalkExec_run fuel _ t h
+  constructor
+  · rintro ⟨s, hs, hne⟩ hnil
+    obtain ⟨l, hl⟩ := (hr.to_end he hs).reqs
+    rw [hnil] at hl
+    exact hne (List.append_eq_nil_iff.mp hl).1
+  · exact fun hne => ⟨t, hr, hne⟩
+
+/-- `markSpills_iff` as a check: the traversal run to its end has made a
+request. -/
+theorem markSpills_of_exec {H : LeanHeap} {w fuel : Nat}
+    (h : (markWalkExec P f fuel (.start H w)).map (·.reqs.isEmpty) = some false) :
+    MarkSpills P f H w := by
+  cases ht : markWalkExec P f fuel (.start H w) with
+  | none => rw [ht] at h; cases h
+  | some t =>
+    rw [ht] at h
+    exact (markSpills_iff ht).mpr fun hn => by simp [hn] at h
+
+/-- `markSpills_iff` as a check: the traversal run to its end has made
+no request, so no state it reaches has. -/
+theorem not_markSpills_of_exec {H : LeanHeap} {w fuel : Nat}
+    (h : (markWalkExec P f fuel (.start H w)).map (·.reqs.isEmpty) = some true) :
+    ¬ MarkSpills P f H w := by
+  cases ht : markWalkExec P f fuel (.start H w) with
+  | none => rw [ht] at h; cases h
+  | some t =>
+    rw [ht] at h
+    rw [markSpills_iff ht]
+    simpa using h
+
+end Walk
+
 /-! ## The contracts -/
 
 /-- The heap with the count of each object at an address of `M` replaced
@@ -268,32 +479,47 @@ def MarkWrites (M : List Nat) (f : Int → Int) (V : AllocView) (rd : ByteReader
 /-- `lean_mark_mt(o)` (object.cpp:681-720, a multi-threaded build): the
 unshared objects reached from `o` through unshared ones get `markMtRc`
 of their counts. On a tagged scalar, or an object already shared, it
-does nothing (no object is marked). -/
+does nothing (no object is marked). It aborts only when its worklist
+grows (`MarkSpills`), and then may: the growth's `new[]` can fail. -/
 def MarkMt (w : Nat) (V : AllocView) (rd : ByteReader) : Outcome (AllocView × ByteReader) → Prop
-  | .abort => False
+  | .abort => MarkSpills isUnshared markMtRc V.heap w
   | .ok (V', rd') => ∃ M, MarkSet isUnshared V.heap w M ∧ MarkWrites M markMtRc V rd V' rd'
 
 /-- `lean_mark_persistent(o)` (object.cpp:602-668): the objects with a
 nonzero count reached from `o` through such objects get count 0. The
-allocation records (`AllocView.blocks`) are kept. -/
+allocation records (`AllocView.blocks`) are kept. It aborts only when
+its worklist grows (`MarkSpills`), and then may. -/
 def MarkPersistent (w : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (AllocView × ByteReader) → Prop
-  | .abort => False
+  | .abort => MarkSpills hasRc (fun _ => 0) V.heap w
   | .ok (V', rd') => ∃ M, MarkSet hasRc V.heap w M ∧ MarkWrites M (fun _ => 0) V rd V' rd'
 
 /-- The domain shared by both helpers, supplemental to `AllocView.WF`
 (the module docstring): the argument is a tagged scalar or an object of
-the heap; the traversal's pushes fit its inline worklist; and it marks
-no external object. -/
+the heap, and it marks no external object. Any graph size: the
+worklist grows past its inline slots (`MarkWalk.push`), and the
+contracts' abort clause is that growth's failure. -/
 def MarkPre (P : Int → Bool) (w : Nat) (V : AllocView) : Prop :=
   (IsScalar w ∨ V.heap.Live w) ∧ ∀ M, MarkSet P V.heap w M →
-    MarkFits V.heap M ∧ ∀ c ∈ M, ∀ o, V.heap c = some o → ∀ sz fs, o.2 ≠ .sealed .external sz fs
+    ∀ c ∈ M, ∀ o, V.heap c = some o → ∀ sz fs, o.2 ≠ .sealed .external sz fs
 
-/-- `lean_mark_mt`'s domain (PLAN.md, its row): `MarkPre`, and every
-count it marks is single-threaded, negates above the sticky band, and is
-exact: the references to it in the heap and the `ext` held outside it. -/
-def MarkMtPre (ext : Nat → Nat) (w : Nat) (V : AllocView) : Prop :=
-  MarkPre isUnshared w V ∧ ∃ S, Support V.heap S ∧ ∀ M, MarkSet isUnshared V.heap w M →
+/-- Whether `lean_mark_mt` resets a count it marks (object.cpp:695-697):
+an overflowed single-threaded count (`rc < 0`, which `is_unshared`
+accepts only at or below `LEAN_RC_STUCK_ST`), or a single-threaded one
+whose negation would be at or below `LEAN_RC_STICKY_DROP`; `markMtRc`
+writes `LEAN_RC_STICKY` over both. -/
+def markMtResets (rc : Int) : Bool := decide (rc < 0) || decide (-rc ≤ Layout.rcStickyDrop)
+
+/-- `lean_mark_mt`'s domain (PLAN.md, its row): `MarkPre`, for every
+unshared count it marks, those it resets included (`markMtResets`). -/
+def MarkMtPre (w : Nat) (V : AllocView) : Prop := MarkPre isUnshared w V
+
+/-- The hypothesis of `MarkMt.exact` (not a domain): every count
+`lean_mark_mt` marks is single-threaded, negates above the sticky band
+(no reset), and is exact: the references to it in the heap and the
+`ext` held outside it. -/
+def MarkMtInBand (ext : Nat → Nat) (w : Nat) (V : AllocView) : Prop :=
+  ∃ S, Support V.heap S ∧ ∀ M, MarkSet isUnshared V.heap w M →
     ∀ c ∈ M, ∀ o, V.heap c = some o →
       0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc ∧ o.1.rc = edgesFrom V.heap S c + ext c
 
@@ -341,10 +567,6 @@ theorem MarkSet.perm {P : Int → Bool} {H : LeanHeap} {r : Nat} {M M' : List Na
     (h : MarkSet P H r M) (h' : MarkSet P H r M') : M.Perm M' :=
   (List.perm_ext_iff_of_nodup h.nodup h'.nodup).mpr (h.mem_iff h')
 
-/-- Whether the pushes fit does not depend on the order of the list. -/
-theorem MarkFits.of_perm {H : LeanHeap} {M M' : List Nat} (hp : M.Perm M') (h : MarkFits H M) :
-    MarkFits H M' := by
-  unfold MarkFits at *; rwa [← (hp.map _).sum_nat]
 
 /-! ## The heap after marking -/
 
@@ -513,6 +735,42 @@ theorem markMtRc_logical {rc : Int} (h0 : 0 < rc) (h1 : Layout.rcStickyDrop < -r
     simp only [Layout.rcStickyDrop, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax] at *; omega)]
   congr 1; omega
 
+/-- A reset count becomes `LEAN_RC_STICKY`. -/
+theorem markMtRc_of_resets {rc : Int} (h : markMtResets rc = true) : markMtRc rc = Layout.rcSticky := by
+  simp only [markMtResets, Bool.or_eq_true, decide_eq_true_eq] at h
+  simp [markMtRc, h]
+
+/-- An unshared count that is not reset is single-threaded and negates
+above the sticky band. -/
+theorem markMtRc_not_resets {rc : Int} (hu : isUnshared rc = true) (h : markMtResets rc = false) :
+    0 < rc ∧ Layout.rcStickyDrop < -rc := by
+  simp only [markMtResets, Bool.or_eq_false_iff, decide_eq_false_iff_not] at h
+  simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hu
+  simp only [Layout.rcStickyDrop, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax] at h hu ⊢
+  omega
+
+/-- `LEAN_RC_STICKY` is frozen: no logical count. -/
+theorem rcKind_rcSticky_logical : (rcKind Layout.rcSticky).logical = none := by decide
+
+/-- The global invariant reads `LEAN_RC_STICKY` as `0x70000000`. -/
+theorem rawCount_rcSticky : rawCount Layout.rcSticky = some 0x70000000 := by decide
+
+/-- `LEAN_RC_STICKY` is not unshared: no later `lean_mark_mt` marks it. -/
+theorem isUnshared_rcSticky : isUnshared Layout.rcSticky = false := by decide
+
+/-- Every count `lean_mark_mt` writes is shared: not unshared. -/
+theorem isUnshared_markMtRc {rc : Int} (hu : isUnshared rc = true) :
+    isUnshared (markMtRc rc) = false := by
+  cases hr : markMtResets rc
+  · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu hr
+    rw [(markMtRc_logical h1 h2).1]
+    have hns : ¬ -rc ≤ Layout.rcStuckSt := by
+      simp only [Layout.rcStickyDrop, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax] at h2 ⊢
+      omega
+    simp [isUnshared, hns]
+    omega
+  · rw [markMtRc_of_resets hr]; exact isUnshared_rcSticky
+
 /-- `lean_mark_mt` keeps the view consistent. -/
 theorem MarkMt.wf (hV : V.WF A rd) (h : MarkMt w V rd (.ok (V', rd'))) : V'.WF A rd' := by
   obtain ⟨M, hM, hw⟩ := h
@@ -554,12 +812,11 @@ theorem MarkPersistent.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV
   exact hw.valueAt hV (fun c hc => by obtain ⟨o, ho, -⟩ := hM.live hc; simp [LeanHeap.Live, ho])
     (fun _ _ _ _ => by simp [RcRange, Layout.intMin, Layout.intMax]) hx
 
-/-- `lean_mark_mt` keeps `RCSoundMT` when every count it marks negates
-above the sticky band: each becomes a multi-threaded count of as many
-references, and the references in the heap do not change. -/
+/-- `lean_mark_mt` keeps `RCSoundMT`: a count it does not reset becomes
+a multi-threaded count of as many references, a count it resets becomes
+frozen (`LEAN_RC_STICKY`, no logical count, which `RCSoundMT` does not
+read), and the references in the heap do not change. -/
 theorem MarkMt.rcSoundMT {ext : Nat → Nat} (hS : RCSoundMT V.heap ext)
-    (hdom : ∀ M, MarkSet isUnshared V.heap w M → ∀ c ∈ M, ∀ o, V.heap c = some o →
-      0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc)
     (h : MarkMt w V rd (.ok (V', rd'))) : RCSoundMT V'.heap ext := by
   obtain ⟨M, hM, rfl, -⟩ := h
   obtain ⟨S, hSup, hc⟩ := hS
@@ -570,21 +827,25 @@ theorem MarkMt.rcSoundMT {ext : Nat → Nat} (hS : RCSoundMT V.heap ext)
   rw [hrc] at hn
   split at hn
   · next haM =>
-    obtain ⟨h1, h2⟩ := hdom M hM a haM o h0
-    rw [(markMtRc_logical h1 h2).2.1] at hn; exact hn
+    obtain ⟨o₀, h₀, hu⟩ := hM.live haM
+    rw [h0] at h₀; cases h₀
+    cases hr : markMtResets o.1.rc
+    · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu hr
+      rw [(markMtRc_logical h1 h2).2.1] at hn; exact hn
+    · rw [markMtRc_of_resets hr, rcKind_rcSticky_logical] at hn; cases hn
   · exact hn
 
 /-- In its domain, `lean_mark_mt` makes every count it marks the
 multi-threaded count of exactly the references to the object, in the
 heap and held outside it: the marked region is `RCSoundMT` with no
 slack. -/
-theorem MarkMt.exact {ext : Nat → Nat} (hpre : MarkMtPre ext w V)
+theorem MarkMt.exact {ext : Nat → Nat} (hpre : MarkMtInBand ext w V)
     (h : MarkMt w V rd (.ok (V', rd'))) :
     ∃ M S, MarkSet isUnshared V.heap w M ∧ Support V'.heap S ∧ ∀ c ∈ M, ∃ o' n,
       V'.heap c = some o' ∧ (rcKind o'.1.rc).logical = some n ∧ o'.1.rc < 0 ∧
       (n : Int) = edgesFrom V'.heap S c + ext c := by
   obtain ⟨M, hM, rfl, -⟩ := h
-  obtain ⟨-, S, hSup, hc⟩ := hpre
+  obtain ⟨S, hSup, hc⟩ := hpre
   refine ⟨M, S, hM, hSup.markRc, fun c hcM => ?_⟩
   obtain ⟨o, ho, -⟩ := hM.live hcM
   obtain ⟨h1, h2, he⟩ := hc M hM c hcM o ho
@@ -632,17 +893,253 @@ theorem GlobalCount.markRc {H : LeanHeap} {held : Nat → Nat} {L : List InFligh
   · exact (hU a (ha.imp id LeanHeap.markRc_none.mp)).markRc
   · rw [refsCount_markRc]; exact hst src a
 
+/-! ### The resets and the global count
+
+`GlobalCount` is a condition on every object's count, so a reset breaks
+it unless the ledger accounts for it: the reset object's raw count
+becomes `0x70000000` (`rawCount_rcSticky`; an overflowed count, not read
+before, is read from then on), whatever its references are
+(`GlobalCount.markMt_iff`). The ledger records the difference as lasting
+corrections on a frozen count (`markResetLedger`): `skippedDrop` entries
+(weight `+1`, the count ahead of the references, which only leaks) when
+the frozen count is above them, `skippedInc` entries (weight `-1`, a
+reference the count does not include) when below. A frozen count is
+never freed while `Headroom` holds (`Headroom.commitDec_frozen`), and
+`lean_mark_mt` keeps `Headroom` (`Headroom.markMt`). -/
+
+/-- How far `LEAN_RC_STICKY`, read as `0x70000000`, is above the
+references to `c`: from the heap over `S`, held, and the ledger `L`'s
+corrections. -/
+def resetGap (H : LeanHeap) (S : List Nat) (held : Nat → Nat) (L : List InFlight) (c : Nat) : Int :=
+  0x70000000 - (edgesFrom H S c + held c + ledgerAt L c)
+
+/-- The corrections that account for the reset of the count of `c` to
+`LEAN_RC_STICKY`, read as `0x70000000`: as many `skippedDrop c` entries
+as that is above the references to `c` (from the heap over `S`, held,
+and the ledger `L`'s corrections), or as many `skippedInc c` entries as
+it is below them. -/
+def resetEntries (H : LeanHeap) (S : List Nat) (held : Nat → Nat) (L : List InFlight) (c : Nat) :
+    List InFlight :=
+  if 0 ≤ resetGap H S held L c then List.replicate (resetGap H S held L c).toNat (.skippedDrop c)
+  else List.replicate (-resetGap H S held L c).toNat (.skippedInc c)
+
+/-- The corrections for every count `lean_mark_mt` resets among the
+marked objects `M` (`markMtResets`), in `M`'s order. -/
+def markResetLedger (H : LeanHeap) (S : List Nat) (held : Nat → Nat) (L : List InFlight)
+    (M : List Nat) : List InFlight :=
+  M.flatMap fun c => if (H c).any (markMtResets ·.1.rc) then resetEntries H S held L c else []
+
+section ResetLedger
+
+variable {H : LeanHeap} {S : List Nat} {held : Nat → Nat} {L : List InFlight}
+
+theorem resetEntries_mem {c : Nat} {x : InFlight} (hx : x ∈ resetEntries H S held L c) :
+    x = .skippedDrop c ∨ x = .skippedInc c := by
+  unfold resetEntries at hx
+  split at hx
+  · exact .inl (List.eq_of_mem_replicate hx)
+  · exact .inr (List.eq_of_mem_replicate hx)
+
+/-- The corrections make up the difference. -/
+theorem ledgerAt_resetEntries_self (c : Nat) :
+    ledgerAt (resetEntries H S held L c) c = resetGap H S held L c := by
+  unfold resetEntries
+  split
+  · next hd => rw [ledgerAt_replicate]; simp only [InFlight.target, InFlight.weight, ite_true]; omega
+  · next hd => rw [ledgerAt_replicate]; simp only [InFlight.target, InFlight.weight, ite_true]; omega
+
+theorem markResetLedger_mem {M : List Nat} {x : InFlight} (hx : x ∈ markResetLedger H S held L M) :
+    ∃ c ∈ M, (H c).any (markMtResets ·.1.rc) = true ∧ (x = .skippedDrop c ∨ x = .skippedInc c) := by
+  obtain ⟨c, hc, hx⟩ := List.mem_flatMap.mp hx
+  split at hx
+  · next hr => exact ⟨c, hc, hr, resetEntries_mem hx⟩
+  · cases hx
+
+theorem markResetLedger_target {M : List Nat} {x : InFlight}
+    (hx : x ∈ markResetLedger H S held L M) : x.target ∈ M ∧ x.src = none := by
+  obtain ⟨c, hc, -, rfl | rfl⟩ := markResetLedger_mem hx <;> exact ⟨hc, rfl⟩
+
+/-- The ledger's corrections at `a`: the difference, for a reset marked
+object, and none otherwise. -/
+theorem ledgerAt_markResetLedger {M : List Nat} (hnd : M.Nodup) (a : Nat) :
+    ledgerAt (markResetLedger H S held L M) a =
+      if a ∈ M ∧ (H a).any (markMtResets ·.1.rc) = true then resetGap H S held L a else 0 := by
+  induction M with
+  | nil => simp [markResetLedger, ledgerAt_nil]
+  | cons c M ih =>
+    obtain ⟨hcM, hnd⟩ := List.nodup_cons.mp hnd
+    have hrest : markResetLedger H S held L (c :: M) =
+        (if (H c).any (markMtResets ·.1.rc) then resetEntries H S held L c else []) ++
+          markResetLedger H S held L M := by simp [markResetLedger]
+    rw [hrest, ledgerAt_append, ih hnd]
+    by_cases hca : c = a
+    · subst hca
+      have h0 : ledgerAt (markResetLedger H S held L M) c = 0 :=
+        ledgerAt_of_target_ne fun x hx e => hcM (e ▸ (markResetLedger_target hx).1)
+      rw [ih hnd] at h0
+      split
+      · next hr => rw [ledgerAt_resetEntries_self]; simp [hr, hcM]
+      · next hr => simp [hr, hcM, ledgerAt_nil]
+    · have h0 : ledgerAt (if (H c).any (markMtResets ·.1.rc) then resetEntries H S held L c else []) a
+          = 0 := by
+        split
+        · exact ledgerAt_of_target_ne fun x hx e => by
+            rcases resetEntries_mem hx with rfl | rfl <;> exact hca e
+        · rfl
+      rw [h0]
+      simp [Ne.symm hca]
+
+/-- One marked object, reset: its corrections. -/
+theorem markResetLedger_single {c : Nat} {o : Obj} (ho : H c = some o)
+    (hr : markMtResets o.1.rc = true) :
+    markResetLedger H S held L [c] = resetEntries H S held L c := by
+  simp [markResetLedger, ho, hr]
+
+/-- The corrections when the frozen count is ahead of the references. -/
+theorem resetEntries_of_nonneg {c : Nat} {d : Int} (hd : resetGap H S held L c = d) (h0 : 0 ≤ d) :
+    resetEntries H S held L c = List.replicate d.toNat (.skippedDrop c) := by
+  unfold resetEntries; rw [hd, ite_eq_left h0]
+
+/-- The corrections when the frozen count is behind the references. -/
+theorem resetEntries_of_neg {c : Nat} {d : Int} (hd : resetGap H S held L c = d) (h0 : d < 0) :
+    resetEntries H S held L c = List.replicate (-d).toNat (.skippedInc c) := by
+  unfold resetEntries; rw [hd, ite_eq_right (by omega)]
+
+/-- With no reset among the marked objects, there is no correction. -/
+theorem markResetLedger_eq_nil {M : List Nat}
+    (h : ∀ c ∈ M, ∀ o, H c = some o → markMtResets o.1.rc = false) :
+    markResetLedger H S held L M = [] := by
+  refine List.flatMap_eq_nil_iff.mpr fun c hc => ?_
+  split
+  · next hr =>
+    cases hH : H c with
+    | none => simp [hH] at hr
+    | some o => simp [hH, h c hc o hH] at hr
+  · rfl
+
+end ResetLedger
+
+/-- A marking keeps the global count with the corrections `E` added,
+when each is about a marked live object outside `D` (and no `stale`
+edge), and each marked object's new raw count is its references with
+`L`'s and `E`'s corrections. -/
+theorem GlobalCount.markRc_ledger {H : LeanHeap} {held : Nat → Nat} {L : List InFlight}
+    {D : List Nat} (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S) {M : List Nat}
+    {f : Int → Int} {E : List InFlight}
+    (hE : ∀ x ∈ E, x.target ∈ M ∧ x.target ∉ D ∧ H.Live x.target ∧ x.src = none)
+    (hf : ∀ c ∈ M, c ∉ D → ∀ o n, H c = some o → rawCount (f o.1.rc) = some n →
+      (n : Int) = edgesFrom H S c + held c + ledgerAt L c + ledgerAt E c) :
+    GlobalCount (H.markRc M f) held (L ++ E) D := by
+  have h' := h
+  obtain ⟨S₀, hS₀, hc, hnd, hDl, hU, hst⟩ := h'
+  have hEs : ∀ src a, E.count (.stale src a) = 0 := fun src a =>
+    List.count_eq_zero_of_not_mem fun hx => by simpa [InFlight.src] using (hE _ hx).2.2.2
+  refine ⟨S₀, hS₀.markRc, fun a o' n ha haD hn => ?_, hnd,
+    fun a haD => LeanHeap.markRc_live.mpr (hDl a haD), fun a ha => ?_, fun src a => ?_⟩
+  · obtain ⟨o, h0, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ha
+    rw [edgesFrom_markRc, ledgerAt_append, edgesFrom_support hS₀ hS]
+    rw [hrc] at hn
+    split at hn
+    · next haM => have := hf a haM haD o n h0 hn; omega
+    · next haM =>
+      have hE0 : ledgerAt E a = 0 := ledgerAt_of_target_ne fun x hx e => haM (e ▸ (hE x hx).1)
+      rw [h.count_eq hS h0 haD hn, hE0]; omega
+  · have hUa := (hU a (ha.imp id LeanHeap.markRc_none.mp)).markRc (M := M) (f := f)
+    refine ⟨hUa.1, fun x hx hxa => ?_, fun c oc hc' => ?_⟩
+    · rcases List.mem_append.mp hx with hx | hx
+      · exact hUa.2.1 x hx hxa
+      · obtain ⟨-, hxD, hxl, -⟩ := hE x hx
+        rw [hxa] at hxD hxl
+        rcases ha with ha | ha
+        · exact absurd ha hxD
+        · have := LeanHeap.markRc_none.mp ha
+          simp [LeanHeap.Live, this] at hxl
+    · rw [List.count_append, hEs, Nat.add_zero]; exact hUa.2.2 c oc hc'
+  · rw [List.count_append, hEs, Nat.add_zero, refsCount_markRc]; exact hst src a
+
+/-- **When a reset breaks the global count.** Without corrections,
+`lean_mark_mt`'s writes keep `GlobalCount` exactly when every reset
+object it marks (outside the deletion worklist) has as many references,
+with the ledger's corrections, as `LEAN_RC_STICKY` reads: `0x70000000`. -/
+theorem GlobalCount.markMt_iff {H : LeanHeap} {held : Nat → Nat} {L : List InFlight}
+    {D : List Nat} (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S) {w : Nat}
+    {M : List Nat} (hM : MarkSet isUnshared H w M) (hD : ∀ c ∈ M, c ∉ D) :
+    GlobalCount (H.markRc M markMtRc) held L D ↔ ∀ c ∈ M, ∀ o, H c = some o →
+      markMtResets o.1.rc = true → (0x70000000 : Int) = edgesFrom H S c + held c + ledgerAt L c := by
+  constructor
+  · intro h' c hc o ho hr
+    obtain ⟨S', hS', hc', -⟩ := h'
+    have := hc' c _ 0x70000000 (LeanHeap.markRc_of_mem hc ho) (hD c hc)
+      (by simp only; rw [markMtRc_of_resets hr]; exact rawCount_rcSticky)
+    have hS'H : Support H S' := ⟨hS'.1, fun a ha => hS'.2 a (LeanHeap.markRc_live.mpr ha)⟩
+    rw [edgesFrom_markRc, edgesFrom_support hS'H hS] at this
+    exact this
+  · intro hr
+    have := h.markRc_ledger hS (M := M) (f := markMtRc) (E := []) (fun _ h => by cases h)
+      fun c hc hcD o n ho hn => by
+        obtain ⟨o₀, h₀, hu⟩ := hM.live hc
+        rw [ho] at h₀; cases h₀
+        rw [ledgerAt_nil, Int.add_zero]
+        cases hres : markMtResets o.1.rc
+        · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu hres
+          rw [(markMtRc_logical h1 h2).2.2.2] at hn
+          exact h.count_eq hS ho hcD hn
+        · rw [markMtRc_of_resets hres, rawCount_rcSticky] at hn
+          cases hn; exact hr c hc o ho hres
+    simpa using this
+
 /-- `lean_mark_mt`, as one step (the quiescence premise, the module
-docstring), keeps the global invariant, with nothing held or in flight
-changed, and the view consistent, from a consistent view in which
-`MarkQuiet` holds and every count it marks negates above the sticky
-band: the raw count reads the new multi-threaded count as the old
-single-threaded one. After it, every reference from a marked object is
-to a live object outside the deletion worklist whose count is not
-unshared: the marked region reaches no single-threaded object in one
-step. -/
+docstring), keeps the global invariant, with nothing held changed and
+the resets' corrections added to the ledger (`markResetLedger`, over any
+support `S` of the heap): a count it does not reset becomes a
+multi-threaded count the raw count reads as the old single-threaded one;
+a count it resets becomes `LEAN_RC_STICKY`, and its corrections make up
+the difference to its references. The view stays consistent. Its
+hypotheses: a consistent view in which `MarkQuiet` holds; nothing about
+the counts. After it, every reference from a marked object is to a live
+object outside the deletion worklist whose count is not unshared: the
+marked region reaches no single-threaded object in one step. -/
 theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     (h : GlobalInv V held L D) (hV : V.WF A rd)
+    (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
+    {S : List Nat} (hS : Support V.heap S)
+    (hm : MarkMt w V rd (.ok (V', rd'))) :
+    ∃ M, MarkSet isUnshared V.heap w M ∧
+      GlobalInv V' held (L ++ markResetLedger V.heap S held L M) D ∧ V'.WF rd' ∧
+      ∀ c ∈ M, ∀ o', V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
+        ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
+  have hwf := MarkMt.wf hV hm
+  obtain ⟨M, hM, rfl, -⟩ := hm
+  refine ⟨M, hM, ⟨h.1.markRc_ledger hS (fun x hx => ?_) fun c hc hcD o n ho hn => ?_, h.2⟩, hwf,
+    fun c hc o' ho' b hb => ?_⟩
+  · obtain ⟨htM, hsrc⟩ := markResetLedger_target hx
+    obtain ⟨o, ho, -⟩ := hM.live htM
+    exact ⟨htM, ((hq M hM).2 _ htM).1, by simp [LeanHeap.Live, ho], hsrc⟩
+  · obtain ⟨o₀, h₀, hu⟩ := hM.live hc
+    rw [ho] at h₀; cases h₀
+    rw [ledgerAt_markResetLedger hM.nodup]
+    cases hres : markMtResets o.1.rc
+    · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu hres
+      rw [(markMtRc_logical h1 h2).2.2.2] at hn
+      simp only [ho, Option.any_some, hres, Bool.false_eq_true, and_false, ite_false]
+      rw [h.1.count_eq hS ho hcD hn]; omega
+    · rw [markMtRc_of_resets hres, rawCount_rcSticky] at hn
+      cases hn
+      simp only [ho, Option.any_some, hres, hc, and_self, ite_true, resetGap]
+      omega
+  · obtain ⟨o, ho, hbo, -⟩ := LeanHeap.markRc_some ho'
+    obtain ⟨hl, hbD⟩ := ((hq M hM).2 c hc).2 o ho b (hbo ▸ hb)
+    refine ⟨hbD, hM.refs_markRc (Q := fun rc => isUnshared rc = false) (fun c hc o ho => ?_)
+      (fun _ h => h) hc ho' hb hl⟩
+    obtain ⟨o₀, h₀, hu⟩ := hM.live hc
+    rw [ho] at h₀; cases h₀
+    exact isUnshared_markMtRc hu
+
+/-- `GlobalInv.markMt` in the count band, where nothing resets: every
+count it marks single-threaded and negating above the sticky band. The
+ledger is unchanged. -/
+theorem GlobalInv.markMt_inBand {held : Nat → Nat} {L : List InFlight} {D : List Nat}
+    (h : GlobalInv V held L D) (hV : V.WF rd)
     (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
     (hdom : ∀ M, MarkSet isUnshared V.heap w M → ∀ c ∈ M, ∀ o, V.heap c = some o →
       0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc)
@@ -650,22 +1147,66 @@ theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     GlobalInv V' held L D ∧ V'.WF A rd' ∧ ∃ M, MarkSet isUnshared V.heap w M ∧ ∀ c ∈ M, ∀ o',
       V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
-  have hwf := MarkMt.wf hV hm
-  obtain ⟨M, hM, rfl, -⟩ := hm
-  refine ⟨⟨h.1.markRc fun c hc _ o n ho hn => ?_, h.2⟩, hwf, M, hM, fun c hc o' ho' b hb => ?_⟩
-  · obtain ⟨h1, h2⟩ := hdom M hM c hc o ho
-    rw [(markMtRc_logical h1 h2).2.2.2] at hn; exact hn
-  · obtain ⟨o, ho, hbo, -⟩ := LeanHeap.markRc_some ho'
-    obtain ⟨hl, hbD⟩ := ((hq M hM).2 c hc).2 o ho b (hbo ▸ hb)
-    refine ⟨hbD, hM.refs_markRc (Q := fun rc => isUnshared rc = false) (fun c hc o ho => ?_)
-      (fun _ h => h) hc ho' hb hl⟩
+  obtain ⟨S, hS, -⟩ := h.1
+  obtain ⟨M, hM, hG, hwf, hr⟩ := h.markMt hV hq hS hm
+  rw [markResetLedger_eq_nil fun c hc o ho => by
     obtain ⟨h1, h2⟩ := hdom M hM c hc o ho
-    rw [(markMtRc_logical h1 h2).1]
-    have hns : ¬ -o.1.rc ≤ Layout.rcStuckSt := by
-      simp only [Layout.rcStickyDrop, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax] at h2 ⊢
-      omega
-    simp [isUnshared, hns]
-    omega
+    simp only [markMtResets, Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega,
+    List.append_nil] at hG
+  exact ⟨hG, hwf, M, hM, hr⟩
+
+/-- `lean_mark_mt` keeps the headroom bound, with its resets'
+corrections, when no increment or drop is in flight on a marked object
+and none of them has lost a reference to a skipped increment: a count it
+does not reset becomes a multi-threaded count above the sticky band, and
+a count it resets is frozen with no drop pending, its `skippedInc`
+corrections then harmless. -/
+theorem Headroom.markMt {H : LeanHeap} {L : List InFlight} {D : List Nat} {w : Nat}
+    {M : List Nat} (hH : Headroom H L D) (hM : MarkSet isUnshared H w M)
+    (hp : ∀ c ∈ M, .incPending c ∉ L ∧ .decPending c ∉ L ∧ .skippedInc c ∉ L)
+    (S : List Nat) (held : Nat → Nat) :
+    Headroom (H.markRc M markMtRc) (L ++ markResetLedger H S held L M) D := by
+  have hE : ∀ x, (∀ c, x ≠ .skippedDrop c ∧ x ≠ .skippedInc c) →
+      (markResetLedger H S held L M).count x = 0 := fun x hx =>
+    List.count_eq_zero_of_not_mem fun hm => by
+      obtain ⟨c, -, -, h | h⟩ := markResetLedger_mem hm
+      · exact (hx c).1 h
+      · exact (hx c).2 h
+  have hinc : ∀ a, (markResetLedger H S held L M).count (.incPending a) = 0 :=
+    fun a => hE _ fun c => ⟨by simp, by simp⟩
+  have hdec : ∀ a, (markResetLedger H S held L M).count (.decPending a) = 0 :=
+    fun a => hE _ fun c => ⟨by simp, by simp⟩
+  intro a o' ha haD hrc hst
+  rw [List.count_append, hinc, List.count_append, hdec, Nat.add_zero, Nat.add_zero]
+  by_cases haM : a ∈ M
+  · obtain ⟨o, ho, hu⟩ := hM.live haM
+    rw [LeanHeap.markRc_of_mem haM ho] at ha
+    cases ha
+    simp only at hrc hst ⊢
+    obtain ⟨hi, hd, hs⟩ := hp a haM
+    rw [List.count_eq_zero_of_not_mem hi, List.count_eq_zero_of_not_mem hd]
+    cases hres : markMtResets o.1.rc
+    · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu hres
+      rw [(markMtRc_logical h1 h2).1]
+      refine ⟨by simp only [Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin, headroomIncs,
+        Layout.rcIncMax] at *; omega, fun hs' => ?_⟩
+      rcases hs' with hs' | hs'
+      · simp only [Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin] at *; omega
+      · rcases List.mem_append.mp hs' with hs' | hs'
+        · exact absurd hs' hs
+        · obtain ⟨c, -, hr, h | h⟩ := markResetLedger_mem hs'
+          · cases h
+          · cases h; simp [ho, hres] at hr
+    · rw [markMtRc_of_resets hres]
+      exact ⟨by decide, fun _ => by decide⟩
+  · rw [LeanHeap.markRc_of_not_mem haM] at ha
+    obtain ⟨h1, h2⟩ := hH a o' ha haD hrc hst
+    refine ⟨h1, fun hs => h2 (hs.imp id fun hs => ?_)⟩
+    rcases List.mem_append.mp hs with hs | hs
+    · exact hs
+    · obtain ⟨c, hc, -, h | h⟩ := markResetLedger_mem hs
+      · cases h
+      · cases h; exact absurd hc haM
 
 /-- `lean_mark_persistent`, as one step (the quiescence premise),
 keeps the global invariant and the view consistent, from a consistent

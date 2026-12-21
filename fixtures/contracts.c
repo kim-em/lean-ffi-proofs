@@ -45,14 +45,20 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         argument. ERCS: I.BEFORE.AFTER for each element node, AFTER F when
         it was freed. BEFORE and AFTER as for copy, the argument's first
         24 bytes and its elements, printed as RES.
-  mark CALL NODES FREES AFTER   lean_mark_mt (CALL mt) or
+  mark CALL NODES FREES AFTER REQS   lean_mark_mt (CALL mt) or
         lean_mark_persistent (per) of node 0 of a graph (milestone 5).
         NODES as for del, with more kinds: l a closure of the fields as
         its fixed arguments, h a thunk (fields m_value, m_closure), r a
         ref (m_value), k a completed task (m_value), and a field z a null
         slot. FREES as for del. AFTER: I.RC.S for every node, S 1 when
         its bytes other than m_rc are those before the call, or I.F when
-        it was freed.
+        it was freed. REQS: the sizes of the operator new[] requests
+        during the call (the worklist's growth), in order (- for none).
+  markfail CALL NODES K END   the same marking in a child process whose
+        K-th operator new[] request during the call fails (the real
+        operator new[] asked for SIZE_MAX, which throws std::bad_alloc):
+        END abort when the child ended by SIGABRT, ret when the call
+        returned, other otherwise.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
   num T OP A B RES OPS FREES   a big-number call (milestone 5) on the `Nat`s
@@ -208,6 +214,8 @@ Output, one record per line, numbers in hex (counts as signed decimal):
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <signal.h>
+#include <sys/prctl.h>
 
 void lean_initialize_runtime_module(void);
 /* Not declared by lean.h: the export of `NumRepr.decodeDecimalLit`
@@ -253,6 +261,27 @@ void __wrap_mi_free_size(void *p, size_t n) {
     inner = 1; __real_mi_free_size(p, n); inner = 0;
 }
 
+/* The worklist's growth, through the linker's --wrap: each operator
+   new[] (`_Znam`) request from the runtime library is logged while
+   `newlog` is set, and the `newfail`-th fails as the real one fails,
+   asked for SIZE_MAX. */
+void *__real__Znam(size_t n);
+enum { MAXNEW = 64 };
+static int newlog, nnew, newfail;
+static size_t newsz[MAXNEW];
+void *__wrap__Znam(size_t n) {
+    if (newlog) {
+        if (nnew == MAXNEW) { fprintf(stderr, "contracts: the new[] log is full\n"); exit(1); }
+        newsz[nnew++] = n;
+        if (newfail == nnew) return __real__Znam(SIZE_MAX);
+    }
+    return __real__Znam(n);
+}
+static void news(void) {
+    if (nnew == 0) { printf(" -"); return; }
+    for (int i = 0; i < nnew; i++) printf("%s%zx", i ? "," : " ", newsz[i]);
+}
+
 /* Print the logged frees as I.SZ, I the index of the block in `addrs`
    (the objects' addresses, saved before the call). */
 static void frees(const uintptr_t *addrs, int n) {
@@ -273,7 +302,8 @@ static int was_freed(uintptr_t a) {
 
 /* A graph node: kind, count, capacity and fields (>= 0 a node, NUL a
    null slot, otherwise < 0 the tagged scalar -f). */
-typedef struct { char kind; int rc; unsigned cap; int nf; long long f[4]; } node;
+enum { MAXF = 80, MAXN = 80 };
+typedef struct { char kind; int rc; unsigned cap; int nf; long long f[MAXF]; } node;
 #define NUL (-(1LL << 62))
 
 static lean_object *dummy_fn(lean_object *x) { return x; }
@@ -483,10 +513,11 @@ static void markdrop(const char *call, const node *g, int n, int inc, int incs) 
    count after, and whether its other bytes are unchanged (a node freed
    is not read). Nothing is freed: the marked objects leak. */
 static void mark(const char *call, const node *g, int n) {
-    lean_object *objs[8];
-    uintptr_t addrs[8];
-    unsigned char before[8][128];
-    size_t sz[8];
+    static lean_object *objs[MAXN];
+    static uintptr_t addrs[MAXN];
+    static unsigned char before[MAXN][8 + 8 * MAXF + 64];
+    static size_t sz[MAXN];
+    if (n > MAXN) { fprintf(stderr, "contracts: mark graph too big\n"); exit(1); }
     build(g, n, objs);
     for (int i = 0; i < n; i++) {
         addrs[i] = (uintptr_t)objs[i];
@@ -496,9 +527,9 @@ static void mark(const char *call, const node *g, int n) {
     }
     printf("mark %s ", call);
     print_nodes(g, n);
-    nlog = 0; logging = 1;
+    nlog = 0; logging = 1; nnew = 0; newlog = 1;
     if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
-    logging = 0;
+    newlog = 0; logging = 0;
 #ifdef MUTATE_MARKSPARE
     /* fixtures.sh's self-test: a marking that writes an array's spare slot */
     for (int i = 0; i < n; i++)
@@ -511,7 +542,52 @@ static void mark(const char *call, const node *g, int n) {
         int same = memcmp((char *)before[i] + 4, (char *)objs[i] + 4, sz[i] - 4) == 0;
         printf("%s%d.%d.%d", i ? "," : " ", i, objs[i]->m_rc, same);
     }
+    news();
     printf("\n");
+}
+
+/* A marking whose k-th worklist growth fails, in a child process: its
+   end, which the contracts allow to be an abort only. */
+static void markfail(const char *call, const node *g, int n, int k) {
+    static lean_object *objs[MAXN];
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid < 0) { perror("fork"); exit(1); }
+    if (pid == 0) {
+        /* the child: std::terminate's message is not part of the record,
+           and its abort dumps no core */
+        prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+        int nul = open("/dev/null", O_WRONLY);
+        if (nul >= 0) dup2(nul, 2);
+        build(g, n, objs);
+        nnew = 0; newfail = k; newlog = 1;
+        if (call[0] == 'm') lean_mark_mt(objs[0]); else lean_mark_persistent(objs[0]);
+        newlog = 0;
+        _exit(0);
+    }
+    int st;
+    if (waitpid(pid, &st, 0) != pid) { perror("waitpid"); exit(1); }
+    printf("markfail %s ", call);
+    print_nodes(g, n);
+    printf(" %d %s\n", k, WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT ? "abort"
+        : WIFEXITED(st) && WEXITSTATUS(st) == 0 ? "ret" : "other");
+}
+
+/* The large markings (past the worklist's 16 inline slots): node 0 of a
+   graph `g` of `n` nodes, marked and, for each growth the marking made,
+   marked again in a child whose growth fails there. */
+static void bigmark(const char *call, const node *g, int n) {
+    mark(call, g, n);
+    int reqs = nnew;
+    for (int k = 1; k <= reqs; k++) markfail(call, g, n, k);
+}
+
+/* A constructor node of `nf` fields, all the scalar `s` (a field index
+   i < nn may instead refer to node r[i]). */
+static node cnode(int rc, int nf, long long s) {
+    node x = {'c', rc, 0, nf, {0}};
+    for (int j = 0; j < nf; j++) x.f[j] = s;
+    return x;
 }
 
 static void hexobj(lean_object *o, size_t n) { printf(" "); hex(o, n); }
@@ -2509,6 +2585,66 @@ int main(void) {
         { node g[] = {{'k', -1, 0, 1, {1}}, {'h', 1, 0, 2, {2, 3}}, {'r', 1, 0, 1, {4}},
                       {'l', -3, 0, 1, {4}}, {'c', 1, 0, 0, {0}}};
           mark("per", g, 5); }
+    }
+    /* Markings past the worklist's 16 inline slots (milestone 5): the
+       worklist grows (operator new[] of 8 * 2cap bytes) and the contract
+       still describes the counts; each growth, failed, aborts. */
+    {
+        static node g[MAXN];
+        /* a constructor of 40 fields: 20 to one child, 20 scalars (two
+           growths), and of 16 and 17 scalar fields (none, and one) */
+        for (int c = 0; c < 2; c++) {
+            g[0] = cnode(1, 40, -5); for (int j = 0; j < 20; j++) g[0].f[2 * j] = 1;
+            g[1] = cnode(c ? -2 : 20, 0, 0);
+            bigmark(c ? "per" : "mt", g, 2);
+        }
+        g[0] = cnode(1, 16, -3); bigmark("mt", g, 1);
+        g[0] = cnode(1, 17, -3); bigmark("mt", g, 1); bigmark("per", g, 1);
+        /* an array of 70 distinct children (three growths), some shared */
+        g[0] = (node){'a', 1, 72, 70, {0}};
+        for (int j = 0; j < 70; j++) { g[0].f[j] = j + 1; g[j + 1] = cnode(j % 7 == 0 ? -1 : 1, 0, 0); }
+        bigmark("mt", g, 71); bigmark("per", g, 71);
+        /* a chain of 40 constructors, each [scalar, next]: the scalars
+           pile up below the walk (two growths); and a chain of 70 through
+           closures (three) */
+        for (int j = 0; j < 40; j++) { g[j] = cnode(1, j < 39 ? 2 : 1, -9); if (j < 39) g[j].f[1] = j + 1; }
+        bigmark("mt", g, 40); bigmark("per", g, 40);
+        for (int j = 0; j < 70; j++) {
+            g[j] = (node){'l', j % 2 ? 1 : 2, 0, j < 69 ? 2 : 1, {-9}};
+            if (j < 69) g[j].f[1] = j + 1;
+        }
+        bigmark("mt", g, 70);
+        /* the push order: a constructor [empty, sixteen scalars] grows
+           (the sixteen are pushed onto the empty one, which is popped
+           last), [sixteen scalars, empty] does not; a thunk pushes
+           m_closure before m_value, so m_value of sixteen scalars and an
+           empty m_closure grows, the slots swapped do not, and a null
+           m_closure pushes nothing */
+        g[1] = cnode(1, 0, 0); g[2] = cnode(1, 16, -3);
+        g[0] = (node){'c', 1, 0, 2, {1, 2}}; bigmark("mt", g, 3);
+        g[0] = (node){'c', 1, 0, 2, {2, 1}}; bigmark("mt", g, 3);
+        g[0] = (node){'h', 1, 0, 2, {2, 1}}; bigmark("mt", g, 3); bigmark("per", g, 3);
+        g[0] = (node){'h', 1, 0, 2, {1, 2}}; bigmark("mt", g, 3);
+        g[0] = (node){'h', 1, 0, 2, {2, NUL}}; bigmark("mt", g, 3);
+        g[2] = cnode(1, 17, -3);
+        g[0] = (node){'h', 1, 0, 2, {2, NUL}}; bigmark("mt", g, 3);
+        g[0] = (node){'r', 1, 0, 1, {2}}; bigmark("mt", g, 3);
+        g[0] = (node){'k', 1, 0, 1, {2}}; bigmark("mt", g, 3);
+        /* a shared child stops lean_mark_mt before its 17 fields, not
+           lean_mark_persistent */
+        g[2] = cnode(-1, 17, -3); g[0] = (node){'c', 1, 0, 2, {1, 2}};
+        bigmark("mt", g, 3); bigmark("per", g, 3);
+    }
+    /* The resets: lean_mark_mt freezes a single-threaded count of
+       -LEAN_RC_STICKY_DROP (0x60000000) or more at LEAN_RC_STICKY, and an
+       overflowed one; one below is negated. */
+    {
+        static const int rs[] = {0x5fffffff, 0x60000000, 0x60000001, 0x70000000, 0x70000001, INT_MAX,
+            INT_MIN, INT_MIN + 1, INT_MIN + 0x10000};
+        for (size_t i = 0; i < sizeof rs / sizeof rs[0]; i++) {
+            node g[] = {{'c', rs[i], 0, 1, {1}}, {'c', rs[i], 0, 0, {0}}};
+            mark("mt", g, 2);
+        }
     }
     /* Drops on graphs lean_mark_mt has shared: the root's final drop
        frees what only it reaches, through lean_dec_ref's and

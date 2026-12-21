@@ -81,21 +81,24 @@ theorem markSetMt : MarkSet isUnshared V.heap 0x100 [0x100, 0x200] where
         revert hp; decide
     · simp [ObjBody.refs, ObjBody.fields] at hb
 
-/-- `R` and `C` are in `lean_mark_mt`'s domain: their pushes fit, and
-their counts are exact and negate above the sticky band. -/
-theorem pre : MarkMtPre (heldOf hl) 0x100 V := by
+/-- The call is in `lean_mark_mt`'s domain. -/
+theorem pre : MarkMtPre 0x100 V := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have hc' := (markSetMt.mem_iff hM c).mpr hc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hc'
+  have h1 := mem_of_heap ho
+  rcases hc' with rfl | rfl <;> simp [l] at h1 <;> subst h1 <;> simp
+
+/-- And `R` and `C` are in band: their counts are exact and negate above
+the sticky band, so `MarkMt.exact` applies. -/
+theorem inBand : MarkMtInBand (heldOf hl) 0x100 V := by
   have hS : Support V.heap [0x100, 0x200, 0x300] :=
     ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩
-  refine ⟨⟨.inr rfl, fun M hM => ⟨?_, fun c hc o ho sz fs => ?_⟩⟩, _, hS, fun M hM c hc o ho => ?_⟩
-  · exact MarkFits.of_perm (markSetMt.perm hM) (by unfold MarkFits; decide)
-  · have hc' := (markSetMt.mem_iff hM c).mpr hc
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc'
-    have h1 := mem_of_heap ho
-    rcases hc' with rfl | rfl <;> simp [l] at h1 <;> subst h1 <;> simp
-  · have hc' := (markSetMt.mem_iff hM c).mpr hc
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc'
-    have h1 := mem_of_heap ho
-    rcases hc' with rfl | rfl <;> simp [l] at h1 <;> subst h1 <;> decide
+  refine ⟨_, hS, fun M hM c hc o ho => ?_⟩
+  have hc' := (markSetMt.mem_iff hM c).mpr hc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hc'
+  have h1 := mem_of_heap ho
+  rcases hc' with rfl | rfl <;> simp [l] at h1 <;> subst h1 <;> decide
 
 /-- `lean_mark_mt` has a return there, for any bytes. -/
 theorem markMt_ok (rd : ByteReader) : ∃ rd', MarkMt 0x100 V rd
@@ -115,8 +118,8 @@ example : ∃ rd V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
     GlobalInv V' (heldOf hl) [] [] ∧ V'.WF A rd' ∧ RCSoundMT V'.heap (heldOf hl) := by
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', h⟩ := markMt_ok rd
-  have hG := before.markMt hV (fun M _ => quiet M) (fun M hM c hc o ho =>
-    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h
+  have hG := before.markMt_inBand hV (fun M _ => quiet M) (fun M hM c hc o ho =>
+    ((inBand.choose_spec.2) M hM c hc o ho).imp_right And.left) h
   exact ⟨rd, _, rd', h, hG.1, hG.2.1, hG.1.1.rcSoundMT_nil⟩
 
 /-- After it, every reference from a marked object is to a shared one:
@@ -127,15 +130,15 @@ example : ∃ rd V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', h⟩ := markMt_ok rd
-  exact ⟨rd, _, rd', h, (before.markMt hV (fun M _ => quiet M) (fun M hM c hc o ho =>
-    ((pre.2.choose_spec.2) M hM c hc o ho).imp_right And.left) h).2.2⟩
+  exact ⟨rd, _, rd', h, (before.markMt_inBand hV (fun M _ => quiet M) (fun M hM c hc o ho =>
+    ((inBand.choose_spec.2) M hM c hc o ho).imp_right And.left) h).2.2⟩
 
 example (rd : ByteReader) : ∃ V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
     ∃ M S, MarkSet isUnshared V.heap 0x100 M ∧ Support V'.heap S ∧ ∀ c ∈ M, ∃ o' n,
       V'.heap c = some o' ∧ (rcKind o'.1.rc).logical = some n ∧ o'.1.rc < 0 ∧
       (n : Int) = edgesFrom V'.heap S c + heldOf hl c := by
   obtain ⟨rd', h⟩ := markMt_ok rd
-  exact ⟨_, rd', h, MarkMt.exact pre h⟩
+  exact ⟨_, rd', h, MarkMt.exact inBand h⟩
 
 /-- `lean_mark_persistent` from `R` marks all three: it walks through the
 multi-threaded `S`. -/
@@ -244,5 +247,159 @@ example : Layout.rcStuckSt < Layout.rcSticky - 4094 * Layout.rcIncMax :=
 /-- And one more maximal increment would reach the overflowed
 single-threaded range. -/
 example : ¬ Layout.rcStuckSt < Layout.rcSticky - 4095 * Layout.rcIncMax := by decide
+
+/-! ## Graphs past the inline worklist
+
+The contracts' abort clause, `MarkSpills`, on both sides: a graph whose
+walk fills the inline worklist may abort (the growth's `new[]` may
+fail); the small graph above may not. Both calls are in the domain, on
+consistent views. -/
+
+/-- An array of 17 references to one child: the walk pops the array and
+pushes 17 words, the 17th into a full worklist. -/
+def lw : List (Nat × Obj) :=
+  [(0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 17 (List.replicate 17 0x400))),
+    (0x400, (⟨17, 8, 0, 0⟩, .ctor [] []))]
+
+def W : AllocView := .ofHeap (.ofList lw)
+
+theorem wfW : ∃ rd, W.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := lw) (by decide)).mpr (by decide)
+  exact ⟨rd, h, List.nodup_nil, by simp [W, AllocView.ofHeap], by simp [W, AllocView.ofHeap],
+    by simp [W, AllocView.ofHeap]⟩
+
+theorem markSetW : MarkSet isUnshared W.heap 0x100
+    (markClosure isUnshared W.heap 3 (markStart isUnshared W.heap 0x100)) :=
+  markSet_of_check (by decide)
+
+theorem preW : MarkMtPre 0x100 W := by
+  refine ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := lw) ho
+  simp only [lw, List.mem_cons, List.not_mem_nil, or_false] at h1
+  rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp
+
+/-- The walk makes one request, of 256 bytes (the worklist doubled to 32
+slots of 8 bytes). -/
+example : (markWalkExec isUnshared markMtRc 40 (.start W.heap 0x100)).map (·.reqs) =
+    some [256] := by decide
+
+/-- On `W`, in the domain, `lean_mark_mt` may abort, and may return, as
+may `lean_mark_persistent`. -/
+example : ∃ rd, W.WF rd ∧ MarkMtPre 0x100 W ∧ MarkMt 0x100 W rd .abort ∧
+    (∃ V' rd', MarkMt 0x100 W rd (.ok (V', rd'))) ∧ MarkPersistent 0x100 W rd .abort := by
+  obtain ⟨rd, hV⟩ := wfW
+  obtain ⟨rd', hw⟩ := markWrites_exists W rd markMtRc
+    (M := markClosure isUnshared W.heap 3 (markStart isUnshared W.heap 0x100)) (by decide)
+  exact ⟨rd, hV, preW, markSpills_of_exec (fuel := 40) (by decide), ⟨_, rd', _, markSetW, hw⟩,
+    markSpills_of_exec (fuel := 40) (by decide)⟩
+
+/-- On `V`, in the domain, whose walk never fills the inline worklist,
+neither helper may abort. -/
+example (rd : ByteReader) : MarkMtPre 0x100 V ∧ ¬ MarkMt 0x100 V rd .abort ∧
+    ¬ MarkPersistent 0x100 V rd .abort :=
+  ⟨pre, not_markSpills_of_exec (fuel := 10) (by decide),
+    not_markSpills_of_exec (fuel := 10) (by decide)⟩
+
+/-! ## The resets
+
+`lean_mark_mt` of a lone object whose count it resets to
+`LEAN_RC_STICKY` (read as `0x70000000`), held `n` times by the threads:
+the global invariant holds before, and after with the resets'
+corrections, and the headroom bound too; without the corrections the
+global count breaks. Three resets: a single-threaded count at
+`-LEAN_RC_STICKY_DROP` (frozen ahead of its references), an overflowed
+one (untracked before), and `INT_MAX` (frozen behind its references). -/
+
+def lr (rc : Int) : List (Nat × Obj) := [(0x100, (⟨rc, 8, 0, 0⟩, .ctor [] []))]
+
+def Vr (rc : Int) : AllocView := .ofHeap (.ofList (lr rc))
+
+theorem quietR (rc : Int) (M : List Nat) : MarkQuiet (Vr rc).heap [] 0x100 M := by
+  refine ⟨fun _ => ⟨rfl, by simp⟩, fun c _ => ⟨by simp, fun o ho b hb => ?_⟩⟩
+  have h1 := mem_of_lookup (l := lr rc) ho
+  simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1
+  simp [ObjBody.refs, ObjBody.fields] at hb
+
+theorem supportR (rc : Int) : Support (Vr rc).heap [0x100] :=
+  ⟨by decide, fun a ha => lookup_isSome_mem (l := lr rc) ha⟩
+
+theorem markSetR {rc : Int} (hu : isUnshared rc = true) :
+    MarkSet isUnshared (Vr rc).heap 0x100 [0x100] where
+  nodup := by decide
+  sound := fun c hc => by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc; exact .root rfl hu
+  root := fun _ _ _ => by simp
+  closed := fun c hc o ho b hb => by
+    have h1 := mem_of_lookup (l := lr rc) ho
+    simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+    obtain ⟨-, rfl⟩ := h1
+    simp [ObjBody.refs, ObjBody.fields] at hb
+
+/-- A reset, in the domain, from a consistent view: the facts' conclusions
+with the corrections `markResetLedger` gives, and the break without
+them. -/
+theorem resetCase {rc : Int} {hl : List (Nat × Nat)} (hu : isUnshared rc = true)
+    (hr : markMtResets rc = true) (hok : HeapListOK (lr rc)) (hG : Check (lr rc) hl [] [])
+    (hH : HeadroomCheck (lr rc) [] [])
+    (hgap : ((0x70000000 : Int) = edgesFrom (Vr rc).heap [0x100] 0x100 + heldOf hl 0x100) → False) :
+    ∃ rd V' rd', (Vr rc).WF rd ∧ MarkMtPre 0x100 (Vr rc) ∧ MarkMt 0x100 (Vr rc) rd (.ok (V', rd')) ∧
+      GlobalInv V' (heldOf hl) (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] ∧
+      Headroom V'.heap (markResetLedger (Vr rc).heap [0x100] (heldOf hl) [] [0x100]) [] ∧
+      ¬ GlobalCount V'.heap (heldOf hl) [] [] := by
+  obtain ⟨rd, hE⟩ := (encodes_ofList_exists (l := lr rc) (by simp [lr])).mpr hok
+  have hV : (Vr rc).WF rd := ⟨hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap],
+    by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap]⟩
+  have hM := markSetR hu
+  obtain ⟨rd', hw⟩ := markWrites_exists (Vr rc) rd markMtRc (M := [0x100]) (by decide)
+  have hm : MarkMt 0x100 (Vr rc) rd (.ok (_, rd')) := ⟨_, hM, hw⟩
+  have before : GlobalInv (Vr rc) (heldOf hl) [] [] := ⟨globalCount_of_check hG, fun _ h => by cases h⟩
+  obtain ⟨M, hM', hG', -, -⟩ := before.markMt hV (fun M _ => quietR rc M) (supportR rc) hm
+  have hMM : M = [0x100] := by
+    have := hM'.perm hM
+    exact List.perm_singleton.mp this
+  subst hMM
+  refine ⟨rd, _, rd', hV, ⟨.inr rfl, fun M hM c hc o ho sz fs => ?_⟩, hm, hG',
+    (headroom_of_check hH).markMt hM (fun _ _ => by simp) _ _, fun hbad => ?_⟩
+  · have h1 := mem_of_lookup (l := lr rc) ho
+    simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+    obtain ⟨-, rfl⟩ := h1; simp
+  · have := ((globalCount_of_check hG).markMt_iff (supportR rc) hM (fun _ _ => by simp)).mp hbad
+      0x100 (by simp) _ rfl hr
+    simp only [ledgerAt_nil, Int.add_zero] at this
+    exact hgap this
+
+/-- The corrections of a reset at `0x60000000` (`-LEAN_RC_STICKY_DROP`),
+held `0x60000000` times: the frozen count is `0x10000000` ahead. -/
+example : markResetLedger (Vr 0x60000000).heap [0x100] (heldOf [(0x100, 0x60000000)]) [] [0x100] =
+    List.replicate 0x10000000 (.skippedDrop 0x100) := by
+  rw [markResetLedger_single rfl (by decide), resetEntries_of_nonneg (d := 0x10000000) (by decide)
+    (by decide)]
+  rfl
+
+example := resetCase (rc := 0x60000000) (hl := [(0x100, 0x60000000)]) (by decide) (by decide)
+  (by decide) (by decide) (by decide) (by decide)
+
+/-- An overflowed single-threaded count, not read before: after the reset
+it is read, `0x70000000 - 3` ahead of its three references. -/
+example : markResetLedger (Vr Layout.rcStuckSt).heap [0x100] (heldOf [(0x100, 3)]) [] [0x100] =
+    List.replicate (0x70000000 - 3) (.skippedDrop 0x100) := by
+  rw [markResetLedger_single rfl (by decide), resetEntries_of_nonneg (d := 0x70000000 - 3)
+    (by decide) (by decide)]
+  rfl
+
+example := resetCase (rc := Layout.rcStuckSt) (hl := [(0x100, 3)]) (by decide) (by decide)
+  (by decide) (by decide) (by decide) (by decide)
+
+/-- `INT_MAX` references: the frozen count is `0x0fffffff` behind them,
+`skippedInc` corrections. -/
+example : markResetLedger (Vr Layout.intMax).heap [0x100] (heldOf [(0x100, 0x7fffffff)]) [] [0x100] =
+    List.replicate 0x0fffffff (.skippedInc 0x100) := by
+  rw [markResetLedger_single rfl (by decide), resetEntries_of_neg (d := -0x0fffffff) (by decide)
+    (by decide)]
+  rfl
+
+example := resetCase (rc := Layout.intMax) (hl := [(0x100, 0x7fffffff)]) (by decide) (by decide)
+  (by decide) (by decide) (by decide) (by decide)
 
 end LeanObjectModelTests.Mark
