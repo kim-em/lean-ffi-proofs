@@ -46,12 +46,58 @@ example : bytesView (0x40 + Layout.sarrayDataOff + 2) = some 3 :=
 example : (0x40 : Nat) ≠ 0 ∧ 0x40 % 8 = 0 :=
   ⟨bytes_at.byteArray_addr.ne_zero, bytes_at.byteArray_addr.aligned⟩
 
-/-- The read lemmas give the footprint facts from the assertion. Their
-profile appears only in the hypothesis, so `simp [h]` cannot find it
-(the side condition `p ⇝[?A; view] b` has a metavariable): apply them. -/
+/-- The read lemmas give the footprint facts from the assertion. -/
 example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[A; view] b) :
     WordAt view (p + Layout.offSize) b.size ∧ ObjAddrOK A p (Layout.sarrayDataOff + b.size) :=
   ⟨h.byteArray_size, h.byteArray_addr⟩
+
+/-- Their profile appears only in the hypothesis, so without a profile in
+scope `simp [h]` does not use them (the side condition `p ⇝[?A; view] b`
+has a metavariable); `simp (disch := assumption)` does. -/
+example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[A; view] b) :
+    WordAt view (p + Layout.offSize) b.size := by
+  fail_if_success simp [h]
+  simp (disch := assumption)
+
+section InScope
+
+/-- With the profile in scope (`AddrProfile.InScope`), `simp [h]` uses the
+read lemmas' `simp` forms. -/
+local instance : AddrProfile.InScope A := ⟨⟩
+
+example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[A; view] b) :
+    WordAt view (p + Layout.offSize) b.size ∧ BytesAt view (p + Layout.sarrayDataOff) b.data.toList := by
+  simp [h]
+
+example {view : ByteReader} {p : Nat} {s : String} (h : p ⇝[A; view] s) :
+    WordAt view (p + Layout.offSize) (s.utf8ByteSize + 1) ∧ WordAt view (p + Layout.offLength) s.length ∧
+      BytesAt view (p + Layout.stringDataOff) s.toByteArray.data.toList := by
+  simp [h]
+
+example {view : ByteReader} {p q r : Nat} {a : FloatArray} {xs : Array Nat} {x : UInt64}
+    (ha : p ⇝[A; view] a) (hx : q ⇝[A; view] xs) (hu : r ⇝[A; view] x) :
+    WordAt view (p + Layout.offSize) a.data.size ∧ WordAt view (q + Layout.offSize) xs.size ∧
+      WordAt view (r + Layout.ctorObjsOff) x.toNat := by
+  simp [ha, hx, hu]
+
+example {view : ByteReader} {p q r : Nat} {u : USize} {i : Int64} {j : ISize}
+    (hu : p ⇝[A; view] u) (hi : q ⇝[A; view] i) (hj : r ⇝[A; view] j) :
+    WordAt view (p + Layout.ctorObjsOff) u.toNat ∧ WordAt view (q + Layout.ctorObjsOff) i.toUInt64.toNat ∧
+      WordAt view (r + Layout.ctorObjsOff) j.toUSize.toNat := by
+  simp [hu, hi, hj]
+
+/-- For a profile variable too: as an instance argument, or inside the
+proof. -/
+example {B : AddrProfile} [AddrProfile.InScope B] {view : ByteReader} {p : Nat} {b : ByteArray}
+    (h : p ⇝[B; view] b) : WordAt view (p + Layout.offSize) b.size := by
+  simp [h]
+
+example {B : AddrProfile} {view : ByteReader} {p : Nat} {b : ByteArray}
+    (h : p ⇝[B; view] b) : WordAt view (p + Layout.offSize) b.size := by
+  letI : AddrProfile.InScope B := ⟨⟩
+  simp [h]
+
+end InScope
 
 /-- The view determines the value. -/
 example {b : ByteArray} (h : 0x40 ⇝[A; bytesView] b) : b = ⟨#[1, 2, 3]⟩ :=

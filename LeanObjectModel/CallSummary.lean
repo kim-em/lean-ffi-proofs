@@ -89,6 +89,10 @@ structure CallInv (A : AddrProfile) (F : CallFrame) (G : Nat → Prop) (s : Call
   raw_packable : ∀ b ∈ s.raw, Packable b.1
   reserved : ∀ b ∈ F.reserved, b ∈ s.view.pending ∧ b ∉ s.raw
   storage : DropStorage s.view (fun q => 0 < s.held q ∨ G q)
+  resv_nodup : s.resv.Nodup
+  resv_pending : ∀ b ∈ s.resv, b ∈ s.view.pending
+  resv_raw : ∀ b ∈ s.resv, b ∉ s.raw
+  reserved_resv : ∀ b ∈ F.reserved, b ∉ s.resv
 
 /-- The entry conditions of a call on `args` from `V` and `rd`, with
 frame `F` and globals `G`: the invariant at the entry state. So the
@@ -468,12 +472,15 @@ variable {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s : CallState}
 
 theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
     (hpk : Packable p) (h : s.view.Allocated E s.bytes n p V' rd') :
-    CallInv A F G ⟨V', rd', s.held, (p, n) :: s.raw⟩ ∧ StepFrame F s ⟨V', rd', s.held, (p, n) :: s.raw⟩ := by
+    CallInv A F G ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩ ∧ StepFrame F s ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩ := by
   have hwf := hI.wf.allocated h
   obtain ⟨hn, -, -, ⟨hH, hP, -⟩, rfl, hw⟩ := h
   have hnot : (p, n) ∉ s.view.pending := fun hm => by
     rcases hP _ hm with h | h <;> simp at h <;> omega
-  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, ?_, ?_, ?_, ?_, hI.storage⟩,
+  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, ?_, ?_, ?_, ?_, hI.storage,
+    hI.resv_nodup, fun b hb => List.mem_cons_of_mem _ (hI.resv_pending b hb), fun b hb hm =>
+      (List.mem_cons.mp hm).elim (fun e => hnot (e ▸ hI.resv_pending _ hb)) (hI.resv_raw b hb),
+    hI.reserved_resv⟩,
     ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb => ?_) fun c o _ ho => ?_),
       fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
   · exact List.nodup_cons.mpr ⟨fun hm => hnot (hI.raw_pending _ hm), hI.raw_nodup⟩
@@ -500,12 +507,13 @@ theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI :
 
 theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv A F G s)
     (hb : (p, n) ∈ s.raw) (hq : p ≤ q) (hm : q + m ≤ p + n) (hw : WritesOnly s.bytes rd' q m) :
-    CallInv A F G ⟨s.view, rd', s.held, s.raw⟩ ∧ StepFrame F s ⟨s.view, rd', s.held, s.raw⟩ := by
+    CallInv A F G ⟨s.view, rd', s.held, s.raw, s.resv⟩ ∧ StepFrame F s ⟨s.view, rd', s.held, s.raw, s.resv⟩ := by
   have hpend := hI.raw_pending _ hb
   have hwf := hI.wf.writePending hpend hq hm hw
   obtain ⟨-, -, hpb, -⟩ := hI.wf.2.2.1 _ hpend
   refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup, hI.raw_pending,
-    hI.raw_packable, hI.reserved, hI.storage⟩,
+    hI.raw_packable, hI.reserved, hI.storage, hI.resv_nodup, hI.resv_pending, hI.resv_raw,
+    hI.reserved_resv⟩,
     ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
       fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
   · obtain ⟨h1, h2⟩ := hI.reserved b hb'
@@ -520,14 +528,18 @@ theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv A F G
 
 theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv A F G s)
     (hb : (p, n) ∈ s.raw) (hw : WritesOnly s.bytes rd' p n) :
-    CallInv A F G ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw.erase (p, n)⟩ ∧
+    CallInv A F G ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw.erase (p, n), s.resv⟩ ∧
       StepFrame F s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
-        s.raw.erase (p, n)⟩ := by
+        s.raw.erase (p, n), s.resv⟩ := by
   have hpend := hI.raw_pending _ hb
   have hwf := hI.wf.freePending hpend hw
   obtain ⟨-, -, hpb, hpp⟩ := hI.wf.2.2.1 _ hpend
   refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup.erase _, ?_,
-    fun b hb' => hI.raw_packable b (List.mem_of_mem_erase hb'), ?_, hI.storage⟩,
+    fun b hb' => hI.raw_packable b (List.mem_of_mem_erase hb'), ?_, hI.storage, hI.resv_nodup,
+    (fun b hb' => by
+      have hne : b ≠ (p, n) := fun e => hI.resv_raw b hb' (e ▸ hb)
+      exact (List.mem_erase_of_ne hne).mpr (hI.resv_pending b hb')),
+    (fun b hb' hm => hI.resv_raw b hb' (List.mem_of_mem_erase hm)), hI.reserved_resv⟩,
     ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
       fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
   · intro b hb'
@@ -546,10 +558,66 @@ theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv A F G 
     · exact .inl (by simp at h; omega)
     · exact .inr (by simp at h; omega)
 
+theorem CallStep.inv_reserve {p : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
+    (h : s.view.Reserved E s.bytes (miMallocExtent 0) p V' rd') :
+    CallInv A F G ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩ ∧
+      StepFrame F s ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩ := by
+  have hwf := hI.wf.reserved h
+  obtain ⟨hn, -, -, ⟨hH, hP, -⟩, rfl, hw⟩ := h
+  have hnot : (p, miMallocExtent 0) ∉ s.view.pending := fun hm => by
+    rcases hP _ hm with h | h <;> simp at h <;> omega
+  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup,
+    fun b hb => List.mem_cons_of_mem _ (hI.raw_pending b hb), hI.raw_packable,
+    fun b hb => ⟨List.mem_cons_of_mem _ (hI.reserved b hb).1, (hI.reserved b hb).2⟩, hI.storage,
+    List.nodup_cons.mpr ⟨fun hm => hnot (hI.resv_pending _ hm), hI.resv_nodup⟩,
+    fun b hb => (List.mem_cons.mp hb).elim (fun e => e ▸ List.mem_cons_self)
+      (fun hb => List.mem_cons_of_mem _ (hI.resv_pending b hb)),
+    fun b hb hm => (List.mem_cons.mp hb).elim (fun e => hnot (e ▸ hI.raw_pending _ hm))
+      (fun hb => hI.resv_raw b hb hm),
+    fun b hb hm => (List.mem_cons.mp hm).elim (fun e => hnot (e ▸ (hI.reserved b hb).1))
+      (fun hm => hI.reserved_resv b hb hm)⟩,
+    ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb => ?_) fun c o _ ho => ?_),
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
+  · rcases hP b (hI.reserved b hb).1 with h | h
+    · exact .inl h
+    · exact .inr h
+  · rcases hH c o ho with h | h
+    · exact .inl (by omega)
+    · exact .inr h
+
+theorem CallStep.inv_freeReserved {p n : Nat} {rd' : ByteReader} (hI : CallInv A F G s)
+    (hb : (p, n) ∈ s.resv) (hw : WritesOnly s.bytes rd' p n) :
+    CallInv A F G ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw,
+        s.resv.erase (p, n)⟩ ∧
+      StepFrame F s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw,
+        s.resv.erase (p, n)⟩ := by
+  have hpend := hI.resv_pending _ hb
+  have hwf := hI.wf.freePending hpend hw
+  obtain ⟨-, -, hpb, hpp⟩ := hI.wf.2.2.1 _ hpend
+  have hnr : ∀ b ∈ s.raw, b ≠ (p, n) := fun b hb' e => hI.resv_raw _ hb (e ▸ hb')
+  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup,
+    fun b hb' => (List.mem_erase_of_ne (hnr b hb')).mpr (hI.raw_pending b hb'), hI.raw_packable,
+    fun b hb' => ⟨(List.mem_erase_of_ne fun (e : b = (p, n)) => hI.reserved_resv b hb' (e ▸ hb)).mpr
+      (hI.reserved b hb').1, (hI.reserved b hb').2⟩, hI.storage, hI.resv_nodup.erase _,
+    fun b hb' => by
+      obtain ⟨hne, hb''⟩ := (List.Nodup.mem_erase_iff hI.resv_nodup).mp hb'
+      exact (List.mem_erase_of_ne hne).mpr (hI.resv_pending b hb''),
+    fun b hb' => hI.resv_raw b (List.mem_of_mem_erase hb'),
+    fun b hb' hm => hI.reserved_resv b hb' (List.mem_of_mem_erase hm)⟩,
+    ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
+  · have hne : b ≠ (p, n) := fun (e : b = (p, n)) => hI.reserved_resv b hb' (e ▸ hb)
+    rcases hpp b (hI.reserved b hb').1 hne with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr (by simp at h; omega)
+  · rcases hpb c o ho with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr (by simp at h; omega)
+
 theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
     (hr : s.Reads G a) (h : IncRefN a n s.view s.bytes (.ok (V', rd'))) :
-    CallInv A F G ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ ∧
-      StepFrame F s ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ := by
+    CallInv A F G ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw, s.resv⟩ ∧
+      StepFrame F s ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw, s.resv⟩ := by
   have hwf := hI.wf.incRefN h
   have hB := (IncRefN.rcBalanced hI.wf h).1
   have hS' := RCSoundMT.of_rcBalanced hI.sound hB fun x => Nat.zero_le _
@@ -572,7 +640,7 @@ theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI 
       simp [hm₀]
     · rw [hne hca] at ht; exact ht
   refine ⟨⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => (hlive q).mpr (hI.ext_live q hq),
-    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_⟩,
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_, hI.resv_nodup, hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩,
     ⟨fun c _ => setRc_sameShape _ _ _ c, fun x hx => hw x (hI.rc_apart ha hx), fun _ _ _ h => h,
       fun c o' _ ho' ht => htrk c o' ho' ht⟩⟩
   · have : s.view.heap x ≠ none := by
@@ -610,8 +678,8 @@ theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI 
 
 theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
     (hh : 0 < s.held a) (h : DecRef a s.view s.bytes (.ok (V', rd'))) :
-    CallInv A F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ ∧
-      StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ := by
+    CallInv A F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw, s.resv⟩ ∧
+      StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw, s.resv⟩ := by
   have hext : 1 ≤ F.ext a + s.held a := by omega
   have hwf := hI.wf.drop hI.sound hext h
   have hB := (DecRef.rcBalanced hI.wf hI.sound hext h).1
@@ -642,7 +710,8 @@ theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : Ca
     exact SameShape.of_same ho ho' hb hot htg
   refine ⟨⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => ?_, hI.globals, hI.raw_nodup,
     fun b hb => hpend ▸ hI.raw_pending b hb, hI.raw_packable,
-    fun b hb => hpend ▸ hI.reserved b hb, ?_⟩, ⟨hshape, fun x hx => ?_, fun c n hc hn => ?_,
+    fun b hb => hpend ▸ hI.reserved b hb, ?_, hI.resv_nodup, fun b hb => hpend ▸ hI.resv_pending b hb,
+    hI.resv_raw, hI.reserved_resv⟩, ⟨hshape, fun x hx => ?_, fun c n hc hn => ?_,
       fun c o' _ ho' ht => ?_⟩⟩
   · have : s.view.heap x ≠ none := by
       have := hback x hx; intro h0; rw [h0] at this; cases this
@@ -708,9 +777,9 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv A F G s) (hraw : 
     (ho : ObjAt A s.bytes p o) (h1 : o.1.rc = 1)
     (hle : ∀ q, o.2.refs.count q ≤ s.held q) :
     CallInv A F G ⟨s.view.publish p o, s.bytes,
-        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ ∧
+        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent), s.resv⟩ ∧
       StepFrame F s ⟨s.view.publish p o, s.bytes,
-        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ := by
+        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent), s.resv⟩ := by
   have hpend := hI.raw_pending _ hraw
   have hrefs : ∀ r ∈ o.2.refs, s.view.heap.Live r := fun r hr =>
     hI.held_live r (Nat.lt_of_lt_of_le (List.count_pos_iff.mpr hr) (hle r))
@@ -742,7 +811,10 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv A F G s) (hraw : 
   have hpm : (p, o.extent) ∈ s.view.pending := hpend
   refine ⟨⟨hwf, ?_, fun q hq => ?_, fun q hq => hlive' q (hI.ext_live q hq), hI.globals,
     hnd.erase _, fun b hb => ?_, fun b hb => hI.raw_packable b (List.mem_of_mem_erase hb),
-    fun b hb => ?_, ?_⟩, ⟨fun c hc => ?_, fun _ _ => rfl, fun _ _ _ hn => List.mem_cons_of_mem _ hn,
+    fun b hb => ?_, ?_, hI.resv_nodup,
+    fun b hb => (List.mem_erase_of_ne (fun (e : b = (p, o.extent)) => hI.resv_raw b hb (e ▸ hraw))).mpr (hI.resv_pending b hb),
+    fun b hb hm => hI.resv_raw b hb (List.mem_of_mem_erase hm), hI.reserved_resv⟩,
+    ⟨fun c hc => ?_, fun _ _ => rfl, fun _ _ _ hn => List.mem_cons_of_mem _ hn,
       fun c o' hc ho' ht => ?_⟩⟩
   · -- the counts: the new object has its own reference, and its slots the moved ones
     obtain ⟨S, hS, hb⟩ := hI.sound
@@ -821,9 +893,9 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
     (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
     (hw : WritesOnly s.bytes rd' a o.extent) (ho' : ObjAt A rd' a o') :
     CallInv A F G ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
-        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩ ∧
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ ∧
       StepFrame F s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
-        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩ := by
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ := by
   obtain ⟨hext0, hheld1, hno⟩ := hI.exclusive ha h1 hh
   have hnp := hI.not_protected ha h1 hh
   have hcl := hI.wf.1.2.1
@@ -845,7 +917,7 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
     · subst hca; simp [LeanHeap.Live, hH']
     · simpa [LeanHeap.Live, hH', hca] using hc
   refine ⟨⟨hwf, ?_, fun q hq => hlive' q (hlive_of q hq), fun q hq => hlive' q (hI.ext_live q hq),
-    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_⟩,
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_, hI.resv_nodup, hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩,
     ⟨fun c hc => ?_, fun x hx => hw x (hx.out (fun b hb => ?_) (hI.obj_apart ha hnp)),
       fun _ _ _ h => h, fun c o'' hc ho'' ht => ?_⟩⟩
   · obtain ⟨S, hS, hb⟩ := hI.sound
@@ -916,9 +988,9 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
 theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
     (hI : CallInv A F G s) (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1)
     (h : FreeObject a s.view s.bytes (.ok (V', rd'))) :
-    CallInv A F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw⟩ ∧
+    CallInv A F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw, s.resv⟩ ∧
       StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
-        s.raw⟩ := by
+        s.raw, s.resv⟩ := by
   obtain ⟨hext0, hheld1, hno⟩ := hI.exclusive ha h1 hh
   have hnp := hI.not_protected ha h1 hh
   have hcl := hI.wf.1.2.1
@@ -933,7 +1005,7 @@ theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader
     intro q hq e; subst e; simp only [ite_true] at hq; omega
   refine ⟨⟨hwf, ?_, fun q hq => hlive' q (hne_of q hq) ?_, fun q hq => hlive' q
       (fun e => by subst e; omega) (hI.ext_live q hq), hI.globals, hI.raw_nodup, hI.raw_pending,
-    hI.raw_packable, hI.reserved, ?_⟩,
+    hI.raw_packable, hI.reserved, ?_, hI.resv_nodup, hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩,
     ⟨fun c hc => ?_, fun x hx => hw x (hx.out (fun b hb => ?_) (fun d od hd hod => ?_)),
       fun c n hc hn => ?_, fun c o' hc ho' ht => ?_⟩⟩
   · obtain ⟨S, hS, hb⟩ := hI.sound
@@ -1018,6 +1090,8 @@ theorem CallStep.inv {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s s'
     exact CallStep.inv_write hI hh ha h1 h1' he hab hself hle hw ho'
   | free hh ha h1 _ h => exact CallStep.inv_free hI hh ha h1 h
   | freeRaw hb hw => exact CallStep.inv_freeRaw hI hb hw
+  | reserve h => exact CallStep.inv_reserve hI h
+  | freeReserved hb hw => exact CallStep.inv_freeReserved hI hb hw
 
 theorem StepFrame.refl (F : CallFrame) (s : CallState) : StepFrame F s s :=
   ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ h => h, fun _ o _ h ht => ⟨o, h, ht⟩⟩
@@ -1069,7 +1143,8 @@ theorem entryOK_of {F : CallFrame} {G : Nat → Prop} {args : List Nat} {V : All
     (hG : ∀ g, G g → 0 < F.ext g) (hres : ∀ b ∈ F.reserved, b ∈ V.pending)
     (hst : DropStorage V (fun q => 0 < argRefs args q ∨ G q)) : EntryOK A F G args V rd := by
   refine ⟨hV, hS, fun q hq => ?_, hext, hG, List.nodup_nil, (fun _ h => nomatch h),
-    (fun _ h => nomatch h), fun b hb => ⟨hres b hb, List.not_mem_nil⟩, hst⟩
+    (fun _ h => nomatch h), fun b hb => ⟨hres b hb, List.not_mem_nil⟩, hst, List.nodup_nil,
+    (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ _ h => nomatch h⟩
   simp only [CallState.entry, argRefs] at hq
   split at hq
   · omega
@@ -1094,7 +1169,7 @@ scalars, with no operation, obeys the rules. -/
 theorem CallPost.returnArg {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {l : List Nat}
     {x : Nat} {V : AllocView} {rd : ByteReader} (hl : ∀ w ∈ l, IsScalar w) (hx : x < addrSpace) :
     CallPost E G P (l ++ [x]) V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
-  ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_scalars_append hl x, rfl⟩
+  ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_scalars_append hl x, rfl, rfl⟩
 
 /-- **The call summary** (decision 26 b′): a return of `r` from a call
 whose code obeys the rules (`CallPost`), from a state satisfying the

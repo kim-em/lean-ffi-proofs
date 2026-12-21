@@ -1,24 +1,32 @@
 # Design: address profiles (canonical byte coordinates)
 
-Status: step 2 implemented on #70's branch, after the downstream
-feedback (both adapters: `Within` as a support restriction,
+Status: step 2 implemented (#70, and its follow-ups), after the
+downstream feedback (both adapters: `Within` as a support restriction,
 `x86_64_4level`, LAM out of scope, and neither a `Compat` module nor a
 default argument, so the library is explicit in `A` everywhere and
 *Migration* item 2 below is dropped). Implemented: the profile, the
-signature changes of the table below but the `CallState.resv` rows,
-`RangeOK` through every grant and standalone span, `WF A` kept by every
-contract and call step but application and thunk forcing (`Apply*`,
-`ThunkForce`, `ThunkGetAny`, `ThunkGetOwn`: they accept the callee's
-post, which nothing yet requires to be legal, so a callee's reader may
-hold a byte at `A.top`), #68's `userMax` replaced by the profile's `top`
-(`oomMax A`, `CallStep.alloc`, `AllocView.Room A`), and the tests listed
-at the end. Not yet: the free-only reservation in the call rules
+signature changes of the table below, `RangeOK` through every grant and
+standalone span, `WF A` kept by every contract and call step, #68's
+`userMax` replaced by the profile's `top` (`oomMax A`, `CallStep.alloc`,
+`AllocView.Room A`), the free-only reservation in the call rules
 (`CallState.resv`, the `reserve` and `freeReserved` steps, and their
 `CallInv` and `CallPost` clauses), `CodeSpec.Legal` under the adapter's
-`E` with the `Apply*` contracts taking the callee's legality (the code
-specs are legal under the profile's geometric room, `RuntimeEnv.anyRoom
-A`), and the abort-side request tie, which #68's allocation events
-(`CallObs.requests`) and allocator premise (`AllocServes`) now cover.
+`E`, and the tests listed at the end. Application and thunk forcing
+(`Apply*`, `ThunkForce`, `ThunkGetAny`, `ThunkGetOwn`) keep `WF A` as
+theorems that take the callee's legality as a premise
+(`CodeSpecs.Legal E S`, with `RuntimeEnv.Packable` and the callees'
+declared globals among the caller's: `Apply.wf`,
+`ThunkForce.wf`, `ThunkGetAny.wf`, `ThunkGetOwn.wf`), rather than as a
+premise added to the trusted contracts: the contracts still accept any
+post of the callee's spec, and the theorems say that under legality
+every such post is an entry state again: for an application, from an
+entry state on the closure and 64-bit arguments; for a thunk call, from
+an entry state of a call holding no tokens whose thunk's reach is in a
+drop's domain (`DropStorage V (· = t)`). `AllocView.Room` and
+`AllocServes` stay at the geometric room (`RuntimeEnv.anyRoom A`): they
+say where storage exists. The abort-side request tie is covered by
+#68's allocation events (`CallObs.requests`) and allocator premise
+(`AllocServes`).
 
 ## The problem, in one paragraph
 

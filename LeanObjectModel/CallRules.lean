@@ -43,9 +43,13 @@ the runtime's helpers, not of Lean IR instructions:
     the new one's go in;
   - `free`: `lean_free_object` (`FreeObject`) of an object the call holds
     exclusively; its references come out as tokens;
-  - `freeRaw`: `mi_free` of a raw block the call owns.
+  - `freeRaw`: `mi_free` of a raw block the call owns;
+  - `reserve`: a successful zero-size `mi_malloc` (`AllocView.Reserved`,
+    under `RuntimeEnv.Reserve`): a block the call may only free
+    (`CallState.resv`), never write, read or publish;
+  - `freeReserved`: `mi_free` of a reserved block the call owns.
 - **Ends.** A return, with the call holding exactly the reference to its
-  result (`resultRefs`) and no raw block; or a permitted end
+  result (`resultRefs`), no raw block and no reserved block; or a permitted end
   (`CallEnd.Permitted`): a failed allocation attempt, the run's last
   transition, with its request and how it was refused (decision 45 B,
   C): a resource failure (the allocator returned null, which
@@ -55,7 +59,9 @@ the runtime's helpers, not of Lean IR instructions:
   terminal panic the configuration allows (`CallPolicy.panics`). Either
   end needs a legal prefix. The observation's allocation attempts
   (`CallObs.requests`) are its `alloc` steps and its failed request,
-  and its demand (`CallObs.demand`) their total.
+  and its demand (`CallObs.demand`) their total. A reservation is not
+  among them: a zero-size request asks for no storage the demand
+  counts (`align8 0 = 0`).
 
 `CallPost` is the trusted premise a code spec makes about the code
 (decision 26 b′): the observation of every execution (`CallObs`, the
@@ -136,18 +142,22 @@ def resultRefs (r : Nat) (q : Nat) : Nat := if q = r ∧ ¬ IsScalar r then 1 el
 
 /-- The state of a call, between the operations it makes: the view and
 the bytes, the owned references it holds (`held`, a count per address),
-and the raw blocks it has allocated and not yet published or freed
-(`raw`, address and size). -/
+the raw blocks it has allocated and not yet published or freed
+(`raw`, address and size), and the blocks a zero-size `mi_malloc`
+reserved for it that it has not yet freed (`resv`, address and size):
+storage it may only free (`RuntimeEnv.Reserve`), never write, read or
+publish. -/
 structure CallState where
   view : AllocView
   bytes : ByteReader
   held : Nat → Nat
   raw : List (Nat × Nat)
+  resv : List (Nat × Nat)
 
 /-- The state at entry to a call on the argument words `args`: the
-arguments' references (`argRefs`) and no raw block. -/
+arguments' references (`argRefs`), and no raw or reserved block. -/
 def CallState.entry (args : List Nat) (V : AllocView) (rd : ByteReader) : CallState :=
-  ⟨V, rd, argRefs args, []⟩
+  ⟨V, rd, argRefs args, [], []⟩
 
 /-- What the call may read, and so retain: the objects reachable from a
 reference it holds or from a declared, initialized global (`G`). An
@@ -256,12 +266,12 @@ inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallSta
   `size_t`. -/
   | retain {s : CallState} {a n : Nat} {V' : AllocView} {rd' : ByteReader} :
       s.Reads G a → n < addrSpace → IncRefN a n s.view s.bytes (.ok (V', rd')) →
-      CallStep E G s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw⟩
+      CallStep E G s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩
   /-- `lean_dec_ref(a)` of a reference the call holds, reaching no
   task (`TaskFree`). -/
   | drop {s : CallState} {a : Nat} {V' : AllocView} {rd' : ByteReader} :
       0 < s.held a → TaskFree s.view.heap a → DecRef a s.view s.bytes (.ok (V', rd')) →
-      CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
+      CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩
   /-- An allocation of a raw block of `n` bytes at a packable address,
   wholly below the profile's `top` (which the grant implies,
   `RuntimeEnv.fresh_ok`; stated for the grant lemmas), and no larger
@@ -269,11 +279,11 @@ inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallSta
   ceiling, which the profile's range does not imply in a wide one). -/
   | alloc {s : CallState} {n p : Nat} {V' : AllocView} {rd' : ByteReader} :
       Packable p → p + n ≤ A.top → n ≤ mallocMax → s.view.Allocated E s.bytes n p V' rd' →
-      CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw⟩
+      CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩
   /-- Writes of `m` bytes at `q`, inside a raw block the call owns. -/
   | init {s : CallState} {p n q m : Nat} {rd' : ByteReader} :
       (p, n) ∈ s.raw → p ≤ q → q + m ≤ p + n → WritesOnly s.bytes rd' q m →
-      CallStep E G s ⟨s.view, rd', s.held, s.raw⟩
+      CallStep E G s ⟨s.view, rd', s.held, s.raw, s.resv⟩
   /-- A raw block of the object's extent that holds the object `o`, at a
   single-threaded count of 1 and not a task, becomes it: the call gains
   the reference to it and moves one token into each of its reference
@@ -283,7 +293,7 @@ inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallSta
       ZeroPadded s.bytes p o →
       (∀ size fs, o.2 ≠ .sealed .task size fs) → (∀ q, o.2.refs.count q ≤ s.held q) →
       CallStep E G s ⟨s.view.publish p o, s.bytes,
-        fun q => s.held q - o.2.refs.count q + if q = p then 1 else 0, s.raw.erase (p, o.extent)⟩
+        fun q => s.held q - o.2.refs.count q + if q = p then 1 else 0, s.raw.erase (p, o.extent), s.resv⟩
   /-- An in-place update of an object `o` at `a` that the call holds
   exclusively to `o'`, of the same extent and kind (`InPlace`), still
   exclusive, not a task
@@ -297,18 +307,30 @@ inductive CallStep (E : RuntimeEnv A) (G : Nat → Prop) : CallState → CallSta
       a ∉ o'.2.refs → (∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) →
       WritesOnly s.bytes rd' a o.extent → ObjAt A rd' a o' → ZeroPadded rd' a o' →
       CallStep E G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
-        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩
   /-- `lean_free_object(a)` of an object `o` the call holds exclusively,
   of a kind it frees: its references come out as tokens. -/
   | free {s : CallState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader} :
       0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → FreeObjectKind o.2 →
       FreeObject a s.view s.bytes (.ok (V', rd')) →
-      CallStep E G s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw⟩
+      CallStep E G s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw, s.resv⟩
   /-- `mi_free` of a raw block the call owns. -/
   | freeRaw {s : CallState} {p n : Nat} {rd' : ByteReader} :
       (p, n) ∈ s.raw → WritesOnly s.bytes rd' p n →
       CallStep E G s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
-        s.raw.erase (p, n)⟩
+        s.raw.erase (p, n), s.resv⟩
+  /-- A successful zero-size `mi_malloc` (`MiMalloc`'s `sz = 0` arm): a
+  block of `mimalloc`'s minimum size reserved for the call
+  (`AllocView.Reserved`, under `E.Reserve`), which it may only free. -/
+  | reserve {s : CallState} {p : Nat} {V' : AllocView} {rd' : ByteReader} :
+      s.view.Reserved E s.bytes (miMallocExtent 0) p V' rd' →
+      CallStep E G s ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩
+  /-- `mi_free` of a block reserved for the call (`mi_free_size(p, 0)`
+  after `mi_malloc(0)`), writing only the block. -/
+  | freeReserved {s : CallState} {p n : Nat} {rd' : ByteReader} :
+      (p, n) ∈ s.resv → WritesOnly s.bytes rd' p n →
+      CallStep E G s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw,
+        s.resv.erase (p, n)⟩
 
 /-- A run of operations from `s` through the states `tr`, in order, to
 the last one. -/
@@ -383,6 +405,12 @@ lengthens it (`CallStep.grant_alloc`). -/
 def CallState.grant (s t : CallState) : List (Nat × Nat) :=
   if t.raw.length = s.raw.length + 1 ∧ t.raw.tail = s.raw then t.raw.take 1 else []
 
+/-- The reservation made in the step from `s` to `t`, if it is a
+`reserve` (`resv` gains one block at its head): the reserved block's
+address, the allocator's answer to that zero-size request. -/
+def CallState.reservation (s t : CallState) : List Nat :=
+  if t.resv.length = s.resv.length + 1 ∧ t.resv.tail = s.resv then (t.resv.take 1).map (·.1) else []
+
 /-- The blocks granted along the states `tr` from `s`, in order. -/
 def CallState.grants : CallState → List CallState → List (Nat × Nat)
   | _, [] => []
@@ -404,15 +432,21 @@ def CallObs.requests (obs : CallObs) (s : CallState) : List Nat :=
 /-- The storage the observed execution from `s` asks for: its requests,
 each rounded up to a word (the alignment of an object address), summed.
 Blocks that are live together are counted together, and so is a block
-freed before a later request (an upper bound on the peak). -/
+freed before a later request (an upper bound on the peak of the
+positive-size blocks the call allocates). Zero-size reservations
+(`CallState.resv`) are not counted, though the allocator gives each a
+minimum block that is live until it is freed: the demand is the budget
+the call's room and its allocator's service are judged by (`AllocServes`,
+which counts only positive requests), not a bound on all the storage the
+call may occupy. -/
 def CallObs.demand (obs : CallObs) (s : CallState) : Nat := ((obs.requests s).map align8).sum
 
 /-- **The trusted effect contract of a call** on the argument words
 `args` from `V` and `rd` (decision 26 b′), for the observation `obs` of
 its execution: the observed states are a legal run from the entry state
 (`CallState.entry`). A return of `r`, a 64-bit word, ends in the state
-it returns, holding exactly the reference to `r` (`resultRefs`) and no
-raw block, with no end reason; an abort ends the run in a permitted
+it returns, holding exactly the reference to `r` (`resultRefs`), no
+raw block and no reserved block, with no end reason; an abort ends the run in a permitted
 end. The observation is the projection of the actual execution, which
 the adapter supplies; the summary's frame holds at each of its states
 (`CallPost.trace`). -/
@@ -420,7 +454,7 @@ def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List
     (rd : ByteReader) (obs : CallObs) : Outcome (Nat × AllocView × ByteReader) → Prop
   | .ok (r, V', rd') => r < addrSpace ∧ obs.ending = none ∧
       ∃ s, LegalRun E G (CallState.entry args V rd) obs.states s ∧
-        s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = []
+        s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = [] ∧ s.resv = []
   | .abort => (∃ s, LegalRun E G (CallState.entry args V rd) obs.states s) ∧
       ∃ why, obs.ending = some why ∧ why.Permitted A P
 

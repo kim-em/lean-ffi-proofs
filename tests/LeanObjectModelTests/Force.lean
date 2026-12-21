@@ -205,7 +205,7 @@ theorem lazy_force (E : RuntimeEnv A) (rd : ByteReader) :
   simp [AllocView.freeObj, LeanHeap.erase, clearedView_heap]
 
 /-- The thunk represents `fun () => ()`, unforced. -/
-theorem lazy_unforced : IsUnforcedThunk A idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
+theorem lazy_unforced {E : RuntimeEnv A} : IsUnforcedThunk E idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
   refine ⟨by decide, thunkHdr, 24, 0x40, rfl, rfl, ?_⟩
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial, idSpec_accepts1,
