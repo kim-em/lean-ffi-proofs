@@ -936,6 +936,58 @@ and its exit are on main.
     different changes; and a write set with a duplicate, on which the
     run's change is not balanced
     (`tests/LeanObjectModelTests/RelyAccounting.lean`).
+  - The closure and big-number contracts listed below, which run no
+    code, as whole steps over the global invariant (`LeanObjectModel/ClosureGlobal.lean`,
+    `BigNumGlobal.lean`, theorems only, no new definition), each with
+    the ledger its contract's own steps leave exact: the ledger after
+    the step is the one before with the skips those primitives record
+    appended, as the transition fixes them (`IncEachSkips`,
+    `DropSkips`). A closure's
+    release (`ReleaseClosure.globalInv`): exclusive, its block freed and
+    its references the thread's, no entry added; shared, each fixed
+    argument incremented (`GlobalInv.incEach_skips`: acquired as
+    `incPending` entries, `GlobalCount.acquireEach`, then committed) and
+    the closure dropped (`GlobalInv.decRef_skips`). `fix_args`
+    (`FixArgs.globalInv`): the fresh closure holds the new arguments,
+    moved from the thread, and the fixed ones as pending edges
+    (`GlobalCount.fillFresh`), which the release then settles
+    (`ReleaseClosure.globalInv_pending`). `OverCall`'s arms
+    (`OverCall.globalInv_release`, `_retire`, `_shared`) and
+    `OverReturn`'s (`OverReturn.globalInv_release`, `_retired`,
+    `_shared`), the borrowed
+    `lean_thunk_get` and `lean_task_get` (`ThunkGet.globalInv`,
+    `TaskGet.globalInv`, `ThunkGetAny.globalInv_forced`), and every
+    big-number operation in `BigNum*.lean` with a contract, through its
+    result (`BigResult.globalInv`: a fresh big number an allocation with
+    no entry, a result shared with an argument that argument's
+    `lean_inc` with its skips; the
+    comparisons and reads change nothing; `NatToInt`, `BigIntToNat`,
+    `IntToNat` and `DecodeDecimalLit` (`lean_decode_decimal_lit`)
+    consume their argument, dropping it with `DropSkips`'s entries where
+    they drop it). The domains are
+    over `GlobalInv` directly: what the step gives up is among the
+    references the threads hold (`held` counts all threads' together;
+    that it is the caller's own is for the interference rules), an
+    exclusive closure has only `stale` entries and none from it, a
+    shared one's fixed arguments are allocated, not being deleted, at
+    counts in `m_rc`'s range and its drop `DropLedgerOK` on the heap
+    after the increments, a drop's `DropLedgerOK` is asked only where it
+    drops, and every object is at least a header long (true of every
+    well-formed object, `Obj.extent_ge`) where a fresh block is
+    allocated. The ledger is the contracts': the temporary references a
+    big-number contract abstracts as balanced (`tempRun_balanced`) would
+    record a cancelling `skippedInc`/`skippedDrop` pair at a frozen
+    count with a tracked raw count, which these steps do not record (the contracts do not
+    expose those steps). Non-vacuity on the closure tests' runs
+    (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
+    run of a shared release (whose tracked fixed argument skips nothing,
+    for any run), and
+    `lean_big_int_to_nat` returning its argument
+    (`tests/LeanObjectModelTests/ClosureGlobal.lean`). Not here: the
+    calls that run a closure's code (`lean_apply_*`, thunk forcing) as
+    whole steps, which need the call rules' steps over `GlobalInv`;
+    `DecEach` (a list of drops) as one step; and the owned
+    `ThunkGetOwn` (the borrowed read, then a `lean_inc` of the value).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -948,8 +1000,10 @@ and its exit are on main.
     derived.
 
     Missing:
-    - for the global invariant: the big-number and closure contracts as
-      whole steps. Using it with
+    - for the global invariant: the calls that run a closure's code
+      (`lean_apply_*` and thunk forcing) as whole steps, composing
+      `ClosureGlobal.lean`'s steps with the code's own (each call rule's
+      step over `GlobalInv`, and a run's ledger). Using it with
       `Rely` beyond `RelyRC.lean`'s read-only calls needs a `Footprint`
       restricted to owning edges (today's follows physical slots, stale
       edges included). That the runtime and the other threads preserve
