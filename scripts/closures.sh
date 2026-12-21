@@ -28,7 +28,8 @@
 #   C3 observation: each fixture's calls are logged with their
 #      arguments, captures' counts and steps as pinned below, and at
 #      every snapshot the observed bytes of every tracked region are the
-#      replayed ones. Accepted by closurecheck with 0 failures and the
+#      replayed ones, but a slot moved out and not yet set (F3), which
+#      must still hold its old word. Accepted by closurecheck with 0 failures and the
 #      pins; kills inc-count, drop-op, dup-op, rc-byte, entry-write,
 #      alloc-hidden, mem-omitted, no-snaps, trailing, unread, keep-write,
 #      store-missing and the panic that returns. Trusted: the shim's
@@ -60,33 +61,43 @@
 #   F1 freeing drop: a lean_dec_ref (lean_dec), or the compiler's
 #      lean_dec_ref_known, of a count of 1 replays as `DropBy decRef`'s
 #      freeing arm: the blocks the allocator frees inside it are exactly
-#      the deletion's, each with its size, and a field with another
+#      the deletion's, each with its size where the free passes one (the
+#      runtime frees constructors unsized), and a field with another
 #      reference survives with one fewer (`deletion_of_B`,
 #      `deletionBytes_of`). Accepted on chain_freed (a list freed down
 #      its chain, its shared element surviving), drop_moved and
 #      known_freed, known_survivor, known_shared (lean_dec_ref_known:
 #      freeing, freeing with a surviving field, not freeing); kills
 #      freed-missing, freed-extra, freed-size, freed-zero,
-#      survivor-count, survivor-freed and known-survivor-count. Trusted:
-#      the order of the frees inside one helper is not recorded.
+#      survivor-count, survivor-freed, known-survivor-count and
+#      known-shared-freed. Trusted: C3's free wrappers seeing every free
+#      (one inside mimalloc's own translation unit would be missed); the
+#      order of the frees inside one helper is not recorded.
 #   F2 explicit free: lean_del_object (EmitC's `del`, a reset object not
 #      reused) replays as `free`, its slots' references coming out as
 #      the call's. Accepted on free; kills free-other, free-shared,
-#      free-unlogged and free-used. The pinned EmitC emits no free of a
+#      free-unlogged and free-used. Trusted: lean_del_object (a
+#      constructor's lean_free_small_object, its fields left) is
+#      CallRules' `free`, and C3's free wrappers. The pinned EmitC emits no free of a
 #      raw block, so `freeRaw` has no fixture.
-#   F3 exclusive reuse: on lean_is_exclusive, each slot whose reference
-#      the code moves out is replayed first as a write of a tagged
-#      scalar (before the moved child's drop), and lean_ctor_set and
+#   F3 exclusive reuse: on lean_is_exclusive, a slot whose reference the
+#      code moves out and uses (drops, retains or stores elsewhere)
+#      before overwriting the slot is replayed as a write of a tagged
+#      scalar at that first use (byte-equivalent to the point it leaves
+#      the slot), one overwritten first through the overwrite, and lean_ctor_set and
 #      lean_ctor_set_tag on the reused object as `write` steps meeting
 #      `InPlace`. Accepted on write_exclusive, drop_moved and set_tag;
 #      kills write-unlogged, moved-changed, moved-unset, store-unowned,
-#      store-kind and tag-unlogged.
+#      store-kind and tag-unlogged. Trusted: ExpandResetReuse's emitted
+#      C (the lean_is_exclusive test before the reuse).
 #   F4 shared fallback: when lean_is_exclusive fails, the original is not
 #      written: a fresh allocation and a drop that does not free.
 #      Accepted on write_shared; kills write-shared (the exclusive path
-#      on a count of 2) and write-into-shared.
+#      on a count of 2) and write-into-shared (a store into the shared
+#      original while the call holds it). Trusted: as F3.
 #   F5 live storage: after a free, its block is no longer compared.
-#      Accepted with F1 and F2; kills freed-listed.
+#      Accepted with F1 and F2; kills freed-listed. Trusted: the tracer
+#      removing a region at its free.
 # Each fixture's trusted base is named where fixtures/closures.c runs it.
 #
 # Compiled as scripts/fixtures.sh compiles its fixtures: the host C
@@ -102,7 +113,8 @@ work=$(mktemp -d -p /var/tmp lean-object-model-closures.XXXXXX); trap 'rm -rf "$
 names=$(python3 -I scripts/closures.py "$work/Closures.c" "$work/ClosuresT.c")
 # clKnown's drop of its known constructor is the compiler's
 # lean_dec_ref_known (the known_* fixtures exercise it)
-grep -q "^lean_dec_ref_known(v_x_[0-9]*_, 1);$" "$work/Closures.c" ||
+awk '/^LEAN_EXPORT lean_object\* l_clKnown___redArg\(.*\{$/ {p = 1; next} /^LEAN_EXPORT/ {p = 0} p' "$work/Closures.c" |
+  grep -q "^lean_dec_ref_known(v_x_[0-9]*_, 1);$" ||
   { echo "closures: the compiler no longer emits lean_dec_ref_known for clKnown"; exit 1; }
 # The codes the closures point to: the builders' lambdas and partial
 # applications, and the closure one code returns.
@@ -448,6 +460,8 @@ elif name == "freed-listed":  # a freed block's bytes still in the next snapshot
     s = fixture("known_freed"); i = first(r"op freed ", s); p = L[i].split()[2]
     old = [l for l in L[s:i] if l.startswith(f"mem {p} ")][-1]
     j = first(r"snap$", i); L.insert(j + 1, old)
+elif name == "known-shared-freed": # the shared arm of lean_dec_ref_known freeing
+    s = fixture("known_shared"); i = first(r"op dec ", s); L.insert(i + 1, f"op freed {L[i].split()[2]} -")
 elif name == "free-unlogged": # lean_del_object's free not logged as a free
     del L[first(r"op free ", fixture("free"))]
 elif name == "free-used":     # the freed object retained after its free
@@ -455,9 +469,9 @@ elif name == "free-used":     # the freed object retained after its free
     j = first(r"snap$", i + 1); k = j + 1
     while L[k].startswith("mem "): k += 1
     L[k:k] = [f"op inc {a} 1"] + L[j:k]
-elif name == "write-into-shared": # a store into the shared original
+elif name == "write-into-shared": # a store into the shared original, while the call holds it
     s = fixture("write_shared"); k = [l for l in L[s:] if l.startswith("arg ")][1].split()[1]
-    i = first(r"op store ", s); L.insert(i, f"op store {k} 8 1 ctor")
+    i = first(rf"op dec {k}$", s); j = max(x for x in range(s, i) if L[x] == "snap"); L.insert(j, f"op store {k} 8 1 ctor")
 elif name == "ret-wrong":     # the allocating call returns its argument
     s = fixture("alloc"); a = L[first(r"arg ", s)].split()[1]; i = first(r"ret ", s); L[i] = "ret " + a
 elif name == "rc-byte":       # a count byte after a retain
@@ -563,7 +577,7 @@ freed-extra|identity [^ ]* record [0-9]+: the allocator freed \[[0-9]+\], the re
 freed-size|chain_freed [^ ]* record [0-9]+: the block at [0-9]+ freed with the size [0-9]+
 survivor-count|chain_freed [^ ]* record [0-9]+: byte [0-9]+ is 2, the replayed state's \(some 1\)
 write-unlogged|write_exclusive [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
-write-shared|write_exclusive [^ ]* record [0-9]+: a store into [0-9]+, which the call does not hold exclusively
+write-shared|write_exclusive [^ ]* record [0-9]+: a store into [0-9]+, which is shared
 freed-zero|chain_freed [^ ]* record [0-9]+: the block at [0-9]+ freed with the size 0
 moved-changed|drop_moved [^ ]* record [0-9]+: the slot at offset 16 of [0-9]+, moved out, does not hold its old word
 store-unowned|write_exclusive [^ ]* record [0-9]+: the store at [0-9]+: the rules reject
@@ -575,9 +589,10 @@ free-shared|free [^ ]* record [0-9]+: the rules reject
 survivor-freed|known_survivor [^ ]* record [0-9]+: the allocator freed
 known-survivor-count|known_survivor [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
 freed-listed|known_freed [^ ]* record [0-9]+: the snapshot has an untracked region
+known-shared-freed|known_shared [^ ]* record [0-9]+: the allocator freed \[[0-9]+\], the replayed step \[\]
 free-unlogged|a free outside a drop: op freed
 free-used|free [^ ]* record [0-9]+: the rules reject CallCheck.Act.retain
-write-into-shared|write_shared [^ ]* record [0-9]+: a store into [0-9]+, which the call does not hold exclusively
+write-into-shared|write_shared [^ ]* record [0-9]+: a store into [0-9]+, which is shared
 ret-wrong|alloc [^ ]* record [0-9]+: the return of [0-9]+ does not hold exactly its reference
 rc-byte|identity [^ ]* record [0-9]+: byte [0-9]+ is 4, the replayed state's \(some 3\)
 entry-write|identity [^ ]* record [0-9]+: byte [0-9]+ is 110, the replayed state's \(some 111\)
@@ -591,7 +606,7 @@ trailing|identity [^ ]* record [0-9]+: a return without a snapshot before it, or
 unread|identity [^ ]* record [0-9]+: byte [0-9]+ of a tracked region not read
 keep-write|identity [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
 count-low|identity [^ ]*: the count 1 at [0-9]+ is below the 2 references the entry assumes
-store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which the call does not hold exclusively
+store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which is shared
 store-outside|alloc [^ ]* record [0-9]+: a store at offset 24 of the 24-byte block at [0-9]+
 reserved-write|over [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
 reserved-unreleased|over l_clSel: the reserved blocks \[.*\] are released as \[\]

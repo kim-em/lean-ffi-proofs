@@ -417,7 +417,7 @@ and its exit are on main.
       (in place when exclusive, its shared fallback, a moved-out field
       dropped, a tag set, a reset object freed by `lean_del_object`),
       out of memory and a terminal panic, 24 calls, with each fixture's
-      arguments and steps pinned and 51 corrupted traces rejected. The
+      arguments and steps pinned and 52 corrupted traces rejected. The
       exclusive over-applied closure's block, reserved by
       `apply_oversat` through the first body call, is recorded in the
       observed caller frame: live at entry, its bytes unchanged at

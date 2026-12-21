@@ -56,7 +56,9 @@ replaying it on `CallCheck.CS`:
   which must show the tracked bytes unchanged); at
   every snapshot the replayed state's bytes are the observed ones at
   every tracked byte (the entry objects', the reserved blocks' and the
-  allocated blocks'), every tracked
+  allocated blocks'), but a slot whose reference the code moved out and
+  has not set yet, which must still hold its old word (the replay has
+  the tagged scalar it projects there), every tracked
   region is in it, and only the bytes the entry dump did not read
   (a closure's padding) may be unread; so the observed run, at those
   bytes, is the replayed one;
@@ -505,8 +507,10 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
         if kind ≠ "tag" then moveOut v what
         let c := (← get).c
         let some o := c.heap.lookup a | throw s!"{what}: a store into {a}, which is no block or object of the call"
-        unless o.1.rc = 1 ∧ 0 < heldFn c.held a do
-          throw s!"{what}: a store into {a}, which the call does not hold exclusively"
+        unless 0 < heldFn c.held a do
+          throw s!"{what}: a store into {a}, which the call does not hold"
+        unless o.1.rc = 1 do
+          throw s!"{what}: a store into {a}, which is shared"
         let .ctor objs sc := o.2 | throw s!"{what}: a store into {a}, which is not a constructor"
         let o' ← if kind = "tag" then pure ({ o.1 with tag := v }, o.2)
           else if kind = "ctor" ∧ 8 ≤ off ∧ off % 8 = 0 ∧ off < 8 + 8 * objs.length then

@@ -30,7 +30,8 @@ Output, one record per line, numbers in hex:
                         bytes)
   op inc A N            lean_inc_ref_n(A, N) (lean_inc, lean_inc_ref and
                         lean_inc_n of a pointer included)
-  op dec A              lean_dec_ref(A) (and lean_dec), logged before it
+  op dec A              lean_dec_ref(A) (and lean_dec, and
+                        lean_dec_ref_known), logged before it
                         runs; then an `op freed P N` for each block the
                         allocator frees inside it (N the size passed to
                         mi_free_size, or `-` for mi_free)

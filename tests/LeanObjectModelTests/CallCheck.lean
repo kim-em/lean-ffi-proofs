@@ -32,8 +32,8 @@ the survivors' count bytes written, `deletionBytes_of`); `alloc`,
 `init` and `publish`; `write`, an in-place update of an object the call
 holds exclusively (a reused constructor's fields or tag); and `free`
 (`lean_del_object`). `closurecheck` rejects a trace that shows another
-(a free of a raw block, a free or allocation the runtime makes inside
-the call outside these) rather than accepting it under a weaker check;
+(`freeRaw`, an `mi_free` of a raw block; a free or allocation the
+runtime makes inside the call outside these) rather than accepting it under a weaker check;
 what the trace does not show (a write outside the tracked bytes, or one
 undone between two snapshots other than through a traced store) it
 cannot reject.

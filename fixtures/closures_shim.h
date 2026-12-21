@@ -9,7 +9,8 @@ bytes before and after, and every store into an object's slots
 (`lean_ctor_set`, `lean_closure_set`, `lean_ctor_set_tag`), into a
 block the call allocated and has not published or an object it holds
 exclusively (a reused constructor), and the free of a reset constructor
-the code does not reuse (`lean_del_object`). The wrappers are compiled outside
+the code does not reuse (`lean_del_object`); `lean_dec_ref_known` is
+logged as a drop. The wrappers are compiled outside
 the emitted C, so in its object each is an undefined symbol, and
 scripts/closures.sh's symbol check (claim C1) sees every other function
 the codes reach. The runtime's own allocations and frees during a traced
