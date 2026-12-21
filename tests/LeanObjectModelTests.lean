@@ -16,6 +16,7 @@ import LeanObjectModelTests.DeriveModuleShadow
 import LeanObjectModelTests.DeriveFields
 import LeanObjectModelTests.Nerodia
 import LeanObjectModelTests.IO
+import LeanObjectModelTests.IOError
 import LeanObjectModelTests.View
 import LeanObjectModelTests.PointsTo
 import LeanObjectModelTests.Ownership

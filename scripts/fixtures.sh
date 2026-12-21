@@ -47,10 +47,15 @@ work = sys.argv[1]
 # name: (tag, object fields, usize fields, ssize), from the compiler's layouts
 ctors = {"REC": (0, 2, 1, 24), "SHAPE_CIRCLE": (1, 1, 0, 4), "SHAPE_RECT": (2, 0, 1, 5),
          "SHAPE_BIG": (3, 0, 0, 12), "TREE_LEAF": (0, 0, 0, 1), "TREE_NODE": (1, 2, 0, 4),
-         "ALLSCALARS": (0, 1, 2, 47)}
+         "ALLSCALARS": (0, 1, 2, 47),
+         # IO.Error (LeanObjectModel.Repr.IOError): with a filename, with an
+         # errno code only, and userError
+         "IOERR_FILE": (0, 2, 0, 4), "IOERR_CODE": (2, 1, 0, 4), "IOERR_NOFILE": (11, 2, 0, 4),
+         "IOERR_USER": (18, 1, 0, 0)}
 paths = {"lean_fx_rec": ["REC"], "lean_fx_shapes": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
          "lean_fx_shape_lit": ["SHAPE_CIRCLE", "SHAPE_RECT", "SHAPE_BIG"],
-         "lean_fx_tree": ["TREE_LEAF", "TREE_NODE"], "lean_fx_scalars": ["ALLSCALARS"]}
+         "lean_fx_tree": ["TREE_LEAF", "TREE_NODE"], "lean_fx_scalars": ["ALLSCALARS"],
+         "lean_fx_io_errs": ["IOERR_FILE", "IOERR_CODE", "IOERR_NOFILE", "IOERR_USER"]}
 def sse(u, s):  # EmitC's ctorScalarSizeExpression
     return f"{s}" if u == 0 else f"sizeof(size_t)*{u}" if s == 0 else f"sizeof(size_t)*{u} + {s}"
 src = open(f"{work}/Values.c").read().split("\n")
@@ -146,7 +151,9 @@ sigs = {"lean_fx_base_usize": "size_t lean_fx_base_usize(size_t)",
         "lean_fx_base_opt": "lean_object* lean_fx_base_opt(lean_object*)",
         "lean_fx_eio": "lean_object* lean_fx_eio(lean_object*)",
         "lean_fx_io_u64": "lean_object* lean_fx_io_u64(lean_object*)",
-        "lean_fx_io_noarg": "lean_object* lean_fx_io_noarg()"}
+        "lean_fx_io_noarg": "lean_object* lean_fx_io_noarg()",
+        "lean_fx_io_errs": "lean_object* lean_fx_io_errs(lean_object*)",
+        "lean_fx_io_missing": "lean_object* lean_fx_io_missing(lean_object*)"}
 for f, sig in sigs.items():
     decls = [l for l in src if re.match(rf"LEAN_EXPORT \S+ {f}\(.*\);$", l)]
     if decls != [f"LEAN_EXPORT {sig};"]:
@@ -163,6 +170,76 @@ for f, sig in sigs.items():
 sys.exit(bad)
 PY
 python3 -I "$work/sizes.py" "$work"
+# `IO.Error`'s constructor functions in the runtime (`lean_mk_io_*`, which
+# the runtime's C calls, `lean_decode_io_error` included): the C the
+# pinned compiler emits for the toolchain's own `Init/System/IOError.lean`
+# (the source libInit is built from). Each must allocate its constructor
+# with the derived layout (`LeanObjectModel.Repr.IOError`: tag, object
+# fields, a 4-byte scalar area with an errno code), store its `uint32_t`
+# parameter at scalar offset 0, and return that object; `lean_mk_io_error_eof`
+# returns `lean_box(17)`. The dumper's `note_ioerr` relies on these sizes.
+mkdir "$work/ioerror"
+(cd "$tc/src/lean" && TMPDIR="$work" "$tc/bin/lean" --root=. -c "$work/ioerror/IOError.c" Init/System/IOError.lean)
+cat > "$work/ioerror.py" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read().split("\n")
+file_ = {"already_exists_file": 0, "interrupted": 10, "no_file_or_directory": 11,
+         "invalid_argument_file": 12, "permission_denied_file": 13, "resource_exhausted_file": 14,
+         "inappropriate_type_file": 15, "no_such_thing_file": 16}
+code = {"already_exists": 0, "other_error": 1, "resource_busy": 2, "resource_vanished": 3,
+        "unsupported_operation": 4, "hardware_fault": 5, "unsatisfied_constraints": 6,
+        "illegal_operation": 7, "protocol_error": 8, "time_expired": 9, "invalid_argument": 12,
+        "permission_denied": 13, "resource_exhausted": 14, "inappropriate_type": 15, "no_such_thing": 16}
+# a constructor declaring a filename field has two object fields
+two = {0, 10, 11, 12, 13, 14, 15, 16}
+want = {f"lean_mk_io_error_{n}": (c, 2 if c in two else 1, 4) for d in (file_, code) for n, c in d.items()}
+want["lean_mk_io_user_error"] = (18, 1, 0)
+bad = 0
+def body(f):
+    for i, l in enumerate(src):
+        m = re.match(rf"LEAN_EXPORT lean_object\* {f}\((.*)\)\{{$", l)
+        if m:
+            depth, j = 1, i + 1
+            while depth > 0:  # to the function's own closing brace
+                depth += src[j].count("{") - src[j].count("}"); j += 1
+            return m.group(1), "\n".join(src[i + 1:j - 1])
+    return None, None
+# straight-line code only: no branch or jump the checks would not follow
+def straight(b): return not re.search(r"\b(if|else|switch|goto|case)\b", b)
+for f, (c, n, ss) in want.items():
+    ps, b = body(f)
+    if b is None: print(f"fixtures: no definition of {f} in IOError.c"); bad = 1; continue
+    if not straight(b): print(f"fixtures: {f} branches in IOError.c"); bad = 1; continue
+    allocs = [a for a in re.findall(r"(\w+) = lean_alloc_ctor\((\d+), (\d+), ([^;]*)\);", b)
+              if (a[1], a[2], a[3]) != ("1", "1", "0")]  # `some filename`
+    if [(a[1], a[2], a[3]) for a in allocs] != [(str(c), str(n), str(ss))]:
+        print(f"fixtures: {f} allocates {[a[1:] for a in allocs]} in IOError.c, not {(c, n, ss)}"); bad = 1; continue
+    x = allocs[0][0]
+    u32 = [p.split()[1] for p in ps.split(", ") if p.startswith("uint32_t ")]
+    stores = re.findall(r"lean_ctor_set_uint32\((\w+), ([^,]*), (\w+)\);", b)
+    if stores != ([(x, f"sizeof(void*)*{n}", u32[0])] if ss else []) or len(u32) != (1 if ss else 0):
+        print(f"fixtures: {f} stores {stores} in IOError.c"); bad = 1
+    if re.findall(r"return (\w+);", b) != [x]:
+        print(f"fixtures: {f} does not return its constructor"); bad = 1
+_, b = body("lean_mk_io_error_eof")
+if b is None or not straight(b) or "lean_alloc_ctor" in b or not re.search(r"(\w+) = lean_box\(17\);\nreturn \1;", b):
+    print("fixtures: lean_mk_io_error_eof does not return lean_box(17)"); bad = 1
+if len(want) != 24: print(f"fixtures: {len(want)} constructor functions"); bad = 1
+sys.exit(bad)
+PY
+python3 -I "$work/ioerror.py" "$work/ioerror/IOError.c"
+# Its self-test: one constructor function allocating an 8-byte scalar area.
+sed 's/= lean_alloc_ctor(4, 1, 4);$/= lean_alloc_ctor(4, 1, 8);/' "$work/ioerror/IOError.c" > "$work/ioerror/mut.c"
+cmp -s "$work/ioerror/IOError.c" "$work/ioerror/mut.c" && { echo "fixtures self-test: the IOError.c mutation changed nothing"; exit 1; }
+if python3 -I "$work/ioerror.py" "$work/ioerror/mut.c" >/dev/null; then
+  echo "fixtures self-test: a wrong scalar size in IOError.c was not reported"; exit 1
+fi
+# And one with a branch, which the check does not follow.
+sed 's/^v___x_\([0-9]*\)_ = lean_alloc_ctor(4, 1, 4);$/if (v_osCode_0_) {}\n&/' "$work/ioerror/IOError.c" > "$work/ioerror/mut2.c"
+cmp -s "$work/ioerror/IOError.c" "$work/ioerror/mut2.c" && { echo "fixtures self-test: the IOError.c branch mutation changed nothing"; exit 1; }
+if python3 -I "$work/ioerror.py" "$work/ioerror/mut2.c" >/dev/null; then
+  echo "fixtures self-test: a branch in IOError.c was not reported"; exit 1
+fi
 awk '/^static inline lean_obj_res lean_box_float32\(float v\) \{$/,/^}$/' "$tc/include/lean/lean.h" |
   grep -qF 'lean_alloc_ctor(0, 0, sizeof(float));' ||
   { echo "fixtures: lean.h's lean_box_float32 does not allocate sizeof(float) scalar bytes"; exit 1; }
@@ -213,7 +290,8 @@ fi
 for d in 'uint8_t lean_fx_color(lean_object *);' 'uint64_t lean_fx_meters_raw(lean_object *);' \
     'size_t lean_fx_base_usize(size_t);' 'uint64_t lean_fx_base_u64(lean_object *);' \
     'lean_object *lean_fx_base_opt(lean_object *);' 'lean_object *lean_fx_eio(lean_object *);' \
-    'lean_object *lean_fx_io_u64(lean_object *);' 'lean_object *lean_fx_io_noarg(void);'; do
+    'lean_object *lean_fx_io_u64(lean_object *);' 'lean_object *lean_fx_io_noarg(void);' \
+    'lean_object *lean_fx_io_errs(lean_object *);' 'lean_object *lean_fx_io_missing(lean_object *);'; do
   grep -qxF "$d" fixtures/dump.c || { echo "fixtures: dump.c does not declare $d"; exit 1; }
 done
 # And a single-field structure's builder returning an object, not its scalar.
@@ -226,7 +304,9 @@ fi
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -I"$work" -c fixtures/dump.c -o "$work/dump.o"
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -I"$tc/include" -c "$work/Values.c" -o "$work/Values.o"
 "$tc/bin/leanc" "$work/dump.o" "$work/Values.o" -o "$work/dump"
-"$work/dump" "$work" > "$work/dump.txt"
+# From the scratch directory: `lean_fx_io_missing` opens a relative path
+# there, which does not exist.
+(cd "$work" && "$work/dump" "$work") > "$work/dump.txt"
 lake build fixturecheck >/dev/null
 check=.lake/build/bin/fixturecheck
 "$check" "$work/dump.txt"
@@ -327,6 +407,18 @@ abirec("abi-in", "abi in float 0 f64 7ff4000000000001", lambda l: l.replace("7ff
 abirec("abi-noindex", "abi ret u8 0 u8 0", lambda l: "abi ret u8  u8 0")
 abirec("abi-nobits", "abi ret u8 0 u8 0", lambda l: "abi ret u8 0 u8 ")
 abirec("abi-inty", "abi in float 0 f64 7ff4000000000001", lambda l: l + "\nabi in u8 0 u8 0")
+# An `IO.Error`'s errno code changed in its high byte (`otherError`,
+# code 0x1a2b3c46, the UInt32 at scalar offset 0, after the header and
+# one object field: bytes 16-19), and an `alreadyExists`'s tag changed to
+# `invalidArgument`'s (12), which has the same fields.
+def ioerr_code(b):
+    assert b[32:40] == "463c2b1a", b
+    return b[:38] + "1b" + b[40:]
+mutate("ioerr-code", "ioerr_other_error", ioerr_code)
+def ioerr_tag(b):
+    assert b[12:16] == "0200", b  # m_other = 2, m_tag = 0
+    return b[:14] + "0c" + b[16:]
+mutate("ioerr-tag", "ioerr_already_exists_file", ioerr_tag)
 PY
 for m in payload size cssz pointer tag rec-tag io-ok-tag io-error-tag nul scalar digit topdigit nosign; do
   if "$check" "$work/mut-$m.txt" >/dev/null 2>&1; then
@@ -350,6 +442,8 @@ abi-in|scalar ABI: in float 0: C passed f64 7ff8000000000000, not its test vecto
 abi-noindex|bad abi line
 abi-nobits|bad abi line
 abi-inty|scalar ABI: in u8 0: C passes only floats by their bits
+ioerr-code|ioerr_other_error does not represent its expected value
+ioerr-tag|ioerr_already_exists_file does not represent its expected value
 EOF2
 # The contract fixtures: runtime calls against the contracts.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"

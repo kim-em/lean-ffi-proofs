@@ -485,6 +485,87 @@ def check (recs : List AbiRec) : List String := Id.run do
 
 end Abi
 
+/-! `IO.Error` values (`LeanObjectModel.Repr.IOError`): each fixture's
+expected value is a constructor of `IO.Error` at some arguments, and the
+values that must not be represented are every constructor at the same
+arguments and at selected neighbouring arguments, each with one field
+changed (the filename, to another or to `none`; the code, in each of its
+four bytes; the details), other than the expected value itself. -/
+namespace IOErr
+
+deriving instance BEq for IO.Error
+
+/-- Every constructor of `IO.Error`, in index order, at a filename `f` (a
+`String` filename is `f.getD ""`), code `c` and details `d`. -/
+def ctors (f : Option String) (c : UInt32) (d : String) : List IO.Error :=
+  [.alreadyExists f c d, .otherError c d, .resourceBusy c d, .resourceVanished c d,
+   .unsupportedOperation c d, .hardwareFault c d, .unsatisfiedConstraints c d,
+   .illegalOperation c d, .protocolError c d, .timeExpired c d, .interrupted (f.getD "") c d,
+   .noFileOrDirectory (f.getD "") c d, .invalidArgument f c d, .permissionDenied f c d,
+   .resourceExhausted f c d, .inappropriateType f c d, .noSuchThing f c d, .unexpectedEof,
+   .userError d]
+
+/-- The constructor of index `k` at those arguments. -/
+def at' (k : Nat) (f : Option String) (c : UInt32) (d : String) : IO.Error := (ctors f c d)[k]!
+
+/-- What `at' k f c d` must not be confused with. -/
+def near (k : Nat) (f : Option String) (c : UInt32) (d : String) : List IO.Error :=
+  let alt := match f with | some s => [some (s ++ "x"), none] | none => [some "x"]
+  -- the code changed in each of its four bytes
+  let args := (f, c, d) :: (alt.map (·, c, d)) ++
+    [(f, c + 1, d), (f, c ^^^ 0x00000100, d), (f, c ^^^ 0x00010000, d), (f, c ^^^ 0x01000000, d),
+     (f, c, d ++ "x")]
+  (args.flatMap fun (f, c, d) => ctors f c d).filter (· != at' k f c d)
+
+/-- The root is the `IO.Error` `at' k f c d`. -/
+def err (k : Nat) (f : Option String) (c : UInt32) (d : String) :
+    String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat → Bool) :=
+  ("", holds (at' k f c d), holdsAny (near k f c d))
+
+def named (n : String) (e : String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat → Bool)) :=
+  (n, e.2)
+
+def missing : IO.Error := .noFileOrDirectory "lom-missing/x" 2 "no such file or directory"
+
+/-- `lean_fx_io_errs 5` (Values.lean), as constructor indices and arguments. -/
+def lean5Args : List (Nat × Option String × UInt32 × String) :=
+  [(0, some "5", 5, "d"), (2, none, 6, "5"), (11, some "5", 7, "d"), (18, none, 0, "5"), (17, none, 0, "")]
+
+def lean5 : List IO.Error := lean5Args.map fun (k, f, c, d) => at' k f c d
+
+/-- The list with one element replaced by one of its neighbours. -/
+def lean5Near : List (List IO.Error) :=
+  lean5Args.zipIdx.flatMap fun ((k, f, c, d), i) => (near k f c d).map (lean5.set i ·)
+
+def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat → Bool)) :=
+  -- dump.c's `files` and `codes`, codes 0x1a2b3c40 + i, filename "f", details "d"
+  ([("already_exists_file", 0), ("inappropriate_type_file", 15), ("interrupted", 10),
+    ("invalid_argument_file", 12), ("no_file_or_directory", 11), ("no_such_thing_file", 16),
+    ("permission_denied_file", 13), ("resource_exhausted_file", 14)].zipIdx.map
+    fun ((n, k), i) => named s!"ioerr_{n}" (err k (some "f") (0x1a2b3c40 + i.toUInt32) "d")) ++
+  ([("already_exists", 0), ("hardware_fault", 5), ("illegal_operation", 7),
+    ("inappropriate_type", 15), ("invalid_argument", 12), ("no_such_thing", 16), ("other_error", 1),
+    ("permission_denied", 13), ("protocol_error", 8), ("resource_busy", 2),
+    ("resource_exhausted", 14), ("resource_vanished", 3), ("time_expired", 9),
+    ("unsatisfied_constraints", 6), ("unsupported_operation", 4)].zipIdx.map
+    fun ((n, k), i) => named s!"ioerr_{n}" (err k none (0x1a2b3c40 + i.toUInt32) "d")) ++
+  [named "ioerr_user" (err 18 none 0 "boom"), named "ioerr_eof" (err 17 none 0 ""),
+   -- `lean_decode_io_error`: the POSIX code, and libuv's `uv_strerror` text
+   named "ioerr_dec_enoent" (err 11 (some "f") 2 "no such file or directory"),
+   named "ioerr_dec_eacces" (err 13 none 13 "permission denied"),
+   named "ioerr_dec_eexist" (err 0 (some "f") 17 "file already exists"),
+   named "ioerr_dec_eintr" (err 10 none 4 "interrupted system call"),
+   named "ioerr_dec_eio" (err 5 none 5 "i/o error"),
+   named "ioerr_dec_ebusy" (err 2 none 16 "resource busy or locked"),
+   named "ioerr_dec_unknown" (err 1 none 4000 "Unknown system error -4000"),
+   ("ioerr_lean", holds lean5, holdsAny lean5Near),
+   -- a failed `IO` action's error result: its payload is the `IO.Error`
+   ("ioerr_missing", fun H w => eio (.error missing : Except IO.Error Unit) H w && ioError H w,
+    fun H w => ioOkAny H w || (near 11 (some "lom-missing/x") 2
+      "no such file or directory").any fun e => eio (.error e : Except IO.Error Unit) H w)]
+
+end IOErr
+
 /-- Each fixture's expected value, and a different value it must not
 represent. -/
 def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat → Bool)) := [
@@ -677,7 +758,10 @@ def expected : List (String × (LeanHeap → Nat → Bool) × (LeanHeap → Nat 
       accepts (.error "zero" : Except String (Option Nat)) H w),
   ("io_ok", fun H w => ioOk (15 : UInt64) H w && !ioError H w,
     fun H w => ioOk (16 : UInt64) H w || ioError H w),
-  ("io_error", fun H w => ioError H w && !ioOkAny H w, ioOkAny),
+  ("io_error", fun H w => ioError H w && !ioOkAny H w &&
+      eio (.error (IO.userError "zero") : Except IO.Error UInt64) H w,
+    fun H w => ioOkAny H w || (IOErr.near 18 none 0 "zero").any fun e =>
+      eio (.error e : Except IO.Error UInt64) H w),
   ("io_noarg", ioOk "io", fun H w => ioOk "oi" H w || ioError H w),
   ("io_mk_ok", fun H w => ioOk (7 : Nat) H w && eio (.ok 7 : Except String Nat) H w,
     fun H w => ioOk (8 : Nat) H w || ioError H w),
@@ -748,7 +832,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln s!"fixturecheck: {e}"; return 1
   let fs := d.fixtures
   let mut bad := 0
-  let expected := expected ++ Abi.expected
+  let expected := expected ++ Abi.expected ++ IOErr.expected
   for e in fnChecks d do
     IO.eprintln s!"fixturecheck: closure function: {e}"; bad := bad + 1
   for (name, good, wrong) in expected do
