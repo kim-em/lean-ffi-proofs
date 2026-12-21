@@ -575,9 +575,14 @@ one per deleting thread; `Discipline.deletions` ties the two), and the
 storage tokens of the other threads' pending blocks (`raw`: blocks
 `mi_malloc` handed out, which the thread may write, adopt as an object
 or free; `resv`: blocks a zero-size `mi_malloc` reserved, which it may
-only free). A pending block in neither is the call's or its caller's
-(the call's own steps here allocate no raw storage: every primitive's
-allocation is whole), and no other thread's step touches it. The RC
+only free). The tokens are the other threads' pooled, as their
+references are (`Accessible.of_thread`): any of them may use one, an
+over-approximation. A pending block in neither is the call's or its
+caller's (the call's own steps here allocate no raw storage: every
+primitive's allocation is whole); no allocator step and no assumed step
+writes it, and the other steps write objects, freed objects and fresh
+blocks, which in laid-out bytes are apart from it (stated per step, not
+as a lemma about runs). The RC
 state and the tokens are ghost state: what the runtime's threads have
 begun and not finished. -/
 structure GState where
@@ -2970,11 +2975,14 @@ references and producing `p`:
   lean.h:541-562, through `lean_alloc_small_object_core`, which calls
   `mi_theap_malloc_small`, mimalloc.cpp:39-50, the same allocator's
   small-object entry), of at most
-  `PTRDIFF_MAX` bytes (`mallocMax`, which mimalloc enforces whatever the
+  `PTRDIFF_MAX` bytes (`mallocMax`'s value, written out since this file
+  does not import `CallRules.lean`; mimalloc enforces it whatever the
   storage, as `CallStep.alloc` does): a block at a packable object
   address (`Packable`, mimalloc's 48-bit addresses), apart from every
   object, pending block and allocation record, recorded pending, its
-  token the thread's to write; only its bytes change. No header is written here (`m_rc` is uninitialized;
+  token the thread's to write; of the modelled bytes (objects' and
+  blocks'), only its own change: mimalloc's free lists and page
+  metadata, which lie in no object or pending block, are not modelled. No header is written here (`m_rc` is uninitialized;
   `m_cs_sz` is written by `lean_alloc_object` and
   `lean_alloc_small_object`, an `init`);
 - `reserve`: a successful `mi_malloc(0)`, a block of mimalloc's smallest
@@ -3213,7 +3221,12 @@ scheduler's worker, which reaches the task through its queue without a
 reference (`lean_task_spawn`'s `keep_alive = false`). A pending task's
 null `m_value` is not represented (`SlotWrite`), so a state of the
 global invariant has none, and runs with a pending task are outside
-this.
+this. Nor is the release of persistent storage while a call runs: a
+compacted region's free (`lean_compacted_region_free`, as
+`Environment.freeRegions` after an import) or a loaded module's
+`dlclose` removes persistent objects, which no step here does, so a run
+in which another thread does either, and its storage is then reused, is
+outside this.
 None of them is asked anything of the state after it about `Q`: that
 they leave `Q` as `Rely` allows follows from the ownership discipline
 (`Discipline`) and the rules of `OtherStep`. -/

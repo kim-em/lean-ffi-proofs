@@ -659,9 +659,9 @@ theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
 
 /-- **Along a run, the storage tokens stay well formed**: from a state
 of the discipline laid out, with well-formed tokens. So a reservation's
-token is never a raw block's, and a token always names a pending block:
-no other thread's allocator step touches a block the call or its caller
-allocated. -/
+token is never a raw block's, a reservation is always of `mi_malloc(0)`'s
+size, and a token always names a pending block: none outlives its block
+to name one allocated later. -/
 theorem GRun.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
     (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
