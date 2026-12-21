@@ -663,8 +663,10 @@ theorem CodeSpec.returns {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} 
 /-- A legal spec with progress whose bound is 0 at an entry returns
 there, with no premise on the allocator or on room (the execution
 itself is still the code's under the projection and termination
-premises): none of its executions asks for storage, and an abort would
-be a failed request. -/
+premises): none of its executions makes a counted request (`CallObs.demand`
+is 0; a zero-size reservation, `CallStep.reserve`, counts nothing,
+though its block is the allocator's minimum and live until freed), and
+an abort would be a failed request. -/
 theorem CodeSpec.returns_of_bound_zero {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hL : spec.Legal E args V rd) (hP : spec.Progress A args V rd) (hx : spec.Exec args V rd obs out)

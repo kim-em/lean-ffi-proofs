@@ -18,7 +18,10 @@ theorems that take the callee's legality as a premise
 `ThunkForce.wf`, `ThunkGetAny.wf`, `ThunkGetOwn.wf`), rather than as a
 premise added to the trusted contracts: the contracts still accept any
 post of the callee's spec, and the theorems say that under legality
-every such post is an entry state again. `AllocView.Room` and
+every such post is an entry state again: for an application, from an
+entry state on the closure and 64-bit arguments; for a thunk call, from
+an entry state of a call holding no tokens whose thunk's reach is in a
+drop's domain (`DropStorage V (· = t)`). `AllocView.Room` and
 `AllocServes` stay at the geometric room (`RuntimeEnv.anyRoom A`): they
 say where storage exists. The abort-side request tie is covered by
 #68's allocation events (`CallObs.requests`) and allocator premise
