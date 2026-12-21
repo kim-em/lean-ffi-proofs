@@ -111,7 +111,7 @@ may see (such an object is the call's thread's; the holders of `stale`
 sources, whose remaining steps on them do not progress during the call
 in this model, their frees aside, are beyond the call's sight); a
 deletion's steps (`DelStep`) change what hangs from the deletion list,
-and only they do; a
+and they alone change what hangs only from it; a
 marking marks nothing in `Q` (its quiescence) and no `stale` source; a
 slot write writes no object of `Q` and none the caller retains, and
 stores into a shared object only shared ones (`EnvStep.write`); an
@@ -2077,86 +2077,105 @@ external objects (their class's finalizer), which are no step here. -/
 def DelKind (b : ObjBody) : Prop :=
   ∀ size fs, b ≠ .sealed .task size fs ∧ b ≠ .sealed .external size fs
 
-/-- The body words the deletion loop reads of an object it is deleting
-(`lean_del_core`, `lean_del_core_other`, object.cpp:386-444), and the
-size fields `lean_free_object`'s sizes read (lean.h: `lean_array_byte_size`,
-`lean_sarray_byte_size`, `lean_string_byte_size`,
-`lean_closure_byte_size`): a constructor's object fields (not its
-scalars, which `lean_free_small_object` does not read); an array's
-`m_size`, its elements and `m_capacity`; a scalar array's and a
-string's `m_capacity` (the element size is `m_other`, in the header); a
-closure's `m_num_fixed` and fixed arguments; a thunk's, a ref's (and,
-were they freed here, a task's) object slots. -/
-def DelBodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
-  | (_, .ctor objs _) => WordsAt rd (a + Layout.ctorObjsOff) objs
-  | (_, .array cap elems) =>
-    WordAt rd (a + Layout.offSize) elems.length ∧ WordAt rd (a + Layout.offCapacity) cap ∧
-      WordsAt rd (a + Layout.arrayDataOff) elems
-  | (_, .sarray cap _) => WordAt rd (a + Layout.offCapacity) cap
+/-- Where a body's slots start: a constructor's object fields, an
+array's elements, a closure's fixed arguments, an opaque object's
+slots. -/
+def slotBase (a : Nat) : ObjBody → Nat
+  | .ctor .. => a + Layout.ctorObjsOff
+  | .array .. => a + Layout.arrayDataOff
+  | .closure .. => a + Layout.closureObjsOff
+  | _ => a + 8
+
+/-- The slots of a body the deletion loop drops, as (address, word), in
+the order it drops them (`delRefs`): the fields that are references
+(`ObjBody.refs`'s filter: not a boxed scalar, and for a thunk's and a
+ref's optional slots not null), a thunk's `m_closure` before its
+`m_value`. -/
+def delSlots (a : Nat) (b : ObjBody) : List (Nat × Nat) :=
+  let pick (keep : Nat → Bool) : List (Nat × Nat) :=
+    (b.fields.zipIdx.filter fun q => keep q.1).map fun q => (slotBase a b + 8 * q.2, q.1)
+  match b with
+  | .sealed .thunk .. => (pick fun w => !decide (IsScalar w) && w != 0).reverse
+  | .sealed .ref .. => pick fun w => !decide (IsScalar w) && w != 0
+  | _ => pick fun w => !decide (IsScalar w)
+
+/-- What `lean_del_core` reads of an object when it starts on it
+(object.cpp:433-444, 386-410): its tag (`lean_ptr_tag`, the header's top
+byte), and the loop's bound: a constructor's `m_other`
+(`lean_ctor_num_objs`), an array's `m_size`, a closure's
+`m_num_fixed`. -/
+def DelHead (rd : ByteReader) (a : Nat) : Obj → Prop
+  | (h, .ctor ..) => BytesAt rd (a + Layout.offOther) [UInt8.ofNat h.other, UInt8.ofNat h.tag]
+  | (h, .array _ elems) =>
+    BytesAt rd (a + Layout.offTag) [UInt8.ofNat h.tag] ∧ WordAt rd (a + Layout.offSize) elems.length
+  | (h, .closure _ _ fixed) =>
+    BytesAt rd (a + Layout.offTag) [UInt8.ofNat h.tag] ∧
+      BytesAt rd (a + Layout.offNumFixed) (leBytes 2 fixed.length)
+  | (h, _) => BytesAt rd (a + Layout.offTag) [UInt8.ofNat h.tag]
+
+/-- What the free at the end of `lean_del_core` reads (the byte sizes of
+lean.h's `lean_array_byte_size`, `lean_sarray_byte_size`,
+`lean_string_byte_size`, `lean_closure_byte_size`; a constructor's,
+thunk's or ref's `lean_free_small_object` reads nothing): an array's,
+a string's `m_capacity`, a scalar array's element size (`m_other`) and
+`m_capacity`, a closure's `m_num_fixed`. -/
+def DelSizeAt (rd : ByteReader) (a : Nat) : Obj → Prop
+  | (_, .array cap _) => WordAt rd (a + Layout.offCapacity) cap
+  | (h, .sarray cap _) =>
+    BytesAt rd (a + Layout.offOther) [UInt8.ofNat h.other] ∧ WordAt rd (a + Layout.offCapacity) cap
   | (_, .string cap _ _) => WordAt rd (a + Layout.offCapacity) cap
-  | (_, .closure _ _ fixed) =>
-    BytesAt rd (a + Layout.offNumFixed) (leBytes 2 fixed.length) ∧
-      WordsAt rd (a + Layout.closureObjsOff) fixed
-  | (_, .sealed _ _ fields) => WordsAt rd (a + 8) fields
+  | (_, .closure _ _ fixed) => BytesAt rd (a + Layout.offNumFixed) (leBytes 2 fixed.length)
+  | _ => True
 
-/-- What the deletion loop reads of an object it is deleting
-(`lean_del_core`, `lean_del_core_other`, object.cpp:386-444): its tag
-and `m_other` (`lean_ptr_tag`, `lean_ctor_num_objs`, the scalar array's
-element size; the header's top two bytes, which the worklist's
-`set_next` keeps), well formed with its ghost body (`Obj.WF`: the tag
-selects the body's kind and, for a constructor, `m_other` is its number
-of object fields, so the loop's dispatch and field count are the ghost
-body's), and the body words it reads (`DelBodyAt`). The count and
-`m_cs_sz` words are not read: the worklist has overwritten them. -/
-def DelRead (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
-  o.WF ∧ BytesAt rd (a + 6) [UInt8.ofNat o.1.other, UInt8.ofNat o.1.tag] ∧ DelBodyAt rd a o
+/-- What the deletion loop reads of the object it is deleting, `k` of
+its references dropped, to drop the next: the object well formed with
+its ghost body (`Obj.WF`: the tag selects the kind, and a constructor's
+`m_other` is its number of object fields, so the loop's dispatch and
+bound are the ghost body's); at the first, what `lean_del_core` reads
+on starting (`DelHead`); and the next slot's word (`delSlots`). The
+count and `m_cs_sz` words are not read (the worklist has overwritten
+them), nor a slot already dropped. The slots the loop skips (boxed
+scalars, null optional slots) are not asked: they change nothing, and
+their bytes agreeing with the ghost body is the byte frame deferred
+with the atomic model. -/
+def DelScanRead (rd : ByteReader) (a : Nat) (o : Obj) (k : Nat) : Prop :=
+  o.WF ∧ (k = 0 → DelHead rd a o) ∧ ∀ x w, (delSlots a o.2)[k]? = some (x, w) → WordAt rd x w
 
-/-- The link `get_next` reads from a queued object (object.cpp:287-296):
-the low six bytes of its header word, the next object of the worklist
-or null. -/
+/-- What the deletion loop reads of the object it is deleting to free
+it, `k` of its references dropped (all of them): the object well
+formed; at the first (an object with no references), what
+`lean_del_core` reads on starting (`DelHead`); and the size the free
+reads (`DelSizeAt`). -/
+def DelFreeRead (rd : ByteReader) (a : Nat) (o : Obj) (k : Nat) : Prop :=
+  o.WF ∧ (k = 0 → DelHead rd a o) ∧ DelSizeAt rd a o
+
+/-- The link `get_next` decodes from a queued object (object.cpp:287-296:
+it loads the header word and clears its top two bytes): the low six
+bytes, the next object of the worklist or null. -/
 def LinkAt (rd : ByteReader) (a n : Nat) : Prop := BytesAt rd a (leBytes 6 n)
-
-/-- An encoded body holds the words the deletion loop reads. -/
-theorem BodyAt.delBody {rd : ByteReader} {a : Nat} {o : Obj} (h : BodyAt rd a o) :
-    DelBodyAt rd a o := by
-  obtain ⟨hd, b⟩ := o
-  cases b with
-  | ctor => exact h.1
-  | array => exact h
-  | sarray => exact h.2.1
-  | string => exact h.2.1
-  | closure => exact h.2.2
-  | sealed k _ _ => cases k <;> first | exact h | exact h.1 | exact h.elim
 
 theorem BytesAt.writesBelow {rd rd' : ByteReader} {p a n : Nat} {bs : List UInt8}
     (h : BytesAt rd p bs) (hw : WritesOnly rd rd' a n) (hp : a + n ≤ p) : BytesAt rd' p bs :=
   fun i hi => by rw [hw _ (.inr (by omega))]; exact h i hi
 
-/-- The body words the deletion loop reads are kept by a write of the
-header word's low six bytes. -/
-theorem DelBodyAt.link {rd rd' : ByteReader} {a : Nat} {o : Obj} (h : DelBodyAt rd a o)
-    (hw : WritesOnly rd rd' a 6) : DelBodyAt rd' a o := by
-  obtain ⟨hd, b⟩ := o
-  cases b with
-  | ctor => exact BytesAt.writesBelow h hw (by simp only [Layout.ctorObjsOff]; omega)
-  | array =>
-    exact ⟨h.1.writesBelow hw (by simp only [Layout.offSize]; omega),
-      h.2.1.writesBelow hw (by simp only [Layout.offCapacity]; omega),
-      h.2.2.writesBelow hw (by simp only [Layout.arrayDataOff]; omega)⟩
-  | sarray => exact BytesAt.writesBelow h hw (by simp only [Layout.offCapacity]; omega)
-  | string => exact BytesAt.writesBelow h hw (by simp only [Layout.offCapacity]; omega)
-  | closure =>
-    exact ⟨h.1.writesBelow hw (by simp only [Layout.offNumFixed]; omega),
-      h.2.writesBelow hw (by simp only [Layout.closureObjsOff]; omega)⟩
-  | sealed => exact BytesAt.writesBelow h hw (by omega)
+theorem BytesAt.prefix {rd : ByteReader} {a : Nat} {bs cs : List UInt8} (h : BytesAt rd a (bs ++ cs)) :
+    BytesAt rd a bs := fun i hi => by
+  have := h i (by simp; omega)
+  rw [this, List.getElem_append_left hi]
 
-/-- An encoded object's bytes are what the deletion loop reads of it. -/
-theorem ObjAt.delRead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
-    DelRead rd a o := by
-  refine ⟨h.2.1, fun i hi => ?_, h.2.2.2.delBody⟩
+theorem BytesAt.drop1 {rd : ByteReader} {a : Nat} {b : UInt8} {bs : List UInt8}
+    (h : BytesAt rd a (b :: bs)) : BytesAt rd (a + 1) bs := fun i hi => by
+  have := h (i + 1) (by simp; omega)
+  rw [show a + 1 + i = a + (i + 1) by omega, this]; rfl
+
+/-- The header's top two bytes, `m_other` and the tag, of an encoded header. -/
+theorem ObjAt.topBytes {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
+    BytesAt rd (a + Layout.offOther) [UInt8.ofNat o.1.other, UInt8.ofNat o.1.tag] := by
+  intro i hi
   have hi' : i < 2 := by simpa using hi
   obtain ⟨hlen, -, -, hO, hT⟩ := hdrBytes_offsets o.1
   have := h.2.2.1 (6 + i) (by rw [hlen]; simp only [Layout.hdrSize]; omega)
+  simp only [Layout.offOther]
   rw [← Nat.add_assoc] at this
   rw [this]
   match i, hi' with
@@ -2167,12 +2186,108 @@ theorem ObjAt.delRead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o)
     simp only [Layout.offTag, List.getElem?_eq_some_iff] at hT
     obtain ⟨_, e⟩ := hT; simp [e]
 
-/-- The worklist's link write (`set_next`, the low six bytes of the
-header word) keeps what the deletion loop reads of the object: its tag,
-`m_other` and body words. -/
-theorem DelRead.link {rd rd' : ByteReader} {a : Nat} {o : Obj} (h : DelRead rd a o)
-    (hw : WritesOnly rd rd' a 6) : DelRead rd' a o :=
-  ⟨h.1, h.2.1.writesBelow hw (by omega), h.2.2.link hw⟩
+theorem ObjAt.tagByte {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
+    BytesAt rd (a + Layout.offTag) [UInt8.ofNat o.1.tag] := by
+  have := h.topBytes.drop1
+  simpa [Layout.offOther, Layout.offTag] using this
+
+/-- An encoded object holds what `lean_del_core` reads on starting. -/
+theorem ObjAt.delHead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
+    DelHead rd a o := by
+  have ht := h.tagByte
+  have hb := h.2.2.2
+  obtain ⟨hd, b⟩ := o
+  cases b with
+  | ctor => exact h.topBytes
+  | array => exact ⟨ht, hb.1⟩
+  | closure => exact ⟨ht, hb.2.2.1⟩
+  | sarray => exact ht
+  | string => exact ht
+  | sealed => exact ht
+
+/-- An encoded object holds the size its free reads. -/
+theorem ObjAt.delSize {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
+    DelSizeAt rd a o := by
+  have hb := h.2.2.2
+  obtain ⟨hd, b⟩ := o
+  cases b with
+  | ctor => trivial
+  | array => exact hb.2.1
+  | sarray => exact ⟨BytesAt.prefix (bs := [_]) h.topBytes, hb.2.1⟩
+  | string => exact hb.2.1
+  | closure => exact hb.2.2.1
+  | sealed => trivial
+
+/-- A slot the deletion loop drops is one of the body's fields. -/
+theorem delSlots_mem {a : Nat} {b : ObjBody} {x w : Nat} (h : (x, w) ∈ delSlots a b) :
+    ∃ i, b.fields[i]? = some w ∧ x = slotBase a b + 8 * i := by
+  have key : ∀ (keep : Nat × Nat → Bool), (x, w) ∈ (b.fields.zipIdx.filter keep).map
+      (fun q => (slotBase a b + 8 * q.2, q.1)) →
+      ∃ i, b.fields[i]? = some w ∧ x = slotBase a b + 8 * i := fun keep hm => by
+    obtain ⟨⟨w', i⟩, hq, he⟩ := List.mem_map.mp hm
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨i, List.mem_zipIdx_iff_getElem?.mp (List.mem_filter.mp hq).1, rfl⟩
+  unfold delSlots at h
+  split at h <;> (dsimp only at h; first | exact key _ (List.mem_reverse.mp h) | exact key _ h)
+
+/-- An encoded body holds the words of the slots the deletion loop drops. -/
+theorem BodyAt.delSlot {rd : ByteReader} {a : Nat} {o : Obj} (h : BodyAt rd a o) {x w : Nat}
+    (hm : (x, w) ∈ delSlots a o.2) : WordAt rd x w := by
+  obtain ⟨i, hi, rfl⟩ := delSlots_mem hm
+  obtain ⟨hlt, rfl⟩ := List.getElem?_eq_some_iff.mp hi
+  have hws : WordsAt rd (slotBase a o.2) o.2.fields := by
+    obtain ⟨hd, b⟩ := o
+    cases b with
+    | ctor => exact h.1
+    | array => exact h.2.2
+    | closure => exact h.2.2.2
+    | sarray => simp [ObjBody.fields] at hlt
+    | string => simp [ObjBody.fields] at hlt
+    | sealed k _ _ => cases k <;> first | exact h | exact h.1 | exact h.elim
+  exact hws.get hlt
+
+/-- An encoded object is what the deletion loop reads of it, to drop
+its next reference. -/
+theorem ObjAt.delScanRead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) (k : Nat) :
+    DelScanRead rd a o k :=
+  ⟨h.2.1, fun _ => h.delHead, fun _ _ hk => h.2.2.2.delSlot (List.mem_of_getElem? hk)⟩
+
+/-- An encoded object is what the deletion loop reads of it, to free it. -/
+theorem ObjAt.delFreeRead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) (k : Nat) :
+    DelFreeRead rd a o k :=
+  ⟨h.2.1, fun _ => h.delHead, h.delSize⟩
+
+/-- The worklist's link write (`set_next`: it rewrites the header word
+keeping its top two bytes, so with a packable link only the low six
+bytes change) keeps what the free reads. -/
+theorem DelFreeRead.link {rd rd' : ByteReader} {a : Nat} {o : Obj} {k : Nat}
+    (h : DelFreeRead rd a o k) (hw : WritesOnly rd rd' a 6) : DelFreeRead rd' a o k := by
+  refine ⟨h.1, fun hk => ?_, ?_⟩
+  · have hh := h.2.1 hk
+    obtain ⟨hd, b⟩ := o
+    cases b with
+    | ctor => exact BytesAt.writesBelow hh hw (by simp only [Layout.offOther]; omega)
+    | array =>
+      exact ⟨hh.1.writesBelow hw (by simp only [Layout.offTag]; omega),
+        hh.2.writesBelow hw (by simp only [Layout.offSize]; omega)⟩
+    | closure =>
+      exact ⟨hh.1.writesBelow hw (by simp only [Layout.offTag]; omega),
+        hh.2.writesBelow hw (by simp only [Layout.offNumFixed]; omega)⟩
+    | sarray => exact BytesAt.writesBelow hh hw (by simp only [Layout.offTag]; omega)
+    | string => exact BytesAt.writesBelow hh hw (by simp only [Layout.offTag]; omega)
+    | sealed => exact BytesAt.writesBelow hh hw (by simp only [Layout.offTag]; omega)
+  · have hs := h.2.2
+    obtain ⟨hd, b⟩ := o
+    cases b with
+    | ctor => trivial
+    | array => exact BytesAt.writesBelow hs hw (by simp only [Layout.offCapacity]; omega)
+    | sarray =>
+      exact ⟨hs.1.writesBelow hw (by simp only [Layout.offOther]; omega),
+        hs.2.writesBelow hw (by simp only [Layout.offCapacity]; omega)⟩
+    | string => exact BytesAt.writesBelow hs hw (by simp only [Layout.offCapacity]; omega)
+    | closure => exact BytesAt.writesBelow hs hw (by simp only [Layout.offNumFixed]; omega)
+    | sealed => trivial
 
 /-- One step of another thread's deletion in progress (the loop of
 `lean_dec_ref_cold`, object.cpp:469-484, over `lean_del_core`), the
@@ -2193,22 +2308,24 @@ its add is `RelyRC.lean`'s, not this):
 - `scanLive`, `scanFinal`: the drop (`dec`, object.cpp:340-353) of the
   active object's next reference `w` (`delRefs`, in the loop's order),
   whose edge becomes `stale` (it stays in the object until it is
-  freed). The loop reads the active object's tag, `m_other` and slots
-  (`DelRead`) and `w`'s count. A drop that leaves `w` alive is
+  freed). The loop reads, on starting on the object, its tag and
+  bound, then each slot's word (`DelScanRead`), and `w`'s count. A drop that leaves `w` alive is
   `lean_dec_ref`'s (`DecRefLive`: only the count word written; at a
   sticky or frozen count nothing, a `skippedDrop` entry). A drop that
   exhausts `w` (a single-threaded 1, not written, or a multi-threaded
   `-1`, written 0; `decRef` none), its last reference, with no other
   held and every other entry about it `stale`, pushes `w` on the
-  worklist (`push_back`: `set_next` writes the low six bytes of its
-  header word, the old head or null, `LinkAt`, its tag and `m_other`
-  kept), and `w` joins the objects being deleted; it has no `stale`
-  slot either, and its address fits the link (`Packable`);
+  worklist (`push_back`: `set_next` rewrites its header word with the
+  old head or null in the low six bytes, `LinkAt`, keeping the top two,
+  its tag and `m_other`; the old head must fit, `Packable`; the new
+  head, `w`, is the loop's own pointer, and is not stored), and `w`
+  joins the objects being deleted; it has no `stale` slot either;
 - `free`: once the active object's references are all dropped, its
   free (`lean_free_small_object` or `lean_dealloc` by kind, object.cpp
   269-284: `FreeObject`, the block allocated with the size the free
-  derives from the body, `AllocBacked`), its `stale` entries going with
-  it; no object is active until the next pop;
+  derives from the body, `AllocBacked`; it reads the size,
+  `DelFreeRead`), its `stale` entries going with it; no object is
+  active until the next pop;
 - `pop`: `pop_back` (object.cpp:334-338) of the worklist's head, read
   through its link, as the active object, none of its references
   dropped;
@@ -2225,7 +2342,7 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       s'.dels = ⟨some (a, 0), []⟩ :: s.dels → DelStep A (single a) s s'
   | scanLive {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj} {rc' : Int} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
-      (delRefs o.2)[k]? = some w → DelRead s.rd a o → s.V.heap w = some ow →
+      (delRefs o.2)[k]? = some w → DelScanRead s.rd a o k → s.V.heap w = some ow →
       CountWordAt A s.V s.rd w → decRef ow.1.rc = some rc' →
       RcUpdate (fun _ => rc') w s.V s.rd s'.V s'.rd → s'.held = s.held → s'.D = s.D →
       s'.L = s.L ++ (if (rawCount ow.1.rc).isSome ∧ rc' = ow.1.rc then [.skippedDrop w] else []) ++
@@ -2233,16 +2350,17 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       s'.dels = s.dels.set i ⟨some (a, k + 1), r.todo⟩ → DelStep A (fun _ => 0) s s'
   | scanFinal {s s' : GState} {i a k w : Nat} {r : DelRun} {o ow : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
-      (delRefs o.2)[k]? = some w → DelRead s.rd a o → s.V.heap w = some ow →
+      (delRefs o.2)[k]? = some w → DelScanRead s.rd a o k → s.V.heap w = some ow →
       CountWordAt A s.V s.rd w → decRef ow.1.rc = none → s.held w = 0 →
       (∀ x ∈ s.L, x.target = w → x.src.isSome) → (∀ x, s.L.count (.stale w x) = 0) →
-      DelKind ow.2 → AllocBacked s.V w ow → Packable w → s'.V = s.V → WritesOnly s.rd s'.rd w 6 →
+      DelKind ow.2 → AllocBacked s.V w ow → Packable (r.todo.head?.getD 0) → s'.V = s.V →
+      WritesOnly s.rd s'.rd w 6 →
       LinkAt s'.rd w (r.todo.head?.getD 0) → s'.held = s.held → s'.D = w :: s.D →
       s'.L = s.L ++ [.stale a w] → s'.dels = s.dels.set i ⟨some (a, k + 1), w :: r.todo⟩ →
       DelStep A (fun _ => 0) s s'
   | free {s s' : GState} {i a k : Nat} {r : DelRun} {o : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
-      k = (delRefs o.2).length → DelRead s.rd a o → AllocBacked s.V a o →
+      k = (delRefs o.2).length → DelFreeRead s.rd a o k → AllocBacked s.V a o →
       FreeObject a s.V s.rd (.ok (s'.V, s'.rd)) → s'.held = s.held → s'.D = s.D.erase a →
       s'.L = s.L.filter (fun x => x.src ≠ some a) → s'.dels = s.dels.set i ⟨none, r.todo⟩ →
       DelStep A (fun _ => 0) s s'
@@ -2293,15 +2411,16 @@ exactly the deletions' nodes, each once; an active object is allocated
 and its `stale` entries are exactly the references the loop has dropped
 (the first `k` of `delRefs`); a queued object has none (the loop drops
 every slot of what it deletes); every node is of a kind the loop frees
-(`DelKind`); and every queued object's address fits a link
-(`Packable`: `get_next` reads 48 bits, object.cpp:287-296). -/
+(`DelKind`); and every queued object below the head, whose
+address is in a link, fits one (`Packable`: `get_next` keeps 48 bits,
+object.cpp:287-296; the head is the loop's own pointer). -/
 structure GState.DelShape (s : GState) : Prop where
   perm : s.D.Perm (s.dels.flatMap DelRun.nodes)
   active : ∀ r ∈ s.dels, ∀ a k, r.active = some (a, k) → ∃ o, s.V.heap a = some o ∧
     k ≤ (delRefs o.2).length ∧ ∀ x, s.L.count (.stale a x) = ((delRefs o.2).take k).count x
   queued : ∀ r ∈ s.dels, ∀ t ∈ r.todo, ∀ x, s.L.count (.stale t x) = 0
   kind : ∀ a ∈ s.D, ∀ o, s.V.heap a = some o → DelKind o.2
-  packed : ∀ r ∈ s.dels, ∀ t ∈ r.todo, Packable t
+  packed : ∀ r ∈ s.dels, ∀ t ∈ r.todo.tail, Packable t
 
 /-- No deletion in progress, nothing being deleted. -/
 theorem GState.DelShape.empty {s : GState} (hD : s.D = []) (hd : s.dels = []) : s.DelShape where
@@ -2722,9 +2841,14 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
     · intro r' hr' t ht
       rw [hdl] at hr'
       rcases mem_set_cases hr' with rfl | ⟨j, -, hj⟩
-      · rcases List.mem_cons.mp ht with rfl | ht
-        · exact hpw
-        · exact hsh.packed r hmem t ht
+      · have ht' : t ∈ r.todo := ht
+        cases hto : r.todo with
+        | nil => rw [hto] at ht'; cases ht'
+        | cons h tl =>
+          rw [hto] at ht' hpw
+          rcases List.mem_cons.mp ht' with rfl | ht'
+          · exact hpw
+          · exact hsh.packed r hmem t (by rw [hto]; exact ht')
       · exact hsh.packed r' (List.mem_of_getElem? hj) t ht
   | @free _ _ i a k r o hr ha ho hk _ _ hf hheld hD hL hdl =>
     have hLc : ∀ b x, b ≠ a → s'.L.count (.stale b x) = s.L.count (.stale b x) := fun b x hba => by
@@ -2793,7 +2917,7 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
     · intro r' hr' t' ht'
       rw [hdl] at hr'
       rcases mem_set_cases hr' with rfl | ⟨j, -, hj⟩
-      · exact hsh.packed r hmem t' (by rw [ht]; exact List.mem_cons_of_mem _ ht')
+      · exact hsh.packed r hmem t' (by rw [ht]; exact List.mem_of_mem_tail ht')
       · exact hsh.packed r' (List.mem_of_getElem? hj) t' ht'
   | @finish _ _ i hr hV _ _ hL hD hdl =>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩
@@ -3431,9 +3555,9 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   marked and its children not yet, is not represented, and comes with
   split marking in follow-up 4.
 - `owned`: no single-threaded object of `Q` is `Accessible` to the
-  other threads, nor `DelAccess`: one reached only from the deletion
-  list, which no step but a deletion's touches, is still not
-  protectable, since the deletion will drop it.
+  other threads, nor `DelAccess`: one reached from the deletion list
+  is not protectable, since the deletion will drop it (only a
+  deletion's step changes what is reached only from there).
 - `deletions`: the deletions in progress are in shape
   (`GState.DelShape`).
 Persistent objects of `Q` need nothing: no step changes them. -/

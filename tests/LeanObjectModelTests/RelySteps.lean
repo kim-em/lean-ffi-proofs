@@ -1323,7 +1323,7 @@ theorem upd₂ (rd : ByteReader) :
 
 theorem scan (rd : ByteReader) (hV : V₀.WF A rd) : DelStep A (fun _ => 0) (t₁ rd).g (t₂ rd).g :=
   .scanLive (i := 0) (a := 0x400) (k := 0) (w := 0x40) (o := P) (ow := box (-3)) (rc' := -2)
-    rfl rfl rfl (by decide) (hV.1.objAt rfl).delRead rfl (hV.countWordAt rfl) (by decide) (upd₂ rd)
+    rfl rfl rfl (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl) (by decide) (upd₂ rd)
     rfl rfl (show [InFlight.stale 0x400 0x40] = ([] ++ if (rawCount (box (-3)).1.rc).isSome ∧
       (-2 : Int) = (box (-3)).1.rc then [.skippedDrop 0x40] else []) ++ [.stale 0x400 0x40] by decide) rfl
 
@@ -1348,7 +1348,7 @@ theorem prim₃ {rd : ByteReader} (hV : V₀.WF A rd) :
     ((wf₂ hV).incCountApart 0x40) (by decide) (inc₃ rd)
 
 theorem free (rd : ByteReader) (hV : V₀.WF A rd) : DelStep A (fun _ => 0) (t₃ rd).g (t₄ rd).g :=
-  .free (i := 0) (a := 0x400) (k := 1) (o := P) rfl rfl rfl rfl ((wf₃ hV).1.objAt rfl).delRead
+  .free (i := 0) (a := 0x400) (k := 1) (o := P) rfl rfl rfl rfl (((wf₃ hV).1.objAt rfl).delFreeRead 1)
     ⟨16, List.mem_cons_self⟩ ⟨P, 16, rfl, List.mem_cons_self, rfl, fun _ _ => rfl⟩ rfl
     (show ([] : List Nat) = [0x400].erase 0x400 by decide)
     (show ([] : List InFlight) = L₃.filter (fun x => x.src ≠ some 0x400) by decide) rfl
@@ -1448,7 +1448,7 @@ reference to a constructor `P'` (at `0x400`) whose one field `C` (at
 deletion starts (`start`); the drop of the field exhausts `C`, which is
 pushed (`scanFinal`: its null link written over its header's low six
 bytes, `LinkAt`); `P'` is freed (`free`, its reads through the link
-write, `DelRead.link`'s frame); `C` is popped through its link (`pop`)
+write, `DelFreeRead.link`'s frame); `C` is popped through its link (`pop`)
 and freed (`free`); and the deletion ends (`finish`). Each is an
 `OtherStep` (`DelStep.otherStep`), and the run is a `GRun` from a state
 of the discipline, with nothing protected, to one with nothing
@@ -1531,14 +1531,14 @@ theorem start (rd : ByteReader) (hV : V.WF A rd) : DelStep A (single 0x400) (u�
 
 theorem push (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₁ rd).g (u₂ rd).g :=
   .scanFinal (i := 0) (a := 0x400) (k := 0) (w := 0x80) (o := P') (ow := C) rfl rfl rfl
-    (by decide) (hV.1.objAt rfl).delRead rfl (hV.countWordAt rfl) (by decide)
+    (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl) (by decide)
     (show held₁ 0x80 = 0 by decide) (fun _ h => by cases h) (fun _ => rfl)
     (fun _ _ => ⟨nofun, nofun⟩) ⟨8, List.mem_cons_of_mem _ List.mem_cons_self⟩
     (by unfold Packable; decide) rfl (setLink_writes rd) (setLink_at rd) rfl rfl rfl rfl
 
 theorem freeP (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₂ rd).g (u₃ rd).g :=
   .free (i := 0) (a := 0x400) (k := 1) (o := P') rfl rfl rfl rfl
-    ((hV.1.objAt rfl).frame fun x h1 _ => setLink_writes rd x (.inr (by omega))).delRead
+    (((hV.1.objAt rfl).frame fun x h1 _ => setLink_writes rd x (.inr (by omega))).delFreeRead 1)
     ⟨16, List.mem_cons_self⟩ ⟨P', 16, rfl, List.mem_cons_self, rfl, fun _ _ => rfl⟩ rfl
     (show [0x80] = [0x80, 0x400].erase 0x400 by decide)
     (show ([] : List InFlight) = [InFlight.stale 0x400 0x80].filter (fun x => x.src ≠ some 0x400)
@@ -1549,7 +1549,7 @@ theorem pop (rd : ByteReader) : DelStep A (fun _ => 0) (u₃ rd).g (u₄ rd).g :
 
 theorem freeC (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₄ rd).g (u₅ rd).g :=
   .free (i := 0) (a := 0x80) (k := 0) (o := C) rfl rfl rfl rfl
-    ((hV.1.objAt (show V.heap 0x80 = some C from rfl)).delRead.link (setLink_writes rd))
+    (((hV.1.objAt (show V.heap 0x80 = some C from rfl)).delFreeRead 0).link (setLink_writes rd))
     ⟨8, show (0x80, 8) ∈ V₁.blocks by decide⟩
     ⟨C, 8, rfl, show (0x80, 8) ∈ V₁.blocks by decide, rfl, fun _ _ => rfl⟩ rfl
     (show ([] : List Nat) = [0x80].erase 0x80 by decide) rfl rfl
@@ -1605,6 +1605,12 @@ example : ∃ rd, Discipline (fun _ => False) (fun _ => 0) (u₆ rd) ∧ (u₆ r
   obtain ⟨rd, hV⟩ := wf
   exact ⟨rd, ((run hV).call (discipline rd)).1, show V₂.heap 0x400 = none by decide,
     show V₂.heap 0x80 = none by decide, rfl, rfl⟩
+
+/-- A free reads only the size its free uses: `P'`'s free, its field
+dropped, holds with the field's slot unreadable (`lean_free_small_object`
+reads nothing, and the loop does not reread a dropped slot). -/
+example (rd : ByteReader) : DelFreeRead (fun x => if x = 0x408 then none else rd x) 0x400 P' 1 :=
+  ⟨by decide, fun h => absurd h (by decide), trivial⟩
 
 end PushPop
 
