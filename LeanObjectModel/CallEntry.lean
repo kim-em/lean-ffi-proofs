@@ -33,12 +33,18 @@ theorem CallInv.of_held {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd :
   have : held = held' := funext e
   subst this; exact h
 
+/-- A call that may read fewer globals keeps the invariant of one that
+may read more: a callee's declared globals among its caller's. -/
+theorem CallInv.restrictGlobals {F : CallFrame} {G G' : Nat → Prop} {s : CallState}
+    (hI : CallInv A F G s) (hsub : ∀ g, G' g → G g) : CallInv A F G' s :=
+  { hI with
+    globals := fun g h => hI.globals g (hsub g h)
+    storage := fun c hc => hI.storage c (hc.mono_roots fun _ hq => hq.imp_right (hsub _)) }
+
 /-- A call that reads no global keeps the invariant of one that may. -/
 theorem CallInv.no_globals {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s) :
     CallInv A F (fun _ => False) s :=
-  { hI with
-    globals := fun _ h => h.elim
-    storage := fun c hc => hI.storage c (hc.mono_roots fun _ hq => hq.imp_right False.elim) }
+  hI.restrictGlobals fun _ h => h.elim
 
 /-- Reachability from a union of roots is from one of them. -/
 theorem Reachable.or_roots {H : LeanHeap} {R R' : Nat → Prop} {c : Nat}
@@ -46,6 +52,20 @@ theorem Reachable.or_roots {H : LeanHeap} {R R' : Nat → Prop} {c : Nat}
   induction h with
   | root h => exact h.imp .root .root
   | edge _ ha hb ih => exact ih.imp (fun h => .edge h ha hb) (fun h => .edge h ha hb)
+
+/-- Back to the caller's globals: a state of a call with globals `G'`
+(fewer, say) is one of a call with the caller's `G`, when each of `G` is the
+frame's and what `G` reaches is in a drop's storage (both of which the
+callee keeps, `CallPost.keeps_dropStorage_of`). -/
+theorem CallInv.widenGlobals {F : CallFrame} {G G' : Nat → Prop} {s : CallState}
+    (hI : CallInv A F G' s) (hG : ∀ g, G g → 0 < F.ext g)
+    (hS : DropStorage s.view G) : CallInv A F G s :=
+  { hI with
+    globals := hG
+    storage := fun c hc => by
+      rcases Reachable.or_roots hc with h | h
+      · exact hI.storage c (h.mono_roots fun _ hq => .inl hq)
+      · exact hS c h }
 
 /-- References `e` the call holds move to its frame: the caller keeps
 them through the call. -/
@@ -203,6 +223,20 @@ theorem CallPost.keeps_dropStorage_of {E : RuntimeEnv A} {G : Nat → Prop} {P :
   obtain ⟨hab, hpk⟩ := hS c hback o ho hto
   exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
 
+/-- **A call with fewer globals returns to its caller's**: from the
+caller's entry state with globals `G`, a return of a callee whose
+globals `G'` are among them (a code's declared globals among the
+caller's) is the caller's state with the result's reference, under `G`
+again: the callee keeps the drop storage of what `G` reaches, the frame
+referring to each of `G`. -/
+theorem CallPost.entryOK_result_of {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
+    (hentry : EntryOK A F G args V rd) (hsub : ∀ g, G' g → G g)
+    (h : CallPost E G' P args V rd obs (.ok (r, V', rd'))) : EntryOK A F G [r] V' rd' := by
+  have hE' : EntryOK A F G' args V rd := hentry.restrictGlobals hsub
+  refine CallInv.widenGlobals (CallPost.entryOK_result hE' h) hentry.globals ?_
+  exact CallPost.keeps_dropStorage_of hentry.globals hE' h fun c hc =>
+    hentry.storage c (hc.mono_roots fun _ hq => .inr hq)
 
 /-! ## Allocation attempts (decision 45 B) -/
 

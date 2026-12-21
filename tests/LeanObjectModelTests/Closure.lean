@@ -31,7 +31,7 @@ theorem realizable_ofList {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) (
 representing `g : Nat → Nat` and a small `n`, in the saturated
 application's domain: the result represents `g n`, at any count of `f`. -/
 theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView}
-    {rd rd' : ByteReader} {f n r : Nat} {g : Nat → Nat} (hf : IsFun A S V.heap f g) (hn : SmallNat n)
+    {rd rd' : ByteReader} {f n r : Nat} {g : Nat → Nat} (hf : IsFun A S .none V.heap f g) (hn : SmallNat n)
     (hpre : ApplyPre A S ext own f [box n] V rd)
     (h : Apply1 S E f (box n) V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g n) r := by
   have hb : LeanRepr.boxed V.heap n (box n) := (IsNat.small hn).mpr rfl
@@ -66,9 +66,9 @@ def idClosure : LeanHeap :=
 /-- The identity code accepts every argument: it hands it back, which
 obeys the rules with no operation (`CallPost.returnArg`). -/
 theorem idSpec_accepts1 {α : Type} [LeanRepr α] {Cap : LeanHeap → Prop} :
-    idSpec.Accepts1 A (α := α) [] Cap := by
-  refine ⟨by simp, ?_⟩
-  intro _ aw V rd _ _ _ hw _ _
+    idSpec.Accepts1 A .none (α := α) [] Cap := by
+  refine ⟨by simp, fun _ h => h, ?_⟩
+  intro _ aw V rd _ _ _ hw _ _ _
   have hx : aw < addrSpace := hw aw (by simp)
   refine ⟨trivial, fun obs out hpost => ?_, ⟨⟨[], none⟩, .ok (aw, V, rd), rfl, rfl, rfl, rfl⟩,
     fun _ h => False.elim h, fun _ => ⟨⟨[], none⟩, aw, V, rd, rfl, rfl, rfl, rfl⟩⟩
@@ -81,10 +81,10 @@ theorem idSpec_accepts1 {α : Type} [LeanRepr α] {Cap : LeanHeap → Prop} :
 /-- `IsFun` is satisfiable: the closure represents `id : Nat → Nat`,
 with a spec that accepts every argument and returns, and no captures
 (the capture invariant `True`). -/
-example : IsFun A idSpecs idClosure 0x40 (id : Nat → Nat) := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl, rfl,
+example : IsFun A idSpecs .none idClosure 0x40 (id : Nat → Nat) := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl, rfl,
     by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, realizable_ofList (by decide) (by decide) _ _, ?_⟩
-  intro x aw V rd r V' rd' _ hx _ hpost
+  intro x aw V rd r V' rd' _ hx _ _ hpost
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   subst h1; exact hx
@@ -137,9 +137,9 @@ def sndClosure : LeanHeap :=
 represents `snd'`, with a spec that accepts every pair of arguments and
 returns. -/
 theorem snd_isFun2 :
-    @IsFun2 A (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, rfl, rfl, rfl,
-    by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ => ?_⟩,
+    @IsFun2 A (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs .none sndClosure 0x40 snd' := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl, rfl,
+    by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ h => h, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ _ => ?_⟩,
     realizable_ofList (by decide) (by decide) _ _, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
     have hax : aw = box 0 := hax
@@ -154,7 +154,7 @@ theorem snd_isFun2 :
       simp only [List.nil_append, List.cons.injEq, true_and, and_true] at h1
       subst h0 h1 h2 h3
       exact ⟨e ▸ CallPost.returnArg hl hx, Nat.le_refl 0⟩
-  intro x y aw bw V rd r V' rd' _ _ _ hby _ hpost
+  intro x y aw bw V rd r V' rd' _ _ _ hby _ _ hpost
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   rw [← h1.2]; exact hby
@@ -244,7 +244,7 @@ example (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat}
     (h : Apply1 sndSpecs E 0x100 (box n) ((sndView.addObj 0x100 sndPartial).freeObj 0x40)
       (writeBytes rd 0x100 sndPartial.encode) (.ok (r, V', rd'))) :
     r = box n := by
-  have hf := @applyUnder_correct A (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs E sndView _ rd _
+  have hf := @applyUnder_correct A .none (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs E sndView _ rd _
     0x40 (box 0) 0x100 snd' ⟨trivial⟩ snd_isFun2 trivial (scalarArg_erased _)
     (by unfold box addrSpace; decide) (fun hdr _ _ _ h => by cases h; exact ⟨by decide, .inr (by simp)⟩)
     (snd_under E hE rd)
@@ -256,7 +256,8 @@ example (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat}
       · have := Nat.log2_lt (n := n) (k := 63) (by omega) |>.mpr (by
           simp only [SmallNat, Layout.maxSmallNat] at hn; omega)
         omega
-    simp only [Layout.bigMaxBytes]; omega)) (scalarArg_small hn) (fun hdr fn ar fixed ho => ?_) h
+    simp only [Layout.bigMaxBytes]; omega)) (scalarArg_small hn) (fun hdr fn ar fixed ho => ?_)
+    (fun _ _ _ => trivial) h
   · exact (IsNat.small hn).mp this
   · obtain ⟨-, ho⟩ := sndAfter_heap ho
     simp only [sndPartial, fixArgsObj, Prod.mk.injEq] at ho
@@ -368,14 +369,14 @@ theorem emptyStr_accepts {V : AllocView} {rd : ByteReader} :
 the case #60's stopgap was for): the closure represents
 `fun () => ""`. Its spec obeys the rules, and every abort is a resource
 failure. -/
-theorem emptyStr_isFun : IsFun A emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, rfl, rfl,
-    rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ aw V rd _ _ hax _ _ _ => ?_⟩,
+theorem emptyStr_isFun : IsFun A emptyStrSpecs .none emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl,
+    rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ h => h, fun _ aw V rd _ _ hax _ _ _ _ => ?_⟩,
     realizable_ofList (by decide) (by decide) _ _, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     exact ⟨trivial, emptyStr_accepts⟩
-  intro _ aw V rd r V' rd' _ _ _ hpost
+  intro _ aw V rd r V' rd' _ _ _ _ hpost
   obtain ⟨_, -, hf, -, -, rfl, -⟩ := hpost
   obtain ⟨-, -, ⟨h0, h8, hlt⟩, -⟩ := hf
   exact emptyString_repr V ⟨h0, h8, by have := A.top_le; (try simp only [addrSpace] at *); omega⟩
@@ -437,34 +438,6 @@ theorem returnFixed_callPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPoli
       · simp [hq, Ne.symm hqc, Ne.symm hqs]; exact fun e => absurd e hqc
   exact ⟨hc, rfl, _, .refl _, rfl, rfl, e, rfl⟩
 
-/-- `IsFun` holds for a closure capturing a heap object: the closure
-represents `fun () => ""`, its code reading the string it captures,
-under the invariant that the capture represents `""`, which is local to
-the capture (`String`'s representation is) and holds now. -/
-theorem const_isFun : IsFun A constSpecs constHeap 0x80 (fun (_ : Unit) => "") := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, constCap, rfl, rfl, rfl,
-    by simp, fun H H' hsh hc => LeanRepr.Local.frame (fun a ha => hsh a ⟨0x40, by simp, ha⟩) hc,
-    ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, rfl, rfl⟩, ⟨by simp [addrSpace],
-      fun _ aw V rd _ _ hax hw _ _ => ?_⟩, const_realizable, ?_⟩
-  · have hax : aw = box 0 := hax
-    subst hax
-    have hc : 0x40 < addrSpace := hw 0x40 (by simp)
-    refine ⟨trivial, fun obs out hpost => ?_, ⟨⟨[], none⟩, .ok (0x40, V, rd), rfl, rfl, rfl, rfl⟩,
-      fun _ h => False.elim h, fun _ => ⟨⟨[], none⟩, 0x40, V, rd, rfl, rfl, rfl, rfl⟩⟩
-    match out, hpost with
-    | .ok (r, _, _), ⟨h0, h1, rfl, rfl⟩ =>
-      have hr : r = 0x40 := by
-        simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
-      subst hr h0
-      exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) hc V rd, Nat.le_refl 0⟩
-  intro _ aw V rd r V' rd' _ _ hcap hpost
-  obtain ⟨_, -, h1, rfl, -⟩ := hpost
-  have hr : r = 0x40 := by
-    simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
-  subst hr; exact hcap
-
-/-! ## The call entry, derived (decision 46 d) -/
-
 /-- `constHeap` as a caller's view: both objects allocator-backed with
 their extents. -/
 def constView : AllocView := ⟨constHeap, [], [(0x40, 33), (0x80, 32)]⟩
@@ -511,6 +484,35 @@ theorem const_entry : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [0x80, box
       · exact ⟨show (0x80, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40])) ∈
           constView.blocks by decide, by unfold Packable; decide⟩)
 
+/-- `IsFun` holds for a closure capturing a heap object: the closure
+represents `fun () => ""`, its code reading the string it captures,
+under the invariant that the capture represents `""`, which is local to
+the capture (`String`'s representation is) and holds now. -/
+theorem const_isFun : IsFun A constSpecs .none constHeap 0x80 (fun (_ : Unit) => "") := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, constCap,
+    ⟨_, _, _, _, const_entry, trivial, fun _ _ => rfl⟩, rfl, rfl, rfl,
+    by simp, fun H H' hsh hc => LeanRepr.Local.frame (fun a ha => hsh a ⟨0x40, by simp, ha⟩) hc,
+    ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, rfl, rfl⟩, ⟨by simp [addrSpace], fun _ h => h,
+      fun _ aw V rd _ _ hax hw _ _ _ => ?_⟩, const_realizable, ?_⟩
+  · have hax : aw = box 0 := hax
+    subst hax
+    have hc : 0x40 < addrSpace := hw 0x40 (by simp)
+    refine ⟨trivial, fun obs out hpost => ?_, ⟨⟨[], none⟩, .ok (0x40, V, rd), rfl, rfl, rfl, rfl⟩,
+      fun _ h => False.elim h, fun _ => ⟨⟨[], none⟩, 0x40, V, rd, rfl, rfl, rfl, rfl⟩⟩
+    match out, hpost with
+    | .ok (r, _, _), ⟨h0, h1, rfl, rfl⟩ =>
+      have hr : r = 0x40 := by
+        simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
+      subst hr h0
+      exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) hc V rd, Nat.le_refl 0⟩
+  intro _ aw V rd r V' rd' _ _ hcap _ hpost
+  obtain ⟨_, -, h1, rfl, -⟩ := hpost
+  have hr : r = 0x40 := by
+    simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
+  subst hr; exact hcap
+
+/-! ## The call entry, derived (decision 46 d) -/
+
 /-- `lean_apply_1` of the closure capturing a string, from the caller's
 entry state, at its count of 1: the release frees the closure and
 passes the string's reference to the code, and `apply1_callPost`
@@ -520,8 +522,175 @@ and it represents `""`. -/
 example (E : RuntimeEnv A) {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : Apply1 constSpecs E 0x80 (box 0) constView (readerOf constList) (.ok (r, V', rd'))) :
     LeanRepr.boxed V'.heap "" r ∧ V'.heap.Live r := by
-  obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, -, -, -, hE, hobs, hr⟩ :=
-    apply1_callPost (x := ()) const_isFun trivial rfl (by decide) const_entry h
+  obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, -, -, -, -, hE, hobs, hr⟩ :=
+    apply1_callPost (x := ()) const_isFun trivial rfl (by decide) const_entry trivial h
+  exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
+
+/-! ## A closure whose code reads a global -/
+
+/-- The state after a getter's explicit `retain` of the global at 0x40,
+by 1 (`lean_inc`: a tracked count one more, a persistent one
+unchanged). A getter whose compiled code elides the retain of a
+persistent global would need that persistence as a premise, which an
+environment's invariant, reading only shapes, cannot state; this one
+retains whatever the count. -/
+def getterView (V : AllocView) (o : Obj) : AllocView :=
+  { V with heap := V.heap.setRc 0x40 (incRefN o.1.rc 1) }
+
+/-- The code of a getter of the global at 0x40 (a declared global,
+`globals`): it ignores its `Unit` argument and returns the global,
+retained explicitly. -/
+def getterSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec args V rd obs
+    | .ok (r, V', rd') => args = [box 0] ∧ r = 0x40 ∧ ∃ o, V.heap 0x40 = some o ∧
+        V' = getterView V o ∧ rd' = writeBytes rd 0x40 (rcBytes (incRefN o.1.rc 1)) ∧
+        obs = ⟨[⟨V', rd', fun q => argRefs args q + if q = 0x40 then 1 else 0, []⟩], none⟩
+    | .abort => False
+  globals := (· = 0x40)
+
+def getterSpecs : CodeSpecs := fun fn => if fn = 0x6000 then some getterSpec else none
+
+/-- The caller's globals: the string at 0x40, which represents `""`. -/
+def getterEnv : GlobalEnv where
+  roots := (· = 0x40)
+  inv H := LeanRepr.boxed H "" 0x40
+  inv_local _ _ hsh h := LeanRepr.Local.frame (fun a ha => hsh a (ha.mono_roots fun _ hq => hq.1)) h
+
+/-- Every execution of the getter is a legal run asking for nothing: one
+`retain` of a declared global. -/
+theorem getter_legal (V : AllocView) (rd : ByteReader) : getterSpec.Legal A [box 0] V rd := by
+  intro obs out hx
+  cases out with
+  | abort => exact hx.elim
+  | ok res =>
+    obtain ⟨r, V', rd'⟩ := res
+    obtain ⟨-, rfl, o, ho, rfl, rfl, rfl⟩ := hx
+    have h0 : argRefs [box 0] = fun _ => 0 := by
+      funext q; simp only [argRefs]; split
+      · rfl
+      · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
+    refine ⟨⟨by unfold addrSpace; decide, rfl, _,
+      .step (.retain (a := 0x40) (n := 1) (.root (.inr rfl)) (by unfold addrSpace; decide)
+        ⟨o, ho, rfl, fun x hx => writeBytes_writesOnly rd 0x40 _ x (by simpa [rcBytes] using hx),
+          writeBytes_bytesAt _ _ _⟩) (.refl _), rfl, rfl, ?_, rfl⟩, ?_⟩
+    · funext q
+      simp only [h0, resultRefs]
+      by_cases hq : q = 0x40
+      · subst hq; simp [IsScalar]
+      · simp [hq]
+    · simp [CallObs.demand, CallObs.requests, CallState.grants, CallState.grant, CallState.entry]
+
+/-- The getter's closure (no captures) at 0x80, beside the persistent
+global it reads. -/
+def getterList : List (Nat × Obj) :=
+  [(0x40, strObj 0), (0x80, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x6000 1 []))]
+
+/-- The getter's closure and its global as a caller's view. -/
+def getterVw : AllocView := ⟨.ofList getterList, [], [(0x40, 33), (0x80, 24)]⟩
+
+theorem getterVw_heap {c : Nat} {o : Obj} (h : getterVw.heap c = some o) :
+    (c = 0x40 ∧ o = strObj 0) ∨
+      (c = 0x80 ∧ o = (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x6000 1 [])) := by
+  simp only [getterVw, getterList, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+theorem getterVw_wf : getterVw.WF A (readerOf getterList) := by
+  have hok : HeapListOK A getterList := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [getterVw, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases getterVw_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · decide
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases getterVw_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · decide
+    · exact absurd rfl hne
+
+/-- The caller's entry state on the closure and `lean_box(0)`, with the
+global's variable holding a reference from outside. -/
+theorem getter_entry : EntryOK A ⟨fun q => if q = 0x40 then 1 else 0, []⟩ getterEnv.roots
+    [0x80, box 0] getterVw (readerOf getterList) :=
+  entryOK_of getterVw_wf
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := getterList) (by decide)) (by decide))
+    (fun a ha hs => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · simp [getterVw, getterList, LeanHeap.Live, LeanHeap.ofList]
+      · exact absurd (box_isScalar 0) hs)
+    (fun q hq => by
+      by_cases h : q = 0x40
+      · subst h; simp [getterVw, getterList, LeanHeap.Live, LeanHeap.ofList]
+      · simp [h] at hq)
+    (fun g hg => by subst hg; decide) (fun _ h => nomatch h)
+    (fun c _ o ho _ => by
+      rcases getterVw_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact ⟨show (0x40, (strObj 0).extent) ∈ getterVw.blocks by decide, by unfold Packable; decide⟩
+      · exact ⟨show (0x80, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x6000 1 [])) ∈
+          getterVw.blocks by decide, by unfold Packable; decide⟩)
+
+/-- **`IsFun` of code that reads a global**: the closure represents
+`fun () => ""` under the caller's globals `getterEnv`, which declare the
+string at 0x40 and say it represents `""`; the code's spec reads that
+global (`globals`), which the environment covers, and its result is
+`""` because the environment's invariant says so (`Computes1`). -/
+theorem getter_isFun : IsFun A getterSpecs getterEnv (.ofList getterList) 0x80 (fun (_ : Unit) => "") := by
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x6000, [], getterSpec, fun _ => True,
+    ⟨_, _, _, _, getter_entry, show LeanRepr.boxed getterVw.heap "" 0x40 by decide,
+      fun _ ⟨_, hc, _⟩ => nomatch hc⟩, rfl, rfl,
+    rfl, by simp, fun _ _ _ h => h, trivial,
+    ⟨by simp, fun _ h => h, fun _ aw V rd _ _ hax _ _ hΓ _ => ?_⟩,
+    realizable_ofList (by decide) (by decide) _ _, ?_⟩
+  · have hax : aw = box 0 := hax
+    subst hax
+    obtain ⟨-, hdr, n, ho, -⟩ := id hΓ
+    have hex : ∀ V rd, (V.heap 0x40).isSome → ∃ obs r V' rd',
+        getterSpec.Exec ([] ++ [box 0]) V rd obs (.ok (r, V', rd')) := fun V rd hs => by
+      obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hs
+      exact ⟨_, _, _, _, rfl, rfl, o, ho, rfl, rfl, rfl⟩
+    have hs : (V.heap 0x40).isSome := by simp [ho]
+    refine ⟨trivial, getter_legal V rd, ?_, fun _ h => False.elim h, fun _ => hex V rd hs⟩
+    obtain ⟨obs, r, V', rd', h⟩ := hex V rd hs
+    exact ⟨obs, _, h⟩
+  intro _ aw V rd r V' rd' _ _ _ hΓ hpost
+  obtain ⟨_, -, rfl, o, -, rfl, -⟩ := hpost
+  exact LeanRepr.Local.frame (fun a _ => setRc_sameShape V.heap 0x40 _ a) hΓ
+
+/-- But not under a caller with no globals: a code's declared globals
+must be among its caller's (`Accepts1`), so a spec cannot narrow its
+entry states by declaring a global the caller does not have. -/
+theorem getter_not_isFun_none (g : Unit → String) :
+    ¬ IsFun A getterSpecs .none (.ofList getterList) 0x80 g := by
+  rintro ⟨-, hdr, fn, fixed, spec, Cap, -, ho, -, hs, -, -, -, hacc, -⟩
+  have ho' : LeanHeap.ofList getterList 0x80 =
+      some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x6000 1 []) := by decide
+  rw [ho'] at ho
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
+  obtain ⟨-, rfl, -, -⟩ := ho
+  have hsp : spec = getterSpec := by
+    simp only [getterSpecs] at hs
+    split at hs
+    · cases hs; rfl
+    · cases hs
+  subst hsp
+  exact hacc.2.1 0x40 rfl
+
+/-- So `lean_apply_1` of the getter's closure, from the caller's entry
+state with its globals and their invariant, returns a legal run's
+result, live, representing `""` (`apply1_callPost`). -/
+example (E : RuntimeEnv A) {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : Apply1 getterSpecs E 0x80 (box 0) getterVw (readerOf getterList) (.ok (r, V', rd'))) :
+    LeanRepr.boxed V'.heap "" r ∧ V'.heap.Live r := by
+  obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, -, -, -, -, hE, hobs, hr⟩ :=
+    apply1_callPost (x := ()) getter_isFun trivial rfl (by decide) getter_entry
+      (show LeanRepr.boxed getterVw.heap "" 0x40 by decide) h
   exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
 
 /-! ## Closures a binding can call (decision 46 d) -/
@@ -530,11 +699,11 @@ example (E : RuntimeEnv A) {r : Nat} {V' : AllocView} {rd' : ByteReader}
 the caller's entry state on the closure and `lean_box(0)`
 (`const_entry`), its release frees the exclusive closure, which leaves
 the code's entry with the string alone. -/
-theorem const_callable : CallableOn A constSpecs constHeap 0x80 (fun _ : Unit => True) := by
+theorem const_callable : CallableOn A constSpecs .none constHeap 0x80 (fun _ : Unit => True) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, fun _ _ _ =>
     ⟨0, by intros; exact Nat.le_refl 0, box 0, constView, readerOf constList,
-      ⟨fun _ => 0, []⟩, fun _ => False, constView.freeObj 0x80, readerOf constList, rfl,
-      fun _ _ => rfl, by decide, rfl, const_entry, ?_, rfl, .inl rfl⟩⟩
+      ⟨fun _ => 0, []⟩, constView.freeObj 0x80, readerOf constList, rfl,
+      fun _ _ => rfl, by decide, rfl, const_entry, trivial, ?_, rfl, .inl rfl⟩⟩
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], rfl, ?_⟩
   rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
   exact ⟨_, 32, rfl, by decide, rfl, fun _ _ => rfl⟩
@@ -581,12 +750,12 @@ theorem snd_entry (n : Nat) :
 arguments are tagged scalars; from the caller's entry state on the
 closure and them, the release frees the exclusive closure. -/
 theorem snd_callable2 :
-    @CallableOn2 A (PLift True) Nat (LeanRepr.erased _) _ sndSpecs sndClosure 0x40
+    @CallableOn2 A (PLift True) Nat (LeanRepr.erased _) _ sndSpecs .none sndClosure 0x40
       (fun _ n => SmallNat n) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, fun _ n _ _ hn =>
     ⟨0, by intros; exact Nat.le_refl 0, box 0, box n, sndView, readerOf sndList,
-      ⟨fun _ => 0, []⟩, fun _ => False, sndView.freeObj 0x40, readerOf sndList, rfl,
-      ?_, box_lt _, box_lt _, rfl, (IsNat.small hn).mpr rfl, snd_entry n, ?_, rfl,
+      ⟨fun _ => 0, []⟩, sndView.freeObj 0x40, readerOf sndList, rfl,
+      ?_, box_lt _, box_lt _, rfl, (IsNat.small hn).mpr rfl, snd_entry n, trivial, ?_, rfl,
       (IsNat.small hn).mpr rfl, .inl rfl⟩⟩
   · rintro a ⟨c, hc, -⟩; simp at hc
   · refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [], rfl, ?_⟩
@@ -629,7 +798,7 @@ holds it. So no
 caller state's release reaches a callee entry with room for the bound,
 and a binding cannot claim `CallableOn`: room is judged where the
 application reaches. -/
-theorem persistent_gap_not_callable : ¬ CallableOn A wideSpecs wideHeap 0x40 (fun _ : Unit => True) := by
+theorem persistent_gap_not_callable : ¬ CallableOn A wideSpecs .none wideHeap 0x40 (fun _ : Unit => True) := by
   rintro ⟨hdr, fn, fixed, spec, ho, hs, hent⟩
   have ho' : wideHeap 0x40 = some wideClosure := by decide
   rw [ho'] at ho
@@ -641,11 +810,12 @@ theorem persistent_gap_not_callable : ¬ CallableOn A wideSpecs wideHeap 0x40 (f
     · cases hs; rfl
     · cases hs
   subst hsp
-  obtain ⟨B, hB, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, haw, hax₀, hentry, hrel, hax, hroom⟩ := hent () trivial trivial
+  obtain ⟨B, hB, aw, V, rd, F, V₁, rd₁, hwv, hsh, haw, hax₀, hentry, hΓ, hrel, hax, hroom⟩ :=
+    hent () trivial trivial
   obtain ⟨hE₁, hcsh⟩ := ReleaseClosure.captures_shape (by decide) ho' hwv hsh hentry hrel
   have hw : ∀ c ∈ ([] : List Nat) ++ [aw], c < addrSpace := fun c hc => by
     simp only [List.nil_append, List.mem_singleton] at hc; subst hc; exact haw
-  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V rd F G V₁ rd₁ hwv hsh haw hax₀ hentry hrel
+  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V rd F V₁ rd₁ hwv hsh haw hax₀ hentry hΓ hrel
   -- the release leaves the persistent closure in place
   have hV : V.heap 0x40 = some wideClosure := hwv.trans ho'
   have h1 : V₁.heap 0x40 ≠ none := by
@@ -717,6 +887,21 @@ theorem big_no_string {V : AllocView} {rd : ByteReader} (hV : V.WF A rd)
   simp only [Obj.extent, Layout.stringDataOff] at hdis hend
   omega
 
+/-- A caller holding nothing, beside the persistent capture and closure:
+an entry state of a call on no arguments, at which the capture has its
+shape. -/
+theorem big_entry : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [] ⟨.ofList bigList, [], []⟩
+    (readerOf bigList) :=
+  entryOK_of ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h),
+      List.nodup_nil, (fun _ h => nomatch h), HeapListOK.readerOf_within (by decide)⟩
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := bigList) (by decide)) (by decide))
+    (fun _ h => nomatch h) (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c hc => by
+      exfalso
+      induction hc with
+      | root h => simp [argRefs] at h
+      | edge _ _ _ ih => exact ih)
+
 /-- The closure is an `IsFun` of every `String → String`, with a code
 that has no outcome: its captures are realizable alone, and its capture
 invariant (the capture's shape) admits no entry state with a `String`
@@ -724,19 +909,19 @@ argument, so `Accepts1` and `Computes1` hold vacuously. This is the
 case decision 46 c's realizability of the captures alone let through
 with `Accepts1` vacuous; decision 46 d leaves `IsFun` shape-local and
 puts the obligation on the binding (`CallableOn`, below). -/
-theorem big_isFun (g : String → String) : IsFun A emptySpecs (.ofList bigList) bigAddr g := by
+theorem big_isFun (g : String → String) : IsFun A emptySpecs .none (.ofList bigList) bigAddr g := by
   refine ⟨by decide, ⟨0, 0, 0, Layout.tagClosure⟩, 0x5000, [8], emptySpec,
     fun H => ∀ a, (∃ c ∈ [8], Footprint (.ofList bigList) c a) → SameShape (.ofList bigList) H a,
-    by decide, rfl, rfl, by decide, CapturesLocal.shapes _ _, fun _ _ => rfl,
-    ⟨by decide, fun x aw V rd F _ hax _ hcap hentry => ?_⟩,
-    realizable_ofList (by decide) (by decide) _ _, fun _ _ _ _ _ _ _ _ _ _ ⟨_, h⟩ => False.elim h⟩
+    ⟨_, _, _, _, big_entry, trivial, fun _ _ => rfl⟩, by decide, rfl, rfl, by decide, CapturesLocal.shapes _ _, fun _ _ => rfl,
+    ⟨by decide, fun _ h => h, fun x aw V rd F _ hax _ hcap _ hentry => ?_⟩,
+    realizable_ofList (by decide) (by decide) _ _, fun _ _ _ _ _ _ _ _ _ _ _ ⟨_, h⟩ => False.elim h⟩
   exact (big_no_string hentry.wf (hcap 8 ⟨8, by simp, Footprint.root (by decide)⟩) hax).elim
 
 /-- But a binding cannot promise to call it on a `String`: there is no
 entry state for any (`CallableOn` fails). -/
-theorem big_not_callable : ¬ CallableOn A emptySpecs (.ofList bigList) bigAddr (fun _ : String => True) := by
+theorem big_not_callable : ¬ CallableOn A emptySpecs .none (.ofList bigList) bigAddr (fun _ : String => True) := by
   rintro ⟨hdr, fn, fixed, spec, ho, -, hent⟩
-  obtain ⟨-, -, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, -, -, hentry, hrel, hax, -⟩ := hent "" empty_dom trivial
+  obtain ⟨-, -, aw, V, rd, F, V₁, rd₁, hwv, hsh, -, -, hentry, -, hrel, hax, -⟩ := hent "" empty_dom trivial
   have ho' : LeanHeap.ofList bigList bigAddr = some bigClosure := by decide
   rw [ho'] at ho
   simp only [bigClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
@@ -748,7 +933,7 @@ theorem big_not_callable : ¬ CallableOn A emptySpecs (.ofList bigList) bigAddr 
 argument: at a binding, `Accepts1` is not vacuous
 (`IsFun.accepts_of_callable`). -/
 theorem emptySpec_not_callable {H : LeanHeap} {w : Nat} {g : String → String}
-    (hf : IsFun A emptySpecs H w g) : ¬ CallableOn A emptySpecs H w (fun _ : String => True) := by
+    (hf : IsFun A emptySpecs .none H w g) : ¬ CallableOn A emptySpecs .none H w (fun _ : String => True) := by
   intro hc
   obtain ⟨_, fn, _, spec, _, _, _, _, hs, _, _, _, hprog⟩ :=
     hf.accepts_of_callable hc (x := "") empty_dom trivial

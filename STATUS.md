@@ -426,8 +426,17 @@ and its exit are on main.
       proved); an application through `lean_apply_*` also releases the
       closure, which is not yet projected onto the rules. A drop is restricted to
       references reaching no task with a tracked count (`TaskFree`), not
-      the call's whole reach. `IsFun`'s code reads no global yet (a
-      spec declaring its own could erase its domain). `IsFun`'s `Accepts1` is stated on the rules
+      the call's whole reach. `IsFun`'s code may read globals: the spec
+      declares them (`CodeSpec.globals`, none by default), `IsFun`
+      takes the caller's global environment (`GlobalEnv`: the globals'
+      objects and an invariant on what they reach, which every step
+      keeps, `CallPost.globalsInv`, realizable,
+      `GlobalEnv.Realizable`), `Accepts1` and `Computes1` assume that
+      invariant at the code's entry, which the caller establishes in its
+      own entry state, and `Accepts1` asks the declared globals to be
+      among its roots, so a spec cannot narrow its entry states by
+      declaring a global no caller has (`getter_isFun`,
+      `getter_not_isFun_none`). `IsFun`'s `Accepts1` is stated on the rules
       (`CodeSpec.Legal`, `CodeSpec.Progress`, over the spec's
       executions, decision 45: each execution a legal run within the
       spec's relocation-invariant resource bound, `CodeSpec.bound`,
@@ -473,7 +482,10 @@ and its exit are on main.
       entry through the release at any count (`ReleaseClosure.entryOK`;
       an `ApplyPre` state is such an entry state, `ApplyPre.entryOK`, so
       `apply1_correct` holds at any count of the closure, multi-threaded
-      included, with no count premise), and in the
+      included, with no count premise, for an `IsFun` under no globals;
+      a closure reading globals is applied by `apply1_callPost`, from an
+      entry state holding the environment's globals and a separate proof
+      of its invariant), and in the
       geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code
