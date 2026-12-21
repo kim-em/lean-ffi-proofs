@@ -407,4 +407,343 @@ theorem Apply.wf {S : CodeSpecs} {E : RuntimeEnv A} {F : CallFrame} {G : Nat →
     (h : Apply S E f args V rd (.ok (r, V', rd'))) : V'.WF A rd' :=
   (Apply.entryOK hS hpk hI h).wf
 
+/-! ## Forcing a thunk -/
+
+/-- `DropStorage` survives replacing the body of the object at `a`, with
+its header kept, when the new body's references are reachable from the
+roots and its allocator backing follows from the old one's. -/
+theorem DropStorage.setBody {V : AllocView} {R : Nat → Prop} {a : Nat} {hdr : ObjHdr} {b b' : ObjBody}
+    (hS : DropStorage V R) (ha : V.heap a = some (hdr, b))
+    (hab : AllocBacked V a (hdr, b) → AllocBacked V a (hdr, b'))
+    (hb' : ∀ q ∈ b'.refs, Reachable V.heap R q) :
+    DropStorage { V with heap := V.heap.set a (hdr, b') } R := by
+  have hH' : ∀ c, V.heap.set a (hdr, b') c = if c = a then some (hdr, b') else V.heap c := fun _ => rfl
+  intro c hc o' ho' ht
+  have hr : Reachable V.heap R c := by
+    refine hc.lift (fun q hq => .root hq) fun a' o b'' ha' hb'' hp => ?_
+    dsimp only at ha'
+    rw [hH'] at ha'
+    split at ha'
+    · cases ha'; exact hb' b'' hb''
+    · exact .edge hp ha' hb''
+  dsimp only at ho'
+  rw [hH'] at ho'
+  split at ho'
+  · rename_i hca
+    subst hca; cases ho'
+    obtain ⟨h1, h2⟩ := hS c hr _ ha ht
+    exact ⟨hab h1, h2⟩
+  · exact hS c hr o' ho' ht
+
+/-- An in-place change of the body of the object at `a`, at any count,
+its header and extent kept, when the new view is consistent: the call's
+tokens pay for the new body's references beyond the old body's, and the
+old body's references the new one drops come back to the call as
+tokens. What the old body reached is asked to be in a drop's domain
+(`hst`), since its references may become the call's. -/
+theorem CallInv.replaceBody {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {held : Nat → Nat} {raw resv : List (Nat × Nat)} {a : Nat} {hdr : ObjHdr} {b b' : ObjBody}
+    (hI : CallInv A F G ⟨V, rd, held, raw, resv⟩) (ha : V.heap a = some (hdr, b))
+    (hwf : ({ V with heap := V.heap.set a (hdr, b') } : AllocView).WF A rd')
+    (hab : AllocBacked V a (hdr, b) → AllocBacked V a (hdr, b'))
+    (hle : ∀ q, b'.refs.count q ≤ held q + b.refs.count q)
+    (hst : DropStorage V (· ∈ b.refs)) :
+    CallInv A F G ⟨{ V with heap := V.heap.set a (hdr, b') }, rd',
+      fun q => held q + b.refs.count q - b'.refs.count q, raw, resv⟩ := by
+  have hH' : ∀ c, V.heap.set a (hdr, b') c = if c = a then some (hdr, b') else V.heap c := fun _ => rfl
+  have hlive' : ∀ c, V.heap.Live c → (V.heap.set a (hdr, b')).Live c := fun c hc => by
+    by_cases hca : c = a
+    · subst hca; simp [LeanHeap.Live, hH']
+    · simpa [LeanHeap.Live, hH', hca] using hc
+  have hcl := hI.wf.1.2.1
+  refine ⟨hwf, ?_, fun q hq => hlive' q ?_, fun q hq => hlive' q (hI.ext_live q hq), hI.globals,
+    hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_, hI.resv_nodup, hI.resv_pending,
+    hI.resv_raw, hI.reserved_resv⟩
+  · obtain ⟨S, hS, hb⟩ := hI.sound
+    have haS : a ∈ S := hS.2 a (by simp [ha])
+    have hS' : Support (V.heap.set a (hdr, b')) S := ⟨hS.1, fun c hc => by
+      by_cases hca : c = a
+      · subst hca; exact haS
+      · exact hS.2 c (by simpa [hH', hca] using hc)⟩
+    have hedge : ∀ x, edgesFrom (V.heap.set a (hdr, b')) S x + b.refs.count x =
+        edgesFrom V.heap S x + b'.refs.count x := fun x => by
+      have := edgesFrom_update (H := V.heap) (H' := V.heap.set a (hdr, b')) (x := x) hS.1 haS
+        fun c hca => by simp [hH', hca]
+      simpa [ha, hH'] using this
+    refine ⟨S, hS', fun c oc n hc hn => ?_⟩
+    have hec := hedge c
+    have hlec := hle c
+    obtain ⟨oc₀, hc0, hh⟩ : ∃ oc₀, V.heap c = some oc₀ ∧ oc₀.1 = oc.1 := by
+      dsimp only at hc
+      rw [hH'] at hc
+      split at hc
+      · rename_i hca; subst hca; cases hc; exact ⟨_, ha, rfl⟩
+      · exact ⟨oc, hc, rfl⟩
+    have h2 := hb c oc₀ n hc0 (by rw [hh]; exact hn)
+    dsimp only at h2 ⊢
+    omega
+  · dsimp only at hq
+    by_cases h0 : 0 < held q
+    · exact hI.held_live q h0
+    · exact hcl a _ ha q (List.count_pos_iff.mp (show 0 < b.refs.count q by omega))
+  · have hst₀ : DropStorage V (fun q => (0 < held q ∨ G q) ∨ q ∈ b.refs) := fun c hc =>
+      hc.or_roots.elim (hI.storage c) (hst c)
+    have hS' := hst₀.setBody ha hab fun q hq => by
+      have h1 := List.count_pos_iff.mpr hq
+      have h2 := hle q
+      by_cases h0 : 0 < held q
+      · exact .root (.inl (.inl h0))
+      · exact .root (.inr (List.count_pos_iff.mp (by omega)))
+    refine fun c hc => hS' c (hc.mono_roots fun q hq => ?_)
+    rcases hq with hq | hq
+    · dsimp only at hq
+      by_cases h0 : 0 < held q
+      · exact .inl (.inl h0)
+      · exact .inr (List.count_pos_iff.mp (by omega))
+    · exact .inl (.inr hq)
+
+/-- `lean_inc_ref_n(a, n)` keeps the invariant for an object the call
+cannot read (`CallStep.inv_retain` asks that it can) when what it
+reaches is in a drop's domain: the call gains the references. -/
+theorem CallInv.incRefN_of {F : CallFrame} {G : Nat → Prop} {s : CallState} {a n : Nat} {V' : AllocView}
+    {rd' : ByteReader} (hI : CallInv A F G s) (hS : DropStorage s.view (· = a))
+    (h : IncRefN a n s.view s.bytes (.ok (V', rd'))) :
+    CallInv A F G ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw, s.resv⟩ := by
+  have hwf := hI.wf.incRefN h
+  have hB := (IncRefN.rcBalanced hI.wf h).1
+  have hS' := RCSoundMT.of_rcBalanced hI.sound hB fun x => Nat.zero_le _
+  obtain ⟨oa, ha, rfl, -, -⟩ := h
+  have hlive : ∀ c, (s.view.heap.setRc a (incRefN oa.1.rc n)).Live c ↔ s.view.heap.Live c :=
+    fun c => setRc_live
+  refine ⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => (hlive q).mpr (hI.ext_live q hq),
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_, hI.resv_nodup,
+    hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩
+  · have : s.view.heap x ≠ none := by
+      have := (hlive x).mp hx; simp only [LeanHeap.Live] at this
+      intro h0; rw [h0] at this; cases this
+    simp only [this, ite_false]; omega
+  · simp only at hq
+    refine (hlive q).mpr ?_
+    by_cases hqa : q = a
+    · subst hqa; simp [LeanHeap.Live, ha]
+    · simp only [hqa, ite_false, Nat.add_zero] at hq; exact hI.held_live q hq
+  · have hS₀ : DropStorage s.view (fun q => (0 < s.held q ∨ G q) ∨ q = a) := fun c hc =>
+      hc.or_roots.elim (hI.storage c) (hS c)
+    refine hS₀.transfer (Q := fun _ => False) (fun c hc => .inl ?_) (fun _ _ h => h.elim)
+      (fun c o' ho' ht _ _ => ?_) fun c n' _ _ hn => hn
+    · refine hc.lift (fun c hc => ?_) fun a' o' b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hca : c = a
+          · exact .root (.inr hca)
+          · simp only [hca, ite_false, Nat.add_zero] at hc; exact .root (.inl (.inl hc))
+        · exact .root (.inl (.inr hc))
+      · obtain ⟨o₀, h0, hb0, -, -⟩ := setRc_some ha'
+        exact .edge hp h0 (hb0 ▸ hb)
+    · obtain ⟨o₀, h0, hb0, he0, hne⟩ := setRc_some ho'
+      refine ⟨o₀, h0, ?_, hb0, he0⟩
+      by_cases hca : c = a
+      · subst hca
+        rw [ha] at h0; cases h0
+        simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+        subst ho'
+        obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+        obtain ⟨m₀, hm₀, -⟩ := (incRefN_countStep (Obj.rcRange (hI.wf.1.1 c oa ha).2.1) n).logical
+          (n' := m) hm
+        simp [hm₀]
+      · rw [hne hca] at ht; exact ht
+
+/-- Storing a forced thunk's value (`m_value`, offset 8) in a thunk with
+both slots null keeps the view consistent, when the value is a word
+and, unless a tagged scalar or null, an object of the view. -/
+theorem AllocView.WF.setThunkValue {V : AllocView} {rd rd' : ByteReader} {t : Nat} {hdr : ObjHdr}
+    {size r : Nat} (hV : V.WF A rd) (ht : V.heap t = some (hdr, .sealed .thunk size [0, 0]))
+    (hw : WritesOnly rd rd' (t + 8) 8) (hv : WordAt rd' (t + 8) r) (hr : r < addrSpace)
+    (hlive : ¬ IsScalar r → r ≠ 0 → V.heap.Live r) :
+    (V.setThunk t hdr size r 0).WF A rd' := by
+  obtain ⟨haddr, hwf, hhdr, hbody⟩ := hV.1.objAt ht
+  have hsz : size = 24 := hwf.2.2.2.2.2.2.2.2.1
+  subst hsz
+  have hag : Agree rd rd' t 8 := fun x _ hx => hw x (.inl (by omega))
+  have hag2 : Agree rd rd' (t + 16) 8 := fun x hx _ => hw x (.inr (by omega))
+  have hwo : WritesOnly rd rd' t (Obj.extent (hdr, .sealed .thunk 24 [0, 0])) := fun x hx =>
+    hw x (by simp only [Obj.extent] at hx; omega)
+  refine hV.replace ht rfl hwo ⟨haddr, ?_, ?_, ?_⟩ (fun q hq => ?_)
+  · obtain ⟨h1, h2, h3, h4, h5, -, h7⟩ := hwf
+    refine ⟨h1, h2, h3, h4, h5, fun w hw' => ?_, h7⟩
+    simp only [ObjBody.fields, List.mem_cons, List.not_mem_nil, or_false] at hw'
+    rcases hw' with rfl | rfl
+    · exact hr
+    · simp [addrSpace]
+  · exact BytesAt.frame hag (Nat.le_refl _) (by simp [hdrBytes_length]) hhdr
+  · have hb : WordsAt rd (t + 8) [0, 0] := hbody
+    simp only [BodyAt, WordsAt, wordBytes, List.flatMap_cons, List.flatMap_nil, List.append_nil] at hb ⊢
+    rw [BytesAt.append] at hb ⊢
+    have e1 : t + 8 + (leBytes 8 r).length = t + 16 := by simp
+    have e0 : t + 8 + (leBytes 8 0).length = t + 16 := by simp
+    rw [e0] at hb; rw [e1]
+    exact ⟨hv, BytesAt.frame hag2 (Nat.le_refl _) (by simp) hb.2⟩
+  · simp only [ObjBody.refs, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with ⟨rfl | rfl, h⟩
+    · simp at h; exact hlive h.1 h.2
+    · simp at h
+
+/-- Nothing is reachable from no roots. -/
+theorem Reachable.of_false {H : LeanHeap} {R : Nat → Prop} (hR : ∀ q, ¬ R q) {c : Nat}
+    (h : Reachable H R c) : False :=
+  h.lift (P := fun _ => False) (fun q hq => hR q hq) fun _ _ _ _ _ h => h
+
+/-- **Forcing keeps the invariant**: `lean_thunk_get_core`'s
+single-threaded path on an unforced thunk `t`, from an entry state of a
+call holding no tokens (the thunk is borrowed, held by the frame or
+reached from it), whose reach is in a drop's domain, ends in an entry
+state of the same kind, when every callee is legal under `E` and `E`
+grants packable blocks: the thunk's closure slot passes its reference to
+the application (`CallInv.replaceBody`), the application keeps the
+invariant (`ApplyAux.entryOK`), and its result's reference passes to the
+thunk's value slot. The value's reach is in a drop's domain too. -/
+theorem ThunkForce.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
+    (hpk : E.Packable) {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
+    EntryOK A F (fun _ => False) [] V' rd' ∧ (¬ IsScalar r → DropStorage V' (· = r)) := by
+  obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, hw2, hv2⟩ := h
+  have hV := hI.wf
+  have hcA : c < addrSpace := (hV.1.objAt ht).2.1.2.2.2.2.2.1 c (by simp [ObjBody.fields])
+  -- the closure slot cleared: its reference is the call's
+  have hwf₁ : (V.setThunk t hdr size 0 0).WF A rd₁ := hV.clearThunkSlot ht hw1 hz1
+  have hst₁ : DropStorage V (· ∈ (ObjBody.sealed .thunk size [0, c]).refs) := fun x hx =>
+    hst x (hx.lift (P := Reachable V.heap (· = t)) (fun q hq => .edge (.root rfl) ht hq)
+      fun _ _ _ ha hb hp => .edge hp ha hb)
+  have hI₁ := CallInv.replaceBody (b' := .sealed .thunk size [0, 0])
+    (hI : CallInv A F G ⟨V, rd, argRefs [], [], []⟩) ht hwf₁ id (fun q => by simp [ObjBody.refs]) hst₁
+  have hE₁ : EntryOK A F G [c, box 0] (V.setThunk t hdr size 0 0) rd₁ := by
+    refine CallInv.of_held (fun q => ?_) hI₁
+    have hb0 : q ≠ box 0 ∨ IsScalar q := by
+      by_cases hq : IsScalar q
+      · exact .inr hq
+      · exact .inl fun e => hq (e ▸ box_isScalar 0)
+    by_cases hq : IsScalar q
+    · simp [argRefs, ObjBody.refs, hq]
+      refine List.count_eq_zero.mpr fun hm => ?_
+      obtain ⟨hm1, hm2⟩ := List.mem_filter.mp hm
+      rw [List.mem_singleton] at hm1
+      subst hm1
+      simp [hq] at hm2
+    · have hqb : q ≠ box 0 := hb0.resolve_right hq
+      by_cases hqc : q = c
+      · subst hqc; simp [argRefs, ObjBody.refs, hq, hc0, Ne.symm hqb]
+      · simp [argRefs, ObjBody.refs, hq, Ne.symm hqc, Ne.symm hqb]
+        exact List.count_eq_zero.mpr fun hm => hqc (List.mem_singleton.mp (List.mem_filter.mp hm).1)
+  -- the application
+  have hA := ApplyAux.entryOK hS hpk _ hE₁.no_globals happ.2
+  have hrA : r < addrSpace := hA.2.elim (fun e => e ▸ hcA) id
+  have hI₂ : CallInv A F (fun _ => False) ⟨V₂, rd₂, argRefs [r], [], []⟩ := hA.1
+  have hheld : ¬ IsScalar r → 0 < argRefs [r] r := fun hns => by simp [argRefs, hns]
+  have hr0 : ¬ IsScalar r → r ≠ 0 := fun hns e => by
+    have hl := hI₂.held_live r (hheld hns)
+    subst e
+    simp only [LeanHeap.Live] at hl
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hl
+    exact (hI₂.wf.1.objAt ho).1.1 rfl
+  -- the value stored: the result's reference is the thunk's
+  have hwf₂ : (V₂.setThunk t hdr₂ size r 0).WF A rd' :=
+    hI₂.wf.setThunkValue ht2 hw2 hv2 hrA fun hns _ => hI₂.held_live r (hheld hns)
+  have hrefs : ∀ q, (ObjBody.sealed .thunk size [r, 0]).refs.count q = argRefs [r] q := fun q => by
+    by_cases hq : IsScalar q
+    · simp only [argRefs, hq, ite_true]
+      refine List.count_eq_zero.mpr fun hm => ?_
+      simp only [ObjBody.refs, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl | rfl, h⟩ <;> simp_all
+    · by_cases hqr : q = r
+      · subst hqr; simp [argRefs, ObjBody.refs, hq, hr0 hq]
+      · simp [argRefs, ObjBody.refs, hq, Ne.symm hqr]
+        refine List.count_eq_zero.mpr fun hm => ?_
+        obtain ⟨hm1, hm2⟩ := List.mem_filter.mp hm
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hm1
+        rcases hm1 with rfl | rfl
+        · exact hqr rfl
+        · simp at hm2
+  have hI₃ := CallInv.replaceBody (b' := .sealed .thunk size [r, 0]) hI₂ ht2 hwf₂ id
+    (fun q => by rw [hrefs q]; omega)
+    (fun x hx => (Reachable.of_false (fun q hq => by simp [ObjBody.refs] at hq) hx).elim)
+  refine ⟨CallInv.of_held (fun q => ?_) hI₃, fun hns => ?_⟩
+  · rw [hrefs q]; simp [argRefs, ObjBody.refs]
+  · have hS₂ := hI₂.storage.setBody (b' := .sealed .thunk size [r, 0]) ht2 id fun q hq => by
+      rw [← List.count_pos_iff, hrefs q] at hq
+      exact .root (.inl hq)
+    exact fun x hx => hS₂ x (hx.mono_roots fun q hq => .inl (hq ▸ hheld hns))
+
+/-- `lean_thunk_get` keeps the invariant: a forced thunk's value is read
+with no effect, and an unforced one is forced (`ThunkForce.entryOK`). -/
+theorem ThunkGetAny.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
+    (hpk : E.Packable) {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) :
+    EntryOK A F (fun _ => False) [] V' rd' ∧ (¬ IsScalar r → DropStorage V' (· = r)) := by
+  obtain ⟨hdr, size, v, c, hth, h⟩ := h
+  by_cases hv : v = 0
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hv)] at h
+    exact ThunkForce.entryOK hS hpk hI hst h
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at h
+    obtain ⟨hdr', size', c', hth', hr0, hV', hrd'⟩ := h
+    subst V' rd'
+    rw [hth] at hth'
+    simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.sealed.injEq, List.cons.injEq] at hth'
+    obtain ⟨rfl, -, rfl, rfl, -⟩ := hth'
+    refine ⟨hI.no_globals, fun hns x hx => hst x (hx.lift (P := Reachable V.heap (· = t))
+      (fun q hq => .edge (.root rfl) hth ?_) fun _ _ _ ha hb hp => .edge hp ha hb)⟩
+    subst hq
+    simp [ObjBody.refs, hns, hr0]
+
+/-- `lean_thunk_get_own` keeps the invariant: `lean_thunk_get`, then the
+increment, which gives the call the result's reference. -/
+theorem ThunkGetOwn.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
+    (hpk : E.Packable) {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) : EntryOK A F (fun _ => False) [r] V' rd' := by
+  obtain ⟨V₁, rd₁, hget, hinc⟩ := h
+  obtain ⟨hI₁, hS₁⟩ := ThunkGetAny.entryOK hS hpk hI hst hget
+  simp only [Inc] at hinc
+  split at hinc
+  · rename_i hr
+    obtain ⟨rfl, rfl⟩ := hinc
+    exact CallInv.of_held (fun q => by
+      simp only [argRefs]
+      split
+      · rfl
+      · exact (List.count_eq_zero.mpr fun hm => by
+          simp only [List.mem_singleton] at hm; subst hm; contradiction).symm) hI₁
+  · rename_i hr
+    have := CallInv.incRefN_of (s := CallState.entry [] V₁ rd₁) (n := 1) hI₁ (hS₁ hr) hinc
+    refine CallInv.of_held (fun q => ?_) this
+    simp only [CallState.entry, argRefs, List.count_singleton, List.count_nil]
+    by_cases hq : IsScalar q
+    · have : q ≠ r := fun e => hr (e ▸ hq)
+      simp [hq, this]
+    · by_cases hqr : q = r
+      · subst hqr; simp [hq]
+      · simp [hq, hqr, Ne.symm hqr]
+
+/-- Forcing keeps `AllocView.WF A`. -/
+theorem ThunkForce.wf {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
+    (hpk : E.Packable) {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkForce S E t V rd (.ok (r, V', rd'))) : V'.WF A rd' :=
+  (ThunkForce.entryOK hS hpk hI hst h).1.wf
+
+/-- `lean_thunk_get` keeps `AllocView.WF A`. -/
+theorem ThunkGetAny.wf {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
+    (hpk : E.Packable) {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) : V'.WF A rd' :=
+  (ThunkGetAny.entryOK hS hpk hI hst h).1.wf
+
+/-- `lean_thunk_get_own` keeps `AllocView.WF A`. -/
+theorem ThunkGetOwn.wf {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
+    (hpk : E.Packable) {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) : V'.WF A rd' :=
+  (ThunkGetOwn.entryOK hS hpk hI hst h).wf
+
 end LeanObjectModel
