@@ -624,8 +624,8 @@ and its exit are on main.
     entry from it; on the exclusive path (`m_rc == 1`) only what freeing
     the argument's block needs (`StaleOnly`, and its block of its
     extent, valid and sole), nothing of what it reaches; on the shared
-    path each element allocated, not being deleted and with a count in
-    `m_rc`'s range, and the drop's domain with what the drop can free
+    path each element allocated, not being deleted, with a count in
+    `m_rc`'s range and its extent apart from every other object, and the drop's domain with what the drop can free
     (its ledger condition, encoding and blocks) read on the heap after
     the copy's increments (`DropPreGlobalAt`), what the drop reaches
     (layout, counts, `DropPre`'s storage conditions, a survivor's
@@ -659,8 +659,10 @@ and its exit are on main.
     element's pending acquisition that the drop's ledger condition read
     before the increments would reject, on the shared path and (with the
     element not allocator-backed) on the exclusive one, and with a shared
-    copy whose element's payload is unreadable, which the drop's
-    encoding condition read before the increments would reject (the domains, the step lemmas, and the
+    copy whose element's payload is unreadable and whose block records
+    are invalid and not sole, which the drop's encoding and block
+    conditions read before the increments would reject, and the
+    rejection of an element count outside `m_rc`'s range (the domains, the step lemmas, and the
     whole-step facts applied to a hypothetical outcome; no run of the
     calls is built).
   - The milestone 4 ownership lemmas over the global invariant

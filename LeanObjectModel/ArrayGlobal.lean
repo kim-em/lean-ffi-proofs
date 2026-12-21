@@ -28,12 +28,16 @@ file restates the remaining milestone 4 domains that assume
   `GlobalExclusive`, `CopyArrayPreGlobal.exclusive`) and `a`'s block,
   of its extent, valid and sole; nothing of what `a` reaches. The
   shared path asks each element allocated and not being deleted (it is
-  incremented) with a count in `m_rc`'s range, and the drop of `a`
-  within its domain, what that drop can free read on the heap after the
-  copy's increments (`DropPreGlobalAt`): an element another thread is
-  acquiring, or one the copy's increment keeps alive, is no longer one
-  the drop can free, so neither its ledger entries nor its encoding nor
-  its block's validity is constrained. What the drop reaches is still
+  incremented) with a count in `m_rc`'s range and its extent apart from
+  every other object, and the drop of `a` within its domain, what that
+  drop can free read on the heap after the copy's increments
+  (`DropPreGlobalAt`): an element another thread is acquiring, or one
+  the copy's increment keeps alive, is no longer one the drop can free,
+  so the drop's checks on what it frees are not made of it: no
+  `DropLedgerOK` condition on its entries (`GlobalInv` still constrains
+  them), no encoding (`DropBodies`; its count's bytes are still asked,
+  `DropCounts`), and no `DropBlocks` or `DropBlocksSole` check of its
+  blocks (another object's `SoleBlock` can still constrain them). What the drop reaches is still
   constrained as in `DropPreGlobal` (layout, counts in the bytes, and
   `DropPre`'s storage conditions, a survivor's included), so that the
   drop after the increments is in `DropPreGlobal` and the empty-ledger
@@ -705,9 +709,11 @@ increments it, the exclusive one moves it).
   asked of the objects `a` reaches: no count of theirs is read or
   written, and nothing of theirs is freed.
 - **Shared** (any other count): each element is an allocated object
-  not being deleted with a count in `m_rc`'s range (its count is
-  incremented, and the model's increment is the runtime's only on that
-  range), and the drop of `a` that ends the call is within the drop's
+  not being deleted, with a count in `m_rc`'s range and its extent apart
+  from every other object (its count is incremented: the model's
+  increment is the runtime's only on that range, and `IncEach` changes
+  no other object, which the write of its `m_rc` must then not touch),
+  and the drop of `a` that ends the call is within the drop's
   domain over the global invariant, what that drop can free read on the
   heap after the copy's increments (`DropPreGlobalAt`). What the drop
   reaches is constrained as in `DropPreGlobal`: its layout and counts in
@@ -725,7 +731,8 @@ def CopyArrayPreGlobal (held own : Nat → Nat) (L : List InFlight) (D : List Na
       V.BlockOK (a, Obj.extent (h, .array cap elems)) ∧
       V.SoleBlock a (Obj.extent (h, .array cap elems))) ∧
     (h.rc ≠ 1 → (∀ c ∈ (ObjBody.array cap elems).refs, c ∉ D ∧
-        ∃ oc, V.heap c = some oc ∧ RcRange oc.1.rc) ∧
+        ∃ oc, V.heap c = some oc ∧ RcRange oc.1.rc ∧
+          ∀ d od, V.heap d = some od → d ≠ c → c + oc.extent ≤ d ∨ d + od.extent ≤ c) ∧
       DropPreGlobalAt (V.heap.incEach (ObjBody.array cap elems).refs) held own L D a V rd)
 
 section Copy
@@ -792,10 +799,10 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
     | some o' => have := hf.2.2.2.1 r o' hH; have := hext r o' hH; have := hf.1; omega
   have har : a ≠ r := fun e => by rw [e, hrnone] at ha; cases ha
   have hws : ∀ w ∈ o.2.refs, w ∉ D ∧ (V.heap w).isSome := fun w hw => by
-    obtain ⟨hwD, ow, how, -⟩ := hlive w (hrefs ▸ hw); exact ⟨hwD, by simp [how]⟩
+    obtain ⟨hwD, ow, how, -, -⟩ := hlive w (hrefs ▸ hw); exact ⟨hwD, by simp [how]⟩
   have hG₁ := hd.1.1.publishFresh hrnone o (by rw [hrc]; decide) hws
   obtain ⟨L₃, hL₃, hG₂⟩ := hG₁.commitEach (L := L) fun w hw => by
-    obtain ⟨hwD, ow, how, hwr'⟩ := hlive w (hrefs ▸ hw)
+    obtain ⟨hwD, ow, how, hwr', -⟩ := hlive w (hrefs ▸ hw)
     have hwr : w ≠ r := fun e => by rw [e, hrnone] at how; cases how
     exact ⟨hwD, ow, by simp [LeanHeap.set, hwr, how], hwr'⟩
   have hH₂ : V₂.heap = (V.heap.set r o).incEach o.2.refs := by rw [hinc.1]; rfl
