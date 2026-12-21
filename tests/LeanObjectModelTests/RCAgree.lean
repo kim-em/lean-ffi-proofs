@@ -777,13 +777,14 @@ def runCaseWith (m : Mutation) (cs : Case) (script : Option (List Step)) (nsteps
       if ps.marked.length > 1 then cov := { cov with markWalks := cov.markWalks + 1 }
       if ps.marked.any fun c => ((H c).map (·.2.refs)).getD [] |>.any (!ps.marked.contains ·) then
         cov := { cov with markStops := cov.markStops + 1 }
-      -- the traversal ends, and leaves the counts the contract's return
+      -- the traversal ends, and leaves the objects the contract's return
       -- gives (`markWalkExec_run`: it is a `MarkRun`)
       match ps.walk with
       | none => errs := errs ++ [s!"prop: {what}: the traversal does not end"]
       | some t =>
         for i in List.range n do
-          unless (t.heap (nodeAddr i)).map (·.1.rc) == (H' (nodeAddr i)).map (·.1.rc) do
+          -- the whole object, header and body, not only its count
+          unless decide (t.heap (nodeAddr i) = H' (nodeAddr i)) do
             errs := errs ++ [s!"prop: {what}: the traversal leaves node {i} unlike the contract's return"]
         -- `markSpills_iff`: the contract allows an abort exactly then
         if !t.reqs.isEmpty then

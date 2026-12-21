@@ -2650,6 +2650,14 @@ int main(void) {
         g[0] = (node){'h', 1, 0, 2, {2, NUL}}; bigmark("mt", g, 3);
         g[0] = (node){'r', 1, 0, 1, {2}}; bigmark("mt", g, 3);
         g[0] = (node){'k', 1, 0, 1, {2}}; bigmark("mt", g, 3);
+        /* the grown worklist reused, and entries pushed then skipped: two
+           constructor children of 17 references each to a persistent
+           leaf (count 0), pushed before their counts are read and popped
+           without marking; the first grows the worklist (one request),
+           the second fits in it (no second) */
+        g[1] = cnode(1, 17, 3); g[2] = cnode(1, 17, 3); g[3] = cnode(0, 0, 0);
+        g[0] = (node){'c', 1, 0, 2, {1, 2}}; bigmark("mt", g, 4); bigmark("per", g, 4);
+        g[1] = cnode(1, 0, 0);
         /* a shared child stops lean_mark_mt before its 17 fields, not
            lean_mark_persistent */
         g[2] = cnode(-1, 17, -3); g[0] = (node){'c', 1, 0, 2, {1, 2}};

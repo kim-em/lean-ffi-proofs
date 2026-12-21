@@ -313,7 +313,7 @@ proved); the traversal run to its end (`markWalkExec`, a `MarkRun`,
 `markWalkExec_run`) must have made exactly the worklist growth requests
 `reqs` the runtime made (`operator new[]`'s, in order: the contracts'
 abort clause, `MarkSpills`, rests on them), and leave each node the
-count the `MarkSet` gives it; nothing is freed, and each node, observed once, in order,
+object, header and body, `LeanHeap.markRc` of the `MarkSet` gives it; nothing is freed, and each node, observed once, in order,
 has after the call the count `LeanHeap.markRc` gives it (`MarkWrites`'s
 heap), and every other byte of the graph's nodes unchanged, their
 spare capacity included (`MarkWrites`'s frame on the nodes, as the
@@ -341,7 +341,8 @@ def checkMark (call : String) (nodes : List Obj) (frees : List (Nat × Option Na
   unless t.reqs == reqs do
     return some s!"mark {call}: worklist requests {reqs}, the walk's {t.reqs}"
   for i in List.range nodes.length do
-    unless (t.heap (nodeAddr i)).map (·.1.rc) == ((H.markRc M f) (nodeAddr i)).map (·.1.rc) do
+    -- the whole object, header and body, not only its count
+    unless decide (t.heap (nodeAddr i) = (H.markRc M f) (nodeAddr i)) do
       return some s!"mark {call}: the walk leaves node {i} unlike the MarkSet"
   for (i, a) in after do
     let some (got, same) := a | return some s!"mark {call}: node {i} freed"
@@ -1590,6 +1591,20 @@ def coverage (lines : List String) : List String := Id.run do
     bad := bad ++ ["no lean_mark_persistent whose worklist grows"]
   unless lines.any (fun l => l.startsWith "markfail " && (l.splitOn " ")[3]? == some "2") do
     bad := bad ++ ["no failed second growth"]
+  -- each growth of each marking that grows, failed in its own record:
+  -- for a `mark` record of CALL and NODES making r requests, `markfail`
+  -- records of the same CALL and NODES failing each of 1..r
+  let fails := lines.filterMap fun l => match l.splitOn " " with
+    | ["markfail", call, nodes, k, _, _] => k.toNat?.map ((call, nodes), ·)
+    | _ => none
+  for l in lines do
+    match l.splitOn " " with
+    | ["mark", call, nodes, _, _, reqs] =>
+      if let some rs := parseList reqs hexVal then
+        for k in List.range rs.length do
+          unless fails.contains ((call, nodes), k + 1) do
+            bad := bad ++ [s!"mark {call} {nodes.take 40}: growth {k + 1} never failed"]
+    | _ => pure ()
   for rc in ["1610612735", "1610612736", "-2147483648"] do
     unless lines.any (·.startsWith s!"mark mt c.{rc}.") do
       bad := bad ++ [s!"no lean_mark_mt of a count {rc}"]
