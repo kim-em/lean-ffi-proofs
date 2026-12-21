@@ -1232,7 +1232,7 @@ example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
     refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _)
       (fun x hx => .inl (old_none (fresh hx))) rfl (fun _ => Nat.zero_le _) (fun _ => inv') rfl rfl rfl
       (fun x o' hx ho' => ?_) (fun x o ho => ⟨o, kept ho⟩) rfl rfl (fun x o o' ho ho' => ?_)
-      (fun x o' hx ho' => ?_) (fun _ _ _ => hV'.laid.laidOff) rfl rfl
+      (fun x o' hx ho' => ?_) (fun _ _ _ => hV'.laid.laidOff) (fun _ _ _ _ _ => rfl) rfl rfl
     · change V'.heap x = some o' at ho'
       change RefInStruct.V.heap x = none at hx
       refine apart ?_ ho'

@@ -1690,7 +1690,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
 theorem alloc (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₀ rd).g (a₁ rd).g :=
   .alloc (p := 0x40) (n := 8) (by decide) (by decide)
     ⟨fun a o h => by simp [a₀, V, LeanHeap.ofList] at h, by simp [a₀, V], by simp [a₀, V]⟩
-    rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
+    rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
 
 theorem init (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₁ rd).g (a₁ rd).g :=
   .init (p := 0x40) (n := 8) (q := 0x40) (m := 8) (by simp [a₁]) (by simp [a₁, V₁]) (Nat.le_refl _)
@@ -1699,13 +1699,14 @@ theorem init (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₁ rd)
 theorem adopt (rd : ByteReader) :
     AllocStep A (fun q => C.2.refs.count q) (single 0x40) (a₁ rd).g (a₃ rd).g :=
   .adopt (p := 0x40) (o := C) (by simp [a₁, C, Obj.extent]; decide)
-    (by simp [a₁, V₁, C]; decide) rfl (by decide) rfl (fun _ _ h => by cases h)
+    (by simp [a₁, V₁, C]; decide) rfl (by decide) rfl
     (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl rfl rfl rfl rfl rfl rfl rfl
 
 theorem reserve (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₃ rd).g (a₄ rd).g := by
   refine .reserve (p := 0x80) (by decide)
     ⟨fun a o h => ?_, by simp only [a₃]; decide, by simp only [a₃]; decide⟩
     rfl (fun _ _ => rfl) rfl rfl rfl rfl (by simp only [a₃, a₄]; decide) rfl
+    (by unfold Packable; decide)
   simp only [a₃, V₃, AllocView.publish] at h
   split at h
   · rename_i e; subst e; cases h; exact .inr (by decide)
@@ -1754,6 +1755,25 @@ example (rd : ByteReader) (c p : Nat → Nat) :
   | init _ _ _ _ hV => have := congrArg (fun V => V.heap 0x40) hV; simp [a₀, hC, hn] at this
   | free _ _ hV => have := congrArg (fun V => V.heap 0x40) hV; simp [a₀, hC, hn] at this
   | adopt hraw => simp [a₀] at hraw
+
+/-- Bytes that lay out the empty view. -/
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := []) (by decide) (by decide)
+  exact ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => by simp [V] at hb, hW⟩
+
+/-- The tokens stay well formed along the lifecycle (`GRun.tokens`), from
+bytes laying out the empty view. -/
+example : ∃ rd, (a₅ rd).g.TokensOK := by
+  obtain ⟨rd, hV⟩ := wf
+  exact ⟨rd, (run rd).tokens (discipline rd) hV.laid.laidOff
+    ⟨List.nodup_nil, fun _ h => by cases h⟩⟩
+
+/-- A block that is both a raw block and a reservation has ill-formed
+tokens (Codex's round 1 state), which `GRun.tokens` rules out. -/
+example (rd : ByteReader) :
+    ¬ GState.TokensOK ⟨⟨.ofList [], [(0x40, 8)], []⟩, rd, heldOf [], [], [], [], [(0x40, 8)],
+      [(0x40, 8)]⟩ := fun h => by
+  have := h.1; simp at this
 
 end AllocLifecycle
 

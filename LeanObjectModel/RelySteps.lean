@@ -593,6 +593,13 @@ structure GState where
 /-- The global invariant at a state. -/
 def GState.Inv (s : GState) : Prop := GlobalInv s.V s.held s.L s.D
 
+/-- The storage tokens are well formed: each names a pending block, and
+no block has two (a block is a thread's raw one or its reservation, not
+both, and has one owner). A pending block with no token is the call's
+or its caller's. -/
+def GState.TokensOK (s : GState) : Prop :=
+  (s.raw ++ s.resv).Nodup ∧ ∀ b ∈ s.raw ++ s.resv, b ∈ s.V.pending
+
 /-- One modelled runtime RC primitive, as a whole step (the sequential
 contract, uninterrupted), from the state `s` in its domain over the
 global invariant, to the view `V'`, bytes `rd'` and ledger `L'`; it
@@ -2958,22 +2965,28 @@ tokens of `GState` (`raw`, `resv`), consuming `c` of the thread's
 references and producing `p`:
 - `alloc`: `mi_malloc(n)` for `0 < n` (`lean_alloc_memory`,
   `lean_alloc_object`, object.cpp:354-380; `lean_alloc_small_object`,
-  lean.h:541-562, through `lean_alloc_small_object_core`): a block at an
-  object address, apart from every object, pending block and allocation
-  record, recorded pending, its token the thread's to write; only its
-  bytes change. No header is written here (`m_rc` is uninitialized;
+  lean.h:541-562, through `lean_alloc_small_object_core`), of at most
+  `PTRDIFF_MAX` bytes (`mallocMax`, which mimalloc enforces whatever the
+  storage, as `CallStep.alloc` does): a block at a packable object
+  address (`Packable`, mimalloc's 48-bit addresses), apart from every
+  object, pending block and allocation record, recorded pending, its
+  token the thread's to write; only its bytes change. No header is written here (`m_rc` is uninitialized;
   `m_cs_sz` is written by `lean_alloc_object` and
   `lean_alloc_small_object`, an `init`);
 - `reserve`: a successful `mi_malloc(0)`, a block of mimalloc's smallest
-  size the thread may only free (`AllocView.Reserved`'s, its token in
-  `resv`);
+  size at a packable address, which the thread may only free
+  (`AllocView.Reserved`'s, its token in `resv`);
 - `init`: the thread's writes inside a raw block it owns: the header
   (`lean_set_st_header`, `m_cs_sz`), the fields, the padding;
 - `adopt`: a raw block of the object's extent, which the thread owns
   and has filled, becomes the object `o`, single-threaded at a count of
-  1 and not a task (`CallStep.publish`'s step, as another thread's):
-  the thread gains the reference to it and moves one of its references
-  into each of `o`'s slots (`GlobalCount.adopt`). Its bytes are not
+  1 (`CallStep.publish`'s step, as another thread's): the thread gains
+  the reference to it and moves one of its references into each of
+  `o`'s slots (`GlobalCount.adopt`). A completed task is adopted so
+  (`lean_task_pure`, object.cpp:1247-1267: `m_value` set, `m_imp`
+  null); a pending task's null `m_value` is a slot to address 0, of
+  which no thread holds a reference under the global invariant, so it
+  is not (runs with a pending task are outside the model, below). Its bytes are not
   asked: until another thread can see it (it is unshared and held by
   this thread alone, so a marking, which asks its encoding, comes
   first) nothing reads it;
@@ -2985,13 +2998,14 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       0 < n → ObjAddrOK A p n → s.V.Apart p n →
       s'.V = { s.V with pending := (p, n) :: s.V.pending } → WritesOnly s.rd s'.rd p n →
       s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
-      s'.raw = (p, n) :: s.raw → s'.resv = s.resv → AllocStep A (fun _ => 0) (fun _ => 0) s s'
+      s'.raw = (p, n) :: s.raw → s'.resv = s.resv → Packable p → n ≤ 2 ^ 63 - 1 →
+      AllocStep A (fun _ => 0) (fun _ => 0) s s'
   | reserve {s s' : GState} {p : Nat} :
       ObjAddrOK A p (miMallocExtent 0) → s.V.Apart p (miMallocExtent 0) →
       s'.V = { s.V with pending := (p, miMallocExtent 0) :: s.V.pending } →
       WritesOnly s.rd s'.rd p (miMallocExtent 0) →
       s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
-      s'.raw = s.raw → s'.resv = (p, miMallocExtent 0) :: s.resv →
+      s'.raw = s.raw → s'.resv = (p, miMallocExtent 0) :: s.resv → Packable p →
       AllocStep A (fun _ => 0) (fun _ => 0) s s'
   | init {s s' : GState} {p n q m : Nat} :
       (p, n) ∈ s.raw → (p, n) ∈ s.V.pending → p ≤ q → q + m ≤ p + n → s'.V = s.V →
@@ -3000,8 +3014,7 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       s'.raw = s.raw → s'.resv = s.resv → AllocStep A (fun _ => 0) (fun _ => 0) s s'
   | adopt {s s' : GState} {p : Nat} {o : Obj} :
       (p, o.extent) ∈ s.raw → (p, o.extent) ∈ s.V.pending → s.V.heap p = none → o.WF →
-      o.1.rc = 1 → (∀ size fs, o.2 ≠ .sealed .task size fs) →
-      (∀ q, o.2.refs.count q ≤ s.held q) → s'.V = s.V.publish p o → s'.rd = s.rd →
+      o.1.rc = 1 → (∀ q, o.2.refs.count q ≤ s.held q) → s'.V = s.V.publish p o → s'.rd = s.rd →
       s'.held = (fun q => s.held q + single p q - o.2.refs.count q) → s'.L = s.L →
       s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw.erase (p, o.extent) → s'.resv = s.resv →
       AllocStep A (fun q => o.2.refs.count q) (single p) s s'
@@ -3025,7 +3038,7 @@ theorem AllocStep.heap {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p 
   | alloc _ _ _ hV => rw [hV]; exact .inl rfl
   | reserve _ _ hV => rw [hV]; exact .inl rfl
   | init _ _ _ _ hV => rw [hV]; exact .inl rfl
-  | @adopt _ _ a o _ _ ha _ hrc _ _ hV =>
+  | @adopt _ _ a o _ _ ha _ hrc _ hV =>
     rw [hV, AllocView.publish_heap]
     by_cases e : x = a
     · subst e; exact .inr ⟨ha, o, by simp [LeanHeap.set], hrc, fun _ => rfl, rfl⟩
@@ -3038,7 +3051,7 @@ theorem AllocStep.blocks {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c 
   | alloc _ _ _ hV => rw [hV]; exact fun _ h => h
   | reserve _ _ hV => rw [hV]; exact fun _ h => h
   | init _ _ _ _ hV => rw [hV]; exact fun _ h => h
-  | adopt _ _ _ _ _ _ _ hV => rw [hV]; exact fun _ h => List.mem_cons_of_mem _ h
+  | adopt _ _ _ _ _ _ hV => rw [hV]; exact fun _ h => List.mem_cons_of_mem _ h
   | free _ _ hV => rw [hV]; exact fun _ h => h
 
 theorem AllocStep.held {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
@@ -3047,13 +3060,13 @@ theorem AllocStep.held {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p 
   | alloc _ _ _ _ _ hh => intro q; rw [hh]; rfl
   | reserve _ _ _ _ hh => intro q; rw [hh]; rfl
   | init _ _ _ _ _ _ hh => intro q; rw [hh]; rfl
-  | adopt _ _ _ _ _ _ _ _ _ hh => intro q; rw [hh]
+  | adopt _ _ _ _ _ _ _ _ hh => intro q; rw [hh]
   | free _ _ _ _ hh => intro q; rw [hh]; rfl
 
 theorem AllocStep.consumed_le {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
     ∀ q, c q ≤ s.held q := by
   cases h with
-  | adopt _ _ _ _ _ _ hle => exact hle
+  | adopt _ _ _ _ _ hle => exact hle
   | _ => intro q; exact Nat.zero_le _
 
 theorem AllocStep.kept {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
@@ -3062,7 +3075,7 @@ theorem AllocStep.kept {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p 
   | alloc _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
   | reserve _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
   | init _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
-  | adopt _ _ _ _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+  | adopt _ _ _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
   | free _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
 
 /-- **An allocator step keeps the global invariant**: only an adoption
@@ -3077,7 +3090,7 @@ theorem AllocStep.inv {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s
     unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
   | init _ _ _ _ hV _ hh hL hD =>
     unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
-  | @adopt _ _ a o _ _ ha _ hrc _ hle hV _ hh hL hD =>
+  | @adopt _ _ a o _ _ ha _ hrc hle hV _ hh hL hD =>
     unfold GState.Inv; rw [hV, hh, hL, hD]
     have e : (fun q => s.held q + single a q - o.2.refs.count q) =
         fun q => s.held q - o.2.refs.count q + single a q := funext fun q => by
@@ -3112,7 +3125,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   count of every object that stays (a count changes only by an RC
   primitive), the allocation records (`blocks`) and the pending blocks:
   an allocation through mimalloc, its initialisation and its
-  publication are `AllocStep`s (`alloc`), not assumed. An object it adds
+  publication are `AllocStep`s (`alloc`), not assumed, and it writes no
+  byte of a pending block (another thread's raw blocks are written by
+  `AllocStep.init`, and the call's and its caller's by no other
+  thread). An object it adds
   is persistent (`m_rc = 0`) and each reference it holds is to a shared
   object off the deletion list: a compacted region read by
   `lean_compacted_region_read` (`compact.cpp`, `region_reader`;
@@ -3213,6 +3229,7 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
         s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
         s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd) →
+      (∀ b ∈ s.V.pending, ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x) →
       s'.raw = s.raw → s'.resv = s.resv → EnvStep A Q hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
       s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x → ¬ Retained hf s x →
@@ -4623,7 +4640,9 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
   · rw [h.body ho ho'] at hlt; exact absurd hlt (Nat.lt_irrefl _)
 
 /-- **An allocator step is another thread's step**, its consumed
-references beside the call's and the caller's: it changes no present
+references beside the call's and the caller's, and, on an object of `Q`
+the caller holds, beside those whose increment is pending (`hcQ`, as
+for every other thread's step): it changes no present
 object, and the object it adopts, at a free address, holds only
 references the thread consumes, which it reaches
 (`Accessible.of_thread`). -/
@@ -4639,7 +4658,7 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     | reserve _ _ hV => exact absurd hx (by rw [hV]; simp)
     | init _ _ _ _ hV => exact absurd hx (by rw [hV]; simp)
     | free _ _ hV => exact absurd hx (by rw [hV]; simp)
-    | @adopt _ _ a o _ _ ha _ _ _ _ hV =>
+    | @adopt _ _ a o _ _ ha _ _ _ hV =>
       by_cases e : x = a
       · subst e; exact ha
       · refine absurd hx ?_

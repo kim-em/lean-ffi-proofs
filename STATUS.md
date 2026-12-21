@@ -935,13 +935,15 @@ and its exit are on main.
     inside its own raw blocks, the adoption of an object at a count of 1
     in one of them, and the free of one, the toolchain's mimalloc build
     only; its invariant derived, `AllocStep.inv` through
-    `GlobalCount.adopt`, its layout, `AllocStep.laidOff`, and its
-    admission as an `OtherStep`, `AllocStep.otherStep`), or an assumed
+    `GlobalCount.adopt`, its layout, `AllocStep.laidOff`, its admission
+    as an `OtherStep`, `AllocStep.otherStep`, and the tokens well
+    formed along a run, `GRun.tokens`), or an assumed
     step (`EnvStep.assumed`: non-RC writes to objects the thread holds
     exclusively, and persistent objects appearing outside the allocator,
     a compacted region's load, freeing nothing, allocating nothing,
-    keeping surviving counts, the allocation records, the pending blocks,
-    the storage tokens and the ledger, trusted to keep the invariant).
+    keeping surviving counts, the allocation records, the pending blocks
+    and their bytes, the storage tokens and the ledger, trusted to keep
+    the invariant).
     The call's own steps change or acquire only what it reaches
     (`CallAccessible`), derived for every primitive from the
     references it consumes (`Prim.reach`, `Prim.callAccessible`: a
