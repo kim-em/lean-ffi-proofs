@@ -32,9 +32,9 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   the leaf (`disciplineX`), the bridge applying with no edge premise,
   the rule kept across the call's `lean_inc_ref` of the leaf (`C`'s
   entry staying) and across the other thread's `lean_free_object` of
-  `C` (the entry going with it); and a source being deleted, its header
-  not persistent (`DeletingSource`), and the same with a zeroed header,
-  outside the discipline;
+  `C` (the entry going with it); and a source being deleted whose
+  header the worklist zeroed (`DeletingSource`), in the discipline, the
+  bridge reading nothing on the deletion list;
 - the protected corollary on `RelySteps`' tests' run (another thread's
   drop of `P`, then the call's increment of the protected box), on the
   write set `[box]`, with nothing asked of the other thread's step: the
@@ -256,7 +256,7 @@ give the bridge's condition (no `stale` edge from what the call reads);
 the discipline does (`CallState.Reads.callAccessible_of_discipline`). -/
 theorem not_disciplineS (rd : ByteReader) : ¬ Discipline (fun _ => False) (fun _ => 0) (sS rd) :=
   fun hd => by
-    rcases hd.staleSource 0x600 0x800 (show 0 < List.count _ L by decide) with ⟨hD, -⟩ | ⟨o', hown, hex⟩
+    rcases hd.staleSource 0x600 0x800 (show 0 < List.count _ L by decide) with hD | ⟨o', hown, hex⟩
     · simp [sS, s] at hD
     · have h1 : o' 0x600 = 1 := hex.2.1
       have := hown 0x600
@@ -385,10 +385,10 @@ def csX (rd : ByteReader) : CallState := ⟨V, rd, callLeaf, [], []⟩
 reads is `CallAccessible`, with no edge premise. -/
 example (rd : ByteReader) {x : Nat} (h : (csX rd).Reads (fun _ => False) x) :
     CallAccessible (fun _ => 0) (sX rd) x :=
-  h.callAccessible_of_discipline (disciplineX rd) rfl fun q hq => by
+  (h.callAccessible_of_discipline (disciplineX rd) rfl fun q hq => by
     rcases hq with hq | hq
     · exact .inl (by simpa [sX, csX] using hq)
-    · exact hq.elim
+    · exact hq.elim).1
 
 /-- The leaf's count word is its own storage. -/
 theorem apartLeaf : V.CountApart 0x800 := by
@@ -473,32 +473,32 @@ end StaleSources
 
 /-! ## A `stale` source being deleted
 
-A constructor `P₁` (at `0x100`) on the deletion worklist, its drop of
-its field done (the edge `stale`), the field's object freed (by another
-thread's deletion; a `stale` edge may outlive its target, as in
-`GlobalInv`'s tests' `outlived`). With its header's count not
-persistent (a single-threaded root handed to `lean_del_core` by
-`lean_dec_ref_cold` keeps its count, `1`), the state is in the
-discipline. -/
+`GlobalInv`'s tests' `outlived`, on a view: a constructor `P₁` (at
+`0x100`) on the deletion worklist as its sole node, its header's count
+zeroed (`set_next(P₁, nullptr)`), its drop of its field done (the edge
+`stale`), the field's object freed by another thread's deletion (a
+`stale` edge may outlive its target). The state is in the discipline,
+whatever the header: the field's source is being deleted. A persistent
+root of the bridge is off the deletion list, so `P₁`, which reads as
+persistent, is no root, and nothing the call reads is on the list. -/
 
 namespace DeletingSource
 
-/-- `P₁`, with the count `rc` in its header. -/
-def P₁ (rc : Int) : Obj := (⟨rc, 0, 1, 0⟩, .ctor [0x300] [])
+/-- `P₁`, its header's count zeroed by the worklist. -/
+def P₁ : Obj := (⟨0, 0, 1, 0⟩, .ctor [0x300] [])
 
-def l (rc : Int) : List (Nat × Obj) := [(0x100, P₁ rc)]
+def l : List (Nat × Obj) := [(0x100, P₁)]
 
-def sd (rc : Int) : RunState :=
-  ⟨⟨⟨.ofList (l rc), [], [(0x100, 16)]⟩, fun _ => none, heldOf [], [.stale 0x100 0x300], [0x100]⟩,
+def sd : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x100, 16)]⟩, fun _ => none, heldOf [], [.stale 0x100 0x300], [0x100]⟩,
     fun _ => 0⟩
 
-theorem blocks (rc : Int) : ∀ a ∈ (sd rc).g.D, ∃ n, (a, n) ∈ (sd rc).g.V.blocks := fun a h => by
-  obtain rfl : a = 0x100 := List.mem_singleton.mp h
-  exact ⟨16, List.mem_singleton_self _⟩
-
-/-- **A `stale` source being deleted**: in the discipline. -/
-theorem discipline : Discipline (fun _ => False) (fun _ => 0) (sd 1) where
-  inv := ⟨globalCount_of_check (l := l 1) (hl := []) (D := [0x100]) (by decide), blocks 1⟩
+/-- **A `stale` source being deleted, its header zeroed**: in the
+discipline. -/
+theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
+  inv := ⟨globalCount_of_check (l := l) (hl := []) (D := [0x100]) (by decide), fun a h => by
+    obtain rfl : a = 0x100 := List.mem_singleton.mp h
+    exact ⟨16, List.mem_singleton_self _⟩⟩
   held_ge _ := Nat.zero_le _
   committed _ h := h.elim
   present _ h := h.elim
@@ -511,20 +511,23 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) (sd 1) where
     have := List.count_pos_iff.mp h
     simp only [sd, List.mem_singleton, InFlight.stale.injEq] at this
     obtain ⟨rfl, -⟩ := this
-    exact .inl ⟨List.mem_singleton_self _, fun o ho => by
-      simp only [sd, l, LeanHeap.ofList, List.lookup, beq_self_eq_true] at ho
-      cases ho; decide⟩
+    exact .inl (List.mem_singleton_self _)
 
-/-- With the header's count zeroed (the worklist's sole node:
-`set_next(P₁, nullptr)` zeroes `m_rc`), the same state is one of the
-global invariant but outside the discipline, which reads the count `0`
-as persistent. -/
-example : (sd 0).g.Inv ∧ ¬ Discipline (fun _ => False) (fun _ => 0) (sd 0) :=
-  ⟨⟨globalCount_of_check (l := l 0) (hl := []) (D := [0x100]) (by decide), blocks 0⟩, fun hd => by
-    rcases hd.staleSource 0x100 0x300 (show 0 < List.count _ [InFlight.stale 0x100 0x300] by decide)
-      with ⟨-, hnp⟩ | ⟨own, -, ⟨-, -, hh, -⟩⟩
-    · exact hnp (P₁ 0) rfl rfl
-    · revert hh; show ¬ heldOf [] 0x100 = 1; decide⟩
+/-- `P₁` reads as persistent, so it is `CallAccessible` as a root: the
+bridge's `hroots` asks a persistent root to be off the deletion list,
+which `P₁` is not. -/
+example : CallAccessible (fun _ => 0) sd 0x100 ∧ 0x100 ∈ sd.g.D :=
+  ⟨.root (.inr ⟨P₁, rfl, rfl⟩), List.mem_singleton_self _⟩
+
+/-- A call state over this heap holding nothing, with no globals: what
+it reads (nothing) is `CallAccessible` and off the deletion list. -/
+example (rd : ByteReader) {x : Nat}
+    (h : (⟨sd.g.V, rd, fun _ => 0, [], []⟩ : CallState).Reads (fun _ => False) x) :
+    CallAccessible (fun _ => 0) sd x ∧ x ∉ sd.g.D :=
+  h.callAccessible_of_discipline discipline rfl fun _ hq => by
+    rcases hq with hq | hq
+    · exact absurd hq (Nat.lt_irrefl 0)
+    · exact hq.elim
 
 end DeletingSource
 

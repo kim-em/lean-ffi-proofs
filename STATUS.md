@@ -884,8 +884,8 @@ and its exit are on main.
     the protected objects the caller holds, no protected object being
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
-    other threads, and every `stale` entry's source being deleted and
-    not persistent or held exclusively by another thread, in the middle
+    other threads, and every `stale` entry's source being deleted
+    (whatever its header) or held exclusively by another thread, in the middle
     of an operation on it, `staleSource`; the other threads pooled),
     which every own step and every other thread's step keeps
     and from which each is a `Rely` step (`OwnStep.discipline`,
@@ -930,9 +930,11 @@ and its exit are on main.
     as for a source being deleted and not persistent, or held
     exclusively by another thread (`CallAccessible.not_of_staleSource`;
     a persistent source on the deletion list is still reached, as a
-    persistent root), which is the discipline's `staleSource`: under
-    the discipline the bridge needs `hroots` alone
-    (`CallState.Reads.callAccessible_of_discipline`). The edge condition is sufficient, not exact: an
+    persistent root). Under the discipline (`staleSource`: every
+    source being deleted, whatever its header, or another thread's
+    exclusively) the bridge needs only `hroots`, with a persistent root
+    off the deletion list: nothing the call reads is being deleted, so
+    no source is read (`CallState.Reads.callAccessible_of_discipline`). The edge condition is sufficient, not exact: an
     all-`stale` edge blocks owning reach along its path, and its target
     may still be reached another way. Runs with a pending task are excluded: its null
     result is not represented under `GlobalInv`, and task completion
@@ -996,7 +998,7 @@ and its exit are on main.
     admits, one held exclusively by another thread in the middle of
     `lean_ctor_release`, the rule kept across the call's
     `lean_inc_ref` and that thread's `lean_free_object` of the source,
-    and one being deleted (with a zeroed header, outside it); a
+    and one being deleted, its header zeroed by the worklist; a
     global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
     nothing asked of it (`tests/LeanObjectModelTests/RelyAccess.lean`).
@@ -1147,13 +1149,7 @@ and its exit are on main.
       does, and one it has freed, after (other threads may allocate
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
-      `TRun.balanced_protected`); for the bridge from the call rules'
-      reads, derived under the discipline
-      (`CallState.Reads.callAccessible_of_discipline`), states whose
-      `stale` source on the deletion list has a header that reads as
-      persistent (a worklist node whose `m_rc` the worklist zeroed),
-      outside the discipline's `staleSource`, since `CallAccessible`
-      counts such an object as a persistent root; the closure and big-number contracts as
+      `TRun.balanced_protected`); the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
