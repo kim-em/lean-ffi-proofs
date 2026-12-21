@@ -28,6 +28,16 @@ import LeanObjectModelTests.RelyRC
   reader encoding the cut-down heap.
 - **Non-vacuity of `GRun.valueAt_owned`**: the same run over run states,
   the forcing a `FrameSeg` framed over the state's own ledger.
+- **The ledger carried across a change** (`GRun.sameShape_owned`): from
+  the ledger with the `stale` edge, another thread's step changes the
+  ledger off its `stale` entries, and the application is framed over the
+  new one; the entry owned footprint keeps its shapes and gains no
+  `stale` entry, while the closure is freed.
+- **An owned read where the protection sets differ**: a parent with a
+  `stale` slot (not clean, the slot's target outside the protected
+  owned footprint, asked no protection by the other thread's committed
+  drop, and freed by the call) and a clean field, the shared box, read as
+  `7` (`Interleaved.valueAt_owned_field`).
 - **A count the call moves inside the owned footprint, among an actual
   commit**: the call increments the single-threaded constructor it holds
   (in the owned footprint, so its step is no `Rely` step on it), while
@@ -84,7 +94,9 @@ clean; the application frees the closure while its frame keeps the
 shapes of the owned footprint of 0x100, but not those of its physical
 footprint; so the application is no `Rely` step on the physical
 footprint (for any count bound), which `Interleaved.valueAt_rc` would
-ask of it, and the owned form is the one a call that writes meets. -/
+ask of it. This tests the owned shape frame only: 0x100's own footprint
+is not clean, so no value at 0x100 is read through it (a clean field of
+a parent with a `stale` edge is read below). -/
 example (E : RuntimeEnv A) :
     Footprint stView.heap 0x100 0x40 ∧ ¬ OwnedFootprint stView.heap stL 0x100 0x40 ∧
     ¬ FootClean stView.heap stL 0x100 ∧
@@ -227,6 +239,194 @@ example (E : RuntimeEnv A) : ∃ rd' : ByteReader,
   refine ⟨rd', hrun, ?_⟩
   exact hrun.valueAt_owned (fun _ _ _ _ _ _ he => ⟨fun a ha => (he.1.rely a ha).1,
       fun y x _ => Nat.le_of_eq (by rw [he.2])⟩) (FootClean.of_noStale fun _ _ _ => rfl) kt_boxed kt_pub
+
+/-! ## Over run states, the ledger changing between segments -/
+
+/-- The entry ledger with another thread's acquisition of the string at
+0x200 pending: no `stale` entry added. -/
+def stL₁ : List InFlight := stL ++ [.incPending 0x200]
+
+theorem stL₁_stale (y x : Nat) : stL₁.count (.stale y x) = stL.count (.stale y x) := by
+  simp [stL₁, List.count_append]
+
+def ss₀ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stExt, L := stL, D := [] }, fun _ => 0⟩
+def ss₁ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stExt, L := stL₁, D := [] }, fun _ => 0⟩
+def ss₂ : RunState :=
+  ⟨{ V := stView.freeObj 0x40, rd := readerOf stEnc, held := stExt, L := stL₁, D := [] }, fun _ => 0⟩
+
+/-- Another thread's step that leaves the heap and changes the ledger
+only off its `stale` entries (an acquisition, say). -/
+def stEnvS (_ _ : Nat → Nat) (s s' : RunState) : Prop :=
+  s'.g.V.heap = s.g.V.heap ∧ ∀ y x, s'.g.L.count (.stale y x) = s.g.L.count (.stale y x)
+
+/-- **The ledger carried across a change**: from a ledger with a `stale`
+entry, another thread's step changes the ledger; the application is
+then framed over the new ledger (`FrameSeg.frame`, from the frame over
+the old one, the protected objects depending only on `stale` entries);
+the run keeps the shapes of the entry owned footprint of 0x100 and adds
+no `stale` entry about its edges, while the closure the `stale` edge
+points to is freed. -/
+example (E : RuntimeEnv A) : ∃ c p, GRun (FrameSeg 0x100) stEnvS c p ss₀ ss₂ ∧ ss₂.g.L ≠ ss₀.g.L ∧
+    (∀ a, OwnedFootprint stView.heap stL 0x100 a → SameShape stView.heap (stView.freeObj 0x40).heap a) ∧
+    (∀ y x, OwnedFootprint stView.heap stL 0x100 y → stL₁.count (.stale y x) ≤ stL.count (.stale y x)) ∧
+    ¬ SameShape stView.heap (stView.freeObj 0x40).heap 0x40 := by
+  have hf : GlobalFrame stExt stL₁ [] stView (readerOf stEnc) (stView.freeObj 0x40) (readerOf stEnc) :=
+    HeapFrame.mono (P' := GlobalProtected stExt stL stView.heap)
+      (fun _ h => GlobalProtected.congr (fun y x => stL₁_stale y x) h) (fun _ h => h) (st_frame E)
+  have hseg : FrameSeg 0x100 (fun _ => 0) (fun _ => 0) ss₁ ss₂ :=
+    .frame (ext := stExt) (resv := []) (fun _ => by decide) hf fun _ _ => Nat.le_refl _
+  have hrun : GRun (FrameSeg 0x100) stEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ss₀ ss₂ :=
+    .env (c := fun _ => 0) (p := fun _ => 0) (s₁ := ss₁) ⟨rfl, stL₁_stale⟩ (.own hseg (.done _))
+  obtain ⟨h1, h2⟩ := hrun.sameShape_owned (w := 0x100)
+    (fun _ _ _ _ _ _ he => ⟨fun a _ => by unfold SameShape; rw [he.1], fun y x _ => Nat.le_of_eq (he.2 y x)⟩)
+  refine ⟨_, _, hrun, by decide, h1, h2, ?_⟩
+  simp only [SameShape, AllocView.freeObj, LeanHeap.erase]; decide
+
+/-! ## A clean field of a parent with a `stale` edge -/
+
+/-- A single-threaded constructor at 0x80 with two fields: the shared box
+at 0x40, and an object at 0xC0 whose slot is `stale`. -/
+def dpar : Obj := (⟨1, 24, 2, 0⟩, .ctor [0x40, 0xC0] [])
+
+def dl (rb : Int) : List (Nat × Obj) := [(0x80, dpar), (0x40, RelyRC.box rb), (0xC0, RelyRC.box 1)]
+
+abbrev D₀ : LeanHeap := .ofList (dl (-3))
+
+/-- The call's references: the parent. -/
+def dhc : Nat → Nat := heldOf [(0x80, 1)]
+
+/-- The ledger at entry: the box's pending drop, and the parent's slot to
+0xC0 `stale` (its reference is elsewhere). -/
+def dL : List InFlight := [.decPending 0x40, .stale 0x80 0xC0]
+
+theorem mem_dl {rb : Int} {a : Nat} {o : Obj} (h : LeanHeap.ofList (dl rb) a = some o) :
+    (a = 0x80 ∧ o = dpar) ∨ (a = 0x40 ∧ o = RelyRC.box rb) ∨ (a = 0xC0 ∧ o = RelyRC.box 1) := by
+  simp only [dl, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem setRc_dl40 (rb r : Int) : (LeanHeap.ofList (dl rb)).setRc 0x40 r = .ofList (dl r) := by
+  funext a
+  by_cases h : a = 0x40
+  · subst h; rfl
+  · have hb : (a == 0x40) = false := beq_false_of_ne h
+    simp only [LeanHeap.setRc, h, ite_false, LeanHeap.ofList, dl, List.lookup, hb]
+
+/-- The protected set: the parent's owned footprint, the parent and the
+box, not 0xC0. -/
+abbrev DQ : Nat → Prop := OwnedFootprint D₀ dL 0x80
+
+theorem dq {rb : Int} {y : Nat} (h : OwnedFootprint (.ofList (dl rb)) dL 0x80 y) : y = 0x80 ∨ y = 0x40 := by
+  induction h with
+  | root h => exact .inl h.1
+  | @edge y x o _ ho hlt _ ih =>
+    rcases ih with rfl | rfl
+    · rcases mem_dl ho with ⟨-, rfl⟩ | ⟨h, -⟩ | ⟨h, -⟩
+      · by_cases hx : x = 0xC0
+        · subst hx; exact absurd hlt (by decide)
+        · by_cases hx' : x = 0x40
+          · exact .inr hx'
+          · have h0 : dpar.2.refs.count x = 0 := List.count_eq_zero.mpr (by
+              rw [show dpar.2.refs = [0x40, 0xC0] by decide]; simp [hx, hx'])
+            rw [h0] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+      · cases h
+      · cases h
+    · rcases mem_dl ho with ⟨h, -⟩ | ⟨-, rfl⟩ | ⟨h, -⟩
+      · cases h
+      · have h0 : (RelyRC.box rb).2.refs.count x = 0 := List.count_eq_zero.mpr (by
+          rw [show (RelyRC.box rb).2.refs = [] by rfl]; simp)
+        rw [h0] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+      · cases h
+
+theorem dq_40 : DQ 0x40 :=
+  OwnedReach.edge (OwnedReach.root ⟨rfl, by decide⟩) (o := dpar) rfl (by decide) trivial
+
+/-- Another thread's pending drop of the box commits: protection is asked
+of the parent and the box alone. -/
+theorem d_env : EnvRC DQ dhc D₀ (.ofList (dl (-2))) := by
+  refine ⟨heldOf [(0x80, 1), (0x40, 1), (0xC0, 1)], dL, [], globalCount_of_check (by decide),
+    fun a o ho _ hrc hst => ?_, fun a o ha ho => ?_, ?_⟩
+  · rcases mem_dl ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd hrc (by decide)
+    · exact ⟨by decide, fun h => by revert h; decide⟩
+    · exact absurd hrc (by decide)
+  · refine ⟨List.not_mem_nil, .inr ⟨[0x80, 0x40, 0xC0], ⟨by decide, fun b hb => ?_⟩, ?_⟩⟩
+    · obtain ⟨o, hb⟩ := Option.isSome_iff_exists.mp hb
+      rcases mem_dl hb with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide
+    · rcases dq ha with rfl | rfl <;> decide
+  · have e : (RelyRC.box (-3)).1.rc + 1 = -2 := by decide
+    rw [← setRc_dl40 (-3) (-2), ← e]
+    exact .commitDec (H := LeanHeap.ofList (dl (-3))) (a := 0x40) (L₀ := [.stale 0x80 0xC0])
+      (o := RelyRC.box (-3)) (.refl _) rfl (by decide) (by decide)
+
+/-- The call's own step frees what the `stale` slot points to (written
+as an erasure: the shapes of the owned footprint are what matters). -/
+def dOwn (H₁ H₂ : LeanHeap) : Prop := H₂ = H₁.erase 0xC0
+
+abbrev D₂ : LeanHeap := (LeanHeap.ofList (dl (-2))).erase 0xC0
+
+theorem d_run : Interleaved dOwn (EnvRC DQ dhc) D₀ D₂ := .env d_env (.own rfl (.done _))
+
+theorem d2_footOf : D₂.footOf 0x40 = .ofList (RelyRC.l (-2)) := by
+  funext a
+  unfold LeanHeap.footOf
+  by_cases h : a = 0x40
+  · subst h
+    have hf : Footprint D₂ 0x40 0x40 := Reachable.root ⟨rfl, by decide⟩
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hf)]; rfl
+  · have hn : ¬ Footprint D₂ 0x40 a := fun hf => by
+      have : ∀ y, Footprint D₂ 0x40 y → y = 0x40 := fun y hy => by
+        induction hy with
+        | root h => exact h.1
+        | @edge b c o _ ho hm ih =>
+          subst ih
+          have ho' : LeanHeap.ofList (dl (-2)) 0x40 = some o := by
+            simpa [LeanHeap.erase] using ho
+          rcases mem_dl ho' with ⟨h, -⟩ | ⟨-, rfl⟩ | ⟨h, -⟩
+          · cases h
+          · simp [RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
+          · cases h
+      exact h (this a hf)
+    have hb : (a == 0x40) = false := beq_false_of_ne h
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hn)]; simp [LeanHeap.ofList, RelyRC.l, List.lookup, hb]
+
+/-- **An owned read where the protection sets differ**: the parent at
+0x80 has a `stale` slot to 0xC0, so its footprint is not clean, and
+0xC0 is in its physical footprint but not in the protected owned one;
+the other thread's RC step asks no protection of 0xC0, and the call's
+own step frees it (no frame on the physical footprint holds). The box,
+a clean field the parent owns, is read as `7` at the end. -/
+example : Footprint D₀ 0x80 0xC0 ∧ ¬ DQ 0xC0 ∧ ¬ FootClean D₀ dL 0x80 ∧ D₂ 0xC0 = none ∧
+    ValueAt A RelyRC.view 0x40 (7 : UInt64) ∧ LeanRepr.boxed D₂ (7 : UInt64) 0x40 := by
+  have hfc : Footprint D₀ 0x80 0xC0 :=
+    .edge (Reachable.root ⟨rfl, by decide⟩) (o := dpar) rfl (by decide)
+  have hnq : ¬ DQ 0xC0 := fun h => by rcases dq h with h | h <;> exact absurd h (by decide)
+  have hpub : SafelyPublished A D₂ 0x40 RelyRC.view := by
+    unfold SafelyPublished; rw [d2_footOf]
+    exact EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
+  have hx : LeanRepr.boxed D₀ (7 : UInt64) 0x40 := ⟨by decide, (RelyRC.box (-3)).1, rfl, rfl, rfl⟩
+  obtain ⟨hv, hb⟩ := d_run.valueAt_owned_field
+    (fun H₁ H₂ _ e a ha => by
+      rw [e]; unfold SameShape LeanHeap.erase
+      have : a ≠ 0xC0 := fun h => hnq (h ▸ ha)
+      simp [this])
+    (fun _ => dq_40) (FootClean.of_noStale fun y hy x => by
+      have : y = 0x40 := by
+        induction hy with
+        | root h => exact h.1
+        | edge _ ho hm ih =>
+          subst ih
+          rcases mem_dl ho with ⟨h, -⟩ | ⟨-, rfl⟩ | ⟨h, -⟩
+          · cases h
+          · simp [RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
+          · cases h
+      subst this; simp [dL]) hx hpub
+  exact ⟨hfc, hnq, fun hc => hnq (Footprint.ownedFootprint hc hfc), by simp [LeanHeap.erase], hv, hb⟩
 
 /-! ## A count the call moves inside the owned footprint, among a commit -/
 

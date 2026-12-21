@@ -1318,8 +1318,8 @@ and its exit are on main.
     (`OwnedFootprint.lean`): the owned footprint of a word
     (`OwnedFootprint H L w`, `OwnedReach` from `w` on the ledger `L`,
     the physical `Footprint` without the `stale` edges), inside the
-    physical one and all of it when no entry discounts an edge of it
-    (`FootClean`); the protected objects are the owned footprints of the
+    physical one and all of it when each source–target pair of it keeps
+    an owning slot (`FootClean`); the protected objects are the owned footprints of the
     references outside (`GlobalProtected.ownedFootprint`), and under the
     discipline a visible object's footprint is clean
     (`Discipline.footClean`), so `RelyPublish.lean`'s `GRun` lemmas need
@@ -1338,10 +1338,13 @@ and its exit are on main.
     carry the ledger, a run of framed segments (`FrameSeg`, each over the
     ledger of the state it starts from) among other threads' steps keeps
     the entry owned footprint's shapes (`GRun.sameShape_owned`) and reads
-    a value kept (`GRun.valueAt_owned`), the call's skips adding no
-    `stale` entry (`stale_le_of_skips`) and another thread's modelled
-    step none from a surviving object off the deletion list
-    (`EnvStep.stale_eq`). Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
+    a value whose footprint is inside it (`GRun.valueAt_on`,
+    `GRun.valueAt_owned`), the call's skips adding no `stale` entry
+    (`stale_le_of_skips`) and another thread's modelled step none from a
+    surviving object off the deletion list, from a state in deletion
+    shape (`EnvStep.stale_eq`). `FrameSeg` is the frame alone: that a
+    segment is a call's run, an application or a forcing from a state of
+    the invariant is established separately, by the frames' theorems. Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
     on a `stale` edge's target, in the physical footprint and not the
     owned one, freed by an application whose frame keeps the owned
     footprint's shapes and not the physical one's (no `Rely` step on
@@ -1350,7 +1353,10 @@ and its exit are on main.
     at the heap level and over run states; and on a call's increment of
     the single-threaded constructor it holds (no `Rely` step) among
     another thread's committed drop of the shared box that constructor
-    owns, the box read as `7`.
+    owns, the box read as `7`; on a run-state run whose ledger changes
+    between entry and the framed application; and on a parent with a
+    `stale` slot, whose target is outside the protected owned footprint,
+    asked no protection and freed, while its clean field is read.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1392,7 +1398,9 @@ and its exit are on main.
       (`OwnedFootprint.lean`): the other threads' side of a run of
       framed segments (the shapes of the entry owned footprint kept, no
       `stale` entry about its edges added) is a premise (`henv`), not
-      derived from a modelled step relation, since the discipline
+      derived from a modelled step relation (`EnvStep.stale_eq` needs
+      the deletion shape and the source off the deletion list, which
+      `henv`'s hypotheses do not give), since the discipline
       (`Discipline`) is proved only for runs of `OwnStep`s, not of
       `FrameSeg`s; so is the reader's publication at the end (no
       `GRun.laid` for such runs); an application or a forcing is one

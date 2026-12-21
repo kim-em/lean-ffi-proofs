@@ -28,8 +28,8 @@ other threads needs over the owned reach.
   from `w` through owning edges, an edge from `y` to `x` owning when the
   ledger `L` has fewer `stale y x` entries than `y` has slots to `x`. It
   is inside the physical footprint (`OwnedFootprint.footprint`), and is
-  all of it when no entry of `L` discounts an edge of it (`FootClean`,
-  `Footprint.ownedFootprint`); the owned footprint of a word the caller
+  all of it when each source–target pair of it keeps an owning slot
+  (`FootClean`, `Footprint.ownedFootprint`); the owned footprint of a word the caller
   keeps is protected (`OwnedFootprint.globalProtected`, on a ledger with
   no more `stale` entries on its edges; across forcing, when it avoids
   the thunk, `OwnedFootprint.globalProtectedOff`), and the protected
@@ -48,8 +48,11 @@ other threads needs over the owned reach.
   threads' RC steps need protect only it (`EnvRC (OwnedFootprint H L p)`,
   implied by `EnvRC (Footprint H p)`, `EnvRC.mono`), and the word read
   must have a clean footprint (`FootClean`): `ValueAt` and
-  `SafelyPublished` read the physical footprint, and the cut-down heap
-  `LeanHeap.footOf` is unchanged.
+  `SafelyPublished` read the physical footprint (and `LeanHeap.footOf`,
+  the cut-down heap, is not redefined). What is kept is the shapes along
+  it, not its objects verbatim: the counts in the cut-down heap at the
+  end may differ from those at entry, and its encoding is the premise
+  at the end.
 - **From the global forms** (`GlobalFrame.sameShape_ownedFootprint`,
   `HeapFrame.sameShape_ownedFootprintOff`): the frame a call's run or an
   application keeps (`GlobalFrame`, from `CallPost.globalFrame`,
@@ -59,18 +62,22 @@ other threads needs over the owned reach.
   the caller keeps, when the segment's ledger has no more `stale`
   entries on the footprint's edges than the entry ledger.
 - **With the ledger carried** (`FrameSeg`, `GRun.sameShape_owned`,
-  `GRun.valueAt_owned`): over run states, which carry the ledger, a
+  `GRun.valueAt_on`, `GRun.valueAt_owned`): over run states, which carry the ledger, a
   call's run interleaves segments of its own transitions, each framed
   (`GlobalFrame`, or `GlobalProtectedOff` across forcing) over the
   ledger of the state it starts from, with the other threads' steps.
   The invariant at each boundary is that the shapes of the entry owned
   footprint are those at entry and no `stale` entry about an edge from
   it was added; then it is inside the next segment's protected objects.
-  The call's segments add none (`stale_le_of_skips`, its skips), and a
-  modelled step of another thread adds none from an object off the
-  deletion list that survives it (`EnvStep.stale_eq`); the other
-  threads' side is a premise of the run (`henv`), shapes and `stale`
-  entries both, which `Rely` and `EnvStep.stale_eq` discharge.
+  The call's segments add none (`stale_le_of_skips`, its skips). The
+  other threads' side is a premise of the run (`henv`), shapes and
+  `stale` entries both, an obligation of its own: `Rely` gives the
+  shapes, and `EnvStep.stale_eq` the `stale` entries of a modelled step
+  only from a state in deletion shape (`GState.DelShape`) for a source
+  off the deletion list that survives the step, which `henv`'s
+  hypotheses do not give (a deletion's scan can leave the heap as it is
+  and add a `stale` entry from its active object, which is on the
+  list).
 - **Under the discipline** (`Discipline.footClean`): a `Visible` object
   is no `stale` source, nor is anything it reaches, so its footprint is
   clean, and the owned and physical footprints are one
@@ -145,10 +152,13 @@ holds at count 1, which it may write in place or free. -/
 def OwnedFootprint (H : LeanHeap) (L : List InFlight) (w : Nat) : Nat → Prop :=
   OwnedReach H L (fun _ => True) fun a => a = w ∧ ¬ IsScalar a
 
-/-- **No entry of the ledger discounts an edge of `w`'s footprint**
-(trusted, docs/TRUST.md): every slot of an object physically reachable
-from `w` is an owning edge, so the physical and owned footprints are
-one (`FootClean.ownedFootprint_iff`). -/
+/-- **Every edge of `w`'s footprint is owning** (trusted, docs/TRUST.md):
+for each object `y` physically reachable from `w` and each object `x`
+it has a slot to, the ledger has fewer `stale y x` entries than `y` has
+slots to `x`, so the physical and owned footprints are one
+(`FootClean.ownedFootprint_iff`). It is a test on source–target pairs,
+not on slots: `y` with two slots to `x` and one `stale y x` entry passes,
+one of its slots discounted, since what is reached is the same. -/
 def FootClean (H : LeanHeap) (L : List InFlight) (w : Nat) : Prop :=
   ∀ y o x, Footprint H w y → H y = some o → x ∈ o.2.refs →
     L.count (.stale y x) < o.2.refs.count x
@@ -388,16 +398,22 @@ adds none from an object off the deletion list that survives it
 (`EnvStep.stale_eq`: only a deletion adds one, from an object being
 deleted). -/
 
-/-- **A segment of the call's own transitions over the global
-invariant** (trusted, docs/TRUST.md), seen from a word `w` the caller
-keeps: the frame a call's run or an application keeps (`GlobalFrame`,
-from `CallPost.globalFrame`, `Apply.globalFrame`), with `0 < ext w`
-(`ext` the references outside the call at the segment's start), or,
-across forcing a thunk `t`, the frame on what is reached neither from
-`t` nor through it (`GlobalProtectedOff`, from `ThunkForce.globalFrame`),
-which `w`'s owned footprint is inside (as it is when it avoids `t`,
-`OwnedFootprint.globalProtectedOff`), on the ledger of the state the
-segment starts from; and the segment adds no `stale`
+/-- **A framed segment** (trusted, docs/TRUST.md): the frame a segment
+of the call's own transitions over the global invariant keeps, seen
+from a word `w` the caller keeps. It is the frame alone, an
+abstraction: it does not tie `ext` to the state's holdings, ask the
+global invariant at either end, or witness a call's transition (an
+identical state is one, by `HeapFrame.refl`, for any `ext`); that a
+segment is a call's run, an application or a forcing, from a state of
+the invariant with `ext` the references outside the call, is what
+`CallPost.globalFrame`, `Apply.globalFrame` and `ThunkForce.globalFrame`
+establish, separately, to build one. The frame: a call's run's or an
+application's (`GlobalFrame`), with `0 < ext w` (`ext` the references
+outside the call at the segment's start), or, across forcing a thunk
+`t`, the frame on what is reached neither from `t` nor through it
+(`GlobalProtectedOff`), which `w`'s owned footprint is inside (as it is
+when it avoids `t`, `OwnedFootprint.globalProtectedOff`), on the ledger
+of the state the segment starts from; and the segment adds no `stale`
 entry. Its references consumed and produced (`c`, `p`) are not
 constrained: this is a frame, not the accounting. -/
 inductive FrameSeg (w : Nat) : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop
@@ -477,9 +493,26 @@ theorem GRun.sameShape_owned {s₀ s' : RunState} {c p : Nat → Nat}
     exact ih (fun a ha => (hsh a ha).trans (h₁ a ha)) fun y x hy => Nat.le_trans (h₂ y x hy) (hst y x hy)
 
 /-- **A call that writes, among other threads, over the global
-invariant reads a value it keeps**: `GRun.sameShape_owned`'s run, the
-word read with a clean footprint at entry and a safely published reader
-at the end. -/
+invariant reads a value it keeps**: `GRun.sameShape_owned`'s run, a word
+`u` whose physical footprint at entry is inside the entry owned
+footprint of `w` (a clean field `w` owns, say, though `w` has `stale`
+edges elsewhere), read at the end through a safely published reader. -/
+theorem GRun.valueAt_on {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {s₀ s' : RunState}
+    {c p : Nat → Nat} {u : Nat} {rd : ByteReader}
+    (henv : ∀ c p s s', (∀ a, OwnedFootprint s₀.g.V.heap s₀.g.L w a → SameShape s₀.g.V.heap s.g.V.heap a) →
+      (∀ y x, OwnedFootprint s₀.g.V.heap s₀.g.L w y → s.g.L.count (.stale y x) ≤ s₀.g.L.count (.stale y x)) →
+      env c p s s' →
+      (∀ a, OwnedFootprint s₀.g.V.heap s₀.g.L w a → SameShape s.g.V.heap s'.g.V.heap a) ∧
+      ∀ y x, OwnedFootprint s₀.g.V.heap s₀.g.L w y → s'.g.L.count (.stale y x) ≤ s.g.L.count (.stale y x))
+    (h : GRun (FrameSeg w) env c p s₀ s')
+    (hfp : ∀ a, Footprint s₀.g.V.heap u a → OwnedFootprint s₀.g.V.heap s₀.g.L w a)
+    (hx : LeanRepr.boxed s₀.g.V.heap x u) (hpub : SafelyPublished A s'.g.V.heap u rd) :
+    ValueAt A rd u x ∧ LeanRepr.boxed s'.g.V.heap x u := by
+  have hb : LeanRepr.boxed s'.g.V.heap x u := LeanRepr.Local.frame
+    (fun a ha => (h.sameShape_owned henv).1 a (hfp a ha)) hx
+  exact ⟨⟨_, hpub, LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩, hb⟩
+
+/-- `GRun.valueAt_on` for the word `w` itself, with a clean footprint. -/
 theorem GRun.valueAt_owned {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {s₀ s' : RunState}
     {c p : Nat → Nat} {rd : ByteReader}
     (henv : ∀ c p s s', (∀ a, OwnedFootprint s₀.g.V.heap s₀.g.L w a → SameShape s₀.g.V.heap s.g.V.heap a) →
@@ -489,10 +522,8 @@ theorem GRun.valueAt_owned {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α
       ∀ y x, OwnedFootprint s₀.g.V.heap s₀.g.L w y → s'.g.L.count (.stale y x) ≤ s.g.L.count (.stale y x))
     (h : GRun (FrameSeg w) env c p s₀ s') (hcl : FootClean s₀.g.V.heap s₀.g.L w)
     (hx : LeanRepr.boxed s₀.g.V.heap x w) (hpub : SafelyPublished A s'.g.V.heap w rd) :
-    ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w := by
-  have hb : LeanRepr.boxed s'.g.V.heap x w := LeanRepr.Local.frame
-    (fun a ha => (h.sameShape_owned henv).1 a (Footprint.ownedFootprint hcl ha)) hx
-  exact ⟨⟨_, hpub, LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩, hb⟩
+    ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w :=
+  h.valueAt_on henv (fun _ ha => Footprint.ownedFootprint hcl ha) hx hpub
 
 end Seg
 
