@@ -623,7 +623,8 @@ and its exit are on main.
     domain is split by path: on both, the argument encoded and no ledger
     entry from it; on the exclusive path (`m_rc == 1`) only what freeing
     the argument's block needs (`StaleOnly`, and its block of its
-    extent, valid and sole), nothing of what it reaches; on the shared
+    extent, valid and sole), none of the recursive drop's checks on
+    what it reaches; on the shared
     path each element allocated, not being deleted, with a count in
     `m_rc`'s range and its extent apart from every other object, and the drop's domain with what the drop can free
     (its ledger condition, encoding and blocks) read on the heap after
@@ -661,8 +662,11 @@ and its exit are on main.
     element not allocator-backed) on the exclusive one, and with a shared
     copy whose element's payload is unreadable and whose block records
     are invalid and not sole, which the drop's encoding and block
-    conditions read before the increments would reject, and the
-    rejection of an element count outside `m_rc`'s range (the domains, the step lemmas, and the
+    conditions read before the increments would reject, the rejection
+    of an element count outside `m_rc`'s range and of an element
+    overlapping an object the array does not reach, and the scalar-array
+    and string `ensure_exclusive` at count 1 from bytes holding only the
+    count (the domains, the step lemmas, and the
     whole-step facts applied to a hypothetical outcome; no run of the
     calls is built).
   - The milestone 4 ownership lemmas over the global invariant

@@ -26,7 +26,9 @@ file restates the remaining milestone 4 domains that assume
   `a`'s block alone, so it asks what that free asks, as
   `FreeRightGlobal` does: `StaleOnly` on `a` (which makes it
   `GlobalExclusive`, `CopyArrayPreGlobal.exclusive`) and `a`'s block,
-  of its extent, valid and sole; nothing of what `a` reaches. The
+  of its extent, valid and sole; none of the recursive drop's checks on
+  what `a` reaches (what `GlobalInv` and the block's validity imply of
+  it, its elements live say, still holds). The
   shared path asks each element allocated and not being deleted (it is
   incremented) with a count in `m_rc`'s range and its extent apart from
   every other object, and the drop of `a` within its domain, what that
@@ -416,8 +418,10 @@ theorem ReachClosed.live {H : LeanHeap} {a c : Nat} (hcl : ReachClosed H a) (ha 
 
 /-- `DropPreGlobal` with what the drop can free read on the heap `H'`
 instead of `V.heap`: the drop that ends a shared copy is made after the
-copy's increments (`LeanHeap.incEach`), where an increment can only
-shrink what it can exhaust. So the conditions on the objects the drop
+copy's increments (`LeanHeap.incEach`), where an increment of a count
+in `m_rc`'s range can only shrink what it can exhaust
+(`DropExhausts.of_incEach`; the copy's domain asks its elements' counts
+in that range). So the conditions on the objects the drop
 can free, its ledger condition (`DropLedgerOK`), their encoding
 (`DropBodies`'s, the bytes and objects read in `rd` and `V`, before the
 copy) and their blocks (`DropBlocks`'s and `DropBlocksSole`'s), select
@@ -705,9 +709,12 @@ increments it, the exclusive one moves it).
   invocation's reference, `a` is `GlobalExclusive`), and `a`'s block
   allocated with its extent (`lean_dealloc` passes the size from the
   header, `AllocBacked`), valid (`AllocView.BlockOK`) and the only block
-  at `a`, apart from every other (`AllocView.SoleBlock`). Nothing is
-  asked of the objects `a` reaches: no count of theirs is read or
-  written, and nothing of theirs is freed.
+  at `a`, apart from every other (`AllocView.SoleBlock`). None of the
+  recursive drop's checks on the objects `a` reaches is made (no count
+  of theirs is read or written, and nothing of theirs is freed); what
+  `GlobalInv` and `a`'s block's validity imply of them (its elements
+  live and not being deleted, `a`'s block apart from their extents)
+  still holds.
 - **Shared** (any other count): each element is an allocated object
   not being deleted, with a count in `m_rc`'s range and its extent apart
   from every other object (its count is incremented: the model's

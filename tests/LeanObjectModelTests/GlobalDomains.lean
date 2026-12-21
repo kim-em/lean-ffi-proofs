@@ -221,30 +221,55 @@ example (rd : ByteReader) : ¬ ObjAt (blank rd 0x718) 0x700 (bytes 1) := fun h =
   have := h.2.2.2.2.2 0 (by decide)
   simp [blank, Layout.sarrayDataOff] at this
 
+/-- `rd` with only the four bytes of the count at `a` readable. -/
+def countOnly (rd : ByteReader) (a : Nat) : ByteReader := fun x =>
+  if a ≤ x ∧ x < a + 4 then rd x else none
+
 /-- but `lean_sarray_ensure_exclusive` of `B`, which reads only `B`'s
-`m_rc`, is in its domain over the global invariant. -/
-example : ∃ rd, SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V (blank rd 0x718) := by
+`m_rc`, is in its domain over the global invariant, from bytes holding
+nothing but that count, -/
+example : ∃ rd, SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V (countOnly rd 0x700) := by
   obtain ⟨rd, hV⟩ := wf
   have hb := (hV.1.objAt heap_B).rcBytes
   refine ⟨rd, inv, own_le, by decide, _, _, _, heap_B,
     fun _ => ⟨staleOnly (by decide), by decide, fun i hi => ?_⟩, fun h => absurd rfl h⟩
   have hi4 : i < 4 := by simpa [rcBytes_length] using hi
-  have hne : 0x700 + i ≠ 0x718 := by omega
-  simp only [blank, hne, ite_false]; exact hb i hi
+  have hin : 0x700 ≤ 0x700 + i ∧ 0x700 + i < 0x700 + 4 := ⟨by omega, by omega⟩
+  simp only [countOnly, hin, and_self, ite_true]; exact hb i hi
+
+/-- and outside it from bytes without the count: the count is read. -/
+example : ¬ SarrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V (fun _ => none) := by
+  rintro ⟨-, -, -, hdr, cap, data, ho, hx, -⟩
+  rw [heap_B] at ho; cases ho
+  have := (hx rfl).2.2 0 (by decide)
+  simp at this
 
 /-- A string at 0x700, single-threaded at 1, held once. -/
 def str : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 8 2 [104, 105])
 
 theorem str_objAt : ObjAt (readerOf [(0x700, str)]) 0x700 str := by decide
 
-/-- Its first character unreadable, it is not encoded, -/
-example : ¬ ObjAt (blank (readerOf [(0x700, str)]) 0x720) 0x700 str := by decide
+/-- Bytes with only its count readable do not encode it, -/
+example : ¬ ObjAt (countOnly (readerOf [(0x700, str)]) 0x700) 0x700 str := by decide
+
+def strV : AllocView := ⟨.ofList [(0x700, str)], [], [(0x700, 40)]⟩
 
 /-- but `lean_string_ensure_exclusive` of it is in its domain over the
-global invariant. -/
+global invariant, -/
 example : StringEnsureExclusivePreGlobal (heldOf [(0x700, 1)]) (heldOf [(0x700, 1)]) [] []
-    0x700 ⟨.ofList [(0x700, str)], [], [(0x700, 40)]⟩ (blank (readerOf [(0x700, str)]) 0x720) :=
+    0x700 strV (countOnly (readerOf [(0x700, str)]) 0x700) :=
   ⟨⟨globalCount_of_check (by decide), fun _ h => by cases h⟩, fun _ => Nat.le_refl _, by decide,
     _, _, _, _, rfl, fun _ => ⟨StaleOnly.nil _, by decide, by decide⟩, fun h => absurd rfl h⟩
+
+/-- and outside it from bytes holding another count (2) where `m_rc` is. -/
+example : ¬ StringEnsureExclusivePreGlobal (heldOf [(0x700, 1)]) (heldOf [(0x700, 1)]) [] []
+    0x700 strV (readerOf [(0x700, ((⟨2, 0, 0, Layout.tagString⟩, .string 8 2 [104, 105]) : Obj))]) := by
+  rintro ⟨-, -, -, hdr, cap, len, data, ho, hx, -⟩
+  have h₀ := Option.some.inj ((rfl : strV.heap 0x700 = some str).symm.trans ho)
+  simp only [str, Prod.mk.injEq] at h₀
+  obtain ⟨rfl, h₁⟩ := h₀
+  cases h₁
+  have := (hx rfl).2.2
+  revert this; decide
 
 end LeanObjectModelTests.GlobalDomains

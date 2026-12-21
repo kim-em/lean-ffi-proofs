@@ -649,7 +649,9 @@ example : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V�
 
 /-- An element whose abstract count is outside `m_rc`'s range (`2 ^ 31`,
 whose bytes are `INT_MIN`'s, so `DropCounts` alone would not tell them
-apart) is rejected: the model's increment would not be the runtime's. -/
+apart) is rejected: the model's increment would not be the runtime's.
+(The state fails other conjuncts too; the proof goes through the range
+conjunct alone, so it pins that conjunct's presence and form.) -/
 example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
     ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (2 ^ 31))], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
@@ -677,5 +679,25 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
     (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
   exact ⟨L', hG, hx⟩
+
+/-- An element whose extent overlaps an object the array does not reach
+(`0x804`, outside the drop's graph, so `DropLayout` does not compare
+them) is rejected: `lean_inc`'s write of the element's `m_rc` would
+change that object's bytes, which `IncEach` keeps. (The proof goes
+through the separation conjunct alone.) -/
+example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
+    ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x804, leaf 1)], [], []⟩ rd := by
+  rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
+  have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x804, leaf 1)]) 0x500 =
+    some (arr (-1) 0x800) := rfl
+  have h₀ := Option.some.inj (e.symm.trans ha)
+  simp only [arr, Prod.mk.injEq] at h₀
+  obtain ⟨rfl, h₁⟩ := h₀
+  cases h₁
+  obtain ⟨hl, -⟩ := hsh (by decide)
+  obtain ⟨-, oc, hoc, -, hsep⟩ := hl 0x800 (by decide)
+  cases hoc
+  have := hsep 0x804 (leaf 1) rfl (by decide)
+  revert this; decide
 
 end LeanObjectModelTests.ArrayGlobal
