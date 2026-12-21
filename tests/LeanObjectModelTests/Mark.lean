@@ -240,6 +240,19 @@ example : Headroom (.ofList ld) [] [0x300] ∧ ¬ Headroom (.ofList ld) [] [] :=
   have := (h 0x300 _ rfl (by simp) (by decide) (by decide)).1
   revert this; decide
 
+/-- The sign of a reset entry decides the sticky-drop guard: a count at
+`LEAN_RC_STICKY_DROP` with one drop pending is bound only if it is
+undercounted. A positive reset (the count ahead of its references) is
+not an undercount, so the bound holds; a negative one is, and the drop
+would take the count past `LEAN_RC_STICKY_DROP`. -/
+def lsd : List (Nat × Obj) := [(0x300, (⟨Layout.rcStickyDrop, 8, 0, 0⟩, .ctor [] []))]
+
+example : Headroom (.ofList lsd) [.reset 0x300 1, .decPending 0x300] [] ∧
+    ¬ Headroom (.ofList lsd) [.reset 0x300 (-1), .decPending 0x300] [] := by
+  refine ⟨headroom_of_check (by decide), fun h => ?_⟩
+  have := (h 0x300 _ rfl (by simp) (by decide) (by decide)).2 (.inr (by decide))
+  revert this; decide
+
 /-- Lean's `frozen_shared_count_stays_shared` at its limit. -/
 example : Layout.rcStuckSt < Layout.rcSticky - 4094 * Layout.rcIncMax :=
   frozen_shared_count_stays_shared (k := 4094) (by decide) (by simp)
@@ -308,17 +321,28 @@ example : ∃ rd V' rd', MarkMtResult 0x100 W rd (.failed 1 V' rd') ∧
 
 /-- And that is the only failure at the first request: every result
 failed there has the array at `-1` and the child at 17 (the failure is
-in the one iteration that makes the request, `MarkFails.unique`). -/
+in the one iteration that makes the request, `MarkFails.unique`), the
+array's count bytes are those of `-1`, and the child's count bytes are
+untouched. -/
 example (rd : ByteReader) (V' : AllocView) (rd' : ByteReader)
     (h : MarkMtResult 0x100 W rd (.failed 1 V' rd')) :
-    (V'.heap 0x100).map (·.1.rc) = some (-1) ∧ (V'.heap 0x400).map (·.1.rc) = some 17 := by
+    (V'.heap 0x100).map (·.1.rc) = some (-1) ∧ (V'.heap 0x400).map (·.1.rc) = some 17 ∧
+    BytesAt rd' 0x100 (rcBytes (-1)) ∧ ∀ x, 0x400 ≤ x → x < 0x404 → rd' x = rd x := by
   obtain ⟨t, ht, hw⟩ := h
   have ht0 : MarkFails isUnshared markMtRc W.heap 0x100 1
       ((markFailExec isUnshared markMtRc 1 40 (.start W.heap 0x100)).get (by decide)) :=
     markFails_of_exec (fuel := 40) Nat.one_pos (Option.some_get _).symm
   rw [ht.unique ht0] at hw
-  rw [hw.1]
-  exact ⟨by decide, by decide⟩
+  have hd : ((markFailExec isUnshared markMtRc 1 40 (.start W.heap 0x100)).get
+      (by decide)).done = [0x100] := by decide
+  rw [hd] at hw
+  obtain ⟨hV, hfr, hby⟩ := hw
+  obtain ⟨o, ho⟩ : ∃ o, W.heap 0x100 = some o ∧ markMtRc o.1.rc = -1 :=
+    ⟨_, (Option.some_get (by decide : (W.heap 0x100).isSome)).symm, by decide⟩
+  rw [hV]
+  refine ⟨by decide, by decide, ?_, fun x h1 h2 => hfr x (by simp; omega)⟩
+  have := hby 0x100 (by simp) o ho.1
+  rwa [ho.2] at this
 
 /-- On `V`, in the domain, whose walk never fills the inline worklist,
 neither helper may fail, so neither may abort. -/
@@ -456,6 +480,33 @@ example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
       simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
       obtain ⟨rfl, rfl⟩ := h1
       decide) _ _
+
+/-- The reset's margins are inclusive: exactly `headroomIncs *
+LEAN_RC_INC_MAX` increments and `0x10000000` drops pending on a count
+reset to `LEAN_RC_STICKY` keep the bound (the drops land exactly at
+`LEAN_RC_STICKY_DROP`). -/
+def Lb : List InFlight :=
+  List.replicate (headroomIncs * Layout.rcIncMax) (.incPending 0x100) ++
+    List.replicate 0x10000000 (.decPending 0x100)
+
+example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
+    (Lb ++ markResetLedger (Vr 0x60000000).heap [0x100] (heldOf []) Lb [0x100]) [] :=
+  Headroom.markMt (L := Lb)
+    (fun a o ho _ hneg => by
+      have h1 := mem_of_lookup (l := lr 0x60000000) ho
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      exact absurd hneg (by decide))
+    (markSetR (by decide))
+    (fun c hc _ o ho => by
+      have h1 := mem_of_lookup (l := lr 0x60000000) ho
+      simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      have hr : markMtResets 0x60000000 = true := by decide
+      simp only [hr, ite_true, Lb, List.count_append, List.count_replicate_self,
+        List.count_replicate]
+      refine ⟨by simp, ?_⟩
+      simp [Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin]) _ _
 
 /-- A count `1` negated to `-1` with a skipped increment on the ledger:
 the hypothesis fails, and so does the bound. -/

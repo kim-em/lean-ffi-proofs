@@ -2705,6 +2705,15 @@ int main(void) {
            lean_mark_persistent */
         g[2] = cnode(-1, 17, -3); g[0] = (node){'c', 1, 0, 2, {1, 2}};
         bigmark("mt", g, 3); bigmark("per", g, 3);
+        /* the push order among three children, seen only by a failure:
+           a root [1, 2, 3], the children 1 and 2 of sixteen scalars each
+           and 3 empty. The walk writes 0, 3, then 2, whose pushes grow
+           the worklist; a walk that pushed 2 before 1 would write 1
+           there instead. The two walks' requests and final heaps agree. */
+        g[1] = cnode(1, 16, -3); g[2] = cnode(1, 16, -3); g[3] = cnode(1, 0, 0);
+        g[0] = (node){'c', 1, 0, 3, {1, 2, 3}}; bigmark("mt", g, 4); bigmark("per", g, 4);
+        g[0] = (node){'a', 1, 3, 3, {1, 2, 3}}; bigmark("mt", g, 4);
+        g[0] = (node){'l', 1, 0, 3, {1, 2, 3}}; bigmark("mt", g, 4);
     }
     /* The resets: lean_mark_mt freezes a single-threaded count of
        -LEAN_RC_STICKY_DROP (0x60000000) or more at LEAN_RC_STICKY, and an
