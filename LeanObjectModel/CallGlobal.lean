@@ -37,9 +37,10 @@ entries from before it.
   the call and the call's own, the ledger from before the call followed
   by the run's skips. It constrains no entry from before the call: each
   operation asks its own condition of them where it runs
-  (`StepLedgerOK`: a retain, that its object is not being deleted; a
-  drop, `DropLedgerOK` on the heap it runs on; a write in place or a free
-  at count 1, `StaleOnly` and no entry from the object). Each operation
+  (`StepLedgerOK`: a retain by a positive count, that its object is not
+  being deleted; a drop, `DropLedgerOK` on the heap it runs on; a write
+  in place or a free at count 1 that changes anything of the object but
+  its count, `StaleOnly` and no entry from the object). Each operation
   under it keeps the invariant, recording the skips `CallStepSkips` says
   (`CallStep.callGlobal`), so a legal run each of whose steps meets its
   condition does (`LegalRun.callGlobal`, `RunLedgerOK`, the skips
@@ -877,27 +878,33 @@ structure CallGlobal (ext : Nat → Nat) (L : List InFlight) (D : List Nat)
 /-- **Each operation's ledger condition**, at the state `s` where it
 runs, toward `t`, on the ledger `L` the call started with (the skips the
 call records itself add nothing to any of them):
-- a retain (`lean_inc_ref_n`) of `a`: `a` is not being deleted;
+- a retain (`lean_inc_ref_n`) of `a` by a positive `n`: `a` is not
+  being deleted (a retain by zero changes nothing and asks nothing);
 - a drop (`lean_dec_ref`) of `a`: the drop's own condition
   (`DropLedgerOK`) on the heap it runs on: no entry is about an object
   whose count the drop can exhaust but a `stale` edge, and none
   discounts an edge of one. An entry about an object the call reads
   whose count the drop cannot exhaust, another thread's pending
   transfer on it say, is allowed;
-- a write in place or a free of an object at count 1 that changes its
-  body or removes it: every entry about it is a `stale` edge
-  (`StaleOnly`), and none discounts an edge of it. A step that changes
-  only the object's header, a retain of it say, asks nothing of this
-  clause; a drop that frees it asks what its `DropLedgerOK` asks already.
+- a write in place or a free of an object at count 1 that changes
+  anything of it but its count (its body, or a header field such as a
+  constructor's tag, `lean_ctor_set_tag`), or removes it: every entry
+  about it is a `stale` edge (`StaleOnly`), and none discounts an edge of
+  it. A step that changes only the object's count, a retain of it say,
+  asks nothing of this clause; a drop that frees it asks what its
+  `DropLedgerOK` asks already.
 The other operations ask nothing. Each clause is an implication from
-its operation's transition, so a step asks only the conditions of the
-operations it is. -/
+its operation's transition, the change of the heap and the bytes and of
+the call's tokens, so a step asks only the conditions of the operations
+it is: a drop, which takes a token, is not a retain, which adds `n`. -/
 def StepLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) (s t : CallState) : Prop :=
-  (∀ a n, s.Reads G a → IncRefN a n s.view s.bytes (.ok (t.view, t.bytes)) → a ∉ D) ∧
+  (∀ a n, 0 < n → s.Reads G a → IncRefN a n s.view s.bytes (.ok (t.view, t.bytes)) →
+    t.held = (fun q => s.held q + if q = a then n else 0) → a ∉ D) ∧
   (∀ a, 0 < s.held a → DecRef a s.view s.bytes (.ok (t.view, t.bytes)) →
-    DropLedgerOK L s.view.heap a) ∧
+    t.held = (fun q => s.held q - if q = a then 1 else 0) → DropLedgerOK L s.view.heap a) ∧
   (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 →
-    (t.view.heap a).map Prod.snd ≠ some o.2 → StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a)
+    (t.view.heap a).map (fun o' => ({ o'.1 with rc := o.1.rc }, o'.2)) ≠ some o →
+    StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a)
 
 /-- Each step of a run from `s` along the states `tr` meets its
 operation's ledger condition (`StepLedgerOK`), at the state where it
@@ -1345,15 +1352,31 @@ theorem CallStep.callGlobal {G₀ : Nat → Prop} {t : CallState} (hs : CallStep
     ⟨[], hk.1, by rw [List.append_nil]; exact hk.2.1, hk.2.2⟩
   obtain ⟨hokR, hokD, hokX⟩ := hok
   cases hs with
-  | retain hr _ hi =>
-    exact h.retain (hokR _ _ hr hi) (Reachable.mono_roots (fun q hq => hq.imp id (hG q)) hr) hi
-  | drop hh _ hd => exact h.drop hh (hokD _ hh hd) hd
+  | @retain a n V' rd' hr _ hi =>
+    rcases Nat.eq_zero_or_pos n with hn | hn
+    · subst hn
+      obtain ⟨o, ho, rfl, -, -⟩ := hi
+      have hV : ({ s.view with heap := s.view.heap.setRc a (incRefN o.1.rc 0) } : AllocView) =
+          s.view := by
+        rw [incRefN_zero_right (h.objs a o ho).1]
+        have hH : s.view.heap.setRc a o.1.rc = s.view.heap := funext fun c => by
+          by_cases e : c = a
+          · subst e; simp [LeanHeap.setRc, ho]
+          · simp [LeanHeap.setRc, e]
+        rw [hH]
+      have hheld : (fun q => s.held q + if q = a then 0 else 0) = s.held := funext fun q => by simp
+      rw [hV, hheld]; exact nil (h.init rd')
+    · exact h.retain (hokR _ _ hn hr hi rfl)
+        (Reachable.mono_roots (fun q hq => hq.imp id (hG q)) hr) hi
+  | drop hh _ hd => exact h.drop hh (hokD _ hh hd rfl) hd
   | alloc _ _ _ ha => exact nil (h.alloc ha)
   | init => exact nil (h.init _)
   | publish hraw _ h1 _ _ _ hle => exact nil (h.publish hraw h1 hle)
   | write hh ho h1 h1' hext _ _ _ _ hle =>
     exact nil (h.write hh ho h1 h1' hext hle fun e =>
-      (hokX _ _ hh ho h1 (by simpa [LeanHeap.set] using e)).2)
+      (hokX _ _ hh ho h1 (by
+        simp only [LeanHeap.set, ite_true, Option.map_some, ne_eq, Option.some.injEq]
+        intro k; apply e; rw [← k])).2)
   | free hh ho h1 _ hf =>
     refine nil (h.free hh ho h1 (hokX _ _ hh ho h1 ?_).1 (hokX _ _ hh ho h1 ?_).2 hf) <;>
     · obtain ⟨_, _, -, -, rfl, -⟩ := hf
@@ -1501,8 +1524,8 @@ to from outside and the objects of `Q` kept referenced. -/
 theorem CallGlobal.stepLedgerOK {Q G₀ : Nat → Prop} {t : CallState} (h : CallGlobal ext L D s K)
     (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G Q L s)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) : StepLedgerOK G₀ L D s t :=
-  ⟨fun _ _ hr _ => h.not_mem_D hG hR (Reachable.mono_roots (fun q hq => hq.imp id (hG₀ q)) hr),
-    fun _ ha _ => h.dropLedgerOK hR hQ ha, fun _ _ ha ho h1 _ => h.exclusiveOK hR hQ ha ho h1⟩
+  ⟨fun _ _ _ hr _ _ => h.not_mem_D hG hR (Reachable.mono_roots (fun q hq => hq.imp id (hG₀ q)) hr),
+    fun _ ha _ _ => h.dropLedgerOK hR hQ ha, fun _ _ ha ho h1 _ => h.exclusiveOK hR hQ ha ho h1⟩
 
 /-- **The premise carries over to the next state**: what it reads, the
 state read, or is at an address that had no object, about which every

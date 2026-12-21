@@ -35,12 +35,18 @@ closure, at a frozen count, where each skip is recorded and needed:
   at both counts, and a pending acquisition admitted at entry but
   rejected at the count the first drop leaves;
 - a retain of an object at count 1 with a ledger entry from it, which
-  every step's condition admits;
+  every step's condition admits, and a retag of it, which the write and
+  free clause rejects;
+- a drop of a frozen object, which leaves the view as a retain of it
+  would but takes a token: the retain's condition is not asked of it;
 - a run of two drops of frozen objects: every `TraceSkips` of it is the
   two drops' skips, in their order;
 - the global forms of application and forcing (`ApplyGlobal.lean`), their
   premises discharged together on actual returns: the identity closure
-  applied, and the lazy thunk of the forcing tests forced.
+  applied, the lazy thunk of the forcing tests forced, and a thunk whose
+  value is a heap object forced (the value's reference the thunk's, one
+  more for the caller failing there) and read owned (the caller's
+  reference added).
 -/
 
 namespace LeanObjectModelTests.CallGlobal
@@ -114,7 +120,7 @@ ledger's skip is about an object the call reads, but at an untracked
 count, which no drop can exhaust and which is not at count 1. -/
 theorem frozen_stepOK (G : Nat → Prop) (rd : ByteReader) (t : CallState) :
     StepLedgerOK G frozenL [] (CallState.entry [0x40, box 1] frozenView rd) t :=
-  ⟨fun _ _ _ _ => by simp, fun _ _ _ x _ c hE => absurd hE (frozen_not_exhausts _ _),
+  ⟨fun _ _ _ _ _ _ => by simp, fun _ _ _ _ x _ c hE => absurd hE (frozen_not_exhausts _ _),
     fun _ o _ ho h1 _ => by
       obtain ⟨-, rfl⟩ := frozenView_heap (o := o) ho; exact absurd h1 (by decide)⟩
 
@@ -577,7 +583,7 @@ pending transfer is about an object no drop exhausts, and which is not
 at count 1. -/
 theorem pv_stepOK (G : Nat → Prop) (rd : ByteReader) (t : CallState) :
     StepLedgerOK G pvL [] (CallState.entry [0x40, box 1] (strView 2) rd) t :=
-  ⟨fun _ _ _ _ => by simp, fun _ _ _ _ _ c hE => absurd hE (str_not_exhausts (.inl rfl) _ _),
+  ⟨fun _ _ _ _ _ _ => by simp, fun _ _ _ _ _ _ c hE => absurd hE (str_not_exhausts (.inl rfl) _ _),
     fun _ o _ ho h1 _ => by
       obtain ⟨-, rfl⟩ := strView_heap 2 _ o ho; exact absurd h1 (by decide)⟩
 
@@ -772,7 +778,7 @@ theorem two_drop (a : Nat) (ha : twoView.heap a = some frozenObj) (rd : ByteRead
 
 /-- With an empty ledger every operation's condition holds. -/
 theorem stepLedgerOK_nil (G : Nat → Prop) (s t : CallState) : StepLedgerOK G [] [] s t :=
-  ⟨fun _ _ _ _ => by simp, fun _ _ _ _ h => (nomatch h),
+  ⟨fun _ _ _ _ _ _ => by simp, fun _ _ _ _ _ h => (nomatch h),
     fun _ _ _ _ _ _ => ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩⟩
 
 /-- **A call's run records its skips in the order of its steps**: it
@@ -914,7 +920,7 @@ example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
     · have : List.count a [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
       simp [CallState.entry, argRefs, this] at ha
   have ho : rtView.heap 0x40 = some (rtObj 1) := rfl
-  refine ⟨fun _ _ _ _ => by simp, fun a ha hd => ?_, fun a o ha ho' _ hb => ?_⟩
+  refine ⟨fun _ _ _ _ _ _ => by simp, fun a ha hd _ => ?_, fun a o ha ho' _ hb => ?_⟩
   · obtain rfl := h40 a ha
     obtain ⟨o, ho', -, -, k, hk⟩ := DecRef.back hd ht
     have ho' : rtView.heap 0x40 = some o := ho'
@@ -929,6 +935,32 @@ example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
 /-- The write and free clause's conclusion fails here: the old form of
 the condition, asked on any change at 0x40, rejected the retain. -/
 example : ¬ (∀ x ∈ rtL, x.src ≠ some 0x40) := fun h => h _ List.mem_cons_self rfl
+
+/-- **A step that changes a header field other than the count asks the
+write and free clause**: a retag of 0x40 (`lean_ctor_set_tag`), its
+body and count unchanged, fails on the entry from it. -/
+example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
+    (ht : t.view.heap 0x40 = some ({ (rtObj 1).1 with tag := 1 }, (rtObj 1).2)) :
+    ¬ StepLedgerOK G rtL [] (CallState.entry [0x40] rtView rd) t := fun h =>
+  (h.2.2 0x40 (rtObj 1) (show 0 < argRefs [0x40] 0x40 by decide) rfl rfl (by rw [ht]; decide)).2 _ List.mem_cons_self rfl
+
+/-! ## A drop is not a retain -/
+
+/-- **The retain clause asks nothing of a drop**: the drop of the frozen
+capture leaves the view as it was, as a retain of it by any count would
+(its count frozen), but takes a token where a retain adds them. So the
+condition holds even with the capture among the objects being deleted,
+which the retain clause, asked of every step that leaves the heap and
+bytes as a retain does, would reject. -/
+example (G : Nat → Prop) (rd : ByteReader) :
+    StepLedgerOK G frozenL [0x40] (CallState.entry [0x40, box 1] frozenView rd)
+      ⟨frozenView, rd, fun q => argRefs [0x40, box 1] q - if q = 0x40 then 1 else 0, [], []⟩ := by
+  refine ⟨fun a n hn _ _ ht => ?_, (frozen_stepOK G rd _).2⟩
+  have e := congrFun ht a
+  simp only [CallState.entry, ite_true] at e
+  by_cases ha : a = 0x40
+  · subst ha; simp only [ite_true] at e; omega
+  · simp only [ha, ite_false] at e; omega
 
 /-! ## A drop whose condition fails only at the heap it runs on -/
 
@@ -1077,5 +1109,190 @@ example (E : RuntimeEnv A) : ∃ V' rd' K₂,
     (fun g hg => by subst hg; decide) (fun _ h => h.elim) lazy_entry lazy_storage rfl lazy_inv
     (UntrackedSkips.nil _) (fun _ h => nomatch h) hf
   exact ⟨_, rd', K₂, hf, hG⟩
+
+/-! ## Forcing a thunk whose value is a heap object -/
+
+/-- The const closure's table is legal under every environment: its
+code returns its fixed argument. -/
+theorem constSpecs_legal {E : RuntimeEnv A} : CodeSpecs.Legal E constSpecs := by
+  intro fn spec h _ args V rd hw _ _ obs out hx
+  unfold constSpecs at h
+  split at h
+  · cases h
+    match out, hx with
+    | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
+      subst h0 h1 h2 h3
+      exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) (hw r (by simp)) _ _, Nat.le_refl 0⟩
+  · cases h
+
+theorem constSpecs_globals : ∀ fn spec, constSpecs fn = some spec → ∀ q, spec.globals q → False :=
+  fun fn spec h q hq => by
+    unfold constSpecs at h
+    split at h
+    · cases h; exact hq
+    · cases h
+
+/-- An unforced thunk at 0xC0 whose closure, at 0x80, is the const
+closure capturing the empty string at 0x40: forcing it returns the
+string, a heap object. Everything at count 1, the caller borrowing the
+thunk. -/
+def ctClosure : Obj := (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40])
+
+def ctList : List (Nat × Obj) :=
+  [(0x40, strObj 1), (0x80, ctClosure), (0xC0, (thunkHdr, .sealed .thunk 24 [0, 0x80]))]
+
+def ctView : AllocView := ⟨.ofList ctList, [], [(0x40, 33), (0x80, 32), (0xC0, 24)]⟩
+
+theorem ctView_heap {c : Nat} {o : Obj} (h : ctView.heap c = some o) :
+    (c = 0x40 ∧ o = strObj 1) ∨ (c = 0x80 ∧ o = ctClosure) ∨
+      (c = 0xC0 ∧ o = (thunkHdr, .sealed .thunk 24 [0, 0x80])) := by
+  simp only [ctView, ctList, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
+
+theorem ctView_wf : ctView.WF A (readerOf ctList) := by
+  have hok : HeapListOK A ctList := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [ctView, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;>
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases ctView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    first | exact absurd rfl hne | decide
+
+def ctExt : Nat → Nat := single 0xC0
+
+theorem ct_entry : EntryOK A ⟨ctExt, []⟩ (fun _ => False) [] ctView (readerOf ctList) :=
+  entryOK_of ctView_wf
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := ctList) (by decide)) (by decide))
+    (fun _ h => by simp at h)
+    (fun q hq => by
+      by_cases e : q = 0xC0
+      · subst e; simp [ctView, LeanHeap.Live, LeanHeap.ofList, ctList]
+      · simp [ctExt, single, e] at hq)
+    (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c hc => (Reachable.of_false (fun q hq => by simp [argRefs] at hq) hc).elim)
+
+theorem ct_storage : DropStorage ctView (· = 0xC0) := fun c _ o ho _ => by
+  rcases ctView_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact ⟨show (0x40, (strObj 1).extent) ∈ ctView.blocks by decide, by unfold Packable; decide⟩
+  · exact ⟨show (0x80, ctClosure.extent) ∈ ctView.blocks by decide, by unfold Packable; decide⟩
+  · exact ⟨⟨24, by decide⟩, by unfold Packable; decide⟩
+
+theorem ct_inv : GlobalInv ctView ctExt ([] ++ []) [] := by
+  have e : heldOf [(0xC0, 1)] = ctExt := funext fun q => by
+    by_cases h : q = 0xC0
+    · subst h; decide
+    · have hb : (q == 0xC0) = false := by simpa using h
+      simp [heldOf, ctExt, single, List.lookup, hb, h]
+  rw [← e]
+  exact ⟨globalCount_of_check (l := ctList) (by decide), fun _ h => nomatch h⟩
+
+/-- The view once the thunk's closure slot is cleared. -/
+abbrev ctCleared : AllocView := ctView.setThunk 0xC0 thunkHdr 24 0 0
+
+theorem ctCleared_80 : ctCleared.heap 0x80 = some ctClosure := by
+  simp [AllocView.setThunk, LeanHeap.set, ctView, LeanHeap.ofList, ctList]; rfl
+
+/-- Applying the closure to `lean_box(0)`: at count 1 it is freed, its
+fixed argument's reference passing to the code, which returns it. -/
+theorem ct_apply (E : RuntimeEnv A) (rd : ByteReader) :
+    Apply1 constSpecs E 0x80 (box 0) ctCleared rd (.ok (0x40, ctCleared.freeObj 0x80, rd)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux, List.length_cons, List.length_nil]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], ctCleared_80, ?_⟩
+  refine ⟨constSpec, rfl, ctCleared.freeObj 0x80, rd, ?_, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], ctCleared_80, ?_⟩
+  rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
+  exact ⟨_, 32, ctCleared_80, by simp [ctView, AllocView.setThunk], rfl, fun _ _ => rfl⟩
+
+/-- The forced view: the closure freed, the string stored in the thunk. -/
+abbrev ctForced : AllocView := (ctCleared.freeObj 0x80).setThunk 0xC0 thunkHdr 24 0x40 0
+
+/-- `lean_thunk_get_core` on the thunk has an actual return: the string,
+stored in the thunk. -/
+theorem ct_force (E : RuntimeEnv A) (rd : ByteReader) :
+    ∃ rd', ThunkForce constSpecs E 0xC0 ctView rd (.ok (0x40, ctForced, rd')) := by
+  let rd₁ := writeBytes rd (0xC0 + 16) (leBytes 8 0)
+  let rd' := writeBytes rd₁ (0xC0 + 8) (leBytes 8 0x40)
+  have hw1 : WritesOnly rd rd₁ (0xC0 + 16) 8 := by
+    have := writeBytes_writesOnly rd (0xC0 + 16) (leBytes 8 0); simpa using this
+  have hw2 : WritesOnly rd₁ rd' (0xC0 + 8) 8 := by
+    have := writeBytes_writesOnly rd₁ (0xC0 + 8) (leBytes 8 0x40); simpa using this
+  refine ⟨rd', thunkHdr, 24, 0x80, rfl, by decide, rd₁, hw1, writeBytes_bytesAt _ _ _,
+    ctCleared.freeObj 0x80, rd₁, thunkHdr, ct_apply E rd₁, ?_, rfl, hw2,
+    writeBytes_bytesAt _ _ _⟩
+  simp [AllocView.freeObj, LeanHeap.erase, AllocView.setThunk, LeanHeap.set]
+
+theorem ctForced_40 : ctForced.heap 0x40 = some (strObj 1) := by
+  simp [AllocView.setThunk, AllocView.freeObj, LeanHeap.erase, LeanHeap.set, ctView,
+    LeanHeap.ofList, ctList]
+
+theorem ctForced_C0 : ctForced.heap 0xC0 = some (thunkHdr, .sealed .thunk 24 [0x40, 0]) := by
+  simp [AllocView.setThunk, LeanHeap.set]
+
+/-- At the forced view, the string's count of 1 is the thunk's edge, so
+no invariant there counts one more reference to it: the result is not
+owned by the caller. -/
+theorem ctForced_not_owned {K : List InFlight} (hK : UntrackedSkips ctForced.heap K) (ext : Nat → Nat) :
+    ¬ GlobalInv ctForced (fun q => ext q + resultRefs 0x40 q) ([] ++ K) [] := fun h => by
+  obtain ⟨S, hS, hcount, -⟩ := h.1
+  have hc := hcount 0x40 (strObj 1) 1 ctForced_40 List.not_mem_nil (by decide)
+  have he := edgesFrom_pos_of_mem (hS.2 0xC0 (by rw [ctForced_C0]; rfl)) ctForced_C0
+    (a := 0x40) (by decide)
+  rw [List.nil_append, hK.ledgerAt_tracked ctForced_40 (by decide)] at hc
+  have hr : resultRefs 0x40 0x40 = 1 := by decide
+  simp only [hr] at hc
+  omega
+
+/-- **`ThunkForce.globalInv` on a heap value**: forcing the thunk from
+the invariant leaves it with the references outside the call as they
+were, the string's reference being the thunk's; one more, for the
+caller, fails (`ctForced_not_owned`). -/
+example (E : RuntimeEnv A) : ∃ rd' K₂,
+    ThunkForce constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctForced, rd')) ∧
+    GlobalInv ctForced ctExt ([] ++ ([] ++ K₂)) [] ∧
+    ¬ GlobalInv ctForced (fun q => ctExt q + resultRefs 0x40 q) ([] ++ ([] ++ K₂)) [] := by
+  obtain ⟨rd', hf⟩ := ct_force E (readerOf ctList)
+  obtain ⟨K₂, hK, hG, -⟩ := ThunkForce.globalInv (R := (· = 0xC0)) (Q := fun _ => False)
+    constSpecs_legal constSpecs_globals (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => h.elim)
+    (fun g hg => by subst hg; decide) (fun _ h => h.elim) ct_entry ct_storage rfl ct_inv
+    (UntrackedSkips.nil _) (fun _ h => nomatch h) hf
+  exact ⟨rd', K₂, hf, hG, ctForced_not_owned hK _⟩
+
+/-- The owned view: the string retained for the caller. -/
+abbrev ctOwned : AllocView := { ctForced with heap := ctForced.heap.setRc 0x40 2 }
+
+/-- `lean_thunk_get_own` on the thunk has an actual return: the forcing,
+then the string's increment, to count 2. -/
+theorem ct_getOwn (E : RuntimeEnv A) (rd : ByteReader) :
+    ∃ rd', ThunkGetOwn constSpecs E 0xC0 ctView rd (.ok (0x40, ctOwned, rd')) := by
+  obtain ⟨rd₁, hf⟩ := ct_force E rd
+  refine ⟨writeBytes rd₁ 0x40 (rcBytes 2), ctForced, rd₁,
+    ⟨thunkHdr, 24, 0, 0x80, rfl, by rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]; exact hf⟩, ?_⟩
+  simp only [Inc, show ¬ IsScalar 0x40 by decide, ite_false]
+  refine ⟨strObj 1, ctForced_40, by rfl, fun x hx => writeBytes_writesOnly rd₁ 0x40 _ x
+    (by simpa [rcBytes] using hx), ?_⟩
+  show BytesAt _ _ (rcBytes (incRefN 1 1))
+  rw [show incRefN 1 1 = 2 by decide]; exact writeBytes_bytesAt _ _ _
+
+/-- **`ThunkGetOwn.globalInv` on a heap value**: the return leaves the
+invariant with the caller's reference to the string added, at its count
+of 2. -/
+example (E : RuntimeEnv A) : ∃ rd' K₂,
+    ThunkGetOwn constSpecs E 0xC0 ctView (readerOf ctList) (.ok (0x40, ctOwned, rd')) ∧
+    GlobalInv ctOwned (fun q => ctExt q + resultRefs 0x40 q) ([] ++ ([] ++ K₂)) [] := by
+  obtain ⟨rd', hg⟩ := ct_getOwn E (readerOf ctList)
+  obtain ⟨K₂, -, hG, -⟩ := ThunkGetOwn.globalInv (R := (· = 0xC0)) (Q := fun _ => False)
+    constSpecs_legal constSpecs_globals (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => h.elim)
+    (fun g hg => by subst hg; decide) (fun _ h => h.elim) ct_entry ct_storage rfl ct_inv
+    (UntrackedSkips.nil _) (fun _ h => nomatch h) hg
+  exact ⟨rd', K₂, hg, hG⟩
 
 end LeanObjectModelTests.CallGlobal

@@ -1102,10 +1102,13 @@ and its exit are on main.
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
-    runs (`StepLedgerOK`: a retain, its object not being deleted; a drop,
-    `DropLedgerOK` on the heap it runs on; a write in place or a free that
-    changes the body of an object at count 1 or removes it, `StaleOnly`
-    and no entry from the object), keeps
+    runs (`StepLedgerOK`: a retain by a positive count, its object not
+    being deleted; a drop, `DropLedgerOK` on the heap it runs on; a write
+    in place or a free that changes anything but the count of an object
+    at count 1, its body or a header field such as the tag, or removes
+    it, `StaleOnly` and no entry from the object; each clause matched on
+    the step's change of the heap, the bytes and the tokens, so a drop is
+    not taken for a retain), keeps
     `CallGlobal`, `GlobalInv` with the references outside the call and
     the call's own, the ledger from before the call followed by the skips
     the run recorded (`CallStepSkips`, `TraceSkips`), each a
@@ -1147,9 +1150,15 @@ and its exit are on main.
     `ReleaseClosure`, `OverCall`'s and `OverReturn`'s arms, and each
     code's run, `CodeCall.globalInv`, with the tokens the application
     keeps over it among the roots); the sequential theorems stay as they
-    are. `CallReads` does not follow from the apply theorems' sequential
-    preconditions (`EntryOK`, `RCSoundMT`), which state no ledger; it
-    holds with an empty one. It is sufficient, not exact: an object kept
+    are. The global forms keep the sequential entry as a premise, and
+    with it its ledger-free `RCSoundMT` (the callees' sequential entries
+    come from it): an object whose physical edges exceed its count, two
+    `stale` edges into an object at count 1 say, satisfies `GlobalInv`
+    and `CallReads` but no `EntryOK`, so these theorems do not cover it;
+    that is a second restriction beside `CallReads`. `CallReads` does not
+    follow from the sequential preconditions (`EntryOK`, `RCSoundMT`),
+    which state no ledger; it holds with an empty one. It is sufficient,
+    not exact: an object kept
     above a drop's reach only by an owning edge from an object the call
     cannot read does not count as kept referenced, so a non-`stale`
     entry about it is rejected (a run whose steps are known is covered
@@ -1163,14 +1172,20 @@ and its exit are on main.
     drop changes the count the second drop's condition is evaluated at,
     including one where that condition fails though the one at entry
     holds; a retain of an object at count 1 with an entry from it,
-    admitted by every step's condition; a two-step run whose skips are
+    admitted by every step's condition, and a retag of it, rejected; a
+    drop that leaves the view as a retain would, not asked the retain's
+    condition; a two-step run whose skips are
     its drops', in order; `DecEach` and
     `lean_thunk_get_own` at a frozen count, each with exactly its skip;
     the release of a shared closure with a `stale` edge from itself to a
     frozen fixed argument (one `skippedInc` appended, the `stale` entry
     kept, the closure alive); and the premises of `Apply.globalInv` and
     `ThunkForce.globalInv` discharged together on actual returns (the
-    identity closure applied, the lazy thunk forced).
+    identity closure applied, the lazy thunk forced), and of
+    `ThunkForce.globalInv` and `ThunkGetOwn.globalInv` on a thunk whose
+    value is a heap object (a string a closure captures): forcing leaves
+    the string's reference the thunk's, and one more for the caller
+    fails there; `lean_thunk_get_own` adds the caller's.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
