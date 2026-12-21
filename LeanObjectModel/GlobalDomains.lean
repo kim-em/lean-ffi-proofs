@@ -566,37 +566,55 @@ section Fresh
 variable {H : LeanHeap} {held own : Nat → Nat} {L L₂ : List InFlight} {D : List Nat} {a r : Nat}
   {o : Obj} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
 
-/-- From a root other than a fresh address `r`, whose reach is closed,
-the reach in the heap with an object at `r` is the reach before. -/
-theorem reachable_set_fresh (hr : H r = none) (har : a ≠ r) (hcl : ReachClosed H a) {c : Nat}
+/-- Nothing `a` reaches in `H` has an edge to `r`. A heap closed on what
+`a` reaches, with no object at `r`, has this (`ReachClosed.avoids`);
+it is what the fresh-object lemmas below need, which a `stale` edge to
+some other address without an object does not break. -/
+theorem ReachClosed.avoids (hcl : ReachClosed H a) (hr : H r = none) :
+    ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs := fun c oc hR hc hm => by
+  have := hcl c oc hR hc r hm; rw [hr] at this; cases this
+
+/-- From a root other than `r`, nothing it reaches having an edge to
+`r`, what it reaches is not `r`. -/
+theorem Reachable.ne_of_avoids (har : a ≠ r)
+    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
+    (h : Reachable H (· = a) c) : c ≠ r := by
+  cases h with
+  | root e => rw [e]; exact har
+  | @edge b _ ob hb hob hm => intro e; subst e; exact hav b ob hb hob hm
+
+/-- From a root other than a fresh address `r`, nothing it reaches
+having an edge to `r`, the reach in the heap with an object at `r` is
+the reach before. -/
+theorem reachable_set_fresh (har : a ≠ r)
+    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
     (h : Reachable (H.set r o) (· = a) c) : c ≠ r ∧ Reachable H (· = a) c := by
   induction h with
   | root e => subst e; exact ⟨har, .root rfl⟩
   | @edge b c ob _ hb hm ih =>
     obtain ⟨hbr, hR⟩ := ih
     have hb' : H b = some ob := by simpa [LeanHeap.set, hbr] using hb
-    have hlive := hcl b ob hR hb' c hm
     refine ⟨fun e => ?_, .edge hR hb' hm⟩
-    subst e; rw [hr] at hlive; cases hlive
+    subst e; exact hav b ob hR hb' hm
 
-/-- Objects reachable from `a`, none at `r`, have no edge to the fresh
-`r`, in a reach-closed heap. -/
-theorem edgesFrom_set_fresh (hr : H r = none) (hcl : ReachClosed H a) {R : List Nat}
+/-- Objects reachable from `a`, none at `r`, have no edge to `r` when
+nothing `a` reaches has one. -/
+theorem edgesFrom_set_fresh
+    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {R : List Nat}
     (hR : ∀ b ∈ R, b ≠ r ∧ Reachable H (· = a) b) : edgesFrom (H.set r o) R r = 0 := by
   rcases Nat.eq_zero_or_pos (edgesFrom (H.set r o) R r) with h0 | h0
   · exact h0
   · obtain ⟨b, hb, ob, hob, hm⟩ := edgesFrom_pos h0
     obtain ⟨hbr, hbR⟩ := hR b hb
     have hob' : H b = some ob := by simpa [LeanHeap.set, hbr] using hob
-    have := hcl b ob hbR hob' r hm
-    rw [hr] at this; cases this
+    exact absurd hm (hav b ob hbR hob')
 
 /-- The drop of `a` cannot exhaust the count of a fresh object at count
 1 that nothing it reaches refers to; and what it can exhaust in the heap
 with the fresh object it could before. -/
-theorem dropExhausts_set_fresh (hr : H r = none) (hrc : o.1.rc = 1) (har : a ≠ r)
-    (hcl : ReachClosed H a) {c : Nat} (h : DropExhausts (H.set r o) a c) :
-    c ≠ r ∧ DropExhausts H a c := by
+theorem dropExhausts_set_fresh (hrc : o.1.rc = 1) (har : a ≠ r)
+    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
+    (h : DropExhausts (H.set r o) a c) : c ≠ r ∧ DropExhausts H a c := by
   induction h with
   | @mk c oc n R hoc hn hR _ hle ih =>
     have hRr : ∀ b ∈ R, b ≠ r ∧ Reachable H (· = a) b := fun b hb =>
@@ -610,7 +628,7 @@ theorem dropExhausts_set_fresh (hr : H r = none) (hrc : o.1.rc = 1) (har : a ≠
       have h1 : n = 1 := by
         have : (rcKind 1).logical = some 1 := by decide
         rw [this] at hn; exact (Option.some.inj hn).symm
-      rw [edgesFrom_set_fresh hr hcl hRr] at hle
+      rw [edgesFrom_set_fresh hav hRr] at hle
       simp only [Ne.symm har, ite_false, Nat.add_zero] at hle
       omega
     exact ⟨hcr, .mk R (by simpa [LeanHeap.set, hcr] using hoc) hn hR (fun b hb => (ih b hb).2)
@@ -618,11 +636,12 @@ theorem dropExhausts_set_fresh (hr : H r = none) (hrc : o.1.rc = 1) (har : a ≠
 
 /-- What the drop of `a` touches in the heap with a fresh object at
 count 1 that nothing it reaches refers to it touched before. -/
-theorem dropTouches_set_fresh (hr : H r = none) (hrc : o.1.rc = 1) (har : a ≠ r)
-    (hcl : ReachClosed H a) {c : Nat} (h : DropTouches (H.set r o) a c) : DropTouches H a c := by
+theorem dropTouches_set_fresh (hrc : o.1.rc = 1) (har : a ≠ r)
+    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
+    (h : DropTouches (H.set r o) a c) : DropTouches H a c := by
   rcases h with e | ⟨b, ob, hb, hob, hm⟩
   · exact .inl e
-  · obtain ⟨hbr, hb'⟩ := dropExhausts_set_fresh hr hrc har hcl hb
+  · obtain ⟨hbr, hb'⟩ := dropExhausts_set_fresh hrc har hav hb
     exact .inr ⟨b, ob, hb', by simpa [LeanHeap.set, hbr] using hob, hm⟩
 
 /-- A count word apart from everything else stays so across the addition
@@ -686,7 +705,7 @@ theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D 
   have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
     simp [AllocView.addObj, LeanHeap.set, hc]
   have hexh := fun {c} (hc : DropExhausts (V.addObj r o).heap a c) =>
-    dropExhausts_set_fresh hrnone hrc har hcl hc
+    dropExhausts_set_fresh hrc har (hcl.avoids hrnone) hc
   -- an object of the heap is apart from the fresh block
   have hag : ∀ c oc, V.heap c = some oc → Agree rd rd₁ c oc.extent := fun c oc hc y h1 h2 =>
     hw y (by rcases hap c oc hc with h3 | h3 <;> omega)
@@ -694,7 +713,7 @@ theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D 
   refine ⟨hrnone, har, ⟨hG.alloc hrnone o hrefs (by rw [hrc]; decide), fun c hc => ?_⟩,
     fun q => Nat.add_le_add_right (hown q) _, by simp [single_ne har]; exact ha,
     fun x hx c hc => hLok x hx c (hexh hc).2,
-    fun c hc => (hcw c (dropTouches_set_fresh hrnone hrc har hcl hc)).addObj hext hf₀ hw,
+    fun c hc => (hcw c (dropTouches_set_fresh hrc har (hcl.avoids hrnone) hc)).addObj hext hf₀ hw,
     fun c hc oc hoc => ?_⟩
   · obtain ⟨n, hn⟩ := hGb c hc; exact ⟨n, List.mem_cons_of_mem _ hn⟩
   obtain ⟨hcr, hE⟩ := hexh hc
@@ -807,12 +826,12 @@ theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V
         simp [AllocView.addObj, LeanHeap.setRc, LeanHeap.set, Ne.symm har]
     · obtain ⟨F, H', hD, rfl, -⟩ := hm
       have hrF : r ∉ F := fun hm =>
-        (dropExhausts_set_fresh hrnone hrc har hcl (hD.dropExhausts hm)).1 rfl
+        (dropExhausts_set_fresh hrc har (hcl.avoids hrnone) (hD.dropExhausts hm)).1 rfl
       obtain ⟨rc', hdec, h'⟩ := hD.survivors r o h₀ hrF
       have hF : ∀ b ∈ F, b ≠ r ∧ Reachable V.heap (· = a) b := fun b hb =>
-        let k := dropExhausts_set_fresh hrnone hrc har hcl (hD.dropExhausts hb)
+        let k := dropExhausts_set_fresh hrc har (hcl.avoids hrnone) (hD.dropExhausts hb)
         ⟨k.1, k.2.reachable⟩
-      have h0 : edgesFrom (V.addObj r o).heap F r = 0 := edgesFrom_set_fresh hrnone hcl hF
+      have h0 : edgesFrom (V.addObj r o).heap F r = 0 := edgesFrom_set_fresh (hcl.avoids hrnone) hF
       rw [h0] at hdec; cases hdec
       simpa using h'
   have hheld : held r = 0 := hUr.1
@@ -880,7 +899,7 @@ theorem freshThenDropGlobal_valueAt {E : RuntimeEnv} {α : Type} [LeanRepr α] [
     refine h₁.valueAt hV₁ hd hx' (fun hl => ?_) fun y hy b hb hR => ?_
     · rw [hset p hpr] at hl
       have := hp hl; simp only [single_ne hpr]; omega
-    · exact hstp y hy b hb (reachable_set_fresh hrnone hpr (hcl.reachClosed p) hR).2
+    · exact hstp y hy b hb (reachable_set_fresh hpr ((hcl.reachClosed p).avoids hrnone) hR).2
 
 /-- `freshThenDropGlobal_valueAt` from the footprint alone, with no
 consistent view of the whole heap: the fresh object's value is read
@@ -968,7 +987,7 @@ theorem freshThenDropGlobal_valueAt_foot {E : RuntimeEnv} {α : Type} [LeanRepr 
       (fun hl => ?_) fun y hy b hb hR => ?_
     · rw [hset p hpr] at hl
       have := hp hl; simp only [single_ne hpr]; omega
-    · exact hstp y hy b hb (reachable_set_fresh hrnone hpr hclp hR).2
+    · exact hstp y hy b hb (reachable_set_fresh hpr (hclp.avoids hrnone) hR).2
 
 end Fresh
 

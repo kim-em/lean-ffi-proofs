@@ -838,17 +838,6 @@ theorem SameShape.isSome {H H' : LeanHeap} {c : Nat} (h : SameShape H H' c) :
   unfold SameShape at h
   cases h1 : H c <;> cases h2 : H' c <;> simp_all
 
-/-- What `H` reaches a heap of the same shape on what `H` reaches
-reaches. -/
-theorem Reachable.of_shape {H H' : LeanHeap} {p : Nat}
-    (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c) {c : Nat} (h : Reachable H (· = p) c) :
-    Reachable H' (· = p) c := by
-  induction h with
-  | root e => exact .root e
-  | @edge b d ob hr hb hm ih =>
-    obtain ⟨ob', hb', he, -⟩ := (hH b hr).obj hb
-    exact .edge ih hb' (by simp only [ObjBody.refs] at hm ⊢; rw [he]; exact hm)
-
 /-- What a heap of the same shape as `H` on what `p` reaches in `H`
 reaches, `H` reaches: the two reaches are the same. -/
 theorem Reachable.to_shape {H H' : LeanHeap} {p : Nat}

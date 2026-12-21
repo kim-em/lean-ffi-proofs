@@ -103,6 +103,17 @@ theorem SameShape.some {H H' : LeanHeap} {a : Nat} {hd : ObjHdr} {b : ObjBody}
     obtain ⟨e1, e2, e3⟩ := h
     subst e3; exact ⟨hd', rfl, e1.symm, e2.symm⟩
 
+/-- What `H` reaches from any roots, a heap of the same shape on what
+`H` reaches from them reaches. -/
+theorem Reachable.of_shape {H H' : LeanHeap} {R : Nat → Prop}
+    (hsh : ∀ c, Reachable H R c → SameShape H H' c) {d : Nat} (h : Reachable H R d) :
+    Reachable H' R d := by
+  induction h with
+  | root e => exact .root e
+  | @edge b c ob hr hb hm ih =>
+    obtain ⟨hd', hb', -, -⟩ := (hsh b hr).some hb
+    exact .edge ih hb' hm
+
 /-- A representation that reads only the shapes of its footprint. Every
 instance here is local: none reads a count. -/
 class LeanRepr.Local (α : Type) [LeanRepr α] : Prop where
