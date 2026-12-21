@@ -401,7 +401,8 @@ application's state on `l ++ rest`: the code runs on `l`, the tokens of
 (so the premise covers what the application keeps over the call), and
 every step of its run meets its operation's condition
 (`CallPost.globalInv_reads`); after the return the state is on the
-result and `rest`, with the run's skips, and the premise holds there. -/
+result and `rest`, with exactly the run's skips (`TraceSkips` along an
+execution the spec admits), and the premise holds there. -/
 theorem CodeCall.globalInv {E : RuntimeEnv A} {F : CallFrame} {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hI : EntryOK A F G (l ++ rest) V₀ rd₀) (hsub : ∀ q, spec.globals q → G q)
@@ -411,7 +412,9 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {F : CallFrame} {spec : CodeSpec}
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
     EntryOK A F G (g :: rest) V₂ rd₂ ∧ g < addrSpace ∧
-      ∃ K₂, CallGlobal ext L D (CallState.entry (g :: rest) V₂ rd₂) (K ++ K₂) ∧
+      ∃ obs K₂, spec.Exec l V₀ rd₀ obs (.ok (g, V₂, rd₂)) ∧
+        TraceSkips (CallState.entry l V₀ rd₀) obs.states K₂ ∧
+        CallGlobal ext L D (CallState.entry (g :: rest) V₂ rd₂) (K ++ K₂) ∧
         CallReads R Q L (CallState.entry (g :: rest) V₂ rd₂) := by
   have hI' : CallInv A F G ⟨V₀, rd₀, fun q => argRefs l q + argRefs rest q, [], []⟩ :=
     CallInv.of_held (fun q => argRefs_append l rest q) hI
@@ -421,7 +424,7 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {F : CallFrame} {spec : CodeSpec}
   obtain ⟨hE₂, hg⟩ := EntryOK.call hI hsub hL hpost
   obtain ⟨obs, hx⟩ := hpost
   have hcp := (hL _ hE obs _ hx).1
-  obtain ⟨-, K₂, -, hK₂, hG₂, hR₂⟩ := CallPost.globalInv_reads
+  obtain ⟨-, K₂, hT, hK₂, hG₂, hR₂⟩ := CallPost.globalInv_reads
     (G := fun q => R q ∨ 0 < argRefs rest q) (ext := fun q => ext q + argRefs rest q)
     (fun q hq => .inl (hGR q (hsub q hq)))
     (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
@@ -434,7 +437,7 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {F : CallFrame} {spec : CodeSpec}
       · exact .inr hq
       · exact .inl (by omega))
     hC.frame_out hcp
-  refine ⟨hE₂, hg, K₂, CallGlobal.entry (hG₂.congr_held fun q => ?_) hK₂
+  refine ⟨hE₂, hg, obs, K₂, hx, hT, CallGlobal.entry (hG₂.congr_held fun q => ?_) hK₂
     (fun c o ho => by
       have hw := (hE₂.wf.1.1 c o ho).2.1
       exact ⟨Obj.rcRange hw, by have := Obj.extent_ge hw; omega⟩),
@@ -698,7 +701,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
     obtain ⟨rfl, rfl⟩ := hret
     obtain ⟨hE₀, K₁, hC₀, hR₀⟩ := ReleaseClosure.callGlobal hG hQ hI hp ho hC hR hcall
     rw [hsplit] at hE₀ hC₀ hR₀
-    obtain ⟨hE₂, hg, K₂, hC₂, hR₂⟩ := CodeCall.globalInv hE₀ hsub hL hpost hGR hG hQ hC₀ hR₀
+    obtain ⟨hE₂, hg, -, K₂, -, -, hC₂, hR₂⟩ := CodeCall.globalInv hE₀ hsub hL hpost hGR hG hQ hC₀ hR₀
     exact ⟨hE₂, hg, K₁ ++ K₂, by rwa [List.append_assoc] at hC₂, hR₂⟩
   | false =>
     simp only [OverCall, OverReturn, Bool.false_eq_true, ite_false] at hcall hret
@@ -728,7 +731,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
             fun h => .root (.inr h))
           (KeepsBodies.erase (H := V.heap) fun o h => by
             rw [ho] at h; cases h; show (rcKind hdr.rc).logical.isSome; rw [h1]; decide)
-      obtain ⟨hE₂, hg, K₂, hC₂, hR₂⟩ := CodeCall.globalInv hE₀ hsub hL hpost hGR hG hQ hC₀ hR₀
+      obtain ⟨hE₂, hg, -, K₂, -, -, hC₂, hR₂⟩ := CodeCall.globalInv hE₀ hsub hL hpost hGR hG hQ hC₀ hR₀
       have hG₃ := OverReturn.globalInv_retired hC₂.inv h1 hr₀
       obtain ⟨-, -, rfl, hw⟩ := hret
       have hE₃ := CallInv.unreserve hE₂ hnot hw
@@ -771,7 +774,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
                 simp only [single, e, ite_false] at this; omega)
             fun h => .root (.inr h))
           (by show KeepsBodies V.heap V₀.heap; rw [hH]; exact KeepsBodies.incEach hrange _)
-      obtain ⟨hE₂, hg, K₂, hC₂, hR₂⟩ := CodeCall.globalInv hE₀ hsub hL hpost hGR hG hQ hC₀ hR₀
+      obtain ⟨hE₂, hg, -, K₂, -, -, hC₂, hR₂⟩ := CodeCall.globalInv hE₀ hsub hL hpost hGR hG hQ hC₀ hR₀
       have hf₂ : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
       obtain ⟨-, -, hdl₂⟩ := hC₂.closureOK hG hR₂ hQ (f := f) hf₂
       obtain ⟨L₄, hD₄, hG₃⟩ := OverReturn.globalInv_shared (V := V₂) hC₂.inv h1
@@ -813,8 +816,10 @@ over-application, from a state over the invariant on the closure and the
 arguments (`CallGlobal`, the WF parts from the sequential invariant)
 with the premise (`CallReads`), every callee legal and declaring only
 globals among `G`, is a state over the invariant on the result, the
-premise holding there; every skip recorded is at an untracked count
-after it. -/
+premise holding there. The ledger gains some skips `K₂`, each at an
+untracked count after the application (`CallGlobal.skips`): this states
+that the invariant is kept, not which skips the application records
+(each code's run's are exact, `CodeCall.globalInv`). -/
 theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.Legal E S)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → G q) (hpk : E.Packable)
     (hGR : ∀ q, G q → R q) (hG : ∀ g, R g → 0 < ext g)
@@ -846,7 +851,7 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.Legal E S)
       · exact FixArgs.callGlobal hG hQ hI hp hC hR hseq h
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
         obtain ⟨hE₁, K₁, hC₁, hR₁⟩ := ReleaseClosure.callGlobal hG hQ hI hp ho hC hR hrel
-        obtain ⟨-, -, K₂, hC₂, hR₂⟩ := CodeCall.globalInv (l := fixed ++ args) (rest := [])
+        obtain ⟨-, -, -, K₂, -, -, hC₂, hR₂⟩ := CodeCall.globalInv (l := fixed ++ args) (rest := [])
           (by rw [List.append_nil]; exact hE₁) (hSG fn spec hs)
           (fun F' hE => hS fn spec hs F' _ _ _ (fun w hw => by
             rcases List.mem_append.mp hw with hw | hw
@@ -868,8 +873,8 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.Legal E S)
 closure's and the arguments' references among the threads' and the
 premise at entry (`CallReads`), the sequential invariant at entry
 (`EntryOK`) giving the WF parts (`CallGlobal.entry_of_wf`): every
-return leaves the invariant with the result's reference, the skips at
-untracked counts, and the premise on the result. -/
+return leaves the invariant with the result's reference, some skips
+appended at untracked counts, and the premise on the result. -/
 theorem Apply.globalInv {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} (hS : CodeSpecs.Legal E S)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → G q) (hpk : E.Packable)
@@ -1215,8 +1220,9 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.Legal E S)
 /-- **Forcing a thunk from the global invariant**: the invariant at
 entry, with the earlier skips at untracked counts and the premise
 (`CallReads`), the sequential invariant at entry giving the WF parts
-(`CallGlobal.entry_of_wf`); every return leaves the invariant, and the
-premise. -/
+(`CallGlobal.entry_of_wf`); every return leaves the invariant with the
+references outside the call as they were (the value's reference is the
+thunk's, the value returned borrowed), and the premise. -/
 theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.Legal E S)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → G q) (hpk : E.Packable)
     (hGR : ∀ q, G q → R q) (hG : ∀ g, R g → 0 < ext g)

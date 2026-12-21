@@ -1103,8 +1103,9 @@ and its exit are on main.
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
     runs (`StepLedgerOK`: a retain, its object not being deleted; a drop,
-    `DropLedgerOK` on the heap it runs on; a write in place or a free at
-    count 1, `StaleOnly` and no entry from the object), keeps
+    `DropLedgerOK` on the heap it runs on; a write in place or a free that
+    changes the body of an object at count 1 or removes it, `StaleOnly`
+    and no entry from the object), keeps
     `CallGlobal`, `GlobalInv` with the references outside the call and
     the call's own, the ledger from before the call followed by the skips
     the run recorded (`CallStepSkips`, `TraceSkips`), each a
@@ -1134,30 +1135,42 @@ and its exit are on main.
     the threads', the earlier skips at untracked counts and `CallReads`
     at entry, the sequential entry (`EntryOK`) giving the WF parts
     (`CallGlobal.entry_of_wf`), every return of `Apply`
-    (`Apply.globalInv`), of the forcing of a thunk the caller keeps
-    (`ThunkForce.globalInv`) and of `lean_thunk_get_own`
+    (`Apply.globalInv`) and of `lean_thunk_get_own`
     (`ThunkGetOwn.globalInv`) leaves `GlobalInv` with the result's
-    reference and `CallReads` on the result, through every arm at every
-    depth (`ApplyAux.callGlobal`: `DecEach`, `fix_args`,
+    reference, and of the forcing of a thunk the caller keeps
+    (`ThunkForce.globalInv`) with the outside references as they were
+    (the value's reference the thunk's, the value returned borrowed),
+    each with `CallReads` on the result and some skips appended at
+    untracked counts (which skips is stated of each code's run,
+    `CodeCall.globalInv`, not of the application), through every arm at
+    every depth (`ApplyAux.callGlobal`: `DecEach`, `fix_args`,
     `ReleaseClosure`, `OverCall`'s and `OverReturn`'s arms, and each
     code's run, `CodeCall.globalInv`, with the tokens the application
     keeps over it among the roots); the sequential theorems stay as they
     are. `CallReads` does not follow from the apply theorems' sequential
     preconditions (`EntryOK`, `RCSoundMT`), which state no ledger; it
-    holds with an empty one. Non-vacuity
+    holds with an empty one. It is sufficient, not exact: an object kept
+    above a drop's reach only by an owning edge from an object the call
+    cannot read does not count as kept referenced, so a non-`stale`
+    entry about it is rejected (a run whose steps are known is covered
+    by `RunLedgerOK` directly). Non-vacuity
     (`tests/LeanObjectModelTests/CallGlobal.lean`): a call dropping a
     capture at a frozen count, from a ledger with an earlier skip of it,
     every `TraceSkips` of the run exactly the drop's skip; a pending
     transfer on an object the call holds that no drop of the call can
     exhaust, admitted by every step's condition and by `CallReads` with
     the object kept referenced, not with none; a `DecEach` whose first
-    drop changes the count the second drop's condition is evaluated at;
-    a two-step run whose skips are its drops', in order; `DecEach` and
+    drop changes the count the second drop's condition is evaluated at,
+    including one where that condition fails though the one at entry
+    holds; a retain of an object at count 1 with an entry from it,
+    admitted by every step's condition; a two-step run whose skips are
+    its drops', in order; `DecEach` and
     `lean_thunk_get_own` at a frozen count, each with exactly its skip;
     the release of a shared closure with a `stale` edge from itself to a
     frozen fixed argument (one `skippedInc` appended, the `stale` entry
-    kept, the closure alive); and the global forms of application and
-    `lean_thunk_get_own` with the closure tests' copying code.
+    kept, the closure alive); and the premises of `Apply.globalInv` and
+    `ThunkForce.globalInv` discharged together on actual returns (the
+    identity closure applied, the lazy thunk forced).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

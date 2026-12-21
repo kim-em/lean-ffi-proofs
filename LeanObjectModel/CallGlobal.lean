@@ -884,9 +884,11 @@ call records itself add nothing to any of them):
   discounts an edge of one. An entry about an object the call reads
   whose count the drop cannot exhaust, another thread's pending
   transfer on it say, is allowed;
-- a write in place or a free of an object at count 1, either of which
-  replaces it: every entry about it is a `stale` edge (`StaleOnly`), and
-  none discounts an edge of it.
+- a write in place or a free of an object at count 1 that changes its
+  body or removes it: every entry about it is a `stale` edge
+  (`StaleOnly`), and none discounts an edge of it. A step that changes
+  only the object's header, a retain of it say, asks nothing of this
+  clause; a drop that frees it asks what its `DropLedgerOK` asks already.
 The other operations ask nothing. Each clause is an implication from
 its operation's transition, so a step asks only the conditions of the
 operations it is. -/
@@ -894,8 +896,8 @@ def StepLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) (s t : Ca
   (∀ a n, s.Reads G a → IncRefN a n s.view s.bytes (.ok (t.view, t.bytes)) → a ∉ D) ∧
   (∀ a, 0 < s.held a → DecRef a s.view s.bytes (.ok (t.view, t.bytes)) →
     DropLedgerOK L s.view.heap a) ∧
-  (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → t.view.heap a ≠ some o →
-    StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a)
+  (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 →
+    (t.view.heap a).map Prod.snd ≠ some o.2 → StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a)
 
 /-- Each step of a run from `s` along the states `tr` meets its
 operation's ledger condition (`StepLedgerOK`), at the state where it
@@ -1130,13 +1132,13 @@ theorem CallGlobal.publish (h : CallGlobal ext L D s K) {p : Nat} {o : Obj}
         · exact .inl (.edge hb hob' hm)
         · rw [hb] at hob'; cases hob'
 
-/-- A write in place: one that replaces the object asks that no entry
-discount an edge of it; one that writes the object back as it was asks
-nothing. -/
+/-- A write in place: one that replaces the object's body asks that no
+entry discount an edge of it; one that keeps the body (and, at count 1,
+the count) asks nothing. -/
 theorem CallGlobal.write (h : CallGlobal ext L D s K) {a : Nat} {o o' : Obj} {rd' : ByteReader}
     (hh : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1)
     (hext : o'.extent = o.extent) (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
-    (hsrc : o' ≠ o → ∀ x ∈ L, x.src ≠ some a) :
+    (hsrc : o'.2 ≠ o.2 → ∀ x ∈ L, x.src ≠ some a) :
     CallStepSkips s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ [] ∧
       CallGlobal ext L D ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
@@ -1153,26 +1155,33 @@ theorem CallGlobal.write (h : CallGlobal ext L D s K) {a : Nat} {o o' : Obj} {rd
       funext fun q => by omega
     rw [hset, hheld]
     exact h.init rd'
-  have hsrc := h.skips.no_src (hsrc eo)
-  have hst0 : ∀ c, (L ++ K).count (.stale a c) = 0 := fun c =>
-    List.count_eq_zero_of_not_mem fun hm => hsrc _ hm rfl
-  have hB := h.inv.1.setBody ho o'.2 (held' := fun q => ext q + (s.held q + o.2.refs.count q -
-      o'.2.refs.count q)) (L' := L ++ K)
-    (fun c => by have := hle c; push_cast; omega)
-    (fun c _ hU => by
-      have h0 : ext c + s.held c = 0 := hU.1
-      have k := hU.2.2 a o ho
-      rw [hst0] at k
-      have := hle c
-      exact ⟨by omega, by omega, fun x hx _ => .inl hx, fun _ => rfl⟩)
-    (fun src c => by
-      by_cases e : src = a
-      · subst e; rw [hst0]; exact Nat.zero_le _
-      · simp only [LeanHeap.set, e, ite_false]; exact h.inv.1.stale_le src c)
-  have hB' := hB.congr_heap (H' := s.view.heap.set a o') fun c => by
-    by_cases e : c = a
-    · subst e; simp [LeanHeap.set, h1, h1']
-    · simp [LeanHeap.set, e]
+  have hB' : GlobalCount (s.view.heap.set a o')
+      (fun q => ext q + (s.held q + o.2.refs.count q - o'.2.refs.count q)) (L ++ K) D := by
+    by_cases eb : o'.2 = o.2
+    · refine (h.inv.1.congr_heap fun c => ?_).congr_held fun q => by rw [eb]; omega
+      by_cases e : c = a
+      · subst e; simp [LeanHeap.set, ho, h1, h1', eb]
+      · simp [LeanHeap.set, e]
+    have hsrc := h.skips.no_src (hsrc eb)
+    have hst0 : ∀ c, (L ++ K).count (.stale a c) = 0 := fun c =>
+      List.count_eq_zero_of_not_mem fun hm => hsrc _ hm rfl
+    have hB := h.inv.1.setBody ho o'.2 (held' := fun q => ext q + (s.held q + o.2.refs.count q -
+        o'.2.refs.count q)) (L' := L ++ K)
+      (fun c => by have := hle c; push_cast; omega)
+      (fun c _ hU => by
+        have h0 : ext c + s.held c = 0 := hU.1
+        have k := hU.2.2 a o ho
+        rw [hst0] at k
+        have := hle c
+        exact ⟨by omega, by omega, fun x hx _ => .inl hx, fun _ => rfl⟩)
+      (fun src c => by
+        by_cases e : src = a
+        · subst e; rw [hst0]; exact Nat.zero_le _
+        · simp only [LeanHeap.set, e, ite_false]; exact h.inv.1.stale_le src c)
+    exact hB.congr_heap (H' := s.view.heap.set a o') fun c => by
+      by_cases e : c = a
+      · subst e; simp [LeanHeap.set, h1, h1']
+      · simp [LeanHeap.set, e]
   have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
   have hkeep : ∀ c oc, s.view.heap c = some oc → (rcKind oc.1.rc).logical = none →
       ∃ o₂, (s.view.heap.set a o') c = some o₂ ∧ (rcKind o₂.1.rc).logical = none :=
@@ -1401,7 +1410,14 @@ while the call holds it. The premise holds at every state of a run from
 one where it does (`CallReads.next`), and gives every operation's
 ledger condition where it runs (`CallGlobal.stepLedgerOK`), so a run
 whose operations are not known keeps the invariant
-(`LegalRun.callGlobal_reads`). -/
+(`LegalRun.callGlobal_reads`).
+
+It is sufficient, not exact: `Q`'s condition counts the references
+outside the call and the ledger, not edges. An object kept above a
+drop's reach by an owning edge from an object the call cannot read (and
+so cannot change) is not of `Q` unless those references alone keep it,
+and a non-`stale` entry about it is rejected; a run whose steps are
+known is covered by `RunLedgerOK` directly (`CallPost.globalInv`). -/
 def CallReads (G Q : Nat → Prop) (L : List InFlight) (s : CallState) : Prop :=
   ∀ x ∈ L, ∀ c, s.Reads G c → x.src ≠ some c ∧ (x.target = c → ∀ o, s.view.heap c = some o →
     (rcKind o.1.rc).logical.isSome → x.src.isSome ∨ Q c)

@@ -6,6 +6,7 @@ import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.CallRules
 import LeanObjectModelTests.ClosureGlobal
+import LeanObjectModelTests.Force
 
 /-!
 # A call's operations over the global invariant: non-vacuity
@@ -30,11 +31,16 @@ closure, at a frozen count, where each skip is recorded and needed:
   it (`RunLedgerOK`), and so does the premise `CallReads` with the
   object among those kept referenced, but not with none;
 - `DecEach` of a word twice, whose first drop changes the count at which
-  the second drop's condition is evaluated;
+  the second drop's condition is evaluated: a pending transfer admitted
+  at both counts, and a pending acquisition admitted at entry but
+  rejected at the count the first drop leaves;
+- a retain of an object at count 1 with a ledger entry from it, which
+  every step's condition admits;
 - a run of two drops of frozen objects: every `TraceSkips` of it is the
   two drops' skips, in their order;
-- the global forms of application and of `lean_thunk_get_own`
-  (`ApplyGlobal.lean`) with the copying code of the closure tests.
+- the global forms of application and forcing (`ApplyGlobal.lean`), their
+  premises discharged together on actual returns: the identity closure
+  applied, and the lazy thunk of the forcing tests forced.
 -/
 
 namespace LeanObjectModelTests.CallGlobal
@@ -875,5 +881,201 @@ example {F : CallFrame} {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFli
       (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => .inl h) hG (fun _ h => h.elim) hI hst
       (.inr rfl) h hK hR hg
     exact ⟨K₂, hK₂, hG₂⟩
+
+
+/-! ## A retain of an object at count 1 with an entry from it -/
+
+/-- An object at 0x40, at count 1, whose edge to 0x80 is `stale` (its
+ownership elsewhere): the ledger has an entry from 0x40. -/
+def rtObj (rc : Int) : Obj := (⟨rc, 16, 0, 0⟩, .ctor [0x80] [])
+
+def rtView : AllocView :=
+  ⟨.ofList [(0x40, rtObj 1), (0x80, (⟨1, 8, 0, 0⟩, .ctor [] []))], [], []⟩
+
+def rtL : List InFlight := [.stale 0x40 0x80]
+
+theorem decN_one : ∀ k, decN 1 k = some 1 ∨ decN 1 k = none
+  | 0 => .inl rfl
+  | k + 1 => by
+    rcases decN_one k with h | h
+    · right; simp only [decN, h, Option.bind_some]; decide
+    · right; simp [decN, h]
+
+/-- **A retain of it meets every operation's condition**: a step that
+leaves 0x40 with its body, at count 2, asks nothing of the write and
+free clause (which a write or free of 0x40, replacing its body, would
+fail on the entry from it), and no drop leads to it. -/
+example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
+    (ht : t.view.heap 0x40 = some (rtObj 2)) :
+    StepLedgerOK G rtL [] (CallState.entry [0x40] rtView rd) t := by
+  have h40 : ∀ a, 0 < (CallState.entry [0x40] rtView rd).held a → a = 0x40 := fun a ha => by
+    by_cases e : a = 0x40
+    · exact e
+    · have : List.count a [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
+      simp [CallState.entry, argRefs, this] at ha
+  have ho : rtView.heap 0x40 = some (rtObj 1) := rfl
+  refine ⟨fun _ _ _ _ => by simp, fun a ha hd => ?_, fun a o ha ho' _ hb => ?_⟩
+  · obtain rfl := h40 a ha
+    obtain ⟨o, ho', -, -, k, hk⟩ := DecRef.back hd ht
+    have ho' : rtView.heap 0x40 = some o := ho'
+    rw [ho] at ho'; cases ho'
+    have hk : decN 1 k = some 2 := hk
+    rcases decN_one k with h | h <;> rw [h] at hk <;> cases hk
+  · obtain rfl := h40 a ha
+    have ho' : rtView.heap 0x40 = some o := ho'
+    rw [ho] at ho'; cases ho'
+    rw [ht] at hb; exact absurd rfl hb
+
+/-- The write and free clause's conclusion fails here: the old form of
+the condition, asked on any change at 0x40, rejected the retain. -/
+example : ¬ (∀ x ∈ rtL, x.src ≠ some 0x40) := fun h => h _ List.mem_cons_self rfl
+
+/-! ## A drop whose condition fails only at the heap it runs on -/
+
+/-- The string at count 2, the call holding two references, a third
+outside, its increment pending. -/
+def pinL : List InFlight := [.incPending 0x40]
+
+/-- At the call's entry no drop exhausts the string: the drop's condition
+holds there. -/
+example : DropLedgerOK pinL (strView 2).heap 0x40 :=
+  fun _ _ _ hE => absurd hE (str_not_exhausts (.inl rfl) _ _)
+
+/-- **`DecEach` evaluates each drop's condition where the drop runs**:
+after the first drop, at count 1, the second can exhaust the string,
+and the pending acquisition about it, not a `stale` edge, fails its
+condition; `DecEach.globalInv`'s premise does not hold of this run,
+though it would on the heap at entry. -/
+example (rd : ByteReader) : ¬ ∀ ws₁ w ws₂ V₁ rd₁, [0x40, 0x40] = ws₁ ++ w :: ws₂ →
+    ¬ IsScalar w → DecEach ws₁ (strView 2) rd V₁ rd₁ → DropLedgerOK pinL V₁.heap w := by
+  intro h
+  have d1 : DecRef 0x40 (strView 2) rd (.ok ({ strView 2 with heap := (strView 2).heap.setRc 0x40 1 },
+      writeBytes rd 0x40 (rcBytes 1))) :=
+    ⟨strObj 2, rfl, by
+      simp only [strObj, decRef_st (show (1 : Int) < 2 by decide)]
+      exact ⟨strObj 2, rfl, rfl, fun x hx => writeBytes_writesOnly rd 0x40 (rcBytes 1) x
+        (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+  have h₁ : ({ strView 2 with heap := (strView 2).heap.setRc 0x40 1 } : AllocView).heap 0x40 =
+      some (strObj 1) := rfl
+  have hl := h [0x40] 0x40 [] _ _ rfl (by decide)
+    (by simp only [DecEach, show ¬ IsScalar 0x40 by decide, ite_false]
+        exact ⟨_, _, d1, rfl, rfl⟩)
+  have := (hl _ List.mem_cons_self 0x40 (DropExhausts.of_rc_one h₁ rfl)).1 rfl
+  simp [InFlight.src] at this
+
+/-! ## The global forms on actual runs -/
+
+/-- The identity closure's caller passing `lean_box(3)`. -/
+theorem id_entry3 : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [0x40, box 3] idView
+    (readerOf idList) :=
+  entryOK_of idView_wf
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := idList) (by decide)) (by decide))
+    (fun a ha hs => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · simp [idView, idClosure, LeanHeap.Live, LeanHeap.ofList]
+      · exact absurd (box_isScalar 3) hs)
+    (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c _ o ho _ => by
+      simp only [idView, idClosure, LeanHeap.ofList, List.lookup] at ho
+      split at ho
+      · next he =>
+        cases ho
+        have hc : c = 0x40 := by simpa using he
+        subst hc
+        exact ⟨show (0x40, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])) ∈
+          idView.blocks by decide, by unfold Packable; decide⟩
+      · cases ho)
+
+theorem id_inv : GlobalInv idView (fun q => 0 + argRefs [0x40, box 3] q) ([] ++ []) [] := by
+  have e : heldOf [(0x40, 1)] = fun q => 0 + argRefs [0x40, box 3] q := funext fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · have hb : (q == 0x40) = false := by simpa using h
+      by_cases hs : IsScalar q
+      · simp [heldOf, argRefs, List.lookup, hb, hs]
+      · have hq : q ≠ box 3 := fun e => hs (e ▸ box_isScalar 3)
+        have hm : q ∉ [0x40, box 3] := by simp [h, hq]
+        simp [heldOf, argRefs, List.lookup, hb, hs, List.count_eq_zero_of_not_mem hm]
+  rw [← e]
+  exact ⟨globalCount_of_check (l := idList) (by decide), fun _ h => nomatch h⟩
+
+/-- `lean_apply_1` of the identity closure to `lean_box(3)`: the
+closure is freed and its argument returned. -/
+theorem id_apply (E : RuntimeEnv A) (rd : ByteReader) :
+    Apply1 idSpecs E 0x40 (box 3) idView rd (.ok (box 3, idView.freeObj 0x40, rd)) := by
+  refine ⟨by simp, ?_⟩
+  simp only [ApplyAux, List.length_cons, List.length_nil]
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], rfl, ?_⟩
+  refine ⟨idSpec, rfl, idView.freeObj 0x40, rd, ?_, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], rfl, ?_⟩
+  rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
+  exact ⟨_, 24, rfl, by simp [idView], rfl, fun _ _ => rfl⟩
+
+theorem idSpecs_globals : ∀ fn spec, idSpecs fn = some spec → ∀ q, spec.globals q → False :=
+  fun fn spec h q hq => by
+    unfold idSpecs at h
+    split at h
+    · cases h; exact hq
+    · cases h
+
+/-- **`Apply.globalInv`'s premises hold together, on an actual return**:
+the identity closure applied from the invariant, the premise trivial on
+the empty ledger; the return leaves the invariant on the freed closure,
+with the scalar result's (no) reference. -/
+example (E : RuntimeEnv A) : ∃ K₂,
+    Apply1 idSpecs E 0x40 (box 3) idView (readerOf idList)
+      (.ok (box 3, idView.freeObj 0x40, readerOf idList)) ∧
+    GlobalInv (idView.freeObj 0x40) (fun q => 0 + resultRefs (box 3) q) ([] ++ ([] ++ K₂)) [] := by
+  have hap := id_apply E (readerOf idList)
+  obtain ⟨K₂, -, hG, -⟩ := Apply.globalInv (Q := fun _ => False) idSpecs_legal idSpecs_globals
+    (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => h) (fun _ h => h.elim) (fun _ h => h.elim)
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) id_entry3 id_inv
+    (UntrackedSkips.nil _) (fun _ h => nomatch h) hap
+  exact ⟨K₂, hap, hG⟩
+
+/-- The lazy thunk's caller: its reference to the thunk outside the
+call, and no token. -/
+theorem lazy_entry : EntryOK A ⟨lazyExt, []⟩ (fun _ => False) [] lazyView (readerOf lazyList) :=
+  entryOK_of lazyView_wf
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := lazyList) (by decide)) (by decide))
+    (fun _ h => by simp at h)
+    (fun q hq => by
+      by_cases e : q = 0x80
+      · subst e; simp [lazyView, LeanHeap.Live, LeanHeap.ofList]
+      · simp [lazyExt, single, e] at hq)
+    (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c hc => (Reachable.of_false (fun q hq => by simp [argRefs] at hq) hc).elim)
+
+theorem lazy_storage : DropStorage lazyView (· = 0x80) := fun c _ o ho _ => by
+  rcases lazyView_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact ⟨show (0x40, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])) ∈
+      lazyView.blocks by decide, by unfold Packable; decide⟩
+  · exact ⟨⟨24, by decide⟩, by unfold Packable; decide⟩
+
+theorem lazy_inv : GlobalInv lazyView lazyExt ([] ++ []) [] := by
+  have e : heldOf [(0x80, 1)] = lazyExt := funext fun q => by
+    by_cases h : q = 0x80
+    · subst h; decide
+    · have hb : (q == 0x80) = false := by simpa using h
+      simp [heldOf, lazyExt, single, List.lookup, hb, h]
+  rw [← e]
+  exact ⟨globalCount_of_check (l := lazyList) (by decide), fun _ h => nomatch h⟩
+
+/-- **`ThunkForce.globalInv`'s premises hold together, on an actual
+return**: the lazy thunk, a reference the caller keeps and the read
+root, forced from the invariant; the return leaves the invariant with
+the references outside the call as they were, the value stored in the
+thunk and returned borrowed. -/
+example (E : RuntimeEnv A) : ∃ V' rd' K₂,
+    ThunkForce idSpecs E 0x80 lazyView (readerOf lazyList) (.ok (box 0, V', rd')) ∧
+    GlobalInv V' lazyExt ([] ++ ([] ++ K₂)) [] := by
+  obtain ⟨-, rd', hf, -⟩ := lazy_force E (readerOf lazyList)
+  obtain ⟨K₂, -, hG, -⟩ := ThunkForce.globalInv (R := (· = 0x80)) (Q := fun _ => False)
+    idSpecs_legal idSpecs_globals (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => h.elim)
+    (fun g hg => by subst hg; decide) (fun _ h => h.elim) lazy_entry lazy_storage rfl lazy_inv
+    (UntrackedSkips.nil _) (fun _ h => nomatch h) hf
+  exact ⟨_, rd', K₂, hf, hG⟩
 
 end LeanObjectModelTests.CallGlobal
