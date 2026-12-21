@@ -406,6 +406,21 @@ theorem ownStep (rd : ByteReader) :
     subst hx'
     exact .inr (.root (.inl (show 0 < mine 0x40 + caller 0x40 by decide)))
 
+/-- The increment as a primitive step of the call's (`OwnPrimStep`, its
+operand the box, which the call holds), and the run of it alone
+accounted with no invariant asked (`TRun.accounting_prim`). -/
+example (rd : ByteReader) : ∃ tr c p d,
+    ARun (OwnStep A Q caller) (fun _ _ _ _ => False) tr c p d (s₁ rd) (s₂ rd) := by
+  have h : OwnPrimStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0)
+      (s₁ rd) (s₂ rd) := by
+    refine ⟨envPrim₂ rd, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl, fun _ x hx => ?_,
+      rfl, rfl⟩
+    · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
+    · have : x = 0x40 := Classical.byContradiction fun e => by simp [e] at hx
+      subst this; exact .root (.inl (show 0 < mine 0x40 + caller 0x40 by decide))
+  obtain ⟨d, hd⟩ := (TRun.own (env := fun _ _ _ _ => False) h (.done _)).accounting_prim
+  exact ⟨_, _, _, d, hd⟩
+
 /-- The run: the other thread's drop, the call's increment, the return. -/
 theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
     GRun (OwnStep A Q caller) (OtherStep A Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
@@ -1892,14 +1907,16 @@ theorem poke_writes (rd : ByteReader) : WritesOnly rd (poke rd) 0x40 8 := fun x 
 /-- The other thread's steps keep the caller's token, a raw block, and
 its bytes. -/
 theorem keepsC {s s' : RunState} (hm : s.mineTok = fun _ => False) (hh : s.hfTok = callerTok)
-    (hr : (0x100, 8) ∈ s'.g.raw) (hb : ∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) :
+    (hr : (0x100, 8) ∈ s'.g.raw) (hp : (0x100, 8) ∈ s'.g.V.pending)
+    (hb : ∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) :
     ∀ b, s.mineTok b ∨ s.hfTok b →
-      b ∈ s'.g.raw ++ s'.g.resv ∧ ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
+      b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+        ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
   intro b h
   rw [hm, hh] at h
   rcases h with h | h
   · cases h
-  · cases h; exact ⟨List.mem_append_left _ hr, hb⟩
+  · cases h; exact ⟨List.mem_append_left _ hr, hp, hb⟩
 
 theorem runC (rd : ByteReader) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
@@ -1907,11 +1924,12 @@ theorem runC (rd : ByteReader) :
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
       s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
       s.hfTok = callerTok → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
-      (0x100, 8) ∈ s'.g.raw → (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
+      (0x100, 8) ∈ s'.g.raw → (0x100, 8) ∈ s'.g.V.pending →
+      (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h h0 hm hmt hht hmt' hht' hr hb =>
+    fun h h0 hm hmt hht hmt' hht' hr hp hb =>
       h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm hmt' hht'
-        (keepsC hmt hht hr hb)
+        (keepsC hmt hht hr hp hb)
   have h₁ : AllocStep A (fun _ => 0) (fun _ => 0) (c₀ rd).g (c₁ rd).g :=
     .alloc (p := 0x40) (n := 8) (by decide) (by decide)
       ⟨fun a o h => by simp [c₀, Vc, LeanHeap.ofList] at h, by simp only [c₀]; decide,
@@ -1928,9 +1946,12 @@ theorem runC (rd : ByteReader) :
     simp only [poke]; split
     · omega
     · rfl
-  exact .env (hz h₁ rfl rfl rfl rfl rfl rfl (by simp only [c₁]; decide) fun _ _ _ => rfl)
-    (.env (hz hw rfl rfl rfl rfl rfl rfl (by simp only [c₁w]; decide) hpoke)
-    (.env (hz h₂ rfl rfl rfl rfl rfl rfl (by simp only [c₂]; decide) fun _ _ _ => rfl) (.done _)))
+  exact .env (hz h₁ rfl rfl rfl rfl rfl rfl (by simp only [c₁]; decide)
+      (by simp only [c₁, Vc₁, Vc]; decide) fun _ _ _ => rfl)
+    (.env (hz hw rfl rfl rfl rfl rfl rfl (by simp only [c₁w]; decide)
+      (by simp only [c₁w, Vc₁, Vc]; decide) hpoke)
+    (.env (hz h₂ rfl rfl rfl rfl rfl rfl (by simp only [c₂]; decide)
+      (by simp only [c₂, Vc₂, Vc₁, Vc]; decide) fun _ _ _ => rfl) (.done _)))
 
 /-- Bytes that lay out the view with the caller's pending block. -/
 theorem wfC : ∃ rd, Vc.WF A rd := by
@@ -2020,7 +2041,13 @@ theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
     fun x o _ h => ?_
   simp only [o₃, a₃, V₃, AllocView.publish] at h
   split at h
-  · rename_i e; subst e; cases h; exact hC
+  · rename_i e; subst e; cases h
+    refine ⟨hC, fun objs sc hc x h₁ h₂ => ?_⟩
+    simp only [C, ObjBody.ctor.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    have e : C.extent = 8 := by decide
+    have e' : Layout.ctorObjsOff = 8 := by decide
+    rw [e] at h₂; rw [e'] at h₁; simp at h₁; omega
   · simp [V₁, V, LeanHeap.ofList] at h
 
 theorem ownRun {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
@@ -2059,6 +2086,15 @@ example : ∃ rd d, StepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).g.V
   refine ⟨rd, d, hd, ?_⟩
   rw [((ownAdopt hC).facts hinv).held]
   simp [o₂, a₁, C, ObjBody.refs, ObjBody.fields]; rfl
+
+/-- The call's own allocation run is accounted from the discipline at its
+start, with no premise on its steps (`GRun.accounting_discipline`). -/
+example : ∃ rd tr c p d, ARun (OwnStep A (fun _ => False) (fun _ => 0))
+    (OtherStep A (fun _ => False) (fun _ => 0)) tr c p d (a₀ rd) (o₃ rd) := by
+  obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
+  obtain ⟨c, p, hr⟩ := ownRun (hE.objAt (by simp [LeanHeap.ofList]))
+  obtain ⟨tr, d, hd⟩ := hr.accounting_discipline (discipline rd)
+  exact ⟨rd, tr, c, p, d, hd⟩
 
 end AllocLifecycle
 

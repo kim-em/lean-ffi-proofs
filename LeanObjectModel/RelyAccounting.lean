@@ -962,8 +962,9 @@ end Runs
 
 /-- **An allocator step is accounted**, on its exact write set, from a
 state of the global invariant: nothing but an adoption changes the heap,
-and an adoption's new object, absent before, so with no ledger entry
-from its address (`GlobalCount.stale_none`), holds exactly the
+and an adoption's new object, absent before, so with no `stale` entry
+from its address (`GlobalCount.stale_none`; entries to it are kept and
+counted as before), holds exactly the
 references the step consumes (they move into its slots) and is the
 reference it produces. -/
 theorem AllocStep.accountedOn {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
@@ -1034,6 +1035,16 @@ theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
   let ⟨tr, ht⟩ := GRun.iff_trace.mp h
   let ⟨d, hd⟩ := ht.accounting
   ⟨tr, d, hd⟩
+
+/-- `TRun.accounting` for a run whose own steps are primitives
+(`OwnPrimStep`), which needs no invariant: a primitive's accounting
+asks nothing of its state (`Prim.accounting`). -/
+theorem TRun.accounting_prim {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
+    {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnPrimStep A Q hf) env tr c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
+  let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.1.accounting
+  ⟨d, hd.mono (fun _ _ _ _ h => h.ownStep) fun _ _ _ _ h => h⟩
 
 /-- **End to end**, for a traced run: for a list `W` without duplicates
 (`hW`, as `ARun.balanced` asks), when every own step, from a state of

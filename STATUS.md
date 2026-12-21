@@ -940,9 +940,11 @@ and its exit are on main.
     along a run, `GRun.tokens`, every pending block a token's, the
     call's and the caller's named by the run state (`RunState.mineTok`,
     `hfTok`), disjoint and kept by the discipline (`Discipline.tokens`),
-    and used by no other thread's step (`OtherStep.tokens`), so the
-    bytes of the caller's tokens' blocks are kept along a run from a
-    state of the discipline whose bytes lay out the view,
+    and changed by no other thread's step (`OtherStep.tokens`), so the
+    caller's tokens' blocks stay pending tokens with their bytes along
+    a run from a state of the discipline whose bytes lay out the view,
+    with well-formed tokens (`GState.TokensOK`, a premise:
+    `Discipline.tokens` says each is a token, not that it is pending),
     `GRun.pendingBytes`), or an
     assumed
     step (`EnvStep.assumed`: non-RC writes to objects the thread holds

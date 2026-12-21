@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
+public import LeanObjectModel.CallRules
 public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.Laid
 public import LeanObjectModel.Mark
@@ -579,7 +580,7 @@ only free). The tokens are the other threads' pooled, as their
 references are (`Accessible.of_thread`): any of them may use one, an
 over-approximation, except for the call's and its caller's, which
 the run state names (`RunState.mineTok`, `hfTok`) and the other threads'
-steps do not use (`OtherStep.tokens`). Every pending block has a token
+steps do not change (`OtherStep.tokens`). Every pending block has a token
 (`GState.TokensOK`). Along a run from a state of the discipline whose
 bytes lay out the view, a caller's token's bytes are kept
 (`GRun.pendingBytes`, `RelyPublish.lean`): the call's allocator steps
@@ -3563,8 +3564,8 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
 /-- A state of a call's run: the global state, the call's own
 references among the threads' (`mine`), and the storage tokens among
 the threads' (`g.raw`, `g.resv`) that are the call's (`mineTok`: the
-pending blocks it has allocated, reserved or retired and not yet adopted
-or freed) and its caller's (`hfTok`: pending blocks of the caller's
+pending blocks it has allocated or reserved and not yet adopted or
+freed) and its caller's (`hfTok`: pending blocks of the caller's
 frames, which the call does not use). They partition the tokens as
 `mine` and the caller's `hf` partition the references
 (`Discipline.tokens`): the rest are the other threads', the only ones an
@@ -3840,12 +3841,17 @@ call takes it:
   written, adopted as an object, or freed) on the call's own storage: it
   consumes only the call's references (an adoption's, moved into the
   new object's slots), the call's references updated by them and the
-  adopted object's; it spends and writes no token's block but the
-  call's own (`mineTok`), and a token it makes (a new block's) becomes
-  the call's, the ones it spends no longer; an object it adopts is
-  encoded where it stands (`ObjAt`, as `CallStep.publish` asks: the call
-  reads what it publishes, unlike another thread's adoption, whose bytes
-  no one reads before a marking). It changes nothing but the adopted
+  adopted object's; it changes no token's block but the call's own
+  (`mineTok`): every other token stays a pending token with its bytes
+  (the model's state records the bytes, not the accesses, so a store of
+  the bytes already there is a stutter for the block, as for
+  `WritesOnly`), and a token it makes (a new block's) becomes the
+  call's, the ones it spends no longer; an object it adopts is encoded
+  where it stands, its padding zero (`ObjAt`, `ZeroPadded`, as
+  `CallStep.publish` asks: the call reads what it publishes, and
+  `lean_alloc_ctor_memory` zeroes a constructor's padding, which
+  `lean_sharecommon_eq` compares; another thread's adoption is not read
+  before a marking). It changes nothing but the adopted
   object, absent before it, so it changes no object of `Q` and acquires
   only what is fresh. -/
 inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
@@ -3859,11 +3865,13 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
   | alloc {s s' : RunState} (step : AllocStep A c p s.g s'.g)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (others : ∀ b, b ∈ s.g.raw ++ s.g.resv → ¬ s.mineTok b →
-        b ∈ s'.g.raw ++ s'.g.resv ∧ ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x)
+        b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+          ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x)
       (mineTok : s'.mineTok = fun b =>
         (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s'.g.raw ++ s'.g.resv)
       (hfTok : s'.hfTok = s.hfTok)
-      (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o → ObjAt A s'.g.rd x o) :
+      (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
+        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o) :
       OwnStep A Q hf c p s s'
 
 /-- A step of another thread (`EnvStep`), with the ownership
@@ -3943,10 +3951,13 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   /-- Which tokens are the call's and the caller's is unchanged. -/
   mineTok_eq : s'.mineTok = s.mineTok
   hfTok_eq : s'.hfTok = s.hfTok
-  /-- It uses no token of the call's or the caller's: each stays a token (it is
-  neither adopted nor freed), and its block keeps its bytes (it is not written). -/
+  /-- It changes no token of the call's or the caller's: each stays a token and
+  pending (it is neither adopted nor freed), and its block keeps its bytes (the
+  state records bytes, not accesses: a store of the bytes already there is a
+  stutter for the block). -/
   tokens : ∀ b, s.mineTok b ∨ s.hfTok b →
-    b ∈ s'.g.raw ++ s'.g.resv ∧ ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x
+    b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+      ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x
 
 /-- The call's own step as a step of another thread: each kind is an
 `EnvStep` of that kind. -/
@@ -4005,7 +4016,9 @@ of the global invariant. A primitive's
 are its contract's (`Prim.rcMove`, `Prim.ledger`, `Prim.fresh_refs`,
 ...); an allocator step's are those of a step that changes nothing but
 an adoption's new object (`AllocStep.heap`), at a count of 1, holding
-the references the step consumes, and no ledger entry. -/
+the references the step consumes, and no `stale` entry from its
+address (`GlobalCount.stale_none`; entries to it, from stale slots of
+other objects into a reused address, are kept). -/
 theorem OwnStep.facts {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) : OwnFacts A Q hf c p s s' := by
   cases h with
@@ -4828,7 +4841,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
-      b ∈ s'.g.raw ++ s'.g.resv ∧ ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) :
+      b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+        ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) :
     OtherStep A Q hf c (fun _ => 0) s s' := by
   -- what the step changes is being deleted, or the child it drops
   have hch : ∀ x, s'.g.V.heap x ≠ s.g.V.heap x →
@@ -4886,7 +4900,8 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     (hm : s'.mine = s.mine)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
-      b ∈ s'.g.raw ++ s'.g.resv ∧ ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) : OtherStep A Q hf c p s s' := by
+      b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+        ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) : OtherStep A Q hf c p s s' := by
   -- what the step changes, or produces a reference to, was absent
   have hnew : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) → s.g.V.heap x = none := by
     intro x hx

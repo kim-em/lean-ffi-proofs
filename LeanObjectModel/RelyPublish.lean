@@ -441,7 +441,7 @@ theorem OwnStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
       (fun a => (a ∈ s.g.D ∨ ¬ Visible hf s a) ∧ (s.g.V.heap a).isSome) s'.g.rd := by
     cases h with
     | prim hp => exact hp.1.laid hV.present
-    | alloc ha _ _ _ _ _ hreads => exact ha.laidOwn hreads hV.present
+    | alloc ha _ _ _ _ _ hreads => exact ha.laidOwn (fun x o h h' => (hreads x o h h').1) hV.present
   refine hl.mono_on fun a _ hX =>
     (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
   rw [hD]
@@ -719,7 +719,7 @@ blocks, and an assumed step may write elsewhere but keeps every pending
 block's bytes by its premise. Every pending block has a token, and the
 call's and its caller's are `RunState.mineTok` and `hfTok`: the call's
 own steps write only its own tokens' blocks (`OwnStep.pendKept`) and the
-other threads' steps use neither (`OtherStep.tokens`). Along a run from
+other threads' steps change neither (`OtherStep.tokens`). Along a run from
 a state of the discipline whose bytes lay out the view, so, the bytes
 of the caller's tokens' blocks are kept (`GRun.pendingBytes`). -/
 
@@ -970,14 +970,14 @@ theorem OwnStep.pendKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSt
   intro q hq hnm
   cases h with
   | prim hp => exact hp.1.pendKept hV q hq
-  | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2
+  | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2.2
 
 /-- **Along a run, the caller's tokens keep their blocks' bytes**: from a
 state of the discipline laid out, with well-formed tokens, a block the
 caller holds a token of (`hfTok`) stays the caller's token, an allocator
 block, pending, and its bytes as they were, through every step of the
 run, the call's (which writes only its own tokens' blocks,
-`OwnStep.pendKept`) and every other thread's (which uses no token of
+`OwnStep.pendKept`) and every other thread's (which changes no token of
 the call's or the caller's, `OtherStep.tokens`). -/
 theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
@@ -995,7 +995,7 @@ theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
       (by rw [(hs.facts hd.inv).hfTok]; exact hb)
     exact ⟨h1, h2, h3, fun x hx1 hx2 => (h4 x hx1 hx2).trans (hk x hx1 hx2)⟩
   | env hs _ ih =>
-    have hk := (hs.tokens b (.inr hb)).2
+    have hk := (hs.tokens b (.inr hb)).2.2
     obtain ⟨h1, h2, h3, h4⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.1.tokens hV ht)
       (by rw [hs.hfTok_eq]; exact hb)
     exact ⟨h1, h2, h3, fun x hx1 hx2 => (h4 x hx1 hx2).trans (hk x hx1 hx2)⟩

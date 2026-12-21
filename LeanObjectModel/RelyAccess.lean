@@ -405,6 +405,29 @@ theorem TRun.withInv {I : RunState → Prop} (hown : ∀ c p s₁ s₂, own c p 
 
 end Runs
 
+/-- **The accounting of a run from a state of the discipline**: every
+own step of a run of `OwnStep`s and `OtherStep`s from a state of the
+discipline is from a state of the global invariant (`OwnStep.discipline`,
+`OtherStep.discipline`), so `TRun.accounting` applies with no premise on
+the steps. -/
+theorem TRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {tr : List RunStep}
+    {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
+    (h : TRun (OwnStep A Q hf) (OtherStep A Q hf) tr c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' := by
+  have h' := h.withInv (I := Discipline Q hf) (fun _ _ _ _ hs hd => (hs.discipline hd).2.1)
+    (fun _ _ _ _ hs hd => (hs.discipline hd).2.1) hd
+  obtain ⟨d, hd'⟩ := (h'.mono (fun _ _ _ _ hs => ⟨hs.1, hs.2.inv⟩) fun _ _ _ _ hs => hs).accounting
+  exact ⟨d, hd'.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.1⟩
+
+/-- `TRun.accounting_discipline` for a run, at one of its traces. -/
+theorem GRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat}
+    {s s' : RunState} (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') :
+    ∃ tr d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' :=
+  let ⟨tr, ht⟩ := GRun.iff_trace.mp h
+  let ⟨d, hd'⟩ := ht.accounting_discipline hd
+  ⟨tr, d, hd'⟩
+
 /-- **End to end, with the protected part of the write set derived.**
 `TRun.balanced` for a run from a state of the discipline whose other
 threads' steps are `OtherStep`s: the premise on them is asked only at
