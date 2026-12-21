@@ -56,7 +56,8 @@ of memory where no block is free (`CodeSpec.Progress`). So code that
 allocates its result can be an `IsFun`. Its captures may be heap
 objects: the code may assume a capture invariant, local to what the
 captures reach (`CapturesLocal`), which holds now and which the release
-keeps (`ReleaseClosure.capture`). `apply1_callPost` gives the rules'
+keeps when the closure is not multi-threaded (`ReleaseClosure.capture`).
+`apply1_callPost` gives the rules'
 summary (`CallPost.summary`) at an application.
 `apply1_correct` is the statement an extern applying a closure argument
 needs: the result of `lean_apply_1` represents `g x`. `IsFun2` is a
@@ -388,7 +389,11 @@ everything) do not. The size of the failed request is also the spec's
 word: at an entry whose free storage is fragmented (a reserved block
 near the top of the packable range, say), a spec can claim a request
 too large for any gap where the code's would fit; tying the size to the
-code needs a declared request bound, a question for Kim. -/
+code needs a declared request bound, a question for Kim. Heap captures
+make this reachable at every entry of a closure: a live capture near the
+top of the packable range leaves no packable block of `mallocMax` bytes,
+so a spec that only aborts with that size passes wherever its capture is
+live. -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∃ out obs, spec.Post args V rd out ∧ CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
     (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧ n ≤ mallocMax ∧
@@ -430,7 +435,16 @@ after the release in which `Cap` holds, and the release keeps it when
 it keeps the shapes of what the captures reach
 (`ReleaseClosure.capture`). The closure is not among its own fixed
 arguments: `lean_alloc_closure` and `fix_args` fill a fresh block with
-existing words, and a closure is never updated in place. -/
+existing words, and a closure is never updated in place.
+
+`Accepts1` constrains the code only at entry states where `Cap` holds,
+so its content rests on there being one. `Cap` reads only shapes, so it
+can hold of the closure's heap and of no consistent one (a captured
+object whose shape `Obj.WF` rejects, say); on such a heap `IsFun` holds
+for any `g`, with a spec that never returns. On the heaps a runtime
+state has (encoded by its bytes), the release state is such an entry
+state; `apply1_callPost` asks its caller for it (`EntryOK` and `Cap`),
+which is not yet derived from `ApplyPre`. -/
 def IsFun {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop,
@@ -600,12 +614,12 @@ theorem ReleaseClosure.sameShape_of_live {f c : Nat} {V V₁ : AllocView} {rd rd
   · obtain ⟨V₂, rd₂, hinc, hdec⟩ := h
     exact (IncEach.sameShape hinc c).trans (DropBy.sameShape_of_live hdec hc)
 
-/-- Releasing a shared single-threaded closure (count above 1, not among
-its own fixed arguments) changes only counts: every object keeps its
-shape. -/
+/-- Releasing a shared single-threaded closure (count above 1) or a
+persistent one (count 0), not among its own fixed arguments, changes
+only counts: every object keeps its shape. -/
 theorem ReleaseClosure.sameShape_of_shared {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
     {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} (ho : V.heap f = some (hdr, .closure fn ar fixed))
-    (hrc : 1 < hdr.rc) (hself : f ∉ fixed) (h : ReleaseClosure f V rd V₁ rd₁) (c : Nat) :
+    (hrc : 1 < hdr.rc ∨ hdr.rc = 0) (hself : f ∉ fixed) (h : ReleaseClosure f V rd V₁ rd₁) (c : Nat) :
     SameShape V.heap V₁.heap c := by
   obtain ⟨hdr', fn', ar', fixed', ho', h⟩ := h
   rw [ho] at ho'; cases ho'
@@ -619,20 +633,25 @@ theorem ReleaseClosure.sameShape_of_shared {V V₁ : AllocView} {rd rd₁ : Byte
     rw [hinc.1]; simp [ho, hcount, incIter]
   obtain ⟨o, ho2, hd⟩ := hdec
   rw [hf2] at ho2; cases ho2
-  simp only [decRef_st hrc] at hd
-  split at hd
-  · obtain ⟨rfl, -⟩ := hd; exact hsh1 c
-  · obtain ⟨o', -, rfl, -, -⟩ := hd
-    refine (hsh1 c).trans ?_
-    simp only [LeanHeap.setRc]; split
-    · subst c; cases V₂.heap f <;> rfl
-    · rfl
+  rcases hrc with hrc | hrc
+  · simp only [decRef_st hrc] at hd
+    split at hd
+    · obtain ⟨rfl, -⟩ := hd; exact hsh1 c
+    · obtain ⟨o', -, rfl, -, -⟩ := hd
+      refine (hsh1 c).trans ?_
+      simp only [LeanHeap.setRc]; split
+      · subst c; cases V₂.heap f <;> rfl
+      · rfl
+  · have h0 : decRef hdr.rc = some hdr.rc := by rw [hrc]; rfl
+    simp only [h0, ↓reduceIte] at hd
+    obtain ⟨rfl, -⟩ := hd; exact hsh1 c
 
-/-- Releasing a single-threaded closure (not among its own fixed
-arguments) keeps the shape of every other object. -/
+/-- Releasing a closure that is not multi-threaded (single-threaded or
+persistent, not among its own fixed arguments) keeps the shape of every
+other object. -/
 theorem ReleaseClosure.sameShape_of_st {f c : Nat} {V V₁ : AllocView} {rd rd₁ : ByteReader}
     {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} (ho : V.heap f = some (hdr, .closure fn ar fixed))
-    (hpos : 0 < hdr.rc) (hself : f ∉ fixed) (h : ReleaseClosure f V rd V₁ rd₁) (hcf : c ≠ f) :
+    (hpos : 0 ≤ hdr.rc) (hself : f ∉ fixed) (h : ReleaseClosure f V rd V₁ rd₁) (hcf : c ≠ f) :
     SameShape V.heap V₁.heap c := by
   by_cases h1 : hdr.rc = 1
   · obtain ⟨hdr', fn', ar', fixed', ho', h⟩ := h
@@ -642,12 +661,12 @@ theorem ReleaseClosure.sameShape_of_st {f c : Nat} {V V₁ : AllocView} {rd rd�
     simp [SameShape, AllocView.freeObj, LeanHeap.erase, hcf]
   · exact ReleaseClosure.sameShape_of_shared ho (by omega) hself h c
 
-/-- Releasing a single-threaded closure keeps the shapes of what any
-roots reach, when, if the closure is exclusive, no object refers to it
-and the roots are other words. -/
+/-- Releasing a closure that is not multi-threaded keeps the shapes of
+what any roots reach, when, if the closure is exclusive, no object
+refers to it and the roots are other words. -/
 theorem ReleaseClosure.sameShape_reach {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
     {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {R : Nat → Prop}
-    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 < hdr.rc) (hself : f ∉ fixed)
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 ≤ hdr.rc) (hself : f ∉ fixed)
     (h : ReleaseClosure f V rd V₁ rd₁) (hR : hdr.rc = 1 → NoRefsTo V.heap f ∧ ∀ x, R x → x ≠ f) :
     ∀ d, Reachable V.heap R d → SameShape V.heap V₁.heap d := fun d hd => by
   by_cases h1 : hdr.rc = 1
@@ -655,12 +674,13 @@ theorem ReleaseClosure.sameShape_reach {V V₁ : AllocView} {rd rd₁ : ByteRead
       (Reachable.ne_of_noRefsTo (hR h1).1 (hR h1).2 hd)
   · exact ReleaseClosure.sameShape_of_shared ho (by omega) hself h d
 
-/-- Releasing a single-threaded closure keeps its capture invariant: a
-shared closure's release keeps every shape, and an exclusive one, to
-which no object refers, is not reached by its captures. -/
+/-- Releasing a closure that is not multi-threaded keeps its capture
+invariant: a shared or persistent closure's release keeps every shape,
+and an exclusive one, to which no object refers, is not reached by its
+captures. -/
 theorem ReleaseClosure.capture {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {hdr : ObjHdr}
     {fn ar : Nat} {fixed : List Nat} {Cap : LeanHeap → Prop}
-    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 < hdr.rc) (hself : f ∉ fixed)
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 ≤ hdr.rc) (hself : f ∉ fixed)
     (hno : hdr.rc = 1 → NoRefsTo V.heap f) (hloc : CapturesLocal fixed Cap)
     (hcap : Cap V.heap) (h : ReleaseClosure f V rd V₁ rd₁) : Cap V₁.heap :=
   hloc _ _ (fun d ⟨c, hc, hd⟩ => ReleaseClosure.sameShape_reach ho hpos hself h
@@ -681,12 +701,12 @@ theorem ReleaseClosure.local_of_exclusive {α : Type} [LeanRepr α] [LeanRepr.Lo
   have hcf := hfp c hc
   simp [SameShape, AllocView.freeObj, LeanHeap.erase, hcf]
 
-/-- Releasing a shared single-threaded closure (count above 1, not among
-its own fixed arguments) changes only counts: a local representation
-survives it. -/
+/-- Releasing a shared single-threaded closure (count above 1) or a
+persistent one (count 0), not among its own fixed arguments, changes
+only counts: a local representation survives it. -/
 theorem ReleaseClosure.local_of_shared {α : Type} [LeanRepr α] [LeanRepr.Local α]
     {V V₁ : AllocView} {rd rd₁ : ByteReader} {f a : Nat} {x : α} {hdr : ObjHdr} {fn ar : Nat}
-    {fixed : List Nat} (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hrc : 1 < hdr.rc)
+    {fixed : List Nat} (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hrc : 1 < hdr.rc ∨ hdr.rc = 0)
     (hself : f ∉ fixed) (h : ReleaseClosure f V rd V₁ rd₁) (hx : LeanRepr.boxed V.heap x a) :
     LeanRepr.boxed V₁.heap x a :=
   LeanRepr.Local.frame (fun c _ => ReleaseClosure.sameShape_of_shared ho hrc hself h c) hx
@@ -739,7 +759,7 @@ theorem apply1_of_release {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSp
 rules after the release: from any release that leaves the argument
 representing `x`, at an entry state of the code (`EntryOK`) in which
 the capture invariant holds (`ReleaseClosure.capture` gives it for a
-single-threaded closure), the return is that of a legal run of the
+closure that is not multi-threaded), the return is that of a legal run of the
 code (`CallPost`), so `CallPost.summary` gives the caller the view,
 counts and frame after the call, and `CallPost.nest` its place in a
 caller's run. -/
@@ -766,8 +786,8 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpec
 `lean_apply_1(f, a)`, on a closure representing `g` (its captures heap
 objects or tagged scalars) and an argument representing `x` whose
 footprint avoids the closure, returns the representation of `g x`,
-whether the closure is exclusive or shared (single-threaded). When it is
-exclusive, no object refers to it (`OwnsRef.noRefsTo` gives this from
+whether the closure is exclusive, shared or persistent (not
+multi-threaded). When it is exclusive, no object refers to it (`OwnsRef.noRefsTo` gives this from
 sound counts and the invocation's reference, `ApplyPre`), so freeing it
 keeps what the captures reach. A multi-threaded closure's final drop
 can delete objects the argument or the captures reach only through it;
@@ -776,7 +796,7 @@ theorem apply1_correct {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRep
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β} {x : α}
     (hf : IsFun S V.heap f g) (hx : LeanRepr.Dom x) (ha : LeanRepr.boxed V.heap x a)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 < hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
     (hfp : ∀ c, Footprint V.heap a c → c ≠ f)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x) r := by
   obtain ⟨hdr, fn, fixed, spec, Cap, V₁, rd₁, ho, -, hself, hloc, hcap, -, hc, hrel, -, hpost⟩ :=

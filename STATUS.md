@@ -328,23 +328,23 @@ and its exit are on main.
       closure missing exactly one. Its captures may be heap objects:
       `IsFun` names a capture invariant, local to the shapes of what the
       captures reach (`CapturesLocal`, ported from #38), that holds now
-      and that the code's spec assumes; a single-threaded release keeps
-      it (`ReleaseClosure.capture`). The closure must be single-threaded
-      with a positive count and, when exclusive, unreferenced
-      (`OwnsRef.noRefsTo` gives this from sound counts), and the
-      argument's footprint must avoid it. For a multi-threaded closure,
+      and that the code's spec assumes; a release keeps it when the
+      closure is not multi-threaded (`ReleaseClosure.capture`). The
+      closure must not be multi-threaded and, when exclusive, must be
+      unreferenced (`OwnsRef.noRefsTo` gives this from sound counts), and
+      the argument's footprint must avoid it. For a multi-threaded closure,
       `apply1_of_release` needs the argument and what the captures reach
       to survive the release;
     - other arities, for tagged-scalar arguments (`ScalarArg`,
-      `ClosureArity.lean`), captures of any kind, and single-threaded
-      closures (when exclusive, unreferenced):
+      `ClosureArity.lean`), captures of any kind, and closures that are
+      not multi-threaded (when exclusive, unreferenced):
       - `apply1_scalar`: `apply1_correct` for a tagged-scalar argument;
       - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
         `apply1_erased` applies a closure to one; `Apply.scalar` and
         `applyErased_satisfiable` cover the erased function;
       - under-application: `FixArgs.result` (the new closure holds the
         old fixed arguments, then the new ones), and
-        `applyUnder_correct`: a single-threaded closure representing
+        `applyUnder_correct`: a closure, not multi-threaded, representing
         `g : α → β → γ` (`IsFun2`, missing two arguments) applied to `x`
         returns a closure representing `g x` (`IsFun`, the same capture
         invariant), when what the captures reach is live and well-formed
@@ -360,8 +360,9 @@ and its exit are on main.
         `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`): a successful
         result represents `g x y` where the shared closure's drop after
         the call left alive what the returned closure reaches, and the
-        returned closure is single-threaded and, when exclusive,
-        unreferenced at its application. The first call's code is
+        returned closure is not multi-threaded and, when exclusive,
+        unreferenced at its application (the call's outcome is exposed
+        for the caller to show both). The first call's code is
         assumed only to compute (`Computes1`); the returned closure is an
         `IsFun`, with `Accepts1`. Neither callee assumption gives those
         two conditions (the code has no effect contract here), nor
@@ -680,8 +681,8 @@ and its exit are on main.
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
     - the closure contracts are partial: the other arities only for
-      tagged-scalar arguments and single-threaded closures, and the
-      entry state after a release not derived from `ApplyPre`;
+      tagged-scalar arguments and closures that are not multi-threaded,
+      and the entry state after a release not derived from `ApplyPre`;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.
