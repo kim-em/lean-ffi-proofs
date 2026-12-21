@@ -83,10 +83,6 @@ fixtures' expected ones.
 
 open LeanObjectModel CallCheck
 
-/-- The address profile these checks run at: the host's (x86-64, four-level
-paging), which both adapters use. -/
-private abbrev A : AddrProfile := .x86_64_4level
-
 namespace ClosureCheck
 
 def hexVal (s : String) : Option Nat :=
@@ -558,6 +554,11 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
 (an argument's index, `new` for a block of the call, or `other`). -/
 def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act × List String) := do
   let rd := reader (cl.objs ++ cl.reserved)
+  -- every dumped byte is a coordinate of the replay's profile
+  -- (`ByteReader.Within`, part of `AllocView.WF A`)
+  for o in cl.objs ++ cl.reserved do
+    unless o.addr + o.bytes.size ≤ A.top do
+      throw s!"{cl.fixture} {cl.fn}: the bytes dumped at {o.addr} reach past the profile's top"
   let mut heap : List (Nat × Obj) := []
   for o in cl.objs do
     let some obj := decode o | throw s!"{cl.fixture} {cl.fn}: cannot decode the entry object at {o.addr}"
@@ -593,6 +594,8 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
     let isClosure : Bool := match o.2 with | .closure .. => true | _ => false
     unless isClosure ∧ o.1.rc = 1 ∧ o.extent = b.size do
       throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} is not a live exclusive closure of its size"
+    unless decide (ObjAddrOK A b.addr b.size) do
+      throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} is not at an object address of the profile"
     unless apartB ⟨heap, pending, blocks, rd, [], []⟩ b.addr b.size do
       throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} overlaps the entry's storage"
     pending := pending ++ [(b.addr, b.size)]

@@ -146,11 +146,14 @@ deployment premise: the runtime, as built, cannot free objects above
 
 The three uses are audited together, and each keeps its conservative form
 unless the runtime policy changes:
-- `DropPre` and `DropStorage` (`CallSummary.lean:71`) ask `Packable` of
-  every tracked object a drop may free. That is conservative: the root of
-  `lean_dec_ref_cold` and `lean_free_object`'s argument are never linked.
-  It is kept, since narrowing it means modelling exactly which objects
-  get enqueued.
+- `DropStorage` (`CallSummary.lean:71`) asks `Packable` of every
+  tracked object a call's roots reach, and `DropPre` of every object a
+  drop may free but its root (the root of `lean_dec_ref_cold` and
+  `lean_free_object`'s argument are never linked). That is
+  conservative, and kept, since narrowing it means modelling exactly
+  which objects get enqueued. So a direct drop of an unpackable root is
+  in `DropPre`'s domain; a call whose entry reaches one is not
+  (`high_not_dropStorage`).
 - `CallStep.alloc` (`CallRules.lean:234`) and `CallInv.raw_packable`
   (`CallSummary.lean:85`) ask it of a raw block's base. That is the right
   condition: a raw block can be published, and the object is then freed
@@ -229,8 +232,8 @@ Tests added in step 2:
 - the TBI regression (kept);
 - an allocation whose range crosses a profile's `top` is rejected;
 - an object at a valid high address in a wide profile (`2 ^ 50` in
-  `aarch64_va52`) is accepted, and is not `Packable`, so a drop that may
-  free it is outside the domain;
+  `aarch64_va52`) is accepted, and is not `Packable`, so a call whose
+  entry reaches it is outside the domain (`DropStorage`);
 - `miMalloc_zero_not_high` (this step), restated for `RuntimeEnv A`.
 
 ## What each adapter must prove

@@ -43,9 +43,10 @@ namespace CallCheck
 
 open LeanObjectModel
 
-/-- The address profile these tests are stated at: `aarch64_va48`, whose
-top (`2 ^ 48`) is the bound the tests were written against. -/
-private abbrev A : AddrProfile := .aarch64_va48
+/-- The address profile the replay runs at: the host's (x86-64,
+four-level paging), which both adapters use, as `closurecheck` checks
+the compiled closures' traces at it. -/
+abbrev A : AddrProfile := .x86_64_4level
 
 /-! ## States -/
 

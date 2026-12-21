@@ -897,9 +897,10 @@ and its exit are on main.
   and in the call rules `oomMax A`, `CallEnd.Permitted A`,
   `RuntimeEnv.anyRoom A`, `AllocView.Room A`, `CodeSpec.Legal A`,
   `CodeSpec.Progress A`, `IsFun A`, `CallableOn A` (replacing #68's
-  `userMax`). Every contract keeps `WF A` (the `AllocView.WF.*`
-  theorems, generic over `A`), and `CallStep.inv` keeps it at every
-  state of a call. Wraparound: no range within a profile wraps
+  `userMax`). Every runtime contract keeps `WF A` (the
+  `AllocView.WF.*` theorems, generic over `A`), and `CallStep.inv`
+  keeps it at every state of a call; the closure application contracts
+  (`Apply*`) do not yet ask for the callee's legality, so they do not. Wraparound: no range within a profile wraps
   (`top ≤ 2 ^ 64`). Non-canonical addresses and LAM: the adapter's
   deployment premises, not stated over the model. Both adapters use
   `x86_64_4level`; the fixtures run at it. Open (step 2 of

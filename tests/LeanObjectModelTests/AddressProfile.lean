@@ -25,7 +25,7 @@ without the alias is one (`rd0_within`).
 Then: a reservation or an allocation whose range crosses a profile's
 `top` is not granted (`miMalloc_zero_not_high`, `fresh_not_crossing`);
 and an object at a valid high address of a wide profile is accepted
-(`high_encodes`) but not `Packable`, so a drop that may free it is
+(`high_encodes`) but not `Packable`, so a call whose entry reaches it is
 outside the domain (`high_not_dropStorage`).
 -/
 
@@ -134,8 +134,10 @@ theorem high_encodes : EncodesList .aarch64_va52 [(hi, o)] (readerOf [(hi, o)]) 
 bits, whatever the profile. -/
 theorem high_not_packable : ¬ Packable hi := by unfold Packable hi; decide
 
-/-- So a drop that may free it is outside the domain: the storage
-condition of a call's entry (`DropStorage`) fails of it. -/
+/-- So a call whose entry reaches it is outside the domain: the storage
+condition of a call's entry (`DropStorage`) fails of it. (A direct drop
+of it as the root is in `DropPre`'s domain: the runtime never links the
+root of `lean_dec_ref_cold` into the worklist.) -/
 theorem high_not_dropStorage : ¬ DropStorage Vh (· = hi) := fun h =>
   high_not_packable (h hi (.root rfl) o (by simp [Vh, AllocView.ofHeap, LeanHeap.ofList, hi])
     (by decide)).2
