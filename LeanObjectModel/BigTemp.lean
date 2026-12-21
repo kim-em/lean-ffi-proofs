@@ -14,13 +14,15 @@ public import LeanObjectModel.BigNum
 The big-number primitives (rc1's `BigRuntime`, compiled Lean) take
 temporary references to their arguments: balanced `lean_inc`/`lean_dec`
 pairs during the call (`BigNum.lean`, the audit note before
-`tempDepth`). On a count `TempSafeRc` admits at the call's entry
-outside the frozen band (single-threaded, or multi-threaded within
-`2 ^ 30` of zero; the sticky-drop band is excluded, since there an
-increment writes and a drop skips), they commit and cancel, leaving no
+`tempDepth`). On a live count `TempSafeRc` admits at the call's entry
+(single-threaded, or multi-threaded within `2 ^ 30` of zero; the
+sticky-drop band is excluded, since there an increment writes and a
+drop skips), they commit and cancel, leaving no
 ledger entry once both have run (an open increment there has changed the
 count, which the call-level contract does not see mid-call: it is
-stated at the call's boundary). At a frozen tracked
+stated at the call's boundary). On a persistent or stuck count, which
+`TempSafeRc` also admits, each leaves the count as it is and records
+nothing (`rawCount` reads none). At a frozen tracked
 count (`rcKind rc = .mtFrozen`, `(LEAN_RC_STUCK_ST, LEAN_RC_STICKY]`)
 each of them skips (`tempStep_frozen`), and as RC steps they record
 exactly one entry each (`incSkipped_frozen`, `DropSkips.frozen`): a
@@ -86,8 +88,12 @@ the argument stay frozen through the temporaries' checks. That is
 stronger than needed (a commit into the sticky-drop band with no
 temporary increment after it, and no pending drop left, would be
 harmless), deliberately: it is a condition on each state, not on the
-rest of the call. Marking needs nothing: `lean_mark_mt` resets only the
-counts it marks, never a frozen one.
+rest of the call. A marking resets no frozen count by `lean_mark_mt`
+(it resets only the counts it marks, `isUnshared`), but
+`lean_mark_persistent` writes 0 over any count it marks, a frozen one
+included; a window with that write fails the first clause, and in the
+whole-primitive model a marking marks no protected object
+(`EnvStep.mark`).
 
 Not covered: a state at which the call has stored a temporary in an
 object of its own (`lean_nat_big_div` of a frozen `a < b` puts its
@@ -130,8 +136,12 @@ a `TempWord`, so never more drops than increments):
 The states are those at which the call holds its open temporaries
 itself; one at which it has stored one in an object of its own (a
 private pair, say, built and dropped within the call) is outside it.
-Marking needs nothing: `lean_mark_mt` resets only counts it marks,
-single-threaded or stuck ones (`isUnshared`), never a frozen one. -/
+No separate clause on marking: `lean_mark_mt` resets only counts it
+marks, single-threaded or stuck ones (`isUnshared`), never a frozen one,
+and `lean_mark_persistent`'s write of 0 over a frozen argument is
+excluded by the first clause. `BigTempQuiet.project` also needs the
+call's references to `a` among the threads' (`mine a ≤ held a`), which
+the ownership discipline gives (`Discipline.held_ge`). -/
 def BigTempQuiet (a : Nat) (win : List (RunState × List Bool)) : Prop :=
   ∀ p ∈ win,
     (∃ o, p.1.g.V.heap a = some o ∧ rcKind o.1.rc = .mtFrozen) ∧ a ∉ p.1.g.D ∧
