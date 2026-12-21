@@ -105,12 +105,12 @@ file restates the remaining milestone 4 domains that assume
 The whole-step facts assume, besides the domain, what a consistent view
 has: every object at least a header long (the allocator's fresh block,
 apart from every object, is then off every object's address), every
-count in `m_rc`'s range (the increments' model is on `Int`), and, on
-the shared path only, nothing the argument reaches referring to the
-fresh block's address (the allocator may hand out an address a `stale`
-edge still points to; an edge to any other address without an object
-is allowed, and `ReachClosed` from the argument gives it,
-`CopyExpandArray.avoids_of_closed`). The result's representation also assumes that no
+count in `m_rc`'s range (the increments' model is on `Int`), and
+nothing of what the argument reaches: the allocator may hand out an
+address a `stale` edge from there still points to, and the fresh copy
+is then not one the drop touches, since an edge to an address the drop
+touches from what it can exhaust would put that address's count word,
+at an object, in the domain (`DropCountWords.avoids`). The result's representation also assumes that no
 `stale` source is reachable from the argument: on the exclusive path a
 `stale` edge back to the argument would put the freed argument in the
 result's graph.
@@ -472,53 +472,46 @@ variable {held own held₂ own₂ : Nat → Nat} {L L₂ : List InFlight} {D : L
 
 /-- The facts about the heap after a fresh object `o` at `r` (count 1)
 whose references `a` reaches, and the increments of its references,
-that the drop of `a` reads: the reach from `a` is as before, what its
-drop can exhaust after was exhaustible before (an increment can only
-shrink it), `r` outside both, and every other object has its old body,
-its count incremented. -/
-theorem freshIncEach_heap {H : LeanHeap} (hrc : o.1.rc = 1) (har : a ≠ r)
-    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs)
-    (hws : ∀ w ∈ o.2.refs, Reachable H (· = a) w)
+that the drop of `a` reads: what its drop can exhaust after was
+exhaustible on the heap after the increments alone, and before them (an
+increment can only shrink it), `r` outside both, and every other object
+has its old body, its count incremented. This asks that nothing the drop
+can exhaust after the increments alone has an edge to `r` (what
+`DropCountWords` gives, `DropCountWords.avoids`) and that `r` is not
+one of the references. -/
+theorem freshIncEach_heap {H : LeanHeap} (hrc : o.1.rc = 1) (har : a ≠ r) (hrn : H r = none)
+    (hex : ∀ c oc, DropExhausts (H.incEach o.2.refs) a c → (H.incEach o.2.refs) c = some oc →
+      r ∉ oc.2.refs)
+    (hnr : r ∉ o.2.refs) (hws : ∀ w ∈ o.2.refs, Reachable H (· = a) w)
     (hrange : ∀ c o, H c = some o → RcRange o.1.rc) :
     let H₂ := (H.set r o).incEach o.2.refs
     H₂ r = some o ∧
       (∀ c, c ≠ r → H₂ c = H.incEach o.2.refs c) ∧
-      (∀ c, Reachable H₂ (· = a) c → c ≠ r ∧ Reachable H (· = a) c) ∧
       (∀ c, DropExhausts H₂ a c → c ≠ r ∧ DropExhausts H a c) ∧
       (∀ c, DropExhausts H₂ a c → DropExhausts (H.incEach o.2.refs) a c) ∧
       (∀ d od, (H.set r o) d = some od → incIter od.1.rc (o.2.refs.count d) ≠ od.1.rc →
         d ≠ r ∧ Reachable H (· = a) d ∧ H d = some od ∧ d ∈ o.2.refs) := by
   intro H₂
-  have hcnt : o.2.refs.count r = 0 := List.count_eq_zero_of_not_mem fun hm =>
-    (hws r hm).ne_of_avoids har hav rfl
-  have hrange₁ : ∀ c o', (H.set r o) c = some o' → RcRange o'.1.rc := fun c o' hc => by
-    by_cases hcr : c = r
-    · subst hcr; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
-      rw [hrc]; exact ⟨by decide, by decide⟩
-    · simp only [LeanHeap.set, hcr, ite_false] at hc; exact hrange c o' hc
+  have hcnt : o.2.refs.count r = 0 := List.count_eq_zero_of_not_mem hnr
+  have hH₂ : H₂ = (H.incEach o.2.refs).set r o := funext fun d => by
+    by_cases hdr : d = r
+    · subst hdr; simp [H₂, LeanHeap.incEach, LeanHeap.set, hcnt, incIter]
+    · simp [H₂, LeanHeap.incEach, LeanHeap.set, hdr]
+  have hI : ∀ c, DropExhausts H₂ a c → DropExhausts (H.incEach o.2.refs) a c := fun c hc => by
+    rw [hH₂] at hc; exact (dropExhausts_set_fresh hrc har hex hc).2
   refine ⟨by simp [H₂, LeanHeap.incEach, LeanHeap.set, hcnt, incIter],
     fun c hc => by simp [H₂, LeanHeap.incEach, LeanHeap.set, hc],
-    fun c hc => reachable_set_fresh har hav hc.of_incEach,
-    fun c hc => dropExhausts_set_fresh hrc har hav (hc.of_incEach hrange₁), fun c hc => ?_,
-    fun d od hd hne => ?_⟩
-  · -- the heap after the increments, with the fresh object added
-    have hH₂ : H₂ = (H.incEach o.2.refs).set r o := funext fun d => by
-      by_cases hdr : d = r
-      · subst hdr; simp [H₂, LeanHeap.incEach, LeanHeap.set, hcnt, incIter]
-      · simp [H₂, LeanHeap.incEach, LeanHeap.set, hdr]
-    have hav' : ∀ c oc, Reachable (H.incEach o.2.refs) (· = a) c → (H.incEach o.2.refs) c = some oc →
-        r ∉ oc.2.refs := fun c oc hc hoc => by
-      obtain ⟨o₁, ho₁, rfl⟩ := LeanHeap.incEach_some hoc
-      exact hav c o₁ hc.of_incEach ho₁
-    rw [hH₂] at hc
-    exact (dropExhausts_set_fresh hrc har hav' hc).2
+    fun c hc => ⟨fun e => ?_, (hI c hc).of_incEach hrange⟩, hI, fun d od hd hne => ?_⟩
+  · subst e
+    cases hI c hc with
+    | mk R hoc => rw [LeanHeap.incEach_none.mpr hrn] at hoc; cases hoc
   have hpos : 0 < o.2.refs.count d := by
     rcases Nat.eq_zero_or_pos (o.2.refs.count d) with h0 | h0
     · rw [h0] at hne; exact absurd rfl hne
     · exact h0
-  have hR := hws d (List.count_pos_iff.mp hpos)
-  have hdr : d ≠ r := hR.ne_of_avoids har hav
-  exact ⟨hdr, hR, by simpa [LeanHeap.set, hdr] using hd, List.count_pos_iff.mp hpos⟩
+  have hdm := List.count_pos_iff.mp hpos
+  have hdr : d ≠ r := fun e => hnr (e ▸ hdm)
+  exact ⟨hdr, hws d hdm, by simpa [LeanHeap.set, hdr] using hd, hdm⟩
 
 /-- An increment that leaves a count unchanged leaves it unchanged however
 often it is repeated. -/
@@ -543,14 +536,14 @@ it can free keeps its encoding, its count rewritten (`ObjAt.withRc`),
 and each count it touches its readable, separate word, the increments
 writing only their elements' count words, each apart from every other
 object. Every object of the heap has an extent of at least a header and
-a count in `m_rc`'s range, and nothing `a` reaches refers to the fresh
-address. -/
+a count in `m_rc`'s range. Nothing the drop can exhaust refers to the
+fresh address, an edge to which would make it a count the drop touches,
+which `DropCountWords` has readable (`DropCountWords.avoids`). -/
 theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
     (h : DropPreGlobalAt (V.heap.incEach o.2.refs) held own L D a V rd)
     (hcw : ∀ w ∈ o.2.refs, CountWordAt V rd w ∧ IncCountApart V w)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hav : ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (hrc : o.1.rc = 1)
     (hws : ∀ w ∈ o.2.refs, Reachable V.heap (· = a) w)
     (hinc : IncEach o.2.refs (V.addObj r o) rd₁ V₂ rd₂)
@@ -568,8 +561,10 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
   have hH₂ : V₂.heap = (V.heap.set r o).incEach o.2.refs := by rw [hinc.1]; rfl
   have hB₂ : V₂.blocks = (r, o.extent) :: V.blocks := by rw [hinc.1]; rfl
   have hP₂ : V₂.pending = V.pending := by rw [hinc.1]; rfl
-  obtain ⟨hV₂r, hV₂c, -, hexh₂, hexhI, hchg⟩ :=
-    freshIncEach_heap hrc har hav hws hrange
+  have hnr : r ∉ o.2.refs := fun hm => by
+    obtain ⟨_, e, -⟩ := (hcw r hm).1; rw [hrnone] at e; cases e
+  obtain ⟨hV₂r, hV₂c, hexh₂, hexhI, hchg⟩ :=
+    freshIncEach_heap hrc har hrnone (h.2.2.2.2.1.avoids hrnone) hnr hws hrange
   rw [← hH₂] at hV₂r hV₂c hexh₂
   have hobj₂ : ∀ c o₂, c ≠ r → V₂.heap c = some o₂ → ∃ o₁, V.heap c = some o₁ ∧
       o₂ = ({ o₁.1 with rc := incIter o₁.1.rc (o.2.refs.count c) }, o₁.2) := fun c o₂ hcr hc =>
@@ -857,7 +852,6 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
     (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hav : ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs)
     (ha : V.heap a = some (hdr, .array cap elems)) (h1 : hdr.rc ≠ 1)
     (hf : V.FreshBlock E o.extent r)
     (hw : WritesOnly rd rd₁ r o.extent) (hrefs : o.2.refs = (ObjBody.array cap elems).refs)
@@ -895,7 +889,7 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
     exact ⟨c, oc, e, by rw [hH₂]; exact hoc, hn⟩
   rw [← hrefs] at hd
   obtain ⟨-, -, h₂⟩ := hd.freshIncEach (own₂ := fun c => own c + single r c)
-    (fun w hw => (hlive w (hrefs ▸ hw)).2) hext hrange hav hf hw hrc hwsR hinc hGI₂
+    (fun w hw => (hlive w (hrefs ▸ hw)).2) hext hrange hf hw hrc hwsR hinc hGI₂
     (fun q => Nat.add_le_add_right (hd.2.1 q) _)
     (by simp only [single_ne har, Nat.add_zero]; exact hd.2.2.1) fun x hx => by
       rcases List.mem_append.mp hx with hx | hx
@@ -903,31 +897,21 @@ theorem CopyArrayPreGlobal.afterInc {V₂ : AllocView} {rd₁ rd₂ : ByteReader
       · exact .inr (hL₃' x hx)
   exact ⟨hrnone, har, hH₂, L₃, hL₃', h₂⟩
 
-/-- The copy's fresh address is one nothing `a` reaches refers to, when
-what `a` reaches is closed and every object is at least a header long
-(so the fresh block, apart from every object, has no object at its
-address). -/
-theorem CopyExpandArray.avoids_of_closed (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hcl : ReachClosed V.heap a) (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
-    ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs := by
-  obtain ⟨_, _, _, -, hf, -⟩ := hc
-  refine hcl.avoids ?_
-  cases hH : V.heap r with
-  | none => rfl
-  | some o' => have := hf.2.2.2.1 r o' hH; have := hext r o' hH; have := hf.1; omega
-
-/-- `lean_ensure_exclusive_array`'s copy path: as
-`CopyExpandArray.avoids_of_closed`. -/
-theorem ArrayEnsureExclusive.avoids_of_closed (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hcl : ∀ o, V.heap a = some o → o.1.rc ≠ 1 → ReachClosed V.heap a)
-    (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
-    ∀ o, V.heap a = some o → o.1.rc ≠ 1 →
-      ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs := by
-  intro o₀ ho₀ hrc
-  obtain ⟨o, ho, hm⟩ := he
-  rw [ho₀] at ho; cases ho
-  simp only [hrc, ite_false] at hm
-  exact hm.avoids_of_closed hext (hcl o₀ ho₀ hrc)
+/-- On the shared path, nothing the drop of `a` can exhaust after the
+increments refers to an address without an object, nor is any element
+of `a` one: the domain has each of their counts readable
+(`DropCountWords`, `CountWordAt`). -/
+theorem CopyArrayPreGlobal.shared_fresh {hdr : ObjHdr} {cap : Nat} {elems : List Nat}
+    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (ha : V.heap a = some (hdr, .array cap elems)) (h1 : hdr.rc ≠ 1) (hrn : V.heap r = none) :
+    (∀ c oc, DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c →
+      V.heap.incEach (ObjBody.array cap elems).refs c = some oc → r ∉ oc.2.refs) ∧
+    r ∉ (ObjBody.array cap elems).refs := by
+  obtain ⟨-, -, -, hdr₀, cap₀, elems₀, ha₀, -, -, -, -, hsh⟩ := h
+  rw [ha] at ha₀; cases ha₀
+  obtain ⟨hlive, hd⟩ := hsh h1
+  refine ⟨hd.2.2.2.2.1.avoids hrn, fun hm => ?_⟩
+  obtain ⟨-, ⟨_, e, -⟩, -⟩ := hlive r hm; rw [hrn] at e; cases e
 
 /-- `lean_copy_expand_array_nonlinear` in its domain over the global
 invariant, as one step: the invariant holds after it, `a`'s reference
@@ -944,14 +928,13 @@ frozen counts), and the drop of `a` (`DropPreGlobal.decRef`, in its
 domain after the increments, `DropPreGlobalAt.freshIncEach`) adds its
 entries. The entries added are stated only to be `skippedInc` or
 `skippedDrop` ones, not which skips they record. Every object of the heap has an extent of at least a
-header and a count in `m_rc`'s range, and, when `a` is shared, nothing
-`a` reaches refers to the fresh address (as when what `a` reaches is
-closed, `CopyExpandArray.avoids_of_closed`). -/
+header and a count in `m_rc`'s range; nothing is asked of what `a`
+reaches (a `stale` edge from there may point to the fresh address: the
+domain's `DropCountWords` keeps such an edge off what the drop can
+exhaust, `CopyArrayPreGlobal.shared_fresh`). -/
 theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hav : ∀ o, V.heap a = some o → o.1.rc ≠ 1 →
-      ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs)
     (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
     ∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧ V.heap r = none ∧ a ≠ r ∧
       ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedInc c ∨ x = .skippedDrop c) ∧ (hdr.rc = 1 → L₂ = []) ∧
@@ -1003,21 +986,24 @@ theorem CopyArrayPreGlobal.copy (h : CopyArrayPreGlobal held own L D a expand V 
     next h1 =>
     obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
     rw [← hrefs] at hinc
-    have hav := hav _ ha₀ h1
+    obtain ⟨hex, hnr⟩ := h'.shared_fresh ha₀ h1 hrnone
+    rw [← hrefs] at hex hnr
     have hwsR : ∀ w ∈ o.2.refs, Reachable V.heap (· = a) w := fun w hw =>
       .edge (.root rfl) ha₀ (hrefs ▸ hw)
     obtain ⟨-, -, hH₂, L₃, hL₃, h₂⟩ :=
-      CopyArrayPreGlobal.afterInc h' hext hrange hav ha₀ h1 hf hw hrefs hrc hinc
+      CopyArrayPreGlobal.afterInc h' hext hrange ha₀ h1 hf hw hrefs hrc hinc
     obtain ⟨L₄, hL₄, hG', hown', -⟩ := h₂.decRef hdec
     -- the copy survives the drop
-    obtain ⟨hV₂r, -, hreach₂, hexh₂, -, -⟩ :=
-      freshIncEach_heap hrc har hav hwsR hrange
-    rw [← hH₂] at hV₂r hreach₂ hexh₂
+    obtain ⟨hV₂r, -, hexh₂, hexI, -⟩ :=
+      freshIncEach_heap hrc har hrnone hex hnr hwsR hrange
+    rw [← hH₂] at hV₂r hexh₂ hexI
     have hr' : V'.heap r = some o := hdec.keeps_of har hV₂r (fun hE => (hexh₂ r hE).1 rfl)
       fun R hR => by
         rw [hH₂, edgesFrom_incEach]
-        exact edgesFrom_set_fresh hav fun b hb =>
-          let k := hexh₂ b (hR b hb); ⟨k.1, k.2.reachable⟩
+        exact edgesFrom_set_fresh fun b hb =>
+          ⟨(hexh₂ b (hR b hb)).1, fun ob hob => hex b ({ ob.1 with rc := incIter ob.1.rc (o.2.refs.count b) }, ob.2)
+            (hexI b (hR b hb))
+            (by simp [LeanHeap.incEach, hob])⟩
     have hheld : (fun c => held c + single r c - single a c) r = 1 := by
       simp [hUr.1, hsr]
     have hst₃ : StaleOnly (L ++ L₃) r := fun x hx hxr => by
@@ -1107,8 +1093,6 @@ otherwise the result is a fresh copy of `a`'s elements at its capacity
 theorem ArrayEnsureExclusivePreGlobal.facts (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hav : ∀ o, V.heap a = some o → o.1.rc ≠ 1 →
-      ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs)
     (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     ∃ L₂, (∀ x ∈ L₂, ∃ c, x = .skippedInc c ∨ x = .skippedDrop c) ∧
       GlobalInv V' (fun c => held c + single r c - single a c) (L ++ L₂) D ∧
@@ -1131,7 +1115,7 @@ theorem ArrayEnsureExclusivePreGlobal.facts (h : ArrayEnsureExclusivePreGlobal h
     · simp only [List.append_nil, add_single_sub_single]; exact hG.exclusive hown ha (hx hrc).1 ho hrc
   · next hrc =>
     obtain ⟨hdr', cap0, elems', ha', hrn, -, L₂, hL₂, -, hG', hown', hr, hx'⟩ :=
-      (hc hrc).copy hext hrange hav hm
+      (hc hrc).copy hext hrange hm
     rw [ho] at ha'; cases ha'
     exact ⟨L₂, hL₂, hG', hown', hx', hdr, cap, elems, ho, fun e => absurd e hrc,
       fun _ => ⟨hrn, by simpa [expandCap] using hr⟩⟩
@@ -1295,7 +1279,7 @@ theorem CopyArrayPreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α]
     obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
     rw [← hrefs] at hinc
     obtain ⟨-, -, hH₂, L₃, hL₃, h₂⟩ :=
-      CopyArrayPreGlobal.afterInc h' hext hrange ((hcl.reachClosed a).avoids hrnone) ha₀ h1 hf hw hrefs hrc hinc
+      CopyArrayPreGlobal.afterInc h' hext hrange ha₀ h1 hf hw hrefs hrc hinc
     have hV₂ := hV₁.incEach hinc
     have hst₃ : ∀ y ∈ L₃, y.src = none := fun y hy => by
       obtain ⟨c, _, rfl, -⟩ := hL₃ y hy; rfl
@@ -1373,22 +1357,14 @@ count word, apart from every other object (`IncCountApart`), and the
 drop writes nothing of what survives it past its count word
 (`DropPreGlobal.agree_body`). As
 `CopyArrayPreGlobal.copy`, every object is at least a header long with
-its count in `m_rc`'s range, and, on the shared path, nothing `a`
-reaches has an edge to the fresh address (which
-`CopyArrayPreGlobal.afterInc` needs to keep the fresh copy out of what
-the drop touches; a `stale` edge to any other address without an object
-is allowed); both statements assume these. The relaxation serves
-the statement about other values: the argument's `Array` is read
-through a heap that encodes it (so is closed) with the same shape on
-what the argument reaches, which a `stale` edge from there to an
-address without an object rules out (as does that statement's own
-premise that no `stale` source is reachable from the argument). -/
+its count in `m_rc`'s range; both statements assume these, and nothing
+of what `a` reaches (the argument's `Array` is read through a heap that
+encodes it, so is closed, with the same shape on what the argument
+reaches, so what it reaches has no edge to the fresh address there). -/
 theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hav : ∀ o, V.heap a = some o → o.1.rc ≠ 1 →
-      ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs)
     (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
     (∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
       (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
@@ -1588,15 +1564,16 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
       simp only [LeanHeap.erase, hna c hR, ite_false, LeanHeap.set, hnr' c hR]; exact k
   · -- shared: the copy and its increments, then the drop of `a`
     next h1 =>
-    have hav' := hav _ ha₀ h1
     obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
     rw [← hrefs] at hinc
     obtain ⟨-, -, hH₂, L₃, hL₃, h₂⟩ :=
-      CopyArrayPreGlobal.afterInc h' hext hrange hav' ha₀ h1 hf hw hrefs hrc hinc
+      CopyArrayPreGlobal.afterInc h' hext hrange ha₀ h1 hf hw hrefs hrc hinc
+    obtain ⟨hex, hnrr⟩ := h'.shared_fresh ha₀ h1 hrnone
+    rw [← hrefs] at hex hnrr
     obtain ⟨hcw, -⟩ := hshared h1
     have hws : ∀ w ∈ o.2.refs, Reachable V.heap (· = a) w := fun w hw =>
       .edge (.root rfl) ha₀ (hsub w hw)
-    obtain ⟨-, -, -, -, -, hchg⟩ := freshIncEach_heap hrc har hav' hws hrange
+    obtain ⟨-, -, -, -, hchg⟩ := freshIncEach_heap hrc har hrnone hex hnrr hws hrange
     -- the increments write only their elements' count words, each apart from every other object
     have hag₃ : ∀ c oc, (V.heap.set r o) c = some oc → ∀ y, c + 4 ≤ y → y < c + oc.extent →
         rd₂ y = rd₁ y := fun c oc hc y h1 h2 => hinc.2.1 y fun d od hd hne => by
@@ -1622,7 +1599,9 @@ theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Loca
         fun y hy b hb hR => ?_)
       rcases List.mem_append.mp hy with hy | hy
       · rw [hH₂] at hR
-        rcases reachable_fresh_copy ha₀ har hav' hsub hR.of_incEach with rfl | hbR
+        obtain ⟨_, hEa₀⟩ := hEa.encodes
+        have hcla : ReachClosed V.heap a := ReachClosed.of_shape hEa₀.2.1 hHa
+        rcases reachable_fresh_copy ha₀ har (hcla.avoids hrnone) hsub hR.of_incEach with rfl | hbR
         · -- no `stale` entry is from the fresh copy
           cases y with
           | stale src c =>
@@ -1660,8 +1639,6 @@ theorem ArrayEnsureExclusivePreGlobal.valueAt_foot {α : Type} [LeanRepr α] [Le
     (h : ArrayEnsureExclusivePreGlobal held own L D a V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
-    (hav : ∀ o, V.heap a = some o → o.1.rc ≠ 1 →
-      ∀ c oc, Reachable V.heap (· = a) c → V.heap c = some oc → r ∉ oc.2.refs)
     (he : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     (∀ (xs : Array α) (Ha : LeanHeap), EncodesView Ha (· = a) rd → IsArray Ha a xs →
       (∀ c, Reachable Ha (· = a) c → SameShape Ha V.heap c) →
@@ -1682,7 +1659,7 @@ theorem ArrayEnsureExclusivePreGlobal.valueAt_foot {α : Type} [LeanRepr α] [Le
         ⟨⟨_, hEa, hxa⟩, LeanRepr.Local.frame (x := xs) (fun c hc => hHa c hc.reachable) hxa⟩,
       fun x _ _ _ hE hx hH _ _ =>
         ⟨hE, ⟨_, hE, hx⟩, LeanRepr.Local.frame (fun c hc => hH c hc.reachable) hx⟩⟩
-  · next hrc => exact (hc hrc).valueAt_foot hext hrange hav hm
+  · next hrc => exact (hc hrc).valueAt_foot hext hrange hm
 
 end Values
 
