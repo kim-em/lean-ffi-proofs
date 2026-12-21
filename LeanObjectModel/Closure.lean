@@ -415,8 +415,8 @@ words, required rather than assumed, so a capture past the word size
 cannot empty the entry states. `IsFun` asks `Cap` to hold of the
 closure's heap, and the release keeps it; that does not by itself give
 a state satisfying both `EntryOK` and `Cap` (a kept capture's shape can
-rule out every consistent heap), which `IsFun` asks for separately
-(`CodeSpec.Inhabited1`). -/
+rule out every consistent heap); `IsFun` asks for an entry state of the
+captures alone with their shapes (`CapturesInhabited`). -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat)
     (Cap : LeanHeap → Prop) : Prop :=
   (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
@@ -424,24 +424,15 @@ def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List 
     Cap V.heap → EntryOK F spec.globals (fixed ++ [aw]) V rd →
     spec.Pre (fixed ++ [aw]) V rd ∧ spec.Legal (fixed ++ [aw]) V rd ∧ spec.Progress (fixed ++ [aw]) V rd
 
-/-- The captures `fixed` of a closure in `H` leave the code entry states
-(decision 46 c): every argument `x` in the domain that has an entry
-state of its own (a call on its word alone, from some caller's frame)
-has one alongside the captures, whose objects have the shapes they have
-in `H`, so that a capture invariant local to them (`CapturesLocal`)
-holding of `H` holds there. A capture whose shape no consistent heap
-has (one `Obj.WF` rejects) leaves none. An argument with no entry state
-of its own (a function value no code spec represents, a pair of values
-no heap holds together) asks for none. -/
-def CodeSpec.Inhabited1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat) (H : LeanHeap) :
-    Prop :=
-  ∀ x : α, LeanRepr.Dom x →
-    (∃ (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame), LeanRepr.boxed V.heap x aw ∧
-      aw < addrSpace ∧ EntryOK F spec.globals [aw] V rd) →
-    ∃ (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame), LeanRepr.boxed V.heap x aw ∧
-      (∀ w ∈ fixed ++ [aw], w < addrSpace) ∧
-      (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧
-      EntryOK F spec.globals (fixed ++ [aw]) V rd
+/-- The captures `fixed` of a closure in `H` are realizable (decision
+46 c): some entry state of a call on them alone, from some caller's
+frame, has the objects they reach with the shapes they have in `H`, so
+that a capture invariant local to them (`CapturesLocal`) holding of `H`
+holds in a consistent state. A capture whose shape no consistent heap
+has (one `Obj.WF` rejects) has none. -/
+def CapturesInhabited (G : Nat → Prop) (fixed : List Nat) (H : LeanHeap) : Prop :=
+  ∃ (V : AllocView) (rd : ByteReader) (F : CallFrame),
+    (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧ EntryOK F G fixed V rd
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
 specs `S`: a closure missing exactly one argument, whose function
@@ -462,9 +453,10 @@ existing words, and a closure is never updated in place.
 so its content rests on there being one. `Cap` reads only shapes, so it
 could hold of the closure's heap and of no consistent one (a captured
 object whose shape `Obj.WF` rejects, say), leaving the code
-unconstrained. `CodeSpec.Inhabited1` (decision 46 c) excludes that: an
-argument with an entry state of its own has one alongside the actual
-captures, their shapes as in `H`, where `Cap` then holds. That state
+unconstrained. `CapturesInhabited` (decision 46 c) excludes that: the
+captures alone have an entry state with their shapes as in `H`, where
+`Cap` then holds. It does not ask that every argument fit beside them
+(a large capture can leave no room for a large argument). That state
 need not be the one an application reaches: `apply1_callPost` asks its
 caller for that one (`EntryOK` and `Cap`), which is not yet derived
 from `ApplyPre`. -/
@@ -473,7 +465,7 @@ def IsFun {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHe
   IsObjPtr w ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop,
     H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧
     hdr.tag = Layout.tagClosure ∧ S fn = some spec ∧ w ∉ fixed ∧ CapturesLocal fixed Cap ∧
-    Cap H ∧ spec.Accepts1 (α := α) fixed Cap ∧ spec.Inhabited1 (α := α) fixed H ∧
+    Cap H ∧ spec.Accepts1 (α := α) fixed Cap ∧ CapturesInhabited spec.globals fixed H ∧
     spec.Computes1 fixed Cap g
 
 /-- The representation of function values under the code specs `S`, as
@@ -524,20 +516,6 @@ def CodeSpec.Accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpe
     spec.Pre (fixed ++ [aw, bw]) V rd ∧ spec.Legal (fixed ++ [aw, bw]) V rd ∧
       spec.Progress (fixed ++ [aw, bw]) V rd
 
-/-- `CodeSpec.Inhabited1` for two arguments: every pair in the domain
-with an entry state of its own has one alongside the captures, their
-shapes as in `H`. -/
-def CodeSpec.Inhabited2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (fixed : List Nat)
-    (H : LeanHeap) : Prop :=
-  ∀ (x : α) (y : β), LeanRepr.Dom x → LeanRepr.Dom y →
-    (∃ (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame), LeanRepr.boxed V.heap x aw ∧
-      LeanRepr.boxed V.heap y bw ∧ aw < addrSpace ∧ bw < addrSpace ∧
-      EntryOK F spec.globals [aw, bw] V rd) →
-    ∃ (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame), LeanRepr.boxed V.heap x aw ∧
-      LeanRepr.boxed V.heap y bw ∧ (∀ w ∈ fixed ++ [aw, bw], w < addrSpace) ∧
-      (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧
-      EntryOK F spec.globals (fixed ++ [aw, bw]) V rd
-
 /-- The word `w` represents the Lean function `g : α → β → γ` under the
 code specs `S` as a closure missing exactly two arguments (as for
 `IsFun`: a spec that accepts every pair of arguments in the domain and
@@ -554,7 +532,7 @@ def IsFun2 {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] (S : Code
   IsObjPtr w ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop,
     H w = some (hdr, .closure fn (fixed.length + 2) fixed) ∧
     hdr.tag = Layout.tagClosure ∧ S fn = some spec ∧ w ∉ fixed ∧ CapturesLocal fixed Cap ∧
-    Cap H ∧ spec.Accepts2 (α := α) (β := β) fixed Cap ∧ spec.Inhabited2 (α := α) (β := β) fixed H ∧
+    Cap H ∧ spec.Accepts2 (α := α) (β := β) fixed Cap ∧ CapturesInhabited spec.globals fixed H ∧
     spec.Computes2 fixed Cap g
 
 /-! ## Facts -/
@@ -598,39 +576,25 @@ theorem CapturesLocal.shapes (fixed : List Nat) (H : LeanHeap) :
     (h1 a ⟨c, hc, ha⟩).trans
       (h12 a ⟨c, hc, Footprint.sameShape_mono (fun d hd => h1 d ⟨c, hc, hd⟩) ha⟩)
 
-/-- With no captures, `Inhabited1` holds: the argument's own entry state
-is one. -/
-theorem CodeSpec.inhabited1_nil {α : Type} [LeanRepr α] (spec : CodeSpec) (H : LeanHeap) :
-    spec.Inhabited1 (α := α) [] H := fun _ _ ⟨aw, V, rd, F, hb, hw, he⟩ =>
-  ⟨aw, V, rd, F, hb, fun w hw' => by simp only [List.nil_append, List.mem_singleton] at hw'; exact hw' ▸ hw,
-    fun _ ⟨_, hc, _⟩ => absurd hc List.not_mem_nil, he⟩
+/-- An entry state with no arguments: the empty view. -/
+theorem entryOK_empty :
+    EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [] (.ofHeap .empty) (fun _ => none) :=
+  entryOK_of (AllocView.wf_empty _) ⟨[], ⟨List.nodup_nil, fun _ h => by simp [AllocView.ofHeap,
+      LeanHeap.empty] at h⟩, fun _ _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h⟩
+    (fun _ h => absurd h List.not_mem_nil) (fun _ h => by simp at h)
+    (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun _ _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h)
 
-/-- With no captures, `Inhabited2` holds. -/
-theorem CodeSpec.inhabited2_nil {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (H : LeanHeap) :
-    spec.Inhabited2 (α := α) (β := β) [] H := fun _ _ _ _ ⟨aw, bw, V, rd, F, ha, hb, haw, hbw, he⟩ =>
-  ⟨aw, bw, V, rd, F, ha, hb, fun w hw' => by
-    simp only [List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hw'
-    rcases hw' with rfl | rfl
-    · exact haw
-    · exact hbw, fun _ ⟨_, hc, _⟩ => absurd hc List.not_mem_nil, he⟩
+/-- With no captures, `CapturesInhabited` holds: the empty view. -/
+theorem capturesInhabited_nil (H : LeanHeap) : CapturesInhabited (fun _ => False) [] H :=
+  ⟨_, _, _, fun _ ⟨_, hc, _⟩ => absurd hc List.not_mem_nil, entryOK_empty⟩
 
-/-- `Inhabited1` reads only the shapes of what the captures reach. -/
-theorem CodeSpec.Inhabited1.frame {α : Type} [LeanRepr α] {spec : CodeSpec} {fixed : List Nat}
-    {H H' : LeanHeap} (hag : ∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H H' a)
-    (h : spec.Inhabited1 (α := α) fixed H) : spec.Inhabited1 (α := α) fixed H' := fun x hx he => by
-  obtain ⟨aw, V, rd, F, hb, hw, hsh, hent⟩ := h x hx he
-  refine ⟨aw, V, rd, F, hb, hw, fun a ha => ?_, hent⟩
-  obtain ⟨c, hc, ha⟩ := ha
-  have ha' := Footprint.of_sameShape (fun d hd => hag d ⟨c, hc, hd⟩) ha
-  exact (hag a ⟨c, hc, ha'⟩).symm.trans (hsh a ⟨c, hc, ha'⟩)
-
-/-- `Inhabited2` reads only the shapes of what the captures reach. -/
-theorem CodeSpec.Inhabited2.frame {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
-    {fixed : List Nat} {H H' : LeanHeap} (hag : ∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H H' a)
-    (h : spec.Inhabited2 (α := α) (β := β) fixed H) : spec.Inhabited2 (α := α) (β := β) fixed H' :=
-  fun x y hx hy he => by
-  obtain ⟨aw, bw, V, rd, F, hax, hby, hw, hsh, hent⟩ := h x y hx hy he
-  refine ⟨aw, bw, V, rd, F, hax, hby, hw, fun a ha => ?_, hent⟩
+/-- `CapturesInhabited` reads only the shapes of what the captures reach. -/
+theorem CapturesInhabited.frame {G : Nat → Prop} {fixed : List Nat} {H H' : LeanHeap}
+    (hag : ∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H H' a)
+    (h : CapturesInhabited G fixed H) : CapturesInhabited G fixed H' := by
+  obtain ⟨V, rd, F, hsh, hent⟩ := h
+  refine ⟨V, rd, F, fun a ha => ?_, hent⟩
   obtain ⟨c, hc, ha⟩ := ha
   have ha' := Footprint.of_sameShape (fun d hd => hag d ⟨c, hc, hd⟩) ha
   exact (hag a ⟨c, hc, ha'⟩).symm.trans (hsh a ⟨c, hc, ha'⟩)

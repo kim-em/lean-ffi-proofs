@@ -77,7 +77,7 @@ with a spec that accepts every argument and returns, and no captures
 (the capture invariant `True`). -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl, rfl,
-    by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, CodeSpec.inhabited1_nil _ _, ?_⟩
+    by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, capturesInhabited_nil _, ?_⟩
   intro x aw V rd r V' rd' _ hx _ hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -134,7 +134,7 @@ theorem snd_isFun2 :
     @IsFun2 (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, rfl, rfl, rfl,
     by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ => ?_⟩,
-    @CodeSpec.inhabited2_nil (PLift True) Nat (LeanRepr.erased _) _ _ _, ?_⟩
+    capturesInhabited_nil _, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
     have hax : aw = box 0 := hax
     subst hax
@@ -346,7 +346,7 @@ free, and runs out of memory only where none is. -/
 example : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ aw V rd _ _ hax _ _ _ => ?_⟩,
-    CodeSpec.inhabited1_nil _ _, ?_⟩
+    capturesInhabited_nil _, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     refine ⟨trivial, fun out hpost => ?_, ?_⟩
@@ -388,33 +388,14 @@ empty string at 0x40. -/
 def constHeap : LeanHeap :=
   LeanHeap.ofList [(0x40, strObj 1), (0x80, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40]))]
 
-/-- An entry state of that code: the captured string, exclusive, and
-`lean_box(0)`, the call holding the string's one reference. -/
-theorem entry_const : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x40, box 0] (strView 1)
-    (readerOf [(0x40, strObj 1)]) :=
-  entryOK_of (strView_wf 1 (.inr (.inl rfl)))
-    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := [(0x40, strObj 1)]) (by decide))
-      (by decide))
-    (fun a ha hs => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-      rcases ha with rfl | rfl
-      · simp [strView, LeanHeap.Live, LeanHeap.ofList]
-      · exact absurd (box_isScalar 0) hs)
-    (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h) (strView_storage 1 _)
-
-/-- The capture leaves the code entry states (decision 46 c): the
-string, with the shape it has in `constHeap`, and `lean_box(0)`. -/
-theorem const_inhabited : constSpec.Inhabited1 (α := Unit) [0x40] constHeap := fun _ _ _ =>
-  ⟨box 0, strView 1, _, _, rfl, fun w hw => by
-      simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hw
-      rcases hw with rfl | rfl
-      · unfold addrSpace; decide
-      · unfold box addrSpace; decide,
-    fun a ⟨c, hc, ha⟩ => by
+/-- The capture is realizable (decision 46 c): the string alone, with the
+shape it has in `constHeap` (`entry_id`). -/
+theorem const_inhabited : CapturesInhabited (fun _ => False) [0x40] constHeap :=
+  ⟨strView 1, _, _, fun a ⟨c, hc, ha⟩ => by
       simp only [List.mem_singleton] at hc; subst hc
       have := Footprint.eq_of_leaf (o := strObj 1) rfl (by simp [strObj, ObjBody.refs, ObjBody.fields]) ha
       subst this; rfl,
-    entry_const⟩
+    entry_id⟩
 
 /-- The capture invariant: the capture represents `""`. -/
 def constCap : LeanHeap → Prop := fun H => LeanRepr.boxed H "" 0x40
