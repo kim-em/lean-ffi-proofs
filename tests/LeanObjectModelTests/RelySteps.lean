@@ -2148,7 +2148,9 @@ source, one the call does not see. Then the slot is overwritten
 (`SlotAct.store`), and the entry goes with it. A reuse of `y` at another
 constructor of the same shape retags it (`SlotAct.layout`). Each step is
 an `OtherStep` from a state of the discipline, so the discipline holds
-throughout and the intermediate state really has a stale source. An
+throughout and the intermediate state really has a stale source. In the
+runtime the child is dropped between the two, and a second run stores
+over the dangling word left by that drop (`storeDangling`). An
 array swap (`lean_array_uswap`) is a `copy` and then a `store`. A store
 over an edge whose `stale` entry is missing is not a `SlotAct`
 (`SlotAct.balance`). -/
@@ -2220,63 +2222,78 @@ theorem heap_off {H : LeanHeap} {o : Obj} {x : Nat} (hH : H = V₀.heap.set 0x10
   subst hH; show (if x = 0x100 then _ else _) = _
   exact ite_eq_right_iff.mpr fun h => absurd h hx
 
-/-- The objects of a heap that is `V₀`'s off `y`, multi-threaded or
-held by the caller: the box alone. -/
-theorem box_only {H : LeanHeap} {o : Obj} {r : Nat} (hH : H = V₀.heap.set 0x100 o)
-    (ho : 0 < o.1.rc) (h : (∃ o₁, H r = some o₁ ∧ isUnshared o₁.1.rc = false) ∨ 0 < hf r) :
-    r = 0x40 := by
+/-- The heaps of the runs: the box, `z` or nothing at `0x80` (before
+and after its drop), and `y` single-threaded. -/
+structure Shape (H : LeanHeap) : Prop where
+  at40 : H 0x40 = some (box (-1))
+  at80 : H 0x80 = none ∨ H 0x80 = some Z
+  at100 : ∃ o, H 0x100 = some o ∧ 0 < o.1.rc
+  off : ∀ x, x ≠ 0x40 → x ≠ 0x80 → x ≠ 0x100 → H x = none
+
+theorem Shape.set {H : LeanHeap} {o : Obj} (h : Shape H) (ho : 0 < o.1.rc) :
+    Shape (H.set 0x100 o) where
+  at40 := by simp [LeanHeap.set, h.at40]
+  at80 := by simp only [LeanHeap.set]; exact h.at80
+  at100 := ⟨o, by simp [LeanHeap.set], ho⟩
+  off x h1 h2 h3 := by simp only [LeanHeap.set, h3, ↓reduceIte]; exact h.off x h1 h2 h3
+
+theorem shape₀ : Shape V₀.heap where
+  at40 := rfl
+  at80 := .inr rfl
+  at100 := ⟨Y, rfl, by decide⟩
+  off x h1 h2 h3 := by
+    simp [V₀, l, LeanHeap.ofList, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2,
+      beq_false_of_ne h3]
+
+/-- The objects of such a heap that are multi-threaded or the caller
+holds: the box alone. -/
+theorem box_only {H : LeanHeap} {r : Nat} (hS : Shape H)
+    (h : (∃ o₁, H r = some o₁ ∧ isUnshared o₁.1.rc = false) ∨ 0 < hf r) : r = 0x40 := by
   by_cases e₁ : r = 0x40
   · exact e₁
-  rcases h with ⟨o₁, h, hu⟩ | h
-  · by_cases e₂ : r = 0x100
-    · subst e₂ hH; simp only [LeanHeap.set, ↓reduceIte, Option.some.injEq] at h; subst h
-      simp [isUnshared] at hu; omega
-    · rw [heap_off hH e₂] at h
-      by_cases e₃ : r = 0x80
-      · subst e₃; cases h; exact absurd hu (by decide)
-      · simp [V₀, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e₁, beq_false_of_ne e₂,
-          beq_false_of_ne e₃] at h
+  rcases h with ⟨o₁, h₁, hu⟩ | h
+  · by_cases e₂ : r = 0x80
+    · subst e₂
+      rcases hS.at80 with h0 | h0 <;> rw [h0] at h₁ <;> cases h₁
+      exact absurd hu (by decide)
+    · by_cases e₃ : r = 0x100
+      · subst e₃
+        obtain ⟨o, h0, ho⟩ := hS.at100
+        rw [h0] at h₁; cases h₁; simp [isUnshared] at hu; omega
+      · rw [hS.off r e₁ e₂ e₃] at h₁; cases h₁
   · rw [hf_eq] at h; simp [e₁] at h
 
 /-- The box has no fields. -/
-theorem box_refs {H : LeanHeap} {o o₁ : Obj} {x : Nat} (hH : H = V₀.heap.set 0x100 o)
+theorem box_refs {H : LeanHeap} {o₁ : Obj} {x : Nat} (hS : Shape H)
     (h : H 0x40 = some o₁) : o₁.2.refs.count x = 0 := by
-  rw [heap_off hH (by decide)] at h; cases h; simp [box, ObjBody.refs, ObjBody.fields]
+  rw [hS.at40] at h; cases h; simp [box, ObjBody.refs, ObjBody.fields]
 
-/-- What the call may see, in each state of the run: the box alone. -/
-theorem visible_only {s : RunState} {o : Obj} (hH : s.g.V.heap = V₀.heap.set 0x100 o)
-    (ho : 0 < o.1.rc) (hm : s.mine = fun _ => 0) {x : Nat} (h : Visible hf s x) : x = 0x40 := by
+/-- What the call may see, in each state of the runs: the box alone. -/
+theorem visible_only {s : RunState} (hS : Shape s.g.V.heap) (hm : s.mine = fun _ => 0) {x : Nat}
+    (h : Visible hf s x) : x = 0x40 := by
   induction h with
   | @root r hr =>
     rw [hm] at hr
     rcases hr with hr | ⟨⟨o₁, h₁, hu⟩, -⟩
-    · exact box_only hH ho (.inr (by simpa using hr))
-    · exact box_only hH ho (.inl ⟨o₁, h₁, hu⟩)
-  | edge _ h₁ hlt _ ih => subst ih; rw [box_refs hH h₁] at hlt; omega
+    · exact box_only hS (.inr (by simpa using hr))
+    · exact box_only hS (.inl ⟨o₁, h₁, hu⟩)
+  | edge _ h₁ hlt _ ih => subst ih; rw [box_refs hS h₁] at hlt; omega
 
-/-- What the caller retains, in each state of the run: the box alone. -/
-theorem retained_only {g : GState} {o : Obj} (hH : g.V.heap = V₀.heap.set 0x100 o)
-    (ho : 0 < o.1.rc) {x : Nat} (h : Retained hf g x) : x = 0x40 := by
+/-- What the caller retains, in each state of the runs: the box alone. -/
+theorem retained_only {g : GState} (hS : Shape g.V.heap) {x : Nat} (h : Retained hf g x) :
+    x = 0x40 := by
   induction h with
-  | @root r hr => exact box_only hH ho (.inr hr)
-  | edge _ h₁ hlt _ ih => subst ih; rw [box_refs hH h₁] at hlt; omega
+  | @root r hr => exact box_only hS (.inr hr)
+  | edge _ h₁ hlt _ ih => subst ih; rw [box_refs hS h₁] at hlt; omega
+
+theorem shape₁ : Shape s₁.g.V.heap := shape₀.set (o := Y) (by decide)
+
+theorem shape₂ : Shape s₂.g.V.heap := shape₁.set (o := Y₂) (by decide)
 
 theorem V₀_set : V₀.heap = V₀.heap.set 0x100 Y := funext fun x => by
   by_cases e : x = 0x100
   · subst e; rfl
   · exact (heap_off rfl e).symm
-
-theorem V₂_heap : V₂.heap = V₀.heap.set 0x100 Y₂ := funext fun x => by
-  show (if x = 0x100 then _ else _) = (if x = 0x100 then _ else _)
-  split
-  · rfl
-  · exact heap_off rfl ‹_›
-
-theorem V₃_heap : V₃.heap = V₀.heap.set 0x100 Y₃ := funext fun x => by
-  show (if x = 0x100 then _ else _) = (if x = 0x100 then _ else _)
-  split
-  · rfl
-  · exact V₂_heap ▸ heap_off rfl ‹_›
 
 theorem discipline₀ : Discipline Q hf s₀ where
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
@@ -2304,7 +2321,7 @@ theorem giveUp : OtherStep A Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
   have hY : s₀.g.V.heap 0x100 = some Y := rfl
   have hsame : ∀ x, s₁.g.V.heap x = s₀.g.V.heap x := fun x => congrFun V₀_set.symm x
   refine ⟨.slot (y := 0x100) hY (.giveUp (by decide)) (by decide) (by decide)
-      (fun h => absurd (retained_only V₀_set (by decide) h) (by decide))
+      (fun h => absurd (retained_only shape₀ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl
       (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -2322,14 +2339,14 @@ theorem giveUp : OtherStep A Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
   · obtain rfl := stale_at (L := []) (L' := [.stale 0x100 0x80])
       (fun y' z' e => by simp [Ne.symm e]) hne
     exact ⟨.root (.inl (by decide)),
-      fun h => absurd (visible_only (o := Y) V₀_set (by decide) rfl h) (by decide)⟩
+      fun h => absurd (visible_only shape₀ rfl h) (by decide)⟩
 
 theorem discipline₁ : Discipline Q hf s₁ := (giveUp.discipline discipline₀).2.1
 
 /-- Between the give-up and the store, `y` is a stale source the call
 does not see, and the thread holds the reference to `z`. -/
 example : s₁.g.L.count (.stale 0x100 0x80) = 1 ∧ ¬ Visible hf s₁ 0x100 ∧ s₁.g.held 0x80 = 1 :=
-  ⟨by decide, fun h => absurd (visible_only (o := Y) rfl (by decide) rfl h)
+  ⟨by decide, fun h => absurd (visible_only shape₁ rfl h)
     (by decide), by decide⟩
 
 /-- The store of `lean_box(0)` over the given-up slot: the `stale` entry
@@ -2343,7 +2360,7 @@ theorem store : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
     SlotAct.store (y := 0x100) (o := Y) (L := s₁.g.L) (u := 0x80) (v := 1)
       (b' := .ctor ([0x80].set 0 1) []) (.ctor (i := 0) rfl) fun _ => List.mem_cons_self
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
-      (by decide) (by decide) (fun h => absurd (retained_only (o := Y) rfl (by decide) h) (by decide))
+      (by decide) (by decide) (fun h => absurd (retained_only shape₁ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -2367,7 +2384,7 @@ theorem store : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
   · obtain rfl := stale_at (L := [.stale 0x100 0x80]) (L' := [])
       (fun y' z' e => by simp [Ne.symm e]) hne
     exact ⟨.root (.inl (by decide)),
-      fun h => absurd (visible_only (o := Y) rfl (by decide) rfl h)
+      fun h => absurd (visible_only shape₁ rfl h)
         (by decide)⟩
 
 theorem discipline₂ : Discipline Q hf s₂ := (store.discipline discipline₁).2.1
@@ -2381,7 +2398,7 @@ theorem retag : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
     show (if x = 0x100 then _ else _) = _
     exact ite_eq_right_iff.mpr fun h => absurd h e
   refine ⟨.slot (y := 0x100) (o' := Y₃) hY (.layout rfl (by decide) rfl) (by decide) (by decide)
-      (fun h => absurd (retained_only (o := Y₂) V₂_heap (by decide) h) (by decide))
+      (fun h => absurd (retained_only shape₂ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -2408,6 +2425,94 @@ reference left, and the thread holds the reference to `z`, ready to
 drop it. -/
 example : Discipline Q hf s₃ ∧ s₃.g.V.heap 0x100 = some Y₃ ∧ Y₃.1.tag = 1 ∧ s₃.g.held 0x80 = 1 :=
   ⟨(retag.discipline discipline₂).2.1, rfl, rfl, by decide⟩
+
+/-! `lean_ctor_release` drops the child between the give-up and the store:
+`z`, at count 1, is freed by the thread's reference (a freeing drop, a
+`Prim`, as in `RelyAccess.lean`'s `NestedDrop`). The state after it,
+`t₄`, has the `stale` word dangling: `y`'s slot still points at the freed
+`z`. It is in the discipline, and the store completing the release is an
+`OtherStep` from it. -/
+
+def l₄ : List (Nat × Obj) := [(0x40, box (-1)), (0x100, Y)]
+
+def V₄ : AllocView := ⟨.ofList l₄, [], [(0x40, 16), (0x100, 16)]⟩
+
+def t₄ : RunState := ⟨⟨V₄, fun _ => none, heldOf hl, [.stale 0x100 0x80], [], [], [], []⟩, fun _ => 0,
+  fun _ => False, fun _ => False⟩
+
+def V₅ : AllocView := { V₄ with heap := V₄.heap.set 0x100 Y₂ }
+
+def held₅ : Nat → Nat := fun q => heldOf hl q + (fun _ => 0) q - (fun _ => 0) q
+
+def t₅ : RunState := ⟨⟨V₅, fun _ => none, held₅, [], [], [], [], []⟩, fun _ => 0,
+  fun _ => False, fun _ => False⟩
+
+theorem shape₄ : Shape t₄.g.V.heap where
+  at40 := rfl
+  at80 := .inl rfl
+  at100 := ⟨Y, rfl, by decide⟩
+  off x h1 _ h3 := by
+    simp [t₄, V₄, l₄, LeanHeap.ofList, List.lookup, beq_false_of_ne h1, beq_false_of_ne h3]
+
+theorem discipline₄ : Discipline Q hf t₄ where
+  inv := ⟨globalCount_of_check (l := l₄) (hl := hl) (by decide), fun _ h => by cases h⟩
+  held_ge q := by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
+  committed q hq _ := by subst hq; decide
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by
+    simp [t₄] at h
+  undercount _ _ _ _ _ h := by simp [t₄] at h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource y x h := by
+    have := List.count_pos_iff.mp h
+    simp only [t₄, List.mem_singleton, InFlight.stale.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    exact .inr fun hv => absurd (visible_only shape₄ rfl hv) (by decide)
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+
+/-- The store of `lean_box(0)` over the dangling word. -/
+theorem storeDangling : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := by
+  have hY : t₄.g.V.heap 0x100 = some Y := rfl
+  have hoff : ∀ x, x ≠ 0x100 → t₅.g.V.heap x = t₄.g.V.heap x := fun x e => by
+    show (if x = 0x100 then _ else _) = _
+    exact ite_eq_right_iff.mpr fun h => absurd h e
+  have hA : SlotAct 0x100 Y t₄.g.L Y₂ t₅.g.L (fun _ => 0) (fun _ => 0) :=
+    SlotAct.store (y := 0x100) (o := Y) (L := t₄.g.L) (u := 0x80) (v := 1)
+      (b' := .ctor ([0x80].set 0 1) []) (.ctor (i := 0) rfl) fun _ => List.mem_cons_self
+  refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
+      (by decide) (by decide) (fun h => absurd (retained_only shape₄ h) (by decide))
+      (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl),
+    fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
+    rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_⟩
+  · show 0 + 0 + hf q ≤ heldOf hl q
+    have := hf_le q; omega
+  · subst hq; decide
+  · rcases hx with hx | hx
+    · obtain rfl : x = 0x100 := Classical.byContradiction fun e => hx (hoff x e)
+      exact .inr (.inl (.root (.inl (by decide))))
+    · exact absurd hx (Nat.lt_irrefl 0)
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [Y₂, ObjBody.refs, ObjBody.fields, IsScalar] at hy
+    · rw [hoff x e] at hx; rw [hx] at hy; exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := Classical.byContradiction fun e => hx (hoff x e)
+    decide
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [Y₂, ObjBody.refs, ObjBody.fields, IsScalar] at hlt
+    · rw [hoff x e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+  · obtain rfl := stale_at (L := [.stale 0x100 0x80]) (L' := [])
+      (fun y' z' e => by simp [Ne.symm e]) hne
+    exact ⟨.root (.inl (by decide)), fun h => absurd (visible_only shape₄ rfl h) (by decide)⟩
+
+/-- After the release, `y` holds `lean_box(0)`, `z` is gone, and the
+discipline holds. -/
+example : Discipline Q hf t₅ ∧ t₅.g.V.heap 0x100 = some Y₂ ∧ t₅.g.V.heap 0x80 = none ∧
+    t₅.g.L = [] :=
+  ⟨(storeDangling.discipline discipline₄).2.1, rfl, rfl, rfl⟩
 
 /-- No slot action takes `y`'s edge to `z` out of the object without the
 thread taking `z`'s reference: the edge's reference cannot vanish. -/

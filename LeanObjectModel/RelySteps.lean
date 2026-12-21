@@ -2028,8 +2028,10 @@ inductive SlotStore : ObjBody → Nat → Nat → ObjBody → Prop
 /-- **The count guard of another thread's slot operations on `o`**
 (trusted: docs/TRUST.md): what the runtime asks before it writes a slot
 in place. A constructor cell is exclusive (`lean_is_exclusive`, count 1:
-`lean_ctor_release` and a reset cell's drops and reuse follow a
-successful reset), as is an array (`lean_array_uset` and
+the compiler emits `lean_ctor_release` and a reset cell's drops and
+reuse only after a successful reset; a direct call of
+`lean_ctor_release` on a shared constructor, which the helper does not
+check, is outside the model), as is an array (`lean_array_uset` and
 `lean_array_uswap` after `lean_ensure_exclusive_array`); a ref is
 single-threaded at a positive count (`lean_st_ref_put`'s path when
 `ref_maybe_mt` fails: a negative or persistent count takes the atomic
@@ -2084,7 +2086,10 @@ in a reset cell until its reuse:
 The actions are not tied to one another, an over-approximation of the
 runtime's sequences: a swap's second store may complete at any slot
 holding the copied word, and a store over a given-up edge need not
-follow that edge's own give-up. -/
+follow that edge's own give-up. Their byte frame is the object's whole
+storage (`EnvStep.slot`), not the one word stored: an action may also
+change bytes the object's encoding does not fix, such as an array's
+unused capacity. -/
 inductive SlotAct (y : Nat) (o : Obj) (L : List InFlight) :
     Obj → List InFlight → (Nat → Nat) → (Nat → Nat) → Prop
   | giveUp {z : Nat} : L.count (.stale y z) < o.2.refs.count z →
@@ -4239,11 +4244,12 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   references, and its owning ancestors, are other threads'. The runtime
   writes a `stale` edge only in the middle of an operation on its
   source: by the thread that deletes it (`lean_del_core`, the source on
-  the worklist), or by the one thread holding it, at any count, between
-  a slot's drop and its store (`lean_ctor_release`, `lean_array_uset`,
-  `lean_array_uswap`'s middle state, `lean_st_ref_put`'s single-threaded
-  path, which drops the old value before it stores the new one, a
-  stuck-single-threaded ref included, `lean_copy_expand_array`'s
+  the worklist), or by the one thread holding it, between a slot's
+  drop and its store (`lean_ctor_release` after a successful reset,
+  `lean_array_uset`, `lean_array_uswap`'s middle state, on an exclusive
+  object; `lean_st_ref_put`'s single-threaded path, at a positive count,
+  which drops the old value before it stores the new one: a stuck ref
+  takes the atomic path, `ref_maybe_mt`; `lean_copy_expand_array`'s
   exclusive path between the copy and the source's free), and by the
   compiled code's reset/reuse, whose reset cell keeps the dropped fields
   as `stale` slots until it is reused or freed, across calls. Such a
@@ -4263,9 +4269,11 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   what the call rules read, from the call's and the caller's references
   and the persistent objects off the deletion list, is what the call
   reaches through owning edges, none of it a `stale` source
-  (`CallState.Reads.callAccessible_of_discipline`). Only a deletion
-  step adds a `stale` entry, from an object being deleted
-  (`LedgerStepD.stale`; a free removes its object's), an object leaves
+  (`CallState.Reads.callAccessible_of_discipline`). A deletion step
+  adds a `stale` entry only from an object being deleted
+  (`LedgerStepD.stale`; a free removes its object's), a holder's slot
+  operation changes them only on a source the other threads reach and
+  the call does not see (`OtherStep.staleRule`), an object leaves
   the deletion list only when freed (`DelStep.D_back`), and no step
   makes an old object visible that was not (`OwnStep.visible_back`, `OtherStep.visible_back`): no
   primitive shares an object (`Prim.noNewShared`), and a copy's fresh
@@ -4278,9 +4286,10 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   visible to what was not (`OtherStep`). So a source keeps its status
   (`Discipline.staleSource_step`). While a call runs, the holders'
   remaining steps on their sources progress: a slot's give-up, store
-  and copy, and a reuse's retag and scalar stores, as exact slot
-  operations on an unshared source off the deletion list, neither of
-  `Q` nor retained (`EnvStep.slot`, `SlotAct`), whose `stale` entries
+  and copy, and a reuse's retag and scalar stores, as slot operations
+  on a source off the deletion list, neither of `Q` nor retained, under
+  the runtime's count guard (`EnvStep.slot`, `SlotAct`,
+  `Obj.SlotGuard`), whose `stale` entries
   change only on a source the other threads reach and the call does not
   see (`OtherStep.staleRule`); and a source's free, a `Prim`. The
   deletions already running do too (`EnvStep.del`). A marking is one

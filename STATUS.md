@@ -951,7 +951,10 @@ and its exit are on main.
     list, neither of `Q` nor retained, the give-up of an owning edge to
     the thread, its slot kept as a `stale` entry, the store over a
     slot, the copy of `lean_array_uswap`'s first store, and a reuse's
-    retag and scalar stores, covering `lean_ctor_release`,
+    retag and scalar stores, under the runtime's count guard for an
+    in-place write (`Obj.SlotGuard`), covering `lean_ctor_release` after
+    a successful reset (the compiler's only use; a direct call on a
+    shared constructor is excluded),
     `lean_array_uset`, `lean_array_uswap`, `lean_st_ref_put`'s
     single-threaded path and a reset cell's reuse; its invariant
     derived, `SlotAct.globalCount`, writing only its object's storage),
