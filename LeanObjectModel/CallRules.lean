@@ -405,6 +405,12 @@ lengthens it (`CallStep.grant_alloc`). -/
 def CallState.grant (s t : CallState) : List (Nat × Nat) :=
   if t.raw.length = s.raw.length + 1 ∧ t.raw.tail = s.raw then t.raw.take 1 else []
 
+/-- The reservation made in the step from `s` to `t`, if it is a
+`reserve` (`resv` gains one block at its head): the reserved block's
+address, the allocator's answer to that zero-size request. -/
+def CallState.reservation (s t : CallState) : List Nat :=
+  if t.resv.length = s.resv.length + 1 ∧ t.resv.tail = s.resv then (t.resv.take 1).map (·.1) else []
+
 /-- The blocks granted along the states `tr` from `s`, in order. -/
 def CallState.grants : CallState → List CallState → List (Nat × Nat)
   | _, [] => []

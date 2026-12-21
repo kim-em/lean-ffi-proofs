@@ -24,7 +24,7 @@ through the call, the result applied to the rest), at every depth.
 
 The premise on the callees is `CodeSpecs.Legal E S`: each spec in `S` is
 legal under `E` at every entry state in its domain. The premise on the
-environment is that it grants packable blocks (`Packable`, the
+environment is that it grants packable fresh blocks (`Packable`, the
 runtime's worklist bound, which a published object's address needs;
 implied in any profile with `top ≤ 2 ^ 48`, `RuntimeEnv.packable_of_le`).
 
@@ -40,16 +40,20 @@ namespace LeanObjectModel
 variable {A : AddrProfile}
 
 /-- Every code spec of `S` is legal under the environment `E` at every
-entry state in its domain: from any frame, a state satisfying the entry
+entry state in its domain: from any frame, on 64-bit argument words
+(the ABI's, as `CodeSpec.Accepts1` asks), a state satisfying the entry
 conditions (`EntryOK`) at which the spec's precondition holds. This is
 what a closure's code obeys (the closure-argument premise, PLAN.md), at
 the environment the adapter's allocator refines. -/
 def CodeSpecs.Legal (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
-  ∀ fn spec, S fn = some spec → ∀ (F : CallFrame) args V rd,
+  ∀ fn spec, S fn = some spec → ∀ (F : CallFrame) args V rd, (∀ w ∈ args, w < addrSpace) →
     EntryOK A F spec.globals args V rd → spec.Pre args V rd → spec.Legal E args V rd
 
-/-- An environment whose grants are packable: every block it hands out
-has a base the runtime's worklist can link (`Packable`). -/
+/-- An environment whose fresh grants are packable: every positive-size
+block `E.Fresh` hands out (`CallStep.alloc`'s, which a call may publish)
+has a base the runtime's worklist can link (`Packable`). Its free-only
+reservations (`E.Reserve`) are never published, and are not asked to
+be. -/
 def RuntimeEnv.Packable (E : RuntimeEnv A) : Prop :=
   ∀ p n, 0 < n → E.Fresh p n → LeanObjectModel.Packable p
 
@@ -295,15 +299,16 @@ theorem FixArgs.result_lt {E : RuntimeEnv A} {f r : Nat} {args : List Nat} {V V'
 through each arm of `apply.cpp` and at every depth of over-application,
 from an entry state on the closure and the arguments, is an entry state
 on the result, when every callee is legal under `E` (`CodeSpecs.Legal`)
-and `E` grants packable blocks. -/
+and `E` grants packable fresh blocks. -/
 theorem ApplyAux.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Legal E S)
     (hpk : E.Packable) :
     ∀ (fuel : Nat) {F : CallFrame} {f r : Nat} {args : List Nat} {V V' : AllocView}
       {rd rd' : ByteReader},
+      (∀ w ∈ args, w < addrSpace) →
       EntryOK A F (fun _ => False) (f :: args) V rd → ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
       EntryOK A F (fun _ => False) [r] V' rd' ∧ (r = f ∨ r < addrSpace)
-  | 0, _, _, _, _, _, _, _, _, _, h => h.elim
-  | fuel + 1, F, f, r, args, V, V', rd, rd', hI, h => by
+  | 0, _, _, _, _, _, _, _, _, _, _, h => h.elim
+  | fuel + 1, F, f, r, args, V, V', rd, rd', hargs, hI, h => by
     by_cases hp : IsScalar f
     · simp only [ApplyAux, hp, ite_true] at h
       obtain ⟨rfl, hd⟩ := h
@@ -315,12 +320,21 @@ theorem ApplyAux.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Lega
         simp [Ne.symm this]
     · simp only [ApplyAux, hp, ite_false] at h
       obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
+      have hfix : ∀ w ∈ fixed, w < addrSpace := fun w hw =>
+        (hI.wf.1.objAt ho).2.1.2.2.2.2.2.1 w (by simpa [ObjBody.fields] using hw)
+      have hfa : ∀ k, ∀ w ∈ fixed ++ args.take k, w < addrSpace := fun k w hw => by
+        rcases List.mem_append.mp hw with hw | hw
+        · exact hfix w hw
+        · exact hargs w (List.mem_of_mem_take hw)
       split at h
       · exact ⟨FixArgs.entryOK hpk hI hp h, .inr (FixArgs.result_lt h)⟩
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
         obtain ⟨hE₁, -⟩ := ReleaseClosure.entryOK hI hp ho hrel
         have := EntryOK.call (rest := []) (by simpa using hE₁)
-          (fun F' hE => hS fn spec hs F' _ _ _ hE hpre) (by simpa using hpost)
+          (fun F' hE => hS fn spec hs F' _ _ _ (fun w hw => by
+            rcases List.mem_append.mp hw with hw | hw
+            · exact hfix w hw
+            · exact hargs w hw) hE hpre) (by simpa using hpost)
         exact ⟨by simpa using this.1, .inr this.2⟩
       · rename_i rf _
         obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
@@ -329,10 +343,11 @@ theorem ApplyAux.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Lega
         have hsplit : fixed ++ args = (fixed ++ args.take (ar - fixed.length)) ++ args.drop (ar - fixed.length) := by
           rw [List.append_assoc, List.take_append_drop]
         have hL : ∀ F', EntryOK A F' spec.globals (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ →
-            spec.Legal E (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ := fun F' hE => hS fn spec hs F' _ _ _ hE hpre
+            spec.Legal E (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ := fun F' hE =>
+              hS fn spec hs F' _ _ _ (hfa _) hE hpre
         have hhf : 0 < argRefs (f :: args) f := argRefs_pos List.mem_cons_self hp
         suffices hE : EntryOK A F (fun _ => False) (g :: args.drop (ar - fixed.length)) V₃ rd₃ ∧ g < addrSpace by
-          have ih := ApplyAux.entryOK hS hpk fuel hE.1 happ
+          have ih := ApplyAux.entryOK hS hpk fuel (fun w hw => hargs w (List.mem_of_mem_drop hw)) hE.1 happ
           exact ⟨ih.1, .inr (ih.2.elim (fun e => e ▸ hE.2) id)⟩
         unfold OverCall at hcall
         unfold OverReturn at hret
@@ -392,20 +407,21 @@ theorem ApplyAux.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Lega
 
 /-- **`Apply` keeps the invariant**, and so the view's consistency at
 the profile (`AllocView.WF A`): every return of `lean_apply_n(f, args)`
-from an entry state on `f` and the arguments, with every callee legal
-under `E` and `E` granting packable blocks. -/
+from an entry state on `f` and the arguments, the arguments 64-bit
+words, with every callee legal under `E` and `E` granting packable fresh
+blocks. -/
 theorem Apply.entryOK {S : CodeSpecs} {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {f r : Nat}
     {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} (hS : CodeSpecs.Legal E S)
-    (hpk : E.Packable) (hI : EntryOK A F G (f :: args) V rd)
+    (hpk : E.Packable) (hargs : ∀ w ∈ args, w < addrSpace) (hI : EntryOK A F G (f :: args) V rd)
     (h : Apply S E f args V rd (.ok (r, V', rd'))) : EntryOK A F (fun _ => False) [r] V' rd' :=
-  (ApplyAux.entryOK hS hpk _ hI.no_globals h.2).1
+  (ApplyAux.entryOK hS hpk _ hargs hI.no_globals h.2).1
 
 /-- `Apply` keeps `AllocView.WF A`. -/
 theorem Apply.wf {S : CodeSpecs} {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {f r : Nat}
     {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} (hS : CodeSpecs.Legal E S)
-    (hpk : E.Packable) (hI : EntryOK A F G (f :: args) V rd)
+    (hpk : E.Packable) (hargs : ∀ w ∈ args, w < addrSpace) (hI : EntryOK A F G (f :: args) V rd)
     (h : Apply S E f args V rd (.ok (r, V', rd'))) : V'.WF A rd' :=
-  (Apply.entryOK hS hpk hI h).wf
+  (Apply.entryOK hS hpk hargs hI h).wf
 
 /-! ## Forcing a thunk -/
 
@@ -598,7 +614,7 @@ single-threaded path on an unforced thunk `t`, from an entry state of a
 call holding no tokens (the thunk is borrowed, held by the frame or
 reached from it), whose reach is in a drop's domain, ends in an entry
 state of the same kind, when every callee is legal under `E` and `E`
-grants packable blocks: the thunk's closure slot passes its reference to
+grants packable fresh blocks: the thunk's closure slot passes its reference to
 the application (`CallInv.replaceBody`), the application keeps the
 invariant (`ApplyAux.entryOK`), and its result's reference passes to the
 thunk's value slot. The value's reach is in a drop's domain too. -/
@@ -636,7 +652,8 @@ theorem ThunkForce.entryOK {S : CodeSpecs} {E : RuntimeEnv A} (hS : CodeSpecs.Le
       · simp [argRefs, ObjBody.refs, hq, Ne.symm hqc, Ne.symm hqb]
         exact List.count_eq_zero.mpr fun hm => hqc (List.mem_singleton.mp (List.mem_filter.mp hm).1)
   -- the application
-  have hA := ApplyAux.entryOK hS hpk _ hE₁.no_globals happ.2
+  have hA := ApplyAux.entryOK hS hpk _ (fun w hw => by
+    simp only [List.mem_singleton] at hw; subst hw; unfold box addrSpace; omega) hE₁.no_globals happ.2
   have hrA : r < addrSpace := hA.2.elim (fun e => e ▸ hcA) id
   have hI₂ : CallInv A F (fun _ => False) ⟨V₂, rd₂, argRefs [r], [], []⟩ := hA.1
   have hheld : ¬ IsScalar r → 0 < argRefs [r] r := fun hns => by simp [argRefs, hns]

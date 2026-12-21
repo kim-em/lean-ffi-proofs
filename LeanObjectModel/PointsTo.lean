@@ -219,12 +219,12 @@ theorem ValueAt.byteArray_addr (h : p ⇝[A; view] b) :
   let ⟨_, hV, hb⟩ := h; (IsByteArray.footprintView hV .self hb).1
 
 /-- `m_size` is the number of bytes. -/
-theorem ValueAt.byteArray_size (h : p ⇝[A; view] b) :
+@[simp] theorem ValueAt.byteArray_size (h : p ⇝[A; view] b) :
     WordAt view (p + Layout.offSize) b.size :=
   let ⟨_, hV, hb⟩ := h; (IsByteArray.footprintView hV .self hb).2.1
 
 /-- The data, as bytes. -/
-theorem ValueAt.byteArray_bytes (h : p ⇝[A; view] b) :
+@[simp] theorem ValueAt.byteArray_bytes (h : p ⇝[A; view] b) :
     BytesAt view (p + Layout.sarrayDataOff) b.data.toList :=
   let ⟨_, hV, hb⟩ := h; (IsByteArray.footprintView hV .self hb).2.2
 
@@ -273,12 +273,12 @@ theorem ValueAt.string_size (h : p ⇝[A; view] s) :
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).2.1
 
 /-- `ValueAt.string_size` in simp normal form. -/
-theorem ValueAt.string_utf8ByteSize (h : p ⇝[A; view] s) :
+@[simp] theorem ValueAt.string_utf8ByteSize (h : p ⇝[A; view] s) :
     WordAt view (p + Layout.offSize) (s.utf8ByteSize + 1) := by
   simpa using h.string_size
 
 /-- `m_length` is the number of characters. -/
-theorem ValueAt.string_length (h : p ⇝[A; view] s) :
+@[simp] theorem ValueAt.string_length (h : p ⇝[A; view] s) :
     WordAt view (p + Layout.offLength) s.length :=
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).2.2.1
 
@@ -289,7 +289,7 @@ theorem ValueAt.string_bytes (h : p ⇝[A; view] s) :
   let ⟨_, hV, hb⟩ := h; (IsString.footprintView hV .self hb).2.2.2
 
 /-- `ValueAt.string_bytes` in simp normal form. -/
-theorem ValueAt.string_toByteArray (h : p ⇝[A; view] s) :
+@[simp] theorem ValueAt.string_toByteArray (h : p ⇝[A; view] s) :
     BytesAt view (p + Layout.stringDataOff) s.toByteArray.data.toList := by
   simpa using h.string_bytes
 
@@ -336,7 +336,7 @@ theorem ValueAt.floatArray_addr (h : p ⇝[A; view] a) :
   let ⟨_, _, _, hok, _⟩ := h.floatArray_words; hok
 
 /-- `m_size` is the number of elements. -/
-theorem ValueAt.floatArray_size (h : p ⇝[A; view] a) :
+@[simp] theorem ValueAt.floatArray_size (h : p ⇝[A; view] a) :
     WordAt view (p + Layout.offSize) a.data.size :=
   let ⟨_, _, _, _, hsz, _⟩ := h.floatArray_words; hsz
 
@@ -392,7 +392,7 @@ theorem ValueAt.array_addr (h : p ⇝[A; view] xs) :
   let ⟨_, _, hok, _⟩ := h.array_words; hok
 
 /-- `m_size` is the number of elements. -/
-theorem ValueAt.array_size (h : p ⇝[A; view] xs) :
+@[simp] theorem ValueAt.array_size (h : p ⇝[A; view] xs) :
     WordAt view (p + Layout.offSize) xs.size :=
   let ⟨_, _, _, hsz, _⟩ := h.array_words; hsz
 
@@ -457,7 +457,7 @@ theorem ValueAt.uint64_addr (h : p ⇝[A; view] x) : ObjAddrOK A p 16 :=
   (h.box_word fun _ h => h).1
 
 /-- The payload at `p + 8` is the value. -/
-theorem ValueAt.uint64_payload (h : p ⇝[A; view] x) :
+@[simp] theorem ValueAt.uint64_payload (h : p ⇝[A; view] x) :
     WordAt view (p + Layout.ctorObjsOff) x.toNat :=
   (h.box_word fun _ h => h).2
 
@@ -473,21 +473,21 @@ theorem ValueAt.uint64_of_word (h : p ⇝[A; view] x) {n : Nat}
 theorem ValueAt.usize_addr {x : USize} (h : p ⇝[A; view] x) : ObjAddrOK A p 16 :=
   (h.box_word fun _ h => h).1
 
-theorem ValueAt.usize_payload {x : USize} (h : p ⇝[A; view] x) :
+@[simp] theorem ValueAt.usize_payload {x : USize} (h : p ⇝[A; view] x) :
     WordAt view (p + Layout.ctorObjsOff) x.toNat :=
   (h.box_word fun _ h => h).2
 
 theorem ValueAt.int64_addr {x : Int64} (h : p ⇝[A; view] x) : ObjAddrOK A p 16 :=
   (h.box_word fun _ h => h).1
 
-theorem ValueAt.int64_payload {x : Int64} (h : p ⇝[A; view] x) :
+@[simp] theorem ValueAt.int64_payload {x : Int64} (h : p ⇝[A; view] x) :
     WordAt view (p + Layout.ctorObjsOff) x.toUInt64.toNat :=
   (h.box_word fun _ h => h).2
 
 theorem ValueAt.isize_addr {x : ISize} (h : p ⇝[A; view] x) : ObjAddrOK A p 16 :=
   (h.box_word fun _ h => h).1
 
-theorem ValueAt.isize_payload {x : ISize} (h : p ⇝[A; view] x) :
+@[simp] theorem ValueAt.isize_payload {x : ISize} (h : p ⇝[A; view] x) :
     WordAt view (p + Layout.ctorObjsOff) x.toUSize.toNat :=
   (h.box_word fun _ h => h).2
 
@@ -769,11 +769,15 @@ that has a metavariable, and `simp [h]` does not use the lemma. The
 lemmas of this section are the `simp` forms of the read lemmas. They take
 `A` from this class (an `outParam`, so instance search assigns it), and
 then `h` discharges the side condition. A local instance fixes the
-profile, for a section's profile variable or a concrete one:
-`instance : AddrProfile.InScope A := ⟨⟩`. Without one, apply the read
-lemmas, or use `simp (disch := assumption) [h]`. The class has no
-content: an instance for the wrong profile only makes the side
-condition unprovable. -/
+profile:
+`instance : AddrProfile.InScope .aarch64_va48 := ⟨⟩` for a concrete
+profile; for a profile variable `A`, an instance argument
+`[AddrProfile.InScope A]` or, inside a proof,
+`letI : AddrProfile.InScope A := ⟨⟩` (a declared instance's `outParam`
+must be concrete). Without one, apply the read lemmas, or use
+`simp (disch := assumption)`, with which the read lemmas, themselves
+`@[simp]`, fire. The class has no content: an instance for the wrong
+profile only makes the side condition unprovable. -/
 class AddrProfile.InScope (A : outParam AddrProfile) : Prop
 
 variable {view : ByteReader} {p : Nat}

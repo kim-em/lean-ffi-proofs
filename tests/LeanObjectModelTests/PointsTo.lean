@@ -57,7 +57,7 @@ has a metavariable); `simp (disch := assumption)` does. -/
 example {view : ByteReader} {p : Nat} {b : ByteArray} (h : p ⇝[A; view] b) :
     WordAt view (p + Layout.offSize) b.size := by
   fail_if_success simp [h]
-  simp (disch := assumption) [ValueAt.byteArray_size]
+  simp (disch := assumption)
 
 section InScope
 
@@ -86,9 +86,15 @@ example {view : ByteReader} {p q r : Nat} {u : USize} {i : Int64} {j : ISize}
       WordAt view (r + Layout.ctorObjsOff) j.toUSize.toNat := by
   simp [hu, hi, hj]
 
-/-- For a section's profile variable too. -/
+/-- For a profile variable too: as an instance argument, or inside the
+proof. -/
 example {B : AddrProfile} [AddrProfile.InScope B] {view : ByteReader} {p : Nat} {b : ByteArray}
     (h : p ⇝[B; view] b) : WordAt view (p + Layout.offSize) b.size := by
+  simp [h]
+
+example {B : AddrProfile} {view : ByteReader} {p : Nat} {b : ByteArray}
+    (h : p ⇝[B; view] b) : WordAt view (p + Layout.offSize) b.size := by
+  letI : AddrProfile.InScope B := ⟨⟩
   simp [h]
 
 end InScope

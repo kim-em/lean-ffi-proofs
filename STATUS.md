@@ -952,11 +952,19 @@ and its exit are on main.
   closure application contracts (`Apply*`), and those that run a
   closure's code through them (`ThunkForce`, `ThunkGetAny`,
   `ThunkGetOwn`), accept any post of the callee's spec, and keep it
-  given the callees' legality (`CodeSpecs.Legal E S`) and packable
-  grants (`RuntimeEnv.Packable`): from an entry state they end in one
-  (`Apply.entryOK`, `Apply.wf`, `ThunkForce.entryOK`, `ThunkGetAny.wf`,
-  `ThunkGetOwn.wf`, `LeanObjectModel/ApplyInv.lean`, through every arm
-  of `apply.cpp` and every depth of over-application). The read lemmas
+  given the callees' legality on 64-bit argument words
+  (`CodeSpecs.Legal E S`) and packable fresh grants
+  (`RuntimeEnv.Packable`), `LeanObjectModel/ApplyInv.lean`. An
+  application from an entry state on the closure and 64-bit arguments
+  ends in an entry state on its result (`Apply.entryOK`, `Apply.wf`,
+  through every arm of `apply.cpp` and every depth of
+  over-application). The thunk theorems (`ThunkForce.entryOK`,
+  `ThunkGetAny.entryOK`, `ThunkGetOwn.entryOK` and their `.wf` forms)
+  start from an entry state of a call holding no tokens (the thunk
+  borrowed; other tokens move to the frame, `CallInv.frame_out`) and
+  ask separately that what the thunk reaches be in a drop's domain
+  (`DropStorage V (· = t)`); without it a forced thunk's value may have
+  no allocator block, and its owned copy no entry state. The read lemmas
   of `p ⇝[A; view] x` have `simp` forms that take the profile from a
   local `AddrProfile.InScope` instance, so `simp [h]` uses them
   (`ValueAt.InScope.*`). Wraparound: no range within a profile wraps

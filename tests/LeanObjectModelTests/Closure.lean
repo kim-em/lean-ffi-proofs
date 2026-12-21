@@ -1328,7 +1328,7 @@ theorem offset_unreachable (rd : ByteReader) :
 runs, are what the premise constrains. -/
 theorem twoGrants_reachable (rd : ByteReader) :
     firstFitA.Reaches (CallState.entry [box 0] gapView rd) [] (twoGrantStates rd) := by
-  simp [AllocRel.Reaches, firstFitA, twoGrantStates, CallState.grant, CallState.entry]
+  simp [AllocRel.Reaches, firstFitA, twoGrantStates, CallState.grant, CallState.reservation, CallState.entry]
 
 /-! ### A concrete allocator that serves (decision 45 B) -/
 
@@ -1359,7 +1359,7 @@ theorem allocStr_follows (rd : ByteReader) :
     (allocStrObs (.ofHeap .empty) rd 0x40).Follows (CallState.entry [box 0] (.ofHeap .empty) rd)
       (bumpA (CallState.entry [box 0] (.ofHeap .empty) rd) 0x40 40) := by
   refine ⟨?_, fun n h => nomatch h⟩
-  simp [allocStrObs, AllocRel.Reaches, CallState.grant, CallState.grants, CallState.entry, bumpA,
+  simp [allocStrObs, AllocRel.Reaches, CallState.grant, CallState.reservation, CallState.grants, CallState.entry, bumpA,
     align8, strObj_extent]
 
 /-- So both premises of `CodeSpec.returns` hold at once for that code,
@@ -1446,20 +1446,35 @@ theorem copySpec_not_legal_noAt80 (rd : ByteReader) : ¬ copySpec.Legal noAt80 [
   cases hrun with
   | step h _ => exact noAt80_step rfl h rfl
 
+/-- The identity table is legal under every environment: on 64-bit
+argument words, its code hands its argument back. (`CodeSpecs.Legal`
+asks this only of word-width arguments: on `[2 ^ 64 + 1]`, an odd word
+with no token, its return would not be a 64-bit word.) -/
+theorem idSpecs_legal {E : RuntimeEnv A} : CodeSpecs.Legal E idSpecs := by
+  intro fn spec h _ args V rd hw _ _ obs out hx
+  unfold idSpecs at h
+  split at h
+  · cases h
+    match out, hx with
+    | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
+      subst h0 h1 h2 h3
+      exact ⟨CallPost.returnArg (l := []) (by simp) (hw r (by simp)), Nat.le_refl 0⟩
+  · cases h
+
 /-- Every spec of a table of legal specs is legal at every entry. -/
 theorem copySpecs_legal : CodeSpecs.Legal (.anyRoom A) (fun _ => some copySpec) :=
-  fun _ _ h _ _ _ _ _ _ => by cases h; exact legalSpec_legal
+  fun _ _ h _ _ _ _ _ _ _ => by cases h; exact legalSpec_legal
 
 /-- **Application keeps `WF A`**: with callees legal under the geometric
 room, which in `aarch64_va48` grants packable blocks, every return of
 `lean_apply_n` from an entry state leaves a consistent view, and an entry
 state on the result. -/
 example {F : CallFrame} {G : Nat → Prop} {f r : Nat} {args : List Nat} {V V' : AllocView}
-    {rd rd' : ByteReader} (hI : EntryOK A F G (f :: args) V rd)
+    {rd rd' : ByteReader} (hargs : ∀ w ∈ args, w < addrSpace) (hI : EntryOK A F G (f :: args) V rd)
     (h : Apply (fun _ => some copySpec) (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
     V'.WF A rd' ∧ EntryOK A F (fun _ => False) [r] V' rd' :=
-  ⟨Apply.wf copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI h,
-    Apply.entryOK copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI h⟩
+  ⟨Apply.wf copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h,
+    Apply.entryOK copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h⟩
 
 /-- And so does forcing a thunk, and `lean_thunk_get_own`, from a call
 holding no tokens whose thunk's reach is in a drop's domain. -/

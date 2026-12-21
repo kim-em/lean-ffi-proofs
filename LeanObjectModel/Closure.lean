@@ -582,12 +582,14 @@ abbrev AllocRel := List CallState → Nat → Option Nat → Prop
 
 /-- The run `tr` from `s`, after the run so far `pre`, is reachable
 under the allocator `M`: each block it grants is an answer `M` gives
-after the states before it. Reachability is of prefixes, aborting runs'
-included, not of completed runs: a refused request's prefix is
-reachable when its grants were `M`'s. -/
+after the states before it, and so is each block it reserves (the answer
+to a zero-size request, `CallState.reservation`). Reachability is of
+prefixes, aborting runs' included, not of completed runs: a refused
+request's prefix is reachable when its grants were `M`'s. -/
 def AllocRel.Reaches (M : AllocRel) : CallState → List CallState → List CallState → Prop
   | _, _, [] => True
-  | s, pre, t :: tr => (∀ b ∈ s.grant t, M pre b.2 (some b.1)) ∧ M.Reaches t (pre ++ [t]) tr
+  | s, pre, t :: tr => (∀ b ∈ s.grant t, M pre b.2 (some b.1)) ∧
+      (∀ p ∈ s.reservation t, M pre 0 (some p)) ∧ M.Reaches t (pre ++ [t]) tr
 
 /-- **The allocator premise** (decision 45, docs/TRUST.md), on the
 allocator `M` fixed at the call's entry state `s`: where its view has

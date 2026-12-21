@@ -371,6 +371,25 @@ theorem resv_free_callPost (P : CallPolicy) (rd : ByteReader) :
     .step (resv_step rd) (.step (.freeReserved List.mem_cons_self fun _ _ => rfl) (.refl _)),
     by simp [resvView], rfl, argRefs_singleton (box 0), rfl, by simp⟩
 
+/-- The reservation is an allocator answer: the run follows an allocator
+that answers the zero-size request with 0x1000, and not one that refuses
+every request. -/
+theorem resv_follows (rd : ByteReader) :
+    (⟨resvStates rd, none⟩ : CallObs).Follows (CallState.entry [box 0] (.ofHeap .empty) rd)
+      (fun _ n r => r = if n = 0 then some 0x1000 else none) := by
+  refine ⟨⟨fun b hb => ?_, fun p hp => ?_, fun b hb => ?_, fun p hp => ?_, trivial⟩, fun n hn => nomatch hn⟩
+  · simp [CallState.grant, CallState.entry] at hb
+  · simp [CallState.reservation, CallState.entry] at hp; simp [hp]
+  · simp [CallState.grant] at hb
+  · simp [CallState.reservation] at hp
+
+theorem resv_not_follows_refusing (rd : ByteReader) :
+    ¬ (⟨resvStates rd, none⟩ : CallObs).Follows (CallState.entry [box 0] (.ofHeap .empty) rd)
+      (fun _ _ r => r = none) := by
+  rintro ⟨⟨-, h, -⟩, -⟩
+  have := h 0x1000 (by simp [CallState.reservation, CallState.entry])
+  cases this
+
 /-- A call that reserves and returns without freeing the block does not:
 its block would be left where no one can free it. -/
 theorem resv_return_rejected (P : CallPolicy) (rd : ByteReader) (r : Nat) (V' : AllocView)
