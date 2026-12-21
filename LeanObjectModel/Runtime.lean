@@ -169,6 +169,14 @@ def smallObjectCsSz (sz : Nat) : Nat := sz
 /-- The `m_cs_sz` `lean_alloc_object` writes: 0 (not a small object). -/
 def objectCsSz : Nat := 0
 
+/-- The largest request mimalloc grants, `PTRDIFF_MAX`, in the
+unpadded build the model is scoped to. A build with mimalloc's padding
+(`MI_PADDING`, as debug and checked builds enable it) rejects requests
+above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
+(`_mi_malloc_generic`): there those requests are size rejections, not
+resource failures, and the model's cutoff is too high by the padding. -/
+def mallocMax : Nat := 2 ^ 63 - 1
+
 /-- The header and slots the runtime's allocator and initializer leave in
 a fresh object of this kind. `lean_alloc_object` (arrays, scalar arrays,
 strings, closures) sets `m_cs_sz` to 0, and `m_other` to 0 but for a
