@@ -924,7 +924,10 @@ theorem CallableOnN.overCallBound_le {ts : List ReprTy} {S : CodeSpecs} {H : Lea
   exact hB hdr fn _ fixed spec args V₀ rd₀ F₀ ho hs hce
 
 /-- **An over-application's first call returns, at any arity** (decision
-45), either arm: `lean_apply_n(f, args ++ rest)` on a closure missing
+45), on the arm the runtime takes for `args ++ rest` (`lean_apply_m`
+past `Layout.closureMaxArgs` arguments, `apply_oversat` otherwise, as
+`applyCase` and `apply_overN` pick it): `lean_apply_n(f, args ++ rest)`
+on a closure missing
 exactly `ts.length` arguments and representing `g` (`IsFunN`), with
 `args` representing `xs` in every heap keeping the shapes of what they
 reach, from any caller state the binding's precondition `P` admits: the
@@ -938,7 +941,7 @@ continuation, the returned value applied to the rest, is an application
 from the entry state `apply_overN` gives, with its own return promise
 (`applyN_returns_on` or this, again). -/
 theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Type} [LeanRepr δ]
-    {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop} {rf : Bool}
+    {S : CodeSpecs} {F : CallFrame} {P : AllocView → ByteReader → Prop}
     {V V₀ : AllocView} {rd rd₀ : ByteReader} {f n : Nat} {args rest : List Nat} {g : ReprTy.Fun ts δ}
     {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat} {spec : CodeSpec} {obs : CallObs}
     {out : Outcome (Nat × AllocView × ByteReader)}
@@ -947,8 +950,9 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
       ReprTy.ArgsBoxed H ts xs args)
     (ha' : ∀ w ∈ args, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: (args ++ rest)) V rd)
     (hΓ : Γ.inv V.heap) (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed))
-    (hs : S fn = some spec) (hroom : RoomAfter A P (OverCallBound rf S f args))
-    (hcall : OverCall rf f hdr fn (fixed.length + ts.length) fixed n V rd V₀ rd₀)
+    (hs : S fn = some spec) (hroom : RoomAfter A P
+      (OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args))
+    (hcall : OverCall (decide (Layout.closureMaxArgs < (args ++ rest).length)) f hdr fn (fixed.length + ts.length) fixed n V rd V₀ rd₀)
     (hexec : spec.Exec (fixed ++ args) V₀ rd₀ obs out) {M : AllocRel}
     (hA : AllocServes A (CallState.entry (fixed ++ args) V₀ rd₀) spec.globals
       (spec.bound (fixed ++ args) V₀.heap) M)
@@ -967,7 +971,7 @@ theorem apply_overN_first_returns {E : RuntimeEnv A} {ts : List ReprTy} {δ : Ty
   have hcap₀ : Cap V₀.heap := hloc _ _ hsh₀ hcap
   obtain ⟨-, hL, hPr⟩ := hacc.2.2 xs args V₀ rd₀ F₀ hx hax₀ hw₀ hcap₀ hΓ₀ hE₀
   have hlen : args.length = ts.length := (ha V.heap fun _ _ => rfl).length
-  have hbd : OverCallBound rf S f args V rd V₀ rd₀ (spec.bound (fixed ++ args) V₀.heap) := by
+  have hbd : OverCallBound (decide (Layout.closureMaxArgs < (args ++ rest).length)) S f args V rd V₀ rd₀ (spec.bound (fixed ++ args) V₀.heap) := by
     refine ⟨hdr, fn, fixed, spec, n, ?_, hs, ?_, rfl⟩ <;> rw [hlen] <;> assumption
   obtain ⟨w, V₂, rd₂, rfl, hcp⟩ := CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP hbd)
   exact ⟨w, V₂, rd₂, rfl, hcp, hcomp xs args V₀ rd₀ w V₂ rd₂ hx hax₀ hcap₀ hΓ₀ ⟨obs, hexec⟩⟩

@@ -954,7 +954,16 @@ the prefix it was given, inherits callability on the rest
 (`CallableOnN.fixArgs`). The code's domain, rules and progress at a
 compatible entry are `IsFunN`'s (`IsFunN.accepts_of_callable`). Where
 the captures leave no room for an argument, or `D` has no tuple, this
-fails or is vacuous, and the binding cannot promise a call. -/
+fails or is vacuous, and the binding cannot promise a call.
+
+The prefix clause is a strength a binding pays even if it only
+saturates: a prefix argument whose representation leaves no room beside
+it (a string with a capacity filling the range, say) at some compatible
+entry makes the tuple not callable, though other representations of it
+leave room. It is what lets every under-application inherit the
+promise. This predicate does not check that `w` is a valid closure
+(its tag, its arity above its captures, a realizable capture graph):
+that is `IsFunN`'s, which every theorem using it also assumes. -/
 def CallableOnN (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy) (H : LeanHeap)
     (w : Nat) (D : ReprTy.Args ts → Prop) : Prop :=
   ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
