@@ -515,7 +515,7 @@ def CS.step (c : CS) : Act → Option CS
       else none
     | none => none
   | .alloc p n =>
-    if Packable p ∧ n ≤ mallocMax ∧ 0 < n ∧ ObjAddrOK p n ∧ apartB c p n = true then
+    if Packable p ∧ p + n ≤ userMax ∧ n ≤ mallocMax ∧ 0 < n ∧ ObjAddrOK p n ∧ apartB c p n = true then
       some { c with pending := (p, n) :: c.pending, raw := (p, n) :: c.raw }
     else none
   | .init p bs =>
@@ -688,9 +688,9 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
     split at h
     · next hc =>
       cases h
-      obtain ⟨hpk, hmax, hpos, hok, hap⟩ := hc
+      obtain ⟨hpk, hmax, hmal, hpos, hok, hap⟩ := hc
       exact CallStep.alloc (V' := { c.st.view with pending := (p, n) :: c.st.view.pending })
-        (rd' := c.bytes) hpk hmax ⟨hpos, trivial, hok, apart_of_B hap, rfl, fun _ _ => rfl⟩
+        (rd' := c.bytes) hpk hmax hmal ⟨hpos, trivial, hok, apart_of_B hap, rfl, fun _ _ => rfl⟩
     · cases h
   | init p bs =>
     simp only [CS.step] at h

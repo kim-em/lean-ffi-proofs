@@ -374,7 +374,11 @@ and its exit are on main.
         summary (`CallPost.summary`) keeps the returned closure live
         through the release after the call, and its application is
         `apply1_callPost_of`'s. Not covered: `lean_apply_m` and a heap
-        second argument; no progress statement is made for any arity;
+        second argument; a return is proved for a saturated call
+        (`apply1_returns_on`) and for an over-application's first call
+        (`apply_over2_first_returns`), under the allocator premise and
+        room at every callee entry the binding's precondition reaches,
+        not for the application of the first call's result;
       - contract fixtures: 44 applications with tagged-scalar captures
         and arguments (a single capture and the first argument
         `lean_box(0)`), in one step or
@@ -385,8 +389,13 @@ and its exit are on main.
     - the operation rules of a call into compiled code (decision 26 b′,
       `CallRules.lean`, trusted): ownership tokens for the arguments, and
       retain, drop, allocate, initialize, publish, in-place update and
-      free at runtime-helper granularity, with out of memory and a
-      configured panic as the permitted ends (`CallPost`). Proved from
+      free at runtime-helper granularity, with a failed allocation
+      attempt (a resource failure or a size rejection, its request
+      the run's last event, decision 45 B, C), an internal failure and
+      a configured panic as the permitted ends (`CallPost`); the
+      observation's allocation attempts and their total
+      (`CallObs.requests`, `CallObs.demand`), with every granted block a
+      positive packable request within `mallocMax` (`CallPost.requests_ok`). Proved from
       them (`CallSummary.lean`): each operation keeps the call's
       invariant and the caller's frame (`CallStep.inv`), so every
       observed state of a legal run does, for returns and aborts alike
@@ -405,15 +414,40 @@ and its exit are on main.
       references reaching no task with a tracked count (`TaskFree`), not
       the call's whole reach. `IsFun`'s code reads no global yet (a
       spec declaring its own could erase its domain). `IsFun`'s `Accepts1` is stated on the rules
-      (`CodeSpec.Legal`, `CodeSpec.Progress`: a return, or out of memory
-      where no block is free), so code allocating its result is an
+      (`CodeSpec.Legal`, `CodeSpec.Progress`, over the spec's
+      executions, decision 45: each execution a legal run within the
+      spec's relocation-invariant resource bound, `CodeSpec.bound`,
+      and each returning or ending in a resource failure; proved: an
+      execution the spec lists returns under the allocator premise
+      `AllocServes`, that an abstract allocator relation fixed at the
+      call's entry (`AllocRel`) refuses no request that fits the bound
+      on the legal prefixes it reaches (it need not answer; the return
+      also needs the observation to follow the relation,
+      `CallObs.Follows`); trusted:
+      that a runtime call's executions are exactly the listed ones
+      (every actual one listed, every listed one actual) and that their
+      grants, frees and refusal are that relation's on legal prefixes
+      (the adapter's projection obligation, docs/TRUST.md), and that it ends (termination). So it
+      returns from an entry with one free gap of its bound,
+      `CodeSpec.returns`, `apply1_returns`, and without the allocator
+      premise where the bound is 0; a binding's return promise asks
+      for room at every callee entry its precondition reaches
+      (`RoomAfter`: `apply1_returns_on` through the release,
+      `apply_over2_first_returns` through `OverCall`); `userMax` is
+      the placeholder for #70's address-profile top, bounding granted
+      ranges, room and the largest resource failure (`oomMax`);
+      regressions for relocated captures, exclusive and
+      shared copy paths, a size rejection before any allocation, two
+      blocks live together, a persistent closure left in the only gap
+      and an unreachable placement), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap, and so is a closure capturing a heap
       string (`fun () => s`). `IsFun` also asks that the closure and its
       capture graph be realizable (`ClosureRealizable`, decision 46 d: a
       consistent view with their shapes); a binding promising calls on a
-      declared domain asks `CallableOn`, an entry state of the saturated
-      call per argument, which makes `Accepts1` substantive (a capture
+      declared domain asks `CallableOn`, per argument a caller state
+      whose release reaches an entry of the saturated call with room
+      for the code's bound, which makes `Accepts1` substantive (a capture
       leaving no room for a `String` argument is not `CallableOn`, in the
       tests); `apply1_callPost` gives the rules'
       outcome at an application from the caller's entry state
