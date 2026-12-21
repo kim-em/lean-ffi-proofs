@@ -1419,4 +1419,55 @@ theorem mix_not_progress {V : AllocView} {rd : ByteReader} :
   obtain ⟨n, hn⟩ := hP.2.1 _ (.inr ⟨rfl, rfl⟩)
   cases hn
 
+/-! ## Legality under an environment, and application keeping the invariant -/
+
+/-- An environment that grants nothing at 0x80: narrower than the
+profile's geometric room. -/
+def noAt80 : RuntimeEnv A := ⟨fun p n => A.RangeOK p n ∧ p ≠ 0x80, A.RangeOK, fun _ _ h => h.1, fun _ _ h => h⟩
+
+/-- No step under `noAt80` from a state with no raw blocks allocates at
+0x80. -/
+theorem noAt80_step {G : Nat → Prop} {s t : CallState} (hs : s.raw = []) (h : CallStep noAt80 G s t)
+    (ht : t.raw = [(0x80, 33)]) : False := by
+  cases h with
+  | alloc _ _ _ hA =>
+    simp only [hs, List.cons.injEq, Prod.mk.injEq, and_true] at ht
+    exact hA.2.1.2 ht.1
+  | publish => simp [hs] at ht
+  | freeRaw => simp [hs] at ht
+  | _ => simp_all
+
+/-- **Legality under `E` is a real restriction**: the copy spec is legal
+under the geometric room (`legalSpec_legal`), but not under `noAt80`,
+because its successful shared copy allocates at 0x80. -/
+theorem copySpec_not_legal_noAt80 (rd : ByteReader) : ¬ copySpec.Legal noAt80 [0x40] (strView 2) rd := by
+  intro hL
+  obtain ⟨-, -, s, hrun, -⟩ := (hL _ _ (copy_shared_returns rd)).1
+  cases hrun with
+  | step h _ => exact noAt80_step rfl h rfl
+
+/-- Every spec of a table of legal specs is legal at every entry. -/
+theorem copySpecs_legal : CodeSpecs.Legal (.anyRoom A) (fun _ => some copySpec) :=
+  fun _ _ h _ _ _ _ _ _ => by cases h; exact legalSpec_legal
+
+/-- **Application keeps `WF A`**: with callees legal under the geometric
+room, which in `aarch64_va48` grants packable blocks, every return of
+`lean_apply_n` from an entry state leaves a consistent view, and an entry
+state on the result. -/
+example {F : CallFrame} {G : Nat → Prop} {f r : Nat} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hI : EntryOK A F G (f :: args) V rd)
+    (h : Apply (fun _ => some copySpec) (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
+    V'.WF A rd' ∧ EntryOK A F (fun _ => False) [r] V' rd' :=
+  ⟨Apply.wf copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI h,
+    Apply.entryOK copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI h⟩
+
+/-- And so does forcing a thunk, and `lean_thunk_get_own`, from a call
+holding no tokens whose thunk's reach is in a drop's domain. -/
+example {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
+    (h : ThunkGetOwn (fun _ => some copySpec) (.anyRoom A) t V rd (.ok (r, V', rd'))) :
+    V'.WF A rd' ∧ EntryOK A F (fun _ => False) [r] V' rd' :=
+  ⟨ThunkGetOwn.wf copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI hst h,
+    ThunkGetOwn.entryOK copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI hst h⟩
+
 end LeanObjectModelTests
