@@ -10,8 +10,12 @@ public import LeanObjectModel.ClosureArity
 # Under-application from a caller's entry state (milestone 5)
 
 `fix_args` (apply.cpp:13-37) builds a fresh closure `r` holding `f`'s
-fixed arguments followed by the new ones, then releases `f`. At the view
-just after the new closure is added, the fixed arguments are referred
+fixed arguments followed by the new ones, and releases `f`. The runtime
+copies the old fixed arguments, releases `f`, and only then writes the
+new ones; the model (`FixArgs`) adds the whole closure before the
+release, which no C intermediate state is, and the proof below is about
+the model's steps, not an invariant at a C intermediate point. At the
+model's view just after the new closure is added, the fixed arguments are referred
 to by both `f` and `r` while their counts are not yet raised, so that
 view is not one of sound counts. The proof moves the fresh closure past
 the release's first step instead: an exclusive `f`'s free

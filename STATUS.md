@@ -376,8 +376,9 @@ and its exit are on main.
         and with heap arguments: a closure representing `g` of
         `ts₁ ++ ts₂` applied to words representing `xs` of `ts₁` returns
         a closure representing `g` applied to `xs` (`IsFunN` at `ts₂`),
-        from an entry state on it alone (`FixArgs.entryOK`), when the
-        environment's fresh blocks are packable; `ApplyUnderPre`, now
+        from an entry state on it alone (`FixArgs.entryOK`), when its
+        address is packable (`Packable r`, which `RuntimeEnv.Packable`
+        gives through `FixArgs.packable`); `ApplyUnderPre`, now
         asking for a consistent view and the reach of the closure and
         the arguments in a drop's storage, gives the caller's entry
         state (`ApplyUnderPre.entryOK`); and, with no entry state,
@@ -917,9 +918,11 @@ and its exit are on main.
       included, the saturated application at any arity
       (`applyN_callPost_of`; `apply1_callPost`, `apply2_correct`),
       over-application of a closure missing any number of arguments
-      (`apply_overN`, through `lean_apply_m` or `apply_oversat`, a
-      multi-threaded closure released before its code runs with capture
-      preservation derived, `ReleaseClosure.entryOK`) and
+      (`apply_overN`, through `lean_apply_m`, which releases the
+      closure before its code runs, capture preservation derived by
+      `ReleaseClosure.entryOK`, or `apply_oversat`, which retires an
+      exclusive closure or increments a shared one's captures for the
+      call and releases it after) and
       under-application at any arity (`applyUnderN`, `fix_args`'s new
       closure from an entry state on it alone, `FixArgs.entryOK`), each
       the correctness of a successful outcome (`apply_overN` given the
