@@ -43,16 +43,17 @@ any count, given capture preservation or tagged-scalar captures:
   `OverCall` gives, within the code spec's `Pre`), and, after its return
   and `OverReturn`, the application of the result to the rest.
   `apply_over1` specializes it to a closure computing `g` (`ComputesAt`,
-  `IsFun` without `Accepts1` and `CapturesInhabited`)
-  and `apply_over2_correct` to two arguments, with the code's result
-  representing `g x` as a function value (`LeanRepr.ofCode`). The first
-  call's code is assumed only to compute (`Computes1`); the closure it
-  returns is an `IsFun`, with `Accepts1`. Neither theorem uses the
-  code's effect contract (`CodeSpec.Legal`; `apply1_callPost` does), so
-  `apply_over2_correct` concludes `g x y` only where `f`'s release after
-  the call left alive what the returned closure reaches and that closure,
-  at its application, is not multi-threaded (and, when exclusive,
-  unreferenced) or has tagged-scalar captures at any count.
+  `IsFun` without `Accepts1` and `ClosureRealizable`)
+  and `apply_over2_correct` to two tagged-scalar arguments through
+  `apply_oversat`, with the code's result representing `g x` as a
+  function value (`LeanRepr.ofCode`). `apply_over2_correct` starts from
+  the caller's entry state on the closure and both arguments: the first
+  call's entry is the caller's with the block retired or the fixed
+  arguments incremented, its legal run's summary (`CallPost.summary`)
+  carries the returned closure, live, through the release after the
+  call (`OverReturn`), and `apply1_callPost_of` then applies it at any
+  count. Not covered: `lean_apply_m` (more than 16 arguments) and a heap
+  second argument.
 
 `IsFun2`'s saturated application is `apply2_correct`.
 -/
@@ -222,7 +223,8 @@ theorem FixArgs.result_of_live {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V
     {rd rd' : ByteReader} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
     (ho : V.heap f = some (hdr, .closure fn ar fixed)) (h : FixArgs E f args V rd (.ok (r, V', rd'))) :
     IsObjPtr r ∧ r ≠ f ∧ ((V'.heap r).isSome →
-      ∃ hdr', V'.heap r = some (hdr', .closure fn ar (fixed ++ args)) ∧ hdr'.tag = Layout.tagClosure) := by
+      ∃ hdr', V'.heap r = some (hdr', .closure fn ar (fixed ++ args)) ∧ hdr'.tag = Layout.tagClosure ∧
+        SameShape (V.addObj r (fixArgsObj fn ar (fixed ++ args))).heap V'.heap r) := by
   obtain ⟨hdr₁, fn₁, ar₁, fixed₁, ho₁, hfresh, rd₁, -, -, hrel⟩ := h
   rw [ho] at ho₁; cases ho₁
   obtain ⟨hn, -, ⟨hr0, hr8, hrb⟩, hap, -, -⟩ := hfresh
@@ -237,7 +239,7 @@ theorem FixArgs.result_of_live {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V
       some (⟨1, objectCsSz, 0, Layout.tagClosure⟩, .closure fn ar (fixed ++ args)) := by
     simp [AllocView.addObj, LeanHeap.set, fixArgsObj]
   obtain ⟨hdr', ho', ht, -⟩ := hs.some hnew
-  exact ⟨hdr', ho', ht⟩
+  exact ⟨hdr', ho', ht, hs⟩
 
 /-- `fix_args` of a closure that is not multi-threaded (not among its
 own fixed arguments): the new closure is in the heap after the release. -/
@@ -246,7 +248,8 @@ theorem FixArgs.result {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V V' : Al
     (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpos : 0 ≤ hdr.rc) (hself : f ∉ fixed)
     (h : FixArgs E f args V rd (.ok (r, V', rd'))) :
     IsObjPtr r ∧ r ≠ f ∧
-      ∃ hdr', V'.heap r = some (hdr', .closure fn ar (fixed ++ args)) ∧ hdr'.tag = Layout.tagClosure := by
+      ∃ hdr', V'.heap r = some (hdr', .closure fn ar (fixed ++ args)) ∧ hdr'.tag = Layout.tagClosure ∧
+        SameShape (V.addObj r (fixArgsObj fn ar (fixed ++ args))).heap V'.heap r := by
   obtain ⟨hp, hrf, himp⟩ := FixArgs.result_of_live ho h
   refine ⟨hp, hrf, himp ?_⟩
   obtain ⟨hdr₁, fn₁, ar₁, fixed₁, ho₁, -, rd₁, -, -, hrel⟩ := h
@@ -267,21 +270,112 @@ theorem EntryOK.of_argRefs {F : CallFrame} {G : Nat → Prop} {args args' : List
     EntryOK F G args' V rd := by
   unfold EntryOK CallState.entry at *; rw [← e]; exact h
 
-/-- A tagged-scalar argument added to the captures keeps them realizable. -/
-theorem CapturesInhabited.append_scalar {G : Nat → Prop} {fixed : List Nat} {H : LeanHeap} {a : Nat}
-    (h : CapturesInhabited G fixed H) (ha : IsScalar a) : CapturesInhabited G (fixed ++ [a]) H := by
-  obtain ⟨V, rd, F, hsh, hent⟩ := h
-  refine ⟨V, rd, F, fun d ⟨c, hc, hd⟩ => ?_, hent.of_argRefs ?_⟩
+/-- What the captures of a realizable closure reach is apart from a
+fresh block. -/
+theorem ClosureRealizable.ne_fresh {E : RuntimeEnv} {V : AllocView} {f r n : Nat} {hdr : ObjHdr}
+    {fn ar : Nat} {fixed : List Nat} (ho : V.heap f = some (hdr, .closure fn ar fixed))
+    (hreal : ClosureRealizable V.heap f fixed) (hfr : V.FreshBlock E n r) :
+    ∀ d, (∃ c ∈ fixed, Footprint V.heap c d) → d ≠ r := by
+  obtain ⟨V₀, rd₀, hV₀, hlive⟩ := hreal.capture_live ho
+  intro d hd e
+  subst e
+  obtain ⟨hsh, o₀, o, h0, hd'⟩ := hlive d hd
+  have h8 := Obj.extent_ge (hV₀.1.objAt h0).2.1
+  have hext := hsh.extent hd' h0
+  obtain ⟨hn, -, -, hap, -, -⟩ := hfr
+  have := hap d o hd'
+  omega
+
+/-- The closure `fix_args` builds from a realizable one, with
+tagged-scalar new arguments, is realizable, when the release keeps the
+shapes of what the old captures reach and of the new closure: the old
+realization's capture graph with the new closure beside it, in the fresh
+block. -/
+theorem FixArgs.realizable {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat}
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hreal : ClosureRealizable V.heap f fixed)
+    (hargs : ∀ c ∈ args, IsScalar c) (h : FixArgs E f args V rd (.ok (r, V', rd')))
+    (hshr : SameShape (V.addObj r (fixArgsObj fn ar (fixed ++ args))).heap V'.heap r)
+    (hcap : ∀ d, (∃ c ∈ fixed, Footprint V.heap c d) → SameShape V.heap V'.heap d) :
+    ClosureRealizable V'.heap r (fixed ++ args) := by
+  classical
+  obtain ⟨V₀, rd₀, hV₀, hlive⟩ := hreal.capture_live ho
+  obtain ⟨hdr₁, fn₁, ar₁, fixed₁, ho₁, hfresh, rd₁, -, hobj, -⟩ := h
+  rw [ho] at ho₁; cases ho₁
+  have hne := hreal.ne_fresh ho hfresh
+  obtain ⟨-, -, -, hap, -, -⟩ := hfresh
+  let o := fixArgsObj fn ar (fixed ++ args)
+  let P : Nat → Prop := fun d => ∃ c ∈ fixed, Footprint V.heap c d
+  let Hn : LeanHeap := fun c => if c = r then some o else if P c then V₀.heap c else none
+  let rdn : ByteReader := fun x => if r ≤ x ∧ x < r + o.extent then rd₁ x else rd₀ x
+  have hHr : Hn r = some o := by simp [Hn]
+  have hHP : ∀ d, P d → Hn d = V₀.heap d := fun d hd => by simp [Hn, hne d hd, hd]
+  have hHn : ∀ c oc, Hn c = some oc → (c = r ∧ oc = o) ∨ (P c ∧ V₀.heap c = some oc) := by
+    intro c oc hc
+    by_cases hcr : c = r
+    · subst hcr; rw [hHr] at hc; cases hc; exact .inl ⟨rfl, rfl⟩
+    · by_cases hP : P c
+      · exact .inr ⟨hP, (hHP c hP).symm.trans hc⟩
+      · simp [Hn, hcr, hP] at hc
+  -- an object of the capture graph is apart from the new closure's block
+  have hapart : ∀ d od, P d → V₀.heap d = some od → r + o.extent ≤ d ∨ d + od.extent ≤ r := by
+    intro d od hd h0
+    obtain ⟨hsh, o₀, oV, h0', hV⟩ := hlive d hd
+    rw [h0] at h0'; cases h0'
+    rw [hsh.extent hV h0]
+    exact hap d oV hV
+  have hrefsP : ∀ d od, P d → V₀.heap d = some od → ∀ q ∈ od.2.refs, P q := by
+    intro d od hd h0 q hq
+    obtain ⟨hsh, o₀, oV, -, hV⟩ := hlive d hd
+    obtain ⟨hdV, hV', -, -⟩ := SameShape.some (H := V₀.heap) (H' := V.heap) hsh.symm h0
+    rw [hV] at hV'; cases hV'
+    obtain ⟨c, hc, hcd⟩ := hd
+    exact ⟨c, hc, .edge hcd hV hq⟩
+  have hwf : (⟨Hn, [], []⟩ : AllocView).WF rdn := by
+    refine ⟨⟨fun c oc hc => ?_, fun c oc hc q hq => ?_, fun c d oc od hc hd hcd => ?_⟩,
+      List.nodup_nil, (fun _ h => nomatch h), List.nodup_nil, (fun _ h => nomatch h)⟩
+    · rcases hHn c oc hc with ⟨rfl, rfl⟩ | ⟨hP, h0⟩
+      · exact hobj.frame fun x h1 h2 => by simp [rdn, h1, h2]
+      · refine (hV₀.1.objAt h0).frame fun x h1 h2 => ?_
+        have : ¬ (r ≤ x ∧ x < r + o.extent) := fun ⟨h3, h4⟩ => by
+          rcases hapart c oc hP h0 with h5 | h5 <;> omega
+        simp [rdn, this]
+    · show (Hn q).isSome
+      rcases hHn c oc hc with ⟨rfl, rfl⟩ | ⟨hP, h0⟩
+      · have hq' : q ∈ fixed ∧ ¬ IsScalar q := by
+          simp only [o, fixArgsObj, ObjBody.refs, ObjBody.fields, List.mem_filter, List.mem_append,
+            decide_eq_false_iff_not, Bool.not_eq_true'] at hq
+          rcases hq.1 with h | h
+          · exact ⟨h, by simpa using hq.2⟩
+          · exact absurd (hargs q h) (by simpa using hq.2)
+        have hPq : P q := ⟨q, hq'.1, Reachable.root ⟨rfl, hq'.2⟩⟩
+        obtain ⟨-, o₀, -, h0, -⟩ := hlive q hPq
+        rw [hHP q hPq, h0]; rfl
+      · have hPq := hrefsP c oc hP h0 q hq
+        obtain ⟨-, o₀, -, h0', -⟩ := hlive q hPq
+        rw [hHP q hPq, h0']; rfl
+    · rcases hHn c oc hc with ⟨rfl, rfl⟩ | ⟨hPc, hc0⟩ <;>
+        rcases hHn d od hd with ⟨rfl, rfl⟩ | ⟨hPd, hd0⟩
+      · exact absurd rfl hcd
+      · rcases hapart d od hPd hd0 with h | h
+        · exact .inl h
+        · exact .inr h
+      · rcases hapart c oc hPc hc0 with h | h
+        · exact .inr h
+        · exact .inl h
+      · exact hV₀.1.2.2 c d oc od hc0 hd0 hcd
+  refine ⟨⟨Hn, [], []⟩, rdn, hwf, ?_, fun d ⟨c, hc, hd⟩ => ?_⟩
+  · refine hshr.symm.trans ?_
+    show _ = (Hn r).map _
+    rw [hHr]; simp [AllocView.addObj, LeanHeap.set, o]
   · rcases List.mem_append.mp hc with hc | hc
-    · exact hsh d ⟨c, hc, hd⟩
-    · simp only [List.mem_singleton] at hc; subst hc
-      exact absurd hd (Footprint.not_of_isScalar ha)
-  · funext q
-    simp only [argRefs]
-    by_cases hq : IsScalar q
-    · simp [hq]
-    · have haq : a ≠ q := fun e => hq (e ▸ ha)
-      simp [hq, List.count_append, haq]
+    · have hd' : P d := ⟨c, hc, Footprint.of_sameShape (fun e he => hcap e ⟨c, hc, he⟩) hd⟩
+      show SameShape V'.heap Hn d
+      refine (hcap d hd').symm.trans ?_
+      have := (hlive d hd').1
+      show _ = (Hn d).map _
+      rw [hHP d hd']; exact this
+    · exact absurd hd (Footprint.not_of_isScalar (hargs c hc))
 
 /-- `Accepts2` with a tagged-scalar first argument, fixed, is `Accepts1`
 for the second, under the same capture invariant. -/
@@ -316,36 +410,26 @@ theorem CapturesLocal.append {fixed : List Nat} {Cap : LeanHeap → Prop} (h : C
 /-- Under-application represents the partially applied function:
 `lean_apply_1(f, a)` on a closure, not multi-threaded, representing
 `g : α → β → γ` (`IsFun2`, missing two arguments; when exclusive, no
-object refers to it, which `OwnsRef.noRefsTo` gives from `ApplyUnderPre`)
-whose captures reach only well-formed live objects (as in a consistent
-heap, `Encodes`: the fresh block then holds none of them), and a tagged
+object refers to it, which `OwnsRef.noRefsTo` gives from
+`ApplyUnderPre`, or its captures are tagged scalars), and a tagged
 scalar representing `x`, returns a fresh closure representing `g x`,
-under the same capture invariant. -/
+under the same capture invariant. What the captures reach is apart from
+the fresh block, because it is in the closure's realization. -/
 theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β → γ} {x : α}
     (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
       0 ≤ hdr.rc ∧ ((hdr.rc = 1 → NoRefsTo V.heap f) ∨ ∀ c ∈ fixed, IsScalar c))
-    (hreach : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      ∀ d, (∃ c ∈ fixed, Footprint V.heap c d) → ∃ o, V.heap d = some o ∧ o.WF)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : IsFun S V'.heap r (g x) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, hacc, hinh, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, hacc, hreal, hcomp⟩ := hf
   obtain ⟨hpos, hno⟩ := hst _ _ _ _ ho
   have hfa := (Apply.under_iff ho hp.not_isScalar (by simp) (by simp)).mp h
-  obtain ⟨hrp, hrf, hdr', ho', ht⟩ := FixArgs.result ho hpos hself hfa
-  obtain ⟨hdr₁, fn₁, ar₁, fixed₁, ho₁, hfresh, rd₁, -, -, hrel⟩ := hfa
+  obtain ⟨hrp, hrf, hdr', ho', ht, hshr⟩ := FixArgs.result ho hpos hself hfa
+  have hfa' := hfa
+  obtain ⟨hdr₁, fn₁, ar₁, fixed₁, ho₁, hfresh, rd₁, -, -, hrel⟩ := hfa'
   rw [ho] at ho₁; cases ho₁
-  obtain ⟨-, -, -, hap, -, -⟩ := hfresh
-  have hne : ∀ d o, V.heap d = some o → o.WF → d ≠ r := fun d o hd hwf e => by
-    subst e
-    have h1 := hap d o hd
-    have h2 := Obj.extent_ge hwf
-    have h3 : 0 < (fixArgsObj fn (fixed.length + 2) (fixed ++ [a])).extent := by
-      simp only [fixArgsObj, Obj.extent, Layout.closureObjsOff]; omega
-    omega
-  have hfixr : r ∉ fixed := fun hm => by
-    obtain ⟨o, hd, hwf⟩ := hreach _ _ _ _ ho r ⟨r, hm, Footprint.root hrp⟩
-    exact hne r o hd hwf rfl
+  have hne := hreal.ne_fresh ho hfresh
+  have hfixr : r ∉ fixed := fun hm => hne r ⟨r, hm, Footprint.root hrp⟩ rfl
   have hra : r ∉ fixed ++ [a] := fun hm => by
     rcases List.mem_append.mp hm with hm | hm
     · exact hfixr hm
@@ -357,9 +441,7 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
   have hkeep : ∀ C : LeanHeap → Prop, CapturesLocal fixed C → C V.heap → C V'.heap := by
     intro Cap hloc hcap
     have hcapA : Cap (V.addObj r (fixArgsObj fn (fixed.length + 2) (fixed ++ [a]))).heap :=
-      hloc _ _ (fun d hd => by
-        obtain ⟨o, hdd, hwf⟩ := hreach _ _ _ _ ho d hd
-        simp [SameShape, AllocView.addObj, LeanHeap.set, hne d o hdd hwf]) hcap
+      hloc _ _ (fun d hd => by simp [SameShape, AllocView.addObj, LeanHeap.set, hne d hd]) hcap
     rcases hno with hno | hsc
     · have hnoA : hdr.rc = 1 →
           NoRefsTo (V.addObj r (fixArgsObj fn (fixed.length + 2) (fixed ++ [a]))).heap f :=
@@ -375,17 +457,13 @@ theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
           · exact hno h1 c oc hc hm
       exact ReleaseClosure.capture hfA hpos hself hnoA hloc hcapA hrel
     · exact hloc _ _ (fun d ⟨c, hc, hd⟩ => absurd hd (Footprint.not_of_isScalar (hsc c hc))) hcap
+  have hsh := hkeep _ (CapturesLocal.shapes fixed V.heap) fun _ _ => rfl
+  have hreal' := FixArgs.realizable ho hreal (by simpa using ha.1) hfa hshr hsh
   have e : fixed.length + 2 = (fixed ++ [a]).length + 1 := by simp
   rw [e] at ho'
-  have hsh := hkeep _ (CapturesLocal.shapes fixed V.heap) fun _ _ => rfl
-  refine ⟨hrp, hdr', fn, fixed ++ [a], spec, Cap, ho', ht, hs, hra, hloc.append [a],
-    hkeep Cap hloc hcap, CodeSpec.accepts1_of_accepts2 hacc hx ha ha',
-    (hinh.append_scalar ha.1).frame fun d ⟨c, hc, hd⟩ => ?_,
+  exact ⟨hrp, hdr', fn, fixed ++ [a], spec, Cap, ho', ht, hs, hra, hloc.append [a],
+    hkeep Cap hloc hcap, CodeSpec.accepts1_of_accepts2 hacc hx ha ha', hreal',
     CodeSpec.computes1_of_computes2 hcomp hx ha⟩
-  rcases List.mem_append.mp hc with hc | hc
-  · exact hsh d ⟨c, hc, hd⟩
-  · simp only [List.mem_singleton] at hc; subst hc
-    exact absurd hd (Footprint.not_of_isScalar ha.1)
 
 /-- Under-application of a closure whose captures are tagged scalars, of
 any count, unless the release freed the new closure: `lean_apply_1(f,
@@ -398,11 +476,13 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     (hsc : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → ∀ c ∈ fixed, IsScalar c)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) (hlive : (V'.heap r).isSome) :
     IsFun S V'.heap r (g x) := by
-  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, hacc, hinh, hcomp⟩ := hf
+  obtain ⟨hp, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, hacc, hreal, hcomp⟩ := hf
   have hsc := hsc _ _ _ _ ho
   have h := (Apply.under_iff ho hp.not_isScalar (by simp) (by simp)).mp h
   obtain ⟨hrp, -, himp⟩ := FixArgs.result_of_live ho h
-  obtain ⟨hdr', ho', ht⟩ := himp hlive
+  obtain ⟨hdr', ho', ht, hshr⟩ := himp hlive
+  have hreal' := FixArgs.realizable ho hreal (by simpa using ha.1) h hshr
+    (fun d ⟨c, hc, hd⟩ => absurd hd (Footprint.not_of_isScalar (hsc c hc)))
   have e : fixed.length + 2 = (fixed ++ [a]).length + 1 := by simp
   rw [e] at ho'
   have hra : r ∉ fixed ++ [a] := fun hm => by
@@ -411,12 +491,7 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
     · simp only [List.mem_singleton] at hm; subst hm; exact hrp.not_isScalar ha.1
   exact ⟨hrp, hdr', fn, fixed ++ [a], spec, Cap, ho', ht, hs, hra, hloc.append [a],
     hloc _ _ (fun d ⟨c, hc, hd⟩ => absurd hd (Footprint.not_of_isScalar (hsc c hc))) hcap,
-    CodeSpec.accepts1_of_accepts2 hacc hx ha ha',
-    (hinh.append_scalar ha.1).frame (fun d ⟨c, hc, hd⟩ => by
-      rcases List.mem_append.mp hc with hc | hc
-      · exact absurd hd (Footprint.not_of_isScalar (hsc c hc))
-      · simp only [List.mem_singleton] at hc; subst hc
-        exact absurd hd (Footprint.not_of_isScalar ha.1)),
+    CodeSpec.accepts1_of_accepts2 hacc hx ha ha', hreal',
     CodeSpec.computes1_of_computes2 hcomp hx ha⟩
 
 /-! ## Tagged-scalar and erased arguments -/
@@ -490,7 +565,7 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 
 /-! ## Over-application -/
 
-/-- `IsFun` without `Accepts1` and `CapturesInhabited`: a closure missing one argument, not
+/-- `IsFun` without `Accepts1` and `ClosureRealizable`: a closure missing one argument, not
 among its fixed arguments, whose code computes `g` (`Computes1`) under
 a local capture invariant that holds now. The over-application theorems
 need only this, so they are stated with it: it is implied by `IsFun`
@@ -597,61 +672,160 @@ theorem Apply.closure_of_ok {S : CodeSpecs} {E : RuntimeEnv} {f : Nat} {args : L
   obtain ⟨hdr, fn, ar, fixed, ho, -⟩ := h
   simp [ho]
 
+/-- `apply_oversat`'s retirement of an exclusive closure keeps the
+invariant: the closure's object is gone, its references are the call's
+tokens, and its block is reserved by the frame, a block the frame did
+not reserve before. -/
+theorem CallInv.retire {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
+    {held : Nat → Nat} {f n : Nat} {o : Obj} (hI : CallInv F G ⟨V, rd, held, []⟩) (hh : 0 < held f)
+    (ho : V.heap f = some o) (h1 : o.1.rc = 1) (hn : (f, n) ∈ V.blocks) :
+    CallInv ⟨F.ext, (f, n) :: F.reserved⟩ G
+      ⟨V.retire f n, rd, fun q => held q - (if q = f then 1 else 0) + o.2.refs.count q, []⟩ ∧
+      (f, n) ∉ F.reserved := by
+  have hfree : FreeObject f V rd (.ok (V.freeObj f, rd)) := ⟨o, n, ho, hn, rfl, fun _ _ => rfl⟩
+  have hI' := (CallStep.inv_free (s := ⟨V, rd, held, []⟩) hI hh ho h1 hfree).1
+  obtain ⟨⟨o', ho', hle⟩, hobj, hpend, hok⟩ := hI.wf.2.2.2.2 _ hn
+  rw [ho] at ho'; cases ho'
+  have h8 := Obj.extent_ge (hI.wf.1.objAt ho).2.1
+  have hap : (V.freeObj f).Apart f n := by
+    refine ⟨fun c oc hc => ?_, hpend, fun b hb => ?_⟩
+    · simp only [AllocView.freeObj, LeanHeap.erase] at hc
+      split at hc
+      · cases hc
+      · exact hobj c oc hc ‹_›
+    · simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq] at hb
+      rcases hI.wf.blocks_apart hn hb.1 (Ne.symm hb.2) with h | h
+      · exact .inl h
+      · exact .inr h
+  have hwf : (V.retire f n).WF rd :=
+    hI'.wf.reserved (n := n) (p := f) ⟨by omega, hok, hap, rfl, fun _ _ => rfl⟩
+  have hnot : (f, n) ∉ F.reserved := fun hm => by
+    obtain ⟨-, -, hH, -⟩ := hI.wf.2.2.1 _ (hI.reserved _ hm).1
+    rcases hH f o ho with h | h <;> simp at h <;> omega
+  refine ⟨⟨hwf, hI'.sound, hI'.held_live, hI'.ext_live, hI'.globals, hI'.raw_nodup,
+    (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ?_, hI'.storage⟩, hnot⟩
+  rcases List.mem_cons.mp hb with rfl | hb
+  · exact ⟨List.mem_cons_self, List.not_mem_nil⟩
+  · exact ⟨List.mem_cons_of_mem _ (hI'.reserved b hb).1, List.not_mem_nil⟩
+
 /-- Over-application of two arguments to a closure missing one, whose
-code returns a function value (`LeanRepr.ofCode`): `lean_apply_2(f, a,
-b)` (`apply_oversat`), on a closure computing `g : α → β → γ` this way
-(`ComputesAt`; when exclusive, unreferenced: `apply_oversat` releases
-it after the call, at any count) and tagged scalars representing `x`
-and `y`: the code, called from the
-state `OverCall` gives, returns a closure `w` representing `g x`, `f`'s
-release follows (`OverReturn`), and the result is that of
-`lean_apply_1(w, b)`; the call's outcome is exposed, as in
-`apply_over1`. The result represents `g x y` when `f`'s release left
-alive what `w` reaches, and `w`, at its application, is not
-multi-threaded and, when exclusive, unreferenced, or has tagged-scalar
-captures (at any count). Neither follows from
-`ComputesAt`, which gives the code no effect contract (a shared `f` is
-dropped after the call, which could free what the returned closure
-reaches, and the code may leave the returned closure's count anything);
-both are facts about the counts after the call, which a caller derives
-from what it knows of the call's outcome. For an exclusive `f`, whose
-retired block is freed, the release changes no object. -/
+code returns a function value (`LeanRepr.ofCode`), from a caller's entry
+state: `lean_apply_2(f, a, b)` (`apply_oversat`), on a closure
+representing `g : α → β → γ` this way (`IsFun`, at any count) and tagged
+scalars representing `x` and `y`, from a state that is an entry state of
+a call on `f`, `a` and `b` (`EntryOK`: the caller's view consistent, its
+counts sound with its references to `f` and the frame `F`, and what `f`
+reaches in a drop's storage), returns a representation of `g x y`.
+
+Everything between is derived, through the operation rules (decision
+26 b′). The code is called from the state `OverCall` gives, which is an
+entry state from the caller's frame with `f`'s reference kept by it (a
+shared `f`) or `f`'s block reserved (an exclusive one, retired); the
+code's return is that of a legal run (`CodeSpec.Legal`), so it holds
+exactly the returned closure `w` with sound counts and the frame kept
+(the rules' summary); `f`'s release after the call then frees the
+retired block, or drops a shared `f`, which keeps what `w` reaches since
+`w` is held; so the application of `w` to `b` starts from an entry state
+of a call on `w` and `b` from the same frame, and `apply1_callPost_of`
+gives its result. The returned closure may be exclusive, shared,
+persistent or multi-threaded. -/
 theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
-    {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a b r : Nat} {g : α → β → γ}
-    {x : α} {y : β} (hf : @ComputesAt α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
+    {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {rd rd' : ByteReader}
+    {f a b r : Nat} {g : α → β → γ} {x : α} {y : β}
+    (hf : @IsFun α (β → γ) _ (LeanRepr.ofCode S) S V.heap f g)
     (hx : LeanRepr.Dom x) (hy : LeanRepr.Dom y) (ha : ScalarArg x a) (hb : ScalarArg y b)
-    (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      (hdr.rc = 1 → NoRefsTo V.heap f) ∨ ∀ c ∈ fixed, IsScalar c)
+    (ha' : a < addrSpace) (hb' : b < addrSpace) (hentry : EntryOK F G [f, a, b] V rd)
     (h : Apply S E f [a, b] V rd (.ok (r, V', rd'))) :
-    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (n : Nat) (V₀ : AllocView)
-      (rd₀ : ByteReader) (w : Nat) (V₂ : AllocView) (rd₂ : ByteReader) (V₃ : AllocView) (rd₃ : ByteReader),
-      V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
-      OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀ ∧
-      spec.Pre (fixed ++ [a]) V₀ rd₀ ∧ spec.Post (fixed ++ [a]) V₀ rd₀ (.ok (w, V₂, rd₂)) ∧
-      OverReturn false f hdr n rd₀ V₂ rd₂ V₃ rd₃ ∧
-      IsFun S V₂.heap w (g x) ∧
-      (V₃.heap = V₂.heap ∨ DecRef f V₂ rd₂ (.ok (V₃, rd₃))) ∧
-      Apply1 S E w b V₃ rd₃ (.ok (r, V', rd')) ∧
-      ((∀ c, Footprint V₂.heap w c → (V₂.heap c).isSome → (V₃.heap c).isSome) →
-        (∀ hdr fn ar fixed, V₃.heap w = some (hdr, .closure fn ar fixed) →
-          (0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V₃.heap w)) ∨ ∀ c ∈ fixed, IsScalar c) →
-        LeanRepr.boxed V'.heap (g x y) r) := by
-  obtain ⟨hdr, fn, fixed, spec, n, V₀, rd₀, w, V₂, rd₂, V₃, rd₃, ho, hs, hcall, hpre, hpost, hret, hw,
-    hrel, happ⟩ := @apply_over1 α (β → γ) _ (LeanRepr.ofCode S) S E V rd f a [b] g x _ hf hx ha (by simp)
-      (fun hdr fn ar fixed ho => ⟨fun h => absurd h (by simp [Layout.closureMaxArgs]), hst hdr fn ar fixed ho⟩) h
-  have hw : IsFun S V₂.heap w (g x) := hw
-  refine ⟨hdr, fn, fixed, spec, n, V₀, rd₀, w, V₂, rd₂, V₃, rd₃, ho, hs, hcall, hpre, hpost, hret, hw,
-    hrel, happ, fun hkeep hst' => ?_⟩
-  have hw₃ : IsFun S V₃.heap w (g x) := by
-    rcases hrel with he | hdec
-    · exact IsFun.frame (fun c _ => by simp [SameShape, he]) hw
-    · refine IsFun.frame (fun c hc => ?_) hw
-      cases h3 : V₃.heap c with
-      | some o => exact DropBy.sameShape_of_live hdec (by simp [h3])
-      | none =>
-        cases h2 : V₂.heap c with
-        | none => simp [SameShape, h2, h3]
-        | some o => have := hkeep c hc (by simp [h2]); rw [h3] at this; cases this
-  exact apply1_scalar hw₃ hy hb hst' happ
+    LeanRepr.boxed V'.heap (g x y) r ∧
+      ∃ (w : Nat) (V₃ : AllocView) (rd₃ : ByteReader), IsFun S V₃.heap w (g x) ∧
+        EntryOK F (fun _ => False) [w, b] V₃ rd₃ ∧ Apply1 S E w b V₃ rd₃ (.ok (r, V', rd')) := by
+  have hp := hf.1
+  obtain ⟨-, hdr, fn, fixed, spec, Cap, ho, -, hs, hself, hloc, hcap, hacc, -, hcomp⟩ := hf
+  have hI := hentry.no_globals
+  have hhf : 0 < argRefs [f, a, b] f := argRefs_pos (by simp) hp.not_isScalar
+  have hab : ∀ q, ¬ IsScalar q → q ≠ a ∧ q ≠ b := fun q hq =>
+    ⟨fun e => hq (e ▸ ha.1), fun e => hq (e ▸ hb.1)⟩
+  obtain ⟨spec', hs', n, V₀, rd₀, hcall, hpre, hpost⟩ :=
+    Apply.over_one ho hp.not_isScalar (rest := [b]) (by simp) h
+  rw [hs] at hs'; cases hs'
+  rcases hpost with ⟨-, hab'⟩ | ⟨w, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
+  · cases hab'
+  have hcf : decide (Layout.closureMaxArgs < [b].length + 1) = false := by
+    simp [Layout.closureMaxArgs]
+  rw [hcf] at hcall hret
+  have hw₀ : ∀ c ∈ fixed ++ [a], c < addrSpace := fun c hc => by
+    rcases List.mem_append.mp hc with hc | hc
+    · exact hacc.1 c hc
+    · simp only [List.mem_singleton] at hc; subst hc; exact ha'
+  have hno : hdr.rc = 1 → NoRefsTo V.heap f := fun h1 => (hI.exclusive ho h1 hhf).2.2
+  have hcap₀ : Cap V₀.heap :=
+    OverCall.capture (releaseFirst := false) ho (fun h => absurd h (by decide)) hself hno hloc hcap hcall
+  have hrel : ∀ q, argRefs [f, a, b] q - (if q = f then 1 else 0) +
+      (ObjBody.closure fn (fixed.length + 1) fixed).refs.count q = argRefs (fixed ++ [a]) q := by
+    intro q
+    rw [argRefs_release hp.not_isScalar [a, b] q]
+    exact congrFun (argRefs_congr fun q hq => by
+      obtain ⟨h1, h2⟩ := hab q hq
+      simp [List.count_append, Ne.symm h1, Ne.symm h2]) q
+  have hwb : argRefs [w] = argRefs [w, b] := argRefs_congr fun q hq => by
+    simp [List.count_cons, Ne.symm (hab q hq).2]
+  unfold OverCall at hcall
+  unfold OverReturn at hret
+  simp only [Bool.false_eq_true, ite_false] at hcall hret
+  -- the entry state of the first call, and the state after `f`'s release
+  have key : ∃ F' : CallFrame, EntryOK F' spec.globals (fixed ++ [a]) V₀ rd₀ ∧
+      ∀ obs, CallPost .anyRoom spec.globals spec.policy (fixed ++ [a]) V₀ rd₀ obs (.ok (w, V₂, rd₂)) →
+        EntryOK F (fun _ => False) [w, b] V₃ rd₃ ∧
+          ∀ d, Footprint V₂.heap w d → SameShape V₂.heap V₃.heap d := by
+    split at hcall
+    · rename_i h1
+      obtain ⟨hn, rfl, rfl, rfl⟩ := hcall
+      obtain ⟨hI₀, hnot⟩ := CallInv.retire hI hhf ho h1 hn
+      refine ⟨_, CallInv.of_held hrel hI₀, fun obs hobs => ?_⟩
+      rw [ite_eq_left_of_eq_true _ _ (eq_true h1)] at hret
+      obtain ⟨-, -, rfl, hw⟩ := hret
+      have hE₂ := CallPost.entryOK_result (CallInv.of_held hrel hI₀) hobs
+      exact ⟨CallInv.of_held (congrFun hwb) (CallInv.unreserve hE₂ hnot hw), fun _ _ => rfl⟩
+    · rename_i h1
+      have hI₁ := CallInv.incEach hI (ws := (ObjBody.closure fn (fixed.length + 1) fixed).refs)
+        (fun c hc => ⟨hI.wf.1.2.1 f _ ho c hc, .edge (.root (.inl hhf)) ho hc⟩) hcall
+      have hsplit : ∀ q, argRefs [f, a, b] q + (ObjBody.closure fn (fixed.length + 1) fixed).refs.count q =
+          argRefs (fixed ++ [a]) q + single f q := fun q => by
+        have := hrel q
+        have : (if q = f then 1 else 0) ≤ argRefs [f, a, b] q := by
+          split
+          · subst_vars; exact hhf
+          · exact Nat.zero_le _
+        simp only [single]; omega
+      have hS₀ : DropStorage V₀ (0 < single f ·) := fun c hc => hI₁.storage c (hc.mono_roots
+        fun q hq => .inl (by
+          simp only [single] at hq; split at hq
+          · subst_vars; show 0 < argRefs [q, a, b] q + _; omega
+          · omega))
+      have hE₀ := (CallInv.of_held hsplit hI₁).frame_out
+      refine ⟨_, hE₀, fun obs hobs => ?_⟩
+      rw [ite_eq_right_of_eq_false _ _ (eq_false h1)] at hret
+      have hE₂ := CallPost.entryOK_result hE₀ hobs
+      have hS₂ := CallPost.keeps_dropStorage_of (R := (0 < single f ·))
+        (fun q hq => by dsimp only; omega) hE₀ hobs hS₀
+      have hI₂ := CallInv.frame_in hE₂ (fun _ h => h.elim) hS₂
+      have hh₂ : 0 < argRefs [w] f + single f f := by simp
+      have hI₃ := (CallStep.inv_drop (s := ⟨V₂, rd₂, fun q => argRefs [w] q + single f q, []⟩)
+        hI₂ hh₂ hret).1
+      refine ⟨CallInv.of_held (fun q => ?_) hI₃, fun d hd => CallInv.drop_keeps hI₂ hh₂ hret d
+        (hd.mono_roots fun q ⟨hq, hns⟩ => ?_)⟩
+      · show argRefs [w] q + single f q - (if q = f then 1 else 0) = argRefs [w, b] q
+        rw [← congrFun hwb q]; simp [single]
+      · show single f q < argRefs [w] q + single f q
+        have := argRefs_pos (l := [w]) (q := q) (by simp [hq]) hns
+        omega
+  obtain ⟨F', hE₀, hafter⟩ := key
+  obtain ⟨obs, hobs⟩ := (hacc.2 x a V₀ rd₀ F' hx (ha.2 _) hw₀ hcap₀ hE₀).2.1 _ hpost
+  obtain ⟨hE₃, hsh⟩ := hafter obs hobs
+  have hw₂ : IsFun S V₂.heap w (g x) := hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _) hcap₀ hpost
+  have hw₃ : IsFun S V₃.heap w (g x) := IsFun.frame hsh hw₂
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hres⟩ :=
+    apply1_callPost_of hw₃ hy (fun _ _ => hb.2 _) hb' hE₃ happ
+  exact ⟨hres, w, V₃, rd₃, hw₃, hE₃, happ⟩
 
 end LeanObjectModel

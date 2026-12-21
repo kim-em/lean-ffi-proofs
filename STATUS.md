@@ -365,19 +365,16 @@ and its exit are on main.
         what follows the code's return is a domain `Rest` the caller
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
-        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1` and `CapturesInhabited`): a successful
-        result represents `g x y` where the shared closure's drop after
-        the call left alive what the returned closure reaches, and the
-        returned closure, at its application, is not multi-threaded and,
-        when exclusive, unreferenced, or has tagged-scalar captures (the
-        call's precondition and outcome are exposed for the caller to
-        show both). The first call's code is
-        assumed only to compute (`Computes1`); the returned closure is an
-        `IsFun`, with `Accepts1`. Neither callee assumption gives those
-        two conditions (the code has no effect contract here), nor
-        excludes that a shared closure's drop after the call frees the
-        closure the code returned, so it does not show that a shared
-        call succeeds (no progress statement is made for any arity);
+        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1` and
+        `ClosureRealizable`), through `apply_oversat` with tagged-scalar
+        arguments: from the caller's entry state on the closure and both
+        arguments, a successful result represents `g x y`, at any count
+        of either closure. The first call's entry is derived (the block
+        retired, or the fixed arguments incremented), its legal run's
+        summary (`CallPost.summary`) keeps the returned closure live
+        through the release after the call, and its application is
+        `apply1_callPost_of`'s. Not covered: `lean_apply_m` and a heap
+        second argument; no progress statement is made for any arity;
       - contract fixtures: 44 applications with tagged-scalar captures
         and arguments (a single capture and the first argument
         `lean_box(0)`), in one step or
@@ -412,12 +409,17 @@ and its exit are on main.
       where no block is free), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap, and so is a closure capturing a heap
-      string (`fun () => s`). `IsFun` also asks that the captures be
-      realizable: an entry state of a call on them alone, with their
-      shapes (`CapturesInhabited`, decision 46 c; the empty view with no
-      captures, built for the captured string in the tests); `apply1_callPost` gives the rules'
-      outcome at an application, from an entry state (`EntryOK`) after
-      the release, which `ApplyPre` does not yet supply, and in the
+      string (`fun () => s`). `IsFun` also asks that the closure and its
+      capture graph be realizable (`ClosureRealizable`, decision 46 d: a
+      consistent view with their shapes); a binding promising calls on a
+      declared domain asks `CallableOn`, an entry state of the saturated
+      call per argument, which makes `Accepts1` substantive (a capture
+      leaving no room for a `String` argument is not `CallableOn`, in the
+      tests); `apply1_callPost` gives the rules'
+      outcome at an application from the caller's entry state
+      (`EntryOK` on the closure and the argument), deriving the code's
+      entry through the release at any count (`ReleaseClosure.entryOK`;
+      `ApplyPre` alone does not supply an `EntryOK`), and in the
       geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code

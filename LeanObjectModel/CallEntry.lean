@@ -1,0 +1,204 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.CallSummary
+public import LeanObjectModel.FreeFacts
+
+/-!
+# Moving between call states (decision 26 b′)
+
+Facts about the call invariant (`CallInv`, `CallSummary.lean`) outside
+the operations of a run: the steps the runtime makes around a call of a
+closure's code (`lean_apply_*`'s release of the closure, and
+over-application's retirement and release after the call), and moving
+references between the call's tokens and its caller's frame. Everything
+here is proved; `Closure.lean` and `ClosureArity.lean` use it to derive
+the entry state of a closure's code from its caller's (`EntryOK`), so
+that the code's effect contract (`CallPost`) and its summary apply.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+/-- The invariant depends on the tokens only through their counts. -/
+theorem CallInv.of_held {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
+    {held held' : Nat → Nat} {raw : List (Nat × Nat)} (e : ∀ q, held q = held' q)
+    (h : CallInv F G ⟨V, rd, held, raw⟩) : CallInv F G ⟨V, rd, held', raw⟩ := by
+  have : held = held' := funext e
+  subst this; exact h
+
+/-- A call that reads no global keeps the invariant of one that may. -/
+theorem CallInv.no_globals {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s) :
+    CallInv F (fun _ => False) s :=
+  { hI with
+    globals := fun _ h => h.elim
+    storage := fun c hc => hI.storage c (hc.mono_roots fun _ hq => hq.imp_right False.elim) }
+
+/-- Reachability from a union of roots is from one of them. -/
+theorem Reachable.or_roots {H : LeanHeap} {R R' : Nat → Prop} {c : Nat}
+    (h : Reachable H (fun q => R q ∨ R' q) c) : Reachable H R c ∨ Reachable H R' c := by
+  induction h with
+  | root h => exact h.imp .root .root
+  | edge _ ha hb ih => exact ih.imp (fun h => .edge h ha hb) (fun h => .edge h ha hb)
+
+/-- References `e` the call holds move to its frame: the caller keeps
+them through the call. -/
+theorem CallInv.frame_out {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
+    {held e : Nat → Nat} {raw : List (Nat × Nat)} (hI : CallInv F G ⟨V, rd, fun q => held q + e q, raw⟩) :
+    CallInv ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩ := by
+  refine ⟨hI.wf, hI.sound.mono fun x _ => by dsimp only; omega, fun q (hq : 0 < held q) =>
+    hI.held_live q (show 0 < held q + e q by omega), fun q hq => ?_, fun g hg => by have := hI.globals g hg; dsimp only; omega,
+    hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, fun c hc => hI.storage c
+      (hc.mono_roots fun q hq => hq.imp_left fun (h : 0 < held q) =>
+        show 0 < held q + e q by omega)⟩
+  have hq : 0 < F.ext q + e q := hq
+  by_cases h : 0 < F.ext q
+  · exact hI.ext_live q h
+  · exact hI.held_live q (show 0 < held q + e q by omega)
+
+/-- And back: references `e` the frame kept through a call return to the
+caller's tokens, when what they reach is in the domain of a drop and the
+frame without them still refers to every global. -/
+theorem CallInv.frame_in {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd : ByteReader}
+    {held e : Nat → Nat} {raw : List (Nat × Nat)}
+    (hI : CallInv ⟨fun q => F.ext q + e q, F.reserved⟩ G ⟨V, rd, held, raw⟩)
+    (hG : ∀ g, G g → 0 < F.ext g) (hS : DropStorage V (0 < e ·)) :
+    CallInv F G ⟨V, rd, fun q => held q + e q, raw⟩ := by
+  refine ⟨hI.wf, hI.sound.mono fun x _ => by dsimp only; omega, fun q hq => ?_, fun q hq =>
+    hI.ext_live q (by dsimp only; omega), hG, hI.raw_nodup, hI.raw_pending, hI.raw_packable,
+    hI.reserved, fun c hc => ?_⟩
+  · dsimp only at hq
+    by_cases h : 0 < held q
+    · exact hI.held_live q h
+    · exact hI.ext_live q (by dsimp only; omega)
+  · have hc' : Reachable V.heap (fun q => (0 < held q ∨ G q) ∨ 0 < e q) c :=
+      hc.mono_roots fun q hq => by
+        rcases hq with hq | hq
+        · by_cases h : 0 < held q
+          · exact .inl (.inl h)
+          · exact .inr (by dsimp only at hq; omega)
+        · exact .inl (.inr hq)
+    rcases hc'.or_roots with h | h
+    · exact hI.storage c h
+    · exact hS c h
+
+/-- `lean_inc` of each of the references `ws` (`IncEach`), each an object
+the call can read, keeps the invariant: the call gains the references. -/
+theorem CallInv.incEach {F : CallFrame} {G : Nat → Prop} {V V' : AllocView} {rd rd' : ByteReader}
+    {held : Nat → Nat} {raw : List (Nat × Nat)} {ws : List Nat} (hI : CallInv F G ⟨V, rd, held, raw⟩)
+    (hws : ∀ c ∈ ws, V.heap.Live c ∧ Reachable V.heap (fun q => 0 < held q ∨ G q) c)
+    (h : IncEach ws V rd V' rd') : CallInv F G ⟨V', rd', fun q => held q + ws.count q, raw⟩ := by
+  have hwf := hI.wf.incEach h
+  have hB := (IncEach.rcBalanced hI.wf h).1
+  have hS' := RCSoundMT.of_rcBalanced hI.sound hB fun x => Nat.zero_le _
+  obtain ⟨rfl, -, -⟩ := h
+  have hlive : ∀ c, LeanHeap.Live (fun c => (V.heap c).map fun o =>
+      (({ o.1 with rc := incIter o.1.rc (ws.count c) } : ObjHdr), o.2)) c ↔ V.heap.Live c := by
+    intro c; simp only [LeanHeap.Live]; cases V.heap c <;> simp
+  have htrk : ∀ c o', ((V.heap c).map fun o =>
+      (({ o.1 with rc := incIter o.1.rc (ws.count c) } : ObjHdr), o.2)) = some o' →
+      (rcKind o'.1.rc).logical.isSome → ∃ o, V.heap c = some o ∧ (rcKind o.1.rc).logical.isSome ∧
+        o'.2 = o.2 ∧ Obj.extent o' = Obj.extent o := by
+    intro c o' ho' ht
+    obtain ⟨hd, b, h0, rfl⟩ := incHeap_some ho'
+    refine ⟨(hd, b), h0, ?_, rfl, Obj.extent_of_other _ rfl⟩
+    obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+    obtain ⟨m₀, hm₀, -⟩ := (incIter_countStep (Obj.rcRange (hI.wf.1.1 c _ h0).2.1)
+      (ws.count c)).1.logical (n' := m) hm
+    simp [hm₀]
+  refine ⟨hwf, hS'.mono fun x hx => ?_, fun q hq => (hlive q).mpr ?_,
+    fun q hq => (hlive q).mpr (hI.ext_live q hq), hI.globals, hI.raw_nodup, hI.raw_pending,
+    hI.raw_packable, hI.reserved, ?_⟩
+  · have : V.heap x ≠ none := by
+      have := (hlive x).mp hx; simp only [LeanHeap.Live] at this
+      intro h0; rw [h0] at this; cases this
+    have hs : (V.heap x).isSome := by cases h : V.heap x <;> simp_all
+    simp only [this, ite_false, hs, ite_true]; omega
+  · dsimp only at hq
+    by_cases h : 0 < held q
+    · exact hI.held_live q h
+    · exact (hws q (List.count_pos_iff.mp (by omega))).1
+  · refine hI.storage.transfer (Q := fun _ => False) (fun c hc => .inl ?_) (fun _ _ h => h.elim)
+      (fun c o' ho' ht _ _ => htrk c o' ho' ht) fun c n' _ _ hn => hn
+    refine hc.lift (fun c hc => ?_) fun a' o' b ha' hb hp => ?_
+    · rcases hc with hc | hc
+      · dsimp only at hc
+        by_cases h : 0 < held c
+        · exact .root (.inl h)
+        · exact (hws c (List.count_pos_iff.mp (by omega))).2
+      · exact .root (.inr hc)
+    · obtain ⟨hd, b', h0, rfl⟩ := incHeap_some ha'
+      exact .edge hp h0 hb
+
+/-- A return leaves the call holding exactly its result: the state it
+returns in is an entry state of a call on the result alone. -/
+theorem CallPost.entryOK_result {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
+    (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
+    EntryOK F G [r] V' rd' := by
+  obtain ⟨-, -, s, hrun, rfl, rfl, hheld, hraw⟩ := h
+  obtain ⟨hI, -, -⟩ := hrun.summary hentry
+  have e : s = ⟨s.view, s.bytes, s.held, s.raw⟩ := rfl
+  rw [e, hheld, hraw] at hI
+  exact CallInv.of_held (fun q => by
+    simp only [argRefs, resultRefs, List.count_singleton]
+    by_cases hq : IsScalar q
+    · have : ¬ (q = r ∧ ¬ IsScalar r) := fun ⟨e, h⟩ => h (e ▸ hq)
+      simp [hq, this]
+    · by_cases hqr : q = r
+      · subst hqr; simp [hq]
+      · simp [hq, hqr, Ne.symm hqr]) hI
+
+/-- Tokens depend on the argument words only through how often each
+non-scalar word occurs. -/
+theorem argRefs_congr {l l' : List Nat} (h : ∀ q, ¬ IsScalar q → l.count q = l'.count q) :
+    argRefs l = argRefs l' := by
+  funext q; simp only [argRefs]; split
+  · rfl
+  · exact h q ‹_›
+
+/-- A reserved block the call's frame keeps (`F.reserved`), once freed
+by the caller after the call (`mi_free`, writing only the block), is no
+longer reserved: the invariant holds of the frame without it. -/
+theorem CallInv.unreserve {F : CallFrame} {G : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {held : Nat → Nat} {p n : Nat}
+    (hI : CallInv ⟨F.ext, (p, n) :: F.reserved⟩ G ⟨V, rd, held, []⟩) (hnot : (p, n) ∉ F.reserved)
+    (hw : WritesOnly rd rd' p n) :
+    CallInv F G ⟨{ V with pending := V.pending.erase (p, n) }, rd', held, []⟩ := by
+  have hp : (p, n) ∈ V.pending := (hI.reserved _ List.mem_cons_self).1
+  refine ⟨hI.wf.freePending hp hw, hI.sound, hI.held_live, hI.ext_live, hI.globals, List.nodup_nil,
+    (fun _ h => nomatch h), (fun _ h => nomatch h), fun b hb => ⟨?_, List.not_mem_nil⟩, hI.storage⟩
+  have hbp : b ≠ (p, n) := fun e => hnot (e ▸ hb)
+  exact (List.mem_erase_of_ne hbp).mpr (hI.reserved b (List.mem_cons_of_mem _ hb)).1
+
+/-- The caller's references keep the storage conditions of a drop for
+any roots among them (`CallPost.keeps_dropStorage` for some of the
+frame's references). -/
+theorem CallPost.keeps_dropStorage_of {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {obs : CallObs} {R : Nat → Prop} (hR : ∀ q, R q → 0 < F.ext q) (hentry : EntryOK F G args V rd)
+    (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) (hS : DropStorage V R) : DropStorage V' R := by
+  obtain ⟨-, -, s, hrun, rfl, rfl, -, -⟩ := h
+  obtain ⟨-, hf, -⟩ := hrun.summary hentry
+  intro c hc o' ho' ht
+  have hback : Reachable V.heap R c := by
+    refine hc.lift (P := fun c => Reachable V.heap R c) (fun q hq => .root hq) fun a o b ha hb ih => ?_
+    have hpa : Protected F V.heap a := ih.mono_roots hR
+    obtain ⟨o₀, h0, -, -⟩ := SameShape.some (H := s.view.heap) (H' := V.heap) (hf.shape a hpa).symm ha
+    exact .edge ih h0 hb
+  have hc0 : Protected F V.heap c := hback.mono_roots hR
+  obtain ⟨o, ho, hto⟩ := hf.tracked c o' hc0 ho' ht
+  have hsh := hf.shape c hc0
+  have he := hsh.extent ho ho'
+  have hb : o'.2 = o.2 := by
+    unfold SameShape at hsh; rw [ho, ho'] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact hsh.2.2.symm
+  obtain ⟨hab, hpk⟩ := hS c hback o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
+
+end LeanObjectModel

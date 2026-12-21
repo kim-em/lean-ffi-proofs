@@ -16,6 +16,13 @@ namespace LeanObjectModelTests
 
 open LeanObjectModel
 
+/-- A closure in a finite heap that passes the checks has a well-formed
+realization: the heap itself. -/
+theorem realizable_ofList {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) (hok : HeapListOK l)
+    (w : Nat) (fixed : List Nat) : ClosureRealizable (.ofList l) w fixed :=
+  ⟨⟨.ofList l, [], []⟩, readerOf l, ⟨encodes_readerOf hnd hok, List.nodup_nil, (fun _ h => nomatch h),
+    List.nodup_nil, (fun _ h => nomatch h)⟩, rfl, fun _ _ => rfl⟩
+
 /-- `applyTo(f, n) = lean_apply_1(f, n)` for an owned closure `f`
 representing `g : Nat → Nat` and a small `n`: the result represents
 `g n`, whether `f` is exclusive or shared. -/
@@ -77,7 +84,7 @@ with a spec that accepts every argument and returns, and no captures
 (the capture invariant `True`). -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl, rfl,
-    by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, capturesInhabited_nil _, ?_⟩
+    by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, realizable_ofList (by decide) (by decide) _ _, ?_⟩
   intro x aw V rd r V' rd' _ hx _ hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -134,7 +141,7 @@ theorem snd_isFun2 :
     @IsFun2 (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, rfl, rfl, rfl,
     by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ => ?_⟩,
-    capturesInhabited_nil _, ?_⟩
+    realizable_ofList (by decide) (by decide) _ _, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
     have hax : aw = box 0 := hax
     subst hax
@@ -241,7 +248,7 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat} {
   have hf := @applyUnder_correct (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs E sndView _ rd _
     0x40 (box 0) 0x100 snd' ⟨trivial⟩ snd_isFun2 trivial (scalarArg_erased _)
     (by unfold box addrSpace; decide) (fun hdr _ _ _ h => by cases h; exact ⟨by decide, .inr (by simp)⟩)
-    (fun _ _ _ _ h d ⟨c, hc, _⟩ => by cases h; simp at hc) (snd_under E hE rd)
+    (snd_under E hE rd)
   have := apply1_scalar hf (nat_dom n (by
     have : digitCount n ≤ 1 := by
       simp only [digitCount]
@@ -346,7 +353,7 @@ free, and runs out of memory only where none is. -/
 example : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ aw V rd _ _ hax _ _ _ => ?_⟩,
-    capturesInhabited_nil _, ?_⟩
+    realizable_ofList (by decide) (by decide) _ _, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     refine ⟨trivial, fun out hpost => ?_, ?_⟩
@@ -385,17 +392,15 @@ def constSpecs : CodeSpecs := fun fn => if fn = 0x4000 then some constSpec else 
 
 /-- An exclusive closure of that code at 0x80, capturing the exclusive
 empty string at 0x40. -/
-def constHeap : LeanHeap :=
-  LeanHeap.ofList [(0x40, strObj 1), (0x80, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40]))]
+def constList : List (Nat × Obj) :=
+  [(0x40, strObj 1), (0x80, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40]))]
 
-/-- The capture is realizable (decision 46 c): the string alone, with the
-shape it has in `constHeap` (`entry_id`). -/
-theorem const_inhabited : CapturesInhabited (fun _ => False) [0x40] constHeap :=
-  ⟨strView 1, _, _, fun a ⟨c, hc, ha⟩ => by
-      simp only [List.mem_singleton] at hc; subst hc
-      have := Footprint.eq_of_leaf (o := strObj 1) rfl (by simp [strObj, ObjBody.refs, ObjBody.fields]) ha
-      subst this; rfl,
-    entry_id⟩
+def constHeap : LeanHeap := LeanHeap.ofList constList
+
+/-- The closure and its capture are realizable (decision 46 d): the heap
+itself. -/
+theorem const_realizable : ClosureRealizable constHeap 0x80 [0x40] :=
+  realizable_ofList (by decide) (by decide) _ _
 
 /-- The capture invariant: the capture represents `""`. -/
 def constCap : LeanHeap → Prop := fun H => LeanRepr.boxed H "" 0x40
@@ -422,11 +427,11 @@ theorem returnFixed_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
 represents `fun () => ""`, its code reading the string it captures,
 under the invariant that the capture represents `""`, which is local to
 the capture (`String`'s representation is) and holds now. -/
-example : IsFun constSpecs constHeap 0x80 (fun (_ : Unit) => "") := by
+theorem const_isFun : IsFun constSpecs constHeap 0x80 (fun (_ : Unit) => "") := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, constCap, rfl, rfl, rfl,
     by simp, fun H H' hsh hc => LeanRepr.Local.frame (fun a ha => hsh a ⟨0x40, by simp, ha⟩) hc,
     ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, rfl, rfl⟩, ⟨by simp [addrSpace],
-      fun _ aw V rd _ _ hax hw _ _ => ?_⟩, const_inhabited, ?_⟩
+      fun _ aw V rd _ _ hax hw _ _ => ?_⟩, const_realizable, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     have hc : 0x40 < addrSpace := hw 0x40 (by simp)
@@ -443,5 +448,157 @@ example : IsFun constSpecs constHeap 0x80 (fun (_ : Unit) => "") := by
   have hr : r = 0x40 := by
     simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
   subst hr; exact hcap
+
+/-! ## The call entry, derived (decision 46 d) -/
+
+/-- `constHeap` as a caller's view: both objects allocator-backed with
+their extents. -/
+def constView : AllocView := ⟨constHeap, [], [(0x40, 33), (0x80, 32)]⟩
+
+theorem constView_heap {c : Nat} {o : Obj} (h : constView.heap c = some o) :
+    (c = 0x40 ∧ o = strObj 1) ∨ (c = 0x80 ∧ o = (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40])) := by
+  simp only [constView, constHeap, constList, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+theorem constView_wf : constView.WF (readerOf constList) := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_⟩
+  simp only [constView, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl
+  · refine ⟨⟨strObj 1, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases constView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · decide
+  · refine ⟨⟨(⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40]), rfl, by decide⟩,
+      fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases constView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · decide
+    · exact absurd rfl hne
+
+/-- A caller holding the closure and passing `lean_box(0)`, with no other
+reference: an entry state of a call on both. -/
+theorem const_entry : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x80, box 0] constView
+    (readerOf constList) :=
+  entryOK_of constView_wf
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := constList) (by decide)) (by decide))
+    (fun a ha hs => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · simp [constView, constHeap, constList, LeanHeap.Live, LeanHeap.ofList]
+      · exact absurd (box_isScalar 0) hs)
+    (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c _ o ho _ => by
+      rcases constView_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact ⟨show (0x40, (strObj 1).extent) ∈ constView.blocks by decide, by unfold Packable; decide⟩
+      · exact ⟨show (0x80, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 [0x40])) ∈
+          constView.blocks by decide, by unfold Packable; decide⟩)
+
+/-- `lean_apply_1` of the closure capturing a string, from the caller's
+entry state, at its count of 1: the release frees the closure and
+passes the string's reference to the code, and `apply1_callPost`
+derives the code's entry state (nothing about the release is assumed),
+so the return is a legal run, whose summary says the result is live,
+and it represents `""`. -/
+example (E : RuntimeEnv) {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : Apply1 constSpecs E 0x80 (box 0) constView (readerOf constList) (.ok (r, V', rd'))) :
+    LeanRepr.boxed V'.heap "" r ∧ V'.heap.Live r := by
+  obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, -, -, -, hE, hobs, hr⟩ :=
+    apply1_callPost (x := ()) const_isFun trivial rfl (by decide) const_entry h
+  exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
+
+/-! ## Captures that leave no room for an argument (decision 46 d) -/
+
+/-- `""` is in `String`'s domain: the empty string at 0x40 represents it. -/
+theorem empty_dom : LeanRepr.Dom "" :=
+  ⟨trivial, .ofList [(0x40, strObj 1)], readerOf [(0x40, strObj 1)], 0x40,
+    encodes_readerOf (by simp) (by decide), by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, by decide, rfl⟩
+
+/-- A spec with no outcome at all. -/
+def emptySpec : CodeSpec where
+  Pre _ _ _ := True
+  Post _ _ _ _ := False
+
+def emptySpecs : CodeSpecs := fun fn => if fn = 0x5000 then some emptySpec else none
+
+/-- A persistent byte array at 8 that fills the address space up to its
+last 32 bytes. -/
+def bigCap : Obj := (⟨0, 0, 1, Layout.tagScalarArray⟩, .sarray (2 ^ 64 - 64) [])
+
+/-- A persistent closure of `emptySpec`'s code in those last 32 bytes,
+capturing the byte array. -/
+def bigClosure : Obj := (⟨0, 0, 0, Layout.tagClosure⟩, .closure 0x5000 2 [8])
+
+def bigAddr : Nat := 2 ^ 64 - 32
+
+def bigList : List (Nat × Obj) := [(8, bigCap), (bigAddr, bigClosure)]
+
+/-- No consistent view with the capture's shape holds a `String`: the
+capture covers every address a string's 33 bytes could start at. -/
+theorem big_no_string {V : AllocView} {rd : ByteReader} (hV : V.WF rd)
+    (h8 : SameShape (.ofList bigList) V.heap 8) {s : String} {aw : Nat}
+    (hs : LeanRepr.boxed V.heap s aw) : False := by
+  have hs : IsString V.heap aw s := hs
+  obtain ⟨hw, hd, cap, ho, -⟩ := hs
+  obtain ⟨hd8, ho8, -, hoth⟩ :=
+    SameShape.some (H := .ofList bigList) (hd := bigCap.1) (b := bigCap.2) h8 (by decide)
+  have hne : aw ≠ 8 := fun e => by subst e; rw [ho8] at ho; cases ho
+  have hdis := hV.1.2.2 8 aw _ _ ho8 ho (Ne.symm hne)
+  obtain ⟨⟨-, -, hend⟩, hwf, -⟩ := hV.1.objAt ho
+  simp only [Obj.WF] at hwf
+  have hcap : s.toUTF8.data.toList.length + 1 ≤ cap := hwf.2.2.2.2.2.2.2.1
+  have hext : Obj.extent (hd8, bigCap.2) = 2 ^ 64 - 40 := by
+    have hoth : hd8.other = 1 := hoth
+    simp [Obj.extent, ObjHdr.elemSize, hoth, bigCap, Layout.sarrayDataOff, Layout.linearMarkMask]
+  rw [hext] at hdis
+  obtain ⟨h0, h8', -⟩ := hw
+  simp only [Obj.extent, Layout.stringDataOff, addrSpace] at hdis hend
+  omega
+
+/-- The closure is an `IsFun` of every `String → String`, with a code
+that has no outcome: its captures are realizable alone, and its capture
+invariant (the capture's shape) admits no entry state with a `String`
+argument, so `Accepts1` and `Computes1` hold vacuously. This is the
+case decision 46 c's realizability of the captures alone let through
+with `Accepts1` vacuous; decision 46 d leaves `IsFun` shape-local and
+puts the obligation on the binding (`CallableOn`, below). -/
+theorem big_isFun (g : String → String) : IsFun emptySpecs (.ofList bigList) bigAddr g := by
+  refine ⟨by decide, ⟨0, 0, 0, Layout.tagClosure⟩, 0x5000, [8], emptySpec,
+    fun H => ∀ a, (∃ c ∈ [8], Footprint (.ofList bigList) c a) → SameShape (.ofList bigList) H a,
+    by decide, rfl, rfl, by decide, CapturesLocal.shapes _ _, fun _ _ => rfl,
+    ⟨by decide, fun x aw V rd F _ hax _ hcap hentry => ?_⟩,
+    realizable_ofList (by decide) (by decide) _ _, fun _ _ _ _ _ _ _ _ _ _ h => False.elim h⟩
+  exact (big_no_string hentry.wf (hcap 8 ⟨8, by simp, Footprint.root (by decide)⟩) hax).elim
+
+/-- But a binding cannot promise to call it on a `String`: there is no
+entry state for any (`CallableOn` fails). -/
+theorem big_not_callable : ¬ CallableOn emptySpecs (.ofList bigList) bigAddr (fun _ : String => True) := by
+  rintro ⟨hdr, fn, fixed, spec, ho, -, hent⟩
+  obtain ⟨aw, V, rd, F, hsh, -, hax, hentry⟩ := hent "" empty_dom trivial
+  have ho' : LeanHeap.ofList bigList bigAddr = some bigClosure := by decide
+  rw [ho'] at ho
+  simp only [bigClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
+  obtain ⟨-, -, -, rfl⟩ := ho
+  exact big_no_string hentry.wf (hsh 8 ⟨8, by simp, Footprint.root (by decide)⟩) hax
+
+/-- And in general a code with no outcome is not callable on any
+argument: at a binding, `Accepts1` is not vacuous
+(`IsFun.accepts_of_callable`). -/
+theorem emptySpec_not_callable {H : LeanHeap} {w : Nat} {g : String → String}
+    (hf : IsFun emptySpecs H w g) : ¬ CallableOn emptySpecs H w (fun _ : String => True) := by
+  intro hc
+  obtain ⟨_, fn, _, spec, _, _, _, _, hs, _, _, _, hprog⟩ :=
+    hf.accepts_of_callable hc (x := "") empty_dom trivial
+  obtain ⟨out, -, hpost, -⟩ := hprog
+  have hsp : spec = emptySpec := by
+    simp only [emptySpecs] at hs
+    split at hs
+    · cases hs; rfl
+    · cases hs
+  subst hsp
+  exact hpost
 
 end LeanObjectModelTests

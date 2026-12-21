@@ -26,7 +26,7 @@ is set (`ThunkGet`, in `Closure.lean`) and otherwise calls
 `ThunkForce` is the contract of step 2 for a thunk that stays owned by
 one thread (`Unshared`, before and after the call): the single-threaded
 forcing path. `ThunkForcePre` is its domain: an unforced thunk with a
-closure, single-threaded, whose application is within `ApplyPre` once
+closure that is not multi-threaded, single-threaded, whose application is within `ApplyPre` once
 the thunk's slot is cleared (the reference to `c` passing from the heap
 to the invocation), and whose every return leaves the thunk in place,
 still unforced, with its tag, `m_other` and an unshared count, and
@@ -97,7 +97,9 @@ def ThunkForce (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd : 
           V' = V₂.setThunk t hdr₂ size r 0 ∧ WritesOnly rd₂ rd' (t + 8) 8 ∧ WordAt rd' (t + 8) r
 
 /-- `ThunkForce`'s domain: an unforced thunk with a closure `c`, owned by
-one thread (`Unshared`), held by a reference outside the heap that the
+one thread (`Unshared`), the closure not multi-threaded (a positive or
+persistent count: `apply1_correct`'s premise, so that its release keeps
+what its captures reach), held by a reference outside the heap that the
 application is not given (`1 ≤ ext t`; the application owns only `c`,
 and `c` does not reach the thunk), so that the code, which meets the
 runtime effect contract a call would (PLAN.md, the closure-argument
@@ -118,6 +120,7 @@ that premise. -/
 def ThunkForcePre (S : CodeSpecs) (E : RuntimeEnv) (ext own : Nat → Nat) (t : Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
   ∃ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ Unshared hdr.rc ∧
+    (∀ hc fn ar fixed, V.heap c = some (hc, .closure fn ar fixed) → 0 ≤ hc.rc) ∧
     1 ≤ ext t ∧ (∀ q, Reachable V.heap (· = c) q → q ≠ t) ∧
     ∀ rd₁, WritesOnly rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
       ApplyPre S (fun q => ext q + single c q) (fun q => own q + single c q) c [box 0]
@@ -148,15 +151,14 @@ def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd :
       Inc r V₁ rd₁ (.ok (V', rd'))
 
 /-- An unforced thunk at `w` whose closure represents `g : Unit → α`
-(`IsFun`), the closure not multi-threaded (`apply1_correct`'s premise:
-a positive or persistent count). Its value, once forced, represents `g ()`. Nothing here
-constrains the thunk's own count: `ThunkForcePre` is what excludes a
-shared thunk from the forcing domain. -/
+(`IsFun`). Its value, once forced, represents `g ()`. This is a
+representation, shape-local like `IsFun`: nothing here constrains a
+count, the thunk's or its closure's. `ThunkForcePre` is what excludes a
+shared thunk, and a multi-threaded closure, from the forcing domain. -/
 def IsUnforcedThunk {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
-    hdr.tag = Layout.tagThunk ∧ IsFun S H c g ∧
-    ∀ hc fn ar fixed, H c = some (hc, .closure fn ar fixed) → 0 ≤ hc.rc
+    hdr.tag = Layout.tagThunk ∧ IsFun S H c g
 
 /-! ## Waiting on a completed task -/
 
@@ -214,10 +216,10 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
       V₂.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧ LeanRepr.boxed V₂.heap (g ()) r ∧
       ((∀ a, Footprint V₂.heap r a → a ≠ t) →
         LeanRepr.boxed V'.heap (g ()) r ∧ IsForcedThunk V'.heap t (g ())) := by
-  obtain ⟨hp, hdr, size, c, hth, htag, hf, hpos⟩ := ht
+  obtain ⟨hp, hdr, size, c, hth, htag, hf⟩ := ht
   obtain ⟨hdr', size', c', hth', -, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, -, -⟩ := h
   rw [hth] at hth'; cases hth'
-  obtain ⟨hdrp, sizep, cp, hthp, -, -, -, hpre', hpre⟩ := hpre
+  obtain ⟨hdrp, sizep, cp, hthp, -, -, hpos, -, hpre', hpre⟩ := hpre
   rw [hth] at hthp; cases hthp
   obtain ⟨hr0, hdr₃, ht3, htag3, -, -⟩ := (hpre rd₁ hw1 hz1).2 r V₂ rd₂ happ
   rw [ht2] at ht3; cases ht3
