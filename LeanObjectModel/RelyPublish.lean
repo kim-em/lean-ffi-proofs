@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.RelySteps
+public import LeanObjectModel.CallLaid
 
 /-!
 # The safe-publication premise of a run, derived up to visibility (milestone 5)
@@ -368,6 +369,19 @@ theorem AllocStep.sees_adopt {s s' : GState} {a : Nat} {o : Obj} (hinv : s.Inv)
     rw [href y oy hy'] at hlt
     exact Nat.lt_irrefl _ hlt
 
+/-- What a holder sees after a step that only erases objects of count
+not 0, keeping the ledger and the deletion list, it saw before: no
+shared root is new, and every owning edge was there. -/
+theorem GState.Sees.of_erase {s s' : GState} (hH : ∀ x o, s'.V.heap x = some o → s.V.heap x = some o)
+    (hL : s'.L = s.L) (hD : s'.D = s.D) {R : Nat → Nat} {y : Nat} (hy : s'.Sees R y) :
+    s.Sees R y := by
+  induction hy with
+  | root hr =>
+    rcases hr with hr | ⟨⟨o, ho, hu⟩, hzD⟩
+    · exact .root (.inl hr)
+    · exact .root (.inr ⟨⟨o, hH _ _ ho, hu⟩, by rw [← hD]; exact hzD⟩)
+  | edge _ hoy hlt hP ih => rw [hL] at hlt; exact .edge ih (hH _ _ hoy) hlt hP
+
 /-- **An allocator step keeps the layout** off the deletion list and
 what the references the thread's others leave do not see: a block's
 bytes and their writes are pending (`AllocView.LaidOff.addPending`,
@@ -411,6 +425,16 @@ theorem AllocStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c
       · exact absurd hs0 hb
       · exact absurd hb hba
     · exact .inr hs
+  | @retire _ _ a o ho _ _ hb _ _ hV' hrd _ hL hD =>
+    rw [hV', hrd]
+    refine (hV.retire ho hb).1.mono fun b hb' => ?_
+    rw [hD]
+    refine hb'.imp_right fun hs hs' => hs (GState.Sees.of_erase (fun x o' hx => ?_) hL hD hs')
+    rw [hV'] at hx
+    simp only [AllocView.retire, LeanHeap.erase] at hx
+    split at hx
+    · cases hx
+    · exact hx
 
 /-- **Every other thread's step keeps the layout**, whatever the
 exceptions (with the objects being deleted after it), but an assumed
@@ -456,6 +480,7 @@ theorem AllocStep.laidOwn {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
     have ho := hreads a o ha ha'
     rw [hrd] at ho
     rw [hV', hrd]; exact hV.publish hp ho
+  | retire ho _ _ hb _ _ hV' hrd => rw [hV', hrd]; exact (hV.retire ho hb).1
 
 /-- **The call's own steps keep the run's layout**: a primitive keeps
 the layout off the exceptions restricted to the objects present before
@@ -630,8 +655,9 @@ theorem GState.TokensOK.keep {s s' : GState} (h : s.TokensOK) (hraw : s'.raw = s
 blocks without duplicates (as bytes that lay out the view have them): a
 new block is apart from every pending one, and gets its token; an
 adoption or a free spends the token of the pending block it takes. -/
-theorem AllocStep.tokens {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
-    (hpnd : s.V.pending.Nodup) (ht : s.TokensOK) : s'.TokensOK := by
+theorem AllocStep.tokens {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) : s'.TokensOK := by
+  have hpnd := hV.2.1
   obtain ⟨hnd, hmem, hext, hall⟩ := ht
   have fresh : ∀ {q n : Nat}, 0 < n → s.V.Apart q n → (q, n) ∉ s.raw ++ s.resv := fun h0 hap hm => by
     rcases hap.2.1 _ (hmem _ hm) with h | h <;> simp at h <;> omega
@@ -702,6 +728,16 @@ theorem AllocStep.tokens {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c 
   | @free _ _ q n hr _ hV _ _ _ _ _ hraw hresv =>
     unfold GState.TokensOK; rw [hraw, hresv, hV]
     exact spend (x := (q, n)) (by rcases hr with hr | hr <;> simp [hr])
+  | @retire _ _ a o ho _ _ hb _ _ hV' _ _ _ _ _ hraw hresv =>
+    unfold GState.TokensOK; rw [hraw, hresv, hV']
+    have hf : (a, o.extent) ∉ s.raw ++ s.resv := fun hm => (hV.retire ho hb).2 (hmem _ hm)
+    refine ⟨List.nodup_cons.mpr ⟨hf, hnd⟩, fun b hb => ?_, hext, fun b hb => ?_⟩
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (hmem b hb)
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (hall b hb)
 
 /-- **Every other thread's step keeps the storage tokens well formed**,
 in bytes that lay out the view. -/
@@ -715,7 +751,7 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   | write _ _ _ _ _ hV' _ _ _ _ _ _ _ _ _ _ _ hraw hresv =>
     exact ht.keep hraw hresv (by rw [hV'])
   | del h hraw hresv => exact ht.keep hraw hresv h.pending_eq
-  | alloc h => exact h.tokens hV.2.1 ht
+  | alloc h => exact h.tokens hV ht
   | slot _ _ _ _ _ _ hV' _ _ _ _ _ _ hraw hresv => exact ht.keep hraw hresv (by rw [hV'])
 
 /-- The call's own step keeps the storage tokens well formed. -/
@@ -723,7 +759,7 @@ theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     (h : OwnStep A Q hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
   cases h with
   | prim hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
-  | alloc ha => exact ha.tokens hV.2.1 ht
+  | alloc ha => exact ha.tokens hV ht
 
 /-- **Along a run, the storage tokens stay well formed**: from a state
 of the discipline laid out, with well-formed tokens. So a reservation's
@@ -968,6 +1004,7 @@ theorem AllocStep.writes {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c 
   | @init _ _ q n q' m hr hp h1 h2 _ hw =>
     exact ⟨q, n, .inl ⟨List.mem_append_left _ hr, hp⟩, fun x hx => hw x (by omega)⟩
   | adopt _ _ _ _ _ _ _ hrd => exact ⟨0, 0, .inr s.V.apart_zero, fun x _ => by rw [hrd]⟩
+  | retire _ _ _ _ _ _ _ hrd => exact ⟨0, 0, .inr s.V.apart_zero, fun x _ => by rw [hrd]⟩
   | @free _ _ q n hr hp _ hw =>
     exact ⟨q, n, .inl ⟨by rcases hr with hr | hr <;> simp [hr], hp⟩, hw⟩
 

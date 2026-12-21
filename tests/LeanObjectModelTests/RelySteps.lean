@@ -1260,7 +1260,10 @@ example {c : Nat → Nat} {s' : RunState} :
     rcases hac 0x80 (.inr (by decide)) with h0 | ha
     · cases h0
     · exact absurd (reach_only ha) (by decide)
-  | alloc ha => cases ha.produced (x := 0x80) (by decide)
+  | alloc ha hcm =>
+    rcases ha.produced (x := 0x80) (by decide) with h0 | ⟨a, -, hc, -⟩
+    · cases h0
+    · have := hcm a; rw [hc, single_self] at this; exact absurd this (by simp [s])
 
 end OwnReach
 
@@ -1812,20 +1815,25 @@ theorem free (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₄ rd)
 theorem run (rd : ByteReader) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (a₀ rd) (a₅ rd) := by
-  have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
+  have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g → s.g.Inv →
       s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
       s.hfTok = (fun _ => False) → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h h0 hm hmt hht hmt' hht' => h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _)
+    fun h hinv h0 hm hmt hht hmt' hht' => h.otherStep hinv (fun _ => by rw [h0]; exact Nat.zero_le _)
       (fun _ h => h.elim) hm hmt' hht' fun b hb => by
         rw [hmt, hht] at hb; rcases hb with h | h <;> cases h
+  have hinv₀ := (discipline rd).inv
+  have hinv₁ := (alloc rd).inv hinv₀
+  have hinv₃ := (adopt rd).inv hinv₁
+  have hinv₄ := (reserve rd).inv hinv₃
   have hadopt : OtherStep A (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q)
       (single 0x40) (a₁ rd) (a₃ rd) :=
-    (adopt rd).otherStep (fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields])
+    (adopt rd).otherStep hinv₁ (fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields])
       (fun _ h => h.elim) rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h
-  exact .env (hz (alloc rd) rfl rfl rfl rfl rfl rfl) (.env (hz (init rd) rfl rfl rfl rfl rfl rfl)
-    (.env hadopt (.env (hz (reserve rd) rfl rfl rfl rfl rfl rfl)
-    (.env (hz (free rd) rfl rfl rfl rfl rfl rfl) (.done _)))))
+  exact .env (hz (alloc rd) hinv₀ rfl rfl rfl rfl rfl rfl)
+    (.env (hz (init rd) hinv₁ rfl rfl rfl rfl rfl rfl)
+    (.env hadopt (.env (hz (reserve rd) hinv₃ rfl rfl rfl rfl rfl rfl)
+    (.env (hz (free rd) hinv₄ rfl rfl rfl rfl rfl rfl) (.done _)))))
 
 /-- The run ends in the discipline, with `C` published at `0x40`, held
 once, allocator-backed, and no block pending or storage token left. -/
@@ -1850,6 +1858,7 @@ example (rd : ByteReader) (c p : Nat → Nat) :
   | init _ _ _ _ hV => have := congrArg (fun V => V.heap 0x40) hV; simp [a₀, hC, hn] at this
   | free _ _ hV => have := congrArg (fun V => V.heap 0x40) hV; simp [a₀, hC, hn] at this
   | adopt hraw => simp [a₀] at hraw
+  | retire ho => simp [a₀, V, LeanHeap.ofList] at ho
 
 /-- Bytes that lay out the empty view. -/
 theorem wf : ∃ rd, V.WF A rd := by
@@ -1948,15 +1957,15 @@ theorem keepsC {s s' : RunState} (hm : s.mineTok = fun _ => False) (hh : s.hfTok
 theorem runC (rd : ByteReader) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (c₀ rd) (c₂ rd) := by
-  have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
+  have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g → s.g.Inv →
       s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
       s.hfTok = callerTok → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
       (s'.g.raw ++ s'.g.resv).count (0x100, 8) = (s.g.raw ++ s.g.resv).count (0x100, 8) →
       s'.g.V.pending.count (0x100, 8) = s.g.V.pending.count (0x100, 8) →
       (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h h0 hm hmt hht hmt' hht' hr hp hb =>
-      h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm hmt' hht'
+    fun h hinv h0 hm hmt hht hmt' hht' hr hp hb =>
+      h.otherStep hinv (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm hmt' hht'
         (keepsC hmt hht hr hp hb)
   have h₁ : AllocStep A (fun _ => 0) (fun _ => 0) (c₀ rd).g (c₁ rd).g :=
     .alloc (p := 0x40) (n := 8) (by decide) (by decide)
@@ -1974,11 +1983,14 @@ theorem runC (rd : ByteReader) :
     simp only [poke]; split
     · omega
     · rfl
-  exact .env (hz h₁ rfl rfl rfl rfl rfl rfl (by simp only [c₀, c₁]; decide)
+  have hinv₀ := (disciplineC rd).inv
+  have hinv₁ := h₁.inv hinv₀
+  have hinv₂ := hw.inv hinv₁
+  exact .env (hz h₁ hinv₀ rfl rfl rfl rfl rfl rfl (by simp only [c₀, c₁]; decide)
       (by simp only [c₀, c₁, Vc₁, Vc]; decide) fun _ _ _ => rfl)
-    (.env (hz hw rfl rfl rfl rfl rfl rfl (by simp only [c₁, c₁w])
+    (.env (hz hw hinv₁ rfl rfl rfl rfl rfl rfl (by simp only [c₁, c₁w])
       (by simp only [c₁, c₁w]) hpoke)
-    (.env (hz h₂ rfl rfl rfl rfl rfl rfl (by simp only [c₁w, c₂]; decide)
+    (.env (hz h₂ hinv₂ rfl rfl rfl rfl rfl rfl (by simp only [c₁w, c₂]; decide)
       (by simp only [c₁w, c₂, Vc₂, Vc₁, Vc]; decide) fun _ _ _ => rfl) (.done _)))
 
 /-- Bytes that lay out the view with the caller's pending block. -/
@@ -2061,14 +2073,14 @@ def o₃ (rd : ByteReader) : RunState :=
 theorem ownAlloc (rd : ByteReader) :
     OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (o₁ rd) :=
   .alloc (alloc rd) (fun _ => Nat.zero_le _) rfl (fun _ hb => by simp [a₀] at hb) rfl rfl
-    fun _ _ _ h => by simp [o₁, a₁, V₁, V, LeanHeap.ofList] at h
+    (fun _ _ _ h => by simp [o₁, a₁, V₁, V, LeanHeap.ofList] at h) fun _ _ h => h.elim
 
 /-- The call's initialization of its block. -/
 theorem ownInit (rd : ByteReader) :
     OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (o₁ rd) (o₂ rd) :=
   .alloc (init rd) (fun _ => Nat.zero_le _) rfl
     (fun _ hb hn => absurd ⟨.inr (by simp [a₀]), hb⟩ hn) rfl rfl
-    fun _ _ _ h => by simp [o₂, a₁, V₁, V, LeanHeap.ofList] at h
+    (fun _ _ _ h => by simp [o₂, a₁, V₁, V, LeanHeap.ofList] at h) fun _ _ h => h.elim
 
 /-- The call's adoption of `C` in its block, from bytes laying it out. -/
 theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
@@ -2076,7 +2088,7 @@ theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
       (o₂ rd) (o₃ rd) := by
   refine .alloc (adopt rd) (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl
     (fun _ hb hn => absurd ⟨.inl ⟨.inr (by simp [a₀]), hb⟩, hb⟩ hn) rfl rfl
-    fun x o _ h => ?_
+    (fun x o _ h => ?_) fun _ _ h => h.elim
   simp only [o₃, a₃, V₃, AllocView.publish] at h
   split at h
   · rename_i e; subst e; cases h

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.CallRules
+public import LeanObjectModel.ClosureGlobal
 public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.Laid
 public import LeanObjectModel.Mark
@@ -3427,7 +3428,17 @@ references and producing `p`:
   this thread alone, so a marking, which asks its encoding, comes
   first) nothing reads it;
 - `free`: `mi_free` of a raw or reserved block the thread owns, which
-  only its bytes record.
+  only its bytes record;
+- `retire`: the inverse of `adopt`, as `apply_oversat` does with an
+  exclusive closure before its call (`OverCall`'s exclusive arm,
+  `AllocView.retire`): an object at a count of 1, whose entries are
+  `stale` edges to it and none from it (`StaleOnly`, and every entry's
+  source not it: checked here, so no `stale` entry of the retired
+  object's is left in the ledger), its block recorded, stops being an
+  object and becomes a raw block of its extent the thread owns, its
+  bytes kept; the thread's reference to it is consumed and its
+  references, moved out of its slots, become the thread's
+  (`GlobalCount.freeOwned_noSrc`).
 Nothing else changes: no count, body, ledger entry or deletion. -/
 inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | alloc {s s' : GState} {p n : Nat} :
@@ -3460,35 +3471,41 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
       s'.raw = s.raw.erase (p, n) → s'.resv = s.resv.erase (p, n) →
       AllocStep A (fun _ => 0) (fun _ => 0) s s'
+  | retire {s s' : GState} {p : Nat} {o : Obj} :
+      s.V.heap p = some o → o.1.rc = 1 → 1 ≤ s.held p → (p, o.extent) ∈ s.V.blocks →
+      StaleOnly s.L p → (∀ x ∈ s.L, x.src ≠ some p) → s'.V = s.V.retire p o.extent →
+      s'.rd = s.rd → s'.held = (fun q => s.held q + o.2.refs.count q - single p q) →
+      s'.L = s.L → s'.D = s.D → s'.dels = s.dels → s'.raw = (p, o.extent) :: s.raw →
+      s'.resv = s.resv → AllocStep A (single p) (fun q => o.2.refs.count q) s s'
 
 theorem AllocView.publish_heap (V : AllocView) (p : Nat) (o : Obj) :
     (V.publish p o).heap = V.heap.set p o := rfl
 
 /-- What an allocator step does to the heap: nothing, but an adoption's
 new object, absent before, at a count of 1, holding the consumed
-references. -/
+references, and a retirement's object, at a count of 1, gone, its
+reference consumed and its references produced. -/
 theorem AllocStep.heap {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') (x : Nat) :
     s'.V.heap x = s.V.heap x ∨ (s.V.heap x = none ∧ ∃ o, s'.V.heap x = some o ∧ o.1.rc = 1 ∧
-      (∀ y, o.2.refs.count y = c y) ∧ p = single x) := by
+      (∀ y, o.2.refs.count y = c y) ∧ p = single x) ∨
+    (∃ o, s.V.heap x = some o ∧ s'.V.heap x = none ∧ o.1.rc = 1 ∧ c = single x ∧
+      ∀ y, p y = o.2.refs.count y) := by
   cases h with
+  | @retire _ _ a o ho hrc _ _ _ _ hV =>
+    rw [hV]
+    by_cases e : x = a
+    · subst e
+      exact .inr (.inr ⟨o, ho, by simp [AllocView.retire, LeanHeap.erase], hrc, rfl, fun _ => rfl⟩)
+    · exact .inl (by simp [AllocView.retire, LeanHeap.erase, e])
   | alloc _ _ _ hV => rw [hV]; exact .inl rfl
   | reserve _ _ hV => rw [hV]; exact .inl rfl
   | init _ _ _ _ hV => rw [hV]; exact .inl rfl
   | @adopt _ _ a o _ _ ha _ hrc _ hV =>
     rw [hV, AllocView.publish_heap]
     by_cases e : x = a
-    · subst e; exact .inr ⟨ha, o, by simp [LeanHeap.set], hrc, fun _ => rfl, rfl⟩
+    · subst e; exact .inr (.inl ⟨ha, o, by simp [LeanHeap.set], hrc, fun _ => rfl, rfl⟩)
     · exact .inl (by simp [LeanHeap.set, e])
   | free _ _ hV => rw [hV]; exact .inl rfl
-
-theorem AllocStep.blocks {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
-    ∀ b ∈ s.V.blocks, b ∈ s'.V.blocks := by
-  cases h with
-  | alloc _ _ _ hV => rw [hV]; exact fun _ h => h
-  | reserve _ _ hV => rw [hV]; exact fun _ h => h
-  | init _ _ _ _ hV => rw [hV]; exact fun _ h => h
-  | adopt _ _ _ _ _ _ hV => rw [hV]; exact fun _ h => List.mem_cons_of_mem _ h
-  | free _ _ hV => rw [hV]; exact fun _ h => h
 
 theorem AllocStep.held {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
     ∀ q, s'.held q = s.held q + p q - c q := by
@@ -3498,11 +3515,17 @@ theorem AllocStep.held {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p 
   | init _ _ _ _ _ _ hh => intro q; rw [hh]; rfl
   | adopt _ _ _ _ _ _ _ _ hh => intro q; rw [hh]
   | free _ _ _ _ hh => intro q; rw [hh]; rfl
+  | retire _ _ _ _ _ _ _ _ hh => intro q; rw [hh]
 
 theorem AllocStep.consumed_le {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
     ∀ q, c q ≤ s.held q := by
   cases h with
   | adopt _ _ _ _ _ hle => exact hle
+  | @retire _ _ a _ _ _ hf =>
+    intro q
+    by_cases e : q = a
+    · subst e; simpa using hf
+    · simp [single_ne e]
   | _ => intro q; exact Nat.zero_le _
 
 theorem AllocStep.kept {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
@@ -3513,9 +3536,11 @@ theorem AllocStep.kept {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p 
   | init _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
   | adopt _ _ _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
   | free _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+  | retire _ _ _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
 
 /-- **An allocator step keeps the global invariant**: only an adoption
-changes the heap, by `GlobalCount.adopt`. -/
+and a retirement change the heap, by `GlobalCount.adopt` and
+`GlobalCount.freeOwned_noSrc`. -/
 theorem AllocStep.inv {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') (hinv : s.Inv) :
     s'.Inv := by
   obtain ⟨hG, hblk⟩ := hinv
@@ -3537,6 +3562,36 @@ theorem AllocStep.inv {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s
     exact ⟨n, List.mem_cons_of_mem _ hn⟩
   | free _ _ hV _ hh hL hD =>
     unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
+  | @retire _ _ a o ho hrc hf _ hSt hsrc hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]
+    obtain ⟨-, -, hfD, hG'⟩ := hG.freeOwned_noSrc ho hrc hf hSt hsrc
+    refine ⟨hG', fun c hc => ?_⟩
+    obtain ⟨m, hm⟩ := hblk c hc
+    have hca : c ≠ a := fun e => hfD (e ▸ hc)
+    exact ⟨m, List.mem_filter.mpr ⟨hm, by simp [hca]⟩⟩
+
+/-- What an allocator step erases is a retired object, its one
+reference the step's (held once, under the global invariant:
+`GlobalCount.freeOwned_noSrc`). -/
+theorem AllocStep.retired {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') (hinv : s.Inv)
+    {x : Nat} {o : Obj} (ho : s.V.heap x = some o) (hx : s'.V.heap x = none) : s.held x = 1 := by
+  rcases h.heap x with e | ⟨h0, -⟩ | -
+  · rw [e, ho] at hx; cases hx
+  · rw [ho] at h0; cases h0
+  cases h with
+  | @retire _ _ a o' ho' hrc hf _ hSt hsrc hV =>
+    by_cases e : x = a
+    · subst e; exact (hinv.1.freeOwned_noSrc ho' hrc hf hSt hsrc).2.1
+    · rw [hV] at hx; simp [AllocView.retire, LeanHeap.erase, e, ho] at hx
+  | alloc _ _ _ hV => rw [hV, ho] at hx; cases hx
+  | reserve _ _ hV => rw [hV, ho] at hx; cases hx
+  | init _ _ _ _ hV => rw [hV, ho] at hx; cases hx
+  | free _ _ hV => rw [hV, ho] at hx; cases hx
+  | @adopt _ _ a _ _ _ _ _ _ _ hV =>
+    rw [hV, AllocView.publish_heap] at hx
+    by_cases e : x = a
+    · subst e; simp [LeanHeap.set] at hx
+    · simp [LeanHeap.set, e, ho] at hx
 
 /-- A step another thread takes, relative to the call's protected
 objects `Q`, consuming the thread's references `c` and producing `p`:
@@ -3898,9 +3953,10 @@ theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | alloc h =>
     obtain ⟨hL, hD, hdl⟩ := h.kept
     refine hsh.keep hinv hinv' hD hdl (fun a ha o o' ho ho' => ?_) fun a _ x => by rw [hL]
-    rcases h.heap a with e | ⟨h0, -⟩
+    rcases h.heap a with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
     · rw [e, ho] at ho'; cases ho'; rfl
     · rw [ho] at h0; cases h0
+    · rw [e] at ho'; cases ho'
   | prim h =>
     obtain ⟨fresh, hmv⟩ := h.1.rcMove
     exact hsh.keep hinv hinv' h.2.2.1 h.dels
@@ -4000,15 +4056,18 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
       fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun⟩
-    · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩
+    · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩ | ⟨-, -, e, -⟩
       · rw [e] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
       · rw [ho] at ho'; cases ho'; rw [hrc] at hs; cases hs
-    · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩
+      · rw [e] at ho'; cases ho'
+    · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩ | ⟨-, -, e, -⟩
       · rw [e, hr] at ho'; cases ho'
       · rw [ho] at ho'; cases ho'; rw [hrc] at hs; cases hs
-    · rcases ha.heap x with e | ⟨h0, -⟩
+      · rw [e] at ho'; cases ho'
+    · rcases ha.heap x with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
       · rw [e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
       · rw [ho] at h0; cases h0
+      · rw [e] at ho'; cases ho'
   | del hd =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' _ => ?_,
@@ -4392,10 +4451,12 @@ call takes it:
   caller's references), the call's references updated by what it
   consumed and produced; it uses no storage token, the call's included;
 - `alloc`: an allocator step (`AllocStep`: a block allocated or reserved,
-  written, adopted as an object, or freed) on the call's own storage: it
+  written, adopted as an object, freed, or an object retired to a
+  pending block) on the call's own storage: it
   consumes only the call's references (an adoption's, moved into the
-  new object's slots), the call's references updated by them and the
-  adopted object's; it changes no token's block but the call's own
+  new object's slots; a retirement's, the one reference to the retired
+  object, whose references the call gains), the call's references
+  updated by them and the adopted object's or the retired one's; it changes no token's block but the call's own
   (`mineTok`): every other token keeps its records, as a token and as a
   pending block (their counts, so no duplicate record can be spent in its
   place), and its bytes (the model's state records the bytes, not the
@@ -4408,8 +4469,10 @@ call takes it:
   `lean_alloc_ctor_memory` zeroes a constructor's padding, which
   `lean_sharecommon_eq` compares; another thread's adoption is not read
   before a marking). It changes nothing but the adopted
-  object, absent before it, so it changes no object of `Q` and acquires
-  only what is fresh. -/
+  object, absent before it, or the retired one, which the call holds
+  (so it acquires only what is fresh or the call reaches), and, as a
+  primitive, no single-threaded object of `Q` (`stQ`: a retired object
+  is single-threaded and is gone). -/
 inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
     RunState → RunState → Prop
   | prim {s s' : RunState} (step : EnvPrim A c p s.g s'.g)
@@ -4428,7 +4491,8 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
         (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s'.g.raw ++ s'.g.resv)
       (hfTok : s'.hfTok = s.hfTok)
       (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
-        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o) :
+        ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
+      (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x) :
       OwnStep A Q hf c p s s'
 
 /-- A step of another thread (`EnvStep`), with the ownership
@@ -4580,15 +4644,19 @@ structure OwnFacts (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (
     s.g.V.heap x = none ∨ CallAccessible hf s x
   hfTok : s'.hfTok = s.hfTok
 
-/-- What an allocator step does to the heap, with what it produces: an
-adoption's new object alone, absent before. -/
+/-- What an allocator step produces: an adoption's new object, absent
+before, or a retirement's children, each the target of an owning
+reference of the retired object (consumed, with no `stale` entry from
+it). -/
 theorem AllocStep.produced {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') {x : Nat}
-    (hx : 0 < p x) : s.V.heap x = none := by
+    (hx : 0 < p x) : s.V.heap x = none ∨ ∃ a o, c = single a ∧ s.V.heap a = some o ∧
+      0 < o.2.refs.count x ∧ ∀ e ∈ s.L, e.src ≠ some a := by
   cases h with
   | @adopt _ _ a _ _ _ ha =>
     by_cases e : x = a
-    · subst e; exact ha
+    · subst e; exact .inl ha
     · simp [single_ne e] at hx
+  | @retire _ _ a o ho _ _ _ _ hsrc => exact .inr ⟨a, o, rfl, ho, hx, hsrc⟩
   | _ => simp at hx
 
 /-- **Each kind of the call's own step gives its facts**, from a state
@@ -4598,7 +4666,10 @@ are its contract's (`Prim.rcMove`, `Prim.ledger`, `Prim.fresh_refs`,
 an adoption's new object (`AllocStep.heap`), at a count of 1, holding
 the references the step consumes, and no `stale` entry from its
 address (`GlobalCount.stale_none`; entries to it, from stale slots of
-other objects into a reused address, are kept). -/
+other objects into a reused address, are kept), or a retired object,
+erased at a count of 1 (an `RCMove`), consumed and so a root the call
+reaches, its references produced and reached by its owning edges (no
+`stale` entry from it, `AllocStep.produced`). -/
 theorem OwnStep.facts {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) : OwnFacts A Q hf c p s s' := by
   cases h with
@@ -4608,36 +4679,48 @@ theorem OwnStep.facts {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState
             noNewPersistent := hp.1.noNewPersistent, noNewShared := hp.1.noNewShared,
             freshRefs := fun _ _ hx hx' _ hz => .inr (hp.1.fresh_refs hx hx' hz),
             stQ := hst, consumed := hcm, mine := hm, access := hca, hfTok := hhf }
-  | alloc ha hcm hm _ _ hhf _ =>
+  | alloc ha hcm hm _ _ hhf _ hst =>
     obtain ⟨hL, hD, hdl⟩ := ha.kept
     have hH := ha.heap
-    have hsame : ∀ x o, s.g.V.heap x = some o → s'.g.V.heap x = s.g.V.heap x := fun x o hx => by
-      rcases hH x with e | ⟨h0, -⟩
-      · exact e
-      · rw [hx] at h0; cases h0
     refine { inv := ha.inv hinv, held := funext ha.held, D := hD, dels := hdl,
-             move := ⟨fun _ => True, fun _ _ h => absurd trivial h, fun c o hc _ => hsame c o hc,
-               fun c o o' hc hc' => by
-                 rw [hsame c o hc, hc] at hc'; cases hc'; exact ⟨rfl, MtMove.refl _⟩⟩,
+             move := ⟨fun _ => True, fun x hx h => ?_, fun x o hx h0 => ?_, fun x o o' hx hx' => ?_⟩,
              ledger := fun _ => by rw [hL]; exact LedgerStep.refl _ _,
              skips := by rw [hL]; exact SkipsUntracked.refl _ _,
              noNewPersistent := fun x o' hx' h0 => ?_, noNewShared := fun x o' hx' h0 => ?_,
-             freshRefs := fun x o' hx hx' z hz => ?_, stQ := fun x o _ hx _ => hsame x o hx,
-             consumed := hcm, mine := hm, access := fun x hx => .inl ?_, hfTok := hhf }
-    · rcases hH x with e | ⟨-, o, ho, hrc, -⟩
+             freshRefs := fun x o' hx hx' z hz => ?_, stQ := hst,
+             consumed := hcm, mine := hm, access := fun x hx => ?_, hfTok := hhf }
+    · exact absurd trivial h
+    · rcases hH x with e | ⟨h0', -⟩ | ⟨o₁, ho₁, -, hrc, -⟩
+      · exact e
+      · rw [hx] at h0'; cases h0'
+      · rw [hx] at ho₁; cases ho₁; rw [hrc] at h0; cases h0
+    · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
+      · rw [e, hx] at hx'; cases hx'; exact ⟨rfl, MtMove.refl _⟩
+      · rw [hx] at h0; cases h0
+      · rw [e] at hx'; cases hx'
+    · rcases hH x with e | ⟨-, o, ho, hrc, -⟩ | ⟨-, -, e, -⟩
       · rw [e] at hx'; exact ⟨o', hx', h0⟩
       · rw [ho] at hx'; cases hx'; rw [hrc] at h0; cases h0
-    · rcases hH x with e | ⟨-, o, ho, hrc, -⟩
+      · rw [e] at hx'; cases hx'
+    · rcases hH x with e | ⟨-, o, ho, hrc, -⟩ | ⟨-, -, e, -⟩
       · rw [e] at hx'; exact ⟨o', hx', h0⟩
       · rw [ho] at hx'; cases hx'; rw [hrc] at h0; cases h0
-    · rcases hH x with e | ⟨-, o, ho, -, hc, -⟩
+      · rw [e] at hx'; cases hx'
+    · rcases hH x with e | ⟨-, o, ho, -, hc, -⟩ | ⟨-, -, e, -⟩
       · rw [e, hx] at hx'; cases hx'
       · rw [ho] at hx'; cases hx'; exact .inl (by rw [← hc]; exact hz)
-    · rcases hx with hx | hx
-      · rcases hH x with e | ⟨h0, -⟩
+      · rw [e] at hx'; cases hx'
+    · have hroot : ∀ a, c = single a → CallAccessible hf s a := fun a hc =>
+        .root (.inl (by have := hcm a; rw [hc, single_self] at this; omega))
+      rcases hx with hx | hx
+      · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, -, -, hc, -⟩
         · exact absurd e hx
-        · exact h0
-      · exact ha.produced hx
+        · exact .inl h0
+        · exact .inr (hroot x hc)
+      · rcases ha.produced hx with h0 | ⟨a, o, hc, ho, hz, hsrc⟩
+        · exact .inl h0
+        · refine .inr (.edge (hroot a hc) ho ?_ trivial)
+          rw [List.count_eq_zero.mpr fun hm => hsrc _ hm rfl]; exact hz
 
 /-- **The call's own step keeps the token partition**: the call's and
 its caller's tokens stay disjoint and stay allocator blocks. A
@@ -5349,13 +5432,19 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       refine ⟨hmk hq, fun a _ hq' _ _ => hq a hq', fun a o o' hr ho ho' => ?_⟩
       rw [hu a fun e => hRy (e ▸ hr), ho] at ho'; cases ho'; rfl
     | alloc ha =>
-      have hu : ∀ a o, s.g.V.heap a = some o → s'.g.V.heap a = s.g.V.heap a := fun a o ho => by
-        rcases ha.heap a with e | ⟨h0, -⟩
+      have hu : ∀ a o o', s.g.V.heap a = some o → s'.g.V.heap a = some o' → o' = o :=
+        fun a o o' ho ho' => by
+          rcases ha.heap a with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
+          · rw [e, ho] at ho'; cases ho'; rfl
+          · rw [ho] at h0; cases h0
+          · rw [e] at ho'; cases ho'
+      refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq ho _ => ?_, fun a o o' _ ho ho' => ?_⟩
+      · cases hu a o o' ho ho'; exact ⟨rfl, MtMove.refl _⟩
+      · rcases ha.heap a with e | ⟨h0, -⟩ | ⟨o₁, ho₁, -, hrc, -⟩
         · exact e
         · rw [ho] at h0; cases h0
-      refine ⟨fun a o o' _ ho ho' => ?_, fun a o _ ho _ => hu a o ho, fun a o o' _ ho ho' => ?_⟩
-      · rw [hu a o ho, ho] at ho'; cases ho'; exact ⟨rfl, MtMove.refl _⟩
-      · rw [hu a o ho, ho] at ho'; cases ho'; rfl
+        · rw [ho] at ho₁; cases ho₁; exact hst a o hq ho (by rw [hrc]; decide)
+      · cases hu a o o' ho ho'; rfl
     | del hdl =>
       refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq ho h0 => ?_,
         fun a o o' _ ho ho' => hdl.body ho ho'⟩
@@ -5515,12 +5604,15 @@ the caller holds, beside those whose increment is pending (`hcQ`, as
 for every other thread's step), the call's references unchanged (`hm`),
 and the call's and the caller's tokens unchanged, none of their records
 spent nor their blocks' bytes changed (`hmt`, `hht`, `htok`, as
-`OtherStep.tokens` asks): it changes no present
-object, and the object it adopts, at a free address, holds only
-references the thread consumes, which it reaches
+`OtherStep.tokens` asks), from a state of the global invariant: it
+changes no present object but one it retires, a root of its own (the
+one reference to it the thread's, `AllocStep.retired`, so neither the
+call's nor the caller's), whose children it reaches by owning edges (no
+`stale` entry from it); and the object it adopts, at a free address,
+holds only references the thread consumes, which it reaches
 (`Accessible.of_thread`). -/
 theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep A c p s.g s'.g)
-    (hc : ∀ q, c q + s.mine q + hf q ≤ s.g.held q)
+    (hinv : s.g.Inv) (hc : ∀ q, c q + s.mine q + hf q ≤ s.g.held q)
     (hcQ : ∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hm : s'.mine = s.mine)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
@@ -5528,35 +5620,43 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
       (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
         s'.g.V.pending.count b = s.g.V.pending.count b ∧
         ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) : OtherStep A Q hf c p s s' := by
-  -- what the step changes, or produces a reference to, was absent
-  have hnew : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) → s.g.V.heap x = none := by
-    intro x hx
-    cases h with
-    | alloc _ _ _ hV => exact absurd hx (by rw [hV]; simp)
-    | reserve _ _ hV => exact absurd hx (by rw [hV]; simp)
-    | init _ _ _ _ hV => exact absurd hx (by rw [hV]; simp)
-    | free _ _ hV => exact absurd hx (by rw [hV]; simp)
-    | @adopt _ _ a o _ _ ha _ _ _ hV =>
-      by_cases e : x = a
-      · subst e; exact ha
-      · refine absurd hx ?_
-        rw [hV, AllocView.publish_heap, single_ne e]
-        simp [LeanHeap.set, e]
-  have hsame : ∀ x, s.g.V.heap x ≠ none → s'.g.V.heap x = s.g.V.heap x := fun x hx =>
-    Classical.byContradiction fun hne => hx (hnew x (.inl hne))
-  refine ⟨.alloc h, hc, hcQ, hm, fun x hx => .inl (hnew x hx), fun x o' y hx hy => ?_,
-    fun x o ho _ hx => absurd (hnew x (.inl hx)) (by rw [ho]; simp),
-    fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok,
+  have hH := h.heap
+  have hroot : ∀ a, c = single a → Accessible hf s a := fun a hca =>
+    .root (.inl (by have := hc a; rw [hca, single_self] at this; omega))
+  have hkeep : ∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = none ∨ s'.g.V.heap x = s.g.V.heap x :=
+    fun x o' hx => by
+      rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, e, -⟩
+      · exact .inr e
+      · exact .inl h0
+      · rw [e] at hx; cases hx
+  refine ⟨.alloc h, hc, hcQ, hm, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok,
     OtherStep.staleRule_of fun y z _ _ => by rw [h.kept.1]⟩
-  · by_cases hx0 : s.g.V.heap x = none
+  · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, -, -, hcx, -⟩
+    · have hp : 0 < p x := hx.resolve_left (fun hne => hne e)
+      rcases h.produced hp with h0 | ⟨a, oa, hca, hoa, hz, hsrc⟩
+      · exact .inl h0
+      · refine .inr (.inl (.edge (hroot a hca) hoa ?_ trivial))
+        rw [List.count_eq_zero.mpr fun hm => hsrc _ hm rfl]; exact hz
+    · exact .inl h0
+    · exact .inr (.inl (hroot x hcx))
+  · rcases hkeep x o' hx with hx0 | e
     · rw [hx0] at hy
-      rcases h.heap x with e | ⟨-, o₁, ho₁, -, hc', -⟩
+      rcases hH x with e | ⟨-, o₁, ho₁, -, hc', -⟩ | ⟨-, -, e, -⟩
       · rw [e, hx0] at hx; cases hx
       · rw [hx] at ho₁; cases ho₁
         exact .inr (Accessible.of_thread (own := c) (fun r => by have := hc r; omega)
           (.root (.inl (by rw [← hc' y]; exact hy))))
-    · rw [hsame x hx0] at hx; rw [hx] at hy; exact absurd hy (Nat.lt_irrefl _)
-  · rw [hsame x (by rw [ho]; simp), ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+      · rw [e] at hx; cases hx
+    · rw [← e, hx] at hy; exact absurd hy (Nat.lt_irrefl _)
+  · rcases hH x with e | ⟨h0, -⟩ | ⟨-, -, e', -, hcx, -⟩
+    · exact absurd e hx
+    · rw [ho] at h0; cases h0
+    · have h1 := h.retired hinv ho e'
+      have := hc x; rw [hcx, single_self, h1] at this; omega
+  · rcases hkeep x o' ho' with h0 | e
+    · rw [ho] at h0; cases h0
+    · rw [e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 end DisciplineSteps
 
