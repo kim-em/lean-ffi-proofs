@@ -496,7 +496,7 @@ theorem markMt_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M : List N
     (h : markStepB isUnshared V.heap M = true) :
     ∃ rd', MarkMt a V rd (.ok ({ V with heap := V.heap.markRc M markMtRc }, rd')) := by
   obtain ⟨rd', hS, hw⟩ := markWrites_of_B (f := markMtRc) (rd := rd) hM h
-  exact ⟨rd', M, hS, hw⟩
+  exact ⟨rd', MarkMt.of_ok ⟨M, hS, hw⟩⟩
 
 /-- A marking of the list `markClosure` computes (`hM`) that `markStepB`
 accepts is `lean_mark_persistent`'s, by
@@ -506,7 +506,7 @@ theorem markPersistent_of_B {V : AllocView} {rd : ByteReader} {a fuel : Nat} {M 
     (h : markStepB hasRc V.heap M = true) :
     ∃ rd', MarkPersistent a V rd (.ok ({ V with heap := V.heap.markRc M fun _ => 0 }, rd')) := by
   obtain ⟨rd', hS, hw⟩ := markWrites_of_B (f := fun _ => 0) (rd := rd) hM h
-  exact ⟨rd', M, hS, hw⟩
+  exact ⟨rd', MarkPersistent.of_ok ⟨M, hS, hw⟩⟩
 
 /-- `MarkPre` on a marked list: the argument a scalar or live, no
 external object marked. -/

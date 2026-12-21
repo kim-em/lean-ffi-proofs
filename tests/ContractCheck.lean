@@ -266,19 +266,20 @@ def markWalk (P : Int → Bool) (f : Int → Int) (H : LeanHeap) (nodes : List O
 
 /-- Whether the contracts' abort clause allows an abort of the marking
 from node 0: the traversal run to its end has made a growth request
-(`markAbortB_mt`, `markAbortB_per`: then `MarkMt`'s, or
-`MarkPersistent`'s, `.abort` holds). -/
+(`markAbortB_mt`, `markAbortB_per`: then, on a consistent view, `MarkMt`'s,
+or `MarkPersistent`'s, `.abort` holds, a failure's projection). -/
 def markAbortB (P : Int → Bool) (f : Int → Int) (H : LeanHeap) (nodes : List Obj) : Bool :=
   (markWalk P f H nodes).map (·.reqs.isEmpty) == some false
 
 theorem markAbortB_mt {V : AllocView} {rd : ByteReader} {nodes : List Obj}
-    (h : markAbortB isUnshared markMtRc V.heap nodes = true) : MarkMt (nodeAddr 0) V rd .abort :=
-  MarkMt.abort_of_exec (by simpa [markAbortB, markWalk] using h)
+    (hE : Encodes A V.heap rd) (h : markAbortB isUnshared markMtRc V.heap nodes = true) :
+    MarkMt (nodeAddr 0) V rd .abort :=
+  MarkMt.abort_of_exec hE (by simpa [markAbortB, markWalk] using h)
 
 theorem markAbortB_per {V : AllocView} {rd : ByteReader} {nodes : List Obj}
-    (h : markAbortB hasRc (fun _ => 0) V.heap nodes = true) :
+    (hE : Encodes A V.heap rd) (h : markAbortB hasRc (fun _ => 0) V.heap nodes = true) :
     MarkPersistent (nodeAddr 0) V rd .abort :=
-  MarkPersistent.abort_of_exec (by simpa [markAbortB, markWalk] using h)
+  MarkPersistent.abort_of_exec hE (by simpa [markAbortB, markWalk] using h)
 
 /-- Check a `markfail` record: the graph is well formed (every reference
 to a node), the child's wrapper failed the `k`-th growth (`failed`, which it
@@ -303,6 +304,41 @@ def checkMarkFail (call : String) (nodes : List Obj) (k failed : Nat) (fin : Str
   unless fin == "abort" do return some s!"markfail {call}: growth {k} failed, the call ended {fin}"
   unless markAbortB P f H nodes do
     return some s!"markfail {call}: the call aborted, the contract's abort clause does not allow it"
+  return none
+
+/-- Check a `markcaught` record against the failure result
+(`MarkResults`'s `.failed k`): a marking whose `k`-th worklist growth
+failed (`failed`, the wrapper's report, must be `k`), the exception
+caught (`caught`), frees nothing and leaves each node the count
+`LeanHeap.markRc` of the objects the traversal had written when that
+request failed gives it (`markFailExec`, a `MarkFails` by
+`markFails_of_exec`; its heap is the result's, `MarkResults.failed_heap`),
+every other byte of the nodes unchanged. -/
+def checkMarkCaught (call : String) (nodes : List Obj) (k failed : Nat) (caught : Bool)
+    (frees : List (Nat × Option Nat)) (after : List (Nat × Option (Int × Bool))) : Option String :=
+  Id.run do
+  if nodes.isEmpty then return some "markcaught: no nodes"
+  let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  for o in nodes do
+    for b in o.2.refs do
+      unless (H b).isSome do return some s!"markcaught: a reference {b} to no node"
+  unless 0 < k && failed == k do
+    return some s!"markcaught {call}: growth {k} was to fail, the wrapper failed growth {failed}"
+  unless caught do return some s!"markcaught {call}: growth {k} failed, the call returned"
+  unless frees.isEmpty do return some "markcaught: the call freed a node"
+  unless after.map (·.1) == List.range nodes.length do
+    return some "markcaught: AFTER does not list each node once, in order"
+  let some (P, f) := (if call == "mt" then some (isUnshared, markMtRc)
+    else if call == "per" then some (hasRc, fun _ => 0) else none) | return some s!"markcaught {call}?"
+  let fuel := 2 + (nodes.map fun o => o.2.markPushList.length).sum
+  let some t := markFailExec P f k fuel (.start H (nodeAddr 0))
+    | return some s!"markcaught {call}: the walk makes no growth {k}"
+  for (i, a) in after do
+    let some (got, same) := a | return some s!"markcaught {call}: node {i} freed"
+    let want := ((H.markRc t.done f) (nodeAddr i)).map (·.1.rc)
+    unless some got == want do
+      return some s!"markcaught {call}: node {i} count {got}, model {want} (growth {k} failed)"
+    unless same do return some s!"markcaught {call}: node {i} changed beyond its count"
   return none
 
 /-- Check a `mark` record against `MarkMt` (CALL `mt`) or
@@ -1503,6 +1539,17 @@ def checkLine (line : String) : Option String :=
     match parseList nodes parseNode, k.toNat?, failed.toNat? with
     | some nodes, some k, some failed => checkMarkFail call nodes k failed fin
     | _, _, _ => some s!"bad line {line}"
+  | ["markcaught", call, nodes, k, failed, caught, frees, after] =>
+    match parseList nodes parseNode, k.toNat?, failed.toNat?, parseList frees parseFree,
+      parseList after (fun s => match s.splitOn "." with
+        | [i, "F"] => do pure (← i.toNat?, none)
+        | [i, rc, b] => do
+          let same ← if b == "1" then some true else if b == "0" then some false else none
+          pure (← i.toNat?, some (← rc.toInt?, same))
+        | _ => none) with
+    | some nodes, some k, some failed, some frees, some after =>
+      checkMarkCaught call nodes k failed (caught == "1") frees after
+    | _, _, _, _, _ => some s!"bad line {line}"
   | ["fobj", k, n, frees] =>
     match hexVal n, parseList frees parseFree with
     | some n, some [(0, sz)] =>
@@ -1577,7 +1624,7 @@ def coverage (lines : List String) : List String := Id.run do
       ("del", 10), ("copy", 30), ("carray", 22), ("fobj", 8), ("num", 1000),
       ("apply", 57), ("apchain", 44), ("apfreetest", 3), ("mframe", 2), ("malloc", 18), ("mifree", 12),
       ("heartbeat", 2), ("panic", 6), ("incobj", 40), ("tget", 8), ("taskget", 8), ("rcrun", 4),
-      ("mark", 49), ("markfail", 26),
+      ("mark", 49), ("markfail", 26), ("markcaught", 26),
       ("thunk", 24), ("thunkmt", 1), ("iowait", 12), ("own", 100)] do
     if count k < n then bad := bad ++ [s!"only {count k} {k} records, expected {n}"]
   -- markings whose worklist grows three times, a lean_mark_persistent
@@ -1594,8 +1641,12 @@ def coverage (lines : List String) : List String := Id.run do
   -- each growth of each marking that grows, failed in its own record:
   -- for a `mark` record of CALL and NODES making r requests, `markfail`
   -- records of the same CALL and NODES failing each of 1..r
+  -- and caught in its own record
   let fails := lines.filterMap fun l => match l.splitOn " " with
     | ["markfail", call, nodes, k, _, _] => k.toNat?.map ((call, nodes), ·)
+    | _ => none
+  let caughts := lines.filterMap fun l => match l.splitOn " " with
+    | ["markcaught", call, nodes, k, _, _, _, _] => k.toNat?.map ((call, nodes), ·)
     | _ => none
   for l in lines do
     match l.splitOn " " with
@@ -1604,6 +1655,8 @@ def coverage (lines : List String) : List String := Id.run do
         for k in List.range rs.length do
           unless fails.contains ((call, nodes), k + 1) do
             bad := bad ++ [s!"mark {call} {nodes.take 40}: growth {k + 1} never failed"]
+          unless caughts.contains ((call, nodes), k + 1) do
+            bad := bad ++ [s!"mark {call} {nodes.take 40}: growth {k + 1} never failed caught"]
     | _ => pure ()
   for rc in ["1610612735", "1610612736", "-2147483648"] do
     unless lines.any (·.startsWith s!"mark mt c.{rc}.") do

@@ -61,6 +61,12 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         reported it through a pipe just before (0 for none); END abort
         when the child ended by SIGABRT, ret when the call returned,
         other otherwise.
+  markcaught CALL NODES K AT CAUGHT FREES AFTER   the same marking whose
+        K-th operator new[] request fails, called through a C++ frame
+        that catches the exception (fixtures/markcatch.cpp, `catch (...)`:
+        the case the uncaught premise excludes): AT as for markfail,
+        CAUGHT 1 when the exception reached that frame (0 when the call
+        returned), FREES and AFTER as for mark.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
   num T OP A B RES OPS FREES   a big-number call (milestone 5) on the `Nat`s
@@ -270,13 +276,14 @@ void __wrap_mi_free_size(void *p, size_t n) {
    -1), so that the parent of a `markfail` child knows which failed. */
 void *__real__Znam(size_t n);
 enum { MAXNEW = 64 };
-static int newlog, nnew, newfail, newfd = -1;
+static int newlog, nnew, newfail, newfd = -1, newfailed;
 static size_t newsz[MAXNEW];
 void *__wrap__Znam(size_t n) {
     if (newlog) {
         if (nnew == MAXNEW) { fprintf(stderr, "contracts: the new[] log is full\n"); exit(1); }
         newsz[nnew++] = n;
         if (newfail == nnew) {
+            newfailed = nnew;
             if (newfd >= 0 && write(newfd, &nnew, sizeof nnew) != sizeof nnew) _exit(3);
             return __real__Znam(SIZE_MAX);
         }
@@ -587,13 +594,49 @@ static void markfail(const char *call, const node *g, int n, int k) {
         : WIFEXITED(st) && WEXITSTATUS(st) == 0 ? "ret" : "other");
 }
 
+/* The catching frame (fixtures/markcatch.cpp). */
+int lom_catch(void (*fn)(void *), void *arg);
+static void mark_mt_fn(void *o) { lean_mark_mt((lean_object *)o); }
+static void mark_per_fn(void *o) { lean_mark_persistent((lean_object *)o); }
+
+/* A marking whose k-th worklist growth fails, called through a frame
+   that catches std::bad_alloc: the counts written before the failure,
+   and every other byte of the graph's nodes. */
+static void markcaught(const char *call, const node *g, int n, int k) {
+    static lean_object *objs[MAXN];
+    static uintptr_t addrs[MAXN];
+    static unsigned char before[MAXN][8 + 8 * MAXF + 64];
+    static size_t sz[MAXN];
+    build(g, n, objs);
+    for (int i = 0; i < n; i++) {
+        addrs[i] = (uintptr_t)objs[i];
+        sz[i] = objsize(g[i].kind, g[i].nf, g[i].cap);
+        memcpy(before[i], objs[i], sz[i]);
+    }
+    printf("markcaught %s ", call);
+    print_nodes(g, n);
+    nlog = 0; logging = 1; nnew = 0; newfail = k; newfailed = 0; newlog = 1;
+    int caught = lom_catch(call[0] == 'm' ? mark_mt_fn : mark_per_fn, objs[0]);
+    newlog = 0; newfail = 0; logging = 0;
+    printf(" %d %d %d", k, newfailed, caught);
+    frees(addrs, n);
+    for (int i = 0; i < n; i++) {
+        if (was_freed(addrs[i])) { printf("%s%d.F", i ? "," : " ", i); continue; }
+        int same = memcmp((char *)before[i] + 4, (char *)objs[i] + 4, sz[i] - 4) == 0;
+        printf("%s%d.%d.%d", i ? "," : " ", i, objs[i]->m_rc, same);
+    }
+    printf("\n");
+}
+
 /* The large markings (past the worklist's 16 inline slots): node 0 of a
    graph `g` of `n` nodes, marked and, for each growth the marking made,
-   marked again in a child whose growth fails there. */
+   marked again in a child whose growth fails there, and again with that
+   growth failing under a catching frame. */
 static void bigmark(const char *call, const node *g, int n) {
     mark(call, g, n);
     int reqs = nnew;
     for (int k = 1; k <= reqs; k++) markfail(call, g, n, k);
+    for (int k = 1; k <= reqs; k++) markcaught(call, g, n, k);
 }
 
 /* A constructor node of `nf` fields, all the scalar `s` (a field index

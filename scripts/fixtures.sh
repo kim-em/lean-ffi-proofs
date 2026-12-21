@@ -446,8 +446,10 @@ ioerr-code|ioerr_other_error does not represent its expected value
 ioerr-tag|ioerr_already_exists_file does not represent its expected value
 EOF2
 # The contract fixtures: runtime calls against the contracts.
+# the catching frame of the markcaught records (C++, no headers)
+"$cc" -x c++ -std=c++17 -fPIC -fexceptions -O1 -Wall -Werror -c fixtures/markcatch.cpp -o "$work/markcatch.o"
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
-"$tc/bin/leanc" "$work/contracts.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts"
+"$tc/bin/leanc" "$work/contracts.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts"
 # The copies need LEAN_ABORT_ON_NONLINEAR unset (PLAN.md, *The trust story*).
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts" > "$work/contracts.txt"
 lake build contractcheck >/dev/null
@@ -897,6 +899,12 @@ mutate("markfailret", "markfail mt ", field(5, lambda p: "ret"))
 mutate("markfailat", "markfail mt ", field(4, lambda p: "1"), lambda l: l.split(" ")[3] == "2")
 mutate("markfailmissing", "markfail per a.1.48.", lambda l: l.replace(" 3 3 abort", " 1 1 abort"),
        lambda l: l.endswith(" 3 3 abort"))
+# a caught failure: the exception not caught, another growth failed, a
+# node's count past the failure written, the failing node's not
+mutate("markcaughtret", "markcaught mt ", field(5, lambda p: "0"))
+mutate("markcaughtat", "markcaught mt ", field(4, lambda p: "9"))
+mutate("markcaughtpast", "markcaught mt a.1.48.", field(7, lambda p: p.replace(",2.1.1,", ",2.-1.1,", 1)))
+mutate("markcaughtroot", "markcaught mt ", field(7, lambda p: p.replace("0.-1.1", "0.1.1", 1)))
 mutate("markfaildangle", "markfail mt a.1.48.", field(2, lambda p: p.replace(",c.-1.0,", ",c.-1.0.n999,", 1)))
 mutate("markfailk", "markfail mt c.1.0.s3.", field(3, lambda p: "2"))
 # drops on graphs lean_mark_mt shared: a survivor's multi-threaded count
@@ -927,7 +935,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew \
     markstop markfreeze markper marktask markbytes \
     markfree markbadfield markeven markreqdrop markreqsize markreqextra markpast16 markboundary \
-    markfailret markfailk markfailat markfailmissing markfaildangle mtdropsurv mtdropfrozen mtdropfree mtdroproot; do
+    markfailret markfailk markfailat markfailmissing markfaildangle markcaughtret markcaughtat markcaughtpast markcaughtroot mtdropsurv mtdropfrozen mtdropfree mtdroproot; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
@@ -994,7 +1002,7 @@ MUT
 # A raw word in a surviving array argument equal to a node's checker
 # address must be reported, not taken for that node.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_RAWSLOT -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-raw.o"
-"$tc/bin/leanc" "$work/contracts-raw.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-raw"
+"$tc/bin/leanc" "$work/contracts-raw.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-raw"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-raw" > "$work/contracts-raw.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-raw.txt" && { echo "contracts self-test: the raw-slot mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-raw.txt" >/dev/null 2>&1; then
@@ -1004,7 +1012,7 @@ fi
 # operand with one more reference, a sharing its contract does not allow)
 # must be reported: the dumper recognizes the operand by its address.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_SHARE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-sh.o"
-"$tc/bin/leanc" "$work/contracts-sh.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-sh"
+"$tc/bin/leanc" "$work/contracts-sh.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-sh"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-sh" > "$work/contracts-sh.txt"
 cmp -s "$work/contracts.txt" "$work/contracts-sh.txt" && { echo "contracts self-test: the sharing mutation changed nothing"; exit 1; }
 if .lake/build/bin/contractcheck "$work/contracts-sh.txt" >/dev/null 2>&1; then
@@ -1014,7 +1022,7 @@ fi
 # returning a small literal's value one more, must be reported.
 for m in HASH DECODE; do
   "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
-  "$tc/bin/leanc" "$work/contracts-$m.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-$m"
+  "$tc/bin/leanc" "$work/contracts-$m.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-$m"
   env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-$m" > "$work/contracts-$m.txt"
   cmp -s "$work/contracts.txt" "$work/contracts-$m.txt" && { echo "contracts self-test: the $m mutation changed nothing"; exit 1; }
   if .lake/build/bin/contractcheck "$work/contracts-$m.txt" >/dev/null 2>&1; then
@@ -1024,34 +1032,34 @@ done
 # lean_decode_decimal_lit changing a byte of a string that survives
 # (count 2) must fail the run.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OWNBYTE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ob.o"
-"$tc/bin/leanc" "$work/contracts-ob.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-ob"
+"$tc/bin/leanc" "$work/contracts-ob.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-ob"
 if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ob" > "$work/contracts-ob.txt" 2>/dev/null; then
   echo "contracts self-test: a changed owned operand was not reported"; exit 1
 fi
 # A big-number call that changes its borrowed operand's bytes
 # (lean_nat_big_to_decimal flipping a digit byte) must fail the run.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_OPERAND -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-op.o"
-"$tc/bin/leanc" "$work/contracts-op.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-op"
+"$tc/bin/leanc" "$work/contracts-op.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-op"
 if env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-op" > "$work/contracts-op.txt" 2>/dev/null; then
   echo "contracts self-test: a changed operand was not reported"; exit 1
 fi
 # lean_io_wait changing its string value's bytes must be reported.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_TASKVALUE -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-tv.o"
-"$tc/bin/leanc" "$work/contracts-tv.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-tv"
+"$tc/bin/leanc" "$work/contracts-tv.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-tv"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-tv" > "$work/contracts-tv.txt"
 if .lake/build/bin/contractcheck "$work/contracts-tv.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a changed task value was not reported"; exit 1
 fi
 # Forcing that changes the thunk's m_other must be reported.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_THUNKHDR -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-th.o"
-"$tc/bin/leanc" "$work/contracts-th.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-th"
+"$tc/bin/leanc" "$work/contracts-th.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-th"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-th" > "$work/contracts-th.txt"
 if .lake/build/bin/contractcheck "$work/contracts-th.txt" >/dev/null 2>&1; then
   echo "contracts self-test: a changed thunk header was not reported"; exit 1
 fi
 # apfrees without its allocation-order guard must fail its synthetic test.
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_NOGUARD -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-ng.o"
-"$tc/bin/leanc" "$work/contracts-ng.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-ng"
+"$tc/bin/leanc" "$work/contracts-ng.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-ng"
 env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-ng" > "$work/contracts-ng.txt"
 if .lake/build/bin/contractcheck "$work/contracts-ng.txt" >/dev/null 2>&1; then
   echo "contracts self-test: apfrees without its guard was not reported"; exit 1
@@ -1068,7 +1076,7 @@ fi
 # must be reported with its own diagnostics.
 while IFS='|' read -r m wants; do
   "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -DMUTATE_$m -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts-$m.o"
-  "$tc/bin/leanc" "$work/contracts-$m.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-$m"
+  "$tc/bin/leanc" "$work/contracts-$m.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts-$m"
   env -u LEAN_ABORT_ON_NONLINEAR "$work/contracts-$m" > "$work/contracts-$m.txt"
   if out=$(.lake/build/bin/contractcheck "$work/contracts-$m.txt" 2>&1); then
     echo "contracts self-test: the $m build was not reported"; exit 1

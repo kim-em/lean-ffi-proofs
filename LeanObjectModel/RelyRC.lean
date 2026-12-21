@@ -17,16 +17,19 @@ another thread's RC primitives take on a multi-threaded count, from a
 state of the global invariant within the headroom bound, is a `Rely`
 step for a call whose references protect what it reads.
 
-- `staleTo`, `acquiring`: the ledger's `stale` entries about an object,
-  and its pending and skipped acquisitions; `ledgerAt_eq_counts` splits
-  the ledger by entry kind, and `GlobalCount.count_ge` bounds a raw
-  count below by what the threads hold beyond their acquisitions, the
-  edges that are not `stale`, and the drops pending.
+- `staleTo`, `acquiring`, `resetUp`, `resetDown`: the ledger's `stale`
+  entries about an object, its pending and skipped acquisitions, and
+  what `lean_mark_mt`'s resets left its count above or below its
+  references; `ledgerAt_eq_counts` splits the ledger by entry kind, and
+  `GlobalCount.count_ge` bounds a raw count below by what the threads
+  hold beyond their acquisitions, the edges that are not `stale`, and
+  the drops pending, less what resets left it short.
 - `Protects`: a per-state bound on a protected count, the per-call
   count `GlobalCount.held_le`'s docstring asks for: the committed
   references (held, and edges that are not `stale`, less every pending
   or skipped acquisition, whether a thread's or an edge written before
-  its increment) are at least the call's references, and at least one.
+  its increment, with what resets left the count above or below them)
+  are at least the call's references, and at least one.
   Then a protected count with a drop pending is at least 2 and covers
   the call's references and that drop (`GlobalCount.protects_count`): no
   other thread's drop of a protected object is the final one, so
@@ -104,15 +107,25 @@ pending (`incPending`) or skipped at a frozen count (`skippedInc`). -/
 def acquiring (L : List InFlight) (a : Nat) : Nat :=
   L.count (.incPending a) + L.count (.skippedInc a)
 
+/-- What `lean_mark_mt`'s resets of `a` add to its count beyond its
+references (`reset` entries with a positive correction). -/
+def resetUp (L : List InFlight) (a : Nat) : Nat :=
+  (L.map fun x => match x with | .reset b d => if b = a then d.toNat else 0 | _ => 0).sum
+
+/-- What they leave its count short of its references (`reset` entries
+with a negative correction). -/
+def resetDown (L : List InFlight) (a : Nat) : Nat :=
+  (L.map fun x => match x with | .reset b d => if b = a then (-d).toNat else 0 | _ => 0).sum
+
 /-- The ledger of `a`, by entry kind. -/
 theorem ledgerAt_eq_counts (L : List InFlight) (a : Nat) :
-    ledgerAt L a = ((L.count (.decPending a) + L.count (.skippedDrop a) + L.count (.ghost a) : Nat) : Int)
-      - acquiring L a - staleTo L a := by
+    ledgerAt L a = ((L.count (.decPending a) + L.count (.skippedDrop a) + L.count (.ghost a) +
+      resetUp L a : Nat) : Int) - acquiring L a - staleTo L a - resetDown L a := by
   induction L with
-  | nil => simp [ledgerAt_nil, staleTo, acquiring]
+  | nil => simp [ledgerAt_nil, staleTo, acquiring, resetUp, resetDown]
   | cons x L ih =>
     rw [ledgerAt_cons, ih]
-    unfold staleTo acquiring
+    unfold staleTo acquiring resetUp resetDown
     cases x with
     | incPending b => by_cases h : b = a <;> simp [
         InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
@@ -125,6 +138,8 @@ theorem ledgerAt_eq_counts (L : List InFlight) (a : Nat) :
     | skippedInc b => by_cases h : b = a <;> simp [
         InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
     | ghost b => by_cases h : b = a <;> simp [
+        InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
+    | reset b d => by_cases h : b = a <;> simp [
         InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
 
 /-- A ledger of `stale` entries about `a` only corrects `a` by its length. -/
@@ -168,11 +183,11 @@ theorem GlobalCount.staleTo_le (h : GlobalCount H held L D) {S : List Nat} (hS :
 
 /-- A raw count covers what the threads hold beyond their pending and
 skipped acquisitions, every edge that is not `stale`, and every drop
-pending. -/
+pending, less what resets left it short of its references. -/
 theorem GlobalCount.count_ge (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S)
     {a : Nat} {o : Obj} {n : Nat} (ho : H a = some o) (haD : a ∉ D) (hn : rawCount o.1.rc = some n) :
     ((edgesFrom H S a - staleTo L a : Nat) : Int) + (held a - acquiring L a : Int) +
-      L.count (.decPending a) ≤ n := by
+      L.count (.decPending a) - resetDown L a ≤ n := by
   have := h.count_eq hS ho haD hn
   have := ledgerAt_eq_counts L a
   have := h.staleTo_le hS a
@@ -185,18 +200,19 @@ end Counts
 /-- A per-state bound on `a`'s count that keeps other threads' drops
 from reaching the call's `hc a` references: the committed references
 to `a` (what the threads hold, the edges that are not `stale`, and the
-lasting corrections that add, skipped drops and ghosts, less every
-pending or skipped acquisition, a thread's or an edge's) are at least
-the call's, and at least one. A skipped acquisition whose reference was
-since dropped at a frozen count is offset by that drop's `skippedDrop`
-entry. It is arithmetic, re-established at every step (`EnvRC` asks it
+lasting corrections that add, skipped drops, ghosts and resets that
+left the count above its references, less every pending or skipped
+acquisition, a thread's or an edge's, and every reset that left the
+count below its references) are at least the call's, and at least one.
+A skipped acquisition whose reference was since dropped at a frozen
+count is offset by that drop's `skippedDrop` entry. It is arithmetic, re-established at every step (`EnvRC` asks it
 of each state): it does not say which committed references are the
 call's, which is the ownership discipline's, nor that what keeps `a`
 stays (an edge from an object another thread is deleting can turn
 `stale` at the next step). -/
 def Protects (H : LeanHeap) (held hc : Nat → Nat) (L : List InFlight) (a : Nat) : Prop :=
-  ∃ S, Support H S ∧ max (hc a) 1 + acquiring L a + staleTo L a ≤
-    held a + edgesFrom H S a + L.count (.skippedDrop a) + L.count (.ghost a)
+  ∃ S, Support H S ∧ max (hc a) 1 + acquiring L a + staleTo L a + resetDown L a ≤
+    held a + edgesFrom H S a + L.count (.skippedDrop a) + L.count (.ghost a) + resetUp L a
 
 /-- A protected count with a drop pending covers the call's references
 and that drop, and is at least 2: the drop is not the final one. -/
@@ -264,7 +280,7 @@ theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
   intro a o ho haD hrc hst
   obtain ⟨h1, h2⟩ := h a o ho haD hrc hst
   rw [← hp.count_eq, ← hp.count_eq]
-  exact ⟨h1, fun hs => h2 (hs.imp id hp.mem_iff.mpr)⟩
+  exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono fun _ => hp.mem_iff.mpr)⟩
 
 /-- Under the headroom bound, the atomic add of pending increments to a
 multi-threaded count does not wrap. -/

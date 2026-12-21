@@ -199,7 +199,9 @@ and its exit are on main.
         the heaps before and after checked against `RCSoundMT` (a
         marking moves counts without moving references, so it is no
         `RCBalanced` step). The traversal itself (`markWalkExec`, a
-        `MarkRun`) must end and leave the same counts. One graph in
+        `MarkRun`) must end and leave the same objects, header and body
+        (that it ends at the return's heap is proved, `markRun_end`;
+        this checks the executable walk). One graph in
         eight is large (18 to 40 nodes, node 0 with 17 to 40 fields),
         past the worklist's 16 inline slots: about 30 `lean_mark_mt`
         and 80 `lean_mark_persistent` calls grow the worklist, where the
@@ -624,16 +626,22 @@ and its exit are on main.
     (decision 35 a): the headroom guarantee holds per state, not over an
     object's history.
   - The marking helpers (`LeanObjectModel/Mark.lean`): contracts for
-    `lean_mark_mt` and `lean_mark_persistent` (`MarkMt`,
-    `MarkPersistent`, with their domains, any graph size: the traversal
-    is modelled, `MarkWalk`, its worklist growing past its 16 inline
-    slots with `new[]`, and the contracts abort exactly when it makes
-    such a request, `MarkSpills`; `lean_mark_mt`'s domain includes its
+    `lean_mark_mt` and `lean_mark_persistent` (`MarkMtResult`,
+    `MarkPersistentResult`, with their domains, any graph size: the
+    traversal is modelled, `MarkWalk`, its worklist growing past its 16
+    inline slots with `new[]`; a return writes the `MarkSet`, a failed
+    `k`-th request leaves the counts written so far, `MarkFails`;
+    `MarkMt` and `MarkPersistent` project a failure to an abort under
+    the uncaught premise, and abort exactly when the traversal makes a
+    request; that the traversal terminates and ends at the return's
+    heap is proved, `markRun_end`; `lean_mark_mt`'s domain includes its
     count resets to `LEAN_RC_STICKY`), contract fixtures (markings
     through every modelled kind the walk traverses, bytes and frees
     checked; every `new[]` request logged and required to be the
     walk's, on graphs past the inline slots and within them; each
-    growth failed in turn, ending the process by `SIGABRT`; the resets
+    growth failed in turn, ending the process by `SIGABRT`, and again
+    under a C++ frame that catches it, leaving the failure result's
+    counts; the resets
     around `0x60000000`, `0x70000000`, `INT_MAX` and the overflowed
     range; with mutation self-tests; promises have no model), and
     their facts: the view's consistency and every value kept,
@@ -641,9 +649,10 @@ and its exit are on main.
     invariant kept with the call as one step (the quiescence premise,
     unstated as a hypothesis) from a consistent view under `MarkQuiet`
     (`GlobalInv.markMt`, with the resets' ledger corrections
-    `markResetLedger`, without which it breaks exactly when a reset
-    object's references are not the `0x70000000` `LEAN_RC_STICKY` reads
-    as, `GlobalCount.markMt_iff`; `Headroom.markMt`;
+    `markResetLedger`, one `reset` entry per reset object, without which
+    it breaks exactly when a reset object's references are not the
+    `0x70000000` `LEAN_RC_STICKY` reads as, `GlobalCount.markMt_iff`;
+    `Headroom.markMt`, given the bound after each write;
     `GlobalInv.markPersistent`), and a persistent object never freed. Accepted limitation (decision 35 a): marking
     assumes quiescence, documented rather than stated as a hypothesis.
   - Other threads' RC primitives as interference
@@ -878,12 +887,9 @@ and its exit are on main.
       `ApplyUnderPre` and `ApplyOverPre` are not yet strengthened in the
       same way;
     - the markings' walk is the trusted transcription of the C loop
-      (`MarkStep`); that a complete walk ends at the contract's return
-      (`LeanHeap.markRc` of the `MarkSet`) is checked by `rcagree` and
-      the fixtures, not proved; and a C++ caller that catches the
-      growth's `std::bad_alloc` would see a partial marking, which the
-      contracts do not describe (nothing in the pinned runtime catches
-      it);
+      (`MarkStep`, checked against the runtime by the fixtures); general
+      C++ exception handling around the runtime beyond a caught
+      marking failure is not modelled;
     - multi-threaded and persistent objects under the `m_rc` premise,
       and any concurrent theorem about a call (see *Waiting on*).
   - Exit ("the closure and thunk contracts and the interference
