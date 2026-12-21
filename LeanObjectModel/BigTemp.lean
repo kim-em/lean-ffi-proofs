@@ -660,6 +660,10 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
     · exact hsame e
     · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact (mtMove_decRef hdec).frozen hfz
     · rw [e] at ho'; cases ho'
+  | alloc ha =>
+    rcases ha.heap a with e | ⟨h0, -⟩
+    · exact hsame e
+    · rw [ho] at h0; cases h0
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/
 theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')

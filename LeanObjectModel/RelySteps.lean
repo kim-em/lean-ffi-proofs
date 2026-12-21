@@ -571,9 +571,15 @@ def DelRun.nodes (r : DelRun) : List Nat := (r.active.map (·.1)).toList ++ r.to
 the view and bytes, the references all threads own (`held`), the ledger
 of transfers in flight, the objects being deleted (`D`, which the global
 invariant reads) and the deletions in progress that hold them (`dels`,
-one per deleting thread; `Discipline.deletions` ties the two). The RC
-state is ghost state: what the runtime's threads have begun and not
-finished. -/
+one per deleting thread; `Discipline.deletions` ties the two), and the
+storage tokens of the other threads' pending blocks (`raw`: blocks
+`mi_malloc` handed out, which the thread may write, adopt as an object
+or free; `resv`: blocks a zero-size `mi_malloc` reserved, which it may
+only free). A pending block in neither is the call's or its caller's
+(the call's own steps here allocate no raw storage: every primitive's
+allocation is whole), and no other thread's step touches it. The RC
+state and the tokens are ghost state: what the runtime's threads have
+begun and not finished. -/
 structure GState where
   V : AllocView
   rd : ByteReader
@@ -581,6 +587,8 @@ structure GState where
   L : List InFlight
   D : List Nat
   dels : List DelRun := []
+  raw : List (Nat × Nat) := []
+  resv : List (Nat × Nat) := []
 
 /-- The global invariant at a state. -/
 def GState.Inv (s : GState) : Prop := GlobalInv s.V s.held s.L s.D
@@ -1288,15 +1296,19 @@ references gone from `held` and its produced ones added, nothing new
 being deleted, the global invariant after it (`Prim.envPrim`: for
 every primitive in its domain from a state of the invariant there is
 such a ledger), and the deletions in progress kept (a primitive's own
-deletion, `DecRef`'s, is whole). -/
+deletion, `DecRef`'s, is whole), and so the storage tokens (no primitive
+allocates raw storage or frees a pending block). -/
 def EnvPrim (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
   Prim A c p s s'.V s'.rd s'.L ∧ s'.held = (fun q => s.held q + p q - c q) ∧ s'.D = s.D ∧ s'.Inv ∧
-    s'.dels = s.dels
+    s'.dels = s.dels ∧ s'.raw = s.raw ∧ s'.resv = s.resv
 
 theorem EnvPrim.inv {c p : Nat → Nat} {s s' : GState} (h : EnvPrim A c p s s') : s'.Inv := h.2.2.2.1
 
 theorem EnvPrim.dels {c p : Nat → Nat} {s s' : GState} (h : EnvPrim A c p s s') :
-    s'.dels = s.dels := h.2.2.2.2
+    s'.dels = s.dels := h.2.2.2.2.1
+
+theorem EnvPrim.store {c p : Nat → Nat} {s s' : GState} (h : EnvPrim A c p s s') :
+    s'.raw = s.raw ∧ s'.resv = s.resv := h.2.2.2.2.2
 
 /-- Every primitive in its domain, from a state of the global invariant,
 is an `EnvPrim` step, for a ledger after it of the primitive's form: the
@@ -1309,53 +1321,53 @@ primitive; for the others the step lemma chooses which skips it records,
 of the kinds `Prim` allows. -/
 theorem Prim.envPrim {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : Prim A c p s V' rd' L') (hinv : s.Inv) :
-    ∃ L'', EnvPrim A c p s ⟨V', rd', fun q => s.held q + p q - c q, L'', s.D, s.dels⟩ := by
+    ∃ L'', EnvPrim A c p s ⟨V', rd', fun q => s.held q + p q - c q, L'', s.D, s.dels, s.raw, s.resv⟩ := by
   cases h with
   | @incRefN _ a n o _ _ haD ho hr hcw hia hn hi =>
     obtain ⟨o', ho', hG⟩ := hinv.incRefN haD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hr) hi
     rw [ho] at ho'; cases ho'
-    exact ⟨_, .incRefN haD ho hr hcw hia hn hi, rfl, rfl, by simpa [GState.Inv] using hG, rfl⟩
+    exact ⟨_, .incRefN haD ho hr hcw hia hn hi, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩
   | @decRefLive _ a o rc' _ _ ha ho hdec hcw hd =>
     obtain ⟨o', rc'', ho', hdec', hG⟩ := hinv.decRefLive ha hd
     rw [ho] at ho'; cases ho'
     rw [hdec] at hdec'; cases hdec'
-    exact ⟨_, .decRefLive ha ho hdec hcw hd, rfl, rfl, by simpa [GState.Inv] using hG, rfl⟩
+    exact ⟨_, .decRefLive ha ho hdec hcw hd, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩
   | decRef hp hd _ _ =>
     obtain ⟨L₂, hS, hL₂, hG, -⟩ := hp.decRef_skips hd
-    exact ⟨_, .decRef hp hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl⟩
+    exact ⟨_, .decRef hp hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩
   | decRefCold hp hroot hd _ _ =>
     obtain ⟨L₂, hS, hL₂, hG, -⟩ := hp.decRefCold_skips hroot hd
-    exact ⟨_, .decRefCold hp hroot hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl⟩
+    exact ⟨_, .decRefCold hp hroot hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩
   | freeObject hp hop hf =>
     obtain ⟨op', hop', -, -, hG⟩ := hp.freeObject hf
     rw [hop] at hop'; cases hop'
-    exact ⟨_, .freeObject hp hop hf, rfl, rfl, hG, rfl⟩
+    exact ⟨_, .freeObject hp hop hf, rfl, rfl, hG, rfl, rfl, rfl⟩
   | miFree hp hop hf =>
     obtain ⟨op', hop', -, hG⟩ := hp.miFree hf
     rw [hop] at hop'; cases hop'
-    exact ⟨_, .miFree hp hop hf, rfl, rfl, hG, rfl⟩
+    exact ⟨_, .miFree hp hop hf, rfl, rfl, hG, rfl, rfl, rfl⟩
   | copySarray hp hext hc _ _ =>
     obtain ⟨-, -, -, -, -, -, L₂, hS, hL₂, hG, -⟩ := hp.copy_skips hext hc
-    exact ⟨_, .copySarray hp hext hc hL₂ hS, rfl, rfl, hG, rfl⟩
+    exact ⟨_, .copySarray hp hext hc hL₂ hS, rfl, rfl, hG, rfl, rfl, rfl⟩
   | copyString hp hext hc _ _ =>
     obtain ⟨-, -, -, -, -, -, -, L₂, hS, hL₂, hG, -⟩ := hp.copy_skips hext hc
-    exact ⟨_, .copyString hp hext hc hL₂ hS, rfl, rfl, hG, rfl⟩
+    exact ⟨_, .copyString hp hext hc hL₂ hS, rfl, rfl, hG, rfl, rfl, rfl⟩
   | copyArray hp hext hrange hc _ _ _ =>
     obtain ⟨hdr, cap₀, els₀, ho, -, -, L₂, hS, hL₂, h1, hG, -⟩ := hp.copy_skips hext hrange hc
     exact ⟨_, .copyArray hp hext hrange hc hL₂
-      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact h1 e) hS, rfl, rfl, hG, rfl⟩
+      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact h1 e) hS, rfl, rfl, hG, rfl, rfl, rfl⟩
   | sarrayEnsure hp hext he _ _ _ =>
     obtain ⟨L₂, hS, hL₂, hG, -, -, hdr, cap₀, els₀, ho, h1, -⟩ := hp.facts_skips hext he
     exact ⟨_, .sarrayEnsure hp hext he hL₂
-      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact (h1 e).2.2.2) hS, rfl, rfl, hG, rfl⟩
+      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact (h1 e).2.2.2) hS, rfl, rfl, hG, rfl, rfl, rfl⟩
   | stringEnsure hp hext he _ _ _ =>
     obtain ⟨L₂, hS, hL₂, hG, -, -, hdr, cap₀, len₀, els₀, ho, h1, -⟩ := hp.facts_skips hext he
     exact ⟨_, .stringEnsure hp hext he hL₂
-      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact (h1 e).2.2.2) hS, rfl, rfl, hG, rfl⟩
+      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact (h1 e).2.2.2) hS, rfl, rfl, hG, rfl, rfl, rfl⟩
   | arrayEnsure hp hext hrange he _ _ _ =>
     obtain ⟨L₂, hS, hL₂, hG, -, -, hdr, cap₀, els₀, ho, h1, -⟩ := hp.facts_skips hext hrange he
     exact ⟨_, .arrayEnsure hp hext hrange he hL₂
-      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact (h1 e).2.2.2) hS, rfl, rfl, hG, rfl⟩
+      (fun o ho' e => by rw [ho] at ho'; cases ho'; exact (h1 e).2.2.2) hS, rfl, rfl, hG, rfl, rfl, rfl⟩
 
 /-! ## The marking helpers -/
 
@@ -2938,6 +2950,145 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
       rw [hdl] at hr'
       exact hsh.packed r' (List.mem_of_mem_eraseIdx hr') t ht
 
+/-! ## Allocation in progress -/
+
+/-- One step of another thread's allocator lifecycle (PLAN.md,
+*Runtime contracts*; only the toolchain's mimalloc build), on the storage
+tokens of `GState` (`raw`, `resv`), consuming `c` of the thread's
+references and producing `p`:
+- `alloc`: `mi_malloc(n)` for `0 < n` (`lean_alloc_memory`,
+  `lean_alloc_object`, object.cpp:354-380; `lean_alloc_small_object`,
+  lean.h:541-562, through `lean_alloc_small_object_core`): a block at an
+  object address, apart from every object, pending block and allocation
+  record, recorded pending, its token the thread's to write; only its
+  bytes change. No header is written here (`m_rc` is uninitialized;
+  `m_cs_sz` is written by `lean_alloc_object` and
+  `lean_alloc_small_object`, an `init`);
+- `reserve`: a successful `mi_malloc(0)`, a block of mimalloc's smallest
+  size the thread may only free (`AllocView.Reserved`'s, its token in
+  `resv`);
+- `init`: the thread's writes inside a raw block it owns: the header
+  (`lean_set_st_header`, `m_cs_sz`), the fields, the padding;
+- `adopt`: a raw block of the object's extent, which the thread owns
+  and has filled, becomes the object `o`, single-threaded at a count of
+  1 and not a task (`CallStep.publish`'s step, as another thread's):
+  the thread gains the reference to it and moves one of its references
+  into each of `o`'s slots (`GlobalCount.adopt`). Its bytes are not
+  asked: until another thread can see it (it is unshared and held by
+  this thread alone, so a marking, which asks its encoding, comes
+  first) nothing reads it;
+- `free`: `mi_free` of a raw or reserved block the thread owns, which
+  only its bytes record.
+Nothing else changes: no count, body, ledger entry or deletion. -/
+inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
+  | alloc {s s' : GState} {p n : Nat} :
+      0 < n → ObjAddrOK A p n → s.V.Apart p n →
+      s'.V = { s.V with pending := (p, n) :: s.V.pending } → WritesOnly s.rd s'.rd p n →
+      s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = (p, n) :: s.raw → s'.resv = s.resv → AllocStep A (fun _ => 0) (fun _ => 0) s s'
+  | reserve {s s' : GState} {p : Nat} :
+      ObjAddrOK A p (miMallocExtent 0) → s.V.Apart p (miMallocExtent 0) →
+      s'.V = { s.V with pending := (p, miMallocExtent 0) :: s.V.pending } →
+      WritesOnly s.rd s'.rd p (miMallocExtent 0) →
+      s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = (p, miMallocExtent 0) :: s.resv →
+      AllocStep A (fun _ => 0) (fun _ => 0) s s'
+  | init {s s' : GState} {p n q m : Nat} :
+      (p, n) ∈ s.raw → (p, n) ∈ s.V.pending → p ≤ q → q + m ≤ p + n → s'.V = s.V →
+      WritesOnly s.rd s'.rd q m →
+      s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw → s'.resv = s.resv → AllocStep A (fun _ => 0) (fun _ => 0) s s'
+  | adopt {s s' : GState} {p : Nat} {o : Obj} :
+      (p, o.extent) ∈ s.raw → (p, o.extent) ∈ s.V.pending → s.V.heap p = none → o.WF →
+      o.1.rc = 1 → (∀ size fs, o.2 ≠ .sealed .task size fs) →
+      (∀ q, o.2.refs.count q ≤ s.held q) → s'.V = s.V.publish p o → s'.rd = s.rd →
+      s'.held = (fun q => s.held q + single p q - o.2.refs.count q) → s'.L = s.L →
+      s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw.erase (p, o.extent) → s'.resv = s.resv →
+      AllocStep A (fun q => o.2.refs.count q) (single p) s s'
+  | free {s s' : GState} {p n : Nat} :
+      ((p, n) ∈ s.raw ∨ (p, n) ∈ s.resv) → (p, n) ∈ s.V.pending →
+      s'.V = { s.V with pending := s.V.pending.erase (p, n) } → WritesOnly s.rd s'.rd p n →
+      s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
+      s'.raw = s.raw.erase (p, n) → s'.resv = s.resv.erase (p, n) →
+      AllocStep A (fun _ => 0) (fun _ => 0) s s'
+
+theorem AllocView.publish_heap (V : AllocView) (p : Nat) (o : Obj) :
+    (V.publish p o).heap = V.heap.set p o := rfl
+
+/-- What an allocator step does to the heap: nothing, but an adoption's
+new object, absent before, at a count of 1, holding the consumed
+references. -/
+theorem AllocStep.heap {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') (x : Nat) :
+    s'.V.heap x = s.V.heap x ∨ (s.V.heap x = none ∧ ∃ o, s'.V.heap x = some o ∧ o.1.rc = 1 ∧
+      (∀ y, o.2.refs.count y = c y) ∧ p = single x) := by
+  cases h with
+  | alloc _ _ _ hV => rw [hV]; exact .inl rfl
+  | reserve _ _ hV => rw [hV]; exact .inl rfl
+  | init _ _ _ _ hV => rw [hV]; exact .inl rfl
+  | @adopt _ _ a o _ _ ha _ hrc _ _ hV =>
+    rw [hV, AllocView.publish_heap]
+    by_cases e : x = a
+    · subst e; exact .inr ⟨ha, o, by simp [LeanHeap.set], hrc, fun _ => rfl, rfl⟩
+    · exact .inl (by simp [LeanHeap.set, e])
+  | free _ _ hV => rw [hV]; exact .inl rfl
+
+theorem AllocStep.blocks {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    ∀ b ∈ s.V.blocks, b ∈ s'.V.blocks := by
+  cases h with
+  | alloc _ _ _ hV => rw [hV]; exact fun _ h => h
+  | reserve _ _ hV => rw [hV]; exact fun _ h => h
+  | init _ _ _ _ hV => rw [hV]; exact fun _ h => h
+  | adopt _ _ _ _ _ _ _ hV => rw [hV]; exact fun _ h => List.mem_cons_of_mem _ h
+  | free _ _ hV => rw [hV]; exact fun _ h => h
+
+theorem AllocStep.held {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    ∀ q, s'.held q = s.held q + p q - c q := by
+  cases h with
+  | alloc _ _ _ _ _ hh => intro q; rw [hh]; rfl
+  | reserve _ _ _ _ hh => intro q; rw [hh]; rfl
+  | init _ _ _ _ _ _ hh => intro q; rw [hh]; rfl
+  | adopt _ _ _ _ _ _ _ _ _ hh => intro q; rw [hh]
+  | free _ _ _ _ hh => intro q; rw [hh]; rfl
+
+theorem AllocStep.consumed_le {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    ∀ q, c q ≤ s.held q := by
+  cases h with
+  | adopt _ _ _ _ _ _ hle => exact hle
+  | _ => intro q; exact Nat.zero_le _
+
+theorem AllocStep.kept {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    s'.L = s.L ∧ s'.D = s.D ∧ s'.dels = s.dels := by
+  cases h with
+  | alloc _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+  | reserve _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+  | init _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+  | adopt _ _ _ _ _ _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+  | free _ _ _ _ _ hL hD hd => exact ⟨hL, hD, hd⟩
+
+/-- **An allocator step keeps the global invariant**: only an adoption
+changes the heap, by `GlobalCount.adopt`. -/
+theorem AllocStep.inv {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') (hinv : s.Inv) :
+    s'.Inv := by
+  obtain ⟨hG, hblk⟩ := hinv
+  cases h with
+  | alloc _ _ _ hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
+  | reserve _ _ hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
+  | init _ _ _ _ hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
+  | @adopt _ _ a o _ _ ha _ hrc _ hle hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]
+    have e : (fun q => s.held q + single a q - o.2.refs.count q) =
+        fun q => s.held q - o.2.refs.count q + single a q := funext fun q => by
+      have := hle q; omega
+    rw [e]
+    refine ⟨hG.adopt ha o (by rw [hrc]; rfl) hle, fun b hb => ?_⟩
+    obtain ⟨n, hn⟩ := hblk b hb
+    exact ⟨n, List.mem_cons_of_mem _ hn⟩
+  | free _ _ hV _ hh hL hD =>
+    unfold GState.Inv; rw [hV, hh, hL, hD]; exact ⟨hG, hblk⟩
+
 /-- A step another thread takes, relative to the call's protected
 objects `Q`, consuming the thread's references `c` and producing `p`:
 - a modelled RC primitive (`EnvPrim`; its skipped increments are of
@@ -2952,24 +3103,29 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
 - an assumed step (trusted, docs/TRUST.md): a write by another thread to
   objects it holds exclusively that is not an RC primitive (a
   constructor's fields being set, an in-place update after
-  `ensure_exclusive`), or an allocation and initialisation of its own
-  objects: every object it changes was absent or held by that thread
-  alone (`GlobalExclusive` for its references `own`, among the
-  threads'); an object it allocates, and each block or pending block it
-  records, is apart from every object, pending block and block before
-  it (`AllocView.Apart`), and it frees nothing (a free is a `Prim`). It
-  keeps the count of every object that stays (a count changes only by
-  an RC primitive), every allocation record (`blocks`), and every
-  pending block, unless it became an allocation record. An object it
-  allocates is unshared (`lean_alloc_object` writes a count of 1; its
-  publication is a marking), or is shared and each reference it holds is
-  to a shared object off the deletion list: a compacted region read by
+  `ensure_exclusive`), or the appearance of persistent objects that no
+  allocator step makes: every object it changes was absent or held by
+  that thread alone (`GlobalExclusive` for its references `own`, among
+  the threads'); an object it adds is apart from every object, pending
+  block and allocation record before it (`AllocView.Apart`), and it
+  frees nothing (a free is a `Prim` or an `AllocStep`). It keeps the
+  count of every object that stays (a count changes only by an RC
+  primitive), the allocation records (`blocks`) and the pending blocks:
+  an allocation through mimalloc, its initialisation and its
+  publication are `AllocStep`s (`alloc`), not assumed. An object it adds
+  is persistent (`m_rc = 0`) and each reference it holds is to a shared
+  object off the deletion list: a compacted region read by
   `lean_compacted_region_read` (`compact.cpp`, `region_reader`;
   `module.cpp`, `read_module_data`) appears with its objects persistent
-  (`m_rc = 0`) and no marking, and its objects' references are to
-  objects of the region, or of the regions it was compacted against
-  (`dep_regions`, read before it, persistent too); a persistent object
-  is never freed, so none is on the deletion list. It keeps the global invariant, the ledger and the deletion list (it is
+  and no marking, and its objects' references are to objects of the
+  region, or of the regions it was compacted against (`dep_regions`,
+  read before it, persistent too); a persistent object is never freed,
+  so none is on the deletion list. The other objects that exist outside
+  mimalloc's allocations are not steps: the image's static objects
+  (EmitC's constants at `m_rc = 0`) are there from the program's load,
+  and a closed term initialised lazily is allocated through mimalloc
+  and made persistent by a marking (`lean_mark_persistent`,
+  `EnvMark.markPersistent`). It keeps the global invariant, the ledger and the deletion list (it is
   not an RC adjustment), and changes the threads' holdings by its own
   consumed and produced references. It keeps the layout of what other
   references see (trusted as its global invariant is): for any
@@ -3020,6 +3176,13 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   `m_value` or `m_closure`), and an object encoded before it is encoded
   after it with its new slots (each a word, as the stored pointer or
   boxed scalar is); so the layout is kept (`EnvStep.laidOff`).
+- an allocator step (`AllocStep`): another thread's block allocation,
+  its writes inside the blocks it owns, an adoption, a free of a block
+  it owns. Its bytes keep the layout off what the references beside its
+  consumed ones do not see (`AllocStep.laidOff`, `RelyPublish.lean`):
+  the adopted object is seen by none of them.
+Every step but an allocator one keeps the storage tokens (`raw`,
+`resv`).
 Not a step: the completion of a pending task (`resolve_core`), by the
 scheduler's worker, which reaches the task through its queue without a
 reference (`lean_task_spawn`'s `keep_alive = false`). A pending task's
@@ -3034,25 +3197,23 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStep A Q hf c p s s'
   | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → (∀ m ∈ M, ∀ x, s.L.count (.stale m x) = 0) →
-      s'.dels = s.dels → EnvStep A Q hf (fun _ => 0) (fun _ => 0) s s'
+      s'.dels = s.dels → s'.raw = s.raw → s'.resv = s.resv →
+      EnvStep A Q hf (fun _ => 0) (fun _ => 0) s s'
   | assumed {c p own : Nat → Nat} {s s' : GState} : (∀ q, own q ≤ s.held q) →
       (∀ x, s'.V.heap x ≠ s.V.heap x → s.V.heap x = none ∨ GlobalExclusive s.V.heap s.held own s.L x) →
       s'.held = (fun q => s.held q + p q - c q) → (∀ q, c q ≤ s.held q) → (s.Inv → s'.Inv) →
       s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
       (∀ x o', s.V.heap x = none → s'.V.heap x = some o' → s.V.Apart x o'.extent) →
       (∀ x o, s.V.heap x = some o → ∃ o', s'.V.heap x = some o') →
-      (∀ b ∈ s'.V.blocks, b ∉ s.V.blocks → s.V.Apart b.1 b.2) →
-      (∀ b ∈ s'.V.pending, b ∉ s.V.pending → s.V.Apart b.1 b.2) →
+      s'.V.blocks = s.V.blocks → s'.V.pending = s.V.pending →
       (∀ x o o', s.V.heap x = some o → s'.V.heap x = some o' → o'.1.rc = o.1.rc) →
-      (∀ b ∈ s.V.blocks, b ∈ s'.V.blocks) →
-      (∀ b ∈ s.V.pending, b ∈ s'.V.pending ∨ b ∈ s'.V.blocks) →
-      (∀ x o', s.V.heap x = none → s'.V.heap x = some o' → isUnshared o'.1.rc = true ∨
+      (∀ x o', s.V.heap x = none → s'.V.heap x = some o' → o'.1.rc = 0 ∧
         ∀ z, 0 < o'.2.refs.count z →
           ∃ oz, s'.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ z ∉ s.D) →
       (∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
         s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
         s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd) →
-      EnvStep A Q hf c p s s'
+      s'.raw = s.raw → s'.resv = s.resv → EnvStep A Q hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
       s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x → ¬ Retained hf s x →
       s'.V = { s.V with heap := s.V.heap.set x (o.1, b) } →
@@ -3062,13 +3223,16 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (isUnshared o.1.rc = false →
         ∀ y, 0 < c y → ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false) →
       WritesOnly s.rd s'.rd x o.extent → (ObjAt A s.rd x o → ObjAt A s'.rd x (o.1, b)) →
-      EnvStep A Q hf c p s s'
-  | del {c : Nat → Nat} {s s' : GState} : DelStep A c s s' → EnvStep A Q hf c (fun _ => 0) s s'
+      s'.raw = s.raw → s'.resv = s.resv → EnvStep A Q hf c p s s'
+  | del {c : Nat → Nat} {s s' : GState} : DelStep A c s s' → s'.raw = s.raw → s'.resv = s.resv →
+      EnvStep A Q hf c (fun _ => 0) s s'
+  | alloc {c p : Nat → Nat} {s s' : GState} : AllocStep A c p s s' → EnvStep A Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
     (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv := by
   cases h with
   | del h => exact h.inv hinv hsh
+  | alloc h => exact h.inv hinv
   | prim h => exact h.inv
   | mark hm h1 h3 _ =>
     have := hm.inv hinv
@@ -3095,6 +3259,7 @@ theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | assumed _ _ h1 _ _ _ _ _ _ _ _ _ _ _ => intro q; rw [h1]
   | write _ _ _ _ _ _ _ _ _ h1 _ _ _ _ => intro q; rw [h1]
   | del h => intro q; rw [h.held]; simp
+  | alloc h => exact h.held
 
 theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : ∀ q, c q ≤ s.held q := by
@@ -3104,6 +3269,7 @@ theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GS
   | assumed _ _ _ h _ _ _ _ _ _ _ _ _ _ => exact h
   | write _ _ _ _ _ _ _ _ h _ _ _ _ _ => exact h
   | del h => exact h.consumed_le
+  | alloc h => exact h.consumed_le
 
 theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : (s'.D = s.D ∧ s'.dels = s.dels) ∨ DelStep A c s s' := by
@@ -3113,6 +3279,7 @@ theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   | assumed _ _ _ _ _ _ h hd _ _ _ _ _ _ _ _ => exact .inl ⟨h, hd⟩
   | write _ _ _ _ _ _ _ _ _ _ _ _ h hd _ => exact .inl ⟨h, hd⟩
   | del h => exact .inr h
+  | alloc h => exact .inl ⟨h.kept.2.1, h.kept.2.2⟩
 
 /-- Another thread's step's ledger: a `LedgerStepD` adding corrections
 of objects outside `Q` alone (a marking's, of what it marks), `stale`
@@ -3129,6 +3296,7 @@ theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | write _ _ _ _ _ _ _ _ _ _ _ h _ _ =>
     rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.refl _ _), .refl _ _⟩
   | del h => exact ⟨fun _ => False, fun _ h => h.elim, (h.ledger hsh).1, (h.ledger hsh).2⟩
+  | alloc h => rw [h.kept.1]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.refl _ _), .refl _ _⟩
 
 /-- A step that keeps the deletion list and the deletions, and the
 bodies and `stale` entries of the objects being deleted, keeps the
@@ -3170,6 +3338,12 @@ theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     obtain ⟨o', ho'⟩ := hinv'.1.deleting_live ha; rw [ho']; rfl
   cases h with
   | del h => exact h.shape hinv hsh
+  | alloc h =>
+    obtain ⟨hL, hD, hdl⟩ := h.kept
+    refine hsh.keep hinv hinv' hD hdl (fun a ha o o' ho ho' => ?_) fun a _ x => by rw [hL]
+    rcases h.heap a with e | ⟨h0, -⟩
+    · rw [e, ho] at ho'; cases ho'; rfl
+    · rw [ho] at h0; cases h0
   | prim h =>
     obtain ⟨fresh, hmv⟩ := h.1.rcMove
     exact hsh.keep hinv hinv' h.2.2.1 h.dels
@@ -3257,6 +3431,19 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
         ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ 0 < c y) ∧
       (∀ m ∈ M, ∀ o, s.V.heap m = some o → ObjAt A s.rd m o) := by
   cases h with
+  | alloc ha =>
+    refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
+      fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun⟩
+    · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩
+      · rw [e] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
+      · rw [ho] at ho'; cases ho'; rw [hrc] at hs; cases hs
+    · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩
+      · rw [e, hr] at ho'; cases ho'
+      · rw [ho] at ho'; cases ho'; rw [hrc] at hs; cases hs
+    · rcases ha.heap x with e | ⟨h0, -⟩
+      · rw [e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+      · rw [ho] at h0; cases h0
   | del hd =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' _ => ?_,
@@ -3294,16 +3481,14 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
       · have := hl r hrM; rw [hr] at this; cases this
       · rw [hm.heap_eq hrM, hr] at ho'; cases ho'
     · rw [hm.body ho ho'] at hlt; exact absurd hlt (Nat.lt_irrefl _)
-  | assumed _ hx _ _ _ _ _ _ _ _ _ _ hrc _ _ hfr =>
+  | assumed _ hx _ _ _ _ _ _ _ _ _ _ hrc hfr =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
       fun x o o' y ho ho' hlt hs => ?_, fun _ => nofun⟩
     · cases ho : s.V.heap r with
       | none => exact .inr (.inr rfl)
       | some o => exact .inr (.inl ⟨o, rfl, by rw [← hrc r o o' ho ho']; exact hs⟩)
-    · rcases hfr r o' hr ho' with hu | hz
-      · rw [hu] at hs; cases hs
-      · exact hz
+    · exact (hfr r o' hr ho').2
     · by_cases e : s'.V.heap x = s.V.heap x
       · rw [e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
       rcases hx x e with h0 | ⟨⟨o₁, ho₁, h1⟩, -⟩
@@ -4300,6 +4485,14 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hu a fun e => hQx (e ▸ hq)
       refine ⟨hmk hq, fun a _ hq' _ _ => hq a hq', fun a o o' hr ho ho' => ?_⟩
       rw [hu a fun e => hRx (e ▸ hr), ho] at ho'; cases ho'; rfl
+    | alloc ha =>
+      have hu : ∀ a o, s.g.V.heap a = some o → s'.g.V.heap a = s.g.V.heap a := fun a o ho => by
+        rcases ha.heap a with e | ⟨h0, -⟩
+        · exact e
+        · rw [ho] at h0; cases h0
+      refine ⟨fun a o o' _ ho ho' => ?_, fun a o _ ho _ => hu a o ho, fun a o o' _ ho ho' => ?_⟩
+      · rw [hu a o ho, ho] at ho'; cases ho'; exact ⟨rfl, MtMove.refl _⟩
+      · rw [hu a o ho, ho] at ho'; cases ho'; rfl
     | del hdl =>
       refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq ho h0 => ?_,
         fun a o o' _ ho ho' => hdl.body ho ho'⟩
@@ -4384,7 +4577,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     (hc : ∀ q, c q + s.mine q + hf q ≤ s.g.held q)
     (hcQ : ∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hm : s'.mine = s.mine)
-    (hst : ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → DelAccess s x → s.mine x + hf x = 0) :
+    (hst : ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → DelAccess s x → s.mine x + hf x = 0)
+    (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv) :
     OtherStep A Q hf c (fun _ => 0) s s' := by
   -- what the step changes is being deleted, or the child it drops
   have hch : ∀ x, s'.g.V.heap x ≠ s.g.V.heap x →
@@ -4416,8 +4610,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     · rw [e] at ho'; exact ⟨o', ho', rfl⟩
     · rw [h₂] at ho'; cases ho'; exact ⟨o, h₁, rfl⟩
     · rw [e] at ho'; cases ho'
-  refine ⟨.del h, hc, hcQ, hm, fun x hx => ?_, fun x o' y hx hy => ?_, fun x o ho hpos hx => ?_,
-    fun x o o' y ho ho' hlt _ _ => ?_⟩
+  refine ⟨.del h hraw hresv, hc, hcQ, hm, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hpos hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_⟩
   · rcases hx with hx | hx
     · exact .inr (.inr ⟨h, (hch x hx).1⟩)
     · exact absurd hx (Nat.lt_irrefl 0)
@@ -4427,6 +4621,44 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     · have := hinv.1.held_deleting hxD; have := hc x; omega
     · exact h0 o ho hpos
   · rw [h.body ho ho'] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **An allocator step is another thread's step**, its consumed
+references beside the call's and the caller's: it changes no present
+object, and the object it adopts, at a free address, holds only
+references the thread consumes, which it reaches
+(`Accessible.of_thread`). -/
+theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep A c p s.g s'.g)
+    (hc : ∀ q, c q + s.mine q + hf q ≤ s.g.held q)
+    (hcQ : ∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q)
+    (hm : s'.mine = s.mine) : OtherStep A Q hf c p s s' := by
+  -- what the step changes, or produces a reference to, was absent
+  have hnew : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) → s.g.V.heap x = none := by
+    intro x hx
+    cases h with
+    | alloc _ _ _ hV => exact absurd hx (by rw [hV]; simp)
+    | reserve _ _ hV => exact absurd hx (by rw [hV]; simp)
+    | init _ _ _ _ hV => exact absurd hx (by rw [hV]; simp)
+    | free _ _ hV => exact absurd hx (by rw [hV]; simp)
+    | @adopt _ _ a o _ _ ha _ _ _ _ hV =>
+      by_cases e : x = a
+      · subst e; exact ha
+      · refine absurd hx ?_
+        rw [hV, AllocView.publish_heap, single_ne e]
+        simp [LeanHeap.set, e]
+  have hsame : ∀ x, s.g.V.heap x ≠ none → s'.g.V.heap x = s.g.V.heap x := fun x hx =>
+    Classical.byContradiction fun hne => hx (hnew x (.inl hne))
+  refine ⟨.alloc h, hc, hcQ, hm, fun x hx => .inl (hnew x hx), fun x o' y hx hy => ?_,
+    fun x o ho _ hx => absurd (hnew x (.inl hx)) (by rw [ho]; simp),
+    fun x o o' y ho ho' hlt _ _ => ?_⟩
+  · by_cases hx0 : s.g.V.heap x = none
+    · rw [hx0] at hy
+      rcases h.heap x with e | ⟨-, o₁, ho₁, -, hc', -⟩
+      · rw [e, hx0] at hx; cases hx
+      · rw [hx] at ho₁; cases ho₁
+        exact .inr (Accessible.of_thread (own := c) (fun r => by have := hc r; omega)
+          (.root (.inl (by rw [← hc' y]; exact hy))))
+    · rw [hsame x hx0] at hx; rw [hx] at hy; exact absurd hy (Nat.lt_irrefl _)
+  · rw [hsame x (by rw [ho]; simp), ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 end DisciplineSteps
 
@@ -4912,7 +5144,7 @@ theorem Prim.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s : RunState} {V
     (hst : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s.g.V.heap x)
     (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x) :
     ∃ L', OwnStep A Q hf c p s
-      ⟨⟨V', rd', fun q => s.g.held q + p q - c q, L', s.g.D, s.g.dels⟩, fun q => s.mine q + p q - c q⟩ := by
+      ⟨⟨V', rd', fun q => s.g.held q + p q - c q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩, fun q => s.mine q + p q - c q⟩ := by
   obtain ⟨L', hp⟩ := h.envPrim hinv
   exact ⟨L', OwnPrimStep.ownStep ⟨hp, hst, hc, rfl, hret⟩⟩
 
@@ -4947,7 +5179,7 @@ theorem GRun.primCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ : Run
     (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s₁ x)
     (hd : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
-        ⟨⟨V', rd', fun q => s₁.g.held q + p q - c q, L', s₁.g.D, s₁.g.dels⟩, fun q => s₁.mine q + p q - c q⟩
+        ⟨⟨V', rd', fun q => s₁.g.held q + p q - c q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv⟩, fun q => s₁.mine q + p q - c q⟩
       ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ s₃.g.Inv ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + c q = s₀.mine q + p q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
@@ -4968,7 +5200,7 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
     (hd : DecRef a s₁.g.V s₁.g.rd (.ok (V', rd'))) (ha : 1 ≤ s₁.mine a)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
     (hdis : Discipline Q hf s₀) :
-    ∃ L', let s₂ : RunState := ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, L', s₁.g.D, s₁.g.dels⟩,
+    ∃ L', let s₂ : RunState := ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv⟩,
         fun q => s₁.mine q + 0 - single a q⟩
       ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
@@ -4979,9 +5211,9 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
     · simp [single_ne e]
   obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hd
   have hown : OwnStep A Q hf (single a) (fun _ => 0) s₁
-      ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels⟩,
+      ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv⟩,
         fun q => s₁.mine q + 0 - single a q⟩ :=
-    OwnPrimStep.ownStep ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl⟩, hst,
+    OwnPrimStep.ownStep ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩, hst,
       hc, rfl, fun h0 => absurd (h0 a) (by simp)⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, fun q => k.2.2.2.1 q, k.2.2.2.2⟩⟩
@@ -5003,7 +5235,7 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
-        ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, L', s₁.g.D, s₁.g.dels⟩,
+        ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, L', s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv⟩,
           fun q => s₁.mine q + single r q - single a q⟩
       ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
@@ -5015,9 +5247,9 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
     · simp [single_ne e]
   obtain ⟨-, -, -, -, -, -, L₂, hS, hL₂, hG, -⟩ := hdom.copy_skips hext hcopy
   have hown : OwnStep A Q hf (single a) (single r) s₁
-      ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels⟩,
+      ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels, s₁.g.raw, s₁.g.resv⟩,
         fun q => s₁.mine q + single r q - single a q⟩ :=
-    OwnPrimStep.ownStep ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG, rfl⟩, hst, hc, rfl,
+    OwnPrimStep.ownStep ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG, rfl, rfl, rfl⟩, hst, hc, rfl,
       fun h0 => absurd (h0 a) (by simp)⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2⟩⟩

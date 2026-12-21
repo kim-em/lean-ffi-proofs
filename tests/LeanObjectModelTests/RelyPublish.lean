@@ -264,7 +264,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 /-- The state: the child on the deletion list. -/
 def s (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩]⟩, mine⟩
+  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], []⟩, mine⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2)]) [] [0x80] from
@@ -375,7 +375,7 @@ at `0xa1`, `m_size` still 2. -/
 def rd : ByteReader := fun x => if x = 0xa1 then some 0x79 else readerOf l x
 
 /-- The state: the other thread holds its string's one reference. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], []⟩, mine⟩
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], []⟩, mine⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2), (0x80, 1)]) [] [] from
@@ -495,7 +495,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], []⟩, fun _ => 0⟩
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], []⟩, fun _ => 0⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := RelySteps.Retain.discipline.inv
@@ -568,7 +568,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], []⟩, fun _ => 0⟩
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], []⟩, fun _ => 0⟩
 
 theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
   have := mem_of_lookup (l := l) ha
@@ -744,7 +744,7 @@ def rd : ByteReader := readerOf [(0x400, root), (0x40, inBytes)]
 
 def M : List Nat := [0x400]
 
-def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], []⟩
+def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], []⟩
 
 /-- The bytes encode the root, and the child with the count `1`. -/
 example : ObjAt A rd 0x400 root ∧ ObjAt A rd 0x40 inBytes := by decide

@@ -1480,6 +1480,41 @@ theorem GlobalCount.alloc (h : GlobalCount H held L D) {p : Nat} (hp : H p = non
       omega
     · simp only [LeanHeap.set, hs, ite_false]; exact hst src c
 
+/-- A raw block a thread has filled becomes the object `o` at a raw count
+of 1 (an allocation adopted once initialized): the thread gains the
+reference to it and moves one of its references into each of `o`'s
+slots. -/
+theorem GlobalCount.adopt (h : GlobalCount H held L D) {p : Nat} (hp : H p = none) (o : Obj)
+    (hrc : rawCount o.1.rc = some 1) (hle : ∀ q, o.2.refs.count q ≤ held q) :
+    GlobalCount (H.set p o) (fun q => held q - o.2.refs.count q + single p q) L D := by
+  have hnil : (ObjBody.ctor [] []).refs = [] := rfl
+  have h₁ := h.alloc hp (o.1, .ctor [] []) rfl hrc
+  have hp₁ : (H.set p (o.1, .ctor [] [])) p = some (o.1, .ctor [] []) := by simp [LeanHeap.set]
+  have hst := h₁.stale_le
+  have h₂ := h₁.setBody hp₁ o.2 (held' := fun q => held q - o.2.refs.count q + single p q) (L' := L)
+    (fun c => ?_) (fun c _ hU => ?_) (fun src c => ?_)
+  · have e : (H.set p (o.1, .ctor [] [])).set p ((o.1, ObjBody.ctor [] []).1, o.2) = H.set p o :=
+      funext fun c => by simp only [LeanHeap.set]; split <;> rfl
+    rw [e] at h₂; exact h₂
+  · have := hle c
+    simp only [single, hnil, List.count_nil]
+    split <;> omega
+  · have h0 := hU.1
+    have := hle c
+    simp only [single] at h0 ⊢
+    split at h0
+    · omega
+    · refine ⟨by simp only [hnil, List.count_nil]; omega, by simp; omega,
+        fun _ hx _ => .inl hx, fun _ => trivial⟩
+  · by_cases hs : src = p
+    · subst hs
+      have := hst src c
+      simp only [LeanHeap.set, ite_true, Option.map_some, Option.getD_some, hnil,
+        List.count_nil, Nat.le_zero] at this
+      omega
+    · have := hst src c
+      simpa only [LeanHeap.set, hs, ite_false] using this
+
 /-- An object being deleted is freed once the drops of all its edges are
 done (each is a `stale` entry, which goes with it). That the deletion
 loop has finished each drop (`lean_del_core`'s `dec` returns before the

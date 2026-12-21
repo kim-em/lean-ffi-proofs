@@ -929,10 +929,19 @@ and its exit are on main.
     object outside `Q` the caller does not retain, following each
     slot's lifecycle (`SlotWrite`), transferring per slot, and storing
     only shared objects into shared ones, its invariant derived
-    (`EnvStep.write`), or an assumed step (`EnvStep.assumed`: non-RC
-    writes to objects the thread holds exclusively, and allocation in
-    fresh storage, freeing nothing, keeping surviving counts, the
-    allocation records and the ledger, trusted to keep the invariant).
+    (`EnvStep.write`), an allocator step (`EnvStep.alloc`, `AllocStep`:
+    another thread's `mi_malloc` of a block, its storage token in
+    `GState.raw`, a zero-byte reservation in `GState.resv`, writes
+    inside its own raw blocks, the adoption of an object at a count of 1
+    in one of them, and the free of one, the toolchain's mimalloc build
+    only; its invariant derived, `AllocStep.inv` through
+    `GlobalCount.adopt`, its layout, `AllocStep.laidOff`, and its
+    admission as an `OtherStep`, `AllocStep.otherStep`), or an assumed
+    step (`EnvStep.assumed`: non-RC writes to objects the thread holds
+    exclusively, and persistent objects appearing outside the allocator,
+    a compacted region's load, freeing nothing, allocating nothing,
+    keeping surviving counts, the allocation records, the pending blocks,
+    the storage tokens and the ledger, trusted to keep the invariant).
     The call's own steps change or acquire only what it reaches
     (`CallAccessible`), derived for every primitive from the
     references it consumes (`Prim.reach`, `Prim.callAccessible`: a
@@ -1380,9 +1389,10 @@ and its exit are on main.
       or `lean_st_ref_put`, a reset cell's reuse, a use of the holder's
       other references to the source) do not progress in this model (no
       step completes a slot or reuses a cell; a source's free is a
-      `Prim`); they come with allocation and slot completion as modelled
-      steps (follow-up 4); the deletions already running progress
-      (`DelStep`), and no other ledger step adds a `stale` entry;
+      `Prim`); they come with slot completion as a modelled step
+      (follow-up 4; allocation is modelled, `AllocStep`); the deletions
+      already running progress (`DelStep`), and no other ledger step
+      adds a `stale` entry;
     - byte frames for deletion-list nodes: a deletion's step takes the
       bytes it reads as premises (`DelScanRead`, `DelFreeRead`: an object's
       tag and loop bound when the loop starts on it, the next slot's
@@ -1418,7 +1428,7 @@ and its exit are on main.
     - the link from the accounting to the runtime's steps beyond the
       RC primitives and the steps `RelySteps.lean` assumes (other
       threads' non-RC writes to objects they hold exclusively, and
-      their allocation): `Rely` alone does not require other threads'
+      compacted regions' loads): `Rely` alone does not require other threads'
       count changes to be the modelled primitives, and `CallRun` does
       not require `CountsFollow` (the accounted run of a traced run,
       `TRun.accounting`, does of the call's own steps);
@@ -1548,8 +1558,9 @@ and its exit are on main.
       runtime's steps for the modelled RC primitives as whole steps
       (`Prim`, `RelySteps.lean`), the protection of a call's objects
       derived from the ownership discipline (`Discipline`), which every
-      modelled step keeps; other threads' non-RC writes to what they hold
-      exclusively, and their allocation, stay assumed
+      modelled step keeps; other threads' allocation lifecycle is
+      modelled (`AllocStep`), and their non-RC writes to what they hold
+      exclusively, and compacted regions' loads, stay assumed
       (`EnvStep.assumed`), as do the step rules themselves and the
       discipline at a call's entry. The concurrent per-invocation statement,
       which would tie a compiled call's execution to such a run, waits

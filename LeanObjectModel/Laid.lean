@@ -431,6 +431,109 @@ theorem AllocView.LaidOff.freePending {p n : Nat} (hV : V.LaidOff A X rd)
   obtain ⟨h0, hok, hqH, hqP⟩ := hb q (List.mem_of_mem_erase hq)
   exact ⟨h0, hok, hqH, fun c hc hne => hqP c (List.mem_of_mem_erase hc) hne⟩
 
+/-- A new pending block, apart from everything, keeps the layout. -/
+theorem AllocView.LaidOff.addPending {p n : Nat} (hV : V.LaidOff A X rd) (h0 : 0 < n)
+    (hok : ObjAddrOK A p n) (hap : V.Apart p n) (hw : WritesOnly rd rd' p n) :
+    ({ V with pending := (p, n) :: V.pending } : AllocView).LaidOff A X rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hbl, hW⟩ := hV
+  obtain ⟨hH, hP, hB⟩ := hap
+  refine ⟨hE.writesOnly hw hH, List.nodup_cons.mpr ⟨fun hm => ?_, hnd⟩, fun q hq => ?_, hbnd,
+    fun b hb' => (hbl b hb').transfer (fun o ho => ⟨o, ho, rfl⟩) (fun c o h _ => .inl ⟨o, h, rfl⟩)
+      fun q hq => ?_, hW.of_agree hw hok.2.2⟩
+  · have := (hb _ hm).1; rcases hP _ hm with h | h <;> simp at h <;> omega
+  · rcases List.mem_cons.mp hq with rfl | hq
+    · refine ⟨h0, hok, hH, fun c hc hne => ?_⟩
+      rcases List.mem_cons.mp hc with rfl | hc
+      · exact absurd rfl hne
+      · exact hP c hc
+    · obtain ⟨h0', hok', hqH, hqP⟩ := hb q hq
+      refine ⟨h0', hok', hqH, fun c hc hne => ?_⟩
+      rcases List.mem_cons.mp hc with rfl | hc
+      · rcases hP q hq with h | h
+        · exact .inr h
+        · exact .inl h
+      · exact hqP c hc hne
+  · rcases List.mem_cons.mp hq with rfl | hq
+    · rcases hB b hb' with h | h
+      · exact .inr (.inr h)
+      · exact .inr (.inl h)
+    · exact .inl hq
+
+/-- Writes inside a pending block keep the layout: the heap's objects
+are apart from it. -/
+theorem AllocView.LaidOff.writePending {p n q m : Nat} (hV : V.LaidOff A X rd)
+    (hp : (p, n) ∈ V.pending) (hq : p ≤ q) (hqm : q + m ≤ p + n) (hw : WritesOnly rd rd' q m) :
+    V.LaidOff A X rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hbl, hW⟩ := hV
+  obtain ⟨-, hpok, hpH, -⟩ := hb _ hp
+  refine ⟨hE.writesOnly hw fun a o ha => ?_, hnd, hb, hbnd, hbl,
+    hW.of_agree hw (by have := hpok.2.2; omega)⟩
+  rcases hpH a o ha with h | h
+  · exact .inl (by simp at h; omega)
+  · exact .inr (by simp at h; omega)
+
+/-- A pending block of an object's extent becomes the object, an
+exception to the layout (its bytes not asked), allocator-backed. -/
+theorem AllocView.LaidOff.adopt {p : Nat} {o : Obj} (hV : V.LaidOff A X rd)
+    (hp : (p, o.extent) ∈ V.pending) (h8 : 8 ≤ o.extent) (hX : X p) :
+    (V.publish p o).LaidOff A X rd := by
+  obtain ⟨hE, hnd, hb, hbnd, hbl, hW⟩ := hV
+  obtain ⟨-, hpok, hpH, hpP⟩ := hb _ hp
+  have hpnone : V.heap p = none := by
+    cases h : V.heap p with
+    | none => rfl
+    | some o' =>
+      have := (hE.ok h).2
+      rcases hpH p o' h with h' | h' <;> simp at h' <;> omega
+  have hset : ∀ c oc, (V.publish p o).heap c = some oc →
+      (c = p ∧ oc = o) ∨ (c ≠ p ∧ V.heap c = some oc) := fun c oc h => by
+    simp only [AllocView.publish] at h; split at h
+    · cases h; exact .inl ⟨by assumption, rfl⟩
+    · exact .inr ⟨by assumption, h⟩
+  have hpub : (V.publish p o).heap p = some o := by simp [AllocView.publish]
+  have hne : ∀ q, q ∈ V.pending.erase (p, o.extent) → q ≠ (p, o.extent) := fun q hq e => by
+    subst e; exact (List.Nodup.not_mem_erase hnd) hq
+  refine ⟨⟨fun c oc h hc => ?_, fun c oc h => ?_, fun c d oc od hc hd hne' => ?_⟩, hnd.erase _,
+    fun q hq => ?_, List.nodup_cons.mpr ⟨fun hm => ?_, hbnd⟩, fun c hc => ?_, hW⟩
+  · rcases hset c oc h with ⟨rfl, -⟩ | ⟨-, h⟩
+    · exact absurd hX hc
+    · exact hE.objAt h hc
+  · rcases hset c oc h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+    · exact ⟨hpok, h8⟩
+    · exact hE.ok h
+  · rcases hset c oc hc with ⟨e1, e2⟩ | ⟨hcr, hc'⟩ <;>
+      rcases hset d od hd with ⟨e3, e4⟩ | ⟨hdr, hd'⟩
+    · exact absurd (e1.trans e3.symm) hne'
+    · rw [e1, e2]; exact hpH d od hd'
+    · rw [e3, e4]; exact (hpH c oc hc').symm
+    · exact hE.2.2 c d oc od hc' hd' hne'
+  · have hqm := List.mem_of_mem_erase hq
+    obtain ⟨h0, hok, hqH, hqP⟩ := hb q hqm
+    refine ⟨h0, hok, fun c oc hc => ?_, fun c hc hne' => hqP c (List.mem_of_mem_erase hc) hne'⟩
+    rcases hset c oc hc with ⟨rfl, rfl⟩ | ⟨-, hc'⟩
+    · rcases hpP q hqm (hne q hq) with h | h
+      · exact .inr h
+      · exact .inl h
+    · exact hqH c oc hc'
+  · obtain ⟨b, hbm, hbp⟩ := List.mem_map.mp hm
+    have := (hbl b hbm).live; rw [hbp] at this; simp [LeanHeap.Live, hpnone] at this
+  · rcases List.mem_cons.mp hc with rfl | hcm
+    · refine ⟨⟨o, hpub, Nat.le_refl _⟩, fun c oc h hcr => ?_, fun q hq => hpP q
+        (List.mem_of_mem_erase hq) (hne q hq), hpok⟩
+      rcases hset c oc h with ⟨e, -⟩ | ⟨-, h⟩
+      · exact absurd e hcr
+      · exact hpH c oc h
+    · have hbr : c.1 ≠ p := fun e => by
+        have := (hbl c hcm).live; rw [e] at this; simp [LeanHeap.Live, hpnone] at this
+      refine (hbl c hcm).transfer (fun o' ho' => ⟨o', ?_, rfl⟩) (fun d od h _ => ?_)
+        fun q hq => .inl (List.mem_of_mem_erase hq)
+      · simpa [AllocView.publish, hbr] using ho'
+      · rcases hset d od h with ⟨rfl, rfl⟩ | ⟨-, h⟩
+        · rcases (hbl c hcm).2.2.1 _ hp with h3 | h3
+          · exact .inr (.inl h3)
+          · exact .inr (.inr h3)
+        · exact .inl ⟨od, h, rfl⟩
+
 /-- `mi_free` and `mi_free_size` keep the layout. -/
 theorem AllocView.LaidOff.miFree {p : Nat} (hV : V.LaidOff A X rd)
     (h : MiFree p V rd (.ok (V', rd'))) : V'.LaidOff A X rd' := by

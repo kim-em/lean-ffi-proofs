@@ -309,6 +309,83 @@ theorem DelStep.laid {X : Nat → Prop} {c : Nat → Nat} {s s' : GState} (h : D
   | pop _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
   | finish _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
 
+/-- What a holder of references the thread's others leave sees after
+an adoption it saw before, and it does not see the adopted object: no
+thread holds a reference to its address, no object refers to it
+(`Unreferenced`, the address absent before), and it is unshared at a
+count of 1. -/
+theorem AllocStep.sees_adopt {s s' : GState} {a : Nat} {o : Obj} (hinv : s.Inv)
+    (ha : s.V.heap a = none) (hrc : o.1.rc = 1) (hV : s'.V = s.V.publish a o) (hL : s'.L = s.L)
+    (hD : s'.D = s.D) {R : Nat → Nat} (hR : R a = 0) {y : Nat} (hy : s'.Sees R y) :
+    y ≠ a ∧ s.Sees R y := by
+  obtain ⟨-, -, href⟩ := hinv.1.unref (.inr ha)
+  have hset : ∀ z, z ≠ a → s'.V.heap z = s.V.heap z := fun z hz => by
+    rw [hV, AllocView.publish_heap]; simp [LeanHeap.set, hz]
+  induction hy with
+  | @root z hr =>
+    have hza : z ≠ a := by
+      rintro rfl
+      rcases hr with hr | ⟨⟨o', ho', hu⟩, -⟩
+      · omega
+      · rw [hV, AllocView.publish_heap] at ho'; simp [LeanHeap.set] at ho'
+        subst ho'; rw [hrc] at hu; exact absurd hu (by decide)
+    refine ⟨hza, .root ?_⟩
+    rcases hr with hr | ⟨⟨o', ho', hu⟩, hzD⟩
+    · exact .inl hr
+    · exact .inr ⟨⟨o', by rw [← hset z hza]; exact ho', hu⟩, by rw [← hD]; exact hzD⟩
+  | @edge y z oy _ hoy hlt hP ih =>
+    obtain ⟨hya, ihs⟩ := ih
+    have hy' : s.V.heap y = some oy := by rw [← hset y hya]; exact hoy
+    rw [hL] at hlt
+    refine ⟨?_, .edge ihs hy' hlt hP⟩
+    rintro rfl
+    rw [href y oy hy'] at hlt
+    exact Nat.lt_irrefl _ hlt
+
+/-- **An allocator step keeps the layout** off the deletion list and
+what the references the thread's others leave do not see: a block's
+bytes and their writes are pending (`AllocView.LaidOff.addPending`,
+`writePending`, `freePending`), and the adopted object, its bytes not
+asked, is seen by none of them (`AllocStep.sees_adopt`). -/
+theorem AllocStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    (hinv : s.Inv) (R : Nat → Nat) (hR : ∀ q, R q + c q ≤ s.held q)
+    (hV : s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd) :
+    s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd := by
+  have same : s'.V.heap = s.V.heap → s'.L = s.L → s'.D = s.D →
+      ∀ a, (a ∈ s.D ∨ ¬ s.Sees R a) → a ∈ s'.D ∨ ¬ s'.Sees R a := fun hH hL hD a h => by
+    have hS : s'.Sees R = s.Sees R := by unfold GState.Sees; rw [hH, hL, hD]
+    rw [hS, hD]; exact h
+  cases h with
+  | alloc h0 hok hap hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.addPending h0 hok hap hw).mono (same (by rw [hV']) hL hD)
+  | reserve hok hap hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.addPending (by unfold miMallocExtent; decide) hok hap hw).mono
+      (same (by rw [hV']) hL hD)
+  | init _ hp hq hqm hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.writePending hp hq hqm hw).mono (same (by rw [hV']) hL hD)
+  | free _ hp hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.freePending hp hw).mono (same (by rw [hV']) hL hD)
+  | @adopt _ _ a o _ hp ha hwf hrc _ _ hV' hrd _ hL hD =>
+    have hRa : R a = 0 := by
+      have := hR a
+      have h0 := (hinv.1.unref (.inr ha)).1
+      omega
+    rw [hV', hrd]
+    refine ((hV.mono (Y := fun b => (b ∈ s.D ∨ ¬ s.Sees R b) ∨ b = a) fun _ h => .inl h).adopt
+      hp (Obj.extent_ge hwf) (.inr rfl)).mono fun b hb => ?_
+    rw [hD]
+    by_cases hs : s'.Sees R b
+    · obtain ⟨hba, hs0⟩ := AllocStep.sees_adopt hinv ha hrc hV' hL hD hRa hs
+      rcases hb with (hb | hb) | hb
+      · exact .inl hb
+      · exact absurd hs0 hb
+      · exact absurd hb hba
+    · exact .inr hs
+
 /-- **Every other thread's step keeps the layout**, whatever the
 exceptions (with the objects being deleted after it), but an assumed
 step: a primitive and a marking by their contracts, a slot write by its
@@ -316,7 +393,7 @@ byte premises, a deletion step as `DelStep.laid`. An assumed step keeps
 the layout off the deletion list and what references among the other
 threads' do not see, by its premise. -/
 theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') :
+    (h : EnvStep A Q hf c p s s') (hinv : s.Inv) :
     (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
       s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
       ∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
@@ -325,11 +402,12 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   cases h with
   | prim h => exact .inl fun _ hV => (h.1.laid hV).mono fun _ h => .inl h
   | mark hm _ _ _ _ => exact .inl fun _ hV => (hm.laid hV).mono fun _ h => .inl h
-  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
   | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ _ hw ho =>
     exact .inl fun _ hV => by
       rw [hV']; exact (hV.slotWrite hx (SlotWrite.extent hsw) hw ho).mono fun _ h => .inl h
   | del h => exact .inl fun _ hV => h.laid hV
+  | alloc h => exact .inr fun R hR hV => h.laidOff hinv R hR hV
 
 /-- **The call's own steps keep the run's layout**: a primitive keeps
 the layout off the exceptions restricted to the objects present before
@@ -359,7 +437,7 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.2.2.2.1
-  rcases h.1.laidOff with hl | hl
+  rcases h.1.laidOff hd.inv with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
       ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
     refine (hl _ (hV.present.inter hM)).mono_on fun a ha' hX => ?_

@@ -76,18 +76,6 @@ theorem AllocView.LaidOff.reserved {E : RuntimeEnv A} {V V' : AllocView} {rd rd'
   let ⟨hn, hr, hok, hap, hV', hw⟩ := h
   hV.allocated (E := ⟨E.Reserve, E.Reserve, E.reserve_ok, E.reserve_ok⟩) ⟨hn, hr, hok, hap, hV', hw⟩
 
-/-- Writes inside a pending block: the heap's objects are apart from it. -/
-theorem AllocView.LaidOff.writePending {V : AllocView} {rd rd' : ByteReader} {p n q m : Nat}
-    (hV : V.LaidOff A X rd) (hp : (p, n) ∈ V.pending) (hq : p ≤ q) (hm : q + m ≤ p + n)
-    (hw : WritesOnly rd rd' q m) : V.LaidOff A X rd' := by
-  obtain ⟨hE, hnd, hb, hbnd, hbl, hW⟩ := hV
-  obtain ⟨-, hpok, hpH, -⟩ := hb _ hp
-  refine ⟨hE.writesOnly (p := q) (n := m) hw fun a o h => ?_, hnd, hb, hbnd, hbl,
-    hW.of_agree hw (by have := hpok.2.2; omega)⟩
-  rcases hpH a o h with h | h
-  · exact .inl (by simp at h; omega)
-  · exact .inr (by simp at h; omega)
-
 /-- Publishing a pending block that holds the object `o`, whatever its
 references. -/
 theorem AllocView.LaidOff.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Obj}
