@@ -43,7 +43,7 @@ any count, given capture preservation or tagged-scalar captures:
   `OverCall` gives, within the code spec's `Pre`), and, after its return
   and `OverReturn`, the application of the result to the rest.
   `apply_over1` specializes it to a closure computing `g` (`ComputesAt`,
-  `IsFun` without `Accepts1`)
+  `IsFun` without `Accepts1` and `CapturesInhabited`)
   and `apply_over2_correct` to two arguments, with the code's result
   representing `g x` as a function value (`LeanRepr.ofCode`). The first
   call's code is assumed only to compute (`Computes1`); the closure it
@@ -490,7 +490,7 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 
 /-! ## Over-application -/
 
-/-- `IsFun` without `Accepts1`: a closure missing one argument, not
+/-- `IsFun` without `Accepts1` and `CapturesInhabited`: a closure missing one argument, not
 among its fixed arguments, whose code computes `g` (`Computes1`) under
 a local capture invariant that holds now. The over-application theorems
 need only this, so they are stated with it: it is implied by `IsFun`

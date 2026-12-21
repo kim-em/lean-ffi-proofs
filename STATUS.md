@@ -363,7 +363,7 @@ and its exit are on main.
         what follows the code's return is a domain `Rest` the caller
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
-        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`): a successful
+        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1` and `CapturesInhabited`): a successful
         result represents `g x y` where the shared closure's drop after
         the call left alive what the returned closure reaches, and the
         returned closure, at its application, is not multi-threaded and,
