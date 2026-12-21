@@ -113,8 +113,10 @@ work=$(mktemp -d -p /var/tmp lean-object-model-closures.XXXXXX); trap 'rm -rf "$
 names=$(python3 -I scripts/closures.py "$work/Closures.c" "$work/ClosuresT.c")
 # clKnown's drop of its known constructor is the compiler's
 # lean_dec_ref_known (the known_* fixtures exercise it)
-awk '/^LEAN_EXPORT lean_object\* l_clKnown___redArg\(.*\{$/ {p = 1; next} /^LEAN_EXPORT/ {p = 0} p' "$work/Closures.c" |
-  grep -q "^lean_dec_ref_known(v_x_[0-9]*_, 1);$" ||
+# (not piped into grep -q: under pipefail, awk's SIGPIPE when grep exits
+# early would fail the test)
+known=$(awk '/^LEAN_EXPORT lean_object\* l_clKnown___redArg\(.*\{$/ {p = 1; next} /^LEAN_EXPORT/ {p = 0} p' "$work/Closures.c")
+grep -q "^lean_dec_ref_known(v_x_[0-9]*_, 1);$" <<<"$known" ||
   { echo "closures: the compiler no longer emits lean_dec_ref_known for clKnown"; exit 1; }
 # The codes the closures point to: the builders' lambdas and partial
 # applications, and the closure one code returns.
