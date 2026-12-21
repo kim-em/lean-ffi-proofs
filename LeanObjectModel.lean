@@ -56,3 +56,4 @@ public import LeanObjectModel.RelySteps
 public import LeanObjectModel.RelyAccounting
 public import LeanObjectModel.ClosureGlobal
 public import LeanObjectModel.BigNumGlobal
+public import LeanObjectModel.RelyAccess
