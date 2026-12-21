@@ -207,10 +207,10 @@ theorem lazy_force (E : RuntimeEnv A) (rd : ByteReader) :
 /-- The thunk represents `fun () => ()`, unforced. -/
 theorem lazy_unforced : IsUnforcedThunk A idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
   refine ⟨by decide, thunkHdr, 24, 0x40, rfl, rfl, ?_⟩
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl,
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial, idSpec_accepts1,
     realizable_ofList (by decide) (by decide) _ _, ?_⟩
-  intro x aw V rd r V' rd' _ hx _ hpost
+  intro x aw V rd r V' rd' _ hx _ _ hpost
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   subst h1; exact hx

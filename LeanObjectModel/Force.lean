@@ -189,14 +189,16 @@ def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv A) (t : Nat) (V : AllocView) (rd
       Inc r V₁ rd₁ (.ok (V', rd'))
 
 /-- An unforced thunk at `w` whose closure represents `g : Unit → α`
-(`IsFun`). Its value, once forced, represents `g ()`. This is a
+(`IsFun` under the environment with no globals, whose code so declares
+none: `ThunkForcePre`'s caller has none). Its
+value, once forced, represents `g ()`. This is a
 representation, shape-local like `IsFun`: nothing here constrains a
 count, the thunk's or its closure's. `ThunkForcePre` is what excludes a
 shared thunk from the forcing domain. -/
 def IsUnforcedThunk (A : AddrProfile) {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
-    hdr.tag = Layout.tagThunk ∧ IsFun A S H c g
+    hdr.tag = Layout.tagThunk ∧ IsFun A S .none H c g
 
 /-! ## Waiting on a completed task -/
 
@@ -263,10 +265,10 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
   rw [ht2] at ht3; cases ht3
   have hct : c ≠ t := by
     intro e; subst e
-    obtain ⟨-, hdrc, fn, fixed, spec, Cap, hc, -⟩ := hf
+    obtain ⟨-, hdrc, fn, fixed, spec, Cap, hΓr, hc, -⟩ := hf
     rw [hth] at hc; cases hc
   have hc0 := AllocView.setThunk_heap_ne V hdr size 0 0 hct
-  have hf' : IsFun A S (V.setThunk t hdr size 0 0).heap c g :=
+  have hf' : IsFun A S .none (V.setThunk t hdr size 0 0).heap c g :=
     IsFun.frame (fun a ha => by
       have hat : a ≠ t := hpre' a (Reachable.mono_roots (fun x hx => hx.1) ha)
       simp [SameShape, AllocView.setThunk_heap_ne V hdr size 0 0 hat]) hf
