@@ -15,8 +15,9 @@ The big-number contracts of `BigNum.lean`, `BigNumOps.lean` and
 (`GlobalInv`), with the ledger it leaves exact, as `ClosureGlobal.lean`
 states the closure contracts.
 
-- **The results.** `BigResult.globalInv`: a small result is a tagged
-  scalar and changes nothing; a fresh big number at `r` is an allocation
+- **The results.** `BigResult.globalInv`: a small result is the word the
+  contract names (for `NatResultFrom` and `IntResultFrom` a box, a tagged
+  scalar) and changes no object, count or entry (only scratch bytes); a fresh big number at `r` is an allocation
   (`GlobalCount.alloc`), with no entry added; a result shared with an
   argument is that argument's `lean_inc` (`GlobalInv.incEach_skips`, the
   skips of `IncEachSkips` on `[r]`). In every case the thread holds the
@@ -39,12 +40,14 @@ states the closure contracts.
   that consume an owned argument: `NatToInt` (the argument returned, or
   a fresh `Int` for a large tagged scalar), `BigIntToNat` and `IntToNat`
   (the argument returned, or dropped for a small result: `DropSkips`),
-  and `DecodeDecimalLit` (the string dropped, `DropSkips`, then a fresh
-  `Nat` moved into a fresh `Option` constructor).
+  and `DecodeDecimalLit` (`lean_decode_decimal_lit`: the string dropped,
+  `DropSkips`, then a fresh `Nat` moved into a fresh `Option`
+  constructor).
 
 The domains: every object is at least a header long (so a fresh block
 has no object, `AllocView.FreshBlock.heap_none`), and an argument a
-result may share is not being deleted, at a count in `m_rc`'s range;
+result shares (the one returned, when it is) is not being deleted, at a
+count in `m_rc`'s range;
 the consuming conversions own the argument they consume (`held`), and a
 drop has `DropPreGlobal`'s ledger condition (`DropLedgerOK`).
 -/
@@ -95,7 +98,7 @@ small; the result is not a tagged scalar then; and a result outside
 theorem BigResult.globalInv {small : Prop} [Decidable small] {w : Nat} {bytes : List UInt8}
     {share : List Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : ∀ a ∈ share, a ∉ D ∧ ∀ o, V.heap a = some o → RcRange o.1.rc)
+    (hsh : r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hr : BigResult E small w bytes share V rd (.ok (r, V', rd'))) :
     (small → r = w) ∧ (¬ small → ¬ IsScalar r) ∧
       ∃ L₂, IncEachSkips V.heap (if small then [] else [r]) L₂ ∧ (r ∉ share → L₂ = []) ∧
@@ -127,7 +130,7 @@ theorem BigResult.globalInv {small : Prop} [Decidable small] {w : Nat} {bytes : 
         exact ⟨hG, fun c hc => by obtain ⟨m, hm⟩ := h.2 c hc; exact ⟨m, List.mem_cons_of_mem _ hm⟩⟩
     · obtain ⟨hmem, hbig, rd₁, -, hinc⟩ := hb
       obtain ⟨⟨hptr, _, _, ho, -⟩, -⟩ := hbig
-      obtain ⟨hrD, hrr⟩ := hsh r hmem
+      obtain ⟨hrD, hrr⟩ := hsh hmem
       obtain ⟨L₂, hI, -, hG⟩ := h.incEach_skips (ws := [r])
         (fun x hx => by
           rw [List.mem_singleton] at hx; subst hx; exact ⟨hrD, _, ho, hrr _ ho⟩) hinc
@@ -143,7 +146,7 @@ by whether the result word is a tagged scalar (it is exactly when the
 value is small). -/
 theorem NatResultFrom.globalInv {share : List Nat} {n : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : ∀ a ∈ share, a ∉ D ∧ ∀ o, V.heap a = some o → RcRange o.1.rc)
+    (hsh : r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hr : NatResultFrom share E n V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ∉ share → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
@@ -157,7 +160,7 @@ theorem NatResultFrom.globalInv {share : List Nat} {n : Nat} (h : GlobalInv V he
 /-- An `Int` result (`IntResultFrom`), as `NatResultFrom.globalInv`. -/
 theorem IntResultFrom.globalInv {share : List Nat} {i : Int} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : ∀ a ∈ share, a ∉ D ∧ ∀ o, V.heap a = some o → RcRange o.1.rc)
+    (hsh : r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hr : IntResultFrom share E i V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ∉ share → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
@@ -173,14 +176,14 @@ theorem IntResultFrom.globalInv {share : List Nat} {i : Int} (h : GlobalInv V he
 theorem NatResult.globalInv {n : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hr : NatResult E n V rd (.ok (r, V', rd'))) :
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D := by
-  obtain ⟨L₂, -, hn, hG⟩ := NatResultFrom.globalInv h hext (by simp) hr
+  obtain ⟨L₂, -, hn, hG⟩ := NatResultFrom.globalInv h hext (fun hm => by simp at hm) hr
   rw [hn (by simp), List.append_nil] at hG; exact hG
 
 /-- A fresh `Int` result: no entry added. -/
 theorem IntResult.globalInv {i : Int} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hr : IntResult E i V rd (.ok (r, V', rd'))) :
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D := by
-  obtain ⟨L₂, -, hn, hG⟩ := IntResultFrom.globalInv h hext (by simp) hr
+  obtain ⟨L₂, -, hn, hG⟩ := IntResultFrom.globalInv h hext (fun hm => by simp at hm) hr
   rw [hn (by simp), List.append_nil] at hG; exact hG
 
 /-- A fresh object `o` at `r` (count 1) whose references the thread
@@ -267,29 +270,29 @@ being deleted, at a count in `m_rc`'s range), that argument's
 increment's skips. -/
 theorem NatBigOp.globalInv {f : Nat → Nat → Nat} {mayShare : Bool} {a1 a2 : Nat}
     (h : GlobalInv V held L D) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (ha1 : mayShare → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
+    (ha1 : mayShare → r = a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
     (hn : NatBigOp f mayShare E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ≠ a1 → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
   obtain ⟨n1, n2, -, -, hr⟩ := hn
-  obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun a ha => by
+  obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun hm => by
     cases mayShare
-    · simp at ha
-    · simp only [ite_true, List.mem_singleton] at ha; subst ha; exact ha1 rfl) hr
+    · simp at hm
+    · simp only [ite_true, List.mem_singleton] at hm; subst hm; exact ha1 rfl rfl) hr
   exact ⟨L₂, hI, fun h' => hne (by cases mayShare <;> simp [h']), hG⟩
 
 /-- A binary `lean_int_big_*` call (`IntBigOp`), as `NatBigOp.globalInv`. -/
 theorem IntBigOp.globalInv {f : Int → Int → Int} {mayShare : Bool} {a1 a2 : Nat}
     (h : GlobalInv V held L D) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (ha1 : mayShare → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
+    (ha1 : mayShare → r = a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
     (hn : IntBigOp f mayShare E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ≠ a1 → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
   obtain ⟨i1, i2, -, -, hr⟩ := hn
-  obtain ⟨L₂, hI, hne, hG⟩ := IntResultFrom.globalInv h hext (fun a ha => by
+  obtain ⟨L₂, hI, hne, hG⟩ := IntResultFrom.globalInv h hext (fun hm => by
     cases mayShare
-    · simp at ha
-    · simp only [ite_true, List.mem_singleton] at ha; subst ha; exact ha1 rfl) hr
+    · simp at hm
+    · simp only [ite_true, List.mem_singleton] at hm; subst hm; exact ha1 rfl rfl) hr
   exact ⟨L₂, hI, fun h' => hne (by cases mayShare <;> simp [h']), hG⟩
 
 /-- `lean_nat_big_div`: `box 0` for a zero divisor, else a fresh result. -/
@@ -309,7 +312,7 @@ reference, and the increment's skips when the result is the first
 argument. -/
 theorem NatBigMod.globalInv {a1 a2 : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hbig : ¬ (IsScalar a1 ∧ IsScalar a2))
-    (ha1 : a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
+    (ha1 : r = a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
     (hn : NatBigMod E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ≠ a1 → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
@@ -325,14 +328,14 @@ theorem NatBigMod.globalInv {a1 a2 : Nat} (h : GlobalInv V held L D)
     obtain ⟨⟨-, _, _, ho, -⟩, -⟩ := hbn
     obtain ⟨L₂, hI, -, hG⟩ := h.incEach_skips (ws := [r])
       (fun x hx => by
-        rw [List.mem_singleton] at hx; subst hx; exact ⟨ha1.1, _, ho, ha1.2 _ ho⟩) hinc
+        rw [List.mem_singleton] at hx; subst hx; exact ⟨(ha1 rfl).1, _, ho, (ha1 rfl).2 _ ho⟩) hinc
     have e : (fun c => held c + [r].count c) = fun c => held c + single r c :=
       funext fun c => by rw [count_singleton_single]
     rw [e] at hG
     simp only [hs1, ite_false]
     exact ⟨L₂, hI, fun h' => absurd rfl h', hG⟩
-  · obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun a ha => by
-      rw [List.mem_singleton] at ha; subst ha; exact ha1) hr
+  · obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun hm => by
+      rw [List.mem_singleton] at hm; subst hm; exact ha1 rfl) hr
     exact ⟨L₂, hI, fun h' => hne (by simp [h']), hG⟩
 
 /-- `lean_nat_add`: a fresh result. -/
@@ -426,17 +429,17 @@ theorem NatPow.globalInv {a1 a2 n1 n2 : Nat} (h : GlobalInv V held L D)
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D :=
   NatResult.globalInv h hext (natPow_result h1 h2 hok hn)
 
-/-- `lean_nat_gcd`: a result that may be either argument (each then not
-being deleted, at a count in `m_rc`'s range), with its increment's
-skips. -/
-theorem NatGcd.globalInv {a1 a2 n1 n2 : Nat} (h : GlobalInv V held L D)
-    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (h1 : IsNat V.heap a1 n1)
-    (h2 : IsNat V.heap a2 n2)
-    (hsh : ∀ a ∈ [a1, a2], a ∉ D ∧ ∀ o, V.heap a = some o → RcRange o.1.rc)
+/-- `lean_nat_gcd`: a result that may be either argument (the one
+returned then not being deleted, at a count in `m_rc`'s range), with its
+increment's skips. -/
+theorem NatGcd.globalInv {a1 a2 : Nat} (h : GlobalInv V held L D)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hsh : r ∈ [a1, a2] → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hn : NatGcd E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ∉ [a1, a2] → L₂ = []) ∧
-      GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D :=
-  NatResultFrom.globalInv h hext hsh (natGcd_result h1 h2 hn)
+      GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
+  have ⟨_, _, h1, h2, _⟩ := hn
+  exact NatResultFrom.globalInv h hext hsh (natGcd_result h1 h2 hn)
 
 theorem CstrToNat.globalInv {p : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
@@ -580,35 +583,47 @@ theorem IntToInt.globalInv {n : Int32} (h : GlobalInv V held L D)
 /-! ### Conversions that consume an owned argument -/
 
 /-- `lean_nat_to_int(a)`, consuming `a`: a tagged scalar is its own `Int`
-when small, else a fresh `Int`; a big `Nat` is returned as it is. No
-entry added. -/
+when small, else a fresh `Int`; a big `Nat`, which the thread holds, is
+returned as it is, its reference passed on to the result. No entry
+added. -/
 theorem NatToInt.globalInv {a : Nat} (h : GlobalInv V held L D)
-    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hn : NatToInt E a V rd (.ok (r, V', rd'))) :
-    GlobalInv V' (fun c => held c + (if IsScalar r then 0 else single r c) -
-      (if IsScalar a then 0 else single a c)) L D := by
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (ha : ¬ IsScalar a → 1 ≤ held a)
+    (hn : NatToInt E a V rd (.ok (r, V', rd'))) :
+    GlobalInv V' (fun c => held c - (if IsScalar a then 0 else single a c) +
+      (if IsScalar r then 0 else single r c)) L D := by
   simp only [NatToInt] at hn
   split at hn
   · next hsa =>
     split at hn
     · cases hn; simpa [hsa] using h
     · simpa [hsa] using IntResult.globalInv h hext hn
-  · next hsa => cases hn; simpa [hsa] using h
+  · next hsa =>
+    obtain ⟨hra, hV, -⟩ : r = a ∧ V' = V ∧ rd' = rd := by
+      simp only [Outcome.ok.injEq, Prod.mk.injEq] at hn; exact ⟨hn.1, hn.2.1, hn.2.2⟩
+    subst hra hV
+    have e : (fun c => held c - single r c + single r c) = held := funext fun c => by
+      by_cases hc : c = r
+      · subst hc; have := ha hsa; simp only [single_self]; omega
+      · simp [single_ne hc]
+    simpa [hsa, e] using h
 
 /-- `lean_big_int_to_nat(a)`, consuming the big `Int` `a` (which the
 thread holds): a small result drops `a` (`DropSkips`, in the drop's
-ledger condition), a big one returns `a` as it is, with no entry
-added. -/
+ledger condition, asked only where the result is small), a big one
+returns `a` as it is, with no entry added. -/
 theorem BigIntToNat.globalInv {a : Nat} (h : GlobalInv V held L D) (ha : 1 ≤ held a)
-    (hna : ¬ IsScalar a) (hL : DropLedgerOK L V.heap a)
+    (hna : ¬ IsScalar a)
+    (hL : ∀ i, IsInt V.heap a i → SmallNat i.toNat → DropLedgerOK L V.heap a)
     (hn : BigIntToNat a V rd (.ok (r, V', rd'))) :
     ∃ L₂, (IsScalar r → DropSkips V.heap V'.heap a L₂) ∧ (¬ IsScalar r → r = a ∧ L₂ = []) ∧
       GlobalInv V' (fun c => held c + (if IsScalar r then 0 else single r c) - single a c)
         (L ++ L₂) D := by
-  obtain ⟨i, -, hn⟩ := hn
+  obtain ⟨i, hi, hn⟩ := hn
   split at hn
-  · obtain ⟨V₁, rd₁, he, hd⟩ := hn
+  · next hsm =>
+    obtain ⟨V₁, rd₁, he, hd⟩ := hn
     cases he
-    obtain ⟨L₂, hD₂, -, hG⟩ := h.decRef_skips ha (fun F H' hD => hL.deletion hD) hd
+    obtain ⟨L₂, hD₂, -, hG⟩ := h.decRef_skips ha (fun F H' hD => (hL i hi hsm).deletion hD) hd
     have hs := box_isScalar i.toNat
     exact ⟨L₂, fun _ => hD₂, fun h' => absurd hs h', by simpa [hs] using hG⟩
   · cases hn
@@ -617,7 +632,8 @@ theorem BigIntToNat.globalInv {a : Nat} (h : GlobalInv V held L D) (ha : 1 ≤ h
 /-- `lean_int_to_nat(a)`, consuming `a`: a tagged scalar is returned as it
 is; a big `Int` as `BigIntToNat.globalInv`. -/
 theorem IntToNat.globalInv {a : Nat} (h : GlobalInv V held L D)
-    (ha : ¬ IsScalar a → 1 ≤ held a ∧ DropLedgerOK L V.heap a)
+    (ha : ¬ IsScalar a → 1 ≤ held a ∧
+      ∀ i, IsInt V.heap a i → SmallNat i.toNat → DropLedgerOK L V.heap a)
     (hn : IntToNat a V rd (.ok (r, V', rd'))) :
     ∃ L₂, (IsScalar a → r = a ∧ L₂ = []) ∧
       (¬ IsScalar a → (IsScalar r → DropSkips V.heap V'.heap a L₂) ∧ (¬ IsScalar r → r = a ∧ L₂ = [])) ∧
@@ -635,7 +651,7 @@ theorem IntToNat.globalInv {a : Nat} (h : GlobalInv V held L D)
 
 end Ops
 
-/-! ### `lean_cstr_to_nat`'s literal decoder -/
+/-! ### `lean_decode_decimal_lit` -/
 
 section Decode
 
@@ -681,23 +697,24 @@ theorem NatResult.heap {n : Nat} (hext : ∀ c o, V.heap c = some o → 8 ≤ o.
         · left; simpa [AllocView.addObj, LeanHeap.set, hcr] using hc
     · simp at hm
 
-/-- `lean_cstr_to_nat`'s literal decoder (`DecodeDecimalLit`), consuming
-the string `s` the thread holds: the string is dropped (`DropSkips`, in
-the drop's ledger condition, from the heap before the call to the one
-the drop leaves, whose objects survive the call), then, for a literal,
+/-- `lean_decode_decimal_lit` (`DecodeDecimalLit`), consuming the string
+`s` the thread holds: the string is dropped (the contract's own drop,
+`DecRef s` from the view before the call, with `DropSkips`'s entries, in
+the drop's ledger condition; the objects it leaves survive the call), then, for a literal,
 a fresh `Nat` moved into a fresh `Option.some` constructor, which the
 thread holds; for none, `box 0`. -/
 theorem DecodeDecimalLit.globalInv {s : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hs : 1 ≤ held s)
     (hL : DropLedgerOK L V.heap s) (hn : DecodeDecimalLit E s V rd (.ok (r, V', rd'))) :
-    ∃ L₂ H₁, DropSkips V.heap H₁ s L₂ ∧ (∀ c o, H₁ c = some o → V'.heap c = some o) ∧
+    ∃ L₂ V₁ rd₀ rd₁, DecRef s V rd₀ (.ok (V₁, rd₁)) ∧ DropSkips V.heap V₁.heap s L₂ ∧
+      (∀ c o, V₁.heap c = some o → V'.heap c = some o) ∧
       GlobalInv V' (fun c => held c + (if IsScalar r then 0 else single r c) - single s c)
         (L ++ L₂) D := by
   obtain ⟨str, -, hm⟩ := hn
   split at hm
   · obtain ⟨rfl, hd⟩ := hm
     obtain ⟨L₂, hD, -, hG⟩ := h.decRef_skips hs (fun F H' hD => hL.deletion hD) hd
-    exact ⟨L₂, V'.heap, hD, fun _ _ h => h, by simpa [box_isScalar] using hG⟩
+    exact ⟨L₂, V', rd, rd', hd, hD, fun _ _ h => h, by simpa [box_isScalar] using hG⟩
   · obtain ⟨rd₀, V₁, rd₁, -, hd, w, V₂, rd₂, hres, hobj⟩ := hm
     obtain ⟨L₂, hD, -, hG₁⟩ := h.decRef_skips hs (fun F H' hD => hL.deletion hD) hd
     have hext₁ := hd.extent_ge hext
@@ -716,7 +733,7 @@ theorem DecodeDecimalLit.globalInv {s : Nat} (h : GlobalInv V held L D)
     have hrs : ¬ IsScalar r := by have := hfr.2.2.1.2.1; unfold IsScalar; omega
     obtain ⟨-, hG⟩ := NewObj.globalInv hG₂ hext₂ rfl (fun c => by rw [hrefs]; split <;> omega) hobj
     obtain ⟨-, rd₃, -, -, -, rfl⟩ := hobj
-    refine ⟨L₂, V₁.heap, hD, fun c o hc => ?_, ?_⟩
+    refine ⟨L₂, V₁, rd₀, rd₁, hd, hD, fun c o hc => ?_, ?_⟩
     · have hc₂ := hsub₂ c o hc
       have hcr : c ≠ r := fun e => by rw [e, hrn] at hc₂; cases hc₂
       simp [AllocView.addObj, LeanHeap.set, hcr, hc₂]

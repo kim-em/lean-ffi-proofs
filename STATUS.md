@@ -951,15 +951,19 @@ and its exit are on main.
     moved from the thread, and the fixed ones as pending edges
     (`GlobalCount.fillFresh`), which the release then settles
     (`ReleaseClosure.globalInv_pending`). `OverCall`'s arms
-    (`OverCall.globalInv_release`, `_retire`, `_shared`), the borrowed
+    (`OverCall.globalInv_release`, `_retire`, `_shared`) and
+    `OverReturn`'s (`OverReturn.globalInv_release`, `_retired`,
+    `_shared`), the borrowed
     `lean_thunk_get` and `lean_task_get` (`ThunkGet.globalInv`,
     `TaskGet.globalInv`, `ThunkGetAny.globalInv_forced`), and every
-    big-number operation through its result (`BigResult.globalInv`: a
-    fresh big number an allocation with no entry, a result shared with
-    an argument that argument's `lean_inc` with its skips; the
+    big-number operation in `BigNum*.lean` with a contract, through its
+    result (`BigResult.globalInv`: a fresh big number an allocation with
+    no entry, a result shared with an argument that argument's
+    `lean_inc` with its skips; the
     comparisons and reads change nothing; `NatToInt`, `BigIntToNat`,
-    `IntToNat` and `DecodeDecimalLit` consume their argument, dropping
-    it with `DropSkips`'s entries where they drop it). The domains are
+    `IntToNat` and `DecodeDecimalLit` (`lean_decode_decimal_lit`)
+    consume their argument, dropping it with `DropSkips`'s entries where
+    they drop it). The domains are
     over `GlobalInv` directly: the thread holds what it gives up, no
     entry is from the released closure, an exclusive one has only
     `stale` entries, a shared one's fixed arguments have counts in
@@ -971,7 +975,8 @@ and its exit are on main.
     `lean_big_int_to_nat` returning its argument
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). Not here: the
     calls that run a closure's code (`lean_apply_*`, thunk forcing) as
-    whole steps, which need the call rules' steps over `GlobalInv`.
+    whole steps, which need the call rules' steps over `GlobalInv`, and
+    `DecEach` (a list of drops) as one step.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

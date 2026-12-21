@@ -182,7 +182,7 @@ example (rd : ByteReader) :
     GlobalInv (ownedView int64Obj) (heldOf [(0x40, 1)]) [] [] := by
   have hG : GlobalInv (ownedView int64Obj) (heldOf [(0x40, 1)]) [] [] :=
     ⟨globalCount_of_check (l := [(0x40, int64Obj)]) (by decide), fun _ h => nomatch h⟩
-  obtain ⟨L₂, -, h2, hG'⟩ := BigIntToNat.globalInv hG (by decide) (by decide) (DropLedgerOK.nil _ _)
+  obtain ⟨L₂, -, h2, hG'⟩ := BigIntToNat.globalInv hG (by decide) (by decide) (fun _ _ _ => DropLedgerOK.nil _ _)
     (bigIntToNat_satisfiable rd).1
   obtain ⟨-, rfl⟩ := h2 (by decide)
   have e : (fun c => heldOf [(0x40, 1)] c + (if IsScalar 0x40 then 0 else single 0x40 c) -

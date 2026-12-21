@@ -43,7 +43,11 @@ their primitives.
   call): the release (`OverCall.globalInv_release`), the exclusive
   closure's block retired with its references moved to the thread
   (`OverCall.globalInv_retire`, no entry added), and the shared closure's
-  increments, the closure kept (`OverCall.globalInv_shared`).
+  increments, the closure kept (`OverCall.globalInv_shared`); and
+  `OverReturn`'s after it: nothing, the retired block freed, or the kept
+  closure dropped (`OverReturn.globalInv_release`, `_retired`, `_shared`).
+  `DecEach` (`lean_apply`'s drops of erased arguments, a sequence of
+  drops each in its own domain) is not here.
 - **Borrowed reads**: `lean_thunk_get` of a forced thunk and
   `lean_task_get` of a completed task change nothing
   (`ThunkGet.globalInv`, `TaskGet.globalInv`, `ThunkGetAny.globalInv_forced`).
@@ -243,15 +247,15 @@ theorem GlobalCount.freeOwned_noSrc {H : LeanHeap} {D : List Nat} (h : GlobalCou
 (the object `o`) is released, its fixed arguments' references (its
 references, `o.2.refs`) already written elsewhere and awaiting their
 increments (`incPending` entries, as `fix_args`'s fresh closure leaves
-them). Exclusive (`m_rc == 1`, the closure's entries `stale` edges and
-`f` not among its own references): the closure's block is freed and its
+them). Exclusive (`m_rc == 1`, the closure's entries `stale` edges, none
+from it, and `f` not among its own references): the closure's block is freed and its
 references settle the pending entries, with no entry added. Shared: the
 increments commit the pending entries (`IncEachSkips`), and the drop of
 `f` adds its skips (`DropSkips`, on the heap after the increments). The
 thread's reference to `f` is consumed. -/
 theorem ReleaseClosure.globalInv_pending {o : Obj} (h : GlobalInv V held (o.2.refs.map .incPending ++ L) D)
-    (ho : V.heap f = some o) (hf : 1 ≤ held f) (hsrc : ∀ x ∈ L, x.src ≠ some f)
-    (hex : o.1.rc = 1 → StaleOnly L f ∧ f ∉ o.2.refs)
+    (ho : V.heap f = some o) (hf : 1 ≤ held f)
+    (hex : o.1.rc = 1 → StaleOnly L f ∧ f ∉ o.2.refs ∧ ∀ x ∈ L, x.src ≠ some f)
     (hsh : o.1.rc ≠ 1 → (∀ w ∈ o.2.refs, ∀ ow, V.heap w = some ow → RcRange ow.1.rc) ∧
       DropLedgerOK L (V.heap.incEach o.2.refs) f)
     (hr : ReleaseClosure f V rd V' rd') :
@@ -264,7 +268,7 @@ theorem ReleaseClosure.globalInv_pending {o : Obj} (h : GlobalInv V held (o.2.re
   split at hrel
   · -- exclusive: the block is freed, its references settle the pending edges
     next h1 =>
-    obtain ⟨hL, hnf⟩ := hex h1
+    obtain ⟨hL, hnf, hsrc⟩ := hex h1
     obtain ⟨o', n, ho', hn, rfl, -⟩ := hrel
     have hL' : StaleOnly ((ObjBody.closure fn ar fixed).refs.map .incPending ++ L) f :=
       fun x hx hxf => by
@@ -332,10 +336,11 @@ theorem ReleaseClosure.globalInv (h : GlobalInv V held L D) (hf : 1 ≤ held f)
   have hA := h.1.acquireEach (ws := (ObjBody.closure fn ar fixed).refs) fun w hw => by
     obtain ⟨hwD, ow, how⟩ := hlive w hw; exact ⟨hwD, by simp [how]⟩
   have hnf : (hdr, ObjBody.closure fn ar fixed).1.rc = 1 →
-      StaleOnly L f ∧ f ∉ (hdr, ObjBody.closure fn ar fixed).2.refs := fun h1 => by
-    have hL := hex _ ho h1
-    exact ⟨hL, (h.1.freeOwned_noSrc ho h1 hf hL hsrc).1⟩
-  exact ReleaseClosure.globalInv_pending ⟨hA, h.2⟩ ho (by omega) hsrc hnf (hsh _ ho) hr
+      StaleOnly L f ∧ f ∉ (hdr, ObjBody.closure fn ar fixed).2.refs ∧ ∀ x ∈ L, x.src ≠ some f :=
+    fun h1 => by
+      have hL := hex _ ho h1
+      exact ⟨hL, (h.1.freeOwned_noSrc ho h1 hf hL hsrc).1, hsrc⟩
+  exact ReleaseClosure.globalInv_pending ⟨hA, h.2⟩ ho (by omega) hnf (hsh _ ho) hr
 
 end Release
 
@@ -380,8 +385,8 @@ adds its skips (`DropSkips`, on the heap after the increments). The
 thread then holds the fresh closure, and neither the new arguments'
 references nor `f`'s. No entry is from `f`; an exclusive `f`'s entries
 are `stale` edges; a shared `f`'s fixed arguments have counts in
-`m_rc`'s range, and the drop's ledger condition holds on the heap after
-the increments, the fresh closure at any address without an object. -/
+`m_rc`'s range, and the drop's ledger condition holds on the heap the
+drop runs on: after the increments, with the fresh closure at `r`. -/
 theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
     (h : GlobalInv V held L D) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hargs : ∀ c, (args.filter fun w => !decide (IsScalar w)).count c + single f c ≤ held c)
@@ -389,8 +394,8 @@ theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
     (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f)
     (hsh : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → hdr.rc ≠ 1 →
       (∀ w ∈ (ObjBody.closure fn ar fixed).refs, ∀ ow, V.heap w = some ow → RcRange ow.1.rc) ∧
-      ∀ p, V.heap p = none → DropLedgerOK L
-        ((V.heap.set p (fixArgsObj fn ar (fixed ++ args))).incEach (ObjBody.closure fn ar fixed).refs) f)
+      DropLedgerOK L
+        ((V.heap.set r (fixArgsObj fn ar (fixed ++ args))).incEach (ObjBody.closure fn ar fixed).refs) f)
     (hr : FixArgs E f args V rd (.ok (r, V', rd'))) :
     ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧ V.heap r = none ∧
       ∃ L₂, (hdr.rc = 1 → L₂ = []) ∧
@@ -419,22 +424,23 @@ theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
       some (hdr, .closure fn ar fixed) := by
     simp [AllocView.addObj, LeanHeap.set, Ne.symm hrf, ho]
   have hnf : (hdr, ObjBody.closure fn ar fixed).1.rc = 1 →
-      StaleOnly L f ∧ f ∉ (hdr, ObjBody.closure fn ar fixed).2.refs := fun h1 => by
-    have hL := hex _ ho h1
-    exact ⟨hL, (h.1.freeOwned_noSrc ho h1 hf hL hsrc).1⟩
+      StaleOnly L f ∧ f ∉ (hdr, ObjBody.closure fn ar fixed).2.refs ∧ ∀ x ∈ L, x.src ≠ some f :=
+    fun h1 => by
+      have hL := hex _ ho h1
+      exact ⟨hL, (h.1.freeOwned_noSrc ho h1 hf hL hsrc).1, hsrc⟩
   have hsh₁ : (hdr, ObjBody.closure fn ar fixed).1.rc ≠ 1 →
       (∀ w ∈ (hdr, ObjBody.closure fn ar fixed).2.refs, ∀ ow,
         (V.addObj r (fixArgsObj fn ar (fixed ++ args))).heap w = some ow → RcRange ow.1.rc) ∧
       DropLedgerOK L ((V.addObj r (fixArgsObj fn ar (fixed ++ args))).heap.incEach
         (hdr, ObjBody.closure fn ar fixed).2.refs) f := fun h1 => by
     obtain ⟨hrange, hLok⟩ := hsh hdr fn ar fixed ho h1
-    refine ⟨fun w hw ow how => ?_, hLok r hrn⟩
+    refine ⟨fun w hw ow how => ?_, hLok⟩
     have hwr : w ≠ r := fun e => hrfr (e ▸ hw)
     simp only [AllocView.addObj, LeanHeap.set, hwr, ite_false] at how
     exact hrange w hw ow how
   obtain ⟨L₂, h₁, h₂, hG⟩ := ReleaseClosure.globalInv_pending hGI₁ ho₁
     (by simp only [single_ne (Ne.symm hrf)]; have := hargs f; simp only [single_self] at this
-        omega) hsrc hnf hsh₁ hrel
+        omega) hnf hsh₁ hrel
   refine ⟨hdr, fn, ar, fixed, ho, hrn, L₂, h₁, fun hne => ?_, hG⟩
   obtain ⟨L₃, L₄, hI₃, hD₄, e⟩ := h₂ hne
   exact ⟨L₃, L₄, hI₃.of_set_fresh hrn hrfr, hD₄, e⟩
@@ -500,6 +506,40 @@ theorem OverCall.globalInv_shared (h : GlobalInv V held L D)
   exact ⟨L₃, hI₃, hG⟩
 
 end OverCall
+
+/-! ## What `apply_oversat` does with the closure after the call -/
+
+section OverReturn
+
+variable {V V' : AllocView} {rd rd' rd₀ : ByteReader} {held : Nat → Nat} {L : List InFlight}
+  {D : List Nat} {f : Nat} {hdr : ObjHdr} {n : Nat}
+
+/-- `lean_apply_m`'s arm (`f` released before the call): nothing. -/
+theorem OverReturn.globalInv_release (h : GlobalInv V held L D)
+    (hc : OverReturn true f hdr n rd₀ V rd V' rd') : GlobalInv V' held L D := by
+  simp only [OverReturn, ite_true] at hc
+  obtain ⟨rfl, -⟩ := hc; exact h
+
+/-- `apply_oversat`'s exclusive arm: the retired block is freed; no
+object, count or entry changes (the invariant reads no pending block). -/
+theorem OverReturn.globalInv_retired (h : GlobalInv V held L D) (h1 : hdr.rc = 1)
+    (hc : OverReturn false f hdr n rd₀ V rd V' rd') : GlobalInv V' held L D := by
+  simp only [OverReturn, h1, ite_true, Bool.false_eq_true, ite_false] at hc
+  obtain ⟨-, -, rfl, -⟩ := hc
+  exact h.freePending _
+
+/-- `apply_oversat`'s shared arm: the closure kept over the call is
+dropped (`GlobalInv.decRef_skips`, with `DropSkips`'s entries). -/
+theorem OverReturn.globalInv_shared (h : GlobalInv V held L D) (h1 : hdr.rc ≠ 1)
+    (hf : 1 ≤ held f) (hL : DropLedgerOK L V.heap f)
+    (hc : OverReturn false f hdr n rd₀ V rd V' rd') :
+    ∃ L₂, DropSkips V.heap V'.heap f L₂ ∧
+      GlobalInv V' (fun c => held c - single f c) (L ++ L₂) D := by
+  simp only [OverReturn, h1, ite_false, Bool.false_eq_true] at hc
+  obtain ⟨L₂, hD, -, hG⟩ := h.decRef_skips hf (fun F H' hD => hL.deletion hD) hc
+  exact ⟨L₂, hD, hG⟩
+
+end OverReturn
 
 /-! ## Borrowed reads of a thunk's and a task's value -/
 
