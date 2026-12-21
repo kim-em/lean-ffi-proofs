@@ -2003,6 +2003,338 @@ inductive SlotWrite : ObjBody → ObjBody → Prop
   | thunkValue {size r : Nat} : r ≠ 0 →
       SlotWrite (.sealed .thunk size [0, 0]) (.sealed .thunk size [r, 0])
 
+/-- Whether a word in a slot of `b` is a reference, as `ObjBody.refs`
+counts it: not a tagged scalar, and, in a thunk's or a ref's optional
+slot, not null. -/
+def ObjBody.refWord (b : ObjBody) (w : Nat) : Bool :=
+  match b with
+  | .sealed .thunk _ _ | .sealed .ref _ _ => !decide (IsScalar w) && w != 0
+  | _ => !decide (IsScalar w)
+
+/-- The stores of a slot that complete another thread's operation on a
+`stale` source (`SlotAct`), the kind and size kept and the header with
+them: the word `u` in one slot replaced by `v`, a constructor's object
+field (`lean_ctor_release`'s `lean_box(0)`, reuse's `lean_ctor_set`), an
+array's element (`lean_array_uset`, `lean_array_uswap`), or a ref's
+`m_value` (`lean_st_ref_put`'s single-threaded path). -/
+inductive SlotStore : ObjBody → Nat → Nat → ObjBody → Prop
+  | ctor {objs : List Nat} {sc : List UInt8} {i u v : Nat} : objs[i]? = some u →
+      SlotStore (.ctor objs sc) u v (.ctor (objs.set i v) sc)
+  | array {cap : Nat} {elems : List Nat} {i u v : Nat} : elems[i]? = some u →
+      SlotStore (.array cap elems) u v (.array cap (elems.set i v))
+  | ref {size u v : Nat} : SlotStore (.sealed .ref size [u]) u v (.sealed .ref size [v])
+
+/-- **A step of another thread's operation on a `stale` source** `y`,
+from object `o` and ledger `L` to object `o'` and ledger `L'`,
+consuming `c` and producing `p` of the thread's references (trusted:
+docs/TRUST.md). The runtime writes a `stale` edge only between a
+slot's drop and its store, or a copy and its overwrite, and keeps one
+in a reset cell until its reuse:
+- `giveUp`: an owning edge to `z` is given up, its slot left in place:
+  its reference goes to the thread, which drops it (`lean_ctor_release`
+  and `lean_array_uset` call `lean_dec` on the slot's word,
+  `lean_st_ref_put`'s single-threaded path on the old value, and the
+  compiled reset drops the fields of the cell it keeps), and the edge
+  stays as a `stale` entry;
+- `store`: the word `u` of a slot is overwritten by `v`, `u`'s edge, if
+  a reference, being one given up (its `stale` entry goes with it,
+  `GlobalCount.unlinkStale`), and `v`, if a reference, one the thread
+  holds (consumed, `GlobalCount.moveIn`): `lean_ctor_release`'s
+  `lean_box(0)`, `lean_array_uset`'s and `lean_st_ref_put`'s store,
+  reuse's `lean_ctor_set` into a reset cell, and the second store of
+  `lean_array_uswap`;
+- `copy`: the first store of `lean_array_uswap` (`it[i] = it[j]`): the
+  word `u` of a slot, an owning edge if a reference, goes to the thread
+  (the saved `v1`), and the word `w` of another slot is copied over it
+  without a count, a `stale` entry for the extra edge until the second
+  store overwrites it;
+- `layout`: reuse's other writes into a reset constructor cell, its
+  object fields kept: `lean_ctor_set_tag` (a reuse at another
+  constructor of the same shape) and the stores of its scalar fields
+  (`lean_ctor_set_uint8` and the rest), which change the header's tag
+  and the scalar bytes, and no reference. -/
+inductive SlotAct (y : Nat) (o : Obj) (L : List InFlight) :
+    Obj → List InFlight → (Nat → Nat) → (Nat → Nat) → Prop
+  | giveUp {z : Nat} : L.count (.stale y z) < o.2.refs.count z →
+      SlotAct y o L o (.stale y z :: L) (fun _ => 0) (single z)
+  | store {u v : Nat} {b' : ObjBody} : SlotStore o.2 u v b' → (o.2.refWord u → .stale y u ∈ L) →
+      SlotAct y o L (o.1, b') (if o.2.refWord u then L.erase (.stale y u) else L)
+        (if o.2.refWord v then single v else fun _ => 0) (fun _ => 0)
+  | copy {u w : Nat} {b' : ObjBody} : SlotStore o.2 u w b' → w ∈ o.2.fields →
+      (o.2.refWord u → L.count (.stale y u) < o.2.refs.count u) →
+      SlotAct y o L (o.1, b') (if o.2.refWord w then .stale y w :: L else L) (fun _ => 0)
+        (if o.2.refWord u then single u else fun _ => 0)
+  | layout {objs : List Nat} {sc sc' : List UInt8} {tag : Nat} : o.2 = .ctor objs sc →
+      sc'.length = sc.length →
+      SlotAct y o L ({ o.1 with tag := tag }, .ctor objs sc') L (fun _ => 0) (fun _ => 0)
+
+/-- A body's references are its fields that are `refWord`s. -/
+theorem ObjBody.refs_eq_filter (b : ObjBody) : b.refs = b.fields.filter b.refWord := by
+  cases b with
+  | sealed k _ _ => cases k <;> rfl
+  | _ => rfl
+
+theorem filter_set_count (f : Nat → Bool) :
+    ∀ (l : List Nat) (i u v z : Nat), l[i]? = some u →
+      ((l.set i v).filter f).count z + (if f u ∧ u = z then 1 else 0) =
+        (l.filter f).count z + (if f v ∧ v = z then 1 else 0)
+  | [], _, _, _, _, h => by simp at h
+  | a :: t, 0, u, v, z, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
+    simp only [List.set_cons_zero, List.filter_cons]
+    by_cases hv : f v <;> by_cases ha : f a <;> simp [hv, ha, List.count_cons] <;> split <;> omega
+  | a :: t, i + 1, u, v, z, h => by
+    simp only [List.getElem?_cons_succ] at h
+    have ih := filter_set_count f t i u v z h
+    simp only [List.set_cons_succ, List.filter_cons]
+    by_cases ha : f a
+    · simp only [ha, ite_true, List.count_cons]; omega
+    · simp only [ha]; exact ih
+
+/-- A store changes the references by its two words. -/
+theorem SlotStore.refs_count {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b') (z : Nat) :
+    b'.refs.count z + (if b.refWord u ∧ u = z then 1 else 0) =
+      b.refs.count z + (if b.refWord v ∧ v = z then 1 else 0) := by
+  rw [ObjBody.refs_eq_filter, ObjBody.refs_eq_filter b]
+  cases h with
+  | ctor hi => exact filter_set_count _ _ _ _ _ _ hi
+  | array hi => exact filter_set_count _ _ _ _ _ _ hi
+  | ref => exact filter_set_count _ [_] 0 _ _ _ rfl
+
+/-- A store keeps the word test. -/
+theorem SlotStore.refWord {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b') :
+    b'.refWord = b.refWord := by
+  cases h <;> rfl
+
+/-- A store keeps the extent. -/
+theorem SlotStore.extent {h : ObjHdr} {b b' : ObjBody} {u v : Nat} (hs : SlotStore b u v b') :
+    Obj.extent (h, b') = Obj.extent (h, b) := by
+  cases hs <;> simp [Obj.extent]
+
+/-- A store's old word is a field. -/
+theorem SlotStore.mem_fields {b b' : ObjBody} {u v : Nat} (h : SlotStore b u v b') : u ∈ b.fields := by
+  cases h with
+  | ctor hi => exact List.mem_of_getElem? hi
+  | array hi => exact List.mem_of_getElem? hi
+  | ref => exact List.mem_singleton_self _
+
+section SlotActs
+
+variable {y : Nat} {o o' : Obj} {L L' : List InFlight} {c p : Nat → Nat}
+
+theorem count_stale_cons (y z a : Nat) (L : List InFlight) :
+    (InFlight.stale y z :: L).count (.stale y a) = L.count (.stale y a) + if z = a then 1 else 0 := by
+  rw [List.count_cons]; by_cases h : z = a <;> simp [h]
+
+theorem count_stale_erase (y u a : Nat) (L : List InFlight) :
+    (L.erase (.stale y u)).count (.stale y a) + (if u = a ∧ .stale y u ∈ L then 1 else 0) =
+      L.count (.stale y a) := by
+  rw [List.count_erase]
+  by_cases h : u = a
+  · subst h
+    by_cases hm : InFlight.stale y u ∈ L
+    · have := List.count_pos_iff.mpr hm; simp [hm] <;> omega
+    · simp [hm, List.count_eq_zero_of_not_mem hm]
+  · simp [h]
+
+/-- A slot action changes only `stale` entries from its source. -/
+theorem SlotAct.count_other (h : SlotAct y o L o' L' c p) {x : InFlight}
+    (hx : ∀ z, x ≠ .stale y z) : L'.count x = L.count x := by
+  cases h with
+  | giveUp => rw [List.count_cons]; simp [Ne.symm (hx _)]
+  | store _ _ =>
+    split
+    · rw [List.count_erase]; simp [Ne.symm (hx _)]
+    · rfl
+  | copy _ _ _ =>
+    split
+    · rw [List.count_cons]; simp [Ne.symm (hx _)]
+    · rfl
+  | layout => rfl
+
+/-- What a slot action's ledger has was there, or is a `stale` entry. -/
+theorem SlotAct.mem (h : SlotAct y o L o' L' c p) {x : InFlight} (hx : x ∈ L') :
+    x ∈ L ∨ x.src.isSome := by
+  cases h with
+  | giveUp =>
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact .inr rfl
+    · exact .inl hx
+  | store _ _ =>
+    split at hx
+    · exact .inl (List.mem_of_mem_erase hx)
+    · exact .inl hx
+  | copy _ _ _ =>
+    split at hx
+    · rcases List.mem_cons.mp hx with rfl | hx
+      · exact .inr rfl
+      · exact .inl hx
+    · exact .inl hx
+  | layout => exact .inl hx
+
+/-- A slot action moves the ledger of `a` only by its `stale` entries
+from the source. -/
+theorem SlotAct.ledgerAt (h : SlotAct y o L o' L' c p) (a : Nat) :
+    ledgerAt L' a + L'.count (.stale y a) = ledgerAt L a + L.count (.stale y a) := by
+  cases h with
+  | @giveUp z _ =>
+    rw [ledgerAt_cons, count_stale_cons]
+    simp only [InFlight.target, InFlight.weight]
+    by_cases hz : z = a <;> simp [hz]; omega
+  | @store u v _ _ hm =>
+    split
+    · next hu =>
+      have hm := hm hu
+      have e1 := ledgerAt_erase hm a
+      have e2 := count_stale_erase y u a L
+      simp only [InFlight.target, InFlight.weight] at e1
+      by_cases hua : u = a
+      · subst hua; simp only [ite_true, hm, and_self] at e1 e2; omega
+      · simp only [hua, ite_false, false_and] at e1 e2; omega
+    · rfl
+  | @copy u w _ _ _ _ =>
+    split
+    · rw [ledgerAt_cons, count_stale_cons]
+      simp only [InFlight.target, InFlight.weight]
+      by_cases hw : w = a <;> simp [hw]; omega
+    · rfl
+  | layout => rfl
+
+/-- A store's and a copy's ledger and consumption, by indicators. -/
+theorem slotInd_single (b : ObjBody) (v z : Nat) :
+    (if b.refWord v then single v else fun _ => 0) z = if b.refWord v = true ∧ v = z then 1 else 0 := by
+  by_cases hv : b.refWord v = true
+  · simp only [hv, ite_true, true_and, single]; by_cases e : v = z
+    · subst e; simp
+    · simp [e, Ne.symm e]
+  · simp [hv]
+
+theorem slotInd_erase {b : ObjBody} {y u : Nat} {L : List InFlight}
+    (hm : b.refWord u → .stale y u ∈ L) (z : Nat) :
+    (if b.refWord u then L.erase (.stale y u) else L).count (.stale y z) +
+      (if b.refWord u = true ∧ u = z then 1 else 0) = L.count (.stale y z) := by
+  by_cases hu : b.refWord u = true
+  · have e2 := count_stale_erase y u z L
+    simp only [hm hu, and_true] at e2
+    simp only [hu, ite_true, true_and]; exact e2
+  · simp [hu]
+
+theorem slotInd_cons (b : ObjBody) (y w : Nat) (L : List InFlight) (z : Nat) :
+    (if b.refWord w then .stale y w :: L else L).count (.stale y z) =
+      L.count (.stale y z) + if b.refWord w = true ∧ w = z then 1 else 0 := by
+  by_cases hw : b.refWord w = true
+  · simp only [hw, ite_true, true_and, count_stale_cons]
+  · simp [hw]
+
+/-- **A slot action's balance**: on every object `z`, the references to
+it in the source's body, the thread's and the `stale` entries from the
+source move together. -/
+theorem SlotAct.balance (h : SlotAct y o L o' L' c p) (z : Nat) :
+    o'.2.refs.count z + p z + L.count (.stale y z) =
+      o.2.refs.count z + c z + L'.count (.stale y z) := by
+  cases h with
+  | @giveUp z₀ _ =>
+    rw [count_stale_cons]; simp only [single]
+    by_cases hz : z = z₀
+    · subst hz; simp; omega
+    · simp [hz, Ne.symm hz]
+  | @store u v _ hs hm =>
+    have hr := hs.refs_count z
+    have hL := slotInd_erase hm z
+    simp only [slotInd_single]; omega
+  | @copy u w _ hs _ _ =>
+    have hr := hs.refs_count z
+    have hL := slotInd_cons o.2 y w L z
+    simp only [slotInd_single]; omega
+  | layout he _ => simp only [he, ObjBody.refs, ObjBody.fields] <;> omega
+
+/-- A slot action keeps the `stale` bound of its source. -/
+theorem SlotAct.stale_le (h : SlotAct y o L o' L' c p)
+    (hle : ∀ z, L.count (.stale y z) ≤ o.2.refs.count z) (z : Nat) :
+    L'.count (.stale y z) ≤ o'.2.refs.count z := by
+  have := hle z
+  cases h with
+  | @giveUp z₀ hlt =>
+    rw [count_stale_cons]; by_cases hz : z₀ = z
+    · subst hz; simp <;> omega
+    · simp [hz] <;> omega
+  | @store u v _ hs hm =>
+    have hr := hs.refs_count z
+    have hL := slotInd_erase hm z
+    dsimp only; omega
+  | @copy u w _ hs _ hlt =>
+    have hr := hs.refs_count z
+    have hL := slotInd_cons o.2 y w L z
+    have hd : (if o.2.refWord u = true ∧ u = z then 1 else 0) = 0 ∨
+        L.count (.stale y z) < o.2.refs.count z := by
+      by_cases hu : o.2.refWord u = true ∧ u = z
+      · obtain ⟨hu, rfl⟩ := hu; exact .inr (hlt hu)
+      · exact .inl (by simp [hu])
+    have h0 := hle z
+    have h1 : (if o.2.refWord u = true ∧ u = z then 1 else 0) ≤ 1 := by split <;> omega
+    dsimp only; omega
+  | layout he _ => simp only [he, ObjBody.refs, ObjBody.fields] at this ⊢; exact this
+
+/-- A reference a slot action produces is an owning edge given up. -/
+theorem SlotAct.produced (h : SlotAct y o L o' L' c p) {z : Nat} (hp : 0 < p z) :
+    L.count (.stale y z) < o.2.refs.count z := by
+  cases h with
+  | @giveUp z₀ hlt =>
+    simp only [single] at hp
+    by_cases e : z = z₀
+    · subst e; exact hlt
+    · simp [e] at hp
+  | store => simp at hp
+  | @copy u _ _ _ _ hlt =>
+    rw [slotInd_single] at hp
+    by_cases hu : o.2.refWord u = true ∧ u = z
+    · obtain ⟨hu, rfl⟩ := hu; exact hlt hu
+    · simp [hu] at hp
+  | layout => simp at hp
+
+/-- A slot action keeps the count. -/
+theorem SlotAct.rc (h : SlotAct y o L o' L' c p) : o'.1.rc = o.1.rc := by
+  cases h <;> rfl
+
+/-- A slot action keeps the extent. -/
+theorem SlotAct.extent (h : SlotAct y o L o' L' c p) : o'.extent = o.extent := by
+  cases h with
+  | giveUp => rfl
+  | store hs => exact hs.extent
+  | copy hs => exact hs.extent
+  | layout he hl => obtain ⟨h₀, b₀⟩ := o; simp only at he; subst he; simp [Obj.extent, hl]
+
+/-- **A slot action keeps the global count**, the thread's references
+moved by what it consumes and produces. -/
+theorem SlotAct.globalCount {H : LeanHeap} {held : Nat → Nat} {D : List Nat}
+    (hG : GlobalCount H held L D) (hy : H y = some o) (h : SlotAct y o L o' L' c p)
+    (hc : ∀ q, c q ≤ held q) :
+    GlobalCount (H.set y o') (fun q => held q + p q - c q) L' D := by
+  have hst := hG.stale_le
+  have hle : ∀ z, L.count (.stale y z) ≤ o.2.refs.count z := fun z => by
+    have := hst y z; rw [hy] at this; exact this
+  have ho' : o' = (o'.1, o'.2) := rfl
+  rw [ho']
+  refine hG.setObj hy o'.1 h.rc o'.2 (fun z => ?_) (fun z _ hU => ?_) (fun src z => ?_)
+  · have hb := h.balance z; have hl := h.ledgerAt z; have := hc z
+    push_cast [Nat.sub_add_cancel (Nat.le_add_right_of_le this), this]
+    omega
+  · have hz0 : held z = 0 := hU.1
+    have hcz : c z = 0 := by have := hc z; omega
+    have hpz : p z = 0 := by
+      refine Nat.eq_zero_of_not_pos fun hp => ?_
+      have := h.produced hp; have := hU.2.2 y o hy; omega
+    have hb := h.balance z
+    refine ⟨by omega, by simp [hz0, hcz, hpz], fun x hx _ => h.mem hx, fun src hs => ?_⟩
+    exact h.count_other fun w e => by cases e; exact hs rfl
+  · by_cases hs : src = y
+    · subst hs; simp only [LeanHeap.set, ite_true, Option.map_some, Option.getD_some]
+      exact h.stale_le hle z
+    · rw [h.count_other fun w e => by cases e; exact hs rfl]
+      simp only [LeanHeap.set, hs, ite_false]; exact hst src z
+
+end SlotActs
+
 
 /-- A marking's ledger is a `LedgerStep` adding corrections of marked
 objects alone, and it records no skipped increment. -/
