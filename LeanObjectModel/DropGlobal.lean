@@ -205,7 +205,8 @@ def AllocView.CountApart (V : AllocView) (c : Nat) : Prop :=
 
 /-- The count of the object at `c` can be read, and written where a drop
 changes it: `c` holds an object, at an object address with a header's
-room, whose count is in `m_rc`'s range (`RcRange`) and is what its
+room and extending over a header at least (so the count word is the
+object's own storage, whatever its body), whose count is in `m_rc`'s range (`RcRange`) and is what its
 `m_rc` bytes in `rd` hold (so the count the runtime branches on is the
 abstract one); and, when a drop of a reference to it changes the count
 or frees it (`decRef`, lean.h:745-752, and the worklist's `dec`,
@@ -216,7 +217,8 @@ so its word need not be apart. Nothing else of the object is asked: a
 surviving object's body need not be initialized. -/
 def CountWordAt (V : AllocView) (rd : ByteReader) (c : Nat) : Prop :=
   ∃ o, V.heap c = some o ∧ ObjAddrOK c Layout.hdrSize ∧ RcRange o.1.rc ∧
-    BytesAt rd c (rcBytes o.1.rc) ∧ (decRef o.1.rc ≠ some o.1.rc → V.CountApart c)
+    BytesAt rd c (rcBytes o.1.rc) ∧ Layout.hdrSize ≤ o.extent ∧
+    (decRef o.1.rc ≠ some o.1.rc → V.CountApart c)
 
 /-- An increment of the count of the object at `c` (`lean_inc_ref`,
 lean.h:717-721, `incRefN` with `1`), where it changes the count, writes
@@ -244,7 +246,9 @@ may free); allocator-backed with its allocation size (`AllocBacked`),
 at a packable address unless it is the root (`Packable`: the worklist
 links what it enqueues through its header, object.cpp:329-332, and
 `lean_dec_ref_cold` hands the root to `lean_del_core` directly,
-object.cpp:478-483), and neither a task (whose deletion is not the
+object.cpp:478-483; for the others it is conservative, `set_next`
+packing the previous head, so only an enqueued object a later one
+links to needs it), and neither a task (whose deletion is not the
 worklist's, as in `DropPre`) nor an external object (whose finalizer
 the model does not describe; in `DropPre` `Encodes` excludes it); and
 each of its blocks valid (`AllocView.BlockOK`: `DeletionBytes` lets the
@@ -357,7 +361,7 @@ theorem AllocView.WF.countWordAt {V : AllocView} {rd : ByteReader} (hV : V.WF rd
   have h8 := Obj.extent_ge hoa.2.1
   obtain ⟨h1, h2, h3⟩ := hoa.1
   exact ⟨o, ho, ⟨h1, h2, by simp only [Layout.hdrSize]; omega⟩, Obj.rcRange hoa.2.1, hoa.rcBytes,
-    fun _ => hV.countApart ho⟩
+    by simp only [Layout.hdrSize]; omega, fun _ => hV.countApart ho⟩
 
 /-- In a consistent view, every object's increment writes only its count
 word. -/

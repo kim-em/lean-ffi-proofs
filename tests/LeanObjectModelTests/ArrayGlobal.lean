@@ -122,11 +122,12 @@ the list. -/
 theorem countWordAt_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × Nat)}
     {rd : ByteReader} {c : Nat} {o : Obj} (hc : LeanHeap.ofList l c = some o)
     (hok : ObjAddrOK c Layout.hdrSize) (hr : RcRange o.1.rc) (hb : BytesAt rd c (rcBytes o.1.rc))
+    (hx : Layout.hdrSize ≤ o.extent)
     (hobj : ∀ p ∈ l, p.1 ≠ c → c + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ c)
     (hpe : ∀ q ∈ pend, c + 4 ≤ q.1 ∨ q.1 + q.2 ≤ c)
     (hbl : ∀ b ∈ blocks, b.1 ≠ c → c + 4 ≤ b.1 ∨ b.1 + b.2 ≤ c) :
     CountWordAt ⟨.ofList l, pend, blocks⟩ rd c :=
-  ⟨o, hc, hok, hr, hb, fun _ => countApart_ofList hobj hpe hbl⟩
+  ⟨o, hc, hok, hr, hb, hx, fun _ => countApart_ofList hobj hpe hbl⟩
 
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
 theorem wf : ∃ rd, V.WF rd := by
@@ -158,8 +159,10 @@ theorem reach {p q : Nat} (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x
       (first | rw [heap_A] at ho | rw [heap_B] at ho | rw [heap_e] at ho | rw [heap_f] at ho) <;>
       cases ho <;> simp_all [arr, leaf, ObjBody.refs, ObjBody.fields, IsScalar]
 
-/-- The drop that ends the copy of `A` or `B` is in its domain over the
-global invariant, from bytes encoding the heap. -/
+/-- A standalone drop of `A` or `B` is in its domain over the global
+invariant, from bytes encoding the heap: the pre-copy domain from which
+`A`'s copy's post-increment drop domain is established (`at_incEach`);
+`B`'s copy is exclusive and drops nothing. -/
 theorem dropPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
     (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
     DropPreGlobal (heldOf hl) own L [] p V rd := by
@@ -713,7 +716,7 @@ theorem layout₄ : ∀ p ∈ l₄, ObjAddrOK p.1 p.2.extent ∧
 /-- The element's count word, readable from `rd₄` and apart from
 everything else of `V₄`. -/
 theorem countWord₄ : CountWordAt V₄ rd₄ 0x800 :=
-  countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide)
+  countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide) (by decide)
     (by simp) (by decide)
 
 /-- The copy's domain, which reads what the drop can free and touches
@@ -733,7 +736,7 @@ theorem copyPre₄ : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x50
     fun c hc => ?_, fun c hc o ho => ?_⟩
   · -- touched: `A₄` and its element
     rcases hc with rfl | ⟨b, ob, hb, hob, hm⟩
-    · exact countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide)
+    · exact countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide)
         (by decide) (by simp) (by decide)
     · obtain rfl := exhausts_eq₄ hb
       obtain ⟨o₁, ho₁, rfl⟩ := LeanHeap.incEach_some hob
@@ -927,12 +930,14 @@ def pad : Obj := (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 0))
 /-- An element whose count word overlaps an object the array does not
 reach (`pad`, at `0x7f8`, outside the drop's graph) is rejected:
 `lean_inc`'s write of the element's `m_rc` would change that object's
-bytes, which `IncEach` keeps. (The proof goes through the element's
-`IncCountApart` alone.) -/
+bytes, which `IncEach` keeps. The element's count is
+`LEAN_RC_STICKY_DROP`, in the band where increments still write but
+drops do not, so the drop's check on it (`CountWordAt`) admits the
+overlap (below) and the rejection is the increment's (`IncCountApart`). -/
 example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
-    ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x7f8, pad)], [], []⟩ rd := by
+    ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop), (0x7f8, pad)], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
-  have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x7f8, pad)]) 0x500 =
+  have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop), (0x7f8, pad)]) 0x500 =
     some (arr (-1) 0x800) := rfl
   have h₀ := Option.some.inj (e.symm.trans ha)
   simp only [arr, Prod.mk.injEq] at h₀
@@ -940,9 +945,16 @@ example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) 
   cases h₁
   obtain ⟨hl, -⟩ := hsh (by decide)
   obtain ⟨-, -, hinc⟩ := hl 0x800 (by decide)
-  obtain ⟨hsep, -, -⟩ := hinc (leaf (-1)) rfl (by decide)
+  obtain ⟨hsep, -, -⟩ := hinc (leaf Layout.rcStickyDrop) rfl (by decide)
   have := hsep 0x7f8 pad rfl (by decide)
   revert this; decide
+
+/-- The element's count word there, which a drop only reads, is
+readable without separation. -/
+example (rd : ByteReader) (hb : BytesAt rd 0x800 (rcBytes Layout.rcStickyDrop)) :
+    CountWordAt ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop),
+      (0x7f8, pad)], [], []⟩ rd 0x800 :=
+  ⟨_, rfl, by decide, by unfold RcRange; decide, hb, by decide, fun h => absurd (by decide) h⟩
 
 /-! ## The surviving source's count write -/
 
@@ -967,7 +979,7 @@ example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
   simp only [Prod.mk.injEq] at h₀
   obtain ⟨rfl, h₁⟩ := h₀
   cases h₁
-  obtain ⟨o, ho, -, -, -, hca⟩ := (hsh (by decide)).2.countWord
+  obtain ⟨o, ho, -, -, -, -, hca⟩ := (hsh (by decide)).2.countWord
   rw [e] at ho; cases ho
   obtain ⟨hsep, -, -⟩ := hca (by decide)
   have := hsep 0x4f8 pad rfl (by decide)
@@ -977,7 +989,7 @@ example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
 count must not write another object's bytes. -/
 example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
     ¬ DropPreGlobal held own L [] 0x500 V₅ rd := fun h => by
-  obtain ⟨o, ho, -, -, -, hca⟩ := DropPreGlobalAt.countWord h
+  obtain ⟨o, ho, -, -, -, -, hca⟩ := DropPreGlobalAt.countWord h
   have e : V₅.heap 0x500 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1]) := rfl
   rw [e] at ho; cases ho
   obtain ⟨hsep, -, -⟩ := hca (by decide)
@@ -990,6 +1002,6 @@ leaves it): the same overlap at count 0 leaves its count word readable
 example (rd : ByteReader) (hb : BytesAt rd 0x500 (rcBytes 0)) :
     CountWordAt ⟨.ofList [(0x500, (⟨0, 0, 0, Layout.tagArray⟩, .array 1 [1])), (0x4f8, pad)], [],
       [(0x500, 32)]⟩ rd 0x500 :=
-  ⟨_, rfl, by decide, by unfold RcRange; decide, hb, fun h => absurd rfl h⟩
+  ⟨_, rfl, by decide, by unfold RcRange; decide, hb, by decide, fun h => absurd rfl h⟩
 
 end LeanObjectModelTests.ArrayGlobal

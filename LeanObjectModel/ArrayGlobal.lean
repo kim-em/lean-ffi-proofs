@@ -614,12 +614,13 @@ theorem DropPreGlobalAt.freshIncEach {E : RuntimeEnv}
       · exact hbl b hb hne
   -- a count word before the writes and increments is one after them
   have hcw₂ : ∀ c, CountWordAt V rd c → CountWordAt V₂ rd₂ c := fun c hc => by
-    obtain ⟨o₁, ho₁, hok, hrr, hby, hca⟩ := hc
+    obtain ⟨o₁, ho₁, hok, hrr, hby, hx, hca⟩ := hc
     have hcr : c ≠ r := fun e => by rw [e, hrnone] at ho₁; cases ho₁
     have h8 := hext c o₁ ho₁
     have hk := hap c o₁ ho₁
     refine ⟨_, by rw [hV₂c c hcr]; exact LeanHeap.incEach_of_some ho₁, hok,
-      (incIter_countStep hrr _).2, ?_, fun hdec => hca₂ c o₁ ho₁ ?_⟩
+      (incIter_countStep hrr _).2, ?_, by rw [Obj.extent_setRc]; exact hx,
+      fun hdec => hca₂ c o₁ ho₁ ?_⟩
     · by_cases hch : incIter o₁.1.rc (o.2.refs.count c) = o₁.1.rc
       · show BytesAt rd₂ c (rcBytes (incIter o₁.1.rc (o.2.refs.count c)))
         rw [hch]
@@ -725,8 +726,9 @@ object, not of bytes). `m_cs_sz` (bytes 4-5) and `m_tag` (byte 7) are not
 read on that profile, and the slots past `m_size` never: the copy's
 header is fresh (`copyArrayObj`), and the free's size comes from the
 capacity. An assertion-enabled build reads `m_tag` too (`lean_to_array`'s
-`assert(lean_is_array(o))`, lean.h:781), for which `ObjAt` is the
-footprint (`ObjAt.arraySourceAt`); another compiled target may load a
+`assert(lean_is_array(o))`, lean.h:781), for which `ObjAt` suffices
+(`ObjAt.arraySourceAt`; it also asks `m_cs_sz`, which no build reads
+here); another compiled target may load a
 wider span for the mark. -/
 def ArraySourceAt (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
   ObjAddrOK a o.extent ∧ o.WF ∧ BytesAt rd a (rcBytes o.1.rc) ∧

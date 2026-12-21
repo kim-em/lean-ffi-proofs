@@ -489,7 +489,10 @@ image-resident object, is never freed: those have count 0 or are
 excluded here), at a packable address unless it is the root (the
 worklist links what it enqueues through its header, object.cpp:329-332;
 `lean_dec_ref_cold` hands the root to `lean_del_core` directly,
-object.cpp:478-483), and is not a task. Objects the drop only
+object.cpp:478-483; for the others this is conservative: `set_next(v,
+todo)`, object.cpp:317-332, packs the previous head into `v`'s header,
+so only an enqueued object a later one links to needs it), and is not
+a task. Objects the drop only
 decrements, and objects past them, which the worklist never visits, are
 unconstrained (a drop of one of two references to a task, which never
 deactivates it, is within the domain). Every object of an encoded heap

@@ -582,13 +582,13 @@ is at least a header long. -/
 theorem CountWordAt.addObj {E : RuntimeEnv} {c : Nat} (h : CountWordAt V rd c)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hf : V.FreshBlock E o.extent r)
     (hw : WritesOnly rd rd₁ r o.extent) : CountWordAt (V.addObj r o) rd₁ c := by
-  obtain ⟨oc, hoc, hok, hrr, hby, hca⟩ := h
+  obtain ⟨oc, hoc, hok, hrr, hby, hx, hca⟩ := h
   have hf₀ := hf
   obtain ⟨hn0, -, -, hap, -, -⟩ := hf
   have h8 := hext c oc hoc
   have hk := hap c oc hoc
   have hcr : c ≠ r := fun e => by subst e; omega
-  refine ⟨oc, by simp [AllocView.addObj, LeanHeap.set, hcr, hoc], hok, hrr, fun i hi => ?_,
+  refine ⟨oc, by simp [AllocView.addObj, LeanHeap.set, hcr, hoc], hok, hrr, fun i hi => ?_, hx,
     fun hd => (hca hd).addObj hoc hext hf₀⟩
   rw [rcBytes_length] at hi
   rw [hw _ (by omega)]; exact hby i (by rw [rcBytes_length]; exact hi)

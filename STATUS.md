@@ -564,12 +564,14 @@ and its exit are on main.
     from one it cannot (`DropLedgerOK`, a premise on the other threads),
     and the object encoded, whole body, in the bytes, allocator-backed,
     packable unless it is the root (which `lean_dec_ref_cold` hands to
-    `lean_del_core` without enqueueing it), not a task or external object, in valid blocks each the
+    `lean_del_core` without enqueueing it; for the rest conservative,
+    since `set_next` packs the previous head), not a task or external
+    object, in valid blocks each the
     only size at its address and apart from every other block
     (`DropFrees`); where it reads or moves a count, the root's and each
     reference of an object it can free (`DropTouches`), the count in
-    range and in the bytes, and, where the drop changes it, its word
-    apart from every other object, pending block and block
+    range and in the bytes, within an object at least a header long,
+    and, where the drop changes it, its word apart from every other object, pending block and block
     (`CountWordAt`, `DropCountWords`), a surviving root's included; a
     persistent or sticky count is only read; nothing else of an object it only
     decrements, nor of what that references). The sequential `DropPre`
@@ -649,7 +651,8 @@ and its exit are on main.
     the heap after the copy's increments (`DropPreGlobalAt`): an element
     the increments keep alive is only decremented, so only its count is
     checked, and the source's own count word, which its final drop
-    writes, is apart from every other object. `ensure_exclusive`'s domain
+    writes unless the count is persistent or sticky, is then apart from
+    every other object. `ensure_exclusive`'s domain
     at `m_rc == 1` asks only the count's bytes, at an object address,
     and `StaleOnly`, else the copy's. Each call
     keeps the invariant as one step (adding only `skippedInc` and
