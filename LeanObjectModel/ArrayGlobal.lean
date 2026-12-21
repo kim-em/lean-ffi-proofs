@@ -1343,7 +1343,8 @@ drop writes nothing of what survives it past its count word
 its count in `m_rc`'s range, and, on the shared path, what `a` reaches
 is closed (`ReachClosed`, which `CopyArrayPreGlobal.afterInc` needs to
 keep the fresh copy out of what the drop touches); both statements
-assume these, the second too, though it reads nothing `a` reaches. -/
+assume these, the second too, even for a value that reaches nothing
+`a` reaches. -/
 theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)

@@ -121,11 +121,13 @@ consistent view of the whole heap before the call (`AllocView.WF`).
 the reading thread (`EncodesView H (· = p) rd`: some reader encodes all
 of `H`, the bytes holding its footprints from `p`), and that `H` has the
 same shape as the heap before the call on what `p` reaches (`SameShape`:
-tag, `m_other` and body; the thread's heap may record counts other
-threads have since moved). So what `p` reaches in the heap before the
-call is, up to counts, part of an encodable heap; the rest of that heap
-need be neither encoded nor closed, and the bytes need hold
-only the value's footprints and what the call reads. The separation of
+tag, `m_other` and body, not `m_rc` or `m_cs_sz`; the thread's heap may
+record counts other threads have since moved). So what `p` reaches in
+the heap before the call is, up to `m_rc` and `m_cs_sz`, part of an
+encodable heap; the rest of that heap need be neither encoded nor
+closed, and the bytes need hold only the value's footprints and what
+the call's domain asks of them (which includes bytes the runtime does
+not read, `DropFrees`' encodings). The separation of
 what the call writes from what the value reaches comes from the call's
 domain (`BlockOK` and `SoleBlock` of a freed block, `FreshBlock` of a
 fresh one, `DropPreGlobal.agree_body` of a drop). The copies' forms keep

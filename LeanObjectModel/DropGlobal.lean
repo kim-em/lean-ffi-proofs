@@ -81,7 +81,8 @@ ledger records transfers either way:
   the value read, as `p ⇝[rd] x` says, through a heap of the reading
   thread of the same shape as the drop's on what the value reaches, the
   drop's heap neither encoded nor closed, the bytes holding only the
-  value's footprints and what the drop reads; the separation of what
+  value's footprints and what the drop's domain asks of them (count
+  words, and the encodings `DropFrees` asks of what it can free); the separation of what
   the drop writes comes from its domain, `DropPreGlobal.agree_body`).
 - The sequential domain is the special case: with nothing being deleted
   and an empty ledger (or one that lowers no tracked count),
