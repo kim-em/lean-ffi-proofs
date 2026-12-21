@@ -35,7 +35,7 @@ Keep the script out of its own file list (the header's command excludes it). It 
 definitions in the namespace `LeanFFI` (`LeanFFI.LeanCImplements`, `LeanFFI.LeanFnSpec`,
 `LeanFFI.LeanEnv`), which code that also uses them must keep.
 
-**Status.** This package's parts of milestones 1 and 2 are complete. Milestones 3–5 are in progress.
+**Status.** This package's parts of milestones 1–3 are complete. Milestones 4 and 5 are in progress.
 Some of their remaining items are in open PRs, some have no PR yet, and the concurrent ones wait
 on compiler work (`lean-verified-c-compiler` milestone 10). No Lean release is waited on: `lean.h`'s
 plain reference-count accesses are a trusted premise instead (decision 32 b, `docs/TRUST.md`). [STATUS.md](STATUS.md) has the per-milestone evidence and
