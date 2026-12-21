@@ -1,20 +1,58 @@
 #!/usr/bin/env bash
 # The closure fixtures (decision 26 b′, stage 3): compile
 # fixtures/Closures.lean with the pinned `lean -c`, instrument the C it
-# emits (scripts/closures.py: fixtures/closures_shim.h after lean.h,
-# every closure's code wrapped to log its calls, and a check that the
-# codes call nothing the trace does not account for), link it with the
+# emits (scripts/closures.py: fixtures/closures_shim.h after lean.h, and
+# every closure's code wrapped to log its calls), link it with the
 # driver fixtures/closures.c and the toolchain's runtime (its allocator
-# wrapped at link time to log allocations and frees inside a call), run
-# the driver, and check every logged call of a closure's code against
-# the operation rules with `closurecheck`: on returns, each fixture's
-# calls with their arguments and steps as expected, on an out-of-memory
-# end (the wrapped allocator returns null to the runtime, which reports
-# it with its own check and exits) and on a terminal panic
-# (`lean_set_exit_on_panic`). Then check that
-# `closurecheck` rejects the panic under a policy without panics, a
-# panic that returns (the runtime formats the message inside the call),
-# and corrupted traces, each for its reason.
+# wrapped at link time), run the driver, and check every logged call of
+# a closure's code with `closurecheck`. What is proved and what these
+# fixtures supply is split into five claims, each with what accepts it
+# and the mutants below that it must kill:
+#   C1 reach: every function or datum a code reaches by name is compiled
+#      Lean code of the same object, a traced wrapper, or a lean.h helper
+#      that only reads. Accepted by the symbol check of the linked object
+#      (below); kills an inserted runtime extern, a writing and a freeing
+#      lean.h helper, a lean_apply_1 and a call through a cast pointer,
+#      in a code and in a function a code calls. Trusted: the C compiler
+#      and binutils, and the pinned EmitC calling only by name.
+#   C2 replay: an accepted call's reconstructed states are a legal run
+#      whose end satisfies `CallPost`. Proved (CallCheck.lean:
+#      `CS.step_sound`, `CS.run_sound`, `callPost_ok_of_check`,
+#      `callPost_abort_of_check`); the checker's rejections kill
+#      ret-wrong, arg-missing, count-low, keep-twice, mt-count, freeing,
+#      hidden-free, store-entry, store-outside, slot-unset, no-end,
+#      panic-continues, call-after-end and the panic under a policy
+#      without panics.
+#   C3 observation: each fixture's calls are logged with their
+#      arguments, captures' counts and steps as pinned below, and at
+#      every snapshot the observed bytes of every tracked region are the
+#      replayed ones. Accepted by closurecheck with 0 failures and the
+#      pins; kills inc-count, drop-op, dup-op, rc-byte, entry-write,
+#      alloc-hidden, mem-omitted, no-snaps, trailing, unread, keep-write,
+#      store-missing and the panic that returns. Trusted: the shim's
+#      wrappers and the driver's tracer, the link-time wrappers of
+#      mi_malloc, mi_free and mi_free_size (the runtime's own allocations
+#      and frees), and the sampling: bytes are compared at the helpers
+#      only.
+#   C4 out of memory: where the allocator returns null to the runtime,
+#      its own check ends the process (`INTERNAL PANIC: out of memory`,
+#      status 1) after a legal prefix, at the observed request, which is
+#      the helper's; on both allocation paths, one after an earlier
+#      allocation succeeded. Accepted by the OOM loop below; kills
+#      oom-zero, oom-size and oom-released (a runtime without the null
+#      check would fault on the null block, not exit 1 with the
+#      diagnostic; not run as a mutant). Trusted: mimalloc's arena API (an exhausted heap
+#      confined to its own arena returns null) and alloc_tls.h's
+#      lean_g_tls.
+#   C5 reserved block: the exclusive over-applied closure's block
+#      (apply_oversat's, `OverCall`'s retired block) is live at entry,
+#      its bytes unchanged at every snapshot of the first body call, and
+#      freed with its size right after the return (`FreeRetired`).
+#      Accepted by closurecheck on over, over_other and oom 1; kills
+#      reserved-write, reserved-unreleased, reserved-size and
+#      reserved-dead. Trusted: the driver naming the block it
+#      over-applies, and the free wrapper.
+# Each fixture's trusted base is named where fixtures/closures.c runs it.
 #
 # Compiled as scripts/fixtures.sh compiles its fixtures: the host C
 # compiler ($CC, default cc), GNU C17, -DNDEBUG.
@@ -31,20 +69,65 @@ names=$(python3 -I scripts/closures.py "$work/Closures.c" "$work/ClosuresT.c")
 # applications, and the closure one code returns.
 want="l_clKeep___boxed l_clNest l_clPanic___boxed l_clSel l_mkConst___lam__0 l_mkId___redArg___lam__0___boxed l_mkPair___redArg___lam__0 l_mkScal___lam__0 l_mkTwo___redArg___lam__0"
 [ "$(echo $names)" = "$want" ] || { echo "closures: the codes wrapped are $(echo $names), not $want"; exit 1; }
-# The audit rejects an untraced call anywhere in a code's body, however
-# spelled: here before the last return of l_clPanic (its panic branch)
-# and of l_clSel (its second branch), as `f(x)`, `f (x)`, `f /* */ (x)`
-# and indirect calls through a cast and a subscript.
-for fn in l_clPanic l_clSel; do
-  for form in 'lean_mark_mt(VAR);|lean_mark_mt' 'lean_mark_mt (VAR);|lean_mark_mt' \
-              'lean_mark_mt /* c */ (VAR);|lean_mark_mt' \
-              '((void (*)(lean_object*))lean_mark_mt)(VAR);|an indirect call in '"$fn" \
-              'lom_table[0](VAR);|an indirect call in '"$fn"; do
-    python3 -I - "$work/Closures.c" "$fn" "${form%%|*}" "$work/bad.c" <<'PY'
+flags=(-std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -Ifixtures)
+# Claim C1, what the codes reach: the instrumented C is compiled once,
+# at -O0 (so lean.h's static helpers stay functions of their own) with a
+# section per function and per datum, and that object is the one linked.
+# Keeping only the sections the codes' bodies reach (ld -r --gc-sections
+# from NAME___lom_impl) and the symbols their relocations need, every
+# function or datum a code can reach by name is a symbol of the result:
+# one the emitted C defines (a compiled Lean name, `l_` or `_l_`), a
+# lean.h helper (`lean_`), or one defined elsewhere (undefined here). The
+# last two must be on the allowlists below: the shim's wrappers and the
+# tracer (fixtures/closures.c), and lean.h helpers that only read.
+# Trusted: the C compiler and binutils, and the pinned EmitC calling
+# functions only by name (a closure through lean_apply_*), so an
+# indirect call does not occur in the codes.
+# The wrappers, each traced, and the tracer's entry and exit (a code may
+# return a closure whose code is a wrapped one); lean_nat_big_eq, the big
+# case of lean_nat_dec_eq, reads its arguments only (the BigNum row).
+UNDEF_OK="lom_inc_ref_n lom_inc_ref lom_inc_n lom_inc lom_dec_ref lom_dec lom_alloc_ctor lom_alloc_closure
+  lom_panic_fn lom_panic_fn_borrowed lom_ctor_set lom_closure_set lom_unsigned_to_nat lom_enter lom_exit
+  lean_nat_big_eq"
+# lean.h's helpers the codes reach, each a read of its argument.
+LEANH_OK="lean_box lean_to_string lean_string_size lean_string_utf8_byte_size"
+audit() { # OBJ: the symbols outside both lists that the codes reach
+  local roots=() n
+  for n in $names; do
+    nm "$1" | grep -qx "[0-9a-f]* T ${n}___lom_impl" || { echo "no-body:${n}"; return; }
+    roots+=(-u "${n}___lom_impl")
+  done
+  ld -r --gc-sections "${roots[@]}" -o "$work/codes.o" "$1"
+  objcopy --strip-unneeded "$work/codes.o" "$work/codes-u.o"
+  { nm -u "$work/codes-u.o" | awk '{print "U", $2}'; nm --defined-only "$work/codes.o" | awk '{print "D", $3}'; } |
+    while read -r k s; do
+      case "$k:$s" in
+        D:l_*|D:_l_*) ;;
+        D:lean_*) grep -qw -- "$s" <<<"$LEANH_OK" || echo "$s" ;;
+        U:*) grep -qw -- "$s" <<<"$UNDEF_OK" || echo "$s" ;;
+        *) echo "$s" ;;
+      esac
+    done | sort -u | tr '\n' ' '
+}
+audit_flags=("${flags[@]}" -O0 -ffunction-sections -fdata-sections -Wno-unused-label
+  -Wno-unused-but-set-variable -Wno-unused-function -Werror=implicit-function-declaration)
+"$cc" "${audit_flags[@]}" -c "$work/ClosuresT.c" -o "$work/ClosuresT.o"
+bad=$(audit "$work/ClosuresT.o")
+[ -z "$bad" ] || { echo "closures: the codes reach $bad, which the trace does not account for"; exit 1; }
+# C1's mutants: each untraced reach, inserted before the last return of
+# a code (l_clSel, its second branch) or of a function a code calls
+# (l_clKeep, under l_clKeep___boxed), must be named: an extern of the
+# runtime, a lean.h helper that writes, one that frees, an application
+# through lean_apply_*, and a call through a cast pointer.
+for fn in l_clSel l_clKeep; do
+  for form in 'lean_mark_mt(VAR);|lean_mark_mt' 'lean_ctor_set_tag(VAR, 0);|lean_ctor_set_tag' \
+              'lean_free_object(VAR);|lean_free_object' 'VAR = lean_apply_1(VAR, VAR);|lean_apply_1' \
+              '((void (*)(lean_object*))lean_mark_persistent)(VAR);|lean_mark_persistent'; do
+    python3 -I - "$work/ClosuresT.c" "$fn" "${form%%|*}" "$work/bad.c" <<'PY2'
 import re, sys
 src, fn, stmt, dst = sys.argv[1:]
 L = open(src).read().split("\n")
-i = next(k for k, l in enumerate(L) if re.match(rf"LEAN_EXPORT lean_object\* {fn}\(.*\)\{{$", l))
+i = next(k for k, l in enumerate(L) if re.match(rf"LEAN_EXPORT lean_object\* {fn}(___lom_impl)?\(.*\)\{{$", l))
 depth, j, last = 0, i, None
 while True:
     depth += L[j].count("{") - L[j].count("}")
@@ -54,20 +137,13 @@ while True:
 var = re.match(r"return (\w+);", L[last]).group(1)
 L.insert(last, stmt.replace("VAR", var))
 open(dst, "w").write("\n".join(L))
-PY
-    if out=$(python3 -I scripts/closures.py "$work/bad.c" "$work/badT.c"); then
-      echo "closures self-test: an untraced call (${form%%|*}) in $fn was not rejected"; exit 1
-    fi
-    grep -q "the codes call \[.*'${form#*|}" <<<"$out" ||
-      { echo "closures self-test: an untraced call in $fn was rejected for another reason: $out"; exit 1; }
+PY2
+    "$cc" "${audit_flags[@]}" -c "$work/bad.c" -o "$work/bad.o"
+    out=$(audit "$work/bad.o")
+    grep -qw -- "${form#*|}" <<<"$out" ||
+      { echo "closures self-test: ${form%%|*} in $fn was not named: [$out]"; exit 1; }
   done
 done
-flags=(-std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -Ifixtures)
-# The emitted C's own warnings (unused labels and variables) are not the
-# fixtures'; an undeclared function (an untraced primitive the shim
-# renames) is an error.
-"$cc" "${flags[@]}" -Wno-unused-label -Wno-unused-but-set-variable -Wno-unused-function \
-  -Werror=implicit-function-declaration -c "$work/ClosuresT.c" -o "$work/ClosuresT.o"
 "$cc" "${flags[@]}" -c fixtures/closures.c -o "$work/closures.o"
 "$tc/bin/leanc" "$work/ClosuresT.o" "$work/closures.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size \
   -Wl,--wrap=mi_malloc -Wl,--wrap=lean_alloc_small_object_core -o "$work/closures"

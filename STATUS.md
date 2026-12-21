@@ -403,7 +403,8 @@ and its exit are on main.
       closures capturing heap objects (#38). The closure fixtures (stage
       3, `scripts/closures.sh`) trace the calls of compiled closures'
       code at the count, allocation and store helpers (the codes calling
-      nothing else with heap effects, checked on the emitted C), with
+      nothing else with heap effects, checked on the linked object's
+      symbols), with
       snapshots of the tracked bytes, and replay them on a concrete
       state whose accepted
       steps are proved `CallStep`s and whose accepted returns and ends

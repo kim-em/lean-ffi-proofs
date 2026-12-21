@@ -13,13 +13,9 @@ code of every closure the file builds (the function a
 renamed NAME___lom_impl and NAME becomes a function of the same
 parameters that logs the call. Prints the names wrapped, one per line.
 
-Fails closed on what the trace would not see: every function the codes
-call, directly or through functions this file defines, must be one the
-shim traces or one of `PURE`, which read their arguments and write
-nothing on the heap (`lean_ctor_get`, `lean_box`, ...); a call of any
-other function (a runtime helper, an extern, compiled code of another
-module) is an error. Exits 1 when a code has no definition or a
-parameter that is not an object, or calls a function outside these.
+What the codes call is not checked here but on the compiled object
+(scripts/closures.sh, claim C1). Exits 1 when a code has no single
+definition or has a parameter that is not an object.
 """
 import re
 import sys
@@ -31,49 +27,6 @@ if src.count(inc) != 1:
 src = src.replace(inc, inc + '#include "closures_shim.h"\n')
 names = sorted(set(re.findall(r"lean_alloc_closure\(\(void\*\)\((\w+)\)", src)) |
                set(re.findall(r"\.m_fun = \(void\*\)(\w+),", src)))
-# The shim's traced helpers, and those without heap effects.
-TRACED = {"lean_inc_ref_n", "lean_inc_ref", "lean_inc_n", "lean_inc", "lean_dec_ref", "lean_dec",
-          "lean_alloc_ctor", "lean_alloc_closure", "lean_panic_fn", "lean_panic_fn_borrowed",
-          "lean_ctor_set", "lean_closure_set"}
-PURE = {"lean_ctor_get", "lean_closure_get", "lean_box", "lean_unbox", "lean_is_scalar",
-        "lean_unsigned_to_nat", "lean_nat_dec_eq", "lean_string_utf8_byte_size"}
-bodies, cur, depth = {}, None, 0
-for l in src.split("\n"):
-    if cur is None:
-        m = re.match(r"(?:LEAN_EXPORT |static )?[\w\* ]*?\b(\w+)\([^;]*\)\{$", l)
-        if m: cur, depth = m.group(1), 0; bodies[cur] = []
-    if cur is not None:
-        bodies[cur].append(l)
-        depth += l.count("{") - l.count("}")
-        if depth == 0: cur = None
-if cur is not None: print(f"closures.py: the body of {cur} does not end"); sys.exit(1)
-# Every `(` in a body, after comments and string and character literals
-# are removed and the emitter's casts (`(lean_object*)(x)`) blanked, is
-# classified by what precedes it: an identifier is a call (or a keyword),
-# a `)` or `]` an indirect call, which is rejected, and anything else
-# (an operator, `(`, `,`, the start) a parenthesized expression.
-LEXEME = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.S)
-CAST = re.compile(r"\((?:const )?(?:lean_object|void|uint8_t|uint16_t|uint32_t|uint64_t|size_t|double|float)\s*\**\s*\)")
-KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof"}
-seen, todo, bad = set(), list(names), set()
-while todo:
-    f = todo.pop()
-    if f in seen or f not in bodies: continue
-    seen.add(f)
-    text = CAST.sub(" ", LEXEME.sub(" ", "\n".join(bodies[f][1:])))
-    for m in re.finditer(r"\(", text):
-        before = text[:m.start()].rstrip()
-        g = re.search(r"([A-Za-z_]\w*)$", before)
-        if g:
-            g = g.group(1)
-            if g in bodies: todo.append(g)
-            elif g not in TRACED | PURE | KEYWORDS: bad.add(g)
-        elif before.endswith((")", "]")):
-            bad.add(f"an indirect call in {f}")
-missing = [n for n in names if n not in bodies]
-if missing: print(f"closures.py: no definition of {missing}"); sys.exit(1)
-if bad:
-    print(f"closures.py: the codes call {sorted(bad)}, which the trace does not account for"); sys.exit(1)
 lines = src.split("\n")
 for name in names:
     defs = [i for i, l in enumerate(lines)

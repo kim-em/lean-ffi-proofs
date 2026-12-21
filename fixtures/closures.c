@@ -264,6 +264,87 @@ void lom_op_panic_returned(void) {
     printf("op panic returned\n"); stop();
 }
 
+/* The shim's wrappers (fixtures/closures_shim.h). */
+/* Each wrapper calls the helper the emitted code named (lean.h's), with
+   a snapshot before and after: a pointer's count change is logged as
+   the operation the helper stands for, and the snapshots show what the
+   helper did. */
+void lom_inc_ref_n(lean_object *o, size_t n) {
+    lom_snap(); lean_inc_ref_n(o, n); lom_op_inc(o, n);
+}
+void lom_inc_ref(lean_object *o) { lom_snap(); lean_inc_ref(o); lom_op_inc(o, 1); }
+void lom_inc_n(lean_object *o, size_t n) {
+    if (lean_is_scalar(o)) { lean_inc_n(o, n); return; }
+    lom_snap(); lean_inc_n(o, n); lom_op_inc(o, n);
+}
+void lom_inc(lean_object *o) {
+    if (lean_is_scalar(o)) { lean_inc(o); return; }
+    lom_snap(); lean_inc(o); lom_op_inc(o, 1);
+}
+void lom_dec_ref(lean_object *o) {
+    lom_snap();
+    int frees = o->m_rc == 1;
+    /* the operation is logged first: a freeing drop's object is gone after */
+    if (frees) lom_op_dec(o, 1);
+    lean_dec_ref(o);
+    if (!frees) lom_op_dec(o, 0);
+}
+void lom_dec(lean_object *o) {
+    if (lean_is_scalar(o)) { lean_dec(o); return; }
+    lom_snap();
+    int frees = o->m_rc == 1;
+    if (frees) lom_op_dec(o, 1);
+    lean_dec(o);
+    if (!frees) lom_op_dec(o, 0);
+}
+lean_object *lom_alloc_ctor(unsigned tag, unsigned num_objs, unsigned ssz) {
+    lom_snap();
+    size_t n = lean_align(sizeof(lean_ctor_object) + sizeof(void *) * num_objs + ssz, LEAN_OBJECT_SIZE_DELTA);
+    lom_alloc_check(n);
+    lom_inner = 1;
+    lean_object *o = lean_alloc_ctor(tag, num_objs, ssz);
+    lom_inner = 0;
+    lom_op_alloc(o, n, ssz);
+    return o;
+}
+lean_object *lom_alloc_closure(void *fun, unsigned arity, unsigned num_fixed) {
+    lom_snap();
+    size_t n = sizeof(lean_closure_object) + sizeof(void *) * num_fixed;
+    lom_alloc_check(n);
+    lom_inner = 1;
+    lean_object *o = lean_alloc_closure(fun, arity, num_fixed);
+    lom_inner = 0;
+    lom_op_alloc(o, n, 0);
+    return o;
+}
+/* A panic's default must be a tagged scalar: the runtime would retain
+   (lean_panic_fn_borrowed) or drop a heap default untraced. */
+lean_object *lom_panic_fn(lean_object *d, lean_object *msg) {
+    lom_snap();
+    if (!lean_is_scalar(d)) lom_op_unsupported("panic with a heap default");
+    lom_op_panic(); lean_object *r = lean_panic_fn(d, msg); lom_op_panic_returned(); return r;
+}
+lean_object *lom_panic_fn_borrowed(lean_object *d, lean_object *msg) {
+    lom_snap();
+    if (!lean_is_scalar(d)) lom_op_unsupported("panic with a heap default");
+    lom_op_panic(); lean_object *r = lean_panic_fn_borrowed(d, msg); lom_op_panic_returned(); return r;
+}
+/* A store, with the offset of the slot it writes (a constructor's
+   fields after its 8-byte header, a closure's after its 24). */
+void lom_ctor_set(lean_object *o, unsigned i, lean_object *v) {
+    lom_op_store(o, sizeof(lean_ctor_object) + sizeof(void *) * i); lean_ctor_set(o, i, v);
+}
+void lom_closure_set(lean_object *o, unsigned i, lean_object *v) {
+    lom_op_store(o, sizeof(lean_closure_object) + sizeof(void *) * i); lean_closure_set(o, i, v);
+}
+
+/* A literal `Nat`: an `unsigned` is at most 2^32 - 1, below
+   LEAN_MAX_SMALL_NAT, so lean_usize_to_nat boxes it (its big path, which
+   allocates, is not taken; outside the emitted C it is not a symbol the
+   codes reach). */
+_Static_assert(sizeof(unsigned) == 4 && LEAN_MAX_SMALL_NAT >= 0xffffffffu, "small literals");
+lean_object *lom_unsigned_to_nat(unsigned n) { return lean_unsigned_to_nat(n); }
+
 /* The allocator, as the link sees it (-Wl,--wrap): an allocation inside
    a traced allocation helper is recorded for `lom_op_alloc` to match,
    any other allocation or free inside a traced call is logged, and the
@@ -348,6 +429,29 @@ static void fixture(const char *name) { printf("fixture %s\n", name); }
 static lean_object *reserve(lean_object *f) { reserve_next = f; reserve_freed = 0; return f; }
 static void drop(lean_object *r) { lean_dec(r); }
 
+/* The fixtures. Each rests on the pinned `lean -c` for its code, on the
+   tracer (the shim's wrappers, the snapshots, the allocator's link-time
+   wrappers) for what is logged, and on the path of apply.cpp
+   (v4.38.0-rc1) that calls it, which is outside the call and not
+   checked:
+     identity      lean_apply_1 of a static closure (no release)
+     alloc, nest   lean_apply_1 saturation; the code's constructors
+                   through lean_alloc_small_object_core
+     scalar_capture, heap_capture_exclusive   saturation of an exclusive
+                   closure: fix_args, the closure freed, its captures
+                   passed on
+     heap_capture_shared   saturation of a shared closure: the captures
+                   incremented, the closure dropped
+     under         lean_apply_1 under-application (lean_alloc_closure in
+                   apply.cpp), then saturation
+     over, over_other   lean_apply_2 through apply_oversat: curry's first
+                   call with the closure's block reserved (claim C5), its
+                   lean_free_object after, then lean_apply_1 of the result;
+                   the code's closure through lean_alloc_object
+     panic_returns the panic branch not taken
+   and, in main, oom (claim C4: mimalloc's arena API and lean_g_tls),
+   panic_returns_default (lean_panic_fn_borrowed returning) and panic
+   (lean_set_exit_on_panic, lean_panic_fn's exit). */
 static void run(void) {
     lean_object *s = str("hello"), *a = str("first"), *b = str("second"), *c = str("captured");
     lean_object *e = str(""), *msg = str("boom");
