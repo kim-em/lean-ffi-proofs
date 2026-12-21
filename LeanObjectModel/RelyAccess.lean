@@ -44,11 +44,14 @@ state of the invariant (the tests' `legal_stale_read`). It follows from
 where the runtime's `stale` edges live: when no `stale` entry's source
 is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
 which holds of a source being deleted and not persistent, or held
-exclusively by another thread, a source being freed among them
-(`CallAccessible.not_of_staleSource`, `RelySteps.lean`). The
-discipline's `staleSource`, kept by every modelled step, puts every
-source on the deletion list (whatever its header) or in another
-thread's exclusive hold, so under the discipline the bridge needs only
+exclusively by another thread (`CallAccessible.not_of_staleSource`,
+`RelySteps.lean`), or single-threaded and held by other threads alone
+with every edge to it `stale`, at any count
+(`CallAccessible.not_of_heldSource`). The discipline's `staleSource`,
+kept by every modelled step, puts every source on the deletion list
+(whatever its header) or in the last case (mid `lean_ctor_release`,
+`lean_array_uset`, `lean_st_ref_put`, or a reset cell, the caller's
+reference to one counted outside `hf`), so under the discipline the bridge needs only
 `hroots`, with a persistent root off the deletion list
 (`CallState.Reads.callAccessible_of_discipline`: what the call reads is
 off the list, so no source on it is read); `legal_stale_read`'s state,
@@ -181,9 +184,9 @@ induction on the reads: a read object is not being deleted (a root the
 call or its caller holds has a reference, which nothing being deleted
 has; a child read through an edge from an object off the list would,
 if being deleted, make that edge `stale`, its source then off the list
-and, by the discipline's `staleSource`, another thread's exclusive
-object, which the call does not reach,
-`CallAccessible.not_of_staleSource`), so no `stale` source is read and
+and, by the discipline's `staleSource`, a single-threaded object held
+by other threads alone with every edge to it `stale`, which the call
+does not reach, `CallAccessible.not_of_heldSource`), so no `stale` source is read and
 every edge read is owning. The deletion list's headers are not read
 (a worklist node's count may be zeroed), so a persistent root needs
 `∉ D`. `tests/LeanObjectModelTests/RelyAccess.lean`'s `legal_stale_read`
@@ -209,7 +212,7 @@ theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : 
       · exact h0
       rcases hd.staleSource y z h0 with hyD' | hex
       · exact absurd hyD' hyD
-      · exact absurd hca (CallAccessible.not_of_staleSource hd.inv hd.held_ge (.inr hex))
+      · exact absurd hca (CallAccessible.not_of_heldSource hex)
     have hpos := List.count_pos_iff.mpr hm
     refine ⟨.edge hca hy (by rw [h0]; exact hpos) trivial, fun hzD => ?_⟩
     have := (hd.inv.1.unref (.inl hzD)).2.2 y o hy

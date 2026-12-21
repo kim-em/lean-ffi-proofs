@@ -885,8 +885,11 @@ and its exit are on main.
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
     other threads, and every `stale` entry's source being deleted
-    (whatever its header) or held exclusively by another thread, in the middle
-    of an operation on it, `staleSource`; the other threads pooled),
+    (whatever its header) or single-threaded at any count, held by other
+    threads alone (a caller's reset cell or reference to a source
+    mid-operation counted outside `hf`), with every edge to it `stale`,
+    in the middle of an operation on it, `staleSource`; the other
+    threads pooled),
     which every own step and every other thread's step keeps
     and from which each is a `Rely` step (`OwnStep.discipline`,
     `OtherStep.discipline`), under step rules on what a step consumes,
@@ -894,7 +897,8 @@ and its exit are on main.
     `stale` source outside the deletion list alone unless it frees it:
     its holder is mid-operation on it, and the rules alone, the threads
     pooled, would let that holder's other steps acquire, mark or link
-    it). Other threads' steps are the
+    it; so the holder's remaining steps on it, and the deletions already
+    running, do not progress during a call, the free aside). Other threads' steps are the
     primitives, a marking of nothing protected (`lean_mark_mt` with its
     sticky resets, the corrections it records exact up to order,
     `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk) to an
@@ -928,11 +932,12 @@ and its exit are on main.
     call's own object). It follows when no `stale` entry's source is
     `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
     as for a source being deleted and not persistent, or held
-    exclusively by another thread (`CallAccessible.not_of_staleSource`;
+    exclusively by another thread (`CallAccessible.not_of_staleSource`),
+    or single-threaded and held by other threads alone with every edge
+    to it `stale` (`CallAccessible.not_of_heldSource`;
     a persistent source on the deletion list is still reached, as a
     persistent root). Under the discipline (`staleSource`: every
-    source being deleted, whatever its header, or another thread's
-    exclusively) the bridge needs only `hroots`, with a persistent root
+    source being deleted, whatever its header, or in the last case) the bridge needs only `hroots`, with a persistent root
     off the deletion list: nothing the call reads is being deleted, so
     no source is read (`CallState.Reads.callAccessible_of_discipline`). The edge condition is sufficient, not exact: an
     all-`stale` edge blocks owning reach along its path, and its target
@@ -998,7 +1003,11 @@ and its exit are on main.
     admits, one held exclusively by another thread in the middle of
     `lean_ctor_release`, the rule kept across the call's
     `lean_inc_ref` and that thread's `lean_free_object` of the source,
-    and one being deleted, its header zeroed by the worklist; a
+    the same state as a caller's reset cell (in with `hf C = 0`, out
+    with the caller's reference in `hf`), a ref at count 2 mid
+    `lean_st_ref_put` with a `stale` slot to the old value the call
+    holds, and one being deleted, its header zeroed by the worklist,
+    the call reading the node's dropped field and stopping there; a
     global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
     nothing asked of it (`tests/LeanObjectModelTests/RelyAccess.lean`).
@@ -1122,6 +1131,16 @@ and its exit are on main.
     derived.
 
     Missing:
+    - for the `stale` sources of `Discipline` (`staleSource`): while a
+      call runs, the holders' remaining steps on their sources (the
+      store completing a slot of `lean_ctor_release`, `lean_array_uset`
+      or `lean_st_ref_put`, a reset cell's reuse, a use of the holder's
+      other references to the source) and the deletions already running
+      do not progress in this model (`OtherStep` keeps such a source's
+      count and references, a free aside); they come with allocation,
+      free and slot completion as modelled steps (follow-up 4). A
+      single-threaded source with an owning edge into it (a ref stored
+      in a field, mid `lean_st_ref_put`) is outside the discipline;
     - for the global invariant: the calls that run a closure's code
       (`lean_apply_*` and thunk forcing) as whole steps, composing
       `ClosureGlobal.lean`'s steps with the code's own runs

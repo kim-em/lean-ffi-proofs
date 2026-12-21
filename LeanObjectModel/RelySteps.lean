@@ -59,10 +59,11 @@ owning edges (`Retained`, `OwnedReach`: edges that are not all `stale`;
 the roots and the objects on the way need not be in `Q`); and every
 single-threaded object of `Q` beyond the other threads' reach
 (`Accessible`: from what they hold, or from a persistent object); and
-every `stale` entry's source, over the whole heap, being deleted or
-held exclusively by another thread, in the middle of an operation on it
-(`staleSource`: so no `stale` source is reached through what the call
-holds, or a persistent object off the deletion list). Each modelled step keeps it, given the steps' rules
+every `stale` entry's source, over the whole heap, being deleted, or
+single-threaded and held by other threads alone with no owning edge to
+it, in the middle of an operation on it (`staleSource`: so no `stale`
+source is reached through what the call holds, or a persistent object
+off the deletion list). Each modelled step keeps it, given the steps' rules
 (`OwnStep.discipline`, `OtherStep.discipline`, through
 `Discipline.step`), and is then a `Rely` step on `Q`:
 - nothing in `Q` is freed: what the caller retains survives
@@ -81,11 +82,12 @@ holds, or a persistent object off the deletion list). Each modelled step keeps i
 - a `stale` source keeps its status: no step adds a `stale` entry (a
   `LedgerStep` appends skips and corrections, or drops a freed object's
   entries), the deletion list is kept, the call's own steps change and acquire only what
-  the call reaches, which excludes another thread's exclusive source,
-  and another thread's steps leave such a source's count and references
-  alone unless they free it; an object at count 1 with one reference
-  and its entries `stale` or skipped drops is then exclusive again
-  (`GlobalCount.staleOnly_of_pos`, `GlobalExclusive.step`).
+  the call reaches, which excludes such a source, and another thread's
+  steps leave its count and references alone unless they free it; its
+  count is its held references (`GlobalCount.rc_eq_held`), so with its
+  entries `stale` or skipped drops the count equation leaves room for
+  no skipped drop and no owning edge (`GlobalCount.staleOnly_of_pos`,
+  `heldSource_step`).
 No step relation asks anything of the state after it about `Q`'s
 protection. The rules are the ownership discipline's, about the step
 itself: another thread consumes none of the call's or the caller's
@@ -94,8 +96,8 @@ references, nor a pending one of an object of `Q` the caller holds
 only references to what it can reach (a persistent object included),
 and leaves a `stale` source outside the deletion list alone unless it
 frees it (its count kept, no reference to it consumed or produced: its
-holder is in the middle of an operation on it, whose continuation here
-is its free); a marking marks
+holder is in the middle of an operation on it, whose remaining steps do
+not progress during the call in this model, its free aside); a marking marks
 nothing in `Q` (its quiescence); a slot write writes no object of `Q`
 and none the caller retains (`EnvStep.write`); the call's own steps consume only its
 references, change no single-threaded object of `Q`, and change or
@@ -1711,18 +1713,20 @@ theorem ledgerAt_ge_length {L : List InFlight} {a : Nat}
     rw [ledgerAt_cons, ite_eq_left_iff.mpr (fun h => absurd ht h), List.length_cons]
     omega
 
-/-- **An object at the single-threaded count 1, held once, has only
-`stale` entries** when each of its entries is `stale` or of positive
-weight (a skipped drop, say): the count equation leaves no room for the
-others, the `stale` entries being at most its edges (`stale_le`). -/
+/-- **A single-threaded object whose count is its held references has
+only `stale` entries, and only `stale` edges to it**, when each of its
+entries is `stale` or of positive weight (a skipped drop, say): the
+count equation leaves no room for the others, nor for an owning edge,
+the `stale` entries being at most its edges (`stale_le`). -/
 theorem GlobalCount.staleOnly_of_pos {H : LeanHeap} {held : Nat → Nat} {L : List InFlight}
     {D : List Nat} (h : GlobalCount H held L D) {a : Nat} {o : Obj} (ho : H a = some o)
-    (hrc : o.1.rc = 1) (hheld : held a = 1)
-    (hL : ∀ x ∈ L, x.target = a → x.src.isSome ∨ 0 < x.weight) : StaleOnly L a := by
+    (hrc : 0 < o.1.rc) (hheld : o.1.rc = held a)
+    (hL : ∀ x ∈ L, x.target = a → x.src.isSome ∨ 0 < x.weight) :
+    StaleOnly L a ∧ ∀ c oc, H c = some oc → oc.2.refs.count a = L.count (.stale c a) := by
   have haD := (h.held_live (a := a) (by omega)).1
   have hst := h.stale_le
   obtain ⟨S, hS, hc, -⟩ := h
-  have hcount := hc a o 1 ho haD (by rw [hrc]; decide)
+  have hcount := hc a o o.1.rc.toNat ho haD (by simp [rawCount, hrc])
   let P : InFlight → Bool := fun x => !(decide (x.target = a) && !x.src.isSome)
   have hgood : ∀ x ∈ L.filter P, x.target = a → ∃ c ∈ S, x = .stale c a := fun x hx hxa => by
     obtain ⟨hx, hp⟩ := List.mem_filter.mp hx
@@ -1746,12 +1750,45 @@ theorem GlobalCount.staleOnly_of_pos {H : LeanHeap} {held : Nat → Nat} {L : Li
   have hlen := ledgerAt_ge_length hbad
   have hsplit := ledgerAt_filter_add L P a
   have h0 : (L.filter fun x => !P x).length = 0 := by omega
-  intro x hx hxa
-  refine Classical.byContradiction fun hs => ?_
-  have hm : x ∈ L.filter (fun x => !P x) := List.mem_filter.mpr ⟨hx, by simp [P, hxa, hs]⟩
-  rw [List.length_eq_zero_iff] at h0
-  rw [h0] at hm
-  cases hm
+  have hSO : StaleOnly L a := by
+    intro x hx hxa
+    refine Classical.byContradiction fun hs => ?_
+    have hm : x ∈ L.filter (fun x => !P x) := List.mem_filter.mpr ⟨hx, by simp [P, hxa, hs]⟩
+    rw [List.length_eq_zero_iff] at h0
+    rw [h0] at hm
+    cases hm
+  have hnil : L.filter (fun x => !P x) = [] := List.length_eq_zero_iff.mp h0
+  rw [hnil, ledgerAt_nil] at hsplit
+  refine ⟨hSO, fun c oc hc' => ?_⟩
+  exact (unreferenced_of_balance (held := fun _ => 0) hS (fun src => hst src a) rfl hSO
+    (by omega)).2.2 c oc hc'
+
+/-- The count of a single-threaded object off the deletion list, every
+entry about it and every edge to it `stale`, is its held references. -/
+theorem GlobalCount.rc_eq_held {H : LeanHeap} {held : Nat → Nat} {L : List InFlight}
+    {D : List Nat} (h : GlobalCount H held L D) {a : Nat} {o : Obj} (ho : H a = some o)
+    (hrc : 0 < o.1.rc) (haD : a ∉ D) (hso : StaleOnly L a)
+    (hed : ∀ c oc, H c = some oc → oc.2.refs.count a = L.count (.stale c a)) :
+    o.1.rc = held a := by
+  have hst := h.stale_le
+  obtain ⟨S, hS, hc, -⟩ := h
+  have hcount := hc a o o.1.rc.toNat ho haD (by simp [rawCount, hrc])
+  have hgood : ∀ x ∈ L, x.target = a → ∃ c ∈ S, x = .stale c a := fun x hx hxa => by
+    obtain ⟨c, rfl⟩ := InFlight.eq_stale hxa (hso x hx hxa)
+    exact ⟨c, stale_mem_support hS (fun src => hst src a) hx, rfl⟩
+  have hl := ledgerAt_stale hS.1 hgood
+  have he : edgesFrom H S a = (S.map fun c => L.count (.stale c a)).sum := by
+    show (S.map fun b => ((H b).map fun o => o.2.refs.count a).getD 0).sum = _
+    congr 1
+    refine List.map_congr_left fun b _ => ?_
+    cases hb : H b with
+    | none =>
+      have := hst b a
+      rw [hb] at this
+      simp only [Option.map_none, Option.getD_none] at this ⊢
+      omega
+    | some ob => simp [hed b ob hb]
+  omega
 
 /-! ## Calls among other threads -/
 
@@ -1797,9 +1834,9 @@ theorem CallAccessible.not_of_unreferenced {hf held' : Nat → Nat} {s : RunStat
 being deleted that is not persistent, or one another thread holds
 exclusively (`GlobalExclusive` for references `own` beside the call's
 and its caller's), is not `CallAccessible`, under the global invariant
-and the references partitioned by thread. These are the runtime's
-sources of `stale` edges, a source being freed among the exclusive
-ones. -/
+and the references partitioned by thread. (The discipline's
+`staleSource` admits more single-threaded sources than the exclusive
+ones, at any count: `CallAccessible.not_of_heldSource`.) -/
 theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hinv : s.g.Inv)
     (hge : ∀ q, s.mine q + hf q ≤ s.g.held q) {y : Nat}
     (h : (y ∈ s.g.D ∧ ∀ o, s.g.V.heap y = some o → o.1.rc ≠ 0) ∨
@@ -1811,6 +1848,19 @@ theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hin
   · refine CallAccessible.not_of_unreferenced hU ?_ fun o ho => by
       rw [hoy] at ho; cases ho; omega
     have := hown y; simp only [single_self]; omega
+
+/-- **A `stale` source held by other threads alone is beyond the
+call's reach**: a single-threaded object the call and its caller hold
+none of, every entry about it and every edge to it `stale`, is not
+`CallAccessible`. -/
+theorem CallAccessible.not_of_heldSource {hf : Nat → Nat} {s : RunState} {y : Nat}
+    (h : (∃ o, s.g.V.heap y = some o ∧ 0 < o.1.rc) ∧ s.mine y + hf y = 0 ∧
+      StaleOnly s.g.L y ∧
+        ∀ z oz, s.g.V.heap z = some oz → oz.2.refs.count y = s.g.L.count (.stale z y)) :
+    ¬ CallAccessible hf s y := by
+  obtain ⟨⟨o, ho, hrc⟩, hm, hso, hed⟩ := h
+  exact CallAccessible.not_of_unreferenced (held' := fun _ => 0) ⟨rfl, hso, hed⟩ (by omega)
+    fun o' ho' => by rw [ho] at ho'; cases ho'; omega
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -1853,25 +1903,43 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   edge whose ownership is elsewhere, over any object, of `Q` or not) is
   being deleted (whatever its header, which the worklist overwrites:
   a node's `m_rc` may be zeroed, as may a multi-threaded root's by its
-  final decrement), or is held exclusively by
-  another thread (`GlobalExclusive` for that thread's references `own`,
-  beside the call's and the caller's), a source about to be freed among
-  them. The runtime writes a `stale` edge only in the middle of an
-  operation on its source, by the thread that deletes it
-  (`lean_del_core`, the source on the worklist) or that holds it
-  exclusively (`lean_ctor_release` between its child's drop and the
-  slot's clearing, `lean_array_uswap`'s middle state,
-  `lean_copy_expand_array`'s exclusive path between the copy and the
-  source's free). The call and its caller are in the middle of none:
-  the call's steps are whole, and its caller is suspended in the call.
-  So what the call rules read, from the call's and the caller's
-  references and the persistent objects off the deletion list, is what
-  the call reaches through owning edges, none of it a `stale` source
+  final decrement), or is a single-threaded object (`0 < rc`) that
+  neither the call nor its caller holds a reference to (`mine + hf`
+  zero), every entry about it `stale` (`StaleOnly`) and every edge to
+  it `stale` (its edges from each object are that object's `stale`
+  entries to it). Its references are then all other threads', and
+  none is reached through an owning edge, so it is beyond the call's
+  reach (`CallAccessible.not_of_heldSource`). The runtime writes a
+  `stale` edge only in the middle of an operation on its source: by the
+  thread that deletes it (`lean_del_core`, the source on the worklist),
+  or by the one thread holding it, at any count, between a slot's drop
+  and its store (`lean_ctor_release`, `lean_array_uset`,
+  `lean_array_uswap`'s middle state, `lean_st_ref_put`'s
+  single-threaded path, which drops the old value before it stores the
+  new one, `lean_copy_expand_array`'s exclusive path between the copy
+  and the source's free), and by the compiled code's reset/reuse, whose
+  reset cell keeps the dropped fields as `stale` slots until it is
+  reused or freed, across calls. A caller holding such a cell (or a
+  reference to a source mid-operation) is in the discipline with that
+  reference counted outside `hf` (`hf c = 0`, the reference among the
+  other threads' `held` beside the call's): `hf` is the caller's
+  references the call may read through, and the caller does not read
+  through a cell with `stale` slots during the call. A single-threaded
+  source with an owning edge into it (a ref stored in a field, mid
+  `lean_st_ref_put`) is outside this. So what the call rules read, from
+  the call's and the caller's references and the persistent objects off
+  the deletion list, is what the call reaches through owning edges,
+  none of it a `stale` source
   (`CallState.Reads.callAccessible_of_discipline`). No step adds a
   `stale` entry (`LedgerStep`; a free removes its object's), and a
-  source keeps its status: the deletion list is kept, the call's own steps change and acquire
-  only what it reaches, and another thread's steps leave a source
-  outside the deletion list alone unless they free it (`OtherStep`).
+  source keeps its status: the deletion list is kept, the call's own
+  steps change and acquire only what it reaches, and another thread's
+  steps leave a source outside the deletion list alone unless they free
+  it (`OtherStep`). While a call runs, the holders' remaining steps on
+  their sources (the store completing a slot, a reuse) and the
+  deletions already running do not progress in this model, beyond a
+  source's free; they come with allocation, free and slot completion
+  as modelled steps (follow-up 4).
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -1886,9 +1954,8 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   retained : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → Retained hf s.g a
   owned : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s a
   staleSource : ∀ y x, 0 < s.g.L.count (.stale y x) →
-    y ∈ s.g.D ∨
-      ∃ own : Nat → Nat, (∀ q, s.mine q + hf q + own q ≤ s.g.held q) ∧
-        GlobalExclusive s.g.V.heap s.g.held own s.g.L y
+    y ∈ s.g.D ∨ (∃ o, s.g.V.heap y = some o ∧ 0 < o.1.rc) ∧ s.mine y + hf y = 0 ∧
+      StaleOnly s.g.L y ∧ ∀ z oz, s.g.V.heap z = some oz → oz.2.refs.count y = s.g.L.count (.stale z y)
 
 /-- A step of the call itself: a modelled primitive in its domain
 (`EnvPrim`, legal under its sequential contract over the global
@@ -1927,15 +1994,20 @@ discipline's rules for it:
 - it leaves a `stale` source outside the deletion list alone, unless it
   frees it: the source's count is kept, and the step consumes and
   produces no reference to it. Such a source is in the middle of an
-  operation of the one thread that holds it exclusively (the
-  discipline's `staleSource`): `lean_ctor_release`,
-  `lean_array_uswap`, `lean_copy_expand_array`'s exclusive path, whose
-  continuation modelled here is the source's free (`lean_free_object`,
-  a `Prim`, its `stale` entries going with it). Until then that thread
-  takes no other step on it, and no other thread reaches it (it holds
-  no reference, and every edge to it is `stale`), so no thread
-  increments, releases, marks, publishes or links it. The rules above
-  do not exclude this: the threads are pooled, and the source is
+  operation of the one thread that holds it, at whatever count (the
+  discipline's `staleSource`): `lean_ctor_release`, `lean_array_uset`,
+  `lean_array_uswap`, `lean_st_ref_put`'s single-threaded path,
+  `lean_copy_expand_array`'s exclusive path, or a reset cell awaiting
+  its reuse. The rule says that while the call runs, that thread's
+  remaining steps on the source (the store completing the slot, the
+  reuse, a use of its other references to it) do not progress, nor
+  do the deletions already running; the source's free (`lean_free_object`,
+  a `Prim`, its `stale` entries going with it) is the one such step
+  modelled. The rest come with allocation, free and slot completion as
+  modelled steps (follow-up 4). No other thread reaches the source (it
+  holds no reference, and every edge to it is `stale`), so no other
+  thread increments, releases, marks, publishes or links it. The rules
+  above do not exclude this: the threads are pooled, and the source is
   `Accessible` through its holder's reference.
 So another thread cannot adjust, acquire, write or link to an object
 reached only through the call's or the caller's references. The other
@@ -2057,24 +2129,24 @@ theorem GlobalExclusive.not_retained {s : RunState} {own : Nat → Nat} {x : Nat
     | edge _ hy hlt _ => have := hu _ _ hy; omega
   | edge _ hy hlt _ => have := hu _ _ hy; omega
 
-/-- **An exclusive object stays exclusive** across a step that keeps its
-count at 1 and the threads' one reference to it, the call and its caller
-holding none, whose ledger is a `LedgerStep` adding no correction of it
-and recording skipped increments only at untracked counts, into a state
-of the global invariant: its entries after the step are `stale` or
-skipped drops, and the count equation leaves room for no skipped drop
-(`GlobalCount.staleOnly_of_pos`), so it is `GlobalExclusive` again,
-for the one reference beside the call's and its caller's. -/
-theorem GlobalExclusive.step {s s' : RunState} {own : Nat → Nat} {y : Nat} {R : Nat → Prop}
-    (hex : GlobalExclusive s.g.V.heap s.g.held own s.g.L y) (hinv' : s'.g.Inv)
-    (hge' : ∀ q, s'.mine q + hf q ≤ s'.g.held q) (hL : LedgerStep R s.g.L s'.g.L s'.g.V.heap)
-    (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap) (hR : ¬ R y)
-    (ho' : ∃ o', s'.g.V.heap y = some o' ∧ o'.1.rc = 1) (hh : s'.g.held y = 1)
-    (hm : s'.mine y + hf y = 0) :
-    ∃ own' : Nat → Nat, (∀ q, s'.mine q + hf q + own' q ≤ s'.g.held q) ∧
-      GlobalExclusive s'.g.V.heap s'.g.held own' s'.g.L y := by
-  obtain ⟨o', ho', hrc⟩ := ho'
-  have hso := hex.staleOnly
+/-- **A `stale` source held by other threads alone stays so** across a
+step into a state of the global invariant that keeps its count and the
+threads' references to it, whose ledger is a `LedgerStep` adding no
+correction of it and recording skipped increments only at untracked
+counts: its count is its held references before the step
+(`GlobalCount.rc_eq_held`), so after it, its entries being `stale` or
+skipped drops, the count equation leaves room for no skipped drop and
+no owning edge (`GlobalCount.staleOnly_of_pos`). -/
+theorem heldSource_step {s s' : RunState} {y : Nat} {R : Nat → Prop} {o o' : Obj}
+    (hinv : s.g.Inv) (hinv' : s'.g.Inv) (hyD : y ∉ s.g.D) (ho : s.g.V.heap y = some o)
+    (hrc : 0 < o.1.rc) (hso : StaleOnly s.g.L y)
+    (hed : ∀ z oz, s.g.V.heap z = some oz → oz.2.refs.count y = s.g.L.count (.stale z y))
+    (hL : LedgerStep R s.g.L s'.g.L s'.g.V.heap) (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
+    (hR : ¬ R y) (ho' : s'.g.V.heap y = some o') (hrc' : o'.1.rc = o.1.rc)
+    (hh : s'.g.held y = s.g.held y) :
+    StaleOnly s'.g.L y ∧
+      ∀ z oz, s'.g.V.heap z = some oz → oz.2.refs.count y = s'.g.L.count (.stale z y) := by
+  have hrh := hinv.1.rc_eq_held ho hrc hyD hso hed
   have hsi : s.g.L.count (.skippedInc y) = 0 := List.count_eq_zero_of_not_mem fun hm =>
     by simpa [InFlight.src] using hso _ hm rfl
   have hpos : ∀ x ∈ s'.g.L, x.target = y → x.src.isSome ∨ 0 < x.weight := by
@@ -2092,33 +2164,28 @@ theorem GlobalExclusive.step {s s' : RunState} {own : Nat → Nat} {y : Nat} {R 
           simp only [Layout.rcStickyDrop, Layout.intMin] at this; omega
         · simp only [InFlight.target] at hxy; subst hxy; exact absurd hb hR
     · rw [e] at hx; exact .inl (hso x (List.mem_filter.mp hx).1 hxy)
-  have hSO := hinv'.1.staleOnly_of_pos ho' hrc hh hpos
-  refine ⟨single y, fun q => ?_, hinv'.1.exclusive (own := single y) (fun q => ?_) (by simp) hSO ho' hrc⟩
-  · by_cases e : q = y
-    · subst e; simp only [single_self]; omega
-    · rw [single_ne e]; exact hge' q
-  · by_cases e : q = y
-    · subst e; simp only [single_self]; omega
-    · rw [single_ne e]; exact Nat.zero_le _
+  exact hinv'.1.staleOnly_of_pos ho' (by omega) (by omega) hpos
 
 /-- **The `stale` sources keep their status** across a step from a
 state of the discipline, into a state of the global invariant, that
-keeps the deletion list and the partition, whose ledger is a
-`LedgerStep` (it adds no `stale` entry) recording skipped increments only
-at untracked counts, and that, at a source another thread holds exclusively and leaves allocated,
-keeps its count at 1 and the threads' one reference to it, adds no
-correction of it, and leaves the call and its caller holding none. -/
+keeps the deletion list, whose ledger is a `LedgerStep` (it adds no
+`stale` entry) recording skipped increments only at untracked counts,
+and that, at a source off the deletion list it leaves allocated, keeps
+its count and the threads' references to it, adds no correction of it,
+and leaves the call and its caller holding none. -/
 theorem Discipline.staleSource_step {s s' : RunState} {R : Nat → Prop} (hd : Discipline Q hf s)
-    (hinv' : s'.g.Inv) (hD : s'.g.D = s.g.D) (hge' : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
+    (hinv' : s'.g.Inv) (hD : s'.g.D = s.g.D)
     (hL : LedgerStep R s.g.L s'.g.L s'.g.V.heap) (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
-    (hex : ∀ y x own, 0 < s.g.L.count (.stale y x) → (∀ q, s.mine q + hf q + own q ≤ s.g.held q) →
-      GlobalExclusive s.g.V.heap s.g.held own s.g.L y → (s'.g.V.heap y).isSome →
-      ¬ R y ∧ (∃ o', s'.g.V.heap y = some o' ∧ o'.1.rc = 1) ∧ s'.g.held y = 1 ∧
-        s'.mine y + hf y = 0) :
+    (hex : ∀ y x, 0 < s.g.L.count (.stale y x) → y ∉ s.g.D →
+      ((∃ o, s.g.V.heap y = some o ∧ 0 < o.1.rc) ∧ s.mine y + hf y = 0 ∧ StaleOnly s.g.L y ∧
+        ∀ z oz, s.g.V.heap z = some oz → oz.2.refs.count y = s.g.L.count (.stale z y)) →
+      (s'.g.V.heap y).isSome →
+      ¬ R y ∧ (∀ o, s.g.V.heap y = some o → ∃ o', s'.g.V.heap y = some o' ∧ o'.1.rc = o.1.rc) ∧
+        s'.g.held y = s.g.held y ∧ s'.mine y + hf y = 0) :
     ∀ y x, 0 < s'.g.L.count (.stale y x) →
-      y ∈ s'.g.D ∨
-        ∃ own : Nat → Nat, (∀ q, s'.mine q + hf q + own q ≤ s'.g.held q) ∧
-          GlobalExclusive s'.g.V.heap s'.g.held own s'.g.L y := by
+      y ∈ s'.g.D ∨ (∃ o, s'.g.V.heap y = some o ∧ 0 < o.1.rc) ∧ s'.mine y + hf y = 0 ∧
+        StaleOnly s'.g.L y ∧
+          ∀ z oz, s'.g.V.heap z = some oz → oz.2.refs.count y = s'.g.L.count (.stale z y) := by
   intro y x hpos'
   have hy : (s'.g.V.heap y).isSome := by
     have := hinv'.1.stale_le y x
@@ -2126,10 +2193,15 @@ theorem Discipline.staleSource_step {s s' : RunState} {R : Nat → Prop} (hd : D
     | none => rw [e] at this; simp only [Option.map_none, Option.getD_none] at this; omega
     | some _ => rfl
   have hpos : 0 < s.g.L.count (.stale y x) := by rw [← hL.stale hy x]; exact hpos'
-  rcases hd.staleSource y x hpos with hyD | ⟨own, hown, hexc⟩
+  by_cases hyD : y ∈ s.g.D
   · exact .inl (hD ▸ hyD)
-  · obtain ⟨hR, ho', hh, hm⟩ := hex y x own hpos hown hexc hy
-    exact .inr (hexc.step hinv' hge' hL hskip hR ho' hh hm)
+  rcases hd.staleSource y x hpos with hyD' | hsrc
+  · exact absurd hyD' hyD
+  obtain ⟨hR, hrc', hh, hm⟩ := hex y x hpos hyD hsrc hy
+  obtain ⟨⟨o, ho, hrc⟩, -, hso, hed⟩ := hsrc
+  obtain ⟨o', ho', e⟩ := hrc' o ho
+  obtain ⟨hso', hed'⟩ := heldSource_step hd.inv hinv' hyD ho hrc hso hed hL hskip hR ho' e hh
+  exact .inr ⟨⟨o', ho', by omega⟩, hm, hso', hed'⟩
 
 /-- The common core of the step theorems: a step from a state of the
 discipline that keeps the global invariant, the deletion list, the
@@ -2154,9 +2226,9 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
     (hreset : ∀ a d, Q a → .reset a d ∈ s'.g.L → .reset a d ∈ s.g.L)
     (howned : ∀ a o, Q a → s'.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s' a)
     (hsrc : ∀ y x, 0 < s'.g.L.count (.stale y x) →
-      y ∈ s'.g.D ∨
-        ∃ own : Nat → Nat, (∀ q, s'.mine q + hf q + own q ≤ s'.g.held q) ∧
-          GlobalExclusive s'.g.V.heap s'.g.held own s'.g.L y) :
+      y ∈ s'.g.D ∨ (∃ o, s'.g.V.heap y = some o ∧ 0 < o.1.rc) ∧ s'.mine y + hf y = 0 ∧
+        StaleOnly s'.g.L y ∧
+          ∀ z oz, s'.g.V.heap z = some oz → oz.2.refs.count y = s'.g.L.count (.stale z y)) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' := by
   have hG := hd.inv.1
   have hG' := hinv'.1
@@ -2301,11 +2373,11 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
         rw [e] at hlt
         refine .edge ih ho ?_ trivial
         rw [← hL.stale (by rw [ho']; rfl)]; exact hlt
-  -- a `stale` source another thread holds exclusively is beyond the call's reach: unchanged
-  have hsrc := hd.staleSource_step hp.inv hp.2.2.1 hge hL hp.1.skipsUntracked
-    fun y _ own _ hown hexc _ => by
-      have hnca := CallAccessible.not_of_staleSource hd.inv hd.held_ge (.inr ⟨own, hown, hexc⟩)
-      obtain ⟨⟨oy, hoy, hrc⟩, h1, hh, -⟩ := hexc
+  -- a `stale` source off the deletion list is beyond the call's reach: unchanged
+  have hsrc := hd.staleSource_step hp.inv hp.2.2.1 hL hp.1.skipsUntracked
+    fun y _ _ _ hsrc _ => by
+      have hnca := CallAccessible.not_of_heldSource hsrc
+      obtain ⟨⟨oy, hoy, -⟩, hm0, -, -⟩ := hsrc
       have e : s'.g.V.heap y = s.g.V.heap y := Classical.byContradiction fun hne => by
         rcases hca y (.inl hne) with h0 | h0
         · rw [hoy] at h0; cases h0
@@ -2314,8 +2386,8 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
         rcases hca y (.inr (by omega)) with h0 | h0
         · rw [hoy] at h0; cases h0
         · exact hnca h0
-      have := hown y; have := hcm y
-      refine ⟨fun h => h, ⟨oy, by rw [e, hoy], hrc⟩, ?_, ?_⟩
+      have := hcm y
+      refine ⟨fun h => h, fun o ho => ⟨o, by rw [e, ho], rfl⟩, ?_, ?_⟩
       · rw [hheld]; simp only; omega
       · rw [hm]; simp only; omega
   obtain ⟨hr, hd'⟩ := hd.step (hsrc := hsrc) hp.inv hp.2.2.1 hge hcom hmove hkeep
@@ -2415,17 +2487,16 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
         · cases h0
         refine .inr (.edge ih ho ?_ trivial)
         rw [← hL.stale (by rw [ho']; rfl)]; exact Nat.lt_of_lt_of_le hlt hg
-  -- a `stale` source another thread holds exclusively is left alone, or freed
-  have hsrc' := hd.staleSource_step hinv' he.deleting hge hL hskip
-    fun y x own hx hown hexc hy => by
-      obtain ⟨⟨oy, hoy, hrc⟩, h1, hh, -⟩ := hexc
-      have hyD : y ∉ s.g.D := fun hyD => by have := (hd.inv.1.unref (.inl hyD)).1; omega
+  -- a `stale` source off the deletion list is left alone, or freed
+  have hsrc' := hd.staleSource_step hinv' he.deleting hL hskip
+    fun y x hx hyD hs hy => by
       obtain ⟨hrc', hc0, hp0⟩ := hsrc y x hx hyD hy
+      obtain ⟨⟨oy, hoy, -⟩, hm0, -, -⟩ := hs
       obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hy
       rw [ho', hoy] at hrc'
       simp only [Option.map_some, Option.some.injEq] at hrc'
-      have := hown y
-      refine ⟨fun hR => hRrc y oy o' hR hoy ho' hrc', ⟨o', ho', by rw [hrc', hrc]⟩, ?_, ?_⟩
+      refine ⟨fun hR => hRrc y oy o' hR hoy ho' hrc', fun o ho => ?_, ?_, ?_⟩
+      · rw [hoy] at ho; cases ho; exact ⟨o', ho', hrc'⟩
       · rw [hheld y, hc0, hp0]; omega
       · rw [hm]; omega
   obtain ⟨hr, hd'⟩ := hd.step (hsrc := hsrc') hinv' he.deleting hge hcom hmove hkeep hbody
