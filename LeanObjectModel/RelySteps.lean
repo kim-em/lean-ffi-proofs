@@ -3649,7 +3649,8 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   and it writes no byte unless the object changes, so `OtherStep`'s
   rule on what a step changes applies to it (a same-word store
   rewriting an array's unused capacity, which no encoding pins, is not
-  this step; an assumed step may still change such a byte, as above).
+  this step; an assumed step may still change such a byte outside the
+  pending blocks, as above).
 Every step but an allocator one keeps the storage tokens (`raw`,
 `resv`).
 Not a step: the completion of a pending task (`resolve_core`), by the

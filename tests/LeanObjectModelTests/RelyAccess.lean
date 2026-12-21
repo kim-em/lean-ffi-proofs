@@ -1458,16 +1458,17 @@ end SlotReleaseRun
 An exclusive array (count 1, capacity 2, one boxed-scalar element) at
 `0x200`, laid out by its encoding (`readerOf`), held by the call alone.
 A same-word store (`SlotAct.store` of the element over itself) whose
-bytes rewrite the unused capacity slot at `0x220`, which no encoding
-pins, meets every premise of `EnvStep.slot` but its byte premise, and
+bytes overwrite the byte at `0x220` in the unused capacity slot, which
+no encoding pins, meets every premise of `EnvStep.slot` but its byte premise, and
 every other rule of `OtherStep` (`bad_of_premise`: the byte premise is
 all that is missing); the byte premise is false of it (`bad_premise`),
 so the slot rule admits no such step. A store that changes the element
 is a slot step (`store`; as another thread's step it is ruled out by
 `OtherStep.notHeld`, the call holding the array). The same byte change
-is an assumed step (`bad_assumed`): `EnvStep.assumed` keeps only the
-encodings of what other references see, so a byte beyond every
-encoding may change under it, as its docstring says. -/
+is an assumed step (`bad_assumed`): `EnvStep.assumed`'s byte rules are
+the encodings of what other references see and the pending blocks'
+bytes, so a byte beyond every encoding and outside the pending blocks
+may change under it, as its docstring says. -/
 
 namespace SlotBytes
 
@@ -1485,7 +1486,9 @@ abbrev Q : Nat → Prop := fun _ => False
 
 def V₀ : AllocView := ⟨.ofList l, [], [(0x200, 40)]⟩
 
-def rd₀ : ByteReader := readerOf l
+/-- The array's encoding, and a byte `0x00` left in its unused capacity
+at `0x220`. -/
+def rd₀ : ByteReader := fun x => if x = 0x220 then some 0x00 else readerOf l x
 
 /-- The unused capacity slot's first byte rewritten. -/
 def rdBad : ByteReader := fun x => if x = 0x220 then some 0xAB else rd₀ x
@@ -1532,6 +1535,9 @@ theorem objAtBad : ObjAt A rdBad 0x200 X := by decide
 
 /-- The rewrite is a byte change at `0x220`, inside the array's storage. -/
 theorem bad_changed : rdBad ≠ rd₀ := fun h => absurd (congrFun h 0x220) (by decide)
+
+/-- The byte overwritten was readable before. -/
+example : rd₀ 0x220 = some 0x00 ∧ rdBad 0x220 = some 0xAB := by decide
 
 theorem bad_writes : WritesOnly rd₀ rdBad 0x200 X.extent := fun x hx => by
   have : x ≠ 0x220 := by
@@ -1595,8 +1601,9 @@ theorem store : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
       have : X₂.encode.length = 32 := by decide
       have : X.extent = 40 := rfl
       omega
-    show readerOf [(0x200, X₂)] x = readerOf l x
-    simp [readerOf, l, List.find?, h1, h2]
+    have h3 : x ≠ 0x220 := by have : X.extent = 40 := rfl; omega
+    show readerOf [(0x200, X₂)] x = rd₀ x
+    simp [rd₀, h3, readerOf, l, List.find?, h1, h2]
 
 /-- As another thread's step, the element store is ruled out: the call
 holds the array. -/
