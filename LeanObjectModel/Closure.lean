@@ -390,10 +390,10 @@ word: at an entry whose free storage is fragmented (a reserved block
 near the top of the packable range, say), a spec can claim a request
 too large for any gap where the code's would fit; tying the size to the
 code needs a declared request bound, a question for Kim. Heap captures
-make this reachable at every entry of a closure: a live capture near the
-top of the packable range leaves no packable block of `mallocMax` bytes,
-so a spec that only aborts with that size passes wherever its capture is
-live. -/
+make this reachable at every entry of a closure: a live capture at the
+last aligned packable address (`2 ^ 48 - 8`) leaves no packable block of
+`mallocMax` bytes, so a spec that only aborts with that size passes
+wherever its capture is live. -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   ∃ out obs, spec.Post args V rd out ∧ CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
     (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧ n ≤ mallocMax ∧
@@ -441,10 +441,11 @@ existing words, and a closure is never updated in place.
 so its content rests on there being one. `Cap` reads only shapes, so it
 can hold of the closure's heap and of no consistent one (a captured
 object whose shape `Obj.WF` rejects, say); on such a heap `IsFun` holds
-for any `g`, with a spec that never returns. On the heaps a runtime
-state has (encoded by its bytes), the release state is such an entry
-state; `apply1_callPost` asks its caller for it (`EntryOK` and `Cap`),
-which is not yet derived from `ApplyPre`. -/
+for any `g`, with a spec that never returns. So `IsFun` constrains the
+code relative to a post-release state satisfying both `EntryOK` and
+`Cap`; an encoded heap is not enough (`EntryOK` also asks the arguments'
+reach to be in a drop's storage, say). `apply1_callPost` asks its
+caller for that state, which is not yet derived from `ApplyPre`. -/
 def IsFun {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop,
