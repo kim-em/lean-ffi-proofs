@@ -358,7 +358,8 @@ release within its domain (`DropPre`), and the reach of the closure and
 the arguments in a drop's storage. An `ApplyUnderPre` state is a
 caller's entry state of the call on `f` and the arguments
 (`ApplyUnderPre.entryOK`), from which `applyUnderN` gives the new
-closure's. The arity check adds `m_num_fixed` and the argument count as
+closure's when its address is packable (`Packable r`, which may fail in
+a profile wider than `2 ^ 48`). The arity check adds `m_num_fixed` and the argument count as
 C `unsigned`s, so their sum is below `2 ^ 32`. -/
 def ApplyUnderPre (A : AddrProfile) (ext own : Nat → Nat) (f : Nat) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
@@ -519,10 +520,12 @@ def CodeSpec.Computes1 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSp
       spec.Post (fixed ++ [aw]) V rd (.ok (r, V', rd')) → LeanRepr.boxed V'.heap (g x) r
 
 /-- The code `spec`, with the fixed arguments `fixed` and one more
-argument for each type of `ts`, representing the arguments `xs`,
-returns the representation of `g` applied to them, from every state in
-which the words represent them, the capture invariant `Cap` holds and
-the global environment `Γ`'s invariant holds. -/
+argument for each type of `ts`, representing the arguments `xs`, in
+their domain (`ArgsDom`), returns the representation of `g` applied to
+them whenever it returns, from every state in which the words represent
+them, the capture invariant `Cap` holds and the global environment
+`Γ`'s invariant holds. It constrains successful outcomes only: that one
+exists is `AcceptsN`'s progress, and may still be a resource failure. -/
 def CodeSpec.ComputesN {β : Type} [LeanRepr β] (spec : CodeSpec) (Γ : GlobalEnv) (ts : List ReprTy)
     (fixed : List Nat) (Cap : LeanHeap → Prop) (g : ReprTy.Fun ts β) : Prop :=
   ∀ (xs : ReprTy.Args ts) (ws : List Nat) (V : AllocView) (rd : ByteReader) (r : Nat) (V' : AllocView)
@@ -2005,8 +2008,8 @@ what `ws` reach, from a caller's entry state on `f` and `ws`. The
 release leads to an entry state of the code on the fixed arguments and
 `ws` (`ReleaseClosure.entryOK`), at which the capture invariant, the
 arguments' representation and the environment's invariant hold, so the
-code's return is that of a legal run (`CallPost`), and it represents
-`g` applied to `xs`. -/
+code's return is an execution of its spec (`spec.Exec`) and that of a
+legal run (`CallPost`), and it represents `g` applied to `xs`. -/
 theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv A} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader} {f r fuel : Nat}
     {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} (hf : IsFunN E S Γ ts V.heap f g)
@@ -2020,6 +2023,7 @@ theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : Cod
       V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
       (∀ q, spec.globals q → Γ.roots q) ∧
       ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ ws) V₁ rd₁ ∧
+      spec.Exec (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
       CallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g.app xs) r := by
   have hp : ¬ IsScalar f := hf.1.not_isScalar
@@ -2040,9 +2044,10 @@ theorem applyN_callPost_of {ts : List ReprTy} {β : Type} [LeanRepr β] {S : Cod
     · exact ha' w hw
   have hE : EntryOK A F spec.globals (fixed ++ ws) V₁ rd₁ := hE₁.restrictGlobals hacc.2.1
   have hΓ₁ : Γ.inv V₁.heap := ReleaseClosure.globalsInv hentry hp ho hrel hΓ
-  obtain ⟨obs, hobs⟩ := (hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw hcap₁ hΓ₁ hE₁).2.1.callPost hpost
-  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hacc.2.1, hrel, hE, hobs,
-    hc xs ws V₁ rd₁ r V' rd' hx hax₁ hcap₁ hΓ₁ hpost⟩
+  obtain ⟨obs, hex⟩ := hpost
+  have hobs := ((hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw hcap₁ hΓ₁ hE₁).2.1 obs _ hex).1
+  exact ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hacc.2.1, hrel, hE, hex, hobs,
+    hc xs ws V₁ rd₁ r V' rd' hx hax₁ hcap₁ hΓ₁ ⟨obs, hex⟩⟩
 
 /-- **`lean_apply_1` from a caller's entry state** (decision 46 d): a
 caller holding a reference to a closure `f` representing `g` and one to
@@ -2071,9 +2076,11 @@ theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeS
       ReleaseClosure f V rd V₁ rd₁ ∧ EntryOK A F spec.globals (fixed ++ [a]) V₁ rd₁ ∧
       CallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
       LeanRepr.boxed V'.heap (g x) r :=
-  applyN_callPost_of (ts := [ReprTy.of α]) (xs := (x, ())) hf ⟨hx, trivial⟩
-    (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
-    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ h.2
+  let ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, _, hobs, hr⟩ :=
+    applyN_callPost_of (ts := [ReprTy.of α]) (xs := (x, ())) hf ⟨hx, trivial⟩
+      (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
+      (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ h.2
+  ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hgl, hrel, hE, hobs, hr⟩
 
 /-- **An application returns** (decision 45): `lean_apply_1(f, a)` on a
 closure representing `g` (`IsFun`) from a caller's entry state, whose
