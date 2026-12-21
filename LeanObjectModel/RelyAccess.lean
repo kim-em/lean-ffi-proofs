@@ -33,7 +33,7 @@ when every physical edge from what it reaches is owning
 bridge, for a call state over the run state's heap. It has two
 premises. The roots' (`hroots`): every reference the call state holds,
 and every declared global (`G`), is the call's or its caller's
-(`0 < mine + hf`) or persistent; a global another thread holds at a
+(`0 < mine + hf`) or persistent and off the deletion list; a global another thread holds at a
 tracked count is read but not reached (the tests' `GlobalRoot`). The
 edges': every physical edge from what the call reads is owning. The
 global invariant does not give it (`GlobalInv` allows a `stale` edge
@@ -45,17 +45,19 @@ where the runtime's `stale` edges live: when no `stale` entry's source
 is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
 which holds of a source being deleted and not persistent, or held
 exclusively by another thread (`CallAccessible.not_of_staleSource`,
-`RelySteps.lean`), or in a private region of other threads'
-single-threaded objects closed under owning-edge parents, at any count
-(`PrivateRegion.not_callAccessible`). The discipline's `staleSource`,
-kept by every modelled step, puts every source on the deletion list
-(whatever its header) or in the last case (mid `lean_ctor_release`,
+`RelySteps.lean`), or not `Visible` (not reached through owning edges
+from the call's or the caller's references, nor from a shared object
+off the deletion list), at any count: what the call reaches is visible
+(`CallAccessible.visible`). The discipline's `staleSource`, kept by
+every modelled step, puts every source on the deletion list (whatever
+its header) or in the last case (mid `lean_ctor_release`,
 `lean_array_uset`, `lean_st_ref_put`, or a reset cell, the caller's
-reference to one counted outside `hf`), so under the discipline the bridge needs only
-`hroots`, with a persistent root off the deletion list
-(`CallState.Reads.callAccessible_of_discipline`: what the call reads is
-off the list, so no source on it is read); `legal_stale_read`'s state,
-whose source is the call's own object, is outside it.
+reference to one counted outside `hf`), so under the discipline the
+bridge needs only `hroots`, a persistent root off the deletion list as
+`CallAccessible`'s are (`CallState.Reads.callAccessible_of_discipline`:
+what the call reads is visible, so off the list and no source);
+`legal_stale_read`'s state, whose source is the call's own object, is
+outside it.
 
 **Other threads and the write set.** `TRun.balanced` asks each other
 thread's step to keep the bodies and the `stale` entries at the write
@@ -118,7 +120,7 @@ theorem Reachable.ownedReach {H : LeanHeap} {L : List InFlight} {roots : Nat →
 /-- **The call rules' reads are the call's owning reach**, for a call
 state `cs` over the run state's heap whose roots (a reference it holds,
 or a declared global, `G`) the call or its caller holds, or are
-persistent, when every physical edge from what the call reads is owning
+persistent and off the deletion list, when every physical edge from what the call reads is owning
 (`hedge`; `CallState.Reads.callAccessible_of_noStale` for no `stale`
 entry from what it reads, `CallState.Reads.callAccessible_of_staleSources`
 for no `stale` source the call reaches,
@@ -130,7 +132,7 @@ object the call reads (`tests/LeanObjectModelTests/RelyAccess.lean`). -/
 theorem CallState.Reads.callAccessible {G : Nat → Prop} {cs : CallState} {hf : Nat → Nat}
     {s : RunState} (hH : cs.view.heap = s.g.V.heap)
     (hroots : ∀ q, 0 < cs.held q ∨ G q →
-      0 < s.mine q + hf q ∨ ∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0)
+      0 < s.mine q + hf q ∨ (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D)
     (hedge : ∀ y o x, cs.Reads G y → s.g.V.heap y = some o → x ∈ o.2.refs →
       s.g.L.count (.stale y x) < o.2.refs.count x)
     {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x := by
@@ -142,7 +144,7 @@ theorem CallState.Reads.callAccessible {G : Nat → Prop} {cs : CallState} {hf :
 theorem CallState.Reads.callAccessible_of_noStale {G : Nat → Prop} {cs : CallState}
     {hf : Nat → Nat} {s : RunState} (hH : cs.view.heap = s.g.V.heap)
     (hroots : ∀ q, 0 < cs.held q ∨ G q →
-      0 < s.mine q + hf q ∨ ∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0)
+      0 < s.mine q + hf q ∨ (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D)
     (hns : ∀ y, cs.Reads G y → ∀ x, s.g.L.count (.stale y x) = 0)
     {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x :=
   h.callAccessible hH hroots fun y _ x hy _ hm => by
@@ -162,7 +164,7 @@ legal run reads through an all-`stale` edge of a state that has one
 theorem CallState.Reads.callAccessible_of_staleSources {G : Nat → Prop} {cs : CallState}
     {hf : Nat → Nat} {s : RunState} (hH : cs.view.heap = s.g.V.heap)
     (hroots : ∀ q, 0 < cs.held q ∨ G q →
-      0 < s.mine q + hf q ∨ ∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0)
+      0 < s.mine q + hf q ∨ (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D)
     (hsrc : ∀ y x, 0 < s.g.L.count (.stale y x) → ¬ CallAccessible hf s y)
     {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x := by
   unfold CallState.Reads at h
@@ -180,15 +182,12 @@ discipline**: for a call state over the run state's heap whose roots
 the call or its caller holds, or are persistent and not being deleted
 (`hroots`: a declared global is never on the deletion list), every
 object it reads is `CallAccessible` and off the deletion list. By
-induction on the reads: a read object is not being deleted (a root the
-call or its caller holds has a reference, which nothing being deleted
-has; a child read through an edge from an object off the list would,
-if being deleted, make that edge `stale`, its source then off the list
-and, by the discipline's `staleSource`, in a private region, which the
-call does not reach, `PrivateRegion.not_callAccessible`), so no `stale` source is read and
-every edge read is owning. The deletion list's headers are not read
-(a worklist node's count may be zeroed), so a persistent root needs
-`∉ D`. `tests/LeanObjectModelTests/RelyAccess.lean`'s `legal_stale_read`
+induction on the reads: a read object is `CallAccessible`, so visible
+(`CallAccessible.visible`) and off the deletion list (`Visible.live`),
+so, by the discipline's `staleSource`, no `stale` source
+(`Discipline.noStale`), and the edge read from it is owning. The
+deletion list's headers are not read (a worklist node's count may be
+zeroed), so a persistent root needs `∉ D`. `tests/LeanObjectModelTests/RelyAccess.lean`'s `legal_stale_read`
 is a state of the global invariant outside the discipline, the call
 reading through an all-`stale` edge of its own object. -/
 theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : CallState}
@@ -198,31 +197,20 @@ theorem CallState.Reads.callAccessible_of_discipline {Q G : Nat → Prop} {cs : 
     {x : Nat} (h : cs.Reads G x) : CallAccessible hf s x ∧ x ∉ s.g.D := by
   unfold CallState.Reads at h
   rw [hH] at h
-  induction h with
-  | @root r hr =>
-    rcases hroots r hr with hr | ⟨hp, hrD⟩
-    · refine ⟨.root (.inl hr), fun hrD => ?_⟩
-      have := (hd.inv.1.unref (.inl hrD)).1; have := hd.held_ge r; omega
-    · exact ⟨.root (.inr hp), hrD⟩
-  | @edge y z o _ hy hm ih =>
-    obtain ⟨hca, hyD⟩ := ih
-    have h0 : s.g.L.count (.stale y z) = 0 := by
-      rcases Nat.eq_zero_or_pos (s.g.L.count (.stale y z)) with h0 | h0
-      · exact h0
-      rcases hd.staleSource y z h0 with hyD' | ⟨P, hPy, hP⟩
-      · exact absurd hyD' hyD
-      · exact absurd hca (hP.not_callAccessible hPy)
-    have hpos := List.count_pos_iff.mpr hm
-    refine ⟨.edge hca hy (by rw [h0]; exact hpos) trivial, fun hzD => ?_⟩
-    have := (hd.inv.1.unref (.inl hzD)).2.2 y o hy
-    omega
+  have hca : CallAccessible hf s x := by
+    induction h with
+    | root hr => exact .root (hroots _ hr)
+    | @edge y z o _ hy hm ih =>
+      have hpos := List.count_pos_iff.mpr hm
+      exact .edge ih hy (by rw [hd.noStale ih.visible z]; exact hpos) trivial
+  exact ⟨hca, (Visible.live hd.inv.1 hd.held_ge hca.visible).2⟩
 
 /-- Conversely, what the call reaches it reads, for a call state over
 the run state's heap whose roots include the call's and its caller's
-references and the persistent objects. -/
+references and the persistent objects off the deletion list. -/
 theorem CallAccessible.reads {G : Nat → Prop} {cs : CallState} {hf : Nat → Nat} {s : RunState}
     (hH : cs.view.heap = s.g.V.heap)
-    (hroots : ∀ q, (0 < s.mine q + hf q ∨ ∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) →
+    (hroots : ∀ q, (0 < s.mine q + hf q ∨ (∃ o, s.g.V.heap q = some o ∧ o.1.rc = 0) ∧ q ∉ s.g.D) →
       0 < cs.held q ∨ G q)
     {x : Nat} (h : CallAccessible hf s x) : cs.Reads G x := by
   unfold CallState.Reads; rw [hH]

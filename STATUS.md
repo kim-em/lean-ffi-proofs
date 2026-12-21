@@ -885,23 +885,27 @@ and its exit are on main.
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
     other threads, and every `stale` entry's source being deleted
-    (whatever its header) or, at any count, in a private region of
-    other threads' single-threaded objects off the deletion list, closed
-    under owning-edge parents (`PrivateRegion`: a structure holding a ref
-    mid-`lean_st_ref_put` with the ref; a caller's reset cell or
-    reference to a source mid-operation counted outside `hf`), in the
-    middle of an operation on it, `staleSource`; the other threads
+    (whatever its header) or, at any count, not `Visible`: not reached
+    through owning edges from the call's or the caller's references,
+    nor from a shared object (multi-threaded or persistent) off the
+    deletion list (a structure holding a ref mid-`lean_st_ref_put`, a
+    stuck single-threaded one included, or with an owning ancestor
+    being deleted; a caller's reset cell, or reference to a source or
+    an owning ancestor of one mid-operation, counted outside `hf`), in
+    the middle of an operation on it, `staleSource`; the other threads
     pooled),
     which every own step and every other thread's step keeps
     and from which each is a `Rely` step (`OwnStep.discipline`,
     `OtherStep.discipline`), under step rules on what a step consumes,
-    reaches, stores and changes (another thread's step leaving a
-    `stale` source outside the deletion list, and the objects from which
-    it is reached through owning edges, alone unless it frees the
-    source: its holder is mid-operation on it, and the rules alone, the threads
-    pooled, would let that holder's other steps acquire, mark or link
-    it; so the holder's remaining steps on it, and the deletions already
-    running, do not progress during a call, the free aside). Other threads' steps are the
+    reaches, stores and changes (no step makes an old object visible
+    that was not: no primitive shares an object, a copy's result holds
+    its source's references, a marking marks no `stale` source, an
+    assumed step's fresh objects are unshared, a slot write into a
+    shared object stores only shared ones, and another thread's write
+    into an unshared visible object, the call's thread's, links only
+    visible ones; the holders' remaining steps on their sources, and
+    the deletions already running, do not progress during a call, a
+    source's free aside). Other threads' steps are the
     primitives, a marking of nothing protected (`lean_mark_mt` with its
     sticky resets, the corrections it records exact up to order,
     `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk) to an
@@ -936,12 +940,13 @@ and its exit are on main.
     `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
     as for a source being deleted and not persistent, or held
     exclusively by another thread (`CallAccessible.not_of_staleSource`),
-    or in a private region (`PrivateRegion.not_callAccessible`;
-    a persistent source on the deletion list is still reached, as a
-    persistent root). Under the discipline (`staleSource`: every
-    source being deleted, whatever its header, or in the last case) the bridge needs only `hroots`, with a persistent root
-    off the deletion list: nothing the call reads is being deleted, so
-    no source is read (`CallState.Reads.callAccessible_of_discipline`). The edge condition is sufficient, not exact: an
+    or not `Visible`, what the call reaches being visible
+    (`CallAccessible.visible`; a persistent root of `CallAccessible` is
+    off the deletion list). Under the discipline (`staleSource`: every
+    source being deleted, whatever its header, or not visible) the
+    bridge needs only `hroots`, with a persistent root off the deletion
+    list: what the call reads is visible, so off the list and no
+    source (`CallState.Reads.callAccessible_of_discipline`). The edge condition is sufficient, not exact: an
     all-`stale` edge blocks owning reach along its path, and its target
     may still be reached another way. Runs with a pending task are excluded: its null
     result is not represented under `GlobalInv`, and task completion
@@ -1009,8 +1014,12 @@ and its exit are on main.
     with the caller's reference in `hf`), a ref at count 2 mid
     `lean_st_ref_put` with a `stale` slot to the old value the call
     holds, the same on a ref held through a constructor's field (in
-    with the region of both, out with the constructor held by the
-    call), and one being deleted, its header zeroed by the worklist,
+    with neither visible, out with the constructor held by the call or
+    shared, in with it at `LEAN_RC_STUCK_ST`), one whose owning
+    ancestor is being deleted (a ref cycle broken by a deletion), the
+    holder's drop of the ref's old value decrementing the constructor
+    (an `OtherStep`, the discipline kept), and one being deleted, its
+    header zeroed by the worklist,
     the call reading the node's dropped field and stopping there; a
     global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
@@ -1140,11 +1149,10 @@ and its exit are on main.
       store completing a slot of `lean_ctor_release`, `lean_array_uset`
       or `lean_st_ref_put`, a reset cell's reuse, a use of the holder's
       other references to the source) and the deletions already running
-      do not progress in this model (`OtherStep` keeps such a source's
-      count and references, a free aside); they come with allocation,
-      free and slot completion as modelled steps (follow-up 4), and
-      neither do those holders' steps on the objects from which their
-      sources are reached (`OtherStep` keeps them);
+      do not progress in this model (no step completes a slot or reuses
+      a cell; a source's free is a `Prim`); they come with allocation,
+      free and slot completion as modelled steps (follow-up 4); the
+      deletion list is fixed and no ledger step adds a `stale` entry;
     - for the global invariant: the calls that run a closure's code
       (`lean_apply_*` and thunk forcing) as whole steps, composing
       `ClosureGlobal.lean`'s steps with the code's own runs

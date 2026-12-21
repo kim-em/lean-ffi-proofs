@@ -307,7 +307,9 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     show mine 0x400 + caller 0x400 < held₀ 0x400; decide
   refine ⟨.prim ⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl, ?_⟩,
     fun q => ?_, fun q _ _ => ?_, rfl, fun x hx => .inr ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_, fun _ _ h => absurd h (by simp [s₀])⟩
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => absurd hlt (by
+      rw [Prim.no_gain (.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips) ho ho' y]
+      exact Nat.lt_irrefl _)⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -1009,7 +1011,7 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl
       (fun _ y hy => ?_),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_, fun _ _ h => absurd h (by simp [s])⟩
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already
@@ -1042,6 +1044,13 @@ theorem step : OtherStep A Q hf c p s s' := by
       simp at hy
   · obtain rfl := heap_ne hx
     cases ho; exact absurd hrc (by decide)
+  · -- the one object written, `g`, is persistent: shared
+    by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 /-- The relaxed frame condition holds on the box across the write. -/
 example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
@@ -1049,11 +1058,18 @@ example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
 /-- Publication: had `v` been single-threaded (count 1), unmarked, its
 store into the shared `g` would break the write's premise
 (`lean_st_ref_set` marks it first). -/
-example : ¬ (g₀.1.rc ≤ 0 → ∀ y, 0 < c y → ∃ oy,
-    LeanHeap.ofList [(0x40, box (-1)), (0x80, box 1), (0x100, g₀)] y = some oy ∧ oy.1.rc ≤ 0) :=
+example : ¬ (isUnshared g₀.1.rc = false →
+    ∀ y, 0 < c y → ∃ oy, LeanHeap.ofList [(0x40, box (-1)), (0x80, box 1), (0x100, g₀)] y = some oy ∧
+      isUnshared oy.1.rc = false) :=
   fun h => by
     obtain ⟨oy, hy, hr⟩ := h (by decide) 0x80 (by rw [c_eq]; decide)
     cases hy; exact absurd hr (by decide)
+
+/-- A stuck single-threaded ref (`LEAN_RC_STUCK_ST`) takes the atomic
+path (its count is negative) but is unshared: the publication rule does
+not cover it (`lean_st_ref_get` writes back a value stored before its
+count stuck, unmarked). -/
+example : isUnshared Layout.rcStuckSt = true ∧ Layout.rcStuckSt < 0 := by decide
 
 /-! A same-pointer swap: `g` already holds `v`, and the writer, holding a
 second reference to `v`, swaps `v` in. The transfers are per slot: the
@@ -1153,7 +1169,7 @@ def s : RunState :=
 theorem reach_only {x : Nat} (h : CallAccessible (heldOf [(0x40, 1)]) s x) : x = 0x40 := by
   induction h with
   | @root r hr =>
-    rcases hr with hr | ⟨o, ho, h0⟩
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
     · by_cases e : r = 0x40
       · exact e
       · simp [s, heldOf, List.lookup, beq_false_of_ne e] at hr
