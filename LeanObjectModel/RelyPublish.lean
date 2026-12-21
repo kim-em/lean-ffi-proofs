@@ -436,7 +436,7 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo⟩ := h.visible_back hd
-  have hm : s'.mine = s.mine := h.2.2.2.1
+  have hm : s'.mine = s.mine := h.mine_eq
   rcases h.1.laidOff hd.inv with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
       ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
@@ -452,7 +452,7 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
       · exact hX.2 haM
       · simp [h0] at hX
     · exact absurd hX haD'
-  · have h' := hl (fun r => s.mine r + hf r) (fun q => by have := h.2.1 q; omega) hV
+  · have h' := hl (fun r => s.mine r + hf r) (fun q => by have := h.notCall q; omega) hV
     show s'.g.V.LaidOff A (fun a => a ∈ s'.g.D ∨ ¬ s'.g.Sees (fun r => s'.mine r + hf r) a) s'.g.rd
     rw [hm]; exact h'
 

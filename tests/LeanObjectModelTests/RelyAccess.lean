@@ -484,7 +484,7 @@ example {rd : ByteReader} (hV : V.WF A rd) :
     · rcases hx with hx | hx
       · obtain rfl := hne x hx
         exact .inr (.inl (.root (.inl (show callLeaf 0x600 + 0 < heldOf hl 0x600 by decide))))
-      · have := hp0 x; simp only at hx; omega
+      · have := hp0 x; omega
     · -- after the free only the leaf is allocated, with no fields
       by_cases e : x = 0x600
       · subst e; simp [AllocView.freeObj, LeanHeap.erase] at hx
