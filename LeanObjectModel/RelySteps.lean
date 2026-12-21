@@ -582,7 +582,9 @@ over-approximation, except for the call's and its caller's, which
 the run state names (`RunState.mineTok`, `hfTok`) and the other threads'
 steps do not change (`OtherStep.tokens`). Every pending block has a token
 (`GState.TokensOK`). Along a run from a state of the discipline whose
-bytes lay out the view, a caller's token's bytes are kept
+bytes lay out the view, with well-formed tokens (a premise: the
+discipline makes each of the caller's a token, not a pending block), a
+caller's token's bytes are kept
 (`GRun.pendingBytes`, `RelyPublish.lean`): the call's allocator steps
 write only its own tokens' blocks or new ones, an assumed step no
 pending byte, and the other steps objects, freed objects and fresh
@@ -3842,8 +3844,10 @@ call takes it:
   consumes only the call's references (an adoption's, moved into the
   new object's slots), the call's references updated by them and the
   adopted object's; it changes no token's block but the call's own
-  (`mineTok`): every other token stays a pending token with its bytes
-  (the model's state records the bytes, not the accesses, so a store of
+  (`mineTok`): every other token keeps its records, as a token and as a
+  pending block (their counts, so no duplicate record can be spent in its
+  place), and its bytes (the model's state records the bytes, not the
+  accesses, so a store of
   the bytes already there is a stutter for the block, as for
   `WritesOnly`), and a token it makes (a new block's) becomes the
   call's, the ones it spends no longer; an object it adopts is encoded
@@ -3865,7 +3869,8 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
   | alloc {s s' : RunState} (step : AllocStep A c p s.g s'.g)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (others : ∀ b, b ∈ s.g.raw ++ s.g.resv → ¬ s.mineTok b →
-        b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+        (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+          s'.g.V.pending.count b = s.g.V.pending.count b ∧
           ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x)
       (mineTok : s'.mineTok = fun b =>
         (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s'.g.raw ++ s'.g.resv)
@@ -3951,12 +3956,14 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   /-- Which tokens are the call's and the caller's is unchanged. -/
   mineTok_eq : s'.mineTok = s.mineTok
   hfTok_eq : s'.hfTok = s.hfTok
-  /-- It changes no token of the call's or the caller's: each stays a token and
-  pending (it is neither adopted nor freed), and its block keeps its bytes (the
+  /-- It changes no token of the call's or the caller's: each keeps its records, as
+  a token and as a pending block (their counts: it is neither adopted nor freed, nor a
+  duplicate record spent in its place), and its block keeps its bytes (the
   state records bytes, not accesses: a store of the bytes already there is a
   stutter for the block). -/
   tokens : ∀ b, s.mineTok b ∨ s.hfTok b →
-    b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+    (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+      s'.g.V.pending.count b = s.g.V.pending.count b ∧
       ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x
 
 /-- The call's own step as a step of another thread: each kind is an
@@ -4080,7 +4087,9 @@ theorem OwnStep.tokens_part {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
       · exact hb (ht.2 b (.inr hh))
     · rcases hb with ⟨-, hb⟩ | hh
       · exact hb
-      · exact (hoth b (ht.2 b (.inr hh)) (fun hm => ht.1 b hm hh)).1
+      · have hm := ht.2 b (.inr hh)
+        exact List.count_pos_iff.mp
+          ((hoth b hm (fun hm' => ht.1 b hm' hh)).1 ▸ List.count_pos_iff.mpr hm)
 
 /-- **Another thread's step keeps the token partition**: it changes
 neither token set (`mineTok_eq`, `hfTok_eq`) and keeps every token a
@@ -4090,7 +4099,8 @@ theorem OtherStep.tokens_part {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
     (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
       ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv := by
   rw [h.mineTok_eq, h.hfTok_eq]
-  exact ⟨ht.1, fun b hb => (h.tokens b hb).1⟩
+  exact ⟨ht.1, fun b hb => List.count_pos_iff.mp
+    ((h.tokens b hb).1 ▸ List.count_pos_iff.mpr (ht.2 b hb))⟩
 
 /-- **One thread's reach is the other threads' pooled reach.** What an
 owning-edge path reaches from the references `own` of one other thread
@@ -4828,8 +4838,9 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
 state of the global invariant and the deletions' shape, consuming only
 references beside the call's and the caller's (the drop of the last
 reference that starts it), producing none, and decrementing no
-single-threaded object the call or the caller holds (`hst`), meets
-`OtherStep`'s rules: what it changes is the object it frees, being
+single-threaded object the call or the caller holds (`hst`), with the
+call's and the caller's tokens kept as `OtherStep.tokens` asks (`hmt`,
+`hht`, `htok`), meets `OtherStep`'s rules: what it changes is the object it frees, being
 deleted, or the child it drops, reached by an owning edge from one
 (`DelAccess`); it stores nothing; and it changes no body. -/
 theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s.g s'.g)
@@ -4841,7 +4852,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
-      b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+      (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+        s'.g.V.pending.count b = s.g.V.pending.count b ∧
         ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) :
     OtherStep A Q hf c (fun _ => 0) s s' := by
   -- what the step changes is being deleted, or the child it drops
@@ -4889,8 +4901,10 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
 /-- **An allocator step is another thread's step**, its consumed
 references beside the call's and the caller's, and, on an object of `Q`
 the caller holds, beside those whose increment is pending (`hcQ`, as
-for every other thread's step), the call's references unchanged (`hm`):
-it changes no present
+for every other thread's step), the call's references unchanged (`hm`),
+and the call's and the caller's tokens unchanged, none of their records
+spent nor their blocks' bytes changed (`hmt`, `hht`, `htok`, as
+`OtherStep.tokens` asks): it changes no present
 object, and the object it adopts, at a free address, holds only
 references the thread consumes, which it reaches
 (`Accessible.of_thread`). -/
@@ -4900,7 +4914,8 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     (hm : s'.mine = s.mine)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (htok : ∀ b, s.mineTok b ∨ s.hfTok b →
-      b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+      (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+        s'.g.V.pending.count b = s.g.V.pending.count b ∧
         ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x) : OtherStep A Q hf c p s s' := by
   -- what the step changes, or produces a reference to, was absent
   have hnew : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) → s.g.V.heap x = none := by

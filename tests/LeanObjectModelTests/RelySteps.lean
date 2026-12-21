@@ -1907,16 +1907,18 @@ theorem poke_writes (rd : ByteReader) : WritesOnly rd (poke rd) 0x40 8 := fun x 
 /-- The other thread's steps keep the caller's token, a raw block, and
 its bytes. -/
 theorem keepsC {s s' : RunState} (hm : s.mineTok = fun _ => False) (hh : s.hfTok = callerTok)
-    (hr : (0x100, 8) ∈ s'.g.raw) (hp : (0x100, 8) ∈ s'.g.V.pending)
+    (hr : (s'.g.raw ++ s'.g.resv).count (0x100, 8) = (s.g.raw ++ s.g.resv).count (0x100, 8))
+    (hp : s'.g.V.pending.count (0x100, 8) = s.g.V.pending.count (0x100, 8))
     (hb : ∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) :
     ∀ b, s.mineTok b ∨ s.hfTok b →
-      b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
+      (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+        s'.g.V.pending.count b = s.g.V.pending.count b ∧
         ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
   intro b h
   rw [hm, hh] at h
   rcases h with h | h
   · cases h
-  · cases h; exact ⟨List.mem_append_left _ hr, hp, hb⟩
+  · cases h; exact ⟨hr, hp, hb⟩
 
 theorem runC (rd : ByteReader) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
@@ -1924,7 +1926,8 @@ theorem runC (rd : ByteReader) :
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
       s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
       s.hfTok = callerTok → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
-      (0x100, 8) ∈ s'.g.raw → (0x100, 8) ∈ s'.g.V.pending →
+      (s'.g.raw ++ s'.g.resv).count (0x100, 8) = (s.g.raw ++ s.g.resv).count (0x100, 8) →
+      s'.g.V.pending.count (0x100, 8) = s.g.V.pending.count (0x100, 8) →
       (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
     fun h h0 hm hmt hht hmt' hht' hr hp hb =>
@@ -1946,12 +1949,12 @@ theorem runC (rd : ByteReader) :
     simp only [poke]; split
     · omega
     · rfl
-  exact .env (hz h₁ rfl rfl rfl rfl rfl rfl (by simp only [c₁]; decide)
-      (by simp only [c₁, Vc₁, Vc]; decide) fun _ _ _ => rfl)
-    (.env (hz hw rfl rfl rfl rfl rfl rfl (by simp only [c₁w]; decide)
-      (by simp only [c₁w, Vc₁, Vc]; decide) hpoke)
-    (.env (hz h₂ rfl rfl rfl rfl rfl rfl (by simp only [c₂]; decide)
-      (by simp only [c₂, Vc₂, Vc₁, Vc]; decide) fun _ _ _ => rfl) (.done _)))
+  exact .env (hz h₁ rfl rfl rfl rfl rfl rfl (by simp only [c₀, c₁]; decide)
+      (by simp only [c₀, c₁, Vc₁, Vc]; decide) fun _ _ _ => rfl)
+    (.env (hz hw rfl rfl rfl rfl rfl rfl (by simp only [c₁, c₁w])
+      (by simp only [c₁, c₁w]) hpoke)
+    (.env (hz h₂ rfl rfl rfl rfl rfl rfl (by simp only [c₁w, c₂]; decide)
+      (by simp only [c₁w, c₂, Vc₂, Vc₁, Vc]; decide) fun _ _ _ => rfl) (.done _)))
 
 /-- Bytes that lay out the view with the caller's pending block. -/
 theorem wfC : ∃ rd, Vc.WF A rd := by
@@ -1993,7 +1996,17 @@ caller's (`OtherStep.tokens`). -/
 example (rd : ByteReader) {c p : Nat → Nat} {s' : RunState} (hr : s'.g.raw = [])
     (hv : s'.g.resv = []) : ¬ OtherStep A (fun _ => False) (fun _ => 0) c p (c₀ rd) s' := fun h => by
   have := (h.tokens (0x100, 8) (.inr rfl)).1
-  rw [hr, hv] at this; cases this
+  rw [hr, hv] at this; simp [c₀] at this
+
+/-- Nor is a step that spends one of two records of the caller's token
+(a block listed both raw and reserved, which `GState.TokensOK` rules
+out, the raw record spent by an adoption): `OtherStep.tokens` keeps the
+records by count, so a duplicate left behind does not admit it. -/
+example {c p : Nat → Nat} {s s' : RunState} {b : Nat × Nat} (hh : s.hfTok b)
+    (hr : s.g.raw = [b]) (hv : s.g.resv = [b]) (hr' : s'.g.raw = []) (hv' : s'.g.resv = [b]) :
+    ¬ OtherStep A (fun _ => False) (fun _ => 0) c p s s' := fun h => by
+  have := (h.tokens b (.inr hh)).1
+  rw [hr, hv, hr', hv'] at this; simp at this
 
 /-! ### The call's own allocation
 

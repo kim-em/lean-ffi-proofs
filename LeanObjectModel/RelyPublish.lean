@@ -720,8 +720,9 @@ block's bytes by its premise. Every pending block has a token, and the
 call's and its caller's are `RunState.mineTok` and `hfTok`: the call's
 own steps write only its own tokens' blocks (`OwnStep.pendKept`) and the
 other threads' steps change neither (`OtherStep.tokens`). Along a run from
-a state of the discipline whose bytes lay out the view, so, the bytes
-of the caller's tokens' blocks are kept (`GRun.pendingBytes`). -/
+a state of the discipline whose bytes lay out the view, with well-formed
+tokens (`GState.TokensOK`, a premise), so, the bytes of the caller's
+tokens' blocks are kept (`GRun.pendingBytes`). -/
 
 /-- Writes apart from every pending block keep their bytes. -/
 theorem WritesOnly.pendKept {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
