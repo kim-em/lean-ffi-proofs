@@ -27,13 +27,19 @@ Non-vacuity of `Prim.accounting`, `TRun.accounting`, `TRun.balanced` and
   of `P`) between two own steps (increments of the box): the
   accumulated accounting on the run's trace (`ARun`), `+2` on the box
   over an empty write set;
-- the trace fixes the change: two drops of a shared constructor `K` (at
-  `-2`, with an owning edge to a surviving box), the call's and another
-  thread's, in either order. The two runs have the same endpoints,
-  ledgers and totals, and so the same `GRun` indices, and different
-  traces; the call's change on the box is `0` when it drops first (a
-  live decrement) and `-1` when it drops second (its drop frees `K`),
-  each fixed by its trace.
+- the interleaving decides the change: two drops of a shared constructor `K` (at
+  `-2`, with an owning edge to a surviving box), the call's (an
+  `OwnStep`, consuming the call's one reference) and another thread's,
+  in either order. The two runs have the same endpoints, ledgers and
+  totals, and so the same `GRun` indices, and different traces; by
+  `TRun.accounting`, the call's change on the box is `0` when it drops
+  first (a live decrement) and `-1` when it drops second (its drop
+  frees `K`), each fixed by its initial state and trace;
+- the initial state is part of what fixes it: the same one-step trace
+  from two initial states gives the box `-1` and `0`;
+- the end-to-end balance asks a write set without duplicates: on
+  `[0x400, 0x400]` the only balanced change gives the box `-2`, against
+  the run's `-1`.
 -/
 
 namespace LeanObjectModelTests.RelyAccounting
@@ -539,7 +545,7 @@ theorem copy_accounting :
 
 end Copy
 
-/-! ## The trace fixes the change: two orders of two drops -/
+/-! ## The interleaving decides the change: two orders of two drops -/
 
 namespace Order
 
@@ -622,22 +628,23 @@ theorem rcUpd (rd : ByteReader) :
 theorem wf₁ {rd : ByteReader} (hV : V₀.WF A rd) : V₁.WF A (setRcAt rd 0x400 (-1)) :=
   hV.rcUpdate (rcUpd rd) fun _ _ => by simp [Layout.intMin, Layout.intMax]
 
-def s₀ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], []⟩, fun _ => 0⟩
+def g₀ (rd : ByteReader) : GState := ⟨V₀, rd, held₀, [], []⟩
 
-def s₁ (rd : ByteReader) : RunState := ⟨⟨V₁, setRcAt rd 0x400 (-1), held₁, [], []⟩, fun _ => 0⟩
+def g₁ (rd : ByteReader) : GState := ⟨V₁, setRcAt rd 0x400 (-1), held₁, [], []⟩
 
-def s₂ (rd : ByteReader) : RunState :=
-  ⟨⟨V₂, setRcAt (setRcAt rd 0x400 (-1)) 0x40 (-1), held₂, [], []⟩, fun _ => 0⟩
+def g₂ (rd : ByteReader) : GState := ⟨V₂, setRcAt (setRcAt rd 0x400 (-1)) 0x40 (-1), held₂, [], []⟩
 
-/-- The steps, by either thread: a modelled primitive (`EnvPrim`). -/
-abbrev Step (c p : Nat → Nat) (s s' : RunState) : Prop := EnvPrim A c p s.g s'.g
+/-- The other thread's steps: modelled primitives (`EnvPrim`). (Any
+relation will do: `TRun.accounting` asks nothing of them.) -/
+abbrev Env (c p : Nat → Nat) (s s' : RunState) : Prop := EnvPrim A c p s.g s'.g
 
+/-- The live decrement of `K`, `-2` to `-1`, as a primitive step. -/
 theorem step₁ {rd : ByteReader} (hV : V₀.WF A rd) :
-    Step (single 0x400) (fun _ => 0) (s₀ rd) (s₁ rd) := by
-  have hL : (s₀ rd).g.L ++
+    EnvPrim A (single 0x400) (fun _ => 0) (g₀ rd) (g₁ rd) := by
+  have hL : (g₀ rd).L ++
       (if (rawCount (K (-2)).1.rc).isSome ∧ (-1 : Int) = (K (-2)).1.rc then [.skippedDrop 0x400] else []) =
       [] := show ([] : List InFlight) ++ _ = [] by decide
-  have hp := Prim.decRefLive (s := (s₀ rd).g) (a := 0x400) (o := K (-2)) (rc' := -1)
+  have hp := Prim.decRefLive (s := g₀ rd) (a := 0x400) (o := K (-2)) (rc' := -1)
     (show 1 ≤ held₀ 0x400 by decide) rfl (by decide) (hV.countWordAt rfl)
     ⟨K (-2), -1, rfl, by decide, rcUpd rd⟩
   rw [hL] at hp
@@ -739,11 +746,11 @@ theorem skips : DropSkips V₁.heap V₂.heap 0x400 [] := by
     have e2 : (c == 0x40) = false := beq_false_of_ne h2
     simp [V₁, l₁, LeanHeap.ofList, List.lookup, e1, e2]
 
-/-- The second drop (`lean_dec_ref` of `K`, from `-1`): it frees `K` and
-decrements the box, whoever makes it. -/
+/-- The second drop (`lean_dec_ref` of `K`, from `-1`), as a primitive
+step: it frees `K` and decrements the box. -/
 theorem step₂ {rd : ByteReader} (hV : V₀.WF A rd) :
-    Step (single 0x400) (fun _ => 0) (s₁ rd) (s₂ rd) := by
-  have hp := Prim.decRef (s := (s₁ rd).g) (L₂ := []) (pre (wf₁ hV))
+    EnvPrim A (single 0x400) (fun _ => 0) (g₁ rd) (g₂ rd) := by
+  have hp := Prim.decRef (s := g₁ rd) (L₂ := []) (pre (wf₁ hV))
     ⟨K (-1), rfl, ⟨[0x400], H₂, del, rfl, bytes _⟩⟩ (by simp) skips
   refine ⟨hp, ?_, rfl,
     show GlobalInv V₂ held₂ [] [] from ⟨globalCount_of_check (l := l₂) (by decide), fun _ h => by cases h⟩⟩
@@ -756,23 +763,83 @@ theorem step₂ {rd : ByteReader} (hV : V₀.WF A rd) :
     · subst h2; decide
     · simp [beq_false_of_ne h1, beq_false_of_ne h2, single_ne h1]
 
-/-- The call drops first: its step is the live decrement. -/
+/-! ### The call's steps, under the call's rules
+
+The call holds one reference to `K` (`mine`), protects nothing (`Q`
+empty) and has no caller's references (`hf = 0`). Its drop of `K`, first
+or second, is an `OwnStep`: it consumes its reference, and changes `K`
+(a root of what it reaches) and, when it frees `K`, the box, reached by
+`K`'s owning edge. After it the call holds nothing. -/
+
+abbrev Q₀ : Nat → Prop := fun _ => False
+
+abbrev hf₀ : Nat → Nat := fun _ => 0
+
+/-- The call's references before its drop. -/
+def mine₀ : Nat → Nat := heldOf [(0x400, 1)]
+
+/-- After it. -/
+def mine₁ : Nat → Nat := fun q => mine₀ q + (fun _ => 0) q - single 0x400 q
+
+theorem consumed_le (q : Nat) : single 0x400 q ≤ mine₀ q := by
+  by_cases h : q = 0x400
+  · subst h; decide
+  · simp [single_ne h]
+
+theorem root_K {g : GState} : CallAccessible hf₀ ⟨g, mine₀⟩ 0x400 :=
+  .root (.inl (show 0 < mine₀ 0x400 + 0 by decide))
+
+/-- The call's drop of `K` first: the live decrement. -/
+theorem own₁ {rd : ByteReader} (hV : V₀.WF A rd) :
+    OwnStep A Q₀ hf₀ (single 0x400) (fun _ => 0) ⟨g₀ rd, mine₀⟩ ⟨g₁ rd, mine₁⟩ := by
+  refine ⟨step₁ hV, fun _ _ h => h.elim, consumed_le, rfl, fun x hx => ?_⟩
+  by_cases h1 : x = 0x400
+  · subst h1; exact .inr root_K
+  · exfalso
+    have e1 : (x == 0x400) = false := beq_false_of_ne h1
+    have e : V₁.heap x = V₀.heap x := by simp [V₀, V₁, l₀, l₁, LeanHeap.ofList, List.lookup, e1]
+    simp only [g₀, g₁] at hx
+    rw [e] at hx
+    simp at hx
+
+/-- The call's drop of `K` second: it frees `K` and decrements the box,
+which `K`'s owning edge reaches. -/
+theorem own₂ {rd : ByteReader} (hV : V₀.WF A rd) :
+    OwnStep A Q₀ hf₀ (single 0x400) (fun _ => 0) ⟨g₁ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ := by
+  refine ⟨step₂ hV, fun _ _ h => h.elim, consumed_le, rfl, fun x hx => ?_⟩
+  by_cases h1 : x = 0x400
+  · subst h1; exact .inr root_K
+  by_cases h2 : x = 0x40
+  · subst h2
+    exact .inr (.edge root_K (show V₁.heap 0x400 = some (K (-1)) from rfl)
+      (by simp [g₁, K, ObjBody.refs, ObjBody.fields, IsScalar]) trivial)
+  · exfalso
+    have e1 : (x == 0x400) = false := beq_false_of_ne h1
+    have e2 : (x == 0x40) = false := beq_false_of_ne h2
+    have e : H₂ x = V₁.heap x := by
+      simp [V₁, H₂, l₁, l₂, LeanHeap.ofList, List.lookup, e1, e2]
+    simp only [g₁, g₂, V₂] at hx
+    rw [e] at hx
+    simp at hx
+
+/-- The call drops first: its step is the live decrement, after which it
+holds nothing. -/
 def trFirst (rd : ByteReader) : List RunStep :=
-  [⟨true, single 0x400, fun _ => 0, s₁ rd⟩, ⟨false, single 0x400, fun _ => 0, s₂ rd⟩]
+  [⟨true, single 0x400, fun _ => 0, ⟨g₁ rd, mine₁⟩⟩, ⟨false, single 0x400, fun _ => 0, ⟨g₂ rd, mine₁⟩⟩]
 
 /-- The call drops second: its step frees `K`. -/
 def trSecond (rd : ByteReader) : List RunStep :=
-  [⟨false, single 0x400, fun _ => 0, s₁ rd⟩, ⟨true, single 0x400, fun _ => 0, s₂ rd⟩]
+  [⟨false, single 0x400, fun _ => 0, ⟨g₁ rd, mine₀⟩⟩, ⟨true, single 0x400, fun _ => 0, ⟨g₂ rd, mine₁⟩⟩]
 
-/-- The two runs have the same endpoints, ledgers and totals (the same
-`GRun` indices) and different traces. -/
+/-- The two runs, under the call's rules, have the same endpoints,
+ledgers and totals (the same `GRun` indices) and different traces. -/
 theorem runs {rd : ByteReader} (hV : V₀.WF A rd) :
-    TRun Step Step (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
-      (fun q => (fun _ => 0) q + (fun _ => 0) q) (s₀ rd) (s₂ rd) ∧
-    TRun Step Step (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
-      (fun q => (fun _ => 0) q + (fun _ => 0) q) (s₀ rd) (s₂ rd) ∧
+    TRun (OwnStep A Q₀ hf₀) Env (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
+      (fun q => (fun _ => 0) q + (fun _ => 0) q) ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
+    TRun (OwnStep A Q₀ hf₀) Env (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
+      (fun q => (fun _ => 0) q + (fun _ => 0) q) ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
     trFirst rd ≠ trSecond rd :=
-  ⟨.own (step₁ hV) (.env (step₂ hV) (.done _)), .env (step₁ hV) (.own (step₂ hV) (.done _)),
+  ⟨.own (own₁ hV) (.env (step₂ hV) (.done _)), .env (step₁ hV) (.own (own₂ hV) (.done _)),
     fun h => by cases h⟩
 
 theorem writes₁ : WritesExactly V₀.heap V₁.heap [] := by
@@ -796,9 +863,11 @@ theorem writes₂ : WritesExactly V₁.heap V₂.heap [0x400] := by
     have e2 : (x == 0x40) = false := beq_false_of_ne h2
     simp [V₁, V₂, H₂, l₁, l₂, LeanHeap.ofList, List.lookup, e1, e2, h1]
 
+variable {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+
 /-- When the call drops first, its change on the box is `0`. -/
 theorem first_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
-    (h : ARun Step Step (trFirst rd) c p d (s₀ rd) (s₂ rd)) : d 0x40 = 0 := by
+    (h : ARun own env (trFirst rd) c p d ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩) : d 0x40 = 0 := by
   cases h with
   | own _ ha h' =>
     cases h' with
@@ -807,12 +876,12 @@ theorem first_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
       obtain ⟨W, hW, -, hB, -⟩ := ha
       have hp := hW.perm writes₁
       show _ + 0 = 0
-      rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s₀, s₁]; decide
+      rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [g₀, g₁]; decide
 
 /-- When the call drops second, its drop frees `K`, and its change on the
 box is `-1`. -/
 theorem second_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
-    (h : ARun Step Step (trSecond rd) c p d (s₀ rd) (s₂ rd)) : d 0x40 = -1 := by
+    (h : ARun own env (trSecond rd) c p d ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩) : d 0x40 = -1 := by
   cases h with
   | env _ h' =>
     cases h' with
@@ -821,37 +890,127 @@ theorem second_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
       obtain ⟨W, hW, -, hB, -⟩ := ha
       have hp := hW.perm writes₂
       show _ + 0 = -1
-      rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s₁, s₂]; decide
+      rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [g₁, g₂]; decide
 
-/-- **The two orders.** Each traced run is accounted, its change fixed by
-its trace (`ARun.unique`), and the changes differ on the box: `0` when
-the call drops first, `-1` when it drops second. -/
+/-- **The two orders.** `TRun.accounting` accounts each traced run, its
+change fixed by its initial state and its trace (`ARun.unique`), and
+the changes differ on the box: `0` when the call drops first, `-1` when
+it drops second. -/
 theorem orders {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ d₁ d₂, ARun Step Step (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ (s₀ rd) (s₂ rd) ∧
-      ARun Step Step (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ (s₀ rd) (s₂ rd) ∧
+    ∃ d₁ d₂, ARun (OwnStep A Q₀ hf₀) Env (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
+      ARun (OwnStep A Q₀ hf₀) Env (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
       d₁ 0x40 = 0 ∧ d₂ 0x40 = -1 ∧ d₁ ≠ d₂ := by
   obtain ⟨hA, hB, -⟩ := runs hV
-  obtain ⟨d₁, h₁⟩ := hA.accounted fun _ _ _ _ h => h.1.accounting
-  obtain ⟨d₂, h₂⟩ := hB.accounted fun _ _ _ _ h => h.1.accounting
+  obtain ⟨d₁, h₁⟩ := hA.accounting
+  obtain ⟨d₂, h₂⟩ := hB.accounting
   have e₁ := first_box h₁
   have e₂ := second_box h₂
   exact ⟨d₁, d₂, h₁, h₂, e₁, e₂, fun h => by rw [h] at e₁; omega⟩
 
-/-- Uniqueness on each trace. -/
+/-- Uniqueness on each trace, from the same initial state. -/
 example {rd : ByteReader} {c p c' p' : Nat → Nat} {d d' : Nat → Int}
-    (h : ARun Step Step (trSecond rd) c p d (s₀ rd) (s₂ rd))
-    (h' : ARun Step Step (trSecond rd) c' p' d' (s₀ rd) (s₂ rd)) : d = d' := h.unique h'
+    (h : ARun (OwnStep A Q₀ hf₀) Env (trSecond rd) c p d ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩)
+    (h' : ARun (OwnStep A Q₀ hf₀) Env (trSecond rd) c' p' d' ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩) :
+    d = d' := h.unique h'
 
 example : ∃ (rd : ByteReader) (d₁ d₂ : Nat → Int),
-    ARun Step Step (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ (s₀ rd) (s₂ rd) ∧
-      ARun Step Step (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ (s₀ rd) (s₂ rd) ∧ d₁ ≠ d₂ := by
+    ARun (OwnStep A Q₀ hf₀) Env (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
+      ARun (OwnStep A Q₀ hf₀) Env (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ ⟨g₀ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧ d₁ ≠ d₂ := by
   obtain ⟨rd, hV⟩ := wf₀
   obtain ⟨d₁, d₂, h₁, h₂, -, -, h⟩ := orders hV
   exact ⟨rd, d₁, d₂, h₁, h₂, h⟩
+
+/-! ### The initial state is part of what fixes the change
+
+The same one-step trace (the call's step, consuming its reference to
+`0x400`, producing nothing, ending in the same state: the box at `-1`
+alone) from two initial states: `K` at `-1` with its edge to the box at
+`-2` (the drop frees `K` and releases the box: `-1`), and a constructor
+with a scalar field in place of the edge, the box already at `-1` (the
+drop frees it and releases nothing: `0`). (`StepAccounted` reads heaps
+and ledgers only; the own steps here are any.) -/
+
+/-- The constructor with a scalar field. -/
+def Ks : Obj := (⟨-1, 16, 0, 0⟩, .ctor [] (leBytes 8 0))
+
+def lB : List (Nat × Obj) := [(0x400, Ks), (0x40, box (-1))]
+
+def gB (rd : ByteReader) : GState := ⟨⟨.ofList lB, [], blocks⟩, rd, held₁, [], []⟩
+
+/-- The one-step trace. -/
+def trOne (rd : ByteReader) : List RunStep := [⟨true, single 0x400, fun _ => 0, ⟨g₂ rd, mine₁⟩⟩]
+
+theorem writesB : WritesExactly (LeanHeap.ofList lB) V₂.heap [0x400] := by
+  refine ⟨List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, fun x => ?_⟩
+  by_cases h1 : x = 0x400
+  · subst h1; decide
+  by_cases h2 : x = 0x40
+  · subst h2; decide
+  · have e1 : (x == 0x400) = false := beq_false_of_ne h1
+    have e2 : (x == 0x40) = false := beq_false_of_ne h2
+    simp [lB, V₂, H₂, l₂, LeanHeap.ofList, List.lookup, e1, e2, h1]
+
+/-- From the scalar-field state, the step is accounted, the box's change
+`0`. -/
+theorem stepB (rd : ByteReader) :
+    StepAccounted (gB rd).V.heap (gB rd).L (g₂ rd).V.heap (g₂ rd).L (single 0x400) (fun _ => 0)
+      (fun x => (ownedEdgesFrom V₂.heap [] [0x400] x : Int) - ownedEdgesFrom (.ofList lB) [] [0x400] x -
+        single 0x400 x + (fun _ => 0) x) := by
+  refine ⟨[0x400], writesB, fun _ _ _ => rfl, fun _ => rfl, fun a o o' ho ho' => .inl ?_⟩
+  by_cases h2 : a = 0x40
+  · subst h2; cases ho; cases ho'
+    have k : rcKind (box (-1)).1.rc = .mt 1 := by decide
+    rw [k]; simp only [CountStep]; decide
+  · exfalso
+    have e2 : (a == 0x40) = false := beq_false_of_ne h2
+    have : H₂ a = none := by simp [H₂, l₂, LeanHeap.ofList, List.lookup, e2]
+    simp only [g₂, V₂] at ho'
+    rw [this] at ho'; cases ho'
+
+theorem one_box {rd : ByteReader} {g : GState} {W : List Nat} (hW₀ : WritesExactly g.V.heap V₂.heap W)
+    (hp₀ : W.Perm [0x400]) {c p : Nat → Nat} {d : Nat → Int}
+    (h : ARun own env (trOne rd) c p d ⟨g, mine₀⟩ ⟨g₂ rd, mine₁⟩) :
+    d 0x40 = ((ownedEdgesFrom V₂.heap [] [0x400] 0x40 : Nat) : Int) -
+      ownedEdgesFrom g.V.heap g.L [0x400] 0x40 := by
+  cases h with
+  | own _ ha h' =>
+    cases h'
+    obtain ⟨W', hW', -, hB, -⟩ := ha
+    have hp := (hW'.perm hW₀).trans hp₀
+    show _ + 0 = _
+    rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]
+    simp [g₂, single]
+
+/-- **Same trace, different initial states, different changes.** -/
+theorem initial_matters {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∃ d₁ d₂, ARun (fun _ _ _ _ => True) Env (trOne rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ ⟨g₁ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
+      ARun (fun _ _ _ _ => True) Env (trOne rd) (fun q => single 0x400 q + (fun _ => 0) q)
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ ⟨gB rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ ∧
+      d₁ 0x40 = -1 ∧ d₂ 0x40 = 0 := by
+  obtain ⟨d₁, h₁⟩ := (step₂ hV).1.accounting
+  have r₁ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ ⟨g₁ rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ :=
+    .own trivial h₁ (.done _)
+  have r₂ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ ⟨gB rd, mine₀⟩ ⟨g₂ rd, mine₁⟩ :=
+    .own trivial (stepB rd) (.done _)
+  refine ⟨_, _, r₁, r₂, ?_, ?_⟩
+  · rw [one_box writes₂ (List.Perm.refl _) r₁]; dsimp only [g₁]; decide
+  · rw [one_box writesB (List.Perm.refl _) r₂]; dsimp only [gB]; decide
+
+/-! ### A write set with a duplicate
+
+`ARun.balanced` asks `W.Nodup`: on `[0x400, 0x400]` the edge the
+freeing drop removes counts twice, so the only change balanced there
+gives the box `-2`, against the run's `-1` (`second_box`). -/
+
+example (d : Nat → Int)
+    (h : CallOwnedBalanced V₁.heap [] V₂.heap [] [0x400, 0x400] (single 0x400) (fun _ => 0) d) :
+    d 0x40 = -2 := by
+  rw [h]; decide
 
 end Order
 

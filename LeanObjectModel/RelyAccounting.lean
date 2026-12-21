@@ -75,13 +75,16 @@ consumed and produced references and the states after them,
 `GRun.iff_trace`) fixes which steps are the call's. Along it, the
 call's own steps, each `StepAccounted` from its states' heaps and
 ledgers, accumulate with the run's consumed and produced references
-(`ARun`); other threads' steps add nothing. The trace fixes the
-accumulated change (`ARun.unique`): without it, the same endpoints and
-totals can come from interleavings with different changes (a drop of a
-shared constructor that frees it when the call's drop is the second,
-and not when it is the first). Its heaps' `CallRun` follows
-(`ARun.callRun`). `TRun.balanced`: when the call's own steps write only
-within a list `W` and the other threads' steps keep, at each address of
+(`ARun`); other threads' steps add nothing. The initial state and the
+trace together fix the accumulated change (`ARun.unique`): the trace
+records each step's post-state, not the state before the first, and
+without the trace the same endpoints and totals can come from
+interleavings with different changes (a drop of a shared constructor
+that frees it when the call's drop is the second, and not when it is
+the first). Its heaps' `CallRun` follows (`ARun.callRun`).
+`TRun.balanced`: for a list `W` without duplicates (with a duplicate,
+the edges from it would count twice), when the call's own steps write
+only within `W` and the other threads' steps keep, at each address of
 `W`, its object's body (or its absence) and its `stale` entries (as
 `CallRun.balanced` asks of them, a `Rely` step on `W` keeping the
 bodies, `Rely.bodies`), the accumulated change is `CallOwnedBalanced`
@@ -809,7 +812,7 @@ inductive TRun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunSt
 each own step from `s₁` to `s₂` also has the logical change `d₁`,
 `StepAccounted` from `s₁`'s heap and ledger to `s₂`'s, and `d` is the
 sum of the own steps' changes; other threads' steps add nothing. The
-trace fixes `d` (`ARun.unique`). -/
+initial state `s` and the trace together fix `d` (`ARun.unique`). -/
 inductive ARun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) :
     List RunStep → (Nat → Nat) → (Nat → Nat) → (Nat → Int) → RunState → RunState → Prop
   | done (s : RunState) : ARun own env [] (fun _ => 0) (fun _ => 0) (fun _ => 0) s s
@@ -886,10 +889,13 @@ theorem ARun.trun (h : ARun own env tr c p d s s') : TRun own env tr c p s s' :=
 
 theorem ARun.grun (h : ARun own env tr c p d s s') : GRun own env c p s s' := h.trun.grun
 
-/-- **The trace fixes the accumulated change.** Two accounted runs with
-the same trace (and so the same own steps, with their states) have the
+/-- **The initial state and the trace fix the accumulated change.** Two
+accounted runs from the same initial state with the same trace (and so
+the same own steps, with the states before and after each) have the
 same change: each own step's is fixed by its states
-(`StepAccounted.unique`). -/
+(`StepAccounted.unique`). The trace alone does not fix it: it records
+the states after the steps, and the same trace from another initial
+state can have another change. -/
 theorem ARun.unique (h : ARun own env tr c p d s s') {c' p' : Nat → Nat} {d' : Nat → Int}
     (h' : ARun own env tr c' p' d' s s') : d = d' := by
   induction h generalizing c' p' d' with
@@ -909,8 +915,10 @@ theorem ARun.callRun (h : ARun own env tr c p d s s') :
   | own _ ha _ ih => exact .own ⟨_, _, ha⟩ ih
   | @env tr c p c' p' d' s₀ s₁ s₂ hs _ ih => exact .env ⟨c, p, s₀, s₁, hs, rfl, rfl⟩ ih
 
-/-- **End to end.** When every own step of the call writes only within
-`W` (a list without duplicates), and every other thread's step keeps,
+/-- **End to end.** For a list `W` without duplicates (with a
+duplicate, the edges from it would count twice in `ownedEdgesFrom`, and
+the run's change would not be balanced there), when every own step of
+the call writes only within `W`, and every other thread's step keeps,
 at each address of `W`, its object's body (or its absence) and its
 `stale` entries, the accumulated change of an accounted run is
 `CallOwnedBalanced` on `W` from the run's first state to its last. -/
@@ -967,7 +975,8 @@ theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
   let ⟨d, hd⟩ := ht.accounting
   ⟨tr, d, hd⟩
 
-/-- **End to end**, for a traced run: when every own step writes only
+/-- **End to end**, for a traced run: for a list `W` without duplicates
+(`hW`, as `ARun.balanced` asks), when every own step writes only
 within `W` and every other thread's step keeps the bodies and the
 `stale` entries at `W`, the accounted run's change on its trace is
 `CallOwnedBalanced` on `W` from the run's first state to its last. -/
@@ -986,7 +995,8 @@ theorem TRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
     hd.balanced hW (fun _ _ _ _ h => h.2) (fun _ _ _ _ h => h.2)⟩
 
 /-- `TRun.balanced` with the other threads' steps `Rely` steps on `W`
-(as `CallRun.balanced` asks) that keep the `stale` entries from `W`. -/
+(as `CallRun.balanced` asks) that keep the `stale` entries from `W`,
+for a list `W` without duplicates (`hW`). -/
 theorem TRun.balanced_rely {Q : Nat → Prop} {hf held : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}

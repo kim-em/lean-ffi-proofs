@@ -918,18 +918,22 @@ and its exit are on main.
     (`CountsFollow`) (`Prim.accounting`, `StepAccounted`); over a call's
     run the own steps' changes accumulate along its trace (`TRun`, the
     run with its steps labelled, the call's or another thread's), on the
-    run's own states and ledgers (`TRun.accounting`, `ARun`), the trace
-    fixing the change (`ARun.unique`; its heaps' `CallRun`,
-    `ARun.callRun`), balanced on `W` end to end when the own steps
-    write within `W` and the other threads' steps keep the bodies and
-    the `stale` entries at `W` (`TRun.balanced`, `TRun.balanced_rely`).
+    run's own states and ledgers (`TRun.accounting`, `ARun`), the
+    initial state and the trace together fixing the change
+    (`ARun.unique`; its heaps' `CallRun`, `ARun.callRun`), balanced on
+    a duplicate-free `W` end to end when the own steps write within `W`
+    and the other threads' steps keep the bodies and the `stale`
+    entries at `W` (`TRun.balanced`, `TRun.balanced_rely`).
     Non-vacuity: a drop freeing a constructor with a child, a shared
     array copy with a repeated element, a free with a `stale` edge that
     the physical-only `CallBalanced` cannot account for (no ledger it
     balances is followed by the counts), an interleaved run with
     another thread's step between two own steps, and two orders of two
-    drops of a shared constructor with the same `GRun` indices and
-    different changes, each fixed by its trace
+    drops of a shared constructor, the call's under `OwnStep`, with the
+    same `GRun` indices and different changes, each fixed by its initial
+    state and trace; the same trace from two initial states with
+    different changes; and a write set with a duplicate, on which the
+    run's change is not balanced
     (`tests/LeanObjectModelTests/RelyAccounting.lean`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
