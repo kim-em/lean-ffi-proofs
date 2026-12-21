@@ -416,8 +416,8 @@ and its exit are on main.
       and each returning or ending in a resource failure; under the
       allocator premise `AllocServes` and the termination premise it
       returns from an entry with one free gap of its bound,
-      `CodeSpec.returns`, `apply1_returns`, and with no premise where
-      the bound is 0; regressions for relocated captures, exclusive and
+      `CodeSpec.returns`, `apply1_returns`, and without the allocator
+      premise where the bound is 0; regressions for relocated captures, exclusive and
       shared copy paths, a size rejection before any allocation and two
       blocks live together), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),

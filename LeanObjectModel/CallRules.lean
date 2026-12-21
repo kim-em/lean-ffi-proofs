@@ -208,7 +208,12 @@ def ZeroPadded (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
   ∀ objs sc, o.2 = .ctor objs sc →
     ∀ x, p + Layout.ctorObjsOff + 8 * objs.length + sc.length ≤ x → x < p + o.extent → rd x = some 0
 
-/-- The largest request mimalloc grants, `PTRDIFF_MAX`. -/
+/-- The largest request mimalloc grants, `PTRDIFF_MAX`, in the
+unpadded build the model is scoped to. A build with mimalloc's padding
+(`MI_PADDING`, as debug and checked builds enable it) rejects requests
+above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
+(`_mi_malloc_generic`): there those requests are size rejections, not
+resource failures, and the model's cutoff is too high by the padding. -/
 def mallocMax : Nat := 2 ^ 63 - 1
 
 /-- No task with a tracked count is reachable from `a`: the part of a

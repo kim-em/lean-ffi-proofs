@@ -109,10 +109,13 @@ of its addresses that is one-to-one on it (sharing kept) and fixes
 every word that is not a reference (tagged scalars and null), so that
 each object of the graph is at its new address with its header (counts
 included), kind, sizes, payload and fields in order, each field
-renamed. Nothing outside the graph is related. -/
+renamed, and a reference of the graph stays a reference (neither a
+tagged scalar nor null), so no edge appears or disappears. Nothing
+outside the graph is related. -/
 def Relocated (H : LeanHeap) (args : List Nat) (H' : LeanHeap) (args' : List Nat) : Prop :=
   ∃ σ : Nat → Nat, (∀ w, IsScalar w ∨ w = 0 → σ w = w) ∧ args' = args.map σ ∧
     (∀ a b, Reachable H (· ∈ args) a → Reachable H (· ∈ args) b → σ a = σ b → a = b) ∧
+    (∀ a, Reachable H (· ∈ args) a → ¬ IsScalar a → a ≠ 0 → ¬ IsScalar (σ a) ∧ σ a ≠ 0) ∧
     ∀ a, Reachable H (· ∈ args) a → H' (σ a) = (H a).map fun o => (o.1, o.2.mapFields σ)
 
 /-- What calling a function pointer with owned argument words does: its
@@ -405,10 +408,21 @@ def CodeSpec.Legal (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : Byt
     CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
       obs.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
 
+/-- `V` has one free gap of `n` bytes, at an object address and wholly
+in the packable range, so every word-aligned block it is split into is
+at a packable address (none needed for `n = 0`). -/
+def AllocView.Room (V : AllocView) (n : Nat) : Prop :=
+  n = 0 ∨ ∃ p, Packable p ∧ p + n ≤ 2 ^ 48 ∧ V.FreshBlock .anyRoom n p
+
 /-- `spec` on `args` from `V` and `rd` has an execution, and every one of
 its executions returns or ends in a resource failure (`outOfMemory`: a
 request the allocator refused for lack of storage, decision 45 C), not
-in a size rejection, an internal failure or a panic.
+in a size rejection, an internal failure or a panic; and, from an entry
+with room for its bound, some execution returns, so a spec whose only
+executions fail for lack of storage is not progress where its bound
+fits. A binding that promises a return asks for an entry with room for
+the bound (`CallableOn`), so inflating the bound past any room does not
+help it.
 
 This is the one place question 3 is decided. A resource failure may
 happen in any state (mimalloc may refuse a request with room in the
@@ -426,21 +440,29 @@ can reach one needs a domain (`Pre`, `LeanRepr.Dom`) that excludes
 those arguments. -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
   (∃ obs out, spec.Exec args V rd obs out) ∧
-    ∀ obs, spec.Exec args V rd obs .abort → ∃ n, obs.ending = some (.outOfMemory n)
+    (∀ obs, spec.Exec args V rd obs .abort → ∃ n, obs.ending = some (.outOfMemory n)) ∧
+    (V.Room (spec.bound args V.heap) → ∃ obs r V' rd', spec.Exec args V rd obs (.ok (r, V', rd')))
 
-/-- `V` has one free gap of `n` bytes at a packable object address
-(none needed for `n = 0`). -/
-def AllocView.Room (V : AllocView) (n : Nat) : Prop :=
-  n = 0 ∨ ∃ p, Packable p ∧ V.FreshBlock .anyRoom n p
+/-- What the allocator answers a call's requests, fixed before the call
+runs: `grants prior n` says it grants a request of `n` bytes after
+granting the requests `prior`, in order. -/
+abbrev AllocResponse := List Nat → Nat → Prop
 
-/-- **The allocator premise** (decision 45, docs/TRUST.md): an execution
-observed as `obs` from the state `s` of the view `V`, where `V` has one
-free gap of `B` bytes and the execution asks for at most `B` bytes in
-all, does not end in a resource failure. mimalloc does not promise
-this (its pages and segments are not a single gap); it is the premise
-under which a return is claimed. -/
-def AllocServes (V : AllocView) (s : CallState) (B : Nat) (obs : CallObs) : Prop :=
-  V.Room B → obs.demand s ≤ B → ∀ n, obs.ending ≠ some (.outOfMemory n)
+/-- **The allocator premise** (decision 45, docs/TRUST.md), on the
+allocator's answers from an entry view `V`, before the call runs:
+where `V` has one free gap of `B` bytes, it grants every request that,
+with the call's earlier ones, totals at most `B` bytes (each rounded to
+a word). mimalloc does not promise this (its pages and segments are not
+one gap); it is the premise under which a return is claimed. -/
+def AllocServes (V : AllocView) (B : Nat) (grants : AllocResponse) : Prop :=
+  V.Room B → ∀ prior n, ((prior ++ [n]).map align8).sum ≤ B → grants prior n
+
+/-- The observation `obs` from `s` follows the allocator's answers: its
+resource failure, if any, is a request the allocator refuses after the
+blocks the execution was granted (part of the adapter's projection
+obligation). -/
+def CallObs.Follows (obs : CallObs) (s : CallState) (grants : AllocResponse) : Prop :=
+  ∀ n, obs.ending = some (.outOfMemory n) → ¬ grants ((s.grants obs.states).map (·.2)) n
 
 /-- An outcome of a legal spec has a legal observation: its execution's. -/
 theorem CodeSpec.Legal.callPost {spec : CodeSpec} {args : List Nat} {V : AllocView}
@@ -451,6 +473,11 @@ theorem CodeSpec.Legal.callPost {spec : CodeSpec} {args : List Nat} {V : AllocVi
 
 /-- A resource failure's request is part of the demand, at least a
 word. -/
+theorem CallObs.demand_oom {obs : CallObs} {s : CallState} {n : Nat}
+    (h : obs.ending = some (.outOfMemory n)) :
+    obs.demand s = ((((s.grants obs.states).map (·.2)) ++ [n]).map align8).sum := by
+  simp only [CallObs.demand, CallObs.requests, h, Option.map_some, Option.getD_some, CallEnd.request]
+
 theorem CallObs.oom_le_demand {obs : CallObs} {s : CallState} {n : Nat}
     (h : obs.ending = some (.outOfMemory n)) (hn : 0 < n) : 8 ≤ obs.demand s := by
   simp only [CallObs.demand, CallObs.requests, h, Option.map_some, Option.getD_some,
@@ -460,36 +487,47 @@ theorem CallObs.oom_le_demand {obs : CallObs} {s : CallState} {n : Nat}
 
 /-- **The return guarantee** (decision 45): an execution of a legal spec
 with progress, from an entry with one free gap of the spec's bound,
-returns, under the allocator premise for that execution (`AllocServes`).
-Its observation is then a legal run to the return. The execution is
-the code's actual one under the adapter's projection obligation, and
-exists under the termination premise (docs/TRUST.md). -/
+returns, where the allocator's answers, fixed before the call, serve
+the bound (`AllocServes`, the allocator premise) and the execution
+follows them (`CallObs.Follows`). Its observation is then a legal run
+to the return. The execution is the code's actual one under the
+adapter's projection obligation, and exists under the termination
+premise (docs/TRUST.md). -/
 theorem CodeSpec.returns {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
-    {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} (hL : spec.Legal args V rd)
-    (hP : spec.Progress args V rd) (hx : spec.Exec args V rd obs out)
-    (hA : AllocServes V (CallState.entry args V rd) (spec.bound args V.heap) obs)
+    {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} {grants : AllocResponse}
+    (hL : spec.Legal args V rd) (hP : spec.Progress args V rd) (hx : spec.Exec args V rd obs out)
+    (hA : AllocServes V (spec.bound args V.heap) grants)
+    (hF : obs.Follows (CallState.entry args V rd) grants)
     (hroom : V.Room (spec.bound args V.heap)) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost .anyRoom spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
   match out, hx with
   | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL obs _ hx).1⟩
   | .abort, hx =>
-    obtain ⟨n, hn⟩ := hP.2 obs hx
-    exact absurd hn (hA hroom (hL obs _ hx).2 n)
+    obtain ⟨n, hn⟩ := hP.2.1 obs hx
+    have hd := (hL obs _ hx).2
+    rw [CallObs.demand_oom hn] at hd
+    exact absurd (hA hroom _ n hd) (hF n hn)
 
 /-- A legal spec with progress whose bound is 0 at an entry returns
-there, with no premise on the allocator or on room: none of its
-executions asks for storage, and an abort would be a failed request. -/
+there, with no premise on the allocator or on room (the execution
+itself is still the code's under the projection and termination
+premises): none of its executions asks for storage, and an abort would
+be a failed request. -/
 theorem CodeSpec.returns_of_bound_zero {spec : CodeSpec} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hL : spec.Legal args V rd) (hP : spec.Progress args V rd) (hx : spec.Exec args V rd obs out)
     (h0 : spec.bound args V.heap = 0) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost .anyRoom spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
-  refine CodeSpec.returns hL hP hx (fun _ hd n hn => ?_) (.inl h0)
-  have hpos := ((hL obs out hx).1.requests_ok.2 n hn).1
-  have := CallObs.oom_le_demand (s := CallState.entry args V rd) hn hpos
-  omega
+  match out, hx with
+  | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL obs _ hx).1⟩
+  | .abort, hx =>
+    obtain ⟨n, hn⟩ := hP.2.1 obs hx
+    have hpos := ((hL obs _ hx).1.requests_ok.2 n hn).1
+    have := CallObs.oom_le_demand (s := CallState.entry args V rd) hn hpos
+    have := (hL obs _ hx).2
+    omega
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain: from every entry state of
@@ -572,8 +610,10 @@ def IsFun {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHe
 argument in its declared domain `D` (decision 46 d): for each such `x`
 in the representation's domain, some entry state of the saturated call
 (`EntryOK`, from some caller's frame) has what the captures reach with
-the shapes it has in `H`, 64-bit words, and an argument word
-representing `x`. The capture invariant of an `IsFun`, local to the
+the shapes it has in `H`, 64-bit words, an argument word representing
+`x`, and one free gap of the code's resource bound (decision 45: so
+the bound is one that fits, and the code's progress gives a returning
+execution there). The capture invariant of an `IsFun`, local to the
 captures, then holds there, so `Accepts1` constrains the code at it
 (`IsFun.accepts_of_callable`): where the captures leave no room for an
 argument, or the type has no value in `D`, this fails or is empty, and
@@ -584,7 +624,7 @@ def CallableOn {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat
     ∀ x, LeanRepr.Dom x → D x → ∃ (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
       (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧
       (∀ c ∈ fixed ++ [aw], c < addrSpace) ∧ LeanRepr.boxed V.heap x aw ∧
-      EntryOK F spec.globals (fixed ++ [aw]) V rd
+      EntryOK F spec.globals (fixed ++ [aw]) V rd ∧ V.Room (spec.bound (fixed ++ [aw]) V.heap)
 
 /-- The representation of function values under the code specs `S`, as
 an instance a user installs locally. -/
@@ -663,7 +703,8 @@ def CallableOn2 {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : 
       ∃ (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
       (∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H V.heap a) ∧
       (∀ c ∈ fixed ++ [aw, bw], c < addrSpace) ∧ LeanRepr.boxed V.heap x aw ∧
-      LeanRepr.boxed V.heap y bw ∧ EntryOK F spec.globals (fixed ++ [aw, bw]) V rd
+      LeanRepr.boxed V.heap y bw ∧ EntryOK F spec.globals (fixed ++ [aw, bw]) V rd ∧
+      V.Room (spec.bound (fixed ++ [aw, bw]) V.heap)
 
 /-! ## Facts -/
 
@@ -799,16 +840,30 @@ theorem IsFun.accepts_of_callable {α β : Type} [LeanRepr α] [LeanRepr β] {S 
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (aw : Nat) (V : AllocView)
       (rd : ByteReader), H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧ S fn = some spec ∧
       LeanRepr.boxed V.heap x aw ∧ spec.Pre (fixed ++ [aw]) V rd ∧ spec.Legal (fixed ++ [aw]) V rd ∧
-        spec.Progress (fixed ++ [aw]) V rd := by
+        spec.Progress (fixed ++ [aw]) V rd ∧ V.Room (spec.bound (fixed ++ [aw]) V.heap) := by
   obtain ⟨-, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, hacc, -, -⟩ := hf
   obtain ⟨hdr', fn', fixed', spec', ho', hs', hent⟩ := hc
   rw [ho] at ho'
   simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
   obtain ⟨rfl, rfl, -, rfl⟩ := ho'
   rw [hs] at hs'; cases hs'
-  obtain ⟨aw, V, rd, F, hsh, hw, hax, hentry⟩ := hent x hx hD
-  exact ⟨hdr, fn, fixed, spec, aw, V, rd, ho, hs, hax,
-    hacc.2 x aw V rd F hx hax hw (hloc _ _ hsh hcap) hentry⟩
+  obtain ⟨aw, V, rd, F, hsh, hw, hax, hentry, hroom⟩ := hent x hx hD
+  obtain ⟨h1, h2, h3⟩ := hacc.2 x aw V rd F hx hax hw (hloc _ _ hsh hcap) hentry
+  exact ⟨hdr, fn, fixed, spec, aw, V, rd, ho, hs, hax, h1, h2, h3, hroom⟩
+
+/-- So at a binding, the code has a returning execution on every
+argument it promises to call it on: `CallableOn` gives an entry with
+room for the bound, where `Progress` gives one. -/
+theorem IsFun.returns_of_callable {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {H : LeanHeap} {w : Nat} {g : α → β} {D : α → Prop} (hf : IsFun S H w g) (hc : CallableOn S H w D)
+    {x : α} (hx : LeanRepr.Dom x) (hD : D x) :
+    ∃ (fixed : List Nat) (spec : CodeSpec) (aw : Nat) (V : AllocView) (rd : ByteReader) (obs : CallObs)
+      (r : Nat) (V' : AllocView) (rd' : ByteReader), LeanRepr.boxed V.heap x aw ∧
+      spec.Exec (fixed ++ [aw]) V rd obs (.ok (r, V', rd')) ∧
+      CallPost .anyRoom spec.globals spec.policy (fixed ++ [aw]) V rd obs (.ok (r, V', rd')) := by
+  obtain ⟨-, -, fixed, spec, aw, V, rd, -, -, hax, -, hL, hP, hroom⟩ := hf.accepts_of_callable hc hx hD
+  obtain ⟨obs, r, V', rd', hx'⟩ := hP.2.2 hroom
+  exact ⟨fixed, spec, aw, V, rd, obs, r, V', rd', hax, hx', (hL obs _ hx').1⟩
 
 /-- `IsFun.accepts_of_callable` for two arguments. -/
 theorem IsFun2.accepts_of_callable {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
@@ -818,16 +873,17 @@ theorem IsFun2.accepts_of_callable {α β γ : Type} [LeanRepr α] [LeanRepr β]
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat) (spec : CodeSpec) (aw bw : Nat) (V : AllocView)
       (rd : ByteReader), H w = some (hdr, .closure fn (fixed.length + 2) fixed) ∧ S fn = some spec ∧
       LeanRepr.boxed V.heap x aw ∧ LeanRepr.boxed V.heap y bw ∧ spec.Pre (fixed ++ [aw, bw]) V rd ∧
-        spec.Legal (fixed ++ [aw, bw]) V rd ∧ spec.Progress (fixed ++ [aw, bw]) V rd := by
+        spec.Legal (fixed ++ [aw, bw]) V rd ∧ spec.Progress (fixed ++ [aw, bw]) V rd ∧
+        V.Room (spec.bound (fixed ++ [aw, bw]) V.heap) := by
   obtain ⟨-, hdr, fn, fixed, spec, Cap, ho, -, hs, -, hloc, hcap, hacc, -, -⟩ := hf
   obtain ⟨hdr', fn', fixed', spec', ho', hs', hent⟩ := hc
   rw [ho] at ho'
   simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
   obtain ⟨rfl, rfl, -, rfl⟩ := ho'
   rw [hs] at hs'; cases hs'
-  obtain ⟨aw, bw, V, rd, F, hsh, hw, hax, hby, hentry⟩ := hent x y hx hy hD
-  exact ⟨hdr, fn, fixed, spec, aw, bw, V, rd, ho, hs, hax, hby,
-    hacc.2 x y aw bw V rd F hx hy hax hby hw (hloc _ _ hsh hcap) hentry⟩
+  obtain ⟨aw, bw, V, rd, F, hsh, hw, hax, hby, hentry, hroom⟩ := hent x y hx hy hD
+  obtain ⟨h1, h2, h3⟩ := hacc.2 x y aw bw V rd F hx hy hax hby hw (hloc _ _ hsh hcap) hentry
+  exact ⟨hdr, fn, fixed, spec, aw, bw, V, rd, ho, hs, hax, hby, h1, h2, h3, hroom⟩
 
 /-- What is reachable from roots other than `f` avoids `f` when no object
 refers to `f`. -/
@@ -1225,7 +1281,8 @@ theorem apply1_returns {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs
     (ha' : a < addrSpace) (hentry : EntryOK F G [f, a] V rd)
     (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
     (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs out)
-    (hA : AllocServes V₁ (CallState.entry (fixed ++ [a]) V₁ rd₁) (spec.bound (fixed ++ [a]) V₁.heap) obs)
+    {grants : AllocResponse} (hA : AllocServes V₁ (spec.bound (fixed ++ [a]) V₁.heap) grants)
+    (hF : obs.Follows (CallState.entry (fixed ++ [a]) V₁ rd₁) grants)
     (hroom : V₁.Room (spec.bound (fixed ++ [a]) V₁.heap)) :
     ∃ r V' rd', out = .ok (r, V', rd') ∧
       CallPost .anyRoom spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
@@ -1248,7 +1305,7 @@ theorem apply1_returns {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs
     · exact hacc.1 w hw
     · simp only [List.mem_singleton] at hw; subst hw; exact ha'
   obtain ⟨-, hL, hP⟩ := hacc.2 x a V₁ rd₁ F hx hax₁ hw hcap₁ hE₁.no_globals
-  obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns hL hP hexec hA hroom
+  obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns hL hP hexec hA hF hroom
   exact ⟨r, V', rd', rfl, hcp, hc x a V₁ rd₁ r V' rd' hx hax₁ hcap₁ ⟨obs, hexec⟩⟩
 
 /-- `apply1_callPost_of` for an argument whose representation is local. -/
