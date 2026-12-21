@@ -1279,8 +1279,7 @@ and its exit are on main.
   (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent
   objects under the `m_rc` premise, and the theorems about calls made
   from several threads, do.
-- **Open PRs changing trusted definitions:** #78 (the runtime's RC
-  primitives as Rely steps).
+- **Open PRs changing trusted definitions:** none.
 
 ## Coordination
 
