@@ -1035,8 +1035,10 @@ and its exit are on main.
     other entry, stay. The erasure is a projection sound at every state
     of the call's window under the interference assumption for
     big-number calls (`BigTempQuiet`: the argument stays frozen through
-    the temporaries' checks, the temporaries stay private; not a
-    consequence of `Discipline`, stated in docs/TRUST.md): `GlobalInv`
+    the temporaries' checks, the temporaries stay private and their
+    checks skipped; stated in docs/TRUST.md; its first clause is proved
+    in `RelySteps.lean`'s whole-primitive model for a protected
+    argument, `GRun.frozen`, and needed in the atomic one): `GlobalInv`
     holds with the temporaries exactly when it holds without them, and
     so do `Headroom`, every `DropLedgerOK`, `StaleOnly` of every other
     object, the discipline's partition of the references and its
@@ -1113,9 +1115,10 @@ and its exit are on main.
       `GRun.valueAt` tied to the run's bytes (it is the reading
       thread's, given with `SafelyPublished`); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s); `BigTempQuiet` (a big-number argument frozen at
-      the call's entry stays frozen, its temporaries private, through
-      the call) derived from the interference rules rather than assumed;
+      `RelyRC.lean`'s); `BigTempQuiet` derived from the interference
+      rules rather than assumed in the atomic model (its first clause is
+      proved for whole primitives, `GRun.frozen`), with the attribution
+      of the skips to the call's own checks;
       and the projection at a state where a big-number call has stored a
       temporary in an object of its own;
     - task completion among other threads: a pending task's null

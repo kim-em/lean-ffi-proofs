@@ -43,8 +43,8 @@ RC-step model's states, at every state of the call's window:
   (their held references and their entries) exactly when they balance
   without them, for an argument that is an object outside the deletion
   worklist.
-- The guards that decide which steps may run next are unaffected, for
-  an argument at a frozen count: `Headroom` (`Headroom.tempProject`:
+- These predicates on the next steps are unaffected, for an argument
+  at a frozen count: `Headroom` (`Headroom.tempProject`:
   the open `skippedInc` makes the argument `Undercounts`, which the bound
   consults only above `LEAN_RC_STICKY`), `DropLedgerOK`
   (`DropLedgerOK.tempProject`: a frozen count has no logical count, so
@@ -60,12 +60,23 @@ RC-step model's states, at every state of the call's window:
   clause and what the other threads reach (`Accessible`) are unaffected
   too.
 
-The assumption is not a consequence of the ownership discipline
-(`RelySteps.lean`'s `Discipline` and `OtherStep`): those keep the
-temporaries private (no other thread consumes the call's references),
-but they let another thread commit a drop it checked earlier, which
-moves a frozen count from `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1`, into
-the sticky-drop band (`RCEnvStep.commitDec`, within the headroom bound).
+The projection is of the named predicates, not of every condition a
+step may test: what the call itself reaches (`CallAccessible`, which
+`OwnStep` tests) can lose the argument when the open temporary is its
+only root, which is harmless at call granularity, where the call's own
+steps are the contract's.
+
+In `RelySteps.lean`'s interference model, whose steps are whole
+primitives, the assumption's first clause follows for an argument the
+caller protects: from a state of the ownership discipline, every
+`OwnStep` and `OtherStep` moves a multi-threaded count of `Q` only by
+`MtMove`, which keeps a frozen count frozen (`GRun.frozen`), and
+`OtherStep` consumes none of the call's references. It is needed in the
+atomic model below whole primitives (`RelyRC.lean`'s `RCEnvStep`, under
+the relaxed `m_rc` premise), where another thread commits a drop it
+checked before the count froze, which moves it from `LEAN_RC_STICKY` to
+`LEAN_RC_STICKY + 1`, into the sticky-drop band (`RCEnvStep.commitDec`,
+within the headroom bound).
 There a later temporary increment writes while its drop still skips, so
 the call no longer leaves the count as it was; and above the frozen band
 an open `skippedInc` makes `Headroom` bound the pending drops
@@ -110,7 +121,12 @@ a `TempWord`, so never more drops than increments):
   other thread's committed drop moves it into the sticky-drop band;
 - the temporaries are private: the ones open are among the call's own
   references (`mine`), which no other thread consumes, and the ledger
-  holds the skips they recorded (`tempSkips`), with the others.
+  holds the skips they recorded (`tempSkips`), with the others. That
+  each of the call's temporary checks found the count frozen and skipped
+  (under the relaxed `m_rc` premise a check could read a count from
+  before it froze, and write), so that these entries are the call's own
+  steps' and not another thread's alike ones, is part of the assumption:
+  the predicate on states cannot check it.
 The states are those at which the call holds its open temporaries
 itself; one at which it has stored one in an object of its own (a
 private pair, say, built and dropped within the call) is outside it.
@@ -463,5 +479,95 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
       constructor <;> intro h <;> omega
     exact ⟨fun h => h.congr_stale hst fun r hr => (hroots r).mp hr,
       fun h => h.congr_stale (fun y x => (hst y x).symm) fun r hr => (hroots r).mpr hr⟩
+
+/-! ## The frozen count under the ownership discipline
+
+In the interference model of `RelySteps.lean`, where the call's own
+steps (`OwnStep`) and the other threads' (`OtherStep`) are whole
+primitives, a frozen count of a protected object stays frozen: every
+step moves a multi-threaded count of `Q` only by `MtMove`, which never
+raises a count at or below `LEAN_RC_STICKY_DROP` and keeps it above
+`LEAN_RC_STUCK_ST` unless unchanged. So `BigTempQuiet`'s first clause
+follows there, for an argument the caller protects (`GRun.frozen`); it
+is needed for the atomic interleaving below whole primitives, where a
+drop checked before the count froze commits after
+(`RelyRC.lean`'s `RCEnvStep.commitDec`). -/
+
+section Discipline
+
+variable {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat}
+
+/-- A count move keeps a frozen count frozen. -/
+theorem MtMove.frozen {rc rc' : Int} (hm : MtMove rc rc') (h : rcKind rc = .mtFrozen) :
+    rcKind rc' = .mtFrozen := by
+  obtain ⟨hl, hh⟩ := rcKind_frozen_iff.mp h
+  have h0 : Layout.rcSticky < 0 := by decide
+  have hsd : Layout.rcSticky ≤ Layout.rcStickyDrop := by decide
+  obtain ⟨-, e, hle⟩ := hm (by omega)
+  have := hle (by omega)
+  refine rcKind_frozen_iff.mpr ⟨?_, by omega⟩
+  rcases e with rfl | e
+  · exact hl
+  · exact e
+
+/-- **Another thread's step keeps a frozen protected object frozen.** -/
+theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
+    (hfz : rcKind o.1.rc = .mtFrozen) :
+    ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
+  have hd' := (h.discipline hd).2.1
+  obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
+  refine ⟨o', ho', ?_⟩
+  have hneg : o.1.rc < 0 := by
+    have := (rcKind_frozen_iff.mp hfz).2
+    have : Layout.rcSticky < 0 := by decide
+    omega
+  have hsame : s'.g.V.heap a = s.g.V.heap a → rcKind o'.1.rc = .mtFrozen := fun e => by
+    rw [e, ho] at ho'; cases ho'; exact hfz
+  obtain ⟨he, -⟩ := h
+  cases he with
+  | prim hp =>
+    obtain ⟨fresh, hmv⟩ := hp.1.rcMove
+    exact (hmv.2.2 a o o' ho ho').2.frozen hfz
+  | mark hm' _ _ hQ => exact hsame (hm'.heap_eq fun hM => hQ a hM hq)
+  | assumed _ hx _ _ _ _ _ _ _ _ _ _ _ _ =>
+    refine hsame (Classical.byContradiction fun hne => ?_)
+    rcases hx a hne with h0 | ⟨⟨o₁, ho₁, hrc⟩, -⟩
+    · rw [ho] at h0; cases h0
+    · rw [ho] at ho₁; cases ho₁; omega
+  | @write _ _ _ _ x _ _ _ _ _ hQx _ hV _ _ _ _ _ _ _ _ =>
+    refine hsame ?_
+    rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQx
+
+/-- **The call's own step keeps a frozen protected object frozen.** -/
+theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
+    (hfz : rcKind o.1.rc = .mtFrozen) :
+    ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
+  have hd' := (h.discipline hd).2.1
+  obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
+  obtain ⟨fresh, hmv⟩ := h.1.1.rcMove
+  exact ⟨o', ho', (hmv.2.2 a o o' ho ho').2.frozen hfz⟩
+
+/-- **Along a run of the call among other threads, from a state of the
+ownership discipline, a frozen protected object stays frozen**, outside
+the deletion worklist: `BigTempQuiet`'s first clause, at the
+granularity of whole primitives. -/
+theorem GRun.frozen {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => OwnStep A Q hf c p s s') (fun c p s s' => OtherStep A Q hf c p s s')
+      c p s s')
+    (hd : Discipline Q hf s) {a : Nat} (hq : Q a) {o : Obj} (ho : s.g.V.heap a = some o)
+    (hfz : rcKind o.1.rc = .mtFrozen) :
+    (∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen) ∧ a ∉ s'.g.D := by
+  induction h generalizing o with
+  | done => exact ⟨⟨o, ho, hfz⟩, hd.notDeleting a hq⟩
+  | own hs _ ih =>
+    obtain ⟨o₁, ho₁, hf₁⟩ := hs.frozen hd hq ho hfz
+    exact ih (hs.discipline hd).2.1 ho₁ hf₁
+  | env hs _ ih =>
+    obtain ⟨o₁, ho₁, hf₁⟩ := hs.frozen hd hq ho hfz
+    exact ih (hs.discipline hd).2.1 ho₁ hf₁
+
+end Discipline
 
 end LeanObjectModel
