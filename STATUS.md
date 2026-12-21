@@ -324,15 +324,21 @@ and its exit are on main.
       state the runtime calls it from (`OverCall`) and a caller-supplied
       domain for what follows its return; and `ApplyErasedPre`, a tagged
       scalar standing for an erased function, applied to tagged scalars.
-      `IsFun` (tagged-scalar captures) and `apply1_correct` cover one
-      argument applied to a closure missing exactly one. The closure must
-      be single-threaded with a positive count and not among its own
-      fixed arguments, and the argument's footprint must avoid it. For a
-      multi-threaded closure, `apply1_of_release` needs the argument to
-      survive the release;
-    - other arities, for tagged-scalar captures and tagged-scalar
-      arguments (`ScalarArg`, `ClosureArity.lean`):
-      - `apply1_scalar`: `apply1_correct` without the count conditions;
+      `IsFun` and `apply1_correct` cover one argument applied to a
+      closure missing exactly one. Its captures may be heap objects:
+      `IsFun` names a capture invariant, local to the shapes of what the
+      captures reach (`CapturesLocal`, ported from #38), that holds now
+      and that the code's spec assumes; a single-threaded release keeps
+      it (`ReleaseClosure.capture`). The closure must be single-threaded
+      with a positive count and, when exclusive, unreferenced
+      (`OwnsRef.noRefsTo` gives this from sound counts), and the
+      argument's footprint must avoid it. For a multi-threaded closure,
+      `apply1_of_release` needs the argument and what the captures reach
+      to survive the release;
+    - other arities, for tagged-scalar arguments (`ScalarArg`,
+      `ClosureArity.lean`), captures of any kind, and single-threaded
+      closures (when exclusive, unreferenced):
+      - `apply1_scalar`: `apply1_correct` for a tagged-scalar argument;
       - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
         `apply1_erased` applies a closure to one; `Apply.scalar` and
         `applyErased_satisfiable` cover the erased function;
@@ -340,9 +346,9 @@ and its exit are on main.
         old fixed arguments, then the new ones), and
         `applyUnder_correct`: a single-threaded closure representing
         `g : α → β → γ` (`IsFun2`, missing two arguments) applied to `x`
-        returns a closure representing `g x` (`IsFun`). For a
-        multi-threaded closure, `applyUnder_of_live` needs the new
-        closure to survive the release;
+        returns a closure representing `g x` (`IsFun`, the same capture
+        invariant), when what the captures reach is live and well-formed
+        (as in a consistent heap);
       - `apply2_correct`, `IsFun2`'s saturated application;
       - over-application, compositionally (`Apply.over`,
         `Apply.over_one`, `apply_over1`): the code is called within its
@@ -352,13 +358,16 @@ and its exit are on main.
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
         `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`): a successful
-        result represents `g x y`. The first call's code is assumed only
-        to compute (`Computes1`); the returned closure is an `IsFun`, with
-        `Accepts1`. Neither callee assumption excludes that a shared
-        closure's drop after the call frees the closure the code
-        returned, so it does not show that a shared call succeeds (no
-        progress statement is made for any arity); a successful one
-        shows that the returned closure survived;
+        result represents `g x y` where the shared closure's drop after
+        the call left alive what the returned closure reaches, and the
+        returned closure is single-threaded and, when exclusive,
+        unreferenced at its application. The first call's code is
+        assumed only to compute (`Computes1`); the returned closure is an
+        `IsFun`, with `Accepts1`. Neither callee assumption gives those
+        two conditions (the code has no effect contract here), nor
+        excludes that a shared closure's drop after the call frees the
+        closure the code returned, so it does not show that a shared
+        call succeeds (no progress statement is made for any arity);
       - contract fixtures: 44 applications with tagged-scalar captures
         and arguments (a single capture and the first argument
         `lean_box(0)`), in one step or
@@ -392,15 +401,15 @@ and its exit are on main.
       (`CodeSpec.Legal`, `CodeSpec.Progress`: a return, or out of memory
       where no block is free), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
-      superseding #60's stopgap; `apply1_callPost` gives the rules'
+      superseding #60's stopgap, and so is a closure capturing a heap
+      string (`fun () => s`); `apply1_callPost` gives the rules'
       outcome at an application, from an entry state (`EntryOK`) after
       the release, which `ApplyPre` does not yet supply, and in the
       geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code
-      calls, first-use initialization of a global (`lean_obj_once`), and
-      closures capturing heap objects (#38); no fixture runs compiled
-      closures against the rules (stage 3);
+      calls and first-use initialization of a global (`lean_obj_once`);
+      no fixture runs compiled closures against the rules (stage 3);
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -655,8 +664,10 @@ and its exit are on main.
       premise, which stage 3's fixtures are to check; the
       over-application theorems still take `ComputesAt` (more general)
       and do not use the effect contract;
-    - closures capturing heap objects as function values (#38, which
-      conflicts with main and needs a rebase onto the split);
+    - the entry state after a closure's release (`EntryOK`, with the
+      capture invariant) is not derived from `ApplyPre`: a caller of
+      `apply1_callPost` supplies it; the reference counts through the
+      release (#38's `ReleaseClosure.rcBalanced`) are not ported;
     - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
       the inline worklist, and `lean_mark_mt` outside its count domain
       (the sticky resets), stay deferred (PLAN.md, *Open for the
@@ -668,9 +679,9 @@ and its exit are on main.
     - the thunk contract is on main for forced thunks, as PLAN.md's
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
-    - the closure contracts are partial: captures of heap objects (#38),
-      and the other arities only for tagged-scalar captures and
-      arguments;
+    - the closure contracts are partial: the other arities only for
+      tagged-scalar arguments and single-threaded closures, and the
+      entry state after a release not derived from `ApplyPre`;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.

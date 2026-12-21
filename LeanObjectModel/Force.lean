@@ -184,12 +184,6 @@ theorem Footprint.not_isScalar {H : LeanHeap} {w a : Nat} (h : Footprint H w a) 
   | root h => exact h.1 ▸ h.2
   | edge _ _ _ ih => exact ih
 
-/-- `IsFun` reads only the closure's object. -/
-theorem IsFun.congr {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs} {H H' : LeanHeap}
-    {w : Nat} {g : α → β} (he : H' w = H w) (h : IsFun S H w g) : IsFun S H' w g := by
-  obtain ⟨hp, hdr, fn, fixed, spec, ho, rest⟩ := h
-  exact ⟨hp, hdr, fn, fixed, spec, he.trans ho, rest⟩
-
 theorem AllocView.setThunk_heap_self (V : AllocView) (t : Nat) (hdr : ObjHdr) (size v c : Nat) :
     (V.setThunk t hdr size v c).heap t = some (hdr, .sealed .thunk size [v, c]) := by
   simp [AllocView.setThunk, LeanHeap.set]
@@ -223,23 +217,25 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
   obtain ⟨hp, hdr, size, c, hth, htag, hf, hpos⟩ := ht
   obtain ⟨hdr', size', c', hth', -, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, -, -⟩ := h
   rw [hth] at hth'; cases hth'
-  obtain ⟨hdrp, sizep, cp, hthp, -, -, -, -, hpre⟩ := hpre
+  obtain ⟨hdrp, sizep, cp, hthp, -, -, -, hpre', hpre⟩ := hpre
   rw [hth] at hthp; cases hthp
   obtain ⟨hr0, hdr₃, ht3, htag3, -, -⟩ := (hpre rd₁ hw1 hz1).2 r V₂ rd₂ happ
   rw [ht2] at ht3; cases ht3
   have hct : c ≠ t := by
     intro e; subst e
-    obtain ⟨-, hdrc, fn, fixed, spec, hc, -⟩ := hf
+    obtain ⟨-, hdrc, fn, fixed, spec, Cap, hc, -⟩ := hf
     rw [hth] at hc; cases hc
   have hc0 := AllocView.setThunk_heap_ne V hdr size 0 0 hct
+  have hf' : IsFun S (V.setThunk t hdr size 0 0).heap c g :=
+    IsFun.frame (fun a ha => by
+      have hat : a ≠ t := hpre' a (Reachable.mono_roots (fun x hx => hx.1) ha)
+      simp [SameShape, AllocView.setThunk_heap_ne V hdr size 0 0 hat]) hf
   have hx : LeanRepr.boxed V₂.heap (g ()) r := by
-    refine apply1_correct (α := Unit) (IsFun.congr hc0 hf) trivial rfl (fun hc fn ar fixed ho => ?_)
+    refine apply1_correct (α := Unit) hf' trivial rfl (fun hc fn ar fixed ho => ?_)
       (fun a ha => absurd (box_isScalar 0) ha.not_isScalar) happ
-    rw [hc0] at ho
-    refine ⟨hpos hc fn ar fixed ho, fun hm => ?_⟩
-    obtain ⟨-, hdrc, fn', fixed', spec, hc', -, hsc, -⟩ := id hf
-    rw [ho] at hc'; cases hc'
-    exact hf.not_isScalar (hsc c hm)
+    have ho' := ho
+    rw [hc0] at ho'
+    exact ⟨hpos hc fn ar fixed ho', fun h1 => (hpre rd₁ hw1 hz1).1.2.1.noRefsTo ho h1⟩
   refine ⟨V₂, hdr₂, size, rfl, ht2, hx, fun hfp => ?_⟩
   have hx' := AllocView.setThunk_boxed (hdr := hdr₂) (size := size) (v := r) (c := 0) hfp hx
   exact ⟨hx', hp, hdr₂, size, r, 0, AllocView.setThunk_heap_self _ _ _ _ _ _, htag3.trans htag,
