@@ -851,14 +851,14 @@ example {R Q : Nat → Prop} {s : CallState} : CallReads R Q [] s := fun _ h => 
 /-- The copying code of the closure tests is legal at every entry whose
 bytes lay out what it reads: its legality asks nothing of the entry. -/
 theorem copySpecs_legalLaid : CodeSpecs.LegalLaid (.anyRoom A) (fun _ => some copySpec) :=
-  fun _ _ h _ _ _ _ _ _ _ => by cases h; exact legalSpec_legal
+  fun _ _ h _ _ _ _ _ _ _ _ => by cases h; exact legalSpec_legal
 
 /-- And so at every sequential entry (`CodeSpecs.LegalLaid.legal`). -/
 example : CodeSpecs.Legal (.anyRoom A) (fun _ => some copySpec) := copySpecs_legalLaid.legal
 
 /-- The identity closure's table, likewise. -/
 theorem idSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E idSpecs := by
-  intro fn spec h args V rd hw _ _ _ obs out hx
+  intro fn spec h args V rd hw _ _ _ _ obs out hx
   unfold idSpecs at h
   split at h
   · cases h
@@ -1166,7 +1166,7 @@ example (E : RuntimeEnv A) : ∃ V' rd' K₂,
 /-- The const closure's table is legal under every environment: its
 code returns its fixed argument. -/
 theorem constSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E constSpecs := by
-  intro fn spec h args V rd hw _ _ _ obs out hx
+  intro fn spec h args V rd hw _ _ _ _ obs out hx
   unfold constSpecs at h
   split at h
   · cases h

@@ -1308,7 +1308,11 @@ and its exit are on main.
       caller keeps (a global `StepFrame` over the reach of the roots
       `R`: shapes, the bytes past `m_rc`, blocks), so that the caller's
       kept values are unchanged across a global call, as
-      `CallPost.keeps_repr` states them for the sequential forms;
+      `CallPost.keeps_repr` states them for the sequential forms (across
+      the forcing of a thunk the frame must exempt the thunk itself,
+      whose closure slot is cleared, closure freed and value slot
+      written, and what only its closure reaches: the frame is across
+      the nested application);
     - for the global invariant: using the global forms of a call's run,
       application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
       with `Rely` beyond `RelyRC.lean`'s read-only calls needs a

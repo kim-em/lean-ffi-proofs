@@ -655,7 +655,11 @@ what it reads** (trusted, docs/TRUST.md): from any entry state on 64-bit
 argument words at which the spec's precondition holds, at which
 everything the call reads from its arguments and declared globals is an
 object (no dangling reference on the read graph; the unread heap need
-not be closed), and whose bytes encode every object the call reads, at
+not be closed), at which no object at count 1 is held by more than one
+of its arguments (the local ownership bound a drop relies on, which
+`RCSoundMT` gives sequentially and the global invariant at an exclusive
+object, `CallGlobal.exclusiveOK` and `GlobalInv.exclusive`, without either
+counting every edge), and whose bytes encode every object the call reads, at
 counts in range as `ObjAt` has them, allocator-backed and packable at
 tracked counts (`CallState.ReadsLaid`, the other objects at object
 addresses and apart). Neither `RCSoundMT` nor a closed heap is asked of
@@ -665,6 +669,7 @@ specs proves its legality once, here, for both. -/
 def CodeSpecs.LegalLaid (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
   ∀ fn spec, S fn = some spec → ∀ args V rd, (∀ w ∈ args, w < addrSpace) →
     (∀ c, (CallState.entry args V rd).Reads spec.globals c → V.heap.Live c) →
+    (∀ c o, V.heap c = some o → o.1.rc = 1 → argRefs args c ≤ 1) →
     (CallState.entry args V rd).ReadsLaid A spec.globals [] → spec.Pre args V rd →
       spec.Legal E args V rd
 
@@ -677,6 +682,11 @@ theorem CodeSpecs.LegalLaid.legal {E : RuntimeEnv A} {S : CodeSpecs} (h : CodeSp
     h fn spec hs args V rd hw
       (fun c hc => hc.live hE.wf.1.2.1
         fun q hq => hq.elim (hE.held_live q) fun hg => hE.ext_live q (hE.globals q hg))
+      (fun c o ho h1 => by
+        obtain ⟨S, -, hb⟩ := hE.sound
+        have := hb c o 1 ho (by rw [h1]; rfl)
+        simp only [CallState.entry] at this
+        omega)
       (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
       hpre
 
@@ -738,6 +748,7 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
     (hsub : ∀ q, spec.globals q → R q)
     (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
       (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
     (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
@@ -773,8 +784,21 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
         obtain ⟨-, ow, how, -⟩ := hC.refs_live_reads hG hR (hup hb) hob _ hm
         have how : V₀.heap c = some ow := how
         simp [LeanHeap.Live, how]
+  have hown : ∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1 := fun c o ho h1 => by
+    by_cases hpos : 0 < argRefs l c
+    · have ha : 0 < (CallState.entry (l ++ rest) V₀ rd₀).held c := by
+        show 0 < argRefs (l ++ rest) c; rw [argRefs_append]; omega
+      obtain ⟨hst, -⟩ := hC.exclusiveOK hR hQ ha ho h1
+      have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
+      have hst' := hC.skips.staleOnly ho hta hst
+      have h1' := (hC.inv.exclusive (own := fun q => ext q + argRefs (l ++ rest) q)
+        (fun _ => Nat.le_refl _)
+        (show 1 ≤ ext c + argRefs (l ++ rest) c by rw [argRefs_append]; omega) hst' ho h1).2.2.1
+      have h1' : ext c + argRefs (l ++ rest) c = 1 := h1'
+      rw [argRefs_append] at h1'; omega
+    · omega
   obtain ⟨obs, hx⟩ := hpost
-  have hcp := (hL hlive' hWg obs _ hx).1
+  have hcp := (hL hlive' hown hWg obs _ hx).1
   obtain ⟨hg, -, t, hrun, hv, hb, hheld, hraw, hresv⟩ := hcp
   have hG₀ : ∀ q, spec.globals q → R q ∨ 0 < argRefs rest q := fun q hq => .inl (hsub q hq)
   have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) Q L (CallState.entry l V₀ rd₀) :=
@@ -1073,6 +1097,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
     (hcall : OverCall rf f hdr fn ar fixed n V rd V₀ rd₀)
     (hL : (∀ c, (CallState.entry (fixed ++ args.take k) V₀ rd₀).Reads spec.globals c →
         V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs (fixed ++ args.take k) c ≤ 1) →
       (CallState.entry (fixed ++ args.take k) V₀ rd₀).ReadsLaid A spec.globals [] →
       spec.Legal E (fixed ++ args.take k) V₀ rd₀)
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
@@ -1267,17 +1292,17 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk 
         obtain ⟨K₁, hC₁, hR₁, hW₁⟩ := ReleaseClosure.callGlobal hG hQ hW hp ho hC hR hrel
         obtain ⟨hg, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv (l := fixed ++ args) (rest := [])
           (by rw [List.append_nil]; exact hW₁) (hSG fn spec hs)
-          (fun hl hE => hS fn spec hs _ _ _ (fun w hw => by
+          (fun hl hu hE => hS fn spec hs _ _ _ (fun w hw => by
             rcases List.mem_append.mp hw with hw | hw
             · exact hfix w hw
-            · exact hargs w hw) hl hE hpre) hpost hG hQ
+            · exact hargs w hw) hl hu hE hpre) hpost hG hQ
           (by rw [List.append_nil]; exact hC₁) (by rw [List.append_nil]; exact hR₁)
         exact ⟨.inr hg, K₁ ++ K₂, by rwa [List.append_assoc] at hC₂, hR₂, hW₂⟩
       · obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
         rcases hpost with ⟨-, hab⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
         · cases hab
         obtain ⟨hg, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hQ hW hp ho hC hR
-          (hSG fn spec hs) hcall (fun hl hE => hS fn spec hs _ _ _ (hfa _) hl hE hpre) hpost hret
+          (hSG fn spec hs) hcall (fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre) hpost hret
         obtain ⟨hr, K₂, hC', hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hQ fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ
         exact ⟨.inr (hr.elim (fun e => e ▸ hg) id), K₁ ++ K₂,
