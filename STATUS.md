@@ -899,8 +899,10 @@ and its exit are on main.
     increment needs a premise, that the call reaches its operand
     (`OwnPrimStep`, `GRun.callPrim`; `GRun.dropCall` and
     `GRun.copySarrayCall` have no access premise). The call rules'
-    physical reads (`CallState.Reads`) are `CallAccessible` under two
-    premises (`CallState.Reads.callAccessible`, `RelyAccess.lean`): the
+    physical reads (`CallState.Reads`) are `CallAccessible`, for a call
+    state over the run state's own heap (`cs.view.heap = s.g.V.heap`,
+    not across snapshots), under two premises
+    (`CallState.Reads.callAccessible`, `RelyAccess.lean`): the
     call state's references and its declared globals are the call's
     or its caller's, or persistent (`hroots`: a global another thread
     holds at a tracked count is read and not reached); and every

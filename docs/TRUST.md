@@ -95,7 +95,7 @@ file, and to the definitions it lists, wait for the human
   moves of the primitives; `LeanObjectModel/RelyAccounting.lean`, with
   its proof device `AccountedOn`, a step's accounting on a given write
   set; `LeanObjectModel/RelyAccess.lean`, the bridge from the call
-  rules' reads to `CallAccessible`, under its two premises, the roots'
+  rules' reads to `CallAccessible`, for a call state over the run state's own heap (`cs.view.heap = s.g.V.heap`: not across snapshots), under its two premises, the roots'
   (each held reference and declared global the call's or its caller's,
   or persistent) and the edges' (every physical edge read owning: a
   hypothesis, which `GlobalInv`, `Discipline` and a legal `LegalRun`
