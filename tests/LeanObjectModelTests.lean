@@ -28,6 +28,8 @@ import LeanObjectModelTests.Tokens
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.Mark
 import LeanObjectModelTests.RelyRC
+import LeanObjectModelTests.RelySkips
+import LeanObjectModelTests.RelySteps
 import LeanObjectModelTests.DropGlobal
 import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules

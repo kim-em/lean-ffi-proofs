@@ -858,6 +858,55 @@ and its exit are on main.
     Non-vacuity on a state `RCSound` rejects (a moved field's `stale`
     slot to `p`), with a witness that the frame's `stale` hypothesis is
     needed (`tests/LeanObjectModelTests/OwnershipGlobal.lean`).
+  - The runtime's RC primitives as interference, and calls among other
+    threads (`LeanObjectModel/RelySteps.lean`, `RelySkips.lean`): each
+    modelled primitive as a whole step in its domain over the global
+    invariant (`Prim`: `lean_inc_ref_n`, the drops with their deletion,
+    the frees, the copies and the `ensure_exclusive` functions;
+    `EnvMark` for the markings) keeps the invariant (`Prim.envPrim`,
+    `EnvMark.inv`), with exactly the ledger the runtime leaves: the
+    skips each records are fixed by the transition, unique up to order
+    (`DropSkips`, `FreshDropSkips`, `CopyArraySkips`, `EnsureSkips`,
+    `*.perm`), so no cancelling pair, invisible to `GlobalInv` but
+    changing `StaleOnly` or `DropLedgerOK`, can be added
+    (`tests/LeanObjectModelTests/RelySkips.lean`). The protection of a
+    call's objects is derived from an ownership discipline
+    (`Discipline`: the call's and the caller's references committed on
+    the protected objects the caller holds, no protected object being
+    deleted, every multi-threaded one reached through owning edges from
+    an address the caller holds, no single-threaded one reachable by
+    other threads, the other threads pooled), which every own step and every other thread's step keeps
+    and from which each is a `Rely` step (`OwnStep.discipline`,
+    `OtherStep.discipline`), under step rules on what a step consumes,
+    reaches, stores and changes. Other threads' steps are the
+    primitives, a marking of nothing protected (`lean_mark_mt` with its
+    sticky resets, the corrections it records exact up to order,
+    `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk) to an
+    object outside `Q` the caller does not retain, following each
+    slot's lifecycle (`SlotWrite`), transferring per slot, and storing
+    only shared objects into shared ones, its invariant derived
+    (`EnvStep.write`), or an assumed step (`EnvStep.assumed`: non-RC
+    writes to objects the thread holds exclusively, and allocation in
+    fresh storage, freeing nothing, keeping surviving counts, the
+    allocation records and the ledger, trusted to keep the invariant).
+    The call's own steps change or acquire only what it reaches
+    (`CallAccessible`). Runs with a pending task are excluded: its null
+    result is not represented under `GlobalInv`, and task completion
+    and the scheduler's access to tasks are not steps. A call's run
+    (`GRun`) keeps the discipline and the invariant, gives the held
+    references' equation (the call's references at the end are its
+    entry ones plus what its own steps produced less what they
+    consumed, `s'.mine q + c q = s.mine q + p q`, with
+    `mine + hf <= held`) and the relaxed frame condition (a `Rely` step
+    on the caller's protected objects) (`GRun.call`; for one primitive,
+    `GRun.once`, `GRun.primCall`, `GRun.dropCall`,
+    `GRun.copySarrayCall`), and a value the caller protects is read at
+    the end by a safely published reader (`GRun.valueAt`). Non-vacuity:
+    another thread's drop of a constructor, freeing it and decrementing
+    a shared box the call holds, between the call's entry and its own
+    increment of the box, from a state of the discipline; and a state
+    in which no other thread's step can consume the caller's retained
+    reference (`tests/LeanObjectModelTests/RelySteps.lean`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -876,11 +925,31 @@ and its exit are on main.
       restricted to owning edges (today's follows physical slots, stale
       edges included). That the runtime and the other threads preserve
       it stays a trusted premise;
-    - the link from the accounting to the runtime's steps beyond the RC
-      primitives (`RelyRC.lean`). `Rely` alone does not require other
-      threads' count changes to be the modelled primitives, and
-      `CallRun` does not require `CountsFollow`;
-    - any theorem about a call that writes, using `Rely` or `CallRun`;
+    - the link from the accounting to the runtime's steps beyond the
+      RC primitives and the steps `RelySteps.lean` assumes (other
+      threads' non-RC writes to objects they hold exclusively, and
+      their allocation): `Rely` alone does not require other threads'
+      count changes to be the modelled primitives, and `CallRun` does
+      not require `CountsFollow`;
+    - for a call among other threads (`GRun.call`): that other threads'
+      steps keep the domain of the call's next own step (its bytes,
+      `DropLedgerOK`, `StaleOnly`), which is a hypothesis at each own
+      step; the logical accounting on what the call writes
+      (`CallBalanced` with a nonempty write set, `CountsFollow`: the
+      follow-up to this one); the closure and big-number contracts as
+      own steps; own steps that change a single-threaded protected
+      object (an in-place update of one is outside `GRun`); that
+      compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
+      and starts in the discipline; a protected object the caller holds
+      with an increment pending for an edge already written (the ledger
+      does not attribute a pending increment to its edge); the reader of
+      `GRun.valueAt` tied to the run's bytes (it is the reading
+      thread's, given with `SafelyPublished`); and the primitives'
+      atomic steps interleaved with the call's own (those are
+      `RelyRC.lean`'s);
+    - task completion among other threads: a pending task's null
+      result represented under `GlobalInv`, `resolve_core` as a step,
+      and the scheduler's access to tasks it holds no reference to;
     - a derivation of the safe-publication premise (`SafelyPublished`,
       named but assumed): a happens-before edge from each object's
       initialisation, and from each ownership handoff, to the call. The
@@ -938,8 +1007,17 @@ and its exit are on main.
       at other arities or for the application of the first call's
       result;
     - the interference argument is stated, with its invariant
-      (`GlobalInv`) but not yet used with `Rely`, and without its link
-      to the runtime's steps.
+      (`GlobalInv`), used with `Rely` in theorems about a call among
+      other threads (`GRun.call`, `GRun.valueAt`), and linked to the
+      runtime's steps for the modelled RC primitives as whole steps
+      (`Prim`, `RelySteps.lean`), the protection of a call's objects
+      derived from the ownership discipline (`Discipline`), which every
+      modelled step keeps; other threads' non-RC writes to what they hold
+      exclusively, and their allocation, stay assumed
+      (`EnvStep.assumed`), as do the step rules themselves and the
+      discipline at a call's entry. The concurrent per-invocation statement,
+      which would tie a compiled call's execution to such a run, waits
+      on `lean-verified-c-compiler` milestone 10 (*Waiting on*).
 
 ## Available
 
