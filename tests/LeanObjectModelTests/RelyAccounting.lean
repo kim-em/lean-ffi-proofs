@@ -25,7 +25,8 @@ Non-vacuity of `Prim.accounting`, `GRun.accounting` and `GRun.balanced`
   gives `0`, which it does;
 - an interleaved run, one other thread's step (`RelySteps`' tests' drop
   of `P`) between two own steps (increments of the box): the
-  accumulated accounting, `+2` on the box over an empty write set.
+  accumulated accounting on the run's states (`ARun`), `+2` on the box
+  over an empty write set.
 -/
 
 namespace LeanObjectModelTests.RelyAccounting
@@ -64,19 +65,21 @@ theorem drop_writes : WritesExactly V₀.heap V₁.heap [0x400] := by
 change `-1` (its edge from `P`), `P`'s `-1` (the consumed reference),
 and the box's count follows. -/
 theorem drop_accounting {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ d W, WritesExactly V₀.heap V₁.heap W ∧ W.Perm [0x400] ∧
+    ∃ d, StepAccounted V₀.heap [] V₁.heap [] (single 0x400) (fun _ => 0) d ∧
+      ∃ W, WritesExactly V₀.heap V₁.heap W ∧ W.Perm [0x400] ∧
       CallOwnedBalanced V₀.heap [] V₁.heap [] W (single 0x400) (fun _ => 0) d ∧
       CountsFollow V₀.heap V₁.heap d ∧ d 0x40 = -1 ∧ d 0x400 = -1 := by
-  obtain ⟨d, W, hW, hB, hC⟩ := (dropPrim hV).accounting
+  obtain ⟨d, hd⟩ := (dropPrim hV).accounting
+  obtain ⟨W, hW, -, hB, hC⟩ := id hd
   have hp := hW.perm drop_writes
-  refine ⟨d, W, hW, hp, hB, hC, ?_, ?_⟩
+  refine ⟨d, hd, W, hW, hp, hB, hC, ?_, ?_⟩
   · rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s₀]; decide
   · rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s₀]; decide
 
 example : ∃ d, StepAccounted V₀.heap [] V₁.heap [] (single 0x400) (fun _ => 0) d ∧ d 0x40 = -1 := by
   obtain ⟨rd, hV⟩ := wf₀
-  obtain ⟨d, W, hW, -, hB, hC, h, -⟩ := drop_accounting hV
-  exact ⟨d, ⟨W, hW, hB, hC⟩, h⟩
+  obtain ⟨d, hd, -, -, -, -, -, h, -⟩ := drop_accounting hV
+  exact ⟨d, hd, h⟩
 
 end Drop
 
@@ -176,11 +179,12 @@ theorem owned_holds {rd : ByteReader} (hV : V.WF A rd) :
       d 0x800 = 0 ∧ d 0x600 = -1 ∧
       ¬ CallBalanced V.heap (V.freeObj 0x600).heap [0x600] (single 0x600)
         (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) d := by
-  obtain ⟨d, W, hW, hB, hC⟩ := (freePrim hV).accounting
+  obtain ⟨d, hd⟩ := (freePrim hV).accounting
+  obtain ⟨W, hW, -, hB, hC⟩ := id hd
   have hp := hW.perm free_writes
   have h8 : d 0x800 = 0 := by
     rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s]; decide
-  refine ⟨d, ⟨W, hW, hB, hC⟩, h8, ?_, fun hP => physical_fails d hP hC⟩
+  refine ⟨d, hd, h8, ?_, fun hP => physical_fails d hP hC⟩
   rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [s]; decide
 
 example : ∃ d : Nat → Int, StepAccounted V.heap L (V.freeObj 0x600).heap []
@@ -304,8 +308,7 @@ whose accumulated logical change is `+2` on the box and nothing
 elsewhere, balanced end to end on the empty write set (the call's steps
 write no body), the other thread's step outside the call's ledger. -/
 theorem interleaved {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ c p d, GRun (OwnStep A Q caller) (OtherStep A Q caller) c p (sPre rd) (s₂ rd) ∧
-      CallRun OwnAccounted (EnvHeaps (OtherStep A Q caller)) VPre.heap H₂ c p d ∧
+    ∃ c p d, ARun (OwnStep A Q caller) (OtherStep A Q caller) c p d (sPre rd) (s₂ rd) ∧
       CallOwnedBalanced VPre.heap [] H₂ [] [] c p d ∧ d 0x40 = 2 ∧ ∀ a, a ≠ 0x40 → d a = 0 := by
   have hrun := GRun.own (own := fun c p s₁ s₂ => OwnStep A Q caller c p s₁ s₂ ∧
       ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ ([] : List Nat))
@@ -316,16 +319,18 @@ theorem interleaved {rd : ByteReader} (hV : V₀.WF A rd) :
     (.env ⟨envStep hV, fun _ h => absurd h List.not_mem_nil⟩
       (.own ⟨ownStep rd, own_bodies rd⟩ (.done _)))
   obtain ⟨d, hR, hB⟩ := GRun.balanced List.nodup_nil hrun
-  refine ⟨_, _, d, GRun.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h.1) hrun, hR, hB, ?_, ?_⟩
+  refine ⟨_, _, d, hR, hB, ?_, ?_⟩
   · rw [hB]; simp [ownedEdgesFrom_nil]
   · intro a ha
     rw [hB]; simp [ownedEdgesFrom_nil, ha]
 
-example : ∃ (c p : Nat → Nat) (d : Nat → Int),
+/-- Its run and its heaps' `CallRun`, with the same change. -/
+example : ∃ (rd : ByteReader) (c p : Nat → Nat) (d : Nat → Int),
+    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p (sPre rd) (s₂ rd) ∧
     CallRun OwnAccounted (EnvHeaps (OtherStep A Q caller)) VPre.heap H₂ c p d ∧ d 0x40 = 2 := by
   obtain ⟨rd, hV⟩ := wf₀
-  obtain ⟨c, p, d, -, hR, -, h, -⟩ := interleaved hV
-  exact ⟨c, p, d, hR, h⟩
+  obtain ⟨c, p, d, hR, -, h, -⟩ := interleaved hV
+  exact ⟨rd, c, p, d, hR.grun, hR.callRun, h⟩
 
 end Interleaved
 
@@ -520,7 +525,7 @@ theorem copy_accounting :
     ∃ d W, WritesExactly V.heap V'.heap W ∧ W.Perm [0xa00] ∧
       CallOwnedBalanced V.heap [] V'.heap [] W (single 0x500) (single 0xa00) d ∧
       CountsFollow V.heap V'.heap d ∧ d 0x800 = 2 ∧ d 0x500 = -1 ∧ d 0xa00 = 1 := by
-  obtain ⟨d, W, hW, hB, hC⟩ := copyPrim.accounting
+  obtain ⟨d, W, hW, -, hB, hC⟩ := copyPrim.accounting
   have hp := hW.perm copy_writes
   refine ⟨d, W, hW, hp, hB, hC, ?_, ?_, ?_⟩ <;>
     (rw [hB, ownedEdgesFrom_perm hp, ownedEdgesFrom_perm hp]; dsimp only [g]; decide)

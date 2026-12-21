@@ -36,9 +36,10 @@ increment as an acquisition and a skipped drop as a release, and
 
 **Write sets.** `WritesExactly H H' W`: `W` has no duplicates and lists
 exactly the addresses whose object appears, disappears or changes body
-from `H` to `H'` (`(H x).map Prod.snd ≠ (H' x).map Prod.snd`); a count
-change is not a write in this sense, it is what the ledger accounts
-for. A transition determines its exact write set up to order
+from `H` to `H'` (`(H x).map Prod.snd ≠ (H' x).map Prod.snd`): only
+bodies are compared, so an object whose count alone changes is not in
+`W` (its count change is what the ledger accounts for), and one that
+appears or disappears is. A transition determines its exact write set up to order
 (`WritesExactly.perm`), and so the ledger (`StepAccounted.unique`).
 
 **Per step** (`Prim.accounting`). Every primitive in its domain is
@@ -69,14 +70,17 @@ element occurring `k` times in the array moves by `k` less the edges
 the drop removes (`incIter_countStep`, `CountStep.trans`).
 
 **Over a run** (`GRun.accounting`). The call's own steps, each
-`StepAccounted` with the ledgers of the run's states, accumulate into a
-`CallRun` with the run's consumed and produced references; other
-threads' steps add nothing. `GRun.balanced`: when the call's own steps
-write only within a list `W` and the other threads' steps keep, at each
-address of `W`, its object's body (or its absence) and its `stale`
-entries (as `CallRun.balanced` asks of them, a `Rely` step on `W`
-keeping the bodies, `Rely.bodies`), the accumulated change is
-`CallOwnedBalanced` on `W` from the run's first state to its last.
+`StepAccounted` from its states' heaps and ledgers, accumulate along the
+run's own states (`ARun`: a `GRun` with each own step's accounting,
+whose logical change each step's states fix, `StepAccounted.unique`)
+with the run's consumed and produced references; other threads' steps
+add nothing. Its heaps' `CallRun` follows (`ARun.callRun`).
+`GRun.balanced`: when the call's own steps write only within a list `W`
+and the other threads' steps keep, at each address of `W`, its object's
+body (or its absence) and its `stale` entries (as `CallRun.balanced`
+asks of them, a `Rely` step on `W` keeping the bodies, `Rely.bodies`),
+the accumulated change is `CallOwnedBalanced` on `W` from the run's
+first state to its last (`ARun.balanced`).
 -/
 
 @[expose] public section
@@ -105,18 +109,23 @@ def CallOwnedBalanced (H : LeanHeap) (L : List InFlight) (H' : LeanHeap) (L' : L
 
 /-- `W` is exactly the write set of the step from `H` to `H'`: no
 duplicates, and an address is in `W` exactly when its object appears,
-disappears or changes body. -/
+disappears or changes body. Only bodies are compared
+(`(H x).map Prod.snd`): an object whose count (or other header field)
+alone changes is not in `W`, its count change being what the ledger
+accounts for; an object that appears (absent in `H`) or disappears
+(absent in `H'`) is. -/
 def WritesExactly (H H' : LeanHeap) (W : List Nat) : Prop :=
   W.Nodup ∧ ∀ x, x ∈ W ↔ (H x).map Prod.snd ≠ (H' x).map Prod.snd
 
 /-- A step of the call, from `H` (ledger `L`) to `H'` (ledger `L'`),
 consuming `consumed` and producing `produced`, has the logical change
-`own`: on its exact write set, `own` is balanced over owning edges, and
-the physical counts of the objects surviving the step follow it. -/
+`own`: on its exact write set, the `stale` entries from every address
+outside it are kept, `own` is balanced over owning edges, and the
+physical counts of the objects surviving the step follow it. -/
 def StepAccounted (H : LeanHeap) (L : List InFlight) (H' : LeanHeap) (L' : List InFlight)
     (consumed produced : Nat → Nat) (own : Nat → Int) : Prop :=
-  ∃ W, WritesExactly H H' W ∧ CallOwnedBalanced H L H' L' W consumed produced own ∧
-    CountsFollow H H' own
+  ∃ W, WritesExactly H H' W ∧ (∀ b, b ∉ W → ∀ y, L'.count (.stale b y) = L.count (.stale b y)) ∧
+    CallOwnedBalanced H L H' L' W consumed produced own ∧ CountsFollow H H' own
 
 /-! ## Owning edges -/
 
@@ -212,8 +221,8 @@ its consumed and produced references. -/
 theorem StepAccounted.unique {H H' : LeanHeap} {L L' : List InFlight} {c p : Nat → Nat}
     {d d' : Nat → Int} (h : StepAccounted H L H' L' c p d) (h' : StepAccounted H L H' L' c p d') :
     d = d' := by
-  obtain ⟨W, hW, hb, -⟩ := h
-  obtain ⟨W', hW', hb', -⟩ := h'
+  obtain ⟨W, hW, -, hb, -⟩ := h
+  obtain ⟨W', hW', -, hb', -⟩ := h'
   have hp := hW.perm hW'
   funext a
   rw [hb a, hb' a, ownedEdgesFrom_perm (H := H) (L := L) hp, ownedEdgesFrom_perm (H := H') (L := L') hp]
@@ -330,7 +339,7 @@ theorem AccountedOn.stepAccounted {H H' : LeanHeap} {L L' : List InFlight} {W : 
     {c p : Nat → Nat} (h : AccountedOn H L H' L' W c p) :
     StepAccounted H L H' L' c p
       (fun x => (ownedEdgesFrom H' L' W x : Int) - ownedEdgesFrom H L W x - c x + p x) :=
-  ⟨W, h.1, fun _ => rfl, fun x o o' ho ho' => .inl (h.2.2 x o o' ho ho')⟩
+  ⟨W, h.1, h.2.1, fun _ => rfl, fun x o o' ho ho' => .inl (h.2.2 x o o' ho ho')⟩
 
 theorem refsCount_some {H : LeanHeap} {b : Nat} {body : ObjBody} (h : (H b).map Prod.snd = some body)
     (y : Nat) : ((H b).map fun o => o.2.refs.count y).getD 0 = body.refs.count y := by
@@ -749,28 +758,43 @@ theorem Prim.accounting {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' :
 /-- On a list `W` without duplicates containing a step's exact write
 set, the step's accounting is balanced on `W` too: the objects at `W`
 outside the write set keep their bodies and their `stale` entries. -/
-theorem AccountedOn.balanced_of_sub {H H' : LeanHeap} {L L' : List InFlight} {W₀ W : List Nat}
-    {c p : Nat → Nat} (h : AccountedOn H L H' L' W₀ c p) (hW : W.Nodup)
+theorem StepAccounted.balanced_of_sub {H H' : LeanHeap} {L L' : List InFlight} {W : List Nat}
+    {c p : Nat → Nat} {d : Nat → Int} (h : StepAccounted H L H' L' c p d) (hW : W.Nodup)
     (hsub : ∀ x, (H x).map Prod.snd ≠ (H' x).map Prod.snd → x ∈ W) :
-    CallOwnedBalanced H L H' L' W c p
-      (fun x => (ownedEdgesFrom H' L' W₀ x : Int) - ownedEdgesFrom H L W₀ x - c x + p x) := by
-  obtain ⟨⟨hnd, hmem⟩, hst, -⟩ := h
+    CallOwnedBalanced H L H' L' W c p d := by
+  obtain ⟨W₀, ⟨hnd, hmem⟩, hst, hb, -⟩ := h
   have hsub' : ∀ x ∈ W₀, x ∈ W := fun x hx => hsub x ((hmem x).mp hx)
   intro a
-  rw [ownedEdgesFrom_split (H := H') (L := L') hW hnd hsub' a,
+  rw [hb a, ownedEdgesFrom_split (H := H') (L := L') hW hnd hsub' a,
     ownedEdgesFrom_split (H := H) (L := L) hW hnd hsub' a]
   have : ownedEdgesFrom H' L' (W.filter fun x => decide (x ∉ W₀)) a =
       ownedEdgesFrom H L (W.filter fun x => decide (x ∉ W₀)) a :=
     ownedEdgesFrom_congr fun b hb => by
       have hb' : b ∉ W₀ := by simpa using (List.mem_filter.mp hb).2
       exact ⟨Classical.byContradiction fun hn => hb' ((hmem b).mpr (Ne.symm hn)), hst b hb' a⟩
-  dsimp only
   rw [this]; push_cast; omega
 
 /-! ## Over a run -/
 
-/-- The call's own steps of a run, as `CallRun` steps: each is
-`StepAccounted` with the ledgers of the run's states. -/
+/-- A call's run with each own step's accounting, on the run's own
+states: `ARun own env c p d s s'` is a `GRun own env c p s s'` in which
+each own step from `s₁` to `s₂` also has the logical change `d₁`,
+`StepAccounted` from `s₁`'s heap and ledger to `s₂`'s, and `d` is the
+sum of the own steps' changes; other threads' steps add nothing. The
+ledgers are the run's: each own step's `d₁` is fixed by its states
+(`StepAccounted.unique`). -/
+inductive ARun (own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop) :
+    (Nat → Nat) → (Nat → Nat) → (Nat → Int) → RunState → RunState → Prop
+  | done (s : RunState) : ARun own env (fun _ => 0) (fun _ => 0) (fun _ => 0) s s
+  | own {c p c' p' : Nat → Nat} {d d' : Nat → Int} {s s₁ s₂ : RunState} : own c p s s₁ →
+      StepAccounted s.g.V.heap s.g.L s₁.g.V.heap s₁.g.L c p d → ARun own env c' p' d' s₁ s₂ →
+      ARun own env (fun q => c q + c' q) (fun q => p q + p' q) (fun q => d q + d' q) s s₂
+  | env {c p c' p' : Nat → Nat} {d' : Nat → Int} {s s₁ s₂ : RunState} : env c p s s₁ →
+      ARun own env c' p' d' s₁ s₂ → ARun own env c' p' d' s s₂
+
+/-- The call's own steps of a run, as `CallRun` steps (`ARun.callRun`):
+each is `StepAccounted` for some ledgers before and after it
+(`CallRun`'s steps carry heaps only; `ARun` keeps the run's). -/
 abbrev OwnAccounted (H H' : LeanHeap) (c p : Nat → Nat) (d : Nat → Int) : Prop :=
   ∃ L L', StepAccounted H L H' L' c p d
 
@@ -787,31 +811,88 @@ theorem GRun.mono {own own' env env' : (Nat → Nat) → (Nat → Nat) → RunSt
   | own hs _ ih => exact .own (ho _ _ _ _ hs) ih
   | env hs _ ih => exact .env (he _ _ _ _ hs) ih
 
-/-- **A call's accounting over its run.** For a run of a call's own
-steps (`OwnStep`) among any other threads' steps, the logical changes
-of its own steps, each `StepAccounted` with the run's ledgers on its
-exact write set, accumulate into a `CallRun` with the run's consumed
-and produced references; the other threads' steps add nothing. -/
-theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
-    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
-    {s s' : RunState} (h : GRun (OwnStep A Q hf) env c p s s') :
-    ∃ d, CallRun OwnAccounted (EnvHeaps env) s.g.V.heap s'.g.V.heap c p d := by
+section ARun
+
+variable {own own' env env' : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+  {c p : Nat → Nat} {d : Nat → Int} {s s' : RunState}
+
+theorem ARun.mono (ho : ∀ c p s s', own c p s s' → own' c p s s')
+    (he : ∀ c p s s', env c p s s' → env' c p s s') (h : ARun own env c p d s s') :
+    ARun own' env' c p d s s' := by
   induction h with
-  | done s => exact ⟨_, .done _⟩
-  | own hs _ ih =>
-    obtain ⟨d, hd⟩ := hs.1.1.accounting
-    obtain ⟨d', hd'⟩ := ih
-    exact ⟨_, .own ⟨_, _, hd⟩ hd'⟩
-  | @env c p c' p' s₀ s₁ s₂ hs _ ih =>
-    obtain ⟨d', hd'⟩ := ih
-    exact ⟨_, .env ⟨c, p, s₀, s₁, hs, rfl, rfl⟩ hd'⟩
+  | done s => exact .done s
+  | own hs ha _ ih => exact .own (ho _ _ _ _ hs) ha ih
+  | env hs _ ih => exact .env (he _ _ _ _ hs) ih
+
+/-- An accounted run is a run. -/
+theorem ARun.grun (h : ARun own env c p d s s') : GRun own env c p s s' := by
+  induction h with
+  | done s => exact .done s
+  | own hs _ _ ih => exact .own hs ih
+  | env hs _ ih => exact .env hs ih
+
+/-- Its heaps' `CallRun`, the accumulated change the same. -/
+theorem ARun.callRun (h : ARun own env c p d s s') :
+    CallRun OwnAccounted (EnvHeaps env) s.g.V.heap s'.g.V.heap c p d := by
+  induction h with
+  | done s => exact .done _
+  | own _ ha _ ih => exact .own ⟨_, _, ha⟩ ih
+  | @env c p c' p' d' s₀ s₁ s₂ hs _ ih => exact .env ⟨c, p, s₀, s₁, hs, rfl, rfl⟩ ih
 
 /-- **End to end.** When every own step of the call writes only within
 `W` (a list without duplicates), and every other thread's step keeps,
 at each address of `W`, its object's body (or its absence) and its
-`stale` entries, the accumulated change of the call's run is
-`CallOwnedBalanced` on `W` from the run's first state to its last. A
-`Rely` step on `W` keeps the bodies (`Rely.bodies`). -/
+`stale` entries, the accumulated change of an accounted run is
+`CallOwnedBalanced` on `W` from the run's first state to its last. -/
+theorem ARun.balanced {W : List Nat} (hW : W.Nodup)
+    (hown : ∀ c p s₁ s₂, own c p s₁ s₂ →
+      ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
+    (henv : ∀ c p s₁ s₂, env c p s₁ s₂ → ∀ b ∈ W,
+      (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
+        ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a))
+    (h : ARun own env c p d s s') :
+    CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
+  induction h with
+  | done s => exact fun a => by simp
+  | own hs ha _ ih => exact (ha.balanced_of_sub hW (hown _ _ _ _ hs)).trans ih
+  | env hs _ ih => exact ih.keep_left (henv _ _ _ _ hs)
+
+end ARun
+
+/-- **A call's accounting over its run.** A run whose own steps are
+each `StepAccounted` from their states' heaps and ledgers is an
+accounted run. -/
+theorem GRun.accounted {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (hacc : ∀ c p s₁ s₂, own c p s₁ s₂ →
+      ∃ d, StepAccounted s₁.g.V.heap s₁.g.L s₂.g.V.heap s₂.g.L c p d)
+    {c p : Nat → Nat} {s s' : RunState} (h : GRun own env c p s s') :
+    ∃ d, ARun own env c p d s s' := by
+  induction h with
+  | done s => exact ⟨_, .done s⟩
+  | own hs _ ih =>
+    obtain ⟨d, hd⟩ := hacc _ _ _ _ hs
+    obtain ⟨d', hd'⟩ := ih
+    exact ⟨_, .own hs hd hd'⟩
+  | env hs _ ih =>
+    obtain ⟨d', hd'⟩ := ih
+    exact ⟨_, .env hs hd'⟩
+
+/-- **A call's accounting over its run.** For a run of a call's own
+steps (`OwnStep`) among any other threads' steps, each own step's
+logical change is `StepAccounted` from its states' heaps and ledgers
+(`Prim.accounting`), on its exact write set, and they accumulate with
+the run's consumed and produced references (`ARun`); the other threads'
+steps add nothing. Its heaps' `CallRun` follows (`ARun.callRun`). -/
+theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
+    {s s' : RunState} (h : GRun (OwnStep A Q hf) env c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) env c p d s s' :=
+  h.accounted fun _ _ _ _ hs => hs.1.1.accounting
+
+/-- **End to end**, for a `GRun`: when every own step writes only
+within `W` and every other thread's step keeps the bodies and the
+`stale` entries at `W`, the accounted run's change is
+`CallOwnedBalanced` on `W` from the run's first state to its last. -/
 theorem GRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
     {c p : Nat → Nat} {s s' : RunState}
@@ -820,17 +901,11 @@ theorem GRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ ∀ b ∈ W,
         (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
           ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) c p s s') :
-    ∃ d, CallRun OwnAccounted (EnvHeaps env) s.g.V.heap s'.g.V.heap c p d ∧
+    ∃ d, ARun (OwnStep A Q hf) env c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
-  induction h with
-  | done s => exact ⟨_, .done _, fun a => by simp⟩
-  | own hs _ ih =>
-    obtain ⟨W₀, hW₀⟩ := hs.1.1.1.accountedOn
-    obtain ⟨d', hd', hb'⟩ := ih
-    exact ⟨_, .own ⟨_, _, hW₀.stepAccounted⟩ hd', (hW₀.balanced_of_sub hW hs.2).trans hb'⟩
-  | @env c p c' p' s₀ s₁ s₂ hs _ ih =>
-    obtain ⟨d', hd', hb'⟩ := ih
-    exact ⟨_, .env ⟨c, p, s₀, s₁, hs.1, rfl, rfl⟩ hd', hb'.keep_left hs.2⟩
+  obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.1.1.accounting
+  exact ⟨d, hd.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h.1),
+    hd.balanced hW (fun _ _ _ _ h => h.2) (fun _ _ _ _ h => h.2)⟩
 
 /-- `GRun.balanced` with the other threads' steps `Rely` steps on `W`
 (as `CallRun.balanced` asks) that keep the `stale` entries from `W`. -/
@@ -841,7 +916,7 @@ theorem GRun.balanced_rely {Q : Nat → Prop} {hf held : Nat → Nat}
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ Rely (fun a => a ∈ W) held s₁.g.V.heap s₂.g.V.heap ∧
         ∀ b ∈ W, ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) c p s s') :
-    ∃ d, CallRun OwnAccounted (EnvHeaps env) s.g.V.heap s'.g.V.heap c p d ∧
+    ∃ d, ARun (OwnStep A Q hf) env c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d :=
   GRun.balanced hW (h.mono (fun _ _ _ _ h => h) fun _ _ _ _ ⟨he, hr, hst⟩ =>
     ⟨he, fun b hb => ⟨hr.bodies b hb, hst b hb⟩⟩)

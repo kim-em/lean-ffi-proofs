@@ -916,8 +916,9 @@ and its exit are on main.
     are the only primitives whose write set has `stale` entries), and
     the physical counts of its surviving objects follow that change
     (`CountsFollow`) (`Prim.accounting`, `StepAccounted`); over a call's
-    run the own steps' changes accumulate into a `CallRun`
-    (`GRun.accounting`), balanced on `W` end to end when the own steps
+    run the own steps' changes accumulate on the run's own states and
+    ledgers (`GRun.accounting`, `ARun`; its heaps' `CallRun`,
+    `ARun.callRun`), balanced on `W` end to end when the own steps
     write within `W` and the other threads' steps keep the bodies and
     the `stale` entries at `W` (`GRun.balanced`, `GRun.balanced_rely`).
     Non-vacuity: a drop freeing a constructor with a child, a shared
@@ -949,7 +950,7 @@ and its exit are on main.
       threads' non-RC writes to objects they hold exclusively, and
       their allocation): `Rely` alone does not require other threads'
       count changes to be the modelled primitives, and `CallRun` does
-      not require `CountsFollow` (the `CallRun` of a `GRun`,
+      not require `CountsFollow` (the accounted run of a `GRun`,
       `GRun.accounting`, does of the call's own steps);
     - for a call among other threads (`GRun.call`): that other threads'
       steps keep the domain of the call's next own step (its bytes,
@@ -957,10 +958,7 @@ and its exit are on main.
       step; for the accounting on what the call writes
       (`RelyAccounting.lean`), the end-to-end premise on the other
       threads (the bodies and the `stale` entries at `W` kept) derived
-      from `OtherStep` rather than assumed, and the run's ledgers kept
-      in `CallRun`'s steps, which carry heaps only (`OwnAccounted` takes
-      the ledgers existentially; `GRun.balanced` states the balance with
-      the run's own); the closure and big-number contracts as
+      from `OtherStep` rather than assumed; the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
