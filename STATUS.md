@@ -1294,6 +1294,12 @@ and its exit are on main.
       visited) is not represented, and `OtherStep`'s rule on visible
       unshared objects, the call's thread's, holds only between whole
       markings (follow-up 4);
+    - for the global forms of a call's run, application and forcing
+      (`CallGlobal.lean`, `ApplyGlobal.lean`): a frame over what the
+      caller keeps (a global `StepFrame` over the reach of the roots
+      `R`: shapes, the bytes past `m_rc`, blocks), so that the caller's
+      kept values are unchanged across a global call, as
+      `CallPost.keeps_repr` states them for the sequential forms;
     - for the global invariant: using the global forms of a call's run,
       application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
       with `Rely` beyond `RelyRC.lean`'s read-only calls needs a
