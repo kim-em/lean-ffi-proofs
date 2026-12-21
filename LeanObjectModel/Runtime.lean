@@ -23,7 +23,10 @@ and its caller may read. It excludes the runtime's private memory
 (mimalloc's metadata and free lists, `lean_g_tls` with the heartbeat
 counter) and `errno` (which a failing `mi_malloc` sets), which calls
 change freely, so no proof can conclude anything about them; each adapter defines the projection
-for its memory model. Where storage comes from is the adapter's too: a
+for its memory model. The projection must be untagged: each address at which it holds a
+byte names that byte alone, so no two of its addresses differ only in
+bits the hardware ignores (`LeanObjectModel.Untagged`, docs/TRUST.md's
+untagged-address premise). Where storage comes from is the adapter's too: a
 `RuntimeEnv` says which ranges are fresh writable storage (in lean-c-ffi-proofs, a
 fresh block of the environment, with its provenance; in `asm_extern`, a
 writable range apart from the live frame), and every allocation returns

@@ -21,6 +21,7 @@ public import LeanObjectModel.RC
 public import LeanObjectModel.Balance
 public import LeanObjectModel.Frame
 public import LeanObjectModel.Runtime
+public import LeanObjectModel.Untagged
 public import LeanObjectModel.CallRules
 public import LeanObjectModel.RuntimeFacts
 public import LeanObjectModel.Repr.Derive

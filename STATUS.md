@@ -876,6 +876,21 @@ and its exit are on main.
   not, and `DropLedgerOK` and
   `StaleOnly`, like `commitDec_final`'s hypotheses, are premises on the
   other threads, not derived from a per-thread account of the ledger.
+- The untagged-address premise (`docs/TRUST.md`,
+  `LeanObjectModel/Untagged.lean`): the adapters' byte readers hold
+  bytes only at untagged addresses below `2 ^ 48`, each naming its own
+  memory byte. An audit against hardware aliasing found that addresses
+  are compared as naturals and `ObjAddrOK` bounds objects only by
+  `2 ^ 64`, so a flat, aliasing projection under AArch64's Top Byte
+  Ignore or x86-64's LAM made the frame claims false (the counterexample
+  `inc_rejects_tbi`, `tests/LeanObjectModelTests/Untagged.lean`).
+  Wraparound needs nothing more (`ObjAddrOK` keeps every range within
+  `2 ^ 64`), and non-canonical addresses are unreadable, so outside a
+  projection. The premise is stated, its checkable part defined
+  (`ByteReader.Untagged`), and its consequences proved for encoded
+  objects and count updates; that the other contracts keep a reader
+  untagged needs their blocks below the bound, which is the adapter's
+  `RuntimeEnv.Fresh` to grant, and neither adapter discharges it yet.
 
 ## Waiting on
 
