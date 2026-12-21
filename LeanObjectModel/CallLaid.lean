@@ -22,13 +22,15 @@ of an initialized block (`LaidOff.publish`), and an in-place replacement
 which is all those ask of the new object's references; so are the
 thunk's slot writes and `apply_oversat`'s retirement of a closure.
 
-A call over the global invariant keeps the layout of what it reads
-(`CallState.ReadsLaid`): the bytes lay out the view off exceptions none
-of which it reads. Each step keeps it (`CallStep.readsLaid`), the
-exceptions cut down to the state's objects so that what a step adds at
-a free address is encoded, and what the next state reads the state
-read or is fresh (`StepBack`); so a legal run over the global invariant
-does (`LegalRun.readsLaid`, `CallPost.readsLaid`).
+A call over the global invariant keeps the layout and storage of what
+it reads (`CallState.ReadsLaid`): the bytes lay out the view off
+exceptions none of which it reads, and every object at a tracked count
+it reads is allocator-backed and packable (`DropStorage`). Each step
+keeps it (`CallStep.readsLaid`), the exceptions cut down to the state's
+objects so that what a step adds at a free address is encoded, a
+published object backed by its new block, and what the next state reads
+the state read or is fresh (`StepBack`); so a legal run over the global
+invariant does (`LegalRun.readsLaid`, `CallPost.readsLaid`).
 -/
 
 @[expose] public section
@@ -351,25 +353,36 @@ theorem CallStep.reservedKeep {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallS
     have hne : b ≠ _ := fun e => hv (e ▸ hres)
     exact ⟨(List.mem_erase_of_ne hne).mpr hb, hr, fun hm => hv (List.mem_of_mem_erase hm)⟩
 
-/-! ## The layout of what a call reads -/
+/-! ## The layout and storage of what a call reads -/
 
-/-- **The layout of a call's state over the global invariant** (trusted,
-docs/TRUST.md), with read roots `R` and its caller's reserved blocks
-`resv`: the bytes lay out the view off some exceptions (`LaidOff`),
-none of them an object the call reads from its tokens and the roots
-(`CallState.Reads`); and the caller's reserved blocks pending, neither
-raw nor reserved by the call. So every object the call reads is encoded
-at its address, every object is at an object address and apart from the
-others, and the blocks and pending blocks are as `AllocView.WF` has
-them; an object the call does not read need not be encoded (one on the
-deletion list, whose header the worklist has overwritten, or another
-thread's private object midway through an update, as `RunState.Laid`
-has them), nor need its references be objects (no `LeanHeap.Closed`). -/
-def CallState.ReadsLaid (A : AddrProfile) (R : Nat → Prop) (resv : List (Nat × Nat))
-    (s : CallState) : Prop :=
-  (∃ X : Nat → Prop, s.view.LaidOff A X s.bytes ∧
-    ∀ c o, s.Reads R c → s.view.heap c = some o → ¬ X c) ∧
-  ∀ b ∈ resv, b ∈ s.view.pending ∧ b ∉ s.raw ∧ b ∉ s.resv
+/-- **The layout and storage of a call's state over the global
+invariant** (trusted, docs/TRUST.md), with read roots `R` and its
+caller's reserved blocks `resv`:
+- the bytes lay out the view off some exceptions (`LaidOff`), none of
+  them an object the call reads from its tokens and the roots
+  (`CallState.Reads`). So every object the call reads is encoded at its
+  address, every object is at an object address and apart from the
+  others, and the blocks and pending blocks are as `AllocView.WF` has
+  them; an object the call does not read need not be encoded (one on
+  the deletion list, whose header the worklist has overwritten, or
+  another thread's private object midway through an update, as
+  `RunState.Laid` has them), nor need its references be objects (no
+  `LeanHeap.Closed`);
+- every object at a tracked count that the call reads is allocator-backed
+  and packable (`DropStorage`, as `EntryOK.storage` has it): what a drop
+  or a free of the call can reach is storage the allocator handed out,
+  at an address the deletion worklist can link;
+- the call's raw blocks are at packable addresses, so what it publishes
+  is;
+- the caller's reserved blocks are pending, neither raw nor reserved by
+  the call. -/
+structure CallState.ReadsLaid (A : AddrProfile) (R : Nat → Prop) (resv : List (Nat × Nat))
+    (s : CallState) : Prop where
+  laid : ∃ X : Nat → Prop, s.view.LaidOff A X s.bytes ∧
+    ∀ c o, s.Reads R c → s.view.heap c = some o → ¬ X c
+  storage : DropStorage s.view (fun q => 0 < s.held q ∨ R q)
+  raw_packable : ∀ b ∈ s.raw, Packable b.1
+  reserved : ∀ b ∈ resv, b ∈ s.view.pending ∧ b ∉ s.raw ∧ b ∉ s.resv
 
 section ReadsLaid
 
@@ -378,46 +391,99 @@ variable {R R' : Nat → Prop} {resv resv' : List (Nat × Nat)} {s t : CallState
 /-- An object the call reads is encoded at its address. -/
 theorem CallState.ReadsLaid.objAt (h : s.ReadsLaid A R resv) {c : Nat} {o : Obj}
     (hc : s.Reads R c) (ho : s.view.heap c = some o) : ObjAt A s.bytes c o := by
-  obtain ⟨⟨X, hl, hX⟩, -⟩ := h
+  obtain ⟨X, hl, hX⟩ := h.laid
   exact hl.1.objAt ho (hX c o hc ho)
 
 /-- Every object is at an object address with room for a header. -/
 theorem CallState.ReadsLaid.ok (h : s.ReadsLaid A R resv) {c : Nat} {o : Obj}
     (ho : s.view.heap c = some o) : ObjAddrOK A c o.extent ∧ 8 ≤ o.extent := by
-  obtain ⟨⟨X, hl, -⟩, -⟩ := h
+  obtain ⟨X, hl, -⟩ := h.laid
   exact hl.1.ok ho
 
 /-- The layout off some exceptions. -/
 theorem CallState.ReadsLaid.laidOff (h : s.ReadsLaid A R resv) :
-    ∃ X, s.view.LaidOff A X s.bytes := ⟨_, h.1.choose_spec.1⟩
+    ∃ X, s.view.LaidOff A X s.bytes := ⟨_, h.laid.choose_spec.1⟩
 
-/-- A state whose bytes lay out the whole view. -/
+/-- A state whose bytes lay out the whole view, with the storage. -/
 theorem CallState.ReadsLaid.of_laid (hV : s.view.Laid A s.bytes)
+    (hst : DropStorage s.view (fun q => 0 < s.held q ∨ R q)) (hraw : ∀ b ∈ s.raw, Packable b.1)
     (hres : ∀ b ∈ resv, b ∈ s.view.pending ∧ b ∉ s.raw ∧ b ∉ s.resv) : s.ReadsLaid A R resv :=
-  ⟨⟨fun _ => False, hV.laidOff, fun _ _ _ _ h => h⟩, hres⟩
+  ⟨⟨fun _ => False, hV.laidOff, fun _ _ _ _ h => h⟩, hst, hraw, hres⟩
 
 /-- On the same view and bytes, reading no more. -/
 theorem CallState.ReadsLaid.mono (h : s.ReadsLaid A R resv) (hv : t.view = s.view)
     (hd : t.bytes = s.bytes) (hr : ∀ c, t.Reads R' c → s.Reads R c)
+    (hraw : ∀ b ∈ t.raw, Packable b.1)
     (hres : ∀ b ∈ resv', b ∈ t.view.pending ∧ b ∉ t.raw ∧ b ∉ t.resv) : t.ReadsLaid A R' resv' := by
-  obtain ⟨⟨X, hl, hX⟩, -⟩ := h
+  obtain ⟨X, hl, hX⟩ := h.laid
   refine ⟨⟨X, by rw [hv, hd]; exact hl, fun c o hc ho => hX c o (hr c hc) (by rw [← hv]; exact ho)⟩,
-    hres⟩
+    fun c hc o ho ht => ?_, hraw, hres⟩
+  rw [hv] at ho ⊢
+  exact h.storage c (hr c hc) o ho ht
 
-/-- **The layout carries over a transition** that keeps every layout
-whose exceptions are none of the objects the state reads, and whose next
-state reads what the state read or what is at an address that had no
-object: the exceptions cut down to the state's objects
-(`AllocView.LaidOff.present`), so whatever the transition adds at a free
-address is encoded. -/
+/-- **The storage carries over a transition** whose next state reads
+what the state read or what is at an address that had no object: a
+fresh object at a tracked count is allocator-backed and packable, and an
+object that was there and is at a tracked count after was at one before,
+backed after if it was before. -/
+theorem DropStorage.next (hS : DropStorage s.view (fun q => 0 < s.held q ∨ R q))
+    (hb : ∀ c, t.Reads R c → s.Reads R c ∨ s.view.heap c = none)
+    (hfresh : ∀ c o', s.view.heap c = none → t.view.heap c = some o' →
+      (rcKind o'.1.rc).logical.isSome → AllocBacked t.view c o' ∧ Packable c)
+    (hsurv : ∀ c o o', s.Reads R c → s.view.heap c = some o → t.view.heap c = some o' →
+      (rcKind o'.1.rc).logical.isSome →
+      (rcKind o.1.rc).logical.isSome ∧ (AllocBacked s.view c o → AllocBacked t.view c o')) :
+    DropStorage t.view (fun q => 0 < t.held q ∨ R q) := fun c hc o' ho' ht => by
+  cases hs : s.view.heap c with
+  | none => exact hfresh c o' hs ho' ht
+  | some o =>
+    have hr : s.Reads R c := (hb c hc).resolve_right (by rw [hs]; simp)
+    obtain ⟨hto, hab⟩ := hsurv c o o' hr hs ho' ht
+    obtain ⟨h1, h2⟩ := hS c hr o hs hto
+    exact ⟨hab h1, h2⟩
+
+/-- The common case of `hsurv`: an object that was there keeps its
+body, its extent and its blocks, and one at an untracked count stays at
+one. -/
+theorem DropStorage.surv_of {R : Nat → Prop}
+    (hk : ∀ c o o', s.view.heap c = some o → t.view.heap c = some o' →
+      o'.2 = o.2 ∧ o'.extent = o.extent ∧ ∀ n, (c, n) ∈ s.view.blocks → (c, n) ∈ t.view.blocks)
+    (hu : ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
+      ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none) :
+    ∀ c o o', s.Reads R c → s.view.heap c = some o → t.view.heap c = some o' →
+      (rcKind o'.1.rc).logical.isSome →
+      (rcKind o.1.rc).logical.isSome ∧ (AllocBacked s.view c o → AllocBacked t.view c o') :=
+  fun c o o' _ ho ho' ht => by
+    refine ⟨?_, fun hab => ?_⟩
+    · cases hl : (rcKind o.1.rc).logical with
+      | some _ => rfl
+      | none =>
+        obtain ⟨o'', h'', hu''⟩ := hu c o ho hl
+        rw [ho'] at h''; cases h''; rw [hu''] at ht; cases ht
+    · obtain ⟨hb, he, hblk⟩ := hk c o o' ho ho'
+      exact hab.transfer hb he hblk
+
+/-- **The layout and storage carry over a transition** that keeps every
+layout whose exceptions are none of the objects the state reads, whose
+next state reads what the state read or what is at an address that had
+no object, and that keeps the storage (`DropStorage.next`): the
+exceptions cut down to the state's objects
+(`AllocView.LaidOff.present`), so whatever the transition adds at a
+free address is encoded. -/
 theorem CallState.ReadsLaid.next (h : s.ReadsLaid A R resv)
     (hV : ∀ X : Nat → Prop, (∀ c o, s.Reads R c → s.view.heap c = some o → ¬ X c) →
       s.view.LaidOff A X s.bytes → t.view.LaidOff A X t.bytes)
     (hb : ∀ c, t.Reads R c → s.Reads R c ∨ s.view.heap c = none)
+    (hfresh : ∀ c o', s.view.heap c = none → t.view.heap c = some o' →
+      (rcKind o'.1.rc).logical.isSome → AllocBacked t.view c o' ∧ Packable c)
+    (hsurv : ∀ c o o', s.Reads R c → s.view.heap c = some o → t.view.heap c = some o' →
+      (rcKind o'.1.rc).logical.isSome →
+      (rcKind o.1.rc).logical.isSome ∧ (AllocBacked s.view c o → AllocBacked t.view c o'))
+    (hraw : ∀ b ∈ t.raw, Packable b.1)
     (hres : ∀ b ∈ resv, b ∈ t.view.pending ∧ b ∉ t.raw ∧ b ∉ t.resv) : t.ReadsLaid A R resv := by
-  obtain ⟨⟨X, hl, hX⟩, -⟩ := h
+  obtain ⟨X, hl, hX⟩ := h.laid
   refine ⟨⟨fun c => X c ∧ (s.view.heap c).isSome, hV _ (fun c o hc ho hx => hX c o hc ho hx.1)
-    hl.present, fun c o hc _ hx => ?_⟩, hres⟩
+    hl.present, fun c o hc _ hx => ?_⟩, h.storage.next hb hfresh hsurv, hraw, hres⟩
   simp only at hx
   rcases hb c hc with hc' | hn
   · cases hs : s.view.heap c with
@@ -450,20 +516,98 @@ section Run
 variable {E : RuntimeEnv A} {G R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
   {D : List Nat} {resv : List (Nat × Nat)}
 
-/-- Every operation keeps the layout of what the call reads, when what
-the next state reads the state read or is fresh (`StepBack`, which every
-operation over the global invariant gives, `CallStep.callGlobal`). -/
-theorem CallStep.readsLaid {s t : CallState} (hs : CallStep E G s t) (hl : s.ReadsLaid A R resv)
-    (hraw : ∀ b ∈ s.raw, b ∈ s.view.pending) (hresv : ∀ b ∈ s.resv, b ∈ s.view.pending)
-    (hb : StepBack R s t) : t.ReadsLaid A R resv := by
-  obtain ⟨X, hX⟩ := hl.laidOff
-  exact hl.next (fun _ _ hV => hs.laidOff hV hraw hresv) hb.1 fun b hm =>
-    hs.reservedKeep hX (hl.2 b hm).1 (hl.2 b hm).2.1 (hl.2 b hm).2.2
+theorem LeanHeap.erase_some {H : LeanHeap} {a c : Nat} {o : Obj} (h : H.erase a c = some o) :
+    c ≠ a ∧ H c = some o := by
+  simp only [LeanHeap.erase] at h
+  split at h
+  · cases h
+  · exact ⟨‹_›, h⟩
 
-/-- **A legal run over the global invariant keeps the layout of what the
-call reads**, for read roots `R` that include the call's globals, each
-step meeting its ledger condition (`RunLedgerOK`), which gives the
-invariant at each state and what each step reads (`CallStep.callGlobal`). -/
+/-- Every operation keeps the layout and storage of what the call reads,
+over the global invariant, when what the next state reads the state
+read or is fresh (`StepBack`, which every operation over the global
+invariant gives, `CallStep.callGlobal`). -/
+theorem CallStep.readsLaid {s t : CallState} (hs : CallStep E G s t) (hl : s.ReadsLaid A R resv)
+    (hC : CallGlobal ext L D s K) (hb : StepBack R s t) : t.ReadsLaid A R resv := by
+  obtain ⟨X, hX⟩ := hl.laidOff
+  have hres : ∀ b ∈ resv, b ∈ t.view.pending ∧ b ∉ t.raw ∧ b ∉ t.resv := fun b hm =>
+    hs.reservedKeep hX (hl.reserved b hm).1 (hl.reserved b hm).2.1 (hl.reserved b hm).2.2
+  have hV : ∀ X : Nat → Prop, (∀ c o, s.Reads R c → s.view.heap c = some o → ¬ X c) →
+      s.view.LaidOff A X s.bytes → t.view.LaidOff A X t.bytes :=
+    fun _ _ hV => hs.laidOff hV hC.raw_pending hC.resv_pending
+  -- a transition that keeps the heap, the blocks and the raw blocks' packability
+  have same : t.view.heap = s.view.heap → t.view.blocks = s.view.blocks →
+      (∀ b ∈ t.raw, Packable b.1) → t.ReadsLaid A R resv := fun hh hbl hraw =>
+    hl.next hV hb.1 (fun c o' hn ho' _ => by rw [hh, hn] at ho'; cases ho')
+      (DropStorage.surv_of (fun c o o' ho ho' => by
+        rw [hh, ho] at ho'; cases ho'; exact ⟨rfl, rfl, fun n hn => by rw [hbl]; exact hn⟩) hb.2)
+      hraw hres
+  cases hs with
+  | retain _ _ hi =>
+    obtain ⟨o, -, rfl, -⟩ := hi
+    exact hl.next hV hb.1 (fun c o' hn ho' _ => by
+        obtain ⟨o₀, h₀, -⟩ := setRc_some ho'; rw [hn] at h₀; cases h₀)
+      (DropStorage.surv_of (fun c o o' ho ho' => by
+        obtain ⟨o₀, h₀, hb₀, he₀, -⟩ := setRc_some ho'; rw [ho] at h₀; cases h₀
+        exact ⟨hb₀, he₀, fun _ hn => hn⟩) hb.2) hl.raw_packable hres
+  | drop _ _ hd =>
+    exact hl.next hV hb.1 (fun c o' hn ho' _ => by
+        obtain ⟨o₀, h₀, -⟩ := hd.back ho'; rw [hn] at h₀; cases h₀)
+      (DropStorage.surv_of (fun c o o' ho ho' => by
+        obtain ⟨o₀, h₀, hb₀, he₀, -⟩ := hd.back ho'; rw [ho] at h₀; cases h₀
+        exact ⟨hb₀, he₀, fun _ hn => hd.blocks_of_live hn fun e => by simp only at e; rw [ho'] at e; cases e⟩) hb.2)
+      hl.raw_packable hres
+  | alloc hp _ _ ha =>
+    obtain ⟨-, -, -, -, rfl, -⟩ := ha
+    exact same rfl rfl fun b hm => (List.mem_cons.mp hm).elim (fun e => e ▸ hp) (hl.raw_packable b)
+  | init => exact same rfl rfl hl.raw_packable
+  | publish hraw =>
+    refine hl.next hV hb.1 (fun c o' hn ho' _ => ?_) (fun c o o' _ ho ho' ht => ?_)
+      (fun b hm => hl.raw_packable b (List.mem_of_mem_erase hm)) hres
+    · simp only [AllocView.publish] at ho'
+      split at ho'
+      · next e =>
+        subst e; cases ho'
+        exact ⟨AllocBacked.of_extent List.mem_cons_self, hl.raw_packable _ hraw⟩
+      · rw [hn] at ho'; cases ho'
+    · have hcp : c ≠ _ := fun e => by rw [e, hC.raw_free _ hraw] at ho; cases ho
+      simp only [AllocView.publish, hcp, ite_false] at ho'
+      rw [ho] at ho'; cases ho'
+      exact ⟨ht, fun hab => hab.transfer rfl rfl fun n hn => List.mem_cons_of_mem _ hn⟩
+  | write hh ho h1 _ _ _ hab =>
+    refine hl.next hV hb.1 (fun c o' hn ho' _ => ?_) (fun c o₀ o' _ hc ho' ht => ?_)
+      hl.raw_packable hres
+    · simp only [LeanHeap.set] at ho'
+      split at ho'
+      · next e => subst e; rw [ho] at hn; cases hn
+      · rw [hn] at ho'; cases ho'
+    · simp only [LeanHeap.set] at ho'
+      split at ho'
+      · next e =>
+        subst e; rw [ho] at hc; cases hc; cases ho'
+        exact ⟨by rw [h1]; decide, fun _ => hab⟩
+      · rw [hc] at ho'; cases ho'
+        exact ⟨ht, fun h => h⟩
+  | free _ _ _ _ hf =>
+    obtain ⟨_, _, -, -, rfl, -⟩ := hf
+    exact hl.next hV hb.1 (fun c o' hn ho' _ => by
+        obtain ⟨-, h₀⟩ := LeanHeap.erase_some ho'; rw [hn] at h₀; cases h₀)
+      (DropStorage.surv_of (fun c o o' ho ho' => by
+        obtain ⟨hca, h₀⟩ := LeanHeap.erase_some ho'; rw [ho] at h₀; cases h₀
+        refine ⟨rfl, rfl, fun n hn => ?_⟩
+        simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq]
+        exact ⟨hn, hca⟩) hb.2) hl.raw_packable hres
+  | freeRaw => exact same rfl rfl fun b hm => hl.raw_packable b (List.mem_of_mem_erase hm)
+  | reserve hr =>
+    obtain ⟨-, -, -, -, rfl, -⟩ := hr
+    exact same rfl rfl hl.raw_packable
+  | freeReserved => exact same rfl rfl hl.raw_packable
+
+/-- **A legal run over the global invariant keeps the layout and storage
+of what the call reads**, for read roots `R` that include the call's
+globals, each step meeting its ledger condition (`RunLedgerOK`), which
+gives the invariant at each state and what each step reads
+(`CallStep.callGlobal`). -/
 theorem LegalRun.readsLaid {G₀ : Nat → Prop} {s t : CallState} {tr : List CallState}
     (hr : LegalRun E G₀ s tr t) (hG₀ : ∀ g, G₀ g → R g) :
     ∀ {K : List InFlight}, RunLedgerOK G₀ L D s tr → CallGlobal ext L D s K →
@@ -474,7 +618,7 @@ theorem LegalRun.readsLaid {G₀ : Nat → Prop} {s t : CallState} {tr : List Ca
     intro K hok h hl
     obtain ⟨hok₁, hok₂⟩ := hok
     obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ hok₁ h
-    exact ih hok₂ h₁ (hs.readsLaid hl h.raw_pending h.resv_pending hb)
+    exact ih hok₂ h₁ (hs.readsLaid hl h hb)
 
 /-- At a return, the state on the result. -/
 theorem CallPost.readsLaid {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
@@ -486,9 +630,9 @@ theorem CallPost.readsLaid {G₀ : Nat → Prop} {P : CallPolicy} {args : List N
     (⟨V', rd', resultRefs r, [], []⟩ : CallState).ReadsLaid A R resv := by
   obtain ⟨-, -, t, hrun, rfl, rfl, hheld, hraw, hresv⟩ := h
   have ht := hrun.readsLaid hG₀ hok h₀ hl
-  refine ht.mono rfl rfl (fun c hc => ?_) fun b hb => ?_
+  refine ht.mono rfl rfl (fun c hc => ?_) (fun _ h => by cases h) fun b hb => ?_
   · unfold CallState.Reads at hc ⊢; rw [hheld]; exact hc
-  · obtain ⟨h1, -, -⟩ := ht.2 b hb
+  · obtain ⟨h1, -, -⟩ := ht.reserved b hb
     exact ⟨h1, List.not_mem_nil, List.not_mem_nil⟩
 
 end Run

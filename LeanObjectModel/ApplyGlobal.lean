@@ -22,17 +22,20 @@ at untracked counts, the counts in range (`CallGlobal`), the ledger
 premise `CallReads`, for read roots `R` that include the callees'
 declared globals and are referred to from outside, and objects `Q` the
 references outside the call and the ledger keep referenced, and the
-layout of what the call reads (`CallState.ReadsLaid`, `CallLaid.lean`).
+layout and storage of what the call reads (`CallState.ReadsLaid`,
+`CallLaid.lean`: every object at a tracked count the call reads
+allocator-backed and packable, as `EntryOK.storage` has it, so that no
+drop or free of the call reaches storage the allocator did not hand out).
 No sequential entry (`EntryOK`) is asked: no count need be exact, an
 object may have more physical edges than its count (`stale` ones, which
 the ledger records), and an object the call does not read need not be
 encoded. The callees are legal at the layout of their entry
 (`CodeSpecs.LegalLaid`), which a sequential entry gives too
-(`CodeSpecs.LegalLaid.legal`). Nothing is asked of storage
-(`EntryOK.storage`): these are preservation results over the returns
-the model admits, not a domain. The premise gives each operation's own
+(`CodeSpecs.LegalLaid.legal`). `fix_args`'s fresh closure is
+packable when the environment's fresh blocks are (`RuntimeEnv.Packable`,
+as for the sequential forms). The premise gives each operation's own
 ledger condition where it runs. The ends are the same on the result:
-every arm keeps them, `fix_args` (`FixArgs.callGlobal`), the release of
+every arm keeps them (with `KeepsBodies` and `KeepsStorage`), `fix_args` (`FixArgs.callGlobal`), the release of
 a saturated call's closure (`ReleaseClosure.callGlobal`), each of
 `OverCall`'s and `OverReturn`'s arms (`OverCall.callGlobal`), a tagged
 scalar's `DecEach` (`DecEach.callGlobal`), and the code's run between
@@ -179,6 +182,67 @@ theorem ReleaseClosure.keepsBodies {V V₁ : AllocView} {rd rd₁ : ByteReader} 
     have hH : V₂.heap = V.heap.incEach (ObjBody.closure fn ar fixed).refs := by rw [hI.1]; rfl
     exact (show KeepsBodies V.heap V₂.heap by rw [hH]; exact KeepsBodies.incEach hrange _).trans
       hd.keepsBodies
+
+/-- Every object of `V'` that was one of `V`'s keeps its extent and its
+allocator blocks: with `KeepsBodies`, what the arms keep of the storage
+(`CallState.ReadsLaid.entry_keeps`). -/
+def KeepsStorage (V V' : AllocView) : Prop :=
+  ∀ c o o', V.heap c = some o → V'.heap c = some o' →
+    o'.extent = o.extent ∧ ∀ n, (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks
+
+theorem KeepsStorage.refl (V : AllocView) : KeepsStorage V V := fun _ _ _ h h' => by
+  rw [h] at h'; cases h'; exact ⟨rfl, fun _ h => h⟩
+
+theorem KeepsStorage.trans {V₁ V₂ V₃ : AllocView} (h₁ : KeepsStorage V₁ V₂) (h₂ : KeepsStorage V₂ V₃)
+    (hk : KeepsBodies V₂.heap V₃.heap) : KeepsStorage V₁ V₃ := fun c o o' h h' => by
+  obtain ⟨o₂, h₂', -⟩ := hk.1 c o' h'
+  obtain ⟨e₁, b₁⟩ := h₁ c o o₂ h h₂'
+  obtain ⟨e₂, b₂⟩ := h₂ c o₂ o' h₂' h'
+  exact ⟨e₂.trans e₁, fun n hn => b₂ n (b₁ n hn)⟩
+
+theorem DecRef.keepsStorage {V V' : AllocView} {rd rd' : ByteReader} {a : Nat}
+    (hd : DecRef a V rd (.ok (V', rd'))) : KeepsStorage V V' := fun c o o' h h' => by
+  obtain ⟨o₀, h₀, -, he, -⟩ := hd.back h'
+  rw [h] at h₀; cases h₀
+  exact ⟨he, fun _ hn => hd.blocks_of_live hn fun e => by simp only at e; rw [h'] at e; cases e⟩
+
+theorem DecEach.keepsStorage : ∀ {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader},
+    DecEach ws V rd V' rd' → KeepsStorage V V'
+  | [], V, V', rd, rd', h => by
+    simp only [DecEach] at h
+    obtain ⟨rfl, -⟩ := h; exact KeepsStorage.refl _
+  | w :: ws, V, V', rd, rd', h => by
+    simp only [DecEach] at h
+    split at h
+    · exact DecEach.keepsStorage h
+    · obtain ⟨V₁, rd₁, hd, h⟩ := h
+      exact hd.keepsStorage.trans (DecEach.keepsStorage h) (DecEach.keepsBodies h)
+
+theorem IncEach.keepsStorage {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hI : IncEach ws V rd V' rd') : KeepsStorage V V' := fun c o o' h h' => by
+  rw [hI.1] at h'
+  simp only [h, Option.map_some, Option.some.injEq] at h'
+  subst h'
+  obtain ⟨hdr, b⟩ := o
+  refine ⟨by cases b <;> rfl, fun _ hn => ?_⟩
+  rw [hI.1]; exact hn
+
+theorem KeepsStorage.erase {V V' : AllocView} {a : Nat} (hh : V'.heap = V.heap.erase a)
+    (hb : V'.blocks = V.blocks.filter fun b => b.1 ≠ a) : KeepsStorage V V' := fun c o o' h h' => by
+  rw [hh] at h'
+  obtain ⟨hca, h₀⟩ := LeanHeap.erase_some h'
+  rw [h] at h₀; cases h₀
+  refine ⟨rfl, fun n hn => ?_⟩
+  rw [hb]; simp only [List.mem_filter, decide_eq_true_eq]; exact ⟨hn, hca⟩
+
+theorem ReleaseClosure.keepsStorage {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
+    (hr : ReleaseClosure f V rd V₁ rd₁) : KeepsStorage V V₁ := by
+  obtain ⟨hdr, fn, ar, fixed, ho, hm⟩ := hr
+  split at hm
+  · obtain ⟨_, _, -, -, rfl, -⟩ := hm
+    exact KeepsStorage.erase rfl rfl
+  · obtain ⟨V₂, rd₂, hI, hd⟩ := hm
+    exact hI.keepsStorage.trans hd.keepsStorage hd.keepsBodies
 
 /-! ## The arms with the skips before them -/
 
@@ -543,7 +607,7 @@ theorem CallGlobal.entry_laid {ext : Nat → Nat} {L K : List InFlight} {D : Lis
     CallGlobal ext L D (CallState.entry args V rd) K :=
   CallGlobal.entry h hK fun c o ho => ⟨hr c o ho, by have := (hl.ok ho).2; omega⟩
 
-/-- **The layout from an application's state carries over a
+/-- **The layout and storage from an application's state carry over a
 transition** between entry states, as `CallState.ReadsLaid.next`, the
 caller's reserved blocks staying pending. -/
 theorem CallState.ReadsLaid.entry_of {args args' : List Nat}
@@ -553,21 +617,34 @@ theorem CallState.ReadsLaid.entry_of {args args' : List Nat}
     (hroot : ∀ q, 0 < argRefs args' q ∨ R q → (CallState.entry args V rd).Reads R q ∨ V.heap q = none)
     (hbody : ∀ b ob', V'.heap b = some ob' → (∃ ob, V.heap b = some ob ∧ ob'.2 = ob.2) ∨
       ∀ c ∈ ob'.2.refs, (CallState.entry args V rd).Reads R c)
+    (hfresh : ∀ c o', V.heap c = none → V'.heap c = some o' →
+      (rcKind o'.1.rc).logical.isSome → AllocBacked V' c o' ∧ Packable c)
+    (hsurv : ∀ c o o', (CallState.entry args V rd).Reads R c → V.heap c = some o →
+      V'.heap c = some o' → (rcKind o'.1.rc).logical.isSome →
+      (rcKind o.1.rc).logical.isSome ∧ (AllocBacked V c o → AllocBacked V' c o'))
     (hres : ∀ b ∈ resv, b ∈ V.pending → b ∈ V'.pending) :
     (CallState.entry args' V' rd').ReadsLaid A R resv :=
-  h.next hV (CallState.reads_back (t := CallState.entry args' V' rd') hroot hbody) fun b hb =>
-    ⟨hres b hb (h.2 b hb).1, List.not_mem_nil, List.not_mem_nil⟩
+  h.next hV (CallState.reads_back (t := CallState.entry args' V' rd') hroot hbody) hfresh hsurv
+    (fun _ h => by cases h) fun b hb =>
+    ⟨hres b hb (h.reserved b hb).1, List.not_mem_nil, List.not_mem_nil⟩
 
-/-- On a transition that keeps the bodies (`KeepsBodies`), with tokens
-and roots the state reads. -/
+/-- On a transition that keeps the bodies (`KeepsBodies`) and the
+storage (`KeepsStorage`), with tokens and roots the state reads. -/
 theorem CallState.ReadsLaid.entry_keeps {args args' : List Nat}
     (h : (CallState.entry args V rd).ReadsLaid A R resv)
     (hV : ∀ X : Nat → Prop, (∀ c o, (CallState.entry args V rd).Reads R c → V.heap c = some o → ¬ X c) →
       V.LaidOff A X rd → V'.LaidOff A X rd')
     (hroot : ∀ q, 0 < argRefs args' q ∨ R q → (CallState.entry args V rd).Reads R q)
-    (hk : KeepsBodies V.heap V'.heap) (hres : ∀ b ∈ resv, b ∈ V.pending → b ∈ V'.pending) :
+    (hk : KeepsBodies V.heap V'.heap) (hs : KeepsStorage V V')
+    (hres : ∀ b ∈ resv, b ∈ V.pending → b ∈ V'.pending) :
     (CallState.entry args' V' rd').ReadsLaid A R resv :=
-  h.entry_of hV (fun q hq => .inl (hroot q hq)) (fun b ob' hb => .inl (hk.1 b ob' hb)) hres
+  h.entry_of hV (fun q hq => .inl (hroot q hq)) (fun b ob' hb => .inl (hk.1 b ob' hb))
+    (fun c o' hn ho' _ => by obtain ⟨o, ho, -⟩ := hk.1 c o' ho'; rw [hn] at ho; cases ho)
+    (DropStorage.surv_of (s := CallState.entry args V rd) (t := CallState.entry args' V' rd')
+      (fun c o o' ho ho' => by
+        obtain ⟨o₀, h₀, hb⟩ := hk.1 c o' ho'
+        cases h₀.symm.trans ho
+        exact ⟨hb, hs c o o' ho ho'⟩) hk.2) hres
 
 end Layout
 
@@ -596,7 +673,8 @@ theorem CodeSpecs.LegalLaid.legal {E : RuntimeEnv A} {S : CodeSpecs} (h : CodeSp
   fun fn spec hs _ args V rd hw hE hpre =>
     h fn spec hs args V rd hw
       (fun q hq => hq.elim (hE.held_live q) fun hg => hE.ext_live q (hE.globals q hg))
-      (CallState.ReadsLaid.of_laid hE.wf.laid fun _ h => by cases h) hpre
+      (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
+      hpre
 
 /-! ## The code's run -/
 
@@ -668,10 +746,11 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
         CallReads R Q L (CallState.entry (g :: rest) V₂ rd₂) ∧
         (CallState.entry (g :: rest) V₂ rd₂).ReadsLaid A R resv := by
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
-    hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) fun b hb => hW.2 b hb
+    hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
+      fun b hb => hW.reserved b hb
   have hWg : (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] :=
     hW'.mono rfl rfl (fun c hc => hc.mono_roots fun q hq => hq.imp id fun h => .inl (hsub q h))
-      fun _ h => by cases h
+      (fun _ h => by cases h) fun _ h => by cases h
   have hlive : ∀ q, 0 < argRefs l q ∨ spec.globals q → V₀.heap.Live q := fun q hq => by
     have hpos : 0 < ext q + argRefs (l ++ rest) q := by
       rw [argRefs_append]
@@ -702,7 +781,7 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
   refine ⟨hg, obs, K₂, hx, hT, CallGlobal.entry (hCt.inv.congr_held fun q => ?_) hCt.skips hCt.objs,
     hRt.of_roots rfl fun q hq => result_roots_frame hq,
     hWt.mono rfl rfl (fun c hc => hc.mono_roots fun q hq => result_roots_frame hq)
-      fun b hb => hWt.2 b hb⟩
+      (fun _ h => by cases h) fun b hb => hWt.reserved b hb⟩
   show ext q + argRefs rest q + resultRefs g q = ext q + argRefs (g :: rest) q
   rw [show g :: rest = [g] ++ rest from rfl, argRefs_append, argRefs_singleton]; omega
 
@@ -794,7 +873,7 @@ theorem DecEach.callGlobal {f : Nat} {args : List Nat} {V V' : AllocView} {rd rd
     fun q hq => hq.elim (fun h => absurd h (by rw [h0]; omega)) fun h => .root (.inr h)
   have hW' : (CallState.entry [f] V' rd').ReadsLaid A R resv :=
     hW.entry_keeps (fun _ _ hV => hV.decEach hd) hroot (DecEach.keepsBodies hd)
-      fun b _ hb => by rw [DecEach.pending hd]; exact hb
+      (DecEach.keepsStorage hd) fun b _ hb => by rw [DecEach.pending hd]; exact hb
   refine ⟨K₂, CallGlobal.entry_laid hW' (hG₂.congr_held fun q => ?_) hK₂
     (DecEach.rcRange hd fun c o h => (hC.objs c o h).1),
     CallReads.next_keeps hC.inv.1 hR hroot (DecEach.keepsBodies hd), hW'⟩
@@ -829,7 +908,8 @@ theorem ReleaseClosure.callGlobal {f : Nat} {args : List Nat} {V V₁ : AllocVie
     fun q hq => hq.elim (fun h => entry_reads_closure hp ho h) fun h => .root (.inr h)
   have hW₁ : (CallState.entry (fixed ++ args) V₁ rd₁).ReadsLaid A R resv :=
     hW.entry_keeps (fun _ _ hV => hV.releaseClosure hr) hroot
-      (ReleaseClosure.keepsBodies hr hrange) fun b _ hb => by rw [hr.pending]; exact hb
+      (ReleaseClosure.keepsBodies hr hrange) hr.keepsStorage
+      fun b _ hb => by rw [hr.pending]; exact hb
   refine ⟨K₂, CallGlobal.entry_laid hW₁ (hG₂.congr_held fun q => ?_) hK₂ (hr.rcRange hrange),
     CallReads.next_keeps hC.inv.1 hR hroot (ReleaseClosure.keepsBodies hr hrange), hW₁⟩
   exact argRefs_release_held hp args ext q
@@ -837,9 +917,11 @@ theorem ReleaseClosure.callGlobal {f : Nat} {args : List Nat} {V V₁ : AllocVie
 /-- **`fix_args` from an application's state**: an entry state on the
 fresh closure, over the invariant, the premise and the layout holding
 there. The fresh closure's references are the old one's fixed arguments
-and the arguments, all of which the state read. -/
+and the arguments, all of which the state read; it is allocator-backed,
+at a packable address when the environment's fresh blocks are
+(`FixArgs.packable`). -/
 theorem FixArgs.callGlobal {f r : Nat} {args : List Nat} {V V' : AllocView}
-    {rd rd' : ByteReader}
+    {rd rd' : ByteReader} (hpk : E.Packable)
     (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     (hW : (CallState.entry (f :: args) V rd).ReadsLaid A R resv) (hp : ¬ IsScalar f)
     (hC : CallGlobal ext L D (CallState.entry (f :: args) V rd) K)
@@ -913,9 +995,37 @@ theorem FixArgs.callGlobal {f r : Nat} {args : List Nat} {V V' : AllocView}
         omega
     · simp only [LeanHeap.set, e, ite_false] at hob
       exact .inl ⟨ob, hob, he⟩
-  have hW' : (CallState.entry [r] V' rd').ReadsLaid A R resv :=
-    hW.entry_of (fun _ _ hV => hV.fixArgs h) hroot hbody
+  have hks : KeepsStorage V V' := by
+    refine KeepsStorage.trans (V₂ := V.addObj r obj) (fun c o o' ho ho' => ?_)
+      (hrel.keepsStorage) hkb
+    have e : c ≠ r := fun e => by rw [e, hrn] at ho; cases ho
+    simp only [AllocView.addObj, LeanHeap.set, e, ite_false, ho, Option.some.injEq] at ho'
+    subst ho'
+    exact ⟨rfl, fun _ hn => List.mem_cons_of_mem _ hn⟩
+  have hW' : (CallState.entry [r] V' rd').ReadsLaid A R resv := by
+    refine hW.entry_of (fun _ _ hV => hV.fixArgs h) hroot hbody (fun c o' hn ho' _ => ?_)
+      (DropStorage.surv_of (s := CallState.entry (f :: args) V rd) (t := CallState.entry [r] V' rd')
+        (fun c o o' ho ho' => ?_) fun c o hc hu => ?_)
       fun b _ hb => by rw [FixArgs.pending h]; exact hb
+    · obtain ⟨ob, hob, he⟩ := hkb.1 c o' ho'
+      have e : c = r := by
+        by_cases e : c = r
+        · exact e
+        · simp only [LeanHeap.set, e, ite_false] at hob; rw [hn] at hob; cases hob
+      subst e
+      simp only [LeanHeap.set, ite_true, Option.some.injEq] at hob; subst hob
+      obtain ⟨hext', hblk⟩ := hrel.keepsStorage c obj o'
+        (by simp only [AllocView.addObj, LeanHeap.set, ite_true]; rfl) ho'
+      refine ⟨AllocBacked.of_extent ?_, FixArgs.packable hpk h⟩
+      rw [hext']; exact hblk _ List.mem_cons_self
+    · have ho : V.heap c = some o := ho
+      obtain ⟨ob, hob, hb⟩ := hkb.1 c o' ho'
+      have e : c ≠ r := fun e => by rw [e, hrn] at ho; cases ho
+      simp only [LeanHeap.set, e, ite_false, ho, Option.some.injEq] at hob; subst hob
+      exact ⟨hb, hks c _ o' ho ho'⟩
+    · have hc : V.heap c = some o := hc
+      have e : c ≠ r := fun e => by rw [e, hrn] at hc; cases hc
+      exact hkb.2 c o (by simp [LeanHeap.set, e, hc]) hu
   refine ⟨K₂, CallGlobal.entry_laid hW' (hG₂.congr_held fun q => ?_) hK₂ (FixArgs.rcRange h hrange),
     CallReads.next_of hC.inv.1 hR hroot hbody (fun c o hc hu => ?_), hW'⟩
   · show ext q + argRefs (f :: args) q + single r q -
@@ -995,7 +1105,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
           fun h => .root (.inr h)
       have hW₀ : (CallState.entry ((fixed ++ args.take k) ++ args.drop k) (V.retire f n) rd₀).ReadsLaid
           A R resv :=
-        hW.entry_keeps (fun _ _ hV => (hV.retire ho hn).1) hroot hkb
+        hW.entry_keeps (fun _ _ hV => (hV.retire ho hn).1) hroot hkb (KeepsStorage.erase rfl rfl)
           fun b _ hb => List.mem_cons_of_mem _ hb
       have hC₀ : CallGlobal ext L D
           (CallState.entry ((fixed ++ args.take k) ++ args.drop k) (V.retire f n) rd₀) K :=
@@ -1011,8 +1121,8 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
       have hW₃ : (CallState.entry (g :: args.drop k) { V₂ with pending := V₂.pending.erase (f, n) }
           rd₃).ReadsLaid A R resv :=
         hW₂.entry_keeps (fun _ _ hV => hV.freePending hmem hw) (fun q hq => .root hq)
-          (KeepsBodies.refl _) fun b hb hb₂ => by
-            have hne : b ≠ (f, n) := fun e => hnot (e ▸ (hW.2 b hb).1)
+          (KeepsBodies.refl _) (KeepsStorage.refl _) fun b hb hb₂ => by
+            have hne : b ≠ (f, n) := fun e => hnot (e ▸ (hW.reserved b hb).1)
             exact (List.mem_erase_of_ne hne).mpr hb₂
       exact ⟨hg, K₂, CallGlobal.entry hG₃ hC₂.skips hC₂.objs, hR₂.congr rfl rfl, hW₃⟩
     · simp only [h1, ↓reduceIte] at hcall hret
@@ -1043,7 +1153,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
       have hkb : KeepsBodies V.heap V₀.heap := by rw [hH]; exact KeepsBodies.incEach hrange _
       have hW₀ : (CallState.entry ((fixed ++ args.take k) ++ f :: args.drop k) V₀ rd₀).ReadsLaid
           A R resv :=
-        hW.entry_keeps (fun _ _ hV => hV.incEach hcall) hroot hkb
+        hW.entry_keeps (fun _ _ hV => hV.incEach hcall) hroot hkb hcall.keepsStorage
           fun b _ hb => by rw [hcall.pending]; exact hb
       have hC₀ : CallGlobal ext L D
           (CallState.entry ((fixed ++ args.take k) ++ f :: args.drop k) V₀ rd₀) (K ++ L₃) :=
@@ -1077,7 +1187,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
             rw [← hcount₂] at h; omega)))
           fun h => .root (.inr h)
       have hW₃ : (CallState.entry (g :: args.drop k) V₃ rd₃).ReadsLaid A R resv :=
-        hW₂.entry_keeps (fun _ _ hV => hV.drop hret) hroot₃ hret.keepsBodies
+        hW₂.entry_keeps (fun _ _ hV => hV.drop hret) hroot₃ hret.keepsBodies hret.keepsStorage
           fun b _ hb => by rw [hret.pending]; exact hb
       refine ⟨hg, L₃ ++ K₂ ++ L₄, CallGlobal.entry_laid hW₃ ?_ ?_
         (hret.rcRange fun c o h => (hC₂.objs c o h).1),
@@ -1107,7 +1217,7 @@ untracked count after the application (`CallGlobal.skips`): this states
 that the invariant is kept, not which skips the application records
 (each code's run's are exact, `CodeCall.globalInv`). The result is the
 closure word (a tagged scalar's arm) or below `addrSpace`. -/
-theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) :
     ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
@@ -1136,7 +1246,7 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
         · exact hfix w hw
         · exact hargs w (List.mem_of_mem_take hw)
       split at h
-      · exact ⟨.inr (FixArgs.result_lt h), FixArgs.callGlobal hG hQ hW hp hC hR h⟩
+      · exact ⟨.inr (FixArgs.result_lt h), FixArgs.callGlobal hpk hG hQ hW hp hC hR h⟩
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
         obtain ⟨K₁, hC₁, hR₁, hW₁⟩ := ReleaseClosure.callGlobal hG hQ hW hp ho hC hR hrel
         obtain ⟨hg, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv (l := fixed ++ args) (rest := [])
@@ -1152,7 +1262,7 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
         · cases hab
         obtain ⟨hg, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hQ hW hp ho hC hR
           (hSG fn spec hs) hcall (fun hl hE => hS fn spec hs _ _ _ (hfa _) hl hE hpre) hpost hret
-        obtain ⟨hr, K₂, hC', hR', hW'⟩ := ApplyAux.callGlobal hS hSG hG hQ fuel
+        obtain ⟨hr, K₂, hC', hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hQ fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ
         exact ⟨.inr (hr.elim (fun e => e ▸ hg) id), K₁ ++ K₂,
           by rwa [List.append_assoc] at hC', hR', hW'⟩
@@ -1164,7 +1274,7 @@ application reads (`CallState.ReadsLaid`) at entry: every return leaves
 the invariant with the result's reference, some skips appended at
 untracked counts, and the premise and the layout on the result. -/
 theorem Apply.globalInv {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : AllocView}
-    {rd rd' : ByteReader} (hS : CodeSpecs.LegalLaid E S)
+    {rd rd' : ByteReader} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     (hargs : ∀ w ∈ args, w < addrSpace)
@@ -1178,7 +1288,7 @@ theorem Apply.globalInv {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : Al
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
       CallReads R Q L (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨-, K₂, hC, hR', hW'⟩ := ApplyAux.callGlobal hS hSG hG hQ _ hargs hW
+  obtain ⟨-, K₂, hC, hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hQ _ hargs hW
     (CallGlobal.entry_laid hW h hK hrange) hR hap.2
   exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
     show ext q + argRefs [r] q = _; rw [argRefs_singleton], fun c o h => (hC.objs c o h).1, hR', hW'⟩
@@ -1278,6 +1388,31 @@ theorem setThunk_rcRange {V : AllocView} {t : Nat} {hdr : ObjHdr} {size v c : Na
     ∀ q o', (V.setThunk t hdr size v c).heap q = some o' → RcRange o'.1.rc :=
   LeanHeap.set_rcRange hr (by rw [← he]; exact hr t o ht)
 
+/-- Setting a thunk's slots adds no object, keeps its header, and keeps
+every object's allocator backing (a thunk's is any block at its address,
+`AllocBacked`). -/
+theorem setThunk_storage {V : AllocView} {t : Nat} {hdr : ObjHdr} {size v c : Nat}
+    {ws : List Nat} (ht : V.heap t = some (hdr, .sealed .thunk size ws)) :
+    (∀ q o', V.heap q = none → (V.setThunk t hdr size v c).heap q = some o' →
+      (rcKind o'.1.rc).logical.isSome → AllocBacked (V.setThunk t hdr size v c) q o' ∧ Packable q) ∧
+    ∀ q o o', V.heap q = some o → (V.setThunk t hdr size v c).heap q = some o' →
+      (rcKind o'.1.rc).logical.isSome →
+      (rcKind o.1.rc).logical.isSome ∧
+        (AllocBacked V q o → AllocBacked (V.setThunk t hdr size v c) q o') := by
+  refine ⟨fun q o' hn ho' _ => ?_, fun q o o' ho ho' hl => ?_⟩
+  · have e : q ≠ t := fun e => by rw [e, ht] at hn; cases hn
+    have ho' : V.heap.set t _ q = some o' := ho'
+    simp only [LeanHeap.set, e, ite_false, hn] at ho'; cases ho'
+  · have ho' : V.heap.set t (hdr, .sealed .thunk size [v, c]) q = some o' := ho'
+    by_cases e : q = t
+    · subst e
+      simp only [LeanHeap.set, ite_true, Option.some.injEq] at ho'
+      rw [ht] at ho; cases ho; subst ho'
+      exact ⟨hl, fun h => h⟩
+    · simp only [LeanHeap.set, e, ite_false, ho, Option.some.injEq] at ho'
+      subst ho'
+      exact ⟨hl, fun h => h⟩
+
 /-- **Forcing a thunk over the global invariant** (`ThunkForce`), from a
 state on no tokens over the invariant with the premise and the layout,
 the thunk among the roots `R` (a reference the caller keeps, which no
@@ -1287,7 +1422,7 @@ cleared passes the closure's reference to the application
 premise and the layout (`ApplyAux.callGlobal`), and the result's
 reference passes to the thunk's value slot. The value is one the call
 reads, through the thunk. -/
-theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
@@ -1361,13 +1496,13 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
       exact .inl ⟨ob', hb, rfl⟩
   have hW₁ : (CallState.entry [c, box 0] (V.setThunk t hdr size 0 0) rd₁).ReadsLaid A R resv :=
     hW.entry_of (fun _ hX hV => hV.clearThunkSlot (hX t _ htR ht) ht hw1 hz1) hroot₁ hbody₁
-      fun _ _ hb => hb
+      (setThunk_storage ht).1 (fun q o o' _ => (setThunk_storage ht).2 q o o') fun _ _ hb => hb
   have hC₁ : CallGlobal ext L D (CallState.entry [c, box 0] (V.setThunk t hdr size 0 0) rd₁) K :=
     CallGlobal.entry_laid hW₁ hG₁ hK₁ (setThunk_rcRange ht rfl hrange)
   have hR₁ : CallReads R Q L (CallState.entry [c, box 0] (V.setThunk t hdr size 0 0) rd₁) :=
     CallReads.next_of hC.inv.1 hR hroot₁ hbody₁ (untracked_keep_setBody (H := V.heap) ht _)
   -- the application
-  obtain ⟨hrc, K₂, hC₂, hR₂, hW₂⟩ := ApplyAux.callGlobal hS hSG hG hQ _ hargs hW₁ hC₁ hR₁ happ.2
+  obtain ⟨hrc, K₂, hC₂, hR₂, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hQ _ hargs hW₁ hC₁ hR₁ happ.2
   have hrA : r < addrSpace := hrc.elim (fun e => e ▸ hcA) id
   have hr0 : ¬ IsScalar r → r ≠ 0 := fun hns e => by
     have hpos : 0 < argRefs [r] r := by simp [argRefs, hns]
@@ -1423,7 +1558,7 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
       exact .inl ⟨ob', hb, rfl⟩
   have hW₃ : (CallState.entry [] (V₂.setThunk t hdr₂ size r 0) rd').ReadsLaid A R resv :=
     hW₂.entry_of (fun _ hX hV => hV.setThunkValue (hX t _ htR₂ ht2) ht2 hw2 hv2 hrA) hroot₃ hbody₃
-      fun _ _ hb => hb
+      (setThunk_storage ht2).1 (fun q o o' _ => (setThunk_storage ht2).2 q o o') fun _ _ hb => hb
   refine ⟨K₂, CallGlobal.entry_laid hW₃ hG₃ (UntrackedSkips.setBody (H := V₂.heap) hC₂.skips ht2 _)
     (setThunk_rcRange ht2 rfl fun c o h => (hC₂.objs c o h).1),
     CallReads.next_of hC₂.inv.1 hR₂ hroot₃ hbody₃ (untracked_keep_setBody (H := V₂.heap) ht2 _),
@@ -1436,7 +1571,7 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
 value read with no effect, an unforced one forced
 (`ThunkForce.callGlobal`). The value is one the call reads, through the
 thunk. -/
-theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
@@ -1451,7 +1586,7 @@ theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
   obtain ⟨hdr, size, v, c, hth, h⟩ := h
   by_cases hv : v = 0
   · rw [ite_eq_left_of_eq_true _ _ (eq_true hv)] at h
-    exact ThunkForce.callGlobal hS hSG hG hQ hW hRt hC hR h
+    exact ThunkForce.callGlobal hS hpk hSG hG hQ hW hRt hC hR h
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at h
     obtain ⟨hdr', size', c', hth', hr0, hV', hrd'⟩ := h
     subst V' rd'
@@ -1466,7 +1601,7 @@ theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
 reads, so not being deleted (`GlobalInv.incRefN_skips`): the call gains
 the result's reference, the ledger the increment's skips, at an untracked
 count. -/
-theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
@@ -1478,7 +1613,7 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
       CallReads R Q L (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A R resv := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
-  obtain ⟨K₁, hC₁, hR₁, hW₁, hrR⟩ := ThunkGetAny.callGlobal hS hSG hG hQ hW hRt hC hR hget
+  obtain ⟨K₁, hC₁, hR₁, hW₁, hrR⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hQ hW hRt hC hR hget
   by_cases hs : IsScalar r
   · simp only [Inc, hs, ite_true] at hinc
     obtain ⟨rfl, rfl⟩ := hinc
@@ -1487,7 +1622,8 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
       fun q hq => hq.imp (fun h => absurd h (by rw [e]; omega)) id
     refine ⟨K₁, CallGlobal.entry (hC₁.inv.congr_held fun q => ?_) hC₁.skips hC₁.objs,
       hR₁.of_roots rfl hroots,
-      hW₁.mono rfl rfl (fun c hc => hc.mono_roots hroots) fun b hb => hW₁.2 b hb⟩
+      hW₁.mono rfl rfl (fun c hc => hc.mono_roots hroots) (fun _ h => by cases h)
+        fun b hb => hW₁.reserved b hb⟩
     show ext q + argRefs [] q = ext q + argRefs [r] q
     rw [e, argRefs_nil]
   · simp only [Inc, hs, ite_false] at hinc
@@ -1515,8 +1651,24 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
       · simp only [LeanHeap.setRc, e, ite_false] at hb
         exact ⟨ob', hb, rfl⟩
     have hW₂ : (CallState.entry [r] V' rd').ReadsLaid A R resv :=
-      hW₁.entry_of (fun _ _ hV => hV.incRefN hinc) hroot hbody fun b _ hb => by
-        obtain ⟨o', -, rfl, -⟩ := hinc; exact hb
+      hW₁.entry_of (fun _ _ hV => hV.incRefN hinc) hroot hbody
+        (fun c oc hn hc _ => by
+          change V'.heap c = some oc at hc
+          rw [hH] at hc
+          obtain ⟨o₀, h₀, -⟩ := setRc_some hc; rw [hn] at h₀; cases h₀)
+        (DropStorage.surv_of (s := CallState.entry [] V₁ rd₁) (t := CallState.entry [r] V' rd')
+          (fun c oc oc' hc hc' => by
+            change V'.heap c = some oc' at hc'
+            rw [hH] at hc'
+            obtain ⟨o₀, h₀, hb₀, he₀, -⟩ := setRc_some hc'
+            cases h₀.symm.trans hc
+            refine ⟨hb₀, he₀, fun n hn => ?_⟩
+            obtain ⟨o', -, rfl, -⟩ := hinc; exact hn)
+          fun c oc hc hu => by
+            rw [show (CallState.entry [r] V' rd').view.heap = _ from hH]
+            exact setRc_incRefN_keep (n := 1) ho (hra o ho) c oc hc hu)
+        fun b _ hb => by
+          obtain ⟨o', -, rfl, -⟩ := hinc; exact hb
     refine ⟨K₁ ++ _, CallGlobal.entry_laid hW₂ ?_ (by simpa only [List.append_assoc] using hK₂)
       (fun c oc hc => ?_), ?_, hW₂⟩
     · have := hG₂.congr_held (held' := fun q => ext q + argRefs [r] q) fun q => by
@@ -1547,7 +1699,7 @@ thunk's, the value returned borrowed), the premise and the layout.
 `ThunkForce` is the forcing by one thread, so a shared thunk, whose
 forcing may mark the value or wait on another forcer, is outside it
 (`ThunkForcePre`'s `Unshared`). -/
-theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
@@ -1559,7 +1711,7 @@ theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
     ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧ GlobalInv V' ext (L ++ (K ++ K₂)) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
       CallReads R Q L (CallState.entry [] V' rd') ∧ (CallState.entry [] V' rd').ReadsLaid A R resv := by
-  obtain ⟨K₂, hC, hR', hW', -⟩ := ThunkForce.callGlobal hS hSG hG hQ hW hRt
+  obtain ⟨K₂, hC, hR', hW', -⟩ := ThunkForce.callGlobal hS hpk hSG hG hQ hW hRt
     (CallGlobal.entry_laid hW (h.congr_held fun q => by
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hf
   exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
@@ -1569,7 +1721,7 @@ theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
 /-- **`lean_thunk_get_own` from the global invariant**: as
 `ThunkForce.globalInv`; every return leaves the invariant with the
 result's reference among the threads'. -/
-theorem ThunkGetOwn.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+theorem ThunkGetOwn.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
@@ -1582,7 +1734,7 @@ theorem ThunkGetOwn.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
       GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
       CallReads R Q L (CallState.entry [r] V' rd') ∧ (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨K₂, hC, hR', hW'⟩ := ThunkGetOwn.callGlobal hS hSG hG hQ hW hRt
+  obtain ⟨K₂, hC, hR', hW'⟩ := ThunkGetOwn.callGlobal hS hpk hSG hG hQ hW hRt
     (CallGlobal.entry_laid hW (h.congr_held fun q => by
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hg
   exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by

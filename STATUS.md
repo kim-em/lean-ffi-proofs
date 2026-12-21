@@ -1198,9 +1198,11 @@ and its exit are on main.
     one step each. Application and forcing (`ApplyGlobal.lean`): from
     `GlobalInv` with the closure's and the arguments' references among
     the threads', the earlier skips at untracked counts, the counts in
-    range, `CallReads` and the layout of what the call reads at entry
-    (`CallState.ReadsLaid`, `CallLaid.lean`: the bytes lay out the view
-    off exceptions none of which the call reads), every callee legal at
+    range, `CallReads` and the layout and storage of what the call reads
+    at entry (`CallState.ReadsLaid`, `CallLaid.lean`: the bytes lay out
+    the view off exceptions none of which the call reads, and every
+    object at a tracked count it reads is allocator-backed and packable,
+    as `EntryOK.storage` has it), every callee legal at
     the layout of its entry (`CodeSpecs.LegalLaid`, which gives the
     sequential `CodeSpecs.Legal` too, `CodeSpecs.LegalLaid.legal`), every
     return of `Apply` (`Apply.globalInv`) and of `lean_thunk_get_own`
@@ -1260,9 +1262,10 @@ and its exit are on main.
     string: no `EntryOK` holds there and the bytes lay out the view only
     off that object, while `GlobalInv`, `CallReads` and the layout of
     what the call reads hold, and the return keeps all three, the string
-    encoded. These are preservation results over the returns the model
-    admits: nothing is asked of storage (`EntryOK.storage`), so a return
-    may free an object with no recorded block.
+    encoded; on the same heap and bytes with no block for the string,
+    which the call holds the only reference to, the layout and the
+    invariant hold but the storage does not: a free of storage the
+    allocator never handed out is rejected.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1304,10 +1307,7 @@ and its exit are on main.
       caller keeps (a global `StepFrame` over the reach of the roots
       `R`: shapes, the bytes past `m_rc`, blocks), so that the caller's
       kept values are unchanged across a global call, as
-      `CallPost.keeps_repr` states them for the sequential forms; and
-      with it the storage of what the call reads (`DropStorage`, as
-      `EntryOK.storage` has it), so that these are a domain and not only
-      preservation over the returns the model admits;
+      `CallPost.keeps_repr` states them for the sequential forms;
     - for the global invariant: using the global forms of a call's run,
       application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
       with `Rely` beyond `RelyRC.lean`'s read-only calls needs a
