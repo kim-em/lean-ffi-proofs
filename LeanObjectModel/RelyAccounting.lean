@@ -695,6 +695,7 @@ theorem Prim.accountedOn {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' 
     {L' : List InFlight} (h : Prim A c p s V' rd' L') :
     ∃ W, AccountedOn s.V.heap s.L V'.heap L' W c p := by
   cases h with
+  | scratch => exact ⟨[], by simpa using AccountedOn.same s.V.heap s.L (fun _ => 0)⟩
   | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
     exact ⟨[], hi.accountedOn ho hr fun x hx => by rw [(List.mem_replicate.mp hx).2]; rfl⟩
   | decRefLive _ _ _ _ hd =>

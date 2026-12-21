@@ -155,6 +155,22 @@ theorem RunState.Laid.of_laid {hf : Nat → Nat} {s : RunState} (h : s.g.V.Laid 
 theorem GState.Laid.runLaid {hf : Nat → Nat} {s : RunState} (h : s.g.Laid A) : s.Laid A hf :=
   h.mono fun _ h => .inl h
 
+/-- Bytes changed only apart from every object, pending block and block
+of the view, below the profile's top (scratch storage), keep its
+layout. -/
+theorem AllocView.LaidOff.scratch {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    (hV : V.LaidOff A X rd) (hw : ∀ x, rd' x ≠ rd x → V.Apart x 1 ∧ x < A.top) :
+    V.LaidOff A X rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hbl, hW⟩ := hV
+  have hk : ∀ a o, V.heap a = some o → ∀ x, a ≤ x → x < a + o.extent → rd' x = rd x :=
+    fun a o ha x h1 h2 => Classical.byContradiction fun hne => by
+      rcases (hw x hne).1.1 a o ha with h | h <;> omega
+  refine ⟨hE.frame fun a o ha _ x h1 h2 => hk a o ha x h1 h2, hnd, hb, hbnd, hbl, ?_⟩
+  intro x b hx
+  by_cases e : rd' x = rd x
+  · exact hW x b (e ▸ hx)
+  · exact (hw x e).2
+
 /-- Every primitive keeps the layout, by its contract, whatever the
 exceptions. -/
 theorem Prim.laid {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : AllocView}
@@ -165,6 +181,7 @@ theorem Prim.laid {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : Allo
   | decRefLive _ _ _ _ hd => exact hV.decRefLive hd
   | decRef _ hd _ _ => exact hV.drop hd
   | decRefCold _ hroot hd _ _ => exact hV.decRefCold hroot hd
+  | scratch hw => exact hV.scratch hw
   | freeObject _ _ hf => exact hV.freeObject hf
   | miFree _ _ hf => exact hV.miFree hf
   | copySarray _ _ hc _ _ => exact hV.copySarray hc
@@ -559,6 +576,7 @@ theorem Prim.pending_eq {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' 
   | decRefLive _ _ _ _ h => obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; rfl
   | decRef _ h => exact h.pending_eq
   | decRefCold _ _ h => exact h.pending_eq
+  | scratch => rfl
   | freeObject _ _ h => obtain ⟨_, _, _, _, rfl, -⟩ := h; rfl
   | @miFree _ _ q _ op _ _ _ hq h =>
     rcases h with ⟨n, hn, -, -⟩ | ⟨_, _, _, _, rfl, -⟩
@@ -867,6 +885,10 @@ theorem Prim.pendKept {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : 
     (hV : s.V.LaidOff A X s.rd) :
     ∀ q ∈ s.V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = s.rd x := by
   cases h with
+  | scratch hw =>
+    intro q hq x h1 h2
+    refine Classical.byContradiction fun hne => ?_
+    rcases (hw x hne).1.2.1 q hq with h | h <;> omega
   | incRefN _ _ _ _ _ _ h => unfold IncRefN at h; exact RcUpdate.pendKept hV h
   | decRefLive _ _ _ _ h => obtain ⟨_, _, _, _, h⟩ := h; exact RcUpdate.pendKept hV h
   | decRef _ h => exact DropBy.pendKept hV h

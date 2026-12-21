@@ -732,11 +732,15 @@ inductive Prim (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GState �
       (∀ o, s.V.heap a = some o → o.1.rc = 1 → L₂ = []) →
       CopyArraySkips s.V.heap V'.heap a r L₂ →
       Prim A (single a) (single r) s V' rd' (s.L ++ L₂)
+  | scratch {s : GState} {rd' : ByteReader} :
+      (∀ x, rd' x ≠ s.rd x → s.V.Apart x 1 ∧ x < A.top) →
+      Prim A (fun _ => 0) (fun _ => 0) s s.V rd' s.L
 
 /-- Each primitive's heap move is an `RCMove`. -/
 theorem Prim.rcMove {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : Prim A c p s V' rd' L') : ∃ fresh, RCMove s.V.heap V'.heap fresh := by
   cases h with
+  | scratch => exact ⟨fun _ => False, RCMove.refl _ _⟩
   | incRefN _ _ _ _ _ _ hi => exact ⟨_, hi.rcMove⟩
   | decRefLive _ _ _ _ hd => exact ⟨_, hd.rcMove⟩
   | decRef _ hd _ _ => exact ⟨_, hd.rcMove⟩
@@ -921,6 +925,7 @@ theorem Prim.noNewPersistent {c p : Nat → Nat} {s : GState} {V' : AllocView} {
       (hd : DecRef a V rd (.ok (V', rd'))) =>
     DropBy.noNewPersistent (fun _ h => decRef_eq_zero h) hd
   cases h with
+  | scratch => exact NoNewPersistent.refl _
   | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
     obtain ⟨o₁, ho₁, rfl, -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -1161,6 +1166,7 @@ theorem Prim.noNewShared {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' 
       (hd : DecRef a V rd (.ok (V', rd'))) =>
     DropBy.noNewShared (fun _ _ h => isUnshared_decRef h) hd
   cases h with
+  | scratch => exact NoNewShared.refl _
   | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
     obtain ⟨o₁, ho₁, rfl, -, -⟩ := hi
     rw [ho] at ho₁; cases ho₁
@@ -1252,6 +1258,7 @@ theorem Prim.fresh_refs {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' :
     (hz : 0 < o'.2.refs.count z) :
     ∃ a oa, 0 < c a ∧ s.V.heap a = some oa ∧ 0 < oa.2.refs.count z := by
   cases h with
+  | scratch => rw [hx] at hx'; cases hx'
   | incRefN _ _ _ _ _ _ hi => exact (hi.rcMove.no_fresh hx hx').elim
   | decRefLive _ _ _ _ hd => exact (hd.rcMove.no_fresh hx hx').elim
   | decRef _ hd _ _ => exact (hd.rcMove.no_fresh hx hx').elim
@@ -1299,6 +1306,7 @@ theorem Prim.consumed_le {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' 
     · subst e; simp only [single_self]; exact Nat.le_trans ha (ho _)
     · simp [single_ne e]
   cases h with
+  | scratch => exact Nat.zero_le _
   | incRefN => exact Nat.zero_le _
   | @decRefLive _ a _ _ _ _ ha _ _ _ _ =>
     by_cases e : q = a
@@ -1348,6 +1356,7 @@ theorem Prim.envPrim {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : By
     {L' : List InFlight} (h : Prim A c p s V' rd' L') (hinv : s.Inv) :
     ∃ L'', EnvPrim A c p s ⟨V', rd', fun q => s.held q + p q - c q, L'', s.D, s.dels, s.raw, s.resv⟩ := by
   cases h with
+  | scratch hw => exact ⟨_, .scratch hw, rfl, rfl, by simpa [GState.Inv] using hinv, rfl, rfl, rfl⟩
   | @incRefN _ a n o _ _ haD ho hr hcw hia hn hi =>
     obtain ⟨o', ho', hG⟩ := hinv.incRefN haD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hr) hi
     rw [ho] at ho'; cases ho'
@@ -1702,6 +1711,7 @@ adds no correction. -/
 theorem Prim.ledger {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : Prim A c p s V' rd' L') : LedgerStep R s.L L' V'.heap := by
   cases h with
+  | scratch => exact LedgerStep.refl _ _
   | incRefN => exact .inl ⟨_, rfl, fun x hx => .inr (.inl ⟨_, (List.mem_replicate.mp hx).2⟩)⟩
   | decRefLive =>
     refine .inl ⟨_, rfl, fun x hx => ?_⟩
@@ -1887,6 +1897,7 @@ the increments leave there and the final drop does not raise
 theorem Prim.skipsUntracked {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : Prim A c p s V' rd' L') : SkipsUntracked s.L L' V'.heap := by
   cases h with
+  | scratch => exact SkipsUntracked.refl _ _
   | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
     intro b ob hlt hb
     rw [List.count_append, List.count_replicate] at hlt
@@ -5868,6 +5879,7 @@ theorem Prim.reach {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : Byte
       · have : x = a := Classical.byContradiction fun e => by simp [single_ne e] at hx
         subst this; exact .inr (.root (.inl (by simp)))
   cases h with
+  | scratch => rcases hx with hx | hx <;> simp at hx
   | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
     obtain ⟨o₀, h₀, rfl, -, -⟩ := hi
     rw [ho] at h₀; cases h₀
