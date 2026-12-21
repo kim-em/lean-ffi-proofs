@@ -826,9 +826,10 @@ and its exit are on main.
     copy's gives `OwnsRef` and the argument's block, not `DropPre`'s
     storage conditions on what the argument's drop could free besides
     the argument (its elements and below, whose counts the worklist
-    could exhaust), which `CopyExpandArrayPre` asks there. A
-    value statement from the footprint alone, without a consistent view
-    of the whole heap, is not proved.
+    could exhaust), which `CopyExpandArrayPre` asks there. Each value
+    statement also has a footprint form, from a reading thread's heap
+    rather than a consistent view of the whole heap (`*.valueAt_foot`,
+    #74).
     Non-vacuity with a copy paused mid-transfer on both paths, with an
     element's pending acquisition that the drop's ledger condition read
     before the increments would reject, on the shared path and (with the
