@@ -41,3 +41,4 @@ import LeanObjectModelTests.CallCheck
 import LeanObjectModelTests.AddressProfile
 import LeanObjectModelTests.ClosureGlobal
 import LeanObjectModelTests.BigTemp
+import LeanObjectModelTests.CallGlobal

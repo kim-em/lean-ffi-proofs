@@ -1043,23 +1043,47 @@ and its exit are on main.
     so do `Headroom`, every `DropLedgerOK`, `StaleOnly` of every other
     object, the discipline's partition of the references and its
     `skipped` clause, and `Accessible` (`BigTempQuiet.project`, the
-    temporaries erased from the call's own references too). Not
-    covered: a state at which the call has stored a temporary in an
-    object of its own (`lean_nat_big_div`'s private pair). The
+    temporaries the call holds erased from its own references too; one
+    it has stored in an object of its own, `lean_nat_big_div`'s private
+    pair, stays as that object's edge with its `skippedInc`,
+    `tempSkips_split`). The
     regression (`tests/LeanObjectModelTests/BigTemp.lean`): from a state
     within the headroom bound, another thread's legal commit moves the
     argument from `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1` mid-call,
     where a temporary pair no longer leaves the count as it was, and the
-    assumption rejects the window. Non-vacuity on the closure tests' runs
+    assumption rejects the window; a stored temporary is accepted and
+    kept. Non-vacuity on the closure tests' runs
     (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
     run of a shared release (whose tracked fixed argument skips nothing,
     for any run), and
     `lean_big_int_to_nat` returning its argument
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). Not here: the
     calls that run a closure's code (`lean_apply_*`, thunk forcing) as
-    whole steps, which need the call rules' steps over `GlobalInv`;
-    `DecEach` (a list of drops) as one step; and the owned
-    `ThunkGetOwn` (the borrowed read, then a `lean_inc` of the value).
+    whole steps.
+  - A call's operations over the global invariant
+    (`CallGlobal.lean`), sequential: each operation of a call
+    (`CallStep`) keeps `CallGlobal`, `GlobalInv` with the references
+    outside the call and the call's own, the ledger from before the call
+    followed by the skips the run recorded (`CallStepSkips`,
+    `TraceSkips`), each at an untracked count (`UntrackedSkips`), so a
+    legal run does (`LegalRun.callGlobal`), and a return leaves
+    `GlobalInv` with the result's reference (`CallPost.globalInv`), from
+    an entry premise on the ledger (`CallGlobal.entry`: no entry from an
+    object the call can read, each about one at a tracked count a
+    `stale` edge). A skip at a sticky-drop, frozen, persistent or stuck
+    count names an object no later drop frees
+    (`UntrackedSkips.not_freed`), and the call keeps it untracked.
+    `DecEach` (`DecEach.globalInv`) and the owned `ThunkGetOwn` of a
+    forced thunk (`ThunkGetOwn.globalInv_forced`) as one step each.
+    The entry premise does not follow from the apply theorems'
+    sequential preconditions (`EntryOK`, `RCSoundMT`), which state no
+    ledger; it holds with an empty one. Non-vacuity
+    (`tests/LeanObjectModelTests/CallGlobal.lean`): a call dropping a
+    capture at a frozen count, from a ledger with an earlier skip of it;
+    `DecEach` and `lean_thunk_get_own` at a frozen count; and the
+    release of a shared closure with a `stale` edge from itself to a
+    frozen fixed argument (one `skippedInc` appended, the `stale` entry
+    kept, the closure alive).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1074,8 +1098,9 @@ and its exit are on main.
     Missing:
     - for the global invariant: the calls that run a closure's code
       (`lean_apply_*` and thunk forcing) as whole steps, composing
-      `ClosureGlobal.lean`'s steps with the code's own (each call rule's
-      step over `GlobalInv`, and a run's ledger). Using it with
+      `ClosureGlobal.lean`'s steps with the code's own runs
+      (`CallGlobal.lean`), from an entry over `GlobalInv` with the
+      ledger premise. Using it with
       `Rely` beyond `RelyRC.lean`'s read-only calls needs a `Footprint`
       restricted to owning edges (today's follows physical slots, stale
       edges included). That the runtime and the other threads preserve

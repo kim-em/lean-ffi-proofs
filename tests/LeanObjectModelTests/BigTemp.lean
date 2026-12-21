@@ -66,16 +66,28 @@ theorem tempWord_small {w : List Bool} (hw : w = [] ∨ w = [true] ∨ w = [true
   rcases hw with rfl | rfl | rfl <;> rcases k with _ | _ | k <;>
     simp [tempExcess, tempDepth] <;> decide
 
+/-- Nothing stored: no object of the call's own (`P = []`). -/
+theorem edgesFrom_nil (H : LeanHeap) (a : Nat) : edgesFrom H [] a = 0 := rfl
+
 theorem quiet : BigTempQuiet 0x40 win := by
   intro p hp
   simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl
-  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inl rfl), by decide,
+  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inl rfl),
+      ⟨[], List.nodup_nil, nofun, by rw [edgesFrom_nil]; decide, by rw [edgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₀, tempSkips]⟩⟩
-  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)), by decide,
+  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
+      ⟨[], List.nodup_nil, nofun, by rw [edgesFrom_nil]; decide, by rw [edgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₁, tempSkips]⟩⟩
-  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inr rfl)), by decide,
+  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inr rfl)),
+      ⟨[], List.nodup_nil, nofun, by rw [edgesFrom_nil]; decide, by rw [edgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₂, tempSkips]⟩⟩
+
+theorem fzView_heap {c : Nat} {o : Obj} (h : fzView.heap c = some o) : c = 0x40 ∧ o = fz := by
+  simp only [fzView, fzList, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact ⟨by simpa using he, rfl⟩
+  · cases h
 
 /-- Each state of the window satisfies the invariant with its
 temporaries, since the call-level state does without them
@@ -84,7 +96,17 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
   have hmine : p.1.mine 0x40 ≤ p.1.g.held 0x40 := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
-  obtain ⟨L₀, hL, -, hG, -⟩ := quiet.project hp hmine
+  obtain ⟨L₀, P, hL, -, -, hP, -, -, hG, -⟩ := quiet.project hp hmine
+  have hV : p.1.g.V = fzView := by
+    simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl <;> rfl
+  -- the call holds no object of its own: the only object is the argument
+  have hP0 : P = [] := List.eq_nil_iff_forall_not_mem.mpr fun q hq => by
+    obtain ⟨⟨o, ho, h1⟩, -⟩ := hP q hq
+    rw [hV] at ho
+    obtain ⟨-, rfl⟩ := fzView_heap ho
+    exact absurd h1 (by decide)
+  subst hP0
   apply hG.mpr
   have hn : L₀ = [] := by
     have := hL.length_eq
@@ -94,8 +116,10 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
       exact List.eq_nil_of_length_eq_zero (by
         simp only [s₀, s₁, s₂, List.length_cons, List.length_nil] at this; omega)
   subst hn
-  have he : (fun c => p.1.g.held c - if c = 0x40 then (tempExcess p.2).toNat else 0) =
+  have he : (fun c => p.1.g.held c -
+      if c = 0x40 then (tempExcess p.2).toNat - edgesFrom p.1.g.V.heap [] 0x40 else 0) =
       heldOf [(0x40, N)] := funext fun c => by
+    rw [edgesFrom_nil, Nat.sub_zero]
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     by_cases h : c = 0x40
     · subst h; rcases hp with rfl | rfl | rfl <;> decide
@@ -104,8 +128,8 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
   have hD : p.1.g.D = [] ∧ p.1.g.V = fzView := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
-  show GlobalInv p.1.g.V _ [] p.1.g.D
-  rw [he, hD.1, hD.2]
+  show GlobalInv p.1.g.V _ ([] ++ List.replicate (edgesFrom p.1.g.V.heap [] 0x40) _) p.1.g.D
+  rw [he, edgesFrom_nil, hD.1, hD.2]
   exact call_inv
 
 /-! ## The regression: a legal mid-call commit out of the frozen band -/
@@ -214,5 +238,67 @@ example (s : RunState) (w : List Bool) (h : s.g.V.heap = sdHeap) (win : List (Ru
   rw [h] at ho
   obtain ⟨-, rfl⟩ := sdHeap_eq ho
   exact absurd hf (by decide)
+
+/-! ## A temporary stored in an object of the call's own
+
+`lean_nat_big_div` of a frozen `a < b` builds a private pair holding its
+reference to `a`. While the pair holds it, the temporary is the pair's
+edge to `a`, with its `skippedInc`, and no thread's reference: the
+window admits the state (the pair is the call's, `GlobalExclusive`),
+and the projection keeps the stored temporary. -/
+
+/-- The private pair, at the single-threaded count 1, holding the
+call's temporary reference to the argument. -/
+def pair : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+def pairList : List (Nat × Obj) := [(0x40, fz), (0x80, pair)]
+
+def pairView : AllocView := ⟨.ofList pairList, [], [(0x40, 8), (0x80, 16)]⟩
+
+/-- The call has moved its temporary increment's reference into the
+pair: the threads hold `N` references to the argument and the pair's
+one, the call the pair's. -/
+def t₁ : RunState :=
+  ⟨⟨pairView, fun _ => none, heldOf [(0x40, N), (0x80, 1)], [.skippedInc 0x40], []⟩,
+    heldOf [(0x80, 1)]⟩
+
+theorem t₁_inv : t₁.g.Inv :=
+  ⟨globalCount_of_check (l := pairList) (by decide), fun _ h => nomatch h⟩
+
+theorem pairView_heap {c : Nat} {o : Obj} (h : pairView.heap c = some o) :
+    (c = 0x40 ∧ o = fz) ∨ (c = 0x80 ∧ o = pair) := by
+  simp only [pairView, pairList, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+/-- The pair is the call's alone. -/
+theorem pair_exclusive : GlobalExclusive t₁.g.V.heap t₁.g.held t₁.mine t₁.g.L 0x80 := by
+  refine ⟨⟨pair, rfl, rfl⟩, by decide, by decide, by decide, fun x hx hxt => ?_, fun c oc hc => ?_⟩
+  · simp only [t₁, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxt
+  · rcases pairView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
+
+/-- The window of that state: its temporary is stored (`P = [0x80]`). -/
+theorem quiet_stored : BigTempQuiet 0x40 [(t₁, [true])] := by
+  intro p hp
+  simp only [List.mem_singleton] at hp; subst hp
+  exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
+    ⟨[0x80], by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive,
+      by decide, by decide⟩,
+    ⟨[], by simp [t₁, tempSkips]⟩⟩
+
+/-- The projection keeps the stored temporary: nothing is erased from
+the references, and its `skippedInc` stays. -/
+example : ∃ L₀ P, t₁.g.L.Perm (L₀ ++ tempSkips 0x40 [true]) ∧ edgesFrom t₁.g.V.heap P 0x40 = 1 ∧
+    (tempExcess [true]).toNat - edgesFrom t₁.g.V.heap P 0x40 = 0 := by
+  obtain ⟨L₀, P, hL, -, -, -, hk, hk2, -⟩ :=
+    quiet_stored.project (List.mem_singleton_self _) (by decide)
+  have h1 : (tempExcess [true]).toNat = 1 := by decide
+  have h0 : t₁.mine 0x40 = 0 := by decide
+  simp only at hk hk2
+  rw [h1] at hk hk2; rw [h0] at hk2
+  exact ⟨L₀, P, hL, by omega, by rw [h1]; omega⟩
 
 end LeanObjectModelTests.BigTemp
