@@ -421,9 +421,10 @@ and its exit are on main.
       execution the spec lists returns under the allocator premise
       `AllocServes`, service on the prefixes an abstract allocator
       relation fixed at the call's entry reaches (`AllocRel`); trusted:
-      that a runtime call's execution is listed and its grants, frees
-      and refusal are that relation's (the adapter's projection
-      obligation, docs/TRUST.md), and that it ends (termination). So it
+      that a runtime call's executions are exactly the listed ones
+      (every actual one listed, every listed one actual) and that their
+      grants, frees and refusal are that relation's on legal prefixes
+      (the adapter's projection obligation, docs/TRUST.md), and that it ends (termination). So it
       returns from an entry with one free gap of its bound,
       `CodeSpec.returns`, `apply1_returns`, and without the allocator
       premise where the bound is 0; a binding's return promise asks

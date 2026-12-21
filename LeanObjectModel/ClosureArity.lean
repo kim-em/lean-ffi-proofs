@@ -876,8 +876,8 @@ tagged scalars, from any caller state the binding's precondition `P`
 admits: the code's execution from the state `OverCall` gives (the
 retired or incremented closure, `OverCall.entryOK_oversat`) returns,
 where the binding established room for the code's bound at every such
-state (`RoomAfter` through `OverCall`, at the closure's header in each
-admitted state, since `OverCall` branches on it) and the allocator
+state (`RoomAfter` through `OverCallBound`, with the closure, its
+header and its code's bound in each admitted state) and the allocator
 serves it, and
 the returned closure represents `g x`. -/
 theorem apply_over2_first_returns {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ]
@@ -889,12 +889,10 @@ theorem apply_over2_first_returns {α β γ : Type} [LeanRepr α] [LeanRepr β] 
     (ha : ScalarArg x a) (hb : IsScalar b) (ha' : a < addrSpace) (hentry : EntryOK F G [f, a, b] V rd)
     (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed))
     (hs : S fn = some spec)
-    (hroom : RoomAfter P (fun V rd V₀ rd₀ => ∃ hdr' n', V.heap f = some (hdr', .closure fn (fixed.length + 1) fixed) ∧
-      OverCall false f hdr' fn (fixed.length + 1) fixed n' V rd V₀ rd₀)
-      fun V₀ => spec.bound (fixed ++ [a]) V₀.heap)
+    (hroom : RoomAfter P (OverCallBound S f a))
     (hcall : OverCall false f hdr fn (fixed.length + 1) fixed n V rd V₀ rd₀)
     (hexec : spec.Exec (fixed ++ [a]) V₀ rd₀ obs out) {A : AllocRel}
-    (hA : AllocServes V₀ (CallState.entry (fixed ++ [a]) V₀ rd₀) spec.globals
+    (hA : AllocServes (CallState.entry (fixed ++ [a]) V₀ rd₀) spec.globals
       (spec.bound (fixed ++ [a]) V₀.heap) A)
     (hF : obs.Follows (CallState.entry (fixed ++ [a]) V₀ rd₀) A) :
     ∃ w V₂ rd₂, out = .ok (w, V₂, rd₂) ∧
@@ -918,7 +916,7 @@ theorem apply_over2_first_returns {α β γ : Type} [LeanRepr α] [LeanRepr β] 
     · simp only [List.mem_singleton] at hc; subst hc; exact ha'
   obtain ⟨-, hL, hPr⟩ := hacc.2 x a V₀ rd₀ F' hx (ha.2 _) hw₀ hcap₀ hE₀
   obtain ⟨w, V₂, rd₂, rfl, hcp⟩ :=
-    CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ hP ⟨hdr, n, ho, hcall⟩)
+    CodeSpec.returns hL hPr hexec hA hF (hroom V rd V₀ rd₀ _ hP ⟨hdr, fn, fixed, spec, n, ho, hs, hcall, rfl⟩)
   exact ⟨w, V₂, rd₂, rfl, hcp, hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _) hcap₀ ⟨obs, hexec⟩⟩
 
 end LeanObjectModel

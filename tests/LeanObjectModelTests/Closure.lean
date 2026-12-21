@@ -389,7 +389,7 @@ theorem emptyStr_isFun : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit
 under the allocator premise (`CodeSpec.returns`). -/
 example {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hx : emptyStrSpec.Exec [box 0] V rd obs out)
-    {A : AllocRel} (hA : AllocServes V (CallState.entry [box 0] V rd) emptyStrSpec.globals 40 A)
+    {A : AllocRel} (hA : AllocServes (CallState.entry [box 0] V rd) emptyStrSpec.globals 40 A)
     (hF : obs.Follows (CallState.entry [box 0] V rd) A) (hroom : V.Room 40) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
   let ⟨r, V', rd', h, _⟩ := CodeSpec.returns emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
@@ -537,7 +537,7 @@ the caller's entry state on the closure and `lean_box(0)`
 the code's entry with the string alone. -/
 theorem const_callable : CallableOn constSpecs constHeap 0x80 (fun _ : Unit => True) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, fun _ _ _ =>
-    ⟨0, fun _ _ _ _ _ _ _ _ => Nat.le_refl 0, box 0, constView, readerOf constList,
+    ⟨0, by intros; exact Nat.le_refl 0, box 0, constView, readerOf constList,
       ⟨fun _ => 0, []⟩, fun _ => False, constView.freeObj 0x80, readerOf constList, rfl,
       fun _ _ => rfl, by decide, rfl, const_entry, ?_, rfl, .inl rfl⟩⟩
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], rfl, ?_⟩
@@ -589,7 +589,7 @@ theorem snd_callable2 :
     @CallableOn2 (PLift True) Nat (LeanRepr.erased _) _ sndSpecs sndClosure 0x40
       (fun _ n => SmallNat n) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, fun _ n _ _ hn =>
-    ⟨0, fun _ _ _ _ _ _ _ _ _ _ => Nat.le_refl 0, box 0, box n, sndView, readerOf sndList,
+    ⟨0, by intros; exact Nat.le_refl 0, box 0, box n, sndView, readerOf sndList,
       ⟨fun _ => 0, []⟩, fun _ => False, sndView.freeObj 0x40, readerOf sndList, rfl,
       ?_, box_lt _, box_lt _, rfl, (IsNat.small hn).mpr rfl, snd_entry n, ?_, rfl,
       (IsNat.small hn).mpr rfl, .inl rfl⟩⟩
@@ -602,7 +602,9 @@ theorem snd_callable2 :
 
 /-- A model-only spec of code of a `Unit` argument whose resource bound
 is every byte of the packable range a block can have, `2 ^ 48 - 8`; its
-executions do not matter here. -/
+executions do not matter here. The regression is pinned to a profile at
+least 48 bits wide (`userMax = 2 ^ 48` today): on a narrower one, such
+as four-level x86-64's, no view has room for that bound at all. -/
 def wideSpec : CodeSpec where
   Pre _ _ _ := True
   Exec _ _ _ _ _ := False
@@ -644,11 +646,11 @@ theorem persistent_gap_not_callable : ¬ CallableOn wideSpecs wideHeap 0x40 (fun
     · cases hs; rfl
     · cases hs
   subst hsp
-  obtain ⟨B, hB, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, haw, -, hentry, hrel, hax, hroom⟩ := hent () trivial trivial
+  obtain ⟨B, hB, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, haw, hax₀, hentry, hrel, hax, hroom⟩ := hent () trivial trivial
   obtain ⟨hE₁, hcsh⟩ := ReleaseClosure.captures_shape (by decide) ho' hwv hsh hentry hrel
   have hw : ∀ c ∈ ([] : List Nat) ++ [aw], c < addrSpace := fun c hc => by
     simp only [List.nil_append, List.mem_singleton] at hc; subst hc; exact haw
-  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V₁ rd₁ F hcsh hw hax hE₁.no_globals
+  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V rd F G V₁ rd₁ hwv hsh haw hax₀ hentry hrel hax
   -- the release leaves the persistent closure in place
   have hV : V.heap 0x40 = some wideClosure := hwv.trans ho'
   have h1 : V₁.heap 0x40 ≠ none := by
@@ -904,7 +906,7 @@ theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h2 : h.rc = 2) :
     copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort ∧
       ∀ obs out (A : AllocRel), copySpec.Exec [0x40] V rd obs out →
-        AllocServes V (CallState.entry [0x40] V rd) copySpec.globals 40 A →
+        AllocServes (CallState.entry [0x40] V rd) copySpec.globals 40 A →
         obs.Follows (CallState.entry [0x40] V rd) A → V.Room 40 →
           ∃ r V' rd', out = .ok (r, V', rd') := by
   have hb : copySpec.bound [0x40] V.heap = 40 := by
