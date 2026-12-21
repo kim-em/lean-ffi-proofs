@@ -532,16 +532,18 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
 
 /-- `B₃`'s bytes with only what the exclusive copy reads on the
 supported profile: `m_cs_sz` (bytes 4-5) and `m_tag` (byte 7)
-unreadable, and nothing of the element `0x800`. -/
+unreadable, `m_other` (byte 6) holding other bits than `B₃`'s beside
+the same (clear) linearity mark, and nothing of the element `0x800`. -/
 def rd₃ : ByteReader := fun x =>
-  if x = 0x504 ∨ x = 0x505 ∨ x = 0x507 ∨ (0x800 ≤ x ∧ x < 0x808) then none else readerOf l₃ x
+  if x = 0x504 ∨ x = 0x505 ∨ x = 0x507 ∨ (0x800 ≤ x ∧ x < 0x808) then none
+  else if x = 0x506 then some 0x05 else readerOf l₃ x
 
 /-- `B₃` is not encoded in `rd₃` (its header is not all there), -/
 example : ¬ ObjAt rd₃ 0x500 (arr 1 0x800) := by decide
 
 /-- but the fields the copy reads are, -/
-theorem source₃ : ArraySourceAt rd₃ 0x500 (arr 1 0x800) := by
-  unfold ArraySourceAt; decide
+theorem source₃ : ArraySourceAt rd₃ 0x500 (arr 1 0x800) :=
+  ⟨by decide, by decide, by decide, ⟨0x05, rfl, by decide⟩, by decide⟩
 
 /-- so the copy's domain accepts the call from `rd₃`. -/
 theorem copyPre₃' {rd : ByteReader} (hV : V₃.WF rd) :

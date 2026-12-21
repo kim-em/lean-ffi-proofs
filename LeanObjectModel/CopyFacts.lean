@@ -28,8 +28,9 @@ Under `RCSoundMT`, with the caller holding the reference to the argument:
   `ArrayEnsureExclusive.isArray`);
 - every surviving object keeps its allocator block record, so the
   result of an array copy, owned, is in the next drop's or copy's domain
-  (`CopyExpandArray.dropPre_result`, given the storage conditions of what
-  the argument reaches).
+  (`CopyExpandArray.dropPre_result`: what the result's drop can free,
+  the argument's could, `DropExhausts.of_copy`; the argument packable if
+  the result's drop could free it).
 
 The shared path composes three steps: a fresh object, the increments of
 its references (`IncEach.fresh`: balanced, producing the fresh
@@ -701,60 +702,196 @@ theorem AllocBacked.transfer {V V' : AllocView} {c : Nat} {o o' : Obj} (h : Allo
       | (obtain ⟨n, hn⟩ := h; exact ⟨n, hkeep n hn⟩)
       | (rw [he]; exact hkeep _ h)
 
+/-! ## What the copy's drop can free -/
+
+/-- Taking a member out of a list takes its references out of the
+count. -/
+theorem edgesFrom_erase_ite (H : LeanHeap) (L : List Nat) (b c : Nat) :
+    edgesFrom H L c = (if b ∈ L then ((H b).map fun o => o.2.refs.count c).getD 0 else 0) +
+      edgesFrom H (L.erase b) c := by
+  by_cases hb : b ∈ L
+  · simp only [hb, ite_true]; rw [edgesFrom_perm (List.perm_cons_erase hb), edgesFrom_cons]
+  · simp only [hb, ite_false]; rw [List.erase_of_not_mem hb, Nat.zero_add]
+
+/-- Objects of the same shape hold the same references. -/
+theorem SameShape.refs {H H' : LeanHeap} {b : Nat} (h : SameShape H H' b) :
+    ((H b).map fun o => o.2.refs) = ((H' b).map fun o => o.2.refs) := by
+  unfold SameShape at h
+  cases h1 : H b <;> cases h2 : H' b <;> simp_all
+
+/-- What the drop of a copy's result can exhaust, the drop of the
+argument could before the copy: across a step balanced by consuming `a`
+and producing `r`, a fresh object holding `a`'s references, in which
+every other object keeps its shape except `a` when it is freed (and
+nothing referred to it). The copy's references stand for `a`'s: a count
+the drop of `r` can exhaust after the step moved by the edges the step
+added, which are `r`'s, less `a`'s when it is freed. -/
+theorem DropExhausts.of_copy {H H' : LeanHeap} {a r : Nat} {oa or : Obj}
+    (hB : RCBalanced H H' (single a) (single r)) (ha : H a = some oa) (hrn : H r = none)
+    (hr : H' r = some or) (hrefs : or.2.refs = oa.2.refs)
+    (hsh : ∀ c, c ≠ r → SameShape H H' c ∨ (c = a ∧ H' c = none ∧ NoRefsTo H a))
+    {c : Nat} (h : DropExhausts H' r c) (hcr : c ≠ r) : DropExhausts H a c := by
+  have har : a ≠ r := fun e => by rw [e, hrn] at ha; cases ha
+  obtain ⟨S, S', hS, hS', hsurv, hfreed, -⟩ := hB
+  -- one support for both heaps
+  let T := if r ∈ S then S else r :: S
+  have hrT : r ∈ T := by by_cases h : r ∈ S <;> simp [T, h]
+  have hTn : T.Nodup := by
+    by_cases h : r ∈ S
+    · simp only [T, h, ite_true]; exact hS.1
+    · simp only [T, h, ite_false]; exact List.nodup_cons.mpr ⟨h, hS.1⟩
+  have hST : ∀ b, b ∈ S → b ∈ T := fun b hb => by by_cases h : r ∈ S <;> simp [T, h, hb]
+  have hTH : Support H T := ⟨hTn, fun b hb => hST b (hS.2 b hb)⟩
+  have hTH' : Support H' T := ⟨hTn, fun b hb => by
+    by_cases hbr : b = r
+    · rw [hbr]; exact hrT
+    · rcases hsh b hbr with hs | ⟨rfl, hn, -⟩
+      · refine hST b (hS.2 b ?_)
+        unfold SameShape at hs
+        cases h1 : H b <;> cases h2 : H' b <;> simp_all
+      · rw [hn] at hb; cases hb⟩
+  have haT : a ∈ T := hST a (hS.2 a (by simp [ha]))
+  -- the references of an object other than `a` and `r` are unchanged
+  have hsame : ∀ b, b ≠ a → b ≠ r → ((H b).map fun o => o.2.refs) = ((H' b).map fun o => o.2.refs) :=
+    fun b hba hbr => by
+      rcases hsh b hbr with hs | ⟨e, -⟩
+      · exact hs.refs
+      · exact absurd e hba
+  -- the drop of `a` can exhaust `a`'s count when the step frees it
+  have hroot : H' a = none → DropExhausts H a a := fun hn => by
+    obtain ⟨-, hlog, -, -⟩ := hfreed a oa ha hn
+    rcases hsh a har with hs | ⟨-, -, hno⟩
+    · unfold SameShape at hs; rw [ha, hn] at hs; cases hs
+    · rw [hno.edges S, single_self] at hlog
+      exact .mk [] ha hlog List.nodup_nil (by simp) (by simp [edgesFrom])
+  induction h with
+  | @mk c o' n' R' ho' hn' hR' hex hle ih =>
+    simp only [hcr, ite_false, Nat.add_zero] at hle
+    -- `c` was there before, with the count the step moved
+    have hsc : SameShape H H' c := by
+      rcases hsh c hcr with hs | ⟨rfl, hn, -⟩
+      · exact hs
+      · rw [hn] at ho'; cases ho'
+    obtain ⟨o, ho⟩ : ∃ o, H c = some o := by
+      unfold SameShape at hsc
+      cases h1 : H c with
+      | none => rw [h1, ho'] at hsc; cases hsc
+      | some o => exact ⟨o, rfl⟩
+    obtain ⟨-, -, hstep⟩ := hsurv c o o' ho ho'
+    obtain ⟨n, hn, hnn⟩ := hstep.logical hn'
+    rw [edgesFrom_support hS hTH, edgesFrom_support hS' hTH'] at hnn
+    -- the counts of the whole heap, before and after
+    have hWr : ((H r).map fun o => o.2.refs.count c).getD 0 = 0 := by simp [hrn]
+    have hWr' : ((H' r).map fun o => o.2.refs.count c).getD 0 =
+        ((H a).map fun o => o.2.refs.count c).getD 0 := by simp [hr, ha, hrefs]
+    have hT₀ : edgesFrom H ((T.erase a).erase r) c = edgesFrom H' ((T.erase a).erase r) c :=
+      edgesFrom_congr (fun b hb => by
+        have hb₁ := (List.Nodup.erase _ hTn).mem_erase_iff.mp hb
+        have hb₂ := hTn.mem_erase_iff.mp hb₁.2
+        exact hsame b hb₂.1 hb₁.1) c
+    have hrTa : r ∈ T.erase a := (hTn.mem_erase_iff).mpr ⟨Ne.symm har, hrT⟩
+    have eT := edgesFrom_erase_ite H T a c
+    have eT₁ := edgesFrom_erase_ite H (T.erase a) r c
+    have eT' := edgesFrom_erase_ite H' T a c
+    have eT₁' := edgesFrom_erase_ite H' (T.erase a) r c
+    simp only [haT, hrTa, ite_true] at eT eT₁ eT' eT₁'
+    rw [hWr] at eT₁; rw [hWr'] at eT₁'
+    -- the exhausted objects, before and after
+    have hR₀ : edgesFrom H' ((R'.erase r).erase a) c = edgesFrom H ((R'.erase r).erase a) c :=
+      edgesFrom_congr (fun b hb => by
+        have hb₁ := (List.Nodup.erase _ hR').mem_erase_iff.mp hb
+        have hb₂ := hR'.mem_erase_iff.mp hb₁.2
+        exact (hsame b hb₁.1 hb₂.1).symm) c
+    have eR := edgesFrom_erase_ite H' R' r c
+    have eR₁ := edgesFrom_erase_ite H' (R'.erase r) a c
+    rw [hWr'] at eR
+    have hmem : a ∈ R'.erase r ↔ a ∈ R' := by
+      rw [hR'.mem_erase_iff]; exact ⟨fun h => h.2, fun h => ⟨har, h⟩⟩
+    have hR₀n : ((R'.erase r).erase a).Nodup := (hR'.erase _).erase _
+    have haR₀ : a ∉ (R'.erase r).erase a := fun h => ((hR'.erase _).mem_erase_iff.mp h).1 rfl
+    have hexR₀ : ∀ b ∈ (R'.erase r).erase a, DropExhausts H a b := fun b hb => by
+      have hb₁ := (List.Nodup.erase _ hR').mem_erase_iff.mp hb
+      have hb₂ := hR'.mem_erase_iff.mp hb₁.2
+      exact ih b hb₂.2 hb₂.1
+    -- an exhausted object is in the heap
+    have hlive : ∀ b ∈ R', (H' b).isSome := fun b hb => by
+      cases hex b hb with
+      | mk _ hb' _ _ _ _ => simp [hb']
+    have hsr : single r c = 0 := by simp [single, hcr]
+    rw [hsr, Int.ofNat_zero, Int.add_zero] at hnn
+    simp only [hmem] at eR₁
+    rcases hsh a har with hsa | ⟨-, hna, -⟩
+    · -- `a` survives with its references: the new list is the old one without `r`
+      have hWa : ((H' a).map fun o => o.2.refs.count c).getD 0 =
+          ((H a).map fun o => o.2.refs.count c).getD 0 := by
+        have := hsa.refs
+        cases h1 : H a <;> cases h2 : H' a <;> simp_all
+      rw [hWa] at eT' eR₁
+      by_cases haR : a ∈ R'
+      · refine .mk (a :: (R'.erase r).erase a) ho hn (List.nodup_cons.mpr ⟨haR₀, hR₀n⟩)
+          (fun b hb => ?_) ?_
+        · rcases List.mem_cons.mp hb with rfl | hb
+          · exact ih b haR har
+          · exact hexR₀ b hb
+        · rw [edgesFrom_cons]
+          change _ ≤ _ + single a c
+          simp only [haR, ite_true] at eR₁
+          by_cases hrR : r ∈ R' <;> simp only [hrR, ite_true, ite_false] at eR <;> omega
+      · refine .mk ((R'.erase r).erase a) ho hn hR₀n hexR₀ ?_
+        change _ ≤ _ + single a c
+        simp only [haR, ite_false] at eR₁
+        by_cases hrR : r ∈ R' <;> simp only [hrR, ite_true, ite_false] at eR <;> omega
+    · -- `a` is freed: `r`'s references stand for `a`'s
+      have haR : a ∉ R' := fun h => by have := hlive a h; rw [hna] at this; cases this
+      have hca : c ≠ a := fun e => by rw [e, hna] at ho'; cases ho'
+      have hWa : ((H' a).map fun o => o.2.refs.count c).getD 0 = 0 := by simp [hna]
+      rw [hWa] at eT'
+      simp only [haR, ite_false] at eR₁
+      simp only [single, hca, ite_false, Int.ofNat_zero, Int.sub_zero] at hnn ⊢
+      by_cases hrR : r ∈ R'
+      · refine .mk (a :: (R'.erase r).erase a) ho hn (List.nodup_cons.mpr ⟨haR₀, hR₀n⟩)
+          (fun b hb => ?_) ?_
+        · rcases List.mem_cons.mp hb with rfl | hb
+          · exact hroot hna
+          · exact hexR₀ b hb
+        · rw [edgesFrom_cons]
+          simp only [hrR, ite_true] at eR
+          omega
+      · refine .mk ((R'.erase r).erase a) ho hn hR₀n hexR₀ ?_
+        simp only [hrR, ite_false] at eR
+        omega
+
 /-- The result of `lean_copy_expand_array_nonlinear` in its domain is in
 the domain of a drop (and so, with the size bound, of another copy),
 for any references that own it, at any address (the root of a drop
-need not be packable), when everything
-the argument reaches with a tracked count has a drop's storage
-conditions (`DropPre` asks them only of what the argument's own drop
-can free): everything the result reaches was reached by the argument,
-and keeps its body and block. -/
+need not be packable): what the result's drop can free, the argument's
+could (`DropExhausts.of_copy`), so it has `DropPre`'s storage conditions
+there, and keeps its body and block. The argument itself, when the copy
+leaves it alive and the result's drop could free it (through a cycle
+back to it), is enqueued by that drop, so it must then be packable
+(the argument's own `DropPre` does not ask it of its root). -/
 theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext own ext' own' : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
-    (hdp : ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
-      (rcKind o.1.rc).logical.isSome →
-        AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
+    (hpka : DropExhausts V'.heap r a → Packable a)
     (hown : OwnsRef V' ext' own' r) : DropPre ext' own' r V' := by
   obtain ⟨hdr, cap, elems, ha, -, hB, hr, -, hrn, hbl, hkeep, hsh⟩ :=
     CopyExpandArray.facts_of_pre hV hpre h
-  have hcl := hV.1.2.1
-  have hback : ∀ x, Reachable V'.heap (· = r) x →
-      x = r ∨ (Reachable V.heap (· = a) x ∧ V.heap.Live x) := by
-    intro x hR
-    induction hR with
-    | root h => exact .inl h
-    | @edge x y ox _ hx hm ih =>
-      refine .inr ?_
-      rcases ih with rfl | ⟨ih1, ih2⟩
-      · rw [hr] at hx; cases hx
-        exact ⟨.edge (.root rfl) ha hm, hcl _ _ ha y hm⟩
-      · have hxr : x ≠ r := fun e => by rw [e] at ih2; simp [LeanHeap.Live, hrn] at ih2
-        obtain ⟨hdx, bx⟩ := ox
-        rcases hsh x hxr with hs | ⟨-, hn, -⟩
-        · obtain ⟨hd₀, h₀, -, -⟩ := SameShape.some (Eq.symm hs) hx
-          exact ⟨.edge ih1 h₀ hm, hcl _ _ h₀ y hm⟩
-        · rw [hn] at hx; cases hx
   refine ⟨hown, by simp [LeanHeap.Live, hr], fun c hc o ho => ?_⟩
-  have htr := hc.tracked ho
-  rcases hback c hc.reachable with rfl | ⟨hcR, hcl'⟩
-  · rw [hr] at ho; cases ho
+  by_cases hcr : c = r
+  · subst hcr; rw [hr] at ho; cases ho
     exact ⟨hbl, fun h => absurd rfl h, fun _ _ e => by simp [copyArrayObj] at e⟩
-  · have hcr : c ≠ r := fun e => by rw [e] at hcl'; simp [LeanHeap.Live, hrn] at hcl'
+  · have hc₀ := DropExhausts.of_copy hB ha hrn hr rfl hsh hc hcr
     obtain ⟨hd, b⟩ := o
     rcases hsh c hcr with hs | ⟨-, hn, -⟩
     · obtain ⟨hd₀, h₀, -, hot⟩ := SameShape.some (Eq.symm hs) ho
-      -- a tracked count now was a tracked count before
-      have htr₀ : (rcKind hd₀.rc).logical.isSome := by
-        obtain ⟨S, S', -, -, hsurv, -⟩ := hB
-        obtain ⟨-, -, k⟩ := hsurv c _ _ h₀ ho
-        obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp htr
-        obtain ⟨m, hm, -⟩ := k.logical hn
-        simp [hm]
-      obtain ⟨hab, hpc, hnt⟩ := hdp c hcR _ h₀ htr₀
-      exact ⟨hab.transfer rfl (Obj.extent_of_other b hot.symm)
-        (fun n hn => hkeep _ hn (by simp [ho])), fun _ => hpc, hnt⟩
+      obtain ⟨hab, hpc, hnt⟩ := hpre.2.2.2 c hc₀ _ h₀
+      refine ⟨hab.transfer rfl (Obj.extent_of_other b hot.symm)
+        (fun n hn => hkeep _ hn (by simp [ho])), fun _ => ?_, hnt⟩
+      by_cases hca : c = a
+      · subst hca; exact hpka hc
+      · exact hpc hca
     · rw [hn] at ho; cases ho
 
 end LeanObjectModel

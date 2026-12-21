@@ -247,16 +247,12 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat
 /-- Two expanding copies of an `Array String` in a row: the first copy's
 result, owned by the caller, is in the second copy's domain
 (`CopyExpandArray.dropPre_result`, which needs every element's block
-record to survive the first copy, and the storage conditions of what
-the argument reaches, which `DropPre` asks only of what the argument's
-drop can free), and the representation moves through both. -/
+record to survive the first copy, and the argument packable should the
+result's drop free it), and the representation moves through both. -/
 example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext own : Nat → Nat}
     {a r r₂ : Nat} {expand expand₂ : Bool} {xs : Array String} (hV : V.WF rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
-    (hdp : ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
-      (rcKind o.1.rc).logical.isSome →
-        AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs)
-    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpka : Packable a)
     (hsize : ∀ hdr cap elems, V'.heap r = some (hdr, .array cap elems) →
       Layout.arrayDataOff + 8 * expandCap cap expand₂ < 2 ^ 64)
     (h₂ : CopyExpandArray E r expand₂ V' rd' (.ok (r₂, V'', rd''))) (hx : IsArray V.heap a xs) :
@@ -268,7 +264,7 @@ example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext 
     · subst hx; have := hle x; simp only [single_self]; omega
     · simp [single_ne hx]
   have hpre₂ : CopyExpandArrayPre _ (single r) r expand₂ V' :=
-    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre hdp h
+    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre h (fun _ => hpka)
       ⟨hS', fun q => by
         by_cases hq : q = r
         · subst hq; simp [hrn]

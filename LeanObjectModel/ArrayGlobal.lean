@@ -731,18 +731,24 @@ capacity. An assertion-enabled build reads `m_tag` too (`lean_to_array`'s
 `assert(lean_is_array(o))`, lean.h:781), for which `ObjAt` suffices
 (`ObjAt.arraySourceAt`; it also asks `m_cs_sz`, which no build reads
 here); another compiled target may load a
-wider span for the mark. The whole of `m_other` is asked, though
-`lean_array_is_marked_linear` tests only its top bit: conservative. -/
+wider span for the mark. Of `m_other` only the mark bit is asked
+(`linearMark`, the bit `lean_array_is_marked_linear` tests, the one the
+copy keeps): the byte is read, its other bits are not used. -/
 def ArraySourceAt (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
   ObjAddrOK a o.extent ∧ o.WF ∧ BytesAt rd a (rcBytes o.1.rc) ∧
-    rd (a + Layout.offOther) = some (UInt8.ofNat o.1.other) ∧ BodyAt rd a o
+    (∃ v : UInt8, rd (a + Layout.offOther) = some v ∧ linearMark v.toNat = linearMark o.1.other) ∧
+    BodyAt rd a o
 
 /-- An encoded object has the copy's source fields. -/
 theorem ObjAt.arraySourceAt {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt rd a o) :
     ArraySourceAt rd a o := by
-  refine ⟨h.1, h.2.1, h.rcBytes, ?_, h.2.2.2⟩
-  have k := h.2.2.1 Layout.offOther (by simp [hdrBytes, rcBytes_length, leBytes_length, Layout.offOther])
-  simpa [hdrBytes, rcBytes_length, leBytes_length, Layout.offOther, List.getElem_append] using k
+  refine ⟨h.1, h.2.1, h.rcBytes, ⟨UInt8.ofNat o.1.other, ?_, ?_⟩, h.2.2.2⟩
+  · have k := h.2.2.1 Layout.offOther
+      (by simp [hdrBytes, rcBytes_length, leBytes_length, Layout.offOther])
+    simpa [hdrBytes, rcBytes_length, leBytes_length, Layout.offOther, List.getElem_append] using k
+  · have e : (UInt8.ofNat o.1.other).toNat = o.1.other % 256 := by simp [UInt8.toNat_ofNat']
+    simp only [linearMark, Layout.linearMarkMask, e]
+    omega
 
 /-- `lean_copy_expand_array_nonlinear(a, expand)`'s domain over the
 global invariant, split by path (object.cpp:2424-2456). On both: the
