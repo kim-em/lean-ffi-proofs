@@ -1197,32 +1197,37 @@ and its exit are on main.
     thunk (`ThunkGetOwn.globalInv_forced`, exactly the increment's) as
     one step each. Application and forcing (`ApplyGlobal.lean`): from
     `GlobalInv` with the closure's and the arguments' references among
-    the threads', the earlier skips at untracked counts and `CallReads`
-    at entry, the sequential entry (`EntryOK`) giving the WF parts
-    (`CallGlobal.entry_of_wf`), every return of `Apply`
-    (`Apply.globalInv`) and of `lean_thunk_get_own`
+    the threads', the earlier skips at untracked counts, the counts in
+    range, `CallReads` and the layout and storage of what the call reads
+    at entry (`CallState.ReadsLaid`, `CallLaid.lean`: the bytes lay out
+    the view off exceptions none of which the call reads, and every
+    object at a tracked count it reads is allocator-backed and packable,
+    as `EntryOK.storage` has it), every callee legal at
+    the layout of its entry (`CodeSpecs.LegalLaid`, which gives the
+    sequential `CodeSpecs.Legal` too, `CodeSpecs.LegalLaid.legal`), every
+    return of `Apply` (`Apply.globalInv`) and of `lean_thunk_get_own`
     (`ThunkGetOwn.globalInv`) leaves `GlobalInv` with the result's
     reference, and of the forcing of a thunk the caller keeps
     (`ThunkForce.globalInv`) with the outside references as they were
     (the value's reference the thunk's, the value returned borrowed),
-    the thunk's reach in a drop's domain (`DropStorage`, a premise
-    beside `EntryOK`) and `ThunkForce` the forcing by one thread (a
-    shared thunk, whose forcing may mark the value or wait, is outside
-    it, as `ThunkForcePre`'s `Unshared` says), each with `CallReads` on the result and some skips appended at
-    untracked counts (which skips is stated of each code's run,
-    `CodeCall.globalInv`, not of the application), through every arm at
-    every depth (`ApplyAux.callGlobal`: `DecEach`, `fix_args`,
-    `ReleaseClosure`, `OverCall`'s and `OverReturn`'s arms, and each
-    code's run, `CodeCall.globalInv`, with the tokens the application
-    keeps over it among the roots); the sequential theorems stay as they
-    are. The global forms keep the sequential entry as a premise, and
-    with it its ledger-free `RCSoundMT` (the callees' sequential entries
-    come from it): an object whose physical edges exceed its count, two
-    `stale` edges into an object at count 1 say, satisfies `GlobalInv`
-    and `CallReads` but no `EntryOK`, so these theorems do not cover it;
-    that is a second restriction beside `CallReads`. `CallReads` does not
-    follow from the sequential preconditions (`EntryOK`, `RCSoundMT`),
-    which state no ledger; it holds with an empty one. It is sufficient,
+    `ThunkForce` the forcing by one thread (a shared thunk, whose
+    forcing may mark the value or wait, is outside it, as
+    `ThunkForcePre`'s `Unshared` says), each with `CallReads` and the
+    layout on the result and some skips appended at untracked counts
+    (which skips is stated of each code's run, `CodeCall.globalInv`, not
+    of the application), through every arm at every depth
+    (`ApplyAux.callGlobal`: `DecEach`, `fix_args`, `ReleaseClosure`,
+    `OverCall`'s and `OverReturn`'s arms, and each code's run,
+    `CodeCall.globalInv`, by `LegalRun.callGlobal_reads` and
+    `LegalRun.readsLaid`, with the tokens the application keeps over it
+    among the roots); the sequential theorems stay as they are. No
+    sequential entry (`EntryOK`) is asked, so neither its `RCSoundMT` nor
+    a closed heap: an object whose physical edges exceed its count (a
+    `stale` edge into an object at count 1 besides the call's reference,
+    say) is covered, its edges counted as `GlobalCount` counts them, and
+    an object the call does not read need not be encoded. `CallReads`
+    does not follow from the sequential preconditions (`EntryOK`,
+    `RCSoundMT`), which state no ledger; it holds with an empty one. It is sufficient,
     not exact: an object kept
     above a drop's reach only by an owning edge from an object the call
     cannot read does not count as kept referenced, so a non-`stale`
@@ -1251,7 +1256,17 @@ and its exit are on main.
     `ThunkForce.globalInv` and `ThunkGetOwn.globalInv` on a thunk whose
     value is a heap object (a string a closure captures): forcing leaves
     the string's reference the thunk's, and one more for the caller
-    fails there; `lean_thunk_get_own` adds the caller's.
+    fails there; `lean_thunk_get_own` adds the caller's; and the
+    identity closure at count 1 with a `stale` edge into it, from an
+    object another thread holds whose bytes encode nothing, applied to a
+    string: no `EntryOK` holds there and the bytes lay out the view only
+    off that object, while `GlobalInv`, `CallReads` and the layout of
+    what the call reads hold, and the return keeps all three, the string
+    encoded; and the same modelled free of the string, which the call
+    holds the only reference to, admitted both from there and from a
+    view whose block for the string is recorded at another size than
+    its extent: on the second the layout and the invariant hold but the
+    storage does not, so the free is rejected.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1288,6 +1303,16 @@ and its exit are on main.
       visited) is not represented, and `OtherStep`'s rule on visible
       unshared objects, the call's thread's, holds only between whole
       markings (follow-up 4);
+    - for the global forms of a call's run, application and forcing
+      (`CallGlobal.lean`, `ApplyGlobal.lean`): a frame over what the
+      caller keeps (a global `StepFrame` over the reach of the roots
+      `R`: shapes, the bytes past `m_rc`, blocks), so that the caller's
+      kept values are unchanged across a global call, as
+      `CallPost.keeps_repr` states them for the sequential forms (across
+      the forcing of a thunk the frame must exempt the thunk itself,
+      whose closure slot is cleared, closure freed and value slot
+      written, and what only its closure reaches: the frame is across
+      the nested application);
     - for the global invariant: using the global forms of a call's run,
       application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
       with `Rely` beyond `RelyRC.lean`'s read-only calls needs a
@@ -1460,8 +1485,10 @@ and its exit are on main.
   the `ensure_exclusive` functions' (`LeanObjectModel/GlobalDomains.lean`,
   `LeanObjectModel/ArrayGlobal.lean`), which closes milestone 4's exit
   over `GlobalInv` (decision 38 b); the other domains that assume
-  `RCSoundMT` (the big-number and closure contracts, milestone 5's) are
-  not, and `DropLedgerOK` and
+  `RCSoundMT` (the big-number and closure contracts, milestone 5's) have
+  global forms (`BigNumGlobal.lean`, `ClosureGlobal.lean`; application
+  and forcing in `ApplyGlobal.lean`, with no sequential entry), and
+  `DropLedgerOK` and
   `StaleOnly`, like `commitDec_final`'s hypotheses, are premises on the
   other threads, not derived from a per-thread account of the ledger.
 - The address-profile premise (`docs/TRUST.md`,
