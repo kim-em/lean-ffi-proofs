@@ -55,7 +55,7 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   give-up and the store (`SlotReleaseRun`); a same-word store rewriting
   a laid-out array's unused capacity, which fails the slot rule's byte
   premise and meets every other rule, and the same byte change as an
-  assumed step (`SlotBytes`); a laid-out ref's `lean_st_ref_set`, and a
+  assumed step (`SlotBytes`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
   same-word write keeping its every byte (`RefWriteBytes`); another thread's load of a compacted
   region of two persistent objects during the call (`RegionLoad`), an
   assumed step and an `OtherStep` into a state of the discipline, the
@@ -1493,8 +1493,9 @@ def rd₀ : ByteReader := fun x => if x = 0x220 then some 0x00 else readerOf l x
 /-- The unused capacity slot's first byte rewritten. -/
 def rdBad : ByteReader := fun x => if x = 0x220 then some 0xAB else rd₀ x
 
-/-- The element's word rewritten to `lean_box(1)`. -/
-def rd₂ : ByteReader := readerOf [(0x200, X₂)]
+/-- The element's word (`0x218`-`0x21f`) rewritten to `lean_box(1)`, every
+other byte kept. -/
+def rd₂ : ByteReader := fun x => if 0x218 ≤ x ∧ x < 0x220 then readerOf [(0x200, X₂)] x else rd₀ x
 
 def held₁ : Nat → Nat := fun q => heldOf hl q + (fun _ => 0) q - (fun _ => 0) q
 
@@ -1593,17 +1594,9 @@ theorem store : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
     (fun _ => Nat.zero_le _) rfl rfl rfl (fun x hx => ?_) (fun _ => by decide) rfl rfl
     (.inr (by decide))
   · exact not_retained h
-  · have h1 : ¬ (0x200 ≤ x ∧ x < 0x200 + X.encode.length) := by
-      have : X.encode.length = 32 := by decide
-      have : X.extent = 40 := rfl
-      omega
-    have h2 : ¬ (0x200 ≤ x ∧ x < 0x200 + X₂.encode.length) := by
-      have : X₂.encode.length = 32 := by decide
-      have : X.extent = 40 := rfl
-      omega
-    have h3 : x ≠ 0x220 := by have : X.extent = 40 := rfl; omega
-    show readerOf [(0x200, X₂)] x = rd₀ x
-    simp [rd₀, h3, readerOf, l, List.find?, h1, h2]
+  · have h1 : ¬ (0x218 ≤ x ∧ x < 0x220) := by have : X.extent = 40 := rfl; omega
+    show (if 0x218 ≤ x ∧ x < 0x220 then _ else rd₀ x) = rd₀ x
+    exact ite_eq_right_iff.mpr fun h => absurd h h1
 
 /-- As another thread's step, the element store is ruled out: the call
 holds the array. -/
@@ -1641,7 +1634,8 @@ end SlotBytes
 /-! ## A ref's write, from a laid-out reader (`EnvStep.write`'s bytes)
 
 A multi-threaded ref at `0x300` holding `lean_box(0)`, laid out by its
-encoding. `lean_st_ref_set` of `lean_box(1)`, its word written, is a
+encoding. `Ref.set` of `lean_box(1)` (the compiled code's
+`lean_st_ref_swap`, its result discarded), its word written, is a
 write step (`set`), its byte premise met by the changed body. A write
 of the same word changes no byte of an encoded ref
 (`ObjAt.bytes_eq_of_ref`, `same_word`), so the write rule's byte
@@ -1668,7 +1662,7 @@ def g₁ : GState :=
 
 theorem objAt₀ : ObjAt A g₀.rd 0x300 R := by decide
 
-/-- `lean_st_ref_set` of `lean_box(1)`: a write step, its bytes the new word's. -/
+/-- `Ref.set` of `lean_box(1)` (`lean_st_ref_swap`): a write step, its bytes the new word's. -/
 theorem set : EnvStep A Q hf (fun _ => 0) (fun _ => 0) g₀ g₁ := by
   refine .write (x := 0x300) (o := R) (b := R₂.2) rfl .ref (by decide) id not_retained rfl
     (fun y => ?_) (fun y => ?_) (fun _ => Nat.zero_le _) rfl (fun _ => rfl) rfl rfl rfl
