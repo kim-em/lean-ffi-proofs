@@ -3878,10 +3878,13 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   notPending : ∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q
   /-- The call's references are unchanged. -/
   mine_eq : s'.mine = s.mine
-  /-- It changes, or acquires a reference to, only objects it has access to. -/
+  /-- Each object it changes, or acquires a reference to, was absent before it, is
+  `Accessible`, or, for a deletion's step alone, is reached from an object being
+  deleted (`DelAccess`). -/
   access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
     s.g.V.heap x = none ∨ Accessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x)
-  /-- It stores only references it has access to. -/
+  /-- Each object an object it writes gains slots to was absent before it or is
+  `Accessible`. -/
   stores : ∀ x o' y, s'.g.V.heap x = some o' →
     ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
     s.g.V.heap y = none ∨ Accessible hf s y
