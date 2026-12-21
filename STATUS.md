@@ -453,7 +453,9 @@ and its exit are on main.
       outcome at an application from the caller's entry state
       (`EntryOK` on the closure and the argument), deriving the code's
       entry through the release at any count (`ReleaseClosure.entryOK`;
-      `ApplyPre` alone does not supply an `EntryOK`), and in the
+      an `ApplyPre` state is such an entry state, `ApplyPre.entryOK`, so
+      `apply1_correct` holds at any count of the closure, multi-threaded
+      included, with no count premise), and in the
       geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code
@@ -822,11 +824,14 @@ and its exit are on main.
       still takes `ComputesAt` (more general) and does not use the
       effect contract (`apply_over2_correct` does);
     - the code's entry state is derived from the caller's (`EntryOK` on
-      the closure and the arguments, `ReleaseClosure.entryOK`), but the
-      caller's is not derived from `ApplyPre` alone, which has no
-      consistent view, no liveness of the caller's references and no
-      drop storage; the reference counts through the
-      release (#38's `ReleaseClosure.rcBalanced`) are not ported;
+      the closure and the arguments, `ReleaseClosure.entryOK`), and the
+      caller's from `ApplyPre` (`ApplyPre.entryOK`: `ApplyPre` now asks
+      for a consistent view, 64-bit argument words and the reach of the
+      closure and the arguments in a drop's storage, what the code's
+      entry needs); the reference counts through the release are
+      balanced (#38's `ReleaseClosure.rcBalanced`, ported).
+      `ApplyUnderPre` and `ApplyOverPre` are not yet strengthened in the
+      same way;
     - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
       the inline worklist, and `lean_mark_mt` outside its count domain
       (the sticky resets), stay deferred (PLAN.md, *Open for the
@@ -839,10 +844,13 @@ and its exit are on main.
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
     - the closure contracts are partial: the other arities only for
-      tagged-scalar arguments, a multi-threaded closure released before
-      its code runs only with tagged-scalar captures (or given capture
-      preservation), and the entry state after a release not derived
-      from `ApplyPre`;
+      tagged-scalar arguments; a multi-threaded closure released before
+      its code runs, with heap captures, is covered for the saturated
+      one-argument application (`apply1_correct`, from `ApplyPre`, whose
+      caller entry gives capture preservation), but `apply1_scalar`,
+      `apply2_correct`, `applyUnder_correct` and `apply_over1` through
+      `lean_apply_m` still ask for tagged-scalar captures or capture
+      preservation;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.

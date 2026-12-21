@@ -28,31 +28,22 @@ theorem realizable_ofList {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) (
     List.nodup_nil, (fun _ h => nomatch h), hok.readerOf_within⟩, rfl, fun _ _ => rfl⟩
 
 /-- `applyTo(f, n) = lean_apply_1(f, n)` for an owned closure `f`
-representing `g : Nat → Nat` and a small `n`: the result represents
-`g n`, whether `f` is exclusive or shared. -/
-theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
-    {f n r : Nat} {g : Nat → Nat} (hf : IsFun A S V.heap f g) (hn : SmallNat n)
-    (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 ≤ hdr.rc ∧ ((hdr.rc = 1 → NoRefsTo V.heap f) ∨ ∀ c ∈ fixed, IsScalar c))
+representing `g : Nat → Nat` and a small `n`, in the saturated
+application's domain: the result represents `g n`, at any count of `f`. -/
+theorem applyTo_correct {S : CodeSpecs} {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {f n r : Nat} {g : Nat → Nat} (hf : IsFun A S V.heap f g) (hn : SmallNat n)
+    (hpre : ApplyPre A S ext own f [box n] V rd)
     (h : Apply1 S E f (box n) V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g n) r := by
   have hb : LeanRepr.boxed V.heap n (box n) := (IsNat.small hn).mpr rfl
-  refine apply1_correct hf (nat_dom n ?_) hb hst (fun c hc => ?_) h
-  · have : digitCount n ≤ 1 := by
-      simp only [digitCount]
-      split
-      · omega
-      · have := Nat.log2_lt (n := n) (k := 63) (by omega) |>.mpr (by
-          simp only [SmallNat, Layout.maxSmallNat] at hn; omega)
-        omega
-    simp only [Layout.bigMaxBytes]; omega
-  · -- a tagged scalar has an empty footprint
-    exfalso
-    have key : ∀ c, Footprint V.heap (box n) c → False := by
-      intro c hc
-      induction hc with
-      | root h => exact h.2 (h.1 ▸ box_isScalar n)
-      | edge _ _ _ ih => exact ih
-    exact key c hc
+  refine apply1_correct hf (nat_dom n ?_) hb hpre h
+  have : digitCount n ≤ 1 := by
+    simp only [digitCount]
+    split
+    · omega
+    · have := Nat.log2_lt (n := n) (k := 63) (by omega) |>.mpr (by
+        simp only [SmallNat, Layout.maxSmallNat] at hn; omega)
+      omega
+  simp only [Layout.bigMaxBytes]; omega
 
 /-- An execution observed as no operation asks for nothing. -/
 theorem demand_nil (s : CallState) : CallObs.demand ⟨[], none⟩ s = 0 := rfl

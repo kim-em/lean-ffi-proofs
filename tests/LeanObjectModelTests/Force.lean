@@ -29,6 +29,36 @@ def lazyView : AllocView :=
   ⟨LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])),
     (0x80, (thunkHdr, .sealed .thunk 24 [0, 0x40]))], [], [(0x40, 24), (0x80, 24)]⟩
 
+/-- The objects of `lazyView`, for its bytes. -/
+def lazyList : List (Nat × Obj) :=
+  [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])),
+    (0x80, (thunkHdr, .sealed .thunk 24 [0, 0x40]))]
+
+theorem lazyView_heap {c : Nat} {o : Obj} (h : lazyView.heap c = some o) :
+    (c = 0x40 ∧ o = (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])) ∨
+      (c = 0x80 ∧ o = (thunkHdr, .sealed .thunk 24 [0, 0x40])) := by
+  simp only [lazyView, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+theorem lazyView_wf : lazyView.WF A (readerOf lazyList) := by
+  have hok : HeapListOK A lazyList := by decide
+  refine ⟨encodes_readerOf (by decide) hok, List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [lazyView, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases lazyView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · decide
+  · refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases lazyView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · decide
+    · exact absurd rfl hne
+
 /-- The view once the closure slot is cleared. -/
 abbrev clearedView : AllocView := lazyView.setThunk 0x80 thunkHdr 24 0 0
 
@@ -90,15 +120,14 @@ theorem lazy_apply_inv {E : RuntimeEnv A} {rd rd₂ : ByteReader} {r : Nat} {V�
 def lazyExt : Nat → Nat := single 0x80
 
 /-- `ThunkForcePre` is satisfiable: the thunk is in the domain. -/
-theorem lazy_pre (E : RuntimeEnv A) (rd : ByteReader) :
+theorem lazy_pre (E : RuntimeEnv A) {rd : ByteReader} (hV : lazyView.WF A rd) :
     ThunkForcePre idSpecs E lazyExt (fun _ => 0) 0x80 lazyView rd := by
   have h40v : lazyView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
     decide
-  refine ⟨thunkHdr, 24, 0x40, rfl, by decide, Or.inl (by decide),
-    fun hc fn ar fixed ho => by rw [h40v] at ho; cases ho; decide, by decide,
+  refine ⟨hV, thunkHdr, 24, 0x40, rfl, by decide, Or.inl (by decide), by decide,
     fun q hq => by
       rw [Reachable.eq_of_leaf h40v (by simp [ObjBody.refs, ObjBody.fields]) hq]; decide,
-    fun rd₁ _ _ => ⟨?_, ?_⟩⟩
+    fun rd₁ hw1 hz1 => ⟨?_, ?_⟩⟩
   · have hS : RCSoundMT clearedView.heap (fun q => lazyExt q + single 0x40 q) := by
       refine ⟨[0x40, 0x80], ⟨by decide, fun a ha => ?_⟩, fun a o n ha hn => ?_⟩
       · rw [clearedView_heap] at ha
@@ -120,7 +149,10 @@ theorem lazy_pre (E : RuntimeEnv A) (rd : ByteReader) :
     have hown : OwnsRef clearedView (fun q => lazyExt q + single 0x40 q)
         (fun q => 0 + single 0x40 q) 0x40 :=
       ⟨hS, fun q => by simp, by simp [single]⟩
-    refine ⟨by simp, hown, fun a ha => ?_, fun a ha hs => ?_, ⟨hown, ?_, fun c hc o ho => ?_⟩,
+    have h40 : clearedView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
+      rw [clearedView_heap]; decide
+    refine ⟨by simp, hV.clearThunkSlot rfl hw1 hz1, hown, fun a ha => ?_,
+      fun a ha => ⟨?_, fun hs => ?_⟩, ⟨hown, ?_, fun c hc o ho => ?_⟩, fun c hc o ho _ => ?_,
       ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], idSpec, ?_, rfl, rfl, fun _ _ _ => trivial⟩
     · simp only [List.count_cons, List.count_nil]
       by_cases h : a = 0x40
@@ -128,16 +160,28 @@ theorem lazy_pre (E : RuntimeEnv A) (rd : ByteReader) :
       · have : (box 0 == a) = false := by
           simp only [beq_eq_false_iff_ne]; intro e; exact ha (e ▸ box_isScalar 0)
         simp [h, this, single, Ne.symm h]
+    · simp at ha; subst ha; decide
     · simp at ha; subst ha; exact absurd (box_isScalar 0) hs
     · simp [LeanHeap.Live, clearedView_heap]
-    · have h40 : clearedView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
-        rw [clearedView_heap]; decide
-      have := Reachable.eq_of_leaf h40 (by simp [ObjBody.refs, ObjBody.fields]) hc.reachable
+    · have := Reachable.eq_of_leaf h40 (by simp [ObjBody.refs, ObjBody.fields]) hc.reachable
       subst this
       rw [h40] at ho; cases ho
       refine ⟨?_, by unfold Packable; decide, fun size fs => by simp⟩
       simp [AllocBacked, Obj.extent, Layout.closureObjsOff, lazyView, AllocView.setThunk]
-    · rw [clearedView_heap]; decide
+    · have hc' : Reachable clearedView.heap (· = 0x40) c := hc.mono_roots fun q hq => by
+        by_cases hq0 : q = 0x40
+        · exact hq0
+        · exfalso; revert hq; simp only [argRefs]; split
+          · omega
+          · rename_i hs
+            have : box 0 ≠ q := fun e => hs (e ▸ box_isScalar 0)
+            simp [Ne.symm hq0, this]
+      have := Reachable.eq_of_leaf h40 (by simp [ObjBody.refs, ObjBody.fields]) hc'
+      subst this
+      rw [h40] at ho; cases ho
+      refine ⟨?_, by unfold Packable; decide⟩
+      simp [AllocBacked, Obj.extent, Layout.closureObjsOff, lazyView, AllocView.setThunk]
+    · exact h40
   · intro r V₂ rd₂ h
     obtain ⟨rfl, rfl⟩ := lazy_apply_inv h
     refine ⟨by decide, thunkHdr, ?_, rfl, rfl, Or.inl (by decide)⟩
@@ -173,11 +217,11 @@ theorem lazy_unforced : IsUnforcedThunk A idSpecs lazyView.heap 0x80 (fun (_ : U
 
 /-- And so, by `thunkForce_correct`, its forcing returns `()`'s
 representation and leaves it forced to `()`. -/
-example (E : RuntimeEnv A) (rd rd' : ByteReader) (r : Nat) (V' : AllocView)
-    (h : ThunkForce idSpecs E 0x80 lazyView rd (.ok (r, V', rd'))) :
+example (E : RuntimeEnv A) (rd' : ByteReader) (r : Nat) (V' : AllocView)
+    (h : ThunkForce idSpecs E 0x80 lazyView (readerOf lazyList) (.ok (r, V', rd'))) :
     r = box 0 ∧ IsForcedThunk V'.heap 0x80 () := by
   obtain ⟨V₂, hdr₂, size, -, -, hx, hfin⟩ :=
-    thunkForce_correct (lazy_unforced) (lazy_pre E rd) h
+    thunkForce_correct (lazy_unforced) (lazy_pre E lazyView_wf) h
   refine ⟨hx, (hfin fun a ha => ?_).2⟩
   exact absurd (hx ▸ box_isScalar 0) ha.not_isScalar
 
