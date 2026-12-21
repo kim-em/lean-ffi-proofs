@@ -229,22 +229,21 @@ theorem SlotWrite.extent {h : ObjHdr} {b b' : ObjBody} (hs : SlotWrite b b') :
     Obj.extent (h, b') = Obj.extent (h, b) := by
   cases hs <;> rfl
 
-/-- Replacing the body of the object at `x` by one of the same extent,
-writing only `x`'s storage, keeps the layout when the new object is
-encoded. -/
-theorem AllocView.LaidOff.slotWrite {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
-    {x : Nat} {o : Obj} {b : ObjBody} (hV : V.LaidOff A X rd) (hx : V.heap x = some o)
-    (he : Obj.extent (o.1, b) = o.extent)
-    (hw : WritesOnly rd rd' x o.extent) (ho : ObjAt A rd x o → ObjAt A rd' x (o.1, b)) :
-    ({ V with heap := V.heap.set x (o.1, b) } : AllocView).LaidOff A X rd' := by
+/-- Replacing the object at `x` by one of the same extent, writing only
+`x`'s storage, keeps the layout when the new object is encoded. -/
+theorem AllocView.LaidOff.setObj {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {x : Nat} {o o₁ : Obj} (hV : V.LaidOff A X rd) (hx : V.heap x = some o)
+    (he : o₁.extent = o.extent)
+    (hw : WritesOnly rd rd' x o.extent) (ho : ObjAt A rd x o → ObjAt A rd' x o₁) :
+    ({ V with heap := V.heap.set x o₁ } : AllocView).LaidOff A X rd' := by
   obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   have hox := hE.ok hx
-  have hset : ∀ c oc, (V.heap.set x (o.1, b)) c = some oc →
-      (c = x ∧ oc = (o.1, b)) ∨ (c ≠ x ∧ V.heap c = some oc) := fun c oc h => by
+  have hset : ∀ c oc, (V.heap.set x o₁) c = some oc →
+      (c = x ∧ oc = o₁) ∨ (c ≠ x ∧ V.heap c = some oc) := fun c oc h => by
     simp only [LeanHeap.set] at h; split at h
     · cases h; exact .inl ⟨by assumption, rfl⟩
     · exact .inr ⟨by assumption, h⟩
-  have hext : ∀ c oc, (V.heap.set x (o.1, b)) c = some oc →
+  have hext : ∀ c oc, (V.heap.set x o₁) c = some oc →
       ∃ o₀, V.heap c = some o₀ ∧ oc.extent = o₀.extent := fun c oc h => by
     rcases hset c oc h with ⟨rfl, rfl⟩ | ⟨-, h⟩
     · exact ⟨o, hx, he⟩
@@ -268,8 +267,18 @@ theorem AllocView.LaidOff.slotWrite {X : Nat → Prop} {V : AllocView} {rd rd' :
     rw [hec]; exact hqH c oc₀ hc₀
   · by_cases e : bk.1 = x
     · rw [e] at h ⊢; rw [hx] at h; cases h
-      exact ⟨(o.1, b), by simp [LeanHeap.set], he⟩
+      exact ⟨o₁, by simp [LeanHeap.set], he⟩
     · exact ⟨o', by simp [LeanHeap.set, e, h], rfl⟩
+
+/-- Replacing the body of the object at `x` by one of the same extent,
+writing only `x`'s storage, keeps the layout when the new object is
+encoded. -/
+theorem AllocView.LaidOff.slotWrite {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {x : Nat} {o : Obj} {b : ObjBody} (hV : V.LaidOff A X rd) (hx : V.heap x = some o)
+    (he : Obj.extent (o.1, b) = o.extent)
+    (hw : WritesOnly rd rd' x o.extent) (ho : ObjAt A rd x o → ObjAt A rd' x (o.1, b)) :
+    ({ V with heap := V.heap.set x (o.1, b) } : AllocView).LaidOff A X rd' :=
+  hV.setObj hx he hw ho
 
 /-- Writing at most the header word of the object at `a`, the view
 unchanged, keeps the layout with `a` an exception. -/
@@ -408,6 +417,8 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
       rw [hV']; exact (hV.slotWrite hx (SlotWrite.extent hsw) hw ho).mono fun _ h => .inl h
   | del h => exact .inl fun _ hV => h.laid hV
   | alloc h => exact .inr fun R hR hV => h.laidOff hinv R hR hV
+  | slot hy ha _ _ _ _ hV' _ _ _ _ hw ho =>
+    exact .inl fun _ hV => by rw [hV']; exact (hV.setObj hy ha.extent hw ho).mono fun _ h => .inl h
 
 /-- **An allocator step of the call's keeps the layout**, whatever the
 exceptions: a new block apart from everything, writes inside a pending
@@ -687,6 +698,7 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     exact ht.keep hraw hresv (by rw [hV'])
   | del h hraw hresv => exact ht.keep hraw hresv h.pending_eq
   | alloc h => exact h.tokens hV.2.1 ht
+  | slot _ _ _ _ _ _ hV' _ _ _ _ _ _ hraw hresv => exact ht.keep hraw hresv (by rw [hV'])
 
 /-- The call's own step keeps the storage tokens well formed. -/
 theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -956,6 +968,7 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
   | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpb => exact none hpb
   | write hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hx (Nat.le_refl _) hw)
   | del h => exact none (h.pendKept hV)
+  | slot hy _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hy (Nat.le_refl _) hw)
   | alloc h =>
     obtain ⟨q, m, hqm, hw⟩ := h.writes
     refine ⟨q, m, hqm, fun b hb hne x h1 h2 => hw x ?_⟩

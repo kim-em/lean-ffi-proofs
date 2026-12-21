@@ -76,7 +76,8 @@ other threads needs over the owned reach.
   `stale` entries both, an obligation of its own: `Rely` gives the
   shapes, and `EnvStep.stale_eq` the `stale` entries of a modelled step
   only from a state in deletion shape (`GState.DelShape`) for a source
-  off the deletion list that survives the step, which `henv`'s
+  off the deletion list, of the protected objects or retained, that
+  survives the step, which `henv`'s
   hypotheses do not give (a deletion's scan can leave the heap as it is
   and add a `stale` entry from its active object, which is on the
   list).
@@ -404,7 +405,8 @@ added. The call's own segments add none (`stale_le_of_skips`: a run's
 own skips record no `stale` entry), and another thread's modelled step
 adds none from an object off the deletion list that survives it
 (`EnvStep.stale_eq`: only a deletion adds one, from an object being
-deleted). -/
+deleted; a slot operation changes them only on a source neither of the
+protected objects `Q` nor retained). -/
 
 /-- **A framed segment** (trusted, docs/TRUST.md): the frame a segment
 of the call's own transitions over the global invariant keeps, seen
@@ -443,15 +445,25 @@ theorem stale_le_of_skips {H : LeanHeap} {L K : List InFlight} (hK : UntrackedSk
     (L ++ K).count (.stale y x) ≤ L.count (.stale y x) :=
   Nat.le_of_eq (count_stale_append hK y x)
 
-/-- **Another thread's modelled step adds no `stale` entry from an
-object off the deletion list that survives it**: its ledger is a
-`LedgerStepD` whose new `stale` entry is from an object being deleted
-(`EnvStep.ledger`). -/
+/-- **Another thread's modelled step changes no `stale` entry from an
+object of `Q` or one the caller retains, off the deletion list, that
+survives it**: its ledger is a `LedgerStepD` whose new `stale` entry is
+from an object being deleted, or a slot operation's (`EnvStep.slot`),
+whose `stale` entries change only on a source neither of `Q` nor
+retained (`EnvStep.ledger`). -/
 theorem EnvStep.stale_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') (hsh : s.DelShape) {y : Nat} (hyD : y ∉ s.D)
+    (hk : Q y ∨ Retained hf s y)
     (hy : (s'.V.heap y).isSome) (x : Nat) : s'.L.count (.stale y x) = s.L.count (.stale y x) := by
   obtain ⟨_, _, hL, _⟩ := h.ledger hsh
-  exact hL.stale hy hyD x
+  rcases hL with hL | ⟨y', o, o', -, hQ', hR', -, -, -, -, hother⟩
+  · exact hL.stale hy hyD x
+  · have hne : y ≠ y' := by
+      rintro rfl
+      rcases hk with hk | hk
+      · exact hQ' hk
+      · exact hR' hk
+    exact hother _ fun z e => hne (by cases e; rfl)
 
 section Seg
 

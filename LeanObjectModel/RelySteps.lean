@@ -3551,7 +3551,19 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   its writes inside the blocks it owns, an adoption, a free of a block
   it owns. Its bytes keep the layout off what the references beside its
   consumed ones do not see (`AllocStep.laidOff`, `RelyPublish.lean`):
-  the adopted object is seen by none of them.
+  the adopted object is seen by none of them;
+- a slot operation (`SlotAct`) by the thread holding its source, a
+  `stale` source or one becoming one: an unshared object off the
+  deletion list, outside `Q`, that the caller does not retain, whose
+  edge is given up, whose slot is stored, copied over, or whose reset
+  cell is retagged or has its scalars stored (`lean_ctor_release`,
+  `lean_array_uset`, `lean_array_uswap`, `lean_st_ref_put`'s
+  single-threaded path, the compiled reset and reuse). Its ledger
+  changes only the `stale` entries from its source, as the action says,
+  and the global invariant follows (`SlotAct.globalCount`); that the
+  call does not see the source is `OtherStep`'s rule on `stale`
+  entries. Its bytes are a slot write's: it writes only the object's
+  own storage, and an object encoded before it is encoded after it.
 Every step but an allocator one keeps the storage tokens (`raw`,
 `resv`).
 Not a step: the completion of a pending task (`resolve_core`), by the
@@ -3604,6 +3616,13 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
   | del {c : Nat → Nat} {s s' : GState} : DelStep A c s s' → s'.raw = s.raw → s'.resv = s.resv →
       EnvStep A Q hf c (fun _ => 0) s s'
   | alloc {c p : Nat → Nat} {s s' : GState} : AllocStep A c p s s' → EnvStep A Q hf c p s s'
+  | slot {c p : Nat → Nat} {s s' : GState} {y : Nat} {o o' : Obj} :
+      s.V.heap y = some o → SlotAct y o s.L o' s'.L c p → y ∉ s.D → ¬ Q y → ¬ Retained hf s y →
+      isUnshared o.1.rc = true → s'.V = { s.V with heap := s.V.heap.set y o' } →
+      (∀ q, c q ≤ s.held q) → s'.held = (fun q => s.held q + p q - c q) →
+      s'.D = s.D → s'.dels = s.dels →
+      WritesOnly s.rd s'.rd y o.extent → (ObjAt A s.rd y o → ObjAt A s'.rd y o') →
+      s'.raw = s.raw → s'.resv = s.resv → EnvStep A Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
     (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv := by
@@ -3627,6 +3646,10 @@ theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h
     · by_cases hs : src = x
       · subst hs; rw [hst y]; exact Nat.zero_le _
       · simp only [LeanHeap.set, hs, ite_false]; exact hG.stale_le src y
+  | slot hy ha _ _ _ _ hV hc hheld hD =>
+    obtain ⟨hG, hblk⟩ := hinv
+    unfold GState.Inv; rw [hV, hheld, hD]
+    exact ⟨ha.globalCount hG hy hc, hblk⟩
 
 theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : ∀ q, s'.held q = s.held q + p q - c q := by
@@ -3637,6 +3660,7 @@ theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | write _ _ _ _ _ _ _ _ _ h1 _ _ _ _ => intro q; rw [h1]
   | del h => intro q; rw [h.held]; simp
   | alloc h => exact h.held
+  | slot _ _ _ _ _ _ _ _ h1 => intro q; rw [h1]
 
 theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : ∀ q, c q ≤ s.held q := by
@@ -3647,6 +3671,7 @@ theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GS
   | write _ _ _ _ _ _ _ _ h _ _ _ _ _ => exact h
   | del h => exact h.consumed_le
   | alloc h => exact h.consumed_le
+  | slot _ _ _ _ _ _ _ h => exact h
 
 theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : (s'.D = s.D ∧ s'.dels = s.dels) ∨ DelStep A c s s' := by
@@ -3657,23 +3682,60 @@ theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   | write _ _ _ _ _ _ _ _ _ _ _ _ h hd _ => exact .inl ⟨h, hd⟩
   | del h => exact .inr h
   | alloc h => exact .inl ⟨h.kept.2.1, h.kept.2.2⟩
+  | slot _ _ _ _ _ _ _ _ _ h hd => exact .inl ⟨h, hd⟩
 
 /-- Another thread's step's ledger: a `LedgerStepD` adding corrections
 of objects outside `Q` alone (a marking's, of what it marks), `stale`
-entries only from objects being deleted (a deletion's), recording
-skipped increments only at untracked counts. -/
+entries only from objects being deleted (a deletion's), or a slot
+operation's (`EnvStep.slot`), changing only the `stale` entries of its
+source, one off the deletion list, outside `Q` and not retained, whose
+owning edges after it are at most those before it and the references
+it consumes, the rest of the heap kept; recording skipped increments
+only at untracked counts. -/
 theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') (hsh : s.DelShape) : ∃ R : Nat → Prop, (∀ a, R a → ¬ Q a) ∧
-      LedgerStepD R (· ∈ s.D) s.L s'.L s'.V.heap ∧ SkipsUntracked s.L s'.L s'.V.heap := by
+      (LedgerStepD R (· ∈ s.D) s.L s'.L s'.V.heap ∨
+        ∃ y o o', y ∉ s.D ∧ ¬ Q y ∧ ¬ Retained hf s y ∧ s.V.heap y = some o ∧
+          s'.V.heap y = some o' ∧ (∀ x, x ≠ y → s'.V.heap x = s.V.heap x) ∧
+          (∀ z, o'.2.refs.count z + s.L.count (.stale y z) ≤
+            o.2.refs.count z + c z + s'.L.count (.stale y z)) ∧
+          ∀ x : InFlight, (∀ z, x ≠ .stale y z) → s'.L.count x = s.L.count x) ∧
+      SkipsUntracked s.L s'.L s'.V.heap := by
   cases h with
-  | prim h => exact ⟨fun _ => False, fun _ h => h.elim, .inl h.1.ledger, h.1.skipsUntracked⟩
-  | mark hm _ _ hQ => exact ⟨(· ∈ _), hQ, .inl hm.ledger.1, hm.ledger.2⟩
+  | prim h => exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl h.1.ledger), h.1.skipsUntracked⟩
+  | mark hm _ _ hQ => exact ⟨(· ∈ _), hQ, .inl (.inl hm.ledger.1), hm.ledger.2⟩
   | assumed _ _ _ _ _ h _ _ _ _ _ _ _ _ =>
-    rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.refl _ _), .refl _ _⟩
+    rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
   | write _ _ _ _ _ _ _ _ _ _ _ h _ _ =>
-    rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.refl _ _), .refl _ _⟩
-  | del h => exact ⟨fun _ => False, fun _ h => h.elim, (h.ledger hsh).1, (h.ledger hsh).2⟩
-  | alloc h => rw [h.kept.1]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.refl _ _), .refl _ _⟩
+    rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
+  | del h => exact ⟨fun _ => False, fun _ h => h.elim, .inl (h.ledger hsh).1, (h.ledger hsh).2⟩
+  | alloc h =>
+    rw [h.kept.1]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.inl (.refl _ _)), .refl _ _⟩
+  | @slot _ _ _ _ y o o' hy ha hyD hQ hR _ hV =>
+    have hy' : s'.V.heap y = some o' := by rw [hV]; simp [LeanHeap.set]
+    refine ⟨fun _ => False, fun _ h => h.elim,
+      .inr ⟨y, o, o', hyD, hQ, hR, hy, hy', fun x hx => by rw [hV]; simp [LeanHeap.set, hx],
+        fun z => by have := ha.balance z; omega, fun x hx => ha.count_other hx⟩,
+      fun a _ hlt _ => ?_⟩
+    rw [ha.count_other fun z e => by cases e] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- Another thread's step begins and ends no acquisition. -/
+theorem EnvStep.incPending_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hsh : s.DelShape) (a : Nat) :
+    s'.L.count (.incPending a) = s.L.count (.incPending a) := by
+  obtain ⟨R, -, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩, -⟩ := h.ledger hsh
+  · exact hL.incPending a
+  · exact hc _ fun _ h => by cases h
+
+/-- Another thread's step adds no correction of an object of `Q`. -/
+theorem EnvStep.reset_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hsh : s.DelShape) {a : Nat} (hq : Q a) {d : Int}
+    (hx : .reset a d ∈ s'.L) : .reset a d ∈ s.L := by
+  obtain ⟨R, hRQ, hL | ⟨_, _, _, -, -, -, -, -, -, -, hc⟩, -⟩ := h.ledger hsh
+  · exact hL.reset (fun hR => hRQ a hR hq) hx
+  · have := List.count_pos_iff.mpr hx
+    rw [hc _ fun _ h => by cases h] at this
+    exact List.count_pos_iff.mp this
 
 /-- **Another thread's step makes no edge owning but by a store**: an
 object's references to `z` after it, less its `stale` entries to `z`,
@@ -3681,14 +3743,19 @@ are at most those before it plus the references to `z` it consumes,
 unless the object gains references to `z`. -/
 theorem EnvStep.owning_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') (hsh : s.DelShape) {y z : Nat} {o o' : Obj}
-    (_ho : s.V.heap y = some o) (ho' : s'.V.heap y = some o') :
+    (ho : s.V.heap y = some o) (ho' : s'.V.heap y = some o') :
     o'.2.refs.count z + s.L.count (.stale y z) ≤ o.2.refs.count z + c z + s'.L.count (.stale y z) ∨
       o.2.refs.count z < o'.2.refs.count z := by
-  obtain ⟨R, -, hL, -⟩ := h.ledger hsh
-  have := hL.stale_le (by rw [ho']; rfl) z
-  by_cases hg : o.2.refs.count z < o'.2.refs.count z
-  · exact .inr hg
-  · exact .inl (by omega)
+  obtain ⟨R, -, hL | ⟨y₀, o₀, o₀', -, -, -, h₀, h₀', hk, hb, hc⟩, -⟩ := h.ledger hsh
+  · have := hL.stale_le (by rw [ho']; rfl) z
+    by_cases hg : o.2.refs.count z < o'.2.refs.count z
+    · exact .inr hg
+    · exact .inl (by omega)
+  · by_cases e : y = y₀
+    · subst e; rw [h₀] at ho; cases ho; rw [h₀'] at ho'; cases ho'; exact .inl (hb z)
+    · rw [hk y e, ho] at ho'; cases ho'
+      rw [hc (.stale y z) fun w h => e (by cases h; rfl)]
+      exact .inl (by omega)
 
 /-- A step that keeps the deletion list and the deletions, and the
 bodies and `stale` entries of the objects being deleted, keeps the
@@ -3759,6 +3826,13 @@ theorem EnvStep.shape {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     have : s'.V.heap a = s.V.heap a := by
       rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hax
     rw [this, ho] at ho'; cases ho'; rfl
+  | @slot _ _ _ _ y o o' _ ha hyD _ _ _ hV _ _ hD hdl =>
+    refine hsh.keep hinv hinv' hD hdl (fun a ha' o₁ o₁' ho ho' => ?_) fun a ha' x => ?_
+    · have hay : a ≠ y := fun e => hyD (e ▸ ha')
+      have : s'.V.heap a = s.V.heap a := by
+        rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hay
+      rw [this, ho] at ho'; cases ho'; rfl
+    · exact ha.count_other fun z e => by cases e; exact hyD ha'
 
 /-- An object another thread's step takes off the deletion list is
 freed. -/
@@ -3909,6 +3983,23 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
         obtain ⟨oz, hoz, hsz⟩ := hpub hs z hcz
         exact ⟨oz, hoz, hsz, hcz⟩
       · rw [hne y e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+  | @slot _ _ _ _ y o o' hy ha _ _ _ hu hV =>
+    have hne : ∀ a, a ≠ y → s'.V.heap a = s.V.heap a := fun a hne => by
+      rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
+    have hy' : s'.V.heap y = some o' := by rw [hV]; simp [LeanHeap.set]
+    have hu' : isUnshared o'.1.rc = true := by rw [ha.rc]; exact hu
+    refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ _ _ => nofun, fun r o₁ ho₁ hs => .inr (.inl ?_), fun r o₁ hr ho₁ _ => ?_,
+      fun x ox ox' z ho ho' hlt hs => ?_, fun _ => nofun, fun _ => nofun⟩
+    · by_cases e : r = y
+      · subst e; rw [hy'] at ho₁; cases ho₁; rw [hu'] at hs; cases hs
+      · rw [hne r e] at ho₁; exact ⟨o₁, ho₁, hs⟩
+    · by_cases e : r = y
+      · subst e; rw [hy] at hr; cases hr
+      · rw [hne r e, hr] at ho₁; cases ho₁
+    · by_cases e : x = y
+      · subst e; rw [hy] at ho; cases ho; rw [hu] at hs; cases hs
+      · rw [hne x e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 /-! ## Calls among other threads -/
 
@@ -5092,7 +5183,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   have hsr := h.staleRule
   have htok := h.tokens_part hd.tokens
   obtain ⟨he, hcm, hcmQ, hm, hch, -, -, -⟩ := h
-  obtain ⟨R, hRQ, hL, hskip⟩ := he.ledger hd.deletions
+  obtain ⟨-, -, -, hskip⟩ := he.ledger hd.deletions
   have hinv' := he.inv hd.inv hd.deletions
   have hsh' := he.shape hd.inv hd.deletions
   -- the other threads cannot reach a single-threaded object of `Q`, so do not change it
@@ -5145,6 +5236,12 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hu a fun e => hQx (e ▸ hq)
       refine ⟨hmk hq, fun a _ hq' _ _ => hq a hq', fun a o o' hr ho ho' => ?_⟩
       rw [hu a fun e => hRx (e ▸ hr), ho] at ho'; cases ho'; rfl
+    | @slot _ _ _ _ y _ _ _ _ _ hQy hRy _ hV =>
+      have hu : ∀ a, a ≠ y → s'.g.V.heap a = s.g.V.heap a := fun a hne => by
+        rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
+      have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hu a fun e => hQy (e ▸ hq)
+      refine ⟨hmk hq, fun a _ hq' _ _ => hq a hq', fun a o o' hr ho ho' => ?_⟩
+      rw [hu a fun e => hRy (e ▸ hr), ho] at ho'; cases ho'; rfl
     | alloc ha =>
       have hu : ∀ a o, s.g.V.heap a = some o → s'.g.V.heap a = s.g.V.heap a := fun a o ho => by
         rcases ha.heap a with e | ⟨h0, -⟩
@@ -5174,7 +5271,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     rw [hm, hheld]; have := hcm q; omega
   have hcom : ∀ q, Q q → 0 < hf q →
       s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := fun q hq hq' => by
-    rw [hm, hheld, hL.incPending]; have := hcmQ q hq hq'; omega
+    rw [hm, hheld, he.incPending_eq hd.deletions]; have := hcmQ q hq hq'; omega
   -- a `stale` source off the deletion list visible after the step was visible before it
   have hsrc' := hd.staleSource_step hinv'
     (fun y hy hy' => Classical.byContradiction fun hn => by
@@ -5226,7 +5323,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     (fun y z hry hy => Classical.byContradiction fun e =>
       (hsr y z (Retained.notD hd.inv.1 (fun r => by have := hd.held_ge r; omega) hry) hy e).2
         hry.visible)
-    hskip (fun a d hq hx => hL.reset (fun hR => hRQ a hR hq) hx)
+    hskip (fun a d hq hx => he.reset_back hd.deletions hq hx)
     fun a o' hq ho' hpos => by
       have ho := hd.st_back hmove hkeep hq ho' hpos
       have hown := hd.owned a o' hq ho hpos

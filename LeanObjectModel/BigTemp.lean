@@ -664,6 +664,9 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
     rcases ha.heap a with e | ⟨h0, -⟩
     · exact hsame e
     · rw [ho] at h0; cases h0
+  | @slot _ _ _ _ y _ _ _ _ _ hQy _ _ hV =>
+    refine hsame ?_
+    rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQy
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/
 theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
