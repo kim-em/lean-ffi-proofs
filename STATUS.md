@@ -496,9 +496,9 @@ and its exit are on main.
       string (`fun () => s`). `IsFun` also asks that the closure and its
       capture graph be realizable (`ClosureRealizable`, decision 46 d: a
       consistent view with their shapes); a binding promising calls on a
-      declared domain asks `CallableOn`, per argument a caller state
-      whose release reaches an entry of the saturated call with room
-      for the code's bound, which makes `Accepts1` substantive (a capture
+      declared domain asks `CallableOn` (`CallableOnN` at any arity),
+      per argument a compatible entry of the code with room for the
+      code's bound, which makes `Accepts1` substantive (a capture
       leaving no room for a `String` argument is not `CallableOn`, in the
       tests); `apply1_callPost` gives the rules'
       outcome at an application from the caller's entry state
@@ -970,7 +970,8 @@ and its exit are on main.
       entry needs); the reference counts through the release are
       balanced (#38's `ReleaseClosure.rcBalanced`, ported).
       `ApplyUnderPre` is strengthened in the same way
-      (`ApplyUnderPre.entryOK`); `ApplyOverPre` is not yet;
+      (`ApplyUnderPre.entryOK`), and so is `ApplyOverPre`
+      (`ApplyOverPre.entryOK`);
     - the markings' walk is the trusted transcription of the C loop
       (`MarkStep`, checked against the runtime by the fixtures); general
       C++ exception handling around the runtime beyond a caught
@@ -998,14 +999,26 @@ and its exit are on main.
       rest's application succeeded too), not a guarantee that one
       exists; the
       saturated one-argument application's entry state is derived from
-      `ApplyPre` and under-application's from `ApplyUnderPre`, but
-      `ApplyOverPre` gives none, and `applyUnder_correct` (with no entry
-      state) keeps its count premise and tagged-scalar arguments; a
-      return is proved for a saturated one-argument call
-      (`apply1_returns_on`) and the first call of an over-application of
-      a closure missing one argument (`apply_over2_first_returns`), not
-      at other arities or for the application of the first call's
-      result;
+      `ApplyPre`, under-application's from `ApplyUnderPre` and
+      over-application's from `ApplyOverPre`, and `applyUnder_correct`
+      (with no entry state) keeps its count premise and tagged-scalar
+      arguments; a return is proved for a saturated call at any arity
+      (`applyN_returns_on`) and the first call of an over-application
+      at any arity, on the arm the runtime takes
+      (`apply_overN_first_returns`); the application of the first
+      call's result is another application with its own promise, whose
+      entry state `apply_overN` recovers only from an application known
+      to succeed as a whole. A binding's
+      callability is one code-entry predicate at any arity
+      (`CallableOnN`, with `CallableOn` and `CallableOn2` its cases; the
+      runtime's callee states are its compatible entries,
+      `ReleaseClosure.callEntry` and `OverCall.callEntry`, and an
+      under-application's closure inherits it from an inheritable one,
+      `CallableOnN.Inheritable`, the prefix clause a binding that only
+      saturates does not ask, on the suffixes in the original domain
+      with a compatible entry of its own,
+      `applyUnderN_callable`; a compatible entry is the code's, which
+      need not be one a caller reaches by applying the closure);
     - the interference argument is stated, with its invariant
       (`GlobalInv`), used with `Rely` in theorems about a call among
       other threads (`GRun.call`, `GRun.valueAt`), and linked to the
