@@ -109,8 +109,9 @@ references, nor a pending one of an object of `Q` the caller holds
 only references to what it can reach (a persistent object included),
 and links into an unshared object the call may see only what the call
 may see (such an object is the call's thread's; the holders of `stale`
-sources, whose remaining steps on them do not progress during the call
-in this model, their frees aside, are beyond the call's sight); a
+sources are beyond the call's sight, and their slot operations on them,
+`EnvStep.slot`, change `stale` entries only of sources the other
+threads reach and the call does not see); a
 deletion's steps (`DelStep`) change what hangs from the deletion list,
 and they alone change what hangs only from it; a
 marking marks nothing in `Q` (its quiescence) and no `stale` source; a
@@ -4238,10 +4239,13 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   only shared ones, and one into an unshared object links nothing
   visible to what was not (`OtherStep`). So a source keeps its status
   (`Discipline.staleSource_step`). While a call runs, the holders'
-  remaining steps on their sources (the store completing a slot, a
-  reuse) do not progress in this model, beyond a source's free; they
-  come with allocation and slot completion as modelled steps
-  (follow-up 4). The deletions already running do (`EnvStep.del`). A marking is one
+  remaining steps on their sources progress: a slot's give-up, store
+  and copy, and a reuse's retag and scalar stores, as exact slot
+  operations on an unshared source off the deletion list, neither of
+  `Q` nor retained (`EnvStep.slot`, `SlotAct`), whose `stale` entries
+  change only on a source the other threads reach and the call does not
+  see (`OtherStep.staleRule`); and a source's free, a `Prim`. The
+  deletions already running do too (`EnvStep.del`). A marking is one
   whole step (`EnvMark`): `lean_mark_mt` paused part way, a parent
   marked and its children not yet, is not represented, and comes with
   split marking in follow-up 4.

@@ -911,9 +911,10 @@ and its exit are on main.
     shared with only shared references off the deletion list, a slot write into a
     shared object stores only shared ones, and another thread's write
     into an unshared visible object, the call's thread's between whole
-    markings, links only visible ones; the holders' remaining steps on
-    their sources do not progress during a call, a source's free aside,
-    while the deletions already running do). Other threads' steps are the
+    markings, links only visible ones; the holders' slot operations on
+    their sources change `stale` entries only of sources the other
+    threads reach and the call does not see, `OtherStep.staleRule`).
+    Other threads' steps are the
     primitives, a deletion's step (`EnvStep.del`, `DelStep`, the loop of
     `lean_del_core`, object.cpp:386-444, at child granularity: starting a
     deletion of an object at a count of 1 another thread holds; dropping
@@ -945,7 +946,16 @@ and its exit are on main.
     a run from a state of the discipline whose bytes lay out the view,
     with well-formed tokens (`GState.TokensOK`, a premise:
     `Discipline.tokens` says each is a token, not that it is pending),
-    `GRun.pendingBytes`), or an
+    `GRun.pendingBytes`), a slot operation on a `stale` source
+    (`EnvStep.slot`, `SlotAct`: on an unshared object off the deletion
+    list, neither of `Q` nor retained, the give-up of an owning edge to
+    the thread, its slot kept as a `stale` entry, the store over a
+    slot, the copy of `lean_array_uswap`'s first store, and a reuse's
+    retag and scalar stores, covering `lean_ctor_release`,
+    `lean_array_uset`, `lean_array_uswap`, `lean_st_ref_put`'s
+    single-threaded path and a reset cell's reuse; its invariant
+    derived, `SlotAct.globalCount`, writing only its object's storage),
+    or an
     assumed
     step (`EnvStep.assumed`: non-RC writes to objects the thread holds
     exclusively, and persistent objects appearing outside the allocator,
@@ -1400,16 +1410,6 @@ and its exit are on main.
     derived.
 
     Missing:
-    - for the `stale` sources of `Discipline` (`staleSource`): while a
-      call runs, the holders' remaining steps on their sources (the
-      store completing a slot of `lean_ctor_release`, `lean_array_uset`
-      or `lean_st_ref_put`, a reset cell's reuse, a use of the holder's
-      other references to the source) do not progress in this model (no
-      step completes a slot or reuses a cell; a source's free is a
-      `Prim`); they come with slot completion as a modelled step
-      (follow-up 4; allocation is modelled, `AllocStep`); the deletions
-      already running progress (`DelStep`), and no other ledger step
-      adds a `stale` entry;
     - byte frames for deletion-list nodes: a deletion's step takes the
       bytes it reads as premises (`DelScanRead`, `DelFreeRead`: an object's
       tag and loop bound when the loop starts on it, the next slot's
