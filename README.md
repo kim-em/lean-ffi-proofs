@@ -112,8 +112,8 @@ The main entry points:
   deletion, frees, the copies and `ensure_exclusive` (`Runtime.lean`, with their facts in
   `RuntimeFacts.lean`, `ResultFacts.lean`, `FreeFacts.lean` and `CopyFacts.lean`). The
   big-number entry points are in `BigNum.lean`, `lean_apply_n`, forced thunks and completed tasks
-  in `Closure.lean` (with applications at every arity, for tagged-scalar captures and
-  arguments, in `ClosureArity.lean`), and the interference statement for calls from several threads in
+  in `Closure.lean` (with applications at every arity, for tagged-scalar arguments,
+  in `ClosureArity.lean`), and the interference statement for calls from several threads in
   `Interference.lean`.
 
 [docs/TRUST.md](docs/TRUST.md) lists the definitions a user of these statements trusts.
