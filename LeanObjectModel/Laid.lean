@@ -472,6 +472,79 @@ theorem AllocView.LaidOff.writePending {p n q m : Nat} (hV : V.LaidOff A X rd)
   · exact .inl (by simp at h; omega)
   · exact .inr (by simp at h; omega)
 
+/-- Publishing a pending block that holds the object `o`, whatever its
+references. -/
+theorem AllocView.LaidOff.publish {V : AllocView} {rd : ByteReader} {p : Nat} {o : Obj}
+    (hV : V.LaidOff A X rd) (hp : (p, o.extent) ∈ V.pending) (ho : ObjAt A rd p o) :
+    (V.publish p o).LaidOff A X rd := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
+  obtain ⟨-, hpok, hpH, hpP⟩ := hb _ hp
+  have hpnone : V.heap p = none := by
+    cases h : V.heap p with
+    | none => rfl
+    | some o' =>
+      have := hpH p o' h
+      have := Obj.extent_ge ho.2.1
+      have := (hE.ok h).2
+      omega
+  refine ⟨⟨fun a o' h hX => ?_, fun a o' h => ?_, fun a b oa ob ha hb' hne => ?_⟩, hnd.erase _,
+    fun c hc => ?_, List.nodup_cons.mpr ⟨fun hm => by
+      obtain ⟨b, hbm, hbp⟩ := List.mem_map.mp hm
+      have := (hblive b hbm).live; rw [hbp] at this; simp [LeanHeap.Live, hpnone] at this, hbnd⟩,
+      fun b hbm => ?_, hW⟩
+  · simp only [AllocView.publish] at h
+    split at h
+    · cases h; subst a; exact ho
+    · exact hE.objAt h hX
+  · simp only [AllocView.publish] at h
+    split at h
+    · cases h; subst a; exact ⟨ho.1, Obj.extent_ge ho.2.1⟩
+    · exact hE.ok h
+  · simp only [AllocView.publish] at ha hb'
+    split at ha <;> split at hb'
+    · subst_vars; exact absurd rfl hne
+    · cases ha; subst_vars
+      rcases hpH b ob hb' with h | h
+      · exact .inl h
+      · exact .inr h
+    · cases hb'; subst_vars
+      rcases hpH a oa ha with h | h
+      · exact .inr h
+      · exact .inl h
+    · exact hE.2.2 a b oa ob ha hb' hne
+  · have hc' := (hnd.mem_erase_iff).mp hc
+    obtain ⟨h0, hok, hcH, hcP⟩ := hb c hc'.2
+    refine ⟨h0, hok, fun a o' h => ?_, fun d hd hne => hcP d (List.mem_of_mem_erase hd) hne⟩
+    simp only [AllocView.publish] at h
+    split at h
+    · cases h; subst_vars
+      rcases hcP _ hp (Ne.symm hc'.1) with h | h
+      · exact .inl h
+      · exact .inr h
+    · exact hcH a o' h
+  · rcases List.mem_cons.mp hbm with rfl | hbm
+    · refine ⟨⟨o, by simp [AllocView.publish], Nat.le_refl _⟩, fun c oc h hne => ?_, fun q hq => ?_, hpok⟩
+      · simp only [AllocView.publish] at h
+        split at h
+        · exact absurd (by assumption) hne
+        · rcases hpH c oc h with h | h
+          · exact .inl h
+          · exact .inr h
+      · have hq' := (hnd.mem_erase_iff).mp hq
+        exact hpP q hq'.2 hq'.1
+    · have hbp : b.1 ≠ p := fun e => by
+        have := (hblive b hbm).live; rw [e] at this; simp [LeanHeap.Live, hpnone] at this
+      refine (hblive b hbm).transfer (fun o' h => ⟨o', by simp [AllocView.publish, hbp, h], rfl⟩)
+        (fun c oc' h hne => ?_) fun q hq => .inl (List.mem_of_mem_erase hq)
+      simp only [AllocView.publish] at h
+      split at h
+      · next e =>
+        cases h; rw [e]
+        rcases (hblive b hbm).2.2.1 _ hp with h | h
+        · exact .inr (.inl h)
+        · exact .inr (.inr h)
+      · exact .inl ⟨oc', h, rfl⟩
+
 /-- A pending block of an object's extent becomes the object, an
 exception to the layout (its bytes not asked), allocator-backed. -/
 theorem AllocView.LaidOff.adopt {p : Nat} {o : Obj} (hV : V.LaidOff A X rd)

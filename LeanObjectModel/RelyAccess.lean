@@ -301,11 +301,13 @@ object (`GlobalCount`'s `Unreferenced`). -/
 theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
     (s.g.V.heap z).isSome ∧ Accessible hf s z := by
-  obtain ⟨hp, -, hcm, hm, -⟩ := h
-  obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-  have hL := hp.1.ledger (R := fun _ => False)
-  have hnp := hp.1.noNewPersistent
-  have hheld := hp.2.1
+  have hF := h.facts hinv
+  have hcm := hF.consumed
+  have hm := hF.mine
+  obtain ⟨fresh, hmv⟩ := hF.move
+  have hL := hF.ledger (fun _ => False)
+  have hnp := hF.noNewPersistent
+  have hheld := hF.held
   have hG := hinv.1
   induction hz with
   | @root r hr =>
@@ -318,7 +320,7 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
       | none => have := (hG.unref (.inr e)).1; omega
       | some _ => rfl
     · obtain ⟨o, ho, h0'⟩ := hnp r o' ho' h0
-      exact ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, h0'⟩, by rw [← hp.2.2.1]; exact hrD⟩)⟩
+      exact ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, h0'⟩, by rw [← hF.D]; exact hrD⟩)⟩
   | @edge y z o' _ ho' hlt _ ih =>
     obtain ⟨hy, ihy⟩ := ih
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
@@ -338,13 +340,13 @@ primitive keeps the deletion list, the bodies of what survives and the
 theorem OwnStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
     (s.g.V.heap z).isSome ∧ DelAccess s z := by
-  obtain ⟨hp, -⟩ := h
-  obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-  have hL := hp.1.ledger (R := fun _ => False)
+  have hF := h.facts hinv
+  obtain ⟨fresh, hmv⟩ := hF.move
+  have hL := hF.ledger (fun _ => False)
   have hG := hinv.1
   induction hz with
   | @root r hr =>
-    rw [hp.2.2.1] at hr
+    rw [hF.D] at hr
     obtain ⟨o, ho⟩ := hG.deleting_live hr
     exact ⟨by rw [ho]; rfl, .root hr⟩
   | @edge y z o' _ ho' hlt _ ih =>
@@ -403,6 +405,29 @@ theorem TRun.withInv {I : RunState → Prop} (hown : ∀ c p s₁ s₂, own c p 
 
 end Runs
 
+/-- **The accounting of a run from a state of the discipline**: every
+own step of a run of `OwnStep`s and `OtherStep`s from a state of the
+discipline is from a state of the global invariant (`OwnStep.discipline`,
+`OtherStep.discipline`), so `TRun.accounting` applies with no premise on
+the steps. -/
+theorem TRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {tr : List RunStep}
+    {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
+    (h : TRun (OwnStep A Q hf) (OtherStep A Q hf) tr c p s s') :
+    ∃ d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' := by
+  have h' := h.withInv (I := Discipline Q hf) (fun _ _ _ _ hs hd => (hs.discipline hd).2.1)
+    (fun _ _ _ _ hs hd => (hs.discipline hd).2.1) hd
+  obtain ⟨d, hd'⟩ := (h'.mono (fun _ _ _ _ hs => ⟨hs.1, hs.2.inv⟩) fun _ _ _ _ hs => hs).accounting
+  exact ⟨d, hd'.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.1⟩
+
+/-- `TRun.accounting_discipline` for a run, at one of its traces. -/
+theorem GRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat}
+    {s s' : RunState} (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') :
+    ∃ tr d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' :=
+  let ⟨tr, ht⟩ := GRun.iff_trace.mp h
+  let ⟨d, hd'⟩ := ht.accounting_discipline hd
+  ⟨tr, d, hd'⟩
+
 /-- **End to end, with the protected part of the write set derived.**
 `TRun.balanced` for a run from a state of the discipline whose other
 threads' steps are `OtherStep`s: the premise on them is asked only at
@@ -425,7 +450,8 @@ theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List 
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
   have h' := h.withInv (I := Discipline Q hf) (fun _ _ _ _ hs hd => (hs.1.discipline hd).2.1)
     (fun _ _ _ _ hs hd => (hs.1.discipline hd).2.1) hd
-  refine TRun.balanced hW (h'.mono (fun _ _ _ _ hs => hs.1) fun _ _ s₁ s₂ ⟨⟨he, hk⟩, hd₁⟩ =>
+  refine TRun.balanced hW (h'.mono (fun _ _ _ _ hs => ⟨hs.1.1, hs.2.inv, hs.1.2⟩)
+    fun _ _ s₁ s₂ ⟨⟨he, hk⟩, hd₁⟩ =>
     ⟨he, fun b hb => ?_⟩)
   by_cases hq : Q b
   · exact he.keeps_protected hd₁ hq

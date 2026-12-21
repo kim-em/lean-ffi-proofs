@@ -81,7 +81,8 @@ open LeanObjectModelTests.RelySteps
 
 /-- The call holds `P` (the other thread's reference in `RelySteps`'
 tests), the caller the box. -/
-def sD (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], []⟩, single 0x400⟩
+def sD (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], []⟩, single 0x400,
+    fun _ => False, fun _ => False⟩
 
 /-- The discipline, protecting nothing. -/
 theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD rd) where
@@ -104,6 +105,7 @@ theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD r
   owned _ _ h := h.elim
   deletions := .empty rfl rfl
   staleSource _ _ h := absurd h (by simp [sD])
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- **The call's drop of `P`, with no access premise** (`GRun.dropCall`):
 its deletion frees `P` and decrements the box. -/
@@ -111,7 +113,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', ∀ s₃, GRun (OwnStep A (fun _ => False) caller) (OtherStep A (fun _ => False) caller)
       (fun _ => 0) (fun _ => 0)
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q + 0 - single 0x400 q, L', [], [], [], []⟩,
-        fun q => single 0x400 q + 0 - single 0x400 q⟩ s₃ →
+        fun q => single 0x400 q + 0 - single 0x400 q, fun _ => False, fun _ => False⟩ s₃ →
       Discipline (fun _ => False) caller s₃ ∧ (∀ q, s₃.mine q + caller q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single 0x400 q = single 0x400 q) ∧
         Rely (fun _ => False) caller V₀.heap s₃.g.V.heap :=
@@ -139,7 +141,7 @@ section CopyCall
 
 open LeanObjectModelTests.RelyAccounting.Copy
 
-def sC : RunState := ⟨g, own⟩
+def sC : RunState := ⟨g, own, fun _ => False, fun _ => False⟩
 
 theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
   inv := inv
@@ -153,6 +155,7 @@ theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
   owned _ _ h := h.elim
   deletions := .empty rfl rfl
   staleSource _ _ h := absurd h (by simp [sC, LeanObjectModelTests.RelyAccounting.Copy.g])
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
   simp only [own, heldOf, List.lookup, single]
@@ -165,7 +168,7 @@ theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
 example : ∃ L', ∀ s₃, GRun (OwnStep A (fun _ => False) (fun _ => 0))
       (OtherStep A (fun _ => False) (fun _ => 0)) (fun _ => 0) (fun _ => 0)
       ⟨⟨V', rd', fun q => g.held q + single 0xa00 q - single 0x500 q, L', g.D, [], [], []⟩,
-        fun q => own q + single 0xa00 q - single 0x500 q⟩ s₃ →
+        fun q => own q + single 0xa00 q - single 0x500 q, fun _ => False, fun _ => False⟩ s₃ →
       Discipline (fun _ => False) (fun _ => 0) s₃ ∧ s₃.g.Inv ∧
         (∀ q, s₃.mine q + 0 ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single 0x500 q = own q + single 0xa00 q) ∧
@@ -190,7 +193,7 @@ section Retain
 open LeanObjectModelTests.RelySteps LeanObjectModelTests.RelyAccounting
 
 /-- Before the increment: `P` and the box at `-2`; the call holds `P`. -/
-def sR (rd : ByteReader) : RunState := ⟨(sPre rd).g, single 0x400⟩
+def sR (rd : ByteReader) : RunState := ⟨(sPre rd).g, single 0x400, fun _ => False, fun _ => False⟩
 
 /-- `lean_inc_ref` of the box. -/
 theorem incPrim {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -220,7 +223,8 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0)
       (fun q => if q = 0x40 then 1 else 0) (sR rd)
       ⟨⟨V₀, rd, fun q => (sR rd).g.held q + (if q = 0x40 then 1 else 0) - 0, L', (sR rd).g.D, [], [], []⟩,
-        fun q => single 0x400 q + (if q = 0x40 then 1 else 0) - 0⟩ :=
+        fun q => single 0x400 q + (if q = 0x40 then 1 else 0) - 0,
+            fun _ => False, fun _ => False⟩ :=
   (incPrim hV).ownStep (Q := fun _ => False) (hf := fun _ => 0)
     (show GlobalInv VPre (heldOf [(0x400, 1), (0x40, 1)]) [] [] from
       ⟨globalCount_of_check (l := lPre) (by decide), fun _ h => by cases h⟩)
@@ -238,7 +242,7 @@ open LeanObjectModelTests.RelyAccounting.Stale
 
 /-- The run state: the call holds `C`, whose edge to the leaf is
 `stale`, the leaf's ownership another thread's. -/
-def sS (rd : ByteReader) : RunState := ⟨s rd, own⟩
+def sS (rd : ByteReader) : RunState := ⟨s rd, own, fun _ => False, fun _ => False⟩
 
 /-- The same state as a call state: the call's references are `C`'s. -/
 def cs (rd : ByteReader) : CallState := ⟨V, rd, own, [], []⟩
@@ -358,7 +362,7 @@ def callLeaf : Nat → Nat := heldOf [(0x800, 1)]
 
 /-- The run state: another thread holds `C` (the one reference to it,
 `own`), the call the leaf. -/
-def sX (rd : ByteReader) : RunState := ⟨s rd, callLeaf⟩
+def sX (rd : ByteReader) : RunState := ⟨s rd, callLeaf, fun _ => False, fun _ => False⟩
 
 theorem callLeaf_own (q : Nat) : callLeaf q + 0 + own q ≤ heldOf hl q := by
   simp only [callLeaf, own, heldOf, hl, List.lookup]
@@ -405,6 +409,7 @@ theorem disciplineX (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
       have key : ∀ p ∈ l, p.2.2.refs.count 0x600 = 0 := by decide
       have : ow.2.refs.count 0x600 = 0 := key (w, ow) (mem_of_lookup hw)
       omega
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- The call state over the same heap: the call holds the leaf. -/
 def csX (rd : ByteReader) : CallState := ⟨V, rd, callLeaf, [], []⟩
@@ -452,7 +457,7 @@ example {rd : ByteReader} (hV : V.WF A rd) :
       have : x = 0x800 := Classical.byContradiction fun e => by simp [e] at hx
       subst this; exact .root (.inl (show 0 < callLeaf 0x800 + 0 by decide))
   refine ⟨_, h, ?_, (h.discipline (disciplineX rd)).2.1⟩
-  rw [h.1.1.ledger (R := fun _ => False) |>.stale (y := 0x600) rfl 0x800]
+  rw [(h.facts inv).ledger (fun _ => False) |>.stale (y := 0x600) rfl 0x800]
   show 0 < List.count _ L
   decide
 
@@ -473,9 +478,9 @@ example {rd : ByteReader} (hV : V.WF A rd) :
   have hstep : OtherStep A (fun _ => False) (fun _ => 0) (single 0x600)
       (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) (sX rd)
       ⟨⟨V.freeObj 0x600, rd, fun q => (s rd).held q + (C.2.refs.count q - L.count (.stale 0x600 q)) -
-        single 0x600 q, L', (s rd).D, [], [], []⟩, callLeaf⟩ := by
+        single 0x600 q, L', (s rd).D, [], [], []⟩, callLeaf, fun _ => False, fun _ => False⟩ := by
     refine ⟨.prim hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-      fun x o _ _ hx => ?_, hE.gain⟩
+      fun x o _ _ hx => ?_, hE.gain, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
     · have := callLeaf_own q
       show single 0x600 q + callLeaf q + 0 ≤ heldOf hl q
       by_cases e : q = 0x600
@@ -535,7 +540,8 @@ def V : AllocView := ⟨.ofList l, [], [(0x200, 16), (0x300, 8)]⟩
 /-- The call's reference, to `v`. -/
 def callV : Nat → Nat := heldOf [(0x300, 1)]
 
-def sr (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, [], [], [], []⟩, callV⟩
+def sr (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, [], [], [], []⟩, callV,
+    fun _ => False, fun _ => False⟩
 
 theorem inv : GlobalInv V (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
@@ -575,6 +581,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
       have key : ∀ p ∈ l, p.2.2.refs.count 0x200 = 0 := by decide
       have : ow.2.refs.count 0x200 = 0 := key (w, ow) (mem_of_lookup hw)
       omega
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- The call state: the call holds `v`. -/
 def csr (rd : ByteReader) : CallState := ⟨V, rd, callV, [], []⟩
@@ -645,7 +652,8 @@ theorem inv : GlobalInv V (heldOf hl) L [] :=
 /-- The call's reference, to `v`. -/
 def callV : Nat → Nat := heldOf [(0x300, 1)]
 
-def src (rc : Int) (rd : ByteReader) : RunState := ⟨⟨Vc rc, rd, heldOf hl, L, [], [], [], []⟩, callV⟩
+def src (rc : Int) (rd : ByteReader) : RunState := ⟨⟨Vc rc, rd, heldOf hl, L, [], [], [], []⟩, callV,
+    fun _ => False, fun _ => False⟩
 
 def sr (rd : ByteReader) : RunState := src 1 rd
 
@@ -698,6 +706,7 @@ theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
     simp only [src, L, List.mem_singleton, InFlight.stale.injEq] at this
     obtain ⟨rfl, -⟩ := this
     exact .inr (hidden hu rd (.inr rfl))
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- **Mid `lean_st_ref_put` on a ref held through a field, in the
 discipline.** -/
@@ -728,7 +737,8 @@ example (rd : ByteReader) :
 the state is outside the discipline: `r` is visible through `S`'s owning
 edge. -/
 theorem not_discipline_parent (rd : ByteReader) :
-    ¬ Discipline (fun _ => False) (fun _ => 0) ⟨⟨V, rd, heldOf hl, L, [], [], [], []⟩, heldOf hl⟩ := fun hd => by
+    ¬ Discipline (fun _ => False) (fun _ => 0) ⟨⟨V, rd, heldOf hl, L, [], [], [], []⟩, heldOf hl,
+        fun _ => False, fun _ => False⟩ := fun hd => by
   rcases hd.staleSource 0x200 0x300 (show 0 < List.count _ L by decide) with hD | hn
   · simp at hD
   · exact hn (.edge (.root (.inl (show 0 < heldOf hl 0x100 + 0 by decide))) (o := S) rfl
@@ -799,7 +809,8 @@ def L : List InFlight := [.stale 0x200 0x300]
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x100, 16), (0x200, 16)]⟩
 
 def sa (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [], L, [0x400], [⟨none, [0x400]⟩], [], []⟩, fun _ => 0⟩
+  ⟨⟨V, rd, heldOf [], L, [0x400], [⟨none, [0x400]⟩], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 /-- `r` is reached from `w` through owning edges. -/
 example (rd : ByteReader) :
@@ -845,6 +856,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
       · cases ho; decide
     · have key : ∀ p ∈ l, p.1 ∈ [0x400, 0x100, 0x200] := by decide
       exact key (w, ow) (mem_of_lookup hw)
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 end AncestorDeleting
 
@@ -886,7 +898,8 @@ theorem heap_v : V.heap 0x300 = some v := rfl
 theorem inv : GlobalInv V (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
-def sn (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, [], [], [], []⟩, fun _ => 0⟩
+def sn (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 /-- `S`, `r` and `v` are not visible: the call holds none, none is shared. -/
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sn rd) where
@@ -911,6 +924,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
       rcases hz with rfl | rfl | rfl <;> cases ho <;> decide
     · have key : ∀ p ∈ l, p.1 ∈ [0x100, 0x200, 0x300] := by decide
       exact key (w, ow) (mem_of_lookup hw)
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
   simp only [own, heldOf, hl, List.lookup]
@@ -1072,9 +1086,10 @@ example {rd : ByteReader} (hV : V.WF A rd) :
   obtain ⟨L', hE⟩ := (dropPrim hV).envPrim inv
   have hmv := (drop rd).rcMove
   have hstep : OtherStep A (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd)
-      ⟨⟨V', rd' rd, fun q => heldOf hl q + 0 - single 0x300 q, L', [], [], [], []⟩, fun _ => 0⟩ := by
+      ⟨⟨V', rd' rd, fun q => heldOf hl q + 0 - single 0x300 q, L', [], [], [], []⟩, fun _ => 0,
+          fun _ => False, fun _ => False⟩ := by
     refine ⟨.prim hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-      fun _ _ _ _ _ => rfl, hE.gain⟩
+      fun _ _ _ _ _ => rfl, hE.gain, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
     · have := own_le q
       show single 0x300 q + 0 + 0 ≤ heldOf hl q
       by_cases e : q = 0x300
@@ -1136,7 +1151,8 @@ def V' : AllocView := { RefInStruct.V with heap := .ofList l' }
 theorem inv' : GlobalInv V' (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
-def s' (rd : ByteReader) : RunState := ⟨⟨V', rd, heldOf hl, L, [], [], [], []⟩, callV⟩
+def s' (rd : ByteReader) : RunState := ⟨⟨V', rd, heldOf hl, L, [], [], [], []⟩, callV,
+    fun _ => False, fun _ => False⟩
 
 theorem heap_eq {x : Nat} (h4 : x ≠ 0x400) (h5 : x ≠ 0x500) :
     V'.heap x = RefInStruct.V.heap x := by
@@ -1254,7 +1270,7 @@ example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
   have hstep : OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (RefInStruct.sr rd) (s' rd) := by
     refine ⟨hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-      fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_⟩
+      fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
     · have := callV_le q; show 0 + callV q + 0 ≤ heldOf hl q; omega
     · rcases hx with hx | hx
       · exact .inl (old_none (fresh hx))
@@ -1305,7 +1321,7 @@ def l : List (Nat × Obj) := [(0x100, P₁)]
 def sd : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x100, 16)]⟩, fun _ => none, heldOf [], [.stale 0x100 0x300], [0x100],
     [⟨some (0x100, 1), []⟩], [], []⟩,
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 /-- **A `stale` source being deleted, its header zeroed**: in the
 discipline. -/
@@ -1340,6 +1356,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
     simp only [sd, List.mem_singleton, InFlight.stale.injEq] at this
     obtain ⟨rfl, -⟩ := this
     exact .inl (List.mem_singleton_self _)
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- `P₁` reads as persistent, but it is no root of `CallAccessible`, nor
 reached: a persistent root is off the deletion list, which `P₁` is not
@@ -1388,7 +1405,7 @@ def hl : List (Nat × Nat) := [(0x300, 1)]
 
 def sd : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x100, 16), (0x300, 8)]⟩, fun _ => none, heldOf hl, [.stale 0x100 0x300],
-    [0x100], [⟨some (0x100, 1), []⟩], [], []⟩, heldOf hl⟩
+    [0x100], [⟨some (0x100, 1), []⟩], [], []⟩, heldOf hl, fun _ => False, fun _ => False⟩
 
 theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (D := [0x100]) (by decide), fun a h => by
@@ -1421,6 +1438,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
     simp only [sd, List.mem_singleton, InFlight.stale.injEq] at this
     obtain ⟨rfl, -⟩ := this
     exact .inl (List.mem_singleton_self _)
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- The call state: the call holds `w`. -/
 def csd (rd : ByteReader) : CallState := ⟨sd.g.V, rd, heldOf hl, [], []⟩
@@ -1454,7 +1472,8 @@ open LeanObjectModelTests.RelyAccounting.Stale (leaf)
 
 def Vg : AllocView := ⟨.ofList [(0x800, leaf)], [], [(0x800, 8)]⟩
 
-def sg (rd : ByteReader) : RunState := ⟨⟨Vg, rd, heldOf [(0x800, 1)], [], [], [], [], []⟩, fun _ => 0⟩
+def sg (rd : ByteReader) : RunState := ⟨⟨Vg, rd, heldOf [(0x800, 1)], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 def csg (rd : ByteReader) : CallState := ⟨Vg, rd, fun _ => 0, [], []⟩
 

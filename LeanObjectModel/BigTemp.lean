@@ -475,7 +475,7 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
     (hmine : s.mine a ≤ s.g.held a) :
     let e := fun c => if c = a then m else 0
     let s' : RunState := ⟨{ s.g with held := fun c => s.g.held c - e c, L := L₀ },
-      fun c => s.mine c - e c⟩
+      fun c => s.mine c - e c, s.mineTok, s.hfTok⟩
     (s.g.Inv ↔ s'.g.Inv) ∧
     (Headroom s.g.V.heap s.g.L s.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
     (∀ b, DropLedgerOK s.g.L s.g.V.heap b ↔ DropLedgerOK s'.g.L s'.g.V.heap b) ∧
@@ -568,7 +568,7 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
       let e := fun c => if c = a then (tempExcess p.2).toNat - k else 0
       let L' := L₀ ++ List.replicate k (.skippedInc a)
       let s' : RunState := ⟨{ p.1.g with held := fun c => p.1.g.held c - e c, L := L' },
-        fun c => p.1.mine c - e c⟩
+        fun c => p.1.mine c - e c, p.1.mineTok, p.1.hfTok⟩
       (p.1.g.Inv ↔ s'.g.Inv) ∧
       (Headroom p.1.g.V.heap p.1.g.L p.1.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
       (∀ b, DropLedgerOK p.1.g.L p.1.g.V.heap b ↔ DropLedgerOK s'.g.L s'.g.V.heap b) ∧
@@ -672,7 +672,7 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
   have hd' := (h.discipline hd).2.1
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
-  obtain ⟨fresh, hmv⟩ := h.1.1.rcMove
+  obtain ⟨fresh, hmv⟩ := (h.facts hd.inv).move
   exact ⟨o', ho', (hmv.2.2 a o o' ho ho').2.frozen hfz⟩
 
 /-- **Along a run of the call among other threads, from a state of the

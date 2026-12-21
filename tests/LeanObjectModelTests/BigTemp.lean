@@ -47,16 +47,19 @@ theorem call_inv : GlobalInv fzView (heldOf [(0x40, N)]) [] [] :=
   ⟨globalCount_of_check (l := fzList) (by decide), fun _ h => nomatch h⟩
 
 /-- The call's entry. -/
-def s₀ : RunState := ⟨⟨fzView, fun _ => none, heldOf [(0x40, N)], [], [], [], [], []⟩, fun _ => 0⟩
+def s₀ : RunState := ⟨⟨fzView, fun _ => none, heldOf [(0x40, N)], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 /-- The call's temporary increment, open: the call holds one more
 reference, and the ledger its skip. -/
 def s₁ : RunState :=
-  ⟨⟨fzView, fun _ => none, heldOf [(0x40, N + 1)], [.skippedInc 0x40], [], [], [], []⟩, single 0x40⟩
+  ⟨⟨fzView, fun _ => none, heldOf [(0x40, N + 1)], [.skippedInc 0x40], [], [], [], []⟩, single 0x40,
+      fun _ => False, fun _ => False⟩
 
 /-- Its drop, done: the reference released, the drop's skip recorded. -/
 def s₂ : RunState :=
-  ⟨⟨fzView, fun _ => none, heldOf [(0x40, N)], [.skippedInc 0x40, .skippedDrop 0x40], [], [], [], []⟩, fun _ => 0⟩
+  ⟨⟨fzView, fun _ => none, heldOf [(0x40, N)], [.skippedInc 0x40, .skippedDrop 0x40], [], [], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 def win : List (RunState × List Bool) := [(s₀, []), (s₁, [true]), (s₂, [true, false])]
 
@@ -262,7 +265,7 @@ pair: the threads hold `N` references to the argument and the pair's
 one, the call the pair's. -/
 def t₁ : RunState :=
   ⟨⟨pairView, fun _ => none, heldOf [(0x40, N), (0x80, 1)], [.skippedInc 0x40], [], [], [], []⟩,
-    heldOf [(0x80, 1)]⟩
+    heldOf [(0x80, 1)], fun _ => False, fun _ => False⟩
 
 theorem t₁_inv : t₁.g.Inv :=
   ⟨globalCount_of_check (l := pairList) (by decide), fun _ h => nomatch h⟩
@@ -321,7 +324,7 @@ theorem tempWord_two : TempWord [true, true] := fun k => by
 reference. -/
 def t₂ : RunState :=
   ⟨⟨pairView, fun _ => none, heldOf [(0x40, N + 1), (0x80, 1)], [.skippedInc 0x40, .skippedInc 0x40], [], [], [], []⟩,
-    heldOf [(0x40, 1), (0x80, 1)]⟩
+    heldOf [(0x40, 1), (0x80, 1)], fun _ => False, fun _ => False⟩
 
 theorem t₂_inv : t₂.g.Inv :=
   ⟨globalCount_of_check (l := pairList) (by decide), fun _ h => nomatch h⟩
@@ -379,7 +382,7 @@ argument and the pair an edge to it: the state alone does not say which
 is the temporary. -/
 def t₄ : RunState :=
   ⟨⟨pairView, fun _ => none, heldOf [(0x40, N), (0x80, 1)], [.skippedInc 0x40], [], [], [], []⟩,
-    heldOf [(0x40, 1), (0x80, 1)]⟩
+    heldOf [(0x40, 1), (0x80, 1)], fun _ => False, fun _ => False⟩
 
 theorem pair_exclusive₄ : GlobalExclusive t₄.g.V.heap t₄.g.held t₄.mine t₄.g.L 0x80 := by
   refine ⟨⟨pair, rfl, rfl⟩, by decide, by decide, by decide, fun x hx hxt => ?_, fun c oc hc => ?_⟩
@@ -434,7 +437,8 @@ elsewhere): with the call holding no reference to the argument, the
 open temporary is neither held nor stored, and the window is rejected. -/
 def t₃ : RunState :=
   ⟨⟨pairView, fun _ => none, heldOf [(0x40, N + 1), (0x80, 1)],
-    [.skippedInc 0x40, .stale 0x80 0x40], [], [], [], []⟩, heldOf [(0x80, 1)]⟩
+    [.skippedInc 0x40, .stale 0x80 0x40], [], [], [], []⟩, heldOf [(0x80, 1)],
+        fun _ => False, fun _ => False⟩
 
 theorem t₃_inv : t₃.g.Inv :=
   ⟨globalCount_of_check (l := pairList) (by decide), fun _ h => nomatch h⟩

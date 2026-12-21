@@ -267,15 +267,18 @@ theorem H₂_only (a : Nat) (h : (H₂ a).isSome) : a = 0x40 := by
 
 /-- The run's states: entry, after the other thread's drop, after the
 call's increment. -/
-def s₀ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], []⟩, mine⟩
+def s₀ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], []⟩, mine,
+    fun _ => False, fun _ => False⟩
 
 def s₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q + (fun _ => 0) q - single 0x400 q, [], [], [], [], []⟩, mine⟩
+  ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q + (fun _ => 0) q - single 0x400 q, [], [], [], [], []⟩, mine,
+      fun _ => False, fun _ => False⟩
 
 def s₂ (rd : ByteReader) : RunState :=
   ⟨⟨V₂, setRcBytes (setRcBytes rd (-2)) (-3),
     fun q => (s₁ rd).g.held q + (fun q => if q = 0x40 then 1 else 0) q - (fun _ => 0) q, [], [], [], [], []⟩,
-    fun q => mine q + (fun q => if q = 0x40 then 1 else 0) q - (fun _ => 0) q⟩
+    fun q => mine q + (fun q => if q = 0x40 then 1 else 0) q - (fun _ => 0) q,
+        fun _ => False, fun _ => False⟩
 
 theorem s₁_held (rd : ByteReader) : (s₁ rd).g.held = heldOf [(0x40, 2)] := held₁
 
@@ -309,7 +312,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     fun q => ?_, fun q _ _ => ?_, rfl, fun x hx => .inr (.inl ?_), fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => absurd hlt (by
       rw [Prim.no_gain (.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips) ho ho' y]
-      exact Nat.lt_irrefl _)⟩
+      exact Nat.lt_irrefl _), rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -368,11 +371,11 @@ theorem incApart : IncCountApart V₁ 0x40 := fun _ _ _ => apart₁
 /-- The call's own step: the increment of the box, in its domain. It
 records no skipped increment, and changes no single-threaded object of
 `Q` (the box is multi-threaded). -/
-theorem ownStep (rd : ByteReader) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd) (s₂ rd) := by
+theorem envPrim₂ (rd : ByteReader) :
+    EnvPrim A (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd).g (s₂ rd).g := by
   have hL : (s₁ rd).g.L ++ List.replicate (incSkipped (box (-2)).1.rc 1) (.skippedInc 0x40) = [] :=
     show ([] : List InFlight) ++ _ = [] by decide
-  refine ⟨⟨?_, rfl, rfl, ?_, rfl, rfl, rfl⟩, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl, fun x hx => ?_⟩
+  refine ⟨?_, rfl, rfl, ?_, rfl, rfl, rfl⟩
   · have hp := Prim.incRefN (s := (s₁ rd).g) (fun h => by cases h) rfl
       (by simp [RcRange, box, Layout.intMin, Layout.intMax]) (countWord rd) incApart (by decide) (inc rd)
     rw [hL] at hp
@@ -380,6 +383,11 @@ theorem ownStep (rd : ByteReader) :
   · show GlobalInv V₂ (s₂ rd).g.held [] []
     rw [s₂_held]
     exact ⟨globalCount_of_check (l := [(0x40, box (-3))]) (by decide), fun _ h => by cases h⟩
+
+theorem ownStep (rd : ByteReader) :
+    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd) (s₂ rd) := by
+  refine .prim (envPrim₂ rd) (fun c o hc ho h => ?_) (fun q => Nat.zero_le _) rfl (fun x hx => ?_)
+    rfl rfl
   · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
   · -- it changes and acquires only the box, which the call holds
     have hx' : x = 0x40 := by
@@ -397,6 +405,21 @@ theorem ownStep (rd : ByteReader) :
         · simp [e] at hx
     subst hx'
     exact .inr (.root (.inl (show 0 < mine 0x40 + caller 0x40 by decide)))
+
+/-- The increment as a primitive step of the call's (`OwnPrimStep`, its
+operand the box, which the call holds), and the run of it alone
+accounted with no invariant asked (`TRun.accounting_prim`). -/
+example (rd : ByteReader) : ∃ tr c p d,
+    ARun (OwnStep A Q caller) (fun _ _ _ _ => False) tr c p d (s₁ rd) (s₂ rd) := by
+  have h : OwnPrimStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0)
+      (s₁ rd) (s₂ rd) := by
+    refine ⟨envPrim₂ rd, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl, fun _ x hx => ?_,
+      rfl, rfl⟩
+    · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
+    · have : x = 0x40 := Classical.byContradiction fun e => by simp [e] at hx
+      subst this; exact .root (.inl (show 0 < mine 0x40 + caller 0x40 by decide))
+  obtain ⟨d, hd⟩ := (TRun.own (env := fun _ _ _ _ => False) h (.done _)).accounting_prim
+  exact ⟨_, _, _, d, hd⟩
 
 /-- The run: the other thread's drop, the call's increment, the return. -/
 theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -430,6 +453,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s₀])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- A reader holding the box's tag byte and payload. -/
 def view : ByteReader := fun x =>
@@ -488,7 +512,8 @@ def lNeg : List (Nat × Obj) := [(0x40, box (-1))]
 
 /-- The caller's reference to the box, and nothing else. -/
 def sNeg (rd : ByteReader) : RunState :=
-  ⟨⟨⟨.ofList lNeg, [], [(0x40, 16)]⟩, rd, heldOf [(0x40, 1)], [], [], [], [], []⟩, fun _ => 0⟩
+  ⟨⟨⟨.ofList lNeg, [], [(0x40, 16)]⟩, rd, heldOf [(0x40, 1)], [], [], [], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 theorem lNeg_only (a : Nat) (h : (LeanHeap.ofList lNeg a).isSome) : a = 0x40 := by
   by_cases e : a = 0x40
@@ -516,6 +541,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [sNeg])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- Freeing the box is not a `Rely` step for the caller. -/
 theorem freeing_not_rely (rd : ByteReader) {H' : LeanHeap} (h : H' 0x40 = none) :
@@ -560,7 +586,8 @@ def mine : Nat → Nat := heldOf [(0x700, 1)]
 /-- The caller protects `A`'s element. -/
 abbrev Q : Nat → Prop := (· = 0x800)
 
-def s : RunState := ⟨⟨ArrayGlobal.V, fun _ => none, heldOf ArrayGlobal.hl, ArrayGlobal.L, [], [], [], []⟩, mine⟩
+def s : RunState := ⟨⟨ArrayGlobal.V, fun _ => none, heldOf ArrayGlobal.hl, ArrayGlobal.L, [], [], [], []⟩, mine,
+    fun _ => False, fun _ => False⟩
 
 theorem held_ge (q : Nat) : mine q + hf q ≤ heldOf ArrayGlobal.hl q := by
   simp only [mine, hf, heldOf, ArrayGlobal.hl, List.lookup]
@@ -584,6 +611,7 @@ theorem discipline : Discipline Q hf s where
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s, ArrayGlobal.L])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- The earlier committedness failed here, at the element whose
 increment is pending. -/
@@ -613,7 +641,8 @@ def lv : List (Nat × Obj) :=
 def hlv : List (Nat × Nat) := [(0x500, 1), (0x700, 1), (0x100, 1), (0x200, 2), (0x300, 1)]
 
 def sv : RunState :=
-  ⟨⟨⟨.ofList lv, [], ArrayGlobal.V.blocks⟩, fun _ => none, heldOf hlv, ArrayGlobal.L, [], [], [], []⟩, mine⟩
+  ⟨⟨⟨.ofList lv, [], ArrayGlobal.V.blocks⟩, fun _ => none, heldOf hlv, ArrayGlobal.L, [], [], [], []⟩, mine,
+      fun _ => False, fun _ => False⟩
 
 theorem held_ge_v (q : Nat) : mine q + hf q ≤ heldOf hlv q := by
   simp only [mine, hf, heldOf, hlv, List.lookup]
@@ -638,6 +667,7 @@ theorem discipline_v : Discipline Q hf sv where
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [sv, ArrayGlobal.L])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- The third thread's drop of its reference to `0x300` meets both
 consumption rules of `OtherStep`. -/
@@ -679,7 +709,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def s : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩, fun _ => none, heldOf [(0x400, 1)], [], [], [], [], []⟩,
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem discipline : Discipline Q hf s where
   inv := ⟨globalCount_of_check (l := l) (hl := [(0x400, 1)]) (by decide), fun _ h => by cases h⟩
@@ -697,6 +727,7 @@ theorem discipline : Discipline Q hf s where
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- The earlier `Retained`, with roots and paths inside `Q`, did not
 reach the box. -/
@@ -720,7 +751,8 @@ namespace Deleting
 
 def l : List (Nat × Obj) := [(0x40, (⟨0, 0, 0, Layout.tagArray⟩, .array 0 []))]
 
-def s : RunState := ⟨⟨⟨.ofList l, [], [(0x40, 16)]⟩, fun _ => none, heldOf [], [], [0x40], [], [], []⟩, fun _ => 0⟩
+def s : RunState := ⟨⟨⟨.ofList l, [], [(0x40, 16)]⟩, fun _ => none, heldOf [], [], [0x40], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 theorem inv : s.g.Inv := ⟨globalCount_of_check (l := l) (hl := []) (D := [0x40]) (by decide),
   fun a h => by
@@ -751,7 +783,7 @@ def l : List (Nat × Obj) := [(0x400, T₀), (0x40, box 0)]
 
 def s : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩, fun _ => none, heldOf [(0x400, 1)], [], [], [], [], []⟩,
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem inv : s.g.Inv :=
   ⟨globalCount_of_check (l := l) (hl := [(0x400, 1)]) (by decide), fun _ h => by cases h⟩
@@ -876,7 +908,8 @@ theorem frozen {o : Obj} (ho : V'.heap 0x100 = some o) : o.1.rc = Layout.rcStick
 the frozen object: in the discipline. -/
 theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     Discipline (· = 0x100) (heldOf [(0x100, 1)])
-      ⟨⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], []⟩, fun _ => 0⟩ where
+      ⟨⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], []⟩, fun _ => 0,
+          fun _ => False, fun _ => False⟩ where
   inv := inv' hV
   held_ge q := by
     show 0 + heldOf [(0x100, 1)] q ≤ heldOf hl q
@@ -900,6 +933,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
   owned a o ha ho h := by subst ha; rw [frozen ho] at h; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp)
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 /-- A tracked count (`-2`) with a negative correction: a state of the
 invariant (two references counted of three held), outside the
@@ -908,7 +942,7 @@ def lt : List (Nat × Obj) := [(0x40, box (-2))]
 
 def st : RunState :=
   ⟨⟨⟨.ofList lt, [], [(0x40, 16)]⟩, fun _ => none, heldOf [(0x40, 3)], [.reset 0x40 (-1)], [], [], [], []⟩,
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem inv_t : st.g.Inv :=
   ⟨globalCount_of_check (l := lt) (hl := [(0x40, 3)]) (L := [.reset 0x40 (-1)]) (by decide),
@@ -946,7 +980,8 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
 
-def s : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], []⟩, fun _ => 0⟩
+def s : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 /-- The references the write stores (`v`) and releases (none). -/
 def c : Nat → Nat := fun y => g₁.2.refs.count y
@@ -955,7 +990,8 @@ def p : Nat → Nat := fun y => g₀.2.refs.count y
 
 def s' : RunState :=
   ⟨⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, fun _ => none,
-    fun y => heldOf hl y + p y - c y, [], [], [], [], []⟩, fun _ => 0⟩
+    fun y => heldOf hl y + p y - c y, [], [], [], [], []⟩, fun _ => 0,
+        fun _ => False, fun _ => False⟩
 
 theorem c_eq (y : Nat) : c y = if y = 0x80 then 1 else 0 := by
   by_cases h : y = 0x80
@@ -1010,6 +1046,7 @@ theorem discipline : Discipline Q hf s where
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
@@ -1019,7 +1056,7 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun _ y hy => ?_) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl,
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_⟩
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already
@@ -1173,7 +1210,7 @@ def l : List (Nat × Obj) := [(0x40, box (-1)), (0x80, leafSt)]
 
 def s : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x40, 16), (0x80, 8)]⟩, fun _ => none, heldOf [(0x40, 1), (0x80, 1)], [], [], [], [], []⟩,
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem reach_only {x : Nat} (h : CallAccessible (heldOf [(0x40, 1)]) s x) : x = 0x40 := by
   induction h with
@@ -1193,9 +1230,12 @@ theorem reach_only {x : Nat} (h : CallAccessible (heldOf [(0x40, 1)]) s x) : x =
 
 example {c : Nat → Nat} {s' : RunState} :
     ¬ OwnStep A (· = 0x40) (heldOf [(0x40, 1)]) c (single 0x80) s s' := fun h => by
-  rcases h.2.2.2.2 0x80 (.inr (by decide)) with h0 | ha
-  · cases h0
-  · exact absurd (reach_only ha) (by decide)
+  cases h with
+  | prim _ _ _ _ hac =>
+    rcases hac 0x80 (.inr (by decide)) with h0 | ha
+    · cases h0
+    · exact absurd (reach_only ha) (by decide)
+  | alloc ha => cases ha.produced (x := 0x80) (by decide)
 
 end OwnReach
 
@@ -1204,7 +1244,7 @@ end OwnReach
 /-- The call's own increment records no skip, which `Prim.skipsUntracked`
 derives rather than assumes. -/
 example (rd : ByteReader) : SkipsUntracked (s₁ rd).g.L (s₂ rd).g.L (s₂ rd).g.V.heap :=
-  (ownStep rd).1.1.skipsUntracked
+  (envPrim₂ rd).1.skipsUntracked
 
 /-- `incRefN_le_stickyDrop`'s hypothesis is satisfiable: `lean_inc_ref` of
 a frozen count (`LEAN_RC_STICKY`) skips its increment, and leaves the
@@ -1254,19 +1294,24 @@ def mine₃ : Nat → Nat := fun q => mine q + (fun q => if q = 0x40 then 1 else
 
 def L₃ : List InFlight := [.stale 0x400 0x40] ++ List.replicate (incSkipped (box (-2)).1.rc 1) (.skippedInc 0x40)
 
-def t₁ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], []⟩, mine⟩
+def t₁ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], []⟩, mine,
+    fun _ => False, fun _ => False⟩
 
 def t₂ (rd : ByteReader) : RunState :=
-  ⟨⟨W₂, setRcBytes rd (-2), held₁, [.stale 0x400 0x40], [0x400], [⟨some (0x400, 1), []⟩], [], []⟩, mine⟩
+  ⟨⟨W₂, setRcBytes rd (-2), held₁, [.stale 0x400 0x40], [0x400], [⟨some (0x400, 1), []⟩], [], []⟩, mine,
+      fun _ => False, fun _ => False⟩
 
 def t₃ (rd : ByteReader) : RunState :=
-  ⟨⟨W₃, setRcBytes (setRcBytes rd (-2)) (-3), held₃, L₃, [0x400], [⟨some (0x400, 1), []⟩], [], []⟩, mine₃⟩
+  ⟨⟨W₃, setRcBytes (setRcBytes rd (-2)) (-3), held₃, L₃, [0x400], [⟨some (0x400, 1), []⟩], [], []⟩, mine₃,
+      fun _ => False, fun _ => False⟩
 
 def t₄ (rd : ByteReader) : RunState :=
-  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [⟨none, []⟩], [], []⟩, mine₃⟩
+  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [⟨none, []⟩], [], []⟩, mine₃,
+      fun _ => False, fun _ => False⟩
 
 def t₅ (rd : ByteReader) : RunState :=
-  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [], [], []⟩, mine₃⟩
+  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [], [], []⟩, mine₃,
+      fun _ => False, fun _ => False⟩
 
 /-- Every view of the run holds `P` and the box, or less. -/
 theorem heap_only {x : Nat} {o : Obj} {H : LeanHeap} (hH : H = V₀.heap ∨ H = W₂.heap ∨ H = W₃.heap ∨ H = W₄.heap)
@@ -1374,8 +1419,8 @@ theorem envPrim₃ {rd : ByteReader} (hV : V₀.WF A rd) :
 
 theorem ownStep {rd : ByteReader} (hV : V₀.WF A rd) :
     OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (t₂ rd) (t₃ rd) := by
-  refine ⟨envPrim₃ hV, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl,
-    fun x hx => ?_⟩
+  refine .prim (envPrim₃ hV) (fun c o hc ho h => ?_) (fun q => Nat.zero_le _) rfl
+    (fun x hx => ?_) rfl rfl
   · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
   · have hx' : x = 0x40 := by
       rcases hx with hx | hx
@@ -1401,7 +1446,7 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   have hsh₄ := (free rd hV).shape (inv₃ hV) hsh₃
   refine .env ((start rd hV).otherStep hinv₀ hsh₀ (fun q => ?_) (fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
-    rfl rfl) ?_
+    rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h) ?_
   · have := le₁ q
     simp only [s₀, held₁] at this ⊢
     by_cases e : q = 0x400
@@ -1413,20 +1458,20 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
     decide
   refine .env ((scan rd hV).otherStep hinv₁ hsh₁ (fun q => le₁ q) (fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
-    rfl rfl) ?_
+    rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h) ?_
   · obtain rfl := footprint hq
     show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
     decide
   refine .own (ownStep hV) ?_
   refine .env ((free rd hV).otherStep (inv₃ hV) hsh₃ (fun q => le₃ q) (fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inr (.inr (.inl rfl))) (show mine₃ 0x400 = 0 by decide) x o ho hpos)
-    rfl rfl) ?_
+    rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h) ?_
   · obtain rfl := footprint hq
     show 0 + mine₃ 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) L₃ ≤ held₃ 0x40
     decide
   refine .env ((finish rd).otherStep hinv₄ hsh₄ (fun q => le₃ q) (fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inr (.inr (.inr rfl))) (show mine₃ 0x400 = 0 by decide) x o ho hpos)
-    rfl rfl) (.done _)
+    rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h) (.done _)
   · obtain rfl := footprint hq
     show 0 + mine₃ 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₃ 0x40
     decide
@@ -1508,24 +1553,30 @@ def V₁ : AllocView := V.freeObj 0x400
 
 def V₂ : AllocView := V₁.freeObj 0x80
 
-def u₀ (rd : ByteReader) : RunState := ⟨⟨V, rd, held, [], [], [], [], []⟩, fun _ => 0⟩
+def u₀ (rd : ByteReader) : RunState := ⟨⟨V, rd, held, [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 def u₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], []⟩, fun _ => 0⟩
+  ⟨⟨V, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 def u₂ (rd : ByteReader) : RunState :=
   ⟨⟨V, setLink rd, held₁, [.stale 0x400 0x80], [0x80, 0x400], [⟨some (0x400, 1), [0x80]⟩], [], []⟩,
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 def u₃ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨none, [0x80]⟩], [], []⟩, fun _ => 0⟩
+  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨none, [0x80]⟩], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 def u₄ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨some (0x80, 0), []⟩], [], []⟩, fun _ => 0⟩
+  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨some (0x80, 0), []⟩], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
-def u₅ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [⟨none, []⟩], [], []⟩, fun _ => 0⟩
+def u₅ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [⟨none, []⟩], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
-def u₆ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [], [], []⟩, fun _ => 0⟩
+def u₆ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 theorem start (rd : ByteReader) (hV : V.WF A rd) : DelStep A (single 0x400) (u₀ rd).g (u₁ rd).g :=
   .start (a := 0x400) (o := P') rfl (fun h => by cases h) (fun _ _ => ⟨nofun, nofun⟩) (by decide)
@@ -1587,6 +1638,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [u₀])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem run {rd : ByteReader} (hV : V.WF A rd) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
@@ -1605,16 +1657,25 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
   have hsh₅ := (freeC rd hV).shape hinv₄ hsh₄
   have adm : ∀ {c : Nat → Nat} {s s' : RunState}, DelStep A c s.g s'.g → s.g.Inv → s.g.DelShape →
       (∀ q, c q ≤ s.g.held q) → s.mine = (fun _ => 0) → s'.mine = s.mine →
-      s'.g.raw = s.g.raw → s'.g.resv = s.g.resv →
+      s'.g.raw = s.g.raw → s'.g.resv = s.g.resv → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
+      (∀ b, ¬ (s.mineTok b ∨ s.hfTok b)) →
       OtherStep A (fun _ => False) (fun _ => 0) c (fun _ => 0) s s' :=
-    fun h hinv hsh hc hm hm' hraw hresv => h.otherStep hinv hsh (fun q => by rw [hm]; exact hc q)
-      (fun _ h => h.elim) hm' (fun x _ _ _ _ => by rw [hm]) hraw hresv
-  refine .env (adm (start rd hV) hinv₀ hsh₀ (start rd hV).consumed_le rfl rfl rfl rfl) ?_
-  refine .env (adm (push rd hV) hinv₁ hsh₁ (fun _ => Nat.zero_le _) rfl rfl rfl rfl) ?_
-  refine .env (adm (freeP rd hV) hinv₂ hsh₂ (fun _ => Nat.zero_le _) rfl rfl rfl rfl) ?_
-  refine .env (adm (pop rd hV) hinv₃ hsh₃ (fun _ => Nat.zero_le _) rfl rfl rfl rfl) ?_
-  refine .env (adm (freeC rd hV) hinv₄ hsh₄ (fun _ => Nat.zero_le _) rfl rfl rfl rfl) ?_
-  exact .env (adm (finish rd) hinv₅ hsh₅ (fun _ => Nat.zero_le _) rfl rfl rfl rfl) (.done _)
+    fun h hinv hsh hc hm hm' hraw hresv hmt hht h0 => h.otherStep hinv hsh
+      (fun q => by rw [hm]; exact hc q)
+      (fun _ h => h.elim) hm' (fun x _ _ _ _ => by rw [hm]) hraw hresv hmt hht
+      fun b hb => absurd hb (h0 b)
+  refine .env (adm (start rd hV) hinv₀ hsh₀ (start rd hV).consumed_le rfl rfl rfl rfl rfl rfl
+    (fun _ h => by rcases h with h | h <;> cases h)) ?_
+  refine .env (adm (push rd hV) hinv₁ hsh₁ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
+    (fun _ h => by rcases h with h | h <;> cases h)) ?_
+  refine .env (adm (freeP rd hV) hinv₂ hsh₂ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
+    (fun _ h => by rcases h with h | h <;> cases h)) ?_
+  refine .env (adm (pop rd hV) hinv₃ hsh₃ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
+    (fun _ h => by rcases h with h | h <;> cases h)) ?_
+  refine .env (adm (freeC rd hV) hinv₄ hsh₄ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
+    (fun _ h => by rcases h with h | h <;> cases h)) ?_
+  exact .env (adm (finish rd) hinv₅ hsh₅ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
+    (fun _ h => by rcases h with h | h <;> cases h)) (.done _)
 
 /-- The run ends in the discipline, with both objects freed and no
 deletion in progress. -/
@@ -1658,20 +1719,24 @@ def V₅ : AllocView := { V₄ with pending := V₄.pending.erase (0x80, miMallo
 
 def held₃ : Nat → Nat := fun q => heldOf [] q + single 0x40 q - C.2.refs.count q
 
-def a₀ (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [], [], [], [], [], []⟩, fun _ => 0⟩
+def a₀ (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 def a₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0⟩
+  ⟨⟨V₁, rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 def a₃ (rd : ByteReader) : RunState :=
-  ⟨⟨V₃, rd, held₃, [], [], [], [(0x40, 8)].erase (0x40, C.extent), []⟩, fun _ => 0⟩
+  ⟨⟨V₃, rd, held₃, [], [], [], [(0x40, 8)].erase (0x40, C.extent), []⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 def a₄ (rd : ByteReader) : RunState :=
-  ⟨⟨V₄, rd, held₃, [], [], [], [], [(0x80, miMallocExtent 0)]⟩, fun _ => 0⟩
+  ⟨⟨V₄, rd, held₃, [], [], [], [], [(0x80, miMallocExtent 0)]⟩, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 def a₅ (rd : ByteReader) : RunState :=
   ⟨⟨V₅, rd, held₃, [], [], [], [].erase (0x80, miMallocExtent 0),
-    [(0x80, miMallocExtent 0)].erase (0x80, miMallocExtent 0)⟩, fun _ => 0⟩
+    [(0x80, miMallocExtent 0)].erase (0x80, miMallocExtent 0)⟩, fun _ => 0,
+        fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (a₀ rd) where
   inv := show GlobalInv V (heldOf []) [] [] from
@@ -1686,6 +1751,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [a₀])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem alloc (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₀ rd).g (a₁ rd).g :=
   .alloc (p := 0x40) (n := 8) (by decide) (by decide)
@@ -1722,15 +1788,19 @@ theorem run (rd : ByteReader) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (a₀ rd) (a₅ rd) := by
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
-      s.mine = (fun _ => 0) → s'.mine = s.mine →
+      s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
+      s.hfTok = (fun _ => False) → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h h0 hm => h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm
+    fun h h0 hm hmt hht hmt' hht' => h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _)
+      (fun _ h => h.elim) hm hmt' hht' fun b hb => by
+        rw [hmt, hht] at hb; rcases hb with h | h <;> cases h
   have hadopt : OtherStep A (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q)
       (single 0x40) (a₁ rd) (a₃ rd) :=
     (adopt rd).otherStep (fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields])
-      (fun _ h => h.elim) rfl
-  exact .env (hz (alloc rd) rfl rfl) (.env (hz (init rd) rfl rfl) (.env hadopt
-    (.env (hz (reserve rd) rfl rfl) (.env (hz (free rd) rfl rfl) (.done _)))))
+      (fun _ h => h.elim) rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h
+  exact .env (hz (alloc rd) rfl rfl rfl rfl rfl rfl) (.env (hz (init rd) rfl rfl rfl rfl rfl rfl)
+    (.env hadopt (.env (hz (reserve rd) rfl rfl rfl rfl rfl rfl)
+    (.env (hz (free rd) rfl rfl rfl rfl rfl rfl) (.done _)))))
 
 /-- The run ends in the discipline, with `C` published at `0x40`, held
 once, allocator-backed, and no block pending or storage token left. -/
@@ -1766,7 +1836,7 @@ bytes laying out the empty view. -/
 example : ∃ rd, (a₅ rd).g.TokensOK := by
   obtain ⟨rd, hV⟩ := wf
   exact ⟨rd, (run rd).tokens (discipline rd) hV.laid.laidOff
-    ⟨List.nodup_nil, (fun _ h => nomatch h), fun _ h => nomatch h⟩⟩
+    ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩⟩
 
 /-- A block that is both a raw block and a reservation has ill-formed
 tokens (Codex's round 1 state), which `GRun.tokens` rules out. -/
@@ -1778,10 +1848,11 @@ example (rd : ByteReader) :
 
 /-! ### The caller's pending block, kept
 
-The caller has a pending block at `0x100` (no token: its own raw
-storage). Another thread allocates a block at `0x40`, writes a byte
-there, and frees it. Along the run the caller's block stays pending,
-with no token, and its bytes as they were (`GRun.pendingBytes`). -/
+The caller has a pending block at `0x100`, its own raw storage (a raw
+token the run state names the caller's, `hfTok`). Another thread
+allocates a block at `0x40`, writes a byte there, and frees it. Along
+the run the caller's block stays the caller's token, pending, and its
+bytes as they were (`GRun.pendingBytes`). -/
 
 def Vc : AllocView := ⟨.ofList [], [(0x100, 8)], []⟩
 
@@ -1792,17 +1863,23 @@ def Vc₂ : AllocView := { Vc₁ with pending := Vc₁.pending.erase (0x40, 8) }
 /-- A byte written at `0x40`. -/
 def poke (rd : ByteReader) : ByteReader := fun x => if x = 0x40 then some 7 else rd x
 
-def c₀ (rd : ByteReader) : RunState := ⟨⟨Vc, rd, heldOf [], [], [], [], [], []⟩, fun _ => 0⟩
+/-- The caller's token. -/
+def callerTok (b : Nat × Nat) : Prop := b = (0x100, 8)
+
+def c₀ (rd : ByteReader) : RunState :=
+  ⟨⟨Vc, rd, heldOf [], [], [], [], [(0x100, 8)], []⟩, fun _ => 0, fun _ => False, callerTok⟩
 
 def c₁ (rd : ByteReader) : RunState :=
-  ⟨⟨Vc₁, rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0⟩
+  ⟨⟨Vc₁, rd, heldOf [], [], [], [], [(0x40, 8), (0x100, 8)], []⟩, fun _ => 0, fun _ => False,
+    callerTok⟩
 
 def c₁w (rd : ByteReader) : RunState :=
-  ⟨⟨Vc₁, poke rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0⟩
+  ⟨⟨Vc₁, poke rd, heldOf [], [], [], [], [(0x40, 8), (0x100, 8)], []⟩, fun _ => 0,
+    fun _ => False, callerTok⟩
 
 def c₂ (rd : ByteReader) : RunState :=
-  ⟨⟨Vc₂, poke rd, heldOf [], [], [], [], [(0x40, 8)].erase (0x40, 8), [].erase (0x40, 8)⟩,
-    fun _ => 0⟩
+  ⟨⟨Vc₂, poke rd, heldOf [], [], [], [], [(0x40, 8), (0x100, 8)].erase (0x40, 8),
+    [].erase (0x40, 8)⟩, fun _ => 0, fun _ => False, callerTok⟩
 
 theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (c₀ rd) where
   inv := show GlobalInv Vc (heldOf []) [] [] from
@@ -1817,19 +1894,45 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [c₀])
   deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => by
+    rcases h with h | h
+    · cases h
+    · cases h; simp only [c₀]; decide⟩
 
 theorem poke_writes (rd : ByteReader) : WritesOnly rd (poke rd) 0x40 8 := fun x hx => by
   simp only [poke]; split
   · omega
   · rfl
 
+/-- The other thread's steps keep the caller's token, a raw block, and
+its bytes. -/
+theorem keepsC {s s' : RunState} (hm : s.mineTok = fun _ => False) (hh : s.hfTok = callerTok)
+    (hr : (s'.g.raw ++ s'.g.resv).count (0x100, 8) = (s.g.raw ++ s.g.resv).count (0x100, 8))
+    (hp : s'.g.V.pending.count (0x100, 8) = s.g.V.pending.count (0x100, 8))
+    (hb : ∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) :
+    ∀ b, s.mineTok b ∨ s.hfTok b →
+      (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+        s'.g.V.pending.count b = s.g.V.pending.count b ∧
+        ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
+  intro b h
+  rw [hm, hh] at h
+  rcases h with h | h
+  · cases h
+  · cases h; exact ⟨hr, hp, hb⟩
+
 theorem runC (rd : ByteReader) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (c₀ rd) (c₂ rd) := by
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
-      s.mine = (fun _ => 0) → s'.mine = s.mine →
+      s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
+      s.hfTok = callerTok → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
+      (s'.g.raw ++ s'.g.resv).count (0x100, 8) = (s.g.raw ++ s.g.resv).count (0x100, 8) →
+      s'.g.V.pending.count (0x100, 8) = s.g.V.pending.count (0x100, 8) →
+      (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h h0 hm => h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm
+    fun h h0 hm hmt hht hmt' hht' hr hp hb =>
+      h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm hmt' hht'
+        (keepsC hmt hht hr hp hb)
   have h₁ : AllocStep A (fun _ => 0) (fun _ => 0) (c₀ rd).g (c₁ rd).g :=
     .alloc (p := 0x40) (n := 8) (by decide) (by decide)
       ⟨fun a o h => by simp [c₀, Vc, LeanHeap.ofList] at h, by simp only [c₀]; decide,
@@ -1842,7 +1945,16 @@ theorem runC (rd : ByteReader) :
   have h₂ : AllocStep A (fun _ => 0) (fun _ => 0) (c₁w rd).g (c₂ rd).g :=
     .free (p := 0x40) (n := 8) (.inl (by simp only [c₁w]; decide)) (by simp only [c₁w]; decide)
       rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
-  exact .env (hz h₁ rfl rfl) (.env (hz hw rfl rfl) (.env (hz h₂ rfl rfl) (.done _)))
+  have hpoke : ∀ x, 0x100 ≤ x → x < 0x108 → poke rd x = rd x := fun x hx _ => by
+    simp only [poke]; split
+    · omega
+    · rfl
+  exact .env (hz h₁ rfl rfl rfl rfl rfl rfl (by simp only [c₀, c₁]; decide)
+      (by simp only [c₀, c₁, Vc₁, Vc]; decide) fun _ _ _ => rfl)
+    (.env (hz hw rfl rfl rfl rfl rfl rfl (by simp only [c₁, c₁w])
+      (by simp only [c₁, c₁w]) hpoke)
+    (.env (hz h₂ rfl rfl rfl rfl rfl rfl (by simp only [c₁w, c₂]; decide)
+      (by simp only [c₁w, c₂, Vc₂, Vc₁, Vc]; decide) fun _ _ _ => rfl) (.done _)))
 
 /-- Bytes that lay out the view with the caller's pending block. -/
 theorem wfC : ∃ rd, Vc.WF A rd := by
@@ -1861,20 +1973,141 @@ theorem seed_writes (rd : ByteReader) : WritesOnly rd (seed rd) 0x100 8 := fun x
   · omega
   · rfl
 
-/-- The caller's block, filled with `0xAB`, stays pending, untokened,
-and filled, across the other thread's allocation, write and free. -/
-example : ∃ rd, (0x100, 8) ∈ (c₂ rd).g.V.pending ∧ (0x100, 8) ∉ (c₂ rd).g.raw ++ (c₂ rd).g.resv ∧
+/-- The caller's block, filled with `0xAB`, stays the caller's token,
+pending, and filled, across the other thread's allocation, write and
+free. -/
+example : ∃ rd, (c₂ rd).hfTok (0x100, 8) ∧ (0x100, 8) ∈ (c₂ rd).g.raw ++ (c₂ rd).g.resv ∧
+    (0x100, 8) ∈ (c₂ rd).g.V.pending ∧
     ∀ x, 0x100 ≤ x → x < 0x108 → (c₂ rd).g.rd x = some 0xAB := by
   obtain ⟨rd, hV⟩ := wfC
   have hL : (c₀ (seed rd)).Laid A (fun _ => 0) :=
     hV.laid.laidOff.writePending (p := 0x100) (n := 8) (by simp [c₀, Vc]) (Nat.le_refl _)
       (Nat.le_refl _) (seed_writes rd)
-  obtain ⟨h1, h2, h3⟩ := (runC (seed rd)).pendingBytes (disciplineC (seed rd)) hL
-    (b := (0x100, 8)) (by simp [c₀, Vc]) (by simp [c₀])
-  refine ⟨seed rd, h1, h2, fun x hx hx' => ?_⟩
-  rw [h3 x hx hx']; simp only [c₀, seed]; split
+  obtain ⟨h1, h2, h3, h4⟩ := (runC (seed rd)).pendingBytes (disciplineC (seed rd)) hL
+    (by simp only [c₀, Vc, GState.TokensOK]; decide) (b := (0x100, 8)) rfl
+  refine ⟨seed rd, h1, h2, h3, fun x hx hx' => ?_⟩
+  rw [h4 x hx hx']; simp only [c₀, seed]; split
   · rfl
   · omega
+
+/-- Another thread's step that frees the caller's token is not an
+`OtherStep`: the other threads use no token of the call's or the
+caller's (`OtherStep.tokens`). -/
+example (rd : ByteReader) {c p : Nat → Nat} {s' : RunState} (hr : s'.g.raw = [])
+    (hv : s'.g.resv = []) : ¬ OtherStep A (fun _ => False) (fun _ => 0) c p (c₀ rd) s' := fun h => by
+  have := (h.tokens (0x100, 8) (.inr rfl)).1
+  rw [hr, hv] at this; simp [c₀] at this
+
+/-- Nor is a step that spends one of two records of the caller's token
+(a block listed both raw and reserved, which `GState.TokensOK` rules
+out, the raw record spent by an adoption): `OtherStep.tokens` keeps the
+records by count, so a duplicate left behind does not admit it. -/
+example {c p : Nat → Nat} {s s' : RunState} {b : Nat × Nat} (hh : s.hfTok b)
+    (hr : s.g.raw = [b]) (hv : s.g.resv = [b]) (hr' : s'.g.raw = []) (hv' : s'.g.resv = [b]) :
+    ¬ OtherStep A (fun _ => False) (fun _ => 0) c p s s' := fun h => by
+  have := (h.tokens b (.inr hh)).1
+  rw [hr, hv, hr', hv'] at this; simp at this
+
+/-! ### The call's own allocation
+
+Non-vacuity of `OwnStep.alloc`: the call itself allocates the block at
+`0x40` (its token now the call's, `mineTok`), initializes it, and adopts
+`C` there, the one reference to it the call's (`mine`). Each step is an
+`OwnStep` (`OwnStep.alloc`), the run a `GRun` of the call's steps, and
+`GRun.call` gives the discipline after each, with the token partition
+(`Discipline.tokens`, `OwnStep.tokens_part`). -/
+
+def o₁ (rd : ByteReader) : RunState :=
+  ⟨(a₁ rd).g, fun _ => 0,
+    fun b => ((a₀ rd).mineTok b ∨ b ∉ (a₀ rd).g.raw ++ (a₀ rd).g.resv) ∧
+      b ∈ (a₁ rd).g.raw ++ (a₁ rd).g.resv, fun _ => False⟩
+
+def o₂ (rd : ByteReader) : RunState :=
+  ⟨(a₁ rd).g, fun _ => 0,
+    fun b => ((o₁ rd).mineTok b ∨ b ∉ (a₁ rd).g.raw ++ (a₁ rd).g.resv) ∧
+      b ∈ (a₁ rd).g.raw ++ (a₁ rd).g.resv, fun _ => False⟩
+
+def o₃ (rd : ByteReader) : RunState :=
+  ⟨(a₃ rd).g, fun q => 0 + single 0x40 q - C.2.refs.count q,
+    fun b => ((o₂ rd).mineTok b ∨ b ∉ (a₁ rd).g.raw ++ (a₁ rd).g.resv) ∧
+      b ∈ (a₃ rd).g.raw ++ (a₃ rd).g.resv, fun _ => False⟩
+
+/-- The call's allocation: the new block its token. -/
+theorem ownAlloc (rd : ByteReader) :
+    OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (o₁ rd) :=
+  .alloc (alloc rd) (fun _ => Nat.zero_le _) rfl (fun _ hb => by simp [a₀] at hb) rfl rfl
+    fun _ _ _ h => by simp [o₁, a₁, V₁, V, LeanHeap.ofList] at h
+
+/-- The call's initialization of its block. -/
+theorem ownInit (rd : ByteReader) :
+    OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (o₁ rd) (o₂ rd) :=
+  .alloc (init rd) (fun _ => Nat.zero_le _) rfl
+    (fun _ hb hn => absurd ⟨.inr (by simp [a₀]), hb⟩ hn) rfl rfl
+    fun _ _ _ h => by simp [o₂, a₁, V₁, V, LeanHeap.ofList] at h
+
+/-- The call's adoption of `C` in its block, from bytes laying it out. -/
+theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
+    OwnStep A (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q) (single 0x40)
+      (o₂ rd) (o₃ rd) := by
+  refine .alloc (adopt rd) (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl
+    (fun _ hb hn => absurd ⟨.inl ⟨.inr (by simp [a₀]), hb⟩, hb⟩ hn) rfl rfl
+    fun x o _ h => ?_
+  simp only [o₃, a₃, V₃, AllocView.publish] at h
+  split at h
+  · rename_i e; subst e; cases h
+    refine ⟨hC, fun objs sc hc x h₁ h₂ => ?_⟩
+    simp only [C, ObjBody.ctor.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    have e : C.extent = 8 := by decide
+    have e' : Layout.ctorObjsOff = 8 := by decide
+    rw [e] at h₂; rw [e'] at h₁; simp at h₁; omega
+  · simp [V₁, V, LeanHeap.ofList] at h
+
+theorem ownRun {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
+    ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+      c p (a₀ rd) (o₃ rd) :=
+  ⟨_, _, .own (ownAlloc rd) (.own (ownInit rd) (.own (ownAdopt hC) (.done _)))⟩
+
+/-- After its allocation the state is in the discipline, the block the
+call's token and not the caller's; after the adoption `C` is published
+at `0x40`, the call's one reference, and the token spent. -/
+example : ∃ rd, Discipline (fun _ => False) (fun _ => 0) (o₁ rd) ∧ (o₁ rd).mineTok (0x40, 8) ∧
+    ¬ (o₁ rd).hfTok (0x40, 8) ∧ Discipline (fun _ => False) (fun _ => 0) (o₃ rd) ∧
+    (o₃ rd).g.V.heap 0x40 = some C ∧ (o₃ rd).mine 0x40 = 1 ∧ ∀ b, ¬ (o₃ rd).mineTok b := by
+  obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
+  have hC : ObjAt A rd 0x40 C := hE.objAt (by simp [LeanHeap.ofList])
+  obtain ⟨_, _, hr⟩ := ownRun hC
+  refine ⟨rd, ((GRun.own (ownAlloc rd) (.done _)).call (discipline rd)).1,
+    ⟨.inr (by simp [a₀]), by simp [a₁]⟩, fun h => h, (hr.call (discipline rd)).1,
+    by simp [o₃, a₃, V₃, AllocView.publish], by simp [o₃, C, ObjBody.refs, ObjBody.fields],
+    fun b h => ?_⟩
+  have := h.2
+  simp only [a₃, List.append_nil] at this
+  rw [show C.extent = 8 by decide, List.erase_cons_head] at this
+  cases this
+
+/-- The call's adoption is accounted (`OwnStep.accounting`), its new
+object's absent ledger entries derived from the global invariant before
+it, and its facts give the reference it produces held after it
+(`OwnStep.facts`). -/
+example : ∃ rd d, StepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).g.V.heap (o₃ rd).g.L
+      (fun q => C.2.refs.count q) (single 0x40) d ∧ (o₃ rd).g.held 0x40 = 1 := by
+  obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
+  have hC : ObjAt A rd 0x40 C := hE.objAt (by simp [LeanHeap.ofList])
+  have hinv := ((GRun.own (ownAlloc rd) (.own (ownInit rd) (.done _))).call (discipline rd)).1.inv
+  obtain ⟨d, hd⟩ := (ownAdopt hC).accounting hinv
+  refine ⟨rd, d, hd, ?_⟩
+  rw [((ownAdopt hC).facts hinv).held]
+  simp [o₂, a₁, C, ObjBody.refs, ObjBody.fields]; rfl
+
+/-- The call's own allocation run is accounted from the discipline at its
+start, with no premise on its steps (`GRun.accounting_discipline`). -/
+example : ∃ rd tr c p d, ARun (OwnStep A (fun _ => False) (fun _ => 0))
+    (OtherStep A (fun _ => False) (fun _ => 0)) tr c p d (a₀ rd) (o₃ rd) := by
+  obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
+  obtain ⟨c, p, hr⟩ := ownRun (hE.objAt (by simp [LeanHeap.ofList]))
+  obtain ⟨tr, d, hd⟩ := hr.accounting_discipline (discipline rd)
+  exact ⟨rd, tr, c, p, d, hd⟩
 
 end AllocLifecycle
 

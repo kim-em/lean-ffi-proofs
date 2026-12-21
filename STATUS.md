@@ -937,9 +937,14 @@ and its exit are on main.
     only; its invariant derived, `AllocStep.inv` through
     `GlobalCount.adopt`, its layout, `AllocStep.laidOff`, its admission
     as an `OtherStep`, `AllocStep.otherStep`, the tokens well formed
-    along a run, `GRun.tokens`, and the bytes of the call's and the
-    caller's untokened pending blocks kept along a run from a state
-    of the discipline whose bytes lay out the view,
+    along a run, `GRun.tokens`, every pending block a token's, the
+    call's and the caller's named by the run state (`RunState.mineTok`,
+    `hfTok`), disjoint and kept by the discipline (`Discipline.tokens`),
+    and changed by no other thread's step (`OtherStep.tokens`), so the
+    caller's tokens' blocks stay pending tokens with their bytes along
+    a run from a state of the discipline whose bytes lay out the view,
+    with well-formed tokens (`GState.TokensOK`, a premise:
+    `Discipline.tokens` says each is a token, not that it is pending),
     `GRun.pendingBytes`), or an
     assumed
     step (`EnvStep.assumed`: non-RC writes to objects the thread holds
@@ -996,7 +1001,13 @@ and its exit are on main.
     a shared box the call holds, between the call's entry and its own
     increment of the box, from a state of the discipline; and a state
     in which no other thread's step can consume the caller's retained
-    reference (`tests/LeanObjectModelTests/RelySteps.lean`). The
+    reference; the call's own allocation, initialization and adoption
+    of an object on its own token (`OwnStep.alloc`), the token the
+    call's after the allocation and spent by the adoption, the
+    discipline after each, the adoption accounted with its ledger
+    clause derived; the caller's token kept, with its bytes, across
+    another thread's allocation, write and free, and another thread's
+    free of it rejected (`tests/LeanObjectModelTests/RelySteps.lean`). The
     logical accounting on what a call writes
     (`LeanObjectModel/RelyAccounting.lean`): every primitive in its
     domain has an exact write set (the addresses whose object appears,
@@ -1450,7 +1461,11 @@ and its exit are on main.
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
       `TRun.balanced_protected`); the closure and big-number contracts as
-      own steps; own steps that change a single-threaded protected
+      own steps (the call's own allocator step is in, `OwnStep.alloc`:
+      allocation, initialization and adoption on the call's tokens, its
+      facts proved once for both kinds, `OwnStep.facts`; the contracts
+      as runs of own steps, with the retirement of an object and the
+      primitives they need, are not); own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; a protected object the caller holds
