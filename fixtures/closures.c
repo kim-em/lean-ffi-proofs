@@ -20,6 +20,10 @@ Output, one record per line, numbers in hex:
                         reach at the call, as fixtures/dump.c prints one
                         (SSZ the scalar-area size of a constructor, 0:
                         one with a scalar area is not supported)
+  reserved A N BYTES    the block of an exclusive closure the runtime
+                        over-applies (apply_oversat), retired during the
+                        call and freed after it: its N bytes, live (not
+                        freed yet) at the call; tracked like an object
   snap                  the tracked bytes now: then a `mem A BYTES` for
                         each object above (its bytes as on its `obj`
                         line) and each block allocated since (all its
@@ -42,16 +46,21 @@ Output, one record per line, numbers in hex:
   op panic alloc P N | op panic free P   an allocation or free by the
                         runtime while it reports the panic
   op panic returned     the panic returned its default
-  end oom N             the simulated failure of an allocation of N bytes
-                        (`oom K`: the K-th allocation of the traced calls),
-                        before lean_internal_panic_out_of_memory
+  end oom R N           the allocator's failure of a request of N bytes,
+                        inside a traced allocation helper requesting R
+                        (`oom K`: the K-th allocation of the traced
+                        calls): the runtime's own check of the null
+                        result calls lean_internal_panic_out_of_memory
   ret R                 the call returned R
+  released A N          after the call, the runtime freed the reserved
+                        block at A with the size N
 An `op inc`, `op dec` or `op alloc` has a snap right before and right
 after it; `panic`, `end` and `ret` one right before.
 
 Usage: closures run | closures oom K | closures panic | closures panic-returns.
 */
 #include <lean/lean.h>
+#include <lean/mimalloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +82,8 @@ lean_object *lom_call_n(lean_object *, lean_object *);
 lean_object *lom_call_k(lean_object *, lean_object *);
 lean_object *lom_call_under(lean_object *, lean_object *);
 lean_object *lom_call_over(lean_object *, lean_object *, lean_object *);
+lean_object *lom_mk_nest(lean_object *);
+lean_object *lom_call_q(lean_object *, lean_object *);
 
 int lom_depth = 0;
 int lom_inner = 0;
@@ -81,6 +92,17 @@ static int stopped = 0;
 /* inside lean_panic_fn */
 static int panicking = 0;
 static long oom_at = 0, allocs = 0;
+/* the allocation the traced helper is making is to fail, and the size the
+   helper requests */
+static int oom_now = 0;
+static size_t oom_req = 0;
+/* An exclusive closure the driver over-applies next (`reserve`), and the
+   one whose block is reserved for the current call until the runtime
+   frees it (`reserved`), with its size; freed early: the runtime freed
+   the next one before the call. */
+static lean_object *reserve_next = NULL, *reserved = NULL;
+static size_t reserved_n = 0;
+static int reserve_freed = 0;
 /* the allocations made inside a traced allocation helper */
 static int inner_n = 0;
 static size_t inner_p = 0, inner_sz = 0;
@@ -160,6 +182,18 @@ void lom_enter(const char *fn, int n, lean_object **args) {
     for (int i = 0; i < nkeep; i++) printf("keep %zx\n", (size_t)keep[i]);
     for (int i = 0; i < n; i++) entry_obj(args[i]);
     for (int i = 0; i < nkeep; i++) entry_obj(keep[i]);
+    if (reserved) { fprintf(stderr, "closures: a call before the reserved block was freed\n"); exit(2); }
+    if (reserve_next) {
+        /* live: not freed, still the exclusive closure the driver made */
+        lean_object *f = reserve_next;
+        if (reserve_freed) { fprintf(stderr, "closures: the reserved closure was freed before the call\n"); exit(2); }
+        if (!lean_is_closure(f) || f->m_rc != 1) { fprintf(stderr, "closures: the reserved closure is not exclusive\n"); exit(2); }
+        reserved = f; reserved_n = lean_object_byte_size(f); reserve_next = NULL;
+        add_region((size_t)f, reserved_n, 1);
+        printf("reserved %zx %zx ", (size_t)f, reserved_n);
+        print_obj_bytes(f, reserved_n);
+        printf("\n");
+    }
 }
 
 void lom_exit(lean_object *r) {
@@ -186,12 +220,8 @@ void lom_op_dec(lean_object *o, int frees) {
 
 void lom_alloc_check(size_t n) {
     if (!tracing()) return;
-    if (++allocs == oom_at) {
-        /* the failure is the harness's, before the allocation: what the
-           allocator's own failure path does is not exercised */
-        printf("end oom %zx\n", n); fflush(stdout);
-        lean_internal_panic_out_of_memory();
-    }
+    /* the allocator is to fail this allocation (the wrappers below) */
+    if (++allocs == oom_at) { oom_now = 1; oom_req = n; }
     inner_n = 0;
 }
 
@@ -236,27 +266,65 @@ void lom_op_panic_returned(void) {
 
 /* The allocator, as the link sees it (-Wl,--wrap): an allocation inside
    a traced allocation helper is recorded for `lom_op_alloc` to match,
-   any other allocation or free inside a traced call is logged. */
+   any other allocation or free inside a traced call is logged, and the
+   reserved block's free after its call is logged.
+
+   In `oom K`, the K-th traced allocation fails where the runtime
+   receives the allocator's result. lean_alloc_object's mi_malloc is
+   reached through the link, and its wrapper returns null. A small
+   object's allocation (lean_alloc_small_object_core) is made inside
+   mimalloc's translation unit, from the thread's cached theap
+   (lean_g_tls, the runtime's thread-local, whose layout is
+   runtime/alloc_tls.h's): the wrapper points that cache at the theap of
+   a heap confined to an exclusive arena, filled until it returns null
+   for the request's size, so that the runtime's own allocation returns
+   null to its own check. Neither path patches the runtime. */
 void *__real_lean_alloc_small_object_core(unsigned sz);
 void *__real_mi_malloc(size_t n);
 void __real_mi_free(void *p);
 void __real_mi_free_size(void *p, size_t n);
+typedef struct { uint64_t heartbeat; mi_theap_t *theap; } lom_runtime_tls;
+extern __thread lom_runtime_tls lean_g_tls;
+static mi_theap_t *full_theap = NULL;
+static void prepare_oom(void) {
+    mi_arena_id_t id;
+    if (mi_reserve_os_memory_ex(mi_arena_min_size(), false, false, true, &id) != 0) {
+        fprintf(stderr, "closures: cannot reserve an arena\n"); exit(2);
+    }
+    full_theap = mi_heap_theap(mi_heap_new_in_arena(id));
+}
 static void note_alloc(void *p, size_t n) {
     if (!tracing()) return;
     if (lom_inner) { inner_n++; inner_p = (size_t)p; inner_sz = n; return; }
     printf("op %s alloc %zx %zx\n", panicking ? "panic" : "hidden", (size_t)p, n);
 }
-static void note_free(void *p) {
+static void note_free(void *p, int sized, size_t n) {
+    if (p == (void *)reserve_next) reserve_freed = 1;
+    if (p == (void *)reserved && lom_depth == 0) {
+        if (sized) printf("released %zx %zx\n", (size_t)p, n); else printf("released %zx -\n", (size_t)p);
+        reserved = NULL; return;
+    }
     if (!tracing()) return;
     printf("op %s free %zx\n", panicking ? "panic" : "hidden", (size_t)p);
     if (!panicking) stop();
 }
 void *__wrap_lean_alloc_small_object_core(unsigned sz) {
+    if (oom_now && lom_inner && tracing()) {
+        /* the confined theap now refuses this size */
+        while (mi_theap_malloc_small(full_theap, sz)) {}
+        printf("end oom %zx %x\n", oom_req, sz); fflush(stdout);
+        lean_g_tls.theap = full_theap;
+    }
     void *p = __real_lean_alloc_small_object_core(sz); note_alloc(p, sz); return p;
 }
-void *__wrap_mi_malloc(size_t n) { void *p = __real_mi_malloc(n); note_alloc(p, n); return p; }
-void __wrap_mi_free(void *p) { note_free(p); __real_mi_free(p); }
-void __wrap_mi_free_size(void *p, size_t n) { note_free(p); __real_mi_free_size(p, n); }
+void *__wrap_mi_malloc(size_t n) {
+    if (oom_now && lom_inner && tracing()) {
+        printf("end oom %zx %zx\n", oom_req, n); fflush(stdout); return NULL;
+    }
+    void *p = __real_mi_malloc(n); note_alloc(p, n); return p;
+}
+void __wrap_mi_free(void *p) { note_free(p, 0, 0); __real_mi_free(p); }
+void __wrap_mi_free_size(void *p, size_t n) { note_free(p, 1, n); __real_mi_free_size(p, n); }
 
 /* A string the driver keeps one reference to, so that no traced drop
    frees it; each call tracks it. The driver passes others (`own`) and
@@ -276,6 +344,8 @@ static void keep_obj(lean_object *o) {
 }
 
 static void fixture(const char *name) { printf("fixture %s\n", name); }
+/* The next call over-applies f, exclusive: apply_oversat reserves its block. */
+static lean_object *reserve(lean_object *f) { reserve_next = f; reserve_freed = 0; return f; }
 static void drop(lean_object *r) { lean_dec(r); }
 
 static void run(void) {
@@ -304,10 +374,13 @@ static void run(void) {
     drop(lom_call_p(f, own(b)));
 
     fixture("over"); /* lean_apply_2 of a closure missing one: two calls */
-    drop(lom_call_over(lom_mk_sel(own(c)), own(a), own(b)));
+    drop(lom_call_over(reserve(lom_mk_sel(own(c))), own(a), own(b)));
 
     fixture("over_other"); /* the other branch: the empty capture dropped */
-    drop(lom_call_over(lom_mk_sel(own(e)), own(a), own(b)));
+    drop(lom_call_over(reserve(lom_mk_sel(own(e))), own(a), own(b)));
+
+    fixture("nest"); /* two allocations, the first published into the second */
+    drop(lom_call_q(lom_mk_nest(lean_box(0)), own(s)));
 
     fixture("panic_returns"); /* no panic: the message dropped */
     drop(lom_call_k(lom_mk_panic(own(msg)), lean_box(5)));
@@ -323,10 +396,16 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "run")) { run(); return 0; }
     if (argc == 3 && !strcmp(argv[1], "oom")) {
         oom_at = strtol(argv[2], NULL, 10);
-        lean_object *c = str("captured"), *s = str("hello");
+        prepare_oom();
+        lean_object *c = str("captured"), *a = str("first"), *b = str("second"), *s = str("hello");
+        /* the first traced allocation: the closure l_clSel returns,
+           through lean_alloc_object and mi_malloc, with the over-applied
+           closure's block reserved; the second: nest's second
+           constructor, after its first */
         fixture("oom");
-        lom_call_p(lom_mk_const(own(c)), own(s));
-        fprintf(stderr, "closures: the simulated failure did not end the process\n");
+        if (oom_at == 1) lom_call_over(reserve(lom_mk_sel(own(c))), own(a), own(b));
+        else lom_call_q(lom_mk_nest(lean_box(0)), own(s));
+        fprintf(stderr, "closures: the failed allocation did not end the process\n");
         return 2;
     }
     if (argc == 2 && !strcmp(argv[1], "panic-returns")) {

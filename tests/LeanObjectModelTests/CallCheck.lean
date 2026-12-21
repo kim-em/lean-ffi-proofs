@@ -489,26 +489,29 @@ theorem held_of_retB {c : CS} {r : Nat} (h : retB c r = true) : heldFn c.held = 
       | some v => exact absurd ⟨(q, v), mem_of_lookup hl, rfl⟩ hq.2
     simp [heldFn, hn, resultRefs, hq.1]
 
-/-- The entry state of a call on `args` from the tracked heap `heap`, its
-allocator blocks `blocks` and bytes `rd`. -/
-def entryCS (args : List Nat) (heap : List (Nat × Obj)) (blocks : List (Nat × Nat)) (rd : ByteReader) :
-    CS := ⟨heap, [], blocks, rd, entryHeld args, []⟩
+/-- The entry state of a call on `args` from the tracked heap `heap`, the
+caller's reserved blocks `pending` (an over-applied exclusive closure's,
+retired during the call: `AllocView.retire`), its allocator blocks
+`blocks` and bytes `rd`. -/
+def entryCS (args : List Nat) (heap : List (Nat × Obj)) (pending blocks : List (Nat × Nat))
+    (rd : ByteReader) : CS := ⟨heap, pending, blocks, rd, entryHeld args, []⟩
 
-theorem entryCS_st (args : List Nat) (heap : List (Nat × Obj)) (blocks : List (Nat × Nat))
+theorem entryCS_st (args : List Nat) (heap : List (Nat × Obj)) (pending blocks : List (Nat × Nat))
     (rd : ByteReader) :
-    (entryCS args heap blocks rd).st = CallState.entry args ⟨.ofList heap, [], blocks⟩ rd := by
+    (entryCS args heap pending blocks rd).st =
+      CallState.entry args ⟨.ofList heap, pending, blocks⟩ rd := by
   simp [entryCS, CS.st, CallState.entry, entryHeld_eq]
 
 /-- **An accepted return satisfies the trusted effect contract**: the
 replayed states are a legal run from the entry state to a state holding
 exactly the result's reference, with no raw block. -/
 theorem callPost_ok_of_check {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
-    {heap : List (Nat × Obj)} {blocks : List (Nat × Nat)} {rd : ByteReader} {acts : List Act}
-    {cs : List CS} {r : Nat} (hrun : (entryCS args heap blocks rd).run acts = some cs)
-    (hret : retB (lastOr (entryCS args heap blocks rd) cs) r = true) :
-    CallPost .anyRoom G P args ⟨.ofList heap, [], blocks⟩ rd ⟨cs.map CS.st, none⟩
-      (.ok (r, (lastOr (entryCS args heap blocks rd) cs).st.view,
-        (lastOr (entryCS args heap blocks rd) cs).st.bytes)) := by
+    {heap : List (Nat × Obj)} {pending blocks : List (Nat × Nat)} {rd : ByteReader} {acts : List Act}
+    {cs : List CS} {r : Nat} (hrun : (entryCS args heap pending blocks rd).run acts = some cs)
+    (hret : retB (lastOr (entryCS args heap pending blocks rd) cs) r = true) :
+    CallPost .anyRoom G P args ⟨.ofList heap, pending, blocks⟩ rd ⟨cs.map CS.st, none⟩
+      (.ok (r, (lastOr (entryCS args heap pending blocks rd) cs).st.view,
+        (lastOr (entryCS args heap pending blocks rd) cs).st.bytes)) := by
   have hl := CS.run_sound (G := G) hrun
   rw [entryCS_st] at hl
   have hr := hret
@@ -518,10 +521,10 @@ theorem callPost_ok_of_check {G : Nat → Prop} {P : CallPolicy} {args : List Na
 /-- **An accepted abort satisfies the trusted effect contract**: a legal
 prefix, and an end the policy permits. -/
 theorem callPost_abort_of_check {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
-    {heap : List (Nat × Obj)} {blocks : List (Nat × Nat)} {rd : ByteReader} {acts : List Act}
-    {cs : List CS} {why : CallEnd} (hrun : (entryCS args heap blocks rd).run acts = some cs)
+    {heap : List (Nat × Obj)} {pending blocks : List (Nat × Nat)} {rd : ByteReader} {acts : List Act}
+    {cs : List CS} {why : CallEnd} (hrun : (entryCS args heap pending blocks rd).run acts = some cs)
     (hwhy : why.Permitted P) :
-    CallPost .anyRoom G P args ⟨.ofList heap, [], blocks⟩ rd ⟨cs.map CS.st, some why⟩ .abort := by
+    CallPost .anyRoom G P args ⟨.ofList heap, pending, blocks⟩ rd ⟨cs.map CS.st, some why⟩ .abort := by
   have hl := CS.run_sound (G := G) hrun
   rw [entryCS_st] at hl
   exact ⟨⟨_, hl⟩, why, rfl, hwhy⟩

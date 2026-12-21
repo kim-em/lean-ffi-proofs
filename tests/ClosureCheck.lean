@@ -19,9 +19,13 @@ replaying it on `CallCheck.CS`:
   covers the references the entry assumes (the
   call's tokens, the references from the entry objects, and the
   driver's own), so the handoff supplied the ownership the replay
-  starts from; the entry state is `CallCheck.entryCS` (`CallState.entry`
-  of the arguments, the objects' blocks as the allocator's, no pending
-  block);
+  starts from; the caller's reserved blocks (an exclusive over-applied
+  closure's, which `apply_oversat` keeps allocated through the first
+  body call) each decode as a closure of their size with count 1, apart
+  from the entry's storage, and are the view's pending blocks
+  (`OverCall`'s retired block); the entry state is `CallCheck.entryCS`
+  (`CallState.entry` of the arguments, the objects' blocks as the
+  allocator's, the reserved blocks pending);
 - each traced operation becomes the step `CallCheck.Act` it is
   (`lean_inc_ref_n` a `retain`, a `lean_dec_ref` that does not free a
   `drop`, `lean_alloc_ctor` and `lean_alloc_closure` an `alloc`); the
@@ -38,7 +42,8 @@ replaying it on `CallCheck.CS`:
   terminal panic followed only by the snapshot at the process's exit,
   which must show the tracked bytes unchanged); at
   every snapshot the replayed state's bytes are the observed ones at
-  every tracked byte (the entry objects' and the blocks'), every tracked
+  every tracked byte (the entry objects', the reserved blocks' and the
+  allocated blocks'), every tracked
   region is in it, and only the bytes the entry dump did not read
   (a closure's padding) may be unread; so the observed run, at those
   bytes, is the replayed one;
@@ -46,8 +51,10 @@ replaying it on `CallCheck.CS`:
   `LegalRun` (`CallCheck.CS.run_sound`); a return of `r` then holds
   exactly the reference to `r` and no block (`CallCheck.retB`), so the
   call satisfies `CallPost` for the replayed states
-  (`CallCheck.callPost_ok_of_check`); an end (out of memory at a
-  positive size, or, with `--panics`, a terminal panic: a trace that
+  (`CallCheck.callPost_ok_of_check`), and the runtime must then free
+  each reserved block, with its size, right after the return
+  (`FreeRetired`); an end (out of memory at a positive size, the
+  allocator's refused request equal to the helper's, or, with `--panics`, a terminal panic: a trace that
   stops at a `panic` but for the snapshot at the process's exit, which
   shows the tracked bytes unchanged) satisfies it as an abort, and no
   call follows it
@@ -139,7 +146,9 @@ inductive Ev where
   | panicFree (p : Nat)
   | panicReturned
   | ret (r : Nat)
-  | oom (n : Nat)
+  /-- The allocator refused a request of `n` bytes inside an allocation
+  helper requesting `req`. -/
+  | oom (req n : Nat)
   deriving Inhabited
 
 def Ev.isSnap : Ev → Bool
@@ -153,7 +162,13 @@ structure Call where
   args : List Nat := []
   keeps : List Nat := []
   objs : List DObj := []
+  /-- The caller's reserved blocks during the call (an over-applied
+  exclusive closure's). -/
+  reserved : List DObj := []
   evs : Array Ev := #[]
+  /-- The reserved blocks the runtime freed after the call, with the size
+  it passed (`none`: an unsized free). -/
+  released : List (Nat × Option Nat) := []
 
 def parse (text : String) : Except String (List Call) := do
   let mut calls : Array Call := #[]
@@ -209,8 +224,20 @@ def parse (text : String) : Except String (List Call) := do
     | ["op", "panic", "returned"] => calls ← ev calls .panicReturned
     | ["ret", r] => let some r := hexVal r | bad
                     calls ← ev calls (.ret r)
-    | ["end", "oom", n] => let some n := hexVal n | bad
-                           calls ← ev calls (.oom n)
+    | ["end", "oom", req, n] =>
+      let (some req, some n) := (hexVal req, hexVal n) | bad
+      calls ← ev calls (.oom req n)
+    | ["reserved", a, n, bs] =>
+      let (some a, some n, some bs) := (hexVal a, hexVal n, hexBytes bs) | bad
+      calls ← push calls fun c => if c.evs.isEmpty then pure { c with reserved := c.reserved ++ [⟨a, n, 0, bs⟩] }
+        else throw s!"a reserved block after an operation: {line.take 40}"
+    | ["released", a, n] =>
+      let some a := hexVal a | bad
+      let n ← if n == "-" then pure none else match hexVal n with
+        | some n => pure (some n) | none => throw s!"bad line {line.take 60}"
+      calls ← push calls fun c => match c.evs.back? with
+        | some (.ret _) => pure { c with released := c.released ++ [(a, n)] }
+        | _ => throw s!"a release not right after a return: {line.take 40}"
     | [""] => pure ()
     | _ => throw s!"unparsed line {line.take 60}"
   return calls.toList
@@ -374,18 +401,19 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
       unless retB (← get).c r do
         throw s!"{what}: the return of {r} does not hold exactly its reference with no block"
       return .ret r
-    | .oom n =>
+    | .oom req n =>
       -- (lean_internal_panic_out_of_memory leaves through `_exit`: no
       -- snapshot at the exit can be taken)
       needs (after && last) "an end without a snapshot before it, or not the call's last record"
       unless 0 < n do throw s!"{what}: out of memory at a request of 0 bytes"
+      unless req = n do throw s!"{what}: the allocator refused {n} bytes, the helper requested {req}"
       return .abort (.outOfMemory n)
   throw s!"{cl.fixture} {cl.fn}: the call did not end"
 
 /-- Check one call; the steps of the accepted replay, and their targets
 (an argument's index, `new` for a block of the call, or `other`). -/
 def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act × List String) := do
-  let rd := reader cl.objs
+  let rd := reader (cl.objs ++ cl.reserved)
   let mut heap : List (Nat × Obj) := []
   for o in cl.objs do
     let some obj := decode o | throw s!"{cl.fixture} {cl.fn}: cannot decode the entry object at {o.addr}"
@@ -413,9 +441,20 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
       unless need ≤ o.1.rc.toNat do
         throw s!"{cl.fixture} {cl.fn}: the count {o.1.rc} at {a} is below the {need} references the entry assumes"
   let blocks := heap.map fun (a, o) => (a, o.extent)
-  let c0 := entryCS cl.args heap blocks rd
+  -- A reserved block is live at the call: an exclusive closure's bytes,
+  -- of its extent, apart from the objects and from each other.
+  let mut pending : List (Nat × Nat) := []
+  for b in cl.reserved do
+    let some o := decode b | throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} decodes to no object"
+    let isClosure : Bool := match o.2 with | .closure .. => true | _ => false
+    unless isClosure ∧ o.1.rc = 1 ∧ o.extent = b.size do
+      throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} is not a live exclusive closure of its size"
+    unless apartB ⟨heap, pending, blocks, rd, [], []⟩ b.addr b.size do
+      throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} overlaps the entry's storage"
+    pending := pending ++ [(b.addr, b.size)]
+  let c0 := entryCS cl.args heap pending blocks rd
   let (ending, r) ← (replay panics cl).run
-    { c := c0, regions := cl.objs.map fun o => (o.addr, o.bytes.size, some o.bytes) }
+    { c := c0, regions := (cl.objs ++ cl.reserved).map fun o => (o.addr, o.bytes.size, some o.bytes) }
   let acts := r.acts.reverse
   -- The hypotheses of `callPost_ok_of_check` / `callPost_abort_of_check`,
   -- decided on the whole run from the entry state.
@@ -423,7 +462,13 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
   match ending with
   | .ret r =>
     unless retB (lastOr c0 cs) r do throw s!"{cl.fixture} {cl.fn}: the run does not end as a return"
-  | .abort _ => pure ()
+    -- each reserved block, its bytes unchanged at every snapshot (it is
+    -- a tracked region the replay does not write), freed after the call
+    -- with its size
+    unless cl.released.map (fun (a, n) => (a, n.getD 0)) == pending ∧ cl.released.all (·.2.isSome) do
+      throw s!"{cl.fixture} {cl.fn}: the reserved blocks {pending} are released as {cl.released}"
+  | .abort _ =>
+    unless cl.released.isEmpty do throw s!"{cl.fixture} {cl.fn}: a release after an abort"
   let target (a : Nat) : String :=
     match cl.args.idxOf? a with
     | some i => s!"@{i}"

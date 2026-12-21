@@ -410,11 +410,23 @@ and its exit are on main.
       are proved to satisfy `CallPost`
       (`tests/LeanObjectModelTests/CallCheck.lean`): an identity, an
       allocating code, scalar and heap captures (exclusive and shared
-      closures), under- and over-application, out of memory and a
-      terminal panic, 13 calls, with each fixture's arguments and steps
-      pinned and 26 corrupted traces rejected. The replay
-      covers retain, non-freeing drops, allocation, initialization and
-      publication only;
+      closures), under- and over-application, nested constructors, out
+      of memory and a terminal panic, 15 calls, with each fixture's
+      arguments and steps pinned and 32 corrupted traces rejected. The
+      exclusive over-applied closure's block, reserved by
+      `apply_oversat` through the first body call, is recorded in the
+      observed caller frame: live at entry, its bytes unchanged at
+      every snapshot, freed with its size after the return. Out of
+      memory is injected where the runtime receives a null allocation
+      result, without patching it (the wrapped `mi_malloc` for
+      `lean_alloc_object`, an exhausted thread heap just below
+      `lean_alloc_small_object_core` for a small constructor, after an
+      earlier allocation succeeded), and the runtime's own check
+      reports it and exits. The boundary is sampled: the proofs
+      establish `CallPost` for the reconstructed states, and the
+      harness supplies the evidence at the observed events and bytes.
+      The replay covers retain, non-freeing drops, allocation,
+      initialization and publication only;
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -684,7 +696,7 @@ and its exit are on main.
     - `IsFun`'s code is checked against decision 26 b′'s operation
       rules only through a spec's outcomes (`CodeSpec.Legal`): that the
       compiled code's executions project onto them is the trusted
-      premise, which stage 3's fixtures check on 13 calls of compiled
+      premise, which stage 3's fixtures check on 15 calls of compiled
       closures (`scripts/closures.sh`; not freeing drops, in-place
       writes, frees, globals, or externs such as a `panic!` that
       returns); the

@@ -9,8 +9,9 @@
 # the driver, and check every logged call of a closure's code against
 # the operation rules with `closurecheck`: on returns, each fixture's
 # calls with their arguments and steps as expected, on an out-of-memory
-# end (a simulated failure of the call's first allocation) and on a
-# terminal panic (`lean_set_exit_on_panic`). Then check that
+# end (the wrapped allocator returns null to the runtime, which reports
+# it with its own check and exits) and on a terminal panic
+# (`lean_set_exit_on_panic`). Then check that
 # `closurecheck` rejects the panic under a policy without panics, a
 # panic that returns (the runtime formats the message inside the call),
 # and corrupted traces, each for its reason.
@@ -28,7 +29,7 @@ work=$(mktemp -d -p /var/tmp lean-object-model-closures.XXXXXX); trap 'rm -rf "$
 names=$(python3 -I scripts/closures.py "$work/Closures.c" "$work/ClosuresT.c")
 # The codes the closures point to: the builders' lambdas and partial
 # applications, and the closure one code returns.
-want="l_clKeep___boxed l_clPanic___boxed l_clSel l_mkConst___lam__0 l_mkId___redArg___lam__0___boxed l_mkPair___redArg___lam__0 l_mkScal___lam__0 l_mkTwo___redArg___lam__0"
+want="l_clKeep___boxed l_clNest l_clPanic___boxed l_clSel l_mkConst___lam__0 l_mkId___redArg___lam__0___boxed l_mkPair___redArg___lam__0 l_mkScal___lam__0 l_mkTwo___redArg___lam__0"
 [ "$(echo $names)" = "$want" ] || { echo "closures: the codes wrapped are $(echo $names), not $want"; exit 1; }
 # The audit rejects an untraced call anywhere in a code's body, however
 # spelled: here before the last return of l_clPanic (its panic branch)
@@ -77,8 +78,8 @@ env -u LEAN_ABORT_ON_PANIC "$work/closures" run > "$work/run.txt"
 out=$("$check" "$work/run.txt") || { echo "$out"; exit 1; }
 summary=$(grep "^closurecheck: [0-9]* calls" <<<"$out")
 echo "$summary"
-grep -q "^closurecheck: 11 calls (11 returns, 0 aborts), .*, 0 failures$" <<<"$summary" ||
-  { echo "closures: expected 11 returning calls"; exit 1; }
+grep -q "^closurecheck: 12 calls (12 returns, 0 aborts), .*, 0 failures$" <<<"$summary" ||
+  { echo "closures: expected 12 returning calls"; exit 1; }
 # Each fixture's calls and their steps, with what each retain, drop and
 # publication is of (@I the call's argument I, @new a block it
 # allocated), and then the stores the code made (at their offsets), so
@@ -95,6 +96,7 @@ steps: over l_clSel: drop@1 alloc32 init init publish@new store@new+24
 steps: over l_clKeep___boxed: retain@1x1 drop@1 drop@0
 steps: over_other l_clSel: drop@0 alloc32 init init publish@new store@new+24
 steps: over_other l_clKeep___boxed: retain@1x1 drop@1 drop@0
+steps: nest l_clNest: retain@1x2 alloc24 init init alloc24 init init publish@new publish@new store@new+8 store@new+16 store@new+8 store@new+16
 steps: panic_returns l_clPanic___boxed: drop@0
 EOF
 diff <(grep "^steps: " <<<"$out") "$work/steps.want" ||
@@ -105,7 +107,9 @@ diff <(grep "^steps: " <<<"$out") "$work/steps.want" ||
 # shows the path the application took (2: the exclusive closure freed and
 # its reference passed on; 3: the shared closure, kept by the driver,
 # still holding one, and the runtime's increment passed on; 3 too for the
-# over-application, whose closure is released only after the call).
+# over-application, whose closure is released only after the call). The
+# exclusive over-applied closure's block is reserved during its first
+# call (and only then), and released after it.
 cat > "$work/args.py" <<'PY'
 import sys
 mode, path = sys.argv[1], sys.argv[2]
@@ -116,20 +120,26 @@ for l in open(path).read().split("\n"):
     elif w[0] == "call": calls.append({"fx": fx, "args": [], "keeps": [], "rc": {}})
     elif w[0] in ("arg", "keep"): calls[-1][w[0] + "s"].append(int(w[1], 16))
     elif w[0] == "obj": calls[-1]["rc"][int(w[1], 16)] = int.from_bytes(bytes.fromhex(w[4][:8]), "little")
+    elif w[0] == "reserved": calls[-1]["reserved"] = calls[-1].get("reserved", 0) + 1
 ks = calls[0]["keeps"] if calls else []
 if mode == "run":
     s, a, b, c, e, msg = ks
     want = {("identity", 0): [s], ("alloc", 0): [s], ("scalar_capture", 0): [2 * 7 + 1, s],
             ("heap_capture_exclusive", 0): [c, s], ("heap_capture_shared", 0): [c, s],
             ("under", 0): [a, b], ("over", 0): [c, a], ("over", 1): [c, b],
-            ("over_other", 0): [e, a], ("over_other", 1): [a, b], ("panic_returns", 0): [msg, 2 * 5 + 1]}
+            ("over_other", 0): [e, a], ("over_other", 1): [a, b], ("nest", 0): [1, s],
+            ("panic_returns", 0): [msg, 2 * 5 + 1]}
     rcs = {("heap_capture_exclusive", 0): (c, 2), ("heap_capture_shared", 0): (c, 3), ("over", 0): (c, 3)}
-elif mode == "oom":
-    c, s = ks
-    want, rcs = {("oom", 0): [c, s]}, {("oom", 0): (c, 2)}
+    res = {("over", 0), ("over_other", 0)}
+elif mode == "oom1":
+    c, a, b, s = ks
+    want, rcs, res = {("oom", 0): [c, a]}, {("oom", 0): (c, 2)}, {("oom", 0)}
+elif mode == "oom2":
+    c, a, b, s = ks
+    want, rcs, res = {("oom", 0): [1, s]}, {}, set()
 else:
     msg, = ks
-    want, rcs = {("panic", 0): [msg, 2 * 0 + 1]}, {}
+    want, rcs, res = {("panic", 0): [msg, 2 * 0 + 1]}, {}, set()
 seen = {}
 for cl in calls:
     k = (cl["fx"], seen.get(cl["fx"], 0)); seen[cl["fx"]] = k[1] + 1
@@ -137,24 +147,38 @@ for cl in calls:
         sys.exit(f"closures: call {k} has the arguments {cl['args']}, not {want.get(k)}")
     if k in rcs and cl["rc"].get(rcs[k][0]) != rcs[k][1]:
         sys.exit(f"closures: call {k}'s capture has the count {cl['rc'].get(rcs[k][0])} at entry, not {rcs[k][1]}")
+    if cl.get("reserved", 0) != (1 if k in res else 0):
+        sys.exit(f"closures: call {k} has {cl.get('reserved', 0)} reserved blocks")
 if len(calls) != len(want): sys.exit(f"closures: {len(calls)} calls, not {len(want)}")
 PY
 python3 -I "$work/args.py" run "$work/run.txt"
 
-# Out of memory at the call's first allocation: the runtime's
-# lean_internal_panic_out_of_memory reports it and exits with 1.
-set +e
-env -u LEAN_ABORT_ON_PANIC "$work/closures" oom 1 > "$work/oom.txt" 2> "$work/oom.err"; st=$?
-set -e
-[ "$st" = 1 ] && grep -qx "INTERNAL PANIC: out of memory" "$work/oom.err" ||
-  { echo "closures: the simulated out of memory ended with status $st"; cat "$work/oom.err"; exit 1; }
-out=$("$check" "$work/oom.txt") || { echo "$out"; exit 1; }
-grep -q "^closurecheck: oom l_mkConst___lam__0 ends in out of memory at 24 bytes$" <<<"$out" ||
-  { echo "closures: the out-of-memory end was not checked"; echo "$out"; exit 1; }
-grep -q "^closurecheck: 1 calls (0 returns, 1 aborts), .*, 0 failures$" <<<"$out" ||
-  { echo "$out"; exit 1; }
-grep -qx "steps: oom l_mkConst___lam__0: " <<<"$out" || { echo "closures: the out-of-memory prefix"; echo "$out"; exit 1; }
-python3 -I "$work/args.py" oom "$work/oom.txt"
+# Out of memory where the runtime receives the allocator's result, with
+# the over-applied closure's block reserved at the call's first
+# allocation (lean_alloc_object's mi_malloc returns null), and at nest's
+# second allocation, after its first (the small-object allocator's theap
+# returns null inside lean_alloc_small_object_core): each time the
+# runtime's own check calls lean_internal_panic_out_of_memory, which
+# reports it and exits with 1, and closurecheck accepts the prefix and
+# the refused request, the helper's.
+while IFS='|' read -r k fn size prefix; do
+  set +e
+  env -u LEAN_ABORT_ON_PANIC "$work/closures" oom "$k" > "$work/oom$k.txt" 2> "$work/oom$k.err"; st=$?
+  set -e
+  [ "$st" = 1 ] && grep -qx "INTERNAL PANIC: out of memory" "$work/oom$k.err" ||
+    { echo "closures: out of memory at allocation $k ended with status $st"; cat "$work/oom$k.err"; exit 1; }
+  grep -q "^end oom " "$work/oom$k.txt" || { echo "closures: no refused request at allocation $k"; exit 1; }
+  out=$("$check" "$work/oom$k.txt") || { echo "$out"; exit 1; }
+  grep -q "^closurecheck: oom $fn ends in out of memory at $size bytes$" <<<"$out" ||
+    { echo "closures: the out-of-memory end at allocation $k was not checked"; echo "$out"; exit 1; }
+  grep -q "^closurecheck: 1 calls (0 returns, 1 aborts), .*, 0 failures$" <<<"$out" ||
+    { echo "$out"; exit 1; }
+  grep -qx "steps: oom $fn: $prefix" <<<"$out" || { echo "closures: the out-of-memory prefix at $k"; echo "$out"; exit 1; }
+  python3 -I "$work/args.py" "oom$k" "$work/oom$k.txt"
+done <<'OOM'
+1|l_clSel|32|drop@1
+2|l_clNest|24|retain@1x2 alloc24 init init store@new+8 store@new+16
+OOM
 
 # A terminal panic (lean_set_exit_on_panic: lean_panic_fn prints the
 # message and exits with 1; no backtrace), permitted only by a policy
@@ -258,6 +282,26 @@ elif name == "panic-continues": # a terminal panic's trace that goes on to retur
     j = i + 1
     while j < len(L) and (L[j] == "snap" or L[j].startswith("mem ")): j += 1
     L.insert(j, f"ret {r}")
+elif name == "oom-zero":      # a refused request of no bytes
+    i = first(r"end oom "); L[i] = "end oom 0 0"
+elif name == "oom-size":      # the allocator refused another size than the helper asked
+    i = first(r"end oom "); m = L[i].split(); L[i] = f"end oom {m[2]} 20"
+elif name == "oom-released":  # the reserved block released though the process ended
+    i = first(r"end oom "); a = L[first(r"reserved ")].split()[1]; L.insert(i + 1, f"released {a} 20")
+elif name == "reserved-write": # the reserved block written during the call
+    s = fixture("over"); a = L[first(r"reserved ", s)].split()[1]
+    i = first(rf"mem {a} ", first(r"op ", s)); m = L[i].split()
+    L[i] = f"mem {a} {m[2][:16]}{int(m[2][16:18], 16) ^ 1:02x}{m[2][18:]}"
+elif name == "reserved-unreleased": # the reserved block not freed after the call
+    del L[first(r"released ", fixture("over"))]
+elif name == "reserved-size": # the reserved block freed with another size
+    i = first(r"released ", fixture("over")); m = L[i].split(); L[i] = f"released {m[1]} 28"
+elif name == "reserved-dead": # the reserved block no longer an exclusive closure at the call
+    s, e = fixture("over"), fixture("over_other"); a = L[first(r"reserved ", s)].split()[1]
+    for i in range(s, e):
+        m = L[i].split()
+        if m[:2] == ["reserved", a]: L[i] = " ".join(m[:3] + ["02" + m[3][2:]])
+        if m[:2] == ["mem", a]: L[i] = f"mem {a} 02{m[2][2:]}"
 elif name == "call-after-end": # a call after the one that ended the process
     s = first(r"call "); L += L[s:] + [""]
 elif name == "slot-unset":    # the block holds its final bytes from its allocation on, no store logged
@@ -303,6 +347,10 @@ keep-write|identity [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed sta
 count-low|identity [^ ]*: the count 1 at [0-9]+ is below the 2 references the entry assumes
 store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which is not an unpublished block
 store-outside|alloc [^ ]* record [0-9]+: a store at offset 24 of the 24-byte block at [0-9]+
+reserved-write|over [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
+reserved-unreleased|over l_clSel: the reserved blocks \[.*\] are released as \[\]
+reserved-size|over l_clSel: the reserved blocks \[.*\] are released as \[.*some 40.*\]
+reserved-dead|over l_clSel: the reserved block at [0-9]+ is not a live exclusive closure of its size
 slot-unset|alloc [^ ]* record [0-9]+: the slot at offset 8 of the block at [0-9]+ is published without a store into it
 store-missing|alloc [^ ]* record [0-9]+: byte [0-9]+ of the block at [0-9]+ changed without a store into it
 keep-twice|identity [^ ]*: the count 2 at [0-9]+ is below the 3 references the entry assumes
@@ -319,14 +367,9 @@ while IFS='|' read -r src m flag want; do
   nmut=$((nmut + 1))
 done <<'MUTATIONS'
 panic.txt|panic-continues|--panics|panic [^ ]* record [0-9]+: a panic followed by more than the snapshot at the exit
-oom.txt|call-after-end||oom [^ ]*: a call after one that ended the process
+oom1.txt|call-after-end||oom [^ ]*: a call after one that ended the process
+oom1.txt|oom-zero||oom [^ ]* record [0-9]+: out of memory at a request of 0 bytes
+oom2.txt|oom-size||oom [^ ]* record [0-9]+: the allocator refused 32 bytes, the helper requested 24
+oom1.txt|oom-released||.*a release not right after a return
 MUTATIONS
-sed 's/^end oom 18$/end oom 0/' "$work/oom.txt" > "$work/mut.txt"
-cmp -s "$work/oom.txt" "$work/mut.txt" && { echo "closures self-test: the oom mutation changed nothing"; exit 1; }
-if out=$("$check" "$work/mut.txt" 2>&1); then
-  echo "closures self-test: out of memory at 0 bytes was not rejected"; exit 1
-fi
-grep -q "^closurecheck: oom [^ ]* record 2: out of memory at a request of 0 bytes" <<<"$out" ||
-  { echo "closures self-test: out of memory at 0 bytes was rejected for another reason"; echo "$out"; exit 1; }
-nmut=$((nmut + 1))
 echo "closures self-test: closurecheck rejects each of $nmut corrupted traces, a panic without a policy allowing it, and a panic that returns"
