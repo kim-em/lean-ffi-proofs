@@ -24,8 +24,12 @@ The contracts then claim that a write at `a` leaves the alias unchanged
 (`RcUpdate.alias_unchanged`), which is false of the hardware.
 
 So the adapter's projection must be untagged: docs/TRUST.md, *the
-untagged-address premise*. Each address at which a reader the adapter
-supplies holds a byte names a memory byte of its own, and the ranges
+untagged-address premise*. One address interpretation covers the
+readers the adapter supplies and every range the state tracks, a
+contract reserves or `Fresh` grants, the bytes a reader omits
+included: each address names a memory byte of its own, no two
+addresses name the same byte (no two mappings of one backing store),
+and the ranges
 the state tracks and the storage the adapter grants lie below
 `untaggedBound` (`2 ^ 48`). Below it no two addresses differ only in
 bits the hardware ignores (TBI, either LAM mode, or past `2 ^ 64`). The
@@ -45,7 +49,10 @@ range the state tracks or a contract returns (objects, pending and
 reserved blocks, allocator blocks) is real storage at canonical
 addresses under the active addressing mode, whether or not the reader
 exposes its bytes; so none is at x86-64's non-canonical addresses (from
-`2 ^ 47` under four-level paging, from `2 ^ 56` under five-level).
+`2 ^ 47` under four-level paging, and under five-level paging from
+`2 ^ 56`, or from `2 ^ 47` with `LAM_U48` enabled). The lemmas below
+preserve the numeric predicates only; they discharge none of these
+obligations.
 
 The bound is that of `Packable`, which the model already asks of every
 object a drop may free; it is stronger than what `object.cpp`'s 48-bit

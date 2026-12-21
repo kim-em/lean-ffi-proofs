@@ -893,7 +893,8 @@ and its exit are on main.
   tracked or returned range are real storage at canonical addresses.
   The premise is stated, its checkable parts defined
   (`ByteReader.Untagged`, `AllocView.Untagged`, `RuntimeEnv.Untagged`),
-  and its preservation proved for allocations under an untagged
+  and the numeric predicates' preservation (not the identity,
+  real-storage or canonicality obligations) proved for allocations under an untagged
   `Fresh`, count updates, and reservations given a bound on the
   reserved block (a zero-size `mi_malloc` takes no `Fresh`, so that
   bound is the adapter's). Open: its
