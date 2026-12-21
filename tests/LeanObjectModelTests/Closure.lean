@@ -389,7 +389,7 @@ theorem emptyStr_isFun : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit
 under the allocator premise (`CodeSpec.returns`). -/
 example {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hx : emptyStrSpec.Exec [box 0] V rd obs out)
-    {A : AllocRel} (hA : AllocServes V (CallState.entry [box 0] V rd) 40 A)
+    {A : AllocRel} (hA : AllocServes V (CallState.entry [box 0] V rd) emptyStrSpec.globals 40 A)
     (hF : obs.Follows (CallState.entry [box 0] V rd) A) (hroom : V.Room 40) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
   let ⟨r, V', rd', h, _⟩ := CodeSpec.returns emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
@@ -539,7 +539,7 @@ theorem const_callable : CallableOn constSpecs constHeap 0x80 (fun _ : Unit => T
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, fun _ _ _ =>
     ⟨0, fun _ _ _ _ _ _ _ _ => Nat.le_refl 0, box 0, constView, readerOf constList,
       ⟨fun _ => 0, []⟩, fun _ => False, constView.freeObj 0x80, readerOf constList, rfl,
-      fun _ _ => rfl, by decide, const_entry, ?_, rfl, .inl rfl⟩⟩
+      fun _ _ => rfl, by decide, rfl, const_entry, ?_, rfl, .inl rfl⟩⟩
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], rfl, ?_⟩
   rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
   exact ⟨_, 32, rfl, by decide, rfl, fun _ _ => rfl⟩
@@ -591,7 +591,8 @@ theorem snd_callable2 :
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, fun _ n _ _ hn =>
     ⟨0, fun _ _ _ _ _ _ _ _ _ _ => Nat.le_refl 0, box 0, box n, sndView, readerOf sndList,
       ⟨fun _ => 0, []⟩, fun _ => False, sndView.freeObj 0x40, readerOf sndList, rfl,
-      ?_, box_lt _, box_lt _, snd_entry n, ?_, rfl, (IsNat.small hn).mpr rfl, .inl rfl⟩⟩
+      ?_, box_lt _, box_lt _, rfl, (IsNat.small hn).mpr rfl, snd_entry n, ?_, rfl,
+      (IsNat.small hn).mpr rfl, .inl rfl⟩⟩
   · rintro a ⟨c, hc, -⟩; simp at hc
   · refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [], rfl, ?_⟩
     rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
@@ -600,12 +601,12 @@ theorem snd_callable2 :
 /-! ### A closure its release leaves in the only gap (decision 45) -/
 
 /-- A model-only spec of code of a `Unit` argument whose resource bound
-is every byte a block can have, `userMax - 8`; its executions do not
-matter here. -/
+is every byte of the packable range a block can have, `2 ^ 48 - 8`; its
+executions do not matter here. -/
 def wideSpec : CodeSpec where
   Pre _ _ _ := True
   Exec _ _ _ _ _ := False
-  bound _ _ := userMax - 8
+  bound _ _ := 2 ^ 48 - 8
 
 def wideSpecs : CodeSpecs := fun fn => if fn = 0x6000 then some wideSpec else none
 
@@ -616,17 +617,18 @@ def wideHeap : LeanHeap := .ofList [(0x40, wideClosure)]
 
 /-- A callee entry that leaves the closure out (the empty view, with
 `lean_box(0)`, a compatible frame) has room for the whole bound: the
-gap from 8 to `userMax`. A witness at such a state, as `CallableOn`
+gap from 8 to `2 ^ 48`. A witness at such a state, as `CallableOn`
 took before, would let the binding promise a call. -/
-theorem wide_room_without_closure : (AllocView.ofHeap .empty).Room (userMax - 8) := by
-  refine .inr ⟨8, by decide, fun q _ h => packable_of_lt_userMax (by omega), by decide, trivial,
+theorem wide_room_without_closure : (AllocView.ofHeap .empty).Room (2 ^ 48 - 8) := by
+  refine .inr ⟨8, by decide, fun q _ h => show q < 2 ^ 48 by omega, by decide, trivial,
     by decide, fun a o h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, (fun _ h => nomatch h),
     (fun _ h => nomatch h)⟩
 
 /-- **The persistent closure in the only gap** (decision 45): every
 application of the persistent closure leaves it at 0x40 through its
 release (`DecRef` of a persistent object changes nothing), and the only
-gap of `userMax - 8` bytes is `[8, userMax)`, which holds it. So no
+gap of `2 ^ 48 - 8` bytes with packable starts is `[8, 2 ^ 48)`, which
+holds it. So no
 caller state's release reaches a callee entry with room for the bound,
 and a binding cannot claim `CallableOn`: room is judged where the
 application reaches. -/
@@ -642,11 +644,11 @@ theorem persistent_gap_not_callable : ¬ CallableOn wideSpecs wideHeap 0x40 (fun
     · cases hs; rfl
     · cases hs
   subst hsp
-  obtain ⟨B, hB, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, haw, hentry, hrel, hax, hroom⟩ := hent () trivial trivial
+  obtain ⟨B, hB, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, haw, -, hentry, hrel, hax, hroom⟩ := hent () trivial trivial
   obtain ⟨hE₁, hcsh⟩ := ReleaseClosure.captures_shape (by decide) ho' hwv hsh hentry hrel
   have hw : ∀ c ∈ ([] : List Nat) ++ [aw], c < addrSpace := fun c hc => by
     simp only [List.nil_append, List.mem_singleton] at hc; subst hc; exact haw
-  have hB' : userMax - 8 ≤ B := hB aw V₁ rd₁ F hcsh hw hax hE₁.no_globals
+  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V₁ rd₁ F hcsh hw hax hE₁.no_globals
   -- the release leaves the persistent closure in place
   have hV : V.heap 0x40 = some wideClosure := hwv.trans ho'
   have h1 : V₁.heap 0x40 ≠ none := by
@@ -663,10 +665,10 @@ theorem persistent_gap_not_callable : ¬ CallableOn wideSpecs wideHeap 0x40 (fun
     obtain ⟨rfl, -⟩ := DecRef.persistent ho₂ rfl hdec
     simp [hV]
   obtain ⟨o, ho₁⟩ := Option.ne_none_iff_exists'.mp h1
-  rcases hroom.mono hB' with h | ⟨p, hle, -, -, -, ⟨hp0, hp8, -⟩, hap, -, -⟩
+  rcases hroom.mono hB' with h | ⟨p, -, hpk, -, -, ⟨hp0, hp8, -⟩, hap, -, -⟩
   · exact absurd h (by decide)
-  · have := hap 0x40 o ho₁
-    unfold userMax at hle this
+  · have hlast : p + (2 ^ 48 - 8) - 1 < 2 ^ 48 := hpk _ (by omega) (by omega)
+    have := hap 0x40 o ho₁
     omega
 
 /-! ## Captures that leave no room for an argument (decision 46 d) -/
@@ -736,7 +738,7 @@ theorem big_isFun (g : String → String) : IsFun emptySpecs (.ofList bigList) b
 entry state for any (`CallableOn` fails). -/
 theorem big_not_callable : ¬ CallableOn emptySpecs (.ofList bigList) bigAddr (fun _ : String => True) := by
   rintro ⟨hdr, fn, fixed, spec, ho, -, hent⟩
-  obtain ⟨-, -, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, -, hentry, hrel, hax, -⟩ := hent "" empty_dom trivial
+  obtain ⟨-, -, aw, V, rd, F, G, V₁, rd₁, hwv, hsh, -, -, hentry, hrel, hax, -⟩ := hent "" empty_dom trivial
   have ho' : LeanHeap.ofList bigList bigAddr = some bigClosure := by decide
   rw [ho'] at ho
   simp only [bigClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
@@ -902,7 +904,7 @@ theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h2 : h.rc = 2) :
     copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort ∧
       ∀ obs out (A : AllocRel), copySpec.Exec [0x40] V rd obs out →
-        AllocServes V (CallState.entry [0x40] V rd) 40 A →
+        AllocServes V (CallState.entry [0x40] V rd) copySpec.globals 40 A →
         obs.Follows (CallState.entry [0x40] V rd) A → V.Room 40 →
           ∃ r V' rd', out = .ok (r, V', rd') := by
   have hb : copySpec.bound [0x40] V.heap = 40 := by
@@ -969,7 +971,7 @@ theorem gapView_heap {a : Nat} {o : Obj} (h : gapView.heap a = some o) :
 
 /-- Each gap holds one block of 32 bytes... -/
 theorem gap_room32 : gapView.Room 32 := by
-  refine .inr ⟨0x1000, by decide, fun q _ h => packable_of_lt_userMax (by unfold userMax; omega),
+  refine .inr ⟨0x1000, by decide, fun q _ h => packable_of_lt_userMax (by decide) (by unfold userMax; omega),
     by decide, trivial, by decide,
     fun a o ho => ?_, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   rcases gapView_heap ho with ⟨rfl, he⟩ | ⟨rfl, he⟩ | ⟨rfl, he⟩ <;> rw [he] <;> decide
@@ -1006,7 +1008,7 @@ theorem two_overlap (rd : ByteReader) :
     twoSpec.Exec [box 0] gapView rd (twoObs rd) .abort ∧ twoSpec.Progress [box 0] gapView rd ∧
       gapView.Room 32 ∧ ¬ gapView.Room (twoSpec.bound [box 0] gapView.heap) := by
   have hx : twoSpec.Exec [box 0] gapView rd (twoObs rd) .abort := by
-    refine ⟨⟨⟨_, .step (.alloc (by unfold Packable; decide) (by decide)
+    refine ⟨⟨⟨_, .step (.alloc (by unfold Packable; decide) (by decide) (by decide)
       ⟨by decide, trivial, by decide, ⟨fun a o ho => ?_, (fun _ h => nomatch h),
         (fun _ h => nomatch h)⟩, rfl, fun _ _ => rfl⟩) (.refl _)⟩, _, rfl,
         show 0 < 32 ∧ 32 ≤ oomMax by decide⟩,
@@ -1030,10 +1032,10 @@ theorem two_grants (rd : ByteReader) :
           [(0x2000, 32), (0x1000, 32)]⟩) ∧
       (CallState.entry [box 0] gapView rd).grants (twoGrantStates rd) = [(0x1000, 32), (0x2000, 32)] ∧
       CallObs.demand ⟨twoGrantStates rd, none⟩ (CallState.entry [box 0] gapView rd) = 64 := by
-  refine ⟨.step (.alloc (by unfold Packable; decide) (by decide)
+  refine ⟨.step (.alloc (by unfold Packable; decide) (by decide) (by decide)
       ⟨by decide, trivial, by decide, ⟨fun a o ho => ?_, (fun _ h => nomatch h),
         (fun _ h => nomatch h)⟩, rfl, fun _ _ => rfl⟩) <|
-    .step (.alloc (by unfold Packable; decide) (by decide)
+    .step (.alloc (by unfold Packable; decide) (by decide) (by decide)
       ⟨by decide, trivial, by decide, ⟨fun a o ho => ?_, fun b hb => ?_, (fun _ h => nomatch h)⟩,
         rfl, fun _ _ => rfl⟩) (.refl _), ?_, ?_⟩
   · rcases gapView_heap ho with ⟨rfl, he⟩ | ⟨rfl, he⟩ | ⟨rfl, he⟩ <;> rw [he] <;> decide

@@ -1009,7 +1009,7 @@ theorem CallStep.inv {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s s' :
   cases h with
   | retain hr _ h => exact CallStep.inv_retain hI hr h
   | drop hh _ h => exact CallStep.inv_drop hI hh h
-  | alloc hp _ h => exact CallStep.inv_alloc hI hp h
+  | alloc hp _ _ h => exact CallStep.inv_alloc hI hp h
   | init hb hq hm hw => exact CallStep.inv_init hI hb hq hm hw
   | publish hr ho h1 _ _ _ hle => exact CallStep.inv_publish hI hr ho h1 hle
   | write hh ha h1 h1' he _ hab _ hself hle hw ho' _ =>

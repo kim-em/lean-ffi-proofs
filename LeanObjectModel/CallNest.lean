@@ -52,7 +52,7 @@ theorem CallStep.lift {E : RuntimeEnv} {G G' : Nat → Prop} (hG : ∀ q, G q �
     refine (CallStep.drop (s := s.lift rest rraw) (by simp only [CallState.lift]; omega) hT hd).cast ?_
     simp only [CallState.lift, CallState.mk.injEq, true_and, and_true]
     funext q; split <;> subst_vars <;> omega
-  | alloc hp hn hA => exact .alloc hp hn hA
+  | alloc hp hn hm hA => exact .alloc hp hn hm hA
   | init hb hq hm hw => exact .init (List.mem_append_left _ hb) hq hm hw
   | publish hr ho h1 hh hz hnt hle =>
     refine (CallStep.publish (s := s.lift rest rraw) (List.mem_append_left _ hr) ho h1 hh hz hnt

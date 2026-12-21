@@ -374,7 +374,11 @@ and its exit are on main.
         summary (`CallPost.summary`) keeps the returned closure live
         through the release after the call, and its application is
         `apply1_callPost_of`'s. Not covered: `lean_apply_m` and a heap
-        second argument; no progress statement is made for any arity;
+        second argument; a return is proved for a saturated call
+        (`apply1_returns_on`) and for an over-application's first call
+        (`apply_over2_first_returns`), under the allocator premise and
+        room at every callee entry the binding's precondition reaches,
+        not for the application of the first call's result;
       - contract fixtures: 44 applications with tagged-scalar captures
         and arguments (a single capture and the first argument
         `lean_box(0)`), in one step or

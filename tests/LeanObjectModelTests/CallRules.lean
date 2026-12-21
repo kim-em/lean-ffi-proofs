@@ -154,7 +154,7 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
     · rfl
     · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
   refine ⟨by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
-    .step (.alloc hpk hu ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
+    .step (.alloc hpk hu (by decide) ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
     .step (.init (p := p) (n := 33) (q := p) (m := (strObj 1).encode.length) List.mem_cons_self
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
     .step (.publish (p := p) (o := strObj 1) (by rw [strObj_extent]; exact List.mem_cons_self)

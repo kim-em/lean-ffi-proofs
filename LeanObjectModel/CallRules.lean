@@ -269,10 +269,11 @@ inductive CallStep (E : RuntimeEnv) (G : Nat → Prop) : CallState → CallState
       0 < s.held a → TaskFree s.view.heap a → DecRef a s.view s.bytes (.ok (V', rd')) →
       CallStep E G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw⟩
   /-- An allocation of a raw block of `n` bytes at a packable address,
-  wholly in the user address space (`userMax`, so no larger than
-  mimalloc grants). -/
+  wholly below `userMax` (the address profile's top), and no larger
+  than the allocator build grants (`mallocMax`, its own per-request
+  ceiling, which the profile's range does not imply in a wide one). -/
   | alloc {s : CallState} {n p : Nat} {V' : AllocView} {rd' : ByteReader} :
-      Packable p → p + n ≤ userMax → s.view.Allocated E s.bytes n p V' rd' →
+      Packable p → p + n ≤ userMax → n ≤ mallocMax → s.view.Allocated E s.bytes n p V' rd' →
       CallStep E G s ⟨V', rd', s.held, (p, n) :: s.raw⟩
   /-- Writes of `m` bytes at `q`, inside a raw block the call owns. -/
   | init {s : CallState} {p n q m : Nat} {rd' : ByteReader} :
