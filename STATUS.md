@@ -1255,9 +1255,14 @@ and its exit are on main.
     value is a heap object (a string a closure captures): forcing leaves
     the string's reference the thunk's, and one more for the caller
     fails there; `lean_thunk_get_own` adds the caller's; and the
-    identity closure at count 1 with a `stale` edge into it besides the
-    caller's reference, applied: no `EntryOK` holds there, `GlobalInv`,
-    `CallReads` and the layout do, and the return keeps all three.
+    identity closure at count 1 with a `stale` edge into it, from an
+    object another thread holds whose bytes encode nothing, applied to a
+    string: no `EntryOK` holds there and the bytes lay out the view only
+    off that object, while `GlobalInv`, `CallReads` and the layout of
+    what the call reads hold, and the return keeps all three, the string
+    encoded. These are preservation results over the returns the model
+    admits: nothing is asked of storage (`EntryOK.storage`), so a return
+    may free an object with no recorded block.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1299,7 +1304,10 @@ and its exit are on main.
       caller keeps (a global `StepFrame` over the reach of the roots
       `R`: shapes, the bytes past `m_rc`, blocks), so that the caller's
       kept values are unchanged across a global call, as
-      `CallPost.keeps_repr` states them for the sequential forms;
+      `CallPost.keeps_repr` states them for the sequential forms; and
+      with it the storage of what the call reads (`DropStorage`, as
+      `EntryOK.storage` has it), so that these are a domain and not only
+      preservation over the returns the model admits;
     - for the global invariant: using the global forms of a call's run,
       application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
       with `Rely` beyond `RelyRC.lean`'s read-only calls needs a

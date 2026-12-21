@@ -851,14 +851,14 @@ example {R Q : Nat → Prop} {s : CallState} : CallReads R Q [] s := fun _ h => 
 /-- The copying code of the closure tests is legal at every entry whose
 bytes lay out what it reads: its legality asks nothing of the entry. -/
 theorem copySpecs_legalLaid : CodeSpecs.LegalLaid (.anyRoom A) (fun _ => some copySpec) :=
-  fun _ _ h _ _ _ _ _ _ => by cases h; exact legalSpec_legal
+  fun _ _ h _ _ _ _ _ _ _ => by cases h; exact legalSpec_legal
 
 /-- And so at every sequential entry (`CodeSpecs.LegalLaid.legal`). -/
 example : CodeSpecs.Legal (.anyRoom A) (fun _ => some copySpec) := copySpecs_legalLaid.legal
 
 /-- The identity closure's table, likewise. -/
 theorem idSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E idSpecs := by
-  intro fn spec h args V rd hw _ _ obs out hx
+  intro fn spec h args V rd hw _ _ _ obs out hx
   unfold idSpecs at h
   split at h
   · cases h
@@ -890,9 +890,11 @@ example {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
     ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
       GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
       CallReads G (fun _ => False) L (CallState.entry [r] V' rd') ∧
-      (CallState.entry [r] V' rd').ReadsLaid A G [] :=
-  Apply.globalInv copySpecs_legalLaid (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
-    hG (fun _ h => h.elim) hargs hW h hK hrange hR hap
+      (CallState.entry [r] V' rd').ReadsLaid A G [] := by
+  obtain ⟨K₂, h1, h2, -, h4, h5⟩ := Apply.globalInv copySpecs_legalLaid
+    (fun _ _ h _ hq => by cases h; exact (hq : False).elim) hG (fun _ h => h.elim) hargs hW h hK
+    hrange hR hap
+  exact ⟨K₂, h1, h2, h4, h5⟩
 
 /-- **`lean_thunk_get_own` over the global invariant**: the thunk is a
 reference the caller keeps, among the roots with the globals. -/
@@ -1153,7 +1155,7 @@ example (E : RuntimeEnv A) : ∃ V' rd' K₂,
 /-- The const closure's table is legal under every environment: its
 code returns its fixed argument. -/
 theorem constSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E constSpecs := by
-  intro fn spec h args V rd hw _ _ obs out hx
+  intro fn spec h args V rd hw _ _ _ obs out hx
   unfold constSpecs at h
   split at h
   · cases h
@@ -1331,13 +1333,18 @@ example (E : RuntimeEnv A) : ∃ rd' K₂,
 
 /-! ## Application with more edges than counts -/
 
-/-- The identity closure at 0x40, at count 1, the caller's argument, and
-an object at 0x100 that another thread holds, whose edge to the closure
-is `stale` (its ownership elsewhere): 0x40 has two references, its
-count one. -/
+/-- The identity closure at 0x40, at count 1, applied to the string at
+0x200, the call's; and an object at 0x100 that another thread holds,
+whose edge to the closure is `stale` (its ownership elsewhere): 0x40 has
+two references, its count one. The bytes encode the closure and the
+string, not the object at 0x100, which the call does not read. -/
 def stClosure : Obj := (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])
 
-def stList : List (Nat × Obj) := [(0x40, stClosure), (0x100, (⟨1, 16, 1, 0⟩, .ctor [0x40] []))]
+def stOther : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+def stEnc : List (Nat × Obj) := [(0x40, stClosure), (0x200, strObj 1)]
+
+def stList : List (Nat × Obj) := stEnc ++ [(0x100, stOther)]
 
 def stView : AllocView := ⟨.ofList stList, [], [(0x40, 24)]⟩
 
@@ -1346,67 +1353,88 @@ def stL : List InFlight := [.stale 0x100 0x40]
 def stExt : Nat → Nat := single 0x100
 
 theorem stView_heap {c : Nat} {o : Obj} (h : stView.heap c = some o) :
-    (c = 0x40 ∧ o = stClosure) ∨ (c = 0x100 ∧ o = (⟨1, 16, 1, 0⟩, .ctor [0x40] [])) := by
-  simp only [stView, stList, LeanHeap.ofList, List.lookup] at h
+    (c = 0x40 ∧ o = stClosure) ∨ (c = 0x200 ∧ o = strObj 1) ∨ (c = 0x100 ∧ o = stOther) := by
+  simp only [stView, stList, stEnc, List.cons_append, List.nil_append, LeanHeap.ofList,
+    List.lookup] at h
   split at h
   · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
   · split at h
-    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
-    · cases h
+    · next he => cases h; exact .inr (.inl ⟨by simpa using he, rfl⟩)
+    · split at h
+      · next he => cases h; exact .inr (.inr ⟨by simpa using he, rfl⟩)
+      · cases h
 
-theorem stView_wf : stView.WF A (readerOf stList) := by
-  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
-    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
-  simp only [stView, List.mem_singleton] at hb; subst hb
-  refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
-  rcases stView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact absurd rfl hne
-  · exact .inl (by decide)
+/-- The bytes lay out the view off the object at 0x100. -/
+theorem stView_laidOff : stView.LaidOff A (· = 0x100) (readerOf stEnc) := by
+  have hE := encodes_readerOf (P := A) (l := stEnc) (by decide) (by decide)
+  refine ⟨⟨fun c o h hX => ?_, fun c o h => ?_, fun c d oc od hc hd hne => ?_⟩, List.nodup_nil,
+    (fun _ h => nomatch h), by decide, fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  · rcases stView_heap h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact hE.1 _ _ rfl
+    · exact hE.1 _ _ rfl
+    · exact absurd rfl hX
+  · rcases stView_heap h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
+  · rcases stView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      rcases stView_heap hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      first | exact absurd rfl hne | decide
+  · simp only [stView, List.mem_singleton] at hb; subst hb
+    refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+    rcases stView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · exact .inl (by decide)
+    · exact .inl (by decide)
 
-theorem st_inv : GlobalInv stView (fun q => stExt q + argRefs [0x40, box 3] q) (stL ++ []) [] := by
-  have e : heldOf [(0x40, 1), (0x100, 1)] = fun q => stExt q + argRefs [0x40, box 3] q :=
+/-- But not off none: the object at 0x100 is not encoded. -/
+theorem stView_not_laid : ¬ stView.Laid A (readerOf stEnc) := fun h =>
+  absurd (h.1.objAt (a := 0x100) (o := stOther) rfl) (by decide)
+
+theorem stView_rcRange : ∀ c o, stView.heap c = some o → RcRange o.1.rc := fun c o h => by
+  rcases stView_heap h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> unfold RcRange <;> decide
+
+theorem st_inv : GlobalInv stView (fun q => stExt q + argRefs [0x40, 0x200] q) (stL ++ []) [] := by
+  have e : heldOf [(0x40, 1), (0x100, 1), (0x200, 1)] = fun q => stExt q + argRefs [0x40, 0x200] q :=
     funext fun q => by
       by_cases h : q = 0x40
       · subst h; decide
       · by_cases h' : q = 0x100
         · subst h'; decide
-        · have hb : (q == 0x40) = false := by simpa using h
-          have hb' : (q == 0x100) = false := by simpa using h'
-          by_cases hs : IsScalar q
-          · simp [heldOf, argRefs, stExt, single, List.lookup, hb, hb', hs, h']
-          · have hq : q ≠ box 3 := fun e => hs (e ▸ box_isScalar 3)
-            have hm : q ∉ [0x40, box 3] := by simp [h, hq]
-            simp [heldOf, argRefs, stExt, single, List.lookup, hb, hb', hs, h',
-              List.count_eq_zero_of_not_mem hm]
+        · by_cases h'' : q = 0x200
+          · subst h''; decide
+          · have hb : (q == 0x40) = false := by simpa using h
+            have hb' : (q == 0x100) = false := by simpa using h'
+            have hb'' : (q == 0x200) = false := by simpa using h''
+            have hm : q ∉ [0x40, 0x200] := by simp [h, h'']
+            by_cases hs : IsScalar q
+            · simp [heldOf, argRefs, stExt, single, List.lookup, hb, hb', hb'', hs, h']
+            · simp [heldOf, argRefs, stExt, single, List.lookup, hb, hb', hb'', hs, h',
+                List.count_eq_zero_of_not_mem hm]
   rw [← e, List.append_nil]
   exact ⟨globalCount_of_check (l := stList) (by decide), fun _ h => nomatch h⟩
 
-/-- The application reads the closure alone. -/
+/-- The application reads the closure and the string. -/
 theorem st_reads {rd : ByteReader} {c : Nat}
-    (h : (CallState.entry [0x40, box 3] stView rd).Reads (fun _ => False) c) : c = 0x40 := by
+    (h : (CallState.entry [0x40, 0x200] stView rd).Reads (fun _ => False) c) :
+    c = 0x40 ∨ c = 0x200 := by
   induction h with
   | root hr =>
     rcases hr with hr | hr
-    · have hr : 0 < argRefs [0x40, box 3] _ := hr
+    · have hr : 0 < argRefs [0x40, 0x200] _ := hr
       by_cases hs : IsScalar ‹Nat›
       · simp [argRefs, hs] at hr
       · simp only [argRefs, hs, ite_false] at hr
         have hm := List.count_pos_iff.mp hr
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
-        rcases hm with rfl | rfl
-        · rfl
-        · exact absurd (box_isScalar 3) hs
+        exact hm
     · exact hr.elim
   | edge _ ho hm ih =>
-    subst ih
-    rcases stView_heap ho with ⟨-, rfl⟩ | ⟨h, -⟩
-    · simp [stClosure, ObjBody.refs, ObjBody.fields] at hm
-    · cases h
+    rcases ih with rfl | rfl <;> rcases stView_heap ho with ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, -⟩ <;>
+      first | (cases h; done) | simp [stClosure, strObj, ObjBody.refs, ObjBody.fields] at hm
 
-/-- `lean_apply_1` of the identity closure to `lean_box(3)` frees it,
-the `stale` edge into it left dangling. -/
+/-- `lean_apply_1` of the identity closure to the string frees the
+closure, the `stale` edge into it left dangling, and returns the
+string. -/
 theorem st_apply (E : RuntimeEnv A) (rd : ByteReader) :
-    Apply1 idSpecs E 0x40 (box 3) stView rd (.ok (box 3, stView.freeObj 0x40, rd)) := by
+    Apply1 idSpecs E 0x40 0x200 stView rd (.ok (0x200, stView.freeObj 0x40, rd)) := by
   refine ⟨by simp, ?_⟩
   simp only [ApplyAux, List.length_cons, List.length_nil]
   rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
@@ -1419,32 +1447,42 @@ theorem st_apply (E : RuntimeEnv A) (rd : ByteReader) :
 /-- **`Apply.globalInv` without the sequential invariant, on an actual
 return**: the closure has a `stale` edge besides the caller's reference,
 so no sequential entry holds (`RCSoundMT` counts every physical edge),
-but the global invariant, the premise and the layout do; the return
-frees the closure and leaves the invariant, the premise and the layout
-on the result. -/
+and the object at 0x100 is not encoded, so the bytes lay out the view
+off it only; but the global invariant, the premise and the layout of
+what the call reads hold. The return frees the closure and leaves the
+invariant, the premise and the layout on the result, the string, which
+is encoded. -/
 example (E : RuntimeEnv A) : ∃ K₂,
-    Apply1 idSpecs E 0x40 (box 3) stView (readerOf stList)
-      (.ok (box 3, stView.freeObj 0x40, readerOf stList)) ∧
-    GlobalInv (stView.freeObj 0x40) (fun q => stExt q + resultRefs (box 3) q) (stL ++ ([] ++ K₂)) [] ∧
-    (CallState.entry [box 3] (stView.freeObj 0x40) (readerOf stList)).ReadsLaid A (fun _ => False) [] ∧
-    ∀ (F : CallFrame) (G : Nat → Prop), ¬ EntryOK A F G [0x40, box 3] stView (readerOf stList) := by
-  have hap := st_apply E (readerOf stList)
+    Apply1 idSpecs E 0x40 0x200 stView (readerOf stEnc)
+      (.ok (0x200, stView.freeObj 0x40, readerOf stEnc)) ∧
+    GlobalInv (stView.freeObj 0x40) (fun q => stExt q + resultRefs 0x200 q) (stL ++ ([] ++ K₂)) [] ∧
+    CallReads (fun _ => False) (fun _ => False) stL
+      (CallState.entry [0x200] (stView.freeObj 0x40) (readerOf stEnc)) ∧
+    (CallState.entry [0x200] (stView.freeObj 0x40) (readerOf stEnc)).ReadsLaid A (fun _ => False) [] ∧
+    ObjAt A (readerOf stEnc) 0x200 (strObj 1) ∧
+    ¬ stView.Laid A (readerOf stEnc) ∧
+    ∀ (F : CallFrame) (G : Nat → Prop), ¬ EntryOK A F G [0x40, 0x200] stView (readerOf stEnc) := by
+  have hap := st_apply E (readerOf stEnc)
   have hR : CallReads (fun _ => False) (fun _ => False) stL
-      (CallState.entry [0x40, box 3] stView (readerOf stList)) := fun x hx c hc => by
+      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) := fun x hx c hc => by
     simp only [stL, List.mem_singleton] at hx; subst hx
-    rw [st_reads hc]
-    exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
-  obtain ⟨K₂, -, hG, -, hW⟩ := Apply.globalInv (Q := fun _ => False) idSpecs_legalLaid idSpecs_globals
-    (fun _ h => h.elim) (fun _ h => h.elim)
-    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide)
-    (CallState.ReadsLaid.of_laid (resv := []) stView_wf.laid fun _ h => by cases h) st_inv
-    (UntrackedSkips.nil _) (rcRange_of_wf stView_wf) hR hap
-  refine ⟨K₂, hap, hG, hW, fun F G hI => ?_⟩
+    rcases st_reads hc with rfl | rfl
+    · exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
+    · exact ⟨by decide, fun h => absurd h (by decide)⟩
+  have hW₀ : (CallState.entry [0x40, 0x200] stView (readerOf stEnc)).ReadsLaid A (fun _ => False) [] :=
+    ⟨⟨(· = 0x100), stView_laidOff, fun c o hc _ hx => by
+      rcases st_reads hc with rfl | rfl <;> exact absurd hx (by decide)⟩, fun _ h => by cases h⟩
+  obtain ⟨K₂, -, hG, -, hR', hW⟩ := Apply.globalInv (Q := fun _ => False) idSpecs_legalLaid
+    idSpecs_globals (fun _ h => h.elim) (fun _ h => h.elim)
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) hW₀ st_inv
+    (UntrackedSkips.nil _) stView_rcRange hR hap
+  refine ⟨K₂, hap, hG, hR', hW, hW.objAt (.root (.inl (by decide))) (by decide),
+    stView_not_laid, fun F G hI => ?_⟩
   obtain ⟨S, hS, hb⟩ := hI.sound
   have hc := hb 0x40 stClosure 1 rfl rfl
-  have he := edgesFrom_pos_of_mem (hS.2 0x100 rfl) (H := stView.heap) (o := (⟨1, 16, 1, 0⟩, .ctor [0x40] []))
+  have he := edgesFrom_pos_of_mem (hS.2 0x100 rfl) (H := stView.heap) (o := stOther)
     rfl (a := 0x40) (by decide)
-  have hr : argRefs [0x40, box 3] 0x40 = 1 := by decide
+  have hr : argRefs [0x40, 0x200] 0x40 = 1 := by decide
   simp only [CallState.entry, hr] at hc
   omega
 
