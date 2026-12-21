@@ -218,6 +218,23 @@ theorem DropExhausts.of_rc_one {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = so
     (hrc : o.1.rc = 1) : DropExhausts H a a :=
   .mk (n := 1) [] ha (by rw [hrc]; decide) List.nodup_nil (fun _ h => by cases h) (by simp [edgesFrom])
 
+/-- If the drop can exhaust anything, its root has a tracked count of
+one reference: the least fixpoint starts at the root, with no other
+object's drop to count. -/
+theorem DropExhausts.root {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :
+    ∃ o, H a = some o ∧ (rcKind o.1.rc).logical = some 1 := by
+  induction h with
+  | @mk c o n R ho hn _ _ hle ih =>
+    cases R with
+    | nil =>
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      by_cases e : c = a
+      · subst e
+        simp only [edgesFrom, List.map_nil, List.sum_nil, ite_true, Nat.zero_add] at hle
+        exact ⟨o, ho, by rw [hn, show n = 1 by omega]⟩
+      · simp only [edgesFrom, List.map_nil, List.sum_nil, e, ite_false] at hle; omega
+    | cons b R => exact ih b List.mem_cons_self
+
 /-- Every object whose count the drop can exhaust is reachable from the
 root. -/
 theorem DropExhausts.reachable {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :

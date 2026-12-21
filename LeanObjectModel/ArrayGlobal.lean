@@ -429,23 +429,6 @@ theorem DropTouches.of_incEach {H : LeanHeap} {ws : List Nat} {a c : Nat}
   · obtain ⟨o₀, ho₀, rfl⟩ := LeanHeap.incEach_some hob
     exact .inr ⟨b, o₀, hb.of_incEach hrange, ho₀, hm⟩
 
-/-- If the drop can exhaust anything, its root has a tracked count of
-one reference: the least fixpoint starts at the root, with no other
-object's drop to count. -/
-theorem DropExhausts.root {H : LeanHeap} {a c : Nat} (h : DropExhausts H a c) :
-    ∃ o, H a = some o ∧ (rcKind o.1.rc).logical = some 1 := by
-  induction h with
-  | @mk c o n R ho hn _ _ hle ih =>
-    cases R with
-    | nil =>
-      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
-      by_cases e : c = a
-      · subst e
-        simp only [edgesFrom, List.map_nil, List.sum_nil, ite_true, Nat.zero_add] at hle
-        exact ⟨o, ho, by rw [hn, show n = 1 by omega]⟩
-      · simp only [edgesFrom, List.map_nil, List.sum_nil, e, ite_false] at hle; omega
-    | cons b R => exact ih b List.mem_cons_self
-
 /-- The empty ledger: with nothing in flight and nothing being deleted,
 `DropPreGlobalAt` on a heap `H` is within `DropPre` when the objects the
 drop can exhaust on its own heap but not on `H` have `DropPre`'s storage

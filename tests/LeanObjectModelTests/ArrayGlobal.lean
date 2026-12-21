@@ -545,6 +545,16 @@ example : ¬ ObjAt rd₃ 0x500 (arr 1 0x800) := by decide
 theorem source₃ : ArraySourceAt rd₃ 0x500 (arr 1 0x800) :=
   ⟨by decide, by decide, by decide, ⟨0x05, rfl, by decide⟩, by decide⟩
 
+/-- A byte 6 whose linearity mark (its top bit) disagrees with `B₃`'s
+unmarked header is not the source's: the copy would build a marked
+result. -/
+example : ¬ ArraySourceAt (fun x => if x = 0x506 then some 0x85 else rd₃ x) 0x500 (arr 1 0x800) := by
+  rintro ⟨-, -, -, ⟨v, hv, hm⟩, -⟩
+  simp only [show (0x500 : Nat) + Layout.offOther = 0x506 by decide, ite_true,
+    Option.some.injEq] at hv
+  subst hv
+  revert hm; decide
+
 /-- so the copy's domain accepts the call from `rd₃`. -/
 theorem copyPre₃' {rd : ByteReader} (hV : V₃.WF rd) :
     CopyArrayPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd₃ := by

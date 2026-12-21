@@ -29,8 +29,8 @@ Under `RCSoundMT`, with the caller holding the reference to the argument:
 - every surviving object keeps its allocator block record, so the
   result of an array copy, owned, is in the next drop's or copy's domain
   (`CopyExpandArray.dropPre_result`: what the result's drop can free,
-  the argument's could, `DropExhausts.of_copy`; the argument packable if
-  the result's drop could free it).
+  the argument's could, `DropExhausts.of_copy`, and the argument is not
+  among it, `CopyExpandArray.not_exhausts_arg`).
 
 The shared path composes three steps: a fresh object, the increments of
 its references (`IncEach.fresh`: balanced, producing the fresh
@@ -861,20 +861,55 @@ theorem DropExhausts.of_copy {H H' : LeanHeap} {a r : Nat} {oa or : Obj}
         simp only [hrR, ite_false] at eR
         omega
 
+/-- The drop of a copy's result cannot exhaust the argument's count:
+it could only if the argument's drop could exhaust it before the copy
+(`DropExhausts.of_copy`), so its count was one reference
+(`DropExhausts.root`), the caller's, and no object referred to it; but
+the result's drop could only reach it through an edge to it, which the
+copy keeps or duplicates from one before it. -/
+theorem CopyExpandArray.not_exhausts_arg {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {ext own : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
+    (hpre : CopyExpandArrayPre ext own a expand V)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) : ¬ DropExhausts V'.heap r a := by
+  intro hx
+  obtain ⟨hdr, cap, elems, ha, -, hB, hr, -, hrn, -, -, hsh⟩ :=
+    CopyExpandArray.facts_of_pre hV hpre h
+  have har : a ≠ r := fun e => by rw [e, hrn] at ha; cases ha
+  obtain ⟨o₁, ho₁, h1⟩ := (DropExhausts.of_copy hB ha hrn hr rfl hsh hx har).root
+  -- the result's drop reaches `a` through an edge from an object it can exhaust
+  obtain ⟨b, ob, hb, hm⟩ : ∃ b ob, V.heap b = some ob ∧ a ∈ ob.2.refs := by
+    cases hx with
+    | @mk _ o' n' R' ho' hn' _ _ hle =>
+      simp only [har, ite_false, Nat.add_zero] at hle
+      have hpos : 0 < n' := by rcases rcKind_logical_iff.mp hn' with h | h <;> omega
+      obtain ⟨b, -, ob', hb', hm'⟩ := edgesFrom_pos (by omega : 0 < edgesFrom V'.heap R' a)
+      by_cases hbr : b = r
+      · subst hbr; rw [hr] at hb'; cases hb'
+        exact ⟨a, _, ha, by simpa [copyArrayObj, ObjBody.refs, ObjBody.fields] using hm'⟩
+      · rcases hsh b hbr with hs | ⟨-, hn, -⟩
+        · obtain ⟨hd', b'⟩ := ob'
+          obtain ⟨hd₀, h₀, -, -⟩ := SameShape.some (Eq.symm hs) hb'
+          exact ⟨b, _, h₀, hm'⟩
+        · rw [hn] at hb'; cases hb'
+  -- but the caller's reference was `a`'s only one
+  obtain ⟨⟨S, hS, hsnd⟩, hle, hpos⟩ := hpre.2.1
+  have := hsnd a o₁ 1 ho₁ h1
+  have := edgesFrom_pos_of_mem (hS.2 b (by simp [hb])) hb hm
+  have := hle a
+  omega
+
 /-- The result of `lean_copy_expand_array_nonlinear` in its domain is in
 the domain of a drop (and so, with the size bound, of another copy),
 for any references that own it, at any address (the root of a drop
 need not be packable): what the result's drop can free, the argument's
 could (`DropExhausts.of_copy`), so it has `DropPre`'s storage conditions
-there, and keeps its body and block. The argument itself, when the copy
-leaves it alive and the result's drop could free it (through a cycle
-back to it), is enqueued by that drop, so it must then be packable
-(the argument's own `DropPre` does not ask it of its root). -/
+there, and keeps its body and block. The argument itself is not one
+the result's drop can free (`CopyExpandArray.not_exhausts_arg`), so its
+own exemption from packability as a root is not needed here. -/
 theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext own ext' own' : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
-    (hpka : DropExhausts V'.heap r a → Packable a)
     (hown : OwnsRef V' ext' own' r) : DropPre ext' own' r V' := by
   obtain ⟨hdr, cap, elems, ha, -, hB, hr, -, hrn, hbl, hkeep, hsh⟩ :=
     CopyExpandArray.facts_of_pre hV hpre h
@@ -890,7 +925,7 @@ theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd r
       refine ⟨hab.transfer rfl (Obj.extent_of_other b hot.symm)
         (fun n hn => hkeep _ hn (by simp [ho])), fun _ => ?_, hnt⟩
       by_cases hca : c = a
-      · subst hca; exact hpka hc
+      · subst hca; exact absurd hc (CopyExpandArray.not_exhausts_arg hV hpre h)
       · exact hpc hca
     · rw [hn] at ho; cases ho
 

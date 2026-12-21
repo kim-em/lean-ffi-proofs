@@ -291,8 +291,9 @@ and its exit are on main.
       view was built.
   - Restrictions: the copies assume `LEAN_ABORT_ON_NONLINEAR` unset
     (PLAN.md, *The trust story*; `scripts/fixtures.sh` unsets it).
-    `DropPre` needs the reachable tracked objects at `Packable`
-    addresses, not the whole 64-bit space.
+    `DropPre` needs the objects other than the root whose counts the
+    drop can exhaust at `Packable` addresses (conservatively: only those
+    `set_next` links need it), not the whole 64-bit space.
   - Gap: PLAN.md's three milestone 4 open items on the RC ledger:
     - out-of-scope references;
     - the sticky-drop slack;

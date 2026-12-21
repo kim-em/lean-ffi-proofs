@@ -247,12 +247,13 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat
 /-- Two expanding copies of an `Array String` in a row: the first copy's
 result, owned by the caller, is in the second copy's domain
 (`CopyExpandArray.dropPre_result`, which needs every element's block
-record to survive the first copy, and the argument packable should the
-result's drop free it), and the representation moves through both. -/
+record to survive the first copy, and nothing else of the first
+argument's storage beyond its own `DropPre`), and the representation
+moves through both. -/
 example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext own : Nat → Nat}
     {a r r₂ : Nat} {expand expand₂ : Bool} {xs : Array String} (hV : V.WF rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
-    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpka : Packable a)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
     (hsize : ∀ hdr cap elems, V'.heap r = some (hdr, .array cap elems) →
       Layout.arrayDataOff + 8 * expandCap cap expand₂ < 2 ^ 64)
     (h₂ : CopyExpandArray E r expand₂ V' rd' (.ok (r₂, V'', rd''))) (hx : IsArray V.heap a xs) :
@@ -264,7 +265,7 @@ example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext 
     · subst hx; have := hle x; simp only [single_self]; omega
     · simp [single_ne hx]
   have hpre₂ : CopyExpandArrayPre _ (single r) r expand₂ V' :=
-    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre h (fun _ => hpka)
+    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre h
       ⟨hS', fun q => by
         by_cases hq : q = r
         · subst hq; simp [hrn]
