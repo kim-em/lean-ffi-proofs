@@ -881,12 +881,18 @@ and its exit are on main.
     reaches, stores and changes. Other threads' steps are the
     primitives, a marking of nothing protected (`lean_mark_mt` with its
     sticky resets, the corrections it records exact up to order,
-    `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk, task) to an
-    object outside `Q` the caller does not retain, its invariant
-    derived (`EnvStep.write`), or an assumed step
-    (`EnvStep.assumed`: non-RC writes to objects the thread holds
-    exclusively, and allocation in fresh storage, freeing nothing and
-    keeping the ledger, trusted to keep the invariant). A call's run
+    `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk) to an
+    object outside `Q` the caller does not retain, following each
+    slot's lifecycle (`SlotWrite`), transferring per slot, and storing
+    only shared objects into shared ones, its invariant derived
+    (`EnvStep.write`), or an assumed step (`EnvStep.assumed`: non-RC
+    writes to objects the thread holds exclusively, and allocation in
+    fresh storage, freeing nothing, keeping surviving counts, the
+    allocation records and the ledger, trusted to keep the invariant).
+    The call's own steps change or acquire only what it reaches
+    (`CallAccessible`). Runs with a pending task are excluded: its null
+    result is not represented under `GlobalInv`, and task completion
+    and the scheduler's access to tasks are not steps. A call's run
     (`GRun`) keeps the discipline and the invariant, gives the held
     references' equation (the call's references at the end are its
     entry ones plus what its own steps produced less what they
@@ -941,6 +947,9 @@ and its exit are on main.
       thread's, given with `SafelyPublished`); and the primitives'
       atomic steps interleaved with the call's own (those are
       `RelyRC.lean`'s);
+    - task completion among other threads: a pending task's null
+      result represented under `GlobalInv`, `resolve_core` as a step,
+      and the scheduler's access to tasks it holds no reference to;
     - a derivation of the safe-publication premise (`SafelyPublished`,
       named but assumed): a happens-before edge from each object's
       initialisation, and from each ownership handoff, to the call. The
