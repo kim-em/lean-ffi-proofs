@@ -66,19 +66,22 @@ theorem strView_wf (rc : Int) (hrc : rc = 0 ∨ rc = 1 ∨ rc = 2) :
 theorem strView_storage (rc : Int) (R : Nat → Prop) : DropStorage (strView rc) R := by
   intro c _ o ho _
   obtain ⟨rfl, rfl⟩ := strView_heap rc c o ho
-  refine ⟨?_, by unfold Packable; decide, by simp [strObj]⟩
+  refine ⟨?_, by unfold Packable; decide⟩
   show (0x40, (strObj rc).extent) ∈ [(0x40, 33)]
   rw [strObj_extent]; exact List.mem_cons_self
 
+/-- No task anywhere: no drop reaches one. -/
+theorem taskFree_of {H : LeanHeap} {a : Nat}
+    (h : ∀ c o, H c = some o → ∀ size fs, o.2 ≠ .sealed .task size fs) : TaskFree H a :=
+  fun c _ o ho _ => h c o ho
+
+theorem strView_taskFree (rc : Int) (a : Nat) : TaskFree (strView rc).heap a :=
+  taskFree_of fun c o ho => by obtain ⟨rfl, rfl⟩ := strView_heap rc c o ho; simp [strObj]
+
 /-! ## An identity callee -/
 
-theorem argRefs_singleton (x : Nat) : argRefs [x] = resultRefs x := by
-  funext q
-  simp only [argRefs, resultRefs]
-  by_cases hq : q = x
-  · subst hq; by_cases hs : IsScalar q <;> simp [hs]
-  · have : ¬ x = q := fun h => hq h.symm
-    simp [hq, this]
+theorem argRefs_singleton (x : Nat) : argRefs [x] = resultRefs x :=
+  argRefs_scalars_append (l := []) (by simp) x
 
 /-- A callee that returns its argument obeys the rules, with no
 operation: the argument's reference is the result's. -/
@@ -100,7 +103,17 @@ theorem entry_id : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x40] (strView
 example (E : RuntimeEnv) (P : CallPolicy) :
     (strView 1).heap.Live 0x40 ∧
       DropPre (fun q => 0 + resultRefs 0x40 q) (resultRefs 0x40) 0x40 (strView 1) :=
-  ((identity_callPost E _ P (x := 0x40) (by decide) _ _).summary entry_id).2.2.1 (by decide)
+  have h := ((identity_callPost E _ P (x := 0x40) (by decide) _ _).summary entry_id).2.2.1 (by decide)
+  ⟨h.1, h.2 (strView_taskFree 1 _)⟩
+
+/-- A nested call: a caller holding the string calls the identity on
+it, and reaches the returned state by a legal run of its own
+(`CallPost.nest`). -/
+example (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd : ByteReader) :
+    ∃ tr, LegalRun E G (CallState.entry [0x40] V rd) tr
+      ⟨V, rd, fun q => argRefs [0x40] q - argRefs [0x40] q + resultRefs 0x40 q, []⟩ :=
+  ⟨_, CallPost.nest (fun _ h => h) (fun _ => Nat.le_refl _)
+    (identity_callPost E G P (x := 0x40) (by decide) V rd)⟩
 
 /-! ## A callee that allocates a `String` -/
 
@@ -137,7 +150,7 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
   · simp [strObj_extent, CallState.entry]
 
 /-- The fresh string represents `""`. -/
-example (V : AllocView) {p : Nat} (hp : IsObjPtr p) :
+theorem emptyString_repr (V : AllocView) {p : Nat} (hp : IsObjPtr p) :
     LeanRepr.boxed (({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1)).heap
       "" p :=
   ⟨hp, ⟨1, 0, 0, Layout.tagString⟩, 1, by simp [AllocView.publish, strObj], rfl⟩
@@ -165,7 +178,11 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
     ⟨by decide, hE, by decide, fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
       by simp [AllocView.ofHeap], by simp [AllocView.ofHeap]⟩ (by unfold Packable; decide)
   obtain ⟨hwf, -, hr, -⟩ := h.summary entry_empty
-  exact ⟨_, _, hwf, hr (by decide)⟩
+  refine ⟨_, _, hwf, (hr (by decide)).1, (hr (by decide)).2 (taskFree_of fun c o ho => ?_)⟩
+  simp only [AllocView.publish] at ho
+  split at ho
+  · cases ho; simp [strObj]
+  · simp [AllocView.ofHeap, LeanHeap.empty] at ho
 
 /-! ## A callee that drops a capture -/
 
@@ -173,11 +190,11 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
 second: one drop. -/
 theorem dropCapture_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) {c x : Nat}
     {V V₁ : AllocView} {rd rd₁ : ByteReader} (hc : ¬ IsScalar c)
-    (hx : x < addrSpace) (h : DecRef c V rd (.ok (V₁, rd₁))) :
+    (hx : x < addrSpace) (hT : TaskFree V.heap c) (h : DecRef c V rd (.ok (V₁, rd₁))) :
     ∃ s, CallPost E G P [c, x] V rd ⟨[s], none⟩ (.ok (x, V₁, rd₁)) := by
   have hpos : 0 < (CallState.entry [c, x] V rd).held c := by
     simp [CallState.entry, argRefs, hc]
-  refine ⟨_, hx, rfl, _, .step (.drop hpos h) (.refl _), rfl, rfl, ?_, rfl⟩
+  refine ⟨_, hx, rfl, _, .step (.drop hpos hT h) (.refl _), rfl, rfl, ?_, rfl⟩
   funext q
   simp only [CallState.entry, argRefs, resultRefs]
   by_cases hqc : q = c
@@ -227,7 +244,7 @@ caller's reference is still counted. -/
 example (E : RuntimeEnv) (P : CallPolicy) :
     SameShape (strView 2).heap ((strView 2).heap.setRc 0x40 1) 0x40 := by
   obtain ⟨_, h⟩ := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
-    (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
+    (by unfold box addrSpace; decide) (strView_taskFree 2 _) (drop_shared (readerOf [(0x40, strObj 2)]))
   obtain ⟨-, -, -, -, -, hsh, -⟩ := h.summary entry_drop
   exact hsh 0x40 (.root (by simp))
 
@@ -236,7 +253,7 @@ example (E : RuntimeEnv) (P : CallPolicy) :
     DropStorage { strView 2 with heap := (strView 2).heap.setRc 0x40 1 }
       (0 < (fun q => if q = 0x40 then 1 else 0 : Nat → Nat) ·) := by
   obtain ⟨_, h⟩ := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
-    (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
+    (by unfold box addrSpace; decide) (strView_taskFree 2 _) (drop_shared (readerOf [(0x40, strObj 2)]))
   exact h.keeps_dropStorage entry_drop (strView_storage 2 _)
 
 /-- The same at every observed state, here the one after the drop:
@@ -245,7 +262,7 @@ example (E : RuntimeEnv) (P : CallPolicy) :
     ∃ t, CallInv ⟨fun q => if q = 0x40 then 1 else 0, []⟩ (fun _ => False) t ∧
       SameShape (strView 2).heap t.view.heap 0x40 := by
   obtain ⟨t, h⟩ := dropCapture_callPost E (fun _ => False) P (x := box 1) (by decide)
-    (by unfold box addrSpace; decide) (drop_shared (readerOf [(0x40, strObj 2)]))
+    (by unfold box addrSpace; decide) (strView_taskFree 2 _) (drop_shared (readerOf [(0x40, strObj 2)]))
   obtain ⟨hI, hf⟩ := h.trace entry_drop t (List.mem_singleton_self t)
   exact ⟨t, hI, hf.shape 0x40 (.root (by simp))⟩
 
@@ -295,6 +312,9 @@ example (E : RuntimeEnv) (P : CallPolicy) : ∃ V', V'.heap.Live 0x40 ∧
     DropPre (fun q => (if q = 0x40 then 1 else 0) + resultRefs 0x40 q) (resultRefs 0x40) 0x40 V' := by
   obtain ⟨_, h⟩ := getter_callPost E P (readerOf [(0x40, strObj 0)])
   obtain ⟨-, -, hr, -⟩ := h.summary entry_getter
-  exact ⟨_, hr (by decide)⟩
+  refine ⟨_, (hr (by decide)).1, (hr (by decide)).2 (taskFree_of fun c o ho => ?_)⟩
+  obtain ⟨o₀, h0, hb0, -, -⟩ := setRc_some ho
+  obtain ⟨rfl, rfl⟩ := strView_heap 0 c o₀ h0
+  rw [hb0]; simp [strObj]
 
 end LeanObjectModelTests

@@ -33,8 +33,8 @@ arguments (`ScalarArg`), whose representation reads no heap:
   and `apply_over2_correct` to two arguments, with the code's result
   representing `g x` as a function value (`LeanRepr.ofCode`). The first
   call's code is assumed only to compute (`Computes1`); the closure it
-  returns is an `IsFun`, with `Accepts1`. Neither constrains the code's
-  effect on the heap;
+  returns is an `IsFun`, with `Accepts1`. Neither theorem uses the
+  code's effect contract (`CodeSpec.Legal`; `apply1_callPost` does);
   for a shared closure, which `apply_oversat` drops after the call, that
   the drop left the returned closure alive comes from the successful
   application of it that follows.
@@ -334,11 +334,15 @@ theorem FixArgs.result {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V V' : Al
 for the second. -/
 theorem CodeSpec.accepts1_of_accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
     {fixed : List Nat} {x : α} {a : Nat} (h : spec.Accepts2 (α := α) (β := β) fixed)
-    (hx : LeanRepr.Dom x) (ha : ScalarArg x a) : spec.Accepts1 (α := β) (fixed ++ [a]) := by
-  intro y bw V rd ext own hy hb hlive hV hS hle hcnt
+    (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace) :
+    spec.Accepts1 (α := β) (fixed ++ [a]) := by
+  refine ⟨fun c hc => ?_, fun y bw V rd F hy hb hw hentry => ?_⟩
+  · rcases List.mem_append.mp hc with hc | hc
+    · exact h.1 c hc
+    · simp only [List.mem_singleton] at hc; subst hc; exact ha'
   have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
-  rw [e] at hcnt ⊢
-  exact h x y a bw V rd ext own hx hy (ha.2 _) hb (fun hn => absurd ha.1 hn) hlive hV hS hle hcnt
+  rw [e] at hw hentry ⊢
+  exact h.2 x y a bw V rd F hx hy (ha.2 _) hb hw hentry
 
 /-- `Computes2` with a tagged-scalar first argument representing `x`,
 fixed, is `Computes1` for `g x`. -/
@@ -357,7 +361,7 @@ closure: `lean_apply_1(f, a)` on a closure representing
 representing `g x`. -/
 theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β → γ} {x : α}
-    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
+    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) (hlive : (V'.heap r).isSome) :
     IsFun S V'.heap r (g x) := by
   obtain ⟨hp, hdr, fn, fixed, spec, ho, -, hsc, hs, hacc, hcomp⟩ := hf
@@ -367,7 +371,7 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
   have e : fixed.length + 2 = (fixed ++ [a]).length + 1 := by simp
   rw [e] at ho'
   refine ⟨hrp, hdr', fn, fixed ++ [a], spec, ho', ht, fun c hc => ?_, hs,
-    CodeSpec.accepts1_of_accepts2 hacc hx ha, CodeSpec.computes1_of_computes2 hcomp hx ha⟩
+    CodeSpec.accepts1_of_accepts2 hacc hx ha ha', CodeSpec.computes1_of_computes2 hcomp hx ha⟩
   rcases List.mem_append.mp hc with hc | hc
   · exact hsc c hc
   · simp only [List.mem_singleton] at hc; subst hc; exact ha.1
@@ -378,10 +382,10 @@ theorem applyUnder_of_live {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRe
 representing `x` returns a fresh closure representing `g x`. -/
 theorem applyUnder_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr γ] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β → γ} {x : α}
-    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
+    (hf : IsFun2 S V.heap f g) (hx : LeanRepr.Dom x) (ha : ScalarArg x a) (ha' : a < addrSpace)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → 0 < hdr.rc)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : IsFun S V'.heap r (g x) := by
-  refine applyUnder_of_live hf hx ha h ?_
+  refine applyUnder_of_live hf hx ha ha' h ?_
   obtain ⟨hp, hdr, fn, fixed, spec, ho, -, hsc, -⟩ := hf
   have hself : f ∉ fixed := fun hm => hp.not_isScalar (hsc f hm)
   have h := (Apply.under_iff ho hp.not_isScalar (by simp) (by simp)).mp h
@@ -428,10 +432,10 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 /-! ## Over-application -/
 
 /-- `IsFun` without `Accepts1`: a closure missing one argument, with
-tagged-scalar captures, whose code computes `g` (`Computes1`). The over-application theorems need only
-this. (`Accepts1` asks for a return from every consistent state, a heap
-with no room for a fresh object included, so an `IsFun` whose code must
-allocate its result, a function value say, cannot hold.) -/
+tagged-scalar captures, whose code computes `g` (`Computes1`). The
+over-application theorems need only this, so they are stated with it:
+it is implied by `IsFun` (`IsFun.computesAt`), whose code may allocate
+and run out of memory (`CodeSpec.Progress`). -/
 def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + 1) fixed) ∧

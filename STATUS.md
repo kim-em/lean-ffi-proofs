@@ -339,8 +339,7 @@ and its exit are on main.
         what follows the code's return is a domain `Rest` the caller
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
-        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`, which
-        no code allocating its result can meet, below): a successful
+        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`): a successful
         result represents `g x y`. The first call's code is assumed only
         to compute (`Computes1`); the returned closure is an `IsFun`, with
         `Accepts1`. Neither callee assumption excludes that a shared
@@ -365,15 +364,31 @@ and its exit are on main.
       observed state of a legal run does, for returns and aborts alike
       (`LegalRun.summary`, `CallPost.trace`), and a return leaves a
       consistent view, `RCSoundMT` for the caller's references plus the
-      result, a live result in a drop's domain, and the shapes and bytes
-      the caller keeps (`CallPost.summary`). Legal runs for an identity
+      result, a live result (in a drop's domain when it reaches no
+      task with a tracked count), and the shapes and bytes the caller
+      keeps (`CallPost.summary`). Legal runs for an identity
       callee, a `String`-allocating one, one dropping a capture and a
       getter of a persistent global
-      (`tests/LeanObjectModelTests/CallRules.lean`). Not covered yet:
-      calls the code makes itself (closure applications, externs) and
-      first-use initialization of a global (`lean_obj_once`). `IsFun` does not use
-      it yet (decision 26's stage 2), and no fixture runs compiled
-      closures against it (stage 3);
+      (`tests/LeanObjectModelTests/CallRules.lean`). A call the code
+      makes directly to code obeying the rules, from the callee's
+      entry, is a legal run of its own (`CallNest.lean`, `CallPost.nest`,
+      proved); an application through `lean_apply_*` also releases the
+      closure, which is not yet projected onto the rules. A drop is restricted to
+      references reaching no task with a tracked count (`TaskFree`), not
+      the call's whole reach. `IsFun`'s code reads no global yet (a
+      spec declaring its own could erase its domain). `IsFun`'s `Accepts1` is stated on the rules
+      (`CodeSpec.Legal`, `CodeSpec.Progress`: a return, or out of memory
+      where no block is free), so code allocating its result is an
+      `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
+      superseding #60's stopgap; `apply1_callPost` gives the rules'
+      outcome at an application, from an entry state (`EntryOK`) after
+      the release, which `ApplyPre` does not yet supply, and in the
+      geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
+      caller's run under another environment needs its allocations to
+      be that environment's fresh blocks. Not covered yet: externs the code
+      calls, first-use initialization of a global (`lean_obj_once`), and
+      closures capturing heap objects (#38); no fixture runs compiled
+      closures against the rules (stage 3);
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -577,16 +592,12 @@ and its exit are on main.
       synchronization evidence the concurrent boundary carries moved to
       kim-em/lean-c-ffi-proofs.
   - Gaps:
-    - `CodeSpec.Accepts1` (and `Accepts2`) ask for a successful return
-      from every consistent state, a heap with no room for a fresh
-      object included, so no code that must allocate its result (a
-      function value, a `String`) can meet them, and an `IsFun` for such
-      a function cannot hold. `IsFun` is satisfiable for codes whose
-      results need no allocation (the identity closure, `snd'`). The
-      over-application theorems avoid it (`ComputesAt`). Letting the
-      spec abort when out of memory is a change to the trusted
-      callee-effect contract: decision 26 b′'s rules (`CallPost`) allow it,
-      and restating `IsFun` on them is that decision's stage 2;
+    - `IsFun`'s code is checked against decision 26 b′'s operation
+      rules only through a spec's outcomes (`CodeSpec.Legal`): that the
+      compiled code's executions project onto them is the trusted
+      premise, which stage 3's fixtures are to check; the
+      over-application theorems still take `ComputesAt` (more general)
+      and do not use the effect contract;
     - closures capturing heap objects as function values (#38, which
       conflicts with main and needs a rebase onto the split);
     - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
