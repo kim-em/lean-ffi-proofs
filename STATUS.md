@@ -266,14 +266,10 @@ and its exit are on main.
       loops partly). The separately built
       runtime's own accesses are not covered: they stay with Lean's
       runtime rows.
-
-
-## In progress
-
-- **Milestone 4:**
-  - On main, a contract for each bullet. `lean_dec_ref_cold`'s
-    planned entry invariant, the shared count with its ledger, is not
-    on main (the gap below):
+- **Milestone 4** (complete by decision 51, audited at main e5899df):
+  - On main, a contract for each bullet, and `lean_dec_ref_cold`'s
+    entry invariant, the shared count with its ledger (`GlobalInv`,
+    under *Milestone 5* below):
     - the drop and deletion contract (`DropBy`, `Deletion`, `DecRef`,
       `DecRefCold`), `FreeObject`, `MiFree`, the copies and the three
       `ensure_exclusive` functions (`Runtime.lean`);
@@ -302,16 +298,28 @@ and its exit are on main.
     `DropPre` needs the objects other than the root whose counts the
     drop can exhaust at `Packable` addresses (conservatively: only those
     `set_next` links need it), not the whole 64-bit space.
-  - Gap: PLAN.md's three milestone 4 open items on the RC ledger:
-    - out-of-scope references;
-    - the sticky-drop slack;
-    - ownership transfers that write no count.
+  - Closed items (no gaps remain in this package):
+    - PLAN.md's three milestone 4 open items on the RC ledger
+      (out-of-scope references, the sticky-drop slack, and ownership
+      transfers that write no count) are settled by `GlobalInv`: each has
+      its ledger entry (`docs/TRUST.md`, the `GlobalCount` row);
+    - every domain that assumed `RCSoundMT` has a `GlobalInv` form, with
+      its sequential domain as the empty-ledger case: the drops
+      (`DropPreGlobal`, #55, from the deletion worklist since #66), the
+      frees, scalar-array and string copies and their `ensure_exclusive`
+      (`GlobalDomains.lean`, #56, #66), the array copy and
+      `lean_ensure_exclusive_array` (`ArrayGlobal.lean`, #58, split by
+      path in #66), and `Uniq.sole` and `exclusive_frame`
+      (`OwnershipGlobal.lean`, #65);
+    - #66 also closed a gap from #58: a count write overlapping an
+      object the drop does not reach, or outside a zero-extent object,
+      is now rejected.
 
-    The exit waits on the last two. `GlobalInv` gives each its ledger
-    entry, and `DropPreGlobal` restates a drop's domain over it;
-    `DropPre` still states its counts as `RCSoundMT`, a lower bound that
-    does not account for the ledger. The exit itself, `xorInto` in C, is
-    kim-em/lean-c-ffi-proofs's.
+    The exit itself, `xorInto` in C, is kim-em/lean-c-ffi-proofs's.
+
+
+## In progress
+
 - **Milestone 5:**
   - On main:
     - big numbers (`ByteArray`s holding their `BigNat`: `IsBigNum`,
@@ -1270,8 +1278,10 @@ and its exit are on main.
   (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent
   objects under the `m_rc` premise, and the theorems about calls made
   from several threads, do.
-- **Review:** #64 and #66 change trusted definitions
-  (`needs-human-review`). #60 is superseded by #63.
+- **Open PRs changing trusted definitions:** #64 (heap captures), #68
+  (allocation events and failure causes, stacked on #64) and #70 (the
+  address profile, which changes the core API and is agreed with both
+  adapters).
 
 ## Coordination
 
