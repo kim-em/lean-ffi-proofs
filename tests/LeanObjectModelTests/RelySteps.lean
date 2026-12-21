@@ -1529,12 +1529,24 @@ theorem start (rd : ByteReader) (hV : V.WF A rd) : DelStep A (single 0x400) (u�
     ⟨16, List.mem_cons_self⟩ rfl (fun _ _ => rfl) (fun h => absurd rfl h) (fun _ => rfl) rfl rfl rfl
     rfl
 
+/-- `C`'s top header bytes, which `set_next` and `get_next` read. -/
+theorem high {rd : ByteReader} (hV : V.WF A rd) : ∀ j < 2, (rd (0x80 + Layout.offOther + j)).isSome :=
+  fun j hj => by
+    have := (hV.1.objAt (show V.heap 0x80 = some C from rfl)).topBytes j (by simpa using hj)
+    rw [this]; rfl
+
+theorem highLink {rd : ByteReader} (hV : V.WF A rd) :
+    ∀ j < 2, (setLink rd (0x80 + Layout.offOther + j)).isSome := fun j hj => by
+  have h := high hV j hj
+  simp only [Layout.offOther] at h ⊢
+  unfold setLink; rw [ite_eq_right_of_eq_false _ _ (eq_false (show ¬ (128 ≤ 128 + 6 + j ∧ 128 + 6 + j < 134) by omega))]; exact h
+
 theorem push (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₁ rd).g (u₂ rd).g :=
   .scanFinal (i := 0) (a := 0x400) (k := 0) (w := 0x80) (o := P') (ow := C) rfl rfl rfl
     (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl) (by decide)
     (show held₁ 0x80 = 0 by decide) (fun _ h => by cases h) (fun _ => rfl)
     (fun _ _ => ⟨nofun, nofun⟩) ⟨8, List.mem_cons_of_mem _ List.mem_cons_self⟩
-    (by unfold Packable; decide) rfl (setLink_writes rd) (setLink_at rd) rfl rfl rfl rfl
+    (by unfold Packable; decide) rfl (setLink_writes rd) (setLink_at rd) rfl rfl rfl rfl (high hV)
 
 theorem freeP (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₂ rd).g (u₃ rd).g :=
   .free (i := 0) (a := 0x400) (k := 1) (o := P') rfl rfl rfl rfl
@@ -1544,8 +1556,9 @@ theorem freeP (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₂ 
     (show ([] : List InFlight) = [InFlight.stale 0x400 0x80].filter (fun x => x.src ≠ some 0x400)
       by decide) rfl
 
-theorem pop (rd : ByteReader) : DelStep A (fun _ => 0) (u₃ rd).g (u₄ rd).g :=
+theorem pop (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₃ rd).g (u₄ rd).g :=
   .pop (i := 0) (t := 0x80) (rest := []) rfl rfl rfl (setLink_at rd) rfl rfl rfl rfl rfl rfl
+    (highLink hV)
 
 theorem freeC (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₄ rd).g (u₅ rd).g :=
   .free (i := 0) (a := 0x80) (k := 0) (o := C) rfl rfl rfl rfl
@@ -1582,8 +1595,8 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
   have hsh₂ := (push rd hV).shape hinv₁ hsh₁
   have hinv₃ := (freeP rd hV).inv hinv₂ hsh₂
   have hsh₃ := (freeP rd hV).shape hinv₂ hsh₂
-  have hinv₄ := (pop rd).inv hinv₃ hsh₃
-  have hsh₄ := (pop rd).shape hinv₃ hsh₃
+  have hinv₄ := (pop rd hV).inv hinv₃ hsh₃
+  have hsh₄ := (pop rd hV).shape hinv₃ hsh₃
   have hinv₅ := (freeC rd hV).inv hinv₄ hsh₄
   have hsh₅ := (freeC rd hV).shape hinv₄ hsh₄
   have adm : ∀ {c : Nat → Nat} {s s' : RunState}, DelStep A c s.g s'.g → s.g.Inv → s.g.DelShape →
@@ -1594,7 +1607,7 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
   refine .env (adm (start rd hV) hinv₀ hsh₀ (start rd hV).consumed_le rfl rfl) ?_
   refine .env (adm (push rd hV) hinv₁ hsh₁ (fun _ => Nat.zero_le _) rfl rfl) ?_
   refine .env (adm (freeP rd hV) hinv₂ hsh₂ (fun _ => Nat.zero_le _) rfl rfl) ?_
-  refine .env (adm (pop rd) hinv₃ hsh₃ (fun _ => Nat.zero_le _) rfl rfl) ?_
+  refine .env (adm (pop rd hV) hinv₃ hsh₃ (fun _ => Nat.zero_le _) rfl rfl) ?_
   refine .env (adm (freeC rd hV) hinv₄ hsh₄ (fun _ => Nat.zero_le _) rfl rfl) ?_
   exact .env (adm (finish rd) hinv₅ hsh₅ (fun _ => Nat.zero_le _) rfl rfl) (.done _)
 

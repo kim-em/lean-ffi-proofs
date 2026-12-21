@@ -1276,11 +1276,13 @@ and its exit are on main.
     - byte frames for deletion-list nodes: a deletion's step takes the
       bytes it reads as premises (`DelScanRead`, `DelFreeRead`: an object's
       tag and loop bound when the loop starts on it, the next slot's
-      word, the size its free reads; the skipped slots' agreement with
-      the ghost body; `LinkAt`: a queued node's link; `CountWordAt`: a
-      dropped child's count word), not derived from a frame on the
+      word, the size its free reads; `LinkAt`: a queued node's link; `CountWordAt`: a
+      dropped child's count word; a pushed or popped node's top header
+      bytes readable), not derived from a frame on the
       deletion list's nodes kept by every other step, the call's and the
-      other threads' (to come with the atomic model, below);
+      other threads'; nor is the agreement with the ghost body of the
+      slots the loop skips (boxed scalars, null optional slots), which
+      no premise asks (to come with the atomic model, below);
     - split marking: a marking is one whole step (`EnvMark`); a
       `lean_mark_mt` paused part way (a parent marked, a child not yet
       visited) is not represented, and `OtherStep`'s rule on visible

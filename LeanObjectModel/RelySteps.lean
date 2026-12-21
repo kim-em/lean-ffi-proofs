@@ -2317,7 +2317,8 @@ its add is `RelyRC.lean`'s, not this):
   held and every other entry about it `stale`, pushes `w` on the
   worklist (`push_back`: `set_next` rewrites its header word with the
   old head or null in the low six bytes, `LinkAt`, keeping the top two,
-  its tag and `m_other`; the old head must fit, `Packable`; the new
+  its tag and `m_other`, which it reads, so they are readable; the old
+  head must fit, `Packable`; the new
   head, `w`, is the loop's own pointer, and is not stored), and `w`
   joins the objects being deleted; it has no `stale` slot either;
 - `free`: once the active object's references are all dropped, its
@@ -2327,8 +2328,9 @@ its add is `RelyRC.lean`'s, not this):
   `DelFreeRead`), its `stale` entries going with it; no object is
   active until the next pop;
 - `pop`: `pop_back` (object.cpp:334-338) of the worklist's head, read
-  through its link, as the active object, none of its references
-  dropped;
+  through its link (`get_next` loads the whole header word, its top two
+  bytes readable, and clears them), as the active object, none of its
+  references dropped;
 - `finish`: the loop returns on an empty worklist, and the deletion ends.
 Nothing else changes: the ghost header of an object being deleted is
 not read (`GlobalCount`), so only its bytes record the writes. -/
@@ -2357,7 +2359,7 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       WritesOnly s.rd s'.rd w 6 →
       LinkAt s'.rd w (r.todo.head?.getD 0) → s'.held = s.held → s'.D = w :: s.D →
       s'.L = s.L ++ [.stale a w] → s'.dels = s.dels.set i ⟨some (a, k + 1), w :: r.todo⟩ →
-      DelStep A (fun _ => 0) s s'
+      (∀ j < 2, (s.rd (w + Layout.offOther + j)).isSome) → DelStep A (fun _ => 0) s s'
   | free {s s' : GState} {i a k : Nat} {r : DelRun} {o : Obj} :
       s.dels[i]? = some r → r.active = some (a, k) → s.V.heap a = some o →
       k = (delRefs o.2).length → DelFreeRead s.rd a o k → AllocBacked s.V a o →
@@ -2368,7 +2370,7 @@ inductive DelStep (A : AddrProfile) : (Nat → Nat) → GState → GState → Pr
       s.dels[i]? = some r → r.active = none → r.todo = t :: rest →
       LinkAt s.rd t (rest.head?.getD 0) → s'.V = s.V → s'.rd = s.rd → s'.held = s.held →
       s'.L = s.L → s'.D = s.D → s'.dels = s.dels.set i ⟨some (t, 0), rest⟩ →
-      DelStep A (fun _ => 0) s s'
+      (∀ j < 2, (s.rd (t + Layout.offOther + j)).isSome) → DelStep A (fun _ => 0) s s'
   | finish {s s' : GState} {i : Nat} :
       s.dels[i]? = some ⟨none, []⟩ → s'.V = s.V → s'.rd = s.rd → s'.held = s.held →
       s'.L = s.L → s'.D = s.D → s'.dels = s.dels.eraseIdx i → DelStep A (fun _ => 0) s s'
@@ -3352,7 +3354,9 @@ abbrev Accessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
 /-- What the deletions in progress reach: by owning edges from the
 objects being deleted (the references of their nodes not yet dropped,
 and what those own). A deletion's steps change only these
-(`DelStep`), and acquire nothing: what they reach is no reference any
+(`DelStep`), and only they may change what is reached only from here
+(`OtherStep`: what is also `Accessible` may change by any step); they
+acquire nothing: what they reach is no reference any
 thread can store (`OtherStep`'s store rule asks `Accessible`). -/
 abbrev DelAccess (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap s.g.L (fun _ => True) (· ∈ s.g.D)
