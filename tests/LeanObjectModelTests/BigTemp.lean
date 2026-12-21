@@ -14,11 +14,14 @@ import LeanObjectModelTests.GlobalInv
   acquired): a window the interference assumption admits
   (`BigTempQuiet`), each of whose states projects onto the call-level
   state, which satisfies the invariant;
-- the regression: once another thread's checked drop commits the count
-  from `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1` mid-call, an open
-  `skippedInc` makes the headroom bound reject pending drops that the
-  erased state admits, and a temporary pair there no longer leaves the
-  count as it was; the assumption rejects any window with that state.
+- the regression: from a state within the headroom bound, another
+  thread's checked drop legally commits the count from `LEAN_RC_STICKY`
+  to `LEAN_RC_STICKY + 1` mid-call (`RCEnvStep.commitDec`,
+  `Headroom.commitDec`); there the call's next temporary pair no longer
+  leaves the count as it was (its increment writes, its drop skips), and
+  the assumption rejects any window with that state;
+- why the frozen band: above it, an open `skippedInc` makes the headroom
+  bound reject pending drops that the erased state admits.
 -/
 
 namespace LeanObjectModelTests.BigTemp
@@ -58,16 +61,21 @@ def s₂ : RunState :=
 def win : List (RunState × List Bool) := [(s₀, []), (s₁, [true]), (s₂, [true, false])]
 
 /-- The interference assumption admits the window. -/
-theorem quiet : BigTempQuiet 0x40 s₀ win := by
+theorem tempWord_small {w : List Bool} (hw : w = [] ∨ w = [true] ∨ w = [true, false]) :
+    TempWord w := fun k => by
+  rcases hw with rfl | rfl | rfl <;> rcases k with _ | _ | k <;>
+    simp [tempExcess, tempDepth] <;> decide
+
+theorem quiet : BigTempQuiet 0x40 win := by
   intro p hp
   simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl
-  · exact ⟨⟨fz, rfl, by decide⟩, nofun, by decide, by decide, ⟨[], by simp [s₀, tempSkips]⟩,
-      fun _ => rfl⟩
-  · exact ⟨⟨fz, rfl, by decide⟩, nofun, by decide, by decide,
-      ⟨[], by simp [s₁, tempSkips]⟩, fun d => by simp [s₁, s₀]⟩
-  · exact ⟨⟨fz, rfl, by decide⟩, nofun, by decide, by decide,
-      ⟨[], by simp [s₂, tempSkips]⟩, fun d => by simp [s₂, s₀]⟩
+  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inl rfl), by decide,
+      ⟨[], by simp [s₀, tempSkips]⟩⟩
+  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)), by decide,
+      ⟨[], by simp [s₁, tempSkips]⟩⟩
+  · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inr rfl)), by decide,
+      ⟨[], by simp [s₂, tempSkips]⟩⟩
 
 /-- Each state of the window satisfies the invariant with its
 temporaries, since the call-level state does without them
@@ -77,6 +85,7 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
   obtain ⟨L₀, hL, -, hG, -⟩ := quiet.project hp hmine
+  apply hG.mpr
   have hn : L₀ = [] := by
     have := hL.length_eq
     simp only [List.length_append, tempSkips, List.length_map] at this
@@ -95,11 +104,11 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
   have hD : p.1.g.D = [] ∧ p.1.g.V = fzView := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
-  unfold GState.Inv
-  rw [hG, he, hD.1, hD.2]
+  show GlobalInv p.1.g.V _ [] p.1.g.D
+  rw [he, hD.1, hD.2]
   exact call_inv
 
-/-! ## The regression: a mid-call commit out of the frozen band -/
+/-! ## The regression: a legal mid-call commit out of the frozen band -/
 
 /-- The count after another thread's checked drop commits from
 `LEAN_RC_STICKY`: in the sticky-drop band, no longer frozen. -/
@@ -107,9 +116,52 @@ def sd : Int := Layout.rcSticky + 1
 
 example : rcKind sd = .mtStickyDrop := by decide
 
-/-- A temporary pair there no longer leaves the count as it was: the
-increment writes, the drop skips. -/
+/-- Before the commit: the argument at `LEAN_RC_STICKY`, another
+thread's drop checked and pending, the call's temporary increment open
+(its skip). -/
+def preHeap : LeanHeap := .ofList [(0x40, fz)]
+
+def preL : List InFlight := [.decPending 0x40, .skippedInc 0x40]
+
+theorem preHeap_eq {c : Nat} {o : Obj} (h : preHeap c = some o) : c = 0x40 ∧ o = fz := by
+  simp only [preHeap, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact ⟨by simpa using he, rfl⟩
+  · cases h
+
+/-- The state before the commit is within the headroom bound. -/
+theorem pre_headroom : Headroom preHeap preL [] := by
+  intro c o hc _ _ _
+  obtain ⟨rfl, rfl⟩ := preHeap_eq hc
+  exact ⟨by decide, fun _ => by decide⟩
+
+/-- The commit is another thread's legal step (`RCEnvStep.commitDec`),
+and keeps the bound (`Headroom.commitDec`), -/
+example (Q : Nat → Prop) : RCEnvStep Q preL preHeap (preHeap.setRc 0x40 sd) :=
+  .commitDec (L₀ := [.skippedInc 0x40]) (o := fz) (List.Perm.refl _) rfl (by decide) (by decide)
+
+example : Headroom (preHeap.setRc 0x40 sd) [.skippedInc 0x40] [] :=
+  pre_headroom.commitDec (o := fz) rfl (by decide)
+
+/-- but leaves the argument in the sticky-drop band, where the call's
+next temporary pair no longer leaves the count as it was: its increment
+writes, its drop skips. So the call-level contract (the count as it
+was) and the erasure fail there, -/
 example : tempRun sd [true, false] = some Layout.rcSticky := by decide
+
+/-- and the interference assumption rejects any window with that
+state. -/
+example (s : RunState) (w : List Bool) (h : s.g.V.heap = preHeap.setRc 0x40 sd)
+    (win : List (RunState × List Bool)) (hm : (s, w) ∈ win) : ¬ BigTempQuiet 0x40 win := by
+  intro hq
+  obtain ⟨⟨o, ho, hf⟩, -⟩ := hq _ hm
+  rw [h] at ho
+  simp only [LeanHeap.setRc, ite_true, preHeap, LeanHeap.ofList, List.lookup, fz, beq_self_eq_true,
+    Option.map_some, Option.some.injEq] at ho
+  subst ho
+  exact absurd hf (by decide)
+
+/-! ## Why the frozen band: the headroom bound above it -/
 
 def sdHeap : LeanHeap := .ofList [(0x40, (⟨sd, 8, 0, 0⟩, .ctor [] []))]
 
@@ -120,9 +172,9 @@ theorem sdHeap_eq {c : Nat} {o : Obj} (h : sdHeap c = some o) :
   · next he => cases h; exact ⟨by simpa using he, rfl⟩
   · cases h
 
-/-- Without the open skip the headroom bound admits any number of other
-threads' pending drops: the count is above `LEAN_RC_STICKY` and nothing
-undercounts it. -/
+/-- Above `LEAN_RC_STICKY`, without an open skip, the headroom bound
+admits any number of other threads' pending drops: nothing undercounts
+the argument. -/
 example (n : Nat) : Headroom sdHeap (List.replicate n (.decPending 0x40)) [] := by
   intro c o hc _ _ _
   obtain ⟨rfl, rfl⟩ := sdHeap_eq hc
@@ -134,9 +186,11 @@ example (n : Nat) : Headroom sdHeap (List.replicate n (.decPending 0x40)) [] := 
     · exact absurd h (by decide)
     · rcases h with h | ⟨d, -, h⟩ <;> simp only [List.mem_replicate] at h <;> cases h.2
 
-/-- With it, the bound rejects `2 ^ 28` of them (enough to cross
-`LEAN_RC_STICKY_DROP`): the erasure is unsound once the argument leaves
-the frozen band. -/
+/-- With one, the bound rejects `2 ^ 28` of them (enough to cross
+`LEAN_RC_STICKY_DROP`): above the frozen band, erasing an open skip
+changes which states the bound admits. (A state with that many pending
+drops is not reached by a commit from a state within the bound; the
+legal mid-call commit is above.) -/
 example (n : Nat) (hn : 2 ^ 28 ≤ n) :
     ¬ Headroom sdHeap (List.replicate n (.decPending 0x40) ++ [.skippedInc 0x40]) [] := by
   intro hH
@@ -153,8 +207,8 @@ example (n : Nat) (hn : 2 ^ 28 ≤ n) :
 
 /-- And the interference assumption rejects every window with that
 state. -/
-example (s s₀ : RunState) (w : List Bool) (h : s.g.V.heap = sdHeap) (win : List (RunState × List Bool))
-    (hm : (s, w) ∈ win) : ¬ BigTempQuiet 0x40 s₀ win := by
+example (s : RunState) (w : List Bool) (h : s.g.V.heap = sdHeap) (win : List (RunState × List Bool))
+    (hm : (s, w) ∈ win) : ¬ BigTempQuiet 0x40 win := by
   intro hq
   obtain ⟨⟨o, ho, hf⟩, -⟩ := hq _ hm
   rw [h] at ho

@@ -1035,16 +1035,20 @@ and its exit are on main.
     other entry, stay. The erasure is a projection sound at every state
     of the call's window under the interference assumption for
     big-number calls (`BigTempQuiet`: the argument stays frozen through
-    the temporaries' checks, the temporaries stay private, no marking
-    runs on it; not a consequence of `Discipline`, stated in
-    docs/TRUST.md): `GlobalInv` holds with the temporaries exactly when
-    it holds without them, and so do `Headroom`, every `DropLedgerOK`,
-    and `StaleOnly` of every other object (`BigTempQuiet.project`).
-    The regression (`tests/LeanObjectModelTests/BigTemp.lean`): after
-    another thread's checked drop commits the argument's count from
-    `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1` mid-call, an open
-    `skippedInc` makes `Headroom` reject pending drops the erased state
-    admits. Non-vacuity on the closure tests' runs
+    the temporaries' checks, the temporaries stay private; not a
+    consequence of `Discipline`, stated in docs/TRUST.md): `GlobalInv`
+    holds with the temporaries exactly when it holds without them, and
+    so do `Headroom`, every `DropLedgerOK`, `StaleOnly` of every other
+    object, the discipline's partition of the references and its
+    `skipped` clause, and `Accessible` (`BigTempQuiet.project`, the
+    temporaries erased from the call's own references too). Not
+    covered: a state at which the call has stored a temporary in an
+    object of its own (`lean_nat_big_div`'s private pair). The
+    regression (`tests/LeanObjectModelTests/BigTemp.lean`): from a state
+    within the headroom bound, another thread's legal commit moves the
+    argument from `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1` mid-call,
+    where a temporary pair no longer leaves the count as it was, and the
+    assumption rejects the window. Non-vacuity on the closure tests' runs
     (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
     run of a shared release (whose tracked fixed argument skips nothing,
     for any run), and
@@ -1109,10 +1113,11 @@ and its exit are on main.
       `GRun.valueAt` tied to the run's bytes (it is the reading
       thread's, given with `SafelyPublished`); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s); and `BigTempQuiet` (a big-number argument
-      frozen at the call's entry stays frozen, its temporaries private,
-      no marking on it, through the call) derived from the interference
-      rules rather than assumed;
+      `RelyRC.lean`'s); `BigTempQuiet` (a big-number argument frozen at
+      the call's entry stays frozen, its temporaries private, through
+      the call) derived from the interference rules rather than assumed;
+      and the projection at a state where a big-number call has stored a
+      temporary in an object of its own;
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;

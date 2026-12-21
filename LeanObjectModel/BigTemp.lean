@@ -14,8 +14,13 @@ public import LeanObjectModel.BigNum
 The big-number primitives (rc1's `BigRuntime`, compiled Lean) take
 temporary references to their arguments: balanced `lean_inc`/`lean_dec`
 pairs during the call (`BigNum.lean`, the audit note before
-`tempDepth`). On a tracked count outside the frozen band they commit and
-cancel, leaving no ledger entry once both have run. At a frozen tracked
+`tempDepth`). On a count `TempSafeRc` admits at the call's entry
+outside the frozen band (single-threaded, or multi-threaded within
+`2 ^ 30` of zero; the sticky-drop band is excluded, since there an
+increment writes and a drop skips), they commit and cancel, leaving no
+ledger entry once both have run (an open increment there has changed the
+count, which the call-level contract does not see mid-call: it is
+stated at the call's boundary). At a frozen tracked
 count (`rcKind rc = .mtFrozen`, `(LEAN_RC_STUCK_ST, LEAN_RC_STICKY]`)
 each of them skips (`tempStep_frozen`), and as RC steps they record
 exactly one entry each (`incSkipped_frozen`, `DropSkips.frozen`): a
@@ -49,22 +54,35 @@ RC-step model's states, at every state of the call's window:
   (`rcKind_frozen_ne_one`).
 - `BigTempQuiet.project`: under the interference assumption for
   big-number calls (`BigTempQuiet`, trusted: docs/TRUST.md), every state
-  of the window is such a projection of a state with the temporaries
-  erased.
+  of the window projects onto a state with the temporaries erased, from
+  the threads' references and the call's own (`mine`) alike, and the
+  ownership discipline's partition of the references, its `skipped`
+  clause and what the other threads reach (`Accessible`) are unaffected
+  too.
 
 The assumption is not a consequence of the ownership discipline
 (`RelySteps.lean`'s `Discipline` and `OtherStep`): those keep the
 temporaries private (no other thread consumes the call's references),
 but they let another thread commit a drop it checked earlier, which
 moves a frozen count from `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1`, into
-the sticky-drop band. There, an open `skippedInc` makes `Headroom`
-bound the pending drops (`Undercounts`), which the erased state does
-not; and a later temporary increment writes while its drop still skips.
-Erasing it there is unsound
-(`tests/LeanObjectModelTests/BigTemp.lean`), so the assumption asks
-that the argument stay frozen through the temporaries' checks, and that
-no marking (`lean_mark_mt`, whose reset correction is computed from the
-references) run on it meanwhile.
+the sticky-drop band (`RCEnvStep.commitDec`, within the headroom bound).
+There a later temporary increment writes while its drop still skips, so
+the call no longer leaves the count as it was; and above the frozen band
+an open `skippedInc` makes `Headroom` bound the pending drops
+(`Undercounts`), which the erased state does not
+(`tests/LeanObjectModelTests/BigTemp.lean`). So the assumption asks that
+the argument stay frozen through the temporaries' checks. That is
+stronger than needed (a commit into the sticky-drop band with no
+temporary increment after it, and no pending drop left, would be
+harmless), deliberately: it is a condition on each state, not on the
+rest of the call. Marking needs nothing: `lean_mark_mt` resets only the
+counts it marks, never a frozen one.
+
+Not covered: a state at which the call has stored a temporary in an
+object of its own (`lean_nat_big_div` of a frozen `a < b` puts its
+reference to `a` in a private pair, built and dropped within the call):
+there the reference is a heap edge, not among the call's own, and the
+window ends before it.
 -/
 
 @[expose] public section
@@ -82,23 +100,27 @@ def tempSkips (a : Nat) (w : List Bool) : List InFlight :=
   w.map fun b => if b then .skippedInc a else .skippedDrop a
 
 /-- **The interference assumption for a big-number call** (trusted,
-docs/TRUST.md), for an argument `a` frozen at the call's entry `s₀`,
-over the states `win` of the call's run, each with the temporary steps
-the call has made on `a` by then (`p.2`, a prefix of its `TempWord`):
+docs/TRUST.md), for an argument `a` frozen at the call's entry, over the
+states `win` of the call's run, each with the temporary steps the call
+has made on `a` by then (`p.2`: its temporary references alone, not a
+reference it keeps or returns, which its contract records, `SharedBig`;
+a `TempWord`, so never more drops than increments):
 - `a` stays an object at a frozen tracked count (`rcKind = .mtFrozen`),
   outside the deletion worklist, through the temporaries' checks: no
   other thread's committed drop moves it into the sticky-drop band;
 - the temporaries are private: the ones open are among the call's own
   references (`mine`), which no other thread consumes, and the ledger
-  holds the skips they recorded (`tempSkips`), with the others;
-- no marking runs on `a` meanwhile: its `reset` corrections are those
-  of the entry. -/
-def BigTempQuiet (a : Nat) (s₀ : RunState) (win : List (RunState × List Bool)) : Prop :=
+  holds the skips they recorded (`tempSkips`), with the others.
+The states are those at which the call holds its open temporaries
+itself; one at which it has stored one in an object of its own (a
+private pair, say, built and dropped within the call) is outside it.
+Marking needs nothing: `lean_mark_mt` resets only counts it marks,
+single-threaded or stuck ones (`isUnshared`), never a frozen one. -/
+def BigTempQuiet (a : Nat) (win : List (RunState × List Bool)) : Prop :=
   ∀ p ∈ win,
     (∃ o, p.1.g.V.heap a = some o ∧ rcKind o.1.rc = .mtFrozen) ∧ a ∉ p.1.g.D ∧
-    0 ≤ tempExcess p.2 ∧ (tempExcess p.2).toNat ≤ p.1.mine a ∧
-    (∃ L₀, p.1.g.L.Perm (L₀ ++ tempSkips a p.2)) ∧
-    ∀ d, p.1.g.L.count (.reset a d) = s₀.g.L.count (.reset a d)
+    TempWord p.2 ∧ (tempExcess p.2).toNat ≤ p.1.mine a ∧
+    ∃ L₀, p.1.g.L.Perm (L₀ ++ tempSkips a p.2)
 
 /-! ## The skips at a frozen count -/
 
@@ -346,34 +368,69 @@ theorem GlobalInv.tempProject {V : AllocView} {a : Nat} {w : List Bool} (hk : 0 
 
 /-! ## Every state of the window -/
 
+/-- What owning edges reach depends on the ledger only through its
+`stale` entries. -/
+theorem OwnedReach.congr_stale {H : LeanHeap} {L L' : List InFlight} {P roots roots' : Nat → Prop}
+    (hs : ∀ y x, L.count (.stale y x) = L'.count (.stale y x)) (hr : ∀ r, roots r → roots' r)
+    {x : Nat} (h : OwnedReach H L P roots x) : OwnedReach H L' P roots' x := by
+  induction h with
+  | root h => exact .root (hr _ h)
+  | edge _ ho hlt hP ih => exact .edge ih ho (by rw [← hs]; exact hlt) hP
+
+/-- A temporary's excess, nonnegative for a `TempWord`. -/
+theorem TempWord.excess_nonneg {w : List Bool} (h : TempWord w) : 0 ≤ tempExcess w := by
+  have := (h w.length).1; rwa [List.take_length] at this
+
 /-- **Under the interference assumption, every state of a big-number
 call's window projects onto one without the call's temporaries on `a`**:
-its ledger is, up to order, one `L₀` with them appended, `L₀` keeping
-every other entry (the other threads' skips, `stale` edges, `reset`
-corrections), and the threads hold the open ones beside the others. The
-invariant holds with them exactly when it holds without them, and so do
-the headroom bound, every drop's ledger condition, and `StaleOnly` of
-every object but `a`. -/
-theorem BigTempQuiet.project {a : Nat} {s₀ : RunState} {win : List (RunState × List Bool)}
-    (hq : BigTempQuiet a s₀ win) {p : RunState × List Bool} (hp : p ∈ win)
+the state `s'` with the ledger `L₀` (the window's, up to order, with the
+temporaries' skips removed and every other entry kept: the other
+threads' skips, `stale` edges, `reset` corrections), and the open
+temporaries removed from both the threads' references and the call's
+own. The invariant holds in one exactly when in the other, and so do
+the headroom bound, every drop's ledger condition, `StaleOnly` of every
+object but `a`, the ownership discipline's partition of the references
+(`x + mine q ≤ held q`, with `x` the caller's, a consumed amount or the
+pending increments: `Discipline.held_ge`, `Discipline.committed`,
+`OtherStep`'s), its `skipped` clause, and what the other threads reach
+(`Accessible`). -/
+theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
+    (hq : BigTempQuiet a win) {p : RunState × List Bool} (hp : p ∈ win)
     (hmine : p.1.mine a ≤ p.1.g.held a) :
     ∃ L₀, p.1.g.L.Perm (L₀ ++ tempSkips a p.2) ∧
       (∀ x, x ∉ tempSkips a p.2 → L₀.count x = p.1.g.L.count x) ∧
-      (GlobalInv p.1.g.V p.1.g.held p.1.g.L p.1.g.D ↔
-        GlobalInv p.1.g.V (fun c => p.1.g.held c - if c = a then (tempExcess p.2).toNat else 0)
-          L₀ p.1.g.D) ∧
-      (Headroom p.1.g.V.heap p.1.g.L p.1.g.D ↔ Headroom p.1.g.V.heap L₀ p.1.g.D) ∧
-      (∀ b, DropLedgerOK p.1.g.L p.1.g.V.heap b ↔ DropLedgerOK L₀ p.1.g.V.heap b) ∧
-      (∀ c, c ≠ a → (StaleOnly p.1.g.L c ↔ StaleOnly L₀ c)) := by
-  obtain ⟨⟨o, ho, hf⟩, hD, hk, hm, ⟨L₀, hL⟩, -⟩ := hq p hp
+      let e := fun c => if c = a then (tempExcess p.2).toNat else 0
+      let s' : RunState := ⟨{ p.1.g with held := fun c => p.1.g.held c - e c, L := L₀ },
+        fun c => p.1.mine c - e c⟩
+      (p.1.g.Inv ↔ s'.g.Inv) ∧
+      (Headroom p.1.g.V.heap p.1.g.L p.1.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
+      (∀ b, DropLedgerOK p.1.g.L p.1.g.V.heap b ↔ DropLedgerOK s'.g.L s'.g.V.heap b) ∧
+      (∀ c, c ≠ a → (StaleOnly p.1.g.L c ↔ StaleOnly s'.g.L c)) ∧
+      (∀ x q, x + p.1.mine q ≤ p.1.g.held q ↔ x + s'.mine q ≤ s'.g.held q) ∧
+      (∀ c o, p.1.g.V.heap c = some o →
+        ((0 < p.1.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop) ↔
+          (0 < s'.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop))) ∧
+      (∀ hf x, Accessible hf p.1 x ↔ Accessible hf s' x) := by
+  obtain ⟨⟨o, ho, hf⟩, hD, hw, hm, ⟨L₀, hL⟩⟩ := hq p hp
+  have hk := hw.excess_nonneg
   have hheld : p.1.g.held = fun c => (p.1.g.held c - if c = a then (tempExcess p.2).toNat else 0) +
       if c = a then (tempExcess p.2).toNat else 0 := funext fun c => by
     by_cases e : c = a
     · subst e; simp only [ite_true]; omega
     · simp [e]
-  refine ⟨L₀, hL, fun x hx => ?_, ?_, ?_, fun b => ?_, fun c hc => ?_⟩
+  have hst : ∀ y x, p.1.g.L.count (.stale y x) = L₀.count (.stale y x) := fun y x => by
+    rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
+  have hsplit : ∀ x q, x + p.1.mine q ≤ p.1.g.held q ↔
+      x + (p.1.mine q - if q = a then (tempExcess p.2).toNat else 0) ≤
+        p.1.g.held q - if q = a then (tempExcess p.2).toNat else 0 := fun x q => by
+    by_cases e : q = a
+    · subst e; simp only [ite_true]; omega
+    · simp [e]
+  refine ⟨L₀, hL, fun x hx => ?_, ?_, ?_, fun b => ?_, fun c hc => ?_, hsplit, fun c oc hc => ?_,
+    fun hf x => ?_⟩
   · rw [hL.count_eq, List.count_append, List.count_eq_zero_of_not_mem hx, Nat.add_zero]
-  · rw [show GlobalInv p.1.g.V p.1.g.held p.1.g.L p.1.g.D ↔
+  · show GlobalInv _ _ _ _ ↔ GlobalInv _ _ _ _
+    rw [show GlobalInv p.1.g.V p.1.g.held p.1.g.L p.1.g.D ↔
         GlobalInv p.1.g.V p.1.g.held (L₀ ++ tempSkips a p.2) p.1.g.D from
       ⟨fun h => ⟨h.1.perm hL, h.2⟩, fun h => ⟨h.1.perm hL.symm, h.2⟩⟩]
     conv => lhs; rw [hheld]
@@ -389,5 +446,22 @@ theorem BigTempQuiet.project {a : Nat} {s₀ : RunState} {win : List (RunState �
   · have e : StaleOnly p.1.g.L c ↔ StaleOnly (L₀ ++ tempSkips a p.2) c := by
       unfold StaleOnly; simp only [hL.mem_iff]
     rw [e]; exact StaleOnly.tempProject hc
+  · show _ ↔ (0 < L₀.count _ → _)
+    by_cases e : c = a
+    · subst e; rw [ho] at hc; cases hc
+      have h1 := (rcKind_frozen_iff.mp hf).2
+      have h2 : Layout.rcSticky ≤ Layout.rcStickyDrop := by decide
+      exact ⟨fun _ _ => by omega, fun _ _ => by omega⟩
+    · rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp [e]) (by simp), Nat.add_zero]
+  · have hroots : ∀ r, (p.1.mine r + hf r < p.1.g.held r ∨
+        ∃ o, p.1.g.V.heap r = some o ∧ o.1.rc = 0) ↔
+        ((p.1.mine r - if r = a then (tempExcess p.2).toNat else 0) + hf r <
+          (p.1.g.held r - if r = a then (tempExcess p.2).toNat else 0) ∨
+        ∃ o, p.1.g.V.heap r = some o ∧ o.1.rc = 0) := fun r => by
+      refine or_congr ?_ Iff.rfl
+      have := hsplit (hf r + 1) r
+      constructor <;> intro h <;> omega
+    exact ⟨fun h => h.congr_stale hst fun r hr => (hroots r).mp hr,
+      fun h => h.congr_stale (fun y x => (hst y x).symm) fun r hr => (hroots r).mpr hr⟩
 
 end LeanObjectModel
