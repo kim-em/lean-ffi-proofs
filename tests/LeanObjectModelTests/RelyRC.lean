@@ -24,6 +24,10 @@ namespace LeanObjectModelTests.RelyRC
 
 open LeanObjectModel LeanObjectModelTests.GlobalInv
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- A box of `7` at `0x40`, with the multi-threaded count `rc`. -/
 def box (rc : Int) : Obj := (⟨rc, 16, 0, 0⟩, .ctor [] (leBytes 8 7))
 
@@ -130,7 +134,7 @@ theorem footOf₀ : H₀.footOf 0x40 = H₀ := by
       | some o => exact absurd (mem_l hH).1 h
     split <;> simp [this]
 
-theorem published : SafelyPublished H₀ 0x40 view := by
+theorem published : SafelyPublished A H₀ 0x40 view := by
   unfold SafelyPublished; rw [footOf₀]
   exact EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
 
@@ -139,7 +143,7 @@ theorem boxed₀ : LeanRepr.boxed H₀ (7 : UInt64) 0x40 :=
 
 /-- The theorem applies: the call reads `7`, and the box stays
 multi-threaded, not exclusive, with its reference. -/
-example : ValueAt view 0x40 (7 : UInt64) ∧ LeanRepr.boxed H₀ (7 : UInt64) 0x40 ∧
+example : ValueAt A view 0x40 (7 : UInt64) ∧ LeanRepr.boxed H₀ (7 : UInt64) 0x40 ∧
     (box (-3)).1.rc < 0 ∧ (box (-3)).1.rc ≠ 1 ∧ (hc 0x40 : Int) ≤ -(box (-3)).1.rc := by
   obtain ⟨hv, hb, hk⟩ := Interleaved.reads_valueAt run boxed₀ published
   exact ⟨hv, hb, hk (by decide) _ _ rfl rfl (by decide) (by decide)⟩

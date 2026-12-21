@@ -29,17 +29,19 @@ Nothing here is trusted: it is a consequence of the rules' shape.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-- A callee's state seen from its caller: the caller's other tokens
 `rest` and raw blocks `rraw` alongside the callee's. -/
 def CallState.lift (rest : Nat → Nat) (rraw : List (Nat × Nat)) (s : CallState) : CallState :=
   ⟨s.view, s.bytes, fun q => rest q + s.held q, s.raw ++ rraw⟩
 
-theorem CallStep.cast {E : RuntimeEnv} {G : Nat → Prop} {s t t' : CallState} (h : CallStep E G s t)
+theorem CallStep.cast {E : RuntimeEnv A} {G : Nat → Prop} {s t t' : CallState} (h : CallStep E G s t)
     (e : t = t') : CallStep E G s t' := e ▸ h
 
 /-- Every operation of the callee is one of the caller's, with more
 globals readable. -/
-theorem CallStep.lift {E : RuntimeEnv} {G G' : Nat → Prop} (hG : ∀ q, G q → G' q) {s s' : CallState}
+theorem CallStep.lift {E : RuntimeEnv A} {G G' : Nat → Prop} (hG : ∀ q, G q → G' q) {s s' : CallState}
     (h : CallStep E G s s') (rest : Nat → Nat) (rraw : List (Nat × Nat)) :
     CallStep E G' (s.lift rest rraw) (s'.lift rest rraw) := by
   cases h with
@@ -74,7 +76,7 @@ theorem CallStep.lift {E : RuntimeEnv} {G G' : Nat → Prop} (hG : ∀ q, G q �
     simp only [CallState.lift, List.erase_append_left _ hb]
 
 /-- A callee's legal run is a legal run of its caller. -/
-theorem LegalRun.lift {E : RuntimeEnv} {G G' : Nat → Prop} (hG : ∀ q, G q → G' q)
+theorem LegalRun.lift {E : RuntimeEnv A} {G G' : Nat → Prop} (hG : ∀ q, G q → G' q)
     {s s' : CallState} {tr : List CallState} (h : LegalRun E G s tr s') (rest : Nat → Nat)
     (rraw : List (Nat × Nat)) :
     LegalRun E G' (s.lift rest rraw) (tr.map (CallState.lift rest rraw)) (s'.lift rest rraw) := by
@@ -96,7 +98,7 @@ that returns `r` under the rules; its run, from the caller's state, is
 a legal run of the caller to the returned state, the arguments'
 references spent and the result's held, through the callee's observed
 states lifted (`CallState.lift`). -/
-theorem CallPost.nest {E : RuntimeEnv} {G G' : Nat → Prop} {P : CallPolicy} (hG : ∀ q, G q → G' q)
+theorem CallPost.nest {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy} (hG : ∀ q, G q → G' q)
     {s : CallState} {args : List Nat} {obs : CallObs} {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (hle : ∀ q, argRefs args q ≤ s.held q)
     (h : CallPost E G P args s.view s.bytes obs (.ok (r, V', rd'))) :
@@ -113,7 +115,7 @@ theorem CallPost.nest {E : RuntimeEnv} {G G' : Nat → Prop} {P : CallPolicy} (h
 /-- An abort of a nested call ends a legal prefix of the caller: the
 callee's observed states lifted, ending at the lift of the state its
 run reached. -/
-theorem CallPost.nest_abort {E : RuntimeEnv} {G G' : Nat → Prop} {P : CallPolicy}
+theorem CallPost.nest_abort {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
     (hG : ∀ q, G q → G' q) {s : CallState} {args : List Nat} {obs : CallObs}
     (hle : ∀ q, argRefs args q ≤ s.held q) (h : CallPost E G P args s.view s.bytes obs .abort) :
     ∃ t, LegalRun E G (CallState.entry args s.view s.bytes) obs.states t ∧

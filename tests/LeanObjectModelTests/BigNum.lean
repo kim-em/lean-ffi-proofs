@@ -15,6 +15,10 @@ namespace LeanObjectModelTests
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- A heap holding one big number object at 0x40: a `ByteArray` with
 the bytes `bs`, at capacity `bs.length + 1` as `Big.zeros` leaves it. -/
 def bigHeap (bs : List UInt8) : LeanHeap := LeanHeap.ofList [(0x40, bigObj 1 (bs.length + 1) bs)]
@@ -54,18 +58,18 @@ def bigReader : ByteReader := fun x =>
     (Obj.encode (bigObj 1 17 (bigNatBytes (2 ^ 64))))[x - 0x40]?
   else none
 
-#guard decide (ObjAt bigReader 0x40 (bigObj 1 17 (bigNatBytes (2 ^ 64))))
+#guard decide (ObjAt A bigReader 0x40 (bigObj 1 17 (bigNatBytes (2 ^ 64))))
 -- `m_size` and the bytes are read
-#guard !decide (ObjAt bigReader 0x40 (bigObj 1 17 (bigNatBytes (2 ^ 64 + 1))))
-#guard !decide (ObjAt bigReader 0x40 (bigObj 1 17 (bigIntBytes (-(2 ^ 64)))))
+#guard !decide (ObjAt A bigReader 0x40 (bigObj 1 17 (bigNatBytes (2 ^ 64 + 1))))
+#guard !decide (ObjAt A bigReader 0x40 (bigObj 1 17 (bigIntBytes (-(2 ^ 64)))))
 
 /-- `add2(n) = lean_nat_add(n, lean_box(2))` is correct for every `Nat`,
 small or big: its result represents `n + 2`, the view stays consistent,
 the call produces only its result, and no object of the caller changes. -/
-theorem add2_correct {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a n r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (ha : LeanRepr.boxed V.heap n a)
+theorem add2_correct {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a n r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (ha : LeanRepr.boxed V.heap n a)
     (h : NatAdd E a (box 2) V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ LeanRepr.boxed V'.heap (n + 2) r ∧ ∀ c o, V.heap c = some o → V'.heap c = some o := by
+    V'.WF A rd' ∧ LeanRepr.boxed V'.heap (n + 2) r ∧ ∀ c o, V.heap c = some o → V'.heap c = some o := by
   obtain ⟨h1, h2, -, h4⟩ := natAdd_correct hV hS ha ((IsNat.small (by decide)).mpr rfl) h
   exact ⟨h1, h2, h4⟩
 
@@ -171,8 +175,8 @@ theorem decodeDecimalLit_drop (rd : ByteReader) :
     exact ⟨litObj 2, rfl, rfl, hw, hb⟩⟩
 
 /-- `lean_nat_mul` on two big values is correct. -/
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a1 a2 n1 n2 r : Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a1 a2 n1 n2 r : Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (h1 : IsNat V.heap a1 n1)
     (h2 : IsNat V.heap a2 n2) (h : NatMul E a1 a2 V rd (.ok (r, V', rd'))) :
     IsNat V'.heap r (n1 * n2) :=
   (natMul_correct hV hS h1 h2 h).2.1

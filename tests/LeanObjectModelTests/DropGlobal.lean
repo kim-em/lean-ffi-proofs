@@ -26,6 +26,10 @@ namespace LeanObjectModelTests.DropGlobal
 
 open LeanObjectModel LeanObjectModelTests.GlobalInv
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- A box of `7`, with the count `rc`. -/
 def box (rc : Int) : Obj := (⟨rc, 16, 0, 0⟩, .ctor [] (leBytes 8 7))
 
@@ -122,13 +126,13 @@ theorem not_exhausts : ¬ DropExhausts V.heap 0x400 0x300 := fun h => by
   have := exhausts_eq h; omega
 
 /-- The objects of `l` are aligned and pairwise disjoint. -/
-theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
+theorem layout : ∀ p ∈ l, ObjAddrOK A p.1 p.2.extent ∧
     ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
   decide
 
 /-- The drop is in the domain over the global invariant, from bytes
 encoding the heap. -/
-theorem pre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x400 V rd := by
+theorem pre {rd : ByteReader} (hV : V.WF A rd) : DropPreGlobal A (heldOf hl) own L [] 0x400 V rd := by
   refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, hV.dropCountWords rfl,
     hV.dropFrees fun c hc o ho => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
@@ -141,11 +145,11 @@ theorem pre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [
     exact ⟨⟨24, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [P]⟩
 
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
-theorem wf : ∃ rd, V.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_⟩
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_, hW⟩
   have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
@@ -250,12 +254,12 @@ transfer still in its ledger; `P` was held only through the dropped
 reference, and its global count after the drop is zero; and the box,
 which the thread still holds, is read as `7` from the bytes after the
 drop, which wrote its count. -/
-example : ∃ rd, V.WF rd ∧ DecRef 0x400 V rd (.ok (V', rd' rd)) ∧
+example : ∃ rd, V.WF A rd ∧ DecRef 0x400 V rd (.ok (V', rd' rd)) ∧
     (∃ L₂, GlobalInv V' (fun c => heldOf hl c - single 0x400 c) (L ++ L₂) []) ∧
     heldOf hl 0x400 = single 0x400 0x400 ∧
     (∀ S', Support V'.heap S' → ∃ L₂, (edgesFrom V'.heap S' 0x400 : Int) +
       (heldOf hl 0x400 - single 0x400 0x400 : Nat) + ledgerAt (L ++ L₂) 0x400 = 0) ∧
-    ValueAt (rd' rd) 0x40 (7 : UInt64) ∧ LeanRepr.boxed V'.heap (7 : UInt64) 0x40 := by
+    ValueAt A (rd' rd) 0x40 (7 : UInt64) ∧ LeanRepr.boxed V'.heap (7 : UInt64) 0x40 := by
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨L₂, -, hG, -, hfr⟩ := (pre hV).decRef (drop rd)
   obtain ⟨h1, -, h3⟩ := hfr 0x400 (by simp [heap_P]) rfl
@@ -283,14 +287,14 @@ flight. -/
 def V₀ : AllocView := ⟨.ofList [(0x400, P₀), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩
 
 /-- Some bytes encode it, and its blocks are its objects'. -/
-theorem wf₀ : ∃ rd, V₀.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := [(0x400, P₀), (0x40, box 2)]) (by decide)).mpr
-    (by decide)
-  refine ⟨rd, h, List.nodup_nil, by simp [V₀], by decide, fun b hb => ?_⟩
+theorem wf₀ : ∃ rd, V₀.WF A rd := by
+  obtain ⟨rd, h, hW⟩ :=
+    HeapListOK.encodes_within (A := A) (l := [(0x400, P₀), (0x40, box 2)]) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₀], by decide, fun b hb => ?_, hW⟩
   have key : ∀ b ∈ V₀.blocks,
       ((LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] b.1).any fun o => decide (o.extent ≤ b.2)) ∧
       (∀ p ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ b.1 →
-        b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+        b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
     decide
   obtain ⟨k1, k2, k3⟩ := key b hb
   unfold AllocView.BlockOK
@@ -345,7 +349,7 @@ theorem rdF_eq {rd : ByteReader} {x : Nat}
 
 /-- The restricted bytes encode no consistent view: the source array's
 header is not in them. -/
-theorem rdF_not_wf (rd : ByteReader) : ¬ V.WF (rdF rd) := fun h => by
+theorem rdF_not_wf (rd : ByteReader) : ¬ V.WF A (rdF rd) := fun h => by
   have k := (h.1.objAt (show V.heap 0x100 = some (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])
     from rfl)).2.2.1 0 (by simp [hdrBytes, rcBytes, leBytes])
   simp only [rdF] at k
@@ -354,8 +358,8 @@ theorem rdF_not_wf (rd : ByteReader) : ¬ V.WF (rdF rd) := fun h => by
   · cases k
 
 /-- The drop is in its domain from the restricted bytes. -/
-theorem preF {rd : ByteReader} (hV : V.WF rd) :
-    DropPreGlobal (heldOf hl) own L [] 0x400 V (rdF rd) := by
+theorem preF {rd : ByteReader} (hV : V.WF A rd) :
+    DropPreGlobal A (heldOf hl) own L [] 0x400 V (rdF rd) := by
   have hp := pre hV
   refine ⟨hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1, fun c hc => ?_, fun c hc o ho => ?_⟩
   · have hc' : c = 0x400 ∨ c = 0x40 ∨ c = 0x300 := by
@@ -380,15 +384,15 @@ def Ht : LeanHeap := .ofList [(0x40, box 5)]
 
 /-- The box is read after the drop, through the thread's heap, from bytes
 that encode no consistent view. -/
-example : ∃ rd, ¬ V.WF rd ∧ DropPreGlobal (heldOf hl) own L [] 0x400 V rd ∧
-    EncodesView Ht (· = 0x40) rd ∧ ∃ rd'', DecRef 0x400 V rd (.ok (V', rd'')) ∧
-    EncodesView Ht (· = 0x40) rd'' ∧ ValueAt rd'' 0x40 (7 : UInt64) ∧
+example : ∃ rd, ¬ V.WF A rd ∧ DropPreGlobal A (heldOf hl) own L [] 0x400 V rd ∧
+    EncodesView A Ht (· = 0x40) rd ∧ ∃ rd'', DecRef 0x400 V rd (.ok (V', rd'')) ∧
+    EncodesView A Ht (· = 0x40) rd'' ∧ ValueAt A rd'' 0x40 (7 : UInt64) ∧
     LeanRepr.boxed V'.heap (7 : UInt64) 0x40 := by
   obtain ⟨rd, hV⟩ := wf
   have hF := preF hV
   have hHt : Ht 0x40 = some (box 5) := rfl
-  have hEt : EncodesView Ht (· = 0x40) (rdF rd) := by
-    obtain ⟨rdt, hEt⟩ := (encodes_ofList_exists (l := [(0x40, box 5)]) (by decide)).mpr (by decide)
+  have hEt : EncodesView A Ht (· = 0x40) (rdF rd) := by
+    obtain ⟨rdt, hEt⟩ := (encodes_ofList_exists (A := A) (l := [(0x40, box 5)]) (by decide)).mpr (by decide)
     refine hEt.toView_of_footAt fun c oc _ hc => ?_
     have hm := mem_of_lookup hc
     simp only [List.mem_singleton, Prod.mk.injEq] at hm

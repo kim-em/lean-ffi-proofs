@@ -34,4 +34,4 @@ import LeanObjectModelTests.CallRules
 import LeanObjectModelTests.ArrayGlobal
 import LeanObjectModelTests.OwnershipGlobal
 import LeanObjectModelTests.CallCheck
-import LeanObjectModelTests.Untagged
+import LeanObjectModelTests.AddressProfile

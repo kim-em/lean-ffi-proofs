@@ -35,6 +35,10 @@ namespace LeanObjectModelIOTests
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 @[export lom_io_base_usize] def baseUSize (x : USize) : BaseIO USize := pure (x + 1)
 @[export lom_io_base_u64] def baseU64 (x : UInt64) : BaseIO UInt64 := pure (x * 3)
 @[export lom_io_base_bool] def baseBool (x : Nat) : BaseIO Bool := pure (x == 3)
@@ -191,10 +195,10 @@ example : ¬ BaseIOResult H (9 : UInt64) (.obj 0x140) := by decide
 example : BaseIOResult H (9 : UInt64) (.u64 9) := by decide
 
 /-- Non-vacuity: the heap is encoded by some reader. -/
-theorem heap_encoded : ∃ rd, Encodes H rd := (encodes_ofList_exists (by decide)).mpr (by decide)
+theorem heap_encoded : ∃ rd, Encodes A H rd := (encodes_ofList_exists (A := A) (by decide)).mpr (by decide)
 
 theorem nonvacuous :
-    (∃ rd, Encodes H rd) ∧ EIOResult H (.ok 5 : Except String Nat) (.obj 0x40) ∧
+    (∃ rd, Encodes A H rd) ∧ EIOResult H (.ok 5 : Except String Nat) (.obj 0x40) ∧
       EIOResult H (.error "e" : Except String Nat) (.obj 0x80) ∧
       IOResultOk H (9 : UInt64) (.obj 0x140) :=
   ⟨heap_encoded, by decide, by decide, by decide⟩

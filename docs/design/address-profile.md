@@ -1,12 +1,21 @@
 # Design: address profiles (canonical byte coordinates)
 
-Status: proposal, for review by the two adapter sessions (lean-c-ffi-proofs
-and asm_extern) before implementation. It replaces PR #70's numeric
-premise (`untaggedBound`, `ByteReader.Untagged`, ...), following the
-review in which Kim's delegate adopted Codex's ideal design. Step 1 (this
-note, plus the `MiMalloc E 0` fix below) lands on #70's branch. Step 2,
-the implementation, comes after the downstream feedback and after #64,
-#66, #68 and #71 merge, since they touch the same files.
+Status: step 2 implemented on #70's branch, after the downstream
+feedback (both adapters: `Within` as a support restriction,
+`x86_64_4level`, LAM out of scope, and neither a `Compat` module nor a
+default argument, so the library is explicit in `A` everywhere and
+*Migration* item 2 below is dropped). Implemented: the profile, the
+signature changes of the table below but the `CallState.resv` rows,
+`RangeOK` through every grant and standalone span, `WF A` kept by every
+contract and call step, #68's `userMax` replaced by the profile's `top`
+(`oomMax A`, `CallStep.alloc`, `AllocView.Room A`), and the tests listed
+at the end. Not yet: the free-only reservation in the call rules
+(`CallState.resv`, the `reserve` and `freeReserved` steps, and their
+`CallInv` and `CallPost` clauses), `CodeSpec.Legal` under the adapter's
+`E` with the `Apply*` contracts taking the callee's legality (the code
+specs are legal under the profile's geometric room, `RuntimeEnv.anyRoom
+A`), and the abort-side request tie, which #68's allocation events
+(`CallObs.requests`) and allocator premise (`AllocServes`) now cover.
 
 ## The problem, in one paragraph
 

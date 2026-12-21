@@ -91,6 +91,8 @@ path, a step that is no `RCEnvStep`; that is outside the claim.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## What the ledger says about a count -/
 
 /-- The `stale` entries about `a`. -/
@@ -367,8 +369,8 @@ happens-before edges give. Under a weak memory model this needs a happens-before
 object's initialisation, and from each ownership handoff, to the call: it
 is a premise here, to be discharged with the C memory model (the module
 docstring). -/
-def SafelyPublished (H : LeanHeap) (p : Nat) (rd : ByteReader) : Prop :=
-  EncodesView (H.footOf p) (· = p) rd
+def SafelyPublished (A : AddrProfile) (H : LeanHeap) (p : Nat) (rd : ByteReader) : Prop :=
+  EncodesView A (H.footOf p) (· = p) rd
 
 theorem LeanHeap.footOf_sameShape {H : LeanHeap} {p a : Nat} (h : Footprint H p a) :
     SameShape H (H.footOf p) a := by
@@ -387,8 +389,8 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
     [LeanRepr.Local α] {hc : Nat → Nat} {H H' : LeanHeap} {x : α} {p : Nat} {rd' : ByteReader}
     (hown : ∀ H₁ H₂, own H₁ H₂ → Rely (Footprint H p) hc H₁ H₂)
     (hrun : Interleaved own (EnvRC (Footprint H p) hc) H H')
-    (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished H' p rd') :
-    ValueAt rd' p x ∧ LeanRepr.boxed H' x p ∧
+    (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished A H' p rd') :
+    ValueAt A rd' p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
         (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) := by
   have hr := hrun.rely hown fun _ _ he => he.rely
@@ -404,8 +406,8 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
 theorem Interleaved.reads_valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] {hc : Nat → Nat}
     {H H' : LeanHeap} {x : α} {p : Nat} {rd' : ByteReader}
     (hrun : Interleaved (fun H₁ H₂ => H₂ = H₁) (EnvRC (Footprint H p) hc) H H')
-    (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished H' p rd') :
-    ValueAt rd' p x ∧ LeanRepr.boxed H' x p ∧
+    (hx : LeanRepr.boxed H x p) (hpub : SafelyPublished A H' p rd') :
+    ValueAt A rd' p x ∧ LeanRepr.boxed H' x p ∧
       (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
         (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) :=
   hrun.valueAt_rc (fun H₁ H₂ (e : H₂ = H₁) => by subst e; exact Rely.refl _ _) hx hpub

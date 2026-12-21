@@ -433,9 +433,9 @@ and its exit are on main.
       premise where the bound is 0; a binding's return promise asks
       for room at every callee entry its precondition reaches
       (`RoomAfter`: `apply1_returns_on` through the release,
-      `apply_over2_first_returns` through `OverCall`); `userMax` is
-      the placeholder for #70's address-profile top, bounding granted
-      ranges, room and the largest resource failure (`oomMax`);
+      `apply_over2_first_returns` through `OverCall`); the address
+      profile's `top` (#70) bounds granted ranges, room and the largest
+      resource failure (`oomMax A`);
       regressions for relocated captures, exclusive and
       shared copy paths, a size rejection before any allocation, two
       blocks live together, a persistent closure left in the only gap
@@ -876,31 +876,39 @@ and its exit are on main.
   not, and `DropLedgerOK` and
   `StaleOnly`, like `commitDec_final`'s hypotheses, are premises on the
   other threads, not derived from a per-thread account of the ledger.
-- The untagged-address premise (`docs/TRUST.md`,
-  `LeanObjectModel/Untagged.lean`): the adapters' readers hold bytes
-  only at untagged addresses below `2 ^ 48`, each naming its own memory
-  byte, and the state's objects and blocks and the storage `Fresh`
-  grants lie below the bound. An audit against hardware aliasing found
-  that addresses are compared as naturals and `ObjAddrOK` bounds
-  objects only by `2 ^ 64`, so a flat, aliasing projection under
-  AArch64's Top Byte Ignore or x86-64's LAM made the frame claims false
-  (the counterexample `inc_rejects_tbi`,
-  `tests/LeanObjectModelTests/Untagged.lean`). Wraparound: `ObjAddrOK`
-  keeps objects and allocator blocks within `2 ^ 64`, but the
-  big-number contracts' scratch storage is bounded only by `Fresh`,
-  which the premise bounds. Non-canonical addresses: the adapter's
-  obligation, not stated over the model, that readable bytes and every
-  tracked or returned range are real storage at canonical addresses.
-  The premise is stated, its checkable parts defined
-  (`ByteReader.Untagged`, `AllocView.Untagged`, `RuntimeEnv.Untagged`),
-  and the numeric predicates' preservation (not the identity,
-  real-storage or canonicality obligations) proved for allocations
-  under an untagged `Fresh`, count updates, and every `mi_malloc`
-  return, whose zero-size reservation now takes the environment's
-  `RuntimeEnv.Reserve` grant (before, `MiMalloc E 0` could reserve at
-  `2 ^ 48` under an untagged `E`: `miMalloc_zero_not_high`). Open: its
-  preservation by the other contracts (frees, copies, drops, the call
-  rules), and its discharge by either adapter.
+- The address-profile premise (`docs/TRUST.md`,
+  `LeanObjectModel/Address.lean`, `docs/design/address-profile.md`):
+  the model's storage addresses are canonical byte coordinates of the
+  target's profile `A` (`[0, A.top)`; `x86_64_4level`, `x86_64_5level`,
+  `aarch64_va48`, `aarch64_va52`, and `flat`, sound only for an
+  alias-free adapter), each naming one memory byte. An audit against
+  hardware aliasing found that addresses are compared as naturals and
+  `ObjAddrOK` bounded objects only by `2 ^ 64`, so a flat, aliasing
+  projection under AArch64's Top Byte Ignore made the frame claims
+  false (the counterexample `inc_rejects_tbi`, kept as a regression at
+  `flat`, `tests/LeanObjectModelTests/AddressProfile.lean`). The
+  library is explicit in `A` everywhere (no default, no compatibility
+  module): `ObjAddrOK A` (layout plus `AddrProfile.RangeOK`), `ObjAt`,
+  `Encodes`, `EncodesView`, `ValueAt` (`p ⇝[A; view] x`), `AllocView.WF A`
+  (which adds `ByteReader.Within A` of the state's reader),
+  `RuntimeEnv A` (`fresh_ok`, `reserve_ok`: every grant within the
+  profile, so allocations, zero-size reservations and big-number
+  scratch storage are), `AllocView.Reserved E` (`E.Reserve`), `CStrAt A`,
+  and in the call rules `oomMax A`, `CallEnd.Permitted A`,
+  `RuntimeEnv.anyRoom A`, `AllocView.Room A`, `CodeSpec.Legal A`,
+  `CodeSpec.Progress A`, `IsFun A`, `CallableOn A` (replacing #68's
+  `userMax`). Every contract keeps `WF A` (the `AllocView.WF.*`
+  theorems, generic over `A`), and `CallStep.inv` keeps it at every
+  state of a call. Wraparound: no range within a profile wraps
+  (`top ≤ 2 ^ 64`). Non-canonical addresses and LAM: the adapter's
+  deployment premises, not stated over the model. Both adapters use
+  `x86_64_4level`; the fixtures run at it. Open (step 2 of
+  `docs/design/address-profile.md` left for follow-ups): a free-only
+  reservation in the call rules (`CallState.resv`, `reserve` and
+  `freeReserved` steps, `CallInv`'s and `CallPost`'s clauses for it);
+  `CodeSpec.Legal` under the adapter's environment rather than the
+  profile's geometric room, and the `Apply*` contracts taking the
+  callee's legality; and `AllocView.retire`'s ownership premise.
 
 ## Waiting on
 

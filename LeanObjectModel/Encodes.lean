@@ -5,18 +5,19 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.Heap
+public import LeanObjectModel.Address
 
 /-!
 # `Encodes`: the heap model in bytes
 
-`Encodes H rd` says that the byte reader `rd` holds the objects of `H`
-as the runtime lays them out (`lean.h`, on the 64-bit little-endian
+`Encodes A H rd` says that the byte reader `rd` holds the objects of `H`,
+at coordinates of the address profile `A`, as the runtime lays them out (`lean.h`, on the 64-bit little-endian
 target). It is stated over an abstract reader `rd : Nat → Option UInt8`,
 so one definition serves the C memory (`DecodesC`, in kim-em/lean-c-ffi-proofs) and Kraken's
 memory (`asm_extern`).
 
 Each object is at a nonzero, 8-aligned address with its extent inside
-the address space (`ObjAt`), distinct objects do not overlap, and every
+the profile (`ObjAt`, `ObjAddrOK`), distinct objects do not overlap, and every
 reference in a body is to an object of `H`.
 -/
 
@@ -26,6 +27,28 @@ namespace LeanObjectModel
 
 /-- A byte reader: the byte at each address, where one is readable. -/
 abbrev ByteReader := Nat → Option UInt8
+
+/-- A reader holds bytes only at the profile's coordinates (a support
+restriction, carried by `AllocView.WF`). -/
+def ByteReader.Within (A : AddrProfile) (rd : ByteReader) : Prop :=
+  ∀ x b, rd x = some b → x < A.top
+
+/-- A reader that changes only below the profile's top stays within it. -/
+theorem ByteReader.Within.of_eq_above {A : AddrProfile} {rd rd' : ByteReader} (hu : rd.Within A)
+    (h : ∀ x, A.top ≤ x → rd' x = rd x) : rd'.Within A := by
+  intro x b hx
+  by_cases hlt : x < A.top
+  · exact hlt
+  · exact hu x b (by rw [← h x (by omega)]; exact hx)
+
+/-- A write inside the profile keeps a reader within it. -/
+theorem ByteReader.Within.of_agree {A : AddrProfile} {rd rd' : ByteReader} {p n : Nat}
+    (hu : rd.Within A) (hw : ∀ x, (x < p ∨ p + n ≤ x) → rd' x = rd x) (hn : p + n ≤ A.top) :
+    rd'.Within A := by
+  intro x b hx
+  by_cases hin : p ≤ x ∧ x < p + n
+  · omega
+  · exact hu x b (by rw [← hw x (by omega)]; exact hx)
 
 /-- `rd` holds the bytes `bs` from `a`. -/
 def BytesAt (rd : ByteReader) (a : Nat) (bs : List UInt8) : Prop :=
@@ -117,19 +140,26 @@ instance (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (BodyAt rd a o) := by
   | sealed k _ _ => cases k <;> (unfold BodyAt; infer_instance)
   | _ => unfold BodyAt; infer_instance
 
-/-- An address an object of extent `n` can have: nonzero, 8-aligned
-(`LEAN_OBJECT_SIZE_DELTA`), and with the object inside the address
-space. -/
-def ObjAddrOK (a : Nat) (n : Nat) : Prop := a ≠ 0 ∧ a % 8 = 0 ∧ a + n ≤ addrSpace
+/-- An address an object of extent `n` can have in the profile `A`:
+nonzero, 8-aligned (`LEAN_OBJECT_SIZE_DELTA`), and with the object's
+whole range in the profile (`A.RangeOK a n`, stated unfolded). -/
+def ObjAddrOK (A : AddrProfile) (a : Nat) (n : Nat) : Prop := a ≠ 0 ∧ a % 8 = 0 ∧ a + n ≤ A.top
 
-instance (a : Nat) (n : Nat) : Decidable (ObjAddrOK a n) :=
+instance (A : AddrProfile) (a : Nat) (n : Nat) : Decidable (ObjAddrOK A a n) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
-/-- `rd` holds the object `o` at `a`. -/
-def ObjAt (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
-  ObjAddrOK a o.extent ∧ o.WF ∧ BytesAt rd a (hdrBytes o.1) ∧ BodyAt rd a o
+theorem ObjAddrOK.rangeOK {A : AddrProfile} {a n : Nat} (h : ObjAddrOK A a n) : A.RangeOK a n := h.2.2
 
-instance (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (ObjAt rd a o) :=
+/-- Within the address space, so no wrap. -/
+theorem ObjAddrOK.le_addrSpace {A : AddrProfile} {a n : Nat} (h : ObjAddrOK A a n) :
+    a + n ≤ addrSpace :=
+  Nat.le_trans h.2.2 A.top_le
+
+/-- `rd` holds the object `o` at `a`, in the profile `A`. -/
+def ObjAt (A : AddrProfile) (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
+  ObjAddrOK A a o.extent ∧ o.WF ∧ BytesAt rd a (hdrBytes o.1) ∧ BodyAt rd a o
+
+instance (A : AddrProfile) (rd : ByteReader) (a : Nat) (o : Obj) : Decidable (ObjAt A rd a o) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
 /-- Every reference in a body of `H` is to an object of `H`. -/
@@ -141,17 +171,17 @@ def LeanHeap.Disjoint (H : LeanHeap) : Prop :=
   ∀ a b oa ob, H a = some oa → H b = some ob → a ≠ b →
     a + oa.extent ≤ b ∨ b + ob.extent ≤ a
 
-/-- The byte reader `rd` holds the heap `H`. -/
-def Encodes (H : LeanHeap) (rd : ByteReader) : Prop :=
-  (∀ a o, H a = some o → ObjAt rd a o) ∧ H.Closed ∧ H.Disjoint
+/-- The byte reader `rd` holds the heap `H`, in the profile `A`. -/
+def Encodes (A : AddrProfile) (H : LeanHeap) (rd : ByteReader) : Prop :=
+  (∀ a o, H a = some o → ObjAt A rd a o) ∧ H.Closed ∧ H.Disjoint
 
 /-- The empty heap is encoded by every reader: a scalar call needs no
 heap. -/
-theorem encodes_empty (rd : ByteReader) : Encodes .empty rd := by
+theorem encodes_empty (A : AddrProfile) (rd : ByteReader) : Encodes A .empty rd := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [LeanHeap.Closed, LeanHeap.Disjoint, LeanHeap.empty]
 
-theorem Encodes.objAt {H : LeanHeap} {rd : ByteReader} (hE : Encodes H rd) {a : Nat} {o : Obj}
-    (h : H a = some o) : ObjAt rd a o := hE.1 a o h
+theorem Encodes.objAt {A : AddrProfile} {H : LeanHeap} {rd : ByteReader} (hE : Encodes A H rd)
+    {a : Nat} {o : Obj} (h : H a = some o) : ObjAt A rd a o := hE.1 a o h
 
 theorem BytesAt.append {rd : ByteReader} {a : Nat} {xs ys : List UInt8} :
     BytesAt rd a (xs ++ ys) ↔ BytesAt rd a xs ∧ BytesAt rd (a + xs.length) ys := by
@@ -199,16 +229,17 @@ theorem lookup_eq_some_iff {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) 
       simp [hab]
 
 /-- `Encodes` of a finite heap, as checks over its list. -/
-def EncodesList (l : List (Nat × Obj)) (rd : ByteReader) : Prop :=
-  (∀ p ∈ l, ObjAt rd p.1 p.2) ∧
+def EncodesList (A : AddrProfile) (l : List (Nat × Obj)) (rd : ByteReader) : Prop :=
+  (∀ p ∈ l, ObjAt A rd p.1 p.2) ∧
   (∀ p ∈ l, ∀ r ∈ p.2.2.refs, (l.lookup r).isSome) ∧
   (∀ p ∈ l, ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1)
 
-instance (l : List (Nat × Obj)) (rd : ByteReader) : Decidable (EncodesList l rd) :=
+instance (A : AddrProfile) (l : List (Nat × Obj)) (rd : ByteReader) :
+    Decidable (EncodesList A l rd) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
-theorem encodes_ofList_iff {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup) (rd : ByteReader) :
-    Encodes (.ofList l) rd ↔ EncodesList l rd := by
+theorem encodes_ofList_iff {A : AddrProfile} {l : List (Nat × Obj)} (hnd : (l.map (·.1)).Nodup)
+    (rd : ByteReader) : Encodes A (.ofList l) rd ↔ EncodesList A l rd := by
   have hl := fun a o => lookup_eq_some_iff (l := l) hnd (a := a) (o := o)
   simp only [Encodes, EncodesList, LeanHeap.Closed, LeanHeap.Disjoint, LeanHeap.Live,
     LeanHeap.ofList, hl]

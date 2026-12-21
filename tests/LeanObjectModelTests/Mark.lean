@@ -21,6 +21,10 @@ namespace LeanObjectModelTests.Mark
 
 open LeanObjectModel LeanObjectModelTests.GlobalInv
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- `R` (`0x100`, single-threaded, its one reference held) refers to `C`
 (`0x200`, single-threaded, the one reference from `R`) and to `S`
 (`0x300`, multi-threaded at `-2`: the edge from `R` and another thread's
@@ -47,10 +51,10 @@ theorem quiet (M : List Nat) : MarkQuiet V.heap [] 0x100 M := by
   exact key _ (mem_of_heap ho) b hb
 
 /-- Some bytes encode the heap: the view is consistent. -/
-theorem wf : ∃ rd, V.WF rd := by
-  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
   exact ⟨rd, h, List.nodup_nil, by simp [V, AllocView.ofHeap], by simp [V, AllocView.ofHeap],
-    by simp [V, AllocView.ofHeap]⟩
+    by simp [V, AllocView.ofHeap], hW⟩
 
 /-- `lean_mark_mt` from `R` marks `R` and `C`, and stops at `S`, which is
 shared already. -/
@@ -108,7 +112,7 @@ example : (V.heap.markRc [0x100, 0x200] markMtRc 0x100).map (·.1.rc) = some (-1
 so the counts are exact and `RCSoundMT` holds, and the marked counts are
 multi-threaded counts of exactly their references. -/
 example : ∃ rd V' rd', MarkMt 0x100 V rd (.ok (V', rd')) ∧
-    GlobalInv V' (heldOf hl) [] [] ∧ V'.WF rd' ∧ RCSoundMT V'.heap (heldOf hl) := by
+    GlobalInv V' (heldOf hl) [] [] ∧ V'.WF A rd' ∧ RCSoundMT V'.heap (heldOf hl) := by
   obtain ⟨rd, hV⟩ := wf
   obtain ⟨rd', h⟩ := markMt_ok rd
   have hG := before.markMt hV (fun M _ => quiet M) (fun M hM c hc o ho =>

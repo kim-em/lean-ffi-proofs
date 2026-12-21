@@ -43,6 +43,10 @@ namespace CallCheck
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-! ## States -/
 
 /-- A token count from an association list: the first entry for `q`,
@@ -498,7 +502,7 @@ def CS.step (c : CS) : Act → Option CS
       if 0 < heldFn c.held a ∧ o.1.rc = 1 ∧ o'.1.rc = 1 ∧ o'.extent = o.extent ∧ InPlace o o' ∧
           RCChecks.allocBackedB c.st.view a o' = true ∧ notTaskB o' = true ∧ a ∉ o'.2.refs ∧
           (o'.2.refs.all fun q => decide (o'.2.refs.count q ≤ heldFn c.held q + o.2.refs.count q)) = true ∧
-          bs.length ≤ o.extent ∧ ObjAt (writeBytes c.bytes a bs) a o' ∧
+          bs.length ≤ o.extent ∧ ObjAt A (writeBytes c.bytes a bs) a o' ∧
           zeroPaddedB (writeBytes c.bytes a bs) a o' = true then
         some { c with heap := setL c.heap a o', bytes := writeBytes c.bytes a bs,
                       held := adjHeld c.held (o.2.refs ++ o'.2.refs)
@@ -515,14 +519,14 @@ def CS.step (c : CS) : Act → Option CS
       else none
     | none => none
   | .alloc p n =>
-    if Packable p ∧ p + n ≤ userMax ∧ n ≤ mallocMax ∧ 0 < n ∧ ObjAddrOK p n ∧ apartB c p n = true then
+    if Packable p ∧ p + n ≤ A.top ∧ n ≤ mallocMax ∧ 0 < n ∧ ObjAddrOK A p n ∧ apartB c p n = true then
       some { c with pending := (p, n) :: c.pending, raw := (p, n) :: c.raw }
     else none
   | .init p bs =>
     if c.raw.any fun b => b.1 = p ∧ bs.length ≤ b.2 then some { c with bytes := writeBytes c.bytes p bs }
     else none
   | .publish p o =>
-    if (p, o.extent) ∈ c.raw ∧ ObjAt c.bytes p o ∧ o.1.rc = 1 ∧ AllocHeader o ∧
+    if (p, o.extent) ∈ c.raw ∧ ObjAt A c.bytes p o ∧ o.1.rc = 1 ∧ AllocHeader o ∧
         zeroPaddedB c.bytes p o = true ∧ notTaskB o = true ∧
         (o.2.refs.all fun q => decide (o.2.refs.count q ≤ heldFn c.held q)) = true then
       some { c with
@@ -559,7 +563,7 @@ theorem heldFn_publish (c : CS) (p : Nat) (o : Obj) :
 
 /-- Every accepted step is an operation of the rules. -/
 theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = some c') :
-    CallStep .anyRoom G c.st c'.st := by
+    CallStep (.anyRoom A) G c.st c'.st := by
   cases a with
   | retain a n =>
     simp only [CS.step] at h
@@ -690,7 +694,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
       cases h
       obtain ⟨hpk, hmax, hmal, hpos, hok, hap⟩ := hc
       exact CallStep.alloc (V' := { c.st.view with pending := (p, n) :: c.st.view.pending })
-        (rd' := c.bytes) hpk hmax hmal ⟨hpos, trivial, hok, apart_of_B hap, rfl, fun _ _ => rfl⟩
+        (rd' := c.bytes) hpk hmax hmal ⟨hpos, hok.2.2, hok, apart_of_B hap, rfl, fun _ _ => rfl⟩
     · cases h
   | init p bs =>
     simp only [CS.step] at h
@@ -742,7 +746,7 @@ def lastOr (c : CS) : List CS → CS
   | d :: ds => lastOr d ds
 
 theorem CS.run_sound {G : Nat → Prop} : ∀ {c : CS} {acts : List Act} {cs : List CS},
-    c.run acts = some cs → LegalRun .anyRoom G c.st (cs.map CS.st) (lastOr c cs).st
+    c.run acts = some cs → LegalRun (.anyRoom A) G c.st (cs.map CS.st) (lastOr c cs).st
   | c, [], cs, h => by
     simp only [CS.run, Option.some.injEq] at h; subst h; exact .refl _
   | c, a :: acts, cs, h => by
@@ -791,7 +795,7 @@ theorem callPost_ok_of_check {G : Nat → Prop} {P : CallPolicy} {args : List Na
     {heap : List (Nat × Obj)} {pending blocks : List (Nat × Nat)} {rd : ByteReader} {acts : List Act}
     {cs : List CS} {r : Nat} (hrun : (entryCS args heap pending blocks rd).run acts = some cs)
     (hret : retB (lastOr (entryCS args heap pending blocks rd) cs) r = true) :
-    CallPost .anyRoom G P args ⟨.ofList heap, pending, blocks⟩ rd ⟨cs.map CS.st, none⟩
+    CallPost (.anyRoom A) G P args ⟨.ofList heap, pending, blocks⟩ rd ⟨cs.map CS.st, none⟩
       (.ok (r, (lastOr (entryCS args heap pending blocks rd) cs).st.view,
         (lastOr (entryCS args heap pending blocks rd) cs).st.bytes)) := by
   have hl := CS.run_sound (G := G) hrun
@@ -805,8 +809,8 @@ prefix, and an end the policy permits. -/
 theorem callPost_abort_of_check {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {heap : List (Nat × Obj)} {pending blocks : List (Nat × Nat)} {rd : ByteReader} {acts : List Act}
     {cs : List CS} {why : CallEnd} (hrun : (entryCS args heap pending blocks rd).run acts = some cs)
-    (hwhy : why.Permitted P) :
-    CallPost .anyRoom G P args ⟨.ofList heap, pending, blocks⟩ rd ⟨cs.map CS.st, some why⟩ .abort := by
+    (hwhy : why.Permitted A P) :
+    CallPost (.anyRoom A) G P args ⟨.ofList heap, pending, blocks⟩ rd ⟨cs.map CS.st, some why⟩ .abort := by
   have hl := CS.run_sound (G := G) hrun
   rw [entryCS_st] at hl
   exact ⟨⟨_, hl⟩, why, rfl, hwhy⟩

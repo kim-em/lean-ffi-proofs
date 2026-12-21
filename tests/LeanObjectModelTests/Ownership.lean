@@ -12,6 +12,10 @@ namespace LeanObjectModelTests
 
 open LeanObjectModel
 
+/-- The address profile these tests are stated at: `aarch64_va48`, whose
+top (`2 ^ 48`) is the bound the tests were written against. -/
+private abbrev A : AddrProfile := .aarch64_va48
+
 /-- One object, a constructor with no fields, with count 2. -/
 def h₁ : LeanHeap := LeanHeap.ofList [(16, (⟨2, 0, 0, 0⟩, .ctor [] []))]
 
@@ -122,9 +126,9 @@ allocation trace, which the contracts do not yet carry (PLAN.md,
 *Proof tools*), so it cannot tell this call from one that allocates and
 frees a temporary. -/
 
-theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+theorem inPlaceUpdate {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
     {ext : Nat → Nat} {a k r : Nat} {hdr : ObjHdr} {cap : Nat} {data : List UInt8} {y : ByteArray}
-    (f : List UInt8 → List UInt8) (hV : V.WF rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
+    (f : List UInt8 → List UInt8) (hV : V.WF A rd) (hS : RCSoundMT V.heap ext) (hext : 1 ≤ ext a)
     (ha : V.heap a = some (hdr, .sarray cap data)) (hk : IsByteArray V.heap k y) (hka : k ≠ a)
     (h : SarrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
     ∃ hdr' cap', V'.heap r = some (hdr', .sarray cap' data) ∧
@@ -171,11 +175,11 @@ theorem inPlaceUpdate {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
 /-- After `lean_ensure_exclusive_array`, the result is exclusive and the
 caller's references are sound with the argument's reference replaced by
 the result's: what a following in-place write needs. -/
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat}
-    {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {a r : Nat}
+    {hdr : ObjHdr} {cap : Nat} {elems : List Nat} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (ha : V.heap a = some (hdr, .array cap elems))
     (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ Uniq V'.heap r ∧
+    V'.WF A rd' ∧ Uniq V'.heap r ∧
       RCSoundMT V'.heap (fun x => (if V.heap x = none then 0 else ext x - single a x) + single r x) ∧
       1 ≤ (fun x => (if V.heap x = none then 0 else ext x - single a x) + single r x) r := by
   obtain ⟨hW, hB, ⟨hdr', cap', hr, hrc, -⟩, -⟩ := ArrayEnsureExclusive.facts hV hS hext ha h
@@ -186,8 +190,8 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat →
 
 /-- `lean_string_ensure_exclusive` keeps the string's bytes and length
 in an exclusive result. -/
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {s r : Nat}
-    {hdr : ObjHdr} {cap len : Nat} {data : List UInt8} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat} {s r : Nat}
+    {hdr : ObjHdr} {cap len : Nat} {data : List UInt8} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext s) (hs : V.heap s = some (hdr, .string cap len data))
     (h : StringEnsureExclusive E s V rd (.ok (r, V', rd'))) :
     ∃ hdr' cap', V'.heap r = some (hdr', .string cap' len data) ∧ Uniq V'.heap r := by
@@ -197,8 +201,8 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat →
 /-- The expanding copy, in its domain: the copy has the doubled
 capacity `(cap + 1) * 2`, and a live object outside the argument's reach
 is unchanged, on either path. -/
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
-    {a r k : Nat} {ok : Obj} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a true V)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r k : Nat} {ok : Obj} (hV : V.WF A rd) (hpre : CopyExpandArrayPre ext own a true V)
     (hk : V.heap k = some ok) (hnk : ¬ Reachable V.heap (· = a) k)
     (h : CopyExpandArray E a true V rd (.ok (r, V', rd'))) :
     (∃ hdr cap elems, V.heap a = some (hdr, .array cap elems) ∧
@@ -221,23 +225,23 @@ example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat
 
 /-- An `Array String` representation moves to the expanding copy and to
 `ensure_exclusive`'s result. -/
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
-    {a r : Nat} {expand : Bool} {xs : Array String} (hV : V.WF rd)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r : Nat} {expand : Bool} {xs : Array String} (hV : V.WF A rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hx : IsArray V.heap a xs) :
     IsArray V'.heap r xs :=
   CopyExpandArray.isArray hV hpre h hx
 
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
-    {a r : Nat} {xs : Array (Array Nat)} (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext : Nat → Nat}
+    {a r : Nat} {xs : Array (Array Nat)} (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hext : 1 ≤ ext a) (h : ArrayEnsureExclusive E a V rd (.ok (r, V', rd')))
     (hx : IsArray V.heap a xs) : IsArray V'.heap r xs :=
   ArrayEnsureExclusive.isArray hV hS hext h hx
 
 /-- The copies compose: the result of an expanding copy, at count 1, has
 the block record a second expanding copy's exclusive path needs. -/
-example {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
-    {a r : Nat} {expand : Bool} (hV : V.WF rd) (hpre : CopyExpandArrayPre ext own a expand V)
+example {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {ext own : Nat → Nat}
+    {a r : Nat} {expand : Bool} (hV : V.WF A rd) (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
     ∀ o, V'.heap r = some o → o.1.rc = 1 → (r, o.extent) ∈ V'.blocks := by
   obtain ⟨hdr, cap, elems, -, -, -, hr, -, -, hbl, -⟩ := CopyExpandArray.facts_of_pre hV hpre h
@@ -250,8 +254,8 @@ result, owned by the caller, is in the second copy's domain
 the first argument's drop could, and keeps its block record; nothing
 else of the first argument's storage beyond its own `DropPre`), and the
 representation moves through both. -/
-example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext own : Nat → Nat}
-    {a r r₂ : Nat} {expand expand₂ : Bool} {xs : Array String} (hV : V.WF rd)
+example {E : RuntimeEnv A} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext own : Nat → Nat}
+    {a r r₂ : Nat} {expand expand₂ : Bool} {xs : Array String} (hV : V.WF A rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
     (hsize : ∀ hdr cap elems, V'.heap r = some (hdr, .array cap elems) →

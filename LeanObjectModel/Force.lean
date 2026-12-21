@@ -63,6 +63,8 @@ the same rely and progress premise, for the task manager's workers.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-- `is_unshared` (object.cpp:545-548): a single-threaded count, or one
 overflowed from a single-threaded count (`LEAN_RC_STUCK_ST` and below).
 Multi-threaded, sticky and persistent (0) counts are shared. -/
@@ -85,7 +87,7 @@ closure-less; on a return `r`, the thunk's `m_value` becomes `r` (the
 call's reference to `r` passes to the thunk) and `r` is returned,
 borrowed. The thunk's header is the one the call leaves (its count may
 have changed while the code ran). -/
-def ThunkForce (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd : ByteReader)
+def ThunkForce (S : CodeSpecs) (E : RuntimeEnv A) (t : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧
     ∃ rd₁, WritesOnly rd rd₁ (t + 16) 8 ∧ WordAt rd₁ (t + 16) 0 ∧
@@ -117,7 +119,7 @@ loop and has no end, so `ThunkForce` claims nothing for it; it is a code
 outside the closure-argument premise (PLAN.md: a closure's application
 forces no unforced thunk), and a consumer relying on termination needs
 that premise. -/
-def ThunkForcePre (S : CodeSpecs) (E : RuntimeEnv) (ext own : Nat → Nat) (t : Nat) (V : AllocView)
+def ThunkForcePre (S : CodeSpecs) (E : RuntimeEnv A) (ext own : Nat → Nat) (t : Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
   ∃ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ Unshared hdr.rc ∧
     (∀ hc fn ar fixed, V.heap c = some (hc, .closure fn ar fixed) → 0 ≤ hc.rc) ∧
@@ -131,20 +133,20 @@ def ThunkForcePre (S : CodeSpecs) (E : RuntimeEnv) (ext own : Nat → Nat) (t : 
 
 /-- `lean_thunk_get(t)` (lean.h:1744-1748): the value of a forced thunk,
 or the forcing of an unforced one. -/
-def ThunkGetAny (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd : ByteReader)
+def ThunkGetAny (S : CodeSpecs) (E : RuntimeEnv A) (t : Nat) (V : AllocView) (rd : ByteReader)
     (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
   ∃ hdr size v c, V.heap t = some (hdr, .sealed .thunk size [v, c]) ∧
     if v = 0 then ThunkForce S E t V rd out else ThunkGet t V rd out
 
 /-- `lean_thunk_get`'s domain: a forced thunk, or one in `ThunkForce`'s. -/
-def ThunkGetAnyPre (S : CodeSpecs) (E : RuntimeEnv) (ext own : Nat → Nat) (t : Nat)
+def ThunkGetAnyPre (S : CodeSpecs) (E : RuntimeEnv A) (ext own : Nat → Nat) (t : Nat)
     (V : AllocView) (rd : ByteReader) : Prop :=
   ThunkGetPre t V ∨ ThunkForcePre S E ext own t V rd
 
 /-- `lean_thunk_get_own(t)` (lean.h:1751-1755, `Thunk.get`):
 `lean_thunk_get`, then `lean_inc` of the result, which is returned
 owned. -/
-def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd : ByteReader) :
+def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv A) (t : Nat) (V : AllocView) (rd : ByteReader) :
     Outcome (Nat × AllocView × ByteReader) → Prop
   | .abort => ThunkGetAny S E t V rd .abort
   | .ok (r, V', rd') => ∃ V₁ rd₁, ThunkGetAny S E t V rd (.ok (r, V₁, rd₁)) ∧
@@ -155,10 +157,10 @@ def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd :
 representation, shape-local like `IsFun`: nothing here constrains a
 count, the thunk's or its closure's. `ThunkForcePre` is what excludes a
 shared thunk, and a multi-threaded closure, from the forcing domain. -/
-def IsUnforcedThunk {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
+def IsUnforcedThunk (A : AddrProfile) {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
-    hdr.tag = Layout.tagThunk ∧ IsFun S H c g
+    hdr.tag = Layout.tagThunk ∧ IsFun A S H c g
 
 /-! ## Waiting on a completed task -/
 
@@ -209,8 +211,8 @@ avoids the thunk (as it does unless the value reaches the thunk
 itself), it still represents `g ()` once stored, and the thunk is
 forced to it. -/
 theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : CodeSpecs}
-    {E : RuntimeEnv} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {t r : Nat}
-    {g : Unit → α} (ht : IsUnforcedThunk S V.heap t g) (hpre : ThunkForcePre S E ext own t V rd)
+    {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {t r : Nat}
+    {g : Unit → α} (ht : IsUnforcedThunk A S V.heap t g) (hpre : ThunkForcePre S E ext own t V rd)
     (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
     ∃ (V₂ : AllocView) (hdr₂ : ObjHdr) (size : Nat), V' = V₂.setThunk t hdr₂ size r 0 ∧
       V₂.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧ LeanRepr.boxed V₂.heap (g ()) r ∧
@@ -228,7 +230,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
     obtain ⟨-, hdrc, fn, fixed, spec, Cap, hc, -⟩ := hf
     rw [hth] at hc; cases hc
   have hc0 := AllocView.setThunk_heap_ne V hdr size 0 0 hct
-  have hf' : IsFun S (V.setThunk t hdr size 0 0).heap c g :=
+  have hf' : IsFun A S (V.setThunk t hdr size 0 0).heap c g :=
     IsFun.frame (fun a ha => by
       have hat : a ≠ t := hpre' a (Reachable.mono_roots (fun x hx => hx.1) ha)
       simp [SameShape, AllocView.setThunk_heap_ne V hdr size 0 0 hat]) hf
@@ -250,9 +252,9 @@ value is stored (`V` itself for a forced thunk); and, when the value's
 footprint avoids the thunk, after it too, with the thunk forced to
 `g ()`. -/
 theorem thunkGetAny_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : CodeSpecs}
-    {E : RuntimeEnv} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {t r : Nat}
+    {E : RuntimeEnv A} {ext own : Nat → Nat} {V V' : AllocView} {rd rd' : ByteReader} {t r : Nat}
     {g : Unit → α}
-    (ht : IsForcedThunk V.heap t (g ()) ∨ (IsUnforcedThunk S V.heap t g ∧ ThunkForcePre S E ext own t V rd))
+    (ht : IsForcedThunk V.heap t (g ()) ∨ (IsUnforcedThunk A S V.heap t g ∧ ThunkForcePre S E ext own t V rd))
     (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) :
     ∃ V₂ : AllocView, LeanRepr.boxed V₂.heap (g ()) r ∧
       ((∀ a, Footprint V₂.heap r a → a ≠ t) →

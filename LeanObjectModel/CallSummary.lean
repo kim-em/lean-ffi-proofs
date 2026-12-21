@@ -56,6 +56,8 @@ and one that drops a capture, with their summaries.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-- What a caller keeps through a call: the references held outside it
 (`ext`, every frame's and every global's), and the pending blocks it has
 reserved. -/
@@ -76,8 +78,8 @@ def DropStorage (V : AllocView) (roots : Nat → Prop) : Prop :=
 
 /-- The invariant of a call with frame `F` and globals `G`, which every
 operation keeps (`CallStep.inv`). -/
-structure CallInv (F : CallFrame) (G : Nat → Prop) (s : CallState) : Prop where
-  wf : s.view.WF s.bytes
+structure CallInv (A : AddrProfile) (F : CallFrame) (G : Nat → Prop) (s : CallState) : Prop where
+  wf : s.view.WF A s.bytes
   sound : RCSoundMT s.view.heap (fun q => F.ext q + s.held q)
   held_live : ∀ q, 0 < s.held q → s.view.heap.Live q
   ext_live : ∀ q, 0 < F.ext q → s.view.heap.Live q
@@ -94,9 +96,9 @@ arguments' references are the call's (`argRefs`), on top of `F.ext`; the
 non-scalar arguments are live; every global is referred to from
 outside (its variable's reference); and the arguments' and globals'
 reach is allocator-backed and packable (`DropStorage`). -/
-abbrev EntryOK (F : CallFrame) (G : Nat → Prop) (args : List Nat) (V : AllocView)
+abbrev EntryOK (A : AddrProfile) (F : CallFrame) (G : Nat → Prop) (args : List Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
-  CallInv F G (CallState.entry args V rd)
+  CallInv A F G (CallState.entry args V rd)
 
 /-- The objects the caller's references reach. -/
 def Protected (F : CallFrame) (H : LeanHeap) : Nat → Prop :=
@@ -159,21 +161,21 @@ theorem Reachable.mono_roots {H : LeanHeap} {R R' : Nat → Prop} (hR : ∀ c, R
   h.lift (fun c hc => .root (hR c hc)) fun _ _ _ ha hb ih => .edge ih ha hb
 
 /-- Protected objects are live. -/
-theorem Protected.live {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem Protected.live {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {c : Nat} (h : Protected F s.view.heap c) : s.view.heap.Live c :=
   Reachable.live hI.wf.1.2.1 hI.ext_live h
 
 /-- An object the call holds at a single-threaded count of 1 is the
 call's alone: no other reference outside, no reference in the heap, the
 call's one token. -/
-theorem CallInv.exclusive {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem CallInv.exclusive {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {a : Nat} {o : Obj} (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (hh : 0 < s.held a) :
     F.ext a = 0 ∧ s.held a = 1 ∧ NoRefsTo s.view.heap a := by
   have := Uniq.sole hI.sound.toRCSound ⟨o, ha, h1⟩ (show 1 ≤ F.ext a + s.held a by omega)
   exact ⟨by omega, by omega, this.2⟩
 
 /-- An object the call holds exclusively is not the caller's. -/
-theorem CallInv.not_protected {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem CallInv.not_protected {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {a : Nat} {o : Obj} (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (hh : 0 < s.held a) :
     ¬ Protected F s.view.heap a := by
   obtain ⟨he, -, hno⟩ := hI.exclusive ha h1 hh
@@ -193,14 +195,14 @@ theorem ProtByte.out {F : CallFrame} {V : AllocView} {x p n : Nat} (h : ProtByte
   · rcases hobj c o hc ho with h | h <;> omega
 
 /-- The reserved blocks are apart from every object. -/
-theorem CallInv.reserved_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem CallInv.reserved_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {b : Nat × Nat} (hb : b ∈ F.reserved) {c : Nat} {o : Obj} (hc : s.view.heap c = some o) :
     b.1 + b.2 ≤ c ∨ c + o.extent ≤ b.1 :=
   (hI.wf.2.2.1 b (hI.reserved b hb).1).2.2.1 c o hc
 
 /-- A range of an object's extent, the object's own, keeps clear of the
 protected objects but its own count, when the object is not protected. -/
-theorem CallInv.obj_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem CallInv.obj_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {a : Nat} {oa : Obj} (ha : s.view.heap a = some oa) (hnp : ¬ Protected F s.view.heap a) :
     ∀ c o, Protected F s.view.heap c → s.view.heap c = some o →
       a + oa.extent ≤ c + 4 ∨ c + o.extent ≤ a := by
@@ -293,7 +295,7 @@ theorem ProtByte.of_shape {F : CallFrame} {V V' : AllocView}
 
 /-- A write to an object's count (its first four bytes) keeps clear of
 the bytes the caller keeps. -/
-theorem CallInv.rc_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem CallInv.rc_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {a : Nat} {oa : Obj} (ha : s.view.heap a = some oa) {x : Nat} (hx : ProtByte F s.view x) :
     x < a ∨ a + 4 ≤ x := by
   have h8 := Obj.extent_ge (hI.wf.1.1 a oa ha).2.1
@@ -315,7 +317,7 @@ referred to from outside besides by the dropped reference, or from a
 survivor, survives; and only the freed objects' storage and the counts
 of objects change in the bytes. -/
 theorem DecRef.char {V V' : AllocView} {rd rd' : ByteReader} {T : Nat → Nat} {a : Nat}
-    (hV : V.WF rd) (hS : RCSoundMT V.heap T) (hext : 1 ≤ T a)
+    (hV : V.WF A rd) (hS : RCSoundMT V.heap T) (hext : 1 ≤ T a)
     (h : DecRef a V rd (.ok (V', rd'))) :
     V'.pending = V.pending ∧
     (∀ c o', V'.heap c = some o' → ∃ o, V.heap c = some o ∧ o'.2 = o.2 ∧ o'.1.other = o.1.other ∧
@@ -407,11 +409,11 @@ theorem SameShape.of_same {H H' : LeanHeap} {c : Nat} {o o' : Obj} (ho : H c = O
 its extent, keeps the view consistent, when the new object's references
 are to objects of the heap. -/
 theorem AllocView.WF.replace {V : AllocView} {rd rd' : ByteReader} {a : Nat} {o o' : Obj}
-    (hV : V.WF rd) (ha : V.heap a = some o) (he : o'.extent = o.extent)
-    (hw : WritesOnly rd rd' a o.extent) (ho' : ObjAt rd' a o')
+    (hV : V.WF A rd) (ha : V.heap a = some o) (he : o'.extent = o.extent)
+    (hw : WritesOnly rd rd' a o.extent) (ho' : ObjAt A rd' a o')
     (hrefs : ∀ r ∈ o'.2.refs, V.heap.Live r) :
-    ({ V with heap := V.heap.set a o' } : AllocView).WF rd' := by
-  obtain ⟨⟨hobj, hcl, hdis⟩, hnd, hb, hbnd, hbl⟩ := hV
+    ({ V with heap := V.heap.set a o' } : AllocView).WF A rd' := by
+  obtain ⟨⟨hobj, hcl, hdis⟩, hnd, hb, hbnd, hbl, hW⟩ := hV
   have hlive : ∀ r, V.heap.Live r → (V.heap.set a o').Live r := fun r hr => by
     simp only [LeanHeap.Live, LeanHeap.set] at hr ⊢
     split <;> simp_all
@@ -422,7 +424,7 @@ theorem AllocView.WF.replace {V : AllocView} {rd rd' : ByteReader} {a : Nat} {o 
     · cases h; subst_vars; exact ⟨o, ha, he, fun h => absurd rfl h⟩
     · exact ⟨oc, h, rfl, fun _ => rfl⟩
   refine ⟨⟨fun c oc h => ?_, fun c oc h r hr => ?_, fun c d oc od hc hd hne => ?_⟩, hnd,
-    fun q hq => ?_, hbnd, fun b hbm => ?_⟩
+    fun q hq => ?_, hbnd, fun b hbm => ?_, hW.of_agree hw (hobj a o ha).1.2.2⟩
   · simp only [LeanHeap.set] at h
     split at h
     · cases h; subst_vars; exact ho'
@@ -462,11 +464,11 @@ theorem AllocBacked.of_extent {V : AllocView} {c : Nat} {o : Obj} (h : (c, o.ext
 
 section Steps
 
-variable {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s : CallState}
+variable {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s : CallState}
 
-theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv F G s)
+theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
     (hpk : Packable p) (h : s.view.Allocated E s.bytes n p V' rd') :
-    CallInv F G ⟨V', rd', s.held, (p, n) :: s.raw⟩ ∧ StepFrame F s ⟨V', rd', s.held, (p, n) :: s.raw⟩ := by
+    CallInv A F G ⟨V', rd', s.held, (p, n) :: s.raw⟩ ∧ StepFrame F s ⟨V', rd', s.held, (p, n) :: s.raw⟩ := by
   have hwf := hI.wf.allocated h
   obtain ⟨hn, -, -, ⟨hH, hP, -⟩, rfl, hw⟩ := h
   have hnot : (p, n) ∉ s.view.pending := fun hm => by
@@ -496,9 +498,9 @@ theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI :
     · exact .inl (by omega)
     · exact .inr h
 
-theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv F G s)
+theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv A F G s)
     (hb : (p, n) ∈ s.raw) (hq : p ≤ q) (hm : q + m ≤ p + n) (hw : WritesOnly s.bytes rd' q m) :
-    CallInv F G ⟨s.view, rd', s.held, s.raw⟩ ∧ StepFrame F s ⟨s.view, rd', s.held, s.raw⟩ := by
+    CallInv A F G ⟨s.view, rd', s.held, s.raw⟩ ∧ StepFrame F s ⟨s.view, rd', s.held, s.raw⟩ := by
   have hpend := hI.raw_pending _ hb
   have hwf := hI.wf.writePending hpend hq hm hw
   obtain ⟨-, -, hpb, -⟩ := hI.wf.2.2.1 _ hpend
@@ -516,9 +518,9 @@ theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv F G s
     · exact .inl (by simp at h; omega)
     · exact .inr (by simp at h; omega)
 
-theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv F G s)
+theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv A F G s)
     (hb : (p, n) ∈ s.raw) (hw : WritesOnly s.bytes rd' p n) :
-    CallInv F G ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw.erase (p, n)⟩ ∧
+    CallInv A F G ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw.erase (p, n)⟩ ∧
       StepFrame F s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
         s.raw.erase (p, n)⟩ := by
   have hpend := hI.raw_pending _ hb
@@ -544,9 +546,9 @@ theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv F G s)
     · exact .inl (by simp at h; omega)
     · exact .inr (by simp at h; omega)
 
-theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv F G s)
+theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
     (hr : s.Reads G a) (h : IncRefN a n s.view s.bytes (.ok (V', rd'))) :
-    CallInv F G ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ ∧
+    CallInv A F G ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ ∧
       StepFrame F s ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ := by
   have hwf := hI.wf.incRefN h
   have hB := (IncRefN.rcBalanced hI.wf h).1
@@ -606,9 +608,9 @@ theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI 
         simp [hm₀]
       · rw [hne hca] at ht; exact ht
 
-theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv F G s)
+theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv A F G s)
     (hh : 0 < s.held a) (h : DecRef a s.view s.bytes (.ok (V', rd'))) :
-    CallInv F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ ∧
+    CallInv A F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ ∧
       StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ := by
   have hext : 1 ≤ F.ext a + s.held a := by omega
   have hwf := hI.wf.drop hI.sound hext h
@@ -684,7 +686,7 @@ theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : Ca
       rcases hI.reserved_apart hb ho with h | h
       · exact .inr h
       · exact .inl h
-    · have hbok := hI.wf.2.2.2.2 _ hn
+    · have hbok := hI.wf.2.2.2.2.1 _ hn
       obtain ⟨-, hO, hP, -⟩ := hbok
       have hnp : ¬ Protected F s.view.heap c := fun hp => by
         have := hprot c hp; rw [hc] at this; cases this
@@ -702,10 +704,10 @@ theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : Ca
   · obtain ⟨o, h0, -, -, -, htr, -⟩ := hsurv c o' ho'
     exact ⟨o, h0, htr ht⟩
 
-theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p, o.extent) ∈ s.raw)
-    (ho : ObjAt s.bytes p o) (h1 : o.1.rc = 1)
+theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv A F G s) (hraw : (p, o.extent) ∈ s.raw)
+    (ho : ObjAt A s.bytes p o) (h1 : o.1.rc = 1)
     (hle : ∀ q, o.2.refs.count q ≤ s.held q) :
-    CallInv F G ⟨s.view.publish p o, s.bytes,
+    CallInv A F G ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ ∧
       StepFrame F s ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ := by
@@ -812,13 +814,13 @@ theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p
     rw [hH'] at ho'; simp only [hcp, ite_false] at ho'
     exact ⟨o', ho', ht⟩
 
-theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallInv F G s)
+theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallInv A F G s)
     (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1)
     (he : o'.extent = o.extent) (hab : AllocBacked s.view a o')
     (hself : a ∉ o'.2.refs)
     (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
-    (hw : WritesOnly s.bytes rd' a o.extent) (ho' : ObjAt rd' a o') :
-    CallInv F G ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+    (hw : WritesOnly s.bytes rd' a o.extent) (ho' : ObjAt A rd' a o') :
+    CallInv A F G ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩ ∧
       StepFrame F s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩ := by
@@ -912,9 +914,9 @@ theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallI
     exact ⟨o'', ho'', ht⟩
 
 theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
-    (hI : CallInv F G s) (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1)
+    (hI : CallInv A F G s) (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1)
     (h : FreeObject a s.view s.bytes (.ok (V', rd'))) :
-    CallInv F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw⟩ ∧
+    CallInv A F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw⟩ ∧
       StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
         s.raw⟩ := by
   obtain ⟨hext0, hheld1, hno⟩ := hI.exclusive ha h1 hh
@@ -984,11 +986,11 @@ theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader
       simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq]; exact ⟨hn', hca⟩
   · have hca : c ≠ a := fun e => hnp (e ▸ hc)
     unfold SameShape; simp [hH', hca]
-  · obtain ⟨-, -, hP, -⟩ := hI.wf.2.2.2.2 _ hn
+  · obtain ⟨-, -, hP, -⟩ := hI.wf.2.2.2.2.1 _ hn
     rcases hP b (hI.reserved b hb).1 with h | h
     · exact .inl h
     · exact .inr h
-  · obtain ⟨-, hO, -, -⟩ := hI.wf.2.2.2.2 _ hn
+  · obtain ⟨-, hO, -, -⟩ := hI.wf.2.2.2.2.1 _ hn
     have hda : d ≠ a := fun e => hnp (e ▸ hd)
     rcases hO d od hod hda with h | h
     · exact .inl (by simp at h; omega)
@@ -1004,8 +1006,8 @@ end Steps
 /-! ## Runs -/
 
 /-- Every operation keeps the invariant and the caller's part. -/
-theorem CallStep.inv {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s s' : CallState}
-    (hI : CallInv F G s) (h : CallStep E G s s') : CallInv F G s' ∧ StepFrame F s s' := by
+theorem CallStep.inv {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s s' : CallState}
+    (hI : CallInv A F G s) (h : CallStep E G s s') : CallInv A F G s' ∧ StepFrame F s s' := by
   cases h with
   | retain hr _ h => exact CallStep.inv_retain hI hr h
   | drop hh _ h => exact CallStep.inv_drop hI hh h
@@ -1032,9 +1034,9 @@ theorem StepFrame.trans {F : CallFrame} {s₁ s₂ s₃ : CallState} (h₁ : Ste
 /-- **Every state of a legal run** keeps the invariant, and the caller's
 part as it was at the run's start: the frame holds at each state of the
 trace `tr`, not only at the end. -/
-theorem LegalRun.summary {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s₀ s : CallState}
-    {tr : List CallState} (hI : CallInv F G s₀) (h : LegalRun E G s₀ tr s) :
-    CallInv F G s ∧ StepFrame F s₀ s ∧ ∀ t ∈ tr, CallInv F G t ∧ StepFrame F s₀ t := by
+theorem LegalRun.summary {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s₀ s : CallState}
+    {tr : List CallState} (hI : CallInv A F G s₀) (h : LegalRun E G s₀ tr s) :
+    CallInv A F G s ∧ StepFrame F s₀ s ∧ ∀ t ∈ tr, CallInv A F G t ∧ StepFrame F s₀ t := by
   induction h with
   | refl => exact ⟨hI, StepFrame.refl F _, fun _ h => nomatch h⟩
   | step hs _ ih =>
@@ -1049,7 +1051,7 @@ theorem LegalRun.summary {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s�
 /-- A reference the call holds, reaching no task, is in the domain of a
 drop: so every `drop` of a legal run from a state satisfying the
 invariant is within `DecRef`'s domain (`DropPre`). -/
-theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv A F G s)
     {a : Nat} (ha : 0 < s.held a) (hT : TaskFree s.view.heap a) :
     DropPre (fun q => F.ext q + s.held q) s.held a s.view :=
   ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha, fun c hc o ho =>
@@ -1062,10 +1064,10 @@ arguments, the caller's references to live objects, globals referred to
 from outside, the reserved blocks pending, and what the arguments and
 globals reach allocator-backed and packable. -/
 theorem entryOK_of {F : CallFrame} {G : Nat → Prop} {args : List Nat} {V : AllocView}
-    {rd : ByteReader} (hV : V.WF rd) (hS : RCSoundMT V.heap (fun q => F.ext q + argRefs args q))
+    {rd : ByteReader} (hV : V.WF A rd) (hS : RCSoundMT V.heap (fun q => F.ext q + argRefs args q))
     (hargs : ∀ a ∈ args, ¬ IsScalar a → V.heap.Live a) (hext : ∀ q, 0 < F.ext q → V.heap.Live q)
     (hG : ∀ g, G g → 0 < F.ext g) (hres : ∀ b ∈ F.reserved, b ∈ V.pending)
-    (hst : DropStorage V (fun q => 0 < argRefs args q ∨ G q)) : EntryOK F G args V rd := by
+    (hst : DropStorage V (fun q => 0 < argRefs args q ∨ G q)) : EntryOK A F G args V rd := by
   refine ⟨hV, hS, fun q hq => ?_, hext, hG, List.nodup_nil, (fun _ h => nomatch h),
     (fun _ h => nomatch h), fun b hb => ⟨hres b hb, List.not_mem_nil⟩, hst⟩
   simp only [CallState.entry, argRefs] at hq
@@ -1089,7 +1091,7 @@ theorem argRefs_scalars_append {l : List Nat} (hl : ∀ w ∈ l, IsScalar w) (x 
 
 /-- A call that hands its last argument back, its others tagged
 scalars, with no operation, obeys the rules. -/
-theorem CallPost.returnArg {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {l : List Nat}
+theorem CallPost.returnArg {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {l : List Nat}
     {x : Nat} {V : AllocView} {rd : ByteReader} (hl : ∀ w ∈ l, IsScalar w) (hx : x < addrSpace) :
     CallPost E G P (l ++ [x]) V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
   ⟨hx, rfl, _, .refl _, rfl, rfl, argRefs_scalars_append hl x, rfl⟩
@@ -1108,10 +1110,10 @@ entry conditions with frame `F`, leaves
   allocator block (so a drop the caller makes after the call, such as
   over-application's of a retired closure, keeps its domain), and the
   bytes the caller keeps (`ProtByte`) unchanged. -/
-theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+theorem CallPost.summary {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
     {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
-    (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
-    V'.WF rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
+    (hentry : EntryOK A F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
+    V'.WF A rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
       (¬ IsScalar r → V'.heap.Live r ∧
         (TaskFree V'.heap r → DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V')) ∧
       (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
@@ -1134,9 +1136,9 @@ they reach allocator-backed and packable at entry (`DropStorage`) still
 is after a return, so a drop the caller makes after the call
 (over-application's of a closure it kept) has the storage facts it had;
 it still needs `TaskFree`. -/
-theorem CallPost.keeps_dropStorage {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy}
+theorem CallPost.keeps_dropStorage {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
     {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
-    {obs : CallObs} (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd')))
+    {obs : CallObs} (hentry : EntryOK A F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd')))
     (hS : DropStorage V (0 < F.ext ·)) : DropStorage V' (0 < F.ext ·) := by
   obtain ⟨-, -, s, hrun, rfl, rfl, -, -⟩ := h
   obtain ⟨-, hf, -⟩ := hrun.summary hentry
@@ -1154,9 +1156,9 @@ theorem CallPost.keeps_dropStorage {E : RuntimeEnv} {G : Nat → Prop} {P : Call
 
 /-- A representation fact the caller holds through a reference it keeps
 survives the call. -/
-theorem CallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
+theorem CallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
     {G : Nat → Prop} {P : CallPolicy} {F : CallFrame} {args : List Nat} {V V' : AllocView}
-    {rd rd' : ByteReader} {r w : Nat} {x : α} {obs : CallObs} (hentry : EntryOK F G args V rd)
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {obs : CallObs} (hentry : EntryOK A F G args V rd)
     (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) (hw : ¬ IsScalar w → 0 < F.ext w)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w := by
   have hsh := (h.summary hentry).2.2.2.2.2.1
@@ -1167,11 +1169,11 @@ theorem CallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : R
 returns or aborts, keeps the invariant and the caller's part as it was
 at entry: a write the code undoes before it returns is still a write the
 rules had to allow. -/
-theorem CallPost.trace {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+theorem CallPost.trace {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
     {args : List Nat} {V : AllocView} {rd : ByteReader} {obs : CallObs}
-    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK F G args V rd)
+    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK A F G args V rd)
     (h : CallPost E G P args V rd obs out) :
-    ∀ t ∈ obs.states, CallInv F G t ∧ StepFrame F (CallState.entry args V rd) t := by
+    ∀ t ∈ obs.states, CallInv A F G t ∧ StepFrame F (CallState.entry args V rd) t := by
   match out, h with
   | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.summary hentry).2.2
   | .abort, ⟨⟨_, hrun⟩, _⟩ => exact (hrun.summary hentry).2.2

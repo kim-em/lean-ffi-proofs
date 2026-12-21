@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.Basic
+public import LeanObjectModel.Address
 public import LeanObjectModel.Layout
 public import LeanObjectModel.Heap
 public import LeanObjectModel.FloatBits
@@ -21,7 +22,6 @@ public import LeanObjectModel.RC
 public import LeanObjectModel.Balance
 public import LeanObjectModel.Frame
 public import LeanObjectModel.Runtime
-public import LeanObjectModel.Untagged
 public import LeanObjectModel.CallRules
 public import LeanObjectModel.RuntimeFacts
 public import LeanObjectModel.Repr.Derive

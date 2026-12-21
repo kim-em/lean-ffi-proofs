@@ -41,9 +41,12 @@ namespace LeanObjectModel
   repr H x v := ∃ w, v = .obj w ∧ boxed H x w
   boxed := boxed
 
-/-- `x` has a representation `b` in some encoded heap. -/
+/-- `x` has a representation `b` in some encoded heap of the 64-bit
+address space (`AddrProfile.flat`, the widest profile: an encoding in
+any profile is one there). Whether it fits a target's profile is the
+target's question, not the domain's. -/
 def Representable {α : Type} (b : LeanHeap → α → Nat → Prop) (x : α) : Prop :=
-  ∃ H rd w, Encodes H rd ∧ b H x w
+  ∃ H rd w, Encodes .flat H rd ∧ b H x w
 
 /-- An object instance whose domain is `extra` and representability. -/
 @[reducible] def LeanRepr.ofBoxedR {α : Type} (extra : α → Prop)
@@ -54,7 +57,7 @@ def Representable {α : Type} (b : LeanHeap → α → Nat → Prop) (x : α) : 
 some encoded heap. -/
 theorem LeanRepr.nonvacuous {α : Type} {extra : α → Prop} {b : LeanHeap → α → Nat → Prop}
     {x : α} (h : (LeanRepr.ofBoxedR extra b).Dom x) :
-    ∃ H rd v, Encodes H rd ∧ (LeanRepr.ofBoxedR extra b).repr H x v :=
+    ∃ H rd v, Encodes .flat H rd ∧ (LeanRepr.ofBoxedR extra b).repr H x v :=
   let ⟨H, rd, w, hE, hb⟩ := h.2
   ⟨H, rd, .obj w, hE, w, rfl, hb⟩
 

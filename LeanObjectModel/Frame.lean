@@ -9,7 +9,7 @@ public import LeanObjectModel.Encodes
 /-!
 # Frames
 
-`ObjAt rd a o` reads only the bytes of `o`'s extent, so a write outside
+`ObjAt A rd a o` reads only the bytes of `o`'s extent, so a write outside
 every object's extent preserves `Encodes`. The runtime contracts
 (`LeanObjectModel.Runtime`) are stated with these.
 -/
@@ -17,6 +17,8 @@ every object's extent preserves `Encodes`. The runtime contracts
 @[expose] public section
 
 namespace LeanObjectModel
+
+variable {A : AddrProfile}
 
 /-- `rd'` agrees with `rd` on the `n` bytes from `a`. -/
 def Agree (rd rd' : ByteReader) (a n : Nat) : Prop := ∀ x, a ≤ x → x < a + n → rd' x = rd x
@@ -124,7 +126,7 @@ theorem BodyAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hwf : o.WF)
 
 /-- `ObjAt` reads only the object's extent. -/
 theorem ObjAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hag : Agree rd rd' a o.extent)
-    (h : ObjAt rd a o) : ObjAt rd' a o := by
+    (h : ObjAt A rd a o) : ObjAt A rd' a o := by
   obtain ⟨hok, hwf, hhdr, hbody⟩ := h
   have h8 := Obj.extent_ge hwf
   refine ⟨hok, hwf, hhdr.frame hag (Nat.le_refl _) (by rw [hdrBytes_length]; omega), ?_⟩
@@ -132,13 +134,13 @@ theorem ObjAt.frame {rd rd' : ByteReader} {a : Nat} {o : Obj} (hag : Agree rd rd
 
 /-- Objects outside the written bytes are still encoded. -/
 theorem Encodes.frame {H : LeanHeap} {rd rd' : ByteReader}
-    (hag : ∀ a o, H a = some o → Agree rd rd' a o.extent) (hE : Encodes H rd) : Encodes H rd' :=
+    (hag : ∀ a o, H a = some o → Agree rd rd' a o.extent) (hE : Encodes A H rd) : Encodes A H rd' :=
   ⟨fun a o h => (hE.objAt h).frame (hag a o h), hE.2.1, hE.2.2⟩
 
 /-- A write to a block disjoint from every object preserves `Encodes`. -/
 theorem Encodes.writesOnly {H : LeanHeap} {rd rd' : ByteReader} {p n : Nat}
     (hw : WritesOnly rd rd' p n) (hdis : ∀ a o, H a = some o → p + n ≤ a ∨ a + o.extent ≤ p)
-    (hE : Encodes H rd) : Encodes H rd' :=
+    (hE : Encodes A H rd) : Encodes A H rd' :=
   hE.frame fun a o h x hx1 hx2 => hw x (by rcases hdis a o h with h' | h' <;> omega)
 
 end LeanObjectModel

@@ -116,6 +116,8 @@ one; the fixtures cover the kinds the model has.
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-! ## The traversal -/
 
 /-- `is_unshared` (object.cpp:544-547; Lean's `isUnshared`): a count
@@ -425,11 +427,11 @@ end MarkRc
 /-- Rewriting the counts of objects of the heap keeps the view
 consistent, when each new count is a 32-bit one. -/
 theorem AllocView.WF.markWrites {M : List Nat} {f : Int → Int} {V V' : AllocView}
-    {rd rd' : ByteReader} (hV : V.WF rd) (hM : ∀ c ∈ M, V.heap.Live c)
+    {rd rd' : ByteReader} (hV : V.WF A rd) (hM : ∀ c ∈ M, V.heap.Live c)
     (hf : ∀ c ∈ M, ∀ o, V.heap c = some o → RcRange (f o.1.rc))
-    (h : MarkWrites M f V rd V' rd') : V'.WF rd' := by
+    (h : MarkWrites M f V rd V' rd') : V'.WF A rd' := by
   obtain ⟨rfl, hw, hrc⟩ := h
-  obtain ⟨hE, hnd, hb, hbnd, hblive⟩ := hV
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
   -- a byte of an object's extent from its fifth on is apart from every
   -- marked count
   have hother : ∀ a o x, V.heap a = some o → a + 4 ≤ x → x < a + o.extent →
@@ -452,7 +454,12 @@ theorem AllocView.WF.markWrites {M : List Nat} {f : Int → Int} {V V' : AllocVi
     rcases hE.2.2 a c o oc ha hoc (Ne.symm hca) with h3 | h3 <;> omega
   refine ⟨⟨fun c o' h => ?_, fun c o' h x hx => ?_, fun c d oc od hc hd' hne => ?_⟩, hnd,
     fun p hp => ?_, hbnd, fun b hbm => (hblive b hbm).of_sub (fun o h => ?_) (fun c o' h => ?_)
-      fun _ h => h⟩
+      (fun _ h => h), hW.of_eq_above fun x hx => hw x fun c hc => .inr (by
+        obtain ⟨oc, hoc⟩ : ∃ oc, V.heap c = some oc := by
+          have := hM c hc; simp only [LeanHeap.Live, Option.isSome_iff_exists] at this; exact this
+        have := (hE.objAt hoc).1.2.2
+        have := Obj.extent_ge (hE.objAt hoc).2.1
+        omega)⟩
   · simp only at h
     by_cases hcM : c ∈ M
     · obtain ⟨⟨hd, b⟩, h0, -⟩ := LeanHeap.markRc_some h
@@ -507,14 +514,14 @@ theorem markMtRc_logical {rc : Int} (h0 : 0 < rc) (h1 : Layout.rcStickyDrop < -r
   congr 1; omega
 
 /-- `lean_mark_mt` keeps the view consistent. -/
-theorem MarkMt.wf (hV : V.WF rd) (h : MarkMt w V rd (.ok (V', rd'))) : V'.WF rd' := by
+theorem MarkMt.wf (hV : V.WF A rd) (h : MarkMt w V rd (.ok (V', rd'))) : V'.WF A rd' := by
   obtain ⟨M, hM, hw⟩ := h
   exact hV.markWrites (fun c hc => by obtain ⟨o, ho, -⟩ := hM.live hc; simp [LeanHeap.Live, ho])
     (fun c _ o ho => markMtRc_range (Obj.rcRange (hV.1.objAt ho).2.1)) hw
 
 /-- `lean_mark_persistent` keeps the view consistent. -/
-theorem MarkPersistent.wf (hV : V.WF rd) (h : MarkPersistent w V rd (.ok (V', rd'))) :
-    V'.WF rd' := by
+theorem MarkPersistent.wf (hV : V.WF A rd) (h : MarkPersistent w V rd (.ok (V', rd'))) :
+    V'.WF A rd' := by
   obtain ⟨M, hM, hw⟩ := h
   exact hV.markWrites (fun c hc => by obtain ⟨o, ho, -⟩ := hM.live hc; simp [LeanHeap.Live, ho])
     (fun _ _ _ _ => by simp [RcRange, Layout.intMin, Layout.intMax]) hw
@@ -523,26 +530,26 @@ theorem MarkPersistent.wf (hV : V.WF rd) (h : MarkPersistent w V rd (.ok (V', rd
 address, after it: the heap after is a heap for the new bytes with the
 same representations. -/
 theorem MarkWrites.valueAt {M : List Nat} {f : Int → Int} {α : Type} [LeanRepr α]
-    [LeanRepr.Local α] (hV : V.WF rd) (hM : ∀ c ∈ M, V.heap.Live c)
+    [LeanRepr.Local α] (hV : V.WF A rd) (hM : ∀ c ∈ M, V.heap.Live c)
     (hf : ∀ c ∈ M, ∀ o, V.heap c = some o → RcRange (f o.1.rc))
     (h : MarkWrites M f V rd V' rd') {x : α} {p : Nat} (hx : LeanRepr.boxed V.heap x p) :
-    ValueAt rd' p x ∧ LeanRepr.boxed V'.heap x p := by
+    ValueAt A rd' p x ∧ LeanRepr.boxed V'.heap x p := by
   have hV' := hV.markWrites hM hf h
   have hb : LeanRepr.boxed V'.heap x p := by rw [h.1]; exact LeanRepr.Local.markRc hx
   exact ⟨⟨V'.heap, hV'.1.toView, hb⟩, hb⟩
 
 /-- `lean_mark_mt` keeps every value. -/
-theorem MarkMt.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
+theorem MarkMt.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF A rd)
     (h : MarkMt w V rd (.ok (V', rd'))) {x : α} {p : Nat} (hx : LeanRepr.boxed V.heap x p) :
-    ValueAt rd' p x ∧ LeanRepr.boxed V'.heap x p := by
+    ValueAt A rd' p x ∧ LeanRepr.boxed V'.heap x p := by
   obtain ⟨M, hM, hw⟩ := h
   exact hw.valueAt hV (fun c hc => by obtain ⟨o, ho, -⟩ := hM.live hc; simp [LeanHeap.Live, ho])
     (fun c _ o ho => markMtRc_range (Obj.rcRange (hV.1.objAt ho).2.1)) hx
 
 /-- `lean_mark_persistent` keeps every value. -/
-theorem MarkPersistent.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
+theorem MarkPersistent.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF A rd)
     (h : MarkPersistent w V rd (.ok (V', rd'))) {x : α} {p : Nat} (hx : LeanRepr.boxed V.heap x p) :
-    ValueAt rd' p x ∧ LeanRepr.boxed V'.heap x p := by
+    ValueAt A rd' p x ∧ LeanRepr.boxed V'.heap x p := by
   obtain ⟨M, hM, hw⟩ := h
   exact hw.valueAt hV (fun c hc => by obtain ⟨o, ho, -⟩ := hM.live hc; simp [LeanHeap.Live, ho])
     (fun _ _ _ _ => by simp [RcRange, Layout.intMin, Layout.intMax]) hx
@@ -635,12 +642,12 @@ to a live object outside the deletion worklist whose count is not
 unshared: the marked region reaches no single-threaded object in one
 step. -/
 theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
-    (h : GlobalInv V held L D) (hV : V.WF rd)
+    (h : GlobalInv V held L D) (hV : V.WF A rd)
     (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
     (hdom : ∀ M, MarkSet isUnshared V.heap w M → ∀ c ∈ M, ∀ o, V.heap c = some o →
       0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc)
     (hm : MarkMt w V rd (.ok (V', rd'))) :
-    GlobalInv V' held L D ∧ V'.WF rd' ∧ ∃ M, MarkSet isUnshared V.heap w M ∧ ∀ c ∈ M, ∀ o',
+    GlobalInv V' held L D ∧ V'.WF A rd' ∧ ∃ M, MarkSet isUnshared V.heap w M ∧ ∀ c ∈ M, ∀ o',
       V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
   have hwf := MarkMt.wf hV hm
@@ -668,11 +675,11 @@ of one onto a count of 0 (the module docstring). A persistent count is
 not read. After it, every reference from a marked object is to a live
 persistent object outside the deletion worklist. -/
 theorem GlobalInv.markPersistent {held : Nat → Nat} {L : List InFlight} {D : List Nat}
-    (h : GlobalInv V held L D) (hV : V.WF rd)
+    (h : GlobalInv V held L D) (hV : V.WF A rd)
     (hq : ∀ M, MarkSet hasRc V.heap w M → MarkQuiet V.heap D w M ∧
       ∀ c ∈ M, .incPending c ∉ L ∧ .decPending c ∉ L)
     (hm : MarkPersistent w V rd (.ok (V', rd'))) :
-    GlobalInv V' held L D ∧ V'.WF rd' ∧ ∃ M, MarkSet hasRc V.heap w M ∧ ∀ c ∈ M, ∀ o',
+    GlobalInv V' held L D ∧ V'.WF A rd' ∧ ∃ M, MarkSet hasRc V.heap w M ∧ ∀ c ∈ M, ∀ o',
       V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧ ∃ ob, V'.heap b = some ob ∧ ob.1.rc = 0 := by
   have hwf := MarkPersistent.wf hV hm
   obtain ⟨M, hM, rfl, -⟩ := hm

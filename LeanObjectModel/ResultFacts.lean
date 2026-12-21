@@ -49,6 +49,8 @@ references (PLAN.md, milestone 3: small `Nat` and `Option` results,
 
 namespace LeanObjectModel
 
+variable {A : AddrProfile}
+
 /-- Prove a `CountStep` between the kinds of two counts by cases on both. -/
 local macro "count_step" rc:term "," rc':term : tactic =>
   `(tactic| (rcases rcKind_cases $rc with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ | ⟨_, e⟩ <;>
@@ -152,13 +154,13 @@ theorem RCSoundMT.support {H : LeanHeap} {ext : Nat → Nat} (hS : RCSoundMT H e
 
 /-- An encoded heap has a finite support: every object is at an address
 below `addrSpace`. -/
-theorem Encodes.support {H : LeanHeap} {rd : ByteReader} (hE : Encodes H rd) :
+theorem Encodes.support {H : LeanHeap} {rd : ByteReader} (hE : Encodes A H rd) :
     ∃ S, Support H S := by
   refine ⟨List.range addrSpace, List.nodup_range, fun a ha => ?_⟩
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp ha
   have hok := (hE.objAt ho).1
   have := Obj.extent_ge (hE.objAt ho).2.1
-  exact List.mem_range.mpr (by have := hok.2.2; omega)
+  exact List.mem_range.mpr (by have := hok.2.2; have := A.top_le; simp only [addrSpace]; omega)
 
 /-- `RCBalanced` for a step that frees and creates nothing, from a finite
 support alone: each count moves by the produced references less the
@@ -188,7 +190,7 @@ theorem rcBalanced_of_reshape_nil {H H' : LeanHeap} {consumed produced : Nat →
 and consuming none; it keeps every object's shape and changes nothing
 but `a`. -/
 theorem IncRefN.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {a n : Nat}
-    (hV : V.WF rd) (h : IncRefN a n V rd (.ok (V', rd'))) :
+    (hV : V.WF A rd) (h : IncRefN a n V rd (.ok (V', rd'))) :
     RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if c = a then n else 0) ∧
       (∀ c, SameShape V.heap V'.heap c) ∧ Reshape V.heap V'.heap [] [] ∧
       FrameOK V.heap V'.heap (· = a) := by
@@ -209,7 +211,7 @@ theorem IncRefN.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {a n : Nat}
 an object (nothing for a tagged scalar), and keeps every object's
 shape. -/
 theorem Inc.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {w : Nat}
-    (hV : V.WF rd) (h : Inc w V rd (.ok (V', rd'))) :
+    (hV : V.WF A rd) (h : Inc w V rd (.ok (V', rd'))) :
     RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if c = w ∧ ¬ IsScalar w then 1 else 0) ∧
       (∀ c, SameShape V.heap V'.heap c) ∧ Reshape V.heap V'.heap [] [] ∧
       FrameOK V.heap V'.heap (· = w) := by
@@ -231,7 +233,7 @@ theorem Inc.rcBalanced {V V' : AllocView} {rd rd' : ByteReader} {w : Nat}
 producing those to live objects (a word of `ws` with no object is not
 incremented), and keeps every object's shape. -/
 theorem IncEach.rcBalanced {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
-    (hV : V.WF rd) (h : IncEach ws V rd V' rd') :
+    (hV : V.WF A rd) (h : IncEach ws V rd V' rd') :
     RCBalanced V.heap V'.heap (fun _ => 0) (fun c => if (V.heap c).isSome then ws.count c else 0) ∧
       (∀ c, SameShape V.heap V'.heap c) ∧ Reshape V.heap V'.heap [] [] := by
   obtain ⟨rfl, -, -⟩ := h
@@ -304,8 +306,8 @@ theorem rcBalanced_of_reshape_new {H H' : LeanHeap} {consumed produced : Nat →
 
 /-- The block `lean_alloc_ctor` hands out, for arguments in its domain,
 holds no object. -/
-theorem AllocCtor.fresh {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {p tag n ssz : Nat}
-    (hV : V.WF rd) (ha : AllocCtor E tag n ssz V rd (.ok (p, V', rd')))
+theorem AllocCtor.fresh {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader} {p tag n ssz : Nat}
+    (hV : V.WF A rd) (ha : AllocCtor E tag n ssz V rd (.ok (p, V', rd')))
     (hpre : AllocCtorPre tag n ssz) :
     V.heap p = none ∧ V'.heap = V.heap := by
   obtain ⟨⟨hpos, -, -, ⟨hap, -⟩, rfl, -⟩, -⟩ := ha hpre
@@ -336,8 +338,8 @@ it produces the reference to the new object and consumes the references
 its fields hold, which move into it. This is count arithmetic: that the
 caller held the consumed references is the premise of
 `AllocView.WF.ctorResult_rcSoundMT`. -/
-theorem AllocView.WF.ctorResult_rcBalanced {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
-    {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
+theorem AllocView.WF.ctorResult_rcBalanced {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    {p tag : Nat} {fields : List Nat} (hV : V.WF A rd)
     (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f) :
@@ -373,9 +375,9 @@ theorem AllocView.WF.ctorResult_rcBalanced {E : RuntimeEnv} {V V' : AllocView} {
 incremented first (`lean_inc`, as `IncEach`), then `lean_alloc_ctor`, the
 fields written and the object published: balanced, producing only the
 reference to the new object, and consuming nothing. -/
-theorem ctorResult_of_inc_rcBalanced {E : RuntimeEnv} {V V₁ V' : AllocView}
+theorem ctorResult_of_inc_rcBalanced {E : RuntimeEnv A} {V V₁ V' : AllocView}
     {rd rd₁ rd' : ByteReader} {p tag : Nat} {fields : List Nat}
-    (hV : V.WF rd)
+    (hV : V.WF A rd)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
@@ -422,8 +424,8 @@ theorem ctorResult_of_inc_rcBalanced {E : RuntimeEnv} {V V₁ V' : AllocView}
 /-- A constructor result whose fields' references the caller held (and
 passes into it) keeps the counts sound: the references held outside
 the heap lose the fields' and gain the result's. -/
-theorem AllocView.WF.ctorResult_rcSoundMT {E : RuntimeEnv} {V V' : AllocView}
-    {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
+theorem AllocView.WF.ctorResult_rcSoundMT {E : RuntimeEnv A} {V V' : AllocView}
+    {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF A rd)
     (hS : RCSoundMT V.heap ext) (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f)
@@ -435,9 +437,9 @@ theorem AllocView.WF.ctorResult_rcSoundMT {E : RuntimeEnv} {V V' : AllocView}
 /-- A constructor result whose fields are borrowed children, each
 incremented first, keeps the counts sound: the references held outside
 the heap gain only the result's. -/
-theorem ctorResult_of_inc_rcSoundMT {E : RuntimeEnv} {V V₁ V' : AllocView}
+theorem ctorResult_of_inc_rcSoundMT {E : RuntimeEnv A} {V V₁ V' : AllocView}
     {rd rd₁ rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat}
-    (hV : V.WF rd) (hS : RCSoundMT V.heap ext)
+    (hV : V.WF A rd) (hS : RCSoundMT V.heap ext)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
@@ -482,8 +484,8 @@ theorem RCSound.of_rcBalanced {H H' : LeanHeap} {ext consumed produced : Nat →
     omega
 
 /-- `AllocView.WF.ctorResult_rcSoundMT` for `RCSound`. -/
-theorem AllocView.WF.ctorResult_rcSound {E : RuntimeEnv} {V V' : AllocView}
-    {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF rd)
+theorem AllocView.WF.ctorResult_rcSound {E : RuntimeEnv A} {V V' : AllocView}
+    {rd rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat} (hV : V.WF A rd)
     (hS : RCSound V.heap ext) (ha : AllocCtor E tag fields.length 0 V rd (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
     (hfs : ∀ f ∈ fields, IsScalar f ∨ V.heap.Live f)
@@ -493,9 +495,9 @@ theorem AllocView.WF.ctorResult_rcSound {E : RuntimeEnv} {V V' : AllocView}
   RCSound.of_rcBalanced hS (hV.ctorResult_rcBalanced ha htag hn hfs).1 hown
 
 /-- `ctorResult_of_inc_rcSoundMT` for `RCSound`. -/
-theorem ctorResult_of_inc_rcSound {E : RuntimeEnv} {V V₁ V' : AllocView}
+theorem ctorResult_of_inc_rcSound {E : RuntimeEnv A} {V V₁ V' : AllocView}
     {rd rd₁ rd' : ByteReader} {ext : Nat → Nat} {p tag : Nat} {fields : List Nat}
-    (hV : V.WF rd) (hS : RCSound V.heap ext)
+    (hV : V.WF A rd) (hS : RCSound V.heap ext)
     (hinc : IncEach (ctorObj tag fields).2.refs V rd V₁ rd₁)
     (ha : AllocCtor E tag fields.length 0 V₁ rd₁ (.ok (p, V', rd')))
     (htag : tag ≤ Layout.maxCtorTag) (hn : fields.length ≤ Layout.maxCtorNumObjs)
