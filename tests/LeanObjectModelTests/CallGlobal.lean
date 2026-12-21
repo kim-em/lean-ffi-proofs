@@ -24,7 +24,17 @@ closure, at a frozen count, where each skip is recorded and needed:
 - the release of a shared closure with a `stale` edge from itself to a
   frozen fixed argument: for any run, the increment appends exactly one
   `skippedInc` after the `stale` entry, which stays; a run leaves the
-  closure alive.
+  closure alive;
+- a pending transfer (`decPending`) on an object the call holds whose
+  count no drop of the call can exhaust: every step's condition admits
+  it (`RunLedgerOK`), and so does the premise `CallReads` with the
+  object among those kept referenced, but not with none;
+- `DecEach` of a word twice, whose first drop changes the count at which
+  the second drop's condition is evaluated;
+- a run of two drops of frozen objects: every `TraceSkips` of it is the
+  two drops' skips, in their order;
+- the global forms of application and of `lean_thunk_get_own`
+  (`ApplyGlobal.lean`) with the copying code of the closure tests.
 -/
 
 namespace LeanObjectModelTests.CallGlobal
@@ -79,19 +89,28 @@ theorem frozen_inv :
   rw [frozen_held]
   exact ⟨globalCount_of_check (l := frozenList) (by decide), fun _ h => nomatch h⟩
 
-/-- The entry state of the call: the ledger's skip is about an object
-the call reads, but at an untracked count. -/
+/-- The entry state of the call. -/
 theorem frozen_entry (rd : ByteReader) :
-    CallGlobal (fun _ => False) frozenExt frozenL [] (CallState.entry [0x40, box 1] frozenView rd) [] :=
-  CallGlobal.entry frozen_inv
+    CallGlobal frozenExt frozenL [] (CallState.entry [0x40, box 1] frozenView rd) [] :=
+  CallGlobal.entry (by simpa using frozen_inv) (UntrackedSkips.nil _)
     (fun c o ho => by obtain ⟨rfl, rfl⟩ := frozenView_heap ho; exact ⟨by unfold RcRange; decide, by decide⟩)
-    (fun _ h => h.elim)
-    (fun x hx c _ => by
-      simp only [frozenL, List.mem_singleton] at hx; subst hx
-      refine ⟨by simp [InFlight.src], fun ht o ho hl => ?_⟩
-      simp only [InFlight.target] at ht; subst ht
-      obtain ⟨-, rfl⟩ := frozenView_heap ho
-      rw [frozen_untracked] at hl; cases hl)
+
+/-- No drop can exhaust the frozen object: its logical count is not
+tracked. -/
+theorem frozen_not_exhausts (a c : Nat) : ¬ DropExhausts frozenView.heap a c := fun hE => by
+  cases hE with
+  | mk _ ho hl _ _ _ =>
+    obtain ⟨-, rfl⟩ := frozenView_heap ho
+    rw [frozen_untracked] at hl; cases hl
+
+/-- Every operation's ledger condition holds at the call's entry: the
+ledger's skip is about an object the call reads, but at an untracked
+count, which no drop can exhaust and which is not at count 1. -/
+theorem frozen_stepOK (G : Nat → Prop) (rd : ByteReader) (t : CallState) :
+    StepLedgerOK G frozenL [] (CallState.entry [0x40, box 1] frozenView rd) t :=
+  ⟨fun _ _ _ _ => by simp, fun _ _ _ x _ c hE => absurd hE (frozen_not_exhausts _ _),
+    fun _ o _ ho h1 _ => by
+      obtain ⟨-, rfl⟩ := frozenView_heap (o := o) ho; exact absurd h1 (by decide)⟩
 
 /-- The drop at the frozen count writes nothing. -/
 theorem frozen_drop (rd : ByteReader) : DecRef 0x40 frozenView rd (.ok (frozenView, rd)) :=
@@ -164,7 +183,9 @@ example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
       ∀ x ∈ frozenL ++ K, ∀ a F H', Deletion frozenView.heap a F H' → x.target ∉ F := by
   obtain ⟨t, hp⟩ := dropCapture_callPost E (fun _ => False) P (c := 0x40) (x := box 1) (by decide)
     (by unfold box addrSpace; decide) frozen_taskFree (frozen_drop rd)
-  obtain ⟨K, hk, hK, hG⟩ := hp.globalInv (frozen_entry rd)
+  obtain ⟨K, hk, hK, hG⟩ := CallPost.globalInv (frozen_entry rd)
+    (show RunLedgerOK (fun _ => False) frozenL [] _ [t] from ⟨frozen_stepOK _ rd _, trivial⟩) hp
+  simp only [List.nil_append] at hK hG
   have hp' := hp
   obtain ⟨-, -, s, hrun, hsv, -, hsh, -⟩ := hp'
   have hts : t = s := by
@@ -309,9 +330,13 @@ example (rd : ByteReader) :
   have hG := frozen_inv; rw [frozen_held] at hG
   obtain ⟨K₂, hds, -, h2, h3⟩ := DecEach.globalInv (L := frozenL) (K := []) (by simpa using hG)
     (UntrackedSkips.nil _) (fun c => by rw [← frozen_held]; exact Nat.le_add_left _ _)
-    (fun x _ c o _ ho hl => by
-      obtain ⟨-, rfl⟩ := frozenView_heap ho
-      rw [frozen_untracked] at hl; cases hl) hd
+    (fun ws₁ w ws₂ V₁ rd₁ hs hw hd₁ => by
+      rcases ws₁ with _ | ⟨a, _ | ⟨b, l⟩⟩
+      · simp only [DecEach] at hd₁
+        obtain ⟨rfl, -⟩ := hd₁; exact fun _ _ c hE => absurd hE (frozen_not_exhausts _ _)
+      · simp only [List.cons_append, List.nil_append, List.cons.injEq] at hs
+        obtain ⟨-, rfl, -⟩ := hs; exact absurd (box_isScalar 1) hw
+      · simp at hs) hd
   refine ⟨K₂, ?_, h2, h3⟩
   -- the skips, drop by drop: the capture's, then none for the scalar
   cases hds with
@@ -329,6 +354,25 @@ example (rd : ByteReader) :
     cases hrest with
     | scalar _ hn => cases hn; rfl
     | drop hs' _ _ _ => exact absurd (box_isScalar 1) hs'
+
+/-- The same from one premise before the first drop
+(`DecEach.globalInv_reads`): the ledger's skip is about an object the
+words reach, at an untracked count. -/
+example (rd : ByteReader) :
+    ∃ K₂, UntrackedSkips frozenView.heap ([] ++ K₂) ∧
+      GlobalInv frozenView (fun c => heldOf [(0x40, N + 1)] c - argRefs [0x40, box 1] c)
+        (frozenL ++ ([] ++ K₂)) [] := by
+  have hd : DecEach [0x40, box 1] frozenView rd frozenView rd := by
+    simp only [DecEach, show ¬ IsScalar 0x40 by decide, ite_false, box_isScalar, ite_true]
+    exact ⟨frozenView, rd, frozen_drop rd, rfl, rfl⟩
+  have hG := frozen_inv; rw [frozen_held] at hG
+  obtain ⟨K₂, -, -, h2, h3⟩ := DecEach.globalInv_reads (L := frozenL) (K := []) (Q := fun _ => False)
+    (by simpa using hG) (UntrackedSkips.nil _)
+    (fun c => by rw [← frozen_held]; exact Nat.le_add_left _ _) (fun _ h => h.elim)
+    (fun x _ c o _ ho hl => by
+      obtain ⟨-, rfl⟩ := frozenView_heap ho
+      rw [frozen_untracked] at hl; cases hl) hd
+  exact ⟨K₂, h2, h3⟩
 
 /-! ### Two frozen objects: the skips in the drops' order -/
 
@@ -376,7 +420,7 @@ example (rd : ByteReader) :
         · subst e2; decide
         · have hm : c ∉ [0x40, 0x80] := by simp [e1, e2]
           simp [argRefs, List.count_eq_zero_of_not_mem hm])
-    (fun _ h => nomatch h) hd
+    (fun _ _ _ _ _ _ _ _ _ h => nomatch h) hd
   refine ⟨K₂, ?_, h2, h3⟩
   cases hds with
   | scalar hs _ => exact absurd hs (by decide)
@@ -472,5 +516,364 @@ example : ¬ GlobalInv thView (fun c => heldOf thHeld c + resultRefs 0x200 c) []
   have hh : heldOf thHeld 0x200 + resultRefs 0x200 0x200 = N := by decide
   simp only [hh, ledgerAt_nil] at this
   omega
+
+/-! ## A pending transfer on an object the call reads -/
+
+/-- Another thread's drop of the string at 0x40 (count 2) is pending:
+the call holds one reference, the transfer is the other. -/
+def pvL : List InFlight := [.decPending 0x40]
+
+def pvExt : Nat → Nat := fun _ => 0
+
+theorem pv_held : (fun q => pvExt q + argRefs [0x40, box 1] q) = heldOf [(0x40, 1)] :=
+  funext fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · have hb : (q == 0x40) = false := by simpa using h
+      by_cases hs : IsScalar q
+      · simp [pvExt, heldOf, argRefs, List.lookup, hb, hs]
+      · have hq : q ≠ box 1 := fun e => hs (e ▸ box_isScalar 1)
+        have hm : q ∉ [0x40, box 1] := by simp [h, hq]
+        simp [pvExt, heldOf, argRefs, List.lookup, hb, hs, List.count_eq_zero_of_not_mem hm]
+
+theorem pv_inv :
+    GlobalInv (strView 2) (fun q => pvExt q + argRefs [0x40, box 1] q) (pvL ++ []) [] := by
+  rw [pv_held, List.append_nil]
+  exact ⟨globalCount_of_check (l := [(0x40, strObj 2)]) (by decide), fun _ h => nomatch h⟩
+
+theorem pv_entry (rd : ByteReader) :
+    CallGlobal pvExt pvL [] (CallState.entry [0x40, box 1] (strView 2) rd) [] :=
+  CallGlobal.entry pv_inv (UntrackedSkips.nil _) fun c o ho => by
+    obtain ⟨rfl, rfl⟩ := strView_heap 2 c o ho; exact ⟨by unfold RcRange; decide, by decide⟩
+
+/-- At counts 2 and 3 no drop exhausts the string: it has no edges to
+it, and its count is above the one reference a drop ends. -/
+theorem str_not_exhausts {rc : Int} (hrc : rc = 2 ∨ rc = 3) (a c : Nat) :
+    ¬ DropExhausts (strView rc).heap a c := fun hE => by
+  cases hE with
+  | @mk _ o n R ho hn _ _ hle =>
+    obtain ⟨rfl, rfl⟩ := strView_heap rc _ _ ho
+    have hn2 : 2 ≤ n := by
+      rcases hrc with rfl | rfl
+      · have : (rcKind (strObj 2).1.rc).logical = some 2 := by decide
+        rw [this] at hn; cases hn; decide
+      · have : (rcKind (strObj 3).1.rc).logical = some 3 := by decide
+        rw [this] at hn; cases hn; decide
+    have he : edgesFrom (strView rc).heap R 0x40 = 0 := Nat.eq_zero_of_not_pos fun hp => by
+      obtain ⟨b, -, o, ho, hm⟩ := edgesFrom_pos hp
+      obtain ⟨-, rfl⟩ := strView_heap rc _ _ ho
+      have e : (strObj rc).2.refs = [] := rfl
+      rw [e] at hm; cases hm
+    rw [he] at hle; split at hle <;> omega
+
+/-- Every operation's ledger condition holds at the call's entry: the
+pending transfer is about an object no drop exhausts, and which is not
+at count 1. -/
+theorem pv_stepOK (G : Nat → Prop) (rd : ByteReader) (t : CallState) :
+    StepLedgerOK G pvL [] (CallState.entry [0x40, box 1] (strView 2) rd) t :=
+  ⟨fun _ _ _ _ => by simp, fun _ _ _ _ _ c hE => absurd hE (str_not_exhausts (.inl rfl) _ _),
+    fun _ o _ ho h1 _ => by
+      obtain ⟨-, rfl⟩ := strView_heap 2 _ o ho; exact absurd h1 (by decide)⟩
+
+/-- **The run theorem admits a pending transfer on an object the call
+reads that no drop of the call can exhaust**: the call drops its
+reference to the string (count 2 to 1) while another thread's drop of
+the other is pending; each step meets its operation's condition
+(`StepLedgerOK`), and the invariant holds at the return, the transfer
+still in the ledger. -/
+example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
+    ∃ obs V' rd' K, CallPost E (fun _ => False) P [0x40, box 1] (strView 2) rd obs
+        (.ok (box 1, V', rd')) ∧
+      GlobalInv V' (fun q => pvExt q + resultRefs (box 1) q) (pvL ++ ([] ++ K)) [] := by
+  obtain ⟨t, hp⟩ := dropCapture_callPost E (fun _ => False) P (c := 0x40) (x := box 1) (by decide)
+    (by unfold box addrSpace; decide) (strView_taskFree 2 0x40) (drop_shared rd)
+  obtain ⟨K, -, -, hG⟩ := CallPost.globalInv (pv_entry rd)
+    (show RunLedgerOK (fun _ => False) pvL [] _ [t] from ⟨pv_stepOK _ rd _, trivial⟩) hp
+  exact ⟨_, _, _, K, hp, hG⟩
+
+/-- A premise asking every entry about an object the call reads at a
+tracked count to be a `stale` edge, the one `CallGlobal.entry` asked
+before each operation asked its own, rejects it. -/
+example (rd : ByteReader) :
+    ¬ CallReads (fun _ => False) (fun _ => False) pvL
+      (CallState.entry [0x40, box 1] (strView 2) rd) := fun h => by
+  have := (h _ (List.mem_singleton_self _) 0x40
+    (.root (.inl (show 0 < argRefs [0x40, box 1] 0x40 by decide)))).2 rfl (strObj 2) rfl (by decide)
+  simp [InFlight.src] at this
+
+/-- `CallReads` admits it with the string among the objects the other
+threads' references and the ledger keep referenced (`Q`, here by the
+transfer alone), and then gives each operation's condition
+(`CallPost.globalInv_reads`). -/
+example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
+    ∃ obs V' rd' K, CallPost E (fun _ => False) P [0x40, box 1] (strView 2) rd obs
+        (.ok (box 1, V', rd')) ∧
+      GlobalInv V' (fun q => pvExt q + resultRefs (box 1) q) (pvL ++ ([] ++ K)) [] := by
+  obtain ⟨t, hp⟩ := dropCapture_callPost E (fun _ => False) P (c := 0x40) (x := box 1) (by decide)
+    (by unfold box addrSpace; decide) (strView_taskFree 2 0x40) (drop_shared rd)
+  obtain ⟨-, K, -, -, hG, -⟩ := CallPost.globalInv_reads (Q := (· = 0x40)) (G := fun _ => False)
+    (fun _ h => h) (fun _ h => h.elim) (fun c hc => by subst hc; decide)
+    (fun x hx c _ => by
+      simp only [pvL, List.mem_singleton] at hx; subst hx
+      exact ⟨by simp [InFlight.src], fun ht _ _ _ => .inr ht.symm⟩)
+    (pv_entry rd) hp
+  exact ⟨_, _, _, K, hp, hG⟩
+
+/-! ## `DecEach` whose first drop changes the heap the second runs on -/
+
+/-- The string at count 3, the call holding two references, a third's
+drop pending. -/
+def str3Held : Nat → Nat := heldOf [(0x40, 2)]
+
+theorem str3_inv : GlobalInv (strView 3) str3Held (pvL ++ []) [] := by
+  rw [List.append_nil]
+  exact ⟨globalCount_of_check (l := [(0x40, strObj 3)]) (by decide), fun _ h => nomatch h⟩
+
+/-- A drop of the string at count 3 leaves it at 2. -/
+theorem str3_dec_heap {V₁ : AllocView} {rd rd₁ : ByteReader}
+    (h : DecRef 0x40 (strView 3) rd (.ok (V₁, rd₁))) : V₁.heap = (strView 2).heap := by
+  obtain ⟨o, ho, hm⟩ := h
+  have ho' : (strView 3).heap 0x40 = some (strObj 3) := rfl
+  rw [ho'] at ho; cases ho
+  simp only [strObj, decRef_st (show (1 : Int) < 3 by decide)] at hm
+  obtain ⟨o, ho, rfl, -⟩ := hm
+  rw [ho'] at ho; cases ho
+  funext c
+  simp only [strView, LeanHeap.setRc, LeanHeap.ofList, List.lookup]
+  by_cases e : c = 0x40
+  · subst e; rfl
+  · have b : (c == 0x40) = false := by simpa using e
+    simp [e, b]
+
+/-- The two drops: 3 to 2, then 2 to 1. -/
+theorem str3_run (rd : ByteReader) :
+    ∃ V₂ rd₂, DecEach [0x40, 0x40] (strView 3) rd V₂ rd₂ ∧ V₂.heap = (strView 1).heap := by
+  have d1 : DecRef 0x40 (strView 3) rd (.ok ({ strView 3 with heap := (strView 3).heap.setRc 0x40 2 },
+      writeBytes rd 0x40 (rcBytes 2))) :=
+    ⟨strObj 3, rfl, by
+      simp only [strObj, decRef_st (show (1 : Int) < 3 by decide)]
+      exact ⟨strObj 3, rfl, rfl, fun x hx => writeBytes_writesOnly rd 0x40 (rcBytes 2) x
+        (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+  have h₁ : ({ strView 3 with heap := (strView 3).heap.setRc 0x40 2 } : AllocView).heap 0x40 =
+      some (strObj 2) := rfl
+  have d2 : DecRef 0x40 { strView 3 with heap := (strView 3).heap.setRc 0x40 2 }
+      (writeBytes rd 0x40 (rcBytes 2))
+      (.ok ({ strView 3 with heap := ((strView 3).heap.setRc 0x40 2).setRc 0x40 1 },
+        writeBytes (writeBytes rd 0x40 (rcBytes 2)) 0x40 (rcBytes 1))) :=
+    ⟨strObj 2, h₁, by
+      simp only [strObj, decRef_st (show (1 : Int) < 2 by decide)]
+      exact ⟨strObj 2, h₁, rfl, fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes 1) x
+        (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+  refine ⟨{ strView 3 with heap := ((strView 3).heap.setRc 0x40 2).setRc 0x40 1 },
+    writeBytes (writeBytes rd 0x40 (rcBytes 2)) 0x40 (rcBytes 1), ?_, ?_⟩
+  · simp only [DecEach, show ¬ IsScalar 0x40 by decide, ite_false]
+    exact ⟨_, _, d1, _, _, d2, rfl, rfl⟩
+  · funext c
+    simp only [strView, LeanHeap.setRc, LeanHeap.ofList, List.lookup]
+    by_cases e : c = 0x40
+    · subst e; rfl
+    · have b : (c == 0x40) = false := by simpa using e
+      simp [e, b]
+
+/-- **`DecEach` under each drop's own condition, on the heap it runs on**
+(`DecEach.globalInv`): the second drop's is asked at the count the first
+left (2), where no drop exhausts the string either, so the pending
+transfer about it, which the words reach, is admitted; the invariant
+holds after both, the transfer still in the ledger. -/
+example (rd : ByteReader) :
+    ∃ V₂ rd₂ K₂, DecEach [0x40, 0x40] (strView 3) rd V₂ rd₂ ∧ V₂.heap = (strView 1).heap ∧
+      GlobalInv V₂ (fun c => str3Held c - argRefs [0x40, 0x40] c) (pvL ++ ([] ++ K₂)) [] := by
+  obtain ⟨V₂, rd₂, hd, hV₂⟩ := str3_run rd
+  obtain ⟨K₂, -, -, -, hG⟩ := DecEach.globalInv (K := []) str3_inv (UntrackedSkips.nil _)
+    (fun c => by
+      by_cases e : c = 0x40
+      · subst e; decide
+      · have hm : c ∉ [0x40, 0x40] := by simp [e]
+        simp [argRefs, List.count_eq_zero_of_not_mem hm])
+    (fun ws₁ w ws₂ V₁ rd₁ hs _ hd₁ => by
+      have hV : V₁.heap = (strView 3).heap ∨ V₁.heap = (strView 2).heap := by
+        rcases ws₁ with _ | ⟨a, _ | ⟨b, l⟩⟩
+        · simp only [DecEach] at hd₁; obtain ⟨rfl, -⟩ := hd₁; exact .inl rfl
+        · simp only [List.cons_append, List.nil_append, List.cons.injEq] at hs
+          obtain ⟨rfl, -, -⟩ := hs
+          simp only [DecEach, show ¬ IsScalar 0x40 by decide, ite_false] at hd₁
+          obtain ⟨V₀, rd₀, hdr, rfl, -⟩ := hd₁
+          exact .inr (str3_dec_heap hdr)
+        · simp at hs
+      rcases hV with h | h <;> rw [h]
+      · exact fun _ _ c hE => absurd hE (str_not_exhausts (.inr rfl) _ _)
+      · exact fun _ _ c hE => absurd hE (str_not_exhausts (.inl rfl) _ _))
+    hd
+  exact ⟨V₂, rd₂, K₂, hd, hV₂, hG⟩
+
+/-! ## A call of two steps: the skips in their order -/
+
+theorem twoView_heap {c : Nat} {o : Obj} (h : twoView.heap c = some o) :
+    (c = 0x40 ∨ c = 0x80) ∧ o = frozenObj := by
+  simp only [twoView, twoList, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact ⟨.inl (by simpa using he), rfl⟩
+  · split at h
+    · next he => cases h; exact ⟨.inr (by simpa using he), rfl⟩
+    · cases h
+
+/-- An operation that keeps the heap and ends one token of `a`, one of
+the two frozen objects, and no other, records exactly the drop's skip of
+`a`. -/
+theorem two_step_skips {s t : CallState} {a : Nat} (ha : a = 0x40 ∨ a = 0x80)
+    (hs : s.view.heap = twoView.heap) (ht : t.view.heap = twoView.heap)
+    (hd : t.held a + 1 = s.held a) {K : List InFlight} (h : CallStepSkips s t K) :
+    K = [.skippedDrop a] := by
+  have hfa : twoView.heap a = some frozenObj := by rcases ha with rfl | rfl <;> rfl
+  rcases h with ⟨a', n, o, -, -, hq, -⟩ | ⟨a', -, -, hq, hsk⟩ | ⟨-, -, hq⟩ | ⟨-, p, o, hp, hset, -⟩ |
+    ⟨-, a', o, o', ho, h1, -⟩ | ⟨-, a', o, ho, h1, -⟩
+  · have := hq a; split at this <;> omega
+  · have := hq a
+    by_cases e : a = a'
+    · subst e; rw [hs, ht] at hsk; exact frozen_dropSkips_at hfa hsk
+    · simp [e] at this; omega
+  · rw [hq] at hd; omega
+  · rw [hs] at hp hset; rw [ht] at hset
+    have h2 := congrFun hset p
+    simp only [LeanHeap.set, ite_true] at h2
+    rw [h2] at hp; cases hp
+  · rw [hs] at ho; obtain ⟨-, rfl⟩ := twoView_heap ho; exact absurd h1 (by decide)
+  · rw [hs] at ho; obtain ⟨-, rfl⟩ := twoView_heap ho; exact absurd h1 (by decide)
+
+def twoExt : Nat → Nat := heldOf [(0x40, N - 1), (0x80, N - 1)]
+
+theorem two_held :
+    (fun q => twoExt q + argRefs [0x40, 0x80] q) = heldOf [(0x40, N), (0x80, N)] :=
+  funext fun q => by
+    by_cases h1 : q = 0x40
+    · subst h1; decide
+    · by_cases h2 : q = 0x80
+      · subst h2; decide
+      · have b1 : (q == 0x40) = false := by simpa using h1
+        have b2 : (q == 0x80) = false := by simpa using h2
+        have hm : q ∉ [0x40, 0x80] := by simp [h1, h2]
+        simp [twoExt, heldOf, argRefs, List.lookup, b1, b2, List.count_eq_zero_of_not_mem hm]
+
+theorem two_taskFree (a : Nat) : TaskFree twoView.heap a := fun c _ o ho hl => by
+  obtain ⟨-, rfl⟩ := twoView_heap ho
+  rw [frozen_untracked] at hl; cases hl
+
+theorem two_drop (a : Nat) (ha : twoView.heap a = some frozenObj) (rd : ByteReader) :
+    DecRef a twoView rd (.ok (twoView, rd)) :=
+  ⟨frozenObj, ha, by
+    have : decRef frozenObj.1.rc = some frozenObj.1.rc := by decide
+    simp [this]⟩
+
+/-- With an empty ledger every operation's condition holds. -/
+theorem stepLedgerOK_nil (G : Nat → Prop) (s t : CallState) : StepLedgerOK G [] [] s t :=
+  ⟨fun _ _ _ _ => by simp, fun _ _ _ _ h => (nomatch h),
+    fun _ _ _ _ _ _ => ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩⟩
+
+/-- **A call's run records its skips in the order of its steps**: it
+drops the frozen object at 0x40, then the one at 0x80, and returns a
+scalar; every `TraceSkips` of the run is the first drop's skip followed
+by the second's, and the invariant after the call holds with them in
+the ledger. -/
+example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
+    ∃ obs, CallPost E (fun _ => False) P [0x40, 0x80] twoView rd obs (.ok (box 1, twoView, rd)) ∧
+      (∀ K, TraceSkips (CallState.entry [0x40, 0x80] twoView rd) obs.states K →
+        K = [.skippedDrop 0x40, .skippedDrop 0x80]) ∧
+      ∃ K, TraceSkips (CallState.entry [0x40, 0x80] twoView rd) obs.states K ∧
+        GlobalInv twoView (fun q => twoExt q + resultRefs (box 1) q) ([] ++ ([] ++ K)) [] := by
+  have h40 : twoView.heap 0x40 = some frozenObj := rfl
+  have h80 : twoView.heap 0x80 = some frozenObj := rfl
+  let s₀ := CallState.entry [0x40, 0x80] twoView rd
+  let s₁ : CallState := ⟨twoView, rd, fun q => s₀.held q - if q = 0x40 then 1 else 0, [], []⟩
+  let s₂ : CallState := ⟨twoView, rd, fun q => s₁.held q - if q = 0x80 then 1 else 0, [], []⟩
+  have hrun : LegalRun E (fun _ => False) s₀ [s₁, s₂] s₂ :=
+    .step (.drop (show 0 < argRefs [0x40, 0x80] 0x40 by decide) (two_taskFree _) (two_drop _ h40 rd))
+      (.step (.drop (show 0 < argRefs [0x40, 0x80] 0x80 - (if (0x80 : Nat) = 0x40 then 1 else 0) by
+          decide) (two_taskFree _) (two_drop _ h80 rd))
+        (.refl _))
+  have hheld : s₂.held = resultRefs (box 1) := funext fun q => by
+    by_cases h1 : q = 0x40
+    · subst h1
+      show argRefs [0x40, 0x80] 0x40 - (if (0x40 : Nat) = 0x40 then 1 else 0) -
+        (if (0x40 : Nat) = 0x80 then 1 else 0) = resultRefs (box 1) 0x40
+      decide
+    · by_cases h2 : q = 0x80
+      · subst h2
+        show argRefs [0x40, 0x80] 0x80 - (if (0x80 : Nat) = 0x40 then 1 else 0) -
+          (if (0x80 : Nat) = 0x80 then 1 else 0) = resultRefs (box 1) 0x80
+        decide
+      · have hm : q ∉ [0x40, 0x80] := by simp [h1, h2]
+        simp [s₂, s₁, s₀, CallState.entry, argRefs, resultRefs, box_isScalar, h1, h2,
+          List.count_eq_zero_of_not_mem hm]
+  have hp : CallPost E (fun _ => False) P [0x40, 0x80] twoView rd ⟨[s₁, s₂], none⟩
+      (.ok (box 1, twoView, rd)) :=
+    ⟨by unfold box addrSpace; decide, rfl, s₂, hrun, rfl, rfl, hheld, rfl, rfl⟩
+  have hall : ∀ K, TraceSkips s₀ [s₁, s₂] K → K = [.skippedDrop 0x40, .skippedDrop 0x80] :=
+    fun K h => by
+      cases h with
+      | cons hc₁ hrest =>
+        cases hrest with
+        | cons hc₂ hnil =>
+          cases hnil
+          rw [two_step_skips (.inl rfl) rfl rfl
+              (show argRefs [0x40, 0x80] 0x40 - (if (0x40 : Nat) = 0x40 then 1 else 0) + 1 =
+                argRefs [0x40, 0x80] 0x40 by decide) hc₁,
+            two_step_skips (.inr rfl) rfl rfl
+              (show argRefs [0x40, 0x80] 0x80 - (if (0x80 : Nat) = 0x40 then 1 else 0) -
+                (if (0x80 : Nat) = 0x80 then 1 else 0) + 1 =
+                argRefs [0x40, 0x80] 0x80 - (if (0x80 : Nat) = 0x40 then 1 else 0) by decide) hc₂]
+          rfl
+  have h₀ : CallGlobal twoExt [] [] s₀ [] :=
+    CallGlobal.entry (by rw [two_held]; exact two_inv) (UntrackedSkips.nil _) fun c o ho => by
+      obtain ⟨-, rfl⟩ := twoView_heap ho; exact ⟨by unfold RcRange; decide, by decide⟩
+  obtain ⟨K, hk, -, hG⟩ := CallPost.globalInv h₀
+    (show RunLedgerOK (fun _ => False) [] [] s₀ [s₁, s₂] from
+      ⟨stepLedgerOK_nil _ _ _, stepLedgerOK_nil _ _ _, trivial⟩) hp
+  exact ⟨_, hp, hall, K, hk, hG⟩
+
+/-! ## Application and forcing over the global invariant -/
+
+/-- With no ledger from before the call, the premise holds at every
+state. -/
+example {R Q : Nat → Prop} {s : CallState} : CallReads R Q [] s := fun _ h => nomatch h
+
+/-- **Application over the global invariant**, with the copying code of
+the closure tests (legal under the geometric room, which in
+`aarch64_va48` grants packable blocks) and the globals as the roots:
+every return of `lean_apply_n` from the invariant with the closure's and
+the arguments' references among the threads', and the premise, leaves
+the invariant with the result's reference, the skips at untracked
+counts, and the premise on the result. -/
+example {F : CallFrame} {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
+    {D : List Nat} {f r : Nat} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hG : ∀ g, G g → 0 < ext g) (hargs : ∀ w ∈ args, w < addrSpace)
+    (hI : EntryOK A F G (f :: args) V rd)
+    (h : GlobalInv V (fun q => ext q + argRefs (f :: args) q) (L ++ K) D)
+    (hK : UntrackedSkips V.heap K)
+    (hR : CallReads G (fun _ => False) L (CallState.entry (f :: args) V rd))
+    (hap : Apply (fun _ => some copySpec) (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
+    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
+      CallReads G (fun _ => False) L (CallState.entry [r] V' rd') :=
+  Apply.globalInv copySpecs_legal (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
+    (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => h) hG (fun _ h => h.elim) hargs hI
+    h hK hR hap
+
+/-- **`lean_thunk_get_own` over the global invariant**: the thunk is a
+reference the caller keeps, among the roots with the globals. -/
+example {F : CallFrame} {G : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight}
+    {D : List Nat} {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hG : ∀ g, G g ∨ g = t → 0 < ext g) (hI : EntryOK A F G [] V rd)
+    (hst : DropStorage V (· = t)) (h : GlobalInv V ext (L ++ K) D)
+    (hK : UntrackedSkips V.heap K)
+    (hR : CallReads (fun q => G q ∨ q = t) (fun _ => False) L (CallState.entry [] V rd))
+    (hg : ThunkGetOwn (fun _ => some copySpec) (.anyRoom A) t V rd (.ok (r, V', rd'))) :
+    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D :=
+  by
+    obtain ⟨K₂, hK₂, hG₂, -⟩ := ThunkGetOwn.globalInv copySpecs_legal
+      (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
+      (RuntimeEnv.packable_of_le _ (by decide)) (fun _ h => .inl h) hG (fun _ h => h.elim) hI hst
+      (.inr rfl) h hK hR hg
+    exact ⟨K₂, hK₂, hG₂⟩
 
 end LeanObjectModelTests.CallGlobal

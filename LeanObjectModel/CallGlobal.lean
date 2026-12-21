@@ -27,25 +27,37 @@ entries from before it.
   drop's ledger condition, and `StaleOnly` of an object at a tracked
   count, are unaffected by them (not `StaleOnly` of the skip's own
   object, at its untracked count).
-- **One step each**: `DecEach` (`DecEach.globalInv`, the premise on the
-  ledger stated once over what the words reach, the skips exactly its
-  drops', `DecEachSkips`) and the owned `lean_thunk_get_own` of a forced
-  thunk (`ThunkGetOwn.globalInv_forced`, exactly the increment's).
+- **One step each**: `DecEach`, the skips exactly its drops'
+  (`DecEachSkips`), under each drop's own ledger condition at the view it
+  runs on (`DecEach.globalInv`) or from the premise over what the words
+  reach (`DecEach.globalInv_reads`), and the owned `lean_thunk_get_own` of
+  a forced thunk (`ThunkGetOwn.globalInv_forced`, exactly the
+  increment's).
 - **The run** (`CallGlobal`): `GlobalInv` with the references outside
   the call and the call's own, the ledger from before the call followed
-  by the run's skips, and the entry premise, kept at every state: no
-  entry from before the call is from an object the call can read
-  (`CallState.Reads`), and each about one at a tracked count is a
-  `stale` edge. Each operation keeps it, recording the skips
-  `CallStepSkips` says (`CallStep.callGlobal`), so a legal run does
-  (`LegalRun.callGlobal`, the skips `TraceSkips` along it), and a
-  return leaves `GlobalInv` with the result's reference
-  (`CallPost.globalInv`). The entry premise is not among the apply
-  theorems' preconditions, which are sequential (`EntryOK`); with no
-  entry before the call it holds trivially (`CallGlobal.entry_of_wf`).
-  It is stronger than each drop's ledger condition: it also rejects a
-  pending transfer on a tracked object the call reads that no drop of
-  the call could exhaust, as it must hold for any run within the rules.
+  by the run's skips. It constrains no entry from before the call: each
+  operation asks its own condition of them where it runs
+  (`StepLedgerOK`: a retain, that its object is not being deleted; a
+  drop, `DropLedgerOK` on the heap it runs on; a write in place or a free
+  at count 1, `StaleOnly` and no entry from the object). Each operation
+  under it keeps the invariant, recording the skips `CallStepSkips` says
+  (`CallStep.callGlobal`), so a legal run each of whose steps meets its
+  condition does (`LegalRun.callGlobal`, `RunLedgerOK`, the skips
+  `TraceSkips` along it), and a return leaves `GlobalInv` with the
+  result's reference (`CallPost.globalInv`). A pending transfer on an
+  object the call reads whose count no drop of the call can exhaust is
+  admitted.
+- **A run whose operations are not known** (`CallReads`): no entry from
+  before the call is from an object the call reads, and each about one
+  at a tracked count is a `stale` edge or about an object the references
+  outside the call and its entries keep referenced. It gives every
+  operation's condition where it runs and holds at the next state
+  (`CallGlobal.stepLedgerOK`, `CallReads.next`), so it is the premise of
+  a callee's whole run (`LegalRun.callGlobal_reads`,
+  `CallPost.globalInv_reads`), and of application and forcing
+  (`ApplyGlobal.lean`). It is not among the apply theorems' sequential
+  preconditions (`EntryOK`); with no entry before the call it holds
+  trivially.
 -/
 
 @[expose] public section
@@ -489,25 +501,48 @@ inductive DecEachSkips : List Nat → AllocView → ByteReader → AllocView →
       ¬ IsScalar w → DecRef w V rd (.ok (V₁, rd₁)) → DropSkips V.heap V₁.heap w K₁ →
       DecEachSkips ws V₁ rd₁ V' rd' K₂ → DecEachSkips (w :: ws) V rd V' rd' (K₁ ++ K₂)
 
+/-- The skips correct no count of an object at a tracked count. -/
+theorem UntrackedSkips.ledgerAt_tracked {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    {c : Nat} {o : Obj} (hc : H c = some o) (ht : (rcKind o.1.rc).logical.isSome) :
+    ledgerAt K c = 0 := by
+  induction K with
+  | nil => rfl
+  | cons x K ih =>
+    obtain ⟨-, o', ho', hu, -⟩ := h x List.mem_cons_self
+    have e : x.target ≠ c := fun e => by rw [e, hc] at ho'; cases ho'; rw [hu] at ht; cases ht
+    rw [ledgerAt_cons, ih fun y hy => h y (List.mem_cons_of_mem _ hy)]
+    simp [e]
+
+/-- **What a drop can exhaust, the threads and the ledger hold at most
+the dropped reference of**: the object's count is at most its
+references from the objects the drop exhausts (some of its heap edges),
+plus one for the root, and the invariant counts all its heap edges, the
+threads' references and its entries. -/
+theorem GlobalCount.exhausts_le {H : LeanHeap} {held : Nat → Nat} (h : GlobalCount H held L D)
+    {a c : Nat} (hE : DropExhausts H a c) (hcD : c ∉ D) :
+    (held c : Int) + ledgerAt L c ≤ if c = a then 1 else 0 := by
+  obtain ⟨S, hS, hcount, -⟩ := h
+  cases hE with
+  | @mk _ o n R ho hn hR hRex hle =>
+    have heq := hcount c o n ho hcD (rawCount_of_logical hn)
+    have hsub := edgesFrom_le_of_sub (H := H) hR hS.1 (fun b hb => hS.2 b (by
+      cases hRex b hb with
+      | mk _ hb' _ _ _ _ => rw [hb']; rfl)) c
+    by_cases e : c = a
+    · subst e; simp only [ite_true] at hle ⊢; omega
+    · simp only [e, ite_false, Nat.add_zero] at hle ⊢; omega
+
 /-- **`DecEach` as one step** (`lean_dec` of each word, `lean_apply`'s
 drops of its erased arguments): the threads lose the references the
 words carry (`argRefs`), and the ledger gains exactly the drops' skips
-(`DecEachSkips`), each a `skippedDrop` at an untracked count. Each drop's ledger condition comes
-from one premise on the ledger before the first: no entry other than a
-`stale` edge is about an object the words reach at a tracked count, and
-none discounts an edge of one (`DropLedgerOK.of_reachable`, for all the
-words at once). A drop allocates nothing and keeps the bodies of what
-survives, so what a later word reaches the words reached before; and an
-object at a tracked count after a drop was at one before it. The
-premise is a sufficient condition, not each drop's own ledger condition
-on the heap it runs on: it rejects an entry about a tracked object a
-word reaches that no drop exhausts (another thread's pending drop on a
-child of a frozen word, say). -/
+(`DecEachSkips`), each a `skippedDrop` at an untracked count. Each
+drop asks its own ledger condition (`DropLedgerOK`), on the heap it
+runs on: the one the drops of the words before it leave. -/
 theorem DecEach.globalInv {ws : List Nat} :
     ∀ {V V' : AllocView} {rd rd' : ByteReader} {held : Nat → Nat} {K : List InFlight},
     GlobalInv V held (L ++ K) D → UntrackedSkips V.heap K → (∀ c, argRefs ws c ≤ held c) →
-    (∀ x ∈ L, ∀ c o, Reachable V.heap (fun q => q ∈ ws ∧ ¬ IsScalar q) c → V.heap c = some o →
-      (rcKind o.1.rc).logical.isSome → (x.target = c → x.src.isSome) ∧ x.src ≠ some c) →
+    (∀ ws₁ w ws₂ V₁ rd₁, ws = ws₁ ++ w :: ws₂ → ¬ IsScalar w → DecEach ws₁ V rd V₁ rd₁ →
+      DropLedgerOK L V₁.heap w) →
     DecEach ws V rd V' rd' →
     ∃ K₂, DecEachSkips ws V rd V' rd' K₂ ∧ (∀ x ∈ K₂, ∃ c, x = .skippedDrop c) ∧
       UntrackedSkips V'.heap (K ++ K₂) ∧
@@ -520,7 +555,7 @@ theorem DecEach.globalInv {ws : List Nat} :
     have e : (fun c => held c - argRefs [] c) = held := funext fun c => by simp [argRefs]
     rw [e]; simpa using h
   | cons w ws ih =>
-    intro V V' rd rd' held K h hK hc hL hd
+    intro V V' rd rd' held K h hK hc hok hd
     simp only [DecEach] at hd
     split at hd
     · next hw =>
@@ -530,6 +565,83 @@ theorem DecEach.globalInv {ws : List Nat} :
         · subst e; simp [hw]
         · simp [e]
       obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih h hK (fun c => e c ▸ hc c)
+        (fun ws₁ w' ws₂ V₁ rd₁ hs hw' hd₁ => hok (w :: ws₁) w' ws₂ V₁ rd₁ (by rw [hs]; rfl) hw'
+          (by simp only [DecEach, hw, ite_true]; exact hd₁)) hd
+      refine ⟨K₂, .scalar hw hds, hk, hK₂, ?_⟩
+      have e' : (fun c => held c - argRefs (w :: ws) c) = fun c => held c - argRefs ws c :=
+        funext fun c => by rw [e c]
+      rw [e']; exact hG
+    · next hw =>
+      obtain ⟨V₁, rd₁, hdr, hrest⟩ := hd
+      have hw1 : 1 ≤ held w := by
+        have := hc w; rw [argRefs_cons] at this; simp [hw] at this; omega
+      obtain ⟨K₁, hs, hK₁, hG₁⟩ := h.decRef_untracked hK hw1
+        (hok [] w ws V rd rfl hw (by simp [DecEach])) hdr
+      obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih (held := fun c => held c - single w c) (K := K ++ K₁) hG₁ hK₁
+        (fun c => by
+          have := hc c; rw [argRefs_cons] at this
+          by_cases e : c = w
+          · subst e; simp only [hw, not_false_eq_true, and_self, ite_true] at this
+            simp only [single_self]; omega
+          · simp only [e, false_and, ite_false, Nat.add_zero] at this
+            rw [single_ne e]; omega)
+        (fun ws₁ w' ws₂ V₂ rd₂ hs' hw' hd₂ => hok (w :: ws₁) w' ws₂ V₂ rd₂ (by rw [hs']; rfl) hw'
+          (by simp only [DecEach, hw, ite_false]; exact ⟨V₁, rd₁, hdr, hd₂⟩))
+        hrest
+      refine ⟨K₁ ++ K₂, .drop hw hdr hs hds, fun x hx => ?_, by rwa [List.append_assoc] at hK₂, ?_⟩
+      · rcases List.mem_append.mp hx with hx | hx
+        · rcases hs with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hk', -⟩
+          · split at hx
+            · simp only [List.mem_singleton] at hx; exact ⟨w, hx⟩
+            · cases hx
+          · exact hk' x hx
+        · exact hk x hx
+      · have e : (fun c => held c - single w c - argRefs ws c) = fun c => held c - argRefs (w :: ws) c :=
+          funext fun c => by
+            rw [argRefs_cons]
+            by_cases e : c = w
+            · subst e; simp only [single_self, hw, not_false_eq_true, and_self, ite_true]; omega
+            · simp only [single_ne e, e, false_and, ite_false, Nat.add_zero, Nat.sub_zero]
+        rw [← e]; simp only [List.append_assoc] at hG ⊢; exact hG
+
+/-- **`DecEach` from one premise before the first drop**, for a caller
+that does not follow the drops: no entry discounts an edge of an object
+the words reach, and every entry about one at a tracked count is a
+`stale` edge or about an object of `Q`, which the references the drops
+leave and its entries keep at one at least, so that no drop can exhaust
+it (`GlobalCount.exhausts_le`). A drop allocates nothing and keeps the
+bodies of what survives, so what a later word reaches the words reached
+before; and an object at a tracked count after a drop was at one before
+it: the premise gives each drop's condition (`DecEach.globalInv`). -/
+theorem DecEach.globalInv_reads {Q : Nat → Prop} {ws : List Nat} :
+    ∀ {V V' : AllocView} {rd rd' : ByteReader} {held : Nat → Nat} {K : List InFlight},
+    GlobalInv V held (L ++ K) D → UntrackedSkips V.heap K → (∀ c, argRefs ws c ≤ held c) →
+    (∀ c, Q c → 1 ≤ (held c : Int) - argRefs ws c + ledgerAt L c) →
+    (∀ x ∈ L, ∀ c o, Reachable V.heap (fun q => q ∈ ws ∧ ¬ IsScalar q) c → V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome → x.src ≠ some c ∧ (x.target = c → x.src.isSome ∨ Q c)) →
+    DecEach ws V rd V' rd' →
+    ∃ K₂, DecEachSkips ws V rd V' rd' K₂ ∧ (∀ x ∈ K₂, ∃ c, x = .skippedDrop c) ∧
+      UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun c => held c - argRefs ws c) (L ++ (K ++ K₂)) D := by
+  induction ws with
+  | nil =>
+    intro V V' rd rd' held K h hK _ _ _ hd
+    obtain ⟨rfl, rfl⟩ := hd
+    refine ⟨[], .nil _ _, (fun _ h => by cases h), by simpa using hK, ?_⟩
+    have e : (fun c => held c - argRefs [] c) = held := funext fun c => by simp [argRefs]
+    rw [e]; simpa using h
+  | cons w ws ih =>
+    intro V V' rd rd' held K h hK hc hQ hL hd
+    simp only [DecEach] at hd
+    split at hd
+    · next hw =>
+      have e : ∀ c, argRefs (w :: ws) c = argRefs ws c := fun c => by
+        rw [argRefs_cons]
+        by_cases e : c = w
+        · subst e; simp [hw]
+        · simp [e]
+      obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih h hK (fun c => e c ▸ hc c)
+        (fun c hq => by have := hQ c hq; rw [e c] at this; exact this)
         (fun x hx c o hr => hL x hx c o
           (Reachable.back (fun q hq => ⟨List.mem_cons_of_mem _ hq.1, hq.2⟩)
             (fun _ o' h => ⟨o', h, rfl⟩) hr)) hd
@@ -541,9 +653,31 @@ theorem DecEach.globalInv {ws : List Nat} :
       obtain ⟨V₁, rd₁, hdr, hrest⟩ := hd
       have hw1 : 1 ≤ held w := by
         have := hc w; rw [argRefs_cons] at this; simp [hw] at this; omega
-      obtain ⟨K₁, hs, hK₁, hG₁⟩ := h.decRef_untracked hK hw1
-        (dropLedgerOK_of_roots (R := fun q => q ∈ w :: ws ∧ ¬ IsScalar q) ⟨List.mem_cons_self, hw⟩ hL)
-        hdr
+      have hdl : DropLedgerOK L V.heap w := fun x hx c hE => by
+        have hr : Reachable V.heap (fun q => q ∈ w :: ws ∧ ¬ IsScalar q) c :=
+          Reachable.mono_roots (fun q e => by subst e; exact ⟨List.mem_cons_self, hw⟩) hE.reachable
+        obtain ⟨o, ho⟩ : ∃ o, V.heap c = some o := by
+          cases hE with
+          | mk _ ho _ _ _ _ => exact ⟨_, ho⟩
+        have hxc := hL x hx c o hr ho (hE.tracked ho)
+        refine ⟨fun e => ?_, hxc.1⟩
+        by_cases hcD : c ∈ D
+        · exact (h.1.unref (.inl hcD)).2.1 x (List.mem_append_left _ hx) e
+        rcases hxc.2 e with hs | hq
+        · exact hs
+        · exfalso
+          have hle := GlobalCount.exhausts_le h.1 hE hcD
+          have hq := hQ c hq
+          rw [ledgerAt_append, hK.ledgerAt_tracked ho (hE.tracked ho)] at hle
+          have hcc := hc c
+          rw [argRefs_cons] at hq hcc
+          by_cases e : c = w
+          · subst e
+            simp only [hw, not_false_eq_true, and_self, ite_true] at hle hq hcc
+            omega
+          · simp only [e, false_and, ite_false, Nat.add_zero] at hle hq hcc
+            omega
+      obtain ⟨K₁, hs, hK₁, hG₁⟩ := h.decRef_untracked hK hw1 hdl hdr
       obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih (held := fun c => held c - single w c) (K := K ++ K₁) hG₁ hK₁
         (fun c => by
           have := hc c; rw [argRefs_cons] at this
@@ -551,6 +685,13 @@ theorem DecEach.globalInv {ws : List Nat} :
           · subst e; simp only [hw, not_false_eq_true, and_self, ite_true] at this
             simp only [single_self]; omega
           · simp only [e, false_and, ite_false, Nat.add_zero] at this
+            rw [single_ne e]; omega)
+        (fun c hq => by
+          have := hQ c hq; have hcc := hc c; rw [argRefs_cons] at this hcc
+          by_cases e : c = w
+          · subst e; simp only [hw, not_false_eq_true, and_self, ite_true] at this hcc
+            simp only [single_self]; omega
+          · simp only [e, false_and, ite_false, Nat.add_zero] at this hcc
             rw [single_ne e]; omega)
         (fun x hx c o' hr ho' ht => by
           obtain ⟨o, ho, -, -, k, hk⟩ := hdr.back ho'
@@ -714,27 +855,17 @@ the skips `K` the call's own steps have recorded so far:
   tokens, and the ledger `L ++ K`;
 - every skip at an untracked count, from no edge (`UntrackedSkips`);
 - every object's count in `m_rc`'s range, and its extent positive;
-- every declared global referred to from outside the call;
-- **the entry premise on the ledger**, at every state: no entry of `L`
-  discounts an edge of an object the call can read (`CallState.Reads`),
-  and every entry of `L` about one at a tracked count is a `stale`
-  edge. The call's own drops can free only what it reads, so their
-  ledger conditions follow (`CallGlobal.dropLedgerOK`), and so do the
-  exclusivity of what it writes or frees (`CallGlobal.staleOnly`,
-  `CallGlobal.no_src`) and that what it retains is not being deleted
-  (`CallGlobal.not_mem_D`);
 - the raw blocks pending, of positive size, at distinct addresses, with
   no object; the reserved blocks pending, distinct, and not raw.
-The steps keep it (`CallStep.callGlobal`), so a legal run does
-(`LegalRun.callGlobal`). -/
-structure CallGlobal (G : Nat → Prop) (ext : Nat → Nat) (L : List InFlight) (D : List Nat)
+Nothing here constrains `L`: each operation asks its own condition of
+it, at the state where it runs (`StepLedgerOK`). The steps keep it
+(`CallStep.callGlobal`), so a legal run each of whose steps meets its
+condition does (`LegalRun.callGlobal`). -/
+structure CallGlobal (ext : Nat → Nat) (L : List InFlight) (D : List Nat)
     (s : CallState) (K : List InFlight) : Prop where
   inv : GlobalInv s.view (fun q => ext q + s.held q) (L ++ K) D
   skips : UntrackedSkips s.view.heap K
   objs : ∀ c o, s.view.heap c = some o → RcRange o.1.rc ∧ 0 < o.extent
-  globals : ∀ g, G g → 0 < ext g
-  reads : ∀ x ∈ L, ∀ c, s.Reads G c → x.src ≠ some c ∧
-    (x.target = c → ∀ o, s.view.heap c = some o → (rcKind o.1.rc).logical.isSome → x.src.isSome)
   raw_pending : ∀ b ∈ s.raw, b ∈ s.view.pending
   raw_pos : ∀ b ∈ s.raw, 0 < b.2
   raw_free : ∀ b ∈ s.raw, s.view.heap b.1 = none
@@ -743,80 +874,57 @@ structure CallGlobal (G : Nat → Prop) (ext : Nat → Nat) (L : List InFlight) 
   resv_nodup : s.resv.Nodup
   resv_raw : ∀ b ∈ s.resv, b ∉ s.raw
 
-/-- What the call can read is not being deleted: a reference the call
-holds or a global is one some thread holds, and an edge to an object
-being deleted is a `stale` one, from an object the call cannot read. -/
-theorem CallGlobal.not_mem_D (h : CallGlobal G ext L D s K) {a : Nat} (ha : s.Reads G a) :
-    a ∉ D := by
-  induction ha with
-  | root hr =>
-    intro hD
-    have := (h.inv.1.unref (.inl hD)).1
-    simp only at this
-    rcases hr with hr | hr
-    · omega
-    · have := h.globals _ hr; omega
-  | @edge b c ob hb hob hm ih =>
-    intro hD
-    have k := (h.inv.1.unref (.inl hD)).2.2 b ob hob
-    have hpos := List.count_pos_iff.mpr hm
-    rw [k] at hpos
-    rcases List.mem_append.mp (List.count_pos_iff.mp hpos) with hx | hx
-    · exact (h.reads _ hx b hb).1 rfl
-    · have := h.skips.src hx; simp [InFlight.src] at this
+/-- **Each operation's ledger condition**, at the state `s` where it
+runs, toward `t`, on the ledger `L` the call started with (the skips the
+call records itself add nothing to any of them):
+- a retain (`lean_inc_ref_n`) of `a`: `a` is not being deleted;
+- a drop (`lean_dec_ref`) of `a`: the drop's own condition
+  (`DropLedgerOK`) on the heap it runs on: no entry is about an object
+  whose count the drop can exhaust but a `stale` edge, and none
+  discounts an edge of one. An entry about an object the call reads
+  whose count the drop cannot exhaust, another thread's pending
+  transfer on it say, is allowed;
+- a write in place or a free of an object at count 1, either of which
+  replaces it: every entry about it is a `stale` edge (`StaleOnly`), and
+  none discounts an edge of it.
+The other operations ask nothing. Each clause is an implication from
+its operation's transition, so a step asks only the conditions of the
+operations it is. -/
+def StepLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) (s t : CallState) : Prop :=
+  (∀ a n, s.Reads G a → IncRefN a n s.view s.bytes (.ok (t.view, t.bytes)) → a ∉ D) ∧
+  (∀ a, 0 < s.held a → DecRef a s.view s.bytes (.ok (t.view, t.bytes)) →
+    DropLedgerOK L s.view.heap a) ∧
+  (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 → t.view.heap a ≠ some o →
+    StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a)
 
-/-- The ledger condition of the call's drop of a reference it holds. -/
-theorem CallGlobal.dropLedgerOK (h : CallGlobal G ext L D s K) {a : Nat} (ha : 0 < s.held a) :
-    DropLedgerOK L s.view.heap a :=
-  dropLedgerOK_of_roots (R := fun q => 0 < s.held q ∨ G q) (.inl ha) fun x hx c o hc ho ht =>
-    ⟨fun e => (h.reads x hx c hc).2 e o ho ht, (h.reads x hx c hc).1⟩
+/-- Each step of a run from `s` along the states `tr` meets its
+operation's ledger condition (`StepLedgerOK`), at the state where it
+runs. -/
+def RunLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) :
+    CallState → List CallState → Prop
+  | _, [] => True
+  | s, t :: tr => StepLedgerOK G L D s t ∧ RunLedgerOK G L D t tr
 
-/-- No entry discounts an edge of what the call holds. -/
-theorem CallGlobal.no_src (h : CallGlobal G ext L D s K) {a : Nat} (ha : 0 < s.held a) :
-    ∀ x ∈ L ++ K, x.src ≠ some a := fun x hx => by
+/-- What a step's next state `t` reads from the roots `G` and its tokens
+the state `s` read, or is at an address that had no object; and every
+object at an untracked count stays at one. Every operation gives it
+(`CallStep.callGlobal`). -/
+def StepBack (G : Nat → Prop) (s t : CallState) : Prop :=
+  (∀ c, t.Reads G c → s.Reads G c ∨ s.view.heap c = none) ∧
+  ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
+    ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none
+
+theorem StepBack.same {t : CallState} (hh : t.view.heap = s.view.heap) (hd : t.held = s.held) :
+    StepBack G s t := by
+  refine ⟨fun c hc => .inl ?_, fun c o hc hu => ⟨o, by rw [hh]; exact hc, hu⟩⟩
+  unfold CallState.Reads at hc ⊢; rw [hh, hd] at hc; exact hc
+
+/-- No skip discounts an edge. -/
+theorem UntrackedSkips.no_src {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    {a : Nat} (hL : ∀ x ∈ L, x.src ≠ some a) : ∀ x ∈ L ++ K, x.src ≠ some a := fun x hx => by
   rcases List.mem_append.mp hx with hx | hx
-  · exact (h.reads x hx a (.root (.inl ha))).1
-  · rw [h.skips.src hx]; simp
-
-/-- Every entry about an object the call holds at a tracked count is a
-`stale` edge. -/
-theorem CallGlobal.staleOnly (h : CallGlobal G ext L D s K) {a : Nat} (ha : 0 < s.held a) {o : Obj}
-    (ho : s.view.heap a = some o) (ht : (rcKind o.1.rc).logical.isSome) : StaleOnly (L ++ K) a :=
-  h.skips.staleOnly ho ht fun x hx hxa => (h.reads x hx a (.root (.inl ha))).2 hxa o ho ht
-
-/-- The ledger premise carries over to a next state whose reach comes
-from the state's, or from addresses that had no object, and that keeps
-every object at an untracked count at one. -/
-theorem CallGlobal.reads_next (h : CallGlobal G ext L D s K) {t : CallState}
-    (hback : ∀ c, t.Reads G c → s.Reads G c ∨ s.view.heap c = none)
-    (hkeep : ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
-      ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none) :
-    ∀ x ∈ L, ∀ c, t.Reads G c → x.src ≠ some c ∧
-      (x.target = c → ∀ o, t.view.heap c = some o → (rcKind o.1.rc).logical.isSome →
-        x.src.isSome) := by
-  intro x hx c hc
-  have hfresh : s.view.heap c = none → x.src ≠ some c ∧ (x.target = c → x.src.isSome) := fun hn => by
-    have hU := h.inv.1.unref (.inr hn)
-    refine ⟨fun hs => ?_, fun ht => hU.2.1 x (List.mem_append_left _ hx) ht⟩
-    obtain ⟨y, hy⟩ := InFlight.eq_stale (a := x.target) rfl (by rw [hs]; rfl)
-    rw [hy] at hs hx
-    simp only [InFlight.src, Option.some.injEq] at hs
-    subst hs
-    have := h.inv.1.stale_le y x.target
-    rw [hn] at this
-    simp only [Option.map_none, Option.getD_none, Nat.le_zero, List.count_eq_zero] at this
-    exact this (List.mem_append_left K hx)
-  rcases hback c hc with hr | hn
-  · refine ⟨(h.reads x hx c hr).1, fun ht o' ho' htr => ?_⟩
-    cases hs : s.view.heap c with
-    | none => exact (hfresh hs).2 ht
-    | some o =>
-      cases hu : (rcKind o.1.rc).logical with
-      | some _ => exact (h.reads x hx c hr).2 ht o hs (by simp [hu])
-      | none =>
-        obtain ⟨o'', ho'', hu'⟩ := hkeep c o hs hu
-        rw [ho'] at ho''; cases ho''; rw [hu'] at htr; cases htr
-  · exact ⟨(hfresh hn).1, fun ht _ _ _ => (hfresh hn).2 ht⟩
+  · exact hL x hx
+  · rw [h.src hx]; simp
 
 /-- The skips one operation of a call records, as a function of its
 transition from `s` to `t`: a retain's, those of its `lean_inc_ref_n`
@@ -853,24 +961,25 @@ theorem GlobalCount.congr_held {H : LeanHeap} {held held' : Nat → Nat} {L : Li
   have : held = held' := funext e
   subst this; exact h
 
-/-! ## Each operation -/
+/-! ## Each operation, under its own ledger condition -/
 
-theorem CallGlobal.retain (h : CallGlobal G ext L D s K) {a n : Nat} {V' : AllocView}
-    {rd' : ByteReader} (hr : s.Reads G a) (hi : IncRefN a n s.view s.bytes (.ok (V', rd'))) :
+theorem CallGlobal.retain (h : CallGlobal ext L D s K) {a n : Nat} {V' : AllocView}
+    {rd' : ByteReader} (haD : a ∉ D) (hr : s.Reads G a)
+    (hi : IncRefN a n s.view s.bytes (.ok (V', rd'))) :
     ∃ K₂, CallStepSkips s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩ K₂ ∧
-      CallGlobal G ext L D ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩
-        (K ++ K₂) := by
-  obtain ⟨o, ho, -, hK₂, hG⟩ := h.inv.incRefN_skips h.skips (h.not_mem_D hr)
+      CallGlobal ext L D ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩
+        (K ++ K₂) ∧
+      StepBack G s ⟨V', rd', fun q => s.held q + if q = a then n else 0, s.raw, s.resv⟩ := by
+  obtain ⟨o, ho, -, hK₂, hG⟩ := h.inv.incRefN_skips h.skips haD
     (fun o ho => (h.objs a o ho).1) hi
   have hra := (h.objs a o ho).1
   refine ⟨_, .inl ⟨a, n, o, ho, hi, fun q => rfl, rfl⟩, ?_⟩
   obtain ⟨o', ho', rfl, -, -⟩ := hi
   rw [ho] at ho'; cases ho'
   have hkeep := setRc_incRefN_keep (n := n) ho hra
-  refine ⟨hG.congr_held fun c => Nat.add_assoc _ _ _, hK₂, fun c o' hc => ?_, h.globals,
-    h.reads_next (fun c hc => ?_) hkeep, h.raw_pending, h.raw_pos,
-    fun b hb => LeanHeap.setRc_none.mpr (h.raw_free b hb), h.raw_nodup, h.resv_pending, h.resv_nodup,
-    h.resv_raw⟩
+  refine ⟨⟨hG.congr_held fun c => Nat.add_assoc _ _ _, hK₂, fun c o' hc => ?_, h.raw_pending,
+    h.raw_pos, fun b hb => LeanHeap.setRc_none.mpr (h.raw_free b hb), h.raw_nodup, h.resv_pending,
+    h.resv_nodup, h.resv_raw⟩, fun c hc => ?_, hkeep⟩
   · obtain ⟨o₀, h₀, -, he, hne⟩ := setRc_some hc
     refine ⟨?_, he ▸ (h.objs c o₀ h₀).2⟩
     by_cases e : c = a
@@ -890,19 +999,20 @@ theorem CallGlobal.retain (h : CallGlobal G ext L D s K) {a n : Nat} {V' : Alloc
       · exact .inl (.edge hb h₀ (hb₀ ▸ hm))
       · rw [hb] at h₀; cases h₀
 
-theorem CallGlobal.drop (h : CallGlobal G ext L D s K) {a : Nat} {V' : AllocView}
-    {rd' : ByteReader} (ha : 0 < s.held a) (hd : DecRef a s.view s.bytes (.ok (V', rd'))) :
+theorem CallGlobal.drop (h : CallGlobal ext L D s K) {a : Nat} {V' : AllocView}
+    {rd' : ByteReader} (ha : 0 < s.held a) (hdl : DropLedgerOK L s.view.heap a)
+    (hd : DecRef a s.view s.bytes (.ok (V', rd'))) :
     ∃ K₂, CallStepSkips s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩ K₂ ∧
-      CallGlobal G ext L D ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩
-        (K ++ K₂) := by
-  obtain ⟨K₂, hs, hK, hG⟩ := h.inv.decRef_untracked h.skips (by omega) (h.dropLedgerOK ha) hd
+      CallGlobal ext L D ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩
+        (K ++ K₂) ∧
+      StepBack G s ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩ := by
+  obtain ⟨K₂, hs, hK, hG⟩ := h.inv.decRef_untracked h.skips (by omega) hdl hd
   have hp := hd.pending
-  refine ⟨K₂, .inr (.inl ⟨a, ha, hd, fun q => rfl, hs⟩), hG.congr_held fun c => ?_, hK,
-    fun c o' hc => ?_, h.globals, h.reads_next (fun c hc => ?_)
-      (fun c o hc hu => ⟨o, hd.keep_untracked hc hu, hu⟩),
-    fun b hb => by simp only [hp]; exact h.raw_pending b hb, h.raw_pos,
+  refine ⟨K₂, .inr (.inl ⟨a, ha, hd, fun q => rfl, hs⟩), ⟨hG.congr_held fun c => ?_, hK,
+    fun c o' hc => ?_, fun b hb => by simp only [hp]; exact h.raw_pending b hb, h.raw_pos,
     fun b hb => hd.none (h.raw_free b hb), h.raw_nodup,
-    fun b hb => by simp only [hp]; exact h.resv_pending b hb, h.resv_nodup, h.resv_raw⟩
+    fun b hb => by simp only [hp]; exact h.resv_pending b hb, h.resv_nodup, h.resv_raw⟩,
+    fun c hc => ?_, fun c o hc hu => ⟨o, hd.keep_untracked hc hu, hu⟩⟩
   · by_cases e : c = a
     · subst e; simp only [single_self, ite_true]; omega
     · simp only [single_ne e, e, ite_false, Nat.sub_zero]
@@ -915,14 +1025,15 @@ theorem CallGlobal.drop (h : CallGlobal G ext L D s K) {a : Nat} {V' : AllocView
       · exact .inr hq
     · obtain ⟨o, ho, hb, -⟩ := hd.back h; exact ⟨o, ho, hb⟩
 
-theorem CallGlobal.alloc (h : CallGlobal G ext L D s K) {n p : Nat} {V' : AllocView}
+theorem CallGlobal.alloc (h : CallGlobal ext L D s K) {n p : Nat} {V' : AllocView}
     {rd' : ByteReader} (ha : s.view.Allocated E s.bytes n p V' rd') :
     CallStepSkips s ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩ K := by
+      CallGlobal ext L D ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩ K ∧
+      StepBack G s ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩ := by
   obtain ⟨hn, -, -, hap, rfl, -⟩ := ha
-  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), h.inv, h.skips, h.objs, h.globals, h.reads,
+  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), ⟨h.inv, h.skips, h.objs,
     fun b hb => ?_, fun b hb => ?_, fun b hb => ?_, ?_, fun b hb => List.mem_cons_of_mem _ (h.resv_pending b hb),
-    h.resv_nodup, fun b hb hm => ?_⟩
+    h.resv_nodup, fun b hb hm => ?_⟩, StepBack.same rfl rfl⟩
   · rcases List.mem_cons.mp hb with rfl | hb
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (h.raw_pending b hb)
@@ -944,20 +1055,24 @@ theorem CallGlobal.alloc (h : CallGlobal G ext L D s K) {n p : Nat} {V' : AllocV
     · have := hap.2.1 _ (h.resv_pending _ hb); omega
     · exact h.resv_raw b hb hm
 
-theorem CallGlobal.init (h : CallGlobal G ext L D s K) (rd' : ByteReader) :
+theorem CallGlobal.init (h : CallGlobal ext L D s K) (rd' : ByteReader) :
     CallStepSkips s ⟨s.view, rd', s.held, s.raw, s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨s.view, rd', s.held, s.raw, s.resv⟩ K :=
-  ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), h.inv, h.skips, h.objs, h.globals, h.reads, h.raw_pending,
-    h.raw_pos, h.raw_free, h.raw_nodup, h.resv_pending, h.resv_nodup, h.resv_raw⟩
+      CallGlobal ext L D ⟨s.view, rd', s.held, s.raw, s.resv⟩ K ∧
+      StepBack G s ⟨s.view, rd', s.held, s.raw, s.resv⟩ :=
+  ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), ⟨h.inv, h.skips, h.objs, h.raw_pending,
+    h.raw_pos, h.raw_free, h.raw_nodup, h.resv_pending, h.resv_nodup, h.resv_raw⟩, StepBack.same rfl rfl⟩
 
-theorem CallGlobal.publish (h : CallGlobal G ext L D s K) {p : Nat} {o : Obj}
+theorem CallGlobal.publish (h : CallGlobal ext L D s K) {p : Nat} {o : Obj}
     (hraw : (p, o.extent) ∈ s.raw) (h1 : o.1.rc = 1) (hle : ∀ q, o.2.refs.count q ≤ s.held q) :
     CallStepSkips s ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent),
         s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨s.view.publish p o, s.bytes,
+      CallGlobal ext L D ⟨s.view.publish p o, s.bytes,
         fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent),
-        s.resv⟩ K := by
+        s.resv⟩ K ∧
+      StepBack G s ⟨s.view.publish p o, s.bytes,
+        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent),
+        s.resv⟩ := by
   have hp : s.view.heap p = none := h.raw_free _ hraw
   have hnd := nodup_of_fst h.raw_nodup
   have hF := h.inv.1.fillFresh (r := p) hp o (by rw [h1]; decide) (ws := []) (ms := o.2.refs)
@@ -972,11 +1087,11 @@ theorem CallGlobal.publish (h : CallGlobal G ext L D s K) {p : Nat} {o : Obj}
       (s.view.publish p o).heap c = some oc := fun c oc hc _ => by
     have e : c ≠ p := fun e => by rw [e, hp] at hc; cases hc
     simp only [AllocView.publish, e, ite_false]; exact hc
-  refine ⟨.inr (.inr (.inr (.inl ⟨rfl, p, o, hp, rfl, fun q => rfl⟩))), ⟨?_, fun c hc => ?_⟩,
-    h.skips.keep hsame, fun c o' hc => ?_, h.globals, h.reads_next (fun c hc => ?_) hkeep,
+  refine ⟨.inr (.inr (.inr (.inl ⟨rfl, p, o, hp, rfl, fun q => rfl⟩))), ⟨⟨?_, fun c hc => ?_⟩,
+    h.skips.keep hsame, fun c o' hc => ?_,
     fun b hb => ?_, fun b hb => h.raw_pos b (List.mem_of_mem_erase hb), fun b hb => ?_,
     List.Nodup.sublist (List.erase_sublist.map _) h.raw_nodup, fun b hb => ?_, h.resv_nodup,
-    fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩
+    fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩, fun c hc => ?_, hkeep⟩
   · rw [hheap]
     simp only [List.map_nil, List.nil_append] at hF
     refine hF.congr_held fun q => ?_
@@ -991,6 +1106,14 @@ theorem CallGlobal.publish (h : CallGlobal G ext L D s K) {p : Nat} {o : Obj}
       simp only [AllocView.publish, ite_true, Option.some.injEq] at hc; subst hc
       refine ⟨by rw [h1]; exact ⟨by decide, by decide⟩, h.raw_pos _ hraw⟩
     · simp only [AllocView.publish, e, ite_false] at hc; exact h.objs c o' hc
+  · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
+    exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
+  · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
+    have e : b.1 ≠ p := fun e => hne (nodup_fst_inj h.raw_nodup hb hraw e)
+    show (if b.1 = p then some o else s.view.heap b.1) = none
+    simp only [e, ite_false]; exact h.raw_free b hb
+  · have hne : b ≠ (p, o.extent) := fun e => h.resv_raw b hb (e ▸ hraw)
+    exact (List.mem_erase_of_ne hne).mpr (h.resv_pending b hb)
   · refine Reachable.back_fresh (fun q hq => ?_) (fun b ob' c hb hob' hm => ?_) hc
     · rcases hq with hq | hq
       · by_cases e : q = p
@@ -1006,23 +1129,31 @@ theorem CallGlobal.publish (h : CallGlobal G ext L D s K) {p : Nat} {o : Obj}
         rcases hb with hb | hb
         · exact .inl (.edge hb hob' hm)
         · rw [hb] at hob'; cases hob'
-  · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
-    exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
-  · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
-    have e : b.1 ≠ p := fun e => hne (nodup_fst_inj h.raw_nodup hb hraw e)
-    show (if b.1 = p then some o else s.view.heap b.1) = none
-    simp only [e, ite_false]; exact h.raw_free b hb
-  · have hne : b ≠ (p, o.extent) := fun e => h.resv_raw b hb (e ▸ hraw)
-    exact (List.mem_erase_of_ne hne).mpr (h.resv_pending b hb)
 
-theorem CallGlobal.write (h : CallGlobal G ext L D s K) {a : Nat} {o o' : Obj} {rd' : ByteReader}
+/-- A write in place: one that replaces the object asks that no entry
+discount an edge of it; one that writes the object back as it was asks
+nothing. -/
+theorem CallGlobal.write (h : CallGlobal ext L D s K) {a : Nat} {o o' : Obj} {rd' : ByteReader}
     (hh : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1)
-    (hext : o'.extent = o.extent) (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q) :
+    (hext : o'.extent = o.extent) (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
+    (hsrc : o' ≠ o → ∀ x ∈ L, x.src ≠ some a) :
     CallStepSkips s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
         fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
-        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ K := by
-  have hsrc := h.no_src hh
+      CallGlobal ext L D ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ K ∧
+      StepBack G s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw, s.resv⟩ := by
+  by_cases eo : o' = o
+  · subst eo
+    have hset : s.view.heap.set a o' = s.view.heap := funext fun c => by
+      by_cases e : c = a
+      · subst e; simp [LeanHeap.set, ho]
+      · simp [LeanHeap.set, e]
+    have hheld : (fun q => s.held q + o'.2.refs.count q - o'.2.refs.count q) = s.held :=
+      funext fun q => by omega
+    rw [hset, hheld]
+    exact h.init rd'
+  have hsrc := h.skips.no_src (hsrc eo)
   have hst0 : ∀ c, (L ++ K).count (.stale a c) = 0 := fun c =>
     List.count_eq_zero_of_not_mem fun hm => hsrc _ hm rfl
   have hB := h.inv.1.setBody ho o'.2 (held' := fun q => ext q + (s.held q + o.2.refs.count q -
@@ -1053,14 +1184,16 @@ theorem CallGlobal.write (h : CallGlobal G ext L D s K) {a : Nat} {o o' : Obj} {
     have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
     simp only [LeanHeap.set, e, ite_false]; exact hc
   refine ⟨.inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun q => rfl⟩)))),
-    ⟨hB', h.inv.2⟩, h.skips.keep hsame, fun c o₂ hc => ?_, h.globals,
-    h.reads_next (fun c hc => ?_) hkeep, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
-    h.resv_pending, h.resv_nodup, h.resv_raw⟩
+    ⟨⟨hB', h.inv.2⟩, h.skips.keep hsame, fun c o₂ hc => ?_, h.raw_pending, h.raw_pos,
+    fun b hb => ?_, h.raw_nodup, h.resv_pending, h.resv_nodup, h.resv_raw⟩, fun c hc => ?_, hkeep⟩
   · by_cases e : c = a
     · subst e
       simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc
       exact ⟨by rw [h1']; exact ⟨by decide, by decide⟩, hext ▸ (h.objs _ o ho).2⟩
     · simp only [LeanHeap.set, e, ite_false] at hc; exact h.objs c o₂ hc
+  · have e : b.1 ≠ a := fun e => by have := h.raw_free b hb; rw [e, ho] at this; cases this
+    show (if b.1 = a then some o' else s.view.heap b.1) = none
+    simp only [e, ite_false]; exact h.raw_free b hb
   · refine Reachable.back_fresh (fun q hq => ?_) (fun b ob' c hb hob' hm => ?_) hc
     · rcases hq with hq | hq
       · by_cases hq' : 0 < s.held q
@@ -1079,21 +1212,21 @@ theorem CallGlobal.write (h : CallGlobal G ext L D s K) {a : Nat} {o o' : Obj} {
         rcases hb with hb | hb
         · exact .inl (.edge hb hob' hm)
         · rw [hb] at hob'; cases hob'
-  · have e : b.1 ≠ a := fun e => by have := h.raw_free b hb; rw [e, ho] at this; cases this
-    show (if b.1 = a then some o' else s.view.heap b.1) = none
-    simp only [e, ite_false]; exact h.raw_free b hb
 
-theorem CallGlobal.free (h : CallGlobal G ext L D s K) {a : Nat} {o : Obj} {V' : AllocView}
+theorem CallGlobal.free (h : CallGlobal ext L D s K) {a : Nat} {o : Obj} {V' : AllocView}
     {rd' : ByteReader} (hh : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1)
+    (hst : StaleOnly L a) (hsrc : ∀ x ∈ L, x.src ≠ some a)
     (hf : FreeObject a s.view s.bytes (.ok (V', rd'))) :
     CallStepSkips s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
         s.raw, s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
-        s.raw, s.resv⟩ K := by
+      CallGlobal ext L D ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
+        s.raw, s.resv⟩ K ∧
+      StepBack G s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
+        s.raw, s.resv⟩ := by
   obtain ⟨o₂, n, -, -, rfl, -⟩ := hf
   have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
   obtain ⟨-, -, haD, hG⟩ := h.inv.1.freeOwned_noSrc ho h1 (by show 1 ≤ ext a + s.held a; omega)
-    (h.staleOnly hh ho hta) (h.no_src hh)
+    (h.skips.staleOnly ho hta hst) (h.skips.no_src hsrc)
   have hkeep : ∀ c oc, s.view.heap c = some oc → (rcKind oc.1.rc).logical = none →
       ∃ o₃, (s.view.heap.erase a) c = some o₃ ∧ (rcKind o₃.1.rc).logical = none :=
     fun c oc hc hu => by
@@ -1104,9 +1237,9 @@ theorem CallGlobal.free (h : CallGlobal G ext L D s K) {a : Nat} {o : Obj} {V' :
     have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
     simp only [LeanHeap.erase, e, ite_false]; exact hc
   refine ⟨.inr (.inr (.inr (.inr (.inr ⟨rfl, a, o, ho, h1, rfl, fun q => rfl⟩)))),
-    ⟨hG.congr_held fun c => ?_, fun c hc => ?_⟩, h.skips.keep hsame, fun c o₃ hc => ?_, h.globals,
-    h.reads_next (fun c hc => ?_) hkeep, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
-    h.resv_pending, h.resv_nodup, h.resv_raw⟩
+    ⟨⟨hG.congr_held fun c => ?_, fun c hc => ?_⟩, h.skips.keep hsame, fun c o₃ hc => ?_,
+    h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
+    h.resv_pending, h.resv_nodup, h.resv_raw⟩, fun c hc => ?_, hkeep⟩
   · by_cases e : c = a
     · subst e; simp only [single_self, ite_true]; omega
     · simp only [single_ne e, e, ite_false, Nat.sub_zero]; omega
@@ -1115,6 +1248,10 @@ theorem CallGlobal.free (h : CallGlobal G ext L D s K) {a : Nat} {o : Obj} {V' :
     exact ⟨m, List.mem_filter.mpr ⟨hm, by simp [e]⟩⟩
   · have e : c ≠ a := fun e => by subst e; simp [AllocView.freeObj, LeanHeap.erase] at hc
     simp only [AllocView.freeObj, LeanHeap.erase, e, ite_false] at hc; exact h.objs c o₃ hc
+  · show (if b.1 = a then none else s.view.heap b.1) = none
+    split
+    · rfl
+    · exact h.raw_free b hb
   · refine Reachable.back_fresh (fun q hq => ?_) (fun b ob' c hb hob' hm => ?_) hc
     · rcases hq with hq | hq
       · by_cases hq' : 0 < s.held q
@@ -1129,36 +1266,36 @@ theorem CallGlobal.free (h : CallGlobal G ext L D s K) {a : Nat} {o : Obj} {V' :
       rcases hb with hb | hb
       · exact .inl (.edge hb hob' hm)
       · rw [hb] at hob'; cases hob'
-  · show (if b.1 = a then none else s.view.heap b.1) = none
-    split
-    · rfl
-    · exact h.raw_free b hb
 
-theorem CallGlobal.freeRaw (h : CallGlobal G ext L D s K) {p n : Nat} {rd' : ByteReader}
+theorem CallGlobal.freeRaw (h : CallGlobal ext L D s K) {p n : Nat} {rd' : ByteReader}
     (hraw : (p, n) ∈ s.raw) :
     CallStepSkips s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
         s.raw.erase (p, n), s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
-        s.raw.erase (p, n), s.resv⟩ K := by
+      CallGlobal ext L D ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
+        s.raw.erase (p, n), s.resv⟩ K ∧
+      StepBack G s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
+        s.raw.erase (p, n), s.resv⟩ := by
   have hnd := nodup_of_fst h.raw_nodup
-  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), h.inv, h.skips, h.objs, h.globals, h.reads,
+  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), ⟨h.inv, h.skips, h.objs,
     fun b hb => ?_, fun b hb => h.raw_pos b (List.mem_of_mem_erase hb),
     fun b hb => h.raw_free b (List.mem_of_mem_erase hb),
     List.Nodup.sublist (List.erase_sublist.map _) h.raw_nodup, fun b hb => ?_, h.resv_nodup,
-    fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩
+    fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩, StepBack.same rfl rfl⟩
   · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
     exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
   · have hne : b ≠ (p, n) := fun e => h.resv_raw b hb (e ▸ hraw)
     exact (List.mem_erase_of_ne hne).mpr (h.resv_pending b hb)
 
-theorem CallGlobal.reserve (h : CallGlobal G ext L D s K) {p : Nat} {V' : AllocView}
+theorem CallGlobal.reserve (h : CallGlobal ext L D s K) {p : Nat} {V' : AllocView}
     {rd' : ByteReader} (hr : s.view.Reserved E s.bytes (miMallocExtent 0) p V' rd') :
     CallStepSkips s ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩ [] ∧
-      CallGlobal G ext L D ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩ K := by
+      CallGlobal ext L D ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩ K ∧
+      StepBack G s ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩ := by
   obtain ⟨hn, -, -, hap, rfl, -⟩ := hr
-  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), h.inv, h.skips, h.objs, h.globals, h.reads,
+  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), ⟨h.inv, h.skips, h.objs,
     fun b hb => List.mem_cons_of_mem _ (h.raw_pending b hb), h.raw_pos, h.raw_free, h.raw_nodup,
-    fun b hb => ?_, List.nodup_cons.mpr ⟨fun hm => ?_, h.resv_nodup⟩, fun b hb hm => ?_⟩
+    fun b hb => ?_, List.nodup_cons.mpr ⟨fun hm => ?_, h.resv_nodup⟩, fun b hb hm => ?_⟩,
+    StepBack.same rfl rfl⟩
   · rcases List.mem_cons.mp hb with rfl | hb
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (h.resv_pending b hb)
@@ -1167,15 +1304,17 @@ theorem CallGlobal.reserve (h : CallGlobal G ext L D s K) {p : Nat} {V' : AllocV
     · have := hap.2.1 _ (h.raw_pending _ hm); omega
     · exact h.resv_raw b hb hm
 
-theorem CallGlobal.freeReserved (h : CallGlobal G ext L D s K) {p n : Nat} {rd' : ByteReader}
+theorem CallGlobal.freeReserved (h : CallGlobal ext L D s K) {p n : Nat} {rd' : ByteReader}
     (hres : (p, n) ∈ s.resv) :
     CallStepSkips s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw,
         s.resv.erase (p, n)⟩ [] ∧
-      CallGlobal G ext L D ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
-        s.raw, s.resv.erase (p, n)⟩ K := by
-  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), h.inv, h.skips, h.objs, h.globals, h.reads,
+      CallGlobal ext L D ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
+        s.raw, s.resv.erase (p, n)⟩ K ∧
+      StepBack G s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
+        s.raw, s.resv.erase (p, n)⟩ := by
+  refine ⟨.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), ⟨h.inv, h.skips, h.objs,
     fun b hb => ?_, h.raw_pos, h.raw_free, h.raw_nodup, fun b hb => ?_, h.resv_nodup.erase _,
-    fun b hb => h.resv_raw b (List.mem_of_mem_erase hb)⟩
+    fun b hb => h.resv_raw b (List.mem_of_mem_erase hb)⟩, StepBack.same rfl rfl⟩
   · have hne : b ≠ (p, n) := fun e => h.resv_raw _ hres (e ▸ hb)
     exact (List.mem_erase_of_ne hne).mpr (h.raw_pending b hb)
   · obtain ⟨hne, hb⟩ := (List.Nodup.mem_erase_iff h.resv_nodup).mp hb
@@ -1184,116 +1323,299 @@ theorem CallGlobal.freeReserved (h : CallGlobal G ext L D s K) {p n : Nat} {rd' 
 /-! ## Every operation, and a legal run -/
 
 /-- **Each operation of a call keeps its state over the global
-invariant** (`CallGlobal`), the ledger gaining the skips the operation
-records (`CallStepSkips`): a retain's and a drop's, none for the
-others. -/
-theorem CallStep.callGlobal {t : CallState} (hs : CallStep E G s t) (h : CallGlobal G ext L D s K) :
-    ∃ K₂, CallStepSkips s t K₂ ∧ CallGlobal G ext L D t (K ++ K₂) := by
-  have nil : ∀ {t : CallState}, CallStepSkips s t [] ∧ CallGlobal G ext L D t K →
-      ∃ K₂, CallStepSkips s t K₂ ∧ CallGlobal G ext L D t (K ++ K₂) := fun hk =>
-    ⟨[], hk.1, by rw [List.append_nil]; exact hk.2⟩
+invariant** (`CallGlobal`) under its own ledger condition, at the state
+where it runs (`StepLedgerOK`), the ledger gaining the skips the
+operation records (`CallStepSkips`): a retain's and a drop's, none for
+the others. What the next state reads from any roots `G` that include
+the call's globals `G₀`, it read before or is fresh (`StepBack`). -/
+theorem CallStep.callGlobal {G₀ : Nat → Prop} {t : CallState} (hs : CallStep E G₀ s t)
+    (hG : ∀ g, G₀ g → G g) (hok : StepLedgerOK G₀ L D s t) (h : CallGlobal ext L D s K) :
+    ∃ K₂, CallStepSkips s t K₂ ∧ CallGlobal ext L D t (K ++ K₂) ∧ StepBack G s t := by
+  have nil : ∀ {t : CallState}, CallStepSkips s t [] ∧ CallGlobal ext L D t K ∧ StepBack G s t →
+      ∃ K₂, CallStepSkips s t K₂ ∧ CallGlobal ext L D t (K ++ K₂) ∧ StepBack G s t := fun hk =>
+    ⟨[], hk.1, by rw [List.append_nil]; exact hk.2.1, hk.2.2⟩
+  obtain ⟨hokR, hokD, hokX⟩ := hok
   cases hs with
-  | retain hr _ hi => exact h.retain hr hi
-  | drop hh _ hd => exact h.drop hh hd
+  | retain hr _ hi =>
+    exact h.retain (hokR _ _ hr hi) (Reachable.mono_roots (fun q hq => hq.imp id (hG q)) hr) hi
+  | drop hh _ hd => exact h.drop hh (hokD _ hh hd) hd
   | alloc _ _ _ ha => exact nil (h.alloc ha)
   | init => exact nil (h.init _)
   | publish hraw _ h1 _ _ _ hle => exact nil (h.publish hraw h1 hle)
-  | write hh ho h1 h1' hext _ _ _ _ hle => exact nil (h.write hh ho h1 h1' hext hle)
-  | free hh ho h1 _ hf => exact nil (h.free hh ho h1 hf)
+  | write hh ho h1 h1' hext _ _ _ _ hle =>
+    exact nil (h.write hh ho h1 h1' hext hle fun e =>
+      (hokX _ _ hh ho h1 (by simpa [LeanHeap.set] using e)).2)
+  | free hh ho h1 _ hf =>
+    refine nil (h.free hh ho h1 (hokX _ _ hh ho h1 ?_).1 (hokX _ _ hh ho h1 ?_).2 hf) <;>
+    · obtain ⟨_, _, -, -, rfl, -⟩ := hf
+      simp [AllocView.freeObj, LeanHeap.erase]
   | freeRaw hraw => exact nil (h.freeRaw hraw)
   | reserve hr => exact nil (h.reserve hr)
   | freeReserved hres => exact nil (h.freeReserved hres)
 
-/-- **A legal run keeps the call's state over the global invariant**:
-the ledger at its last state is the one it started with followed by the
-skips its steps record, in order (`TraceSkips`). -/
+/-- **A legal run each of whose steps meets its operation's ledger
+condition keeps the call's state over the global invariant**
+(`RunLedgerOK`): the ledger at its last state is the one it started with
+followed by the skips its steps record, in order (`TraceSkips`). -/
 theorem LegalRun.callGlobal {s t : CallState} {tr : List CallState} (hr : LegalRun E G s tr t) :
-    ∀ {K : List InFlight}, CallGlobal G ext L D s K →
-      ∃ K₂, TraceSkips s tr K₂ ∧ CallGlobal G ext L D t (K ++ K₂) := by
+    ∀ {K : List InFlight}, RunLedgerOK G L D s tr → CallGlobal ext L D s K →
+      ∃ K₂, TraceSkips s tr K₂ ∧ CallGlobal ext L D t (K ++ K₂) := by
   induction hr with
-  | refl s => exact fun h => ⟨[], .nil s, by rw [List.append_nil]; exact h⟩
+  | refl s => exact fun _ h => ⟨[], .nil s, by rw [List.append_nil]; exact h⟩
   | step hs _ ih =>
-    intro K h
-    obtain ⟨K₁, hk₁, h₁⟩ := hs.callGlobal h
-    obtain ⟨K₂, hk₂, h₂⟩ := ih h₁
+    intro K hok h
+    obtain ⟨hok₁, hok₂⟩ := hok
+    obtain ⟨K₁, hk₁, h₁, -⟩ := hs.callGlobal (G := G) (fun _ h => h) hok₁ h
+    obtain ⟨K₂, hk₂, h₂⟩ := ih hok₂ h₁
     exact ⟨K₁ ++ K₂, .cons hk₁ hk₂, by rwa [List.append_assoc] at h₂⟩
 
-/-- At every state of a legal run, not only its last. -/
+/-- At every state of such a run, not only its last. -/
 theorem LegalRun.callGlobal_states {s t : CallState} {tr : List CallState}
     (hr : LegalRun E G s tr t) :
-    ∀ {K : List InFlight}, CallGlobal G ext L D s K →
-      ∀ u ∈ tr, ∃ K₂, CallGlobal G ext L D u (K ++ K₂) := by
+    ∀ {K : List InFlight}, RunLedgerOK G L D s tr → CallGlobal ext L D s K →
+      ∀ u ∈ tr, ∃ K₂, CallGlobal ext L D u (K ++ K₂) := by
   induction hr with
-  | refl s => exact fun _ u hu => by cases hu
+  | refl s => exact fun _ _ u hu => by cases hu
   | step hs _ ih =>
-    intro K h u hu
-    obtain ⟨K₁, -, h₁⟩ := hs.callGlobal h
+    intro K hok h u hu
+    obtain ⟨hok₁, hok₂⟩ := hok
+    obtain ⟨K₁, -, h₁, -⟩ := hs.callGlobal (G := G) (fun _ h => h) hok₁ h
     rcases List.mem_cons.mp hu with rfl | hu
     · exact ⟨K₁, h₁⟩
-    · obtain ⟨K₂, h₂⟩ := ih h₁ u hu
+    · obtain ⟨K₂, h₂⟩ := ih hok₂ h₁ u hu
       exact ⟨K₁ ++ K₂, by rwa [List.append_assoc] at h₂⟩
+
+/-! ## The ledger premise of a call whose operations are not known -/
+
+/-- **A ledger premise at a call's entry that every operation's
+condition follows from**, for the roots `G` (the call's declared
+globals, and any other references a caller keeps whose reach the
+state should cover), on the ledger `L` the call starts with: no entry
+discounts an edge of an object the call can read (`CallState.Reads`),
+and every entry about one at a tracked count is a `stale` edge, or about
+an object of `Q`. Each object of `Q` stays referenced through the call
+by the threads' other references and its own entries (at least one
+between them: `CallGlobal.stepLedgerOK`'s premise), so no drop of the
+call can exhaust it (`GlobalCount.exhausts_le`), and it is not at count 1
+while the call holds it. The premise holds at every state of a run from
+one where it does (`CallReads.next`), and gives every operation's
+ledger condition where it runs (`CallGlobal.stepLedgerOK`), so a run
+whose operations are not known keeps the invariant
+(`LegalRun.callGlobal_reads`). -/
+def CallReads (G Q : Nat → Prop) (L : List InFlight) (s : CallState) : Prop :=
+  ∀ x ∈ L, ∀ c, s.Reads G c → x.src ≠ some c ∧ (x.target = c → ∀ o, s.view.heap c = some o →
+    (rcKind o.1.rc).logical.isSome → x.src.isSome ∨ Q c)
+
+/-- It reads the heap and the tokens only. -/
+theorem CallReads.congr {Q : Nat → Prop} {s t : CallState} (h : CallReads G Q L s)
+    (hh : t.view.heap = s.view.heap) (hd : t.held = s.held) : CallReads G Q L t := by
+  intro x hx c hc
+  have hc' : s.Reads G c := by unfold CallState.Reads at hc ⊢; rw [← hh, ← hd]; exact hc
+  rw [hh]; exact h x hx c hc'
+
+/-- What the call can read is not being deleted: a reference the call
+holds or a global is one some thread holds, and an edge to an object
+being deleted is a `stale` one, from an object the call cannot read. -/
+theorem CallGlobal.not_mem_D {Q : Nat → Prop} (h : CallGlobal ext L D s K)
+    (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G Q L s) {a : Nat} (ha : s.Reads G a) :
+    a ∉ D := by
+  induction ha with
+  | root hr =>
+    intro hD
+    have := (h.inv.1.unref (.inl hD)).1
+    simp only at this
+    rcases hr with hr | hr
+    · omega
+    · have := hG _ hr; omega
+  | @edge b c ob hb hob hm ih =>
+    intro hD
+    have k := (h.inv.1.unref (.inl hD)).2.2 b ob hob
+    have hpos := List.count_pos_iff.mpr hm
+    rw [k] at hpos
+    rcases List.mem_append.mp (List.count_pos_iff.mp hpos) with hx | hx
+    · exact (hR _ hx b hb).1 rfl
+    · have := h.skips.src hx; simp [InFlight.src] at this
+
+/-- The drop's condition of a reference the call holds: what the drop
+can exhaust the call reads, and is not an object of `Q`. -/
+theorem CallGlobal.dropLedgerOK {Q : Nat → Prop} (h : CallGlobal ext L D s K)
+    (hR : CallReads G Q L s) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) {a : Nat}
+    (ha : 0 < s.held a) : DropLedgerOK L s.view.heap a := fun x hx c hE => by
+  have hc : s.Reads G c :=
+    Reachable.mono_roots (fun q e => .inl (by subst e; exact ha)) hE.reachable
+  refine ⟨fun e => ?_, (hR x hx c hc).1⟩
+  by_cases hcD : c ∈ D
+  · exact (h.inv.1.unref (.inl hcD)).2.1 x (List.mem_append_left _ hx) e
+  obtain ⟨o, ho⟩ : ∃ o, s.view.heap c = some o := by
+    cases hE with
+    | mk _ ho _ _ _ _ => exact ⟨_, ho⟩
+  rcases (hR x hx c hc).2 e o ho (hE.tracked ho) with hs | hq
+  · exact hs
+  · exfalso
+    have hle := h.inv.1.exhausts_le hE hcD
+    have hq := hQ c hq
+    rw [ledgerAt_append, h.skips.ledgerAt_tracked ho (hE.tracked ho)] at hle
+    by_cases e : c = a
+    · subst e; simp only [ite_true] at hle; push_cast at hle; omega
+    · simp only [e, ite_false] at hle; push_cast at hle; omega
+
+/-- The condition of a write or a free of an object the call holds at
+count 1: it is not an object of `Q`, whose references outside the call
+and entries are at least one. -/
+theorem CallGlobal.exclusiveOK {Q : Nat → Prop} (h : CallGlobal ext L D s K)
+    (hR : CallReads G Q L s) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) {a : Nat}
+    {o : Obj} (ha : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) :
+    StaleOnly L a ∧ ∀ x ∈ L, x.src ≠ some a := by
+  have hta : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
+  refine ⟨fun x hx e => ?_, fun x hx => (hR x hx a (.root (.inl ha))).1⟩
+  rcases (hR x hx a (.root (.inl ha))).2 e o ho hta with hs | hq
+  · exact hs
+  · exfalso
+    have hq := hQ a hq
+    have haD : a ∉ D := fun hD => by
+      have := (h.inv.1.unref (.inl hD)).1; simp only at this; omega
+    obtain ⟨S, -, hcount, -⟩ := h.inv.1
+    have := hcount a o 1 ho haD (by rw [h1]; decide)
+    rw [ledgerAt_append, h.skips.ledgerAt_tracked ho hta] at this
+    push_cast at this; omega
+
+/-- **Every operation's ledger condition follows from the premise**
+(`CallReads`), at a state over the invariant, with the globals referred
+to from outside and the objects of `Q` kept referenced. -/
+theorem CallGlobal.stepLedgerOK {Q G₀ : Nat → Prop} {t : CallState} (h : CallGlobal ext L D s K)
+    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G Q L s)
+    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) : StepLedgerOK G₀ L D s t :=
+  ⟨fun _ _ hr _ => h.not_mem_D hG hR (Reachable.mono_roots (fun q hq => hq.imp id (hG₀ q)) hr),
+    fun _ ha _ => h.dropLedgerOK hR hQ ha, fun _ _ ha ho h1 _ => h.exclusiveOK hR hQ ha ho h1⟩
+
+/-- **The premise carries over to the next state**: what it reads, the
+state read, or is at an address that had no object, about which every
+entry is `stale` and discounts no edge of it; and an object at a tracked
+count after the step was at one before it. Of the invariant at the state
+it reads only what is about addresses without an object, which does not
+depend on the threads' references. -/
+theorem CallReads.next {Q : Nat → Prop} {held : Nat → Nat}
+    (h : GlobalCount s.view.heap held (L ++ K) D) (hR : CallReads G Q L s)
+    {t : CallState} (hb : StepBack G s t) : CallReads G Q L t := by
+  intro x hx c hc
+  have hfresh : s.view.heap c = none → x.src ≠ some c ∧ (x.target = c → x.src.isSome) := fun hn => by
+    have hU := h.unref (.inr hn)
+    refine ⟨fun hs => ?_, fun ht => hU.2.1 x (List.mem_append_left _ hx) ht⟩
+    obtain ⟨y, hy⟩ := InFlight.eq_stale (a := x.target) rfl (by rw [hs]; rfl)
+    rw [hy] at hs hx
+    simp only [InFlight.src, Option.some.injEq] at hs
+    subst hs
+    have := h.stale_le y x.target
+    rw [hn] at this
+    simp only [Option.map_none, Option.getD_none, Nat.le_zero, List.count_eq_zero] at this
+    exact this (List.mem_append_left K hx)
+  rcases hb.1 c hc with hr | hn
+  · refine ⟨(hR x hx c hr).1, fun ht o' ho' htr => ?_⟩
+    cases hs : s.view.heap c with
+    | none => exact .inl ((hfresh hs).2 ht)
+    | some o =>
+      cases hu : (rcKind o.1.rc).logical with
+      | some _ => exact (hR x hx c hr).2 ht o hs (by simp [hu])
+      | none =>
+        obtain ⟨o'', ho'', hu'⟩ := hb.2 c o hs hu
+        rw [ho'] at ho''; cases ho''; rw [hu'] at htr; cases htr
+  · exact ⟨(hfresh hn).1, fun ht _ _ _ => .inl ((hfresh hn).2 ht)⟩
+
+/-- **A legal run keeps the call's state over the global invariant from
+the premise at its entry** (`CallReads`), whatever its operations: each
+step meets its operation's condition (`RunLedgerOK`), and the premise
+holds at the last state, for the same roots `G`, which may include
+references the caller keeps beyond the call's globals `G₀`. -/
+theorem LegalRun.callGlobal_reads {Q G₀ : Nat → Prop} {s t : CallState} {tr : List CallState}
+    (hr : LegalRun E G₀ s tr t) (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g)
+    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c) :
+    ∀ {K : List InFlight}, CallReads G Q L s → CallGlobal ext L D s K →
+      RunLedgerOK G₀ L D s tr ∧
+        ∃ K₂, TraceSkips s tr K₂ ∧ CallGlobal ext L D t (K ++ K₂) ∧ CallReads G Q L t := by
+  induction hr with
+  | refl s => exact fun hR h => ⟨trivial, [], .nil s, by rw [List.append_nil]; exact h, hR⟩
+  | step hs _ ih =>
+    intro K hR h
+    obtain ⟨K₁, hk₁, h₁, hb⟩ := hs.callGlobal hG₀ (h.stepLedgerOK hG₀ hG hR hQ) h
+    obtain ⟨hok₂, K₂, hk₂, h₂, hR₂⟩ := ih (CallReads.next h.inv.1 hR hb) h₁
+    exact ⟨⟨h.stepLedgerOK hG₀ hG hR hQ, hok₂⟩, K₁ ++ K₂, .cons hk₁ hk₂, by rwa [List.append_assoc] at h₂, hR₂⟩
 
 /-! ## Entry and the call's ends -/
 
-/-- **The entry premise**: the call's state over the global invariant
-at entry (`CallState.entry`), from the invariant with the arguments'
-references (`argRefs`) among the threads', counts in range and extents
-positive, the globals referred to from outside, and the ledger premise:
-no entry of `L` discounts an edge of an object the arguments or the
-globals reach, and every entry about one at a tracked count is a
-`stale` edge. -/
+/-- **The call's state over the global invariant at entry**
+(`CallState.entry`), after skips `K` the caller's earlier operations
+recorded: from the invariant with the arguments' references
+(`argRefs`) among the threads', the skips at untracked counts, the
+counts in range and the extents positive. -/
 theorem CallGlobal.entry {args : List Nat} {V : AllocView} {rd : ByteReader}
-    (h : GlobalInv V (fun q => ext q + argRefs args q) L D)
-    (hobjs : ∀ c o, V.heap c = some o → RcRange o.1.rc ∧ 0 < o.extent) (hG : ∀ g, G g → 0 < ext g)
-    (hL : ∀ x ∈ L, ∀ c, (CallState.entry args V rd).Reads G c → x.src ≠ some c ∧
-      (x.target = c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome → x.src.isSome)) :
-    CallGlobal G ext L D (CallState.entry args V rd) [] :=
-  ⟨by rw [List.append_nil]; exact h, UntrackedSkips.nil _, hobjs, hG, hL, (fun _ h => by cases h),
-    (fun _ h => by cases h), (fun _ h => by cases h), List.nodup_nil, (fun _ h => by cases h),
-    List.nodup_nil, (fun _ h => by cases h)⟩
+    (h : GlobalInv V (fun q => ext q + argRefs args q) (L ++ K) D) (hK : UntrackedSkips V.heap K)
+    (hobjs : ∀ c o, V.heap c = some o → RcRange o.1.rc ∧ 0 < o.extent) :
+    CallGlobal ext L D (CallState.entry args V rd) K :=
+  ⟨h, hK, hobjs, (fun _ h => by cases h), (fun _ h => by cases h), (fun _ h => by cases h),
+    List.nodup_nil, (fun _ h => by cases h), List.nodup_nil, (fun _ h => by cases h)⟩
 
 /-- The counts in range and the extents positive follow from a
 consistent view. -/
 theorem CallGlobal.entry_of_wf {args : List Nat} {V : AllocView} {rd : ByteReader}
-    (hV : V.WF A rd) (h : GlobalInv V (fun q => ext q + argRefs args q) L D)
-    (hG : ∀ g, G g → 0 < ext g)
-    (hL : ∀ x ∈ L, ∀ c, (CallState.entry args V rd).Reads G c → x.src ≠ some c ∧
-      (x.target = c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome → x.src.isSome)) :
-    CallGlobal G ext L D (CallState.entry args V rd) [] :=
-  CallGlobal.entry h (fun c o ho => by
+    (hV : V.WF A rd) (h : GlobalInv V (fun q => ext q + argRefs args q) (L ++ K) D)
+    (hK : UntrackedSkips V.heap K) :
+    CallGlobal ext L D (CallState.entry args V rd) K :=
+  CallGlobal.entry h hK fun c o ho => by
     have hw := (hV.1.1 c o ho).2.1
-    exact ⟨Obj.rcRange hw, by have := Obj.extent_ge hw; omega⟩) hG hL
+    exact ⟨Obj.rcRange hw, by have := Obj.extent_ge hw; omega⟩
 
-/-- **A call's return over the global invariant**: from the entry
-premise, a return of `r` (`CallPost`) leaves the invariant with the
-caller's references and the result's (`resultRefs`), and the ledger
-`L` followed by the skips the run recorded (`TraceSkips`), each at an
+/-- **A call's return over the global invariant**, each of its steps
+under its operation's ledger condition (`RunLedgerOK`): a return of `r`
+(`CallPost`) leaves the invariant with the caller's references and the
+result's (`resultRefs`), and the ledger `L`, the skips `K` before the
+call, and the skips the run recorded (`TraceSkips`), each at an
 untracked count after the call, where no later drop frees its object
 (`UntrackedSkips.not_freed`). -/
 theorem CallPost.globalInv {P : CallPolicy} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
-    (h₀ : CallGlobal G ext L D (CallState.entry args V rd) [])
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hok : RunLedgerOK G L D (CallState.entry args V rd) obs.states)
     (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
-    ∃ K, TraceSkips (CallState.entry args V rd) obs.states K ∧ UntrackedSkips V'.heap K ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ K) D := by
+    ∃ K₂, TraceSkips (CallState.entry args V rd) obs.states K₂ ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D := by
   obtain ⟨-, -, t, hrun, rfl, -, hheld, -⟩ := h
-  obtain ⟨K, hk, ht⟩ := hrun.callGlobal h₀
-  rw [List.nil_append] at ht
-  refine ⟨K, hk, ht.skips, ?_⟩
+  obtain ⟨K₂, hk, ht⟩ := hrun.callGlobal hok h₀
+  refine ⟨K₂, hk, ht.skips, ?_⟩
+  have := ht.inv; rw [hheld] at this; exact this
+
+/-- **A call's return over the global invariant, from the premise at its
+entry** (`CallReads`), whatever its operations: every step meets its
+condition (`RunLedgerOK`), and the premise holds at the return, on the
+result's reference, for the same roots `G`. -/
+theorem CallPost.globalInv_reads {Q G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
+    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g)
+    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hR : CallReads G Q L (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (h : CallPost E G₀ P args V rd obs (.ok (r, V', rd'))) :
+    RunLedgerOK G₀ L D (CallState.entry args V rd) obs.states ∧
+      ∃ K₂, TraceSkips (CallState.entry args V rd) obs.states K₂ ∧
+        UntrackedSkips V'.heap (K ++ K₂) ∧
+        GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
+        CallReads G Q L ⟨V', rd', resultRefs r, [], []⟩ := by
+  obtain ⟨-, -, t, hrun, rfl, -, hheld, -⟩ := h
+  obtain ⟨hok, K₂, hk, ht, hRt⟩ := hrun.callGlobal_reads hG₀ hG hQ hR h₀
+  refine ⟨hok, K₂, hk, ht.skips, ?_, hRt.congr rfl hheld.symm⟩
   have := ht.inv; rw [hheld] at this; exact this
 
 /-- An aborted call ends in a state over the global invariant too, with
 the call's tokens at the abort and the run's skips. -/
 theorem CallPost.globalInv_abort {P : CallPolicy} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {obs : CallObs}
-    (h₀ : CallGlobal G ext L D (CallState.entry args V rd) [])
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hok : RunLedgerOK G L D (CallState.entry args V rd) obs.states)
     (h : CallPost E G P args V rd obs .abort) :
-    ∃ t K, LegalRun E G (CallState.entry args V rd) obs.states t ∧
-      TraceSkips (CallState.entry args V rd) obs.states K ∧ CallGlobal G ext L D t K := by
+    ∃ t K₂, LegalRun E G (CallState.entry args V rd) obs.states t ∧
+      TraceSkips (CallState.entry args V rd) obs.states K₂ ∧ CallGlobal ext L D t (K ++ K₂) := by
   obtain ⟨⟨t, hrun⟩, -⟩ := h
-  obtain ⟨K, hk, ht⟩ := hrun.callGlobal h₀
-  rw [List.nil_append] at ht
-  exact ⟨t, K, hrun, hk, ht⟩
+  obtain ⟨K₂, hk, ht⟩ := hrun.callGlobal hok h₀
+  exact ⟨t, K₂, hrun, hk, ht⟩
 
 end Run
 

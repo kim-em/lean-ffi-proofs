@@ -59,3 +59,4 @@ public import LeanObjectModel.BigNumGlobal
 public import LeanObjectModel.RelyAccess
 public import LeanObjectModel.BigTemp
 public import LeanObjectModel.CallGlobal
+public import LeanObjectModel.ApplyGlobal
