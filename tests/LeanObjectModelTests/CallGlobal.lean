@@ -35,8 +35,8 @@ closure, at a frozen count, where each skip is recorded and needed:
   at both counts, and a pending acquisition admitted at entry but
   rejected at the count the first drop leaves;
 - a retain of an object at count 1 with a ledger entry from it, which
-  every step's condition admits, and a retag of it, which the write and
-  free clause rejects;
+  every step's condition admits, and a retag of it or a write of a byte
+  of it past its count, which the write and free clause rejects;
 - a drop of a frozen object, which leaves the view as a retain of it
   would but takes a token: the retain's condition is not asked of it;
 - a run of two drops of frozen objects: every `TraceSkips` of it is the
@@ -120,7 +120,7 @@ ledger's skip is about an object the call reads, but at an untracked
 count, which no drop can exhaust and which is not at count 1. -/
 theorem frozen_stepOK (G : Nat → Prop) (rd : ByteReader) (t : CallState) :
     StepLedgerOK G frozenL [] (CallState.entry [0x40, box 1] frozenView rd) t :=
-  ⟨fun _ _ _ _ _ _ => by simp, fun _ _ _ _ x _ c hE => absurd hE (frozen_not_exhausts _ _),
+  ⟨fun _ _ _ _ _ => by simp, fun _ _ _ _ x _ c hE => absurd hE (frozen_not_exhausts _ _),
     fun _ o _ ho h1 _ => by
       obtain ⟨-, rfl⟩ := frozenView_heap (o := o) ho; exact absurd h1 (by decide)⟩
 
@@ -583,7 +583,7 @@ pending transfer is about an object no drop exhausts, and which is not
 at count 1. -/
 theorem pv_stepOK (G : Nat → Prop) (rd : ByteReader) (t : CallState) :
     StepLedgerOK G pvL [] (CallState.entry [0x40, box 1] (strView 2) rd) t :=
-  ⟨fun _ _ _ _ _ _ => by simp, fun _ _ _ _ _ _ c hE => absurd hE (str_not_exhausts (.inl rfl) _ _),
+  ⟨fun _ _ _ _ _ => by simp, fun _ _ _ _ _ _ c hE => absurd hE (str_not_exhausts (.inl rfl) _ _),
     fun _ o _ ho h1 _ => by
       obtain ⟨-, rfl⟩ := strView_heap 2 _ o ho; exact absurd h1 (by decide)⟩
 
@@ -778,7 +778,7 @@ theorem two_drop (a : Nat) (ha : twoView.heap a = some frozenObj) (rd : ByteRead
 
 /-- With an empty ledger every operation's condition holds. -/
 theorem stepLedgerOK_nil (G : Nat → Prop) (s t : CallState) : StepLedgerOK G [] [] s t :=
-  ⟨fun _ _ _ _ _ _ => by simp, fun _ _ _ _ _ h => (nomatch h),
+  ⟨fun _ _ _ _ _ => by simp, fun _ _ _ _ _ h => (nomatch h),
     fun _ _ _ _ _ _ => ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩⟩
 
 /-- **A call's run records its skips in the order of its steps**: it
@@ -908,11 +908,12 @@ theorem decN_one : ∀ k, decN 1 k = some 1 ∨ decN 1 k = none
     · right; simp [decN, h]
 
 /-- **A retain of it meets every operation's condition**: a step that
-leaves 0x40 with its body, at count 2, asks nothing of the write and
-free clause (which a write or free of 0x40, replacing its body, would
+leaves 0x40 with its body, at count 2, and writes no byte of it past
+its count asks nothing of the write and free clause (which a write or free of 0x40, replacing its body, would
 fail on the entry from it), and no drop leads to it. -/
 example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
-    (ht : t.view.heap 0x40 = some (rtObj 2)) :
+    (ht : t.view.heap 0x40 = some (rtObj 2))
+    (hbytes : ∀ x, 0x40 + 4 ≤ x → x < 0x40 + (rtObj 1).extent → t.bytes x = rd x) :
     StepLedgerOK G rtL [] (CallState.entry [0x40] rtView rd) t := by
   have h40 : ∀ a, 0 < (CallState.entry [0x40] rtView rd).held a → a = 0x40 := fun a ha => by
     by_cases e : a = 0x40
@@ -920,7 +921,7 @@ example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
     · have : List.count a [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
       simp [CallState.entry, argRefs, this] at ha
   have ho : rtView.heap 0x40 = some (rtObj 1) := rfl
-  refine ⟨fun _ _ _ _ _ _ => by simp, fun a ha hd _ => ?_, fun a o ha ho' _ hb => ?_⟩
+  refine ⟨fun _ _ _ _ _ => by simp, fun a ha hd _ => ?_, fun a o ha ho' _ hb => ?_⟩
   · obtain rfl := h40 a ha
     obtain ⟨o, ho', -, -, k, hk⟩ := DecRef.back hd ht
     have ho' : rtView.heap 0x40 = some o := ho'
@@ -930,7 +931,9 @@ example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
   · obtain rfl := h40 a ha
     have ho' : rtView.heap 0x40 = some o := ho'
     rw [ho] at ho'; cases ho'
-    rw [ht] at hb; exact absurd rfl hb
+    rcases hb with hb | ⟨x, h1, h2, h3⟩
+    · rw [ht] at hb; exact absurd rfl hb
+    · exact absurd (hbytes x h1 h2) h3
 
 /-- The write and free clause's conclusion fails here: the old form of
 the condition, asked on any change at 0x40, rejected the retain. -/
@@ -942,7 +945,20 @@ body and count unchanged, fails on the entry from it. -/
 example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
     (ht : t.view.heap 0x40 = some ({ (rtObj 1).1 with tag := 1 }, (rtObj 1).2)) :
     ¬ StepLedgerOK G rtL [] (CallState.entry [0x40] rtView rd) t := fun h =>
-  (h.2.2 0x40 (rtObj 1) (show 0 < argRefs [0x40] 0x40 by decide) rfl rfl (by rw [ht]; decide)).2 _ List.mem_cons_self rfl
+  (h.2.2 0x40 (rtObj 1) (show 0 < argRefs [0x40] 0x40 by decide) rfl rfl (.inl (by rw [ht]; decide))).2 _ List.mem_cons_self rfl
+
+/-- **A write of a byte of the object past its count asks the write and
+free clause**, though the object as the heap records it is unchanged (a
+write to storage its body does not record, as an array's unused
+capacity): with a pending acquisition of 0x40, not a `stale` edge, the
+condition fails. -/
+example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
+    (hx : t.bytes (0x40 + 8) ≠ rd (0x40 + 8)) :
+    ¬ StepLedgerOK G [.incPending 0x40] [] (CallState.entry [0x40] rtView rd) t := fun h =>
+  absurd (h.2.2 0x40 (rtObj 1) (show 0 < argRefs [0x40] 0x40 by decide) rfl rfl
+    (.inr ⟨0x40 + 8, by decide, by decide, hx⟩)).1 fun hs => by
+      have := hs (.incPending 0x40) List.mem_cons_self rfl
+      exact absurd this (by decide)
 
 /-! ## A drop is not a retain -/
 
@@ -950,17 +966,19 @@ example (G : Nat → Prop) (rd : ByteReader) (t : CallState)
 capture leaves the view as it was, as a retain of it by any count would
 (its count frozen), but takes a token where a retain adds them. So the
 condition holds even with the capture among the objects being deleted,
-which the retain clause, asked of every step that leaves the heap and
-bytes as a retain does, would reject. -/
+which the retain clause, were it asked of every step that leaves the
+heap and bytes as a retain does, would reject. -/
 example (G : Nat → Prop) (rd : ByteReader) :
     StepLedgerOK G frozenL [0x40] (CallState.entry [0x40, box 1] frozenView rd)
       ⟨frozenView, rd, fun q => argRefs [0x40, box 1] q - if q = 0x40 then 1 else 0, [], []⟩ := by
-  refine ⟨fun a n hn _ _ ht => ?_, (frozen_stepOK G rd _).2⟩
-  have e := congrFun ht a
-  simp only [CallState.entry, ite_true] at e
+  refine ⟨fun a n _ _ ht => ?_, (frozen_stepOK G rd _).2⟩
   by_cases ha : a = 0x40
-  · subst ha; simp only [ite_true] at e; omega
-  · simp only [ha, ite_false] at e; omega
+  · subst ha
+    have e := congrFun ht 0x40
+    simp only [CallState.entry, ite_true] at e
+    have : argRefs [0x40, box 1] 0x40 = 1 := by decide
+    omega
+  · simp [ha]
 
 /-! ## A drop whose condition fails only at the heap it runs on -/
 

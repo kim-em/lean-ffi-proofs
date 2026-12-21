@@ -1102,11 +1102,12 @@ and its exit are on main.
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
-    runs (`StepLedgerOK`: a retain by a positive count, its object not
-    being deleted; a drop, `DropLedgerOK` on the heap it runs on; a write
-    in place or a free that changes anything but the count of an object
-    at count 1, its body or a header field such as the tag, or removes
-    it, `StaleOnly` and no entry from the object; each clause matched on
+    runs (`StepLedgerOK`: a retain, by zero too, its object not being
+    deleted; a drop, `DropLedgerOK` on the heap it runs on; a write in
+    place or a free that changes anything but the count of an object at
+    count 1, its body or a header field such as the tag, or a byte of its
+    extent past `m_rc`, or removes it, `StaleOnly` and no entry from the
+    object; each clause matched on
     the step's change of the heap, the bytes and the tokens, so a drop is
     not taken for a retain), keeps
     `CallGlobal`, `GlobalInv` with the references outside the call and
@@ -1143,7 +1144,10 @@ and its exit are on main.
     reference, and of the forcing of a thunk the caller keeps
     (`ThunkForce.globalInv`) with the outside references as they were
     (the value's reference the thunk's, the value returned borrowed),
-    each with `CallReads` on the result and some skips appended at
+    the thunk's reach in a drop's domain (`DropStorage`, a premise
+    beside `EntryOK`) and `ThunkForce` the forcing by one thread (a
+    shared thunk, whose forcing may mark the value or wait, is outside
+    it, as `ThunkForcePre`'s `Unshared` says), each with `CallReads` on the result and some skips appended at
     untracked counts (which skips is stated of each code's run,
     `CodeCall.globalInv`, not of the application), through every arm at
     every depth (`ApplyAux.callGlobal`: `DecEach`, `fix_args`,
@@ -1172,7 +1176,8 @@ and its exit are on main.
     drop changes the count the second drop's condition is evaluated at,
     including one where that condition fails though the one at entry
     holds; a retain of an object at count 1 with an entry from it,
-    admitted by every step's condition, and a retag of it, rejected; a
+    admitted by every step's condition, and a retag of it or a write past
+    its count with the heap unchanged, rejected; a
     drop that leaves the view as a retain would, not asked the retain's
     condition; a two-step run whose skips are
     its drops', in order; `DecEach` and

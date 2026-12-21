@@ -1222,7 +1222,11 @@ entry, with the earlier skips at untracked counts and the premise
 (`CallReads`), the sequential invariant at entry giving the WF parts
 (`CallGlobal.entry_of_wf`); every return leaves the invariant with the
 references outside the call as they were (the value's reference is the
-thunk's, the value returned borrowed), and the premise. -/
+thunk's, the value returned borrowed), and the premise. The thunk's
+reach is in a drop's domain (`DropStorage`), a premise beside `EntryOK`;
+`ThunkForce` is the forcing by one thread, so a shared thunk, whose
+forcing may mark the value or wait on another forcer, is outside it
+(`ThunkForcePre`'s `Unshared`). -/
 theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.Legal E S)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → G q) (hpk : E.Packable)
     (hGR : ∀ q, G q → R q) (hG : ∀ g, R g → 0 < ext g)
