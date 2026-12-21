@@ -1342,9 +1342,10 @@ and its exit are on main.
     `GRun.valueAt_owned`), the call's skips adding no `stale` entry
     (`stale_le_of_skips`) and another thread's modelled step none from a
     surviving object off the deletion list, from a state in deletion
-    shape (`EnvStep.stale_eq`). `FrameSeg` is the frame alone: that a
-    segment is a call's run, an application or a forcing from a state of
-    the invariant is established separately, by the frames' theorems. Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
+    shape (`EnvStep.stale_eq`). `FrameSeg` is the frame alone: the
+    frames' theorems give the frame of a call's run, an application or
+    a forcing from their premises, but tying a run state's holdings to
+    `ext` and its final ledger to the operation's is left to the caller. Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
     on a `stale` edge's target, in the physical footprint and not the
     owned one, freed by an application whose frame keeps the owned
     footprint's shapes and not the physical one's (no `Rely` step on
@@ -1353,10 +1354,12 @@ and its exit are on main.
     at the heap level and over run states; and on a call's increment of
     the single-threaded constructor it holds (no `Rely` step) among
     another thread's committed drop of the shared box that constructor
-    owns, the box read as `7`; on a run-state run whose ledger changes
-    between entry and the framed application; and on a parent with a
-    `stale` slot, whose target is outside the protected owned footprint,
-    asked no protection and freed, while its clean field is read.
+    owns, the box read as `7`; on a run-state run from a state of the
+    invariant whose ledger changes, by another thread's acquisition,
+    before the application, framed at the new state; and on a parent
+    with a `stale` slot, whose target is outside the protected owned
+    footprint, asked no protection and freed, while its clean field is
+    read (at the heap level and through `GRun.valueAt_on`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

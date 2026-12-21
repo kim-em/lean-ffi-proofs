@@ -143,8 +143,10 @@ end Reach
 /-! ## The owned footprint -/
 
 /-- **The owned footprint** of `w` on the ledger `L` (trusted,
-docs/TRUST.md): the objects reached from `w`, when it is an object
-pointer, through owning edges (`OwnedReach`: an edge from `y` to `x` is
+docs/TRUST.md): the addresses reached from `w`, when `w` is not a tagged
+scalar (as `Footprint`: `w` itself is in it whether or not an object is
+there, null included, and every later address is a slot of an object of
+`H`), through owning edges (`OwnedReach`: an edge from `y` to `x` is
 owning when `L` has fewer `stale y x` entries than `y` has slots to
 `x`). It is `Footprint` with the `stale` edges left out: a `stale`
 edge's reference is elsewhere, and its target may be an object a call
@@ -403,11 +405,14 @@ of the call's own transitions over the global invariant keeps, seen
 from a word `w` the caller keeps. It is the frame alone, an
 abstraction: it does not tie `ext` to the state's holdings, ask the
 global invariant at either end, or witness a call's transition (an
-identical state is one, by `HeapFrame.refl`, for any `ext`); that a
-segment is a call's run, an application or a forcing, from a state of
-the invariant with `ext` the references outside the call, is what
+identical state is one, by `HeapFrame.refl`, for any `ext`).
 `CallPost.globalFrame`, `Apply.globalFrame` and `ThunkForce.globalFrame`
-establish, separately, to build one. The frame: a call's run's or an
+supply the frame of one: they take the operation's transition, the
+invariant at its entry with `ext` and its ledger conditions as premises,
+and return the frame only. They do not tie a run state's holdings
+(`s.g.held`, `s.mine`) to `ext`, nor its ledger at the end to the
+operation's (`L ++ K`); a caller relating a `FrameSeg` run to a call's
+execution establishes those itself. The frame: a call's run's or an
 application's (`GlobalFrame`), with `0 < ext w` (`ext` the references
 outside the call at the segment's start), or, across forcing a thunk
 `t`, the frame on what is reached neither from `t` nor through it
