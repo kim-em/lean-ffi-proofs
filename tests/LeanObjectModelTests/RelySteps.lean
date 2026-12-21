@@ -1700,7 +1700,7 @@ theorem adopt (rd : ByteReader) :
     AllocStep A (fun q => C.2.refs.count q) (single 0x40) (a₁ rd).g (a₃ rd).g :=
   .adopt (p := 0x40) (o := C) (by simp [a₁, C, Obj.extent]; decide)
     (by simp [a₁, V₁, C]; decide) rfl (by decide) rfl
-    (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl rfl rfl rfl rfl rfl rfl rfl trivial
 
 theorem reserve (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₃ rd).g (a₄ rd).g := by
   refine .reserve (p := 0x80) (by decide)

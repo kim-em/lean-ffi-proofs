@@ -2967,7 +2967,9 @@ tokens of `GState` (`raw`, `resv`), consuming `c` of the thread's
 references and producing `p`:
 - `alloc`: `mi_malloc(n)` for `0 < n` (`lean_alloc_memory`,
   `lean_alloc_object`, object.cpp:354-380; `lean_alloc_small_object`,
-  lean.h:541-562, through `lean_alloc_small_object_core`), of at most
+  lean.h:541-562, through `lean_alloc_small_object_core`, which calls
+  `mi_theap_malloc_small`, mimalloc.cpp:39-50, the same allocator's
+  small-object entry), of at most
   `PTRDIFF_MAX` bytes (`mallocMax`, which mimalloc enforces whatever the
   storage, as `CallStep.alloc` does): a block at a packable object
   address (`Packable`, mimalloc's 48-bit addresses), apart from every
@@ -2982,9 +2984,10 @@ references and producing `p`:
   (`lean_set_st_header`, `m_cs_sz`), the fields, the padding;
 - `adopt`: a raw block of the object's extent, which the thread owns
   and has filled, becomes the object `o`, single-threaded at a count of
-  1 (`CallStep.publish`'s step, as another thread's): the thread gains
-  the reference to it and moves one of its references into each of
-  `o`'s slots (`GlobalCount.adopt`). A completed task is adopted so
+  1 with the header and slots the runtime's allocator and initializer
+  leave (`AllocHeader`; `CallStep.publish`'s step, as another thread's):
+  the thread gains the reference to it and moves one of its references
+  into each of `o`'s slots (`GlobalCount.adopt`). A completed task is adopted so
   (`lean_task_pure`, object.cpp:1247-1267: `m_value` set, `m_imp`
   null); a pending task's null `m_value` is a slot to address 0, of
   which no thread holds a reference under the global invariant, so it
@@ -3019,7 +3022,7 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       o.1.rc = 1 → (∀ q, o.2.refs.count q ≤ s.held q) → s'.V = s.V.publish p o → s'.rd = s.rd →
       s'.held = (fun q => s.held q + single p q - o.2.refs.count q) → s'.L = s.L →
       s'.D = s.D → s'.dels = s.dels → s'.raw = s.raw.erase (p, o.extent) → s'.resv = s.resv →
-      AllocStep A (fun q => o.2.refs.count q) (single p) s s'
+      AllocHeader o → AllocStep A (fun q => o.2.refs.count q) (single p) s s'
   | free {s s' : GState} {p n : Nat} :
       ((p, n) ∈ s.raw ∨ (p, n) ∈ s.resv) → (p, n) ∈ s.V.pending →
       s'.V = { s.V with pending := s.V.pending.erase (p, n) } → WritesOnly s.rd s'.rd p n →
@@ -3141,6 +3144,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   so none is on the deletion list. The other objects that exist outside
   mimalloc's allocations are not steps: the image's static objects
   (EmitC's constants at `m_rc = 0`) are there from the program's load,
+  but for a compiled module loaded during the run (`Lean.loadPlugin`,
+  `lean_dynlib_load`'s `dlopen`, library/dynlib.cpp:70-86), whose static
+  constants appear at once, persistent, with no allocation record: an
+  assumed step,
   and a closed term initialised lazily is allocated through mimalloc
   and made persistent by a marking (`lean_mark_persistent`,
   `EnvMark.markPersistent`). It keeps the global invariant, the ledger and the deletion list (it is
@@ -4644,7 +4651,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
 /-- **An allocator step is another thread's step**, its consumed
 references beside the call's and the caller's, and, on an object of `Q`
 the caller holds, beside those whose increment is pending (`hcQ`, as
-for every other thread's step): it changes no present
+for every other thread's step), the call's references unchanged (`hm`):
+it changes no present
 object, and the object it adopts, at a free address, holds only
 references the thread consumes, which it reaches
 (`Accessible.of_thread`). -/
