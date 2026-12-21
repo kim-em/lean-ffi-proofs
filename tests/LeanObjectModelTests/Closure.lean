@@ -248,7 +248,7 @@ example (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat}
     0x40 (box 0) 0x100 snd' ⟨trivial⟩ snd_isFun2 trivial (scalarArg_erased _)
     (by unfold box addrSpace; decide) (fun hdr _ _ _ h => by cases h; exact ⟨by decide, .inr (by simp)⟩)
     (snd_under E hE rd)
-  have := apply1_scalar hf (nat_dom n (by
+  have := apply1_scalar_of_counts hf (nat_dom n (by
     have : digitCount n ≤ 1 := by
       simp only [digitCount]
       split
