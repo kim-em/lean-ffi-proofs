@@ -332,18 +332,28 @@ and its exit are on main.
       captures reach (`CapturesLocal`, ported from #38), that holds now
       and that the code's spec assumes; a release keeps it when the
       closure is not multi-threaded (`ReleaseClosure.capture`). The
-      closure must not be multi-threaded and, when exclusive, must be
-      unreferenced (`OwnsRef.noRefsTo` gives this from sound counts), and
-      the argument's footprint must avoid it. For a multi-threaded closure,
-      `apply1_of_release` needs the argument and what the captures reach
-      to survive the release;
-    - other arities, for tagged-scalar arguments (`ScalarArg`,
-      `ClosureArity.lean`) and captures of any kind. Where the closure is
-      released before its code runs, it must not be multi-threaded (and,
-      when exclusive, must be unreferenced) unless its captures are
-      tagged scalars (`ReleaseClosure.capture_of`); `apply_oversat`'s
-      first closure may have any count:
-      - `apply1_scalar`: `apply1_correct` for a tagged-scalar argument;
+      closure may have any count, multi-threaded included: `ApplyPre`
+      gives the caller's entry state (`ApplyPre.entryOK`), whose release
+      keeps what the captures and the argument reach
+      (`ReleaseClosure.entryOK`); `apply1_of_release` states the
+      application given that survival, with no entry state;
+    - other arities (`ClosureArity.lean`), with captures of any kind.
+      From a caller's entry state (`EntryOK` on the closure and the
+      arguments) the closure may have any count, multi-threaded
+      included, and capture preservation is derived; the arguments of
+      `apply2_correct`, `apply_over1`, `apply_over2_correct` and
+      `apply_over2_first_returns` may be heap objects (`apply2_correct`
+      is the result's correctness only, with no legal run). Without one,
+      for tagged-scalar arguments (`ReleaseClosure.capture_of`):
+      `apply1_scalar_of_counts` asks that the closure not be
+      multi-threaded and, when exclusive, be unreferenced, unless its
+      captures are tagged scalars; `apply_over1_computes` asks that an
+      exclusive closure be unreferenced (or its captures tagged
+      scalars), and that it not be multi-threaded (or have tagged-scalar
+      captures) only through `lean_apply_m`; `applyUnder_correct` asks
+      that it not be multi-threaded whatever its captures:
+      - `apply1_scalar`: a tagged-scalar argument, from a caller's
+        entry state;
       - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
         `apply1_erased` applies a closure to one; `Apply.scalar` and
         `applyErased_satisfiable` cover the erased function;
@@ -355,26 +365,30 @@ and its exit are on main.
         invariant), when what the captures reach is live and well-formed
         (as in a consistent heap); `applyUnder_of_live`, for tagged-scalar
         captures at any count, when the new closure survives the release;
-      - `apply2_correct`, `IsFun2`'s saturated application, and
-        `apply2_of_release` at any count, given that the release keeps
-        what the captures reach;
+      - `apply2_correct`, `IsFun2`'s saturated application from a
+        caller's entry state, heap arguments and any count;
+        `apply2_of_release`, with no entry state, given that the release
+        keeps what the captures reach;
       - over-application, compositionally (`Apply.over`,
-        `Apply.over_one`, `apply_over1`): the code is called within its
+        `Apply.over_one`): the code is called within its
         spec's domain, and the result is that of applying what it
-        returned to the rest. `ApplyOverPre` covers the call's prefix:
+        returned to the rest. `apply_over1`, from a caller's entry state
+        on the closure, `a` and the rest (heap objects or tagged
+        scalars), through `lean_apply_m` (released first) or
+        `apply_oversat` (released after): the code is called from an
+        entry state (`OverCall.entryOK`), its return is a legal run's
+        (`CodeSpec.Legal`), and the rest's application starts from an
+        entry state from the caller's frame, what the rest reaches
+        keeping its shape. `ApplyOverPre` covers the call's prefix:
         what follows the code's return is a domain `Rest` the caller
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
-        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1` and
-        `ClosureRealizable`), through `apply_oversat` with tagged-scalar
-        arguments: from the caller's entry state on the closure and both
-        arguments, a successful result represents `g x y`, at any count
-        of either closure. The first call's entry is derived (the block
-        retired, or the fixed arguments incremented), its legal run's
-        summary (`CallPost.summary`) keeps the returned closure live
-        through the release after the call, and its application is
-        `apply1_callPost_of`'s. Not covered: `lean_apply_m` and a heap
-        second argument; a return is proved for a saturated call
+        `IsFun` closure (`LeanRepr.ofCode`), through `apply_oversat`,
+        with heap or tagged-scalar arguments: from the caller's entry
+        state on the closure and both arguments, a successful result
+        represents `g x y`, at any count of either closure, through
+        `apply_over1` and then `apply1_callPost_of`. A return is proved
+        for a saturated call
         (`apply1_returns_on`) and for an over-application's first call
         (`apply_over2_first_returns`), under the allocator premise and
         room at every callee entry the binding's precondition reaches,
@@ -824,9 +838,7 @@ and its exit are on main.
       compiled code's executions project onto them is the trusted
       premise, which stage 3's fixtures check on 24 calls of compiled
       closures (`scripts/closures.sh`; not globals, or externs such as
-      a `panic!` that returns); `apply_over1`
-      still takes `ComputesAt` (more general) and does not use the
-      effect contract (`apply_over2_correct` does);
+      a `panic!` that returns);
     - the code's entry state is derived from the caller's (`EntryOK` on
       the closure and the arguments, `ReleaseClosure.entryOK`), and the
       caller's from `ApplyPre` (`ApplyPre.entryOK`: `ApplyPre` now asks
@@ -847,14 +859,22 @@ and its exit are on main.
     - the thunk contract is on main for forced thunks, as PLAN.md's
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
-    - the closure contracts are partial: the other arities only for
-      tagged-scalar arguments; a multi-threaded closure released before
-      its code runs, with heap captures, is covered for the saturated
-      one-argument application (`apply1_correct`, from `ApplyPre`, whose
-      caller entry gives capture preservation), but `apply1_scalar`,
-      `apply2_correct`, `applyUnder_correct` and `apply_over1` through
-      `lean_apply_m` still ask for tagged-scalar captures or capture
-      preservation;
+    - the closure contracts are partial: from a caller's entry state,
+      with heap arguments and heap captures at any count, multi-threaded
+      included, the saturated application of one and of two arguments
+      (`apply1_callPost`, `apply2_correct`) and over-application of a
+      closure missing one argument (`apply_over1`, through `lean_apply_m`
+      or `apply_oversat`, a multi-threaded closure released before its
+      code runs with capture preservation derived,
+      `ReleaseClosure.entryOK`); not the saturated application of three
+      or more arguments, over-application of a closure missing two or
+      more, or under-application with heap arguments; the
+      saturated one-argument application's entry state is derived from
+      `ApplyPre`, but `ApplyUnderPre` and `ApplyOverPre` give none, and
+      under-application (`applyUnder_correct`, which runs no code) keeps
+      its count premise and tagged-scalar arguments; a return is proved
+      for a saturated call and an over-application's first call, not
+      for the application of the first call's result;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.
