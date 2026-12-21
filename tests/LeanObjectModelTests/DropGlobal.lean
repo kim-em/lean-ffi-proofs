@@ -113,6 +113,7 @@ theorem exhausts_eq {c : Nat} (h : DropExhausts V.heap 0x400 c) : c = 0x400 := b
     have k := key (c, o) (mem_of_lookup ho) e
     rw [hn] at k
     have hlt : edgesFrom V.heap [0x400] c + single 0x400 c < n := by simpa using k
+    have hle' : n ≤ edgesFrom V.heap R c + single 0x400 c := hle
     have := edgesFrom_le_of_sub (H := V.heap) (S := [0x400]) hR (by decide)
       (fun b hb => by simp [ih b hb]) c
     omega
@@ -128,22 +129,16 @@ theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
 /-- The drop is in the domain over the global invariant, from bytes
 encoding the heap. -/
 theorem pre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x400 V rd := by
-  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
-    fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, hV.dropCountWords rfl,
+    hV.dropFrees fun c hc o ho => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
     exact absurd hc not_exhausts
-  · obtain ⟨k1, k2⟩ := layout (c, o) (mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
-  · rcases reach hc with rfl | rfl | rfl
-    · rw [heap_P] at ho; cases ho
-      exact ⟨⟨24, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [P]⟩
-    · rw [heap_box] at ho; cases ho
-      exact ⟨⟨16, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [box]⟩
-    · rw [heap_c] at ho; cases ho
-      exact ⟨⟨8, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [cobj]⟩
+  · -- what the drop can free is `P` alone
+    obtain rfl := exhausts_eq hc
+    rw [heap_P] at ho; cases ho
+    exact ⟨⟨24, by simp [V]⟩, by unfold Packable; decide, fun _ _ => by simp [P]⟩
 
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
 theorem wf : ∃ rd, V.WF rd := by
@@ -284,53 +279,48 @@ example : GlobalCount H' (heldOf [(0x40, 1), (0x100, 1), (0x200, 2)]) L [] ∧
 def P₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
 
 /-- The dropping thread's state alone, `P₀` and the box with nothing in
-flight: `DropPreGlobal` with an empty ledger gives `DropPre`. -/
-example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400
-    ⟨.ofList [(0x400, P₀), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩ := by
-  obtain ⟨rd, hE⟩ := (encodes_ofList_exists (l := [(0x400, P₀), (0x40, box 2)]) (by decide)).mpr
+flight. -/
+def V₀ : AllocView := ⟨.ofList [(0x400, P₀), (0x40, box 2)], [], [(0x400, 16), (0x40, 16)]⟩
+
+/-- Some bytes encode it, and its blocks are its objects'. -/
+theorem wf₀ : ∃ rd, V₀.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := [(0x400, P₀), (0x40, box 2)]) (by decide)).mpr
     (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₀], by decide, fun b hb => ?_⟩
+  have key : ∀ b ∈ V₀.blocks,
+      ((LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ b.1 →
+        b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V₀] at hq
+
+/-- `DropPreGlobal` with an empty ledger gives `DropPre`. -/
+example : DropPre (heldOf [(0x400, 1), (0x40, 1)]) own 0x400 V₀ := by
+  obtain ⟨rd, hV⟩ := wf₀
   apply DropPreGlobal.toDropPre_nil (rd := rd)
-  refine ⟨⟨globalCount_of_check (by decide),
-    fun _ h => by cases h⟩, fun q => Nat.le_refl _, by decide, DropLedgerOK.nil _ _,
-    fun c o _ ho => ?_, fun c o _ ho => hE.objAt ho, fun c o _ ho => (hE.objAt ho).rcBytes,
-    fun c n _ hb => ?_, fun c n _ hb => ?_, fun c hc o ho _ => ?_⟩
-  · have key : ∀ p ∈ [(0x400, P₀), (0x40, box 2)], ObjAddrOK p.1 p.2.extent ∧
-        ∀ q ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ q.1 →
-          p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by decide
-    obtain ⟨k1, k2⟩ := key (c, o) (mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
-  · have key : ∀ b ∈ [((0x400 : Nat), (16 : Nat)), (0x40, 16)],
-        ((LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] b.1).any fun o => decide (o.extent ≤ b.2)) ∧
-        (∀ p ∈ [(0x400, P₀), (0x40, box 2)], p.1 ≠ b.1 →
-          b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
-      decide
-    obtain ⟨k1, k2, k3⟩ := key (c, n) hb
-    unfold AllocView.BlockOK
-    refine ⟨?_, fun d od hd hne => k2 (d, od) (mem_of_lookup hd) hne, fun q hq => by simp at hq, k3⟩
-    cases hH : LeanHeap.ofList [(0x400, P₀), (0x40, box 2)] c with
-    | none => simp only [hH] at k1; cases k1
-    | some o => simp only [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
-  · simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hb
-    refine ⟨fun m hm => ?_, fun b hb' hne => ?_⟩
-    · simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm; omega
-    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb'
-      rcases hb' with rfl | rfl <;> simp only at hne ⊢ <;> omega
+  refine ⟨⟨globalCount_of_check (by decide), fun _ h => by cases h⟩, fun q => Nat.le_refl _,
+    by decide, DropLedgerOK.nil _ _, hV.dropCountWords rfl, hV.dropFrees fun c hc o ho => ?_⟩
   have hc' : c = 0x400 ∨ c = 0x40 := by
-    clear ho
-    induction hc with
+    have hR := hc.reachable
+    clear ho hc
+    induction hR with
     | root h => exact .inl h
     | edge _ ho' hb ih =>
       rcases ih with rfl | rfl
-      · have : (AllocView.heap ⟨.ofList [(0x400, P₀), (0x40, box 2)], [],
-            [(0x400, 16), (0x40, 16)]⟩) 0x400 = some P₀ := rfl
+      · have : V₀.heap 0x400 = some P₀ := rfl
         rw [this] at ho'; cases ho'
         simp [P₀, ObjBody.refs, ObjBody.fields, IsScalar] at hb
         exact .inr hb
-      · have : (AllocView.heap ⟨.ofList [(0x400, P₀), (0x40, box 2)], [],
-            [(0x400, 16), (0x40, 16)]⟩) 0x40 = some (box 2) := rfl
+      · have : V₀.heap 0x40 = some (box 2) := rfl
         rw [this] at ho'; cases ho'
         simp [box, ObjBody.refs, ObjBody.fields] at hb
   rcases hc' with rfl | rfl <;> cases ho <;>
-    exact ⟨⟨16, by simp⟩, by unfold Packable; decide, fun _ _ => by simp [P₀, box]⟩
+    exact ⟨⟨16, by simp [V₀]⟩, by unfold Packable; decide, fun _ _ => by simp [P₀, box]⟩
 
 end LeanObjectModelTests.DropGlobal

@@ -463,25 +463,46 @@ bytes (`push_back`, `get_next`, object.cpp:287-338): an object the loop
 can enqueue must have an address below `2 ^ 48`. -/
 def Packable (c : Nat) : Prop := c < 2 ^ 48
 
+/-- The drop of `a` can exhaust the count of `c`: `c` has a tracked
+count no greater than its references from some objects whose counts the
+drop can exhaust (each counted once) and the dropped one. This is the
+deletion worklist's count check (`dec`, object.cpp:340-353, pushing an
+exhausted object, 329-332), closed over the objects it could free; an
+object referenced from one the drop only decrements (a survivor) is not
+counted through it, since the worklist never visits a survivor's
+fields. Every object a deletion from `a` frees is such an object
+(`Deletion.dropExhausts`), and each is reachable from `a`
+(`DropExhausts.reachable`). -/
+inductive DropExhausts (H : LeanHeap) (a : Nat) : Nat → Prop
+  | mk {c : Nat} {o : Obj} {n : Nat} (R : List Nat) : H c = some o →
+      (rcKind o.1.rc).logical = some n → R.Nodup → (∀ b ∈ R, DropExhausts H a b) →
+      n ≤ edgesFrom H R c + (if c = a then 1 else 0) → DropExhausts H a c
+
 /-- The domain of a drop of the reference to `a` (PLAN.md, the
 `lean_dec_ref_cold` row): the invocation owns a reference to `a`, a live
 object (`OwnsRef`, with `RCSoundMT` part of the trusted sequential
 assumption for multi-threaded objects); and every object the drop can
-free, an object reachable from `a` with a tracked count, is
-allocator-backed with its allocation size (`AllocBacked`: a header
-built in a stack block, or a compacted or image-resident object, is
-never freed: those have count 0 or are excluded here) at a packable
-address, and is not a task. Every object of an encoded heap has a
-supported tag (`Encodes` admits no promise or external object, and
-only completed tasks), so the deletion never runs a finalizer. A
+free, one whose count the deletion worklist can exhaust
+(`DropExhausts`), is allocator-backed with its allocation size
+(`AllocBacked`: a header built in a stack block, or a compacted or
+image-resident object, is never freed: those have count 0 or are
+excluded here) at a packable address (the worklist links what it
+enqueues through its header), and is not a task. Objects the drop only
+decrements, and objects past them, which the worklist never visits, are
+unconstrained (a drop of one of two references to a task, which never
+deactivates it, is within the domain). Every object of an encoded heap
+has a supported tag (`Encodes` admits no promise or external object,
+and only completed tasks), so the deletion never runs a finalizer. A
 completed task's deletion (`task_manager::deactivate_task`,
 object.cpp:1113-1134) drops its value by a nested `lean_dec`, not
 through the worklist, and frees the task with `free_task`, so it is
 outside the domain. (v4.38.0-rc1 adds a fast path for a completed task
-that takes no mutex; the nested drop is the same.) -/
+that takes no mutex; the nested drop is the same.) The bytes the drop
+reads and writes need no condition here: a sequential drop's users have
+a consistent view (`AllocView.WF`). -/
 def DropPre (ext own : Nat → Nat) (a : Nat) (V : AllocView) : Prop :=
   OwnsRef V ext own a ∧ V.heap.Live a ∧
-  ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
+  ∀ c, DropExhausts V.heap a c → ∀ o, V.heap c = some o →
     AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
 
 /-- `lean_dec_ref(o)` (lean.h:749-755) on a live object, including the

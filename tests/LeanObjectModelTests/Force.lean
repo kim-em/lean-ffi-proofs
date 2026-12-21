@@ -115,7 +115,7 @@ theorem lazy_pre (E : RuntimeEnv) (rd : ByteReader) :
     have hown : OwnsRef clearedView (fun q => lazyExt q + single 0x40 q)
         (fun q => 0 + single 0x40 q) 0x40 :=
       ⟨hS, fun q => by simp, by simp [single]⟩
-    refine ⟨by simp, hown, fun a ha => ?_, fun a ha hs => ?_, ⟨hown, ?_, fun c hc o ho _ => ?_⟩,
+    refine ⟨by simp, hown, fun a ha => ?_, fun a ha hs => ?_, ⟨hown, ?_, fun c hc o ho => ?_⟩,
       ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], idSpec, ?_, rfl, rfl, fun _ _ _ => trivial⟩
     · simp only [List.count_cons, List.count_nil]
       by_cases h : a = 0x40
@@ -127,7 +127,7 @@ theorem lazy_pre (E : RuntimeEnv) (rd : ByteReader) :
     · simp [LeanHeap.Live, clearedView_heap]
     · have h40 : clearedView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
         rw [clearedView_heap]; decide
-      have := Reachable.eq_of_leaf h40 (by simp [ObjBody.refs, ObjBody.fields]) hc
+      have := Reachable.eq_of_leaf h40 (by simp [ObjBody.refs, ObjBody.fields]) hc.reachable
       subst this
       rw [h40] at ho; cases ho
       refine ⟨?_, by unfold Packable; decide, fun size fs => by simp⟩

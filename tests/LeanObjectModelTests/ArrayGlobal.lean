@@ -22,7 +22,17 @@ The whole-step facts (`CopyArrayPreGlobal.copy`,
 `ArrayEnsureExclusivePreGlobal.facts`) apply to this state: should
 either call return, the invariant holds after it with the paused
 thread's transfer still in the ledger, and the result is exclusive.
-(No run of the calls is built here: the outcome is a hypothesis.)
+Further heaps pin what the split admits and rejects: an element another
+thread is acquiring (shared path, `A₂`; exclusive path, `B₃`, whose
+element also has no block), an element whose payload is unreadable and
+whose block records are invalid (`A₄`), an exclusive source whose
+`m_cs_sz` and `m_tag` bytes are unreadable (`rd₃`), an element count out
+of range, an element count word overlapping an unreached object, and a
+surviving source whose count word overlaps an unreached object (`S`,
+rejected by the copy's domain and by the standalone drop's). For the
+relaxed exclusive copy (`B₃` from `rd₃`) and the relaxed shared copy
+(`A₄` from `rd₄`) a run of the modelled call is built (`run₃`, `run₄`)
+and the whole-step facts applied to it.
 The step lemmas' hypotheses hold there too: the invocation's own copy of
 `A` writing its element before incrementing it (`GlobalCount.publishFresh`,
 a second `incPending` entry beside the paused thread's), the increment
@@ -98,6 +108,17 @@ theorem staleOnly {a : Nat} (ha : a ≠ 0x300) : StaleOnly L a := fun x hx hxa =
   simp only [L, List.mem_singleton] at hx; subst hx
   exact absurd hxa.symm (by simpa [InFlight.target] using ha)
 
+/-- A count word of a heap given as a list, from decidable checks over
+the list. -/
+theorem countWordAt_ofList {l : List (Nat × Obj)} {pend blocks : List (Nat × Nat)}
+    {rd : ByteReader} {c : Nat} {o : Obj} (hc : LeanHeap.ofList l c = some o)
+    (hok : ObjAddrOK c Layout.hdrSize) (hr : RcRange o.1.rc) (hb : BytesAt rd c (rcBytes o.1.rc))
+    (hobj : ∀ p ∈ l, p.1 ≠ c → c + 4 ≤ p.1 ∨ p.1 + p.2.extent ≤ c)
+    (hpe : ∀ q ∈ pend, c + 4 ≤ q.1 ∨ q.1 + q.2 ≤ c)
+    (hbl : ∀ b ∈ blocks, b.1 ≠ c → c + 4 ≤ b.1 ∨ b.1 + b.2 ≤ c) :
+    CountWordAt ⟨.ofList l, pend, blocks⟩ rd c :=
+  ⟨o, hc, hok, hr, hb, fun d od hd hne => hobj (d, od) (mem_of_lookup hd) hne, hpe, hbl⟩
+
 /-- Some bytes encode the heap, and the view's blocks are its objects'. -/
 theorem wf : ∃ rd, V.WF rd := by
   obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
@@ -134,16 +155,14 @@ theorem dropPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
     (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
     DropPreGlobal (heldOf hl) own L [] p V rd := by
   refine ⟨inv, own_le, by rcases hp with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide, fun x hx c hc => ?_,
-    fun c o _ ho => ?_, fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+    hV.dropCountWords (by rcases hp with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> rfl),
+    hV.dropFrees fun c hc o ho => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
     rcases reach hp hc.reachable with h | h <;> rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       revert h <;> decide
-  · obtain ⟨k1, k2⟩ := layout (c, o) (mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
-  · have hr := reach hp hc
+  · have hr := reach hp hc.reachable
     rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases hr with rfl | rfl
     · rw [heap_A] at ho; cases ho
       exact ⟨show (0x500, 32) ∈ V.blocks by simp [V], by unfold Packable; decide,
@@ -166,12 +185,12 @@ theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
     CopyArrayPreGlobal (heldOf hl) own L [] p false V rd := by
   have hd := (dropPre hV hp).at_incEach (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
   rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · refine ⟨inv, own_le, by decide, _, _, _, heap_A, hV.1.objAt heap_A, by decide, noSrc _,
-      fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, hd _⟩⟩
-    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact ⟨_, rfl, by unfold RcRange; decide, fun d od hd hne =>
-      (layout (0x800, leaf (-1)) (by decide)).2 (d, od) (mem_of_lookup hd) (Ne.symm hne)⟩
+  · refine ⟨inv, own_le, by decide, _, _, _, heap_A, (hV.1.objAt heap_A).arraySourceAt,
+      by decide, noSrc _, fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, hd _⟩⟩
+    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hV.countWordAt heap_e
   · have hb : (0x700, 32) ∈ V.blocks := by simp [V]
-    exact ⟨inv, own_le, by decide, _, _, _, heap_B, hV.1.objAt heap_B, by decide, noSrc _,
+    exact ⟨inv, own_le, by decide, _, _, _, heap_B, (hV.1.objAt heap_B).arraySourceAt, by decide,
+      noSrc _,
       fun _ => ⟨staleOnly (by decide), hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
       fun h => absurd rfl h⟩
 
@@ -336,6 +355,7 @@ theorem exhausts_eq₂ {c : Nat} (h : DropExhausts (V₂.heap.incEach [0x800]) 0
     have k := key (c, o₁) (mem_of_lookup ho₁) e
     simp only [ho, Option.all_some, hn] at k
     have hlt : edgesFrom (V₂.heap.incEach [0x800]) [0x500] c + single 0x500 c < n := by simpa using k
+    have hle' : n ≤ edgesFrom (V₂.heap.incEach [0x800]) R c + single 0x500 c := hle
     have := edgesFrom_le_of_sub (H := V₂.heap.incEach [0x800]) (S := [0x500]) hR (by decide)
       (fun b hb => by simp [ih b hb]) c
     omega
@@ -374,28 +394,22 @@ theorem layout₂ : ∀ p ∈ l₂, ObjAddrOK p.1 p.2.extent ∧
 theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
     CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd := by
   have hA : V₂.heap 0x500 = some (arr (-1) 0x800) := rfl
-  refine ⟨inv₂, own_le₂, by decide, _, _, _, hA, hV.1.objAt hA, by decide,
+  have hrange : ∀ c o, V₂.heap c = some o → RcRange o.1.rc := fun _ _ hc =>
+    Obj.rcRange (hV.1.objAt hc).2.1
+  refine ⟨inv₂, own_le₂, by decide, _, _, _, hA, (hV.1.objAt hA).arraySourceAt, by decide,
     by simp [L₂, InFlight.src], fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
-  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact ⟨_, rfl, by unfold RcRange; decide, fun d od hd hne =>
-      (layout₂ (0x800, leaf (-1)) (by decide)).2 (d, od) (mem_of_lookup hd) (Ne.symm hne)⟩
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hV.countWordAt rfl
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   rw [hci]
-  refine ⟨inv₂, own_le₂, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
-    fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  refine ⟨inv₂, own_le₂, by decide, fun x hx c hc => ?_,
+    fun c hc => hV.dropCountWords rfl c (hc.of_incEach hrange), hV.dropFrees fun c hc o ho => ?_⟩
   · simp only [L₂, List.mem_singleton] at hx; subst hx
     have := exhausts_eq₂ hc; subst this
     exact ⟨fun ht => by simp [InFlight.target] at ht, by simp [InFlight.src]⟩
-  · obtain ⟨k1, k2⟩ := layout₂ (c, o) (mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
-  · rcases reach₂ hc with rfl | rfl
-    · rw [hA] at ho; cases ho
-      exact ⟨show (0x500, 32) ∈ V₂.blocks by simp [V₂], by unfold Packable; decide,
-        fun _ _ => by simp [arr]⟩
-    · have e : V₂.heap 0x800 = some (leaf (-1)) := rfl
-      rw [e] at ho; cases ho
-      exact ⟨show ∃ n, (0x800, n) ∈ V₂.blocks from ⟨8, by simp [V₂]⟩, by unfold Packable; decide,
-        fun _ _ => by simp [leaf]⟩
+  · obtain rfl := exhausts_eq₂ hc
+    rw [hA] at ho; cases ho
+    exact ⟨show (0x500, 32) ∈ V₂.blocks by simp [V₂], by unfold Packable; decide,
+      fun _ _ => by simp [arr]⟩
 
 example : ∃ rd, CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd :=
   let ⟨rd, hV⟩ := wf₂; ⟨rd, copyPre₂ hV⟩
@@ -478,7 +492,7 @@ theorem copyPre₃ {rd : ByteReader} (hV : V₃.WF rd) :
     CopyArrayPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd := by
   have hA : V₃.heap 0x500 = some (arr 1 0x800) := rfl
   have hb : (0x500, 32) ∈ V₃.blocks := by simp [V₃]
-  refine ⟨inv₃, own_le₃, by decide, _, _, _, hA, hV.1.objAt hA, by decide,
+  refine ⟨inv₃, own_le₃, by decide, _, _, _, hA, (hV.1.objAt hA).arraySourceAt, by decide,
     by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
     fun h => absurd rfl h⟩
   simp only [L₃, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxa
@@ -494,6 +508,79 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
   obtain ⟨hdr, cap, elems, ha, -, -, L', -, hL', hG, -, -, hx⟩ := (copyPre₃ hV).copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
     (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
+  have : hdr.rc = 1 := by
+    have e : V₃.heap 0x500 = some (arr 1 0x800) := rfl
+    rw [e] at ha; cases ha; rfl
+  rw [hL' this, List.append_nil] at hG hx
+  exact ⟨hG, hx⟩
+
+/-! ## A run of the exclusive copy from the fields it reads -/
+
+/-- `B₃`'s bytes with only what the exclusive copy reads on the
+supported profile: `m_cs_sz` (bytes 4-5) and `m_tag` (byte 7)
+unreadable, and nothing of the element `0x800`. -/
+def rd₃ : ByteReader := fun x =>
+  if x = 0x504 ∨ x = 0x505 ∨ x = 0x507 ∨ (0x800 ≤ x ∧ x < 0x808) then none else readerOf l₃ x
+
+/-- `B₃` is not encoded in `rd₃` (its header is not all there), -/
+example : ¬ ObjAt rd₃ 0x500 (arr 1 0x800) := by decide
+
+/-- but the fields the copy reads are, -/
+theorem source₃ : ArraySourceAt rd₃ 0x500 (arr 1 0x800) := by
+  unfold ArraySourceAt; decide
+
+/-- so the copy's domain accepts the call from `rd₃`. -/
+theorem copyPre₃' {rd : ByteReader} (hV : V₃.WF rd) :
+    CopyArrayPreGlobal (heldOf hl₃) own₃ L₃ [] 0x500 false V₃ rd₃ := by
+  have hA : V₃.heap 0x500 = some (arr 1 0x800) := rfl
+  have hb : (0x500, 32) ∈ V₃.blocks := by simp [V₃]
+  refine ⟨inv₃, own_le₃, by decide, _, _, _, hA, source₃, by decide,
+    by simp [L₃, InFlight.src], fun _ => ⟨fun x hx hxa => ?_, hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
+    fun h => absurd rfl h⟩
+  simp only [L₃, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxa
+
+/-- The copy: `B₃`'s header and element in a fresh array at `0xa00`. -/
+def o₃ : Obj := copyArrayObj (arr 1 0x800).1 (expandCap 1 false) [0x800]
+
+/-- The bytes after the copy is written: the copy at `0xa00`, `rd₃`
+elsewhere. -/
+def rd₃₁ : ByteReader := fun x =>
+  if 0xa00 ≤ x ∧ x < 0xa20 then readerOf [(0xa00, o₃)] x else rd₃ x
+
+/-- An allocator that hands out any block. -/
+def anyFresh : RuntimeEnv := ⟨fun _ _ => True⟩
+
+/-- A run of the exclusive path in the model: the copy written into a
+fresh block at `0xa00`, then `B₃`'s block freed (its bytes left as they
+were), -/
+theorem run₃ : CopyExpandArray anyFresh 0x500 false V₃ rd₃
+    (.ok (0xa00, (V₃.addObj 0xa00 o₃).freeObj 0x500, rd₃₁)) := by
+  refine ⟨(arr 1 0x800).1, 1, [0x800], rfl, ?_⟩
+  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₃] at hq,
+    fun b hb => ?_⟩, rd₃₁, fun x hx => ?_, by decide, ?_⟩
+  · have hm := mem_of_lookup hc
+    simp only [l₃, List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with e | e <;> cases e <;> decide
+  · simp only [V₃, List.mem_singleton] at hb; subst hb; decide
+  · have hx' : ¬ (0xa00 ≤ x ∧ x < 0xa20) := by
+      have : (copyArrayObj (arr 1 0x800).1 (expandCap 1 false) [0x800]).extent = 32 := by decide
+      rw [this] at hx; omega
+    simp only [rd₃₁, hx', ite_false]
+  · exact ⟨rfl, fun _ _ => rfl⟩
+
+/-- and its facts: the invariant holds after it, the other thread's
+pending acquisition unchanged in the ledger, and the copy is exclusive.
+(The whole-step theorem's heap facts are those of a consistent view of
+the same heap, from other bytes.) -/
+example {rd : ByteReader} (hV : V₃.WF rd) :
+    GlobalInv ((V₃.addObj 0xa00 o₃).freeObj 0x500)
+        (fun c => heldOf hl₃ c + single 0xa00 c - single 0x500 c) L₃ [] ∧
+      GlobalExclusive ((V₃.addObj 0xa00 o₃).freeObj 0x500).heap
+        (fun c => heldOf hl₃ c + single 0xa00 c - single 0x500 c)
+        (fun c => own₃ c + single 0xa00 c - single 0x500 c) L₃ 0xa00 := by
+  obtain ⟨hdr, cap, elems, ha, -, -, L', -, hL', hG, -, -, hx⟩ := (copyPre₃' hV).copy
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed 0x500) run₃
   have : hdr.rc = 1 := by
     have e : V₃.heap 0x500 = some (arr 1 0x800) := rfl
     rw [e] at ha; cases ha; rfl
@@ -551,21 +638,29 @@ theorem exhausts₄ : DropExhausts V₄.heap 0x500 0x800 :=
       exact .mk (n := 1) [] rfl rfl List.nodup_nil (fun _ h => by cases h) (by decide))
     (by decide)
 
-/-- so the condition on what the drop can free read before the
-increments asks the element's whole encoding, which `rd₄` lacks: -/
-example : ¬ DropBodies rd₄ V₄.heap 0x500 := fun h => by
-  have := h 0x800 _ exhausts₄ rfl
-  revert this; decide
-
-/-- and the block checks read before the increments ask the element's
+/-- so the conditions on what the drop can free read before the
+increments ask the element's whole encoding, which `rd₄` lacks, and its
 records to be valid and sole, which they are not: -/
-example : ¬ DropBlocks V₄ 0x500 ∧ ¬ DropBlocksSole V₄ 0x500 := by
+example : ¬ (∀ o, V₄.heap 0x800 = some o → ObjAt rd₄ 0x800 o) ∧
+    ¬ DropFrees V₄.heap V₄ rd₄ 0x500 := by
+  have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
   refine ⟨fun h => ?_, fun h => ?_⟩
-  · have := (h 0x800 16 exhausts₄ (by simp [V₄])).1
+  · have := h _ e
+    revert this; decide
+  · obtain ⟨-, -, -, -, hbl⟩ := h 0x800 exhausts₄ _ e
+    have := (hbl 16 (by simp [V₄])).1.1
     obtain ⟨o, ho, hle⟩ := this
-    have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
     rw [e] at ho; cases ho; revert hle; decide
-  · have := (h 0x800 27 exhausts₄ (by simp [V₄])).1 16 (by simp [V₄])
+
+/-- (and each of the two records' checks fails on its own: the shorter
+does not hold the element, and the longer is not the only size recorded
+there) -/
+example : ¬ V₄.BlockOK (0x800, 16) ∧ ¬ V₄.SoleBlock 0x800 27 := by
+  have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · obtain ⟨o, ho, hle⟩ := h.1
+    rw [e] at ho; cases ho; revert hle; decide
+  · have := h.1 16 (by simp [V₄])
     omega
 
 /-- After the increments, the only object the drop of `A₄` can exhaust
@@ -583,6 +678,7 @@ theorem exhausts_eq₄ {c : Nat} (h : DropExhausts (V₄.heap.incEach [0x800]) 0
     have k := key (c, o₁) (mem_of_lookup ho₁) e
     simp only [ho, Option.all_some, hn] at k
     have hlt : edgesFrom (V₄.heap.incEach [0x800]) [0x500] c + single 0x500 c < n := by simpa using k
+    have hle' : n ≤ edgesFrom (V₄.heap.incEach [0x800]) R c + single 0x500 c := hle
     have := edgesFrom_le_of_sub (H := V₄.heap.incEach [0x800]) (S := [0x500]) hR (by decide)
       (fun b hb => by simp [ih b hb]) c
     omega
@@ -603,55 +699,188 @@ theorem layout₄ : ∀ p ∈ l₄, ObjAddrOK p.1 p.2.extent ∧
     ∀ q ∈ l₄, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
   decide
 
-/-- The copy's domain, which reads what the drop can free after the
-increments, accepts the call from `rd₄`. -/
-theorem copyPre₄ {rd : ByteReader} (hV : V₄w.WF rd) :
-    CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := by
+/-- The element's count word, readable from `rd₄` and apart from
+everything else of `V₄`. -/
+theorem countWord₄ : CountWordAt V₄ rd₄ 0x800 :=
+  countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide)
+    (by simp) (by decide)
+
+/-- The copy's domain, which reads what the drop can free and touches
+after the increments, accepts the call from `rd₄`: the drop frees `A₄`
+alone, and touches the element's count, not its payload or its
+records. -/
+theorem copyPre₄ : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := by
   have hA : V₄.heap 0x500 = some (arr (-1) 0x800) := rfl
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
-    (by decide : ObjAt rd₄ 0x500 (arr (-1) 0x800)), by decide, by simp, fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
-  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact ⟨_, rfl, by unfold RcRange; decide, fun d od hd hne =>
-      (layout₄ (0x800, sarr (-1)) (by decide)).2 (d, od) (mem_of_lookup hd) (Ne.symm hne)⟩
+    (by decide : ObjAt rd₄ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide, by simp,
+    fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact countWord₄
   rw [hci]
-  refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, fun x hx => by simp at hx, fun c o _ ho => ?_,
-    fun c o hc ho => ?_, fun c o hc ho => ?_, fun c n hc hb => ?_, fun c n hc hb => ?_,
-    fun c hc o ho _ => ?_⟩
-  · obtain ⟨k1, k2⟩ := layout₄ (c, o) (mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
-  · have := exhausts_eq₄ hc; subst this
-    rw [hA] at ho; cases ho; decide
-  · rcases reach₄ hc with rfl | rfl
-    · rw [hA] at ho; cases ho; decide
-    · have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
-      rw [e] at ho; cases ho; decide
-  · -- only the source's block: the element is not one the drop can free after the increments
-    have := exhausts_eq₄ hc; subst this
-    have hn : n = 32 := by simp [V₄] at hb; exact hb
-    subst hn; exact hV.2.2.2.2 (0x500, 32) (by simp [V₄w])
-  · have := exhausts_eq₄ hc; subst this
+  refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, fun x hx => by simp at hx,
+    fun c hc => ?_, fun c hc o ho => ?_⟩
+  · -- touched: `A₄` and its element
+    rcases hc with rfl | ⟨b, ob, hb, hob, hm⟩
+    · exact countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide)
+        (by decide) (by simp) (by decide)
+    · obtain rfl := exhausts_eq₄ hb
+      obtain ⟨o₁, ho₁, rfl⟩ := LeanHeap.incEach_some hob
+      rw [hA] at ho₁; cases ho₁
+      simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hm; subst hm; exact countWord₄
+  · -- what the drop frees: `A₄` alone, with its one block
+    obtain rfl := exhausts_eq₄ hc
+    rw [hA] at ho; cases ho
+    refine ⟨by decide, show (0x500, 32) ∈ V₄.blocks by simp [V₄], by unfold Packable; decide,
+      fun _ _ => by simp [arr], fun n hb => ?_⟩
     have hn : n = 32 := by simp [V₄] at hb; exact hb
     subst hn
-    refine ⟨fun m hm => by simp [V₄] at hm; exact hm, fun b hb hne => ?_⟩
-    simp only [V₄, List.mem_cons, List.not_mem_nil, or_false] at hb
-    rcases hb with rfl | rfl | rfl <;> simp_all
-  · rcases reach₄ hc with rfl | rfl
-    · rw [hA] at ho; cases ho
-      exact ⟨show (0x500, 32) ∈ V₄.blocks by simp [V₄], by unfold Packable; decide,
-        fun _ _ => by simp [arr]⟩
-    · have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
-      rw [e] at ho; cases ho
-      exact ⟨show (0x800, 27) ∈ V₄.blocks by simp [V₄], by unfold Packable; decide,
-        fun _ _ => by simp [sarr]⟩
+    refine ⟨⟨⟨_, hA, by decide⟩, fun d od hd hne => ?_, fun q hq => by simp [V₄] at hq,
+      by decide⟩, fun m hm => by simp [V₄] at hm; exact hm, fun b hb hne => ?_⟩
+    · have hm := mem_of_lookup hd
+      simp only [l₄, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with e | e <;> cases e
+      · exact absurd rfl hne
+      · simp only; decide
+    · simp only [V₄, List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl | rfl <;> simp_all
 
-example : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ :=
-  let ⟨_, hV⟩ := wf₄; copyPre₄ hV
+example : CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false V₄ rd₄ := copyPre₄
+
+/-! ## A run of the shared copy from `rd₄` -/
+
+/-- The copy of `A₄`: its header and element in a fresh array at
+`0xa00`. -/
+def o₄ : Obj := copyArrayObj (arr (-1) 0x800).1 (expandCap 1 false) [0x800]
+
+/-- The bytes after the copy is written: the copy at `0xa00`, `rd₄`
+elsewhere. -/
+def rd₄₁ : ByteReader := fun x =>
+  if 0xa00 ≤ x ∧ x < 0xa20 then readerOf [(0xa00, o₄)] x else rd₄ x
+
+/-- The view after the element's increment (`-1` to `-2`). -/
+def incHeap₄ : LeanHeap := fun c =>
+  ((V₄.addObj 0xa00 o₄).heap c).map fun o => ({ o.1 with rc := incIter o.1.rc ([0x800].count c) }, o.2)
+
+def V₄₂ : AllocView := { (V₄.addObj 0xa00 o₄) with heap := incHeap₄ }
+
+/-- The bytes after the increment: the element's `m_rc` holds `-2`. -/
+def rd₄₂ : ByteReader := fun x =>
+  if 0x800 ≤ x ∧ x < 0x804 then (rcBytes (-2))[x - 0x800]? else rd₄₁ x
+
+theorem V₄₂_heap_e : V₄₂.heap 0x800 = some ({ (sarr (-1)).1 with rc := -2 }, (sarr (-1)).2) := rfl
+
+theorem V₄₂_heap_A : V₄₂.heap 0x500 = some (arr (-1) 0x800) := rfl
+
+theorem inc₄ : IncEach (ObjBody.array 1 [0x800]).refs (V₄.addObj 0xa00 o₄) rd₄₁ V₄₂ rd₄₂ := by
+  have hrefs : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
+  rw [hrefs]
+  refine ⟨rfl, fun x hx => ?_, fun c o hc hne => ?_⟩
+  · have k := hx 0x800 (sarr (-1)) rfl (by decide)
+    simp only [rd₄₂]; split
+    · omega
+    · rfl
+  · by_cases h : c = 0x800
+    · subst h
+      have e : (V₄.addObj 0xa00 o₄).heap 0x800 = some (sarr (-1)) := rfl
+      rw [e] at hc; cases hc; decide
+    · simp only [List.count_singleton, beq_iff_eq, Ne.symm h, ite_false, incIter] at hne
+      exact absurd rfl hne
+
+/-- The heap after the drop of `A₄`: `A₄` freed, the element back at `-1`. -/
+def H₄' : LeanHeap := fun c =>
+  if c = 0x500 then none else if c = 0x800 then some (sarr (-1)) else V₄₂.heap c
+
+theorem del₄ : Deletion V₄₂.heap 0x500 [0x500] H₄' where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    refine ⟨_, V₄₂_heap_A, ?_⟩
+    simp [edgesFrom]
+    decide
+  freed := by
+    intro c hc
+    simp only [List.mem_singleton] at hc; subst hc; rfl
+  survivors := by
+    intro c o hc hcF
+    have hc5 : c ≠ 0x500 := fun e => hcF (by simp [e])
+    by_cases h8 : c = 0x800
+    · subst h8; rw [V₄₂_heap_e] at hc; cases hc; exact ⟨-1, by decide, rfl⟩
+    · have he : edgesFrom V₄₂.heap [0x500] c = 0 := by
+        simp [edgesFrom, V₄₂_heap_A, arr, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm h8]
+      exact ⟨o.1.rc, by rw [he]; rfl, by simp [H₄', hc5, h8, hc]⟩
+  absent := by
+    intro c hc
+    simp only [H₄']
+    split
+    · rfl
+    · split
+      · next h8 => subst h8; rw [V₄₂_heap_e] at hc; cases hc
+      · exact hc
+
+/-- The bytes after the drop: the element's `m_rc` holds `-1` again. -/
+def rd₄' : ByteReader := fun x =>
+  if 0x800 ≤ x ∧ x < 0x804 then (rcBytes (-1))[x - 0x800]? else rd₄₂ x
+
+/-- The view after the drop. -/
+def V₄' : AllocView := { V₄₂ with heap := H₄', blocks := V₄₂.blocks.filter fun b => b.1 ∉ [0x500] }
+
+theorem bytes₄ : DeletionBytes V₄₂.blocks V₄₂.heap H₄' [0x500] rd₄₂ rd₄' := by
+  have changed : ∀ c o o', V₄₂.heap c = some o → H₄' c = some o' → o'.1.rc ≠ o.1.rc →
+      c = 0x800 ∧ o' = sarr (-1) := by
+    intro c o o' hc hc' hne
+    by_cases h5 : c = 0x500
+    · subst h5; cases hc'
+    · by_cases h8 : c = 0x800
+      · subst h8; cases hc'; exact ⟨rfl, rfl⟩
+      · simp only [H₄', h5, h8, ite_false] at hc'; rw [hc] at hc'; cases hc'; exact absurd rfl hne
+  refine ⟨fun x _ _ hrc => ?_, fun c o o' hc hc' hne => ?_⟩
+  · have k := hrc 0x800 _ (sarr (-1)) V₄₂_heap_e rfl (by decide)
+    simp only [rd₄']; split
+    · omega
+    · rfl
+  · obtain ⟨rfl, rfl⟩ := changed c o o' hc hc' hne
+    decide
+
+/-- A run of the shared path in the model, from `rd₄` (the element's
+payload unreadable): the copy written into a fresh block at `0xa00`,
+the element incremented, then `A₄` dropped, which frees `A₄` and takes
+the element back to `-1`; its payload is never read. -/
+theorem run₄ : CopyExpandArray anyFresh 0x500 false V₄ rd₄ (.ok (0xa00, V₄', rd₄')) := by
+  refine ⟨(arr (-1) 0x800).1, 1, [0x800], rfl, ?_⟩
+  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₄] at hq,
+    fun b hb => ?_⟩, rd₄₁, fun x hx => ?_, by decide, ?_⟩
+  · have hm := mem_of_lookup hc
+    simp only [l₄, List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with e | e <;> cases e <;> decide
+  · simp only [V₄, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl <;> decide
+  · have hx' : ¬ (0xa00 ≤ x ∧ x < 0xa20) := by
+      have : (copyArrayObj (arr (-1) 0x800).1 (expandCap 1 false) [0x800]).extent = 32 := by decide
+      rw [this] at hx; omega
+    simp only [rd₄₁, hx', ite_false]
+  · exact ⟨V₄₂, rd₄₂, inc₄, _, V₄₂_heap_A, [0x500], H₄', del₄, rfl, bytes₄⟩
+
+/-- and its facts, from `rd₄`: the invariant holds after it and the copy
+is exclusive. (The whole-step theorem's heap facts are those of a
+consistent view of the same heap, from other bytes.) -/
+example {rd : ByteReader} (hV : V₄w.WF rd) :
+    ∃ L', GlobalInv V₄' (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c) ([] ++ L') [] ∧
+      GlobalExclusive V₄'.heap (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c)
+        (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c) ([] ++ L') 0xa00 := by
+  obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := copyPre₄.copy
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed 0x500) run₄
+  exact ⟨L', hG, hx⟩
 
 /-- An element whose abstract count is outside `m_rc`'s range (`2 ^ 31`,
-whose bytes are `INT_MIN`'s, so `DropCounts` alone would not tell them
-apart) is rejected: the model's increment would not be the runtime's.
-(The state fails other conjuncts too; the proof goes through the range
-conjunct alone, so it pins that conjunct's presence and form.) -/
+whose bytes are `INT_MIN`'s, so the count's bytes alone would not tell
+them apart) is rejected: the model's increment would not be the
+runtime's. (The state fails other conjuncts too; the proof goes through
+the range conjunct alone, so it pins that conjunct's presence and
+form.) -/
 example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
     ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (2 ^ 31))], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
@@ -662,7 +891,7 @@ example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) 
   obtain ⟨rfl, h₁⟩ := h₀
   cases h₁
   obtain ⟨hl, -⟩ := hsh (by decide)
-  obtain ⟨-, oc, hoc, hr, -⟩ := hl 0x800 (by decide)
+  obtain ⟨-, oc, hoc, -, hr, -⟩ := hl 0x800 (by decide)
   cases hoc
   revert hr; unfold RcRange; decide
 
@@ -675,29 +904,65 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
     ∃ L', GlobalInv V' (fun c => heldOf hl₄ c + single r c - single 0x500 c) ([] ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₄ c + single r c - single 0x500 c)
         (fun c => heldOf hl₄ c + single r c - single 0x500 c) ([] ++ L') r := by
-  obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := (copyPre₄ hV).copy
+  obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := copyPre₄.copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
     (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
   exact ⟨L', hG, hx⟩
 
-/-- An element whose extent overlaps an object the array does not reach
-(`0x804`, outside the drop's graph, so `DropLayout` does not compare
-them) is rejected: `lean_inc`'s write of the element's `m_rc` would
-change that object's bytes, which `IncEach` keeps. (The proof goes
-through the separation conjunct alone.) -/
+/-- A constructor of 16 bytes (one scalar word), at count 1. -/
+def pad : Obj := (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 0))
+
+/-- An element whose count word overlaps an object the array does not
+reach (`pad`, at `0x7f8`, outside the drop's graph) is rejected:
+`lean_inc`'s write of the element's `m_rc` would change that object's
+bytes, which `IncEach` keeps. (The proof goes through the element's
+`CountWordAt` alone.) -/
 example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
-    ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x804, leaf 1)], [], []⟩ rd := by
+    ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x7f8, pad)], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
-  have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x804, leaf 1)]) 0x500 =
+  have e : (LeanHeap.ofList [(0x500, arr (-1) 0x800), (0x800, leaf (-1)), (0x7f8, pad)]) 0x500 =
     some (arr (-1) 0x800) := rfl
   have h₀ := Option.some.inj (e.symm.trans ha)
   simp only [arr, Prod.mk.injEq] at h₀
   obtain ⟨rfl, h₁⟩ := h₀
   cases h₁
   obtain ⟨hl, -⟩ := hsh (by decide)
-  obtain ⟨-, oc, hoc, -, hsep⟩ := hl 0x800 (by decide)
-  cases hoc
-  have := hsep 0x804 (leaf 1) rfl (by decide)
+  obtain ⟨-, -, -, -, -, -, hsep, -, -⟩ := hl 0x800 (by decide)
+  have := hsep 0x7f8 pad rfl (by decide)
+  revert this; decide
+
+/-! ## The surviving source's count write -/
+
+/-- `S` (`0x500`), a shared single-threaded `Array` at count 2 with no
+object element (its one slot a tagged scalar), and an object the array
+does not reach (`pad`, at `0x4f8`) whose last bytes overlap `S`'s count
+word. The copy of `S` takes the shared path: it increments nothing,
+and its drop of `S` only decrements `S`'s count, writing `m_rc` at
+`0x500`, which would change `pad`'s bytes. -/
+def l₅ : List (Nat × Obj) := [(0x500, (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1])), (0x4f8, pad)]
+
+def V₅ : AllocView := ⟨.ofList l₅, [], [(0x500, 32), (0x4f8, 16)]⟩
+
+/-- The copy's domain rejects it, through the drop's count word of the
+root (`DropPreGlobalAt.countWord`), -/
+example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
+    ¬ CopyArrayPreGlobal held own L [] 0x500 false V₅ rd := by
+  rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩
+  have e : V₅.heap 0x500 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [1]) := rfl
+  have h₀ := Option.some.inj (e.symm.trans ha)
+  simp only [Prod.mk.injEq] at h₀
+  obtain ⟨rfl, h₁⟩ := h₀
+  cases h₁
+  obtain ⟨-, -, -, -, -, hsep, -, -⟩ := (hsh (by decide)).2.countWord
+  have := hsep 0x4f8 pad rfl (by decide)
+  revert this; decide
+
+/-- and so does the standalone drop's domain: a drop that only moves a
+count must not write another object's bytes. -/
+example (held own : Nat → Nat) (L : List InFlight) (rd : ByteReader) :
+    ¬ DropPreGlobal held own L [] 0x500 V₅ rd := fun h => by
+  obtain ⟨-, -, -, -, -, hsep, -, -⟩ := DropPreGlobalAt.countWord h
+  have := hsep 0x4f8 pad rfl (by decide)
   revert this; decide
 
 end LeanObjectModelTests.ArrayGlobal

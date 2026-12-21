@@ -64,8 +64,10 @@ structure CallFrame where
   reserved : List (Nat × Nat)
 
 /-- The objects reachable from `roots`, with a tracked count, are in
-the domain of a drop (`DropPre`'s storage conditions): allocator-backed
-with their allocation size, and at a packable address. That they are
+the domain of a drop (`DropPre`'s storage conditions, asked here of
+everything the roots reach, which includes what any drop of one of them
+can free): allocator-backed with their allocation size, and at a
+packable address. That they are
 not tasks is asked of each drop (`TaskFree`), not of the call's whole
 reach. -/
 def DropStorage (V : AllocView) (roots : Nat → Prop) : Prop :=
@@ -1050,9 +1052,9 @@ invariant is within `DecRef`'s domain (`DropPre`). -/
 theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
     {a : Nat} (ha : 0 < s.held a) (hT : TaskFree s.view.heap a) :
     DropPre (fun q => F.ext q + s.held q) s.held a s.view :=
-  ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha, fun c hc o ho ht =>
-    have h := hI.storage c (hc.mono_roots fun _ hq => .inl (hq ▸ ha)) o ho ht
-    ⟨h.1, h.2, hT c hc o ho ht⟩⟩
+  ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha, fun c hc o ho =>
+    have h := hI.storage c (hc.reachable.mono_roots fun _ hq => .inl (hq ▸ ha)) o ho (hc.tracked ho)
+    ⟨h.1, h.2, hT c hc.reachable o ho (hc.tracked ho)⟩⟩
 
 /-- The entry conditions from their parts: a consistent view, counts
 sound for the caller's references plus the arguments', live non-scalar

@@ -28,7 +28,8 @@ Under `RCSoundMT`, with the caller holding the reference to the argument:
   `ArrayEnsureExclusive.isArray`);
 - every surviving object keeps its allocator block record, so the
   result of an array copy, owned, is in the next drop's or copy's domain
-  (`CopyExpandArray.dropPre_result`).
+  (`CopyExpandArray.dropPre_result`, given the storage conditions of what
+  the argument reaches).
 
 The shared path composes three steps: a fresh object, the increments of
 its references (`IncEach.fresh`: balanced, producing the fresh
@@ -537,7 +538,7 @@ theorem CopyExpandArray.facts_of_pre {E : RuntimeEnv} {V V' : AllocView} {rd rd'
         (c = a ∧ V'.heap c = none ∧ NoRefsTo V.heap a) := by
   obtain ⟨⟨hdr, cap, elems, ha, -⟩, ⟨hS, hle, hown⟩, -, hreach⟩ := hpre
   refine CopyExpandArray.facts hV hS (Nat.le_trans hown (hle a)) (fun o ho h1 => ?_) h
-  have hb := (hreach a (.root rfl) o ho (by rw [h1]; decide)).1
+  have hb := (hreach a (DropExhausts.of_rc_one ho h1) o ho).1
   rw [ha] at ho; cases ho
   exact hb
 
@@ -702,15 +703,19 @@ theorem AllocBacked.transfer {V V' : AllocView} {c : Nat} {o o' : Obj} (h : Allo
 
 /-- The result of `lean_copy_expand_array_nonlinear` in its domain is in
 the domain of a drop (and so, with the size bound, of another copy),
-for any references that own it, at a packable address: everything it
-reaches was reached by the argument, whose drop domain covered it, and
-keeps its body and block. -/
+for any references that own it, at a packable address, when everything
+the argument reaches with a tracked count has a drop's storage
+conditions (`DropPre` asks them only of what the argument's own drop
+can free): everything the result reaches was reached by the argument,
+and keeps its body and block. -/
 theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
     {ext own ext' own' : Nat → Nat} {a r : Nat} {expand : Bool} (hV : V.WF rd)
     (hpre : CopyExpandArrayPre ext own a expand V)
+    (hdp : ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome →
+        AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs)
     (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpk : Packable r)
     (hown : OwnsRef V' ext' own' r) : DropPre ext' own' r V' := by
-  have hdp := hpre.2.2.2
   obtain ⟨hdr, cap, elems, ha, -, hB, hr, -, hrn, hbl, hkeep, hsh⟩ :=
     CopyExpandArray.facts_of_pre hV hpre h
   have hcl := hV.1.2.1
@@ -730,8 +735,9 @@ theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd r
         · obtain ⟨hd₀, h₀, -, -⟩ := SameShape.some (Eq.symm hs) hx
           exact ⟨.edge ih1 h₀ hm, hcl _ _ h₀ y hm⟩
         · rw [hn] at hx; cases hx
-  refine ⟨hown, by simp [LeanHeap.Live, hr], fun c hc o ho htr => ?_⟩
-  rcases hback c hc with rfl | ⟨hcR, hcl'⟩
+  refine ⟨hown, by simp [LeanHeap.Live, hr], fun c hc o ho => ?_⟩
+  have htr := hc.tracked ho
+  rcases hback c hc.reachable with rfl | ⟨hcR, hcl'⟩
   · rw [hr] at ho; cases ho
     exact ⟨hbl, hpk, fun _ _ e => by simp [copyArrayObj] at e⟩
   · have hcr : c ≠ r := fun e => by rw [e] at hcl'; simp [LeanHeap.Live, hrn] at hcl'

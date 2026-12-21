@@ -107,8 +107,8 @@ theorem ownedView_dropPre (o : Obj) (hr : o.2.refs = []) (hc : o.1.rc = 1 ∨ o.
     DropPre (single 0x40) (single 0x40) 0x40 (ownedView o) := by
   have h40 : (ownedView o).heap 0x40 = some o := by simp [ownedView, LeanHeap.ofList]
   refine ⟨⟨ownedView_sound o hr hc, fun _ => Nat.le_refl _, by simp [single]⟩,
-    by simp [LeanHeap.Live, h40], fun c hc' o' ho' _ => ?_⟩
-  have := Reachable.eq_of_leaf h40 hr hc'
+    by simp [LeanHeap.Live, h40], fun c hc' o' ho' => ?_⟩
+  have := Reachable.eq_of_leaf h40 hr hc'.reachable
   subst this
   rw [h40] at ho'; cases ho'
   refine ⟨?_, by unfold Packable; decide, ht⟩

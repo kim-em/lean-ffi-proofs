@@ -140,24 +140,16 @@ theorem reach_A {c : Nat} (h : Reachable V.heap (· = 0x500) c) : c = 0x500 := b
     subst ih; rw [heap_A] at ho; cases ho
     simp [bytes, ObjBody.refs, ObjBody.fields] at hb
 
-/-- The objects of `l` are aligned and pairwise disjoint. -/
-theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
-    ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
-  decide
-
 /-- The drop of `A` that ends its copy is in its domain over the global
 invariant, from bytes encoding the heap. -/
 theorem dropPre {rd : ByteReader} (hV : V.WF rd) : DropPreGlobal (heldOf hl) own L [] 0x500 V rd := by
-  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
-    fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
-    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  refine ⟨inv, own_le, by decide, fun x hx c hc => ?_, hV.dropCountWords rfl,
+    hV.dropFrees fun c hc o ho => ?_⟩
   · simp only [L, List.mem_singleton] at hx; subst hx
     refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
     simp only [InFlight.target] at ht; subst ht
     exact absurd (reach_A hc.reachable) (by decide)
-  · obtain ⟨k1, k2⟩ := layout (c, o) (LeanObjectModelTests.GlobalInv.mem_of_lookup ho)
-    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (LeanObjectModelTests.GlobalInv.mem_of_lookup hod) hne⟩
-  · obtain rfl := reach_A hc
+  · obtain rfl := reach_A hc.reachable
     rw [heap_A] at ho; cases ho
     exact ⟨by simp [AllocBacked, V, bytes, Obj.extent, Layout.sarrayDataOff, ObjHdr.elemSize,
       Layout.linearMarkMask], by unfold Packable; decide, fun _ _ => by simp [bytes]⟩
