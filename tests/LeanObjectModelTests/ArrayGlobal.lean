@@ -1159,8 +1159,8 @@ theorem copyPre₆ : CopyArrayPreGlobal (heldOf hl₆) (heldOf hl₆) L₆ [] 0x
 /-- An allocator that does not hand out `0x300`. -/
 def avoid₆ : RuntimeEnv := ⟨fun p _ => p ≠ 0x300⟩
 
-/-- and the whole-step fact applies to any run of it with that
-allocator, though what `A₆` reaches is not closed: the invariant holds
+/-- and the whole-step fact applies to any successful run of it
+with that allocator (one that returns a copy, not an abort), though what `A₆` reaches is not closed: the invariant holds
 after it, the `stale` entry still in the ledger, and the result is
 exclusive. -/
 theorem copy₆ {rd' : ByteReader} {r : Nat} {V' : AllocView}
