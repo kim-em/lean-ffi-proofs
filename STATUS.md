@@ -1262,10 +1262,11 @@ and its exit are on main.
     string: no `EntryOK` holds there and the bytes lay out the view only
     off that object, while `GlobalInv`, `CallReads` and the layout of
     what the call reads hold, and the return keeps all three, the string
-    encoded; on the same heap and bytes with no block for the string,
-    which the call holds the only reference to, the layout and the
-    invariant hold but the storage does not: a free of storage the
-    allocator never handed out is rejected.
+    encoded; and the same modelled free of the string, which the call
+    holds the only reference to, admitted both from there and from a
+    view whose block for the string is recorded at another size than
+    its extent: on the second the layout and the invariant hold but the
+    storage does not, so the free is rejected.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

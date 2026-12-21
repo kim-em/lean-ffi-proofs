@@ -1390,7 +1390,8 @@ theorem stView_heap {bl : List (Nat × Nat)} {c : Nat} {o : Obj} (h : (stViewB b
 
 /-- The bytes lay out the view off the object at 0x100, with either set
 of blocks. -/
-theorem stView_laidOff {bl : List (Nat × Nat)} (hbl : ∀ b ∈ bl, b = (0x40, 24) ∨ b = (0x200, 33))
+theorem stView_laidOff {bl : List (Nat × Nat)}
+    (hbl : ∀ b ∈ bl, b = (0x40, 24) ∨ b = (0x200, 33) ∨ b = (0x200, 40))
     (hnd : (bl.map (·.1)).Nodup) : (stViewB bl).LaidOff A (· = 0x100) (readerOf stEnc) := by
   have hE := encodes_readerOf (P := A) (l := stEnc) (by decide) (by decide)
   refine ⟨⟨fun c o h hX => ?_, fun c o h => ?_, fun c d oc od hc hd hne => ?_⟩, List.nodup_nil,
@@ -1403,7 +1404,7 @@ theorem stView_laidOff {bl : List (Nat × Nat)} (hbl : ∀ b ∈ bl, b = (0x40, 
   · rcases stView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rcases stView_heap hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       first | exact absurd rfl hne | decide
-  · rcases hbl b hb with rfl | rfl <;>
+  · rcases hbl b hb with rfl | rfl | rfl <;>
       refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩ <;>
       rcases stView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       first | exact absurd rfl hne | exact .inl (by decide) | exact .inr (by decide)
@@ -1463,6 +1464,16 @@ theorem st_reads {bl : List (Nat × Nat)} {rd : ByteReader} {c : Nat}
     rcases ih with rfl | rfl <;> rcases stView_heap ho with ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, -⟩ <;>
       first | (cases h; done) | simp [stClosure, strObj, ObjBody.refs, ObjBody.fields] at hm
 
+/-- The layout and storage of what the application reads: the bytes lay
+out the view off the object at 0x100, which it does not read, and the
+closure and the string are allocator-backed. -/
+theorem st_readsLaid :
+    (CallState.entry [0x40, 0x200] stView (readerOf stEnc)).ReadsLaid A (fun _ => False) [] :=
+  ⟨⟨(· = 0x100), stView_laidOff (by decide) (by decide), fun c o hc _ hx => by
+    rcases st_reads hc with rfl | rfl <;> exact absurd hx (by decide)⟩,
+    fun c hc o ho _ => st_backed ho (by rcases st_reads hc with rfl | rfl <;> decide),
+    (fun _ h => by cases h), fun _ h => by cases h⟩
+
 /-- `lean_apply_1` of the identity closure to the string frees the
 closure, the `stale` edge into it left dangling, and returns the
 string. -/
@@ -1502,11 +1513,7 @@ example (E : RuntimeEnv A) : ∃ K₂,
     rcases st_reads hc with rfl | rfl
     · exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
     · exact ⟨by decide, fun h => absurd h (by decide)⟩
-  have hW₀ : (CallState.entry [0x40, 0x200] stView (readerOf stEnc)).ReadsLaid A (fun _ => False) [] :=
-    ⟨⟨(· = 0x100), stView_laidOff (by decide) (by decide), fun c o hc _ hx => by
-      rcases st_reads hc with rfl | rfl <;> exact absurd hx (by decide)⟩,
-      fun c hc o ho _ => st_backed ho (by rcases st_reads hc with rfl | rfl <;> decide),
-      (fun _ h => by cases h), fun _ h => by cases h⟩
+  have hW₀ := st_readsLaid
   obtain ⟨K₂, -, hG, -, hR', hW⟩ := Apply.globalInv (Q := fun _ => False) idSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ h => h.elim)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) hW₀ st_inv
@@ -1521,21 +1528,44 @@ example (E : RuntimeEnv A) : ∃ K₂,
   simp only [CallState.entry, hr] at hc
   omega
 
-/-- The same heap and bytes with no allocator block for the string. -/
-def stUnbacked : AllocView := stViewB [(0x40, 24)]
+/-- The same heap and bytes with the string's block recorded at 40
+bytes, not at its extent of 33, the size `lean_free_object` derives from
+its header and passes to `lean_dealloc` (`AllocBacked`). -/
+def stUnbacked : AllocView := stViewB [(0x40, 24), (0x200, 40)]
 
-/-- **A free of storage the allocator never handed out is rejected**: on
-the same heap and bytes with no block for the string, the bytes still lay
-out the view off the object at 0x100 and the global invariant holds, but
-the call holds the only reference to the string, at count 1 with no
-entry about it, so a drop of it would free it (`lean_dealloc` of a block
-the allocator never gave out), and the layout and storage of what the
-call reads do not hold: the string is not allocator-backed. -/
-example : stUnbacked.LaidOff A (· = 0x100) (readerOf stEnc) ∧
+/-- A call on the closure and the string may free the string, its block
+recorded at any size: the model's `lean_free_object` (`CallStep.free`,
+`FreeObject`) asks only that some block be recorded at its address. -/
+theorem st_free (E : RuntimeEnv A) (G : Nat → Prop) {bl : List (Nat × Nat)} {n : Nat}
+    (hn : (0x200, n) ∈ bl) (rd : ByteReader) :
+    ∃ t, CallStep E G (CallState.entry [0x40, 0x200] (stViewB bl) rd) t ∧
+      t.view = (stViewB bl).freeObj 0x200 :=
+  ⟨_, .free (a := 0x200) (o := strObj 1) (show 0 < argRefs [0x40, 0x200] 0x200 by decide) rfl rfl
+    trivial ⟨strObj 1, n, rfl, hn, rfl, fun _ _ => rfl⟩,
+    rfl⟩
+
+/-- **A free of storage the allocator did not hand out as such is
+rejected**: the same modelled free of the string (`st_free`), which the
+call holds the only reference to, at count 1 with no entry about it, is
+admitted from both views. Where the string is allocator-backed
+(`stView`) the layout and storage of what the call reads hold, as do
+the global invariant and the premise (the application example above).
+Where its block is recorded at another size (`stUnbacked`) the bytes
+still lay out the view off the object at 0x100 and the global invariant
+holds, but the layout and storage of what the call reads do not: the
+free would pass `lean_dealloc` a size the block was not allocated
+with. -/
+example (E : RuntimeEnv A) (G : Nat → Prop) (rd : ByteReader) :
+    (∃ t, CallStep E G (CallState.entry [0x40, 0x200] stView rd) t ∧
+      t.view = stView.freeObj 0x200) ∧
+    (∃ t, CallStep E G (CallState.entry [0x40, 0x200] stUnbacked rd) t ∧
+      t.view = stUnbacked.freeObj 0x200) ∧
+    (CallState.entry [0x40, 0x200] stView (readerOf stEnc)).ReadsLaid A (fun _ => False) [] ∧
+    stUnbacked.LaidOff A (· = 0x100) (readerOf stEnc) ∧
     GlobalInv stUnbacked (fun q => stExt q + argRefs [0x40, 0x200] q) (stL ++ []) [] ∧
     ∀ R resv, ¬ (CallState.entry [0x40, 0x200] stUnbacked (readerOf stEnc)).ReadsLaid A R resv := by
-  refine ⟨stView_laidOff (by decide) (by decide), ⟨st_inv.1, fun _ h => nomatch h⟩,
-    fun R resv h => ?_⟩
+  refine ⟨st_free E G (n := 33) (by decide) rd, st_free E G (n := 40) (by decide) rd, st_readsLaid,
+    stView_laidOff (by decide) (by decide), ⟨st_inv.1, fun _ h => nomatch h⟩, fun R resv h => ?_⟩
   have hb : (0x200, (strObj 1).extent) ∈ stUnbacked.blocks :=
     (h.storage 0x200 (.root (.inl (by decide))) (strObj 1) rfl (by decide)).1
   exact absurd hb (by decide)

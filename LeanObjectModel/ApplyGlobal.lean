@@ -652,27 +652,31 @@ end Layout
 
 /-- **Every code spec of `S` is legal at every entry whose bytes lay out
 what it reads** (trusted, docs/TRUST.md): from any entry state on 64-bit
-argument words at which the spec's precondition holds, whose non-scalar
-arguments and declared globals are objects, and whose bytes encode
-every object the call reads from them (`CallState.ReadsLaid`, the other
-objects at object addresses and apart). No count, closure or storage
-fact is asked of the entry, so
-it holds at a state over the global invariant (`ApplyAux.callGlobal`)
+argument words at which the spec's precondition holds, at which
+everything the call reads from its arguments and declared globals is an
+object (no dangling reference on the read graph; the unread heap need
+not be closed), and whose bytes encode every object the call reads, at
+counts in range as `ObjAt` has them, allocator-backed and packable at
+tracked counts (`CallState.ReadsLaid`, the other objects at object
+addresses and apart). Neither `RCSoundMT` nor a closed heap is asked of
+the entry, so it holds at a state over the global invariant (`ApplyAux.callGlobal`)
 as at the sequential one (`CodeSpecs.LegalLaid.legal`): a table of
 specs proves its legality once, here, for both. -/
 def CodeSpecs.LegalLaid (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
   ∀ fn spec, S fn = some spec → ∀ args V rd, (∀ w ∈ args, w < addrSpace) →
-    (∀ q, 0 < argRefs args q ∨ spec.globals q → V.heap.Live q) →
+    (∀ c, (CallState.entry args V rd).Reads spec.globals c → V.heap.Live c) →
     (CallState.entry args V rd).ReadsLaid A spec.globals [] → spec.Pre args V rd →
       spec.Legal E args V rd
 
 /-- Legal at the layout, legal at the sequential entry: `EntryOK`'s view
-is consistent (`AllocView.WF`), so its bytes lay out the whole view. -/
+is consistent (`AllocView.WF`), so its bytes lay out the whole view and
+its heap is closed. -/
 theorem CodeSpecs.LegalLaid.legal {E : RuntimeEnv A} {S : CodeSpecs} (h : CodeSpecs.LegalLaid E S) :
     CodeSpecs.Legal E S :=
   fun fn spec hs _ args V rd hw hE hpre =>
     h fn spec hs args V rd hw
-      (fun q hq => hq.elim (hE.held_live q) fun hg => hE.ext_live q (hE.globals q hg))
+      (fun c hc => hc.live hE.wf.1.2.1
+        fun q hq => hq.elim (hE.held_live q) fun hg => hE.ext_live q (hE.globals q hg))
       (CallState.ReadsLaid.of_laid hE.wf.laid hE.storage (fun _ h => by cases h) fun _ h => by cases h)
       hpre
 
@@ -733,7 +737,7 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
     (hsub : ∀ q, spec.globals q → R q)
-    (hL : (∀ q, 0 < argRefs l q ∨ spec.globals q → V₀.heap.Live q) →
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
       (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
     (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
@@ -758,8 +762,19 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
       · omega
       · have := hG q (hsub q hq); omega
     exact hC.live hpos
+  have hup : ∀ {c}, (CallState.entry l V₀ rd₀).Reads spec.globals c →
+      (CallState.entry (l ++ rest) V₀ rd₀).Reads R c := fun hc =>
+    entry_reads_frame.mp (hc.mono_roots fun q hq => hq.imp id fun h => .inl (hsub q h))
+  have hlive' : ∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c :=
+    fun c hc => by
+      cases hc with
+      | root hq => exact hlive c hq
+      | edge hb hob hm =>
+        obtain ⟨-, ow, how, -⟩ := hC.refs_live_reads hG hR (hup hb) hob _ hm
+        have how : V₀.heap c = some ow := how
+        simp [LeanHeap.Live, how]
   obtain ⟨obs, hx⟩ := hpost
-  have hcp := (hL hlive hWg obs _ hx).1
+  have hcp := (hL hlive' hWg obs _ hx).1
   obtain ⟨hg, -, t, hrun, hv, hb, hheld, hraw, hresv⟩ := hcp
   have hG₀ : ∀ q, spec.globals q → R q ∨ 0 < argRefs rest q := fun q hq => .inl (hsub q hq)
   have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) Q L (CallState.entry l V₀ rd₀) :=
@@ -1056,7 +1071,8 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
     (hR : CallReads R Q L (CallState.entry (f :: args) V rd))
     (hsub : ∀ q, spec.globals q → R q)
     (hcall : OverCall rf f hdr fn ar fixed n V rd V₀ rd₀)
-    (hL : (∀ q, 0 < argRefs (fixed ++ args.take k) q ∨ spec.globals q → V₀.heap.Live q) →
+    (hL : (∀ c, (CallState.entry (fixed ++ args.take k) V₀ rd₀).Reads spec.globals c →
+        V₀.heap.Live c) →
       (CallState.entry (fixed ++ args.take k) V₀ rd₀).ReadsLaid A spec.globals [] →
       spec.Legal E (fixed ++ args.take k) V₀ rd₀)
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
