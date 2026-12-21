@@ -2007,6 +2007,39 @@ inductive SlotWrite : ObjBody → ObjBody → Prop
   | thunkValue {size r : Nat} : r ≠ 0 →
       SlotWrite (.sealed .thunk size [0, 0]) (.sealed .thunk size [r, 0])
 
+/-- A slot write keeping the body is a ref's: a thunk's writes change a
+slot from null or to null. -/
+theorem SlotWrite.same {b : ObjBody} (h : SlotWrite b b) : ∃ size v, b = .sealed .ref size [v] := by
+  cases h with
+  | ref => exact ⟨_, _, rfl⟩
+  | thunkClaim h => exact absurd rfl h
+  | thunkValue h => exact absurd rfl h
+
+/-- An encoded ref's every byte is pinned by its encoding: a write of
+its own storage after which it is still encoded, with the same body,
+changes no byte. So `EnvStep.write`'s byte premise rules out nothing
+for an object encoded before it; it rules out a same-word write's byte
+change at an object the reader does not encode. -/
+theorem ObjAt.bytes_eq_of_ref {A : AddrProfile} {rd rd' : ByteReader} {x size v : Nat} {o : Obj}
+    (ho : o.2 = .sealed .ref size [v]) (h : ObjAt A rd x o) (h' : ObjAt A rd' x o)
+    (hw : WritesOnly rd rd' x o.extent) : rd' = rd := by
+  obtain ⟨hd, b⟩ := o
+  simp only at ho; subst ho
+  obtain ⟨-, hwf, hh, hb⟩ := h
+  obtain ⟨-, -, hh', hb'⟩ := h'
+  have hsz : size = 16 := hwf.2.2.2.2.2.2.2.2.1
+  subst hsz
+  funext y
+  by_cases hy : y < x ∨ x + 16 ≤ y
+  · exact hw y hy
+  by_cases h8 : y < x + 8
+  · have e : y = x + (y - x) := by omega
+    have hl : y - x < (hdrBytes hd).length := by rw [hdrBytes_length]; omega
+    rw [e, hh (y - x) hl, hh' (y - x) hl]
+  · have e : y = x + 8 + (y - x - 8) := by omega
+    have hl : y - x - 8 < (wordBytes [v]).length := by simp; omega
+    rw [e, hb (y - x - 8) hl, hb' (y - x - 8) hl]
+
 /-- Whether a word in a slot of `b` is a reference, as `ObjBody.refs`
 counts it: not a tagged scalar, and, in a thunk's or a ref's optional
 slot, not null. -/
@@ -3590,7 +3623,11 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   boxed scalar is); so the layout is kept (`EnvStep.laidOff`). It
   writes no byte unless its slots change: a write of the same word
   changes no byte, so a byte change is a change of the object, which
-  `OtherStep`'s rule on what a step changes then covers.
+  `OtherStep`'s rule on what a step changes then covers. For an object
+  encoded before it this is no further constraint (an encoded ref's
+  encoding pins its every byte, `ObjAt.bytes_eq_of_ref`, and a thunk's
+  writes change a slot, `SlotWrite.same`); it rules out a same-word
+  write's byte change at an object the reader does not encode.
 - an allocator step (`AllocStep`): another thread's block allocation,
   its writes inside the blocks it owns, an adoption, a free of a block
   it owns. Its bytes keep the layout off what the references beside its
@@ -3610,7 +3647,9 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   entries. Its bytes are a slot write's: it writes only the object's
   own storage, and an object encoded before it is encoded after it;
   and it writes no byte unless the object changes, so `OtherStep`'s
-  rule on what a step changes applies to it.
+  rule on what a step changes applies to it (a same-word store
+  rewriting an array's unused capacity, which no encoding pins, is not
+  this step; an assumed step may still change such a byte, as above).
 Every step but an allocator one keeps the storage tokens (`raw`,
 `resv`).
 Not a step: the completion of a pending task (`resolve_core`), by the
