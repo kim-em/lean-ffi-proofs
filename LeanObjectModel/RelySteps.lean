@@ -2025,6 +2025,32 @@ inductive SlotStore : ObjBody → Nat → Nat → ObjBody → Prop
       SlotStore (.array cap elems) u v (.array cap (elems.set i v))
   | ref {size u v : Nat} : SlotStore (.sealed .ref size [u]) u v (.sealed .ref size [v])
 
+/-- **The count guard of another thread's slot operations on `o`**
+(trusted: docs/TRUST.md): what the runtime asks before it writes a slot
+in place. A constructor cell is exclusive (`lean_is_exclusive`, count 1:
+`lean_ctor_release` and a reset cell's drops and reuse follow a
+successful reset), as is an array (`lean_array_uset` and
+`lean_array_uswap` after `lean_ensure_exclusive_array`); a ref is
+single-threaded at a positive count (`lean_st_ref_put`'s path when
+`ref_maybe_mt` fails: a negative or persistent count takes the atomic
+path, which is `EnvStep.write`). No other kind of object has a slot
+operation here. -/
+def Obj.SlotGuard (o : Obj) : Prop :=
+  match o.2 with
+  | .ctor _ _ => o.1.rc = 1
+  | .array _ _ => o.1.rc = 1
+  | .sealed .ref _ _ => 0 < o.1.rc
+  | _ => False
+
+/-- A slot operation's object is unshared. -/
+theorem Obj.SlotGuard.unshared {o : Obj} (h : o.SlotGuard) : isUnshared o.1.rc = true := by
+  unfold Obj.SlotGuard at h
+  split at h
+  · simp [isUnshared, h]
+  · simp [isUnshared, h]
+  · simp [isUnshared, h]
+  · exact h.elim
+
 /-- **A step of another thread's operation on a `stale` source** `y`,
 from object `o` and ledger `L` to object `o'` and ledger `L'`,
 consuming `c` and producing `p` of the thread's references (trusted:
@@ -2044,7 +2070,7 @@ in a reset cell until its reuse:
   `lean_box(0)`, `lean_array_uset`'s and `lean_st_ref_put`'s store,
   reuse's `lean_ctor_set` into a reset cell, and the second store of
   `lean_array_uswap`;
-- `copy`: the first store of `lean_array_uswap` (`it[i] = it[j]`): the
+- `copy`: on an array, the first store of `lean_array_uswap` (`it[i] = it[j]`): the
   word `u` of a slot, an owning edge if a reference, goes to the thread
   (the saved `v1`), and the word `w` of another slot is copied over it
   without a count, a `stale` entry for the extra edge until the second
@@ -2052,8 +2078,13 @@ in a reset cell until its reuse:
 - `layout`: reuse's other writes into a reset constructor cell, its
   object fields kept: `lean_ctor_set_tag` (a reuse at another
   constructor of the same shape) and the stores of its scalar fields
-  (`lean_ctor_set_uint8` and the rest), which change the header's tag
-  and the scalar bytes, and no reference. -/
+  (`lean_ctor_set_uint8` and the rest), which change the header's tag,
+  to a constructor's (`lean_ctor_set_tag` takes a `uint8_t` at most
+  `LeanMaxCtorTag`), and the scalar bytes, and no reference.
+The actions are not tied to one another, an over-approximation of the
+runtime's sequences: a swap's second store may complete at any slot
+holding the copied word, and a store over a given-up edge need not
+follow that edge's own give-up. -/
 inductive SlotAct (y : Nat) (o : Obj) (L : List InFlight) :
     Obj → List InFlight → (Nat → Nat) → (Nat → Nat) → Prop
   | giveUp {z : Nat} : L.count (.stale y z) < o.2.refs.count z →
@@ -2061,12 +2092,13 @@ inductive SlotAct (y : Nat) (o : Obj) (L : List InFlight) :
   | store {u v : Nat} {b' : ObjBody} : SlotStore o.2 u v b' → (o.2.refWord u → .stale y u ∈ L) →
       SlotAct y o L (o.1, b') (if o.2.refWord u then L.erase (.stale y u) else L)
         (if o.2.refWord v then single v else fun _ => 0) (fun _ => 0)
-  | copy {u w : Nat} {b' : ObjBody} : SlotStore o.2 u w b' → w ∈ o.2.fields →
+  | copy {u w cap : Nat} {elems : List Nat} {b' : ObjBody} : o.2 = .array cap elems →
+      SlotStore o.2 u w b' → w ∈ o.2.fields →
       (o.2.refWord u → L.count (.stale y u) < o.2.refs.count u) →
       SlotAct y o L (o.1, b') (if o.2.refWord w then .stale y w :: L else L) (fun _ => 0)
         (if o.2.refWord u then single u else fun _ => 0)
   | layout {objs : List Nat} {sc sc' : List UInt8} {tag : Nat} : o.2 = .ctor objs sc →
-      sc'.length = sc.length →
+      tag ≤ Layout.maxCtorTag → sc'.length = sc.length →
       SlotAct y o L ({ o.1 with tag := tag }, .ctor objs sc') L (fun _ => 0) (fun _ => 0)
 
 /-- A body's references are its fields that are `refWord`s. -/
@@ -2193,7 +2225,7 @@ theorem SlotAct.ledgerAt (h : SlotAct y o L o' L' c p) (a : Nat) :
       · subst hua; simp only [ite_true, hm, and_self] at e1 e2; omega
       · simp only [hua, ite_false, false_and] at e1 e2; omega
     · rfl
-  | @copy u w _ _ _ _ =>
+  | @copy u w _ _ _ _ _ _ _ =>
     split
     · rw [ledgerAt_cons, count_stale_cons]
       simp only [InFlight.target, InFlight.weight]
@@ -2243,11 +2275,11 @@ theorem SlotAct.balance (h : SlotAct y o L o' L' c p) (z : Nat) :
     have hr := hs.refs_count z
     have hL := slotInd_erase hm z
     simp only [slotInd_single]; omega
-  | @copy u w _ hs _ _ =>
+  | @copy u w _ _ _ _ hs _ _ =>
     have hr := hs.refs_count z
     have hL := slotInd_cons o.2 y w L z
     simp only [slotInd_single]; omega
-  | layout he _ => simp only [he, ObjBody.refs, ObjBody.fields] <;> omega
+  | layout he _ _ => simp only [he, ObjBody.refs, ObjBody.fields] <;> omega
 
 /-- A slot action keeps the `stale` bound of its source. -/
 theorem SlotAct.stale_le (h : SlotAct y o L o' L' c p)
@@ -2263,7 +2295,7 @@ theorem SlotAct.stale_le (h : SlotAct y o L o' L' c p)
     have hr := hs.refs_count z
     have hL := slotInd_erase hm z
     dsimp only; omega
-  | @copy u w _ hs _ hlt =>
+  | @copy u w _ _ _ _ hs _ hlt =>
     have hr := hs.refs_count z
     have hL := slotInd_cons o.2 y w L z
     have hd : (if o.2.refWord u = true ∧ u = z then 1 else 0) = 0 ∨
@@ -2274,7 +2306,7 @@ theorem SlotAct.stale_le (h : SlotAct y o L o' L' c p)
     have h0 := hle z
     have h1 : (if o.2.refWord u = true ∧ u = z then 1 else 0) ≤ 1 := by split <;> omega
     dsimp only; omega
-  | layout he _ => simp only [he, ObjBody.refs, ObjBody.fields] at this ⊢; exact this
+  | layout he _ _ => simp only [he, ObjBody.refs, ObjBody.fields] at this ⊢; exact this
 
 /-- A reference a slot action produces is an owning edge given up. -/
 theorem SlotAct.produced (h : SlotAct y o L o' L' c p) {z : Nat} (hp : 0 < p z) :
@@ -2286,7 +2318,7 @@ theorem SlotAct.produced (h : SlotAct y o L o' L' c p) {z : Nat} (hp : 0 < p z) 
     · subst e; exact hlt
     · simp [e] at hp
   | store => simp at hp
-  | @copy u _ _ _ _ hlt =>
+  | @copy u _ _ _ _ _ _ _ hlt =>
     rw [slotInd_single] at hp
     by_cases hu : o.2.refWord u = true ∧ u = z
     · obtain ⟨hu, rfl⟩ := hu; exact hlt hu
@@ -2302,8 +2334,8 @@ theorem SlotAct.extent (h : SlotAct y o L o' L' c p) : o'.extent = o.extent := b
   cases h with
   | giveUp => rfl
   | store hs => exact hs.extent
-  | copy hs => exact hs.extent
-  | layout he hl => obtain ⟨h₀, b₀⟩ := o; simp only at he; subst he; simp [Obj.extent, hl]
+  | copy _ hs => exact hs.extent
+  | layout he _ hl => obtain ⟨h₀, b₀⟩ := o; simp only at he; subst he; simp [Obj.extent, hl]
 
 /-- **A slot action keeps the global count**, the thread's references
 moved by what it consumes and produces. -/
@@ -3554,8 +3586,9 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   consumed ones do not see (`AllocStep.laidOff`, `RelyPublish.lean`):
   the adopted object is seen by none of them;
 - a slot operation (`SlotAct`) by the thread holding its source, a
-  `stale` source or one becoming one: an unshared object off the
-  deletion list, outside `Q`, that the caller does not retain, whose
+  `stale` source or one becoming one: an object off the deletion list,
+  outside `Q`, that the caller does not retain, under the runtime's
+  count guard for an in-place write (`Obj.SlotGuard`), whose
   edge is given up, whose slot is stored, copied over, or whose reset
   cell is retagged or has its scalars stored (`lean_ctor_release`,
   `lean_array_uset`, `lean_array_uswap`, `lean_st_ref_put`'s
@@ -3564,7 +3597,9 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   and the global invariant follows (`SlotAct.globalCount`); that the
   call does not see the source is `OtherStep`'s rule on `stale`
   entries. Its bytes are a slot write's: it writes only the object's
-  own storage, and an object encoded before it is encoded after it.
+  own storage, and an object encoded before it is encoded after it;
+  and it writes no byte unless the object changes, so `OtherStep`'s
+  rule on what a step changes applies to it.
 Every step but an allocator one keeps the storage tokens (`raw`,
 `resv`).
 Not a step: the completion of a pending task (`resolve_core`), by the
@@ -3619,11 +3654,11 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
   | alloc {c p : Nat → Nat} {s s' : GState} : AllocStep A c p s s' → EnvStep A Q hf c p s s'
   | slot {c p : Nat → Nat} {s s' : GState} {y : Nat} {o o' : Obj} :
       s.V.heap y = some o → SlotAct y o s.L o' s'.L c p → y ∉ s.D → ¬ Q y → ¬ Retained hf s y →
-      isUnshared o.1.rc = true → s'.V = { s.V with heap := s.V.heap.set y o' } →
+      o.SlotGuard → s'.V = { s.V with heap := s.V.heap.set y o' } →
       (∀ q, c q ≤ s.held q) → s'.held = (fun q => s.held q + p q - c q) →
       s'.D = s.D → s'.dels = s.dels →
       WritesOnly s.rd s'.rd y o.extent → (ObjAt A s.rd y o → ObjAt A s'.rd y o') →
-      s'.raw = s.raw → s'.resv = s.resv → EnvStep A Q hf c p s s'
+      s'.raw = s.raw → s'.resv = s.resv → (s'.rd = s.rd ∨ o' ≠ o) → EnvStep A Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
     (hinv : s.Inv) (hsh : s.DelShape) : s'.Inv := by
@@ -3988,7 +4023,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     have hne : ∀ a, a ≠ y → s'.V.heap a = s.V.heap a := fun a hne => by
       rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
     have hy' : s'.V.heap y = some o' := by rw [hV]; simp [LeanHeap.set]
-    have hu' : isUnshared o'.1.rc = true := by rw [ha.rc]; exact hu
+    have hu' : isUnshared o'.1.rc = true := by rw [ha.rc]; exact hu.unshared
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o₁ ho₁ hs => .inr (.inl ?_), fun r o₁ hr ho₁ _ => ?_,
       fun x ox ox' z ho ho' hlt hs => ?_, fun _ => nofun, fun _ => nofun⟩
@@ -3999,7 +4034,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
       · subst e; rw [hy] at hr; cases hr
       · rw [hne r e, hr] at ho₁; cases ho₁
     · by_cases e : x = y
-      · subst e; rw [hy] at ho; cases ho; rw [hu] at hs; cases hs
+      · subst e; rw [hy] at ho; cases ho; rw [hu.unshared] at hs; cases hs
       · rw [hne x e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
 
 /-! ## Calls among other threads -/

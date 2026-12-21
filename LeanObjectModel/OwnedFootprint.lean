@@ -403,10 +403,10 @@ entry ledger) stays inside that segment's protected objects as long as
 its shapes are kept and no `stale` entry about an edge from it is
 added. The call's own segments add none (`stale_le_of_skips`: a run's
 own skips record no `stale` entry), and another thread's modelled step
-adds none from an object off the deletion list that survives it
-(`EnvStep.stale_eq`: only a deletion adds one, from an object being
-deleted; a slot operation changes them only on a source neither of the
-protected objects `Q` nor retained). -/
+adds none from an object off the deletion list, of `Q` or retained,
+that survives it (`EnvStep.stale_eq`: a deletion adds one only from an
+object being deleted, and a slot operation changes them only on a
+source neither of `Q` nor retained). -/
 
 /-- **A framed segment** (trusted, docs/TRUST.md): the frame a segment
 of the call's own transitions over the global invariant keeps, seen

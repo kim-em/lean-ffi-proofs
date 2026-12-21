@@ -2281,8 +2281,9 @@ theorem giveUp : OtherStep A Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
   have hY : s₀.g.V.heap 0x100 = some Y := rfl
   have hsame : ∀ x, s₁.g.V.heap x = s₀.g.V.heap x := fun x => congrFun V₀_set.symm x
   refine ⟨.slot (y := 0x100) hY (.giveUp (by decide)) (by decide) (by decide)
-      (fun h => absurd (retained_only V₀_set (by decide) h) (by decide)) (by decide) rfl
-      (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl,
+      (fun h => absurd (retained_only V₀_set (by decide) h) (by decide))
+      (show (1 : Int) = 1 from rfl) rfl
+      (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => absurd (hsame x) hx, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_⟩
@@ -2320,8 +2321,8 @@ theorem store : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
       (b' := .ctor ([0x80].set 0 1) []) (.ctor (i := 0) rfl) fun _ => List.mem_cons_self
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
       (by decide) (by decide) (fun h => absurd (retained_only (o := Y) rfl (by decide) h) (by decide))
-      (by decide) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl,
+      (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_⟩
@@ -2356,10 +2357,10 @@ theorem retag : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
   have hoff : ∀ x, x ≠ 0x100 → s₃.g.V.heap x = s₂.g.V.heap x := fun x e => by
     show (if x = 0x100 then _ else _) = _
     exact ite_eq_right_iff.mpr fun h => absurd h e
-  refine ⟨.slot (y := 0x100) (o' := Y₃) hY (.layout rfl rfl) (by decide) (by decide)
+  refine ⟨.slot (y := 0x100) (o' := Y₃) hY (.layout rfl (by decide) rfl) (by decide) (by decide)
       (fun h => absurd (retained_only (o := Y₂) V₂_heap (by decide) h) (by decide))
-      (by decide) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl,
+      (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl⟩
@@ -2404,8 +2405,19 @@ example : SlotAct 0x200 (⟨1, 32, 0, Layout.tagArray⟩, .array 2 [0x90, 0x80])
       (fun _ => 0) (single 0x90) ∧
     SlotAct 0x200 (⟨1, 32, 0, Layout.tagArray⟩, .array 2 [0x80, 0x80]) [.stale 0x200 0x80]
       (⟨1, 32, 0, Layout.tagArray⟩, .array 2 [0x80, 0x90]) [] (single 0x90) (fun _ => 0) :=
-  ⟨.copy (u := 0x90) (w := 0x80) (.array (i := 0) rfl) (by decide) (fun _ => by decide),
+  ⟨.copy (u := 0x90) (w := 0x80) rfl (.array (i := 0) rfl) (by decide) (fun _ => by decide),
     .store (u := 0x80) (v := 0x90) (.array (i := 1) rfl) fun _ => List.mem_cons_self⟩
+
+/-- The count guard: no in-place slot operation on a constructor that is
+not exclusive (`lean_ctor_release` follows a successful reset), on a
+stuck ref (`ref_maybe_mt` sends it to the atomic path), or on a task. -/
+example : ¬ Obj.SlotGuard (⟨2, 16, 1, 0⟩, .ctor [0x80] []) :=
+  fun h => by have h' : (2 : Int) = 1 := h; exact absurd h' (by decide)
+
+example : ¬ Obj.SlotGuard (⟨Layout.rcStuckSt, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x80]) :=
+  fun h => by have h' : 0 < Layout.rcStuckSt := h; exact absurd h' (by decide)
+
+example : ¬ Obj.SlotGuard (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [0]) := fun h => h
 
 end SlotRelease
 
