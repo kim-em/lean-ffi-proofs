@@ -960,14 +960,16 @@ theorem TRun.accounted
 
 end Runs
 
-/-- **An allocator step of the call's is accounted**, on its exact
-write set: nothing but an adoption changes the heap, and an adoption's
-new object, absent before, with no ledger entry from its address,
-holds exactly the references the step consumes (they move into its
-slots) and is the reference it produces. -/
+/-- **An allocator step is accounted**, on its exact write set, from a
+state of the global invariant: nothing but an adoption changes the heap,
+and an adoption's new object, absent before, so with no ledger entry
+from its address (`GlobalCount.stale_none`), holds exactly the
+references the step consumes (they move into its slots) and is the
+reference it produces. -/
 theorem AllocStep.accountedOn {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
-    (hst : ∀ x o, s.V.heap x = none → s'.V.heap x = some o → ∀ y, s.L.count (.stale x y) = 0) :
-    ∃ W, AccountedOn s.V.heap s.L s'.V.heap s'.L W c p := by
+    (hinv : s.Inv) : ∃ W, AccountedOn s.V.heap s.L s'.V.heap s'.L W c p := by
+  have hst : ∀ x o, s.V.heap x = none → s'.V.heap x = some o → ∀ y, s.L.count (.stale x y) = 0 :=
+    fun x _ hx _ y => hinv.1.stale_none hx y
   obtain ⟨hL, -, -⟩ := h.kept
   have hH := h.heap
   cases h with
@@ -994,18 +996,20 @@ theorem AllocStep.accountedOn {c p : Nat → Nat} {s s' : GState} (h : AllocStep
     exact countStep_congr (countStep_refl _) (by simp [ownedEdgesFrom])
 
 /-- **Every kind of the call's own step is accounted**, on its exact
-write set (`Prim.accounting`, `AllocStep.accountedOn`). -/
+write set, from a state of the global invariant (`Prim.accounting`,
+`AllocStep.accountedOn`). -/
 theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') :
+    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) :
     ∃ d, StepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
   cases h with
   | prim hp => exact hp.1.accounting
-  | alloc ha _ _ _ _ _ _ hst =>
-    obtain ⟨_, hW⟩ := ha.accountedOn hst
+  | alloc ha =>
+    obtain ⟨_, hW⟩ := ha.accountedOn hinv
     exact ⟨_, hW.stepAccounted⟩
 
 /-- **A call's accounting over its run.** For a traced run of a call's
-own steps (`OwnStep`) among any other threads' steps, each own step's
+own steps (`OwnStep`), each from a state of the global invariant, among
+any other threads' steps, each own step's
 logical change is `StepAccounted` from its states' heaps and ledgers
 (`OwnStep.accounting`), on its exact write set, and they accumulate along
 the trace with the run's consumed and produced references (`ARun`);
@@ -1016,37 +1020,39 @@ state can have another change. Its heaps' `CallRun` follows
 (`ARun.callRun`). -/
 theorem TRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
-    {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnStep A Q hf) env tr c p s s') :
+    {c p : Nat → Nat} {s s' : RunState}
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv) env tr c p s s') :
     ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
-  h.accounted fun _ _ _ _ hs => hs.accounting
+  let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting hs.2
+  ⟨d, hd.mono (fun _ _ _ _ h => h.1) fun _ _ _ _ h => h⟩
 
 /-- `TRun.accounting` for a run, at one of its traces (`GRun.iff_trace`). -/
 theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
-    {s s' : RunState} (h : GRun (OwnStep A Q hf) env c p s s') :
+    {s s' : RunState} (h : GRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv) env c p s s') :
     ∃ tr d, ARun (OwnStep A Q hf) env tr c p d s s' :=
   let ⟨tr, ht⟩ := GRun.iff_trace.mp h
   let ⟨d, hd⟩ := ht.accounting
   ⟨tr, d, hd⟩
 
 /-- **End to end**, for a traced run: for a list `W` without duplicates
-(`hW`, as `ARun.balanced` asks), when every own step writes only
-within `W` and every other thread's step keeps the bodies and the
+(`hW`, as `ARun.balanced` asks), when every own step, from a state of
+the global invariant, writes only within `W` and every other thread's step keeps the bodies and the
 `stale` entries at `W`, the accounted run's change on its trace is
 `CallOwnedBalanced` on `W` from the run's first state to its last. -/
 theorem TRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ ∀ b ∈ W,
         (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
           ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
     ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
-  obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting
+  obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting hs.2.1
   exact ⟨d, hd.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h.1),
-    hd.balanced hW (fun _ _ _ _ h => h.2) (fun _ _ _ _ h => h.2)⟩
+    hd.balanced hW (fun _ _ _ _ h => h.2.2) (fun _ _ _ _ h => h.2)⟩
 
 /-- `TRun.balanced` with the other threads' steps `Rely` steps on `W`
 (as `CallRun.balanced` asks) that keep the `stale` entries from `W`,
@@ -1054,7 +1060,7 @@ for a list `W` without duplicates (`hW`). -/
 theorem TRun.balanced_rely {Q : Nat → Prop} {hf held : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ Rely (fun a => a ∈ W) held s₁.g.V.heap s₂.g.V.heap ∧
         ∀ b ∈ W, ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :

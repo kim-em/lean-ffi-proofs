@@ -427,7 +427,8 @@ theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List 
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
   have h' := h.withInv (I := Discipline Q hf) (fun _ _ _ _ hs hd => (hs.1.discipline hd).2.1)
     (fun _ _ _ _ hs hd => (hs.1.discipline hd).2.1) hd
-  refine TRun.balanced hW (h'.mono (fun _ _ _ _ hs => hs.1) fun _ _ s₁ s₂ ⟨⟨he, hk⟩, hd₁⟩ =>
+  refine TRun.balanced hW (h'.mono (fun _ _ _ _ hs => ⟨hs.1.1, hs.2.inv, hs.1.2⟩)
+    fun _ _ s₁ s₂ ⟨⟨he, hk⟩, hd₁⟩ =>
     ⟨he, fun b hb => ?_⟩)
   by_cases hq : Q b
   · exact he.keeps_protected hd₁ hq

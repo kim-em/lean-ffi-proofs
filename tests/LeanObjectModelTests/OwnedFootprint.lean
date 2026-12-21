@@ -218,7 +218,8 @@ example (E : RuntimeEnv A) :
 
 /-- The run state at entry: the forcing fixture's view, holdings and
 (empty) ledger. -/
-def ks₀ : RunState := ⟨{ V := ktView, rd := readerOf ktList, held := ktExt, L := [], D := [] }, fun _ => 0⟩
+def ks₀ : RunState := ⟨{ V := ktView, rd := readerOf ktList, held := ktExt, L := [], D := [] }, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 
 /-- Another thread's RC step on the run state: an `EnvRC` step on the
 owned footprint of 0x100, keeping the ledger. -/
@@ -230,14 +231,17 @@ then the forcing as a `FrameSeg` over the run state's ledger, reads the
 string the caller keeps. -/
 example (E : RuntimeEnv A) : ∃ rd' : ByteReader,
     GRun (FrameSeg 0x100) ktEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ks₀
-      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0⟩ ∧
+      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0,
+          fun _ => False, fun _ => False⟩ ∧
     ValueAt A (readerOf [(0x100, strObj 1)]) 0x100 "" ∧ LeanRepr.boxed ktForced.heap "" 0x100 := by
   obtain ⟨rd', hframe⟩ := kt_forceFrame E
-  have hseg : FrameSeg 0x100 (fun _ => 0) (fun _ => 0) ks₀ ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0⟩ :=
+  have hseg : FrameSeg 0x100 (fun _ => 0) (fun _ => 0) ks₀ ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0,
+      fun _ => False, fun _ => False⟩ :=
     .force (ext := ktExt) (resv := ktResv) (t := 0xC0) (fun _ ha => kt_inOff ha) hframe
       fun _ _ => Nat.le_refl _
   have hrun : GRun (FrameSeg 0x100) ktEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ks₀
-      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0⟩ :=
+      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0,
+          fun _ => False, fun _ => False⟩ :=
     .env (c := fun _ => 0) (p := fun _ => 0) (s₁ := ks₀) ⟨kt_env, rfl⟩ (.own hseg (.done _))
   refine ⟨rd', hrun, ?_⟩
   exact hrun.valueAt_owned (fun _ _ _ _ _ _ he => ⟨fun a ha => (he.1.rely a ha).1,
@@ -299,14 +303,17 @@ theorem st_frame₁ (E : RuntimeEnv A) :
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) st_readsLaid st_inv₁
     (UntrackedSkips.nil _) stView_rcRange hR (st_apply E (readerOf stEnc))
 
-def ss₀ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stHeld, L := stL, D := [] }, fun _ => 0⟩
-def ss₁ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stHeld₁, L := stL₁, D := [] }, fun _ => 0⟩
+def ss₀ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stHeld, L := stL, D := [] }, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+def ss₁ : RunState := ⟨{ V := stView, rd := readerOf stEnc, held := stHeld₁, L := stL₁, D := [] }, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 /-- The holdings at the application's return: the references outside,
 and the result, the string at 0x200. -/
 def stHeld₂ : Nat → Nat := heldOf [(0x100, 2), (0x200, 1)]
 
 def ss₂ : RunState :=
-  ⟨{ V := stView.freeObj 0x40, rd := readerOf stEnc, held := stHeld₂, L := stL₁, D := [] }, fun _ => 0⟩
+  ⟨{ V := stView.freeObj 0x40, rd := readerOf stEnc, held := stHeld₂, L := stL₁, D := [] }, fun _ => 0,
+      fun _ => False, fun _ => False⟩
 
 theorem stFreed_heap : (stView.freeObj 0x40).heap = .ofList [(0x200, strObj 1), (0x100, stOther)] := by
   funext a
@@ -512,10 +519,11 @@ def dEnvS (_ _ : Nat → Nat) (s s' : RunState) : Prop :=
 thread's to the box, and the one the `stale` slot's reference went to. -/
 def dHeld : Nat → Nat := heldOf [(0x80, 1), (0x40, 1), (0xC0, 1)]
 
-abbrev ds₀ : RunState := ⟨{ V := ⟨D₀, [], []⟩, rd := fun _ => none, held := dHeld, L := dL, D := [] }, fun _ => 0⟩
+abbrev ds₀ : RunState := ⟨{ V := ⟨D₀, [], []⟩, rd := fun _ => none, held := dHeld, L := dL, D := [] }, fun _ => 0,
+    fun _ => False, fun _ => False⟩
 abbrev ds₁ : RunState :=
   ⟨{ V := ⟨.ofList (dl (-2)), [], []⟩, rd := fun _ => none, held := dHeld, L := [.stale 0x80 0xC0], D := [] },
-    fun _ => 0⟩
+    fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem ds_inv : GlobalInv ds₀.g.V ds₀.g.held (ds₀.g.L ++ []) ds₀.g.D ∧
     GlobalInv ds₁.g.V ds₁.g.held (ds₁.g.L ++ []) ds₁.g.D :=

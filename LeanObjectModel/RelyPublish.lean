@@ -716,10 +716,12 @@ only of the block its token names (`init`, `free`) or of a new block
 apart from every object and allocation record, every modelled step but
 an allocator one writes only objects, the blocks it frees and fresh
 blocks, and an assumed step may write elsewhere but keeps every pending
-block's bytes by its premise. Along a run from a state of the
-discipline whose bytes lay out the view,
-so, the bytes of a block pending with no token, the call's or its
-caller's, are kept (`GRun.pendingBytes`). -/
+block's bytes by its premise. Every pending block has a token, and the
+call's and its caller's are `RunState.mineTok` and `hfTok`: the call's
+own steps write only its own tokens' blocks (`OwnStep.pendKept`) and the
+other threads' steps use neither (`OtherStep.tokens`). Along a run from
+a state of the discipline whose bytes lay out the view, so, the bytes
+of the caller's tokens' blocks are kept (`GRun.pendingBytes`). -/
 
 /-- Writes apart from every pending block keep their bytes. -/
 theorem WritesOnly.pendKept {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
@@ -970,100 +972,33 @@ theorem OwnStep.pendKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSt
   | prim hp => exact hp.1.pendKept hV q hq
   | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2
 
-/-- A step keeps a pending block with no token pending, with no token. -/
-theorem EnvStep.untokened {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) {b : Nat × Nat}
-    (hb : b ∈ s.V.pending) (hnt : b ∉ s.raw ++ s.resv) :
-    b ∈ s'.V.pending ∧ b ∉ s'.raw ++ s'.resv := by
-  have keep : s'.raw = s.raw → s'.resv = s.resv → s'.V.pending = s.V.pending →
-      b ∈ s'.V.pending ∧ b ∉ s'.raw ++ s'.resv := fun h1 h2 h3 => by
-    rw [h1, h2, h3]; exact ⟨hb, hnt⟩
-  have h0 := (hV.2.2.1 b hb).1
-  cases h with
-  | prim h => exact keep h.store.1 h.store.2 (h.1.pending_eq hV)
-  | mark hm _ _ _ _ _ hraw hresv => exact keep hraw hresv hm.pending_eq
-  | assumed _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ hraw hresv => exact keep hraw hresv hp
-  | write _ _ _ _ _ hV' _ _ _ _ _ _ _ _ _ _ _ hraw hresv => exact keep hraw hresv (by rw [hV'])
-  | del h hraw hresv => exact keep hraw hresv h.pending_eq
-  | alloc h =>
-    cases h with
-    | @alloc _ _ q n hn _ hap hV' _ _ _ _ _ hraw hresv =>
-      rw [hV', hraw, hresv]
-      have hne : b ≠ (q, n) := fun e => by
-        subst e; rcases hap.2.1 _ hb with e | e <;> simp at e <;> omega
-      refine ⟨List.mem_cons_of_mem _ hb, fun hm => ?_⟩
-      rcases List.mem_append.mp hm with hm | hm
-      · rcases List.mem_cons.mp hm with e | hm
-        · exact hne e
-        · exact hnt (List.mem_append_left _ hm)
-      · exact hnt (List.mem_append_right _ hm)
-    | @reserve _ _ q _ hap hV' _ _ _ _ _ hraw hresv =>
-      rw [hV', hraw, hresv]
-      have h8 : 0 < miMallocExtent 0 := by unfold miMallocExtent; decide
-      have hne : b ≠ (q, miMallocExtent 0) := fun e => by
-        subst e; rcases hap.2.1 _ hb with e | e <;> simp at e <;> omega
-      refine ⟨List.mem_cons_of_mem _ hb, fun hm => ?_⟩
-      rcases List.mem_append.mp hm with hm | hm
-      · exact hnt (List.mem_append_left _ hm)
-      · rcases List.mem_cons.mp hm with e | hm
-        · exact hne e
-        · exact hnt (List.mem_append_right _ hm)
-    | init _ _ _ _ hV' _ _ _ _ _ hraw hresv =>
-      rw [hV', hraw, hresv]; exact ⟨hb, hnt⟩
-    | @adopt _ _ a o hr _ _ _ _ _ hV' _ _ _ _ _ hraw hresv =>
-      rw [hV', hraw, hresv]
-      have hne : b ≠ (a, o.extent) := fun e => hnt (e ▸ List.mem_append_left _ hr)
-      refine ⟨(List.mem_erase_of_ne hne).mpr hb, fun hm => hnt ?_⟩
-      rcases List.mem_append.mp hm with hm | hm
-      · exact List.mem_append_left _ (List.mem_of_mem_erase hm)
-      · exact List.mem_append_right _ hm
-    | @free _ _ q n hr _ hV' _ _ _ _ _ hraw hresv =>
-      rw [hV', hraw, hresv]
-      have hne : b ≠ (q, n) := fun e => by
-        subst e; rcases hr with hr | hr
-        · exact hnt (List.mem_append_left _ hr)
-        · exact hnt (List.mem_append_right _ hr)
-      refine ⟨(List.mem_erase_of_ne hne).mpr hb, fun hm => hnt ?_⟩
-      rcases List.mem_append.mp hm with hm | hm
-      · exact List.mem_append_left _ (List.mem_of_mem_erase hm)
-      · exact List.mem_append_right _ (List.mem_of_mem_erase hm)
-
-/-- Another thread's step keeps the bytes of a pending block with no
-token. -/
-theorem EnvStep.pendKept_untokened {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) {b : Nat × Nat}
-    (hb : b ∈ s.V.pending) (hnt : b ∉ s.raw ++ s.resv) :
-    ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x := by
-  obtain ⟨q, m, hqm, hk⟩ := h.pendWrites hV
-  refine hk b hb fun e => ?_
-  subst e
-  rcases hqm with ⟨ht, -⟩ | hap
-  · exact hnt ht
-  · have := (hV.2.2.1 _ hb).1
-    rcases hap.2.1 _ hb with e | e <;> simp at e <;> omega
-
-/-- **Along a run, a block pending with no token keeps its bytes**: the
-call's or its caller's, from a state of the discipline laid out, every
-step of the run, the call's and every other thread's, leaves it pending,
-with no token, and its bytes as they were. -/
+/-- **Along a run, the caller's tokens keep their blocks' bytes**: from a
+state of the discipline laid out, with well-formed tokens, a block the
+caller holds a token of (`hfTok`) stays the caller's token, an allocator
+block, pending, and its bytes as they were, through every step of the
+run, the call's (which writes only its own tokens' blocks,
+`OwnStep.pendKept`) and every other thread's (which uses no token of
+the call's or the caller's, `OtherStep.tokens`). -/
 theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
-    (hV : s.Laid A hf) {b : Nat × Nat} (hb : b ∈ s.g.V.pending)
-    (hnt : b ∉ s.g.raw ++ s.g.resv) :
-    b ∈ s'.g.V.pending ∧ b ∉ s'.g.raw ++ s'.g.resv ∧
+    (hV : s.Laid A hf) (ht : s.g.TokensOK) {b : Nat × Nat} (hb : s.hfTok b) :
+    s'.hfTok b ∧ b ∈ s'.g.raw ++ s'.g.resv ∧ b ∈ s'.g.V.pending ∧
       ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
   induction h with
-  | done => exact ⟨hb, hnt, fun _ _ _ => rfl⟩
+  | done =>
+    have hm := hd.tokens.2 b (.inr hb)
+    exact ⟨hb, hm, ht.2.1 b hm, fun _ _ _ => rfl⟩
   | own hs _ ih =>
-    have hp := hs.1.1.pending_eq hV
-    obtain ⟨h1, h2, h3⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) (by rw [hp]; exact hb)
-      (by rw [hs.1.store.1, hs.1.store.2]; exact hnt)
-    exact ⟨h1, h2, fun x hx1 hx2 => (h3 x hx1 hx2).trans (hs.pendKept hV b hb x hx1 hx2)⟩
+    have hm := hd.tokens.2 b (.inr hb)
+    have hk := hs.pendKept hV ht b (ht.2.1 b hm) fun hmt => hd.tokens.1 b hmt hb
+    obtain ⟨h1, h2, h3, h4⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.tokens hV ht)
+      (by rw [(hs.facts hd.inv).hfTok]; exact hb)
+    exact ⟨h1, h2, h3, fun x hx1 hx2 => (h4 x hx1 hx2).trans (hk x hx1 hx2)⟩
   | env hs _ ih =>
-    obtain ⟨hb', hnt'⟩ := hs.1.untokened hV hb hnt
-    obtain ⟨h1, h2, h3⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) hb' hnt'
-    exact ⟨h1, h2, fun x hx1 hx2 =>
-      (h3 x hx1 hx2).trans (hs.1.pendKept_untokened hV hb hnt x hx1 hx2)⟩
+    have hk := (hs.tokens b (.inr hb)).2
+    obtain ⟨h1, h2, h3, h4⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.1.tokens hV ht)
+      (by rw [hs.hfTok_eq]; exact hb)
+    exact ⟨h1, h2, h3, fun x hx1 hx2 => (h4 x hx1 hx2).trans (hk x hx1 hx2)⟩
 
 /-! ## Closure of a footprint -/
 
