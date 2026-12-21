@@ -11,8 +11,9 @@
 #   C1 reach: every function or datum a code reaches by name is compiled
 #      Lean code of the same object, a traced wrapper, or a lean.h helper
 #      that only reads. Accepted by the symbol check of the linked object
-#      (below); kills an inserted runtime extern, a writing and a freeing
-#      lean.h helper, a lean_apply_1 and a named function called through
+#      (below); kills an inserted runtime extern, a writing lean.h helper,
+#      a freeing runtime extern, lean.h's forced-inline lean_inc, a
+#      lean_apply_1 and a named function called through
 #      a cast, in a code and in a function a code calls. Trusted: the C
 #      compiler and binutils, and the pinned EmitC calling only by name
 #      (a call through a pointer read from data names no symbol).
@@ -111,8 +112,8 @@ audit() { # OBJ: the symbols outside both lists that the codes reach
     while read -r k s; do
       case "$k:$s" in
         D:l_*|D:_l_*) ;;
-        D:lean_*) grep -qw -- "$s" <<<"$LEANH_OK" || echo "$s" ;;
-        U:*) grep -qw -- "$s" <<<"$UNDEF_OK" || echo "$s" ;;
+        D:lean_*) grep -qwF -- "$s" <<<"$LEANH_OK" || echo "$s" ;;
+        U:*) grep -qwF -- "$s" <<<"$UNDEF_OK" || echo "$s" ;;
         *) echo "$s" ;;
       esac
     done | sort -u | tr '\n' ' '
@@ -125,12 +126,15 @@ bad=$(audit "$work/ClosuresT.o")
 # C1's mutants: each untraced reach, inserted before the last return of
 # a code (l_clSel, its second branch) or of a function a code calls
 # (l_clKeep, under l_clKeep___boxed), must be named: an extern of the
-# runtime, a lean.h helper that writes, one that frees, an application
-# through lean_apply_*, and a named function called through a cast.
+# runtime, a lean.h helper that writes, a runtime extern that frees, an application
+# through lean_apply_*, a named function called through a cast, and
+# lean.h's forced-inline lean_inc itself (named only while forced
+# inlining is off).
 for fn in l_clSel l_clKeep; do
   for form in 'lean_mark_mt(VAR);|lean_mark_mt' 'lean_ctor_set_tag(VAR, 0);|lean_ctor_set_tag' \
               'lean_free_object(VAR);|lean_free_object' 'VAR = lean_apply_1(VAR, VAR);|lean_apply_1' \
-              '((void (*)(lean_object*))lean_mark_persistent)(VAR);|lean_mark_persistent'; do
+              '((void (*)(lean_object*))lean_mark_persistent)(VAR);|lean_mark_persistent' \
+              '#undef lean_inc\nlean_inc(VAR);|lean_inc'; do
     python3 -I - "$work/ClosuresT.c" "$fn" "${form%%|*}" "$work/bad.c" <<'PY2'
 import re, sys
 src, fn, stmt, dst = sys.argv[1:]
@@ -143,7 +147,7 @@ while True:
     if depth == 0 and j > i: break
     j += 1
 var = re.match(r"return (\w+);", L[last]).group(1)
-L.insert(last, stmt.replace("VAR", var))
+L.insert(last, stmt.replace("VAR", var).replace("\\n", "\n"))
 open(dst, "w").write("\n".join(L))
 PY2
     "$cc" "${audit_flags[@]}" -c "$work/bad.c" -o "$work/bad.o"
