@@ -619,16 +619,19 @@ and its exit are on main.
     `m_rc == 1` without `StaleOnly` is not exclusive.
   - The array copy's and `lean_ensure_exclusive_array`'s domains over
     the global invariant (`LeanObjectModel/ArrayGlobal.lean`:
-    `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`), split by
-    path: on both, the argument encoded and no ledger entry from it; on
-    the exclusive path (`m_rc == 1`) only what freeing the argument's
-    block needs (`StaleOnly`, and its block of its extent, valid and
-    sole), nothing of what it reaches; on the shared path each element
-    allocated and not being deleted, and the drop's domain with what the
-    drop can free (its ledger condition, encoding and blocks) read on
-    the heap after the copy's increments (`DropPreGlobalAt`); and at
-    `m_rc == 1` for `ensure_exclusive` only the count's bytes, at an
-    object address, and `StaleOnly`. Each call
+    `CopyArrayPreGlobal`, `ArrayEnsureExclusivePreGlobal`). The copy's
+    domain is split by path: on both, the argument encoded and no ledger
+    entry from it; on the exclusive path (`m_rc == 1`) only what freeing
+    the argument's block needs (`StaleOnly`, and its block of its
+    extent, valid and sole), nothing of what it reaches; on the shared
+    path each element allocated, not being deleted and with a count in
+    `m_rc`'s range, and the drop's domain with what the drop can free
+    (its ledger condition, encoding and blocks) read on the heap after
+    the copy's increments (`DropPreGlobalAt`), what the drop reaches
+    (layout, counts, `DropPre`'s storage conditions, a survivor's
+    included) still as in `DropPreGlobal`. `ensure_exclusive`'s domain
+    at `m_rc == 1` asks only the count's bytes, at an object address,
+    and `StaleOnly`, else the copy's. Each call
     keeps the invariant as one step (adding only `skippedInc` and
     `skippedDrop` entries, which skips they record not stated) and its
     result is `GlobalExclusive`.
@@ -648,8 +651,9 @@ and its exit are on main.
     argument's `Array` when no `stale` source is reachable from it, and a
     value a thread still holds after the call at another word, whose
     graph has no `stale` source, is read as before. With an empty ledger
-    each implies the old domain on the shared path; on the exclusive path
-    the copy's gives `OwnsRef` and the argument's block, not the
+    `ensure_exclusive`'s domain implies the old one, and the copy's does
+    on the shared path; on the exclusive path the copy's gives `OwnsRef`
+    and the argument's block, not the argument's packability or the
     recursive drop's storage conditions `CopyExpandArrayPre` asks there.
     Non-vacuity with a copy paused mid-transfer on both paths, with an
     element's pending acquisition that the drop's ledger condition read

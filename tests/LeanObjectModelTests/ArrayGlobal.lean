@@ -164,12 +164,11 @@ increments, `B` with its own block. -/
 theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
     (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
     CopyArrayPreGlobal (heldOf hl) own L [] p false V rd := by
-  have hq : (V.heap q).isSome := by rcases hp with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
   have hd := (dropPre hV hp).at_incEach (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
   rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · refine ⟨inv, own_le, by decide, _, _, _, heap_A, hV.1.objAt heap_A, by decide, noSrc _,
       fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, hd _⟩⟩
-    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hq
+    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact ⟨_, rfl, by unfold RcRange; decide⟩
   · have hb : (0x700, 32) ∈ V.blocks := by simp [V]
     exact ⟨inv, own_le, by decide, _, _, _, heap_B, hV.1.objAt heap_B, by decide, noSrc _,
       fun _ => ⟨staleOnly (by decide), hb, hV.2.2.2.2 _ hb, hV.soleBlock hb⟩,
@@ -376,7 +375,7 @@ theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
   have hA : V₂.heap 0x500 = some (arr (-1) 0x800) := rfl
   refine ⟨inv₂, own_le₂, by decide, _, _, _, hA, hV.1.objAt hA, by decide,
     by simp [L₂, InFlight.src], fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
-  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; rfl
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact ⟨_, rfl, by unfold RcRange; decide⟩
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   rw [hci]
   refine ⟨inv₂, own_le₂, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
@@ -592,11 +591,11 @@ theorem copyPre₄ {rd : ByteReader} (hV : V₄.WF rd) :
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
     (by decide : ObjAt rd₄ 0x500 (arr (-1) 0x800)), by decide, by simp, fun h => absurd h (by decide), fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
-  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; rfl
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact ⟨_, rfl, by unfold RcRange; decide⟩
   rw [hci]
   refine ⟨inv₄, fun _ => Nat.le_refl _, by decide, fun x hx => by simp at hx, fun c o _ ho => ?_,
-    fun c o hc ho => ?_, fun c o hc ho => ?_, fun c n hc hb => hV.2.2.2.2 _ hb,
-    fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+    fun c o hc ho => ?_, fun c o hc ho => ?_, fun c n hc hb => ?_, fun c n hc hb => ?_,
+    fun c hc o ho _ => ?_⟩
   · obtain ⟨k1, k2⟩ := layout₄ (c, o) (mem_of_lookup ho)
     exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
   · have := exhausts_eq₄ hc; subst this
@@ -605,6 +604,13 @@ theorem copyPre₄ {rd : ByteReader} (hV : V₄.WF rd) :
     · rw [hA] at ho; cases ho; decide
     · have e : V₄.heap 0x800 = some (sarr (-1)) := rfl
       rw [e] at ho; cases ho; decide
+  · -- only the source's block: the element is not one the drop can free after the increments
+    have := exhausts_eq₄ hc; subst this
+    have hn : n = 32 := by simp [V₄] at hb; exact hb
+    subst hn; exact hV.2.2.2.2 _ (by simp [V₄])
+  · have := exhausts_eq₄ hc; subst this
+    have hn : n = 32 := by simp [V₄] at hb; exact hb
+    subst hn; exact hV.soleBlock (by simp [V₄])
   · rcases reach₄ hc with rfl | rfl
     · rw [hA] at ho; cases ho
       exact ⟨show (0x500, 32) ∈ V₄.blocks by simp [V₄], by unfold Packable; decide,
