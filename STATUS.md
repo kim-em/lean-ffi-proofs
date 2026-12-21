@@ -906,7 +906,26 @@ and its exit are on main.
     a shared box the call holds, between the call's entry and its own
     increment of the box, from a state of the discipline; and a state
     in which no other thread's step can consume the caller's retained
-    reference (`tests/LeanObjectModelTests/RelySteps.lean`).
+    reference (`tests/LeanObjectModelTests/RelySteps.lean`). The
+    logical accounting on what a call writes
+    (`LeanObjectModel/RelyAccounting.lean`): every primitive in its
+    domain has an exact write set (the addresses whose object appears,
+    disappears or changes body, `WritesExactly`) on which its logical
+    change is balanced over owning edges, the physical slots less the
+    `stale` entries from the write set (`CallOwnedBalanced`; the frees
+    are the only primitives whose write set has `stale` entries), and
+    the physical counts of its surviving objects follow that change
+    (`CountsFollow`) (`Prim.accounting`, `StepAccounted`); over a call's
+    run the own steps' changes accumulate into a `CallRun`
+    (`GRun.accounting`), balanced on `W` end to end when the own steps
+    write within `W` and the other threads' steps keep the bodies and
+    the `stale` entries at `W` (`GRun.balanced`, `GRun.balanced_rely`).
+    Non-vacuity: a drop freeing a constructor with a child, a shared
+    array copy with a repeated element, a free with a `stale` edge that
+    the physical-only `CallBalanced` cannot account for (no ledger it
+    balances is followed by the counts), and an interleaved run with
+    another thread's step between two own steps
+    (`tests/LeanObjectModelTests/RelyAccounting.lean`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -930,13 +949,18 @@ and its exit are on main.
       threads' non-RC writes to objects they hold exclusively, and
       their allocation): `Rely` alone does not require other threads'
       count changes to be the modelled primitives, and `CallRun` does
-      not require `CountsFollow`;
+      not require `CountsFollow` (the `CallRun` of a `GRun`,
+      `GRun.accounting`, does of the call's own steps);
     - for a call among other threads (`GRun.call`): that other threads'
       steps keep the domain of the call's next own step (its bytes,
       `DropLedgerOK`, `StaleOnly`), which is a hypothesis at each own
-      step; the logical accounting on what the call writes
-      (`CallBalanced` with a nonempty write set, `CountsFollow`: the
-      follow-up to this one); the closure and big-number contracts as
+      step; for the accounting on what the call writes
+      (`RelyAccounting.lean`), the end-to-end premise on the other
+      threads (the bodies and the `stale` entries at `W` kept) derived
+      from `OtherStep` rather than assumed, and the run's ledgers kept
+      in `CallRun`'s steps, which carry heaps only (`OwnAccounted` takes
+      the ledgers existentially; `GRun.balanced` states the balance with
+      the run's own); the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)

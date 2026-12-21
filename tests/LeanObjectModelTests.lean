@@ -30,6 +30,7 @@ import LeanObjectModelTests.Mark
 import LeanObjectModelTests.RelyRC
 import LeanObjectModelTests.RelySkips
 import LeanObjectModelTests.RelySteps
+import LeanObjectModelTests.RelyAccounting
 import LeanObjectModelTests.DropGlobal
 import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules
