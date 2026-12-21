@@ -76,7 +76,12 @@ call supplies: a dangling slot anywhere in the physical footprint breaks
 it, however well the bytes are published), and the reader agrees with
 it along the stable footprint (visibility), which a happens-before edge
 from each object's initialisation and from each handoff to the call
-gives. It is a named hypothesis of `Interleaved.valueAt_rc`; deriving the
+gives. It is a named hypothesis of `Interleaved.valueAt_rc`; the two
+parts are split below (`safelyPublished_iff_readerAgrees`: the
+structural part `Encodes A (H.footOf p) rd'` for bytes `rd'`, and the
+visibility part `ReaderAgrees (H.footOf p) p rd rd'`, agreement with
+`rd'` along the cut-down heap's stable footprint), and the structural part is derived for a run of the global
+state in its own bytes (`RelyPublish.lean`); deriving the
 visibility part from happens-before edges needs the C memory model, and
 belongs with the concurrent per-invocation statement
 (kim-em/lean-c-ffi-proofs, from `lean-verified-c-compiler`'s milestone
@@ -392,6 +397,122 @@ theorem LeanHeap.footOf_sameShape {H : LeanHeap} {p a : Nat} (h : Footprint H p 
     SameShape H (H.footOf p) a := by
   unfold SameShape LeanHeap.footOf; simp [h]
 
+/-- An object of the cut-down heap is one of `H`'s, in the footprint. -/
+theorem LeanHeap.footOf_some {H : LeanHeap} {p a : Nat} {o : Obj} (h : H.footOf p a = some o) :
+    Footprint H p a ∧ H a = some o := by
+  unfold LeanHeap.footOf at h
+  split at h
+  · exact ⟨‹_›, h⟩
+  · cases h
+
+/-- What the cut-down heap reaches through stable edges, `H` does. -/
+theorem LeanHeap.Reaches.of_footOf {H : LeanHeap} {p a : Nat} {roots : Nat → Prop}
+    (h : (H.footOf p).Reaches roots a) : H.Reaches roots a := by
+  induction h with
+  | root h => exact .root h
+  | step _ ho hb ih => exact .step ih (LeanHeap.footOf_some ho).2 hb
+
+/-! ## The safe-publication premise, split
+
+`SafelyPublished A H p rd` asks for some reader `rd₀` that encodes the
+cut-down heap `H.footOf p` and agrees with `rd` along its stable
+footprint. It splits into a structural part, `Encodes A (H.footOf p)
+rd'` for the run's own bytes `rd'` (derived from a run of the global
+state, `RelyPublish.lean`), and a visibility part, `ReaderAgrees`: the
+reading thread's reader `rd` agrees with `rd'` on exactly the bytes
+`EncodesView` reads (`StableFootBytes`). Given the structural part, the
+premise is that agreement, no more and no less
+(`safelyPublished_iff_readerAgrees`). -/
+
+/-- The bytes `EncodesView` reads of `p`'s graph in `H`, from the root
+`p`: each `Obj.footprint` span (a constructor's tag byte, object fields
+and scalars; an array's size and elements; a scalar array's or a
+string's size, length and data; nothing of a closure or an opaque
+object, and no `m_rc`) of each object reachable from `p` through
+stable edges (`LeanHeap.Reaches`, `ObjBody.stableFields`). -/
+def StableFootBytes (H : LeanHeap) (p : Nat) (x : Nat) : Prop :=
+  ∃ a o, H.Reaches (· = p) a ∧ H a = some o ∧ ∃ sp ∈ o.footprint, a + sp.1 ≤ x ∧ x < a + sp.1 + sp.2.length
+
+/-- **The visibility premise** (trusted, docs/TRUST.md): the reading
+thread's reader `rd` agrees with the run's bytes `rd'` on the bytes
+`EncodesView` reads of `p`'s graph in `H` (`StableFootBytes H p`).
+Under a weak memory model this is exactly what a happens-before edge
+from each object's initialisation, and from each ownership handoff, to
+the reading call must give: that the reading thread sees, at each of
+those bytes, the value the run's sequentially consistent bytes hold.
+It is not derived here: discharging it with the C memory model belongs
+to kim-em/lean-c-ffi-proofs (`lean-verified-c-compiler`'s milestone
+10). It says nothing of `m_rc` (no footprint span holds it), which the
+`m_rc` premise covers. -/
+def ReaderAgrees (H : LeanHeap) (p : Nat) (rd rd' : ByteReader) : Prop :=
+  ∀ x, StableFootBytes H p x → rd x = rd' x
+
+/-- Agreement along `H`'s stable footprint gives agreement along the
+cut-down heap's, which is the smaller. -/
+theorem ReaderAgrees.footOf {H : LeanHeap} {p : Nat} {rd rd' : ByteReader}
+    (h : ReaderAgrees H p rd rd') : ReaderAgrees (H.footOf p) p rd rd' :=
+  fun x ⟨a, o, hr, ho, sp, hs, h1, h2⟩ =>
+    h x ⟨a, o, hr.of_footOf, (LeanHeap.footOf_some ho).2, sp, hs, h1, h2⟩
+
+/-- In a heap with no object at a tagged scalar's (odd) address, an
+object reached from `p` through stable edges is in `p`'s footprint, and
+reached in the cut-down heap: each stable edge to an object is a
+reference. -/
+theorem LeanHeap.Reaches.to_footOf {H : LeanHeap} {p a : Nat}
+    (hns : ∀ a o, H a = some o → ¬ IsScalar a) (h : H.Reaches (· = p) a) (ha : (H a).isSome) :
+    Footprint H p a ∧ (H.footOf p).Reaches (· = p) a := by
+  obtain ⟨oa, hoa⟩ := Option.isSome_iff_exists.mp ha
+  have hna := hns a oa hoa
+  induction h generalizing oa with
+  | root h => exact ⟨Reachable.root (roots := fun a => a = p ∧ ¬ IsScalar a) ⟨h, hna⟩, .root h⟩
+  | @step b c o _ hb hc ih =>
+    obtain ⟨hfb, hrb⟩ := ih (by simp [hb]) o hb (hns b o hb)
+    refine ⟨Reachable.edge hfb hb ?_, .step hrb (by simp [LeanHeap.footOf, hfb, hb]) hc⟩
+    obtain ⟨hd, body⟩ := o
+    cases body <;> simp_all [ObjBody.stableFields, ObjBody.refs, ObjBody.fields]
+
+/-- In a heap with no object at a tagged scalar's address, `H` and its
+cut-down heap have the same stable footprint bytes, so agreement along
+either is the same premise. -/
+theorem readerAgrees_footOf_iff {H : LeanHeap} {p : Nat} {rd rd' : ByteReader}
+    (hns : ∀ a o, H a = some o → ¬ IsScalar a) :
+    ReaderAgrees (H.footOf p) p rd rd' ↔ ReaderAgrees H p rd rd' := by
+  refine ⟨fun h x ⟨a, o, hr, ho, sp, hs, h1, h2⟩ => h x ⟨a, o, ?_, ?_, sp, hs, h1, h2⟩,
+    ReaderAgrees.footOf⟩
+  · exact (hr.to_footOf hns (by simp [ho])).2
+  · simp [LeanHeap.footOf, (hr.to_footOf hns (by simp [ho])).1, ho]
+
+/-- The run's bytes agree with themselves. -/
+theorem ReaderAgrees.refl (H : LeanHeap) (p : Nat) (rd : ByteReader) : ReaderAgrees H p rd rd :=
+  fun _ _ => rfl
+
+/-- **The split, given the structural part**: when the bytes `rd'` encode
+the cut-down heap, a reader is safely published exactly when it agrees
+with `rd'` along the cut-down heap's stable footprint. -/
+theorem safelyPublished_iff_readerAgrees {H : LeanHeap} {p : Nat} {rd rd' : ByteReader}
+    (hE : Encodes A (H.footOf p) rd') :
+    SafelyPublished A H p rd ↔ ReaderAgrees (H.footOf p) p rd rd' := by
+  constructor
+  · rintro ⟨rd₀, hE₀, hag⟩ x ⟨a, o, hr, ho, sp, hs, h1, h2⟩
+    have e₀ := hag a o hr ho sp hs x h1 h2
+    have e' := ((hE₀.objAt ho).footAt sp hs).agree ((hE.objAt ho).footAt sp hs) x h1 h2
+    rw [e₀, e']
+  · intro hag
+    exact ⟨rd', hE, fun a o hr ho sp hs x h1 h2 => hag x ⟨a, o, hr, ho, sp, hs, h1, h2⟩⟩
+
+/-- **Structural and visibility parts give the safe-publication
+premise**: bytes `rd'` encoding the cut-down heap, and a reader agreeing
+with them along the cut-down heap's stable footprint (`ReaderAgrees`). -/
+theorem SafelyPublished.of_readerAgrees {H : LeanHeap} {p : Nat} {rd rd' : ByteReader}
+    (hE : Encodes A (H.footOf p) rd') (hag : ReaderAgrees (H.footOf p) p rd rd') :
+    SafelyPublished A H p rd :=
+  (safelyPublished_iff_readerAgrees hE).mpr hag
+
+/-- The bytes that encode the cut-down heap are safely published. -/
+theorem SafelyPublished.of_encodes {H : LeanHeap} {p : Nat} {rd : ByteReader}
+    (hE : Encodes A (H.footOf p) rd) : SafelyPublished A H p rd :=
+  .of_readerAgrees hE (.refl _ p rd)
+
 /-- A call holding references to `p` reads, at the end of a run among
 other threads' RC steps, the value `p` held at entry, when its own steps
 are `Rely` steps on what `p` reaches (they keep those objects' shapes and
@@ -417,6 +538,26 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
   have hc' := ((hr p hq).2 o o' ho ho').2
   unfold RelyCount at hc'; simp only [hmt, ite_true] at hc'
   exact ⟨hc'.1, by omega, hc'.2 hle⟩
+
+/-- `Interleaved.valueAt_rc` with its premise split: bytes `rd'` encoding
+the cut-down heap at the end (structural; the atomic model's states are
+heaps, with no bytes, so it is a premise here, unlike in a run of the
+global state, `GRun.footEncodes`), and the reading thread's reader `rd`
+agreeing with them along the cut-down heap's stable footprint
+(`ReaderAgrees`, the visibility premise for `lean-verified-c-compiler`'s
+milestone 10). The cut-down heap's, not `H'`'s: an object of `H'` at a
+tagged scalar's address (which no layout allows, but the atomic model's
+heaps do not exclude) would put bytes the call never reads in `H'`'s. -/
+theorem Interleaved.valueAt_rc_agrees {own : LeanHeap → LeanHeap → Prop} {α : Type} [LeanRepr α]
+    [LeanRepr.Local α] {hc : Nat → Nat} {H H' : LeanHeap} {x : α} {p : Nat} {rd rd' : ByteReader}
+    (hown : ∀ H₁ H₂, own H₁ H₂ → Rely (Footprint H p) hc H₁ H₂)
+    (hrun : Interleaved own (EnvRC (Footprint H p) hc) H H')
+    (hx : LeanRepr.boxed H x p) (hE : Encodes A (H'.footOf p) rd')
+    (hag : ReaderAgrees (H'.footOf p) p rd rd') :
+    ValueAt A rd p x ∧ LeanRepr.boxed H' x p ∧
+      (¬ IsScalar p → ∀ o o', H p = some o → H' p = some o' → o.1.rc < 0 →
+        (hc p : Int) ≤ -o.1.rc → o'.1.rc < 0 ∧ o'.1.rc ≠ 1 ∧ (hc p : Int) ≤ -o'.1.rc) :=
+  hrun.valueAt_rc hown hx (.of_readerAgrees hE hag)
 
 /-- The case of a call that only reads: its own steps change nothing. -/
 theorem Interleaved.reads_valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] {hc : Nat → Nat}

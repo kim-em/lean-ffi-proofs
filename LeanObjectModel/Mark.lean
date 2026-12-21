@@ -1580,29 +1580,20 @@ theorem GlobalCount.markMt_iff {H : LeanHeap} {held : Nat → Nat} {L : List InF
           cases hn; exact hr c hc o ho hres
     simpa using this
 
-/-- `lean_mark_mt`, as one step (the quiescence premise, the module
-docstring), keeps the global invariant, with nothing held changed and
-the resets' corrections added to the ledger (`markResetLedger`, over any
-support `S` of the heap): a count it does not reset becomes a
-multi-threaded count the raw count reads as the old single-threaded one;
-a count it resets becomes `LEAN_RC_STICKY`, and its corrections make up
-the difference to its references. The view stays consistent. Its
-hypotheses: a consistent view in which `MarkQuiet` holds; nothing about
-the counts. After it, every reference from a marked object is to a live
-object outside the deletion worklist whose count is not unshared: the
-marked region reaches no single-threaded object in one step. -/
-theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
-    (h : GlobalInv V held L D) (hV : V.WF A rd)
+/-- `GlobalInv.markMt`'s facts about the invariant alone, from no
+premise on the bytes: the counts a marking writes, and what it links
+to, are the heap's. -/
+theorem GlobalInv.markMtInv {held : Nat → Nat} {L : List InFlight} {D : List Nat}
+    (h : GlobalInv V held L D)
     (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
     {S : List Nat} (hS : Support V.heap S)
     (hm : MarkMt w V rd (.ok (V', rd'))) :
     ∃ M, MarkSet isUnshared V.heap w M ∧
-      GlobalInv V' held (L ++ markResetLedger V.heap S held L M) D ∧ V'.WF A rd' ∧
+      GlobalInv V' held (L ++ markResetLedger V.heap S held L M) D ∧
       ∀ c ∈ M, ∀ o', V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
         ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false := by
-  have hwf := MarkMt.wf hV hm
   obtain ⟨M, hM, rfl, -⟩ := hm.ok
-  refine ⟨M, hM, ⟨h.1.markRc_ledger hS (fun x hx => ?_) fun c hc hcD o n ho hn => ?_, h.2⟩, hwf,
+  refine ⟨M, hM, ⟨h.1.markRc_ledger hS (fun x hx => ?_) fun c hc hcD o n ho hn => ?_, h.2⟩,
     fun c hc o' ho' b hb => ?_⟩
   · obtain ⟨htM, hsrc⟩ := markResetLedger_target hx
     obtain ⟨o, ho, -⟩ := hM.live htM
@@ -1626,6 +1617,29 @@ theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
     obtain ⟨o₀, h₀, hu⟩ := hM.live hc
     rw [ho] at h₀; cases h₀
     exact isUnshared_markMtRc hu
+
+/-- `lean_mark_mt`, as one step (the quiescence premise, the module
+docstring), keeps the global invariant, with nothing held changed and
+the resets' corrections added to the ledger (`markResetLedger`, over any
+support `S` of the heap): a count it does not reset becomes a
+multi-threaded count the raw count reads as the old single-threaded one;
+a count it resets becomes `LEAN_RC_STICKY`, and its corrections make up
+the difference to its references. The view stays consistent. Its
+hypotheses: a consistent view in which `MarkQuiet` holds; nothing about
+the counts. After it, every reference from a marked object is to a live
+object outside the deletion worklist whose count is not unshared: the
+marked region reaches no single-threaded object in one step. -/
+theorem GlobalInv.markMt {held : Nat → Nat} {L : List InFlight} {D : List Nat}
+    (h : GlobalInv V held L D) (hV : V.WF A rd)
+    (hq : ∀ M, MarkSet isUnshared V.heap w M → MarkQuiet V.heap D w M)
+    {S : List Nat} (hS : Support V.heap S)
+    (hm : MarkMt w V rd (.ok (V', rd'))) :
+    ∃ M, MarkSet isUnshared V.heap w M ∧
+      GlobalInv V' held (L ++ markResetLedger V.heap S held L M) D ∧ V'.WF A rd' ∧
+      ∀ c ∈ M, ∀ o', V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧
+        ∃ ob, V'.heap b = some ob ∧ isUnshared ob.1.rc = false :=
+  let ⟨M, hM, hG, hr⟩ := h.markMtInv hq hS hm
+  ⟨M, hM, hG, MarkMt.wf hV hm, hr⟩
 
 /-- `GlobalInv.markMt` in the count band, where nothing resets: every
 count it marks single-threaded and negating above the sticky band. The
@@ -1704,6 +1718,24 @@ theorem Headroom.markMt {H : LeanHeap} {L : List InFlight} {D : List Nat} {w : N
     obtain ⟨h1, h2⟩ := hH a o' ha haD hrc hst
     exact ⟨h1, fun hs => h2 (hs.imp id fun hu => undercounts_markResetLedger hu (.inl haM))⟩
 
+/-- `GlobalInv.markPersistent`'s facts about the invariant alone, from
+no premise on the bytes. -/
+theorem GlobalInv.markPersistentInv {held : Nat → Nat} {L : List InFlight} {D : List Nat}
+    (h : GlobalInv V held L D)
+    (hq : ∀ M, MarkSet hasRc V.heap w M → MarkQuiet V.heap D w M ∧
+      ∀ c ∈ M, .incPending c ∉ L ∧ .decPending c ∉ L)
+    (hm : MarkPersistent w V rd (.ok (V', rd'))) :
+    GlobalInv V' held L D ∧ ∃ M, MarkSet hasRc V.heap w M ∧ ∀ c ∈ M, ∀ o',
+      V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧ ∃ ob, V'.heap b = some ob ∧ ob.1.rc = 0 := by
+  obtain ⟨M, hM, rfl, -⟩ := hm.ok
+  refine ⟨⟨h.1.markRc (M := M) (f := fun _ => 0) fun _ _ _ _ _ _ hn => by simp [rawCount] at hn,
+    h.2⟩, M, hM, fun c hc o' ho' b hb => ?_⟩
+  simp only at ho'
+  obtain ⟨o, ho, hbo, -⟩ := LeanHeap.markRc_some ho'
+  obtain ⟨hl, hbD⟩ := ((hq M hM).1.2 c hc).2 o ho b (hbo ▸ hb)
+  exact ⟨hbD, hM.refs_markRc (Q := fun rc => rc = 0) (fun _ _ _ _ => rfl)
+    (fun rc h => by simpa [hasRc] using h) hc ho' hb hl⟩
+
 /-- `lean_mark_persistent`, as one step (the quiescence premise),
 keeps the global invariant and the view consistent, from a consistent
 view in which `MarkQuiet` holds and no `incPending` or `decPending` entry
@@ -1717,16 +1749,9 @@ theorem GlobalInv.markPersistent {held : Nat → Nat} {L : List InFlight} {D : L
       ∀ c ∈ M, .incPending c ∉ L ∧ .decPending c ∉ L)
     (hm : MarkPersistent w V rd (.ok (V', rd'))) :
     GlobalInv V' held L D ∧ V'.WF A rd' ∧ ∃ M, MarkSet hasRc V.heap w M ∧ ∀ c ∈ M, ∀ o',
-      V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧ ∃ ob, V'.heap b = some ob ∧ ob.1.rc = 0 := by
-  have hwf := MarkPersistent.wf hV hm
-  obtain ⟨M, hM, rfl, -⟩ := hm.ok
-  refine ⟨⟨h.1.markRc (M := M) (f := fun _ => 0) fun _ _ _ _ _ _ hn => by simp [rawCount] at hn,
-    h.2⟩, hwf, M, hM, fun c hc o' ho' b hb => ?_⟩
-  simp only at ho'
-  obtain ⟨o, ho, hbo, -⟩ := LeanHeap.markRc_some ho'
-  obtain ⟨hl, hbD⟩ := ((hq M hM).1.2 c hc).2 o ho b (hbo ▸ hb)
-  exact ⟨hbD, hM.refs_markRc (Q := fun rc => rc = 0) (fun _ _ _ _ => rfl)
-    (fun rc h => by simpa [hasRc] using h) hc ho' hb hl⟩
+      V'.heap c = some o' → ∀ b ∈ o'.2.refs, b ∉ D ∧ ∃ ob, V'.heap b = some ob ∧ ob.1.rc = 0 :=
+  let ⟨hG, hr⟩ := h.markPersistentInv hq hm
+  ⟨hG, MarkPersistent.wf hV hm, hr⟩
 
 /-- `MarkWrites` is satisfiable: writing the marked counts one after
 another, at addresses whose counts are apart, gives the bytes it

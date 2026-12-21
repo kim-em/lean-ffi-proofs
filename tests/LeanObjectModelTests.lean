@@ -32,6 +32,7 @@ import LeanObjectModelTests.RelySkips
 import LeanObjectModelTests.RelySteps
 import LeanObjectModelTests.RelyAccounting
 import LeanObjectModelTests.RelyAccess
+import LeanObjectModelTests.RelyPublish
 import LeanObjectModelTests.DropGlobal
 import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules

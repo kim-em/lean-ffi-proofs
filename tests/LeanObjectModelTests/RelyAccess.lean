@@ -1169,20 +1169,56 @@ theorem apart {x : Nat} {o' : Obj} (h : x = 0x400 ∨ x = 0x500) (ho' : V'.heap 
       | exact key b hb (0x400, P) (by simp)
       | exact key b hb (0x500, w) (by simp)
 
+/-- An allocation view over a finite heap, with no pending block, is
+consistent with a reader that encodes the heap, when its blocks pass the
+checks. -/
+theorem wf_of {V : AllocView} {l : List (Nat × Obj)} {rd : ByteReader} (hh : V.heap = .ofList l)
+    (hp : V.pending = []) (h : Encodes A (.ofList l) rd) (hW : rd.Within A)
+    (hnd : (V.blocks.map (·.1)).Nodup)
+    (key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2) :
+    V.WF A rd := by
+  refine ⟨hh ▸ h, by simp [hp], by simp [hp], hnd, fun b hb => ?_, hW⟩
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  rw [hh]
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, rfl, by simpa using k1⟩
+  · simp [hp] at hq
+
+/-- A reader encoding the heap with the region in it lays out the state
+both before the load (where the region's storage is not yet an
+object's) and after it. -/
+theorem wf' : ∃ rd, RefInStruct.V.WF A rd ∧ V'.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l') (by decide) (by decide)
+  have h' := ((encodes_ofList_iff (by decide) rd).mp h).1
+  have hl : Encodes A (.ofList RefInStruct.l) rd :=
+    (encodes_ofList_iff (by decide) rd).mpr
+      ⟨fun p hp => h' p (List.mem_append_left _ hp), by decide, by decide⟩
+  exact ⟨rd, wf_of rfl rfl hl hW (by decide) (by decide),
+    wf_of rfl rfl h hW (by decide) (by decide)⟩
+
 /-- **The region's load, an `OtherStep`**, into a state of the
-discipline: `P` and `w` are visible after it, the source `r` not. -/
-example (rd : ByteReader) :
+discipline: `P` and `w` are visible after it, the source `r` not. Its
+bytes keep the layout: a reader encoding the heap with the region in it
+lays out the state before and after it (`wf'`), which is the assumed
+step's layout premise. -/
+example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
     OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (RefInStruct.sr rd)
       (s' rd) ∧ Discipline (fun _ => False) (fun _ => 0) (s' rd) ∧
       Visible (fun _ => 0) (s' rd) 0x400 ∧ Visible (fun _ => 0) (s' rd) 0x500 ∧
       ¬ Visible (fun _ => 0) (s' rd) 0x200 := by
+  obtain ⟨rd, hV, hV'⟩ := wf'
+  refine ⟨rd, hV.laid, hV'.laid, ?_⟩
   have hE : EnvStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (RefInStruct.sr rd).g (s' rd).g := by
     refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _)
       (fun x hx => .inl (old_none (fresh hx))) rfl (fun _ => Nat.zero_le _) (fun _ => inv') rfl rfl
       (fun x o' hx ho' => ?_) (fun x o ho => ⟨o, kept ho⟩) (fun b hb hn => absurd hb hn)
       (fun b hb hn => absurd hb hn) (fun x o o' ho ho' => ?_) (fun b hb => hb)
-      (fun b hb => .inl hb) (fun x o' hx ho' => ?_)
+      (fun b hb => .inl hb) (fun x o' hx ho' => ?_) (fun _ _ _ => hV'.laid.laidOff)
     · change V'.heap x = some o' at ho'
       change RefInStruct.V.heap x = none at hx
       refine apart ?_ ho'

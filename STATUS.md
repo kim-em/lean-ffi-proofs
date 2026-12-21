@@ -693,7 +693,10 @@ and its exit are on main.
     only for the view's own heap; `EnvRC` picks its RC state (ledger,
     holdings, deletion list) per step, and does not carry it from one
     step to the next; safe publication (`SafelyPublished`) is a
-    premise, to be derived in kim-em/lean-c-ffi-proofs.
+    premise there, split into a structural part (the cut-down heap
+    encoded, a premise in this byte-free model, derived for a run of
+    the global state, `RelyPublish.lean`) and a visibility part
+    (`ReaderAgrees`), to be derived in kim-em/lean-c-ffi-proofs.
   - A drop's domain over the global invariant
     (`LeanObjectModel/DropGlobal.lean`, `DropPreGlobal`, derived from
     the deletion worklist, object.cpp:317-353: the invariant, the
@@ -1025,6 +1028,51 @@ and its exit are on main.
     global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
     nothing asked of it (`tests/LeanObjectModelTests/RelyAccess.lean`).
+  - Safe publication from a run's own bytes
+    (`LeanObjectModel/Laid.lean`, `RelyPublish.lean`): the bytes'
+    layout without the heap's closure, off the deletion list and off
+    what the call may not see (`RunState.Laid`, `AllocView.LaidOff`
+    with those as its exceptions, trusted; the global heap may hold a
+    `stale` slot to a freed object, a node queued on the deletion
+    worklist has its header overwritten by `set_next`, so no reader
+    encodes it, and another thread's private object may be midway
+    through a multi-store update such as `lean_string_push`'s) is kept
+    by every modelled step from a state of the discipline (`GRun.laid`:
+    each primitive by its contract, for any exceptions, a marking by
+    its domain, which has what it reads encoded, the run's layout
+    supplying all but what it marks, `RunState.Laid.markTested`, a slot write by its
+    byte premises, an assumed step by its trusted premise; what is
+    visible after a step is fresh, visible before it or marked by
+    it); given that layout, the cut-down heap of a visible footprint is
+    encoded exactly when no slot of the footprint dangles
+    (`LeanHeap.LaidOff.footOf_encodes_iff`), which the discipline
+    gives (`Discipline.footprint_visible`, `Visible.live`); so the
+    run's bytes at the end are safely published on the footprint of
+    an object the call sees or reaches at the end, one the call or its
+    caller holds or a field borrowed from one
+    (`GRun.safelyPublished_run`, `GRun.safelyPublished_visible`,
+    `GRun.safelyPublished_reach`), a protected value visible at the end is read through
+    them with no publication premise (`GRun.valueAt_run`), and through
+    the reading thread's reader given only the visibility premise
+    (`ReaderAgrees` along the cut-down heap's stable footprint, trusted,
+    `GRun.valueAt_agrees`; `safelyPublished_iff_readerAgrees`: given the
+    structural part, the premise is exactly that agreement; in a laid
+    heap the whole heap's stable footprint is the same,
+    `GRun.readerAgrees_footOf_iff`), with tests on the drop run of
+    `RelySteps.lean`, one where an object at a tagged scalar's
+    address, reached through an array's scalar element, is outside the
+    premise, and one with another thread's drop paused, a child queued
+    on the deletion list with its header zeroed beside an unrelated
+    box, laid out off the list though no reader lays out the whole
+    view, `GRun.valueAt_run` reading the box on a run of no step, and
+    one with another thread midway through `lean_string_push` on its
+    exclusive string beside a box the call holds, laid out off what the
+    call may not see though not off the deletion list alone,
+    `GRun.valueAt_run` reading the box on a run of no step, a field
+    borrowed from a held constructor read with no reference to it, and
+    a constructor whose count bytes are not its ghost count rejected by
+    a marking's domain for its root
+    (`tests/LeanObjectModelTests/RelyPublish.lean`).
   - The closure and big-number contracts listed below, which run no
     code, as whole steps over the global invariant (`LeanObjectModel/ClosureGlobal.lean`,
     `BigNumGlobal.lean`, theorems only, no new definition), each with
@@ -1248,9 +1296,7 @@ and its exit are on main.
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; a protected object the caller holds
       with an increment pending for an edge already written (the ledger
-      does not attribute a pending increment to its edge); the reader of
-      `GRun.valueAt` tied to the run's bytes (it is the reading
-      thread's, given with `SafelyPublished`); and the primitives'
+      does not attribute a pending increment to its edge); and the primitives'
       atomic steps interleaved with the call's own (those are
       `RelyRC.lean`'s); `BigTempQuiet` derived from the interference
       rules rather than assumed in the atomic model (its first clause is
@@ -1259,11 +1305,36 @@ and its exit are on main.
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;
-    - a derivation of the safe-publication premise (`SafelyPublished`,
-      named but assumed): a happens-before edge from each object's
-      initialisation, and from each ownership handoff, to the call. The
-      synchronization evidence the concurrent boundary carries moved to
-      kim-em/lean-c-ffi-proofs.
+    - the visibility part of the safe-publication premise
+      (`ReaderAgrees`, named and trusted): that the reading thread's
+      reader agrees with the run's bytes at every byte of the cut-down
+      heap's stable footprint (`StableFootBytes (H.footOf p) p`), which is what a happens-before edge
+      from each object's initialisation, and from each ownership
+      handoff, to the call must give under the C memory model
+      (kim-em/lean-c-ffi-proofs, `lean-verified-c-compiler`'s
+      milestone 10). Its structural part is derived for a run
+      (`RelyPublish.lean`: every modelled step keeps the bytes' layout
+      off the deletion list and what the call may not see,
+      `RunState.Laid`, `GRun.laid`; the footprint of an object visible
+      at the end, held or borrowed, has no dangling slot, no node
+      of the deletion list and nothing the call may not see, so its
+      cut-down heap is encoded in the run's bytes, `GRun.footEncodes`, `GRun.safelyPublished_run`,
+      `GRun.safelyPublished_reach`), and `GRun.valueAt` reads through
+      the run's own bytes with no publication premise
+      (`GRun.valueAt_run`) or through a reader given only `ReaderAgrees`
+      along the cut-down heap's stable footprint
+      (`GRun.valueAt_agrees`); the layout at the run's entry, and an
+      assumed step's keeping it (`EnvStep.assumed`, as its global
+      invariant, off what references among the other threads' do not
+      see, so it may leave its thread's private object mid-update:
+      the objects' encodings, not a byte frame, so a byte no
+      encoding pins, such as an array's unused capacity, may change
+      there, and a compiler refinement must not rely on that step to
+      keep it), are trusted premises. In the atomic model
+      (`Interleaved.valueAt_rc`), whose states have no bytes, the
+      structural part stays a premise (`Interleaved.valueAt_rc_agrees`).
+      The synchronization evidence the concurrent boundary carries moved
+      to kim-em/lean-c-ffi-proofs.
   - Gaps:
     - `IsFun`'s code is checked against decision 26 b′'s operation
       rules only through a spec's outcomes (`CodeSpec.Legal`): that the

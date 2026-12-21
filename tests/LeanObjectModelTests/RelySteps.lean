@@ -827,7 +827,7 @@ theorem envMark {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) {S : List Na
       ([] ++ markResetLedger (Vr Layout.intMax).heap S (heldOf hl) [] [0x100]) := by
   obtain ⟨rd', hw⟩ := markWrites_exists (Vr Layout.intMax) rd markMtRc (M := [0x100]) (by decide)
   have hu : isUnshared Layout.intMax = true := by decide
-  refine ⟨rd', .markMt (w := 0x100) hV ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩ (fun M _ => quietR _ M) hS
+  refine ⟨rd', .markMt (w := 0x100) hV.laid.laidOff ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩ (fun M _ => quietR _ M) hS
     (markSetR hu) (MarkMt.of_ok ⟨_, markSetR hu, hw⟩)⟩
   have h1 := mem_of_lookup (l := lr Layout.intMax) ho
   simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
@@ -1009,7 +1009,8 @@ theorem step : OtherStep A Q hf c p s s' := by
   refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
       (fun h => by cases h) (by decide) (fun h => absurd (retained_only h) (by decide)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl
-      (fun _ y hy => ?_),
+      (fun _ y hy => ?_) (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_⟩
   · show c y ≤ heldOf hl y
@@ -1117,7 +1118,7 @@ theorem swap : EnvStep A Q hf cw cw sw sw' :=
       rw [cw_eq] at hy
       by_cases e : y = 0x80
       · subst e; exact ⟨box (-2), rfl, by decide⟩
-      · simp [e] at hy)
+      · simp [e] at hy) (fun _ _ => rfl) (fun h => h)
 
 example : sw'.Inv ∧ sw'.held = sw.held ∧ cw 0x80 = 1 :=
   ⟨swap.inv ⟨globalCount_of_check (l := lw) (hl := hl) (by decide), fun _ h => by cases h⟩,

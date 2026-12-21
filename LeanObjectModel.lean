@@ -27,6 +27,7 @@ public import LeanObjectModel.RuntimeFacts
 public import LeanObjectModel.Repr.Derive
 public import LeanObjectModel.FreeFacts
 public import LeanObjectModel.CopyFacts
+public import LeanObjectModel.Laid
 public import LeanObjectModel.Ownership
 public import LeanObjectModel.Mono
 public import LeanObjectModel.ResultFacts
@@ -53,6 +54,7 @@ public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.OwnershipGlobal
 public import LeanObjectModel.RelySkips
 public import LeanObjectModel.RelySteps
+public import LeanObjectModel.RelyPublish
 public import LeanObjectModel.RelyAccounting
 public import LeanObjectModel.ClosureGlobal
 public import LeanObjectModel.BigNumGlobal
