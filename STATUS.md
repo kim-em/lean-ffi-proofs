@@ -884,10 +884,17 @@ and its exit are on main.
     the protected objects the caller holds, no protected object being
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
-    other threads, the other threads pooled), which every own step and every other thread's step keeps
+    other threads, and every `stale` entry's source being deleted and
+    not persistent or held exclusively by another thread, in the middle
+    of an operation on it, `staleSource`; the other threads pooled),
+    which every own step and every other thread's step keeps
     and from which each is a `Rely` step (`OwnStep.discipline`,
     `OtherStep.discipline`), under step rules on what a step consumes,
-    reaches, stores and changes. Other threads' steps are the
+    reaches, stores and changes (another thread's step leaving a
+    `stale` source outside the deletion list alone unless it frees it:
+    its holder is mid-operation on it, and the rules alone, the threads
+    pooled, would let that holder's other steps acquire, mark or link
+    it). Other threads' steps are the
     primitives, a marking of nothing protected (`lean_mark_mt` with its
     sticky resets, the corrections it records exact up to order,
     `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk) to an
@@ -915,15 +922,17 @@ and its exit are on main.
     call state's references and its declared globals are the call's
     or its caller's, or persistent (`hroots`: a global another thread
     holds at a tracked count is read and not reached); and every
-    physical edge from what the call reads is owning, a hypothesis:
-    `GlobalInv`, the discipline and the call's legality (a call state
-    has no ledger; a legal one-`retain` run reads through an
-    all-`stale` edge) all allow one. It follows when no `stale` entry's
-    source is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
+    physical edge from what the call reads is owning, which `GlobalInv`
+    and the call's legality do not give (a call state has no ledger; a
+    legal one-`retain` run reads through an all-`stale` edge of the
+    call's own object). It follows when no `stale` entry's source is
+    `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
     as for a source being deleted and not persistent, or held
     exclusively by another thread (`CallAccessible.not_of_staleSource`;
     a persistent source on the deletion list is still reached, as a
-    persistent root). The edge condition is sufficient, not exact: an
+    persistent root), which is the discipline's `staleSource`: under
+    the discipline the bridge needs `hroots` alone
+    (`CallState.Reads.callAccessible_of_discipline`). The edge condition is sufficient, not exact: an
     all-`stale` edge blocks owning reach along its path, and its target
     may still be reached another way. Runs with a pending task are excluded: its null
     result is not represented under `GlobalInv`, and task completion
@@ -981,8 +990,13 @@ and its exit are on main.
     of a constructor and its shared array copy with no access premise,
     an increment whose operand the call reaches only through an owning
     edge, a stale-only path read by the call rules and not
-    `CallAccessible` in a state of the invariant and the discipline,
-    through which a legal run (`LegalRun`, a `retain`) reads, a
+    `CallAccessible` in a state of the invariant outside the discipline
+    (its `stale` source the call's own), through which a legal run
+    (`LegalRun`, a `retain`) reads; `stale` sources the discipline
+    admits, one held exclusively by another thread in the middle of
+    `lean_ctor_release`, the rule kept across the call's
+    `lean_inc_ref` and that thread's `lean_free_object` of the source,
+    and one being deleted (with a zeroed header, outside it); a
     global another thread holds read and not reached,
     and the protected corollary on a run with another thread's step,
     nothing asked of it (`tests/LeanObjectModelTests/RelyAccess.lean`).
@@ -1133,14 +1147,13 @@ and its exit are on main.
       does, and one it has freed, after (other threads may allocate
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
-      `TRun.balanced_protected`); the condition of the bridge from the
-      call rules' reads (no all-`stale` edge from what the call reads),
-      which needs a discipline on where `stale` edges live (objects
-      another thread holds exclusively or being freed, or being deleted
-      and not persistent, from which it follows,
-      `CallAccessible.not_of_staleSource`; planned as a `Discipline`
-      clause with its preservation, PR 2b), in
-      neither `GlobalInv`, `Discipline` nor the call rules' legality; the closure and big-number contracts as
+      `TRun.balanced_protected`); for the bridge from the call rules'
+      reads, derived under the discipline
+      (`CallState.Reads.callAccessible_of_discipline`), states whose
+      `stale` source on the deletion list has a header that reads as
+      persistent (a worklist node whose `m_rc` the worklist zeroed),
+      outside the discipline's `staleSource`, since `CallAccessible`
+      counts such an object as a persistent root; the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)

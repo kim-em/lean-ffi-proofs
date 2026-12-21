@@ -307,7 +307,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     show mine 0x400 + caller 0x400 < held₀ 0x400; decide
   refine ⟨.prim ⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl, ?_⟩,
     fun q => ?_, fun q _ _ => ?_, rfl, fun x hx => .inr ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_⟩
+    fun x o ho hrc hx => ?_, fun _ _ h => absurd h (by simp [s₀])⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -426,6 +426,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s₀])
 
 /-- A reader holding the box's tag byte and payload. -/
 def view : ByteReader := fun x =>
@@ -510,6 +511,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [sNeg])
 
 /-- Freeing the box is not a `Rely` step for the caller. -/
 theorem freeing_not_rely (rd : ByteReader) {H' : LeanHeap} (h : H' 0x40 = none) :
@@ -576,6 +578,7 @@ theorem discipline : Discipline Q hf s where
     subst ha
     exact .edge (.root (by decide)) ArrayGlobal.heap_A (by decide) trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s, ArrayGlobal.L])
 
 /-- The earlier committedness failed here, at the element whose
 increment is pending. -/
@@ -628,6 +631,7 @@ theorem discipline_v : Discipline Q hf sv where
     exact .edge (.root (by decide)) (rfl : sv.g.V.heap 0x500 = some (arr (-1) 0x800)) (by decide)
       trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [sv, ArrayGlobal.L])
 
 /-- The third thread's drop of its reference to `0x300` meets both
 consumption rules of `OtherStep`. -/
@@ -685,6 +689,7 @@ theorem discipline : Discipline Q hf s where
     subst ha
     exact .edge (.root (by decide)) (rfl : s.g.V.heap 0x400 = some P) (by decide) trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
 
 /-- The earlier `Retained`, with roots and paths inside `Q`, did not
 reach the box. -/
@@ -886,6 +891,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
   undercount a o d ha ho _ _ := by subst ha; rw [frozen ho]; decide
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; rw [frozen ho] at h; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp)
 
 /-- A tracked count (`-2`) with a negative correction: a state of the
 invariant (two references counted of three held), outside the
@@ -994,6 +1000,7 @@ theorem discipline : Discipline Q hf s where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
 
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
@@ -1002,7 +1009,7 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl
       (fun _ y hy => ?_),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_⟩
+    fun x o ho hrc hx => ?_, fun _ _ h => absurd h (by simp [s])⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already
