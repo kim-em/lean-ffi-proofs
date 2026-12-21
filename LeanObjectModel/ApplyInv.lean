@@ -54,6 +54,19 @@ def CodeSpecs.Legal (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
   ∀ fn spec, S fn = some spec → ∀ (F : CallFrame) args V rd, (∀ w ∈ args, w < addrSpace) →
     EntryOK A F spec.globals args V rd → spec.Pre args V rd → spec.Legal E args V rd
 
+/-- An environment whose fresh grants are packable: every positive-size
+block `E.Fresh` hands out (`CallStep.alloc`'s, which a call may publish)
+has a base the runtime's worklist can link (`Packable`). Its free-only
+reservations (`E.Reserve`) are never published, and are not asked to
+be. -/
+def RuntimeEnv.Packable (E : RuntimeEnv A) : Prop :=
+  ∀ p n, 0 < n → E.Fresh p n → LeanObjectModel.Packable p
+
+/-- In a profile no wider than `2 ^ 48`, every environment's grants are
+packable. -/
+theorem RuntimeEnv.packable_of_le (E : RuntimeEnv A) (hA : A.top ≤ 2 ^ 48) : E.Packable :=
+  fun p n hn h => AddrProfile.packable_of_le hA hn (E.fresh_ok p n h)
+
 /-- A closure's references are the tokens of its fixed arguments. -/
 theorem closure_refs_argRefs (fn ar : Nat) (l : List Nat) (q : Nat) :
     (ObjBody.closure fn ar l).refs.count q = argRefs l q := by
@@ -131,6 +144,15 @@ theorem DecEach.inv {F : CallFrame} {G : Nat → Prop} :
 
 /-! ## The under-application arm -/
 
+/-- `fix_args`'s result is packable when the environment's fresh blocks
+are (`RuntimeEnv.Packable`; in a profile no wider than `2 ^ 48`,
+`RuntimeEnv.packable_of_le`). -/
+theorem FixArgs.packable {E : RuntimeEnv A} {f r : Nat} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hpk : E.Packable) (h : FixArgs E f args V rd (.ok (r, V', rd'))) :
+    Packable r := by
+  obtain ⟨_, _, _, _, _, hfr, _⟩ := h
+  exact hpk r _ hfr.1 hfr.2.1
+
 /-- `fix_args`'s result is the address of a fresh block, below the
 profile's `top`. -/
 theorem FixArgs.result_lt {E : RuntimeEnv A} {f r : Nat} {args : List Nat} {V V' : AllocView}
@@ -175,7 +197,7 @@ theorem ApplyAux.entryOK {S : CodeSpecs} {E : RuntimeEnv A} {G : Nat → Prop} (
         · exact hfix w hw
         · exact hargs w (List.mem_of_mem_take hw)
       split at h
-      · exact ⟨(FixArgs.entryOK hpk hI hp ho h).1, .inr (FixArgs.result_lt h)⟩
+      · exact ⟨(FixArgs.entryOK hI hp ho (FixArgs.packable hpk h) h).1, .inr (FixArgs.result_lt h)⟩
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
         obtain ⟨hE₁, -⟩ := ReleaseClosure.entryOK hI hp ho hrel
         have := EntryOK.call (rest := []) (by simpa using hE₁) (hSG fn spec hs)

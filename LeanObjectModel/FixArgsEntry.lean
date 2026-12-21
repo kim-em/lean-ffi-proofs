@@ -24,9 +24,8 @@ from references the call holds keeps the call's invariant
 arguments, every successful `fix_args` leads to an entry state of a call
 on the new closure alone, from the same frame, keeping the shapes of
 what the new closure's fields reach and of what the frame reaches. The
-environment's fresh blocks must be packable (`RuntimeEnv.Packable`,
-here so that `ApplyInv.lean`'s invariance theorems, which ask it too,
-can use `FixArgs.entryOK`).
+new closure's address must be packable (`Packable r`; `ApplyInv.lean`'s
+`FixArgs.packable` derives it from `RuntimeEnv.Packable`).
 
 `applyUnderN` is under-application at any arity with heap arguments:
 from a caller's entry state on a closure representing `g` uncurried
@@ -41,19 +40,6 @@ shapes of what the arguments reach.
 namespace LeanObjectModel
 
 variable {A : AddrProfile}
-
-/-- An environment whose fresh grants are packable: every positive-size
-block `E.Fresh` hands out (`CallStep.alloc`'s, which a call may publish)
-has a base the runtime's worklist can link (`Packable`). Its free-only
-reservations (`E.Reserve`) are never published, and are not asked to
-be. -/
-def RuntimeEnv.Packable (E : RuntimeEnv A) : Prop :=
-  ∀ p n, 0 < n → E.Fresh p n → LeanObjectModel.Packable p
-
-/-- In a profile no wider than `2 ^ 48`, every environment's grants are
-packable. -/
-theorem RuntimeEnv.packable_of_le (E : RuntimeEnv A) (hA : A.top ≤ 2 ^ 48) : E.Packable :=
-  fun p n hn h => AddrProfile.packable_of_le hA hn (E.fresh_ok p n h)
 
 /-- A block just allocated with an object's extent and then published as
 that object is the object added. -/
@@ -216,17 +202,17 @@ have moved into `r`'s fields, and the fixed arguments' references are
 dropped). `r` is the new closure, and the shapes of what its fields
 reach and of what the caller's references reach are kept.
 
-What the new closure's fields reach is not the fresh block. The
-environment's fresh blocks must be packable (`RuntimeEnv.Packable`, the
-runtime's 48-bit pointer bound): `EntryOK` asks the objects a call can
-drop to be at packable addresses, and `r`, at count 1, is one, while
-`RuntimeEnv.Fresh` does not bound its blocks below `2 ^ 48`. A profile
-with `A.top ≤ 2 ^ 48` gives it (`RuntimeEnv.packable_of_le`). -/
+What the new closure's fields reach is not the fresh block. The fresh
+block's address must be packable (`Packable r`, the runtime's 48-bit
+pointer bound): `EntryOK` asks the objects a call can drop to be at
+packable addresses, and `r`, at count 1, is one, while `RuntimeEnv.Fresh`
+does not bound its blocks below `2 ^ 48`. An environment whose fresh
+blocks are packable gives it (`FixArgs.packable`, `ApplyInv.lean`). -/
 theorem FixArgs.entryOK {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {f r : Nat}
     {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {hdr : ObjHdr} {fn ar : Nat}
-    {fixed : List Nat} (hpk : E.Packable)
+    {fixed : List Nat}
     (hI : EntryOK A F G (f :: args) V rd) (hf : ¬ IsScalar f)
-    (ho : V.heap f = some (hdr, .closure fn ar fixed))
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hpk : Packable r)
     (h : FixArgs E f args V rd (.ok (r, V', rd'))) :
     EntryOK A F G [r] V' rd' ∧
       V'.heap r = some (fixArgsObj fn ar (fixed ++ args)) ∧
@@ -235,7 +221,6 @@ theorem FixArgs.entryOK {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {f
       ∀ d, Reachable V.heap (fun q => 0 < argRefs (fixed ++ args) q) d → d ≠ r := by
   obtain ⟨hp, hrf, -⟩ := FixArgs.result_of_live ho h
   obtain ⟨hdr₁, fn₁, ar₁, fixed₁, ho₁, hfr, rd₁, hw, hob, hrel⟩ := h
-  replace hpk : Packable r := hpk r _ hfr.1 hfr.2.1
   rw [ho] at ho₁; cases ho₁
   have hrefs : ∀ q, (fixArgsObj fn ar (fixed ++ args)).2.refs.count q = argRefs (fixed ++ args) q :=
     fixArgsObj_refs_count fn ar _
@@ -354,18 +339,21 @@ representing `g` applied to `xs` (`IsFunN` at `ts₂`) in the heap after
 (`FixArgs.entryOK`). Its capture invariant is the old one with the shapes
 of what `ws` reach (so the arguments' representation holds wherever it
 does), and the environment's invariant and what the caller's frame
-reaches are kept. The environment's fresh blocks must be packable
-(`RuntimeEnv.Packable`). -/
+reaches are kept. The new closure's address must be packable
+(`Packable r`; `FixArgs.packable` gives it from `RuntimeEnv.Packable`).
+The arguments' widths need not be given: the new closure holds them, as
+a well-formed object. `ts₁ = []` is allowed, an application to no
+arguments, which the model's `ApplyAux` has (a copy of the closure)
+though the runtime never makes it (`Apply` asks for an argument). -/
 theorem applyUnderN {ts₁ ts₂ : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
     {E : RuntimeEnv A} {Γ : GlobalEnv} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {f r fuel : Nat} {ws : List Nat} {g : ReprTy.Fun ts₁ (ReprTy.Fun ts₂ δ)} {xs : ReprTy.Args ts₁}
-    (hpk : E.Packable) (hf : IsFunN E S Γ (ts₁ ++ ts₂) V.heap f (ReprTy.Fun.uncurry g))
+    (hf : IsFunN E S Γ (ts₁ ++ ts₂) V.heap f (ReprTy.Fun.uncurry g))
     (hx : ReprTy.ArgsDom ts₁ xs)
     (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
       ReprTy.ArgsBoxed H ts₁ xs ws)
-    (ha' : ∀ w ∈ ws, w < addrSpace) (h₂ : ts₂ ≠ [])
-    (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
-    (h : ApplyAux S E (fuel + 1) f ws V rd (.ok (r, V', rd'))) :
+    (h₂ : ts₂ ≠ []) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
+    (hpk : Packable r) (h : ApplyAux S E (fuel + 1) f ws V rd (.ok (r, V', rd'))) :
     IsFunN E S Γ ts₂ V'.heap r (g.app xs) ∧ EntryOK A F Γ.roots [r] V' rd' ∧ Γ.inv V'.heap ∧
       ∀ d, Protected F V.heap d → SameShape V.heap V'.heap d := by
   have hp := hf.1
@@ -379,7 +367,9 @@ theorem applyUnderN {ts₁ ts₂ : List ReprTy} {δ : Type} [LeanRepr δ] {S : C
     rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega))]
   rw [hcase] at h
   obtain ⟨hrp, -, -⟩ := FixArgs.result_of_live ho h
-  obtain ⟨hE', ho', hsh, hpr, hne⟩ := FixArgs.entryOK hpk hentry hpf ho h
+  obtain ⟨hE', ho', hsh, hpr, hne⟩ := FixArgs.entryOK hentry hpf ho hpk h
+  have ha' : ∀ w ∈ ws, w < addrSpace := fun w hw =>
+    (hE'.wf.1.objAt ho').2.1.2.2.2.2.2.1 w (by simp [ObjBody.fields, hw])
   have hΓ' : Γ.inv V'.heap :=
     Γ.inv_local _ _ (fun d hd => hpr d (hd.mono_roots fun q hq => hentry.globals q hq)) hΓ
   have hfp : ∀ c ∈ fixed ++ ws, ∀ d, Footprint V.heap c d →

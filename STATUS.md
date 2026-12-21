@@ -921,14 +921,19 @@ and its exit are on main.
       multi-threaded closure released before its code runs with capture
       preservation derived, `ReleaseClosure.entryOK`) and
       under-application at any arity (`applyUnderN`, `fix_args`'s new
-      closure from an entry state on it alone, `FixArgs.entryOK`); the
+      closure from an entry state on it alone, `FixArgs.entryOK`), each
+      the correctness of a successful outcome (`apply_overN` given the
+      rest's application succeeded too), not a guarantee that one
+      exists; the
       saturated one-argument application's entry state is derived from
       `ApplyPre` and under-application's from `ApplyUnderPre`, but
       `ApplyOverPre` gives none, and `applyUnder_correct` (with no entry
       state) keeps its count premise and tagged-scalar arguments; a
-      return is proved
-      for a saturated call and an over-application's first call, not
-      for the application of the first call's result;
+      return is proved for a saturated one-argument call
+      (`apply1_returns_on`) and the first call of an over-application of
+      a closure missing one argument (`apply_over2_first_returns`), not
+      at other arities or for the application of the first call's
+      result;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.

@@ -209,17 +209,15 @@ theorem thd_isFunN : IsFunN (.anyRoom A) thdSpecs .none thdTs thdClosure 0x40 (�
 /-- Under-application with two of three arguments, from a caller's entry
 state, returns a closure representing the rest (`applyUnderN` at
 `ts₁ := ` the two erased types, `ts₂ := [Nat]`). -/
-example (E : RuntimeEnv A) (hpk : E.Packable) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
-    {r fuel : Nat} (hf : IsFunN E thdSpecs .none thdTs V.heap 0x40 (β := Nat) thd')
+example (E : RuntimeEnv A) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
+    {r fuel : Nat} (hpk : Packable r) (hf : IsFunN E thdSpecs .none thdTs V.heap 0x40 (β := Nat) thd')
     (hentry : EntryOK A F (fun _ => False) [0x40, box 0, box 0] V rd)
     (h : ApplyAux thdSpecs E (fuel + 1) 0x40 [box 0, box 0] V rd (.ok (r, V', rd'))) :
     IsFunN E thdSpecs .none [ReprTy.of Nat] V'.heap r (β := Nat) (fun n => n) :=
   (applyUnderN (ts₁ := [@ReprTy.of (PLift True) (LeanRepr.erased _),
       @ReprTy.of (PLift True) (LeanRepr.erased _)]) (ts₂ := [ReprTy.of Nat])
-    (g := thd') (xs := (⟨trivial⟩, ⟨trivial⟩, ())) hpk hf ⟨trivial, trivial, trivial⟩
-    (fun _ _ => ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩)
-    (fun w hw => by simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hw; subst hw; exact box_lt _)
-    (by simp) hentry trivial h).1
+    (g := thd') (xs := (⟨trivial⟩, ⟨trivial⟩, ())) hf ⟨trivial, trivial, trivial⟩
+    (fun _ _ => ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩) (by simp) hentry trivial hpk h).1
 
 /-- `snd'`'s closure, allocator-backed with its extent. -/
 def sndView : AllocView := ⟨sndClosure, [], [(0x40, 24)]⟩

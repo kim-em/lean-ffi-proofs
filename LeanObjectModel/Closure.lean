@@ -886,7 +886,10 @@ entry states there are, and the captures may leave no room for an
 argument, or the argument type be empty. A binding that calls the
 closure on the arguments of a declared domain asks for `CallableOn`,
 which gives an entry state for each, at which the code's domain, rules
-and progress then hold (`IsFun.accepts_of_callable`). -/
+and progress then hold (`IsFun.accepts_of_callable`). `CallableOn` and
+`CallableOn2` are for a closure missing one and two arguments; for one
+missing more there is no callability predicate yet, and a binding gives
+its own entry states. -/
 def IsFunN (E : RuntimeEnv A) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy) {β : Type}
     [LeanRepr β] (H : LeanHeap) (w : Nat) (g : ReprTy.Fun ts β) : Prop :=
   IsObjPtr w ∧ ts ≠ [] ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop, Γ.Realizable A H fixed ∧
