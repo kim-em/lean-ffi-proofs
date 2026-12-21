@@ -1269,7 +1269,9 @@ and its exit are on main.
     storage does not, so the free is rejected.
   - The caller's part over the global invariant (`GlobalFrame.lean`):
     the global form of `StepFrame` and `CallPost.keeps_repr`, for a
-    call's run, an application and the forcing of a thunk. The
+    call's run, an application and the forcing of a thunk, across the
+    call's own transitions (sequential: another thread's steps are not
+    framed, so this is not a rely guarantee). The
     protected objects (`GlobalProtected ext L H`) are what the
     references outside the call reach through owning edges
     (`OwnedReach` on the entry ledger), not physical reach: an object
@@ -1304,7 +1306,10 @@ and its exit are on main.
     of the identity closure that a `stale` edge from the caller's
     object points to, freed while the frame holds (so not protected),
     and on a forcing that frees the closure only the thunk reaches
-    while a string the caller holds apart keeps its representation.
+    while a string the caller holds apart keeps its representation,
+    and on the owned get of the forced thunk, which keeps the whole
+    frame, the thunk and its value included, while the value's count
+    moves.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

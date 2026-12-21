@@ -21,7 +21,10 @@ The frames of `GlobalFrame.lean` on actual returns:
   (`ThunkForce.keeps_repr_global`, its footprint off the thunk,
   `Footprint.globalProtectedOff`). The closure is protected in the
   plain sense (the thunk's slot is an owning edge to it), so the frame
-  across forcing must exempt it.
+  across forcing must exempt it;
+- the owned get of the thunk once forced
+  (`ThunkGetOwn.heapFrame_forced`): the whole frame holds, the thunk and
+  its value protected, while the value's count moves from 1 to 2.
 -/
 
 namespace LeanObjectModelTests.GlobalFrame
@@ -200,5 +203,58 @@ example (E : RuntimeEnv A) : ∃ rd',
       (by decide)
       trivial, rfl, ?_⟩
   simp [AllocView.setThunk, AllocView.freeObj, LeanHeap.erase, LeanHeap.set]
+
+/-! ## An owned get of the forced thunk keeps the whole frame -/
+
+theorem ktForced_C0 : ktForced.heap 0xC0 = some (thunkHdr, .sealed .thunk 24 [0x40, 0]) := by
+  simp [AllocView.setThunk, LeanHeap.set]
+
+theorem ktForced_40 : ktForced.heap 0x40 = some (strObj 1) := by
+  simp [AllocView.setThunk, AllocView.freeObj, LeanHeap.erase, LeanHeap.set, ktView,
+    LeanHeap.ofList, ktList, ctList]
+
+/-- The owned view: the thunk's value retained for the caller. -/
+abbrev ktOwned : AllocView := { ktForced with heap := ktForced.heap.setRc 0x40 2 }
+
+/-- `lean_thunk_get_own` of the forced thunk: the value read, then its
+increment, to count 2. -/
+theorem kt_getOwn (S : CodeSpecs) (E : RuntimeEnv A) (rd : ByteReader) :
+    ThunkGetOwn S E 0xC0 ktForced rd (.ok (0x40, ktOwned, writeBytes rd 0x40 (rcBytes 2))) := by
+  refine ⟨ktForced, rd, ⟨thunkHdr, 24, 0x40, 0, ktForced_C0, ?_⟩, ?_⟩
+  · simp only [show (0x40 : Nat) ≠ 0 by decide, ite_false]
+    exact ⟨_, 24, 0, ktForced_C0, by decide, rfl, rfl⟩
+  · simp only [Inc, show ¬ IsScalar 0x40 by decide, ite_false]
+    refine ⟨strObj 1, ktForced_40, by rfl, fun x hx => writeBytes_writesOnly rd 0x40 _ x
+      (by simpa [rcBytes] using hx), ?_⟩
+    show BytesAt _ _ (rcBytes (incRefN 1 1))
+    rw [show incRefN 1 1 = 2 by decide]; exact writeBytes_bytesAt _ _ _
+
+/-- **A forced thunk's owned get keeps the whole caller's part**
+(`ThunkGetOwn.heapFrame_forced`): after the forcing above, from the
+state over the invariant it leaves, the get keeps `GlobalFrame`, whose
+protected objects include the thunk and its value, the string at 0x40,
+while the string's count moves from 1 to 2. -/
+example (E : RuntimeEnv A) : ∃ rd' rd'',
+    ThunkGetOwn constSpecs E 0xC0 ktForced rd' (.ok (0x40, ktOwned, rd'')) ∧
+    GlobalFrame ktExt [] [] ktForced rd' ktOwned rd'' ∧
+    GlobalProtected ktExt [] ktForced.heap 0xC0 ∧ GlobalProtected ktExt [] ktForced.heap 0x40 ∧
+    (ktForced.heap 0x40).map (·.1.rc) = some 1 ∧ (ktOwned.heap 0x40).map (·.1.rc) = some 2 := by
+  obtain ⟨rd', hf⟩ := kt_force E (readerOf ktList)
+  have hW : (CallState.entry [] ktView (readerOf ktList)).ReadsLaid A (· = 0xC0) [] :=
+    CallState.ReadsLaid.of_laid (resv := []) ktView_wf.laid kt_storage
+      (fun _ h => by cases h) fun _ h => by cases h
+  have hC : CallGlobal ktExt [] [] (CallState.entry [] ktView (readerOf ktList)) [] :=
+    CallGlobal.entry_laid hW (kt_inv.congr_held fun q => by
+      show ktExt q = ktExt q + argRefs [] q; rw [argRefs_nil, Nat.add_zero])
+      (UntrackedSkips.nil _) (rcRange_of_wf ktView_wf)
+  obtain ⟨K₂, hC', -, hW', -⟩ := ThunkForce.callGlobal (Q := fun _ => False) constSpecs_legalLaid
+    (RuntimeEnv.packable_of_le E (by decide))
+    (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
+    (fun g hg => by subst hg; decide) (fun _ h => h.elim) hW rfl hC (fun _ h => nomatch h) hf
+  have hg := kt_getOwn constSpecs E rd'
+  have hp : GlobalProtected ktExt [] ktForced.heap 0xC0 := .root (by decide)
+  refine ⟨rd', _, hg, ThunkGetOwn.heapFrame_forced hW' hC' ktForced_C0 (by decide) hg, hp,
+    .edge hp ktForced_C0 (by decide) trivial, by rw [ktForced_40]; rfl, ?_⟩
+  simp [LeanHeap.setRc, ktForced_40]
 
 end LeanObjectModelTests.GlobalFrame

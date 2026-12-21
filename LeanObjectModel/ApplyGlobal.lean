@@ -736,8 +736,9 @@ theorem result_roots_frame {g : Nat} {rest : List Nat} {q : Nat}
 /-- **A closure's code's return, as a call obeying the rules**: from an
 application's state on `l ++ rest` over the invariant, with the premise
 and the layout, the code's legality at the layout of its entry on `l`
-(`CodeSpecs.LegalLaid`'s premises, discharged here) gives a legal run of
-every execution the spec admits (`CallPost`). -/
+(`CodeSpecs.LegalLaid`'s premises, discharged here) gives, for the
+return `spec.Post` admits, an execution the spec admits to it whose run
+is legal (`CallPost`). -/
 theorem CodeCall.post {E : RuntimeEnv A} {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
