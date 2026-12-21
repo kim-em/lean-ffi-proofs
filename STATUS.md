@@ -1096,43 +1096,101 @@ and its exit are on main.
     run of a shared release (whose tracked fixed argument skips nothing,
     for any run), and
     `lean_big_int_to_nat` returning its argument
-    (`tests/LeanObjectModelTests/ClosureGlobal.lean`). Not here: the
-    calls that run a closure's code (`lean_apply_*`, thunk forcing) as
-    whole steps.
+    (`tests/LeanObjectModelTests/ClosureGlobal.lean`). The calls that run
+    a closure's code (`lean_apply_*`, thunk forcing) as whole steps
+    compose these with the code's run (`ApplyGlobal.lean`, below).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
-    (`CallStep`) keeps `CallGlobal`, `GlobalInv` with the references
-    outside the call and the call's own, the ledger from before the call
-    followed by the skips the run recorded (`CallStepSkips`,
-    `TraceSkips`), each a `skippedInc` or `skippedDrop` at an untracked
-    raw count after its step, sticky-drop or frozen (`UntrackedSkips`), so a
-    legal run does (`LegalRun.callGlobal`), and a return leaves
-    `GlobalInv` with the result's reference (`CallPost.globalInv`), from
-    an entry premise on the ledger (`CallGlobal.entry`: no entry from an
-    object the call can read, each about one at a tracked count a
-    `stale` edge). A skip the call records names an object at a
-    sticky-drop or frozen count after the recording step (the only
-    counts it can then have), which no later drop frees
-    (`UntrackedSkips.not_freed`), and the call keeps it untracked.
-    `DecEach` (`DecEach.globalInv`, exactly its drops' skips,
-    `DecEachSkips`) and the owned `ThunkGetOwn` of a forced thunk
-    (`ThunkGetOwn.globalInv_forced`, exactly the increment's) as one
-    step each. The entry premise does not follow from the apply
-    theorems' sequential preconditions (`EntryOK`, `RCSoundMT`), which
-    state no ledger; it holds with an empty one. It is stronger than a
-    drop needs: a pending transfer on a tracked object the call reads is
-    rejected even when no drop of the call can exhaust it. `DecEach`'s
-    premise is likewise a sufficient condition over what the words
-    reach, not each drop's ledger condition on the heap it runs on.
-    Non-vacuity
+    (`CallStep`), under its own ledger condition at the state where it
+    runs (`StepLedgerOK`: a retain, by zero too, its object not being
+    deleted; a drop, `DropLedgerOK` on the heap it runs on; a write in
+    place or a free that changes anything but the count of an object at
+    count 1, its body or a header field such as the tag, or a byte of its
+    extent past `m_rc`, or removes it, `StaleOnly` and no entry from the
+    object; each clause matched on
+    the step's change of the heap, the bytes and the tokens, so a drop is
+    not taken for a retain), keeps
+    `CallGlobal`, `GlobalInv` with the references outside the call and
+    the call's own, the ledger from before the call followed by the skips
+    the run recorded (`CallStepSkips`, `TraceSkips`), each a
+    `skippedInc` or `skippedDrop` at an untracked raw count after its
+    step, sticky-drop or frozen (`UntrackedSkips`); so a legal run each
+    of whose steps meets its condition does (`LegalRun.callGlobal`,
+    `RunLedgerOK`), and a return leaves `GlobalInv` with the result's
+    reference (`CallPost.globalInv`). The run admits a pending transfer
+    on an object the call reads that no drop of the call can exhaust. A
+    skip the call records names an object at a sticky-drop or frozen
+    count after the recording step (the only counts it can then have),
+    which no later drop frees (`UntrackedSkips.not_freed`), and the call
+    keeps it untracked. For a run whose operations are not known, a
+    callee's, the premise `CallReads` (no entry from an object the call
+    reads, each about one at a tracked count a `stale` edge or about an
+    object the references outside the call and its entries keep
+    referenced) gives every step's condition and holds at the next state
+    (`CallGlobal.stepLedgerOK`, `CallReads.next`,
+    `LegalRun.callGlobal_reads`, `CallPost.globalInv_reads`). `DecEach`,
+    under each drop's condition at the view it runs on
+    (`DecEach.globalInv`, exactly its drops' skips, `DecEachSkips`) or
+    from the premise over what the words reach
+    (`DecEach.globalInv_reads`), and the owned `ThunkGetOwn` of a forced
+    thunk (`ThunkGetOwn.globalInv_forced`, exactly the increment's) as
+    one step each. Application and forcing (`ApplyGlobal.lean`): from
+    `GlobalInv` with the closure's and the arguments' references among
+    the threads', the earlier skips at untracked counts and `CallReads`
+    at entry, the sequential entry (`EntryOK`) giving the WF parts
+    (`CallGlobal.entry_of_wf`), every return of `Apply`
+    (`Apply.globalInv`) and of `lean_thunk_get_own`
+    (`ThunkGetOwn.globalInv`) leaves `GlobalInv` with the result's
+    reference, and of the forcing of a thunk the caller keeps
+    (`ThunkForce.globalInv`) with the outside references as they were
+    (the value's reference the thunk's, the value returned borrowed),
+    the thunk's reach in a drop's domain (`DropStorage`, a premise
+    beside `EntryOK`) and `ThunkForce` the forcing by one thread (a
+    shared thunk, whose forcing may mark the value or wait, is outside
+    it, as `ThunkForcePre`'s `Unshared` says), each with `CallReads` on the result and some skips appended at
+    untracked counts (which skips is stated of each code's run,
+    `CodeCall.globalInv`, not of the application), through every arm at
+    every depth (`ApplyAux.callGlobal`: `DecEach`, `fix_args`,
+    `ReleaseClosure`, `OverCall`'s and `OverReturn`'s arms, and each
+    code's run, `CodeCall.globalInv`, with the tokens the application
+    keeps over it among the roots); the sequential theorems stay as they
+    are. The global forms keep the sequential entry as a premise, and
+    with it its ledger-free `RCSoundMT` (the callees' sequential entries
+    come from it): an object whose physical edges exceed its count, two
+    `stale` edges into an object at count 1 say, satisfies `GlobalInv`
+    and `CallReads` but no `EntryOK`, so these theorems do not cover it;
+    that is a second restriction beside `CallReads`. `CallReads` does not
+    follow from the sequential preconditions (`EntryOK`, `RCSoundMT`),
+    which state no ledger; it holds with an empty one. It is sufficient,
+    not exact: an object kept
+    above a drop's reach only by an owning edge from an object the call
+    cannot read does not count as kept referenced, so a non-`stale`
+    entry about it is rejected (a run whose steps are known is covered
+    by `RunLedgerOK` directly). Non-vacuity
     (`tests/LeanObjectModelTests/CallGlobal.lean`): a call dropping a
     capture at a frozen count, from a ledger with an earlier skip of it,
-    every `TraceSkips` of the run exactly the drop's skip; `DecEach` and
+    every `TraceSkips` of the run exactly the drop's skip; a pending
+    transfer on an object the call holds that no drop of the call can
+    exhaust, admitted by every step's condition and by `CallReads` with
+    the object kept referenced, not with none; a `DecEach` whose first
+    drop changes the count the second drop's condition is evaluated at,
+    including one where that condition fails though the one at entry
+    holds; a retain of an object at count 1 with an entry from it,
+    admitted by every step's condition, and a retag of it or a write past
+    its count with the heap unchanged, rejected; a
+    drop that leaves the view as a retain would, not asked the retain's
+    condition; a two-step run whose skips are
+    its drops', in order; `DecEach` and
     `lean_thunk_get_own` at a frozen count, each with exactly its skip;
-    and the
-    release of a shared closure with a `stale` edge from itself to a
+    the release of a shared closure with a `stale` edge from itself to a
     frozen fixed argument (one `skippedInc` appended, the `stale` entry
-    kept, the closure alive).
+    kept, the closure alive); and the premises of `Apply.globalInv` and
+    `ThunkForce.globalInv` discharged together on actual returns (the
+    identity closure applied, the lazy thunk forced), and of
+    `ThunkForce.globalInv` and `ThunkGetOwn.globalInv` on a thunk whose
+    value is a heap object (a string a closure captures): forcing leaves
+    the string's reference the thunk's, and one more for the caller
+    fails there; `lean_thunk_get_own` adds the caller's.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1159,15 +1217,13 @@ and its exit are on main.
       visited) is not represented, and `OtherStep`'s rule on visible
       unshared objects, the call's thread's, holds only between whole
       markings (follow-up 4);
-    - for the global invariant: the calls that run a closure's code
-      (`lean_apply_*` and thunk forcing) as whole steps, composing
-      `ClosureGlobal.lean`'s steps with the code's own runs
-      (`CallGlobal.lean`), from an entry over `GlobalInv` with the
-      ledger premise. Using it with
-      `Rely` beyond `RelyRC.lean`'s read-only calls needs a `Footprint`
-      restricted to owning edges (today's follows physical slots, stale
-      edges included). That the runtime and the other threads preserve
-      it stays a trusted premise;
+    - for the global invariant: using the global forms of a call's run,
+      application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
+      with `Rely` beyond `RelyRC.lean`'s read-only calls needs a
+      `Footprint` restricted to owning edges (today's follows physical
+      slots, stale edges included). That the runtime and the other
+      threads preserve the ledger premise (`CallReads`) through a call
+      stays a trusted premise;
     - the link from the accounting to the runtime's steps beyond the
       RC primitives and the steps `RelySteps.lean` assumes (other
       threads' non-RC writes to objects they hold exclusively, and
