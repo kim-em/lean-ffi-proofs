@@ -82,7 +82,8 @@ references, nor a pending one of an object of `Q` the caller holds
 only references to what it can reach (a persistent object included); a marking marks
 nothing in `Q` (its quiescence); a slot write writes no object of `Q`
 and none the caller retains (`EnvStep.write`); the call's own steps consume only its
-references and change no single-threaded object of `Q`. That every
+references, change no single-threaded object of `Q`, and change or
+acquire only what the call reaches (`CallAccessible`). That every
 primitive records skipped increments only at untracked counts
 (`SkipsUntracked`) is not a rule but a theorem (`Prim.skipsUntracked`),
 derived from the exact skip ledgers `Prim` carries (`RelySkips.lean`):
@@ -96,7 +97,16 @@ retains (`Retained`: reached from the caller's references through owning
 edges), such as an `IO.Ref` shared with the caller whose contents the
 caller protects; a call that shares such an object with other threads is
 outside this. Every other slot write by another thread, to an object it
-reaches, is an `EnvStep.write`, whose global invariant is derived.
+reaches, by its kind's lifecycle (`SlotWrite`: a ref's slot, a thunk's
+claim and value) and publishing only shared objects into shared ones, is
+an `EnvStep.write`, whose global invariant is derived. Also excluded:
+runs with a pending task. Its null `m_value` is not represented (a
+task's slot is a mandatory edge, so a state of the global invariant has
+no pending task), and its completion (`resolve_core`), by a worker that
+reaches it through the scheduler's queue without a reference, is no
+step here; were it one, it would need, as a slot write does, the task
+outside `Q` and not retained by the caller, but would replace the access
+rule by the scheduler's.
 
 What stays assumed: `EnvStep.assumed`, other threads' writes that are
 not RC primitives to objects they hold exclusively (a constructor's
@@ -1433,15 +1443,28 @@ reference (`1 ≤ hf r`). -/
 abbrev Retained (hf : Nat → Nat) (g : GState) : Nat → Prop :=
   OwnedReach g.V.heap g.L (fun _ => True) fun r => 1 ≤ hf r
 
-/-- A write of an object's slots that is not an RC primitive and keeps
-its shape: a ref's `m_value` (`lean_st_ref_set`, `lean_st_ref_swap`,
-`lean_st_ref_take`, and `lean_st_ref_get`'s exchange of it with null and
-back, io.cpp:1500-1560), a thunk's `m_value` and `m_closure`
-(`lean_thunk_get_core`), a task's `m_value` (`resolve_core`). The kind,
-the size and the number of slots are kept, and the header with them (the
-write is `(o.1, b')`): only the words of the slots change. -/
-def SlotWrite (b b' : ObjBody) : Prop :=
-  ∃ k size fs fs', b = .sealed k size fs ∧ b' = .sealed k size fs' ∧ fs'.length = fs.length
+/-- The slot writes of shared objects that are not RC primitives, by
+the lifecycle each kind's slots follow in the runtime; the kind and size
+are kept, and the header with them (the write is `(o.1, b')`):
+- `ref`: a ref's `m_value` replaced by any word (`lean_st_ref_set`,
+  `lean_st_ref_swap`, `lean_st_ref_take`'s null, and `lean_st_ref_get`'s
+  exchange of it with null and back, io.cpp:1500-1603);
+- `thunkClaim`: an unforced thunk's `m_closure` taken (`m_closure`'s
+  exchange with null in `lean_thunk_get_core`), its `m_value` null;
+- `thunkValue`: the claimed thunk's `m_value` set, once, to its result.
+A null slot is the word 0, which `ObjBody.refs` skips for refs and
+thunks. Tasks have no slot write: a pending task's `m_value` is null,
+and a task's slot is a mandatory one (`ObjBody.refs` counts a 0 there as
+an edge to address 0), so under `GlobalInv` every task of the heap is
+completed, and its result is never rewritten; `resolve_core`, a pending
+task's completion, is no step of this model (`EnvStep`'s docstring).
+External objects have no slots. -/
+inductive SlotWrite : ObjBody → ObjBody → Prop
+  | ref {size v v' : Nat} : SlotWrite (.sealed .ref size [v]) (.sealed .ref size [v'])
+  | thunkClaim {size cl : Nat} : cl ≠ 0 →
+      SlotWrite (.sealed .thunk size [0, cl]) (.sealed .thunk size [0, 0])
+  | thunkValue {size r : Nat} : r ≠ 0 →
+      SlotWrite (.sealed .thunk size [0, 0]) (.sealed .thunk size [r, 0])
 
 
 /-- A marking's ledger is a `LedgerStep` adding corrections of marked
@@ -1478,21 +1501,35 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   threads'); an object it allocates, and each block or pending block it
   records, is apart from every object, pending block and block before
   it (`AllocView.Apart`), and it frees nothing (a free is a `Prim`). It
+  keeps the count of every object that stays (a count changes only by
+  an RC primitive), every allocation record (`blocks`), and every
+  pending block, unless it became an allocation record. It
   keeps the global invariant, the ledger and the deletion list (it is
   not an RC adjustment), and changes the threads' holdings by its own
   consumed and produced references. These are the steps of the
   interference premise this file does not derive; that the bytes it
   writes are those objects' own is not stated (the heap-level `Rely`
   reads no bytes);
-- a slot write (`SlotWrite`) by another thread to an object it may share,
-  not being deleted (an `IO.Ref`'s set, swap, take or get, a thunk's
-  forcing, a task's completion), its header kept, of an object outside
+- a slot write (`SlotWrite`, by each kind's lifecycle) by another thread
+  to an object it may share, not being deleted (an `IO.Ref`'s set, swap,
+  take or get, a thunk's forcing), its header kept, of an object outside
   `Q` that the caller does not retain (`Retained hf`: the caller's
-  retained objects keep their bodies). Each owning edge it removes is the
-  thread's produced reference (`p`), each it stores consumed (`c`, held);
-  the removed edges are not `stale` ones. The ledger and the deletion
+  retained objects keep their bodies). The transfers are per slot: every
+  reference the old slots held is the thread's produced reference (`p`),
+  every one the new slots hold is consumed (`c`, held), so a swap of a
+  slot's value for the same value consumes the writer's reference and
+  returns the slot's. No slot written is `stale`. A reference stored
+  into a shared object (count 0 or below) is to a shared one, marked
+  before (`lean_st_ref_swap` and `lean_st_ref_set` call `lean_mark_mt`
+  first, io.cpp:1576-1603, a `mark` step). The ledger and the deletion
   list are kept, and the global invariant follows (`EnvStep.inv`, by
   `GlobalCount.setBody`); its bytes are not stated.
+Not a step: the completion of a pending task (`resolve_core`), by the
+scheduler's worker, which reaches the task through its queue without a
+reference (`lean_task_spawn`'s `keep_alive = false`). A pending task's
+null `m_value` is not represented (`SlotWrite`), so a state of the
+global invariant has none, and runs with a pending task are outside
+this.
 None of them is asked anything of the state after it about `Q`: that
 they leave `Q` as `Rely` allows follows from the ownership discipline
 (`Discipline`) and the rules of `OtherStep`. -/
@@ -1509,14 +1546,17 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       (∀ x o, s.V.heap x = some o → ∃ o', s'.V.heap x = some o') →
       (∀ b ∈ s'.V.blocks, b ∉ s.V.blocks → s.V.Apart b.1 b.2) →
       (∀ b ∈ s'.V.pending, b ∉ s.V.pending → s.V.Apart b.1 b.2) →
+      (∀ x o o', s.V.heap x = some o → s'.V.heap x = some o' → o'.1.rc = o.1.rc) →
+      (∀ b ∈ s.V.blocks, b ∈ s'.V.blocks) →
+      (∀ b ∈ s.V.pending, b ∈ s'.V.pending ∨ b ∈ s'.V.blocks) →
       EnvStep A Q hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
       s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x → ¬ Retained hf s x →
       s'.V = { s.V with heap := s.V.heap.set x (o.1, b) } →
-      (∀ y, c y = b.refs.count y - o.2.refs.count y) →
-      (∀ y, p y = o.2.refs.count y - b.refs.count y) →
+      (∀ y, c y = b.refs.count y) → (∀ y, p y = o.2.refs.count y) →
       (∀ y, c y ≤ s.held y) → s'.held = (fun y => s.held y + p y - c y) →
-      (∀ y, s.L.count (.stale x y) ≤ b.refs.count y) → s'.L = s.L → s'.D = s.D →
+      (∀ y, s.L.count (.stale x y) = 0) → s'.L = s.L → s'.D = s.D →
+      (o.1.rc ≤ 0 → ∀ y, 0 < c y → ∃ oy, s.V.heap y = some oy ∧ oy.1.rc ≤ 0) →
       EnvStep A Q hf c p s s'
 
 theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h : EnvStep A Q hf c p s s')
@@ -1526,8 +1566,8 @@ theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h
   | mark hm h1 h3 _ =>
     have := hm.inv hinv
     unfold GState.Inv; rw [h1, h3]; exact this
-  | assumed _ _ _ _ hi _ _ _ _ _ _ => exact hi hinv
-  | @write _ _ _ _ x o b hx _ _ _ _ hV hc hp hle hheld hst hL hD =>
+  | assumed _ _ _ _ hi _ _ _ _ _ _ _ _ _ => exact hi hinv
+  | @write _ _ _ _ x o b hx _ _ _ _ hV hc hp hle hheld hst hL hD _ =>
     obtain ⟨hG, hblk⟩ := hinv
     unfold GState.Inv; rw [hV, hheld, hL, hD]
     refine ⟨hG.setBody hx b (fun y => ?_) (fun y hy hU => ?_) (fun src y => ?_), hblk⟩
@@ -1537,7 +1577,7 @@ theorem EnvStep.inv {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState} (h
       have := hU.1; have := hst y; have := hc y; have := hp y; have := hle y
       refine ⟨by omega, by omega, fun _ hx _ => .inl hx, fun _ => rfl⟩
     · by_cases hs : src = x
-      · subst hs; simp only [LeanHeap.set, ite_true, Option.map_some, Option.getD_some]; exact hst y
+      · subst hs; rw [hst y]; exact Nat.zero_le _
       · simp only [LeanHeap.set, hs, ite_false]; exact hG.stale_le src y
 
 theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
@@ -1545,24 +1585,24 @@ theorem EnvStep.held {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   cases h with
   | prim h => intro q; rw [h.2.1]
   | mark _ h1 _ _ => intro q; rw [h1]; rfl
-  | assumed _ _ h1 _ _ _ _ _ _ _ _ => intro q; rw [h1]
-  | write _ _ _ _ _ _ _ _ _ h1 _ _ _ => intro q; rw [h1]
+  | assumed _ _ h1 _ _ _ _ _ _ _ _ _ _ _ => intro q; rw [h1]
+  | write _ _ _ _ _ _ _ _ _ h1 _ _ _ _ => intro q; rw [h1]
 
 theorem EnvStep.consumed_le {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : ∀ q, c q ≤ s.held q := by
   cases h with
   | prim h => exact h.1.consumed_le
   | mark => intro q; exact Nat.zero_le _
-  | assumed _ _ _ h _ _ _ _ _ _ _ => exact h
-  | write _ _ _ _ _ _ _ _ h _ _ _ _ => exact h
+  | assumed _ _ _ h _ _ _ _ _ _ _ _ _ _ => exact h
+  | write _ _ _ _ _ _ _ _ h _ _ _ _ _ => exact h
 
 theorem EnvStep.deleting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') : s'.D = s.D := by
   cases h with
   | prim h => exact h.2.2.1
   | mark _ _ h _ => exact h
-  | assumed _ _ _ _ _ _ h _ _ _ _ => exact h
-  | write _ _ _ _ _ _ _ _ _ _ _ _ h => exact h
+  | assumed _ _ _ _ _ _ h _ _ _ _ _ _ _ => exact h
+  | write _ _ _ _ _ _ _ _ _ _ _ _ h _ => exact h
 
 /-- Another thread's step's ledger: a `LedgerStep` adding corrections
 of objects outside `Q` alone (a marking's, of what it marks), recording
@@ -1573,9 +1613,9 @@ theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   cases h with
   | prim h => exact ⟨fun _ => False, fun _ h => h.elim, h.1.ledger, h.1.skipsUntracked⟩
   | mark hm _ _ hQ => exact ⟨(· ∈ _), hQ, hm.ledger⟩
-  | assumed _ _ _ _ _ h _ _ _ _ _ =>
+  | assumed _ _ _ _ _ h _ _ _ _ _ _ _ _ =>
     rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .refl _ _, .refl _ _⟩
-  | write _ _ _ _ _ _ _ _ _ _ _ h _ =>
+  | write _ _ _ _ _ _ _ _ _ _ _ h _ _ =>
     rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .refl _ _, .refl _ _⟩
 
 /-! ## Calls among other threads -/
@@ -1595,6 +1635,14 @@ reaches the persistent objects, through the globals that hold them). -/
 abbrev Accessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
     s.mine r + hf r < s.g.held r ∨ ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0
+
+/-- What the call can reach: by owning edges (`OwnedReach`) from an
+address of which the call or its caller holds a reference
+(`0 < mine r + hf r`: the caller's borrowed arguments included), or from
+a persistent object. -/
+abbrev CallAccessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
+  OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
+    0 < s.mine r + hf r ∨ ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -1653,12 +1701,15 @@ invariant; its skipped increments are of untracked counts,
 `Prim.skipsUntracked`), which changes no single-threaded object of the
 caller's protected objects `Q` (a call that increments one, or updates
 one in place, is outside this; the sequential call rules,
-`CallRules.lean`, cover it), and consumes only the call's references,
-the call's references updated by what it consumed and produced. -/
-def OwnStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s' : RunState) : Prop :=
+`CallRules.lean`, cover it), consumes only the call's references, and
+changes or acquires only objects absent before it or the call reaches
+(`CallAccessible`, from the call's and the caller's references), the
+call's references updated by what it consumed and produced. -/
+def OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) : Prop :=
   EnvPrim A c p s.g s'.g ∧
     (∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x) ∧
-    (∀ q, c q ≤ s.mine q) ∧ s'.mine = fun q => s.mine q + p q - c q
+    (∀ q, c q ≤ s.mine q) ∧ (s'.mine = fun q => s.mine q + p q - c q) ∧
+    ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) → s.g.V.heap x = none ∨ CallAccessible hf s x
 
 /-- A step of another thread (`EnvStep`), with the ownership
 discipline's rules for it:
@@ -1917,10 +1968,10 @@ theorem Discipline.st_back {s s' : RunState} (hd : Discipline Q hf s)
 /-- **The call's own steps keep the discipline.** An `OwnStep` from a
 state of the discipline is a `Rely` step on the caller's protected
 objects, into a state of the discipline (so of the global invariant). -/
-theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q c p s s')
+theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨hp, hst, hcm, hm⟩ := h
+  obtain ⟨hp, hst, hcm, hm, -⟩ := h
   obtain ⟨fresh, hmv⟩ := hp.1.rcMove
   have hL := hp.1.ledger (R := fun _ => False)
   have hmove : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
@@ -2006,7 +2057,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     | mark hm' _ _ hQ =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hm'.heap_eq fun hM => hQ a hM hq
       exact ⟨hmk hu, fun a _ hq _ _ => hu a hq, fun a o o' _ ho ho' => hm'.body ho ho'⟩
-    | assumed _ hx _ _ _ _ _ _ _ _ _ =>
+    | assumed _ hx _ _ _ _ _ _ _ _ _ _ _ _ =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => by
         refine Classical.byContradiction fun hne => ?_
         rcases hx a hne with h0 | ⟨⟨o, ho, hrc⟩, -⟩
@@ -2020,7 +2071,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       rcases hch a (.inl e) with h0 | hacc
       · rw [ho] at h0; cases h0
       · exact absurd hr (hx'.not_retained hacc)
-    | @write _ _ _ _ x _ _ _ _ _ hQx hRx hV _ _ _ _ _ _ _ =>
+    | @write _ _ _ _ x _ _ _ _ _ hQx hRx hV _ _ _ _ _ _ _ _ =>
       have hu : ∀ a, a ≠ x → s'.g.V.heap a = s.g.V.heap a := fun a hne => by
         rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
       have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hu a fun e => hQx (e ▸ hq)
@@ -2105,7 +2156,7 @@ which includes the global invariant):
   count moving only as `RelyCount` allows), derived from the steps'
   rules and the discipline, not asked of each step. -/
 theorem GRun.call {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s) :
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s) :
     Discipline Q hf s' ∧ s'.g.Inv ∧ (∀ q, s'.mine q + hf q ≤ s'.g.held q) ∧
       (∀ q, s'.mine q + c q = s.mine q + p q) ∧ Rely Q hf s.g.V.heap s'.g.V.heap := by
   induction h with
@@ -2114,7 +2165,7 @@ theorem GRun.call {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s
   | @own c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
     obtain ⟨h1, h2, h3, h4, h5⟩ := ih hd₁
-    obtain ⟨-, -, hcm, hm⟩ := hs
+    obtain ⟨-, -, hcm, hm, -⟩ := hs
     refine ⟨h1, h2, h3, fun q => ?_, hr.trans h5⟩
     have := h4 q; have := hcm q; rw [hm] at *; simp only at *; omega
   | @env c p c' p' s s₁ s₂ hs _ ih =>
@@ -2132,7 +2183,7 @@ object multi-threaded at the start with the caller's references counted
 stays multi-threaded, not exclusive, with at least those references. -/
 theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     {α : Type} [LeanRepr α] [LeanRepr.Local α] {x : α} {w : Nat} {rd : ByteReader}
-    (h : GRun (OwnStep A Q) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
     (hQ : ∀ a, Footprint s.g.V.heap w a → Q a)
     (hx : LeanRepr.boxed s.g.V.heap x w) (hpub : SafelyPublished A s'.g.V.heap w rd) :
     ValueAt A rd w x ∧ LeanRepr.boxed s'.g.V.heap x w ∧
@@ -2149,16 +2200,19 @@ theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {
 
 /-- The call's own primitive, in its domain from a state of the global
 invariant, is an `OwnStep` to the state with the ledger the primitive's
-step lemma gives, when it consumes only the call's references and
-changes no single-threaded object of `Q`. -/
-theorem Prim.ownStep {Q : Nat → Prop} {c p : Nat → Nat} {s : RunState} {V' : AllocView}
+step lemma gives, when it consumes only the call's references, changes
+no single-threaded object of `Q`, and changes or acquires only what the
+call reaches (`CallAccessible`). -/
+theorem Prim.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s : RunState} {V' : AllocView}
     {rd' : ByteReader} {L₀ : List InFlight} (h : Prim A c p s.g V' rd' L₀) (hinv : s.g.Inv)
     (hc : ∀ q, c q ≤ s.mine q)
-    (hst : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s.g.V.heap x) :
-    ∃ L', OwnStep A Q c p s
+    (hst : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s.g.V.heap x)
+    (hacc : ∀ x, (V'.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
+      s.g.V.heap x = none ∨ CallAccessible hf s x) :
+    ∃ L', OwnStep A Q hf c p s
       ⟨⟨V', rd', fun q => s.g.held q + p q - c q, L', s.g.D⟩, fun q => s.mine q + p q - c q⟩ := by
   obtain ⟨L', hp⟩ := h.envPrim hinv
-  exact ⟨L', hp, hst, hc, rfl⟩
+  exact ⟨L', hp, hst, hc, rfl, hacc⟩
 
 /-- A single-primitive call among other threads (the drop, a copy, an
 increment, a free, `ensure_exclusive`): other threads' steps, the call's
@@ -2166,9 +2220,9 @@ primitive in its domain, then other threads' steps again. The facts of
 `GRun.call` hold, with the call's references at the end its references
 at entry less what the primitive consumed plus what it produced. -/
 theorem GRun.once {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ s₂ s₃ : RunState}
-    (hpre : GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
-    (hown : OwnStep A Q c p s₁ s₂)
-    (hpost : GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃)
+    (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
+    (hown : OwnStep A Q hf c p s₁ s₂)
+    (hpost : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃)
     (hd : Discipline Q hf s₀) :
     Discipline Q hf s₃ ∧ s₃.g.Inv ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
       (∀ q, s₃.mine q + c q = s₀.mine q + p q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
@@ -2178,24 +2232,26 @@ theorem GRun.once {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ s₂ s₃
 
 /-- A single-primitive call, built from its primitive: other threads'
 steps from entry to the primitive, the primitive in its domain there,
-consuming only the call's references and changing no single-threaded
-object of `Q`, and
+consuming only the call's references, changing no single-threaded
+object of `Q` and changing or acquiring only what the call reaches, and
 other threads' steps after it. For the ledger the primitive's step lemma
 gives (`Prim.envPrim`), the facts of `GRun.call` hold at every later
 state. -/
 theorem GRun.primCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ : RunState} {V' : AllocView}
     {rd' : ByteReader} {L₀ : List InFlight}
-    (hpre : GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
+    (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
     (hprim : Prim A c p s₁.g V' rd' L₀) (hc : ∀ q, c q ≤ s₁.mine q)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
+    (hacc : ∀ x, (V'.heap x ≠ s₁.g.V.heap x ∨ 0 < p x) →
+      s₁.g.V.heap x = none ∨ CallAccessible hf s₁ x)
     (hd : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
         ⟨⟨V', rd', fun q => s₁.g.held q + p q - c q, L', s₁.g.D⟩, fun q => s₁.mine q + p q - c q⟩
-      ∀ s₃, GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
+      ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ s₃.g.Inv ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + c q = s₀.mine q + p q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
   have hinv₁ := (hpre.call hd).2.1
-  obtain ⟨L', hown⟩ := hprim.ownStep (Q := Q) hinv₁ hc hst
+  obtain ⟨L', hown⟩ := hprim.ownStep (Q := Q) hinv₁ hc hst hacc
   exact ⟨L', fun s₃ hpost => GRun.once hpre hown hpost hd⟩
 
 /-- The drop (`lean_dec_ref`, its deletion included) as a call among
@@ -2204,14 +2260,15 @@ other threads: the call's reference to `a` consumed, with the ledger
 changes no single-threaded object of `Q`. -/
 theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : RunState} {a : Nat}
     {V' : AllocView} {rd' : ByteReader}
-    (hpre : GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
+    (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
     (hdom : DropPreGlobal A s₁.g.held own s₁.g.L s₁.g.D a s₁.g.V s₁.g.rd)
     (hd : DecRef a s₁.g.V s₁.g.rd (.ok (V', rd'))) (ha : 1 ≤ s₁.mine a)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
+    (hacc : ∀ x, V'.heap x ≠ s₁.g.V.heap x → s₁.g.V.heap x = none ∨ CallAccessible hf s₁ x)
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState := ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, L', s₁.g.D⟩,
         fun q => s₁.mine q + 0 - single a q⟩
-      ∀ s₃, GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
+      ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single a q = s₀.mine q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
   have hc : ∀ q, single a q ≤ s₁.mine q := fun q => by
@@ -2219,10 +2276,11 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
     · subst e; simpa using ha
     · simp [single_ne e]
   obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hd
-  have hown : OwnStep A Q (single a) (fun _ => 0) s₁
+  have hown : OwnStep A Q hf (single a) (fun _ => 0) s₁
       ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, s₁.g.L ++ L₂, s₁.g.D⟩,
         fun q => s₁.mine q + 0 - single a q⟩ :=
-    ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG⟩, hst, hc, rfl⟩
+    ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG⟩, hst, hc, rfl,
+      fun x hx => hacc x (hx.resolve_right (Nat.lt_irrefl 0))⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, fun q => k.2.2.2.1 q, k.2.2.2.2⟩⟩
 
@@ -2234,16 +2292,18 @@ ledger `CopySarrayPreGlobal.copy` gives (its skips are of drops), when
 the copy changes no single-threaded object of `Q`. -/
 theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : RunState}
     {E : RuntimeEnv A} {a cap r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (hpre : GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
+    (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
     (hdom : CopySarrayPreGlobal A s₁.g.held own s₁.g.L s₁.g.D a cap s₁.g.V s₁.g.rd)
     (hext : ∀ c o, s₁.g.V.heap c = some o → 8 ≤ o.extent)
     (hcopy : CopySarray E a cap s₁.g.V s₁.g.rd (.ok (r, V', rd'))) (ha : 1 ≤ s₁.mine a)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
+    (hacc : ∀ x, (V'.heap x ≠ s₁.g.V.heap x ∨ 0 < single r x) →
+      s₁.g.V.heap x = none ∨ CallAccessible hf s₁ x)
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
         ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, L', s₁.g.D⟩,
           fun q => s₁.mine q + single r q - single a q⟩
-      ∀ s₃, GRun (OwnStep A Q) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
+      ∀ s₃, GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₂ s₃ →
       Discipline Q hf s₃ ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single a q = s₀.mine q + single r q) ∧
         Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
@@ -2252,10 +2312,10 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
     · subst e; simpa using ha
     · simp [single_ne e]
   obtain ⟨-, -, -, -, -, -, L₂, hS, hL₂, hG, -⟩ := hdom.copy_skips hext hcopy
-  have hown : OwnStep A Q (single a) (single r) s₁
+  have hown : OwnStep A Q hf (single a) (single r) s₁
       ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, s₁.g.L ++ L₂, s₁.g.D⟩,
         fun q => s₁.mine q + single r q - single a q⟩ :=
-    ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG⟩, hst, hc, rfl⟩
+    ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG⟩, hst, hc, rfl, hacc⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2⟩⟩
 

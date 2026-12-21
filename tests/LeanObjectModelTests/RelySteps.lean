@@ -43,7 +43,10 @@ store rule (`Persistent`); another thread's `lean_mark_mt` with a
 sticky reset, its ledger's correction, and the discipline's clause on
 corrections of `Q` (`Reset`); another thread's `lean_st_ref_set` on a
 persistent global ref unrelated to the protected box, an
-`EnvStep.write` and a `Rely` step (`RefSet`).
+`EnvStep.write` and a `Rely` step, its publication premise, and a
+same-pointer swap's per-slot transfers (`RefSet`); the slot lifecycles,
+and a pending task outside the invariant; and the call's own steps
+reaching only what it holds (`OwnReach`).
 -/
 
 namespace LeanObjectModelTests.RelySteps
@@ -364,10 +367,10 @@ theorem incApart : IncCountApart V₁ 0x40 := fun _ _ _ => apart₁
 records no skipped increment, and changes no single-threaded object of
 `Q` (the box is multi-threaded). -/
 theorem ownStep (rd : ByteReader) :
-    OwnStep A Q (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd) (s₂ rd) := by
+    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd) (s₂ rd) := by
   have hL : (s₁ rd).g.L ++ List.replicate (incSkipped (box (-2)).1.rc 1) (.skippedInc 0x40) = [] :=
     show ([] : List InFlight) ++ _ = [] by decide
-  refine ⟨⟨?_, rfl, rfl, ?_⟩, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl⟩
+  refine ⟨⟨?_, rfl, rfl, ?_⟩, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl, fun x hx => ?_⟩
   · have hp := Prim.incRefN (s := (s₁ rd).g) (fun h => by cases h) rfl
       (by simp [RcRange, box, Layout.intMin, Layout.intMax]) (countWord rd) incApart (by decide) (inc rd)
     rw [hL] at hp
@@ -376,10 +379,26 @@ theorem ownStep (rd : ByteReader) :
     rw [s₂_held]
     exact ⟨globalCount_of_check (l := [(0x40, box (-3))]) (by decide), fun _ h => by cases h⟩
   · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
+  · -- it changes and acquires only the box, which the call holds
+    have hx' : x = 0x40 := by
+      rcases hx with hx | hx
+      · by_cases h₁ : (H₁ x).isSome
+        · exact H₁_only x h₁
+        · have h₂ : (H₂ x).isSome := by
+            cases e : H₂ x with
+            | none =>
+              exact absurd (show H₂ x = H₁ x by rw [e]; cases e' : H₁ x <;> simp_all) hx
+            | some _ => rfl
+          exact H₂_only x h₂
+      · by_cases e : x = 0x40
+        · exact e
+        · simp [e] at hx
+    subst hx'
+    exact .inr (.root (.inl (show 0 < mine 0x40 + caller 0x40 by decide)))
 
 /-- The run: the other thread's drop, the call's increment, the return. -/
 theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
-    GRun (OwnStep A Q) (OtherStep A Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
+    GRun (OwnStep A Q caller) (OtherStep A Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
       (fun q => (fun q => if q = 0x40 then 1 else 0) q + (fun _ => 0) q) (s₀ rd) (s₂ rd) :=
   .env (envStep hV) (.own (ownStep rd) (.done _))
 
@@ -916,9 +935,9 @@ def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]�
 def s : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], []⟩, fun _ => 0⟩
 
 /-- The references the write stores (`v`) and releases (none). -/
-def c : Nat → Nat := fun y => g₁.2.refs.count y - g₀.2.refs.count y
+def c : Nat → Nat := fun y => g₁.2.refs.count y
 
-def p : Nat → Nat := fun y => g₀.2.refs.count y - g₁.2.refs.count y
+def p : Nat → Nat := fun y => g₀.2.refs.count y
 
 def s' : RunState :=
   ⟨⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, fun _ => none,
@@ -927,10 +946,12 @@ def s' : RunState :=
 theorem c_eq (y : Nat) : c y = if y = 0x80 then 1 else 0 := by
   by_cases h : y = 0x80
   · subst h; decide
-  · simp [c, g₀, g₁, ObjBody.refs, IsScalar, h, Ne.symm h]
+  · simp only [h, ↓reduceIte]
+    show List.count y [0x80] = 0
+    simp [Ne.symm h]
 
 theorem p_eq (y : Nat) : p y = 0 := by
-  simp [p, g₀, ObjBody.refs, ObjBody.fields, IsScalar]
+  simp [p, g₀, ObjBody.refs, IsScalar]
 
 theorem hf_eq (y : Nat) : hf y = if y = 0x40 then 1 else 0 := by
   by_cases h : y = 0x40
@@ -976,13 +997,19 @@ theorem discipline : Discipline Q hf s where
 
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
-  refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv ⟨.ref, 16, [1], [0x80], rfl, rfl, rfl⟩
+  refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
       (fun h => by cases h) (by decide) (fun h => absurd (retained_only h) (by decide)) rfl
-      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => by simp [s]) rfl rfl,
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl
+      (fun _ y hy => ?_),
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
+  · -- the stored `v` is multi-threaded already
+    rw [c_eq] at hy
+    by_cases e : y = 0x80
+    · subst e; exact ⟨box (-1), rfl, by decide⟩
+    · simp [e] at hy
   · show c q + 0 + hf q ≤ heldOf hl q
     rw [c_eq, hf_eq, held_eq]; split <;> split <;> omega
   · subst hq
@@ -1012,7 +1039,133 @@ theorem step : OtherStep A Q hf c p s s' := by
 /-- The relaxed frame condition holds on the box across the write. -/
 example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
 
+/-- Publication: had `v` been single-threaded (count 1), unmarked, its
+store into the shared `g` would break the write's premise
+(`lean_st_ref_set` marks it first). -/
+example : ¬ (g₀.1.rc ≤ 0 → ∀ y, 0 < c y → ∃ oy,
+    LeanHeap.ofList [(0x40, box (-1)), (0x80, box 1), (0x100, g₀)] y = some oy ∧ oy.1.rc ≤ 0) :=
+  fun h => by
+    obtain ⟨oy, hy, hr⟩ := h (by decide) 0x80 (by rw [c_eq]; decide)
+    cases hy; exact absurd hr (by decide)
+
+/-! A same-pointer swap: `g` already holds `v`, and the writer, holding a
+second reference to `v`, swaps `v` in. The transfers are per slot: the
+writer's reference is consumed and the slot's returned (`c = p`, one
+each), the holdings unchanged; the invariant follows. -/
+
+def gv : Obj := (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x80])
+
+def lw : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-2)), (0x100, gv)]
+
+def sw : GState := ⟨⟨.ofList lw, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩, fun _ => none,
+  heldOf hl, [], []⟩
+
+def cw : Nat → Nat := fun y => gv.2.refs.count y
+
+def sw' : GState :=
+  ⟨{ sw.V with heap := sw.V.heap.set 0x100 (gv.1, gv.2) }, fun _ => none,
+    fun y => heldOf hl y + cw y - cw y, [], []⟩
+
+theorem cw_eq (y : Nat) : cw y = if y = 0x80 then 1 else 0 := by
+  by_cases h : y = 0x80
+  · subst h; decide
+  · simp only [h, ↓reduceIte]
+    show List.count y [0x80] = 0
+    simp [Ne.symm h]
+
+theorem retained_only_w {x : Nat} (h : Retained hf sw x) : x = 0x40 := by
+  induction h with
+  | @root r hr =>
+    rw [hf_eq] at hr
+    by_cases e : r = 0x40
+    · exact e
+    · simp [e] at hr
+  | edge _ ho hlt _ ih =>
+    subst ih; cases ho
+    simp [box, ObjBody.refs, ObjBody.fields] at hlt
+
+theorem swap : EnvStep A Q hf cw cw sw sw' :=
+  .write (x := 0x100) (o := gv) (b := gv.2) rfl .ref (fun h => by cases h) (by decide)
+    (fun h => absurd (retained_only_w h) (by decide)) rfl (fun _ => rfl) (fun _ => rfl)
+    (fun y => by
+      show cw y ≤ heldOf hl y
+      rw [cw_eq, held_eq]; split <;> omega)
+    rfl (fun _ => rfl) rfl rfl (fun _ y hy => by
+      rw [cw_eq] at hy
+      by_cases e : y = 0x80
+      · subst e; exact ⟨box (-2), rfl, by decide⟩
+      · simp [e] at hy)
+
+example : sw'.Inv ∧ sw'.held = sw.held ∧ cw 0x80 = 1 :=
+  ⟨swap.inv ⟨globalCount_of_check (l := lw) (hl := hl) (by decide), fun _ h => by cases h⟩,
+    funext fun y => Nat.add_sub_cancel (n := heldOf hl y) (m := cw y), by decide⟩
+
 end RefSet
+
+/-! ## Slot lifecycles and pending tasks
+
+A ref's slot may be replaced by anything; a thunk's closure is claimed
+once and its value set once; a task's result is never rewritten. A
+pending task (its `m_value` null) is not a state of the global
+invariant: the task's slot is a mandatory edge, to address 0. -/
+
+example : SlotWrite (.sealed .ref 16 [1]) (.sealed .ref 16 [0x80]) := .ref
+
+example : SlotWrite (.sealed .thunk 24 [0, 0x80]) (.sealed .thunk 24 [0, 0]) := .thunkClaim (by decide)
+
+example : SlotWrite (.sealed .thunk 24 [0, 0]) (.sealed .thunk 24 [0x80, 0]) := .thunkValue (by decide)
+
+example : ¬ SlotWrite (.sealed .task 24 [1]) (.sealed .task 24 [3]) := fun h => by cases h
+
+example : ¬ SlotWrite (.sealed .thunk 24 [1, 0]) (.sealed .thunk 24 [3, 0]) := fun h => by cases h
+
+example : ¬ SlotWrite (.sealed .thunk 24 [0, 0x80]) (.sealed .thunk 24 [0x90, 0]) := fun h => by
+  cases h
+
+example : ¬ GlobalCount (.ofList [(0x100, (⟨1, 24, 0, Layout.tagTask⟩, .sealed .task 24 [0]))])
+    (heldOf [(0x100, 1)]) [] [] := fun h =>
+  absurd ((h.unref (a := 0) (.inr rfl)).2.2 0x100 _ rfl) (by decide)
+
+/-! ## The call's own steps reach only what it holds
+
+The caller holds the box; another thread alone holds a single-threaded
+leaf at `0x80`, which nothing references. No `OwnStep` acquires the
+leaf (an increment of it, `p = single 0x80`): the call does not reach
+it. -/
+
+namespace OwnReach
+
+def leafSt : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
+
+def l : List (Nat × Obj) := [(0x40, box (-1)), (0x80, leafSt)]
+
+def s : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x40, 16), (0x80, 8)]⟩, fun _ => none, heldOf [(0x40, 1), (0x80, 1)], [], []⟩,
+    fun _ => 0⟩
+
+theorem reach_only {x : Nat} (h : CallAccessible (heldOf [(0x40, 1)]) s x) : x = 0x40 := by
+  induction h with
+  | @root r hr =>
+    rcases hr with hr | ⟨o, ho, h0⟩
+    · by_cases e : r = 0x40
+      · exact e
+      · simp [s, heldOf, List.lookup, beq_false_of_ne e] at hr
+    · by_cases e1 : r = 0x40
+      · exact e1
+      · by_cases e2 : r = 0x80
+        · subst e2; cases ho; exact absurd h0 (by decide)
+        · simp [s, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at ho
+  | edge _ ho hlt _ ih =>
+    subst ih; cases ho
+    simp [box, ObjBody.refs, ObjBody.fields] at hlt
+
+example {c : Nat → Nat} {s' : RunState} :
+    ¬ OwnStep A (· = 0x40) (heldOf [(0x40, 1)]) c (single 0x80) s s' := fun h => by
+  rcases h.2.2.2.2 0x80 (.inr (by decide)) with h0 | ha
+  · cases h0
+  · exact absurd (reach_only ha) (by decide)
+
+end OwnReach
 
 /-! ## Skipped increments are of untracked counts (`Prim.skipsUntracked`) -/
 
