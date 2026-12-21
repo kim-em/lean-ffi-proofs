@@ -58,14 +58,10 @@ def idClosure : LeanHeap :=
   LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []))]
 
 /-- The identity code accepts every argument: it hands it back, which
-obeys the rules with no operation (`CallPost.returnArg`), given entry
-states for every argument in the domain (decision 46 c). -/
-theorem idSpec_accepts1 {α : Type} [LeanRepr α] {Cap : LeanHeap → Prop}
-    (hent : ∀ x : α, LeanRepr.Dom x → ∃ (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
-      LeanRepr.boxed V.heap x aw ∧ (∀ w ∈ [] ++ [aw], w < addrSpace) ∧ Cap V.heap ∧
-      EntryOK F idSpec.globals ([] ++ [aw]) V rd) :
+obeys the rules with no operation (`CallPost.returnArg`). -/
+theorem idSpec_accepts1 {α : Type} [LeanRepr α] {Cap : LeanHeap → Prop} :
     idSpec.Accepts1 (α := α) [] Cap := by
-  refine ⟨by simp, ?_, hent⟩
+  refine ⟨by simp, ?_⟩
   intro _ aw V rd _ _ _ hw _ _
   have hx : aw < addrSpace := hw aw (by simp)
   refine ⟨trivial, fun out hpost => ?_, ⟨.ok (aw, V, rd), ⟨[], none⟩, ⟨rfl, rfl, rfl⟩,
@@ -76,94 +72,12 @@ theorem idSpec_accepts1 {α : Type} [LeanRepr α] {Cap : LeanHeap → Prop}
     subst h1 h2 h3
     exact ⟨_, CallPost.returnArg (l := []) (by simp) hx⟩
 
-/-- `lean_box(0)` is a 64-bit word. -/
-theorem box0_lt : box 0 < addrSpace := by unfold box addrSpace; decide
-
-/-- Entry states for `()` (or an erased argument) after no fixed
-arguments: `lean_box(0)` in the empty view. -/
-theorem unit_entry {Cap : LeanHeap → Prop} (hcap : Cap (AllocView.ofHeap .empty).heap) :
-    ∃ (V : AllocView) (rd : ByteReader) (F : CallFrame), (∀ w ∈ [] ++ [box 0], w < addrSpace) ∧
-      Cap V.heap ∧ EntryOK F (fun _ => False) ([] ++ [box 0]) V rd :=
-  ⟨_, _, _, fun w hw => by simp only [List.nil_append, List.mem_singleton] at hw; subst hw; exact box0_lt,
-    hcap, entry_empty⟩
-
-/-- Entry states for a `Nat` argument after tagged scalars `pre`, for
-every `Nat` in the domain: a small one boxed in the empty view, a big one
-a fresh big number object at 0x40 whose one reference is the
-argument's. -/
-theorem nat_entry {pre : List Nat} (hpre : ∀ w ∈ pre, IsScalar w ∧ w < addrSpace) {n : Nat}
-    (hn : LeanRepr.Dom n) : ∃ (aw : Nat) (V : AllocView) (rd : ByteReader), LeanRepr.boxed V.heap n aw ∧
-      (∀ w ∈ pre ++ [aw], w < addrSpace) ∧
-      EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) (pre ++ [aw]) V rd := by
-  have hrefs : ∀ aw, argRefs (pre ++ [aw]) = resultRefs aw :=
-    argRefs_scalars_append (fun w hw => (hpre w hw).1)
-  have hwords : ∀ aw, aw < addrSpace → ∀ w ∈ pre ++ [aw], w < addrSpace := fun aw ha w hw => by
-    rcases List.mem_append.mp hw with hw | hw
-    · exact (hpre w hw).2
-    · simp only [List.mem_singleton] at hw; subst hw; exact ha
-  have hargs : ∀ aw (V : AllocView), (¬ IsScalar aw → V.heap.Live aw) →
-      ∀ a ∈ pre ++ [aw], ¬ IsScalar a → V.heap.Live a := fun aw V h a ha hns => by
-    rcases List.mem_append.mp ha with ha | ha
-    · exact absurd (hpre a ha).1 hns
-    · simp only [List.mem_singleton] at ha; subst ha; exact h hns
-  by_cases hs : SmallNat n
-  · refine ⟨box n, .ofHeap .empty, fun _ => none, (IsNat.small hs).mpr rfl, hwords _ ?_, ?_⟩
-    · rw [box_smallNat hs]; simp only [SmallNat, Layout.maxSmallNat] at hs; unfold addrSpace; omega
-    · exact entryOK_of (AllocView.wf_empty _) ⟨[], ⟨List.nodup_nil, fun _ h => by
-          simp [AllocView.ofHeap, LeanHeap.empty] at h⟩,
-          fun _ _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h⟩
-        (hargs _ _ fun hns => absurd (box_isScalar n) hns) (fun _ h => by simp at h) (fun _ h => h.elim)
-        (fun _ h => nomatch h) (fun _ _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h)
-  · obtain ⟨-, H, rd₀, w, -, hw⟩ := hn
-    have hb := IsNat.bytes_le hw hs
-    have hl : (bigNatBytes n).length ≤ Layout.bigMaxBytes + 1 := by
-      simp only [bigNatBytes_length]; simp only [Layout.bigMaxBytes] at hb ⊢; omega
-    let o := bigObj 1 (bigNatBytes n).length (bigNatBytes n)
-    have hext : o.extent ≤ 2 ^ 62 := by
-      simp only [Layout.bigMaxBytes] at hl hb
-      simp [o, Obj.extent, bigObj, bigHdr, ObjHdr.elemSize, Layout.linearMarkMask,
-        Layout.sarrayDataOff]
-      omega
-    have hf : (AllocView.ofHeap .empty).FreshBlock .anyRoom o.extent 0x40 :=
-      ⟨by simp [o, Obj.extent, bigObj, Layout.sarrayDataOff] <;> omega, trivial,
-        ⟨by decide, by decide, by unfold addrSpace; omega⟩,
-        fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap],
-        by simp [AllocView.ofHeap]⟩
-    have hnw := NewObj.of_write (rd := fun _ => none) ((bigObj_wf _ _).mpr (Nat.le_refl _)) trivial
-      (bigObj_encode_length _) hf
-    obtain ⟨hV, hho, hptr⟩ := hnw.wf (by simp [bigObj, ObjBody.refs, ObjBody.fields])
-      (AllocView.wf_empty _)
-    have hheap : ∀ c o', ((AllocView.ofHeap .empty).addObj 0x40 o).heap c = some o' →
-        c = 0x40 ∧ o' = o := fun c o' h => by
-      simp only [AllocView.addObj, AllocView.ofHeap, LeanHeap.set, LeanHeap.empty] at h
-      split at h
-      · exact ⟨‹_›, (Option.some.inj h).symm⟩
-      · cases h
-    refine ⟨0x40, _, writeBytes (fun _ => none) 0x40 o.encode, (IsNat.big hs).mpr (IsBigNum.ofHeap hptr hho (by decide) hl),
-      hwords _ (by unfold addrSpace; decide), ?_⟩
-    refine entryOK_of hV ⟨[0x40], ⟨by simp, fun a ha => ?_⟩, fun a o' k ha hk => ?_⟩
-      (hargs _ _ fun _ => by unfold LeanHeap.Live; rw [hho]; rfl) (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
-      (fun c _ o' ho' _ => ?_)
-    · obtain ⟨o', ha⟩ := Option.isSome_iff_exists.mp ha
-      simp [(hheap a o' ha).1]
-    · obtain ⟨rfl, rfl⟩ := hheap a o' ha
-      rw [hrefs]
-      simp only [o, bigObj, bigHdr, rcKind_st (show (0 : Int) < 1 by decide)] at hk
-      cases hk
-      simp only [edgesFrom, List.map_cons, List.map_nil, ha]
-      simp [o, bigObj, ObjBody.refs, ObjBody.fields, resultRefs]
-      split <;> omega
-    · obtain ⟨rfl, rfl⟩ := hheap c o' ho'
-      exact ⟨by simp [AllocBacked, AllocView.addObj, o, bigObj], by unfold Packable; decide⟩
-
 /-- `IsFun` is satisfiable: the closure represents `id : Nat → Nat`,
 with a spec that accepts every argument and returns, and no captures
 (the capture invariant `True`). -/
 example : IsFun idSpecs idClosure 0x40 (id : Nat → Nat) := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl, rfl,
-    by simp, fun _ _ _ h => h, trivial, idSpec_accepts1 fun _ hx => ?_, ?_⟩
-  · obtain ⟨aw, V, rd, hb, hw, he⟩ := nat_entry (pre := []) (by simp) hx
-    exact ⟨aw, V, rd, _, hb, hw, trivial, he⟩
+    by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, CodeSpec.inhabited1_nil _ _, ?_⟩
   intro x aw V rd r V' rd' _ hx _ hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -219,8 +133,8 @@ returns. -/
 theorem snd_isFun2 :
     @IsFun2 (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs sndClosure 0x40 snd' := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, rfl, rfl, rfl,
-    by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ => ?_,
-      fun _ _ _ hy => ?_⟩, ?_⟩
+    by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ => ?_⟩,
+    @CodeSpec.inhabited2_nil (PLift True) Nat (LeanRepr.erased _) _ _ _, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
     have hax : aw = box 0 := hax
     subst hax
@@ -234,10 +148,6 @@ theorem snd_isFun2 :
       simp only [List.nil_append, List.cons.injEq, true_and, and_true] at h1
       subst h1 h2 h3
       exact ⟨_, e ▸ CallPost.returnArg hl hx⟩
-  · -- entry states: the erased argument's `lean_box(0)`, then any `Nat`'s
-    obtain ⟨bw, V, rd, hb, hw, he⟩ :=
-      nat_entry (pre := [box 0]) (by simp [box_isScalar, box0_lt]) hy
-    exact ⟨box 0, bw, V, rd, _, rfl, hb, hw, trivial, he⟩
   intro x y aw bw V rd r V' rd' _ _ _ hby _ hpost
   obtain ⟨h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -435,8 +345,8 @@ the case #60's stopgap was for): the closure represents
 free, and runs out of memory only where none is. -/
 example : IsFun emptyStrSpecs emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, rfl, rfl,
-    rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ aw V rd _ _ hax _ _ _ => ?_,
-      fun _ _ => let ⟨V, rd, F, hw, hc, he⟩ := unit_entry (Cap := fun _ => True) trivial; ⟨_, V, rd, F, rfl, hw, hc, he⟩⟩, ?_⟩
+    rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ aw V rd _ _ hax _ _ _ => ?_⟩,
+    CodeSpec.inhabited1_nil _ _, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     refine ⟨trivial, fun out hpost => ?_, ?_⟩
@@ -492,6 +402,20 @@ theorem entry_const : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [0x40, box 0
       · exact absurd (box_isScalar 0) hs)
     (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h) (strView_storage 1 _)
 
+/-- The capture leaves the code entry states (decision 46 c): the
+string, with the shape it has in `constHeap`, and `lean_box(0)`. -/
+theorem const_inhabited : constSpec.Inhabited1 (α := Unit) [0x40] constHeap := fun _ _ _ =>
+  ⟨box 0, strView 1, _, _, rfl, fun w hw => by
+      simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl
+      · unfold addrSpace; decide
+      · unfold box addrSpace; decide,
+    fun a ⟨c, hc, ha⟩ => by
+      simp only [List.mem_singleton] at hc; subst hc
+      have := Footprint.eq_of_leaf (o := strObj 1) rfl (by simp [strObj, ObjBody.refs, ObjBody.fields]) ha
+      subst this; rfl,
+    entry_const⟩
+
 /-- The capture invariant: the capture represents `""`. -/
 def constCap : LeanHeap → Prop := fun H => LeanRepr.boxed H "" 0x40
 
@@ -521,13 +445,7 @@ example : IsFun constSpecs constHeap 0x80 (fun (_ : Unit) => "") := by
   refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, constCap, rfl, rfl, rfl,
     by simp, fun H H' hsh hc => LeanRepr.Local.frame (fun a ha => hsh a ⟨0x40, by simp, ha⟩) hc,
     ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, rfl, rfl⟩, ⟨by simp [addrSpace],
-      fun _ aw V rd _ _ hax hw _ _ => ?_, fun _ _ => ⟨box 0, strView 1, _, _, rfl,
-        fun w hw => by
-          simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hw
-          rcases hw with rfl | rfl
-          · unfold addrSpace; decide
-          · exact box0_lt,
-        ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, rfl, rfl⟩, entry_const⟩⟩, ?_⟩
+      fun _ aw V rd _ _ hax hw _ _ => ?_⟩, const_inhabited, ?_⟩
   · have hax : aw = box 0 := hax
     subst hax
     have hc : 0x40 < addrSpace := hw 0x40 (by simp)
