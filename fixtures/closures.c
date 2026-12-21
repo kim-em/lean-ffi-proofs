@@ -187,6 +187,8 @@ void lom_op_dec(lean_object *o, int frees) {
 void lom_alloc_check(size_t n) {
     if (!tracing()) return;
     if (++allocs == oom_at) {
+        /* the failure is the harness's, before the allocation: what the
+           allocator's own failure path does is not exercised */
         printf("end oom %zx\n", n); fflush(stdout);
         lean_internal_panic_out_of_memory();
     }
@@ -219,7 +221,9 @@ void lom_op_panic(void) {
     panicking = 1;
 }
 
-/* At the exit a terminal panic makes: the tracked bytes then. */
+/* At the exit a terminal panic makes (lean_io_exit): the tracked bytes
+   then. lean_internal_panic_out_of_memory leaves through _exit, so an
+   out-of-memory end has none. */
 static void at_exit(void) {
     if (panicking && tracing()) { lom_snap(); fflush(stdout); }
 }

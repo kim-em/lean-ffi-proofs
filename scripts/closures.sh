@@ -32,11 +32,13 @@ want="l_clKeep___boxed l_clPanic___boxed l_clSel l_mkConst___lam__0 l_mkId___red
 [ "$(echo $names)" = "$want" ] || { echo "closures: the codes wrapped are $(echo $names), not $want"; exit 1; }
 # The audit rejects an untraced call anywhere in a code's body, however
 # spelled: here before the last return of l_clPanic (its panic branch)
-# and of l_clSel (its second branch), as `f(x)`, `f (x)` and an
-# indirect call through a cast.
+# and of l_clSel (its second branch), as `f(x)`, `f (x)`, `f /* */ (x)`
+# and indirect calls through a cast and a subscript.
 for fn in l_clPanic l_clSel; do
   for form in 'lean_mark_mt(VAR);|lean_mark_mt' 'lean_mark_mt (VAR);|lean_mark_mt' \
-              '((void (*)(lean_object*))lean_mark_mt)(VAR);|an indirect call in '"$fn"; do
+              'lean_mark_mt /* c */ (VAR);|lean_mark_mt' \
+              '((void (*)(lean_object*))lean_mark_mt)(VAR);|an indirect call in '"$fn" \
+              'lom_table[0](VAR);|an indirect call in '"$fn"; do
     python3 -I - "$work/Closures.c" "$fn" "${form%%|*}" "$work/bad.c" <<'PY'
 import re, sys
 src, fn, stmt, dst = sys.argv[1:]
@@ -177,6 +179,8 @@ grep -q "^closurecheck: panic [^ ]* record [0-9]*: a terminal panic under a poli
 # inside the call as it formats the message, which the replay does not
 # account for.
 env -u LEAN_ABORT_ON_PANIC LEAN_BACKTRACE=0 "$work/closures" panic-returns > "$work/pret.txt" 2>/dev/null
+grep -qx "op panic returned" "$work/pret.txt" && grep -q "^op panic alloc " "$work/pret.txt" ||
+  { echo "closures: the panic that returns logged no allocation, or no return"; exit 1; }
 if out=$("$check" --panics "$work/pret.txt" 2>&1); then
   echo "closures: a panic that returns was accepted"; exit 1
 fi
@@ -256,6 +260,11 @@ elif name == "panic-continues": # a terminal panic's trace that goes on to retur
     L.insert(j, f"ret {r}")
 elif name == "call-after-end": # a call after the one that ended the process
     s = first(r"call "); L += L[s:] + [""]
+elif name == "slot-unset":    # the block holds its final bytes from its allocation on, no store logged
+    s, e = fixture("alloc"), fixture("scalar_capture")
+    p = L[first(r"op alloc ", s)].split()[2]
+    final = [l for l in L[s:e] if l.startswith(f"mem {p} ")][-1]
+    L[s:e] = [final if l.startswith(f"mem {p} ") else l for l in L[s:e] if not l.startswith("op store ")]
 elif name == "store-outside": # a store past the end of the block
     i = first(r"op store ", fixture("alloc")); m = L[i].split(); L[i] = f"op store {m[2]} 18"
 else:
@@ -294,6 +303,7 @@ keep-write|identity [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed sta
 count-low|identity [^ ]*: the count 1 at [0-9]+ is below the 2 references the entry assumes
 store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which is not an unpublished block
 store-outside|alloc [^ ]* record [0-9]+: a store at offset 24 of the 24-byte block at [0-9]+
+slot-unset|alloc [^ ]* record [0-9]+: the slot at offset 8 of the block at [0-9]+ is published without a store into it
 store-missing|alloc [^ ]* record [0-9]+: byte [0-9]+ of the block at [0-9]+ changed without a store into it
 keep-twice|identity [^ ]*: the count 2 at [0-9]+ is below the 3 references the entry assumes
 mt-count|identity [^ ]*: a multi-threaded count at [0-9]+, outside the fixtures' domain

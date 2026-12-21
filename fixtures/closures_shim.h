@@ -36,12 +36,22 @@ void lom_op_panic_returned(void);
 void lom_op_store(lean_object *o, size_t off);
 void lom_op_unsupported(const char *what);
 
+/* Each wrapper calls the helper the emitted code named (lean.h's), with
+   a snapshot before and after: a pointer's count change is logged as
+   the operation the helper stands for, and the snapshots show what the
+   helper did. */
 static inline void lom_inc_ref_n(lean_object *o, size_t n) {
     lom_snap(); lean_inc_ref_n(o, n); lom_op_inc(o, n);
 }
-static inline void lom_inc_ref(lean_object *o) { lom_inc_ref_n(o, 1); }
-static inline void lom_inc_n(lean_object *o, size_t n) { if (!lean_is_scalar(o)) lom_inc_ref_n(o, n); }
-static inline void lom_inc(lean_object *o) { if (!lean_is_scalar(o)) lom_inc_ref_n(o, 1); }
+static inline void lom_inc_ref(lean_object *o) { lom_snap(); lean_inc_ref(o); lom_op_inc(o, 1); }
+static inline void lom_inc_n(lean_object *o, size_t n) {
+    if (lean_is_scalar(o)) { lean_inc_n(o, n); return; }
+    lom_snap(); lean_inc_n(o, n); lom_op_inc(o, n);
+}
+static inline void lom_inc(lean_object *o) {
+    if (lean_is_scalar(o)) { lean_inc(o); return; }
+    lom_snap(); lean_inc(o); lom_op_inc(o, 1);
+}
 static inline void lom_dec_ref(lean_object *o) {
     lom_snap();
     int frees = o->m_rc == 1;
@@ -50,7 +60,14 @@ static inline void lom_dec_ref(lean_object *o) {
     lean_dec_ref(o);
     if (!frees) lom_op_dec(o, 0);
 }
-static inline void lom_dec(lean_object *o) { if (!lean_is_scalar(o)) lom_dec_ref(o); }
+static inline void lom_dec(lean_object *o) {
+    if (lean_is_scalar(o)) { lean_dec(o); return; }
+    lom_snap();
+    int frees = o->m_rc == 1;
+    if (frees) lom_op_dec(o, 1);
+    lean_dec(o);
+    if (!frees) lom_op_dec(o, 0);
+}
 static inline lean_object *lom_alloc_ctor(unsigned tag, unsigned num_objs, unsigned ssz) {
     lom_snap();
     size_t n = lean_align(sizeof(lean_ctor_object) + sizeof(void *) * num_objs + ssz, LEAN_OBJECT_SIZE_DELTA);

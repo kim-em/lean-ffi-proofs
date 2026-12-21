@@ -29,11 +29,14 @@ replaying it on `CallCheck.CS`:
   snapshot shows there (not inside a count helper, inside an allocation
   only into the new block, and between helpers only at the slots the
   code stored into), and every store into a slot must be into a block
-  not yet published, within it; a block becomes an object (`publish`) when an
+  not yet published, within it, and every reference slot of an object
+  published must have been stored into; a block becomes an object (`publish`) when an
   operation names it or the call returns, the blocks it refers to first
   (a cycle among them is rejected);
 - every operation has a snapshot right before and after it, and a
-  return or end right before it, and is the call's last record; at
+  return or end right before it, and is the call's last record (a
+  terminal panic followed only by the snapshot at the process's exit,
+  which must show the tracked bytes unchanged); at
   every snapshot the replayed state's bytes are the observed ones at
   every tracked byte (the entry objects' and the blocks'), every tracked
   region is in it, and only the bytes the entry dump did not read
@@ -248,6 +251,14 @@ partial def publish (p : Nat) (what : String) (path : List Nat := []) : M Unit :
   let ss := (r.ss.lookup p).getD 0
   let bytes := (List.range n).toArray.map fun i => r.c.bytes (p + i)
   let some o := decode ⟨p, n, ss, bytes⟩ | throw s!"{what}: the block at {p} decodes to no object"
+  -- every reference slot was stored into: an allocation leaves them unset
+  let slots : List Nat := match o.2 with
+    | .ctor objs _ => (List.range objs.length).map (8 + 8 * ·)
+    | .closure _ _ fixed => (List.range fixed.length).map (24 + 8 * ·)
+    | _ => []
+  for off in slots do
+    unless r.allStores.contains (p, off) do
+      throw s!"{what}: the slot at offset {off} of the block at {p} is published without a store into it"
   for q in o.2.refs do
     publish q what (p :: path)
   step (.publish p o) s!"{what}: publish at {p}"
@@ -364,6 +375,8 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
         throw s!"{what}: the return of {r} does not hold exactly its reference with no block"
       return .ret r
     | .oom n =>
+      -- (lean_internal_panic_out_of_memory leaves through `_exit`: no
+      -- snapshot at the exit can be taken)
       needs (after && last) "an end without a snapshot before it, or not the call's last record"
       unless 0 < n do throw s!"{what}: out of memory at a request of 0 bytes"
       return .abort (.outOfMemory n)
