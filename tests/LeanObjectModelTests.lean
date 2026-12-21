@@ -44,3 +44,4 @@ import LeanObjectModelTests.ClosureGlobal
 import LeanObjectModelTests.BigTemp
 import LeanObjectModelTests.CallGlobal
 import LeanObjectModelTests.GlobalFrame
+import LeanObjectModelTests.OwnedFootprint

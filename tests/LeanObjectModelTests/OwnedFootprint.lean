@@ -1,0 +1,347 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+import LeanObjectModelTests.GlobalFrame
+import LeanObjectModelTests.RelyRC
+
+/-!
+# The owned footprint: a `stale` edge, and a call that writes among other threads
+
+- **A `stale` edge's target is in the physical footprint and not in the
+  owned one, and that matters**: `CallGlobal.lean`'s fixture, where the
+  caller holds the object at 0x100 whose one slot, to the identity
+  closure at 0x40, is `stale` on the ledger. The closure is in the
+  physical footprint of 0x100 and not in its owned footprint (which is
+  0x100 alone), so the footprint is not clean. The application of the
+  closure frees it while keeping the global frame: the frame keeps the
+  shapes of the owned footprint (`GlobalFrame.sameShape_ownedFootprint`)
+  and not of the physical one, so the call's step is no `Rely` step on
+  the physical footprint, `Interleaved.valueAt_rc`'s premise.
+- **Non-vacuity of `Interleaved.valueAt_owned`**: a run in which another
+  thread's RC step (an `EnvRC` step on the owned footprint of the string
+  at 0x100) precedes the call's own step, the forcing of a thunk that
+  frees the closure only the thunk reaches (`GlobalFrame.lean`'s
+  fixture, not a read-only call); the string the caller holds apart
+  keeps its representation, and its value is read at the end through a
+  reader encoding the cut-down heap.
+- **Non-vacuity of `GRun.valueAt_owned`**: the same run over run states,
+  the forcing a `FrameSeg` framed over the state's own ledger.
+- **A count the call moves inside the owned footprint, among an actual
+  commit**: the call increments the single-threaded constructor it holds
+  (in the owned footprint, so its step is no `Rely` step on it), while
+  another thread commits a pending drop of the shared box the
+  constructor owns; the box is read as `7` at the end
+  (`Interleaved.valueAt_owned_field`).
+-/
+
+namespace LeanObjectModelTests.OwnedFootprint
+
+open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
+open LeanObjectModelTests.CallGlobal LeanObjectModelTests.GlobalFrame
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-! ## A `stale` edge -/
+
+/-- The closure at 0x40 is in the physical footprint of 0x100. -/
+theorem st_foot_40 : Footprint stView.heap 0x100 0x40 :=
+  .edge (Reachable.root ⟨rfl, by decide⟩) (o := stOther) rfl (by decide)
+
+/-- The owned footprint of 0x100 is 0x100 alone: its slot is `stale`. -/
+theorem st_owned {y : Nat} (h : OwnedFootprint stView.heap stL 0x100 y) : y = 0x100 := by
+  induction h with
+  | root h => exact h.1
+  | @edge y x o _ ho hlt _ ih =>
+    subst ih
+    rcases stView_heap ho with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, rfl⟩
+    · cases h
+    · cases h
+    · by_cases hx : x = 0x40
+      · subst hx; exact absurd hlt (by decide)
+      · have h0 : stOther.2.refs.count x = 0 := List.count_eq_zero.mpr (by
+          rw [show stOther.2.refs = [0x40] by decide]; simpa using hx)
+        rw [h0] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+
+/-- The application's frame (`GlobalFrame.lean`'s test). -/
+theorem st_frame (E : RuntimeEnv A) :
+    GlobalFrame stExt stL [] stView (readerOf stEnc) (stView.freeObj 0x40) (readerOf stEnc) := by
+  have hR : CallReads (fun _ => False) (fun _ => False) stL
+      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) := fun x hx c hc => by
+    simp only [stL, List.mem_singleton] at hx; subst hx
+    rcases st_reads hc with rfl | rfl
+    · exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
+    · exact ⟨by decide, fun h => absurd h (by decide)⟩
+  exact Apply.globalFrame (Q := fun _ => False) idSpecs_legalLaid
+    (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ h => h.elim)
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) st_readsLaid st_inv
+    (UntrackedSkips.nil _) stView_rcRange hR (st_apply E (readerOf stEnc))
+
+/-- **The `stale` edge's target is outside the owned footprint and inside
+the physical one, and that matters**: the footprint of 0x100 is not
+clean; the application frees the closure while its frame keeps the
+shapes of the owned footprint of 0x100, but not those of its physical
+footprint; so the application is no `Rely` step on the physical
+footprint (for any count bound), which `Interleaved.valueAt_rc` would
+ask of it, and the owned form is the one a call that writes meets. -/
+example (E : RuntimeEnv A) :
+    Footprint stView.heap 0x100 0x40 ∧ ¬ OwnedFootprint stView.heap stL 0x100 0x40 ∧
+    ¬ FootClean stView.heap stL 0x100 ∧
+    (∀ a, OwnedFootprint stView.heap stL 0x100 a → SameShape stView.heap (stView.freeObj 0x40).heap a) ∧
+    ¬ (∀ a, Footprint stView.heap 0x100 a → SameShape stView.heap (stView.freeObj 0x40).heap a) ∧
+    ∀ hc : Nat → Nat, ¬ Rely (Footprint stView.heap 0x100) hc stView.heap (stView.freeObj 0x40).heap := by
+  have hfree : ¬ SameShape stView.heap (stView.freeObj 0x40).heap 0x40 := by
+    simp only [SameShape, AllocView.freeObj, LeanHeap.erase]; decide
+  refine ⟨st_foot_40, fun h => absurd (st_owned h) (by decide), fun hc => ?_,
+    (st_frame E).sameShape_ownedFootprint (by decide) (fun _ _ _ => Nat.le_refl _) (fun _ _ => rfl),
+    fun h => hfree (h _ st_foot_40), fun hc h => hfree (h _ st_foot_40).1⟩
+  exact absurd (st_owned (Footprint.ownedFootprint hc st_foot_40)) (by decide)
+
+/-! ## A call that writes, among other threads -/
+
+/-- The owned footprint of the string at 0x100 is itself. -/
+theorem kt_owned {y : Nat} (h : OwnedFootprint ktView.heap [] 0x100 y) : y = 0x100 :=
+  kt_footprint h.footprint
+
+/-- The forcing, as a step on heaps. -/
+def ktOwn (H₁ H₂ : LeanHeap) : Prop := H₁ = ktView.heap ∧ H₂ = ktForced.heap
+
+/-- The forcing's frame (`GlobalFrame.lean`'s test). -/
+theorem kt_forceFrame (E : RuntimeEnv A) : ∃ rd',
+    HeapFrame (GlobalProtectedOff 0xC0 ktExt [] ktView.heap) ktResv ktView (readerOf ktList)
+      ktForced rd' := by
+  obtain ⟨rd', hf⟩ := kt_force E (readerOf ktList)
+  have hW : (CallState.entry [] ktView (readerOf ktList)).ReadsLaid A (· = 0xC0) ktResv :=
+    CallState.ReadsLaid.of_laid (resv := ktResv) ktView_wf.laid kt_storage
+      (fun _ h => by cases h) fun b hb => ⟨hb, List.not_mem_nil, List.not_mem_nil⟩
+  have hC : CallGlobal ktExt [] [] (CallState.entry [] ktView (readerOf ktList)) [] :=
+    CallGlobal.entry_laid hW (kt_inv.congr_held fun q => by
+      show ktExt q = ktExt q + argRefs [] q; rw [argRefs_nil, Nat.add_zero])
+      (UntrackedSkips.nil _) (rcRange_of_wf ktView_wf)
+  exact ⟨rd', ThunkForce.globalFrame (Q := fun _ => False) constSpecs_legalLaid
+    (RuntimeEnv.packable_of_le E (by decide))
+    (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
+    (fun g hg => by subst hg; decide) (fun _ h => h.elim) hW rfl hC (fun _ h => nomatch h) hf⟩
+
+/-- The owned footprint of the string is inside what the forcing keeps. -/
+theorem kt_inOff {a : Nat} (ha : OwnedFootprint ktView.heap [] 0x100 a) :
+    GlobalProtectedOff 0xC0 ktExt [] ktView.heap a :=
+  OwnedFootprint.globalProtectedOff (by decide) (fun y hy => by rw [kt_owned hy]; decide)
+    (fun _ _ _ => Nat.le_refl _) ha
+
+theorem kt_ownShape (E : RuntimeEnv A) :
+    ∀ H₁ H₂, (∀ a, OwnedFootprint ktView.heap [] 0x100 a → SameShape ktView.heap H₁ a) →
+      ktOwn H₁ H₂ → ∀ a, OwnedFootprint ktView.heap [] 0x100 a → SameShape H₁ H₂ a := by
+  rintro H₁ H₂ hsh ⟨rfl, rfl⟩
+  obtain ⟨rd', hframe⟩ := kt_forceFrame E
+  exact hframe.sameShape_ownedFootprintOff (L := []) (by decide)
+    (fun y hy => by rw [kt_owned hy]; decide) (fun _ _ _ => Nat.le_refl _) hsh
+
+/-- Another thread's RC step that writes no count (a check, say), with
+the caller's references protecting the owned footprint of 0x100. -/
+theorem kt_env : EnvRC (OwnedFootprint ktView.heap [] 0x100) ktExt ktView.heap ktView.heap := by
+  refine ⟨ktExt, [], [], kt_inv.1, fun a o ho _ hrc _ => ?_, fun a o ha ho => ?_, .noWrite⟩
+  · rcases ktView_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact absurd hrc (by decide)
+  · obtain rfl := kt_owned ha
+    refine ⟨List.not_mem_nil, .inr ⟨[0x40, 0x80, 0xC0, 0x100], ⟨by decide, fun b hb => ?_⟩, ?_⟩⟩
+    · obtain ⟨o, hb⟩ := Option.isSome_iff_exists.mp hb
+      rcases ktView_heap hb with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide
+    · simp only [acquiring, staleTo, resetDown, resetUp, List.count_nil, List.filter_nil,
+        List.length_nil, List.map_nil, List.sum_nil]
+      have : ktExt 0x100 = 1 := by decide
+      omega
+
+/-- The run: the other thread's step, then the call's forcing. -/
+theorem kt_run (_E : RuntimeEnv A) :
+    Interleaved ktOwn (EnvRC (OwnedFootprint ktView.heap [] 0x100) ktExt) ktView.heap ktForced.heap :=
+  .env kt_env (.own ⟨rfl, rfl⟩ (.done _))
+
+theorem ktForced_100 : ktForced.heap 0x100 = some (strObj 1) := by
+  simp [AllocView.setThunk, AllocView.freeObj, LeanHeap.erase, LeanHeap.set, ktView,
+    LeanHeap.ofList, ktList, ctList]; rfl
+
+theorem ktForced_footprint {y : Nat} (h : Footprint ktForced.heap 0x100 y) : y = 0x100 := by
+  induction h with
+  | root h => exact h.1
+  | edge _ ho hm ih =>
+    subst ih
+    rw [ktForced_100] at ho; cases ho
+    simp [strObj, ObjBody.refs, ObjBody.fields] at hm
+
+/-- The cut-down heap at the end is the string alone. -/
+theorem ktForced_footOf : ktForced.heap.footOf 0x100 = LeanHeap.ofList [(0x100, strObj 1)] := by
+  funext a
+  by_cases ha : Footprint ktForced.heap 0x100 a
+  · obtain rfl := ktForced_footprint ha
+    simp only [LeanHeap.footOf, ha, ite_true, ktForced_100]; rfl
+  · have : (a == 0x100) = false := by
+      simpa using fun e => ha (by subst e; exact Reachable.root ⟨rfl, by decide⟩)
+    simp [LeanHeap.footOf, ha, LeanHeap.ofList, List.lookup, this]
+
+theorem kt_pub : SafelyPublished A ktForced.heap 0x100 (readerOf [(0x100, strObj 1)]) := by
+  refine .of_encodes ?_
+  rw [ktForced_footOf]
+  exact encodes_readerOf (by decide) (by decide)
+
+theorem kt_boxed : LeanRepr.boxed ktView.heap "" 0x100 :=
+  ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, by decide, rfl⟩
+
+/-- **`Interleaved.valueAt_owned` applies to a call that writes**: among
+another thread's RC step, the forcing frees the closure at 0x80; the
+string at 0x100, whose footprint is clean, keeps its representation
+and is read as `""` at the end. -/
+example (E : RuntimeEnv A) :
+    ValueAt A (readerOf [(0x100, strObj 1)]) 0x100 "" ∧ LeanRepr.boxed ktForced.heap "" 0x100 ∧
+    ktView.heap 0x80 = some ctClosure ∧ ktForced.heap 0x80 = none := by
+  obtain ⟨hv, hb⟩ := (kt_run E).valueAt_owned (kt_ownShape E)
+    (FootClean.of_noStale fun _ _ _ => rfl) kt_boxed kt_pub
+  exact ⟨hv, hb, rfl, by simp [AllocView.setThunk, AllocView.freeObj, LeanHeap.erase, LeanHeap.set]⟩
+
+/-! ## Over run states, with the ledger carried -/
+
+/-- The run state at entry: the forcing fixture's view, holdings and
+(empty) ledger. -/
+def ks₀ : RunState := ⟨{ V := ktView, rd := readerOf ktList, held := ktExt, L := [], D := [] }, fun _ => 0⟩
+
+/-- Another thread's RC step on the run state: an `EnvRC` step on the
+owned footprint of 0x100, keeping the ledger. -/
+def ktEnvS (_ _ : Nat → Nat) (s s' : RunState) : Prop :=
+  EnvRC (OwnedFootprint ktView.heap [] 0x100) ktExt s.g.V.heap s'.g.V.heap ∧ s'.g.L = s.g.L
+
+/-- **`GRun.valueAt_owned` applies**: a run of the other thread's step,
+then the forcing as a `FrameSeg` over the run state's ledger, reads the
+string the caller keeps. -/
+example (E : RuntimeEnv A) : ∃ rd' : ByteReader,
+    GRun (FrameSeg 0x100) ktEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ks₀
+      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0⟩ ∧
+    ValueAt A (readerOf [(0x100, strObj 1)]) 0x100 "" ∧ LeanRepr.boxed ktForced.heap "" 0x100 := by
+  obtain ⟨rd', hframe⟩ := kt_forceFrame E
+  have hseg : FrameSeg 0x100 (fun _ => 0) (fun _ => 0) ks₀ ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0⟩ :=
+    .force (ext := ktExt) (resv := ktResv) (t := 0xC0) (fun _ ha => kt_inOff ha) hframe
+      fun _ _ => Nat.le_refl _
+  have hrun : GRun (FrameSeg 0x100) ktEnvS (fun _ => 0 + 0) (fun _ => 0 + 0) ks₀
+      ⟨{ V := ktForced, rd := rd', held := ktExt, L := [], D := [] }, fun _ => 0⟩ :=
+    .env (c := fun _ => 0) (p := fun _ => 0) (s₁ := ks₀) ⟨kt_env, rfl⟩ (.own hseg (.done _))
+  refine ⟨rd', hrun, ?_⟩
+  exact hrun.valueAt_owned (fun _ _ _ _ _ _ he => ⟨fun a ha => (he.1.rely a ha).1,
+      fun y x _ => Nat.le_of_eq (by rw [he.2])⟩) (FootClean.of_noStale fun _ _ _ => rfl) kt_boxed kt_pub
+
+/-! ## A count the call moves inside the owned footprint, among a commit -/
+
+/-- A single-threaded constructor at 0x80 whose one field is the shared
+box of `7` at 0x40 (`RelyRC.lean`'s test). -/
+def par (rc : Int) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [0x40] [])
+
+def pl (rp rb : Int) : List (Nat × Obj) := [(0x80, par rp), (0x40, RelyRC.box rb)]
+
+/-- At entry: the call holds the constructor; the box has the
+constructor's edge, another thread's reference, and a pending drop. -/
+abbrev P₀ : LeanHeap := .ofList (pl 1 (-3))
+
+/-- The call's references: the constructor. -/
+def phc : Nat → Nat := heldOf [(0x80, 1)]
+
+theorem mem_pl {rp rb : Int} {a : Nat} {o : Obj} (h : LeanHeap.ofList (pl rp rb) a = some o) :
+    (a = 0x80 ∧ o = par rp) ∨ (a = 0x40 ∧ o = RelyRC.box rb) := by
+  simp only [pl, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+theorem setRc_pl40 (rp rb r : Int) : (LeanHeap.ofList (pl rp rb)).setRc 0x40 r = .ofList (pl rp r) := by
+  funext a
+  by_cases h : a = 0x40
+  · subst h; rfl
+  · have hb : (a == 0x40) = false := beq_false_of_ne h
+    simp only [LeanHeap.setRc, h, ite_false, LeanHeap.ofList, pl, List.lookup, hb]
+
+theorem setRc_pl80 (rp rb r : Int) : (LeanHeap.ofList (pl rp rb)).setRc 0x80 r = .ofList (pl r rb) := by
+  funext a
+  by_cases h : a = 0x80
+  · subst h; rfl
+  · have hb : (a == 0x80) = false := beq_false_of_ne h
+    simp only [LeanHeap.setRc, h, ite_false, LeanHeap.ofList, pl, List.lookup, hb]
+
+theorem pl_footprint {rp rb : Int} {y : Nat} (h : Footprint (.ofList (pl rp rb)) 0x80 y) :
+    y = 0x80 ∨ y = 0x40 := by
+  induction h with
+  | root h => exact .inl h.1
+  | edge _ ho hm ih =>
+    rcases mem_pl ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [par, ObjBody.refs, ObjBody.fields] at hm; exact .inr hm.1
+    · simp [RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
+
+/-- The protected set: the owned footprint of the constructor, which
+holds the box through an owning edge. -/
+abbrev PQ : Nat → Prop := OwnedFootprint P₀ [] 0x80
+
+theorem pq_40 : PQ 0x40 :=
+  OwnedReach.edge (OwnedReach.root ⟨rfl, by decide⟩) (o := par 1) rfl (by decide) trivial
+
+/-- Another thread's pending drop of the box commits: `-3` becomes `-2`. -/
+theorem p_env : EnvRC PQ phc P₀ (.ofList (pl 1 (-2))) := by
+  refine ⟨heldOf [(0x80, 1), (0x40, 1)], [.decPending 0x40], [], globalCount_of_check (by decide),
+    fun a o ho _ hrc hst => ?_, fun a o ha ho => ?_, ?_⟩
+  · rcases mem_pl ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd hrc (by decide)
+    · exact ⟨by decide, fun h => by revert h; decide⟩
+  · refine ⟨List.not_mem_nil, .inr ⟨[0x80, 0x40], ⟨by decide, fun b hb => ?_⟩, ?_⟩⟩
+    · obtain ⟨o, hb⟩ := Option.isSome_iff_exists.mp hb
+      rcases mem_pl hb with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide
+    · rcases pl_footprint ha.footprint with rfl | rfl <;> decide
+  · have e : (RelyRC.box (-3)).1.rc + 1 = -2 := by decide
+    rw [← setRc_pl40 1 (-3) (-2), ← e]
+    exact .commitDec (H := LeanHeap.ofList (pl 1 (-3))) (a := 0x40) (L₀ := []) (o := RelyRC.box (-3))
+      (.refl _) rfl (by decide) (by decide)
+
+/-- The call's own step: it increments the single-threaded constructor
+it holds (`lean_inc_ref`), `1` becoming `2`. -/
+def pOwn (H₁ H₂ : LeanHeap) : Prop := H₂ = H₁.setRc 0x80 2
+
+theorem p_run : Interleaved pOwn (EnvRC PQ phc) P₀ (.ofList (pl 2 (-2))) :=
+  .env p_env (.own (setRc_pl80 1 (-2) 2).symm (.done _))
+
+theorem pl40_footOf : (LeanHeap.ofList (pl 2 (-2))).footOf 0x40 = .ofList (RelyRC.l (-2)) := by
+  funext a
+  unfold LeanHeap.footOf
+  by_cases h : a = 0x40
+  · subst h
+    have hf : Footprint (.ofList (pl 2 (-2))) 0x40 0x40 := Reachable.root ⟨rfl, by decide⟩
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hf)]; rfl
+  · have hn : ¬ Footprint (.ofList (pl 2 (-2))) 0x40 a := fun hf => by
+      have : ∀ y, Footprint (.ofList (pl 2 (-2))) 0x40 y → y = 0x40 := fun y hy => by
+        induction hy with
+        | root h => exact h.1
+        | edge _ ho hm ih =>
+          subst ih
+          rcases mem_pl ho with ⟨h, -⟩ | ⟨-, rfl⟩
+          · cases h
+          · simp [RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
+      exact h (this a hf)
+    have hb : (a == 0x40) = false := beq_false_of_ne h
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hn)]; simp [LeanHeap.ofList, RelyRC.l, List.lookup, hb]
+
+/-- **A call that writes inside the protected set, among an actual RC
+commit**: the call's own step moves the count of the constructor it
+holds, which is in the owned footprint, so it is no `Rely` step on it
+(`Interleaved.valueAt_rc` does not apply), yet keeps its shapes; another
+thread commits a pending drop of the box; the box, a field the
+constructor owns, is read as `7` at the end. -/
+example : ¬ Rely PQ phc (.ofList (pl 1 (-2))) (.ofList (pl 2 (-2))) ∧
+    ValueAt A RelyRC.view 0x40 (7 : UInt64) ∧ LeanRepr.boxed (.ofList (pl 2 (-2))) (7 : UInt64) 0x40 := by
+  refine ⟨fun h => ?_, ?_⟩
+  · have := ((h 0x80 (OwnedReach.root ⟨rfl, by decide⟩)).2 (par 1) (par 2) rfl rfl).2
+    revert this; unfold RelyCount; decide
+  · have hpub : SafelyPublished A (.ofList (pl 2 (-2))) 0x40 RelyRC.view := by
+      unfold SafelyPublished; rw [pl40_footOf]
+      exact EncodesViewList.toView (S := [0x40]) (by decide) (by decide) fun _ h => .inl (by simp [h])
+    exact p_run.valueAt_owned_field
+      (fun H₁ H₂ _ e a _ => by rw [e]; exact setRc_sameShape H₁ 0x80 2 a)
+      (fun _ => pq_40) (FootClean.of_noStale fun _ _ _ => rfl)
+      ⟨by decide, (RelyRC.box (-3)).1, rfl, rfl, rfl⟩ hpub
+
+end LeanObjectModelTests.OwnedFootprint
