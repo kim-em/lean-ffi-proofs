@@ -7,6 +7,8 @@ module
 public import LeanObjectModel.RelySteps
 public import LeanObjectModel.BigNumGlobal
 public import LeanObjectModel.FixArgsEntry
+public import LeanObjectModel.ApplyGlobal
+public import LeanObjectModel.CallGlobal
 
 /-!
 # The closure and big-number contracts as runs of the call's own steps (milestone 5)
@@ -242,10 +244,12 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
       IncEach ws s.g.V s.g.rd V' rd' → s.g.Inv →
       (∀ w ∈ ws, w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
         CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) →
-      ∃ L', GRun (OwnStep A Q hf) env (fun _ => 0) (fun q => ws.count q) s
-        ⟨⟨V', rd', fun q => s.g.held q + ws.count q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+      ∃ K, UntrackedSkips V'.heap K ∧
+        GlobalInv V' (fun q => s.g.held q + ws.count q) (s.g.L ++ K) s.g.D ∧
+        GRun (OwnStep A Q hf) env (fun _ => 0) (fun q => ws.count q) s
+        ⟨⟨V', rd', fun q => s.g.held q + ws.count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
           fun q => s.mine q + ws.count q, s.mineTok, s.hfTok⟩
-  | [], s, V', rd', h, _, _ => by
+  | [], s, V', rd', h, hinv, _ => by
     obtain ⟨hV, hb, -⟩ := h
     have hV' : V' = s.g.V := by
       rw [hV]
@@ -255,7 +259,9 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
       rw [this]
     have hrd : rd' = s.g.rd := funext fun x => hb x fun c o _ hne => absurd rfl hne
     subst hV' hrd
-    exact ⟨s.g.L, (GRun.done s).cast (fun _ => rfl) (fun _ => by simp)⟩
+    refine ⟨[], fun x hx => by simp at hx, by simpa [GState.Inv] using hinv, ?_⟩
+    simp only [List.append_nil]
+    exact (GRun.done s).cast (fun _ => rfl) (fun _ => by simp)
   | w :: ws, s, V', rd', h, hinv, hws => by
     obtain ⟨hwD, hcw, hca, hacc, hQ⟩ := hws w List.mem_cons_self
     obtain ⟨o, ho, hok, hrr, hbytes, hhdr, -⟩ := hcw
@@ -399,17 +405,44 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
             have : V₁.heap w' = _ := hV₁ w'
             rw [iteF e] at this
             rw [← this]; exact ho₃)
-    obtain ⟨L', hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) ws s₁ hIE hinv₁ hws₁
-    refine ⟨L', ?_⟩
-    have e : (⟨⟨V', rd', fun q => s₁.g.held q + ws.count q, L', s₁.g.D, s₁.g.dels, s₁.g.raw,
+    obtain ⟨K₂, hK₂, hG₂, hrun⟩ :=
+      OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) ws s₁ hIE hinv₁ hws₁
+    -- the first increment's skips, on untracked counts, stay so
+    obtain ⟨o₀, ho₀, -, hK₁, -⟩ := GlobalInv.incRefN_skips (K := []) (by simpa [GState.Inv] using hinv)
+      (fun x hx => by simp at hx) hwD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hrr) hinc
+    rw [ho] at ho₀; cases ho₀
+    simp only [List.nil_append] at hK₁
+    have hK₁' : UntrackedSkips V'.heap (List.replicate (incSkipped o.1.rc 1) (.skippedInc w)) :=
+      hK₁.mono fun c oc hc hu hraw => by
+        have hV'c : V'.heap c = (V₁.heap c).map fun o' =>
+            (({ o'.1 with rc := incIter o'.1.rc (ws.count c) } : ObjHdr), o'.2) := by
+          rw [hIE.1]
+        rw [hV'c, hc]
+        by_cases hm : c ∈ ws
+        · have hrc : RcRange oc.1.rc := by
+            obtain ⟨-, ⟨oc', hoc', -, hr', -⟩, -⟩ := hws₁ c hm
+            rw [show s₁.g.V.heap c = V₁.heap c from rfl, hc] at hoc'; cases hoc'; exact hr'
+          obtain ⟨h1, h2⟩ := incIter_raw_untracked hrc hu hraw (ws.count c)
+          exact ⟨_, rfl, h2, h1⟩
+        · refine ⟨_, rfl, ?_, ?_⟩ <;> rw [List.count_eq_zero.mpr hm]
+          · exact hu
+          · exact hraw
+    refine ⟨List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ++ K₂, hK₁'.append hK₂, ?_, ?_⟩
+    · have hc : ∀ q, s₁.g.held q + ws.count q = s.g.held q + (w :: ws).count q := fun q => by
+        by_cases e : q = w
+        · subst e; simp [s₁]; omega
+        · simp [s₁, e, Ne.symm e]
+      have := hG₂; simp only [hc, s₁, List.append_assoc] at this; exact this
+    have e : (⟨⟨V', rd', fun q => s₁.g.held q + ws.count q, s₁.g.L ++ K₂, s₁.g.D, s₁.g.dels, s₁.g.raw,
         s₁.g.resv⟩, fun q => s₁.mine q + ws.count q, s₁.mineTok, s₁.hfTok⟩ : RunState) =
-        ⟨⟨V', rd', fun q => s.g.held q + (w :: ws).count q, L', s.g.D, s.g.dels, s.g.raw,
-          s.g.resv⟩, fun q => s.mine q + (w :: ws).count q, s.mineTok, s.hfTok⟩ := by
+        ⟨⟨V', rd', fun q => s.g.held q + (w :: ws).count q,
+          s.g.L ++ (List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ++ K₂), s.g.D, s.g.dels,
+          s.g.raw, s.g.resv⟩, fun q => s.mine q + (w :: ws).count q, s.mineTok, s.hfTok⟩ := by
       have hc : ∀ q, (if q = w then 1 else 0) + ws.count q = (w :: ws).count q := fun q => by
         by_cases e : q = w
         · subst e; simp; omega
         · simp [e, Ne.symm e]
-      simp only [s₁, RunState.mk.injEq, GState.mk.injEq, true_and, and_true]
+      simp only [s₁, RunState.mk.injEq, GState.mk.injEq, true_and, and_true, List.append_assoc]
       exact ⟨funext fun q => by rw [← hc q]; omega, funext fun q => by rw [← hc q]; omega⟩
     rw [← e]
     exact (GRun.own hst₁ hrun).cast (fun _ => rfl) (fun q => by
@@ -521,14 +554,14 @@ theorem SharedBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     by_cases e : q = r
     · subst e; simp
     · simp [single_ne e, Ne.symm e]
-  obtain ⟨L', hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) [r]
+  obtain ⟨K, -, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) [r]
     { s with g := { s.g with rd := rd₁ } } hinc hinv (fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
       exact ⟨hrD, hcw.of_scratch hsc, hca, hacc, hQ⟩)
-  refine ⟨L', ?_⟩
-  have hs : (⟨⟨V', rd', fun q => s.g.held q + [r].count q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+  refine ⟨s.g.L ++ K, ?_⟩
+  have hs : (⟨⟨V', rd', fun q => s.g.held q + [r].count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
       fun q => s.mine q + [r].count q, s.mineTok, s.hfTok⟩ : RunState) =
-      ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+      ⟨⟨V', rd', fun q => s.g.held q + single r q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
         fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
     simp only [e]
   rw [← hs]
