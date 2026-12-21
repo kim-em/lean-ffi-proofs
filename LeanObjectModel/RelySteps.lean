@@ -593,12 +593,14 @@ structure GState where
 /-- The global invariant at a state. -/
 def GState.Inv (s : GState) : Prop := GlobalInv s.V s.held s.L s.D
 
-/-- The storage tokens are well formed: each names a pending block, and
-no block has two (a block is a thread's raw one or its reservation, not
-both, and has one owner). A pending block with no token is the call's
-or its caller's. -/
+/-- The storage tokens are well formed: each names a pending block, no
+block has two (a block is a thread's raw one or its reservation, not
+both, and has one owner), and a reservation is a `mi_malloc(0)` block,
+of mimalloc's smallest size. A pending block with no token is the
+call's or its caller's. -/
 def GState.TokensOK (s : GState) : Prop :=
-  (s.raw ++ s.resv).Nodup ∧ ∀ b ∈ s.raw ++ s.resv, b ∈ s.V.pending
+  (s.raw ++ s.resv).Nodup ∧ (∀ b ∈ s.raw ++ s.resv, b ∈ s.V.pending) ∧
+    ∀ b ∈ s.resv, b.2 = miMallocExtent 0
 
 /-- One modelled runtime RC primitive, as a whole step (the sequential
 contract, uninterrupted), from the state `s` in its domain over the

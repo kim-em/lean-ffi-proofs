@@ -577,24 +577,25 @@ from every pending one, and an adoption or a free spends the token of
 the pending block it takes. -/
 theorem AllocStep.tokens {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
     (ht : s.TokensOK) : s'.TokensOK := by
-  obtain ⟨hnd, hmem⟩ := ht
+  obtain ⟨hnd, hmem, hext⟩ := ht
   have fresh : ∀ {q n : Nat}, 0 < n → s.V.Apart q n → (q, n) ∉ s.raw ++ s.resv := fun h0 hap hm => by
     rcases hap.2.1 _ (hmem _ hm) with h | h <;> simp at h <;> omega
   -- spending the token `x` of a pending block
   have spend : ∀ {x : Nat × Nat} {R S P : List (Nat × Nat)}, x ∈ s.raw ++ s.resv →
       R.Sublist (s.raw.erase x) → S.Sublist (s.resv.erase x) → P = s.V.pending.erase x →
-      (∀ b ∈ R ++ S, b ≠ x) → (R ++ S).Nodup ∧ ∀ b ∈ R ++ S, b ∈ P := by
+      (∀ b ∈ R ++ S, b ≠ x) →
+      (R ++ S).Nodup ∧ (∀ b ∈ R ++ S, b ∈ P) ∧ ∀ b ∈ S, b.2 = miMallocExtent 0 := by
     intro x R S P _ hR hS hP hne
     have hsub : (R ++ S).Sublist (s.raw ++ s.resv) :=
       (hR.trans (List.erase_sublist)).append (hS.trans (List.erase_sublist))
-    refine ⟨hsub.nodup hnd, fun b hb => ?_⟩
+    refine ⟨hsub.nodup hnd, fun b hb => ?_, fun b hb => hext b ((hS.trans List.erase_sublist).subset hb)⟩
     rw [hP]; exact (List.mem_erase_of_ne (hne b hb)).mpr (hmem b (hsub.subset hb))
   have hndr : s.raw.Nodup := (List.nodup_append.mp hnd).1
   have hnds : s.resv.Nodup := (List.nodup_append.mp hnd).2.1
   cases h with
   | alloc h0 _ hap hV _ _ _ _ _ hraw hresv =>
     unfold GState.TokensOK; rw [hraw, hresv, hV]
-    refine ⟨List.nodup_cons.mpr ⟨fresh h0 hap, hnd⟩, fun b hb => ?_⟩
+    refine ⟨List.nodup_cons.mpr ⟨fresh h0 hap, hnd⟩, fun b hb => ?_, hext⟩
     rcases List.mem_cons.mp hb with rfl | hb
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (hmem b hb)
@@ -602,7 +603,7 @@ theorem AllocStep.tokens {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c 
     unfold GState.TokensOK; rw [hraw, hresv, hV]
     have h0 : 0 < miMallocExtent 0 := by unfold miMallocExtent; decide
     have hf := fresh h0 hap
-    refine ⟨?_, fun b hb => ?_⟩
+    refine ⟨?_, fun b hb => ?_, fun b hb => ?_⟩
     · refine List.nodup_append.mpr ⟨hndr, List.nodup_cons.mpr ⟨fun hm => hf
         (List.mem_append_right _ hm), hnds⟩, fun a ha b hb => ?_⟩
       rcases List.mem_cons.mp hb with rfl | hb
@@ -613,8 +614,11 @@ theorem AllocStep.tokens {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c 
       · rcases List.mem_cons.mp hb with rfl | hb
         · exact List.mem_cons_self
         · exact List.mem_cons_of_mem _ (hmem b (List.mem_append_right _ hb))
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · rfl
+      · exact hext b hb
   | init _ _ _ _ hV _ _ _ _ _ hraw hresv =>
-    unfold GState.TokensOK; rw [hraw, hresv, hV]; exact ⟨hnd, hmem⟩
+    unfold GState.TokensOK; rw [hraw, hresv, hV]; exact ⟨hnd, hmem, hext⟩
   | @adopt _ _ a o hr _ _ _ _ _ hV _ _ _ _ _ hraw hresv =>
     unfold GState.TokensOK; rw [hraw, hresv, hV]
     have hxs : (a, o.extent) ∉ s.resv := fun hm =>

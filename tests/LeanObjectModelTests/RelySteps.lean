@@ -1766,7 +1766,7 @@ bytes laying out the empty view. -/
 example : ∃ rd, (a₅ rd).g.TokensOK := by
   obtain ⟨rd, hV⟩ := wf
   exact ⟨rd, (run rd).tokens (discipline rd) hV.laid.laidOff
-    ⟨List.nodup_nil, fun _ h => by cases h⟩⟩
+    ⟨List.nodup_nil, (fun _ h => nomatch h), fun _ h => nomatch h⟩⟩
 
 /-- A block that is both a raw block and a reservation has ill-formed
 tokens (Codex's round 1 state), which `GRun.tokens` rules out. -/
