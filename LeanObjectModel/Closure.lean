@@ -811,15 +811,16 @@ objects or tagged scalars) and an argument representing `x` whose
 footprint avoids the closure, returns the representation of `g x`,
 whether the closure is exclusive, shared or persistent (not
 multi-threaded). When it is exclusive, no object refers to it (`OwnsRef.noRefsTo` gives this from
-sound counts and the invocation's reference, `ApplyPre`), so freeing it
-keeps what the captures reach. A multi-threaded closure's final drop
+sound counts and the invocation's reference, `ApplyPre`), or its
+captures are tagged scalars, so freeing it keeps what the captures
+reach. A multi-threaded closure's final drop
 can delete objects the argument or the captures reach only through it;
 `apply1_of_release` covers that case given their survival. -/
 theorem apply1_correct {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}
     {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader} {f a r : Nat} {g : α → β} {x : α}
     (hf : IsFun S V.heap f g) (hx : LeanRepr.Dom x) (ha : LeanRepr.boxed V.heap x a)
     (hst : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) →
-      0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f))
+      0 ≤ hdr.rc ∧ ((hdr.rc = 1 → NoRefsTo V.heap f) ∨ ∀ c ∈ fixed, IsScalar c))
     (hfp : ∀ c, Footprint V.heap a c → c ≠ f)
     (h : Apply1 S E f a V rd (.ok (r, V', rd'))) : LeanRepr.boxed V'.heap (g x) r := by
   obtain ⟨hdr, fn, fixed, spec, Cap, V₁, rd₁, ho, -, hself, hloc, hcap, -, hc, hrel, -, hpost⟩ :=
@@ -829,7 +830,10 @@ theorem apply1_correct {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRep
     by_cases h1 : hdr.rc = 1
     · exact ReleaseClosure.local_of_exclusive ho h1 hrel hfp ha
     · exact ReleaseClosure.local_of_shared ho (by omega) hself hrel ha
-  exact hc x a V₁ rd₁ r V' rd' hx hax (ReleaseClosure.capture ho hpos hself hno hloc hcap hrel) hpost
+  refine hc x a V₁ rd₁ r V' rd' hx hax (ReleaseClosure.capture_of ho hself ?_ hloc hcap hrel) hpost
+  rcases hno with hno | hsc
+  · exact .inl ⟨hpos, hno⟩
+  · exact .inr hsc
 
 /-! ## Completed thunks and tasks -/
 
