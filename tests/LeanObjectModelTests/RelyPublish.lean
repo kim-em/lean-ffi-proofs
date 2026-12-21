@@ -289,6 +289,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
     { perm := by simp [s, DelRun.nodes]
       active := by simp [s]
       queued := by simp [s]
+      packed := by simp [s, Packable]
       kind := fun a ha o ho => by
         simp only [s, List.mem_singleton] at ha; subst ha; cases ho
         exact fun _ _ => ⟨nofun, nofun⟩ }

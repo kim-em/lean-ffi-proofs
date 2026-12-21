@@ -59,7 +59,9 @@ multi-threaded object of `Q` retained by the caller's references through
 owning edges (`Retained`, `OwnedReach`: edges that are not all `stale`;
 the roots and the objects on the way need not be in `Q`); and every
 single-threaded object of `Q` beyond the other threads' reach
-(`Accessible`: from what they hold, or from a persistent object); and
+(`Accessible`: from what they hold, or from a persistent object off the
+deletion list) and the deletions' (`DelAccess`: from the deletion
+list); the deletions in progress in shape (`GState.DelShape`); and
 every `stale` entry's source, over the whole heap, being deleted, or
 not `Visible` (not reached through owning edges from the call's or the
 caller's references, nor from a shared object, multi-threaded or
@@ -82,10 +84,12 @@ deletion list). Each modelled step keeps it, given the steps' rules
 - a single-threaded object of `Q` is unchanged: the call's own steps
   are asked not to change one, and another thread's step changes only
   what it can reach, which excludes it;
-- a `stale` source keeps its status: no step adds a `stale` entry (a
+- a `stale` source keeps its status: only a deletion step adds a
+  `stale` entry, from an object being deleted (`LedgerStepD`; a
   `LedgerStep` appends skips and corrections, or drops a freed object's
-  entries), the deletion list is kept, and no step makes an old object
-  visible that was not (`OwnStep.visible_back`,
+  entries), an object leaves the deletion list only when freed
+  (`DelStep.D_back`), and no step makes an old object visible that was
+  not (`OwnStep.visible_back`,
   `OtherStep.visible_back`): no primitive shares an object
   (`Prim.noNewShared`), a copy's fresh result holds only its source's
   references (`Prim.fresh_refs`), the call's new references are to what
@@ -106,6 +110,8 @@ and links into an unshared object the call may see only what the call
 may see (such an object is the call's thread's; the holders of `stale`
 sources, whose remaining steps on them do not progress during the call
 in this model, their frees aside, are beyond the call's sight); a
+deletion's steps (`DelStep`) change what hangs from the deletion list,
+and only they do; a
 marking marks nothing in `Q` (its quiescence) and no `stale` source; a
 slot write writes no object of `Q` and none the caller retains, and
 stores into a shared object only shared ones (`EnvStep.write`); an
@@ -2071,24 +2077,83 @@ external objects (their class's finalizer), which are no step here. -/
 def DelKind (b : ObjBody) : Prop :=
   ∀ size fs, b ≠ .sealed .task size fs ∧ b ≠ .sealed .external size fs
 
+/-- The body words the deletion loop reads of an object it is deleting
+(`lean_del_core`, `lean_del_core_other`, object.cpp:386-444), and the
+size fields `lean_free_object`'s sizes read (lean.h: `lean_array_byte_size`,
+`lean_sarray_byte_size`, `lean_string_byte_size`,
+`lean_closure_byte_size`): a constructor's object fields (not its
+scalars, which `lean_free_small_object` does not read); an array's
+`m_size`, its elements and `m_capacity`; a scalar array's and a
+string's `m_capacity` (the element size is `m_other`, in the header); a
+closure's `m_num_fixed` and fixed arguments; a thunk's, a ref's (and,
+were they freed here, a task's) object slots. -/
+def DelBodyAt (rd : ByteReader) (a : Nat) : Obj → Prop
+  | (_, .ctor objs _) => WordsAt rd (a + Layout.ctorObjsOff) objs
+  | (_, .array cap elems) =>
+    WordAt rd (a + Layout.offSize) elems.length ∧ WordAt rd (a + Layout.offCapacity) cap ∧
+      WordsAt rd (a + Layout.arrayDataOff) elems
+  | (_, .sarray cap _) => WordAt rd (a + Layout.offCapacity) cap
+  | (_, .string cap _ _) => WordAt rd (a + Layout.offCapacity) cap
+  | (_, .closure _ _ fixed) =>
+    BytesAt rd (a + Layout.offNumFixed) (leBytes 2 fixed.length) ∧
+      WordsAt rd (a + Layout.closureObjsOff) fixed
+  | (_, .sealed _ _ fields) => WordsAt rd (a + 8) fields
+
 /-- What the deletion loop reads of an object it is deleting
 (`lean_del_core`, `lean_del_core_other`, object.cpp:386-444): its tag
-and `m_other` (`lean_ptr_tag`, `lean_ctor_num_objs`, the header's top
-two bytes, which the worklist's `set_next` keeps) and its body, whose
-slots it drops and whose size fields size the free. The count and
+and `m_other` (`lean_ptr_tag`, `lean_ctor_num_objs`, the scalar array's
+element size; the header's top two bytes, which the worklist's
+`set_next` keeps), well formed with its ghost body (`Obj.WF`: the tag
+selects the body's kind and, for a constructor, `m_other` is its number
+of object fields, so the loop's dispatch and field count are the ghost
+body's), and the body words it reads (`DelBodyAt`). The count and
 `m_cs_sz` words are not read: the worklist has overwritten them. -/
 def DelRead (rd : ByteReader) (a : Nat) (o : Obj) : Prop :=
-  BytesAt rd (a + 6) [UInt8.ofNat o.1.other, UInt8.ofNat o.1.tag] ∧ BodyAt rd a o
+  o.WF ∧ BytesAt rd (a + 6) [UInt8.ofNat o.1.other, UInt8.ofNat o.1.tag] ∧ DelBodyAt rd a o
 
 /-- The link `get_next` reads from a queued object (object.cpp:287-296):
 the low six bytes of its header word, the next object of the worklist
 or null. -/
 def LinkAt (rd : ByteReader) (a n : Nat) : Prop := BytesAt rd a (leBytes 6 n)
 
+/-- An encoded body holds the words the deletion loop reads. -/
+theorem BodyAt.delBody {rd : ByteReader} {a : Nat} {o : Obj} (h : BodyAt rd a o) :
+    DelBodyAt rd a o := by
+  obtain ⟨hd, b⟩ := o
+  cases b with
+  | ctor => exact h.1
+  | array => exact h
+  | sarray => exact h.2.1
+  | string => exact h.2.1
+  | closure => exact h.2.2
+  | sealed k _ _ => cases k <;> first | exact h | exact h.1 | exact h.elim
+
+theorem BytesAt.writesBelow {rd rd' : ByteReader} {p a n : Nat} {bs : List UInt8}
+    (h : BytesAt rd p bs) (hw : WritesOnly rd rd' a n) (hp : a + n ≤ p) : BytesAt rd' p bs :=
+  fun i hi => by rw [hw _ (.inr (by omega))]; exact h i hi
+
+/-- The body words the deletion loop reads are kept by a write of the
+header word's low six bytes. -/
+theorem DelBodyAt.link {rd rd' : ByteReader} {a : Nat} {o : Obj} (h : DelBodyAt rd a o)
+    (hw : WritesOnly rd rd' a 6) : DelBodyAt rd' a o := by
+  obtain ⟨hd, b⟩ := o
+  cases b with
+  | ctor => exact BytesAt.writesBelow h hw (by simp only [Layout.ctorObjsOff]; omega)
+  | array =>
+    exact ⟨h.1.writesBelow hw (by simp only [Layout.offSize]; omega),
+      h.2.1.writesBelow hw (by simp only [Layout.offCapacity]; omega),
+      h.2.2.writesBelow hw (by simp only [Layout.arrayDataOff]; omega)⟩
+  | sarray => exact BytesAt.writesBelow h hw (by simp only [Layout.offCapacity]; omega)
+  | string => exact BytesAt.writesBelow h hw (by simp only [Layout.offCapacity]; omega)
+  | closure =>
+    exact ⟨h.1.writesBelow hw (by simp only [Layout.offNumFixed]; omega),
+      h.2.writesBelow hw (by simp only [Layout.closureObjsOff]; omega)⟩
+  | sealed => exact BytesAt.writesBelow h hw (by omega)
+
 /-- An encoded object's bytes are what the deletion loop reads of it. -/
 theorem ObjAt.delRead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o) :
     DelRead rd a o := by
-  refine ⟨fun i hi => ?_, h.2.2.2⟩
+  refine ⟨h.2.1, fun i hi => ?_, h.2.2.2.delBody⟩
   have hi' : i < 2 := by simpa using hi
   obtain ⟨hlen, -, -, hO, hT⟩ := hdrBytes_offsets o.1
   have := h.2.2.1 (6 + i) (by rw [hlen]; simp only [Layout.hdrSize]; omega)
@@ -2104,11 +2169,10 @@ theorem ObjAt.delRead {rd : ByteReader} {a : Nat} {o : Obj} (h : ObjAt A rd a o)
 
 /-- The worklist's link write (`set_next`, the low six bytes of the
 header word) keeps what the deletion loop reads of the object: its tag,
-`m_other` and body. -/
-theorem DelRead.link {rd rd' : ByteReader} {a : Nat} {o : Obj} (h : DelRead rd a o) (hwf : o.WF)
-    (hw : WritesOnly rd rd' a 6) : DelRead rd' a o := by
-  refine ⟨fun i hi => ?_, BodyAt.frame hwf (fun x h1 _ => hw x (.inr (by omega))) h.2⟩
-  rw [hw _ (.inr (by omega))]; exact h.1 i hi
+`m_other` and body words. -/
+theorem DelRead.link {rd rd' : ByteReader} {a : Nat} {o : Obj} (h : DelRead rd a o)
+    (hw : WritesOnly rd rd' a 6) : DelRead rd' a o :=
+  ⟨h.1, h.2.1.writesBelow hw (by omega), h.2.2.link hw⟩
 
 /-- One step of another thread's deletion in progress (the loop of
 `lean_dec_ref_cold`, object.cpp:469-484, over `lean_del_core`), the
@@ -2228,14 +2292,16 @@ discipline, `Discipline.deletions`): the objects being deleted are
 exactly the deletions' nodes, each once; an active object is allocated
 and its `stale` entries are exactly the references the loop has dropped
 (the first `k` of `delRefs`); a queued object has none (the loop drops
-every slot of what it deletes); and every node is of a kind the loop
-frees (`DelKind`). -/
+every slot of what it deletes); every node is of a kind the loop frees
+(`DelKind`); and every queued object's address fits a link
+(`Packable`: `get_next` reads 48 bits, object.cpp:287-296). -/
 structure GState.DelShape (s : GState) : Prop where
   perm : s.D.Perm (s.dels.flatMap DelRun.nodes)
   active : ∀ r ∈ s.dels, ∀ a k, r.active = some (a, k) → ∃ o, s.V.heap a = some o ∧
     k ≤ (delRefs o.2).length ∧ ∀ x, s.L.count (.stale a x) = ((delRefs o.2).take k).count x
   queued : ∀ r ∈ s.dels, ∀ t ∈ r.todo, ∀ x, s.L.count (.stale t x) = 0
   kind : ∀ a ∈ s.D, ∀ o, s.V.heap a = some o → DelKind o.2
+  packed : ∀ r ∈ s.dels, ∀ t ∈ r.todo, Packable t
 
 /-- No deletion in progress, nothing being deleted. -/
 theorem GState.DelShape.empty {s : GState} (hD : s.D = []) (hd : s.dels = []) : s.DelShape where
@@ -2243,6 +2309,7 @@ theorem GState.DelShape.empty {s : GState} (hD : s.D = []) (hd : s.dels = []) : 
   active r h := by rw [hd] at h; cases h
   queued r h := by rw [hd] at h; cases h
   kind a h := by rw [hD] at h; cases h
+  packed r h := by rw [hd] at h; cases h
 
 /-- The active object's next reference is still owned by it. -/
 theorem GState.DelShape.owning {s : GState} (hsh : s.DelShape) {i a k w : Nat} {r : DelRun}
@@ -2522,7 +2589,7 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
     rw [hbody ho ho']; exact hsh.kind _ hb o ho
   cases h with
   | @start _ _ a o ho haD hk _ _ _ hst0 _ _ hV _ _ _ _ hL hD hdl =>
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · rw [hD, hdl]; simpa [DelRun.nodes] using hsh.perm.cons a
     · intro r' hr' b k' hb
       rw [hdl] at hr'
@@ -2541,6 +2608,11 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
       rcases List.mem_cons.mp hb with rfl | hb
       · rw [hV, ho] at hob; cases hob; exact hk
       · exact hkind hb ob hob
+    · intro r' hr' t ht
+      rw [hdl] at hr'
+      rcases List.mem_cons.mp hr' with rfl | hr'
+      · simp at ht
+      · exact hsh.packed r' hr' t ht
   | @scanLive _ _ i a k w r o ow rc' hr ha ho hw _ hwo _ hdec hup hheld hD hL hdl =>
     have hLc : ∀ b x, s'.L.count (.stale b x) = s.L.count (.stale b x) + if a = b ∧ w = x then 1 else 0 := by
       intro b x
@@ -2562,7 +2634,7 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
     have hrnd := flatMap_nodup_mem DelRun.nodes s.dels hnd hmem
     simp only [DelRun.nodes, ha, Option.map_some, Option.toList_some, List.singleton_append,
       List.nodup_cons] at hrnd
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · rw [hD, hdl]
       have hp := flatMap_set_perm DelRun.nodes s.dels i hr ⟨some (a, k + 1), r.todo⟩
       have hn : DelRun.nodes ⟨some (a, k + 1), r.todo⟩ = r.nodes := by simp [DelRun.nodes, ha]
@@ -2589,7 +2661,12 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
         have hta : t ≠ a := fun e => hdisj hr hj hji hra (e ▸ htn)
         rw [hLc, hsh.queued r' (List.mem_of_getElem? hj) t ht x]; simp [Ne.symm hta]
     · intro b hb ob hob; rw [hD] at hb; exact hkind hb ob hob
-  | @scanFinal _ _ i a k w r o ow hr ha ho hw _ hwo _ _ _ _ hsw hkw _ _ hV _ _ _ hD hL hdl =>
+    · intro r' hr' t ht
+      rw [hdl] at hr'
+      rcases mem_set_cases hr' with rfl | ⟨j, -, hj⟩
+      · exact hsh.packed r hmem t ht
+      · exact hsh.packed r' (List.mem_of_getElem? hj) t ht
+  | @scanFinal _ _ i a k w r o ow hr ha ho hw _ hwo _ _ _ _ hsw hkw _ hpw hV _ _ _ hD hL hdl =>
     have hLc : ∀ b x, s'.L.count (.stale b x) = s.L.count (.stale b x) + if a = b ∧ w = x then 1 else 0 := by
       intro b x
       rw [hL, List.count_append]
@@ -2609,7 +2686,7 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
     have hrnd := flatMap_nodup_mem DelRun.nodes s.dels hnd hmem
     simp only [DelRun.nodes, ha, Option.map_some, Option.toList_some, List.singleton_append,
       List.nodup_cons] at hrnd
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · rw [hD, hdl, List.perm_iff_count]; intro y
       have hp := (flatMap_set_perm DelRun.nodes s.dels i hr ⟨some (a, k + 1), w :: r.todo⟩).count_eq y
       have h2 := hsh.perm.count_eq y
@@ -2642,6 +2719,13 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
       rcases List.mem_cons.mp hb with rfl | hb
       · rw [hV, hwo] at hob; cases hob; exact hkw
       · exact hkind hb ob hob
+    · intro r' hr' t ht
+      rw [hdl] at hr'
+      rcases mem_set_cases hr' with rfl | ⟨j, -, hj⟩
+      · rcases List.mem_cons.mp ht with rfl | ht
+        · exact hpw
+        · exact hsh.packed r hmem t ht
+      · exact hsh.packed r' (List.mem_of_getElem? hj) t ht
   | @free _ _ i a k r o hr ha ho hk _ _ hf hheld hD hL hdl =>
     have hLc : ∀ b x, b ≠ a → s'.L.count (.stale b x) = s.L.count (.stale b x) := fun b x hba => by
       rw [hL]; exact List.count_filter (by simp [InFlight.src, hba])
@@ -2650,7 +2734,7 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
     have hmem := List.mem_of_getElem? hr
     have haD := hsh.active_mem hr ha
     have hra : a ∈ r.nodes := by simp [DelRun.nodes, ha]
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · rw [hD, hdl, List.perm_iff_count]; intro y
       have hp := (flatMap_set_perm DelRun.nodes s.dels i hr ⟨none, r.todo⟩).count_eq y
       have h2 := hsh.perm.count_eq y
@@ -2677,9 +2761,14 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
       · have := hLle t x; rw [hsh.queued r hmem t ht x] at this; omega
       · have := hLle t x; rw [hsh.queued r' (List.mem_of_getElem? hj) t ht x] at this; omega
     · intro b hb ob hob; rw [hD] at hb; exact hkind (List.mem_of_mem_erase hb) ob hob
+    · intro r' hr' t ht
+      rw [hdl] at hr'
+      rcases mem_set_cases hr' with rfl | ⟨j, -, hj⟩
+      · exact hsh.packed r hmem t ht
+      · exact hsh.packed r' (List.mem_of_getElem? hj) t ht
   | @pop _ _ i t r rest hr ha ht _ hV _ _ hL hD hdl =>
     have hmem := List.mem_of_getElem? hr
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · rw [hD, hdl]
       have hp := flatMap_set_perm DelRun.nodes s.dels i hr ⟨some (t, 0), rest⟩
       have hn : DelRun.nodes ⟨some (t, 0), rest⟩ = r.nodes := by simp [DelRun.nodes, ha, ht]
@@ -2701,8 +2790,13 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
       · exact hsh.queued r hmem t' (by rw [ht]; exact List.mem_cons_of_mem _ ht') x
       · exact hsh.queued r' (List.mem_of_getElem? hj) t' ht' x
     · intro b hb ob hob; rw [hD] at hb; exact hkind hb ob hob
+    · intro r' hr' t' ht'
+      rw [hdl] at hr'
+      rcases mem_set_cases hr' with rfl | ⟨j, -, hj⟩
+      · exact hsh.packed r hmem t' (by rw [ht]; exact List.mem_cons_of_mem _ ht')
+      · exact hsh.packed r' (List.mem_of_getElem? hj) t' ht'
   | @finish _ _ i hr hV _ _ hL hD hdl =>
-    refine ⟨?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · rw [hD, hdl]
       have hp := flatMap_eraseIdx_perm DelRun.nodes s.dels i hr
       simp only [DelRun.nodes, Option.map_none, Option.toList_none, List.append_nil] at hp
@@ -2714,6 +2808,9 @@ theorem DelStep.shape {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') (
       rw [hdl] at hr'; rw [hL]
       exact hsh.queued r' (List.mem_of_mem_eraseIdx hr') t ht x
     · intro b hb ob hob; rw [hD] at hb; exact hkind hb ob hob
+    · intro r' hr' t ht
+      rw [hdl] at hr'
+      exact hsh.packed r' (List.mem_of_mem_eraseIdx hr') t ht
 
 /-- A step another thread takes, relative to the call's protected
 objects `Q`, consuming the thread's references `c` and producing `p`:
@@ -2916,6 +3013,7 @@ theorem GState.DelShape.keep {s s' : GState} (hsh : s.DelShape) (hinv : s.Inv) (
     (hstale : ∀ a ∈ s.D, ∀ x, s'.L.count (.stale a x) = s.L.count (.stale a x)) :
     s'.DelShape where
   perm := by rw [hD, hdl]; exact hsh.perm
+  packed r hr := by rw [hdl] at hr; exact hsh.packed r hr
   active r hr a k ha := by
     rw [hdl] at hr
     have haD : a ∈ s.D :=
@@ -3311,10 +3409,11 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   what the call rules read, from the call's and the caller's references
   and the persistent objects off the deletion list, is what the call
   reaches through owning edges, none of it a `stale` source
-  (`CallState.Reads.callAccessible_of_discipline`). No step adds a
-  `stale` entry (`LedgerStep`; a free removes its object's), the
-  deletion list is kept, and no step makes an old object visible that
-  was not (`OwnStep.visible_back`, `OtherStep.visible_back`): no
+  (`CallState.Reads.callAccessible_of_discipline`). Only a deletion
+  step adds a `stale` entry, from an object being deleted
+  (`LedgerStepD.stale`; a free removes its object's), an object leaves
+  the deletion list only when freed (`DelStep.D_back`), and no step
+  makes an old object visible that was not (`OwnStep.visible_back`, `OtherStep.visible_back`): no
   primitive shares an object (`Prim.noNewShared`), and a copy's fresh
   result holds only its source's references; a marking shares only
   objects with no `stale` slot (`EnvStep.mark`), whose children it
@@ -3325,12 +3424,18 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   visible to what was not (`OtherStep`). So a source keeps its status
   (`Discipline.staleSource_step`). While a call runs, the holders'
   remaining steps on their sources (the store completing a slot, a
-  reuse) and the deletions already running do not progress in this
-  model, beyond a source's free; they come with allocation, free and
-  slot completion as modelled steps (follow-up 4). A marking is one
+  reuse) do not progress in this model, beyond a source's free; they
+  come with allocation and slot completion as modelled steps
+  (follow-up 4). The deletions already running do (`EnvStep.del`). A marking is one
   whole step (`EnvMark`): `lean_mark_mt` paused part way, a parent
   marked and its children not yet, is not represented, and comes with
   split marking in follow-up 4.
+- `owned`: no single-threaded object of `Q` is `Accessible` to the
+  other threads, nor `DelAccess`: one reached only from the deletion
+  list, which no step but a deletion's touches, is still not
+  protectable, since the deletion will drop it.
+- `deletions`: the deletions in progress are in shape
+  (`GState.DelShape`).
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -3372,10 +3477,10 @@ discipline's rules for it:
 - it changes only objects it has access to: each object it changes, or
   acquires a reference to, was absent before it or is reachable by
   owning edges from an address the other threads hold a reference to,
-  or from a persistent object off the deletion list (`Accessible`), or
-  from an object being deleted (`DelAccess`: a deletion's drops and
-  frees, `DelStep`, act there, and nothing but a deletion step reaches
-  through it);
+  or from a persistent object off the deletion list (`Accessible`), or,
+  for a deletion's step (`DelStep`) alone, from an object being deleted
+  (`DelAccess`: its drops and frees act there; the paused deletion
+  holds no reference another step could use);
 - it stores only references it has access to: each reference an object
   it writes gains (more slots to `y` than the object had) is to an
   object that was absent before it or is `Accessible` (a persistent
@@ -3416,7 +3521,7 @@ def OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' 
     (∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q) ∧
     s'.mine = s.mine ∧
     (∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
-      s.g.V.heap x = none ∨ Accessible hf s x ∨ DelAccess s x) ∧
+      s.g.V.heap x = none ∨ Accessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x)) ∧
     (∀ x o' y, s'.g.V.heap x = some o' →
       ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
       s.g.V.heap y = none ∨ Accessible hf s y) ∧
@@ -3983,12 +4088,12 @@ theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
   · rw [h.2.2.2.1, hheld] at hr
     by_cases h' : s.mine r + hf r < s.g.held r
     · exact .inr (.inl (.root (.inl h')))
-    · exact h.2.2.2.2.1 r (.inr (by omega))
+    · exact (h.2.2.2.2.1 r (.inr (by omega))).imp_right (Or.imp_right And.right)
   · by_cases e : s'.g.V.heap r = s.g.V.heap r
     · rw [e] at ho'
       refine .inr (.inl (.root (.inr ⟨⟨o', ho', h0⟩, fun hr => ?_⟩)))
       have := h.1.D_back hr hrD; rw [e, ho'] at this; cases this
-    · exact h.2.2.2.2.1 r (.inl e)
+    · exact (h.2.2.2.2.1 r (.inl e)).imp_right (Or.imp_right And.right)
 
 /-- What is being deleted from after another thread's step was being
 deleted from, or reached by the other threads, before it
@@ -4024,7 +4129,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     rcases hch a (.inl hne) with h0 | hacc | hdacc
     · rw [ho] at h0; cases h0
     · exact (hd.owned a o hq ho hpos).1 hacc
-    · exact (hd.owned a o hq ho hpos).2 hdacc
+    · exact (hd.owned a o hq ho hpos).2 hdacc.2
   have hmk : ∀ {H' : LeanHeap}, (∀ a, Q a → H' a = s.g.V.heap a) →
       (∀ a o o', Q a → s.g.V.heap a = some o → H' a = some o' →
         o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc) := by
@@ -4060,7 +4165,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       rcases hch a (.inl e) with h0 | hacc | hdacc
       · rw [ho] at h0; cases h0
       · exact absurd hr (hx'.not_retained hacc)
-      · exact absurd hdacc (hx'.not_delAccess hd.inv.1)
+      · exact absurd hdacc.2 (hx'.not_delAccess hd.inv.1)
     | @write _ _ _ _ x _ _ _ _ _ hQx hRx hV =>
       have hu : ∀ a, a ≠ x → s'.g.V.heap a = s.g.V.heap a := fun a hne => by
         rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
@@ -4186,7 +4291,7 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
   refine ⟨.del h, hc, hcQ, hm, fun x hx => ?_, fun x o' y hx hy => ?_, fun x o ho hpos hx => ?_,
     fun x o o' y ho ho' hlt _ _ => ?_⟩
   · rcases hx with hx | hx
-    · exact .inr (.inr (hch x hx).1)
+    · exact .inr (.inr ⟨h, (hch x hx).1⟩)
     · exact absurd hx (Nat.lt_irrefl 0)
   · obtain ⟨o, ho, hb⟩ := hback x o' hx
     rw [ho, hb] at hy; exact absurd hy (Nat.lt_irrefl _)

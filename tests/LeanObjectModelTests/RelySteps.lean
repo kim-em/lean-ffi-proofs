@@ -1549,8 +1549,7 @@ theorem pop (rd : ByteReader) : DelStep A (fun _ => 0) (u₃ rd).g (u₄ rd).g :
 
 theorem freeC (rd : ByteReader) (hV : V.WF A rd) : DelStep A (fun _ => 0) (u₄ rd).g (u₅ rd).g :=
   .free (i := 0) (a := 0x80) (k := 0) (o := C) rfl rfl rfl rfl
-    ((hV.1.objAt (show V.heap 0x80 = some C from rfl)).delRead.link
-      (hV.1.objAt (show V.heap 0x80 = some C from rfl)).2.1 (setLink_writes rd))
+    ((hV.1.objAt (show V.heap 0x80 = some C from rfl)).delRead.link (setLink_writes rd))
     ⟨8, show (0x80, 8) ∈ V₁.blocks by decide⟩
     ⟨C, 8, rfl, show (0x80, 8) ∈ V₁.blocks by decide, rfl, fun _ _ => rfl⟩ rfl
     (show ([] : List Nat) = [0x80].erase 0x80 by decide) rfl rfl

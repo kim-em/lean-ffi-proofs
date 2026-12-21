@@ -274,7 +274,7 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     rcases h.2.2.2.2.1 b (.inl hne) with h0 | ha | ha
     · rw [h0] at hb; cases hb
     · exact hna ha
-    · exact hnd ha
+    · exact hnd ha.2
   exact ⟨he, h.stale hsh (by rw [he]; exact hb) fun hbD => hnd (.root hbD)⟩
 
 /-- An allocated object beyond the other threads' reach and deletions

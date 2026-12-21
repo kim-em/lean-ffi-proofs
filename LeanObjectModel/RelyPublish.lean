@@ -47,7 +47,10 @@ is visible after a step is fresh, was visible before it or is marked by
 it (`OwnStep.visible_back`, `OtherStep.visible_back`). An assumed step
 keeps the layout off what the call's and the caller's references do not
 see by its trusted premise (`EnvStep.assumed`, as its global invariant
-is). No step changes the deletion list. So a run from a laid-out state
+is). A deletion's step (`DelStep.laid`) writes only its object's count
+word or link, or frees it, and the deletion list's nodes after the
+step, whose headers it writes, are excepted (`EnvStep.laidOff`); a
+node leaves the list only when freed. So a run from a laid-out state
 of the discipline ends in one (`GRun.laid`). The deletion-only layout,
 `GState.Laid`, implies it (`GState.Laid.runLaid`), but a state with
 another thread's private object mid-update is not of that form.

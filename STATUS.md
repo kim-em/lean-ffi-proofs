@@ -887,7 +887,9 @@ and its exit are on main.
     the protected objects the caller holds, no protected object being
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
-    other threads, and every `stale` entry's source being deleted
+    other threads or from the deletion list (`DelAccess`, which only
+    a deletion's step touches: a protected object hanging only from a
+    paused deletion is excluded at entry), and every `stale` entry's source being deleted
     (whatever its header) or, at any count, not `Visible`: not reached
     through owning edges from the call's or the caller's references,
     nor from a shared object (multi-threaded or persistent) off the
@@ -1271,7 +1273,7 @@ and its exit are on main.
       (`DelStep`), and no other ledger step adds a `stale` entry;
     - byte frames for deletion-list nodes: a deletion's step takes the
       bytes it reads as premises (`DelRead`: an object's tag, `m_other`
-      and body; `LinkAt`: a queued node's link; `CountWordAt`: a
+      and the body words the loop reads, `DelBodyAt`; `LinkAt`: a queued node's link; `CountWordAt`: a
       dropped child's count word), not derived from a frame on the
       deletion list's nodes kept by every other step, the call's and the
       other threads' (to come with the atomic model, below);

@@ -827,6 +827,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
     { perm := by simp [sa, DelRun.nodes]
       active := by simp [sa]
       queued := by simp [sa, L]
+      packed := by simp [sa, Packable]
       kind := fun a ha o ho => by
         simp only [sa, List.mem_singleton] at ha; subst ha; cases ho
         exact fun _ _ => ⟨nofun, nofun⟩ }
@@ -1332,6 +1333,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
         · subst e; decide
         · simp [sd, DeletingSource.P₁, delRefs, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm e]
       queued := by simp [sd]
+      packed := by simp [sd, Packable]
       kind := fun a ha o ho => by
         simp only [sd, List.mem_singleton] at ha; subst ha; cases ho
         exact fun _ _ => ⟨nofun, nofun⟩ }
@@ -1412,6 +1414,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
         · subst e; decide
         · simp [sd, DeletingSource.P₁, delRefs, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm e]
       queued := by simp [sd]
+      packed := by simp [sd, Packable]
       kind := fun a ha o ho => by
         simp only [sd, List.mem_singleton] at ha; subst ha; cases ho
         exact fun _ _ => ⟨nofun, nofun⟩ }
