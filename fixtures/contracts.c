@@ -54,11 +54,13 @@ Output, one record per line, numbers in hex (counts as signed decimal):
         its bytes other than m_rc are those before the call, or I.F when
         it was freed. REQS: the sizes of the operator new[] requests
         during the call (the worklist's growth), in order (- for none).
-  markfail CALL NODES K END   the same marking in a child process whose
+  markfail CALL NODES K AT END   the same marking in a child process whose
         K-th operator new[] request during the call fails (the real
         operator new[] asked for SIZE_MAX, which throws std::bad_alloc):
-        END abort when the child ended by SIGABRT, ret when the call
-        returned, other otherwise.
+        AT the ordinal of the request the child's wrapper failed, as it
+        reported it through a pipe just before (0 for none); END abort
+        when the child ended by SIGABRT, ret when the call returned,
+        other otherwise.
   fobj K N SZ           lean_free_object of a kind K (as for del) of N
         fields or capacity N: SZ as in FREES
   num T OP A B RES OPS FREES   a big-number call (milestone 5) on the `Nat`s
@@ -264,16 +266,20 @@ void __wrap_mi_free_size(void *p, size_t n) {
 /* The worklist's growth, through the linker's --wrap: each operator
    new[] (`_Znam`) request from the runtime library is logged while
    `newlog` is set, and the `newfail`-th fails as the real one fails,
-   asked for SIZE_MAX. */
+   asked for SIZE_MAX, after writing its ordinal to `newfd` (when not
+   -1), so that the parent of a `markfail` child knows which failed. */
 void *__real__Znam(size_t n);
 enum { MAXNEW = 64 };
-static int newlog, nnew, newfail;
+static int newlog, nnew, newfail, newfd = -1;
 static size_t newsz[MAXNEW];
 void *__wrap__Znam(size_t n) {
     if (newlog) {
         if (nnew == MAXNEW) { fprintf(stderr, "contracts: the new[] log is full\n"); exit(1); }
         newsz[nnew++] = n;
-        if (newfail == nnew) return __real__Znam(SIZE_MAX);
+        if (newfail == nnew) {
+            if (newfd >= 0 && write(newfd, &nnew, sizeof nnew) != sizeof nnew) _exit(3);
+            return __real__Znam(SIZE_MAX);
+        }
     }
     return __real__Znam(n);
 }
@@ -550,10 +556,14 @@ static void mark(const char *call, const node *g, int n) {
    end, which the contracts allow to be an abort only. */
 static void markfail(const char *call, const node *g, int n, int k) {
     static lean_object *objs[MAXN];
+    int pfd[2];
+    if (pipe(pfd) != 0) { perror("pipe"); exit(1); }
     fflush(stdout);
     pid_t pid = fork();
     if (pid < 0) { perror("fork"); exit(1); }
     if (pid == 0) {
+        close(pfd[0]);
+        newfd = pfd[1];
         /* the child: std::terminate's message is not part of the record,
            and its abort dumps no core */
         prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
@@ -565,11 +575,15 @@ static void markfail(const char *call, const node *g, int n, int k) {
         newlog = 0;
         _exit(0);
     }
+    close(pfd[1]);
+    int at = 0;
+    if (read(pfd[0], &at, sizeof at) != sizeof at) at = 0;
+    close(pfd[0]);
     int st;
     if (waitpid(pid, &st, 0) != pid) { perror("waitpid"); exit(1); }
     printf("markfail %s ", call);
     print_nodes(g, n);
-    printf(" %d %s\n", k, WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT ? "abort"
+    printf(" %d %d %s\n", k, at, WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT ? "abort"
         : WIFEXITED(st) && WEXITSTATUS(st) == 0 ? "ret" : "other");
 }
 

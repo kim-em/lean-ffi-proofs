@@ -280,14 +280,21 @@ theorem markAbortB_per {V : AllocView} {rd : ByteReader} {nodes : List Obj}
     MarkPersistent (nodeAddr 0) V rd .abort :=
   MarkPersistent.abort_of_exec (by simpa [markAbortB, markWalk] using h)
 
-/-- Check a `markfail` record: a marking whose `k`-th worklist growth
+/-- Check a `markfail` record: the graph is well formed (every reference
+to a node), the child's wrapper failed the `k`-th growth (`failed`, which it
+reported), a marking whose `k`-th worklist growth
 failed may end only by aborting, which the contract's abort clause must
 allow (`markAbortB`, by `markAbortB_mt` and `markAbortB_per` that
 clause), and a `k`-th growth must be one the walk makes (`MarkSpills`). -/
-def checkMarkFail (call : String) (nodes : List Obj) (k : Nat) (fin : String) : Option String :=
+def checkMarkFail (call : String) (nodes : List Obj) (k failed : Nat) (fin : String) : Option String :=
   Id.run do
   if nodes.isEmpty then return some "markfail: no nodes"
   let H := LeanHeap.ofList ((List.range nodes.length).zip nodes |>.map fun (i, o) => (nodeAddr i, o))
+  for o in nodes do
+    for b in o.2.refs do
+      unless (H b).isSome do return some s!"markfail: a reference {b} to no node"
+  unless failed == k do
+    return some s!"markfail {call}: growth {k} was to fail, the child's wrapper failed growth {failed}"
   let some (P, f) := (if call == "mt" then some (isUnshared, markMtRc)
     else if call == "per" then some (hasRc, fun _ => 0) else none) | return some s!"markfail {call}?"
   let some t := markWalk P f H nodes | return some "markfail: the walk does not end"
@@ -1491,10 +1498,10 @@ def checkLine (line : String) : Option String :=
         | _ => none), parseList reqs hexVal with
     | some nodes, some frees, some after, some reqs => checkMark call nodes frees after reqs
     | _, _, _, _ => some s!"bad line {line}"
-  | ["markfail", call, nodes, k, fin] =>
-    match parseList nodes parseNode, k.toNat? with
-    | some nodes, some k => checkMarkFail call nodes k fin
-    | _, _ => some s!"bad line {line}"
+  | ["markfail", call, nodes, k, failed, fin] =>
+    match parseList nodes parseNode, k.toNat?, failed.toNat? with
+    | some nodes, some k, some failed => checkMarkFail call nodes k failed fin
+    | _, _, _ => some s!"bad line {line}"
   | ["fobj", k, n, frees] =>
     match hexVal n, parseList frees parseFree with
     | some n, some [(0, sz)] =>

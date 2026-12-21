@@ -893,7 +893,9 @@ mutate("markreqextra", "mark mt c.1.0.n1.n2.s5,", field(5, lambda p: "100"))
 mutate("markpast16", "mark mt a.1.48.", field(4, lambda p: p.replace(",20.-1.1,", ",20.1.1,")))
 mutate("markboundary", "mark mt c.1610612736.0.n1,c.1610612736.",
        field(4, lambda p: p.replace("0.-1879048192", "0.-1610612736")))
-mutate("markfailret", "markfail mt ", field(4, lambda p: "ret"))
+mutate("markfailret", "markfail mt ", field(5, lambda p: "ret"))
+mutate("markfailat", "markfail mt ", field(4, lambda p: "1"), lambda l: l.split(" ")[3] == "2")
+mutate("markfaildangle", "markfail mt a.1.48.", field(2, lambda p: p.replace(",c.-1.0,", ",c.-1.0.n999,", 1)))
 mutate("markfailk", "markfail mt c.1.0.s3.", field(3, lambda p: "2"))
 # drops on graphs lean_mark_mt shared: a survivor's multi-threaded count
 # not decremented, a frozen child's count moved, the root's final
@@ -923,7 +925,7 @@ for m in survivor order size unfreed copybytes elemcount fobj sibling noercs ens
     apchainargs apchainres apchainfree apchainother apchaincap apchainfixcap apchainfixnew \
     markstop markfreeze markper marktask markbytes \
     markfree markbadfield markeven markreqdrop markreqsize markreqextra markpast16 markboundary \
-    markfailret markfailk mtdropsurv mtdropfrozen mtdropfree mtdroproot; do
+    markfailret markfailk markfailat markfaildangle mtdropsurv mtdropfrozen mtdropfree mtdroproot; do
   if out=$(.lake/build/bin/contractcheck "$work/cmut-$m.txt" 2>&1 >/dev/null); then
     echo "contracts self-test: the $m mutation was not reported"; exit 1
   fi
