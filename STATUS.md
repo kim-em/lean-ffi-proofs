@@ -1355,11 +1355,13 @@ and its exit are on main.
     the single-threaded constructor it holds (no `Rely` step) among
     another thread's committed drop of the shared box that constructor
     owns, the box read as `7`; on a run-state run from a state of the
-    invariant whose ledger changes, by another thread's acquisition,
-    before the application, framed at the new state; and on a parent
-    with a `stale` slot, whose target is outside the protected owned
-    footprint, asked no protection and freed, while its clean field is
-    read (at the heap level and through `GRun.valueAt_on`).
+    invariant whose ledger changes, by a synthetic acquisition (not a
+    modelled `EnvStep`), before the application, framed at the new state
+    and returning to a state of the invariant; and on a parent with a
+    `stale` slot, whose target is outside the protected owned footprint,
+    asked no protection and freed by the call, while its clean field is
+    read (heap level; over run states of the invariant, through
+    `GRun.valueAt_on`, the same read without the free).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is

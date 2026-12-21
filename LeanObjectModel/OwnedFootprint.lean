@@ -20,8 +20,10 @@ forcing (`CallGlobal.lean`, `ApplyGlobal.lean`, framed by
 references outside the call reach through owning edges
 (`GlobalProtected`, `OwnedReach` on the entry ledger), and may write or
 free an object reached only through a `stale` edge (one the call holds
-at count 1). And they move counts of protected objects (the call's own
-drops), which `Rely` does not allow. This file states what a call among
+at count 1). And they move counts of protected objects as `Rely` does
+not allow: `Rely` lets a multi-threaded count move within its bound,
+but keeps a single-threaded one fixed, which the call's own increments
+and drops of its single-threaded objects change. This file states what a call among
 other threads needs over the owned reach.
 
 - **The owned footprint** (`OwnedFootprint H L w`): the objects reached
@@ -155,8 +157,9 @@ def OwnedFootprint (H : LeanHeap) (L : List InFlight) (w : Nat) : Nat → Prop :
   OwnedReach H L (fun _ => True) fun a => a = w ∧ ¬ IsScalar a
 
 /-- **Every edge of `w`'s footprint is owning** (trusted, docs/TRUST.md):
-for each object `y` physically reachable from `w` and each object `x`
-it has a slot to, the ledger has fewer `stale y x` entries than `y` has
+for each object `y` physically reachable from `w` and each address `x`
+one of its slots holds (whether or not an object is still there: freeing
+a `stale` slot's target does not make the slot owning), the ledger has fewer `stale y x` entries than `y` has
 slots to `x`, so the physical and owned footprints are one
 (`FootClean.ownedFootprint_iff`). It is a test on source–target pairs,
 not on slots: `y` with two slots to `x` and one `stale y x` entry passes,
@@ -316,11 +319,14 @@ it holds through owning edges** (`Interleaved.valueAt_rc` beyond
 read-only calls): the other threads' RC steps protect the owned
 footprint of `p` on the entry ledger `L` (`Protects` only there); the
 call's own steps keep its shapes from any state whose shapes on it are
-those at entry, and may move counts (their own drops) and write or free
-what `p` reaches only through a `stale` edge; and `p`'s footprint is
-clean on `L` (`FootClean`), since `ValueAt` reads the physical
-footprint. Then `p` keeps its representation, and a safely published
-reader reads its value. -/
+those at entry, and may move counts as `Rely` does not allow (a
+single-threaded one); and `p`'s footprint is clean on `L` (`FootClean`),
+since `ValueAt` reads the physical footprint. Then `p` keeps its
+representation, and a safely published reader reads its value. With
+`p` clean, its physical and owned footprints are one, so nothing `p`
+reaches is reached only through a `stale` edge: a call that writes or
+frees such an object is the case of a word read apart from the
+protected root (`Interleaved.valueAt_owned_field`, `Interleaved.valueAt_on`). -/
 theorem Interleaved.valueAt_owned {own : LeanHeap → LeanHeap → Prop} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] {hc : Nat → Nat} {L : List InFlight} {H H' : LeanHeap} {x : α} {p : Nat}
     {rd' : ByteReader}
@@ -405,7 +411,9 @@ of the call's own transitions over the global invariant keeps, seen
 from a word `w` the caller keeps. It is the frame alone, an
 abstraction: it does not tie `ext` to the state's holdings, ask the
 global invariant at either end, or witness a call's transition (an
-identical state is one, by `HeapFrame.refl`, for any `ext`).
+identical state is one, by `HeapFrame.refl`, for any `ext` with
+`0 < ext w` when `w` is not a tagged scalar, whatever the state
+holds).
 `CallPost.globalFrame`, `Apply.globalFrame` and `ThunkForce.globalFrame`
 supply the frame of one: they take the operation's transition, the
 invariant at its entry with `ext` and its ledger conditions as premises,
