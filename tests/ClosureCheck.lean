@@ -43,8 +43,8 @@ replaying it on `CallCheck.CS`:
   each have been stored into since its allocation before it is
   published), into a constructor the call holds exclusively (a reused
   one: `lean_ctor_set` at one of its fields, `lean_ctor_set_tag`) as an
-  in-place `write`; a reference the call stores or drops without a
-  token for it, one it took out of such an object's field without a
+  in-place `write`; a reference the call drops, or stores into a
+  reused constructor, without a token for it, one it took out of such an object's field without a
   count change (`ExpandResetReuse`'s reuse), is first moved out of the
   one slot holding it by a `write` of a tagged scalar there, the
   convention `CallRules.lean` gives: until the code sets that slot, its

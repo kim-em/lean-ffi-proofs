@@ -81,7 +81,7 @@
 #      CallRules' `free`, and C3's free wrappers. The pinned EmitC emits no free of a
 #      raw block, so `freeRaw` has no fixture.
 #   F3 exclusive reuse: on lean_is_exclusive, a slot whose reference the
-#      code moves out and uses (drops, retains or stores elsewhere)
+#      code moves out and drops, or stores into a reused constructor,
 #      before overwriting the slot is replayed as a write of a tagged
 #      scalar at that first use (byte-equivalent to the point it leaves
 #      the slot), one overwritten first through the overwrite, and lean_ctor_set and
@@ -585,7 +585,7 @@ store-kind|write_exclusive [^ ]* record [0-9]+: a store at offset [0-9]+ of the 
 moved-unset|drop_moved [^ ]* record [0-9]+: the slots \[.*\] moved out of objects and never set
 tag-unlogged|set_tag [^ ]* record [0-9]+: byte [0-9]+ is 1, the replayed state's \(some 0\)
 free-other|free [^ ]* record [0-9]+: the allocator freed \[[0-9]+\], the replayed step \[[0-9]+\]
-free-shared|free [^ ]* record [0-9]+: the rules reject
+free-shared|free [^ ]* record [0-9]+: the rules reject CallCheck.Act.free
 survivor-freed|known_survivor [^ ]* record [0-9]+: the allocator freed
 known-survivor-count|known_survivor [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
 freed-listed|known_freed [^ ]* record [0-9]+: the snapshot has an untracked region
