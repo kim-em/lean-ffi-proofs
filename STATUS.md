@@ -939,9 +939,10 @@ and its exit are on main.
   - The closure and big-number contracts that run no code, as whole
     steps over the global invariant (`LeanObjectModel/ClosureGlobal.lean`,
     `BigNumGlobal.lean`, theorems only, no new definition), each with
-    the ledger it leaves exact: the ledger after the step is the one
-    before with the skips its primitives record appended, as the
-    transition fixes them (`IncEachSkips`, `DropSkips`). A closure's
+    the ledger its contract's own steps leave exact: the ledger after
+    the step is the one before with the skips those primitives record
+    appended, as the transition fixes them (`IncEachSkips`,
+    `DropSkips`). A closure's
     release (`ReleaseClosure.globalInv`): exclusive, its block freed and
     its references the thread's, no entry added; shared, each fixed
     argument incremented (`GlobalInv.incEach_skips`: acquired as
