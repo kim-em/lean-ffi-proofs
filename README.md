@@ -105,7 +105,9 @@ The main entry points:
 - **The RC discipline** (`RC.lean`): `RCSound`, `RCBalanced` (`consumed` and `produced`) and
   `FrameOK`. The ownership predicates `Ref`, `Uniq` and `RightToMutate` are in `Ownership.lean`,
   with the framing theorem `exclusive_frame`, which needs the right to mutate, not only an
-  exclusive count. The `rc_balance` tactic is in `FreeFacts.lean`.
+  exclusive count. Their forms over the global invariant, for states with other threads'
+  transfers in flight, are `Uniq.sole_global` and `exclusive_frame_global`
+  (`OwnershipGlobal.lean`). The `rc_balance` tactic is in `FreeFacts.lean`.
 - **The runtime contracts** over an `AllocView`: allocation, panics and count updates, drops and
   deletion, frees, the copies and `ensure_exclusive` (`Runtime.lean`, with their facts in
   `RuntimeFacts.lean`, `ResultFacts.lean`, `FreeFacts.lean` and `CopyFacts.lean`). The

@@ -25,6 +25,10 @@ soundness against `RCSound`, `RCBalanced` and `FrameOK`:
   `p` at count 1 is the caller's, whose fact about `p` must survive;
 - `Reuses`: the no-allocation, in-place guarantee of `reuses`.
 
+`OwnershipGlobal.lean` restates `Uniq.sole` and `exclusive_frame` over
+the global invariant (`GlobalInv`), where other threads may have
+transfers in flight.
+
 Representation facts are local (`LeanRepr.Local`): they read only the
 tags, `m_other` and bodies of the objects reachable from their word
 (`Footprint`), never a count.

@@ -617,15 +617,29 @@ and its exit are on main.
     increments would reject (the domains, the step lemmas, and the
     whole-step facts applied to a hypothetical outcome; no run of the
     calls is built).
+  - The milestone 4 ownership lemmas over the global invariant
+    (`LeanObjectModel/OwnershipGlobal.lean`, theorems only, no new
+    definition): `Uniq.sole_global` (with `Uniq`, a held reference and
+    `StaleOnly`, that reference is the only one held and each object's
+    edges to the object are exactly its `stale` entries; `NoRefsTo`
+    with an empty ledger, `Uniq.sole_global_nil`) and
+    `exclusive_frame_global` (a write that keeps the shape of every
+    object but `p` preserves every representation fact at another word,
+    given `Uniq`, the right to mutate, `StaleOnly`, and no object in that
+    word's footprint with a `stale` entry to `p`; `GlobalExclusive.frame`
+    from the one-state `GlobalExclusive`). Like `GlobalExclusive`, both
+    are about one state and the write from it; that no other thread
+    acquires `p` in between is the ownership discipline, not derived.
+    Non-vacuity on a state `RCSound` rejects (a moved field's `stale`
+    slot to `p`), with a witness that the frame's `stale` hypothesis is
+    needed (`tests/LeanObjectModelTests/OwnershipGlobal.lean`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
-    left without a `GlobalInv` form. What remains is not a `GlobalInv`
+    left without a `GlobalInv` form, and so are its ownership lemmas
+    `Uniq.sole` and `exclusive_frame` (`OwnershipGlobal.lean`). What remains is not a `GlobalInv`
     domain gap: `mi_free`'s raw-block arm (a pending block the caller
-    owns) is not restated, as it assumes no count soundness; the
-    milestone 4 ownership lemmas `Uniq.sole` and `exclusive_frame` are
-    stated under `RCSound` only, their one-state analogue under
-    `GlobalInv` being `GlobalExclusive.not_reachable`; and the premises
+    owns) is not restated, as it assumes no count soundness; and the premises
     on the other threads (`DropLedgerOK`, `StaleOnly`, and for a
     result's value the absence of a reachable `stale` source) are not
     derived.
