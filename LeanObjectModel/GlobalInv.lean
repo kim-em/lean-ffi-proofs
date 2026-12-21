@@ -1213,6 +1213,47 @@ section Writes
 
 variable {H : LeanHeap} {held held' : Nat → Nat} {L L' : List InFlight} {D : List Nat}
 
+/-- **A store into the object at `p`** that changes its header only
+off the count (`hd.rc = op.1.rc`) and its body to `b`, with the
+ledger's balance (`hbal`), the unreferenced objects' edges (`hU`) and
+the `stale` bound kept (`GlobalCount.setBody'` keeps the header). -/
+theorem GlobalCount.setObj (h : GlobalCount H held L D) {p : Nat} {op : Obj}
+    (hp : H p = some op) (hd : ObjHdr) (hrc : hd.rc = op.1.rc) (b : ObjBody)
+    (hbal : ∀ c, (b.refs.count c : Int) - op.2.refs.count c + held' c + ledgerAt L' c =
+      held c + ledgerAt L c)
+    (hU : ∀ c, c ∈ D ∨ H c = none → Unreferenced H held L c →
+      b.refs.count c + L.count (.stale p c) = op.2.refs.count c + L'.count (.stale p c) ∧
+      held' c = held c ∧ (∀ x ∈ L', x.target = c → x ∈ L ∨ x.src.isSome) ∧
+      ∀ src, src ≠ p → L'.count (.stale src c) = L.count (.stale src c))
+    (hstale : ∀ src c, L'.count (.stale src c) ≤
+      (((H.set p (hd, b)) src).map fun o => o.2.refs.count c).getD 0) :
+    GlobalCount (H.set p (hd, b)) held' L' D := by
+  have hst := h.stale_le
+  obtain ⟨S, hS, hc, hnd, hDl, hU0, -⟩ := h
+  have hpS : p ∈ S := hS.2 p (by simp [hp])
+  have he : ∀ c, edgesFrom (H.set p (hd, b)) S c + op.2.refs.count c =
+      edgesFrom H S c + b.refs.count c := edgesFrom_set hS hp (hd, b)
+  refine ⟨S, hS.set hpS _, fun c o' n hc' hcD hn => ?_, hnd, fun c hcD => LeanHeap.set_live (hDl c hcD),
+    fun c hcn => ?_, hstale⟩
+  · have hold : ∃ o, H c = some o ∧ o.1.rc = o'.1.rc := by
+      by_cases hcp : c = p
+      · subst hcp; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc'
+        exact ⟨op, hp, by rw [← hc', hrc]⟩
+      · simp only [LeanHeap.set, hcp, ite_false] at hc'; exact ⟨o', hc', rfl⟩
+    obtain ⟨o, ho, hrc⟩ := hold
+    have := hc c o n ho hcD (by rw [hrc]; exact hn)
+    have := he c; have := hbal c
+    omega
+  · have hcn' : c ∈ D ∨ H c = none := hcn.imp id fun hn => by
+      have hcp : c ≠ p := fun e => by subst e; simp [LeanHeap.set] at hn
+      simpa [LeanHeap.set, hcp] using hn
+    have hU1 := hU0 c hcn'
+    obtain ⟨hb, hh, hs, hr⟩ := hU c hcn' hU1
+    refine hU1.step (fun src => hst src c) hh hs fun c' => ?_
+    by_cases hcp : c' = p
+    · subst hcp; simp only [LeanHeap.set, ite_true, hp, Option.map_some, Option.getD_some]; omega
+    · rw [hr c' hcp]; simp [LeanHeap.set, hcp]
+
 /-- A step that rewrites the body of the object at `p` (its header
 kept), with what the threads hold and the ledger making up, on every
 object, for the references it adds or removes; at the objects being
@@ -1228,32 +1269,8 @@ theorem GlobalCount.setBody' (h : GlobalCount H held L D) {p : Nat} {op : Obj}
       ∀ src, src ≠ p → L'.count (.stale src c) = L.count (.stale src c))
     (hstale : ∀ src c, L'.count (.stale src c) ≤
       (((H.set p (op.1, b)) src).map fun o => o.2.refs.count c).getD 0) :
-    GlobalCount (H.set p (op.1, b)) held' L' D := by
-  have hst := h.stale_le
-  obtain ⟨S, hS, hc, hnd, hDl, hU0, -⟩ := h
-  have hpS : p ∈ S := hS.2 p (by simp [hp])
-  have he : ∀ c, edgesFrom (H.set p (op.1, b)) S c + op.2.refs.count c =
-      edgesFrom H S c + b.refs.count c := edgesFrom_set hS hp (op.1, b)
-  refine ⟨S, hS.set hpS _, fun c o' n hc' hcD hn => ?_, hnd, fun c hcD => LeanHeap.set_live (hDl c hcD),
-    fun c hcn => ?_, hstale⟩
-  · have hold : ∃ o, H c = some o ∧ o.1.rc = o'.1.rc := by
-      by_cases hcp : c = p
-      · subst hcp; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc'
-        exact ⟨op, hp, by rw [← hc']⟩
-      · simp only [LeanHeap.set, hcp, ite_false] at hc'; exact ⟨o', hc', rfl⟩
-    obtain ⟨o, ho, hrc⟩ := hold
-    have := hc c o n ho hcD (by rw [hrc]; exact hn)
-    have := he c; have := hbal c
-    omega
-  · have hcn' : c ∈ D ∨ H c = none := hcn.imp id fun hn => by
-      have hcp : c ≠ p := fun e => by subst e; simp [LeanHeap.set] at hn
-      simpa [LeanHeap.set, hcp] using hn
-    have hU1 := hU0 c hcn'
-    obtain ⟨hb, hh, hs, hr⟩ := hU c hcn' hU1
-    refine hU1.step (fun src => hst src c) hh hs fun c' => ?_
-    by_cases hcp : c' = p
-    · subst hcp; simp only [LeanHeap.set, ite_true, hp, Option.map_some, Option.getD_some]; omega
-    · rw [hr c' hcp]; simp [LeanHeap.set, hcp]
+    GlobalCount (H.set p (op.1, b)) held' L' D :=
+  h.setObj hp op.1 rfl b hbal hU hstale
 
 /-- The case of `GlobalCount.setBody'` that changes nothing about the
 objects being deleted and the addresses without one. -/

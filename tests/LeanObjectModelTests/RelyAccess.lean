@@ -480,7 +480,8 @@ example {rd : ByteReader} (hV : V.WF A rd) :
       ⟨⟨V.freeObj 0x600, rd, fun q => (s rd).held q + (C.2.refs.count q - L.count (.stale 0x600 q)) -
         single 0x600 q, L', (s rd).D, [], [], []⟩, callLeaf, fun _ => False, fun _ => False⟩ := by
     refine ⟨.prim hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-      fun x o _ _ hx => ?_, hE.gain, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
+      fun x o _ _ hx => ?_, hE.gain, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      hE.staleRule⟩
     · have := callLeaf_own q
       show single 0x600 q + callLeaf q + 0 ≤ heldOf hl q
       by_cases e : q = 0x600
@@ -1089,7 +1090,8 @@ example {rd : ByteReader} (hV : V.WF A rd) :
       ⟨⟨V', rd' rd, fun q => heldOf hl q + 0 - single 0x300 q, L', [], [], [], []⟩, fun _ => 0,
           fun _ => False, fun _ => False⟩ := by
     refine ⟨.prim hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-      fun _ _ _ _ _ => rfl, hE.gain, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
+      fun _ _ _ _ _ => rfl, hE.gain, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      hE.staleRule⟩
     · have := own_le q
       show single 0x300 q + 0 + 0 ≤ heldOf hl q
       by_cases e : q = 0x300
@@ -1270,7 +1272,8 @@ example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
   have hstep : OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (RefInStruct.sr rd) (s' rd) := by
     refine ⟨hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-      fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
+      fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      OtherStep.staleRule_of fun _ _ _ _ => rfl⟩
     · have := callV_le q; show 0 + callV q + 0 ≤ heldOf hl q; omega
     · rcases hx with hx | hx
       · exact .inl (old_none (fresh hx))
