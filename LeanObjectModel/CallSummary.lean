@@ -1,0 +1,1148 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.CallRules
+public import LeanObjectModel.CopyFacts
+public import LeanObjectModel.Ownership
+public import LeanObjectModel.ResultFacts
+
+/-!
+# The call summary (decision 26 b′)
+
+What a caller of opaque compiled code may conclude from the trusted
+operation rules (`CallRules.lean`), without looking inside the callee.
+Everything here is proved.
+
+A caller describes what it keeps through the call with a `CallFrame`:
+the references held outside the call (`ext`: the caller's own, other
+frames' and the declared globals'), and the blocks it has reserved
+(`reserved`, pending blocks such as `apply_oversat`'s retired closure).
+`CallInv` is the invariant every legal step preserves (`CallStep.inv`):
+the view consistent, the counts sound for `ext` plus the call's tokens,
+every token and every reference in `ext` to a live object, the raw
+blocks the call's and pending, the reserved blocks pending and not the
+call's, and everything the call can read in the domain of a drop
+(`DropStorage`). `EntryOK` is that invariant at entry.
+
+Each step also keeps the caller's part (`StepFrame`): every object
+reachable from `ext` (`Protected`) keeps its shape and its allocator
+block, and its bytes other than `m_rc`, with the reserved blocks' bytes
+(`ProtByte`), are unchanged. The frame is checked at every step, so it holds at every
+state of the observed trace (`LegalRun.summary`, `CallPost.trace`, for
+returns and aborts alike), not only at its end: a write to the caller's
+part that a later step restores is not a legal run.
+
+`CallPost.summary` is the theorem for a return: the view consistent;
+`RCSoundMT` for the caller's references plus the result's
+(`RC balance`, derived from the rules, not trusted); the result live
+and in the domain of a drop; the frame; the reserved blocks still
+pending. `CallPost.keeps_dropStorage` carries the caller's drop domain
+through the call. `CallPost.keeps_repr` carries a local representation fact at
+a word the caller refers to through the call. `CallInv.dropPre` shows
+that every drop a legal run makes is in `DecRef`'s domain.
+
+Non-vacuity: `entryOK_of` builds `EntryOK` from its parts, and `tests/LeanObjectModelTests/CallRules.lean` has
+legal runs for an identity callee, a callee that allocates a `String`,
+and one that drops a capture, with their summaries.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+/-- What a caller keeps through a call: the references held outside it
+(`ext`, every frame's and every global's), and the pending blocks it has
+reserved. -/
+structure CallFrame where
+  ext : Nat → Nat
+  reserved : List (Nat × Nat)
+
+/-- The objects reachable from `roots`, with a tracked count, are in
+the domain of a drop (`DropPre`'s storage conditions): allocator-backed
+with their allocation size, at a packable address, and not tasks. -/
+def DropStorage (V : AllocView) (roots : Nat → Prop) : Prop :=
+  ∀ c, Reachable V.heap roots c → ∀ o, V.heap c = some o → (rcKind o.1.rc).logical.isSome →
+    AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs
+
+/-- The invariant of a call with frame `F` and globals `G`, which every
+operation keeps (`CallStep.inv`). -/
+structure CallInv (F : CallFrame) (G : Nat → Prop) (s : CallState) : Prop where
+  wf : s.view.WF s.bytes
+  sound : RCSoundMT s.view.heap (fun q => F.ext q + s.held q)
+  held_live : ∀ q, 0 < s.held q → s.view.heap.Live q
+  ext_live : ∀ q, 0 < F.ext q → s.view.heap.Live q
+  globals : ∀ g, G g → 0 < F.ext g
+  raw_nodup : s.raw.Nodup
+  raw_pending : ∀ b ∈ s.raw, b ∈ s.view.pending
+  raw_packable : ∀ b ∈ s.raw, Packable b.1
+  reserved : ∀ b ∈ F.reserved, b ∈ s.view.pending ∧ b ∉ s.raw
+  storage : DropStorage s.view (fun q => 0 < s.held q ∨ G q)
+
+/-- The entry conditions of a call on `args` from `V` and `rd`, with
+frame `F` and globals `G`: the invariant at the entry state. So the
+arguments' references are the call's (`argRefs`), on top of `F.ext`; the
+non-scalar arguments are live; every global is referred to from
+outside (its variable's reference); and the arguments' and globals'
+reach is in the domain of a drop. -/
+abbrev EntryOK (F : CallFrame) (G : Nat → Prop) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) : Prop :=
+  CallInv F G (CallState.entry args V rd)
+
+/-- The objects the caller's references reach. -/
+def Protected (F : CallFrame) (H : LeanHeap) : Nat → Prop :=
+  Reachable H fun q => 0 < F.ext q
+
+/-- The bytes the caller keeps: those of its reserved blocks, and those
+of each object its references reach, but its count (`m_rc`, the first
+four bytes), which a retain or a drop of a shared object writes. -/
+def ProtByte (F : CallFrame) (V : AllocView) (x : Nat) : Prop :=
+  (∃ b ∈ F.reserved, b.1 ≤ x ∧ x < b.1 + b.2) ∨
+    ∃ c o, Protected F V.heap c ∧ V.heap c = some o ∧ c + 4 ≤ x ∧ x < c + o.extent
+
+/-- The caller's part is unchanged from `s` to `s'`: the objects its
+references reach keep their shapes and their allocator blocks, and
+none starts being tracked, and the bytes it keeps their values. -/
+structure StepFrame (F : CallFrame) (s s' : CallState) : Prop where
+  shape : ∀ c, Protected F s.view.heap c → SameShape s.view.heap s'.view.heap c
+  bytes : ∀ x, ProtByte F s.view x → s'.bytes x = s.bytes x
+  blocks : ∀ c n, Protected F s.view.heap c → (c, n) ∈ s.view.blocks → (c, n) ∈ s'.view.blocks
+  tracked : ∀ c o', Protected F s.view.heap c → s'.view.heap c = some o' →
+    (rcKind o'.1.rc).logical.isSome → ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome
+
+/-! ## Generic facts -/
+
+theorem RCSoundMT.mono {H : LeanHeap} {e e' : Nat → Nat} (h : RCSoundMT H e)
+    (hle : ∀ x, (H x).isSome → e' x ≤ e x) : RCSoundMT H e' := by
+  obtain ⟨S, hS, hb⟩ := h
+  refine ⟨S, hS, fun a o n ha hn => ?_⟩
+  have := hb a o n ha hn
+  have := hle a (by simp [ha])
+  omega
+
+/-- The references to `x` from `S`, after the object at `a ∈ S` alone
+changed. -/
+theorem edgesFrom_update {H H' : LeanHeap} {S : List Nat} {a x : Nat} (hS : S.Nodup) (haS : a ∈ S)
+    (hsame : ∀ b, b ≠ a → H' b = H b) :
+    edgesFrom H' S x + ((H a).map fun o => o.2.refs.count x).getD 0 =
+      edgesFrom H S x + ((H' a).map fun o => o.2.refs.count x).getD 0 := by
+  have hp := List.perm_cons_erase haS
+  rw [edgesFrom_perm hp, edgesFrom_perm (H := H) hp, edgesFrom_cons, edgesFrom_cons,
+    edgesFrom_congr (H := H') (H' := H) (A := S.erase a) (fun b hb => by
+      rw [hsame b ((List.Nodup.mem_erase_iff hS).mp hb).1])]
+  omega
+
+/-- Reachability in `H'` from `R'`, transferred to a property `P`. -/
+theorem Reachable.lift {H : LeanHeap} {R : Nat → Prop} {P : Nat → Prop} (hR : ∀ c, R c → P c)
+    (hE : ∀ a o b, H a = some o → b ∈ o.2.refs → P a → P b) {c : Nat} (h : Reachable H R c) :
+    P c := by
+  induction h with
+  | root h => exact hR _ h
+  | edge _ ha hb ih => exact hE _ _ _ ha hb ih
+
+/-- The objects reachable in a closed heap are live, when the roots are. -/
+theorem Reachable.live {H : LeanHeap} {R : Nat → Prop} (hcl : H.Closed) (hR : ∀ c, R c → H.Live c)
+    {c : Nat} (h : Reachable H R c) : H.Live c :=
+  h.lift hR fun _ _ _ ha hb _ => hcl _ _ ha _ hb
+
+theorem Reachable.mono_roots {H : LeanHeap} {R R' : Nat → Prop} (hR : ∀ c, R c → R' c) {c : Nat}
+    (h : Reachable H R c) : Reachable H R' c :=
+  h.lift (fun c hc => .root (hR c hc)) fun _ _ _ ha hb ih => .edge ih ha hb
+
+/-- Protected objects are live. -/
+theorem Protected.live {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {c : Nat} (h : Protected F s.view.heap c) : s.view.heap.Live c :=
+  Reachable.live hI.wf.1.2.1 hI.ext_live h
+
+/-- An object the call holds at a single-threaded count of 1 is the
+call's alone: no other reference outside, no reference in the heap, the
+call's one token. -/
+theorem CallInv.exclusive {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {a : Nat} {o : Obj} (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (hh : 0 < s.held a) :
+    F.ext a = 0 ∧ s.held a = 1 ∧ NoRefsTo s.view.heap a := by
+  have := Uniq.sole hI.sound.toRCSound ⟨o, ha, h1⟩ (show 1 ≤ F.ext a + s.held a by omega)
+  exact ⟨by omega, by omega, this.2⟩
+
+/-- An object the call holds exclusively is not the caller's. -/
+theorem CallInv.not_protected {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {a : Nat} {o : Obj} (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (hh : 0 < s.held a) :
+    ¬ Protected F s.view.heap a := by
+  obtain ⟨he, -, hno⟩ := hI.exclusive ha h1 hh
+  intro h
+  cases h with
+  | root h => omega
+  | edge _ hb hr => exact hno _ _ hb hr
+
+/-- A byte the caller keeps is outside a range `[p, p + n)` apart from
+the reserved blocks and from every protected object but its count. -/
+theorem ProtByte.out {F : CallFrame} {V : AllocView} {x p n : Nat} (h : ProtByte F V x)
+    (hres : ∀ b ∈ F.reserved, p + n ≤ b.1 ∨ b.1 + b.2 ≤ p)
+    (hobj : ∀ c o, Protected F V.heap c → V.heap c = some o → p + n ≤ c + 4 ∨ c + o.extent ≤ p) :
+    x < p ∨ p + n ≤ x := by
+  rcases h with ⟨b, hb, h1, h2⟩ | ⟨c, o, hc, ho, h1, h2⟩
+  · rcases hres b hb with h | h <;> omega
+  · rcases hobj c o hc ho with h | h <;> omega
+
+/-- The reserved blocks are apart from every object. -/
+theorem CallInv.reserved_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {b : Nat × Nat} (hb : b ∈ F.reserved) {c : Nat} {o : Obj} (hc : s.view.heap c = some o) :
+    b.1 + b.2 ≤ c ∨ c + o.extent ≤ b.1 :=
+  (hI.wf.2.2.1 b (hI.reserved b hb).1).2.2.1 c o hc
+
+/-- A range of an object's extent, the object's own, keeps clear of the
+protected objects but its own count, when the object is not protected. -/
+theorem CallInv.obj_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {a : Nat} {oa : Obj} (ha : s.view.heap a = some oa) (hnp : ¬ Protected F s.view.heap a) :
+    ∀ c o, Protected F s.view.heap c → s.view.heap c = some o →
+      a + oa.extent ≤ c + 4 ∨ c + o.extent ≤ a := by
+  intro c o hc ho
+  have hca : c ≠ a := fun e => hnp (e ▸ hc)
+  rcases hI.wf.1.2.2 a c oa o ha ho (Ne.symm hca) with h | h <;> omega
+
+
+/-- `DropStorage` carries over to a new view in which everything
+reachable was reachable before, with the same body, extent and block
+and a count that was tracked if it is, or is an object `Q` covers. -/
+theorem DropStorage.transfer {V V' : AllocView} {R R' Q : Nat → Prop} (hS : DropStorage V R)
+    (hreach : ∀ c, Reachable V'.heap R' c → Reachable V.heap R c ∨ Q c)
+    (hQ : ∀ c o', Q c → V'.heap c = some o' → (rcKind o'.1.rc).logical.isSome →
+      AllocBacked V' c o' ∧ Packable c ∧ ∀ size fs, o'.2 ≠ .sealed .task size fs)
+    (hobj : ∀ c o', V'.heap c = some o' → (rcKind o'.1.rc).logical.isSome → Reachable V.heap R c →
+      ¬ Q c → ∃ o, V.heap c = some o ∧ (rcKind o.1.rc).logical.isSome ∧ o'.2 = o.2 ∧
+        o'.extent = o.extent)
+    (hkeep : ∀ c n, (V'.heap c).isSome → ¬ Q c → (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) :
+    DropStorage V' R' := by
+  intro c hc o' ho' ht
+  by_cases hq : Q c
+  · exact hQ c o' hq ho' ht
+  · have hr := (hreach c hc).resolve_right hq
+    obtain ⟨o, ho, ht0, hb, he⟩ := hobj c o' ho' ht hr hq
+    obtain ⟨hab, hpk, hnt⟩ := hS c hr o ho ht0
+    exact ⟨hab.transfer hb he fun n hn => hkeep c n (by simp [ho']) hq hn, hpk, hb ▸ hnt⟩
+
+/-- The protected objects of a later view are those of the earlier one,
+when the earlier ones keep their shapes. -/
+theorem Protected.of_shape {F : CallFrame} {H H' : LeanHeap}
+    (hsh : ∀ c, Protected F H c → SameShape H H' c) {c : Nat} :
+    Protected F H' c ↔ Protected F H c := by
+  constructor
+  · intro h
+    refine h.lift (fun c hc => .root hc) fun a o' b ha hb hpa => ?_
+    have := hsh a hpa
+    unfold SameShape at this; rw [ha] at this
+    cases h0 : H a with
+    | none => rw [h0] at this; cases this
+    | some o =>
+      rw [h0] at this
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at this
+      exact .edge hpa h0 (this.2.2 ▸ hb)
+  · intro h
+    refine h.lift (P := fun c => Protected F H c ∧ Protected F H' c)
+      (fun c hc => ⟨.root hc, .root hc⟩) (fun a o b ha hb hpa => ⟨.edge hpa.1 ha hb, ?_⟩) |>.2
+    have := hsh a hpa.1
+    unfold SameShape at this; rw [ha] at this
+    cases h0 : H' a with
+    | none => rw [h0] at this; cases this
+    | some o' =>
+      rw [h0] at this
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at this
+      exact .edge hpa.2 h0 (this.2.2 ▸ hb)
+
+theorem SameShape.extent {H H' : LeanHeap} {c : Nat} {o o' : Obj} (h : SameShape H H' c)
+    (ho : H c = Option.some o) (ho' : H' c = Option.some o') : o'.extent = o.extent := by
+  unfold SameShape at h; rw [ho, ho'] at h
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨hd, b⟩ := o; obtain ⟨hd', b'⟩ := o'
+  obtain ⟨-, h2, h3⟩ := h
+  simp only at h2 h3; subst h3
+  exact Obj.extent_of_other _ h2.symm
+
+/-- The bytes the caller keeps are the same set in a later view whose
+protected objects kept their shapes. -/
+theorem ProtByte.of_shape {F : CallFrame} {V V' : AllocView}
+    (hsh : ∀ c, Protected F V.heap c → SameShape V.heap V'.heap c) {x : Nat} :
+    ProtByte F V' x ↔ ProtByte F V x := by
+  constructor
+  · rintro (h | ⟨c, o', hc, ho', h1, h2⟩)
+    · exact .inl h
+    · have hc0 := (Protected.of_shape hsh).mp hc
+      have := hsh c hc0
+      unfold SameShape at this; rw [ho'] at this
+      cases h0 : V.heap c with
+      | none => rw [h0] at this; cases this
+      | some o =>
+        exact .inr ⟨c, o, hc0, h0, h1, by rw [← (hsh c hc0).extent h0 ho']; exact h2⟩
+  · rintro (h | ⟨c, o, hc, ho, h1, h2⟩)
+    · exact .inl h
+    · have := hsh c hc
+      unfold SameShape at this; rw [ho] at this
+      cases h0 : V'.heap c with
+      | none => rw [h0] at this; cases this
+      | some o' =>
+        exact .inr ⟨c, o', (Protected.of_shape hsh).mpr hc, h0, h1,
+          by rw [(hsh c hc).extent ho h0]; exact h2⟩
+
+/-- A write to an object's count (its first four bytes) keeps clear of
+the bytes the caller keeps. -/
+theorem CallInv.rc_apart {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {a : Nat} {oa : Obj} (ha : s.view.heap a = some oa) {x : Nat} (hx : ProtByte F s.view x) :
+    x < a ∨ a + 4 ≤ x := by
+  have h8 := Obj.extent_ge (hI.wf.1.1 a oa ha).2.1
+  refine hx.out (fun b hb => ?_) fun c o _ ho => ?_
+  · rcases hI.reserved_apart hb ha with h | h
+    · exact .inr h
+    · exact .inl (by omega)
+  · by_cases hca : c = a
+    · subst hca; exact .inl (Nat.le_refl _)
+    · rcases hI.wf.1.2.2 a c oa o ha ho (Ne.symm hca) with h | h
+      · exact .inl (by omega)
+      · exact .inr h
+
+
+/-- What a drop does, abstractly: the pending blocks stay; every object
+after it is an object before it with its body, `m_other`, tag and block,
+whose count was tracked if it is; nothing appears; an object still
+referred to from outside besides by the dropped reference, or from a
+survivor, survives; and only the freed objects' storage and the counts
+of objects change in the bytes. -/
+theorem DecRef.char {V V' : AllocView} {rd rd' : ByteReader} {T : Nat → Nat} {a : Nat}
+    (hV : V.WF rd) (hS : RCSoundMT V.heap T) (hext : 1 ≤ T a)
+    (h : DecRef a V rd (.ok (V', rd'))) :
+    V'.pending = V.pending ∧
+    (∀ c o', V'.heap c = some o' → ∃ o, V.heap c = some o ∧ o'.2 = o.2 ∧ o'.1.other = o.1.other ∧
+      o'.1.tag = o.1.tag ∧ ((rcKind o'.1.rc).logical.isSome → (rcKind o.1.rc).logical.isSome) ∧
+      ∀ n, (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) ∧
+    (∀ q, (V.heap q).isSome → single a q < T q → (V'.heap q).isSome) ∧
+    (∀ b ob' c, V'.heap b = some ob' → c ∈ ob'.2.refs → (V'.heap c).isSome) ∧
+    (∀ x, (∀ c o, V.heap c = some o → V'.heap c = none → x < c ∨ c + o.extent ≤ x) →
+      (∀ c n, (c, n) ∈ V.blocks → V'.heap c = none → x < c ∨ c + n ≤ x) →
+      (∀ c o, V.heap c = some o → x < c ∨ c + 4 ≤ x) → rd' x = rd x) := by
+  have hcl := hV.1.2.1
+  obtain ⟨oa, ha, h⟩ := h
+  have hr := Obj.rcRange (hV.1.objAt ha).2.1
+  split at h
+  · next rc' hd =>
+    split at h
+    · obtain ⟨rfl, rfl⟩ := h
+      refine ⟨rfl, fun c o' ho' => ⟨o', ho', rfl, rfl, rfl, id, fun _ h => h⟩,
+        fun _ h _ => h, fun b ob' c hb hc => hcl b ob' hb c hc, fun _ _ _ _ => rfl⟩
+    · obtain ⟨o₀, h₀, rfl, hw, -⟩ := h
+      rw [ha] at h₀; cases h₀
+      refine ⟨rfl, fun c o' ho' => ?_, fun q hq _ => ?_, fun b ob' c hb hc => ?_,
+        fun x _ _ h3 => hw x (h3 a oa ha)⟩
+      · obtain ⟨o, h0, hb, -, hne⟩ := setRc_some ho'
+        refine ⟨o, h0, hb, ?_, ?_, fun ht => ?_, fun _ h => h⟩
+        · by_cases hca : c = a
+          · subst hca; rw [ha] at h0; cases h0
+            simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+            subst ho'; rfl
+          · rw [hne hca]
+        · by_cases hca : c = a
+          · subst hca; rw [ha] at h0; cases h0
+            simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+            subst ho'; rfl
+          · rw [hne hca]
+        · by_cases hca : c = a
+          · subst hca; rw [ha] at h0; cases h0
+            simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+            subst ho'
+            obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+            have hstep := (decN_countStep hr (k := 1) (by rw [decN_one]; exact hd)).1
+            obtain ⟨m₀, hm₀, -⟩ := hstep.logical (n' := m) hm
+            simp [hm₀]
+          · rw [hne hca] at ht; exact ht
+      · have : (V.heap.setRc a rc').Live q := setRc_live.mpr hq
+        exact this
+      · obtain ⟨o, h0, hbo, -, -⟩ := setRc_some hb
+        exact setRc_live.mpr (hcl b o h0 c (hbo ▸ hc))
+  · obtain ⟨F, H', hD, rfl, hB⟩ := h
+    refine ⟨rfl, fun c o' ho' => ?_, fun q hq hlt => ?_, fun b ob' c hb hc => ?_,
+      fun x h1 h2 h3 => hB.1 x (fun c hc o ho => h1 c o ho (hD.freed c hc))
+        (fun c hc n hn => h2 c n hn (hD.freed c hc)) fun c o o' ho _ _ => h3 c o ho⟩
+    · have hcF : c ∉ F := fun hm => by simp [hD.freed c hm] at ho'
+      cases h0 : V.heap c with
+      | none => simp [hD.absent c h0] at ho'
+      | some o =>
+        obtain ⟨rc', hdc, h'⟩ := hD.survivors c o h0 hcF
+        rw [show H' c = some o' from ho', Option.some.injEq] at h'
+        subst h'
+        refine ⟨o, rfl, rfl, rfl, rfl, fun ht => ?_, fun n hn => ?_⟩
+        · obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+          have hstep := (decN_countStep (Obj.rcRange (hV.1.objAt h0).2.1) hdc).1
+          obtain ⟨m₀, hm₀, -⟩ := hstep.logical (n' := m) hm
+          simp [hm₀]
+        · simp only [List.mem_filter, decide_eq_true_eq]; exact ⟨hn, hcF⟩
+    · have hqF := hD.keeps_held hS hlt
+      obtain ⟨o, h0⟩ := Option.isSome_iff_exists.mp hq
+      obtain ⟨rc', -, h'⟩ := hD.survivors q o h0 hqF
+      simp [h']
+    · have hcF := hD.no_dangling hV.1 hS hext hb hc
+      have hbF : b ∉ F := fun hm => by simp [hD.freed b hm] at hb
+      cases h0 : V.heap b with
+      | none => simp [hD.absent b h0] at hb
+      | some ob =>
+        obtain ⟨rc', -, h'⟩ := hD.survivors b ob h0 hbF
+        rw [show H' b = some ob' from hb, Option.some.injEq] at h'; subst h'
+        obtain ⟨oc, hoc⟩ := Option.isSome_iff_exists.mp (hcl b ob h0 c hc)
+        obtain ⟨rc'', -, h''⟩ := hD.survivors c oc hoc hcF
+        simp [h'']
+
+
+theorem SameShape.of_same {H H' : LeanHeap} {c : Nat} {o o' : Obj} (ho : H c = Option.some o)
+    (ho' : H' c = Option.some o') (hb : o'.2 = o.2) (hother : o'.1.other = o.1.other)
+    (htag : o'.1.tag = o.1.tag) : SameShape H H' c := by
+  unfold SameShape; rw [ho, ho']; simp [hb, hother, htag]
+
+
+/-- Replacing an object in place by one of the same extent, writing only
+its extent, keeps the view consistent, when the new object's references
+are to objects of the heap. -/
+theorem AllocView.WF.replace {V : AllocView} {rd rd' : ByteReader} {a : Nat} {o o' : Obj}
+    (hV : V.WF rd) (ha : V.heap a = some o) (he : o'.extent = o.extent)
+    (hw : WritesOnly rd rd' a o.extent) (ho' : ObjAt rd' a o')
+    (hrefs : ∀ r ∈ o'.2.refs, V.heap.Live r) :
+    ({ V with heap := V.heap.set a o' } : AllocView).WF rd' := by
+  obtain ⟨⟨hobj, hcl, hdis⟩, hnd, hb, hbnd, hbl⟩ := hV
+  have hlive : ∀ r, V.heap.Live r → (V.heap.set a o').Live r := fun r hr => by
+    simp only [LeanHeap.Live, LeanHeap.set] at hr ⊢
+    split <;> simp_all
+  have hsome : ∀ c oc, (V.heap.set a o') c = some oc →
+      ∃ oc₀, V.heap c = some oc₀ ∧ oc.extent = oc₀.extent ∧ (c ≠ a → oc = oc₀) := fun c oc h => by
+    simp only [LeanHeap.set] at h
+    split at h
+    · cases h; subst_vars; exact ⟨o, ha, he, fun h => absurd rfl h⟩
+    · exact ⟨oc, h, rfl, fun _ => rfl⟩
+  refine ⟨⟨fun c oc h => ?_, fun c oc h r hr => ?_, fun c d oc od hc hd hne => ?_⟩, hnd,
+    fun q hq => ?_, hbnd, fun b hbm => ?_⟩
+  · simp only [LeanHeap.set] at h
+    split at h
+    · cases h; subst_vars; exact ho'
+    · next hca =>
+      refine (hobj c oc h).frame fun x h1 h2 => hw x ?_
+      rcases hdis a c o oc ha h (Ne.symm hca) with h3 | h3 <;> omega
+  · simp only [LeanHeap.set] at h
+    split at h
+    · cases h; exact hlive r (hrefs r hr)
+    · exact hlive r (hcl c oc h r hr)
+  · obtain ⟨oc₀, hc0, hce, -⟩ := hsome c oc hc
+    obtain ⟨od₀, hd0, hde, -⟩ := hsome d od hd
+    rw [hce, hde]; exact hdis c d oc₀ od₀ hc0 hd0 hne
+  · obtain ⟨h0, hok, hqH, hqP⟩ := hb q hq
+    refine ⟨h0, hok, fun c oc h => ?_, hqP⟩
+    obtain ⟨oc₀, hc0, hce, -⟩ := hsome c oc h
+    rw [hce]; exact hqH c oc₀ hc0
+  · refine (hbl b hbm).transfer (fun o₀ h0 => ?_) (fun c oc' h _ => .inl ?_) fun q hq => .inl hq
+    · by_cases hba : b.1 = a
+      · rw [hba] at h0 ⊢; rw [ha] at h0; cases h0
+        exact ⟨o', by simp [LeanHeap.set], he⟩
+      · exact ⟨o₀, by simp [LeanHeap.set, hba, h0], rfl⟩
+    · obtain ⟨oc₀, hc0, hce, -⟩ := hsome c oc' h
+      exact ⟨oc₀, hc0, hce⟩
+
+/-- An allocator block recorded with an object's extent backs it, at
+every kind. -/
+theorem AllocBacked.of_extent {V : AllocView} {c : Nat} {o : Obj} (h : (c, o.extent) ∈ V.blocks) :
+    AllocBacked V c o := by
+  obtain ⟨hd, b⟩ := o
+  unfold AllocBacked
+  cases b with
+  | sealed k _ _ => cases k <;> first | exact ⟨_, h⟩ | exact h
+  | _ => first | exact ⟨_, h⟩ | exact h
+
+/-! ## Each operation keeps the invariant and the frame -/
+
+section Steps
+
+variable {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s : CallState}
+
+theorem CallStep.inv_alloc {n p : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv F G s)
+    (hpk : Packable p) (h : s.view.Allocated E s.bytes n p V' rd') :
+    CallInv F G ⟨V', rd', s.held, (p, n) :: s.raw⟩ ∧ StepFrame F s ⟨V', rd', s.held, (p, n) :: s.raw⟩ := by
+  have hwf := hI.wf.allocated h
+  obtain ⟨hn, -, -, ⟨hH, hP, -⟩, rfl, hw⟩ := h
+  have hnot : (p, n) ∉ s.view.pending := fun hm => by
+    rcases hP _ hm with h | h <;> simp at h <;> omega
+  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, ?_, ?_, ?_, ?_, hI.storage⟩,
+    ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb => ?_) fun c o _ ho => ?_),
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
+  · exact List.nodup_cons.mpr ⟨fun hm => hnot (hI.raw_pending _ hm), hI.raw_nodup⟩
+  · intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (hI.raw_pending b hb)
+  · intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact hpk
+    · exact hI.raw_packable b hb
+  · intro b hb
+    obtain ⟨h1, h2⟩ := hI.reserved b hb
+    refine ⟨List.mem_cons_of_mem _ h1, fun hm => ?_⟩
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact hnot h1
+    · exact h2 hm
+  · rcases hP b (hI.reserved b hb).1 with h | h
+    · exact .inl h
+    · exact .inr h
+  · rcases hH c o ho with h | h
+    · exact .inl (by omega)
+    · exact .inr h
+
+theorem CallStep.inv_init {p n q m : Nat} {rd' : ByteReader} (hI : CallInv F G s)
+    (hb : (p, n) ∈ s.raw) (hq : p ≤ q) (hm : q + m ≤ p + n) (hw : WritesOnly s.bytes rd' q m) :
+    CallInv F G ⟨s.view, rd', s.held, s.raw⟩ ∧ StepFrame F s ⟨s.view, rd', s.held, s.raw⟩ := by
+  have hpend := hI.raw_pending _ hb
+  have hwf := hI.wf.writePending hpend hq hm hw
+  obtain ⟨-, -, hpb, -⟩ := hI.wf.2.2.1 _ hpend
+  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup, hI.raw_pending,
+    hI.raw_packable, hI.reserved, hI.storage⟩,
+    ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
+  · obtain ⟨h1, h2⟩ := hI.reserved b hb'
+    have hne : b ≠ (p, n) := fun e => h2 (e ▸ hb)
+    obtain ⟨-, -, -, hpp⟩ := hI.wf.2.2.1 _ hpend
+    rcases hpp b h1 hne with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr (by simp at h; omega)
+  · rcases hpb c o ho with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr (by simp at h; omega)
+
+theorem CallStep.inv_freeRaw {p n : Nat} {rd' : ByteReader} (hI : CallInv F G s)
+    (hb : (p, n) ∈ s.raw) (hw : WritesOnly s.bytes rd' p n) :
+    CallInv F G ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw.erase (p, n)⟩ ∧
+      StepFrame F s ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
+        s.raw.erase (p, n)⟩ := by
+  have hpend := hI.raw_pending _ hb
+  have hwf := hI.wf.freePending hpend hw
+  obtain ⟨-, -, hpb, hpp⟩ := hI.wf.2.2.1 _ hpend
+  refine ⟨⟨hwf, hI.sound, hI.held_live, hI.ext_live, hI.globals, hI.raw_nodup.erase _, ?_,
+    fun b hb' => hI.raw_packable b (List.mem_of_mem_erase hb'), ?_, hI.storage⟩,
+    ⟨fun _ _ => rfl, fun x hx => hw x (hx.out (fun b hb' => ?_) fun c o _ ho => ?_),
+      fun _ _ _ h => h, fun _ o' _ h ht => ⟨o', h, ht⟩⟩⟩
+  · intro b hb'
+    obtain ⟨hne, hb''⟩ := (List.Nodup.mem_erase_iff hI.raw_nodup).mp hb'
+    exact (List.mem_erase_of_ne hne).mpr (hI.raw_pending b hb'')
+  · intro b hb'
+    obtain ⟨h1, h2⟩ := hI.reserved b hb'
+    have hne : b ≠ (p, n) := fun e => h2 (e ▸ hb)
+    exact ⟨(List.mem_erase_of_ne hne).mpr h1, fun hm => h2 (List.mem_of_mem_erase hm)⟩
+  · obtain ⟨h1, h2⟩ := hI.reserved b hb'
+    have hne : b ≠ (p, n) := fun e => h2 (e ▸ hb)
+    rcases hpp b h1 hne with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr (by simp at h; omega)
+  · rcases hpb c o ho with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr (by simp at h; omega)
+
+theorem CallStep.inv_retain {a n : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv F G s)
+    (hr : s.Reads G a) (h : IncRefN a n s.view s.bytes (.ok (V', rd'))) :
+    CallInv F G ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ ∧
+      StepFrame F s ⟨V', rd', fun q => s.held q + (if q = a then n else 0), s.raw⟩ := by
+  have hwf := hI.wf.incRefN h
+  have hB := (IncRefN.rcBalanced hI.wf h).1
+  have hS' := RCSoundMT.of_rcBalanced hI.sound hB fun x => Nat.zero_le _
+  obtain ⟨oa, ha, rfl, hw, -⟩ := h
+  have hlive : ∀ c, (s.view.heap.setRc a (incRefN oa.1.rc n)).Live c ↔ s.view.heap.Live c :=
+    fun c => setRc_live
+  have htrk : ∀ c o', s.view.heap.setRc a (incRefN oa.1.rc n) c = some o' →
+      (rcKind o'.1.rc).logical.isSome → ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome := by
+    intro c o' ho' ht
+    obtain ⟨o₀, h0, -, -, hne⟩ := setRc_some ho'
+    refine ⟨o₀, h0, ?_⟩
+    by_cases hca : c = a
+    · subst hca
+      rw [ha] at h0; cases h0
+      simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+      subst ho'
+      obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+      obtain ⟨m₀, hm₀, -⟩ := (incRefN_countStep (Obj.rcRange (hI.wf.1.1 c oa ha).2.1) n).logical
+        (n' := m) hm
+      simp [hm₀]
+    · rw [hne hca] at ht; exact ht
+  refine ⟨⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => (hlive q).mpr (hI.ext_live q hq),
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_⟩,
+    ⟨fun c _ => setRc_sameShape _ _ _ c, fun x hx => hw x (hI.rc_apart ha hx), fun _ _ _ h => h,
+      fun c o' _ ho' ht => htrk c o' ho' ht⟩⟩
+  · have : s.view.heap x ≠ none := by
+      have := (hlive x).mp hx; simp only [LeanHeap.Live] at this
+      intro h0; rw [h0] at this; cases this
+    simp only [this, ite_false]; omega
+  · simp only at hq
+    refine (hlive q).mpr ?_
+    by_cases hqa : q = a
+    · subst hqa; simp [LeanHeap.Live, ha]
+    · simp only [hqa, ite_false, Nat.add_zero] at hq; exact hI.held_live q hq
+  · refine hI.storage.transfer (Q := fun _ => False) (fun c hc => .inl ?_) (fun _ _ h => h.elim)
+      (fun c o' ho' ht _ _ => ?_) fun c n' _ _ hn => hn
+    · refine hc.lift (fun c hc => ?_) fun a' o' b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hca : c = a
+          · subst hca; exact hr
+          · simp only [hca, ite_false, Nat.add_zero] at hc; exact .root (.inl hc)
+        · exact .root (.inr hc)
+      · obtain ⟨o₀, h0, hb0, -, -⟩ := setRc_some ha'
+        exact .edge hp h0 (hb0 ▸ hb)
+    · obtain ⟨o₀, h0, hb0, he0, hne⟩ := setRc_some ho'
+      refine ⟨o₀, h0, ?_, hb0, he0⟩
+      by_cases hca : c = a
+      · subst hca
+        rw [ha] at h0; cases h0
+        simp only [LeanHeap.setRc, ite_true, ha, Option.map_some, Option.some.injEq] at ho'
+        subst ho'
+        obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp ht
+        obtain ⟨m₀, hm₀, -⟩ := (incRefN_countStep (Obj.rcRange (hI.wf.1.1 c oa ha).2.1) n).logical
+          (n' := m) hm
+        simp [hm₀]
+      · rw [hne hca] at ht; exact ht
+
+theorem CallStep.inv_drop {a : Nat} {V' : AllocView} {rd' : ByteReader} (hI : CallInv F G s)
+    (hh : 0 < s.held a) (h : DecRef a s.view s.bytes (.ok (V', rd'))) :
+    CallInv F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ ∧
+      StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0), s.raw⟩ := by
+  have hext : 1 ≤ F.ext a + s.held a := by omega
+  have hwf := hI.wf.drop hI.sound hext h
+  have hB := (DecRef.rcBalanced hI.wf hI.sound hext h).1
+  have hcons : ∀ x, single a x ≤ F.ext x + s.held x := fun x => by
+    unfold single; split
+    · subst_vars; exact hext
+    · exact Nat.zero_le _
+  have hS' := RCSoundMT.of_rcBalanced hI.sound hB hcons
+  obtain ⟨hpend, hsurv, hkeep, hrefs, hbytes⟩ := DecRef.char hI.wf hI.sound hext h
+  have hback : ∀ x, (V'.heap x).isSome → (s.view.heap x).isSome := fun x hx => by
+    obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hx
+    obtain ⟨o, ho, -⟩ := hsurv x o' ho'
+    simp [ho]
+  -- the caller's objects survive, with their shapes
+  have hprot : ∀ c, Protected F s.view.heap c → (V'.heap c).isSome := fun c hc => by
+    refine hc.lift (P := fun c => (V'.heap c).isSome) (fun c hc => ?_) fun b ob c hb hc hpb => ?_
+    · refine hkeep c (hI.ext_live c hc) ?_
+      by_cases hca : c = a
+      · subst hca; simp [single]; omega
+      · simp [single, hca]; omega
+    · obtain ⟨ob', hob'⟩ := Option.isSome_iff_exists.mp hpb
+      obtain ⟨o, ho, hbo, -⟩ := hsurv b ob' hob'
+      rw [hb] at ho; cases ho
+      exact hrefs b ob' c hob' (hbo ▸ hc)
+  have hshape : ∀ c, Protected F s.view.heap c → SameShape s.view.heap V'.heap c := fun c hc => by
+    obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hprot c hc)
+    obtain ⟨o, ho, hb, hot, htg, -⟩ := hsurv c o' ho'
+    exact SameShape.of_same ho ho' hb hot htg
+  refine ⟨⟨hwf, hS'.mono fun x hx => ?_, fun q hq => ?_, fun q hq => ?_, hI.globals, hI.raw_nodup,
+    fun b hb => hpend ▸ hI.raw_pending b hb, hI.raw_packable,
+    fun b hb => hpend ▸ hI.reserved b hb, ?_⟩, ⟨hshape, fun x hx => ?_, fun c n hc hn => ?_,
+      fun c o' _ ho' ht => ?_⟩⟩
+  · have : s.view.heap x ≠ none := by
+      have := hback x hx; intro h0; rw [h0] at this; cases this
+    simp only [this, ite_false, Nat.add_zero]
+    by_cases hxa : x = a
+    · subst hxa; simp [single]; omega
+    · simp [single, hxa]
+  · simp only at hq
+    by_cases hqa : q = a
+    · subst hqa
+      simp only [ite_true] at hq
+      exact hkeep q (hI.held_live q hh) (by simp [single]; omega)
+    · simp only [hqa, ite_false, Nat.sub_zero] at hq
+      exact hkeep q (hI.held_live q hq) (by simp [single, hqa]; omega)
+  · refine hkeep q (hI.ext_live q hq) ?_
+    by_cases hqa : q = a
+    · subst hqa; simp [single]; omega
+    · simp [single, hqa]; omega
+  · refine hI.storage.transfer (Q := fun _ => False) (fun c hc => .inl ?_) (fun _ _ h => h.elim)
+      (fun c o' ho' ht _ _ => ?_) fun c n' hc _ hn => ?_
+    · refine hc.lift (fun c hc => ?_) fun a' o' b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · exact .root (.inl (by split at hc <;> omega))
+        · exact .root (.inr hc)
+      · obtain ⟨o, h0, hb0, -⟩ := hsurv a' o' ha'
+        exact .edge hp h0 (hb0 ▸ hb)
+    · obtain ⟨o, h0, hb0, hot, -, htr, -⟩ := hsurv c o' ho'
+      refine ⟨o, h0, htr ht, hb0, ?_⟩
+      obtain ⟨hd, b⟩ := o; obtain ⟨hd', b'⟩ := o'
+      simp only at hb0 hot; subst hb0
+      exact Obj.extent_of_other _ hot
+    · obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp hc
+      obtain ⟨o, -, -, -, -, -, hbl⟩ := hsurv c o' ho'
+      exact hbl n' hn
+  · -- the bytes the caller keeps are outside the freed storage and every count
+    refine hbytes x (fun c o ho hc => ?_) (fun c n hn hc => ?_) fun c o ho => hI.rc_apart ho hx
+    · have hnp : ¬ Protected F s.view.heap c := fun hp => by
+        have := hprot c hp; rw [hc] at this; cases this
+      refine hx.out (fun b hb => ?_) (hI.obj_apart ho hnp)
+      rcases hI.reserved_apart hb ho with h | h
+      · exact .inr h
+      · exact .inl h
+    · have hbok := hI.wf.2.2.2.2 _ hn
+      obtain ⟨-, hO, hP, -⟩ := hbok
+      have hnp : ¬ Protected F s.view.heap c := fun hp => by
+        have := hprot c hp; rw [hc] at this; cases this
+      refine hx.out (fun b hb => ?_) (fun d od hd hod => ?_)
+      · rcases hP b (hI.reserved b hb).1 with h | h
+        · exact .inl h
+        · exact .inr h
+      · have hdc : d ≠ c := fun e => hnp (e ▸ hd)
+        rcases hO d od hod hdc with h | h
+        · exact .inl (by simp at h; omega)
+        · exact .inr h
+  · obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hprot c hc)
+    obtain ⟨o, -, -, -, -, -, hbl⟩ := hsurv c o' ho'
+    exact hbl n hn
+  · obtain ⟨o, h0, -, -, -, htr, -⟩ := hsurv c o' ho'
+    exact ⟨o, h0, htr ht⟩
+
+theorem CallStep.inv_publish {p : Nat} {o : Obj} (hI : CallInv F G s) (hraw : (p, o.extent) ∈ s.raw)
+    (ho : ObjAt s.bytes p o) (h1 : o.1.rc = 1) (hnt : ∀ size fs, o.2 ≠ .sealed .task size fs)
+    (hle : ∀ q, o.2.refs.count q ≤ s.held q) :
+    CallInv F G ⟨s.view.publish p o, s.bytes,
+        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ ∧
+      StepFrame F s ⟨s.view.publish p o, s.bytes,
+        fun q => s.held q - o.2.refs.count q + (if q = p then 1 else 0), s.raw.erase (p, o.extent)⟩ := by
+  have hpend := hI.raw_pending _ hraw
+  have hrefs : ∀ r ∈ o.2.refs, s.view.heap.Live r := fun r hr =>
+    hI.held_live r (Nat.lt_of_lt_of_le (List.count_pos_iff.mpr hr) (hle r))
+  have hwf := hI.wf.publish hpend ho hrefs
+  obtain ⟨-, -, hpH, -⟩ := hI.wf.2.2.1 _ hpend
+  have hpnone : s.view.heap p = none := by
+    cases h : s.view.heap p with
+    | none => rfl
+    | some o' =>
+      have h1 := hpH p o' h
+      have := Obj.extent_ge ho.2.1
+      have := Obj.extent_ge (hI.wf.1.objAt h).2.1
+      simp only at h1; omega
+  have hnl : ¬ s.view.heap.Live p := by simp [LeanHeap.Live, hpnone]
+  have hheld0 : s.held p = 0 := by
+    rcases Nat.eq_zero_or_pos (s.held p) with h | h
+    · exact h
+    · exact absurd (hI.held_live p h) hnl
+  have hext0 : F.ext p = 0 := by
+    rcases Nat.eq_zero_or_pos (F.ext p) with h | h
+    · exact h
+    · exact absurd (hI.ext_live p h) hnl
+  have hH' : ∀ c, (s.view.publish p o).heap c = if c = p then some o else s.view.heap c :=
+    fun _ => rfl
+  have hlive' : ∀ c, s.view.heap.Live c → (s.view.publish p o).heap.Live c := fun c hc => by
+    have hcp : c ≠ p := fun e => hnl (e ▸ hc)
+    simpa [LeanHeap.Live, hH', hcp] using hc
+  have hnd := hI.raw_nodup
+  have hpm : (p, o.extent) ∈ s.view.pending := hpend
+  refine ⟨⟨hwf, ?_, fun q hq => ?_, fun q hq => hlive' q (hI.ext_live q hq), hI.globals,
+    hnd.erase _, fun b hb => ?_, fun b hb => hI.raw_packable b (List.mem_of_mem_erase hb),
+    fun b hb => ?_, ?_⟩, ⟨fun c hc => ?_, fun _ _ => rfl, fun _ _ _ hn => List.mem_cons_of_mem _ hn,
+      fun c o' hc ho' ht => ?_⟩⟩
+  · -- the counts: the new object has its own reference, and its slots the moved ones
+    obtain ⟨S, hS, hb⟩ := hI.sound
+    let S₁ := p :: S.erase p
+    have hS₁ : Support s.view.heap S₁ :=
+      ⟨List.nodup_cons.mpr ⟨hS.1.not_mem_erase, hS.1.erase _⟩, fun c hc => by
+        have hcp : c ≠ p := fun e => by subst e; simp [hpnone] at hc
+        exact List.mem_cons_of_mem _ ((List.Nodup.mem_erase_iff hS.1).mpr ⟨hcp, hS.2 c hc⟩)⟩
+    have hS₁' : Support (s.view.publish p o).heap S₁ := ⟨hS₁.1, fun c hc => by
+      by_cases hcp : c = p
+      · subst hcp; exact List.mem_cons_self
+      · exact hS₁.2 c (by simpa [hH', hcp] using hc)⟩
+    have hedge : ∀ x, edgesFrom (s.view.publish p o).heap S₁ x = edgesFrom s.view.heap S x +
+        o.2.refs.count x := fun x => by
+      have := edgesFrom_update (H := s.view.heap) (H' := (s.view.publish p o).heap) (x := x) hS₁.1
+        List.mem_cons_self fun b hbp => by simp [hH', hbp]
+      rw [edgesFrom_support hS hS₁]
+      simp only [hpnone, Option.map_none, Option.getD_none, Nat.add_zero, hH', ite_true,
+        Option.map_some, Option.getD_some] at this
+      exact this
+    refine ⟨S₁, hS₁', fun c oc n hc hn => ?_⟩
+    rw [hedge]
+    rw [hH'] at hc
+    split at hc
+    · next hcp =>
+      subst hcp; cases hc
+      rw [h1] at hn; simp [rcKind, RcKind.logical] at hn; subst hn
+      dsimp only
+      rw [edgesFrom_eq_zero_of_closed hI.wf.1.2.1 hpnone, hext0, hheld0]
+      have := hle c; rw [hheld0] at this; simp; omega
+    · next hcp =>
+      have h2 := hb c oc n hc hn
+      have h3 := hle c
+      dsimp only at h2 ⊢
+      simp only [hcp, ite_false, Nat.add_zero]; omega
+  · simp only at hq
+    by_cases hqp : q = p
+    · subst hqp; simp [LeanHeap.Live, hH']
+    · simp only [hqp, ite_false, Nat.add_zero] at hq
+      exact hlive' q (hI.held_live q (by omega))
+  · obtain ⟨hne, hb'⟩ := (List.Nodup.mem_erase_iff hnd).mp hb
+    exact (List.mem_erase_of_ne hne).mpr (hI.raw_pending b hb')
+  · obtain ⟨h1', h2⟩ := hI.reserved b hb
+    have hne : b ≠ (p, o.extent) := fun e => h2 (e ▸ hraw)
+    exact ⟨(List.mem_erase_of_ne hne).mpr h1', fun hm => h2 (List.mem_of_mem_erase hm)⟩
+  · refine hI.storage.transfer (Q := (· = p)) (fun c hc => ?_) (fun c o' hq ho' _ => ?_)
+      (fun c o' ho' _ _ hq => ?_) fun c n _ _ hn => List.mem_cons_of_mem _ hn
+    · refine hc.lift (P := fun c => Reachable s.view.heap _ c ∨ c = p) (fun c hc => ?_)
+        fun a' o' b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hcp : c = p
+          · exact .inr hcp
+          · simp only [hcp, ite_false, Nat.add_zero] at hc; exact .inl (.root (.inl (by omega)))
+        · exact .inl (.root (.inr hc))
+      · rw [hH'] at ha'
+        split at ha'
+        · cases ha'
+          exact .inl (.root (.inl (Nat.lt_of_lt_of_le (List.count_pos_iff.mpr hb) (hle b))))
+        · next hap => exact .inl (.edge (hp.resolve_right hap) ha' hb)
+    · subst hq
+      rw [hH'] at ho'; simp only [ite_true, Option.some.injEq] at ho'; subst ho'
+      exact ⟨AllocBacked.of_extent List.mem_cons_self, hI.raw_packable _ hraw, hnt⟩
+    · rw [hH'] at ho'; simp only [hq, ite_false] at ho'
+      exact ⟨o', ho', ‹_›, rfl, rfl⟩
+  · have hcp : c ≠ p := fun e => hnl (e ▸ Protected.live hI hc)
+    unfold SameShape; rw [hH']; simp [hcp]
+  · have hcp : c ≠ p := fun e => hnl (e ▸ Protected.live hI hc)
+    rw [hH'] at ho'; simp only [hcp, ite_false] at ho'
+    exact ⟨o', ho', ht⟩
+
+theorem CallStep.inv_write {a : Nat} {o o' : Obj} {rd' : ByteReader} (hI : CallInv F G s)
+    (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1)
+    (he : o'.extent = o.extent) (hab : AllocBacked s.view a o')
+    (hnt : ∀ size fs, o'.2 ≠ .sealed .task size fs) (hself : a ∉ o'.2.refs)
+    (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
+    (hw : WritesOnly s.bytes rd' a o.extent) (ho' : ObjAt rd' a o') :
+    CallInv F G ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩ ∧
+      StepFrame F s ⟨{ s.view with heap := s.view.heap.set a o' }, rd',
+        fun q => s.held q + o.2.refs.count q - o'.2.refs.count q, s.raw⟩ := by
+  obtain ⟨hext0, hheld1, hno⟩ := hI.exclusive ha h1 hh
+  have hnp := hI.not_protected ha h1 hh
+  have hcl := hI.wf.1.2.1
+  have hlive_of : ∀ q, 0 < s.held q + o.2.refs.count q - o'.2.refs.count q → s.view.heap.Live q :=
+    fun q hq => by
+      by_cases hq0 : 0 < s.held q
+      · exact hI.held_live q hq0
+      · exact hcl a o ha q (List.count_pos_iff.mp (by omega))
+  have hrefs : ∀ r ∈ o'.2.refs, s.view.heap.Live r := fun r hr => by
+    have := List.count_pos_iff.mpr hr
+    have := hle r
+    by_cases hr0 : 0 < s.held r
+    · exact hI.held_live r hr0
+    · exact hcl a o ha r (List.count_pos_iff.mp (by omega))
+  have hwf := hI.wf.replace ha he hw ho' hrefs
+  have hH' : ∀ c, s.view.heap.set a o' c = if c = a then some o' else s.view.heap c := fun _ => rfl
+  have hlive' : ∀ c, s.view.heap.Live c → (s.view.heap.set a o').Live c := fun c hc => by
+    by_cases hca : c = a
+    · subst hca; simp [LeanHeap.Live, hH']
+    · simpa [LeanHeap.Live, hH', hca] using hc
+  refine ⟨⟨hwf, ?_, fun q hq => hlive' q (hlive_of q hq), fun q hq => hlive' q (hI.ext_live q hq),
+    hI.globals, hI.raw_nodup, hI.raw_pending, hI.raw_packable, hI.reserved, ?_⟩,
+    ⟨fun c hc => ?_, fun x hx => hw x (hx.out (fun b hb => ?_) (hI.obj_apart ha hnp)),
+      fun _ _ _ h => h, fun c o'' hc ho'' ht => ?_⟩⟩
+  · obtain ⟨S, hS, hb⟩ := hI.sound
+    have haS : a ∈ S := hS.2 a (by simp [ha])
+    have hS' : Support (s.view.heap.set a o') S := ⟨hS.1, fun c hc => by
+      by_cases hca : c = a
+      · subst hca; exact haS
+      · exact hS.2 c (by simpa [hH', hca] using hc)⟩
+    have hedge : ∀ x, edgesFrom (s.view.heap.set a o') S x + o.2.refs.count x =
+        edgesFrom s.view.heap S x + o'.2.refs.count x := fun x => by
+      have := edgesFrom_update (H := s.view.heap) (H' := s.view.heap.set a o') (x := x) hS.1 haS
+        fun b hba => by simp [hH', hba]
+      simpa [ha, hH'] using this
+    refine ⟨S, hS', fun c oc n hc hn => ?_⟩
+    have hec := hedge c
+    dsimp only at hc ⊢
+    rw [hH'] at hc
+    split at hc
+    · next hca =>
+      subst hca; cases hc
+      rw [h1'] at hn; simp [rcKind, RcKind.logical] at hn; subst hn
+      have h0 := hno.edges S
+      have hc0 : o'.2.refs.count c = 0 := List.count_eq_zero.mpr hself
+      omega
+    · next hca =>
+      have h2 := hb c oc n hc hn
+      have h3 := hle c
+      dsimp only at h2 ⊢
+      omega
+  · refine hI.storage.transfer (Q := (· = a)) (fun c hc => ?_) (fun c oc hq hoc _ => ?_)
+      (fun c oc hoc _ _ hq => ?_) fun c n _ _ hn => hn
+    · refine hc.lift (P := fun c => Reachable s.view.heap _ c ∨ c = a) (fun c hc => ?_)
+        fun a' oc b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hc0 : 0 < s.held c
+          · exact .inl (.root (.inl hc0))
+          · exact .inl (.edge (.root (.inl hh)) ha (List.count_pos_iff.mp (by omega)))
+        · exact .inl (.root (.inr hc))
+      · dsimp only at ha'
+        rw [hH'] at ha'
+        split at ha'
+        · next hea =>
+          subst hea; cases ha'
+          have := List.count_pos_iff.mpr hb
+          have := hle b
+          by_cases hb0 : 0 < s.held b
+          · exact .inl (.root (.inl hb0))
+          · exact .inl (.edge (.root (.inl hh)) ha (List.count_pos_iff.mp (by omega)))
+        · next hea => exact .inl (.edge (hp.resolve_right hea) ha' hb)
+    · subst hq
+      dsimp only at hoc
+      rw [hH'] at hoc; simp only [ite_true, Option.some.injEq] at hoc; subst hoc
+      have ht : (rcKind o.1.rc).logical.isSome := by rw [h1]; decide
+      exact ⟨hab, (hI.storage c (.root (.inl hh)) o ha ht).2.1, hnt⟩
+    · dsimp only at hoc
+      rw [hH'] at hoc; simp only [hq, ite_false] at hoc
+      exact ⟨oc, hoc, ‹_›, rfl, rfl⟩
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    unfold SameShape; simp [hH', hca]
+  · rcases hI.reserved_apart hb ha with h | h
+    · exact .inr h
+    · exact .inl h
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    dsimp only at ho''; rw [hH'] at ho''; simp only [hca, ite_false] at ho''
+    exact ⟨o'', ho'', ht⟩
+
+theorem CallStep.inv_free {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
+    (hI : CallInv F G s) (hh : 0 < s.held a) (ha : s.view.heap a = some o) (h1 : o.1.rc = 1)
+    (h : FreeObject a s.view s.bytes (.ok (V', rd'))) :
+    CallInv F G ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q, s.raw⟩ ∧
+      StepFrame F s ⟨V', rd', fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q,
+        s.raw⟩ := by
+  obtain ⟨hext0, hheld1, hno⟩ := hI.exclusive ha h1 hh
+  have hnp := hI.not_protected ha h1 hh
+  have hcl := hI.wf.1.2.1
+  obtain ⟨o₀, n, ha0, hn, rfl, hw⟩ := h
+  rw [ha] at ha0; cases ha0
+  have hwf := hI.wf.freeObj hn hno hw
+  have haa : o.2.refs.count a = 0 := List.count_eq_zero.mpr (hno a o ha)
+  have hH' : ∀ c, (s.view.freeObj a).heap c = if c = a then none else s.view.heap c := fun _ => rfl
+  have hlive' : ∀ c, c ≠ a → s.view.heap.Live c → (s.view.freeObj a).heap.Live c := fun c hca hc => by
+    simpa [LeanHeap.Live, hH', hca] using hc
+  have hne_of : ∀ q, 0 < s.held q - (if q = a then 1 else 0) + o.2.refs.count q → q ≠ a := by
+    intro q hq e; subst e; simp only [ite_true] at hq; omega
+  refine ⟨⟨hwf, ?_, fun q hq => hlive' q (hne_of q hq) ?_, fun q hq => hlive' q
+      (fun e => by subst e; omega) (hI.ext_live q hq), hI.globals, hI.raw_nodup, hI.raw_pending,
+    hI.raw_packable, hI.reserved, ?_⟩,
+    ⟨fun c hc => ?_, fun x hx => hw x (hx.out (fun b hb => ?_) (fun d od hd hod => ?_)),
+      fun c n hc hn => ?_, fun c o' hc ho' ht => ?_⟩⟩
+  · obtain ⟨S, hS, hb⟩ := hI.sound
+    have haS : a ∈ S := hS.2 a (by simp [ha])
+    have hS' : Support (s.view.freeObj a).heap S := ⟨hS.1, fun c hc => by
+      by_cases hca : c = a
+      · subst hca; exact haS
+      · exact hS.2 c (by simpa [hH', hca] using hc)⟩
+    have hedge : ∀ x, edgesFrom (s.view.freeObj a).heap S x + o.2.refs.count x =
+        edgesFrom s.view.heap S x := fun x => by
+      have := edgesFrom_update (H := s.view.heap) (H' := (s.view.freeObj a).heap) (x := x) hS.1 haS
+        fun b hba => by simp [hH', hba]
+      simpa [ha, hH'] using this
+    refine ⟨S, hS', fun c oc m hc hm => ?_⟩
+    have hec := hedge c
+    dsimp only at hc ⊢
+    rw [hH'] at hc
+    split at hc
+    · cases hc
+    · next hca =>
+      have h2 := hb c oc m hc hm
+      dsimp only at h2 ⊢
+      simp only [hca, ite_false, Nat.sub_zero]
+      omega
+  · by_cases hq0 : 0 < s.held q
+    · exact hI.held_live q hq0
+    · have hqa := hne_of q hq
+      simp only [hqa, ite_false, Nat.sub_zero] at hq
+      exact hcl a o ha q (List.count_pos_iff.mp (by omega))
+  · refine hI.storage.transfer (Q := fun _ => False) (fun c hc => .inl ?_) (fun _ _ h => h.elim)
+      (fun c oc hoc _ _ _ => ?_) fun c n' hc _ hn' => ?_
+    · refine hc.lift (fun c hc => ?_) fun a' oc b ha' hb hp => ?_
+      · simp only at hc
+        rcases hc with hc | hc
+        · by_cases hc0 : 0 < s.held c
+          · exact .root (.inl hc0)
+          · have hca := hne_of c hc
+            simp only [hca, ite_false, Nat.sub_zero] at hc
+            exact .edge (.root (.inl hh)) ha (List.count_pos_iff.mp (by omega))
+        · exact .root (.inr hc)
+      · rw [hH'] at ha'
+        split at ha'
+        · cases ha'
+        · exact .edge hp ha' hb
+    · rw [hH'] at hoc
+      split at hoc
+      · cases hoc
+      · exact ⟨oc, hoc, ‹_›, rfl, rfl⟩
+    · have hca : c ≠ a := fun e => by subst e; simp [hH'] at hc
+      simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq]; exact ⟨hn', hca⟩
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    unfold SameShape; simp [hH', hca]
+  · obtain ⟨-, -, hP, -⟩ := hI.wf.2.2.2.2 _ hn
+    rcases hP b (hI.reserved b hb).1 with h | h
+    · exact .inl h
+    · exact .inr h
+  · obtain ⟨-, hO, -, -⟩ := hI.wf.2.2.2.2 _ hn
+    have hda : d ≠ a := fun e => hnp (e ▸ hd)
+    rcases hO d od hod hda with h | h
+    · exact .inl (by simp at h; omega)
+    · exact .inr h
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    simp only [AllocView.freeObj, List.mem_filter, decide_eq_true_eq]; exact ⟨hn, hca⟩
+  · have hca : c ≠ a := fun e => hnp (e ▸ hc)
+    rw [hH'] at ho'; simp only [hca, ite_false] at ho'
+    exact ⟨o', ho', ht⟩
+
+end Steps
+
+/-! ## Runs -/
+
+/-- Every operation keeps the invariant and the caller's part. -/
+theorem CallStep.inv {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s s' : CallState}
+    (hI : CallInv F G s) (h : CallStep E G s s') : CallInv F G s' ∧ StepFrame F s s' := by
+  cases h with
+  | retain hr _ h => exact CallStep.inv_retain hI hr h
+  | drop hh h => exact CallStep.inv_drop hI hh h
+  | alloc hp _ h => exact CallStep.inv_alloc hI hp h
+  | init hb hq hm hw => exact CallStep.inv_init hI hb hq hm hw
+  | publish hr ho h1 _ _ hnt hle => exact CallStep.inv_publish hI hr ho h1 hnt hle
+  | write hh ha h1 h1' he _ hab hnt hself hle hw ho' _ =>
+    exact CallStep.inv_write hI hh ha h1 h1' he hab hnt hself hle hw ho'
+  | free hh ha h1 _ h => exact CallStep.inv_free hI hh ha h1 h
+  | freeRaw hb hw => exact CallStep.inv_freeRaw hI hb hw
+
+theorem StepFrame.refl (F : CallFrame) (s : CallState) : StepFrame F s s :=
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ h => h, fun _ o _ h ht => ⟨o, h, ht⟩⟩
+
+theorem StepFrame.trans {F : CallFrame} {s₁ s₂ s₃ : CallState} (h₁ : StepFrame F s₁ s₂)
+    (h₂ : StepFrame F s₂ s₃) : StepFrame F s₁ s₃ :=
+  ⟨fun c hc => (h₁.shape c hc).trans (h₂.shape c ((Protected.of_shape h₁.shape).mpr hc)),
+    fun x hx => (h₂.bytes x ((ProtByte.of_shape h₁.shape).mpr hx)).trans (h₁.bytes x hx),
+    fun c n hc hn => h₂.blocks c n ((Protected.of_shape h₁.shape).mpr hc) (h₁.blocks c n hc hn),
+    fun c o hc ho ht => by
+      obtain ⟨o₂, h₂', ht₂⟩ := h₂.tracked c o ((Protected.of_shape h₁.shape).mpr hc) ho ht
+      exact h₁.tracked c o₂ hc h₂' ht₂⟩
+
+/-- **Every state of a legal run** keeps the invariant, and the caller's
+part as it was at the run's start: the frame holds at each state of the
+trace `tr`, not only at the end. -/
+theorem LegalRun.summary {E : RuntimeEnv} {F : CallFrame} {G : Nat → Prop} {s₀ s : CallState}
+    {tr : List CallState} (hI : CallInv F G s₀) (h : LegalRun E G s₀ tr s) :
+    CallInv F G s ∧ StepFrame F s₀ s ∧ ∀ t ∈ tr, CallInv F G t ∧ StepFrame F s₀ t := by
+  induction h with
+  | refl => exact ⟨hI, StepFrame.refl F _, fun _ h => nomatch h⟩
+  | step hs _ ih =>
+    obtain ⟨hI₂, hf₁⟩ := hs.inv hI
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
+
+/-- A reference the call holds is in the domain of a drop: so every
+`drop` of a legal run from a state satisfying the invariant is within
+`DecRef`'s domain (`DropPre`). -/
+theorem CallInv.dropPre {F : CallFrame} {G : Nat → Prop} {s : CallState} (hI : CallInv F G s)
+    {a : Nat} (ha : 0 < s.held a) :
+    DropPre (fun q => F.ext q + s.held q) s.held a s.view :=
+  ⟨⟨hI.sound, fun _ => Nat.le_add_left _ _, ha⟩, hI.held_live a ha,
+    fun c hc => hI.storage c (hc.mono_roots fun _ hq => .inl (hq ▸ ha))⟩
+
+/-- The entry conditions from their parts: a consistent view, counts
+sound for the caller's references plus the arguments', live non-scalar
+arguments, the caller's references to live objects, globals referred to
+from outside, the reserved blocks pending, and what the arguments and
+globals reach in the domain of a drop. -/
+theorem entryOK_of {F : CallFrame} {G : Nat → Prop} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} (hV : V.WF rd) (hS : RCSoundMT V.heap (fun q => F.ext q + argRefs args q))
+    (hargs : ∀ a ∈ args, ¬ IsScalar a → V.heap.Live a) (hext : ∀ q, 0 < F.ext q → V.heap.Live q)
+    (hG : ∀ g, G g → 0 < F.ext g) (hres : ∀ b ∈ F.reserved, b ∈ V.pending)
+    (hst : DropStorage V (fun q => 0 < argRefs args q ∨ G q)) : EntryOK F G args V rd := by
+  refine ⟨hV, hS, fun q hq => ?_, hext, hG, List.nodup_nil, (fun _ h => nomatch h),
+    (fun _ h => nomatch h), fun b hb => ⟨hres b hb, List.not_mem_nil⟩, hst⟩
+  simp only [CallState.entry, argRefs] at hq
+  split at hq
+  · omega
+  · exact hargs q (List.count_pos_iff.mp hq) ‹_›
+
+/-- **The call summary** (decision 26 b′): a return of `r` from a call
+whose code obeys the rules (`CallPost`), from a state satisfying the
+entry conditions with frame `F`, leaves
+- a consistent view;
+- sound counts for the caller's references plus the result's
+  (`RCSoundMT`; the arguments' references were the call's to spend);
+- a non-scalar result live and in the domain of a drop;
+- every object the caller refers to live;
+- the caller's reserved blocks pending;
+- every object the caller's references reach with its shape and its
+  allocator block (so a drop the caller makes after the call, such as
+  over-application's of a retired closure, keeps its domain), and the
+  bytes the caller keeps (`ProtByte`) unchanged. -/
+theorem CallPost.summary {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {obs : CallObs}
+    (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) :
+    V'.WF rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
+      (¬ IsScalar r → V'.heap.Live r ∧
+        DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V') ∧
+      (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
+      (∀ c, Protected F V.heap c → SameShape V.heap V'.heap c) ∧
+      (∀ x, ProtByte F V x → rd' x = rd x) ∧
+      (∀ c n, Protected F V.heap c → (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) := by
+  obtain ⟨-, -, s, hrun, rfl, rfl, hheld, -⟩ := h
+  obtain ⟨hI, hf, -⟩ := hrun.summary hentry
+  have hrr : 0 < resultRefs r r ∨ IsScalar r := by
+    by_cases hr : IsScalar r
+    · exact .inr hr
+    · exact .inl (by simp [resultRefs, hr])
+  refine ⟨hI.wf, hheld ▸ hI.sound, fun hr => ?_, hI.ext_live, fun b hb => (hI.reserved b hb).1,
+    hf.shape, hf.bytes, hf.blocks⟩
+  have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
+  exact ⟨hI.held_live r hpos, hheld ▸ hI.dropPre hpos⟩
+
+/-- The caller's references keep their drop domain: what they reach in
+the domain of a drop at entry (`DropStorage`) still is after a return,
+so a drop the caller makes after the call (over-application's of a
+closure it kept) has the storage facts it had. -/
+theorem CallPost.keeps_dropStorage {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {obs : CallObs} (hentry : EntryOK F G args V rd) (h : CallPost E G P args V rd obs (.ok (r, V', rd')))
+    (hS : DropStorage V (0 < F.ext ·)) : DropStorage V' (0 < F.ext ·) := by
+  obtain ⟨-, -, s, hrun, rfl, rfl, -, -⟩ := h
+  obtain ⟨-, hf, -⟩ := hrun.summary hentry
+  intro c hc o' ho' ht
+  have hc0 : Protected F V.heap c := (Protected.of_shape hf.shape).mp hc
+  obtain ⟨o, ho, hto⟩ := hf.tracked c o' hc0 ho' ht
+  have hsh := hf.shape c hc0
+  have he := hsh.extent ho ho'
+  have hb : o'.2 = o.2 := by
+    unfold SameShape at hsh; rw [ho, ho'] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact hsh.2.2.symm
+  obtain ⟨hab, hpk, hnt⟩ := hS c hc0 o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk, hb ▸ hnt⟩
+
+/-- A representation fact the caller holds through a reference it keeps
+survives the call. -/
+theorem CallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv}
+    {G : Nat → Prop} {P : CallPolicy} {F : CallFrame} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {obs : CallObs} (hentry : EntryOK F G args V rd)
+    (h : CallPost E G P args V rd obs (.ok (r, V', rd'))) (hw : ¬ IsScalar w → 0 < F.ext w)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w := by
+  have hsh := (h.summary hentry).2.2.2.2.2.1
+  refine LeanRepr.Local.frame (fun c hc => hsh c ?_) hx
+  exact hc.mono_roots fun q ⟨hq, hns⟩ => hq ▸ hw (hq ▸ hns)
+
+/-- **Every observed state** of a call that obeys the rules, whether it
+returns or aborts, keeps the invariant and the caller's part as it was
+at entry: a write the code undoes before it returns is still a write the
+rules had to allow. -/
+theorem CallPost.trace {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {obs : CallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK F G args V rd)
+    (h : CallPost E G P args V rd obs out) :
+    ∀ t ∈ obs.states, CallInv F G t ∧ StepFrame F (CallState.entry args V rd) t := by
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.summary hentry).2.2
+  | .abort, ⟨⟨_, hrun⟩, _⟩ => exact (hrun.summary hentry).2.2
+
+end LeanObjectModel
