@@ -964,14 +964,23 @@ and its exit are on main.
     `IntToNat` and `DecodeDecimalLit` (`lean_decode_decimal_lit`)
     consume their argument, dropping it with `DropSkips`'s entries where
     they drop it). The domains are
-    over `GlobalInv` directly: the thread holds what it gives up, no
-    entry is from the released closure, an exclusive one has only
-    `stale` entries, a shared one's fixed arguments have counts in
-    `m_rc`'s range and its drop `DropLedgerOK` on the heap after the
-    increments, and every object is at least a header long where a
-    fresh block is allocated. Non-vacuity on the closure tests' runs
+    over `GlobalInv` directly: what the step gives up is among the
+    references the threads hold (`held` counts all threads' together;
+    that it is the caller's own is for the interference rules), an
+    exclusive closure has only `stale` entries and none from it, a
+    shared one's fixed arguments are allocated, not being deleted, at
+    counts in `m_rc`'s range and its drop `DropLedgerOK` on the heap
+    after the increments, a drop's `DropLedgerOK` is asked only where it
+    drops, and every object is at least a header long (true of every
+    well-formed object, `Obj.extent_ge`) where a fresh block is
+    allocated. The ledger is the contracts': the temporary references a
+    big-number contract abstracts as balanced (`tempRun_balanced`) would
+    record a cancelling `skippedInc`/`skippedDrop` pair at a sticky or
+    frozen count, which these steps do not record (the contracts do not
+    expose those steps). Non-vacuity on the closure tests' runs
     (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
-    shared release whose tracked fixed argument skips nothing, and
+    run of a shared release (whose tracked fixed argument skips nothing,
+    for any run), and
     `lean_big_int_to_nat` returning its argument
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). Not here: the
     calls that run a closure's code (`lean_apply_*`, thunk forcing) as

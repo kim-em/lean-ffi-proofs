@@ -19,8 +19,9 @@ tests:
   entry added;
 - `apply_oversat`'s retire of the identity's exclusive closure;
 - the release of a shared closure whose fixed argument has a tracked
-  count: whatever the run, the increment skips nothing, and the
-  invariant holds after it with the drop's skips alone;
+  count: a run of it (`shared_release_run`), and, for any run, the
+  increment skips nothing and the invariant holds after it with the
+  drop's skips alone;
 - `lean_big_int_to_nat` returning its big argument: no entry, the
   reference passed on;
 - a fresh number result admits no skip: the fabricated pair of
@@ -86,7 +87,7 @@ example (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) (rd : ByteReader) :
       by_cases h : c = 0x40
       · subst h; decide
       · simp [single, h])
-    (fun _ h => nomatch h) (fun _ _ _ => StaleOnly.nil _)
+    (fun _ _ _ => ⟨StaleOnly.nil _, fun _ h => nomatch h⟩)
     (fun hdr fn ar fixed ho h1 => by
       rw [show sndView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 []) from rfl]
         at ho
@@ -138,19 +139,20 @@ theorem shared_inv : GlobalInv sharedView (heldOf sharedHeld) [] [] :=
 the tracked count 1) skips nothing, and the invariant holds after it with
 the fixed argument's reference the thread's, one of the closure's
 consumed, and only the drop's skips added. -/
-example {V' : AllocView} {rd rd' : ByteReader} (hr : ReleaseClosure 0x100 sharedView rd V' rd') :
+theorem shared_release {V' : AllocView} {rd rd' : ByteReader}
+    (hr : ReleaseClosure 0x100 sharedView rd V' rd') :
     ∃ L₄, DropSkips (sharedView.heap.incEach [0x200]) V'.heap 0x100 L₄ ∧
       GlobalInv V' (fun c => heldOf sharedHeld c + [0x200].count c - single 0x100 c) L₄ [] := by
   have ho : sharedView.heap 0x100 =
       some (⟨2, 0, 1, Layout.tagClosure⟩, .closure 0x1000 2 [0x200]) := rfl
   have hrefs : (ObjBody.closure 0x1000 2 [0x200]).refs = [0x200] := by decide
   obtain ⟨o, ho', L₂, -, h2, hG⟩ := ReleaseClosure.globalInv shared_inv (by decide)
-    (fun _ h => nomatch h) (fun _ _ _ => StaleOnly.nil _)
+    (fun _ _ _ => ⟨StaleOnly.nil _, fun _ h => nomatch h⟩)
     (fun o ho' _ => by
       rw [ho] at ho'; cases ho'
-      refine ⟨fun w hw ow how => ?_, DropLedgerOK.nil _ _⟩
+      refine ⟨fun w hw => ?_, DropLedgerOK.nil _ _⟩
       rw [hrefs, List.mem_singleton] at hw; subst hw
-      cases how; unfold RcRange; decide) hr
+      exact ⟨List.not_mem_nil, _, rfl, by unfold RcRange; decide⟩) hr
   rw [ho] at ho'; cases ho'
   obtain ⟨L₃, L₄, hI, hD, rfl⟩ := h2 (by decide)
   rw [hrefs] at hI hD hG
@@ -173,6 +175,49 @@ example {V' : AllocView} {rd rd' : ByteReader} (hr : ReleaseClosure 0x100 shared
       | some o => rw [hH] at hc; simp [incEachSkipped] at hc; omega
   subst h0
   exact ⟨L₄, hD, by simpa using hG⟩
+
+/-- The view after the release's increment: the fixed argument at 2. -/
+def sharedInc : AllocView :=
+  { sharedView with heap := fun c => (sharedView.heap c).map fun o =>
+      ({ o.1 with rc := incIter o.1.rc ([0x200].count c) }, o.2) }
+
+/-- A run of the shared release: the fixed argument incremented to 2,
+then the closure dropped to 1. -/
+theorem shared_release_run (rd : ByteReader) :
+    ReleaseClosure 0x100 sharedView rd
+      { sharedInc with heap := sharedInc.heap.setRc 0x100 1 }
+      (writeBytes (writeBytes rd 0x200 (rcBytes 2)) 0x100 (rcBytes 1)) := by
+  have ho : sharedView.heap 0x100 =
+      some (⟨2, 0, 1, Layout.tagClosure⟩, .closure 0x1000 2 [0x200]) := rfl
+  refine ⟨⟨2, 0, 1, Layout.tagClosure⟩, 0x1000, 2, [0x200], ho, ?_⟩
+  rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+  have hrefs : (ObjBody.closure 0x1000 2 [0x200]).refs = [0x200] := by decide
+  rw [hrefs]
+  refine ⟨sharedInc, writeBytes rd 0x200 (rcBytes 2), ⟨rfl, fun x hx => ?_, fun c o hc hne => ?_⟩, ?_⟩
+  · exact writeBytes_writesOnly rd 0x200 (rcBytes 2) x
+      (by have := hx 0x200 (⟨1, 8, 0, 0⟩, .ctor [] []) rfl (by decide); simpa [rcBytes] using this)
+  · by_cases h : c = 0x200
+    · subst h
+      rw [show sharedView.heap 0x200 = some (⟨1, 8, 0, 0⟩, .ctor [] []) from rfl] at hc
+      cases hc; exact writeBytes_bytesAt _ _ _
+    · have h0 : [0x200].count c = 0 :=
+        List.count_eq_zero_of_not_mem (by rw [List.mem_singleton]; exact h)
+      rw [h0] at hne; exact absurd rfl hne
+  · have h1 : sharedInc.heap 0x100 =
+        some (⟨2, 0, 1, Layout.tagClosure⟩, .closure 0x1000 2 [0x200]) := by
+      simp [sharedInc, ho, incIter]
+    refine ⟨_, h1, ?_⟩
+    simp only [decRef_st (show (1 : Int) < 2 by decide)]
+    rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
+    exact ⟨_, h1, rfl, fun x hx => writeBytes_writesOnly _ 0x100 (rcBytes 1) x
+      (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+/-- The shared release has a run, so `shared_release`'s conclusion is
+reached. -/
+example (rd : ByteReader) : ∃ V' rd', ReleaseClosure 0x100 sharedView rd V' rd' ∧
+    ∃ L₄, DropSkips (sharedView.heap.incEach [0x200]) V'.heap 0x100 L₄ ∧
+      GlobalInv V' (fun c => heldOf sharedHeld c + [0x200].count c - single 0x100 c) L₄ [] :=
+  ⟨_, _, shared_release_run rd, shared_release (shared_release_run rd)⟩
 
 /-! ## A big-number conversion -/
 

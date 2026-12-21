@@ -46,10 +46,20 @@ states the closure contracts.
 
 The domains: every object is at least a header long (so a fresh block
 has no object, `AllocView.FreshBlock.heap_none`), and an argument a
-result shares (the one returned, when it is) is not being deleted, at a
-count in `m_rc`'s range;
-the consuming conversions own the argument they consume (`held`), and a
-drop has `DropPreGlobal`'s ledger condition (`DropLedgerOK`).
+result shares (the one returned, as a big number) is not being deleted,
+at a count in `m_rc`'s range; the consuming conversions' argument is
+among the references the threads hold (`held`, which counts them all
+together: that it is the caller's own is the interference rules'
+business), and a drop has `DropPreGlobal`'s ledger condition
+(`DropLedgerOK`), asked only on the path that drops.
+
+The ledger is the contracts' own. A big-number contract abstracts the
+temporary references the runtime's code takes and drops on its
+arguments into no count change (`TempSafe`, `tempRun_balanced` in
+`BigNum.lean`); at a sticky or frozen count such a pair would skip, a
+`skippedInc` and a `skippedDrop` cancelling in the count, and those are
+not recorded here. Recording them needs contracts that expose the
+temporary steps.
 -/
 
 @[expose] public section
@@ -98,7 +108,7 @@ small; the result is not a tagged scalar then; and a result outside
 theorem BigResult.globalInv {small : Prop} [Decidable small] {w : Nat} {bytes : List UInt8}
     {share : List Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
+    (hsh : ¬ IsScalar r → r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hr : BigResult E small w bytes share V rd (.ok (r, V', rd'))) :
     (small → r = w) ∧ (¬ small → ¬ IsScalar r) ∧
       ∃ L₂, IncEachSkips V.heap (if small then [] else [r]) L₂ ∧ (r ∉ share → L₂ = []) ∧
@@ -130,7 +140,7 @@ theorem BigResult.globalInv {small : Prop} [Decidable small] {w : Nat} {bytes : 
         exact ⟨hG, fun c hc => by obtain ⟨m, hm⟩ := h.2 c hc; exact ⟨m, List.mem_cons_of_mem _ hm⟩⟩
     · obtain ⟨hmem, hbig, rd₁, -, hinc⟩ := hb
       obtain ⟨⟨hptr, _, _, ho, -⟩, -⟩ := hbig
-      obtain ⟨hrD, hrr⟩ := hsh hmem
+      obtain ⟨hrD, hrr⟩ := hsh hptr.not_isScalar hmem
       obtain ⟨L₂, hI, -, hG⟩ := h.incEach_skips (ws := [r])
         (fun x hx => by
           rw [List.mem_singleton] at hx; subst hx; exact ⟨hrD, _, ho, hrr _ ho⟩) hinc
@@ -146,7 +156,7 @@ by whether the result word is a tagged scalar (it is exactly when the
 value is small). -/
 theorem NatResultFrom.globalInv {share : List Nat} {n : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
+    (hsh : ¬ IsScalar r → r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hr : NatResultFrom share E n V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ∉ share → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
@@ -160,7 +170,7 @@ theorem NatResultFrom.globalInv {share : List Nat} {n : Nat} (h : GlobalInv V he
 /-- An `Int` result (`IntResultFrom`), as `NatResultFrom.globalInv`. -/
 theorem IntResultFrom.globalInv {share : List Nat} {i : Int} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
+    (hsh : ¬ IsScalar r → r ∈ share → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hr : IntResultFrom share E i V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ∉ share → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
@@ -176,14 +186,14 @@ theorem IntResultFrom.globalInv {share : List Nat} {i : Int} (h : GlobalInv V he
 theorem NatResult.globalInv {n : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hr : NatResult E n V rd (.ok (r, V', rd'))) :
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D := by
-  obtain ⟨L₂, -, hn, hG⟩ := NatResultFrom.globalInv h hext (fun hm => by simp at hm) hr
+  obtain ⟨L₂, -, hn, hG⟩ := NatResultFrom.globalInv h hext (fun _ hm => by simp at hm) hr
   rw [hn (by simp), List.append_nil] at hG; exact hG
 
 /-- A fresh `Int` result: no entry added. -/
 theorem IntResult.globalInv {i : Int} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hr : IntResult E i V rd (.ok (r, V', rd'))) :
     GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) L D := by
-  obtain ⟨L₂, -, hn, hG⟩ := IntResultFrom.globalInv h hext (fun hm => by simp at hm) hr
+  obtain ⟨L₂, -, hn, hG⟩ := IntResultFrom.globalInv h hext (fun _ hm => by simp at hm) hr
   rw [hn (by simp), List.append_nil] at hG; exact hG
 
 /-- A fresh object `o` at `r` (count 1) whose references the thread
@@ -265,34 +275,34 @@ theorem Int64ToInt.globalInv {n : Int64} (h : GlobalInv V held L D)
 
 /-- A binary `lean_nat_big_*` call (`NatBigOp`, the add, sub, mul and
 the bitwise operations among them): the result's reference, and, when
-the result may be the first argument (`mayShare`, which is then not
+the result may be the first argument (`mayShare`, which, returned as a big number, is then not
 being deleted, at a count in `m_rc`'s range), that argument's
 increment's skips. -/
 theorem NatBigOp.globalInv {f : Nat → Nat → Nat} {mayShare : Bool} {a1 a2 : Nat}
     (h : GlobalInv V held L D) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (ha1 : mayShare → r = a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
+    (ha1 : mayShare → r = a1 → ¬ IsScalar a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
     (hn : NatBigOp f mayShare E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ≠ a1 → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
   obtain ⟨n1, n2, -, -, hr⟩ := hn
-  obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun hm => by
+  obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun hns hm => by
     cases mayShare
     · simp at hm
-    · simp only [ite_true, List.mem_singleton] at hm; subst hm; exact ha1 rfl rfl) hr
+    · simp only [ite_true, List.mem_singleton] at hm; subst hm; exact ha1 rfl rfl hns) hr
   exact ⟨L₂, hI, fun h' => hne (by cases mayShare <;> simp [h']), hG⟩
 
 /-- A binary `lean_int_big_*` call (`IntBigOp`), as `NatBigOp.globalInv`. -/
 theorem IntBigOp.globalInv {f : Int → Int → Int} {mayShare : Bool} {a1 a2 : Nat}
     (h : GlobalInv V held L D) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (ha1 : mayShare → r = a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
+    (ha1 : mayShare → r = a1 → ¬ IsScalar a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
     (hn : IntBigOp f mayShare E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ≠ a1 → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
   obtain ⟨i1, i2, -, -, hr⟩ := hn
-  obtain ⟨L₂, hI, hne, hG⟩ := IntResultFrom.globalInv h hext (fun hm => by
+  obtain ⟨L₂, hI, hne, hG⟩ := IntResultFrom.globalInv h hext (fun hns hm => by
     cases mayShare
     · simp at hm
-    · simp only [ite_true, List.mem_singleton] at hm; subst hm; exact ha1 rfl rfl) hr
+    · simp only [ite_true, List.mem_singleton] at hm; subst hm; exact ha1 rfl rfl hns) hr
   exact ⟨L₂, hI, fun h' => hne (by cases mayShare <;> simp [h']), hG⟩
 
 /-- `lean_nat_big_div`: `box 0` for a zero divisor, else a fresh result. -/
@@ -312,7 +322,7 @@ reference, and the increment's skips when the result is the first
 argument. -/
 theorem NatBigMod.globalInv {a1 a2 : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hbig : ¬ (IsScalar a1 ∧ IsScalar a2))
-    (ha1 : r = a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
+    (ha1 : r = a1 → ¬ IsScalar a1 → a1 ∉ D ∧ ∀ o, V.heap a1 = some o → RcRange o.1.rc)
     (hn : NatBigMod E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ≠ a1 → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by
@@ -328,14 +338,14 @@ theorem NatBigMod.globalInv {a1 a2 : Nat} (h : GlobalInv V held L D)
     obtain ⟨⟨-, _, _, ho, -⟩, -⟩ := hbn
     obtain ⟨L₂, hI, -, hG⟩ := h.incEach_skips (ws := [r])
       (fun x hx => by
-        rw [List.mem_singleton] at hx; subst hx; exact ⟨(ha1 rfl).1, _, ho, (ha1 rfl).2 _ ho⟩) hinc
+        rw [List.mem_singleton] at hx; subst hx; exact ⟨(ha1 rfl hs1).1, _, ho, (ha1 rfl hs1).2 _ ho⟩) hinc
     have e : (fun c => held c + [r].count c) = fun c => held c + single r c :=
       funext fun c => by rw [count_singleton_single]
     rw [e] at hG
     simp only [hs1, ite_false]
     exact ⟨L₂, hI, fun h' => absurd rfl h', hG⟩
-  · obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun hm => by
-      rw [List.mem_singleton] at hm; subst hm; exact ha1 rfl) hr
+  · obtain ⟨L₂, hI, hne, hG⟩ := NatResultFrom.globalInv h hext (fun hns hm => by
+      rw [List.mem_singleton] at hm; subst hm; exact ha1 rfl hns) hr
     exact ⟨L₂, hI, fun h' => hne (by simp [h']), hG⟩
 
 /-- `lean_nat_add`: a fresh result. -/
@@ -434,7 +444,7 @@ returned then not being deleted, at a count in `m_rc`'s range), with its
 increment's skips. -/
 theorem NatGcd.globalInv {a1 a2 : Nat} (h : GlobalInv V held L D)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
-    (hsh : r ∈ [a1, a2] → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
+    (hsh : ¬ IsScalar r → r ∈ [a1, a2] → r ∉ D ∧ ∀ o, V.heap r = some o → RcRange o.1.rc)
     (hn : NatGcd E a1 a2 V rd (.ok (r, V', rd'))) :
     ∃ L₂, IncEachSkips V.heap (if IsScalar r then [] else [r]) L₂ ∧ (r ∉ [a1, a2] → L₂ = []) ∧
       GlobalInv V' (fun c => held c + if IsScalar r then 0 else single r c) (L ++ L₂) D := by

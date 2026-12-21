@@ -309,20 +309,20 @@ theorem ReleaseClosure.globalInv_pending {o : Obj} (h : GlobalInv V held (o.2.re
     rw [← List.append_assoc]; exact hG'
 
 /-- **`ReleaseClosure` as one step over the global invariant.** The
-thread holds a reference to the closure at `f` (the object `o`), and no
-entry is from it. Exclusive (`m_rc == 1`, with only `stale` entries about
+threads hold a reference to the closure at `f` (the object `o`).
+Exclusive (`m_rc == 1`, with only `stale` entries about it and none from
 it): its block is freed and its references are the thread's, with no
-entry added. Shared (its fixed arguments at counts in `m_rc`'s range, and
-the drop's ledger condition on the heap after the increments): each
+entry added. Shared (its fixed arguments allocated, not being deleted,
+at counts in `m_rc`'s range, and the drop's ledger condition on the heap
+after the increments): each
 fixed argument is incremented (`IncEachSkips`'s skips), then `f` dropped
 (`DropSkips`'s). Either way the thread then holds one more reference per
 occurrence among the closure's references, and none to `f` through the
 one consumed. -/
 theorem ReleaseClosure.globalInv (h : GlobalInv V held L D) (hf : 1 ≤ held f)
-    (hsrc : ∀ x ∈ L, x.src ≠ some f)
-    (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f)
+    (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f ∧ ∀ x ∈ L, x.src ≠ some f)
     (hsh : ∀ o, V.heap f = some o → o.1.rc ≠ 1 →
-      (∀ w ∈ o.2.refs, ∀ ow, V.heap w = some ow → RcRange ow.1.rc) ∧
+      (∀ w ∈ o.2.refs, w ∉ D ∧ ∃ ow, V.heap w = some ow ∧ RcRange ow.1.rc) ∧
       DropLedgerOK L (V.heap.incEach o.2.refs) f)
     (hr : ReleaseClosure f V rd V' rd') :
     ∃ o, V.heap f = some o ∧ ∃ L₂, (o.1.rc = 1 → L₂ = []) ∧
@@ -332,15 +332,26 @@ theorem ReleaseClosure.globalInv (h : GlobalInv V held L D) (hf : 1 ≤ held f)
   have hr₀ := hr
   obtain ⟨hdr, fn, ar, fixed, ho, -⟩ := hr₀
   refine ⟨_, ho, ?_⟩
-  have hlive := h.1.refs_live ho hsrc
+  have hlive : ∀ w ∈ (ObjBody.closure fn ar fixed).refs, w ∉ D ∧ ∃ ow, V.heap w = some ow := by
+    by_cases h1 : hdr.rc = 1
+    · exact h.1.refs_live ho (hex _ ho h1).2
+    · intro w hw; obtain ⟨hwD, ow, how, -⟩ := (hsh _ ho h1).1 w hw; exact ⟨hwD, ow, how⟩
   have hA := h.1.acquireEach (ws := (ObjBody.closure fn ar fixed).refs) fun w hw => by
     obtain ⟨hwD, ow, how⟩ := hlive w hw; exact ⟨hwD, by simp [how]⟩
   have hnf : (hdr, ObjBody.closure fn ar fixed).1.rc = 1 →
       StaleOnly L f ∧ f ∉ (hdr, ObjBody.closure fn ar fixed).2.refs ∧ ∀ x ∈ L, x.src ≠ some f :=
     fun h1 => by
-      have hL := hex _ ho h1
+      obtain ⟨hL, hsrc⟩ := hex _ ho h1
       exact ⟨hL, (h.1.freeOwned_noSrc ho h1 hf hL hsrc).1, hsrc⟩
-  exact ReleaseClosure.globalInv_pending ⟨hA, h.2⟩ ho (by omega) hnf (hsh _ ho) hr
+  have hsh' : (hdr, ObjBody.closure fn ar fixed).1.rc ≠ 1 →
+      (∀ w ∈ (hdr, ObjBody.closure fn ar fixed).2.refs, ∀ ow, V.heap w = some ow →
+        RcRange ow.1.rc) ∧
+      DropLedgerOK L (V.heap.incEach (hdr, ObjBody.closure fn ar fixed).2.refs) f := fun h1 => by
+    obtain ⟨hw, hLok⟩ := hsh _ ho h1
+    refine ⟨fun w hm ow how => ?_, hLok⟩
+    obtain ⟨-, ow', how', hrr⟩ := hw w hm
+    rw [how] at how'; cases how'; exact hrr
+  exact ReleaseClosure.globalInv_pending ⟨hA, h.2⟩ ho (by omega) hnf hsh' hr
 
 end Release
 
@@ -383,17 +394,17 @@ exclusive, its references settle those edges, with no entry added;
 shared, the increments commit them (`IncEachSkips`) and the drop of `f`
 adds its skips (`DropSkips`, on the heap after the increments). The
 thread then holds the fresh closure, and neither the new arguments'
-references nor `f`'s. No entry is from `f`; an exclusive `f`'s entries
-are `stale` edges; a shared `f`'s fixed arguments have counts in
-`m_rc`'s range, and the drop's ledger condition holds on the heap the
+references nor `f`'s. An exclusive `f`'s entries are `stale` edges,
+none from it; a shared `f`'s fixed arguments are allocated, not being
+deleted, at counts in `m_rc`'s range, and the drop's ledger condition holds on the heap the
 drop runs on: after the increments, with the fresh closure at `r`. -/
 theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
     (h : GlobalInv V held L D) (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hargs : ∀ c, (args.filter fun w => !decide (IsScalar w)).count c + single f c ≤ held c)
-    (hsrc : ∀ x ∈ L, x.src ≠ some f)
-    (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f)
+    (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f ∧ ∀ x ∈ L, x.src ≠ some f)
     (hsh : ∀ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) → hdr.rc ≠ 1 →
-      (∀ w ∈ (ObjBody.closure fn ar fixed).refs, ∀ ow, V.heap w = some ow → RcRange ow.1.rc) ∧
+      (∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+        w ∉ D ∧ ∃ ow, V.heap w = some ow ∧ RcRange ow.1.rc) ∧
       DropLedgerOK L
         ((V.heap.set r (fixArgsObj fn ar (fixed ++ args))).incEach (ObjBody.closure fn ar fixed).refs) f)
     (hr : FixArgs E f args V rd (.ok (r, V', rd'))) :
@@ -408,7 +419,10 @@ theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
   have hrn : V.heap r = none := hfr.heap_none hext
   have hrf : r ≠ f := fun e => by rw [e, ho] at hrn; cases hrn
   have hf : 1 ≤ held f := by have := hargs f; simp only [single_self] at this; omega
-  have hlive := h.1.refs_live ho hsrc
+  have hlive : ∀ w ∈ (ObjBody.closure fn ar fixed).refs, w ∉ D ∧ ∃ ow, V.heap w = some ow := by
+    by_cases h1 : hdr.rc = 1
+    · exact h.1.refs_live ho (hex _ ho h1).2
+    · intro w hw; obtain ⟨hwD, ow, how, -⟩ := (hsh _ _ _ _ ho h1).1 w hw; exact ⟨hwD, ow, how⟩
   have hrfr : r ∉ (ObjBody.closure fn ar fixed).refs := fun hm => by
     obtain ⟨-, ow, how⟩ := hlive r hm; rw [hrn] at how; cases how
   have hG₁ := h.1.fillFresh hrn (fixArgsObj fn ar (fixed ++ args)) (by simp [fixArgsObj]; decide)
@@ -426,7 +440,7 @@ theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
   have hnf : (hdr, ObjBody.closure fn ar fixed).1.rc = 1 →
       StaleOnly L f ∧ f ∉ (hdr, ObjBody.closure fn ar fixed).2.refs ∧ ∀ x ∈ L, x.src ≠ some f :=
     fun h1 => by
-      have hL := hex _ ho h1
+      obtain ⟨hL, hsrc⟩ := hex _ ho h1
       exact ⟨hL, (h.1.freeOwned_noSrc ho h1 hf hL hsrc).1, hsrc⟩
   have hsh₁ : (hdr, ObjBody.closure fn ar fixed).1.rc ≠ 1 →
       (∀ w ∈ (hdr, ObjBody.closure fn ar fixed).2.refs, ∀ ow,
@@ -437,7 +451,8 @@ theorem FixArgs.globalInv {E : RuntimeEnv A} {args : List Nat} {r : Nat}
     refine ⟨fun w hw ow how => ?_, hLok⟩
     have hwr : w ≠ r := fun e => hrfr (e ▸ hw)
     simp only [AllocView.addObj, LeanHeap.set, hwr, ite_false] at how
-    exact hrange w hw ow how
+    obtain ⟨-, ow', how', hrr⟩ := hrange w hw
+    rw [how] at how'; cases how'; exact hrr
   obtain ⟨L₂, h₁, h₂, hG⟩ := ReleaseClosure.globalInv_pending hGI₁ ho₁
     (by simp only [single_ne (Ne.symm hrf)]; have := hargs f; simp only [single_self] at this
         omega) hnf hsh₁ hrel
@@ -457,17 +472,16 @@ variable {V V₀ : AllocView} {rd rd₀ : ByteReader} {held : Nat → Nat} {L : 
 /-- `lean_apply_m`'s arm (`f` released before the call):
 `ReleaseClosure.globalInv`. -/
 theorem OverCall.globalInv_release (h : GlobalInv V held L D) (hf : 1 ≤ held f)
-    (hsrc : ∀ x ∈ L, x.src ≠ some f)
-    (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f)
+    (hex : ∀ o, V.heap f = some o → o.1.rc = 1 → StaleOnly L f ∧ ∀ x ∈ L, x.src ≠ some f)
     (hsh : ∀ o, V.heap f = some o → o.1.rc ≠ 1 →
-      (∀ w ∈ o.2.refs, ∀ ow, V.heap w = some ow → RcRange ow.1.rc) ∧
+      (∀ w ∈ o.2.refs, w ∉ D ∧ ∃ ow, V.heap w = some ow ∧ RcRange ow.1.rc) ∧
       DropLedgerOK L (V.heap.incEach o.2.refs) f)
     (hc : OverCall true f hdr fn ar fixed n V rd V₀ rd₀) :
     ∃ o, V.heap f = some o ∧ ∃ L₂, (o.1.rc = 1 → L₂ = []) ∧
       (o.1.rc ≠ 1 → ∃ L₃ L₄, IncEachSkips V.heap o.2.refs L₃ ∧
         DropSkips (V.heap.incEach o.2.refs) V₀.heap f L₄ ∧ L₂ = L₃ ++ L₄) ∧
       GlobalInv V₀ (fun c => held c + o.2.refs.count c - single f c) (L ++ L₂) D :=
-  ReleaseClosure.globalInv h hf hsrc hex hsh (by simpa only [OverCall, ite_true] using hc)
+  ReleaseClosure.globalInv h hf hex hsh (by simpa only [OverCall, ite_true] using hc)
 
 /-- `apply_oversat`'s exclusive arm: the closure's block is retired (no
 longer an object, a reserved block the free after the call releases) and
@@ -490,19 +504,16 @@ theorem OverCall.globalInv_retire (h : GlobalInv V held L D)
 
 /-- `apply_oversat`'s shared arm: each fixed argument is incremented (for
 the callee), the closure kept until after the call; the ledger gains
-exactly `IncEachSkips`'s skips. No entry is from `f`, and its fixed
-arguments have counts in `m_rc`'s range. -/
-theorem OverCall.globalInv_shared (h : GlobalInv V held L D)
-    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (h1 : hdr.rc ≠ 1)
-    (hsrc : ∀ x ∈ L, x.src ≠ some f)
-    (hr : ∀ w ∈ (ObjBody.closure fn ar fixed).refs, ∀ ow, V.heap w = some ow → RcRange ow.1.rc)
+exactly `IncEachSkips`'s skips. The fixed arguments are allocated, not
+being deleted, at counts in `m_rc`'s range. -/
+theorem OverCall.globalInv_shared (h : GlobalInv V held L D) (h1 : hdr.rc ≠ 1)
+    (hr : ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+      w ∉ D ∧ ∃ ow, V.heap w = some ow ∧ RcRange ow.1.rc)
     (hc : OverCall false f hdr fn ar fixed n V rd V₀ rd₀) :
     ∃ L₃, IncEachSkips V.heap (ObjBody.closure fn ar fixed).refs L₃ ∧
       GlobalInv V₀ (fun c => held c + (ObjBody.closure fn ar fixed).refs.count c) (L ++ L₃) D := by
   simp only [OverCall, h1, ite_false, Bool.false_eq_true] at hc
-  have hlive := h.1.refs_live ho hsrc
-  obtain ⟨L₃, hI₃, -, hG⟩ := h.incEach_skips (fun w hw => by
-    obtain ⟨hwD, ow, how⟩ := hlive w hw; exact ⟨hwD, ow, how, hr w hw ow how⟩) hc
+  obtain ⟨L₃, hI₃, -, hG⟩ := h.incEach_skips hr hc
   exact ⟨L₃, hI₃, hG⟩
 
 end OverCall
