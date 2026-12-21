@@ -546,6 +546,7 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
       needs (after && last) "an end without a snapshot before it, or not the call's last record"
       unless 0 < n do throw s!"{what}: out of memory at a request of 0 bytes"
       unless req = n do throw s!"{what}: the allocator refused {n} bytes, the helper requested {req}"
+      unless n ≤ userMax - 8 do throw s!"{what}: out of memory at {n} bytes, past the largest block (a size rejection)"
       return .abort (.outOfMemory n)
   throw s!"{cl.fixture} {cl.fn}: the call did not end"
 
@@ -655,7 +656,7 @@ def main (args : List String) : IO UInt32 := do
         aborts := aborts + 1
         ended := true
         IO.println s!"closurecheck: {cl.fixture} {cl.fn} ends in {match why with
-          | .outOfMemory n => s!"out of memory at {n} bytes" | .internal => "internal" | .panic => "a panic"}"
+          | .outOfMemory n => s!"out of memory at {n} bytes" | .sizeRejected n => s!"a size rejection at {n} bytes" | .internal => "internal" | .panic => "a panic"}"
       for a in acts do
         counts := match counts.lookup (kind a) with
           | some n => (kind a, n + 1) :: counts.filter (·.1 != kind a)

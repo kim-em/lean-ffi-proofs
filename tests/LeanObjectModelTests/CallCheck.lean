@@ -515,7 +515,7 @@ def CS.step (c : CS) : Act → Option CS
       else none
     | none => none
   | .alloc p n =>
-    if Packable p ∧ n ≤ mallocMax ∧ 0 < n ∧ ObjAddrOK p n ∧ apartB c p n = true then
+    if Packable p ∧ p + n ≤ userMax ∧ 0 < n ∧ ObjAddrOK p n ∧ apartB c p n = true then
       some { c with pending := (p, n) :: c.pending, raw := (p, n) :: c.raw }
     else none
   | .init p bs =>
