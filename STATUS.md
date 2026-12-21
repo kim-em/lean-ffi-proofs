@@ -879,7 +879,9 @@ and its exit are on main.
     and from which each is a `Rely` step (`OwnStep.discipline`,
     `OtherStep.discipline`), under step rules on what a step consumes,
     reaches, stores and changes. Other threads' steps are the
-    primitives, a marking of nothing protected, or an assumed step
+    primitives, a marking of nothing protected (`lean_mark_mt` with its
+    sticky resets, the corrections it records exact up to order,
+    `EnvMark.ledger_perm`), or an assumed step
     (`EnvStep.assumed`: non-RC writes to objects the thread holds
     exclusively, and allocation in fresh storage, freeing nothing and
     keeping the ledger, trusted to keep the invariant). A call's run
