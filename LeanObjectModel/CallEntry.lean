@@ -240,7 +240,7 @@ theorem LegalRun.grants_ok {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
     · exact ih b hb
 
 /-- The requests of a call's observation that are not size rejections
-are positive and within mimalloc's limit: each granted block's, and the
+are positive and within the user address space: each granted block's, and the
 request of a resource failure (the proved summary of decision 45 B, in
 place of declared sizes). -/
 theorem CallPost.requests_ok {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
@@ -248,7 +248,7 @@ theorem CallPost.requests_ok {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy
     (h : CallPost E G P args V rd obs out) :
     (∀ b ∈ (CallState.entry args V rd).grants obs.states,
       Packable b.1 ∧ 0 < b.2 ∧ b.1 + b.2 ≤ userMax ∧ E.Fresh b.1 b.2) ∧
-    ∀ n, obs.ending = some (.outOfMemory n) → 0 < n ∧ n ≤ userMax := by
+    ∀ n, obs.ending = some (.outOfMemory n) → 0 < n ∧ n ≤ userMax - 8 := by
   match out, h with
   | .ok _, ⟨_, hnone, _, hrun, _⟩ =>
     exact ⟨hrun.grants_ok, fun n hn => by rw [hnone] at hn; cases hn⟩

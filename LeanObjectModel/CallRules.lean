@@ -313,7 +313,8 @@ the end's (decision 45 C): the allocator ran out of storage
 (`sizeRejected`). -/
 inductive CallEnd where
   /-- A resource failure: a request of `n` bytes that free storage could
-  serve (`n ≤ userMax`, within the allocator's limit) for which the
+  serve (`n ≤ userMax - 8`, the largest block a nonzero aligned address
+  below `userMax` starts, within the allocator's limit) for which the
   allocator returned null, and the
   runtime ended the process (`lean_internal_panic_out_of_memory`, from
   `lean_alloc_object`, `lean_alloc_small_object` and the other
@@ -352,7 +353,7 @@ state (apparent room in the view does not force it to succeed); a size
 rejection; an unconditional runtime failure; and a terminal `panic!`
 when the configuration allows one. -/
 def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
-  | .outOfMemory n => 0 < n ∧ n ≤ userMax
+  | .outOfMemory n => 0 < n ∧ n ≤ userMax - 8
   | .sizeRejected _ => True
   | .internal => True
   | .panic => P.panics

@@ -472,9 +472,13 @@ allocator's answers from the call's entry state `s` in the view `V`,
 before the call runs, for each run from `s` so far:
 where `V` has one free gap of `B` bytes, it grants every positive
 request that, with the call's earlier grants (freed or not), totals at
-most `B` bytes (each rounded to a word). mimalloc does not promise this
-(its pages and segments are not one gap); it is the premise under which
-a return is claimed. -/
+most `B` bytes (each rounded to a word). The answers are quantified
+over every run, also runs the allocator never produces (a placement it
+would not choose); there they are free, and an allocator meets the
+premise if some extension of its answers to those runs does, so the
+premise constrains only the runs it reaches. mimalloc does not promise
+this (its pages and segments are not one gap); it is the premise under
+which a return is claimed. -/
 def AllocServes (V : AllocView) (s : CallState) (B : Nat) (grants : AllocResponse) : Prop :=
   V.Room B → ∀ tr n, 0 < n → ((((s.grants tr).map (·.2)) ++ [n]).map align8).sum ≤ B → grants tr n
 

@@ -350,7 +350,7 @@ def emptyStrClosure : LeanHeap :=
 theorem emptyStr_oom (args : List Nat) (V : AllocView) (rd : ByteReader) :
     CallPost .anyRoom emptyStrSpec.globals emptyStrSpec.policy args V rd
       ⟨[], some (.outOfMemory 33)⟩ .abort :=
-  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ userMax by decide⟩
+  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ userMax - 8 by decide⟩
 
 /-- The code accepts its argument: every execution is a legal run asking
 for 40 bytes, and every abort is a resource failure. -/
@@ -705,7 +705,7 @@ theorem legalSpec_progress {B : List Nat → LeanHeap → Nat} {hB} {args : List
 /-- An immediate resource failure of a request of `n` bytes: a legal
 end. -/
 theorem oom_callPost (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
-    (rd : ByteReader) {n : Nat} (hn : 0 < n ∧ n ≤ userMax) :
+    (rd : ByteReader) {n : Nat} (hn : 0 < n ∧ n ≤ userMax - 8) :
     CallPost .anyRoom G P args V rd ⟨[], some (.outOfMemory n)⟩ .abort :=
   ⟨⟨_, .refl _⟩, _, rfl, hn⟩
 
@@ -918,10 +918,10 @@ theorem two_overlap (rd : ByteReader) :
     refine ⟨⟨⟨_, .step (.alloc (by unfold Packable; decide) (by decide)
       ⟨by decide, trivial, by decide, ⟨fun a o ho => ?_, (fun _ h => nomatch h),
         (fun _ h => nomatch h)⟩, rfl, fun _ _ => rfl⟩) (.refl _)⟩, _, rfl,
-        show 0 < 32 ∧ 32 ≤ userMax by decide⟩,
+        show 0 < 32 ∧ 32 ≤ userMax - 8 by decide⟩,
       Nat.le_of_eq (twoObs_demand rd), fun _ => ⟨32, rfl⟩⟩
     rcases gapView_heap ho with ⟨rfl, he⟩ | ⟨rfl, he⟩ | ⟨rfl, he⟩ <;> rw [he] <;> decide
-  exact ⟨hx, legalSpec_progress (legalSpec_ret (l := []) (by simp) (box_lt 0)), gap_room32,
+  exact ⟨hx, ⟨⟨_, _, hx⟩, fun _ hx' => hx'.2.2 rfl, fun h => absurd h gap_no_room64⟩, gap_room32,
     gap_no_room64⟩
 
 /-- Two blocks granted while both are live: the first at 0x1000, the
