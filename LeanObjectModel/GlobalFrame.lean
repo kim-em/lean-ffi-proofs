@@ -58,16 +58,18 @@ forcing of a thunk (`ApplyGlobal.lean`), with no `RCSoundMT`.
   on what the references outside reach neither from `t` nor through it
   (`GlobalProtectedOff`): the thunk's slots are written and its closure
   handed to the application, which may free what only the closure
-  reaches.
+  reaches. A forced thunk's get keeps the whole frame
+  (`ThunkGetAny.of_forced`, `ThunkGetOwn.heapFrame_forced`).
 - **Representations kept** (`CallPost.keeps_repr_global`,
   `Apply.keeps_repr_global`, `ThunkForce.keeps_repr_global`,
   `ThunkGetOwn.keeps_repr_global`): a local representation whose
   footprint is in the frame's objects survives
   (`HeapFrame.keeps_repr`); `Footprint.globalProtected` and
-  `Footprint.globalProtectedOff` give that when no entry of `L`
-  discounts an edge of an object physically reachable from the word
-  (then its physical reach is owning reach) and, for forcing, the
-  footprint avoids the thunk.
+  `Footprint.globalProtectedOff` give that for a word the caller keeps
+  (a reference outside the call, `0 < ext w`) when no entry of `L`
+  discounts an edge of an object physically reachable from it (then its
+  physical reach is owning reach) and, for forcing, the footprint avoids
+  the thunk.
 -/
 
 @[expose] public section
@@ -1251,6 +1253,43 @@ theorem ThunkGetOwn.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (
     cases hl : (rcKind o.1.rc).logical with
     | some _ => rfl
     | none => rw [incRefN_untracked (hC₁.objs _ o ho).1 hl] at ht; cases ht
+
+/-- **`lean_thunk_get` of a forced thunk changes nothing**: its value is
+read, so the whole frame holds, on any objects. -/
+theorem ThunkGetAny.of_forced {S : CodeSpecs} {t r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {hdr : ObjHdr} {size v c : Nat}
+    (ht : V.heap t = some (hdr, .sealed .thunk size [v, c])) (hv : v ≠ 0)
+    (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) : V' = V ∧ rd' = rd := by
+  obtain ⟨hdr', size', v', c', hth, h⟩ := h
+  rw [ht] at hth
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.sealed.injEq, List.cons.injEq] at hth
+  obtain ⟨rfl, -, rfl, rfl, -⟩ := hth
+  rw [ite_eq_right_of_eq_false _ _ (eq_false hv)] at h
+  obtain ⟨-, -, -, -, -, rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+/-- **`lean_thunk_get_own` of a forced thunk keeps the frame on any
+objects** (in particular the whole caller's part, `GlobalFrame`, what
+the thunk's value reaches included): the read changes nothing and the
+increment writes only the value's count. -/
+theorem ThunkGetOwn.heapFrame_forced {S : CodeSpecs} {P : Nat → Prop} {t r : Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {hdr : ObjHdr} {size v c : Nat}
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv)
+    (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
+    (ht : V.heap t = some (hdr, .sealed .thunk size [v, c])) (hv : v ≠ 0)
+    (h : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) : HeapFrame P resv V rd V' rd' := by
+  obtain ⟨V₁, rd₁, hget, hinc⟩ := h
+  obtain ⟨rfl, rfl⟩ := ThunkGetAny.of_forced ht hv hget
+  by_cases hs : IsScalar r
+  · simp only [Inc, hs, ite_true] at hinc
+    obtain ⟨rfl, rfl⟩ := hinc
+    exact HeapFrame.refl _ _ _ _
+  · simp only [Inc, hs, ite_false] at hinc
+    obtain ⟨X, hX⟩ := hW.laidOff
+    refine RcUpdate.heapFrame hX (fun b hb => (hW.reserved b hb).1) hinc fun o ho ht => ?_
+    cases hl : (rcKind o.1.rc).logical with
+    | some _ => rfl
+    | none => rw [incRefN_untracked (hC.objs _ o ho).1 hl] at ht; cases ht
 
 end ForceFrame
 

@@ -1295,8 +1295,11 @@ and its exit are on main.
     (`CallPost.keeps_repr_global`, `Apply.keeps_repr_global`,
     `ThunkForce.keeps_repr_global`, `ThunkGetOwn.keeps_repr_global`;
     `Footprint.globalProtected` and `Footprint.globalProtectedOff` give
-    the footprint premise when no entry of the ledger discounts an edge
-    of the footprint and, for forcing, it avoids the thunk). Tested
+    the footprint premise for a word the caller keeps, a reference
+    outside the call (`0 < ext w`), when no entry of the ledger
+    discounts an edge of the footprint and, for forcing, it avoids the
+    thunk; a forced thunk's get keeps the whole frame,
+    `ThunkGetOwn.heapFrame_forced`). Tested
     (`tests/LeanObjectModelTests/GlobalFrame.lean`) on the application
     of the identity closure that a `stale` edge from the caller's
     object points to, freed while the frame holds (so not protected),
