@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import LeanObjectModel.RelySteps
+public import LeanObjectModel.RelyAccounting
 public import LeanObjectModel.Headroom
 public import LeanObjectModel.BigNum
 
@@ -56,8 +56,10 @@ RC-step model's states, at every state of the call's window:
   (`rcKind_frozen_ne_one`).
 - `BigTempQuiet.project`: under the interference assumption for
   big-number calls (`BigTempQuiet`, trusted: docs/TRUST.md), every state
-  of the window projects onto a state with the temporaries erased, from
-  the threads' references and the call's own (`mine`) alike, and the
+  of the window projects onto a state with the temporaries the call
+  holds erased, from the threads' references and the call's own
+  (`mine`) alike (those stored in its own objects stay, with their
+  `skippedInc`, `tempSkips_split`), and the
   ownership discipline's partition of the references, its `skipped`
   clause and what the other threads reach (`Accessible`) are unaffected
   too.
@@ -95,11 +97,18 @@ included; a window with that write fails the first clause, and in the
 whole-primitive model a marking marks no protected object
 (`EnvStep.mark`).
 
-Not covered: a state at which the call has stored a temporary in an
-object of its own (`lean_nat_big_div` of a frozen `a < b` puts its
-reference to `a` in a private pair, built and dropped within the call):
-there the reference is a heap edge, not among the call's own, and the
-window ends before it.
+A temporary the call has stored in an object of its own
+(`lean_nat_big_div` of a frozen `a < b` puts its reference to `a` in a
+private pair, built and dropped within the call) is a heap edge, not
+one of the call's references: the window admits such a state, the
+stored temporaries counted by the owning edges to `a` from objects the
+call holds exclusively (`GlobalExclusive`; `ownedEdgesFrom`, a slot
+less its `stale` entries: a `stale` slot's reference is not the
+object's, so not a stored temporary), and the projection keeps them,
+each edge with its `skippedInc` (no thread holds the reference, so
+there is none to remove). When the call drops the object, the drop's
+`skippedDrop` closes the pair, which the projection then erases; at the
+call's boundary nothing is stored and every temporary is erased.
 -/
 
 @[expose] public section
@@ -126,26 +135,36 @@ a `TempWord`, so never more drops than increments):
   outside the deletion worklist, through the temporaries' checks: no
   other thread's committed drop moves it into the sticky-drop band;
 - the temporaries are private: the ones open are among the call's own
-  references (`mine`), which no other thread consumes, and the ledger
-  holds the skips they recorded (`tempSkips`), with the others. That
+  references (`mine`), which no other thread consumes, or stored in
+  objects the call holds exclusively (`stored p`, the objects at which
+  the call has stored them, given with the window: the state does not
+  say which of the call's references to `a`, held or stored, are
+  temporaries; the owning edges to `a` from them, `ownedEdgesFrom`, at
+  most the open temporaries), and the ledger holds the skips they
+  recorded (`tempSkips`), with the others. That
   each of the call's temporary checks found the count frozen and skipped
   (under the relaxed `m_rc` premise a check could read a count from
   before it froze, and write), so that these entries are the call's own
   steps' and not another thread's alike ones, is part of the assumption:
   the predicate on states cannot check it.
-The states are those at which the call holds its open temporaries
-itself; one at which it has stored one in an object of its own (a
-private pair, say, built and dropped within the call) is outside it.
+The states include those at which the call has stored a temporary in
+an object of its own (a private pair, say, built and dropped within the
+call); its reference is then that object's edge to `a`.
 No separate clause on marking: `lean_mark_mt` resets only counts it
 marks, single-threaded or stuck ones (`isUnshared`), never a frozen one,
 and `lean_mark_persistent`'s write of 0 over a frozen argument is
 excluded by the first clause. `BigTempQuiet.project` also needs the
 call's references to `a` among the threads' (`mine a ≤ held a`), which
 the ownership discipline gives (`Discipline.held_ge`). -/
-def BigTempQuiet (a : Nat) (win : List (RunState × List Bool)) : Prop :=
+def BigTempQuiet (a : Nat) (win : List (RunState × List Bool))
+    (stored : RunState × List Bool → List Nat) : Prop :=
   ∀ p ∈ win,
     (∃ o, p.1.g.V.heap a = some o ∧ rcKind o.1.rc = .mtFrozen) ∧ a ∉ p.1.g.D ∧
-    TempWord p.2 ∧ (tempExcess p.2).toNat ≤ p.1.mine a ∧
+    TempWord p.2 ∧
+    ((stored p).Nodup ∧
+      (∀ q ∈ stored p, GlobalExclusive p.1.g.V.heap p.1.g.held p.1.mine p.1.g.L q) ∧
+      ownedEdgesFrom p.1.g.V.heap p.1.g.L (stored p) a ≤ (tempExcess p.2).toNat ∧
+      (tempExcess p.2).toNat ≤ p.1.mine a + ownedEdgesFrom p.1.g.V.heap p.1.g.L (stored p) a) ∧
     ∃ L₀, p.1.g.L.Perm (L₀ ++ tempSkips a p.2)
 
 /-! ## The skips at a frozen count -/
@@ -407,26 +426,148 @@ theorem OwnedReach.congr_stale {H : LeanHeap} {L L' : List InFlight} {P roots ro
 theorem TempWord.excess_nonneg {w : List Bool} (h : TempWord w) : 0 ≤ tempExcess w := by
   have := (h w.length).1; rwa [List.take_length] at this
 
+theorem count_skippedInc_tempSkips (a : Nat) (w : List Bool) :
+    (tempSkips a w).count (.skippedInc a) = w.count true := by
+  induction w with
+  | nil => rfl
+  | cons b w ih => cases b <;> simp [tempSkips] at ih ⊢ <;> omega
+
+theorem count_skippedDrop_tempSkips (a : Nat) (w : List Bool) :
+    (tempSkips a w).count (.skippedDrop a) = w.count false := by
+  induction w with
+  | nil => rfl
+  | cons b w ih => cases b <;> simp [tempSkips] at ih ⊢ <;> omega
+
+/-- `k` of a word's open increments set apart: the skips are those of
+`k` increments and of a word with `k` fewer open, its increments
+first. -/
+theorem tempSkips_split {a k : Nat} {w : List Bool} (hk : (k : Int) ≤ tempExcess w) :
+    (tempSkips a w).Perm (List.replicate k (.skippedInc a) ++
+        tempSkips a (List.replicate (w.count true - k) true ++ List.replicate (w.count false) false)) ∧
+      tempExcess (List.replicate (w.count true - k) true ++ List.replicate (w.count false) false) =
+        tempExcess w - k := by
+  have hki : k ≤ w.count true := by unfold tempExcess at hk; omega
+  have hct : (List.replicate (w.count true - k) true ++ List.replicate (w.count false) false).count true =
+      w.count true - k := by simp [List.count_replicate]
+  have hcf : (List.replicate (w.count true - k) true ++ List.replicate (w.count false) false).count false =
+      w.count false := by simp [List.count_replicate]
+  refine ⟨List.perm_iff_count.mpr fun x => ?_, ?_⟩
+  · rw [List.count_append, List.count_replicate]
+    by_cases e1 : x = .skippedInc a
+    · subst e1
+      rw [count_skippedInc_tempSkips, count_skippedInc_tempSkips, hct]; simp; omega
+    · by_cases e2 : x = .skippedDrop a
+      · subst e2
+        rw [count_skippedDrop_tempSkips, count_skippedDrop_tempSkips, hcf]; simp
+      · rw [count_tempSkips_of_ne e1 e2, count_tempSkips_of_ne e1 e2]
+        simp only [beq_iff_eq]
+        rw [ite_eq_right_of_eq_false _ _ (eq_false (Ne.symm e1))]
+  · unfold tempExcess; rw [hct, hcf]; omega
+
+/-- The projection of one state `s` of the RC-step model, the call's
+temporaries on `a` being the steps `w` (`m` references open), the ledger
+`L₀ ++ tempSkips a w` up to order: `BigTempQuiet.project`'s conclusions,
+for any `L₀`. -/
+theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : List InFlight}
+    {o : Obj} (m : Nat) (hmw : (tempExcess w).toNat = m) (ho : s.g.V.heap a = some o)
+    (hf : rcKind o.1.rc = .mtFrozen) (hD : a ∉ s.g.D) (hk : 0 ≤ tempExcess w)
+    (hm : (tempExcess w).toNat ≤ s.mine a) (hL : s.g.L.Perm (L₀ ++ tempSkips a w))
+    (hmine : s.mine a ≤ s.g.held a) :
+    let e := fun c => if c = a then m else 0
+    let s' : RunState := ⟨{ s.g with held := fun c => s.g.held c - e c, L := L₀ },
+      fun c => s.mine c - e c⟩
+    (s.g.Inv ↔ s'.g.Inv) ∧
+    (Headroom s.g.V.heap s.g.L s.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
+    (∀ b, DropLedgerOK s.g.L s.g.V.heap b ↔ DropLedgerOK s'.g.L s'.g.V.heap b) ∧
+    (∀ c, c ≠ a → (StaleOnly s.g.L c ↔ StaleOnly s'.g.L c)) ∧
+    (∀ x q, x + s.mine q ≤ s.g.held q ↔ x + s'.mine q ≤ s'.g.held q) ∧
+    (∀ c o, s.g.V.heap c = some o →
+      ((0 < s.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop) ↔
+        (0 < s'.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop))) ∧
+    (∀ hf x, Accessible hf s x ↔ Accessible hf s' x) := by
+  subst hmw
+  have hheld : s.g.held = fun c => (s.g.held c - if c = a then (tempExcess w).toNat else 0) +
+      if c = a then (tempExcess w).toNat else 0 := funext fun c => by
+    by_cases e : c = a
+    · subst e; simp only [ite_true]; omega
+    · simp [e]
+  have hst : ∀ y x, s.g.L.count (.stale y x) = L₀.count (.stale y x) := fun y x => by
+    rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
+  have hsplit : ∀ x q, x + s.mine q ≤ s.g.held q ↔
+      x + (s.mine q - if q = a then (tempExcess w).toNat else 0) ≤
+        s.g.held q - if q = a then (tempExcess w).toNat else 0 := fun x q => by
+    by_cases e : q = a
+    · subst e; simp only [ite_true]; omega
+    · simp [e]
+  refine ⟨?_, ?_, fun b => ?_, fun c hc => ?_, hsplit, fun c oc hc => ?_, fun hf x => ?_⟩
+  · show GlobalInv _ _ _ _ ↔ GlobalInv _ _ _ _
+    rw [show GlobalInv s.g.V s.g.held s.g.L s.g.D ↔
+        GlobalInv s.g.V s.g.held (L₀ ++ tempSkips a w) s.g.D from
+      ⟨fun h => ⟨h.1.perm hL, h.2⟩, fun h => ⟨h.1.perm hL.symm, h.2⟩⟩]
+    conv => lhs; rw [hheld]
+    exact GlobalInv.tempProject hk (by simp [ho]) hD
+  · have e : Headroom s.g.V.heap s.g.L s.g.D ↔
+        Headroom s.g.V.heap (L₀ ++ tempSkips a w) s.g.D := by
+      unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff]
+    rw [e]; exact Headroom.tempProject ho hf
+  · have e : DropLedgerOK s.g.L s.g.V.heap b ↔
+        DropLedgerOK (L₀ ++ tempSkips a w) s.g.V.heap b := by
+      unfold DropLedgerOK; simp only [hL.mem_iff]
+    rw [e]; exact DropLedgerOK.tempProject ho hf
+  · have e : StaleOnly s.g.L c ↔ StaleOnly (L₀ ++ tempSkips a w) c := by
+      unfold StaleOnly; simp only [hL.mem_iff]
+    rw [e]; exact StaleOnly.tempProject hc
+  · show _ ↔ (0 < L₀.count _ → _)
+    by_cases e : c = a
+    · subst e; rw [ho] at hc; cases hc
+      have h1 := (rcKind_frozen_iff.mp hf).2
+      have h2 : Layout.rcSticky ≤ Layout.rcStickyDrop := by decide
+      exact ⟨fun _ _ => by omega, fun _ _ => by omega⟩
+    · rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp [e]) (by simp), Nat.add_zero]
+  · have hroots : ∀ r, (s.mine r + hf r < s.g.held r ∨
+        ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ↔
+        ((s.mine r - if r = a then (tempExcess w).toNat else 0) + hf r <
+          (s.g.held r - if r = a then (tempExcess w).toNat else 0) ∨
+        ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) := fun r => by
+      refine or_congr ?_ Iff.rfl
+      have := hsplit (hf r + 1) r
+      constructor <;> intro h <;> omega
+    exact ⟨fun h => h.congr_stale hst fun r hr => (hroots r).mp hr,
+      fun h => h.congr_stale (fun y x => (hst y x).symm) fun r hr => (hroots r).mpr hr⟩
+
 /-- **Under the interference assumption, every state of a big-number
-call's window projects onto one without the call's temporaries on `a`**:
-the state `s'` with the ledger `L₀` (the window's, up to order, with the
-temporaries' skips removed and every other entry kept: the other
-threads' skips, `stale` edges, `reset` corrections), and the open
-temporaries removed from both the threads' references and the call's
-own. The invariant holds in one exactly when in the other, and so do
+call's window projects onto one without the call's temporaries on `a`
+that it holds**: the state `s'` with the ledger `L'`, the remainder
+`L₀` (the window's, up to order, with the temporaries' skips removed
+and every other entry kept: the other threads' skips, `stale` edges,
+`reset` corrections) followed by one `skippedInc` per stored owning
+edge (`k` of them),
+and the open temporaries the call holds removed from both the threads'
+references and the call's own. Those it has stored in objects of its
+own (`P`, the window's `stored p`, `k` owning edges to `a`:
+`lean_nat_big_div`'s private pair) stay, as
+heap edges, each with its `skippedInc`: their references are no thread's
+to remove. The invariant holds in one exactly when in the other, and so do
 the headroom bound, every drop's ledger condition, `StaleOnly` of every
 object but `a`, the ownership discipline's partition of the references
 (`x + mine q ≤ held q`, with `x` the caller's, a consumed amount or the
 pending increments: `Discipline.held_ge`, `Discipline.committed`,
 `OtherStep`'s), its `skipped` clause, and what the other threads reach
-(`Accessible`). -/
+(`Accessible`). With nothing stored (`P = []`, at the call's boundary)
+every temporary is erased. -/
 theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
-    (hq : BigTempQuiet a win) {p : RunState × List Bool} (hp : p ∈ win)
+    {stored : RunState × List Bool → List Nat}
+    (hq : BigTempQuiet a win stored) {p : RunState × List Bool} (hp : p ∈ win)
     (hmine : p.1.mine a ≤ p.1.g.held a) :
-    ∃ L₀, p.1.g.L.Perm (L₀ ++ tempSkips a p.2) ∧
+    ∃ L₀ P, P = stored p ∧ p.1.g.L.Perm (L₀ ++ tempSkips a p.2) ∧
       (∀ x, x ∉ tempSkips a p.2 → L₀.count x = p.1.g.L.count x) ∧
-      let e := fun c => if c = a then (tempExcess p.2).toNat else 0
-      let s' : RunState := ⟨{ p.1.g with held := fun c => p.1.g.held c - e c, L := L₀ },
+      P.Nodup ∧ (∀ q ∈ P, GlobalExclusive p.1.g.V.heap p.1.g.held p.1.mine p.1.g.L q) ∧
+      ownedEdgesFrom p.1.g.V.heap p.1.g.L P a ≤ (tempExcess p.2).toNat ∧
+      (tempExcess p.2).toNat ≤ p.1.mine a + ownedEdgesFrom p.1.g.V.heap p.1.g.L P a ∧
+      let k := ownedEdgesFrom p.1.g.V.heap p.1.g.L P a
+      let e := fun c => if c = a then (tempExcess p.2).toNat - k else 0
+      let L' := L₀ ++ List.replicate k (.skippedInc a)
+      let s' : RunState := ⟨{ p.1.g with held := fun c => p.1.g.held c - e c, L := L' },
         fun c => p.1.mine c - e c⟩
       (p.1.g.Inv ↔ s'.g.Inv) ∧
       (Headroom p.1.g.V.heap p.1.g.L p.1.g.D ↔ Headroom s'.g.V.heap s'.g.L s'.g.D) ∧
@@ -437,58 +578,24 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
         ((0 < p.1.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop) ↔
           (0 < s'.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop))) ∧
       (∀ hf x, Accessible hf p.1 x ↔ Accessible hf s' x) := by
-  obtain ⟨⟨o, ho, hf⟩, hD, hw, hm, ⟨L₀, hL⟩⟩ := hq p hp
+  obtain ⟨⟨o, ho, hf⟩, hD, hw, ⟨hPnd, hPex, hk1, hk2⟩, ⟨L₀, hL⟩⟩ := hq p hp
+  generalize hPe : stored p = P at hPnd hPex hk1 hk2
   have hk := hw.excess_nonneg
-  have hheld : p.1.g.held = fun c => (p.1.g.held c - if c = a then (tempExcess p.2).toNat else 0) +
-      if c = a then (tempExcess p.2).toNat else 0 := funext fun c => by
-    by_cases e : c = a
-    · subst e; simp only [ite_true]; omega
-    · simp [e]
-  have hst : ∀ y x, p.1.g.L.count (.stale y x) = L₀.count (.stale y x) := fun y x => by
-    rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
-  have hsplit : ∀ x q, x + p.1.mine q ≤ p.1.g.held q ↔
-      x + (p.1.mine q - if q = a then (tempExcess p.2).toNat else 0) ≤
-        p.1.g.held q - if q = a then (tempExcess p.2).toNat else 0 := fun x q => by
-    by_cases e : q = a
-    · subst e; simp only [ite_true]; omega
-    · simp [e]
-  refine ⟨L₀, hL, fun x hx => ?_, ?_, ?_, fun b => ?_, fun c hc => ?_, hsplit, fun c oc hc => ?_,
-    fun hf x => ?_⟩
-  · rw [hL.count_eq, List.count_append, List.count_eq_zero_of_not_mem hx, Nat.add_zero]
-  · show GlobalInv _ _ _ _ ↔ GlobalInv _ _ _ _
-    rw [show GlobalInv p.1.g.V p.1.g.held p.1.g.L p.1.g.D ↔
-        GlobalInv p.1.g.V p.1.g.held (L₀ ++ tempSkips a p.2) p.1.g.D from
-      ⟨fun h => ⟨h.1.perm hL, h.2⟩, fun h => ⟨h.1.perm hL.symm, h.2⟩⟩]
-    conv => lhs; rw [hheld]
-    exact GlobalInv.tempProject hk (by simp [ho]) hD
-  · have e : Headroom p.1.g.V.heap p.1.g.L p.1.g.D ↔
-        Headroom p.1.g.V.heap (L₀ ++ tempSkips a p.2) p.1.g.D := by
-      unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff]
-    rw [e]; exact Headroom.tempProject ho hf
-  · have e : DropLedgerOK p.1.g.L p.1.g.V.heap b ↔
-        DropLedgerOK (L₀ ++ tempSkips a p.2) p.1.g.V.heap b := by
-      unfold DropLedgerOK; simp only [hL.mem_iff]
-    rw [e]; exact DropLedgerOK.tempProject ho hf
-  · have e : StaleOnly p.1.g.L c ↔ StaleOnly (L₀ ++ tempSkips a p.2) c := by
-      unfold StaleOnly; simp only [hL.mem_iff]
-    rw [e]; exact StaleOnly.tempProject hc
-  · show _ ↔ (0 < L₀.count _ → _)
-    by_cases e : c = a
-    · subst e; rw [ho] at hc; cases hc
-      have h1 := (rcKind_frozen_iff.mp hf).2
-      have h2 : Layout.rcSticky ≤ Layout.rcStickyDrop := by decide
-      exact ⟨fun _ _ => by omega, fun _ _ => by omega⟩
-    · rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp [e]) (by simp), Nat.add_zero]
-  · have hroots : ∀ r, (p.1.mine r + hf r < p.1.g.held r ∨
-        ∃ o, p.1.g.V.heap r = some o ∧ o.1.rc = 0) ↔
-        ((p.1.mine r - if r = a then (tempExcess p.2).toNat else 0) + hf r <
-          (p.1.g.held r - if r = a then (tempExcess p.2).toNat else 0) ∨
-        ∃ o, p.1.g.V.heap r = some o ∧ o.1.rc = 0) := fun r => by
-      refine or_congr ?_ Iff.rfl
-      have := hsplit (hf r + 1) r
-      constructor <;> intro h <;> omega
-    exact ⟨fun h => h.congr_stale hst fun r hr => (hroots r).mp hr,
-      fun h => h.congr_stale (fun y x => (hst y x).symm) fun r hr => (hroots r).mpr hr⟩
+  have ht := Int.toNat_of_nonneg hk
+  obtain ⟨hperm, hex⟩ := tempSkips_split (a := a) (k := ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) (w := p.2)
+    (by omega)
+  have hL' : p.1.g.L.Perm ((L₀ ++ List.replicate (ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) (.skippedInc a)) ++
+      tempSkips a (List.replicate (p.2.count true - ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) true ++
+        List.replicate (p.2.count false) false)) := hL.trans (by
+    rw [List.append_assoc]; exact hperm.append_left L₀)
+  have hk' : 0 ≤ tempExcess (List.replicate (p.2.count true - ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) true ++
+      List.replicate (p.2.count false) false) := by rw [hex]; omega
+  have hm' : (tempExcess (List.replicate (p.2.count true - ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) true ++
+      List.replicate (p.2.count false) false)).toNat = (tempExcess p.2).toNat - ownedEdgesFrom p.1.g.V.heap p.1.g.L P a := by
+    rw [hex]; omega
+  refine ⟨L₀, P, rfl, hL, fun x hx => ?_, hPnd, hPex, hk1, hk2,
+    RunState.tempProject p.1 _ _ hm' ho hf hD hk' (by rw [hm']; omega) hL' hmine⟩
+  rw [hL.count_eq, List.count_append, List.count_eq_zero_of_not_mem hx, Nat.add_zero]
 
 /-! ## The frozen count under the ownership discipline
 

@@ -47,12 +47,13 @@ their primitives.
   `OverReturn`'s after it: nothing, the retired block freed, or the kept
   closure dropped (`OverReturn.globalInv_release`, `_retired`, `_shared`).
   `DecEach` (`lean_apply`'s drops of erased arguments, a sequence of
-  drops each in its own domain) is not here.
+  drops each in its own domain) is `CallGlobal.lean`'s
+  (`DecEach.globalInv`).
 - **Borrowed reads**: `lean_thunk_get` of a forced thunk and
   `lean_task_get` of a completed task change nothing
   (`ThunkGet.globalInv`, `TaskGet.globalInv`, `ThunkGetAny.globalInv_forced`).
   The owned `ThunkGetOwn` (the read, then a `lean_inc` of the value) is
-  not here.
+  `CallGlobal.lean`'s (`ThunkGetOwn.globalInv_forced`).
 
 The domains are stated over `GlobalInv` directly: the references given
 up are among those the threads hold (`held`, all threads' together); an
@@ -64,7 +65,8 @@ closure's fixed arguments are allocated, not being deleted, at counts in
 ends the shared release has `DropPreGlobal`'s ledger condition
 (`DropLedgerOK`) on the heap after the increments. Running the
 closure's code, and the calls that compose these steps with it, are not
-here.
+here; a call's operations, from which a closure's code is built, keep
+the invariant over a legal run (`CallGlobal.lean`, `LegalRun.callGlobal`).
 -/
 
 @[expose] public section
