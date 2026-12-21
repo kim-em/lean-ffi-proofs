@@ -63,3 +63,4 @@ public import LeanObjectModel.BigTemp
 public import LeanObjectModel.CallGlobal
 public import LeanObjectModel.CallLaid
 public import LeanObjectModel.ApplyGlobal
+public import LeanObjectModel.GlobalFrame
