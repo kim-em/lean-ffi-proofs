@@ -326,26 +326,38 @@ and its exit are on main.
       state the runtime calls it from (`OverCall`) and a caller-supplied
       domain for what follows its return; and `ApplyErasedPre`, a tagged
       scalar standing for an erased function, applied to tagged scalars.
-      `IsFun` (tagged-scalar captures) and `apply1_correct` cover one
-      argument applied to a closure missing exactly one. The closure must
-      be single-threaded with a positive count and not among its own
-      fixed arguments, and the argument's footprint must avoid it. For a
-      multi-threaded closure, `apply1_of_release` needs the argument to
-      survive the release;
-    - other arities, for tagged-scalar captures and tagged-scalar
-      arguments (`ScalarArg`, `ClosureArity.lean`):
-      - `apply1_scalar`: `apply1_correct` without the count conditions;
+      `IsFun` and `apply1_correct` cover one argument applied to a
+      closure missing exactly one. Its captures may be heap objects:
+      `IsFun` names a capture invariant, local to the shapes of what the
+      captures reach (`CapturesLocal`, ported from #38), that holds now
+      and that the code's spec assumes; a release keeps it when the
+      closure is not multi-threaded (`ReleaseClosure.capture`). The
+      closure must not be multi-threaded and, when exclusive, must be
+      unreferenced (`OwnsRef.noRefsTo` gives this from sound counts), and
+      the argument's footprint must avoid it. For a multi-threaded closure,
+      `apply1_of_release` needs the argument and what the captures reach
+      to survive the release;
+    - other arities, for tagged-scalar arguments (`ScalarArg`,
+      `ClosureArity.lean`) and captures of any kind. Where the closure is
+      released before its code runs, it must not be multi-threaded (and,
+      when exclusive, must be unreferenced) unless its captures are
+      tagged scalars (`ReleaseClosure.capture_of`); `apply_oversat`'s
+      first closure may have any count:
+      - `apply1_scalar`: `apply1_correct` for a tagged-scalar argument;
       - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
         `apply1_erased` applies a closure to one; `Apply.scalar` and
         `applyErased_satisfiable` cover the erased function;
       - under-application: `FixArgs.result` (the new closure holds the
         old fixed arguments, then the new ones), and
-        `applyUnder_correct`: a single-threaded closure representing
+        `applyUnder_correct`: a closure, not multi-threaded, representing
         `g : α → β → γ` (`IsFun2`, missing two arguments) applied to `x`
-        returns a closure representing `g x` (`IsFun`). For a
-        multi-threaded closure, `applyUnder_of_live` needs the new
-        closure to survive the release;
-      - `apply2_correct`, `IsFun2`'s saturated application;
+        returns a closure representing `g x` (`IsFun`, the same capture
+        invariant), when what the captures reach is live and well-formed
+        (as in a consistent heap); `applyUnder_of_live`, for tagged-scalar
+        captures at any count, when the new closure survives the release;
+      - `apply2_correct`, `IsFun2`'s saturated application, and
+        `apply2_of_release` at any count, given that the release keeps
+        what the captures reach;
       - over-application, compositionally (`Apply.over`,
         `Apply.over_one`, `apply_over1`): the code is called within its
         spec's domain, and the result is that of applying what it
@@ -353,14 +365,16 @@ and its exit are on main.
         what follows the code's return is a domain `Rest` the caller
         supplies. `apply_over2_correct`, for a closure missing one
         argument whose code computes `g : α → β → γ` returning an
-        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`): a successful
-        result represents `g x y`. The first call's code is assumed only
-        to compute (`Computes1`); the returned closure is an `IsFun`, with
-        `Accepts1`. Neither callee assumption excludes that a shared
-        closure's drop after the call frees the closure the code
-        returned, so it does not show that a shared call succeeds (no
-        progress statement is made for any arity); a successful one
-        shows that the returned closure survived;
+        `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1` and
+        `ClosureRealizable`), through `apply_oversat` with tagged-scalar
+        arguments: from the caller's entry state on the closure and both
+        arguments, a successful result represents `g x y`, at any count
+        of either closure. The first call's entry is derived (the block
+        retired, or the fixed arguments incremented), its legal run's
+        summary (`CallPost.summary`) keeps the returned closure live
+        through the release after the call, and its application is
+        `apply1_callPost_of`'s. Not covered: `lean_apply_m` and a heap
+        second argument; no progress statement is made for any arity;
       - contract fixtures: 44 applications with tagged-scalar captures
         and arguments (a single capture and the first argument
         `lean_box(0)`), in one step or
@@ -394,14 +408,22 @@ and its exit are on main.
       (`CodeSpec.Legal`, `CodeSpec.Progress`: a return, or out of memory
       where no block is free), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
-      superseding #60's stopgap; `apply1_callPost` gives the rules'
-      outcome at an application, from an entry state (`EntryOK`) after
-      the release, which `ApplyPre` does not yet supply, and in the
+      superseding #60's stopgap, and so is a closure capturing a heap
+      string (`fun () => s`). `IsFun` also asks that the closure and its
+      capture graph be realizable (`ClosureRealizable`, decision 46 d: a
+      consistent view with their shapes); a binding promising calls on a
+      declared domain asks `CallableOn`, an entry state of the saturated
+      call per argument, which makes `Accepts1` substantive (a capture
+      leaving no room for a `String` argument is not `CallableOn`, in the
+      tests); `apply1_callPost` gives the rules'
+      outcome at an application from the caller's entry state
+      (`EntryOK` on the closure and the argument), deriving the code's
+      entry through the release at any count (`ReleaseClosure.entryOK`;
+      `ApplyPre` alone does not supply an `EntryOK`), and in the
       geometric environment (`RuntimeEnv.anyRoom`): nesting it in a
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code
-      calls, first-use initialization of a global (`lean_obj_once`), and
-      closures capturing heap objects (#38). The closure fixtures (stage
+      calls and first-use initialization of a global (`lean_obj_once`). The closure fixtures (stage
       3, `scripts/closures.sh`) trace the calls of compiled closures'
       code at the count, allocation, store and free helpers (the codes calling
       nothing else with heap effects, checked on the linked object's
@@ -760,11 +782,15 @@ and its exit are on main.
       compiled code's executions project onto them is the trusted
       premise, which stage 3's fixtures check on 24 calls of compiled
       closures (`scripts/closures.sh`; not globals, or externs such as
-      a `panic!` that returns); the
-      over-application theorems still take `ComputesAt` (more general)
-      and do not use the effect contract;
-    - closures capturing heap objects as function values (#38, which
-      conflicts with main and needs a rebase onto the split);
+      a `panic!` that returns); `apply_over1`
+      still takes `ComputesAt` (more general) and does not use the
+      effect contract (`apply_over2_correct` does);
+    - the code's entry state is derived from the caller's (`EntryOK` on
+      the closure and the arguments, `ReleaseClosure.entryOK`), but the
+      caller's is not derived from `ApplyPre` alone, which has no
+      consistent view, no liveness of the caller's references and no
+      drop storage; the reference counts through the
+      release (#38's `ReleaseClosure.rcBalanced`) are not ported;
     - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
       the inline worklist, and `lean_mark_mt` outside its count domain
       (the sticky resets), stay deferred (PLAN.md, *Open for the
@@ -776,9 +802,11 @@ and its exit are on main.
     - the thunk contract is on main for forced thunks, as PLAN.md's
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
-    - the closure contracts are partial: captures of heap objects (#38),
-      and the other arities only for tagged-scalar captures and
-      arguments;
+    - the closure contracts are partial: the other arities only for
+      tagged-scalar arguments, a multi-threaded closure released before
+      its code runs only with tagged-scalar captures (or given capture
+      preservation), and the entry state after a release not derived
+      from `ApplyPre`;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.

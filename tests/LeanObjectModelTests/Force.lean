@@ -90,7 +90,8 @@ theorem lazy_pre (E : RuntimeEnv) (rd : ByteReader) :
     ThunkForcePre idSpecs E lazyExt (fun _ => 0) 0x80 lazyView rd := by
   have h40v : lazyView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := by
     decide
-  refine ⟨thunkHdr, 24, 0x40, rfl, by decide, Or.inl (by decide), by decide,
+  refine ⟨thunkHdr, 24, 0x40, rfl, by decide, Or.inl (by decide),
+    fun hc fn ar fixed ho => by rw [h40v] at ho; cases ho; decide, by decide,
     fun q hq => by
       rw [Reachable.eq_of_leaf h40v (by simp [ObjBody.refs, ObjBody.fields]) hq]; decide,
     fun rd₁ _ _ => ⟨?_, ?_⟩⟩
@@ -157,15 +158,14 @@ theorem lazy_force (E : RuntimeEnv) (rd : ByteReader) :
 
 /-- The thunk represents `fun () => ()`, unforced. -/
 theorem lazy_unforced : IsUnforcedThunk idSpecs lazyView.heap 0x80 (fun (_ : Unit) => ()) := by
-  refine ⟨by decide, thunkHdr, 24, 0x40, rfl, rfl, ?_, fun hc fn ar fixed ho => ?_⟩
-  · refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, rfl, rfl, by simp, rfl,
-      idSpec_accepts1, ?_⟩
-    intro x aw V rd r V' rd' _ hx hpost
-    obtain ⟨h1, rfl, -⟩ := hpost
-    simp only [List.nil_append, List.cons.injEq, and_true] at h1
-    subst h1; exact hx
-  · simp [lazyView, LeanHeap.ofList, List.lookup] at ho
-    obtain ⟨rfl, -⟩ := ho; decide
+  refine ⟨by decide, thunkHdr, 24, 0x40, rfl, rfl, ?_⟩
+  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, rfl, rfl,
+    rfl, by simp, fun _ _ _ h => h, trivial, idSpec_accepts1,
+    realizable_ofList (by decide) (by decide) _ _, ?_⟩
+  intro x aw V rd r V' rd' _ hx _ hpost
+  obtain ⟨h1, rfl, -⟩ := hpost
+  simp only [List.nil_append, List.cons.injEq, and_true] at h1
+  subst h1; exact hx
 
 /-- And so, by `thunkForce_correct`, its forcing returns `()`'s
 representation and leaves it forced to `()`. -/
