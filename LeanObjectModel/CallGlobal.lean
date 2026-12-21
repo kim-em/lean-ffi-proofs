@@ -18,14 +18,16 @@ entries from before it.
 - **Skips at untracked counts** (`UntrackedSkips`): the skips a call's
   own steps record, a `skippedInc` of a `lean_inc_ref_n` or a
   `skippedDrop` of a `lean_dec_ref`, each name an object at an untracked
-  count (persistent, sticky-drop, frozen or stuck). No drop frees such
+  raw count (sticky-drop or frozen; a persistent or stuck count records
+  none). No drop frees such
   an object (`UntrackedSkips.not_freed`: a deletion frees only what it
   exhausts, at a tracked count), and every operation keeps it at an
   untracked count (`incRefN_untracked`, `DecRef.keep_untracked`), so a
   drop's ledger condition and `StaleOnly` are unaffected by them.
 - **One step each**: `DecEach` (`DecEach.globalInv`, the premise on the
-  ledger stated once over what the words reach) and the owned
-  `lean_thunk_get_own` of a forced thunk (`ThunkGetOwn.globalInv_forced`).
+  ledger stated once over what the words reach, the skips exactly its
+  drops', `DecEachSkips`) and the owned `lean_thunk_get_own` of a forced
+  thunk (`ThunkGetOwn.globalInv_forced`, exactly the increment's).
 - **The run** (`CallGlobal`): `GlobalInv` with the references outside
   the call and the call's own, the ledger from before the call followed
   by the run's skips, and the entry premise, kept at every state: no
@@ -38,6 +40,9 @@ entries from before it.
   (`CallPost.globalInv`). The entry premise is not among the apply
   theorems' preconditions, which are sequential (`EntryOK`); with no
   entry before the call it holds trivially (`CallGlobal.entry_of_wf`).
+  It is stronger than each drop's ledger condition: it also rejects a
+  pending transfer on a tracked object the call reads that no drop of
+  the call could exhaust, as it must hold for any run within the rules.
 -/
 
 @[expose] public section
@@ -101,6 +106,50 @@ theorem incRefN_untracked {rc : Int} (hr : RcRange rc) (h : (rcKind rc).logical 
   generalize rcKind (incRefN rc n) = k'
   intro h hs
   cases k <;> cases k' <;> simp_all [CountStep, RcKind.logical]
+
+/-- An increment keeps an untracked raw count raw: a sticky-drop count
+stays in the sticky-drop or the frozen band, a frozen one frozen. -/
+theorem rawCount_incRefN_untracked {rc : Int} (hr : RcRange rc) (h : (rcKind rc).logical = none)
+    (hraw : (rawCount rc).isSome) (n : Nat) : (rawCount (incRefN rc n)).isSome := by
+  have c1 : Layout.rcStuckSt < Layout.rcSticky := by decide
+  have c2 : Layout.rcSticky < Layout.rcStickyDrop := by decide
+  have c3 : Layout.rcStickyDrop < 0 := by decide
+  have band : ∀ r : Int, rcKind r = .mtStickyDrop ∨ rcKind r = .mtFrozen → (rawCount r).isSome :=
+    fun r hk => by
+      have hb : r < 0 ∧ Layout.rcStuckSt < r := by
+        unfold rcKind at hk
+        by_cases h0 : 0 < r
+        · simp [h0] at hk
+        · by_cases h1 : r = 0
+          · simp [h1] at hk
+          · by_cases h2 : Layout.rcStickyDrop < r
+            · simp [h0, h1, h2] at hk
+            · by_cases h3 : Layout.rcStuckSt < r
+              · exact ⟨by omega, h3⟩
+              · have h4 : ¬ Layout.rcSticky < r := by omega
+                simp [h0, h1, h2, h4, h3] at hk
+      unfold rawCount; simp [show ¬ 0 < r by omega, hb]
+  have hk : rcKind rc = .mtStickyDrop ∨ rcKind rc = .mtFrozen := by
+    have hl := logical_none_iff.mp h
+    have hb : rc < 0 ∧ Layout.rcStuckSt < rc := by
+      unfold rawCount at hraw
+      by_cases h0 : 0 < rc
+      · omega
+      · by_cases h1 : rc < 0 ∧ Layout.rcStuckSt < rc
+        · exact h1
+        · simp [h0, h1] at hraw
+    unfold rcKind
+    by_cases h3 : Layout.rcSticky < rc
+    · left; simp [show ¬ 0 < rc by omega, show rc ≠ 0 by omega, show ¬ Layout.rcStickyDrop < rc by omega, h3]
+    · right; simp [show ¬ 0 < rc by omega, show rc ≠ 0 by omega, show ¬ Layout.rcStickyDrop < rc by omega,
+        h3, hb.2]
+  have hs := incRefN_countStep hr n
+  refine band _ ?_
+  revert hs hk
+  generalize rcKind rc = k
+  generalize rcKind (incRefN rc n) = k'
+  intro hk hs
+  rcases hk with rfl | rfl <;> cases k' <;> simp_all [CountStep]
 
 theorem decN_range {rc r : Int} (hr : RcRange rc) {k : Nat} (h : decN rc k = some r) : RcRange r := by
   induction k generalizing r with
@@ -199,14 +248,23 @@ end Drop
 
 /-! ## Skips at untracked counts -/
 
-/-- The skips a call's own steps record (`skippedInc`, `skippedDrop`),
-as the invariant of a run carries them: each names an object at an
-untracked count (persistent, sticky-drop, frozen or stuck), and none
-discounts an edge. A sequential call keeps such an object, at an
-untracked count (`incRefN_untracked`, `DecRef.keep_untracked`): a write
-or a free needs a count of 1, and a publication a fresh address. -/
+/-- The skips a call's own steps record, as the invariant of a run
+carries them: each a `skippedInc` or a `skippedDrop`, naming an object
+whose count is untracked but raw (`rawCount`): in the sticky-drop or
+the frozen band, the only counts at which `incSkipped` and `DropSkips`
+record a skip (a persistent or stuck count has no raw count, and records
+none). A sequential call keeps such an object in those bands
+(`incRefN_untracked`, `rawCount_incRefN_untracked`,
+`DecRef.keep_untracked`): a write or a free needs a count of 1, and a
+publication a fresh address. -/
 def UntrackedSkips (H : LeanHeap) (K : List InFlight) : Prop :=
-  ∀ x ∈ K, x.src = none ∧ ∃ o, H x.target = some o ∧ (rcKind o.1.rc).logical = none
+  ∀ x ∈ K, (∃ c, x = .skippedInc c ∨ x = .skippedDrop c) ∧ ∃ o, H x.target = some o ∧
+    (rcKind o.1.rc).logical = none ∧ (rawCount o.1.rc).isSome
+
+/-- A skip discounts no edge. -/
+theorem UntrackedSkips.src {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    {x : InFlight} (hx : x ∈ K) : x.src = none := by
+  obtain ⟨⟨c, rfl | rfl⟩, -⟩ := h x hx <;> rfl
 
 theorem UntrackedSkips.nil (H : LeanHeap) : UntrackedSkips H [] := fun _ h => by cases h
 
@@ -217,18 +275,25 @@ theorem UntrackedSkips.append {H : LeanHeap} {K K' : List InFlight} (h : Untrack
   · exact h' x hx
 
 /-- The skips carry over to a heap that keeps every object at an
-untracked count, at an untracked count. -/
+untracked raw count at one. -/
 theorem UntrackedSkips.mono {H H' : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
-    (hk : ∀ c o, H c = some o → (rcKind o.1.rc).logical = none →
-      ∃ o', H' c = some o' ∧ (rcKind o'.1.rc).logical = none) :
+    (hk : ∀ c o, H c = some o → (rcKind o.1.rc).logical = none → (rawCount o.1.rc).isSome →
+      ∃ o', H' c = some o' ∧ (rcKind o'.1.rc).logical = none ∧ (rawCount o'.1.rc).isSome) :
     UntrackedSkips H' K := fun x hx => by
-  obtain ⟨hs, o, ho, hu⟩ := h x hx
-  exact ⟨hs, hk _ o ho hu⟩
+  obtain ⟨hs, o, ho, hu, hr⟩ := h x hx
+  exact ⟨hs, hk _ o ho hu hr⟩
+
+/-- In particular to one that keeps every object at an untracked count
+as it is. -/
+theorem UntrackedSkips.keep {H H' : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
+    (hk : ∀ c o, H c = some o → (rcKind o.1.rc).logical = none → H' c = some o) :
+    UntrackedSkips H' K :=
+  h.mono fun c o hc hu hr => ⟨o, hk c o hc hu, hu, hr⟩
 
 /-- No drop can exhaust an untracked count. -/
 theorem UntrackedSkips.not_exhausts {H : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
     {x : InFlight} (hx : x ∈ K) (a : Nat) : ¬ DropExhausts H a x.target := fun hE => by
-  obtain ⟨-, o, ho, hu⟩ := h x hx
+  obtain ⟨-, o, ho, hu, -⟩ := h x hx
   cases hE with
   | mk R hc hl _ _ _ => rw [ho] at hc; cases hc; rw [hu] at hl; cases hl
 
@@ -239,7 +304,7 @@ a deletion frees only objects its drops exhaust (`Deletion.order`). -/
 theorem UntrackedSkips.not_freed {H H' : LeanHeap} {K : List InFlight} (h : UntrackedSkips H K)
     {a : Nat} {F : List Nat} (hD : Deletion H a F H') {x : InFlight} (hx : x ∈ K) :
     x.target ∉ F := fun hm => by
-  obtain ⟨-, o, ho, hu⟩ := h x hx
+  obtain ⟨-, o, ho, hu, -⟩ := h x hx
   obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp hm
   obtain ⟨o', ho', hn⟩ := hD.order i hi
   rw [e, ho] at ho'; cases ho'
@@ -251,7 +316,7 @@ theorem UntrackedSkips.dropLedgerOK {H : LeanHeap} {K L : List InFlight} (h : Un
   rcases List.mem_append.mp hx with hx | hx
   · exact hL x hx c hc
   · refine ⟨fun e => absurd (e ▸ hc) (h.not_exhausts hx a), ?_⟩
-    rw [(h x hx).1]; simp
+    rw [h.src hx]; simp
 
 /-- Nor to `StaleOnly` of an object at a tracked count. -/
 theorem UntrackedSkips.staleOnly {H : LeanHeap} {K L : List InFlight} (h : UntrackedSkips H K)
@@ -259,7 +324,7 @@ theorem UntrackedSkips.staleOnly {H : LeanHeap} {K L : List InFlight} (h : Untra
     (hL : StaleOnly L c) : StaleOnly (L ++ K) c := fun x hx hxc => by
   rcases List.mem_append.mp hx with hx | hx
   · exact hL x hx hxc
-  · obtain ⟨-, o', ho', hu⟩ := h x hx
+  · obtain ⟨-, o', ho', hu, -⟩ := h x hx
     rw [hxc, hc] at ho'; cases ho'; rw [hu] at ht; cases ht
 
 /-- The skips of a drop, as `DropSkips` gives them, are at untracked
@@ -273,7 +338,7 @@ theorem DecRef.skips_untracked {V V' : AllocView} {rd rd' : ByteReader} {a : Nat
   · split at hx
     · next hy =>
       simp only [List.mem_singleton] at hx; subst hx
-      refine ⟨rfl, o', ho', ?_⟩
+      refine ⟨⟨a, .inr rfl⟩, o', ho', ?_, by rw [hy.2]; exact hy.1⟩
       rw [hy.2]
       obtain ⟨oa, ha, hm⟩ := hd
       rw [ho] at ha; cases ha
@@ -300,10 +365,10 @@ theorem DecRef.skips_untracked {V V' : AllocView} {rd rd' : ByteReader} {a : Nat
       simp only [hc, Option.map_some, Option.getD_some] at hpos
       split at hpos
       · next hy =>
-        obtain ⟨hcF, -, hu⟩ := hy
+        obtain ⟨hcF, hr, hu⟩ := hy
         obtain ⟨rc', hrc, he⟩ := hD.survivors c oc hc hcF
         rw [decN_untracked hu] at hrc; cases hrc
-        exact ⟨rfl, oc, he, hu⟩
+        exact ⟨⟨c, .inr rfl⟩, oc, he, hu, hr⟩
       · omega
 
 /-! ## Reach after a drop -/
@@ -358,9 +423,21 @@ theorem GlobalInv.incRefN_skips (h : GlobalInv V held (L ++ K) D) (hK : Untracke
   have hnew : (V.heap.setRc a (LeanObjectModel.incRefN o.1.rc n)) a =
       some ({ o.1 with rc := LeanObjectModel.incRefN o.1.rc n }, o.2) := by
     simp [LeanHeap.setRc, ho]
-  refine (hK.mono (setRc_incRefN_keep ho hra)).append fun x hx => ?_
-  obtain ⟨hpos, rfl⟩ := List.mem_replicate.mp hx
-  exact ⟨rfl, _, hnew, logical_none_iff.mpr (.inr (incRefN_le_stickyDrop hra (by omega)))⟩
+  refine (hK.mono fun c oc hc hu hraw => ?_).append fun x hx => ?_
+  · obtain ⟨o', ho', hu'⟩ := setRc_incRefN_keep (n := n) ho hra c oc hc hu
+    refine ⟨o', ho', hu', ?_⟩
+    by_cases e : c = a
+    · subst e; rw [ho] at hc; cases hc
+      rw [hnew] at ho'; cases ho'
+      exact rawCount_incRefN_untracked hra hu hraw n
+    · simp only [LeanHeap.setRc, e, ite_false] at ho'; rw [hc] at ho'; cases ho'; exact hraw
+  · obtain ⟨hpos, rfl⟩ := List.mem_replicate.mp hx
+    refine ⟨⟨a, .inl rfl⟩, _, hnew, logical_none_iff.mpr (.inr (incRefN_le_stickyDrop hra (by omega))), ?_⟩
+    show (rawCount (LeanObjectModel.incRefN o.1.rc n)).isSome
+    unfold incSkipped at hpos
+    split at hpos
+    · next h2 => simp [h2]
+    · omega
 
 /-- **`lean_dec_ref` over the invariant, after earlier skips**
 (`GlobalInv.decRef_skips`): the drop's ledger condition is asked of the
@@ -374,7 +451,7 @@ theorem GlobalInv.decRef_untracked (h : GlobalInv V held (L ++ K) D) (hK : Untra
       GlobalInv V' (fun c => held c - single a c) (L ++ (K ++ K₂)) D := by
   obtain ⟨K₂, hs, -, hG⟩ := h.decRef_skips ha (fun _ _ hD => (hK.dropLedgerOK hL).deletion hD) hd
   refine ⟨K₂, hs, ?_, by rwa [List.append_assoc] at hG⟩
-  exact (hK.mono fun c o hc hu => ⟨o, hd.keep_untracked hc hu, hu⟩).append (hd.skips_untracked hs)
+  exact (hK.keep fun c o hc hu => hd.keep_untracked hc hu).append (hd.skips_untracked hs)
 
 /-- A drop's ledger condition from one on everything the dropped
 reference reaches at a tracked count (`DropLedgerOK.of_reachable`). -/
@@ -394,10 +471,23 @@ theorem argRefs_cons (w : Nat) (ws : List Nat) (q : Nat) :
     · subst e; simp [hs]
     · simp [hs, e, Ne.symm e]
 
+/-- The skips a `DecEach` run records, drop by drop: each drop's
+(`DropSkips`) on the views it runs between, in order; none for a tagged
+scalar. -/
+inductive DecEachSkips : List Nat → AllocView → ByteReader → AllocView → ByteReader →
+    List InFlight → Prop
+  | nil (V : AllocView) (rd : ByteReader) : DecEachSkips [] V rd V rd []
+  | scalar {w : Nat} {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {K : List InFlight} :
+      IsScalar w → DecEachSkips ws V rd V' rd' K → DecEachSkips (w :: ws) V rd V' rd' K
+  | drop {w : Nat} {ws : List Nat} {V V₁ V' : AllocView} {rd rd₁ rd' : ByteReader}
+      {K₁ K₂ : List InFlight} :
+      ¬ IsScalar w → DecRef w V rd (.ok (V₁, rd₁)) → DropSkips V.heap V₁.heap w K₁ →
+      DecEachSkips ws V₁ rd₁ V' rd' K₂ → DecEachSkips (w :: ws) V rd V' rd' (K₁ ++ K₂)
+
 /-- **`DecEach` as one step** (`lean_dec` of each word, `lean_apply`'s
 drops of its erased arguments): the threads lose the references the
-words carry (`argRefs`), and the ledger gains the drops' skips, each a
-`skippedDrop` at an untracked count. Each drop's ledger condition comes
+words carry (`argRefs`), and the ledger gains exactly the drops' skips
+(`DecEachSkips`), each a `skippedDrop` at an untracked count. Each drop's ledger condition comes
 from one premise on the ledger before the first: no entry other than a
 `stale` edge is about an object the words reach at a tracked count, and
 none discounts an edge of one (`DropLedgerOK.of_reachable`, for all the
@@ -410,13 +500,14 @@ theorem DecEach.globalInv {ws : List Nat} :
     (∀ x ∈ L, ∀ c o, Reachable V.heap (fun q => q ∈ ws ∧ ¬ IsScalar q) c → V.heap c = some o →
       (rcKind o.1.rc).logical.isSome → (x.target = c → x.src.isSome) ∧ x.src ≠ some c) →
     DecEach ws V rd V' rd' →
-    ∃ K₂, (∀ x ∈ K₂, ∃ c, x = .skippedDrop c) ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+    ∃ K₂, DecEachSkips ws V rd V' rd' K₂ ∧ (∀ x ∈ K₂, ∃ c, x = .skippedDrop c) ∧
+      UntrackedSkips V'.heap (K ++ K₂) ∧
       GlobalInv V' (fun c => held c - argRefs ws c) (L ++ (K ++ K₂)) D := by
   induction ws with
   | nil =>
     intro V V' rd rd' held K h hK _ _ hd
     obtain ⟨rfl, rfl⟩ := hd
-    refine ⟨[], (fun _ h => by cases h), by simpa using hK, ?_⟩
+    refine ⟨[], .nil _ _, (fun _ h => by cases h), by simpa using hK, ?_⟩
     have e : (fun c => held c - argRefs [] c) = held := funext fun c => by simp [argRefs]
     rw [e]; simpa using h
   | cons w ws ih =>
@@ -429,11 +520,11 @@ theorem DecEach.globalInv {ws : List Nat} :
         by_cases e : c = w
         · subst e; simp [hw]
         · simp [e]
-      obtain ⟨K₂, hk, hK₂, hG⟩ := ih h hK (fun c => e c ▸ hc c)
+      obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih h hK (fun c => e c ▸ hc c)
         (fun x hx c o hr => hL x hx c o
           (Reachable.back (fun q hq => ⟨List.mem_cons_of_mem _ hq.1, hq.2⟩)
             (fun _ o' h => ⟨o', h, rfl⟩) hr)) hd
-      refine ⟨K₂, hk, hK₂, ?_⟩
+      refine ⟨K₂, .scalar hw hds, hk, hK₂, ?_⟩
       have e' : (fun c => held c - argRefs (w :: ws) c) = fun c => held c - argRefs ws c :=
         funext fun c => by rw [e c]
       rw [e']; exact hG
@@ -444,7 +535,7 @@ theorem DecEach.globalInv {ws : List Nat} :
       obtain ⟨K₁, hs, hK₁, hG₁⟩ := h.decRef_untracked hK hw1
         (dropLedgerOK_of_roots (R := fun q => q ∈ w :: ws ∧ ¬ IsScalar q) ⟨List.mem_cons_self, hw⟩ hL)
         hdr
-      obtain ⟨K₂, hk, hK₂, hG⟩ := ih (held := fun c => held c - single w c) (K := K ++ K₁) hG₁ hK₁
+      obtain ⟨K₂, hds, hk, hK₂, hG⟩ := ih (held := fun c => held c - single w c) (K := K ++ K₁) hG₁ hK₁
         (fun c => by
           have := hc c; rw [argRefs_cons] at this
           by_cases e : c = w
@@ -465,7 +556,7 @@ theorem DecEach.globalInv {ws : List Nat} :
               (fun c o' h => by
                 obtain ⟨o, ho, hb, -⟩ := hdr.back h; exact ⟨o, ho, hb⟩) hr) ho hto)
         hrest
-      refine ⟨K₁ ++ K₂, fun x hx => ?_, by rwa [List.append_assoc] at hK₂, ?_⟩
+      refine ⟨K₁ ++ K₂, .drop hw hdr hs hds, fun x hx => ?_, by rwa [List.append_assoc] at hK₂, ?_⟩
       · rcases List.mem_append.mp hx with hx | hx
         · rcases hs with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hk', -⟩
           · split at hx
@@ -484,7 +575,8 @@ theorem DecEach.globalInv {ws : List Nat} :
 /-- **The owned `lean_thunk_get_own` as one step**, of a forced thunk
 (`ThunkGetPre`): the borrowed read (`ThunkGetAny.globalInv_forced`), then
 `lean_inc` of the value: the threads gain the reference to it (none for
-a tagged scalar, `resultRefs`), and the ledger the increment's skips, at
+a tagged scalar, `resultRefs`), and the ledger exactly the increment's
+skips (`incSkipped`), at
 an untracked count. The value must be outside the deletion worklist at
 a count in range, which holds of every reference of a live object when
 no `stale` entry is from the thunk (`GlobalCount.refs_live`). -/
@@ -493,7 +585,9 @@ theorem ThunkGetOwn.globalInv_forced {S : CodeSpecs} {E : RuntimeEnv A} {t r : N
     (hv : ∀ hdr size v c, V.heap t = some (hdr, .sealed .thunk size [v, c]) → ¬ IsScalar v →
       v ∉ D ∧ ∀ o, V.heap v = some o → RcRange o.1.rc)
     (hg : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, (∀ x ∈ K₂, x = .skippedInc r) ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+    ∃ K₂, K₂ = List.replicate
+        (if IsScalar r then 0 else ((V.heap r).map fun o => incSkipped o.1.rc 1).getD 0) (.skippedInc r) ∧
+      UntrackedSkips V'.heap (K ++ K₂) ∧
       GlobalInv V' (fun c => held c + resultRefs r c) (L ++ (K ++ K₂)) D := by
   obtain ⟨V₁, rd₁, hga, hinc⟩ := hg
   obtain ⟨hdr, size, v, c, ht, hv0⟩ := hpre
@@ -505,14 +599,14 @@ theorem ThunkGetOwn.globalInv_forced {S : CodeSpecs} {E : RuntimeEnv A} {t r : N
   by_cases hs : IsScalar r
   · simp only [Inc, hs] at hinc
     obtain ⟨rfl, rfl⟩ := hinc
-    refine ⟨[], (fun _ h => by cases h), by simpa using hK, ?_⟩
+    refine ⟨[], by simp [hs], by simpa using hK, ?_⟩
     have e : (fun c => held c + resultRefs r c) = held := funext fun c => by
       simp [resultRefs, hs]
     rw [e]; simpa using h
   · simp only [Inc, hs] at hinc
     obtain ⟨hvD, hvr⟩ := hv _ _ _ _ ht hs
-    obtain ⟨o, -, -, hK₂, hG⟩ := h.incRefN_skips hK hvD hvr hinc
-    refine ⟨_, fun x hx => (List.mem_replicate.mp hx).2, hK₂, ?_⟩
+    obtain ⟨o, ho, -, hK₂, hG⟩ := h.incRefN_skips hK hvD hvr hinc
+    refine ⟨_, by simp [hs, ho], hK₂, ?_⟩
     have e : (fun c => held c + resultRefs r c) = fun c => held c + if c = r then 1 else 0 :=
       funext fun c => by simp [resultRefs, hs]
     rw [e]; exact hG
@@ -658,7 +752,7 @@ theorem CallGlobal.not_mem_D (h : CallGlobal G ext L D s K) {a : Nat} (ha : s.Re
     rw [k] at hpos
     rcases List.mem_append.mp (List.count_pos_iff.mp hpos) with hx | hx
     · exact (h.reads _ hx b hb).1 rfl
-    · have := (h.skips _ hx).1; simp [InFlight.src] at this
+    · have := h.skips.src hx; simp [InFlight.src] at this
 
 /-- The ledger condition of the call's drop of a reference it holds. -/
 theorem CallGlobal.dropLedgerOK (h : CallGlobal G ext L D s K) {a : Nat} (ha : 0 < s.held a) :
@@ -671,7 +765,7 @@ theorem CallGlobal.no_src (h : CallGlobal G ext L D s K) {a : Nat} (ha : 0 < s.h
     ∀ x ∈ L ++ K, x.src ≠ some a := fun x hx => by
   rcases List.mem_append.mp hx with hx | hx
   · exact (h.reads x hx a (.root (.inl ha))).1
-  · rw [(h.skips x hx).1]; simp
+  · rw [h.skips.src hx]; simp
 
 /-- Every entry about an object the call holds at a tracked count is a
 `stale` edge. -/
@@ -863,8 +957,12 @@ theorem CallGlobal.publish (h : CallGlobal G ext L D s K) {p : Nat} {o : Obj}
     fun c oc hc hu => by
       have e : c ≠ p := fun e => by rw [e, hp] at hc; cases hc
       exact ⟨oc, by simp only [AllocView.publish, e, ite_false]; exact hc, hu⟩
+  have hsame : ∀ c oc, s.view.heap c = some oc → (rcKind oc.1.rc).logical = none →
+      (s.view.publish p o).heap c = some oc := fun c oc hc _ => by
+    have e : c ≠ p := fun e => by rw [e, hp] at hc; cases hc
+    simp only [AllocView.publish, e, ite_false]; exact hc
   refine ⟨.inr (.inr (.inr (.inl ⟨rfl, p, o, hp, rfl, fun q => rfl⟩))), ⟨?_, fun c hc => ?_⟩,
-    h.skips.mono hkeep, fun c o' hc => ?_, h.globals, h.reads_next (fun c hc => ?_) hkeep,
+    h.skips.keep hsame, fun c o' hc => ?_, h.globals, h.reads_next (fun c hc => ?_) hkeep,
     fun b hb => ?_, fun b hb => h.raw_pos b (List.mem_of_mem_erase hb), fun b hb => ?_,
     List.Nodup.sublist (List.erase_sublist.map _) h.raw_nodup, fun b hb => ?_, h.resv_nodup,
     fun b hb hm => h.resv_raw b hb (List.mem_of_mem_erase hm)⟩
@@ -939,8 +1037,12 @@ theorem CallGlobal.write (h : CallGlobal G ext L D s K) {a : Nat} {o o' : Obj} {
     fun c oc hc hu => by
       have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
       exact ⟨oc, by simp only [LeanHeap.set, e, ite_false]; exact hc, hu⟩
+  have hsame : ∀ c oc, s.view.heap c = some oc → (rcKind oc.1.rc).logical = none →
+      (s.view.heap.set a o') c = some oc := fun c oc hc hu => by
+    have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
+    simp only [LeanHeap.set, e, ite_false]; exact hc
   refine ⟨.inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun q => rfl⟩)))),
-    ⟨hB', h.inv.2⟩, h.skips.mono hkeep, fun c o₂ hc => ?_, h.globals,
+    ⟨hB', h.inv.2⟩, h.skips.keep hsame, fun c o₂ hc => ?_, h.globals,
     h.reads_next (fun c hc => ?_) hkeep, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
     h.resv_pending, h.resv_nodup, h.resv_raw⟩
   · by_cases e : c = a
@@ -986,8 +1088,12 @@ theorem CallGlobal.free (h : CallGlobal G ext L D s K) {a : Nat} {o : Obj} {V' :
     fun c oc hc hu => by
       have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
       exact ⟨oc, by simp only [LeanHeap.erase, e, ite_false]; exact hc, hu⟩
+  have hsame : ∀ c oc, s.view.heap c = some oc → (rcKind oc.1.rc).logical = none →
+      (s.view.heap.erase a) c = some oc := fun c oc hc hu => by
+    have e : c ≠ a := fun e => by subst e; rw [ho] at hc; cases hc; rw [hu] at hta; cases hta
+    simp only [LeanHeap.erase, e, ite_false]; exact hc
   refine ⟨.inr (.inr (.inr (.inr (.inr ⟨rfl, a, o, ho, h1, rfl, fun q => rfl⟩)))),
-    ⟨hG.congr_held fun c => ?_, fun c hc => ?_⟩, h.skips.mono hkeep, fun c o₃ hc => ?_, h.globals,
+    ⟨hG.congr_held fun c => ?_, fun c hc => ?_⟩, h.skips.keep hsame, fun c o₃ hc => ?_, h.globals,
     h.reads_next (fun c hc => ?_) hkeep, h.raw_pending, h.raw_pos, fun b hb => ?_, h.raw_nodup,
     h.resv_pending, h.resv_nodup, h.resv_raw⟩
   · by_cases e : c = a

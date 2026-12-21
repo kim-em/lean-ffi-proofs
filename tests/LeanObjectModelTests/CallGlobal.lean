@@ -15,10 +15,12 @@ shared release of `ClosureGlobal.lean` with a ledger entry from the
 closure, at a frozen count, where each skip is recorded and needed:
 - a call dropping a capture at `LEAN_RC_STICKY`, from a ledger with an
   earlier skipped increment of it (`CallGlobal.entry`,
-  `CallPost.globalInv`): the run's skips are nonempty, and neither they
-  nor the earlier one name an object a later drop frees;
+  `CallPost.globalInv`): every `TraceSkips` of the run is exactly the
+  drop's `skippedDrop`, the invariant needs it, and neither it nor the
+  earlier skip names an object a later drop frees;
 - `DecEach` of the capture and a tagged scalar, and the owned
-  `lean_thunk_get_own` of a forced thunk whose value is frozen;
+  `lean_thunk_get_own` of a forced thunk whose value is frozen, each
+  with exactly its one skip, which the invariant needs;
 - the release of a shared closure with a `stale` edge from itself to a
   frozen fixed argument: for any run, the increment appends exactly one
   `skippedInc` after the `stale` entry, which stays; a run leaves the
@@ -114,21 +116,74 @@ theorem frozen_not_inv (ext' : Nat → Nat) (he : ext' 0x40 = N) :
   rw [he', he] at this
   simp [frozenL, ledgerAt, InFlight.target, InFlight.weight] at this; omega
 
-/-- The call's run: the skip it records is at the untracked count, and
-with the earlier one, no later drop frees what they are about. -/
+/-- The one skip a drop of the frozen object that leaves it records. -/
+theorem frozen_dropSkips {K : List InFlight}
+    (h : DropSkips frozenView.heap frozenView.heap 0x40 K) : K = [.skippedDrop 0x40] := by
+  rcases h with ⟨o, o', ho, ho', rfl⟩ | ⟨F, hD, -⟩
+  · obtain ⟨-, rfl⟩ := frozenView_heap ho
+    obtain ⟨-, rfl⟩ := frozenView_heap ho'
+    simp [show (rawCount frozenObj.1.rc).isSome = true by decide]
+  · have := hD.freed _ (List.mem_of_head? hD.head)
+    simp [frozenView, frozenList, LeanHeap.ofList] at this
+
+/-- Every operation from the call's entry to a state with the view
+unchanged and no token left records exactly the drop's skip: the tokens
+fix the operation as the drop of the capture. -/
+theorem frozen_step_skips {rd : ByteReader} {t : CallState} (ht : t.view.heap = frozenView.heap)
+    (hh : ∀ q, t.held q = 0) {K : List InFlight}
+    (h : CallStepSkips (CallState.entry [0x40, box 1] frozenView rd) t K) :
+    K = [.skippedDrop 0x40] := by
+  have e1 : (CallState.entry [0x40, box 1] frozenView rd).held 0x40 = 1 :=
+    show argRefs [0x40, box 1] 0x40 = 1 by decide
+  have hv : (CallState.entry [0x40, box 1] frozenView rd).view = frozenView := rfl
+  rcases h with ⟨a, n, o, -, -, hq, -⟩ | ⟨a, -, -, hq, hs⟩ | ⟨-, -, hq⟩ | ⟨-, p, o, hp, hset, -⟩ |
+    ⟨-, a, o, o', ho, h1, -⟩ | ⟨-, a, o, ho, h1, -⟩
+  · have := hq 0x40; rw [hh, e1] at this; omega
+  · have := hq 0x40; rw [hh, e1] at this
+    by_cases ha : (0x40 : Nat) = a
+    · subst ha; rw [hv, ht] at hs; exact frozen_dropSkips hs
+    · simp [ha] at this
+  · have := congrFun hq 0x40; rw [hh, e1] at this; cases this
+  · rw [hv] at hp hset; rw [ht] at hset
+    have h2 := congrFun hset p
+    simp only [LeanHeap.set, ite_true] at h2
+    rw [h2] at hp; cases hp
+  · rw [hv] at ho; obtain ⟨-, rfl⟩ := frozenView_heap ho; exact absurd h1 (by decide)
+  · rw [hv] at ho; obtain ⟨-, rfl⟩ := frozenView_heap ho; exact absurd h1 (by decide)
+
+/-- The call's run records exactly the drop's skip at the frozen count:
+every `TraceSkips` of it is `[.skippedDrop 0x40]`. The invariant needs
+it, and neither it nor the earlier skip names an object a later drop
+frees. -/
 example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
-    ∃ K, K ≠ [] ∧ GlobalInv frozenView (fun q => frozenExt q + resultRefs (box 1) q) (frozenL ++ K) [] ∧
+    ∃ obs K, CallPost E (fun _ => False) P [0x40, box 1] frozenView rd obs (.ok (box 1, frozenView, rd)) ∧
+      TraceSkips (CallState.entry [0x40, box 1] frozenView rd) obs.states K ∧
+      (∀ K', TraceSkips (CallState.entry [0x40, box 1] frozenView rd) obs.states K' →
+        K' = [.skippedDrop 0x40]) ∧
+      GlobalInv frozenView (fun q => frozenExt q + resultRefs (box 1) q) (frozenL ++ K) [] ∧
       ∀ x ∈ frozenL ++ K, ∀ a F H', Deletion frozenView.heap a F H' → x.target ∉ F := by
-  obtain ⟨_, hp⟩ := dropCapture_callPost E (fun _ => False) P (c := 0x40) (x := box 1) (by decide)
+  obtain ⟨t, hp⟩ := dropCapture_callPost E (fun _ => False) P (c := 0x40) (x := box 1) (by decide)
     (by unfold box addrSpace; decide) frozen_taskFree (frozen_drop rd)
-  obtain ⟨K, -, hK, hG⟩ := hp.globalInv (frozen_entry rd)
-  have hr : (fun q => frozenExt q + resultRefs (box 1) q) 0x40 = N := by decide
-  refine ⟨K, fun h0 => ?_, hG, fun x hx a F H' hD => ?_⟩
-  · subst h0; rw [List.append_nil] at hG; exact frozen_not_inv _ hr hG
-  · have hL : UntrackedSkips frozenView.heap frozenL := fun x hx => by
-      simp only [frozenL, List.mem_singleton] at hx; subst hx
-      exact ⟨rfl, frozenObj, rfl, frozen_untracked⟩
-    exact (hL.append hK).not_freed hD hx
+  obtain ⟨K, hk, hK, hG⟩ := hp.globalInv (frozen_entry rd)
+  have hp' := hp
+  obtain ⟨-, -, s, hrun, hsv, -, hsh, -⟩ := hp'
+  have hts : t = s := by
+    cases hrun with
+    | step _ hrest => cases hrest; rfl
+  subst hts
+  have hall : ∀ K', TraceSkips (CallState.entry [0x40, box 1] frozenView rd) [t] K' →
+      K' = [.skippedDrop 0x40] := fun K' h => by
+    cases h with
+    | cons hc hrest =>
+      cases hrest
+      rw [List.append_nil]
+      exact frozen_step_skips (by rw [hsv]) (fun q => by
+        rw [hsh]; simp [resultRefs, box_isScalar]) hc
+  refine ⟨_, K, hp, hk, hall, hG, fun x hx a F H' hD => ?_⟩
+  have hL : UntrackedSkips frozenView.heap frozenL := fun x hx => by
+    simp only [frozenL, List.mem_singleton] at hx; subst hx
+    exact ⟨⟨0x40, .inl rfl⟩, frozenObj, rfl, frozen_untracked, by decide⟩
+  exact (hL.append hK).not_freed hD hx
 
 /-! ## A shared closure with a stale edge to a frozen fixed argument -/
 
@@ -245,22 +300,35 @@ example (rd : ByteReader) : ∃ V' rd', ReleaseClosure 0x100 fcView rd V' rd' �
 tagged scalar, as one step: the drop at the frozen count records a skip,
 which the invariant needs. -/
 example (rd : ByteReader) :
-    ∃ K₂, K₂ ≠ [] ∧ (∀ x ∈ K₂, ∃ c, x = .skippedDrop c) ∧ UntrackedSkips frozenView.heap ([] ++ K₂) ∧
+    ∃ K₂, K₂ = [.skippedDrop 0x40] ∧ UntrackedSkips frozenView.heap ([] ++ K₂) ∧
       GlobalInv frozenView (fun c => heldOf [(0x40, N + 1)] c - argRefs [0x40, box 1] c)
         (frozenL ++ ([] ++ K₂)) [] := by
   have hd : DecEach [0x40, box 1] frozenView rd frozenView rd := by
     simp only [DecEach, show ¬ IsScalar 0x40 by decide, ite_false, box_isScalar, ite_true]
     exact ⟨frozenView, rd, frozen_drop rd, rfl, rfl⟩
   have hG := frozen_inv; rw [frozen_held] at hG
-  obtain ⟨K₂, h1, h2, h3⟩ := DecEach.globalInv (L := frozenL) (K := []) (by simpa using hG)
+  obtain ⟨K₂, hds, -, h2, h3⟩ := DecEach.globalInv (L := frozenL) (K := []) (by simpa using hG)
     (UntrackedSkips.nil _) (fun c => by rw [← frozen_held]; exact Nat.le_add_left _ _)
     (fun x _ c o _ ho hl => by
       obtain ⟨-, rfl⟩ := frozenView_heap ho
       rw [frozen_untracked] at hl; cases hl) hd
-  refine ⟨K₂, fun h0 => ?_, h1, h2, h3⟩
-  subst h0
-  exact frozen_not_inv (fun c => heldOf [(0x40, N + 1)] c - argRefs [0x40, box 1] c) (by decide)
-    (by simpa using h3)
+  refine ⟨K₂, ?_, h2, h3⟩
+  -- the skips, drop by drop: the capture's, then none for the scalar
+  cases hds with
+  | scalar hs _ => exact absurd hs (by decide)
+  | drop _ hdr hs hrest =>
+    obtain ⟨o, ho, hm⟩ := hdr
+    have hV : ∀ {V₁ : AllocView} {rd₁ : ByteReader}, DecRef 0x40 frozenView rd (.ok (V₁, rd₁)) →
+        V₁ = frozenView := fun hdr' => by
+      obtain ⟨o, ho, hm⟩ := hdr'
+      cases ho
+      have : decRef frozenObj.1.rc = some frozenObj.1.rc := by decide
+      simp only [this, ite_true] at hm; exact hm.1
+    rw [hV ⟨o, ho, hm⟩] at hs hrest
+    rw [frozen_dropSkips hs]
+    cases hrest with
+    | scalar _ hn => cases hn; rfl
+    | drop hs' _ _ _ => exact absurd (box_isScalar 1) hs'
 
 /-! ## The owned `lean_thunk_get_own` of a value at a frozen count -/
 
@@ -301,7 +369,7 @@ theorem th_run (S : CodeSpecs) (E : RuntimeEnv A) (rd : ByteReader) :
 /-- `ThunkGetOwn` as one step: the increment's skip is recorded, at the
 untracked count, and the invariant needs it. -/
 example (S : CodeSpecs) (E : RuntimeEnv A) (rd : ByteReader) :
-    ∃ K₂, K₂ ≠ [] ∧ (∀ x ∈ K₂, x = .skippedInc 0x200) ∧ UntrackedSkips thView.heap ([] ++ K₂) ∧
+    ∃ K₂, K₂ = [.skippedInc 0x200] ∧ UntrackedSkips thView.heap ([] ++ K₂) ∧
       GlobalInv thView (fun c => heldOf thHeld c + resultRefs 0x200 c) ([] ++ ([] ++ K₂)) [] := by
   obtain ⟨K₂, h1, h2, h3⟩ := ThunkGetOwn.globalInv_forced th_inv (UntrackedSkips.nil _)
     ⟨_, 24, 0x200, 0, rfl, by decide⟩
@@ -312,14 +380,17 @@ example (S : CodeSpecs) (E : RuntimeEnv A) (rd : ByteReader) :
       have e' : thView.heap 0x200 = some frozenObj := rfl
       rw [e'] at ho; cases ho; unfold RcRange; decide)
     (th_run S E rd)
-  refine ⟨K₂, fun h0 => ?_, h1, h2, h3⟩
-  subst h0
+  refine ⟨K₂, by rw [h1]; decide, h2, h3⟩
+
+/-- Without the increment's skip the invariant fails: the value's count
+did not move. -/
+example : ¬ GlobalInv thView (fun c => heldOf thHeld c + resultRefs 0x200 c) [] [] := fun h3 => by
   obtain ⟨⟨S', hS, hc, -⟩, -⟩ := h3
   have := hc 0x200 frozenObj N rfl (by simp) (by decide)
   have hpos : 0 < edgesFrom thView.heap S' 0x200 :=
     edgesFrom_pos_of_mem (hS.2 0x100 rfl) rfl (by decide)
   have hh : heldOf thHeld 0x200 + resultRefs 0x200 0x200 = N := by decide
-  simp only [hh, List.append_nil, ledgerAt_nil] at this
+  simp only [hh, ledgerAt_nil] at this
   omega
 
 end LeanObjectModelTests.CallGlobal

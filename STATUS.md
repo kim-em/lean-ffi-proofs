@@ -1045,7 +1045,7 @@ and its exit are on main.
     `skipped` clause, and `Accessible` (`BigTempQuiet.project`, the
     temporaries the call holds erased from its own references too; one
     it has stored in an object of its own, `lean_nat_big_div`'s private
-    pair, stays as that object's edge with its `skippedInc`,
+    pair, stays as that object's owning edge with its `skippedInc`,
     `tempSkips_split`). The
     regression (`tests/LeanObjectModelTests/BigTemp.lean`): from a state
     within the headroom bound, another thread's legal commit moves the
@@ -1065,7 +1065,8 @@ and its exit are on main.
     (`CallStep`) keeps `CallGlobal`, `GlobalInv` with the references
     outside the call and the call's own, the ledger from before the call
     followed by the skips the run recorded (`CallStepSkips`,
-    `TraceSkips`), each at an untracked count (`UntrackedSkips`), so a
+    `TraceSkips`), each a `skippedInc` or `skippedDrop` at an untracked
+    raw count, sticky-drop or frozen (`UntrackedSkips`), so a
     legal run does (`LegalRun.callGlobal`), and a return leaves
     `GlobalInv` with the result's reference (`CallPost.globalInv`), from
     an entry premise on the ledger (`CallGlobal.entry`: no entry from an
@@ -1073,14 +1074,19 @@ and its exit are on main.
     `stale` edge). A skip at a sticky-drop, frozen, persistent or stuck
     count names an object no later drop frees
     (`UntrackedSkips.not_freed`), and the call keeps it untracked.
-    `DecEach` (`DecEach.globalInv`) and the owned `ThunkGetOwn` of a
-    forced thunk (`ThunkGetOwn.globalInv_forced`) as one step each.
-    The entry premise does not follow from the apply theorems'
-    sequential preconditions (`EntryOK`, `RCSoundMT`), which state no
-    ledger; it holds with an empty one. Non-vacuity
+    `DecEach` (`DecEach.globalInv`, exactly its drops' skips,
+    `DecEachSkips`) and the owned `ThunkGetOwn` of a forced thunk
+    (`ThunkGetOwn.globalInv_forced`, exactly the increment's) as one
+    step each. The entry premise does not follow from the apply
+    theorems' sequential preconditions (`EntryOK`, `RCSoundMT`), which
+    state no ledger; it holds with an empty one. It is stronger than a
+    drop needs: a pending transfer on a tracked object the call reads is
+    rejected even when no drop of the call can exhaust it. Non-vacuity
     (`tests/LeanObjectModelTests/CallGlobal.lean`): a call dropping a
-    capture at a frozen count, from a ledger with an earlier skip of it;
-    `DecEach` and `lean_thunk_get_own` at a frozen count; and the
+    capture at a frozen count, from a ledger with an earlier skip of it,
+    every `TraceSkips` of the run exactly the drop's skip; `DecEach` and
+    `lean_thunk_get_own` at a frozen count, each with exactly its skip;
+    and the
     release of a shared closure with a `stale` edge from itself to a
     frozen fixed argument (one `skippedInc` appended, the `stale` entry
     kept, the closure alive).

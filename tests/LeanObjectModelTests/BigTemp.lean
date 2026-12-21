@@ -67,20 +67,21 @@ theorem tempWord_small {w : List Bool} (hw : w = [] ∨ w = [true] ∨ w = [true
     simp [tempExcess, tempDepth] <;> decide
 
 /-- Nothing stored: no object of the call's own (`P = []`). -/
-theorem edgesFrom_nil (H : LeanHeap) (a : Nat) : edgesFrom H [] a = 0 := rfl
+theorem ownedEdgesFrom_nil (H : LeanHeap) (L : List InFlight) (a : Nat) :
+    ownedEdgesFrom H L [] a = 0 := rfl
 
 theorem quiet : BigTempQuiet 0x40 win := by
   intro p hp
   simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl
   · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inl rfl),
-      ⟨[], List.nodup_nil, nofun, by rw [edgesFrom_nil]; decide, by rw [edgesFrom_nil]; decide⟩,
+      ⟨[], List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₀, tempSkips]⟩⟩
   · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
-      ⟨[], List.nodup_nil, nofun, by rw [edgesFrom_nil]; decide, by rw [edgesFrom_nil]; decide⟩,
+      ⟨[], List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₁, tempSkips]⟩⟩
   · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inr rfl)),
-      ⟨[], List.nodup_nil, nofun, by rw [edgesFrom_nil]; decide, by rw [edgesFrom_nil]; decide⟩,
+      ⟨[], List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₂, tempSkips]⟩⟩
 
 theorem fzView_heap {c : Nat} {o : Obj} (h : fzView.heap c = some o) : c = 0x40 ∧ o = fz := by
@@ -117,9 +118,9 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
         simp only [s₀, s₁, s₂, List.length_cons, List.length_nil] at this; omega)
   subst hn
   have he : (fun c => p.1.g.held c -
-      if c = 0x40 then (tempExcess p.2).toNat - edgesFrom p.1.g.V.heap [] 0x40 else 0) =
+      if c = 0x40 then (tempExcess p.2).toNat - ownedEdgesFrom p.1.g.V.heap p.1.g.L [] 0x40 else 0) =
       heldOf [(0x40, N)] := funext fun c => by
-    rw [edgesFrom_nil, Nat.sub_zero]
+    rw [ownedEdgesFrom_nil, Nat.sub_zero]
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     by_cases h : c = 0x40
     · subst h; rcases hp with rfl | rfl | rfl <;> decide
@@ -128,8 +129,8 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
   have hD : p.1.g.D = [] ∧ p.1.g.V = fzView := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
-  show GlobalInv p.1.g.V _ ([] ++ List.replicate (edgesFrom p.1.g.V.heap [] 0x40) _) p.1.g.D
-  rw [he, edgesFrom_nil, hD.1, hD.2]
+  show GlobalInv p.1.g.V _ ([] ++ List.replicate (ownedEdgesFrom p.1.g.V.heap p.1.g.L [] 0x40) _) p.1.g.D
+  rw [he, ownedEdgesFrom_nil, hD.1, hD.2]
   exact call_inv
 
 /-! ## The regression: a legal mid-call commit out of the frozen band -/
@@ -290,15 +291,119 @@ theorem quiet_stored : BigTempQuiet 0x40 [(t₁, [true])] := by
     ⟨[], by simp [t₁, tempSkips]⟩⟩
 
 /-- The projection keeps the stored temporary: nothing is erased from
-the references, and its `skippedInc` stays. -/
-example : ∃ L₀ P, t₁.g.L.Perm (L₀ ++ tempSkips 0x40 [true]) ∧ edgesFrom t₁.g.V.heap P 0x40 = 1 ∧
-    (tempExcess [true]).toNat - edgesFrom t₁.g.V.heap P 0x40 = 0 := by
+the references, and the projected ledger is the window's, its
+`skippedInc` kept. -/
+example : ∃ L₀ P, t₁.g.L.Perm (L₀ ++ tempSkips 0x40 [true]) ∧
+    ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40 = 1 ∧
+    L₀ ++ List.replicate (ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40) (.skippedInc 0x40) = t₁.g.L ∧
+    (tempExcess [true]).toNat - ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40 = 0 := by
   obtain ⟨L₀, P, hL, -, -, -, hk, hk2, -⟩ :=
     quiet_stored.project (List.mem_singleton_self _) (by decide)
   have h1 : (tempExcess [true]).toNat = 1 := by decide
   have h0 : t₁.mine 0x40 = 0 := by decide
   simp only at hk hk2
   rw [h1] at hk hk2; rw [h0] at hk2
-  exact ⟨L₀, P, hL, by omega, by rw [h1]; omega⟩
+  have hk1 : ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40 = 1 := by omega
+  have hn : L₀ = [] := by
+    rcases L₀ with _ | ⟨x, l⟩
+    · rfl
+    · exfalso; have := hL.length_eq; simp [t₁, tempSkips] at this <;> omega
+  subst hn
+  exact ⟨[], P, hL, hk1, by rw [hk1]; rfl, by rw [h1, hk1]⟩
+
+/-! ### One temporary held and one stored -/
+
+theorem tempWord_two : TempWord [true, true] := fun k => by
+  rcases k with _ | _ | _ | k <;> simp [tempExcess, tempDepth] <;> decide
+
+/-- Two open temporaries: one moved into the pair, one the call's own
+reference. -/
+def t₂ : RunState :=
+  ⟨⟨pairView, fun _ => none, heldOf [(0x40, N + 1), (0x80, 1)], [.skippedInc 0x40, .skippedInc 0x40], []⟩,
+    heldOf [(0x40, 1), (0x80, 1)]⟩
+
+theorem t₂_inv : t₂.g.Inv :=
+  ⟨globalCount_of_check (l := pairList) (by decide), fun _ h => nomatch h⟩
+
+theorem pair_exclusive₂ : GlobalExclusive t₂.g.V.heap t₂.g.held t₂.mine t₂.g.L 0x80 := by
+  refine ⟨⟨pair, rfl, rfl⟩, by decide, by decide, by decide, fun x hx hxt => ?_, fun c oc hc => ?_⟩
+  · simp only [t₂, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl <;> simp [InFlight.target] at hxt
+  · rcases pairView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
+
+theorem quiet_two : BigTempQuiet 0x40 [(t₂, [true, true])] := by
+  intro p hp
+  simp only [List.mem_singleton] at hp; subst hp
+  exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_two,
+    ⟨[0x80], by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive₂,
+      by decide, by decide⟩,
+    ⟨[], by simp [t₂, tempSkips]⟩⟩
+
+/-- The projection erases the held one, from the threads' references,
+the call's and the ledger, and keeps the stored one's `skippedInc`. -/
+example : ∃ L₀ P, t₂.g.L.Perm (L₀ ++ tempSkips 0x40 [true, true]) ∧
+    L₀ ++ List.replicate (ownedEdgesFrom t₂.g.V.heap t₂.g.L P 0x40) (.skippedInc 0x40) =
+      [.skippedInc 0x40] ∧
+    (tempExcess [true, true]).toNat - ownedEdgesFrom t₂.g.V.heap t₂.g.L P 0x40 = 1 := by
+  obtain ⟨L₀, P, hL, -, hnd, hex, hk, hk2, -⟩ :=
+    quiet_two.project (List.mem_singleton_self _) (by decide)
+  have h2 : (tempExcess [true, true]).toNat = 2 := by decide
+  have h1 : t₂.mine 0x40 = 1 := by decide
+  simp only at hk hk2
+  rw [h2] at hk hk2; rw [h1] at hk2
+  have hn : L₀ = [] := by
+    rcases L₀ with _ | ⟨x, l⟩
+    · rfl
+    · exfalso; have := hL.length_eq; simp [t₂, tempSkips] at this <;> omega
+  subst hn
+  -- the pair is the only object the call can hold exclusively
+  have hP : ∀ q ∈ P, q = 0x80 := fun q hq => by
+    obtain ⟨⟨o, ho, h1⟩, -⟩ := hex q hq
+    rcases pairView_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, -⟩
+    · exact absurd h1 (by decide)
+    · rfl
+  have hk1 : ownedEdgesFrom t₂.g.V.heap t₂.g.L P 0x40 = 1 := by
+    rcases P with _ | ⟨q, P'⟩
+    · simp only [ownedEdgesFrom_nil] at hk2; omega
+    · have hq := hP q List.mem_cons_self; subst hq
+      have hP' : P' = [] := List.eq_nil_iff_forall_not_mem.mpr fun r hr =>
+        (List.nodup_cons.mp hnd).1 (hP r (List.mem_cons_of_mem _ hr) ▸ hr)
+      subst hP'; decide
+  exact ⟨[], P, hL, by rw [hk1]; rfl, by rw [h2, hk1]⟩
+
+/-! ### A stale slot is no stored temporary -/
+
+/-- The pair's slot to the argument is a `stale` edge (its ownership
+elsewhere): with the call holding no reference to the argument, the
+open temporary is neither held nor stored, and the window is rejected. -/
+def t₃ : RunState :=
+  ⟨⟨pairView, fun _ => none, heldOf [(0x40, N + 1), (0x80, 1)],
+    [.skippedInc 0x40, .stale 0x80 0x40], []⟩, heldOf [(0x80, 1)]⟩
+
+theorem t₃_inv : t₃.g.Inv :=
+  ⟨globalCount_of_check (l := pairList) (by decide), fun _ h => nomatch h⟩
+
+theorem ownedEdges_t₃ (P : List Nat) : ownedEdgesFrom t₃.g.V.heap t₃.g.L P 0x40 = 0 := by
+  induction P with
+  | nil => rfl
+  | cons b P ih =>
+    have hb0 : ((t₃.g.V.heap b).map fun o => o.2.refs.count 0x40).getD 0 -
+        t₃.g.L.count (.stale b 0x40) = 0 := by
+      cases hb : t₃.g.V.heap b with
+      | none => simp
+      | some o =>
+        rcases pairView_heap hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · simp [fz]; decide
+        · decide
+    unfold ownedEdgesFrom at ih ⊢
+    simp only [List.map_cons, List.sum_cons] at ih ⊢
+    omega
+
+example : ¬ BigTempQuiet 0x40 [(t₃, [true])] := fun hq => by
+  obtain ⟨-, -, -, ⟨P, -, -, -, h⟩, -⟩ := hq _ (List.mem_singleton_self _)
+  rw [ownedEdges_t₃] at h
+  have : (tempExcess [true]).toNat = 1 := by decide
+  have h0 : t₃.mine 0x40 = 0 := by decide
+  simp only at h; rw [this, h0] at h; omega
 
 end LeanObjectModelTests.BigTemp
