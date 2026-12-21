@@ -100,7 +100,10 @@ file, and to the definitions it lists, wait for the human
   or persistent) and the edges' (every physical edge read owning: a
   hypothesis, which `GlobalInv`, `Discipline` and a legal `LegalRun`
   all fail to give, derived when no `stale` source is reached by the
-  call, `CallAccessible.not_of_staleSource`), and the protected write
+  call, as for a source being deleted and not persistent or held
+  exclusively by another thread, `CallAccessible.not_of_staleSource`;
+  sufficient, not exact: an all-`stale` edge blocks owning reach along
+  its path, and its target may be reached another way), and the protected write
   set's corollary of `TRun.balanced`), and
   their test checkers (`HeadroomCheck`, `tests/LeanObjectModelTests/Mark.lean`;
   `markClosure`, `markStart` and `markSetCheck` in `Mark.lean`, whose

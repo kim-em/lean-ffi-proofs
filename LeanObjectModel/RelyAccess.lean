@@ -20,11 +20,14 @@ for the objects of the write set the discipline protects, the premise
 **Physical reads and owning reach.** `CallState.Reads` (`CallRules.lean`)
 follows every physical edge from the call's references and the declared
 globals; `CallAccessible` only owning edges (`OwnedReach`: an edge with
-fewer `stale` entries than slots). The two differ exactly on a path
-through an edge that is all `stale`: its ownership is elsewhere, so the
-object behind it is read but not owned
+fewer `stale` entries than slots). An edge that is all `stale` blocks
+owning reach along its path (its ownership is elsewhere), so an object
+read only through one is read but not owned
 (`tests/LeanObjectModelTests/RelyAccess.lean` has one, in a state of the
-global invariant and of the discipline). Physical reach is owning reach
+global invariant and of the discipline); its target may still be
+reached another way, for instance as a root the call holds, so the
+condition below is sufficient for the bridge, not a characterization of
+where reads and owning reach differ. Physical reach is owning reach
 when every physical edge from what it reaches is owning
 (`Reachable.ownedReach`); `CallState.Reads.callAccessible` is the
 bridge, for a call state over the run state's heap. It has two
@@ -172,8 +175,8 @@ theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hin
 
 /-- **The bridge from the sources of `stale` edges.** When no object the
 call reaches is the source of a `stale` entry (as when every source is
-one `CallAccessible.not_of_staleSource` excludes: being deleted, or
-another thread's exclusive object), every physical edge the call reads
+one `CallAccessible.not_of_staleSource` excludes: being deleted and
+not persistent, or another thread's exclusive object), every physical edge the call reads
 is owning, and the call rules' reads are `CallAccessible`, given the
 roots' premise `hroots` (each reference the call state holds, and each
 declared global, is the call's or its caller's, or persistent). The

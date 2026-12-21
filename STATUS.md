@@ -909,8 +909,12 @@ and its exit are on main.
     has no ledger; a legal one-`retain` run reads through an
     all-`stale` edge) all allow one. It follows when no `stale` entry's
     source is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
-    as for a source being deleted or held exclusively by another thread
-    (`CallAccessible.not_of_staleSource`). Runs with a pending task are excluded: its null
+    as for a source being deleted and not persistent, or held
+    exclusively by another thread (`CallAccessible.not_of_staleSource`;
+    a persistent source on the deletion list is still reached, as a
+    persistent root). The edge condition is sufficient, not exact: an
+    all-`stale` edge blocks owning reach along its path, and its target
+    may still be reached another way. Runs with a pending task are excluded: its null
     result is not represented under `GlobalInv`, and task completion
     and the scheduler's access to tasks are not steps. A call's run
     (`GRun`) keeps the discipline and the invariant, gives the held
@@ -1064,8 +1068,10 @@ and its exit are on main.
       `TRun.balanced_protected`); the condition of the bridge from the
       call rules' reads (no all-`stale` edge from what the call reads),
       which needs a discipline on where `stale` edges live (objects
-      another thread holds exclusively, being deleted or being freed,
-      from which it follows, `CallAccessible.not_of_staleSource`), in
+      another thread holds exclusively or being freed, or being deleted
+      and not persistent, from which it follows,
+      `CallAccessible.not_of_staleSource`; planned as a `Discipline`
+      clause with its preservation, PR 2b), in
       neither `GlobalInv`, `Discipline` nor the call rules' legality; the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
