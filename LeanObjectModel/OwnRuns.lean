@@ -82,7 +82,7 @@ theorem OwnStep.freshRun {Q : Nat → Prop} {hf : Nat → Nat}
     (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
     (hfb : s.g.V.FreshBlock E o.extent r) (hsc : ScratchOnly E s.g.V s.g.rd rd₁)
     (hw : WritesOnly rd₁ rd' r o.extent) (hobj : ObjAt A rd' r o) (hz : ZeroPadded rd' r o)
-    (hwf : o.WF) (hrc : o.1.rc = 1) (hah : AllocHeader o)
+    (hrc : o.1.rc = 1) (hah : AllocHeader o)
     (hrefs : ∀ q, o.2.refs.count q ≤ s.mine q) (hmh : ∀ q, s.mine q ≤ s.g.held q) :
     ∃ mt : Nat × Nat → Prop, (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
       GRun (OwnStep A Q hf) env (fun q => o.2.refs.count q) (single r) s
@@ -144,7 +144,7 @@ theorem OwnStep.freshRun {Q : Nat → Prop} {hf : Nat → Nat}
       ⟨⟨s.g.V.addObj r o, rd', fun q => s.g.held q + single r q - o.2.refs.count q, s.g.L, s.g.D,
         s.g.dels, s.g.raw, s.g.resv⟩, fun q => s.mine q + single r q - o.2.refs.count q, mt,
         s.hfTok⟩ :=
-    .alloc (.adopt List.mem_cons_self List.mem_cons_self hr0 hwf hrc
+    .alloc (.adopt List.mem_cons_self List.mem_cons_self hr0 hobj.2.1 hrc
         (fun q => Nat.le_trans (hrefs q) (hmh q)) (AllocView.publish_allocated _ _ _).symm rfl rfl
         rfl rfl rfl (List.erase_cons_head _ _).symm rfl hah)
       hrefs rfl
@@ -164,5 +164,257 @@ theorem OwnStep.freshRun {Q : Nat → Prop} {hf : Nat → Nat}
         simp [s₃, s₂, V₂, AllocView.addObj, LeanHeap.set, hx])
   exact (GRun.own st₁ (.own st₂ (.own st₃ (.own st₄ (.done _))))).cast (fun q => by simp)
     (fun q => by simp)
+
+/-! ## Increments, one `lean_inc` at a time -/
+
+theorem incIter_succ' (rc : Int) (m : Nat) : incIter rc (m + 1) = incIter (incRefN rc 1) m := by
+  induction m with
+  | zero => rfl
+  | succ m ih => show incRefN (incIter rc (m + 1)) 1 = incRefN (incIter (incRefN rc 1) m) 1; rw [ih]
+
+/-- A count no greater than 0 stays so across an increment. -/
+theorem incRefN_one_nonpos {rc : Int} (hr : RcRange rc) (h : rc ≤ 0) : incRefN rc 1 ≤ 0 := by
+  unfold incRefN
+  split
+  · next hn => simp [Layout.rcIncMax] at hn
+  · split
+    · omega
+    · split
+      · next hu =>
+        simp only [isUnstuckMt, Bool.and_eq_true, decide_eq_true_eq] at hu
+        simp only [RcRange, Layout.intMin, Layout.intMax] at hr
+        simp only [Layout.rcSticky, Layout.intMin] at hu
+        simp only [wrap32]; omega
+      · exact h
+
+theorem Obj.extent_withRc (o : Obj) (rc : Int) : Obj.extent ({ o.1 with rc }, o.2) = o.extent := by
+  obtain ⟨h, b⟩ := o; cases b <;> rfl
+
+theorem iteT {α : Sort _} {c : Prop} [Decidable c] {a b : α} (h : c) : (if c then a else b) = a := by
+  simp [h]
+
+theorem iteF {α : Sort _} {c : Prop} [Decidable c] {a b : α} (h : ¬ c) : (if c then a else b) = b := by
+  simp [h]
+
+/-- A count update keeps a count word apart. -/
+theorem AllocView.CountApart.setRc {V : AllocView} {c a : Nat} {rc : Int} (h : V.CountApart c) :
+    ({ V with heap := V.heap.setRc a rc } : AllocView).CountApart c := by
+  refine ⟨fun d od hd hne => ?_, h.2.1, h.2.2⟩
+  simp only [LeanHeap.setRc] at hd
+  split at hd
+  · rename_i e; subst e
+    cases hV : V.heap d with
+    | none => rw [hV] at hd; cases hd
+    | some o => rw [hV] at hd; cases hd; rw [Obj.extent_withRc]; exact h.1 d o hV hne
+  · exact h.1 d od hd hne
+
+/-- What the call reaches it still reaches after a step that keeps every
+object's references and persistence, adds no `stale` entry, and takes
+none of the call's references. -/
+theorem CallAccessible.keep {hf : Nat → Nat} {s s₁ : RunState}
+    (hH : ∀ y o, s.g.V.heap y = some o → ∃ o', s₁.g.V.heap y = some o' ∧ o'.2.refs = o.2.refs ∧
+      (o.1.rc = 0 → o'.1.rc = 0))
+    (hL : ∀ y x, s₁.g.L.count (.stale y x) ≤ s.g.L.count (.stale y x))
+    (hm : ∀ q, s.mine q ≤ s₁.mine q) (hD : s₁.g.D = s.g.D) {x : Nat} (h : CallAccessible hf s x) :
+    CallAccessible hf s₁ x := by
+  induction h with
+  | root hr =>
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, hrD⟩
+    · exact .root (.inl (by have := hm ‹_›; omega))
+    · obtain ⟨o', ho', -, h0'⟩ := hH _ _ ho
+      exact .root (.inr ⟨⟨o', ho', h0' h0⟩, by rw [hD]; exact hrD⟩)
+  | edge _ ho hlt hP ih =>
+    obtain ⟨o', ho', he, -⟩ := hH _ _ ho
+    exact .edge ih ho' (by rw [he]; exact Nat.lt_of_le_of_lt (hL _ _) hlt) hP
+
+/-- **`lean_inc` of each of `ws` as the call's own steps**, one
+`lean_inc_ref` (`Prim.incRefN` of 1) per element in turn, as the
+runtime increments a closure's fixed arguments: from a state of the
+global invariant, each element off the deletion list, its count word
+readable (`CountWordAt`) and apart from everything else
+(`AllocView.CountApart`), reached by the call (`CallAccessible`), and not
+a single-threaded object of `Q`. The run ends at `IncEach`'s view and
+bytes (`incIter`, the counts after one increment per occurrence), the
+call holding one more reference per occurrence. -/
+theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} :
+    ∀ (ws : List Nat) (s : RunState) {V' : AllocView} {rd' : ByteReader},
+      IncEach ws s.g.V s.g.rd V' rd' → s.g.Inv →
+      (∀ w ∈ ws, w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
+        CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) →
+      ∃ L', GRun (OwnStep A Q hf) env (fun _ => 0) (fun q => ws.count q) s
+        ⟨⟨V', rd', fun q => s.g.held q + ws.count q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+          fun q => s.mine q + ws.count q, s.mineTok, s.hfTok⟩
+  | [], s, V', rd', h, _, _ => by
+    obtain ⟨hV, hb, -⟩ := h
+    have hV' : V' = s.g.V := by
+      rw [hV]
+      have : (fun c => (s.g.V.heap c).map fun o =>
+          (({ o.1 with rc := incIter o.1.rc (([] : List Nat).count c) } : ObjHdr), o.2)) = s.g.V.heap :=
+        funext fun c => by cases s.g.V.heap c <;> rfl
+      rw [this]
+    have hrd : rd' = s.g.rd := funext fun x => hb x fun c o _ hne => absurd rfl hne
+    subst hV' hrd
+    exact ⟨s.g.L, (GRun.done s).cast (fun _ => rfl) (fun _ => by simp)⟩
+  | w :: ws, s, V', rd', h, hinv, hws => by
+    obtain ⟨hwD, hcw, hca, hacc, hQ⟩ := hws w List.mem_cons_self
+    obtain ⟨o, ho, hok, hrr, hbytes, hhdr, -⟩ := hcw
+    let rc₁ := incRefN o.1.rc 1
+    let V₁ : AllocView := { s.g.V with heap := s.g.V.heap.setRc w rc₁ }
+    let rd₁ := writeBytes s.g.rd w (rcBytes rc₁)
+    have hwo : WritesOnly s.g.rd rd₁ w 4 := by
+      have := writeBytes_writesOnly s.g.rd w (rcBytes rc₁); rwa [rcBytes_length] at this
+    have hinc : IncRefN w 1 s.g.V s.g.rd (.ok (V₁, rd₁)) :=
+      ⟨o, ho, rfl, hwo, writeBytes_bytesAt _ _ _⟩
+    obtain ⟨o', ho', hG⟩ := hinv.incRefN hwD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hrr) hinc
+    rw [ho] at ho'; cases ho'
+    have hV₁ : ∀ c, V₁.heap c = if c = w then some ({ o.1 with rc := rc₁ }, o.2) else s.g.V.heap c :=
+      fun c => by
+        by_cases e : c = w
+        · subst e; simp [V₁, LeanHeap.setRc, ho]
+        · simp [V₁, LeanHeap.setRc, e]
+    let s₁ : RunState := ⟨⟨V₁, rd₁, fun q => s.g.held q + (if q = w then 1 else 0),
+      s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
+      s.g.resv⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
+    have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
+    have hst₁ : OwnStep A Q hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
+      OwnPrimStep.ownStep ⟨⟨.incRefN hwD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
+          (fun _ _ _ => hca) (by decide) hinc, rfl, rfl, hinv₁, rfl, rfl, rfl⟩,
+        fun x ox hq hx hpos => by
+          by_cases e : x = w
+          · subst e; rw [ho] at hx; cases hx; exact absurd (hQ hq o ho) (by omega)
+          · show V₁.heap x = _; rw [hV₁]; simp [e],
+        fun _ => Nat.zero_le _, rfl,
+        fun _ x hx => by
+          by_cases e : x = w
+          · subst e; exact hacc
+          · simp [e] at hx,
+        rfl, rfl⟩
+    -- the word of `w` is apart from every other object with a count word
+    have hfar : ∀ c oc, s.g.V.heap c = some oc → c ≠ w → 4 ≤ oc.extent → ∀ x, w ≤ x → x < w + 4 →
+        x < c ∨ c + 4 ≤ x := fun c oc hc hne h4 x h1 h2 => by
+      rcases hca.1 c oc hc hne with e | e <;> omega
+    have hrd₁ : ∀ x, rd₁ x = if w ≤ x ∧ x < w + 4 then (rcBytes rc₁)[x - w]? else s.g.rd x := fun x => by
+      simp only [rd₁, writeBytes, rcBytes_length]
+    have hext : ∀ c ∈ w :: ws, ∀ oc, s.g.V.heap c = some oc → 4 ≤ oc.extent := fun c hc oc h => by
+      obtain ⟨-, ⟨oc', hoc', -, -, -, hh, -⟩, -⟩ := hws c hc
+      rw [h] at hoc'; cases hoc'; simp [Layout.hdrSize] at hh; omega
+    obtain ⟨hVe, hout, hin⟩ := h
+    have hdisj : ∀ x, w ≤ x → x < w + 4 → ∀ c oc, s.g.V.heap c = some oc → c ≠ w →
+        incIter oc.1.rc ((w :: ws).count c) ≠ oc.1.rc → x < c ∨ c + 4 ≤ x :=
+      fun x h1 h2 c oc hc e hne => by
+        have hmem : c ∈ w :: ws := by
+          refine Classical.byContradiction fun hm => ?_
+          rw [List.count_eq_zero.mpr hm] at hne; exact hne rfl
+        exact hfar c oc hc e (hext c hmem oc hc) x h1 h2
+    have hIE : IncEach ws V₁ rd₁ V' rd' := by
+      refine ⟨?_, fun x hx => ?_, fun c oc hc hne => ?_⟩
+      · rw [hVe]
+        simp only [V₁]
+        congr 1
+        funext c
+        by_cases e : c = w
+        · subst e; simp [LeanHeap.setRc, ho, incIter_succ', rc₁]
+        · simp [LeanHeap.setRc, e, Ne.symm e]
+      · by_cases hxw : w ≤ x ∧ x < w + 4
+        · have hw₁ : incIter rc₁ (ws.count w) = rc₁ := by
+            refine Classical.byContradiction fun hne => ?_
+            rcases hx w ({ o.1 with rc := rc₁ }, o.2) (by rw [hV₁]; simp) hne with e | e <;> omega
+          have hfin : incIter o.1.rc ((w :: ws).count w) = rc₁ := by
+            rw [List.count_cons_self, incIter_succ']; exact hw₁
+          rw [hrd₁, iteT hxw]
+          by_cases hch : rc₁ = o.1.rc
+          · have : rd' x = s.g.rd x := hout x fun c oc hc hne => by
+              by_cases e : c = w
+              · subst e; rw [ho] at hc; cases hc; exact absurd (hfin.trans hch) hne
+              · exact hdisj x hxw.1 hxw.2 c oc hc e hne
+            rw [this]
+            have hb := hbytes (x - w) (by rw [rcBytes_length]; omega)
+            rw [show w + (x - w) = x by omega] at hb
+            rw [hb, hch, List.getElem?_eq_getElem]
+          · have hb := hin w o ho (by rw [hfin]; exact hch)
+            rw [hfin] at hb
+            have := hb (x - w) (by rw [rcBytes_length]; omega)
+            rw [show w + (x - w) = x by omega] at this
+            rw [this, List.getElem?_eq_getElem]
+        · rw [hrd₁, iteF hxw]
+          exact hout x fun c oc hc hne => by
+            by_cases e : c = w
+            · subst e; omega
+            · exact hx c oc (by rw [hV₁, iteF e]; exact hc)
+                (by simpa [List.count_cons, Ne.symm e] using hne)
+      · by_cases e : c = w
+        · subst e
+          rw [hV₁, iteT rfl] at hc; cases hc
+          have hfin : incIter o.1.rc ((c :: ws).count c) = incIter rc₁ (ws.count c) := by
+            rw [List.count_cons_self, incIter_succ']
+          by_cases hch : incIter rc₁ (ws.count c) = o.1.rc
+          · rw [hch]
+            intro i hi
+            rw [hout (c + i) fun c' oc hc' hne' => by
+              by_cases e' : c' = c
+              · subst e'; rw [ho] at hc'; cases hc'; exact absurd (hfin.trans hch) hne'
+              · exact hdisj (c + i) (by omega) (by rw [rcBytes_length] at hi; omega) c' oc hc' e' hne']
+            exact hbytes i hi
+          · have := hin c o ho (by rw [hfin]; exact hch); rwa [hfin] at this
+        · rw [hV₁, iteF e] at hc
+          have := hin c oc hc (by simpa [List.count_cons, Ne.symm e] using hne)
+          simpa [List.count_cons, Ne.symm e] using this
+    have hws₁ : ∀ w' ∈ ws, w' ∉ s₁.g.D ∧ CountWordAt A s₁.g.V s₁.g.rd w' ∧ s₁.g.V.CountApart w' ∧
+        CallAccessible hf s₁ w' ∧ (Q w' → ∀ o, s₁.g.V.heap w' = some o → o.1.rc ≤ 0) := by
+      intro w' hm
+      obtain ⟨hD', ⟨o₂, ho₂, hok₂, hrr₂, hb₂, hh₂, hcap₂⟩, hca₂, hacc₂, hQ₂⟩ :=
+        hws w' (List.mem_cons_of_mem _ hm)
+      refine ⟨hD', ?_, hca₂.setRc, hacc₂.keep (s₁ := s₁) (fun y oy hy => ?_) (fun y x => ?_)
+        (fun q => Nat.le_add_right (s.mine q) _) rfl, fun hq o₃ ho₃ => ?_⟩
+      · by_cases e : w' = w
+        · subst e; rw [ho] at ho₂; cases ho₂
+          refine ⟨({ o.1 with rc := rc₁ }, o.2), ?_, hok, incRefN_one_range hrr,
+            writeBytes_bytesAt s.g.rd w' (rcBytes rc₁), by rw [Obj.extent_withRc]; exact hhdr,
+            fun _ => hca.setRc⟩
+          show V₁.heap w' = _
+          rw [hV₁, iteT rfl]
+        · refine ⟨o₂, by show V₁.heap w' = _; rw [hV₁, iteF e]; exact ho₂, hok₂, hrr₂,
+            fun i hi => ?_, hh₂, fun h => (hcap₂ h).setRc⟩
+          rw [rcBytes_length] at hi
+          show rd₁ (w' + i) = _
+          rw [hrd₁, iteF (by
+            have := hca.1 w' o₂ ho₂ e
+            simp only [Layout.hdrSize] at hh₂; omega)]
+          exact hb₂ i (by rw [rcBytes_length]; exact hi)
+      · by_cases e : y = w
+        · subst e; rw [ho] at hy; cases hy
+          refine ⟨({ o.1 with rc := rc₁ }, o.2), ?_, rfl, fun h0 => ?_⟩
+          · show V₁.heap y = _; rw [hV₁, iteT rfl]
+          · show incRefN o.1.rc 1 = 0; rw [h0, incRefN_zero]
+        · exact ⟨oy, by show V₁.heap y = _; rw [hV₁, iteF e]; exact hy, rfl, id⟩
+      · simp [s₁, List.count_append, List.count_replicate]
+      · by_cases e : w' = w
+        · subst e
+          have : V₁.heap w' = _ := hV₁ w'
+          rw [iteT rfl] at this
+          rw [show s₁.g.V.heap w' = V₁.heap w' from rfl, this] at ho₃; cases ho₃
+          exact incRefN_one_nonpos hrr (hQ hq o ho)
+        · exact hQ₂ hq o₃ (by
+            have : V₁.heap w' = _ := hV₁ w'
+            rw [iteF e] at this
+            rw [← this]; exact ho₃)
+    obtain ⟨L', hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) ws s₁ hIE hinv₁ hws₁
+    refine ⟨L', ?_⟩
+    have e : (⟨⟨V', rd', fun q => s₁.g.held q + ws.count q, L', s₁.g.D, s₁.g.dels, s₁.g.raw,
+        s₁.g.resv⟩, fun q => s₁.mine q + ws.count q, s₁.mineTok, s₁.hfTok⟩ : RunState) =
+        ⟨⟨V', rd', fun q => s.g.held q + (w :: ws).count q, L', s.g.D, s.g.dels, s.g.raw,
+          s.g.resv⟩, fun q => s.mine q + (w :: ws).count q, s.mineTok, s.hfTok⟩ := by
+      have hc : ∀ q, (if q = w then 1 else 0) + ws.count q = (w :: ws).count q := fun q => by
+        by_cases e : q = w
+        · subst e; simp; omega
+        · simp [e, Ne.symm e]
+      simp only [s₁, RunState.mk.injEq, GState.mk.injEq, true_and, and_true]
+      exact ⟨funext fun q => by rw [← hc q]; omega, funext fun q => by rw [← hc q]; omega⟩
+    rw [← e]
+    exact (GRun.own hst₁ hrun).cast (fun _ => rfl) (fun q => by
+      by_cases e : q = w
+      · subst e; simp; omega
+      · simp [e, Ne.symm e])
 
 end LeanObjectModel
