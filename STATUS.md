@@ -890,7 +890,33 @@ and its exit are on main.
     fresh storage, freeing nothing, keeping surviving counts, the
     allocation records and the ledger, trusted to keep the invariant).
     The call's own steps change or acquire only what it reaches
-    (`CallAccessible`). Runs with a pending task are excluded: its null
+    (`CallAccessible`), derived for every primitive from the
+    references it consumes (`Prim.reach`, `Prim.callAccessible`: a
+    drop's freed objects and decremented children through the freed
+    objects' owning edges, a free's produced references its object's
+    owning edges, a copy's fresh result, the array copy's increments
+    through its source's edges, owning by its domain); only an
+    increment needs a premise, that the call reaches its operand
+    (`OwnPrimStep`, `GRun.callPrim`; `GRun.dropCall` and
+    `GRun.copySarrayCall` have no access premise). The call rules'
+    physical reads (`CallState.Reads`) are `CallAccessible`, for a call
+    state over the run state's own heap (`cs.view.heap = s.g.V.heap`,
+    not across snapshots), under two premises
+    (`CallState.Reads.callAccessible`, `RelyAccess.lean`): the
+    call state's references and its declared globals are the call's
+    or its caller's, or persistent (`hroots`: a global another thread
+    holds at a tracked count is read and not reached); and every
+    physical edge from what the call reads is owning, a hypothesis:
+    `GlobalInv`, the discipline and the call's legality (a call state
+    has no ledger; a legal one-`retain` run reads through an
+    all-`stale` edge) all allow one. It follows when no `stale` entry's
+    source is `CallAccessible` (`CallState.Reads.callAccessible_of_staleSources`),
+    as for a source being deleted and not persistent, or held
+    exclusively by another thread (`CallAccessible.not_of_staleSource`;
+    a persistent source on the deletion list is still reached, as a
+    persistent root). The edge condition is sufficient, not exact: an
+    all-`stale` edge blocks owning reach along its path, and its target
+    may still be reached another way. Runs with a pending task are excluded: its null
     result is not represented under `GlobalInv`, and task completion
     and the scheduler's access to tasks are not steps. A call's run
     (`GRun`) keeps the discipline and the invariant, gives the held
@@ -923,7 +949,14 @@ and its exit are on main.
     (`ARun.unique`; its heaps' `CallRun`, `ARun.callRun`), balanced on
     a duplicate-free `W` end to end when the own steps write within `W`
     and the other threads' steps keep the bodies and the `stale`
-    entries at `W` (`TRun.balanced`, `TRun.balanced_rely`).
+    entries at `W` (`TRun.balanced`, `TRun.balanced_rely`); from the
+    discipline at entry, with the other threads' steps `OtherStep`s,
+    that premise is derived at each address of `W` that at the step is
+    protected (`Q`) or allocated and beyond the other threads' reach
+    (an object the call holds exclusively, a fresh result of the
+    call's, which stays unreached until the call frees it), and asked
+    only at the others (`TRun.balanced_protected`; with `W` within `Q`
+    not at all, `TRun.balanced_protected_of_sub`).
     Non-vacuity: a drop freeing a constructor with a child, a shared
     array copy with a repeated element, a free with a `stale` edge to a leaf
     at a tracked count that the physical-only `CallBalanced` cannot
@@ -935,7 +968,15 @@ and its exit are on main.
     state and trace; the same trace from two initial states with
     different changes; and a write set with a duplicate, on which the
     run's change is not balanced
-    (`tests/LeanObjectModelTests/RelyAccounting.lean`).
+    (`tests/LeanObjectModelTests/RelyAccounting.lean`); the call's drop
+    of a constructor and its shared array copy with no access premise,
+    an increment whose operand the call reaches only through an owning
+    edge, a stale-only path read by the call rules and not
+    `CallAccessible` in a state of the invariant and the discipline,
+    through which a legal run (`LegalRun`, a `retain`) reads, a
+    global another thread holds read and not reached,
+    and the protected corollary on a run with another thread's step,
+    nothing asked of it (`tests/LeanObjectModelTests/RelyAccess.lean`).
   - The closure and big-number contracts listed below, which run no
     code, as whole steps over the global invariant (`LeanObjectModel/ClosureGlobal.lean`,
     `BigNumGlobal.lean`, theorems only, no new definition), each with
@@ -1020,8 +1061,20 @@ and its exit are on main.
       `DropLedgerOK`, `StaleOnly`), which is a hypothesis at each own
       step; for the accounting on what the call writes
       (`RelyAccounting.lean`), the end-to-end premise on the other
-      threads (the bodies and the `stale` entries at `W` kept) derived
-      from `OtherStep` rather than assumed; the closure and big-number contracts as
+      threads (the bodies and the `stale` entries at `W` kept) at the
+      addresses of `W` outside `Q` that are absent or that other
+      threads reach at the step: one the call will allocate, before it
+      does, and one it has freed, after (other threads may allocate
+      there), and an object other threads reach (on `Q` and on
+      allocated objects they do not reach it is derived,
+      `TRun.balanced_protected`); the condition of the bridge from the
+      call rules' reads (no all-`stale` edge from what the call reads),
+      which needs a discipline on where `stale` edges live (objects
+      another thread holds exclusively or being freed, or being deleted
+      and not persistent, from which it follows,
+      `CallAccessible.not_of_staleSource`; planned as a `Discipline`
+      clause with its preservation, PR 2b), in
+      neither `GlobalInv`, `Discipline` nor the call rules' legality; the closure and big-number contracts as
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)

@@ -142,6 +142,22 @@ not claimed to be what the reading thread sees. `GRun.once`,
 single-primitive call, with other threads' steps before and after its
 primitive.
 
+**What the call's primitives reach.** `OwnStep`'s access clause is
+derived for every primitive (`Prim.reach`, `Prim.callAccessible`),
+proved in the state the step starts from, after any interference: what
+a primitive changes, and what it produces references to, was absent or
+is reached through owning edges from what it consumes (a drop's freed
+objects and the children it decrements, through the freed objects'
+edges, owning by `DropLedgerOK`; a free's produced references, its
+object's owning edges; a copy's fresh result; the array copy's
+increments, through its source's edges, owning since its domain has no
+ledger entry from the source, `CopyArrayPreGlobal`). Only
+`lean_inc_ref_n`, which consumes nothing, needs a premise: that the
+call reaches its operand. `OwnPrimStep` is an own step with that
+premise alone (`OwnPrimStep.ownStep`, `GRun.callPrim`); `GRun.dropCall`
+and `GRun.copySarrayCall` have no access premise, `GRun.primCall` only
+the increment's.
+
 A call that changes a single-threaded object of `Q`, such as an
 increment or an in-place update of one, has no `OwnStep` for it; for
 those the sequential call rules (`CallRules.lean`) apply, with no other
@@ -2198,21 +2214,422 @@ theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {
   unfold RelyCount at hc'; simp only [hmt, ite_true] at hc'
   exact ⟨hc'.1, by omega, hc'.2 hle⟩
 
+/-! ## What a primitive touches: owning reach from its operands
+
+Each primitive changes, and produces references to, only what is absent
+before it or reached through owning edges from its operands: what it
+consumes, and, for the one primitive that consumes nothing
+(`lean_inc_ref_n`), what it produces (`Prim.reach`). A drop reaches the
+objects its deletion frees and the children it decrements through the
+freed objects' edges, which are owning (`DropLedgerOK`: no entry
+discounts an edge of an object the drop can exhaust); a free produces
+its object's owning edges; a copy's result is fresh, and the array
+copy's increments are of its source's edges, which are owning (its
+domain, `CopyArrayPreGlobal`, has no entry from the source). -/
+
+section Reach
+
+/-- Owning reach from roots each reached from other roots is reach from
+those. -/
+theorem OwnedReach.trans_roots {H : LeanHeap} {L : List InFlight} {P roots roots' : Nat → Prop}
+    (hr : ∀ r, roots r → OwnedReach H L P roots' r) {x : Nat} (h : OwnedReach H L P roots x) :
+    OwnedReach H L P roots' x := by
+  induction h with
+  | root h => exact hr _ h
+  | edge _ ho hlt hP ih => exact .edge ih ho hlt hP
+
+/-- Owning reach depends only on the objects' references (and the
+ledger), not on their counts. -/
+theorem OwnedReach.of_refs {H H' : LeanHeap} {L : List InFlight} {P roots : Nat → Prop}
+    (hH : ∀ y o, H y = some o → ∃ o', H' y = some o' ∧ o'.2.refs = o.2.refs) {x : Nat}
+    (h : OwnedReach H L P roots x) : OwnedReach H' L P roots x := by
+  induction h with
+  | root h => exact .root h
+  | edge _ ho hlt hP ih =>
+    obtain ⟨o', ho', he⟩ := hH _ _ ho
+    exact .edge ih ho' (by rw [he]; exact hlt) hP
+
+/-- What the drop of `a` can exhaust is reached from `a` through owning
+edges: the edges of objects it can exhaust are not `stale`
+(`DropLedgerOK`). -/
+theorem DropExhausts.ownedReach {H : LeanHeap} {L : List InFlight} {a c : Nat}
+    (hL : DropLedgerOK L H a) (h : DropExhausts H a c) :
+    OwnedReach H L (fun _ => True) (· = a) c := by
+  induction h with
+  | @mk c o n R _ hn _ hR hle ih =>
+    by_cases e : c = a
+    · exact .root e
+    · simp only [e, ite_false, Nat.add_zero] at hle
+      have hpos : 0 < n := by rcases rcKind_logical_iff.mp hn with h | h <;> omega
+      obtain ⟨b, hb, ob, hob, hr⟩ := edgesFrom_pos (show 0 < edgesFrom H R c by omega)
+      have h0 : L.count (.stale b c) = 0 :=
+        List.count_eq_zero_of_not_mem fun hm => (hL _ hm b (hR b hb)).2 rfl
+      exact .edge (ih b hb) hob (by rw [h0]; exact List.count_pos_iff.mpr hr) trivial
+
+/-- What the drop of `a` touches is reached from `a` through owning
+edges. -/
+theorem DropTouches.ownedReach {H : LeanHeap} {L : List InFlight} {a c : Nat}
+    (hL : DropLedgerOK L H a) (h : DropTouches H a c) :
+    OwnedReach H L (fun _ => True) (· = a) c := by
+  rcases h with e | ⟨b, ob, hb, hob, hm⟩
+  · exact .root e
+  · have h0 : L.count (.stale b c) = 0 :=
+      List.count_eq_zero_of_not_mem fun hx => (hL _ hx b hb).2 rfl
+    exact .edge (hb.ownedReach hL) hob (by rw [h0]; exact List.count_pos_iff.mpr hm) trivial
+
+/-- A drop changes only what it touches: the root's count, the objects
+its deletion frees, and the survivors one of them refers to. -/
+theorem DropBy.touches {f : Int → Option Int} {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : DropBy f a V rd (.ok (V', rd'))) {x : Nat} (hx : V'.heap x ≠ V.heap x) :
+    DropTouches V.heap a x := by
+  obtain ⟨o, ho, hm⟩ := h
+  split at hm
+  · next rc' _ =>
+    split at hm
+    · obtain ⟨rfl, -⟩ := hm; exact absurd rfl hx
+    · obtain ⟨o₀, -, rfl, -, -⟩ := hm
+      by_cases e : x = a
+      · exact .inl e
+      · exact absurd (by simp [LeanHeap.setRc, e]) hx
+  · obtain ⟨F, H', hD, rfl, -⟩ := hm
+    change H' x ≠ V.heap x at hx
+    by_cases hxF : x ∈ F
+    · exact (hD.dropExhausts hxF).touches
+    cases ex : V.heap x with
+    | none => rw [ex, hD.absent x ex] at hx; exact absurd rfl hx
+    | some ox =>
+      obtain ⟨rc', hk, h'⟩ := hD.survivors x ox ex hxF
+      rcases Nat.eq_zero_or_pos (edgesFrom V.heap F x) with h0 | h0
+      · rw [h0] at hk; cases hk
+        rw [h', ex] at hx; exact absurd rfl hx
+      · obtain ⟨b, hb, ob, hob, hr⟩ := edgesFrom_pos h0
+        exact .inr ⟨b, ob, hD.dropExhausts hb, hob, hr⟩
+
+/-- `lean_inc_ref_n` by zero leaves a count in range. -/
+theorem incRefN_zero_right {rc : Int} (hr : RcRange rc) : incRefN rc 0 = rc := by
+  obtain ⟨h1, h2⟩ := hr
+  simp only [Layout.intMin, Layout.intMax] at h1 h2
+  unfold incRefN
+  have hw : wrap32 rc = rc := by
+    unfold wrap32
+    rw [Int.emod_eq_of_lt (by omega) (by omega)]; omega
+  simp only [show ¬ (0 : Nat) > Layout.rcIncMax by simp [Layout.rcIncMax], ite_false,
+    Int.natCast_zero, Int.add_zero, Int.sub_zero, hw]
+  split <;> (try split) <;> rfl
+
+/-- A fresh object at count 1 then the drop of `a` (the scalar-array and
+string copies): what changes is the fresh object, or touched by the
+drop, which is reached from `a` through owning edges. -/
+theorem DropPreGlobal.freshDrop_reach {held own : Nat → Nat} {L : List InFlight} {D : List Nat}
+    {a r : Nat} {o : Obj} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
+    (hp : DropPreGlobal A held own L D a V rd) (hrn : V.heap r = none) (hrc : o.1.rc = 1)
+    (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) {x : Nat} (hx : V'.heap x ≠ V.heap x) :
+    x = r ∨ OwnedReach V.heap L (fun _ => True) (· = a) x := by
+  by_cases exr : x = r
+  · exact .inl exr
+  have har : a ≠ r := fun e => by
+    obtain ⟨-, oa, hoa⟩ := hp.live; rw [e, hrn] at hoa; cases hoa
+  have hex := hp.2.2.2.2.1.avoids hrn
+  have hx' : V'.heap x ≠ (V.addObj r o).heap x := by
+    simpa [AllocView.addObj, LeanHeap.set, exr] using hx
+  have ht := dropTouches_set_fresh hrc har hex (hd.touches hx')
+  exact .inr (ht.ownedReach hp.2.2.2.1)
+
+/-- `lean_copy_sarray_nonlinear` in its domain: its result is fresh, and
+what changes is the result or reached from the source through owning
+edges. -/
+theorem CopySarrayPreGlobal.reach {held own : Nat → Nat} {L : List InFlight} {D : List Nat}
+    {a cap r : Nat} {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    (hp : CopySarrayPreGlobal A held own L D a cap V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hc : CopySarray E a cap V rd (.ok (r, V', rd'))) :
+    V.heap r = none ∧ ∀ x, V'.heap x ≠ V.heap x →
+      x = r ∨ OwnedReach V.heap L (fun _ => True) (· = a) x := by
+  obtain ⟨hdr, cap0, data, -, hf, rd₁, -, -, hd⟩ := hc
+  have hrn := hf.heap_none hext
+  exact ⟨hrn, fun _ hx => hp.2.freshDrop_reach hrn rfl hd hx⟩
+
+/-- `lean_copy_string_nonlinear`, likewise. -/
+theorem CopyStringPreGlobal.reach {held own : Nat → Nat} {L : List InFlight} {D : List Nat}
+    {a cap r : Nat} {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    (hp : CopyStringPreGlobal A held own L D a cap V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hc : CopyString E a cap V rd (.ok (r, V', rd'))) :
+    V.heap r = none ∧ ∀ x, V'.heap x ≠ V.heap x →
+      x = r ∨ OwnedReach V.heap L (fun _ => True) (· = a) x := by
+  obtain ⟨hdr, cap0, len, data, -, hf, rd₁, -, -, hd⟩ := hc
+  have hrn := hf.heap_none hext
+  exact ⟨hrn, fun _ hx => hp.2.freshDrop_reach hrn rfl hd hx⟩
+
+/-- `lean_copy_expand_array_nonlinear` in its domain: its result is
+fresh, and what changes is the result, the source, an element
+(incremented through the source's edges, which are owning: the domain
+has no entry from the source), or what the final drop touches. -/
+theorem CopyArrayPreGlobal.reach {held own : Nat → Nat} {L : List InFlight} {D : List Nat}
+    {a r : Nat} {expand : Bool} {E : RuntimeEnv A} {V V' : AllocView} {rd rd' : ByteReader}
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (hc : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    V.heap r = none ∧ ∀ x, V'.heap x ≠ V.heap x →
+      x = r ∨ OwnedReach V.heap L (fun _ => True) (· = a) x := by
+  have h' := h
+  obtain ⟨-, -, -, hdr, cap, elems, ha₀, -, -, hns, -, hsh⟩ := h
+  obtain ⟨hdr', cap', elems', ha, hf, rd₁, hw, -, hrest⟩ := hc
+  rw [ha₀] at ha; cases ha
+  generalize hodef : copyArrayObj hdr (expandCap cap expand) elems = o at hf hw hrest
+  have hrefs : o.2.refs = (ObjBody.array cap elems).refs := by subst hodef; rfl
+  have hrc : o.1.rc = 1 := by subst hodef; rfl
+  have hrn : V.heap r = none := hf.heap_none hext
+  refine ⟨hrn, fun x hx => ?_⟩
+  by_cases exr : x = r
+  · exact .inl exr
+  refine .inr ?_
+  have har : a ≠ r := fun e => by rw [e, hrn] at ha₀; cases ha₀
+  split at hrest
+  · obtain ⟨rfl, -⟩ := hrest
+    by_cases exa : x = a
+    · exact .root exa
+    · exact absurd (by simp [AllocView.freeObj, AllocView.addObj, LeanHeap.erase, LeanHeap.set,
+        exa, exr]) hx
+  · next hone =>
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
+    rw [← hrefs] at hinc
+    obtain ⟨hex, hnr⟩ := h'.shared_fresh ha₀ hone hrn
+    have hLok := (hsh hone).2.2.2.2.1
+    obtain ⟨-, -, hH₂, -⟩ := CopyArrayPreGlobal.afterInc h' hext hrange ha₀ hone hf hw hrefs hrc hinc
+    rw [hrefs] at hH₂
+    have hH₂' : V₂.heap = (V.heap.incEach (ObjBody.array cap elems).refs).set r o := by
+      rw [hH₂]; funext d
+      by_cases hdr : d = r
+      · subst hdr
+        simp [LeanHeap.incEach, LeanHeap.set, List.count_eq_zero_of_not_mem hnr, incIter]
+      · simp [LeanHeap.incEach, LeanHeap.set, hdr]
+    have hV₂x : V₂.heap x = V.heap.incEach (ObjBody.array cap elems).refs x := by
+      rw [hH₂']; simp [LeanHeap.set, exr]
+    by_cases hi : V.heap.incEach (ObjBody.array cap elems).refs x = V.heap x
+    · -- the final drop changed it
+      have hx' : V'.heap x ≠ V₂.heap x := by rw [hV₂x, hi]; exact hx
+      have ht := hdec.touches hx'
+      rw [hH₂'] at ht
+      have ht' := dropTouches_set_fresh hrc har hex ht
+      exact (ht'.ownedReach hLok).of_refs fun y oy hy => by
+        obtain ⟨o₀, ho₀, rfl⟩ := LeanHeap.incEach_some hy
+        exact ⟨o₀, ho₀, rfl⟩
+    · -- an increment of an element, through the source's edge
+      have hpos : 0 < (ObjBody.array cap elems).refs.count x := by
+        rcases Nat.eq_zero_or_pos ((ObjBody.array cap elems).refs.count x) with h0 | h0
+        · exact absurd (by simp only [LeanHeap.incEach, h0, incIter]; cases V.heap x <;> rfl) hi
+        · exact h0
+      have h0 : L.count (.stale a x) = 0 :=
+        List.count_eq_zero_of_not_mem fun hm => hns _ hm rfl
+      exact .edge (.root rfl) ha₀ (by rw [h0]; exact hpos) trivial
+
+/-- A copy's facts at its step: a fresh result `r`, the changes the
+result or reached from the source, as `Prim.reach` needs them. -/
+theorem Prim.reach_copy {c p : Nat → Nat} {s : GState} {a r : Nat} {V' : AllocView}
+    (hc : c = single a) (hp : p = single r)
+    (hrn : s.V.heap r = none)
+    (hch : ∀ x, V'.heap x ≠ s.V.heap x → x = r ∨ OwnedReach s.V.heap s.L (fun _ => True) (· = a) x)
+    {x : Nat} (hx : V'.heap x ≠ s.V.heap x ∨ 0 < p x) :
+    s.V.heap x = none ∨
+      OwnedReach s.V.heap s.L (fun _ => True) (fun r => 0 < c r ∨ (∀ q, c q = 0) ∧ 0 < p r) x := by
+  subst hc hp
+  rcases hx with hx | hx
+  · rcases hch x hx with rfl | hx
+    · exact .inl hrn
+    · exact .inr (hx.trans_roots fun _ e => .root (.inl (by subst e; simp)))
+  · have : x = r := Classical.byContradiction fun e => by simp [single_ne e] at hx
+    subst this; exact .inl hrn
+
+/-- **What a primitive touches.** Every object a primitive changes, and
+every object it produces a reference to, was absent before it or is
+reached through owning edges from its operands: the references it
+consumes, and, for a primitive consuming none (`lean_inc_ref_n`), those
+it produces. -/
+theorem Prim.reach {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : Prim A c p s V' rd' L') {x : Nat}
+    (hx : V'.heap x ≠ s.V.heap x ∨ 0 < p x) :
+    s.V.heap x = none ∨
+      OwnedReach s.V.heap s.L (fun _ => True) (fun r => 0 < c r ∨ (∀ q, c q = 0) ∧ 0 < p r) x := by
+  -- the exclusive path of `ensure_exclusive`: nothing changes, `a` returned
+  have same : ∀ {a : Nat}, c = single a → p = single a → V' = s.V →
+      s.V.heap x = none ∨
+        OwnedReach s.V.heap s.L (fun _ => True) (fun r => 0 < c r ∨ (∀ q, c q = 0) ∧ 0 < p r) x :=
+    fun {a} hc hp hV => by
+      subst hc hp hV
+      rcases hx with hx | hx
+      · exact absurd rfl hx
+      · have : x = a := Classical.byContradiction fun e => by simp [single_ne e] at hx
+        subst this; exact .inr (.root (.inl (by simp)))
+  cases h with
+  | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
+    obtain ⟨o₀, h₀, rfl, -, -⟩ := hi
+    rw [ho] at h₀; cases h₀
+    have hxa : x = a := by
+      rcases hx with hx | hx
+      · by_cases e : x = a
+        · exact e
+        · exact absurd (by simp [LeanHeap.setRc, e]) hx
+      · by_cases e : x = a
+        · exact e
+        · simp [e] at hx
+    subst hxa
+    refine .inr (.root (.inr ⟨fun _ => rfl, ?_⟩))
+    simp only [ite_true]
+    rcases hx with hx | hx
+    · rcases Nat.eq_zero_or_pos n with h0 | h0
+      · subst h0
+        exact absurd (by simp [LeanHeap.setRc, ho, incRefN_zero_right hr]) hx
+      · exact h0
+    · simpa using hx
+  | @decRefLive _ a o rc' _ _ _ _ _ _ hd =>
+    obtain ⟨o₁, rc₁, -, -, o₀, -, rfl, -, -⟩ := hd
+    rcases hx with hx | hx
+    · by_cases e : x = a
+      · subst e; exact .inr (.root (.inl (by simp)))
+      · exact absurd (by simp [LeanHeap.setRc, e]) hx
+    · simp at hx
+  | @decRef _ _ a _ _ _ hp hd _ _ =>
+    rcases hx with hx | hx
+    · exact .inr (((hd.touches hx).ownedReach hp.2.2.2.1).trans_roots
+        fun _ e => .root (.inl (by subst e; simp)))
+    · simp at hx
+  | @decRefCold _ _ a _ _ _ hp _ hd _ _ =>
+    rcases hx with hx | hx
+    · exact .inr (((hd.touches hx).ownedReach hp.2.2.2.1).trans_roots
+        fun _ e => .root (.inl (by subst e; simp)))
+    · simp at hx
+  | @freeObject _ _ q op _ _ _ hop hf =>
+    obtain ⟨o, n, -, -, rfl, -⟩ := hf
+    refine .inr ?_
+    rcases hx with hx | hx
+    · by_cases e : x = q
+      · subst e; exact .root (.inl (by simp))
+      · exact absurd (by simp [AllocView.freeObj, LeanHeap.erase, e]) hx
+    · dsimp only at hx; exact .edge (.root (.inl (by simp))) hop (by omega) trivial
+  | @miFree _ _ q _ op _ _ hp hop hf =>
+    rcases hf with ⟨n, hn, -⟩ | hf
+    · exact absurd rfl (hp.2.2 _ hn)
+    obtain ⟨o, n, -, -, rfl, -⟩ := hf
+    refine .inr ?_
+    rcases hx with hx | hx
+    · by_cases e : x = q
+      · subst e; exact .root (.inl (by simp))
+      · exact absurd (by simp [AllocView.freeObj, LeanHeap.erase, e]) hx
+    · dsimp only at hx; exact .edge (.root (.inl (by simp))) hop (by omega) trivial
+  | copySarray hp hext hc _ _ =>
+    obtain ⟨hrn, hch⟩ := hp.reach hext hc
+    exact Prim.reach_copy rfl rfl hrn hch hx
+  | copyString hp hext hc _ _ =>
+    obtain ⟨hrn, hch⟩ := hp.reach hext hc
+    exact Prim.reach_copy rfl rfl hrn hch hx
+  | copyArray hp hext hrange hc _ _ _ =>
+    obtain ⟨hrn, hch⟩ := hp.reach hext hrange hc
+    exact Prim.reach_copy rfl rfl hrn hch hx
+  | @sarrayEnsure _ _ _ a r _ _ _ hp hext he _ _ _ =>
+    obtain ⟨-, -, -, hdr, cap, data, ha, -, hcp⟩ := hp
+    obtain ⟨o, ho, hm⟩ := he
+    rw [ha] at ho; cases ho
+    split at hm
+    · next hone => cases hm; exact same rfl rfl rfl
+    · next hone =>
+      obtain ⟨hrn, hch⟩ := (hcp hone).reach hext hm
+      exact Prim.reach_copy rfl rfl hrn hch hx
+  | @stringEnsure _ _ _ a r _ _ _ hp hext he _ _ _ =>
+    obtain ⟨-, -, -, hdr, cap, len, data, ha, -, hcp⟩ := hp
+    obtain ⟨o, ho, hm⟩ := he
+    rw [ha] at ho; cases ho
+    split at hm
+    · next hone => cases hm; exact same rfl rfl rfl
+    · next hone =>
+      obtain ⟨hrn, hch⟩ := (hcp hone).reach hext hm
+      exact Prim.reach_copy rfl rfl hrn hch hx
+  | @arrayEnsure _ _ _ a r _ _ _ hp hext hrange he _ _ _ =>
+    obtain ⟨-, -, -, hdr, cap, elems, ha, -, hcp⟩ := hp
+    obtain ⟨o, ho, hm⟩ := he
+    rw [ha] at ho; cases ho
+    split at hm
+    · next hone => cases hm; exact same rfl rfl rfl
+    · next hone =>
+      obtain ⟨hrn, hch⟩ := (hcp hone).reach hext hrange hm
+      exact Prim.reach_copy rfl rfl hrn hch hx
+
+end Reach
+
+/-- **The access clause, derived.** A primitive of the call's, consuming
+only the call's references, changes and acquires only objects absent
+before it or the call reaches (`CallAccessible`), given only the access
+of a primitive consuming nothing (`lean_inc_ref_n`) to what it
+produces: its operand, which the call reaches. The others' operands are
+references they consume, the call's (`Prim.reach`). -/
+theorem Prim.callAccessible {hf c p : Nat → Nat} {s : RunState} {V' : AllocView}
+    {rd' : ByteReader} {L' : List InFlight} (h : Prim A c p s.g V' rd' L')
+    (hc : ∀ q, c q ≤ s.mine q) (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x)
+    {x : Nat} (hx : V'.heap x ≠ s.g.V.heap x ∨ 0 < p x) :
+    s.g.V.heap x = none ∨ CallAccessible hf s x := by
+  rcases h.reach hx with h0 | hr
+  · exact .inl h0
+  · refine .inr (hr.trans_roots fun r hr => ?_)
+    rcases hr with hr | ⟨h0, hp⟩
+    · exact .root (.inl (by have := hc r; omega))
+    · exact hret h0 r hp
+
+/-- A step of the call that is a modelled primitive, with the operand
+premise in place of `OwnStep`'s access clause: an `EnvPrim` changing no
+single-threaded object of `Q`, consuming only the call's references, the
+call's references updated by what it consumed and produced, and, if it
+consumes nothing (`lean_inc_ref_n`), producing references only to what
+the call reaches (`CallAccessible`). Every such step is an `OwnStep`
+(`OwnPrimStep.ownStep`): the access clause follows (`Prim.callAccessible`). -/
+def OwnPrimStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) : Prop :=
+  EnvPrim A c p s.g s'.g ∧
+    (∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x) ∧
+    (∀ q, c q ≤ s.mine q) ∧ (s'.mine = fun q => s.mine q + p q - c q) ∧
+    ((∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x)
+
+theorem OwnPrimStep.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnPrimStep A Q hf c p s s') : OwnStep A Q hf c p s s' :=
+  let ⟨hp, hst, hc, hm, hret⟩ := h
+  ⟨hp, hst, hc, hm, fun _ hx => hp.1.callAccessible hc hret hx⟩
+
+/-- A run whose own steps are `OwnPrimStep`s is a run of `OwnStep`s. -/
+theorem GRun.ofPrim {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
+    {s s' : RunState} (h : GRun (OwnPrimStep A Q hf) env c p s s') :
+    GRun (OwnStep A Q hf) env c p s s' := by
+  induction h with
+  | done s => exact .done s
+  | own hs _ ih => exact .own hs.ownStep ih
+  | env hs _ ih => exact .env hs ih
+
+/-- **A call of primitives among other threads, with only its operand
+premises.** `GRun.call` for a run whose own steps are `OwnPrimStep`s:
+of the access clause only an increment's operand, that the call
+reaches it, is asked; every other primitive's access follows from what
+it consumes. -/
+theorem GRun.callPrim {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnPrimStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s) :
+    Discipline Q hf s' ∧ s'.g.Inv ∧ (∀ q, s'.mine q + hf q ≤ s'.g.held q) ∧
+      (∀ q, s'.mine q + c q = s.mine q + p q) ∧ Rely Q hf s.g.V.heap s'.g.V.heap :=
+  h.ofPrim.call hd
+
 /-- The call's own primitive, in its domain from a state of the global
 invariant, is an `OwnStep` to the state with the ledger the primitive's
-step lemma gives, when it consumes only the call's references, changes
-no single-threaded object of `Q`, and changes or acquires only what the
-call reaches (`CallAccessible`). -/
+step lemma gives, when it consumes only the call's references and
+changes no single-threaded object of `Q`; of its access only a
+primitive consuming nothing (`lean_inc_ref_n`) needs a premise, that
+what it produces (its operand) is reached by the call (`CallAccessible`,
+from `0 < mine a + hf a` say). -/
 theorem Prim.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s : RunState} {V' : AllocView}
     {rd' : ByteReader} {L₀ : List InFlight} (h : Prim A c p s.g V' rd' L₀) (hinv : s.g.Inv)
     (hc : ∀ q, c q ≤ s.mine q)
     (hst : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s.g.V.heap x)
-    (hacc : ∀ x, (V'.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
-      s.g.V.heap x = none ∨ CallAccessible hf s x) :
+    (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x) :
     ∃ L', OwnStep A Q hf c p s
       ⟨⟨V', rd', fun q => s.g.held q + p q - c q, L', s.g.D⟩, fun q => s.mine q + p q - c q⟩ := by
   obtain ⟨L', hp⟩ := h.envPrim hinv
-  exact ⟨L', hp, hst, hc, rfl, hacc⟩
+  exact ⟨L', OwnPrimStep.ownStep ⟨hp, hst, hc, rfl, hret⟩⟩
 
 /-- A single-primitive call among other threads (the drop, a copy, an
 increment, a free, `ensure_exclusive`): other threads' steps, the call's
@@ -2233,17 +2650,16 @@ theorem GRun.once {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ s₂ s₃
 /-- A single-primitive call, built from its primitive: other threads'
 steps from entry to the primitive, the primitive in its domain there,
 consuming only the call's references, changing no single-threaded
-object of `Q` and changing or acquiring only what the call reaches, and
-other threads' steps after it. For the ledger the primitive's step lemma
-gives (`Prim.envPrim`), the facts of `GRun.call` hold at every later
-state. -/
+object of `Q`, an increment's operand reached by the call (the only
+access premise: `Prim.callAccessible`), and other threads' steps after
+it. For the ledger the primitive's step lemma gives (`Prim.envPrim`),
+the facts of `GRun.call` hold at every later state. -/
 theorem GRun.primCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ : RunState} {V' : AllocView}
     {rd' : ByteReader} {L₀ : List InFlight}
     (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
     (hprim : Prim A c p s₁.g V' rd' L₀) (hc : ∀ q, c q ≤ s₁.mine q)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
-    (hacc : ∀ x, (V'.heap x ≠ s₁.g.V.heap x ∨ 0 < p x) →
-      s₁.g.V.heap x = none ∨ CallAccessible hf s₁ x)
+    (hret : (∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s₁ x)
     (hd : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
         ⟨⟨V', rd', fun q => s₁.g.held q + p q - c q, L', s₁.g.D⟩, fun q => s₁.mine q + p q - c q⟩
@@ -2251,20 +2667,21 @@ theorem GRun.primCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s₁ : Run
       Discipline Q hf s₃ ∧ s₃.g.Inv ∧ (∀ q, s₃.mine q + hf q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + c q = s₀.mine q + p q) ∧ Rely Q hf s₀.g.V.heap s₃.g.V.heap := by
   have hinv₁ := (hpre.call hd).2.1
-  obtain ⟨L', hown⟩ := hprim.ownStep (Q := Q) hinv₁ hc hst hacc
+  obtain ⟨L', hown⟩ := hprim.ownStep (Q := Q) hinv₁ hc hst hret
   exact ⟨L', fun s₃ hpost => GRun.once hpre hown hpost hd⟩
 
 /-- The drop (`lean_dec_ref`, its deletion included) as a call among
 other threads: the call's reference to `a` consumed, with the ledger
 `DropPreGlobal.decRef` gives (its skips are of drops), when the drop
-changes no single-threaded object of `Q`. -/
+changes no single-threaded object of `Q`. No access premise: what the
+drop changes is reached from the consumed reference through owning
+edges (`Prim.callAccessible`). -/
 theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : RunState} {a : Nat}
     {V' : AllocView} {rd' : ByteReader}
     (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
     (hdom : DropPreGlobal A s₁.g.held own s₁.g.L s₁.g.D a s₁.g.V s₁.g.rd)
     (hd : DecRef a s₁.g.V s₁.g.rd (.ok (V', rd'))) (ha : 1 ≤ s₁.mine a)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
-    (hacc : ∀ x, V'.heap x ≠ s₁.g.V.heap x → s₁.g.V.heap x = none ∨ CallAccessible hf s₁ x)
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState := ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, L', s₁.g.D⟩,
         fun q => s₁.mine q + 0 - single a q⟩
@@ -2279,8 +2696,8 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
   have hown : OwnStep A Q hf (single a) (fun _ => 0) s₁
       ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single a q, s₁.g.L ++ L₂, s₁.g.D⟩,
         fun q => s₁.mine q + 0 - single a q⟩ :=
-    ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG⟩, hst, hc, rfl,
-      fun x hx => hacc x (hx.resolve_right (Nat.lt_irrefl 0))⟩
+    OwnPrimStep.ownStep ⟨⟨.decRef hdom hd hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG⟩, hst,
+      hc, rfl, fun h0 => absurd (h0 a) (by simp)⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, fun q => k.2.2.2.1 q, k.2.2.2.2⟩⟩
 
@@ -2289,7 +2706,9 @@ theorem GRun.dropCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : Run
 with their `Prim` constructors) as a call among other threads: the
 call's reference to `a` consumed and the result's produced, with the
 ledger `CopySarrayPreGlobal.copy` gives (its skips are of drops), when
-the copy changes no single-threaded object of `Q`. -/
+the copy changes no single-threaded object of `Q`. No access premise:
+the result is fresh, and the drop's changes are reached from the
+consumed source (`Prim.callAccessible`). -/
 theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁ : RunState}
     {E : RuntimeEnv A} {a cap r : Nat} {V' : AllocView} {rd' : ByteReader}
     (hpre : GRun (OwnStep A Q hf) (OtherStep A Q hf) (fun _ => 0) (fun _ => 0) s₀ s₁)
@@ -2297,8 +2716,6 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
     (hext : ∀ c o, s₁.g.V.heap c = some o → 8 ≤ o.extent)
     (hcopy : CopySarray E a cap s₁.g.V s₁.g.rd (.ok (r, V', rd'))) (ha : 1 ≤ s₁.mine a)
     (hst : ∀ x o, Q x → s₁.g.V.heap x = some o → 0 < o.1.rc → V'.heap x = s₁.g.V.heap x)
-    (hacc : ∀ x, (V'.heap x ≠ s₁.g.V.heap x ∨ 0 < single r x) →
-      s₁.g.V.heap x = none ∨ CallAccessible hf s₁ x)
     (hdis : Discipline Q hf s₀) :
     ∃ L', let s₂ : RunState :=
         ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, L', s₁.g.D⟩,
@@ -2315,7 +2732,8 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
   have hown : OwnStep A Q hf (single a) (single r) s₁
       ⟨⟨V', rd', fun q => s₁.g.held q + single r q - single a q, s₁.g.L ++ L₂, s₁.g.D⟩,
         fun q => s₁.mine q + single r q - single a q⟩ :=
-    ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG⟩, hst, hc, rfl, hacc⟩
+    OwnPrimStep.ownStep ⟨⟨.copySarray hdom hext hcopy hL₂ hS, rfl, rfl, hG⟩, hst, hc, rfl,
+      fun h0 => absurd (h0 a) (by simp)⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2⟩⟩
 
