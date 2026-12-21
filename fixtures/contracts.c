@@ -2623,6 +2623,12 @@ int main(void) {
         g[1] = cnode(1, 0, 0); g[2] = cnode(1, 16, -3);
         g[0] = (node){'c', 1, 0, 2, {1, 2}}; bigmark("mt", g, 3);
         g[0] = (node){'c', 1, 0, 2, {2, 1}}; bigmark("mt", g, 3);
+        /* likewise an array's elements and a closure's captures, pushed
+           first to last */
+        g[0] = (node){'a', 1, 2, 2, {1, 2}}; bigmark("mt", g, 3); bigmark("per", g, 3);
+        g[0] = (node){'a', 1, 2, 2, {2, 1}}; bigmark("mt", g, 3);
+        g[0] = (node){'l', 1, 0, 2, {1, 2}}; bigmark("mt", g, 3); bigmark("per", g, 3);
+        g[0] = (node){'l', 1, 0, 2, {2, 1}}; bigmark("mt", g, 3);
         g[0] = (node){'h', 1, 0, 2, {2, 1}}; bigmark("mt", g, 3); bigmark("per", g, 3);
         g[0] = (node){'h', 1, 0, 2, {1, 2}}; bigmark("mt", g, 3);
         g[0] = (node){'h', 1, 0, 2, {2, NUL}}; bigmark("mt", g, 3);

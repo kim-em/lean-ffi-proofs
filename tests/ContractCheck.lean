@@ -264,8 +264,25 @@ push and the last pop. -/
 def markWalk (P : Int → Bool) (f : Int → Int) (H : LeanHeap) (nodes : List Obj) : Option MarkWalk :=
   markWalkExec P f (2 + (nodes.map fun o => o.2.markPushList.length).sum) (.start H (nodeAddr 0))
 
+/-- Whether the contracts' abort clause allows an abort of the marking
+from node 0: the traversal run to its end has made a growth request
+(`markAbortB_mt`, `markAbortB_per`: then `MarkMt`'s, or
+`MarkPersistent`'s, `.abort` holds). -/
+def markAbortB (P : Int → Bool) (f : Int → Int) (H : LeanHeap) (nodes : List Obj) : Bool :=
+  (markWalk P f H nodes).map (·.reqs.isEmpty) == some false
+
+theorem markAbortB_mt {V : AllocView} {rd : ByteReader} {nodes : List Obj}
+    (h : markAbortB isUnshared markMtRc V.heap nodes = true) : MarkMt (nodeAddr 0) V rd .abort :=
+  MarkMt.abort_of_exec (by simpa [markAbortB, markWalk] using h)
+
+theorem markAbortB_per {V : AllocView} {rd : ByteReader} {nodes : List Obj}
+    (h : markAbortB hasRc (fun _ => 0) V.heap nodes = true) :
+    MarkPersistent (nodeAddr 0) V rd .abort :=
+  MarkPersistent.abort_of_exec (by simpa [markAbortB, markWalk] using h)
+
 /-- Check a `markfail` record: a marking whose `k`-th worklist growth
-failed may end only by aborting (`MarkMt`'s and `MarkPersistent`'s abort
+failed may end only by aborting, which the contract's abort clause must
+allow (`markAbortB`, by `markAbortB_mt` and `markAbortB_per` that
 clause), and a `k`-th growth must be one the walk makes (`MarkSpills`). -/
 def checkMarkFail (call : String) (nodes : List Obj) (k : Nat) (fin : String) : Option String :=
   Id.run do
@@ -277,6 +294,8 @@ def checkMarkFail (call : String) (nodes : List Obj) (k : Nat) (fin : String) : 
   unless 0 < k && k ≤ t.reqs.length do
     return some s!"markfail {call}: growth {k} failed, the walk makes {t.reqs.length}"
   unless fin == "abort" do return some s!"markfail {call}: growth {k} failed, the call ended {fin}"
+  unless markAbortB P f H nodes do
+    return some s!"markfail {call}: the call aborted, the contract's abort clause does not allow it"
   return none
 
 /-- Check a `mark` record against `MarkMt` (CALL `mt`) or

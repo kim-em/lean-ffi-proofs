@@ -712,6 +712,31 @@ section Contracts
 
 variable {V V' : AllocView} {rd rd' : ByteReader} {w : Nat}
 
+/-- The abort clause as a check (`checkMarkFail` in `ContractCheck`):
+when the traversal run to its end has made a growth request,
+`lean_mark_mt` may abort. -/
+theorem MarkMt.abort_of_exec {fuel : Nat}
+    (h : (markWalkExec isUnshared markMtRc fuel (.start V.heap w)).map (·.reqs.isEmpty) =
+      some false) : MarkMt w V rd .abort :=
+  markSpills_of_exec h
+
+/-- The abort clause as a check, of `lean_mark_persistent`. -/
+theorem MarkPersistent.abort_of_exec {fuel : Nat}
+    (h : (markWalkExec hasRc (fun _ => 0) fuel (.start V.heap w)).map (·.reqs.isEmpty) =
+      some false) : MarkPersistent w V rd .abort :=
+  markSpills_of_exec h
+
+/-- When the traversal run to its end has made none, neither may. -/
+theorem MarkMt.not_abort_of_exec {fuel : Nat}
+    (h : (markWalkExec isUnshared markMtRc fuel (.start V.heap w)).map (·.reqs.isEmpty) =
+      some true) : ¬ MarkMt w V rd .abort :=
+  not_markSpills_of_exec h
+
+theorem MarkPersistent.not_abort_of_exec {fuel : Nat}
+    (h : (markWalkExec hasRc (fun _ => 0) fuel (.start V.heap w)).map (·.reqs.isEmpty) =
+      some true) : ¬ MarkPersistent w V rd .abort :=
+  not_markSpills_of_exec h
+
 theorem markMtRc_range {rc : Int} (h : RcRange rc) : RcRange (markMtRc rc) := by
   unfold markMtRc
   split <;> simp only [RcRange, Layout.intMin, Layout.intMax, Layout.rcSticky,
