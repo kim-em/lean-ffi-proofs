@@ -92,13 +92,14 @@ the deletion loop (`GlobalCount.releaseEdge`), a free
 whole steps (`GlobalInv.incRefN`, `GlobalInv.decRefLive`,
 `GlobalInv.decRef`); the marking helpers are steps too, the call taken
 as one step under a quiescence premise (`GlobalInv.markMt`,
-`GlobalInv.markPersistent`, `MarkQuiet`, `Mark.lean`). Not
-covered: `lean_mark_mt` outside its domain, which resets counts (a
-single-threaded count of `-LEAN_RC_STICKY_DROP` or more becomes
-`LEAN_RC_STICKY`) and is excluded from the premise; an entry state
-whose counts carry an unaccounted marking reset (an object marked at
-exactly `-LEAN_RC_STICKY_DROP` references reads `LEAN_RC_STICKY`) is
-outside the guarantee. On a view, `GlobalInv` also needs the
+`GlobalInv.markPersistent`, `MarkQuiet`, `Mark.lean`), its count
+resets included: `lean_mark_mt` writes `LEAN_RC_STICKY` (read as
+`0x70000000`) over a single-threaded count of `-LEAN_RC_STICKY_DROP` or
+more and over an overflowed one, and its step adds the lasting
+correction (one `reset` entry per reset object, `markResetLedger`)
+that makes up the difference to the object's references; without them
+the invariant breaks exactly when that difference is not zero
+(`GlobalCount.markMt_iff`). On a view, `GlobalInv` also needs the
 allocation record of an object entering deletion
 (`GlobalInv.commitDec_final`).
 
@@ -161,16 +162,25 @@ inductive InFlight where
   /-- A reference to `a` held outside the modelled heap and threads (an
   `external` object retaining a shared `ByteArray`). Weight `+1`. -/
   | ghost (a : Nat)
+  /-- `lean_mark_mt`'s reset of `a`'s count to `LEAN_RC_STICKY`
+  (`Mark.lean`, `markResetLedger`), which acquired and released no
+  reference: `d`, nonzero, is the frozen count less its references, a
+  lasting correction (positive: the count overstates them, as after
+  skipped drops; negative: it undercounts them, as after skipped
+  increments). Weight `d`. -/
+  | reset (a : Nat) (d : Int)
   deriving DecidableEq, Repr
 
 /-- The object whose count an entry corrects. -/
 def InFlight.target : InFlight → Nat
-  | .incPending a | .decPending a | .stale _ a | .skippedDrop a | .skippedInc a | .ghost a => a
+  | .incPending a | .decPending a | .stale _ a | .skippedDrop a | .skippedInc a | .ghost a
+  | .reset a _ => a
 
 /-- The sign of an entry's correction: the count minus the references. -/
 def InFlight.weight : InFlight → Int
   | .incPending _ | .stale _ _ | .skippedInc _ => -1
   | .decPending _ | .skippedDrop _ | .ghost _ => 1
+  | .reset _ d => d
 
 /-- The object whose edge a `stale` entry discounts. -/
 def InFlight.src : InFlight → Option Nat

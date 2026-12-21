@@ -33,17 +33,20 @@ hold the deletion worklist's links, not counts):
   multi-threaded, out of the overflowed single-threaded range and away
   from wraparound;
 - no thaw: while the count is at or below `LEAN_RC_STICKY` (frozen:
-  every increment's check there skips), or has lost a reference (a
-  `skippedInc` entry, an increment skipped at a frozen count, a
-  reference the count does not include), all its pending drops
+  every increment's check there skips), or has lost a reference
+  (`Undercounts`: a `skippedInc` entry, an increment skipped at a frozen
+  count, a reference the count does not include; or a `reset` entry
+  with a negative correction, `lean_mark_mt`'s reset of the count below
+  its references, `Mark.lean`), all its pending drops
   (`decPending` entries) committed leave it at or below
   `LEAN_RC_STICKY_DROP`, so no drop frees it. A count that reached the
   frozen band without a skipped increment and climbs back out
   undercounts no reference (skipped drops may make it overstate them,
   which only leaks), so a drop that frees it frees an object nothing
-  refers to; the clause binds only while a skipped increment could make
-  a free wrong, and the skip happens at a count already bound
-  (`Headroom.skipInc`).
+  refers to; the clause binds only while a skipped increment or a
+  reset below the references could make a free wrong, and both happen
+  at a count already bound (`Headroom.skipInc`; a reset freezes the
+  count, `Headroom.markMt`).
   The clause is a premise on every state, not a history: each state's
   drops pending are bounded afresh.
 
@@ -126,17 +129,64 @@ theorem frozen_shared_count_stays_shared {rc : Int} {k : Nat} (hk : k ≤ 4094)
 allows (lean.h:708-713). -/
 def headroomIncs : Nat := 4094
 
+/-- The ledger records a reference to `a` its count does not include,
+lastingly: an increment skipped at a frozen count (`skippedInc`), or a
+reset by `lean_mark_mt` that left the count below its references (a
+`reset` entry with a negative correction). -/
+def Undercounts (L : List InFlight) (a : Nat) : Prop :=
+  .skippedInc a ∈ L ∨ ∃ d, d < 0 ∧ .reset a d ∈ L
+
+/-- Whether an entry is a reset of `a` below its references. -/
+def InFlight.resetBelow (a : Nat) : InFlight → Bool
+  | .reset b d => b == a && decide (d < 0)
+  | _ => false
+
+theorem undercounts_iff_any {L : List InFlight} {a : Nat} :
+    Undercounts L a ↔ (L.contains (.skippedInc a) || L.any (InFlight.resetBelow a)) = true := by
+  unfold Undercounts
+  simp only [Bool.or_eq_true, List.contains_iff_mem, List.any_eq_true]
+  refine or_congr Iff.rfl ⟨fun ⟨d, hd, hm⟩ => ⟨_, hm, by simp [InFlight.resetBelow, hd]⟩,
+    fun ⟨x, hm, hx⟩ => ?_⟩
+  cases x with
+  | reset b d =>
+    simp only [InFlight.resetBelow, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hx
+    obtain ⟨rfl, hd⟩ := hx
+    exact ⟨d, hd, hm⟩
+  | _ => simp [InFlight.resetBelow] at hx
+
+instance (L : List InFlight) (a : Nat) : Decidable (Undercounts L a) :=
+  decidable_of_iff _ undercounts_iff_any.symm
+
+theorem Undercounts.mono {L L' : List InFlight} {a : Nat} (h : Undercounts L a)
+    (hs : ∀ x, x ∈ L → x ∈ L') : Undercounts L' a :=
+  h.imp (hs _) fun ⟨d, hd, hm⟩ => ⟨d, hd, hs _ hm⟩
+
+/-- A head entry that is neither a skipped increment nor a reset of `a`
+does not change whether the ledger undercounts `a`. -/
+theorem undercounts_cons {L : List InFlight} {a : Nat} {x : InFlight}
+    (hx : x ≠ .skippedInc a) (hr : ∀ d, x ≠ .reset a d) : Undercounts (x :: L) a ↔ Undercounts L a := by
+  unfold Undercounts
+  simp only [List.mem_cons]
+  constructor
+  · rintro (h | ⟨d, hd, h⟩)
+    · exact .inl (h.resolve_left fun e => hx e.symm)
+    · exact .inr ⟨d, hd, h.resolve_left fun e => hr d e.symm⟩
+  · rintro (h | ⟨d, hd, h⟩)
+    · exact .inl (.inr h)
+    · exact .inr ⟨d, hd, .inr h⟩
+
 /-- The headroom bound (trusted, a premise on the workload; PLAN.md's
 trust table, docs/TRUST.md): on every multi-threaded count above
 `LEAN_RC_STUCK_ST` outside the objects `D` being deleted, all its
 pending increments committed leave it at or above `LEAN_RC_STICKY` less
 `headroomIncs` maximal increments; and while it is at or below
-`LEAN_RC_STICKY`, or has lost a reference to a skipped increment, all
-its pending drops committed leave it at or below `LEAN_RC_STICKY_DROP`. -/
+`LEAN_RC_STICKY`, or has lost a reference (`Undercounts`: a skipped
+increment, or a reset below its references), all its pending drops
+committed leave it at or below `LEAN_RC_STICKY_DROP`. -/
 def Headroom (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :=
   ∀ a o, H a = some o → a ∉ D → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
     Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ o.1.rc - L.count (.incPending a) ∧
-    (o.1.rc ≤ Layout.rcSticky ∨ .skippedInc a ∈ L →
+    (o.1.rc ≤ Layout.rcSticky ∨ Undercounts L a →
       o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
 
 section Headroom
@@ -172,7 +222,7 @@ lost a reference, leaves it at or below `LEAN_RC_STICKY_DROP`, where
 every drop writes nothing (`decRef`, `decRefCold`): no drop frees it. -/
 theorem Headroom.commitDec_frozen (hH : Headroom H L D) (ho : H a = some o) (haD : a ∉ D)
     (hrc : o.1.rc < 0) (hst : Layout.rcStuckSt < o.1.rc)
-    (hfz : o.1.rc ≤ Layout.rcSticky ∨ .skippedInc a ∈ L)
+    (hfz : o.1.rc ≤ Layout.rcSticky ∨ Undercounts L a)
     (hd : .decPending a ∈ L) :
     o.1.rc + 1 ≤ Layout.rcStickyDrop ∧ decRef (o.1.rc + 1) = some (o.1.rc + 1) ∧
       decRefCold (o.1.rc + 1) = some (o.1.rc + 1) := by
@@ -212,7 +262,7 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
     refine ⟨by push_cast at h1; omega, fun hs => ?_⟩
     rcases hs with hs | hs
     · exact hfz hs
-    · have := h2 (.inr (hmem _ hs)); omega
+    · have := h2 (.inr (hs.mono hmem)); omega
   · simp only [LeanHeap.setRc, hca, ite_false] at hc
     obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
     have hk : (L ++ List.replicate k (InFlight.incPending a)).count (.incPending c) =
@@ -221,7 +271,7 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
       simp [show a ≠ c from fun e => hca e.symm]
     rw [hk] at h1
     rw [hcnt _ (fun b => by simp)] at h2
-    exact ⟨h1, fun hs => h2 (hs.imp id (hmem _))⟩
+    exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono hmem)⟩
 
 /-- Committing a pending drop of a multi-threaded count keeps the bound:
 the count rises by as much as its pending drops fall. -/
@@ -234,16 +284,17 @@ theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L) D) (ho : H a = 
     subst hc
     simp only at hrc' hst' ⊢
     obtain ⟨h1, h2⟩ := hH c o ho hcD (by omega) hst
-    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true,
-      List.mem_cons, false_or] at h1 h2
+    rw [undercounts_cons (by simp) (by simp)] at h2
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true]
+      at h1 h2
     refine ⟨by omega, fun hs => ?_⟩
     have := h2 (hs.imp (fun _ => by omega) id)
     omega
   · simp only [LeanHeap.setRc, hca, ite_false] at hc
     obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
+    rw [undercounts_cons (by simp) (by simp)] at h2
     simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
-      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm, List.mem_cons,
-      false_or] at h1 h2
+      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm] at h1 h2
     exact ⟨h1, h2⟩
 
 /-- An increment's check that finds the count at or below
@@ -259,9 +310,10 @@ theorem Headroom.skipInc (hH : Headroom H (.incPending a :: L) D) (ho : H a = so
     simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true]
       at h1 h2 ⊢
     exact ⟨by omega, fun _ => h2 (.inl hfz)⟩
-  · simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
-      InFlight.incPending.injEq, InFlight.skippedInc.injEq, List.mem_cons,
-      show c ≠ a from hca, show a ≠ c from fun e => hca e.symm, false_or] at h1 h2 ⊢
+  · rw [undercounts_cons (by simp) (by simp)] at h2
+    rw [undercounts_cons (by simp [show a ≠ c from fun e => hca e.symm]) (by simp)]
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
+      InFlight.incPending.injEq, show a ≠ c from fun e => hca e.symm] at h1 h2 ⊢
     exact ⟨h1, h2⟩
 
 end Headroom

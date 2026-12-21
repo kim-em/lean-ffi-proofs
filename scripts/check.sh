@@ -46,7 +46,7 @@ lake build rcagree
 lake exe rcagree
 nmut=0
 mutations=$(lake exe rcagree --list-mutations)
-for m in cold-sticky mt-dec inc-wrap del-skip del-dedup del-reach mark-shallow mark-keep per-nonzero mark-extra; do
+for m in cold-sticky mt-dec inc-wrap del-skip del-dedup del-reach mark-shallow mark-keep per-nonzero mark-extra mark-inline mark-stuck; do
   grep -q "^$m " <<<"$mutations" || { echo "self-test: rcagree lists no mutation $m"; exit 1; }
 done
 while read -r m steps; do
@@ -65,6 +65,8 @@ while read -r m steps; do
     mark-keep) want="node 0 count 2147483647, the model -1879048192" ;;
     per-nonzero) want="node 0 count 1, the model 0" ;;
     mark-extra) want="the package marks the addresses \[4096, 4104\], the model \[4096\]" ;;
+    mark-inline) want="node 17 count 1, the model -1" ;;
+    mark-stuck) want="node 0 count -2147418112, the model -1879048192" ;;
     *) echo "self-test: no witness for the mutation $m"; exit 1 ;;
   esac
   grep -q "^witness: $m detected: .*$want" <<<"$out" ||

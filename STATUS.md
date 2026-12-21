@@ -198,14 +198,19 @@ and its exit are on main.
         contract's `MarkSet` (`markMt_of_B`, `markPersistent_of_B`), and
         the heaps before and after checked against `RCSoundMT` (a
         marking moves counts without moving references, so it is no
-        `RCBalanced` step). About 300 of the `lean_mark_mt` calls mark
-        something in `MarkMtPre`'s domain, and about 1150 of the
+        `RCBalanced` step). The traversal itself (`markWalkExec`, a
+        `MarkRun`) must end and leave the same objects, header and body
+        (that it ends at the return's heap is proved, `markRun_end`;
+        this checks the executable walk). One graph in
+        eight is large (18 to 40 nodes, node 0 with 17 to 40 fields),
+        past the worklist's 16 inline slots: about 30 `lean_mark_mt`
+        and 80 `lean_mark_persistent` calls grow the worklist, where the
+        contracts allow an abort (`markSpills_iff`). About 1150 of the
+        `lean_mark_mt` calls mark something in `MarkMtPre`'s domain,
+        about 500 of them resetting a count and 330 in band
+        (`MarkMtInBand`, `markMtInBand_of_B`), and about 1150 of the
         `lean_mark_persistent` calls in `MarkPersistentPre`'s
-        (`markMtPre_of_B`, `markPre_of_B`). The other calls mark
-        nothing, or fail `MarkFits`'s bound on the pushes (a
-        conservative bound: the walk pops as it goes, and `rcagree`
-        does not measure the worklist's peak), or freeze a count, or
-        mark a count with slack.
+        (`markPre_of_B`). The other calls mark nothing.
         The model side rebases each object it visits at the model's
         `markMtRc`; Lean's model has nothing for `lean_mark_persistent`,
         so there the count it leaves is 0, the model's `isPersistent`
@@ -216,7 +221,7 @@ and its exit are on main.
         `isPersistent`, apart from the package's `markClosure`. The
         marked sets must agree, as must the counts, classifications and
         freed sets after the marking and after every later step.
-      - Ten mutated primitives must each produce a disagreement on a
+      - Twelve mutated primitives must each produce a disagreement on a
         step of the kind it mutates, and the specific disagreement on a
         hand-made witness (`RCAgree.witness`), which agrees unmutated. They are: no sticky test in
         `lean_dec_ref_cold`; a decrementing multi-threaded drop; no
@@ -225,8 +230,11 @@ and its exit are on main.
         reaches; and a `lean_mark_mt` that marks only
         its argument, one that leaves a count it would freeze unchanged,
         one that lists an address holding no object among those it
-        marked (no count changes, so only the marked sets disagree), and
-        a `lean_mark_persistent` that writes 1 rather than 0.
+        marked (no count changes, so only the marked sets disagree), one
+        that takes an overflowed single-threaded count for a shared one
+        (`mark-stuck`), a `lean_mark_persistent` that writes 1 rather than 0,
+        and markings whose worklist never grows, dropping each push into
+        a full one (`mark-inline`).
       - Not covered. The model has no heap, and no persistent marking.
         The pinned file is sequential: its prose announces a section on
         interleavings, but the file has none. So the agreement covers
@@ -618,16 +626,34 @@ and its exit are on main.
     (decision 35 a): the headroom guarantee holds per state, not over an
     object's history.
   - The marking helpers (`LeanObjectModel/Mark.lean`): contracts for
-    `lean_mark_mt` and `lean_mark_persistent` (`MarkMt`,
-    `MarkPersistent`, with their domains), contract fixtures (markings
+    `lean_mark_mt` and `lean_mark_persistent` (`MarkMtResult`,
+    `MarkPersistentResult`, with their domains, any graph size: the
+    traversal is modelled, `MarkWalk`, its worklist growing past its 16
+    inline slots with `new[]`; a return writes the `MarkSet`, a failed
+    `k`-th request leaves the counts written so far, `MarkFails`;
+    `MarkMt` and `MarkPersistent` project a failure to an abort under
+    the uncaught premise, and abort exactly when the traversal makes a
+    request; that the traversal terminates and ends at the return's
+    heap is proved, `markRun_end`; `lean_mark_mt`'s domain includes its
+    count resets to `LEAN_RC_STICKY`), contract fixtures (markings
     through every modelled kind the walk traverses, bytes and frees
-    checked, with mutation self-tests; promises have no model), and
+    checked; every `new[]` request logged and required to be the
+    walk's, on graphs past the inline slots and within them; each
+    growth failed in turn, ending the process by `SIGABRT`, and again
+    under a C++ frame that catches it, leaving the failure result's
+    counts; the resets
+    around `0x60000000`, `0x70000000`, `INT_MAX` and the overflowed
+    range; with mutation self-tests; promises have no model), and
     their facts: the view's consistency and every value kept,
-    `RCSoundMT` kept and the marked counts exact, the global invariant
-    kept with the call as one step (the quiescence premise, unstated as
-    a hypothesis) from a consistent view under `MarkQuiet`
-    (`GlobalInv.markMt`, `GlobalInv.markPersistent`), and a persistent
-    object never freed. Accepted limitation (decision 35 a): marking
+    `RCSoundMT` kept and the marked counts in band exact, the global
+    invariant kept with the call as one step (the quiescence premise,
+    unstated as a hypothesis) from a consistent view under `MarkQuiet`
+    (`GlobalInv.markMt`, with the resets' ledger corrections
+    `markResetLedger`, one `reset` entry per reset object, without which
+    it breaks exactly when a reset object's references are not the
+    `0x70000000` `LEAN_RC_STICKY` reads as, `GlobalCount.markMt_iff`;
+    `Headroom.markMt`, given the bound after each write;
+    `GlobalInv.markPersistent`), and a persistent object never freed. Accepted limitation (decision 35 a): marking
     assumes quiescence, documented rather than stated as a hypothesis.
   - Other threads' RC primitives as interference
     (`LeanObjectModel/RelyRC.lean`): their count-writing steps are the
@@ -828,8 +854,7 @@ and its exit are on main.
     derived.
 
     Missing:
-    - for the global invariant: `lean_mark_mt` outside its count domain
-      (the sticky resets), the big-number and closure contracts as
+    - for the global invariant: the big-number and closure contracts as
       whole steps. Using it with
       `Rely` beyond `RelyRC.lean`'s read-only calls needs a `Footprint`
       restricted to owning edges (today's follows physical slots, stale
@@ -861,10 +886,10 @@ and its exit are on main.
       balanced (#38's `ReleaseClosure.rcBalanced`, ported).
       `ApplyUnderPre` and `ApplyOverPre` are not yet strengthened in the
       same way;
-    - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
-      the inline worklist, and `lean_mark_mt` outside its count domain
-      (the sticky resets), stay deferred (PLAN.md, *Open for the
-      implementing PRs*);
+    - the markings' walk is the trusted transcription of the C loop
+      (`MarkStep`, checked against the runtime by the fixtures); general
+      C++ exception handling around the runtime beyond a caught
+      marking failure is not modelled;
     - multi-threaded and persistent objects under the `m_rc` premise,
       and any concurrent theorem about a call (see *Waiting on*).
   - Exit ("the closure and thunk contracts and the interference
