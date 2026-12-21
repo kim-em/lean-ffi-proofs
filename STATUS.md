@@ -782,12 +782,14 @@ and its exit are on main.
       compiled code's executions project onto them is the trusted
       premise, which stage 3's fixtures check on 24 calls of compiled
       closures (`scripts/closures.sh`; not globals, or externs such as
-      a `panic!` that returns); the
-      over-application theorems still take `ComputesAt` (more general)
-      and do not use the effect contract;
-    - the entry state after a closure's release (`EntryOK`, with the
-      capture invariant) is not derived from `ApplyPre`: a caller of
-      `apply1_callPost` supplies it; the reference counts through the
+      a `panic!` that returns); `apply_over1`
+      still takes `ComputesAt` (more general) and does not use the
+      effect contract (`apply_over2_correct` does);
+    - the code's entry state is derived from the caller's (`EntryOK` on
+      the closure and the arguments, `ReleaseClosure.entryOK`), but the
+      caller's is not derived from `ApplyPre` alone, which has no
+      consistent view, no liveness of the caller's references and no
+      drop storage; the reference counts through the
       release (#38's `ReleaseClosure.rcBalanced`) are not ported;
     - `lean_mark_mt` and `lean_mark_persistent` on graphs larger than
       the inline worklist, and `lean_mark_mt` outside its count domain

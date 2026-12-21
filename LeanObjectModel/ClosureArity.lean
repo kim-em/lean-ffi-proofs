@@ -18,10 +18,11 @@ gives this from the domains' sound counts), or when its captures are
 tagged scalars, at any count; so the theorems whose application releases
 the closure before its code runs (`applyUnder_correct`, `apply1_scalar`,
 `apply1_erased`, `apply2_correct`, and `apply_over1` through
-`lean_apply_m`) ask for one of these. `apply_oversat` releases after the
-call, so `apply_over2_correct` asks only that an exclusive first closure
-be unreferenced or have tagged-scalar captures, and asks the same
-disjunction as above of the returned closure at its application. Every
+`lean_apply_m`) ask for one of these. `apply_over2_correct`
+(`apply_oversat`, which releases after the call) asks neither: it starts
+from the caller's entry state, which gives an exclusive closure's
+unreferencedness, and the first call's summary gives the state the
+returned closure is applied from, at any count. Every
 theorem that asks an exclusive closure to be unreferenced also accepts
 tagged-scalar captures instead. `apply2_of_release` and `applyUnder_of_live` cover
 any count, given capture preservation or tagged-scalar captures:

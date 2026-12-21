@@ -510,6 +510,57 @@ example (E : RuntimeEnv) {r : Nat} {V' : AllocView} {rd' : ByteReader}
     apply1_callPost (x := ()) const_isFun trivial rfl (by decide) const_entry h
   exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
 
+/-! ## Closures a binding can call (decision 46 d) -/
+
+/-- The captured-string closure is callable on its `Unit` argument: the
+code's entry state is the string alone, held by the call, with
+`lean_box(0)` beside it. -/
+theorem const_callable : CallableOn constSpecs constHeap 0x80 (fun _ : Unit => True) := by
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, fun _ _ _ =>
+    ⟨box 0, strView 1, readerOf [(0x40, strObj 1)], ⟨fun _ => 0, []⟩, ?_, by decide, rfl, ?_⟩⟩
+  · rintro a ⟨c, hc, ha⟩
+    simp only [List.mem_singleton] at hc; subst hc
+    have : a = 0x40 := by
+      induction ha with
+      | root h => exact h.1
+      | @edge a' b o _ ho hb ih =>
+        subst ih
+        have ho' : constHeap 0x40 = some (strObj 1) := rfl
+        rw [ho'] at ho; cases ho
+        simp [strObj, ObjBody.refs, ObjBody.fields] at hb
+    subst this; rfl
+  · exact entryOK_of (strView_wf 1 (.inr (.inl rfl)))
+      (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := [(0x40, strObj 1)]) (by decide))
+        (by decide))
+      (fun a ha hs => by
+        simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+          or_false] at ha
+        rcases ha with rfl | rfl
+        · simp [strView, LeanHeap.Live, LeanHeap.ofList]
+        · exact absurd (box_isScalar 0) hs)
+      (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h) (strView_storage 1 _)
+
+/-- The erased-first-argument closure is callable on small `Nat`s: both
+arguments are tagged scalars, so the empty view is an entry state. -/
+theorem snd_callable2 :
+    @CallableOn2 (PLift True) Nat (LeanRepr.erased _) _ sndSpecs sndClosure 0x40
+      (fun _ n => SmallNat n) := by
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, fun _ n _ _ hn =>
+    ⟨box 0, box n, .ofHeap .empty, fun _ => none, ⟨fun _ => 0, []⟩, ?_, ?_, rfl,
+      (IsNat.small hn).mpr rfl, ?_⟩⟩
+  · rintro a ⟨c, hc, -⟩; simp at hc
+  · intro c hc
+    simp only [List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl <;> exact box_lt _
+  · exact entryOK_of (AllocView.wf_empty _) ⟨[], ⟨List.nodup_nil, fun _ h => by
+        simp [AllocView.ofHeap, LeanHeap.empty] at h⟩, fun _ _ _ h => by
+        simp [AllocView.ofHeap, LeanHeap.empty] at h⟩
+      (fun a ha hs => by
+        simp only [List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+        rcases ha with rfl | rfl <;> exact absurd (box_isScalar _) hs)
+      (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
+      (fun _ _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h)
+
 /-! ## Captures that leave no room for an argument (decision 46 d) -/
 
 /-- `""` is in `String`'s domain: the empty string at 0x40 represents it. -/
