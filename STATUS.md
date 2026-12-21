@@ -400,8 +400,34 @@ and its exit are on main.
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code
       calls, first-use initialization of a global (`lean_obj_once`), and
-      closures capturing heap objects (#38); no fixture runs compiled
-      closures against the rules (stage 3);
+      closures capturing heap objects (#38). The closure fixtures (stage
+      3, `scripts/closures.sh`) trace the calls of compiled closures'
+      code at the count, allocation and store helpers (the codes calling
+      nothing else with heap effects, checked on the linked object's
+      symbols), with
+      snapshots of the tracked bytes, and replay them on a concrete
+      state whose accepted
+      steps are proved `CallStep`s and whose accepted returns and ends
+      are proved to satisfy `CallPost`
+      (`tests/LeanObjectModelTests/CallCheck.lean`): an identity, an
+      allocating code, scalar and heap captures (exclusive and shared
+      closures), under- and over-application, nested constructors, out
+      of memory and a terminal panic, 15 calls, with each fixture's
+      arguments and steps pinned and 32 corrupted traces rejected. The
+      exclusive over-applied closure's block, reserved by
+      `apply_oversat` through the first body call, is recorded in the
+      observed caller frame: live at entry, its bytes unchanged at
+      every snapshot, freed with its size after the return. Out of
+      memory is injected where the runtime receives a null allocation
+      result, without patching it (the wrapped `mi_malloc` for
+      `lean_alloc_object`, an exhausted thread heap just below
+      `lean_alloc_small_object_core` for a small constructor, after an
+      earlier allocation succeeded), and the runtime's own check
+      reports it and exits. The boundary is sampled: the proofs
+      establish `CallPost` for the reconstructed states, and the
+      harness supplies the evidence at the observed events and bytes.
+      The replay covers retain, non-freeing drops, allocation,
+      initialization and publication only;
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -671,7 +697,10 @@ and its exit are on main.
     - `IsFun`'s code is checked against decision 26 b′'s operation
       rules only through a spec's outcomes (`CodeSpec.Legal`): that the
       compiled code's executions project onto them is the trusted
-      premise, which stage 3's fixtures are to check; the
+      premise, which stage 3's fixtures check on 15 calls of compiled
+      closures (`scripts/closures.sh`; not freeing drops, in-place
+      writes, frees, globals, or externs such as a `panic!` that
+      returns); the
       over-application theorems still take `ComputesAt` (more general)
       and do not use the effect contract;
     - closures capturing heap objects as function values (#38, which

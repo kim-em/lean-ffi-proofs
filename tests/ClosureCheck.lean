@@ -1,0 +1,525 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModelTests.CallCheck
+
+/-!
+# `closurecheck`: compiled closures' calls against the operation rules
+
+`closurecheck [--panics] TRACE` reads the trace `fixtures/closures.c`
+writes of calls of compiled closures' code (decision 26 b′, stage 3) and
+checks each call against the operation rules (`CallRules.lean`), by
+replaying it on `CallCheck.CS`:
+- the entry: the objects the arguments and the driver's kept objects
+  reach decode, each `ObjAt` its dumped bytes with the runtime's extent,
+  they are a closed and disjoint heap (`EncodesList`), and every argument
+  that is not a tagged scalar is one of them; each
+  count is single-threaded or persistent, and a single-threaded one
+  covers the references the entry assumes (the
+  call's tokens, the references from the entry objects, and the
+  driver's own), so the handoff supplied the ownership the replay
+  starts from; the caller's reserved blocks (an exclusive over-applied
+  closure's, which `apply_oversat` keeps allocated through the first
+  body call) each decode as a closure of their size with count 1, apart
+  from the entry's storage, and are the view's pending blocks
+  (`OverCall`'s retired block); the entry state is `CallCheck.entryCS`
+  (`CallState.entry` of the arguments, the objects' blocks as the
+  allocator's, the reserved blocks pending);
+- each traced operation becomes the step `CallCheck.Act` it is
+  (`lean_inc_ref_n` a `retain`, a `lean_dec_ref` that does not free a
+  `drop`, `lean_alloc_ctor` and `lean_alloc_closure` an `alloc`); the
+  code's writes into its blocks become `init` steps of the bytes a
+  snapshot shows there (not inside a count helper, inside an allocation
+  only into the new block, and between helpers only at the slots the
+  code stored into), and every store into a slot must be into a block
+  not yet published, within it, and every reference slot of an object
+  published must have been stored into; a block becomes an object (`publish`) when an
+  operation names it or the call returns, the blocks it refers to first
+  (a cycle among them is rejected);
+- every operation has a snapshot right before and after it, and a
+  return or end right before it, and is the call's last record (a
+  terminal panic followed only by the snapshot at the process's exit,
+  which must show the tracked bytes unchanged); at
+  every snapshot the replayed state's bytes are the observed ones at
+  every tracked byte (the entry objects', the reserved blocks' and the
+  allocated blocks'), every tracked
+  region is in it, and only the bytes the entry dump did not read
+  (a closure's padding) may be unread; so the observed run, at those
+  bytes, is the replayed one;
+- the replay is accepted step by step (`CallCheck.CS.run`), which is a
+  `LegalRun` (`CallCheck.CS.run_sound`); a return of `r` then holds
+  exactly the reference to `r` and no block (`CallCheck.retB`), so the
+  call satisfies `CallPost` for the replayed states
+  (`CallCheck.callPost_ok_of_check`), and the runtime must then free
+  each reserved block, with its size, right after the return
+  (`FreeRetired`); an end (out of memory at a positive size, the
+  allocator's refused request equal to the helper's, or, with `--panics`, a terminal panic: a trace that
+  stops at a `panic` but for the snapshot at the process's exit, which
+  shows the tracked bytes unchanged) satisfies it as an abort, and no
+  call follows it
+  (`CallCheck.callPost_abort_of_check`).
+A freeing drop, an allocation or free by the runtime inside the call
+(or one a traced helper does not report), a panic that returns, or any
+other record is rejected. Each accepted call's steps are printed with
+what each is of (`steps:`), for scripts/closures.sh to compare with the
+fixtures' expected ones.
+-/
+
+open LeanObjectModel CallCheck
+
+namespace ClosureCheck
+
+def hexVal (s : String) : Option Nat :=
+  if s.isEmpty then none else
+  s.foldl (fun acc c => acc.bind fun n =>
+    if '0' ≤ c ∧ c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+    else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+    else none) (some 0)
+
+/-- Hex bytes, `--` for one not read (as `fixturecheck`'s). -/
+def hexBytes (s : String) : Option (Array (Option UInt8)) := Id.run do
+  let cs := s.toList.toArray
+  if cs.size % 2 != 0 then return none
+  let mut out := #[]
+  for i in [0:cs.size / 2] do
+    if cs[2*i]! == '-' && cs[2*i+1]! == '-' then out := out.push none; continue
+    let some v := hexVal (String.ofList [cs[2*i]!, cs[2*i+1]!]) | return none
+    out := out.push (some (UInt8.ofNat v))
+  return some out
+
+/-- A dumped object or block. -/
+structure DObj where
+  addr : Nat
+  size : Nat
+  scalars : Nat
+  bytes : Array (Option UInt8)
+
+/-- The dumped bytes of `objs`, and nothing else. -/
+def reader (objs : List DObj) : ByteReader := fun a =>
+  objs.findSome? fun o => if o.addr ≤ a ∧ a < o.addr + o.bytes.size then (o.bytes[a - o.addr]?).join else none
+
+/-- Decode an object from its bytes, as the runtime lays it out (as
+`fixturecheck`'s `decode`, for the kinds a closure fixture passes or
+allocates). -/
+def decode (o : DObj) : Option Obj := do
+  let slice (a b : Nat) : Option (List UInt8) :=
+    if a ≤ b ∧ b ≤ o.bytes.size then (o.bytes.extract a b).toList.mapM id else none
+  let le (off n : Nat) : Option Nat := (slice off (off + n)).map ofLeBytes
+  let rc32 ← le 0 4
+  let rc : Int := if rc32 < 2 ^ 31 then rc32 else (rc32 : Int) - 2 ^ 32
+  let hdr : ObjHdr := ⟨rc, ← le 4 2, ← le 6 1, ← le 7 1⟩
+  if hdr.tag ≤ Layout.maxCtorTag then
+    let n := hdr.other
+    let objs ← (List.range n).mapM fun i => le (8 + 8 * i) 8
+    let sc ← slice (8 + 8 * n) (8 + 8 * n + o.scalars)
+    return (hdr, .ctor objs sc)
+  else if hdr.tag = Layout.tagArray then
+    let size ← le 8 8
+    if o.bytes.size < 24 + 8 * size then none
+    let elems ← (List.range size).mapM fun i => le (24 + 8 * i) 8
+    return (hdr, .array (← le 16 8) elems)
+  else if hdr.tag = Layout.tagScalarArray then
+    let size ← le 8 8
+    if o.bytes.size < 24 + size * hdr.elemSize then none
+    return (hdr, .sarray (← le 16 8) (← slice 24 (24 + size * hdr.elemSize)))
+  else if hdr.tag = Layout.tagString then
+    let size ← le 8 8
+    if size = 0 then none
+    return (hdr, .string (← le 16 8) (← le 24 8) (← slice 32 (32 + size - 1)))
+  else if hdr.tag = Layout.tagClosure then
+    let n ← le 18 2
+    return (hdr, .closure (← le 8 8) (← le 16 2) (← (List.range n).mapM fun i => le (24 + 8 * i) 8))
+  else none
+
+/-- A record of a call. -/
+inductive Ev where
+  | snap (mem : List (Nat × Array (Option UInt8)))
+  | inc (a n : Nat)
+  | dec (a : Nat)
+  | decFree (a : Nat)
+  | alloc (p n ss : Nat)
+  | store (a off : Nat)
+  | hidden (what : String)
+  | panic
+  | panicAlloc (p : Nat)
+  | panicFree (p : Nat)
+  | panicReturned
+  | ret (r : Nat)
+  /-- The allocator refused a request of `n` bytes inside an allocation
+  helper requesting `req`. -/
+  | oom (req n : Nat)
+  deriving Inhabited
+
+def Ev.isSnap : Ev → Bool
+  | .snap _ => true
+  | _ => false
+
+/-- A traced call. -/
+structure Call where
+  fixture : String
+  fn : String
+  args : List Nat := []
+  keeps : List Nat := []
+  objs : List DObj := []
+  /-- The caller's reserved blocks during the call (an over-applied
+  exclusive closure's). -/
+  reserved : List DObj := []
+  evs : Array Ev := #[]
+  /-- The reserved blocks the runtime freed after the call, with the size
+  it passed (`none`: an unsized free). -/
+  released : List (Nat × Option Nat) := []
+
+def parse (text : String) : Except String (List Call) := do
+  let mut calls : Array Call := #[]
+  let mut fixture := ""
+  let push (calls : Array Call) (f : Call → Except String Call) : Except String (Array Call) := do
+    let some c := calls.back? | throw "a record outside a call"
+    return calls.pop.push (← f c)
+  let ev (calls : Array Call) (e : Ev) : Except String (Array Call) :=
+    push calls fun c => pure { c with evs := c.evs.push e }
+  for line in text.splitOn "\n" do
+    let bad : Except String Unit := throw s!"bad line {line.take 60}"
+    match line.splitOn " " with
+    | ["fixture", n] => fixture := n
+    | ["call", fn] => calls := calls.push { fixture, fn }
+    | ["arg", w] =>
+      let some w := hexVal w | bad
+      calls ← push calls fun c =>
+        if c.evs.isEmpty && c.objs.isEmpty && c.keeps.isEmpty then pure { c with args := c.args ++ [w] }
+        else throw s!"an argument after the entry objects: {line}"
+    | ["keep", w] =>
+      let some w := hexVal w | bad
+      calls ← push calls fun c => if c.evs.isEmpty && c.objs.isEmpty then pure { c with keeps := c.keeps ++ [w] }
+        else throw s!"a kept object after the entry objects: {line}"
+    | ["obj", a, n, ss, bs] =>
+      let (some a, some n, some ss, some bs) := (hexVal a, hexVal n, hexVal ss, hexBytes bs) | bad
+      calls ← push calls fun c => if c.evs.isEmpty then pure { c with objs := c.objs ++ [⟨a, n, ss, bs⟩] }
+        else throw s!"an entry object after an operation: {line.take 40}"
+    | ["snap"] => calls ← ev calls (.snap [])
+    | ["mem", a, bs] =>
+      let (some a, some bs) := (hexVal a, hexBytes bs) | bad
+      calls ← push calls fun c => match c.evs.back? with
+        | some (.snap m) => pure { c with evs := c.evs.pop.push (.snap (m ++ [(a, bs)])) }
+        | _ => throw s!"a mem record outside a snapshot: {line.take 40}"
+    | ["op", "inc", a, n] =>
+      let (some a, some n) := (hexVal a, hexVal n) | bad
+      calls ← ev calls (.inc a n)
+    | ["op", "dec", a] => let some a := hexVal a | bad
+                          calls ← ev calls (.dec a)
+    | ["op", "dec", a, "free"] => let some a := hexVal a | bad
+                                  calls ← ev calls (.decFree a)
+    | ["op", "alloc", p, n, ss] =>
+      let (some p, some n, some ss) := (hexVal p, hexVal n, hexVal ss) | bad
+      calls ← ev calls (.alloc p n ss)
+    | ["op", "store", a, off] =>
+      let (some a, some off) := (hexVal a, hexVal off) | bad
+      calls ← ev calls (.store a off)
+    | "op" :: "hidden" :: rest => calls ← ev calls (.hidden (" ".intercalate rest))
+    | ["panic"] => calls ← ev calls .panic
+    | ["op", "panic", "alloc", p, _] => let some p := hexVal p | bad
+                                        calls ← ev calls (.panicAlloc p)
+    | ["op", "panic", "free", p] => let some p := hexVal p | bad
+                                    calls ← ev calls (.panicFree p)
+    | ["op", "panic", "returned"] => calls ← ev calls .panicReturned
+    | ["ret", r] => let some r := hexVal r | bad
+                    calls ← ev calls (.ret r)
+    | ["end", "oom", req, n] =>
+      let (some req, some n) := (hexVal req, hexVal n) | bad
+      calls ← ev calls (.oom req n)
+    | ["reserved", a, n, bs] =>
+      let (some a, some n, some bs) := (hexVal a, hexVal n, hexBytes bs) | bad
+      calls ← push calls fun c => if c.evs.isEmpty then pure { c with reserved := c.reserved ++ [⟨a, n, 0, bs⟩] }
+        else throw s!"a reserved block after an operation: {line.take 40}"
+    | ["released", a, n] =>
+      let some a := hexVal a | bad
+      let n ← if n == "-" then pure none else match hexVal n with
+        | some n => pure (some n) | none => throw s!"bad line {line.take 60}"
+      calls ← push calls fun c => match c.evs.back? with
+        | some (.ret _) => pure { c with released := c.released ++ [(a, n)] }
+        | _ => throw s!"a release not right after a return: {line.take 40}"
+    | [""] => pure ()
+    | _ => throw s!"unparsed line {line.take 60}"
+  return calls.toList
+
+/-- The replay of a call so far: the state, the steps taken (latest
+first), the blocks' scalar-area sizes, the tracked regions with the
+bytes the entry dump read of each (`none` for a block, all of whose
+bytes are read), and the blocks allocated. -/
+structure Replay where
+  c : CS
+  acts : List Act := []
+  ss : List (Nat × Nat) := []
+  regions : List (Nat × Nat × Option (Array (Option UInt8))) := []
+  fresh : List Nat := []
+  /-- The slots stored into since the last snapshot. -/
+  stores : List (Nat × Nat) := []
+  /-- The stores, for the call's signature. -/
+  allStores : List (Nat × Nat) := []
+
+abbrev M := StateT Replay (Except String)
+
+def step (a : Act) (what : String) : M Unit := do
+  let r ← get
+  match r.c.step a with
+  | some c' => set { r with c := c', acts := a :: r.acts }
+  | none => throw s!"{what}: the rules reject {repr a}"
+
+def isRaw (p : Nat) : M (Option Nat) := do
+  return ((← get).c.raw.find? (·.1 = p)).map (·.2)
+
+/-- Publish the block at `p` as the object its bytes hold, the blocks it
+refers to first (`path`: the blocks being published, a cycle among which
+no publication order builds). -/
+partial def publish (p : Nat) (what : String) (path : List Nat := []) : M Unit := do
+  let some n ← isRaw p | return
+  if p ∈ path then throw s!"{what}: the blocks {path} refer to each other"
+  let r ← get
+  let ss := (r.ss.lookup p).getD 0
+  let bytes := (List.range n).toArray.map fun i => r.c.bytes (p + i)
+  let some o := decode ⟨p, n, ss, bytes⟩ | throw s!"{what}: the block at {p} decodes to no object"
+  -- every reference slot was stored into: an allocation leaves them unset
+  let slots : List Nat := match o.2 with
+    | .ctor objs _ => (List.range objs.length).map (8 + 8 * ·)
+    | .closure _ _ fixed => (List.range fixed.length).map (24 + 8 * ·)
+    | _ => []
+  for off in slots do
+    unless r.allStores.contains (p, off) do
+      throw s!"{what}: the slot at offset {off} of the block at {p} is published without a store into it"
+  for q in o.2.refs do
+    publish q what (p :: path)
+  step (.publish p o) s!"{what}: publish at {p}"
+
+/-- What may have changed a block since the last snapshot. -/
+inductive Writable where
+  /-- nothing (a count helper) -/
+  | none
+  /-- the code's stores, at their slots -/
+  | stores
+  /-- anything inside the block (the helper that allocated it) -/
+  | any
+
+/-- Bring the blocks to the snapshot's bytes (`init`), those `writable`
+allows, and compare every tracked byte: each region is in the snapshot
+with its size, and a byte is unread only where the entry dump did not
+read it. Right after a count helper no block may have changed, and right
+after an allocation only the new one (the helper's own writes). -/
+def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Writable) (what : String) :
+    M Unit := do
+  let r ← get
+  for (a, n, dumped) in r.regions do
+    let some bs := mem.lookup a | throw s!"{what}: the snapshot omits the region at {a}"
+    if bs.size != n then throw s!"{what}: the snapshot has {bs.size} bytes at {a}, not {n}"
+    for i in [0:n] do
+      if bs[i]!.isNone ∧ (dumped.map (·[i]!.isSome)).getD true then
+        throw s!"{what}: byte {a + i} of a tracked region not read"
+  unless (mem.map (·.1)).Nodup do throw s!"{what}: a region twice in the snapshot"
+  for (p, n) in r.c.raw do
+    let some bs := mem.lookup p | throw s!"{what}: the snapshot omits the block at {p}"
+    let some bs := (bs.toList.mapM id) | throw s!"{what}: a byte of the block at {p} not read"
+    if bs.length != n then throw s!"{what}: the block at {p} has {bs.length} bytes, not {n}"
+    let cur := (← get).c.bytes
+    let changed := (List.range n).filter fun i => cur (p + i) != bs[i]?
+    unless changed.isEmpty do
+      match writable p with
+      | .none => throw s!"{what}: the block at {p} changed inside a helper that may not write it"
+      | .stores =>
+        -- between helpers the code writes a block only through its stores
+        for i in changed do
+          unless r.stores.any fun (q, off) => q = p ∧ off ≤ i ∧ i < off + 8 do
+            throw s!"{what}: byte {i} of the block at {p} changed without a store into it"
+      | .any => pure ()
+      step (.init p bs) s!"{what}: init at {p}"
+  modify fun r => { r with stores := [] }
+  let c := (← get).c
+  for (a, bs) in mem do
+    unless r.regions.any (·.1 = a) do throw s!"{what}: the snapshot has an untracked region at {a}"
+    for i in [0:bs.size] do
+      if let some v := bs[i]! then
+        if c.bytes (a + i) != some v then
+          throw s!"{what}: byte {a + i} is {v}, the replayed state's {c.bytes (a + i)}"
+
+/-- How a call ended. -/
+inductive Ending where
+  | ret (r : Nat)
+  | abort (why : CallEnd)
+
+/-- A `panic` at index `k` is terminal: only the snapshot taken at the
+process's exit follows it (the runtime made no allocation or free inside
+the call as it reported it, and did not return). -/
+def terminalPanic (evs : Array Ev) (k : Nat) : Bool := k + 2 = evs.size ∧ evs[k + 1]!.isSnap
+
+def replay (panics : Bool) (cl : Call) : M Ending := do
+  let evs := cl.evs
+  for k in [0:evs.size] do
+    let e := evs[k]!
+    let what := s!"{cl.fixture} {cl.fn} record {k + 1}"
+    let after := k > 0 && evs[k - 1]!.isSnap
+    let before := k + 1 < evs.size && evs[k + 1]!.isSnap
+    let last := k + 1 = evs.size
+    let needs (b : Bool) (s : String) : M Unit := unless b do throw s!"{what}: {s}"
+    match e with
+    | .snap m =>
+      let prev := if k = 0 then none else some evs[k - 1]!
+      let writable : Nat → Writable := match prev with
+        | some (.inc ..) | some (.dec ..) | some .panic => fun _ => .none
+        | some (.alloc p ..) => fun q => if q = p then .any else .none
+        | _ => fun _ => .stores
+      snapshot m writable what
+    | .inc a n =>
+      needs (after && before) "an operation without a snapshot before and after it"
+      publish a what; step (.retain a n) what
+    | .dec a =>
+      needs (after && before) "an operation without a snapshot before and after it"
+      publish a what; step (.drop a) what
+    | .decFree a => throw s!"{what}: a drop that frees {a} is not replayed"
+    | .alloc p n ss =>
+      needs (after && before) "an operation without a snapshot before and after it"
+      step (.alloc p n) what
+      modify fun r => { r with ss := (p, ss) :: r.ss, regions := r.regions ++ [(p, n, none)],
+                               fresh := p :: r.fresh }
+    | .store a off =>
+      let some n ← isRaw a | throw s!"{what}: a store into {a}, which is not an unpublished block"
+      unless 8 ≤ off ∧ off + 8 ≤ n do throw s!"{what}: a store at offset {off} of the {n}-byte block at {a}"
+      modify fun r => { r with stores := (a, off) :: r.stores, allStores := (a, off) :: r.allStores }
+    | .hidden w => throw s!"{what}: the runtime's {w} inside the call"
+    | .panic =>
+      needs after "a panic without a snapshot before it"
+      unless terminalPanic evs k do
+        throw s!"{what}: a panic followed by more than the snapshot at the exit (it returned, or the runtime acted inside the call)"
+      unless panics do throw s!"{what}: a terminal panic under a policy without panics"
+      -- the exit's snapshot: nothing changed since the one before the panic
+      if let .snap m := evs[k + 1]! then snapshot m (fun _ => .none) s!"{what} (at the exit)"
+      return .abort .panic
+    | .panicAlloc _ | .panicFree _ => throw s!"{what}: the runtime's allocation or free inside the call as it reports a panic"
+    | .panicReturned => throw s!"{what}: a panic that returns runs lean_panic_fn inside the call"
+    | .ret r =>
+      needs (after && last) "a return without a snapshot before it, or not the call's last record"
+      while true do
+        let some (p, _) := (← get).c.raw.head? | break
+        publish p what
+      unless retB (← get).c r do
+        throw s!"{what}: the return of {r} does not hold exactly its reference with no block"
+      return .ret r
+    | .oom req n =>
+      -- (lean_internal_panic_out_of_memory leaves through `_exit`: no
+      -- snapshot at the exit can be taken)
+      needs (after && last) "an end without a snapshot before it, or not the call's last record"
+      unless 0 < n do throw s!"{what}: out of memory at a request of 0 bytes"
+      unless req = n do throw s!"{what}: the allocator refused {n} bytes, the helper requested {req}"
+      return .abort (.outOfMemory n)
+  throw s!"{cl.fixture} {cl.fn}: the call did not end"
+
+/-- Check one call; the steps of the accepted replay, and their targets
+(an argument's index, `new` for a block of the call, or `other`). -/
+def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act × List String) := do
+  let rd := reader (cl.objs ++ cl.reserved)
+  let mut heap : List (Nat × Obj) := []
+  for o in cl.objs do
+    let some obj := decode o | throw s!"{cl.fixture} {cl.fn}: cannot decode the entry object at {o.addr}"
+    unless decide (ObjAt rd o.addr obj) do
+      throw s!"{cl.fixture} {cl.fn}: the entry object at {o.addr} is not ObjAt its bytes"
+    unless obj.extent = o.size do
+      throw s!"{cl.fixture} {cl.fn}: extent {obj.extent} but lean_object_byte_size {o.size} at {o.addr}"
+    heap := heap ++ [(o.addr, obj)]
+  unless (heap.map (·.1)).Nodup do throw s!"{cl.fixture} {cl.fn}: an entry object twice"
+  -- the entry heap is closed and disjoint, so `Encodes` holds of it
+  -- (`encodes_ofList_iff`)
+  unless decide (EncodesList heap rd) do
+    throw s!"{cl.fixture} {cl.fn}: the entry objects are not a closed, disjoint heap"
+  for w in cl.args ++ cl.keeps do
+    unless decide (IsScalar w) ∨ heap.any (·.1 = w) do
+      throw s!"{cl.fixture} {cl.fn}: the argument or kept object {w} is not a dumped object"
+  -- The handoff supplied the ownership the entry state assumes: a
+  -- single-threaded count covers the call's tokens, the references from
+  -- the entry objects and the driver's own.
+  for (a, o) in heap do
+    if o.1.rc < 0 then
+      throw s!"{cl.fixture} {cl.fn}: a multi-threaded count at {a}, outside the fixtures' domain"
+    if 0 < o.1.rc then
+      let need := argRefs cl.args a + (heap.map fun q => q.2.2.refs.count a).sum + cl.keeps.count a
+      unless need ≤ o.1.rc.toNat do
+        throw s!"{cl.fixture} {cl.fn}: the count {o.1.rc} at {a} is below the {need} references the entry assumes"
+  let blocks := heap.map fun (a, o) => (a, o.extent)
+  -- A reserved block is live at the call: an exclusive closure's bytes,
+  -- of its extent, apart from the objects and from each other.
+  let mut pending : List (Nat × Nat) := []
+  for b in cl.reserved do
+    let some o := decode b | throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} decodes to no object"
+    let isClosure : Bool := match o.2 with | .closure .. => true | _ => false
+    unless isClosure ∧ o.1.rc = 1 ∧ o.extent = b.size do
+      throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} is not a live exclusive closure of its size"
+    unless apartB ⟨heap, pending, blocks, rd, [], []⟩ b.addr b.size do
+      throw s!"{cl.fixture} {cl.fn}: the reserved block at {b.addr} overlaps the entry's storage"
+    pending := pending ++ [(b.addr, b.size)]
+  let c0 := entryCS cl.args heap pending blocks rd
+  let (ending, r) ← (replay panics cl).run
+    { c := c0, regions := (cl.objs ++ cl.reserved).map fun o => (o.addr, o.bytes.size, some o.bytes) }
+  let acts := r.acts.reverse
+  -- The hypotheses of `callPost_ok_of_check` / `callPost_abort_of_check`,
+  -- decided on the whole run from the entry state.
+  let some cs := c0.run acts | throw s!"{cl.fixture} {cl.fn}: the run is not accepted from the entry"
+  match ending with
+  | .ret r =>
+    unless retB (lastOr c0 cs) r do throw s!"{cl.fixture} {cl.fn}: the run does not end as a return"
+    -- each reserved block, its bytes unchanged at every snapshot (it is
+    -- a tracked region the replay does not write), freed after the call
+    -- with its size
+    unless cl.released.map (fun (a, n) => (a, n.getD 0)) == pending ∧ cl.released.all (·.2.isSome) do
+      throw s!"{cl.fixture} {cl.fn}: the reserved blocks {pending} are released as {cl.released}"
+  | .abort _ =>
+    unless cl.released.isEmpty do throw s!"{cl.fixture} {cl.fn}: a release after an abort"
+  let target (a : Nat) : String :=
+    match cl.args.idxOf? a with
+    | some i => s!"@{i}"
+    | none => if a ∈ r.fresh then "@new" else "@other"
+  let stores := r.allStores.reverse.map fun (p, off) => s!"store{target p}+{off}"
+  let sig := (· ++ stores) <| acts.map fun
+    | .retain a n => s!"retain{target a}x{n}" | .drop a => s!"drop{target a}" | .alloc _ n => s!"alloc{n}"
+    | .init .. => "init" | .publish p _ => s!"publish{target p}"
+  return (ending, acts, sig)
+
+def kind : Act → String
+  | .retain .. => "retain" | .drop .. => "drop" | .alloc .. => "alloc" | .init .. => "init"
+  | .publish .. => "publish"
+
+end ClosureCheck
+
+open ClosureCheck in
+def main (args : List String) : IO UInt32 := do
+  let (panics, path) ← match args with
+    | ["--panics", p] => pure (true, p)
+    | [p] => pure (false, p)
+    | _ => IO.eprintln "usage: closurecheck [--panics] TRACE"; return 2
+  let calls ← match parse (← IO.FS.readFile path) with
+    | .ok cs => pure cs
+    | .error e => IO.eprintln s!"closurecheck: {e}"; return 1
+  let mut bad := 0
+  let mut rets := 0
+  let mut aborts := 0
+  let mut counts : List (String × Nat) := []
+  let mut ended := false
+  for cl in calls do
+    if ended then
+      IO.eprintln s!"closurecheck: {cl.fixture} {cl.fn}: a call after one that ended the process"
+      bad := bad + 1
+    match checkCall panics cl with
+    | .error e => IO.eprintln s!"closurecheck: {e}"; bad := bad + 1
+    | .ok (ending, acts, sig) =>
+      match ending with
+      | .ret _ => rets := rets + 1
+      | .abort why =>
+        aborts := aborts + 1
+        ended := true
+        IO.println s!"closurecheck: {cl.fixture} {cl.fn} ends in {match why with
+          | .outOfMemory n => s!"out of memory at {n} bytes" | .internal => "internal" | .panic => "a panic"}"
+      for a in acts do
+        counts := match counts.lookup (kind a) with
+          | some n => (kind a, n + 1) :: counts.filter (·.1 != kind a)
+          | none => (kind a, 1) :: counts
+      IO.println s!"steps: {cl.fixture} {cl.fn}: {" ".intercalate sig}"
+  if calls.isEmpty then IO.eprintln "closurecheck: no calls"; bad := bad + 1
+  let ops := ", ".intercalate (["retain", "drop", "alloc", "init", "publish"].map fun k =>
+    s!"{(counts.lookup k).getD 0} {k}")
+  IO.println s!"closurecheck: {calls.length} calls ({rets} returns, {aborts} aborts), steps: {ops}, {bad} failures"
+  return if bad = 0 then 0 else 1

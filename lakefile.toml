@@ -75,3 +75,9 @@ srcDir = "tests"
 name = "rcagree"
 root = "RCAgree"
 srcDir = "tests"
+
+# The closure check (`scripts/closures.sh`).
+[[lean_exe]]
+name = "closurecheck"
+root = "ClosureCheck"
+srcDir = "tests"
