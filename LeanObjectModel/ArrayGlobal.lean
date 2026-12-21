@@ -905,7 +905,7 @@ increments refers to `r`, an address without an object, nor is any of
 domain has each of their counts readable at an object
 (`DropCountWords`, `CountWordAt`). -/
 theorem CopyArrayPreGlobal.shared_fresh {hdr : ObjHdr} {cap : Nat} {elems : List Nat}
-    (h : CopyArrayPreGlobal held own L D a expand V rd)
+    (h : CopyArrayPreGlobal A held own L D a expand V rd)
     (ha : V.heap a = some (hdr, .array cap elems)) (h1 : hdr.rc ≠ 1) (hrn : V.heap r = none) :
     (∀ c oc, DropExhausts (V.heap.incEach (ObjBody.array cap elems).refs) a c →
       V.heap.incEach (ObjBody.array cap elems).refs c = some oc → r ∉ oc.2.refs) ∧

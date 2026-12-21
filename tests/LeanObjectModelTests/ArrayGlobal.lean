@@ -1080,16 +1080,16 @@ theorem exhausts_eq₆ {c : Nat} (h : DropExhausts (V₆.heap.incEach [0x800]) 0
       (fun b hb => by simp [ih b hb]) c
     omega
 
-theorem countWord₆ : CountWordAt V₆ rd₆ 0x800 :=
+theorem countWord₆ : CountWordAt A V₆ rd₆ 0x800 :=
   countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide) (by decide)
     (by simp) (by decide)
 
 /-- The copy of `A₆` is in the shared path's domain: -/
-theorem copyPre₆ : CopyArrayPreGlobal (heldOf hl₆) (heldOf hl₆) L₆ [] 0x500 false V₆ rd₆ := by
+theorem copyPre₆ : CopyArrayPreGlobal A (heldOf hl₆) (heldOf hl₆) L₆ [] 0x500 false V₆ rd₆ := by
   have hA : V₆.heap 0x500 = some (arr (-1) 0x800) := rfl
   have hci : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   refine ⟨inv₆, fun _ => Nat.le_refl _, by decide, _, _, _, hA,
-    (by decide : ObjAt rd₆ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide,
+    (by decide : ObjAt A rd₆ 0x500 (arr (-1) 0x800)).arraySourceAt, by decide,
     by simp [L₆, InFlight.src], fun h => absurd h (by decide),
     fun _ => ⟨fun c hc => ⟨by simp, ?_⟩, ?_⟩⟩
   · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc
@@ -1128,7 +1128,7 @@ returns a copy, not an abort), though what `A₆` reaches is not closed,
 whatever address the allocator hands out, `0x300` included: the
 invariant holds after it, the `stale` entry still in the ledger, and the
 result is exclusive. -/
-theorem copy₆ {E : RuntimeEnv} {rd' : ByteReader} {r : Nat} {V' : AllocView}
+theorem copy₆ {E : RuntimeEnv A} {rd' : ByteReader} {r : Nat} {V' : AllocView}
     (hc : CopyExpandArray E 0x500 false V₆ rd₆ (.ok (r, V', rd'))) :
     ∃ L', GlobalInv V' (fun c => heldOf hl₆ c + single r c - single 0x500 c) (L₆ ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₆ c + single r c - single 0x500 c)
@@ -1242,7 +1242,7 @@ the element incremented, then `A₆` dropped, which frees `A₆` and takes
 the element back to `-1`. -/
 theorem run₆ : CopyExpandArray anyFresh 0x500 false V₆ rd₆ (.ok (0x300, V₆', rd₆')) := by
   refine ⟨(arr (-1) 0x800).1, 1, [0x800], rfl, ?_⟩
-  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
+  refine ⟨⟨by decide, by decide, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
     fun b hb => ?_⟩, rd₆₁, fun x hx => ?_, by decide, ?_⟩
   · have hm := mem_of_lookup hc
     simp only [l₆, List.mem_cons, List.not_mem_nil, or_false] at hm

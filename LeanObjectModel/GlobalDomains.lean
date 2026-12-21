@@ -599,7 +599,7 @@ theorem edgesFrom_set_fresh {R : List Nat}
 /-- What the drop of `a` touches has an object when its count words are
 readable (`DropCountWords`), so nothing it can exhaust has an edge to an
 address without an object in the view. -/
-theorem DropCountWords.avoids {V : AllocView} {rd : ByteReader} (hcw : DropCountWords H V rd a)
+theorem DropCountWords.avoids {V : AllocView} {rd : ByteReader} (hcw : DropCountWords A H V rd a)
     (hr : V.heap r = none) : ∀ c oc, DropExhausts H a c → H c = some oc → r ∉ oc.2.refs :=
   fun c oc hc hoc hm => by
     obtain ⟨o', ho', -⟩ := hcw r (.inr ⟨c, oc, hc, hoc, hm⟩); rw [hr] at ho'; cases ho'
@@ -677,7 +677,7 @@ theorem CountWordAt.addObj {E : RuntimeEnv A} {c : Nat} (h : CountWordAt A V rd 
 
 /-- A fresh block has no object at its address, when every object is at
 least a header long (the block is apart from every object). -/
-theorem AllocView.FreshBlock.heap_none {E : RuntimeEnv} {n : Nat}
+theorem AllocView.FreshBlock.heap_none {E : RuntimeEnv A} {n : Nat}
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hf : V.FreshBlock E n r) :
     V.heap r = none := by
   obtain ⟨hn0, -, -, hap, -, -⟩ := hf
