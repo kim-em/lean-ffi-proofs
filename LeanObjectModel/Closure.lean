@@ -50,10 +50,12 @@ contract.
 `IsFun S H w g` is the heap interpretation of a one-argument function
 value: `w` is a closure missing one argument whose code computes `g`
 (`Computes1`) and accepts every argument (`Accepts1`): from every entry
-state its outcomes obey the operation rules of decision 26 b′
-(`CallRules.lean`, through `CodeSpec.Legal`) and it returns, or runs out
-of memory where no block is free (`CodeSpec.Progress`). So code that
-allocates its result can be an `IsFun`. Its captures may be heap
+state its executions obey the operation rules of decision 26 b′
+(`CallRules.lean`, through `CodeSpec.Legal`) within its resource bound,
+and each returns or ends in a resource failure (`CodeSpec.Progress`);
+under the allocator and termination premises it returns from an entry
+with room for its bound (`CodeSpec.returns`, `apply1_returns`). So code
+that allocates its result can be an `IsFun`. Its captures may be heap
 objects: the code may assume a capture invariant, local to what the
 captures reach (`CapturesLocal`), which holds now and which the release
 keeps when the closure is not multi-threaded (`ReleaseClosure.capture`).
@@ -91,14 +93,50 @@ namespace LeanObjectModel
 
 /-! ## Code specifications -/
 
+/-- The words of a body's fields renamed by `σ`; its kind, sizes and
+payload kept. -/
+def ObjBody.mapFields (σ : Nat → Nat) : ObjBody → ObjBody
+  | .ctor objs sc => .ctor (objs.map σ) sc
+  | .array cap elems => .array cap (elems.map σ)
+  | .sarray cap data => .sarray cap data
+  | .string cap len data => .string cap len data
+  | .closure fn ar fixed => .closure fn ar (fixed.map σ)
+  | .sealed k size fs => .sealed k size (fs.map σ)
+
+/-- The words `args'` in `H'` are the words `args` in `H` relocated
+(decision 45 A): the graph the arguments root, moved by a renaming `σ`
+of its addresses that is one-to-one on it (sharing kept) and fixes
+every word that is not a reference (tagged scalars and null), so that
+each object of the graph is at its new address with its header (counts
+included), kind, sizes, payload and fields in order, each field
+renamed. Nothing outside the graph is related. -/
+def Relocated (H : LeanHeap) (args : List Nat) (H' : LeanHeap) (args' : List Nat) : Prop :=
+  ∃ σ : Nat → Nat, (∀ w, IsScalar w ∨ w = 0 → σ w = w) ∧ args' = args.map σ ∧
+    (∀ a b, Reachable H (· ∈ args) a → Reachable H (· ∈ args) b → σ a = σ b → a = b) ∧
+    ∀ a, Reachable H (· ∈ args) a → H' (σ a) = (H a).map fun o => (o.1, o.2.mapFields σ)
+
 /-- What calling a function pointer with owned argument words does: its
-domain `Pre` and its outcomes `Post`, over the same states as the
-runtime contracts; and whether its configuration lets it end in a
-terminal `panic!` (`panics`, not by default). -/
+domain `Pre`; its executions, each an observation (`CallObs`, the states
+the execution projects to and how it ended, its allocation attempts
+among them) with its outcome (`Exec`, decision 45 B); a resource bound
+in bytes on what an execution asks the allocator for, a function of the
+argument graph that relocating it does not change (`bound`, decision 45
+A); and whether its configuration lets it end in a terminal `panic!`
+(`panics`, not by default). The executions are what the adapter's
+projection of every actual execution of the code is among (the
+execution-projection obligation, docs/TRUST.md). -/
 structure CodeSpec where
   Pre : List Nat → AllocView → ByteReader → Prop
-  Post : List Nat → AllocView → ByteReader → Outcome (Nat × AllocView × ByteReader) → Prop
+  Exec : List Nat → AllocView → ByteReader → CallObs → Outcome (Nat × AllocView × ByteReader) → Prop
+  bound : List Nat → LeanHeap → Nat := fun _ _ => 0
+  bound_relocated : ∀ H args H' args', Relocated H args H' args' → bound args H = bound args' H' := by
+    intros; rfl
   panics : Prop := False
+
+/-- The outcomes of `spec`'s executions. -/
+def CodeSpec.Post (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader)
+    (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
+  ∃ obs, spec.Exec args V rd obs out
 
 /-- The specs of the function pointers closures may hold; `none` for
 code with no spec, which no contract here calls. -/
@@ -349,60 +387,109 @@ def CodeSpec.globals (_ : CodeSpec) : Nat → Prop := fun _ => False
 /-- The configuration of `spec`'s code. -/
 def CodeSpec.policy (spec : CodeSpec) : CallPolicy := ⟨spec.panics⟩
 
-/-- Every outcome of `spec` on `args` from `V` and `rd` is the end of a
-legal run of the operation rules (decision 26 b′, `CallPost`).
+/-- Every execution of `spec` on `args` from `V` and `rd` is observed as
+a legal run of the operation rules to its outcome (decision 26 b′,
+`CallPost`), and asks the allocator for at most the spec's bound
+(`CallObs.demand`, decision 45 A).
 
-This is an endpoint guarantee: a spec describes outcomes, not
-executions, so it can only say that some legal observation ends there.
-Nor does it check an abort's reason, which `Outcome.abort` does not
-carry: any abort has a legal observation (an `internal` end). An abort
-ends the process, so no caller observes the difference; the panic
-policy constrains the actual execution, under the projection premise.
-The frame at every state of the actual execution (`CallPost.trace`)
-rests on the stronger premise of `CallRules.lean`, that the code's
-executions project onto the rules, which the fixtures are to check
-(question 1 of the stage-1 review, default a); a caller that needs
-the intermediate states carries that premise, not this. This is the one
+The observation is the execution's (decision 45 B): `Legal`, `Progress`
+and the allocation summary constrain the same executions, so an abort's
+reason is the execution's own, and its failed request one the execution
+made. The frame at every state of the execution (`CallPost.trace`) and
+the allocation events rest on the trusted premise of `CallRules.lean`,
+that the code's executions project onto the rules, and on the
+adapter's, that its observation is that projection. This is the one
 place that choice is made for code specs. -/
 def CodeSpec.Legal (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
-  ∀ out, spec.Post args V rd out → ∃ obs, CallPost .anyRoom spec.globals spec.policy args V rd obs out
+  ∀ obs out, spec.Exec args V rd obs out →
+    CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
+      obs.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
 
-/-- `spec` on `args` from `V` and `rd` has an outcome, with a legal
-observation, that is a return, or an abort only because an allocation
-of a size mimalloc may grant (`n ≤ mallocMax`) could not be: the entry
-view has no free block of `n` bytes at a packable address. Room is
-judged at entry, not at the state the run reached, so a witness cannot
-exhaust memory itself to qualify; the price is that a spec must return
-where its code's own earlier allocations would leave no room for a
-later one but the entry had it.
+/-- `spec` on `args` from `V` and `rd` has an execution, and every one of
+its executions returns or ends in a resource failure (`outOfMemory`: a
+request the allocator refused for lack of storage, decision 45 C), not
+in a size rejection, an internal failure or a panic.
 
-This is the one place question 3 is decided. Its default, a, puts out
-of memory at a failed allocation, not at a fixed room threshold like
-#60's; but which allocation may fail is judged against the entry
-view's free storage, not the reached state's (above), so a genuine
-failure of a second allocation that a first used up the room for does
-not witness progress. A spec cannot pass by aborting everywhere: at an entry with
-room for any such block (a small heap) it must return. The request's
-size is the spec's word: a spec could abort with an invented size
-where the heap is too fragmented for it but not for the code's actual
-request; only the trusted premise excludes that. Ends past a runtime
-size check (`BigNat`'s cap, an unboxed byte-array capacity, an array
-size that overflows) are not out of memory here: a closure whose code
-can reach one needs a representation domain (`LeanRepr.Dom`) that
-excludes those arguments; the standard instances' domains (`Nat`'s is
-everything) do not. The size of the failed request is also the spec's
-word: at an entry whose free storage is fragmented (a reserved block
-near the top of the packable range, say), a spec can claim a request
-too large for any gap where the code's would fit; tying the size to the
-code needs a declared request bound, a question for Kim. Heap captures
-make this reachable at every entry of a closure: a live capture at the
-last aligned packable address (`2 ^ 48 - 8`) leaves no packable block of
-`mallocMax` bytes, so a spec that only aborts with that size passes
-wherever its capture is live. -/
+This is the one place question 3 is decided. A resource failure may
+happen in any state (mimalloc may refuse a request with room in the
+view), so a spec does not promise a return here; it does under the
+allocator premise (`AllocServes`): from an entry with one free gap of
+its bound, an execution asking for at most the bound in total is
+served, and so returns (`CodeSpec.returns`). Two blocks live together
+are counted together (`CallObs.demand`), so a gap that holds each alone
+but not both is not room. The bound is relocation-invariant
+(`CodeSpec.bound_relocated`), so a spec cannot pick it from where its
+arguments lie, a capture at the last packable address say. Ends past a
+runtime size check (`BigNat`'s cap, an unboxed byte-array capacity, an
+array size that overflows) are size rejections: a closure whose code
+can reach one needs a domain (`Pre`, `LeanRepr.Dom`) that excludes
+those arguments. -/
 def CodeSpec.Progress (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader) : Prop :=
-  ∃ out obs, spec.Post args V rd out ∧ CallPost .anyRoom spec.globals spec.policy args V rd obs out ∧
-    (out = .abort → ∃ n, obs.ending = some (.outOfMemory n) ∧ n ≤ mallocMax ∧
-      ∀ p, Packable p → ¬ V.FreshBlock .anyRoom n p)
+  (∃ obs out, spec.Exec args V rd obs out) ∧
+    ∀ obs, spec.Exec args V rd obs .abort → ∃ n, obs.ending = some (.outOfMemory n)
+
+/-- `V` has one free gap of `n` bytes at a packable object address
+(none needed for `n = 0`). -/
+def AllocView.Room (V : AllocView) (n : Nat) : Prop :=
+  n = 0 ∨ ∃ p, Packable p ∧ V.FreshBlock .anyRoom n p
+
+/-- **The allocator premise** (decision 45, docs/TRUST.md): an execution
+observed as `obs` from the state `s` of the view `V`, where `V` has one
+free gap of `B` bytes and the execution asks for at most `B` bytes in
+all, does not end in a resource failure. mimalloc does not promise
+this (its pages and segments are not a single gap); it is the premise
+under which a return is claimed. -/
+def AllocServes (V : AllocView) (s : CallState) (B : Nat) (obs : CallObs) : Prop :=
+  V.Room B → obs.demand s ≤ B → ∀ n, obs.ending ≠ some (.outOfMemory n)
+
+/-- An outcome of a legal spec has a legal observation: its execution's. -/
+theorem CodeSpec.Legal.callPost {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)} (hL : spec.Legal args V rd)
+    (h : spec.Post args V rd out) :
+    ∃ obs, CallPost .anyRoom spec.globals spec.policy args V rd obs out :=
+  let ⟨obs, hx⟩ := h; ⟨obs, (hL obs out hx).1⟩
+
+/-- A resource failure's request is part of the demand, at least a
+word. -/
+theorem CallObs.oom_le_demand {obs : CallObs} {s : CallState} {n : Nat}
+    (h : obs.ending = some (.outOfMemory n)) (hn : 0 < n) : 8 ≤ obs.demand s := by
+  simp only [CallObs.demand, CallObs.requests, h, Option.map_some, Option.getD_some,
+    CallEnd.request, List.map_append, List.sum_append, List.map_cons, List.map_nil,
+    List.sum_cons, List.sum_nil, align8]
+  omega
+
+/-- **The return guarantee** (decision 45): an execution of a legal spec
+with progress, from an entry with one free gap of the spec's bound,
+returns, under the allocator premise for that execution (`AllocServes`).
+Its observation is then a legal run to the return. The execution is
+the code's actual one under the adapter's projection obligation, and
+exists under the termination premise (docs/TRUST.md). -/
+theorem CodeSpec.returns {spec : CodeSpec} {args : List Nat} {V : AllocView} {rd : ByteReader}
+    {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)} (hL : spec.Legal args V rd)
+    (hP : spec.Progress args V rd) (hx : spec.Exec args V rd obs out)
+    (hA : AllocServes V (CallState.entry args V rd) (spec.bound args V.heap) obs)
+    (hroom : V.Room (spec.bound args V.heap)) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost .anyRoom spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
+  match out, hx with
+  | .ok (r, V', rd'), hx => exact ⟨r, V', rd', rfl, (hL obs _ hx).1⟩
+  | .abort, hx =>
+    obtain ⟨n, hn⟩ := hP.2 obs hx
+    exact absurd hn (hA hroom (hL obs _ hx).2 n)
+
+/-- A legal spec with progress whose bound is 0 at an entry returns
+there, with no premise on the allocator or on room: none of its
+executions asks for storage, and an abort would be a failed request. -/
+theorem CodeSpec.returns_of_bound_zero {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hL : spec.Legal args V rd) (hP : spec.Progress args V rd) (hx : spec.Exec args V rd obs out)
+    (h0 : spec.bound args V.heap = 0) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost .anyRoom spec.globals spec.policy args V rd obs (.ok (r, V', rd')) := by
+  refine CodeSpec.returns hL hP hx (fun _ hd n hn => ?_) (.inl h0)
+  have hpos := ((hL obs out hx).1.requests_ok.2 n hn).1
+  have := CallObs.oom_le_demand (s := CallState.entry args V rd) hn hpos
+  omega
 
 /-- The code `spec` accepts the fixed arguments `fixed` and one more
 argument representing any `x` in the domain: from every entry state of
@@ -410,12 +497,12 @@ the call on 64-bit words in which the capture invariant `Cap` holds
 (`EntryOK`, for any caller's frame: a consistent view, sound
 counts with a reference for each occurrence of a non-scalar argument
 word, the arguments and what they reach live and in a drop's storage),
-its domain holds, every outcome obeys the operation rules
-(`CodeSpec.Legal`), and it has a return, or an out-of-memory end where
-no block is free (`CodeSpec.Progress`). The rules' summary
+its domain holds, every execution obeys the operation rules within the
+spec's bound (`CodeSpec.Legal`), and it has an execution, each returning
+or ending in a resource failure (`CodeSpec.Progress`). The rules' summary
 (`CallPost.summary`) then gives the caller what it needs to go on. So a
 spec cannot make `Computes1` hold by having an empty domain, no
-outcome, or only broken return states, at any entry state there is.
+execution, or only broken return states, at any entry state there is.
 The fixed arguments are 64-bit words, required rather than assumed, so
 a capture past the word size cannot empty the entry states.
 
@@ -536,8 +623,8 @@ def CodeSpec.Computes2 {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 /-- `CodeSpec.Accepts1` for two arguments: from every entry state of
 the call in which the arguments represent any `x` and `y` in the
 domain and the capture invariant `Cap` holds, the spec's domain holds,
-its outcomes obey the rules, and it has a return or an out-of-memory
-end where no block is free. -/
+its executions obey the rules within its bound, and each returns or
+ends in a resource failure. -/
 def CodeSpec.Accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (fixed : List Nat)
     (Cap : LeanHeap → Prop) : Prop :=
   (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
@@ -1116,9 +1203,53 @@ theorem apply1_callPost_of {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeS
     · exact hacc.1 w hw
     · simp only [List.mem_singleton] at hw; subst hw; exact ha'
   have hE : EntryOK F spec.globals (fixed ++ [a]) V₁ rd₁ := hE₁.no_globals
-  obtain ⟨obs, hobs⟩ := (hacc.2 x a V₁ rd₁ F hx hax₁ hw hcap₁ hE).2.1 _ hpost
+  obtain ⟨obs, hobs⟩ := (hacc.2 x a V₁ rd₁ F hx hax₁ hw hcap₁ hE).2.1.callPost hpost
   exact ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, ho, hs, hrel, hE, hobs,
     hc x a V₁ rd₁ r V' rd' hx hax₁ hcap₁ hpost⟩
+
+/-- **An application returns** (decision 45): `lean_apply_1(f, a)` on a
+closure representing `g` (`IsFun`) from a caller's entry state, whose
+code's execution after the release (`ReleaseClosure`, at any count)
+is `obs` (the termination premise, and the adapter's projection
+obligation, docs/TRUST.md), returns where the state after the release
+has one free gap of the code's bound and the allocator serves that
+execution (`AllocServes`, the allocator premise); its result represents
+`g x`. Room is judged at the callee's entry, after the release, and is
+portable: the bound is relocation-invariant (`CodeSpec.bound_relocated`). -/
+theorem apply1_returns {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {G : Nat → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
+    {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFun S V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK F G [f, a] V rd)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs out)
+    (hA : AllocServes V₁ (CallState.entry (fixed ++ [a]) V₁ rd₁) (spec.bound (fixed ++ [a]) V₁.heap) obs)
+    (hroom : V₁.Room (spec.bound (fixed ++ [a]) V₁.heap)) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost .anyRoom spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r := by
+  have hp := hf.not_isScalar
+  obtain ⟨-, hdr', fn', fixed', spec', Cap, ho', -, hs', -, hloc, hcap, hacc, -, hc⟩ := hf
+  rw [ho] at ho'
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
+  obtain ⟨rfl, rfl, -, rfl⟩ := ho'
+  rw [hs] at hs'; cases hs'
+  obtain ⟨hE₁, hsh⟩ := ReleaseClosure.entryOK hentry hp ho hrel
+  have hroots : ∀ c ∈ fixed ++ [a], ∀ d, Footprint V.heap c d →
+      Reachable V.heap (fun q => 0 < argRefs (fixed ++ [a]) q) d := fun c hc d hd =>
+    hd.mono_roots fun q ⟨hq, hns⟩ => argRefs_pos (hq ▸ hc) hns
+  have hcap₁ : Cap V₁.heap :=
+    hloc _ _ (fun d ⟨c, hc, hd⟩ => hsh d (hroots c (List.mem_append_left _ hc) d hd)) hcap
+  have hax₁ : LeanRepr.boxed V₁.heap x a := ha _ fun d hd => hsh d (hroots a (by simp) d hd)
+  have hw : ∀ w ∈ fixed ++ [a], w < addrSpace := fun w hw => by
+    rcases List.mem_append.mp hw with hw | hw
+    · exact hacc.1 w hw
+    · simp only [List.mem_singleton] at hw; subst hw; exact ha'
+  obtain ⟨-, hL, hP⟩ := hacc.2 x a V₁ rd₁ F hx hax₁ hw hcap₁ hE₁.no_globals
+  obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns hL hP hexec hA hroom
+  exact ⟨r, V', rd', rfl, hcp, hc x a V₁ rd₁ r V' rd' hx hax₁ hcap₁ ⟨obs, hexec⟩⟩
 
 /-- `apply1_callPost_of` for an argument whose representation is local. -/
 theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr.Local α] [LeanRepr β] {S : CodeSpecs}

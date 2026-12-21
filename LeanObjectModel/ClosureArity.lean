@@ -570,8 +570,8 @@ theorem apply2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanRepr �
 among its fixed arguments, whose code computes `g` (`Computes1`) under
 a local capture invariant that holds now. The over-application theorems
 need only this, so they are stated with it: it is implied by `IsFun`
-(`IsFun.computesAt`), whose code may allocate and run out of memory
-(`CodeSpec.Progress`). -/
+(`IsFun.computesAt`), whose code may allocate and end in a resource
+failure (`CodeSpec.Progress`). -/
 def ComputesAt {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop,
@@ -821,7 +821,7 @@ theorem apply_over2_correct {α β γ : Type} [LeanRepr α] [LeanRepr β] [LeanR
         have := argRefs_pos (l := [w]) (q := q) (by simp [hq]) hns
         omega
   obtain ⟨F', hE₀, hafter⟩ := key
-  obtain ⟨obs, hobs⟩ := (hacc.2 x a V₀ rd₀ F' hx (ha.2 _) hw₀ hcap₀ hE₀).2.1 _ hpost
+  obtain ⟨obs, hobs⟩ := (hacc.2 x a V₀ rd₀ F' hx (ha.2 _) hw₀ hcap₀ hE₀).2.1.callPost hpost
   obtain ⟨hE₃, hsh⟩ := hafter obs hobs
   have hw₂ : IsFun S V₂.heap w (g x) := hcomp x a V₀ rd₀ w V₂ rd₂ hx (ha.2 _) hcap₀ hpost
   have hw₃ : IsFun S V₃.heap w (g x) := IsFun.frame hsh hw₂

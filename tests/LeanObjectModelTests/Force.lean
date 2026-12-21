@@ -50,7 +50,7 @@ theorem lazy_apply (E : RuntimeEnv) (rd : ByteReader) :
   simp only [ApplyAux, List.length_cons, List.length_nil]
   rw [ite_eq_right_of_eq_false _ _ (eq_false (by decide))]
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], h40, ?_⟩
-  refine ⟨idSpec, rfl, clearedView.freeObj 0x40, rd, ?_, trivial, rfl, rfl, rfl⟩
+  refine ⟨idSpec, rfl, clearedView.freeObj 0x40, rd, ?_, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [], h40, ?_⟩
   rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
   exact ⟨_, 24, h40, by simp [lazyView, AllocView.setThunk], rfl, fun _ _ => rfl⟩
@@ -72,7 +72,7 @@ theorem lazy_apply_inv {E : RuntimeEnv} {rd rd₂ : ByteReader} {r : Nat} {V₂ 
   obtain ⟨spec, hs, V₁, rd₁, hrel, -, hpost⟩ := h
   simp [idSpecs] at hs
   subst hs
-  obtain ⟨hr, rfl, -⟩ := hpost
+  obtain ⟨_, -, hr, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at hr
   obtain ⟨hdr', fn', ar', fixed', ho', hrel⟩ := hrel
   rw [clearedView_heap] at ho'
@@ -163,7 +163,7 @@ theorem lazy_unforced : IsUnforcedThunk idSpecs lazyView.heap 0x80 (fun (_ : Uni
     rfl, by simp, fun _ _ _ h => h, trivial, idSpec_accepts1,
     realizable_ofList (by decide) (by decide) _ _, ?_⟩
   intro x aw V rd r V' rd' _ hx _ hpost
-  obtain ⟨h1, rfl, -⟩ := hpost
+  obtain ⟨_, -, h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   subst h1; exact hx
 

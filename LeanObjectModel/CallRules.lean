@@ -46,11 +46,16 @@ the runtime's helpers, not of Lean IR instructions:
   - `freeRaw`: `mi_free` of a raw block the call owns.
 - **Ends.** A return, with the call holding exactly the reference to its
   result (`resultRefs`) and no raw block; or a permitted end
-  (`CallEnd.Permitted`): out of memory at an allocation (an allocator
-  returned null, which `lean_alloc_object` and `lean_alloc_small_object`
-  turn into `lean_internal_panic_out_of_memory`), or a terminal panic
-  the configuration allows (`CallPolicy.panics`). Either end needs a
-  legal prefix.
+  (`CallEnd.Permitted`): a failed allocation attempt, the run's last
+  transition, with its request and how it was refused (decision 45 B,
+  C): a resource failure (the allocator returned null, which
+  `lean_alloc_object` and `lean_alloc_small_object` turn into
+  `lean_internal_panic_out_of_memory`) or a size rejection (a request
+  refused whatever the storage); an unconditional runtime failure; or a
+  terminal panic the configuration allows (`CallPolicy.panics`). Either
+  end needs a legal prefix. The observation's allocation attempts
+  (`CallObs.requests`) are its `alloc` steps and its failed request,
+  and its demand (`CallObs.demand`) their total.
 
 `CallPost` is the trusted premise a code spec makes about the code
 (decision 26 b′): the observation of every execution (`CallObs`, the
@@ -284,19 +289,33 @@ inductive LegalRun (E : RuntimeEnv) (G : Nat → Prop) : CallState → List Call
   | step {s₁ s₂ s₃ : CallState} {tr : List CallState} :
       CallStep E G s₁ s₂ → LegalRun E G s₂ tr s₃ → LegalRun E G s₁ (s₂ :: tr) s₃
 
-/-- The ends of a call other than a return. -/
+/-- The ends of a call other than a return. A failed allocation attempt
+is the call's last transition: its request and how it was refused are
+the end's (decision 45 C): the allocator ran out of storage
+(`outOfMemory`), or the size was rejected whatever the storage
+(`sizeRejected`). -/
 inductive CallEnd where
-  /-- An allocation of `n` bytes failed: the allocator returned null and
-  the runtime ended the process (`lean_internal_panic_out_of_memory`),
-  or a runtime size check of a request of `n` bytes reported out of
-  memory (`lean_mk_empty_byte_array` with a capacity that is not a
-  scalar, `lean_bignum_panic_out_of_memory` past `BigNat`'s bound). -/
+  /-- A resource failure: a request of `n` bytes within the allocator's
+  limit (`n ≤ mallocMax`) for which the allocator returned null, and the
+  runtime ended the process (`lean_internal_panic_out_of_memory`, from
+  `lean_alloc_object`, `lean_alloc_small_object` and the other
+  allocation paths). More free storage could have served it. -/
   | outOfMemory (n : Nat)
+  /-- A size rejection: a request of `n` bytes refused for its size, so
+  that no amount of free storage would serve it: a size computation's
+  checked overflow (`lean_internal_panic_overflow`, as
+  `lean_alloc_array`'s for a capacity past `2 ^ 60`), a size past the
+  allocator's limit (`mallocMax`, for which mimalloc returns null
+  whatever its state), a capacity that is not a scalar
+  (`lean_mk_empty_byte_array` calls `lean_internal_panic_out_of_memory`
+  before any allocation), and `BigNat`'s size cap
+  (`lean_bignum_panic_out_of_memory`). `n` is the request's
+  mathematical size. -/
+  | sizeRejected (n : Nat)
   /-- A runtime failure that ends the process whatever the
-  configuration: `lean_internal_panic` and its forms other than out of
-  memory (`lean_internal_panic_overflow` when a size computation
-  overflows, as `lean_alloc_array`'s for a capacity past `2 ^ 60`;
-  `lean_internal_panic_unreachable`). -/
+  configuration and is not about a request:
+  `lean_internal_panic_unreachable` and the other forms of
+  `lean_internal_panic`. -/
   | internal
   /-- A terminal `panic!`: `lean_panic_fn` when `LEAN_ABORT_ON_PANIC` is
   set or `lean_set_exit_on_panic(true)` was called, which exits through
@@ -309,12 +328,14 @@ it may end in a terminal panic. -/
 structure CallPolicy where
   panics : Prop
 
-/-- The ends a policy permits: out of memory at an allocation of a
-positive size, which mimalloc may refuse in any state (apparent room in
-the view does not force it to succeed), an unconditional runtime
-failure, and a terminal `panic!` when the configuration allows one. -/
+/-- The ends a policy permits: a resource failure of a request of a
+positive size the allocator may grant, which mimalloc may refuse in any
+state (apparent room in the view does not force it to succeed); a size
+rejection; an unconditional runtime failure; and a terminal `panic!`
+when the configuration allows one. -/
 def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
-  | .outOfMemory n => 0 < n
+  | .outOfMemory n => 0 < n ∧ n ≤ mallocMax
+  | .sizeRejected _ => True
   | .internal => True
   | .panic => P.panics
 
@@ -324,6 +345,36 @@ abort, how it ended. -/
 structure CallObs where
   states : List CallState
   ending : Option CallEnd
+
+/-- The block granted between two consecutive observed states: the raw
+block an `alloc` step adds at the head of `raw`, the only operation that
+lengthens it (`CallStep.grant_alloc`). -/
+def CallState.grant (s t : CallState) : List (Nat × Nat) :=
+  if t.raw.length = s.raw.length + 1 ∧ t.raw.tail = s.raw then t.raw.take 1 else []
+
+/-- The blocks granted along the states `tr` from `s`, in order. -/
+def CallState.grants : CallState → List CallState → List (Nat × Nat)
+  | _, [] => []
+  | s, t :: tr => s.grant t ++ t.grants tr
+
+/-- The request of an end, if it is a failed allocation attempt. -/
+def CallEnd.request : CallEnd → List Nat
+  | .outOfMemory n => [n]
+  | .sizeRejected n => [n]
+  | _ => []
+
+/-- The allocation attempts of the observed execution from `s`, in
+order (decision 45 B): the sizes of the blocks granted, then the request
+of the failed attempt it ended with, if any. The events are the
+observation's: its `alloc` steps and its end. -/
+def CallObs.requests (obs : CallObs) (s : CallState) : List Nat :=
+  (s.grants obs.states).map (·.2) ++ (obs.ending.map CallEnd.request).getD []
+
+/-- The storage the observed execution from `s` asks for: its requests,
+each rounded up to a word (the alignment of an object address), summed.
+Blocks that are live together are counted together, and so is a block
+freed before a later request (an upper bound on the peak). -/
+def CallObs.demand (obs : CallObs) (s : CallState) : Nat := ((obs.requests s).map align8).sum
 
 /-- **The trusted effect contract of a call** on the argument words
 `args` from `V` and `rd` (decision 26 b′), for the observation `obs` of

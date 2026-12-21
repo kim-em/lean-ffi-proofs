@@ -117,13 +117,31 @@ example (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd
 
 /-! ## A callee that allocates a `String` -/
 
+/-- The observation of a callee that allocates a 33-byte block at `p`,
+writes an empty string into it and publishes it: an allocation, a write
+inside the raw block, and the publication. -/
+def allocStrObs (V : AllocView) (rd : ByteReader) (p : Nat) : CallObs :=
+  ⟨[⟨{ V with pending := (p, 33) :: V.pending }, rd, argRefs [box 0], [(p, 33)]⟩,
+    ⟨{ V with pending := (p, 33) :: V.pending }, writeBytes rd p (strObj 1).encode, argRefs [box 0],
+      [(p, 33)]⟩,
+    ⟨({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1),
+      writeBytes rd p (strObj 1).encode,
+      fun q => argRefs [box 0] q - (strObj 1).2.refs.count q + if q = p then 1 else 0,
+      [(p, 33)].erase (p, (strObj 1).extent)⟩], none⟩
+
+/-- It asks for one 33-byte block: 40 bytes, rounded to a word. -/
+theorem allocStrObs_demand (V : AllocView) (rd : ByteReader) (p : Nat) (s : CallState)
+    (hs : s.raw = []) : (allocStrObs V rd p).demand s = 40 := by
+  simp [allocStrObs, CallObs.demand, CallObs.requests, CallState.grants, CallState.grant, hs,
+    strObj_extent, align8]
+
 /-- A callee that ignores a tagged-scalar argument (a `Unit`, say) and
 returns a fresh empty string, from any state with a fresh block at a
 packable address `p`: `lean_alloc_object`, the string's bytes written
 into its block, and its publication. -/
 theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView)
     (rd : ByteReader) {p : Nat} (hfresh : V.FreshBlock E 33 p) (hpk : Packable p) :
-    ∃ obs, CallPost E G P [box 0] V rd obs (.ok (p,
+    CallPost E G P [box 0] V rd (allocStrObs V rd p) (.ok (p,
       ({ V with pending := (p, 33) :: V.pending } : AllocView).publish p (strObj 1),
       writeBytes rd p (strObj 1).encode)) := by
   obtain ⟨hn, hE, hok, hap⟩ := hfresh
@@ -134,7 +152,7 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
     funext q; simp only [argRefs]; split
     · rfl
     · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
-  refine ⟨⟨_, none⟩, by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
+  refine ⟨by unfold Packable at hpk; unfold addrSpace; omega, rfl, _,
     .step (.alloc hpk (by unfold mallocMax; decide) ⟨hn, hE, hok, hap, rfl, fun _ _ => rfl⟩) <|
     .step (.init (p := p) (n := 33) (q := p) (m := (strObj 1).encode.length) List.mem_cons_self
       (Nat.le_refl _) (by omega) (writeBytes_writesOnly rd p _)) <|
@@ -143,11 +161,11 @@ theorem allocString_callPost (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy
         (writeBytes_bytesAt _ _ _)) rfl ⟨rfl, .inl rfl⟩ (fun _ _ h => nomatch h) (by simp [strObj]) (by simp [strObj, ObjBody.refs,
           ObjBody.fields])) <| .refl _, rfl, rfl, ?_, ?_⟩
   · funext q
-    simp only [CallState.entry, h0, resultRefs]
+    simp only [h0, resultRefs]
     by_cases hq : q = p
     · subst hq; simp [hpns]
     · simp [hq]
-  · simp [strObj_extent, CallState.entry]
+  · simp [strObj_extent]
 
 /-- The fresh string represents `""`. -/
 theorem emptyString_repr (V : AllocView) {p : Nat} (hp : IsObjPtr p) :
@@ -158,7 +176,7 @@ theorem emptyString_repr (V : AllocView) {p : Nat} (hp : IsObjPtr p) :
 /-- The out-of-memory end of the same callee: its allocation failed. -/
 example (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd : ByteReader) :
     CallPost E G P [box 0] V rd ⟨[], some (.outOfMemory 33)⟩ .abort :=
-  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 by decide⟩
+  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ mallocMax by decide⟩
 
 /-- An entry with a fresh block: the empty view. -/
 theorem entry_empty : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [box 0] (.ofHeap .empty)
@@ -174,7 +192,7 @@ at 0x40 is fresh: the result is live and in the domain of a drop. -/
 example (E : RuntimeEnv) (hE : E.Fresh 0x40 33) (P : CallPolicy) :
     ∃ V' rd', V'.WF rd' ∧ V'.heap.Live 0x40 ∧
       DropPre (fun q => 0 + resultRefs 0x40 q) (resultRefs 0x40) 0x40 V' := by
-  obtain ⟨_, h⟩ := allocString_callPost E (fun _ => False) P (.ofHeap .empty) (fun _ => none) (p := 0x40)
+  have h := allocString_callPost E (fun _ => False) P (.ofHeap .empty) (fun _ => none) (p := 0x40)
     ⟨by decide, hE, by decide, fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h,
       by simp [AllocView.ofHeap], by simp [AllocView.ofHeap]⟩ (by unfold Packable; decide)
   obtain ⟨hwf, -, hr, -⟩ := h.summary entry_empty

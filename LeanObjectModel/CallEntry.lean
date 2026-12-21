@@ -201,4 +201,59 @@ theorem CallPost.keeps_dropStorage_of {E : RuntimeEnv} {G : Nat → Prop} {P : C
   obtain ⟨hab, hpk⟩ := hS c hback o ho hto
   exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
 
+
+/-! ## Allocation attempts (decision 45 B) -/
+
+/-- A step that lengthens the raw blocks by one at the head is an
+allocation, and the block it adds is a packable, positive request
+mimalloc may grant, of fresh storage. -/
+theorem CallStep.grant_alloc {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
+    (h : CallStep E G s t) :
+    ∀ b ∈ s.grant t, Packable b.1 ∧ 0 < b.2 ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+  intro b hb
+  unfold CallState.grant at hb
+  split at hb
+  · rename_i hc
+    cases h with
+    | alloc hpk hn hal =>
+      simp only [List.take_succ_cons, List.take_zero, List.mem_singleton] at hb
+      subst hb; exact ⟨hpk, hal.1, hn, hal.2.1⟩
+    | @publish p o =>
+      have := List.length_erase_le (l := s.raw) (a := (p, o.extent)); simp only at hc; omega
+    | @freeRaw p n =>
+      have := List.length_erase_le (l := s.raw) (a := (p, n)); simp only at hc; omega
+    | _ => simp only at hc; omega
+  · simp at hb
+
+/-- Every block granted along a legal run is a packable, positive
+request mimalloc may grant, of fresh storage. -/
+theorem LegalRun.grants_ok {E : RuntimeEnv} {G : Nat → Prop} {s t : CallState}
+    {tr : List CallState} (h : LegalRun E G s tr t) :
+    ∀ b ∈ s.grants tr, Packable b.1 ∧ 0 < b.2 ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2 := by
+  induction h with
+  | refl => intro b hb; simp [CallState.grants] at hb
+  | step hs _ ih =>
+    intro b hb
+    simp only [CallState.grants, List.mem_append] at hb
+    rcases hb with hb | hb
+    · exact hs.grant_alloc b hb
+    · exact ih b hb
+
+/-- The requests of a call's observation that are not size rejections
+are positive and within mimalloc's limit: each granted block's, and the
+request of a resource failure (the proved summary of decision 45 B, in
+place of declared sizes). -/
+theorem CallPost.requests_ok {E : RuntimeEnv} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : CallPost E G P args V rd obs out) :
+    (∀ b ∈ (CallState.entry args V rd).grants obs.states,
+      Packable b.1 ∧ 0 < b.2 ∧ b.2 ≤ mallocMax ∧ E.Fresh b.1 b.2) ∧
+    ∀ n, obs.ending = some (.outOfMemory n) → 0 < n ∧ n ≤ mallocMax := by
+  match out, h with
+  | .ok _, ⟨_, hnone, _, hrun, _⟩ =>
+    exact ⟨hrun.grants_ok, fun n hn => by rw [hnone] at hn; cases hn⟩
+  | .abort, ⟨⟨_, hrun⟩, why, hwhy, hp⟩ =>
+    refine ⟨hrun.grants_ok, fun n hn => ?_⟩
+    rw [hwhy] at hn; cases hn; exact hp
+
 end LeanObjectModel

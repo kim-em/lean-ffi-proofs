@@ -385,8 +385,13 @@ and its exit are on main.
     - the operation rules of a call into compiled code (decision 26 b′,
       `CallRules.lean`, trusted): ownership tokens for the arguments, and
       retain, drop, allocate, initialize, publish, in-place update and
-      free at runtime-helper granularity, with out of memory and a
-      configured panic as the permitted ends (`CallPost`). Proved from
+      free at runtime-helper granularity, with a failed allocation
+      attempt (a resource failure or a size rejection, its request
+      the run's last event, decision 45 B, C), an internal failure and
+      a configured panic as the permitted ends (`CallPost`); the
+      observation's allocation attempts and their total
+      (`CallObs.requests`, `CallObs.demand`), with every granted block a
+      positive packable request within `mallocMax` (`CallPost.requests_ok`). Proved from
       them (`CallSummary.lean`): each operation keeps the call's
       invariant and the caller's frame (`CallStep.inv`), so every
       observed state of a legal run does, for returns and aborts alike
@@ -405,8 +410,16 @@ and its exit are on main.
       references reaching no task with a tracked count (`TaskFree`), not
       the call's whole reach. `IsFun`'s code reads no global yet (a
       spec declaring its own could erase its domain). `IsFun`'s `Accepts1` is stated on the rules
-      (`CodeSpec.Legal`, `CodeSpec.Progress`: a return, or out of memory
-      where no block is free), so code allocating its result is an
+      (`CodeSpec.Legal`, `CodeSpec.Progress`, over the spec's
+      executions, decision 45: each execution a legal run within the
+      spec's relocation-invariant resource bound, `CodeSpec.bound`,
+      and each returning or ending in a resource failure; under the
+      allocator premise `AllocServes` and the termination premise it
+      returns from an entry with one free gap of its bound,
+      `CodeSpec.returns`, `apply1_returns`, and with no premise where
+      the bound is 0; regressions for relocated captures, exclusive and
+      shared copy paths, a size rejection before any allocation and two
+      blocks live together), so code allocating its result is an
       `IsFun` (a fresh `String`, `tests/LeanObjectModelTests/Closure.lean`),
       superseding #60's stopgap, and so is a closure capturing a heap
       string (`fun () => s`). `IsFun` also asks that the closure and its
