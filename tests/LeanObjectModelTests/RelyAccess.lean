@@ -50,7 +50,10 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   discipline; the source's holder's drop of the ref's old value, which
   frees it and decrements the constructor, an owning ancestor of the
   source (`NestedDrop`), an `OtherStep` into a state of the discipline,
-  the `stale` entry staying; and a source being deleted whose header
+  the `stale` entry staying; another thread's load of a compacted
+  region of two persistent objects during the call (`RegionLoad`), an
+  assumed step and an `OtherStep` into a state of the discipline, the
+  region's objects visible and the `stale` source not; and a source being deleted whose header
   the worklist zeroed (`DeletingSource`), in the discipline, the bridge
   reading nothing on the deletion list, and with the node's dropped
   field held by the call (`DeletingBeside`), read, the read stopping
@@ -1081,6 +1084,155 @@ example {rd : ByteReader} (hV : V.WF A rd) :
   decide
 
 end NestedDrop
+
+/-! ## A compacted region loaded during a call: another thread's step
+
+In `RefInStruct`'s state (in the discipline, the ref `r` a `stale`
+source), another thread reads a compacted region (`lean_compacted_region_read`):
+a constructor `P` (at `0x400`) holding a constructor `w` (at `0x500`),
+both persistent from the start (`m_rc = 0`), with no marking, and in no
+allocation record. It is an assumed step, whose fresh objects are shared
+with references only to shared ones off the deletion list, and an
+`OtherStep`; the state after it is in the discipline. `P` and `w` are
+visible after it (a fresh shared root, and its owning edge), and the
+source `r` is not. -/
+
+namespace RegionLoad
+
+open RefInStruct (callV callV_le hl L)
+
+def P : Obj := (⟨0, 16, 1, 0⟩, .ctor [0x500] [])
+
+def w : Obj := (⟨0, 8, 0, 0⟩, .ctor [] [])
+
+theorem P_refs : P.2.refs = [0x500] := rfl
+
+theorem w_refs : w.2.refs = [] := rfl
+
+theorem P_only {z : Nat} (hz : 0 < P.2.refs.count z) : z = 0x500 :=
+  Classical.byContradiction fun e => by
+    rw [P_refs, List.count_eq_zero_of_not_mem (by simpa using e)] at hz
+    exact Nat.lt_irrefl 0 hz
+
+def l' : List (Nat × Obj) := RefInStruct.l ++ [(0x400, P), (0x500, w)]
+
+def V' : AllocView := { RefInStruct.V with heap := .ofList l' }
+
+theorem inv' : GlobalInv V' (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+def s' (rd : ByteReader) : RunState := ⟨⟨V', rd, heldOf hl, L, []⟩, callV⟩
+
+theorem heap_eq {x : Nat} (h4 : x ≠ 0x400) (h5 : x ≠ 0x500) :
+    V'.heap x = RefInStruct.V.heap x := by
+  by_cases h1 : x = 0x100
+  · subst h1; rfl
+  by_cases h2 : x = 0x200
+  · subst h2; rfl
+  by_cases h3 : x = 0x300
+  · subst h3; rfl
+  simp only [V', RefInStruct.V, RefInStruct.Vc, LeanHeap.ofList, l', RefInStruct.l,
+    RefInStruct.lc, List.cons_append, List.nil_append, List.lookup, beq_false_of_ne h1,
+    beq_false_of_ne h2, beq_false_of_ne h3, beq_false_of_ne h4, beq_false_of_ne h5]
+
+/-- What the step changes is the region's objects. -/
+theorem fresh {x : Nat} (hx : V'.heap x ≠ RefInStruct.V.heap x) : x = 0x400 ∨ x = 0x500 := by
+  by_cases h4 : x = 0x400
+  · exact .inl h4
+  by_cases h5 : x = 0x500
+  · exact .inr h5
+  exact absurd (heap_eq h4 h5) hx
+
+theorem old_none {x : Nat} (h : x = 0x400 ∨ x = 0x500) : RefInStruct.V.heap x = none := by
+  rcases h with rfl | rfl <;> rfl
+
+/-- An object the step keeps is unchanged. -/
+theorem kept {x : Nat} {o : Obj} (ho : RefInStruct.V.heap x = some o) : V'.heap x = some o := by
+  by_cases h : x = 0x400 ∨ x = 0x500
+  · rw [old_none h] at ho; cases ho
+  · rw [heap_eq (fun e => h (.inl e)) (fun e => h (.inr e)), ho]
+
+theorem apart {x : Nat} {o' : Obj} (h : x = 0x400 ∨ x = 0x500) (ho' : V'.heap x = some o') :
+    RefInStruct.V.Apart x o'.extent := by
+  refine ⟨fun a o ha => ?_, fun b hb => by simp [RefInStruct.V, RefInStruct.Vc] at hb,
+    fun b hb => ?_⟩
+  · have key : ∀ p ∈ RefInStruct.l, ∀ q ∈ [(0x400, P), (0x500, w)],
+        q.1 + q.2.extent ≤ p.1 ∨ p.1 + p.2.extent ≤ q.1 := by decide
+    rcases h with rfl | rfl <;> cases ho' <;>
+      first
+      | exact key (a, o) (mem_of_lookup ha) (0x400, P) (by simp)
+      | exact key (a, o) (mem_of_lookup ha) (0x500, w) (by simp)
+  · have key : ∀ b ∈ RefInStruct.V.blocks, ∀ q ∈ [(0x400, P), (0x500, w)],
+        q.1 + q.2.extent ≤ b.1 ∨ b.1 + b.2 ≤ q.1 := by decide
+    rcases h with rfl | rfl <;> cases ho' <;>
+      first
+      | exact key b hb (0x400, P) (by simp)
+      | exact key b hb (0x500, w) (by simp)
+
+/-- **The region's load, an `OtherStep`**, into a state of the
+discipline: `P` and `w` are visible after it, the source `r` not. -/
+example (rd : ByteReader) :
+    OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (RefInStruct.sr rd)
+      (s' rd) ∧ Discipline (fun _ => False) (fun _ => 0) (s' rd) ∧
+      Visible (fun _ => 0) (s' rd) 0x400 ∧ Visible (fun _ => 0) (s' rd) 0x500 ∧
+      ¬ Visible (fun _ => 0) (s' rd) 0x200 := by
+  have hE : EnvStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (RefInStruct.sr rd).g (s' rd).g := by
+    refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _)
+      (fun x hx => .inl (old_none (fresh hx))) rfl (fun _ => Nat.zero_le _) (fun _ => inv') rfl rfl
+      (fun x o' hx ho' => ?_) (fun x o ho => ⟨o, kept ho⟩) (fun b hb hn => absurd hb hn)
+      (fun b hb hn => absurd hb hn) (fun x o o' ho ho' => ?_) (fun b hb => hb)
+      (fun b hb => .inl hb) (fun x o' hx ho' => ?_)
+    · change V'.heap x = some o' at ho'
+      change RefInStruct.V.heap x = none at hx
+      refine apart ?_ ho'
+      refine Classical.byContradiction fun h => ?_
+      have : V'.heap x = RefInStruct.V.heap x := heap_eq (fun e => h (.inl e)) (fun e => h (.inr e))
+      rw [this] at ho'; exact absurd (hx.symm.trans ho') (by simp)
+    · change V'.heap x = some o' at ho'
+      change RefInStruct.V.heap x = some o at ho
+      rw [kept ho] at ho'; cases ho'; rfl
+    · change V'.heap x = some o' at ho'
+      change RefInStruct.V.heap x = none at hx
+      refine .inr fun z hz => ?_
+      have hx' : x = 0x400 ∨ x = 0x500 := Classical.byContradiction fun h => by
+        rw [heap_eq (fun e => h (.inl e)) (fun e => h (.inr e))] at ho'
+        exact absurd (hx.symm.trans ho') (by simp)
+      rcases hx' with rfl | rfl <;> cases ho'
+      · obtain rfl := P_only hz
+        exact ⟨w, rfl, rfl, by simp [RefInStruct.sr, RefInStruct.src]⟩
+      · rw [w_refs] at hz; exact absurd hz (Nat.lt_irrefl 0)
+  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+      (RefInStruct.sr rd) (s' rd) := by
+    refine ⟨hE, fun q => ?_, fun _ h => h.elim, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+      fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_⟩
+    · have := callV_le q; show 0 + callV q + 0 ≤ heldOf hl q; omega
+    · rcases hx with hx | hx
+      · exact .inl (old_none (fresh hx))
+      · exact absurd hx (Nat.lt_irrefl 0)
+    · change V'.heap x = some o' at hx
+      by_cases h : x = 0x400 ∨ x = 0x500
+      · have hy0 : ((RefInStruct.V.heap x).map fun o => o.2.refs.count y).getD 0 = 0 := by
+          rw [old_none h]; rfl
+        change _ < _ at hy
+        rw [show (RefInStruct.sr rd).g.V.heap x = RefInStruct.V.heap x from rfl, hy0] at hy
+        rcases h with rfl | rfl <;> cases hx
+        · obtain rfl := P_only hy; exact .inl rfl
+        · rw [w_refs] at hy; exact absurd hy (Nat.lt_irrefl 0)
+      · rw [heap_eq (fun e => h (.inl e)) (fun e => h (.inr e))] at hx
+        rw [show (RefInStruct.sr rd).g.V.heap x = RefInStruct.V.heap x from rfl, hx] at hy
+        exact absurd hy (Nat.lt_irrefl _)
+    · exact absurd (kept ho) (by rw [← ho]; exact hne)
+    · change V'.heap x = some o' at ho'
+      rw [kept ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+  have hv : Visible (fun _ => 0) (s' rd) 0x400 := .root (.inr ⟨⟨P, rfl, rfl⟩, by simp [s']⟩)
+  have hd := (hstep.discipline (RefInStruct.discipline rd)).2.1
+  refine ⟨hstep, hd, hv, .edge hv rfl (show L.count _ < P.2.refs.count 0x500 by decide) trivial,
+    fun h => ?_⟩
+  have h0 : L.count (.stale 0x200 0x300) = 0 := hd.noStale h 0x300
+  exact absurd h0 (by decide)
+
+end RegionLoad
 
 
 /-! ## A `stale` source being deleted

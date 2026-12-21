@@ -900,10 +900,11 @@ and its exit are on main.
     reaches, stores and changes (no step makes an old object visible
     that was not: no primitive shares an object, a copy's result holds
     its source's references, a marking marks no `stale` source, an
-    assumed step's fresh objects are unshared, a slot write into a
+    assumed step's fresh objects are unshared or, a compacted region's,
+    shared with only shared references off the deletion list, a slot write into a
     shared object stores only shared ones, and another thread's write
-    into an unshared visible object, the call's thread's, links only
-    visible ones; the holders' remaining steps on their sources, and
+    into an unshared visible object, the call's thread's between whole
+    markings, links only visible ones; the holders' remaining steps on their sources, and
     the deletions already running, do not progress during a call, a
     source's free aside). Other threads' steps are the
     primitives, a marking of nothing protected (`lean_mark_mt` with its
@@ -1153,6 +1154,11 @@ and its exit are on main.
       a cell; a source's free is a `Prim`); they come with allocation,
       free and slot completion as modelled steps (follow-up 4); the
       deletion list is fixed and no ledger step adds a `stale` entry;
+    - split marking: a marking is one whole step (`EnvMark`); a
+      `lean_mark_mt` paused part way (a parent marked, a child not yet
+      visited) is not represented, and `OtherStep`'s rule on visible
+      unshared objects, the call's thread's, holds only between whole
+      markings (follow-up 4);
     - for the global invariant: the calls that run a closure's code
       (`lean_apply_*` and thunk forcing) as whole steps, composing
       `ClosureGlobal.lean`'s steps with the code's own runs
