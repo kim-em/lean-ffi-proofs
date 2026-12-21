@@ -1795,6 +1795,9 @@ def poke (rd : ByteReader) : ByteReader := fun x => if x = 0x40 then some 7 else
 def c₀ (rd : ByteReader) : RunState := ⟨⟨Vc, rd, heldOf [], [], [], [], [], []⟩, fun _ => 0⟩
 
 def c₁ (rd : ByteReader) : RunState :=
+  ⟨⟨Vc₁, rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0⟩
+
+def c₁w (rd : ByteReader) : RunState :=
   ⟨⟨Vc₁, poke rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0⟩
 
 def c₂ (rd : ByteReader) : RunState :=
@@ -1831,11 +1834,15 @@ theorem runC (rd : ByteReader) :
     .alloc (p := 0x40) (n := 8) (by decide) (by decide)
       ⟨fun a o h => by simp [c₀, Vc, LeanHeap.ofList] at h, by simp only [c₀]; decide,
         by simp only [c₀]; decide⟩
-      rfl (poke_writes rd) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
-  have h₂ : AllocStep A (fun _ => 0) (fun _ => 0) (c₁ rd).g (c₂ rd).g :=
-    .free (p := 0x40) (n := 8) (.inl (by simp only [c₁]; decide)) (by simp only [c₁]; decide) rfl
-      (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
-  exact .env (hz h₁ rfl rfl) (.env (hz h₂ rfl rfl) (.done _))
+      rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
+  have hw : AllocStep A (fun _ => 0) (fun _ => 0) (c₁ rd).g (c₁w rd).g :=
+    .init (p := 0x40) (n := 8) (q := 0x40) (m := 8) (by simp only [c₁]; decide)
+      (by simp only [c₁]; decide) (Nat.le_refl _) (Nat.le_refl _) rfl (poke_writes rd)
+      rfl rfl rfl rfl rfl rfl
+  have h₂ : AllocStep A (fun _ => 0) (fun _ => 0) (c₁w rd).g (c₂ rd).g :=
+    .free (p := 0x40) (n := 8) (.inl (by simp only [c₁w]; decide)) (by simp only [c₁w]; decide)
+      rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
+  exact .env (hz h₁ rfl rfl) (.env (hz hw rfl rfl) (.env (hz h₂ rfl rfl) (.done _)))
 
 /-- Bytes that lay out the view with the caller's pending block. -/
 theorem wfC : ∃ rd, Vc.WF A rd := by

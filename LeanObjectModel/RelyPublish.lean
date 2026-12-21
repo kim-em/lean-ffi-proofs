@@ -678,7 +678,8 @@ only of the block its token names (`init`, `free`) or of a new block
 apart from every object and allocation record, every modelled step but
 an allocator one writes only objects, the blocks it frees and fresh
 blocks, and an assumed step may write elsewhere but keeps every pending
-block's bytes by its premise. Along a run from a laid-out state,
+block's bytes by its premise. Along a run from a state of the
+discipline whose bytes lay out the view,
 so, the bytes of a block pending with no token, the call's or its
 caller's, are kept (`GRun.pendingBytes`). -/
 

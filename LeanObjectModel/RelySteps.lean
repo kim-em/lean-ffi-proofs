@@ -579,7 +579,8 @@ only free). The tokens are the other threads' pooled, as their
 references are (`Accessible.of_thread`): any of them may use one, an
 over-approximation. A pending block in neither is the call's or its
 caller's (the call's own steps here allocate no raw storage: every
-primitive's allocation is whole); along a run its bytes are kept
+primitive's allocation is whole); along a run from a state of the
+discipline whose bytes lay out the view its bytes are kept
 (`GRun.pendingBytes`, `RelyPublish.lean`): an allocator step writes
 only its token's block or a new one, an assumed step no pending byte,
 and the other steps objects, freed objects and fresh blocks, which in
