@@ -216,6 +216,15 @@ above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
 resource failures, and the model's cutoff is too high by the padding. -/
 def mallocMax : Nat := 2 ^ 63 - 1
 
+/-- The size of the user address space the model's allocations live in
+(packable addresses are below it, x86-64 Linux's 47-bit user space with
+room to spare): a request larger than it cannot be served by any
+amount of free storage, so its failure is a size rejection, not a
+resource failure, though it is below `mallocMax` (a `ByteArray` of
+capacity `2 ^ 60` passes Lean's own checks and asks for `2 ^ 60 + 24`
+bytes). -/
+def userMax : Nat := 2 ^ 48
+
 /-- No task with a tracked count is reachable from `a`: the part of a
 drop's domain (`DropPre`) the rules ask of each drop rather than of
 everything the call can read (decision 26 b′, question 5 a), since
@@ -300,8 +309,9 @@ the end's (decision 45 C): the allocator ran out of storage
 (`outOfMemory`), or the size was rejected whatever the storage
 (`sizeRejected`). -/
 inductive CallEnd where
-  /-- A resource failure: a request of `n` bytes within the allocator's
-  limit (`n ≤ mallocMax`) for which the allocator returned null, and the
+  /-- A resource failure: a request of `n` bytes that free storage could
+  serve (`n ≤ userMax`, within the allocator's limit) for which the
+  allocator returned null, and the
   runtime ended the process (`lean_internal_panic_out_of_memory`, from
   `lean_alloc_object`, `lean_alloc_small_object` and the other
   allocation paths). More free storage could have served it. -/
@@ -311,7 +321,7 @@ inductive CallEnd where
   checked overflow (`lean_internal_panic_overflow`, as
   `lean_alloc_array`'s for a capacity past `2 ^ 60`), a size past the
   allocator's limit (`mallocMax`, for which mimalloc returns null
-  whatever its state), a capacity that is not a scalar
+  whatever its state) or past the user address space (`userMax`), a capacity that is not a scalar
   (`lean_mk_empty_byte_array` calls `lean_internal_panic_out_of_memory`
   before any allocation), and `BigNat`'s size cap
   (`lean_bignum_panic_out_of_memory`). `n` is the request's
@@ -339,7 +349,7 @@ state (apparent room in the view does not force it to succeed); a size
 rejection; an unconditional runtime failure; and a terminal `panic!`
 when the configuration allows one. -/
 def CallEnd.Permitted (P : CallPolicy) : CallEnd → Prop
-  | .outOfMemory n => 0 < n ∧ n ≤ mallocMax
+  | .outOfMemory n => 0 < n ∧ n ≤ userMax
   | .sizeRejected _ => True
   | .internal => True
   | .panic => P.panics

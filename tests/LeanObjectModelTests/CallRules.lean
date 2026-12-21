@@ -176,7 +176,7 @@ theorem emptyString_repr (V : AllocView) {p : Nat} (hp : IsObjPtr p) :
 /-- The out-of-memory end of the same callee: its allocation failed. -/
 example (E : RuntimeEnv) (G : Nat → Prop) (P : CallPolicy) (V : AllocView) (rd : ByteReader) :
     CallPost E G P [box 0] V rd ⟨[], some (.outOfMemory 33)⟩ .abort :=
-  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ mallocMax by decide⟩
+  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ userMax by decide⟩
 
 /-- An entry with a fresh block: the empty view. -/
 theorem entry_empty : EntryOK ⟨fun _ => 0, []⟩ (fun _ => False) [box 0] (.ofHeap .empty)

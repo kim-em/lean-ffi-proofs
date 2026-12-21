@@ -350,16 +350,7 @@ def emptyStrClosure : LeanHeap :=
 theorem emptyStr_oom (args : List Nat) (V : AllocView) (rd : ByteReader) :
     CallPost .anyRoom emptyStrSpec.globals emptyStrSpec.policy args V rd
       ⟨[], some (.outOfMemory 33)⟩ .abort :=
-  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ mallocMax by decide⟩
-
-/-- A free block holds a smaller one at its start. -/
-theorem freshBlock_shrink {V : AllocView} {n m p : Nat} (h : V.FreshBlock .anyRoom n p) (hm : 0 < m)
-    (hmn : m ≤ n) : V.FreshBlock .anyRoom m p := by
-  obtain ⟨-, -, ⟨h0, h8, he⟩, ha, hb, hc⟩ := h
-  refine ⟨hm, trivial, ⟨h0, h8, by omega⟩, fun a o ho => ?_, fun b hb' => ?_, fun b hb' => ?_⟩
-  · rcases ha a o ho with h | h <;> omega
-  · rcases hb b hb' with h | h <;> omega
-  · rcases hc b hb' with h | h <;> omega
+  ⟨⟨_, .refl _⟩, _, rfl, show 0 < 33 ∧ 33 ≤ userMax by decide⟩
 
 /-- The code accepts its argument: every execution is a legal run asking
 for 40 bytes, and every abort is a resource failure. -/
@@ -369,7 +360,7 @@ theorem emptyStr_accepts {V : AllocView} {rd : ByteReader} :
     fun hroom => by
       rcases hroom with h | ⟨p, hpk, -, hf⟩
       · cases h
-      · exact ⟨_, p, _, _, rfl, freshBlock_shrink hf (by decide) (show 33 ≤ 40 by decide), hpk, rfl, rfl, rfl⟩⟩
+      · exact ⟨_, p, _, _, rfl, hf.shrink (by decide) (show 33 ≤ 40 by decide), hpk, rfl, rfl, rfl⟩⟩
   match out, hx with
   | .ok (r, V', rd'), ⟨_, hf, hpk, h2, h3, h4⟩ =>
     subst h2 h3 h4
@@ -397,7 +388,7 @@ under the allocator premise (`CodeSpec.returns`). -/
 example {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hx : emptyStrSpec.Exec [box 0] V rd obs out)
     {grants : AllocResponse} (hA : AllocServes V 40 grants)
-    (hF : obs.Follows (CallState.entry [box 0] V rd) grants) (hroom : V.Room 40) :
+    (hF : obs.Follows grants) (hroom : V.Room 40) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
   let ⟨r, V', rd', h, _⟩ := CodeSpec.returns emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
   ⟨r, V', rd', h⟩
@@ -543,7 +534,8 @@ code's entry state is the string alone, held by the call, with
 `lean_box(0)` beside it. -/
 theorem const_callable : CallableOn constSpecs constHeap 0x80 (fun _ : Unit => True) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, fun _ _ _ =>
-    ⟨box 0, strView 1, readerOf [(0x40, strObj 1)], ⟨fun _ => 0, []⟩, ?_, by decide, rfl, ?_, .inl rfl⟩⟩
+    ⟨0, fun _ _ _ _ _ _ _ _ => Nat.le_refl 0,
+      box 0, strView 1, readerOf [(0x40, strObj 1)], ⟨fun _ => 0, []⟩, ?_, by decide, rfl, ?_, .inl rfl⟩⟩
   · rintro a ⟨c, hc, ha⟩
     simp only [List.mem_singleton] at hc; subst hc
     have : a = 0x40 := by
@@ -572,7 +564,7 @@ theorem snd_callable2 :
     @CallableOn2 (PLift True) Nat (LeanRepr.erased _) _ sndSpecs sndClosure 0x40
       (fun _ n => SmallNat n) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, fun _ n _ _ hn =>
-    ⟨box 0, box n, .ofHeap .empty, fun _ => none, ⟨fun _ => 0, []⟩, ?_, ?_, rfl,
+    ⟨0, fun _ _ _ _ _ _ _ _ _ _ => Nat.le_refl 0, box 0, box n, .ofHeap .empty, fun _ => none, ⟨fun _ => 0, []⟩, ?_, ?_, rfl,
       (IsNat.small hn).mpr rfl, ?_, .inl rfl⟩⟩
   · rintro a ⟨c, hc, -⟩; simp at hc
   · intro c hc
@@ -654,7 +646,7 @@ theorem big_isFun (g : String → String) : IsFun emptySpecs (.ofList bigList) b
 entry state for any (`CallableOn` fails). -/
 theorem big_not_callable : ¬ CallableOn emptySpecs (.ofList bigList) bigAddr (fun _ : String => True) := by
   rintro ⟨hdr, fn, fixed, spec, ho, -, hent⟩
-  obtain ⟨aw, V, rd, F, hsh, -, hax, hentry, -⟩ := hent "" empty_dom trivial
+  obtain ⟨-, -, aw, V, rd, F, hsh, -, hax, hentry, -⟩ := hent "" empty_dom trivial
   have ho' : LeanHeap.ofList bigList bigAddr = some bigClosure := by decide
   rw [ho'] at ho
   simp only [bigClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
@@ -712,7 +704,7 @@ theorem legalSpec_progress {B : List Nat → LeanHeap → Nat} {hB} {args : List
 /-- An immediate resource failure of a request of `n` bytes: a legal
 end. -/
 theorem oom_callPost (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
-    (rd : ByteReader) {n : Nat} (hn : 0 < n ∧ n ≤ mallocMax) :
+    (rd : ByteReader) {n : Nat} (hn : 0 < n ∧ n ≤ userMax) :
     CallPost .anyRoom G P args V rd ⟨[], some (.outOfMemory n)⟩ .abort :=
   ⟨⟨_, .refl _⟩, _, rfl, hn⟩
 
@@ -813,13 +805,13 @@ theorem copy_exclusive_no_oom {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b 
   absurd (copy_exclusive_returns ha h1 hx) (by rintro ⟨_, _, _, h⟩; cases h)
 
 /-- A shared argument: the copy's request may fail for lack of storage,
-and the code returns only from an entry with a 40-byte gap, under the
-allocator premise. -/
+and room for 40 bytes with the allocator premise suffices for a return
+(the witness here is the model's, not a successful copy). -/
 theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h2 : h.rc = 2) :
     copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort ∧
       ∀ obs out grants, copySpec.Exec [0x40] V rd obs out → AllocServes V 40 grants →
-        obs.Follows (CallState.entry [0x40] V rd) grants → V.Room 40 →
+        obs.Follows grants → V.Room 40 →
           ∃ r V' rd', out = .ok (r, V', rd') := by
   have hb : copySpec.bound [0x40] V.heap = 40 := by
     show copyBound [0x40] V.heap = 40; simp [copyBound, ha, h2]
@@ -924,7 +916,7 @@ theorem two_overlap (rd : ByteReader) :
     refine ⟨⟨⟨_, .step (.alloc (by unfold Packable; decide) (by decide)
       ⟨by decide, trivial, by decide, ⟨fun a o ho => ?_, (fun _ h => nomatch h),
         (fun _ h => nomatch h)⟩, rfl, fun _ _ => rfl⟩) (.refl _)⟩, _, rfl,
-        show 0 < 32 ∧ 32 ≤ mallocMax by decide⟩,
+        show 0 < 32 ∧ 32 ≤ userMax by decide⟩,
       Nat.le_of_eq (twoObs_demand rd), fun _ => ⟨32, rfl⟩⟩
     rcases gapView_heap ho with ⟨rfl, he⟩ | ⟨rfl, he⟩ | ⟨rfl, he⟩ <;> rw [he] <;> decide
   exact ⟨hx, legalSpec_progress (legalSpec_ret (l := []) (by simp) (box_lt 0)), gap_room32,
