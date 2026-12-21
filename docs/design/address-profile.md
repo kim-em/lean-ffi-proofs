@@ -15,7 +15,7 @@ numbers: `LeanHeap.Disjoint`, `AllocView.Apart`, `WritesOnly`, `Agree`
 and `FootAgree`. `ObjAddrOK` bounds an object only by `2 ^ 64`, and no
 definition says that the reader's coordinates are free of aliases. A flat
 projection of AArch64 memory under Top Byte Ignore, or of x86-64 memory
-under LAM, therefore satisfies `AllocView.WF` with an object at `8` and
+under `LAM_U48`, therefore satisfies `AllocView.WF` with an object at `8` and
 its alias at `8 + 2 ^ 56`. `Inc 8` then allows no return the hardware
 can produce (`tests/LeanObjectModelTests/Untagged.lean`,
 `inc_rejects_tbi`). Wraparound is ruled out for objects and blocks by
@@ -107,9 +107,9 @@ The profile is written `A` below, since `P` is already `CallPolicy` in
 | `AllocView.Reserved V rd n p V' rd'` | `AllocView.Reserved E V rd n p V' rd'`, requiring `E.Reserve p n` | step 1 puts `E.Reserve` in `MiMalloc`'s arm instead; step 2 moves it into `Reserved` |
 | `Allocated`, `FreshBlock`, `Scratch`, `ScratchOnly` | unchanged in shape, over `E : RuntimeEnv A` | each range now comes with `RangeOK` from the grant |
 | `RuntimeEnv.anyRoom` | `RuntimeEnv.anyRoom A := ⟨A.RangeOK, A.RangeOK, id, id⟩` | the closure legality and progress checks (`CodeSpec.Legal`, `CodeSpec.Progress`) use the profile's placement, not every range |
-| `CallState`, `CallStep E G`, `LegalRun`, `CallInv F G s`, `CallPost E G P ...` | the same, over `E : RuntimeEnv A`; `CallInv` gets its `wf` at `A` | closure by construction (below) |
+| `CallState`, `CallStep E G`, `LegalRun`, `CallInv F G s`, `CallPost E G P ...` | the same, over `E : RuntimeEnv A`; `CallInv` gets its `wf` at `A`, and new clauses for `resv`: `s.resv.Nodup`, every entry pending, none in `F.reserved` or `s.raw`. `CallPost`'s return check asks `s.resv = []` as it asks `s.raw = []` | closure by construction (below). Without the `resv` clauses, `freeReserved` could free a caller's pending block (`V.pending = F.reserved = s.resv = [(8, 8)]`). Without the return check, a call could reserve and return, leaving a block no one can free |
 | `CodeSpec.Legal`, `CodeSpec.Progress`, `ApplyPre` and the `Apply*` contracts | over `E : RuntimeEnv A`; `Apply*` takes the callee's `spec.Legal E` (and its entry premises) as a premise | today the exact-arity arm (`Closure.lean:215-218`) accepts any post of the callee's spec, including one with `pending = [(A.top, 8)]`. Closure of `WF A` through `Apply` needs the callee to be legal under the adapter's `E`, not under geometric room |
-| the abort side of `CodeSpec.Progress` (`.outOfMemory n`, `Closure.lean:378-381`) | `n` must be a request that fits the profile: `∃ p, 0 < p ∧ p % 8 = 0 ∧ A.RangeOK p n` | otherwise an always-aborting spec passes with `n = 2 ^ 47` under `x86_64_4level` |
+| the abort side of `CodeSpec.Progress` (`.outOfMemory n`, `Closure.lean:378-381`) | `n` is bounded by a size the spec declares independently, `n ≤ spec.allocBound`, where `CodeSpec.allocBound` is the largest request its code makes, checked by the closure fixtures. With a profile-fit guard alone (`∃ p, 0 < p ∧ A.RangeOK p n`), an always-aborting spec still passes: under `x86_64_4level`, `n = 2 ^ 47 - 8` fits only at `p = 8`, and every entry state already holds an object in `[8, 2 ^ 47)` | today `n` is existential, so `n = 2 ^ 47` passes under `anyRoom x86_64_4level` on any heap |
 | `CallState`, `CallStep` | gain a free-only reservation: a `reserve` step (`MiMalloc`'s zero-size arm, under `E.Reserve`) adds the block to a new `CallState.resv`, and a `freeReserved` step (`mi_free_size(p, 0)`) consumes it. `init` and `publish` see only `raw`, never `resv` | today the only step that adds a block is `alloc`, which needs `Fresh`, so `mi_malloc(0); mi_free_size(p, 0)` cannot be projected |
 | `CStrAt rd p bs` (`p + bs.length + 1 ≤ 2 ^ 64`, `BigNumOps.lean:245`) and the conversions that take it (`CstrToNatPre`, ...) | `CStrAt A rd p bs` with `A.RangeOK p (bs.length + 1)` | a standalone borrowed span, not under `WF`. Today a string at `x86_64_4level.top` satisfies `CstrToNatPre`. Every other standalone span gets the same treatment |
 | size bounds such as `Layout.stringDataOff + cap < 2 ^ 64` (`GlobalDomains.lean:805, 814`, `ArrayGlobal.lean:694`, `BigNumMore.lean:366`) | unchanged | these bound `size_t` arithmetic in the runtime, not a range. The range the allocation then returns is `RangeOK` through `Fresh` |
@@ -159,8 +159,13 @@ and `ObjAddrOK A` for every object, pending block and allocator block.
   - `publish p o` moves an admitted range into the heap, given its
     premise `(p, o.extent) ∈ V.pending`.
   - `freeObj` only removes ranges. `retire p n` prepends `(p, n)` to
-    `pending` (`Closure.lean:136-137`), so it keeps `WF A` only given
-    `(p, n) ∈ V.blocks`, which its one caller (`OverCall`) has.
+    `pending` (`Closure.lean:136-137`). It keeps `WF A` only given
+    `(p, n) ∈ V.blocks` (its extent is admitted) and given that no
+    object refers to `p` (else `LeanHeap.Closed` fails: a constructor at
+    `64` with a field `8` and an exclusive closure at `8`). The first
+    comes from `OverCall`. The second is derived from the caller's
+    ownership (`OwnsRef`, `RCSoundMT` and the count 1), not from
+    `OverCall` alone.
   - `Allocated` and `Reserved` add a range granted by `E`, so it is
     `RangeOK`.
 - The public contracts follow from these:
@@ -270,9 +275,12 @@ and `Reserve` gives the right to free only.
 - Kraken's memory is flat. `Mem.loadInt` and `MachineData.store` use the
   raw address, so under LAM a data load at `8 + 2 ^ 57` finds no byte in
   Kraken, while the hardware reads byte `8`. There are two options:
-  - (i) The proved subset is canonical accesses only. Every effective
-    address the code forms is already an untagged coordinate, and a
-    tagged access is outside the theorem.
+  - (i) The proved subset is canonical accesses only. The full span of
+    every access the code makes is `RangeOK` (not only its first
+    address: a two-byte load at `2 ^ 47 - 1` starts at a coordinate but
+    touches the non-canonical `2 ^ 47`, which Kraken's flat
+    `Mem.loadInt` would read). A tagged access, or one crossing `top`,
+    is outside the theorem.
   - (ii) A resolution layer at the execution boundary. Each data
     access's effective address (after the address arithmetic) is
     resolved under the active LAM mode, over its full span, to
@@ -293,6 +301,8 @@ and `Reserve` gives the right to free only.
 3. asm_extern: is LAM in scope, or is "LAM off" a deployment assumption?
 4. Is the `Compat` module, with a deprecation window, enough for the
    migration, or do you want the default profile as an optional argument
-   instead (`(A : AddrProfile := .flat)` last)? That variant compiles
-   unchanged downstream with no extra import. Its cost is that a library
-   lemma could silently be stated at `flat`.
+   instead (`(A : AddrProfile := .flat)` last)? That variant needs no
+   extra import or explicit profile, but it has `Compat`'s caveats (the
+   `Within` premise, the grant proofs, `resv`), so downstream code does
+   not compile entirely unchanged either. Its extra cost is that a
+   library lemma could silently be stated at `flat`.
