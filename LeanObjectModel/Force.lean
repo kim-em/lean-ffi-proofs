@@ -148,15 +148,15 @@ def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv) (t : Nat) (V : AllocView) (rd :
       Inc r V₁ rd₁ (.ok (V', rd'))
 
 /-- An unforced thunk at `w` whose closure represents `g : Unit → α`
-(`IsFun`), the closure with a positive count (`apply1_correct`'s
-premise). Its value, once forced, represents `g ()`. Nothing here
+(`IsFun`), the closure not multi-threaded (`apply1_correct`'s premise:
+a positive or persistent count). Its value, once forced, represents `g ()`. Nothing here
 constrains the thunk's own count: `ThunkForcePre` is what excludes a
 shared thunk from the forcing domain. -/
 def IsUnforcedThunk {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
     hdr.tag = Layout.tagThunk ∧ IsFun S H c g ∧
-    ∀ hc fn ar fixed, H c = some (hc, .closure fn ar fixed) → 0 < hc.rc
+    ∀ hc fn ar fixed, H c = some (hc, .closure fn ar fixed) → 0 ≤ hc.rc
 
 /-! ## Waiting on a completed task -/
 
@@ -235,7 +235,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
       (fun a ha => absurd (box_isScalar 0) ha.not_isScalar) happ
     have ho' := ho
     rw [hc0] at ho'
-    exact ⟨Int.le_of_lt (hpos hc fn ar fixed ho'), fun h1 => (hpre rd₁ hw1 hz1).1.2.1.noRefsTo ho h1⟩
+    exact ⟨hpos hc fn ar fixed ho', fun h1 => (hpre rd₁ hw1 hz1).1.2.1.noRefsTo ho h1⟩
   refine ⟨V₂, hdr₂, size, rfl, ht2, hx, fun hfp => ?_⟩
   have hx' := AllocView.setThunk_boxed (hdr := hdr₂) (size := size) (v := r) (c := 0) hfp hx
   exact ⟨hx', hp, hdr₂, size, r, 0, AllocView.setThunk_heap_self _ _ _ _ _ _, htag3.trans htag,

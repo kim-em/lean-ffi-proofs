@@ -337,7 +337,8 @@ and its exit are on main.
       to survive the release;
     - other arities, for tagged-scalar arguments (`ScalarArg`,
       `ClosureArity.lean`), captures of any kind, and closures that are
-      not multi-threaded (when exclusive, unreferenced):
+      not multi-threaded (when exclusive, unreferenced; over-application
+      through `apply_oversat` at any count):
       - `apply1_scalar`: `apply1_correct` for a tagged-scalar argument;
       - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
         `apply1_erased` applies a closure to one; `Apply.scalar` and
@@ -348,8 +349,11 @@ and its exit are on main.
         `g : α → β → γ` (`IsFun2`, missing two arguments) applied to `x`
         returns a closure representing `g x` (`IsFun`, the same capture
         invariant), when what the captures reach is live and well-formed
-        (as in a consistent heap);
-      - `apply2_correct`, `IsFun2`'s saturated application;
+        (as in a consistent heap); `applyUnder_of_live`, for tagged-scalar
+        captures at any count, when the new closure survives the release;
+      - `apply2_correct`, `IsFun2`'s saturated application, and
+        `apply2_of_release` at any count, given that the release keeps
+        what the captures reach;
       - over-application, compositionally (`Apply.over`,
         `Apply.over_one`, `apply_over1`): the code is called within its
         spec's domain, and the result is that of applying what it
