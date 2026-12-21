@@ -888,11 +888,15 @@ and its exit are on main.
   `tests/LeanObjectModelTests/Untagged.lean`). Wraparound: `ObjAddrOK`
   keeps objects and allocator blocks within `2 ^ 64`, but the
   big-number contracts' scratch storage is bounded only by `Fresh`,
-  which the premise bounds. Non-canonical addresses are unreadable, so
-  outside a projection (the adapter's obligation). The premise is
-  stated, its checkable parts defined (`ByteReader.Untagged`,
-  `AllocView.Untagged`, `RuntimeEnv.Untagged`), and its preservation
-  proved for allocations, reservations and count updates. Open: its
+  which the premise bounds. Non-canonical addresses: the adapter's
+  obligation, not stated over the model, that readable bytes and every
+  tracked or returned range are real storage at canonical addresses.
+  The premise is stated, its checkable parts defined
+  (`ByteReader.Untagged`, `AllocView.Untagged`, `RuntimeEnv.Untagged`),
+  and its preservation proved for allocations under an untagged
+  `Fresh`, count updates, and reservations given a bound on the
+  reserved block (a zero-size `mi_malloc` takes no `Fresh`, so that
+  bound is the adapter's). Open: its
   preservation by the other contracts (frees, copies, drops, the call
   rules), and its discharge by either adapter.
 

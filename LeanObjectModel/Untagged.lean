@@ -40,9 +40,12 @@ parts of the premise that can be stated over the model:
   which bounds the allocation contracts' blocks and the scratch storage
   of the big-number contracts (`Scratch`).
 A further obligation of the adapter's, not stated here: the reader
-holds bytes only at addresses that are mapped and readable, so not at
-x86-64's non-canonical addresses (from `2 ^ 47` under four-level
-paging, from `2 ^ 56` under five-level).
+holds bytes only at addresses that are mapped and readable, and every
+range the state tracks or a contract returns (objects, pending and
+reserved blocks, allocator blocks) is real storage at canonical
+addresses under the active addressing mode, whether or not the reader
+exposes its bytes; so none is at x86-64's non-canonical addresses (from
+`2 ^ 47` under four-level paging, from `2 ^ 56` under five-level).
 
 The bound is that of `Packable`, which the model already asks of every
 object a drop may free; it is stronger than what `object.cpp`'s 48-bit
