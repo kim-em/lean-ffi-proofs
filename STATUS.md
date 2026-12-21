@@ -95,10 +95,7 @@ and its exit are on main.
     fixtures (`ioerr_*`: every constructor from the runtime's own
     constructor functions, `lean_decode_io_error`, Lean's code and a
     failing `IO` action), with errno-code and tag self-tests.
-
-## In progress
-
-- **Milestone 3:**
+- **Milestone 3** (complete by decision 48, audited at main 04642d2):
   - On main:
     - the allocator and panic contracts (`Runtime.lean`:
       `AllocSmallObjectCore`, `AllocObject`, `MiMalloc`, `AllocCtor`,
@@ -238,8 +235,8 @@ and its exit are on main.
         bytes, which the contract fixtures check against the runtime:
         for a marking, only the graph's nodes, spare capacity included,
         not the rest of the frame) nor interleavings.
-  - Gaps:
-    - the exit ("contract fixtures pass") no longer waits on anything:
+  - Closed items (no gaps remain):
+    - the exit ("contract fixtures pass") holds:
       its last item, `mi_malloc` of size 0, is closed (`MiMalloc`'s
       reserved arm, `AllocView.Reserved`, against which the contract
       fixtures' zero-size calls are checked);
@@ -261,6 +258,10 @@ and its exit are on main.
       loops partly). The separately built
       runtime's own accesses are not covered: they stay with Lean's
       runtime rows.
+
+
+## In progress
+
 - **Milestone 4:**
   - On main, a contract for each bullet. `lean_dec_ref_cold`'s
     planned entry invariant, the shared count with its ledger, is not
@@ -738,9 +739,8 @@ and its exit are on main.
   (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent
   objects under the `m_rc` premise, and the theorems about calls made
   from several threads, do.
-- **Review:** #37, #38, #39, #40 and #41 change trusted definitions
-  (`needs-human-review`). #41 is stacked on #37, and #38 must be rebased
-  onto main first.
+- **Review:** #64 and #66 change trusted definitions
+  (`needs-human-review`). #60 is superseded by #63.
 
 ## Coordination
 
