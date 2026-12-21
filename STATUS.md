@@ -728,10 +728,10 @@ and its exit are on main.
     (`DropPreGlobalAt.freshIncEach`: the logical count does not decrease
     under `incIter`, and what the drop can free stays encoded across its
     count's rewrite). This assumes every count in `m_rc`'s range, every
-    object at least a header long, and, on the shared path, that nothing
-    the argument reaches has an edge to the fresh address (`ReachClosed`
-    from the argument gives it; a `stale` edge to another address without
-    an object is allowed). From a consistent view the result represents the
+    object at least a header long, and nothing of what the argument
+    reaches (a `stale` edge from there may point to the copy's address:
+    the domain's `DropCountWords` keeps it off what the drop can exhaust).
+    From a consistent view the result represents the
     argument's `Array` when no `stale` source is reachable from it, and a
     value a thread still holds after the call at another word, whose
     graph has no `stale` source, is read as before. With an empty ledger

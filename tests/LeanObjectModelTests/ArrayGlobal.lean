@@ -236,8 +236,7 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
         (fun c => own c + single r c - single p c) (L ++ L₂) r := by
   obtain ⟨-, -, -, -, -, -, L₂, -, -, hG, -, -, hx⟩ := (copyPre hV hp).copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (hV.1.2.1.reachClosed p) hc) hc
+    hc
   exact ⟨L₂, hG, hx⟩
 
 /-! ## `lean_ensure_exclusive_array` -/
@@ -279,8 +278,7 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {p r : Nat} {V' : AllocView} (hV 
     · exact (ensurePre hV).2
   obtain ⟨L₂, -, hG, -, hx, -⟩ := h.facts
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (ArrayEnsureExclusive.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (fun _ _ _ => hV.1.2.1.reachClosed p) he) he
+    he
   exact ⟨L₂, hG, hx⟩
 
 /-! ## The steps, with the other thread paused -/
@@ -440,8 +438,7 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
         (fun c => own₂ c + single r c - single 0x500 c) (L₂ ++ L') r := by
   obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := (copyPre₂ hV).copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (hV.1.2.1.reachClosed 0x500) hc) hc
+    hc
   exact ⟨L', hG, hx⟩
 
 /-! ## The exclusive path asks nothing of what the array reaches -/
@@ -524,8 +521,7 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
         (fun c => own₃ c + single r c - single 0x500 c) L₃ r := by
   obtain ⟨hdr, cap, elems, ha, -, -, L', -, hL', hG, -, -, hx⟩ := (copyPre₃ hV).copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (hV.1.2.1.reachClosed 0x500) hc) hc
+    hc
   have : hdr.rc = 1 := by
     have e : V₃.heap 0x500 = some (arr 1 0x800) := rfl
     rw [e] at ha; cases ha; rfl
@@ -610,8 +606,7 @@ example {rd : ByteReader} (hV : V₃.WF rd) :
         (fun c => own₃ c + single 0xa00 c - single 0x500 c) L₃ 0xa00 := by
   obtain ⟨hdr, cap, elems, ha, -, -, L', -, hL', hG, -, -, hx⟩ := (copyPre₃' hV).copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (hV.1.2.1.reachClosed 0x500) run₃) run₃
+    run₃
   have : hdr.rc = 1 := by
     have e : V₃.heap 0x500 = some (arr 1 0x800) := rfl
     rw [e] at ha; cases ha; rfl
@@ -904,8 +899,7 @@ example {rd : ByteReader} (hV : V₄w.WF rd) :
         (fun c => heldOf hl₄ c + single 0xa00 c - single 0x500 c) ([] ++ L') 0xa00 := by
   obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := copyPre₄.copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (hV.1.2.1.reachClosed 0x500) run₄) run₄
+    run₄
   exact ⟨L', hG, hx⟩
 
 /-- An element whose abstract count is outside `m_rc`'s range (`2 ^ 31`,
@@ -939,8 +933,7 @@ example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : 
         (fun c => heldOf hl₄ c + single r c - single 0x500 c) ([] ++ L') r := by
   obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := copyPre₄.copy
     (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-      (hV.1.2.1.reachClosed 0x500) hc) hc
+    hc
   exact ⟨L', hG, hx⟩
 
 /-- A constructor of 16 bytes (one scalar word), at count 1. -/
@@ -1028,10 +1021,11 @@ example (rd : ByteReader) (hb : BytesAt rd 0x500 (rcBytes 0)) :
 
 /-! ## A dangling `stale` edge below a shared source
 
-The shared path's whole-step facts ask only that nothing the source
-reaches has an edge to the fresh block's address, not that what it
-reaches is closed: a `stale` edge to an address the allocator does not
-hand out is allowed. -/
+The shared path's whole-step facts ask nothing of what the source
+reaches: a `stale` edge from there to an address without an object is
+allowed, even when the allocator hands that address out for the copy
+(the domain's `DropCountWords` keeps such an edge off what the drop can
+exhaust). -/
 
 /-- A constructor at the count `rc` with one object field, to `f`. -/
 def ctor₁ (rc : Int) (f : Nat) : Obj := (⟨rc, 16, 1, 0⟩, .ctor [f] [])
@@ -1057,41 +1051,10 @@ theorem heap₆ : ∀ c o, V₆.heap c = some o → 8 ≤ o.extent ∧ RcRange o
   have key : ∀ p ∈ l₆, 8 ≤ p.2.extent ∧ RcRange p.2.1.rc := by unfold RcRange; decide
   exact key (c, o) (mem_of_lookup hc)
 
-/-- What `A₆` reaches is not closed: `0x800`'s field has no object, -/
+/-- What `A₆` reaches is not closed: `0x800`'s field has no object. -/
 example : ¬ ReachClosed V₆.heap 0x500 := fun h => by
   have := h 0x800 (ctor₁ (-1) 0x300) (.edge (.root rfl) rfl (by decide)) rfl 0x300 (by decide)
   revert this; decide
-
-theorem reach₆ {c : Nat} (h : Reachable V₆.heap (· = 0x500) c) :
-    c = 0x500 ∨ c = 0x800 ∨ c = 0x300 := by
-  induction h with
-  | root h => exact .inl h
-  | edge _ ho hb ih =>
-    rcases ih with rfl | rfl | rfl
-    · have e : V₆.heap 0x500 = some (arr (-1) 0x800) := rfl
-      rw [e] at ho; cases ho
-      simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hb; exact .inr (.inl hb)
-    · have e : V₆.heap 0x800 = some (ctor₁ (-1) 0x300) := rfl
-      rw [e] at ho; cases ho
-      simp [ctor₁, ObjBody.refs, ObjBody.fields] at hb; exact .inr (.inr hb.1)
-    · have e : V₆.heap 0x300 = none := rfl
-      rw [e] at ho; cases ho
-
-/-- but nothing it reaches has an edge to an address without an object
-other than `0x300`. -/
-theorem avoids₆ {r : Nat} (hr₀ : V₆.heap r = none) (hr : r ≠ 0x300) :
-    ∀ c oc, Reachable V₆.heap (· = 0x500) c → V₆.heap c = some oc → r ∉ oc.2.refs :=
-  fun c oc hR hc hm => by
-    rcases reach₆ hR with rfl | rfl | rfl
-    · have e : V₆.heap 0x500 = some (arr (-1) 0x800) := rfl
-      rw [e] at hc; cases hc
-      simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hm; subst hm
-      exact absurd hr₀ (by decide)
-    · have e : V₆.heap 0x800 = some (ctor₁ (-1) 0x300) := rfl
-      rw [e] at hc; cases hc
-      simp [ctor₁, ObjBody.refs, ObjBody.fields] at hm; exact hr hm.1
-    · have e : V₆.heap 0x300 = none := rfl
-      rw [e] at hc; cases hc
 
 /-- After the increments, the only object the drop of `A₆` can exhaust
 is `A₆`. -/
@@ -1156,44 +1119,36 @@ theorem copyPre₆ : CopyArrayPreGlobal (heldOf hl₆) (heldOf hl₆) L₆ [] 0x
     · simp only [V₆, List.mem_cons, List.not_mem_nil, or_false] at hb
       rcases hb with rfl | rfl <;> simp_all
 
-/-- An allocator that does not hand out `0x300`. -/
-def avoid₆ : RuntimeEnv := ⟨fun p _ => p ≠ 0x300⟩
-
-/-- and the whole-step fact applies to any successful run of it
-with that allocator (one that returns a copy, not an abort), though what `A₆` reaches is not closed: the invariant holds
-after it, the `stale` entry still in the ledger, and the result is
-exclusive. -/
-theorem copy₆ {rd' : ByteReader} {r : Nat} {V' : AllocView}
-    (hc : CopyExpandArray avoid₆ 0x500 false V₆ rd₆ (.ok (r, V', rd'))) :
+/-- The whole-step fact applies to any successful run of it (one that
+returns a copy, not an abort), though what `A₆` reaches is not closed,
+whatever address the allocator hands out, `0x300` included: the
+invariant holds after it, the `stale` entry still in the ledger, and the
+result is exclusive. -/
+theorem copy₆ {E : RuntimeEnv} {rd' : ByteReader} {r : Nat} {V' : AllocView}
+    (hc : CopyExpandArray E 0x500 false V₆ rd₆ (.ok (r, V', rd'))) :
     ∃ L', GlobalInv V' (fun c => heldOf hl₆ c + single r c - single 0x500 c) (L₆ ++ L') [] ∧
       GlobalExclusive V'.heap (fun c => heldOf hl₆ c + single r c - single 0x500 c)
         (fun c => heldOf hl₆ c + single r c - single 0x500 c) (L₆ ++ L') r := by
-  obtain ⟨_, _, _, -, hf, -⟩ := id hc
-  have hr₀ : V₆.heap r = none := by
-    cases hH : V₆.heap r with
-    | none => rfl
-    | some o' => have := hf.2.2.2.1 r o' hH; have := (heap₆ r o' hH).1; have := hf.1; omega
   obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := copyPre₆.copy
-    (fun c o hc => (heap₆ c o hc).1) (fun c o hc => (heap₆ c o hc).2)
-    (fun _ _ _ => avoids₆ hr₀ hf.2.1) hc
+    (fun c o hc => (heap₆ c o hc).1) (fun c o hc => (heap₆ c o hc).2) hc
   exact ⟨L', hG, hx⟩
 
-/-! ## A run of the shared copy from `rd₆` -/
+/-! ## A run of the shared copy from `rd₆`, at the `stale` edge's target -/
 
 /-- The copy of `A₆`: its header and element in a fresh array at
-`0xa00`. -/
+`0x300`. -/
 def o₆ : Obj := copyArrayObj (arr (-1) 0x800).1 (expandCap 1 false) [0x800]
 
-/-- The bytes after the copy is written: the copy at `0xa00`, `rd₆`
+/-- The bytes after the copy is written: the copy at `0x300`, `rd₆`
 elsewhere. -/
 def rd₆₁ : ByteReader := fun x =>
-  if 0xa00 ≤ x ∧ x < 0xa20 then readerOf [(0xa00, o₆)] x else rd₆ x
+  if 0x300 ≤ x ∧ x < 0x320 then readerOf [(0x300, o₆)] x else rd₆ x
 
 /-- The view after the element's increment (`-1` to `-2`). -/
 def incHeap₆ : LeanHeap := fun c =>
-  ((V₆.addObj 0xa00 o₆).heap c).map fun o => ({ o.1 with rc := incIter o.1.rc ([0x800].count c) }, o.2)
+  ((V₆.addObj 0x300 o₆).heap c).map fun o => ({ o.1 with rc := incIter o.1.rc ([0x800].count c) }, o.2)
 
-def V₆₂ : AllocView := { (V₆.addObj 0xa00 o₆) with heap := incHeap₆ }
+def V₆₂ : AllocView := { (V₆.addObj 0x300 o₆) with heap := incHeap₆ }
 
 /-- The bytes after the increment: the element's `m_rc` holds `-2`. -/
 def rd₆₂ : ByteReader := fun x =>
@@ -1203,7 +1158,7 @@ theorem V₆₂_heap_e : V₆₂.heap 0x800 = some ({ (ctor₁ (-1) 0x300).1 wit
 
 theorem V₆₂_heap_A : V₆₂.heap 0x500 = some (arr (-1) 0x800) := rfl
 
-theorem inc₆ : IncEach (ObjBody.array 1 [0x800]).refs (V₆.addObj 0xa00 o₆) rd₆₁ V₆₂ rd₆₂ := by
+theorem inc₆ : IncEach (ObjBody.array 1 [0x800]).refs (V₆.addObj 0x300 o₆) rd₆₁ V₆₂ rd₆₂ := by
   have hrefs : (ObjBody.array 1 [0x800]).refs = [0x800] := rfl
   rw [hrefs]
   refine ⟨rfl, fun x hx => ?_, fun c o hc hne => ?_⟩
@@ -1213,7 +1168,7 @@ theorem inc₆ : IncEach (ObjBody.array 1 [0x800]).refs (V₆.addObj 0xa00 o₆)
     · rfl
   · by_cases h : c = 0x800
     · subst h
-      have e : (V₆.addObj 0xa00 o₆).heap 0x800 = some (ctor₁ (-1) 0x300) := rfl
+      have e : (V₆.addObj 0x300 o₆).heap 0x800 = some (ctor₁ (-1) 0x300) := rfl
       rw [e] at hc; cases hc; decide
     · simp only [List.count_singleton, beq_iff_eq, Ne.symm h, ite_false, incIter] at hne
       exact absurd rfl hne
@@ -1276,29 +1231,30 @@ theorem bytes₆ : DeletionBytes V₆₂.blocks V₆₂.heap H₆' [0x500] rd₆
   · obtain ⟨rfl, rfl⟩ := changed c o o' hc hc' hne
     decide
 
-/-- A run of the shared path in the model, from `rd₆` (what the source reaches not
-closed): the copy written into a fresh block at `0xa00`,
+/-- A run of the shared path in the model, from `rd₆` (what the source
+reaches not closed): the copy written into a fresh block at `0x300`,
+the address `0x800`'s `stale` edge still points to,
 the element incremented, then `A₆` dropped, which frees `A₆` and takes
 the element back to `-1`. -/
-theorem run₆ : CopyExpandArray avoid₆ 0x500 false V₆ rd₆ (.ok (0xa00, V₆', rd₆')) := by
+theorem run₆ : CopyExpandArray anyFresh 0x500 false V₆ rd₆ (.ok (0x300, V₆', rd₆')) := by
   refine ⟨(arr (-1) 0x800).1, 1, [0x800], rfl, ?_⟩
-  refine ⟨⟨by decide, show (0xa00 : Nat) ≠ 0x300 by decide, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
+  refine ⟨⟨by decide, trivial, by decide, fun c oc hc => ?_, fun q hq => by simp [V₆] at hq,
     fun b hb => ?_⟩, rd₆₁, fun x hx => ?_, by decide, ?_⟩
   · have hm := mem_of_lookup hc
     simp only [l₆, List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with e | e <;> cases e <;> decide
   · simp only [V₆, List.mem_cons, List.not_mem_nil, or_false] at hb
     rcases hb with rfl | rfl <;> decide
-  · have hx' : ¬ (0xa00 ≤ x ∧ x < 0xa20) := by
+  · have hx' : ¬ (0x300 ≤ x ∧ x < 0x320) := by
       have : (copyArrayObj (arr (-1) 0x800).1 (expandCap 1 false) [0x800]).extent = 32 := by decide
       rw [this] at hx; omega
     simp only [rd₆₁, hx', ite_false]
   · exact ⟨V₆₂, rd₆₂, inc₆, _, V₆₂_heap_A, [0x500], H₆', del₆, rfl, bytes₆⟩
 
 /-- and the whole-step fact for it. -/
-example : ∃ L', GlobalInv V₆' (fun c => heldOf hl₆ c + single 0xa00 c - single 0x500 c) (L₆ ++ L') [] ∧
-      GlobalExclusive V₆'.heap (fun c => heldOf hl₆ c + single 0xa00 c - single 0x500 c)
-        (fun c => heldOf hl₆ c + single 0xa00 c - single 0x500 c) (L₆ ++ L') 0xa00 :=
+example : ∃ L', GlobalInv V₆' (fun c => heldOf hl₆ c + single 0x300 c - single 0x500 c) (L₆ ++ L') [] ∧
+      GlobalExclusive V₆'.heap (fun c => heldOf hl₆ c + single 0x300 c - single 0x500 c)
+        (fun c => heldOf hl₆ c + single 0x300 c - single 0x500 c) (L₆ ++ L') 0x300 :=
   copy₆ run₆
 
 /-! ## The value statements from the footprint alone generalize those from a consistent view
@@ -1326,8 +1282,7 @@ example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have k := h.valueAt_foot (α := α) (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-    (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (fun _ _ _ => CopyExpandArray.avoids_of_closed (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1) (hV.1.2.1.reachClosed a) hc) hc
+    (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1) hc
   exact ⟨fun xs hx hsta => k.1 xs V.heap hV.1.toView hx (fun _ _ => rfl) hsta,
     fun x p hpr hx hp hst => (k.2 x p V.heap hpr hV.1.toView hx (fun _ _ => rfl) hp hst).2⟩
 
@@ -1342,8 +1297,7 @@ example {α : Type} [LeanRepr α] [LeanRepr.Local α] (hV : V.WF rd)
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have k := h.valueAt_foot (α := α) (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1)
-    (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1)
-    (ArrayEnsureExclusive.avoids_of_closed (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ _ => hV.1.2.1.reachClosed a) he) he
+    (fun c o hc => Obj.rcRange (hV.1.objAt hc).2.1) he
   exact ⟨fun xs hx hsta => k.1 xs V.heap hV.1.toView hx (fun _ _ => rfl) hsta,
     fun x p hpr hx hp hst => (k.2 x p V.heap hpr hV.1.toView hx (fun _ _ => rfl) hp hst).2⟩
 

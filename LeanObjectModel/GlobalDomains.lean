@@ -107,13 +107,12 @@ The whole-step facts about copies assume, besides the domain, that
 every object of the heap has an extent of at least a header (every
 well-formed one has, and so does a constructor still being filled):
 the allocator's fresh block is apart from every object, and that must
-put it off every object's address. The general form
-(`DropPreGlobal.addFresh`, `freshThenDropGlobal`) also assumes that no
-object the dropped one reaches has an edge to an address without an
-object (`ReachClosed`), since the allocator may hand out an address a
-`stale` edge still points to, and the fresh object could then be one
-the drop touches (`DropTouches`), its count word then asked; a scalar array or string reaches only itself
-(`reachClosed_of_leaf`). Neither is part of a domain.
+put it off every object's address. That is not part of a domain.
+Nothing is asked of what the dropped object reaches: the allocator may
+hand out an address a `stale` edge still points to, but the fresh object
+is then not one the drop touches (`DropTouches`), since an edge to it
+from what the drop can exhaust would put its count word, at an object,
+in the domain's `DropCountWords` (`DropCountWords.avoids`).
 
 The value statements come in two forms. `*.valueAt` assumes a
 consistent view of the whole heap before the call (`AllocView.WF`).
@@ -546,19 +545,6 @@ theorem ReachClosed.of_shape {H H' : LeanHeap} {p : Nat} (hcl : H.Closed)
   show (H' x).isSome
   rw [(hH x (.edge hR hc' hx')).isSome]; exact hl
 
-/-- An object without references reaches only itself, so its reach is
-closed. -/
-theorem reachClosed_of_leaf {H : LeanHeap} {a : Nat} {o : Obj} (ha : H a = some o)
-    (hrefs : o.2.refs = []) : ReachClosed H a := by
-  intro c oc hc hoc x hx
-  have hca : c = a := by
-    clear hoc hx
-    induction hc with
-    | root e => exact e
-    | @edge b d ob _ hb hm ih =>
-      subst ih; rw [ha] at hb; cases hb; rw [hrefs] at hm; cases hm
-  subst hca; rw [ha] at hoc; cases hoc; rw [hrefs] at hx; cases hx
-
 theorem rcBytes_length (rc : Int) : (rcBytes rc).length = 4 := by simp [rcBytes]
 
 section Fresh
@@ -567,9 +553,9 @@ variable {H : LeanHeap} {held own : Nat → Nat} {L L₂ : List InFlight} {D : L
   {o : Obj} {V V' : AllocView} {rd rd₁ rd' : ByteReader}
 
 /-- Nothing `a` reaches in `H` has an edge to `r`. A heap closed on what
-`a` reaches, with no object at `r`, has this (`ReachClosed.avoids`);
-it is what the fresh-object lemmas below need, which a `stale` edge to
-some other address without an object does not break. -/
+`a` reaches, with no object at `r`, has this: what the value lemmas
+need of a value read through an encoding heap, whose reach is closed
+there (`reachable_set_fresh`). -/
 theorem ReachClosed.avoids (hcl : ReachClosed H a) (hr : H r = none) :
     ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs := fun c oc hR hc hm => by
   have := hcl c oc hR hc r hm; rw [hr] at this; cases this
@@ -597,28 +583,35 @@ theorem reachable_set_fresh (har : a ≠ r)
     refine ⟨fun e => ?_, .edge hR hb' hm⟩
     subst e; exact hav b ob hR hb' hm
 
-/-- Objects reachable from `a`, none at `r`, have no edge to `r` when
-nothing `a` reaches has one. -/
-theorem edgesFrom_set_fresh
-    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {R : List Nat}
-    (hR : ∀ b ∈ R, b ≠ r ∧ Reachable H (· = a) b) : edgesFrom (H.set r o) R r = 0 := by
+/-- Objects none at `r`, none with an edge to `r`, have no edge to `r`
+in the heap with an object at `r`. -/
+theorem edgesFrom_set_fresh {R : List Nat}
+    (hR : ∀ b ∈ R, b ≠ r ∧ ∀ ob, H b = some ob → r ∉ ob.2.refs) : edgesFrom (H.set r o) R r = 0 := by
   rcases Nat.eq_zero_or_pos (edgesFrom (H.set r o) R r) with h0 | h0
   · exact h0
   · obtain ⟨b, hb, ob, hob, hm⟩ := edgesFrom_pos h0
     obtain ⟨hbr, hbR⟩ := hR b hb
     have hob' : H b = some ob := by simpa [LeanHeap.set, hbr] using hob
-    exact absurd hm (hav b ob hbR hob')
+    exact absurd hm (hbR ob hob')
+
+/-- What the drop of `a` touches has an object when its count words are
+readable (`DropCountWords`), so nothing it can exhaust has an edge to an
+address without an object in the view. -/
+theorem DropCountWords.avoids {V : AllocView} {rd : ByteReader} (hcw : DropCountWords H V rd a)
+    (hr : V.heap r = none) : ∀ c oc, DropExhausts H a c → H c = some oc → r ∉ oc.2.refs :=
+  fun c oc hc hoc hm => by
+    obtain ⟨o', ho', -⟩ := hcw r (.inr ⟨c, oc, hc, hoc, hm⟩); rw [hr] at ho'; cases ho'
 
 /-- The drop of `a` cannot exhaust the count of a fresh object at count
-1 that nothing it reaches refers to; and what it can exhaust in the heap
-with the fresh object it could before. -/
+1 that nothing it can exhaust refers to; and what it can exhaust in the
+heap with the fresh object it could before. -/
 theorem dropExhausts_set_fresh (hrc : o.1.rc = 1) (har : a ≠ r)
-    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
+    (hex : ∀ c oc, DropExhausts H a c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
     (h : DropExhausts (H.set r o) a c) : c ≠ r ∧ DropExhausts H a c := by
   induction h with
   | @mk c oc n R hoc hn hR _ hle ih =>
-    have hRr : ∀ b ∈ R, b ≠ r ∧ Reachable H (· = a) b := fun b hb =>
-      ⟨(ih b hb).1, (ih b hb).2.reachable⟩
+    have hRr : ∀ b ∈ R, b ≠ r ∧ ∀ ob, H b = some ob → r ∉ ob.2.refs := fun b hb =>
+      ⟨(ih b hb).1, fun ob hob => hex b ob (ih b hb).2 hob⟩
     have hedges : edgesFrom (H.set r o) R c = edgesFrom H R c :=
       edgesFrom_congr (fun b hb => by simp [LeanHeap.set, (hRr b hb).1]) c
     have hcr : c ≠ r := by
@@ -628,20 +621,20 @@ theorem dropExhausts_set_fresh (hrc : o.1.rc = 1) (har : a ≠ r)
       have h1 : n = 1 := by
         have : (rcKind 1).logical = some 1 := by decide
         rw [this] at hn; exact (Option.some.inj hn).symm
-      rw [edgesFrom_set_fresh hav hRr] at hle
+      rw [edgesFrom_set_fresh hRr] at hle
       simp only [Ne.symm har, ite_false, Nat.add_zero] at hle
       omega
     exact ⟨hcr, .mk R (by simpa [LeanHeap.set, hcr] using hoc) hn hR (fun b hb => (ih b hb).2)
       (by rw [← hedges]; exact hle)⟩
 
 /-- What the drop of `a` touches in the heap with a fresh object at
-count 1 that nothing it reaches refers to it touched before. -/
+count 1 that nothing it can exhaust refers to it touched before. -/
 theorem dropTouches_set_fresh (hrc : o.1.rc = 1) (har : a ≠ r)
-    (hav : ∀ c oc, Reachable H (· = a) c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
+    (hex : ∀ c oc, DropExhausts H a c → H c = some oc → r ∉ oc.2.refs) {c : Nat}
     (h : DropTouches (H.set r o) a c) : DropTouches H a c := by
   rcases h with e | ⟨b, ob, hb, hob, hm⟩
   · exact .inl e
-  · obtain ⟨hbr, hb'⟩ := dropExhausts_set_fresh hrc har hav hb
+  · obtain ⟨hbr, hb'⟩ := dropExhausts_set_fresh hrc har hex hb
     exact .inr ⟨b, ob, hb', by simpa [LeanHeap.set, hbr] using hob, hm⟩
 
 /-- A count word apart from everything else stays so across the addition
@@ -680,15 +673,26 @@ theorem CountWordAt.addObj {E : RuntimeEnv} {c : Nat} (h : CountWordAt V rd c)
   rw [rcBytes_length] at hi
   rw [hw _ (by omega)]; exact hby i (by rw [rcBytes_length]; exact hi)
 
+/-- A fresh block has no object at its address, when every object is at
+least a header long (the block is apart from every object). -/
+theorem AllocView.FreshBlock.heap_none {E : RuntimeEnv} {n : Nat}
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hf : V.FreshBlock E n r) :
+    V.heap r = none := by
+  obtain ⟨hn0, -, -, hap, -, -⟩ := hf
+  cases hH : V.heap r with
+  | none => rfl
+  | some o' => have := hap r o' hH; have := hext r o' hH; omega
+
 /-- The drop's domain survives the addition of a fresh object (`r`, a
 fresh block, filled with `o` at count 1 and no references) that the
 allocating thread holds: the invocation owns the fresh reference too.
 Every object of the heap has an extent of at least a header (as every
 well-formed one has, `Obj.extent_ge`; a constructor still being filled
-has too), and nothing `a` reaches refers to an address without an
-object. -/
+has too). Nothing is asked of what `a` reaches: what the drop can
+exhaust has no edge to `r`, which has no object, as the domain's
+`DropCountWords` gives (`DropCountWords.avoids`). -/
 theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D a V rd)
-    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : o.2.refs = []) (hrc : o.1.rc = 1) :
     V.heap r = none ∧ a ≠ r ∧
@@ -696,16 +700,14 @@ theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D 
         (V.addObj r o) rd₁ := by
   have hf₀ := hf
   obtain ⟨hn0, -, -, hap, hpap, hbap⟩ := hf
-  have hrnone : V.heap r = none := by
-    cases hH : V.heap r with
-    | none => rfl
-    | some o' => have := hap r o' hH; have := hext r o' hH; omega
+  have hrnone : V.heap r = none := hf₀.heap_none hext
   have har : a ≠ r := fun e => by
     obtain ⟨-, oa, hoa⟩ := h.live; rw [e, hrnone] at hoa; cases hoa
   have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
     simp [AllocView.addObj, LeanHeap.set, hc]
+  have hex := h.2.2.2.2.1.avoids hrnone
   have hexh := fun {c} (hc : DropExhausts (V.addObj r o).heap a c) =>
-    dropExhausts_set_fresh hrc har (hcl.avoids hrnone) hc
+    dropExhausts_set_fresh hrc har hex hc
   -- an object of the heap is apart from the fresh block
   have hag : ∀ c oc, V.heap c = some oc → Agree rd rd₁ c oc.extent := fun c oc hc y h1 h2 =>
     hw y (by rcases hap c oc hc with h3 | h3 <;> omega)
@@ -713,7 +715,7 @@ theorem DropPreGlobal.addFresh {E : RuntimeEnv} (h : DropPreGlobal held own L D 
   refine ⟨hrnone, har, ⟨hG.alloc hrnone o hrefs (by rw [hrc]; decide), fun c hc => ?_⟩,
     fun q => Nat.add_le_add_right (hown q) _, by simp [single_ne har]; exact ha,
     fun x hx c hc => hLok x hx c (hexh hc).2,
-    fun c hc => (hcw c (dropTouches_set_fresh hrc har (hcl.avoids hrnone) hc)).addObj hext hf₀ hw,
+    fun c hc => (hcw c (dropTouches_set_fresh hrc har hex hc)).addObj hext hf₀ hw,
     fun c hc oc hoc => ?_⟩
   · obtain ⟨n, hn⟩ := hGb c hc; exact ⟨n, List.mem_cons_of_mem _ hn⟩
   obtain ⟨hcr, hE⟩ := hexh hc
@@ -797,11 +799,10 @@ invariant (the shape of the scalar-array and string copies), as one
 step: the invariant holds after it, the dropped reference consumed and
 the fresh one produced, the invocation owning it; the fresh object is
 unchanged by the drop, and the invocation holds the one reference to it
-(`GlobalExclusive`). Every object has an extent of at least a header,
-and nothing the dropped object reaches refers to an address without an
-object. -/
+(`GlobalExclusive`). Every object has an extent of at least a header
+(as `DropPreGlobal.addFresh`). -/
 theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V rd)
-    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
     (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
@@ -812,7 +813,8 @@ theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   have hown₀ := h.2.1
-  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hext hcl hf hw ho hrefs hrc
+  have hex := h.2.2.2.2.1.avoids (hf.heap_none hext)
+  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hext hf hw ho hrefs hrc
   have hUr := h.1.1.unref (.inr hrnone)
   obtain ⟨L₂, hL₂, hG, hown, -⟩ := h₁.decRef hd
   -- the fresh object survives the drop unchanged
@@ -826,12 +828,12 @@ theorem freshThenDropGlobal {E : RuntimeEnv} (h : DropPreGlobal held own L D a V
         simp [AllocView.addObj, LeanHeap.setRc, LeanHeap.set, Ne.symm har]
     · obtain ⟨F, H', hD, rfl, -⟩ := hm
       have hrF : r ∉ F := fun hm =>
-        (dropExhausts_set_fresh hrc har (hcl.avoids hrnone) (hD.dropExhausts hm)).1 rfl
+        (dropExhausts_set_fresh hrc har hex (hD.dropExhausts hm)).1 rfl
       obtain ⟨rc', hdec, h'⟩ := hD.survivors r o h₀ hrF
-      have hF : ∀ b ∈ F, b ≠ r ∧ Reachable V.heap (· = a) b := fun b hb =>
-        let k := dropExhausts_set_fresh hrc har (hcl.avoids hrnone) (hD.dropExhausts hb)
-        ⟨k.1, k.2.reachable⟩
-      have h0 : edgesFrom (V.addObj r o).heap F r = 0 := edgesFrom_set_fresh (hcl.avoids hrnone) hF
+      have hF : ∀ b ∈ F, b ≠ r ∧ ∀ ob, V.heap b = some ob → r ∉ ob.2.refs := fun b hb =>
+        let k := dropExhausts_set_fresh hrc har hex (hD.dropExhausts hb)
+        ⟨k.1, fun ob hob => hex b ob k.2 hob⟩
+      have h0 : edgesFrom (V.addObj r o).heap F r = 0 := edgesFrom_set_fresh hF
       rw [h0] at hdec; cases hdec
       simpa using h'
   have hheld : held r = 0 := hUr.1
@@ -862,9 +864,9 @@ theorem freshThenDropGlobal_valueAt {E : RuntimeEnv} {α : Type} [LeanRepr α] [
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
   have hcl := hV.1.2.1
+  have hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent := fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1
   obtain ⟨hrnone, har, h₁⟩ :=
-    h.addFresh (fun c o hc => Obj.extent_ge (hV.1.objAt hc).2.1) (hcl.reachClosed a) hf hw ho hrefs
-      hrc
+    h.addFresh hext hf hw ho hrefs hrc
   have hV₁ := (hV.addObj hf hw ho (by simp [hrefs])).1
   have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
     simp [AllocView.addObj, LeanHeap.set, hc]
@@ -909,11 +911,10 @@ of the same shape as the heap before the call on what `p` reaches (that heap
 need not be encoded or closed). The fresh block is apart from every
 object (`FreshBlock`), and the drop writes nothing of what survives it
 past its count word (`DropPreGlobal.agree_body`). As `freshThenDropGlobal`, this assumes
-every object at least a header long, and the dropped object's reach
-closed. -/
+every object at least a header long. -/
 theorem freshThenDropGlobal_valueAt_foot {E : RuntimeEnv} {α : Type} [LeanRepr α]
     [LeanRepr.Local α] (h : DropPreGlobal held own L D a V rd)
-    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent) (hcl : ReachClosed V.heap a)
+    (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
     (hf : V.FreshBlock E o.extent r) (hw : WritesOnly rd rd₁ r o.extent) (ho : ObjAt rd₁ r o)
     (hrefs : o.2.refs = []) (hrc : o.1.rc = 1)
     (hd : DecRef a (V.addObj r o) rd₁ (.ok (V', rd'))) :
@@ -923,7 +924,7 @@ theorem freshThenDropGlobal_valueAt_foot {E : RuntimeEnv} {α : Type} [LeanRepr 
       ((V.heap p).isSome → single a p < held p) →
       (∀ y ∈ L, ∀ b, y.src = some b → ¬ Reachable V.heap (· = p) b) →
       EncodesView H (· = p) rd' ∧ (p ⇝[rd'] x) ∧ LeanRepr.boxed V'.heap x p := by
-  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hext hcl hf hw ho hrefs hrc
+  obtain ⟨hrnone, har, h₁⟩ := h.addFresh hext hf hw ho hrefs hrc
   have hset : ∀ c, c ≠ r → (V.addObj r o).heap c = V.heap c := fun c hc => by
     simp [AllocView.addObj, LeanHeap.set, hc]
   have hst := h.1.1.stale_le
@@ -1047,7 +1048,7 @@ theorem CopySarrayPreGlobal.copy (h : CopySarrayPreGlobal held own L D a cap V r
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   obtain ⟨hdr, cap0, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
-  exact ⟨hdr, cap0, data, ha, freshThenDropGlobal h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
+  exact ⟨hdr, cap0, data, ha, freshThenDropGlobal h.2 hext hf hw ho
     (by simp [copySarrayObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V rd)
@@ -1061,7 +1062,7 @@ theorem CopyStringPreGlobal.copy (h : CopyStringPreGlobal held own L D a cap V r
       GlobalExclusive V'.heap (fun c => held c + single r c - single a c)
         (fun c => own c + single r c - single a c) (L ++ L₂) r := by
   obtain ⟨hdr, cap0, len, data, ha, hf, rd₁, hw, ho, hd⟩ := hc
-  exact ⟨hdr, cap0, len, data, ha, freshThenDropGlobal h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho
+  exact ⟨hdr, cap0, len, data, ha, freshThenDropGlobal h.2 hext hf hw ho
     (by simp [copyStringObj, ObjBody.refs, ObjBody.fields]) rfl hd⟩
 
 /-- `lean_copy_sarray_nonlinear` from a consistent view, in its domain
@@ -1133,7 +1134,7 @@ theorem CopySarrayPreGlobal.valueAt_foot (h : CopySarrayPreGlobal held own L D a
   have hrefs : (copySarrayObj hdr cap data).2.refs = [] := by
     simp [copySarrayObj, ObjBody.refs, ObjBody.fields]
   have k := fun {α : Type} [LeanRepr α] [LeanRepr.Local α] =>
-    freshThenDropGlobal_valueAt_foot (α := α) h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho hrefs
+    freshThenDropGlobal_valueAt_foot (α := α) h.2 hext hf hw ho hrefs
       rfl hd
   refine ⟨fun x hx => ?_, fun x p H hpr hE hx hH hp hst => k.2 x p H hpr hE hx hH hp hst⟩
   obtain ⟨hp, hdr₀, cap₀, ha₀, ht, he⟩ := hx
@@ -1161,7 +1162,7 @@ theorem CopyStringPreGlobal.valueAt_foot (h : CopyStringPreGlobal held own L D a
   have hrefs : (copyStringObj hdr cap len data).2.refs = [] := by
     simp [copyStringObj, ObjBody.refs, ObjBody.fields]
   have k := fun {α : Type} [LeanRepr α] [LeanRepr.Local α] =>
-    freshThenDropGlobal_valueAt_foot (α := α) h.2 hext (reachClosed_of_leaf ha rfl) hf hw ho hrefs
+    freshThenDropGlobal_valueAt_foot (α := α) h.2 hext hf hw ho hrefs
       rfl hd
   refine ⟨fun x hx => ?_, fun x p H hpr hE hx hH hp hst => k.2 x p H hpr hE hx hH hp hst⟩
   obtain ⟨hp, hdr₀, cap₀, ha₀, ht⟩ := hx
