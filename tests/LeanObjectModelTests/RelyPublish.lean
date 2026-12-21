@@ -263,7 +263,8 @@ def caller : Nat → Nat := heldOf [(0x40, 1)]
 abbrev Q : Nat → Prop := (· = 0x40)
 
 /-- The state: the child on the deletion list. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80]⟩, mine⟩
+def s (rd : ByteReader) : RunState :=
+  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩]⟩, mine⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2)]) [] [0x80] from
@@ -284,6 +285,13 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
+  deletions :=
+    { perm := by simp [s, DelRun.nodes]
+      active := by simp [s]
+      queued := by simp [s]
+      kind := fun a ha o ho => by
+        simp only [s, List.mem_singleton] at ha; subst ha; cases ho
+        exact fun _ _ => ⟨nofun, nofun⟩ }
 
 /-- No reader lays out the whole view: the child's header is no
 encoding (`Obj.WF` asks its `m_cs_sz` to be its size, 8). -/
@@ -366,7 +374,7 @@ at `0xa1`, `m_size` still 2. -/
 def rd : ByteReader := fun x => if x = 0xa1 then some 0x79 else readerOf l x
 
 /-- The state: the other thread holds its string's one reference. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], []⟩, mine⟩
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], []⟩, mine⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   inv := show GlobalInv V (heldOf [(0x40, 2), (0x80, 1)]) [] [] from
@@ -386,6 +394,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
 
 /-- Every object of the state is the box or the string. -/
 theorem mem {a : Nat} {o : Obj} (ha : LeanHeap.ofList l a = some o) :
@@ -485,7 +494,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], []⟩, fun _ => 0⟩
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], []⟩, fun _ => 0⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := RelySteps.Retain.discipline.inv
@@ -498,6 +507,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   retained := RelySteps.Retain.discipline.retained
   owned := RelySteps.Retain.discipline.owned
   staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -557,7 +567,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], []⟩, fun _ => 0⟩
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], []⟩, fun _ => 0⟩
 
 theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
   have := mem_of_lookup (l := l) ha
@@ -570,9 +580,16 @@ theorem not_accessible (rd : ByteReader) (x : Nat) : ¬ Accessible hf (s rd) x :
   intro h
   induction h with
   | root hr =>
-    rcases hr with hr | ⟨o, ho, h0⟩
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
     · exact absurd hr (by show ¬ 0 + hf _ < hf _; omega)
     · rw [heap_rc ho] at h0; cases h0
+  | edge _ _ _ _ ih => exact ih
+
+/-- Nothing is being deleted. -/
+theorem not_delAccess (rd : ByteReader) (x : Nat) : ¬ DelAccess (s rd) x := by
+  intro h
+  induction h with
+  | root hr => cases hr
   | edge _ _ _ _ ih => exact ih
 
 theorem inv : GlobalInv V (heldOf [(0x400, 1)]) [] [] :=
@@ -589,8 +606,9 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   skipped _ _ _ _ h := by cases h
   undercount _ _ _ _ _ h := by cases h
   retained a o _ ho h := by rw [heap_rc ho] at h; exact absurd h (by decide)
-  owned a _ _ _ _ := not_accessible rd a
+  owned a _ _ _ _ := ⟨not_accessible rd a, not_delAccess rd a⟩
   staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -725,7 +743,7 @@ def rd : ByteReader := readerOf [(0x400, root), (0x40, inBytes)]
 
 def M : List Nat := [0x400]
 
-def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], []⟩
+def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], []⟩
 
 /-- The bytes encode the root, and the child with the count `1`. -/
 example : ObjAt A rd 0x400 root ∧ ObjAt A rd 0x40 inBytes := by decide

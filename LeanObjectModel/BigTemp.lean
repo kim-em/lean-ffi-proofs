@@ -525,10 +525,10 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
       exact ⟨fun _ _ => by omega, fun _ _ => by omega⟩
     · rw [hL.count_eq, List.count_append, count_tempSkips_of_ne (by simp [e]) (by simp), Nat.add_zero]
   · have hroots : ∀ r, (s.mine r + hf r < s.g.held r ∨
-        ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ↔
+        (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D) ↔
         ((s.mine r - if r = a then (tempExcess w).toNat else 0) + hf r <
           (s.g.held r - if r = a then (tempExcess w).toNat else 0) ∨
-        ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) := fun r => by
+        (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D) := fun r => by
       refine or_congr ?_ Iff.rfl
       have := hsplit (hf r + 1) r
       constructor <;> intro h <;> omega
@@ -655,6 +655,11 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
   | @write _ _ _ _ x _ _ _ _ _ hQx _ hV _ _ _ _ _ _ _ _ =>
     refine hsame ?_
     rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQx
+  | del hdl =>
+    rcases hdl.heap a with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
+    · exact hsame e
+    · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact (mtMove_decRef hdec).frozen hfz
+    · rw [e] at ho'; cases ho'
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/
 theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')

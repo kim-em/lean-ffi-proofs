@@ -66,15 +66,16 @@ threads' steps `OtherStep`s, that holds at every address of `W` that,
 at the step, is protected (`Q`: `OtherStep.discipline` makes the step a
 `Rely` step on `Q`, and a `Rely` step keeps the bodies of `Q`, all of
 them still allocated after it) or allocated and beyond the other
-threads' reach (not `Accessible`: `OtherStep` changes nothing else, so
-such an object is unchanged), which includes every object the call holds
+threads' reach (neither `Accessible` nor `DelAccess`, reachable from an
+object being deleted: `OtherStep` changes nothing else, so such an
+object is unchanged), which includes every object the call holds
 exclusively (`GlobalExclusive.not_accessible`), its fresh results
 among them. In either case the step's ledger keeps the object's `stale`
 entries (`LedgerStep.stale`: only a freed object's go).
 `TRun.balanced_protected` asks the premise only at the other addresses:
-outside `Q`, absent or `Accessible` at the step (an address the call
-will allocate, before it does; one it has freed, after; any object
-other threads reach). `TRun.balanced_protected_of_sub`: with `W` within
+outside `Q`, absent, `Accessible` or `DelAccess` at the step (an
+address the call will allocate, before it does; one it has freed,
+after; any object other threads reach or are deleting). `TRun.balanced_protected_of_sub`: with `W` within
 `Q` it asks nothing.
 
 How far the unreached case goes: an object the call's own step
@@ -227,7 +228,7 @@ theorem GlobalExclusive.not_accessible {hf : Nat → Nat} {s : RunState} {b : Na
   intro hb
   cases hb with
   | root hr =>
-    rcases hr with hr | ⟨o, ho, h0⟩
+    rcases hr with hr | ⟨⟨o, ho, h0⟩, -⟩
     · omega
     · rw [hob] at ho; cases ho; omega
   | edge _ hy hlt _ => rw [hU _ _ hy] at hlt; exact Nat.lt_irrefl _ hlt
@@ -243,13 +244,13 @@ section OtherSteps
 
 variable {Q : Nat → Prop} {hf : Nat → Nat}
 
-/-- Another thread's step keeps the `stale` entries of an object still
-allocated after it. -/
+/-- Another thread's step keeps the `stale` entries of an object off the
+deletion list still allocated after it. -/
 theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    {b : Nat} (hb : (s'.g.V.heap b).isSome) (a : Nat) :
+    (hsh : s.g.DelShape) {b : Nat} (hb : (s'.g.V.heap b).isSome) (hbD : b ∉ s.g.D) (a : Nat) :
     s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) :=
-  let ⟨_, _, hL, _⟩ := h.1.ledger
-  hL.stale hb a
+  let ⟨_, _, hL, _⟩ := h.1.ledger hsh
+  hL.stale hb hbD a
 
 /-- **Another thread's step keeps a protected object**, from a state of
 the discipline: its body, and its `stale` entries. -/
@@ -258,64 +259,38 @@ theorem OtherStep.keeps_protected {c p : Nat → Nat} {s s' : RunState}
     (s.g.V.heap b).map Prod.snd = (s'.g.V.heap b).map Prod.snd ∧
       ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   obtain ⟨hr, hd', -⟩ := h.discipline hd
-  exact ⟨hr.body hb, h.stale (hd'.present b hb)⟩
+  exact ⟨hr.body hb, h.stale hd.deletions (hd'.present b hb) (hd.notDeleting b hb)⟩
 
 /-- **Another thread's step keeps an object beyond its reach**: an
-allocated object that is not `Accessible` (one the call holds
-exclusively, `GlobalExclusive.not_accessible`) is unchanged, and keeps
-its `stale` entries. -/
+allocated object that the other threads neither reach (`Accessible`)
+nor are deleting from (`DelAccess`; one the call holds exclusively,
+`GlobalExclusive.not_accessible`, `GlobalExclusive.not_delAccess`) is
+unchanged, and keeps its `stale` entries. -/
 theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') {b : Nat} (hb : (s.g.V.heap b).isSome)
-    (hna : ¬ Accessible hf s b) :
+    (h : OtherStep A Q hf c p s s') (hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
+    (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
-    rcases h.2.2.2.2.1 b (.inl hne) with h0 | ha
+    rcases h.2.2.2.2.1 b (.inl hne) with h0 | ha | ha
     · rw [h0] at hb; cases hb
     · exact hna ha
-  exact ⟨he, h.stale (by rw [he]; exact hb)⟩
+    · exact hnd ha
+  exact ⟨he, h.stale hsh (by rw [he]; exact hb) fun hbD => hnd (.root hbD)⟩
 
-/-- What the other threads reach after another thread's step was absent
-before it, or reached before it: the step acquires and stores only what
-they reach, and keeps the `stale` entries of what stays allocated. -/
-theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') {z : Nat} (hz : Accessible hf s' z) :
-    s.g.V.heap z = none ∨ Accessible hf s z := by
-  obtain ⟨he, -, -, hm, hch, hstore, -⟩ := h
-  obtain ⟨R, -, hL, -⟩ := he.ledger
-  have hheld := he.held
-  induction hz with
-  | @root r hr =>
-    rcases hr with hr | ⟨o', ho', h0⟩
-    · rw [hm, hheld] at hr
-      by_cases h' : s.mine r + hf r < s.g.held r
-      · exact .inr (.root (.inl h'))
-      · exact hch r (.inr (by omega))
-    · by_cases e : s'.g.V.heap r = s.g.V.heap r
-      · rw [e] at ho'; exact .inr (.root (.inr ⟨o', ho', h0⟩))
-      · exact hch r (.inl e)
-  | @edge y z o' _ ho' hlt _ ih =>
-    by_cases hg : ((s.g.V.heap y).map fun o => o.2.refs.count z).getD 0 < o'.2.refs.count z
-    · exact hstore y o' z ho' hg
-    cases ho : s.g.V.heap y with
-    | none =>
-      rw [ho] at hg; simp only [Option.map_none, Option.getD_none, Nat.not_lt] at hg; omega
-    | some o =>
-      rw [ho] at hg ih
-      simp only [Option.map_some, Option.getD_some, Nat.not_lt] at hg
-      rcases ih with h0 | ih
-      · cases h0
-      refine .inr (.edge ih ho ?_ trivial)
-      rw [← hL.stale (by rw [ho']; rfl)]; exact Nat.lt_of_lt_of_le hlt hg
-
-/-- An allocated object beyond the other threads' reach stays so across
-another thread's step. -/
+/-- An allocated object beyond the other threads' reach and deletions
+stays so across another thread's step. -/
 theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    {b : Nat} (hb : (s.g.V.heap b).isSome) (hna : ¬ Accessible hf s b) :
-    (s'.g.V.heap b).isSome ∧ ¬ Accessible hf s' b := by
-  refine ⟨by rw [(h.keeps_unreached hb hna).1]; exact hb, fun ha => ?_⟩
-  rcases h.accessible_back ha with h0 | ha
-  · rw [h0] at hb; cases hb
-  · exact hna ha
+    (hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome) (hna : ¬ Accessible hf s b)
+    (hnd : ¬ DelAccess s b) :
+    (s'.g.V.heap b).isSome ∧ ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
+  have hnot : ∀ {P : Prop}, (s.g.V.heap b = none ∨ Accessible hf s b ∨ DelAccess s b) → P :=
+    fun h' => by
+      rcases h' with h0 | ha | ha
+      · rw [h0] at hb; cases hb
+      · exact absurd ha hna
+      · exact absurd ha hnd
+  exact ⟨by rw [(h.keeps_unreached hsh hb hna hnd).1]; exact hb,
+    fun ha => hnot (h.accessible_back hsh ha), fun ha => hnot (h.delAccess_back hsh ha)⟩
 
 /-- What the other threads reach after one of the call's own steps they
 reached before it, allocated: the call's primitive moves references
@@ -334,7 +309,7 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
   have hG := hinv.1
   induction hz with
   | @root r hr =>
-    rcases hr with hr | ⟨o', ho', h0⟩
+    rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
     · rw [hm, hheld] at hr
       simp only at hr
       have hlt : s.mine r + hf r < s.g.held r := by have := hcm r; omega
@@ -343,7 +318,7 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
       | none => have := (hG.unref (.inr e)).1; omega
       | some _ => rfl
     · obtain ⟨o, ho, h0'⟩ := hnp r o' ho' h0
-      exact ⟨by rw [ho]; rfl, .root (.inr ⟨o, ho, h0'⟩)⟩
+      exact ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, h0'⟩, by rw [← hp.2.2.1]; exact hrD⟩)⟩
   | @edge y z o' _ ho' hlt _ ih =>
     obtain ⟨hy, ihy⟩ := ih
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
@@ -356,20 +331,51 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
     | none => have := (hG.unref (.inr ez)).2.2 y o ho; omega
     | some _ => rfl
 
-/-- What the other threads do not reach stays out of their reach across
-the call's own step. -/
+/-- What the other threads are deleting from after one of the call's own
+steps they were deleting from before it, allocated: the call's
+primitive keeps the deletion list, the bodies of what survives and the
+`stale` entries of what stays allocated. -/
+theorem OwnStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
+    (s.g.V.heap z).isSome ∧ DelAccess s z := by
+  obtain ⟨hp, -⟩ := h
+  obtain ⟨fresh, hmv⟩ := hp.1.rcMove
+  have hL := hp.1.ledger (R := fun _ => False)
+  have hG := hinv.1
+  induction hz with
+  | @root r hr =>
+    rw [hp.2.2.1] at hr
+    obtain ⟨o, ho⟩ := hG.deleting_live hr
+    exact ⟨by rw [ho]; rfl, .root hr⟩
+  | @edge y z o' _ ho' hlt _ ih =>
+    obtain ⟨hy, ihy⟩ := ih
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
+    have hb : o'.2 = o.2 := by rw [(hmv.2.2 y o o' ho ho').1]
+    have hst := hL.stale (show (s'.g.V.heap y).isSome by rw [ho']; rfl) z
+    have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by
+      rw [← hst, ← hb]; exact hlt
+    exact ⟨(hG.owning_live ho hlt').1, .edge ihy ho hlt' trivial⟩
+
+/-- What the other threads neither reach nor are deleting from stays so
+across the call's own step. -/
 theorem OwnStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
-    (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) : ¬ Accessible hf s' b :=
-  fun ha => hna (h.accessible_back hinv ha).2
+    (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) :
+    ¬ Accessible hf s' b ∧ ¬ DelAccess s' b :=
+  ⟨fun ha => hna (h.accessible_back hinv ha).2, fun ha => hnd (h.delAccess_back hinv ha).2⟩
 
 /-- **A fresh result is beyond the other threads' reach**: an object the
-call's own step allocates (absent before it) is not `Accessible` after
-it. With `OtherStep.unreached` and `OwnStep.unreached` it stays so, and
-allocated across the other threads' steps, until the call frees it. -/
+call's own step allocates (absent before it) is neither `Accessible`
+nor `DelAccess` after it. With `OtherStep.unreached` and
+`OwnStep.unreached` it stays so, and allocated across the other
+threads' steps, until the call frees it. -/
 theorem OwnStep.fresh_unreached {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
-    (hinv : s.g.Inv) {b : Nat} (hb : s.g.V.heap b = none) : ¬ Accessible hf s' b := fun ha => by
-  have := (h.accessible_back hinv ha).1
-  rw [hb] at this; cases this
+    (hinv : s.g.Inv) {b : Nat} (hb : s.g.V.heap b = none) :
+    ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
+  refine ⟨fun ha => ?_, fun ha => ?_⟩
+  · have := (h.accessible_back hinv ha).1
+    rw [hb] at this; cases this
+  · have := (h.delAccess_back hinv ha).1
+    rw [hb] at this; cases this
 
 end OtherSteps
 
@@ -400,18 +406,19 @@ end Runs
 /-- **End to end, with the protected part of the write set derived.**
 `TRun.balanced` for a run from a state of the discipline whose other
 threads' steps are `OtherStep`s: the premise on them is asked only at
-the addresses of `W` that, at the step, are outside `Q` and absent or
-reached by the other threads (`Accessible`). At an address of `Q` the
-step keeps the body and the `stale` entries (`OtherStep.keeps_protected`),
-and at an allocated one beyond the other threads' reach (one the call
-holds exclusively, a fresh result say) it changes nothing
+the addresses of `W` that, at the step, are outside `Q` and absent,
+reached by the other threads (`Accessible`) or reached from an object
+they are deleting (`DelAccess`). At an address of `Q` the step keeps
+the body and the `stale` entries (`OtherStep.keeps_protected`), and at
+an allocated one beyond the other threads' reach and deletions (one the
+call holds exclusively, a fresh result say) it changes nothing
 (`OtherStep.keeps_unreached`). -/
 theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
     (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => OtherStep A Q hf c p s₁ s₂ ∧ ∀ b ∈ W, ¬ Q b →
-        (s₁.g.V.heap b = none ∨ Accessible hf s₁ b) →
+        (s₁.g.V.heap b = none ∨ Accessible hf s₁ b ∨ DelAccess s₁ b) →
         (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
           ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
     ∃ d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' ∧
@@ -422,13 +429,14 @@ theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List 
     ⟨he, fun b hb => ?_⟩)
   by_cases hq : Q b
   · exact he.keeps_protected hd₁ hq
-  by_cases hr : s₁.g.V.heap b = none ∨ Accessible hf s₁ b
+  by_cases hr : s₁.g.V.heap b = none ∨ Accessible hf s₁ b ∨ DelAccess s₁ b
   · exact hk b hb hq hr
   · have hs : (s₁.g.V.heap b).isSome := by
       cases e : s₁.g.V.heap b
       · exact absurd (.inl e) hr
       · rfl
-    obtain ⟨e, hst⟩ := he.keeps_unreached hs fun ha => hr (.inr ha)
+    obtain ⟨e, hst⟩ := he.keeps_unreached hd₁.deletions hs (fun ha => hr (.inr (.inl ha)))
+      fun ha => hr (.inr (.inr ha))
     exact ⟨by rw [e], hst⟩
 
 /-- **End to end on a protected write set**: for `W` within `Q`, from a

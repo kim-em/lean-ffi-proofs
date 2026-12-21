@@ -268,23 +268,65 @@ theorem AllocView.LaidOff.slotWrite {X : Nat → Prop} {V : AllocView} {rd rd' :
       exact ⟨(o.1, b), by simp [LeanHeap.set], he⟩
     · exact ⟨o', by simp [LeanHeap.set, e, h], rfl⟩
 
+/-- Writing at most the header word of the object at `a`, the view
+unchanged, keeps the layout with `a` an exception. -/
+theorem AllocView.LaidOff.writeIn {X : Nat → Prop} {V : AllocView} {rd rd' : ByteReader}
+    {a n : Nat} {o : Obj} (hV : V.LaidOff A X rd) (ha : V.heap a = some o) (hn : n ≤ 8)
+    (hw : WritesOnly rd rd' a n) : V.LaidOff A (fun b => X b ∨ b = a) rd' := by
+  obtain ⟨hE, hnd, hb, hbnd, hblive, hW⟩ := hV
+  obtain ⟨hoka, h8a⟩ := hE.ok ha
+  refine ⟨⟨fun c oc hc hX => ?_, hE.2.1, hE.2.2⟩, hnd, hb, hbnd, hblive,
+    hW.of_agree hw (by have := hoka.2.2; omega)⟩
+  have hca : c ≠ a := fun e => hX (.inr e)
+  refine (hE.objAt hc fun h => hX (.inl h)).frame fun x h1 h2 => hw x ?_
+  rcases hE.2.2 a c o oc ha hc (Ne.symm hca) with h | h <;> omega
+
+/-- **A deletion step keeps the layout**, whatever the exceptions, but
+for the objects being deleted after it: `start` writes the count word
+of the object it deletes, `scanFinal` the link of the object it pushes,
+both on the deletion list after it; `scanLive` is a count update, `free`
+a free. -/
+theorem DelStep.laid {X : Nat → Prop} {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s')
+    (hV : s.V.LaidOff A X s.rd) : s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd := by
+  cases h with
+  | @start _ _ a o ho _ _ _ _ _ _ _ _ hV' hw _ _ _ _ hD _ =>
+    rw [hV']
+    exact (hV.writeIn ho (by omega) hw).mono fun b hb =>
+      hb.elim .inl fun e => .inr (by rw [hD, e]; exact List.mem_cons_self)
+  | @scanLive _ _ i a k w r o ow rc' _ _ _ _ _ hwo _ hdec hup =>
+    refine (hV.rcUpdate hup fun hX _ _ => ?_).mono fun _ h => .inl h
+    have hr := (hV.1.objAt hwo hX).2.1
+    simp only [Obj.WF] at hr
+    exact decRef_range ⟨hr.1, hr.2.1⟩ hdec
+  | @scanFinal _ _ i a k w r o ow _ _ _ _ _ hwo _ _ _ _ _ _ _ _ hV' hw _ _ hD _ _ =>
+    rw [hV']
+    exact (hV.writeIn hwo (by omega) hw).mono fun b hb =>
+      hb.elim .inl fun e => .inr (by rw [hD, e]; exact List.mem_cons_self)
+  | free _ _ _ _ _ _ hf => exact (hV.freeObject hf).mono fun _ h => .inl h
+  | pop _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+  | finish _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
+
 /-- **Every other thread's step keeps the layout**, whatever the
-exceptions, but an assumed step: a primitive and a marking by their
-contracts, a slot write by its byte premises. An assumed step keeps the
-layout off the deletion list and what references among the other
+exceptions (with the objects being deleted after it), but an assumed
+step: a primitive and a marking by their contracts, a slot write by its
+byte premises, a deletion step as `DelStep.laid`. An assumed step keeps
+the layout off the deletion list and what references among the other
 threads' do not see, by its premise. -/
 theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q hf c p s s') :
-    (∀ X : Nat → Prop, s.V.LaidOff A X s.rd → s'.V.LaidOff A X s'.rd) ∨
+    (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
+      s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
       ∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
         s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd →
         s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd := by
   cases h with
-  | prim h => exact .inl fun _ hV => h.1.laid hV
-  | mark hm _ _ _ _ => exact .inl fun _ hV => hm.laid hV
-  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
-  | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ hw ho =>
-    exact .inl fun _ hV => by rw [hV']; exact hV.slotWrite hx (SlotWrite.extent hsw) hw ho
+  | prim h => exact .inl fun _ hV => (h.1.laid hV).mono fun _ h => .inl h
+  | mark hm _ _ _ _ => exact .inl fun _ hV => (hm.laid hV).mono fun _ h => .inl h
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
+  | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ _ hw ho =>
+    exact .inl fun _ hV => by
+      rw [hV']; exact (hV.slotWrite hx (SlotWrite.extent hsw) hw ho).mono fun _ h => .inl h
+  | del h => exact .inl fun _ hV => h.laid hV
 
 /-- **The call's own steps keep the run's layout**: a primitive keeps
 the layout off the exceptions restricted to the objects present before
@@ -313,18 +355,22 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo⟩ := h.visible_back hd
-  have hD := h.1.deleting
   have hm : s'.mine = s.mine := h.2.2.2.1
   rcases h.1.laidOff with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
       ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
-    refine (hl _ (hV.present.inter hM)).mono_on fun a _ hX =>
-      (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
-    rw [hD]
-    rcases hvb a hv with ⟨-, hv0 | haM⟩ | ⟨h0, -⟩
-    · exact hX.1.1.resolve_right (not_not_intro hv0)
-    · exact absurd haM hX.2
-    · simp [h0] at hX
+    refine (hl _ (hV.present.inter hM)).mono_on fun a ha' hX => ?_
+    by_cases haD' : a ∈ s'.g.D
+    · exact .inl haD'
+    rcases hX with hX | hX
+    · refine .inr fun hv => ?_
+      rcases hvb a hv with ⟨-, hv0 | haM⟩ | ⟨h0, -⟩
+      · rcases hX.1.1 with haD | hnv
+        · have := h.1.D_back haD haD'; rw [this] at ha'; cases ha'
+        · exact hnv hv0
+      · exact hX.2 haM
+      · simp [h0] at hX
+    · exact absurd hX haD'
   · have h' := hl (fun r => s.mine r + hf r) (fun q => by have := h.2.1 q; omega) hV
     show s'.g.V.LaidOff A (fun a => a ∈ s'.g.D ∨ ¬ s'.g.Sees (fun r => s'.mine r + hf r) a) s'.g.rd
     rw [hm]; exact h'
