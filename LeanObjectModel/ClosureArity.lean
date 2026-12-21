@@ -260,19 +260,65 @@ theorem FixArgs.result {E : RuntimeEnv} {f r : Nat} {args : List Nat} {V V' : Al
   obtain ⟨hdr', ho', -⟩ := hs.some hnew
   simp [ho']
 
+/-- The references of a list of arguments with one word replaced by a
+tagged scalar: the replaced word's are the difference. -/
+theorem argRefs_replace_scalar (l m : List Nat) {aw a : Nat} (ha : IsScalar a) (q : Nat) :
+    argRefs (l ++ aw :: m) q = argRefs [aw] q + argRefs (l ++ a :: m) q := by
+  simp only [argRefs]
+  by_cases hq : IsScalar q
+  · simp [hq]
+  · have haq : a ≠ q := fun e => hq (e ▸ ha)
+    simp [hq, List.count_append, List.count_cons, haq]
+    omega
+
+/-- An entry state stays one when an argument word is replaced by a
+tagged scalar, its references moving to the caller's frame. -/
+theorem EntryOK.replace_scalar {F : CallFrame} {G : Nat → Prop} {l m : List Nat} {aw a : Nat}
+    {V : AllocView} {rd : ByteReader} (h : EntryOK F G (l ++ aw :: m) V rd) (ha : IsScalar a) :
+    EntryOK ⟨fun q => F.ext q + argRefs [aw] q, F.reserved⟩ G (l ++ a :: m) V rd := by
+  have he := argRefs_replace_scalar l m (aw := aw) ha
+  simp only [EntryOK, CallState.entry] at h ⊢
+  obtain ⟨hwf, hS, hhl, hel, hg, hrn, hrp, hrk, hres, hst⟩ := h
+  dsimp only at hwf hS hhl hel hrn hrp hrk hres hst ⊢
+  refine ⟨hwf, ?_, fun q hq => hhl q (by dsimp only at hq; rw [he q]; omega), fun q hq => ?_,
+    fun g hg' => by have := hg g hg'; dsimp only; omega, hrn, hrp, hrk, hres, ?_⟩
+  · have : (fun q => F.ext q + argRefs [aw] q + argRefs (l ++ a :: m) q) =
+        fun q => F.ext q + argRefs (l ++ aw :: m) q := funext fun q => by rw [he q]; omega
+    rw [this]; exact hS
+  · dsimp only at hq
+    by_cases h0 : 0 < F.ext q
+    · exact hel q h0
+    · exact hhl q (by rw [he q]; omega)
+  · intro c hc o hco hlog
+    refine hst c (Reachable.mono_roots (fun x hx => ?_) hc) o hco hlog
+    rcases hx with hx | hx
+    · exact .inl (by dsimp only at hx; rw [he x]; omega)
+    · exact .inr hx
+
 /-- `Accepts2` with a tagged-scalar first argument, fixed, is `Accepts1`
 for the second, under the same capture invariant. -/
 theorem CodeSpec.accepts1_of_accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] {spec : CodeSpec}
     {fixed : List Nat} {Cap : LeanHeap → Prop} {x : α} {a : Nat}
     (h : spec.Accepts2 (α := α) (β := β) fixed Cap) (hx : LeanRepr.Dom x) (ha : ScalarArg x a)
     (ha' : a < addrSpace) : spec.Accepts1 (α := β) (fixed ++ [a]) Cap := by
-  refine ⟨fun c hc => ?_, fun y bw V rd F hy hb hw hcap hentry => ?_⟩
+  refine ⟨fun c hc => ?_, fun y bw V rd F hy hb hw hcap hentry => ?_, fun y hy => ?_⟩
   · rcases List.mem_append.mp hc with hc | hc
     · exact h.1 c hc
     · simp only [List.mem_singleton] at hc; subst hc; exact ha'
-  have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
-  rw [e] at hw hentry ⊢
-  exact h.2 x y a bw V rd F hx hy (ha.2 _) hb hw hcap hentry
+  · have e : fixed ++ [a] ++ [bw] = fixed ++ [a, bw] := by simp
+    rw [e] at hw hentry ⊢
+    exact h.2.1 x y a bw V rd F hx hy (ha.2 _) hb hw hcap hentry
+  · obtain ⟨aw, bw, V, rd, F, -, hb, hw, hcap, hentry⟩ := h.2.2 x y hx hy
+    refine ⟨bw, V, rd, ⟨fun q => F.ext q + argRefs [aw] q, F.reserved⟩, hb, fun w hw' => ?_, hcap, ?_⟩
+    · rcases List.mem_append.mp hw' with hw' | hw'
+      · rcases List.mem_append.mp hw' with hw' | hw'
+        · exact hw w (List.mem_append_left _ hw')
+        · simp only [List.mem_singleton] at hw'; subst hw'; exact ha'
+      · simp only [List.mem_singleton] at hw'; subst hw'; exact hw _ (by simp)
+    · have e : fixed ++ [a] ++ [bw] = fixed ++ a :: [bw] := by simp
+      have e' : fixed ++ [aw, bw] = fixed ++ aw :: [bw] := rfl
+      rw [e]; rw [e'] at hentry
+      exact hentry.replace_scalar ha.1
 
 /-- `Computes2` with a tagged-scalar first argument representing `x`,
 fixed, is `Computes1` for `g x`, under the same capture invariant. -/
