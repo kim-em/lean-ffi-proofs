@@ -25,8 +25,9 @@ is set (`ThunkGet`, in `Closure.lean`) and otherwise calls
 
 `ThunkForce` is the contract of step 2 for a thunk that stays owned by
 one thread (`Unshared`, before and after the call): the single-threaded
-forcing path. `ThunkForcePre` is its domain: an unforced thunk with a
-closure that is not multi-threaded, single-threaded, whose application is within `ApplyPre` once
+forcing path. `ThunkForcePre` is its domain: in a view consistent with
+the bytes, an unforced thunk with a
+closure, of any count, whose application is within `ApplyPre` once
 the thunk's slot is cleared (the reference to `c` passing from the heap
 to the invocation), and whose every return leaves the thunk in place,
 still unforced, with its tag, `m_other` and an unshared count, and
@@ -77,6 +78,40 @@ instance (rc : Int) : Decidable (Unshared rc) := inferInstanceAs (Decidable (_ �
 def AllocView.setThunk (V : AllocView) (t : Nat) (hdr : ObjHdr) (size v c : Nat) : AllocView :=
   { V with heap := V.heap.set t (hdr, .sealed .thunk size [v, c]) }
 
+/-- Clearing a thunk's closure slot (`m_closure`, offset 16) keeps the
+view consistent: the thunk's other bytes are unchanged and its slots now
+read the value and null. -/
+theorem AllocView.WF.clearThunkSlot {V : AllocView} {rd rd₁ : ByteReader} {t : Nat} {hdr : ObjHdr}
+    {size v c : Nat} (hV : V.WF A rd) (ht : V.heap t = some (hdr, .sealed .thunk size [v, c]))
+    (hw : WritesOnly rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) :
+    (V.setThunk t hdr size v 0).WF A rd₁ := by
+  obtain ⟨haddr, hwf, hhdr, hbody⟩ := hV.1.objAt ht
+  have hsz : size = 24 := hwf.2.2.2.2.2.2.2.2.1
+  subst hsz
+  have hag : Agree rd rd₁ t 16 := fun x _ hx => hw x (.inl (by omega))
+  have hwo : WritesOnly rd rd₁ t (Obj.extent (hdr, .sealed .thunk 24 [v, c])) := fun x hx =>
+    hw x (by simp only [Obj.extent] at hx; omega)
+  refine hV.replace ht rfl hwo ⟨haddr, ?_, ?_, ?_⟩ (fun r hr => ?_)
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hwf
+    refine ⟨h1, h2, h3, h4, h5, fun w hw' => ?_, h7⟩
+    simp only [ObjBody.fields, List.mem_cons, List.not_mem_nil, or_false] at hw'
+    rcases hw' with rfl | rfl
+    · exact h6 _ (by simp [ObjBody.fields])
+    · simp [addrSpace]
+  · exact BytesAt.frame hag (Nat.le_refl _) (by simp [hdrBytes, rcBytes, leBytes]) hhdr
+  · have hb : WordsAt rd (t + 8) [v, c] := hbody
+    simp only [BodyAt, WordsAt, wordBytes, List.flatMap_cons, List.flatMap_nil, List.append_nil] at hb ⊢
+    rw [BytesAt.append] at hb ⊢
+    refine ⟨BytesAt.frame hag (by omega) (by simp [leBytes]) hb.1, ?_⟩
+    have : t + 8 + (leBytes 8 v).length = t + 16 := by simp [leBytes]
+    rw [this]; exact hz
+  · have : r ∈ (ObjBody.sealed .thunk 24 [v, c]).refs := by
+      simp only [ObjBody.refs, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hr ⊢
+      rcases hr with ⟨rfl | rfl, h⟩
+      · exact ⟨.inl rfl, h⟩
+      · simp at h
+    exact hV.1.2.1 t _ ht r this
+
 /-! ## Forcing -/
 
 /-- `lean_thunk_get_core(t)` (object.cpp:550-584) on an unforced thunk
@@ -98,10 +133,12 @@ def ThunkForce (S : CodeSpecs) (E : RuntimeEnv A) (t : Nat) (V : AllocView) (rd 
           V₂.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
           V' = V₂.setThunk t hdr₂ size r 0 ∧ WritesOnly rd₂ rd' (t + 8) 8 ∧ WordAt rd' (t + 8) r
 
-/-- `ThunkForce`'s domain: an unforced thunk with a closure `c`, owned by
-one thread (`Unshared`), the closure not multi-threaded (a positive or
-persistent count: `apply1_correct`'s premise, so that its release keeps
-what its captures reach), held by a reference outside the heap that the
+/-- `ThunkForce`'s domain: in a view consistent with the bytes (so the
+closure slot `lean_thunk_get_core` exchanges holds `c`), an unforced
+thunk with a closure `c`, owned by
+one thread (`Unshared`), the closure of any count (`ReleaseClosure.entryOK`
+proves from `ApplyPre`'s caller entry state, `ApplyPre.entryOK`, that
+the release a return makes keeps what its captures reach), held by a reference outside the heap that the
 application is not given (`1 ≤ ext t`; the application owns only `c`,
 and `c` does not reach the thunk), so that the code, which meets the
 runtime effect contract a call would (PLAN.md, the closure-argument
@@ -121,11 +158,10 @@ forces no unforced thunk), and a consumer relying on termination needs
 that premise. -/
 def ThunkForcePre (S : CodeSpecs) (E : RuntimeEnv A) (ext own : Nat → Nat) (t : Nat) (V : AllocView)
     (rd : ByteReader) : Prop :=
-  ∃ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ Unshared hdr.rc ∧
-    (∀ hc fn ar fixed, V.heap c = some (hc, .closure fn ar fixed) → 0 ≤ hc.rc) ∧
+  V.WF A rd ∧ ∃ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ Unshared hdr.rc ∧
     1 ≤ ext t ∧ (∀ q, Reachable V.heap (· = c) q → q ≠ t) ∧
     ∀ rd₁, WritesOnly rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
-      ApplyPre S (fun q => ext q + single c q) (fun q => own q + single c q) c [box 0]
+      ApplyPre A S (fun q => ext q + single c q) (fun q => own q + single c q) c [box 0]
         (V.setThunk t hdr size 0 0) rd₁ ∧
       ∀ r V₂ rd₂, Apply1 S E c (box 0) (V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
         r ≠ 0 ∧ ∃ hdr₂, V₂.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
@@ -156,7 +192,7 @@ def ThunkGetOwn (S : CodeSpecs) (E : RuntimeEnv A) (t : Nat) (V : AllocView) (rd
 (`IsFun`). Its value, once forced, represents `g ()`. This is a
 representation, shape-local like `IsFun`: nothing here constrains a
 count, the thunk's or its closure's. `ThunkForcePre` is what excludes a
-shared thunk, and a multi-threaded closure, from the forcing domain. -/
+shared thunk from the forcing domain. -/
 def IsUnforcedThunk (A : AddrProfile) {α : Type} [LeanRepr α] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : Unit → α) : Prop :=
   IsObjPtr w ∧ ∃ hdr size c, H w = some (hdr, .sealed .thunk size [0, c]) ∧
@@ -221,7 +257,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
   obtain ⟨hp, hdr, size, c, hth, htag, hf⟩ := ht
   obtain ⟨hdr', size', c', hth', -, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, -, -⟩ := h
   rw [hth] at hth'; cases hth'
-  obtain ⟨hdrp, sizep, cp, hthp, -, -, hpos, -, hpre', hpre⟩ := hpre
+  obtain ⟨-, hdrp, sizep, cp, hthp, -, -, -, hpre', hpre⟩ := hpre
   rw [hth] at hthp; cases hthp
   obtain ⟨hr0, hdr₃, ht3, htag3, -, -⟩ := (hpre rd₁ hw1 hz1).2 r V₂ rd₂ happ
   rw [ht2] at ht3; cases ht3
@@ -235,11 +271,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
       have hat : a ≠ t := hpre' a (Reachable.mono_roots (fun x hx => hx.1) ha)
       simp [SameShape, AllocView.setThunk_heap_ne V hdr size 0 0 hat]) hf
   have hx : LeanRepr.boxed V₂.heap (g ()) r := by
-    refine apply1_correct (α := Unit) hf' trivial rfl (fun hc fn ar fixed ho => ?_)
-      (fun a ha => absurd (box_isScalar 0) ha.not_isScalar) happ
-    have ho' := ho
-    rw [hc0] at ho'
-    exact ⟨hpos hc fn ar fixed ho', .inl fun h1 => (hpre rd₁ hw1 hz1).1.2.1.noRefsTo ho h1⟩
+    exact apply1_correct (α := Unit) hf' trivial rfl (hpre rd₁ hw1 hz1).1 happ
   refine ⟨V₂, hdr₂, size, rfl, ht2, hx, fun hfp => ?_⟩
   have hx' := AllocView.setThunk_boxed (hdr := hdr₂) (size := size) (v := r) (c := 0) hfp hx
   exact ⟨hx', hp, hdr₂, size, r, 0, AllocView.setThunk_heap_self _ _ _ _ _ _, htag3.trans htag,
