@@ -871,10 +871,11 @@ and its exit are on main.
     changing `StaleOnly` or `DropLedgerOK`, can be added
     (`tests/LeanObjectModelTests/RelySkips.lean`). The protection of a
     call's objects is derived from an ownership discipline
-    (`Discipline`: the call's and the caller's references committed,
-    every multi-threaded protected object reached from a retained root
-    through owning edges, no single-threaded one reachable by other
-    threads), which every own step and every other thread's step keeps
+    (`Discipline`: the call's and the caller's references committed on
+    the protected objects the caller holds, no protected object being
+    deleted, every multi-threaded one reached through owning edges from
+    an address the caller holds, no single-threaded one reachable by
+    other threads, the other threads pooled), which every own step and every other thread's step keeps
     and from which each is a `Rely` step (`OwnStep.discipline`,
     `OtherStep.discipline`), under step rules on what a step consumes,
     reaches, stores and changes. Other threads' steps are the
@@ -929,7 +930,9 @@ and its exit are on main.
       own steps; own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
-      and starts in the discipline; the reader of
+      and starts in the discipline; a protected object the caller holds
+      with an increment pending for an edge already written (the ledger
+      does not attribute a pending increment to its edge); the reader of
       `GRun.valueAt` tied to the run's bytes (it is the reading
       thread's, given with `SafelyPublished`); and the primitives'
       atomic steps interleaved with the call's own (those are
