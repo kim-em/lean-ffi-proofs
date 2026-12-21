@@ -74,8 +74,9 @@ deletion list). Each modelled step keeps it, given the steps' rules
 `Discipline.step`), and is then a `Rely` step on `Q`:
 - nothing in `Q` is freed: what the caller retains survives
   (`Retained.step`): a root keeps the caller's reference, a parent its
-  body and its owning edge (the ledger only appends skips, or drops the
-  `stale` entries of an object freed), so the global invariant's clause
+  body and its owning edge (the ledger only appends skips, drops the
+  `stale` entries of an object freed, or changes those of a source the
+  caller does not retain), so the global invariant's clause
   that an address without an object is `Unreferenced` rules its child's
   free out;
 - a multi-threaded count raised by a drop still covers the caller's
@@ -85,10 +86,12 @@ deletion list). Each modelled step keeps it, given the steps' rules
 - a single-threaded object of `Q` is unchanged: the call's own steps
   are asked not to change one, and another thread's step changes only
   what it can reach, which excludes it;
-- a `stale` source keeps its status: only a deletion step adds a
-  `stale` entry, from an object being deleted (`LedgerStepD`; a
+- a `stale` source keeps its status: a deletion step adds a `stale`
+  entry only from an object being deleted (`LedgerStepD`; a
   `LedgerStep` appends skips and corrections, or drops a freed object's
-  entries), an object leaves the deletion list only when freed
+  entries), a holder's slot operation changes them only on a source the
+  other threads reach and the call does not see (`EnvStep.slot`,
+  `OtherStep.staleRule`), an object leaves the deletion list only when freed
   (`DelStep.D_back`), and no step makes an old object visible that was
   not (`OwnStep.visible_back`,
   `OtherStep.visible_back`): no primitive shares an object
@@ -4823,8 +4826,9 @@ marked by it (`EnvStep.shares`; a marked object has no `stale` slot),
 or is fresh and shared:
 the call's references are kept; an object shared after the step was
 shared before it, is marked, or is fresh; a marked object's children are marked or
-shared already; an old object keeps its `stale` entries, and gains an
-owning edge only by a slot write, into a shared object to a shared one
+shared already; an old object the call sees keeps its `stale` entries
+(another thread changes them only on a source the call does not see,
+`OtherStep.staleRule`), and gains an owning edge only by a slot write, into a shared object to a shared one
 (the publication rule), or into an unshared visible one to a visible
 one (`OtherStep`'s rule). A fresh object visible after it is shared (an
 assumed step's compacted region): the call holds no reference to it, no

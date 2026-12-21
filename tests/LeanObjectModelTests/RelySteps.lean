@@ -1171,15 +1171,15 @@ example : sw'.Inv ∧ sw'.held = sw.held ∧ cw 0x80 = 1 :=
       (.empty rfl rfl),
     funext fun y => Nat.add_sub_cancel (n := heldOf hl y) (m := cw y), by decide⟩
 
-/-! A regression test for a byte write with no change of the object (Codex,
-PR #103). A same-word write leaves the heap as it is, so neither of
-`OtherStep`'s rules on what a step changes (`access`, `notHeld`) sees it.
-Had it been free to change other bytes of the object's storage (one
-`ObjAt` ignores, at `0x10F` here), another thread could rewrite the bytes
-of an object only the call reaches. Every other premise of `write` holds
-for the same-pointer swap above with such bytes: they are within `g`'s
-storage, and `ObjAt` over the empty reader asks nothing. The byte premise
-(`s'.rd = s.rd ∨ b ≠ o.2`) rejects it. -/
+/-! A check of `write`'s byte premise (Codex, PR #103). A same-word write
+leaves the heap as it is, so neither of `OtherStep`'s rules on what a
+step changes (`access`, `notHeld`) sees it; had it been free to change
+other bytes of the object's storage, another thread could rewrite the
+bytes of an object only the call reaches. Here the same-pointer swap
+above with a byte changed at `0x10F`, within `g`'s storage (`WritesOnly`
+allows it), fails the byte premise (`s'.rd = s.rd ∨ b ≠ o.2`). This
+checks the premise alone: `g` is persistent, so reached by every thread,
+and `ObjAt` over the empty reader asks nothing. -/
 
 def rdX : ByteReader := fun x => if x = 0x10F then some 0 else none
 
@@ -2149,8 +2149,10 @@ source, one the call does not see. Then the slot is overwritten
 constructor of the same shape retags it (`SlotAct.layout`). Each step is
 an `OtherStep` from a state of the discipline, so the discipline holds
 throughout and the intermediate state really has a stale source. In the
-runtime the child is dropped between the two, and a second run stores
-over the dangling word left by that drop (`storeDangling`). An
+runtime the child is dropped between the two; a store over the dangling
+word that drop leaves runs from a state built directly as the one after
+it (`storeDangling`: the drop itself, a freeing `Prim`, is not chained
+here, as its count read needs a laid-out reader). An
 array swap (`lean_array_uswap`) is a `copy` and then a `store`. A store
 over an edge whose `stale` entry is missing is not a `SlotAct`
 (`SlotAct.balance`). -/
@@ -2429,7 +2431,8 @@ example : Discipline Q hf s₃ ∧ s₃.g.V.heap 0x100 = some Y₃ ∧ Y₃.1.ta
 /-! `lean_ctor_release` drops the child between the give-up and the store:
 `z`, at count 1, is freed by the thread's reference (a freeing drop, a
 `Prim`, as in `RelyAccess.lean`'s `NestedDrop`). The state after it,
-`t₄`, has the `stale` word dangling: `y`'s slot still points at the freed
+`t₄`, built directly here rather than reached by that drop, has the
+`stale` word dangling: `y`'s slot still points at the freed
 `z`. It is in the discipline, and the store completing the release is an
 `OtherStep` from it. -/
 

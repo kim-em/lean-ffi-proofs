@@ -895,8 +895,8 @@ and its exit are on main.
     (whatever its header) or, at any count, not `Visible`: not reached
     through owning edges from the call's or the caller's references,
     nor from a shared object (multi-threaded or persistent) off the
-    deletion list (a structure holding a ref mid-`lean_st_ref_put`, a
-    stuck single-threaded one included, or with an owning ancestor
+    deletion list (a structure, a stuck single-threaded one included,
+    holding a ref at a positive count mid-`lean_st_ref_put`, or with an owning ancestor
     being deleted; a caller's reset cell, or reference to a source or
     an owning ancestor of one mid-operation, counted outside `hf`), in
     the middle of an operation on it, `staleSource`; the other threads
