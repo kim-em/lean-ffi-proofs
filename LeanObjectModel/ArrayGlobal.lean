@@ -1358,8 +1358,11 @@ count word, apart from every other object (`IncCountApart`), and the
 drop writes nothing of what survives it past its count word
 (`DropPreGlobal.agree_body`). As
 `CopyArrayPreGlobal.copy`, every object is at least a header long with
-its count in `m_rc`'s range; the call's premises ask nothing of what
-`a` reaches. The statement about the argument's `Array` keeps its own
+its count in `m_rc`'s range; besides the domain (which asks, of what
+`a` reaches, what the copy and the drop read and write: its elements'
+count words, and what the drop can free or touch), nothing of what `a`
+reaches is asked, neither closedness nor an edge kept off the fresh
+address. The statement about the argument's `Array` keeps its own
 premises, which are stronger: it is read through a heap that encodes it,
 so is closed, with the same shape on what the argument reaches, so that
 the argument reaches no edge to an address without an object, and no
