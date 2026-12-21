@@ -51,3 +51,5 @@ public import LeanObjectModel.DropGlobal
 public import LeanObjectModel.GlobalDomains
 public import LeanObjectModel.ArrayGlobal
 public import LeanObjectModel.OwnershipGlobal
+public import LeanObjectModel.RelySkips
+public import LeanObjectModel.RelySteps
