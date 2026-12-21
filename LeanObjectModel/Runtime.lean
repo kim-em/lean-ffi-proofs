@@ -113,9 +113,12 @@ def AllocView.WF (V : AllocView) (rd : ByteReader) : Prop :=
 /-- What an adapter supplies about storage: `Fresh p n` says the `n`
 bytes from `p` are fresh writable storage, apart from everything the
 caller can reach (the C environment's new block, or a range apart from
-the live frame). -/
+the live frame); `Reserve p n` says they are storage the allocator may
+reserve, granting the caller only the right to free it (a zero-size
+`mi_malloc`'s block, `AllocView.Reserved`). -/
 structure RuntimeEnv where
   Fresh : Nat → Nat → Prop
+  Reserve : Nat → Nat → Prop
 
 /-- A fresh block of `n > 0` bytes at `p` is handed out: fresh storage
 (`E.Fresh`) at an object address, apart from everything in `V`, and only
@@ -186,7 +189,8 @@ def miMallocExtent (sz : Nat) : Nat := if sz = 0 then Layout.miMinBlock else sz
 
 /-- `mi_malloc(sz)`: null, changing nothing, or, for `0 < sz`, a fresh
 block of `sz` bytes; for `sz = 0`, a non-null block of
-`miMallocExtent 0` bytes that is reserved (`AllocView.Reserved`), not
+`miMallocExtent 0` bytes that is reserved (`AllocView.Reserved`), in
+storage the environment lets the allocator reserve (`E.Reserve`), not
 fresh storage the caller may access. Null means out of memory, or
 a size above mimalloc's limit (`EOVERFLOW`,
 `src/alloc/alloc-generic.c:376-381, 453-454` at v3.6.1). It never
@@ -195,7 +199,7 @@ def MiMalloc (E : RuntimeEnv) (sz : Nat) (V : AllocView) (rd : ByteReader) : All
   | .abort => False
   | .ok (p, V', rd') => (p = 0 ∧ V' = V ∧ rd' = rd) ∨
       (0 < sz ∧ V.Allocated E rd sz p V' rd') ∨
-      (sz = 0 ∧ V.Reserved rd (miMallocExtent 0) p V' rd')
+      (sz = 0 ∧ E.Reserve p (miMallocExtent 0) ∧ V.Reserved rd (miMallocExtent 0) p V' rd')
 
 /-- The sizes `lean_alloc_object` takes: at least a header, since it
 writes `m_cs_sz` (object.cpp:372, bytes 4-5 of the 8-byte `lean_object`,

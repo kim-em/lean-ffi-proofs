@@ -449,7 +449,7 @@ environment where every range counts as fresh. -/
 theorem AllocView.WF.reserved {V V' : AllocView} {rd rd' : ByteReader} {n p : Nat}
     (hV : V.WF rd) (h : V.Reserved rd n p V' rd') : V'.WF rd' :=
   let ⟨hn, hok, hap, hV', hw⟩ := h
-  hV.allocated (E := ⟨fun _ _ => True⟩) ⟨hn, trivial, hok, hap, hV', hw⟩
+  hV.allocated (E := ⟨fun _ _ => True, fun _ _ => True⟩) ⟨hn, trivial, hok, hap, hV', hw⟩
 
 /-- `mi_malloc` keeps the view consistent, on its null return too. -/
 theorem AllocView.WF.miMalloc {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
@@ -457,16 +457,17 @@ theorem AllocView.WF.miMalloc {E : RuntimeEnv} {V V' : AllocView} {rd rd' : Byte
   rcases h with ⟨-, rfl, rfl⟩ | ⟨-, h⟩ | ⟨-, h⟩
   · exact hV
   · exact hV.allocated h
-  · exact hV.reserved h
+  · exact hV.reserved h.2
 
-/-- `mi_malloc(0)` has a non-null return from the empty view, in any
-environment: a pending block of mimalloc's smallest size, reserved, not
+/-- `mi_malloc(0)` has a non-null return from the empty view, in an
+environment that lets the allocator reserve its block: a pending block of mimalloc's smallest size, reserved, not
 fresh storage, which `mi_free_size` frees with size 0. -/
-theorem miMalloc_zero_satisfiable (E : RuntimeEnv) (rd : ByteReader) :
+theorem miMalloc_zero_satisfiable (E : RuntimeEnv) (hE : E.Reserve 8 Layout.miMinBlock)
+    (rd : ByteReader) :
     ∃ V', MiMalloc E 0 (.ofHeap .empty) rd (.ok (8, V', rd)) ∧
       V'.pending = [(8, Layout.miMinBlock)] ∧
       MiFreePre V' (fun _ => 0) (fun _ => 0) 8 (some 0) := by
-  refine ⟨_, .inr (.inr ⟨rfl, by decide, ⟨by decide, by decide, ?_⟩, ?_, rfl, fun _ _ => rfl⟩), rfl,
+  refine ⟨_, .inr (.inr ⟨rfl, hE, by decide, ⟨by decide, by decide, ?_⟩, ?_, rfl, fun _ _ => rfl⟩), rfl,
     .inl ⟨Layout.miMinBlock, by simp [miMallocExtent], fun m hm => by cases hm; rfl⟩⟩
   · simp [addrSpace, miMallocExtent, Layout.miMinBlock]
   · exact ⟨fun _ _ h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, by simp [AllocView.ofHeap],

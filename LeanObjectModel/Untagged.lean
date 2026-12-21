@@ -42,7 +42,9 @@ parts of the premise that can be stated over the model:
   allocator block ends at or below the bound;
 - `RuntimeEnv.Untagged`: so does every range `RuntimeEnv.Fresh` grants,
   which bounds the allocation contracts' blocks and the scratch storage
-  of the big-number contracts (`Scratch`).
+  of the big-number contracts (`Scratch`), and every range
+  `RuntimeEnv.Reserve` grants, which bounds a zero-size `mi_malloc`'s
+  reservation (`AllocView.Untagged.miMalloc`).
 A further obligation of the adapter's, not stated here: the reader
 holds bytes only at addresses that are mapped and readable, and every
 range the state tracks or a contract returns (objects, pending and
@@ -93,9 +95,9 @@ def AllocView.Untagged (V : AllocView) : Prop :=
   (∀ b ∈ V.pending, b.1 + b.2 ≤ untaggedBound) ∧ ∀ b ∈ V.blocks, b.1 + b.2 ≤ untaggedBound
 
 /-- The untagged-address premise, over the adapter's storage: every
-range it grants ends at or below `untaggedBound`. -/
+range it grants, fresh or reserved, ends at or below `untaggedBound`. -/
 def RuntimeEnv.Untagged (E : RuntimeEnv) : Prop :=
-  ∀ p n, E.Fresh p n → p + n ≤ untaggedBound
+  (∀ p n, E.Fresh p n → p + n ≤ untaggedBound) ∧ ∀ p n, E.Reserve p n → p + n ≤ untaggedBound
 
 /-- The frame claim that an untagged reader makes safe: a count update
 at `a` leaves the byte at `a + 2 ^ 56` unchanged. On AArch64 with Top
@@ -147,7 +149,7 @@ theorem AllocView.Untagged.allocated {E : RuntimeEnv} {V V' : AllocView} {rd rd'
     {n p : Nat} (hE : E.Untagged) (hu : V.Untagged) (h : V.Allocated E rd n p V' rd') :
     V'.Untagged ∧ (rd.Untagged → rd'.Untagged) := by
   obtain ⟨hn, hf, hok, hap, hV', hw⟩ := h
-  have hb := hE p n hf
+  have hb := hE.1 p n hf
   exact ⟨hu.reserved ⟨hn, hok, hap, hV', hw⟩ hb, fun hr => hr.writesOnly hw hb⟩
 
 /-- A count update keeps the view untagged: the extents do not change. -/
@@ -165,5 +167,16 @@ theorem AllocView.Untagged.rcUpdate {f : Int → Int} {a : Nat} {V V' : AllocVie
     obtain ⟨hd, b⟩ := o
     cases b <;> simpa [Obj.extent, ObjHdr.elemSize] using this
   · exact hH c oc hc
+
+/-- `mi_malloc` under an untagged environment keeps the view untagged,
+its zero-size reservation included (which takes `E.Reserve`, not
+`E.Fresh`). -/
+theorem AllocView.Untagged.miMalloc {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {sz p : Nat} (hE : E.Untagged) (hu : V.Untagged) (h : MiMalloc E sz V rd (.ok (p, V', rd'))) :
+    V'.Untagged := by
+  rcases h with ⟨-, rfl, -⟩ | ⟨-, h⟩ | ⟨-, hr, h⟩
+  · exact hu
+  · exact (hu.allocated hE h).1
+  · exact hu.reserved h (hE.2 _ _ hr)
 
 end LeanObjectModel

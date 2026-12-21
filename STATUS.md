@@ -894,10 +894,11 @@ and its exit are on main.
   The premise is stated, its checkable parts defined
   (`ByteReader.Untagged`, `AllocView.Untagged`, `RuntimeEnv.Untagged`),
   and the numeric predicates' preservation (not the identity,
-  real-storage or canonicality obligations) proved for allocations under an untagged
-  `Fresh`, count updates, and reservations given a bound on the
-  reserved block (a zero-size `mi_malloc` takes no `Fresh`, so that
-  bound is the adapter's). Open: its
+  real-storage or canonicality obligations) proved for allocations
+  under an untagged `Fresh`, count updates, and every `mi_malloc`
+  return, whose zero-size reservation now takes the environment's
+  `RuntimeEnv.Reserve` grant (before, `MiMalloc E 0` could reserve at
+  `2 ^ 48` under an untagged `E`: `miMalloc_zero_not_high`). Open: its
   preservation by the other contracts (frees, copies, drops, the call
   rules), and its discharge by either adapter.
 

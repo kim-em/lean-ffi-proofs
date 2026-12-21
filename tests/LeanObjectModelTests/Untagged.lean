@@ -76,4 +76,15 @@ theorem rd0_untagged : rd0.Untagged := by
     simp only [untaggedBound]; omega
   · simp at hx
 
+/-- The zero-size reservation is bounded too: under an untagged
+environment `mi_malloc(0)` cannot reserve at `2 ^ 48` (before
+`RuntimeEnv.Reserve`, its reserved arm took no grant, so it could). -/
+theorem miMalloc_zero_not_high (E : RuntimeEnv) (hE : E.Untagged) (rd rd' : ByteReader)
+    (V' : AllocView) : ¬ MiMalloc E 0 (.ofHeap .empty) rd (.ok (2 ^ 48, V', rd')) := by
+  rintro (⟨h, -⟩ | ⟨h, -⟩ | ⟨-, hr, -⟩)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · have := hE.2 _ _ hr
+    simp [untaggedBound, miMallocExtent, Layout.miMinBlock] at this
+
 end LeanObjectModelTests.Untagged

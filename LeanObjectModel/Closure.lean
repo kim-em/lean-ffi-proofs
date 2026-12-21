@@ -381,7 +381,7 @@ def CodeSpec.Computes1 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSp
 the view, at an object address (`AllocView.FreshBlock` in this
 environment is geometric room). A code spec has no environment of its
 own: the adapter's `RuntimeEnv` refines it. -/
-def RuntimeEnv.anyRoom : RuntimeEnv := ⟨fun _ _ => True⟩
+def RuntimeEnv.anyRoom : RuntimeEnv := ⟨fun _ _ => True, fun _ _ => True⟩
 
 /-- The globals a code spec's code may read: none yet. A spec declaring
 its own would restrict its entry states (`EntryOK` asks for them live),
