@@ -403,6 +403,13 @@ example : ¬ UntrackedSkips (LeanHeap.ofList [(0x40, (⟨0, 8, 0, 0⟩, .ctor []
     simp only [InFlight.target, LeanHeap.ofList, List.lookup] at ho
     cases ho; revert hr; decide
 
+/-- A skip at a tracked count, which a step leaves at none. -/
+example : ¬ UntrackedSkips (LeanHeap.ofList [(0x40, (⟨2, 8, 0, 0⟩, .ctor [] []))]) [.skippedDrop 0x40] :=
+  fun h => by
+    obtain ⟨-, o, ho, hu, -⟩ := h _ (List.mem_singleton_self _)
+    simp only [InFlight.target, LeanHeap.ofList, List.lookup] at ho
+    cases ho; revert hu; decide
+
 /-! ## The owned `lean_thunk_get_own` of a value at a frozen count -/
 
 /-- A forced thunk at 0x100 (count 1, held) whose value is the frozen

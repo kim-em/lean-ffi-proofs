@@ -537,9 +537,11 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
 
 /-- **Under the interference assumption, every state of a big-number
 call's window projects onto one without the call's temporaries on `a`
-that it holds**: the state `s'` with the ledger `L₀` (the window's, up
-to order, with the temporaries' skips removed and every other entry
-kept: the other threads' skips, `stale` edges, `reset` corrections),
+that it holds**: the state `s'` with the ledger `L'`, the remainder
+`L₀` (the window's, up to order, with the temporaries' skips removed
+and every other entry kept: the other threads' skips, `stale` edges,
+`reset` corrections) followed by one `skippedInc` per stored owning
+edge (`k` of them),
 and the open temporaries the call holds removed from both the threads'
 references and the call's own. Those it has stored in objects of its
 own (`P`, the window's `stored p`, `k` owning edges to `a`:

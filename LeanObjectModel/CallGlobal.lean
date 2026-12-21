@@ -18,8 +18,9 @@ entries from before it.
 - **Skips at untracked counts** (`UntrackedSkips`): the skips a call's
   own steps record, a `skippedInc` of a `lean_inc_ref_n` or a
   `skippedDrop` of a `lean_dec_ref`, each name an object at an untracked
-  raw count (sticky-drop or frozen; a persistent or stuck count records
-  none). No drop frees such
+  raw count after the step that records it (sticky-drop or frozen; a
+  persistent or stuck count records none; before the step an increment's
+  count may still be tracked). No drop frees such
   an object (`UntrackedSkips.not_freed`: a deletion frees only what it
   exhausts, at a tracked count), and every operation keeps it at an
   untracked count (`incRefN_untracked`, `DecRef.keep_untracked`), so a
@@ -253,9 +254,11 @@ end Drop
 /-- The skips a call's own steps record, as the invariant of a run
 carries them: each a `skippedInc` or a `skippedDrop`, naming an object
 whose count is untracked but raw (`rawCount`): in the sticky-drop or
-the frozen band, the only counts at which `incSkipped` and `DropSkips`
-record a skip (a persistent or stuck count has no raw count, and records
-none). A sequential call keeps such an object in those bands
+the frozen band, the only counts the object can have after a step on
+which `incSkipped` or `DropSkips` records a skip (a persistent or stuck
+count has no raw count, and records none). Before the step the count
+may be tracked: a huge `lean_inc_ref_n` that freezes the count partway
+skips the rest. A sequential call keeps such an object in those bands
 (`incRefN_untracked`, `rawCount_incRefN_untracked`,
 `DecRef.keep_untracked`): a write or a free needs a count of 1, and a
 publication a fresh address. -/

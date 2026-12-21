@@ -1066,14 +1066,14 @@ and its exit are on main.
     outside the call and the call's own, the ledger from before the call
     followed by the skips the run recorded (`CallStepSkips`,
     `TraceSkips`), each a `skippedInc` or `skippedDrop` at an untracked
-    raw count, sticky-drop or frozen (`UntrackedSkips`), so a
+    raw count after its step, sticky-drop or frozen (`UntrackedSkips`), so a
     legal run does (`LegalRun.callGlobal`), and a return leaves
     `GlobalInv` with the result's reference (`CallPost.globalInv`), from
     an entry premise on the ledger (`CallGlobal.entry`: no entry from an
     object the call can read, each about one at a tracked count a
-    `stale` edge). A skip at a sticky-drop or frozen count (the only
-    counts at which the call's steps record one) names an object no
-    later drop frees
+    `stale` edge). A skip the call records names an object at a
+    sticky-drop or frozen count after the recording step (the only
+    counts it can then have), which no later drop frees
     (`UntrackedSkips.not_freed`), and the call keeps it untracked.
     `DecEach` (`DecEach.globalInv`, exactly its drops' skips,
     `DecEachSkips`) and the owned `ThunkGetOwn` of a forced thunk

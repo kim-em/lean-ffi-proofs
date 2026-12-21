@@ -372,6 +372,61 @@ example : ∃ L₀ P, t₂.g.L.Perm (L₀ ++ tempSkips 0x40 [true, true]) ∧
       subst hP'; decide
   exact ⟨[], P, hL, by rw [hk1]; rfl, by rw [h2, hk1]⟩
 
+/-! ### The attribution decides the projection -/
+
+/-- One open temporary, with the call holding a reference to the
+argument and the pair an edge to it: the state alone does not say which
+is the temporary. -/
+def t₄ : RunState :=
+  ⟨⟨pairView, fun _ => none, heldOf [(0x40, N), (0x80, 1)], [.skippedInc 0x40], []⟩,
+    heldOf [(0x40, 1), (0x80, 1)]⟩
+
+theorem pair_exclusive₄ : GlobalExclusive t₄.g.V.heap t₄.g.held t₄.mine t₄.g.L 0x80 := by
+  refine ⟨⟨pair, rfl, rfl⟩, by decide, by decide, by decide, fun x hx hxt => ?_, fun c oc hc => ?_⟩
+  · simp only [t₄, List.mem_singleton] at hx; subst hx; simp [InFlight.target] at hxt
+  · rcases pairView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
+
+/-- Both attributions are admissible. -/
+theorem quiet_held : BigTempQuiet 0x40 [(t₄, [true])] (fun _ => []) := by
+  intro p hp
+  simp only [List.mem_singleton] at hp; subst hp
+  exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
+    ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+    ⟨[], by simp [t₄, tempSkips]⟩⟩
+
+theorem quiet_pair : BigTempQuiet 0x40 [(t₄, [true])] (fun _ => [0x80]) := by
+  intro p hp
+  simp only [List.mem_singleton] at hp; subst hp
+  exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
+    ⟨by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive₄,
+      by decide, by decide⟩,
+    ⟨[], by simp [t₄, tempSkips]⟩⟩
+
+/-- Held: the projection erases the call's reference and the skip. -/
+example : ∃ L₀ P, L₀ ++ List.replicate (ownedEdgesFrom t₄.g.V.heap t₄.g.L P 0x40) (InFlight.skippedInc 0x40) = [] ∧
+    (tempExcess [true]).toNat - ownedEdgesFrom t₄.g.V.heap t₄.g.L P 0x40 = 1 := by
+  obtain ⟨L₀, P, hP, hL, -⟩ := quiet_held.project (List.mem_singleton_self _) (by decide)
+  subst hP
+  have hn : L₀ = [] := by
+    rcases L₀ with _ | ⟨x, l⟩
+    · rfl
+    · exfalso; have := hL.length_eq; simp [t₄, tempSkips] at this <;> omega
+  subst hn
+  exact ⟨[], [], rfl, by decide⟩
+
+/-- Stored: it keeps both, the skip with the pair's edge. -/
+example : ∃ L₀ P, L₀ ++ List.replicate (ownedEdgesFrom t₄.g.V.heap t₄.g.L P 0x40) (InFlight.skippedInc 0x40) =
+      [InFlight.skippedInc 0x40] ∧
+    (tempExcess [true]).toNat - ownedEdgesFrom t₄.g.V.heap t₄.g.L P 0x40 = 0 := by
+  obtain ⟨L₀, P, hP, hL, -⟩ := quiet_pair.project (List.mem_singleton_self _) (by decide)
+  subst hP
+  have hn : L₀ = [] := by
+    rcases L₀ with _ | ⟨x, l⟩
+    · rfl
+    · exfalso; have := hL.length_eq; simp [t₄, tempSkips] at this <;> omega
+  subst hn
+  exact ⟨[], [0x80], by decide, by decide⟩
+
 /-! ### A stale slot is no stored temporary -/
 
 /-- The pair's slot to the argument is a `stale` edge (its ownership
