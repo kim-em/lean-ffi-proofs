@@ -336,9 +336,11 @@ and its exit are on main.
       `apply1_of_release` needs the argument and what the captures reach
       to survive the release;
     - other arities, for tagged-scalar arguments (`ScalarArg`,
-      `ClosureArity.lean`), captures of any kind, and closures that are
-      not multi-threaded (when exclusive, unreferenced; over-application
-      through `apply_oversat` at any count):
+      `ClosureArity.lean`) and captures of any kind. Where the closure is
+      released before its code runs, it must not be multi-threaded (and,
+      when exclusive, must be unreferenced) unless its captures are
+      tagged scalars (`ReleaseClosure.capture_of`); `apply_oversat`'s
+      first closure may have any count:
       - `apply1_scalar`: `apply1_correct` for a tagged-scalar argument;
       - erased arguments are `lean_box(0)` (`LeanRepr.erased`), and
         `apply1_erased` applies a closure to one; `Apply.scalar` and
@@ -364,9 +366,10 @@ and its exit are on main.
         `IsFun` closure (`ComputesAt`: `IsFun` without `Accepts1`): a successful
         result represents `g x y` where the shared closure's drop after
         the call left alive what the returned closure reaches, and the
-        returned closure is not multi-threaded and, when exclusive,
-        unreferenced at its application (the call's outcome is exposed
-        for the caller to show both). The first call's code is
+        returned closure, at its application, is not multi-threaded and,
+        when exclusive, unreferenced, or has tagged-scalar captures (the
+        call's precondition and outcome are exposed for the caller to
+        show both). The first call's code is
         assumed only to compute (`Computes1`); the returned closure is an
         `IsFun`, with `Accepts1`. Neither callee assumption gives those
         two conditions (the code has no effect contract here), nor
@@ -685,8 +688,10 @@ and its exit are on main.
       milestone 5 scopes it, and for `lean_thunk_get_core`, which its
       contract table names, on the single-threaded path;
     - the closure contracts are partial: the other arities only for
-      tagged-scalar arguments and closures that are not multi-threaded,
-      and the entry state after a release not derived from `ApplyPre`;
+      tagged-scalar arguments, a multi-threaded closure released before
+      its code runs only with tagged-scalar captures (or given capture
+      preservation), and the entry state after a release not derived
+      from `ApplyPre`;
     - the interference argument is stated, with its invariant
       (`GlobalInv`) but not yet used with `Rely`, and without its link
       to the runtime's steps.
