@@ -40,3 +40,4 @@ import LeanObjectModelTests.OwnershipGlobal
 import LeanObjectModelTests.CallCheck
 import LeanObjectModelTests.AddressProfile
 import LeanObjectModelTests.ClosureGlobal
+import LeanObjectModelTests.BigTemp

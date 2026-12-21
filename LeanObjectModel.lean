@@ -57,3 +57,4 @@ public import LeanObjectModel.RelyAccounting
 public import LeanObjectModel.ClosureGlobal
 public import LeanObjectModel.BigNumGlobal
 public import LeanObjectModel.RelyAccess
+public import LeanObjectModel.BigTemp

@@ -1024,11 +1024,33 @@ and its exit are on main.
     after the increments, a drop's `DropLedgerOK` is asked only where it
     drops, and every object is at least a header long (true of every
     well-formed object, `Obj.extent_ge`) where a fresh block is
-    allocated. The ledger is the contracts': the temporary references a
-    big-number contract abstracts as balanced (`tempRun_balanced`) would
-    record a cancelling `skippedInc`/`skippedDrop` pair at a frozen
-    count with a tracked raw count, which these steps do not record (the contracts do not
-    expose those steps). Non-vacuity on the closure tests' runs
+    allocated. A big-number call's ledger is at the call's granularity
+    (`LeanObjectModel/BigTemp.lean`, trusted definitions): the
+    temporary references its primitives take to an argument, which at a
+    frozen tracked count record a `skippedInc` and a `skippedDrop` each
+    (`tempSkips`, as the RC steps record them: `incSkipped_frozen`,
+    `DropSkips.frozen`), are erased at the boundary, each open
+    `skippedInc` with its private reference and each completed pair
+    together; a shared result's `lean_inc` and its skips, and every
+    other entry, stay. The erasure is a projection sound at every state
+    of the call's window under the interference assumption for
+    big-number calls (`BigTempQuiet`: the argument stays frozen through
+    the temporaries' checks, the temporaries stay private and their
+    checks skipped; stated in docs/TRUST.md; its first clause is proved
+    in `RelySteps.lean`'s whole-primitive model for a protected
+    argument, `GRun.frozen`, and needed in the atomic one): `GlobalInv`
+    holds with the temporaries exactly when it holds without them, and
+    so do `Headroom`, every `DropLedgerOK`, `StaleOnly` of every other
+    object, the discipline's partition of the references and its
+    `skipped` clause, and `Accessible` (`BigTempQuiet.project`, the
+    temporaries erased from the call's own references too). Not
+    covered: a state at which the call has stored a temporary in an
+    object of its own (`lean_nat_big_div`'s private pair). The
+    regression (`tests/LeanObjectModelTests/BigTemp.lean`): from a state
+    within the headroom bound, another thread's legal commit moves the
+    argument from `LEAN_RC_STICKY` to `LEAN_RC_STICKY + 1` mid-call,
+    where a temporary pair no longer leaves the count as it was, and the
+    assumption rejects the window. Non-vacuity on the closure tests' runs
     (`fix_args` of an exclusive closure, `apply_oversat`'s retire), a
     run of a shared release (whose tracked fixed argument skips nothing,
     for any run), and
@@ -1093,7 +1115,12 @@ and its exit are on main.
       `GRun.valueAt` tied to the run's bytes (it is the reading
       thread's, given with `SafelyPublished`); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s);
+      `RelyRC.lean`'s); `BigTempQuiet` derived from the interference
+      rules rather than assumed in the atomic model (its first clause is
+      proved for whole primitives, `GRun.frozen`), with the attribution
+      of the skips to the call's own checks;
+      and the projection at a state where a big-number call has stored a
+      temporary in an object of its own;
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;
