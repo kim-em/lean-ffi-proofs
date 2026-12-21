@@ -43,13 +43,15 @@ the marking helpers are `EnvMark`.
 **The ownership discipline.** `Discipline Q hf s` (trusted) is an
 invariant of a call's run, relative to the caller's protected objects
 `Q` and the caller's other references `hf`: the global invariant; the
-references partitioned by thread, the call's and the caller's committed,
-every pending increment another thread's; every object of `Q` allocated;
-skipped increments of `Q` only at untracked counts; every multi-threaded
-object of `Q` retained by the caller's references through owning edges
-within `Q` (`Retained`, `OwnedReach`: edges that are not all `stale`);
-and every single-threaded object of `Q` beyond the other threads' reach
-(`Accessible`). Each modelled step keeps it, given the steps' rules
+references partitioned by thread, and on the objects of `Q` the caller
+holds the call's and the caller's committed, every pending increment
+another thread's; every object of `Q` allocated and off the deletion
+worklist; skipped increments of `Q` only at untracked counts; every
+multi-threaded object of `Q` retained by the caller's references through
+owning edges (`Retained`, `OwnedReach`: edges that are not all `stale`;
+the roots and the objects on the way need not be in `Q`); and every
+single-threaded object of `Q` beyond the other threads' reach
+(`Accessible`: from what they hold, or from a persistent object). Each modelled step keeps it, given the steps' rules
 (`OwnStep.discipline`, `OtherStep.discipline`, through
 `Discipline.step`), and is then a `Rely` step on `Q`:
 - nothing in `Q` is freed: what the caller retains survives
@@ -67,9 +69,10 @@ and every single-threaded object of `Q` beyond the other threads' reach
   what it can reach, which excludes it.
 No step relation asks anything of the state after it about `Q`'s
 protection. The rules are the ownership discipline's, about the step
-itself: another thread consumes none of the call's, the caller's, or
-pending references (`OtherStep`), changes and acquires only what it can
-reach, and stores only references to what it can reach; a marking marks
+itself: another thread consumes none of the call's or the caller's
+references, nor a pending one of an object of `Q` the caller holds
+(`OtherStep`), changes and acquires only what it can reach, and stores
+only references to what it can reach (a persistent object included); a marking marks
 nothing in `Q` (its quiescence); the call's own steps consume only its
 references and change no single-threaded object of `Q`. That every
 primitive records skipped increments only at untracked counts
@@ -89,6 +92,11 @@ discipline at the call's entry; that every step another thread takes is
 an `EnvStep` obeying `OtherStep`'s rules (the trusted coverage claim of
 `RelyRC.lean` and the trust table's interference row: that compiled
 code obeys them is milestone 10's); and the quiescence of a marking.
+The other threads are pooled, not indexed: an `OtherStep` may act for
+several at once. That over-approximates them, which a rely condition
+may: each one thread's step, from what it holds and reaches, is an
+`OtherStep` (`Accessible.of_thread`, `GlobalExclusive.accessible`), and
+the discipline separates only the call and its caller from the rest.
 
 **Calls among other threads.** A call's run (`GRun`) interleaves its own
 steps (`OwnStep`) with other threads' (`OtherStep`). `GRun.call`: from a
@@ -603,6 +611,217 @@ theorem Prim.rcMove {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : Byt
   | stringEnsure _ hext he _ _ _ => exact ⟨_, he.rcMove hext⟩
   | arrayEnsure _ hext _ he _ _ _ => exact ⟨_, he.rcMove hext⟩
 
+/-! ## No primitive makes an object persistent -/
+
+/-- An object persistent (count 0) after a step was there, and
+persistent, before it: the RC primitives never write a count of 0 (only
+`lean_mark_persistent` does), and a copy's fresh result is
+single-threaded. -/
+def NoNewPersistent (H H' : LeanHeap) : Prop :=
+  ∀ c o', H' c = some o' → o'.1.rc = 0 → ∃ o, H c = some o ∧ o.1.rc = 0
+
+theorem NoNewPersistent.refl (H : LeanHeap) : NoNewPersistent H H := fun _ o' h h0 => ⟨o', h, h0⟩
+
+theorem NoNewPersistent.trans {H₁ H₂ H₃ : LeanHeap} (h₁ : NoNewPersistent H₁ H₂)
+    (h₂ : NoNewPersistent H₂ H₃) : NoNewPersistent H₁ H₃ := fun c o h h0 =>
+  let ⟨_, h₂', e₂⟩ := h₂ c o h h0; h₁ c _ h₂' e₂
+
+theorem NoNewPersistent.setRc {H : LeanHeap} {a : Nat} {o : Obj} {r : Int} (ho : H a = some o)
+    (h0 : r = 0 → o.1.rc = 0) : NoNewPersistent H (H.setRc a r) := by
+  intro c o' hc h0'
+  by_cases e : c = a
+  · subst e
+    simp only [LeanHeap.setRc, ite_true, ho, Option.map_some, Option.some.injEq] at hc
+    subst hc; exact ⟨o, ho, h0 h0'⟩
+  · simp only [LeanHeap.setRc, e, ite_false] at hc; exact ⟨o', hc, h0'⟩
+
+theorem NoNewPersistent.set_fresh {H : LeanHeap} {r : Nat} (o : Obj) (h : o.1.rc ≠ 0) :
+    NoNewPersistent H (H.set r o) := by
+  intro c o' hc h0
+  by_cases e : c = r
+  · subst e; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc; subst hc; exact absurd h0 h
+  · simp only [LeanHeap.set, e, ite_false] at hc; exact ⟨o', hc, h0⟩
+
+theorem NoNewPersistent.erase {H : LeanHeap} (p : Nat) : NoNewPersistent H (H.erase p) := by
+  intro c o' hc h0
+  by_cases e : c = p
+  · simp [LeanHeap.erase, e] at hc
+  · simp only [LeanHeap.erase, e, ite_false] at hc; exact ⟨o', hc, h0⟩
+
+theorem decRef_eq_zero {rc : Int} (h : decRef rc = some 0) : rc = 0 := by
+  unfold decRef decRefCold at h
+  repeat' split at h
+  all_goals first | (simp only [Option.some.injEq] at h; omega) | cases h
+
+theorem decRefCold_eq_zero {rc : Int} (h : decRefCold rc = some 0) : rc = 0 := by
+  unfold decRefCold at h
+  repeat' split at h
+  all_goals first | (simp only [Option.some.injEq] at h; omega) | cases h
+
+theorem decN_eq_zero {rc : Int} {k : Nat} (h : decN rc k = some 0) : rc = 0 := by
+  have key : ∀ r : Int, decN rc k = some r → r = 0 → rc = 0 := by
+    clear h
+    induction k with
+    | zero => intro r h e; simp only [decN, Option.some.injEq] at h; omega
+    | succ k ih =>
+      intro r h e
+      simp only [decN] at h
+      cases hk : decN rc k with
+      | none => rw [hk] at h; cases h
+      | some r' =>
+        rw [hk] at h
+        exact ih r' hk (decRef_eq_zero (by subst e; exact h))
+  exact key 0 h rfl
+
+/-- `lean_inc_ref_n` never writes a count of 0 over a nonzero one in
+range. -/
+theorem incRefN_ne_zero {rc : Int} (n : Nat) (hr : RcRange rc) (h : rc ≠ 0) : incRefN rc n ≠ 0 := by
+  unfold incRefN
+  split
+  · unfold incRefHugeN
+    split
+    · split
+      · simp [Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax]
+      · omega
+    · by_cases hu : isUnstuckMt rc = true
+      · have := incRefHugeMt_bound (n := n) hu
+        simp only [isUnstuckMt, Bool.and_eq_true, decide_eq_true_eq] at hu; omega
+      · rw [incRefHugeMt_of_not hu]; exact h
+  · next hn =>
+    split
+    · simp only [RcRange, Layout.intMin, Layout.intMax] at hr
+      simp only [Layout.rcIncMax] at hn
+      simp only [wrap32]; omega
+    · split
+      · next hu =>
+        simp only [isUnstuckMt, Bool.and_eq_true, decide_eq_true_eq] at hu
+        simp only [Layout.rcSticky, Layout.intMin] at hu
+        simp only [Layout.rcIncMax] at hn
+        simp only [wrap32]; omega
+      · exact h
+
+/-- A single increment keeps a count in range. -/
+theorem incRefN_one_range {rc : Int} (hr : RcRange rc) : RcRange (incRefN rc 1) := by
+  unfold incRefN
+  split
+  · next hn => simp [Layout.rcIncMax] at hn
+  · split
+    · simp only [RcRange, wrap32, Layout.intMin, Layout.intMax]; omega
+    · split
+      · simp only [RcRange, wrap32, Layout.intMin, Layout.intMax]; omega
+      · exact hr
+
+theorem incIter_ne_zero {rc : Int} (k : Nat) (hr : RcRange rc) (h : rc ≠ 0) :
+    RcRange (incIter rc k) ∧ incIter rc k ≠ 0 := by
+  induction k with
+  | zero => exact ⟨hr, h⟩
+  | succ k ih => exact ⟨incRefN_one_range ih.1, incRefN_ne_zero 1 ih.1 ih.2⟩
+
+theorem Deletion.noNewPersistent {H H' : LeanHeap} {a : Nat} {F : List Nat}
+    (hD : Deletion H a F H') : NoNewPersistent H H' := by
+  intro c o' hc' h0
+  cases hc : H c with
+  | none => rw [hD.absent c hc] at hc'; cases hc'
+  | some oc =>
+    have hcF : c ∉ F := fun hm => by rw [hD.freed c hm] at hc'; cases hc'
+    obtain ⟨rc', hk, e⟩ := hD.survivors c oc hc hcF
+    rw [hc'] at e; cases e
+    exact ⟨oc, rfl, decN_eq_zero (by rw [← show rc' = 0 from h0]; exact hk)⟩
+
+theorem DropBy.noNewPersistent {f : Int → Option Int} {a : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hf : ∀ rc, f rc = some 0 → rc = 0)
+    (h : DropBy f a V rd (.ok (V', rd'))) : NoNewPersistent V.heap V'.heap := by
+  obtain ⟨o, ho, hm⟩ := h
+  split at hm
+  · next rc' hrc =>
+    split at hm
+    · obtain ⟨rfl, -⟩ := hm; exact .refl _
+    · obtain ⟨o₀, h₀, rfl, -, -⟩ := hm
+      rw [ho] at h₀; cases h₀
+      exact .setRc ho fun e => hf _ (by rw [← e]; exact hrc)
+  · obtain ⟨F, H', hD, rfl, -⟩ := hm
+    exact hD.noNewPersistent
+
+theorem IncEach.noNewPersistent {ws : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (h : IncEach ws V rd V' rd') : NoNewPersistent V.heap V'.heap := by
+  obtain ⟨rfl, -, -⟩ := h
+  intro c o' hc h0
+  cases ho : V.heap c with
+  | none => simp [ho] at hc
+  | some o =>
+    simp only [ho, Option.map_some, Option.some.injEq] at hc
+    subst hc
+    refine ⟨o, rfl, Classical.byContradiction fun hne => ?_⟩
+    exact (incIter_ne_zero _ (hrange c o ho) hne).2 h0
+
+theorem CopyExpandArray.noNewPersistent {E : RuntimeEnv A} {a r : Nat} {expand : Bool}
+    {V V' : AllocView} {rd rd' : ByteReader} (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) : NoNewPersistent V.heap V'.heap := by
+  obtain ⟨hdr, cap, elems, ha, hf, rd₁, -, -, hrest⟩ := h
+  have hr := hf.heap_none hext
+  have h₁ : NoNewPersistent V.heap (V.heap.set r (copyArrayObj hdr (expandCap cap expand) elems)) :=
+    .set_fresh _ (by simp [copyArrayObj])
+  split at hrest
+  · obtain ⟨rfl, -⟩ := hrest
+    exact h₁.trans (.erase _)
+  · obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrest
+    refine (h₁.trans (hinc.noNewPersistent fun c o hc => ?_)).trans
+      (DropBy.noNewPersistent (fun _ h => decRef_eq_zero h) hdec)
+    have hc' : V.heap.set r (copyArrayObj hdr (expandCap cap expand) elems) c = some o := hc
+    by_cases e : c = r
+    · subst e; simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc'; subst hc'
+      simp [RcRange, copyArrayObj, Layout.intMin, Layout.intMax]
+    · simp only [LeanHeap.set, e, ite_false] at hc'; exact hrange c o hc'
+
+/-- No primitive makes an object persistent. -/
+theorem Prim.noNewPersistent {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : Prim A c p s V' rd' L') : NoNewPersistent s.V.heap V'.heap := by
+  have hdr := fun {a : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+      (hd : DecRef a V rd (.ok (V', rd'))) =>
+    DropBy.noNewPersistent (fun _ h => decRef_eq_zero h) hd
+  cases h with
+  | @incRefN _ a n o _ _ _ ho hr _ _ _ hi =>
+    obtain ⟨o₁, ho₁, rfl, -, -⟩ := hi
+    rw [ho] at ho₁; cases ho₁
+    exact .setRc ho fun e => Classical.byContradiction fun hne => incRefN_ne_zero n hr hne e
+  | decRefLive _ _ _ _ hd =>
+    obtain ⟨o, rc', ho, hdec, o₀, h₀, rfl, -, -⟩ := hd
+    rw [ho] at h₀; cases h₀
+    exact .setRc ho fun e => decRef_eq_zero (by rw [← e]; exact hdec)
+  | decRef _ hd _ _ => exact hdr hd
+  | decRefCold _ _ hd _ _ => exact DropBy.noNewPersistent (fun _ h => decRefCold_eq_zero h) hd
+  | freeObject _ _ hf => obtain ⟨o, n, -, -, rfl, -⟩ := hf; exact .erase _
+  | miFree hp _ hf =>
+    rcases hf with ⟨n, hn, -⟩ | hf
+    · exact absurd rfl (hp.2.2 _ hn)
+    · obtain ⟨o, n, -, -, rfl, -⟩ := hf; exact .erase _
+  | copySarray _ hext hc _ _ =>
+    obtain ⟨_, _, _, _, hf, _, _, _, hd⟩ := hc
+    exact (NoNewPersistent.set_fresh _ (by simp [copySarrayObj])).trans (hdr hd)
+  | copyString _ hext hc _ _ =>
+    obtain ⟨_, _, _, _, _, hf, _, _, _, hd⟩ := hc
+    exact (NoNewPersistent.set_fresh _ (by simp [copyStringObj])).trans (hdr hd)
+  | copyArray _ hext hrange hc _ _ _ => exact hc.noNewPersistent hext hrange
+  | sarrayEnsure _ hext he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; exact .refl _
+    · obtain ⟨_, _, _, _, hf, _, _, _, hd⟩ := hm
+      exact (NoNewPersistent.set_fresh _ (by simp [copySarrayObj])).trans (hdr hd)
+  | stringEnsure _ hext he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; exact .refl _
+    · obtain ⟨_, _, _, _, _, hf, _, _, _, hd⟩ := hm
+      exact (NoNewPersistent.set_fresh _ (by simp [copyStringObj])).trans (hdr hd)
+  | arrayEnsure _ hext hrange he _ _ _ =>
+    obtain ⟨o, ho, hm⟩ := he
+    split at hm
+    · cases hm; exact .refl _
+    · exact hm.noNewPersistent hext hrange
+
 /-- Each primitive consumes only references the threads hold. -/
 theorem Prim.consumed_le {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
     {L' : List InFlight} (h : Prim A c p s V' rd' L') (q : Nat) : c q ≤ s.held q := by
@@ -735,6 +954,20 @@ theorem EnvMark.heap_eq {M : List Nat} {s : GState} {V' : AllocView} {rd' : Byte
   | markPersistent _ _ _ hM hm =>
     obtain ⟨M', hM', rfl, -⟩ := hm
     exact LeanHeap.markRc_of_not_mem (f := fun _ => 0) fun h' => hc ((hM.mem_iff hM' c).mpr h')
+
+/-- A marking keeps the bodies of what it marks: only counts change. -/
+theorem EnvMark.body {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    (h : EnvMark A M s V' rd') {c : Nat} {o o' : Obj} (ho : s.V.heap c = some o)
+    (ho' : V'.heap c = some o') : o'.2 = o.2 := by
+  cases h with
+  | markMt _ _ _ _ _ hm =>
+    obtain ⟨M', -, rfl, -⟩ := hm
+    obtain ⟨o₀, h0, hb, -⟩ := LeanHeap.markRc_some ho'
+    rw [ho] at h0; cases h0; exact hb
+  | markPersistent _ _ _ _ hm =>
+    obtain ⟨M', -, rfl, -⟩ := hm
+    obtain ⟨o₀, h0, hb, -⟩ := LeanHeap.markRc_some (f := fun _ => 0) ho'
+    rw [ho] at h0; cases h0; exact hb
 
 /-- A step that leaves the objects of `Q` as they are is a `Rely` step. -/
 theorem Rely.of_eq {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
@@ -1125,21 +1358,17 @@ structure RunState where
 its caller `hf`: by owning edges (`OwnedReach`) from an address of
 which the threads hold more references than the call and its caller
 (`mine r + hf r < held r`: one another thread holds, or borrows from
-what it holds). -/
+what it holds), or from a persistent object (count 0: every thread
+reaches the persistent objects, through the globals that hold them). -/
 abbrev Accessible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
-  OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r => s.mine r + hf r < s.g.held r
+  OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
+    s.mine r + hf r < s.g.held r ∨ ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0
 
-/-- What the caller's references retain in `Q`: by owning edges between
-objects of `Q` (`OwnedReach`) from an object of `Q` of which the caller
-holds a reference (`1 ≤ hf r`). -/
-abbrev Retained (Q : Nat → Prop) (hf : Nat → Nat) (g : GState) : Nat → Prop :=
-  OwnedReach g.V.heap g.L Q fun r => Q r ∧ 1 ≤ hf r
-
-theorem Retained.mem {Q : Nat → Prop} {hf : Nat → Nat} {g : GState} {x : Nat}
-    (h : Retained Q hf g x) : Q x := by
-  cases h with
-  | root h => exact h.1
-  | edge _ _ _ h => exact h
+/-- What the caller's references retain: by owning edges (`OwnedReach`),
+through any objects, from an address of which the caller holds a
+reference (`1 ≤ hf r`). -/
+abbrev Retained (hf : Nat → Nat) (g : GState) : Nat → Prop :=
+  OwnedReach g.V.heap g.L (fun _ => True) fun r => 1 ≤ hf r
 
 /-- **The ownership discipline**, relative to a call holding `s.mine`
 whose caller's other references `hf` protect the objects `Q` (trusted:
@@ -1147,22 +1376,28 @@ docs/TRUST.md). The runtime's state is in it at the call's entry; that
 each modelled step keeps it is proved (`OwnStep.discipline`,
 `OtherStep.discipline`), from the steps' rules.
 - `inv`: the global invariant (`GlobalInv`).
-- `committed`: the references are partitioned by thread, and the call's
-  and the caller's are committed: the threads' references to `q` cover
-  the call's, the caller's, and every pending increment of `q`
-  (`incPending`), which is another thread's (an acquisition whose
-  atomic add has not run, the acquiring thread's; an edge written before
-  its increment is outside the discipline).
+- `held_ge`: the references are partitioned by thread: the threads'
+  references to `q` include the call's and the caller's.
+- `committed`: on an object of `Q` the caller holds, the call's and the
+  caller's references are committed: the threads' references to it
+  cover theirs and every pending increment of it (`incPending`), which
+  is another thread's (an acquisition whose atomic add has not run, the
+  acquiring thread's). A pending increment of an edge written before
+  its increment (a paused array copy's) is the copying thread's, but is
+  not among the references held, so an object of `Q` the caller holds
+  with such an increment pending is outside the discipline; any other
+  object, of `Q` or not, may have one.
 - `present`: every address of `Q` holds an object.
+- `notDeleting`: no object of `Q` is on the deletion worklist.
 - `skipped`: a skipped increment of an object of `Q` is at an untracked
   count (`LEAN_RC_STICKY_DROP` or below), which no step raises
   (`MtMove`); so on a tracked count of `Q` no acquisition is skipped.
 - `retained`: every multi-threaded object of `Q` is reached from the
-  caller's references through owning edges within `Q` (`Retained`).
-  Nothing such an object hangs from is freed (a root keeps the caller's
-  reference; a parent keeps its body and its owning edge), so, by the
-  global invariant's clause that what has no object is `Unreferenced`,
-  no step frees it.
+  caller's references through owning edges (`Retained`; roots and
+  parents need not be in `Q`). Nothing such an object hangs from is
+  freed (a root keeps the caller's reference; a parent keeps its body
+  and its owning edge), so, by the global invariant's clause that what
+  has no object is `Unreferenced`, no step frees it.
 - `owned`: a single-threaded object of `Q` is the call's thread's
   alone: the other threads cannot reach it (`Accessible`). A handoff to
   another thread is a marking (`lean_mark_mt`), which needs quiescence
@@ -1170,11 +1405,13 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
-  committed : ∀ q, s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q
+  held_ge : ∀ q, s.mine q + hf q ≤ s.g.held q
+  committed : ∀ q, Q q → 0 < hf q → s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q
   present : ∀ a, Q a → (s.g.V.heap a).isSome
+  notDeleting : ∀ a, Q a → a ∉ s.g.D
   skipped : ∀ a o, Q a → s.g.V.heap a = some o → 0 < s.g.L.count (.skippedInc a) →
     o.1.rc ≤ Layout.rcStickyDrop
-  retained : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → Retained Q hf s.g a
+  retained : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → Retained hf s.g a
   owned : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s a
 
 /-- A step of the call itself: a modelled primitive in its domain
@@ -1192,24 +1429,32 @@ def OwnStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s' : Run
 
 /-- A step of another thread (`EnvStep`), with the ownership
 discipline's rules for it:
-- it consumes none of the call's references, nor the caller's `hf`, nor
-  a reference whose increment is pending (a thread does not release a
-  reference before its acquisition commits): its consumed ones are
-  among the other threads' committed references;
+- it consumes none of the call's references, nor the caller's `hf`: its
+  consumed ones are among the other threads'; and, on an object of `Q`
+  the caller holds, none whose increment is pending (a thread does not
+  release a reference before its acquisition commits);
 - it changes only objects it has access to: each object it changes, or
   acquires a reference to, was absent before it or is reachable by
-  owning edges from an address the other threads hold a reference to
-  (`Accessible`);
+  owning edges from an address the other threads hold a reference to,
+  or from a persistent object (`Accessible`);
 - it stores only references it has access to: each reference an object
   it writes gains (more slots to `y` than the object had) is to an
-  object that was absent before it or is `Accessible`;
+  object that was absent before it or is `Accessible` (a persistent
+  one, reached through the globals, included);
 - a single-threaded object it changes is not one the call or its
   caller holds.
 So another thread cannot adjust, acquire, write or link to an object
-reached only through the call's or the caller's references. -/
+reached only through the call's or the caller's references. The other
+threads are pooled: one step may act for several of them (its consumed
+references, and an assumed step's exclusive ones, are among all the
+other threads'). That only over-approximates them: each step of one
+thread, from what it holds and reaches (`Accessible.of_thread`,
+`GlobalExclusive.accessible`), is such a step. -/
 def OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) : Prop :=
   EnvStep A Q c p s.g s'.g ∧
-    (∀ q, c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q) ∧ s'.mine = s.mine ∧
+    (∀ q, c q + s.mine q + hf q ≤ s.g.held q) ∧
+    (∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q) ∧
+    s'.mine = s.mine ∧
     (∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) → s.g.V.heap x = none ∨ Accessible hf s x) ∧
     (∀ x o' y, s'.g.V.heap x = some o' →
       ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
@@ -1217,28 +1462,52 @@ def OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' 
     ∀ x o, s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x ≠ s.g.V.heap x →
       s.mine x + hf x = 0
 
+/-- **One thread's reach is the other threads' pooled reach.** What an
+owning-edge path reaches from the references `own` of one other thread
+(beside the call's and the caller's, `mine r + hf r + own r ≤ held r`),
+or from a persistent object, is `Accessible`. -/
+theorem Accessible.of_thread {hf own : Nat → Nat} {s : RunState}
+    (hown : ∀ r, s.mine r + hf r + own r ≤ s.g.held r) {x : Nat}
+    (h : OwnedReach s.g.V.heap s.g.L (fun _ => True)
+      (fun r => 1 ≤ own r ∨ ∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) x) :
+    Accessible hf s x := by
+  induction h with
+  | @root r hr =>
+    rcases hr with hr | hr
+    · exact .root (.inl (by have := hown r; omega))
+    · exact .root (.inr hr)
+  | edge _ ho hlt hP ih => exact .edge ih ho hlt hP
+
+/-- An object one other thread holds exclusively (`GlobalExclusive`, for
+its references `own`, beside the call's and the caller's), which an
+assumed step may change, is `Accessible`. -/
+theorem GlobalExclusive.accessible {hf own : Nat → Nat} {s : RunState}
+    (hown : ∀ r, s.mine r + hf r + own r ≤ s.g.held r) {x : Nat}
+    (h : GlobalExclusive s.g.V.heap s.g.held own s.g.L x) : Accessible hf s x :=
+  .root (.inl (by have := hown x; have := h.2.1; omega))
+
 section DisciplineSteps
 
 variable {Q : Nat → Prop} {hf : Nat → Nat}
 
 /-- What the caller retains survives a step that keeps the caller's
-references and the bodies and `stale` entries of the objects of `Q`
-still allocated: it is not being deleted before, still allocated after,
-and still retained. -/
+references and the bodies of what it retains, and the `stale` entries
+of what stays allocated: it is not being deleted before, still
+allocated after, and still retained. -/
 theorem Retained.step {g g' : GState}
     (hG : GlobalCount g.V.heap g.held g.L g.D) (hG' : GlobalCount g'.V.heap g'.held g'.L g'.D)
-    (hroot : ∀ r, Q r → 1 ≤ hf r → 1 ≤ g.held r ∧ 1 ≤ g'.held r)
-    (hbody : ∀ a o o', Q a → g.V.heap a = some o → g'.V.heap a = some o' → o'.2 = o.2)
+    (hroot : ∀ r, 1 ≤ hf r → 1 ≤ g.held r ∧ 1 ≤ g'.held r)
+    (hbody : ∀ a o o', Retained hf g a → g.V.heap a = some o → g'.V.heap a = some o' → o'.2 = o.2)
     (hstale : ∀ y z, (g'.V.heap y).isSome → g'.L.count (.stale y z) = g.L.count (.stale y z))
-    {x : Nat} (h : Retained Q hf g x) :
-    x ∉ g.D ∧ (∃ o', g'.V.heap x = some o') ∧ Retained Q hf g' x := by
+    {x : Nat} (h : Retained hf g x) :
+    x ∉ g.D ∧ (∃ o', g'.V.heap x = some o') ∧ Retained hf g' x := by
   induction h with
   | root hr =>
-    obtain ⟨h1, h2⟩ := hroot _ hr.1 hr.2
+    obtain ⟨h1, h2⟩ := hroot _ hr
     exact ⟨(hG.held_live h1).1, (hG'.held_live h2).2, .root hr⟩
   | @edge y x o hy ho hlt hq ih =>
     obtain ⟨-, ⟨o', ho'⟩, hy'⟩ := ih
-    have hb := hbody y o o' (Retained.mem hy) ho ho'
+    have hb := hbody y o o' hy ho ho'
     have hs := hstale y x (by rw [ho']; rfl)
     refine ⟨fun hxD => ?_, ?_, .edge hy' ho' (by rw [hs, hb]; exact hlt) hq⟩
     · have := (hG.unref (.inl hxD)).2.2 y o ho; omega
@@ -1248,32 +1517,59 @@ theorem Retained.step {g g' : GState}
         rw [hs, hb] at this; omega
       | some ox => exact ⟨ox, rfl⟩
 
+/-- What the caller retains is allocated, under the global invariant. -/
+theorem Retained.isSome {g : GState} (hG : GlobalCount g.V.heap g.held g.L g.D)
+    (hge : ∀ r, hf r ≤ g.held r) {x : Nat} (h : Retained hf g x) : (g.V.heap x).isSome :=
+  OwnedReach.isSome hG (fun r hr => by
+    obtain ⟨_, h⟩ := (hG.held_live (a := r) (by have := hge r; omega)).2
+    rw [h]; rfl) h
+
+/-- An object an assumed step may change (`GlobalExclusive`) and the
+other threads reach (`Accessible`) is not one the caller retains: it has
+no owning edge into it, and the caller holds no reference to it (the
+one reference to it is the other threads'). -/
+theorem GlobalExclusive.not_retained {s : RunState} {own : Nat → Nat} {x : Nat}
+    (hx : GlobalExclusive s.g.V.heap s.g.held own s.g.L x) (ha : Accessible hf s x) :
+    ¬ Retained hf s.g x := by
+  obtain ⟨⟨o, ho, hrc⟩, -, h1, -, -, hu⟩ := hx
+  intro hr
+  cases hr with
+  | root hr =>
+    cases ha with
+    | root ha =>
+      rcases ha with ha | ⟨o', ho', h0⟩
+      · omega
+      · rw [ho] at ho'; cases ho'; omega
+    | edge _ hy hlt _ => have := hu _ _ hy; omega
+  | edge _ hy hlt _ => have := hu _ _ hy; omega
+
 /-- The common core of the step theorems: a step from a state of the
 discipline that keeps the global invariant, the deletion list, the
-committed references, the objects of `Q` up to `MtMove`s of their
-counts (unchanged when not multi-threaded), the `stale` entries of what
-stays allocated, and records skipped increments only at untracked
-counts, is a `Rely` step on `Q` into a state of the discipline, given
+partition and the committed references, the objects of `Q` up to
+`MtMove`s of their counts (unchanged when not multi-threaded), the
+bodies of what the caller retains, the `stale` entries of what stays
+allocated, and records skipped increments only at untracked counts, is a `Rely` step on `Q` into a state of the discipline, given
 that the other threads cannot reach a single-threaded object of `Q`
 after it. -/
 theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g.Inv)
     (hD : s'.g.D = s.g.D)
-    (hcom : ∀ q, s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q)
+    (hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
+    (hcom : ∀ q, Q q → 0 < hf q → s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q)
     (hmove : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
       o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc)
     (hkeep : ∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a)
+    (hbody : ∀ a o o', Retained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+      o'.2 = o.2)
     (hstale : ∀ y z, (s'.g.V.heap y).isSome → s'.g.L.count (.stale y z) = s.g.L.count (.stale y z))
     (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
     (howned : ∀ a o, Q a → s'.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s' a) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' := by
   have hG := hd.inv.1
   have hG' := hinv'.1
-  have hsurv : ∀ {x}, Retained Q hf s.g x →
-      x ∉ s.g.D ∧ (∃ o', s'.g.V.heap x = some o') ∧ Retained Q hf s'.g x :=
+  have hsurv : ∀ {x}, Retained hf s.g x →
+      x ∉ s.g.D ∧ (∃ o', s'.g.V.heap x = some o') ∧ Retained hf s'.g x :=
     fun h => Retained.step hG hG'
-      (fun r _ hr => ⟨by have := hd.committed r; omega, by have := hcom r; omega⟩)
-      (fun a o o' hq ho ho' => by rw [(hmove a o o' hq ho ho').1])
-      hstale h
+      (fun r hr => ⟨by have := hd.held_ge r; omega, by have := hge r; omega⟩) hbody hstale h
   have hobj : ∀ a, Q a → ∃ o, s.g.V.heap a = some o := fun a hq => by
     have := hd.present a hq
     cases ho : s.g.V.heap a with
@@ -1288,7 +1584,8 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
       have := ((hmove a o o' hq ho ho').2 (by simp only [Layout.rcStickyDrop, Layout.intMin] at hle; omega)).2.2 hle
       omega
     · exact hskip a o' (by omega) ho'
-  refine ⟨fun a hq => ?_, ⟨hinv', hcom, fun a hq => ?_, hskipped, fun a o' hq ho' hneg => ?_, howned⟩⟩
+  refine ⟨fun a hq => ?_, ⟨hinv', hge, hcom, fun a hq => ?_, fun a hq => by rw [hD]; exact hd.notDeleting a hq,
+    hskipped, fun a o' hq ho' hneg => ?_, howned⟩⟩
   · obtain ⟨o, ho⟩ := hobj a hq
     by_cases hneg : o.1.rc < 0
     · obtain ⟨haD, ⟨o', ho'⟩, -⟩ := hsurv (hd.retained a o hq ho hneg)
@@ -1316,7 +1613,9 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
         · have := hskipped a o' hq ho' h0
           have := hsd
           omega
-      have := hcom a
+      rcases Nat.eq_zero_or_pos (hf a) with hf0 | hf0
+      · omega
+      have := hcom a hq hf0
       unfold acquiring at hl
       omega
     · have e := hkeep a o hq ho (by omega)
@@ -1367,21 +1666,28 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
     · exact hst a o hq ho hpos
     · exact hmv.2.1 a o ho h0.symm
   have hheld := hp.2.1
-  have hcom : ∀ q, s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := fun q => by
+  have hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q := fun q => by
+    rw [hm, hheld]; have := hd.held_ge q; have := hcm q; simp only; omega
+  have hcom : ∀ q, Q q → 0 < hf q →
+      s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := fun q hq hq' => by
     rw [hm, hheld, hL.incPending]
-    have := hd.committed q; have := hcm q; simp only; omega
+    have := hd.committed q hq hq'; have := hcm q; simp only; omega
   have hacc : ∀ {z}, Accessible hf s' z → Accessible hf s z := by
     intro z hz
     induction hz with
     | @root r hr =>
       refine .root ?_
-      rw [hm, hheld] at hr
-      dsimp only at hr
-      have := hd.committed r; have := hcm r; omega
+      rcases hr with hr | ⟨o', ho', h0⟩
+      · rw [hm, hheld] at hr
+        dsimp only at hr
+        have := hd.held_ge r; have := hcm r; exact .inl (by omega)
+      · exact .inr (Prim.noNewPersistent hp.1 r o' ho' h0)
     | @edge y z o' _ ho' hlt _ ih =>
       have hy := OwnedReach.isSome hd.inv.1 (fun r hr => by
-        obtain ⟨_, h⟩ := (hd.inv.1.held_live (a := r) (by omega)).2
-        rw [h]; rfl) ih
+        rcases hr with hr | ⟨o, ho, -⟩
+        · obtain ⟨_, h⟩ := (hd.inv.1.held_live (a := r) (by omega)).2
+          rw [h]; rfl
+        · rw [ho]; rfl) ih
       cases ho : s.g.V.heap y with
       | none => rw [ho] at hy; cases hy
       | some o =>
@@ -1389,7 +1695,8 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
         rw [e] at hlt
         refine .edge ih ho ?_ trivial
         rw [← hL.stale (by rw [ho']; rfl)]; exact hlt
-  obtain ⟨hr, hd'⟩ := hd.step hp.inv hp.2.2.1 hcom hmove hkeep (fun y z hy => hL.stale hy z)
+  obtain ⟨hr, hd'⟩ := hd.step hp.inv hp.2.2.1 hge hcom hmove hkeep
+    (fun a o o' _ ho ho' => by rw [(hmv.2.2 a o o' ho ho').1]) (fun y z hy => hL.stale hy z)
     hp.1.skipsUntracked fun a o' hq ho' hpos hz =>
       hd.owned a o' hq (hd.st_back hmove hkeep hq ho' hpos) hpos (hacc hz)
   exact ⟨hr, hd', hp.inv⟩
@@ -1402,7 +1709,7 @@ step's rules, not from a premise about the state after it. -/
 theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨he, hcm, hm, hch, hstore, -⟩ := h
+  obtain ⟨he, hcm, hcmQ, hm, hch, hstore, -⟩ := h
   obtain ⟨hL, hskip⟩ := he.ledger
   have hinv' := he.inv hd.inv
   -- the other threads cannot reach a single-threaded object of `Q`, so do not change it
@@ -1417,38 +1724,55 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
         o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc) := by
     intro H' hu a o o' hq ho ho'
     rw [hu a hq, ho] at ho'; cases ho'; exact ⟨rfl, MtMove.refl _⟩
-  obtain ⟨hmove, hkeep⟩ : (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+  obtain ⟨hmove, hkeep, hbody⟩ : (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
         o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc) ∧
-      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) := by
+      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
+      (∀ a o o', Retained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o'.2 = o.2) := by
     cases he with
     | prim hp =>
       obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-      refine ⟨fun a o o' _ ho ho' => hmv.2.2 a o o' ho ho', fun a o hq ho h0 => ?_⟩
+      refine ⟨fun a o o' _ ho ho' => hmv.2.2 a o o' ho ho', fun a o hq ho h0 => ?_,
+        fun a o o' _ ho ho' => by rw [(hmv.2.2 a o o' ho ho').1]⟩
       rcases Int.lt_or_eq_of_le h0 with hpos | h0
       · exact hst a o hq ho hpos
       · exact hmv.2.1 a o ho h0.symm
     | mark hm' _ _ _ hQ =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hm'.heap_eq fun hM => hQ a hM hq
-      exact ⟨hmk hu, fun a _ hq _ _ => hu a hq⟩
+      exact ⟨hmk hu, fun a _ hq _ _ => hu a hq, fun a o o' _ ho ho' => hm'.body ho ho'⟩
     | assumed _ hx _ _ _ _ _ _ _ _ _ =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => by
         refine Classical.byContradiction fun hne => ?_
         rcases hx a hne with h0 | ⟨⟨o, ho, hrc⟩, -⟩
         · have := hd.present a hq; rw [h0] at this; cases this
         · exact hne (hst a o hq ho (by omega))
-      exact ⟨hmk hu, fun a _ hq _ _ => hu a hq⟩
+      refine ⟨hmk hu, fun a _ hq _ _ => hu a hq, fun a o o' hr ho ho' => ?_⟩
+      by_cases e : s'.g.V.heap a = s.g.V.heap a
+      · rw [e, ho] at ho'; cases ho'; rfl
+      rcases hx a e with h0 | hx'
+      · rw [ho] at h0; cases h0
+      rcases hch a (.inl e) with h0 | hacc
+      · rw [ho] at h0; cases h0
+      · exact absurd hr (hx'.not_retained hacc)
   have hheld := he.held
-  have hcom : ∀ q, s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := fun q => by
-    rw [hm, hheld, hL.incPending]; have := hcm q; omega
+  have hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q := fun q => by
+    rw [hm, hheld]; have := hcm q; omega
+  have hcom : ∀ q, Q q → 0 < hf q →
+      s'.mine q + hf q + s'.g.L.count (.incPending q) ≤ s'.g.held q := fun q hq hq' => by
+    rw [hm, hheld, hL.incPending]; have := hcmQ q hq hq'; omega
   -- what the other threads reach after the step they reached before, or is new
   have hacc : ∀ {z}, Accessible hf s' z → s.g.V.heap z = none ∨ Accessible hf s z := by
     intro z hz
     induction hz with
     | @root r hr =>
-      rw [hm, hheld] at hr
-      by_cases h' : s.mine r + hf r < s.g.held r
-      · exact .inr (.root h')
-      · exact hch r (.inr (by omega))
+      rcases hr with hr | ⟨o', ho', h0⟩
+      · rw [hm, hheld] at hr
+        by_cases h' : s.mine r + hf r < s.g.held r
+        · exact .inr (.root (.inl h'))
+        · exact hch r (.inr (by omega))
+      · by_cases e : s'.g.V.heap r = s.g.V.heap r
+        · rw [e] at ho'; exact .inr (.root (.inr ⟨o', ho', h0⟩))
+        · exact hch r (.inl e)
     | @edge y z o' _ ho' hlt _ ih =>
       by_cases hg : ((s.g.V.heap y).map fun o => o.2.refs.count z).getD 0 < o'.2.refs.count z
       · exact hstore y o' z ho' hg
@@ -1462,7 +1786,8 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
         · cases h0
         refine .inr (.edge ih ho ?_ trivial)
         rw [← hL.stale (by rw [ho']; rfl)]; exact Nat.lt_of_lt_of_le hlt hg
-  obtain ⟨hr, hd'⟩ := hd.step hinv' he.deleting hcom hmove hkeep (fun y z hy => hL.stale hy z) hskip
+  obtain ⟨hr, hd'⟩ := hd.step hinv' he.deleting hge hcom hmove hkeep hbody
+    (fun y z hy => hL.stale hy z) hskip
     fun a o' hq ho' hpos hz => by
       have ho := hd.st_back hmove hkeep hq ho' hpos
       rcases hacc hz with h0 | hz
@@ -1513,7 +1838,7 @@ theorem GRun.call {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s
       (∀ q, s'.mine q + c q = s.mine q + p q) ∧ Rely Q hf s.g.V.heap s'.g.V.heap := by
   induction h with
   | done s =>
-    exact ⟨hd, hd.inv, fun q => by have := hd.committed q; omega, fun _ => rfl, Rely.refl _ _⟩
+    exact ⟨hd, hd.inv, hd.held_ge, fun _ => rfl, Rely.refl _ _⟩
   | @own c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
     obtain ⟨h1, h2, h3, h4, h5⟩ := ih hd₁
@@ -1523,7 +1848,7 @@ theorem GRun.call {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
     obtain ⟨h1, h2, h3, h4, h5⟩ := ih hd₁
-    exact ⟨h1, h2, h3, fun q => by rw [h4 q, hs.2.2.1], hr.trans h5⟩
+    exact ⟨h1, h2, h3, fun q => by rw [h4 q, hs.2.2.2.1], hr.trans h5⟩
 
 /-- **Reading a protected object among other threads.** A value whose
 footprint the caller protects (`Q`) at the start of the call's run,

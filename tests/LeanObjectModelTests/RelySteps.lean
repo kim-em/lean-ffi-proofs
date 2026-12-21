@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
+import LeanObjectModelTests.ArrayGlobal
 
 /-!
 # A call among another thread's drop, on a small heap
@@ -30,6 +31,14 @@ A negative test: from a state of the discipline in which the caller
 alone holds the box, another thread's drop of it, which would free the
 box and is no `Rely` step (`freeing_not_rely`), is rejected by
 `OtherStep`'s consumption rule (`drop_caller_rejected`).
+
+Regression tests for the discipline's scope: a state with another
+thread's array copy paused (an edge's increment pending, `Paused`) is in
+it, and a third thread's drop of the element there meets the consumption
+rules; a multi-threaded object retained through an object outside `Q`
+(`Retain`); an object on the deletion worklist is not protected
+(`Deleting`); a store of a persistent object no thread holds meets the
+store rule (`Persistent`).
 -/
 
 namespace LeanObjectModelTests.RelySteps
@@ -289,10 +298,19 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
   have hroot : (s₀ rd).mine 0x400 + caller 0x400 < (s₀ rd).g.held 0x400 := by
     show mine 0x400 + caller 0x400 < held₀ 0x400; decide
   refine ⟨.prim ⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl, ?_⟩,
-    fun q => ?_, rfl, fun x hx => .inr ?_, fun x o' y hx hy => ?_, fun x o ho hrc hx => ?_⟩
+    fun q => ?_, fun q _ _ => ?_, rfl, fun x hx => .inr ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
+  · simp only [s₀, mine, caller, held₀, heldOf, List.lookup]
+    by_cases h1 : q = 0x400
+    · subst h1; decide
+    · have e1 : (q == 0x400) = false := beq_false_of_ne h1
+      by_cases h2 : q = 0x40
+      · subst h2; decide
+      · have e2 : (q == 0x40) = false := beq_false_of_ne h2
+        simp [e1, e2, single_ne h1]
   · simp only [s₀, mine, caller, held₀, heldOf, List.lookup, List.count_nil, Nat.add_zero]
     by_cases h1 : q = 0x400
     · subst h1; decide
@@ -303,10 +321,10 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
         simp [e1, e2, single_ne h1]
   · -- the drop changes only `P`, which the other thread holds, and the box `P` owns an edge to
     by_cases h1 : x = 0x400
-    · subst h1; exact .root hroot
+    · subst h1; exact .root (.inl hroot)
     by_cases h2 : x = 0x40
     · subst h2
-      exact .edge (.root hroot) hP (by simp [s₀, P, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
+      exact .edge (.root (.inl hroot)) hP (by simp [s₀, P, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
     · have e1 : (x == 0x400) = false := beq_false_of_ne h1
       have e2 : (x == 0x40) = false := beq_false_of_ne h2
       exact absurd (by simp [s₀, s₁, V₀, V₁, H₁, l₀, l₁, LeanHeap.ofList, List.lookup, e1, e2])
@@ -367,8 +385,8 @@ caller's reference; no single-threaded object in `Q`. -/
 theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   inv := show GlobalInv V₀ (heldOf [(0x400, 1), (0x40, 2)]) [] [] from
     ⟨globalCount_of_check (l := l₀) (by decide), fun _ h => by cases h⟩
-  committed q := by
-    simp only [s₀, mine, caller, held₀, heldOf, List.lookup, List.count_nil, Nat.add_zero]
+  held_ge q := by
+    simp only [s₀, mine, caller, held₀, heldOf, List.lookup]
     by_cases h1 : q = 0x400
     · subst h1; decide
     · have e1 : (q == 0x400) = false := beq_false_of_ne h1
@@ -376,9 +394,12 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
       · subst h2; decide
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2]
+  committed q hq _ := by
+    obtain rfl := footprint hq; show mine 0x40 + caller 0x40 + 0 ≤ held₀ 0x40; decide
   present a ha := by obtain rfl := footprint ha; rfl
+  notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
-  retained a o ha _ _ := by obtain rfl := footprint ha; exact .root ⟨ha, by decide⟩
+  retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
 
 /-- A reader holding the box's tag byte and payload. -/
@@ -450,15 +471,18 @@ theorem lNeg_only (a : Nat) (h : (LeanHeap.ofList lNeg a).isSome) : a = 0x40 := 
 theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   inv := show GlobalInv ⟨.ofList lNeg, [], [(0x40, 16)]⟩ (heldOf [(0x40, 1)]) [] [] from
     ⟨globalCount_of_check (l := lNeg) (by decide), fun _ h => by cases h⟩
-  committed q := by
-    simp only [sNeg, caller, heldOf, List.lookup, List.count_nil, Nat.add_zero, Nat.zero_add]
+  held_ge q := by
+    simp only [sNeg, caller, heldOf, List.lookup, Nat.zero_add]
     by_cases h : q = 0x40
     · subst h; decide
     · have e : (q == 0x40) = false := beq_false_of_ne h
       simp [e]
+  committed q hq _ := by
+    obtain rfl := footprint hq; show 0 + caller 0x40 + 0 ≤ heldOf [(0x40, 1)] 0x40; decide
   present a ha := by obtain rfl := footprint ha; rfl
+  notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
-  retained a o ha _ _ := by obtain rfl := footprint ha; exact .root ⟨ha, by decide⟩
+  retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
 
 /-- Freeing the box is not a `Rely` step for the caller. -/
@@ -477,6 +501,258 @@ theorem drop_caller_rejected (rd : ByteReader) {p : Nat → Nat} {s' : RunState}
   intro h
   have := h.2.1 0x40
   simp [sNeg, caller, heldOf, List.lookup] at this
+
+/-! ## A paused array copy elsewhere (committedness on held objects of `Q`)
+
+`ArrayGlobal.lean`'s state: another thread is paused mid-copy, its fresh
+result's edge to the element `0x300` written and its increment pending
+(`incPending 0x300`), with no thread holding `0x300`. The call holds the
+single-threaded `B` (`0x700`), its caller the multi-threaded `A`
+(`0x500`), protecting `A`'s element `0x800`. The pending increment is no
+held reference, so the earlier committedness (every pending increment
+among the references held, for every address) rejected the state for any
+`Q`; it is in the discipline, which asks it only on the objects of `Q`
+the caller holds. The caller retains `0x800` through `A`, which is
+outside `Q`. -/
+
+namespace Paused
+
+open LeanObjectModelTests.ArrayGlobal (arr leaf)
+
+/-- The caller's reference, to `A`. -/
+def hf : Nat → Nat := heldOf [(0x500, 1)]
+
+/-- The call's reference, to `B`. -/
+def mine : Nat → Nat := heldOf [(0x700, 1)]
+
+/-- The caller protects `A`'s element. -/
+abbrev Q : Nat → Prop := (· = 0x800)
+
+def s : RunState := ⟨⟨ArrayGlobal.V, fun _ => none, heldOf ArrayGlobal.hl, ArrayGlobal.L, []⟩, mine⟩
+
+theorem held_ge (q : Nat) : mine q + hf q ≤ heldOf ArrayGlobal.hl q := by
+  simp only [mine, hf, heldOf, ArrayGlobal.hl, List.lookup]
+  by_cases h1 : q = 0x500
+  · subst h1; decide
+  · by_cases h2 : q = 0x700
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+theorem discipline : Discipline Q hf s where
+  inv := ArrayGlobal.inv
+  held_ge := Paused.held_ge
+  committed q hq h := by subst hq; exact absurd h (by decide)
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped a o ha _ h := by subst ha; exact absurd h (by decide)
+  retained a o ha _ _ := by
+    subst ha
+    exact .edge (.root (by decide)) ArrayGlobal.heap_A (by decide) trivial
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+
+/-- The earlier committedness failed here, at the element whose
+increment is pending. -/
+example : ¬ ∀ q, s.mine q + hf q + s.g.L.count (.incPending q) ≤ s.g.held q :=
+  fun h => absurd (h 0x300) (by decide)
+
+/-- The earlier `Retained`, with roots and paths inside `Q`, did not
+reach `0x800`: the caller holds no reference to it. -/
+example : ¬ OwnedReach s.g.V.heap s.g.L Q (fun r => Q r ∧ 1 ≤ hf r) 0x800 := by
+  suffices ∀ x, ¬ OwnedReach s.g.V.heap s.g.L Q (fun r => Q r ∧ 1 ≤ hf r) x from this _
+  intro x h
+  induction h with
+  | root h => obtain ⟨rfl, h⟩ := h; exact absurd h (by decide)
+  | edge _ _ _ _ ih => exact ih
+
+/-! A third thread holds the element `0x300` too (its count `-2`), and
+drops that reference: the consumption rules admit the drop, which the
+earlier rule (pending increments excluded from every consumption)
+rejected. -/
+
+def lv : List (Nat × Obj) :=
+  [(0x500, arr (-1) 0x800), (0x700, arr 1 0x900), (0x800, leaf (-1)), (0x900, leaf 1),
+    (0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x200, (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x300, leaf (-2))]
+
+def hlv : List (Nat × Nat) := [(0x500, 1), (0x700, 1), (0x100, 1), (0x200, 2), (0x300, 1)]
+
+def sv : RunState :=
+  ⟨⟨⟨.ofList lv, [], ArrayGlobal.V.blocks⟩, fun _ => none, heldOf hlv, ArrayGlobal.L, []⟩, mine⟩
+
+theorem held_ge_v (q : Nat) : mine q + hf q ≤ heldOf hlv q := by
+  simp only [mine, hf, heldOf, hlv, List.lookup]
+  by_cases h1 : q = 0x500
+  · subst h1; decide
+  · by_cases h2 : q = 0x700
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+theorem discipline_v : Discipline Q hf sv where
+  inv := ⟨globalCount_of_check (l := lv) (hl := hlv) (by decide), fun _ h => by cases h⟩
+  held_ge := held_ge_v
+  committed q hq h := by subst hq; exact absurd h (by decide)
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped a o ha _ h := by subst ha; exact absurd h (by decide)
+  retained a o ha _ _ := by
+    subst ha
+    exact .edge (.root (by decide)) (rfl : sv.g.V.heap 0x500 = some (arr (-1) 0x800)) (by decide)
+      trivial
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+
+/-- The third thread's drop of its reference to `0x300` meets both
+consumption rules of `OtherStep`. -/
+example : (∀ q, single 0x300 q + sv.mine q + hf q ≤ sv.g.held q) ∧
+    ∀ q, Q q → 0 < hf q → single 0x300 q + sv.mine q + hf q + sv.g.L.count (.incPending q) ≤
+      sv.g.held q := by
+  refine ⟨fun q => ?_, fun q hq h => by subst hq; exact absurd h (by decide)⟩
+  show single 0x300 q + mine q + hf q ≤ heldOf hlv q
+  simp only [single, mine, hf, heldOf, hlv, List.lookup]
+  by_cases h1 : q = 0x500
+  · subst h1; decide
+  · by_cases h2 : q = 0x700
+    · subst h2; decide
+    · by_cases h3 : q = 0x300
+      · subst h3; decide
+      · simp [beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3, h3]
+
+/-- The earlier consumption rule rejected it. -/
+example : ¬ (single 0x300 0x300 + sv.mine 0x300 + hf 0x300 + sv.g.L.count (.incPending 0x300) ≤
+    sv.g.held 0x300) := by decide
+
+end Paused
+
+/-! ## Retained through an object outside `Q`
+
+The caller holds a single-threaded constructor `P` (count 1), whose field
+is the sole reference to the multi-threaded box (count `-1`); the caller
+protects the box alone. The caller's reference retains it through `P`,
+which is not in `Q` (a call may then `lean_inc` `P`: an `OwnStep` changes
+no single-threaded object of `Q`, and `P` is not one). -/
+
+namespace Retain
+
+def l : List (Nat × Obj) := [(0x400, P), (0x40, box (-1))]
+
+def hf : Nat → Nat := heldOf [(0x400, 1)]
+
+abbrev Q : Nat → Prop := (· = 0x40)
+
+def s : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩, fun _ => none, heldOf [(0x400, 1)], [], []⟩,
+    fun _ => 0⟩
+
+theorem discipline : Discipline Q hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := [(0x400, 1)]) (by decide), fun _ h => by cases h⟩
+  held_ge q := by
+    show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
+    omega
+  committed q hq h := by subst hq; exact absurd h (by decide)
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  retained a o ha _ _ := by
+    subst ha
+    exact .edge (.root (by decide)) (rfl : s.g.V.heap 0x400 = some P) (by decide) trivial
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+
+/-- The earlier `Retained`, with roots and paths inside `Q`, did not
+reach the box. -/
+example : ¬ OwnedReach s.g.V.heap s.g.L Q (fun r => Q r ∧ 1 ≤ hf r) 0x40 := by
+  suffices ∀ x, ¬ OwnedReach s.g.V.heap s.g.L Q (fun r => Q r ∧ 1 ≤ hf r) x from this _
+  intro x h
+  induction h with
+  | root h => obtain ⟨rfl, h⟩ := h; exact absurd h (by decide)
+  | edge _ _ _ _ ih => exact ih
+
+end Retain
+
+/-! ## An object being deleted is not protected
+
+An empty array on the deletion worklist (count 0, nothing referencing
+it): a state of the global invariant, whose next drop step frees the
+array. Protecting it is rejected (`notDeleting`); the earlier discipline
+accepted it, its other clauses holding vacuously. -/
+
+namespace Deleting
+
+def l : List (Nat × Obj) := [(0x40, (⟨0, 0, 0, Layout.tagArray⟩, .array 0 []))]
+
+def s : RunState := ⟨⟨⟨.ofList l, [], [(0x40, 16)]⟩, fun _ => none, heldOf [], [], [0x40]⟩, fun _ => 0⟩
+
+theorem inv : s.g.Inv := ⟨globalCount_of_check (l := l) (hl := []) (D := [0x40]) (by decide),
+  fun a h => by
+    obtain rfl : a = 0x40 := List.mem_singleton.mp h
+    exact ⟨16, List.mem_singleton_self _⟩⟩
+
+example : ¬ Discipline (· = 0x40) (fun _ => 0) s :=
+  fun h => h.notDeleting 0x40 rfl (List.mem_singleton_self _)
+
+end Deleting
+
+/-! ## Persistent objects are every thread's
+
+A persistent box (count 0) that no thread holds a reference to, reached
+only through the globals, and another thread's single-threaded
+constructor with a scalar field. The other thread stores the box into
+its constructor's field: the store rule admits it, the persistent box a
+root of `Accessible`; from the references held alone the box is not
+reachable. -/
+
+namespace Persistent
+
+def T₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [1] [])
+
+def T₁ : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+def l : List (Nat × Obj) := [(0x400, T₀), (0x40, box 0)]
+
+def s : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩, fun _ => none, heldOf [(0x400, 1)], [], []⟩,
+    fun _ => 0⟩
+
+theorem inv : s.g.Inv :=
+  ⟨globalCount_of_check (l := l) (hl := [(0x400, 1)]) (by decide), fun _ h => by cases h⟩
+
+/-- The heap after the store. -/
+def H' : LeanHeap := .ofList [(0x400, T₁), (0x40, box 0)]
+
+/-- The store rule of `OtherStep` holds of the store. -/
+theorem store : ∀ x o' y, H' x = some o' →
+    ((s.g.V.heap x).map fun o => o.2.refs.count y).getD 0 < o'.2.refs.count y →
+    s.g.V.heap y = none ∨ Accessible (fun _ => 0) s y := by
+  intro x o' y hx hy
+  by_cases hy0 : y = 0x40
+  · subst hy0; exact .inr (.root (.inr ⟨box 0, rfl, rfl⟩))
+  · by_cases h1 : x = 0x400
+    · subst h1; cases hx
+      have e : s.g.V.heap 0x400 = some T₀ := rfl
+      rw [e] at hy
+      simp [T₀, T₁, ObjBody.refs, ObjBody.fields, IsScalar] at hy
+      exact absurd hy hy0
+    · by_cases h2 : x = 0x40
+      · subst h2; cases hx; simp [box, ObjBody.refs, ObjBody.fields] at hy
+      · simp [H', LeanHeap.ofList, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2] at hx
+
+/-- From the references held alone (the earlier roots), only the
+constructor is reachable. -/
+example : ¬ OwnedReach s.g.V.heap s.g.L (fun _ => True)
+    (fun r => s.mine r + 0 < s.g.held r) 0x40 := by
+  have key : ∀ x, OwnedReach s.g.V.heap s.g.L (fun _ => True)
+      (fun r => s.mine r + 0 < s.g.held r) x → x = 0x400 := by
+    intro x h
+    induction h with
+    | @root r hr =>
+      by_cases h1 : r = 0x400
+      · exact h1
+      · simp [s, heldOf, List.lookup, beq_false_of_ne h1] at hr
+    | @edge y x o _ ho hlt _ ih =>
+      subst ih; cases ho
+      simp [T₀, ObjBody.refs, ObjBody.fields, IsScalar] at hlt
+  exact fun h => absurd (key _ h) (by decide)
+
+end Persistent
 
 /-! ## Skipped increments are of untracked counts (`Prim.skipsUntracked`) -/
 
