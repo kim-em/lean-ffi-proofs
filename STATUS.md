@@ -1285,13 +1285,15 @@ and its exit are on main.
     entries, `CallGlobal.not_protected`; a drop exhausts none,
     `GlobalCount.protected_not_exhausts`), so do a legal run and a
     return (`LegalRun.globalFrame`, `CallPost.globalFrame`,
-    `CallPost.globalFrame_reads`), every arm of an application at
-    every depth (`ApplyAux.globalFrame`, `Apply.globalFrame`: the
+    `CallPost.globalFrame_reads`; every observed state, on an abort
+    too, `CallPost.globalFrame_trace`), every return of an application
+    through every arm at every depth (a return: an abort, an
+    over-application's first callee's say, is not covered) (`ApplyAux.globalFrame`, `Apply.globalFrame`: the
     releases, `fix_args`, a tagged scalar's drops, the code's runs with
     the application's kept tokens outside, an over-application's
     retirement, free, increments and drop), and the forcing of a thunk
-    `t` on what the references outside reach neither from `t` nor
-    through it (`GlobalProtectedOff`; `ThunkForce.globalFrame`,
+    `t`, on a return, on what the references outside reach neither
+    from `t` nor through it (`GlobalProtectedOff`; `ThunkForce.globalFrame`,
     `ThunkGetAny.globalFrame`, `ThunkGetOwn.globalFrame`, and from the
     invariant at entry `ThunkForce.globalFrame_inv`,
     `ThunkGetOwn.globalFrame_inv`). A local

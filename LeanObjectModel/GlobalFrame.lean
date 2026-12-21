@@ -48,7 +48,7 @@ forcing of a thunk (`ApplyGlobal.lean`), with no `RCSoundMT`.
   does every state of a legal run (`LegalRun.globalFrame`) and a
   return (`CallPost.globalFrame`).
 - **Application** (`ApplyAux.globalFrame`, `Apply.globalFrame`) keeps it
-  through every arm: a release, `fix_args`'s fresh closure, the drops of
+  on every return (an abort is not covered) through every arm: a release, `fix_args`'s fresh closure, the drops of
   a tagged scalar's arguments, the code's runs (with the tokens the
   application keeps over them among the references outside,
   `CodeCall.globalFrame`), and an over-application's retirement and free
@@ -933,11 +933,12 @@ theorem FixArgs.globalFrame {f r : Nat} {args : List Nat} {V V' : AllocView}
   · simp only [AllocView.addObj, LeanHeap.set, hrf, ite_false] at ho'
     exact hnf o ho' h1
 
-/-- **A closure's code's return keeps the frame**, from an application's
-state on `l ++ rest`: the code's run keeps the frame for the references
-outside it, the application's tokens of `rest` among them
-(`CallPost.globalFrame_reads`), so for fewer. -/
-theorem CodeCall.globalFrame {spec : CodeSpec}
+/-- **A closure's code's return keeps the frame for the references
+outside it**, from an application's state on `l ++ rest`: those outside
+the application and its tokens of `rest`, which it keeps over the call
+(`CallPost.globalFrame_reads`), so that what an over-application's
+remaining arguments reach is kept for the next application. -/
+theorem CodeCall.globalFrame_rest {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
     (hsub : ∀ q, spec.globals q → R q)
@@ -948,7 +949,7 @@ theorem CodeCall.globalFrame {spec : CodeSpec}
     (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
-    GlobalFrame ext L resv V₀ rd₀ V₂ rd₂ := by
+    GlobalFrame (fun q => ext q + argRefs rest q) L resv V₀ rd₀ V₂ rd₂ := by
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
@@ -961,11 +962,28 @@ theorem CodeCall.globalFrame {spec : CodeSpec}
       · exact .inl (by have : 0 < argRefs l q := hq; omega)
       · exact .inr hq
       · exact .inl (by omega)
-  have hf := CallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
+  exact CallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
     (ext := fun q => ext q + argRefs rest q) (fun q hq => .inl (hsub q hq))
     (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
     (fun c hc => by have := hQ c hc; push_cast; omega) hR' hC.frame_out hW' hcp
-  exact hf.mono (fun q h => by show 0 < ext q + argRefs rest q; omega) fun _ h => h
+
+/-- **A closure's code's return keeps the frame**, from an application's
+state on `l ++ rest` (`CodeCall.globalFrame_rest`, for fewer references
+outside). -/
+theorem CodeCall.globalFrame {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
+    GlobalFrame ext L resv V₀ rd₀ V₂ rd₂ :=
+  (CodeCall.globalFrame_rest hW hsub hL hpost hG hQ hC hR).mono
+    (fun q h => by show 0 < ext q + argRefs rest q; omega) fun _ h => h
 
 /-- **An over-application's first call keeps the frame**, in either arm
 (`OverCall`, the code's run, `OverReturn`): `lean_apply_m`'s release

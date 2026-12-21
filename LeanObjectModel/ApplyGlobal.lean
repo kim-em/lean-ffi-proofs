@@ -733,25 +733,22 @@ theorem result_roots_frame {g : Nat} {rest : List Nat} {q : Nat}
     · exact .inr (.inr (by omega))
   · exact .inr (.inl hq)
 
-/-- **A closure's code's return, as a call obeying the rules**: from an
-application's state on `l ++ rest` over the invariant, with the premise
-and the layout, the code's legality at the layout of its entry on `l`
-(`CodeSpecs.LegalLaid`'s premises, discharged here) gives, for the
-return `spec.Post` admits, an execution the spec admits to it whose run
-is legal (`CallPost`). -/
-theorem CodeCall.post {E : RuntimeEnv A} {spec : CodeSpec}
-    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+/-- **A closure's code is legal at an application's state**: from a
+state on `l ++ rest` over the invariant, with the premise and the
+layout, the code's legality at the layout of its entry on `l`
+(`CodeSpecs.LegalLaid`'s premises, discharged here) holds: every
+execution the spec admits is a legal run (`CallPost`). -/
+theorem CodeCall.legal {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ : AllocView} {rd₀ : ByteReader}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
     (hsub : ∀ q, spec.globals q → R q)
     (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
       (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
       (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
-    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
-    ∃ obs, spec.Exec l V₀ rd₀ obs (.ok (g, V₂, rd₂)) ∧
-      CallPost E spec.globals spec.policy l V₀ rd₀ obs (.ok (g, V₂, rd₂)) := by
+    spec.Legal E l V₀ rd₀ := by
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
@@ -789,8 +786,29 @@ theorem CodeCall.post {E : RuntimeEnv A} {spec : CodeSpec}
       have h1' : ext c + argRefs (l ++ rest) c = 1 := h1'
       rw [argRefs_append] at h1'; omega
     · omega
+  exact hL hlive' hown hWg
+
+/-- **A closure's code's return, as a call obeying the rules**: from an
+application's state on `l ++ rest` over the invariant, with the premise
+and the layout, the code's legality at the layout of its entry on `l`
+(`CodeSpecs.LegalLaid`'s premises, discharged here) gives, for the
+return `spec.Post` admits, an execution the spec admits to it whose run
+is legal (`CallPost`). -/
+theorem CodeCall.post {E : RuntimeEnv A} {spec : CodeSpec}
+    {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
+    (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
+    (hsub : ∀ q, spec.globals q → R q)
+    (hL : (∀ c, (CallState.entry l V₀ rd₀).Reads spec.globals c → V₀.heap.Live c) →
+      (∀ c o, V₀.heap c = some o → o.1.rc = 1 → argRefs l c ≤ 1) →
+      (CallState.entry l V₀ rd₀).ReadsLaid A spec.globals [] → spec.Legal E l V₀ rd₀)
+    (hpost : spec.Post l V₀ rd₀ (.ok (g, V₂, rd₂)))
+    (hG : ∀ g, R g → 0 < ext g) (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
+    (hR : CallReads R Q L (CallState.entry (l ++ rest) V₀ rd₀)) :
+    ∃ obs, spec.Exec l V₀ rd₀ obs (.ok (g, V₂, rd₂)) ∧
+      CallPost E spec.globals spec.policy l V₀ rd₀ obs (.ok (g, V₂, rd₂)) := by
   obtain ⟨obs, hx⟩ := hpost
-  exact ⟨obs, hx, (hL hlive' hown hWg obs _ hx).1⟩
+  exact ⟨obs, hx, (CodeCall.legal hW hsub hL hG hQ hC hR obs _ hx).1⟩
 
 /-- **A closure's code called over the global invariant**, from an
 application's state on `l ++ rest`: the code runs on `l`, its legality
