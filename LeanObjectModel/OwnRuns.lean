@@ -713,4 +713,196 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     exact ⟨_, (hrun₁.append (.own hown (.done _))).cast (fun q => by simp)
       (fun q => by simp)⟩
 
+/-! ## Over-application: the call and the return -/
+
+/-- `single f` is within the call's references when it holds `f`. -/
+theorem single_le_of_one_le {m : Nat → Nat} {f : Nat} (h : 1 ≤ m f) : ∀ q, single f q ≤ m q :=
+  fun q => by
+    by_cases e : q = f
+    · subst e; simpa using h
+    · simp [single_ne e]
+
+/-- **`lean_dec_ref` of an object the call holds, as one own step**
+(`Prim.decRef`, its deletion included), in the drop's domain over the
+global invariant, changing no single-threaded object of `Q`. -/
+theorem OwnStep.decRefRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hdom : DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd)
+    (hdec : DecRef f s.g.V s.g.rd (.ok (V', rd'))) (hf1 : 1 ≤ s.mine f)
+    (hst : ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V'.heap x = s.g.V.heap x) :
+    ∃ L', GRun (OwnStep A Q hf) env (single f) (fun _ => 0) s
+      ⟨⟨V', rd', fun q => s.g.held q - single f q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+        fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ := by
+  obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hdec
+  have hown : OwnStep A Q hf (single f) (fun _ => 0) s
+      ⟨⟨V', rd', fun q => s.g.held q + 0 - single f q, s.g.L ++ L₂, s.g.D, s.g.dels,
+        s.g.raw, s.g.resv⟩, fun q => s.mine q + 0 - single f q, s.mineTok, s.hfTok⟩ :=
+    OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
+      rfl, rfl, rfl⟩, hst, single_le_of_one_le hf1, rfl,
+      fun h0 => absurd (h0 f) (by simp), rfl, rfl⟩
+  exact ⟨_, (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
+
+/-- **An exclusive object the call holds retired, as one own step**
+(`AllocStep.retire`): its block becomes the call's raw token, the call's
+reference to it traded for its references. No ledger entry is from it
+(`Discipline.noSrc_of_mine`); every entry about it is a stale one
+(`StaleOnly`, a premise); it is not protected (`¬ Q f`). -/
+theorem OwnStep.retireRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {f : Nat} {o : Obj} (hd : Discipline Q hf s)
+    (hl : s.g.V.LaidOff A X s.g.rd) (ht : s.g.TokensOK) (ho : s.g.V.heap f = some o)
+    (hrc : o.1.rc = 1)
+    (hb : (f, o.extent) ∈ s.g.V.blocks) (hso : StaleOnly s.g.L f) (hf1 : 1 ≤ s.mine f)
+    (hQf : ¬ Q f) :
+    GRun (OwnStep A Q hf) env (single f) (fun q => o.2.refs.count q) s
+      ⟨⟨s.g.V.retire f o.extent, s.g.rd, fun q => s.g.held q + o.2.refs.count q - single f q,
+        s.g.L, s.g.D, s.g.dels, (f, o.extent) :: s.g.raw, s.g.resv⟩,
+        fun q => s.mine q + o.2.refs.count q - single f q,
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, o.extent) :: s.g.raw ++ s.g.resv,
+        s.hfTok⟩ := by
+  have hnp := (hl.retire ho hb).2
+  have hh := hd.held_ge f
+  refine .own (.alloc (.retire ho hrc (by omega) hb hso (hd.noSrc_of_mine hf1) rfl rfl rfl rfl rfl
+      rfl rfl rfl) (single_le_of_one_le hf1) rfl (fun b hb' _ => ?_) rfl rfl
+      (fun x o' h h' => ?_) (fun x o' hq h _ => ?_)) (.done _)
+  · have hne : b ≠ (f, o.extent) := fun e => by subst e; exact hnp (ht.2.1 _ hb')
+    exact ⟨by simp [Ne.symm hne], by simp [AllocView.retire, Ne.symm hne], fun _ _ _ => rfl⟩
+  · simp only [AllocView.retire, LeanHeap.erase] at h'
+    split at h'
+    · cases h'
+    · rw [h] at h'; cases h'
+  · have hxf : x ≠ f := fun e => hQf (e ▸ hq)
+    simp [AllocView.retire, LeanHeap.erase, hxf]
+
+/-- In the discipline, what an object the call holds refers to is
+reached by the call: no stale entry discounts its edges
+(`Discipline.noSrc_of_mine`). -/
+theorem Discipline.callAccessible_ref {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {f : Nat} (hf1 : 1 ≤ s.mine f) {o : Obj}
+    (ho : s.g.V.heap f = some o) {w : Nat} (hw : w ∈ o.2.refs) : CallAccessible hf s w := by
+  have hst0 : s.g.L.count (.stale f w) = 0 :=
+    List.count_eq_zero.mpr fun hm => hd.noSrc_of_mine hf1 _ hm rfl
+  refine .edge (.root (.inl (by omega))) ho ?_ trivial
+  rw [hst0]; exact List.count_pos_iff.mpr hw
+
+/-- **`OverCall` as the call's own steps**, from a state of the
+discipline in which the call holds the closure `f`: through
+`lean_apply_m`, its release (`ReleaseClosure.ownRun`); through
+`apply_oversat`, an exclusive `f` retired (`OwnStep.retireRun`, its
+block the call's new raw token), a shared one's fixed arguments
+incremented (`OwnStep.incEachRun`). The call consumes its reference to
+`f` but for a shared `f` through `apply_oversat` (dropped after the
+call, `OverReturn.ownRun`), and gains the fixed arguments' references. -/
+theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {n : Nat}
+    {V₀ : AllocView} {rd₀ : ByteReader}
+    (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hd : Discipline Q hf s) (hf1 : 1 ≤ s.mine f)
+    (hl : s.g.V.LaidOff A X s.g.rd) (ht : s.g.TokensOK)
+    (hQf : hdr.rc = 1 → ¬ Q f)
+    (hpre : rf = true → hdr.rc = 1 →
+      FreeObjectPreGlobal A s.g.V s.g.held s.mine s.g.L s.g.D f s.g.rd)
+    (hso : rf = false → hdr.rc = 1 → StaleOnly s.g.L f)
+    (hws : hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs, w ∉ s.g.D ∧
+      CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
+      (Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0))
+    (hdrop : rf = true → hdr.rc ≠ 1 →
+      DropLedgerOK s.g.L (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f ∧
+      ∀ V₂ rd₂, IncEach (ObjBody.closure fn ar fixed).refs s.g.V s.g.rd V₂ rd₂ →
+        DropCountWords A V₂.heap V₂ rd₂ f ∧ DropFrees A V₂.heap V₂ rd₂ f ∧
+        ∀ x ox, Q x → V₂.heap x = some ox → 0 < ox.1.rc → V₀.heap x = V₂.heap x) :
+    ∃ (c : Nat → Nat) (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
+      (c = if rf = true ∨ hdr.rc = 1 then single f else fun _ => 0) ∧
+      ((raw' = s.g.raw ∧ mt = s.mineTok) ∨
+        (rf = false ∧ hdr.rc = 1 ∧ raw' = (f, n) :: s.g.raw ∧
+          mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, n) :: s.g.raw ++ s.g.resv)) ∧
+      GRun (OwnStep A Q hf) env c (fun q => (ObjBody.closure fn ar fixed).refs.count q) s
+        ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - c q, L',
+          s.g.D, s.g.dels, raw', s.g.resv⟩,
+          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok⟩ := by
+  unfold OverCall at h
+  cases rf with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨o, ho', L', hrun⟩ := ReleaseClosure.ownRun (Q := Q) (hf := hf) (env := env) s h hd hf1
+      (fun o ho' h1 => by
+        rw [ho] at ho'; cases ho'
+        exact ⟨hpre rfl h1, hQf h1⟩)
+      (fun o ho' h1 => by
+        rw [ho] at ho'; cases ho'
+        exact ⟨hws h1, (hdrop rfl h1).1, (hdrop rfl h1).2⟩)
+    rw [ho] at ho'; cases ho'
+    exact ⟨single f, L', s.g.raw, s.mineTok, by simp, .inl ⟨rfl, rfl⟩, hrun⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : hdr.rc = 1
+    · rw [iteT h1] at h
+      obtain ⟨hb, rfl, rfl, rfl⟩ := h
+      exact ⟨single f, s.g.L, _, _, by simp [h1], .inr ⟨rfl, h1, rfl, rfl⟩,
+        OwnStep.retireRun s hd hl ht ho h1 hb (hso rfl h1) hf1 (hQf h1)⟩
+    · rw [iteF h1] at h
+      obtain ⟨K, -, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s h hd.inv
+        fun w hw => by
+          obtain ⟨hwD, hcw, hca, hQw⟩ := hws h1 w hw
+          exact ⟨hwD, hcw, hca, hd.callAccessible_ref hf1 ho hw, hQw⟩
+      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1], .inl ⟨rfl, rfl⟩, hrun⟩
+
+/-- **`OverReturn` as the call's own steps**: nothing through
+`lean_apply_m`; through `apply_oversat`, an exclusive `f`'s retired block
+freed (`AllocStep.free`, the call's token, `OverCall.ownRun`'s), a shared
+`f` dropped (`OwnStep.decRefRun`). -/
+theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {n : Nat} {rd₀ : ByteReader}
+    {V' : AllocView} {rd' : ByteReader}
+    (h : OverReturn rf f hdr n rd₀ s.g.V s.g.rd V' rd')
+    (hl : s.g.V.LaidOff A X s.g.rd) (ht : s.g.TokensOK)
+    (htok : rf = false → hdr.rc = 1 → s.mineTok (f, n))
+    (hsh : rf = false → hdr.rc ≠ 1 → 1 ≤ s.mine f ∧
+      DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd ∧
+      ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V'.heap x = s.g.V.heap x) :
+    ∃ (c : Nat → Nat) (L' : List InFlight) (raw' resv' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
+      (c = if rf = false ∧ hdr.rc ≠ 1 then single f else fun _ => 0) ∧
+      ((raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
+        (rf = false ∧ hdr.rc = 1 ∧ raw' = s.g.raw.erase (f, n) ∧ resv' = s.g.resv.erase (f, n) ∧
+          mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ raw' ++ resv')) ∧
+      GRun (OwnStep A Q hf) env c (fun _ => 0) s
+        ⟨⟨V', rd', fun q => s.g.held q - c q, L', s.g.D, s.g.dels, raw', resv'⟩,
+          fun q => s.mine q - c q, mt, s.hfTok⟩ := by
+  unfold OverReturn at h
+  cases rf with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun _ => 0, s.g.L, s.g.raw, s.g.resv, s.mineTok, by simp, .inl ⟨rfl, rfl, rfl⟩,
+      (GRun.done s).cast (fun _ => rfl) (fun _ => rfl)⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : hdr.rc = 1
+    · rw [iteT h1] at h
+      obtain ⟨hp, -, rfl, hw⟩ := h
+      have hm := htok rfl h1
+      have hrr := ht.2.2.2 _ hp
+      have hpend := hl.2.2.1
+      refine ⟨fun _ => 0, s.g.L, _, _, _, by simp [h1], .inr ⟨rfl, h1, rfl, rfl, rfl⟩,
+        .own (.alloc (.free (List.mem_append.mp hrr) hp rfl hw rfl rfl rfl rfl rfl rfl)
+          (fun _ => Nat.zero_le _) rfl (fun b hb hnm => ?_) rfl rfl
+          (fun x o h h' => by simp only at h'; rw [h] at h'; cases h') (fun _ _ _ _ _ => rfl))
+          (.done _)⟩
+      have hne : b ≠ (f, n) := fun e => hnm (e ▸ hm)
+      refine ⟨by simp [List.count_append, List.count_erase, Ne.symm hne], by
+        simp [List.count_erase, Ne.symm hne], fun x h1 h2 => hw x ?_⟩
+      have hbp := ht.2.1 b hb
+      rcases (hpend (f, n) hp).2.2.2 b hbp hne with e | e
+      · exact .inr (by simp only at e h1 ⊢; omega)
+      · exact .inl (by simp only at e h2 ⊢; omega)
+    · rw [iteF h1] at h
+      obtain ⟨hf1, hdom, hst⟩ := hsh rfl h1
+      obtain ⟨L', hrun⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := env) s hdom h hf1 hst
+      exact ⟨single f, L', s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨rfl, rfl, rfl⟩,
+        hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
+
 end LeanObjectModel
