@@ -309,6 +309,83 @@ theorem DelStep.laid {X : Nat → Prop} {c : Nat → Nat} {s s' : GState} (h : D
   | pop _ _ _ _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
   | finish _ hV' hrd => rw [hV', hrd]; exact hV.mono fun _ h => .inl h
 
+/-- What a holder of references the thread's others leave sees after
+an adoption it saw before, and it does not see the adopted object: no
+thread holds a reference to its address, no object refers to it
+(`Unreferenced`, the address absent before), and it is unshared at a
+count of 1. -/
+theorem AllocStep.sees_adopt {s s' : GState} {a : Nat} {o : Obj} (hinv : s.Inv)
+    (ha : s.V.heap a = none) (hrc : o.1.rc = 1) (hV : s'.V = s.V.publish a o) (hL : s'.L = s.L)
+    (hD : s'.D = s.D) {R : Nat → Nat} (hR : R a = 0) {y : Nat} (hy : s'.Sees R y) :
+    y ≠ a ∧ s.Sees R y := by
+  obtain ⟨-, -, href⟩ := hinv.1.unref (.inr ha)
+  have hset : ∀ z, z ≠ a → s'.V.heap z = s.V.heap z := fun z hz => by
+    rw [hV, AllocView.publish_heap]; simp [LeanHeap.set, hz]
+  induction hy with
+  | @root z hr =>
+    have hza : z ≠ a := by
+      rintro rfl
+      rcases hr with hr | ⟨⟨o', ho', hu⟩, -⟩
+      · omega
+      · rw [hV, AllocView.publish_heap] at ho'; simp [LeanHeap.set] at ho'
+        subst ho'; rw [hrc] at hu; exact absurd hu (by decide)
+    refine ⟨hza, .root ?_⟩
+    rcases hr with hr | ⟨⟨o', ho', hu⟩, hzD⟩
+    · exact .inl hr
+    · exact .inr ⟨⟨o', by rw [← hset z hza]; exact ho', hu⟩, by rw [← hD]; exact hzD⟩
+  | @edge y z oy _ hoy hlt hP ih =>
+    obtain ⟨hya, ihs⟩ := ih
+    have hy' : s.V.heap y = some oy := by rw [← hset y hya]; exact hoy
+    rw [hL] at hlt
+    refine ⟨?_, .edge ihs hy' hlt hP⟩
+    rintro rfl
+    rw [href y oy hy'] at hlt
+    exact Nat.lt_irrefl _ hlt
+
+/-- **An allocator step keeps the layout** off the deletion list and
+what the references the thread's others leave do not see: a block's
+bytes and their writes are pending (`AllocView.LaidOff.addPending`,
+`writePending`, `freePending`), and the adopted object, its bytes not
+asked, is seen by none of them (`AllocStep.sees_adopt`). -/
+theorem AllocStep.laidOff {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    (hinv : s.Inv) (R : Nat → Nat) (hR : ∀ q, R q + c q ≤ s.held q)
+    (hV : s.V.LaidOff A (fun a => a ∈ s.D ∨ ¬ s.Sees R a) s.rd) :
+    s'.V.LaidOff A (fun a => a ∈ s'.D ∨ ¬ s'.Sees R a) s'.rd := by
+  have same : s'.V.heap = s.V.heap → s'.L = s.L → s'.D = s.D →
+      ∀ a, (a ∈ s.D ∨ ¬ s.Sees R a) → a ∈ s'.D ∨ ¬ s'.Sees R a := fun hH hL hD a h => by
+    have hS : s'.Sees R = s.Sees R := by unfold GState.Sees; rw [hH, hL, hD]
+    rw [hS, hD]; exact h
+  cases h with
+  | alloc h0 hok hap hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.addPending h0 hok hap hw).mono (same (by rw [hV']) hL hD)
+  | reserve hok hap hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.addPending (by unfold miMallocExtent; decide) hok hap hw).mono
+      (same (by rw [hV']) hL hD)
+  | init _ hp hq hqm hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.writePending hp hq hqm hw).mono (same (by rw [hV']) hL hD)
+  | free _ hp hV' hw _ hL hD =>
+    rw [hV']
+    exact (hV.freePending hp hw).mono (same (by rw [hV']) hL hD)
+  | @adopt _ _ a o _ hp ha hwf hrc _ hV' hrd _ hL hD =>
+    have hRa : R a = 0 := by
+      have := hR a
+      have h0 := (hinv.1.unref (.inr ha)).1
+      omega
+    rw [hV', hrd]
+    refine ((hV.mono (Y := fun b => (b ∈ s.D ∨ ¬ s.Sees R b) ∨ b = a) fun _ h => .inl h).adopt
+      hp (Obj.extent_ge hwf) (.inr rfl)).mono fun b hb => ?_
+    rw [hD]
+    by_cases hs : s'.Sees R b
+    · obtain ⟨hba, hs0⟩ := AllocStep.sees_adopt hinv ha hrc hV' hL hD hRa hs
+      rcases hb with (hb | hb) | hb
+      · exact .inl hb
+      · exact absurd hs0 hb
+      · exact absurd hb hba
+    · exact .inr hs
+
 /-- **Every other thread's step keeps the layout**, whatever the
 exceptions (with the objects being deleted after it), but an assumed
 step: a primitive and a marking by their contracts, a slot write by its
@@ -316,7 +393,7 @@ byte premises, a deletion step as `DelStep.laid`. An assumed step keeps
 the layout off the deletion list and what references among the other
 threads' do not see, by its premise. -/
 theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q hf c p s s') :
+    (h : EnvStep A Q hf c p s s') (hinv : s.Inv) :
     (∀ X : Nat → Prop, s.V.LaidOff A X s.rd →
       s'.V.LaidOff A (fun a => X a ∨ a ∈ s'.D) s'.rd) ∨
       ∀ R : Nat → Nat, (∀ q, R q + c q ≤ s.held q) →
@@ -325,11 +402,12 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   cases h with
   | prim h => exact .inl fun _ hV => (h.1.laid hV).mono fun _ h => .inl h
   | mark hm _ _ _ _ => exact .inl fun _ hV => (hm.laid hV).mono fun _ h => .inl h
-  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl => exact .inr hl
   | @write _ _ _ _ x o b hx hsw _ _ _ hV' _ _ _ _ _ _ _ _ _ hw ho =>
     exact .inl fun _ hV => by
       rw [hV']; exact (hV.slotWrite hx (SlotWrite.extent hsw) hw ho).mono fun _ h => .inl h
   | del h => exact .inl fun _ hV => h.laid hV
+  | alloc h => exact .inr fun R hR hV => h.laidOff hinv R hR hV
 
 /-- **The call's own steps keep the run's layout**: a primitive keeps
 the layout off the exceptions restricted to the objects present before
@@ -359,7 +437,7 @@ theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
     s'.Laid A hf := by
   obtain ⟨M, -, hvb, hMo⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.2.2.2.1
-  rcases h.1.laidOff with hl | hl
+  rcases h.1.laidOff hd.inv with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
       ⟨⟨fun a o ho haM => hMo a (Classical.byContradiction haM) o ho, hV.1.2⟩, hV.2⟩
     refine (hl _ (hV.present.inter hM)).mono_on fun a ha' hX => ?_
@@ -389,6 +467,561 @@ theorem GRun.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
   | done => exact hV
   | own hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
   | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV)
+
+/-! ## The storage tokens
+
+Every step keeps the storage tokens well formed (`GState.TokensOK`): an
+allocator step makes and spends them, and every other step keeps them
+and the pending blocks they name; a primitive's frees are of objects,
+never of a pending block, in bytes that lay out the view (a pending
+block is apart from every object). -/
+
+/-- A drop changes no pending block. -/
+theorem DropBy.pending_eq {f : Int → Option Int} {a : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hd : DropBy f a V rd (.ok (V', rd'))) : V'.pending = V.pending := by
+  obtain ⟨oa, ha, hm⟩ := hd
+  split at hm
+  · split at hm
+    · obtain ⟨rfl, -⟩ := hm; rfl
+    · obtain ⟨o₀, h₀, rfl, -, -⟩ := hm; rfl
+  · obtain ⟨F, H', hD, rfl, -⟩ := hm; rfl
+
+/-- A copy's view: the source's drop after the copy's publication,
+which records no pending block. -/
+theorem AllocView.addObj_pending (V : AllocView) (p : Nat) (o : Obj) :
+    (V.addObj p o).pending = V.pending := rfl
+
+theorem copySarray_pending {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopySarray E a cap V rd (.ok (r, V', rd'))) :
+    V'.pending = V.pending := by
+  obtain ⟨_, _, _, _, _, _, _, _, hd⟩ := h
+  rw [hd.pending_eq]; rfl
+
+theorem copyString_pending {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopyString E a cap V rd (.ok (r, V', rd'))) :
+    V'.pending = V.pending := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, hd⟩ := h
+  rw [hd.pending_eq]; rfl
+
+theorem copyArray_pending {E : RuntimeEnv A} {a r : Nat} {expand : Bool} {V V' : AllocView}
+    {rd rd' : ByteReader} (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    V'.pending = V.pending := by
+  obtain ⟨_, _, _, _, _, _, _, _, hif⟩ := h
+  split at hif
+  · obtain ⟨rfl, -⟩ := hif; rfl
+  · obtain ⟨V₂, _, ⟨rfl, -⟩, hd⟩ := hif
+    rw [hd.pending_eq]; rfl
+
+/-- **A primitive changes no pending block**, in bytes that lay out the
+view (whatever the exceptions): its frees are of objects, and a pending
+block is apart from every object. -/
+theorem Prim.pending_eq {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : AllocView}
+    {rd' : ByteReader} {L' : List InFlight} (h : Prim A c p s V' rd' L')
+    (hV : s.V.LaidOff A X s.rd) : V'.pending = s.V.pending := by
+  cases h with
+  | incRefN _ _ _ _ _ _ h => obtain ⟨_, _, rfl, -⟩ := h; rfl
+  | decRefLive _ _ _ _ h => obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; rfl
+  | decRef _ h => exact h.pending_eq
+  | decRefCold _ _ h => exact h.pending_eq
+  | freeObject _ _ h => obtain ⟨_, _, _, _, rfl, -⟩ := h; rfl
+  | @miFree _ _ q _ op _ _ _ hq h =>
+    rcases h with ⟨n, hn, -, -⟩ | ⟨_, _, _, _, rfl, -⟩
+    · obtain ⟨h0, -, hH, -⟩ := hV.2.2.1 _ hn
+      have := hV.1.ok hq
+      rcases hH q op hq with h | h <;> simp at h <;> omega
+    · rfl
+  | copySarray _ _ h => exact copySarray_pending h
+  | copyString _ _ h => exact copyString_pending h
+  | copyArray _ _ _ h => exact copyArray_pending h
+  | sarrayEnsure _ _ h =>
+    obtain ⟨o, _, h⟩ := h
+    split at h
+    · cases h; rfl
+    · exact copySarray_pending h
+  | stringEnsure _ _ h =>
+    obtain ⟨o, _, h⟩ := h
+    split at h
+    · cases h; rfl
+    · exact copyString_pending h
+  | arrayEnsure _ _ _ h =>
+    obtain ⟨o, _, h⟩ := h
+    split at h
+    · cases h; rfl
+    · exact copyArray_pending h
+
+/-- A marking changes no pending block. -/
+theorem EnvMark.pending_eq {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') : V'.pending = s.V.pending := by
+  cases h with
+  | markMt _ _ _ _ _ hm => obtain ⟨_, _, rfl, -⟩ := hm.ok; rfl
+  | markPersistent _ _ _ _ hm => obtain ⟨_, _, rfl, -⟩ := hm.ok; rfl
+
+/-- A deletion step changes no pending block. -/
+theorem DelStep.pending_eq {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') :
+    s'.V.pending = s.V.pending := by
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ hV => rw [hV]
+  | scanLive _ _ _ _ _ _ _ _ hup => obtain ⟨_, _, hV, -⟩ := hup; rw [hV]
+  | scanFinal _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV]
+  | free _ _ _ _ _ _ hf => obtain ⟨_, _, _, _, hV, -⟩ := hf; rw [hV]; rfl
+  | pop _ _ _ _ hV => rw [hV]
+  | finish _ hV => rw [hV]
+
+/-- Keeping the tokens and every pending block keeps them well formed. -/
+theorem GState.TokensOK.keep {s s' : GState} (h : s.TokensOK) (hraw : s'.raw = s.raw)
+    (hresv : s'.resv = s.resv) (hp : s'.V.pending = s.V.pending) : s'.TokensOK := by
+  unfold GState.TokensOK; rw [hraw, hresv, hp]; exact h
+
+/-- An allocator step keeps the tokens well formed: a new block is apart
+from every pending one, and an adoption or a free spends the token of
+the pending block it takes. -/
+theorem AllocStep.tokens {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s')
+    (ht : s.TokensOK) : s'.TokensOK := by
+  obtain ⟨hnd, hmem, hext⟩ := ht
+  have fresh : ∀ {q n : Nat}, 0 < n → s.V.Apart q n → (q, n) ∉ s.raw ++ s.resv := fun h0 hap hm => by
+    rcases hap.2.1 _ (hmem _ hm) with h | h <;> simp at h <;> omega
+  -- spending the token `x` of a pending block
+  have spend : ∀ {x : Nat × Nat} {R S P : List (Nat × Nat)}, x ∈ s.raw ++ s.resv →
+      R.Sublist (s.raw.erase x) → S.Sublist (s.resv.erase x) → P = s.V.pending.erase x →
+      (∀ b ∈ R ++ S, b ≠ x) →
+      (R ++ S).Nodup ∧ (∀ b ∈ R ++ S, b ∈ P) ∧ ∀ b ∈ S, b.2 = miMallocExtent 0 := by
+    intro x R S P _ hR hS hP hne
+    have hsub : (R ++ S).Sublist (s.raw ++ s.resv) :=
+      (hR.trans (List.erase_sublist)).append (hS.trans (List.erase_sublist))
+    refine ⟨hsub.nodup hnd, fun b hb => ?_, fun b hb => hext b ((hS.trans List.erase_sublist).subset hb)⟩
+    rw [hP]; exact (List.mem_erase_of_ne (hne b hb)).mpr (hmem b (hsub.subset hb))
+  have hndr : s.raw.Nodup := (List.nodup_append.mp hnd).1
+  have hnds : s.resv.Nodup := (List.nodup_append.mp hnd).2.1
+  cases h with
+  | alloc h0 _ hap hV _ _ _ _ _ hraw hresv =>
+    unfold GState.TokensOK; rw [hraw, hresv, hV]
+    refine ⟨List.nodup_cons.mpr ⟨fresh h0 hap, hnd⟩, fun b hb => ?_, hext⟩
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (hmem b hb)
+  | reserve _ hap hV _ _ _ _ _ hraw hresv =>
+    unfold GState.TokensOK; rw [hraw, hresv, hV]
+    have h0 : 0 < miMallocExtent 0 := by unfold miMallocExtent; decide
+    have hf := fresh h0 hap
+    refine ⟨?_, fun b hb => ?_, fun b hb => ?_⟩
+    · refine List.nodup_append.mpr ⟨hndr, List.nodup_cons.mpr ⟨fun hm => hf
+        (List.mem_append_right _ hm), hnds⟩, fun a ha b hb => ?_⟩
+      rcases List.mem_cons.mp hb with rfl | hb
+      · exact fun e => hf (e ▸ List.mem_append_left _ ha)
+      · exact (List.nodup_append.mp hnd).2.2 a ha b hb
+    · rcases List.mem_append.mp hb with hb | hb
+      · exact List.mem_cons_of_mem _ (hmem b (List.mem_append_left _ hb))
+      · rcases List.mem_cons.mp hb with rfl | hb
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (hmem b (List.mem_append_right _ hb))
+    · rcases List.mem_cons.mp hb with rfl | hb
+      · rfl
+      · exact hext b hb
+  | init _ _ _ _ hV _ _ _ _ _ hraw hresv =>
+    unfold GState.TokensOK; rw [hraw, hresv, hV]; exact ⟨hnd, hmem, hext⟩
+  | @adopt _ _ a o hr _ _ _ _ _ hV _ _ _ _ _ hraw hresv =>
+    unfold GState.TokensOK; rw [hraw, hresv, hV]
+    have hxs : (a, o.extent) ∉ s.resv := fun hm =>
+      (List.nodup_append.mp hnd).2.2 _ hr _ hm rfl
+    refine spend (x := (a, o.extent)) (List.mem_append_left _ hr) (List.Sublist.refl _)
+      (by rw [List.erase_of_not_mem hxs]; exact List.Sublist.refl _) rfl fun b hb e => ?_
+    subst e
+    rcases List.mem_append.mp hb with hb | hb
+    · exact (List.Nodup.not_mem_erase hndr) hb
+    · exact hxs hb
+  | @free _ _ q n hr _ hV _ _ _ _ _ hraw hresv =>
+    unfold GState.TokensOK; rw [hraw, hresv, hV]
+    refine spend (x := (q, n)) (by rcases hr with hr | hr <;> simp [hr]) (List.Sublist.refl _)
+      (List.Sublist.refl _) rfl fun b hb e => ?_
+    subst e
+    rcases List.mem_append.mp hb with hb | hb
+    · exact (List.Nodup.not_mem_erase hndr) hb
+    · exact (List.Nodup.not_mem_erase hnds) hb
+
+/-- **Every other thread's step keeps the storage tokens well formed**,
+in bytes that lay out the view. -/
+theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) (ht : s.TokensOK) :
+    s'.TokensOK := by
+  cases h with
+  | prim h => exact ht.keep h.store.1 h.store.2 (h.1.pending_eq hV)
+  | mark hm _ _ _ _ _ hraw hresv => exact ht.keep hraw hresv hm.pending_eq
+  | assumed _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ hraw hresv => exact ht.keep hraw hresv hp
+  | write _ _ _ _ _ hV' _ _ _ _ _ _ _ _ _ _ _ hraw hresv =>
+    exact ht.keep hraw hresv (by rw [hV'])
+  | del h hraw hresv => exact ht.keep hraw hresv h.pending_eq
+  | alloc h => exact h.tokens ht
+
+/-- The call's own step keeps the storage tokens well formed. -/
+theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK :=
+  ht.keep h.1.store.1 h.1.store.2 (h.1.1.pending_eq hV)
+
+/-- **Along a run, the storage tokens stay well formed**: from a state
+of the discipline laid out, with well-formed tokens. So a reservation's
+token is never a raw block's, a reservation is always of `mi_malloc(0)`'s
+size, and a token always names a pending block: none outlives its block
+to name one allocated later. -/
+theorem GRun.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
+  induction h with
+  | done => exact ht
+  | own hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.tokens hV ht)
+  | env hs _ ih => exact ih (hs.discipline hd).2.1 (hs.laid hd hV) (hs.1.tokens hV ht)
+
+/-! ## The bytes of pending blocks
+
+No step writes a byte of a pending block but an allocator step, and that
+only of the block its token names (`init`, `free`) or of a new block
+(`alloc`, `reserve`): in bytes that lay out the view, a pending block is
+apart from every object and allocation record, every modelled step but
+an allocator one writes only objects, the blocks it frees and fresh
+blocks, and an assumed step may write elsewhere but keeps every pending
+block's bytes by its premise. Along a run from a state of the
+discipline whose bytes lay out the view,
+so, the bytes of a block pending with no token, the call's or its
+caller's, are kept (`GRun.pendingBytes`). -/
+
+/-- Writes apart from every pending block keep their bytes. -/
+theorem WritesOnly.pendKept {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
+    (hw : WritesOnly rd rd' p n) (hap : ∀ q ∈ V.pending, p + n ≤ q.1 ∨ q.1 + q.2 ≤ p) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x :=
+  fun q hq x h1 h2 => hw x (by rcases hap q hq with h | h <;> omega)
+
+/-- In bytes that lay out the view, writes within an object keep the
+bytes of every pending block. -/
+theorem AllocView.LaidOff.pendKept_obj {V : AllocView} {X : Nat → Prop} {rd rd' : ByteReader}
+    {a m : Nat} {o : Obj} (hV : V.LaidOff A X rd) (ha : V.heap a = some o) (hm : m ≤ o.extent)
+    (hw : WritesOnly rd rd' a m) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x :=
+  hw.pendKept fun q hq => by
+    rcases (hV.2.2.1 q hq).2.2.1 a o ha with h | h
+    · exact .inr h
+    · exact .inl (by omega)
+
+/-- In bytes that lay out the view, writes within an allocation record
+keep the bytes of every pending block. -/
+theorem AllocView.LaidOff.pendKept_block {V : AllocView} {X : Nat → Prop} {rd rd' : ByteReader}
+    {p n : Nat} (hV : V.LaidOff A X rd) (hb : (p, n) ∈ V.blocks) (hw : WritesOnly rd rd' p n) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x :=
+  hw.pendKept fun q hq => (hV.2.2.2.2.1 _ hb).2.2.1 q hq
+
+/-- Writes within a block apart from everything keep the bytes of every
+pending block. -/
+theorem AllocView.Apart.pendKept {V : AllocView} {rd rd' : ByteReader} {p n : Nat}
+    (hap : V.Apart p n) (hw : WritesOnly rd rd' p n) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x :=
+  hw.pendKept hap.2.1
+
+/-- In bytes that lay out the view, a write of the count words of
+objects only keeps the bytes of every pending block. -/
+theorem AllocView.LaidOff.pendKept_counts {V : AllocView} {X : Nat → Prop}
+    {rd rd' : ByteReader} {W : Nat → Prop} (hV : V.LaidOff A X rd)
+    (hW : ∀ c, W c → ∃ o, V.heap c = some o)
+    (hw : ∀ x, (∀ c, W c → x < c ∨ c + 4 ≤ x) → rd' x = rd x) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  intro q hq x h1 h2
+  refine hw x fun c hc => ?_
+  obtain ⟨o, ho⟩ := hW c hc
+  have := (hV.1.ok ho).2
+  rcases (hV.2.2.1 q hq).2.2.1 c o ho with h | h <;> omega
+
+theorem pendKept_trans {V : AllocView} {rd rd₁ rd' : ByteReader}
+    (h₁ : ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd₁ x = rd x)
+    (h₂ : ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd₁ x) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x :=
+  fun q hq x h1 h2 => (h₂ q hq x h1 h2).trans (h₁ q hq x h1 h2)
+
+/-- A count update of an object keeps the bytes of every pending block. -/
+theorem RcUpdate.pendKept {V V' : AllocView} {X : Nat → Prop} {rd rd' : ByteReader}
+    {f : Int → Int} {a : Nat} (hV : V.LaidOff A X rd) (h : RcUpdate f a V rd V' rd') :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  obtain ⟨o, ho, -, hw, -⟩ := h
+  exact hV.pendKept_obj ho (by have := (hV.1.ok ho).2; omega) hw
+
+/-- A drop keeps the bytes of every pending block: it writes counts and
+frees objects with their allocation records. -/
+theorem DropBy.pendKept {f : Int → Option Int} {a : Nat} {V V' : AllocView} {X : Nat → Prop}
+    {rd rd' : ByteReader} (hV : V.LaidOff A X rd) (hd : DropBy f a V rd (.ok (V', rd'))) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  obtain ⟨oa, ha, hm⟩ := hd
+  split at hm
+  · split at hm
+    · obtain ⟨-, rfl⟩ := hm; exact fun _ _ _ _ _ => rfl
+    · exact hm.pendKept hV
+  · obtain ⟨F, H', hD, -, hB⟩ := hm
+    intro q hq x h1 h2
+    have hobj := (hV.2.2.1 q hq).2.2.1
+    refine hB.1 x (fun c _ o ho => ?_) (fun c _ n hcn => ?_) (fun c o _ ho _ _ => ?_)
+    · rcases hobj c o ho with h | h <;> omega
+    · rcases (hV.2.2.2.2.1 _ hcn).2.2.1 q hq with h | h <;> simp at h <;> omega
+    · have := (hV.1.ok ho).2
+      rcases hobj c o ho with h | h <;> omega
+
+/-- In bytes that lay out the view, writes of some objects' count words
+keep the bytes of every pending block. -/
+theorem AllocView.LaidOff.pendKept_rcs {V : AllocView} {X : Nat → Prop}
+    {rd rd' : ByteReader} {P : Nat → Obj → Prop} (hV : V.LaidOff A X rd)
+    (hw : ∀ x, (∀ c o, V.heap c = some o → P c o → x < c ∨ c + 4 ≤ x) → rd' x = rd x) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  intro q hq x h1 h2
+  refine hw x fun c o ho _ => ?_
+  have := (hV.1.ok ho).2
+  rcases (hV.2.2.1 q hq).2.2.1 c o ho with h | h <;> omega
+
+theorem copySarray_pendKept {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {X : Nat → Prop} {rd rd' : ByteReader} (hV : V.LaidOff A X rd)
+    (h : CopySarray E a cap V rd (.ok (r, V', rd'))) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  obtain ⟨_, _, _, _, hf, rd₁, hw, ho, hd⟩ := h
+  have hk := DropBy.pendKept (hV.addObj hf hw ho).1 hd
+  exact pendKept_trans (hf.2.2.2.pendKept hw) hk
+
+theorem copyString_pendKept {E : RuntimeEnv A} {a cap r : Nat} {V V' : AllocView}
+    {X : Nat → Prop} {rd rd' : ByteReader} (hV : V.LaidOff A X rd)
+    (h : CopyString E a cap V rd (.ok (r, V', rd'))) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  obtain ⟨_, _, _, _, _, hf, rd₁, hw, ho, hd⟩ := h
+  have hk := DropBy.pendKept (hV.addObj hf hw ho).1 hd
+  exact pendKept_trans (hf.2.2.2.pendKept hw) hk
+
+theorem copyArray_pendKept {E : RuntimeEnv A} {a r : Nat} {expand : Bool} {V V' : AllocView}
+    {X : Nat → Prop} {rd rd' : ByteReader} (hV : V.LaidOff A X rd)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) :
+    ∀ q ∈ V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = rd x := by
+  obtain ⟨hh, cap, elems, ha, hf, rd₁, hw, ho, hif⟩ := h
+  obtain ⟨hV₁, hr⟩ := hV.addObj hf hw ho
+  refine pendKept_trans (hf.2.2.2.pendKept hw) ?_
+  split at hif
+  · obtain ⟨-, hw'⟩ := hif
+    have hne : a ≠ r := fun e => by rw [e, hr] at ha; cases ha
+    have ha' : (V.addObj r (copyArrayObj hh (expandCap cap expand) elems)).heap a =
+        some (hh, .array cap elems) := by
+      simp [AllocView.addObj, LeanHeap.set, hne, ha]
+    exact hV₁.pendKept_obj ha' (Nat.le_refl _) hw'
+  · obtain ⟨V₂, rd₂, hinc, hd⟩ := hif
+    have hV₂ := hV₁.incEach hinc
+    obtain ⟨rfl, hwi, -⟩ := hinc
+    have hk := DropBy.pendKept hV₂ hd
+    exact pendKept_trans (hV₁.pendKept_rcs hwi) hk
+
+/-- **A primitive keeps the bytes of every pending block**, in bytes
+that lay out the view: it writes objects' count words, the objects it
+frees (their allocation records) and the fresh blocks of its copies. -/
+theorem Prim.pendKept {X : Nat → Prop} {c p : Nat → Nat} {s : GState} {V' : AllocView}
+    {rd' : ByteReader} {L' : List InFlight} (h : Prim A c p s V' rd' L')
+    (hV : s.V.LaidOff A X s.rd) :
+    ∀ q ∈ s.V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = s.rd x := by
+  cases h with
+  | incRefN _ _ _ _ _ _ h => unfold IncRefN at h; exact RcUpdate.pendKept hV h
+  | decRefLive _ _ _ _ h => obtain ⟨_, _, _, _, h⟩ := h; exact RcUpdate.pendKept hV h
+  | decRef _ h => exact DropBy.pendKept hV h
+  | decRefCold _ _ h => exact DropBy.pendKept hV h
+  | freeObject _ _ h =>
+    obtain ⟨_, _, _, hb, -, hw⟩ := h; exact hV.pendKept_block hb hw
+  | @miFree _ _ q _ op _ _ _ hq h =>
+    rcases h with ⟨n, hn, -, -⟩ | ⟨_, _, _, hb, -, hw⟩
+    · obtain ⟨h0, -, hH, -⟩ := hV.2.2.1 _ hn
+      have := hV.1.ok hq
+      rcases hH q op hq with h | h <;> simp at h <;> omega
+    · exact hV.pendKept_block hb hw
+  | copySarray _ _ h => exact copySarray_pendKept hV h
+  | copyString _ _ h => exact copyString_pendKept hV h
+  | copyArray _ _ _ h => exact copyArray_pendKept hV h
+  | sarrayEnsure _ _ h =>
+    obtain ⟨o, _, h⟩ := h
+    split at h
+    · cases h; exact fun _ _ _ _ _ => rfl
+    · exact copySarray_pendKept hV h
+  | stringEnsure _ _ h =>
+    obtain ⟨o, _, h⟩ := h
+    split at h
+    · cases h; exact fun _ _ _ _ _ => rfl
+    · exact copyString_pendKept hV h
+  | arrayEnsure _ _ _ h =>
+    obtain ⟨o, _, h⟩ := h
+    split at h
+    · cases h; exact fun _ _ _ _ _ => rfl
+    · exact copyArray_pendKept hV h
+
+/-- A marking keeps the bytes of every pending block: it writes marked
+objects' count words. -/
+theorem EnvMark.pendKept {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} {X : Nat → Prop} (h : EnvMark A M s V' rd' L')
+    (hV : s.V.LaidOff A X s.rd) :
+    ∀ q ∈ s.V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → rd' x = s.rd x := by
+  cases h with
+  | markMt _ _ _ _ _ hm =>
+    obtain ⟨M', hM', -, hw, -⟩ := hm.ok
+    exact hV.pendKept_counts (W := (· ∈ M')) (fun c hc => (hM'.live hc).imp fun _ h => h.1)
+      fun x hx => hw x hx
+  | markPersistent _ _ _ _ hm =>
+    obtain ⟨M', hM', -, hw, -⟩ := hm.ok
+    exact hV.pendKept_counts (W := (· ∈ M')) (fun c hc => (hM'.live hc).imp fun _ h => h.1)
+      fun x hx => hw x hx
+
+/-- A deletion step keeps the bytes of every pending block: it writes
+objects' count words and links, and frees objects with their allocation
+records. -/
+theorem DelStep.pendKept {c : Nat → Nat} {s s' : GState} {X : Nat → Prop}
+    (h : DelStep A c s s') (hV : s.V.LaidOff A X s.rd) :
+    ∀ q ∈ s.V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → s'.rd x = s.rd x := by
+  cases h with
+  | start ha _ _ _ _ _ _ _ _ _ hw =>
+    exact hV.pendKept_obj ha (by have := (hV.1.ok ha).2; omega) hw
+  | scanLive _ _ _ _ _ _ _ _ hup => exact RcUpdate.pendKept hV hup
+  | scanFinal _ _ _ _ _ hw₀ _ _ _ _ _ _ _ _ _ hw =>
+    exact hV.pendKept_obj hw₀ (by have := (hV.1.ok hw₀).2; omega) hw
+  | free _ _ _ _ _ _ hf => obtain ⟨_, _, _, hb, -, hw⟩ := hf; exact hV.pendKept_block hb hw
+  | pop _ _ _ _ _ hrd => rw [hrd]; exact fun _ _ _ _ _ => rfl
+  | finish _ _ hrd => rw [hrd]; exact fun _ _ _ _ _ => rfl
+
+/-- A block apart from nothing: the empty one at address 0. -/
+theorem AllocView.apart_zero (V : AllocView) : V.Apart 0 0 :=
+  ⟨fun _ _ _ => .inl (Nat.zero_le _), fun _ _ => .inl (Nat.zero_le _),
+    fun _ _ => .inl (Nat.zero_le _)⟩
+
+/-- **What an allocator step writes**: one block, a token's pending
+block or one apart from everything (a new one, or the empty one). -/
+theorem AllocStep.writes {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    ∃ q m, (((q, m) ∈ s.raw ++ s.resv ∧ (q, m) ∈ s.V.pending) ∨ s.V.Apart q m) ∧
+      WritesOnly s.rd s'.rd q m := by
+  cases h with
+  | @alloc _ _ q m _ _ hap _ hw => exact ⟨q, m, .inr hap, hw⟩
+  | @reserve _ _ q _ hap _ hw => exact ⟨q, _, .inr hap, hw⟩
+  | @init _ _ q n q' m hr hp h1 h2 _ hw =>
+    exact ⟨q, n, .inl ⟨List.mem_append_left _ hr, hp⟩, fun x hx => hw x (by omega)⟩
+  | adopt _ _ _ _ _ _ _ hrd => exact ⟨0, 0, .inr s.V.apart_zero, fun x _ => by rw [hrd]⟩
+  | @free _ _ q n hr hp _ hw =>
+    exact ⟨q, n, .inl ⟨by rcases hr with hr | hr <;> simp [hr], hp⟩, hw⟩
+
+/-- **Every other thread's step writes at most one pending block, a
+token's**: in bytes that lay out the view, there is a block, a token's
+pending block or one apart from everything, such that every other
+pending block keeps its bytes. All but an allocator step keep every
+pending block's bytes. -/
+theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) :
+    ∃ q m, (((q, m) ∈ s.raw ++ s.resv ∧ (q, m) ∈ s.V.pending) ∨ s.V.Apart q m) ∧
+      ∀ b ∈ s.V.pending, b ≠ (q, m) → ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x := by
+  have none : (∀ b ∈ s.V.pending, ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x) →
+      ∃ q m, (((q, m) ∈ s.raw ++ s.resv ∧ (q, m) ∈ s.V.pending) ∨ s.V.Apart q m) ∧
+        ∀ b ∈ s.V.pending, b ≠ (q, m) → ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x :=
+    fun hall => ⟨0, 0, .inr s.V.apart_zero, fun b hb _ => hall b hb⟩
+  cases h with
+  | prim h => exact none (h.1.pendKept hV)
+  | mark hm => exact none (hm.pendKept hV)
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpb => exact none hpb
+  | write hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hx (Nat.le_refl _) hw)
+  | del h => exact none (h.pendKept hV)
+  | alloc h =>
+    obtain ⟨q, m, hqm, hw⟩ := h.writes
+    refine ⟨q, m, hqm, fun b hb hne x h1 h2 => hw x ?_⟩
+    rcases hqm with ⟨-, hqp⟩ | hap
+    · rcases (hV.2.2.1 b hb).2.2.2 _ hqp (Ne.symm hne) with e | e <;> simp at e <;> omega
+    · rcases hap.2.1 b hb with e | e <;> omega
+
+/-- The call's own step keeps the bytes of every pending block. -/
+theorem OwnStep.pendKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q hf c p s s') (hV : s.Laid A hf) :
+    ∀ q ∈ s.g.V.pending, ∀ x, q.1 ≤ x → x < q.1 + q.2 → s'.g.rd x = s.g.rd x :=
+  h.1.1.pendKept hV
+
+/-- A step keeps a pending block with no token pending, with no token. -/
+theorem EnvStep.untokened {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) {b : Nat × Nat}
+    (hb : b ∈ s.V.pending) (hnt : b ∉ s.raw ++ s.resv) :
+    b ∈ s'.V.pending ∧ b ∉ s'.raw ++ s'.resv := by
+  have keep : s'.raw = s.raw → s'.resv = s.resv → s'.V.pending = s.V.pending →
+      b ∈ s'.V.pending ∧ b ∉ s'.raw ++ s'.resv := fun h1 h2 h3 => by
+    rw [h1, h2, h3]; exact ⟨hb, hnt⟩
+  have h0 := (hV.2.2.1 b hb).1
+  cases h with
+  | prim h => exact keep h.store.1 h.store.2 (h.1.pending_eq hV)
+  | mark hm _ _ _ _ _ hraw hresv => exact keep hraw hresv hm.pending_eq
+  | assumed _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ hraw hresv => exact keep hraw hresv hp
+  | write _ _ _ _ _ hV' _ _ _ _ _ _ _ _ _ _ _ hraw hresv => exact keep hraw hresv (by rw [hV'])
+  | del h hraw hresv => exact keep hraw hresv h.pending_eq
+  | alloc h =>
+    cases h with
+    | @alloc _ _ q n hn _ hap hV' _ _ _ _ _ hraw hresv =>
+      rw [hV', hraw, hresv]
+      have hne : b ≠ (q, n) := fun e => by
+        subst e; rcases hap.2.1 _ hb with e | e <;> simp at e <;> omega
+      refine ⟨List.mem_cons_of_mem _ hb, fun hm => ?_⟩
+      rcases List.mem_append.mp hm with hm | hm
+      · rcases List.mem_cons.mp hm with e | hm
+        · exact hne e
+        · exact hnt (List.mem_append_left _ hm)
+      · exact hnt (List.mem_append_right _ hm)
+    | @reserve _ _ q _ hap hV' _ _ _ _ _ hraw hresv =>
+      rw [hV', hraw, hresv]
+      have h8 : 0 < miMallocExtent 0 := by unfold miMallocExtent; decide
+      have hne : b ≠ (q, miMallocExtent 0) := fun e => by
+        subst e; rcases hap.2.1 _ hb with e | e <;> simp at e <;> omega
+      refine ⟨List.mem_cons_of_mem _ hb, fun hm => ?_⟩
+      rcases List.mem_append.mp hm with hm | hm
+      · exact hnt (List.mem_append_left _ hm)
+      · rcases List.mem_cons.mp hm with e | hm
+        · exact hne e
+        · exact hnt (List.mem_append_right _ hm)
+    | init _ _ _ _ hV' _ _ _ _ _ hraw hresv =>
+      rw [hV', hraw, hresv]; exact ⟨hb, hnt⟩
+    | @adopt _ _ a o hr _ _ _ _ _ hV' _ _ _ _ _ hraw hresv =>
+      rw [hV', hraw, hresv]
+      have hne : b ≠ (a, o.extent) := fun e => hnt (e ▸ List.mem_append_left _ hr)
+      refine ⟨(List.mem_erase_of_ne hne).mpr hb, fun hm => hnt ?_⟩
+      rcases List.mem_append.mp hm with hm | hm
+      · exact List.mem_append_left _ (List.mem_of_mem_erase hm)
+      · exact List.mem_append_right _ hm
+    | @free _ _ q n hr _ hV' _ _ _ _ _ hraw hresv =>
+      rw [hV', hraw, hresv]
+      have hne : b ≠ (q, n) := fun e => by
+        subst e; rcases hr with hr | hr
+        · exact hnt (List.mem_append_left _ hr)
+        · exact hnt (List.mem_append_right _ hr)
+      refine ⟨(List.mem_erase_of_ne hne).mpr hb, fun hm => hnt ?_⟩
+      rcases List.mem_append.mp hm with hm | hm
+      · exact List.mem_append_left _ (List.mem_of_mem_erase hm)
+      · exact List.mem_append_right _ (List.mem_of_mem_erase hm)
+
+/-- Another thread's step keeps the bytes of a pending block with no
+token. -/
+theorem EnvStep.pendKept_untokened {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hV : s.V.LaidOff A X s.rd) {b : Nat × Nat}
+    (hb : b ∈ s.V.pending) (hnt : b ∉ s.raw ++ s.resv) :
+    ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.rd x = s.rd x := by
+  obtain ⟨q, m, hqm, hk⟩ := h.pendWrites hV
+  refine hk b hb fun e => ?_
+  subst e
+  rcases hqm with ⟨ht, -⟩ | hap
+  · exact hnt ht
+  · have := (hV.2.2.1 _ hb).1
+    rcases hap.2.1 _ hb with e | e <;> simp at e <;> omega
+
+/-- **Along a run, a block pending with no token keeps its bytes**: the
+call's or its caller's, from a state of the discipline laid out, every
+step of the run, the call's and every other thread's, leaves it pending,
+with no token, and its bytes as they were. -/
+theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (hV : s.Laid A hf) {b : Nat × Nat} (hb : b ∈ s.g.V.pending)
+    (hnt : b ∉ s.g.raw ++ s.g.resv) :
+    b ∈ s'.g.V.pending ∧ b ∉ s'.g.raw ++ s'.g.resv ∧
+      ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x := by
+  induction h with
+  | done => exact ⟨hb, hnt, fun _ _ _ => rfl⟩
+  | own hs _ ih =>
+    have hp := hs.1.1.pending_eq hV
+    obtain ⟨h1, h2, h3⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) (by rw [hp]; exact hb)
+      (by rw [hs.1.store.1, hs.1.store.2]; exact hnt)
+    exact ⟨h1, h2, fun x hx1 hx2 => (h3 x hx1 hx2).trans (hs.pendKept hV b hb x hx1 hx2)⟩
+  | env hs _ ih =>
+    obtain ⟨hb', hnt'⟩ := hs.1.untokened hV hb hnt
+    obtain ⟨h1, h2, h3⟩ := ih (hs.discipline hd).2.1 (hs.laid hd hV) hb' hnt'
+    exact ⟨h1, h2, fun x hx1 hx2 =>
+      (h3 x hx1 hx2).trans (hs.1.pendKept_untokened hV hb hnt x hx1 hx2)⟩
 
 /-! ## Closure of a footprint -/
 

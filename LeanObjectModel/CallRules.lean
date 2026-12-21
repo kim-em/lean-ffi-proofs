@@ -165,29 +165,6 @@ address merely holding an object grants nothing. -/
 def CallState.Reads (G : Nat → Prop) (s : CallState) : Nat → Prop :=
   Reachable s.view.heap fun q => 0 < s.held q ∨ G q
 
-/-- The header and slots the runtime's allocator and initializer leave in
-a fresh object of this kind. `lean_alloc_object` (arrays, scalar arrays,
-strings, closures) sets `m_cs_sz` to 0, and `m_other` to 0 but for a
-scalar array, whose `m_other` is its element size; a copy
-(`lean_copy_expand_array`, `lean_copy_sarray`, `lean_copy_string`)
-carries its source's linearity mark over before it fills the payload, so
-an array, scalar array or string may be published marked;
-`lean_alloc_small_object` (opaque objects) sets `m_cs_sz` to the
-struct's size and `m_other` to 0, a fresh thunk has exactly one of
-its slots set (`lean_mk_thunk`, `lean_thunk_pure`), and a fresh ref its
-value (`lean_st_mk_ref`); a constructor's
-`m_cs_sz` and `m_other` are its extent and object-field count, which
-`Obj.WF` already fixes. -/
-def AllocHeader (o : Obj) : Prop :=
-  match o.2 with
-  | .ctor .. => True
-  | .sealed .thunk size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ (fs.filter (· != 0)).length = 1
-  | .sealed .ref size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ ∀ w ∈ fs, w ≠ 0
-  | .sealed _ size _ => o.1.csSz = size ∧ o.1.other = 0
-  | .sarray .. => o.1.csSz = objectCsSz
-  | .closure .. => o.1.csSz = objectCsSz ∧ o.1.other = 0
-  | _ => o.1.csSz = objectCsSz ∧ (o.1.other = 0 ∨ o.1.other = Layout.linearMarkMask)
-
 /-- `m_other` after an in-place update of an array, a scalar array or a
 string: unchanged, or the linearity mark set (`lean_array_mark_linear`
 and its scalar-array and string forms). -/
@@ -219,14 +196,6 @@ have no padding here. -/
 def ZeroPadded (rd : ByteReader) (p : Nat) (o : Obj) : Prop :=
   ∀ objs sc, o.2 = .ctor objs sc →
     ∀ x, p + Layout.ctorObjsOff + 8 * objs.length + sc.length ≤ x → x < p + o.extent → rd x = some 0
-
-/-- The largest request mimalloc grants, `PTRDIFF_MAX`, in the
-unpadded build the model is scoped to. A build with mimalloc's padding
-(`MI_PADDING`, as debug and checked builds enable it) rejects requests
-above `PTRDIFF_MAX - MI_PADDING_SIZE` whatever its storage
-(`_mi_malloc_generic`): there those requests are size rejections, not
-resource failures, and the model's cutoff is too high by the padding. -/
-def mallocMax : Nat := 2 ^ 63 - 1
 
 /-- The largest request a resource failure may be of, in the address
 profile `A`: the largest range free storage can hold, from the first
