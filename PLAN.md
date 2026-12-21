@@ -345,7 +345,7 @@ This is the package that was `core`.
     (from `lean_is_exclusive(p) == 1`), with soundness against
     `RCBalanced` and `FrameOK`. The value-level assertion `p ⇝ v : α`
     and its read lemmas live here (`LeanObjectModel/PointsTo.lean`,
-    `p ⇝[view] v`, over a byte reader). They depend on nothing in
+    `p ⇝[A; view] v`, over a byte reader). They depend on nothing in
     `c_exec`, so `asm_extern` uses them too, and kim-em/lean-c-ffi-proofs
     states its value facts with them over its memory's reader;
   - `exclusive_frame`: writing an object preserves every representation
@@ -563,7 +563,7 @@ Phases are those of the four-repository plan, shared with
    - Per-type lemmas from `deriving LeanRepr` (decision 21 a), so that C
      or asm code that reads, builds or updates a user structure's or
      inductive's fields relates to the Lean value in one step:
-     - for each constructor stored as an object, from `p ⇝[view] C a…`
+     - for each constructor stored as an object, from `p ⇝[A; view] C a…`
        (or `p ⇝ s` for a structure): the word of object field k
        represents `aₖ`, each scalar reads as its ABI value, and the tag
        byte is the constructor index;

@@ -25,8 +25,9 @@ without the alias is one (`rd0_within`).
 Then: a reservation or an allocation whose range crosses a profile's
 `top` is not granted (`miMalloc_zero_not_high`, `fresh_not_crossing`);
 and an object at a valid high address of a wide profile is accepted
-(`high_encodes`) but not `Packable`, so a call whose entry reaches it is
-outside the domain (`high_not_dropStorage`).
+(`high_encodes`), allocator-backed (`high_allocBacked`), but not
+`Packable`, so a call whose entry reaches it is outside the domain
+(`high_not_dropStorage`).
 -/
 
 open LeanObjectModel
@@ -125,7 +126,7 @@ theorem fresh_not_crossing (E : RuntimeEnv .x86_64_4level) (V : AllocView) :
 
 /-- An object at `2 ^ 50`, valid in `aarch64_va52`. -/
 def hi : Nat := 2 ^ 50
-def Vh : AllocView := AllocView.ofHeap (.ofList [(hi, o)])
+def Vh : AllocView := ⟨.ofList [(hi, o)], [], [(hi, o.extent)]⟩
 
 /-- The object at a high address is accepted by the wide profile. -/
 theorem high_encodes : EncodesList .aarch64_va52 [(hi, o)] (readerOf [(hi, o)]) := by decide
@@ -134,12 +135,17 @@ theorem high_encodes : EncodesList .aarch64_va52 [(hi, o)] (readerOf [(hi, o)]) 
 bits, whatever the profile. -/
 theorem high_not_packable : ¬ Packable hi := by unfold Packable hi; decide
 
+/-- It is allocator-backed in `Vh`, so of `DropStorage`'s conditions only
+packability fails. -/
+theorem high_allocBacked : AllocBacked Vh hi o := by
+  simp [AllocBacked, Vh, o, boxObj]
+
 /-- So a call whose entry reaches it is outside the domain: the storage
-condition of a call's entry (`DropStorage`) fails of it. (A direct drop
-of it as the root is in `DropPre`'s domain: the runtime never links the
-root of `lean_dec_ref_cold` into the worklist.) -/
+condition of a call's entry (`DropStorage`) fails of it, for its address
+alone. (`DropPre` does not ask packability of a drop's root, which the
+runtime never links into the worklist.) -/
 theorem high_not_dropStorage : ¬ DropStorage Vh (· = hi) := fun h =>
-  high_not_packable (h hi (.root rfl) o (by simp [Vh, AllocView.ofHeap, LeanHeap.ofList, hi])
+  high_not_packable (h hi (.root rfl) o (by simp [Vh, LeanHeap.ofList, hi])
     (by decide)).2
 
 end LeanObjectModelTests.AddressProfile

@@ -72,7 +72,8 @@ The main entry points:
 - **Bytes.** `Encodes` (`Encodes.lean`) relates a heap to the bytes a reader sees.
   `Footprint.lean` has the footprint lemmas over a full encoding, and `View.lean` has them over
   a view of the reachable footprints (`EncodesView`, below).
-- **The value-level assertion.** `p ⇝[mem] x` (`ValueAt`, `PointsTo.lean`), with read,
+- **The value-level assertion.** `p ⇝[A; mem] x` (`ValueAt`, `PointsTo.lean`, at the address
+  profile `A`), with read,
   uniqueness and converse lemmas. `asm_extern` states its object facts with it, and
   lean-c-ffi-proofs is to.
 - **`deriving LeanRepr`** for user structures and inductives. Some types are rejected with an
@@ -235,30 +236,39 @@ restricted to each object's footprint:
   area, so a box's footprint is its tag byte (0) and payload. No other
   header byte, `m_rc` in particular, is in any footprint.
 
-**The view.** `EncodesView H roots view` says that some full encoding of
+**The address profile.** Every storage address is a coordinate of the
+target's address profile `A : AddrProfile` (`Address.lean`): `[0, A.top)`,
+one coordinate per byte, with no tag bits and no wrap. The library takes
+`A` explicitly everywhere (`ObjAddrOK A`, `Encodes A`, `EncodesView A`,
+`p ⇝[A; mem] x`, `AllocView.WF A`, `RuntimeEnv A`); both adapters use
+`AddrProfile.x86_64_4level` (`2 ^ 47`). `AddrProfile.flat` (`2 ^ 64`) is
+sound only for an adapter whose coordinates are already free of aliases
+(`docs/design/address-profile.md`, docs/TRUST.md).
+
+**The view.** `EncodesView A H roots view` says that some full encoding of
 `H` agrees with `view` on the footprint of every object reachable from
 `roots` through constructor fields and array elements. It constrains no
 other byte. The snapshot reader, or `maskView`, is what makes `m_rc`
 and the other header bytes, `m_capacity` and a string's NUL unreadable.
 
 **Facts about an argument.** A fact about an argument `p` reads
-`∃ H, EncodesView H (· = p) mem ∧ IsByteArray H p x`.
+`∃ H, EncodesView A H (· = p) mem ∧ IsByteArray H p x`.
 - `IsByteArray.footprintView hV .self h` gives `m_size` and the bytes
   over `mem`, and likewise for `IsFloatArray`, `IsString` and `IsArray`.
 - `BoxedBytes.footprintView` gives a box's payload bytes.
 
 **The value-level assertion.** `LeanObjectModel/PointsTo.lean` names
-that fact `p ⇝[mem] x` (`ValueAt mem p x`), which C proofs use too. It is
-`∃ H, EncodesView H (· = p) mem ∧ LeanRepr.boxed H x p`, so it works for
+that fact `p ⇝[A; mem] x` (`ValueAt A mem p x`), which C proofs use too. It is
+`∃ H, EncodesView A H (· = p) mem ∧ LeanRepr.boxed H x p`, so it works for
 any `LeanRepr` type. The address is a `Nat` and the type is `x`'s, as in
-`ByteArray.At p b m := p ⇝[memReader m] b`. For a `BitVec 64` pointer,
-write `p.toNat ⇝[memReader m] b`.
+`ByteArray.At p b m := p ⇝[A; memReader m] b`. For a `BitVec 64` pointer,
+write `p.toNat ⇝[A; memReader m] b`.
 - Unfolding: `valueAt_byteArray`, `valueAt_string`, `valueAt_floatArray`,
   `valueAt_array` and `valueAt_uint64` give the `IsX`/`BoxedBytes` form.
   The tagged scalars' assertions are `@[simp]` iffs with `p = box ...`:
   `valueAt_uint8`, `_uint16`, `_uint32`, `_int8`, `_int16`, `_int32`,
   `_bool`, `_char` and `_unit`.
-- Reads, over the value, from `h : p ⇝[mem] x`:
+- Reads, over the value, from `h : p ⇝[A; mem] x`:
   - `ByteArray`: `h.byteArray_size`, the word `b.size` at `p + 8`;
     `h.byteArray_get hi`, `mem (p + 24 + i) = some b[i]`.
   - `String`: `h.string_size` (`s.toUTF8.size + 1`), `h.string_length`
@@ -270,7 +280,7 @@ write `p.toNat ⇝[memReader m] b`.
     `h.floatArray_of_word` for a word you have read. These use `a.data`
     because a module cannot unfold `FloatArray.size` or `FloatArray.get`.
   - `Array α`: `h.array_elem hi` says the word `w` at `p + 24 + 8 * i`
-    has `w ⇝[mem] xs[i]`, and `h.array_elem_of_word` does the same for a
+    has `w ⇝[A; mem] xs[i]`, and `h.array_elem_of_word` does the same for a
     word you have read. `h.arrayUInt64_elem` and `h.arrayFloat_elem`
     also give the box's payload at `w + 8`. Two elements whose slots hold
     the same word `w < 2 ^ 64` (one shared box) are equal, for an element
@@ -305,7 +315,7 @@ write `p.toNat ⇝[memReader m] b`.
   `.floatArray_ofView`, `.arrayUInt64_ofView` and `.arrayFloat_ofView`
   take the arguments of the matching `ofView`. `.uint64_ofView` and
   `.float_ofView` cover a box.
-  - `ValueAt.arrayEmpty_ofView hok hsz : p ⇝[view] (#[] : Array α)`, for
+  - `ValueAt.arrayEmpty_ofView hok hsz : p ⇝[A; view] (#[] : Array α)`, for
     any element type, from `m_size = 0` at `p + 8`.
   - `ValueAt.array_ofView ws hl hok hsz hws H₀ hel hword hdisA` needs
     `[LeanRepr.Local α]`. This package has it for the scalars, `ByteArray`,
@@ -315,9 +325,9 @@ write `p.toNat ⇝[memReader m] b`.
     object field's type local, each scalar's `repr` reading no heap;
     directly recursive fields are handled by the proof's recursion). The theorem takes the element words `ws` and one heap
     `H₀` that sees every element:
-    `hel i hw hx : EncodesView H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i]`
+    `hel i hw hx : EncodesView A H₀ (· = ws[i]) view ∧ LeanRepr.boxed H₀ xs[i] ws[i]`
     (`hw : i < ws.length`, `hx : i < xs.size`),
-    which is `ws[i] ⇝[view] xs[i]` with `H₀` as the witness. A view of
+    which is `ws[i] ⇝[A; view] xs[i]` with `H₀` as the witness. A view of
     `H₀` from all the words gives each slot's by `EncodesView.reroot`. A
     shared box is one object of `H₀`. Each word must be a tagged scalar
     below `2 ^ 64` or an object of `H₀` (`hword`).
@@ -330,7 +340,7 @@ write `p.toNat ⇝[memReader m] b`.
     `boxed` half and `hdisA` are separate. For a concrete heap and an
     element type with `LeanReprDec`, `boxed` is `decide +revert` once the
     index is fixed (tests/LeanObjectModelTests/PointsTo.lean, `optArr_at`).
-  - The elements need one heap. Separate facts `ws[i] ⇝[view] xs[i]`,
+  - The elements need one heap. Separate facts `ws[i] ⇝[A; view] xs[i]`,
     each with its own heap, do not give the array: their heaps may
     disagree on what no footprint holds (`m_other`, an object's size), and
     two elements' objects may overlap.

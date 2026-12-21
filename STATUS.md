@@ -900,7 +900,9 @@ and its exit are on main.
   `userMax`). Every runtime contract keeps `WF A` (the
   `AllocView.WF.*` theorems, generic over `A`), and `CallStep.inv`
   keeps it at every state of a call; the closure application contracts
-  (`Apply*`) do not yet ask for the callee's legality, so they do not. Wraparound: no range within a profile wraps
+  (`Apply*`), and those that run a closure's code through them
+  (`ThunkForce`, `ThunkGetAny`, `ThunkGetOwn`), do not yet ask for the
+  callee's legality, so they do not. Wraparound: no range within a profile wraps
   (`top ≤ 2 ^ 64`). Non-canonical addresses and LAM: the adapter's
   deployment premises, not stated over the model. Both adapters use
   `x86_64_4level`; the fixtures run at it. Open (step 2 of
