@@ -75,6 +75,7 @@ while read -r m steps; do
 done <<<"$mutations"
 echo "self-test: rcagree reports a disagreement with Lean's RC model for each of $nmut mutations, on its witness and on generated steps"
 scripts/fixtures.sh
+scripts/closures.sh
 scripts/layout-check.sh
 scripts/rc-codegen-check.sh
 scripts/audit-selftest.sh

@@ -400,8 +400,18 @@ and its exit are on main.
       caller's run under another environment needs its allocations to
       be that environment's fresh blocks. Not covered yet: externs the code
       calls, first-use initialization of a global (`lean_obj_once`), and
-      closures capturing heap objects (#38); no fixture runs compiled
-      closures against the rules (stage 3);
+      closures capturing heap objects (#38). The closure fixtures (stage
+      3, `scripts/closures.sh`) trace the calls of compiled closures'
+      code at the count and allocation helpers, with snapshots of the
+      tracked bytes, and replay them on a concrete state whose accepted
+      steps are proved `CallStep`s and whose accepted returns and ends
+      are proved to satisfy `CallPost`
+      (`tests/LeanObjectModelTests/CallCheck.lean`): an identity, an
+      allocating code, scalar and heap captures (exclusive and shared
+      closures), under- and over-application, out of memory and a
+      terminal panic, 13 calls, with mutation self-tests. The replay
+      covers retain, non-freeing drops, allocation, initialization and
+      publication only;
     - `lean_thunk_get` on a forced thunk (the path that does not reach
       `lean_thunk_get_core`) and `lean_task_get` on a completed task
       (`ThunkGet`, `TaskGet`, `thunkGet_correct`, `taskGet_correct`).
@@ -671,7 +681,10 @@ and its exit are on main.
     - `IsFun`'s code is checked against decision 26 b′'s operation
       rules only through a spec's outcomes (`CodeSpec.Legal`): that the
       compiled code's executions project onto them is the trusted
-      premise, which stage 3's fixtures are to check; the
+      premise, which stage 3's fixtures check on 13 calls of compiled
+      closures (`scripts/closures.sh`; not freeing drops, in-place
+      writes, frees, globals, or externs such as a `panic!` that
+      returns); the
       over-application theorems still take `ComputesAt` (more general)
       and do not use the effect contract;
     - closures capturing heap objects as function values (#38, which
