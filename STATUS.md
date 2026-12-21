@@ -1292,7 +1292,9 @@ and its exit are on main.
     retirement, free, increments and drop), and the forcing of a thunk
     `t` on what the references outside reach neither from `t` nor
     through it (`GlobalProtectedOff`; `ThunkForce.globalFrame`,
-    `ThunkGetAny.globalFrame`, `ThunkGetOwn.globalFrame`). A local
+    `ThunkGetAny.globalFrame`, `ThunkGetOwn.globalFrame`, and from the
+    invariant at entry `ThunkForce.globalFrame_inv`,
+    `ThunkGetOwn.globalFrame_inv`). A local
     representation whose footprint is in the frame survives
     (`CallPost.keeps_repr_global`, `Apply.keeps_repr_global`,
     `ThunkForce.keeps_repr_global`, `ThunkGetOwn.keeps_repr_global`;

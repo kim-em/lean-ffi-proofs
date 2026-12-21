@@ -59,7 +59,10 @@ forcing of a thunk (`ApplyGlobal.lean`), with no `RCSoundMT`.
   (`GlobalProtectedOff`): the thunk's slots are written and its closure
   handed to the application, which may free what only the closure
   reaches. A forced thunk's get keeps the whole frame
-  (`ThunkGetAny.of_forced`, `ThunkGetOwn.heapFrame_forced`).
+  (`ThunkGetAny.of_forced`, `ThunkGetOwn.heapFrame_forced`). The forms
+  from the invariant at entry, as `ThunkForce.globalInv` and
+  `ThunkGetOwn.globalInv` state theirs: `ThunkForce.globalFrame_inv`,
+  `ThunkGetOwn.globalFrame_inv`.
 - **Representations kept** (`CallPost.keeps_repr_global`,
   `Apply.keeps_repr_global`, `ThunkForce.keeps_repr_global`,
   `ThunkGetOwn.keeps_repr_global`): a local representation whose
@@ -1290,6 +1293,48 @@ theorem ThunkGetOwn.heapFrame_forced {S : CodeSpecs} {P : Nat → Prop} {t r : N
     cases hl : (rcKind o.1.rc).logical with
     | some _ => rfl
     | none => rw [incRefN_untracked (hC.objs _ o ho).1 hl] at ht; cases ht
+
+/-! ### From the global invariant at entry -/
+
+/-- **Forcing a thunk keeps the caller's part off it, from the global
+invariant** (`ThunkForce.globalInv`'s premises): as
+`ThunkForce.globalFrame`, the entry state built from the invariant. -/
+theorem ThunkForce.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+    (hpk : E.Packable)
+    (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
+    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
+    (h : GlobalInv V ext (L ++ K) D) (hK : UntrackedSkips V.heap K)
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hf : ThunkForce S E t V rd (.ok (r, V', rd'))) :
+    HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' :=
+  ThunkForce.globalFrame hS hpk hSG hG hQ hW hRt
+    (CallGlobal.entry_laid hW (h.congr_held fun q => by
+      show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hf
+
+/-- **`lean_thunk_get_own` keeps the caller's part off the thunk, from
+the global invariant** (`ThunkGetOwn.globalInv`'s premises); a forced
+thunk's keeps the whole frame (`ThunkGetOwn.heapFrame_forced`). -/
+theorem ThunkGetOwn.globalFrame_inv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S)
+    (hpk : E.Packable)
+    (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
+    (hQ : ∀ c, Q c → 1 ≤ (ext c : Int) + ledgerAt L c)
+    {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hW : (CallState.entry [] V rd).ReadsLaid A R resv) (hRt : R t)
+    (h : GlobalInv V ext (L ++ K) D) (hK : UntrackedSkips V.heap K)
+    (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
+    (hR : CallReads R Q L (CallState.entry [] V rd))
+    (hg : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
+    HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' ∧
+      ∀ hdr size v c, V.heap t = some (hdr, .sealed .thunk size [v, c]) → v ≠ 0 →
+        GlobalFrame ext L resv V rd V' rd' := by
+  have hC : CallGlobal ext L D (CallState.entry [] V rd) K :=
+    CallGlobal.entry_laid hW (h.congr_held fun q => by
+      show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange
+  exact ⟨ThunkGetOwn.globalFrame hS hpk hSG hG hQ hW hRt hC hR hg,
+    fun _ _ _ _ ht hv => ThunkGetOwn.heapFrame_forced hW hC ht hv hg⟩
 
 end ForceFrame
 
