@@ -76,9 +76,12 @@ file, and to the definitions it lists, wait for the human
   (`LeanObjectModel/DropGlobal.lean`), and about the frees', copies' and
   `ensure_exclusive`'s (`LeanObjectModel/GlobalDomains.lean`,
   `LeanObjectModel/ArrayGlobal.lean`), with their hypotheses
-  `ReachClosed` (the frees', the scalar-array and string copies' and
-  `freshThenDropGlobal`'s) and, for the array copy's shared path, that
-  nothing the argument reaches has an edge to the fresh address.
+  `ReachClosed` (the general fresh-then-drop lemmas,
+  `DropPreGlobal.addFresh`, `freshThenDropGlobal` and
+  `freshThenDropGlobal_valueAt_foot`; the scalar-array and string
+  copies discharge it themselves, `reachClosed_of_leaf`, and the frees do
+  not ask it) and, for the array copy's shared path, that nothing the
+  argument reaches has an edge to the fresh address.
 - The global invariant's lemmas (`LeanObjectModel/GlobalInv.lean`), its
   proof device `incSkipped` (the increments a modelled `lean_inc_ref_n`
   skips), and its test checker (`Check`, `UnrefCheck`, `heldOf`,
