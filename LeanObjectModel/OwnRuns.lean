@@ -602,4 +602,115 @@ theorem BigResult.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       exact ⟨single r, L', s.mineTok, fun h => absurd h hs, fun _ => rfl, fun _ => id,
         fun _ h _ => h, hrun⟩
 
+/-! ## The release of a closure -/
+
+/-- Skips of untracked counts are about no object a drop can exhaust. -/
+theorem DropLedgerOK.append_untrackedSkips {L K : List InFlight} {H : LeanHeap} {a : Nat}
+    (h : DropLedgerOK L H a) (hK : UntrackedSkips H K) : DropLedgerOK (L ++ K) H a := by
+  intro x hx c hc
+  rcases List.mem_append.mp hx with hx | hx
+  · exact h x hx c hc
+  · refine ⟨fun e => ?_, by rw [hK.src hx]; simp⟩
+    obtain ⟨-, o, ho, hu, -⟩ := hK x hx
+    rw [e] at ho
+    cases hc with
+    | mk R ho' hn' _ _ _ => rw [ho] at ho'; cases ho'; rw [hu] at hn'; cases hn'
+
+/-- In the discipline, no ledger entry is from an object the call holds:
+it is visible, and, held, not being deleted (`Discipline.staleSource`). -/
+theorem Discipline.noSrc_of_mine {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {p : Nat} (hp : 1 ≤ s.mine p) : ∀ x ∈ s.g.L, x.src ≠ some p := by
+  have hpD : p ∉ s.g.D := fun hD => by
+    have := (hd.inv.1.unref (.inl hD)).1
+    have := hd.held_ge p
+    omega
+  intro x hx e
+  cases x with
+  | stale y z =>
+    simp only [InFlight.src, Option.some.injEq] at e; subst e
+    rcases hd.staleSource y z (List.count_pos_iff.mpr hx) with h | h
+    · exact hpD h
+    · exact h (.root (.inl (by omega)))
+  | _ => simp [InFlight.src] at e
+
+/-- **`ReleaseClosure` as the call's own steps**, from a state of the
+discipline in which the call holds `f`: an exclusive closure freed
+(`Prim.freeObject`, its fixed arguments' references the call's: no
+`stale` entry is from `f`, `Discipline.noSrc_of_mine`), a shared one's
+fixed arguments incremented one `lean_inc` at a time
+(`OwnStep.incEachRun`, reached through `f`'s owning edges) and `f`
+dropped (`Prim.decRef`, its deletion included) on the contract's own
+intermediate view. Its domains are premises: the free's
+(`FreeObjectPreGlobal`, `f` not protected), the increments' count words,
+and the drop's ledger condition, count words, freed objects' encoding
+and that it changes no single-threaded object of `Q`. -/
+theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : ReleaseClosure f s.g.V s.g.rd V' rd') (hd : Discipline Q hf s) (hf1 : 1 ≤ s.mine f)
+    (hex : ∀ o, s.g.V.heap f = some o → o.1.rc = 1 →
+      FreeObjectPreGlobal A s.g.V s.g.held s.mine s.g.L s.g.D f s.g.rd ∧ ¬ Q f)
+    (hsh : ∀ o, s.g.V.heap f = some o → o.1.rc ≠ 1 →
+      (∀ w ∈ o.2.refs, w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
+        (Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)) ∧
+      DropLedgerOK s.g.L (s.g.V.heap.incEach o.2.refs) f ∧
+      ∀ V₂ rd₂, IncEach o.2.refs s.g.V s.g.rd V₂ rd₂ →
+        DropCountWords A V₂.heap V₂ rd₂ f ∧ DropFrees A V₂.heap V₂ rd₂ f ∧
+        ∀ x ox, Q x → V₂.heap x = some ox → 0 < ox.1.rc → V'.heap x = V₂.heap x) :
+    ∃ o, s.g.V.heap f = some o ∧ ∃ L', GRun (OwnStep A Q hf) env (single f)
+      (fun q => o.2.refs.count q) s
+      ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, L', s.g.D, s.g.dels,
+        s.g.raw, s.g.resv⟩, fun q => s.mine q + o.2.refs.count q - single f q, s.mineTok,
+        s.hfTok⟩ := by
+  have hinv := hd.inv
+  have hsrc := hd.noSrc_of_mine hf1
+  have hst0 : ∀ x, s.g.L.count (.stale f x) = 0 := fun x =>
+    List.count_eq_zero.mpr fun hm => hsrc _ hm rfl
+  have hcf : ∀ q, single f q ≤ s.mine q := fun q => by
+    by_cases e : q = f
+    · subst e; simpa using hf1
+    · simp [single_ne e]
+  obtain ⟨hdr, fn, ar, fixed, ho, hif⟩ := h
+  refine ⟨_, ho, ?_⟩
+  by_cases h1 : hdr.rc = 1
+  · rw [iteT h1] at hif
+    obtain ⟨hpre, hQf⟩ := hex _ ho h1
+    have hp := Prim.freeObject (own := s.mine) hpre ho hif
+    obtain ⟨L', hown⟩ := hp.ownStep (Q := Q) (hf := hf) hinv hcf (fun x ox hq hx _ => by
+      have hxf : x ≠ f := fun e => hQf (e ▸ hq)
+      obtain ⟨-, -, -, -, rfl, -⟩ := hif
+      simp [AllocView.freeObj, LeanHeap.erase, hxf]) (fun h0 => absurd (h0 f) (by simp))
+    simp only [hst0, Nat.sub_zero] at hown
+    exact ⟨L', (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
+  · rw [iteF h1] at hif
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hif
+    obtain ⟨hws, hLok, hrest⟩ := hsh _ ho h1
+    obtain ⟨hcw₂, hfr₂, hst₂⟩ := hrest V₂ rd₂ hinc
+    obtain ⟨K, hK, hG₂, hrun₁⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s hinc hinv
+      fun w hw => by
+        obtain ⟨hwD, hcw, hca, hQw⟩ := hws w hw
+        refine ⟨hwD, hcw, hca, .edge (.root (.inl (by omega))) ho ?_ trivial, hQw⟩
+        rw [hst0 w]; exact List.count_pos_iff.mpr hw
+    have hV₂ : V₂.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs := by
+      rw [hinc.1]; rfl
+    let refs := (ObjBody.closure fn ar fixed).refs
+    let s₁ : RunState := ⟨⟨V₂, rd₂, fun q => s.g.held q + refs.count q, s.g.L ++ K, s.g.D,
+      s.g.dels, s.g.raw, s.g.resv⟩, fun q => s.mine q + refs.count q, s.mineTok, s.hfTok⟩
+    have hdom : DropPreGlobal A s₁.g.held s₁.mine s₁.g.L s₁.g.D f s₁.g.V s₁.g.rd :=
+      ⟨hG₂, fun q => by have := hd.held_ge q; simp only [s₁]; omega,
+        by simp only [s₁]; omega,
+        by rw [show s₁.g.V.heap = V₂.heap from rfl, hV₂]
+           exact hLok.append_untrackedSkips (by rw [← hV₂]; exact hK),
+        hcw₂, hfr₂⟩
+    obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hdec
+    have hc₁ : ∀ q, single f q ≤ s₁.mine q := fun q => Nat.le_trans (hcf q) (Nat.le_add_right _ _)
+    have hown : OwnStep A Q hf (single f) (fun _ => 0) s₁
+        ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single f q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels,
+          s₁.g.raw, s₁.g.resv⟩, fun q => s₁.mine q + 0 - single f q, s₁.mineTok, s₁.hfTok⟩ :=
+      OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
+        rfl, rfl, rfl⟩, fun x ox hq hx hpos => hst₂ x ox hq hx hpos, hc₁, rfl,
+        fun h0 => absurd (h0 f) (by simp), rfl, rfl⟩
+    exact ⟨_, (hrun₁.append (.own hown (.done _))).cast (fun q => by simp)
+      (fun q => by simp)⟩
+
 end LeanObjectModel
