@@ -579,10 +579,11 @@ only free). The tokens are the other threads' pooled, as their
 references are (`Accessible.of_thread`): any of them may use one, an
 over-approximation. A pending block in neither is the call's or its
 caller's (the call's own steps here allocate no raw storage: every
-primitive's allocation is whole); no allocator step and no assumed step
-writes it, and the other steps write objects, freed objects and fresh
-blocks, which in laid-out bytes are apart from it (stated per step, not
-as a lemma about runs). The RC
+primitive's allocation is whole); along a run its bytes are kept
+(`GRun.pendingBytes`, `RelyPublish.lean`): an allocator step writes
+only its token's block or a new one, an assumed step no pending byte,
+and the other steps objects, freed objects and fresh blocks, which in
+laid-out bytes are apart from it. The RC
 state and the tokens are ghost state: what the runtime's threads have
 begun and not finished. -/
 structure GState where
@@ -2975,8 +2976,7 @@ references and producing `p`:
   lean.h:541-562, through `lean_alloc_small_object_core`, which calls
   `mi_theap_malloc_small`, mimalloc.cpp:39-50, the same allocator's
   small-object entry), of at most
-  `PTRDIFF_MAX` bytes (`mallocMax`'s value, written out since this file
-  does not import `CallRules.lean`; mimalloc enforces it whatever the
+  `PTRDIFF_MAX` bytes (`mallocMax`, which mimalloc enforces whatever the
   storage, as `CallStep.alloc` does): a block at a packable object
   address (`Packable`, mimalloc's 48-bit addresses), apart from every
   object, pending block and allocation record, recorded pending, its
@@ -3011,7 +3011,7 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       0 < n → ObjAddrOK A p n → s.V.Apart p n →
       s'.V = { s.V with pending := (p, n) :: s.V.pending } → WritesOnly s.rd s'.rd p n →
       s'.held = s.held → s'.L = s.L → s'.D = s.D → s'.dels = s.dels →
-      s'.raw = (p, n) :: s.raw → s'.resv = s.resv → Packable p → n ≤ 2 ^ 63 - 1 →
+      s'.raw = (p, n) :: s.raw → s'.resv = s.resv → Packable p → n ≤ mallocMax →
       AllocStep A (fun _ => 0) (fun _ => 0) s s'
   | reserve {s s' : GState} {p : Nat} :
       ObjAddrOK A p (miMallocExtent 0) → s.V.Apart p (miMallocExtent 0) →

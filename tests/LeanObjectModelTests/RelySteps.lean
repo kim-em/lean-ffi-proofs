@@ -1775,6 +1775,85 @@ example (rd : ByteReader) :
       [(0x40, 8)]⟩ := fun h => by
   have := h.1; simp at this
 
+
+/-! ### The caller's pending block, kept
+
+The caller has a pending block at `0x100` (no token: its own raw
+storage). Another thread allocates a block at `0x40`, writes a byte
+there, and frees it. Along the run the caller's block stays pending,
+with no token, and its bytes as they were (`GRun.pendingBytes`). -/
+
+def Vc : AllocView := ⟨.ofList [], [(0x100, 8)], []⟩
+
+def Vc₁ : AllocView := { Vc with pending := (0x40, 8) :: Vc.pending }
+
+def Vc₂ : AllocView := { Vc₁ with pending := Vc₁.pending.erase (0x40, 8) }
+
+/-- A byte written at `0x40`. -/
+def poke (rd : ByteReader) : ByteReader := fun x => if x = 0x40 then some 7 else rd x
+
+def c₀ (rd : ByteReader) : RunState := ⟨⟨Vc, rd, heldOf [], [], [], [], [], []⟩, fun _ => 0⟩
+
+def c₁ (rd : ByteReader) : RunState :=
+  ⟨⟨Vc₁, poke rd, heldOf [], [], [], [], [(0x40, 8)], []⟩, fun _ => 0⟩
+
+def c₂ (rd : ByteReader) : RunState :=
+  ⟨⟨Vc₂, poke rd, heldOf [], [], [], [], [(0x40, 8)].erase (0x40, 8), [].erase (0x40, 8)⟩,
+    fun _ => 0⟩
+
+theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (c₀ rd) where
+  inv := show GlobalInv Vc (heldOf []) [] [] from
+    ⟨globalCount_of_check (l := []) (hl := []) (by decide), fun _ h => by cases h⟩
+  held_ge _ := Nat.zero_le _
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [c₀])
+  deletions := .empty rfl rfl
+
+theorem poke_writes (rd : ByteReader) : WritesOnly rd (poke rd) 0x40 8 := fun x hx => by
+  simp only [poke]; split
+  · omega
+  · rfl
+
+theorem runC (rd : ByteReader) :
+    GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+      (fun _ => 0) (fun _ => 0) (c₀ rd) (c₂ rd) := by
+  have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g →
+      s.mine = (fun _ => 0) → s'.mine = s.mine →
+      OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
+    fun h h0 hm => h.otherStep (fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm
+  have h₁ : AllocStep A (fun _ => 0) (fun _ => 0) (c₀ rd).g (c₁ rd).g :=
+    .alloc (p := 0x40) (n := 8) (by decide) (by decide)
+      ⟨fun a o h => by simp [c₀, Vc, LeanHeap.ofList] at h, by simp only [c₀]; decide,
+        by simp only [c₀]; decide⟩
+      rfl (poke_writes rd) rfl rfl rfl rfl rfl rfl (by unfold Packable; decide) (by decide)
+  have h₂ : AllocStep A (fun _ => 0) (fun _ => 0) (c₁ rd).g (c₂ rd).g :=
+    .free (p := 0x40) (n := 8) (.inl (by simp only [c₁]; decide)) (by simp only [c₁]; decide) rfl
+      (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
+  exact .env (hz h₁ rfl rfl) (.env (hz h₂ rfl rfl) (.done _))
+
+/-- Bytes that lay out the view with the caller's pending block. -/
+theorem wfC : ∃ rd, Vc.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := []) (by decide) (by decide)
+  refine ⟨rd, h, by decide, fun b hb => ?_, by decide, fun b hb => by simp [Vc] at hb, hW⟩
+  simp only [Vc, List.mem_singleton] at hb; subst hb
+  refine ⟨by decide, by decide, fun a o h => by simp [Vc, LeanHeap.ofList] at h, fun c hc hne => ?_⟩
+  simp only [Vc, List.mem_singleton] at hc; exact absurd hc hne
+
+/-- The caller's block stays pending, untokened, its bytes kept, across
+the other thread's allocation, write and free. -/
+example : ∃ rd, (0x100, 8) ∈ (c₂ rd).g.V.pending ∧ (0x100, 8) ∉ (c₂ rd).g.raw ++ (c₂ rd).g.resv ∧
+    ∀ x, 0x100 ≤ x → x < 0x108 → (c₂ rd).g.rd x = rd x := by
+  obtain ⟨rd, hV⟩ := wfC
+  obtain ⟨h1, h2, h3⟩ := (runC rd).pendingBytes (disciplineC rd) hV.laid.laidOff
+    (b := (0x100, 8)) (by simp [c₀, Vc]) (by simp [c₀])
+  exact ⟨rd, h1, h2, h3⟩
+
 end AllocLifecycle
 
 end LeanObjectModelTests.RelySteps
