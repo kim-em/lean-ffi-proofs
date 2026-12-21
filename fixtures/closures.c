@@ -30,13 +30,19 @@ Output, one record per line, numbers in hex:
                         bytes)
   op inc A N            lean_inc_ref_n(A, N) (lean_inc, lean_inc_ref and
                         lean_inc_n of a pointer included)
-  op dec A              lean_dec_ref(A) (and lean_dec), not freeing
-  op dec A free         lean_dec_ref(A) of a count of 1 (the trace stops)
+  op dec A              lean_dec_ref(A) (and lean_dec), logged before it
+                        runs; then an `op freed P N` for each block the
+                        allocator frees inside it (N the size passed to
+                        mi_free_size, or `-` for mi_free)
+  op free A             lean_del_object(A), logged before it runs; then
+                        the `op freed` of each block freed
   op alloc P N SSZ      lean_alloc_ctor (SSZ its scalar size) or
                         lean_alloc_closure (SSZ 0) of a block of N bytes at
                         P, the one allocation the allocator made for it
-  op store A OFF        lean_ctor_set or lean_closure_set into A, of the
-                        8-byte slot at offset OFF
+  op store A OFF V K    lean_ctor_set (K ctor) or lean_closure_set (K
+                        closure) into A of the value V, in the 8-byte slot
+                        at offset OFF
+  op tag A T            lean_ctor_set_tag of A to T (its byte at offset 7)
   op hidden alloc P N | op hidden free P   an allocation or free inside
                         the call that no operation above accounts for
                         (the trace stops after a free)
@@ -54,8 +60,9 @@ Output, one record per line, numbers in hex:
   ret R                 the call returned R
   released A N          after the call, the runtime freed the reserved
                         block at A with the size N
-An `op inc`, `op dec` or `op alloc` has a snap right before and right
-after it; `panic`, `end` and `ret` one right before.
+An `op inc`, `op dec`, `op free` or `op alloc` has a snap right before
+and right after it (the `op freed` records in between); `panic`, `end`
+and `ret` one right before.
 
 Usage: closures run | closures oom K | closures panic | closures panic-returns.
 */
@@ -84,9 +91,22 @@ lean_object *lom_call_under(lean_object *, lean_object *);
 lean_object *lom_call_over(lean_object *, lean_object *, lean_object *);
 lean_object *lom_mk_nest(lean_object *);
 lean_object *lom_call_q(lean_object *, lean_object *);
+lean_object *lom_mk_len(lean_object *);
+lean_object *lom_mk_swap(lean_object *);
+lean_object *lom_mk_snd(lean_object *);
+lean_object *lom_mk_flip(lean_object *);
+lean_object *lom_mk_del(lean_object *);
+lean_object *lom_call_l(lean_object *, lean_object *);
+lean_object *lom_call_w(lean_object *, lean_object *);
+lean_object *lom_call_e(lean_object *, lean_object *);
+lean_object *lom_call_d(lean_object *, lean_object *, lean_object *);
+lean_object *lom_mk_known(lean_object *);
+lean_object *lom_call_o(lean_object *, lean_object *, lean_object *);
 
 int lom_depth = 0;
 int lom_inner = 0;
+/* inside a traced drop or lean_del_object */
+int lom_in_drop = 0;
 /* the call's trace has stopped (a free of something it may track) */
 static int stopped = 0;
 /* inside lean_panic_fn */
@@ -124,6 +144,15 @@ static void add_region(size_t a, size_t n, int obj) {
 }
 
 static int tracing(void) { return lom_depth > 0 && !stopped; }
+
+/* A freed block is no longer tracked. */
+static void remove_region(size_t a) {
+    for (int i = 0; i < nreg; i++)
+        if (reg_a[i] == a) {
+            for (int k = i + 1; k < nreg; k++) { reg_a[k - 1] = reg_a[k]; reg_n[k - 1] = reg_n[k]; reg_obj[k - 1] = reg_obj[k]; }
+            nreg--; return;
+        }
+}
 
 /* An object's bytes as fixtures/dump.c prints them. */
 static void print_obj_bytes(lean_object *o, size_t n) {
@@ -212,10 +241,14 @@ void lom_op_inc(lean_object *o, size_t n) {
     printf("op inc %zx %zx\n", (size_t)o, n); lom_snap();
 }
 
-void lom_op_dec(lean_object *o, int frees) {
+void lom_op_dec(lean_object *o) {
     if (!tracing()) return;
-    if (frees) { printf("op dec %zx free\n", (size_t)o); stop(); return; }
-    printf("op dec %zx\n", (size_t)o); lom_snap();
+    printf("op dec %zx\n", (size_t)o);
+}
+
+void lom_op_free(lean_object *o) {
+    if (!tracing()) return;
+    printf("op free %zx\n", (size_t)o);
 }
 
 void lom_alloc_check(size_t n) {
@@ -235,9 +268,14 @@ void lom_op_alloc(lean_object *o, size_t n, unsigned ssz) {
     printf("op alloc %zx %zx %x\n", (size_t)o, n, ssz); lom_snap();
 }
 
-void lom_op_store(lean_object *o, size_t off) {
+void lom_op_store(lean_object *o, size_t off, lean_object *v, const char *kind) {
     if (!tracing()) return;
-    printf("op store %zx %zx\n", (size_t)o, off);
+    printf("op store %zx %zx %zx %s\n", (size_t)o, off, (size_t)v, kind);
+}
+
+void lom_op_tag(lean_object *o, unsigned tag) {
+    if (!tracing()) return;
+    printf("op tag %zx %x\n", (size_t)o, tag);
 }
 
 void lom_op_unsupported(const char *what) {
@@ -281,21 +319,33 @@ void lom_inc(lean_object *o) {
     if (lean_is_scalar(o)) { lean_inc(o); return; }
     lom_snap(); lean_inc(o); lom_op_inc(o, 1);
 }
+/* A drop is logged before the helper runs: the objects it frees, as the
+   allocator sees them, are listed after it (note_free). */
 void lom_dec_ref(lean_object *o) {
+    lom_snap(); lom_op_dec(o);
+    lom_in_drop = 1; lean_dec_ref(o); lom_in_drop = 0;
     lom_snap();
-    int frees = o->m_rc == 1;
-    /* the operation is logged first: a freeing drop's object is gone after */
-    if (frees) lom_op_dec(o, 1);
-    lean_dec_ref(o);
-    if (!frees) lom_op_dec(o, 0);
 }
 void lom_dec(lean_object *o) {
     if (lean_is_scalar(o)) { lean_dec(o); return; }
+    lom_dec_ref(o);
+}
+/* lean_dec_ref_known(o, objs), of a constructor with objs fields: a drop
+   too (exclusive: its fields dropped and its block freed, as a deletion
+   does; shared: lean_dec_ref), logged as one; the order of the frees
+   inside it is not recorded. */
+void lom_dec_ref_known(lean_object *o, unsigned objs) {
+    lom_snap(); lom_op_dec(o);
+    lom_in_drop = 1; lean_dec_ref_known(o, objs); lom_in_drop = 0;
     lom_snap();
-    int frees = o->m_rc == 1;
-    if (frees) lom_op_dec(o, 1);
-    lean_dec(o);
-    if (!frees) lom_op_dec(o, 0);
+}
+/* lean_del_object: the free of a constructor the code holds exclusively
+   (a reset object it does not reuse), its fields left to the code. */
+void lom_del_object(lean_object *o) {
+    if (lean_is_scalar(o)) { lean_del_object(o); return; }
+    lom_snap(); lom_op_free(o);
+    lom_in_drop = 1; lean_del_object(o); lom_in_drop = 0;
+    lom_snap();
 }
 lean_object *lom_alloc_ctor(unsigned tag, unsigned num_objs, unsigned ssz) {
     lom_snap();
@@ -330,12 +380,17 @@ lean_object *lom_panic_fn_borrowed(lean_object *d, lean_object *msg) {
     lom_op_panic(); lean_object *r = lean_panic_fn_borrowed(d, msg); lom_op_panic_returned(); return r;
 }
 /* A store, with the offset of the slot it writes (a constructor's
-   fields after its 8-byte header, a closure's after its 24). */
+   fields after its 8-byte header, a closure's after its 24), the value
+   and the helper's kind. */
 void lom_ctor_set(lean_object *o, unsigned i, lean_object *v) {
-    lom_op_store(o, sizeof(lean_ctor_object) + sizeof(void *) * i); lean_ctor_set(o, i, v);
+    lom_op_store(o, sizeof(lean_ctor_object) + sizeof(void *) * i, v, "ctor"); lean_ctor_set(o, i, v);
+}
+/* A constructor's tag, the byte at offset 7, set in place. */
+void lom_ctor_set_tag(lean_object *o, uint8_t tag) {
+    lom_op_tag(o, tag); lean_ctor_set_tag(o, tag);
 }
 void lom_closure_set(lean_object *o, unsigned i, lean_object *v) {
-    lom_op_store(o, sizeof(lean_closure_object) + sizeof(void *) * i); lean_closure_set(o, i, v);
+    lom_op_store(o, sizeof(lean_closure_object) + sizeof(void *) * i, v, "closure"); lean_closure_set(o, i, v);
 }
 
 /* A literal `Nat`: an `unsigned` is at most 2^32 - 1, below
@@ -386,6 +441,10 @@ static void note_free(void *p, int sized, size_t n) {
         reserved = NULL; return;
     }
     if (!tracing()) return;
+    if (lom_in_drop) {
+        if (sized) printf("op freed %zx %zx\n", (size_t)p, n); else printf("op freed %zx -\n", (size_t)p);
+        remove_region((size_t)p); return;
+    }
     printf("op %s free %zx\n", panicking ? "panic" : "hidden", (size_t)p);
     if (!panicking) stop();
 }
@@ -431,6 +490,13 @@ static void keep_obj(lean_object *o) {
 static void fixture(const char *name) { printf("fixture %s\n", name); }
 /* The next call over-applies f, exclusive: apply_oversat reserves its block. */
 static lean_object *reserve(lean_object *f) { reserve_next = f; reserve_freed = 0; return f; }
+/* Objects the driver builds and hands over whole: no kept reference. */
+static lean_object *ctor(unsigned tag, unsigned n, lean_object *x, lean_object *y) {
+    lean_object *o = lean_alloc_ctor(tag, n, 0);
+    lean_ctor_set(o, 0, x);
+    if (n > 1) lean_ctor_set(o, 1, y);
+    return o;
+}
 static void drop(lean_object *r) { lean_dec(r); }
 
 /* The fixtures. Each rests on the pinned `lean -c` for its code, on the
@@ -453,6 +519,16 @@ static void drop(lean_object *r) { lean_dec(r); }
                    lean_free_object after, then lean_apply_1 of the result;
                    the code's closure through lean_alloc_object
      panic_returns the panic branch not taken
+     chain_freed, known_*   lean_apply_1/_2 saturation of a static closure;
+                   the drop through lean_dec_ref_cold's deletion, or
+                   lean_dec_ref_known's field drops and
+                   lean_free_small_object (claim F1)
+     write_exclusive, write_shared, drop_moved, set_tag, free
+                   saturation of a static closure; the compiler's
+                   reset/reuse (ExpandResetReuse) in the code: the
+                   lean_is_exclusive test, lean_ctor_set and
+                   lean_ctor_set_tag on the reused object, lean_del_object
+                   (claims F2 to F4)
    and, in main, oom (claim C4: mimalloc's arena API and lean_g_tls),
    panic_returns_default (lean_panic_fn_borrowed returning) and panic
    (lean_set_exit_on_panic, lean_panic_fn's exit). */
@@ -492,6 +568,45 @@ static void run(void) {
 
     fixture("panic_returns"); /* no panic: the message dropped */
     drop(lom_call_k(lom_mk_panic(own(msg)), lean_box(5)));
+
+    /* the list [fresh, s, s], its cells and its first element exclusive:
+       dropping it frees them, the deletion's worklist recursing down the
+       chain, and leaves s with two references fewer */
+    fixture("chain_freed");
+    drop(lom_call_l(lom_mk_len(lean_box(0)),
+        ctor(1, 2, lean_mk_string("dropped"), ctor(1, 2, own(s), ctor(1, 2, own(s), lean_box(0))))));
+
+    fixture("write_exclusive"); /* the pair reused in place, its fields swapped */
+    drop(lom_call_w(lom_mk_swap(lean_box(0)), ctor(0, 2, own(a), own(b))));
+
+    fixture("write_shared"); /* the pair shared: a fresh one, the old dropped */
+    f = ctor(0, 2, own(a), own(b)); lean_inc(f); keep_obj(f);
+    drop(lom_call_w(lom_mk_swap(lean_box(0)), f));
+
+    /* the pair reused, its second field dropped first (freeing an
+       exclusive string) and then set to the first */
+    fixture("drop_moved");
+    drop(lom_call_w(lom_mk_snd(lean_box(0)), ctor(0, 2, own(s), lean_mk_string("unused"))));
+
+    fixture("set_tag"); /* Sum.inl reused as Sum.inr: its tag set in place */
+    drop(lom_call_e(lom_mk_flip(lean_box(0)), ctor(0, 1, own(a), NULL)));
+
+    /* the reset pair not reused (its first field empty): freed by
+       lean_del_object, its fields then dropped, the other pair returned */
+    fixture("free");
+    drop(lom_call_d(lom_mk_del(lean_box(0)), ctor(0, 2, own(a), own(b)), ctor(0, 2, own(e), own(b))));
+
+    /* lean_dec_ref_known of `some v`: exclusive, it frees the option and
+       its fresh string; exclusive with a shared field, it frees the
+       option and leaves s one reference fewer; shared, a drop that does
+       not free */
+    fixture("known_freed");
+    drop(lom_call_o(lom_mk_known(lean_box(0)), own(e), ctor(1, 1, lean_mk_string("dropped"), NULL)));
+    fixture("known_survivor");
+    drop(lom_call_o(lom_mk_known(lean_box(0)), own(e), ctor(1, 1, own(s), NULL)));
+    fixture("known_shared");
+    f = ctor(1, 1, own(s), NULL); lean_inc(f); keep_obj(f);
+    drop(lom_call_o(lom_mk_known(lean_box(0)), own(e), f));
 }
 
 int main(int argc, char **argv) {

@@ -27,16 +27,29 @@ replaying it on `CallCheck.CS`:
   (`CallState.entry` of the arguments, the objects' blocks as the
   allocator's, the reserved blocks pending);
 - each traced operation becomes the step `CallCheck.Act` it is
-  (`lean_inc_ref_n` a `retain`, a `lean_dec_ref` that does not free a
-  `drop`, `lean_alloc_ctor` and `lean_alloc_closure` an `alloc`); the
-  code's writes into its blocks become `init` steps of the bytes a
-  snapshot shows there (not inside a count helper, inside an allocation
-  only into the new block, and between helpers only at the slots the
-  code stored into), and every store into a slot must be into a block
-  not yet published, within it, and every reference slot of an object
-  published must have been stored into; a block becomes an object (`publish`) when an
+  (`lean_inc_ref_n` a `retain`; a `lean_dec_ref` (`lean_dec`, and the
+  compiler's `lean_dec_ref_known`, logged as one) a `drop`, or a
+  `dropFree` when the replayed count is exhausted, whose deleted objects
+  must be exactly the blocks the allocator freed inside it, each with
+  its block's size when the free gives one; `lean_del_object` a `free`
+  of exactly its block; `lean_alloc_ctor` and `lean_alloc_closure` an
+  `alloc`); an allocation helper's writes into its new block become an
+  `init` of the bytes the snapshot after it shows there, and no block
+  changes otherwise but through the stores; a block becomes an object (`publish`) when an
   operation names it or the call returns, the blocks it refers to first
   (a cycle among them is rejected);
+- each store is replayed where it happens, with the value the trace
+  logs: into a block as an `init` of that slot (a block's slots must
+  each have been stored into since its allocation before it is
+  published), into a constructor the call holds exclusively (a reused
+  one: `lean_ctor_set` at one of its fields, `lean_ctor_set_tag`) as an
+  in-place `write`; a reference the call stores or drops without a
+  token for it, one it took out of such an object's field without a
+  count change (`ExpandResetReuse`'s reuse), is first moved out of the
+  one slot holding it by a `write` of a tagged scalar there, the
+  convention `CallRules.lean` gives: until the code sets that slot, its
+  observed bytes must still be the old word, its object still
+  exclusive, and it must be set before the return;
 - every operation has a snapshot right before and after it, and a
   return or end right before it, and is the call's last record (a
   terminal panic followed only by the snapshot at the process's exit,
@@ -59,9 +72,9 @@ replaying it on `CallCheck.CS`:
   shows the tracked bytes unchanged) satisfies it as an abort, and no
   call follows it
   (`CallCheck.callPost_abort_of_check`).
-A freeing drop, an allocation or free by the runtime inside the call
-(or one a traced helper does not report), a panic that returns, or any
-other record is rejected. Each accepted call's steps are printed with
+An allocation or free by the runtime inside the call that no traced
+helper accounts for, a panic that returns, or any other record is
+rejected. Each accepted call's steps are printed with
 what each is of (`steps:`), for scripts/closures.sh to compare with the
 fixtures' expected ones.
 -/
@@ -136,10 +149,16 @@ def decode (o : DObj) : Option Obj := do
 inductive Ev where
   | snap (mem : List (Nat × Array (Option UInt8)))
   | inc (a n : Nat)
-  | dec (a : Nat)
-  | decFree (a : Nat)
+  /-- A drop, and the blocks freed inside it (address, and the size a
+  sized free passed). -/
+  | dec (a : Nat) (freed : List (Nat × Option Nat))
+  /-- `lean_del_object`, and the blocks freed inside it. -/
+  | free (a : Nat) (freed : List (Nat × Option Nat))
   | alloc (p n ss : Nat)
-  | store (a off : Nat)
+  /-- A store of `len` bytes at offset `off` of `a` (8: a slot, 1: the
+  tag), of the value `v`, by a helper of the kind `kind` (`ctor`,
+  `closure`, `tag`). -/
+  | store (a off len v : Nat) (kind : String)
   | hidden (what : String)
   | panic
   | panicAlloc (p : Nat)
@@ -206,15 +225,27 @@ def parse (text : String) : Except String (List Call) := do
       let (some a, some n) := (hexVal a, hexVal n) | bad
       calls ← ev calls (.inc a n)
     | ["op", "dec", a] => let some a := hexVal a | bad
-                          calls ← ev calls (.dec a)
-    | ["op", "dec", a, "free"] => let some a := hexVal a | bad
-                                  calls ← ev calls (.decFree a)
+                          calls ← ev calls (.dec a [])
+    | ["op", "free", a] => let some a := hexVal a | bad
+                           calls ← ev calls (.free a [])
+    | ["op", "freed", p, n] =>
+      let some p := hexVal p | bad
+      let n ← if n == "-" then pure none else match hexVal n with
+        | some n => pure (some n) | none => throw s!"bad line {line.take 60}"
+      calls ← push calls fun c => match c.evs.back? with
+        | some (.dec a fs) => pure { c with evs := c.evs.pop.push (.dec a (fs ++ [(p, n)])) }
+        | some (.free a fs) => pure { c with evs := c.evs.pop.push (.free a (fs ++ [(p, n)])) }
+        | _ => throw s!"a free outside a drop: {line.take 40}"
     | ["op", "alloc", p, n, ss] =>
       let (some p, some n, some ss) := (hexVal p, hexVal n, hexVal ss) | bad
       calls ← ev calls (.alloc p n ss)
-    | ["op", "store", a, off] =>
-      let (some a, some off) := (hexVal a, hexVal off) | bad
-      calls ← ev calls (.store a off)
+    | ["op", "store", a, off, v, k] =>
+      let (some a, some off, some v) := (hexVal a, hexVal off, hexVal v) | bad
+      unless k == "ctor" || k == "closure" do bad
+      calls ← ev calls (.store a off 8 v k)
+    | ["op", "tag", a, t] =>
+      let (some a, some t) := (hexVal a, hexVal t) | bad
+      calls ← ev calls (.store a 7 1 t "tag")
     | "op" :: "hidden" :: rest => calls ← ev calls (.hidden (" ".intercalate rest))
     | ["panic"] => calls ← ev calls .panic
     | ["op", "panic", "alloc", p, _] => let some p := hexVal p | bad
@@ -252,10 +283,15 @@ structure Replay where
   ss : List (Nat × Nat) := []
   regions : List (Nat × Nat × Option (Array (Option UInt8))) := []
   fresh : List Nat := []
-  /-- The slots stored into since the last snapshot. -/
-  stores : List (Nat × Nat) := []
-  /-- The stores, for the call's signature. -/
-  allStores : List (Nat × Nat) := []
+  /-- The stores, for the call's signature: address, offset, length,
+  value. -/
+  allStores : List (Nat × Nat × Nat × Nat) := []
+  /-- The slots stored into since each block's allocation. -/
+  inits : List (Nat × Nat) := []
+  /-- The slots of objects the call holds exclusively whose references
+  it took out without a count change (written a tagged scalar in the
+  replay) and has not set since, with the word they still hold. -/
+  moved : List (Nat × Nat × Nat) := []
 
 abbrev M := StateT Replay (Except String)
 
@@ -284,7 +320,7 @@ partial def publish (p : Nat) (what : String) (path : List Nat := []) : M Unit :
     | .closure _ _ fixed => (List.range fixed.length).map (24 + 8 * ·)
     | _ => []
   for off in slots do
-    unless r.allStores.contains (p, off) do
+    unless r.inits.contains (p, off) do
       throw s!"{what}: the slot at offset {off} of the block at {p} is published without a store into it"
   for q in o.2.refs do
     publish q what (p :: path)
@@ -300,10 +336,12 @@ inductive Writable where
   | any
 
 /-- Bring the blocks to the snapshot's bytes (`init`), those `writable`
-allows, and compare every tracked byte: each region is in the snapshot
-with its size, and a byte is unread only where the entry dump did not
-read it. Right after a count helper no block may have changed, and right
-after an allocation only the new one (the helper's own writes). -/
+allows (the code's stores are replayed as they happen), and compare
+every tracked byte: each region is in the snapshot with its size, and a
+byte is unread only where the entry dump did not read it; a slot moved
+out and not yet set holds its old word, its object still exclusive. Right after a count helper no block
+may have changed, and right after an allocation only the new one (the
+helper's own writes). -/
 def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Writable) (what : String) :
     M Unit := do
   let r ← get
@@ -324,20 +362,82 @@ def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Writ
       match writable p with
       | .none => throw s!"{what}: the block at {p} changed inside a helper that may not write it"
       | .stores =>
-        -- between helpers the code writes a block only through its stores
-        for i in changed do
-          unless r.stores.any fun (q, off) => q = p ∧ off ≤ i ∧ i < off + 8 do
-            throw s!"{what}: byte {i} of the block at {p} changed without a store into it"
+        -- between helpers the code writes a block only through its
+        -- stores, which the replay has made
+        throw s!"{what}: byte {changed.head!} of the block at {p} changed without a store into it"
       | .any => pure ()
       step (.init p bs) s!"{what}: init at {p}"
-  modify fun r => { r with stores := [] }
   let c := (← get).c
+  let moved := (← get).moved
+  -- a slot moved out still holds its old word, in an object still held
+  -- exclusively
+  for (x, off, w) in moved do
+    let some o := c.heap.lookup x | throw s!"{what}: the object at {x} with a slot moved out is gone"
+    unless o.1.rc = 1 do throw s!"{what}: the object at {x} with a slot moved out is no longer exclusive"
+    let some obs := mem.lookup x | throw s!"{what}: the snapshot omits the object at {x}"
+    unless (List.range 8).all (fun i => obs[off + i]?.join == some (leBytes 8 w)[i]!) do
+      throw s!"{what}: the slot at offset {off} of {x}, moved out, does not hold its old word"
   for (a, bs) in mem do
     unless r.regions.any (·.1 = a) do throw s!"{what}: the snapshot has an untracked region at {a}"
     for i in [0:bs.size] do
+      if moved.any fun (q, off, _) => q = a ∧ off ≤ i ∧ i < off + 8 then continue
       if let some v := bs[i]! then
         if c.bytes (a + i) != some v then
           throw s!"{what}: byte {a + i} is {v}, the replayed state's {c.bytes (a + i)}"
+
+/-- A reference the code drops or stores without holding a token for
+it: one it took out of a constructor it holds exclusively without a
+count change (a reused object's field, `ExpandResetReuse`). The replay
+first writes a tagged scalar into that slot, which moves the reference
+to the call (the projection `CallRules.lean` describes); the slot's
+observed bytes keep the old word until the code sets it. The slot must
+be the only one of such an object holding the reference: which one the
+code took it from is not traced. -/
+def moveOut (a : Nat) (what : String) : M Unit := do
+  let c := (← get).c
+  if decide (IsScalar a) ∨ 0 < heldFn c.held a then return
+  let cands := c.heap.flatMap fun (x, o) => match o.2 with
+    | .ctor objs sc =>
+      if o.1.rc = 1 ∧ 0 < heldFn c.held x then
+        ((List.range objs.length).filter (objs[·]? = some a)).map fun i => (x, o, objs, sc, i)
+      else []
+    | _ => []
+  let (x, o, objs, sc, i) ← match cands with
+    | [] => return
+    | [k] => pure k
+    | _ => throw s!"{what}: {a} could have been taken out of {cands.length} slots"
+  let off := 8 + 8 * i
+  let mut bs : List UInt8 := []
+  for k in [0:o.extent] do
+    let some v := c.bytes (x + k) | throw s!"{what}: byte {x + k} of the object at {x} not known"
+    bs := bs ++ [v]
+  let bs' := bs.take off ++ leBytes 8 1 ++ bs.drop (off + 8)
+  step (.write x bs' (o.1, .ctor (objs.set i 1) sc)) s!"{what}: the slot at offset {off} of {x} moved out"
+  modify fun r => { r with moved := (x, off, a) :: r.moved }
+
+/-- The replayed bytes of `n` bytes at `a`, with `len` bytes of the word
+`v` at `off`. -/
+def withWord (a n off len v : Nat) (what : String) : M (List UInt8) := do
+  let c := (← get).c
+  let mut bs : List UInt8 := []
+  for k in [0:n] do
+    let some b := c.bytes (a + k) | throw s!"{what}: byte {a + k} not known"
+    bs := bs ++ [b]
+  return bs.take off ++ leBytes len v ++ bs.drop (off + len)
+
+/-- The blocks a drop or free freed, as the allocator saw them, are the
+objects the replay freed (`gone`), each freed with its block's size when
+the free passes one; they are no longer tracked. -/
+def checkFreed (gone : List Nat) (freed : List (Nat × Option Nat)) (blocks : List (Nat × Nat)) (what : String) :
+    M Unit := do
+  let fs := freed.map (·.1)
+  unless fs.Nodup ∧ fs.all (· ∈ gone) ∧ gone.all (· ∈ fs) do
+    throw s!"{what}: the allocator freed {fs}, the replayed step {gone}"
+  for (p, n) in freed do
+    if let some n := n then
+      unless (p, n) ∈ blocks do throw s!"{what}: the block at {p} freed with the size {n}"
+  modify fun r => { r with regions := r.regions.filter (·.1 ∉ gone),
+                           moved := r.moved.filter (·.1 ∉ gone) }
 
 /-- How a call ended. -/
 inductive Ending where
@@ -362,26 +462,59 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
     | .snap m =>
       let prev := if k = 0 then none else some evs[k - 1]!
       let writable : Nat → Writable := match prev with
-        | some (.inc ..) | some (.dec ..) | some .panic => fun _ => .none
+        | some (.inc ..) | some (.dec ..) | some (.free ..) | some .panic => fun _ => .none
         | some (.alloc p ..) => fun q => if q = p then .any else .none
         | _ => fun _ => .stores
       snapshot m writable what
     | .inc a n =>
       needs (after && before) "an operation without a snapshot before and after it"
       publish a what; step (.retain a n) what
-    | .dec a =>
+    | .dec a freed =>
       needs (after && before) "an operation without a snapshot before and after it"
-      publish a what; step (.drop a) what
-    | .decFree a => throw s!"{what}: a drop that frees {a} is not replayed"
+      publish a what
+      moveOut a what
+      let c := (← get).c
+      let some o := c.heap.lookup a | throw s!"{what}: a drop of {a}, which is no object of the call"
+      if decRef o.1.rc = none then
+        step (.dropFree a) what
+        let c' := (← get).c
+        checkFreed ((c.heap.map (·.1)).filter fun q => !(c'.heap.any (·.1 = q))) freed c.blocks what
+      else
+        unless freed.isEmpty do throw s!"{what}: the allocator freed {freed.map (·.1)}, the replayed step []"
+        step (.drop a) what
+    | .free a freed =>
+      needs (after && before) "an operation without a snapshot before and after it"
+      publish a what
+      let c := (← get).c
+      step (.free a) what
+      checkFreed [a] freed c.blocks what
     | .alloc p n ss =>
       needs (after && before) "an operation without a snapshot before and after it"
       step (.alloc p n) what
       modify fun r => { r with ss := (p, ss) :: r.ss, regions := r.regions ++ [(p, n, none)],
-                               fresh := p :: r.fresh }
-    | .store a off =>
-      let some n ← isRaw a | throw s!"{what}: a store into {a}, which is not an unpublished block"
-      unless 8 ≤ off ∧ off + 8 ≤ n do throw s!"{what}: a store at offset {off} of the {n}-byte block at {a}"
-      modify fun r => { r with stores := (a, off) :: r.stores, allStores := (a, off) :: r.allStores }
+                               fresh := p :: r.fresh, inits := r.inits.filter (·.1 ≠ p) }
+    | .store a off len v kind =>
+      match ← isRaw a with
+      | some n =>
+        let slot := kind = "ctor" ∧ 8 ≤ off ∨ kind = "closure" ∧ 24 ≤ off ∨ kind = "tag" ∧ off = 7
+        unless slot ∧ off + len ≤ n do throw s!"{what}: a store at offset {off} of the {n}-byte block at {a}"
+        step (.init a (← withWord a n off len v what)) s!"{what}: the store at {a}"
+        modify fun r => { r with inits := (a, off) :: r.inits }
+      | none =>
+        -- an object the call holds exclusively: a reused constructor
+        if kind ≠ "tag" then moveOut v what
+        let c := (← get).c
+        let some o := c.heap.lookup a | throw s!"{what}: a store into {a}, which is no block or object of the call"
+        unless o.1.rc = 1 ∧ 0 < heldFn c.held a do
+          throw s!"{what}: a store into {a}, which the call does not hold exclusively"
+        let .ctor objs sc := o.2 | throw s!"{what}: a store into {a}, which is not a constructor"
+        let o' ← if kind = "tag" then pure ({ o.1 with tag := v }, o.2)
+          else if kind = "ctor" ∧ 8 ≤ off ∧ off % 8 = 0 ∧ off < 8 + 8 * objs.length then
+            pure (o.1, .ctor (objs.set ((off - 8) / 8) v) sc)
+          else throw s!"{what}: a store at offset {off} of the constructor at {a}, not one of its fields"
+        step (.write a (← withWord a o.extent off len v what) o') s!"{what}: the store at {a}"
+        modify fun r => { r with moved := r.moved.filter fun (q, f, _) => !(q = a ∧ f = off) }
+      modify fun r => { r with allStores := (a, off, len, v) :: r.allStores }
     | .hidden w => throw s!"{what}: the runtime's {w} inside the call"
     | .panic =>
       needs after "a panic without a snapshot before it"
@@ -398,6 +531,8 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
       while true do
         let some (p, _) := (← get).c.raw.head? | break
         publish p what
+      unless (← get).moved.isEmpty do
+        throw s!"{what}: the slots {(← get).moved} moved out of objects and never set"
       unless retB (← get).c r do
         throw s!"{what}: the return of {r} does not hold exactly its reference with no block"
       return .ret r
@@ -470,18 +605,22 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
   | .abort _ =>
     unless cl.released.isEmpty do throw s!"{cl.fixture} {cl.fn}: a release after an abort"
   let target (a : Nat) : String :=
-    match cl.args.idxOf? a with
-    | some i => s!"@{i}"
-    | none => if a ∈ r.fresh then "@new" else "@other"
-  let stores := r.allStores.reverse.map fun (p, off) => s!"store{target p}+{off}"
+    match cl.args.idxOf? a, cl.keeps.idxOf? a, (cl.objs.map (·.addr)).idxOf? a with
+    | some i, _, _ => s!"@{i}"
+    | none, some i, _ => s!"@k{i}"
+    | none, none, some i => if a ∈ r.fresh then "@new" else s!"@o{i}"
+    | none, none, none => if decide (IsScalar a) then s!"#{a}" else if a ∈ r.fresh then "@new" else "@other"
+  let stores := r.allStores.reverse.map fun (p, off, len, v) =>
+    if len = 1 then s!"tag{target p}={v}" else s!"store{target p}+{off}={target v}"
   let sig := (· ++ stores) <| acts.map fun
     | .retain a n => s!"retain{target a}x{n}" | .drop a => s!"drop{target a}" | .alloc _ n => s!"alloc{n}"
     | .init .. => "init" | .publish p _ => s!"publish{target p}"
+    | .dropFree a => s!"dropFree{target a}" | .write a .. => s!"write{target a}" | .free a => s!"free{target a}"
   return (ending, acts, sig)
 
 def kind : Act → String
   | .retain .. => "retain" | .drop .. => "drop" | .alloc .. => "alloc" | .init .. => "init"
-  | .publish .. => "publish"
+  | .publish .. => "publish" | .dropFree .. => "freeing drop" | .write .. => "write" | .free .. => "free"
 
 end ClosureCheck
 
@@ -519,7 +658,8 @@ def main (args : List String) : IO UInt32 := do
           | none => (kind a, 1) :: counts
       IO.println s!"steps: {cl.fixture} {cl.fn}: {" ".intercalate sig}"
   if calls.isEmpty then IO.eprintln "closurecheck: no calls"; bad := bad + 1
-  let ops := ", ".intercalate (["retain", "drop", "alloc", "init", "publish"].map fun k =>
+  let ops := ", ".intercalate (["retain", "drop", "freeing drop", "alloc", "init", "publish", "write",
+    "free"].map fun k =>
     s!"{(counts.lookup k).getD 0} {k}")
   IO.println s!"closurecheck: {calls.length} calls ({rets} returns, {aborts} aborts), steps: {ops}, {bad} failures"
   return if bad = 0 then 0 else 1

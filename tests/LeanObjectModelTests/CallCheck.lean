@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
+import LeanObjectModelTests.RCChecks
 
 /-!
 # Checking observed runs of compiled closures against the rules
@@ -23,12 +24,19 @@ return or end satisfies `CallPost` (`callPost_ok_of_check`,
 the projection: the observed run, at the tracked addresses, is that
 legal run.
 
-The steps are a subset of the rules: `retain`, a `drop` that does not
-free, `alloc`, `init` and `publish`. `closurecheck` rejects a trace
-that shows another (a freeing drop, a store into a published object, a
-free) rather than accepting it under a weaker check; what the trace
-does not show (a write outside the tracked bytes, or one undone between
-two snapshots other than through a traced store) it cannot reject.
+The steps cover every rule but `freeRaw`: `retain`; `drop`, a drop
+that does not free, and `dropFree`, one that does, with the deletion
+the runtime's loop makes (`delLoop`'s order from the replayed heap, the
+survivors' counts, `RCChecks.deletionB` proved to give `Deletion`, and
+the survivors' count bytes written, `deletionBytes_of`); `alloc`,
+`init` and `publish`; `write`, an in-place update of an object the call
+holds exclusively (a reused constructor's fields or tag); and `free`
+(`lean_del_object`). `closurecheck` rejects a trace that shows another
+(a free of a raw block, a free or allocation the runtime makes inside
+the call outside these) rather than accepting it under a weaker check;
+what the trace does not show (a write outside the tracked bytes, or one
+undone between two snapshots other than through a traced store) it
+cannot reject.
 -/
 
 namespace CallCheck
@@ -252,6 +260,165 @@ def notTaskB (o : Obj) : Bool :=
 theorem notTask_of_B {o : Obj} (h : notTaskB o = true) : ∀ size fs, o.2 ≠ .sealed .task size fs := by
   intro size fs he; simp [notTaskB, he] at h
 
+instance (o o' : Obj) : Decidable (InPlace o o') := by
+  unfold InPlace MarkKept; split <;> infer_instance
+
+instance (b : ObjBody) : Decidable (FreeObjectKind b) := by
+  unfold FreeObjectKind; split <;> infer_instance
+
+/-! ## Updates for the in-place steps -/
+
+/-- Every entry for `a` replaced by `o`. -/
+def setL (l : List (Nat × Obj)) (a : Nat) (o : Obj) : List (Nat × Obj) :=
+  l.map fun q => if q.1 = a then (a, o) else q
+
+theorem lookup_setL (l : List (Nat × Obj)) (a : Nat) (o : Obj) (b : Nat) :
+    (setL l a o).lookup b = if b = a then (l.lookup a).map (fun _ => o) else l.lookup b := by
+  induction l with
+  | nil => simp [setL, List.lookup]
+  | cons p l ih =>
+    obtain ⟨k, x⟩ := p
+    simp only [setL, List.map_cons] at ih ⊢
+    by_cases hk : k = a
+    · subst hk
+      by_cases hb : b = k
+      · subst hb; simp [List.lookup]
+      · have e : (b == k) = false := by simpa using hb
+        simp only [ite_true, List.lookup, e, hb, ite_false] at ih ⊢
+        exact ih
+    · have e : (a == k) = false := by simpa using Ne.symm hk
+      by_cases hb : b = a
+      · subst hb
+        simp only [hk, ite_false, List.lookup, e, ite_true] at ih ⊢
+        exact ih
+      · simp only [hk, ite_false, List.lookup, hb] at ih ⊢
+        split <;> simp_all
+
+theorem ofList_setL {l : List (Nat × Obj)} {a : Nat} {o o' : Obj} (ho : l.lookup a = some o) :
+    LeanHeap.ofList (setL l a o') = (LeanHeap.ofList l).set a o' := by
+  funext b
+  simp only [LeanHeap.ofList, LeanHeap.set, lookup_setL]
+  by_cases hb : b = a
+  · subst hb; simp [ho]
+  · simp [hb]
+
+theorem lookup_filter_ne (l : List (Nat × Obj)) (a b : Nat) :
+    (l.filter fun q => q.1 ≠ a).lookup b = if b = a then none else l.lookup b := by
+  induction l with
+  | nil => simp [List.lookup]
+  | cons p l ih =>
+    obtain ⟨k, x⟩ := p
+    by_cases hk : k = a
+    · subst hk
+      simp only [List.filter_cons, ne_eq, not_true_eq_false, decide_false, Bool.false_eq_true,
+        ite_false, ih]
+      by_cases hb : b = k
+      · simp [hb]
+      · have e : (b == k) = false := by simpa using hb
+        simp [List.lookup, e, hb]
+    · simp only [List.filter_cons, ne_eq, hk, not_false_eq_true, decide_true, ite_true, List.lookup]
+      split
+      · next he =>
+        simp only [beq_iff_eq] at he; subst he; simp [hk]
+      · next he =>
+        rw [ih]
+
+theorem ofList_filter_ne (l : List (Nat × Obj)) (a : Nat) :
+    LeanHeap.ofList (l.filter fun q => q.1 ≠ a) = (LeanHeap.ofList l).erase a := by
+  funext b
+  simp only [LeanHeap.ofList, LeanHeap.erase, lookup_filter_ne]
+
+/-- The tokens with the entries for `ks` set by `f`. -/
+def adjHeld (l : List (Nat × Nat)) (ks : List Nat) (f : Nat → Nat) : List (Nat × Nat) :=
+  (ks.map fun q => (q, f q)) ++ l
+
+theorem heldFn_adj {l : List (Nat × Nat)} {ks : List Nat} {f : Nat → Nat}
+    (h : ∀ q, q ∉ ks → f q = heldFn l q) : heldFn (adjHeld l ks f) = f := by
+  funext q
+  simp only [heldFn, adjHeld, lookup_append, lookup_map_self]
+  by_cases hq : q ∈ ks
+  · simp [hq]
+  · simp only [hq, ite_false, Option.none_or]
+    exact (h q hq).symm
+
+/-! ## Deletions -/
+
+/-- `rd` with each of the byte strings written at its address, the first
+listed last. -/
+def writeAll (rd : ByteReader) : List (Nat × List UInt8) → ByteReader
+  | [] => rd
+  | (a, bs) :: l => writeBytes (writeAll rd l) a bs
+
+/-- The ranges written are pairwise apart. -/
+def apartAll : List (Nat × List UInt8) → Bool
+  | [] => true
+  | (a, bs) :: l => (l.all fun p => decide (a + bs.length ≤ p.1 ∨ p.1 + p.2.length ≤ a)) && apartAll l
+
+theorem writeAll_outside {rd : ByteReader} {x : Nat} : ∀ {l : List (Nat × List UInt8)},
+    (∀ p ∈ l, x < p.1 ∨ p.1 + p.2.length ≤ x) → writeAll rd l x = rd x
+  | [], _ => rfl
+  | (a, bs) :: l, h => by
+    have ha := h (a, bs) List.mem_cons_self
+    simp only [writeAll, writeBytes]
+    split
+    · simp only at ha; omega
+    · exact writeAll_outside fun p hp => h p (List.mem_cons_of_mem _ hp)
+
+theorem bytesAt_writeBytes_apart {r : ByteReader} {a b : Nat} {bs cs : List UInt8}
+    (h : BytesAt r b cs) (hap : a + bs.length ≤ b ∨ b + cs.length ≤ a) :
+    BytesAt (writeBytes r a bs) b cs := fun i hi => by
+  simp only [writeBytes]
+  split
+  · omega
+  · exact h i hi
+
+theorem writeAll_bytesAt {rd : ByteReader} : ∀ {l : List (Nat × List UInt8)} {b : Nat} {cs : List UInt8},
+    apartAll l = true → (b, cs) ∈ l → BytesAt (writeAll rd l) b cs
+  | [], _, _, _, hm => absurd hm List.not_mem_nil
+  | (a, bs) :: l, b, cs, h, hm => by
+    simp only [apartAll, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+    simp only [writeAll]
+    rcases List.mem_cons.mp hm with he | hm
+    · simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he; exact writeBytes_bytesAt _ _ _
+    · exact bytesAt_writeBytes_apart (writeAll_bytesAt h.2 hm) (h.1 (b, cs) hm)
+
+/-- The count writes of a deletion from `H` to `H'`: each object of `S'`
+whose count changed, with its new count's bytes. -/
+def rcWrites (H H' : LeanHeap) (S' : List Nat) : List (Nat × List UInt8) :=
+  S'.filterMap fun q => match H q, H' q with
+    | some o, some o' => if o'.1.rc = o.1.rc then none else some (q, rcBytes o'.1.rc)
+    | _, _ => none
+
+theorem mem_rcWrites {H H' : LeanHeap} {S' : List Nat} {p : Nat × List UInt8}
+    (h : p ∈ rcWrites H H' S') :
+    ∃ o o', H p.1 = some o ∧ H' p.1 = some o' ∧ o'.1.rc ≠ o.1.rc ∧ p.2 = rcBytes o'.1.rc := by
+  simp only [rcWrites, List.mem_filterMap] at h
+  obtain ⟨q, _, hq⟩ := h
+  split at hq
+  · next o o' ho ho' =>
+    split at hq
+    · cases hq
+    · next hne => cases hq; exact ⟨o, o', ho, ho', hne, rfl⟩
+  · cases hq
+
+/-- The bytes `writeAll` of the count writes leaves are a deletion's. -/
+theorem deletionBytes_of {blocks : List (Nat × Nat)} {H H' : LeanHeap} {F S' : List Nat}
+    {rd : ByteReader} (hS' : Support H' S') (hap : apartAll (rcWrites H H' S') = true) :
+    DeletionBytes blocks H H' F rd (writeAll rd (rcWrites H H' S')) := by
+  refine ⟨fun x _ _ h3 => writeAll_outside fun p hp => ?_, fun c o o' ho ho' hne =>
+    writeAll_bytesAt hap ?_⟩
+  · obtain ⟨o, o', ho, ho', hne, he⟩ := mem_rcWrites hp
+    rw [he, rcBytes_length]; exact h3 _ _ _ ho ho' hne
+  · simp only [rcWrites, List.mem_filterMap]
+    exact ⟨c, hS'.2 c (by simp [ho']), by simp [ho, ho', hne]⟩
+
+/-- The objects a deletion of the objects `F` leaves: the others, each
+with the count the references from `F` leave it (dropped when it would
+be freed too: `deletionB` then rejects). -/
+def survivorsL (heap : List (Nat × Obj)) (F : List Nat) : List (Nat × Obj) :=
+  heap.filterMap fun q => if q.1 ∈ F then none else
+    (decN q.2.1.rc (edgesFrom (.ofList heap) F q.1)).map fun rc => (q.1, ({ q.2.1 with rc }, q.2.2))
+
 /-! ## Steps -/
 
 /-- The steps the checker replays. -/
@@ -260,6 +427,13 @@ inductive Act where
   | retain (a n : Nat)
   /-- `lean_dec_ref(a)` of an object it does not free. -/
   | drop (a : Nat)
+  /-- `lean_dec_ref(a)` of an object it frees, with the deletion. -/
+  | dropFree (a : Nat)
+  /-- An in-place update of the object at `a` to `o'`, the bytes `bs`
+  written at `a`. -/
+  | write (a : Nat) (bs : List UInt8) (o' : Obj)
+  /-- `lean_del_object(a)`: the free of an object held exclusively. -/
+  | free (a : Nat)
   /-- An allocation of `n` bytes at `p`. -/
   | alloc (p n : Nat)
   /-- The bytes `bs` written at `p`, inside a raw block. -/
@@ -300,6 +474,46 @@ def CS.step (c : CS) : Act → Option CS
         | none => none
       else none
     | none => none
+  | .dropFree a =>
+    match c.heap.lookup a with
+    | some o =>
+      let H := LeanHeap.ofList c.heap
+      match delLoop H (c.heap.length + 1) (fun q => ((H q).map (·.1.rc)).getD 0) a [] with
+      | some F =>
+        let heap' := survivorsL c.heap F
+        let L := rcWrites H (.ofList heap') (heap'.map (·.1))
+        if 0 < heldFn c.held a ∧ noTasks c.heap = true ∧ decRef o.1.rc = none ∧
+            decide (c.heap.map (·.1)).Nodup = true ∧ decide (heap'.map (·.1)).Nodup = true ∧
+            RCChecks.deletionB H a F (.ofList heap') (c.heap.map (·.1)) (heap'.map (·.1))
+              (c.heap.length + 1) = true ∧
+            apartAll L = true then
+          some { c with heap := heap', blocks := c.blocks.filter fun b => b.1 ∉ F,
+                        bytes := writeAll c.bytes L, held := (a, heldFn c.held a - 1) :: c.held }
+        else none
+      | none => none
+    | none => none
+  | .write a bs o' =>
+    match c.heap.lookup a with
+    | some o =>
+      if 0 < heldFn c.held a ∧ o.1.rc = 1 ∧ o'.1.rc = 1 ∧ o'.extent = o.extent ∧ InPlace o o' ∧
+          RCChecks.allocBackedB c.st.view a o' = true ∧ notTaskB o' = true ∧ a ∉ o'.2.refs ∧
+          (o'.2.refs.all fun q => decide (o'.2.refs.count q ≤ heldFn c.held q + o.2.refs.count q)) = true ∧
+          bs.length ≤ o.extent ∧ ObjAt (writeBytes c.bytes a bs) a o' ∧
+          zeroPaddedB (writeBytes c.bytes a bs) a o' = true then
+        some { c with heap := setL c.heap a o', bytes := writeBytes c.bytes a bs,
+                      held := adjHeld c.held (o.2.refs ++ o'.2.refs)
+                        fun q => heldFn c.held q + o.2.refs.count q - o'.2.refs.count q }
+      else none
+    | none => none
+  | .free a =>
+    match c.heap.lookup a with
+    | some o =>
+      if 0 < heldFn c.held a ∧ o.1.rc = 1 ∧ FreeObjectKind o.2 ∧ (c.blocks.any fun b => b.1 = a) = true then
+        some { c with heap := c.heap.filter (fun q => q.1 ≠ a), blocks := c.blocks.filter fun b => b.1 ≠ a,
+                      held := adjHeld c.held (a :: o.2.refs)
+                        fun q => heldFn c.held q - (if q = a then 1 else 0) + o.2.refs.count q }
+      else none
+    | none => none
   | .alloc p n =>
     if Packable p ∧ n ≤ mallocMax ∧ 0 < n ∧ ObjAddrOK p n ∧ apartB c p n = true then
       some { c with pending := (p, n) :: c.pending, raw := (p, n) :: c.raw }
@@ -327,6 +541,10 @@ theorem heldFn_cons (l : List (Nat × Nat)) (a v : Nat) :
   · subst h; simp
   · have : (q == a) = false := by simp [h]
     simp [this, h]
+
+theorem heldFn_dec (l : List (Nat × Nat)) (a : Nat) :
+    heldFn ((a, heldFn l a - 1) :: l) = fun q => heldFn l q - if q = a then 1 else 0 := by
+  rw [heldFn_cons]; funext q; split <;> simp_all
 
 theorem heldFn_publish (c : CS) (p : Nat) (o : Obj) :
     heldFn (publishHeld c p o) =
@@ -399,6 +617,70 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
             have := writeBytes_writesOnly c.bytes a (rcBytes rc')
             rwa [rcBytes_length] at this
         · cases h
+      · cases h
+    · cases h
+  | dropFree a =>
+    simp only [CS.step] at h
+    split at h
+    · next o ho =>
+      split at h
+      · next F hF =>
+        split at h
+        · next hc =>
+          cases h
+          obtain ⟨hheld, hnt, hdec, hnd, hnd', hdel, hap⟩ := hc
+          simp only [decide_eq_true_eq] at hnd hnd'
+          simp only [CS.st, heldFn_dec]
+          refine CallStep.drop hheld (taskFree_of_noTasks hnt a) ⟨o, ho, ?_⟩
+          simp only [hdec]
+          exact ⟨F, _, RCChecks.deletion_of_B (RCChecks.support_ofList hnd) (RCChecks.support_ofList hnd') hdel,
+            rfl, deletionBytes_of (RCChecks.support_ofList hnd') hap⟩
+        · cases h
+      · cases h
+    · cases h
+  | write a bs o' =>
+    simp only [CS.step] at h
+    split at h
+    · next o ho =>
+      split at h
+      · next hc =>
+        cases h
+        obtain ⟨hheld, hrc, hrc', hext, hip, hab, hnt, hself, hcnt, hlen, hat, hzp⟩ := hc
+        have hh : heldFn (adjHeld c.held (o.2.refs ++ o'.2.refs)
+            fun q => heldFn c.held q + o.2.refs.count q - o'.2.refs.count q) =
+            fun q => heldFn c.held q + o.2.refs.count q - o'.2.refs.count q := by
+          refine heldFn_adj fun q hq => ?_
+          simp only [List.mem_append, not_or] at hq
+          simp [List.count_eq_zero_of_not_mem hq.1, List.count_eq_zero_of_not_mem hq.2]
+        simp only [CS.st, hh, ofList_setL ho]
+        refine CallStep.write (o := o) hheld ho hrc hrc' hext hip (RCChecks.allocBacked_of_B hab)
+          (notTask_of_B hnt) hself (fun q => ?_) (fun x hx => ?_) hat (zeroPadded_of_B hzp)
+        · by_cases hq : q ∈ o'.2.refs
+          · exact of_decide_eq_true (List.all_eq_true.mp hcnt q hq)
+          · simp [List.count_eq_zero_of_not_mem hq]
+        · exact writeBytes_writesOnly c.bytes a bs x (by omega)
+      · cases h
+    · cases h
+  | free a =>
+    simp only [CS.step] at h
+    split at h
+    · next o ho =>
+      split at h
+      · next hc =>
+        cases h
+        obtain ⟨hheld, hrc, hk, hb⟩ := hc
+        obtain ⟨⟨q, n⟩, hqm, hq⟩ := List.any_eq_true.mp hb
+        simp only [decide_eq_true_eq] at hq
+        subst hq
+        have hh : heldFn (adjHeld c.held (q :: o.2.refs)
+            fun x => heldFn c.held x - (if x = q then 1 else 0) + o.2.refs.count x) =
+            fun x => heldFn c.held x - (if x = q then 1 else 0) + o.2.refs.count x := by
+          refine heldFn_adj fun x hx => ?_
+          simp only [List.mem_cons, not_or] at hx
+          simp [hx.1, List.count_eq_zero_of_not_mem hx.2]
+        simp only [CS.st, hh, ofList_filter_ne]
+        exact CallStep.free (V' := c.st.view.freeObj q) (rd' := c.bytes) hheld ho hrc hk
+          ⟨o, n, ho, hqm, rfl, fun _ _ => rfl⟩
       · cases h
     · cases h
   | alloc p n =>
