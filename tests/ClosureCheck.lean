@@ -15,7 +15,8 @@ replaying it on `CallCheck.CS`:
   reach decode, each `ObjAt` its dumped bytes with the runtime's extent,
   they are a closed and disjoint heap (`EncodesList`), and every argument
   that is not a tagged scalar is one of them; each
-  single-threaded count covers the references the entry assumes (the
+  count is single-threaded or persistent, and a single-threaded one
+  covers the references the entry assumes (the
   call's tokens, the references from the entry objects, and the
   driver's own), so the handoff supplied the ownership the replay
   starts from; the entry state is `CallCheck.entryCS` (`CallState.entry`
@@ -25,9 +26,10 @@ replaying it on `CallCheck.CS`:
   (`lean_inc_ref_n` a `retain`, a `lean_dec_ref` that does not free a
   `drop`, `lean_alloc_ctor` and `lean_alloc_closure` an `alloc`); the
   code's writes into its blocks become `init` steps of the bytes a
-  snapshot shows there (not inside a count helper, and inside an
-  allocation only into the new block), and every store into a slot
-  must be into a block not yet published, within it; a block becomes an object (`publish`) when an
+  snapshot shows there (not inside a count helper, inside an allocation
+  only into the new block, and between helpers only at the slots the
+  code stored into), and every store into a slot must be into a block
+  not yet published, within it; a block becomes an object (`publish`) when an
   operation names it or the call returns, the blocks it refers to first
   (a cycle among them is rejected);
 - every operation has a snapshot right before and after it, and a
@@ -43,7 +45,9 @@ replaying it on `CallCheck.CS`:
   call satisfies `CallPost` for the replayed states
   (`CallCheck.callPost_ok_of_check`); an end (out of memory at a
   positive size, or, with `--panics`, a terminal panic: a trace that
-  stops at a `panic`) satisfies it as an abort
+  stops at a `panic` but for the snapshot at the process's exit, which
+  shows the tracked bytes unchanged) satisfies it as an abort, and no
+  call follows it
   (`CallCheck.callPost_abort_of_check`).
 A freeing drop, an allocation or free by the runtime inside the call
 (or one a traced helper does not report), a panic that returns, or any
@@ -102,10 +106,12 @@ def decode (o : DObj) : Option Obj := do
     return (hdr, .ctor objs sc)
   else if hdr.tag = Layout.tagArray then
     let size ← le 8 8
+    if o.bytes.size < 24 + 8 * size then none
     let elems ← (List.range size).mapM fun i => le (24 + 8 * i) 8
     return (hdr, .array (← le 16 8) elems)
   else if hdr.tag = Layout.tagScalarArray then
     let size ← le 8 8
+    if o.bytes.size < 24 + size * hdr.elemSize then none
     return (hdr, .sarray (← le 16 8) (← slice 24 (24 + size * hdr.elemSize)))
   else if hdr.tag = Layout.tagString then
     let size ← le 8 8
@@ -216,6 +222,10 @@ structure Replay where
   ss : List (Nat × Nat) := []
   regions : List (Nat × Nat × Option (Array (Option UInt8))) := []
   fresh : List Nat := []
+  /-- The slots stored into since the last snapshot. -/
+  stores : List (Nat × Nat) := []
+  /-- The stores, for the call's signature. -/
+  allStores : List (Nat × Nat) := []
 
 abbrev M := StateT Replay (Except String)
 
@@ -242,12 +252,21 @@ partial def publish (p : Nat) (what : String) (path : List Nat := []) : M Unit :
     publish q what (p :: path)
   step (.publish p o) s!"{what}: publish at {p}"
 
+/-- What may have changed a block since the last snapshot. -/
+inductive Writable where
+  /-- nothing (a count helper) -/
+  | none
+  /-- the code's stores, at their slots -/
+  | stores
+  /-- anything inside the block (the helper that allocated it) -/
+  | any
+
 /-- Bring the blocks to the snapshot's bytes (`init`), those `writable`
 allows, and compare every tracked byte: each region is in the snapshot
 with its size, and a byte is unread only where the entry dump did not
 read it. Right after a count helper no block may have changed, and right
 after an allocation only the new one (the helper's own writes). -/
-def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Bool) (what : String) :
+def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Writable) (what : String) :
     M Unit := do
   let r ← get
   for (a, n, dumped) in r.regions do
@@ -262,9 +281,18 @@ def snapshot (mem : List (Nat × Array (Option UInt8))) (writable : Nat → Bool
     let some bs := (bs.toList.mapM id) | throw s!"{what}: a byte of the block at {p} not read"
     if bs.length != n then throw s!"{what}: the block at {p} has {bs.length} bytes, not {n}"
     let cur := (← get).c.bytes
-    if (List.range n).any fun i => cur (p + i) != bs[i]? then
-      unless writable p do throw s!"{what}: the block at {p} changed inside a helper that may not write it"
+    let changed := (List.range n).filter fun i => cur (p + i) != bs[i]?
+    unless changed.isEmpty do
+      match writable p with
+      | .none => throw s!"{what}: the block at {p} changed inside a helper that may not write it"
+      | .stores =>
+        -- between helpers the code writes a block only through its stores
+        for i in changed do
+          unless r.stores.any fun (q, off) => q = p ∧ off ≤ i ∧ i < off + 8 do
+            throw s!"{what}: byte {i} of the block at {p} changed without a store into it"
+      | .any => pure ()
       step (.init p bs) s!"{what}: init at {p}"
+  modify fun r => { r with stores := [] }
   let c := (← get).c
   for (a, bs) in mem do
     unless r.regions.any (·.1 = a) do throw s!"{what}: the snapshot has an untracked region at {a}"
@@ -278,10 +306,10 @@ inductive Ending where
   | ret (r : Nat)
   | abort (why : CallEnd)
 
-/-- A `panic` at index `k` is terminal: it is the call's last record
-(the runtime made no allocation or free inside the call as it reported
-it, and did not return). -/
-def terminalPanic (evs : Array Ev) (k : Nat) : Bool := k + 1 = evs.size
+/-- A `panic` at index `k` is terminal: only the snapshot taken at the
+process's exit follows it (the runtime made no allocation or free inside
+the call as it reported it, and did not return). -/
+def terminalPanic (evs : Array Ev) (k : Nat) : Bool := k + 2 = evs.size ∧ evs[k + 1]!.isSnap
 
 def replay (panics : Bool) (cl : Call) : M Ending := do
   let evs := cl.evs
@@ -295,10 +323,10 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
     match e with
     | .snap m =>
       let prev := if k = 0 then none else some evs[k - 1]!
-      let writable : Nat → Bool := match prev with
-        | some (.inc ..) | some (.dec ..) => fun _ => false
-        | some (.alloc p ..) => (· == p)
-        | _ => fun _ => true
+      let writable : Nat → Writable := match prev with
+        | some (.inc ..) | some (.dec ..) | some .panic => fun _ => .none
+        | some (.alloc p ..) => fun q => if q = p then .any else .none
+        | _ => fun _ => .stores
       snapshot m writable what
     | .inc a n =>
       needs (after && before) "an operation without a snapshot before and after it"
@@ -315,12 +343,16 @@ def replay (panics : Bool) (cl : Call) : M Ending := do
     | .store a off =>
       let some n ← isRaw a | throw s!"{what}: a store into {a}, which is not an unpublished block"
       unless 8 ≤ off ∧ off + 8 ≤ n do throw s!"{what}: a store at offset {off} of the {n}-byte block at {a}"
+      modify fun r => { r with stores := (a, off) :: r.stores, allStores := (a, off) :: r.allStores }
     | .hidden w => throw s!"{what}: the runtime's {w} inside the call"
     | .panic =>
       needs after "a panic without a snapshot before it"
-      if terminalPanic evs k then
-        if panics then return .abort .panic
-        throw s!"{what}: a terminal panic under a policy without panics"
+      unless terminalPanic evs k do
+        throw s!"{what}: a panic followed by more than the snapshot at the exit (it returned, or the runtime acted inside the call)"
+      unless panics do throw s!"{what}: a terminal panic under a policy without panics"
+      -- the exit's snapshot: nothing changed since the one before the panic
+      if let .snap m := evs[k + 1]! then snapshot m (fun _ => .none) s!"{what} (at the exit)"
+      return .abort .panic
     | .panicAlloc _ | .panicFree _ => throw s!"{what}: the runtime's allocation or free inside the call as it reports a panic"
     | .panicReturned => throw s!"{what}: a panic that returns runs lean_panic_fn inside the call"
     | .ret r =>
@@ -361,9 +393,10 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
   -- single-threaded count covers the call's tokens, the references from
   -- the entry objects and the driver's own.
   for (a, o) in heap do
+    if o.1.rc < 0 then
+      throw s!"{cl.fixture} {cl.fn}: a multi-threaded count at {a}, outside the fixtures' domain"
     if 0 < o.1.rc then
-      let need := argRefs cl.args a + (heap.map fun q => q.2.2.refs.count a).sum +
-        (if a ∈ cl.keeps then 1 else 0)
+      let need := argRefs cl.args a + (heap.map fun q => q.2.2.refs.count a).sum + cl.keeps.count a
       unless need ≤ o.1.rc.toNat do
         throw s!"{cl.fixture} {cl.fn}: the count {o.1.rc} at {a} is below the {need} references the entry assumes"
   let blocks := heap.map fun (a, o) => (a, o.extent)
@@ -382,7 +415,8 @@ def checkCall (panics : Bool) (cl : Call) : Except String (Ending × List Act ×
     match cl.args.idxOf? a with
     | some i => s!"@{i}"
     | none => if a ∈ r.fresh then "@new" else "@other"
-  let sig := acts.map fun
+  let stores := r.allStores.reverse.map fun (p, off) => s!"store{target p}+{off}"
+  let sig := (· ++ stores) <| acts.map fun
     | .retain a n => s!"retain{target a}x{n}" | .drop a => s!"drop{target a}" | .alloc _ n => s!"alloc{n}"
     | .init .. => "init" | .publish p _ => s!"publish{target p}"
   return (ending, acts, sig)
@@ -406,7 +440,11 @@ def main (args : List String) : IO UInt32 := do
   let mut rets := 0
   let mut aborts := 0
   let mut counts : List (String × Nat) := []
+  let mut ended := false
   for cl in calls do
+    if ended then
+      IO.eprintln s!"closurecheck: {cl.fixture} {cl.fn}: a call after one that ended the process"
+      bad := bad + 1
     match checkCall panics cl with
     | .error e => IO.eprintln s!"closurecheck: {e}"; bad := bad + 1
     | .ok (ending, acts, sig) =>
@@ -414,6 +452,7 @@ def main (args : List String) : IO UInt32 := do
       | .ret _ => rets := rets + 1
       | .abort why =>
         aborts := aborts + 1
+        ended := true
         IO.println s!"closurecheck: {cl.fixture} {cl.fn} ends in {match why with
           | .outOfMemory n => s!"out of memory at {n} bytes" | .internal => "internal" | .panic => "a panic"}"
       for a in acts do

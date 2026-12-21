@@ -412,7 +412,7 @@ and its exit are on main.
       allocating code, scalar and heap captures (exclusive and shared
       closures), under- and over-application, out of memory and a
       terminal panic, 13 calls, with each fixture's arguments and steps
-      pinned and 20 corrupted traces rejected. The replay
+      pinned and 25 corrupted traces rejected. The replay
       covers retain, non-freeing drops, allocation, initialization and
       publication only;
     - `lean_thunk_get` on a forced thunk (the path that does not reach

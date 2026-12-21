@@ -30,13 +30,16 @@ names=$(python3 -I scripts/closures.py "$work/Closures.c" "$work/ClosuresT.c")
 # applications, and the closure one code returns.
 want="l_clKeep___boxed l_clPanic___boxed l_clSel l_mkConst___lam__0 l_mkId___redArg___lam__0___boxed l_mkPair___redArg___lam__0 l_mkScal___lam__0 l_mkTwo___redArg___lam__0"
 [ "$(echo $names)" = "$want" ] || { echo "closures: the codes wrapped are $(echo $names), not $want"; exit 1; }
-# The audit rejects an untraced call anywhere in a code's body: here
-# before the last return of l_clPanic (its panic branch) and of l_clSel
-# (its second branch).
+# The audit rejects an untraced call anywhere in a code's body, however
+# spelled: here before the last return of l_clPanic (its panic branch)
+# and of l_clSel (its second branch), as `f(x)`, `f (x)` and an
+# indirect call through a cast.
 for fn in l_clPanic l_clSel; do
-  python3 -I - "$work/Closures.c" "$fn" "$work/bad.c" <<'PY'
+  for form in 'lean_mark_mt(VAR);|lean_mark_mt' 'lean_mark_mt (VAR);|lean_mark_mt' \
+              '((void (*)(lean_object*))lean_mark_mt)(VAR);|an indirect call in '"$fn"; do
+    python3 -I - "$work/Closures.c" "$fn" "${form%%|*}" "$work/bad.c" <<'PY'
 import re, sys
-src, fn, dst = sys.argv[1:]
+src, fn, stmt, dst = sys.argv[1:]
 L = open(src).read().split("\n")
 i = next(k for k, l in enumerate(L) if re.match(rf"LEAN_EXPORT lean_object\* {fn}\(.*\)\{{$", l))
 depth, j, last = 0, i, None
@@ -46,14 +49,15 @@ while True:
     if depth == 0 and j > i: break
     j += 1
 var = re.match(r"return (\w+);", L[last]).group(1)
-L.insert(last, f"lean_mark_mt({var});")
+L.insert(last, stmt.replace("VAR", var))
 open(dst, "w").write("\n".join(L))
 PY
-  if out=$(python3 -I scripts/closures.py "$work/bad.c" "$work/badT.c"); then
-    echo "closures self-test: an untraced call in $fn was not rejected"; exit 1
-  fi
-  grep -q "the codes call \['lean_mark_mt'\]" <<<"$out" ||
-    { echo "closures self-test: an untraced call in $fn was rejected for another reason: $out"; exit 1; }
+    if out=$(python3 -I scripts/closures.py "$work/bad.c" "$work/badT.c"); then
+      echo "closures self-test: an untraced call (${form%%|*}) in $fn was not rejected"; exit 1
+    fi
+    grep -q "the codes call \[.*'${form#*|}" <<<"$out" ||
+      { echo "closures self-test: an untraced call in $fn was rejected for another reason: $out"; exit 1; }
+  done
 done
 flags=(-std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -Ifixtures)
 # The emitted C's own warnings (unused labels and variables) are not the
@@ -75,18 +79,19 @@ grep -q "^closurecheck: 11 calls (11 returns, 0 aborts), .*, 0 failures$" <<<"$s
   { echo "closures: expected 11 returning calls"; exit 1; }
 # Each fixture's calls and their steps, with what each retain, drop and
 # publication is of (@I the call's argument I, @new a block it
-# allocated), so that a fixture that stops exercising its case (a
-# branch, the capture passed, the closure returned) fails here.
+# allocated), and then the stores the code made (at their offsets), so
+# that a fixture that stops exercising its case (a branch, the capture
+# passed, the closure returned) or loses a traced store fails here.
 cat > "$work/steps.want" <<'EOF'
 steps: identity l_mkId___redArg___lam__0___boxed: retain@0x1 drop@0
-steps: alloc l_mkPair___redArg___lam__0: retain@0x1 alloc24 init init publish@new
-steps: scalar_capture l_mkScal___lam__0: alloc24 init init publish@new
-steps: heap_capture_exclusive l_mkConst___lam__0: alloc24 init init publish@new
-steps: heap_capture_shared l_mkConst___lam__0: alloc24 init init publish@new
-steps: under l_mkTwo___redArg___lam__0: alloc24 init init publish@new
-steps: over l_clSel: drop@1 alloc32 init init publish@new
+steps: alloc l_mkPair___redArg___lam__0: retain@0x1 alloc24 init init publish@new store@new+8 store@new+16
+steps: scalar_capture l_mkScal___lam__0: alloc24 init init publish@new store@new+8 store@new+16
+steps: heap_capture_exclusive l_mkConst___lam__0: alloc24 init init publish@new store@new+8 store@new+16
+steps: heap_capture_shared l_mkConst___lam__0: alloc24 init init publish@new store@new+8 store@new+16
+steps: under l_mkTwo___redArg___lam__0: alloc24 init init publish@new store@new+8 store@new+16
+steps: over l_clSel: drop@1 alloc32 init init publish@new store@new+24
 steps: over l_clKeep___boxed: retain@1x1 drop@1 drop@0
-steps: over_other l_clSel: drop@0 alloc32 init init publish@new
+steps: over_other l_clSel: drop@0 alloc32 init init publish@new store@new+24
 steps: over_other l_clKeep___boxed: retain@1x1 drop@1 drop@0
 steps: panic_returns l_clPanic___boxed: drop@0
 EOF
@@ -175,7 +180,7 @@ env -u LEAN_ABORT_ON_PANIC LEAN_BACKTRACE=0 "$work/closures" panic-returns > "$w
 if out=$("$check" --panics "$work/pret.txt" 2>&1); then
   echo "closures: a panic that returns was accepted"; exit 1
 fi
-grep -q "panic_returns_default l_clPanic___boxed record [0-9]*: the runtime's allocation or free inside the call as it reports a panic" <<<"$out" ||
+grep -q "panic_returns_default l_clPanic___boxed record [0-9]*: a panic followed by more than the snapshot at the exit" <<<"$out" ||
   { echo "closures: a panic that returns was rejected for another reason"; echo "$out"; exit 1; }
 
 # Corrupted traces: each must be rejected.
@@ -236,6 +241,21 @@ elif name == "count-low":     # an entry count below the references it must cove
 elif name == "store-entry":   # a store into an argument
     s = fixture("alloc"); a = L[first(r"arg ", s)].split()[1]
     L.insert(first(r"op alloc ", s), f"op store {a} 8")
+elif name == "store-missing": # a block's slots written without a logged store
+    L[:] = [l for l in L if not l.startswith("op store ")]
+elif name == "keep-twice":    # the driver's reference counted once for two keeps
+    s = fixture("identity"); a = L[first(r"arg ", s)].split()[1]
+    i = first(rf"keep {a}$", s); L.insert(i, L[i])
+elif name == "mt-count":      # a multi-threaded count at entry
+    s = fixture("identity"); a = L[first(r"arg ", s)].split()[1]
+    i = first(rf"obj {a} ", s); m = L[i].split(); L[i] = " ".join(m[:4] + ["ffffffff" + m[4][8:]])
+elif name == "panic-continues": # a terminal panic's trace that goes on to return
+    i = first(r"panic$"); r = L[first(r"arg ")].split()[1]
+    j = i + 1
+    while j < len(L) and (L[j] == "snap" or L[j].startswith("mem ")): j += 1
+    L.insert(j, f"ret {r}")
+elif name == "call-after-end": # a call after the one that ended the process
+    s = first(r"call "); L += L[s:] + [""]
 elif name == "store-outside": # a store past the end of the block
     i = first(r"op store ", fixture("alloc")); m = L[i].split(); L[i] = f"op store {m[2]} 18"
 else:
@@ -274,6 +294,22 @@ keep-write|identity [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed sta
 count-low|identity [^ ]*: the count 1 at [0-9]+ is below the 2 references the entry assumes
 store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which is not an unpublished block
 store-outside|alloc [^ ]* record [0-9]+: a store at offset 24 of the 24-byte block at [0-9]+
+store-missing|alloc [^ ]* record [0-9]+: byte [0-9]+ of the block at [0-9]+ changed without a store into it
+keep-twice|identity [^ ]*: the count 2 at [0-9]+ is below the 3 references the entry assumes
+mt-count|identity [^ ]*: a multi-threaded count at [0-9]+, outside the fixtures' domain
+MUTATIONS
+while IFS='|' read -r src m flag want; do
+  python3 -I "$work/mutate.py" "$work/$src" "$m" "$work/mut.txt"
+  cmp -s "$work/$src" "$work/mut.txt" && { echo "closures self-test: the mutation $m changed nothing"; exit 1; }
+  if out=$("$check" $flag "$work/mut.txt" 2>&1); then
+    echo "closures self-test: the mutation $m was not rejected"; exit 1
+  fi
+  grep -Eq "^closurecheck: $want" <<<"$out" ||
+    { echo "closures self-test: the mutation $m was rejected for another reason"; echo "$out"; exit 1; }
+  nmut=$((nmut + 1))
+done <<'MUTATIONS'
+panic.txt|panic-continues|--panics|panic [^ ]* record [0-9]+: a panic followed by more than the snapshot at the exit
+oom.txt|call-after-end||oom [^ ]*: a call after one that ended the process
 MUTATIONS
 sed 's/^end oom 18$/end oom 0/' "$work/oom.txt" > "$work/mut.txt"
 cmp -s "$work/oom.txt" "$work/mut.txt" && { echo "closures self-test: the oom mutation changed nothing"; exit 1; }

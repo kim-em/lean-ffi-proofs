@@ -47,14 +47,21 @@ for l in src.split("\n"):
         depth += l.count("{") - l.count("}")
         if depth == 0: cur = None
 if cur is not None: print(f"closures.py: the body of {cur} does not end"); sys.exit(1)
+# Casts the emitter writes (`(lean_object*)(x)`), removed before looking
+# for calls: what is left of a parenthesis right after a closing one is
+# an indirect call, which is rejected.
+CAST = re.compile(r"\((?:const )?(?:lean_object|void|uint8_t|uint16_t|uint32_t|uint64_t|size_t|double|float)\s*\**\s*\)")
+KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof"}
 seen, todo, bad = set(), list(names), set()
 while todo:
     f = todo.pop()
     if f in seen or f not in bodies: continue
     seen.add(f)
-    for g in re.findall(r"\b([A-Za-z_]\w*)\(", "\n".join(bodies[f][1:])):
+    text = CAST.sub(" ", "\n".join(bodies[f][1:]))
+    if re.search(r"\)\s*\(", text): bad.add(f"an indirect call in {f}")
+    for g in re.findall(r"\b([A-Za-z_]\w*)\s*\(", text):
         if g in bodies: todo.append(g)
-        elif g not in TRACED | PURE | {"sizeof"}: bad.add(g)
+        elif g not in TRACED | PURE | KEYWORDS: bad.add(g)
 missing = [n for n in names if n not in bodies]
 if missing: print(f"closures.py: no definition of {missing}"); sys.exit(1)
 if bad:

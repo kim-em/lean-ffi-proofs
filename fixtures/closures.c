@@ -37,7 +37,8 @@ Output, one record per line, numbers in hex:
                         the call that no operation above accounts for
                         (the trace stops after a free)
   panic                 lean_panic_fn or lean_panic_fn_borrowed was called
-                        (with a tagged-scalar default)
+                        (with a tagged-scalar default); a terminal one is
+                        followed by a snap at the process's exit
   op panic alloc P N | op panic free P   an allocation or free by the
                         runtime while it reports the panic
   op panic returned     the panic returned its default
@@ -218,6 +219,11 @@ void lom_op_panic(void) {
     panicking = 1;
 }
 
+/* At the exit a terminal panic makes: the tracked bytes then. */
+static void at_exit(void) {
+    if (panicking && tracing()) { lom_snap(); fflush(stdout); }
+}
+
 void lom_op_panic_returned(void) {
     panicking = 0;
     if (!tracing()) return;
@@ -304,6 +310,7 @@ static void run(void) {
 }
 
 int main(int argc, char **argv) {
+    atexit(at_exit);
     lean_initialize_runtime_module();
     lean_object *res = initialize_Closures(1);
     if (lean_io_result_is_error(res)) { fprintf(stderr, "closures: initialization failed\n"); return 2; }
