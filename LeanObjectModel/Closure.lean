@@ -455,8 +455,11 @@ could hold of the closure's heap and of no consistent one (a captured
 object whose shape `Obj.WF` rejects, say), leaving the code
 unconstrained. `CapturesInhabited` (decision 46 c) excludes that: the
 captures alone have an entry state with their shapes as in `H`, where
-`Cap` then holds. It does not ask that every argument fit beside them
-(a large capture can leave no room for a large argument). That state
+`Cap` then holds. It rules out impossible capture shapes, not an empty
+domain of saturated calls: it does not ask that any argument fit beside
+the captures (a capture leaving 32 free bytes leaves no room for a
+`String`, whose least extent is 33), and where none fits `Accepts1` is
+vacuous. That state
 need not be the one an application reaches: `apply1_callPost` asks its
 caller for that one (`EntryOK` and `Cap`), which is not yet derived
 from `ApplyPre`. -/
