@@ -109,15 +109,10 @@ conditions (`DropPreGlobal`'s last conjunct, from `DropPre`) would then
 apply to the fresh object; a scalar array or string reaches only itself
 (`reachClosed_of_leaf`). Neither is part of a domain.
 
-Not restated here: `lean_copy_expand_array_nonlinear` and
-`lean_ensure_exclusive_array`. The array copy's shared path increments
-each element (`IncEach`) before the drop; as one step under
-`GlobalInv` that needs a whole-step form of `IncEach` (`GlobalCount.inc`
-is per object), and to keep the drop's domain across it, that the
-increments make no element's count exhaustible (the logical count
-monotone under `incIter`) and that each changed header's object stays
-encoded. Its exclusive path moves the elements (`GlobalCount.copyStale`
-per element, then `GlobalCount.freeDirect`).
+`lean_copy_expand_array_nonlinear` and `lean_ensure_exclusive_array`
+are restated in `ArrayGlobal.lean`: the shared path's increments as one
+step under `GlobalInv`, and its exclusive path's move of the elements
+(`GlobalCount.copyStale` per element, then `GlobalCount.freeDirect`).
 -/
 
 @[expose] public section

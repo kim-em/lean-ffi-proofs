@@ -1,0 +1,410 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+import LeanObjectModelTests.GlobalInv
+
+/-!
+# The array copy's and `lean_ensure_exclusive_array`'s domains over the global invariant
+
+Non-vacuity of `CopyArrayPreGlobal` and `ArrayEnsureExclusivePreGlobal`,
+on one heap: the invocation holds a multi-threaded `Array` `A` (count 1,
+the copy's shared path) and a single-threaded exclusive `Array` `B` (the
+exclusive path), each with one element; another thread is paused
+mid-copy (`lean_copy_expand_array` between writing `c` into its fresh
+result and incrementing it, `GlobalInv`'s tests' `paused` state), so
+`c`'s count is behind its references. `RCSoundMT` fails, so the old
+domains (`CopyExpandArrayPre`, `ArrayEnsureExclusivePre`) reject the
+state; the new ones accept it, and `B` is exclusive in the global sense.
+
+The whole-step facts (`CopyArrayPreGlobal.copy`,
+`ArrayEnsureExclusivePreGlobal.facts`) apply to this state: should
+either call return, the invariant holds after it with the paused
+thread's transfer still in the ledger, and the result is exclusive.
+(No run of the calls is built here: the outcome is a hypothesis.)
+The step lemmas' hypotheses hold there too: the invocation's own copy of
+`A` writing its element before incrementing it (`GlobalCount.publishFresh`,
+a second `incPending` entry beside the paused thread's), the increment
+settling it (`GlobalCount.commitEach`), and the exclusive path's move of
+`B`'s element (`GlobalCount.moveFresh`).
+-/
+
+namespace LeanObjectModelTests.ArrayGlobal
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv
+
+/-- A one-element array at the count `rc`. -/
+def arr (rc : Int) (e : Nat) : Obj := (⟨rc, 0, 0, Layout.tagArray⟩, .array 1 [e])
+
+/-- A constructor with no fields at the count `rc`. -/
+def leaf (rc : Int) : Obj := (⟨rc, 8, 0, 0⟩, .ctor [] [])
+
+/-- `A` (`0x500`) multi-threaded at `-1` with its element `0x800`, `B`
+(`0x700`) single-threaded at 1 with its element `0x900`; the paused
+copy's fresh result (`0x100`), shared source (`0x200`) and element `c`
+(`0x300`), `c` at `-1`: its edges from the source and from the fresh
+result, whose increment is pending. -/
+def l : List (Nat × Obj) :=
+  [(0x500, arr (-1) 0x800), (0x700, arr 1 0x900), (0x800, leaf (-1)), (0x900, leaf 1),
+    (0x100, (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x200, (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])),
+    (0x300, leaf (-1))]
+
+/-- The invocation holds `A` and `B`; the copying thread holds its fresh
+result and the source array twice. -/
+def hl : List (Nat × Nat) := [(0x500, 1), (0x700, 1), (0x100, 1), (0x200, 2)]
+
+/-- The invocation's references (those it may end). -/
+def own : Nat → Nat := heldOf [(0x500, 1), (0x700, 1)]
+
+/-- The transfer in flight: the paused copy's element increment. -/
+def L : List InFlight := [.incPending 0x300]
+
+/-- The view: every object has its block, the paused copy's fresh
+result (allocated before its element is written) included. -/
+def V : AllocView := ⟨.ofList l, [], [(0x500, 32), (0x700, 32), (0x800, 8), (0x900, 8),
+  (0x100, 32), (0x200, 32), (0x300, 8)]⟩
+
+theorem heap_A : V.heap 0x500 = some (arr (-1) 0x800) := rfl
+
+theorem heap_B : V.heap 0x700 = some (arr 1 0x900) := rfl
+
+theorem heap_e : V.heap 0x800 = some (leaf (-1)) := rfl
+
+theorem heap_f : V.heap 0x900 = some (leaf 1) := rfl
+
+theorem inv : GlobalInv V (heldOf hl) L [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+/-- `RCSoundMT` fails: the copied element's count is behind its edges. -/
+theorem not_rcSoundMT : ¬ RCSoundMT V.heap (heldOf hl) := by
+  rintro ⟨S, hS, hb⟩
+  have := hb 0x300 _ 1 rfl (by decide)
+  rw [edgesFrom_support hS ⟨by decide, fun a ha => lookup_isSome_mem (l := l) ha⟩] at this
+  revert this; decide
+
+theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
+  simp only [own, heldOf, hl, List.lookup]
+  by_cases h1 : q = 0x500
+  · subst h1; decide
+  · by_cases h2 : q = 0x700
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+theorem noSrc (a : Nat) : ∀ x ∈ L, x.src ≠ some a := by simp [L, InFlight.src]
+
+theorem staleOnly {a : Nat} (ha : a ≠ 0x300) : StaleOnly L a := fun x hx hxa => by
+  simp only [L, List.mem_singleton] at hx; subst hx
+  exact absurd hxa.symm (by simpa [InFlight.target] using ha)
+
+/-- Some bytes encode the heap, and the view's blocks are its objects'. -/
+theorem wf : ∃ rd, V.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l) (by decide)).mpr (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_⟩
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
+/-- The objects of `l` are aligned and pairwise disjoint. -/
+theorem layout : ∀ p ∈ l, ObjAddrOK p.1 p.2.extent ∧
+    ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
+  decide
+
+/-- What a drop of `A` or `B` reaches: the array and its element. -/
+theorem reach {p q : Nat} (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) {c : Nat}
+    (h : Reachable V.heap (· = p) c) : c = p ∨ c = q := by
+  induction h with
+  | root h => exact .inl h
+  | edge _ ho hb ih =>
+    rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases ih with rfl | rfl <;>
+      (first | rw [heap_A] at ho | rw [heap_B] at ho | rw [heap_e] at ho | rw [heap_f] at ho) <;>
+      cases ho <;> simp_all [arr, leaf, ObjBody.refs, ObjBody.fields, IsScalar]
+
+/-- The drop that ends the copy of `A` or `B` is in its domain over the
+global invariant, from bytes encoding the heap. -/
+theorem dropPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
+    (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
+    DropPreGlobal (heldOf hl) own L [] p V rd := by
+  refine ⟨inv, own_le, by rcases hp with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide, fun x hx c hc => ?_,
+    fun c o _ ho => ?_, fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
+    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  · simp only [L, List.mem_singleton] at hx; subst hx
+    refine ⟨fun ht => ?_, by simp [InFlight.src]⟩
+    simp only [InFlight.target] at ht; subst ht
+    rcases reach hp hc.reachable with h | h <;> rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      revert h <;> decide
+  · obtain ⟨k1, k2⟩ := layout (c, o) (mem_of_lookup ho)
+    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
+  · have hr := reach hp hc
+    rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases hr with rfl | rfl
+    · rw [heap_A] at ho; cases ho
+      exact ⟨show (0x500, 32) ∈ V.blocks by simp [V], by unfold Packable; decide,
+        fun _ _ => by simp [arr]⟩
+    · rw [heap_e] at ho; cases ho
+      exact ⟨show ∃ n, (0x800, n) ∈ V.blocks from ⟨8, by simp [V]⟩, by unfold Packable; decide,
+        fun _ _ => by simp [leaf]⟩
+    · rw [heap_B] at ho; cases ho
+      exact ⟨show (0x700, 32) ∈ V.blocks by simp [V], by unfold Packable; decide,
+        fun _ _ => by simp [arr]⟩
+    · rw [heap_f] at ho; cases ho
+      exact ⟨show ∃ n, (0x900, n) ∈ V.blocks from ⟨8, by simp [V]⟩, by unfold Packable; decide,
+        fun _ _ => by simp [leaf]⟩
+
+/-- The copy of `A` (shared) and of `B` (exclusive) are in the copy's
+domain over the global invariant. -/
+theorem copyPre {rd : ByteReader} (hV : V.WF rd) {p q : Nat}
+    (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900) :
+    CopyArrayPreGlobal (heldOf hl) own L [] p false V rd := by
+  have hq : (V.heap q).isSome := by rcases hp with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+  refine ⟨?_, (dropPre hV hp).at_incEach (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1) _⟩
+  rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · refine ⟨_, _, _, heap_A, hV.1.objAt heap_A, by decide, fun c hc => ⟨by simp, ?_⟩, noSrc _⟩
+    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hq
+  · refine ⟨_, _, _, heap_B, hV.1.objAt heap_B, by decide, fun c hc => ⟨by simp, ?_⟩, noSrc _⟩
+    simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; exact hq
+
+/-! ## The copy -/
+
+/-- The copies of `A` and `B` are outside `CopyExpandArrayPre`, -/
+example : ¬ CopyExpandArrayPre (heldOf hl) own 0x500 false V ∧
+    ¬ CopyExpandArrayPre (heldOf hl) own 0x700 false V :=
+  ⟨fun h => not_rcSoundMT h.2.1.1, fun h => not_rcSoundMT h.2.1.1⟩
+
+/-- and inside its restatement over the global invariant, where `B`, on
+the exclusive path, is exclusive in the global sense, nothing in the
+ledger from it. -/
+example : ∃ rd, CopyArrayPreGlobal (heldOf hl) own L [] 0x500 false V rd ∧
+    CopyArrayPreGlobal (heldOf hl) own L [] 0x700 false V rd ∧
+    GlobalExclusive V.heap (heldOf hl) own L 0x700 := by
+  obtain ⟨rd, hV⟩ := wf
+  have hB := copyPre hV (.inr ⟨rfl, rfl⟩)
+  exact ⟨rd, copyPre hV (.inl ⟨rfl, rfl⟩), hB, (hB.exclusive heap_B rfl).1⟩
+
+/-- The whole-step fact applies to this state: should the copy of `A`
+(shared) or `B` (exclusive) return, the invariant holds after it, the
+paused thread's transfer still in the ledger, and the result is
+exclusive. -/
+example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V.WF rd)
+    {p q : Nat} (hp : p = 0x500 ∧ q = 0x800 ∨ p = 0x700 ∧ q = 0x900)
+    (hc : CopyExpandArray E p false V rd (.ok (r, V', rd'))) :
+    ∃ L₂, GlobalInv V' (fun c => heldOf hl c + single r c - single p c) (L ++ L₂) [] ∧
+      GlobalExclusive V'.heap (fun c => heldOf hl c + single r c - single p c)
+        (fun c => own c + single r c - single p c) (L ++ L₂) r := by
+  obtain ⟨-, -, -, -, -, -, L₂, -, -, hG, -, -, hx⟩ := (copyPre hV hp).copy
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed p) hc
+  exact ⟨L₂, hG, hx⟩
+
+/-! ## `lean_ensure_exclusive_array` -/
+
+/-- `lean_ensure_exclusive_array` of `A` (the copy path) and of `B` (`B`
+returned as is) are outside `ArrayEnsureExclusivePre`, -/
+example : ¬ ArrayEnsureExclusivePre (heldOf hl) own 0x500 V ∧
+    ¬ ArrayEnsureExclusivePre (heldOf hl) own 0x700 V :=
+  ⟨fun h => not_rcSoundMT h.1.1, fun h => not_rcSoundMT h.1.1⟩
+
+theorem ensurePre {rd : ByteReader} (hV : V.WF rd) :
+    ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd ∧
+      ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd :=
+  ⟨⟨inv, own_le, by decide, _, _, _, heap_A,
+    fun h => absurd h (by decide), fun _ => copyPre hV (.inl ⟨rfl, rfl⟩)⟩,
+   ⟨inv, own_le, by decide, _, _, _, heap_B, fun _ => ⟨staleOnly (by decide), by decide, (hV.1.objAt heap_B).rcBytes⟩,
+      fun h => absurd rfl h⟩⟩
+
+/-- and inside its restatement over the global invariant. -/
+example : ∃ rd, ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x500 V rd ∧
+    ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] 0x700 V rd ∧
+    GlobalExclusive V.heap (heldOf hl) own L 0x700 := by
+  obtain ⟨rd, hV⟩ := wf
+  exact ⟨rd, (ensurePre hV).1, (ensurePre hV).2, (ensurePre hV).2.exclusive heap_B rfl⟩
+
+/-- The whole-step fact applies: should `lean_ensure_exclusive_array`
+of `A` (copied) or `B` (returned as is) return, the invariant holds
+after it, the paused transfer still in the ledger, and the result is
+exclusive. -/
+example {rd rd' : ByteReader} {E : RuntimeEnv} {p r : Nat} {V' : AllocView} (hV : V.WF rd)
+    (hp : p = 0x500 ∨ p = 0x700) (he : ArrayEnsureExclusive E p V rd (.ok (r, V', rd'))) :
+    ∃ L₂, GlobalInv V' (fun c => heldOf hl c + single r c - single p c) (L ++ L₂) [] ∧
+      GlobalExclusive V'.heap (fun c => heldOf hl c + single r c - single p c)
+        (fun c => own c + single r c - single p c) (L ++ L₂) r := by
+  have h : ArrayEnsureExclusivePreGlobal (heldOf hl) own L [] p V rd := by
+    rcases hp with rfl | rfl
+    · exact (ensurePre hV).1
+    · exact (ensurePre hV).2
+  obtain ⟨L₂, -, hG, -, hx, -⟩ := h.facts
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed p) he
+  exact ⟨L₂, hG, hx⟩
+
+/-! ## The steps, with the other thread paused -/
+
+/-- The invocation's copy of `A` into a fresh `0xA00` writes `A`'s element
+before incrementing it: a second "edge written, awaiting increment"
+entry, beside the paused thread's; the increment settles it, the paused
+thread's still in the ledger. -/
+example : GlobalCount (V.heap.set 0xA00 (arr 1 0x800)) (fun c => heldOf hl c + single 0xA00 c)
+      ([.incPending 0x800] ++ L) [] ∧
+    ∃ L₃, (∀ x ∈ L₃, ∃ c o, x = .skippedInc c ∧
+        (V.heap.set 0xA00 (arr 1 0x800)).incEach [0x800] c = some o ∧
+        (rcKind o.1.rc).logical = none) ∧
+      GlobalCount ((V.heap.set 0xA00 (arr 1 0x800)).incEach [0x800])
+        (fun c => heldOf hl c + single 0xA00 c) (L ++ L₃) [] := by
+  have h₁ := inv.1.publishFresh (r := 0xA00) rfl (arr 1 0x800) rfl fun w hw => by
+    simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hw; subst hw
+    exact ⟨by simp, rfl⟩
+  refine ⟨h₁, h₁.commitEach fun w hw => ?_⟩
+  simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hw; subst hw
+  exact ⟨by simp, leaf (-1), rfl, by decide, by decide⟩
+
+/-- The exclusive path's move of `B`'s element into a fresh `0xA00` and
+the free of `B`, as one step, with the paused thread's transfer still in
+the ledger. -/
+example : GlobalCount ((V.heap.set 0xA00 (arr 1 0x900)).erase 0x700)
+    (fun c => heldOf hl c + single 0xA00 c - single 0x700 c) L [] :=
+  inv.1.moveFresh heap_B rfl (by decide) (staleOnly (by decide))
+    (fun x hx => by simp only [L, List.mem_singleton] at hx; subst hx; simp [InFlight.src]) rfl
+    (arr 1 0x900) rfl rfl
+
+/-! ## A pending acquisition of an element: the drop after the increments -/
+
+/-- `A₂` (`0x500`), multi-threaded at `-1`, with its element `0x800` at
+`-1`: another thread holds `0x800` and has not made its acquisition's
+increment (`incPending`), so `0x800`'s count covers only `A₂`'s edge. A
+drop of `A₂` before the copy could exhaust `0x800`, so the drop's domain
+read on the heap before the copy rejects the entry; the copy first
+increments `0x800` to `-2`, and the drop after it cannot exhaust it. -/
+def l₂ : List (Nat × Obj) := [(0x500, arr (-1) 0x800), (0x800, leaf (-1))]
+
+def hl₂ : List (Nat × Nat) := [(0x500, 1), (0x800, 1)]
+
+def own₂ : Nat → Nat := heldOf [(0x500, 1)]
+
+def L₂ : List InFlight := [.incPending 0x800]
+
+def V₂ : AllocView := ⟨.ofList l₂, [], [(0x500, 32), (0x800, 8)]⟩
+
+theorem inv₂ : GlobalInv V₂ (heldOf hl₂) L₂ [] :=
+  ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
+
+theorem own_le₂ (q : Nat) : own₂ q ≤ heldOf hl₂ q := by
+  simp only [own₂, heldOf, hl₂, List.lookup]
+  by_cases h1 : q = 0x500
+  · subst h1; decide
+  · by_cases h2 : q = 0x800
+    · subst h2; decide
+    · simp [beq_false_of_ne h1, beq_false_of_ne h2]
+
+/-- Before the copy, the drop of `A₂` can exhaust `0x800`, -/
+theorem exhausts₂ : DropExhausts V₂.heap 0x500 0x800 :=
+  .mk (n := 1) [0x500] rfl rfl (by decide)
+    (fun b hb => by
+      simp only [List.mem_singleton] at hb; subst hb
+      exact .mk (n := 1) [] rfl rfl List.nodup_nil (fun _ h => by cases h) (by decide))
+    (by decide)
+
+/-- so `A₂`'s copy is outside the domain that reads the drop's ledger
+condition before the increments: -/
+example (rd : ByteReader) : ¬ DropPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 V₂ rd := fun h => by
+  have := (h.2.2.2.1 _ (List.mem_singleton_self _) 0x800 exhausts₂).1 rfl
+  simp [InFlight.src] at this
+
+/-- After the increments, the only object the drop of `A₂` can exhaust
+is `A₂`. -/
+theorem exhausts_eq₂ {c : Nat} (h : DropExhausts (V₂.heap.incEach [0x800]) 0x500 c) :
+    c = 0x500 := by
+  induction h with
+  | @mk c o n R ho hn hR _ hle ih =>
+    by_cases e : c = 0x500
+    · exact e
+    have key : ∀ p ∈ l₂, p.1 ≠ 0x500 → ((V₂.heap.incEach [0x800]) p.1).all fun o =>
+        (rcKind o.1.rc).logical.all fun n =>
+          edgesFrom (V₂.heap.incEach [0x800]) [0x500] p.1 + single 0x500 p.1 < n := by decide
+    obtain ⟨o₁, ho₁, -⟩ := LeanHeap.incEach_some ho
+    have k := key (c, o₁) (mem_of_lookup ho₁) e
+    simp only [ho, Option.all_some, hn] at k
+    have hlt : edgesFrom (V₂.heap.incEach [0x800]) [0x500] c + single 0x500 c < n := by simpa using k
+    have := edgesFrom_le_of_sub (H := V₂.heap.incEach [0x800]) (S := [0x500]) hR (by decide)
+      (fun b hb => by simp [ih b hb]) c
+    omega
+
+theorem reach₂ {c : Nat} (h : Reachable V₂.heap (· = 0x500) c) : c = 0x500 ∨ c = 0x800 := by
+  induction h with
+  | root h => exact .inl h
+  | edge _ ho hb ih =>
+    rcases ih with rfl | rfl
+    · have e : V₂.heap 0x500 = some (arr (-1) 0x800) := rfl
+      rw [e] at ho; cases ho
+      simp [arr, ObjBody.refs, ObjBody.fields, IsScalar] at hb; exact .inr hb
+    · have e : V₂.heap 0x800 = some (leaf (-1)) := rfl
+      rw [e] at ho; cases ho
+      simp [leaf, ObjBody.refs, ObjBody.fields] at hb
+
+theorem wf₂ : ∃ rd, V₂.WF rd := by
+  obtain ⟨rd, h⟩ := (encodes_ofList_exists (l := l₂) (by decide)).mpr (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V₂], by decide, fun b hb => ?_⟩
+  have key : ∀ b ∈ V₂.blocks, ((LeanHeap.ofList l₂ b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l₂, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l₂ b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V₂] at hq
+
+theorem layout₂ : ∀ p ∈ l₂, ObjAddrOK p.1 p.2.extent ∧
+    ∀ q ∈ l₂, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
+  decide
+
+/-- and inside `CopyArrayPreGlobal`, which reads it after them. -/
+theorem copyPre₂ {rd : ByteReader} (hV : V₂.WF rd) :
+    CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd := by
+  have hA : V₂.heap 0x500 = some (arr (-1) 0x800) := rfl
+  refine ⟨⟨_, _, _, hA, hV.1.objAt hA, by decide, fun c hc => ⟨by simp, ?_⟩,
+    by simp [L₂, InFlight.src]⟩, ?_⟩
+  · simp [ObjBody.refs, ObjBody.fields, IsScalar] at hc; subst hc; rfl
+  have hci : copyIncs V₂.heap 0x500 = [0x800] := rfl
+  rw [hci]
+  refine ⟨inv₂, own_le₂, by decide, fun x hx c hc => ?_, fun c o _ ho => ?_,
+    fun c o _ ho => hV.1.objAt ho, fun c o _ ho => (hV.1.objAt ho).rcBytes,
+    fun c n _ hb => hV.2.2.2.2 _ hb, fun c n _ hb => hV.soleBlock hb, fun c hc o ho _ => ?_⟩
+  · simp only [L₂, List.mem_singleton] at hx; subst hx
+    have := exhausts_eq₂ hc; subst this
+    exact ⟨fun ht => by simp [InFlight.target] at ht, by simp [InFlight.src]⟩
+  · obtain ⟨k1, k2⟩ := layout₂ (c, o) (mem_of_lookup ho)
+    exact ⟨k1, fun d od _ hod hne => k2 (d, od) (mem_of_lookup hod) hne⟩
+  · rcases reach₂ hc with rfl | rfl
+    · rw [hA] at ho; cases ho
+      exact ⟨show (0x500, 32) ∈ V₂.blocks by simp [V₂], by unfold Packable; decide,
+        fun _ _ => by simp [arr]⟩
+    · have e : V₂.heap 0x800 = some (leaf (-1)) := rfl
+      rw [e] at ho; cases ho
+      exact ⟨show ∃ n, (0x800, n) ∈ V₂.blocks from ⟨8, by simp [V₂]⟩, by unfold Packable; decide,
+        fun _ _ => by simp [leaf]⟩
+
+example : ∃ rd, CopyArrayPreGlobal (heldOf hl₂) own₂ L₂ [] 0x500 false V₂ rd :=
+  let ⟨rd, hV⟩ := wf₂; ⟨rd, copyPre₂ hV⟩
+
+/-- The whole-step fact applies to it: should the copy of `A₂` return,
+the invariant holds after it, the other thread's pending acquisition
+still in the ledger, and the result is exclusive. -/
+example {rd rd' : ByteReader} {E : RuntimeEnv} {r : Nat} {V' : AllocView} (hV : V₂.WF rd)
+    (hc : CopyExpandArray E 0x500 false V₂ rd (.ok (r, V', rd'))) :
+    ∃ L', GlobalInv V' (fun c => heldOf hl₂ c + single r c - single 0x500 c) (L₂ ++ L') [] ∧
+      GlobalExclusive V'.heap (fun c => heldOf hl₂ c + single r c - single 0x500 c)
+        (fun c => own₂ c + single r c - single 0x500 c) (L₂ ++ L') r := by
+  obtain ⟨-, -, -, -, -, -, L', -, -, hG, -, -, hx⟩ := (copyPre₂ hV).copy
+    (fun _ _ hc => Obj.extent_ge (hV.1.objAt hc).2.1) (fun _ _ hc => Obj.rcRange (hV.1.objAt hc).2.1)
+    (fun _ _ _ => hV.1.2.1.reachClosed 0x500) hc
+  exact ⟨L', hG, hx⟩
+
+end LeanObjectModelTests.ArrayGlobal

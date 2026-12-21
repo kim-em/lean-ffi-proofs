@@ -31,3 +31,4 @@ import LeanObjectModelTests.RelyRC
 import LeanObjectModelTests.DropGlobal
 import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules
+import LeanObjectModelTests.ArrayGlobal
