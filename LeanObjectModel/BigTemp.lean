@@ -136,8 +136,11 @@ a `TempWord`, so never more drops than increments):
   other thread's committed drop moves it into the sticky-drop band;
 - the temporaries are private: the ones open are among the call's own
   references (`mine`), which no other thread consumes, or stored in
-  objects the call holds exclusively (`P`, the owning edges to `a` from
-  them, `ownedEdgesFrom`, at most the open temporaries), and the ledger holds the skips they
+  objects the call holds exclusively (`stored p`, the objects at which
+  the call has stored them, given with the window: the state does not
+  say which of the call's references to `a`, held or stored, are
+  temporaries; the owning edges to `a` from them, `ownedEdgesFrom`, at
+  most the open temporaries), and the ledger holds the skips they
   recorded (`tempSkips`), with the others. That
   each of the call's temporary checks found the count frozen and skipped
   (under the relaxed `m_rc` premise a check could read a count from
@@ -153,13 +156,15 @@ and `lean_mark_persistent`'s write of 0 over a frozen argument is
 excluded by the first clause. `BigTempQuiet.project` also needs the
 call's references to `a` among the threads' (`mine a ≤ held a`), which
 the ownership discipline gives (`Discipline.held_ge`). -/
-def BigTempQuiet (a : Nat) (win : List (RunState × List Bool)) : Prop :=
+def BigTempQuiet (a : Nat) (win : List (RunState × List Bool))
+    (stored : RunState × List Bool → List Nat) : Prop :=
   ∀ p ∈ win,
     (∃ o, p.1.g.V.heap a = some o ∧ rcKind o.1.rc = .mtFrozen) ∧ a ∉ p.1.g.D ∧
     TempWord p.2 ∧
-    (∃ P : List Nat, P.Nodup ∧ (∀ q ∈ P, GlobalExclusive p.1.g.V.heap p.1.g.held p.1.mine p.1.g.L q) ∧
-      ownedEdgesFrom p.1.g.V.heap p.1.g.L P a ≤ (tempExcess p.2).toNat ∧
-      (tempExcess p.2).toNat ≤ p.1.mine a + ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) ∧
+    ((stored p).Nodup ∧
+      (∀ q ∈ stored p, GlobalExclusive p.1.g.V.heap p.1.g.held p.1.mine p.1.g.L q) ∧
+      ownedEdgesFrom p.1.g.V.heap p.1.g.L (stored p) a ≤ (tempExcess p.2).toNat ∧
+      (tempExcess p.2).toNat ≤ p.1.mine a + ownedEdgesFrom p.1.g.V.heap p.1.g.L (stored p) a) ∧
     ∃ L₀, p.1.g.L.Perm (L₀ ++ tempSkips a p.2)
 
 /-! ## The skips at a frozen count -/
@@ -537,7 +542,8 @@ to order, with the temporaries' skips removed and every other entry
 kept: the other threads' skips, `stale` edges, `reset` corrections),
 and the open temporaries the call holds removed from both the threads'
 references and the call's own. Those it has stored in objects of its
-own (`P`, `k` owning edges to `a`: `lean_nat_big_div`'s private pair) stay, as
+own (`P`, the window's `stored p`, `k` owning edges to `a`:
+`lean_nat_big_div`'s private pair) stay, as
 heap edges, each with its `skippedInc`: their references are no thread's
 to remove. The invariant holds in one exactly when in the other, and so do
 the headroom bound, every drop's ledger condition, `StaleOnly` of every
@@ -548,9 +554,10 @@ pending increments: `Discipline.held_ge`, `Discipline.committed`,
 (`Accessible`). With nothing stored (`P = []`, at the call's boundary)
 every temporary is erased. -/
 theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
-    (hq : BigTempQuiet a win) {p : RunState × List Bool} (hp : p ∈ win)
+    {stored : RunState × List Bool → List Nat}
+    (hq : BigTempQuiet a win stored) {p : RunState × List Bool} (hp : p ∈ win)
     (hmine : p.1.mine a ≤ p.1.g.held a) :
-    ∃ L₀ P, p.1.g.L.Perm (L₀ ++ tempSkips a p.2) ∧
+    ∃ L₀ P, P = stored p ∧ p.1.g.L.Perm (L₀ ++ tempSkips a p.2) ∧
       (∀ x, x ∉ tempSkips a p.2 → L₀.count x = p.1.g.L.count x) ∧
       P.Nodup ∧ (∀ q ∈ P, GlobalExclusive p.1.g.V.heap p.1.g.held p.1.mine p.1.g.L q) ∧
       ownedEdgesFrom p.1.g.V.heap p.1.g.L P a ≤ (tempExcess p.2).toNat ∧
@@ -569,7 +576,8 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
         ((0 < p.1.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop) ↔
           (0 < s'.g.L.count (.skippedInc c) → o.1.rc ≤ Layout.rcStickyDrop))) ∧
       (∀ hf x, Accessible hf p.1 x ↔ Accessible hf s' x) := by
-  obtain ⟨⟨o, ho, hf⟩, hD, hw, ⟨P, hPnd, hPex, hk1, hk2⟩, ⟨L₀, hL⟩⟩ := hq p hp
+  obtain ⟨⟨o, ho, hf⟩, hD, hw, ⟨hPnd, hPex, hk1, hk2⟩, ⟨L₀, hL⟩⟩ := hq p hp
+  generalize hPe : stored p = P at hPnd hPex hk1 hk2
   have hk := hw.excess_nonneg
   have ht := Int.toNat_of_nonneg hk
   obtain ⟨hperm, hex⟩ := tempSkips_split (a := a) (k := ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) (w := p.2)
@@ -583,7 +591,7 @@ theorem BigTempQuiet.project {a : Nat} {win : List (RunState × List Bool)}
   have hm' : (tempExcess (List.replicate (p.2.count true - ownedEdgesFrom p.1.g.V.heap p.1.g.L P a) true ++
       List.replicate (p.2.count false) false)).toNat = (tempExcess p.2).toNat - ownedEdgesFrom p.1.g.V.heap p.1.g.L P a := by
     rw [hex]; omega
-  refine ⟨L₀, P, hL, fun x hx => ?_, hPnd, hPex, hk1, hk2,
+  refine ⟨L₀, P, rfl, hL, fun x hx => ?_, hPnd, hPex, hk1, hk2,
     RunState.tempProject p.1 _ _ hm' ho hf hD hk' (by rw [hm']; omega) hL' hmine⟩
   rw [hL.count_eq, List.count_append, List.count_eq_zero_of_not_mem hx, Nat.add_zero]
 

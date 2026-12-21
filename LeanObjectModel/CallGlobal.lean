@@ -23,7 +23,9 @@ entries from before it.
   an object (`UntrackedSkips.not_freed`: a deletion frees only what it
   exhausts, at a tracked count), and every operation keeps it at an
   untracked count (`incRefN_untracked`, `DecRef.keep_untracked`), so a
-  drop's ledger condition and `StaleOnly` are unaffected by them.
+  drop's ledger condition, and `StaleOnly` of an object at a tracked
+  count, are unaffected by them (not `StaleOnly` of the skip's own
+  object, at its untracked count).
 - **One step each**: `DecEach` (`DecEach.globalInv`, the premise on the
   ledger stated once over what the words reach, the skips exactly its
   drops', `DecEachSkips`) and the owned `lean_thunk_get_own` of a forced
@@ -493,7 +495,11 @@ from one premise on the ledger before the first: no entry other than a
 none discounts an edge of one (`DropLedgerOK.of_reachable`, for all the
 words at once). A drop allocates nothing and keeps the bodies of what
 survives, so what a later word reaches the words reached before; and an
-object at a tracked count after a drop was at one before it. -/
+object at a tracked count after a drop was at one before it. The
+premise is a sufficient condition, not each drop's own ledger condition
+on the heap it runs on: it rejects an entry about a tracked object a
+word reaches that no drop exhausts (another thread's pending drop on a
+child of a frozen word, say). -/
 theorem DecEach.globalInv {ws : List Nat} :
     ∀ {V V' : AllocView} {rd rd' : ByteReader} {held : Nat → Nat} {K : List InFlight},
     GlobalInv V held (L ++ K) D → UntrackedSkips V.heap K → (∀ c, argRefs ws c ≤ held c) →
@@ -577,9 +583,11 @@ theorem DecEach.globalInv {ws : List Nat} :
 `lean_inc` of the value: the threads gain the reference to it (none for
 a tagged scalar, `resultRefs`), and the ledger exactly the increment's
 skips (`incSkipped`), at
-an untracked count. The value must be outside the deletion worklist at
-a count in range, which holds of every reference of a live object when
-no `stale` entry is from the thunk (`GlobalCount.refs_live`). -/
+an untracked count. The value must be outside the deletion worklist,
+which holds of every reference of a live object when no `stale` entry
+is from the thunk (`GlobalCount.refs_live`), and at a count in range,
+which `GlobalInv` does not give (a consistent view does, `Obj.rcRange`
+of `AllocView.WF`). -/
 theorem ThunkGetOwn.globalInv_forced {S : CodeSpecs} {E : RuntimeEnv A} {t r : Nat}
     (h : GlobalInv V held (L ++ K) D) (hK : UntrackedSkips V.heap K) (hpre : ThunkGetPre t V)
     (hv : ∀ hdr size v c, V.heap t = some (hdr, .sealed .thunk size [v, c]) → ¬ IsScalar v →

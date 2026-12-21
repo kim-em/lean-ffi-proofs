@@ -330,6 +330,79 @@ example (rd : ByteReader) :
     | scalar _ hn => cases hn; rfl
     | drop hs' _ _ _ => exact absurd (box_isScalar 1) hs'
 
+/-! ### Two frozen objects: the skips in the drops' order -/
+
+/-- A drop of an object at the frozen count leaves the view as it is. -/
+theorem frozen_decRef_view {V V₁ : AllocView} {rd rd₁ : ByteReader} {a : Nat}
+    (ha : V.heap a = some frozenObj) (h : DecRef a V rd (.ok (V₁, rd₁))) : V₁ = V ∧ rd₁ = rd := by
+  obtain ⟨o, ho, hm⟩ := h
+  rw [ha] at ho; cases ho
+  have : decRef frozenObj.1.rc = some frozenObj.1.rc := by decide
+  simp only [this, ite_true] at hm; exact hm
+
+/-- Its skip, on any heap. -/
+theorem frozen_dropSkips_at {H : LeanHeap} {a : Nat} (ha : H a = some frozenObj) {K : List InFlight}
+    (h : DropSkips H H a K) : K = [.skippedDrop a] := by
+  rcases h with ⟨o, o', ho, ho', rfl⟩ | ⟨F, hD, -⟩
+  · rw [ha] at ho ho'; cases ho; cases ho'
+    simp [show (rawCount frozenObj.1.rc).isSome = true by decide]
+  · have := hD.freed _ (List.mem_of_head? hD.head); rw [ha] at this; cases this
+
+def twoList : List (Nat × Obj) := [(0x40, frozenObj), (0x80, frozenObj)]
+
+def twoView : AllocView := ⟨.ofList twoList, [], [(0x40, 8), (0x80, 8)]⟩
+
+theorem two_inv : GlobalInv twoView (heldOf [(0x40, N), (0x80, N)]) ([] ++ []) [] :=
+  ⟨globalCount_of_check (l := twoList) (by decide), fun _ h => nomatch h⟩
+
+/-- `DecEach` of both: the skips are the first drop's, then the
+second's. -/
+example (rd : ByteReader) :
+    ∃ K₂, K₂ = [.skippedDrop 0x40, .skippedDrop 0x80] ∧ UntrackedSkips twoView.heap ([] ++ K₂) ∧
+      GlobalInv twoView (fun c => heldOf [(0x40, N), (0x80, N)] c - argRefs [0x40, 0x80] c)
+        ([] ++ ([] ++ K₂)) [] := by
+  have h40 : twoView.heap 0x40 = some frozenObj := rfl
+  have h80 : twoView.heap 0x80 = some frozenObj := rfl
+  have hd : DecEach [0x40, 0x80] twoView rd twoView rd := by
+    simp only [DecEach, show ¬ IsScalar 0x40 by decide, show ¬ IsScalar 0x80 by decide, ite_false]
+    refine ⟨twoView, rd, ⟨frozenObj, h40, ?_⟩, twoView, rd, ⟨frozenObj, h80, ?_⟩, rfl, rfl⟩ <;>
+    · have : decRef frozenObj.1.rc = some frozenObj.1.rc := by decide
+      simp [this]
+  obtain ⟨K₂, hds, -, h2, h3⟩ := DecEach.globalInv (L := []) (K := []) two_inv
+    (UntrackedSkips.nil _) (fun c => by
+      by_cases e1 : c = 0x40
+      · subst e1; decide
+      · by_cases e2 : c = 0x80
+        · subst e2; decide
+        · have hm : c ∉ [0x40, 0x80] := by simp [e1, e2]
+          simp [argRefs, List.count_eq_zero_of_not_mem hm])
+    (fun _ h => nomatch h) hd
+  refine ⟨K₂, ?_, h2, h3⟩
+  cases hds with
+  | scalar hs _ => exact absurd hs (by decide)
+  | drop _ hdr hs hrest =>
+    obtain ⟨rfl, rfl⟩ := frozen_decRef_view h40 hdr
+    rw [frozen_dropSkips_at h40 hs]
+    cases hrest with
+    | scalar hs' _ => exact absurd hs' (by decide)
+    | drop _ hdr' hs' hrest' =>
+      obtain ⟨rfl, rfl⟩ := frozen_decRef_view h80 hdr'
+      rw [frozen_dropSkips_at h80 hs']
+      cases hrest'; rfl
+
+/-! ### What `UntrackedSkips` excludes -/
+
+/-- An entry other than a skip, here a pending drop on the frozen object. -/
+example : ¬ UntrackedSkips frozenView.heap [.decPending 0x40] := fun h => by
+  obtain ⟨⟨c, hc | hc⟩, -⟩ := h _ (List.mem_singleton_self _) <;> cases hc
+
+/-- A skip at a persistent count, which records none. -/
+example : ¬ UntrackedSkips (LeanHeap.ofList [(0x40, (⟨0, 8, 0, 0⟩, .ctor [] []))]) [.skippedInc 0x40] :=
+  fun h => by
+    obtain ⟨-, o, ho, -, hr⟩ := h _ (List.mem_singleton_self _)
+    simp only [InFlight.target, LeanHeap.ofList, List.lookup] at ho
+    cases ho; revert hr; decide
+
 /-! ## The owned `lean_thunk_get_own` of a value at a frozen count -/
 
 /-- A forced thunk at 0x100 (count 1, held) whose value is the frozen

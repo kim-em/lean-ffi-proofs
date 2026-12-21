@@ -70,18 +70,18 @@ theorem tempWord_small {w : List Bool} (hw : w = [] ∨ w = [true] ∨ w = [true
 theorem ownedEdgesFrom_nil (H : LeanHeap) (L : List InFlight) (a : Nat) :
     ownedEdgesFrom H L [] a = 0 := rfl
 
-theorem quiet : BigTempQuiet 0x40 win := by
+theorem quiet : BigTempQuiet 0x40 win (fun _ => []) := by
   intro p hp
   simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl
   · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inl rfl),
-      ⟨[], List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₀, tempSkips]⟩⟩
   · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
-      ⟨[], List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₁, tempSkips]⟩⟩
   · exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inr rfl)),
-      ⟨[], List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
       ⟨[], by simp [s₂, tempSkips]⟩⟩
 
 theorem fzView_heap {c : Nat} {o : Obj} (h : fzView.heap c = some o) : c = 0x40 ∧ o = fz := by
@@ -97,7 +97,7 @@ example {p : RunState × List Bool} (hp : p ∈ win) : p.1.g.Inv := by
   have hmine : p.1.mine 0x40 ≤ p.1.g.held 0x40 := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> decide
-  obtain ⟨L₀, P, hL, -, -, hP, -, -, hG, -⟩ := quiet.project hp hmine
+  obtain ⟨L₀, P, -, hL, -, -, hP, -, -, hG, -⟩ := quiet.project hp hmine
   have hV : p.1.g.V = fzView := by
     simp only [win, List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl | rfl <;> rfl
@@ -177,7 +177,8 @@ example : tempRun sd [true, false] = some Layout.rcSticky := by decide
 /-- and the interference assumption rejects any window with that
 state. -/
 example (s : RunState) (w : List Bool) (h : s.g.V.heap = preHeap.setRc 0x40 sd)
-    (win : List (RunState × List Bool)) (hm : (s, w) ∈ win) : ¬ BigTempQuiet 0x40 win := by
+    (win : List (RunState × List Bool)) (hm : (s, w) ∈ win) (stored : RunState × List Bool → List Nat) :
+    ¬ BigTempQuiet 0x40 win stored := by
   intro hq
   obtain ⟨⟨o, ho, hf⟩, -⟩ := hq _ hm
   rw [h] at ho
@@ -233,7 +234,7 @@ example (n : Nat) (hn : 2 ^ 28 ≤ n) :
 /-- And the interference assumption rejects every window with that
 state. -/
 example (s : RunState) (w : List Bool) (h : s.g.V.heap = sdHeap) (win : List (RunState × List Bool))
-    (hm : (s, w) ∈ win) : ¬ BigTempQuiet 0x40 win := by
+    (hm : (s, w) ∈ win) (stored : RunState × List Bool → List Nat) : ¬ BigTempQuiet 0x40 win stored := by
   intro hq
   obtain ⟨⟨o, ho, hf⟩, -⟩ := hq _ hm
   rw [h] at ho
@@ -282,11 +283,11 @@ theorem pair_exclusive : GlobalExclusive t₁.g.V.heap t₁.g.held t₁.mine t�
   · rcases pairView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
 
 /-- The window of that state: its temporary is stored (`P = [0x80]`). -/
-theorem quiet_stored : BigTempQuiet 0x40 [(t₁, [true])] := by
+theorem quiet_stored : BigTempQuiet 0x40 [(t₁, [true])] (fun _ => [0x80]) := by
   intro p hp
   simp only [List.mem_singleton] at hp; subst hp
   exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_small (.inr (.inl rfl)),
-    ⟨[0x80], by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive,
+    ⟨by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive,
       by decide, by decide⟩,
     ⟨[], by simp [t₁, tempSkips]⟩⟩
 
@@ -297,7 +298,7 @@ example : ∃ L₀ P, t₁.g.L.Perm (L₀ ++ tempSkips 0x40 [true]) ∧
     ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40 = 1 ∧
     L₀ ++ List.replicate (ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40) (.skippedInc 0x40) = t₁.g.L ∧
     (tempExcess [true]).toNat - ownedEdgesFrom t₁.g.V.heap t₁.g.L P 0x40 = 0 := by
-  obtain ⟨L₀, P, hL, -, -, -, hk, hk2, -⟩ :=
+  obtain ⟨L₀, P, -, hL, -, -, -, hk, hk2, -⟩ :=
     quiet_stored.project (List.mem_singleton_self _) (by decide)
   have h1 : (tempExcess [true]).toNat = 1 := by decide
   have h0 : t₁.mine 0x40 = 0 := by decide
@@ -331,11 +332,11 @@ theorem pair_exclusive₂ : GlobalExclusive t₂.g.V.heap t₂.g.held t₂.mine 
     rcases hx with rfl | rfl <;> simp [InFlight.target] at hxt
   · rcases pairView_heap hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
 
-theorem quiet_two : BigTempQuiet 0x40 [(t₂, [true, true])] := by
+theorem quiet_two : BigTempQuiet 0x40 [(t₂, [true, true])] (fun _ => [0x80]) := by
   intro p hp
   simp only [List.mem_singleton] at hp; subst hp
   exact ⟨⟨fz, rfl, by decide⟩, nofun, tempWord_two,
-    ⟨[0x80], by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive₂,
+    ⟨by simp, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact pair_exclusive₂,
       by decide, by decide⟩,
     ⟨[], by simp [t₂, tempSkips]⟩⟩
 
@@ -345,7 +346,7 @@ example : ∃ L₀ P, t₂.g.L.Perm (L₀ ++ tempSkips 0x40 [true, true]) ∧
     L₀ ++ List.replicate (ownedEdgesFrom t₂.g.V.heap t₂.g.L P 0x40) (.skippedInc 0x40) =
       [.skippedInc 0x40] ∧
     (tempExcess [true, true]).toNat - ownedEdgesFrom t₂.g.V.heap t₂.g.L P 0x40 = 1 := by
-  obtain ⟨L₀, P, hL, -, hnd, hex, hk, hk2, -⟩ :=
+  obtain ⟨L₀, P, -, hL, -, hnd, hex, hk, hk2, -⟩ :=
     quiet_two.project (List.mem_singleton_self _) (by decide)
   have h2 : (tempExcess [true, true]).toNat = 2 := by decide
   have h1 : t₂.mine 0x40 = 1 := by decide
@@ -399,8 +400,9 @@ theorem ownedEdges_t₃ (P : List Nat) : ownedEdgesFrom t₃.g.V.heap t₃.g.L P
     simp only [List.map_cons, List.sum_cons] at ih ⊢
     omega
 
-example : ¬ BigTempQuiet 0x40 [(t₃, [true])] := fun hq => by
-  obtain ⟨-, -, -, ⟨P, -, -, -, h⟩, -⟩ := hq _ (List.mem_singleton_self _)
+example (stored : RunState × List Bool → List Nat) : ¬ BigTempQuiet 0x40 [(t₃, [true])] stored :=
+    fun hq => by
+  obtain ⟨-, -, -, ⟨-, -, -, h⟩, -⟩ := hq _ (List.mem_singleton_self _)
   rw [ownedEdges_t₃] at h
   have : (tempExcess [true]).toNat = 1 := by decide
   have h0 : t₃.mine 0x40 = 0 := by decide

@@ -1071,8 +1071,9 @@ and its exit are on main.
     `GlobalInv` with the result's reference (`CallPost.globalInv`), from
     an entry premise on the ledger (`CallGlobal.entry`: no entry from an
     object the call can read, each about one at a tracked count a
-    `stale` edge). A skip at a sticky-drop, frozen, persistent or stuck
-    count names an object no later drop frees
+    `stale` edge). A skip at a sticky-drop or frozen count (the only
+    counts at which the call's steps record one) names an object no
+    later drop frees
     (`UntrackedSkips.not_freed`), and the call keeps it untracked.
     `DecEach` (`DecEach.globalInv`, exactly its drops' skips,
     `DecEachSkips`) and the owned `ThunkGetOwn` of a forced thunk
@@ -1081,7 +1082,10 @@ and its exit are on main.
     theorems' sequential preconditions (`EntryOK`, `RCSoundMT`), which
     state no ledger; it holds with an empty one. It is stronger than a
     drop needs: a pending transfer on a tracked object the call reads is
-    rejected even when no drop of the call can exhaust it. Non-vacuity
+    rejected even when no drop of the call can exhaust it. `DecEach`'s
+    premise is likewise a sufficient condition over what the words
+    reach, not each drop's ledger condition on the heap it runs on.
+    Non-vacuity
     (`tests/LeanObjectModelTests/CallGlobal.lean`): a call dropping a
     capture at a frozen count, from a ledger with an earlier skip of it,
     every `TraceSkips` of the run exactly the drop's skip; `DecEach` and
