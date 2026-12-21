@@ -41,7 +41,9 @@ rules; a multi-threaded object retained through an object outside `Q`
 (`Deleting`); a store of a persistent object no thread holds meets the
 store rule (`Persistent`); another thread's `lean_mark_mt` with a
 sticky reset, its ledger's correction, and the discipline's clause on
-corrections of `Q` (`Reset`).
+corrections of `Q` (`Reset`); another thread's `lean_st_ref_set` on a
+persistent global ref unrelated to the protected box, an
+`EnvStep.write` and a `Rely` step (`RefSet`).
 -/
 
 namespace LeanObjectModelTests.RelySteps
@@ -884,6 +886,133 @@ example : ¬ Discipline (· = 0x40) (heldOf [(0x40, 1)]) st := fun h =>
     (by decide)
 
 end Reset
+
+/-! ## Another thread's `lean_st_ref_set` on an unrelated shared ref
+
+The caller holds a multi-threaded box `b` (`0x40`, count `-1`) and
+protects it. A persistent global `IO.Ref` `g` (`0x100`, count 0) holds a
+tagged scalar; another thread owns a multi-threaded object `v` (`0x80`)
+and runs `lean_st_ref_set(g, v)`: `g`'s slot becomes `v`, the thread's
+reference to `v` stored (consumed). That is an `EnvStep.write` obeying
+`OtherStep`'s rules (`g` is reached through the globals, `v` from the
+thread's reference), and the step is a `Rely` step on `b`. -/
+
+namespace RefSet
+
+def g₀ : Obj := (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+def g₁ : Obj := (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x80])
+
+def l : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, g₀)]
+
+def hl : List (Nat × Nat) := [(0x40, 1), (0x80, 1)]
+
+def hf : Nat → Nat := heldOf [(0x40, 1)]
+
+abbrev Q : Nat → Prop := (· = 0x40)
+
+def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+def s : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], []⟩, fun _ => 0⟩
+
+/-- The references the write stores (`v`) and releases (none). -/
+def c : Nat → Nat := fun y => g₁.2.refs.count y - g₀.2.refs.count y
+
+def p : Nat → Nat := fun y => g₀.2.refs.count y - g₁.2.refs.count y
+
+def s' : RunState :=
+  ⟨⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, fun _ => none,
+    fun y => heldOf hl y + p y - c y, [], []⟩, fun _ => 0⟩
+
+theorem c_eq (y : Nat) : c y = if y = 0x80 then 1 else 0 := by
+  by_cases h : y = 0x80
+  · subst h; decide
+  · simp [c, g₀, g₁, ObjBody.refs, IsScalar, h, Ne.symm h]
+
+theorem p_eq (y : Nat) : p y = 0 := by
+  simp [p, g₀, ObjBody.refs, ObjBody.fields, IsScalar]
+
+theorem hf_eq (y : Nat) : hf y = if y = 0x40 then 1 else 0 := by
+  by_cases h : y = 0x40
+  · subst h; decide
+  · simp [hf, heldOf, List.lookup, beq_false_of_ne h, h]
+
+theorem held_eq (y : Nat) : heldOf hl y = (if y = 0x40 then 1 else 0) + if y = 0x80 then 1 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x80
+    · subst h2; decide
+    · simp [heldOf, hl, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+/-- What the caller retains: the box alone (it holds no reference). -/
+theorem retained_only {x : Nat} (h : Retained hf s.g x) : x = 0x40 := by
+  induction h with
+  | @root r hr =>
+    rw [hf_eq] at hr
+    by_cases e : r = 0x40
+    · exact e
+    · simp [e] at hr
+  | edge _ ho hlt _ ih =>
+    subst ih; cases ho
+    simp [box, ObjBody.refs, ObjBody.fields] at hlt
+
+theorem heap_ne {x : Nat} (h : s'.g.V.heap x ≠ s.g.V.heap x) : x = 0x100 :=
+  Classical.byContradiction fun hx => h (by
+    show (if x = 0x100 then _ else _) = _
+    exact ite_eq_right_iff.mpr fun h => absurd h hx)
+
+theorem discipline : Discipline Q hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  held_ge q := by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; split <;> omega
+  committed q hq _ := by subst hq; decide
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+
+theorem step : OtherStep A Q hf c p s s' := by
+  have hv : s.g.V.heap 0x100 = some g₀ := rfl
+  refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv ⟨.ref, 16, [1], [0x80], rfl, rfl, rfl⟩
+      (fun h => by cases h) (by decide) (fun h => absurd (retained_only h) (by decide)) rfl
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => by simp [s]) rfl rfl,
+    fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_⟩
+  · show c y ≤ heldOf hl y
+    rw [c_eq, held_eq]; split <;> omega
+  · show c q + 0 + hf q ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; split <;> split <;> omega
+  · subst hq
+    show c 0x40 + 0 + hf 0x40 + 0 ≤ heldOf hl 0x40
+    decide
+  · -- only `g` changes, a persistent global, which every thread reaches
+    rcases hx with hx | hx
+    · obtain rfl := heap_ne hx
+      exact .inr (.root (.inr ⟨g₀, rfl, rfl⟩))
+    · rw [p_eq] at hx; exact absurd hx (Nat.lt_irrefl 0)
+  · -- the one reference gained is `g`'s to `v`, which the thread holds
+    by_cases e : x = 0x100
+    · subst e
+      cases hx
+      by_cases ey : y = 0x80
+      · subst ey; exact .inr (.root (.inl (by decide)))
+      · simp [s, V₀, l, g₀, g₁, LeanHeap.ofList, List.lookup, ObjBody.refs, ObjBody.fields,
+          IsScalar, Ne.symm ey] at hy
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this] at hx; rw [hx] at hy
+      simp at hy
+  · obtain rfl := heap_ne hx
+    cases ho; exact absurd hrc (by decide)
+
+/-- The relaxed frame condition holds on the box across the write. -/
+example : Rely Q hf s.g.V.heap s'.g.V.heap := (step.discipline discipline).1
+
+end RefSet
 
 /-! ## Skipped increments are of untracked counts (`Prim.skipsUntracked`) -/
 
