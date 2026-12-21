@@ -1280,8 +1280,7 @@ and its exit are on main.
   objects under the `m_rc` premise, and the theorems about calls made
   from several threads, do.
 - **Open PRs changing trusted definitions:** #78 (the runtime's RC
-  primitives as Rely steps) and #79 (large-graph and sticky-reset
-  marking).
+  primitives as Rely steps).
 
 ## Coordination
 
