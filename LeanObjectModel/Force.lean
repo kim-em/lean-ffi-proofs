@@ -235,7 +235,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
       (fun a ha => absurd (box_isScalar 0) ha.not_isScalar) happ
     have ho' := ho
     rw [hc0] at ho'
-    exact ⟨hpos hc fn ar fixed ho', fun h1 => (hpre rd₁ hw1 hz1).1.2.1.noRefsTo ho h1⟩
+    exact ⟨hpos hc fn ar fixed ho', .inl fun h1 => (hpre rd₁ hw1 hz1).1.2.1.noRefsTo ho h1⟩
   refine ⟨V₂, hdr₂, size, rfl, ht2, hx, fun hfp => ?_⟩
   have hx' := AllocView.setThunk_boxed (hdr := hdr₂) (size := size) (v := r) (c := 0) hfp hx
   exact ⟨hx', hp, hdr₂, size, r, 0, AllocView.setThunk_heap_self _ _ _ _ _ _, htag3.trans htag,
