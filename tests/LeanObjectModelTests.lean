@@ -32,3 +32,4 @@ import LeanObjectModelTests.DropGlobal
 import LeanObjectModelTests.GlobalDomains
 import LeanObjectModelTests.CallRules
 import LeanObjectModelTests.ArrayGlobal
+import LeanObjectModelTests.OwnershipGlobal
