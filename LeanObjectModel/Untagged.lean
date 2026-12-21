@@ -23,27 +23,41 @@ by `2 ^ 64`, so `Encodes` admits objects at `a` and `a + 2 ^ 56`, and
 The contracts then claim that a write at `a` leaves the alias unchanged
 (`RcUpdate.alias_unchanged`), which is false of the hardware.
 
-So the adapter's projection (the reader, `LeanObjectModel.Runtime`'s
-module docstring) must be untagged: docs/TRUST.md, *the
-untagged-address premise*. Each address at which a reader holds a byte
-names a memory byte of its own, so the reader holds bytes only at user
-addresses the hardware uses as they are, below `untaggedBound`
-(`2 ^ 48`): with bits 48-63 clear, no two of them differ only in bits
-the hardware ignores (TBI, either LAM mode, or past `2 ^ 64`), and the
-non-canonical range of x86-64 (from `2 ^ 47`) is not readable, so not in
-the projection. `ByteReader.Untagged` is the part of the premise that
-can be stated over a reader. It is the bound the runtime already
-assumes of every object it frees (`Packable`, object.cpp's 48-bit
-deletion worklist).
+So the adapter's projection must be untagged: docs/TRUST.md, *the
+untagged-address premise*. Each address at which a reader the adapter
+supplies holds a byte names a memory byte of its own, and the ranges
+the state tracks and the storage the adapter grants lie below
+`untaggedBound` (`2 ^ 48`). Below it no two addresses differ only in
+bits the hardware ignores (TBI, either LAM mode, or past `2 ^ 64`). The
+parts of the premise that can be stated over the model:
+- `ByteReader.Untagged`: a reader holds bytes only below the bound (the
+  state's reader, and a view an extern reads through; `EncodesView`'s
+  witness reader is existential and constrains nothing outside the
+  view's footprints, so it is not bounded);
+- `AllocView.Untagged`: every object's extent, pending block and
+  allocator block ends at or below the bound;
+- `RuntimeEnv.Untagged`: so does every range `RuntimeEnv.Fresh` grants,
+  which bounds the allocation contracts' blocks and the scratch storage
+  of the big-number contracts (`Scratch`).
+A further obligation of the adapter's, not stated here: the reader
+holds bytes only at addresses that are mapped and readable, so not at
+x86-64's non-canonical addresses (from `2 ^ 47` under four-level
+paging, from `2 ^ 56` under five-level).
 
-What it gives (proved here): every object of an encoded heap is at a
-packable address, with its first word below the bound
-(`ByteReader.Untagged.packable`); and a write inside the bound, a count
+The bound is that of `Packable`, which the model already asks of every
+object a drop may free; it is stronger than what `object.cpp`'s 48-bit
+deletion worklist needs, since not every freed address is stored in a
+link.
+
+What it gives (proved here): every object of a heap an untagged reader
+encodes is at a packable address, with its header word below the bound
+(`ByteReader.Untagged.packable`); a write inside the bound, a count
 update in particular, keeps the reader untagged
-(`ByteReader.Untagged.writesOnly`, `ByteReader.Untagged.rcUpdate`). The
-allocation contracts bound a block only by `2 ^ 64` (`ObjAddrOK`); that
-its bytes are below `untaggedBound` is the premise's, for the adapter's
-`RuntimeEnv.Fresh` to discharge.
+(`ByteReader.Untagged.writesOnly`, `ByteReader.Untagged.rcUpdate`); and
+an allocation under an untagged environment, a reservation below the
+bound and a count update keep the view untagged
+(`AllocView.Untagged.allocated`, `AllocView.Untagged.reserved`,
+`AllocView.Untagged.rcUpdate`).
 -/
 
 @[expose] public section
@@ -60,6 +74,18 @@ def untaggedBound : Nat := 2 ^ 48
 below `untaggedBound`. -/
 def ByteReader.Untagged (rd : ByteReader) : Prop :=
   ∀ x b, rd x = some b → x < untaggedBound
+
+/-- The untagged-address premise, over an allocation view: every
+object's extent, pending block and allocator block ends at or below
+`untaggedBound`. -/
+def AllocView.Untagged (V : AllocView) : Prop :=
+  (∀ a o, V.heap a = some o → a + o.extent ≤ untaggedBound) ∧
+  (∀ b ∈ V.pending, b.1 + b.2 ≤ untaggedBound) ∧ ∀ b ∈ V.blocks, b.1 + b.2 ≤ untaggedBound
+
+/-- The untagged-address premise, over the adapter's storage: every
+range it grants ends at or below `untaggedBound`. -/
+def RuntimeEnv.Untagged (E : RuntimeEnv) : Prop :=
+  ∀ p n, E.Fresh p n → p + n ≤ untaggedBound
 
 /-- The frame claim that an untagged reader makes safe: a count update
 at `a` leaves the byte at `a + 2 ^ 56` unchanged. On AArch64 with Top
@@ -94,5 +120,40 @@ theorem ByteReader.Untagged.rcUpdate {f : Int → Int} {a : Nat} {V V' : AllocVi
     (h : RcUpdate f a V rd V' rd') : rd'.Untagged := by
   obtain ⟨o, ho, _, hw, _⟩ := h
   exact hu.writesOnly hw (by have := (hu.packable hE ho).2; omega)
+
+/-- A reservation below the bound keeps the view untagged. -/
+theorem AllocView.Untagged.reserved {V V' : AllocView} {rd rd' : ByteReader} {n p : Nat}
+    (hu : V.Untagged) (h : V.Reserved rd n p V' rd') (hn : p + n ≤ untaggedBound) : V'.Untagged := by
+  obtain ⟨-, -, -, rfl, -⟩ := h
+  obtain ⟨hH, hP, hB⟩ := hu
+  refine ⟨hH, fun b hb => ?_, hB⟩
+  rcases List.mem_cons.mp hb with rfl | hb
+  · exact hn
+  · exact hP b hb
+
+/-- An allocation under an untagged environment keeps the view and the
+reader untagged. -/
+theorem AllocView.Untagged.allocated {E : RuntimeEnv} {V V' : AllocView} {rd rd' : ByteReader}
+    {n p : Nat} (hE : E.Untagged) (hu : V.Untagged) (h : V.Allocated E rd n p V' rd') :
+    V'.Untagged ∧ (rd.Untagged → rd'.Untagged) := by
+  obtain ⟨hn, hf, hok, hap, hV', hw⟩ := h
+  have hb := hE p n hf
+  exact ⟨hu.reserved ⟨hn, hok, hap, hV', hw⟩ hb, fun hr => hr.writesOnly hw hb⟩
+
+/-- A count update keeps the view untagged: the extents do not change. -/
+theorem AllocView.Untagged.rcUpdate {f : Int → Int} {a : Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} (hu : V.Untagged) (h : RcUpdate f a V rd V' rd') : V'.Untagged := by
+  obtain ⟨o, ho, rfl, -, -⟩ := h
+  obtain ⟨hH, hP, hB⟩ := hu
+  refine ⟨fun c oc hc => ?_, hP, hB⟩
+  simp only [LeanHeap.setRc] at hc
+  split at hc
+  · subst_vars
+    rw [ho] at hc
+    obtain rfl := (Option.some.inj hc).symm
+    have := hH _ _ ho
+    obtain ⟨hd, b⟩ := o
+    cases b <;> simpa [Obj.extent, ObjHdr.elemSize] using this
+  · exact hH c oc hc
 
 end LeanObjectModel

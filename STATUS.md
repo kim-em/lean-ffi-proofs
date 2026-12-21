@@ -877,20 +877,24 @@ and its exit are on main.
   `StaleOnly`, like `commitDec_final`'s hypotheses, are premises on the
   other threads, not derived from a per-thread account of the ledger.
 - The untagged-address premise (`docs/TRUST.md`,
-  `LeanObjectModel/Untagged.lean`): the adapters' byte readers hold
-  bytes only at untagged addresses below `2 ^ 48`, each naming its own
-  memory byte. An audit against hardware aliasing found that addresses
-  are compared as naturals and `ObjAddrOK` bounds objects only by
-  `2 ^ 64`, so a flat, aliasing projection under AArch64's Top Byte
-  Ignore or x86-64's LAM made the frame claims false (the counterexample
-  `inc_rejects_tbi`, `tests/LeanObjectModelTests/Untagged.lean`).
-  Wraparound needs nothing more (`ObjAddrOK` keeps every range within
-  `2 ^ 64`), and non-canonical addresses are unreadable, so outside a
-  projection. The premise is stated, its checkable part defined
-  (`ByteReader.Untagged`), and its consequences proved for encoded
-  objects and count updates; that the other contracts keep a reader
-  untagged needs their blocks below the bound, which is the adapter's
-  `RuntimeEnv.Fresh` to grant, and neither adapter discharges it yet.
+  `LeanObjectModel/Untagged.lean`): the adapters' readers hold bytes
+  only at untagged addresses below `2 ^ 48`, each naming its own memory
+  byte, and the state's objects and blocks and the storage `Fresh`
+  grants lie below the bound. An audit against hardware aliasing found
+  that addresses are compared as naturals and `ObjAddrOK` bounds
+  objects only by `2 ^ 64`, so a flat, aliasing projection under
+  AArch64's Top Byte Ignore or x86-64's LAM made the frame claims false
+  (the counterexample `inc_rejects_tbi`,
+  `tests/LeanObjectModelTests/Untagged.lean`). Wraparound: `ObjAddrOK`
+  keeps objects and allocator blocks within `2 ^ 64`, but the
+  big-number contracts' scratch storage is bounded only by `Fresh`,
+  which the premise bounds. Non-canonical addresses are unreadable, so
+  outside a projection (the adapter's obligation). The premise is
+  stated, its checkable parts defined (`ByteReader.Untagged`,
+  `AllocView.Untagged`, `RuntimeEnv.Untagged`), and its preservation
+  proved for allocations, reservations and count updates. Open: its
+  preservation by the other contracts (frees, copies, drops, the call
+  rules), and its discharge by either adapter.
 
 ## Waiting on
 
