@@ -1256,8 +1256,6 @@ and its exit are on main.
       rules rather than assumed in the atomic model (its first clause is
       proved for whole primitives, `GRun.frozen`), with the attribution
       of the skips to the call's own checks;
-      and the projection at a state where a big-number call has stored a
-      temporary in an object of its own;
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;
@@ -1443,7 +1441,7 @@ and its exit are on main.
   (`LeanObjectModel/GlobalInv.lean`). Multi-threaded and persistent
   objects under the `m_rc` premise, and the theorems about calls made
   from several threads, do.
-- **Open PRs changing trusted definitions:** #90 (big-number temporaries erased at call granularity).
+- **Open PRs changing trusted definitions:** none.
 
 ## Coordination
 
