@@ -1325,23 +1325,25 @@ theorem ArrayEnsureExclusivePreGlobal.valueAt {α : Type} [LeanRepr α] [LeanRep
 consistent view of the whole heap:
 - an `Array` that `a` represents in a heap `Ha` of the reading thread
   read from the bytes before the call (`EncodesView Ha (· = a) rd`),
-  agreeing with the heap before the call on what `a` reaches, the copy
-  represents too, read from the bytes after the call, when no `stale`
-  source is reachable from `a` (through the copy and what `a`'s elements
-  reach in `Ha`);
-- a value read through a heap `H` of the reading thread that agrees with
-  the heap before the call on what it reaches, some thread still holding
-  it after the call at another word, whose graph has no `stale` source,
-  is read after the call as before and holds after it.
+  of the same shape as the heap before the call on what `a` reaches,
+  the copy represents too, read from the bytes after the call, when no
+  `stale` source is reachable from `a`;
+- a value read through a heap `H` of the reading thread of the same
+  shape as the heap before the call on what it reaches, some thread
+  still holding it after the call at another word, whose graph has no
+  `stale` source, is read after the call as before and holds after it.
 Neither the heap before the call nor the bytes need be consistent
 elsewhere. The fresh block is apart from every object (`FreshBlock`); on
 the exclusive path `a`'s block is apart from every other object
 (`BlockOK`); on the shared path each increment writes only an element's
 count word, apart from every other object (`IncCountApart`), and the
-drop writes nothing of what survives it (`DropPreGlobal.agree_body`). As
+drop writes nothing of what survives it past its count word
+(`DropPreGlobal.agree_body`). As
 `CopyArrayPreGlobal.copy`, every object is at least a header long with
 its count in `m_rc`'s range, and, on the shared path, what `a` reaches
-is closed. -/
+is closed (`ReachClosed`, which `CopyArrayPreGlobal.afterInc` needs to
+keep the fresh copy out of what the drop touches); both statements
+assume these, the second too, though it reads nothing `a` reaches. -/
 theorem CopyArrayPreGlobal.valueAt_foot {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (h : CopyArrayPreGlobal held own L D a expand V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)

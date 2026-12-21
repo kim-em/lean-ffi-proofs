@@ -117,11 +117,14 @@ the drop touches (`DropTouches`), its count word then asked; a scalar array or s
 
 The value statements come in two forms. `*.valueAt` assumes a
 consistent view of the whole heap before the call (`AllocView.WF`).
-`*.valueAt_foot` assumes only what `p ⇝[rd] x` says, through a heap `H`
-of the reading thread (`EncodesView H (· = p) rd`) of the same shape as
-the heap before the call on what `p` reaches (`SameShape`: the thread's
-heap may record counts other threads have since moved): the heap before
-the call need be neither encoded nor closed, and the bytes need hold
+`*.valueAt_foot` assumes what `p ⇝[rd] x` says through a heap `H` of
+the reading thread (`EncodesView H (· = p) rd`: some reader encodes all
+of `H`, the bytes holding its footprints from `p`), and that `H` has the
+same shape as the heap before the call on what `p` reaches (`SameShape`:
+tag, `m_other` and body; the thread's heap may record counts other
+threads have since moved). So what `p` reaches in the heap before the
+call is, up to counts, part of an encodable heap; the rest of that heap
+need be neither encoded nor closed, and the bytes need hold
 only the value's footprints and what the call reads. The separation of
 what the call writes from what the value reaches comes from the call's
 domain (`BlockOK` and `SoleBlock` of a freed block, `FreshBlock` of a
@@ -485,7 +488,7 @@ theorem FreeRightGlobal.valueAt {α : Type} [LeanRepr α] [LeanRepr.Local α] (h
 
 /-- `FreeRightGlobal.valueAt` from the footprint alone: the value read
 through a heap `H` of the reading thread (`EncodesView H (· = q) rd`)
-that agrees with the heap before the free on what `q` reaches, with no
+of the same shape as the heap before the free on what `q` reaches, with no
 consistent view of the whole heap (that heap need not be encoded or
 closed). The free writes only the freed object's block, which the
 domain pins (`SoleBlock`: the only size recorded at `p`) and keeps apart
@@ -527,7 +530,7 @@ def ReachClosed (H : LeanHeap) (a : Nat) : Prop :=
 theorem LeanHeap.Closed.reachClosed {H : LeanHeap} (h : H.Closed) (a : Nat) : ReachClosed H a :=
   fun c o _ ho x hx => h c o ho x hx
 
-/-- A heap agreeing with a closed heap on what `p` reaches there is
+/-- A heap of the same shape as a closed heap on what `p` reaches there is
 closed on what `p` reaches. -/
 theorem ReachClosed.of_shape {H H' : LeanHeap} {p : Nat} (hcl : H.Closed)
     (hH : ∀ c, Reachable H (· = p) c → SameShape H H' c) : ReachClosed H' p := by
@@ -881,10 +884,10 @@ theorem freshThenDropGlobal_valueAt {E : RuntimeEnv} {α : Type} [LeanRepr α] [
 consistent view of the whole heap: the fresh object's value is read
 through the heap holding only it (it has no references); another value
 through a heap `H` of the reading thread (`EncodesView H (· = p) rd`)
-that agrees with the heap before the call on what `p` reaches (that heap
+of the same shape as the heap before the call on what `p` reaches (that heap
 need not be encoded or closed). The fresh block is apart from every
 object (`FreshBlock`), and the drop writes nothing of what survives it
-(`DropPreGlobal.agree_body`). As `freshThenDropGlobal`, this assumes
+past its count word (`DropPreGlobal.agree_body`). As `freshThenDropGlobal`, this assumes
 every object at least a header long, and the dropped object's reach
 closed. -/
 theorem freshThenDropGlobal_valueAt_foot {E : RuntimeEnv} {α : Type} [LeanRepr α]
@@ -1094,8 +1097,7 @@ theorem CopyStringPreGlobal.valueAt (hV : V.WF rd) (h : CopyStringPreGlobal held
 
 /-- `CopySarrayPreGlobal.valueAt` from the footprint alone
 (`freshThenDropGlobal_valueAt_foot`): another value is read through a
-heap `H` of the reading thread that agrees with the heap before the
-call on what it reaches, with no consistent view of the whole heap.
+heap `H` of the reading thread of the same shape as the heap before the call on what it reaches, with no consistent view of the whole heap.
 As `CopySarrayPreGlobal.copy`, every object is at least a header long. -/
 theorem CopySarrayPreGlobal.valueAt_foot (h : CopySarrayPreGlobal held own L D a cap V rd)
     (hext : ∀ c o, V.heap c = some o → 8 ≤ o.extent)
@@ -1317,7 +1319,7 @@ theorem StringEnsureExclusivePreGlobal.valueAt (hV : V.WF rd)
 
 /-- `SarrayEnsureExclusivePreGlobal.valueAt` from the footprint alone
 (`CopySarrayPreGlobal.valueAt_foot` on the copy path): another value is
-read through a heap `H` of the reading thread that agrees with the heap
+read through a heap `H` of the reading thread of the same shape as the heap
 before the call on what it reaches, with no consistent view of the whole
 heap; the argument's `ByteArray` is read from the result when the
 argument's is read before the call (on the exclusive path the result is
