@@ -1267,6 +1267,53 @@ and its exit are on main.
     view whose block for the string is recorded at another size than
     its extent: on the second the layout and the invariant hold but the
     storage does not, so the free is rejected.
+  - The caller's part over the global invariant (`GlobalFrame.lean`):
+    the global form of `StepFrame` and `CallPost.keeps_repr`, for a
+    call's run, an application and the forcing of a thunk, across the
+    call's own transitions (sequential: another thread's steps are not
+    framed, so this is not a rely guarantee). The
+    protected objects (`GlobalProtected ext L H`) are what the
+    references outside the call reach through owning edges
+    (`OwnedReach` on the entry ledger), not physical reach: an object
+    reached only through a `stale` edge may be one the call holds at
+    count 1, and is written or freed. The frame (`HeapFrame` on a set
+    of objects, `GlobalFrame` on the protected ones) keeps their shapes,
+    their blocks, their untracked counts untracked and the bytes past
+    `m_rc` and of the caller's reserved blocks. Every operation of a
+    call keeps it under its ledger condition (`CallStep.globalFrame`: a
+    protected object is never the call's at count 1 with only `stale`
+    entries, `CallGlobal.not_protected`; a drop exhausts none,
+    `GlobalCount.protected_not_exhausts`), so do a legal run and a
+    return (`LegalRun.globalFrame`, `CallPost.globalFrame`,
+    `CallPost.globalFrame_reads`; every observed state, on an abort
+    too, `CallPost.globalFrame_trace`), every return of an application
+    through every arm at every depth (a return: an abort, an
+    over-application's first callee's say, is not covered) (`ApplyAux.globalFrame`, `Apply.globalFrame`: the
+    releases, `fix_args`, a tagged scalar's drops, the code's runs with
+    the application's kept tokens outside, an over-application's
+    retirement, free, increments and drop), and the forcing of a thunk
+    `t`, on a return, on what the references outside reach neither
+    from `t` nor through it (`GlobalProtectedOff`; `ThunkForce.globalFrame`,
+    `ThunkGetAny.globalFrame`, `ThunkGetOwn.globalFrame`, and from the
+    invariant at entry `ThunkForce.globalFrame_inv`,
+    `ThunkGetOwn.globalFrame_inv`). A local
+    representation whose footprint is in the frame survives
+    (`CallPost.keeps_repr_global`, `Apply.keeps_repr_global`,
+    `ThunkForce.keeps_repr_global`, `ThunkGetOwn.keeps_repr_global`;
+    `Footprint.globalProtected` and `Footprint.globalProtectedOff` give
+    the footprint premise for a word the caller keeps, a reference
+    outside the call (`0 < ext w`), when no entry of the ledger
+    discounts an edge of the footprint and, for forcing, it avoids the
+    thunk; a forced thunk's get keeps the whole frame,
+    `ThunkGetOwn.heapFrame_forced`). Tested
+    (`tests/LeanObjectModelTests/GlobalFrame.lean`) on the application
+    of the identity closure that a `stale` edge from the caller's
+    object points to, freed while the frame holds (so not protected),
+    and on a forcing that frees the closure only the thunk reaches
+    while a string the caller holds apart keeps its representation,
+    and on the owned get of the forced thunk, which keeps the whole
+    frame, the thunk and its value included, while the value's count
+    moves.
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1303,16 +1350,6 @@ and its exit are on main.
       visited) is not represented, and `OtherStep`'s rule on visible
       unshared objects, the call's thread's, holds only between whole
       markings (follow-up 4);
-    - for the global forms of a call's run, application and forcing
-      (`CallGlobal.lean`, `ApplyGlobal.lean`): a frame over what the
-      caller keeps (a global `StepFrame` over the reach of the roots
-      `R`: shapes, the bytes past `m_rc`, blocks), so that the caller's
-      kept values are unchanged across a global call, as
-      `CallPost.keeps_repr` states them for the sequential forms (across
-      the forcing of a thunk the frame must exempt the thunk itself,
-      whose closure slot is cleared, closure freed and value slot
-      written, and what only its closure reaches: the frame is across
-      the nested application);
     - for the global invariant: using the global forms of a call's run,
       application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
       with `Rely` beyond `RelyRC.lean`'s read-only calls needs a
