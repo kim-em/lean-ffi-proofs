@@ -312,7 +312,8 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     fun q => ?_, fun q _ _ => ?_, rfl, fun x hx => .inr (.inl ?_), fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => absurd hlt (by
       rw [Prim.no_gain (.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips) ho ho' y]
-      exact Nat.lt_irrefl _), rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
+      exact Nat.lt_irrefl _), rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      OtherStep.staleRule_of fun _ _ _ _ => rfl⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -1056,7 +1057,8 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun _ y hy => ?_) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl,
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
-    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, fun _ h => by rcases h with h | h <;> cases h⟩
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      OtherStep.staleRule_of fun _ _ _ _ => rfl⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already

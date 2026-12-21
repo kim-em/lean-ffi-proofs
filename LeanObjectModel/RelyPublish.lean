@@ -460,7 +460,7 @@ references its own consumed ones leave (`OtherStep`). -/
 theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
-  obtain ⟨M, -, hvb, hMo⟩ := h.visible_back hd
+  obtain ⟨M, -, hvb, hMo, -⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.mine_eq
   rcases h.1.laidOff hd.inv with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=

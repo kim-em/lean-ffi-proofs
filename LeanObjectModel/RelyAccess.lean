@@ -245,12 +245,27 @@ section OtherSteps
 variable {Q : Nat → Prop} {hf : Nat → Nat}
 
 /-- Another thread's step keeps the `stale` entries of an object off the
-deletion list still allocated after it. -/
+deletion list still allocated after it, unless the object is one the
+other threads reach and the call does not see (`OtherStep`'s rule on
+`stale` entries: a slot operation's source, `SlotAct`). -/
 theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
-    (hsh : s.g.DelShape) {b : Nat} (hb : (s'.g.V.heap b).isSome) (hbD : b ∉ s.g.D) (a : Nat) :
+    {b : Nat} (hb : (s'.g.V.heap b).isSome) (hbD : b ∉ s.g.D)
+    (hk : ¬ (Accessible hf s b ∧ ¬ Visible hf s b)) (a : Nat) :
     s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) :=
-  let ⟨_, _, hL, _⟩ := h.1.ledger hsh
-  hL.stale hb hbD a
+  Classical.byContradiction fun e => hk (h.staleRule b a hbD hb e)
+
+/-- An object of `Q`, in a state of the discipline, is visible or
+beyond the other threads' reach: a single-threaded one is not
+`Accessible` (`owned`), a multi-threaded one is retained, and a
+persistent one is shared. -/
+theorem Discipline.protected_seen {s : RunState} (hd : Discipline Q hf s) {b : Nat} (hb : Q b) :
+    ¬ (Accessible hf s b ∧ ¬ Visible hf s b) := by
+  rintro ⟨ha, hnv⟩
+  obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present b hb)
+  rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0 | hpos
+  · exact hnv (hd.retained b o hb ho hneg).visible
+  · exact hnv (.root (.inr ⟨⟨o, ho, by rw [h0]; decide⟩, hd.notDeleting b hb⟩))
+  · exact (hd.owned b o hb ho hpos).1 ha
 
 /-- **Another thread's step keeps a protected object**, from a state of
 the discipline: its body, and its `stale` entries. -/
@@ -259,7 +274,7 @@ theorem OtherStep.keeps_protected {c p : Nat → Nat} {s s' : RunState}
     (s.g.V.heap b).map Prod.snd = (s'.g.V.heap b).map Prod.snd ∧
       ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   obtain ⟨hr, hd', -⟩ := h.discipline hd
-  exact ⟨hr.body hb, h.stale hd.deletions (hd'.present b hb) (hd.notDeleting b hb)⟩
+  exact ⟨hr.body hb, h.stale (hd'.present b hb) (hd.notDeleting b hb) (hd.protected_seen hb)⟩
 
 /-- **Another thread's step keeps an object beyond its reach**: an
 allocated object that the other threads neither reach (`Accessible`)
@@ -267,7 +282,7 @@ nor are deleting from (`DelAccess`; one the call holds exclusively,
 `GlobalExclusive.not_accessible`, `GlobalExclusive.not_delAccess`) is
 unchanged, and keeps its `stale` entries. -/
 theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
+    (h : OtherStep A Q hf c p s s') (_hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
     (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
@@ -275,7 +290,7 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     · rw [h0] at hb; cases hb
     · exact hna ha
     · exact hnd ha.2
-  exact ⟨he, h.stale hsh (by rw [he]; exact hb) fun hbD => hnd (.root hbD)⟩
+  exact ⟨he, h.stale (by rw [he]; exact hb) (fun hbD => hnd (.root hbD)) fun h => hna h.1⟩
 
 /-- An allocated object beyond the other threads' reach and deletions
 stays so across another thread's step. -/

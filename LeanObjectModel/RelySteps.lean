@@ -3675,6 +3675,21 @@ theorem EnvStep.ledger {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | del h => exact ⟨fun _ => False, fun _ h => h.elim, (h.ledger hsh).1, (h.ledger hsh).2⟩
   | alloc h => rw [h.kept.1]; exact ⟨fun _ => False, fun _ h => h.elim, .inl (.refl _ _), .refl _ _⟩
 
+/-- **Another thread's step makes no edge owning but by a store**: an
+object's references to `z` after it, less its `stale` entries to `z`,
+are at most those before it plus the references to `z` it consumes,
+unless the object gains references to `z`. -/
+theorem EnvStep.owning_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Q hf c p s s') (hsh : s.DelShape) {y z : Nat} {o o' : Obj}
+    (_ho : s.V.heap y = some o) (ho' : s'.V.heap y = some o') :
+    o'.2.refs.count z + s.L.count (.stale y z) ≤ o.2.refs.count z + c z + s'.L.count (.stale y z) ∨
+      o.2.refs.count z < o'.2.refs.count z := by
+  obtain ⟨R, -, hL, -⟩ := h.ledger hsh
+  have := hL.stale_le (by rw [ho']; rfl) z
+  by_cases hg : o.2.refs.count z < o'.2.refs.count z
+  · exact .inr hg
+  · exact .inl (by omega)
+
 /-- A step that keeps the deletion list and the deletions, and the
 bodies and `stale` entries of the objects being deleted, keeps the
 deletions' shape. -/
@@ -3784,7 +3799,7 @@ theorem EnvMark.closed {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteR
 /-- **What another thread's step shares, and links into shared
 objects.** Its marked objects `M` (none but a marking's) have no `stale`
 slot, are allocated, and have each child marked or shared already, and
-keep their bodies; an object shared after it is marked or was shared
+keep their bodies and their `stale` entries; an object shared after it is marked or was shared
 before it (no primitive shares an object, `Prim.noNewShared`; an
 assumed step keeps the counts of the objects it keeps, and a fresh object
 it shares, a compacted region's, holds references only to shared objects
@@ -3806,12 +3821,13 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
       (∀ x o o' y, s.V.heap x = some o → s'.V.heap x = some o' →
         o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = false →
         ∃ oy, s.V.heap y = some oy ∧ isUnshared oy.1.rc = false ∧ 0 < c y) ∧
-      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ObjAt A s.rd m o) := by
+      (∀ m ∈ M, ∀ o, s.V.heap m = some o → ObjAt A s.rd m o) ∧
+      (∀ m ∈ M, ∀ x, (s'.V.heap m).isSome → s'.L.count (.stale m x) = s.L.count (.stale m x)) := by
   cases h with
   | alloc ha =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
-      fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun⟩
+      fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun⟩
     · rcases ha.heap r with e | ⟨-, o, ho, hrc, -⟩
       · rw [e] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
       · rw [ho] at ho'; cases ho'; rw [hrc] at hs; cases hs
@@ -3824,7 +3840,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | del hd =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' _ => ?_,
-      fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun⟩
+      fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun⟩
     · rcases hd.heap r with e | ⟨o, rc', ho, ho'', hdec⟩ | e
       · rw [e] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
       · rw [ho''] at ho'; cases ho'
@@ -3843,14 +3859,15 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     obtain ⟨fresh, hmv⟩ := hp.1.rcMove
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => .inr (.inl (hp.1.noNewShared r o' ho' hs)),
-      fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun⟩
+      fun r o' hr ho' hs => ?_, fun x o o' y ho ho' hlt _ => ?_, fun _ => nofun, fun _ => nofun⟩
     · obtain ⟨o, ho, -⟩ := hp.1.noNewShared r o' ho' hs
       rw [hr] at ho; cases ho
     · rw [(hmv.2.2 x o o' ho ho').1] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   | @mark M _ _ hm _ _ _ hst =>
     obtain ⟨hl, hc⟩ := hm.closed
     refine ⟨_, hst, hl, hc, fun _ _ _ _ ho ho' => hm.body ho ho', fun r o' ho' hs => ?_,
-      fun r o' hr ho' _ => ?_, fun x o o' y ho ho' hlt _ => ?_, hm.marked_objAt⟩
+      fun r o' hr ho' _ => ?_, fun x o o' y ho ho' hlt _ => ?_, hm.marked_objAt,
+      fun _ _ x hm' => hm.ledger.1.stale hm' x⟩
     · by_cases hr : r ∈ M
       · exact .inl hr
       · rw [hm.heap_eq hr] at ho'; exact .inr (.inl ⟨o', ho', hs⟩)
@@ -3861,7 +3878,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
   | assumed _ hx _ _ _ _ _ _ _ _ _ _ hrc hfr =>
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => ?_, fun r o' hr ho' hs => ?_,
-      fun x o o' y ho ho' hlt hs => ?_, fun _ => nofun⟩
+      fun x o o' y ho ho' hlt hs => ?_, fun _ => nofun, fun _ => nofun⟩
     · cases ho : s.V.heap r with
       | none => exact .inr (.inr rfl)
       | some o => exact .inr (.inl ⟨o, rfl, by rw [← hrc r o o' ho ho']; exact hs⟩)
@@ -3877,7 +3894,7 @@ theorem EnvStep.shares {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     have hx' : s'.V.heap x = some (o.1, b) := by rw [hV]; simp [LeanHeap.set]
     refine ⟨[], fun _ => nofun, fun _ => nofun, fun _ => nofun,
       fun _ _ _ => nofun, fun r o' ho' hs => .inr (.inl ?_), fun r o' hr ho' _ => ?_,
-      fun y oy oy' z ho ho' hlt hs => ?_, fun _ => nofun⟩
+      fun y oy oy' z ho ho' hlt hs => ?_, fun _ => nofun, fun _ => nofun⟩
     · by_cases e : r = x
       · subst e; rw [hx'] at ho'; cases ho'; exact ⟨o, hx, hs⟩
       · rw [hne r e] at ho'; exact ⟨o', ho', hs⟩
@@ -4018,6 +4035,13 @@ theorem EnvPrim.gain {c p hf : Nat → Nat} {s s' : RunState} (h : EnvPrim A c p
       o.2.refs.count y < o'.2.refs.count y → isUnshared o.1.rc = true → Visible hf s x →
       Visible hf s y :=
   fun _ _ _ y ho ho' hlt _ _ => absurd hlt (by rw [h.1.no_gain ho ho' y]; exact Nat.lt_irrefl _)
+
+/-- A primitive meets `OtherStep`'s rule on `stale` entries: it keeps
+those of what stays allocated (`Prim.ledger`). -/
+theorem EnvPrim.staleRule {c p hf : Nat → Nat} {s s' : RunState} (h : EnvPrim A c p s.g s'.g) :
+    ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+      s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → Accessible hf s y ∧ ¬ Visible hf s y :=
+  fun _ z _ hy hne => absurd ((h.1.ledger (R := fun _ => False)).stale hy z) hne
 
 /-- **Where `stale` edges live, beyond the call's reach.** An object
 being deleted that is not persistent, or one another thread holds
@@ -4250,7 +4274,14 @@ discipline's rules for it:
   rule; no other step adds a reference to an object it keeps, but an
   assumed step's, to an object another thread holds exclusively, which
   is not visible.) This keeps the call from coming to see a `stale`
-  source it could not see before (`OtherStep.visible_back`).
+  source it could not see before (`OtherStep.visible_back`);
+- it changes the `stale` entries of an object off the deletion list
+  that survives it only on a source it has access to (`Accessible`)
+  that the call may not see (`Visible`): the runtime writes a `stale`
+  edge, other than a deletion's, only in the middle of an operation of
+  the one thread holding its source, a single-threaded or stuck one
+  reached only through that thread's unshared objects (`SlotAct`, the
+  discipline's `staleSource`).
 So another thread cannot adjust, acquire, write or link to an object
 reached only through the call's or the caller's references. The other
 threads are pooled: one step may act for several of them (its consumed
@@ -4297,6 +4328,20 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
     (s'.g.raw ++ s'.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
       s'.g.V.pending.count b = s.g.V.pending.count b ∧
       ∀ x, b.1 ≤ x → x < b.1 + b.2 → s'.g.rd x = s.g.rd x
+
+  /-- A surviving source off the deletion list whose `stale` entries change is one the
+  other threads reach and the call does not see. -/
+  staleRule : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+    s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → Accessible hf s y ∧ ¬ Visible hf s y
+
+/-- `OtherStep`'s rule on `stale` entries, for a step that keeps every
+`stale` entry of what stays allocated off the deletion list. -/
+theorem OtherStep.staleRule_of {hf : Nat → Nat} {s s' : RunState}
+    (h : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+      s'.g.L.count (.stale y z) = s.g.L.count (.stale y z)) :
+    ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+      s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → Accessible hf s y ∧ ¬ Visible hf s y :=
+  fun y z hyD hy hne => absurd (h y z hyD hy) hne
 
 /-- The call's own step as a step of another thread: each kind is an
 `EnvStep` of that kind. -/
@@ -4482,13 +4527,13 @@ variable {Q : Nat → Prop} {hf : Nat → Nat}
 
 /-- What the caller retains survives a step that keeps the caller's
 references and the bodies of what it retains, and the `stale` entries
-of what stays allocated off the deletion list: it is not being deleted
-before, still allocated after, and still retained. -/
+of what it retains: it is not being deleted before, still allocated
+after, and still retained. -/
 theorem Retained.step {g g' : GState}
     (hG : GlobalCount g.V.heap g.held g.L g.D) (hG' : GlobalCount g'.V.heap g'.held g'.L g'.D)
     (hroot : ∀ r, 1 ≤ hf r → 1 ≤ g.held r ∧ 1 ≤ g'.held r)
     (hbody : ∀ a o o', Retained hf g a → g.V.heap a = some o → g'.V.heap a = some o' → o'.2 = o.2)
-    (hstale : ∀ y z, y ∉ g.D → (g'.V.heap y).isSome →
+    (hstale : ∀ y z, Retained hf g y → (g'.V.heap y).isSome →
       g'.L.count (.stale y z) = g.L.count (.stale y z))
     {x : Nat} (h : Retained hf g x) :
     x ∉ g.D ∧ (∃ o', g'.V.heap x = some o') ∧ Retained hf g' x := by
@@ -4499,7 +4544,7 @@ theorem Retained.step {g g' : GState}
   | @edge y x o hy ho hlt hq ih =>
     obtain ⟨hyD, ⟨o', ho'⟩, hy'⟩ := ih
     have hb := hbody y o o' hy ho ho'
-    have hs := hstale y x hyD (by rw [ho']; rfl)
+    have hs := hstale y x hy (by rw [ho']; rfl)
     refine ⟨fun hxD => ?_, ?_, .edge hy' ho' (by rw [hs, hb]; exact hlt) hq⟩
     · have := (hG.unref (.inl hxD)).2.2 y o ho; omega
     · cases hx : g'.V.heap x with
@@ -4507,6 +4552,10 @@ theorem Retained.step {g g' : GState}
         have := (hG'.unref (.inr hx)).2.2 y o' ho'
         rw [hs, hb] at this; omega
       | some ox => exact ⟨ox, rfl⟩
+
+/-- What the caller retains is visible to the call. -/
+theorem Retained.visible {s : RunState} {x : Nat} (h : Retained hf s.g x) : Visible hf s x :=
+  h.trans_roots fun _ hr => .root (.inl (by omega))
 
 /-- What the caller retains is allocated, under the global invariant. -/
 theorem Retained.isSome {g : GState} (hG : GlobalCount g.V.heap g.held g.L g.D)
@@ -4644,10 +4693,10 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
     (hd : Discipline Q hf s) : ∃ M : List Nat, (∀ m ∈ M, ∀ x, s.g.L.count (.stale m x) = 0) ∧
       (∀ x, Visible hf s' x → ((s.g.V.heap x).isSome ∧ (Visible hf s x ∨ x ∈ M)) ∨
         (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧ isUnshared o'.1.rc = false)) ∧
-      ∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o := by
-  obtain ⟨he, -, -, hm, -, -, -, hgain⟩ := h
-  obtain ⟨M, hMs, hMl, hMc, hMb, hsh, hfr, hpub, hMo⟩ := he.shares
-  obtain ⟨R, -, hL, -⟩ := he.ledger hd.deletions
+      (∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o) ∧
+      ∀ m ∈ M, ∀ x, (s'.g.V.heap m).isSome → s'.g.L.count (.stale m x) = s.g.L.count (.stale m x) := by
+  obtain ⟨he, -, -, hm, -, -, -, hgain, -, -, -, hsr⟩ := h
+  obtain ⟨M, hMs, hMl, hMc, hMb, hsh, hfr, hpub, hMo, hMk⟩ := he.shares
   have hG := hd.inv.1
   -- an object shared after the step, off the deletion list
   have hshared : ∀ r o', s'.g.V.heap r = some o' → isUnshared o'.1.rc = false → r ∉ s.g.D →
@@ -4658,7 +4707,7 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
     · exact .inl ⟨hMl r hM, .inr hM⟩
     · exact .inl ⟨by rw [ho]; rfl, .inl (.root (.inr ⟨⟨o, ho, hs0⟩, hrD⟩))⟩
     · exact .inr ⟨h0, o', ho', hs⟩
-  refine ⟨M, hMs, fun x hx => ?_, hMo⟩
+  refine ⟨M, hMs, fun x hx => ?_, hMo, hMk⟩
   induction hx with
   | @root r hr =>
     rcases hr with hr | ⟨⟨o', ho', hs⟩, hrD⟩
@@ -4673,8 +4722,6 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
       | none => rw [ho] at hy; cases hy
       | some o =>
         refine .inl ?_
-        have hst : s.g.L.count (.stale y z) ≤ s'.g.L.count (.stale y z) :=
-          hL.stale_le (by rw [ho']; rfl) z
         rcases ih with hv | hM
         · by_cases hg : o.2.refs.count z < o'.2.refs.count z
           · by_cases hu : isUnshared o.1.rc = true
@@ -4683,7 +4730,11 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
             · obtain ⟨oz, hoz, hsz, hcz⟩ := hpub y o o' z ho ho' hg (by simpa using hu)
               have hzD := (hG.held_live (a := z) (by have := he.consumed_le z; omega)).1
               exact ⟨by rw [hoz]; rfl, .inl (.root (.inr ⟨⟨oz, hoz, hsz⟩, hzD⟩))⟩
-          · have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by omega
+          · -- a visible source keeps its `stale` entries (`OtherStep`'s rule on them)
+            have hst : s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) :=
+              Classical.byContradiction fun e =>
+                (hsr y z (Visible.live hG hd.held_ge hv).2 (by rw [ho']; rfl) e).2 hv
+            have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by omega
             exact ⟨(hG.owning_live ho hlt').1, .inl (.edge hv ho hlt' trivial)⟩
         · have e := hMb y o o' hM ho ho'
           have h0 := hMs y hM z
@@ -4703,13 +4754,15 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
 /-- **The `stale` sources keep their status** across a step from a
 state of the discipline, into a state of the global invariant, that
 keeps on the deletion list what it does not free, and the `stale`
-entries of what stays allocated off it (only a deletion adds one, from
-an object being deleted, `LedgerStepD.stale`), when a source off the
+entries of what stays allocated off it, but of sources not visible
+after it (a deletion adds one only from an object being deleted,
+`LedgerStepD.stale`; another thread's slot operation on its source,
+`SlotAct`, which the call does not see), when a source off the
 deletion list visible after the step was visible before it. -/
 theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
     (hinv' : s'.g.Inv) (hDk : ∀ y ∈ s.g.D, (s'.g.V.heap y).isSome → y ∈ s'.g.D)
     (hstale : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
-      s'.g.L.count (.stale y z) = s.g.L.count (.stale y z))
+      s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) ∨ ¬ Visible hf s' y)
     (hback : ∀ y x, 0 < s.g.L.count (.stale y x) → y ∉ s.g.D → Visible hf s' y → Visible hf s y) :
     ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y := by
   intro y x hpos'
@@ -4720,18 +4773,19 @@ theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
     | some _ => rfl
   by_cases hyD : y ∈ s.g.D
   · exact .inl (hDk y hyD hy)
-  have hpos : 0 < s.g.L.count (.stale y x) := by rw [← hstale y x hyD hy]; exact hpos'
-  rcases hd.staleSource y x hpos with hyD' | hnv
-  · exact absurd hyD' hyD
-  · exact .inr fun hv => hnv (hback y x hpos hyD hv)
+  rcases hstale y x hyD hy with e | hnv
+  · have hpos : 0 < s.g.L.count (.stale y x) := by rw [← e]; exact hpos'
+    rcases hd.staleSource y x hpos with hyD' | hnv
+    · exact absurd hyD' hyD
+    · exact .inr fun hv => hnv (hback y x hpos hyD hv)
+  · exact .inr hnv
 
 /-- The common core of the step theorems: a step from a state of the
 discipline into one of the global invariant and the deletions' shape,
 that puts no object of `Q` on the deletion list, and keeps the
 partition and the committed references, the objects of `Q` up to
 `MtMove`s of their counts (unchanged when not multi-threaded), the
-bodies of what the caller retains, the `stale` entries of what stays
-allocated off the deletion list, and records skipped increments only
+bodies and the `stale` entries of what the caller retains, and records skipped increments only
 at untracked counts, is a `Rely` step on `Q` into a state of the
 discipline, given that the other threads cannot reach a single-threaded
 object of `Q` after it, through their references or their deletions, and that its `stale` sources are as the discipline asks
@@ -4745,7 +4799,7 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
     (hkeep : ∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a)
     (hbody : ∀ a o o', Retained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
       o'.2 = o.2)
-    (hstale : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+    (hstale : ∀ y z, Retained hf s.g y → (s'.g.V.heap y).isSome →
       s'.g.L.count (.stale y z) = s.g.L.count (.stale y z))
     (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
     (hreset : ∀ a d, Q a → .reset a d ∈ s'.g.L → .reset a d ∈ s.g.L)
@@ -4921,7 +4975,7 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
       exact .edge ih ho hlt trivial
   -- a `stale` source off the deletion list visible after the step was visible before it
   have hsrc := hd.staleSource_step hF.inv (fun y hy _ => by rw [hDe]; exact hy)
-    (fun y z _ hy => hL.stale hy z)
+    (fun y z _ hy => .inl (hL.stale hy z))
     fun y x hx _ hv => by
       rcases hvb hv with ⟨-, h⟩ | ⟨h0, -⟩
       · exact h
@@ -4959,14 +5013,14 @@ theorem OtherStep.newD {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q 
 were absent before it or that the other threads reached or were
 deleting before it, was absent before it, or reached or being deleted
 from before it: the step stores only what the other threads reach, and
-drops no `stale` entry of what stays allocated. -/
+makes an edge owning that was `stale` only by storing a reference it
+consumes (`EnvStep.owning_back`). -/
 theorem OtherStep.reach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hsh : s.g.DelShape) {roots : Nat → Prop}
     (hroots : ∀ r, roots r → s.g.V.heap r = none ∨ Accessible hf s r ∨ DelAccess s r) {z : Nat}
     (hz : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) roots z) :
     s.g.V.heap z = none ∨ Accessible hf s z ∨ DelAccess s z := by
-  obtain ⟨he, -, -, -, -, hstore, -⟩ := h
-  obtain ⟨R, -, hL, -⟩ := he.ledger hsh
+  obtain ⟨he, hcm, -, -, -, hstore, -⟩ := h
   induction hz with
   | root hr => exact hroots _ hr
   | @edge y z o' _ ho' hlt _ ih =>
@@ -4980,12 +5034,16 @@ theorem OtherStep.reach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     | some o =>
       rw [ho] at hg ih
       simp only [Option.map_some, Option.getD_some, Nat.not_lt] at hg
-      have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z :=
-        Nat.lt_of_le_of_lt (hL.stale_le (by rw [ho']; rfl) z) (Nat.lt_of_lt_of_le hlt hg)
-      rcases ih with h0 | ih | ih
-      · cases h0
-      · exact .inr (.inl (.edge ih ho hlt' trivial))
-      · exact .inr (.inr (.edge ih ho hlt' trivial))
+      -- an owning edge after it was one before it, or its target is one the step consumes
+      rcases he.owning_back hsh ho ho' (z := z) with hle | hgt
+      · by_cases hcz : 0 < c z
+        · exact .inr (.inl (.root (.inl (by have := hcm z; omega))))
+        have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by omega
+        rcases ih with h0 | ih | ih
+        · cases h0
+        · exact .inr (.inl (.edge ih ho hlt' trivial))
+        · exact .inr (.inr (.edge ih ho hlt' trivial))
+      · omega
 
 /-- What the other threads reach after another thread's step was absent
 before it, or reached or being deleted from before it: the step
@@ -5027,10 +5085,11 @@ step's rules, not from a premise about the state after it. -/
 theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨M, hMs, hvb, -⟩ := h.visible_back hd
+  obtain ⟨M, hMs, hvb, -, hMk⟩ := h.visible_back hd
   have hacc := fun {z} (hz : Accessible hf s' z) => h.accessible_back hd.deletions hz
   have hdacc := fun {z} (hz : DelAccess s' z) => h.delAccess_back hd.deletions hz
   have hnewD := fun x (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) => h.newD hd.deletions hx' hx
+  have hsr := h.staleRule
   have htok := h.tokens_part hd.tokens
   obtain ⟨he, hcm, hcmQ, hm, hch, -, -, -⟩ := h
   obtain ⟨R, hRQ, hL, hskip⟩ := he.ledger hd.deletions
@@ -5120,7 +5179,20 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
   have hsrc' := hd.staleSource_step hinv'
     (fun y hy hy' => Classical.byContradiction fun hn => by
       have := he.D_back hy hn; rw [this] at hy'; cases hy')
-    (fun y z hyD hy => hL.stale hy hyD z)
+    (fun y z hyD hy => by
+      -- a source whose `stale` entries change is one the call did not see, nor sees after
+      by_cases e : s'.g.L.count (.stale y z) = s.g.L.count (.stale y z)
+      · exact .inl e
+      refine .inr fun hv => ?_
+      obtain ⟨hay, hnv⟩ := hsr y z hyD hy e
+      rcases hvb y hv with ⟨-, h | hM⟩ | ⟨h0, -⟩
+      · exact hnv h
+      · exact e (hMk y hM z hy)
+      · have := OwnedReach.isSome hd.inv.1 (fun r hr => by
+          rcases hr with hr | ⟨⟨o, ho, -⟩, -⟩
+          · obtain ⟨_, _, h⟩ := hd.inv.1.held_live (a := r) (by omega); rw [h]; rfl
+          · rw [ho]; rfl) hay
+        rw [h0] at this; cases this)
     fun y x hx _ hv => by
       rcases hvb y hv with ⟨-, h | hM⟩ | ⟨h0, -⟩
       · exact h
@@ -5151,7 +5223,10 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       · exact hown.2 h
   obtain ⟨hr, hd'⟩ := hd.step (hsrc := hsrc') (hsh' := hsh') (htok := htok)
     hinv' hQD hge hcom hmove hkeep hbody
-    (fun y z hyD hy => hL.stale hy hyD z) hskip (fun a d hq hx => hL.reset (fun hR => hRQ a hR hq) hx)
+    (fun y z hry hy => Classical.byContradiction fun e =>
+      (hsr y z (Retained.notD hd.inv.1 (fun r => by have := hd.held_ge r; omega) hry) hy e).2
+        hry.visible)
+    hskip (fun a d hq hx => hL.reset (fun hR => hRQ a hR hq) hx)
     fun a o' hq ho' hpos => by
       have ho := hd.st_back hmove hkeep hq ho' hpos
       have hown := hd.owned a o' hq ho hpos
@@ -5219,7 +5294,8 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} (h : DelStep A c s
     · rw [h₂] at ho'; cases ho'; exact ⟨o, h₁, rfl⟩
     · rw [e] at ho'; cases ho'
   refine ⟨.del h hraw hresv, hc, hcQ, hm, fun x hx => ?_, fun x o' y hx hy => ?_,
-    fun x o ho hpos hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok⟩
+    fun x o ho hpos hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok,
+    OtherStep.staleRule_of fun y z hyD hy => (h.ledger hsh).1.stale hy hyD z⟩
   · rcases hx with hx | hx
     · exact .inr (.inr ⟨h, (hch x hx).1⟩)
     · exact absurd hx (Nat.lt_irrefl 0)
@@ -5267,7 +5343,8 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState} (h : AllocStep
     Classical.byContradiction fun hne => hx (hnew x (.inl hne))
   refine ⟨.alloc h, hc, hcQ, hm, fun x hx => .inl (hnew x hx), fun x o' y hx hy => ?_,
     fun x o ho _ hx => absurd (hnew x (.inl hx)) (by rw [ho]; simp),
-    fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok⟩
+    fun x o o' y ho ho' hlt _ _ => ?_, hmt, hht, htok,
+    OtherStep.staleRule_of fun y z _ _ => by rw [h.kept.1]⟩
   · by_cases hx0 : s.g.V.heap x = none
     · rw [hx0] at hy
       rcases h.heap x with e | ⟨-, o₁, ho₁, -, hc', -⟩
