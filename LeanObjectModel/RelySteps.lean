@@ -31,14 +31,18 @@ the marking helpers are `EnvMark`.
   `FreeObjectPreGlobal.freeObject`, the copies' `.copy`, ...), the
   thread's consumed references gone and its produced ones added
   (`EnvPrim`); `EnvMark.inv` for the markings
-  (`GlobalInv.markMt`, `GlobalInv.markPersistent`).
+  (`GlobalInv.markMt`, in its full domain, sticky resets included, its
+  ledger after it the one before with the resets' corrections,
+  `markResetLedger`, exact up to order, `EnvMark.ledger_perm`;
+  `GlobalInv.markPersistent`).
 - Its heap move is an `RCMove` (`Prim.rcMove`): survivors keep
   everything but their counts, a multi-threaded count stays
   multi-threaded and is never raised from `LEAN_RC_STICKY_DROP` or below
   (`MtMove`), a persistent one is untouched, and only a copy's fresh
   result appears. Its ledger is a `LedgerStep` (`Prim.ledger`, from the
   ledger's shape alone): skips appended, or a freed object's `stale`
-  entries gone; no transfer begins or ends.
+  entries gone; no transfer begins or ends. A marking's is one too
+  (`EnvMark.ledger`), with corrections of the objects it marks alone.
 
 **The ownership discipline.** `Discipline Q hf s` (trusted) is an
 invariant of a call's run, relative to the caller's protected objects
@@ -46,7 +50,8 @@ invariant of a call's run, relative to the caller's protected objects
 references partitioned by thread, and on the objects of `Q` the caller
 holds the call's and the caller's committed, every pending increment
 another thread's; every object of `Q` allocated and off the deletion
-worklist; skipped increments of `Q` only at untracked counts; every
+worklist; skipped increments of `Q`, and corrections that undercount
+it (`lean_mark_mt`'s resets), only at untracked counts; every
 multi-threaded object of `Q` retained by the caller's references through
 owning edges (`Retained`, `OwnedReach`: edges that are not all `stale`;
 the roots and the objects on the way need not be in `Q`); and every
@@ -62,7 +67,7 @@ single-threaded object of `Q` beyond the other threads' reach
   free out;
 - a multi-threaded count raised by a drop still covers the caller's
   references: it is tracked (`MtMove`), so no increment of it is
-  skipped, and the global count equation, with the committed
+  skipped and no correction undercounts it, and the global count equation, with the committed
   references and `staleTo_le`, bounds it below by `mine + hf`;
 - a single-threaded object of `Q` is unchanged: the call's own steps
   are asked not to change one, and another thread's step changes only
@@ -919,55 +924,176 @@ theorem Prim.envPrim {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : By
 
 /-! ## The marking helpers -/
 
-/-- `lean_mark_mt` or `lean_mark_persistent` as one step, under the
-quiescence premise (`Mark.lean`), from a consistent view, in the
-contracts' domains (`MarkPre`: the traversal fits the inline worklist,
-so the helper allocates nothing, and marks no external object) and in
-those `GlobalInv.markMt` and `GlobalInv.markPersistent` take, marking
-the objects `M`. -/
-inductive EnvMark (A : AddrProfile) (M : List Nat) (s : GState) (V' : AllocView) (rd' : ByteReader) : Prop
-  | markMt {w : Nat} : s.V.WF A s.rd → MarkPre isUnshared w s.V →
-      (∀ M, MarkSet isUnshared s.V.heap w M → MarkQuiet s.V.heap s.D w M) →
-      (∀ M, MarkSet isUnshared s.V.heap w M → ∀ c ∈ M, ∀ o, s.V.heap c = some o →
-        0 < o.1.rc ∧ Layout.rcStickyDrop < -o.1.rc) →
-      MarkSet isUnshared s.V.heap w M → MarkMt w s.V s.rd (.ok (V', rd')) → EnvMark A M s V' rd'
+/-- `lean_mark_mt` or `lean_mark_persistent` as one step that returns,
+under the quiescence premise (`Mark.lean`), from a consistent view, in
+the contracts' domains (`MarkPre`: the argument a tagged scalar or an
+object, no external object marked; any graph size, the worklist growing
+past its inline slots) and in those `GlobalInv.markMt` and
+`GlobalInv.markPersistent` take, marking the objects `M`, with the
+ledger `L'` after it. `lean_mark_mt`'s domain is the full one, its
+sticky resets included: the ledger after it is the one before with the
+resets' corrections (`markResetLedger`, over a support `S` of the heap;
+a function of the transition up to order, `EnvMark.ledger_perm`).
+`lean_mark_persistent` keeps the ledger. A marking whose worklist growth
+fails aborts the process (the uncaught premise, `MarkResult.uncaught`),
+and is no step. -/
+inductive EnvMark (A : AddrProfile) (M : List Nat) (s : GState) (V' : AllocView) (rd' : ByteReader) :
+    List InFlight → Prop
+  | markMt {w : Nat} {S : List Nat} : s.V.WF A s.rd → MarkPre isUnshared w s.V →
+      (∀ M, MarkSet isUnshared s.V.heap w M → MarkQuiet s.V.heap s.D w M) → Support s.V.heap S →
+      MarkSet isUnshared s.V.heap w M → MarkMt w s.V s.rd (.ok (V', rd')) →
+      EnvMark A M s V' rd' (s.L ++ markResetLedger s.V.heap S s.held s.L M)
   | markPersistent {w : Nat} : s.V.WF A s.rd → MarkPre hasRc w s.V →
       (∀ M, MarkSet hasRc s.V.heap w M → MarkQuiet s.V.heap s.D w M ∧
         ∀ c ∈ M, .incPending c ∉ s.L ∧ .decPending c ∉ s.L) →
-      MarkSet hasRc s.V.heap w M → MarkPersistent w s.V s.rd (.ok (V', rd')) → EnvMark A M s V' rd'
+      MarkSet hasRc s.V.heap w M → MarkPersistent w s.V s.rd (.ok (V', rd')) →
+      EnvMark A M s V' rd' s.L
 
-/-- A marking keeps the global invariant, nothing held or in flight
-changed (`GlobalInv.markMt`, `GlobalInv.markPersistent`). -/
-theorem EnvMark.inv {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
-    (h : EnvMark A M s V' rd') (hinv : s.Inv) : GlobalInv V' s.held s.L s.D := by
+/-- The heap a marking leaves: the marked counts rewritten. -/
+theorem EnvMark.heap {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') :
+    V'.heap = s.V.heap.markRc M markMtRc ∨ V'.heap = s.V.heap.markRc M fun _ => 0 := by
   cases h with
-  | markMt hV _ hq hdom _ hm => exact (hinv.markMt hV hq hdom hm).1
+  | markMt _ _ _ _ hM hm =>
+    obtain ⟨M', hM', rfl, -⟩ := hm.ok
+    refine .inl (funext fun c => ?_)
+    simp only [LeanHeap.markRc, (hM.mem_iff hM' c).symm]
+  | markPersistent _ _ _ hM hm =>
+    obtain ⟨M', hM', rfl, -⟩ := hm.ok
+    refine .inr (funext fun c => ?_)
+    simp only [LeanHeap.markRc, (hM.mem_iff hM' c).symm]
+
+/-- A marking keeps the global invariant, nothing held changed, with its
+ledger (`GlobalInv.markMt`, `GlobalInv.markPersistent`; the corrections
+over the marked list `M`, a permutation of the one `GlobalInv.markMt`
+names, `MarkSet.perm`). -/
+theorem EnvMark.inv {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') (hinv : s.Inv) : GlobalInv V' s.held L' s.D := by
+  cases h with
+  | markMt hV _ hq hS hM hm =>
+    obtain ⟨M₀, hM₀, hG, -⟩ := hinv.markMt hV hq hS hm
+    exact ⟨hG.1.perm (List.Perm.append_left _ ((hM₀.perm hM).filterMap _)), hG.2⟩
   | markPersistent hV _ hq _ hm => exact (hinv.markPersistent hV hq hm).1
 
 /-- A marking changes only the objects it marks. -/
 theorem EnvMark.heap_eq {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
-    (h : EnvMark A M s V' rd') {c : Nat} (hc : c ∉ M) : V'.heap c = s.V.heap c := by
-  cases h with
-  | markMt _ _ _ _ hM hm =>
-    obtain ⟨M', hM', rfl, -⟩ := hm
-    exact LeanHeap.markRc_of_not_mem fun h' => hc ((hM.mem_iff hM' c).mpr h')
-  | markPersistent _ _ _ hM hm =>
-    obtain ⟨M', hM', rfl, -⟩ := hm
-    exact LeanHeap.markRc_of_not_mem (f := fun _ => 0) fun h' => hc ((hM.mem_iff hM' c).mpr h')
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') {c : Nat} (hc : c ∉ M) :
+    V'.heap c = s.V.heap c := by
+  rcases h.heap with e | e <;> rw [e] <;> exact LeanHeap.markRc_of_not_mem hc
 
 /-- A marking keeps the bodies of what it marks: only counts change. -/
 theorem EnvMark.body {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
-    (h : EnvMark A M s V' rd') {c : Nat} {o o' : Obj} (ho : s.V.heap c = some o)
-    (ho' : V'.heap c = some o') : o'.2 = o.2 := by
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') {c : Nat} {o o' : Obj}
+    (ho : s.V.heap c = some o) (ho' : V'.heap c = some o') : o'.2 = o.2 := by
+  rcases h.heap with e | e <;> rw [e] at ho' <;>
+    obtain ⟨o₀, h0, hb, -⟩ := LeanHeap.markRc_some ho' <;> rw [ho] at h0 <;> cases h0 <;> exact hb
+
+/-- `lean_mark_mt` changes every count it marks: an unshared count
+becomes `LEAN_RC_STICKY` or its negation, neither of which is it. -/
+theorem markMtRc_ne {rc : Int} (h : isUnshared rc = true) : markMtRc rc ≠ rc ∧ markMtRc rc ≠ 0 := by
+  simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at h
+  unfold markMtRc
+  by_cases hc : rc < 0 ∨ -rc ≤ Layout.rcStickyDrop
+  · simp only [hc, ↓reduceIte]
+    simp only [Layout.rcSticky, Layout.rcStickyDrop, Layout.rcStuckSt, Layout.intMin,
+      Layout.rcIncMax] at h hc ⊢
+    omega
+  · simp only [hc, ↓reduceIte]
+    simp only [Layout.rcStickyDrop, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax] at h hc ⊢
+    omega
+
+/-- `lean_mark_persistent` changes every count it marks (to 0, from a
+nonzero one). -/
+theorem markPersistentRc_ne {rc : Int} (h : hasRc rc = true) : (0 : Int) ≠ rc := by
+  simp only [hasRc, bne_iff_ne, ne_eq] at h; omega
+
+/-- The objects a marking marks are exactly those whose entry it
+changes. -/
+theorem EnvMark.mem_iff {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') (c : Nat) :
+    c ∈ M ↔ V'.heap c ≠ s.V.heap c := by
+  refine ⟨fun hc => ?_, fun hne => Classical.byContradiction fun hc => hne (h.heap_eq hc)⟩
   cases h with
-  | markMt _ _ _ _ _ hm =>
-    obtain ⟨M', -, rfl, -⟩ := hm
-    obtain ⟨o₀, h0, hb, -⟩ := LeanHeap.markRc_some ho'
-    rw [ho] at h0; cases h0; exact hb
-  | markPersistent _ _ _ _ hm =>
-    obtain ⟨M', -, rfl, -⟩ := hm
-    obtain ⟨o₀, h0, hb, -⟩ := LeanHeap.markRc_some (f := fun _ => 0) ho'
-    rw [ho] at h0; cases h0; exact hb
+  | markMt _ _ _ _ hM hm =>
+    obtain ⟨o, ho, hu⟩ := hM.live hc
+    obtain ⟨M', hM', rfl, -⟩ := hm.ok
+    dsimp only
+    rw [LeanHeap.markRc_of_mem ((hM.mem_iff hM' c).mp hc) ho, ho]
+    intro e
+    have := congrArg (fun x => x.map (·.1.rc)) e
+    simp at this
+    exact (markMtRc_ne hu).1 this
+  | markPersistent _ _ _ hM hm =>
+    obtain ⟨o, ho, hu⟩ := hM.live hc
+    obtain ⟨M', hM', rfl, -⟩ := hm.ok
+    dsimp only
+    rw [LeanHeap.markRc_of_mem ((hM.mem_iff hM' c).mp hc) ho, ho]
+    intro e
+    have := congrArg (fun x => x.map (·.1.rc)) e
+    simp at this
+    exact markPersistentRc_ne hu this
+
+/-- **The reset ledger is exact**: any two markings of the same
+transition (from `s`, to the heap `V'.heap`), whatever their arguments,
+supports and marked lists, leave ledgers that are permutations of each
+other. The marked set is the set of changed entries (`EnvMark.mem_iff`),
+so the marked lists are permutations (both duplicate-free); a reset's
+correction (`resetGap`) counts the edges over a support, the same over
+every support (`edgesFrom_support`); and a `lean_mark_persistent` and a
+`lean_mark_mt` of the same transition mark nothing (one writes 0, the
+other never), so the corrections are empty. -/
+theorem EnvMark.ledger_perm {M M' : List Nat} {s : GState} {V' V'' : AllocView}
+    {rd' rd'' : ByteReader} {L₁ L₂ : List InFlight} (h : EnvMark A M s V' rd' L₁)
+    (h' : EnvMark A M' s V'' rd'' L₂) (hV : V''.heap = V'.heap) : L₁.Perm L₂ := by
+  have hmem : ∀ c, c ∈ M ↔ c ∈ M' := fun c => by rw [h.mem_iff, h'.mem_iff, hV]
+  have hnd : ∀ {M L' V' rd'}, EnvMark A M s V' rd' L' → M.Nodup := fun h => by
+    cases h with
+    | markMt _ _ _ _ hM _ => exact hM.nodup
+    | markPersistent _ _ _ hM _ => exact hM.nodup
+  have hp : M.Perm M' := (List.perm_ext_iff_of_nodup (hnd h) (hnd h')).mpr hmem
+  -- a `lean_mark_mt` and a `lean_mark_persistent` of the same transition mark nothing
+  have hcross : ∀ {M M' V' V'' rd' rd'' S w w'}, MarkSet isUnshared s.V.heap w M →
+      MarkMt w s.V s.rd (.ok (V', rd')) → MarkSet hasRc s.V.heap w' M' →
+      MarkPersistent w' s.V s.rd (.ok (V'', rd'')) → V''.heap = V'.heap →
+      markResetLedger s.V.heap S s.held s.L M = [] := by
+    intro M M' V' V'' rd' rd'' S w w' hM hm hM' hm' hV
+    refine markResetLedger_eq_nil fun c hc o ho => ?_
+    exfalso
+    obtain ⟨o₀, ho₀, hu⟩ := hM.live hc
+    rw [ho] at ho₀; cases ho₀
+    obtain ⟨M₁, hM₁, e₁, -⟩ := hm.ok
+    obtain ⟨M₂, hM₂, e₂, -⟩ := hm'.ok
+    have h1 : V'.heap c = some ({ o.1 with rc := markMtRc o.1.rc }, o.2) := by
+      rw [e₁]
+      exact LeanHeap.markRc_of_mem ((hM.mem_iff hM₁ c).mp hc) ho
+    rw [← hV, e₂] at h1
+    dsimp only at h1
+    by_cases hc₂ : c ∈ M₂
+    · rw [LeanHeap.markRc_of_mem hc₂ ho] at h1
+      have := congrArg (fun x => x.map (·.1.rc)) h1
+      simp at this
+      exact (markMtRc_ne hu).2 this.symm
+    · rw [LeanHeap.markRc_of_not_mem hc₂, ho] at h1
+      have := congrArg (fun x => x.map (·.1.rc)) h1
+      simp at this
+      exact (markMtRc_ne hu).1 this.symm
+  cases h with
+  | @markMt w S _ _ _ hS hM hm =>
+    cases h' with
+    | @markMt w' S' _ _ _ hS' hM' hm' =>
+      refine List.Perm.append_left _ ?_
+      have e : markResetLedger s.V.heap S s.held s.L M' = markResetLedger s.V.heap S' s.held s.L M' := by
+        unfold markResetLedger resetGap
+        simp only [edgesFrom_support hS hS']
+      rw [← e]
+      exact hp.filterMap _
+    | markPersistent _ _ _ hM' hm' =>
+      rw [hcross hM hm hM' hm' hV, List.append_nil]
+  | markPersistent _ _ _ hM hm =>
+    cases h' with
+    | markPersistent => exact .refl _
+    | markMt _ _ _ _ hM' hm' =>
+      rw [hcross hM' hm' hM hm hV.symm, List.append_nil]
 
 /-- A step that leaves the objects of `Q` as they are is a `Rely` step. -/
 theorem Rely.of_eq {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
@@ -980,40 +1106,59 @@ theorem Rely.of_eq {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap}
 /-! ## The ledgers the steps leave -/
 
 /-- How a step of the modelled runtime changes the ledger: it appends
-skips (`skippedDrop`, `skippedInc`), or it frees the object at `q` and
+skips (`skippedDrop`, `skippedInc`) and corrections of `lean_mark_mt`'s
+resets of objects of `R` (`reset`), or it frees the object at `q` and
 the `stale` entries of its slots go with it (`s.L.filter`). In either
 case no transfer begins or ends: the pending entries and the ghosts
-are those before it, and the `stale` entries of an object still
-allocated after it are those it had. -/
-def LedgerStep (L L' : List InFlight) (H' : LeanHeap) : Prop :=
-  (∃ L₂, L' = L ++ L₂ ∧ ∀ x ∈ L₂, (∃ a, x = .skippedDrop a) ∨ ∃ a, x = .skippedInc a) ∨
+are those before it, the `stale` entries of an object still allocated
+after it are those it had, and the corrections of objects outside `R`
+are those before it. -/
+def LedgerStep (R : Nat → Prop) (L L' : List InFlight) (H' : LeanHeap) : Prop :=
+  (∃ L₂, L' = L ++ L₂ ∧ ∀ x ∈ L₂, (∃ a, x = .skippedDrop a) ∨ (∃ a, x = .skippedInc a) ∨
+      ∃ a d, x = .reset a d ∧ R a) ∨
     ∃ q, L' = L.filter (fun x => x.src ≠ some q) ∧ H' q = none
 
-theorem LedgerStep.refl (L : List InFlight) (H' : LeanHeap) : LedgerStep L L H' :=
+variable {R : Nat → Prop}
+
+theorem LedgerStep.refl (L : List InFlight) (H' : LeanHeap) : LedgerStep R L L H' :=
   .inl ⟨[], by simp, by simp⟩
 
-theorem LedgerStep.incPending {L L' : List InFlight} {H' : LeanHeap} (h : LedgerStep L L' H')
+theorem LedgerStep.incPending {L L' : List InFlight} {H' : LeanHeap} (h : LedgerStep R L L' H')
     (a : Nat) : L'.count (.incPending a) = L.count (.incPending a) := by
   rcases h with ⟨L₂, rfl, h₂⟩ | ⟨q, rfl, -⟩
   · have h0 : L₂.count (.incPending a) = 0 := List.count_eq_zero_of_not_mem fun hm => by
-      rcases h₂ _ hm with ⟨b, hb⟩ | ⟨b, hb⟩ <;> cases hb
+      rcases h₂ _ hm with ⟨b, hb⟩ | ⟨b, hb⟩ | ⟨b, d, hb, -⟩ <;> cases hb
     rw [List.count_append, h0, Nat.add_zero]
   · exact List.count_filter (by simp [InFlight.src])
 
-theorem LedgerStep.stale {L L' : List InFlight} {H' : LeanHeap} (h : LedgerStep L L' H')
+theorem LedgerStep.stale {L L' : List InFlight} {H' : LeanHeap} (h : LedgerStep R L L' H')
     {y : Nat} (hy : (H' y).isSome) (z : Nat) : L'.count (.stale y z) = L.count (.stale y z) := by
   rcases h with ⟨L₂, rfl, h₂⟩ | ⟨q, rfl, hq⟩
   · have h0 : L₂.count (.stale y z) = 0 := List.count_eq_zero_of_not_mem fun hm => by
-      rcases h₂ _ hm with ⟨b, hb⟩ | ⟨b, hb⟩ <;> cases hb
+      rcases h₂ _ hm with ⟨b, hb⟩ | ⟨b, hb⟩ | ⟨b, d, hb, -⟩ <;> cases hb
     rw [List.count_append, h0, Nat.add_zero]
   · have : y ≠ q := fun e => by subst e; rw [hq] at hy; cases hy
     exact List.count_filter (by simp [InFlight.src, this])
 
-/-- Each primitive's ledger is a `LedgerStep` (by its shape alone). -/
+/-- A correction after a `LedgerStep` of an object outside `R` was there
+before it. -/
+theorem LedgerStep.reset {L L' : List InFlight} {H' : LeanHeap} (h : LedgerStep R L L' H')
+    {a : Nat} (ha : ¬ R a) {d : Int} (hx : .reset a d ∈ L') : .reset a d ∈ L := by
+  rcases h with ⟨L₂, rfl, h₂⟩ | ⟨q, rfl, -⟩
+  · rcases List.mem_append.mp hx with hx | hx
+    · exact hx
+    · rcases h₂ _ hx with ⟨b, hb⟩ | ⟨b, hb⟩ | ⟨b, d', hb, hR⟩
+      · cases hb
+      · cases hb
+      · cases hb; exact absurd hR ha
+  · exact (List.mem_filter.mp hx).1
+
+/-- Each primitive's ledger is a `LedgerStep` (by its shape alone): it
+adds no correction. -/
 theorem Prim.ledger {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
-    {L' : List InFlight} (h : Prim A c p s V' rd' L') : LedgerStep s.L L' V'.heap := by
+    {L' : List InFlight} (h : Prim A c p s V' rd' L') : LedgerStep R s.L L' V'.heap := by
   cases h with
-  | incRefN => exact .inl ⟨_, rfl, fun x hx => .inr ⟨_, (List.mem_replicate.mp hx).2⟩⟩
+  | incRefN => exact .inl ⟨_, rfl, fun x hx => .inr (.inl ⟨_, (List.mem_replicate.mp hx).2⟩)⟩
   | decRefLive =>
     refine .inl ⟨_, rfl, fun x hx => ?_⟩
     split at hx
@@ -1032,11 +1177,13 @@ theorem Prim.ledger {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : Byt
   | copySarray _ _ _ hL => exact .inl ⟨_, rfl, fun x hx => let ⟨c, e⟩ := hL x hx; .inl ⟨c, e⟩⟩
   | copyString _ _ _ hL => exact .inl ⟨_, rfl, fun x hx => let ⟨c, e⟩ := hL x hx; .inl ⟨c, e⟩⟩
   | copyArray _ _ _ _ hL _ =>
-    exact .inl ⟨_, rfl, fun x hx => (hL x hx).elim fun c e => e.elim (fun e => .inr ⟨c, e⟩) fun e => .inl ⟨c, e⟩⟩
+    exact .inl ⟨_, rfl, fun x hx =>
+      (hL x hx).elim fun c e => e.elim (fun e => .inr (.inl ⟨c, e⟩)) fun e => .inl ⟨c, e⟩⟩
   | sarrayEnsure _ _ _ hL _ => exact .inl ⟨_, rfl, fun x hx => let ⟨c, e⟩ := hL x hx; .inl ⟨c, e⟩⟩
   | stringEnsure _ _ _ hL _ => exact .inl ⟨_, rfl, fun x hx => let ⟨c, e⟩ := hL x hx; .inl ⟨c, e⟩⟩
   | arrayEnsure _ _ _ _ hL _ =>
-    exact .inl ⟨_, rfl, fun x hx => (hL x hx).elim fun c e => e.elim (fun e => .inr ⟨c, e⟩) fun e => .inl ⟨c, e⟩⟩
+    exact .inl ⟨_, rfl, fun x hx =>
+      (hL x hx).elim fun c e => e.elim (fun e => .inr (.inl ⟨c, e⟩)) fun e => .inl ⟨c, e⟩⟩
 
 /-- A step records a skipped increment only of an object it leaves at
 an untracked count, at `LEAN_RC_STICKY_DROP` or below:
@@ -1269,6 +1416,24 @@ theorem OwnedReach.isSome {H : LeanHeap} {held : Nat → Nat} {L : List InFlight
 
 /-! ## Other threads' steps -/
 
+/-- A marking's ledger is a `LedgerStep` adding corrections of marked
+objects alone, and it records no skipped increment. -/
+theorem EnvMark.ledger {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') :
+    LedgerStep (· ∈ M) s.L L' V'.heap ∧ SkipsUntracked s.L L' V'.heap := by
+  cases h with
+  | @markMt w S _ _ _ _ _ _ =>
+    refine ⟨.inl ⟨_, rfl, fun x hx => ?_⟩, fun a o hlt _ => ?_⟩
+    · obtain ⟨c, hc, -, -, rfl⟩ := markResetLedger_mem hx
+      exact .inr (.inr ⟨c, _, rfl, hc⟩)
+    · have h0 : (markResetLedger s.V.heap S s.held s.L M).count (.skippedInc a) = 0 :=
+        List.count_eq_zero_of_not_mem fun hm => by
+          obtain ⟨c, -, -, -, e⟩ := markResetLedger_mem hm; cases e
+      rw [List.count_append, h0, Nat.add_zero] at hlt
+      omega
+  | markPersistent => exact ⟨.refl _ _, .refl _ _⟩
+
+
 /-- A step another thread takes, relative to the call's protected
 objects `Q`, consuming the thread's references `c` and producing `p`:
 - a modelled RC primitive (`EnvPrim`; its skipped increments are of
@@ -1297,7 +1462,7 @@ they leave `Q` as `Rely` allows follows from the ownership discipline
 inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
   | prim {c p : Nat → Nat} {s s' : GState} : EnvPrim A c p s s' → EnvStep A Q c p s s'
-  | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd → s'.held = s.held → s'.L = s.L →
+  | mark {M : List Nat} {s s' : GState} : EnvMark A M s s'.V s'.rd s'.L → s'.held = s.held →
       s'.D = s.D → (∀ x ∈ M, ¬ Q x) → EnvStep A Q (fun _ => 0) (fun _ => 0) s s'
   | assumed {c p own : Nat → Nat} {s s' : GState} : (∀ q, own q ≤ s.held q) →
       (∀ x, s'.V.heap x ≠ s.V.heap x → s.V.heap x = none ∨ GlobalExclusive s.V.heap s.held own s.L x) →
@@ -1313,16 +1478,16 @@ theorem EnvStep.inv {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GState} (h : 
     (hinv : s.Inv) : s'.Inv := by
   cases h with
   | prim h => exact h.inv
-  | mark hm h1 h2 h3 _ =>
+  | mark hm h1 h3 _ =>
     have := hm.inv hinv
-    unfold GState.Inv; rw [h1, h2, h3]; exact this
+    unfold GState.Inv; rw [h1, h3]; exact this
   | assumed _ _ _ _ hi _ _ _ _ _ _ => exact hi hinv
 
 theorem EnvStep.held {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q c p s s') : ∀ q, s'.held q = s.held q + p q - c q := by
   cases h with
   | prim h => intro q; rw [h.2.1]
-  | mark _ h1 _ _ _ => intro q; rw [h1]; rfl
+  | mark _ h1 _ _ => intro q; rw [h1]; rfl
   | assumed _ _ h1 _ _ _ _ _ _ _ _ => intro q; rw [h1]
 
 theorem EnvStep.consumed_le {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
@@ -1336,15 +1501,20 @@ theorem EnvStep.deleting {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Q c p s s') : s'.D = s.D := by
   cases h with
   | prim h => exact h.2.2.1
-  | mark _ _ _ h _ => exact h
+  | mark _ _ h _ => exact h
   | assumed _ _ _ _ _ _ h _ _ _ _ => exact h
 
+/-- Another thread's step's ledger: a `LedgerStep` adding corrections
+of objects outside `Q` alone (a marking's, of what it marks), recording
+skipped increments only at untracked counts. -/
 theorem EnvStep.ledger {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Q c p s s') : LedgerStep s.L s'.L s'.V.heap ∧ SkipsUntracked s.L s'.L s'.V.heap := by
+    (h : EnvStep A Q c p s s') : ∃ R : Nat → Prop, (∀ a, R a → ¬ Q a) ∧
+      LedgerStep R s.L s'.L s'.V.heap ∧ SkipsUntracked s.L s'.L s'.V.heap := by
   cases h with
-  | prim h => exact ⟨h.1.ledger, h.1.skipsUntracked⟩
-  | mark _ _ h _ _ => rw [h]; exact ⟨.refl _ _, .refl _ _⟩
-  | assumed _ _ _ _ _ h _ _ _ _ _ => rw [h]; exact ⟨.refl _ _, .refl _ _⟩
+  | prim h => exact ⟨fun _ => False, fun _ h => h.elim, h.1.ledger, h.1.skipsUntracked⟩
+  | mark hm _ _ hQ => exact ⟨(· ∈ _), hQ, hm.ledger⟩
+  | assumed _ _ _ _ _ h _ _ _ _ _ =>
+    rw [h]; exact ⟨fun _ => False, fun _ h => h.elim, .refl _ _, .refl _ _⟩
 
 /-! ## Calls among other threads -/
 
@@ -1392,6 +1562,11 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
 - `skipped`: a skipped increment of an object of `Q` is at an untracked
   count (`LEAN_RC_STICKY_DROP` or below), which no step raises
   (`MtMove`); so on a tracked count of `Q` no acquisition is skipped.
+- `undercount`: a correction of an object of `Q` whose count
+  undercounts its references (a `reset` entry of a negative weight,
+  left by `lean_mark_mt`'s reset of it) is at an untracked count, which
+  no step raises: a frozen count, as `lean_mark_mt` leaves it. No step
+  adds a correction of `Q` (a marking marks nothing in `Q`).
 - `retained`: every multi-threaded object of `Q` is reached from the
   caller's references through owning edges (`Retained`; roots and
   parents need not be in `Q`). Nothing such an object hangs from is
@@ -1410,6 +1585,8 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   present : ∀ a, Q a → (s.g.V.heap a).isSome
   notDeleting : ∀ a, Q a → a ∉ s.g.D
   skipped : ∀ a o, Q a → s.g.V.heap a = some o → 0 < s.g.L.count (.skippedInc a) →
+    o.1.rc ≤ Layout.rcStickyDrop
+  undercount : ∀ a o d, Q a → s.g.V.heap a = some o → .reset a d ∈ s.g.L → d < 0 →
     o.1.rc ≤ Layout.rcStickyDrop
   retained : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 → Retained hf s.g a
   owned : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s a
@@ -1485,6 +1662,24 @@ theorem GlobalExclusive.accessible {hf own : Nat → Nat} {s : RunState}
     (hown : ∀ r, s.mine r + hf r + own r ≤ s.g.held r) {x : Nat}
     (h : GlobalExclusive s.g.V.heap s.g.held own s.g.L x) : Accessible hf s x :=
   .root (.inl (by have := hown x; have := h.2.1; omega))
+
+/-- With no correction of `a` of a negative weight, the corrections
+leave `a`'s count short of nothing. -/
+theorem resetDown_eq_zero {L : List InFlight} {a : Nat} (h : ∀ d, .reset a d ∈ L → 0 ≤ d) :
+    resetDown L a = 0 := by
+  induction L with
+  | nil => rfl
+  | cons x L ih =>
+    have ih := ih fun d hd => h d (List.mem_cons_of_mem _ hd)
+    unfold resetDown at ih ⊢
+    rw [List.map_cons, List.sum_cons, ih, Nat.add_zero]
+    cases x with
+    | reset b d =>
+      simp only
+      split
+      · next e => subst e; have := h d List.mem_cons_self; omega
+      · rfl
+    | _ => rfl
 
 section DisciplineSteps
 
@@ -1562,6 +1757,7 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
       o'.2 = o.2)
     (hstale : ∀ y z, (s'.g.V.heap y).isSome → s'.g.L.count (.stale y z) = s.g.L.count (.stale y z))
     (hskip : SkipsUntracked s.g.L s'.g.L s'.g.V.heap)
+    (hreset : ∀ a d, Q a → .reset a d ∈ s'.g.L → .reset a d ∈ s.g.L)
     (howned : ∀ a o, Q a → s'.g.V.heap a = some o → 0 < o.1.rc → ¬ Accessible hf s' a) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' := by
   have hG := hd.inv.1
@@ -1584,8 +1780,15 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
       have := ((hmove a o o' hq ho ho').2 (by simp only [Layout.rcStickyDrop, Layout.intMin] at hle; omega)).2.2 hle
       omega
     · exact hskip a o' (by omega) ho'
+  have hunder : ∀ a o' d, Q a → s'.g.V.heap a = some o' → .reset a d ∈ s'.g.L → d < 0 →
+      o'.1.rc ≤ Layout.rcStickyDrop := by
+    intro a o' d hq ho' hx hd0
+    obtain ⟨o, ho⟩ := hobj a hq
+    have hle := hd.undercount a o d hq ho (hreset a d hq hx) hd0
+    have := ((hmove a o o' hq ho ho').2 (by simp only [Layout.rcStickyDrop, Layout.intMin] at hle; omega)).2.2 hle
+    omega
   refine ⟨fun a hq => ?_, ⟨hinv', hge, hcom, fun a hq => ?_, fun a hq => by rw [hD]; exact hd.notDeleting a hq,
-    hskipped, fun a o' hq ho' hneg => ?_, howned⟩⟩
+    hskipped, hunder, fun a o' hq ho' hneg => ?_, howned⟩⟩
   · obtain ⟨o, ho⟩ := hobj a hq
     by_cases hneg : o.1.rc < 0
     · obtain ⟨haD, ⟨o', ho'⟩, -⟩ := hsurv (hd.retained a o hq ho hneg)
@@ -1611,6 +1814,11 @@ theorem Discipline.step {s s' : RunState} (hd : Discipline Q hf s) (hinv' : s'.g
         rcases Nat.eq_zero_or_pos (s'.g.L.count (.skippedInc a)) with h0 | h0
         · exact h0
         · have := hskipped a o' hq ho' h0
+          have := hsd
+          omega
+      have hrd : resetDown s'.g.L a = 0 := resetDown_eq_zero fun d hx =>
+        Classical.byContradiction fun hneg => by
+          have := hunder a o' d hq ho' hx (by omega)
           have := hsd
           omega
       rcases Nat.eq_zero_or_pos (hf a) with hf0 | hf0
@@ -1656,7 +1864,7 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
   obtain ⟨hp, hst, hcm, hm⟩ := h
   obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-  have hL := hp.1.ledger
+  have hL := hp.1.ledger (R := fun _ => False)
   have hmove : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
       o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc :=
     fun a o o' _ ho ho' => hmv.2.2 a o o' ho ho'
@@ -1697,7 +1905,7 @@ theorem OwnStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A 
         rw [← hL.stale (by rw [ho']; rfl)]; exact hlt
   obtain ⟨hr, hd'⟩ := hd.step hp.inv hp.2.2.1 hge hcom hmove hkeep
     (fun a o o' _ ho ho' => by rw [(hmv.2.2 a o o' ho ho').1]) (fun y z hy => hL.stale hy z)
-    hp.1.skipsUntracked fun a o' hq ho' hpos hz =>
+    hp.1.skipsUntracked (fun a d _ hx => hL.reset (fun h => h) hx) fun a o' hq ho' hpos hz =>
       hd.owned a o' hq (hd.st_back hmove hkeep hq ho' hpos) hpos (hacc hz)
   exact ⟨hr, hd', hp.inv⟩
 
@@ -1710,7 +1918,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     (hd : Discipline Q hf s) :
     Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
   obtain ⟨he, hcm, hcmQ, hm, hch, hstore, -⟩ := h
-  obtain ⟨hL, hskip⟩ := he.ledger
+  obtain ⟨R, hRQ, hL, hskip⟩ := he.ledger
   have hinv' := he.inv hd.inv
   -- the other threads cannot reach a single-threaded object of `Q`, so do not change it
   have hst : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → s'.g.V.heap a = s.g.V.heap a := by
@@ -1737,7 +1945,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       rcases Int.lt_or_eq_of_le h0 with hpos | h0
       · exact hst a o hq ho hpos
       · exact hmv.2.1 a o ho h0.symm
-    | mark hm' _ _ _ hQ =>
+    | mark hm' _ _ hQ =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hm'.heap_eq fun hM => hQ a hM hq
       exact ⟨hmk hu, fun a _ hq _ _ => hu a hq, fun a o o' _ ho ho' => hm'.body ho ho'⟩
     | assumed _ hx _ _ _ _ _ _ _ _ _ =>
@@ -1787,7 +1995,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
         refine .inr (.edge ih ho ?_ trivial)
         rw [← hL.stale (by rw [ho']; rfl)]; exact Nat.lt_of_lt_of_le hlt hg
   obtain ⟨hr, hd'⟩ := hd.step hinv' he.deleting hge hcom hmove hkeep hbody
-    (fun y z hy => hL.stale hy z) hskip
+    (fun y z hy => hL.stale hy z) hskip (fun a d hq hx => hL.reset (fun hR => hRQ a hR hq) hx)
     fun a o' hq ho' hpos hz => by
       have ho := hd.st_back hmove hkeep hq ho' hpos
       rcases hacc hz with h0 | hz

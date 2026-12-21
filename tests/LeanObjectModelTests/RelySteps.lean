@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.ArrayGlobal
+import LeanObjectModelTests.Mark
 
 /-!
 # A call among another thread's drop, on a small heap
@@ -38,7 +39,9 @@ it, and a third thread's drop of the element there meets the consumption
 rules; a multi-threaded object retained through an object outside `Q`
 (`Retain`); an object on the deletion worklist is not protected
 (`Deleting`); a store of a persistent object no thread holds meets the
-store rule (`Persistent`).
+store rule (`Persistent`); another thread's `lean_mark_mt` with a
+sticky reset, its ledger's correction, and the discipline's clause on
+corrections of `Q` (`Reset`).
 -/
 
 namespace LeanObjectModelTests.RelySteps
@@ -399,6 +402,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
 
@@ -482,6 +486,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
 
@@ -545,6 +550,7 @@ theorem discipline : Discipline Q hf s where
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
+  undercount _ _ _ _ _ h := by simp [s, ArrayGlobal.L] at h
   retained a o ha _ _ := by
     subst ha
     exact .edge (.root (by decide)) ArrayGlobal.heap_A (by decide) trivial
@@ -595,6 +601,7 @@ theorem discipline_v : Discipline Q hf sv where
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
+  undercount _ _ _ _ _ h := by simp [sv, ArrayGlobal.L] at h
   retained a o ha _ _ := by
     subst ha
     exact .edge (.root (by decide)) (rfl : sv.g.V.heap 0x500 = some (arr (-1) 0x800)) (by decide)
@@ -652,6 +659,7 @@ theorem discipline : Discipline Q hf s where
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by
     subst ha
     exact .edge (.root (by decide)) (rfl : s.g.V.heap 0x400 = some P) (by decide) trivial
@@ -753,6 +761,129 @@ example : ¬ OwnedReach s.g.V.heap s.g.L (fun _ => True)
   exact fun h => absurd (key _ h) (by decide)
 
 end Persistent
+
+/-! ## `lean_mark_mt`'s resets in the ledger
+
+Another thread's `lean_mark_mt` of a lone object held `INT_MAX` times
+(`Mark.lean`'s tests): the reset freezes its count at `LEAN_RC_STICKY`,
+behind its references, and the ledger after the step gains a negative
+correction. The step is an `EnvMark` whose ledger is the one before with
+the corrections (`markResetLedger`), the invariant holds after it
+(`EnvMark.inv`), and the ledger is the same over another support
+(`EnvMark.ledger_perm`). A later call that protects the frozen object is
+in the discipline (`undercount`: its count is untracked); a tracked count
+with a negative correction is rejected, since the other threads could
+drop it to zero while the caller holds a reference. -/
+
+namespace Reset
+
+open LeanObjectModelTests.Mark (lr Vr quietR supportR markSetR)
+
+def hl : List (Nat × Nat) := [(0x100, 0x7fffffff)]
+
+def g (rd : ByteReader) : GState := ⟨Vr Layout.intMax, rd, heldOf hl, [], []⟩
+
+/-- The view after the marking. -/
+def V' : AllocView := { Vr Layout.intMax with heap := (Vr Layout.intMax).heap.markRc [0x100] markMtRc }
+
+theorem wfR : ∃ rd, (Vr Layout.intMax).WF A rd := by
+  obtain ⟨rd, hE, hW⟩ := HeapListOK.encodes_within (A := A) (l := lr Layout.intMax) (by simp [lr])
+    (by decide)
+  exact ⟨rd, hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap],
+    by simp [Vr, AllocView.ofHeap], hW⟩
+
+/-- The marking, over any support of the heap. -/
+theorem envMark {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) {S : List Nat}
+    (hS : Support (Vr Layout.intMax).heap S) :
+    ∃ rd', EnvMark A [0x100] (g rd) V' rd'
+      ([] ++ markResetLedger (Vr Layout.intMax).heap S (heldOf hl) [] [0x100]) := by
+  obtain ⟨rd', hw⟩ := markWrites_exists (Vr Layout.intMax) rd markMtRc (M := [0x100]) (by decide)
+  have hu : isUnshared Layout.intMax = true := by decide
+  refine ⟨rd', .markMt (w := 0x100) hV ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩ (fun M _ => quietR _ M) hS
+    (markSetR hu) (MarkMt.of_ok ⟨_, markSetR hu, hw⟩)⟩
+  have h1 := mem_of_lookup (l := lr Layout.intMax) ho
+  simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1; simp
+
+/-- The corrections: one, negative. -/
+theorem ledger (S : List Nat) (hS : Support (Vr Layout.intMax).heap S) :
+    markResetLedger (Vr Layout.intMax).heap S (heldOf hl) [] [0x100] = [.reset 0x100 (-0x0fffffff)] := by
+  have e : markResetLedger (Vr Layout.intMax).heap S (heldOf hl) [] [0x100] =
+      markResetLedger (Vr Layout.intMax).heap [0x100] (heldOf hl) [] [0x100] := by
+    unfold markResetLedger resetGap
+    simp only [edgesFrom_support hS (supportR _)]
+  rw [e]
+  exact markResetLedger_single rfl (by decide) (by decide) (by decide)
+
+/-- The invariant after the marking, with its correction. -/
+theorem inv' {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
+    GlobalInv V' (heldOf hl) [.reset 0x100 (-0x0fffffff)] [] := by
+  obtain ⟨rd', h⟩ := envMark hV (supportR _)
+  have := h.inv (show GlobalInv (Vr Layout.intMax) (heldOf hl) [] [] from
+    ⟨globalCount_of_check (l := lr Layout.intMax) (hl := hl) (by decide), fun _ h => by cases h⟩)
+  rwa [List.nil_append, ledger _ (supportR _)] at this
+
+/-- Over another support, the same ledger up to order. -/
+example {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) : ∃ rd₁ rd₂ L₁ L₂,
+    EnvMark A [0x100] (g rd) V' rd₁ L₁ ∧ EnvMark A [0x100] (g rd) V' rd₂ L₂ ∧ L₁.Perm L₂ := by
+  have hS₂ : Support (Vr Layout.intMax).heap [0x100, 0x200] :=
+    ⟨by decide, fun a ha => List.mem_cons.mpr (.inl (List.mem_singleton.mp ((supportR _).2 a ha)))⟩
+  obtain ⟨rd₁, h₁⟩ := envMark hV (supportR _)
+  obtain ⟨rd₂, h₂⟩ := envMark hV hS₂
+  exact ⟨rd₁, rd₂, _, _, h₁, h₂, h₁.ledger_perm h₂ rfl⟩
+
+/-- The marked object, frozen. -/
+theorem frozen {o : Obj} (ho : V'.heap 0x100 = some o) : o.1.rc = Layout.rcSticky := by
+  have ho' : (Vr Layout.intMax).heap.markRc [0x100] markMtRc 0x100 = some o := ho
+  obtain ⟨o₀, h0, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ho'
+  cases h0
+  rw [hrc]; decide
+
+/-- A later call whose caller holds one of the references and protects
+the frozen object: in the discipline. -/
+theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
+    Discipline (· = 0x100) (heldOf [(0x100, 1)])
+      ⟨⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], []⟩, fun _ => 0⟩ where
+  inv := inv' hV
+  held_ge q := by
+    show 0 + heldOf [(0x100, 1)] q ≤ heldOf hl q
+    simp only [heldOf, hl, List.lookup]
+    by_cases h : q = 0x100
+    · subst h; decide
+    · simp [beq_false_of_ne h]
+  committed q hq _ := by
+    subst hq
+    show 0 + heldOf [(0x100, 1)] 0x100 +
+      List.count (InFlight.incPending 0x100) [InFlight.reset 0x100 (-0x0fffffff)] ≤ heldOf hl 0x100
+    decide
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped a o ha _ h := by
+    subst ha
+    exact absurd h
+      (show ¬ 0 < List.count (InFlight.skippedInc 0x100) [InFlight.reset 0x100 (-0x0fffffff)] by decide)
+  undercount a o d ha ho _ _ := by subst ha; rw [frozen ho]; decide
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; rw [frozen ho] at h; exact absurd h (by decide)
+
+/-- A tracked count (`-2`) with a negative correction: a state of the
+invariant (two references counted of three held), outside the
+discipline for a caller holding one. -/
+def lt : List (Nat × Obj) := [(0x40, box (-2))]
+
+def st : RunState :=
+  ⟨⟨⟨.ofList lt, [], [(0x40, 16)]⟩, fun _ => none, heldOf [(0x40, 3)], [.reset 0x40 (-1)], []⟩,
+    fun _ => 0⟩
+
+theorem inv_t : st.g.Inv :=
+  ⟨globalCount_of_check (l := lt) (hl := [(0x40, 3)]) (L := [.reset 0x40 (-1)]) (by decide),
+    fun _ h => by cases h⟩
+
+example : ¬ Discipline (· = 0x40) (heldOf [(0x40, 1)]) st := fun h =>
+  absurd (h.undercount 0x40 (box (-2)) (-1) rfl rfl (List.mem_singleton_self _) (by decide))
+    (by decide)
+
+end Reset
 
 /-! ## Skipped increments are of untracked counts (`Prim.skipsUntracked`) -/
 
