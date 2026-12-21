@@ -169,6 +169,29 @@ def smallObjectCsSz (sz : Nat) : Nat := sz
 /-- The `m_cs_sz` `lean_alloc_object` writes: 0 (not a small object). -/
 def objectCsSz : Nat := 0
 
+/-- The header and slots the runtime's allocator and initializer leave in
+a fresh object of this kind. `lean_alloc_object` (arrays, scalar arrays,
+strings, closures) sets `m_cs_sz` to 0, and `m_other` to 0 but for a
+scalar array, whose `m_other` is its element size; a copy
+(`lean_copy_expand_array`, `lean_copy_sarray`, `lean_copy_string`)
+carries its source's linearity mark over before it fills the payload, so
+an array, scalar array or string may be published marked;
+`lean_alloc_small_object` (opaque objects) sets `m_cs_sz` to the
+struct's size and `m_other` to 0, a fresh thunk has exactly one of
+its slots set (`lean_mk_thunk`, `lean_thunk_pure`), and a fresh ref its
+value (`lean_st_mk_ref`); a constructor's
+`m_cs_sz` and `m_other` are its extent and object-field count, which
+`Obj.WF` already fixes. -/
+def AllocHeader (o : Obj) : Prop :=
+  match o.2 with
+  | .ctor .. => True
+  | .sealed .thunk size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ (fs.filter (· != 0)).length = 1
+  | .sealed .ref size fs => o.1.csSz = size ∧ o.1.other = 0 ∧ ∀ w ∈ fs, w ≠ 0
+  | .sealed _ size _ => o.1.csSz = size ∧ o.1.other = 0
+  | .sarray .. => o.1.csSz = objectCsSz
+  | .closure .. => o.1.csSz = objectCsSz ∧ o.1.other = 0
+  | _ => o.1.csSz = objectCsSz ∧ (o.1.other = 0 ∨ o.1.other = Layout.linearMarkMask)
+
 /-- The sizes `lean_alloc_small_object_core` takes: "a positive multiple
 of `LEAN_OBJECT_SIZE_DELTA` of at most `MI_SMALL_SIZE_MAX`" (lean.h:531-532),
 as mimalloc.cpp:42 asserts. -/
