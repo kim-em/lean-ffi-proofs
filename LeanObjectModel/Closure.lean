@@ -412,16 +412,22 @@ no block is free (`CodeSpec.Progress`). The rules' summary
 spec cannot make `Computes1` hold by having an empty domain, no
 outcome, or only broken return states. The fixed arguments are 64-bit
 words, required rather than assumed, so a capture past the word size
-cannot empty the entry states. `IsFun` asks `Cap` to hold of the
-closure's heap, and the release keeps it; that does not by itself give
-a state satisfying both `EntryOK` and `Cap` (a kept capture's shape can
-rule out every consistent heap): see `IsFun`. -/
+cannot empty the entry states. Nor can `Cap` (whose shapes could rule
+out every consistent heap) or `EntryOK`: the entry states are inhabited
+for every argument in the domain (the last conjunct, decision 46 c: for
+each `x`, some 64-bit words and some state satisfying `EntryOK` and
+`Cap` in which the argument represents `x`), so the domain, rule and
+progress clauses constrain the code at least there. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat)
     (Cap : LeanHeap → Prop) : Prop :=
-  (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
+  (∀ c ∈ fixed, c < addrSpace) ∧
+  (∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
     LeanRepr.Dom x → LeanRepr.boxed V.heap x aw → (∀ w ∈ fixed ++ [aw], w < addrSpace) →
     Cap V.heap → EntryOK F spec.globals (fixed ++ [aw]) V rd →
-    spec.Pre (fixed ++ [aw]) V rd ∧ spec.Legal (fixed ++ [aw]) V rd ∧ spec.Progress (fixed ++ [aw]) V rd
+    spec.Pre (fixed ++ [aw]) V rd ∧ spec.Legal (fixed ++ [aw]) V rd ∧ spec.Progress (fixed ++ [aw]) V rd) ∧
+  ∀ x : α, LeanRepr.Dom x → ∃ (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
+    LeanRepr.boxed V.heap x aw ∧ (∀ w ∈ fixed ++ [aw], w < addrSpace) ∧ Cap V.heap ∧
+    EntryOK F spec.globals (fixed ++ [aw]) V rd
 
 /-- The word `w` represents the Lean function `g : α → β` under the code
 specs `S`: a closure missing exactly one argument, whose function
@@ -438,15 +444,13 @@ it keeps the shapes of what the captures reach
 arguments: `lean_alloc_closure` and `fix_args` fill a fresh block with
 existing words, and a closure is never updated in place.
 
-`Accepts1` constrains the code only at entry states where `Cap` holds,
-so its content rests on there being one. `Cap` reads only shapes, so it
-can hold of the closure's heap and of no consistent one (a captured
-object whose shape `Obj.WF` rejects, say); on such a heap `IsFun` holds
-for any `g`, with a spec that never returns. So `IsFun` constrains the
-code relative to a post-release state satisfying both `EntryOK` and
-`Cap`; an encoded heap is not enough (`EntryOK` also asks the arguments'
-reach to be in a drop's storage, say). `apply1_callPost` asks its
-caller for that state, which is not yet derived from `ApplyPre`. -/
+`Accepts1` constrains the code only at entry states where `Cap` holds.
+`Cap` reads only shapes, so it could hold of the closure's heap and of
+no consistent one (a captured object whose shape `Obj.WF` rejects, say);
+`Accepts1`'s last conjunct excludes that, asking for an entry state with
+`Cap` for every argument. That state need not be the one an actual
+application reaches: `apply1_callPost` asks its caller for that one
+(`EntryOK` and `Cap`), which is not yet derived from `ApplyPre`. -/
 def IsFun {α β : Type} [LeanRepr α] [LeanRepr β] (S : CodeSpecs) (H : LeanHeap) (w : Nat)
     (g : α → β) : Prop :=
   IsObjPtr w ∧ ∃ hdr fn fixed spec, ∃ Cap : LeanHeap → Prop,
@@ -495,12 +499,18 @@ its outcomes obey the rules, and it has a return or an out-of-memory
 end where no block is free. -/
 def CodeSpec.Accepts2 {α β : Type} [LeanRepr α] [LeanRepr β] (spec : CodeSpec) (fixed : List Nat)
     (Cap : LeanHeap → Prop) : Prop :=
-  (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
+  (∀ c ∈ fixed, c < addrSpace) ∧
+  (∀ (x : α) (y : β) (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
     LeanRepr.Dom x → LeanRepr.Dom y → LeanRepr.boxed V.heap x aw → LeanRepr.boxed V.heap y bw →
     (∀ w ∈ fixed ++ [aw, bw], w < addrSpace) → Cap V.heap →
     EntryOK F spec.globals (fixed ++ [aw, bw]) V rd →
     spec.Pre (fixed ++ [aw, bw]) V rd ∧ spec.Legal (fixed ++ [aw, bw]) V rd ∧
-      spec.Progress (fixed ++ [aw, bw]) V rd
+      spec.Progress (fixed ++ [aw, bw]) V rd) ∧
+  ∀ (x : α) (y : β), LeanRepr.Dom x → LeanRepr.Dom y →
+    ∃ (aw bw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
+      LeanRepr.boxed V.heap x aw ∧ LeanRepr.boxed V.heap y bw ∧
+      (∀ w ∈ fixed ++ [aw, bw], w < addrSpace) ∧ Cap V.heap ∧
+      EntryOK F spec.globals (fixed ++ [aw, bw]) V rd
 
 /-- The word `w` represents the Lean function `g : α → β → γ` under the
 code specs `S` as a closure missing exactly two arguments (as for
@@ -800,7 +810,7 @@ theorem apply1_callPost {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpec
   obtain ⟨hdr, fn, fixed, spec, Cap, V₁, rd₁, ho, hs, hself, hloc, hcap, hacc, -, hrel, -, hpost⟩ :=
     apply1_cases hf h
   refine ⟨V₁, rd₁, hdr, fn, fixed, spec, Cap, ho, hs, hself, hloc, hcap, hrel,
-    fun F hax ha hcap₁ hentry => (hacc.2 x a V₁ rd₁ F hx hax (fun w hw => ?_) hcap₁ hentry).2.1 _ hpost⟩
+    fun F hax ha hcap₁ hentry => (hacc.2.1 x a V₁ rd₁ F hx hax (fun w hw => ?_) hcap₁ hentry).2.1 _ hpost⟩
   rcases List.mem_append.mp hw with hw | hw
   · exact hacc.1 w hw
   · simp only [List.mem_singleton] at hw; subst hw; exact ha
