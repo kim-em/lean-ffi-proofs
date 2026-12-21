@@ -44,9 +44,17 @@ assertions (`Uniq`, `Ref`, `RightToMutate`, `Footprint`, `SameShape`,
   premise the global domains' value facts take ("a value whose graph
   has no `stale` source"), narrowed to the entries about `p`.
 - **One state.** Like `GlobalExclusive`, both are about one state and
-  the heap a write of `p` makes from it. That no other thread acquires
-  or reads `p` between the test and the write is the ownership
+  the heap a write of `p` makes from it, compared by shape: they prove
+  neither that the write keeps `GlobalInv` (`GlobalInv.setSarray` does,
+  for a scalar array's bytes) nor anything about other threads. That no
+  other thread acquires or reads `p` from the exclusivity test to the
+  end of the update, every store of it included, is the ownership
   discipline (`GlobalExclusive`'s docstring), not stated here.
+- **What "only reference" means.** `held` counts owning references, not
+  borrowed aliases, and a `stale` slot is a physical pointer that owns
+  nothing. So the conclusion is that the reference held is the only
+  owning one and every edge to `p` in the heap is `stale`, not that no
+  other pointer to `p` exists.
 -/
 
 @[expose] public section
@@ -63,9 +71,10 @@ variable {V : AllocView} {H H' : LeanHeap} {held own : Nat → Nat} {L : List In
 /-- `Uniq.sole` over the global count invariant: a unique object some
 thread holds a reference to (`held` counts every thread's references, as
 `ext` does in `RCSoundMT`), with every ledger entry about it a `stale`
-edge, has no other reference: that reference is the only one held, and
-each object's edges to it are exactly its `stale` entries, slots whose
-transfers are done. -/
+edge, has no other owning reference: that reference is the only owning
+one held (`held` does not count borrowed aliases), and each object's
+edges to it are exactly its `stale` entries, slots whose transfers are
+done, so every edge to it in the heap is `stale`. -/
 theorem GlobalCount.uniq_sole (h : GlobalCount H held L D) (hu : Uniq H p) (hr : Ref held p)
     (hL : StaleOnly L p) :
     held p = 1 ∧ ∀ c oc, H c = some oc → oc.2.refs.count p = L.count (.stale c p) := by
@@ -130,7 +139,8 @@ right to mutate `p` (the call holds it as an owned argument, among the
 threads' references `held`), every ledger entry about `p` a `stale`
 edge (`StaleOnly`, the `lean_is_exclusive` premise), and no object in
 `w`'s footprint with a `stale` entry to `p`. Then the call's reference
-is the only one, and no fact at `w` reads `p`. -/
+is the only owning one, every edge to `p` is `stale`, and no fact at
+`w` reads `p`. -/
 theorem GlobalCount.exclusive_frame {α : Type} [LeanRepr α] [LeanRepr.Local α]
     {ownL : List Own} {args : List AbiVal} {x : α} (h : GlobalCount H held L D) (hu : Uniq H p)
     (hown : RightToMutate ownL args p) (hext : ∀ q, ownedRefs ownL args q ≤ held q)

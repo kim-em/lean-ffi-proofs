@@ -620,16 +620,20 @@ and its exit are on main.
   - The milestone 4 ownership lemmas over the global invariant
     (`LeanObjectModel/OwnershipGlobal.lean`, theorems only, no new
     definition): `Uniq.sole_global` (with `Uniq`, a held reference and
-    `StaleOnly`, that reference is the only one held and each object's
-    edges to the object are exactly its `stale` entries; `NoRefsTo`
+    `StaleOnly`, that reference is the only owning one held and each
+    object's edges to the object are exactly its `stale` entries, so
+    every incoming heap edge is `stale`; `NoRefsTo`
     with an empty ledger, `Uniq.sole_global_nil`) and
     `exclusive_frame_global` (a write that keeps the shape of every
-    object but `p` preserves every representation fact at another word,
-    given `Uniq`, the right to mutate, `StaleOnly`, and no object in that
-    word's footprint with a `stale` entry to `p`; `GlobalExclusive.frame`
+    object but `p` preserves every local representation fact at another
+    word, given `Uniq`, the right to mutate with the owned arguments'
+    references among the threads' (`ownedRefs ≤ held`), `StaleOnly`, and
+    no object in that word's footprint with a `stale` entry to `p`; `GlobalExclusive.frame`
     from the one-state `GlobalExclusive`). Like `GlobalExclusive`, both
-    are about one state and the write from it; that no other thread
-    acquires `p` in between is the ownership discipline, not derived.
+    compare one state with the heap a write makes from it, and prove
+    neither that `GlobalInv` survives the write nor that no other thread
+    accesses `p` from the test to the end of the update, which is the
+    ownership discipline, not derived.
     Non-vacuity on a state `RCSound` rejects (a moved field's `stale`
     slot to `p`), with a witness that the frame's `stale` hypothesis is
     needed (`tests/LeanObjectModelTests/OwnershipGlobal.lean`).

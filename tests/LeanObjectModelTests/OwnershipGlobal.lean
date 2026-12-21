@@ -14,9 +14,11 @@ and another `ByteArray` `W`; another thread holds a dying constructor
 `X` (`some P`, an `Option ByteArray`) whose field it has moved out
 without a count (the ledger's `stale` entry, as on
 `lean_copy_expand_array`'s exclusive path between moving the elements
-and freeing the old array). `P`'s count is behind its edges, so
-`RCSound` fails and the old lemmas do not apply; the new ones do: `P`'s
-only edge is the `stale` one, and a write to `P` keeps the fact at `W`.
+and freeing the old array). `P`'s count, 1, is its one held reference:
+`RCSound` counts `X`'s edge as well, so it fails and the old lemmas do
+not apply, while `GlobalInv` discounts the edge by its `stale` entry.
+The new lemmas apply: `P`'s only edge is the `stale` one, and a write to
+`P` keeps the fact at `W`.
 
 The `stale` hypothesis of the frame is needed: `X`'s footprint holds
 `P`, and the same write changes what `X` represents.
@@ -69,8 +71,9 @@ example : heldOf hl 0x300 = 1 ∧
 
 /-! ## `exclusive_frame` -/
 
-/-- An in-place update of `P` (`lean_byte_array_uset` on an exclusive
-array), its bytes rewritten. -/
+/-- A hypothetical in-place write of `P`, its three bytes rewritten (as
+three `lean_byte_array_uset` calls on the exclusive array would, say):
+any write that keeps the shape of every other object. -/
 def H' : LeanHeap := V.heap.set 0x300 (⟨1, 0, 1, Layout.tagScalarArray⟩, .sarray 3 [9, 9, 9])
 
 theorem sameShape (a : Nat) (ha : a ≠ 0x300) : SameShape V.heap H' a := by
