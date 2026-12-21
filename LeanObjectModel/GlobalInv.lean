@@ -1919,6 +1919,74 @@ theorem GlobalCount.dropLive (h : GlobalCount H held L D) {a : Nat} {o : Obj} (h
       have := hL₂ _ hm; cases this), Nat.add_zero]
     exact Nat.le_refl _
 
+/-! ## A deletion's steps, one at a time -/
+
+/-- An owning edge from `p` to `c` hands its reference to the thread
+holding `p` (a deletion's node, whose references are the deleting
+thread's to drop): the edge becomes `stale`, and the thread holds one
+more reference to `c`. -/
+theorem GlobalCount.handEdge (h : GlobalCount H held L D) {p c : Nat} {op : Obj}
+    (hp : H p = some op) (hlt : L.count (.stale p c) < op.2.refs.count c) :
+    GlobalCount H (fun d => held d + single c d) (L ++ [.stale p c]) D := by
+  have hst := h.stale_le
+  refine h.ledger (fun d => ?_) (fun d _ hU => ?_) (fun src d => ?_)
+  · rw [ledgerAt_append, ledgerAt_cons, ledgerAt_nil]
+    by_cases hcd : d = c
+    · subst hcd; simp [InFlight.target, InFlight.weight]; omega
+    · simp [InFlight.target, single_ne hcd, Ne.symm hcd]
+  · have hcd : d ≠ c := fun e => by
+      subst e; have := hU.2.2 p op hp; omega
+    exact hU.append_ne (fun x hx => by
+      simp only [List.mem_singleton] at hx; subst hx; exact fun e => hcd e.symm)
+      (by simp [single_ne hcd])
+  · rw [List.count_append, List.count_singleton]
+    by_cases he : p = src ∧ c = d
+    · obtain ⟨rfl, rfl⟩ := he
+      simp only [beq_self_eq_true, ite_true, hp, Option.map_some, Option.getD_some]; omega
+    · have hne : (InFlight.stale p c == InFlight.stale src d) = false := by
+        simp only [beq_eq_false_iff_ne, ne_eq, InFlight.stale.injEq]; exact he
+      rw [hne]; simp only [Bool.false_eq_true, ite_false, Nat.add_zero]; exact hst src d
+
+/-- A thread's drop of the last reference to `a`, every other entry
+about it `stale`, at a raw count of 1: `a` is being deleted from now on,
+its count unread (`release` and `commitDec_final`). -/
+theorem GlobalCount.startDeletion (h : GlobalCount H held L D) {a : Nat} {o : Obj}
+    (ho : H a = some o) (hm : rawCount o.1.rc = some 1) (h1 : held a = 1)
+    (hs : ∀ x ∈ L, x.target = a → x.src.isSome) :
+    GlobalCount H (fun c => held c - single a c) L (a :: D) := by
+  have h' := (h.release (a := a) (by omega) _ (.inl rfl)).commitDec_final ho hm
+    (by simp [h1]) hs o.1.rc
+  rwa [LeanHeap.setRc_self ho] at h'
+
+/-- The deletion loop's drop of its node `p`'s edge to `c` that leaves
+`c` alive (`DecRefLive`'s count): the edge becomes `stale`, a skip a
+`skippedDrop` entry. -/
+theorem GlobalCount.dropEdgeLive (h : GlobalCount H held L D) {p c : Nat} {op oc : Obj}
+    (hp : H p = some op) (hlt : L.count (.stale p c) < op.2.refs.count c) (hc : H c = some oc)
+    {rc' : Int} (hdec : decRef oc.1.rc = some rc') :
+    GlobalCount (H.setRc c rc') held (L ++ .stale p c ::
+      (if (rawCount oc.1.rc).isSome ∧ rc' = oc.1.rc then [.skippedDrop c] else [])) D := by
+  obtain ⟨L₂, rfl, -, hG⟩ := (h.handEdge hp hlt).dropLive hc (by simp) hdec
+  have e : (fun d => held d + single c d - single c d) = held := funext fun d => by omega
+  rw [e, List.append_assoc] at hG
+  exact hG
+
+/-- The deletion loop's drop of its node `p`'s edge to `c` that
+exhausts `c` (its raw count 1, no thread holding it, every other entry
+about it `stale`): the edge becomes `stale`, and `c` is being deleted. -/
+theorem GlobalCount.dropEdgeFinal (h : GlobalCount H held L D) {p c : Nat} {op oc : Obj}
+    (hp : H p = some op) (hlt : L.count (.stale p c) < op.2.refs.count c) (hc : H c = some oc)
+    (hm : rawCount oc.1.rc = some 1) (h0 : held c = 0)
+    (hs : ∀ x ∈ L, x.target = c → x.src.isSome) :
+    GlobalCount H held (L ++ [.stale p c]) (c :: D) := by
+  have h' := (h.handEdge hp hlt).startDeletion hc hm (by simp [h0])
+    (fun x hx hxt => by
+      rcases List.mem_append.mp hx with hx | hx
+      · exact hs x hx hxt
+      · simp only [List.mem_singleton] at hx; subst hx; rfl)
+  have e : (fun d => held d + single c d - single c d) = held := funext fun d => by omega
+  rwa [e] at h'
+
 end Drops
 
 /-! ## The sequential contracts as steps -/

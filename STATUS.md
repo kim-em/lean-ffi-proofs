@@ -887,7 +887,11 @@ and its exit are on main.
     the protected objects the caller holds, no protected object being
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
-    other threads, and every `stale` entry's source being deleted
+    other threads or from the deletion list (`DelAccess`: only a
+    deletion's step may change or acquire what is reachable only from
+    the deletion list, though what is also `Accessible` may change by
+    any step; a protected object hanging only from a paused deletion
+    is excluded at entry), and every `stale` entry's source being deleted
     (whatever its header) or, at any count, not `Visible`: not reached
     through owning edges from the call's or the caller's references,
     nor from a shared object (multi-threaded or persistent) off the
@@ -907,10 +911,19 @@ and its exit are on main.
     shared with only shared references off the deletion list, a slot write into a
     shared object stores only shared ones, and another thread's write
     into an unshared visible object, the call's thread's between whole
-    markings, links only visible ones; the holders' remaining steps on their sources, and
-    the deletions already running, do not progress during a call, a
-    source's free aside). Other threads' steps are the
-    primitives, a marking of nothing protected (`lean_mark_mt` with its
+    markings, links only visible ones; the holders' remaining steps on
+    their sources do not progress during a call, a source's free aside,
+    while the deletions already running do). Other threads' steps are the
+    primitives, a deletion's step (`EnvStep.del`, `DelStep`, the loop of
+    `lean_del_core`, object.cpp:386-444, at child granularity: starting a
+    deletion of an object at a count of 1 another thread holds; dropping
+    the active object's next child, live or exhausted, an exhausted one
+    joining the deletion list and pushed onto its run's worklist through
+    its header's link, `LinkAt`; freeing the active object; popping the
+    next; ending a run; the runs' worklists and the deletion list kept
+    in step, `GState.DelShape`; what hangs by owning edges from the
+    deletion list, `DelAccess`, apart from `Accessible`, which a
+    persistent root on the list no longer gives), a marking of nothing protected (`lean_mark_mt` with its
     sticky resets, the corrections it records exact up to order,
     `EnvMark.ledger_perm`), a slot write (`IO.Ref`, thunk) to an
     object outside `Q` the caller does not retain, following each
@@ -1255,11 +1268,21 @@ and its exit are on main.
       call runs, the holders' remaining steps on their sources (the
       store completing a slot of `lean_ctor_release`, `lean_array_uset`
       or `lean_st_ref_put`, a reset cell's reuse, a use of the holder's
-      other references to the source) and the deletions already running
-      do not progress in this model (no step completes a slot or reuses
-      a cell; a source's free is a `Prim`); they come with allocation,
-      free and slot completion as modelled steps (follow-up 4); the
-      deletion list is fixed and no ledger step adds a `stale` entry;
+      other references to the source) do not progress in this model (no
+      step completes a slot or reuses a cell; a source's free is a
+      `Prim`); they come with allocation and slot completion as modelled
+      steps (follow-up 4); the deletions already running progress
+      (`DelStep`), and no other ledger step adds a `stale` entry;
+    - byte frames for deletion-list nodes: a deletion's step takes the
+      bytes it reads as premises (`DelScanRead`, `DelFreeRead`: an object's
+      tag and loop bound when the loop starts on it, the next slot's
+      word, the size its free reads; `LinkAt`: a queued node's link; `CountWordAt`: a
+      dropped child's count word; a pushed or popped node's top header
+      bytes readable), not derived from a frame on the
+      deletion list's nodes kept by every other step, the call's and the
+      other threads'; nor is the agreement with the ghost body of the
+      slots the loop skips (boxed scalars, null optional slots), which
+      no premise asks (to come with the atomic model, below);
     - split marking: a marking is one whole step (`EnvMark`); a
       `lean_mark_mt` paused part way (a parent marked, a child not yet
       visited) is not represented, and `OtherStep`'s rule on visible
