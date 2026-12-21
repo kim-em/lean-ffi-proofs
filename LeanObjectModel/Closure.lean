@@ -926,61 +926,80 @@ def CallEntry (A : AddrProfile) (Γ : GlobalEnv) (ts : List ReprTy) (H : LeanHea
 
 /-- **The obligation of a binding that calls the closure `w`** on every
 tuple of arguments in its declared domain `D` (decisions 46 d and 45),
-for a closure missing exactly `ts.length` arguments: for each such `xs`
-in the representations' domain, a single bound `B` on the code's
-resource bound at every compatible callee entry (`CallEntry`: any entry
-state on the fixed arguments and words representing `xs` there, with
-the captures' shapes), at least one such entry with one free gap of `B`
-bytes (`AllocView.Room`), and, for each prefix `pre` of the arguments'
-words (shorter than all of them) at some compatible entry, one with
-room keeping that prefix and the shapes of what it reaches there.
+for a closure missing exactly `ts.length` arguments: for each `xs` in
+`D` and in the representations' domain (`ReprTy.ArgsDom`; a value
+outside it gets no promise), a single bound `B` on the code's resource
+bound at every compatible callee entry (`CallEntry`: any entry state on
+the fixed arguments and words representing `xs` there, with the
+captures' shapes), and at least one such entry with one free gap of `B`
+bytes (`AllocView.Room`).
 
 It is judged at the code's entry, not where a particular caller's
 release leads: the saturated application (`ReleaseClosure`) and both
 over-application paths (`OverCall`) reach compatible entries
 (`ReleaseClosure.callEntry`, `OverCall.callEntry`), so the bound covers
-them (`CallableOnN.releaseBound_le`, `CallableOnN.overCallBound_le`). Room
-for a particular call, a closure its release leaves in place or a
+them (`CallableOnN.releaseBound_le`, `CallableOnN.overCallBound_le`).
+Room for a particular call, a closure its release leaves in place or a
 retired over-application block counting against it, is a return
 promise's (`RoomAfter`, with the transition's own bound: `ReleaseBound`,
-`OverCallBound`), not this one's (`persistent_gap_callable`, `persistent_gap_no_room`,
-tests).
+`OverCallBound`), not this one's (`persistent_gap_callable`,
+`persistent_gap_no_room`, tests). A binding that also partially applies
+the closure and promises calls of the result asks for
+`CallableOnN.Inheritable` besides. The code's domain, rules and
+progress at a compatible entry are `IsFunN`'s
+(`IsFunN.accepts_of_callable`). Where the captures leave no room for an
+argument, or `D` has no tuple, this fails or is vacuous, and the binding
+cannot promise a call.
 
-The room witness is indexed by the concrete prefix because room does
-not move with the arguments: an argument boxed near the edge of the
-range leaves a different gap than one in the middle, and
-`bound_relocated` moves the bound but not `Room`. With it, an
-under-application's new closure, whose captures are the old ones and
-the prefix it was given, inherits callability on the suffixes that,
-after the prefix, are in `D` and have a compatible entry of its code
-(`CallableOnN.restrict`, `applyUnderN_callable`; a successful
-under-application does not make that domain inhabited). The code's domain, rules and progress at a
-compatible entry are `IsFunN`'s (`IsFunN.accepts_of_callable`). Where
-the captures leave no room for an argument, or `D` has no tuple, this
-fails or is vacuous, and the binding cannot promise a call.
-
-The prefix clause is a strength a binding pays even if it only
-saturates: a prefix argument whose representation, kept, leaves no
-compatible entry room for the required bound (a string with a capacity
-filling the range, under a positive bound, say) makes the tuple not
-callable, though other representations of it leave room. It is what lets every under-application inherit the
-promise. This predicate does not check that `w` is a valid closure
-(its tag, its arity above its captures, a realizable capture graph):
-`IsFunN` supplies that, and the code's progress, where a conclusion
-needs them (`IsFunN.accepts_of_callable`); the bound and restriction
-lemmas (`CallableOnN.bound`, `CallableOnN.restrict`) do not establish
-them. A compatible entry need not be a state a caller reaches by
-applying this closure (the release's callee state is one, but one need
-not hold the closure, and the closure and the arguments may not fit in
-one caller's state: a capture-free closure beside an argument filling
-the range, say), so the promise is about the code's entries; that the runtime's callee states are among them is
-`ReleaseClosure.callEntry` and `OverCall.callEntry`. -/
+This predicate does not check that `w` is a valid closure (its tag, its
+arity above its captures, a realizable capture graph): `IsFunN`
+supplies that, and the code's progress, where a conclusion needs them
+(`IsFunN.accepts_of_callable`); the bound and restriction lemmas
+(`CallableOnN.bound`, `CallableOnN.restrict`) do not establish them. A
+compatible entry need not be a state a caller reaches by applying this
+closure (the release's callee state is one, but one need not hold the
+closure, and the closure and the arguments may not fit in one caller's
+state: a capture-free closure beside an argument filling the range,
+say), so the promise is about the code's entries; that the runtime's
+callee states are among them is `ReleaseClosure.callEntry` and
+`OverCall.callEntry`. -/
 def CallableOnN (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy) (H : LeanHeap)
     (w : Nat) (D : ReprTy.Args ts → Prop) : Prop :=
   ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
     ∀ xs, ReprTy.ArgsDom ts xs → D xs → ∃ B : Nat,
       (∀ ws V rd F, CallEntry A Γ ts H fixed xs ws V rd F → spec.bound (fixed ++ ws) V.heap ≤ B) ∧
-      (∃ ws V rd F, CallEntry A Γ ts H fixed xs ws V rd F ∧ V.Room A B) ∧
+      ∃ ws V rd F, CallEntry A Γ ts H fixed xs ws V rd F ∧ V.Room A B
+
+/-- **The obligation of a binding that partially applies the closure
+`w`** and promises calls of the result (decision 46 d): for each `xs`
+in `D` and in the representations' domain, a single bound `B` on the
+code's bound at every compatible entry and, for each prefix `pre` of
+the words (shorter than all of them) at some compatible entry, a
+compatible entry with room for `B` keeping that prefix and the shapes
+of what it reaches there. With it, an under-application's new closure,
+whose captures are the old ones and the prefix it was given, is
+`CallableOnN` and `Inheritable` again on the suffixes that, after the
+prefix, are in `D` and have a compatible entry of its code
+(`CallableOnN.restrict`, `applyUnderN_callable`; a successful
+under-application does not make that domain inhabited).
+
+The room witness is indexed by the concrete prefix because room does
+not move with the arguments: an argument boxed near the edge of the
+range leaves a different gap than one in the middle, and
+`bound_relocated` moves the bound but not `Room`. It is a separate
+obligation because it is a strength: a prefix argument whose
+representation, kept, leaves no compatible entry room for the bound (a
+string with a capacity filling the range, under a positive bound, say)
+makes the tuple not inheritable, though other representations of it
+leave room, and a binding that only saturates the closure should not
+pay for that (`CallableOnN` alone). Like `CallableOnN`, it does not
+check that `w` is a valid closure, and it promises nothing for a tuple
+no compatible entry has. -/
+def CallableOnN.Inheritable (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy)
+    (H : LeanHeap) (w : Nat) (D : ReprTy.Args ts → Prop) : Prop :=
+  ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
+    ∀ xs, ReprTy.ArgsDom ts xs → D xs → ∃ B : Nat,
+      (∀ ws V rd F, CallEntry A Γ ts H fixed xs ws V rd F → spec.bound (fixed ++ ws) V.heap ≤ B) ∧
       ∀ (pre ws₀ : List Nat) (V₀ : AllocView) (rd₀ : ByteReader) (F₀ : CallFrame),
         pre.length < ts.length → pre <+: ws₀ → CallEntry A Γ ts H fixed xs ws₀ V₀ rd₀ F₀ →
         ∃ ws V rd F, pre <+: ws ∧ CallEntry A Γ ts H fixed xs ws V rd F ∧
@@ -1973,7 +1992,7 @@ theorem IsFunN.accepts_of_callable {E : RuntimeEnv A} {ts : List ReprTy} {β : T
   simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
   obtain ⟨rfl, rfl, -, rfl⟩ := ho'
   rw [hs] at hs'; cases hs'
-  obtain ⟨B, hB, ⟨ws, V, rd, F, hce, hroom⟩, -⟩ := hent xs hx hD
+  obtain ⟨B, hB, ws, V, rd, F, hce, hroom⟩ := hent xs hx hD
   have hce' := hce
   obtain ⟨hE, hΓ, hw, hsh, hax⟩ := hce'
   obtain ⟨h1, h2, h3⟩ := hacc.2.2 xs ws V rd F hx hax hw (hloc _ _ hsh hcap) hΓ hE
@@ -2059,7 +2078,7 @@ theorem CallableOnN.bound {ts : List ReprTy} {S : CodeSpecs} {H : LeanHeap} {w :
       ∃ hdr fn fixed spec ws V rd F, H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧
         S fn = some spec ∧ CallEntry A Γ ts H fixed xs ws V rd F ∧ V.Room A B := by
   obtain ⟨hdr, fn, fixed, spec, ho, hs, hent⟩ := hc
-  obtain ⟨B, hB, ⟨ws, V, rd, F, hce, hroom⟩, -⟩ := hent xs hx hD
+  obtain ⟨B, hB, ws, V, rd, F, hce, hroom⟩ := hent xs hx hD
   refine ⟨B, fun hdr' fn' ar' fixed' spec' ws' V' rd' F' ho' hs' hce' => ?_,
     hdr, fn, fixed, spec, ws, V, rd, F, ho, hs, hce, hroom⟩
   rw [ho] at ho'
@@ -2079,11 +2098,13 @@ theorem ReprTy.ArgsBoxed.split {H : LeanHeap} : {ts₁ ts₂ : List ReprTy} → 
 
 /-- **A closure given a prefix of its arguments stays callable on the
 rest** (decision 46 d; the under-application's new closure, at its
-reduced arity): if the closure `w` in `H` is `CallableOnN` on `D`, and
+reduced arity): if the closure `w` in `H` is inheritable on `D`
+(`CallableOnN.Inheritable`), and
 `r` in `H'` is a closure of the same code holding `w`'s fixed arguments
 (what they reach of the same shapes) and then `args`, which represent
 `xs` in every heap keeping the shapes of what they reach in `H'`, then
-`r` is `CallableOnN` at the remaining types `ts₂` on the tuples `ys`
+`r` is `CallableOnN`, and inheritable again, at the remaining types
+`ts₂` on the tuples `ys`
 with `xs` followed by `ys` in `D` that have a compatible entry of `r`'s
 code at all. A compatible entry of `r` is one of `w` with the prefix
 `args` (`CallEntry`, by the locality of `args`'s representation), and
@@ -2094,13 +2115,15 @@ not one keeping `args` where `r` holds them, so a tuple with no
 compatible entry of `r` is not promised. -/
 theorem CallableOnN.restrict {ts₁ ts₂ : List ReprTy} {S : CodeSpecs} {H H' : LeanHeap} {w r : Nat}
     {D : ReprTy.Args (ts₁ ++ ts₂) → Prop} {xs : ReprTy.Args ts₁} {args : List Nat} {hdr hdr' : ObjHdr}
-    {fn ar : Nat} {fixed : List Nat} (hc : CallableOnN A S Γ (ts₁ ++ ts₂) H w D)
+    {fn ar : Nat} {fixed : List Nat} (hc : CallableOnN.Inheritable A S Γ (ts₁ ++ ts₂) H w D)
     (ho : H w = some (hdr, .closure fn ar fixed)) (ho' : H' r = some (hdr', .closure fn ar (fixed ++ args)))
     (hsh : ∀ a, (∃ c ∈ fixed, Footprint H c a) → SameShape H H' a) (hts : ts₂ ≠ [])
     (hx : ReprTy.ArgsDom ts₁ xs)
     (ha : ∀ H'', (∀ d, (∃ c ∈ args, Footprint H' c d) → SameShape H' H'' d) →
       ReprTy.ArgsBoxed H'' ts₁ xs args) :
-    CallableOnN A S Γ ts₂ H' r fun ys =>
+    CallableOnN A S Γ ts₂ H' r (fun ys =>
+      D (xs.append ys) ∧ ∃ vs V rd F, CallEntry A Γ ts₂ H' (fixed ++ args) ys vs V rd F) ∧
+    CallableOnN.Inheritable A S Γ ts₂ H' r fun ys =>
       D (xs.append ys) ∧ ∃ vs V rd F, CallEntry A Γ ts₂ H' (fixed ++ args) ys vs V rd F := by
   obtain ⟨hdr₀, fn₀, fixed₀, spec, ho₀, hs, hent⟩ := hc
   rw [ho] at ho₀
@@ -2142,22 +2165,27 @@ theorem CallableOnN.restrict {ts₁ ts₂ : List ReprTy} {S : CodeSpecs} {H H' :
   have har : fixed.length + (ts₁ ++ ts₂).length = (fixed ++ args).length + ts₂.length := by
     simp only [List.length_append]; omega
   have h₂ : 0 < ts₂.length := List.length_pos_iff.mpr hts
-  refine ⟨hdr', fn, fixed ++ args, spec, by rw [← har]; exact ho', hs,
-    fun ys hy ⟨hD, vs₀, V₀, rd₀, F₀, hce₀⟩ => ?_⟩
-  obtain ⟨B, hB, -, hpre⟩ := hent (xs.append ys) (hx.append hy) hD
-  refine ⟨B, fun vs V rd F hce => ?_, ?_, fun pre vs₀' V₁ rd₁ F₁ hl hp hce₁ => ?_⟩
-  · rw [List.append_assoc]; exact hB _ V rd F (toW hce)
-  · obtain ⟨ws, V, rd, F, hpw, hce, hk, hroom⟩ :=
-      hpre args (args ++ vs₀) V₀ rd₀ F₀ (by simp only [List.length_append]; omega)
-        (List.prefix_append _ _) (toW hce₀)
-    obtain ⟨vs, rfl⟩ := hpw
-    exact ⟨vs, V, rd, F, toR hce (hmove (pre := []) hce₀ (by simpa using hk)), hroom⟩
-  · obtain ⟨ws, V, rd, F, hpw, hce, hk, hroom⟩ :=
-      hpre (args ++ pre) (args ++ vs₀') V₁ rd₁ F₁ (by simp only [List.length_append]; omega)
-        ((List.prefix_append_right_inj args).mpr hp) (toW hce₁)
-    obtain ⟨vs, rfl⟩ := (List.prefix_append args pre).trans hpw
-    refine ⟨vs, V, rd, F, (List.prefix_append_right_inj args).mp hpw, toR hce (hmove hce₁ hk), ?_, hroom⟩
-    exact fun a ⟨c, hc, hca⟩ => hk a ⟨c, List.mem_append_right _ hc, hca⟩
+  have ho'' := ho'
+  rw [har] at ho''
+  refine ⟨⟨hdr', fn, fixed ++ args, spec, ho'', hs, fun ys hy ⟨hD, vs₀, V₀, rd₀, F₀, hce₀⟩ => ?_⟩,
+    ⟨hdr', fn, fixed ++ args, spec, ho'', hs, fun ys hy ⟨hD, _⟩ => ?_⟩⟩
+  · obtain ⟨B, hB, hpre⟩ := hent (xs.append ys) (hx.append hy) hD
+    refine ⟨B, fun vs V rd F hce => ?_, ?_⟩
+    · rw [List.append_assoc]; exact hB _ V rd F (toW hce)
+    · obtain ⟨ws, V, rd, F, hpw, hce, hk, hroom⟩ :=
+        hpre args (args ++ vs₀) V₀ rd₀ F₀ (by simp only [List.length_append]; omega)
+          (List.prefix_append _ _) (toW hce₀)
+      obtain ⟨vs, rfl⟩ := hpw
+      exact ⟨vs, V, rd, F, toR hce (hmove (pre := []) hce₀ (by simpa using hk)), hroom⟩
+  · obtain ⟨B, hB, hpre⟩ := hent (xs.append ys) (hx.append hy) hD
+    refine ⟨B, fun vs V rd F hce => ?_, fun pre vs₀' V₁ rd₁ F₁ hl hp hce₁ => ?_⟩
+    · rw [List.append_assoc]; exact hB _ V rd F (toW hce)
+    · obtain ⟨ws, V, rd, F, hpw, hce, hk, hroom⟩ :=
+        hpre (args ++ pre) (args ++ vs₀') V₁ rd₁ F₁ (by simp only [List.length_append]; omega)
+          ((List.prefix_append_right_inj args).mpr hp) (toW hce₁)
+      obtain ⟨vs, rfl⟩ := (List.prefix_append args pre).trans hpw
+      refine ⟨vs, V, rd, F, (List.prefix_append_right_inj args).mp hpw, toR hce (hmove hce₁ hk), ?_, hroom⟩
+      exact fun a ⟨c, hc, hca⟩ => hk a ⟨c, List.mem_append_right _ hc, hca⟩
 
 /-- `ApplyAux` on a closure, by the arm `applyCase` picks. -/
 theorem applyAux_closure {S : CodeSpecs} {E : RuntimeEnv A} {fuel f : Nat} {args : List Nat}

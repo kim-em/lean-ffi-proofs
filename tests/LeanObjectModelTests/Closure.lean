@@ -232,19 +232,23 @@ example (E : RuntimeEnv A) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteRead
     (g := thd') (xs := (⟨trivial⟩, ⟨trivial⟩, ())) hf ⟨trivial, trivial, trivial⟩
     (fun _ _ => ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩) (by simp) hentry trivial hpk h).1
 
-/-- And if a binding could call the three-argument closure on `D`, the
-new closure is callable on the last argument, on the `Nat`s `n` with the
+/-- And if the three-argument closure was inheritable on `D`, the new
+closure is callable, and inheritable, on the last argument, on the `Nat`s `n` with the
 two erased arguments and `n` in `D` that have a compatible entry of its
 code (`applyUnderN_callable`). -/
 example (E : RuntimeEnv A) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
     {r fuel : Nat} {D : ReprTy.Args thdTs → Prop} (hpk : Packable r)
     (hf : IsFunN E thdSpecs .none thdTs V.heap 0x40 (β := Nat) thd')
-    (hc : CallableOnN A thdSpecs .none thdTs V.heap 0x40 D)
+    (hc : CallableOnN.Inheritable A thdSpecs .none thdTs V.heap 0x40 D)
     (hentry : EntryOK A F (fun _ => False) [0x40, box 0, box 0] V rd)
     (h : ApplyAux thdSpecs E (fuel + 1) 0x40 [box 0, box 0] V rd (.ok (r, V', rd'))) :
     ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat),
       V.heap 0x40 = some (hdr, .closure fn (fixed.length + thdTs.length) fixed) ∧
-      CallableOnN A thdSpecs .none [ReprTy.of Nat] V'.heap r fun ys =>
+      CallableOnN A thdSpecs .none [ReprTy.of Nat] V'.heap r (fun ys =>
+        D (ReprTy.Args.append (ts₁ := [@ReprTy.of (PLift True) (LeanRepr.erased _),
+          @ReprTy.of (PLift True) (LeanRepr.erased _)]) (⟨trivial⟩, ⟨trivial⟩, ()) ys) ∧
+        ∃ vs W rdW F₀, CallEntry A .none [ReprTy.of Nat] V'.heap (fixed ++ [box 0, box 0]) ys vs W rdW F₀) ∧
+      CallableOnN.Inheritable A thdSpecs .none [ReprTy.of Nat] V'.heap r fun ys =>
         D (ReprTy.Args.append (ts₁ := [@ReprTy.of (PLift True) (LeanRepr.erased _),
           @ReprTy.of (PLift True) (LeanRepr.erased _)]) (⟨trivial⟩, ⟨trivial⟩, ()) ys) ∧
         ∃ vs W rdW F₀, CallEntry A .none [ReprTy.of Nat] V'.heap (fixed ++ [box 0, box 0]) ys vs W rdW F₀ :=
@@ -791,8 +795,7 @@ code's bound is 0, and a compatible entry is the one its release reaches
 from the caller's entry state on the closure and `lean_box(0)`
 (`const_entry`, `ReleaseClosure.callEntry`): the release frees the
 exclusive closure, which leaves the code's entry with the string alone.
-With a bound of 0 every compatible entry has room, so the prefix clause
-is the entry itself. -/
+-/
 theorem const_callable : CallableOn A constSpecs .none constHeap 0x80 (fun _ : Unit => True) := by
   refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, ?_⟩
   rintro ⟨⟨⟩, ⟨⟩⟩ - -
@@ -803,8 +806,7 @@ theorem const_callable : CallableOn A constSpecs .none constHeap 0x80 (fun _ : U
     exact ⟨_, 32, rfl, by decide, rfl, fun _ _ => rfl⟩
   exact ⟨0, fun _ _ _ _ _ => Nat.le_refl 0, ⟨[box 0], _, _, _,
       ReleaseClosure.callEntry (V := constView) (by decide) rfl (fun _ _ => rfl) const_entry trivial
-        (by decide) (fun _ _ => ⟨box 0, [], rfl, rfl, rfl⟩) hrel, .inl rfl⟩,
-    fun _ ws₀ V₀ rd₀ F₀ _ hp hce => ⟨ws₀, V₀, rd₀, F₀, hp, hce, fun _ _ => rfl, .inl rfl⟩⟩
+        (by decide) (fun _ _ => ⟨box 0, [], rfl, rfl, rfl⟩) hrel, .inl rfl⟩⟩
 
 /-- `snd'`'s closure as a caller's view. -/
 def sndList : List (Nat × Obj) := [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 []))]
@@ -888,8 +890,7 @@ theorem snd_callable2 :
         (fun w hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
                         rcases hw with rfl | rfl <;> exact box_lt _)
         (fun _ _ => ⟨box 0, [box n], rfl, rfl, box n, [], rfl, (IsNat.small hn).mpr rfl, rfl⟩) hrel,
-      .inl rfl⟩,
-    fun _ ws₀ V₀ rd₀ F₀ _ hp hce => ⟨ws₀, V₀, rd₀, F₀, hp, hce, fun _ _ => rfl, .inl rfl⟩⟩
+      .inl rfl⟩⟩
   rintro a ⟨c, hc, -⟩; simp at hc
 
 /-! ### A closure its release leaves in the only gap (decision 45) -/
@@ -959,12 +960,7 @@ callable; that room is a return promise's now
 theorem persistent_gap_callable : CallableOn A wideSpecs .none wideHeap 0x40 (fun _ : Unit => True) := by
   refine ⟨⟨0, 0, 0, Layout.tagClosure⟩, 0x6000, [], wideSpec, by decide, rfl, ?_⟩
   rintro ⟨⟨⟩, ⟨⟩⟩ - -
-  refine ⟨2 ^ 48 - 8, fun _ _ _ _ _ => Nat.le_refl _, ⟨_, _, _, _, wide_callEntry, wide_room_without_closure⟩,
-    fun pre _ _ _ _ hl _ _ => ?_⟩
-  have : pre = [] := List.length_eq_zero_iff.mp (by simpa using hl)
-  subst this
-  refine ⟨_, _, _, _, List.nil_prefix, wide_callEntry, ?_, wide_room_without_closure⟩
-  rintro _ ⟨_, hc, _⟩; simp at hc
+  exact ⟨2 ^ 48 - 8, fun _ _ _ _ _ => Nat.le_refl _, _, _, _, _, wide_callEntry, wide_room_without_closure⟩
 
 /-- **The persistent closure in the only gap** (decision 45): every
 release of the persistent closure leaves it at 0x40 (`DecRef` of a
@@ -1084,7 +1080,7 @@ compatible entry for any (`CallableOn` fails), as one keeps the
 capture's shape. -/
 theorem big_not_callable : ¬ CallableOn A emptySpecs .none (.ofList bigList) bigAddr (fun _ : String => True) := by
   rintro ⟨hdr, fn, fixed, spec, ho, -, hent⟩
-  obtain ⟨-, -, ⟨ws, V, rd, F, ⟨hE, -, -, hsh, aw, -, -, hax, -⟩, -⟩, -⟩ := hent ("", ()) ⟨empty_dom, trivial⟩ trivial
+  obtain ⟨-, -, ws, V, rd, F, ⟨hE, -, -, hsh, aw, -, -, hax, -⟩, -⟩ := hent ("", ()) ⟨empty_dom, trivial⟩ trivial
   have ho' : LeanHeap.ofList bigList bigAddr = some bigClosure := by decide
   rw [ho'] at ho
   simp only [bigClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
@@ -1107,6 +1103,127 @@ theorem emptySpec_not_callable {H : LeanHeap} {w : Nat} {g : String → String}
     · cases hs
   subst hsp
   exact hpost
+
+/-! ### Inheritable callability (decision 46 d) -/
+
+/-- A scalar argument reaches nothing. -/
+theorem footprint_box_zero {H : LeanHeap} {a : Nat} (h : Footprint H (box 0) a) : False := by
+  induction h with
+  | root h => exact h.2 (h.1 ▸ box_isScalar 0)
+  | edge _ _ _ ih => exact ih
+
+/-- A persistent closure of the whole-range code missing two `Unit`
+arguments. -/
+def wide2Heap : LeanHeap := .ofList [(0x40, (⟨0, 0, 0, Layout.tagClosure⟩, .closure 0x6000 2 []))]
+
+/-- The empty view's entry state on two `lean_box(0)`s. -/
+theorem wide2_entry : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [box 0, box 0] wideEntryView
+    (readerOf ([] : List (Nat × Obj))) := by
+  refine EntryOK.of_argRefs (args := [box 0]) (argRefs_congr fun q hq => ?_) wide_entry
+  have h0 : q ≠ box 0 := fun e => hq (e ▸ box_isScalar 0)
+  simp [Ne.symm h0]
+
+theorem wide2_callEntry : CallEntry A .none [ReprTy.of Unit, ReprTy.of Unit] wide2Heap [] ((), (), ())
+    [box 0, box 0] wideEntryView (readerOf ([] : List (Nat × Obj))) ⟨fun _ => 0, []⟩ := by
+  refine ⟨wide2_entry, trivial, ?_, ?_, ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩⟩
+  · intro c hc
+    simp only [List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl <;> exact box_lt _
+  · rintro _ ⟨_, hc, _⟩; simp at hc
+
+/-- **An inheritable closure with a positive bound** (decision 46 d):
+the two-argument closure of the whole-range code is callable on its
+`Unit` arguments, and inheritable: every prefix of the words at a
+compatible entry is `lean_box(0)`s, which reach nothing, so the empty
+view's entry, with room for the whole bound, keeps it. -/
+theorem wide2_callable_inheritable :
+    CallableOnN A wideSpecs .none [ReprTy.of Unit, ReprTy.of Unit] wide2Heap 0x40 (fun _ => True) ∧
+    CallableOnN.Inheritable A wideSpecs .none [ReprTy.of Unit, ReprTy.of Unit] wide2Heap 0x40
+      (fun _ => True) := by
+  refine ⟨⟨⟨0, 0, 0, Layout.tagClosure⟩, 0x6000, [], wideSpec, by decide, rfl, ?_⟩,
+    ⟨⟨0, 0, 0, Layout.tagClosure⟩, 0x6000, [], wideSpec, by decide, rfl, ?_⟩⟩
+  · rintro ⟨⟨⟩, ⟨⟩, ⟨⟩⟩ - -
+    exact ⟨2 ^ 48 - 8, fun _ _ _ _ _ => Nat.le_refl _, _, _, _, _, wide2_callEntry, wide_room_without_closure⟩
+  · rintro ⟨⟨⟩, ⟨⟩, ⟨⟩⟩ - -
+    refine ⟨2 ^ 48 - 8, fun _ _ _ _ _ => Nat.le_refl _, fun pre ws₀ V₀ rd₀ F₀ _ hp hce => ?_⟩
+    obtain ⟨-, -, -, -, w₁, _, rfl, h₁, w₂, _, rfl, h₂, rfl⟩ := hce
+    have h₁ : w₁ = box 0 := h₁
+    have h₂ : w₂ = box 0 := h₂
+    subst h₁ h₂
+    refine ⟨[box 0, box 0], _, _, _, hp, wide2_callEntry, fun a ⟨c, hc, hca⟩ => ?_, wide_room_without_closure⟩
+    have hc' : c = box 0 := by
+      have := hp.subset hc
+      simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at this
+      exact this
+    subst hc'
+    exact (footprint_box_zero hca).elim
+
+/-- A closure of the captured-string code at 0xC0 with no captures,
+missing a `String` and a `Unit`: `fix_args` on it and the string at
+0x40 gives `constHeap`'s closure at 0x80. -/
+def pairHeap : LeanHeap := .ofList [(0xC0, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x4000 2 []))]
+
+/-- It is inheritable on every pair: the code's bound is 0, so every
+compatible entry has room, and the prefix clause is the entry itself. -/
+theorem pair_inheritable :
+    CallableOnN.Inheritable A constSpecs .none [ReprTy.of String, ReprTy.of Unit] pairHeap 0xC0
+      (fun _ => True) :=
+  ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [], constSpec, by decide, rfl, fun _ _ _ =>
+    ⟨0, fun _ _ _ _ _ => Nat.le_refl 0,
+      fun _ ws₀ V₀ rd₀ F₀ _ hp hce => ⟨ws₀, V₀, rd₀, F₀, hp, hce, fun _ _ => rfl, .inl rfl⟩⟩⟩
+
+/-- What the string at 0x40 reaches in `constHeap` is itself. -/
+theorem const_str_footprint {a : Nat} (h : Footprint constHeap 0x40 a) : a = 0x40 := by
+  induction h with
+  | root h => exact h.1
+  | @edge a b o _ ho hb ih =>
+    subst ih
+    have e : constHeap 0x40 = some (strObj 1) := by decide
+    rw [e] at ho; cases ho
+    exact absurd hb (by simp [strObj, ObjBody.refs, ObjBody.fields])
+
+/-- **The inherited domain is inhabited, with a heap prefix** (decision
+46 d): the closure at 0x80 holding the string `""` at 0x40 is
+`CallableOnN` and inheritable on its `Unit` argument, restricted from
+`pairHeap`'s closure with the prefix `""` (`CallableOnN.restrict`), and
+`()` is in the restricted domain: a view holding the string alone, of
+the shape it has in `constHeap`, is a compatible entry of the new
+closure's code on it and `lean_box(0)`. -/
+theorem pair_restrict_inhabited :
+    CallableOnN A constSpecs .none [ReprTy.of Unit] constHeap 0x80 (fun ys =>
+      True ∧ ∃ vs V rd F, CallEntry A .none [ReprTy.of Unit] constHeap ([] ++ [0x40]) ys vs V rd F) ∧
+    (True ∧ ∃ vs V rd F, CallEntry A .none [ReprTy.of Unit] constHeap ([] ++ [0x40]) ((), ()) vs V rd F) := by
+  have hr := CallableOnN.restrict (ts₁ := [ReprTy.of String]) (ts₂ := [ReprTy.of Unit])
+    (H' := constHeap) (r := 0x80) (xs := ("", ())) (args := [0x40]) (hdr := ⟨1, 0, 0, Layout.tagClosure⟩)
+    (hdr' := ⟨1, 0, 0, Layout.tagClosure⟩) (fn := 0x4000) (ar := 2) (fixed := [])
+    pair_inheritable (by decide) (by decide) (by rintro _ ⟨_, hc, _⟩; simp at hc) (by simp)
+    ⟨empty_dom, trivial⟩
+    (fun H'' hH => ⟨0x40, [], rfl, LeanRepr.Local.frame (fun d hd => hH d ⟨0x40, by simp, hd⟩)
+      (show LeanRepr.boxed constHeap "" 0x40 by decide), rfl⟩)
+  refine ⟨hr.1, trivial, [box 0], strView 1, readerOf [(0x40, strObj 1)], ⟨fun _ => 0, []⟩, ?_, trivial, ?_, ?_,
+    ⟨box 0, [], rfl, rfl, rfl⟩⟩
+  · refine EntryOK.of_argRefs (args := [0x40]) (argRefs_congr fun q hq => ?_) entry_id
+    have h0 : q ≠ box 0 := fun e => hq (e ▸ box_isScalar 0)
+    simp [List.count_cons, Ne.symm h0]
+  · intro c hc
+    simp at hc
+    rcases hc with rfl | rfl <;> decide
+  · rintro a ⟨c, hc, hca⟩
+    simp only [List.nil_append, List.mem_singleton] at hc
+    subst hc
+    rw [const_str_footprint hca]
+    rfl
+
+/-- So a binding has a compatible entry of the new closure's code with
+room for its bound on `()`, keeping what the captured string reaches in
+the shape it has in `constHeap` (`CallableOnN.bound`). -/
+example : ∃ B : Nat, ∃ hdr fn fixed spec ws V rd F,
+    constHeap 0x80 = some (hdr, .closure fn (fixed.length + [ReprTy.of Unit].length) fixed) ∧
+    constSpecs fn = some spec ∧ CallEntry A .none [ReprTy.of Unit] constHeap fixed ((), ()) ws V rd F ∧
+    V.Room A B :=
+  let ⟨hc, hD⟩ := pair_restrict_inhabited
+  let ⟨B, _, h⟩ := hc.bound (xs := ((), ())) ⟨trivial, trivial⟩ hD
+  ⟨B, h⟩
 
 /-! ## Resource bounds and allocation attempts (decision 45) -/
 
