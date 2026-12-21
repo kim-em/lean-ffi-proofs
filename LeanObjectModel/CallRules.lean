@@ -432,7 +432,13 @@ def CallObs.requests (obs : CallObs) (s : CallState) : List Nat :=
 /-- The storage the observed execution from `s` asks for: its requests,
 each rounded up to a word (the alignment of an object address), summed.
 Blocks that are live together are counted together, and so is a block
-freed before a later request (an upper bound on the peak). -/
+freed before a later request (an upper bound on the peak of the
+positive-size blocks the call allocates). Zero-size reservations
+(`CallState.resv`) are not counted, though the allocator gives each a
+minimum block that is live until it is freed: the demand is the budget
+the call's room and its allocator's service are judged by (`AllocServes`,
+which counts only positive requests), not a bound on all the storage the
+call may occupy. -/
 def CallObs.demand (obs : CallObs) (s : CallState) : Nat := ((obs.requests s).map align8).sum
 
 /-- **The trusted effect contract of a call** on the argument words

@@ -1472,17 +1472,51 @@ state on the result. -/
 example {F : CallFrame} {G : Nat → Prop} {f r : Nat} {args : List Nat} {V V' : AllocView}
     {rd rd' : ByteReader} (hargs : ∀ w ∈ args, w < addrSpace) (hI : EntryOK A F G (f :: args) V rd)
     (h : Apply (fun _ => some copySpec) (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
-    V'.WF A rd' ∧ EntryOK A F (fun _ => False) [r] V' rd' :=
-  ⟨Apply.wf copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h,
-    Apply.entryOK copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h⟩
+    V'.WF A rd' ∧ EntryOK A F G [r] V' rd' :=
+  ⟨Apply.wf copySpecs_legal (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
+      (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h,
+    Apply.entryOK copySpecs_legal (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
+      (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h⟩
 
 /-- And so does forcing a thunk, and `lean_thunk_get_own`, from a call
 holding no tokens whose thunk's reach is in a drop's domain. -/
 example {F : CallFrame} {G : Nat → Prop} {t r : Nat} {V V' : AllocView} {rd rd' : ByteReader}
     (hI : EntryOK A F G [] V rd) (hst : DropStorage V (· = t))
     (h : ThunkGetOwn (fun _ => some copySpec) (.anyRoom A) t V rd (.ok (r, V', rd'))) :
-    V'.WF A rd' ∧ EntryOK A F (fun _ => False) [r] V' rd' :=
-  ⟨ThunkGetOwn.wf copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI hst h,
-    ThunkGetOwn.entryOK copySpecs_legal (RuntimeEnv.packable_of_le _ (by decide)) hI hst h⟩
+    V'.WF A rd' ∧ EntryOK A F G [r] V' rd' :=
+  ⟨ThunkGetOwn.wf copySpecs_legal (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
+      (RuntimeEnv.packable_of_le _ (by decide)) hI hst h,
+    ThunkGetOwn.entryOK copySpecs_legal (fun _ _ h _ hq => by cases h; exact (hq : False).elim)
+      (RuntimeEnv.packable_of_le _ (by decide)) hI hst h⟩
+
+/-- The getter's table is legal at every entry: its code returns only
+on the `Unit` argument (`getter_legal`), and on any other its execution
+is empty. -/
+theorem getterSpecs_legal : CodeSpecs.Legal (.anyRoom A) getterSpecs := by
+  intro fn spec hs F args V rd _ _ _
+  unfold getterSpecs at hs
+  split at hs
+  · cases hs
+    by_cases ha : args = [box 0]
+    · subst ha; exact getter_legal V rd
+    · intro obs out hx
+      cases out with
+      | abort => exact hx.elim
+      | ok res => exact absurd hx.1 ha
+  · cases hs
+
+/-- An application of a closure whose code reads a global keeps the
+invariant of a caller whose globals include it (`getterEnv.roots`),
+with the same globals. -/
+example {F : CallFrame} {f r : Nat} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hargs : ∀ w ∈ args, w < addrSpace) (hI : EntryOK A F getterEnv.roots (f :: args) V rd)
+    (h : Apply getterSpecs (.anyRoom A) f args V rd (.ok (r, V', rd'))) :
+    EntryOK A F getterEnv.roots [r] V' rd' :=
+  Apply.entryOK getterSpecs_legal (fun fn spec h q hq => by
+      unfold getterSpecs at h
+      split at h
+      · cases h; exact hq
+      · cases h)
+    (RuntimeEnv.packable_of_le _ (by decide)) hargs hI h
 
 end LeanObjectModelTests

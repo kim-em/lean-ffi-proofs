@@ -954,9 +954,10 @@ and its exit are on main.
   `ThunkGetOwn`), accept any post of the callee's spec, and keep it
   given the callees' legality on 64-bit argument words
   (`CodeSpecs.Legal E S`) and packable fresh grants
-  (`RuntimeEnv.Packable`), `LeanObjectModel/ApplyInv.lean`. An
+  (`RuntimeEnv.Packable`), when the globals each callee declares are
+  among the caller's (`Γ.roots`), `LeanObjectModel/ApplyInv.lean`. An
   application from an entry state on the closure and 64-bit arguments
-  ends in an entry state on its result (`Apply.entryOK`, `Apply.wf`,
+  ends in an entry state on its result with the same globals (`Apply.entryOK`, `Apply.wf`,
   through every arm of `apply.cpp` and every depth of
   over-application). The thunk theorems (`ThunkForce.entryOK`,
   `ThunkGetAny.entryOK`, `ThunkGetOwn.entryOK` and their `.wf` forms)

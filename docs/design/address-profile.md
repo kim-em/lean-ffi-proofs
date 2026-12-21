@@ -14,7 +14,8 @@ standalone span, `WF A` kept by every contract and call step, #68's
 `E`, and the tests listed at the end. Application and thunk forcing
 (`Apply*`, `ThunkForce`, `ThunkGetAny`, `ThunkGetOwn`) keep `WF A` as
 theorems that take the callee's legality as a premise
-(`CodeSpecs.Legal E S`, with `RuntimeEnv.Packable`: `Apply.wf`,
+(`CodeSpecs.Legal E S`, with `RuntimeEnv.Packable` and the callees'
+declared globals among the caller's: `Apply.wf`,
 `ThunkForce.wf`, `ThunkGetAny.wf`, `ThunkGetOwn.wf`), rather than as a
 premise added to the trusted contracts: the contracts still accept any
 post of the callee's spec, and the theorems say that under legality
