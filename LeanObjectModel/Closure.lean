@@ -412,9 +412,10 @@ no block is free (`CodeSpec.Progress`). The rules' summary
 spec cannot make `Computes1` hold by having an empty domain, no
 outcome, or only broken return states. The fixed arguments are 64-bit
 words, required rather than assumed, so a capture past the word size
-cannot empty the entry states. `Cap` cannot empty them either where it
-matters: `IsFun` asks for it to hold of the closure's heap, and the
-release keeps it. -/
+cannot empty the entry states. `IsFun` asks `Cap` to hold of the
+closure's heap, and the release keeps it; that does not by itself give
+a state satisfying both `EntryOK` and `Cap` (a kept capture's shape can
+rule out every consistent heap): see `IsFun`. -/
 def CodeSpec.Accepts1 {α : Type} [LeanRepr α] (spec : CodeSpec) (fixed : List Nat)
     (Cap : LeanHeap → Prop) : Prop :=
   (∀ c ∈ fixed, c < addrSpace) ∧ ∀ (x : α) (aw : Nat) (V : AllocView) (rd : ByteReader) (F : CallFrame),
@@ -686,6 +687,27 @@ theorem ReleaseClosure.capture {V V₁ : AllocView} {rd rd₁ : ByteReader} {f :
     (hcap : Cap V.heap) (h : ReleaseClosure f V rd V₁ rd₁) : Cap V₁.heap :=
   hloc _ _ (fun d ⟨c, hc, hd⟩ => ReleaseClosure.sameShape_reach ho hpos hself h
     (fun h1 => ⟨hno h1, fun x hx => by rw [hx.1]; exact fun e => hself (e ▸ hc)⟩) d hd) hcap
+
+/-- A tagged scalar's footprint is empty. -/
+theorem Footprint.not_of_isScalar {H : LeanHeap} {w c : Nat} (hw : IsScalar w) :
+    ¬ Footprint H w c := by
+  intro hc
+  induction hc with
+  | root h => exact h.2 (h.1 ▸ hw)
+  | edge _ _ _ ih => exact ih
+
+/-- A release keeps the capture invariant when the closure is not
+multi-threaded and, when exclusive, unreferenced, or when its captures
+are tagged scalars (whose footprint is empty), at any count. -/
+theorem ReleaseClosure.capture_of {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat}
+    {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {Cap : LeanHeap → Prop}
+    (ho : V.heap f = some (hdr, .closure fn ar fixed)) (hself : f ∉ fixed)
+    (hst : (0 ≤ hdr.rc ∧ (hdr.rc = 1 → NoRefsTo V.heap f)) ∨ ∀ c ∈ fixed, IsScalar c)
+    (hloc : CapturesLocal fixed Cap) (hcap : Cap V.heap) (h : ReleaseClosure f V rd V₁ rd₁) :
+    Cap V₁.heap := by
+  rcases hst with ⟨hpos, hno⟩ | hsc
+  · exact ReleaseClosure.capture ho hpos hself hno hloc hcap h
+  · exact hloc _ _ (fun d ⟨c, hc, hd⟩ => absurd hd (Footprint.not_of_isScalar (hsc c hc))) hcap
 
 /-- Releasing an exclusive closure frees only its block, so a
 representation whose footprint avoids the closure survives it. -/

@@ -259,7 +259,7 @@ example (E : RuntimeEnv) (hE : E.Fresh 0x100 32) (rd : ByteReader) {n r : Nat} {
   · obtain ⟨-, ho⟩ := sndAfter_heap ho
     simp only [sndPartial, fixArgsObj, Prod.mk.injEq] at ho
     obtain ⟨rfl, -⟩ := ho
-    refine ⟨by decide, fun _ c o hc hm => ?_⟩
+    refine .inl ⟨by decide, fun _ c o hc hm => ?_⟩
     obtain ⟨rfl, rfl⟩ := sndAfter_heap hc
     simp [sndPartial, fixArgsObj, ObjBody.refs, ObjBody.fields, box_isScalar] at hm
 
