@@ -306,6 +306,20 @@ example : ∃ rd V' rd', MarkMtResult 0x100 W rd (.failed 1 V' rd') ∧
   obtain ⟨rd', hr⟩ := MarkResults.failed_exists (fun _ h => isUnshared_markMtRc h) hV.1 ht
   exact ⟨rd, _, rd', hr, by decide, by decide⟩
 
+/-- And that is the only failure at the first request: every result
+failed there has the array at `-1` and the child at 17 (the failure is
+in the one iteration that makes the request, `MarkFails.unique`). -/
+example (rd : ByteReader) (V' : AllocView) (rd' : ByteReader)
+    (h : MarkMtResult 0x100 W rd (.failed 1 V' rd')) :
+    (V'.heap 0x100).map (·.1.rc) = some (-1) ∧ (V'.heap 0x400).map (·.1.rc) = some 17 := by
+  obtain ⟨t, ht, hw⟩ := h
+  have ht0 : MarkFails isUnshared markMtRc W.heap 0x100 1
+      ((markFailExec isUnshared markMtRc 1 40 (.start W.heap 0x100)).get (by decide)) :=
+    markFails_of_exec (fuel := 40) Nat.one_pos (Option.some_get _).symm
+  rw [ht.unique ht0] at hw
+  rw [hw.1]
+  exact ⟨by decide, by decide⟩
+
 /-- On `V`, in the domain, whose walk never fills the inline worklist,
 neither helper may fail, so neither may abort. -/
 example : ∃ rd, V.WF A rd ∧ MarkMtPre 0x100 V ∧ ¬ MarkMt 0x100 V rd .abort ∧

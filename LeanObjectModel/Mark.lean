@@ -525,6 +525,42 @@ theorem MarkRun.split_req {a b : MarkWalk} (hr : MarkRun P f a b) {k : Nat}
     · obtain ⟨s', t', h1, h2, h3, h4, h5⟩ := ih (by omega) hb
       exact ⟨s', t', .step hs h1, h2, h3, h4, h5⟩
 
+/-- Two runs from one state: one is a prefix of the other. -/
+theorem MarkRun.comparable {a b c : MarkWalk} (hb : MarkRun P f a b) (hc : MarkRun P f a c) :
+    MarkRun P f b c ∨ MarkRun P f c b := by
+  induction hb generalizing c with
+  | refl => exact .inl hc
+  | step hs hr ih =>
+    cases hc with
+    | refl => exact .inr (.step hs hr)
+    | step hs' hr' => have e := hs.det hs'; subst e; exact ih hr'
+
+/-- The failure at the `k`-th request is unique: it is in the one
+iteration that makes that request, so its view is determined. -/
+theorem MarkFails.unique {H : LeanHeap} {w k : Nat} {t t' : MarkWalk}
+    (h : MarkFails P f H w k t) (h' : MarkFails P f H w k t') : t = t' := by
+  obtain ⟨s, hs, hst, h1, h2⟩ := h
+  obtain ⟨s', hs', hst', h1', h2'⟩ := h'
+  -- the step out of the earlier state leads to the later one, past `k`
+  have past : ∀ {s s' t : MarkWalk}, MarkRun P f s s' → MarkStep P f s t → s ≠ s' →
+      k ≤ t.reqs.length → s'.reqs.length < k → False := by
+    intro s s' t hr hst hne h2 h1
+    cases hr with
+    | refl => exact hne rfl
+    | step hs hr =>
+      rw [hst.det hs] at h2
+      obtain ⟨l, hl⟩ := hr.reqs
+      have := congrArg List.length hl
+      simp only [List.length_append] at this
+      omega
+  rcases hs.comparable hs' with hr | hr
+  · by_cases e : s = s'
+    · subst e; exact hst.det hst'
+    · exact (past hr hst e h2 h1').elim
+  · by_cases e : s' = s
+    · subst e; exact hst.det hst'
+    · exact (past hr hst' e h2' h1).elim
+
 /-- A marking can fail at its `k`-th request exactly when the traversal
 makes `k` requests; at some request, exactly when it spills. -/
 theorem markFails_iff_reqs {H : LeanHeap} {w k : Nat} :

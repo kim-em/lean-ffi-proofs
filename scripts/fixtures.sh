@@ -446,8 +446,10 @@ ioerr-code|ioerr_other_error does not represent its expected value
 ioerr-tag|ioerr_already_exists_file does not represent its expected value
 EOF2
 # The contract fixtures: runtime calls against the contracts.
-# the catching frame of the markcaught records (C++, no headers)
-"$cc" -x c++ -std=c++17 -fPIC -fexceptions -O1 -Wall -Werror -c fixtures/markcatch.cpp -o "$work/markcatch.o"
+# the catching frame of the markcaught records: C++ with no headers, so
+# the toolchain's own clang compiles it (no host C++ compiler needed)
+"$tc/bin/clang" -x c++ -std=c++17 -nostdinc++ -fPIC -fexceptions -O1 -Wall -Werror \
+  -Wno-gcc-install-dir-libstdcxx -c fixtures/markcatch.cpp -o "$work/markcatch.o"
 "$cc" -std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -c fixtures/contracts.c -o "$work/contracts.o"
 "$tc/bin/leanc" "$work/contracts.o" "$work/markcatch.o" -Wl,--wrap=mi_free -Wl,--wrap=mi_free_size -Wl,--wrap=_Znam -o "$work/contracts"
 # The copies need LEAN_ABORT_ON_NONLINEAR unset (PLAN.md, *The trust story*).
