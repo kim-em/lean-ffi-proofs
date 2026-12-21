@@ -1125,7 +1125,7 @@ theorem argRefs_release {f fn ar : Nat} {fixed : List Nat} (hf : ¬ IsScalar f) 
     · simp [hqf, Ne.symm hqf]; omega
 
 /-- What every object reaches keeps its shape, so does every reachable one. -/
-theorem Reachable.of_shape {H H' : LeanHeap} {R : Nat → Prop} {d : Nat}
+theorem Reachable.of_shape_any {H H' : LeanHeap} {R : Nat → Prop} {d : Nat}
     (hsh : ∀ c, Reachable H R c → SameShape H H' c) (h : Reachable H R d) : Reachable H' R d := by
   refine h.lift (P := fun c => Reachable H R c ∧ Reachable H' R c) (fun c hc => ⟨.root hc, .root hc⟩)
     (fun a o b ha hb ih => ⟨.edge ih.1 ha hb, ?_⟩) |>.2
@@ -1205,7 +1205,7 @@ theorem ReleaseClosure.entryOK {F : CallFrame} {G : Nat → Prop} {f : Nat} {arg
     refine ⟨CallInv.of_held e hI₃, fun d hd => ?_⟩
     have hsh₁ := IncEach.sameShape hinc
     refine (hsh₁ d).trans (CallInv.drop_keeps hI₂ hh₂ hdec d ?_)
-    refine Reachable.of_shape (fun c _ => hsh₁ c) (hd.mono_roots fun q (hq : 0 < argRefs (fixed ++ args) q) => ?_)
+    refine Reachable.of_shape_any (fun c _ => hsh₁ c) (hd.mono_roots fun q (hq : 0 < argRefs (fixed ++ args) q) => ?_)
     have := e q
     show single f q < argRefs (f :: args) q + (ObjBody.closure fn ar fixed).refs.count q
     by_cases hqf : q = f
