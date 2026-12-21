@@ -265,7 +265,7 @@ theorem thunkForce_correct {α : Type} [LeanRepr α] [LeanRepr.Local α] {S : Co
   rw [ht2] at ht3; cases ht3
   have hct : c ≠ t := by
     intro e; subst e
-    obtain ⟨-, hdrc, fn, fixed, spec, Cap, hΓr, hc, -⟩ := hf
+    obtain ⟨-, hdrc, fn, fixed, spec, Cap, hΓr, hc, -⟩ := hf.unfold
     rw [hth] at hc; cases hc
   have hc0 := AllocView.setThunk_heap_ne V hdr size 0 0 hct
   have hf' : IsFun E S .none (V.setThunk t hdr size 0 0).heap c g :=

@@ -39,6 +39,7 @@ public import LeanObjectModel.BigNumMore
 public import LeanObjectModel.Force
 public import LeanObjectModel.Closure
 public import LeanObjectModel.ClosureArity
+public import LeanObjectModel.FixArgsEntry
 public import LeanObjectModel.ApplyInv
 public import LeanObjectModel.Interference
 public import LeanObjectModel.CtorFields

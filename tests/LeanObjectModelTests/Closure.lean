@@ -82,7 +82,7 @@ theorem idSpec_accepts1 {E : RuntimeEnv A} {α : Type} [LeanRepr α] {Cap : Lean
 with a spec that accepts every argument and returns, and no captures
 (the capture invariant `True`). -/
 example : IsFun (.anyRoom A) idSpecs .none idClosure 0x40 (id : Nat → Nat) := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl, rfl,
+  refine IsFun.fold ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, [], idSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl, rfl,
     by simp, fun _ _ _ h => h, trivial, idSpec_accepts1, realizable_ofList (by decide) (by decide) _ _, ?_⟩
   intro x aw V rd r V' rd' _ hx _ _ hpost
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
@@ -138,7 +138,7 @@ represents `snd'`, with a spec that accepts every pair of arguments and
 returns. -/
 theorem snd_isFun2 :
     @IsFun2 A (.anyRoom A) (PLift True) Nat Nat (LeanRepr.erased _) _ _ sndSpecs .none sndClosure 0x40 snd' := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl, rfl,
+  refine IsFun2.fold ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl, rfl,
     by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ h => h, fun _ _ aw bw V rd _ _ _ hax _ hw _ _ _ => ?_⟩,
     realizable_ofList (by decide) (by decide) _ _, ?_⟩
   · -- the erased argument holds no reference, and the second is handed back
@@ -159,6 +159,68 @@ theorem snd_isFun2 :
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
   rw [← h1.2]; exact hby
 
+/-- A synthetic spec for code of three arguments that hands its third
+back, the first two erased: a satisfiability witness for `IsFunN` at
+arity 3. -/
+def thdSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec args V rd obs
+    | .ok (r, V', rd') => obs = ⟨[], none⟩ ∧ args = [box 0, box 0, r] ∧ V' = V ∧ rd' = rd
+    | .abort => False
+
+def thdSpecs : CodeSpecs := fun fn => if fn = 0x7000 then some thdSpec else none
+
+/-- The argument types of `thd'`: two erased, then `Nat`. -/
+abbrev thdTs : List ReprTy :=
+  [@ReprTy.of (PLift True) (LeanRepr.erased _), @ReprTy.of (PLift True) (LeanRepr.erased _), ReprTy.of Nat]
+
+/-- Three arguments, the first two irrelevant. -/
+def thd' (_ _ : PLift True) (n : Nat) : Nat := n
+
+def thdClosure : LeanHeap :=
+  LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x7000 3 []))]
+
+/-- `IsFunN` is satisfiable at arity 3. -/
+theorem thd_isFunN : IsFunN (.anyRoom A) thdSpecs .none thdTs thdClosure 0x40 (β := Nat) thd' := by
+  refine ⟨by decide, by simp, ⟨1, 0, 0, Layout.tagClosure⟩, 0x7000, [], thdSpec, fun _ => True,
+    GlobalEnv.none_realizable, rfl, rfl, rfl, by simp, fun _ _ _ h => h, trivial,
+    ⟨by simp, fun _ h => h, fun ⟨x, y, z, _⟩ ws V rd _ _ hb hw _ _ _ => ?_⟩,
+    realizable_ofList (by decide) (by decide) _ _, ?_⟩
+  · obtain ⟨aw, _, rfl, hax, bw, _, rfl, hbx, cw, _, rfl, -, rfl⟩ := hb
+    have hax : aw = box 0 := hax
+    have hbx : bw = box 0 := hbx
+    subst hax hbx
+    have hx : cw < addrSpace := hw cw (by simp)
+    have hl : ∀ w ∈ [box 0, box 0], IsScalar w := by simp [box_isScalar]
+    have e : ([] : List Nat) ++ [box 0, box 0, cw] = [box 0, box 0] ++ [cw] := rfl
+    refine ⟨trivial, fun obs out hpost => ?_, ⟨⟨[], none⟩, .ok (cw, V, rd), rfl, rfl, rfl, rfl⟩,
+      fun _ h => False.elim h, fun _ => ⟨⟨[], none⟩, cw, V, rd, rfl, rfl, rfl, rfl⟩⟩
+    match out, hpost with
+    | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
+      simp only [List.nil_append, List.cons.injEq, true_and, and_true] at h1
+      subst h0 h1 h2 h3
+      exact ⟨e ▸ CallPost.returnArg hl hx, Nat.le_refl 0⟩
+  rintro ⟨x, y, z, _⟩ ws V rd r V' rd' _ hb _ _ hpost
+  obtain ⟨aw, _, rfl, -, bw, _, rfl, -, cw, _, rfl, hcw, rfl⟩ := hb
+  obtain ⟨_, -, h1, rfl, -⟩ := hpost
+  simp only [List.nil_append, List.cons.injEq, and_true] at h1
+  rw [← h1.2.2]; exact hcw
+
+/-- Under-application with two of three arguments, from a caller's entry
+state, returns a closure representing the rest (`applyUnderN` at
+`ts₁ := ` the two erased types, `ts₂ := [Nat]`). -/
+example (E : RuntimeEnv A) (hpk : E.Packable) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
+    {r fuel : Nat} (hf : IsFunN E thdSpecs .none thdTs V.heap 0x40 (β := Nat) thd')
+    (hentry : EntryOK A F (fun _ => False) [0x40, box 0, box 0] V rd)
+    (h : ApplyAux thdSpecs E (fuel + 1) 0x40 [box 0, box 0] V rd (.ok (r, V', rd'))) :
+    IsFunN E thdSpecs .none [ReprTy.of Nat] V'.heap r (β := Nat) (fun n => n) :=
+  (applyUnderN (ts₁ := [@ReprTy.of (PLift True) (LeanRepr.erased _),
+      @ReprTy.of (PLift True) (LeanRepr.erased _)]) (ts₂ := [ReprTy.of Nat])
+    (g := thd') (xs := (⟨trivial⟩, ⟨trivial⟩, ())) hpk hf ⟨trivial, trivial, trivial⟩
+    (fun _ _ => ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩)
+    (fun w hw => by simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hw; subst hw; exact box_lt _)
+    (by simp) hentry trivial h).1
+
 /-- `snd'`'s closure, allocator-backed with its extent. -/
 def sndView : AllocView := ⟨sndClosure, [], [(0x40, 24)]⟩
 
@@ -170,21 +232,6 @@ def sndExt : Nat → Nat := fun q => if q = 0x40 then 1 else 0
 
 theorem sndExt_zero : ∀ q, q ∉ [0x40] → sndExt q = 0 := fun q hq => by
   simp only [List.mem_singleton] at hq; simp [sndExt, hq]
-
-/-- `lean_apply_1(f, lean_box(0))` on `snd'`'s closure is in the domain
-of an under-application. -/
-example : ApplyUnderPre sndExt sndExt 0x40 [box 0] sndView := by
-  have hS : Support sndView.heap [0x40] := RCChecks.support_ofList (l := [(0x40, _)]) (by decide)
-  have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
-    (by decide)
-  refine ⟨by simp, hd.1, fun a ha => ?_, fun a ha => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩,
-    0x2000, 2, [], rfl, by decide, by decide⟩
-  · by_cases h : a = 0x40
-    · subst h; decide
-    · have : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
-      simp [Ne.symm h, Ne.symm this]
-  · simp only [List.mem_singleton] at ha; subst ha
-    exact ⟨by decide, fun hn => absurd (box_isScalar 0) hn⟩
 
 /-- `fix_args` has an actual return: from `snd'`'s exclusive closure and
 an erased argument, a fresh closure at 0x100 holding `lean_box(0)`, the
@@ -370,7 +417,7 @@ the case #60's stopgap was for): the closure represents
 `fun () => ""`. Its spec obeys the rules, and every abort is a resource
 failure. -/
 theorem emptyStr_isFun : IsFun (.anyRoom A) emptyStrSpecs .none emptyStrClosure 0x40 (fun (_ : Unit) => "") := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl,
+  refine IsFun.fold ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x3000, [], emptyStrSpec, fun _ => True, GlobalEnv.none_realizable, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial, ⟨by simp, fun _ h => h, fun _ aw V rd _ _ hax _ _ _ _ => ?_⟩,
     realizable_ofList (by decide) (by decide) _ _, ?_⟩
   · have hax : aw = box 0 := hax
@@ -489,7 +536,7 @@ represents `fun () => ""`, its code reading the string it captures,
 under the invariant that the capture represents `""`, which is local to
 the capture (`String`'s representation is) and holds now. -/
 theorem const_isFun : IsFun (.anyRoom A) constSpecs .none constHeap 0x80 (fun (_ : Unit) => "") := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, constCap,
+  refine IsFun.fold ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, constCap,
     ⟨_, _, _, _, const_entry, trivial, fun _ _ => rfl⟩, rfl, rfl, rfl,
     by simp, fun H H' hsh hc => LeanRepr.Local.frame (fun a ha => hsh a ⟨0x40, by simp, ha⟩) hc,
     ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, rfl, rfl⟩, ⟨by simp [addrSpace], fun _ h => h,
@@ -642,7 +689,7 @@ string at 0x40 and say it represents `""`; the code's spec reads that
 global (`globals`), which the environment covers, and its result is
 `""` because the environment's invariant says so (`Computes1`). -/
 theorem getter_isFun : IsFun (.anyRoom A) getterSpecs getterEnv (.ofList getterList) 0x80 (fun (_ : Unit) => "") := by
-  refine ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x6000, [], getterSpec, fun _ => True,
+  refine IsFun.fold ⟨by decide, ⟨1, 0, 0, Layout.tagClosure⟩, 0x6000, [], getterSpec, fun _ => True,
     ⟨_, _, _, _, getter_entry, show LeanRepr.boxed getterVw.heap "" 0x40 by decide,
       fun _ ⟨_, hc, _⟩ => nomatch hc⟩, rfl, rfl,
     rfl, by simp, fun _ _ _ h => h, trivial,
@@ -668,7 +715,8 @@ must be among its caller's (`Accepts1`), so a spec cannot narrow its
 entry states by declaring a global the caller does not have. -/
 theorem getter_not_isFun_none (g : Unit → String) :
     ¬ IsFun (.anyRoom A) getterSpecs .none (.ofList getterList) 0x80 g := by
-  rintro ⟨-, hdr, fn, fixed, spec, Cap, -, ho, -, hs, -, -, -, hacc, -⟩
+  intro h
+  obtain ⟨-, hdr, fn, fixed, spec, Cap, -, ho, -, hs, -, -, -, hacc, -⟩ := h.unfold
   have ho' : LeanHeap.ofList getterList 0x80 =
       some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x6000 1 []) := by decide
   rw [ho'] at ho
@@ -745,6 +793,31 @@ theorem snd_entry (n : Nat) :
         exact ⟨show (0x40, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 [])) ∈
           sndView.blocks by decide, by unfold Packable; decide⟩
       · cases ho)
+
+/-- `lean_apply_1(f, lean_box(0))` on `snd'`'s closure is in the domain
+of an under-application. -/
+example : ApplyUnderPre A sndExt sndExt 0x40 [box 0] sndView (readerOf sndList) := by
+  have hS : Support sndView.heap [0x40] := RCChecks.support_ofList (l := [(0x40, _)]) (by decide)
+  have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
+    (by decide)
+  refine ⟨by simp, sndView_wf, hd.1, fun a ha => ?_, fun a ha => ?_, hd, ?_, ⟨1, 0, 0, Layout.tagClosure⟩,
+    0x2000, 2, [], rfl, by decide, by decide⟩
+  · by_cases h : a = 0x40
+    · subst h; decide
+    · have : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
+      simp [Ne.symm h, Ne.symm this]
+  · simp only [List.mem_singleton] at ha; subst ha
+    exact ⟨by decide, fun hn => absurd (box_isScalar 0) hn⟩
+  · intro c _ o ho _
+    simp only [sndView, sndClosure, LeanHeap.ofList, List.lookup] at ho
+    split at ho
+    · next he =>
+      cases ho
+      have hc : c = 0x40 := by simpa using he
+      subst hc
+      exact ⟨show (0x40, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 [])) ∈
+        sndView.blocks by decide, by unfold Packable; decide⟩
+    · cases ho
 
 /-- The erased-first-argument closure is callable on small `Nat`s: both
 arguments are tagged scalars; from the caller's entry state on the
@@ -910,7 +983,7 @@ case decision 46 c's realizability of the captures alone let through
 with `Accepts1` vacuous; decision 46 d leaves `IsFun` shape-local and
 puts the obligation on the binding (`CallableOn`, below). -/
 theorem big_isFun (g : String → String) : IsFun (.anyRoom A) emptySpecs .none (.ofList bigList) bigAddr g := by
-  refine ⟨by decide, ⟨0, 0, 0, Layout.tagClosure⟩, 0x5000, [8], emptySpec,
+  refine IsFun.fold ⟨by decide, ⟨0, 0, 0, Layout.tagClosure⟩, 0x5000, [8], emptySpec,
     fun H => ∀ a, (∃ c ∈ [8], Footprint (.ofList bigList) c a) → SameShape (.ofList bigList) H a,
     ⟨_, _, _, _, big_entry, trivial, fun _ _ => rfl⟩, by decide, rfl, rfl, by decide, CapturesLocal.shapes _ _, fun _ _ => rfl,
     ⟨by decide, fun _ h => h, fun x aw V rd F _ hax _ hcap _ hentry => ?_⟩,

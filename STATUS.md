@@ -334,6 +334,10 @@ and its exit are on main.
       state the runtime calls it from (`OverCall`) and a caller-supplied
       domain for what follows its return; and `ApplyErasedPre`, a tagged
       scalar standing for an erased function, applied to tagged scalars.
+      `IsFunN` is a closure missing any number of arguments (`ReprTy`
+      argument types, a curried function of them), `IsFun` and `IsFun2`
+      its one- and two-argument cases, and `applyN_callPost_of` its
+      saturated application from a caller's entry state, at any arity.
       `IsFun` and `apply1_correct` cover one argument applied to a
       closure missing exactly one. Its captures may be heap objects:
       `IsFun` names a capture invariant, local to the shapes of what the
@@ -349,9 +353,10 @@ and its exit are on main.
       From a caller's entry state (`EntryOK` on the closure and the
       arguments) the closure may have any count, multi-threaded
       included, and capture preservation is derived; the arguments of
-      `apply2_correct`, `apply_over1`, `apply_over2_correct` and
-      `apply_over2_first_returns` may be heap objects (`apply2_correct`
-      is the result's correctness only, with no legal run). Without one,
+      `apply2_correct`, `apply_overN`, `apply_over1`,
+      `apply_over2_correct`, `apply_over2_first_returns` and
+      `applyUnderN` may be heap objects (`apply2_correct` is the result's
+      correctness only, with no legal run). Without one,
       for tagged-scalar arguments (`ReleaseClosure.capture_of`):
       `apply1_scalar_of_counts` asks that the closure not be
       multi-threaded and, when exclusive, be unreferenced, unless its
@@ -366,7 +371,16 @@ and its exit are on main.
         `apply1_erased` applies a closure to one; `Apply.scalar` and
         `applyErased_satisfiable` cover the erased function;
       - under-application: `FixArgs.result` (the new closure holds the
-        old fixed arguments, then the new ones), and
+        old fixed arguments, then the new ones); `applyUnderN`
+        (`FixArgsEntry.lean`), from a caller's entry state at any count
+        and with heap arguments: a closure representing `g` of
+        `ts₁ ++ ts₂` applied to words representing `xs` of `ts₁` returns
+        a closure representing `g` applied to `xs` (`IsFunN` at `ts₂`),
+        from an entry state on it alone (`FixArgs.entryOK`), when the
+        environment's fresh blocks are packable; `ApplyUnderPre`, now
+        asking for a consistent view and the reach of the closure and
+        the arguments in a drop's storage, gives the caller's entry
+        state (`ApplyUnderPre.entryOK`); and, with no entry state,
         `applyUnder_correct`: a closure, not multi-threaded, representing
         `g : α → β → γ` (`IsFun2`, missing two arguments) applied to `x`
         returns a closure representing `g x` (`IsFun`, the same capture
@@ -380,9 +394,10 @@ and its exit are on main.
       - over-application, compositionally (`Apply.over`,
         `Apply.over_one`): the code is called within its
         spec's domain, and the result is that of applying what it
-        returned to the rest. `apply_over1`, from a caller's entry state
-        on the closure, `a` and the rest (heap objects or tagged
-        scalars), through `lean_apply_m` (released first) or
+        returned to the rest. `apply_overN` (`apply_over1` its
+        one-argument case), from a caller's entry state on a closure
+        missing `ts.length` arguments, the arguments it takes and the
+        rest (heap objects or tagged scalars), through `lean_apply_m` (released first) or
         `apply_oversat` (released after): the code is called from an
         entry state (`OverCall.entryOK`), its return is a legal run's
         (`CodeSpec.Legal`), and the rest's application starts from an
@@ -884,8 +899,8 @@ and its exit are on main.
       closure and the arguments in a drop's storage, what the code's
       entry needs); the reference counts through the release are
       balanced (#38's `ReleaseClosure.rcBalanced`, ported).
-      `ApplyUnderPre` and `ApplyOverPre` are not yet strengthened in the
-      same way;
+      `ApplyUnderPre` is strengthened in the same way
+      (`ApplyUnderPre.entryOK`); `ApplyOverPre` is not yet;
     - the markings' walk is the trusted transcription of the C loop
       (`MarkStep`, checked against the runtime by the fixtures); general
       C++ exception handling around the runtime beyond a caught
@@ -899,18 +914,19 @@ and its exit are on main.
       contract table names, on the single-threaded path;
     - the closure contracts are partial: from a caller's entry state,
       with heap arguments and heap captures at any count, multi-threaded
-      included, the saturated application of one and of two arguments
-      (`apply1_callPost`, `apply2_correct`) and over-application of a
-      closure missing one argument (`apply_over1`, through `lean_apply_m`
-      or `apply_oversat`, a multi-threaded closure released before its
-      code runs with capture preservation derived,
-      `ReleaseClosure.entryOK`); not the saturated application of three
-      or more arguments, over-application of a closure missing two or
-      more, or under-application with heap arguments; the
+      included, the saturated application at any arity
+      (`applyN_callPost_of`; `apply1_callPost`, `apply2_correct`),
+      over-application of a closure missing any number of arguments
+      (`apply_overN`, through `lean_apply_m` or `apply_oversat`, a
+      multi-threaded closure released before its code runs with capture
+      preservation derived, `ReleaseClosure.entryOK`) and
+      under-application at any arity (`applyUnderN`, `fix_args`'s new
+      closure from an entry state on it alone, `FixArgs.entryOK`); the
       saturated one-argument application's entry state is derived from
-      `ApplyPre`, but `ApplyUnderPre` and `ApplyOverPre` give none, and
-      under-application (`applyUnder_correct`, which runs no code) keeps
-      its count premise and tagged-scalar arguments; a return is proved
+      `ApplyPre` and under-application's from `ApplyUnderPre`, but
+      `ApplyOverPre` gives none, and `applyUnder_correct` (with no entry
+      state) keeps its count premise and tagged-scalar arguments; a
+      return is proved
       for a saturated call and an over-application's first call, not
       for the application of the first call's result;
     - the interference argument is stated, with its invariant

@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import LeanObjectModel.ClosureArity
+public import LeanObjectModel.FixArgsEntry
 public import LeanObjectModel.Force
 
 /-!
@@ -53,19 +53,6 @@ the environment the adapter's allocator refines. -/
 def CodeSpecs.Legal (E : RuntimeEnv A) (S : CodeSpecs) : Prop :=
   ∀ fn spec, S fn = some spec → ∀ (F : CallFrame) args V rd, (∀ w ∈ args, w < addrSpace) →
     EntryOK A F spec.globals args V rd → spec.Pre args V rd → spec.Legal E args V rd
-
-/-- An environment whose fresh grants are packable: every positive-size
-block `E.Fresh` hands out (`CallStep.alloc`'s, which a call may publish)
-has a base the runtime's worklist can link (`Packable`). Its free-only
-reservations (`E.Reserve`) are never published, and are not asked to
-be. -/
-def RuntimeEnv.Packable (E : RuntimeEnv A) : Prop :=
-  ∀ p n, 0 < n → E.Fresh p n → LeanObjectModel.Packable p
-
-/-- In a profile no wider than `2 ^ 48`, every environment's grants are
-packable. -/
-theorem RuntimeEnv.packable_of_le (E : RuntimeEnv A) (hA : A.top ≤ 2 ^ 48) : E.Packable :=
-  fun p n hn h => AddrProfile.packable_of_le hA hn (E.fresh_ok p n h)
 
 /-- A closure's references are the tokens of its fixed arguments. -/
 theorem closure_refs_argRefs (fn ar : Nat) (l : List Nat) (q : Nat) :
@@ -144,154 +131,6 @@ theorem DecEach.inv {F : CallFrame} {G : Nat → Prop} :
 
 /-! ## The under-application arm -/
 
-/-- `fix_args` keeps the invariant: from an entry state on the closure
-and the arguments, the fresh closure is a raw block the call fills and
-publishes from the arguments' tokens and the old closure's (moved by its
-free, or taken by the increments of its release), and the old closure's
-release spends the reference to it. The result is an entry state on the
-new closure. -/
-theorem FixArgs.entryOK {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {f r : Nat}
-    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} (hpk : E.Packable)
-    (hI : EntryOK A F G (f :: args) V rd) (hp : ¬ IsScalar f)
-    (h : FixArgs E f args V rd (.ok (r, V', rd'))) : EntryOK A F G [r] V' rd' := by
-  obtain ⟨hdr, fn, ar, fixed, ho, hfresh, rd₁, hw, hobj, hrel⟩ := h
-  have hfresh₀ := hfresh
-  obtain ⟨hn0, hE, hrok, hH, hP, hB⟩ := hfresh
-  have hrefs_o : ∀ q, (fixArgsObj fn ar (fixed ++ args)).2.refs.count q = argRefs (fixed ++ args) q :=
-    fun q => closure_refs_argRefs fn ar (fixed ++ args) q
-  have hrc : (fixArgsObj fn ar (fixed ++ args)).1.rc = 1 := rfl
-  generalize fixArgsObj fn ar (fixed ++ args) = o at *
-  have hrnone : V.heap r = none := by
-    cases hc : V.heap r with
-    | none => rfl
-    | some o' =>
-      have := hH r o' hc
-      have := Obj.extent_ge (hI.wf.1.objAt hc).2.1
-      omega
-  have hrf : r ≠ f := fun e => by rw [e, ho] at hrnone; cases hrnone
-  have hrs : ¬ IsScalar r := fun h => by
-    have := hrok.2.1; unfold IsScalar at h; omega
-  have hhf : 0 < argRefs (f :: args) f := argRefs_pos List.mem_cons_self hp
-  -- the allocation: a raw block at `r`, its bytes those of the new closure
-  have halloc : V.Allocated E rd o.extent r { V with pending := (r, o.extent) :: V.pending } rd₁ :=
-    ⟨hn0, hE, hrok, ⟨hH, hP, hB⟩, rfl, hw⟩
-  have hIa := (CallStep.inv_alloc (s := CallState.entry (f :: args) V rd) hI (hpk r _ hn0 hE) halloc).1
-  let Va : AllocView := { V with pending := (r, o.extent) :: V.pending }
-  have hVa : Va = { V with pending := (r, o.extent) :: V.pending } := rfl
-  have hfa : Va.heap f = some (hdr, .closure fn ar fixed) := ho
-  have hrel_eq := argRefs_release (fn := fn) (ar := ar) (fixed := fixed) hp args
-  have hset_f : (V.addObj r o).heap f = some (hdr, .closure fn ar fixed) := by
-    simp [AllocView.addObj, LeanHeap.set, Ne.symm hrf, ho]
-  obtain ⟨hdr', fn', ar', fixed', ho', hrel⟩ := hrel
-  rw [hset_f] at ho'
-  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := ho'
-  split at hrel
-  · -- exclusive: the old closure is freed first, then the new one published
-    rename_i h1
-    obtain ⟨o', m, hof, hfm, rfl, hwf⟩ := hrel
-    have hfm' : (f, m) ∈ V.blocks := by
-      simp only [AllocView.addObj, List.mem_cons, Prod.mk.injEq] at hfm
-      rcases hfm with ⟨e, -⟩ | h
-      · exact absurd e.symm hrf
-      · exact h
-    have hfree : FreeObject f Va rd₁ (.ok (Va.freeObj f, rd')) :=
-      ⟨_, m, hfa, hfm', rfl, hwf⟩
-    have hIb := (CallStep.inv_free (s := ⟨Va, rd₁, argRefs (f :: args), [(r, o.extent)], []⟩)
-      hIa hhf hfa h1 hfree).1
-    have hobj' : ObjAt A rd' r o := hobj.frame fun x h1 h2 => by
-      refine hwf x ?_
-      rcases hB _ hfm' with h | h
-      · exact .inl (by simp only at h; omega)
-      · exact .inr (by simp only at h; omega)
-    have hIc := (CallStep.inv_publish (s := ⟨Va.freeObj f, rd',
-      fun q => argRefs (f :: args) q - (if q = f then 1 else 0) + (ObjBody.closure fn ar fixed).refs.count q,
-      [(r, o.extent)], []⟩) hIb List.mem_cons_self hobj' hrc (fun q => by
-        dsimp only; rw [hrefs_o, hrel_eq q]; exact Nat.le_refl _)).1
-    have hV : (Va.freeObj f).publish r o = (V.addObj r o).freeObj f := by
-      simp only [AllocView.publish, AllocView.freeObj, AllocView.addObj, hVa, List.erase_cons_head,
-        List.filter_cons, ne_eq, decide_not, hrf]
-      congr 1
-      · funext a
-        simp only [LeanHeap.erase, LeanHeap.set]
-        by_cases har : a = r
-        · subst har; simp [hrf]
-        · simp [har]
-    rw [hV] at hIc
-    simp only [List.erase_cons_head] at hIc
-    refine CallInv.of_held (fun q => ?_) hIc
-    rw [hrefs_o, hrel_eq q]
-    simp only [argRefs, List.count_singleton]
-    by_cases hq : IsScalar q
-    · have : q ≠ r := fun e => hrs (e ▸ hq)
-      simp [this, hq]
-    · by_cases hqr : q = r
-      · subst hqr; simp [hq]
-      · simp [hq, hqr, Ne.symm hqr]
-  · -- shared: the captures are incremented, the new closure published, the old one dropped
-    rename_i h1
-    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hrel
-    have hwr : (ObjBody.closure fn ar fixed).refs.count r = 0 := List.count_eq_zero.mpr fun hm => by
-      have := hI.wf.1.2.1 f _ ho r hm
-      simp [CallState.entry, LeanHeap.Live, hrnone] at this
-    obtain ⟨rfl, hbytes, hat⟩ := hinc
-    let Va₂ : AllocView := { Va with heap := fun c => (Va.heap c).map fun o =>
-      ({ o.1 with rc := incIter o.1.rc ((ObjBody.closure fn ar fixed).refs.count c) }, o.2) }
-    have hinc' : IncEach (ObjBody.closure fn ar fixed).refs Va rd₁ Va₂ rd₂ := by
-      refine ⟨rfl, fun x hx => hbytes x fun c oc hc hne => ?_, fun c oc hc hne => hat c oc ?_ hne⟩
-      · simp only [AllocView.addObj, LeanHeap.set] at hc
-        split at hc
-        · subst_vars; rw [hwr] at hne; exact absurd rfl hne
-        · exact hx c oc hc hne
-      · have hcr : c ≠ r := fun e => by subst e; simp [hVa, hrnone] at hc
-        simp [AllocView.addObj, LeanHeap.set, hcr]; exact hc
-    have hIb := CallInv.incEach (ws := (ObjBody.closure fn ar fixed).refs) hIa (fun c hc =>
-      ⟨hI.wf.1.2.1 f _ ho c hc, .edge (.root (.inl hhf)) hfa hc⟩) hinc'
-    have hobj' : ObjAt A rd₂ r o := hobj.frame fun x hx1 hx2 => by
-      refine hbytes x fun c oc hc hne => ?_
-      simp only [AllocView.addObj, LeanHeap.set] at hc
-      split at hc
-      · subst_vars; rw [hwr] at hne; exact absurd rfl hne
-      · have h8 := Obj.extent_ge (hI.wf.1.objAt hc).2.1
-        rcases hH c oc hc with h | h
-        · exact .inl (by omega)
-        · exact .inr (by omega)
-    have hIc := (CallStep.inv_publish (s := ⟨Va₂, rd₂, fun q => argRefs (f :: args) q + (ObjBody.closure fn ar fixed).refs.count q,
-      [(r, o.extent)], []⟩) hIb List.mem_cons_self hobj' hrc (fun q => by
-        dsimp only; rw [hrefs_o, ← hrel_eq q]; omega)).1
-    let bump : Nat → Obj → Obj := fun c o =>
-      ({ o.1 with rc := incIter o.1.rc ((ObjBody.closure fn ar fixed).refs.count c) }, o.2)
-    have hV : Va₂.publish r o = { V.addObj r o with heap := fun c => ((V.addObj r o).heap c).map (bump c) } := by
-      simp only [AllocView.publish, AllocView.addObj, Va₂, hVa, bump, List.erase_cons_head]
-      congr 1
-      funext a
-      simp only [LeanHeap.set]
-      by_cases har : a = r
-      · subst har; simp [hwr, incIter]
-      · simp [har]
-    rw [hV] at hIc
-    simp only [List.erase_cons_head] at hIc
-    have hh₂ : 0 < argRefs (f :: args) f + (ObjBody.closure fn ar fixed).refs.count f - o.2.refs.count f + (if f = r then 1 else 0) := by
-      rw [hrefs_o, ← hrel_eq f]; simp only [ite_true]; omega
-    have hId := (CallStep.inv_drop (s := ⟨_, rd₂, fun q => argRefs (f :: args) q + (ObjBody.closure fn ar fixed).refs.count q -
-      o.2.refs.count q + (if q = r then 1 else 0), [], []⟩) hIc hh₂ hdec).1
-    refine CallInv.of_held (fun q => ?_) hId
-    dsimp only
-    rw [hrefs_o, ← hrel_eq q]
-    simp only [argRefs, List.count_singleton]
-    have hle : (if q = f then 1 else 0) ≤ argRefs (f :: args) q := by
-      split
-      · subst_vars; exact hhf
-      · exact Nat.zero_le _
-    simp only [argRefs] at hle
-    by_cases hq : IsScalar q
-    · have h1 : q ≠ r := fun e => hrs (e ▸ hq)
-      have h2 : q ≠ f := fun e => hp (e ▸ hq)
-      simp [h1, h2, hq]
-    · by_cases hqr : q = r
-      · subst hqr; simp [hq, hrf]
-      · simp [hq, hqr, Ne.symm hqr]; omega
-
 /-- `fix_args`'s result is the address of a fresh block, below the
 profile's `top`. -/
 theorem FixArgs.result_lt {E : RuntimeEnv A} {f r : Nat} {args : List Nat} {V V' : AllocView}
@@ -336,7 +175,7 @@ theorem ApplyAux.entryOK {S : CodeSpecs} {E : RuntimeEnv A} {G : Nat → Prop} (
         · exact hfix w hw
         · exact hargs w (List.mem_of_mem_take hw)
       split at h
-      · exact ⟨FixArgs.entryOK hpk hI hp h, .inr (FixArgs.result_lt h)⟩
+      · exact ⟨(FixArgs.entryOK hpk hI hp ho h).1, .inr (FixArgs.result_lt h)⟩
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
         obtain ⟨hE₁, -⟩ := ReleaseClosure.entryOK hI hp ho hrel
         have := EntryOK.call (rest := []) (by simpa using hE₁) (hSG fn spec hs)
