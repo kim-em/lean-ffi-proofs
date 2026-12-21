@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # The closure fixtures (decision 26 b′, stage 3): compile
 # fixtures/Closures.lean with the pinned `lean -c`, instrument the C it
-# emits (scripts/closures.py: fixtures/closures_shim.h after lean.h, and
-# every closure's code wrapped to log its calls), link it with the driver
-# fixtures/closures.c and the toolchain's runtime (its allocator wrapped
-# at link time to log allocations and frees the trace does not account
-# for), run the driver, and check every logged call of a closure's code
-# against the operation rules with `closurecheck`: on returns, on an
-# out-of-memory end (a simulated failure of the call's first allocation)
-# and on a terminal panic (`LEAN_ABORT_ON_PANIC`). Then check that
-# `closurecheck` rejects a panic that returns (the runtime formats the
-# message inside the call), and corrupted traces.
+# emits (scripts/closures.py: fixtures/closures_shim.h after lean.h,
+# every closure's code wrapped to log its calls, and a check that the
+# codes call nothing the trace does not account for), link it with the
+# driver fixtures/closures.c and the toolchain's runtime (its allocator
+# wrapped at link time to log allocations and frees inside a call), run
+# the driver, and check every logged call of a closure's code against
+# the operation rules with `closurecheck`: on returns, each fixture's
+# calls with their arguments and steps as expected, on an out-of-memory
+# end (a simulated failure of the call's first allocation) and on a
+# terminal panic (`lean_set_exit_on_panic`). Then check that
+# `closurecheck` rejects the panic under a policy without panics, a
+# panic that returns (the runtime formats the message inside the call),
+# and corrupted traces, each for its reason.
 #
 # Compiled as scripts/fixtures.sh compiles its fixtures: the host C
 # compiler ($CC, default cc), GNU C17, -DNDEBUG.
@@ -45,41 +48,87 @@ summary=$(grep "^closurecheck: [0-9]* calls" <<<"$out")
 echo "$summary"
 grep -q "^closurecheck: 11 calls (11 returns, 0 aborts), .*, 0 failures$" <<<"$summary" ||
   { echo "closures: expected 11 returning calls"; exit 1; }
-for k in retain drop alloc init publish; do
-  grep -q " [1-9][0-9]* $k" <<<"$summary" || { echo "closures: no $k step replayed"; exit 1; }
-done
+# Each fixture's calls and their steps, with what each retain, drop and
+# publication is of (@I the call's argument I, @new a block it
+# allocated), so that a fixture that stops exercising its case (a
+# branch, the capture passed, the closure returned) fails here.
+cat > "$work/steps.want" <<'EOF'
+steps: identity l_mkId___redArg___lam__0___boxed: retain@0x1 drop@0
+steps: alloc l_mkPair___redArg___lam__0: retain@0x1 alloc24 init init publish@new
+steps: scalar_capture l_mkScal___lam__0: alloc24 init init publish@new
+steps: heap_capture_exclusive l_mkConst___lam__0: alloc24 init init publish@new
+steps: heap_capture_shared l_mkConst___lam__0: alloc24 init init publish@new
+steps: under l_mkTwo___redArg___lam__0: alloc24 init init publish@new
+steps: over l_clSel: drop@1 alloc32 init init publish@new
+steps: over l_clKeep___boxed: retain@1x1 drop@1 drop@0
+steps: over_other l_clSel: drop@0 alloc32 init init publish@new
+steps: over_other l_clKeep___boxed: retain@1x1 drop@1 drop@0
+steps: panic_returns l_clPanic___boxed: drop@0
+EOF
+diff <(grep "^steps: " <<<"$out") "$work/steps.want" ||
+  { echo "closures: the fixtures' calls are not the expected ones"; exit 1; }
+# The calls' arguments: the heap capture is the first argument of its
+# code, and a scalar capture is the tagged scalar 7.
+python3 -I - "$work/run.txt" <<'PY' || exit 1
+import sys
+calls, fx = [], None
+for l in open(sys.argv[1]).read().split("\n"):
+    w = l.split(" ")
+    if w[0] == "fixture": fx = w[1]
+    elif w[0] == "call": calls.append({"fx": fx, "args": [], "keeps": []})
+    elif w[0] in ("arg", "keep"): calls[-1][w[0] + "s"].append(int(w[1], 16))
+s, a, b, c, e, msg = calls[0]["keeps"]  # in the driver's order
+want = {("identity", 0): [s], ("alloc", 0): [s], ("scalar_capture", 0): [2 * 7 + 1, s],
+        ("heap_capture_exclusive", 0): [c, s], ("heap_capture_shared", 0): [c, s],
+        ("under", 0): [a, b], ("over", 0): [c, a], ("over", 1): [c, b],
+        ("over_other", 0): [e, a], ("over_other", 1): [a, b], ("panic_returns", 0): [msg, 2 * 5 + 1]}
+seen = {}
+for cl in calls:
+    fx, args = cl["fx"], cl["args"]
+    k = (fx, seen.get(fx, 0)); seen[fx] = k[1] + 1
+    if want.get(k) != args:
+        sys.exit(f"closures: call {k} has the arguments {args}, not {want.get(k)}")
+if len(calls) != len(want): sys.exit(f"closures: {len(calls)} calls, not {len(want)}")
+PY
 
-# Out of memory at the call's first allocation.
-if "$work/closures" oom 1 > "$work/oom.txt" 2> "$work/oom.err"; then
-  echo "closures: the simulated out of memory did not end the process"; exit 1
-fi
+# Out of memory at the call's first allocation: the runtime's
+# lean_internal_panic_out_of_memory reports it and exits with 1.
+set +e
+env -u LEAN_ABORT_ON_PANIC "$work/closures" oom 1 > "$work/oom.txt" 2> "$work/oom.err"; st=$?
+set -e
+[ "$st" = 1 ] && grep -qx "INTERNAL PANIC: out of memory" "$work/oom.err" ||
+  { echo "closures: the simulated out of memory ended with status $st"; cat "$work/oom.err"; exit 1; }
 out=$("$check" "$work/oom.txt") || { echo "$out"; exit 1; }
 grep -q "^closurecheck: oom l_mkConst___lam__0 ends in out of memory at 24 bytes$" <<<"$out" ||
   { echo "closures: the out-of-memory end was not checked"; echo "$out"; exit 1; }
 grep -q "^closurecheck: 1 calls (0 returns, 1 aborts), .*, 0 failures$" <<<"$out" ||
   { echo "$out"; exit 1; }
 
-# A terminal panic, permitted only by a policy that allows panics.
-# (lean_panic_fn aborts: no core file, and the shell's report of the
-# signal discarded)
-if { (ulimit -c 0; LEAN_ABORT_ON_PANIC=1 "$work/closures" panic > "$work/panic.txt" 2> "$work/panic.err"); } 2>/dev/null; then
-  echo "closures: the panic did not end the process"; exit 1
-fi
-grep -q "boom" "$work/panic.err" || { echo "closures: the panic printed no message"; exit 1; }
+# A terminal panic (lean_set_exit_on_panic: lean_panic_fn prints the
+# message and exits with 1; no backtrace), permitted only by a policy
+# that allows panics.
+set +e
+env -u LEAN_ABORT_ON_PANIC LEAN_BACKTRACE=0 "$work/closures" panic > "$work/panic.txt" 2> "$work/panic.err"; st=$?
+set -e
+[ "$st" = 1 ] && grep -q "boom" "$work/panic.err" ||
+  { echo "closures: the panic ended with status $st"; cat "$work/panic.err"; exit 1; }
 out=$("$check" --panics "$work/panic.txt") || { echo "$out"; exit 1; }
 grep -q "^closurecheck: panic l_clPanic___boxed ends in a panic$" <<<"$out" ||
   { echo "closures: the panic end was not checked"; echo "$out"; exit 1; }
-if "$check" "$work/panic.txt" >/dev/null 2>&1; then
+if out=$("$check" "$work/panic.txt" 2>&1); then
   echo "closures self-test: a panic was accepted under a policy without panics"; exit 1
 fi
+grep -q "^closurecheck: panic [^ ]* record [0-9]*: a terminal panic under a policy without panics" <<<"$out" ||
+  { echo "closures self-test: a panic without the policy was rejected for another reason"; echo "$out"; exit 1; }
 
 # A panic that returns its default: lean_panic_fn_borrowed allocates
-# inside the call, which the replay does not account for.
-env -u LEAN_ABORT_ON_PANIC "$work/closures" panic-returns > "$work/pret.txt" 2>/dev/null
+# inside the call as it formats the message, which the replay does not
+# account for.
+env -u LEAN_ABORT_ON_PANIC LEAN_BACKTRACE=0 "$work/closures" panic-returns > "$work/pret.txt" 2>/dev/null
 if out=$("$check" --panics "$work/pret.txt" 2>&1); then
   echo "closures: a panic that returns was accepted"; exit 1
 fi
-grep -q "panic_returns_default l_clPanic___boxed record [0-9]*: the runtime's alloc" <<<"$out" ||
+grep -q "panic_returns_default l_clPanic___boxed record [0-9]*: the runtime's allocation or free in a panic that returns" <<<"$out" ||
   { echo "closures: a panic that returns was rejected for another reason"; echo "$out"; exit 1; }
 
 # Corrupted traces: each must be rejected.
@@ -96,8 +145,10 @@ if name == "inc-count":       # a retain by 2 logged as by 1
     i = first(r"op inc \w+ 1$"); L[i] = L[i][:-1] + "2"
 elif name == "drop-op":       # a logged drop removed
     del L[first(r"op dec \w+$")]
-elif name == "dup-op":        # a drop logged twice
-    i = first(r"op dec \w+$"); L.insert(i, L[i])
+elif name == "dup-op":        # a drop logged twice, with its snapshot
+    i = first(r"op dec \w+$"); j = i + 2
+    while L[j].startswith("mem "): j += 1
+    L[j:j] = L[i:j]
 elif name == "freeing":       # a drop that frees
     i = first(r"op dec \w+$"); L[i] += " free"
 elif name == "ret-wrong":     # the allocating call returns its argument
@@ -118,6 +169,26 @@ elif name == "no-end":        # a call that does not end
     i = max(j for j in range(len(L)) if L[j].startswith("ret ")); del L[i]
 elif name == "hidden-free":   # the runtime frees inside a call
     i = first(r"op inc "); L.insert(i, "op hidden free 1000")
+elif name == "no-snaps":      # a call without its snapshots
+    s, e = fixture("identity"), fixture("alloc")
+    L[s:e] = [l for l in L[s:e] if not (l == "snap" or l.startswith("mem "))]
+elif name == "trailing":      # a record after the return
+    i = first(r"ret "); L.insert(i + 1, "op hidden free 1000")
+elif name == "unread":        # a tracked byte not read
+    i = first(r"mem ", fixture("identity")); m = L[i].split(); L[i] = f"mem {m[1]} --{m[2][2:]}"
+elif name == "keep-write":    # a write to an object the driver holds, not an argument
+    s = fixture("identity"); args = set()
+    for l in L[s:first(r"snap", s)]:
+        if l.startswith("arg "): args.add(l.split()[1])
+    k = next(l.split()[1] for l in L[s:first(r"snap", s)] if l.startswith("keep ") and l.split()[1] not in args)
+    i = first(rf"mem {k} ", first(r"op dec ", s))
+    m = L[i].split(); L[i] = f"mem {m[1]} {m[2][:-4]}{(int(m[2][-4:-2], 16) ^ 1):02x}{m[2][-2:]}"
+elif name == "count-low":     # an entry count below the references it must cover
+    s = fixture("identity"); a = L[first(r"arg ", s)].split()[1]
+    i = first(rf"obj {a} ", s); m = L[i].split(); L[i] = " ".join(m[:4] + ["01000000" + m[4][8:]])
+elif name == "store-entry":   # a store into an argument
+    s = fixture("alloc"); a = L[first(r"arg ", s)].split()[1]
+    L.insert(first(r"op alloc ", s), f"op store {a}")
 else:
     sys.exit(f"mutate: no mutation {name}")
 open(dst, "w").write("\n".join(L))
@@ -135,18 +206,24 @@ while IFS='|' read -r m want; do
     { echo "closures self-test: the mutation $m was rejected for another reason"; echo "$out"; exit 1; }
   nmut=$((nmut + 1))
 done <<'MUTATIONS'
-inc-count|identity [^ ]* record 3: byte [0-9]+ is 4, the replayed state's \(some 5\)
-drop-op|identity [^ ]* record 5: byte [0-9]+ is 3, the replayed state's \(some 4\)
-dup-op|identity [^ ]* record 7: byte [0-9]+ is 3, the replayed state's \(some 2\)
-freeing|identity [^ ]* record 5: a drop that frees [0-9]+ is not replayed
-ret-wrong|alloc [^ ]* record 8: the return of [0-9]+ does not hold exactly its reference
-rc-byte|identity [^ ]* record 3: byte [0-9]+ is 5, the replayed state's \(some 4\)
-entry-write|identity [^ ]* record 1: byte [0-9]+ is 110, the replayed state's \(some 111\)
-alloc-hidden|alloc [^ ]* record 5: the snapshot has an untracked region
-mem-omitted|alloc [^ ]* record 6: the snapshot omits the region
-arg-missing|heap_capture_exclusive [^ ]* record 5: publish at [0-9]+: the rules reject
+inc-count|identity [^ ]* record [0-9]+: byte [0-9]+ is 4, the replayed state's \(some 5\)
+drop-op|identity [^ ]* record [0-9]+: byte [0-9]+ is 3, the replayed state's \(some 4\)
+dup-op|identity [^ ]* record [0-9]+: byte [0-9]+ is 3, the replayed state's \(some 2\)
+freeing|identity [^ ]* record [0-9]+: a drop that frees [0-9]+ is not replayed
+ret-wrong|alloc [^ ]* record [0-9]+: the return of [0-9]+ does not hold exactly its reference
+rc-byte|identity [^ ]* record [0-9]+: byte [0-9]+ is 5, the replayed state's \(some 4\)
+entry-write|identity [^ ]* record [0-9]+: byte [0-9]+ is 110, the replayed state's \(some 111\)
+alloc-hidden|alloc [^ ]* record [0-9]+: the snapshot has an untracked region
+mem-omitted|alloc [^ ]* record [0-9]+: the snapshot omits the region
+arg-missing|heap_capture_exclusive [^ ]* record [0-9]+: publish at [0-9]+: the rules reject
 no-end|panic_returns [^ ]*: the call did not end
-hidden-free|identity [^ ]* record 2: the runtime's free 1000 inside the call
+hidden-free|identity [^ ]* record [0-9]+: the runtime's free 1000 inside the call
+no-snaps|identity [^ ]* record [0-9]+: an operation without a snapshot before and after it
+trailing|identity [^ ]* record [0-9]+: a return without a snapshot before it, or not the call's last record
+unread|identity [^ ]* record [0-9]+: byte [0-9]+ of a tracked region not read
+keep-write|identity [^ ]* record [0-9]+: byte [0-9]+ is [0-9]+, the replayed state's
+count-low|identity [^ ]*: the count 1 at [0-9]+ is below the 2 references the entry assumes
+store-entry|alloc [^ ]* record [0-9]+: a store into [0-9]+, which is not an unpublished block
 MUTATIONS
 sed 's/^end oom 18$/end oom 0/' "$work/oom.txt" > "$work/mut.txt"
 cmp -s "$work/oom.txt" "$work/mut.txt" && { echo "closures self-test: the oom mutation changed nothing"; exit 1; }

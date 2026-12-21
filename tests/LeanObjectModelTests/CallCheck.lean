@@ -24,9 +24,11 @@ the projection: the observed run, at the tracked addresses, is that
 legal run.
 
 The steps are a subset of the rules: `retain`, a `drop` that does not
-free, `alloc`, `init` and `publish`. A run whose observation needs
-another (a freeing drop, an in-place `write`, a `free`) is rejected,
-not accepted under a weaker check.
+free, `alloc`, `init` and `publish`. `closurecheck` rejects a trace
+that shows another (a freeing drop, a store into a published object, a
+free) rather than accepting it under a weaker check; what the trace
+does not show (a write outside the tracked bytes, or one undone between
+two snapshots other than through a traced store) it cannot reject.
 -/
 
 namespace CallCheck

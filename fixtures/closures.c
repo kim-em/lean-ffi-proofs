@@ -14,29 +14,37 @@ Output, one record per line, numbers in hex:
   fixture NAME          the start of a fixture (the driver's)
   call FN               a call of the code FN, from the runtime
   arg W                 its argument words, in order
-  obj A SIZE SSZ BYTES  each object they reach at the call, as
-                        fixtures/dump.c prints one (SSZ the scalar-area
-                        size of a constructor, from its m_cs_sz)
+  keep A                an object the driver holds a reference to, which
+                        it keeps across the fixtures (each is tracked)
+  obj A SIZE SSZ BYTES  each object the arguments and the kept objects
+                        reach at the call, as fixtures/dump.c prints one
+                        (SSZ the scalar-area size of a constructor, 0:
+                        one with a scalar area is not supported)
   snap                  the tracked bytes now: then a `mem A BYTES` for
                         each object above (its bytes as on its `obj`
                         line) and each block allocated since (all its
                         bytes)
   op inc A N            lean_inc_ref_n(A, N) (lean_inc, lean_inc_ref and
-                        lean_inc_n of a pointer included); a snap follows
-  op dec A              lean_dec_ref(A) (and lean_dec), not freeing; a
-                        snap follows
-  op dec A free         lean_dec_ref(A) of a count of 1
+                        lean_inc_n of a pointer included)
+  op dec A              lean_dec_ref(A) (and lean_dec), not freeing
+  op dec A free         lean_dec_ref(A) of a count of 1 (the trace stops)
   op alloc P N SSZ      lean_alloc_ctor (SSZ its scalar size) or
                         lean_alloc_closure (SSZ 0) of a block of N bytes at
-                        P; a snap follows
-  op hidden alloc N | op hidden free P   an allocation or free inside the
-                        call by anything else (the runtime's)
+                        P, the one allocation the allocator made for it
+  op store A            lean_ctor_set or lean_closure_set into A
+  op hidden alloc P N | op hidden free P   an allocation or free inside
+                        the call that no operation above accounts for
+                        (the trace stops after a free)
   panic                 lean_panic_fn or lean_panic_fn_borrowed was called
+  op panic alloc P N | op panic free P   an allocation or free by the
+                        runtime while it reports the panic
+  op panic returned     the panic returned its default
   end oom N             the simulated failure of an allocation of N bytes
                         (`oom K`: the K-th allocation of the traced calls),
                         before lean_internal_panic_out_of_memory
-  ret R                 the call returned R, after a snap
-Every operation inside a call is preceded by a snap.
+  ret R                 the call returned R
+An `op inc`, `op dec` or `op alloc` has a snap right before and right
+after it; `panic`, `end` and `ret` one right before.
 
 Usage: closures run | closures oom K | closures panic | closures panic-returns.
 */
@@ -65,7 +73,19 @@ lean_object *lom_call_over(lean_object *, lean_object *, lean_object *);
 
 int lom_depth = 0;
 int lom_inner = 0;
+/* the call's trace has stopped (a free of something it may track) */
+static int stopped = 0;
+/* inside lean_panic_fn */
+static int panicking = 0;
 static long oom_at = 0, allocs = 0;
+/* the allocations made inside a traced allocation helper */
+static int inner_n = 0;
+static size_t inner_p = 0, inner_sz = 0;
+
+/* The objects the driver keeps a reference to. */
+#define MAXK 64
+static lean_object *keep[MAXK];
+static int nkeep = 0;
 
 /* The tracked regions of the current call: its entry objects (obj 1)
    and the blocks allocated since (obj 0). */
@@ -77,6 +97,8 @@ static void add_region(size_t a, size_t n, int obj) {
     if (nreg == MAXR) { fprintf(stderr, "closures: too many regions\n"); exit(2); }
     reg_a[nreg] = a; reg_n[nreg] = n; reg_obj[nreg] = obj; nreg++;
 }
+
+static int tracing(void) { return lom_depth > 0 && !stopped; }
 
 /* An object's bytes as fixtures/dump.c prints them. */
 static void print_obj_bytes(lean_object *o, size_t n) {
@@ -95,23 +117,25 @@ static void print_region(int i) {
 }
 
 void lom_snap(void) {
-    if (!lom_depth) return;
+    if (!tracing()) return;
     printf("snap\n");
     for (int i = 0; i < nreg; i++) print_region(i);
 }
+
+/* Stop the call's trace: what it tracks may be gone. */
+static void stop(void) { stopped = 1; fflush(stdout); }
 
 static void entry_obj(lean_object *o) {
     if (lean_is_scalar(o)) return;
     for (int i = 0; i < nreg; i++) if (reg_a[i] == (size_t)o) return;
     size_t sz = lean_object_byte_size(o), dsz = lean_object_data_byte_size(o);
     if (dsz > sz) dsz = sz;
-    unsigned ss = 0;
-    if (lean_is_ctor(o)) {
-        unsigned fixed = sizeof(lean_ctor_object) + sizeof(void *) * lean_ctor_num_objs(o);
-        ss = o->m_cs_sz > fixed ? o->m_cs_sz - fixed : 0;
+    if (lean_is_ctor(o) && o->m_cs_sz != sizeof(lean_ctor_object) + sizeof(void *) * lean_ctor_num_objs(o)) {
+        /* its scalar-area size is not determined by its bytes */
+        fprintf(stderr, "closures: a constructor with a scalar area is not supported\n"); exit(2);
     }
     add_region((size_t)o, dsz, 1);
-    printf("obj %zx %zx %x ", (size_t)o, sz, ss);
+    printf("obj %zx %zx 0 ", (size_t)o, sz);
     print_obj_bytes(o, dsz);
     printf("\n");
     if (lean_is_ctor(o)) {
@@ -127,69 +151,103 @@ static void entry_obj(lean_object *o) {
 
 void lom_enter(const char *fn, int n, lean_object **args) {
     if (lom_depth++ > 0) return;
-    nreg = 0;
+    nreg = 0; stopped = 0;
     printf("call %s\n", fn);
     for (int i = 0; i < n; i++) printf("arg %zx\n", (size_t)args[i]);
+    for (int i = 0; i < nkeep; i++) printf("keep %zx\n", (size_t)keep[i]);
     for (int i = 0; i < n; i++) entry_obj(args[i]);
+    for (int i = 0; i < nkeep; i++) entry_obj(keep[i]);
 }
 
 void lom_exit(lean_object *r) {
     if (--lom_depth > 0) return;
-    printf("snap\n");
-    for (int i = 0; i < nreg; i++) print_region(i);
-    printf("ret %zx\n", (size_t)r);
-    nreg = 0;
+    if (!stopped) {
+        printf("snap\n");
+        for (int i = 0; i < nreg; i++) print_region(i);
+        printf("ret %zx\n", (size_t)r);
+    }
+    nreg = 0; stopped = 0;
     fflush(stdout);
 }
 
 void lom_op_inc(lean_object *o, size_t n) {
-    if (!lom_depth) return;
+    if (!tracing()) return;
     printf("op inc %zx %zx\n", (size_t)o, n); lom_snap();
 }
 
 void lom_op_dec(lean_object *o, int frees) {
-    if (!lom_depth) return;
-    if (frees) { printf("op dec %zx free\n", (size_t)o); fflush(stdout); return; }
+    if (!tracing()) return;
+    if (frees) { printf("op dec %zx free\n", (size_t)o); stop(); return; }
     printf("op dec %zx\n", (size_t)o); lom_snap();
 }
 
 void lom_alloc_check(size_t n) {
-    if (!lom_depth) return;
+    if (!tracing()) return;
     if (++allocs == oom_at) {
         printf("end oom %zx\n", n); fflush(stdout);
         lean_internal_panic_out_of_memory();
     }
+    inner_n = 0;
 }
 
 void lom_op_alloc(lean_object *o, size_t n, unsigned ssz) {
-    if (!lom_depth) return;
+    if (!tracing()) return;
+    /* the allocator made exactly this block for the helper */
+    if (inner_n != 1 || inner_p != (size_t)o || inner_sz != n) {
+        printf("op hidden alloc %zx %zx\n", (size_t)o, n); stop(); return;
+    }
     add_region((size_t)o, n, 0);
     printf("op alloc %zx %zx %x\n", (size_t)o, n, ssz); lom_snap();
 }
 
-void lom_op_panic(void) {
-    if (!lom_depth) return;
-    printf("panic\n"); fflush(stdout);
+void lom_op_store(lean_object *o) {
+    if (!tracing()) return;
+    printf("op store %zx\n", (size_t)o);
 }
 
-/* The allocator, as the link sees it (-Wl,--wrap): an allocation or
-   free inside a traced call other than the wrappers' own. */
+void lom_op_panic(void) {
+    if (!tracing()) return;
+    printf("panic\n"); fflush(stdout);
+    panicking = 1;
+}
+
+void lom_op_panic_returned(void) {
+    panicking = 0;
+    if (!tracing()) return;
+    printf("op panic returned\n"); stop();
+}
+
+/* The allocator, as the link sees it (-Wl,--wrap): an allocation inside
+   a traced allocation helper is recorded for `lom_op_alloc` to match,
+   any other allocation or free inside a traced call is logged. */
 void *__real_lean_alloc_small_object_core(unsigned sz);
 void *__real_mi_malloc(size_t n);
 void __real_mi_free(void *p);
 void __real_mi_free_size(void *p, size_t n);
-static void hidden_alloc(size_t n) { if (lom_depth && !lom_inner) printf("op hidden alloc %zx\n", n); }
-static void hidden_free(void *p) { if (lom_depth) printf("op hidden free %zx\n", (size_t)p); }
-void *__wrap_lean_alloc_small_object_core(unsigned sz) { hidden_alloc(sz); return __real_lean_alloc_small_object_core(sz); }
-void *__wrap_mi_malloc(size_t n) { hidden_alloc(n); return __real_mi_malloc(n); }
-void __wrap_mi_free(void *p) { hidden_free(p); __real_mi_free(p); }
-void __wrap_mi_free_size(void *p, size_t n) { hidden_free(p); __real_mi_free_size(p, n); }
+static void note_alloc(void *p, size_t n) {
+    if (!tracing()) return;
+    if (lom_inner) { inner_n++; inner_p = (size_t)p; inner_sz = n; return; }
+    printf("op %s alloc %zx %zx\n", panicking ? "panic" : "hidden", (size_t)p, n);
+}
+static void note_free(void *p) {
+    if (!tracing()) return;
+    printf("op %s free %zx\n", panicking ? "panic" : "hidden", (size_t)p);
+    if (!panicking) stop();
+}
+void *__wrap_lean_alloc_small_object_core(unsigned sz) {
+    void *p = __real_lean_alloc_small_object_core(sz); note_alloc(p, sz); return p;
+}
+void *__wrap_mi_malloc(size_t n) { void *p = __real_mi_malloc(n); note_alloc(p, n); return p; }
+void __wrap_mi_free(void *p) { note_free(p); __real_mi_free(p); }
+void __wrap_mi_free_size(void *p, size_t n) { note_free(p); __real_mi_free_size(p, n); }
 
 /* A string the driver keeps one reference to, so that no traced drop
-   frees it. */
+   frees it; each call tracks it. */
 static lean_object *str(const char *s) {
     lean_object *o = lean_mk_string(s);
     lean_inc(o);
+    if (nkeep == MAXK) { fprintf(stderr, "closures: too many kept objects\n"); exit(2); }
+    keep[nkeep++] = o;
     return o;
 }
 static lean_object *own(lean_object *o) { lean_inc(o); return o; }
@@ -254,6 +312,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "panic")) {
+        /* a terminal panic: lean_panic_fn exits through lean_io_exit */
+        lean_set_exit_on_panic(true);
         fixture("panic");
         lom_call_k(lom_mk_panic(str("boom")), lean_box(0));
         fprintf(stderr, "closures: the panic did not end the process\n");

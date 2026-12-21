@@ -9,12 +9,16 @@ fixtures/Closures.lean, right after `lean.h`, so that the emitted code's
 calls of the count and allocation functions go through the wrappers
 below, which log each as an operation of the traced call (`lom_depth`
 above 0) with a snapshot of the tracked bytes before and after
-(fixtures/closures.c). Everything else the code may use to change a
-count, allocate or free is renamed to an undeclared function, so that
-the compilation fails (-Werror=implicit-function-declaration) rather
-than the trace missing an operation; the runtime's own allocations and
-frees during a traced call are logged by closures.c's link-time
-wrappers, which `closurecheck` rejects.
+(fixtures/closures.c), and every store into an object's slots
+(`lean_ctor_set`, `lean_closure_set`), which must be into a block the
+call allocated and has not published. scripts/closures.py checks that
+the code calls no other `lean_` function than these and a list of ones
+without heap effects; some that would be a mistake are also renamed
+here to undeclared functions, so that the compilation fails
+(-Werror=implicit-function-declaration). The runtime's own allocations
+and frees during a traced call are logged by closures.c's link-time
+wrappers, and an allocation by a traced helper must be exactly the one
+it reports.
 */
 #ifndef LOM_CLOSURES_SHIM_H
 #define LOM_CLOSURES_SHIM_H
@@ -28,6 +32,8 @@ void lom_op_dec(lean_object *o, int frees);
 void lom_alloc_check(size_t n);
 void lom_op_alloc(lean_object *o, size_t n, unsigned ssz);
 void lom_op_panic(void);
+void lom_op_panic_returned(void);
+void lom_op_store(lean_object *o);
 
 static inline void lom_inc_ref_n(lean_object *o, size_t n) {
     lom_snap(); lean_inc_ref_n(o, n); lom_op_inc(o, n);
@@ -65,11 +71,13 @@ static inline lean_object *lom_alloc_closure(void *fun, unsigned arity, unsigned
     return o;
 }
 static inline lean_object *lom_panic_fn(lean_object *d, lean_object *msg) {
-    lom_snap(); lom_op_panic(); return lean_panic_fn(d, msg);
+    lom_snap(); lom_op_panic(); lean_object *r = lean_panic_fn(d, msg); lom_op_panic_returned(); return r;
 }
 static inline lean_object *lom_panic_fn_borrowed(lean_object *d, lean_object *msg) {
-    lom_snap(); lom_op_panic(); return lean_panic_fn_borrowed(d, msg);
+    lom_snap(); lom_op_panic(); lean_object *r = lean_panic_fn_borrowed(d, msg); lom_op_panic_returned(); return r;
 }
+static inline void lom_ctor_set(lean_object *o, unsigned i, lean_object *v) { lom_op_store(o); lean_ctor_set(o, i, v); }
+static inline void lom_closure_set(lean_object *o, unsigned i, lean_object *v) { lom_op_store(o); lean_closure_set(o, i, v); }
 
 #define lean_inc_ref_n lom_inc_ref_n
 #define lean_inc_ref lom_inc_ref
@@ -81,9 +89,12 @@ static inline lean_object *lom_panic_fn_borrowed(lean_object *d, lean_object *ms
 #define lean_alloc_closure lom_alloc_closure
 #define lean_panic_fn lom_panic_fn
 #define lean_panic_fn_borrowed lom_panic_fn_borrowed
+#define lean_ctor_set lom_ctor_set
+#define lean_closure_set lom_closure_set
 
 /* Not traced: their use in the fixtures' C is a compilation error. */
 #define lean_dec_ref_cold lom_untraced_dec_ref_cold
+#define lean_del_object lom_untraced_del_object
 #define lean_dec_ref_known lom_untraced_dec_ref_known
 #define lean_ctor_release lom_untraced_ctor_release
 #define lean_free_object lom_untraced_free_object

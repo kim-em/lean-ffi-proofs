@@ -402,14 +402,17 @@ and its exit are on main.
       calls, first-use initialization of a global (`lean_obj_once`), and
       closures capturing heap objects (#38). The closure fixtures (stage
       3, `scripts/closures.sh`) trace the calls of compiled closures'
-      code at the count and allocation helpers, with snapshots of the
-      tracked bytes, and replay them on a concrete state whose accepted
+      code at the count, allocation and store helpers (the codes calling
+      nothing else with heap effects, checked on the emitted C), with
+      snapshots of the tracked bytes, and replay them on a concrete
+      state whose accepted
       steps are proved `CallStep`s and whose accepted returns and ends
       are proved to satisfy `CallPost`
       (`tests/LeanObjectModelTests/CallCheck.lean`): an identity, an
       allocating code, scalar and heap captures (exclusive and shared
       closures), under- and over-application, out of memory and a
-      terminal panic, 13 calls, with mutation self-tests. The replay
+      terminal panic, 13 calls, with each fixture's arguments and steps
+      pinned and 19 corrupted traces rejected. The replay
       covers retain, non-freeing drops, allocation, initialization and
       publication only;
     - `lean_thunk_get` on a forced thunk (the path that does not reach
