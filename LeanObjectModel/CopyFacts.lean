@@ -703,7 +703,8 @@ theorem AllocBacked.transfer {V V' : AllocView} {c : Nat} {o o' : Obj} (h : Allo
 
 /-- The result of `lean_copy_expand_array_nonlinear` in its domain is in
 the domain of a drop (and so, with the size bound, of another copy),
-for any references that own it, at a packable address, when everything
+for any references that own it, at any address (the root of a drop
+need not be packable), when everything
 the argument reaches with a tracked count has a drop's storage
 conditions (`DropPre` asks them only of what the argument's own drop
 can free): everything the result reaches was reached by the argument,
@@ -714,7 +715,7 @@ theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd r
     (hdp : ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
       (rcKind o.1.rc).logical.isSome →
         AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs)
-    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpk : Packable r)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
     (hown : OwnsRef V' ext' own' r) : DropPre ext' own' r V' := by
   obtain ⟨hdr, cap, elems, ha, -, hB, hr, -, hrn, hbl, hkeep, hsh⟩ :=
     CopyExpandArray.facts_of_pre hV hpre h
@@ -739,7 +740,7 @@ theorem CopyExpandArray.dropPre_result {E : RuntimeEnv} {V V' : AllocView} {rd r
   have htr := hc.tracked ho
   rcases hback c hc.reachable with rfl | ⟨hcR, hcl'⟩
   · rw [hr] at ho; cases ho
-    exact ⟨hbl, fun _ => hpk, fun _ _ e => by simp [copyArrayObj] at e⟩
+    exact ⟨hbl, fun h => absurd rfl h, fun _ _ e => by simp [copyArrayObj] at e⟩
   · have hcr : c ≠ r := fun e => by rw [e] at hcl'; simp [LeanHeap.Live, hrn] at hcl'
     obtain ⟨hd, b⟩ := o
     rcases hsh c hcr with hs | ⟨-, hn, -⟩

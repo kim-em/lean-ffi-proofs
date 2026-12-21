@@ -933,7 +933,10 @@ reach (`pad`, at `0x7f8`, outside the drop's graph) is rejected:
 bytes, which `IncEach` keeps. The element's count is
 `LEAN_RC_STICKY_DROP`, in the band where increments still write but
 drops do not, so the drop's check on it (`CountWordAt`) admits the
-overlap (below) and the rejection is the increment's (`IncCountApart`). -/
+overlap (below), and the proof goes through the increment's
+(`IncCountApart`). The state fails other conjuncts too (the source has
+no block, and the empty ledger does not balance the counts): this pins
+that conjunct's presence and form, not that it is the only reason. -/
 example (rd : ByteReader) : ¬ CopyArrayPreGlobal (heldOf hl₄) (heldOf hl₄) [] [] 0x500 false
     ⟨.ofList [(0x500, arr (-1) 0x800), (0x800, leaf Layout.rcStickyDrop), (0x7f8, pad)], [], []⟩ rd := by
   rintro ⟨-, -, -, hdr, cap, elems, ha, -, -, -, -, hsh⟩

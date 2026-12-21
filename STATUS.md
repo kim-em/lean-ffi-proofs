@@ -649,8 +649,8 @@ and its exit are on main.
     (`CountWordAt`) and, where the increment changes it, written
     (`IncCountApart`), and the drop's worklist domain evaluated on
     the heap after the copy's increments (`DropPreGlobalAt`): an element
-    the increments keep alive is only decremented, so only its count is
-    checked, and the source's own count word, which its final drop
+    the increments keep alive is not freed by the drop, its count
+    touched and checked only if the source is itself freed, and the source's own count word, which its final drop
     writes unless the count is persistent or sticky, is then apart from
     every other object. `ensure_exclusive`'s domain
     at `m_rc == 1` asks only the count's bytes, at an object address,

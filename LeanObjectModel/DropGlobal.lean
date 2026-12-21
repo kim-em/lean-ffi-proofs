@@ -277,8 +277,8 @@ returned to it, not its callers' and not borrowed ones), are among
 whose count the drop can exhaust but a `stale` edge from an object
 whose count it cannot (`DropLedgerOK`); every count the drop touches
 can be read, and written where it changes (`DropCountWords`); and what it can free is
-encoded, allocator-backed, packable, of a supported kind and in valid,
-sole blocks (`DropFrees`). This is the deletion worklist's domain
+encoded, allocator-backed, packable unless it is the root, of a
+supported kind and in valid, sole blocks (`DropFrees`). This is the deletion worklist's domain
 (object.cpp:317-353): the checks on a freed object are made where the
 worklist can enqueue or free one, those on a count wherever it reads
 or moves one; an object the drop only decrements has only its count

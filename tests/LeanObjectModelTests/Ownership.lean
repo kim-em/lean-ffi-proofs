@@ -256,7 +256,7 @@ example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext 
     (hdp : ∀ c, Reachable V.heap (· = a) c → ∀ o, V.heap c = some o →
       (rcKind o.1.rc).logical.isSome →
         AllocBacked V c o ∧ Packable c ∧ ∀ size fs, o.2 ≠ .sealed .task size fs)
-    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd'))) (hpk : Packable r)
+    (h : CopyExpandArray E a expand V rd (.ok (r, V', rd')))
     (hsize : ∀ hdr cap elems, V'.heap r = some (hdr, .array cap elems) →
       Layout.arrayDataOff + 8 * expandCap cap expand₂ < 2 ^ 64)
     (h₂ : CopyExpandArray E r expand₂ V' rd' (.ok (r₂, V'', rd''))) (hx : IsArray V.heap a xs) :
@@ -268,7 +268,7 @@ example {E : RuntimeEnv} {V V' V'' : AllocView} {rd rd' rd'' : ByteReader} {ext 
     · subst hx; have := hle x; simp only [single_self]; omega
     · simp [single_ne hx]
   have hpre₂ : CopyExpandArrayPre _ (single r) r expand₂ V' :=
-    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre hdp h hpk
+    ⟨⟨_, _, _, hr, hsize _ _ _ hr⟩, CopyExpandArray.dropPre_result hV hpre hdp h
       ⟨hS', fun q => by
         by_cases hq : q = r
         · subst hq; simp [hrn]
