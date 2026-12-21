@@ -1314,6 +1314,54 @@ and its exit are on main.
     and on the owned get of the forced thunk, which keeps the whole
     frame, the thunk and its value included, while the value's count
     moves.
+  - Calls that write, among other threads, over the owned footprint
+    (`OwnedFootprint.lean`): the owned footprint of a word
+    (`OwnedFootprint H L w`, `OwnedReach` from `w` on the ledger `L`,
+    the physical `Footprint` without the `stale` edges), inside the
+    physical one and all of it when each source–target pair of it keeps
+    an owning slot (`FootClean`); the protected objects are the owned footprints of the
+    references outside (`GlobalProtected.ownedFootprint`), and under the
+    discipline a visible object's footprint is clean
+    (`Discipline.footClean`), so `RelyPublish.lean`'s `GRun` lemmas need
+    no owned form. What `Rely` needs, restated: of the other threads'
+    steps `Rely` on the protected set, of the call's own steps only its
+    shapes, from any state agreeing with the entry on them
+    (`Interleaved.sameShape`), so a word whose physical footprint is
+    protected keeps its representation and value
+    (`Interleaved.boxed_on`, `Interleaved.valueAt_on`); with the owned
+    footprint protected, the other threads' RC steps need only protect
+    it (`EnvRC.mono`) and the word read a clean footprint
+    (`Interleaved.valueAt_owned`, `Interleaved.valueAt_owned_field`).
+    The frames of a call's run, an application and a forcing give the
+    own-step premise (`GlobalFrame.sameShape_ownedFootprint`,
+    `HeapFrame.sameShape_ownedFootprintOff`). Over run states, which
+    carry the ledger, a run of framed segments (`FrameSeg`, each over the
+    ledger of the state it starts from) among other threads' steps keeps
+    the entry owned footprint's shapes (`GRun.sameShape_owned`) and reads
+    a value whose footprint is inside it (`GRun.valueAt_on`,
+    `GRun.valueAt_owned`), the call's skips adding no `stale` entry
+    (`stale_le_of_skips`) and another thread's modelled step none from a
+    surviving object off the deletion list, from a state in deletion
+    shape (`EnvStep.stale_eq`). `FrameSeg` is the frame alone: the
+    frames' theorems give the frame of a call's run, an application or
+    a forcing from their premises, but tying a run state's holdings to
+    `ext` and its final ledger to the operation's is left to the caller. Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
+    on a `stale` edge's target, in the physical footprint and not the
+    owned one, freed by an application whose frame keeps the owned
+    footprint's shapes and not the physical one's (no `Rely` step on
+    the physical footprint); on another thread's RC step and a forcing
+    that frees a closure, the string the caller keeps read at the end,
+    at the heap level and over run states; and on a call's increment of
+    the single-threaded constructor it holds (no `Rely` step) among
+    another thread's committed drop of the shared box that constructor
+    owns, the box read as `7`; on a run-state run from a state of the
+    invariant whose ledger changes, by a synthetic acquisition (not a
+    modelled `EnvStep`), before the application, framed at the new state
+    and returning to a state of the invariant; and on a parent with a
+    `stale` slot, whose target is outside the protected owned footprint,
+    asked no protection and freed by the call, while its clean field is
+    read (heap level; over run states of the invariant, through
+    `GRun.valueAt_on`, the same read without the free).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1350,13 +1398,23 @@ and its exit are on main.
       visited) is not represented, and `OtherStep`'s rule on visible
       unshared objects, the call's thread's, holds only between whole
       markings (follow-up 4);
-    - for the global invariant: using the global forms of a call's run,
-      application and forcing (`CallGlobal.lean`, `ApplyGlobal.lean`)
-      with `Rely` beyond `RelyRC.lean`'s read-only calls needs a
-      `Footprint` restricted to owning edges (today's follows physical
-      slots, stale edges included). That the runtime and the other
-      threads preserve the ledger premise (`CallReads`) through a call
-      stays a trusted premise;
+    - for the global invariant, combining the global forms of a call's
+      run, application and forcing with other threads' steps
+      (`OwnedFootprint.lean`): the other threads' side of a run of
+      framed segments (the shapes of the entry owned footprint kept, no
+      `stale` entry about its edges added) is a premise (`henv`), not
+      derived from a modelled step relation (`EnvStep.stale_eq` needs
+      the deletion shape and the source off the deletion list, which
+      `henv`'s hypotheses do not give), since the discipline
+      (`Discipline`) is proved only for runs of `OwnStep`s, not of
+      `FrameSeg`s; so is the reader's publication at the end (no
+      `GRun.laid` for such runs); an application or a forcing is one
+      sequential segment, with no interference inside it; and at the heap
+      level (`Interleaved`), where `EnvRC` picks each step's RC state
+      afresh, a later segment's ledger is related to the entry one only
+      by a premise (`hs`). That the runtime and the other threads
+      preserve the ledger premise (`CallReads`) through a call stays a
+      trusted premise;
     - the link from the accounting to the runtime's steps beyond the
       RC primitives and the steps `RelySteps.lean` assumes (other
       threads' non-RC writes to objects they hold exclusively, and
