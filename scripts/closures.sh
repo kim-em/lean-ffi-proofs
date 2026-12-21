@@ -12,9 +12,10 @@
 #      Lean code of the same object, a traced wrapper, or a lean.h helper
 #      that only reads. Accepted by the symbol check of the linked object
 #      (below); kills an inserted runtime extern, a writing and a freeing
-#      lean.h helper, a lean_apply_1 and a call through a cast pointer,
-#      in a code and in a function a code calls. Trusted: the C compiler
-#      and binutils, and the pinned EmitC calling only by name.
+#      lean.h helper, a lean_apply_1 and a named function called through
+#      a cast, in a code and in a function a code calls. Trusted: the C
+#      compiler and binutils, and the pinned EmitC calling only by name
+#      (a call through a pointer read from data names no symbol).
 #   C2 replay: an accepted call's reconstructed states are a legal run
 #      whose end satisfies `CallPost`. Proved (CallCheck.lean:
 #      `CS.step_sound`, `CS.run_sound`, `callPost_ok_of_check`,
@@ -32,14 +33,17 @@
 #      store-missing and the panic that returns. Trusted: the shim's
 #      wrappers and the driver's tracer, the link-time wrappers of
 #      mi_malloc, mi_free and mi_free_size (the runtime's own allocations
-#      and frees), and the sampling: bytes are compared at the helpers
-#      only.
+#      and frees, as the link sees them: not those inside mimalloc's own
+#      translation unit), and the sampling: bytes are compared at the
+#      helpers only, and an entry object's only up to its data size (not
+#      a string's unused capacity).
 #   C4 out of memory: where the allocator returns null to the runtime,
 #      its own check ends the process (`INTERNAL PANIC: out of memory`,
 #      status 1) after a legal prefix, at the observed request, which is
 #      the helper's; on both allocation paths, one after an earlier
 #      allocation succeeded. Accepted by the OOM loop below; kills
-#      oom-zero, oom-size and oom-released (a runtime without the null
+#      oom-zero, oom-size and oom-released (a release not right after a
+#      return; a runtime without the null
 #      check would fault on the null block, not exit 1 with the
 #      diagnostic; not run as a mutant). Trusted: mimalloc's arena API (an exhausted heap
 #      confined to its own arena returns null) and alloc_tls.h's
@@ -71,7 +75,8 @@ want="l_clKeep___boxed l_clNest l_clPanic___boxed l_clSel l_mkConst___lam__0 l_m
 [ "$(echo $names)" = "$want" ] || { echo "closures: the codes wrapped are $(echo $names), not $want"; exit 1; }
 flags=(-std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -Ifixtures)
 # Claim C1, what the codes reach: the instrumented C is compiled once,
-# at -O0 (so lean.h's static helpers stay functions of their own) with a
+# at -O0 with lean.h's forced inlining turned off (-Dalways_inline=unused,
+# so every lean.h helper stays a function of its own) and with a
 # section per function and per datum, and that object is the one linked.
 # Keeping only the sections the codes' bodies reach (ld -r --gc-sections
 # from NAME___lom_impl) and the symbols their relocations need, every
@@ -89,8 +94,11 @@ flags=(-std=gnu17 -fPIC -O1 -DNDEBUG -Wall -Werror -I"$tc/include" -Ifixtures)
 UNDEF_OK="lom_inc_ref_n lom_inc_ref lom_inc_n lom_inc lom_dec_ref lom_dec lom_alloc_ctor lom_alloc_closure
   lom_panic_fn lom_panic_fn_borrowed lom_ctor_set lom_closure_set lom_unsigned_to_nat lom_enter lom_exit
   lean_nat_big_eq"
-# lean.h's helpers the codes reach, each a read of its argument.
-LEANH_OK="lean_box lean_to_string lean_string_size lean_string_utf8_byte_size"
+# lean.h's helpers the codes reach, each a read of its arguments
+# (lean_nat_dec_eq and lean_nat_eq compare, a big case through
+# lean_nat_big_eq).
+LEANH_OK="lean_box lean_is_scalar lean_to_string lean_string_size lean_string_utf8_byte_size
+  lean_nat_dec_eq lean_nat_eq"
 audit() { # OBJ: the symbols outside both lists that the codes reach
   local roots=() n
   for n in $names; do
@@ -109,7 +117,7 @@ audit() { # OBJ: the symbols outside both lists that the codes reach
       esac
     done | sort -u | tr '\n' ' '
 }
-audit_flags=("${flags[@]}" -O0 -ffunction-sections -fdata-sections -Wno-unused-label
+audit_flags=("${flags[@]}" -O0 -Dalways_inline=unused -ffunction-sections -fdata-sections -Wno-unused-label
   -Wno-unused-but-set-variable -Wno-unused-function -Werror=implicit-function-declaration)
 "$cc" "${audit_flags[@]}" -c "$work/ClosuresT.c" -o "$work/ClosuresT.o"
 bad=$(audit "$work/ClosuresT.o")
@@ -118,7 +126,7 @@ bad=$(audit "$work/ClosuresT.o")
 # a code (l_clSel, its second branch) or of a function a code calls
 # (l_clKeep, under l_clKeep___boxed), must be named: an extern of the
 # runtime, a lean.h helper that writes, one that frees, an application
-# through lean_apply_*, and a call through a cast pointer.
+# through lean_apply_*, and a named function called through a cast.
 for fn in l_clSel l_clKeep; do
   for form in 'lean_mark_mt(VAR);|lean_mark_mt' 'lean_ctor_set_tag(VAR, 0);|lean_ctor_set_tag' \
               'lean_free_object(VAR);|lean_free_object' 'VAR = lean_apply_1(VAR, VAR);|lean_apply_1' \
@@ -183,7 +191,9 @@ diff <(grep "^steps: " <<<"$out") "$work/steps.want" ||
 # shows the path the application took (2: the exclusive closure freed and
 # its reference passed on; 3: the shared closure, kept by the driver,
 # still holding one, and the runtime's increment passed on; 3 too for the
-# over-application, whose closure is released only after the call). The
+# over-application: the driver's reference, the shared closure's, which
+# the driver still keeps, and the one moved from the retired closure;
+# 2 in oom 1, with no shared closure alive). The
 # exclusive over-applied closure's block is reserved during its first
 # call (and only then), and released after it.
 cat > "$work/args.py" <<'PY'
@@ -297,7 +307,7 @@ def first(pat, start=0):
         if re.match(pat, L[i]): return i
     sys.exit(f"mutate: no line {pat}")
 def fixture(f): return first(rf"fixture {f}$")
-if name == "inc-count":       # a retain by 2 logged as by 1
+if name == "inc-count":       # a retain by 1 logged as by 2
     i = first(r"op inc \w+ 1$"); L[i] = L[i][:-1] + "2"
 elif name == "drop-op":       # a logged drop removed
     del L[first(r"op dec \w+$")]

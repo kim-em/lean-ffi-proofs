@@ -391,10 +391,14 @@ static void note_free(void *p, int sized, size_t n) {
 }
 void *__wrap_lean_alloc_small_object_core(unsigned sz) {
     if (oom_now && lom_inner && tracing()) {
-        /* the confined theap now refuses this size */
+        /* the confined theap now refuses this size: the loop ends at the
+           null it returns, the refusal logged */
         while (mi_theap_malloc_small(full_theap, sz)) {}
         printf("end oom %zx %x\n", oom_req, sz); fflush(stdout);
         lean_g_tls.theap = full_theap;
+        __real_lean_alloc_small_object_core(sz);
+        /* the runtime's check did not end the process */
+        fprintf(stderr, "closures: the small-object allocator returned after a refusal\n"); exit(2);
     }
     void *p = __real_lean_alloc_small_object_core(sz); note_alloc(p, sz); return p;
 }
