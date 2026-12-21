@@ -407,4 +407,47 @@ theorem applyUnderN {ts₁ ts₂ : List ReprTy} {δ : Type} [LeanRepr δ] {S : C
       hc'.1 hΓW hpost
     rwa [ReprTy.Fun.app_uncurry] at this
 
+/-- **The under-application's new closure stays callable** (decision 46
+d): in `applyUnderN`'s setting, if the closure `f` was `CallableOnN` on
+`D` in the caller's heap, the fresh closure `r` holding its fixed
+arguments and `ws` is `CallableOnN` at its reduced arity `ts₂`, in the
+heap after `f`'s release, on the tuples `ys` with `xs` followed by `ys`
+in `D` that have a compatible entry of `r`'s code (`CallableOnN.restrict`:
+`fix_args` keeps the shapes of what the fixed arguments and `ws` reach,
+and `ws`'s representation is local to them). -/
+theorem applyUnderN_callable {ts₁ ts₂ : List ReprTy} {δ : Type} [LeanRepr δ] {S : CodeSpecs}
+    {E : RuntimeEnv A} {Γ : GlobalEnv} {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
+    {f r fuel : Nat} {ws : List Nat} {g : ReprTy.Fun ts₁ (ReprTy.Fun ts₂ δ)} {xs : ReprTy.Args ts₁}
+    {D : ReprTy.Args (ts₁ ++ ts₂) → Prop}
+    (hf : IsFunN E S Γ (ts₁ ++ ts₂) V.heap f (ReprTy.Fun.uncurry g))
+    (hc : CallableOnN A S Γ (ts₁ ++ ts₂) V.heap f D) (hx : ReprTy.ArgsDom ts₁ xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts₁ xs ws)
+    (h₂ : ts₂ ≠ []) (hentry : EntryOK A F Γ.roots (f :: ws) V rd)
+    (hpk : Packable r) (h : ApplyAux S E (fuel + 1) f ws V rd (.ok (r, V', rd'))) :
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat),
+      V.heap f = some (hdr, .closure fn (fixed.length + (ts₁ ++ ts₂).length) fixed) ∧
+      CallableOnN A S Γ ts₂ V'.heap r fun ys =>
+        D (xs.append ys) ∧ ∃ vs W rdW F₀, CallEntry A Γ ts₂ V'.heap (fixed ++ ws) ys vs W rdW F₀ := by
+  have hp := hf.1
+  obtain ⟨-, -, hdr, fn, fixed, spec, Cap, -, ho, -, hs, -, -, -, -, -, -⟩ := hf
+  have hpf := hp.not_isScalar
+  have hlen : ws.length = ts₁.length := (ha V.heap fun _ _ => rfl).length
+  have h₂l : 0 < ts₂.length := List.length_pos_iff.mpr h₂
+  have h := (applyAux_closure ho hpf).mp h
+  have hcase : applyCase fixed.length (fixed.length + (ts₁ ++ ts₂).length) ws.length = .under := by
+    simp only [applyCase, List.length_append]
+    rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega))]
+  rw [hcase] at h
+  obtain ⟨-, ho', hsh, -, -⟩ := FixArgs.entryOK hentry hpf ho hpk h
+  have hfp : ∀ c ∈ fixed ++ ws, ∀ d, Footprint V.heap c d →
+      Reachable V.heap (fun q => 0 < argRefs (fixed ++ ws) q) d := fun c hc d hd =>
+    hd.mono_roots fun q ⟨hq, hns⟩ => argRefs_pos (hq ▸ hc) hns
+  refine ⟨hdr, fn, fixed, ho, hc.restrict ho ho'
+    (fun d ⟨c, hc, hd⟩ => hsh d (hfp c (List.mem_append_left _ hc) d hd)) h₂ hx
+    (fun H hH => ha H fun d ⟨c, hc, hd⟩ => ?_)⟩
+  have hV : ∀ e, Footprint V.heap c e → SameShape V.heap V'.heap e := fun e he =>
+    hsh e (hfp c (List.mem_append_right _ hc) e he)
+  exact (hV d hd).trans (hH d ⟨c, hc, Footprint.sameShape_mono hV hd⟩)
+
 end LeanObjectModel

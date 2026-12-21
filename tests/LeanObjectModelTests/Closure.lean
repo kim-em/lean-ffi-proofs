@@ -92,6 +92,19 @@ example : IsFun (.anyRoom A) idSpecs .none idClosure 0x40 (id : Nat → Nat) := 
 /-- The identity closure, allocator-backed with its extent. -/
 def idView : AllocView := ⟨idClosure, [], [(0x40, 24)]⟩
 
+/-- The identity closure as a caller's view. -/
+def idList : List (Nat × Obj) := [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []))]
+
+theorem idView_wf : idView.WF A (readerOf idList) := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  simp only [idView, List.mem_singleton] at hb; subst hb
+  refine ⟨⟨_, rfl, by decide⟩, fun c oc hc hne => ?_, (fun _ h => nomatch h), by decide⟩
+  simp only [idView, idClosure, LeanHeap.ofList, List.lookup] at hc
+  split at hc
+  · simp_all
+  · cases hc
+
 /-- `lean_apply_1` of the identity closure has an actual return: the
 closure is freed and its argument returned. -/
 example (E : RuntimeEnv A) (rd : ByteReader) :
@@ -219,6 +232,27 @@ example (E : RuntimeEnv A) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteRead
     (g := thd') (xs := (⟨trivial⟩, ⟨trivial⟩, ())) hf ⟨trivial, trivial, trivial⟩
     (fun _ _ => ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩) (by simp) hentry trivial hpk h).1
 
+/-- And if a binding could call the three-argument closure on `D`, the
+new closure is callable on the last argument, on the `Nat`s `n` with the
+two erased arguments and `n` in `D` that have a compatible entry of its
+code (`applyUnderN_callable`). -/
+example (E : RuntimeEnv A) {F : CallFrame} {V V' : AllocView} {rd rd' : ByteReader}
+    {r fuel : Nat} {D : ReprTy.Args thdTs → Prop} (hpk : Packable r)
+    (hf : IsFunN E thdSpecs .none thdTs V.heap 0x40 (β := Nat) thd')
+    (hc : CallableOnN A thdSpecs .none thdTs V.heap 0x40 D)
+    (hentry : EntryOK A F (fun _ => False) [0x40, box 0, box 0] V rd)
+    (h : ApplyAux thdSpecs E (fuel + 1) 0x40 [box 0, box 0] V rd (.ok (r, V', rd'))) :
+    ∃ (hdr : ObjHdr) (fn : Nat) (fixed : List Nat),
+      V.heap 0x40 = some (hdr, .closure fn (fixed.length + thdTs.length) fixed) ∧
+      CallableOnN A thdSpecs .none [ReprTy.of Nat] V'.heap r fun ys =>
+        D (ReprTy.Args.append (ts₁ := [@ReprTy.of (PLift True) (LeanRepr.erased _),
+          @ReprTy.of (PLift True) (LeanRepr.erased _)]) (⟨trivial⟩, ⟨trivial⟩, ()) ys) ∧
+        ∃ vs W rdW F₀, CallEntry A .none [ReprTy.of Nat] V'.heap (fixed ++ [box 0, box 0]) ys vs W rdW F₀ :=
+  applyUnderN_callable (ts₁ := [@ReprTy.of (PLift True) (LeanRepr.erased _),
+      @ReprTy.of (PLift True) (LeanRepr.erased _)]) (ts₂ := [ReprTy.of Nat])
+    (g := thd') (xs := (⟨trivial⟩, ⟨trivial⟩, ())) hf hc ⟨trivial, trivial, trivial⟩
+    (fun _ _ => ⟨box 0, [box 0], rfl, rfl, box 0, [], rfl, rfl, rfl⟩) (by simp) hentry hpk h
+
 /-- `snd'`'s closure, allocator-backed with its extent. -/
 def sndView : AllocView := ⟨sndClosure, [], [(0x40, 24)]⟩
 
@@ -314,16 +348,17 @@ example (hE : (RuntimeEnv.anyRoom A).Fresh 0x100 32) (rd : ByteReader) {n r : Na
 /-- Over-application is satisfiable: the identity closure, applied to
 `lean_box(0)` and `lean_box(3)` (`apply_oversat`), returns `lean_box(0)`,
 which then drops `lean_box(3)` as an erased function. -/
-example (E : RuntimeEnv A) (rd : ByteReader) :
-    ApplyOverPre idSpecs (fun g _ _ => ApplyErasedPre g [box 3]) sndExt sndExt 0x40 [box 0, box 3]
-      idView rd ∧
-    ∃ V' rd', Apply idSpecs E 0x40 [box 0, box 3] idView rd (.ok (box 0, V', rd')) := by
+example (E : RuntimeEnv A) :
+    ApplyOverPre A idSpecs (fun g _ _ => ApplyErasedPre g [box 3]) sndExt sndExt 0x40 [box 0, box 3]
+      idView (readerOf idList) ∧
+    ∃ V' rd', Apply idSpecs E 0x40 [box 0, box 3] idView (readerOf idList) (.ok (box 0, V', rd')) := by
   have hS : Support idView.heap [0x40] := RCChecks.support_ofList (l := [(0x40, _)]) (by decide)
   have hd := RCChecks.dropPre_of_B (ext := sndExt) (own := sndExt) (a := 0x40) hS sndExt_zero
     (by decide)
   have ho : idView.heap 0x40 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []) := rfl
-  refine ⟨⟨hd.1, fun a ha => ?_, fun a ha => ?_, hd, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000, 1, [],
-    idSpec, ho, by decide, by decide, by decide, rfl, fun n V₀ rd₀ _ => ⟨trivial, fun g V₂ rd₂ hp => ?_⟩⟩, ?_⟩
+  refine ⟨⟨idView_wf, hd.1, fun a ha => ?_, fun a ha => ?_, hd, ?_, ⟨1, 0, 0, Layout.tagClosure⟩, 0x1000,
+    1, [], idSpec, ho, by decide, by decide, by decide, rfl,
+    fun n V₀ rd₀ _ => ⟨trivial, fun g V₂ rd₂ hp => ?_⟩⟩, ?_⟩
   · by_cases h : a = 0x40
     · subst h; decide
     · have h0 : a ≠ box 0 := fun e => ha (e ▸ box_isScalar 0)
@@ -331,6 +366,16 @@ example (E : RuntimeEnv A) (rd : ByteReader) :
       simp [sndExt, Ne.symm h, Ne.symm h0, Ne.symm h3]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
     rcases ha with rfl | rfl <;> exact ⟨by decide, fun hn => absurd (box_isScalar _) hn⟩
+  · intro c _ o ho' _
+    simp only [idView, idClosure, LeanHeap.ofList, List.lookup] at ho'
+    split at ho'
+    · next he =>
+      cases ho'
+      have hc : c = 0x40 := by simpa using he
+      subst hc
+      exact ⟨show (0x40, Obj.extent (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])) ∈
+        idView.blocks by decide, by unfold Packable; decide⟩
+    · cases ho'
   · obtain ⟨_, -, h1, -, -⟩ := hp
     simp only [List.nil_append, List.length_nil, Nat.sub_zero, List.take, List.cons.injEq,
       and_true] at h1
@@ -338,13 +383,13 @@ example (E : RuntimeEnv A) (rd : ByteReader) :
     exact ⟨box_isScalar 0, by decide, by simp, by decide, by simp [box_isScalar]; decide⟩
   · let V₀ := idView.retire 0x40 24
     let V₃ : AllocView := { V₀ with pending := V₀.pending.erase (0x40, 24) }
-    refine ⟨V₃, rd, ⟨by simp, ?_⟩⟩
+    refine ⟨V₃, readerOf idList, ⟨by simp, ?_⟩⟩
     rw [applyAux_closure ho (by decide)]
     have hcase : applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false := by decide
     rw [hcase]
-    have hpost : idSpec.Post ([] ++ List.take (1 - ([] : List Nat).length) [box 0, box 3]) V₀ rd
-        (.ok (box 0, V₀, rd)) := ⟨⟨[], none⟩, rfl, rfl, rfl, rfl⟩
-    refine ⟨idSpec, rfl, 24, V₀, rd, ?_, trivial, .inr ⟨box 0, V₀, rd, V₃, rd, hpost, ?_, ?_⟩⟩
+    have hpost : idSpec.Post ([] ++ List.take (1 - ([] : List Nat).length) [box 0, box 3]) V₀ (readerOf idList)
+        (.ok (box 0, V₀, (readerOf idList))) := ⟨⟨[], none⟩, rfl, rfl, rfl, rfl⟩
+    refine ⟨idSpec, rfl, 24, V₀, (readerOf idList), ?_, trivial, .inr ⟨box 0, V₀, (readerOf idList), V₃, (readerOf idList), hpost, ?_, ?_⟩⟩
     · simp [OverCall, idView, V₀, Obj.extent, Layout.closureObjsOff]
     · simp [OverReturn, FreeRetired, V₀, V₃, AllocView.retire, WritesOnly]
     · rw [show [box 0, box 3].length = 1 + 1 from rfl]
@@ -741,18 +786,25 @@ example {r : Nat} {V' : AllocView} {rd' : ByteReader}
 
 /-! ## Closures a binding can call (decision 46 d) -/
 
-/-- The captured-string closure is callable on its `Unit` argument: from
-the caller's entry state on the closure and `lean_box(0)`
-(`const_entry`), its release frees the exclusive closure, which leaves
-the code's entry with the string alone. -/
+/-- The captured-string closure is callable on its `Unit` argument: the
+code's bound is 0, and a compatible entry is the one its release reaches
+from the caller's entry state on the closure and `lean_box(0)`
+(`const_entry`, `ReleaseClosure.callEntry`): the release frees the
+exclusive closure, which leaves the code's entry with the string alone.
+With a bound of 0 every compatible entry has room, so the prefix clause
+is the entry itself. -/
 theorem const_callable : CallableOn A constSpecs .none constHeap 0x80 (fun _ : Unit => True) := by
-  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, fun _ _ _ =>
-    ⟨0, by intros; exact Nat.le_refl 0, box 0, constView, readerOf constList,
-      ⟨fun _ => 0, []⟩, constView.freeObj 0x80, readerOf constList, rfl,
-      fun _ _ => rfl, by decide, rfl, const_entry, trivial, ?_, rfl, .inl rfl⟩⟩
-  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], rfl, ?_⟩
-  rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
-  exact ⟨_, 32, rfl, by decide, rfl, fun _ _ => rfl⟩
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, [0x40], constSpec, rfl, rfl, ?_⟩
+  rintro ⟨⟨⟩, ⟨⟩⟩ - -
+  have hrel : ReleaseClosure 0x80 constView (readerOf constList) (constView.freeObj 0x80)
+      (readerOf constList) := by
+    refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x4000, 2, [0x40], rfl, ?_⟩
+    rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
+    exact ⟨_, 32, rfl, by decide, rfl, fun _ _ => rfl⟩
+  exact ⟨0, fun _ _ _ _ _ => Nat.le_refl 0, ⟨[box 0], _, _, _,
+      ReleaseClosure.callEntry (V := constView) (by decide) rfl (fun _ _ => rfl) const_entry trivial
+        (by decide) (fun _ _ => ⟨box 0, [], rfl, rfl, rfl⟩) hrel, .inl rfl⟩,
+    fun _ ws₀ V₀ rd₀ F₀ _ hp hce => ⟨ws₀, V₀, rd₀, F₀, hp, hce, fun _ _ => rfl, .inl rfl⟩⟩
 
 /-- `snd'`'s closure as a caller's view. -/
 def sndList : List (Nat × Obj) := [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x2000 2 []))]
@@ -818,20 +870,27 @@ example : ApplyUnderPre A sndExt sndExt 0x40 [box 0] sndView (readerOf sndList) 
     · cases ho
 
 /-- The erased-first-argument closure is callable on small `Nat`s: both
-arguments are tagged scalars; from the caller's entry state on the
-closure and them, the release frees the exclusive closure. -/
+arguments are tagged scalars; the compatible entry is the one the
+release of the exclusive closure reaches from the caller's entry state
+on it and them. -/
 theorem snd_callable2 :
     @CallableOn2 A (PLift True) Nat (LeanRepr.erased _) _ sndSpecs .none sndClosure 0x40
       (fun _ n => SmallNat n) := by
-  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, fun _ n _ _ hn =>
-    ⟨0, by intros; exact Nat.le_refl 0, box 0, box n, sndView, readerOf sndList,
-      ⟨fun _ => 0, []⟩, sndView.freeObj 0x40, readerOf sndList, rfl,
-      ?_, box_lt _, box_lt _, rfl, (IsNat.small hn).mpr rfl, snd_entry n, trivial, ?_, rfl,
-      (IsNat.small hn).mpr rfl, .inl rfl⟩⟩
-  · rintro a ⟨c, hc, -⟩; simp at hc
-  · refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [], rfl, ?_⟩
+  refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, [], sndSpec, rfl, rfl, ?_⟩
+  rintro ⟨_, n, ⟨⟩⟩ - hn
+  have hrel : ReleaseClosure 0x40 sndView (readerOf sndList) (sndView.freeObj 0x40)
+      (readerOf sndList) := by
+    refine ⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x2000, 2, [], rfl, ?_⟩
     rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)]
     exact ⟨_, 24, rfl, by decide, rfl, fun _ _ => rfl⟩
+  refine ⟨0, fun _ _ _ _ _ => Nat.le_refl 0, ⟨[box 0, box n], _, _, _,
+      ReleaseClosure.callEntry (by decide) rfl ?_ (snd_entry n) trivial
+        (fun w hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+                        rcases hw with rfl | rfl <;> exact box_lt _)
+        (fun _ _ => ⟨box 0, [box n], rfl, rfl, box n, [], rfl, (IsNat.small hn).mpr rfl, rfl⟩) hrel,
+      .inl rfl⟩,
+    fun _ ws₀ V₀ rd₀ F₀ _ hp hce => ⟨ws₀, V₀, rd₀, F₀, hp, hce, fun _ _ => rfl, .inl rfl⟩⟩
+  rintro a ⟨c, hc, -⟩; simp at hc
 
 /-! ### A closure its release leaves in the only gap (decision 45) -/
 
@@ -852,43 +911,75 @@ def wideClosure : Obj := (⟨0, 0, 0, Layout.tagClosure⟩, .closure 0x6000 1 []
 
 def wideHeap : LeanHeap := .ofList [(0x40, wideClosure)]
 
+/-- The empty view. -/
+def wideEntryView : AllocView := ⟨.ofList [], [], []⟩
+
 /-- A callee entry that leaves the closure out (the empty view, with
 `lean_box(0)`, a compatible frame) has room for the whole bound: the
-gap from 8 to `2 ^ 48`. A witness at such a state, as `CallableOn`
-took before, would let the binding promise a call. -/
-theorem wide_room_without_closure : (AllocView.ofHeap .empty).Room A (2 ^ 48 - 8) := by
+gap from 8 to `2 ^ 48`. -/
+theorem wide_room_without_closure : wideEntryView.Room A (2 ^ 48 - 8) := by
   refine .inr ⟨8, by decide, fun q _ h => show q < 2 ^ 48 by omega, by decide, by decide,
-    by decide, fun a o h => by simp [AllocView.ofHeap, LeanHeap.empty] at h, (fun _ h => nomatch h),
+    by decide, fun a o h => by simp [wideEntryView, LeanHeap.ofList] at h, (fun _ h => nomatch h),
     (fun _ h => nomatch h)⟩
 
+/-- The empty view's entry state on `lean_box(0)` alone. -/
+theorem wide_entry : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [box 0] wideEntryView
+    (readerOf ([] : List (Nat × Obj))) := by
+  refine EntryOK.of_argRefs (args := []) (argRefs_congr fun q hq => ?_) ?_
+  · have h0 : q ≠ box 0 := fun e => hq (e ▸ box_isScalar 0)
+    simp [Ne.symm h0]
+  exact entryOK_of ⟨encodes_readerOf (l := []) (by decide) (by decide), List.nodup_nil,
+      (fun _ h => nomatch h), List.nodup_nil, (fun _ h => nomatch h),
+      HeapListOK.readerOf_within (l := []) (by decide)⟩
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := []) (by decide)) (by decide))
+    (fun _ h => nomatch h) (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c hc => by
+      exfalso
+      induction hc with
+      | root h => simp [argRefs] at h
+      | edge _ _ _ ih => exact ih)
+
+/-- That entry is a compatible entry of the closure's code on `()`. -/
+theorem wide_callEntry : CallEntry A .none [ReprTy.of Unit] wideHeap [] ((), ()) [box 0] wideEntryView
+    (readerOf ([] : List (Nat × Obj))) ⟨fun _ => 0, []⟩ := by
+  refine ⟨wide_entry, trivial, ?_, ?_, ?_⟩
+  · intro c hc
+    simp only [List.nil_append, List.mem_singleton] at hc
+    subst hc; exact box_lt _
+  · rintro _ ⟨_, hc, _⟩; simp at hc
+  · exact ⟨box 0, [], rfl, rfl, rfl⟩
+
+/-- **Callability is judged at the code's entry** (decision 46 d): the
+persistent closure with the whole-range bound is `CallableOn` its `Unit`
+argument, as a compatible entry (the empty view, which the closure is
+not in) has room for the bound. Before this, `CallableOn` judged room
+where a release of the closure leads, and this closure was not
+callable; that room is a return promise's now
+(`persistent_gap_no_room`). -/
+theorem persistent_gap_callable : CallableOn A wideSpecs .none wideHeap 0x40 (fun _ : Unit => True) := by
+  refine ⟨⟨0, 0, 0, Layout.tagClosure⟩, 0x6000, [], wideSpec, by decide, rfl, ?_⟩
+  rintro ⟨⟨⟩, ⟨⟩⟩ - -
+  refine ⟨2 ^ 48 - 8, fun _ _ _ _ _ => Nat.le_refl _, ⟨_, _, _, _, wide_callEntry, wide_room_without_closure⟩,
+    fun pre _ _ _ _ hl _ _ => ?_⟩
+  have : pre = [] := List.length_eq_zero_iff.mp (by simpa using hl)
+  subst this
+  refine ⟨_, _, _, _, List.nil_prefix, wide_callEntry, ?_, wide_room_without_closure⟩
+  rintro _ ⟨_, hc, _⟩; simp at hc
+
 /-- **The persistent closure in the only gap** (decision 45): every
-application of the persistent closure leaves it at 0x40 through its
-release (`DecRef` of a persistent object changes nothing), and the only
-gap of `2 ^ 48 - 8` bytes with packable starts is `[8, 2 ^ 48)`, which
-holds it. So no
-caller state's release reaches a callee entry with room for the bound,
-and a binding cannot claim `CallableOn`: room is judged where the
-application reaches. -/
-theorem persistent_gap_not_callable : ¬ CallableOn A wideSpecs .none wideHeap 0x40 (fun _ : Unit => True) := by
-  rintro ⟨hdr, fn, fixed, spec, ho, hs, hent⟩
-  have ho' : wideHeap 0x40 = some wideClosure := by decide
-  rw [ho'] at ho
-  simp only [wideClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
-  obtain ⟨rfl, rfl, -, rfl⟩ := ho
-  have hsp : spec = wideSpec := by
-    simp only [wideSpecs] at hs
-    split at hs
-    · cases hs; rfl
-    · cases hs
-  subst hsp
-  obtain ⟨B, hB, aw, V, rd, F, V₁, rd₁, hwv, hsh, haw, hax₀, hentry, hΓ, hrel, hax, hroom⟩ :=
-    hent () trivial trivial
-  obtain ⟨hE₁, hcsh⟩ := ReleaseClosure.captures_shape (by decide) ho' hwv hsh hentry hrel
-  have hw : ∀ c ∈ ([] : List Nat) ++ [aw], c < addrSpace := fun c hc => by
-    simp only [List.nil_append, List.mem_singleton] at hc; subst hc; exact haw
-  have hB' : 2 ^ 48 - 8 ≤ B := hB aw V rd F V₁ rd₁ hwv hsh haw hax₀ hentry hΓ hrel
+release of the persistent closure leaves it at 0x40 (`DecRef` of a
+persistent object changes nothing), and the only gap of `2 ^ 48 - 8`
+bytes with packable starts is `[8, 2 ^ 48)`, which holds it. So no
+binding admitting a caller state with the closure has room for the
+bound after its release (`RoomAfter` through `ReleaseBound`), and a
+return promise for the application cannot be made: room for a
+particular call is judged where the call reaches. -/
+theorem persistent_gap_no_room {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    (hP : P V rd) (hV : V.heap 0x40 = some wideClosure) (hrel : ReleaseClosure 0x40 V rd V₁ rd₁) :
+    ¬ RoomAfter A P (ReleaseBound wideSpecs 0x40 [box 0]) := by
+  intro hroom
+  have hroom : V₁.Room A (2 ^ 48 - 8) := hroom V rd V₁ rd₁ _ hP ⟨_, 0x6000, [], wideSpec, hV, rfl, hrel, rfl⟩
   -- the release leaves the persistent closure in place
-  have hV : V.heap 0x40 = some wideClosure := hwv.trans ho'
   have h1 : V₁.heap 0x40 ≠ none := by
     obtain ⟨hdr', fn', ar', fixed', ho₁, hr⟩ := hrel
     rw [hV] at ho₁
@@ -903,7 +994,7 @@ theorem persistent_gap_not_callable : ¬ CallableOn A wideSpecs .none wideHeap 0
     obtain ⟨rfl, -⟩ := DecRef.persistent ho₂ rfl hdec
     simp [hV]
   obtain ⟨o, ho₁⟩ := Option.ne_none_iff_exists'.mp h1
-  rcases hroom.mono hB' with h | ⟨p, -, hpk, -, -, ⟨hp0, hp8, -⟩, hap, -, -⟩
+  rcases hroom with h | ⟨p, -, hpk, -, -, ⟨hp0, hp8, -⟩, hap, -, -⟩
   · exact absurd h (by decide)
   · have hlast : p + (2 ^ 48 - 8) - 1 < 2 ^ 48 := hpk _ (by omega) (by omega)
     have := hap 0x40 o ho₁
@@ -989,16 +1080,16 @@ theorem big_isFun (g : String → String) : IsFun (.anyRoom A) emptySpecs .none 
   exact (big_no_string hentry.wf (hcap 8 ⟨8, by simp, Footprint.root (by decide)⟩) hax).elim
 
 /-- But a binding cannot promise to call it on a `String`: there is no
-entry state for any (`CallableOn` fails). -/
+compatible entry for any (`CallableOn` fails), as one keeps the
+capture's shape. -/
 theorem big_not_callable : ¬ CallableOn A emptySpecs .none (.ofList bigList) bigAddr (fun _ : String => True) := by
   rintro ⟨hdr, fn, fixed, spec, ho, -, hent⟩
-  obtain ⟨-, -, aw, V, rd, F, V₁, rd₁, hwv, hsh, -, -, hentry, -, hrel, hax, -⟩ := hent "" empty_dom trivial
+  obtain ⟨-, -, ⟨ws, V, rd, F, ⟨hE, -, -, hsh, aw, -, -, hax, -⟩, -⟩, -⟩ := hent ("", ()) ⟨empty_dom, trivial⟩ trivial
   have ho' : LeanHeap.ofList bigList bigAddr = some bigClosure := by decide
   rw [ho'] at ho
   simp only [bigClosure, Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
   obtain ⟨-, -, -, rfl⟩ := ho
-  obtain ⟨hE₁, hcsh⟩ := ReleaseClosure.captures_shape (by decide) ho' hwv hsh hentry hrel
-  exact big_no_string hE₁.wf (hcsh 8 ⟨8, by simp, Footprint.root (by decide)⟩) hax
+  exact big_no_string hE.wf (hsh 8 ⟨8, by simp, Footprint.root (by decide)⟩) hax
 
 /-- And in general a code with no outcome is not callable on any
 argument: at a binding, `Accepts1` is not vacuous
