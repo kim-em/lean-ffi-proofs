@@ -44,11 +44,18 @@ increment of `B`), from bytes laid out at entry:
   step;
 - a borrowed field: `RelySteps.lean`'s `Retain` fixture, the box the
   field of a constructor the caller holds, `hf` 0 at the box, read by
-  `GRun.valueAt_run` through its visibility;
+  `GRun.valueAt_run` through its visibility; and the same with the box
+  single-threaded (count 1), no root of `Visible`, so that the read
+  goes through the constructor's owning edge;
 - a marking's domain checks the bytes of what it tests: an empty
   constructor whose ghost count is persistent but whose bytes encode 1,
   a no-op for both ghost walks, laid out off the unmarked objects but
-  rejected by `EnvMark`'s domain for its root.
+  rejected by `EnvMark`'s domain for its root; and a constructor at
+  count 1 whose child's ghost count is persistent but whose bytes encode
+  1, both ghost walks marking the root alone: every other premise of
+  both `EnvMark` constructors holds, and so does the layout of the
+  marked objects alone, but `EnvMark` rejects the step for the skipped
+  child.
 -/
 
 namespace LeanObjectModelTests.RelyPublish
@@ -534,6 +541,107 @@ example : hf 0x40 = 0 ∧ ∃ rd, ValueAt A (s rd).g.rd 0x40 (7 : UInt64) := by
 
 end Borrow
 
+namespace BorrowSt
+
+/-! `Borrow` with the box single-threaded (count `1`, its one reference
+the constructor's field): unshared, so not a root of `Visible`, and the
+caller holds no reference to it. Its only route to visibility is the
+held constructor's owning edge, and `GRun.valueAt_run` reads it through
+that edge. -/
+
+def l : List (Nat × Obj) := [(0x400, RelySteps.P), (0x40, RelySteps.box 1)]
+
+abbrev hf : Nat → Nat := heldOf [(0x400, 1)]
+
+abbrev Q : Nat → Prop := (· = 0x40)
+
+def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
+
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], []⟩, fun _ => 0⟩
+
+theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
+  have := mem_of_lookup (l := l) ha
+  simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at this
+  rcases this with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+
+/-- No other thread reaches anything: the caller's is the only reference
+held, and nothing is persistent. -/
+theorem not_accessible (rd : ByteReader) (x : Nat) : ¬ Accessible hf (s rd) x := by
+  intro h
+  induction h with
+  | root hr =>
+    rcases hr with hr | ⟨o, ho, h0⟩
+    · exact absurd hr (by show ¬ 0 + hf _ < hf _; omega)
+    · rw [heap_rc ho] at h0; cases h0
+  | edge _ _ _ _ ih => exact ih
+
+theorem inv : GlobalInv V (heldOf [(0x400, 1)]) [] [] :=
+  ⟨globalCount_of_check (l := l) (hl := [(0x400, 1)]) (by decide), fun _ h => by cases h⟩
+
+theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
+  inv := inv
+  held_ge q := by
+    show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
+    omega
+  committed q hq h := by subst hq; exact absurd h (by decide)
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o _ ho h := by rw [heap_rc ho] at h; exact absurd h (by decide)
+  owned a _ _ _ _ := not_accessible rd a
+  staleSource _ _ h := absurd h (by simp [s])
+
+theorem wf : ∃ rd, V.WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [V], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
+theorem footprint {a : Nat} (h : Footprint V.heap 0x40 a) : a = 0x40 := by
+  induction h with
+  | root h => exact h.1
+  | edge _ ho hb ih =>
+    subst ih
+    simp [V, LeanHeap.ofList, l, RelySteps.box, List.lookup] at ho
+    subst ho
+    simp [ObjBody.refs, ObjBody.fields] at hb
+
+theorem boxed : LeanRepr.boxed V.heap (7 : UInt64) 0x40 :=
+  ⟨by decide, (RelySteps.box 1).1, rfl, rfl, rfl⟩
+
+/-- The box is no root of `Visible`: the call and its caller hold no
+reference to it, and its count is unshared. -/
+example (rd : ByteReader) :
+    ¬ (0 < (s rd).mine 0x40 + hf 0x40 ∨
+      (∃ o, (s rd).g.V.heap 0x40 = some o ∧ isUnshared o.1.rc = false) ∧ 0x40 ∉ (s rd).g.D) := by
+  rintro (h | ⟨⟨o, ho, hu⟩, -⟩)
+  · exact absurd h (by show ¬ 0 < 0 + heldOf [(0x400, 1)] 0x40; decide)
+  · rw [heap_rc ho] at hu; cases hu
+
+/-- **A borrowed single-threaded field read through the owning edge**:
+`GRun.valueAt_run` reads `7` on a run of no step, the box visible only
+through the held constructor's edge. -/
+example : hf 0x40 = 0 ∧ ∃ rd, ValueAt A (s rd).g.rd 0x40 (7 : UInt64) := by
+  refine ⟨by decide, ?_⟩
+  obtain ⟨rd, hV⟩ := wf
+  exact ⟨rd, ((GRun.done (own := OwnStep A Q hf) (env := OtherStep A Q hf) (s rd)).valueAt_run
+    (discipline rd) (.of_laid hV.laid)
+    (fun _ => .edge (.root (.inl (by rw [show (s rd).mine 0x400 = 0 from rfl]; decide)))
+      (rfl : (s rd).g.V.heap 0x400 = some RelySteps.P)
+      (by rw [show (s rd).g.L = [] from rfl]; decide) trivial)
+    (fun _ h => footprint h) boxed).1⟩
+
+end BorrowSt
+
 namespace MarkRoot
 
 /-! A marking's domain checks the bytes of the objects it tests, not
@@ -590,5 +698,138 @@ example : ¬ V.LaidOff A (¬ MarkTested V.heap 0x40 [] ·) rd := fun h =>
   absurd (h.1.objAt (a := 0x40) (o := ghost) rfl fun h => h (.inl rfl)) (by decide)
 
 end MarkRoot
+
+namespace MarkChild
+
+/-! A marking's domain checks the bytes of the children it tests and
+skips, through `EnvMark` itself: a constructor at `0x400`, count `1`,
+whose field is a child at `0x40` whose ghost count is persistent (`0`)
+but whose bytes encode `1`. Both ghost walks mark the root alone
+(`M = [0x400]`) and skip the child; the C helpers read the child's count
+`1` and mark it too. Every premise of both `EnvMark` constructors but
+the layout holds, and a layout premise asking only the marked objects'
+bytes holds too, so a domain checking only `M` would admit the step;
+`EnvMark` rejects it, for the skipped child (`MarkTested`'s child arm). -/
+
+def root : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x40] [])
+
+def ghost : Obj := (⟨0, 8, 0, 0⟩, .ctor [] [])
+
+def inBytes : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
+
+def l : List (Nat × Obj) := [(0x400, root), (0x40, ghost)]
+
+def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 8)]⟩
+
+def rd : ByteReader := readerOf [(0x400, root), (0x40, inBytes)]
+
+def M : List Nat := [0x400]
+
+def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], []⟩
+
+/-- The bytes encode the root, and the child with the count `1`. -/
+example : ObjAt A rd 0x400 root ∧ ObjAt A rd 0x40 inBytes := by decide
+
+theorem refs_root {b : Nat} (hb : b ∈ root.2.refs) : b = 0x40 := by
+  simp only [root, ObjBody.refs, ObjBody.fields] at hb
+  exact List.mem_singleton.mp (List.mem_filter.mp hb).1
+
+theorem heap_cases {a : Nat} {o : Obj} (ha : V.heap a = some o) :
+    (a = 0x400 ∧ o = root) ∨ (a = 0x40 ∧ o = ghost) := by
+  have := mem_of_lookup (l := l) ha
+  simp only [l, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at this
+  exact this
+
+/-- Both walks mark the root alone: the child's persistent ghost count is
+neither unshared nor counted. -/
+theorem markSet (P : Int → Bool) (h1 : P 1 = true) (h0 : P 0 = false) :
+    MarkSet P V.heap 0x400 M where
+  nodup := by decide
+  sound c hc := by
+    rw [List.mem_singleton.mp hc]; exact .root (o := root) rfl h1
+  root _ _ _ := List.mem_singleton_self _
+  closed c hc o ho b hb ob hob hP := by
+    rw [List.mem_singleton.mp hc] at ho; cases ho
+    rw [refs_root hb] at hob; cases hob
+    rw [show ghost.1.rc = 0 from rfl, h0] at hP; cases hP
+
+/-- The step's quiescence premise, of any marking set: every object and
+its references are allocated, and nothing is being deleted. -/
+theorem quiet (M' : List Nat) : MarkQuiet V.heap [] 0x400 M' := by
+  refine ⟨fun _ => ⟨rfl, List.not_mem_nil⟩, fun c hc => ⟨List.not_mem_nil, fun o ho b hb => ?_⟩⟩
+  refine ⟨?_, List.not_mem_nil⟩
+  rcases heap_cases ho with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · rw [refs_root hb]; rfl
+  · simp [ghost, ObjBody.refs, ObjBody.fields] at hb
+
+theorem pre (P : Int → Bool) : MarkPre P 0x400 V :=
+  ⟨.inr rfl, fun _ _ c _ o ho sz fs => by
+    rcases heap_cases ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [root, ghost]⟩
+
+theorem support : Support V.heap [0x400, 0x40] :=
+  ⟨by decide, fun a ha => by
+    cases h : V.heap a with
+    | none => rw [h] at ha; cases ha
+    | some o => rcases heap_cases h with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp⟩
+
+/-- Both ghost walks return, marking `M`. -/
+theorem walks : ∃ V₁ rd₁ V₂ rd₂, MarkMt 0x400 V rd (.ok (V₁, rd₁)) ∧
+    MarkPersistent 0x400 V rd (.ok (V₂, rd₂)) := by
+  obtain ⟨rd₁, h₁⟩ := markWrites_exists V rd markMtRc (M := M) (by decide)
+  obtain ⟨rd₂, h₂⟩ := markWrites_exists V rd (fun _ => 0) (M := M) (by decide)
+  exact ⟨_, _, _, _, .of_ok ⟨M, markSet _ (by decide) (by decide), h₁⟩,
+    .of_ok ⟨M, markSet _ (by decide) (by decide), h₂⟩⟩
+
+/-- The layout of the marked objects alone (the root) holds. -/
+theorem laid_marked : V.LaidOff A (· ∉ M) rd := by
+  have hl : ∀ p ∈ l, (p.1 ∈ M → ObjAt A rd p.1 p.2) ∧ ObjAddrOK A p.1 p.2.extent ∧
+      8 ≤ p.2.extent ∧ ∀ q ∈ l, p.1 ≠ q.1 → p.1 + p.2.extent ≤ q.1 ∨ q.1 + q.2.extent ≤ p.1 := by
+    decide
+  have key : ∀ b ∈ V.blocks, ((LeanHeap.ofList l b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ l, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  refine ⟨⟨fun a o ha hX => (hl _ (mem_of_lookup ha)).1 (Decidable.of_not_not hX),
+    fun a o ha => ⟨(hl _ (mem_of_lookup ha)).2.1, (hl _ (mem_of_lookup ha)).2.2.1⟩,
+    fun a b oa ob ha hb hne => (hl _ (mem_of_lookup ha)).2.2.2 _ (mem_of_lookup hb) hne⟩,
+    List.nodup_nil, by simp [V], by decide, fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList l b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [V] at hq
+
+/-- **Admitted by a domain checking only `M`**: every premise of
+`EnvMark.markMt` and of `EnvMark.markPersistent` but the layout holds at
+`g`, and so does the layout of the marked objects alone in its place. -/
+example : ∃ V₁ rd₁ V₂ rd₂,
+    (g.V.LaidOff A (· ∉ M) g.rd ∧ MarkPre isUnshared 0x400 g.V ∧
+      (∀ M', MarkSet isUnshared g.V.heap 0x400 M' → MarkQuiet g.V.heap g.D 0x400 M') ∧
+      Support g.V.heap [0x400, 0x40] ∧ MarkSet isUnshared g.V.heap 0x400 M ∧
+      MarkMt 0x400 g.V g.rd (.ok (V₁, rd₁))) ∧
+    (g.V.LaidOff A (· ∉ M) g.rd ∧ MarkPre hasRc 0x400 g.V ∧
+      (∀ M', MarkSet hasRc g.V.heap 0x400 M' → MarkQuiet g.V.heap g.D 0x400 M' ∧
+        ∀ c ∈ M', .incPending c ∉ g.L ∧ .decPending c ∉ g.L) ∧
+      MarkSet hasRc g.V.heap 0x400 M ∧ MarkPersistent 0x400 g.V g.rd (.ok (V₂, rd₂))) := by
+  obtain ⟨V₁, rd₁, V₂, rd₂, h₁, h₂⟩ := walks
+  exact ⟨V₁, rd₁, V₂, rd₂,
+    ⟨laid_marked, pre _, fun M' _ => quiet M', support, markSet _ (by decide) (by decide), h₁⟩,
+    ⟨laid_marked, pre _, fun M' _ => ⟨quiet M', fun _ _ => ⟨List.not_mem_nil, List.not_mem_nil⟩⟩,
+      markSet _ (by decide) (by decide), h₂⟩⟩
+
+/-- **Rejected by `EnvMark`**, either helper, whatever its result: the
+skipped child is tested, and its bytes are not its ghost object's. -/
+theorem rejected {V' : AllocView} {rd' : ByteReader} {L' : List InFlight} :
+    ¬ EnvMark A M g V' rd' L' := by
+  have key : ∀ w, ¬ g.V.LaidOff A (¬ MarkTested g.V.heap w M ·) g.rd := fun w h =>
+    absurd (h.1.objAt (a := 0x40) (o := ghost) rfl fun h =>
+      h (.inr (.inr ⟨0x400, List.mem_singleton_self _, root, rfl, by decide⟩))) (by decide)
+  intro h
+  cases h with
+  | markMt h0 => exact key _ h0
+  | markPersistent h0 => exact key _ h0
+
+end MarkChild
 
 end LeanObjectModelTests.RelyPublish
