@@ -1158,6 +1158,116 @@ theorem wide2_callable_inheritable :
     subst hc'
     exact (footprint_box_zero hca).elim
 
+/-- A model-only spec of code of a `String` and a `Unit` whose bound is
+`2 ^ 48 - 48` bytes, as much as fits beside a string at 8; its
+executions do not matter here. -/
+def bigStrSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec _ _ _ _ _ := False
+  bound _ _ := 2 ^ 48 - 48
+
+def bigStrSpecs : CodeSpecs := fun fn => if fn = 0x7000 then some bigStrSpec else none
+
+/-- A closure of that code with no captures, at 0x100. -/
+def bigStrHeap : LeanHeap := .ofList [(0x100, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x7000 2 []))]
+
+/-- The empty string at 8, as a view. -/
+def str8View : AllocView := ⟨.ofList [(8, strObj 1)], [], [(8, 33)]⟩
+
+theorem str8View_heap {c : Nat} {o : Obj} (h : str8View.heap c = some o) : c = 8 ∧ o = strObj 1 := by
+  simp only [str8View, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact ⟨by simpa using he, rfl⟩
+  · cases h
+
+theorem str8View_wf : str8View.WF A (readerOf [(8, strObj 1)]) := by
+  have hok : HeapListOK A [(8, strObj 1)] := by decide
+  refine ⟨encodes_readerOf (by simp) hok, List.nodup_nil, (fun _ h => nomatch h), by simp [str8View],
+    fun b hb => ?_, hok.readerOf_within⟩
+  simp only [str8View, List.mem_singleton] at hb; subst hb
+  refine ⟨⟨strObj 1, by simp [str8View, LeanHeap.ofList], by rw [strObj_extent]; exact Nat.le_refl _⟩,
+    fun c oc hc hne => absurd (str8View_heap hc).1 hne, (fun _ h => nomatch h), by decide⟩
+
+theorem str8_entry : EntryOK A ⟨fun _ => 0, []⟩ (fun _ => False) [8, box 0] str8View
+    (readerOf [(8, strObj 1)]) := by
+  refine EntryOK.of_argRefs (args := [8]) (argRefs_congr fun q hq => ?_) ?_
+  · have h0 : q ≠ box 0 := fun e => hq (e ▸ box_isScalar 0)
+    simp [List.count_cons, Ne.symm h0]
+  exact entryOK_of str8View_wf
+    (RCChecks.rcSoundMT_of_B (RCChecks.support_ofList (l := [(8, strObj 1)]) (by decide)) (by decide))
+    (fun a ha _ => by
+      simp only [List.mem_singleton] at ha; subst ha; simp [str8View, LeanHeap.Live, LeanHeap.ofList])
+    (fun _ h => by simp at h) (fun _ h => h.elim) (fun _ h => nomatch h)
+    (fun c _ o ho _ => by
+      obtain ⟨rfl, rfl⟩ := str8View_heap ho
+      refine ⟨?_, by unfold Packable; decide⟩
+      show (8, (strObj 1).extent) ∈ [(8, 33)]
+      rw [strObj_extent]; exact List.mem_cons_self)
+
+/-- The gap from 48 to `2 ^ 48` beside the string at 8. -/
+theorem str8_room : str8View.Room A (2 ^ 48 - 48) := by
+  refine .inr ⟨48, by decide, fun q _ h => show q < 2 ^ 48 by omega, by decide, by decide,
+    by decide, fun a o h => ?_, (fun _ h => nomatch h), fun b hb => ?_⟩
+  · obtain ⟨rfl, rfl⟩ := str8View_heap h
+    exact .inr (by rw [strObj_extent]; decide)
+  · simp only [str8View, List.mem_singleton] at hb; subst hb
+    exact .inr (by decide)
+
+/-- **Callable but not inheritable** (decision 46 d): the closure is
+`CallableOnN` on `("", ())`, as the empty string at 8 leaves a gap for
+the bound, but not `CallableOnN.Inheritable`: the empty string at 0x40
+is a compatible prefix, and an entry keeping it there has no gap of the
+bound. So a binding that only saturates the closure can promise the
+call, and one that partially applies it to an arbitrary representation
+of `""` cannot promise calls of the result. -/
+theorem bigStr_callable_not_inheritable :
+    CallableOnN A bigStrSpecs .none [ReprTy.of String, ReprTy.of Unit] bigStrHeap 0x100
+      (fun xs => xs.1 = "") ∧
+    ¬ CallableOnN.Inheritable A bigStrSpecs .none [ReprTy.of String, ReprTy.of Unit] bigStrHeap 0x100
+      (fun xs => xs.1 = "") := by
+  refine ⟨⟨⟨1, 0, 0, Layout.tagClosure⟩, 0x7000, [], bigStrSpec, by decide, rfl, ?_⟩, ?_⟩
+  · rintro ⟨s, ⟨⟩, ⟨⟩⟩ - hD
+    have hD : s = "" := hD
+    subst hD
+    refine ⟨2 ^ 48 - 48, fun _ _ _ _ _ => Nat.le_refl _, [8, box 0], _, _, _,
+      ⟨str8_entry, trivial, ?_, by rintro _ ⟨_, hc, _⟩; simp at hc,
+        ⟨8, [box 0], rfl, show LeanRepr.boxed str8View.heap "" 8 by decide, box 0, [], rfl, rfl, rfl⟩⟩,
+      str8_room⟩
+    intro c hc
+    simp at hc
+    rcases hc with rfl | rfl <;> decide
+  · rintro ⟨hdr, fn, fixed, spec, ho, hs, hent⟩
+    have ho' : bigStrHeap 0x100 = some (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x7000 2 []) := by decide
+    rw [ho'] at ho
+    simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho
+    obtain ⟨-, rfl, -, rfl⟩ := ho
+    have hsp : spec = bigStrSpec := by
+      simp only [bigStrSpecs] at hs
+      split at hs
+      · cases hs; rfl
+      · cases hs
+    subst hsp
+    obtain ⟨B, hB, hpre⟩ := hent ("", (), ()) ⟨empty_dom, trivial, trivial⟩ rfl
+    have E0 : CallEntry A .none [ReprTy.of String, ReprTy.of Unit] bigStrHeap [] ("", (), ())
+        [0x40, box 0] (strView 1) (readerOf [(0x40, strObj 1)]) ⟨fun _ => 0, []⟩ := by
+      refine ⟨?_, trivial, ?_, by rintro _ ⟨_, hc, _⟩; simp at hc,
+        ⟨0x40, [box 0], rfl, show LeanRepr.boxed (strView 1).heap "" 0x40 by decide, box 0, [], rfl, rfl, rfl⟩⟩
+      · refine EntryOK.of_argRefs (args := [0x40]) (argRefs_congr fun q hq => ?_) entry_id
+        have h0 : q ≠ box 0 := fun e => hq (e ▸ box_isScalar 0)
+        simp [List.count_cons, Ne.symm h0]
+      · intro c hc
+        simp at hc
+        rcases hc with rfl | rfl <;> decide
+    have hB' : 2 ^ 48 - 48 ≤ B := hB _ _ _ _ E0
+    obtain ⟨ws, V, rd, F, -, -, hk, hroom⟩ := hpre [0x40] [0x40, box 0] _ _ _ (by decide) ⟨[box 0], rfl⟩ E0
+    have h40 : (strView 1).heap 0x40 = some (strObj 1) := by decide
+    obtain ⟨hd', ho₁, -⟩ := SameShape.some (hk 0x40 ⟨0x40, by simp, Footprint.root (by decide)⟩) h40
+    rcases hroom.mono hB' with h | ⟨p, hle, -, -, -, -, hap, -, -⟩
+    · exact absurd h (by decide)
+    · have htop : A.top = 2 ^ 48 := rfl
+      have := hap 0x40 _ ho₁
+      omega
+
 /-- A closure of the captured-string code at 0xC0 with no captures,
 missing a `String` and a `Unit`: `fix_args` on it and the string at
 0x40 gives `constHeap`'s closure at 0x80. -/
@@ -1192,6 +1302,8 @@ closure's code on it and `lean_box(0)`. -/
 theorem pair_restrict_inhabited :
     CallableOnN A constSpecs .none [ReprTy.of Unit] constHeap 0x80 (fun ys =>
       True ∧ ∃ vs V rd F, CallEntry A .none [ReprTy.of Unit] constHeap ([] ++ [0x40]) ys vs V rd F) ∧
+    CallableOnN.Inheritable A constSpecs .none [ReprTy.of Unit] constHeap 0x80 (fun ys =>
+      True ∧ ∃ vs V rd F, CallEntry A .none [ReprTy.of Unit] constHeap ([] ++ [0x40]) ys vs V rd F) ∧
     (True ∧ ∃ vs V rd F, CallEntry A .none [ReprTy.of Unit] constHeap ([] ++ [0x40]) ((), ()) vs V rd F) := by
   have hr := CallableOnN.restrict (ts₁ := [ReprTy.of String]) (ts₂ := [ReprTy.of Unit])
     (H' := constHeap) (r := 0x80) (xs := ("", ())) (args := [0x40]) (hdr := ⟨1, 0, 0, Layout.tagClosure⟩)
@@ -1200,7 +1312,7 @@ theorem pair_restrict_inhabited :
     ⟨empty_dom, trivial⟩
     (fun H'' hH => ⟨0x40, [], rfl, LeanRepr.Local.frame (fun d hd => hH d ⟨0x40, by simp, hd⟩)
       (show LeanRepr.boxed constHeap "" 0x40 by decide), rfl⟩)
-  refine ⟨hr.1, trivial, [box 0], strView 1, readerOf [(0x40, strObj 1)], ⟨fun _ => 0, []⟩, ?_, trivial, ?_, ?_,
+  refine ⟨hr.1, hr.2, trivial, [box 0], strView 1, readerOf [(0x40, strObj 1)], ⟨fun _ => 0, []⟩, ?_, trivial, ?_, ?_,
     ⟨box 0, [], rfl, rfl, rfl⟩⟩
   · refine EntryOK.of_argRefs (args := [0x40]) (argRefs_congr fun q hq => ?_) entry_id
     have h0 : q ≠ box 0 := fun e => hq (e ▸ box_isScalar 0)
@@ -1221,7 +1333,7 @@ example : ∃ B : Nat, ∃ hdr fn fixed spec ws V rd F,
     constHeap 0x80 = some (hdr, .closure fn (fixed.length + [ReprTy.of Unit].length) fixed) ∧
     constSpecs fn = some spec ∧ CallEntry A .none [ReprTy.of Unit] constHeap fixed ((), ()) ws V rd F ∧
     V.Room A B :=
-  let ⟨hc, hD⟩ := pair_restrict_inhabited
+  let ⟨hc, _, hD⟩ := pair_restrict_inhabited
   let ⟨B, _, h⟩ := hc.bound (xs := ((), ())) ⟨trivial, trivial⟩ hD
   ⟨B, h⟩
 

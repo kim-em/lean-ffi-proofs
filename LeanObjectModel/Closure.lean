@@ -992,9 +992,12 @@ representation, kept, leaves no compatible entry room for the bound (a
 string with a capacity filling the range, under a positive bound, say)
 makes the tuple not inheritable, though other representations of it
 leave room, and a binding that only saturates the closure should not
-pay for that (`CallableOnN` alone). Like `CallableOnN`, it does not
-check that `w` is a valid closure, and it promises nothing for a tuple
-no compatible entry has. -/
+pay for that (`CallableOnN` alone; `bigStr_callable_not_inheritable`,
+tests). It does not imply `CallableOnN`: a tuple no compatible entry
+has satisfies it vacuously, so a binding promising calls on `D` itself
+asks for `CallableOnN` as well (or proves an entry exists), while the
+restriction needs only this, as the domain it gives asks for an entry.
+Like `CallableOnN`, it does not check that `w` is a valid closure. -/
 def CallableOnN.Inheritable (A : AddrProfile) (S : CodeSpecs) (Γ : GlobalEnv) (ts : List ReprTy)
     (H : LeanHeap) (w : Nat) (D : ReprTy.Args ts → Prop) : Prop :=
   ∃ hdr fn fixed spec, H w = some (hdr, .closure fn (fixed.length + ts.length) fixed) ∧ S fn = some spec ∧
