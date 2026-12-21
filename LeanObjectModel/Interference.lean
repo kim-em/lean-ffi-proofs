@@ -43,8 +43,10 @@ the deletion-in-progress state is `GlobalInv.lean`'s. What is not here,
 and waits (STATUS.md, *Waiting on*), is any theorem about a call made
 from several threads to the image. That needs the concurrent
 per-invocation source statement of `lean-verified-c-compiler`'s
-milestone 10, and a data-race-free `lean.h` (the relaxed-atomic RC
-change, not yet in a Lean release). Nothing here depends on either.
+milestone 10, applied to `lean.h` under the `m_rc` premise
+(`docs/TRUST.md`, decision 32 b: its plain `m_rc` accesses behave as
+relaxed atomics, so its RC code is data-race-free in that model).
+Nothing here depends on either.
 -/
 
 @[expose] public section

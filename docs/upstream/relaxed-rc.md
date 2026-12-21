@@ -1,7 +1,9 @@
 # Relaxed-atomic reference counts in `lean.h`
 
-Status: Draft. Kim opens it on leanprover/lean4 once milestone 3 has the
-proof that motivates it.
+Not planned to be proposed (decision 32 b); kept for reference.
+Instead, `docs/TRUST.md` states as a premise that `lean.h`'s plain
+accesses to `m_rc` behave as the relaxed atomics of this patch, and
+`scripts/rc-codegen-check.sh` checks it against the patch below.
 
 Everything below is against the pinned toolchain, v4.38.0-rc1
 (`include/lean/lean.h`, lines 393-442 and 721-819, and Lean's sources at
@@ -29,7 +31,7 @@ lean-verified-c-compiler's concurrency theorem is stated for
 data-race-free programs. A program containing this race has undefined
 behaviour, so the theorem says nothing about it, and lean-c-ffi-proofs
 cannot discharge its multi-threaded-object assumption (PLAN.md,
-*Concurrency, and the upstream proposal*) through `lean.h`'s own RC
+*Concurrency, and the `m_rc` premise*) through `lean.h`'s own RC
 code. If every access to `m_rc` is atomic, even relaxed, the program
 has no data races in the C11 sense (under the implementation assumption
 about the atomic cast stated below), and the theorem applies.

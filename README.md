@@ -37,7 +37,8 @@ definitions in the namespace `LeanFFI` (`LeanFFI.LeanCImplements`, `LeanFFI.Lean
 
 **Status.** This package's parts of milestones 1 and 2 are complete. Milestones 3–5 are in progress.
 Some of their remaining items are in open PRs, some have no PR yet, and the concurrent ones wait
-on a Lean release and on compiler work. [STATUS.md](STATUS.md) has the per-milestone evidence and
+on compiler work (`lean-verified-c-compiler` milestone 10). No Lean release is waited on: `lean.h`'s
+plain reference-count accesses are a trusted premise instead (decision 32 b, `docs/TRUST.md`). [STATUS.md](STATUS.md) has the per-milestone evidence and
 the gaps.
 
 See also [PLAN.md](PLAN.md).

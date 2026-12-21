@@ -1,0 +1,786 @@
+# Written by `scripts/rc-codegen-check.sh --record`; do not edit by hand.
+# The differences, function by function, between fixtures/rc_codegen.c
+# compiled by the toolchain's clang against the pinned lean.h and against
+# docs/upstream/relaxed-rc.md's relaxed-atomic patch, each function that
+# differs recorded whole: " " lines are common, "-" lines the pinned
+# header's code, "+" lines the patched one's (whitespace collapsed, local
+# labels renumbered). The check requires exactly these. Each difference is a
+# kind docs/TRUST.md's m_rc row describes: a load folded into a compare
+# (x86-64), the merged reload of lean_dec_ref_known, the hoisted check of
+# the two loops, and the merged 64-bit header store of a fresh object.
+== toolchain-clang-x86_64-O2 f_dec_known
+@@ -1,50 +1,52 @@
+ movl (%rdi), %eax
+ cmpl $1, %eax
+ jne .L0
+ pushq %rbx
+ movq 8(%rdi), %rax
+ testb $1, %al
+ jne .L1
+ movl (%rax), %ecx
+ cmpl $2, %ecx
+ jl .L2
+ decl %ecx
+ movl %ecx, (%rax)
+ .L1:
+ movq 16(%rdi), %rax
+ testb $1, %al
+ jne .L3
+ movl (%rax), %ecx
+ cmpl $1, %ecx
+ jle .L4
+ decl %ecx
+ movl %ecx, (%rax)
+ .L3:
+ popq %rbx
+ jmp mi_free@PLT
+ .L0:
+-jle .L5
++movl (%rdi), %eax
++cmpl $2, %eax
++jl .L5
+ decl %eax
+ movl %eax, (%rdi)
+ retq
+ .L5:
+ testl %eax, %eax
+ jne lean_dec_ref_cold@PLT
+ retq
+ .L2:
+ testl %ecx, %ecx
+ je .L1
+ movq %rdi, %rbx
+ movq %rax, %rdi
+ callq lean_dec_ref_cold@PLT
+ movq %rbx, %rdi
+ jmp .L1
+ .L4:
+ testl %ecx, %ecx
+ je .L3
+ movq %rdi, %rbx
+ movq %rax, %rdi
+ callq lean_dec_ref_cold@PLT
+ movq %rbx, %rdi
+ popq %rbx
+ jmp mi_free@PLT
+== toolchain-clang-x86_64-O2 f_excl
+@@ -1,3 +1,4 @@
+-cmpl $1, (%rdi)
++movl (%rdi), %eax
++cmpl $1, %eax
+ sete %al
+ retq
+== toolchain-clang-x86_64-O2 f_excl_obj
+@@ -1,7 +1,8 @@
+ movb $1, %al
+ testb $1, %dil
+ jne .L0
+-cmpl $1, (%rdi)
++movl (%rdi), %eax
++cmpl $1, %eax
+ sete %al
+ .L0:
+ retq
+== toolchain-clang-x86_64-O2 f_fill64
+@@ -1,35 +1,30 @@
+ movq %rdi, %rax
+ testq %rsi, %rsi
+ je .L0
++pushq %r15
+ pushq %r14
+ pushq %rbx
+-pushq %rax
+-cmpl $1, (%rax)
+-je .L1
+-movq 16(%rax), %rcx
++movq %rdx, %rbx
++movq %rsi, %r14
++xorl %r15d, %r15d
++jmp .L1
++.L2:
++leaq (%rbx,%r15), %rcx
++movq %rcx, 24(%rax,%r15,8)
++incq %r15
++cmpq %r15, %r14
++je .L3
++.L1:
++movl (%rax), %ecx
++cmpl $1, %ecx
++je .L2
++movq 16(%rax), %rsi
+ movq %rax, %rdi
+-movq %rsi, %rbx
+-movq %rcx, %rsi
+-movq %rdx, %r14
+ callq lean_copy_sarray_nonlinear@PLT
+-movq %rbx, %rsi
+-movq %r14, %rdx
+-.L1:
+-movq %rdx, 24(%rax)
+-cmpq $1, %rsi
+-je .L2
+-decq %rsi
+-incq %rdx
+-xorl %ecx, %ecx
++jmp .L2
+ .L3:
+-leaq (%rdx,%rcx), %rdi
+-movq %rdi, 32(%rax,%rcx,8)
+-incq %rcx
+-cmpq %rcx, %rsi
+-jne .L3
+-.L2:
+-addq $8, %rsp
+ popq %rbx
+ popq %r14
++popq %r15
+ .L0:
+ retq
+== toolchain-clang-x86_64-O2 f_fill8
+@@ -1,28 +1,28 @@
+ movq %rdi, %rax
+ testq %rsi, %rsi
+ je .L0
++pushq %r14
+ pushq %rbx
+-cmpl $1, (%rax)
+-je .L1
+-movq 16(%rax), %rcx
++pushq %rax
++movq %rsi, %rbx
++xorl %r14d, %r14d
++jmp .L1
++.L2:
++movb %r14b, 24(%rax,%r14)
++incq %r14
++cmpq %r14, %rbx
++je .L3
++.L1:
++movl (%rax), %ecx
++cmpl $1, %ecx
++je .L2
++movq 16(%rax), %rsi
+ movq %rax, %rdi
+-movq %rsi, %rbx
+-movq %rcx, %rsi
+ callq lean_copy_sarray_nonlinear@PLT
+-movq %rbx, %rsi
+-.L1:
+-movb $0, 24(%rax)
+-cmpq $1, %rsi
+-je .L2
+-decq %rsi
+-xorl %ecx, %ecx
++jmp .L2
+ .L3:
+-movq %rcx, %rdx
+-incq %rcx
+-movb %cl, 25(%rax,%rdx)
+-cmpq %rcx, %rsi
+-jne .L3
+-.L2:
++addq $8, %rsp
+ popq %rbx
++popq %r14
+ .L0:
+ retq
+== toolchain-clang-x86_64-O2 f_has_rc
+@@ -1,3 +1,4 @@
+-cmpl $0, (%rdi)
++movl (%rdi), %eax
++testl %eax, %eax
+ setne %al
+ retq
+== toolchain-clang-x86_64-O2 f_is_never_freed
+@@ -1,3 +1,4 @@
+-cmpl $-1610612735, (%rdi)
++movl (%rdi), %eax
++cmpl $-1610612735, %eax
+ setb %al
+ retq
+== toolchain-clang-x86_64-O2 f_is_persistent
+@@ -1,3 +1,4 @@
+-cmpl $0, (%rdi)
++movl (%rdi), %eax
++testl %eax, %eax
+ sete %al
+ retq
+== toolchain-clang-x86_64-O2 f_is_st
+@@ -1,3 +1,4 @@
+-cmpl $0, (%rdi)
++movl (%rdi), %eax
++testl %eax, %eax
+ setg %al
+ retq
+== toolchain-clang-x86_64-O2 f_is_unstuck_mt
+@@ -1,3 +1,4 @@
+-cmpl $-1879048191, (%rdi)
++movl (%rdi), %eax
++cmpl $-1879048191, %eax
+ setae %al
+ retq
+== toolchain-clang-x86_64-O2 f_set_non_heap_header
+@@ -1,3 +1,3 @@
+-movabsq $216735800786681856, %rax
+-movq %rax, (%rdi)
++movl $0, (%rdi)
++movl $50462736, 4(%rdi)
+ retq
+== toolchain-clang-x86_64-O2 f_shared
+@@ -1,3 +1,4 @@
+-cmpl $2, (%rdi)
++movl (%rdi), %eax
++cmpl $2, %eax
+ setge %al
+ retq
+== toolchain-clang-x86_64-O3 f_dec_known
+@@ -1,50 +1,52 @@
+ movl (%rdi), %eax
+ cmpl $1, %eax
+ jne .L0
+ pushq %rbx
+ movq 8(%rdi), %rax
+ testb $1, %al
+ jne .L1
+ movl (%rax), %ecx
+ cmpl $2, %ecx
+ jl .L2
+ decl %ecx
+ movl %ecx, (%rax)
+ .L1:
+ movq 16(%rdi), %rax
+ testb $1, %al
+ jne .L3
+ movl (%rax), %ecx
+ cmpl $1, %ecx
+ jle .L4
+ decl %ecx
+ movl %ecx, (%rax)
+ .L3:
+ popq %rbx
+ jmp mi_free@PLT
+ .L0:
+-jle .L5
++movl (%rdi), %eax
++cmpl $2, %eax
++jl .L5
+ decl %eax
+ movl %eax, (%rdi)
+ retq
+ .L5:
+ testl %eax, %eax
+ jne lean_dec_ref_cold@PLT
+ retq
+ .L2:
+ testl %ecx, %ecx
+ je .L1
+ movq %rdi, %rbx
+ movq %rax, %rdi
+ callq lean_dec_ref_cold@PLT
+ movq %rbx, %rdi
+ jmp .L1
+ .L4:
+ testl %ecx, %ecx
+ je .L3
+ movq %rdi, %rbx
+ movq %rax, %rdi
+ callq lean_dec_ref_cold@PLT
+ movq %rbx, %rdi
+ popq %rbx
+ jmp mi_free@PLT
+== toolchain-clang-x86_64-O3 f_excl
+@@ -1,3 +1,4 @@
+-cmpl $1, (%rdi)
++movl (%rdi), %eax
++cmpl $1, %eax
+ sete %al
+ retq
+== toolchain-clang-x86_64-O3 f_excl_obj
+@@ -1,7 +1,8 @@
+ movb $1, %al
+ testb $1, %dil
+ jne .L0
+-cmpl $1, (%rdi)
++movl (%rdi), %eax
++cmpl $1, %eax
+ sete %al
+ .L0:
+ retq
+== toolchain-clang-x86_64-O3 f_fill64
+@@ -1,35 +1,30 @@
+ movq %rdi, %rax
+ testq %rsi, %rsi
+ je .L0
++pushq %r15
+ pushq %r14
+ pushq %rbx
+-pushq %rax
+-cmpl $1, (%rax)
+-je .L1
+-movq 16(%rax), %rcx
++movq %rdx, %rbx
++movq %rsi, %r14
++xorl %r15d, %r15d
++jmp .L1
++.L2:
++leaq (%rbx,%r15), %rcx
++movq %rcx, 24(%rax,%r15,8)
++incq %r15
++cmpq %r15, %r14
++je .L3
++.L1:
++movl (%rax), %ecx
++cmpl $1, %ecx
++je .L2
++movq 16(%rax), %rsi
+ movq %rax, %rdi
+-movq %rsi, %rbx
+-movq %rcx, %rsi
+-movq %rdx, %r14
+ callq lean_copy_sarray_nonlinear@PLT
+-movq %rbx, %rsi
+-movq %r14, %rdx
+-.L1:
+-movq %rdx, 24(%rax)
+-cmpq $1, %rsi
+-je .L2
+-decq %rsi
+-incq %rdx
+-xorl %ecx, %ecx
++jmp .L2
+ .L3:
+-leaq (%rdx,%rcx), %rdi
+-movq %rdi, 32(%rax,%rcx,8)
+-incq %rcx
+-cmpq %rcx, %rsi
+-jne .L3
+-.L2:
+-addq $8, %rsp
+ popq %rbx
+ popq %r14
++popq %r15
+ .L0:
+ retq
+== toolchain-clang-x86_64-O3 f_fill8
+@@ -1,28 +1,28 @@
+ movq %rdi, %rax
+ testq %rsi, %rsi
+ je .L0
++pushq %r14
+ pushq %rbx
+-cmpl $1, (%rax)
+-je .L1
+-movq 16(%rax), %rcx
++pushq %rax
++movq %rsi, %rbx
++xorl %r14d, %r14d
++jmp .L1
++.L2:
++movb %r14b, 24(%rax,%r14)
++incq %r14
++cmpq %r14, %rbx
++je .L3
++.L1:
++movl (%rax), %ecx
++cmpl $1, %ecx
++je .L2
++movq 16(%rax), %rsi
+ movq %rax, %rdi
+-movq %rsi, %rbx
+-movq %rcx, %rsi
+ callq lean_copy_sarray_nonlinear@PLT
+-movq %rbx, %rsi
+-.L1:
+-movb $0, 24(%rax)
+-cmpq $1, %rsi
+-je .L2
+-decq %rsi
+-xorl %ecx, %ecx
++jmp .L2
+ .L3:
+-movq %rcx, %rdx
+-incq %rcx
+-movb %cl, 25(%rax,%rdx)
+-cmpq %rcx, %rsi
+-jne .L3
+-.L2:
++addq $8, %rsp
+ popq %rbx
++popq %r14
+ .L0:
+ retq
+== toolchain-clang-x86_64-O3 f_has_rc
+@@ -1,3 +1,4 @@
+-cmpl $0, (%rdi)
++movl (%rdi), %eax
++testl %eax, %eax
+ setne %al
+ retq
+== toolchain-clang-x86_64-O3 f_is_never_freed
+@@ -1,3 +1,4 @@
+-cmpl $-1610612735, (%rdi)
++movl (%rdi), %eax
++cmpl $-1610612735, %eax
+ setb %al
+ retq
+== toolchain-clang-x86_64-O3 f_is_persistent
+@@ -1,3 +1,4 @@
+-cmpl $0, (%rdi)
++movl (%rdi), %eax
++testl %eax, %eax
+ sete %al
+ retq
+== toolchain-clang-x86_64-O3 f_is_st
+@@ -1,3 +1,4 @@
+-cmpl $0, (%rdi)
++movl (%rdi), %eax
++testl %eax, %eax
+ setg %al
+ retq
+== toolchain-clang-x86_64-O3 f_is_unstuck_mt
+@@ -1,3 +1,4 @@
+-cmpl $-1879048191, (%rdi)
++movl (%rdi), %eax
++cmpl $-1879048191, %eax
+ setae %al
+ retq
+== toolchain-clang-x86_64-O3 f_set_non_heap_header
+@@ -1,3 +1,3 @@
+-movabsq $216735800786681856, %rax
+-movq %rax, (%rdi)
++movl $0, (%rdi)
++movl $50462736, 4(%rdi)
+ retq
+== toolchain-clang-x86_64-O3 f_shared
+@@ -1,3 +1,4 @@
+-cmpl $2, (%rdi)
++movl (%rdi), %eax
++cmpl $2, %eax
+ setge %al
+ retq
+== toolchain-clang-aarch64-O2 f_dec_known
+@@ -1,48 +1,50 @@
+ ldr w8, [x0]
+-subs w9, w8, #1
++cmp w8, #1
+ b.ne .L0
+ sub sp, sp, #32
+ stp x29, x30, [sp, #16]
+ add x29, sp, #16
+ ldr x8, [x0, #8]
+ tbnz w8, #0, .L1
+ ldr w9, [x8]
+ cmp w9, #2
+ b.lt .L2
+ sub w9, w9, #1
+ str w9, [x8]
+ .L1:
+ ldr x8, [x0, #16]
+ tbnz w8, #0, .L3
+ ldr w9, [x8]
+ subs w10, w9, #1
+ b.le .L4
+ str w10, [x8]
+ .L3:
+ ldp x29, x30, [sp, #16]
+ add sp, sp, #32
+ b mi_free
+ .L0:
++ldr w8, [x0]
+ cmp w8, #2
+ b.lt .L5
+-str w9, [x0]
++sub w8, w8, #1
++str w8, [x0]
+ ret
+ .L5:
+ cbz w8, .L6
+ b lean_dec_ref_cold
+ .L2:
+ cbz w9, .L1
+ str x0, [sp, #8]
+ mov x0, x8
+ bl lean_dec_ref_cold
+ ldr x0, [sp, #8]
+ b .L1
+ .L4:
+ cbz w9, .L3
+ str x0, [sp, #8]
+ mov x0, x8
+ bl lean_dec_ref_cold
+ ldr x0, [sp, #8]
+ b .L3
+ .L6:
+ ret
+== toolchain-clang-aarch64-O2 f_fill64
+@@ -1,31 +1,28 @@
+ cbz x1, .L0
+-stp x29, x30, [sp, #-32]!
+-stp x20, x19, [sp, #16]
++stp x29, x30, [sp, #-48]!
++str x21, [sp, #16]
++stp x20, x19, [sp, #32]
+ mov x29, sp
++mov x19, x2
++mov x20, x1
++mov w21, #24
++b .L1
++.L2:
++subs x20, x20, #1
++str x19, [x0, x21]
++add x19, x19, #1
++add x21, x21, #8
++b.eq .L3
++.L1:
+ ldr w8, [x0]
+ cmp w8, #1
+-b.eq .L1
+-ldr x8, [x0, #16]
+-mov x19, x1
+-mov x20, x2
+-mov x1, x8
++b.eq .L2
++ldr x1, [x0, #16]
+ bl lean_copy_sarray_nonlinear
+-mov x1, x19
+-mov x2, x20
+-.L1:
+-subs x8, x1, #1
+-str x2, [x0, #24]
+-b.eq .L2
+-add x9, x2, #1
+-mov w10, #32
++b .L2
+ .L3:
+-subs x8, x8, #1
+-str x9, [x0, x10]
+-add x9, x9, #1
+-add x10, x10, #8
+-b.ne .L3
+-.L2:
+-ldp x20, x19, [sp, #16]
+-ldp x29, x30, [sp], #32
++ldp x20, x19, [sp, #32]
++ldr x21, [sp, #16]
++ldp x29, x30, [sp], #48
+ .L0:
+ ret
+== toolchain-clang-aarch64-O2 f_fill8
+@@ -1,28 +1,25 @@
+ cbz x1, .L0
+ stp x29, x30, [sp, #-32]!
+-str x19, [sp, #16]
++stp x20, x19, [sp, #16]
+ mov x29, sp
++mov x19, x1
++mov x20, xzr
++b .L1
++.L2:
++add x8, x0, x20
++strb w20, [x8, #24]
++add x20, x20, #1
++cmp x19, x20
++b.eq .L3
++.L1:
+ ldr w8, [x0]
+ cmp w8, #1
+-b.eq .L1
+-ldr x8, [x0, #16]
+-mov x19, x1
+-mov x1, x8
++b.eq .L2
++ldr x1, [x0, #16]
+ bl lean_copy_sarray_nonlinear
+-mov x1, x19
+-.L1:
+-subs x8, x1, #1
+-strb wzr, [x0, #24]
+-b.eq .L2
+-mov w9, #25
++b .L2
+ .L3:
+-subs x8, x8, #1
+-sub w10, w9, #24
+-strb w10, [x0, x9]
+-add x9, x9, #1
+-b.ne .L3
+-.L2:
+-ldr x19, [sp, #16]
++ldp x20, x19, [sp, #16]
+ ldp x29, x30, [sp], #32
+ .L0:
+ ret
+== toolchain-clang-aarch64-O2 f_set_non_heap_header
+@@ -1,4 +1,5 @@
+-mov x8, #68719476736
+-movk x8, #770, lsl #48
+-str x8, [x0]
++mov w8, #16
++str wzr, [x0]
++movk w8, #770, lsl #16
++str w8, [x0, #4]
+ ret
+== toolchain-clang-aarch64-O3 f_dec_known
+@@ -1,50 +1,52 @@
+ ldr w8, [x0]
+-subs w9, w8, #1
++cmp w8, #1
+ b.ne .L0
+ sub sp, sp, #32
+ stp x29, x30, [sp, #16]
+ add x29, sp, #16
+ ldr x8, [x0, #8]
+ tbnz w8, #0, .L1
+ ldr w9, [x8]
+ cmp w9, #2
+ b.lt .L2
+ sub w9, w9, #1
+ str w9, [x8]
+ .L1:
+ ldr x8, [x0, #16]
+ tbnz w8, #0, .L3
+ ldr w9, [x8]
+ subs w10, w9, #1
+ b.le .L4
+ str w10, [x8]
+ .L3:
+ ldp x29, x30, [sp, #16]
+ add sp, sp, #32
+ b mi_free
+ .L0:
++ldr w8, [x0]
+ cmp w8, #2
+ b.lt .L5
+-str w9, [x0]
++sub w8, w8, #1
++str w8, [x0]
+ ret
+ .L5:
+ cbz w8, .L6
+ b lean_dec_ref_cold
+ .L2:
+ cbz w9, .L1
+ str x0, [sp, #8]
+ mov x0, x8
+ bl lean_dec_ref_cold
+ ldr x0, [sp, #8]
+ b .L1
+ .L4:
+ cbz w9, .L3
+ str x0, [sp, #8]
+ mov x0, x8
+ bl lean_dec_ref_cold
+ ldr x0, [sp, #8]
+ ldp x29, x30, [sp, #16]
+ add sp, sp, #32
+ b mi_free
+ .L6:
+ ret
+== toolchain-clang-aarch64-O3 f_fill64
+@@ -1,31 +1,28 @@
+ cbz x1, .L0
+-stp x29, x30, [sp, #-32]!
+-stp x20, x19, [sp, #16]
++stp x29, x30, [sp, #-48]!
++str x21, [sp, #16]
++stp x20, x19, [sp, #32]
+ mov x29, sp
++mov x19, x2
++mov x20, x1
++mov w21, #24
++b .L1
++.L2:
++subs x20, x20, #1
++str x19, [x0, x21]
++add x19, x19, #1
++add x21, x21, #8
++b.eq .L3
++.L1:
+ ldr w8, [x0]
+ cmp w8, #1
+-b.eq .L1
+-ldr x8, [x0, #16]
+-mov x19, x1
+-mov x20, x2
+-mov x1, x8
++b.eq .L2
++ldr x1, [x0, #16]
+ bl lean_copy_sarray_nonlinear
+-mov x1, x19
+-mov x2, x20
+-.L1:
+-subs x8, x1, #1
+-str x2, [x0, #24]
+-b.eq .L2
+-add x9, x2, #1
+-mov w10, #32
++b .L2
+ .L3:
+-subs x8, x8, #1
+-str x9, [x0, x10]
+-add x9, x9, #1
+-add x10, x10, #8
+-b.ne .L3
+-.L2:
+-ldp x20, x19, [sp, #16]
+-ldp x29, x30, [sp], #32
++ldp x20, x19, [sp, #32]
++ldr x21, [sp, #16]
++ldp x29, x30, [sp], #48
+ .L0:
+ ret
+== toolchain-clang-aarch64-O3 f_fill8
+@@ -1,28 +1,25 @@
+ cbz x1, .L0
+ stp x29, x30, [sp, #-32]!
+-str x19, [sp, #16]
++stp x20, x19, [sp, #16]
+ mov x29, sp
++mov x19, x1
++mov x20, xzr
++b .L1
++.L2:
++add x8, x0, x20
++strb w20, [x8, #24]
++add x20, x20, #1
++cmp x19, x20
++b.eq .L3
++.L1:
+ ldr w8, [x0]
+ cmp w8, #1
+-b.eq .L1
+-ldr x8, [x0, #16]
+-mov x19, x1
+-mov x1, x8
++b.eq .L2
++ldr x1, [x0, #16]
+ bl lean_copy_sarray_nonlinear
+-mov x1, x19
+-.L1:
+-subs x8, x1, #1
+-strb wzr, [x0, #24]
+-b.eq .L2
+-mov w9, #25
++b .L2
+ .L3:
+-subs x8, x8, #1
+-sub w10, w9, #24
+-strb w10, [x0, x9]
+-add x9, x9, #1
+-b.ne .L3
+-.L2:
+-ldr x19, [sp, #16]
++ldp x20, x19, [sp, #16]
+ ldp x29, x30, [sp], #32
+ .L0:
+ ret
+== toolchain-clang-aarch64-O3 f_set_non_heap_header
+@@ -1,4 +1,5 @@
+-mov x8, #68719476736
+-movk x8, #770, lsl #48
+-str x8, [x0]
++mov w8, #16
++str wzr, [x0]
++movk w8, #770, lsl #16
++str w8, [x0, #4]
+ ret

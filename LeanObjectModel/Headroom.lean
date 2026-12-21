@@ -64,8 +64,8 @@ adjustments checked against older values stay within the margin. In the
 pinned runtime the checks read `m_rc` through `lean_internal_get_rc`
 (lean.h:393-403): a plain load outside TSan builds, which races with
 the atomic adds and has no defined value under the C memory model, and a
-sequentially consistent load under TSan. Under the relaxed-atomic
-reading `docs/upstream/relaxed-rc.md` proposes, a thread with no
+sequentially consistent load under TSan. Under the `m_rc` premise
+(`docs/TRUST.md`), which reads those plain loads as relaxed, a thread with no
 happens-before edge from the write that froze the count may check an
 older value and commit after it. Either way, the bound on adjustments
 checked against values from before the freeze is part of the trusted
