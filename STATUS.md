@@ -2709,12 +2709,13 @@ and its exit are on main.
       but applied again after one, once the state reached is
       re-anchored as a lift (`RunState.eq_lift`) and the lemma's
       premises are established there: the discipline the step keeps
-      (`OtherStep.discipline`), but not the roots or the interim
-      premises (another thread may drop the last reference outside the
+      (`OtherStep.discipline`), and the interim premises again
+      (another thread may drop the last reference outside the
       call to an object the call reads whose one slot an `edgeInc`
       discounts, so `hedge` fails); tested after another thread's update
-      (`PendingEdge.lean`) and at a lift whose call holds what its
-      anchor's did not (`RelySteps.lean`). No other thread's step adds a
+      (`PendingEdge.lean`), at a lift whose call holds what its
+      anchor's did not and at one with a nonempty suffix, the premise
+      on the anchor's ledger alone (`RelySteps.lean`). No other thread's step adds a
       pending or attributed increment yet (`OtherStep.pend_eq`; D2b's
       writer steps will), so `hedge` stays until D2b's lender records
       discharge it. A code's run among other threads' steps,
