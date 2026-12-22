@@ -1298,7 +1298,10 @@ and its exit are on main.
     derived (`TempRun.bigTempLive`) and its boundary's residue empty
     (`TempRun.boundary_sign`); and one whose stored temporary's drop,
     the deletion's decrement of the box at `LEAN_RC_STICKY_DROP`, skips,
-    its residue one `skippedDrop` the invariant needs. The calls that run
+    its residue one `skippedDrop` the invariant needs; and one whose
+    holder also holds an object of the call's with its own edge to the
+    box, the holder's deletion freeing both and moving the box's count
+    by two, one logged (`dropStored`'s descendant drops, `m = 1`). The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
   - The closure and big-number contracts as runs of the call's own
