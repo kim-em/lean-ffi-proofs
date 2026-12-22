@@ -77,7 +77,7 @@ def caller : Nat → Nat := heldOf [(0x40, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x40
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -117,8 +117,9 @@ theorem disc : Discipline Q caller s where
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + caller q ≤ held q; have := caller_le q; omega
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    subst hq; show 0 + caller 0x40 + 0 ≤ held 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + caller q ≤ held q; have := caller_le q; omega
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -264,8 +265,7 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
   rw [show (s.thunkClaim 0x40 tHdr 24 0x80 rdc).g.V.heap 0x80 = some F from (by decide : V₁.heap 0x80 = some F)] at ho
   cases ho
   simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
-  refine ⟨fun q hq h0 _ => absurd h0 (by subst hq; decide),
-    ⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, F.extent) ∈ V₁.blocks by decide),
+  refine ⟨⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, F.extent) ∈ V₁.blocks by decide),
       fun h => absurd h (by unfold Q; decide)⟩,
       fun h => absurd rfl h⟩,
     fun spec hS Vc rdc' hrc s₁ hRE => ?_⟩
@@ -328,7 +328,7 @@ def grd : ByteReader := readerOf gl
 
 def gheld : Nat → Nat := heldOf [(0x40, 1)]
 
-def gs : RunState := ⟨⟨gV, grd, gheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def gs : RunState := ⟨⟨gV, grd, gheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem gwf : gV.WF A grd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -358,8 +358,9 @@ theorem gdisc : Discipline Q caller gs where
     ⟨globalCount_of_check (l := gl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + caller q ≤ gheld q; simp [caller, gheld]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    subst hq; show 0 + caller 0x40 + 0 ≤ gheld 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + caller q ≤ gheld q; simp [caller, gheld]
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -446,7 +447,7 @@ def hcaller : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
 steps protect the string (`Q` less the thunk nonempty). -/
 def hQ : Nat → Prop := fun q => q = 0x40 ∨ q = 0x200
 
-def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem hwf : hV.WF A hrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -475,8 +476,9 @@ theorem hdisc : Discipline hQ hcaller hs where
     ⟨globalCount_of_check (l := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hcaller q ≤ hheld q; simp [hcaller, hheld]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    show 0 + hcaller q + 0 ≤ hheld q; simp [hcaller, hheld]
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hcaller q ≤ hheld q; simp [hcaller, hheld]
+  pendWF := GState.PendingWF.nil
   present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -604,8 +606,7 @@ theorem hhdom (E : RuntimeEnv A) : ForceDom A hQ hcaller kSpecs E hs 0x40 := by
     (by decide : hV₁.heap 0x80 = some hF)] at ho
   cases ho
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
-  refine ⟨fun q hq h0 _ => absurd h0 (by rcases hq with rfl | rfl <;> decide),
-    ⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, hF.extent) ∈ hV₁.blocks by decide),
+  refine ⟨⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, hF.extent) ∈ hV₁.blocks by decide),
       fun h => absurd h (by unfold hQ; decide)⟩,
       fun h => absurd rfl h⟩,
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
@@ -705,7 +706,7 @@ def srd : ByteReader := readerOf sl
 
 def sheld : Nat → Nat := heldOf [(0x40, 1)]
 
-def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem swf : sV.WF A srd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -735,8 +736,9 @@ theorem sdisc : Discipline Q caller ss where
     ⟨globalCount_of_check (l := sl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + caller q ≤ sheld q; simp [caller, sheld]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    subst hq; show 0 + caller 0x40 + 0 ≤ sheld 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + caller q ≤ sheld q; simp [caller, sheld]
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -835,8 +837,7 @@ theorem shdom (E : RuntimeEnv A) : ForceDom A Q caller iSpecs E ss 0x40 := by
     (by decide : sV₁.heap 0x80 = some F)] at ho
   cases ho
   simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
-  refine ⟨fun q hq h0 _ => absurd h0 (by subst hq; decide),
-    ⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, F.extent) ∈ sV₁.blocks by decide),
+  refine ⟨⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, F.extent) ∈ sV₁.blocks by decide),
       fun h => absurd h (by unfold Q; decide)⟩,
       fun h => absurd rfl h⟩,
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
@@ -897,7 +898,7 @@ def rl : List (Nat × Obj) := [(0x40, T), (0x80, rF), (0x100, rM)]
 
 def rs : RunState :=
   ⟨⟨⟨.ofList rl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩, readerOf rl, heldOf [(0x40, 1), (0x100, 1)],
-    [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 /-- **The claim's `keepQ` rejects a closure capturing a protected shared
 object**, though the caller holds that object directly: the claim takes

@@ -97,7 +97,7 @@ theorem nested :
         (s₀.resume s₀.mine s₂) ∧
       LoanTrace hf 0x40 Bx (tr.map (RunStep.resume s₀ s₀.mine)) ∧
       LoanTrace (s₀.calleeHf hf s₀.mine) 0x40 Bx tr := by
-  obtain ⟨hrun, hl⟩ := TRun.nestMut discipline₀ (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl) (fun _ h => h.elim)
+  obtain ⟨hrun, hl⟩ := TRun.nestMut discipline₀ (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
     (fun _ h => h) (fun _ h => h.elim) runCallee
   exact ⟨hrun, (hl _ _ loanB₀).1, (hl _ _ loanB₀).2 (by decide)⟩
 
@@ -140,7 +140,7 @@ example : Rely Q₀ hf s₀.g.V.heap s₂.g.V.heap ∧
     ∃ o o', s₀.g.V.heap 0x200 = some o ∧ s₂.g.V.heap 0x200 = some o' ∧
       InPlaceRun (hf 0x200) o o' ∧ o ≠ o' := by
   obtain ⟨-, hr, hin⟩ := GRun.nestInPlace discipline₀ (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
-    (fun _ _ _ h => absurd h (by simp)) (fun _ h => .inl h)
+    (fun _ h => .inl h)
     (fun a hq hq₀ => by
       rcases hq with rfl | rfl
       · exact absurd rfl hq₀

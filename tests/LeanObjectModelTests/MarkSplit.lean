@@ -81,14 +81,14 @@ def ts1 : MarkWalk := os.2.markPushList.foldl MarkWalk.push
 
 def rs1 : Marking := { rs0 with todo := ts1.todo, cap := ts1.cap, reqs := ts1.reqs, done := ts1.done }
 
-def ss0 (rd : ByteReader) : GState := ⟨Vr cs, rd, hs, [], [], [], [], [], []⟩
+def ss0 (rd : ByteReader) : GState := ⟨Vr cs, rd, hs, [], [], [], [], [], [], []⟩
 
 def ss1 (rd : ByteReader) : GState := { ss0 rd with marks := [rs0] }
 
 def Vs1 : AllocView := { Vr cs with heap := (Vr cs).heap.markRc [0x100] markMtRc }
 
 def ss2 (rd' : ByteReader) : GState :=
-  ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rs1]⟩
+  ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rs1], []⟩
 
 def ss3 (rd' : ByteReader) : GState := { ss2 rd' with marks := [] }
 
@@ -186,7 +186,7 @@ def tp1 : MarkWalk := op.2.markPushList.foldl MarkWalk.push
 
 def rp1 : Marking := { rp0 with todo := tp1.todo, cap := tp1.cap, reqs := tp1.reqs, done := tp1.done }
 
-def sp0 (rd : ByteReader) : GState := ⟨V, rd, heldOf hl, [], [], [], [], [], []⟩
+def sp0 (rd : ByteReader) : GState := ⟨V, rd, heldOf hl, [], [], [], [], [], [], []⟩
 
 def sp1 (rd : ByteReader) : GState := { sp0 rd with marks := [rp0] }
 
@@ -194,7 +194,7 @@ def Vp1 : AllocView := { V with heap := V.heap.markRc [0x100] markMtRc }
 
 def sp2 (rd' : ByteReader) : GState :=
   ⟨Vp1, rd', heldOf hl, [] ++ markResetLedger V.heap [0x100, 0x200, 0x300] (heldOf hl) [] [0x100],
-    [], [], [], [], [rp1]⟩
+    [], [], [], [], [rp1], []⟩
 
 theorem op_at : V.heap 0x100 = some op := rfl
 
@@ -340,7 +340,7 @@ def rp2 : Marking := { rp1 with todo := tp2.todo, cap := tp2.cap, reqs := tp2.re
 
 def Vp2 : AllocView := { Vp1 with heap := Vp1.heap.markRc [] markMtRc }
 
-def sp3 (rd : ByteReader) : GState := ⟨Vp2, rd, heldOf hl, [], [], [], [], [], [rp2]⟩
+def sp3 (rd : ByteReader) : GState := ⟨Vp2, rd, heldOf hl, [], [], [], [], [], [rp2], []⟩
 
 /-- The walk after `C` is popped and marked: the worklist empty. -/
 def tp3 : MarkWalk := ⟨Vp2.heap.setRc 0x200 (markMtRc 1), [], tp2.cap, tp2.reqs, tp2.done ++ [0x200]⟩
@@ -349,7 +349,7 @@ def rp3 : Marking := { rp2 with todo := tp3.todo, cap := tp3.cap, reqs := tp3.re
 
 def Vp3 : AllocView := { Vp2 with heap := Vp2.heap.markRc [0x200] markMtRc }
 
-def sp4 (rd : ByteReader) : GState := ⟨Vp3, rd, heldOf hl, [], [], [], [], [], [rp3]⟩
+def sp4 (rd : ByteReader) : GState := ⟨Vp3, rd, heldOf hl, [], [], [], [], [], [rp3], []⟩
 
 /-- The finished state: the record gone. -/
 def sp5 (rd : ByteReader) : GState := { sp4 rd with marks := [] }
@@ -510,14 +510,14 @@ failed, its worklist freed, the requests up to the failing one. -/
 def rw1 : Marking :=
   { rw0 with todo := [], cap := 0, reqs := tw1.reqs.take 1, done := tw1.done, failed := true }
 
-def sw0 (rd : ByteReader) : GState := ⟨W, rd, hw, [], [], [], [], [], []⟩
+def sw0 (rd : ByteReader) : GState := ⟨W, rd, hw, [], [], [], [], [], [], []⟩
 
 def sw1 (rd : ByteReader) : GState := { sw0 rd with marks := [rw0] }
 
 def Ww1 : AllocView := { W with heap := W.heap.markRc [0x100] markMtRc }
 
 def sw2 (rd' : ByteReader) : GState :=
-  ⟨Ww1, rd', hw, [] ++ markResetLedger W.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rw1]⟩
+  ⟨Ww1, rd', hw, [] ++ markResetLedger W.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rw1], []⟩
 
 theorem ow_at : W.heap 0x100 = some ow := rfl
 
@@ -621,14 +621,14 @@ theorem tv1_reqs : tv1.reqs = [256, 512] := by decide
 def rv1 : Marking :=
   { rv0 with todo := [], cap := 0, reqs := tv1.reqs.take 1, done := tv1.done, failed := true }
 
-def sv0 (rd : ByteReader) : GState := ⟨W₂, rd, hw, [], [], [], [], [], []⟩
+def sv0 (rd : ByteReader) : GState := ⟨W₂, rd, hw, [], [], [], [], [], [], []⟩
 
 def sv1 (rd : ByteReader) : GState := { sv0 rd with marks := [rv0] }
 
 def Wv1 : AllocView := { W₂ with heap := W₂.heap.markRc [0x100] markMtRc }
 
 def sv2 (rd' : ByteReader) : GState :=
-  ⟨Wv1, rd', hw, [] ++ markResetLedger W₂.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rv1]⟩
+  ⟨Wv1, rd', hw, [] ++ markResetLedger W₂.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rv1], []⟩
 
 theorem rv1_reqs : rv1.reqs = [256] := by decide
 theorem hstv {rd : ByteReader} : MarkStep isUnshared markMtRc (rv0.walk (sv1 rd).V.heap) tv1 :=
@@ -665,7 +665,7 @@ def rv2 : Marking :=
   { rv0 with todo := [], cap := 0, reqs := tv1.reqs.take 2, done := tv1.done, failed := true }
 
 def sv3 (rd' : ByteReader) : GState :=
-  ⟨Wv1, rd', hw, [] ++ markResetLedger W₂.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rv2]⟩
+  ⟨Wv1, rd', hw, [] ++ markResetLedger W₂.heap [0x100, 0x400] hw [] [0x100], [], [], [], [], [rv2], []⟩
 
 theorem failv₂ {rd rd' : ByteReader} (hV : W₂.WF A rd)
     (hwr : MarkWrites [0x100] markMtRc W₂ rd Wv1 rd') : MarkSplit A Q (sv1 rd) (sv3 rd') := by
@@ -778,8 +778,13 @@ theorem releases (rd' : ByteReader) :
     .release (i := 0) (r := rz1) rfl rfl (by simp [rz1, rz, Marking.spend, rw1, rw0, Mw_eq])
       (sz_unparked (r := rz1) rfl (fun q => rz_parked q) _) rfl
   refine ⟨h1, h2, h1.otherStep rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun q => ?_)
-    (fun _ _ h => absurd h (Nat.lt_irrefl 0)) (fun r a h => ?_) rfl⟩
+    (fun q => ?_) (fun r a h => ?_) rfl⟩
   · simp [GState.markHeld, Marking.foreign, sz, rz_parked]
+  · simp [GState.markHeld, Marking.foreign, GState.pendHeld, sz, sw2, rz_parked]
+    rw [List.count_eq_zero.mpr fun h => by
+      obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem h
+      cases he]
+    exact Nat.zero_le _
   · obtain ⟨_, _, _, _, he⟩ := markResetLedger_mem (List.count_pos_iff.mp h)
     cases he
 
@@ -823,7 +828,7 @@ def rc1 : Marking := { rc0 with todo := ts1.todo, cap := ts1.cap, reqs := ts1.re
 def cg1 (rd : ByteReader) : GState := { ss0 rd with marks := [rc0] }
 
 def cg2 (rd' : ByteReader) : GState :=
-  ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rc1]⟩
+  ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rc1], []⟩
 
 /-- The call's run states: it holds the one reference the record parks. -/
 def cr (g : GState) : RunState := ⟨g, hs, fun _ => False, fun _ => False⟩
@@ -832,9 +837,9 @@ def cr (g : GState) : RunState := ⟨g, hs, fun _ => False, fun _ => False⟩
 theorem walkStep {g g' : GState} (h : MarkSplit A Q g g')
     (hoth : g'.marks.filter (fun r => !r.byCall) = g.marks.filter (fun r => !r.byCall))
     (hcalls : ∀ r ∈ g.marks ++ g'.marks, r.byCall = true → r.failed = false ∧ ∀ q, r.parked q ≤ hs q)
-    (hone : (g'.marks.filter (·.byCall)).length ≤ 1) :
+    (hone : (g'.marks.filter (·.byCall)).length ≤ 1) (hpd : g'.pend = g.pend := by exact rfl) :
     OwnStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr g) (cr g') :=
-  .walk h hoth hcalls hone rfl rfl rfl rfl rfl
+  .walk h hoth hcalls hone rfl rfl rfl rfl rfl hpd
 
 theorem callRun_steps : ∃ rd rd',
     MarkSplit A Q (ss0 rd) (cg1 rd) ∧ MarkSplit A Q (cg1 rd) (cg2 rd') ∧
@@ -929,7 +934,8 @@ theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
   inv := show GlobalInv (Vr cs) hs [] [] from
     ⟨globalCount_of_check (l := lr cs) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_refl _
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil rfl fun q => Nat.le_refl _
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim

@@ -47,11 +47,10 @@ Non-vacuity of `OwnApply.lean`:
   no run of the callee reaches the release's end (`r_no_release`);
 - from a laid-out state of the discipline, the composed run of
   `apply_oversat` (`OverCall.composeRun`) to the state `OverExit` names,
-  where the next round's commitment over a protected object with a
-  pending increment holds (`kDom₂`), and another thread's marking start
-  there (`MarkSplit.start` as an `OtherStep`, `kStartStep`) parking a
-  reference to it, after which the commitment fails (`kParked_not_dom`);
-  and the exclusive closure's retired-block token pinned at every state
+  where the next round's domain holds (`kDom₂`), and another thread's
+  marking start there (`MarkSplit.start`, `kStart`) parking the reference
+  to a protected object whose increment is pending, which is no other
+  thread's step (`OtherStep.notPending`, `kStart_not_other`); and the exclusive closure's retired-block token pinned at every state
   `OverEntry` and `OverExit` name;
 - the entries' ledgers exact: an exclusive closure's release or
   retirement leaves the caller's ledger (`ReleaseEntry`, `OverEntry`), so
@@ -133,7 +132,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     rw [show s.g.V.heap 0x40 = some eC from rfl] at ho
     cases ho
     simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
-    refine ⟨fun q hq h0 _ => hcom_C q hq h0, fun _ => notQ (by decide) (by decide),
+    refine ⟨fun _ => notQ (by decide) (by decide),
       fun _ => ⟨StaleOnly.nil _, fun h => nomatch h⟩, fun h => absurd rfl h, ?_⟩
     refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ s₁ _ => ?_⟩
     simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
@@ -189,7 +188,7 @@ def mQ : Nat → Prop := fun _ => False
 
 def mhf : Nat → Nat := fun _ => 0
 
-def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
 
 theorem mwf : mV.WF A mrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -221,7 +220,14 @@ theorem mdisc : Discipline mQ mhf ms where
     · subst e; decide
     · have e' : (q == 0x40) = false := beq_false_of_ne e
       simp [e']
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mmine q + 0 ≤ mheld q
+    simp only [mmine, mheld, heldOf, List.lookup]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · have e' : (q == 0x40) = false := beq_false_of_ne e
+      simp [e']
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -313,7 +319,7 @@ The caller ends holding nothing. -/
 example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A mQ mhf) (OtherStep A mQ mhf) c p ms σ₃ ∧ σ₃.g.V = mV₃ ∧
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
-  obtain ⟨s₁, -, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
+  obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
       mOverCall rfl mdisc mlaid mtoks (GState.callIdle_nil rfl)
       (fun q => by
@@ -323,9 +329,13 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         · subst e; decide
         · have e' : (q == 0x40) = false := beq_false_of_ne e
           simp [e', e])
-      (fun _ h => h.elim) (fun _ h => h) (fun h => absurd h (by decide)) (fun _ _ _ h => h.elim)
+      (fun _ h => h) (fun h => absurd h (by decide)) (fun _ _ _ h => h.elim)
       (fun h => nomatch h) (fun _ _ h => h.elim)
   obtain ⟨K, hLK, hK⟩ := hL rfl
+  have hp₁ : s₁.g.pend = [] := by obtain ⟨-, _, _, _, _, _, e⟩ := hOE; rw [e]; rfl
+  have hi₁ : s₁.g.L.count (.incPending 0x40) = 0 := by
+    rw [hLK, List.count_append, show ms.g.L = [] from rfl, List.count_nil, Nat.zero_add]
+    exact List.count_eq_zero.mpr fun hx => by obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
   let a : Nat → Nat := argRefs ([] ++ [box 0, box 3].take 1)
   have ha : ∀ q, a q = 0 := fun q => by simp only [a, List.nil_append]; exact argRefs_take q
   have hm40 : s₁.mine 0x40 = 1 := by rw [hm]; decide
@@ -333,12 +343,14 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hκV : (s₁.callee a).g.V = mV := hV
   have hκrd : (s₁.callee a).g.rd = mrd := hrd
   have hstep := OtherStep.releaseLive (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC) (rc' := -1)
-    (by show a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 < s₁.g.held 0x40
-        rw [GState.markHeld_nil (by rw [hmk₁]; rfl), ha, hm40, hh40]; decide)
+    (by show a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 +
+          s₁.g.pendHeld 0x40 + s₁.g.L.count (.incPending 0x40) < s₁.g.held 0x40
+        rw [GState.markHeld_nil (by rw [hmk₁]; rfl), GState.pendHeld_nil hp₁, hi₁, ha, hm40, hh40]
+        decide)
     (GState.not_reserved_nil (by show s₁.g.marks = []; rw [hmk₁]; rfl) _)
     (by rw [hκV]; rfl) (by decide) (by decide)
     (.inl (by show 0 < a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)); rw [ha, hm40]; decide))
-    (by rw [hκV, hκrd]; exact mrel) (fun h => h.elim)
+    (by rw [hκV, hκrd]; exact mrel)
   have hite : (if (rawCount mC.1.rc).isSome ∧ (-1 : Int) = mC.1.rc then [InFlight.skippedDrop 0x40]
       else []) = [] := by decide
   rw [hite, List.append_nil] at hstep
@@ -551,7 +563,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0,
   rw [show s.g.V.heap 0x100 = some sC from rfl] at ho
   cases ho
   simp only [show applyCase [0x200].length 2 [box 0, 0x300].length = .over false by decide]
-  refine ⟨fun q hq h0 _ => hcom_C q hq h0, fun h => absurd h (by decide),
+  refine ⟨fun h => absurd h (by decide),
     fun h => absurd h (by decide), fun _ w hw hq => ?_, fun h => (nomatch h),
     fun _ _ h => absurd h (notQ (by decide) (by decide)), fun spec hS n V₀ rd₀ hoc s₁ hoe => ?_⟩
   · rw [sRefs, List.mem_singleton] at hw; subst hw
@@ -641,7 +653,7 @@ leaves, its ledger the entry's and that drop's skips (`DropSkips`):
 none, the count having changed. -/
 
 def qs : RunState :=
-  ⟨⟨mV, mrd, mheld, [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False⟩
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False⟩
 
 theorem qdisc : Discipline mQ mhf qs where
   inv := show GlobalInv mV mheld [] [] from
@@ -649,7 +661,10 @@ theorem qdisc : Discipline mQ mhf qs where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mheld q + 0 ≤ mheld q
     omega
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mheld q + 0 ≤ mheld q
+    omega
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -754,7 +769,7 @@ def pk : Marking where
   parked := heldOf [(0x40, 1)]
 
 def ps : RunState :=
-  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem ps_markHeld (q : Nat) : ps.g.markHeld q = heldOf [(0x40, 1)] q := by
   simp [GState.markHeld, Marking.foreign, ps, pk]
@@ -779,7 +794,16 @@ theorem pdisc : Discipline mQ mhf ps where
     · subst e; decide
     · have e' : (q == 0x40) = false := beq_false_of_ne e
       simp [e']
-  committed _ h := h.elim
+  committed q := by
+    rw [GState.pendHeld_nil rfl, show ps.g.L.count (.incPending q) = 0 from rfl, Nat.add_zero,
+      ps_markHeld]
+    show 0 + 0 + heldOf [(0x40, 1)] q ≤ mheld q
+    simp only [mheld, heldOf, List.lookup]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · have e' : (q == 0x40) = false := beq_false_of_ne e
+      simp [e']
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -813,8 +837,8 @@ discipline, the marking and its parked reference. -/
 example : ∃ t : RunState, OtherStep A mQ mhf (single 0x40) (fun _ => 0) ps t ∧
     Discipline mQ mhf t ∧ t.g.V = mV₁ ∧ t.g.held 0x40 = 1 ∧ t.g.markHeld 0x40 = 1 := by
   have hstep := OtherStep.releaseLive (A := A) (s := ps) pdisc plaid ptoks (a := 0x40) (o := mC)
-    (rc' := -1) (by rw [ps_markHeld]; decide) (ps_not_reserved _) rfl (by decide) (by decide)
-    (.inr ⟨by decide, ps_not_marked _⟩) mrel (fun h => h.elim)
+    (rc' := -1) (by rw [ps_markHeld, GState.pendHeld_nil rfl]; decide) (ps_not_reserved _) rfl
+    (by decide) (by decide) (.inr ⟨by decide, ps_not_marked _⟩) mrel
   refine ⟨_, hstep, (hstep.discipline pdisc).2.1, rfl, by decide, ?_⟩
   exact ps_markHeld 0x40
 
@@ -853,7 +877,7 @@ def rhf : Nat → Nat := heldOf [(0x40, 1)]
 
 def rQ : Nat → Prop := fun q => q = 0x40
 
-def rs : RunState := ⟨⟨rV, rrd, rheld, [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False⟩
+def rs : RunState := ⟨⟨rV, rrd, rheld, [], [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False⟩
 
 /-- A code of one argument, a scalar, which it returns, during which
 another thread releases a reference to `rC`. -/
@@ -891,15 +915,18 @@ theorem heldOf_one (n : Nat) {q : Nat} (e : q ≠ 0x40) : heldOf [(0x40, n)] q =
 whose caller's frame holds `hf` of `rC`'s three references. -/
 theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
     Discipline rQ (heldOf [(0x40, hf)])
-      ⟨⟨rV, rrd, rheld, [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False⟩ where
+      ⟨⟨rV, rrd, rheld, [], [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False⟩ where
   inv := show GlobalInv rV rheld [] [] from
     ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     by_cases e : q = 0x40
     · subst e; simp [heldOf, List.lookup, rheld]; omega
     · simp only [heldOf_one _ e, rheld]; simp
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    subst hq; simp [heldOf, List.lookup, rheld]; omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    by_cases e : q = 0x40
+    · subst e; simp [heldOf, List.lookup, rheld]; omega
+    · simp only [heldOf_one _ e, rheld]; simp
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1065,12 +1092,11 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
   have hK0 : K₁.count (.incPending 0x40) = 0 := List.count_eq_zero.mpr fun hx => by
     obtain ⟨⟨c, e | e⟩, -⟩ := hK₁ _ hx <;> cases e
   have hstep := OtherStep.releaseLive (A := A) hd₁ hl₁ ht₁ (a := 0x40) (o := rCi) (rc' := -3)
-    (by rw [GState.markHeld_nil rfl]; simp [rs, rmine, rhf, rheld, heldOf, List.lookup])
+    (by
+      rw [GState.markHeld_nil rfl, GState.pendHeld_nil rfl]
+      simp [hK0, rs, rmine, rhf, rheld, heldOf, List.lookup])
     (GState.not_reserved_nil rfl _) rVi_at
     (by decide) (by decide) (.inl (by simp [rs, rmine, rhf, heldOf, List.lookup])) rRelBack
-    (fun _ _ => by
-      rw [GState.markHeld_nil rfl]
-      simp [hK0, rs, rmine, rhf, rheld, heldOf, List.lookup])
   have hrun := hrun₁.append (.env hstep (.done _))
   refine ⟨_, _, _, hrun, rfl, rfl, by simp [rs, rmine, heldOf, List.lookup], (hrun.call rdisc).1,
     GState.callIdle_nil rfl⟩
@@ -1107,7 +1133,6 @@ example : ∃ (c p : Nat → Nat) (t : RunState),
   obtain ⟨c, p, t, hrun, hV, hrd, hm, hd, hti⟩ := rRetainRelease
   have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
   have hdc := hd.callee (a := argRefs [box 0]) (fun q => by rw [ha]; exact Nat.zero_le _) hti
-    (fun q hq h0 _ => absurd h0 (by subst hq; decide))
   refine ⟨c, p, t, hrun, hV, hrd, hdc, fun c' p' u hu o ho => r_no_release hdc ?_ hV hu ho⟩
   show rhf 0x40 + (t.mine 0x40 - argRefs [box 0] 0x40) = 3
   rw [hm, ha]; decide
@@ -1117,21 +1142,20 @@ example : ∃ (c p : Nat → Nat) (t : RunState),
 Codex's round-3 example (P2). `B` at `0x300`, protected, the caller's
 frame holding none of its references but retaining it through `kP`,
 an object the frame holds: the call holds one reference to `B`, another
-thread the other, and one increment of it is pending, so the call
-keeping it over a call is committed (`1 + 0 + 1 ≤ 2`).
+thread the other, and one increment of it is pending, so the call's
+reference is committed (`1 + 0 + 1 ≤ 2`, `Discipline.committed`).
 `lean_apply_2(eC, gC, box 3)`: `apply_oversat` of the exclusive identity
 closure `eC` returns `gC`, a shared closure of the identity, which is
-then applied to `box 3`, keeping `B`. `ApplyDom` asks the second round's
-commitment at the state `OverExit` names, where it holds (`kDom₂`,
-`kDom`). From that state, reached by the composed run
-(`OverCall.composeRun`) from a laid-out state of the discipline,
-another thread's split marking can start (`MarkSplit.start`) on a
-private object of its own (`kW`), parking its reference to `B` and
-changing none of the view, the bytes, the call's references, the
-thread's counts and the ledger (`kStartStep`, an `OtherStep`); there the
-second round's commitment fails (`1 + 1 + 1 ≤ 2`, `kParked_not_dom`), so
-a continuation asked at every state a caller run reaches with the
-return's view and counts could not be met. -/
+then applied to `box 3`, keeping `B`; the second round's domain holds
+at the state `OverExit` names (`kDom₂`, `kDom`). From that state,
+reached by the composed run (`OverCall.composeRun`) from a laid-out
+state of the discipline, another thread's split marking could start
+(`MarkSplit.start`, `kStart`) on a private object of its own (`kW`),
+parking a reference to `B`: but the other threads' one reference to `B`
+is the one whose increment is pending, which they neither release nor
+park before it commits, so the start is no other thread's step
+(`1 + 1 + 1 ≤ 2` fails, `OtherStep.notPending`, `kStart_not_other`),
+and the call's commitment is kept at every state its runs reach. -/
 
 def gHdr : ObjHdr := ⟨2, 0, 0, Layout.tagClosure⟩
 def gC : Obj := (gHdr, .closure 0x1000 1 [])
@@ -1139,8 +1163,10 @@ def gC : Obj := (gHdr, .closure 0x1000 1 [])
 /-- The marking thread's private object. -/
 def kW : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
 
-/-- The object the caller's frame holds, which retains `B`. -/
-def kP : Obj := (⟨1, 16, 1, 0⟩, .ctor [0x300] [])
+/-- The object the caller's frame holds, which retains `B`; the other
+thread acquiring `B` holds the other reference to it, so it is
+multi-threaded (shared between the threads). -/
+def kP : Obj := (⟨-2, 16, 1, 0⟩, .ctor [0x300] [])
 
 def kl : List (Nat × Obj) := [(0x40, eC), (0x100, gC), (0x300, B), (0x380, kW), (0x500, kP)]
 
@@ -1150,7 +1176,7 @@ def krd : ByteReader := readerOf kl
 
 def kQ : Nat → Prop := fun q => q = 0x300
 
-def kheldL : List (Nat × Nat) := [(0x40, 1), (0x100, 2), (0x300, 2), (0x380, 1), (0x500, 1)]
+def kheldL : List (Nat × Nat) := [(0x40, 1), (0x100, 2), (0x300, 2), (0x380, 1), (0x500, 2)]
 
 def kmineL : List (Nat × Nat) := [(0x40, 1), (0x100, 1), (0x300, 1)]
 
@@ -1158,8 +1184,12 @@ def khfL : List (Nat × Nat) := [(0x100, 1), (0x500, 1)]
 
 def khf : Nat → Nat := heldOf khfL
 
+/-- The pending increment of `B`: another thread read it from `kP`'s
+field, through its own reference to `kP` (a slot lender). -/
+def kpend : List PendingOp := [.acquire 0x300 1 (.slot [0x500])]
+
 def ks : RunState :=
-  ⟨⟨kV, krd, heldOf kheldL, [.incPending 0x300], [], [], [], [], []⟩, heldOf kmineL,
+  ⟨⟨kV, krd, heldOf kheldL, [.incPending 0x300], [], [], [], [], [], kpend⟩, heldOf kmineL,
     fun _ => False, fun _ => False⟩
 
 theorem kV_f : kV.heap 0x40 = some eC := rfl
@@ -1197,12 +1227,39 @@ theorem kle (q : Nat) : heldOf kmineL q + khf q ≤ heldOf kheldL q := by
 
 theorem kB : kV.heap 0x300 = some B := by decide
 
+/-- The call's and its frame's references, the parked lender's and the
+pending one, within the thread's counts. -/
+theorem kcom (q : Nat) : ks.mine q + khf q + ks.g.markHeld q + ks.g.pendHeld q +
+    ks.g.L.count (.incPending q) ≤ ks.g.held q := by
+  by_cases h : q ∈ [0x40, 0x100, 0x300, 0x380, 0x500]
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl | rfl | rfl <;> decide
+  · have h3 : q ≠ 0x300 := fun e => h (by simp [e])
+    have h5 : q ≠ 0x500 := fun e => h (by simp [e])
+    have z1 : heldOf kmineL q = 0 := heldOf_keys (by decide) h
+    have z2 : heldOf khfL q = 0 := heldOf_keys (by decide) h
+    simp [ks, khf, z1, z2, GState.markHeld, GState.pendHeld, kpend, PendingOp.parked,
+      Lender.parkedAt, h5, Ne.symm h3]
+
+/-- The slot lender: `kP` is off the deletion list and its edge to `B`
+an owning one. -/
+theorem kpendWF : ks.g.PendingWF where
+  ledger a := by
+    by_cases e : a = 0x300
+    · subst e; decide
+    · simp [ks, kpend, GState.pendAcq, PendingOp.acquires, e, Ne.symm e]
+  lender op hop := by
+    simp only [ks, kpend, List.mem_singleton] at hop; subst hop
+    refine ⟨by decide, by simp, fun y _ => List.not_mem_nil, fun k y x _ h2 => ?_, 0x500, rfl, kP, by decide,
+      by decide⟩
+    cases k <;> simp at h2
+
 theorem kdisc : Discipline kQ khf ks where
   inv := show GlobalInv kV (heldOf kheldL) [.incPending 0x300] [] from
     ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl kle
-  committed := RunState.committed_of_nil rfl fun q hq h => by
-    subst hq; exact absurd h (by decide)
+  committed := kcom
+  pendWF := kpendWF
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := absurd h (by simp [ks])
@@ -1243,38 +1300,23 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 
 /-- The second round's domain at a state of `gC` with `B`'s counts as
 at the return and no reference to it parked. -/
-theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC)
-    (hm : τ.mine 0x300 = 1) (hh : τ.g.held 0x300 = 2) (hL : τ.g.L.count (.incPending 0x300) = 1)
-    (hp : τ.g.markHeld 0x300 = 0) : ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
+theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC) :
+    ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   have e := ho.symm.trans hV
   cases e
   simp only [show applyCase ([] : List Nat).length 1 [box 3].length = .exact by decide]
-  refine ⟨fun q hq _ _ => ?_, ⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw => ?_,
+  refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw => ?_,
     fun h => absurd (show (0x100 : Nat) = 0x300 from h) (by decide), fun hx => ?_⟩⟩,
     fun spec hS V₁ rd₁ _ s₁' _ => ?_⟩
-  · subst hq; omega
   · rw [gRefs] at hw; cases hw
   · have hI : (τ.g.V.heap.incEach []) 0x100 = some gC := by simp [LeanHeap.incEach, hV, incIter]
     exact absurd hx (no_exhaust hI (by decide) _)
   · simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
     subst hS
     exact idLifts (by decide) trivial V₁ rd₁
-
-/-- The second round's commitment fails at a state of `gC` where a
-marking parks a reference to `B`. -/
-theorem kParked_not_dom (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC)
-    (hm : τ.mine 0x300 = 1) (hh : τ.g.held 0x300 = 2) (hL : τ.g.L.count (.incPending 0x300) = 1)
-    (hp : τ.g.markHeld 0x300 = 1) : ¬ ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
-  intro h
-  simp only [ApplyDom] at h
-  rw [iteF (show ¬ IsScalar 0x100 by decide)] at h
-  have h1 := h _ _ _ _ hV
-  simp only [show applyCase ([] : List Nat).length 1 [box 3].length = .exact by decide] at h1
-  have := h1.1 0x300 rfl rfl (by rw [hm]; decide)
-  omega
 
 /-- The domain of `lean_apply_2(eC, gC, box 3)`, the second round's
 at the state `OverExit` names. -/
@@ -1285,10 +1327,9 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
   rw [ks, kV_f] at ho
   cases ho
   simp only [show applyCase ([] : List Nat).length 1 [0x100, box 3].length = .over false by decide]
-  refine ⟨fun q hq _ _ => ?_, fun _ h => absurd (show (0x40 : Nat) = 0x300 from h) (by decide),
+  refine ⟨fun _ h => absurd (show (0x40 : Nat) = 0x300 from h) (by decide),
     fun _ => ⟨fun x hx ht => ?_, fun h => (nomatch h)⟩, fun h => absurd rfl h, fun h => (nomatch h),
     fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ hoc s₁ hOE => ?_⟩
-  · subst hq; rw [GState.markHeld_nil rfl]; decide
   · simp only [ks, List.mem_singleton] at hx; subst hx; exact absurd ht (by decide)
   simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
@@ -1316,10 +1357,8 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
   obtain ⟨L'', raw'', resv'', mt'', -, -, hL'', rfl⟩ := hOX
   have hL₃ := hL'' (by decide)
   subst hL₃
-  refine kDom₂ E ?_ ?_ ?_ hK0 (GState.markHeld_nil rfl _)
-  · rw [hV₃]; simp [AllocView.retire, LeanHeap.erase]; rfl
-  · simp [RunState.resume, RunState.callee, ks, kmineL, heldOf, List.lookup, single, argRefs, eHdr]
-  · simp [RunState.resume, RunState.callee, ks, kheldL, heldOf, List.lookup, single, argRefs, eHdr]
+  refine kDom₂ E ?_
+  rw [hV₃]; simp [AllocView.retire, LeanHeap.erase]; rfl
 
 /-- What owning edges reach stays within a set holding the roots and
 closed under them. -/
@@ -1404,62 +1443,37 @@ theorem kStart {g : GState} (hV : g.V = kV₃) (hrd : g.rd = krd) (hheld : g.hel
     simp only at hy; rw [hV] at hy
     rw [kW_unref hy] at hlt; exact absurd hlt (Nat.not_lt_zero _)
 
-/-- **The marking's start, another thread's step** (`OtherStep`,
-`EnvStep.walk` of `kStart`): from a run state at `kV₃` and `krd`, no
-marking, `kW` neither the call's nor its caller's, and the parked
-references beside the call's and its caller's, the start changes nothing
-but the markings, so every obligation of another thread's step is met. -/
-theorem kStartStep {σ : RunState} (hV : σ.g.V = kV₃) (hrd : σ.g.rd = krd)
-    (hD : σ.g.D = []) (hmk : σ.g.marks = []) (hW : σ.mine 0x380 = 0) (hW1 : σ.g.held 0x380 = 1)
-    (hle : ∀ q, σ.mine q + khf q + heldOf [(0x380, 1), (0x300, 1)] q ≤ σ.g.held q)
-    (hE : ∀ r b, σ.g.L.count (.edgeInc r b) = 0) :
-    OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ
+/-- **The marking's start is no other thread's step**: at a state where
+the call holds one of `B`'s two references and one increment of it is
+pending, the other threads' one reference is the pending one, which a
+marking may not park (`OtherStep.notPending`, unguarded: `B` is none of
+the caller's frame's). -/
+theorem kStart_not_other {σ : RunState} (hmk : σ.g.marks = []) (hm : σ.mine 0x300 = 1)
+    (hh : σ.g.held 0x300 = 2) (hi : σ.g.L.count (.incPending 0x300) = 1) :
+    ¬ OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ
       ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok⟩ := by
-  have hpk : ∀ q, ({ σ.g with marks := σ.g.marks ++ [kmark] } : GState).markHeld q =
-      heldOf [(0x380, 1), (0x300, 1)] q := fun q => by simp [GState.markHeld, Marking.foreign, hmk, kmark]
-  have hw : σ.g.V.heap 0x380 = some kW := by rw [hV]; decide
-  refine ⟨.walk (kStart hV hrd hW1 hD hmk), fun q => ?_, fun q hq h0 => ?_, rfl, fun x hx => ?_, fun x o' y hx hlt => ?_,
-    fun x o _ _ hne => absurd rfl hne, fun x o o' y hx hx' hlt => ?_, rfl, rfl,
-    fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩, fun y z _ _ hne => absurd rfl hne,
-    fun x hx => absurd hx (GState.not_reserved_nil hmk x), fun x hx _ => ?_,
-    fun r b hr => absurd hr (by rw [hE]; exact Nat.lt_irrefl 0), by rw [hmk]; rfl⟩
-  · show 0 + σ.mine q + khf q + GState.markHeld { σ.g with marks := σ.g.marks ++ [kmark] } q ≤ _
-    rw [hpk]; have := hle q; omega
-  · subst hq; exact absurd h0 (by decide)
-  · rcases hx with hx | hx
-    · exact absurd rfl hx
-    · exact absurd hx (Nat.lt_irrefl 0)
-  · simp only at hx; rw [hx] at hlt; simp at hlt
-  · simp only at hx'; rw [hx] at hx'; cases hx'; exact absurd hlt (Nat.lt_irrefl _)
-  -- what the marking reserves, `kW`, the call does not see
-  obtain ⟨r, hr, hxr⟩ := hx
-  simp only [hmk, List.nil_append, List.mem_singleton] at hr; subst hr
-  simp only [kmark, List.mem_singleton] at hxr; subst hxr
   intro h
-  have := kreach_sub (S := fun x => x ≠ 0x380) (fun r hr e => ?_) (fun y o x _ hy hlt e => ?_) h
-  · exact this rfl
-  · subst e
-    rcases hr with h | ⟨⟨o, ho, h0, -⟩, -⟩
-    · rw [hW] at h; simp [khf, khfL, heldOf, List.lookup] at h
-    · rw [hw] at ho; cases ho; exact absurd h0 (by decide)
-  · subst e
-    rw [hV] at hy
-    rw [kW_unref hy] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+  have h1 := h.notPending 0x300
+  have hpk : ({ σ.g with marks := σ.g.marks ++ [kmark] } : GState).markHeld 0x300 = 1 := by
+    simp [GState.markHeld, Marking.foreign, hmk, kmark, heldOf, List.lookup]
+  have hf0 : khf 0x300 = 0 := by decide
+  simp only at h1
+  rw [hpk, hm, hh, hi, hf0] at h1
+  omega
 
-/-- **The parked state is reached, and `ApplyDom` fails there**: from
-`ks` (laid out, in the discipline), the composed run of `apply_oversat`
-(`OverCall.composeRun`, the identity's run nested) reaches the state
-`OverExit` names, where the second round's domain holds; another
-thread's marking then starts there (`kStartStep`, an `OtherStep`), and
-at the end of that longer caller run (the same view, bytes, references,
-counts and ledger, a reference to `B` parked) the second round's
-commitment fails. -/
-example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState),
+/-- **The parked state is not reached**: from `ks` (laid out, in the
+discipline), the composed run of `apply_oversat` (`OverCall.composeRun`,
+the identity's run nested) reaches the state `OverExit` names, where the
+second round's domain holds; another thread's marking could start there
+(`kStart`, a `MarkSplit`), parking a reference to `B`, but that start is
+no other thread's step (`kStart_not_other`): the other threads' one
+reference to `B` is the one whose increment is pending. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A kQ khf) (OtherStep A kQ khf) c p ks σ₃ ∧
       ApplyDom A kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
-      GRun (OwnStep A kQ khf) (OtherStep A kQ khf) c' p' ks τ ∧
-      τ.g.V = σ₃.g.V ∧ τ.g.rd = σ₃.g.rd ∧ τ.mine = σ₃.mine ∧ τ.g.held = σ₃.g.held ∧
-      τ.g.L = σ₃.g.L ∧ ¬ ApplyDom A kQ khf idSpecs E 1 τ 0x100 [box 3] := by
+      MarkSplit A kQ σ₃.g { σ₃.g with marks := σ₃.g.marks ++ [kmark] } ∧
+      ¬ OtherStep A kQ khf (fun _ => 0) (fun _ => 0) σ₃
+        ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok⟩ := by
   obtain ⟨s₁, hOE, hV, hrd, -, -, hL, hmk₁, -, -, -, -, -, -, -, -, hk⟩ :=
     OverCall.composeRun (A := A) (Q := kQ) (hf := khf) (k := 1) (args := [0x100, box 3]) ks
       kOverCall rfl kdisc klaid ktoks (GState.callIdle_nil rfl)
@@ -1471,7 +1485,6 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
         · have h1 : q ≠ 0x100 := fun e => h (by simp [e])
           have h2 : q ≠ 0x40 := fun e => h (by simp [e])
           simp [argRefs, single, h1, h2])
-      (fun q hq _ _ => by subst hq; rw [GState.markHeld_nil rfl]; decide)
       (fun _ h => absurd (show (0x40 : Nat) = 0x300 from h) (by decide))
       (fun _ => ⟨fun x hx ht => by
         simp only [ks, List.mem_singleton] at hx; subst hx; exact absurd ht (by decide),
@@ -1522,28 +1535,11 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
       have z : heldOf kheldL q = 0 := heldOf_keys (by decide) h
       simp only [z, ks, single_ne e1]
       simp [argRefs]
-  have hle : ∀ q, σ₃.mine q + khf q + heldOf [(0x380, 1), (0x300, 1)] q ≤ σ₃.g.held q := fun q => by
-    rw [hmine, hheld]
-    by_cases h : q ∈ [0x40, 0x100, 0x300, 0x380, 0x500]
-    · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-      rcases h with rfl | rfl | rfl | rfl | rfl <;> decide
-    · rw [khf, heldOf_keys (by decide) h, heldOf_keys (by decide) h, heldOf_keys (by decide) h]
-      omega
   have hm₃' : σ₃.mine 0x300 = 1 := by rw [hmine]; decide
   have hh₃ : σ₃.g.held 0x300 = 2 := by rw [hheld]; decide
-  have hE : ∀ r b, σ₃.g.L.count (.edgeInc r b) = 0 := fun r b => by
-    rw [hσ₃]
-    show L₃.count _ = 0
-    have hLK' : ks.g.L ++ K₁ = ks.g.L ++ K := hLK
-    rw [hL₃', hLK', List.count_append]
-    have : K.count (.edgeInc r b) = 0 := List.count_eq_zero.mpr fun hx => by
-      obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
-    rw [this]; simp [ks]
-  have hstep := kStartStep hV₃ hrd₃ hD₃ hmk₃ (by rw [hmine]; decide) (by rw [hheld]; decide) hle hE
-  refine ⟨_, _, _, _, σ₃, _, hrun, kDom₂ E hg hm₃' hh₃ hK0 (GState.markHeld_nil hmk₃ _),
-    hrun.append (.env hstep (.done _)), rfl, rfl, rfl, rfl, rfl,
-    kParked_not_dom E hg hm₃' hh₃ hK0 ?_⟩
-  simp [GState.markHeld, Marking.foreign, hmk₃, kmark, heldOf, List.lookup]
+  exact ⟨_, _, σ₃, hrun, kDom₂ E hg,
+    kStart hV₃ hrd₃ (by rw [hheld]; decide) hD₃ hmk₃,
+    kStart_not_other hmk₃ hm₃' hh₃ hK0⟩
 
 /-- **The exclusive closure's token, pinned**: at every state
 `OverEntry` names for `apply_oversat` of `eC` from `ks`, the retired

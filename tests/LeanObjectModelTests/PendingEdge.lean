@@ -92,7 +92,7 @@ example : V₀.blocks = l.map fun q => (q.1, q.2.extent) := by decide
 /-- The increment pending for `R`'s edge, attributed to it. -/
 def L₀ : List InFlight := [.edgeInc 0x100 0x40]
 
-def g₀ : GState := ⟨V₀, readerOf l, heldOf hl, L₀, [], [], [], [], []⟩
+def g₀ : GState := ⟨V₀, readerOf l, heldOf hl, L₀, [], [], [], [], [], []⟩
 
 def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
 
@@ -203,10 +203,15 @@ structure St (s : RunState) : Prop where
   marks : s.g.marks = []
   mineTok : s.mineTok = fun _ => False
   hfTok : s.hfTok = fun _ => False
+  pend : s.g.pend = []
 
-theorem st₀ : St s₀ := ⟨shape₀, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-theorem st₁ : St s₁ := ⟨shape₁, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-theorem st₂ : St s₂ := ⟨shape₂, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem st₀ : St s₀ := ⟨shape₀, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem st₁ : St s₁ := ⟨shape₁, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem st₂ : St s₂ := ⟨shape₂, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- No increment is pending in the run: the ledger is the edge's. -/
+theorem noInc {s : RunState} (hs : St s) (q : Nat) : s.g.L.count (.incPending q) = 0 := by
+  rw [hs.L]; simp [L₀]
 
 /-- What the call sees: the box, the ref and the shared source. -/
 theorem visible_only {s : RunState} (hs : St s) {x : Nat} (h : Visible hf s x) :
@@ -265,8 +270,9 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hs.marks fun q => by
     rw [hs.mine, hs.held]; have := hf_le q; simp only; omega
-  committed := RunState.committed_of_nil hs.marks fun q hq _ => by
-    rw [hs.mine, hs.held, hs.L]; rcases hq with rfl | rfl <;> decide
+  committed := RunState.committed_of_nil hs.marks (fun q => by
+    rw [hs.mine, hs.held]; have := hf_le q; simp only; omega) hs.pend (noInc hs)
+  pendWF := GState.PendingWF.nil hs.pend (noInc hs)
   present a ha := by
     rcases ha with rfl | rfl
     · rw [hs.shape.at40]; rfl
@@ -321,7 +327,7 @@ theorem invU : sU.g.Inv := GlobalInv.settleEdge (L := []) inv₀
 /-- but outside the discipline: the caller's protected box counts the
 pending increment among the acquisitions in progress. -/
 theorem not_discipline : ¬ Discipline Q hf sU := fun hd =>
-  absurd (hd.committed 0x40 (.inl rfl) (by decide)) (by decide)
+  absurd (hd.committed 0x40) (by decide)
 
 /-- Attributed, the edge backs the entry: `R` holds the slot. -/
 example : s₀.g.L.count (.stale 0x100 0x40) + s₀.g.L.count (.edgeInc 0x100 0x40) ≤
@@ -383,6 +389,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   raw := rfl
   resv := rfl
   marks := rfl
+  pend := rfl
   writes := writes₁
   objAt _ := enc₁.1 (0x300, E 9) (by simp [l₁])
   padded _ objs sc h x h1 h2 := by
@@ -395,13 +402,14 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
 its own box, which it alone holds. -/
 theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
   refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
-    RunState.notPending_of_nil rfl rfl fun q hq _ => ?_, rfl, fun x hx => ?_,
+    RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun r a h => ?_, rfl⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun r a h => ?_, rfl, rfl,
+    GState.PendKept.of_nil rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
-  · rcases hq with rfl | rfl <;> decide
+  · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x300 := Classical.byContradiction fun e => hx (off₁ e)
       exact .inr (.inl (.root (.inl (by decide))))
@@ -444,6 +452,7 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   raw := rfl
   resv := rfl
   marks := rfl
+  pend := rfl
   writes := writes₂
   objAt _ := enc₂.1 (0x200, S 3) (by simp [l₂])
   padded _ _ _ h := nomatch h

@@ -62,7 +62,7 @@ def V₀ : AllocView := ⟨.ofList l₀, [], blocks⟩
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x300 (E 9) }
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 (X [0x40]) }
 
-def g₀ : GState := ⟨V₀, readerOf l₀, heldOf hl₀, [], [], [], [], [], []⟩
+def g₀ : GState := ⟨V₀, readerOf l₀, heldOf hl₀, [], [], [], [], [], [], []⟩
 
 def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False⟩
 def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, heldOf [(0x40, 1), (0x100, 1)],
@@ -156,7 +156,8 @@ theorem mine_le (q : Nat) : s₀.mine q ≤ heldOf hl₀ q := by
 theorem discipline₀ : Discipline Q hf s₀ where
   inv := inv₀
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mine_le q
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil rfl fun q => mine_le q
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -217,6 +218,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   raw := rfl
   resv := rfl
   marks := rfl
+  pend := rfl
   writes := writes₁
   objAt _ := by decide
   padded _ objs sc h x h1 h2 := by
@@ -229,11 +231,13 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
 its own box, which it alone holds. -/
 theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
   refine ⟨.update upd₁, RunState.notCall_of_nil rfl rfl fun q => ?_,
-    fun _ h => h.elim, rfl, fun x hx => ?_,
+    RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h, rfl⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ _ h => by simp [s₀, g₀] at h, rfl,
+    rfl, GState.PendKept.of_nil rfl⟩
+  · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx
     · obtain rfl : x = 0x300 := Classical.byContradiction fun e => hx (off₁ e)
@@ -307,6 +311,7 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
   raw := rfl
   resv := rfl
   marks := rfl
+  pend := rfl
   writes := writes₂
   objAt _ := enc₂.1 (0x100, X [0x40]) (by simp [l₂])
   padded _ _ _ h := nomatch h

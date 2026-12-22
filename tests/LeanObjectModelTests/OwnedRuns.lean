@@ -73,7 +73,7 @@ def nQ : Nat → Prop := fun q => q = 0x80
 /-- The caller holds the box. -/
 def nhf : Nat → Nat := heldOf [(0x80, 1)]
 
-def ns : RunState := ⟨⟨nV, nrd, nheld, [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ns : RunState := ⟨⟨nV, nrd, nheld, [], [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
 
 theorem nwf : nV.WF A nrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -115,10 +115,15 @@ theorem ndisc : Discipline nQ nhf ns where
     · subst e'; decide
     obtain ⟨h1, h2, h3⟩ := heldOf2 q e e'
     omega
-  committed q hq _ := by
-    cases hq
-    show mmine 0x80 + nhf 0x80 + ns.g.markHeld 0x80 + ([] : List InFlight).count _ ≤ nheld 0x80
-    rw [GState.markHeld_nil rfl]; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mmine q + nhf q ≤ nheld q
+    by_cases e : q = 0x40
+    · subst e; decide
+    by_cases e' : q = 0x80
+    · subst e'; decide
+    obtain ⟨h1, h2, h3⟩ := heldOf2 q e e'
+    omega
+  pendWF := GState.PendingWF.nil
   present q hq := by cases hq; decide
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -223,7 +228,7 @@ another thread releasing its reference to `mC` inside it; the drop after
 the call frees `mC`. -/
 theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A nQ nhf) (OtherStep A nQ nhf) c p ns σ₃ ∧ σ₃.g.V = nV₃ ∧ σ₃.g.rd = nrd₁ := by
-  obtain ⟨s₁, -, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
+  obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := nQ) (hf := nhf) (k := 1) (args := [box 0, box 3]) ns
       nOverCall rfl ndisc nlaid ntoks (GState.callIdle_nil rfl)
       (fun q => by
@@ -233,10 +238,14 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         · subst e; decide
         · have e' : (q == 0x40) = false := beq_false_of_ne e
           simp [e', e])
-      (fun q hq h0 => by cases hq; exact absurd h0 (by decide)) (fun h => absurd h (by decide))
+      (fun h => absurd h (by decide))
       (fun h => absurd h (by decide)) (fun _ _ h => by simp [ObjBody.refs, ObjBody.fields] at h)
       (fun h => nomatch h) (fun _ _ h => by cases h)
   obtain ⟨K, hLK, hK⟩ := hL rfl
+  have hp₁ : s₁.g.pend = [] := by obtain ⟨-, _, _, _, _, _, e⟩ := hOE; rw [e]; rfl
+  have hi₁ : s₁.g.L.count (.incPending 0x40) = 0 := by
+    rw [hLK, List.count_append, show ns.g.L = [] from rfl, List.count_nil, Nat.zero_add]
+    exact List.count_eq_zero.mpr fun hx => by obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
   let a : Nat → Nat := argRefs ([] ++ [box 0, box 3].take 1)
   have ha : ∀ q, a q = 0 := fun q => by simp only [a, List.nil_append]; exact argRefs_take q
   have hm40 : s₁.mine 0x40 = 1 := by rw [hm]; decide
@@ -245,12 +254,14 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hκrd : (s₁.callee a).g.rd = nrd := hrd
   have hstep := OtherStep.releaseLive (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC)
     (rc' := -1)
-    (by show a 0x40 + (nhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 < s₁.g.held 0x40
-        rw [GState.markHeld_nil (by rw [hmk₁]; rfl), ha, hm40, hh40]; decide)
+    (by show a 0x40 + (nhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 +
+          s₁.g.pendHeld 0x40 + s₁.g.L.count (.incPending 0x40) < s₁.g.held 0x40
+        rw [GState.markHeld_nil (by rw [hmk₁]; rfl), GState.pendHeld_nil hp₁, hi₁, ha, hm40, hh40]
+        decide)
     (GState.not_reserved_nil (by show s₁.g.marks = []; rw [hmk₁]; rfl) _)
     (by rw [hκV]; rfl) (by decide) (by decide)
     (.inl (by show 0 < a 0x40 + (nhf 0x40 + (s₁.mine 0x40 - a 0x40)); rw [ha, hm40]; decide))
-    (by rw [hκV, hκrd]; exact nrel) (fun h => by cases h)
+    (by rw [hκV, hκrd]; exact nrel)
   have hite : (if (rawCount mC.1.rc).isSome ∧ (-1 : Int) = mC.1.rc then [InFlight.skippedDrop 0x40]
       else []) = [] := by decide
   rw [hite, List.append_nil] at hstep
@@ -352,7 +363,7 @@ def eQ : Nat → Prop := fun q => q = 0x80 ∨ q = 0xC0
 
 def ehf : Nat → Nat := heldOf [(0x80, 1)]
 
-def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False⟩
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False⟩
 
 theorem ewf : eV.WF A erd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -392,11 +403,16 @@ theorem edisc : Discipline eQ ehf es where
     have e1 : (q == 0x40) = false := beq_false_of_ne e
     have e2 : (q == 0x80) = false := beq_false_of_ne e'
     simp [emine, ehf, eheld, heldOf, List.lookup, e1, e2]
-  committed q hq hpos := by
-    rw [GState.markHeld_nil rfl]
-    rcases hq with rfl | rfl
-    · decide
-    · exact absurd hpos (by decide)
+  committed := RunState.committed_of_nil rfl fun q => by
+    show emine q + ehf q ≤ eheld q
+    by_cases e : q = 0x40
+    · subst e; decide
+    by_cases e' : q = 0x80
+    · subst e'; decide
+    have e1 : (q == 0x40) = false := beq_false_of_ne e
+    have e2 : (q == 0x80) = false := beq_false_of_ne e'
+    simp [emine, ehf, eheld, heldOf, List.lookup, e1, e2]
+  pendWF := GState.PendingWF.nil
   present q hq := by rcases hq with rfl | rfl <;> decide
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -463,11 +479,8 @@ theorem eDom (E : RuntimeEnv A) : ApplyDom A eQ ehf idSpecs E 3 es 0x40 [box 0, 
   rw [show es.g.V.heap 0x40 = some OwnNest.eC from rfl] at ho
   cases ho
   simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
-  refine ⟨fun q hq h0 hlt => ?_, fun _ h => e_notQ40 h,
+  refine ⟨fun _ h => e_notQ40 h,
     fun _ => ⟨StaleOnly.nil _, fun h => nomatch h⟩, fun h => absurd rfl h, ?_⟩
-  · rcases hq with rfl | rfl
-    · exact absurd h0 (by decide)
-    · exact absurd hlt (by decide)
   refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ s₁ _ => ?_⟩
   simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS

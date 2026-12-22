@@ -152,7 +152,7 @@ theorem freeRight {rd : ByteReader} (hV : V.WF A rd) :
     C, rfl, rfl⟩,
     C, rfl, trivial, ⟨16, by simp [V]⟩, hV.1.objAt rfl⟩
 
-def s (rd : ByteReader) : GState := ⟨V, rd, heldOf hl, L, [], [], [], [], []⟩
+def s (rd : ByteReader) : GState := ⟨V, rd, heldOf hl, L, [], [], [], [], [], []⟩
 
 /-- `lean_free_object(C)`: it hands its thread `C`'s owning edges, none
 (`C`'s edge to the leaf is stale). -/
@@ -230,7 +230,7 @@ def VPre : AllocView := ⟨.ofList lPre, [], [(0x400, 16), (0x40, 16)]⟩
 def heldPre : Nat → Nat := heldOf [(0x400, 1), (0x40, 1)]
 
 /-- The run's first state: the call holds nothing yet. -/
-def sPre (rd : ByteReader) : RunState := ⟨⟨VPre, setRcBytes rd (-2), heldPre, [], [], [], [], [], []⟩, fun _ => 0,
+def sPre (rd : ByteReader) : RunState := ⟨⟨VPre, setRcBytes rd (-2), heldPre, [], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem countWordPre (rd : ByteReader) : CountWordAt A VPre (setRcBytes rd (-2)) 0x40 :=
@@ -264,7 +264,7 @@ theorem ownPre {rd : ByteReader} (hV : V₀.WF A rd) :
     show BytesAt rd 0x40 (rcBytes (incRefN (box (-2)).1.rc 1))
     rw [e]
     exact (hV.1.objAt (show V₀.heap 0x40 = some (box (-3)) from rfl)).rcBytes
-  refine .prim ⟨?_, ?_, rfl, (discipline₀ rd).inv, rfl, rfl, rfl, rfl⟩ (fun c o hc ho h => ?_)
+  refine .prim ⟨?_, ?_, rfl, (discipline₀ rd).inv, rfl, rfl, rfl, rfl, rfl⟩ (fun c o hc ho h => ?_)
     (fun q => Nat.zero_le _) ?_ (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · have hp := Prim.incRefN (s := (sPre rd).g) (fun h => by cases h) rfl
       (by simp [RcRange, RelySteps.box, Layout.intMin, Layout.intMax]) (countWordPre rd) incApartPre
@@ -505,7 +505,7 @@ theorem skips : CopyArraySkips V.heap V'.heap 0x500 0xa00 [] := by
     simp only [e, List.count_nil]
     cases V.heap.set 0xa00 o c <;> rfl
 
-def g : GState := ⟨V, rd, heldOf hl, [], [], [], [], [], []⟩
+def g : GState := ⟨V, rd, heldOf hl, [], [], [], [], [], [], []⟩
 
 theorem copyPrim : Prim A (single 0x500) (single 0xa00) g V' rd' ([] ++ []) :=
   .copyArray (s := g) (own := own) copyPre
@@ -633,11 +633,11 @@ theorem rcUpd (rd : ByteReader) :
 theorem wf₁ {rd : ByteReader} (hV : V₀.WF A rd) : V₁.WF A (setRcAt rd 0x400 (-1)) :=
   hV.rcUpdate (rcUpd rd) fun _ _ => by simp [Layout.intMin, Layout.intMax]
 
-def g₀ (rd : ByteReader) : GState := ⟨V₀, rd, held₀, [], [], [], [], [], []⟩
+def g₀ (rd : ByteReader) : GState := ⟨V₀, rd, held₀, [], [], [], [], [], [], []⟩
 
-def g₁ (rd : ByteReader) : GState := ⟨V₁, setRcAt rd 0x400 (-1), held₁, [], [], [], [], [], []⟩
+def g₁ (rd : ByteReader) : GState := ⟨V₁, setRcAt rd 0x400 (-1), held₁, [], [], [], [], [], [], []⟩
 
-def g₂ (rd : ByteReader) : GState := ⟨V₂, setRcAt (setRcAt rd 0x400 (-1)) 0x40 (-1), held₂, [], [], [], [], [], []⟩
+def g₂ (rd : ByteReader) : GState := ⟨V₂, setRcAt (setRcAt rd 0x400 (-1)) 0x40 (-1), held₂, [], [], [], [], [], [], []⟩
 
 /-- The other thread's steps: modelled primitives (`EnvPrim`). (Any
 relation will do: `TRun.accounting` asks nothing of them.) -/
@@ -655,7 +655,7 @@ theorem step₁ {rd : ByteReader} (hV : V₀.WF A rd) :
   rw [hL] at hp
   refine ⟨hp, ?_, rfl,
     show GlobalInv V₁ held₁ [] [] from ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩,
-    rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl⟩
   funext q
   show held₁ q = held₀ q + 0 - single 0x400 q
   simp only [held₀, held₁, heldOf, List.lookup, Nat.add_zero]
@@ -760,7 +760,7 @@ theorem step₂ {rd : ByteReader} (hV : V₀.WF A rd) :
     ⟨K (-1), rfl, ⟨[0x400], H₂, del, rfl, bytes _⟩⟩ (by simp) skips
   refine ⟨hp, ?_, rfl,
     show GlobalInv V₂ held₂ [] [] from ⟨globalCount_of_check (l := l₂) (by decide), fun _ h => by cases h⟩,
-    rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl⟩
   funext q
   show held₂ q = held₁ q + 0 - single 0x400 q
   simp only [held₁, held₂, heldOf, List.lookup, Nat.add_zero]
@@ -964,7 +964,7 @@ def Ks : Obj := (⟨-1, 16, 0, 0⟩, .ctor [] (leBytes 8 0))
 
 def lB : List (Nat × Obj) := [(0x400, Ks), (0x40, box (-1))]
 
-def gB (rd : ByteReader) : GState := ⟨⟨.ofList lB, [], blocks⟩, rd, held₁, [], [], [], [], [], []⟩
+def gB (rd : ByteReader) : GState := ⟨⟨.ofList lB, [], blocks⟩, rd, held₁, [], [], [], [], [], [], []⟩
 
 /-- The one-step trace. -/
 def trOne (rd : ByteReader) : List RunStep := [⟨true, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁ }⟩]

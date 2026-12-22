@@ -123,9 +123,9 @@ theorem writes_clean : WritesOnly rd₀ rd₁ 0x300 (P 7).extent := by
 
 def VP : AllocView := ⟨.ofList lP₀, [], [(0x300, 16)]⟩
 
-def gP₀ : GState := ⟨VP, rd₀, fun _ => 1, [], [], [], [], [], []⟩
+def gP₀ : GState := ⟨VP, rd₀, fun _ => 1, [], [], [], [], [], [], []⟩
 
-def gP₁ : GState := ⟨{ VP with heap := VP.heap.set 0x300 (P 9) }, rd₁, fun _ => 1, [], [], [], [], [], []⟩
+def gP₁ : GState := ⟨{ VP with heap := VP.heap.set 0x300 (P 9) }, rd₁, fun _ => 1, [], [], [], [], [], [], []⟩
 
 /-- **The same update leaving the padding zero is an `UpdateStep`**: the
 padding premise rejects the dirtied reader, not the update. -/
@@ -147,6 +147,7 @@ theorem update_clean : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) g
   raw := rfl
   resv := rfl
   marks := rfl
+  pend := rfl
   writes := writes_clean
   objAt _ := objAt₁
   padded _ := padded₁
@@ -179,7 +180,7 @@ def lK : List (Nat × Obj) := [(0x40, B), (0x200, Arr 0x40)]
 
 def VK : AllocView := ⟨.ofList lK, [], [(0x40, 16), (0x200, 24)]⟩
 
-def gK : GState := ⟨VK, readerOf lK, fun _ => 1, [], [], [], [], [], []⟩
+def gK : GState := ⟨VK, readerOf lK, fun _ => 1, [], [], [], [], [], [], []⟩
 
 def gK' : GState := { gK with V := { VK with heap := VK.heap.set 0x200 (Arr 0x40) } }
 
@@ -204,6 +205,7 @@ theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK
   raw := rfl
   resv := rfl
   marks := rfl
+  pend := rfl
   writes _ _ := rfl
   objAt := id
   padded := id

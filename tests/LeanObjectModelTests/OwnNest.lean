@@ -38,10 +38,10 @@ call.
 - `lean_apply_1` of `eC` (`ReleaseClosure.nestRun`, the saturated arm):
   `eC` freed, the identity's run nested.
 
-In each, `hcom` is a new obligation, met: `C`, which the caller's frame
-does not hold, is kept, and its count and the call's reference to it
-are committed (no increment of it pending); `B`'s commitment the
-caller's discipline gives. The callee's frame holds the kept
+In each, the kept references' commitment, `C`'s (which the caller's
+frame does not hold) as well as `B`'s, the caller's discipline gives
+(`Discipline.committed`, of the call's references and its frame's
+alike). The callee's frame holds the kept
 references (`calleeHf`), the callee none; after `resume`, the call
 holds them again. For the exclusive `apply_oversat`, the retired
 block's token is the call's, not the callee's (its frame's), and the
@@ -70,8 +70,7 @@ retains. -/
 def B : Obj := (⟨-2, 8, 0, 0⟩, .ctor [] [])
 
 /-- A protected single-threaded constructor the call alone holds (its
-caller's frame holds none of it): its commitment over a call is the
-caller's new obligation (`hcom`). -/
+caller's frame holds none of it), kept over each call. -/
 def C : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
 
 def l : List (Nat × Obj) := [(0x40, eC), (0x100, sC), (0x200, K), (0x300, B), (0x380, C)]
@@ -91,7 +90,7 @@ def caller : Nat → Nat := heldOf [(0x100, 1), (0x300, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x300 ∨ q = 0x380
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -151,10 +150,9 @@ theorem disc : Discipline Q caller s where
   markHeld_le := RunState.markHeld_le_of_nil rfl <| cases4 (P := fun q => s.mine q + caller q ≤ s.g.held q) (by decide) (by decide)
     (by decide) (by decide) fun q h => by
       obtain ⟨h1, h2, h3⟩ := zero_off h; show mine q + caller q ≤ held q; omega
-  committed := RunState.committed_of_nil rfl fun q hq h => by
-    rcases hq with rfl | rfl
-    · show mine 0x300 + caller 0x300 + 0 ≤ held 0x300; decide
-    · exact absurd h (by decide)
+  committed := RunState.committed_of_nil rfl <| cases4 (P := fun q => s.mine q + caller q ≤ s.g.held q) (by decide) (by decide)
+    (by decide) (by decide) fun q h => by
+      obtain ⟨h1, h2, h3⟩ := zero_off h; show mine q + caller q ≤ held q; omega
   present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -188,6 +186,7 @@ theorem disc : Discipline Q caller s where
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  pendWF := GState.PendingWF.nil
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 
@@ -195,16 +194,6 @@ theorem toks : s.g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V] at hb
 
 theorem notQ {x : Nat} (h1 : x ≠ 0x300) (h2 : x ≠ 0x380) : ¬ Q x := fun h => h.elim h1 h2
-
-/-- `hcom`, met: of the protected objects the call keeps over each call,
-`C` is not its caller's frame's (`B` is), and its count and the call's
-reference to it are committed, no increment of it pending. -/
-theorem hcom_C (q : Nat) (hq : Q q) (h0 : caller q = 0) :
-    s.mine q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q := by
-  rw [GState.markHeld_nil rfl, Nat.add_zero]
-  rcases hq with rfl | rfl
-  · exact absurd h0 (by decide)
-  · show mine 0x380 + 0 ≤ held 0x380; decide
 
 /-- No reference of scalar arguments is the call's to pass. -/
 theorem argRefs_scalars (q : Nat) : argRefs [box 0, box 3] q = 0 := by
@@ -261,7 +250,6 @@ example : ∃ s₁ : RunState,
         refine cases4 (P := fun q => 0 + single 0x40 q ≤ s.mine q) (by decide) (by decide)
           (by decide) (by decide) (fun q h => ?_) q
         obtain ⟨h1, -, -, -⟩ := h; simp [single, h1])
-      (fun q hq h0 _ => hcom_C q hq h0)
       (fun _ => notQ (by decide) (by decide)) (fun _ => ⟨StaleOnly.nil _, fun h => nomatch h⟩)
       (fun h => absurd rfl h) (fun h => nomatch h)
   have ha : ∀ q, aE q = 0 := fun q => by simp only [aE, List.nil_append]; exact argRefs_take q
@@ -356,7 +344,6 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         refine cases4 (P := fun q => 0 + single 0x100 q ≤ s.mine q) (by decide) (by decide)
           (by decide) (by decide) (fun q h => ?_) q
         obtain ⟨-, h2, -, -⟩ := h; simp [single, h2])
-      (fun q hq h0 _ => hcom_C q hq h0)
       (fun h => absurd h (by decide)) (fun h => absurd h (by decide))
       (fun _ w hw hq => by
         rw [sRefs, List.mem_singleton] at hw; subst hw
@@ -434,7 +421,6 @@ example : ∃ (c p : Nat → Nat) (σ : RunState),
         refine cases4 (P := fun q => 0 + single 0x40 q ≤ s.mine q) (by decide) (by decide)
           (by decide) (by decide) (fun q h => ?_) q
         obtain ⟨h1, -, -, -⟩ := h; simp [single, h1])
-      (fun q hq h0 _ => hcom_C q hq h0)
       (fun _ => ⟨StaleOnly.nil _, show (0x40, eC.extent) ∈ V.blocks by decide, notQ (by decide) (by decide)⟩)
       (fun h => absurd rfl h)
   obtain ⟨hrun, hm⟩ := hk (GRun.done _)
