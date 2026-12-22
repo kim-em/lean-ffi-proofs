@@ -576,7 +576,8 @@ thread's leaves a protected unshared object as it is
 (`Discipline.reserved`). The runtime can share it there: the closure's
 code may reach the thunk through a ref the program stored it in after
 building it, and store it into a multi-threaded `IO.Ref`
-(`lean_st_ref_set` marks what it stores), or spawn a task whose closure
+(`lean_st_ref_swap`, `IO.Ref.set`'s binding, marks what it stores
+before swapping it in), or spawn a task whose closure
 captures it (the spawning thread marks the task's closure before
 enqueueing it, object.cpp:1236-1262), the thunk among what is marked.
 That run needs the thunk unprotected while it is marked (a protected

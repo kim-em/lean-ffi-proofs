@@ -91,11 +91,11 @@ theorem hdomQ (E : RuntimeEnv A) : ApplyDom A Q Q caller kSpecs E 2 m₃ 0x80 [b
 
 /-- `K`, multi-threaded at the application's end, needs no marking. -/
 theorem markK (u₀ : RunState) (huV : u₀.g.V = Vr) :
-    ∃ v : RunState, ThunkForceShared.MarkPhase A Q caller 0x100 u₀ v ∧ v.mine = u₀.mine ∧
+    ∃ v : RunState, ThunkForceShared.MarkPhase A Q caller 0x100 u₀ v ∧
       (0 < argRefs [0x100] 0x100 → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = 0x100) x →
         ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false) := by
   have huK : u₀.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
-  exact ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩, rfl, fun _ x hx => by
+  exact ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩, fun _ x hx => by
     obtain rfl := leaf_only huK rfl hx
     exact ⟨K₂, huK, by decide⟩⟩
 
@@ -134,11 +134,11 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
     show u₀.mine q = 0 + resultRefs 0x100 q
     change u₀.mine q + argRefs [0x80] q = (0 + argRefs [0x80] q) + resultRefs 0x100 q at this
     omega
-  obtain ⟨v, hph, hmm, hpub⟩ := markK u₀ huV
+  obtain ⟨v, hph, hpub⟩ := markK u₀ huV
   obtain ⟨c, p, u, hR, hm, -, hdu, -, -, -, hO⟩ :=
     ThunkForceShared.mixedRunAt (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl (by decide) rfl
       (by decide) (by decide) hkeep hw₁ hz₁ share hrun.of_above hmu hui (fun h => absurd h (by decide))
-      hph hmm hpub
+      hph hpub
   exact ⟨c, p, u₀, u, hR, hm, hdu, hO⟩
 
 /-! ## A thunk the call shares, then forces as the winner -/
@@ -485,8 +485,8 @@ example (E : RuntimeEnv A) : isUnshared tHdr₂.rc = false ∧ ∃ (c p : Nat �
     omega
   have huK : u₀.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vrκ_K
   exact ThunkForceShared.shareThenWin (A := A) σ disc laid toks rfl (by decide) σ_T (by decide) share₀
-    W₂_T (by decide) hwC hzC (happκ E) hrun.of_above huV hurd hmu hui (fun h => absurd h (by decide))
-    (.inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩) rfl fun _ x hx => by
+    (.done _) (GState.callIdle_nil rfl) W₂_T (by decide) hwC hzC (happκ E) hrun.of_above huV hurd hmu hui (fun h => absurd h (by decide))
+    (.inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩) fun _ x hx => by
       obtain rfl := leaf_only huK rfl hx
       exact ⟨K₂, huK, by decide⟩
 
