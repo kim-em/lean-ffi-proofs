@@ -120,53 +120,78 @@ theorem stable_w : StableReach hf w 0x40 :=
 /-! ### `GState.keepQ_phys`'s converse fails while a window is open
 
 The rule read in the heap alone admits an update the rule read in the
-heap retention reads rejects: an update of an outer ref holding `g`
-emptying its slot, with the box `0x40` (multi-threaded, protected) saved
-by `g`'s window. In the heap `g`'s slot is null, so the box is reached
-from `g` by no stable edge; retention reads the window, and reaches it. -/
+heap retention reads rejects. At `wO`, `w` with an outer ref `0x300`
+holding `g` at count 1, held once: the update storing null into the
+outer ref's slot meets every premise of `UpdateStep` stated over the
+state before it (the object, its `UpdateAct`, the runtime's guard, `Q`,
+the deletion list, the ledger, the consumed and receiver holdings), and
+the rule read in the heap alone, protecting the box `0x40`
+(multi-threaded): in the heap `g`'s slot is null, so the box is reached
+from `g` by no stable edge. Retention reads the window, and reaches it, so
+`UpdateStep.keepQ` rejects the update. The premises over the state after
+it (the view, the holdings, the bytes) fix that state, and do not read
+the rule. -/
+
+def oHdr : ObjHdr := ⟨1, 16, 0, Layout.tagRef⟩
 
 /-- An outer ref holding `g`, before and after an update emptying its slot. -/
-def outer : Obj := (gHdr, .sealed .ref 16 [0x100])
-def outer' : Obj := (gHdr, .sealed .ref 16 [0])
+def outer : Obj := (oHdr, .sealed .ref 16 [0x100])
+def outer' : Obj := (oHdr, .sealed .ref 16 [0])
 
-/-- In the heap `w` holds, nothing reaches the box by a stable edge but
-the box itself: its only referrer, `g`, is null. -/
-theorem w_phys_reach {u x : Nat}
-    (h : OwnedReach w.V.heap.stable w.L (fun _ => True) (· = u) x) : x = u := by
+/-- `w` with the outer ref allocated and held once. -/
+def wO : GState :=
+  { w with
+    V := { w.V with heap := w.V.heap.set 0x300 outer }
+    held := heldOf [(0x40, 2), (0x100, 2), (0x300, 1)] }
+
+/-- The update's consumed and produced references: it stores null and
+releases `g`. -/
+def cO : Nat → Nat := if outer.2.refWord 0 then single 0 else fun _ => 0
+def pO : Nat → Nat := if outer.2.refWord 0x100 then single 0x100 else fun _ => 0
+
+theorem cO_eq (q : Nat) : cO q = 0 := by simp [cO, outer, ObjBody.refWord]
+
+/-- In the heap `wO` holds, nothing reaches the box from `g` by a stable
+edge: `g` is null. -/
+theorem wO_phys_reach {x : Nat}
+    (h : OwnedReach wO.V.heap.stable wO.L (fun _ => True) (· = 0x100) x) : x = 0x100 := by
   induction h with
   | root hr => exact hr
   | @edge y z oy _ ho hlt _ ih =>
     subst ih
     simp only [LeanHeap.stable, Option.map_eq_some_iff] at ho
     obtain ⟨o₀, ho₀, rfl⟩ := ho
-    by_cases e : y = 0x100
-    · subst e; rw [w_g] at ho₀; cases ho₀
-      simp [g0, ObjBody.stable, ObjBody.refs] at hlt
-    · by_cases e' : y = 0x40
-      · subst e'
-        rw [show w.V.heap 0x40 = some (box (-1)) from rfl] at ho₀; cases ho₀
-        simp [RelySteps.box, ObjBody.stable, ObjBody.refs, ObjBody.fields] at hlt
-      · simp [w, s, l, LeanHeap.set, LeanHeap.ofList, List.lookup, e,
-          beq_false_of_ne e, beq_false_of_ne e'] at ho₀
+    rw [show wO.V.heap 0x100 = some g0 from rfl] at ho₀; cases ho₀
+    simp [g0, ObjBody.stable, ObjBody.refs] at hlt
 
 /-- **The converse of `GState.keepQ_phys` fails**: the update `outer →
-outer'` meets the rule read in the heap alone at `w`, protecting the box,
-and fails the rule `UpdateStep.keepQ` asks, read in the heap retention
-reads. -/
+outer'` of `0x300` at `wO` meets `UpdateStep`'s premises over the state
+before it and the rule read in the heap alone, protecting the box, and
+fails the rule `UpdateStep.keepQ` asks, read in the heap retention reads. -/
 theorem keepQ_phys_converse_fails :
+    wO.V.heap 0x300 = some outer ∧ UpdateAct outer outer' cO pO ∧ outer.UpdateGuard ∧
+    ¬ (· = 0x40) 0x300 ∧ 0x300 ∉ wO.D ∧ (∀ z, wO.L.count (.stale 0x300 z) = 0) ∧
+    (∀ q, cO q ≤ wO.held q) ∧ cO 0x300 < wO.held 0x300 ∧
     (∀ u, 0 < outer.2.stable.refs.count u → outer'.2.stable.refs.count u = 0 →
-      ∀ a oa, (· = 0x40) a → w.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach w.V.heap.stable w.L (fun _ => True) (· = u) a) ∧
+      ∀ a oa, (· = 0x40) a → wO.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach wO.V.heap.stable wO.L (fun _ => True) (· = u) a) ∧
     ¬ (∀ u, 0 < outer.2.stable.refs.count u → outer'.2.stable.refs.count u = 0 →
-      ∀ a oa, (· = 0x40) a → w.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach w.logHeap.stable w.L (fun _ => True) (· = u) a) := by
-  refine ⟨fun u hu _ a _ hq _ _ hr => ?_, fun h => ?_⟩
+      ∀ a oa, (· = 0x40) a → wO.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach wO.logHeap.stable wO.L (fun _ => True) (· = u) a) := by
+  refine ⟨rfl, .store .ref, by decide, by decide, List.not_mem_nil, fun _ => rfl,
+    fun q => by rw [cO_eq]; exact Nat.zero_le _, by rw [cO_eq]; decide,
+    fun u hu hu' a _ hq _ _ hr => ?_, fun h => ?_⟩
   · subst hq
-    have e := w_phys_reach hr
-    subst e
-    simp [outer, ObjBody.stable, ObjBody.refs] at hu
+    have hu0 : u = 0x100 := by
+      by_cases e : u = 0x100
+      · exact e
+      · simp [outer, ObjBody.stable, ObjBody.refs, List.count_cons, Ne.symm e] at hu
+    subst hu0
+    have e := wO_phys_reach hr
+    cases e
   · exact h 0x100 (by decide) (by decide) 0x40 (box (-1)) rfl rfl (by decide)
-      (.edge (y := 0x100) (.root rfl) (LeanHeap.stable_eq_some w_log) (by decide) trivial)
+      (.edge (y := 0x100) (.root rfl) (LeanHeap.stable_eq_some (show wO.logHeap 0x100 = some gb from rfl))
+        (by decide) trivial)
 
 /-- **No slot write of `g` while the window is open**: `EnvStepP.write`'s
 last premise fails for it. -/
