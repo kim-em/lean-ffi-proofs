@@ -2702,16 +2702,22 @@ and its exit are on main.
       `markResetLedger`, so a clause excluding them is to come with
       D2e); and every attributed increment's tracked target the call
       reads kept (`hedge`, D2b: the writer's lender records). The same
-      holds at every lifted state of a call (`Discipline.callReads_lift`,
-      the anchor's ledger followed by the run's skips, under the same
-      interim premises there), which needs nothing of the other threads'
-      steps: after one, the discipline they keep
-      (`OtherStep.discipline`) gives the premise again at the state
-      reached, re-anchored as a lift (`RunState.eq_lift`; tested in
-      `PendingEdge.lean` after another thread's update). No other thread's
-      step adds a pending or attributed increment yet (`OtherStep.pend_eq`;
-      D2b's writer steps will, so `hedge` stays until its lender
-      records discharge it). A code's run among other threads' steps,
+      holds at every lifted state of a call (`Discipline.callReads_lift`:
+      the lift's ledger the anchor's followed by the run's skips, the
+      premise concluded on the anchor's ledger, under the same interim
+      premises there). It is not preserved by the other threads' steps
+      but applied again after one, once the state reached is
+      re-anchored as a lift (`RunState.eq_lift`) and the lemma's
+      premises are established there: the discipline the step keeps
+      (`OtherStep.discipline`), but not the roots or the interim
+      premises (another thread may drop the last reference outside the
+      call to an object the call reads whose one slot an `edgeInc`
+      discounts, so `hedge` fails); tested after another thread's update
+      (`PendingEdge.lean`) and at a lift whose call holds what its
+      anchor's did not (`RelySteps.lean`). No other thread's step adds a
+      pending or attributed increment yet (`OtherStep.pend_eq`; D2b's
+      writer steps will), so `hedge` stays until D2b's lender records
+      discharge it. A code's run among other threads' steps,
       re-anchoring at each state they reach (a lift up to the ledger's
       counts, other threads appending entries and prepending `stale`
       ones), is A3d's. Toward deriving those, the
