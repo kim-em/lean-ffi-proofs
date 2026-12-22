@@ -53,10 +53,14 @@ hypothesis about any run from the code's entry. Here:
   (`ApplyAux.nestRunMut`): every run above is `GRun.callMut`'s, its own
   steps protecting `Q₀` and the other threads' steps and the discipline
   `Q`, so `ApplyDom A Q₀ Q` asks the phases' domains and the code's lift
-  entry at `Q₀` alone, a phase or a code may change a protected object
-  of the caller's frame outside `Q₀` (the scalar arm dropping a lent
-  argument), and each such object is related across the application by
-  an `InPlaceRun`; `ApplyAux.nestLoan` is the case `Q₀ = Q`. Other
+  entry at `Q₀` alone, a phase or a code may change the count (not the
+  body) of a protected object of the caller's frame outside `Q₀` (a
+  lent argument dropped by the scalar arm or by a closure's code), and
+  each such object is related across the application by an
+  `InPlaceRun`; every state of the run keeps the caller's references
+  less the arguments (`GRun.above`), so a loan of `Q` kept beyond them
+  stays live throughout (`ApplyAux.nestKept`); `ApplyAux.nestLoan` is
+  the case `Q₀ = Q`. Other
   threads' steps inside the phases (between dispatch, `fix_args`, the
   drops, the release and `OverCall`) are not stated (queued, A3d).
 -/
@@ -510,7 +514,8 @@ def CodeRunsAt (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (κ 
 
 /-- **A code's contract and its domain at one entry**, from the callee
 state `κ` (frame `hf`) at which the code of `spec` is called with the
-arguments `xs` at the view `V` and bytes `rd`, in the discipline, laid
+arguments `xs` at the view `V` and bytes `rd`, in the discipline at `Q`
+(the objects the other threads' steps and the discipline protect), laid
 out, with well-formed tokens, no marking of its own in progress
 (`GState.CallIdle`), holding the arguments' references and no storage
 token (`CodeRunsAt`'s entry): where the code's precondition
@@ -518,7 +523,8 @@ holds, the code is legal there under the environment `E`
 (`CodeSpec.Legal`), and for each execution it returns from, the entry
 meets the lift's conditions (`LiftEntry`, asked only when the observed
 run has an operation: the ledger premise, the storage of what the code
-reads, its globals rooted, no object of `Q` read but a persistent one,
+reads, its globals rooted, no object of `Q₀` (the objects the code's
+own steps protect, `LiftEntry` at `Q₀`) read but a persistent one,
 the counts in range), from which each operation's domain where it runs
 follows (`LiftStepOK.of_entry`), and at each lifted return state
 (`RunState.lift`, the ledger `κ`'s followed by skips the run records,
@@ -786,7 +792,9 @@ trace along which:
 - each object the caller lends for in-place updates (of `Q` outside
   `Q₀`) is allocated at the start and at the end, related by an
   `InPlaceRun` at the caller's frame's references to it
-  (`GRun.callMut`).
+  (`GRun.callMut`); the application may change its count, not its
+  body (no phase rewrites a body, and a code's write needs a count of
+  1, which the frame's reference beside the call's excludes).
 The trace is the model's witness run, the one `ApplyAux.nestRun` builds
 from the code runs `CodeRunsAt` supplies, which match each code call's
 outcome at its end, not the steps the closure's code executed: where

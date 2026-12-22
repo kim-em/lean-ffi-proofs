@@ -1086,11 +1086,23 @@ and its exit are on main.
     `Q₀`, the other threads' steps and the discipline `Q`, `ApplyDom`
     and the code's `CodeLiftsAt` asked at both, each object of `Q`
     outside `Q₀` related by an `InPlaceRun` from the start to the end;
-    the phases' runs have no marking walk, so they are stated at the
-    strongest marking check and are runs at any, `GRun.anyM`;
-    non-vacuity: the scalar arm dropping a lent single-threaded
-    protected argument, outside `ApplyDom A Q Q` and within
-    `ApplyDom A Q₀ Q`, its count moving 2 to 1 by an `InPlaceRun`,
+    what this admits on such an object is count changes, not body
+    writes: no phase rewrites an existing body, and the code's
+    `CallStep.write` needs a count of 1, while the frame's reference
+    (`0 < hf x`) beside the call's puts it at 2 or more,
+    `Discipline.held_le_of_pos`; the phases' runs have no marking walk,
+    so they are stated at the strongest marking check and are runs at
+    any, `GRun.anyM`; every state of the witness run keeps the caller's
+    references less the application's arguments, `GRun.above`, so a
+    loan of the caller's in `Q` it keeps beyond the arguments stays
+    live through the whole application, `ApplyAux.nestKept`, its own
+    marking never reserving an object of `Q`, `Discipline.reserved`;
+    non-vacuity: the scalar arm, and an exclusive closure's code, each
+    dropping a lent single-threaded protected argument, outside
+    `ApplyDom A Q Q` (for the code, `LiftEntry.protect` at `Q` fails at
+    the callee's entry) and within `ApplyDom A Q₀ Q`, its count moving
+    2 to 1 by an `InPlaceRun`, and a protected closure the caller holds
+    but neither applies nor passes live through two rounds,
     `tests/LeanObjectModelTests/OwnApply.lean`); a
     `String` value's object is valid (`IsString.utf8Length`; runtime
     values are assumed to represent their types, an extern returning
