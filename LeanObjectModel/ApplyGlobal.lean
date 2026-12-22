@@ -45,9 +45,11 @@ them (`CodeCall.globalInv`, from `LegalRun.callGlobal_reads` and
 call among the roots and the references outside the call). Forcing a
 thunk the caller keeps among the roots passes the closure's reference
 from the thunk to the application and the result's back
-(`GlobalInv.setBody_thunk`), when clearing its slot keeps every kept
-object kept (`ThunkKeptOff`): what the slot's edge alone kept becomes
-the call's to drop.
+(`GlobalInv.setBody_thunk`), when clearing its slot keeps kept the
+kept target of each entry without a source at a tracked count
+(`ThunkKeptOff`): what the slot's edge alone kept becomes the call's to
+drop. Other objects, those only `stale` entries or no entry are about,
+may lose their witness.
 -/
 
 @[expose] public section
