@@ -1732,8 +1732,11 @@ and its exit are on main.
     each operation's run of the call's own steps alone, after A3d-2,
     which closed #139's gap of other threads' steps inside an
     operation's run, not named by the observation, so that
-    `CodeRunsAt`'s lifted runs are exactly the observed interleavings;
-    `ILiftTrace.grun_own`)
+    every other threads' step of a lifted run is one an observed
+    `.env` event names: the lifted runs respect the observation's event
+    boundaries, though an event fixes only the view and bytes it
+    leaves, and an operation only its lifted next state, not which
+    steps reach them; `ILiftTrace.grun_own`)
     ends where `Fin` holds (`ILifts.fin`), and along the steps
     `IEnvSteps` names (none for a sequential execution,
     `IEnvSteps.own`) one exists, `ILifts.run` giving the run of own and other steps
