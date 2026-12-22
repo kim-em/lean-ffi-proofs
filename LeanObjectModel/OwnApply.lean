@@ -21,8 +21,10 @@ hypothesis about any run from the code's entry. Here:
   domain decided at the code's entry are derived there: the closure and
   its fixed arguments are no single-threaded protected objects at the
   end when they are none at entry (a count at most 0 stays so under
-  `Rely`, `Rely.pos_back`), leaving, at the code's end, the ledger and
-  allocator-backing conditions on all the drop can exhaust, the closure
+  `Rely`, `Rely.pos_back`), leaving, at the code's end, the
+  allocator-backing condition on all the drop can exhaust (its ledger
+  condition the resumed state's discipline gives,
+  `Discipline.src_of_exhausts`), the closure
   included, and the packing, task and protected-referent ones on what it
   can exhaust beyond the closure (`ResumeDropOK`);
 - the code's run tied to its contract (`CodeRunsAt`): from the one
@@ -191,16 +193,16 @@ theorem Rely.pos_back {Q : Nat → Prop} {held : Nat → Nat} {H H' : LeanHeap}
 /-! ## The over-application, its resumed drop's entry-decided domain derived -/
 
 /-- What the drop of the closure `f` after its code returns asks at the
-code's end (`g`) that its entry does not decide: no ledger entry about
-what the drop can exhaust is without a source; what it can exhaust is
+code's end (`g`) that its entry does not decide: what it can exhaust is
 allocator-backed and, beyond `f`, packable and not a task; and what an
 object beyond `f` it can exhaust refers to is no single-threaded
 protected object. (For `f` itself, its not being a task and what it
 refers to, its fixed arguments, being no single-threaded protected
-objects follow from the entry: `OverCall.composeRun`; its ledger entries
-and allocator backing do not.) -/
+objects follow from the entry: `OverCall.composeRun`; its allocator
+backing does not. That no ledger entry about what the drop can exhaust is
+without a source is the discipline's at the code's end,
+`Discipline.src_of_exhausts`, so not asked.) -/
 def ResumeDropOK (Q : Nat → Prop) (g : GState) (f : Nat) : Prop :=
-  (∀ x ∈ g.L, ∀ c, DropExhausts g.V.heap f c → x.target = c → x.src.isSome) ∧
   (∀ c, DropExhausts g.V.heap f c → ∀ oc, g.V.heap c = some oc →
     AllocBacked g.V c oc ∧ (c ≠ f → Packable c ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs)) ∧
   ∀ b ob, b ≠ f → DropExhausts g.V.heap f b → g.V.heap b = some ob →
@@ -233,8 +235,7 @@ theorem OverCall.composeRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunS
       Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
     (hdrop : rf = true → hdr.rc ≠ 1 → (Q₀ f → hdr.rc ≤ 0) ∧
       (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-        (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
-          AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
     (hQf' : rf = false → hdr.rc ≠ 1 → Q₀ f → hdr.rc ≤ 0) :
     ∃ s₁ : RunState, OverEntry s rf f hdr fixed n V₀ rd₀ s₁ ∧ s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q -
@@ -271,7 +272,7 @@ theorem OverCall.composeRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunS
     OverCall.nestRun (A := A) s h ho hd hQ₀ hM hl ht hidle hargs hQf hex hws hdrop
   refine ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
     fun {c p t V₃ rd₃} hcal hti hret hdom => hk hcal hti hret fun h0 h1 => ?_⟩
-  obtain ⟨hL, hfr, hch⟩ := hdom h0 h1
+  obtain ⟨hfr, hch⟩ := hdom h0 h1
   let a := argRefs (fixed ++ args.take k)
   -- `f` at the code's entry: the fixed arguments incremented, the body kept
   have hinc : IncEach (ObjBody.closure fn ar fixed).refs s.g.V s.g.rd V₀ rd₀ := by
@@ -296,7 +297,7 @@ theorem OverCall.composeRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunS
       ∃ o, s.g.V.heap x = some o ∧ 0 < o.1.rc := fun x ox hq hx hpos => by
     obtain ⟨o₁, ho₁', hp₁⟩ := hR₂.pos_back hq hx hpos
     exact hR₁.pos_back hq ho₁' hp₁
-  refine ⟨hL, fun c hc oc hoc => ?_, fun x ox hq hx hpos => ?_⟩
+  refine ⟨fun c hc oc hoc => ?_, fun x ox hq hx hpos => ?_⟩
   · obtain ⟨hb, hpk⟩ := hfr c hc oc hoc
     refine ⟨hb, fun hcf => (hpk hcf).1, fun size fs => ?_⟩
     by_cases e : c = f
@@ -445,11 +446,11 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
 /-- The domain of a drop of `a` at the global state `g` that neither the
 discipline nor the layout gives (`Discipline.dropPreGlobal`'s premises,
 and its touching no single-threaded protected object, which `OwnStep`
-asks): no ledger entry about what it can exhaust without a source; what
-it can exhaust allocator-backed, packable unless it is `a`, and not a
-task; no single-threaded protected object touched. -/
+asks): what it can exhaust allocator-backed, packable unless it is `a`,
+and not a task; no single-threaded protected object touched. (Its ledger
+half, no entry about what it can exhaust without a source, is the
+discipline's, `Discipline.src_of_exhausts`.) -/
 def DropDom (Q : Nat → Prop) (g : GState) (a : Nat) : Prop :=
-  (∀ x ∈ g.L, ∀ c, DropExhausts g.V.heap a c → x.target = c → x.src.isSome) ∧
   (∀ c, DropExhausts g.V.heap a c → ∀ oc, g.V.heap c = some oc →
     AllocBacked g.V c oc ∧ (c ≠ a → Packable c) ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs) ∧
   ∀ x ox, Q x → g.V.heap x = some ox → 0 < ox.1.rc → ¬ DropTouches g.V.heap a x
@@ -499,7 +500,7 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     · simp only [DecEach, hs, ↓reduceIte] at h
       simp only [DecEachDom, hs, ↓reduceIte] at hdom
       obtain ⟨V₁, rd₁, hdec, hrest⟩ := h
-      obtain ⟨⟨-, hfr, hch⟩, hnext⟩ := hdom
+      obtain ⟨⟨hfr, hch⟩, hnext⟩ := hdom
       have hw1 : 1 ≤ σ.mine w := by have := hw w; rw [argRefs_cons_obj hs] at this; simp at this; omega
       obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) σ
         (hd.dropPreGlobal hl hw1 hfr) hdec hw1
@@ -707,8 +708,7 @@ theorem CodeLiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : R
 discipline nor the layout gives (`ReleaseClosure.ownRun`'s): an
 exclusive one's entries all `stale`, its block recorded, not protected;
 a shared one's fixed arguments and itself no single-threaded protected
-objects, and, if the drop can exhaust it, its entries sourced and its
-block recorded. -/
+objects, and, if the drop can exhaust it, its block recorded. -/
 def ReleaseDom (Q : Nat → Prop) (g : GState) (f : Nat) (hdr : ObjHdr) (fn ar : Nat)
     (fixed : List Nat) : Prop :=
   (hdr.rc = 1 → StaleOnly g.L f ∧ AllocBacked g.V f (hdr, .closure fn ar fixed) ∧ ¬ Q f) ∧
@@ -716,7 +716,7 @@ def ReleaseDom (Q : Nat → Prop) (g : GState) (f : Nat) (hdr : ObjHdr) (fn ar :
     (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q w → ∀ ow, g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
     (Q f → hdr.rc ≤ 0) ∧
     (DropExhausts (g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-      (∀ x ∈ g.L, x.target = f → x.src.isSome) ∧ AllocBacked g.V f (hdr, .closure fn ar fixed)))
+      AllocBacked g.V f (hdr, .closure fn ar fixed)))
 
 /-- **A state at the end of an application** of `f` to `args` from `σ`,
 returning `r` at `V'` and `rd'`, as the scalar arm's drops
@@ -790,8 +790,7 @@ def ApplyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Na
           Q₀ w → ∀ ow, σ.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
         (rf = true → hdr.rc ≠ 1 → (Q₀ f → hdr.rc ≤ 0) ∧
           (DropExhausts (σ.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-            (∀ x ∈ σ.g.L, x.target = f → x.src.isSome) ∧
-              AllocBacked σ.g.V f (hdr, .closure fn ar fixed))) ∧
+            AllocBacked σ.g.V f (hdr, .closure fn ar fixed))) ∧
         (rf = false → hdr.rc ≠ 1 → Q₀ f → hdr.rc ≤ 0) ∧
         ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
           OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀ →

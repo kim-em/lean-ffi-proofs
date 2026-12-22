@@ -16,7 +16,8 @@ it follows from (`LiftEntry`), on small heaps: each clause of the domain
 is exercised by a legal operation (`CallStep`) from a laid-out lifted
 state of the discipline with well-formed tokens, where the clause fails,
 at an entry where the matching entry condition fails (the ledger
-premise `reads` at the pending acquisition; `protect` at the protected
+premise `reads` at the pending acquisition, an entry outside the
+discipline, `κP_not_disc`; `protect` at the protected
 string and the shared protected constructor; `roots` at the global
 another thread holds; `storage` at the constructor with no allocator
 record, the oversized block and the child at `2 ^ 48`); `ranges` fails
@@ -25,13 +26,15 @@ field alone. The write's `¬ Q` and `StaleOnly` clauses and the retain's
 `Q` clause have no fixture of their own (the free's and the drop's are
 the same conditions).
 
+- **A pending acquisition without a lender** (`incPending`: count
+  `1 = 2 - 1`), an entry outside the discipline (its `pendWF`,
+  `κP_not_disc`): a drop of the string at count 1 there meets the drop's
+  clause, which no longer reads the ledger (`κP_dropClause`, tied to
+  `LiftStepOK` by projection), and fails `LiftStepOK` only through the
+  free's `StaleOnly` (the drop and the free reach the same call state);
+  a free of it there fails the free's `StaleOnly` clause.
 - **No run of own steps reaches the lifted next state**, for any skips
   recorded, since every such run keeps the discipline (`GRun.call`):
-  - a drop of a string at count 1 while another thread's acquisition
-    of it is pending (`incPending`: count `1 = 2 - 1`), the drop's
-    ledger clause: the lifted next state has the string freed and the
-    other thread's reference to it;
-  - a free of it in the same state, the free's `StaleOnly` clause;
   - a free and a drop of a string the caller protects (`Q`), held by
     the call alone, the free's `¬ Q` clause and the drop's
     `DropTouches` clause: the lifted next state has an object of `Q`
@@ -186,20 +189,45 @@ theorem κP_laid : κP.Laid A (fun _ => 0) := (strView_wf 1 (by decide)).laid.la
 
 theorem κP_tokens : κP.g.TokensOK := str_tokens _ rfl rfl rfl _ _
 
-/-- **The drop's ledger clause, at a pending acquisition without a
-lender**: the drop is legal and its lifted entry laid out with
-well-formed tokens, but the pending acquisition is an entry about the
-string it exhausts without a source, and the entry is outside the
-discipline. -/
+/-- **A pending acquisition without a lender is the discipline's to
+reject**: the drop is legal and its lifted entry laid out with
+well-formed tokens, and the pending acquisition is an entry about the
+string it exhausts without a source; the drop's domain (`LiftStepOK`)
+asks nothing of the ledger (`Discipline.src_of_exhausts` gives it of a
+state of the discipline), and the entry is outside the discipline
+(`κP_not_disc`, its `pendWF`). -/
 example (E : RuntimeEnv A) (G : Nat → Prop) :
     CallStep E G s₀ t₀ ∧ ¬ Discipline (fun _ => False) (fun _ => 0) (κP.lift [] s₀) ∧
       (κP.lift [] s₀).Laid A (fun _ => 0) ∧ (κP.lift [] s₀).g.TokensOK ∧
-      ¬ LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₀ := by
+      InFlight.incPending 0x40 ∈ (κP.lift [] s₀).g.L := by
   rw [κP_lift]
-  refine ⟨s₀_drop E G, κP_not_disc, κP_laid, κP_tokens, fun h => ?_⟩
-  have := (h.2.1 0x40 (by decide) str_drop rfl).1 (.incPending 0x40) (by simp [κP]) 0x40
-    (str_exhausts rfl) rfl
-  simp [InFlight.src] at this
+  exact ⟨s₀_drop E G, κP_not_disc, κP_laid, κP_tokens, by simp [κP]⟩
+
+/-- The drop's clause of `LiftStepOK` for this transition, written out:
+it does not mention the lifted state, so not its ledger. -/
+def κP_dropClause : Prop :=
+  ∀ a, 0 < s₀.held a → DecRef a s₀.view s₀.bytes (.ok (t₀.view, t₀.bytes)) →
+    t₀.held = (fun q => s₀.held q - if q = a then 1 else 0) →
+    (∀ c, DropExhausts s₀.view.heap a c → ∀ o, s₀.view.heap c = some o →
+      AllocBacked s₀.view c o ∧ (c ≠ a → Packable c)) ∧
+    (∀ x o, (fun _ => False) x → s₀.view.heap x = some o → 0 < o.1.rc →
+      ¬ DropTouches s₀.view.heap a x)
+
+/-- **The same drop meets the drop's clause** at `κP`: the clause is
+`LiftStepOK`'s second component there (the projection checks that, so a
+ledger conjunct about `κP`'s sourceless entry would not typecheck), and
+it holds: what the drop frees is allocator-backed and packable, and
+nothing is protected. `LiftStepOK` as a whole still fails at `κP` for
+this transition, through the free's `StaleOnly` (the string's drop at
+count 1 and its free reach the same call state, below). -/
+example (G : Nat → Prop) :
+    (LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₀ → κP_dropClause) ∧
+      κP_dropClause :=
+  ⟨fun h => h.2.1, fun _ _ _ _ =>
+    ⟨fun c _ o ho => by
+      obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
+      exact ⟨str_backed, fun _ => by unfold Packable; decide⟩,
+     fun _ _ h => h.elim⟩⟩
 
 /-- **The free's `StaleOnly` clause, at the same state**: the free legal
 at count 1, the pending acquisition an entry about the string that is
@@ -305,7 +333,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
         c p (κQ.lift [] s₀) (κQ.lift K t₀) := by
   rw [κQ_lift]
   exact ⟨s₀_drop E G,
-    fun h => (h.2.1 0x40 (by decide) str_drop rfl).2.2 0x40 (strObj 1) rfl rfl (by decide) (.inl rfl),
+    fun h => (h.2.1 0x40 (by decide) str_drop rfl).2 0x40 (strObj 1) rfl rfl (by decide) (.inl rfl),
     fun K => no_run_present (a := 0x40) κQ_disc rfl rfl⟩
 
 /-! ## A lift in the domain
@@ -356,8 +384,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
     have := congrArg (fun V : AllocView => V.heap 0x40) hV
     simp [t₀, V₀, LeanHeap.setRc, ho] at this
   · intro a _ _ _
-    refine ⟨?_, ?_, ?_⟩
-    · intro x hx; rw [κQ_lift] at hx; cases hx
+    refine ⟨?_, ?_⟩
     · intro c _ o ho
       obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
       exact ⟨str_backed, fun _ => by unfold Packable; decide⟩
@@ -523,7 +550,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
     disc_of ⟨globalCount_of_check (l := [(0x40, ctorObj)]) (by decide), fun _ h => nomatch h⟩
       (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl),
     VB_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_⟩
-  obtain ⟨n, hn⟩ := ((h.2.1 0x40 (by decide) VB_drop rfl).2.1 0x40
+  obtain ⟨n, hn⟩ := ((h.2.1 0x40 (by decide) VB_drop rfl).1 0x40
     (.mk (n := 1) [] rfl (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom]))
     ctorObj rfl).1
   cases hn
@@ -812,7 +839,7 @@ example (E : RuntimeEnv A52) (G : Nat → Prop) :
   have hC : DropExhausts pV.heap 0x40 (2 ^ 48) :=
     .mk (n := 1) [0x40] rfl (by decide) (by decide)
       (fun b hb => by obtain rfl := List.mem_singleton.mp hb; exact hP) (by simp [edgesFrom]; decide)
-  have := ((h.2.1 0x40 (by decide) p_drop rfl).2.1 (2 ^ 48) hC pC rfl).2 (by decide)
+  have := ((h.2.1 0x40 (by decide) p_drop rfl).1 (2 ^ 48) hC pC rfl).2 (by decide)
   exact absurd this (by unfold Packable; decide)
 
 /-! ## The entry's conditions

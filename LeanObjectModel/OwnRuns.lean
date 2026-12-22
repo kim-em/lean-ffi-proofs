@@ -65,9 +65,10 @@ from the discipline and the layout there (`Discipline.dropPreGlobal`,
 `Discipline.freeObjectPreGlobal`, `Discipline.incDomain`: what the call
 reaches is visible, off the deletion list, so encoded, its count word
 readable and apart, not an external object), but for what neither
-says, which is asked at the contract's start: for a drop, that no ledger
-entry about what it can exhaust is one without a source, that what it
-can free is allocator-backed, packable unless it is the root and not a
+says, which is asked at the contract's start: for a drop, that what it
+can free is allocator-backed (its ledger half, no entry about what it
+can exhaust without a source, being the discipline's,
+`Discipline.src_of_exhausts`), packable unless it is the root and not a
 task, and that it touches no protected single-threaded object; for an
 exclusive free, `StaleOnly` and allocator backing; for an increment,
 that it is of no protected single-threaded object. Where the contract
@@ -1164,8 +1165,9 @@ at the contract's start: for the exclusive free, that every entry about
 for the shared path, that no protected fixed argument, nor `f` if
 protected, is a single-threaded one (an increment or the drop would
 change it), and, if the drop can exhaust `f` on the heap after the
-increments (`H₁`, on which the contract's drop runs), that every ledger
-entry about `f` is a `stale` one and that `f` is allocator-backed. After
+increments (`H₁`, on which the contract's drop runs), that `f` is
+allocator-backed (its ledger entries are the discipline's,
+`Discipline.src_of_exhausts`). After
 the increments the drop exhausts only `f`
 (`DropExhausts.eq_of_incEach_refs`: each fixed argument's count is its
 old, positive, one plus `f`'s edges to it), so it frees nothing else,
@@ -1180,8 +1182,7 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       StaleOnly s.g.L f ∧ AllocBacked s.g.V f o ∧ ¬ Q f)
     (hsh : ∀ o, s.g.V.heap f = some o → o.1.rc ≠ 1 →
       (∀ w ∈ o.2.refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧ (Q f → o.1.rc ≤ 0) ∧
-      (DropExhausts (s.g.V.heap.incEach o.2.refs) f f →
-        (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧ AllocBacked s.g.V f o)) :
+      (DropExhausts (s.g.V.heap.incEach o.2.refs) f f → AllocBacked s.g.V f o)) :
     ∃ o, s.g.V.heap f = some o ∧ ObjAt A s.g.rd f o ∧ ∃ K, ReleaseSkips s.g.V.heap V'.heap f K ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (single f)
       (fun q => o.2.refs.count q) s
@@ -1249,7 +1250,7 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         obtain ⟨o₀, ho₀, rfl⟩ := LeanHeap.incEach_some hoc'
         obtain rfl := hroot hc'
         rw [ho] at ho₀; cases ho₀
-        refine ⟨(hfx hc').2.transfer rfl (Obj.extent_withRc _ _) fun n hn => ?_,
+        refine ⟨(hfx hc').transfer rfl (Obj.extent_withRc _ _) fun n hn => ?_,
           fun h => absurd rfl h, fun size fs h => by cases h⟩
         show (c, n) ∈ V₂.blocks; rw [hB₂]; exact hn
     obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hdec
@@ -1404,8 +1405,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
     (hdrop : rf = true → hdr.rc ≠ 1 → (Q f → hdr.rc ≤ 0) ∧
       (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-        (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
-          AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
     ∃ (c : Nat → Nat) (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
       (c = if rf = true ∨ hdr.rc = 1 then single f else fun _ => 0) ∧
       (∃ K, L' = s.g.L ++ K ∧ OverSkips rf s.g.V.heap V₀.heap f K ∧
@@ -2280,8 +2280,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
         (Q f → hdr.rc ≤ 0) ∧
         (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-          (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
-            AllocBacked s.g.V f (hdr, .closure fn ar fixed)))) :
+          AllocBacked s.g.V f (hdr, .closure fn ar fixed)))) :
     ∃ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
       ∃ (K : List InFlight) (mt : Nat × Nat → Prop),
         ReleaseSkips s.g.V.heap (V'.heap.erase r) f K ∧

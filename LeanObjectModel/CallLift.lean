@@ -39,10 +39,12 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   its operation's transition, as `StepLedgerOK`'s are: a retain's roots
   (a declared global the call reads from is held by the call or its
   caller, or persistent and not being deleted) and no single-threaded
-  object of the caller's protected `Q` incremented; a drop's ledger
-  condition on what it can exhaust (an entry about one is a `stale`
-  edge), the allocator backing and the packability of what it can
-  free, and no single-threaded object of `Q` touched; a write's and a
+  object of the caller's protected `Q` incremented; a drop's allocator
+  backing and packability of what it can free, and no single-threaded
+  object of `Q` touched (its ledger condition, every entry about what it
+  can exhaust with a source, is the discipline's,
+  `Discipline.src_of_exhausts`, and from the entry's conditions
+  `CallReads.dropSrc_of_entry`); a write's and a
   free's object not of `Q`, with only `stale` entries about it
   (`StaleOnly`: a count of 1 and the call's reference do not make it
   exclusive while another thread's increment of it is pending), a
@@ -61,8 +63,10 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   `m_rc`'s range, which only an object the call does not read could
   have) and, for all but that one, a legal operation outside the domain,
   from a laid-out lifted state of the discipline with well-formed
-  tokens, at an entry where that condition fails (a retain's roots; a
-  drop's ledger, backing and packability; a free's backing, `StaleOnly`
+  tokens (but for the ledger premise's, whose entry, a pending
+  acquisition without a lender, is outside the discipline), at an entry
+  where that condition fails (a retain's roots; a
+  drop's backing and packability; a free's backing, `StaleOnly`
   and `¬ Q`; a drop's `DropTouches`; a write's `keepQ`); for the ledger
   premise and the protection of `Q`, one from which no run of own steps
   reaches the lifted next state at all. The retain's `Q` clause and the
@@ -185,8 +189,7 @@ the layout; each clause an implication from its operation's transition:
   the call or its caller, or persistent and not being deleted (so what
   the call reads it reaches, `CallState.Reads.callAccessible_of_discipline`),
   and `a` is no single-threaded object of `Q`;
-- a drop (`lean_dec_ref`) of `a`: every ledger entry about an object it
-  can exhaust is a `stale` edge, what it can free is allocator-backed
+- a drop (`lean_dec_ref`) of `a`: what it can free is allocator-backed
   and, but the root, packable (the worklist's links), and it touches no
   single-threaded object of `Q`;
 - an in-place write of `a` (the object or a byte of its extent
@@ -205,7 +208,6 @@ def LiftStepOK (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : Ru
     (Q a → ∀ o, s.view.heap a = some o → o.1.rc ≤ 0)) ∧
   (∀ a, 0 < s.held a → DecRef a s.view s.bytes (.ok (t.view, t.bytes)) →
     t.held = (fun q => s.held q - if q = a then 1 else 0) →
-    (∀ x ∈ σ.g.L, ∀ c, DropExhausts s.view.heap a c → x.target = c → x.src.isSome) ∧
     (∀ c, DropExhausts s.view.heap a c → ∀ o, s.view.heap c = some o →
       AllocBacked s.view c o ∧ (c ≠ a → Packable c)) ∧
     (∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → ¬ DropTouches s.view.heap a x)) ∧
@@ -728,7 +730,7 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     dsimp only; rw [tokNext_same, tokNext_same]
     exact ⟨_, .inl ⟨_, _, o, ho, hi, fun _ => rfl, rfl⟩, _, _, GRun.one hst⟩
   | drop hh hT hdec =>
-    obtain ⟨-, hfr, hQd⟩ := hdD _ hh hdec rfl
+    obtain ⟨hfr, hQd⟩ := hdD _ hh hdec rfl
     obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOp hidle hh hT hdec hd hl hfr hQd
     dsimp only; rw [tokNext_same, tokNext_same]
     exact ⟨L₂, .inr (.inl ⟨_, hh, hdec, fun _ => rfl, hS⟩), _, _, hrun⟩
@@ -930,8 +932,8 @@ the tokens: each operation's domain where it runs (`LiftStepOK`) follows
 of the domain's that the entry alone does not give
 (`tests/LeanObjectModelTests/CallLift.lean` has each fail at a
 fixture's entry and, but `ranges`, a legal operation there, from a
-state of the discipline, laid out, with well-formed tokens, outside the
-domain clause it gives):
+state of the discipline (but `reads`', outside it, `κP_not_disc`), laid
+out, with well-formed tokens, outside the domain clause it gives):
 - `reads`, the ledger premise (`CallReads`) with the threads' references
   outside the call (`κ.g.held - κ.mine`) as its base: no entry discounts
   an edge of an object the call reads, the attributed increments are
@@ -1347,10 +1349,9 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
   have held : ∀ {a}, 0 < s.held a → s.Reads G a := fun h => .root (.inl h)
   refine ⟨fun a n hr _ _ => ⟨fun q hq => (hroots q hq).imp (fun h => by omega) id,
       fun hq o ho => by rw [hP a hr hq o ho]; exact Int.le_refl 0⟩,
-    fun a ha _ _ => ⟨fun x hx c hE e => ?_, fun c hE o ho => ?_, fun x o hq ho hpos hT => ?_⟩,
+    fun a ha _ _ => ⟨fun c hE o ho => ?_, fun x o hq ho hpos hT => ?_⟩,
     fun a o o' ha ho h1 _ _ _ => ⟨fun hq => ?_, ?_, fun u hu _ b ob hq hb hneg hreach => ?_⟩,
     fun a o ha ho h1 _ _ => ⟨fun hq => ?_, ?_, ?_⟩⟩
-  · exact ((hC.skips.dropLedgerOK (hC.dropLedgerOK (fun _ => Nat.le_refl _) hR ha)) x hx c hE).1 e
   · have hr : s.Reads G c := (held ha).of_reach hE.reachable
     obtain ⟨h1, h2⟩ := hW.storage c hr o ho (hE.tracked ho)
     exact ⟨h1, fun _ => h2⟩
@@ -1362,6 +1363,19 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
   · have := hP a (held ha) hq o ho; omega
   · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1).1
   · exact (hW.storage a (held ha) o ho (by rw [h1]; decide)).1
+
+/-- **A drop's ledger guarantee, from the entry's conditions carried to
+the state where it runs** (no longer a clause of `LiftStepOK`, which a
+state of the discipline gives through `Discipline.src_of_exhausts`): at
+a state over the global invariant with the ledger premise, every ledger
+entry about an object a drop of something the call holds can exhaust has
+a source (`CallGlobal.dropLedgerOK`, `UntrackedSkips.dropLedgerOK`). -/
+theorem CallReads.dropSrc_of_entry {K : List InFlight} {s : CallState}
+    (hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K)
+    (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s) {a : Nat} (ha : 0 < s.held a) :
+    ∀ x ∈ (κ.lift K s).g.L, ∀ c, DropExhausts s.view.heap a c → x.target = c → x.src.isSome :=
+  fun x hx c hE e =>
+    ((hC.skips.dropLedgerOK (hC.dropLedgerOK (fun _ => Nat.le_refl _) hR ha)) x hx c hE).1 e
 
 /-- **Each operation's ledger condition** (`StepLedgerOK`), where it
 runs, from the same conditions and the discipline at the lifted state:

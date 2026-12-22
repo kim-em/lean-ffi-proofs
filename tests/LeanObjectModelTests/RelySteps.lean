@@ -1242,6 +1242,91 @@ theorem persistent_ledgerWF {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) 
 
 end Reset
 
+/-! ## A skipped increment survives `lean_mark_persistent`
+
+An object frozen at `LEAN_RC_STICKY` (raw count `0x70000000`) whose
+holders hold one reference more than the count says: another thread's
+`lean_inc` skipped at the frozen count (`skippedInc`). A quiescent
+`lean_mark_persistent` (`EnvStep.mark`, `EnvMark.markPersistent`)
+rewrites the count to 0 and keeps the ledger, so the `skippedInc` entry
+survives at a persistent count. That state is still `LedgerWF`
+(`EnvStep.ledgerWF`), because 0 has no logical count. This is why
+`ledgerWF` asks for no logical count rather than a frozen one. -/
+
+namespace PersistSkip
+
+open LeanObjectModelTests.Mark (lr Vr quietR supportR)
+
+def hl : List (Nat × Nat) := [(0x100, 0x70000001)]
+
+def L : List InFlight := [.skippedInc 0x100]
+
+def g (rd : ByteReader) : GState := ⟨Vr Layout.rcSticky, rd, heldOf hl, L, [], [], [], [], [], []⟩
+
+/-- The view after the marking. -/
+def V' : AllocView := { Vr Layout.rcSticky with heap := (Vr Layout.rcSticky).heap.markRc [0x100] fun _ => 0 }
+
+def g' (rd' : ByteReader) : GState := ⟨V', rd', heldOf hl, L, [], [], [], [], [], []⟩
+
+theorem wf : ∃ rd, (Vr Layout.rcSticky).WF A rd := by
+  obtain ⟨rd, hE, hW⟩ := HeapListOK.encodes_within (A := A) (l := lr Layout.rcSticky) (by simp [lr])
+    (by decide)
+  exact ⟨rd, hE, List.nodup_nil, by simp [Vr, AllocView.ofHeap], by simp [Vr, AllocView.ofHeap],
+    by simp [Vr, AllocView.ofHeap], hW⟩
+
+/-- The invariant before: the skip accounts for the one reference the frozen
+count does not include. -/
+theorem inv (rd : ByteReader) : (g rd).Inv :=
+  ⟨globalCount_of_check (l := lr Layout.rcSticky) (hl := hl) (L := L) (D := []) (by decide), fun _ h => by cases h⟩
+
+theorem markSet : MarkSet hasRc (Vr Layout.rcSticky).heap 0x100 [0x100] where
+  nodup := by decide
+  sound := fun c hc => by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc; exact .root rfl (by decide)
+  root := fun _ _ _ => by simp
+  closed := fun c hc o ho b hb => by
+    have h1 := mem_of_lookup (l := lr Layout.rcSticky) ho
+    simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+    obtain ⟨-, rfl⟩ := h1
+    simp [ObjBody.refs, ObjBody.fields] at hb
+
+/-- The marking, another thread's step. -/
+theorem step {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
+    ∃ rd', EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (g rd) (g' rd') := by
+  obtain ⟨rd', hw⟩ := markWrites_exists (Vr Layout.rcSticky) rd (fun _ => 0) (M := [0x100]) (by decide)
+  have hm : EnvMark A [0x100] (g rd) V' rd' L :=
+    .markPersistent (w := 0x100) hV.laid.laidOff ⟨.inr rfl, fun M _ c _ o ho sz fs => by
+        have h1 := mem_of_lookup (l := lr Layout.rcSticky) ho
+        simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+        obtain ⟨-, rfl⟩ := h1; simp⟩
+      (fun M _ => ⟨quietR _ M, fun c _ => by simp [g, L]⟩) markSet
+      (MarkPersistent.of_ok ⟨_, markSet, hw⟩)
+  exact ⟨rd', .mark (s' := g' rd') hm rfl rfl (fun _ _ h => h) (fun _ _ _ => by simp [g, L]) rfl rfl rfl rfl
+    (fun _ _ _ _ _ _ => GState.not_marked_nil rfl _) rfl⟩
+
+/-- Before the marking: the skip is of a frozen count, which has no logical count. -/
+theorem ledgerWF₀ (rd : ByteReader) : (g rd).LedgerWF := by
+  refine ⟨fun a o ho _ => ?_, fun a d h => by simp [g, L] at h⟩
+  have h1 := mem_of_lookup (l := lr Layout.rcSticky) ho
+  simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1
+  decide
+
+/-- **After it: the skip kept, the count 0, and the ledger well formed**
+(`EnvStep.ledgerWF`). -/
+example : ∃ rd' : ByteReader, InFlight.skippedInc 0x100 ∈ (g' rd').L ∧
+    (∀ o, (g' rd').V.heap 0x100 = some o → o.1.rc = 0) ∧ (g' rd').LedgerWF ∧
+    Undercounts (g' rd').L 0x100 := by
+  obtain ⟨rd, hV⟩ := wf
+  obtain ⟨rd', hs⟩ := step hV
+  refine ⟨rd', List.mem_singleton_self _, fun o ho => ?_,
+    hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd), .inl (List.mem_singleton_self _)⟩
+  obtain ⟨o₀, -, -, -, -, -, hrc⟩ :=
+    LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
+  rw [hrc]; simp
+
+end PersistSkip
+
 /-! ## Another thread's `Ref.set` on an unrelated shared ref
 
 The caller holds a multi-threaded box `b` (`0x40`, count `-1`) and

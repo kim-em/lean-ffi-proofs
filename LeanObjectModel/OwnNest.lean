@@ -1092,8 +1092,7 @@ theorem ReleaseClosure.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : R
       (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
       (Q₀ f → hdr.rc ≤ 0) ∧
       (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-        (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
-          AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
     ∃ s₁ : RunState, ReleaseEntry s f fixed V₁ rd₁ s₁ ∧ s₁.g.V = V₁ ∧ s₁.g.rd = rd₁ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q - single f q) ∧
       s₁.mineTok = s.mineTok ∧ s₁.hfTok = s.hfTok ∧ s₁.g.CallIdle ∧ Discipline Q hf s₁ ∧
@@ -1168,16 +1167,13 @@ caller's run so far), the retired block's token (the caller's, kept by
 call, so not the code's to spend) and the drop's domain
 (`Discipline.dropPreGlobal`), but for what neither the discipline nor
 the layout says, which the code's run decides and so is asked at its
-end (`hret`): no ledger entry about what the drop can exhaust is one
-without a source (redundant since D2e: the drop's ledger half is the
-discipline's, `Discipline.src_of_exhausts`; still stated, item DROPDOM
-in STATUS.md), what it can free is allocator-backed, packable unless
-it is `f` and not a task, and the drop touches no single-threaded
+end (`hret`): what the drop can free is allocator-backed, packable
+unless it is `f` and not a task, and the drop touches no single-threaded
 protected object (what it does not touch it leaves as it was,
-`DecRef.heap_eq_of_not_touches`). The ledger conjunct holds at the
-code's end whatever interference did, `GRun.call` giving the final
-discipline and `Discipline.src_of_exhausts` the check there. The others
-are not kept by a run from the contract's start as stated: what the
+`DecRef.heap_eq_of_not_touches`). Its ledger half is not asked: it
+holds at the code's end whatever interference did, `GRun.call` giving
+the final discipline and `Discipline.src_of_exhausts` the check there.
+These are not kept by a run from the contract's start as stated: what the
 drop can exhaust at the code's end grows as other threads release their
 references to `f` and what it reaches, so a check at the start of what
 was then exhaustible covers less than it needs, and `GRun`'s
@@ -1201,8 +1197,7 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
       Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
     (hdrop : rf = true → hdr.rc ≠ 1 → (Q₀ f → hdr.rc ≤ 0) ∧
       (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
-        (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
-          AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
     ∃ s₁ : RunState, OverEntry s rf f hdr fixed n V₀ rd₀ s₁ ∧ s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
@@ -1224,7 +1219,6 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
           (s₁.callee (argRefs (fixed ++ args.take k))) t → t.g.CallIdle →
         OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
         (rf = false → hdr.rc ≠ 1 →
-          (∀ x ∈ t.g.L, ∀ c, DropExhausts t.g.V.heap f c → x.target = c → x.src.isSome) ∧
           (∀ c, DropExhausts t.g.V.heap f c → ∀ oc, t.g.V.heap c = some oc →
             AllocBacked t.g.V c oc ∧ (c ≠ f → Packable c) ∧ ∀ size fs, oc.2 ≠ .sealed .task size fs) ∧
           ∀ x ox, Q₀ x → t.g.V.heap x = some ox → 0 < ox.1.rc → ¬ DropTouches t.g.V.heap f x) →
@@ -1278,11 +1272,11 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
   obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
     OverReturn.ownRun (Ψ := Ψ) (Q := Q₀) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
       (fun h0 h1 => .inr (hmt h0 h1))
-      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).2.1,
+      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).1,
         fun x ox hq hx hpos => by
           have hdec : DecRef f t.g.V t.g.rd (.ok (V₃, rd₃)) := by
             simpa [OverReturn, h0, h1] using hret
-          exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2.2 x ox hq hx hpos)⟩)
+          exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2 x ox hq hx hpos)⟩)
   have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
     rw [hc₃]; split <;> rfl
   -- the floor: what the call keeps beyond `f` and the arguments the code takes
