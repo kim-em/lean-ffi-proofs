@@ -898,7 +898,9 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/RelySkips.lean`). The protection of a
     call's objects is derived from an ownership discipline
     (`Discipline`: the call's and the caller's references committed on
-    the protected objects the caller holds, no protected object being
+    every object, beside the references the markings and the pending
+    acquisitions' lenders park, each pending acquisition with a lender,
+    no protected object being
     deleted, every multi-threaded one reached through owning edges from
     an address the caller holds, no single-threaded one reachable by
     other threads or from the deletion list (`DelAccess`: only a
@@ -1500,15 +1502,10 @@ and its exit are on main.
     rules read are the same, the caller's frame retains less, and the
     callee's discipline keeps the caller's tokens tokens and not the
     callee's, so the allocator steps keep them); so a callee's whole
-    run is a caller run (`GRun.nest`), from a caller state of the
-    discipline whose kept references to protected objects are committed
-    (`Discipline.callee`, `hcom`, asked only where the caller's frame
-    holds none of the object, elsewhere the caller's discipline gives
-    it: the callee's discipline asks it of its frame, which holds what
-    the caller keeps; a real condition on the caller, failing for a protected object the caller's frame does not
-    hold, held once by the call, kept over the call, with an increment
-    of it pending: the caller's discipline asks commitment only where
-    its own frame holds). The applications through a closure as one
+    run is a caller run (`GRun.nest`), from any caller state of the
+    discipline (`Discipline.callee`: the callee's discipline asks
+    commitment of its frame, which holds what the caller keeps, and the
+    caller's asks it of every object, `Discipline.committed`). The applications through a closure as one
     caller run, phases composed for any argument split and arm (the
     tests take them at `ApplyAux`'s dispatch, `applyCase`): the
     saturated arm (`ReleaseClosure.nestRun`: the release's run, then
@@ -1567,7 +1564,7 @@ and its exit are on main.
     and, every premise discharged on one concrete closure heap with two
     protected objects the call keeps over each call, a multi-threaded one
     its caller's frame retains and a single-threaded one the call alone
-    holds (so `hcom` is a new obligation, met), `apply_oversat` of an
+    holds, `apply_oversat` of an
     exclusive closure (retired, the identity's run nested, the retired
     block freed; the block's token and the kept reference the callee's
     frame's, not the callee's, and the caller's again after `resume`),
@@ -1666,7 +1663,7 @@ and its exit are on main.
     concurrent contract (item A3c). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
-    reference after the return, which the next application's `hcom`
+    reference after the return, which the next application's commitment
     would count; a retain and a release moving a reference into the
     callee's frame, after which `RelyCount` forbids a release the
     contract names). For an exclusive closure through `apply_oversat`,
@@ -1736,10 +1733,10 @@ and its exit are on main.
     the callee reaches the release's end; and, from a laid-out state of the discipline,
     the composed run of `apply_oversat` to the state `OverExit` names,
     where the second round's commitment over a protected object with a
-    pending increment holds, and another thread's marking start there
-    (`MarkSplit.start` on a private object of its own, an `OtherStep`
-    appended to the composed run) parking a reference to it, after which
-    the commitment fails; and the exclusive closure's retired-block token
+    pending increment, its lender a slot of an object the caller holds
+    (`Lender.slot`), holds, and another thread's marking start there
+    (`MarkSplit.start` on a private object of its own) parking a
+    reference to it is not an `OtherStep` (`OtherStep.notPending`); and the exclusive closure's retired-block token
     taken at every state `OverEntry` names and spent at every state
     `OverExit` names. Not tested: the
     shared-number branch's derived domain
@@ -2327,7 +2324,29 @@ and its exit are on main.
       lift's conditions on the code's entry (`LiftEntry`, the entry on
       `GRun.call` below). That the runtime and the other threads
       preserve the ledger premise (`CallReads`) through a call stays a
-      trusted premise;
+      trusted premise. Toward deriving it, the discipline records each
+      pending acquisition's lender (`GState.pend`, `Discipline.pendWF`:
+      a reference parked for it, or a chain of owning edges to it from
+      an object a reference is parked to or from a persistent one; one
+      lender for a batch, `lean_inc_ref_n`'s), and its commitment asks
+      of every object. So, given that no object a drop of the call's can
+      exhaust has a skipped acquisition or an undercounting reset (its
+      `hneg`), every entry without a source about such an object is an
+      increment pending on an edge (`edgeInc`) or a zero reset
+      (`Discipline.noSrcless_of_exhausts`): not a pending increment, nor
+      a pending drop or positive correction. `Discipline.dropPreGlobal`'s
+      `hL` asks that every entry about such an object without a source
+      and of a weight not positive be a pending increment (from which
+      `hneg` follows), so what its callers still prove is that none is
+      an `edgeInc` (whose lending is the writer records' to come), a
+      skipped acquisition or a reset not raising the count. The
+      records are the acquisitions paused at the run's entry and still
+      paused at its end: no step begins or commits one
+      (`OtherStep.pend_eq`, the own steps' `pend`), so an acquisition
+      within the run is one atomic step, which two threads' interleaved
+      checks at `LEAN_RC_STICKY + 1` (both passing before either adds,
+      leaving `LEAN_RC_STICKY - 1`, where either order alone skips the
+      second) are not;
     - the link from the accounting to the runtime's steps beyond the
       RC primitives and the steps `RelySteps.lean` assumes (other
       threads' non-RC writes to objects they hold exclusively, and
@@ -2367,8 +2386,7 @@ and its exit are on main.
       single-threaded object touched beyond `f` and its fixed
       arguments, `ResumeDropOK`: see the nesting entry above for why;
       the rest, decided at entry, and that `f` is still a closure, is
-      derived), and that the caller's kept references to
-      protected objects its frame does not hold are committed (`hcom`);
+      derived);
       a code run's access evidence (a nested callee `GRun` may acquire
       what the caller kept, which compiled code may not read);
       for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) to a valid string of a right operand built unchecked against `String`'s invariant (`lean_mk_string_unchecked` with a wrong length, bytes that are not UTF-8: no `String` value's object, `IsString.not_of_not_utf8Length`, so excluded for runtime values that represent their types, an extern returning `String` trusted to meet `IsString`; from a valid left operand whose result fits, no `UpdateAct`, `UpdateAct.stringAppend_iff`), and a push (`lean_string_push` called from C, not `String.push`) onto a valid string whose emitted bytes are not UTF-8 (a surrogate's; an out-of-range code point's are wrapped by its casts and masks and may be valid, an `UpdateAct.string`), an update taking out the one owning
