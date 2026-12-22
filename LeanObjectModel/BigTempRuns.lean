@@ -92,7 +92,8 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
     {bytes : List UInt8} {share : List Nat} {s₀ s : RunState} {log : List (Bool × Int)} {r : Nat}
     {V' : AllocView} {rd' : ByteReader} (h₀ : TempRun A Q hf a s₀ log s)
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
-    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ n, E.Fresh r n → Packable r ∧ n ≤ mallocMax)
+    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
+      Packable r ∧ o.extent ≤ mallocMax)
     (hinv : s.g.Inv) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
     (hsh : SharedBig E bytes share s.g.V s.g.rd r V' rd' → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
@@ -123,7 +124,8 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
     {V' : AllocView} {rd' : ByteReader} (hd : Discipline Q hf s₀) (hQ : Q a)
     (h₀ : TempRun A Q hf a s₀ l₁ s)
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
-    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ n, E.Fresh r n → Packable r ∧ n ≤ mallocMax)
+    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
+      Packable r ∧ o.extent ≤ mallocMax)
     (hinv : s.g.Inv) (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
     (hsh : SharedBig E bytes share s.g.V s.g.rd r V' rd' → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
