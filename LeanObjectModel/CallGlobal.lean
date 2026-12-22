@@ -2226,6 +2226,65 @@ theorem Kept.not_exhausts_resets {B held : Nat → Nat} {R K : List InFlight} {H
   | @edge y _ oy _ hoy hlt hcD hb ih =>
     exact main hcD 1 (Nat.le_refl _) (fun _ => ⟨y, oy, ih, hoy, hlt⟩) (by omega)
 
+/-- **A kept object stays kept with the call's resets in the ledger**: a
+reset is about an object at an untracked count, kept as such; elsewhere
+the balance and the edges' discounts are as they were. -/
+theorem Kept.resets {B : Nat → Nat} {H : LeanHeap} {Rs : List InFlight} (hR : UntrackedResets H Rs)
+    {c : Nat} (hk : Kept B L D H c) : Kept B (L ++ Rs) D H c := by
+  have hcnt : ∀ y a, (L ++ Rs).count (.stale y a) = L.count (.stale y a) ∧
+      (L ++ Rs).count (.edgeInc y a) = L.count (.edgeInc y a) := fun y a => by
+    have := hR.count_edge (UntrackedSkips.nil H) y a
+    simp only [List.append_nil] at this
+    rw [List.count_append, List.count_append, this.1, this.2]; exact ⟨rfl, rfl⟩
+  have hbal : ∀ a, (∀ x ∈ Rs, x.target ≠ a) → keptBalance B (L ++ Rs) a = keptBalance B L a :=
+    fun a ha => by
+      unfold keptBalance
+      have h1 := hR.staleTo a
+      have h2 := hR.edgeIncTo a
+      have h3 : staleTo (L ++ Rs) a = staleTo L a := by
+        unfold LeanObjectModel.staleTo at h1 ⊢
+        rw [List.filter_append, List.length_append, h1]; rfl
+      rw [ledgerAt_append, ledgerAt_of_target_ne ha, h3, edgeIncTo_append, h2]; simp
+  have hcase : ∀ a, (∃ x ∈ Rs, x.target = a) → Kept B (L ++ Rs) D H a := fun a ⟨x, hx, e⟩ => by
+    obtain ⟨-, o, ho, hu⟩ := hR x hx
+    rw [e] at ho; exact .untracked ho hu
+  induction hk with
+  | @root a hcD hb =>
+    by_cases ha : ∃ x ∈ Rs, x.target = a
+    · exact hcase a ha
+    · exact .root hcD (by rw [hbal a fun x hx e => ha ⟨x, hx, e⟩]; exact hb)
+  | untracked ho hu => exact .untracked ho hu
+  | @edge y a oy _ hoy hlt hcD hb ih =>
+    by_cases ha : ∃ x ∈ Rs, x.target = a
+    · exact hcase a ha
+    · exact .edge ih hoy (by rw [(hcnt y a).1, (hcnt y a).2]; exact hlt) hcD
+        (by rw [hbal a fun x hx e => ha ⟨x, hx, e⟩]; exact hb)
+
+/-- **The premise holds with the call's resets in the ledger**
+(`CallReads`): a reset discounts no edge, is no attributed pending
+increment, and is about an object at an untracked count; what was kept
+is kept (`Kept.resets`). A call's return composes with the old layer's
+results over the ledger with its resets (`L ++ R`). -/
+theorem CallReads.resets {B : Nat → Nat} {Rs : List InFlight} (hR : CallReads G B L D s)
+    (hRs : UntrackedResets s.view.heap Rs) : CallReads G B (L ++ Rs) D s := by
+  have hcnt : ∀ y a, (L ++ Rs).count (.stale y a) = L.count (.stale y a) ∧
+      (L ++ Rs).count (.edgeInc y a) = L.count (.edgeInc y a) := fun y a => by
+    have := hRs.count_edge (UntrackedSkips.nil _) y a
+    simp only [List.append_nil] at this
+    rw [List.count_append, List.count_append, this.1, this.2]; exact ⟨rfl, rfl⟩
+  refine ⟨fun x hx c hc => ?_, fun r b hp => ?_, fun x hx c hc ht o ho htr => ?_⟩
+  · rcases List.mem_append.mp hx with hx | hx
+    · exact hR.cleanSource x hx c hc
+    · obtain ⟨⟨c', d, rfl⟩, -⟩ := hRs _ hx
+      exact ⟨by simp [InFlight.src], fun b e => by cases e⟩
+  · rw [(hcnt r b).2] at hp
+    obtain ⟨o, ho, hle⟩ := hR.edgeBacked r b hp
+    exact ⟨o, ho, by rw [(hcnt r b).1, (hcnt r b).2]; exact hle⟩
+  · rcases List.mem_append.mp hx with hx | hx
+    · exact (hR.target x hx c hc ht o ho htr).imp id (Kept.resets hRs)
+    · obtain ⟨-, o', ho', hu⟩ := hRs x hx
+      rw [ht, ho] at ho'; cases ho'; rw [hu] at htr; cases htr
+
 section Resets
 
 variable {R : List InFlight}
