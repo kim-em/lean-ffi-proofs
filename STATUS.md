@@ -1743,9 +1743,24 @@ and its exit are on main.
     (`CallStep.liftOwnIn`, the lift with the global token lists given,
     `RunState.liftIn`, `tokNext`, as an other thread's allocation in
     front of the call's raw block leaves them; `OtherStep.tok_mem`).
+    The generic lift (A3d-2b, `IRun.iLifts`) derives `ILifts` for any
+    run among other threads' changes from the lift's conditions at its
+    first state (`LiftAt`, `LiftEntry`'s at any state at the call's)
+    and what `IRestarts` asks after each other threads' change and at
+    the end: each operation's domain derived (`LiftStepOK.of_entry`)
+    from the conditions carried along the call's operations, and after
+    an other threads' change restarted at the state their step leaves,
+    with no skip, the ledger rebased there (`CallGlobal.of_at`, its
+    global invariant from the discipline, the layout and the tokens;
+    `Discipline.callReads_of_at`, the ledger premise from the
+    discipline there, under `Discipline.callReads_at`'s interim
+    premises, its globals now rooted by the call's references too).
     Non-vacuity (`tests/LeanObjectModelTests/CallLiftI.lean`): the call
     allocating a block, another thread allocating one in front of it,
-    the call freeing its own; `relSpecI`, sequentially a no-op and
+    the call freeing its own (also from the generic lift, the free
+    after the other thread's allocation, which changed the global raw
+    list, its domain derived at the restart, `restarts`,
+    `liftAt_none`); `relSpecI`, sequentially a no-op and
     among other threads also the release observed as the other threads'
     event, legal among other threads, its contract among other threads
     met at every entry `apply_oversat` builds from the fixture state
