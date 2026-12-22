@@ -3875,6 +3875,11 @@ theorem open_heap (h : PendStep A c p s s') {x w : Nat} {l : Lender}
   | getInc _ _ _ _ _ _ _ _ _ hp => rw [hp, List.length_map] at hlen; omega
   | getClose _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
     rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
+  | relCheck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp => rw [hp] at hpd; simp at hpd
+  | relCommit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
+  | relAbort _ _ _ _ _ _ _ _ _ _ _ hp =>
+    rw [hp] at hlen; exact absurd hlen (Nat.ne_of_lt (Nat.lt_succ_of_le List.length_erase_le))
 
 /-- **What a step of an operation in flight does to the heap**: a count
 update (`RCMove`), a writer's store into its destination, a
@@ -10019,8 +10024,8 @@ theorem GState.PendingWF.step_eq {g g' : GState} (hw : g.PendingWF) (hp : g'.pen
 /-- **The releases in flight of one object are at most `threadBound`**: they
 are of distinct threads (`relNodup`), each below `threadBound`
 (`PendingOp.OK`). -/
-theorem GState.PendingWF.pendRel_le {g : GState} (hw : g.PendingWF) (a : Nat) :
-    g.pendRel a ≤ threadBound := by
+theorem GState.pendRel_le_of {g : GState} (hnd : g.releasers.Nodup)
+    (hb : ∀ t ∈ g.releasers, t < threadBound) (a : Nat) : g.pendRel a ≤ threadBound := by
   have h1 : ∀ l : List PendingOp,
       (l.map fun op => op.releases a).sum ≤ (l.filterMap PendingOp.releaser?).length := by
     intro l
@@ -10037,15 +10042,25 @@ theorem GState.PendingWF.pendRel_le {g : GState} (hw : g.PendingWF) (a : Nat) :
         split <;> omega
       | _ => simp only [PendingOp.releases, PendingOp.releaser?]; omega
   have h2 : g.releasers.length ≤ threadBound := by
-    have := List.Nodup.length_le_of_subset hw.relNodup (l₂ := List.range threadBound) fun t ht => by
-      obtain ⟨op, hop, e⟩ := List.mem_filterMap.1 ht
-      cases op with
-      | release t' b =>
-        simp only [PendingOp.releaser?, Option.some.injEq] at e; subst e
-        exact List.mem_range.2 (hw.lender _ hop)
-      | _ => simp [PendingOp.releaser?] at e
+    have := List.Nodup.length_le_of_subset hnd (l₂ := List.range threadBound) fun t ht =>
+      List.mem_range.2 (hb t ht)
     simpa using this
   exact Nat.le_trans (h1 g.pend) h2
+
+/-- The releasers are threads below `threadBound`. -/
+theorem GState.PendingWF.releasers_lt {g : GState} (hw : g.PendingWF) :
+    ∀ t ∈ g.releasers, t < threadBound := fun t ht => by
+  obtain ⟨op, hop, e⟩ := List.mem_filterMap.1 ht
+  cases op with
+  | release t' b =>
+    simp only [PendingOp.releaser?, Option.some.injEq] at e; subst e
+    exact hw.lender _ hop
+  | _ => simp [PendingOp.releaser?] at e
+
+/-- At most `threadBound` releases of an object are in flight. -/
+theorem GState.PendingWF.pendRel_le {g : GState} (hw : g.PendingWF) (a : Nat) :
+    g.pendRel a ≤ threadBound :=
+  GState.pendRel_le_of hw.relNodup hw.releasers_lt a
 
 
 /-- An unshared object has no get window open: a window's ref is shared. -/
@@ -11668,6 +11683,38 @@ theorem PendStep.releasers_nodup {c p : Nat → Nat} {g g' : GState} (h : PendSt
       | (refine hcons ‹_› ?_; rfl)
       | (refine hmap ‹_› fun op => ?_; split <;> simp_all [PendingOp.releaser?])
 
+/-- An operation in flight's step opens a release only for a thread below
+`threadBound`. -/
+theorem PendStep.releasers_lt {c p : Nat → Nat} {g g' : GState} (h : PendStep A c p g g')
+    (hw : ∀ t ∈ g.releasers, t < threadBound) : ∀ t ∈ g'.releasers, t < threadBound := by
+  have hcons : ∀ {op : PendingOp}, g'.pend = op :: g.pend → op.releaser? = none →
+      ∀ t ∈ g'.releasers, t < threadBound := fun e hn t ht => by
+    unfold GState.releasers at *; rw [e, List.filterMap_cons, hn] at ht; exact hw t ht
+  have herase : ∀ {op : PendingOp}, g'.pend = g.pend.erase op →
+      ∀ t ∈ g'.releasers, t < threadBound := fun e t ht => by
+    unfold GState.releasers at *; rw [e] at ht
+    exact hw t ((List.erase_sublist.filterMap _).subset ht)
+  have hmap : ∀ {F : PendingOp → PendingOp}, g'.pend = g.pend.map F →
+      (∀ op, (F op).releaser? = op.releaser?) → ∀ t ∈ g'.releasers, t < threadBound := by
+    intro F e hF t ht
+    unfold GState.releasers at *; rw [e, List.filterMap_map] at ht
+    rw [show (PendingOp.releaser? ∘ F) = PendingOp.releaser? from funext hF] at ht
+    exact hw t ht
+  cases h with
+  | @relCheck _ _ t a _ hlt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpd =>
+    intro t' ht'
+    unfold GState.releasers at *
+    rw [hpd, List.filterMap_cons] at ht'
+    simp only [PendingOp.releaser?, List.mem_cons] at ht'
+    rcases ht' with rfl | ht'
+    · exact hlt
+    · exact hw t' ht'
+  | _ =>
+    first
+      | exact herase ‹_›
+      | (refine hcons ‹_› ?_; rfl)
+      | (refine hmap ‹_› fun op => ?_; split <;> simp_all [PendingOp.releaser?])
+
 /-- **An operation in flight's step keeps the operations in flight well
 formed** (`GState.PendingWF`): a writer's step acquires nothing, and keeps
 every owning edge (a store adds a slot with at most its pending increment,
@@ -12214,7 +12261,7 @@ theorem EnvStep.ledgerWF {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   rcases h.pend_eq with e | hp
   · have : s'.pendRel a = s.pendRel a := by unfold GState.pendRel; rw [e]
     rw [this]; exact hps.pendRel_le a
-  · exact (hp.pendWF hps).pendRel_le a
+  · exact GState.pendRel_le_of (hp.releasers_nodup hps.relNodup) (hp.releasers_lt hps.releasers_lt) a
 
 /-- An object with no references is none of the lenders' objects of the
 acquisitions in flight: each has an owning edge (`GState.ChainTo`). -/

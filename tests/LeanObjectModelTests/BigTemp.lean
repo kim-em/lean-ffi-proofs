@@ -1163,6 +1163,7 @@ theorem disciplineF (rd : ByteReader) : Discipline Q callerF (tF rd) where
   callOne := (GState.callIdle_nil rfl).callOne
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
   winNotQ _ _ _ _ h := by simp [tF, gF] at h
+  sharedClosed := GState.sharedClosed_of_ofList _
 
 /-- The commit, another thread's step. -/
 theorem envStepF (rd : ByteReader) :
