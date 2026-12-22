@@ -239,7 +239,7 @@ example (n : Nat) : Headroom sdHeap (List.replicate n (.decPending 0x40)) [] := 
   refine ⟨?_, fun h => ?_⟩
   · have h0 : (List.replicate n (InFlight.decPending 0x40)).count (.incPending 0x40) = 0 :=
       List.count_eq_zero_of_not_mem (by simp [List.mem_replicate])
-    rw [h0]; decide
+    rw [h0, edgeIncTo_replicate (by simp)]; decide
   · rcases h with h | h
     · exact absurd h (by decide)
     · rcases h with h | ⟨d, -, h⟩ <;> simp only [List.mem_replicate] at h <;> cases h.2
@@ -651,7 +651,8 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
     refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (RunState.consumed_of_nil rfl fun q => ?_) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
-      (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _)))
+      (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+      (fun _ _ h => absurd h (by simp [s₀])))
     · have := le₁ q
       simp only [s₀, held₁] at this ⊢
       by_cases e : q = 0x400
@@ -665,7 +666,8 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
     refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
-      (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _)))
+      (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+      (fun _ _ h => absurd h (by simp [t₁])))
     obtain rfl := footprint hq
     show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
     decide
@@ -807,6 +809,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [t₀])
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem incr : incRefN r₀ 1 = r₁ := by decide
@@ -1058,6 +1061,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [st])
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (false, c₁)]
@@ -1279,6 +1283,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 /-- The call's increment of the box: `-3` to `-4`, a write, no skip. -/
 theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -1416,7 +1421,8 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     RunState.notPending_of_nil rfl rfl fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, fun _ h => by
       rcases h with h | h <;> exact h.elim, OtherStep.staleRule_of fun _ _ _ _ => rfl,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [u₂])⟩
   · funext q
     show held₀ q = heldOf [(0x400, 1), (0x40, 3)] q + 0 - single 0x40 q
     by_cases h1 : q = 0x400
@@ -1679,6 +1685,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 /-- The call's increment of the box: `LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`, a write, no skip. -/
@@ -2125,6 +2132,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 theorem rcBytes₄ {rd : ByteReader} (hV : Vd.WF A rd) : BytesAt rd 0x40 (rcBytes (-4)) :=
   (hV.1.objAt (show Vd.heap 0x40 = some (box (-4)) from rfl)).rcBytes

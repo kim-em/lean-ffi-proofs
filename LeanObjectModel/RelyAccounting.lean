@@ -1013,9 +1013,41 @@ theorem AllocStep.accountedOn {c p : Nat → Nat} {s s' : GState} (h : AllocStep
     rw [hH', hx] at hx'; cases hx'
     exact countStep_congr (countStep_refl _) (by simp [ownedEdgesFrom])
 
+/-- **An in-place update's accounting**: written exactly at its object
+when its body changes (nowhere else), it moves no count, and its
+logical change is nothing, the reference it takes out of the object
+(`p`) and the one it stores (`c`) balancing the object's edges
+(`UpdateAct.balance`; the object has no `stale` slot). -/
+theorem UpdateStep.accountedOn {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GState} {y : Nat}
+    {o o' : Obj} (h : UpdateStep A Q c p s s' y o o') :
+    ∃ W, AccountedOn s.V.heap s.L s'.V.heap s'.L W c p := by
+  have hy := h.obj
+  have hy' := h.heap_y
+  refine ⟨if o'.2 = o.2 then [] else [y], ⟨by split <;> simp, fun x => ?_⟩,
+    fun b _ z => by rw [h.ledger], fun x ox ox' hx hx' => ?_⟩
+  · by_cases e : x = y
+    · subst e; rw [hy, hy']
+      split
+      · next e => simp [e]
+      · next e => simp only [List.mem_singleton, Option.map_some, ne_eq, Option.some.injEq, true_iff]
+                  exact fun h' => e h'.symm
+    · rw [h.heap_ne e]; split <;> simp [e]
+  · have hb := h.act.balance x
+    have hk : rcKind ox'.1.rc = rcKind ox.1.rc := by
+      by_cases e : x = y
+      · subst e; rw [hy] at hx; cases hx; rw [hy'] at hx'; cases hx'; rw [h.act.rc]
+      · rw [h.heap_ne e, hx] at hx'; cases hx'; rfl
+    rw [hk]
+    refine countStep_congr (countStep_refl _) ?_
+    split
+    · next e => simp only [ownedEdgesFrom, List.map_nil, List.sum_nil]; rw [e] at hb; omega
+    · simp only [ownedEdgesFrom, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, hy, hy',
+        Option.map_some, Option.getD_some, h.ledger, h.noStale, Nat.sub_zero, Nat.add_zero]
+      omega
+
 /-- **Every kind of the call's own step is accounted**, on its exact
 write set, from a state of the global invariant (`Prim.accounting`,
-`AllocStep.accountedOn`). -/
+`AllocStep.accountedOn`, `UpdateStep.accountedOn`). -/
 theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) :
     ∃ d, StepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
@@ -1023,6 +1055,9 @@ theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
   | prim hp => exact hp.1.accounting
   | alloc ha =>
     obtain ⟨_, hW⟩ := ha.accountedOn hinv
+    exact ⟨_, hW.stepAccounted⟩
+  | update hu =>
+    obtain ⟨_, hW⟩ := hu.accountedOn
     exact ⟨_, hW.stepAccounted⟩
 
 /-- **A call's accounting over its run.** For a traced run of a call's

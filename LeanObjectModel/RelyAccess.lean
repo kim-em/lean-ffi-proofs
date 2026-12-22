@@ -346,7 +346,6 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
   have hF := h.facts hinv
   have hcm := hF.consumed
   have hm := hF.mine
-  obtain ⟨fresh, hmv⟩ := hF.move
   have hL := hF.ledger (fun _ => False)
   have hnp := hF.noNewPersistent
   have hheld := hF.held
@@ -366,10 +365,10 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
   | @edge y z o' _ ho' hlt _ ih =>
     obtain ⟨hy, ihy⟩ := ih
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
-    have hb : o'.2 = o.2 := by rw [(hmv.2.2 y o o' ho ho').1]
-    have hst := hL.stale (show (s'.g.V.heap y).isSome by rw [ho']; rfl) z
     have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by
-      rw [← hst, ← hb]; exact hlt
+      rcases hF.edge_back ho ho' hlt with h' | ⟨-, hna, -⟩
+      · exact h'
+      · exact absurd ihy hna
     refine ⟨?_, .edge ihy ho hlt' trivial⟩
     cases ez : s.g.V.heap z with
     | none => have := (hG.unref (.inr ez)).2.2 y o ho; omega

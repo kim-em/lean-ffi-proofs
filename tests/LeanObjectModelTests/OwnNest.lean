@@ -183,6 +183,7 @@ theorem disc : Discipline Q caller s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 

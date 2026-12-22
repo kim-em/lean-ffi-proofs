@@ -108,9 +108,11 @@ def staleTo (L : List InFlight) (a : Nat) : Nat :=
   (L.filter fun x => decide (x.target = a) && x.src.isSome).length
 
 /-- The acquisitions of a reference to `a` its count does not include:
-pending (`incPending`) or skipped at a frozen count (`skippedInc`). -/
+pending (`incPending`), pending for an edge already written and
+attributed to it (`edgeInc`), or skipped at a frozen count
+(`skippedInc`). -/
 def acquiring (L : List InFlight) (a : Nat) : Nat :=
-  L.count (.incPending a) + L.count (.skippedInc a)
+  L.count (.incPending a) + edgeIncTo L a + L.count (.skippedInc a)
 
 /-- What `lean_mark_mt`'s resets of `a` add to its count beyond its
 references (`reset` entries with a positive correction). -/
@@ -127,12 +129,14 @@ theorem ledgerAt_eq_counts (L : List InFlight) (a : Nat) :
     ledgerAt L a = ((L.count (.decPending a) + L.count (.skippedDrop a) + L.count (.ghost a) +
       resetUp L a : Nat) : Int) - acquiring L a - staleTo L a - resetDown L a := by
   induction L with
-  | nil => simp [ledgerAt_nil, staleTo, acquiring, resetUp, resetDown]
+  | nil => simp [ledgerAt_nil, staleTo, acquiring, edgeIncTo, resetUp, resetDown]
   | cons x L ih =>
     rw [ledgerAt_cons, ih]
-    unfold staleTo acquiring resetUp resetDown
+    unfold staleTo acquiring edgeIncTo resetUp resetDown
     cases x with
     | incPending b => by_cases h : b = a <;> simp [
+        InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
+    | edgeInc c b => by_cases h : b = a <;> simp [
         InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
     | decPending b => by_cases h : b = a <;> simp [
         InFlight.target, InFlight.weight, InFlight.src, h] <;> omega
@@ -197,6 +201,82 @@ theorem GlobalCount.count_ge (h : GlobalCount H held L D) {S : List Nat} (hS : S
   have := ledgerAt_eq_counts L a
   have := h.staleTo_le hS a
   omega
+
+/-- An edge's attributed pending increment read as a `stale` entry of
+its edge: the same target and weight. -/
+def InFlight.edgeAsStale : InFlight → InFlight
+  | .edgeInc c a => .stale c a
+  | x => x
+
+theorem count_map_edgeAsStale (L : List InFlight) (c a : Nat) :
+    (L.map InFlight.edgeAsStale).count (.stale c a) = L.count (.stale c a) + L.count (.edgeInc c a) := by
+  induction L with
+  | nil => rfl
+  | cons x L ih =>
+    simp only [List.map_cons, List.count_cons, ih]
+    cases x <;> simp [InFlight.edgeAsStale] <;> (try split) <;> (try simp_all) <;> omega
+
+theorem staleTo_cons (x : InFlight) (L : List InFlight) (a : Nat) :
+    staleTo (x :: L) a = (if x.target = a ∧ x.src.isSome then 1 else 0) + staleTo L a := by
+  unfold staleTo
+  rw [List.filter_cons]
+  by_cases h : x.target = a ∧ x.src.isSome
+  · simp only [h, decide_true, Bool.and_self, ite_true, List.length_cons, true_and]; omega
+  · have : (decide (x.target = a) && x.src.isSome) = false := by
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      by_cases h1 : x.target = a
+      · exact .inr (by simpa [h1] using h)
+      · exact .inl h1
+    simp only [this, h, ite_false, Nat.zero_add]; rfl
+
+theorem staleTo_map_edgeAsStale (L : List InFlight) (a : Nat) :
+    staleTo (L.map InFlight.edgeAsStale) a = staleTo L a + edgeIncTo L a := by
+  induction L with
+  | nil => rfl
+  | cons x L ih =>
+    rw [List.map_cons, staleTo_cons, staleTo_cons, edgeIncTo_cons, ih]
+    cases x <;> simp only [InFlight.edgeAsStale, InFlight.target, InFlight.src, Option.isSome_some,
+      Option.isSome_none, and_true, and_false, Bool.false_eq_true, ite_false] <;> (try split) <;> omega
+
+theorem ledgerAt_map_edgeAsStale (L : List InFlight) (a : Nat) :
+    ledgerAt (L.map InFlight.edgeAsStale) a = ledgerAt L a := by
+  induction L with
+  | nil => rfl
+  | cons x L ih =>
+    rw [List.map_cons, ledgerAt_cons, ledgerAt_cons, ih]
+    cases x <;> rfl
+
+/-- **The `stale` entries and the attributed pending increments of edges
+to `a` discount edges to it**, when each source with such an increment
+has as many slots to `a` as both together (the discipline's
+`pendingEdge`). -/
+theorem GlobalCount.staleTo_add_edgeIncTo_le {H : LeanHeap} {held : Nat → Nat} {L : List InFlight}
+    {D : List Nat} (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S)
+    (hpend : ∀ r a, 0 < L.count (.edgeInc r a) → ∃ o, H r = some o ∧
+      L.count (.stale r a) + L.count (.edgeInc r a) ≤ o.2.refs.count a) (a : Nat) :
+    staleTo L a + edgeIncTo L a ≤ edgesFrom H S a := by
+  have hL : GlobalCount H held (L.map InFlight.edgeAsStale) D := by
+    refine h.ledger (fun c => by rw [ledgerAt_map_edgeAsStale]) (fun c hc hU => ?_)
+      (fun src c => ?_)
+    · have h0 : ∀ r, L.count (.edgeInc r c) = 0 := fun r =>
+        Nat.eq_zero_of_not_pos fun hp => by
+          obtain ⟨hD, o, ho⟩ := h.target_live (List.count_pos_iff.mp hp) rfl
+          rcases hc with hc | hc
+          · exact hD hc
+          · simp only [InFlight.target] at ho; rw [hc] at ho; cases ho
+      refine hU.of_ledger rfl (fun x hx hxc => ?_) (fun src => by rw [count_map_edgeAsStale, h0]; rfl)
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      cases y with
+      | edgeInc r b =>
+        simp only [InFlight.edgeAsStale, InFlight.target] at hxc; subst hxc
+        have := h0 r; rw [List.count_eq_zero] at this; exact absurd hy this
+      | _ => exact .inl hy
+    · rw [count_map_edgeAsStale]
+      rcases Nat.eq_zero_or_pos (L.count (.edgeInc src c)) with h0 | h0
+      · rw [h0]; exact h.stale_le src c
+      · obtain ⟨o, ho, hle⟩ := hpend src c h0; rw [ho]; exact hle
+  have := hL.staleTo_le hS a
+  rwa [staleTo_map_edgeAsStale] at this
 
 end Counts
 
@@ -279,12 +359,21 @@ def EnvRC (Q : Nat → Prop) (hc : Nat → Nat) (H H' : LeanHeap) : Prop :=
     (∀ a o, Q a → H a = some o → a ∉ D ∧ (o.1.rc = 0 ∨ Protects H held hc L a)) ∧
     RCEnvStep Q L H H'
 
+/-- The attributed pending increments read the ledger as a multiset. -/
+theorem edgeIncTo_perm {L L' : List InFlight} (hp : L.Perm L') (a : Nat) :
+    edgeIncTo L a = edgeIncTo L' a := by
+  induction hp with
+  | nil => rfl
+  | cons x _ ih => rw [edgeIncTo_cons, edgeIncTo_cons, ih]
+  | swap x y L => rw [edgeIncTo_cons, edgeIncTo_cons, edgeIncTo_cons, edgeIncTo_cons]; omega
+  | trans _ _ ih₁ ih₂ => rw [ih₁, ih₂]
+
 /-- The headroom bound reads the ledger as a multiset. -/
 theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
     (h : Headroom H L D) (hp : L.Perm L') : Headroom H L' D := by
   intro a o ho haD hrc hst
   obtain ⟨h1, h2⟩ := h a o ho haD hrc hst
-  rw [← hp.count_eq, ← hp.count_eq]
+  rw [← hp.count_eq, ← hp.count_eq, ← edgeIncTo_perm hp]
   exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono fun _ => hp.mem_iff.mpr)⟩
 
 /-- Under the headroom bound, the atomic add of pending increments to a

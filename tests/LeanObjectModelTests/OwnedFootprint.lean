@@ -163,7 +163,7 @@ theorem kt_env : EnvRC (OwnedFootprint ktView.heap [] 0x100) ktExt ktView.heap k
     refine ⟨List.not_mem_nil, .inr ⟨[0x40, 0x80, 0xC0, 0x100], ⟨by decide, fun b hb => ?_⟩, ?_⟩⟩
     · obtain ⟨o, hb⟩ := Option.isSome_iff_exists.mp hb
       rcases ktView_heap hb with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> decide
-    · simp only [acquiring, staleTo, resetDown, resetUp, List.count_nil, List.filter_nil,
+    · simp only [acquiring, edgeIncTo, staleTo, resetDown, resetUp, List.count_nil, List.filter_nil,
         List.length_nil, List.map_nil, List.sum_nil]
       have : ktExt 0x100 = 1 := by decide
       omega

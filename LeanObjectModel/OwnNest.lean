@@ -146,6 +146,9 @@ theorem EnvStep.frame_mono {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat} {s s
     -- a split marking's step names `Q` in what it reserves: fewer protected objects, fewer
     -- constraints
     exact .walk (h.mono hQ)
+  | update h =>
+    -- an update's rule for `Q` is frame-independent, and asks less of fewer protected objects
+    exact .update (h.mono hQ)
 
 /-! ## Each step of the callee is one of the caller -/
 
@@ -187,6 +190,18 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
         · exact .inl ⟨.inl h1, h2⟩
         · exact .inr h1
         · exact .inl ⟨.inr h1, h2⟩
+  | @update y _ _ step own priv consumed mine mineTok hfTok =>
+    refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
+      ?_ ?_ rfl
+    · simp only [RunState.resume, RunState.calleeHf] at own ⊢
+      rcases own with h | ⟨size, w, hb, hpos⟩
+      · exact .inl (by omega)
+      · by_cases h0 : 0 < hf y
+        · exact .inr ⟨size, w, hb, h0⟩
+        · exact .inl (by omega)
+    · rw [Accessible.resume, DelAccess.resume]; exact priv
+    · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
+    · simp only [RunState.resume, mineTok]
 
 /-- **Another thread's step relative to the callee's frame is one
 relative to the caller's**, seen through `resume`: the sums it reads are
@@ -234,6 +249,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     rw [OtherAccessible.resume, Visible.resume]; exact h.staleRule y z hyD hy hne
   reserved := h.reserved
   newReserved x hx hn := by rw [Visible.resume]; exact h.newReserved x hx hn
+  pendingSrc := h.pendingSrc
 
 /-! ## The callee's run is the caller's -/
 
@@ -305,7 +321,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     reservedPrivate := fun x hx => by
       rw [← OtherAccessible.resume (σ := σ) (a := a), RunState.resume_callee ha]
       exact hd.reservedPrivate x hx
-    markedShared := hd.markedShared }
+    markedShared := hd.markedShared
+    pendingEdge := fun r b hpos => by rw [hvis]; exact hd.pendingEdge r b hpos }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the

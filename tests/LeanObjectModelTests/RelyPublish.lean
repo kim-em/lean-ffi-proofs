@@ -301,6 +301,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 /-- No reader lays out the whole view: the child's header is no
 encoding (`Obj.WF` asks its `m_cs_sz` to be its size, 8). -/
@@ -412,6 +413,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 /-- Every object of the state is the box or the string. -/
 theorem mem {a : Nat} {o : Obj} (ha : LeanHeap.ofList l a = some o) :
@@ -533,6 +535,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)
@@ -642,6 +645,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 theorem wf : ∃ rd, V.WF A rd := by
   obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := l) (by decide) (by decide)

@@ -26,7 +26,8 @@ increment (not over the whole history; see below).
 `LEAN_RC_STUCK_ST`, outside the objects `D` being deleted (whose headers
 hold the deletion worklist's links, not counts):
 - no underflow: with all its pending increments (`incPending` entries,
-  one per reference) committed, it stays at or above `LEAN_RC_STICKY`
+  one per reference, and `edgeInc` entries, those attributed to an
+  edge, `edgeIncTo`) committed, it stays at or above `LEAN_RC_STICKY`
   less 4094 maximal increments (`LEAN_RC_INC_MAX` each), which Lean's own
   `frozen_shared_count_stays_shared` (tests/verif/Verif/runtime/RC.lean)
   shows is strictly above `LEAN_RC_STUCK_ST`, so the count stays
@@ -175,21 +176,55 @@ theorem undercounts_cons {L : List InFlight} {a : Nat} {x : InFlight}
     · exact .inl (.inr h)
     · exact .inr ⟨d, hd, .inr h⟩
 
+/-- The pending increments of edges to `a` attributed to them (`edgeInc`
+entries, from any source). -/
+def edgeIncTo (L : List InFlight) (a : Nat) : Nat :=
+  (L.map fun x => match x with | .edgeInc _ b => if b = a then 1 else 0 | _ => 0).sum
+
 /-- The headroom bound (trusted, a premise on the workload; PLAN.md's
 trust table, docs/TRUST.md): on every multi-threaded count above
 `LEAN_RC_STUCK_ST` outside the objects `D` being deleted, all its
-pending increments committed leave it at or above `LEAN_RC_STICKY` less
+pending increments committed, those attributed to an edge included
+(`edgeIncTo`), leave it at or above `LEAN_RC_STICKY` less
 `headroomIncs` maximal increments; and while it is at or below
 `LEAN_RC_STICKY`, or has lost a reference (`Undercounts`: a skipped
 increment, or a reset below its references), all its pending drops
 committed leave it at or below `LEAN_RC_STICKY_DROP`. -/
 def Headroom (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :=
   ∀ a o, H a = some o → a ∉ D → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
-    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ o.1.rc - L.count (.incPending a) ∧
+    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
+      o.1.rc - L.count (.incPending a) - edgeIncTo L a ∧
     (o.1.rc ≤ Layout.rcSticky ∨ Undercounts L a →
       o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
 
 section Headroom
+
+theorem edgeIncTo_cons (x : InFlight) (L : List InFlight) (a : Nat) :
+    edgeIncTo (x :: L) a = (match x with | .edgeInc _ b => if b = a then 1 else 0 | _ => 0) +
+      edgeIncTo L a := by
+  simp [edgeIncTo]
+
+theorem edgeIncTo_eq_zero {L : List InFlight} (h : ∀ r b, .edgeInc r b ∉ L) (a : Nat) :
+    edgeIncTo L a = 0 := by
+  induction L with
+  | nil => rfl
+  | cons x L ih =>
+    rw [edgeIncTo_cons, ih fun r b hm => h r b (List.mem_cons_of_mem _ hm)]
+    cases x with
+    | edgeInc r b => exact absurd List.mem_cons_self (h r b)
+    | _ => rfl
+
+theorem edgeIncTo_append (L L' : List InFlight) (a : Nat) :
+    edgeIncTo (L ++ L') a = edgeIncTo L a + edgeIncTo L' a := by
+  simp [edgeIncTo]
+
+theorem edgeIncTo_replicate {x : InFlight} (hx : ∀ r b, x ≠ .edgeInc r b) (k a : Nat) :
+    edgeIncTo (List.replicate k x) a = 0 :=
+  edgeIncTo_eq_zero (fun r b hm => hx r b (List.eq_of_mem_replicate hm).symm) a
+
+theorem edgeIncTo_replicate_incPending (k b a : Nat) :
+    edgeIncTo (List.replicate k (.incPending b)) a = 0 := by
+  simp [edgeIncTo]
 
 variable {H : LeanHeap} {L : List InFlight} {D : List Nat} {a : Nat} {o : Obj}
 
@@ -257,7 +292,8 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
     subst hc
     simp only at hrc' hst' ⊢
     obtain ⟨h1, h2⟩ := hH c o ho hcD hrc (by omega)
-    rw [List.count_append, List.count_replicate_self] at h1
+    rw [List.count_append, List.count_replicate_self, edgeIncTo_append,
+      edgeIncTo_replicate_incPending] at h1
     rw [hcnt _ (fun b => by simp)] at h2
     refine ⟨by push_cast at h1; omega, fun hs => ?_⟩
     rcases hs with hs | hs
@@ -269,7 +305,7 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
         L.count (.incPending c) := by
       rw [List.count_append, List.count_replicate]
       simp [show a ≠ c from fun e => hca e.symm]
-    rw [hk] at h1
+    rw [hk, edgeIncTo_append, edgeIncTo_replicate_incPending, Nat.add_zero] at h1
     rw [hcnt _ (fun b => by simp)] at h2
     exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono hmem)⟩
 
@@ -285,8 +321,8 @@ theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L) D) (ho : H a = 
     simp only at hrc' hst' ⊢
     obtain ⟨h1, h2⟩ := hH c o ho hcD (by omega) hst
     rw [undercounts_cons (by simp) (by simp)] at h2
-    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true]
-      at h1 h2
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true,
+      edgeIncTo_cons, Nat.zero_add] at h1 h2
     refine ⟨by omega, fun hs => ?_⟩
     have := h2 (hs.imp (fun _ => by omega) id)
     omega
@@ -294,7 +330,8 @@ theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L) D) (ho : H a = 
     obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
     rw [undercounts_cons (by simp) (by simp)] at h2
     simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
-      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm] at h1 h2
+      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm, edgeIncTo_cons,
+      Nat.zero_add] at h1 h2
     exact ⟨h1, h2⟩
 
 /-- An increment's check that finds the count at or below
@@ -307,13 +344,14 @@ theorem Headroom.skipInc (hH : Headroom H (.incPending a :: L) D) (ho : H a = so
   by_cases hca : c = a
   · subst hca
     rw [ho] at hc; cases hc
-    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true]
-      at h1 h2 ⊢
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true,
+      edgeIncTo_cons, Nat.zero_add] at h1 h2 ⊢
     exact ⟨by omega, fun _ => h2 (.inl hfz)⟩
   · rw [undercounts_cons (by simp) (by simp)] at h2
     rw [undercounts_cons (by simp [show a ≠ c from fun e => hca e.symm]) (by simp)]
     simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
-      InFlight.incPending.injEq, show a ≠ c from fun e => hca e.symm] at h1 h2 ⊢
+      InFlight.incPending.injEq, show a ≠ c from fun e => hca e.symm, edgeIncTo_cons,
+      Nat.zero_add] at h1 h2 ⊢
     exact ⟨h1, h2⟩
 
 end Headroom

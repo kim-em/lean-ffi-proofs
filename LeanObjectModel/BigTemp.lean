@@ -361,6 +361,10 @@ theorem Headroom.tempProject {a : Nat} {w : List Bool} {o : Obj} (ho : H a = som
     rw [List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
   have hdp : ∀ c, (L ++ tempSkips a w).count (.decPending c) = L.count (.decPending c) := fun c => by
     rw [List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
+  have hei : ∀ c, edgeIncTo (L ++ tempSkips a w) c = edgeIncTo L c := fun c => by
+    rw [edgeIncTo_append, edgeIncTo_eq_zero (L := tempSkips a w) (fun r b hm => by
+      obtain ⟨x, -, hx⟩ := List.mem_map.mp hm
+      split at hx <;> cases hx), Nat.add_zero]
   have hu : ∀ c oc, H c = some oc →
       (oc.1.rc ≤ Layout.rcSticky ∨ Undercounts (L ++ tempSkips a w) c ↔
         oc.1.rc ≤ Layout.rcSticky ∨ Undercounts L c) := fun c oc hc => by
@@ -369,7 +373,7 @@ theorem Headroom.tempProject {a : Nat} {w : List Bool} {o : Obj} (ho : H a = som
       exact ⟨fun _ => .inl hfz, fun _ => .inl hfz⟩
     · rw [undercounts_tempSkips e]
   unfold Headroom
-  simp only [hip, hdp]
+  simp only [hip, hdp, hei]
   constructor
   · intro h c oc hc hcD h0 h1
     obtain ⟨k1, k2⟩ := h c oc hc hcD h0 h1
@@ -512,7 +516,7 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
     exact GlobalInv.tempProject hk (by simp [ho]) hD
   · have e : Headroom s.g.V.heap s.g.L s.g.D ↔
         Headroom s.g.V.heap (L₀ ++ tempSkips a w) s.g.D := by
-      unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff]
+      unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff, edgeIncTo_perm hL]
     rw [e]; exact Headroom.tempProject ho hf
   · have e : DropLedgerOK s.g.L s.g.V.heap b ↔
         DropLedgerOK (L₀ ++ tempSkips a w) s.g.V.heap b := by
@@ -675,6 +679,7 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
   | @slot _ _ _ _ y _ _ _ _ _ hQy _ _ hV =>
     refine hsame ?_
     rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQy
+  | update hu => exact hsame (hu.heap_ne fun e => hu.notQ (e ▸ hq))
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/
 theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
@@ -683,8 +688,9 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
   have hd' := (h.discipline hd).2.1
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
-  obtain ⟨fresh, hmv⟩ := (h.facts hd.inv).move
-  exact ⟨o', ho', (hmv.2.2 a o o' ho ho').2.frozen hfz⟩
+  rcases (h.facts hd.inv).cases ho ho' with ⟨-, hmv, -⟩ | ⟨hnq, -⟩
+  · exact ⟨o', ho', hmv.frozen hfz⟩
+  · exact absurd hq hnq
 
 /-- **Along a run of the call among other threads, from a state of the
 ownership discipline, a frozen protected object stays frozen**, outside
