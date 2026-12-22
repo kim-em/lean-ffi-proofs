@@ -271,12 +271,12 @@ example : ∃ (c p : Nat → Nat) (u v : RunState),
 
 /-! ## The winner's forcing with no marking premise -/
 
-/-- **The application's domain with `ThunkForceShared.ownRun`'s
+/-- **The application's domain with `ThunkForceShared.ownRunPrivate`'s
 continuation**: `hdomP`'s, at the same lifted ends, `R` private there
-(`private_R`) and in `lean_mark_mt`'s domain (`preR`). -/
+(`private_R`), asked only at the outcome `happA` selects (`R` at `V₂`,
+`rd₂`). -/
 theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
-    (fun w u => ResultPrivate Q caller w u ∧ (IsScalar w ∨
-      (∃ o, u.g.V.heap w = some o ∧ isUnshared o.1.rc = false) ∨ MarkMtPre w u.g.V))
+    (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q caller w u)
     2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
@@ -302,17 +302,17 @@ theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
   refine ⟨fun _ => κ_entry, fun K _ => ?_⟩
   have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
     simp only [aS₃, ← aHeld_eq, R_extent]; rfl
-  show ResultPrivate Q caller 0x200 (s₁.resume a₁ (κ.lift K _)) ∧ (IsScalar 0x200 ∨
-    (∃ o, (s₁.resume a₁ (κ.lift K _)).g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false) ∨
-    MarkMtPre 0x200 (s₁.resume a₁ (κ.lift K _)).g.V)
+  show 0x200 = 0x200 → (s₁.resume a₁ (κ.lift K _)).g.V = V₂ → (s₁.resume a₁ (κ.lift K _)).g.rd = rd₂ →
+    ResultPrivate Q caller 0x200 (s₁.resume a₁ (κ.lift K _))
   rw [e]
-  exact ⟨private_R K, .inr (.inr preR)⟩
+  exact fun _ _ _ => private_R K
 
-/-- **`ThunkForceShared.ownRun` with an unshared result, no marking
+/-- **`ThunkForceShared.ownRunPrivate` with an unshared result, no marking
 premise**: the winner's forcing of the shared `T` with `F`'s allocating
 application (`happA`, in `hdomR`), the result `R` fresh and unshared at
 the application's end, the marking derived
-(`ThunkForceShared.MarkPhase.of_result`), and the store. `T` ends forced
+(`ThunkForceShared.MarkPhase.of_result`, `lean_mark_mt`'s domain by
+`Discipline.markPre`), and the store. `T` ends forced
 to `R`, the call holding what it held, in the discipline, a winner's
 outcome. -/
 example : ∃ (c p : Nat → Nat) (u : RunState),
@@ -320,7 +320,7 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x200, 0])) ∧
       Discipline Q caller u ∧ ThunkForceShared.Outcome A [] Q caller aSpecs (.anyRoom A) 0x40 0x200 σ u := by
   obtain ⟨c, p, u, h, hm, hT, hd, -, -, -, hO⟩ :=
-    ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
+    ThunkForceShared.ownRunPrivate (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
       (by decide) rfl (by decide) (by decide) hw₁ hz₁ happA hdomR (fun h => absurd h (by decide))
   exact ⟨c, p, u, h, hm, hT, hd, hO⟩
 
@@ -335,7 +335,7 @@ example : ∃ (c p : Nat → Nat) (u v : RunState),
       ¬ ((∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A [] Q caller) c p u v) ∧
         (IsScalar 0x200 ∨ ∃ o, u.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false)) ∧
       ∃ o, v.g.V.heap 0x200 = some o ∧ isUnshared o.1.rc = false := by
-  obtain ⟨c, p, u, hrun, huV, -, hum, -, hui, hP⟩ :=
+  obtain ⟨c, p, u, hrun, huV, hurd, hum, -, hui, hP⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
       σ₁ happA.2 hdomR disc₁ laid₁ toks₁ (GState.callIdle_nil rfl)
       (fun q => by
@@ -352,7 +352,7 @@ example : ∃ (c p : Nat → Nat) (u v : RunState),
     change u.mine 0x200 + argRefs [0x80] 0x200 = (0 + argRefs [0x80] 0x200) + resultRefs 0x200 0x200 at this
     simp [resultRefs, IsScalar, argRefs] at this; omega
   obtain ⟨v, hph, -, hpub⟩ :=
-    ThunkForceShared.MarkPhase.of_result (Ψ := []) hd hl hui (fun _ => hm) hP.1 hP.2
+    ThunkForceShared.MarkPhase.of_result (Ψ := []) hd hl hui (fun _ => hm) (hP rfl huV hurd)
   refine ⟨c, p, u, v, hr, huV, hph, fun ⟨_, h⟩ => ?_, ?_⟩
   · rcases h with h | ⟨o, ho, h⟩
     · exact absurd h (by decide)

@@ -25,7 +25,8 @@ publication (`OwnStepM.thunkValueShared`), whose `hpub` is vacuous
 count, `F` live at `-1`, the call holding what it held. From the
 closure's contract (`ownRun`, no marking: a scalar result, `MarkPhase`'s
 other-threads-only alternative with the empty run) the run is a
-forcing's winner outcome (`Outcome`).
+forcing's winner outcome (`Outcome`); so it is from `ownRunPrivate`,
+the marking derived from the scalar's privacy.
 -/
 
 namespace LeanObjectModelTests.OwnForceSharedMore
@@ -287,10 +288,9 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
 
 /-- **The same forcing from the closure's contract, its outcome**
 (`ThunkForceShared.ownRun`): `F`'s application (`happ`, its shared
-release, in its domain, the continuation's privacy and `lean_mark_mt`
-domain those of a scalar), then no marking (a scalar result, derived:
-`MarkPhase`'s other-threads-only alternative, the empty run; `hpub`
-vacuous), then the store; `T` ends `[box 0, 0]`, the call holding what it held, in a
+release, in its domain), then no marking (a scalar result: `MarkPhase`'s
+other-threads-only alternative, the empty run; `hpub` vacuous), then the
+store; `T` ends `[box 0, 0]`, the call holding what it held, in a
 laid-out state of the discipline, and the run is a forcing's winner
 outcome (`Outcome`, its first alternative). -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
@@ -300,8 +300,25 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       ThunkForceShared.Outcome A [] Q caller iSpecs E 0x40 (box 0) σ u := by
   obtain ⟨c, p, u, h, hm, hT, hd, hl, -, -, hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E fun _ => trivial)
+      (fun _ => by decide)
+      (fun u₀ _ _ _ _ _ _ _ =>
+        ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inl (box_isScalar 0)⟩, rfl, fun h => absurd h (by decide)⟩)
+  refine ⟨c, p, u, h, hm, hT, hd, hl, hO⟩
+
+/-- **The same, the marking derived** (`ThunkForceShared.ownRunPrivate`):
+the application's continuation is the result's privacy at the selected
+outcome, here a scalar's (`ResultPrivate`'s first case); no marking
+premise. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [box 0, 0])) ∧
+      Discipline Q caller u ∧ u.Laid A caller ∧
+      ThunkForceShared.Outcome A [] Q caller iSpecs E 0x40 (box 0) σ u := by
+  obtain ⟨c, p, u, h, hm, hT, hd, hl, -, -, hO⟩ :=
+    ThunkForceShared.ownRunPrivate (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
       (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E)
-      (hdom E fun _ => ⟨.inl (box_isScalar 0), .inl (box_isScalar 0)⟩) (fun _ => by decide)
+      (hdom E fun _ _ _ _ => .inl (box_isScalar 0)) (fun _ => by decide)
   refine ⟨c, p, u, h, hm, hT, hd, hl, hO⟩
 
 end Scalar

@@ -2115,18 +2115,25 @@ and its exit are on main.
     (`MarkWrites`), its bytes and its ledger, reset corrections
     appended (`GRun.markSolo`); with the start, a `MarkPhase`
     (`ThunkForceShared.MarkPhase.of_private`; tested at the same
-    application end, `R` multi-threaded at the finish). `hmark` is
-    removed from `ThunkForceShared.ownRun` and
-    `ThunkForceShared.mixedRunApply` (A3d-1b, both now in
-    `MarkPublish.lean`, their conclusions unchanged): the application's
+    application end, `R` multi-threaded at the finish). Beside
+    `ThunkForceShared.ownRun` and `ThunkForceShared.mixedRunApply`
+    (kept, their statements unchanged, `hmark` given at every
+    application end), `ThunkForceShared.ownRunPrivate` and
+    `ThunkForceShared.mixedRunApplyPrivate` (A3d-1b, `MarkPublish.lean`,
+    the same conclusions) have no marking premise: the application's
     continuation (`ApplyDom`'s `P`) is the result's privacy
-    (`ResultPrivate`) and, unless scalar or shared, `lean_mark_mt`'s
-    domain (`MarkMtPre`), and the marking is derived from it at the
+    (`ResultPrivate`), asked only at the outcome `happ` selects (the
+    result at `V₂`, `rd₂`), and the marking is derived from it at the
     application's end (`ThunkForceShared.MarkPhase.of_result`): none for
     a scalar or a shared result; for an unshared one its `MarkSet` (the
     sequential walk's end, `markRun_terminates_of`, `MarkRun.complete`),
-    private by `ResultPrivate`, and the call's own marking run alone
-    (`MarkPhase.of_private`), the result shared at the finish. What the
+    private by `ResultPrivate`, in `lean_mark_mt`'s domain
+    (`Discipline.markPre`: what the walk marks the call reaches, so it is
+    laid out and not an external object), and the call's own marking
+    run alone (`MarkPhase.of_private`), the result shared at the finish.
+    All four are instances of one run each
+    (`ThunkForceShared.ownRunWith`, `ThunkForceShared.mixedRunApplyWith`:
+    any continuation, the marking given where it holds). What the
     store publishes is never stated as a premise (no `Publishable`): what
     a shared object the call idle holds reaches by owning edges is
     shared, unmarked and off the deletion list (`Discipline.reach_shared`,
@@ -2139,7 +2146,8 @@ and its exit are on main.
     result marked by the derived phase (`MarkPrivate.lean`); the
     existing scalar- and shared-result forcings
     (`OwnForceSharedMore.lean`, `OwnForceSharedWinner.lean`,
-    `OwnForceMixedOutcome.lean`) with the new continuation; each of
+    `OwnForceMixedOutcome.lean`) through both the old theorems and the
+    new ones; each of
     `GState.SharedClosed`'s three exclusions needed, two at states
     reached by the model's steps (`SharedClosed.lean`)), and the publication
     (`OwnStepM.thunkValueShared`: what the result reaches shared, whoever

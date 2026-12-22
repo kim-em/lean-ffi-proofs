@@ -25,14 +25,22 @@ object off the deletion list and unmarked owns only shared objects
 
 So the result's marking (`ThunkForceShared.MarkPhase`) and the store's
 `hpub` follow at the application's end from the result's privacy
-(`ResultPrivate`) and `lean_mark_mt`'s domain (`MarkMtPre`) alone
-(`ThunkForceShared.MarkPhase.of_result`): a scalar or a shared result
-needs no marking, its graph shared by `reach_shared`; an unshared one
-the call marks alone (`ThunkForceShared.MarkPhase.of_private`, its
-`MarkSet` the sequential walk's, `markRun_terminates_of`), `r` shared
-at the finish, and `reach_shared` there. `ThunkForceShared.ownRun` and
-`ThunkForceShared.mixedRunApply` take these two as the application's
-continuation (`ApplyDom`'s `P`), with no marking premise.
+(`ResultPrivate`) alone (`ThunkForceShared.MarkPhase.of_result`): a
+scalar or a shared result needs no marking, its graph shared by
+`reach_shared`; an unshared one the call marks alone
+(`ThunkForceShared.MarkPhase.of_private`, its `MarkSet` the sequential
+walk's, `markRun_terminates_of`), `r` shared at the finish, and
+`reach_shared` there. `lean_mark_mt`'s domain (`MarkMtPre`) is derived
+too (`Discipline.markPre`): what the walk marks the call reaches, so it
+is laid out, its encoding not an external object's.
+`ThunkForceShared.ownRunPrivate` and
+`ThunkForceShared.mixedRunApplyPrivate` take the result's privacy at the
+outcome the application selects as its continuation (`ApplyDom`'s `P`),
+with no marking premise. They and `ThunkForceShared.ownRun`,
+`ThunkForceShared.mixedRunApply` (`OwnForceShared.lean`,
+`OwnForceMixed.lean`; the marking given at every application end) are
+instances of `ThunkForceShared.ownRunWith` and
+`ThunkForceShared.mixedRunApplyWith`.
 -/
 
 @[expose] public section
@@ -75,10 +83,26 @@ theorem Discipline.reach_shared {Q : Nat → Prop} {hf : Nat → Nat} {u : RunSt
     obtain ⟨hnmk, hnD⟩ := hnm y hca
     exact ⟨.edge hca ho hlt trivial, hd.sharedClosed y o x ho hs hnD hnmk hlt⟩
 
+/-- **`lean_mark_mt`'s domain at an object the call holds** (and
+`lean_mark_persistent`'s, any count test `P`): in a laid-out state of
+the discipline, from an object `r` the call or its caller's frame holds
+a reference to, `r` is allocated, and every object of a `MarkSet` of it
+the call reaches (`MarkReach.callAccessible`), so it is visible and off
+the deletion list (`CallAccessible.visible`, `CallAccessible.live_of`),
+so laid out (`RunState.Laid`), its encoding not an external object's
+(`ObjAt.not_external`). -/
+theorem Discipline.markPre {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {P : Int → Bool}
+    {r : Nat} (hd : Discipline Q hf u) (hl : u.Laid A hf) (hm : 0 < u.mine r + hf r) :
+    MarkPre P r u.g.V := by
+  refine ⟨.inr (CallAccessible.live_of hd (OwnedReach.root (.inl hm) : CallAccessible hf u r)).1,
+    fun M hM c hc o ho sz fs => ?_⟩
+  have hca := MarkReach.callAccessible hd hm (hM.sound c hc)
+  exact (hl.1.objAt ho fun h => h.elim (hca.live_of hd).2 fun hn => hn hca.visible).not_external sz fs
+
 /-- **The result's marking, derived from its privacy**: from `u₀`, a
 laid-out state of the discipline, the call idle and holding the result
-`r` when it is an object (`hm`), `r` private there (`ResultPrivate`) and
-in `lean_mark_mt`'s domain when unshared (`hpre`), some marking phase
+`r` when it is an object (`hm`), `r` private there (`ResultPrivate`),
+some marking phase
 (`MarkPhase`) reaches a state `v` holding what `u₀` holds, where
 everything `r` reaches by owning edges is shared (what the store's
 publication asks, `hpub`). A tagged scalar needs no marking and
@@ -87,14 +111,12 @@ case), its graph shared (`Discipline.reach_shared`); an unshared one
 the call marks alone (`MarkPhase.of_private`): its `MarkSet` exists (the
 sequential walk terminates from it, `markRun_terminates_of`, and its end
 is a `MarkSet`, `MarkRun.complete`), is private by `ResultPrivate`'s third
-case, and contains `r`, whose count the finish writes shared
+case, is in `lean_mark_mt`'s domain (`Discipline.markPre`), and contains `r`, whose count the finish writes shared
 (`isUnshared_markMtRc`), so `reach_shared` applies at the finish, in
 the discipline (`MarkPhase.run`, `GRun.call`). -/
 theorem ThunkForceShared.MarkPhase.of_result {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState}
     {r : Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
-    (hm : ¬ IsScalar r → 0 < u₀.mine r) (hP : ResultPrivate Q hf r u₀)
-    (hpre : IsScalar r ∨ (∃ o, u₀.g.V.heap r = some o ∧ isUnshared o.1.rc = false) ∨
-      MarkMtPre r u₀.g.V) :
+    (hm : ¬ IsScalar r → 0 < u₀.mine r) (hP : ResultPrivate Q hf r u₀) :
     ∃ v : RunState, ThunkForceShared.MarkPhase A Ψ Q hf r u₀ v ∧ v.mine = u₀.mine ∧
       (0 < argRefs [r] r → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = r) x →
         ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false) := by
@@ -118,11 +140,7 @@ theorem ThunkForceShared.MarkPhase.of_result {Q : Nat → Prop} {hf : Nat → Na
   rcases hpriv with h | ⟨o', ho', hu'⟩ | hpriv
   · exact absurd h hs
   · rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
-  have hpre' : MarkMtPre r u₀.g.V := by
-    rcases hpre with h | ⟨o', ho', hu'⟩ | h
-    · exact absurd h hs
-    · rw [ho] at ho'; cases ho'; rw [hu] at hu'; cases hu'
-    · exact h
+  have hpre' : MarkMtPre r u₀.g.V := hd.markPre hl (by omega)
   obtain ⟨V, rd, K, hph, -, hW, -⟩ :=
     ThunkForceShared.MarkPhase.of_private (Ψ := Ψ) hd hl hidle ho hu hm' hM hpre' (hpriv _ hM)
   refine ⟨_, hph, rfl, fun _ x hx => ?_⟩
@@ -135,23 +153,24 @@ theorem ThunkForceShared.MarkPhase.of_result {Q : Nat → Prop} {hf : Nat → Na
   exact ⟨ox, h1, h2⟩
 
 /-- **The winner's forcing of a shared thunk, from the closure's
-application**: `ThunkForceShared.winnerRun` with its middle run derived
-from the application's contract. The claim exchanges the closure out
-(`rd₁`); the application `lean_apply_1(c, lean_box(0))` returns `r` at
-`V₂`, `rd₂` (`happ`, in its domain `hAD`, the thunk protected:
-`ApplyAux.nestRun`, as `ThunkForce.ownRun` runs it), whose
-continuation at the application's end is the result's privacy
-(`ResultPrivate`) and, unshared, `lean_mark_mt`'s domain (`MarkMtPre`);
-then the result's marking (`MarkPhase`) from there, derived
-(`ThunkForceShared.MarkPhase.of_result`: none for a scalar or a shared
-result, the call's own marking run alone for an unshared one), keeping
-what the call holds, the result's graph shared at its end
-(`Discipline.reach_shared`, from the discipline's shared closure). The
-store writes the result's word (`writeBytes`). The run ends with the
-call holding what it held, the thunk forced to `r`, in a laid-out state
-of the discipline with well-formed tokens, and is a forcing's winner
-outcome (`Outcome`). -/
-theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+application, the marking derived**: `ThunkForceShared.ownRun` with no
+marking premise (`ThunkForceShared.ownRunWith`). The claim exchanges the
+closure out (`rd₁`); the application `lean_apply_1(c, lean_box(0))`
+returns `r` at `V₂`, `rd₂` (`happ`, in its domain `hAD`, the thunk
+protected: `ApplyAux.nestRun`, as `ThunkForce.ownRun` runs it), whose
+continuation is the result's privacy (`ResultPrivate`) at the outcome
+`happ` selects (the result `r` at `V₂`, `rd₂`; at any other return of
+the closure's contract it asks nothing); then the result's marking
+(`MarkPhase`) from there, derived (`ThunkForceShared.MarkPhase.of_result`:
+none for a scalar or a shared result, the call's own marking run alone
+for an unshared one, `lean_mark_mt`'s domain derived,
+`Discipline.markPre`), keeping what the call holds, the result's graph
+shared at its end (`Discipline.reach_shared`, from the discipline's
+shared closure). The store writes the result's word (`writeBytes`). The
+run ends with the call holding what it held, the thunk forced to `r`, in
+a laid-out state of the discipline with well-formed tokens, and is a
+forcing's winner outcome (`Outcome`). -/
+theorem ThunkForceShared.ownRunPrivate {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (σ : RunState) {t : Nat}
     {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
@@ -161,72 +180,30 @@ theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
     (hAD : ApplyDom A Ψ Q Q hf S E
-      (fun w u => ResultPrivate Q hf w u ∧ (IsScalar w ∨
-      (∃ o, u.g.V.heap w = some o ∧ isUnshared o.1.rc = false) ∨ MarkMtPre w u.g.V))
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
       2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
     (hsc : IsScalar r → r < addrSpace) :
     ∃ (c p : Nat → Nat) (u : RunState),
       GRun (OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Ψ Q hf) c p σ u ∧
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
-      ThunkForceShared.Outcome A Ψ Q hf S E t r σ u := by
-  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
-  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
-    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
-    subst this; omega
-  -- the claim
-  have hs1 := OwnStepM.thunkClaimShared (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle
-  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
-  have hl₁ := hs1.laid (hd.mono hQ₀) hl
-  have ht₁ := hs1.tokens hl htk
-  -- the application, the thunk protected
-  have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ (σ.thunkClaim t hdr size c rd₁).mine q := fun q => by
-    rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
-    simp [RunState.thunkClaim, resultRefs, box_isScalar]
-  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui, hPr⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
-      (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
-  replace hrun := hrun.of_above
-  obtain ⟨hd₀, -⟩ := hrun.call hd₁
-  have hmu : ∀ q, u₀.mine q = σ.mine q + resultRefs r q := fun q => by
-    have := hum q
-    have e : argRefs (c :: [box 0]) q = argRefs [c] q := by
-      rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
-      simp [resultRefs, box_isScalar]
-    rw [e] at this
-    simp only [RunState.thunkClaim] at this
-    omega
-  -- the marking, then the store
-  obtain ⟨v, hph, hmm, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀
-    (hrun.laid hd₁ hl₁) hui (fun hs => by rw [hmu r]; simp [resultRefs, hs]) hPr.1 hPr.2
-  exact ThunkForceShared.ownRunAt σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hrun huV hurd
-    hmu hui hsc hph hmm hpub
+      ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
+  ThunkForceShared.ownRunWith σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 happ hAD hsc
+    fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+        (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
 
-
-/-- **The mixed path with the closure's application by its contract**:
-`ThunkForceShared.mixedRunAt` with the run from the walk's finish `v₁`
-to the application's end derived from the contract
-(`lean_apply_1(c, lean_box(0))` returning `r` at `V₂`, `rd₂` from
-`v₁`'s view and bytes, `happ`, in its domain `hAD`, `t` protected:
-`ApplyAux.nestRun`), the call holding at `v₁` what it held after the
-claim (`hmv₁`), the application's continuation the result's privacy
-and `lean_mark_mt`'s domain, and the result's marking derived from them
-(`ThunkForceShared.MarkPhase.of_result`), as `ThunkForceShared.ownRun`
-takes it. The application is wholly
-after the walk, from `v₁`'s view: `lean_thunk_get_core` itself runs no
-walk between the exchange and `lean_apply_1`, so this order is not the
-runtime's, where the walk is the closure's code's own (as
-`lean_st_ref_swap` marking the value it stores into a multi-threaded
-ref) inside the application. The model's code contracts have no marking
-step (`CallStep`), so that order is `mixedRunAt`'s, with the runs
-around the walk given rather than derived from the contract; deriving
-them needs code contracts with own-marking segments (queued as SC).
-The callee is whatever object is at `c` at `v₁` (`happ`, `hAD` read
-`v₁`'s view): a `ShareWalk` prefix may drop the claimed closure and
-allocate another at the same address, and `hmv₁` counts references by
-address alone, so this does not establish that the closure applied is
-the one taken from the thunk. -/
-theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+/-- **The mixed path with the closure's application by its contract, the
+marking derived**: `ThunkForceShared.mixedRunApply` with no marking
+premise (`ThunkForceShared.mixedRunApplyWith`), the application's
+continuation the result's privacy (`ResultPrivate`) at the outcome
+`happ` selects (the result `r` at `V₂`, `rd₂`), the result's marking
+derived from it (`ThunkForceShared.MarkPhase.of_result`), as
+`ThunkForceShared.ownRunPrivate` takes it. The application is wholly
+after the walk, from `v₁`'s view (not the runtime's order, as
+`mixedRunApply`'s docstring says), and the callee is whatever object is
+at `c` at `v₁`. -/
+theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (σ : RunState) {t : Nat}
     {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
@@ -240,46 +217,17 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
     (hAD : ApplyDom A Ψ Q Q hf S E
-      (fun w u => ResultPrivate Q hf w u ∧ (IsScalar w ∨
-      (∃ o, u.g.V.heap w = some o ∧ isUnshared o.1.rc = false) ∨ MarkMtPre w u.g.V))
+      (fun w u => w = r → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q hf w u)
       2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace) :
     ∃ (c p : Nat → Nat) (u₀ u : RunState),
       GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf) c p σ u ∧
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
-      ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ := by
-  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
-  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
-    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
-    subst this; omega
-  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hkeep hw1 hz1 hidle
-  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
-  have ht₁t : (σ.thunkClaim t hdr size c rd₁).g.V.heap t = some (hdr, .sealed .thunk size [0, 0]) :=
-    AllocView.setThunk_heap_self _ _ _ _ _ _
-  obtain ⟨-, hdv, hlv, htkv, hiv⟩ :=
-    hsw.protect hd₁ (hs1.laid (hd.mono hQ₀) hl) (hs1.tokens hl htk) hQt hft ht₁t hpos
-  -- the application, `t` protected
-  have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ v₁.mine q := fun q => by
-    rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0), hmv₁ q]
-    simp [resultRefs, box_isScalar]
-  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui, hPr⟩ :=
-    ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 v₁ happ.2 hAD hdv hlv
-      htkv hiv hargs
-  replace hrun := hrun.of_above
-  obtain ⟨hd₀, -⟩ := hrun.call hdv
-  have hmu : ∀ q, u₀.mine q = σ.mine q + resultRefs r q := fun q => by
-    have := hum q
-    have e : argRefs (c :: [box 0]) q = argRefs [c] q := by
-      rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
-      simp [resultRefs, box_isScalar]
-    rw [e, hmv₁ q] at this
-    omega
-  obtain ⟨v, hph, -, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀
-    (hrun.laid hdv hlv) hui (fun hs => by rw [hmu r]; simp [resultRefs, hs]) hPr.1 hPr.2
-  obtain ⟨cr, pr, u, hR, hm, hT, hdu, hlu, htu, hiu, hO⟩ :=
-    ThunkForceShared.mixedRunAt σ hd hl htk hidle hQt hft ht hc hpos hkeep hw1 hz1 hsw hrun hmu hui
-      hsc hph hpub
-  exact ⟨cr, pr, u₀, u, hR, hm, hT, hdu, hlu, htu, hiu, hO, huV, hurd⟩
-
+      ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
+  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hkeep hw1 hz1 hsw hmv₁ happ
+    hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
+      let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
+        (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)
+      ⟨v, hph, hpub⟩
 
 end LeanObjectModel
