@@ -1143,10 +1143,43 @@ theorem UpdateStep.accountedOn {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GS
         Option.map_some, Option.getD_some, h.ledger, h.noStale, Nat.sub_zero, Nat.add_zero]
       omega
 
+/-- A shared thunk's slot write by the call (`OwnStepM.thunk`) is
+accounted on its object: it consumes the references it stores and
+produces those it takes out, its header kept. -/
+theorem thunkWrite_accountedOn {H H' : LeanHeap} {L : List InFlight} {t : Nat} {o : Obj}
+    {b : ObjBody} {c p : Nat → Nat} (hy : H t = some o) (hH : H' = H.set t (o.1, b))
+    (hns : ∀ z, L.count (.stale t z) = 0) (hc : ∀ y, c y = b.refs.count y)
+    (hp : ∀ y, p y = o.2.refs.count y) :
+    ∃ W, AccountedOn H L H' L W c p := by
+  have hy' : H' t = some (o.1, b) := by rw [hH]; simp [LeanHeap.set]
+  have hne : ∀ x, x ≠ t → H' x = H x := fun x hx => by rw [hH]; simp [LeanHeap.set, hx]
+  refine ⟨if b = o.2 then [] else [t], ⟨by split <;> simp, fun x => ?_⟩,
+    fun _ _ _ => rfl, fun x ox ox' hx hx' => ?_⟩
+  · by_cases e : x = t
+    · subst e; rw [hy, hy']
+      split
+      · next e => simp [e]
+      · next e => simp only [List.mem_singleton, Option.map_some, ne_eq, Option.some.injEq, true_iff]
+                  exact fun h' => e h'.symm
+    · rw [hne x e]; split <;> simp [e]
+  · have hk : rcKind ox'.1.rc = rcKind ox.1.rc := by
+      by_cases e : x = t
+      · subst e; rw [hy] at hx; cases hx; rw [hy'] at hx'; cases hx'; rfl
+      · rw [hne x e, hx] at hx'; cases hx'; rfl
+    rw [hk]
+    refine countStep_congr (countStep_refl _) ?_
+    have h1 := hc x; have h2 := hp x
+    split
+    · next e => simp only [ownedEdgesFrom, List.map_nil, List.sum_nil]; rw [e] at h1; omega
+    · simp only [ownedEdgesFrom, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, hy, hy',
+        Option.map_some, Option.getD_some, hns, Nat.sub_zero, Nat.add_zero]
+      omega
+
 /-- **Every kind of the call's own step is accounted**, from a state of the
-global invariant: a primitive, an allocator step or an in-place update on its
-exact write set (`StepAccounted`: `Prim.accounting`, `AllocStep.accountedOn`,
-`UpdateStep.accountedOn`); a step of the call's own marking (`OwnStepM.walk`)
+global invariant: a primitive, an allocator step, an in-place update or a
+shared thunk's write on its exact write set (`StepAccounted`:
+`Prim.accounting`, `AllocStep.accountedOn`, `UpdateStep.accountedOn`,
+`thunkWrite_accountedOn`); a step of the call's own marking (`OwnStepM.walk`)
 as `MarkAccounted`, its count writes `markMtRc`'s on what it marks
 (`MarkSplit.Writes`), its ledger extended by `markResetLedger`, with no
 logical change. -/
@@ -1165,6 +1198,10 @@ theorem OwnStepM.accounting {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' :
     exact ⟨_, .inl hW.stepAccounted⟩
   | update hu =>
     obtain ⟨_, hW⟩ := hu.accountedOn
+    exact ⟨_, .inl hW.stepAccounted⟩
+  | thunk obj _ _ _ _ _ noStale _ view hc hp _ _ _ _ _ ledger =>
+    obtain ⟨_, hW⟩ := thunkWrite_accountedOn (H' := s'.g.V.heap) obj (by rw [view]) noStale hc hp
+    rw [ledger]
     exact ⟨_, .inl hW.stepAccounted⟩
 
 /-- **A call's accounting over its run.** For a traced run of a call's

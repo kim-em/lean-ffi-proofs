@@ -270,6 +270,10 @@ theorem OwnStep.stQ {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} 
   | prim _ hst => exact hst
   | alloc _ _ _ _ _ _ _ hst => exact hst
   | update hu => exact fun x _ hx _ _ => hu.heap_ne fun e => hu.notQ (e ▸ hx)
+  | @thunk t _ _ _ _ _ _ notQ _ _ _ view =>
+    intro x _ hx _ _
+    have hne : x ≠ t := fun e => notQ (by rw [← e]; exact hx)
+    rw [view]; simp [LeanHeap.set, hne]
   | walk hw =>
     intro x _ hx _ _
     obtain ⟨N, hW⟩ := hw.writes

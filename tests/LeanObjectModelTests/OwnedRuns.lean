@@ -102,7 +102,7 @@ theorem heldOf2 (q : Nat) : q ≠ 0x40 → q ≠ 0x80 → nheld q = 0 ∧ mmine 
   simp [nheld, mmine, nhf, heldOf, List.lookup, e1, e2]
 
 /-- The box is retained by the caller's reference. -/
-theorem retained_80 : Retained nhf ns.g 0x80 := OwnedReach.root (by decide)
+theorem retained_80 : StableReach nhf ns.g 0x80 := OwnedReach.root (by decide)
 
 theorem ndisc : Discipline nQ nhf ns where
   inv := show GlobalInv nV nheld [] [] from
@@ -385,11 +385,11 @@ theorem eV_only {c : Nat} {o : Obj} (h : eV.heap c = some o) :
   simp only [el, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
   exact this
 
-theorem e_retained : ∀ a, eQ a → Retained ehf es.g a := by
-  have h80 : Retained ehf es.g 0x80 := OwnedReach.root (by decide)
+theorem e_retained : ∀ a, eQ a → StableReach ehf es.g a := by
+  have h80 : StableReach ehf es.g 0x80 := OwnedReach.root (by decide)
   rintro a (rfl | rfl)
   · exact h80
-  · exact .edge h80 (o := par) rfl (by decide) trivial
+  · exact .edge h80 (LeanHeap.stable_eq_some (o := par) rfl) (by decide) trivial
 
 theorem edisc : Discipline eQ ehf es where
   inv := show GlobalInv eV eheld [] [] from

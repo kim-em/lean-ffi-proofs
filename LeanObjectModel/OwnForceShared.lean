@@ -1,0 +1,620 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.OwnForce
+public import LeanObjectModel.MarkMtCall
+
+/-!
+# Forcing a shared thunk among other threads (milestone 5)
+
+`lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:543-583) on a shared
+thunk (`is_unshared` false: a multi-threaded count above
+`LEAN_RC_STUCK_ST`, or a persistent one) takes the atomic path:
+1. `m_closure` is exchanged with null; the thread that reads a non-null
+   closure wins (`OwnStepM.thunk`, its claim `SlotWrite.thunkClaim`);
+2. the winner applies the closure (`lean_apply_1(c, lean_box(0))`),
+   marks the result multi-threaded (`lean_mark_mt`, the call's own
+   marking, `MarkMtCall.realize_ret`) and stores it in `m_value`
+   (`OwnStepM.thunk`, its publication `SlotWrite.thunkValue`);
+3. a thread that reads a null closure waits until `m_value` is non-null
+   (another thread's publication, `EnvStep.write`), then reads it.
+
+The winner's thunk stays protected for the whole run (`Q t`, lent by the
+caller's frame, `1 ≤ hf t`), outside the protected objects of the call's
+own steps, as in `ThunkForce.ownRun`: no other thread's step changes its
+slots (`EnvStep.write`, `EnvStep.slot` and `UpdateStep` ask `¬ Q`), and
+its count moves only as `RelyCount` allows another thread's increments
+and drops of a multi-threaded count. A waiter's thunk is not protected:
+another thread publishes it (`EnvStep.write` on a shared thunk the
+caller retains).
+
+- `OwnStepM.thunkClaimShared`, `OwnStepM.thunkValueShared`: the claim and
+  the publication as own steps;
+- `ThunkForceShared.winnerRun`: claim, a run of the call (the
+  application, the result's marking), publication, as one run;
+- `ThunkForceShared.winnerRun_marked`: the same, the marking's run given
+  as `MarkMtCall.realize_ret` takes it, with its `MarkMtCall.Ret`;
+- `ThunkForceShared.ownRun`: the same, its middle run the closure's
+  application by its contract (`ApplyAux.nestRun`) and then the
+  result's marking;
+- `ThunkForceShared.waiterRun`: a waiter's run, the other threads' steps
+  alone, ending at the published value;
+- `ThunkForceShared.ownRunAt`: the same at a given application end, its
+  run and the result's marking from there given;
+- `ThunkForceShared.MarkPhase`: the result's marking, none or the call's
+  own `lean_mark_mt` rooted at the result;
+- `ThunkForceShared.Outcome`: the two paths, each with its witness, as one
+  relation.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+variable {A : AddrProfile}
+
+theorem thunk_refs_count_claim {size c : Nat} (hc : c ≠ 0) (y : Nat) :
+    (ObjBody.sealed .thunk size [0, c]).refs.count y = argRefs [c] y := by
+  simp only [ObjBody.refs, argRefs, List.filter_cons, List.filter_nil]
+  by_cases hs : IsScalar y <;> by_cases e : y = c <;> (try subst e) <;> (repeat' split) <;>
+    simp_all [List.count_singleton] <;> (try intro h) <;> (try exact e h.symm) <;> (try exact e h)
+
+theorem thunk_refs_count_value {size r : Nat} (hr : r ≠ 0) (y : Nat) :
+    (ObjBody.sealed .thunk size [r, 0]).refs.count y = argRefs [r] y := by
+  simp only [ObjBody.refs, argRefs, List.filter_cons, List.filter_nil]
+  by_cases hs : IsScalar y <;> by_cases e : y = r <;> (try subst e) <;> (repeat' split) <;>
+    simp_all [List.count_singleton] <;> (try intro h) <;> (try exact e h.symm) <;> (try exact e h)
+
+theorem thunk_refs_count_empty {size : Nat} (y : Nat) :
+    (ObjBody.sealed .thunk size [0, 0]).refs.count y = 0 := by
+  simp [ObjBody.refs]
+
+/-- A shared count stays shared under another thread's moves
+(`RelyCount`): a multi-threaded one above the stuck band stays there,
+any other is unchanged. -/
+theorem RelyCount.shared {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc')
+    (hs : isUnshared rc = false) : isUnshared rc' = false := by
+  unfold RelyCount at h
+  simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not, Int.not_lt,
+    Int.not_le] at hs ⊢
+  split at h
+  · omega
+  · subst h; exact hs
+
+/-- **Protecting one more object the caller's frame holds**, for a
+forcing: an idle call's discipline for `Q` is one for `Q` and `t`, given
+what the invariant does not give of `t` (its skipped and undercounted
+increments at a frozen count) and its count shared. The rest follows:
+`t` is held by the frame, so allocated, off the deletion list, a root of
+what the frame retains, and visible to an idle call, so reserved and
+marked by no marking. A caller protects a shared thunk only for its own
+forcing (`ThunkForceShared.winnerRun`): before its claim another thread
+may claim and publish it, which a waiter's run admits (`t` unprotected). -/
+theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s)
+    {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
+    (hsk : ∀ o, s.g.V.heap t = some o → 0 < s.g.L.count (.skippedInc t) →
+      o.1.rc ≤ Layout.rcStickyDrop)
+    (hun : ∀ o d, s.g.V.heap t = some o → .reset t d ∈ s.g.L → d < 0 →
+      o.1.rc ≤ Layout.rcStickyDrop)
+    (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
+    Discipline (fun a => Q a ∨ a = t) hf s := by
+  obtain ⟨-, hsome, hD, -⟩ := hd.held_clean (t := t) (by omega)
+  have hca : CallAccessible hf s t := .root (.inl (by omega))
+  refine { hd with
+    present := fun a ha => ha.elim (hd.present a) fun e => e ▸ hsome
+    notDeleting := fun a ha => ha.elim (hd.notDeleting a) fun e => e ▸ hD
+    skipped := fun a o ha => ha.elim (hd.skipped a o) fun e => e ▸ hsk o
+    undercount := fun a o d ha => ha.elim (hd.undercount a o d) fun e => e ▸ hun o d
+    retained := fun a o ha => ha.elim (hd.retained a o) fun e _ _ => e ▸ .root hft
+    owned := fun a o ha => ha.elim (hd.owned a o) fun e ho hu => by
+      subst e; rw [hsh o ho] at hu; cases hu
+    reserved := fun x hx => ?_
+    markedHidden := fun x hx => ?_ }
+  · obtain ⟨h1, h2, h3⟩ := hd.reserved x hx
+    refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3⟩
+    subst e; exact h1 (hidle.not_callReserved x) hca.visible
+  · obtain ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
+    refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3, h4⟩
+    subst e; exact h1 (hidle.not_callReserved x) hca
+
+/-- An object with no references is none of the lenders' objects of the
+operations in flight: each has an owning edge (`GState.ChainTo`). -/
+theorem GState.PendingWF.not_node {g : GState} (hw : g.PendingWF) {t : Nat} {o : Obj}
+    (ht : g.V.heap t = some o) (hz : ∀ x, o.2.refs.count x = 0) : ∀ op ∈ g.pend, t ∉ op.nodes := by
+  intro op hop hm
+  have hedge : ∀ x, ¬ g.OwnsEdge t x := fun x ⟨o', ho', hlt⟩ => by
+    rw [ht] at ho'; cases ho'; rw [hz x] at hlt; omega
+  have hchain : ∀ chain a, g.ChainTo chain a → t ∉ chain := by
+    intro chain a ⟨_, _, hch, src, hlast, hsrc⟩ hmem
+    obtain ⟨k, hk, e⟩ := List.getElem_of_mem hmem
+    by_cases hk1 : k + 1 < chain.length
+    · exact hedge _ (e ▸ hch k chain[k] chain[k + 1] (List.getElem?_eq_getElem hk)
+        (List.getElem?_eq_getElem hk1))
+    · have hkl : k = chain.length - 1 := by omega
+      rw [List.getLast?_eq_getElem?, ← hkl, List.getElem?_eq_getElem hk] at hlast
+      cases hlast
+      exact hedge a (e ▸ hsrc)
+  cases op with
+  | acquire a n l =>
+    cases l with
+    | parked q => simp [PendingOp.nodes, Lender.nodes] at hm
+    | slot chain => exact hchain chain a (hw.lender _ hop).2 hm
+    | persistent chain => exact hchain chain a (hw.lender _ hop).2.1 hm
+
+/-- **The exchange of `m_closure` with null on a shared thunk** (the
+winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:556)
+as an own step: a slot write of the thunk, lent by the caller's frame,
+outside the protected objects of the call's own steps, the closure's
+reference the call's. -/
+theorem OwnStepM.thunkClaimShared {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hft : 1 ≤ hf t) (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle)
+    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes) :
+    OwnStepM A (fun a => Q a ∧ a ≠ t) Qm hf (fun _ => 0) (argRefs [c]) σ
+      (σ.thunkClaim t hdr size c rd₁) := by
+  obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
+  have hX : ¬ (t ∈ σ.g.D ∨ ¬ Visible hf σ t) := fun h => h.elim hD fun h => h (.root (.inl (by omega)))
+  have hlaid := AllocView.LaidOff.clearThunkSlot hl hX ht hw hz
+  have hsz : size = 24 := (hl.1.objAt ht hX).2.1.2.2.2.2.2.2.2.2.1
+  exact .thunk (o := (hdr, .sealed .thunk size [0, c])) (b := .sealed .thunk size [0, 0]) ht
+    (.thunkClaim hc) ⟨size, _, rfl⟩ hsh (fun h => h.2 rfl) hD hst (.root (.inl (by omega))) rfl
+    (fun y => (thunk_refs_count_empty y).symm) (fun y => (thunk_refs_count_claim hc y).symm)
+    (fun _ => Nat.zero_le _) (fun _ => Nat.zero_le _) (by funext q; simp [RunState.thunkClaim])
+    (by funext q; simp [RunState.thunkClaim]) (fun _ _ hz => absurd hz (Nat.lt_irrefl 0))
+    rfl rfl rfl rfl rfl rfl
+    (fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega))
+    (fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX)
+    (.inr fun h => by simp at h; exact hc h.symm) rfl rfl hidle rfl hnl
+
+/-- **The store of `m_value` on a shared thunk** (the winner's
+publication, object.cpp:566) as an own step: a slot write of the lent
+thunk, both slots null, its value set to the result `r`, the call's
+reference passing to the thunk. What a heap result `r` reaches by
+owning edges (none for a scalar, `0 < argRefs [r] r`) is shared (`hpub`, `lean_mark_mt`'s result: the call's marking,
+`ThunkForceShared.winnerRun_marked`), whoever holds it: the call and
+its caller may keep aliases of an object already multi-threaded. -/
+theorem OwnStepM.thunkValueShared {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunState) {t : Nat}
+    {hdr : ObjHdr} {size r : Nat} {rd' : ByteReader} (hd : Discipline Q hf u) (hl : u.Laid A hf)
+    (hft : 1 ≤ hf t) (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [0, 0])) (hr0 : r ≠ 0)
+    (hrw : r < addrSpace) (hsh : isUnshared hdr.rc = false) (hm : ∀ q, argRefs [r] q ≤ u.mine q)
+    (hpub : 0 < argRefs [r] r → ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
+      ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false)
+    (hw : WritesOnly u.g.rd rd' (t + 8) 8) (hv : WordAt rd' (t + 8) r) (hidle : u.g.CallIdle) :
+    OwnStepM A (fun a => Q a ∧ a ≠ t) Qm hf (argRefs [r]) (fun _ => 0) u
+      (u.thunkStore t hdr size r rd') := by
+  obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
+  have hX : ¬ (t ∈ u.g.D ∨ ¬ Visible hf u t) := fun h => h.elim hD fun h => h (.root (.inl (by omega)))
+  have hlaid := AllocView.LaidOff.setThunkValue hl hX ht hw hv hrw
+  have hsz : size = 24 := (hl.1.objAt ht hX).2.1.2.2.2.2.2.2.2.2.1
+  refine .thunk (o := (hdr, .sealed .thunk size [0, 0])) (b := .sealed .thunk size [r, 0]) ht
+    (.thunkValue hr0) ⟨size, _, rfl⟩ hsh (fun h => h.2 rfl) hD hst (.root (.inl (by omega))) rfl
+    (fun y => (thunk_refs_count_value hr0 y).symm) (fun y => (thunk_refs_count_empty y).symm)
+    hm (fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)))
+    (by funext q; simp [RunState.thunkStore]) (by funext q; simp [RunState.thunkStore])
+    (fun z x hz hr => ?_) rfl rfl rfl rfl rfl rfl
+    (fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega))
+    (fun _ => hlaid.1.objAt (AllocView.setThunk_heap_self _ _ _ _ _ _) hX)
+    (.inr fun h => by simp at h; exact hr0 h) rfl rfl hidle rfl
+    (hd.pendWF.not_node ht fun y => thunk_refs_count_empty y)
+  have hzr : z = r := by
+    simp only [argRefs] at hz; split at hz
+    · omega
+    · simp only [List.count_singleton] at hz; split at hz <;> simp_all
+  subst hzr
+  obtain ⟨ox, hox, hs⟩ := hpub hz x hr
+  refine ⟨ox, hox, hs, fun hmk => ?_⟩
+  refine (hd.markedHidden x hmk).1 (hidle.not_callReserved x) ?_
+  exact hr.trans_roots fun q e => .root (.inl (by subst e; have := hm q; omega))
+
+/-- **The winner's forcing of a shared thunk as one run of the
+caller's**: from a laid-out state of the discipline with well-formed
+tokens, the shared thunk `t` protected (`Q t`) and lent by the caller's
+frame (`1 ≤ hf t`), unforced with closure `c`: the claim
+(`OwnStepM.thunkClaimShared`), a run of the call among other threads with
+the thunk protected (`hmid`: the application of `c` to `lean_box(0)`,
+`ApplyAux.nestRun`, and the result's marking, `lean_mark_mt`, ending idle
+with the result's reference), and the publication
+(`OwnStepM.thunkValueShared`) are one run whose own steps protect `Q` but
+the thunk and whose other threads' steps protect `Q`. The thunk at the
+run's middle end is derived: still both slots null (no other thread
+writes a slot of a protected object), its count still shared (another
+thread's increments and drops move it only as `RelyCount` allows,
+`RelyCount.shared`). The run ends with the call holding what it held
+(the result's reference the thunk's), in a laid-out state of the
+discipline with well-formed tokens. -/
+theorem ThunkForceShared.winnerRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
+    {c₂ p₂ : Nat → Nat} {u : RunState}
+    (hmid : GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u)
+    {r : Nat} (hum : ∀ q, u.mine q = σ.mine q + resultRefs r q) (hui : u.g.CallIdle)
+    (hsc : IsScalar r → r < addrSpace)
+    (hpub : 0 < argRefs [r] r → ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
+      ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false)
+    {rd' : ByteReader} (hw2 : WritesOnly u.g.rd rd' (t + 8) 8) (hv2 : WordAt rd' (t + 8) r) :
+    ∃ (c p : Nat → Nat) (hdr₂ : ObjHdr), u.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
+      isUnshared hdr₂.rc = false ∧
+      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ
+        (u.thunkStore t hdr₂ size r rd') ∧
+      (u.thunkStore t hdr₂ size r rd').mine = σ.mine ∧
+      (u.thunkStore t hdr₂ size r rd').g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0]) ∧
+      Discipline Q hf (u.thunkStore t hdr₂ size r rd') ∧ (u.thunkStore t hdr₂ size r rd').Laid A hf ∧
+      (u.thunkStore t hdr₂ size r rd').g.TokensOK ∧ (u.thunkStore t hdr₂ size r rd').g.CallIdle := by
+  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
+    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
+    subst this; omega
+  -- the claim
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+  have hl₁ := hs1.laid (hd.mono hQ₀) hl
+  have ht₁ := hs1.tokens hl htk
+  -- the run, the thunk protected
+  obtain ⟨hdu, -, -, -, hR⟩ := hmid.call hd₁
+  have hlu := hmid.laid hd₁ hl₁
+  have htu := hmid.tokens hd₁ hl₁ ht₁
+  have ht₁t : (σ.thunkClaim t hdr size c rd₁).g.V.heap t = some (hdr, .sealed .thunk size [0, 0]) :=
+    AllocView.setThunk_heap_self _ _ _ _ _ _
+  obtain ⟨hdr₂, ht2, -, -⟩ := (hR t hQt).1.some ht₁t
+  have hsh₂ : isUnshared hdr₂.rc = false := ((hR t hQt).2 _ _ ht₁t ht2).2.shared hsh
+  obtain ⟨hr0, hrw⟩ := RunState.result_word hdu hlu (fun q => by rw [hum q]; omega) hsc
+  -- the publication
+  have hs3 := OwnStepM.thunkValueShared (A := A) (Qm := Q) u hdu hlu hft ht2 hr0 hrw hsh₂
+    (fun q => by rw [argRefs_singleton, hum q]; omega) hpub hw2 hv2 hui
+  obtain ⟨-, hd₃, -, -⟩ := hs3.discipline_mut hQ₀ hM hdu
+  refine ⟨_, _, hdr₂, ht2, hsh₂,
+    .own hs1 ((hmid.mono (fun _ _ _ _ h => OwnStepM.mono hQ₀ h) (fun _ _ _ _ h => h)).append
+      (.own hs3 (.done _))), ?_, by simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set],
+    hd₃, hs3.laid (hdu.mono hQ₀) hlu, hs3.tokens hlu htu, hui⟩
+  funext q
+  simp only [RunState.thunkStore, hum q, argRefs_singleton]
+  omega
+
+/-- **The winner's forcing, the result marked by the call's own
+`lean_mark_mt`**: `ThunkForceShared.winnerRun`, its middle run the
+application (`hApp`, ending idle at `u₀`) and then the call's marking as
+`MarkMtCall.realize_ret` takes it (a start, steps that keep the call
+marking, a finish back to idle), which gives the marking's
+`MarkMtCall.Ret` on the heap at the application's end, for the result
+`r` as the marking's root (`hroot`: the call's marking record is the
+result's). -/
+theorem ThunkForceShared.winnerRun_marked {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
+    {c₂ p₂ c₃ p₃ c₄ p₄ c₅ p₅ : Nat → Nat} {u₀ s₀ s₁ u : RunState}
+    (hApp : GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀)
+    (hidle₀ : u₀.g.CallIdle) (hst : OwnStep A Q hf c₃ p₃ u₀ s₀) (hb₀ : ¬ s₀.g.CallIdle)
+    (hrun : GRun (fun c p a b => OwnStep A Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Q hf)
+      c₄ p₄ s₀ s₁)
+    (hfin : OwnStep A Q hf c₅ p₅ s₁ u) (hui : u.g.CallIdle)
+    {r : Nat} (hroot : ∀ rec ∈ s₀.g.marks, rec.byCall = true → rec.root = r) (hum : ∀ q, u.mine q = σ.mine q + resultRefs r q)
+    (hsc : IsScalar r → r < addrSpace)
+    (hpub : 0 < argRefs [r] r → ∀ x, OwnedReach u.g.V.heap u.g.L (fun _ => True) (· = r) x →
+      ∃ ox, u.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false)
+    {rd' : ByteReader} (hw2 : WritesOnly u.g.rd rd' (t + 8) 8) (hv2 : WordAt rd' (t + 8) r) :
+    (∃ M, (∃ rec ∈ s₀.g.marks, rec.byCall = true ∧ rec.root = r ∧ rec.res = M) ∧
+      MarkMtCall.Ret u₀.g.V.heap r M u.g.V.heap u.g.rd) ∧
+    ∃ (c p : Nat → Nat) (hdr₂ : ObjHdr), u.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
+      isUnshared hdr₂.rc = false ∧
+      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ
+        (u.thunkStore t hdr₂ size r rd') ∧
+      (u.thunkStore t hdr₂ size r rd').mine = σ.mine ∧
+      (u.thunkStore t hdr₂ size r rd').g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0]) ∧
+      Discipline Q hf (u.thunkStore t hdr₂ size r rd') ∧ (u.thunkStore t hdr₂ size r rd').Laid A hf ∧
+      (u.thunkStore t hdr₂ size r rd').g.TokensOK ∧ (u.thunkStore t hdr₂ size r rd').g.CallIdle := by
+  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
+    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
+    subst this; omega
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+  have hd₀ := (hApp.call hd₁).1
+  refine ⟨?_, ?_⟩
+  · obtain ⟨w, M, ⟨rec, hrec, hby, hw, hM'⟩, hRet⟩ :=
+      MarkMtCall.realize_ret hd₀ hidle₀ hst hb₀ hrun hfin hui
+    have e : w = r := hw ▸ hroot rec hrec hby
+    subst e
+    exact ⟨M, ⟨rec, hrec, hby, hw, hM'⟩, hRet⟩
+  exact ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hnl
+    (hApp.append (.own hst ((hrun.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)).append
+      (.own hfin (.done _))))) hum hui hsc hpub hw2 hv2
+
+/-- The other threads' steps alone keep the call's references. -/
+theorem GRun.envOnly_mine {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p s s') : s'.mine = s.mine := by
+  induction h with
+  | done => rfl
+  | own hs => exact hs.elim
+  | env hs _ ih => rw [ih, hs.mine_eq]
+
+/-- **The result's marking** (derived; `if (!is_unshared(t))
+mark_mt(r)`, object.cpp:566, the thunk shared): from `u₀`, the
+application's end, to `v`, either nothing of the call's
+(`lean_mark_mt` returns at once on a scalar or a shared result,
+`is_unshared`), the other threads' steps alone meanwhile, or the call's
+own marking as `MarkMtCall.realize_ret` takes it: a start from idle
+rooted at `r`, the call's own steps that keep it marking among other
+threads', and a finish back to idle. -/
+def ThunkForceShared.MarkPhase (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (r : Nat)
+    (u₀ v : RunState) : Prop :=
+  ((∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p u₀ v) ∧
+      (IsScalar r ∨ ∃ o, u₀.g.V.heap r = some o ∧ isUnshared o.1.rc = false)) ∨
+    ∃ (c₃ p₃ c₄ p₄ c₅ p₅ : Nat → Nat) (s₀ s₁ : RunState),
+      OwnStep A Q hf c₃ p₃ u₀ s₀ ∧ ¬ s₀.g.CallIdle ∧
+      GRun (fun c p a b => OwnStep A Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Q hf)
+        c₄ p₄ s₀ s₁ ∧
+      OwnStep A Q hf c₅ p₅ s₁ v ∧ v.g.CallIdle ∧
+      ∀ rec ∈ s₀.g.marks, rec.byCall = true → rec.root = r
+
+/-- The other threads' steps alone keep the call idle. -/
+theorem GRun.envOnly_idle {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p s s') (hi : s.g.CallIdle) :
+    s'.g.CallIdle := by
+  induction h with
+  | done => exact hi
+  | own hs => exact hs.elim
+  | env hs _ ih =>
+    refine ih (GState.callIdle_of_filter ?_)
+    rw [hs.callMarks]
+    exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr]
+
+/-- A marking phase is a run of the call among other threads, ending
+idle from idle; one that marks has the marking's `MarkMtCall.Ret` for
+the result as root. -/
+theorem ThunkForceShared.MarkPhase.run {Q : Nat → Prop} {hf : Nat → Nat} {r : Nat}
+    {u₀ v : RunState} (h : ThunkForceShared.MarkPhase A Q hf r u₀ v) (hd : Discipline Q hf u₀)
+    (hidle : u₀.g.CallIdle) :
+    (∃ c p, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p u₀ v) ∧ v.g.CallIdle ∧
+      (v.mine = u₀.mine ∨ ∃ M, MarkMtCall.Ret u₀.g.V.heap r M v.g.V.heap v.g.rd) := by
+  rcases h with ⟨⟨c, p, he⟩, -⟩ | ⟨c₃, p₃, c₄, p₄, c₅, p₅, s₀, s₁, hst, hb₀, hrun, hfin, hui, hroot⟩
+  · exact ⟨⟨c, p, he.mono (fun _ _ _ _ h => h.elim) (fun _ _ _ _ h => h)⟩, he.envOnly_idle hidle,
+      .inl he.envOnly_mine⟩
+  refine ⟨⟨_, _, .own hst ((hrun.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)).append
+    (.own hfin (.done _)))⟩, hui, .inr ?_⟩
+  obtain ⟨w, M, ⟨rec, hrec, hby, hw, -⟩, hRet⟩ :=
+    MarkMtCall.realize_ret hd hidle hst hb₀ hrun hfin hui
+  have e : w = r := hw ▸ hroot rec hrec hby
+  subst e
+  exact ⟨M, hRet⟩
+
+/-- **The outcome of forcing a shared thunk** (derived; the two paths of
+`lean_thunk_get_core`, object.cpp:548-583): from `σ`, a run ending at
+`u` with the thunk `t` forced to `r` (never null: a null `m_value` is
+what a waiter spins on) and the call holding what it held, either
+
+- the winner's: `t` shared and unforced with closure `c` at `σ`, the
+  exchange (`rd₁`), the application of `c` to `lean_box(0)` returning
+  `r` by its contract (`Apply1`) at a state `u₀` with its view and
+  bytes, a run of the call among other threads, the thunk protected,
+  from the claim to `u₀`, the result's marking (`MarkPhase`) to `v`, and
+  the store of `r` at `v`, `t` still both slots null there; and the
+  whole a run whose own steps protect `Q` but `t`
+  (`ThunkForceShared.ownRun`);
+- or a waiter's: `t` shared at `σ` with its closure taken, and the
+  other threads' steps alone (`ThunkForceShared.waiterRun`). -/
+def ThunkForceShared.Outcome (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (t r : Nat) (σ u : RunState) : Prop :=
+  r ≠ 0 ∧ u.mine = σ.mine ∧ (∃ hdr size, u.g.V.heap t = some (hdr, .sealed .thunk size [r, 0])) ∧
+    ((∃ (hdr : ObjHdr) (size c : Nat) (rd₁ : ByteReader) (V₂ : AllocView) (rd₂ : ByteReader)
+        (u₀ v : RunState) (hdr₂ : ObjHdr),
+      σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ isUnshared hdr.rc = false ∧
+      WritesOnly σ.g.rd rd₁ (t + 16) 8 ∧ WordAt rd₁ (t + 16) 0 ∧
+      Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) ∧
+      (∃ c₂ p₂, GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀) ∧
+      u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ ∧ ThunkForceShared.MarkPhase A Q hf r u₀ v ∧
+      v.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
+      u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
+      ∃ c p, GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ u) ∨
+    ((∃ hdr size w, σ.g.V.heap t = some (hdr, .sealed .thunk size [w, 0]) ∧
+        isUnshared hdr.rc = false) ∧
+      ∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p σ u))
+
+/-- **The winner's forcing of a shared thunk, at a given application
+end**: `ThunkForceShared.ownRun` with the run from the claim to the
+application's end `u₀` given (`hrun`, at the contract's view and bytes,
+holding the result), and the result's marking from `u₀` given
+(`hph`). A client that builds the application's run itself, and so
+knows `u₀`, marks the result there. -/
+theorem ThunkForceShared.ownRunAt {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
+    {c₂ p₂ : Nat → Nat} {u₀ : RunState}
+    (hrun : GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ (σ.thunkClaim t hdr size c rd₁) u₀)
+    (huV : u₀.g.V = V₂) (hurd : u₀.g.rd = rd₂) (hmu : ∀ q, u₀.mine q = σ.mine q + resultRefs r q)
+    (hui : u₀.g.CallIdle) (hsc : IsScalar r → r < addrSpace) {v : RunState}
+    (hph : ThunkForceShared.MarkPhase A Q hf r u₀ v) (hmm : v.mine = u₀.mine)
+    (hpub : 0 < argRefs [r] r → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = r) x →
+      ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.Outcome A Q hf S E t r σ u := by
+  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
+    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
+    subst this; omega
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+  have hl₁ := hs1.laid (hd.mono hQ₀) hl
+  obtain ⟨hd₀, -⟩ := hrun.call hd₁
+  obtain ⟨⟨c₃, p₃, hmk⟩, hui', -⟩ := hph.run hd₀ hui
+  have hmid := hrun.append hmk
+  obtain ⟨cw, pw, hdr₂, ht2, -, hR, hm, ht', hdu, hlu, htu, hiu⟩ :=
+    ThunkForceShared.winnerRun σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hnl hmid
+      (fun q => by rw [hmm, hmu q]) hui' hsc hpub
+      (by simpa using writeBytes_writesOnly v.g.rd (t + 8) (leBytes 8 r))
+      (writeBytes_bytesAt v.g.rd (t + 8) (leBytes 8 r))
+  have hr0 : r ≠ 0 :=
+    (RunState.result_word hd₀ (hrun.laid hd₁ hl₁) (fun q => by rw [hmu q]; omega) hsc).1
+  exact ⟨cw, pw, _, hR, hm, ⟨hdr₂, ht'⟩, hdu, hlu, htu, hiu, hr0, hm, ⟨hdr₂, size, ht'⟩,
+    .inl ⟨hdr, size, c, rd₁, V₂, rd₂, u₀, v, hdr₂, ht, hc, hsh, hw1, hz1, happ, ⟨c₂, p₂, hrun⟩,
+      huV, hurd, hph, ht2, rfl, cw, pw, hR⟩⟩
+
+/-- **The winner's forcing of a shared thunk, from the closure's
+application**: `ThunkForceShared.winnerRun` with its middle run derived
+from the application's contract. The claim exchanges the closure out
+(`rd₁`); the application `lean_apply_1(c, lean_box(0))` returns `r` at
+`V₂`, `rd₂` (`happ`, in its domain `hAD`, the thunk protected:
+`ApplyAux.nestRun`, as `ThunkForce.ownRun` runs it); then the result's
+marking (`MarkPhase`), given (`hmark`) for every laid-out state of the
+discipline at the application's end holding the result, keeping what
+the call holds, the result's graph shared at its end. The store writes
+the result's word (`writeBytes`). The run ends with the call holding
+what it held, the thunk forced to `r`, in a laid-out state of the
+discipline with well-formed tokens, and is a forcing's winner outcome
+(`Outcome`). -/
+theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (σ : RunState) {t : Nat}
+    {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
+    (hsh : isUnshared hdr.rc = false)
+    (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
+    (hnl : ∀ op ∈ σ.g.pend, t ∉ op.nodes)
+    {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
+    (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
+    (hAD : ApplyDom A Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
+    (hsc : IsScalar r → r < addrSpace)
+    (hmark : ∀ u₀ : RunState, Discipline Q hf u₀ → u₀.Laid A hf → u₀.g.TokensOK →
+      u₀.g.CallIdle → u₀.g.V = V₂ → u₀.g.rd = rd₂ →
+      (∀ q, u₀.mine q = σ.mine q + resultRefs r q) →
+      ∃ v : RunState, ThunkForceShared.MarkPhase A Q hf r u₀ v ∧ v.mine = u₀.mine ∧
+        (0 < argRefs [r] r → ∀ x, OwnedReach v.g.V.heap v.g.L (fun _ => True) (· = r) x →
+          ∃ ox, v.g.V.heap x = some ox ∧ isUnshared ox.1.rc = false)) :
+    ∃ (c p : Nat → Nat) (u : RunState),
+      GRun (OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf) (OtherStep A Q hf) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
+      Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
+      ThunkForceShared.Outcome A Q hf S E t r σ u := by
+  have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
+  have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
+    have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
+    subst this; omega
+  -- the claim
+  have hs1 := OwnStepM.thunkClaimShared (A := A) (Qm := Q) σ hd hl hft ht hc hsh hw1 hz1 hidle hnl
+  obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
+  have hl₁ := hs1.laid (hd.mono hQ₀) hl
+  have ht₁ := hs1.tokens hl htk
+  -- the application, the thunk protected
+  have hargs : ∀ q, argRefs (c :: [box 0]) q ≤ (σ.thunkClaim t hdr size c rd₁).mine q := fun q => by
+    rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
+    simp [RunState.thunkClaim, resultRefs, box_isScalar]
+  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui⟩ :=
+    ApplyAux.nestRun (A := A) 2 (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
+  obtain ⟨hd₀, -⟩ := hrun.call hd₁
+  have hmu : ∀ q, u₀.mine q = σ.mine q + resultRefs r q := fun q => by
+    have := hum q
+    have e : argRefs (c :: [box 0]) q = argRefs [c] q := by
+      rw [show c :: [box 0] = [c] ++ [box 0] from rfl, argRefs_append, argRefs_singleton (box 0)]
+      simp [resultRefs, box_isScalar]
+    rw [e] at this
+    simp only [RunState.thunkClaim] at this
+    omega
+  -- the marking, then the store
+  obtain ⟨v, hph, hmm, hpub⟩ :=
+    hmark u₀ hd₀ (hrun.laid hd₁ hl₁) (hrun.tokens hd₁ hl₁ ht₁) hui huV hurd hmu
+  exact ThunkForceShared.ownRunAt σ hd hl htk hidle hQt hft ht hc hsh hw1 hz1 hnl happ hrun huV hurd
+    hmu hui hsc hph hmm hpub
+
+/-- **A thunk unshared at its claim is unshared at its store, while
+protected**: the runtime decides `mark_mt` on the result after the
+application (`!is_unshared(t)` re-read, object.cpp:566), so a thunk
+shared during the application takes a mixed path. With the thunk
+protected through the application, as `ThunkForce.ownRun` and
+`ThunkForceShared.winnerRun` run it, no step shares it: another
+thread's leaves a protected unshared object as it is
+(`Discipline.owned`; its marking marks nothing protected, `EnvStep.mark`,
+`MarkSplit`), and the call's own marking reserves nothing protected
+(`Discipline.reserved`). The runtime can share it there, and that
+run is not yet covered (queued, with the caller's frame references
+parked by its call's marking): the closure's code may reach the thunk
+through a ref the program stored it in after building it and spawn a
+task whose closure captures it, and the spawning thread, the call
+itself, marks the task's closure before enqueueing it (`lean_mark_mt`,
+object.cpp:1236-1262), the thunk among what it marks; the forcing then
+completes as the shared path's winner. Here the call's own marking
+cannot mark it: it parks only the call's references (`OwnStepM.walk`'s
+`calls`), so the frame's reference to the thunk (`1 ≤ hf t`) stays
+unparked and the thunk reached by it (`MarkSplit.start` asks
+`¬ UnparkedReach`); and the thunk protected, the marking reserves
+nothing protected (`Discipline.reserved`), so the run also needs the
+thunk outside the discipline's protected objects while the code runs.
+Another thread's marking does not reach it either: protected, it is
+not `OtherAccessible` (`Discipline.owned`); unprotected, the frame
+makes it visible (`OtherStep.newReserved`) and another thread's step
+leaves a held unshared object as it is (`OtherStep.notHeld`). -/
+theorem ThunkForceShared.unshared_claim_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {σ u : RunState}
+    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ u) (hd : Discipline Q hf σ) {t : Nat}
+    (hQt : Q t) (hu : ∀ o, σ.g.V.heap t = some o → isUnshared o.1.rc = true) :
+    ∀ o', u.g.V.heap t = some o' → isUnshared o'.1.rc = true :=
+  h.unshared_kept hd hQt hu
+
+/-- **A waiter's run** (`lean_thunk_get_core`'s loser, object.cpp:572-581):
+its exchange read a null closure, which changes nothing (a stutter, no
+step), and it spins until `m_value` is non-null: the other threads'
+steps alone, among which one publishes the value (`EnvStep.write` on a
+shared thunk the caller retains, the thunk unprotected). At the end it
+reads the published value (`ThunkGet`), borrowed, holding what it held,
+with the discipline kept (`GRun.call`, the run read as one of the
+call's with no step of its own; `GRun.laid` keeps the bytes' layout the
+same way).
+Which thread published, and whether it was the claimant, the model does
+not ask: `EnvStep.write` lets any other thread write a shared thunk's
+slot outside `Q`, an over-approximation of the runtime's (where only
+the thread that exchanged the closure out stores the value). -/
+theorem ThunkForceShared.waiterRun {Q : Nat → Prop} {hf c p : Nat → Nat} {σ σ' : RunState}
+    (hd : Discipline Q hf σ)
+    (h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p σ σ') {t : Nat} {hdr : ObjHdr}
+    {size r : Nat} (ht : σ'.g.V.heap t = some (hdr, .sealed .thunk size [r, 0])) (hr : r ≠ 0) :
+    σ'.mine = σ.mine ∧ Discipline Q hf σ' ∧
+      ThunkGet t σ'.g.V σ'.g.rd (.ok (r, σ'.g.V, σ'.g.rd)) := by
+  have h' := h.mono (own' := OwnStep A Q hf) (fun _ _ _ _ h => h.elim) (fun _ _ _ _ h => h)
+  exact ⟨h.envOnly_mine, (h'.call hd).1, hdr, size, 0, ht, hr, rfl, rfl⟩
+
+/-- **No other thread publishes a protected thunk**: from a state of the
+discipline, the other threads' steps keep a protected unforced thunk's
+body (`Rely`). So a waiter on a thunk the call protects (one it forces
+itself, re-entrantly, `ThunkForceShared.winnerRun`'s middle run) waits
+forever: its run has no end at a published value. -/
+theorem ThunkForceShared.protected_unforced {Q : Nat → Prop} {hf c p : Nat → Nat} {σ σ' : RunState}
+    (h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p σ σ') (hd : Discipline Q hf σ)
+    {t : Nat} (hQt : Q t) {hdr : ObjHdr} {size : Nat}
+    (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, 0])) :
+    ∃ hdr', σ'.g.V.heap t = some (hdr', .sealed .thunk size [0, 0]) := by
+  obtain ⟨-, -, -, -, hR⟩ := (h.mono (own' := OwnStep A Q hf) (fun _ _ _ _ h => h.elim)
+    (fun _ _ _ _ h => h)).call hd
+  obtain ⟨hdr', h', -, -⟩ := (hR t hQt).1.some ht
+  exact ⟨hdr', h'⟩
+
+/-- A waiter's run, from a shared thunk whose closure another thread
+has taken, is a forcing's outcome. -/
+theorem ThunkForceShared.Outcome.waiter {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} {t r : Nat} {σ u : RunState} {c p : Nat → Nat}
+    {hdr₀ : ObjHdr} {size₀ w : Nat} (h₀ : σ.g.V.heap t = some (hdr₀, .sealed .thunk size₀ [w, 0]))
+    (hsh : isUnshared hdr₀.rc = false) (h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p σ u)
+    {hdr : ObjHdr} {size : Nat} (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [r, 0]))
+    (hr : r ≠ 0) : ThunkForceShared.Outcome A Q hf S E t r σ u :=
+  ⟨hr, h.envOnly_mine, ⟨hdr, size, ht⟩, .inr ⟨⟨hdr₀, size₀, w, h₀, hsh⟩, c, p, h⟩⟩
+
+end LeanObjectModel

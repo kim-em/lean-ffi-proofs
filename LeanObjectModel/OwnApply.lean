@@ -74,8 +74,8 @@ theorem update_keeps {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState} {y x
 touches (`Obj.UpdateGuard` fails at any header: a closure's, say),
 survives a step of the call, its body unchanged: it stays held
 (`Discipline.held_ge` after the step), so live, and a primitive changes
-only counts of what survives it (`RCMove`); an in-place update changes
-another object. -/
+only counts of what survives it (`RCMove`); an in-place update and a
+shared thunk's write change another object. -/
 theorem OwnStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Q hf c p s s') (hd : Discipline Q hf s) {x : Nat} (hx : 1 ≤ hf x) {o : Obj}
     (ho : s.g.V.heap x = some o) (hg : ∀ hdr, ¬ Obj.UpdateGuard (hdr, o.2)) :
@@ -85,9 +85,16 @@ theorem OwnStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
   · exact ⟨o', ho', hw.step.body_eq ho ho'⟩
-  rcases hF.move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩
+  rcases hF.move with ⟨_, hmv⟩ | ⟨y, oy, oy', hu, -⟩ | ⟨y, oy, b, hw⟩
   · exact ⟨o', ho', by rw [(hmv.2.2 x o o' ho ho').1]⟩
   · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
+  · by_cases e : x = y
+    · subst e
+      have e2 : o = oy := Option.some.inj (ho.symm.trans hw.obj)
+      obtain ⟨size, w, hth⟩ := hw.isThunk
+      exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
+        simp [Obj.UpdateGuard, e2, hth, isUnshared]) (hg _)
+    · exact ⟨o', ho', by rw [hw.heap_ne e, ho] at ho'; cases ho'; rfl⟩
 
 /-- An object the caller's frame holds, of a body no in-place update
 touches, survives another thread's step, its body unchanged
@@ -100,7 +107,10 @@ theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
   rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩
-  · exact ⟨o', ho', hb x o o' (.root hx) ho ho'⟩
+  · rcases hb x o o' (.root hx) ho ho' with e | ⟨-, size, w, hth⟩
+    · exact ⟨o', ho', e⟩
+    · exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
+        simp [Obj.UpdateGuard, hth, isUnshared]) (hg _)
   · exact ⟨o', ho', update_keeps hu ho ho' hg⟩
 
 /-- **An object the caller's frame holds is kept through a call's run**:

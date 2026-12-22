@@ -692,9 +692,10 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
   · exact ⟨o, by rw [hw.heap_eq fun hr => (hd.reserved a hr).2.1 hq]; exact ho, hfz⟩
-  rcases hF.cases ho ho' with ⟨-, hmv, -⟩ | ⟨hnq, -⟩
+  rcases hF.cases ho ho' with ⟨-, hmv, -⟩ | ⟨hnq, -⟩ | ⟨-, hw⟩
   · exact ⟨o', ho', hmv.frozen hfz⟩
   · exact absurd hq hnq
+  · exact absurd hq hw.notQ
 
 /-- **Along a run of the call among other threads, from a state of the
 ownership discipline, a frozen protected object stays frozen**, outside
