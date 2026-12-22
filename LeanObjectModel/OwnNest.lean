@@ -543,6 +543,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
       s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
       (rf = false → ∃ K, s₁.g.L = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
+      s₁.g.marks = s.g.marks ∧
       s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
       Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
       GRun (OwnStep A Q hf) (OtherStep A Q hf)
@@ -596,7 +597,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
       omega)
     simp only [h0, Nat.add_zero] at this ⊢; exact this
   refine ⟨s₁, rfl, rfl, funext fun q => by simp only [s₁, hR, hc₀'],
-    funext fun q => by simp only [s₁, hR, hc₀'], hL', rfl, hmt, hd₁, hl₁, ht₁,
+    funext fun q => by simp only [s₁, hR, hc₀'], hL', rfl, rfl, hmt, hd₁, hl₁, ht₁,
     hr'.cast hc₀' hR, hd₁.callee ha hcom₁,
     (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
     fun {c p t V₃ rd₃} hcal hret hdom => ?_⟩
