@@ -470,6 +470,27 @@ theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
   · obtain ⟨rfl, rfl⟩ := edgeInc_src st₀ h
     exact ⟨off₁ (by decide), List.not_mem_nil, GState.not_reserved_nil rfl _, fun _ => rfl⟩
 
+/-- **The ledger premise again after the other thread's step**
+(`Discipline.callReads_lift`): the discipline the step keeps
+(`OtherStep.discipline`), at the state it reaches re-anchored as a lift
+of the call's state there (`RunState.lift_entry`), gives the premise at
+that state, the attributed increment's target kept by the box's balance,
+with nothing asked of the step. -/
+example : CallReads (· = 0x40) (fun q => s₁.g.held q - s₁.mine q) s₁.g.L s₁.g.D
+    (CallState.entry [] s₁.g.V s₁.g.rd) := by
+  have e : s₁.lift [] (CallState.entry [] s₁.g.V s₁.g.rd) = s₁ :=
+    RunState.lift_entry (funext fun q => by simp [s₁, argRefs]) (fun _ => Nat.zero_le _)
+      (fun _ h => h)
+  have hd₁ : Discipline Q hf (s₁.lift [] (CallState.entry [] s₁.g.V s₁.g.rd)) := by
+    rw [e]; exact (step₁.discipline discipline₀).2.1
+  exact Discipline.callReads_lift (G := (· = 0x40)) hd₁ (fun g hg => .inl (by subst hg; decide))
+    (fun _ _ _ _ _ => ⟨by simp [s₁, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₁, g₀, L₀] at h⟩)
+    (fun _ _ h _ _ _ => by simp [s₁, g₀, L₀] at h)
+    (fun r c o h _ _ _ => by
+      simp only [s₁, g₀, L₀, List.mem_singleton, InFlight.edgeInc.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      exact .root (by simp [s₁, g₀]) (by decide))
+
 /-- The ref's store, `lean_box(0)` replaced by `lean_box(1)`: a scalar
 exchanged, no reference moving. -/
 theorem act₂ : UpdateAct (S 1) (S 3) (fun _ => 0) (fun _ => 0) := by
