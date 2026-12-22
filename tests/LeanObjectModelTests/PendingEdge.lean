@@ -460,12 +460,12 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
 /-- **The call's in-place update as its own step**, on a borrowed
 single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own
 steps' `Q₀`, the call's thread's alone. -/
-theorem own₂ : OwnStep A Q₀ hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
+theorem own₂ : OwnStepM A Q₀ Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inr ⟨16, [1], .inl rfl, by decide⟩)
     ⟨fun h => accessible_not st₁ h rfl, not_delAccess st₁⟩ (fun _ => Nat.zero_le _) rfl rfl rfl
     (GState.callIdle_nil rfl)
 
-theorem run : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
+theorem run : GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀ s₂ :=
   .env step₁ (.own own₂ (.done _))
 
@@ -495,7 +495,7 @@ theorem not_rely : ¬ Rely Q hf V₀.heap V₂.heap := fun h =>
 
 /-- The run is accounted (`GRun.accounting`), its own step from a state
 of the global invariant. -/
-example : ∃ tr d, ARun (OwnStep A Q₀ hf) (OtherStep A Q hf) tr
+example : ∃ tr d, ARun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr
     (fun q => (fun _ => 0) q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q) d s₀ s₂ :=
   GRun.accounting (.env step₁ (.own ⟨own₂, (step₁.discipline discipline₀).2.2⟩ (.done _)))
 

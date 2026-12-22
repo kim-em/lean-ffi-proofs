@@ -80,9 +80,9 @@ after; any object other threads reach or are deleting). `TRun.balanced_protected
 
 How far the unreached case goes: an object the call's own step
 allocates is beyond the other threads' reach after it
-(`OwnStep.fresh_unreached`), and stays so, and allocated, across every
+(`OwnStepM.fresh_unreached`), and stays so, and allocated, across every
 other thread's step (`OtherStep.unreached`) and, unreached, across the
-call's own steps (`OwnStep.unreached`): its own primitives store no
+call's own steps (`OwnStepM.unreached`): its own primitives store no
 reference into an existing object, and other threads store only what
 they reach. So the premise is needed for such an object only before the
 call allocates it and after the call frees it, when other threads may
@@ -347,8 +347,8 @@ between the call and the heap only, makes nothing persistent, keeps the
 bodies of what survives and the `stale` entries of what stays
 allocated, and nothing has an owning edge to an address that had no
 object (`GlobalCount`'s `Unreferenced`). -/
-theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
+theorem OwnStepM.accessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
     (s.g.V.heap z).isSome ∧ Accessible hf s z := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
@@ -385,7 +385,7 @@ theorem OwnStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
 
 /-- What the other threads neither reach nor are deleting from stays so
 across the call's own step. -/
-theorem OwnStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStepM.unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OwnStepM A Q Qm hf c p s s')
     (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) :
     ¬ Accessible hf s' b ∧ ¬ DelAccess s' b :=
   ⟨fun ha => hna (h.accessible_back hinv ha).2, fun ha => hnd (h.delAccess_back hinv ha).2⟩
@@ -393,9 +393,9 @@ theorem OwnStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q
 /-- **A fresh result is beyond the other threads' reach**: an object the
 call's own step allocates (absent before it) is neither `Accessible`
 nor `DelAccess` after it. With `OtherStep.unreached` and
-`OwnStep.unreached` it stays so, and allocated across the other
+`OwnStepM.unreached` it stays so, and allocated across the other
 threads' steps, until the call frees it. -/
-theorem OwnStep.fresh_unreached {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStepM.fresh_unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OwnStepM A Q Qm hf c p s s')
     (hinv : s.g.Inv) {b : Nat} (hb : s.g.V.heap b = none) :
     ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
   refine ⟨fun ha => ?_, fun ha => ?_⟩

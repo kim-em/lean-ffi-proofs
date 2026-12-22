@@ -96,7 +96,7 @@ deletion list). Each modelled step keeps it, given the steps' rules
   other threads reach and the call does not see (`EnvStep.slot`,
   `OtherStep.staleRule`), an object leaves the deletion list only when freed
   (`DelStep.D_back`), and no step makes an old object visible that was
-  not (`OwnStep.visible_back`,
+  not (`OwnStepM.visible_back`,
   `OtherStep.visible_back`): no primitive shares an object
   (`Prim.noNewShared`), a copy's fresh result holds only its source's
   references (`Prim.fresh_refs`), the call's new references are to what
@@ -3100,7 +3100,7 @@ multi-threaded object of `Q` through owning edges, so what the caller
 retains of `Q` stays retained (`Retained.update`; a swap storing
 another reference to the same object loses no edge and is not
 constrained). That rule is frame-independent, so it holds of a frame's
-every enclosing frame (`OwnStep.resume`); it is stronger than what
+every enclosing frame (`OwnStepM.resume`); it is stronger than what
 retention needs: an update taking out the object's last edge on a path
 to a multi-threaded object of `Q` is outside it even when another
 path, or a reference of the caller, retains that object. Who may update `y` is the actor's rule
@@ -6478,7 +6478,7 @@ theorem OtherAccessible.accessible {hf : Nat → Nat} {s : RunState} {x : Nat}
   h.trans_roots fun r hr => .root (hr.imp_left fun h => by omega)
 
 theorem OtherAccessible.unparked {hf : Nat → Nat} {s : RunState} {x : Nat}
-    (hc : ∀ q, s.g.callParked q ≤ s.mine q) (h : OtherAccessible hf s x) : s.g.UnparkedReach x :=
+    (hc : ∀ q, s.g.callParked q ≤ s.mine q + hf q) (h : OtherAccessible hf s x) : s.g.UnparkedReach x :=
   h.trans_roots fun r hr => .root (hr.imp_left fun h => by
     rw [GState.allParked_eq]; have := hc r; omega)
 
@@ -6529,7 +6529,7 @@ edges may reach the call through a step of another thread). A stuck
 single-threaded count (`LEAN_RC_STUCK_ST` or below) is unshared: such an
 object is one thread's, as a single-threaded one is. Everything the call
 reaches is visible (`CallAccessible.visible`); no step makes an old
-object visible that was not (`OwnStep.visible_back`,
+object visible that was not (`OwnStepM.visible_back`,
 `OtherStep.visible_back`). -/
 abbrev Visible (hf : Nat → Nat) (s : RunState) : Nat → Prop :=
   OwnedReach s.g.V.heap s.g.L (fun _ => True) fun r =>
@@ -6857,7 +6857,7 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   operation changes them only on a source the other threads reach and
   the call does not see (`OtherStep.staleRule`), an object leaves
   the deletion list only when freed (`DelStep.D_back`), and no step
-  makes an old object visible that was not (`OwnStep.visible_back`, `OtherStep.visible_back`): no
+  makes an old object visible that was not (`OwnStepM.visible_back`, `OtherStep.visible_back`): no
   primitive shares an object (`Prim.noNewShared`), and a copy's fresh
   result holds only its source's references; a marking shares only
   objects with no `stale` slot (`EnvStep.mark`), whose children it
@@ -6978,15 +6978,17 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   edges from such a root is `Visible`. That the discipline excludes this is not
   proved, nor needed: what the proofs need is that the call's own steps leave marked
   objects unchanged: an own step changes
-  only what is `CallAccessible` (`OwnStep.facts_or`' `access`), and an own step's
-  `CallAccessible` after it was so before it or fresh (`OwnStep.callAccessible_back`). -/
+  only what is `CallAccessible` (`OwnStepM.facts_or`' `access`), and an own step's
+  `CallAccessible` after it was so before it or fresh (`OwnStepM.callAccessible_back`). -/
   markedHidden : ∀ x, s.g.Marked x →
     (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D ∧ ¬ OtherAccessible hf s x
-  /-- The call's own marking parks only the call's references, its record in progress
+  /-- The call's own marking parks only the call's references and its caller's (`hf`:
+  a suspended frame of the same thread, whose references the runtime's `lean_mark_mt`
+  counts as the thread's), its record in progress
   (no caught failure of the call's), and what it reserves is reached from the
   references it parks by owning edges through what it reserves: the call sees it, and
   its finish publishes nothing the call did not see. -/
-  callParked : ∀ q, s.g.callParked q ≤ s.mine q
+  callParked : ∀ q, s.g.callParked q ≤ s.mine q + hf q
   callMark : ∀ r ∈ s.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
     OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x
   /-- The call has at most one record in progress: a thread runs one
@@ -7086,19 +7088,22 @@ call takes it:
   is the call's after it (before it, at a state of the discipline,
   `Discipline.callOne`), in progress (no failure: the callers modelled let
   `std::bad_alloc` propagate, an abort), parking only the call's
-  references, which stay the call's (`mine` kept, so a walk consumes and
-  produces nothing). Not its caller's (`hf`): a suspended frame of the
-  same thread holds those, and the runtime's `lean_mark_mt` counts them
-  as the thread's, but here they stay unparked, so an object they reach
-  is `GState.UnparkedReach` and the call's marking cannot reserve it at
-  a start (a record paused at an arbitrary state is not checked for it; a
-  leaf at count 2 whose caller keeps one reference and passes the
-  other cannot be marked by the callee; parking the caller's references
-  is a follow-up). As with another thread's walk, a borrowed root,
-  reached only through another reference, is outside the rule.
+  references and its caller's (`hf`: a suspended frame of the same
+  thread holds those, and the runtime's `lean_mark_mt` counts them as
+  the thread's, so a leaf at count 2 whose caller keeps one reference
+  and passes the other is marked by the callee), which stay theirs
+  (`mine` kept, so a walk consumes and produces nothing). Its split step
+  checks the protected set `Qm` (`MarkSplit A Qm`: what a start reserves
+  is none of `Qm`), the discipline's (`GRun.callMut`'s `Q`), which may
+  protect more than the call's other own steps' `Q`: an object the
+  caller lets the call update in place is outside `Q` but its frame's
+  references to it, now parkable, do not keep the call's marking from
+  reserving it, so the walk asks it of `Qm` itself. As with another
+  thread's walk, a borrowed root, reached only through another
+  reference, is outside the rule.
 The first three are taken only by an idle call (`GState.CallIdle`): a
 thread inside `lean_mark_mt` does nothing else until it returns. -/
-inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
+inductive OwnStepM (A : AddrProfile) (Q Qm : Nat → Prop) (hf c p : Nat → Nat) :
     RunState → RunState → Prop
   | prim {s s' : RunState} (step : EnvPrim A c p s.g s'.g)
       (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
@@ -7106,7 +7111,7 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
       (access : ∀ x, (s'.g.V.heap x ≠ s.g.V.heap x ∨ 0 < p x) →
         s.g.V.heap x = none ∨ CallAccessible hf s x)
       (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) (idle : s.g.CallIdle) :
-      OwnStep A Q hf c p s s'
+      OwnStepM A Q Qm hf c p s s'
   | alloc {s s' : RunState} (step : AllocStep A c p s.g s'.g)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (others : ∀ b, b ∈ s.g.raw ++ s.g.resv → ¬ s.mineTok b →
@@ -7120,23 +7125,30 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
         ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
       (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
       (marks : s'.g.marks = s.g.marks) (idle : s.g.CallIdle) (pend : s'.g.pend = s.g.pend) :
-      OwnStep A Q hf c p s s'
+      OwnStepM A Q Qm hf c p s s'
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
       (own : c y < s.mine y ∨
         ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
       (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok) (idle : s.g.CallIdle) :
-      OwnStep A Q hf c p s s'
-  | walk {s s' : RunState} (step : MarkSplit A Q s.g s'.g)
+      OwnStepM A Q Qm hf c p s s'
+  | walk {s s' : RunState} (step : MarkSplit A Qm s.g s'.g)
       (others : s'.g.marks.filter (fun r => !r.byCall) = s.g.marks.filter (fun r => !r.byCall))
       (calls : ∀ r ∈ s.g.marks ++ s'.g.marks, r.byCall = true →
-        r.failed = false ∧ ∀ q, r.parked q ≤ s.mine q)
+        r.failed = false ∧ ∀ q, r.parked q ≤ s.mine q + hf q)
       (one : (s'.g.marks.filter (·.byCall)).length ≤ 1)
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
       (c0 : c = fun _ => 0) (p0 : p = fun _ => 0) (pend : s'.g.pend = s.g.pend) :
-      OwnStep A Q hf c p s s'
+      OwnStepM A Q Qm hf c p s s'
 
+
+/-- The call's own steps with one protected set for both its own steps and
+its marking's reservations (`OwnStepM A Q Q`): the steps of a call whose
+caller lets it update nothing in place (`GRun.call`; `GRun.callMut`'s
+runs are of `OwnStepM A Q₀ Q`). -/
+abbrev OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) : RunState → RunState → Prop :=
+  OwnStepM A Q Q hf c p
 /-- A step of another thread (`EnvStep`), with the ownership
 discipline's rules for it:
 - it consumes none of the call's references, nor the caller's `hf`,
@@ -7373,12 +7385,12 @@ no single-threaded object of `Q` changed, only the call's references
 consumed, the call's references moved by the step's, what it changes or
 acquires absent before or reached by the call (`CallAccessible`), the
 caller's tokens kept. -/
-structure OwnWalk (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s' : RunState) :
+structure OwnWalk (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) :
     Prop where
   step : MarkSplit A Q s.g s'.g
   others : s'.g.marks.filter (fun r => !r.byCall) = s.g.marks.filter (fun r => !r.byCall)
   calls : ∀ r ∈ s.g.marks ++ s'.g.marks, r.byCall = true →
-    r.failed = false ∧ ∀ q, r.parked q ≤ s.mine q
+    r.failed = false ∧ ∀ q, r.parked q ≤ s.mine q + hf q
   one : (s'.g.marks.filter (·.byCall)).length ≤ 1
   mine : s'.mine = s.mine
   mineTok : s'.mineTok = s.mineTok
@@ -7388,7 +7400,7 @@ structure OwnWalk (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s s'
   pend : s'.g.pend = s.g.pend
 
 /-- **What every kind of the call's own step but its marking's gives**
-(`OwnStep.facts_or`; a step of its own marking is an `OwnWalk`), the
+(`OwnStepM.facts_or`; a step of its own marking is an `OwnWalk`), the
 facts the discipline, the visibility and the layout of a run are proved
 from. -/
 structure OwnFacts (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s' : RunState) :
@@ -7442,9 +7454,9 @@ other objects into a reused address, are kept), or a retired object,
 erased at a count of 1 (an `RCMove`), consumed and so a root the call
 reaches, its references produced and reached by its owning edges (no
 `stale` entry from it, `AllocStep.produced`). -/
-theorem OwnStep.facts_or {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) :
-    OwnFacts A Q hf c p s s' ∨ OwnWalk A Q c p s s' := by
+theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) :
+    OwnFacts A Q hf c p s s' ∨ OwnWalk A Qm hf c p s s' := by
   cases h with
   | walk hw ho hc h1 hm hmt hht c0 p0 hpd => exact .inr ⟨hw, ho, hc, h1, hm, hmt, hht, c0, p0, hpd⟩
   | prim hp hst hcm hm hca _ hhf hid =>
@@ -7559,26 +7571,26 @@ theorem OwnFacts.cases {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
 
 /-- The threads' references after the call's own step: moved by what it consumed and
 produced. -/
-theorem OwnStep.held_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) : s'.g.held = fun q => s.g.held q + p q - c q :=
+theorem OwnStepM.held_eq {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) : s'.g.held = fun q => s.g.held q + p q - c q :=
   (h.facts_or hinv).elim (fun hF => hF.held) fun hw => by
     rw [hw.step.held, hw.c0, hw.p0]; funext q; simp
 
 /-- The call's own step begins and ends no pending increment. -/
-theorem OwnStep.incPending_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) (hsh : s.g.DelShape) (q : Nat) :
+theorem OwnStepM.incPending_eq {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) (hsh : s.g.DelShape) (q : Nat) :
     s'.g.L.count (.incPending q) = s.g.L.count (.incPending q) :=
   (h.facts_or hinv).elim (fun hF => (hF.ledger fun _ => True).incPending q)
     fun hw => (EnvStep.walk (hf := hf) hw.step).incPending_eq hsh q
 
 /-- The call's own step keeps the caller's tokens. -/
-theorem OwnStep.hfTok_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) : s'.hfTok = s.hfTok :=
+theorem OwnStepM.hfTok_eq {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) : s'.hfTok = s.hfTok :=
   (h.facts_or hinv).elim (fun hF => hF.hfTok) fun hw => hw.hfTok
 
 /-- What the call's own step consumes is the call's. -/
-theorem OwnStep.consumed {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') : ∀ q, c q ≤ s.mine q := by
+theorem OwnStepM.consumed {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') : ∀ q, c q ≤ s.mine q := by
   cases h with
   | prim _ _ hcm => exact hcm
   | alloc _ hcm => exact hcm
@@ -7586,8 +7598,8 @@ theorem OwnStep.consumed {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSt
   | walk _ _ _ _ _ _ _ c0 => subst c0; exact fun _ => Nat.zero_le _
 
 /-- The call's references after its own step: moved by what it consumed and produced. -/
-theorem OwnStep.mine_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') : s'.mine = fun q => s.mine q + p q - c q := by
+theorem OwnStepM.mine_eq {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') : s'.mine = fun q => s.mine q + p q - c q := by
   cases h with
   | prim _ _ _ hm => exact hm
   | alloc _ _ hm => exact hm
@@ -7595,8 +7607,8 @@ theorem OwnStep.mine_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
   | walk _ _ _ _ hm _ _ c0 p0 => subst c0 p0; rw [hm]; rfl
 
 /-- A step of the call's own marking changes only what the markings reserve. -/
-theorem OwnWalk.heap_eq {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') {x : Nat} (hx : ¬ s.g.Reserved x) : s'.g.V.heap x = s.g.V.heap x := by
+theorem OwnWalk.heap_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hw : OwnWalk A Q hf c p s s') {x : Nat} (hx : ¬ s.g.Reserved x) : s'.g.V.heap x = s.g.V.heap x := by
   obtain ⟨N, hW⟩ := hw.step.writes
   exact hW.heap_eq fun hxN => hx (hW.2.1 x hxN).2.2.1
 
@@ -7631,7 +7643,7 @@ its caller's tokens stay disjoint and stay allocator blocks. A
 primitive changes no token or block; an allocator step keeps the
 caller's tokens (`others`), and the call's tokens after it are blocks
 after it, either its own before or new ones (so not the caller's). -/
-theorem OwnStep.tokens_part {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
+theorem OwnStepM.tokens_part {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (h : OwnStepM A Q Qm hf c p s s')
     (ht : (∀ b, s.mineTok b → ¬ s.hfTok b) ∧ ∀ b, s.mineTok b ∨ s.hfTok b → b ∈ s.g.raw ++ s.g.resv) :
     (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
       ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv := by
@@ -7859,7 +7871,7 @@ theorem List.countP_eraseIdx_add {α : Type} (p : α → Bool) :
 
 /-- A step keeping the other threads' records erases only one of the call's. -/
 theorem OwnWalk.erased_byCall {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') {i : Nat} {r : Marking} (hi : s.g.marks[i]? = some r)
+    (hw : OwnWalk A Q hf c p s s') {i : Nat} {r : Marking} (hi : s.g.marks[i]? = some r)
     (hmk : s'.g.marks = s.g.marks.eraseIdx i) : r.byCall = true := by
   cases hb : r.byCall
   · have h1 := List.countP_eraseIdx_add (fun r : Marking => !r.byCall) s.g.marks i hi
@@ -7870,25 +7882,25 @@ theorem OwnWalk.erased_byCall {Q : Nat → Prop} {c p : Nat → Nat} {s s' : Run
 
 /-- The call's own marking parks no reference of the other threads'. -/
 theorem OwnWalk.markHeld {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') (q : Nat) : s'.g.markHeld q = s.g.markHeld q := by
+    (hw : OwnWalk A Q hf c p s s') (q : Nat) : s'.g.markHeld q = s.g.markHeld q := by
   rw [GState.markHeld_eq_filter (fun r hr hb => (hw.calls r (List.mem_append_right _ hr) hb).1),
     GState.markHeld_eq_filter (fun r hr hb => (hw.calls r (List.mem_append_left _ hr) hb).1),
     hw.others]
 
 /-- The call's own step keeps what the markings park of the other threads' references. -/
-theorem OwnStep.markHeld_eq {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) (q : Nat) : s'.g.markHeld q = s.g.markHeld q :=
+theorem OwnStepM.markHeld_eq {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) (q : Nat) : s'.g.markHeld q = s.g.markHeld q :=
   (h.facts_or hinv).elim (fun hF => by unfold GState.markHeld; rw [hF.marks]) fun hw => hw.markHeld q
 
 /-- What a step of the call's own marking reaches, by owning edges from roots it keeps,
 it reached before it: its count writes keep every edge and `stale` entry. -/
 theorem OwnWalk.reach_roots {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') {P roots roots' : Nat → Prop} (hr : ∀ r, roots' r → roots r) {z : Nat}
+    (hw : OwnWalk A Q hf c p s s') {P roots roots' : Nat → Prop} (hr : ∀ r, roots' r → roots r) {z : Nat}
     (hz : OwnedReach s'.g.V.heap s'.g.L P roots' z) : OwnedReach s.g.V.heap s.g.L P roots z :=
   (hw.step.reach_back hz).trans_roots fun r h => .root (hr r h)
 
 theorem OwnWalk.persistent_root {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') {r : Nat}
+    (hw : OwnWalk A Q hf c p s s') {r : Nat}
     (h : (∃ o, s'.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s'.g.D) :
     (∃ o, s.g.V.heap r = some o ∧ o.1.rc = 0) ∧ r ∉ s.g.D :=
   let ⟨⟨o', ho', h0⟩, hrD⟩ := h
@@ -7902,7 +7914,7 @@ theorem OwnWalk.held_isSome {s : RunState} (hinv : s.g.Inv) {r : Nat} (h : 0 < s
   | some _ => rfl
 
 theorem OwnWalk.otherAccessible_back {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') (hinv : s.g.Inv) {z : Nat} (hz : OtherAccessible hf s' z) :
+    (hw : OwnWalk A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : OtherAccessible hf s' z) :
     (s.g.V.heap z).isSome ∧ OtherAccessible hf s z := by
   have h : OtherAccessible hf s z := hw.reach_roots (fun r hr => by
     rcases hr with hr | hr
@@ -7914,7 +7926,7 @@ theorem OwnWalk.otherAccessible_back {Q : Nat → Prop} {c p : Nat → Nat} {s s
   · rw [ho]; rfl
 
 theorem OwnWalk.accessible_back {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
+    (hw : OwnWalk A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
     (s.g.V.heap z).isSome ∧ Accessible hf s z := by
   have h : Accessible hf s z := hw.reach_roots (fun r hr => by
     rcases hr with hr | hr
@@ -7926,7 +7938,7 @@ theorem OwnWalk.accessible_back {Q : Nat → Prop} {c p : Nat → Nat} {s s' : R
   · rw [ho]; rfl
 
 theorem OwnWalk.delAccess_back {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
+    (hw : OwnWalk A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
     (s.g.V.heap z).isSome ∧ DelAccess s z := by
   have h : DelAccess s z := hw.reach_roots (fun r hr => by
     show r ∈ s.g.D; rw [← hw.step.kept.1]; exact hr) hz
@@ -7935,7 +7947,7 @@ theorem OwnWalk.delAccess_back {Q : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
   rw [ho]; rfl
 
 theorem OwnWalk.callAccessible_back {Q : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') {x : Nat} (hx : CallAccessible hf s' x) : CallAccessible hf s x :=
+    (hw : OwnWalk A Q hf c p s s') {x : Nat} (hx : CallAccessible hf s' x) : CallAccessible hf s x :=
   hw.reach_roots (fun r hr => by
     rcases hr with hr | hr
     · left; rw [hw.mine] at hr; exact hr
@@ -7961,14 +7973,14 @@ references, which are its own. -/
 theorem Discipline.callReserved_visible {Q : Nat → Prop} {s : RunState} (hd : Discipline Q hf s)
     {r : Marking} (hr : r ∈ s.g.marks) (hb : r.byCall = true) {x : Nat} (hx : x ∈ r.res) :
     Visible hf s x := by
-  have hle : ∀ q, r.parked q ≤ s.mine q := fun q => by
+  have hle : ∀ q, r.parked q ≤ s.mine q + hf q := fun q => by
     have := hd.callParked q
     rw [GState.callParked_eq_filter] at this
-    have hf := (hd.callMark r hr hb).1
+    have hfl := (hd.callMark r hr hb).1
     have hm : r ∈ s.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr, hb⟩
     have := nat_le_sum_of_mem (List.mem_map_of_mem (f := fun r : Marking =>
       if !r.failed then r.parked q else 0) hm)
-    simp only [hf, Bool.not_false, ↓reduceIte] at this; omega
+    simp only [hfl, Bool.not_false, ↓reduceIte] at this; omega
   exact ((hd.callMark r hr hb).2 x hx).mono_P (fun _ _ => trivial)
     (fun q hq => .inl (by have := hle q; omega))
 
@@ -7977,7 +7989,7 @@ writes counts of what it marks (marked, so no shared root) and keeps every edge,
 its finish publishes what the call's record reserves, which the call saw through its
 parked references (`Discipline.callMark`). -/
 theorem OwnWalk.visible_back {Q Q₁ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') (hd : Discipline Q₁ hf s) {x : Nat} (hx : Visible hf s' x) :
+    (hw : OwnWalk A Q hf c p s s') (hd : Discipline Q₁ hf s) {x : Nat} (hx : Visible hf s' x) :
     (s.g.V.heap x).isSome ∧ Visible hf s x := by
   have hG := hd.inv.1
   suffices h : Visible hf s x from ⟨(Visible.live hG hd.held_ge h).1, h⟩
@@ -8237,8 +8249,8 @@ references are its source's (`Prim.fresh_refs`), a reference the call
 consumed, whose edges are owning (it is visible, so no `stale` source);
 no primitive shares an object (`Prim.noNewShared`); and an old object
 keeps its body and its `stale` entries. -/
-theorem OwnStep.visible_back {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q₀ hf c p s s')
+theorem OwnStepM.visible_back {Qm : Nat → Prop} {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q₀ Qm hf c p s s')
     (hd : Discipline Q hf s) {x : Nat} (hx : Visible hf s' x) :
     ((s.g.V.heap x).isSome ∧ Visible hf s x) ∨
       (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧
@@ -8454,8 +8466,8 @@ theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
 it, or is fresh: a root the step gave the call is fresh or was reached,
 a fresh object holds only what the call reached, and an old object
 keeps its body and `stale` entries. -/
-theorem OwnStep.callAccessible_back {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q₀ hf c p s s')
+theorem OwnStepM.callAccessible_back {Qm : Nat → Prop} {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q₀ Qm hf c p s s')
     (hd : Discipline Q hf s) {x : Nat} (hx : CallAccessible hf s' x) :
     s.g.V.heap x = none ∨ CallAccessible hf s x := by
   rcases h.facts_or hd.inv with hF | hw
@@ -8495,10 +8507,10 @@ theorem OwnStep.callAccessible_back {Q₀ : Nat → Prop} {c p : Nat → Nat} {s
 
 /-- What the other threads reach through the references they use after
 one of the call's own steps they so reached before it, allocated: as
-`OwnStep.accessible_back`, the markings and their parked references
+`OwnStepM.accessible_back`, the markings and their parked references
 kept. -/
-theorem OwnStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : OtherAccessible hf s' z) :
+theorem OwnStepM.otherAccessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : OtherAccessible hf s' z) :
     (s.g.V.heap z).isSome ∧ OtherAccessible hf s z := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
@@ -8539,8 +8551,8 @@ theorem OwnStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
 steps they were deleting from before it, allocated: the call's
 primitive keeps the deletion list, the bodies of what survives and the
 `stale` entries of what stays allocated. -/
-theorem OwnStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
+theorem OwnStepM.delAccess_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : DelAccess s' z) :
     (s.g.V.heap z).isSome ∧ DelAccess s z := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
@@ -8636,7 +8648,7 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
         s'.g.L.count (.stale r a) + s'.g.L.count (.edgeInc r a) ≤ o.2.refs.count a)
     (hmhid : ∀ x, s'.g.Marked x →
       (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
-    (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q)
+    (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q)
     (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
     (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
@@ -9064,7 +9076,7 @@ persistent. -/
 theorem MarkSplit.reservedPrivate {s s' : RunState} (hw : MarkSplit A Q s.g s'.g)
     (hm : s'.mine = s.mine)
     (hpriv : ∀ x, s.g.Reserved x → ¬ OtherAccessible hf s x ∧ ¬ DelAccess s x)
-    (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q) {z : Nat}
+    (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q) {z : Nat}
     (hz : s'.g.Reserved z) : ¬ OtherAccessible hf s' z ∧ ¬ DelAccess s' z := by
   have hheld := hw.held
   have hD := hw.kept.1
@@ -9463,7 +9475,7 @@ from that reference by owning edges through the set: a visible object has no `st
 slot (`Discipline.noStale`). -/
 theorem Discipline.markReach_own {s : RunState} (hd : Discipline Q hf s) {w : Nat} {M : List Nat}
     {parked : Nat → Nat} (hM : MarkSet isUnshared s.g.V.heap w M) (hw : 0 < parked w)
-    (hle : ∀ q, parked q ≤ s.mine q) {x : Nat} (hx : x ∈ M) :
+    (hle : ∀ q, parked q ≤ s.mine q + hf q) {x : Nat} (hx : x ∈ M) :
     OwnedReach s.g.V.heap s.g.L (· ∈ M) (fun q => 0 < parked q ∧ q ∈ M) x := by
   have key : ∀ {c}, MarkReach isUnshared s.g.V.heap w c → c ∈ M →
       OwnedReach s.g.V.heap s.g.L (· ∈ M) (fun q => 0 < parked q ∧ q ∈ M) c := by
@@ -9481,12 +9493,12 @@ theorem Discipline.markReach_own {s : RunState} (hd : Discipline Q hf s) {w : Na
 /-- What the call's own marking reserves the call sees, when the call parks at most
 its references and its records reach what they reserve from them. -/
 theorem RunState.callReserved_visible {s : RunState}
-    (hcp : ∀ q, s.g.callParked q ≤ s.mine q)
+    (hcp : ∀ q, s.g.callParked q ≤ s.mine q + hf q)
     (hcmk : ∀ r ∈ s.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
     {x : Nat} (hx : s.g.CallReserved x) : Visible hf s x := by
   obtain ⟨r, hr, hb, hxr⟩ := hx
-  have hle : ∀ q, r.parked q ≤ s.mine q := fun q => by
+  have hle : ∀ q, r.parked q ≤ s.mine q + hf q := fun q => by
     have := hcp q
     rw [GState.callParked_eq_filter] at this
     have hfl := (hcmk r hr hb).1
@@ -9499,11 +9511,11 @@ theorem RunState.callReserved_visible {s : RunState}
 
 /-- **A step of the call's own marking keeps the discipline**, a `Rely` step: it
 changes no object of `Q` (what it writes it reserves, none of `Q`; what it starts
-reserving the threads do not reach through unparked references, so not what the
-caller holds), and what it reserves the call sees through its parked references,
-which are the call's (`Discipline.callParked`, `callMark`). -/
+reserving is none of `Q`, which its start checks, `OwnStepM`'s `Qm`), and what it
+reserves the call sees through its parked references, which are the call's and its
+caller's (`Discipline.callParked`, `callMark`). -/
 theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q₀ c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hw : OwnWalk A Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hd : Discipline Q hf s) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
@@ -9511,19 +9523,13 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
   have hD := hw.step.kept.1
   have hheld := hw.step.held
   have hmh := hw.markHeld
-  -- the call parks at most its references
-  have hcp : ∀ q, s'.g.callParked q ≤ s'.mine q := fun q => by
+  -- the call parks at most its references and its caller's
+  have hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q := fun q => by
     rw [hw.mine]
     exact GState.callParked_le_of_one hw.one
       (fun r hr hb => (hw.calls r (List.mem_append_right _ hr) hb).2) q
-  -- what the walk starts reserving is none of `Q`: what the caller holds is unparked
-  have hstep : MarkSplit A Q s.g s'.g := hw.step.lift (fun x hx => (hd.reserved x hx).2.1)
-    fun x hq₀ hnu hq => hnu (.root (.inl (by
-      have h1 := hM x hq hq₀
-      have h2 := hd.markHeld_le x
-      have h3 := hcp x
-      rw [hw.mine] at h3
-      rw [GState.allParked_eq, hmh, hheld]; omega)))
+  -- the walk reserves none of `Q`: its start checks the discipline's protected set
+  have hstep : MarkSplit A Q s.g s'.g := hw.step
   have he : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hstep
   have hinv' := he.inv hd.inv hd.deletions
   have hsh' := he.shape hd.inv hd.deletions
@@ -9642,11 +9648,11 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
 /-- **The call's own steps keep the discipline**, for own steps whose
 protected objects `Q₀` are among the discipline's `Q`, the rest objects
 the caller holds (`hM`: the objects the caller lets the call update in
-place). An `OwnStep` from a state of the discipline is a `Rely` step on
-`Q₀`, into a state of the discipline for `Q` (so of the global
-invariant). -/
-theorem OwnStep.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q₀ hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+place), and whose marking checks `Q` (`OwnStepM A Q₀ Q`). Such a step
+from a state of the discipline is a `Rely` step on `Q₀`, into a state of
+the discipline for `Q` (so of the global invariant). -/
+theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q₀ Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hd : Discipline Q hf s) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
@@ -10251,7 +10257,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       · exact hh.2.2.2.2 (hc.otherAccessible_back h.mine_eq ha)
   have hps := h.pendingSrc
   -- the call's own records are kept, what they reserve and reach with them
-  have hcp : ∀ q, s'.g.callParked q ≤ s'.mine q := fun q => by
+  have hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q := fun q => by
     rw [GState.callParked_congr h.callMarks, h.mine_eq]; exact hd.callParked q
   have hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x := by
@@ -10753,7 +10759,8 @@ theorem GRun.call {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s
 
 /-- **A call among other threads that updates objects of its caller in
 place.** As `GRun.call`, for a run whose own steps protect `Q₀` and
-whose other threads' steps, and the discipline, protect `Q` (`Q₀ ⊆ Q`),
+whose other threads' steps, the discipline and the call's own marking's
+reservations protect `Q` (`Q₀ ⊆ Q`; `OwnStepM A Q₀ Q`),
 the rest of `Q` objects the caller holds (`hM`): the objects the caller
 lets the call update in place (`OwnStep.update` on an object outside
 `Q₀`), which the other threads leave as `Q` asks. At the end the
@@ -10766,7 +10773,7 @@ steps keeping its body and header but for a count, single-threaded
 before the step, or moving as `RelyCount` allows. `GRun.call` is the
 case `Q₀ = Q`. -/
 theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
     Discipline Q hf s' ∧ s'.g.Inv ∧ (∀ q, s'.mine q + hf q ≤ s'.g.held q) ∧
       (∀ q, s'.mine q + c q = s.mine q + p q) ∧ Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧
@@ -10856,12 +10863,12 @@ exclusive constructor, array, scalar array or string whose one
 reference the caller passes as an owned argument (`lean_array_push`'s
 array, a reset cell's) is one at the call's entry. The call's own steps
 keep the object out of the other threads' and the deletions' reach
-(`OwnStep.unreached`), so a loan ends only when the call no longer
+(`OwnStepM.unreached`), so a loan ends only when the call no longer
 holds a reference to it, dropped (and the object freed or retired) or
 moved into a slot, or when the call's own marking starts and reserves
 it (before any count is written: `lean_mark_mt` is about to make it
 multi-threaded). A walk step that leaves a loan live leaves the object
-as it was (`OwnStep.loanStep`); a start reserving it ends the loan. -/
+as it was (`OwnStepM.loanStep`); a start reserving it ends the loan. -/
 def LoanLive (hf : Nat → Nat) (s : RunState) (a : Nat) (o : Obj) : Prop :=
   s.g.V.heap a = some o ∧ 0 < s.mine a ∧ ¬ Accessible hf s a ∧ ¬ DelAccess s a ∧ ¬ s.g.Reserved a
 
@@ -10904,8 +10911,8 @@ theorem OtherStep.loanLive {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
 its count as the call moves its references, unshared when it was
 single-threaded, or it is updated in place; a step of the call's own
 marking leaves it, no marking reserving it before the step. -/
-theorem OwnStep.loanStep {Q₀ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q₀ hf c p s s') (hinv : s.g.Inv) {a : Nat} {o o' : Obj} (hnr : ¬ s.g.Reserved a)
+theorem OwnStepM.loanStep {Qm : Nat → Prop} {Q₀ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q₀ Qm hf c p s s') (hinv : s.g.Inv) {a : Nat} {o o' : Obj} (hnr : ¬ s.g.Reserved a)
     (ho : s.g.V.heap a = some o) (ho' : s'.g.V.heap a = some o') : InPlaceStep 0 o o' := by
   rcases h.facts_or hinv with hF | hw
   rotate_left
@@ -11333,16 +11340,16 @@ def OwnPrimStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (s s
     ((∀ q, c q = 0) → ∀ x, 0 < p x → CallAccessible hf s x) ∧
     s'.mineTok = s.mineTok ∧ s'.hfTok = s.hfTok ∧ s.g.CallIdle
 
-theorem OwnPrimStep.ownStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnPrimStep A Q hf c p s s') : OwnStep A Q hf c p s s' :=
+theorem OwnPrimStep.ownStep {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnPrimStep A Q hf c p s s') : OwnStepM A Q Qm hf c p s s' :=
   let ⟨hp, hst, hc, hm, hret, hmt, hht, hid⟩ := h
   .prim hp hst hc hm (fun _ hx => hp.1.callAccessible hc hret hx) hmt hht hid
 
 /-- A run whose own steps are `OwnPrimStep`s is a run of `OwnStep`s. -/
-theorem GRun.ofPrim {Q : Nat → Prop} {hf : Nat → Nat}
+theorem GRun.ofPrim {Q Qm : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
     {s s' : RunState} (h : GRun (OwnPrimStep A Q hf) env c p s s') :
-    GRun (OwnStep A Q hf) env c p s s' := by
+    GRun (OwnStepM A Q Qm hf) env c p s s' := by
   induction h with
   | done s => exact .done s
   | own hs _ ih => exact .own hs.ownStep ih

@@ -803,7 +803,7 @@ The witnesses `N`, `S` and `held` are existential: on its own this fixes
 the shape of the writes and corrections, not that `N` is what
 `lean_mark_mt` marks (a shared object it skips may be in `N`) nor that
 `held` is the threads' references (a `held` closing every gap gives no
-corrections). For an own step they are the step's: `OwnStep.accounting`
+corrections). For an own step they are the step's: `OwnStepM.accounting`
 takes them from the `MarkSplit` step's own writes and ledger. -/
 def MarkAccounted (H : LeanHeap) (L : List InFlight) (H' : LeanHeap) (L' : List InFlight)
     (consumed produced : Nat → Nat) (own : Nat → Int) : Prop :=
@@ -1150,8 +1150,8 @@ exact write set (`StepAccounted`: `Prim.accounting`, `AllocStep.accountedOn`,
 as `MarkAccounted`, its count writes `markMtRc`'s on what it marks
 (`MarkSplit.Writes`), its ledger extended by `markResetLedger`, with no
 logical change. -/
-theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) :
+theorem OwnStepM.accounting {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) :
     ∃ d, OwnStepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
   cases h with
   | walk step _ _ _ _ _ _ c0 p0 _ =>
@@ -1171,7 +1171,7 @@ theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
 own steps (`OwnStep`), each from a state of the global invariant, among
 any other threads' steps, each own step's
 logical change is `OwnStepAccounted` from its states' heaps and ledgers
-(`OwnStep.accounting`: on its exact write set, or, a step of its own
+(`OwnStepM.accounting`: on its exact write set, or, a step of its own
 marking, `MarkAccounted`), and they accumulate along
 the trace with the run's consumed and produced references (`ARun`);
 the other threads' steps add nothing. The change is fixed by the
@@ -1179,19 +1179,19 @@ initial state and the trace together (`ARun.unique`): the trace records
 only the states after the steps, so the same trace from another initial
 state can have another change. Its heaps' `CallRun` follows
 (`ARun.callRun`). -/
-theorem TRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
+theorem TRun.accounting {Q Qm : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState}
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv) env tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
+    (h : TRun (fun c p s₁ s₂ => OwnStepM A Q Qm hf c p s₁ s₂ ∧ s₁.g.Inv) env tr c p s s') :
+    ∃ d, ARun (OwnStepM A Q Qm hf) env tr c p d s s' :=
   let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting hs.2
   ⟨d, hd.mono (fun _ _ _ _ h => h.1) fun _ _ _ _ h => h⟩
 
 /-- `TRun.accounting` for a run, at one of its traces (`GRun.iff_trace`). -/
-theorem GRun.accounting {Q : Nat → Prop} {hf : Nat → Nat}
+theorem GRun.accounting {Q Qm : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
-    {s s' : RunState} (h : GRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv) env c p s s') :
-    ∃ tr d, ARun (OwnStep A Q hf) env tr c p d s s' :=
+    {s s' : RunState} (h : GRun (fun c p s₁ s₂ => OwnStepM A Q Qm hf c p s₁ s₂ ∧ s₁.g.Inv) env c p s s') :
+    ∃ tr d, ARun (OwnStepM A Q Qm hf) env tr c p d s s' :=
   let ⟨tr, ht⟩ := GRun.iff_trace.mp h
   let ⟨d, hd⟩ := ht.accounting
   ⟨tr, d, hd⟩

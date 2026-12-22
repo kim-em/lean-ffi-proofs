@@ -1498,7 +1498,7 @@ and its exit are on main.
     kept references and tokens added back, the caller's own frame tokens
     restored). Every callee step, its own and the other threads', is a
     caller step, the callee protecting at least the caller's objects
-    (`OwnStep.resume`, `OtherStep.resume`, `GRun.resume`: the sums the
+    (`OwnStepM.resume`, `OtherStep.resume`, `GRun.resume`: the sums the
     rules read are the same, the caller's frame retains less, and the
     callee's discipline keeps the caller's tokens tokens and not the
     callee's, so the allocator steps keep them); so a callee's whole
@@ -1755,10 +1755,10 @@ and its exit are on main.
     `0 < hf t`), the forcing is a `GRun` of the call's own steps over
     `Q` less `t` among other threads' steps, in the runtime's order
     (`object.cpp`, `lean_thunk_get_core`): the claim of the closure
-    (`OwnStep.thunkClaim`, the exchange with null, the closure's
+    (`OwnStepM.thunkClaim`, the exchange with null, the closure's
     reference the call's), the application `lean_apply_1(c, box(0))`
     (`ApplyAux.nestRun`, the closure's release inside it, before the
-    code), and the store of the value (`OwnStep.thunkValue`, the
+    code), and the store of the value (`OwnStepM.thunkValue`, the
     result's reference consumed). It ends at the contract's view and
     bytes, the call's references (`mine`) and its caller frame's tokens
     (`hfTok`) its entry's, in the discipline, laid out, with well-formed
@@ -1781,7 +1781,7 @@ and its exit are on main.
     the address space (a heap result's bounds are derived from the
     layout). `ThunkGetAny.ownRun` (the forced path is the empty run) and
     `ThunkGetOwn.ownRun` (`ThunkGetOwnDom`: the forcing's domain on the
-    unforced path, and the result's increment, `OwnStep.incRun`, the
+    unforced path, and the result's increment, `OwnStepM.incRun`, the
     value not a protected object at a positive count other than `t`)
     follow; the result's reference is the call's. Non-vacuity
     (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
@@ -1926,39 +1926,33 @@ and its exit are on main.
     failed records' only (`Marking.foreign`). Proved: every own step,
     the walk included, keeps the discipline (`OwnStep.discipline`,
     `OwnWalk.discipline_mut`), the layout and the tokens
-    (`OwnStep.laid`, `OwnStep.tokens`); another thread's step keeps
+    (`OwnStepM.laid`, `OwnStepM.tokens`); another thread's step keeps
     the call's records (`OtherStep.callMarks`), what they reserve
     keeping its heap entry and its `stale` entries (`OtherStep.callFrame`,
     through `MarkSplit.callFrame`; not its bytes beyond the heap entry,
     as an unused slot's, which an `EnvStep.assumed` may write); the run-level results (`GRun.call`,
     `GRun.callMut`, `GRun.nest`, the big-number temporaries'
     `TempRun` and holders) take runs with walk steps; every own step is
-    accounted (`OwnStep.accounting`): a walk step as `MarkAccounted`, no
+    accounted (`OwnStepM.accounting`): a walk step as `MarkAccounted`, no
     logical change, its counts `markMtRc`'s on what it marks and its
     ledger gaining `markResetLedger`'s resets, which `CountStep` does
     not follow and `TRun.accounting`, `TRun.balanced` and their run
     forms admit (`MarkAccounted.balanced`, `OwnStepAccounted.unique`;
     `MarkAccounted`'s witnesses are existential, so it alone fixes only
-    the shape: that they are the marking's is `OwnStep.accounting`'s,
+    the shape: that they are the marking's is `OwnStepM.accounting`'s,
     from the walk's `MarkSplit` step);
     a deletion keeps the call's records (`DelStep.otherStep`, its
     premise `Discipline.callDone`); a live loan (`LoanLive`) asks also
     that no marking reserve the object, so the call's own marking
     reserving it ends the loan and a walk step leaves a live one
-    (`OwnStep.loanStep`, `OtherStep.loanLive`). Tested
+    (`OwnStepM.loanStep`, `OtherStep.loanLive`). Tested
     (`tests/LeanObjectModelTests/MarkSplit.lean`): the sticky reset run
     by the call, its start, iteration and finish own steps, their run
     accounted with no change, and the discipline kept across them, the
     record in progress not idle and parking the call's reference, the
     finish idle again. A whole own walk among other threads realizes
     `MarkResults` on what it marks (`MarkMtCall.realize_ret`, the
-    entry below). Not modelled: the call's marking of an object its
-    suspended callers also hold (`hf`): a walk parks only the call's
-    references, so such an object stays `GState.UnparkedReach` and
-    cannot be reserved by a start, though the runtime would mark it (a
-    record paused at an arbitrary state of the discipline is not checked
-    for it: the restriction holds of runs whose walks start inside
-    them). `Discipline.callOne` bounds the call's records before a walk
+    entry below). `Discipline.callOne` bounds the call's records before a walk
     step; the raw `OwnStep.walk` checks only the state after it. `MarkSplit.finish`
     now asks that every object the record reserves be marked
     (`res ⊆ done`), so a record can no longer finish with an object it
@@ -1992,8 +1986,29 @@ and its exit are on main.
     Not claimed: the caught failure interleaved (the call's walk does
     not fail: the callers modelled let `std::bad_alloc` propagate),
     every byte of the marked objects (a byte frame for reserved objects
-    is a follow-up), and a walk whose objects a suspended caller also
-    holds (`hf`, not parkable yet: a follow-up).
+    is a follow-up).
+  - The call's marking of what its suspended callers also hold
+    (`LeanObjectModel/RelySteps.lean`; trusted definitions `OwnStepM`,
+    `OwnStep`, `Discipline`): a walk parks the call's references and its
+    caller's (`hf`, a suspended frame of the same thread, whose
+    references the runtime's `lean_mark_mt` counts as the thread's;
+    `OwnStep.walk`'s `calls` and `Discipline.callParked` bound the
+    call's records' parked references by `mine + hf`). The own-step
+    relation is indexed by two protected sets (`OwnStepM A Q₀ Q`): `Q₀`
+    for its primitive, allocator and update steps, `Q` for what its
+    marking's start may reserve (`MarkSplit A Q`), `OwnStep A Q` the
+    diagonal; `GRun.callMut` takes `OwnStepM A Q₀ Q` runs, so the
+    walk's reservations are checked against the discipline's full `Q`
+    where the caller's frame, which may now be parked, no longer keeps
+    an object it lends for in-place updates `GState.UnparkedReach`.
+    Nesting: a callee's walk parks its frame's references
+    (`RunState.calleeHf`: the caller's frame and what the caller keeps),
+    within the caller's `mine + hf` seen through `resume`
+    (`OwnStepM.resume`). Tested (`tests/LeanObjectModelTests/MarkSplit.lean`,
+    `parks_frame`): a leaf at count 2, one reference the call's and one
+    its frame's, nothing protected: the start of the call's marking of
+    it is an own step parking both (`callParked` 2, `mine` 1) and keeps
+    the discipline.
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
@@ -2394,7 +2409,7 @@ and its exit are on main.
       caller reference still retains it (`UpdateStep.keepQ` asks that
       a taken-out reference the object keeps no edge to reach none; the
       exact retention condition
-      is not frame-independent, and `OwnStep.resume` needs the rule to
+      is not frame-independent, and `OwnStepM.resume` needs the rule to
       hold of every enclosing frame); for an increment pending on an edge (`edgeInc`):
       its writer's steps within the run (`OtherStep.pendingSrc` keeps the
       edge's object and its entries, and `DelStep.otherStep` and

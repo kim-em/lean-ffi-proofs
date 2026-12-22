@@ -312,9 +312,9 @@ theorem Prim.heap_keep {c p : Nat → Nat} {s : GState} {V' : AllocView} {rd' : 
   | @arrayEnsure _ _ _ a => exact absurd (hc a) (by simp [single])
 
 /-- The call's own step for protected objects `Q'` is one for any fewer
-`Q`. -/
-theorem OwnStep.mono {Q Q' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hQ : ∀ x, Q x → Q' x) (h : OwnStep A Q' hf c p s s') : OwnStep A Q hf c p s s' := by
+`Q`, its marking's check (`Qm`) kept. -/
+theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (hQ : ∀ x, Q x → Q' x) (h : OwnStepM A Q' Qm hf c p s s') : OwnStepM A Q Qm hf c p s s' := by
   cases h with
   | prim step stQ consumed mine access mineTok hfTok idle =>
     exact .prim step (fun x o hx => stQ x o (hQ x hx)) consumed mine access mineTok hfTok idle
@@ -323,6 +323,20 @@ theorem OwnStep.mono {Q Q' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
       marks idle pend
   | update step own priv consumed mine mineTok hfTok idle =>
     exact .update (step.mono hQ) own priv consumed mine mineTok hfTok idle
+  | walk step others calls one mine mineTok hfTok c0 p0 pend =>
+    exact .walk step others calls one mine mineTok hfTok c0 p0 pend
+
+/-- The call's own step whose marking checks the protected objects `Qm'`
+is one checking any fewer `Qm`. -/
+theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (hQ : ∀ x, Qm x → Qm' x) (h : OwnStepM A Q Qm' hf c p s s') : OwnStepM A Q Qm hf c p s s' := by
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact .prim step stQ consumed mine access mineTok hfTok idle
+  | alloc step consumed mine others mineTok hfTok reads stQ marks idle pend =>
+    exact .alloc step consumed mine others mineTok hfTok reads stQ marks idle pend
+  | update step own priv consumed mine mineTok hfTok idle =>
+    exact .update step own priv consumed mine mineTok hfTok idle
   | walk step others calls one mine mineTok hfTok c0 p0 pend =>
     exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0 pend
 

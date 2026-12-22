@@ -126,7 +126,7 @@ theorem callee_eq : s₀.callee (fun _ => 0) = s₀ := by
 theorem calleeHf_eq : s₀.calleeHf hf (fun _ => 0) = hf := by
   funext q; simp [RunState.calleeHf, s₀]
 
-theorem runCallee : GRun (OwnStep A Q₀ (s₀.calleeHf hf (fun _ => 0)))
+theorem runCallee : GRun (OwnStepM A Q₀ Q (s₀.calleeHf hf (fun _ => 0)))
     (OtherStep A Q (s₀.calleeHf hf (fun _ => 0)))
     (fun q => (fun _ => 0) q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (s₀.callee (fun _ => 0)) s₂ := by

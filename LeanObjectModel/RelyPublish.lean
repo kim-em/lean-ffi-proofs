@@ -45,7 +45,7 @@ marked ones, `RunState.Laid.markTested`; `EnvStep.write`'s byte premises: it
 writes only the object's storage, which encodes the new slots), and so
 off the exceptions present before the step that it does not mark; what
 is visible after a step is fresh, was visible before it or is marked by
-it (`OwnStep.visible_back`, `OtherStep.visible_back`). An assumed step
+it (`OwnStepM.visible_back`, `OtherStep.visible_back`). An assumed step
 keeps the layout off what the call's and the caller's references do not
 see by its trusted premise (`EnvStep.assumed`, as its global invariant
 is). A deletion's step (`DelStep.laid`) writes only its object's count
@@ -508,9 +508,9 @@ theorem AllocStep.laidOwn {X : Nat → Prop} {c p : Nat → Nat} {s s' : GState}
 /-- **The call's own steps keep the run's layout**: a primitive keeps
 the layout off the exceptions restricted to the objects present before
 it, and what the call may see after it is fresh or was visible before
-(`OwnStep.visible_back`). -/
+(`OwnStepM.visible_back`). -/
 theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) : s'.Laid A hf := by
+    (hw : OwnWalk A Q hf c p s s') (hd : Discipline Q₁ hf s) (hV : s.Laid A hf) : s'.Laid A hf := by
   obtain ⟨N, hW⟩ := hw.step.writes
   have hl : s'.g.V.LaidOff A (fun a => a ∈ s.g.D ∨ ¬ Visible hf s a) s'.g.rd :=
     hV.markWrites (fun c hc => by
@@ -522,8 +522,8 @@ theorem OwnWalk.laid {Q Q₁ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
   · exact .inl hX
   · exact .inr fun hv => hX (hw.visible_back hd hv).2
 
-theorem OwnStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
+theorem OwnStepM.laid {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
@@ -807,8 +807,8 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
     | erase _ _ _ _ _ e => subst e; exact ht
 
 /-- The call's own step keeps the storage tokens well formed. -/
-theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
+theorem OwnStepM.tokens {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) : s'.g.TokensOK := by
   cases h with
   | prim hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
   | alloc ha => exact ha.tokens hV ht
@@ -840,7 +840,7 @@ an allocator one writes only objects, the blocks it frees and fresh
 blocks, and an assumed step may write elsewhere but keeps every pending
 block's bytes by its premise. Every pending block has a token, and the
 call's and its caller's are `RunState.mineTok` and `hfTok`: the call's
-own steps write only its own tokens' blocks (`OwnStep.pendKept`) and the
+own steps write only its own tokens' blocks (`OwnStepM.pendKept`) and the
 other threads' steps change neither (`OtherStep.tokens`). Along a run from
 a state of the discipline whose bytes lay out the view, with well-formed
 tokens (`GState.TokensOK`, a premise), so, the bytes of the caller's
@@ -1105,8 +1105,8 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
 
 /-- The call's own step keeps the bytes of every pending block but its
 own: a primitive writes none, and an allocator step only the call's. -/
-theorem OwnStep.pendKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) :
+theorem OwnStepM.pendKept {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s') (hV : s.Laid A hf) (ht : s.g.TokensOK) :
     ∀ q ∈ s.g.V.pending, ¬ s.mineTok q → ∀ x, q.1 ≤ x → x < q.1 + q.2 → s'.g.rd x = s.g.rd x := by
   intro q hq hnm
   cases h with
@@ -1124,7 +1124,7 @@ state of the discipline laid out, with well-formed tokens, a block the
 caller holds a token of (`hfTok`) stays the caller's token, an allocator
 block, pending, and its bytes as they were, through every step of the
 run, the call's (which writes only its own tokens' blocks,
-`OwnStep.pendKept`) and every other thread's (which changes no token of
+`OwnStepM.pendKept`) and every other thread's (which changes no token of
 the call's or the caller's, `OtherStep.tokens`). -/
 theorem GRun.pendingBytes {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)

@@ -2266,7 +2266,7 @@ Non-vacuity of `OwnStep.alloc`: the call itself allocates the block at
 `C` there, the one reference to it the call's (`mine`). Each step is an
 `OwnStep` (`OwnStep.alloc`), the run a `GRun` of the call's steps, and
 `GRun.call` gives the discipline after each, with the token partition
-(`Discipline.tokens`, `OwnStep.tokens_part`). -/
+(`Discipline.tokens`, `OwnStepM.tokens_part`). -/
 
 def o₁ (rd : ByteReader) : RunState :=
   ⟨(a₁ rd).g, fun _ => 0,
@@ -2337,10 +2337,10 @@ example : ∃ rd, Discipline (fun _ => False) (fun _ => 0) (o₁ rd) ∧ (o₁ r
   rw [show C.extent = 8 by decide, List.erase_cons_head] at this
   cases this
 
-/-- The call's adoption is accounted (`OwnStep.accounting`), its new
+/-- The call's adoption is accounted (`OwnStepM.accounting`), its new
 object's absent ledger entries derived from the global invariant before
 it, and its facts give the reference it produces held after it
-(`OwnStep.facts_or`). -/
+(`OwnStepM.facts_or`). -/
 example : ∃ rd d, OwnStepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).g.V.heap (o₃ rd).g.L
       (fun q => C.2.refs.count q) (single 0x40) d ∧ (o₃ rd).g.held 0x40 = 1 := by
   obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
