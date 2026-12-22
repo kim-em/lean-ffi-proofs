@@ -1,0 +1,402 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import LeanObjectModel.ApplyI
+
+/-!
+# Other threads' steps inside an application's phases (milestone 5, A3d-3b)
+
+A3d-3a's `ApplyAuxI` admits other threads' steps at four boundaries of
+each round of `lean_apply_n` and inside its codes, and runs each runtime
+phase as an uninterrupted batch (`ApplyPhaseB`). Here each phase is the
+runtime's own sequence of atomic operations (`ApplyPrim`: a count's
+increment or drop, an exclusive free, `apply_oversat`'s retirement and
+its free, and `fix_args`'s allocator grant, stores into its pending
+block and adoption), in the runtime's order (`ApplyPhaseProg`), with
+other threads' steps between any two of them (`ApplyPhaseS`, its log
+`ApplyPhaseLog`). The application is A3d-3a's `ApplyAuxI` and `ApplyI`
+with `ApplyPhaseS` as the phase relation, unchanged: this file adds the
+phase relation and the run-level side for it, and edits no A3d-3a
+definition.
+
+Each operation stays one atomic step: another thread's step inside one
+(inside a deletion cascade, or between a shared count's check and its
+update) is OPSPLIT's, as for a code's operations (`IRun`). The run-level
+side walks each phase operation by operation: the other threads' steps
+before each operation realized from the state the previous one leaves
+(`ApplyPhaseEnv`), each operation's domain asked at the state it
+actually starts from (`ApplyPrimDom`, through `ApplyPhaseDom`), and the
+state after it named by the operation alone (`ApplyPrimPost`), relative
+to the state it starts from, not to the phase's entry.
+-/
+
+@[expose] public section
+
+namespace LeanObjectModel
+
+variable {A : AddrProfile} {Ψ : RetPolicy}
+
+/-! ## The phases as the runtime's operations -/
+
+/-- **The call's own atomic operations an application's phases are made
+of** (trusted: docs/TRUST.md), each one step of the existing granularity:
+- `dec w`: `lean_dec_ref(w)` of an object (`Prim.decRef`, its deletion
+  included);
+- `inc w`: `lean_inc_ref(w)` of an object (`Prim.incRefN` of 1);
+- `free f`: `lean_free_object(f)`, an exclusive closure's release;
+- `retire f n`: `apply_oversat`'s exclusive closure `f`, of extent `n`,
+  turned into a pending block the call holds (`AllocStep.retire`);
+- `freeRetired f n rd₀`: that block freed after the call, its bytes
+  those it was retired with (`rd₀`);
+- `alloc r n`: `lean_alloc_object`'s grant of `n` bytes at `r`, a
+  pending block (`AllocStep.alloc`);
+- `init r n p m`: stores into the pending block `(r, n)`, the bytes
+  `[p, p + m)` (`AllocStep.init`);
+- `adopt r o`: that block published as the object `o`
+  (`AllocStep.adopt`). -/
+inductive ApplyPrim where
+  | dec (w : Nat)
+  | inc (w : Nat)
+  | free (f : Nat)
+  | retire (f n : Nat)
+  | freeRetired (f n : Nat) (rd₀ : ByteReader)
+  | alloc (r n : Nat)
+  | init (r n p m : Nat)
+  | adopt (r : Nat) (o : Obj)
+
+/-- **An operation's view and bytes** (trusted: docs/TRUST.md), from
+`s` to `t`, as the existing contracts state it: `DecRef`; `IncRefN` of
+1; `FreeObject`; for a retirement, the block recorded with the object's
+extent, the object gone and its block pending (`AllocView.retire`), the
+bytes kept (`OverCall`'s exclusive arm); `FreeRetired`; for a grant, a
+fresh block (`AllocView.FreshBlock`) within mimalloc's largest request
+(`mallocMax`: a larger one fails), pending, its bytes any
+(`AllocStep.alloc`); for stores, inside a pending block, only the
+stored bytes changed; for an adoption, the pending block of the
+object's extent at an address with no object, its bytes encoding the
+object (`ObjAt`, `ZeroPadded`), published (`AllocView.publish`), the
+bytes kept. No other runtime semantics: a step only names a
+contract's piece. -/
+def ApplyPrimI (A : AddrProfile) (E : RuntimeEnv A) : ApplyPrim → ApplySnap → ApplySnap → Prop
+  | .dec w, s, t => DecRef w s.1 s.2 (.ok t)
+  | .inc w, s, t => IncRefN w 1 s.1 s.2 (.ok t)
+  | .free f, s, t => FreeObject f s.1 s.2 (.ok t)
+  | .retire f n, s, t => (f, n) ∈ s.1.blocks ∧ (∃ o, s.1.heap f = some o ∧ n = o.extent) ∧
+      t = (s.1.retire f n, s.2)
+  | .freeRetired f n rd₀, s, t => FreeRetired f n rd₀ s.1 s.2 t.1 t.2
+  | .alloc r n, s, t => s.1.FreshBlock E n r ∧ n ≤ mallocMax ∧
+      t.1 = { s.1 with pending := (r, n) :: s.1.pending } ∧ WritesOnly s.2 t.2 r n
+  | .init r n p m, s, t => (r, n) ∈ s.1.pending ∧ r ≤ p ∧ p + m ≤ r + n ∧ t.1 = s.1 ∧
+      WritesOnly s.2 t.2 p m
+  | .adopt r o, s, t => (r, o.extent) ∈ s.1.pending ∧ s.1.heap r = none ∧ ObjAt A s.2 r o ∧
+      ZeroPadded s.2 r o ∧ t = (s.1.publish r o, s.2)
+
+/-- The operations of the release of the closure `f`, read as `o`
+(`ReleaseClosure`, in the runtime's order): an exclusive one (a
+single-threaded count of 1) freed; otherwise `lean_inc` of each of its
+object captures in slot order, a capture twice in the slots incremented
+twice, then `lean_dec_ref(f)`. -/
+def ApplyReleaseProg (f : Nat) (o : Obj) : List ApplyPrim :=
+  if o.1.rc = 1 then [.free f] else o.2.refs.map .inc ++ [.dec f]
+
+/-- **A phase's operations in the runtime's order** (trusted:
+docs/TRUST.md), its branches decided from the view at the phase's start
+(`s`) or, for an over-application, from the header recorded at its
+dispatch (`m.hdr`, the view at the same start: `ApplyAuxI.over`); `none`
+when the closure the phase reads is not there:
+- the scalar arm: `lean_dec` of each argument in order, nothing for a
+  tagged scalar;
+- the saturated arm: the release of `f` (`ApplyReleaseProg`);
+- `fix_args` returning `r`: the grant of the fresh closure's block,
+  the stores of its header and fixed arguments, the release of `f`, the
+  stores of the new arguments, and the adoption (apply.cpp:13-37; the
+  runtime interleaves each fixed argument's store with its `lean_inc`,
+  a store into the call's own pending block, which nothing else reads
+  or writes, made here before the increments, as `FixArgs.ownRun`
+  does); its abort (`underAbort`) is the grant's failure, no operation;
+- `OverCall`: through `lean_apply_m` the release of `f`; through
+  `apply_oversat` an exclusive `f` retired (its block of `m.n` bytes),
+  a shared one's object captures incremented in slot order;
+- `OverReturn`: nothing through `lean_apply_m`, through
+  `apply_oversat` the retired block freed (from `m.bytes`) or a shared
+  `f` dropped.
+The runtime reads `f`'s count again inside a phase (`fix_args` after
+its grant, `apply_exact`'s large-arity fallback); the decision is the
+same at each read (`ApplyPhaseProg.decision_stable`, `ApplySRun.lean`),
+so it is made once, here. -/
+def ApplyPhaseProg : ApplyPhaseOp → ApplySnap → Option (List ApplyPrim)
+  | .scalar args, _ => some ((args.filter fun w => ¬ IsScalar w).map .dec)
+  | .exact f, s => match s.1.heap f with
+    | some (hdr, .closure fn ar fixed) => some (ApplyReleaseProg f (hdr, .closure fn ar fixed))
+    | _ => none
+  | .under f args r, s => match s.1.heap f with
+    | some (hdr, .closure fn ar fixed) =>
+      some ([.alloc r (fixArgsObj fn ar (fixed ++ args)).extent,
+          .init r (fixArgsObj fn ar (fixed ++ args)).extent r
+            (Layout.closureObjsOff + 8 * fixed.length)] ++
+        ApplyReleaseProg f (hdr, .closure fn ar fixed) ++
+        [.init r (fixArgsObj fn ar (fixed ++ args)).extent
+            (r + Layout.closureObjsOff + 8 * fixed.length) (8 * args.length),
+          .adopt r (fixArgsObj fn ar (fixed ++ args))])
+    | _ => none
+  | .underAbort _ _, _ => some []
+  | .over f d m, _ =>
+    if m.rf then some (ApplyReleaseProg f (m.hdr, .closure d.fn d.ar d.fixed))
+    else if m.hdr.rc = 1 then some [.retire f m.n]
+    else some ((ObjBody.closure d.fn d.ar d.fixed).refs.map .inc)
+  | .cleanup f m, _ =>
+    some (if m.rf then [] else if m.hdr.rc = 1 then [.freeRetired f m.n m.bytes] else [.dec f])
+
+/-- **A phase's log** (trusted: docs/TRUST.md): for each of its
+operations, in order, the other threads' steps before it (`ApplyGap`)
+and the view and bytes after it. -/
+abbrev ApplyPhaseLog := List (ApplyGap × ApplySnap)
+
+/-- **Operations among other threads' steps** (trusted: docs/TRUST.md):
+from `s`, each operation runs at the view and bytes the other threads'
+steps before it leave (`ApplyGap.endAt`), its logged view and bytes its
+outcome (`ApplyPrimI`), to `u`. -/
+inductive ApplyStepsI (A : AddrProfile) (E : RuntimeEnv A) :
+    List ApplyPrim → ApplySnap → ApplyPhaseLog → ApplySnap → Prop
+  | nil (s : ApplySnap) : ApplyStepsI A E [] s [] s
+  | cons {p : ApplyPrim} {ps : List ApplyPrim} {s t u : ApplySnap} {g : ApplyGap}
+      {log : ApplyPhaseLog} :
+      ApplyPrimI A E p (g.endAt s) t → ApplyStepsI A E ps t log u →
+      ApplyStepsI A E (p :: ps) s ((g, t) :: log) u
+
+/-- **The runtime's phases as their operations among other threads'
+steps** (trusted: docs/TRUST.md), A3d-3a's `ApplyPhaseRel` with the log
+`ApplyPhaseLog`: a phase's operations (`ApplyPhaseProg`, from its start
+`s`) run in order with other threads' steps between them
+(`ApplyStepsI`), none before the first (the steps before a phase are
+its boundary's, `ApplyBlock.before`) and none after the last (the next
+boundary's); a phase of no operation is its start, with an empty log.
+`OverCall`'s saved bytes (`m.bytes`, which `OverReturn` frees from) are
+its actual end's. `fix_args`'s abort is its grant's failure: no
+operation and no log. -/
+def ApplyPhaseS (A : AddrProfile) (E : RuntimeEnv A) : ApplyPhaseRel ApplyPhaseLog :=
+  fun op s log out => match op with
+  | .underAbort _ _ => out = .abort ∧ log = []
+  | _ => ∃ ps t, ApplyPhaseProg op s = some ps ∧ out = .ok t ∧ (∀ e ∈ log.head?, e.1 = []) ∧
+      ApplyStepsI A E ps s log t ∧ ∀ f d m, op = .over f d m → m.bytes = t.2
+
+/-! ## Realizing a phase's operations as a run -/
+
+/-- Which other threads' steps an application admits inside its phases
+(trusted: docs/TRUST.md): before the `k`-th operation (`k ≥ 1`) of the
+phase `op` (`fun _ _ es => es = []`: none, the batch phases). -/
+abbrev ApplyStepPolicy := ApplyPhaseOp → Nat → ApplyGap → Prop
+
+/-- **The state after an operation** (trusted: docs/TRUST.md), from the
+caller's state `e` it runs at, to `u`, its view and bytes `t`: the
+call's references, the threads' together (`held`), the ledger, the
+token lists and the call's tokens changed as the operation's own step
+changes them, and nothing else (the deletion list, deletions in
+progress, markings, operations in flight and the caller's tokens
+kept):
+- a drop spends the call's reference, its ledger gaining its skips
+  (`DropSkips`, on the heap it runs on);
+- an increment gains one, its ledger its skips (`incEachList`);
+- an exclusive free and a retirement trade the call's reference for the
+  object's references, a retirement's block the call's new raw token;
+- the retired block's free spends its token;
+- a grant's block is the call's new raw token, the stores keep the
+  tokens, and an adoption spends the block's token, the object's
+  references moving into it, the call holding the one to it.
+A token-list change re-forms the call's tokens as `OwnStepM.alloc`
+asks: what was the call's or no one's, among the new lists. -/
+def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
+  | .dec w, e, t, u => ∃ L₂, DropSkips e.g.V.heap t.1.heap w L₂ ∧
+      u = ⟨⟨t.1, t.2, fun q => e.g.held q - single w q, e.g.L ++ L₂, e.g.D, e.g.dels, e.g.raw,
+        e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q - single w q, e.mineTok, e.hfTok⟩
+  | .inc w, e, t, u =>
+      u = ⟨⟨t.1, t.2, fun q => e.g.held q + single w q, e.g.L ++ incEachList e.g.V.heap [w], e.g.D,
+        e.g.dels, e.g.raw, e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q + single w q, e.mineTok,
+        e.hfTok⟩
+  | .free f, e, t, u => ∃ o, e.g.V.heap f = some o ∧
+      u = ⟨⟨t.1, t.2, fun q => e.g.held q + o.2.refs.count q - single f q, e.g.L, e.g.D, e.g.dels,
+        e.g.raw, e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q + o.2.refs.count q - single f q,
+        e.mineTok, e.hfTok⟩
+  | .retire f n, e, t, u => ∃ o, e.g.V.heap f = some o ∧
+      u = ⟨⟨t.1, t.2, fun q => e.g.held q + o.2.refs.count q - single f q, e.g.L, e.g.D, e.g.dels,
+        (f, n) :: e.g.raw, e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q + o.2.refs.count q - single f q,
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (f, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
+  | .freeRetired f n _, e, t, u =>
+      u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, e.g.raw.erase (f, n), e.g.resv.erase (f, n),
+        e.g.marks, e.g.pend⟩, e.mine,
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧
+          b ∈ e.g.raw.erase (f, n) ++ e.g.resv.erase (f, n), e.hfTok⟩
+  | .alloc r n, e, t, u =>
+      u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, (r, n) :: e.g.raw, e.g.resv, e.g.marks,
+        e.g.pend⟩, e.mine,
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (r, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
+  | .init _ _ _ _, e, t, u =>
+      u = ⟨{ e.g with V := t.1, rd := t.2 }, e.mine,
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ e.g.raw ++ e.g.resv, e.hfTok⟩
+  | .adopt r o, e, t, u =>
+      u = ⟨⟨t.1, t.2, fun q => e.g.held q + single r q - o.2.refs.count q, e.g.L, e.g.D, e.g.dels,
+        e.g.raw.erase (r, o.extent), e.g.resv, e.g.marks, e.g.pend⟩,
+        fun q => e.mine q + single r q - o.2.refs.count q,
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ e.g.raw.erase (r, o.extent) ++ e.g.resv,
+        e.hfTok⟩
+
+/-- **An operation's domain** (trusted: docs/TRUST.md), what it asks
+that neither the discipline nor the layout gives, at the caller's state
+`e` it actually starts from (after the other threads' steps before it),
+given its outcome `t`, for the protected set `Q₀`:
+- a drop: `DropDom` there (what it can exhaust allocator-backed,
+  packable unless it is the dropped object, not a task; no
+  single-threaded protected object touched);
+- an increment: a protected object's count at most 0 there (not
+  single-threaded, which the increment would change);
+- an exclusive free: every ledger entry about `f` a `stale` one,
+  `f` allocator-backed, not protected;
+- a retirement: every ledger entry about `f` a `stale` one, not
+  protected;
+- a grant: a packable base (the runtime's worklist bound, which the
+  adopted closure's address needs), on its success;
+- the retired block's free, the stores and the adoption: nothing.
+That the operation's own preconditions hold (the call holds what it
+drops, a closure it holds reaches what it increments, the decision's
+count) is derived from the walk, not asked. -/
+def ApplyPrimDom (Q₀ : Nat → Prop) : ApplyPrim → RunState → ApplySnap → Prop
+  | .dec w, e, _ => DropDom Q₀ e.g w
+  | .inc w, e, _ => Q₀ w → ∀ o, e.g.V.heap w = some o → o.1.rc ≤ 0
+  | .free f, e, _ => ∀ o, e.g.V.heap f = some o → StaleOnly e.g.L f ∧ AllocBacked e.g.V f o ∧ ¬ Q₀ f
+  | .retire f _, e, _ => StaleOnly e.g.L f ∧ ¬ Q₀ f
+  | .freeRetired _ _ _, _, _ => True
+  | .alloc r _, _, _ => Packable r
+  | .init _ _ _ _, _, _ => True
+  | .adopt _ _, _, _ => True
+
+/-- **A phase's operations realized** (trusted: docs/TRUST.md), from the
+caller's state `u` at the phase's start, along its log: the other
+threads' steps before each operation but the first admitted
+(`Bi op k`) and realized as a run (`ApplyGapTrace`) from the state the
+previous operation leaves, and each operation's end named by
+`ApplyPrimPost` from the state it runs at, each asked only at a state
+the application's run reaches (`ApplyReady`); `K` at the last
+operation's end. A log of another length than the operations' is
+`False`. -/
+def ApplyPhaseEnv (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat)
+    (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
+    Nat → List ApplyPrim → ApplyPhaseLog → RunState → (RunState → Prop) → Prop
+  | _, [], [], u, K => K u
+  | k, p :: ps, (g, t) :: log, u, K =>
+    (if k = 0 then g = [] ∧ (ApplyReady A Q hf u → ∀ u', ApplyPrimPost p u t u' → ApplyReady A Q hf u' →
+        ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K)
+      else Bi op k g ∧ ∃ e, ApplyGapTrace A Ψ Q hf u g e ∧ (ApplyReady A Q hf e →
+        ∀ u', ApplyPrimPost p e t u' → ApplyReady A Q hf u' →
+          ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K))
+  | _, _, _, _, _ => False
+
+/-- **A phase's domain** (trusted: docs/TRUST.md), from the caller's
+state `u` at the phase's start: each operation's domain
+(`ApplyPrimDom`) at every state it can start from, after every admitted
+realization of the other threads' steps before it (none before the
+first), for each of its outcomes there, and the rest from each state
+it can leave; `K` at every end. Each asked only at a state the
+application's run reaches (`ApplyReady`). -/
+def ApplyPhaseDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (E : RuntimeEnv A) (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
+    Nat → List ApplyPrim → RunState → (RunState → Prop) → Prop
+  | _, [], u, K => K u
+  | k, p :: ps, u, K =>
+    ∀ g e, (if k = 0 then g = [] else Bi op k g) → ApplyGapTrace A Ψ Q hf u g e → ApplyReady A Q hf e →
+      ∀ t, ApplyPrimI A E p (e.g.V, e.g.rd) t → ApplyPrimDom Q₀ p e t ∧
+        ∀ u', ApplyPrimPost p e t u' → ApplyReady A Q hf u' →
+          ApplyPhaseDom A Ψ Q₀ Q hf E Bi op (k + 1) ps u' K
+
+/-- **The other threads' steps a transcript names, realized, inside the
+phases too** (trusted: docs/TRUST.md): A3d-3a's `ApplyEnvSteps` for
+`ApplyPhaseS`'s transcripts, each phase walked operation by operation
+(`ApplyPhaseEnv`, the inner steps those `Bi` admits) from the state the
+boundary before it leaves, the next boundary from the phase's actual
+end; `OverReturn`, which has at most one operation and no inner step,
+named by `OverExit` as in A3d-3a. `False` at the three abort
+constructors. -/
+def ApplyEnvStepsS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
+    (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) :
+    RunState → Nat → List Nat → ApplyObsI ApplyPhaseLog → Prop
+  | σ, _, args, .scalar b after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
+        ApplyPhaseEnv A Ψ Q hf Bi (.scalar args) 0 ps b.log s fun u =>
+          ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
+  | σ, f, args, .under b r after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+        ApplyPhaseEnv A Ψ Q hf Bi (.under f args r) 0 ps b.log s fun u =>
+          ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
+  | σ, f, args, .exact b d enter io _ _ after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
+        ApplyPhaseEnv A Ψ Q hf Bi (.exact f) 0 ps b.log s fun u =>
+          ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
+            ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args) io fun w => ApplyReady A Q hf w →
+              ApplyGapTake A Ψ Q hf B .finish after w fun _ => True
+  | σ, f, args, .over b d m enter io g _ c rest =>
+      ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
+      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some ps →
+        ApplyPhaseEnv A Ψ Q hf Bi (.over f d m) 0 ps b.log s fun u =>
+          ApplyGapTake A Ψ Q hf B .enter enter u fun e => ApplyReady A Q hf e →
+            ApplyCodePath A Ψ Q₀ Q hf e (d.fixed ++ args.take (d.ar - d.fixed.length)) io fun w =>
+              ApplyReady A Q hf w →
+              ApplyGapTake A Ψ Q hf B .cleanup c.before w fun x => ApplyReady A Q hf x →
+                ∀ u₃, OverExit m.rf f m.hdr m.n x c.stop.1 c.stop.2 u₃ →
+                  ApplyEnvStepsS A Ψ Q₀ Q hf B Bi u₃ g (args.drop (d.ar - d.fixed.length)) rest
+  | _, _, _, .underAbort _ _ => False
+  | _, _, _, .exactAbort _ _ _ _ => False
+  | _, _, _, .overAbort _ _ _ _ _ => False
+
+/-- **The domain of `lean_apply_n(f, args)` with other threads' steps
+inside its phases** (trusted: docs/TRUST.md): A3d-3a's `ApplyDomI` with
+each phase's domain asked operation by operation (`ApplyPhaseDom`, the
+inner steps those `Bi` admits), at the state each operation actually
+starts from, and what follows a phase at its actual end: the
+continuation `P r u` after the steps before a round's return; a code's
+contract among other threads (`ILiftsAt`) after the steps before its
+entry; after the code, `ResumeDropOK` (for a shared closure through
+`apply_oversat`) and the rest's domain at the state `OverReturn` leaves
+(`OverExit`, `OverReturn` from the bytes at `OverCall`'s actual end), as
+in A3d-3a. For an over-application through `apply_oversat` with a shared
+closure, that a protected closure's count is at most 0 at its dispatch
+(the drop after the call changes no single-threaded protected object),
+as A3d-3a asks. -/
+def ApplyDomS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+    (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) (P : Nat → RunState → Prop) :
+    Nat → RunState → Nat → List Nat → Prop
+  | 0, _, _, _ => True
+  | fuel + 1, σ, f, args => ApplyGapClose A Ψ Q hf B .dispatch σ fun s =>
+    if IsScalar f then ∀ ps, ApplyPhaseProg (.scalar args) (s.g.V, s.g.rd) = some ps →
+      ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.scalar args) 0 ps s fun u => ApplyGapClose A Ψ Q hf B .finish u (P f)
+    else ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →
+      match applyCase fixed.length ar args.length with
+      | .under => ∀ r ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+          ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.under f args r) 0 ps s fun u =>
+            ApplyGapClose A Ψ Q hf B .finish u (P r)
+      | .exact => ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
+          ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.exact f) 0 ps s fun s₁ =>
+          ∀ spec, S fn = some spec →
+          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
+          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args))) E
+            (e.callee (argRefs (fixed ++ args))) spec (fixed ++ args) e.g.V e.g.rd fun g t =>
+              ApplyGapClose A Ψ Q hf B .finish (e.resume (argRefs (fixed ++ args)) t) (P g)
+      | .over rf =>
+        (rf = false → hdr.rc ≠ 1 → Q₀ f → hdr.rc ≤ 0) ∧
+        ∀ m : ApplySaved, m.rf = rf → m.hdr = hdr → ∀ ps,
+          ApplyPhaseProg (.over f ⟨fn, ar, fixed⟩ m) (s.g.V, s.g.rd) = some ps →
+          ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.over f ⟨fn, ar, fixed⟩ m) 0 ps s fun s₁ =>
+          m.bytes = s₁.g.rd → ∀ spec, S fn = some spec →
+          ApplyGapClose A Ψ Q hf B .enter s₁ fun e =>
+          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (e.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
+            (e.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
+            spec (fixed ++ args.take (ar - fixed.length)) e.g.V e.g.rd fun g t =>
+              ApplyGapClose A Ψ Q hf B .cleanup
+                (e.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) fun w =>
+                (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q₀ w.g f) ∧
+                ∀ V₃ rd₃, OverReturn rf f hdr m.n m.bytes w.g.V w.g.rd V₃ rd₃ →
+                  ∀ σ₃, OverExit rf f hdr m.n w V₃ rd₃ σ₃ →
+                    ApplyDomS A Ψ Q₀ Q hf S E B Bi P fuel σ₃ g (args.drop (ar - fixed.length))
+
+end LeanObjectModel

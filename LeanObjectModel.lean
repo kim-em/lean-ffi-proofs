@@ -81,6 +81,10 @@ public import LeanObjectModel.CallLiftI
 public import LeanObjectModel.OwnApply
 public import LeanObjectModel.ApplyI
 public import LeanObjectModel.ApplyIRun
+public import LeanObjectModel.ApplyS
+public import LeanObjectModel.ApplySPrim
+public import LeanObjectModel.ApplySRun
+public import LeanObjectModel.ApplySNest
 public import LeanObjectModel.MarkPrivate
 public import LeanObjectModel.MarkSolo
 public import LeanObjectModel.OwnForce
