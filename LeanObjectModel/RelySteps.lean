@@ -13736,7 +13736,9 @@ call takes it:
   (`Qm \ Q`, `GRun.callMut`) is the client's assumption, made in
   choosing `Qm`, that no other thread writes it during the call: the
   runtime has no protocol that keeps a shared ref's body, as it has for
-  a claimed thunk. A stuck single-threaded ref, which `ref_maybe_mt`
+  a claimed thunk. The other threads' steps at a write permission `P`
+  (`OtherStepP`, the lift's `ILiftsP`) drop the assumption for the
+  objects of `P`; the lift at `P ≠ ⊥` is SC-2P's. A stuck single-threaded ref, which `ref_maybe_mt`
   sends down the atomic path too, is not covered (STREF);
 - `walk`: a step of the call's own `lean_mark_mt`, split as another
   thread's is (`MarkSplit`, so an `EnvStepP.walk` when another call takes

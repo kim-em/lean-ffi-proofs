@@ -578,7 +578,7 @@ covers, and each of the code's other operations atomic (a ref exchange,
 It is stated of one entry, any of the discipline's, and derived from
 the code's contract (`ILiftsAt.codeRunsAt`): the code's run among other
 threads' changes lifted to the callee's own steps and the other
-threads' from `κ` (`ILifts.trace`, `ILifts.fin`). -/
+threads' from `κ` (`ILifts.trace`, `ILifts.fin`). At a write permission `Pw` (SC-2): the states `DisciplineP Q Pw`, the other threads' steps and lifts at `Pw`, a callee's at its caller's; `CodeRunsAt` is the instance at `Pw = ⊥`. -/
 def CodeRunsAtP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (κ : RunState)
     (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
@@ -635,7 +635,7 @@ follows (`LiftStepOK.of_entry`), and at each lifted return state
 `TraceSkips`), `P` holds of the result. Every part is a condition on
 the code's entry or its own legal run, not a witness: `P` is what the
 application asks after the code. It gives the code's run
-(`CodeLiftsAt.codeRunsAt`). -/
+(`CodeLiftsAt.codeRunsAt`). At a write permission `Pw` (SC-2): the states `DisciplineP Q Pw`, the other threads' steps and lifts at `Pw`, a callee's at its caller's; `CodeLiftsAt` is the instance at `Pw = ⊥`. -/
 def CodeLiftsAtP (A : AddrProfile) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A)
     (κ : RunState) (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
@@ -681,7 +681,7 @@ but no lift of an aborting execution reaches one); a later theorem about
 aborts among other threads must add that check (an `ILifts` with a trivial end for the aborting executions). It
 gives the code's run
 (`ILiftsAt.codeRunsAt`); a code no other thread interferes with meets
-it from its sequential contract (`CodeLiftsAt.iLiftsAt`). -/
+it from its sequential contract (`CodeLiftsAt.iLiftsAt`). At a write permission `Pw` (SC-2): the states `DisciplineP Q Pw`, the other threads' steps and lifts at `Pw`, a callee's at its caller's; `ILiftsAt` is the instance at `Pw = ⊥`. -/
 def ILiftsAtP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A)
     (κ : RunState) (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
@@ -780,7 +780,7 @@ deletion list, deletions in progress, token lists, markings and
 operations in flight; `σ`'s tokens of the call's (`fix_args`'s block
 adopted) and of its caller's frame. `ApplyDom`'s scalar and `fix_args`
 arms ask their continuation at every such state: the end their own
-steps leave, named as `OverExit` names `OverReturn`'s. -/
+steps leave, named as `OverExit` names `OverReturn`'s. At a write permission `Pw` (SC-2): the states `DisciplineP Q Pw`, the other threads' steps and lifts at `Pw`, a callee's at its caller's; `ApplyEnd` is the instance at `Pw = ⊥`. -/
 def ApplyEndP (A : AddrProfile) (Q Pw : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (f : Nat)
     (args : List Nat) (r : Nat) (V' : AllocView) (rd' : ByteReader) (Sk : List InFlight → Prop)
     (u : RunState) : Prop :=
@@ -814,7 +814,7 @@ end `u` returning `r` (what the caller does next, asked where it runs):
   code's run tied to its contract, ending where the drop of a shared
   `f` after the call has its domain (`ResumeDropOK`), and where the
   domain of the application of the result to the rest holds at the
-  state `OverReturn` leaves. -/
+  state `OverReturn` leaves. At a write permission `Pw` (SC-2): the states `DisciplineP Q Pw`, the other threads' steps and lifts at `Pw`, a callee's at its caller's; `ApplyDom` is the instance at `Pw = ⊥`. -/
 def ApplyDomP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (P : Nat → RunState → Prop) : Nat → RunState → Nat → List Nat → Prop
   | 0, _, _, _ => True

@@ -1904,9 +1904,7 @@ and its exit are on main.
     `SCallPost`, with the summary, entry, nesting, global-invariant,
     layout and frame results over it, `IRun.callGlobal_reads` among
     them; restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is
-    queued as SEQMARK-S2); a mark
-    reserving an object the caller lent to the call in place (in the
-    discipline's `Q` but not the own steps' `Q₀`; SC-2, with A3d); a
+    queued as SEQMARK-S2); a
     stuck single-threaded ref's exchange (STREF); the single-threaded
     path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s
     `InPlace` admits no ref), and a ref exchange as a sequential
@@ -2368,7 +2366,7 @@ and its exit are on main.
     `Q x → P x`, while `Ψ`, `RefSwapOK` and the retention and count rules
     stay over the whole of `Q`. `EnvStep`, `OtherStep` and `Discipline`
     are the abbreviations at `P = ⊥`, every merged statement unchanged
-    (the pre-`P` definitions kept verbatim and proved equivalent, and the
+    by `P` (the pre-`P` definitions kept verbatim and proved equivalent, and the
     re-derived `OtherStep.frame`, `OtherStep.discipline` and
     `Discipline.step` checked at their merged types,
     `tests/LeanObjectModelTests/EnvStepP.lean`). `OtherStepP.frame`: an
@@ -2380,15 +2378,48 @@ and its exit are on main.
     returned). `DisciplineP.step` takes its premise on `Q \ Q₀` factored:
     each such object present after the step, and retained stably
     (`StableReach`) if its count turns negative there (`Discipline.step`
-    derives it from the caller's reference, `0 < hf a`). The lent-mark
-    side (`LentMark`, `LentRun`) and the lift re-indexed at `(Q₀, Q, P)`
-    follow in SC-2's combined PR. Non-vacuity: another thread's claim of
+    derives it from the caller's reference, `0 < hf a`). Non-vacuity: another thread's claim of
     a protected shared thunk is an `OtherStepP` at `P` its address and
     no `OtherStep` (`EnvStepP.lean`, `NonVacuous`); another thread's
     opening of a get window on a protected ref in `P` is an `OtherStepP`
     into the discipline at `P`, the box its slot held retained through
     the window, while no discipline at `⊥` protects the ref with the window
     open (`NonVacuousWindow`).
+  - The call's own marking of a lent object, and the lift at `(Q₀, Q, P)`
+    (SC-2's combined PR; trusted `OwnStepM.walk`, `Discipline`'s
+    `reserved` and `markedHidden`, `LentMark`, `LentStep`, `LentRun`,
+    `SharedStep`, `SharedRun`, and `MarkSegmentP`, `MarkFailSegmentP`,
+    `ILiftsP`, `IEnvStepsP`, `ILiftTraceP`, `IRestartsP`, `CodeRunsAtP`,
+    `CodeLiftsAtP`, `ILiftsAtP`, `ApplyEndP`, `ApplyDomP`, the old names
+    their instances at `P = ⊥`). The call's own walk checks its own
+    steps' `Q₀` (`MarkSplit A Q₀`), so it may reserve and mark an object
+    of `Q \ Q₀` the caller lends it; the discipline asks `¬ Q` only of
+    what the call does not reserve (the old discipline implies the new,
+    `discipline_of_old`). `GRun.callMut`, `GRun.nestInPlace` and
+    `ApplyAux.nestRunMut` relate each lent object by a `LentRun`
+    (`InPlaceStep`s and `LentMark`, the count written to `markMtRc`'s),
+    `DisciplineP.step` and `OwnWalk.discipline_mut` admitting the lent
+    mark beside `CountMove`; `ApplyAux.nestKept` is now about an object
+    of `Q₀` (`TRun.reserved_notQ₀`: no state of the run reserves one).
+    The lift's definitions take `P`, the mark segments' own steps
+    `OwnStepM A Ψ Q₀ Q` (`MarkSegment.ret`, `.iRun`,
+    `MarkFailSegment.permitted` given `Q₀ ⊆ Q` and the frame's references
+    on `Q \ Q₀`), and `MarkSegment.solo`: the call's own marking of a
+    private object, run alone, is a segment. Every lift theorem is proved
+    at `P = ⊥`; at `P ≠ ⊥` (the publication-aware call, `SharedRun`'s
+    conclusions, `IRun.iLifts` at general `P`) is SC-2P's, which closes
+    the client's assumption on a lent ref the code exchanges (docs/TRUST.md,
+    `ApplyDom`'s row). Non-vacuity (`tests/LeanObjectModelTests/LentMark.lean`):
+    on a single-threaded object the caller lends (count 2, one reference
+    each), the call's own marking is a segment, after which the caller
+    sees a `LentRun` and no `InPlaceRun`; with the object in `Q₀` there is
+    no segment; mid-walk, the call-reserved lent object is in the
+    discipline, and no other thread's step reserves it; and `IRun.iLifts`
+    lifts `[mark]` at `Q₀ ≠ Q`.
+    Not yet covered: the lent mark of a stuck object (to `LEAN_RC_STICKY`,
+    a reset entry) and of a callee marking its caller's lent object
+    through `GRun.nestInPlace` as fixtures; a lent ref's exchange after
+    its mark as a fixture.
   - `r.get`'s null window (GETWIN-1; trusted definitions
     `PendingOp.refGet`, `PendingOp.getWord?`, `GState.getWin`,
     `GState.winCount`, `ObjBody.refill`, `GState.logHeap`, `LRetained`,

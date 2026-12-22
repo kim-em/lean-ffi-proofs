@@ -289,7 +289,7 @@ the contract's mark event holds (`IRun.mark`: every runtime caller marks
 an owned object). The segment spans
 the walk exactly, as the mark event does (`CallEvent.mark`): other
 threads' steps before its start or after its finish, and around a mark
-that returns at once, are `env` events of their own. -/
+that returns at once, are `env` events of their own. At a write permission `P` (SC-2): the other threads' steps inside the segment are `OtherStepP` at `P`, and its own steps `OwnStepM A Ψ Q₀ Q`, their walk checking `Q₀`; `MarkSegment` is the instance at `P = ⊥`. -/
 def MarkSegmentP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (w : Nat)
     (reqs : List Nat) (σ τ : RunState) : Prop :=
   σ.g.CallIdle ∧ τ.g.CallIdle ∧
@@ -330,7 +330,7 @@ executable itself catches it (`src/util/shell.cpp:358`, around
 `run_shell_main`, exiting with status 1 after finalization, other
 threads running meanwhile); that program is outside the premise (`g` is the failure's, the call's
 record in it failed and its marking not idle; the contract's end is at
-its view and bytes, `ICallEnd.markFailed`). -/
+its view and bytes, `ICallEnd.markFailed`). At a write permission `P` (SC-2), as `MarkSegmentP`; the failing split step checks `Q₀`; `MarkFailSegment` is the instance at `P = ⊥`. -/
 def MarkFailSegmentP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (w : Nat)
     (prior : List Nat) (n : Nat) (σ : RunState) (g : GState) : Prop :=
   σ.g.CallIdle ∧
@@ -619,7 +619,7 @@ Each rest is asked only of a state of the discipline at `Q`, laid out,
 with well-formed tokens, which every lifted run to it keeps (`ILifts.fin`).
 An event of the other threads' changes the call's references and
 tokens by none (`OtherStep.mine_eq`, `OtherStep.tokens`), as `IRun`'s
-event keeps them. -/
+event keeps them. At a write permission `P` (SC-2): the other threads' steps asked are `OtherStepP` at `P` (which may write a shared object of `Q ∩ P`, `SharedWrite`), the segments `MarkSegmentP` and the states `DisciplineP Q P`; `ILifts` is the instance at `P = ⊥`. -/
 def ILiftsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop
   | σ, s, [] => Fin σ s
@@ -665,7 +665,7 @@ Not what the code's contract asks: the premise under which
 threads' event (`IEnvSteps.own`). Its operation case asks every record
 of skips, so an actual interleaving, which takes one, need not give it;
 an interleaved application reads the lifted run it took directly
-(`ILifts.fin`). -/
+(`ILifts.fin`). At a write permission `P` (SC-2), as `ILiftsP`, its segments' own steps protecting `Q₀`; `IEnvSteps` is the instance at `P = ⊥`. -/
 def IEnvStepsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) :
     RunState → CallState → List CallEvent → Prop
   | _, _, [] => True
@@ -715,7 +715,7 @@ mark, between its start and its finish: an operation's run admits none
 any environment. The trace of an
 interleaved execution as the model runs it: `ILifts` gives `Fin` at
 the end of every one (`ILifts.fin`), and `IEnvSteps` that one exists
-(`ILifts.trace`). -/
+(`ILifts.trace`). At a write permission `P` (SC-2), as `ILiftsP`; `ILiftTrace` is the instance at `P = ⊥`. -/
 inductive ILiftTraceP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) :
     RunState → CallState → List CallEvent → RunState → Prop
   | nil (σ : RunState) (s : CallState) : ILiftTraceP A Ψ Q₀ Q P hf σ s [] σ
@@ -1096,7 +1096,7 @@ count is `is_unshared` and on the atomic path too; its caller and policy
 clauses are the client's); and the call's globals rooted, from which
 `IRun.iLifts` derives the rest (the ref reached by the call, off the
 deletion list, with no `stale` slot, `CallState.Reads.callAccessible_of_discipline`);
-the rest restarted at its lifted next state. -/
+the rest restarted at its lifted next state. At a write permission `P` (SC-2), as `ILiftsP`; `IRestarts` is the instance at `P = ⊥`. -/
 def IRestartsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop
   | σ, s, [] => Fin σ s
