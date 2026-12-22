@@ -194,7 +194,8 @@ theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunSta
   | @update y _ _ step own priv consumed mine mineTok hfTok =>
     refine .update (step.mono hQ) ?_ ?_ (fun q => Nat.le_trans (consumed q) (Nat.le_add_right _ _))
       ?_ ?_ rfl
-    · simp only [RunState.resume, RunState.calleeHf] at own ⊢
+    · have := consumed y
+      simp only [RunState.resume, RunState.calleeHf] at own ⊢
       rcases own with h | ⟨size, w, hb, hpos⟩
       · exact .inl (by omega)
       · by_cases h0 : 0 < hf y
@@ -348,6 +349,93 @@ theorem GRun.nest {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a :
     GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ (σ.resume a t) := by
   have := h.resume (fun _ h => h) (hd.callee ha hcom) rfl
   rwa [RunState.resume_callee ha] at this
+
+/-- A loan the caller passes to its callee (`0 < a x`) is a loan of the
+callee's at its entry. -/
+theorem LoanLive.callee {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} {x : Nat} {o : Obj}
+    (ha : ∀ q, a q ≤ σ.mine q) (hl : LoanLive hf σ x o) (hx : 0 < a x) :
+    LoanLive (σ.calleeHf hf a) (σ.callee a) x o := by
+  obtain ⟨ho, -, hna, hnd⟩ := hl
+  refine ⟨ho, hx, fun h => hna ?_, fun h => hnd ?_⟩
+  · rw [← RunState.resume_callee ha, Accessible.resume]; exact h
+  · rw [← RunState.resume_callee ha, DelAccess.resume]; exact h
+
+/-- A loan of the callee's is the caller's, seen through `resume`. -/
+theorem LoanLive.resume {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} {t : RunState} {x : Nat}
+    {o : Obj} (hl : LoanLive (σ.calleeHf hf a) t x o) : LoanLive hf (σ.resume a t) x o := by
+  obtain ⟨ho, hm, hna, hnd⟩ := hl
+  exact ⟨ho, by simp only [RunState.resume]; omega, by rw [Accessible.resume]; exact hna,
+    by rw [DelAccess.resume]; exact hnd⟩
+
+/-- **A loan along a run's trace** (trusted: docs/TRUST.md;
+`TRun.loan`), from a state where it is live with the object `o` at
+`a`: at each step of the trace `tr` (each entry's state the one after
+it), either the loan is still live, the object there related to the one
+before by an `InPlaceStep` (with no references of a caller's to floor
+it) and, at another thread's step, the same, and the rest of the trace
+is so too; or the step is the call's own (`own`) and the loan ends at
+it, nothing being claimed of the rest. Only a trace that reaches `done`
+without a `stop` shows the loan live throughout: after a `stop` the
+call may take a reference back, live again at the end, which the trace
+does not follow. A loan that ends is ended by the call. -/
+inductive LoanTrace (hf : Nat → Nat) (a : Nat) : Obj → List RunStep → Prop
+  | done (o : Obj) : LoanTrace hf a o []
+  | live {o o₁ : Obj} {st : RunStep} {tr : List RunStep} : LoanLive hf st.post a o₁ →
+      InPlaceStep 0 o o₁ → (st.own = false → o₁ = o) → LoanTrace hf a o₁ tr →
+      LoanTrace hf a o (st :: tr)
+  | stop {o : Obj} {st : RunStep} {tr : List RunStep} : st.own = true →
+      (∀ o₁, ¬ LoanLive hf st.post a o₁) → LoanTrace hf a o (st :: tr)
+
+/-- **The frame of an object the caller moves into the call** (an owned
+argument: an exclusive constructor, array, scalar array or string, or a
+ref, whose reference the call holds, `mine`, and the caller need not).
+Along a traced run of the call among other threads, from a state of the
+discipline, a live loan (`LoanLive`) is followed by `LoanTrace`: it
+stays live, the object changed only by `InPlaceStep`s (its body only
+by the call's in-place updates, its count only by the call's moves of
+its references, unshared while single-threaded), until, if ever, one of
+the call's own steps ends it (the call drops its last reference, the
+object possibly freed or retired, or moves it into a slot); the other
+threads' steps keep it (`OtherStep.loanLive`). After the loan ends the
+trace claims nothing of the address, even if the call takes a
+reference to the object back. -/
+theorem TRun.loan {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep} {s s' : RunState}
+    (h : TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) tr c p s s') (hd : Discipline Q hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) {a : Nat} {o : Obj}
+    (hl : LoanLive hf s a o) : LoanTrace hf a o tr := by
+  induction h generalizing o with
+  | done => exact .done o
+  | @own tr c₀ p₀ c' p' s s₁ s₂ hs _ ih =>
+    have hd₁ := (hs.discipline_mut hQ₀ hM hd).2.1
+    by_cases hlive : ∃ o₁, LoanLive hf s₁ a o₁
+    · obtain ⟨o₁, hl₁⟩ := hlive
+      exact .live hl₁ (hs.loanStep hd.inv hl.1 hl₁.1) (fun h => nomatch h) (ih hd₁ hl₁)
+    · exact .stop rfl fun o₁ h₁ => hlive ⟨o₁, h₁⟩
+  | env hs _ ih =>
+    have hl₁ := hs.loanLive hd hl
+    exact .live hl₁ (InPlaceStep.refl _ _) (fun _ => rfl) (ih (hs.discipline hd).2.1 hl₁)
+
+/-- **A loan carried through a nested call** (`TRun.loan` with
+`GRun.nest`). The caller, from a state of the discipline, passes the
+references `a` to a callee, the loaned object `x` among them (an owned
+argument: `0 < a x`). The callee's traced run is the caller's
+(`GRun.nest`), and the loan is followed along the callee's trace
+(`LoanTrace`, at the callee's states; each is the caller's through
+`resume`, a live loan of the callee's one of the caller's,
+`LoanLive.resume`): live, changed only by `InPlaceStep`s, until, if
+ever, one of the callee's own steps ends it. The trace is the callee's:
+a caller that keeps another reference to the object holds it still
+when the callee's loan ends, which this does not follow. -/
+theorem TRun.nestMut {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
+    (h : TRun (OwnStep A Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) {x : Nat} {o : Obj} (hl : LoanLive hf σ x o) (hx : 0 < a x) :
+    GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ (σ.resume a t) ∧
+      LoanTrace (σ.calleeHf hf a) x o tr :=
+  ⟨GRun.nest hd ha hcom h.grun,
+    h.loan (hd.callee ha hcom) (fun _ h => h) (fun _ hq hq' => absurd hq hq') (hl.callee ha hx)⟩
 
 /-! ## Applications through a closure
 

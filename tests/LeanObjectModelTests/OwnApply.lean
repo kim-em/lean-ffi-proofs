@@ -1073,10 +1073,8 @@ theorem r_no_release {hf c p : Nat → Nat} {κ t : RunState} (hd : Discipline r
   obtain ⟨-, -, -, -, hR⟩ := hrun.call hd
   obtain ⟨-, hc⟩ := hR 0x40 rfl
   obtain ⟨-, hrc⟩ := hc _ _ (by rw [hκ]; rfl) ht
-  unfold RelyCount at hrc
-  rw [h3, show rC.1.rc = -3 from rfl] at hrc
-  simp only [show (-3 : Int) < 0 by decide, ↓reduceIte] at hrc
-  obtain ⟨-, h⟩ := hrc
+  have h := (hrc.of_neg (by rw [show rC.1.rc = -3 from rfl]; decide)).2
+  rw [h3, show rC.1.rc = -3 from rfl] at h
   have := h (by decide)
   omega
 

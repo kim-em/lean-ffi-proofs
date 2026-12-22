@@ -57,23 +57,59 @@ variable {held : Nat → Nat}
 
 /-- The count moves another thread may make on an object the call
 protects, of which the call holds `held` references. A multi-threaded
-count (`m_rc = -n` for `n` references) stays multi-threaded and keeps at
-least the call's `held` references when it did: other threads add and
-drop only their own, so it never becomes exclusive (`lean_is_exclusive` tests for
-a single-threaded 1) and never drops below what the call holds. Any
-other count (single-threaded, persistent) is unchanged: no other thread
-holds a reference to a single-threaded object. -/
+count (`m_rc = -n` for `n` references) above the stuck band
+(`LEAN_RC_STUCK_ST`) stays there, multi-threaded, and keeps at least
+the call's `held` references when it did: other threads add and drop
+only their own, so it never becomes exclusive (`lean_is_exclusive`
+tests for a single-threaded 1) and never drops below what the call
+holds, and it does not enter the stuck band: no drop lowers a count,
+and an increment's check at `LEAN_RC_STICKY` (above the band) leaves
+room for the increments in flight only under a bound on them (the
+atomic model's `Headroom`, from which `EnvRC.rely` derives it; the
+discipline's steps derive it from `MtMove`). Any other count is
+unchanged: a stuck one (at or below
+`LEAN_RC_STUCK_ST`, which is also at or below `LEAN_RC_STICKY_DROP`, so
+neither an increment nor a drop writes it), a persistent one, and a
+single-threaded one, to which no other thread holds a reference. -/
 def RelyCount (held : Nat) (rc rc' : Int) : Prop :=
-  if rc < 0 then rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc') else rc' = rc
+  if Layout.rcStuckSt < rc ∧ rc < 0 then
+    Layout.rcStuckSt < rc' ∧ rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc')
+  else rc' = rc
 
 theorem RelyCount.refl (held : Nat) (rc : Int) : RelyCount held rc rc := by
   unfold RelyCount; split
-  · exact ⟨by omega, id⟩
+  · exact ⟨by omega, by omega, id⟩
   · rfl
 
 theorem RelyCount.trans {held : Nat} {rc₁ rc₂ rc₃ : Int} (h₁ : RelyCount held rc₁ rc₂)
     (h₂ : RelyCount held rc₂ rc₃) : RelyCount held rc₁ rc₃ := by
   unfold RelyCount at *; split at h₁ <;> split at h₂ <;> split <;> omega
+
+/-- A multi-threaded count stays multi-threaded, with the call's
+references when it had them. -/
+theorem RelyCount.of_neg {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc') (hneg : rc < 0) :
+    rc' < 0 ∧ ((held : Int) ≤ -rc → (held : Int) ≤ -rc') := by
+  unfold RelyCount at h; split at h
+  · exact ⟨h.2.1, h.2.2⟩
+  · subst h; exact ⟨hneg, id⟩
+
+/-- A multi-threaded count moved as `MtMove`-like steps allow: one that
+stays multi-threaded, keeps a count above the stuck band there or is
+unchanged, and is not raised at or below `LEAN_RC_STICKY_DROP`, moves
+as `RelyCount` allows once it keeps the call's references. -/
+theorem RelyCount.of_mt {held : Nat} {rc rc' : Int} (hneg : rc < 0) (hneg' : rc' < 0)
+    (hor : rc' = rc ∨ Layout.rcStuckSt < rc') (hsd : rc ≤ Layout.rcStickyDrop → rc' ≤ rc)
+    (hle : (held : Int) ≤ -rc → (held : Int) ≤ -rc') : RelyCount held rc rc' := by
+  unfold RelyCount
+  have : Layout.rcStuckSt ≤ Layout.rcStickyDrop := by decide
+  split
+  · refine ⟨?_, hneg', hle⟩
+    rcases hor with e | h
+    · omega
+    · exact h
+  · rcases hor with e | h
+    · exact e
+    · have := hsd (by omega); omega
 
 /-- Another thread's step, relative to the protected objects `Q`: each
 keeps its shape (tag, `m_other`, body; allocated or not) and its
@@ -137,7 +173,7 @@ theorem Rely.not_exclusive {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' 
     (h : Rely Q held H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0) :
     o'.1.rc ≠ 1 := by
   have := ((h a ha).2 o o' ho ho').2
-  unfold RelyCount at this; simp only [hmt, ite_true] at this; omega
+  have := (this.of_neg hmt).1; omega
 
 /-- The other threads do not drop the call's references: a protected
 multi-threaded object of which the call holds `held a` references keeps
@@ -146,7 +182,7 @@ theorem Rely.keeps_held {Q : Nat → Prop} {H H' : LeanHeap} {a : Nat} {o o' : O
     (h : Rely Q held H H') (ha : Q a) (ho : H a = some o) (ho' : H' a = some o') (hmt : o.1.rc < 0)
     (hheld : (held a : Int) ≤ -o.1.rc) : (held a : Int) ≤ -o'.1.rc := by
   have := ((h a ha).2 o o' ho ho').2
-  unfold RelyCount at this; simp only [hmt, ite_true] at this; exact this.2 hheld
+  exact (this.of_neg hmt).2 hheld
 
 /-- The other threads keep what a protected object refers to, so
 everything reachable from the call's roots stays reachable. -/

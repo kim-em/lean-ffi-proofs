@@ -1,0 +1,329 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+
+/-!
+# In-place updates: the premises where they have force
+
+- `UpdateStep.padded` on a constructor with padding: a box of one byte
+  (`UInt8`), its scalar area one byte and seven of padding (`pad`: the
+  encoding, `Obj.encode`, stops at the scalar area). An update
+  of the byte whose output reader dirties a padding byte still encodes
+  the new object (`ObjAt` does not read padding) and writes only the
+  object's storage (`WritesOnly`), and `padded` alone rejects it; the
+  same update leaving the padding zero is an `UpdateStep`
+  (`update_clean`).
+- `UpdateStep.keepQ`'s same-target exemption: an array holding a
+  reference to a protected multi-threaded box, its slot swapped for
+  another reference to the box (`lean_array_uset` of the same pointer),
+  keeps an edge to it and is an `UpdateStep` with the box protected
+  (`update_swap`, through the exemption); storing `lean_box(0)`
+  instead takes out the array's last edge to the box, and no
+  `UpdateStep` does that.
+- `UpdateAct.push`: `lean_array_push`'s in-place path appends within
+  the capacity, the pushed reference the thread's; a full array has no
+  push.
+- The count arms: `RelyCount` tracks a count above the stuck band and
+  keeps one in it; `InPlaceStep` floors a single-threaded count at the
+  caller's references.
+- `UpdateAct.string`: a string valid as UTF-8 with its length in
+  characters stays so; an update to bytes that are not UTF-8, or to a
+  wrong length, is not an update of a valid string; one already not
+  UTF-8 is bounded by its storage alone.
+-/
+
+namespace LeanObjectModelTests.InPlaceUpdates
+
+open LeanObjectModel
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-! ## Padding -/
+
+/-- A single-threaded box of the byte `b`: one scalar byte, seven of
+padding. -/
+def P (b : UInt8) : Obj := (⟨1, 16, 0, 0⟩, .ctor [] [b])
+
+example : (P 7).extent = 16 := by decide
+
+def lP₀ : List (Nat × Obj) := [(0x300, P 7)]
+def lP₁ : List (Nat × Obj) := [(0x300, P 9)]
+
+/-- A box's bytes with its padding (`0x309` to `0x30f`, which
+`readerOf` leaves unread) zero. -/
+def pad (rd : ByteReader) : ByteReader := fun x => if 0x309 ≤ x ∧ x < 0x310 then some 0 else rd x
+
+def rd₀ : ByteReader := pad (readerOf lP₀)
+def rd₁ : ByteReader := pad (readerOf lP₁)
+
+/-- The update's output reader, a padding byte (`0x309`) dirtied. -/
+def rdDirty : ByteReader := fun x => if x = 0x309 then some 5 else rd₁ x
+
+theorem objAt₀ : ObjAt A rd₀ 0x300 (P 7) := by decide
+theorem objAt₁ : ObjAt A rd₁ 0x300 (P 9) := by decide
+
+/-- The dirtied reader still holds the new box: `ObjAt` reads its
+header and its byte, not its padding. -/
+theorem objAt_dirty : ObjAt A rdDirty 0x300 (P 9) := by decide
+
+theorem writes_dirty : WritesOnly rd₀ rdDirty 0x300 (P 7).extent := by
+  intro x hx
+  have h7 : (P 7).encode.length = 9 := by decide
+  have h9 : (P 9).encode.length = 9 := by decide
+  have he : (P 7).extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x300 ≤ x ∧ x < 0x300 + 9) := by omega
+  have hp : ¬ (0x309 ≤ x ∧ x < 0x310) := by omega
+  have hx9 : x ≠ 0x309 := by omega
+  simp only [rdDirty, rd₀, rd₁, pad, readerOf, lP₀, lP₁, List.find?_cons, h7, h9, hn, hp,
+    decide_false, hx9, ite_false]
+
+/-- A box's padding read as zero from a reader of its encoding. -/
+theorem padded_of {rd : ByteReader} {b : UInt8} (h : ∀ x, 0x309 ≤ x → x < 0x310 → rd x = some 0) :
+    ZeroPadded rd 0x300 (P b) := by
+  intro objs sc e x h1 h2
+  simp only [P, ObjBody.ctor.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+  have he : (P b).extent = 16 := by simp [P, Obj.extent, align8, Layout.ctorObjsOff]
+  simp only [he, List.length_nil, List.length_singleton, Layout.ctorObjsOff] at h1 h2
+  exact h x (by omega) (by omega)
+
+theorem padded₀ : ZeroPadded rd₀ 0x300 (P 7) :=
+  padded_of fun x h1 h2 => by simp [rd₀, pad, h1, h2]
+
+theorem padded₁ : ZeroPadded rd₁ 0x300 (P 9) :=
+  padded_of fun x h1 h2 => by simp [rd₁, pad, h1, h2]
+
+/-- The byte's update is an `UpdateAct` (`lean_ctor_set_uint8`). -/
+theorem actP : UpdateAct (P 7) (P 9) (fun _ => 0) (fun _ => 0) :=
+  .layout (objs := []) (sc := [7]) (tag := 0) rfl (by decide) rfl
+
+/-- **The padding premise has force**: an update from a zero-padded
+state whose output reader dirties padding meets every other byte
+condition (`objAt_dirty`, `writes_dirty`, the object changed), but is
+no `UpdateStep`. -/
+theorem not_update_dirty {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState}
+    (hrd : g.rd = rd₀) (hrd' : g'.rd = rdDirty) :
+    ¬ UpdateStep A Q c p g g' 0x300 (P 7) (P 9) := fun h => by
+  have := h.padded (hrd ▸ padded₀) [] [9] rfl 0x309 (by decide) (by decide)
+  rw [hrd'] at this
+  exact absurd this (by decide)
+
+theorem writes_clean : WritesOnly rd₀ rd₁ 0x300 (P 7).extent := by
+  intro x hx
+  have h7 : (P 7).encode.length = 9 := by decide
+  have h9 : (P 9).encode.length = 9 := by decide
+  have he : (P 7).extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x300 ≤ x ∧ x < 0x300 + 9) := by omega
+  have hp : ¬ (0x309 ≤ x ∧ x < 0x310) := by omega
+  simp only [rd₀, rd₁, pad, readerOf, lP₀, lP₁, List.find?_cons, h7, h9, hn, hp, decide_false,
+    ite_false]
+
+def VP : AllocView := ⟨.ofList lP₀, [], [(0x300, 16)]⟩
+
+def gP₀ : GState := ⟨VP, rd₀, fun _ => 1, [], [], [], [], [], []⟩
+
+def gP₁ : GState := ⟨{ VP with heap := VP.heap.set 0x300 (P 9) }, rd₁, fun _ => 1, [], [], [], [], [], []⟩
+
+/-- **The same update leaving the padding zero is an `UpdateStep`**: the
+padding premise rejects the dirtied reader, not the update. -/
+theorem update_clean : UpdateStep A (fun _ => False) (fun _ => 0) (fun _ => 0) gP₀ gP₁ 0x300 (P 7) (P 9) where
+  obj := rfl
+  act := actP
+  guard := by simp [Obj.UpdateGuard, P]
+  notQ := id
+  notD := List.not_mem_nil
+  noStale _ := rfl
+  keepQ _ hu := absurd hu (Nat.lt_irrefl 0)
+  consumed_le _ := Nat.zero_le _
+  recv := by decide
+  view := rfl
+  held := funext fun _ => rfl
+  ledger := rfl
+  D := rfl
+  dels := rfl
+  raw := rfl
+  resv := rfl
+  marks := rfl
+  writes := writes_clean
+  objAt _ := objAt₁
+  padded _ := padded₁
+  stutter := .inr (by simp [P])
+
+/-! ## `keepQ`'s same-target exemption -/
+
+/-- A single-threaded array of one slot, holding `w`. -/
+def Arr (w : Nat) : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [w])
+
+/-- The protected box, multi-threaded. -/
+def B : Obj := (⟨-2, 16, 0, 0⟩, .ctor [] (leBytes 8 7))
+
+/-- The swap: the slot's reference to the box replaced by another
+reference to it, the old one taken out and the new one put in. -/
+theorem actSwap : UpdateAct (Arr 0x40) (Arr 0x40) (single 0x40) (single 0x40) := by
+  have h := UpdateAct.store (o := Arr 0x40) (SlotStore.array (i := 0) (u := 0x40) (v := 0x40) rfl)
+  simpa [Arr, ObjBody.refWord, IsScalar] using h
+
+/-- Its `keepQ` obligation holds whatever is protected: the array keeps
+an edge to the box. -/
+theorem keepQ_swap {Q : Nat → Prop} {H : LeanHeap} {L : List InFlight} :
+    ∀ u, 0 < single 0x40 u → (Arr 0x40).2.refs.count u = 0 → ∀ a oa, Q a → H a = some oa →
+      oa.1.rc < 0 → ¬ OwnedReach H L (fun _ => True) (· = u) a := by
+  intro u hu h0
+  have e : u = 0x40 := Classical.byContradiction fun e => by simp [single, e] at hu
+  subst e
+  exact absurd h0 (by decide)
+
+def lK : List (Nat × Obj) := [(0x40, B), (0x200, Arr 0x40)]
+
+def VK : AllocView := ⟨.ofList lK, [], [(0x40, 16), (0x200, 24)]⟩
+
+def gK : GState := ⟨VK, readerOf lK, fun _ => 1, [], [], [], [], [], []⟩
+
+def gK' : GState := { gK with V := { VK with heap := VK.heap.set 0x200 (Arr 0x40) } }
+
+/-- **The swap is an `UpdateStep`** with the box protected and
+multi-threaded: the exemption, not the protection's absence, admits it. -/
+theorem update_swap : UpdateStep A (· = 0x40) (single 0x40) (single 0x40) gK gK' 0x200 (Arr 0x40)
+    (Arr 0x40) where
+  obj := rfl
+  act := actSwap
+  guard := by simp [Obj.UpdateGuard, Arr]
+  notQ := by decide
+  notD := List.not_mem_nil
+  noStale _ := rfl
+  keepQ := keepQ_swap
+  consumed_le q := by simp only [single, gK]; split <;> omega
+  recv := by decide
+  view := rfl
+  held := funext fun q => by simp only [gK', gK, single]; split <;> omega
+  ledger := rfl
+  D := rfl
+  dels := rfl
+  raw := rfl
+  resv := rfl
+  marks := rfl
+  writes _ _ := rfl
+  objAt := id
+  padded := id
+  stutter := .inl rfl
+
+example : gK.V.heap 0x40 = some B ∧ B.1.rc < 0 := ⟨rfl, by decide⟩
+
+/-- Storing `lean_box(0)` instead takes the box's reference out, the
+array keeping no edge to it. -/
+theorem actDrop : UpdateAct (Arr 0x40) (Arr 1) (fun _ => 0) (single 0x40) := by
+  have h := UpdateAct.store (o := Arr 0x40) (SlotStore.array (i := 0) (u := 0x40) (v := 1) rfl)
+  simpa [Arr, ObjBody.refWord, IsScalar] using h
+
+/-- **The exemption is the only way past `keepQ`**: with the box
+protected and multi-threaded, no `UpdateStep` takes the array's last
+edge to it. -/
+theorem not_update_drop {Q : Nat → Prop} {c : Nat → Nat} {g g' : GState} (hq : Q 0x40)
+    (hB : g.V.heap 0x40 = some B) :
+    ¬ UpdateStep A Q c (single 0x40) g g' 0x200 (Arr 0x40) (Arr 1) := fun h =>
+  h.keepQ 0x40 (by simp) (by decide) 0x40 B hq hB (by decide) (.root rfl)
+
+/-! ## `lean_array_push` in place -/
+
+/-- An array of capacity 2 holding the box, with room for one more. -/
+def Arr2 (xs : List Nat) : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 2 xs)
+
+/-- Pushing another reference to the box: the pushed reference the
+thread's. -/
+theorem actPush : UpdateAct (Arr2 [0x40]) (Arr2 [0x40, 0x40]) (single 0x40) (fun _ => 0) := by
+  have h := UpdateAct.push (o := Arr2 [0x40]) (v := 0x40) rfl (by decide)
+  simpa [Arr2, ObjBody.refWord, IsScalar] using h
+
+/-- It keeps the extent and balances the array's references. -/
+example : (Arr2 [0x40, 0x40]).extent = (Arr2 [0x40]).extent := actPush.extent
+
+/-- A full array has no in-place push: `lean_array_push` copies it. -/
+theorem not_push_full {o' : Obj} {c p : Nat → Nat} (h : UpdateAct (Arr2 [0x40, 0x40]) o' c p)
+    (hsz : o'.2 = .array 2 [0x40, 0x40, 1]) : False := by
+  cases h with
+  | push he hl => simp [Arr2] at he; obtain ⟨rfl, rfl⟩ := he; simp at hl
+  | store hs => cases hs with
+    | array _ =>
+      simp only [ObjBody.array.injEq] at hsz
+      have := congrArg List.length hsz.2; simp at this
+  | layout he => simp [Arr2] at he
+  | sarray he => simp [Arr2] at he
+  | string he => simp [Arr2] at he
+
+/-! ## The count arms -/
+
+/-- `RelyCount` tracks a multi-threaded count above the stuck band, -/
+example : RelyCount 0 (Layout.rcStuckSt + 1) (Layout.rcStuckSt + 2) := by
+  unfold RelyCount; simp [Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax]
+/-- which does not enter the band, -/
+example : ¬ RelyCount 0 (Layout.rcStuckSt + 1) Layout.rcStuckSt := by
+  unfold RelyCount; simp [Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax]
+/-- and keeps a count at the band's boundary, stuck. -/
+example : ¬ RelyCount 0 Layout.rcStuckSt (Layout.rcStuckSt + 1) := by
+  unfold RelyCount; simp [Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax]
+
+/-- The array at counts 2 and 1. -/
+def ArrRc (rc : Int) : Obj := (⟨rc, 0, 0, Layout.tagArray⟩, .array 1 [0x40])
+
+/-- `InPlaceStep`'s floor: a drop from 2 to 1 with the body kept is the
+call's when the caller holds one reference, -/
+example : InPlaceStep 1 (ArrRc 2) (ArrRc 1) :=
+  .inl ⟨rfl, rfl, rfl, rfl, .inl ⟨by decide, by decide, .inl ⟨by decide, by decide⟩⟩⟩
+
+/-- not when it holds both. -/
+example : ¬ InPlaceStep 2 (ArrRc 2) (ArrRc 1) := by
+  rintro (⟨-, -, -, -, ⟨-, -, h | h⟩ | h⟩ | ⟨hg, -⟩)
+  · exact absurd h.2 (by decide)
+  · exact absurd h (by simp [ArrRc, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax])
+  · unfold RelyCount at h; simp [ArrRc, Layout.rcStuckSt] at h
+  · simp [Obj.UpdateGuard, ArrRc] at hg
+
+/-! ## A string's length in characters -/
+
+/-- `"é"` in UTF-8, two bytes, one character, -/
+example : Utf8Length [0xC3, 0xA9] 1 := by decide
+/-- not two; -/
+example : ¬ Utf8Length [0xC3, 0xA9] 2 := by decide
+/-- a lone continuation byte is not UTF-8. -/
+example (n : Nat) : ¬ Utf8Length [0xA9] n := by
+  have : String.fromUTF8? ⟨[(0xA9 : UInt8)].toArray⟩ = none := by decide
+  simp [Utf8Length, this]
+
+/-- A string of `"é"` at capacity 8. -/
+def Str (len : Nat) (data : List UInt8) : Obj :=
+  (⟨1, 0, 0, Layout.tagString⟩, .string 8 len data)
+
+/-- Appending `"a"` in place (`lean_string_push`), the length one more, -/
+example : UpdateAct (Str 1 [0xC3, 0xA9]) (Str 2 [0xC3, 0xA9, 0x61]) (fun _ => 0) (fun _ => 0) :=
+  .string rfl (by decide) (by decide) fun _ => by decide
+
+/-- while the same bytes with the length kept are not an update of the
+valid string. -/
+theorem not_string_len {c p : Nat → Nat}
+    (h : UpdateAct (Str 1 [0xC3, 0xA9]) (Str 1 [0xC3, 0xA9, 0x61]) c p) : False := by
+  cases h with
+  | string he _ _ hu =>
+    simp only [Str, ObjBody.string.injEq] at he; obtain ⟨-, rfl, rfl⟩ := he
+    exact absurd (hu (by decide)) (by decide)
+  | store hs => cases hs
+
+/-- A valid string's bytes rewritten to bytes that are not UTF-8 (a
+lead byte twice), the length fitting, are not an update; -/
+theorem not_string_malformed {c p : Nat → Nat}
+    (h : UpdateAct (Str 1 [0xC3, 0xA9]) (Str 1 [0xC3, 0xC3]) c p) : False := by
+  cases h with
+  | string he _ _ hu =>
+    simp only [Str, ObjBody.string.injEq] at he; obtain ⟨-, rfl, rfl⟩ := he
+    exact absurd (hu (by decide)) (by decide)
+  | store hs => cases hs
+
+/-- a string already not UTF-8 is bounded by its storage alone. -/
+example : UpdateAct (Str 1 [0xA9]) (Str 2 [0xA9, 0x61]) (fun _ => 0) (fun _ => 0) :=
+  .string rfl (by decide) (by decide) fun h => absurd h (by
+    have : String.fromUTF8? ⟨[(0xA9 : UInt8)].toArray⟩ = none := by decide
+    simp [Utf8Length, this])
+
+end LeanObjectModelTests.InPlaceUpdates

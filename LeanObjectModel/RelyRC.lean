@@ -404,11 +404,12 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
   obtain ⟨held, L, D, hG, hH, hQ, hs⟩ := h
   cases hs with
   | commitInc hL ho hrc hst _ =>
-    obtain ⟨hw, -, hneg⟩ := (hH.perm hL).wrap32_commitInc (hG.perm hL) ho hrc hst
+    obtain ⟨hw, hst', hneg⟩ := (hH.perm hL).wrap32_commitInc (hG.perm hL) ho hrc hst
     refine Rely.setRc fun _ o' ho' => ?_
     rw [ho] at ho'; cases ho'
-    unfold RelyCount; simp only [hrc, ite_true, hw]
-    exact ⟨hneg, fun hle => by omega⟩
+    unfold RelyCount; rw [hw]; split
+    · exact ⟨hst', hneg, fun hle => by omega⟩
+    · omega
   | @commitDec a o L₀ hL ho hrc hst =>
     refine Rely.setRc fun ha o' ho' => ?_
     rw [ho] at ho'; cases ho'
@@ -416,8 +417,9 @@ theorem EnvRC.rely {Q : Nat → Prop} {hc : Nat → Nat} {H H' : LeanHeap} (h : 
     have hp := hp.resolve_left (by omega)
     have hn := rawCount_neg (by omega) hst
     have := hG.protects_count hp ho haD hn (hL.mem_iff.mpr List.mem_cons_self)
-    unfold RelyCount; simp only [show o.1.rc < 0 by omega, ite_true]
-    exact ⟨by omega, fun _ => by omega⟩
+    unfold RelyCount; split
+    · exact ⟨by omega, by omega, fun _ => by omega⟩
+    · omega
   | noWrite => exact Rely.refl Q H
   | away he =>
     intro a ha
@@ -625,7 +627,7 @@ theorem Interleaved.valueAt_rc {own : LeanHeap → LeanHeap → Prop} {α : Type
     hb, fun hp o o' ho ho' hmt hle => ?_⟩
   have hq : Footprint H p p := Reachable.root ⟨rfl, hp⟩
   have hc' := ((hr p hq).2 o o' ho ho').2
-  unfold RelyCount at hc'; simp only [hmt, ite_true] at hc'
+  have hc' := hc'.of_neg hmt
   exact ⟨hc'.1, by omega, hc'.2 hle⟩
 
 /-- `Interleaved.valueAt_rc` with its premise split: bytes `rd'` encoding

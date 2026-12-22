@@ -606,8 +606,9 @@ and its exit are on main.
     - `Rely`, the steps other threads may take on the objects a call
       protects. The protected set and the held counts are parameters,
       not tied to what the call reaches. Nothing is said outside the
-      set, and `RelyCount` treats every negative count as shared, the
-      stuck single-threaded range included;
+      set. `RelyCount` tracks a multi-threaded count above the stuck
+      band (`LEAN_RC_STUCK_ST`) and keeps every other count, a stuck
+      one included, unchanged;
     - `Interleaved`, the call's steps and theirs in any order;
     - per-call accounting: `CallBalanced`, `CountsFollow` and `CallRun`.
 
@@ -1030,15 +1031,22 @@ and its exit are on main.
     `commitEdge`), the accounting and frame theorems covering it; an
     in-place update of a single-threaded object (`UpdateStep`,
     `UpdateAct`: a slot's store, a single-threaded thunk's claim of its
-    closure and store of its value among them, a retag and scalar
-    stores, a scalar array's or a string's bytes, under the runtime's
+    closure and store of its value among them, `lean_array_push`'s
+    append, a retag and scalar stores, a scalar array's bytes, a
+    string's bytes with its length in characters kept tied to them when
+    it was (`Utf8Length`), under the runtime's
     guard, `Obj.UpdateGuard`) is another thread's step
     (`EnvStep.update`) and the call's own (`OwnStep.update`, of an
     object it holds or a ref or thunk the caller lends it, not
     `Accessible` to other threads); a run whose own
     steps protect only `Q₀` within `Q` keeps the discipline on `Q`, is a
     `Rely` step on `Q₀`, and moves each lent object of `Q` by
-    `InPlaceRun` (`GRun.callMut`), and a value the caller protects is read at
+    `InPlaceRun` (`GRun.callMut`), its count floored by the caller's
+    references while it is positive (`Discipline.held_le_of_pos`; an
+    overflow into the stuck band has no numeric floor), an owned argument the
+    call holds privately stays so related until one of the call's own
+    steps ends the loan (`TRun.loan`, `LoanTrace`, through a nested
+    call `TRun.nestMut`), and a value the caller protects is read at
     the end by a safely published reader (`GRun.valueAt`). Non-vacuity:
     another thread's drop of a constructor, freeing it and decrementing
     a shared box the call holds, between the call's entry and its own
@@ -2202,25 +2210,19 @@ and its exit are on main.
       protected objects its frame does not hold are committed (`hcom`);
       a code run's access evidence (a nested callee `GRun` may acquire
       what the caller kept, which compiled code may not read);
-      for the call's in-place updates (`GRun.callMut`): a caller-lent
-      object other than a borrowed single-threaded ref or thunk (a constructor
-      or array the caller also holds is at a count of at least 2, so
-      outside the update guard; one whose reference the caller moves
-      into the call, `mine`, the call's own steps may update, but it is
-      then not a lent object, `0 < hf`, of `GRun.callMut`, and its frame
-      needs a different theorem), an update taking out the one owning
+      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) to a valid string of one whose bytes are not UTF-8 or whose cached length is not their characters' count (made unchecked against `String`'s invariant, which no Lean code does; `UpdateAct.string` keeps a valid string valid), an update taking out the one owning
       path to a multi-threaded protected object while another path or a
       caller reference still retains it (`UpdateStep.keepQ` asks that
       a taken-out reference the object keeps no edge to reach none; the
       exact retention condition
       is not frame-independent, and `OwnStep.resume` needs the rule to
-      hold of every enclosing frame), `lean_array_push`'s in-place
-      path (an object array's size is not changed by an update), a
-      string update's length in characters tied to its bytes (only its
-      storage is bounded, as in the encoding), and the caller-side
+      hold of every enclosing frame), and the caller-side
       composition
-      (`InPlaceRun` is the lent object's frame; no caller theorem
-      consumes it yet); for an increment pending on an edge (`edgeInc`):
+      (`InPlaceRun` is the lent object's frame and `TRun.loan` the
+      moved one's, `TRun.nestMut` following it along a nested call's
+      trace, the callee's, not the caller's, so a caller keeping
+      another reference is not followed past the callee's loan; no
+      caller theorem consumes them yet); for an increment pending on an edge (`edgeInc`):
       its writer's steps within the run (`OtherStep.pendingSrc` keeps the
       edge's object and its entries, and `DelStep.otherStep` and
       `AllocStep.otherStep` take it as a premise; it does not freeze the
@@ -2228,12 +2230,7 @@ and its exit are on main.
       source, which the runtime drops only after the increment loop: the
       writer's pause is not modelled, an over-approximation of the
       interference; the edge is kept in the heap, not in the bytes, so
-      resuming the C copy needs its slot's bytes as a premise), the lent
-      objects' count frame (`InPlaceRun`'s count arm keeps a positive
-      count unshared, but not the caller's references as a floor, and a
-      stuck single-threaded count may move as `RelyCount` allows, as
-      `MtMove` does), tests of the padding premise on a constructor with
-      padding and of `keepQ`'s same-target exemption, and the attribution as another thread's step (the swap,
+      resuming the C copy needs its slot's bytes as a premise), and the attribution as another thread's step (the swap,
       `GlobalCount.attributeEdge`, is a ledger fact, not an `EnvStep`);
       that compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; and the primitives'
