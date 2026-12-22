@@ -401,8 +401,11 @@ closure, that a protected closure's count is at most 0 at its dispatch
 (the drop after the call changes no single-threaded protected object),
 as A3d-3a asks. For `fix_args`, that its grant's base is packable (the
 deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
-`fix_args` from the dispatch, its inner steps those `Bi` admits: A3d-3a's
-`ApplyDomI` asks it on `FixArgs`'s success. Each arm is asked when the
+`fix_args` from the dispatch, its inner steps those `Bi` admits and
+realized along the walk from the dispatch (`ApplyPhaseEnvP`: a log whose
+gaps no run of other threads' steps takes, such as one taking the
+call's pending block away and back, asks nothing): A3d-3a's `ApplyDomI`
+asks it on `FixArgs`'s success. Each arm is asked when the
 call holds `f` and the arguments at its dispatch (`lean_apply_n` takes
 them owned, as `ApplyAuxI.nestRun` asks of its start): A3d-3a's
 `ApplyDomI` asks its scalar and `fix_args` continuations only at the end
@@ -421,7 +424,9 @@ def ApplyDomSP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf
       match applyCase fixed.length ar args.length with
       | .under =>
         (∀ r log t, ApplyReadyP A Q Pw hf s → ApplyPhaseS A E (.under f args r) (s.g.V, s.g.rd) log (.ok t) →
-          (∀ i (hi : i < log.length), 0 < i → Bi (.under f args r) i log[i].1) → Packable r) ∧
+          (∀ i (hi : i < log.length), 0 < i → Bi (.under f args r) i log[i].1) →
+          (∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+            ApplyPhaseEnvP A Ψ Q Pw hf Bi (.under f args r) 0 ps log s fun _ => True) → Packable r) ∧
         ∀ r ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
           ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi (.under f args r) 0 ps s fun u =>
             ApplyGapCloseP A Ψ Q Pw hf B .finish u (P r)

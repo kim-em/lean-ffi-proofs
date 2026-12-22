@@ -100,7 +100,7 @@ theorem ApplyDomI.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
       cases applyCase fixed.length ar args.length with
       | under =>
         rintro ⟨hPk, hRD, hK⟩
-        refine ⟨fun r log t hrs hph hadm => ?_, fun r ps hps => ?_⟩
+        refine ⟨fun r log t hrs hph hadm _ => ?_, fun r ps hps => ?_⟩
         · obtain ⟨ps, hp, hsteps, -, hhead⟩ := hph.steps
           rw [ApplyPhaseProg.under_eq ho, Option.some.injEq] at hp
           subst hp

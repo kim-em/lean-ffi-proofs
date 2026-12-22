@@ -398,4 +398,23 @@ theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeE
     refine ⟨_, _, w, hr₁.envAbove.append (.own ⟨hst.monoM fun _ _ => trivial, hfloor ps u' hI'⟩ hrun),
       hw, hrw, hIw, hKw, hK'w, by rw [hhw, hhf, hh₁]⟩
 
+
+/-- A phase's walk realized with one continuation is realized with any
+weaker one. -/
+theorem ApplyPhaseEnvP.mono {Q Pw : Nat → Prop} {hf : Nat → Nat} {Bi : ApplyStepPolicy}
+    {op : ApplyPhaseOp} {K K' : RunState → Prop} (hK : ∀ u, K u → K' u) :
+    ∀ {k : Nat} {ps : List ApplyPrim} {log : ApplyPhaseLog} {u : RunState},
+      ApplyPhaseEnvP A Ψ Q Pw hf Bi op k ps log u K → ApplyPhaseEnvP A Ψ Q Pw hf Bi op k ps log u K'
+  | _, [], [], u, h => hK u h
+  | _, [], _ :: _, _, h => by simp [ApplyPhaseEnvP] at h
+  | _, _ :: _, [], _, h => by simp [ApplyPhaseEnvP] at h
+  | k, _ :: _, (_, _) :: _, _, h => by
+    by_cases hk : k = 0
+    · subst hk
+      simp only [ApplyPhaseEnvP, ↓reduceIte] at h ⊢
+      exact ⟨h.1, fun hr u' hP hr' => ApplyPhaseEnvP.mono hK (h.2 hr u' hP hr')⟩
+    · simp only [ApplyPhaseEnvP, hk, ↓reduceIte] at h ⊢
+      obtain ⟨hB, e, htr, h⟩ := h
+      exact ⟨hB, e, htr, fun hr u' hP hr' => ApplyPhaseEnvP.mono hK (h hr u' hP hr')⟩
+
 end LeanObjectModel
