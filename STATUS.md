@@ -1687,11 +1687,14 @@ and its exit are on main.
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).
-  - Forcing a single-threaded thunk as one caller run
+  - Forcing an unshared thunk as one caller run
     (`LeanObjectModel/OwnForce.lean`, trusted state and hypothesis
     definitions, theorems otherwise; the thunk's writes are in-place
     updates, `SlotStore.thunkClaim` and `SlotStore.thunkValue` under
-    `Obj.UpdateGuard`'s positive count, trusted, `RelySteps.lean`):
+    `Obj.UpdateGuard`'s unshared count, `isUnshared`: positive, or
+    overflowed from a single-threaded count, trusted, `RelySteps.lean`;
+    `Discipline.owned` keeps every unshared object of `Q`, overflowed
+    ones included, from the other threads):
     `ThunkForce.ownRun`, from a laid-out state of the discipline with
     well-formed tokens, an unforced thunk `t` the caller lends (in `Q`,
     `0 < hf t`), the forcing is a `GRun` of the call's own steps over
@@ -1710,8 +1713,9 @@ and its exit are on main.
     other threads, off the deletion list, no `stale` entry from it) and
     its count and slots when the code returns are derived (the
     application's run is over all of `Q`, `t` included, so a `Rely` step
-    on it). Asked (`ForceDom`, at the states the composition has each
-    phase run in): the thunk's positive count at entry, the claim's
+    on it; its count stays unshared, `GRun.unshared_kept`). Asked
+    (`ForceDom`, at the states the composition has each phase run in):
+    the thunk's unshared count at entry, the claim's
     `keepQ` (no protected object at a negative count, multi-threaded or
     overflowed single-threaded, other than `t` reached
     from the closure through owning edges: `UpdateStep`'s condition, so
@@ -1741,19 +1745,18 @@ and its exit are on main.
     protected remainder, the guards' rejections: the claim's `keepQ` of
     a closure capturing a protected multi-threaded object the caller
     also holds, and the increment's of a protected single-threaded
-    value. The scope is exactly the
-    single-threaded path at a positive count: `lean_thunk_get_core`'s
-    `is_unshared` branch skips `mark_mt`, and no other thread can see
-    `m_value`. Not covered here, and the next item (F2): the shared
+    value; and a thunk at an overflowed single-threaded count
+    (`LEAN_RC_STUCK_ST`) forced the same way, its count kept. The scope
+    is exactly `lean_thunk_get_core`'s `is_unshared` branch (a positive
+    count, or one at or below `LEAN_RC_STUCK_ST`): it skips `mark_mt`,
+    and no other thread can see `m_value`. Not covered here, and the
+    next item (F2): the shared
     path (`!is_unshared`: a multi-threaded count, negative above
     `LEAN_RC_STUCK_ST`, or a persistent one, `0`; the claim an atomic exchange the call makes on
     a shared slot, the `mark_mt` of the result by the call's own steps,
     the value's publication, and a reader that finds the closure
     already claimed and waits for another thread's `m_value`, with a
-    progress premise for that thread). Outside both: a thunk at an
-    overflowed single-threaded count (at or below `LEAN_RC_STUCK_ST`,
-    `is_unshared` but negative, so no `mark_mt`; `Obj.UpdateGuard` asks
-    a positive count).
+    progress premise for that thread).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,

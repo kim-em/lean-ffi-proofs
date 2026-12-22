@@ -266,7 +266,7 @@ theorem Discipline.protected_seen {s : RunState} (hd : Discipline Q hf s) {b : N
   rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0 | hpos
   · exact hnv (hd.retained b o hb ho hneg).visible
   · exact hnv (.root (.inr ⟨⟨o, ho, by rw [h0]; decide, .inl h0⟩, hd.notDeleting b hb⟩))
-  · exact (hd.owned b o hb ho hpos).1 ha
+  · exact (hd.owned b o hb ho (by simp [isUnshared, hpos])).1 ha
 
 /-- **Another thread's step keeps a protected object**, from a state of
 the discipline: its body, and its `stale` entries. -/

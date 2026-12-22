@@ -482,7 +482,7 @@ theorem hdisc : Discipline hQ hcaller hs where
     refine ⟨h_not_reach key ?_, h_not_reach key ?_⟩
     · rintro (h' | ⟨⟨o', ho', h0⟩, -⟩)
       · rcases ha with rfl | rfl <;> exact absurd h' (by decide)
-      · rw [ho] at ho'; cases ho'; omega
+      · rw [ho] at ho'; cases ho'; rw [h0] at h; exact absurd h (by decide)
     · intro h; cases h
   staleSource _ _ h := absurd h (by simp [hs])
   deletions := .empty rfl rfl
