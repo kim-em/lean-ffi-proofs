@@ -482,7 +482,7 @@ example : CallReads (· = 0x40) (fun q => s₁.g.held q - s₁.mine q) s₁.g.L 
     RunState.lift_entry (funext fun q => by simp [s₁, argRefs]) (fun _ => Nat.zero_le _)
       (fun _ h => h)
   have hd₁ : Discipline Q hf (s₁.lift [] (CallState.entry [] s₁.g.V s₁.g.rd)) := by
-    rw [e]; exact (step₁.discipline discipline₀).2.1
+    rw [e]; exact (step₁.discipline (Ψ := []) discipline₀).2.1
   exact Discipline.callReads_lift (G := (· = 0x40)) hd₁ (fun g hg => .inl (by subst hg; decide))
     (fun _ _ _ _ _ => ⟨by simp [s₁, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₁, g₀, L₀] at h⟩)
     (fun _ _ h _ _ _ => by simp [s₁, g₀, L₀] at h)
