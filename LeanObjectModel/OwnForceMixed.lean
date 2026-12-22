@@ -69,6 +69,36 @@ theorem EnvStepP.mono {P : Nat → Prop} {Q Q' : Nat → Prop} {hf c p : Nat →
   | cleanup => apply EnvStepP.cleanup <;> assumption
   | pending h hq => exact .pending h fun x w b l hc hx => hq x w b l hc (hQ x hx)
 
+/-- Another thread's step for the run index `P` is one for any larger
+index `P'`: the index only relaxes the rules (a write of a protected
+object, a pending get's window on one), so a larger one admits more. -/
+theorem EnvStepP.monoP {P P' Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (hP : ∀ x, P x → P' x) (h : EnvStepP A Ψ Q P hf c p s s') : EnvStepP A Ψ Q P' hf c p s s' := by
+  cases h with
+  | prim h => exact .prim h
+  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 => exact .mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+  | assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 =>
+    exact .assumed a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
+  | write h1 h2 h3 h4 h5 =>
+    apply EnvStepP.write h1 h2 h3 (fun hq => hP _ (h4 hq)) h5 <;> assumption
+  | del => apply EnvStepP.del <;> assumption
+  | alloc => apply EnvStepP.alloc <;> assumption
+  | slot h1 h2 h3 h4 => apply EnvStepP.slot h1 h2 h3 h4 <;> assumption
+  | walk h => exact .walk h
+  | update h => exact .update h
+  | cleanup => apply EnvStepP.cleanup <;> assumption
+  | pending h hq => exact .pending h fun x w b l hc hx => hP x (hq x w b l hc hx)
+
+/-- The discipline at the run index `P` holds at any larger index. -/
+theorem DisciplineP.monoP {P P' Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hP : ∀ x, P x → P' x) (hd : DisciplineP Q P hf s) : DisciplineP Q P' hf s :=
+  { hd with winNotQ := fun x w b l hm hq => hP x (hd.winNotQ x w b l hm hq) }
+
+/-- Another thread's step for the run index `P` is one for any larger index. -/
+theorem OtherStepP.monoP {P P' Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hP : ∀ x, P x → P' x) (h : OtherStepP A Ψ Q P hf c p s s') : OtherStepP A Ψ Q P' hf c p s s' :=
+  { h with step := h.step.monoP hP }
+
 /-- `EnvStep.mono` at `P = ⊥` (the name kept for `EnvStep`). -/
 theorem EnvStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (hQ : ∀ x, Q x → Q' x) (h : EnvStep A Ψ Q' hf c p s s') : EnvStep A Ψ Q hf c p s s' :=

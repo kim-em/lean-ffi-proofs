@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
+import LeanObjectModelTests.OwnForceShared
 
 /-!
 # The other threads' steps with a write permission: nothing merged moves
@@ -376,5 +377,193 @@ theorem otherStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
   constructor
   · intro h; cases h; constructor <;> first | assumption | exact envStep_iff.1 ‹_›
   · intro h; cases h; constructor <;> first | assumption | exact envStep_iff.2 ‹_›
+
+
+/-! ## The statements kept: the aliases' types are the merged ones
+
+`OtherStep.frame`, `OtherStep.discipline` and `Discipline.step` are now
+derived from their `P` forms (`OtherStepP.frame`, `OtherStepP.discipline`,
+`DisciplineP.step`, the last with its factored `hM`); their types are the
+merged statements, copied verbatim from before `P`. -/
+
+set_option linter.unusedVariables false in
+example : type_of% @OtherStep.frame =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s),
+    (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∧
+      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
+      ((∀ a o o', LRetained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o'.2 = o.2 ∨ SlotWrite o.2 o'.2 ∧ ∃ size w, o.2 = .sealed .thunk size w) ∨
+        (∃ y o o', UpdateStep A Q c p s.g s'.g y o o') ∨
+        (∃ x o b, s.g.V.heap x = some o ∧ SlotWrite o.2 b ∧
+          s'.g.V.heap = s.g.V.heap.set x (o.1, b) ∧ s'.g.L = s.g.L ∧ s'.g.pend = s.g.pend ∧
+          (∀ z, s.g.L.count (.stale x z) = 0) ∧ RefSwapOK Ψ Q hf c s.g x o b) ∨
+        PendStep A c p s.g s'.g) := rfl
+
+set_option linter.unusedVariables false in
+example : type_of% @OtherStep.discipline =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s),
+    Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := rfl
+
+set_option linter.unusedVariables false in
+example : type_of% @Discipline.step =
+    ∀ {Q : Nat → Prop} {hf : Nat → Nat} {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline Q hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hinv' : s'.g.Inv)
+    (hQD : ∀ a, Q a → a ∉ s'.g.D)
+    (hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
+    (hcom : ∀ q,
+      s'.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q + s'.g.L.count (.incPending q) ≤
+        s'.g.held q)
+    (hmv : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+      CountMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0))
+    (hshape : ∀ a o o', Q₀ a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+      o' = ({ o.1 with rc := o'.1.rc }, o.2))
+    (hkeep : ∀ a o, Q₀ a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a)
+    (hret : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 →
+      (∃ o', s'.g.V.heap a = some o') ∧ StableReach hf s'.g a)
+    (howned : ∀ a o, Q a → s'.g.V.heap a = some o → isUnshared o.1.rc = true →
+      ¬ Accessible hf s' a ∧ ¬ DelAccess s' a)
+    (hsrc : ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y)
+    (hsh' : s'.g.DelShape)
+    (htok : (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
+      ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv)
+    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D)
+    (hmkd : ∀ r ∈ s'.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res)
+    (hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome)
+    (hdisj : (s'.g.marks.flatMap Marking.res).Nodup)
+    (hmh : ∀ q, s'.mine q + hf q + s'.g.markHeld q ≤ s'.g.held q)
+    (hpriv : ∀ x, s'.g.Reserved x → ¬ OtherAccessible hf s' x ∧ ¬ DelAccess s' x)
+    (hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false)
+    (hpend : PendingEdgesWF hf s')
+    (hmhid : ∀ x, s'.g.Marked x →
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
+    (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q)
+    (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
+      OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
+    (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
+    (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
+    (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x)
+    (hsc : s'.g.SharedClosed),
+    Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
+      ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
+        RelyCount (hf a) o.1.rc o'.1.rc := rfl
+
+/-! ## Non-vacuity: a write of a protected shared object in `P`
+
+`OwnForceShared`'s heap with the thunk `T` (`0x40`, multi-threaded) among
+the protected objects (`Q'`): another thread's claim of `T`, a slot write
+of a protected object, is an `OtherStepP` at `P = {T}` (`step₁P`), and
+not an `OtherStep` (`P = ⊥`, `not_step₁`): at `⊥` the frame keeps the
+body of every protected object (`OtherStep.frame`). At `P = {T}` the
+frame gives the write as a `SharedWrite` (`step₁P_shared`), and the step
+keeps the discipline at `P` (`disc₁P`), `Rely` on `Q' \ P`. -/
+
+namespace NonVacuous
+
+open LeanObjectModelTests.GlobalInv LeanObjectModelTests.OwnForceShared.Waiter
+
+private abbrev A₀ : AddrProfile := .aarch64_va48
+
+/-- The protected objects: the thunk `T` and the field `M`. -/
+abbrev Q' : Nat → Prop := fun a => a = 0x40 ∨ a = 0x300
+
+/-- The run index: the thunk `T`. -/
+abbrev P₁ : Nat → Prop := (· = 0x40)
+
+theorem disc₀' : Discipline Q' hf s₀ where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; split <;> split <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; split <;> split <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by
+    rcases ha with rfl | rfl
+    · exact .root (by decide)
+    · exact M_stable
+  owned a o ha ho h := by rcases ha with rfl | rfl <;> cases ho <;> exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s₀])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil rfl fun _ _ => by simp [s₀]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem step₁P : OtherStepP A₀ [] Q' P₁ hf c₁ p₁ s₀ s₁ := by
+  have hv : s₀.g.V.heap 0x40 = some T₀ := rfl
+  refine ⟨.write (x := 0x40) (o := T₀) (b := T₁.2) hv (.thunkClaim (by decide))
+      (fun h => by cases h) (fun _ => rfl) (.inr (.inl ⟨⟨24, [0, 0x80], rfl⟩, by decide,
+        fun _ _ hy _ => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)⟩)) rfl
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
+      (fun _ y hy => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
+    fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
+    GState.PendKept.of_nil rfl⟩
+  · rw [c₁_eq]; exact Nat.zero_le _
+  · show c₁ q + 0 + hf q ≤ heldOf hl q
+    rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
+  · show c₁ q + 0 + hf q ≤ heldOf hl q
+    rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
+  · -- the thunk changes, which the other thread holds; the closure it
+    -- gains a reference to hangs from it
+    rcases hx with hx | hx
+    · obtain rfl := V₁_ne' (hx.heap_of_rd rfl)
+      exact .inr (.inl (.root (.inl (by decide))))
+    · rw [p₁_eq] at hx
+      by_cases e : x = 0x80
+      · subst e
+        exact .inr (.inl (.edge (.root (.inl (show 0 + hf 0x40 + (0 + 0) + 0 < heldOf hl 0x40 by decide)))
+          hv (by decide) trivial))
+      · simp [e] at hx
+  · -- no slot gains a reference
+    by_cases e : x = 0x40
+    · subst e; cases hx
+      exact absurd hy (by simp [T₁, ObjBody.refs])
+    · rw [show s₁.g.V.heap x = s₀.g.V.heap x from V₁_ne e] at hx
+      rw [hx] at hy; simp at hy
+  · obtain rfl := V₁_ne' (hx.heap_of_rd rfl)
+    cases ho; exact absurd hrc (by decide)
+  · by_cases e : x = 0x40
+    · subst e; cases ho; exact absurd hu (by decide)
+    · rw [show s₁.g.V.heap x = s₀.g.V.heap x from V₁_ne e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- At `P = ⊥` the claim is not another thread's step: the frame would keep
+`T`'s body. -/
+theorem not_step₁ : ¬ OtherStep A₀ [] Q' hf c₁ p₁ s₀ s₁ := fun h => by
+  have := ((h.frame disc₀').1 0x40 T₀ (tHdr, T₁.2) (.inl rfl) rfl rfl).1
+  exact absurd (congrArg Prod.snd this) (by decide)
+
+/-- At `P = {T}` the frame gives the claim as a `SharedWrite` of `T`. -/
+theorem step₁P_shared : SharedWrite T₀ (tHdr, T₁.2) :=
+  (((step₁P.frame (disc₀'.monoP fun _ h => h.elim)).1 0x40 T₀ (tHdr, T₁.2) (.inl rfl) rfl
+    rfl).resolve_left fun ⟨e, _⟩ => absurd (congrArg Prod.snd e) (by decide)).2
+
+/-- After the claim, a state of the discipline at `P = {T}`. -/
+theorem disc₁P : DisciplineP Q' P₁ hf s₁ :=
+  (step₁P.discipline (disc₀'.monoP fun _ h => h.elim)).2.1
+
+end NonVacuous
 
 end LeanObjectModelTests.EnvStepP
