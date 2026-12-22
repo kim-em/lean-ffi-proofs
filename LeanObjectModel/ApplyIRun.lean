@@ -55,6 +55,25 @@ theorem ApplyGapTrace.facts {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunStat
       h7.trans hs.hfTok_eq, ?_⟩
     rw [h8]; simp only [ApplyGap.endAt]; rw [hV, hrd]
 
+/-- **A boundary's realization keeps the call's tokens**: each token of
+the call's or its caller's keeps its records, as a token and as a
+pending block, and its block's bytes (`OtherStep.tokens`). So an
+exclusive closure `apply_oversat` retired, a reserved block the call
+holds as a token, is still pending with the bytes it was retired with
+after every admitted boundary, where `OverReturn` frees it
+(`FreeRetired`). -/
+theorem ApplyGapTrace.tokKept {Q : Nat → Prop} {hf : Nat → Nat} {s u : RunState} {es : ApplyGap}
+    (h : ApplyGapTrace A Ψ Q hf s es u) {b : Nat × Nat} (hb : s.mineTok b ∨ s.hfTok b) :
+    (u.g.raw ++ u.g.resv).count b = (s.g.raw ++ s.g.resv).count b ∧
+      u.g.V.pending.count b = s.g.V.pending.count b ∧
+      ∀ x, b.1 ≤ x → x < b.1 + b.2 → u.g.rd x = s.g.rd x := by
+  induction h with
+  | nil s => exact ⟨rfl, rfl, fun _ _ _ => rfl⟩
+  | @cons s t u v es c p hs _ _ _ ih =>
+    obtain ⟨h1, h2, h3⟩ := hs.tokens b hb
+    obtain ⟨i1, i2, i3⟩ := ih (by rw [hs.mineTok_eq, hs.hfTok_eq]; exact hb)
+    exact ⟨i1.trans h1, i2.trans h2, fun x hx hx' => (i3 x hx hx').trans (h3 x hx hx')⟩
+
 /-- A run of the other threads' steps alone is one whose own steps keep
 any floor (it has none). -/
 theorem GRun.envAbove {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
@@ -575,6 +594,16 @@ theorem ApplyAux.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
             ⟨[], (), (V₃, rd₃)⟩ rest, ⟨rfl, rfl, rfl, ⟨obs, rfl⟩, hne⟩,
           .over (m := ⟨rf, hdr, n, rd₀⟩) hfs ho hcase ⟨(V₀, rd₀), rfl, hoc, rfl⟩
             ⟨spec, hS, hpre, hI⟩ ⟨(V₃, rd₃), rfl, hret⟩ hrest⟩
+
+/-- **`Apply` is an `ApplyI`** with no other threads' step
+(`ApplyAux.toInterleaved`), the argument kept. -/
+theorem Apply.toInterleaved {S : CodeSpecs} {E : RuntimeEnv A}
+    (hLegal : ∀ fn spec, S fn = some spec → ∀ xs V rd, spec.Pre xs V rd → spec.LegalI E xs V rd)
+    {f : Nat} {args : List Nat} {V : AllocView} {rd : ByteReader}
+    {out : Outcome (Nat × AllocView × ByteReader)} (h : Apply S E f args V rd out) :
+    ∃ obs : ApplyObsI Unit, obs.NoEnv ∧ ApplyI S (ApplyPhaseB E) f args (V, rd) obs out := by
+  obtain ⟨obs, hn, ha⟩ := ApplyAux.toInterleaved hLegal _ f args V rd out h.2
+  exact ⟨obs, hn, h.1, ha⟩
 
 /-! ## With no other threads' step at the boundaries, the domain is `ApplyDom` -/
 

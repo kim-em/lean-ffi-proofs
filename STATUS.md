@@ -1952,16 +1952,24 @@ and its exit are on main.
     threads' steps in the caller's frame, each code's observation a
     lifted run, `ApplyCodePath`), one run of the caller's to the
     outcome's view and bytes with the reference accounting and the
-    continuation; `OverReturn`'s domain after the code is derived (the
-    closure's body kept, `OtherStep.closureKept`, `GRun.frameBody`). A
-    sequential application is an interleaved one
-    (`ApplyAux.toInterleaved`), and with no boundary step `ApplyDomI` is
-    `ApplyDom` (`ApplyDomI.nil_iff`). Tested
+    continuation; of `OverReturn`'s domain after the code,
+    `ResumeDropOK` is asked there and the rest derived (the closure's
+    body kept, `OtherStep.closureKept`, `GRun.frameBody`; an exclusive
+    closure's retired block kept with its bytes,
+    `ApplyGapTrace.tokKept`). `ApplyI` asks an argument, as `Apply`
+    does. A sequential application is an interleaved one
+    (`ApplyAux.toInterleaved`, `Apply.toInterleaved`; an inclusion),
+    and with no boundary step `ApplyDomI` is `ApplyDom`
+    (`ApplyDomI.nil_iff`). Tested
     (`tests/LeanObjectModelTests/ApplyI.lean`): the release during the
     code, an interleaved application no sequential one is
     (`rel_not_seq`), nested to its end (`relApplyI_run`); the release
     at the boundary after the code, under a policy admitting it there
-    (`relApplyI₁_run`). Other threads' steps inside the phases
+    (`relApplyI₁_run`), and before the dispatch and the code's entry
+    (transcripts); the release before the return after `fix_args`,
+    with a continuation that holds only after it (`fApplyI_run`); the
+    exclusive `apply_oversat`'s retired block surviving every boundary
+    (`eRetired_gap`), its free by another thread no step of theirs. Other threads' steps inside the phases
     (`DecEach`, `FixArgs`, the release, `OverCall`, `OverReturn`, each
     an atomic batch here) are A3d-3b's, as a further phase relation
     beside `ApplyPhaseB`, of which A3d-3a's theorem is the batch case. The composed run's form is `GRun` from the entry

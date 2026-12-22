@@ -26,7 +26,25 @@ reference to `rC` during it):
   (`relApplyI_run`, from `ApplyAuxI.nestRun`): its domain the
   sequential one (`rDom`, through `ApplyDomI.nil_iff`), its code's
   observation realized by the other thread's step (`relEnv`), ending at
-  `rC` at `-1`.
+  `rC` at `-1`;
+- **the release at each boundary**: before `OverReturn` (`relObs₁`,
+  the code sequential), its domain under a policy admitting it there
+  (`rDom₁`), realized as the other thread's step in the caller's frame
+  (`relEnvI₁`) and nested (`relApplyI₁_run`); before the dispatch
+  (`relApplyID`, the dispatch reading `rC`'s header after it,
+  `relD_not_pre`) and before the code's entry (`relApplyIE`), as
+  transcripts;
+- **the release before the return, after `fix_args`** of the shared
+  closure `fC` (`fApplyI`), with a continuation that holds only after
+  that step (`fK`, `fC` at `-1`): its domain (`fDom`), realization at
+  every end `fix_args`'s own steps leave (`fEnv`) and nested run
+  (`fApplyI_run`);
+- **the exclusive `apply_oversat` across the boundaries**: the retired
+  block of `eC` (`OwnApply.lean`'s `ks`) is the call's pending token at
+  every entry (`eEntry_retired`), survives every realization of any
+  boundary's steps, where `OverReturn` can still free it
+  (`eRetired_gap`, `eEnter_retired`), and another thread's free of it
+  is no step of theirs (`eFree_not_other`).
 -/
 
 namespace LeanObjectModelTests.ApplyI
@@ -265,5 +283,361 @@ theorem relApplyI₁_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunSt
         · have e' : (q == 0x40) = false := beq_false_of_ne e
           simp [e', e]
   exact ⟨c, p, u, hr, hV, hrd, hm, hi⟩
+
+/-! ## The release at the return boundary, after `fix_args`
+
+`fC`, a shared closure of arity 2 at `-3` (the call, its caller's frame
+and another thread each holding a reference), applied to `box 0`:
+`fix_args` builds the closure `fP` at `0x100` and releases `fC` (to
+`-2`); then, before the application returns, the other thread releases
+its reference (`-1`). The continuation holds only after that step. -/
+
+def fC : Obj := (rHdr, .closure 0x1000 2 [])
+
+def fl : List (Nat × Obj) := [(0x40, fC)]
+
+def fV : AllocView := ⟨.ofList fl, [], [(0x40, 24)]⟩
+
+def frd : ByteReader := readerOf fl
+
+def fs : RunState := ⟨⟨fV, frd, rheld, [], [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False⟩
+
+theorem fwf : fV.WF A frd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ fV.blocks, ((LeanHeap.ofList fl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ fl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList fl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [fV] at hq
+
+theorem fdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
+    Discipline rQ (heldOf [(0x40, hf)])
+      ⟨⟨fV, frd, rheld, [], [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False⟩ where
+  inv := show GlobalInv fV rheld [] [] from
+    ⟨globalCount_of_check (l := fl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    by_cases e : q = 0x40
+    · subst e; simp [heldOf, List.lookup, rheld]; omega
+    · simp only [heldOf_one _ e, rheld]; simp
+  committed := RunState.committed_of_nil rfl fun q => by
+    by_cases e : q = 0x40
+    · subst e; simp [heldOf, List.lookup, rheld]; omega
+    · simp only [heldOf_one _ e, rheld]; simp
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList fl
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by
+    subst ha; exact .root (by simp [heldOf, List.lookup]; omega)
+  owned a o ha ho h := by
+    subst ha; rw [show fV.heap 0x40 = some fC from rfl] at ho; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp)
+  pendingEdge := .of_nil (by simp) fun _ _ => by simp
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem fdisc : Discipline rQ rhf fs := fdisc_of (mine := 1) (hf := 1) (by decide) (by decide)
+
+theorem flaid : fs.Laid A rhf := fwf.laid.laidOff
+
+theorem ftoks : fs.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [fs, fV] at hb
+
+theorem fRefs : (ObjBody.closure 0x1000 2 []).refs = [] := by decide
+
+/-- The closure `fix_args` builds. -/
+def fP : Obj := fixArgsObj 0x1000 2 ([] ++ [box 0])
+
+def fV₀ : AllocView := fV.addObj 0x100 fP
+
+def frd₀ : ByteReader := writeBytes frd 0x100 fP.encode
+
+/-- After `fix_args`'s release of `fC` (`-2`), and after the other
+thread's (`-1`). -/
+def fV₁ : AllocView := { fV₀ with heap := fV₀.heap.setRc 0x40 (-2) }
+
+def frd₁ : ByteReader := writeBytes frd₀ 0x40 (rcBytes (-2))
+
+def fV₂ : AllocView := { fV₁ with heap := fV₁.heap.setRc 0x40 (-1) }
+
+def frd₂ : ByteReader := writeBytes frd₁ 0x40 (rcBytes (-1))
+
+def fC₁ : Obj := (⟨-2, 0, 0, Layout.tagClosure⟩, .closure 0x1000 2 [])
+
+def fC₂ : Obj := (⟨-1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 2 [])
+
+theorem fV₀_at : fV₀.heap 0x40 = some fC := by decide
+
+theorem fV₁_at : fV₁.heap 0x40 = some fC₁ := by decide
+
+theorem fV₂_at : fV₂.heap 0x40 = some fC₂ := by decide
+
+theorem fFix (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
+    FixArgs E 0x40 [box 0] fV frd (.ok (0x100, fV₁, frd₁)) := by
+  have ho : fV.heap 0x40 = some (rHdr, .closure 0x1000 2 []) := rfl
+  have he : fP.extent = 32 := by decide
+  have hlen : fP.encode.length ≤ 32 := he ▸ Obj.encode_length_le (by decide)
+  refine ⟨rHdr, 0x1000, 2, [], ho, ?_, frd₀, ?_, ?_, ?_⟩
+  · show fV.FreshBlock E fP.extent 0x100
+    rw [he]
+    refine ⟨by decide, hE, by decide, ?_, by simp [fV], ?_⟩
+    · intro a o h
+      by_cases ha : a = 0x40
+      · subst ha; rw [ho] at h; cases h; decide
+      · simp only [fV, fl, LeanHeap.ofList, List.lookup] at h
+        split at h
+        · simp_all
+        · cases h
+    · intro b hb; simp only [fV, List.mem_singleton] at hb; subst hb; decide
+  · show WritesOnly frd frd₀ 0x100 fP.extent
+    rw [he]; exact fun x hx => writeBytes_writesOnly frd 0x100 fP.encode x (by omega)
+  · show ObjAt A frd₀ 0x100 fP
+    exact ObjAt.of_encode (by decide) (by decide) (by decide) (writeBytes_bytesAt _ _ _)
+  · show ReleaseClosure 0x40 fV₀ frd₀ fV₁ frd₁
+    refine ⟨rHdr, 0x1000, 2, [], fV₀_at, ?_⟩
+    rw [iteF (show rHdr.rc ≠ 1 by decide), fRefs]
+    refine ⟨fV₀, frd₀, ⟨nil_view fV₀, fun _ _ => rfl, fun c o _ hne => absurd rfl hne⟩, _, fV₀_at, ?_⟩
+    simp only [fC, rHdr, show decRef (-3) = some (-2) by decide]
+    simp only [show ¬ ((-2 : Int) = -3) by decide, ↓reduceIte]
+    exact ⟨_, fV₀_at, rfl, fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes (-2)) x
+      (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+theorem frel : DecRefLive 0x40 fV₁ frd₁ (.ok (fV₂, frd₂)) :=
+  ⟨fC₁, -1, fV₁_at, by decide, fC₁, fV₁_at, rfl,
+    fun x hx => writeBytes_writesOnly frd₁ 0x40 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+/-- The transcript: `fix_args` at once, then the other thread's release
+before the return. -/
+def fObs : ApplyObsI Unit := .under ⟨[], (), (fV₁, frd₁)⟩ 0x100 [(fV₂, frd₂)]
+
+/-- **`lean_apply_1(fC, box 0)` among other threads, the release before
+the return**: the application returns `fP` at the view the other
+thread's step leaves, `fC` at `-1`. -/
+theorem fApplyI (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
+    ApplyI relSpecIs (ApplyPhaseB E) 0x40 [box 0] (fV, frd) fObs (.ok (0x100, fV₂, frd₂)) :=
+  ⟨by simp, .under (d := ⟨0x1000, 2, []⟩) (by decide) rfl (by decide) ⟨(fV₁, frd₁), rfl, fFix E hE⟩⟩
+
+/-- The boundary policy: no step but the other thread's release before
+the return. -/
+def B₂ : ApplyBoundaryPolicy := fun j es => (j ≠ .finish ∧ es = []) ∨ (j = .finish ∧ es = [(fV₂, frd₂)])
+
+/-- The continuation: `fC` at `-1`, which holds only after the other
+thread's release. -/
+def fK : Nat → RunState → Prop := fun _ u => u.g.V.heap 0x40 = some fC₂
+
+/-- **Its domain**: a packable result, the release's domain, and the
+continuation after every admitted step before the return (the one
+release, to `fC` at `-1`). -/
+theorem fDom (E : RuntimeEnv A) :
+    ApplyDomI A [] rQ rQ rhf relSpecIs E B₂ fK 2 fs 0x40 [box 0] := by
+  simp only [ApplyDomI]
+  intro es s hB hg
+  obtain rfl : s = fs := by
+    rcases hB with ⟨-, rfl⟩ | ⟨h, -⟩
+    · cases hg; rfl
+    · cases h
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show fs.g.V.heap 0x40 = some fC from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 2 [box 0].length = .under by decide]
+  refine ⟨fun r V' rd' h => ?_, ?_, fun _ _ _ _ _ _ es x hB hg => ?_⟩
+  · obtain ⟨_, _, _, _, -, ⟨hn, hfr, -⟩, -⟩ := h
+    exact AddrProfile.packable_of_le (by decide) hn (E.fresh_ok _ _ hfr)
+  · refine ⟨fun h => absurd h (by decide), fun _ => ⟨?_, fun _ => by decide, fun _ => show (0x40, fC.extent) ∈ fV.blocks by decide⟩⟩
+    intro w hw; rw [fRefs] at hw; cases hw
+  · rcases hB with ⟨h, -⟩ | ⟨-, rfl⟩
+    · exact absurd rfl h
+    cases hg with
+    | cons _ hV _ hn =>
+      cases hn
+      show _ = _
+      rw [hV]; exact fV₂_at
+
+/-- **The transcript realized**: at every end `fix_args`'s own steps
+leave (`ApplyEnd`), the other thread's release is a step of theirs in
+the caller's frame (`OtherStep.releaseLive`: the call no longer holds
+`fC`, its caller's frame and the other thread one reference each). -/
+theorem fEnv : ApplyEnvSteps A [] rQ rQ rhf B₂ fs 0x40 [box 0] fObs := by
+  refine ⟨.inl ⟨by decide, rfl⟩, fs, .nil _, fun _ u hu => ?_⟩
+  obtain ⟨hd, hl, ht, hi, hV, hrd, hm, -, hh, ⟨K, hK, hL⟩, -, -, -, -, hmk, hpd, -⟩ := hu
+  have hm0 : u.mine 0x40 = 0 := by
+    have := hm 0x40; rw [argRefs_cons_obj (by decide)] at this
+    simp [fs, rmine, heldOf, List.lookup, single, resultRefs, argRefs_box0_zero] at this; omega
+  have hh2 : u.g.held 0x40 = 2 := by
+    have := hh 0x40; rw [argRefs_cons_obj (by decide)] at this
+    simp [fs, rheld, heldOf, List.lookup, single, resultRefs, argRefs_box0_zero] at this; omega
+  have hK0 : u.g.L.count (.incPending 0x40) = 0 := by
+    rw [hL]
+    obtain ⟨o, ho, -, hK⟩ := hK
+    rw [show fs.g.V.heap 0x40 = some fC from rfl] at ho
+    cases ho
+    obtain ⟨L₂, rfl, hD⟩ := hK (by decide)
+    rcases hD with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hs, -⟩
+    · split <;> simp [fs]
+    · simp only [fs, List.nil_append, List.count_eq_zero]
+      intro hx
+      obtain ⟨c, hc⟩ := hs _ hx
+      cases hc
+  have hmk' : u.g.marks = [] := hmk
+  have hpd' : u.g.pend = [] := hpd
+  have hst := OtherStep.releaseLive (A := A) (Ψ := []) hd hl ht (a := 0x40) (o := fC₁) (rc' := -1)
+    (by
+      rw [hm0, hh2, GState.markHeld_nil hmk', GState.pendHeld_nil hpd', hK0]; decide)
+    (GState.not_reserved_nil hmk' _) (by rw [hV]; exact fV₁_at) (by decide) (by decide)
+    (.inl (by rw [hm0]; decide)) (by rw [hV, hrd]; exact frel)
+  exact ⟨.inr ⟨rfl, rfl⟩, _, .cons hst rfl rfl (.nil _), trivial⟩
+
+/-- **The application as one run of the caller's**
+(`ApplyAuxI.nestRun`): from `fs`, the result `fP` returned with `fC`
+at `-1`, the continuation holding there. -/
+theorem fApplyI_run (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] rQ rQ rhf c₀ p₀ u₀ u₁ ∧
+        ∀ q, fs.mine q - argRefs (0x40 :: [box 0]) q ≤ u₁.mine q) (OtherStep A [] rQ rhf) c p fs u ∧
+      u.g.V = fV₂ ∧ u.g.rd = frd₂ ∧ u.g.CallIdle ∧ u.g.V.heap 0x40 = some fC₂ := by
+  obtain ⟨c, p, u, hr, hV, hrd, -, -, hi, hK⟩ :=
+    ApplyAuxI.nestRun (fun _ h => h) (fun _ h h' => absurd h h') (fApplyI E hE).2 fs rfl rfl (fDom E)
+      fEnv fdisc flaid ftoks (GState.callIdle_nil rfl) fun q => by
+        rw [argRefs_cons_obj (by decide), argRefs_box0_zero]
+        simp only [fs, rmine, heldOf, List.lookup, single]
+        by_cases e : q = 0x40
+        · subst e; decide
+        · have e' : (q == 0x40) = false := beq_false_of_ne e
+          simp [e', e]
+  exact ⟨c, p, u, hr, hV, hrd, hi, hK⟩
+
+/-! ## The release at the dispatch and entry boundaries
+
+The same release before the dispatch, and before the code's entry, the
+code's execution sequential: the dispatch reads `rC` at the view the
+steps before it leave (its header at `-2`), and the code runs at the
+view the steps before its entry leave. -/
+
+def rHdr₁ : ObjHdr := ⟨-2, 0, 0, Layout.tagClosure⟩
+
+theorem rOverCall₁ : OverCall false 0x40 rHdr₁ 0x1000 1 [] 24 rV₁ rrd₁ rV₁ rrd₁ := by
+  unfold OverCall
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [iteF (show rHdr₁.rc ≠ 1 by decide), rRefs]
+  exact ⟨nil_view rV₁, fun _ _ => rfl, fun c o _ hne => absurd rfl hne⟩
+
+theorem rOverReturn₁ : OverReturn false 0x40 rHdr₁ 24 rrd₁ rV₁ rrd₁ rV₃ rrd₃ := by
+  unfold OverReturn
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [iteF (show rHdr₁.rc ≠ 1 by decide)]
+  exact rdrop
+
+/-- The release before the dispatch. -/
+def relObsD : ApplyObsI Unit :=
+  .over ⟨[(rV₁, rrd₁)], (), (rV₁, rrd₁)⟩ ⟨0x1000, 1, []⟩ ⟨false, rHdr₁, 24, rrd₁⟩ [] ⟨[], none⟩ (box 0)
+    (rV₁, rrd₁) ⟨[], (), (rV₃, rrd₃)⟩ (.scalar ⟨[], (), (rV₃, rrd₃)⟩ [])
+
+theorem relApplyID (E : RuntimeEnv A) :
+    ApplyI relSpecIs (ApplyPhaseB E) 0x40 [box 0, box 3] (rV, rrd) relObsD (.ok (box 0, rV₃, rrd₃)) :=
+  ⟨by simp, .over (by decide) rV₁_at (by decide) ⟨(rV₁, rrd₁), rfl, rOverCall₁, rfl⟩
+    ⟨relSpecI, by simp [relSpecIs], trivial, rfl, box_isScalar 0, .inl ⟨rfl, rfl, rfl⟩⟩
+    ⟨(rV₃, rrd₃), rfl, rOverReturn₁⟩
+    (.scalar (box_isScalar 0) ⟨(rV₃, rrd₃), rfl, by simp [DecEach, box_isScalar, ApplyGap.endAt]⟩)⟩
+
+/-- **The dispatch reads the view after the steps before it**: with the
+release before the dispatch, no transcript records `rC`'s header at
+dispatch as it was before the release (`-3`). -/
+theorem relD_not_pre (E : RuntimeEnv A) (b c : ApplyBlock Unit) (d : ApplyTarget) (n : Nat)
+    (rd₀ : ByteReader) (enter : ApplyGap) (io : ICallObs) (g : Nat) (v : ApplySnap)
+    (rest : ApplyObsI Unit) (out : Outcome (Nat × AllocView × ByteReader)) (hb : b.before = [(rV₁, rrd₁)]) :
+    ¬ ApplyAuxI relSpecIs (ApplyPhaseB E) 3 0x40 [box 0, box 3] (rV, rrd)
+      (.over b d ⟨false, rHdr, n, rd₀⟩ enter io g v c rest) out := by
+  intro h
+  cases h with
+  | over _ ho =>
+    rw [hb] at ho
+    simp only [ApplyGap.endAt] at ho
+    rw [rV₁_at] at ho
+    cases ho
+
+/-- The release before the code's entry: the code runs, and returns, at
+`rC` at `-2`. -/
+def relObsE : ApplyObsI Unit :=
+  .over ⟨[], (), (rV, rrd)⟩ ⟨0x1000, 1, []⟩ ⟨false, rHdr, 24, rrd⟩ [(rV₁, rrd₁)] ⟨[], none⟩ (box 0)
+    (rV₁, rrd₁) ⟨[], (), (rV₃, rrd₃)⟩ (.scalar ⟨[], (), (rV₃, rrd₃)⟩ [])
+
+theorem relApplyIE (E : RuntimeEnv A) :
+    ApplyI relSpecIs (ApplyPhaseB E) 0x40 [box 0, box 3] (rV, rrd) relObsE (.ok (box 0, rV₃, rrd₃)) :=
+  ⟨by simp, .over (by decide) rfl (by decide) ⟨(rV, rrd), rfl, rOverCall, rfl⟩
+    ⟨relSpecI, by simp [relSpecIs], trivial, rfl, box_isScalar 0, .inl ⟨rfl, rfl, rfl⟩⟩
+    ⟨(rV₃, rrd₃), rfl, rOverReturn⟩
+    (.scalar (box_isScalar 0) ⟨(rV₃, rrd₃), rfl, by simp [DecEach, box_isScalar, ApplyGap.endAt]⟩)⟩
+
+/-! ## The exclusive `apply_oversat` across the boundaries
+
+`lean_apply_2(eC, gC, box 3)` from `ks` (`OwnApply.lean`):
+`apply_oversat` of the exclusive `eC` retires its block, the call's
+token, which `OverReturn` frees after the code. Every other threads'
+step keeps a token of the call's, as a pending block with its bytes
+(`OtherStep.tokens`), so the retired block survives every boundary's
+steps (`ApplyGapTrace.tokKept`), and a step freeing it is no step of
+theirs. -/
+
+/-- **At every entry `apply_oversat` of `eC` builds from `ks`**, the
+retired block is the call's token, pending, with the bytes it was
+retired with. -/
+theorem eEntry_retired {s₁ : RunState} (h : OverEntry ks false 0x40 OwnNest.eHdr [] 24 (kV.retire 0x40 24) krd s₁) :
+    s₁.mineTok (0x40, 24) ∧ (0x40, 24) ∈ s₁.g.V.pending ∧ ∀ i, i < 24 → s₁.g.rd (0x40 + i) = krd (0x40 + i) := by
+  obtain ⟨-, K, raw', mt, -, hraw, rfl⟩ := h
+  rcases hraw with ⟨hn, -⟩ | ⟨-, -, rfl, rfl⟩
+  · exact absurd ⟨rfl, show OwnNest.eHdr.rc = 1 from rfl⟩ hn
+  · exact ⟨⟨.inr (by simp [ks]), by simp⟩, by simp [AllocView.retire], fun _ _ => rfl⟩
+
+/-- **The retired block survives every boundary**: from a state at which
+the call holds it, pending with the retired bytes, after every
+realization of any boundary's steps it is still pending with those
+bytes, so `OverReturn`'s free of it (`FreeRetired`) runs there. -/
+theorem eRetired_gap {Q : Nat → Prop} {hf : Nat → Nat} {w x : RunState} {es : ApplyGap}
+    (hw : w.mineTok (0x40, 24)) (hp : (0x40, 24) ∈ w.g.V.pending)
+    (hb : ∀ i, i < 24 → w.g.rd (0x40 + i) = krd (0x40 + i)) (hg : ApplyGapTrace A [] Q hf w es x) :
+    ∃ V' rd', FreeRetired 0x40 24 krd x.g.V x.g.rd V' rd' := by
+  obtain ⟨-, h2, h3⟩ := hg.tokKept (.inl hw)
+  refine ⟨_, x.g.rd, List.count_pos_iff.mp (h2 ▸ List.count_pos_iff.mpr hp),
+    fun i hi => (h3 (0x40 + i) (by simp) (by simp; omega)).trans (hb i hi), rfl, fun _ _ => rfl⟩
+
+/-- So at every entry `apply_oversat` of `eC` builds from `ks`, after
+every realization of the steps before the code's entry, the retired
+block can still be freed. -/
+theorem eEnter_retired {Q : Nat → Prop} {hf : Nat → Nat} {s₁ x : RunState} {es : ApplyGap}
+    (h : OverEntry ks false 0x40 OwnNest.eHdr [] 24 (kV.retire 0x40 24) krd s₁)
+    (hg : ApplyGapTrace A [] Q hf s₁ es x) :
+    ∃ V' rd', FreeRetired 0x40 24 krd x.g.V x.g.rd V' rd' :=
+  let ⟨hw, hp, hb⟩ := eEntry_retired h
+  eRetired_gap hw hp hb hg
+
+/-- **Another thread's free of the retired block is no step of
+theirs**: from a state at which the call holds it as a pending token,
+no other threads' step removes its pending record. -/
+theorem eFree_not_other {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hw : s.mineTok (0x40, 24)) (hp : (0x40, 24) ∈ s.g.V.pending)
+    (he : s'.g.V.pending = s.g.V.pending.erase (0x40, 24)) : ¬ OtherStep A [] Q hf c p s s' := fun h => by
+  have h1 := (h.tokens (0x40, 24) (.inl hw)).2.1
+  have h2 := List.count_pos_iff.mpr hp
+  rw [he, List.count_erase_self] at h1
+  omega
 
 end LeanObjectModelTests.ApplyI

@@ -179,7 +179,12 @@ view the other threads' steps after the phase leave
 threads (`ApplyCodeI`); `OverReturn` runs at the view the other threads'
 steps after the code leave, with the decisions and bytes saved at
 `OverCall`; and a round that returns does so at the view the other
-threads' steps after its last phase leave. -/
+threads' steps after its last phase leave. The transcript is a candidate:
+`ApplyAuxI` reads each boundary only through the view and bytes its
+list ends at, and does not ask that the list's entries be other
+threads' steps; that is `ApplyEnvSteps`'s, which realizes a successful
+transcript as a run (an aborting one has no realization here). Called
+through `ApplyI`, which asks an argument. -/
 inductive ApplyAuxI {Lg : Type} (S : CodeSpecs) (Ph : ApplyPhaseRel Lg) :
     Nat → Nat → List Nat → ApplySnap → ApplyObsI Lg → Outcome (Nat × AllocView × ByteReader) → Prop
   | scalar {fuel f : Nat} {args : List Nat} {s : ApplySnap} {b : ApplyBlock Lg} {after : ApplyGap} :
@@ -239,6 +244,14 @@ inductive ApplyAuxI {Lg : Type} (S : CodeSpecs) (Ph : ApplyPhaseRel Lg) :
       Ph (.over f d m) (b.before.endAt s) b.log (.ok b.stop) →
       ApplyCodeI S d (d.fixed ++ args.take (d.ar - d.fixed.length)) (enter.endAt b.stop) io .abort →
       ApplyAuxI S Ph (fuel + 1) f args s (.overAbort b d m enter io) .abort
+
+/-- **`lean_apply_n(f, args.length, args)` among other threads**
+(trusted: docs/TRUST.md), as `Apply` is for `ApplyAux`: at least one
+argument (`lean_apply_n` with none is `lean_unreachable()`), with enough
+rounds of over-application. -/
+def ApplyI {Lg : Type} (S : CodeSpecs) (Ph : ApplyPhaseRel Lg) (f : Nat) (args : List Nat)
+    (s : ApplySnap) (obs : ApplyObsI Lg) (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
+  args ≠ [] ∧ ApplyAuxI S Ph (args.length + 1) f args s obs out
 
 /-- A transcript with no other threads' step at any boundary, every
 phase a batch, and every code's observation a sequential one
