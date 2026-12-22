@@ -2948,7 +2948,13 @@ followed by the drop of the word it produced):
   `lean_mk_string_unchecked` or `lean_mk_string_from_bytes_unchecked`,
   from bytes that are not UTF-8 or with a length that is not their
   characters' count) may not: only the storage bounds its own update,
-  and appending it to a valid string in place is outside the model.
+  and appending it to a valid string in place is no update
+  (`UpdateAct.stringAppend_iff`); it is no `String` value's object
+  (`IsString.not_of_not_utf8Length`), so well-typed code, whose
+  `String.append` and `String.push` take `String` values, never
+  passes it (`StringUpdate.lean`: their in-place effects on `String`
+  values' objects are updates, `UpdateAct.stringAppend_of_isString`,
+  `IsString.stringPush`).
 None changes the object's count or extent, nor a reference beyond the
 one slot a `store` or a `push` writes. -/
 inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop

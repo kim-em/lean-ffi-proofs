@@ -450,6 +450,17 @@ theorem TRun.nestMut {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {
   ⟨GRun.nest hd ha hidle hcom h.grun,
     h.loan (hd.callee ha hidle hcom) (fun _ h => h) (fun _ hq hq' => absurd hq hq') (hl.callee ha hx)⟩
 
+/-- **A step of a callee's trace seen from its caller** (`TRun.resume`):
+the same step, its state after it resumed (`RunState.resume`). -/
+def RunStep.resume (σ : RunState) (a : Nat → Nat) (st : RunStep) : RunStep :=
+  { st with post := σ.resume a st.post }
+
+@[simp] theorem RunStep.resume_own (σ : RunState) (a : Nat → Nat) (st : RunStep) :
+    (st.resume σ a).own = st.own := rfl
+
+@[simp] theorem RunStep.resume_post (σ : RunState) (a : Nat → Nat) (st : RunStep) :
+    (st.resume σ a).post = σ.resume a st.post := rfl
+
 /-! ## Applications through a closure
 
 The calls that run a closure's code, as one run of the caller's: the
