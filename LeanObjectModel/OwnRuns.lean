@@ -9,6 +9,8 @@ public import LeanObjectModel.BigNumGlobal
 public import LeanObjectModel.FixArgsEntry
 public import LeanObjectModel.ApplyGlobal
 public import LeanObjectModel.CallGlobal
+public import LeanObjectModel.RelyPublish
+public import LeanObjectModel.RelyAccounting
 
 /-!
 # The closure and big-number contracts as runs of the call's own steps (milestone 5)
@@ -904,5 +906,132 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Pro
       obtain ⟨L', hrun⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := env) s hdom h hf1 hst
       exact ⟨single f, L', s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨rfl, rfl, rfl⟩,
         hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
+
+/-! ## Composing runs of the call's own steps -/
+
+/-- A run of the call's own steps alone is a run among any other steps. -/
+theorem GRun.ofOwn {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s s' : RunState} (h : GRun own (fun _ _ _ _ => False) c p s s') :
+    GRun own env c p s s' :=
+  h.mono (fun _ _ _ _ h => h) (fun _ _ _ _ h => h.elim)
+
+/-- A run's end state with pointwise equal counts. -/
+theorem GRun.congrEnd {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s : RunState} {V : AllocView} {rd : ByteReader} {held held' mine mine' : Nat → Nat}
+    {L : List InFlight} {D : List Nat} {dels : List DelRun} {raw resv : List (Nat × Nat)}
+    {mt ht : Nat × Nat → Prop}
+    (h : GRun own env c p s ⟨⟨V, rd, held, L, D, dels, raw, resv⟩, mine, mt, ht⟩)
+    (hh : ∀ q, held q = held' q) (hm : ∀ q, mine q = mine' q) :
+    GRun own env c p s ⟨⟨V, rd, held', L, D, dels, raw, resv⟩, mine', mt, ht⟩ := by
+  rw [← funext hh, ← funext hm]; exact h
+
+/-- **Along a run of the call's own steps**, from a state of the
+discipline laid out with well-formed tokens: the discipline, the layout
+and the tokens hold at its end, every object at least a header long. -/
+theorem GRun.ownFacts {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s)
+    (hl : s.Laid A hf) (ht : s.g.TokensOK) :
+    Discipline Q hf s' ∧ s'.Laid A hf ∧ s'.g.TokensOK ∧
+      ∀ x o, s'.g.V.heap x = some o → 8 ≤ o.extent := by
+  have h' : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s' := h.ofOwn
+  have hl' := h'.laid hd hl
+  exact ⟨(h'.call hd).1, hl', h'.tokens hd hl ht, fun x o hx => (hl'.1.ok hx).2⟩
+
+/-! ## Decimal literals -/
+
+/-- **`DecodeDecimalLit` as the call's own steps**, from a state of the
+discipline laid out with well-formed tokens, in which the call holds the
+string `a`: for no literal, `a` dropped (`OwnStep.decRefRun`); for one,
+scratch storage written (`Prim.scratch`), `a` dropped, the value's number
+(`BigResult.ownRun`, a fresh one) and a fresh `some` constructor holding
+it (`NewObj.ownRun`, the value's reference moved into its slot, `k`).
+The drop's domain is a premise, at the bytes after the scratch storage,
+and that it changes no single-threaded object of `Q`. -/
+theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
+    (s : RunState) {a r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : DecodeDecimalLit E a s.g.V s.g.rd (.ok (r, V', rd')))
+    (hA : A.top ≤ 2 ^ 48) (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK)
+    (ha1 : 1 ≤ s.mine a)
+    (hdrop : ∀ rd₀, (rd₀ = s.g.rd ∨ ScratchOnly E s.g.V s.g.rd rd₀) →
+      DropPreGlobal A s.g.held s.mine s.g.L s.g.D a s.g.V rd₀ ∧
+      ∀ V₁ rd₁, DecRef a s.g.V rd₀ (.ok (V₁, rd₁)) →
+        ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V₁.heap x = s.g.V.heap x) :
+    ∃ (k : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
+      (∀ b, mt b → s.mineTok b) ∧ (∀ b, s.mineTok b → b ∈ s.g.raw ++ s.g.resv → mt b) ∧
+      GRun (OwnStep A Q hf) env (fun q => single a q + k q)
+        (fun q => k q + if IsScalar r then 0 else single r q) s
+        ⟨⟨V', rd', fun q => s.g.held q + (if IsScalar r then 0 else single r q) - single a q, L',
+          s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+          fun q => s.mine q + (if IsScalar r then 0 else single r q) - single a q, mt, s.hfTok⟩ := by
+  have hca := single_le_of_one_le ha1
+  have hha : ∀ q, single a q ≤ s.g.held q := fun q => by have := hd.held_ge q; have := hca q; omega
+  obtain ⟨str, -, hm⟩ := h
+  split at hm
+  · obtain ⟨rfl, hdec⟩ := hm
+    obtain ⟨hdom, hst⟩ := hdrop _ (.inl rfl)
+    obtain ⟨L', hrun⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := env) s hdom hdec ha1
+      (hst _ _ hdec)
+    refine ⟨fun _ => 0, L', s.mineTok, fun _ => id, fun _ h _ => h, ?_⟩
+    exact (hrun.cast (fun _ => rfl) (fun q => by simp [box_isScalar])).congrEnd
+      (fun q => by simp [box_isScalar]) (fun q => by simp [box_isScalar])
+  · rename_i n _
+    obtain ⟨rd₀, V₁, rd₁, hsc, hdec, w, V₂, rd₂, hres, hobj⟩ := hm
+    obtain ⟨hdom, hst⟩ := hdrop _ (.inr hsc)
+    let s₁ : RunState := { s with g := { s.g with rd := rd₀ } }
+    have r₁ : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) (fun _ => 0) (fun _ => 0) s s₁ :=
+      (GRun.own (OwnStep.scratch s hd.inv hsc) (.done _)).cast (fun _ => rfl) (fun _ => rfl)
+    obtain ⟨hd₁, hl₁, ht₁, -⟩ := r₁.ownFacts hd hl ht
+    obtain ⟨L₂, r₂⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) s₁
+      hdom hdec ha1 (hst _ _ hdec)
+    let s₂ : RunState := ⟨⟨V₁, rd₁, fun q => s.g.held q - single a q, L₂, s.g.D, s.g.dels, s.g.raw,
+      s.g.resv⟩, fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩
+    obtain ⟨hd₂, hl₂, ht₂, hext₂⟩ := r₂.ownFacts hd₁ hl₁ ht₁
+    obtain ⟨p, L₃, mt₃, hsm, hbg, hmt₁, hmt₂, r₃⟩ := BigResult.ownRun (Q := Q) (hf := hf)
+      (env := fun _ _ _ _ => False) (share := []) s₂ hres hA hd₂.inv ht₂ hext₂
+      (fun _ h => by cases h)
+    let s₃ : RunState := ⟨⟨V₂, rd₂, fun q => s₂.g.held q + p q, L₃, s.g.D, s.g.dels, s.g.raw,
+      s.g.resv⟩, fun q => s₂.mine q + p q, mt₃, s.hfTok⟩
+    obtain ⟨hd₃, -, ht₃, hext₃⟩ := r₃.ownFacts hd₂ hl₂ ht₂
+    have hrefs : ∀ c, (ctorObj 1 [w]).2.refs.count c = if IsScalar w then 0 else single w c :=
+      fun c => by
+        by_cases hw : IsScalar w
+        · simp [ctorObj, ObjBody.refs, ObjBody.fields, hw]
+        · simp only [ctorObj, ObjBody.refs, ObjBody.fields, hw, ite_false]
+          simp [hw, count_singleton_single]
+    have hpw : ∀ q, p q = if IsScalar w then 0 else single w q := fun q => by
+      by_cases hs : SmallNat n
+      · obtain ⟨rfl, rfl⟩ := hsm hs; simp [box_isScalar]
+      · rw [hbg hs]
+        have hw : ¬ IsScalar w := fun hw => by
+          have hres' := hres
+          simp only [NatResultFrom, BigResult, hs, ↓reduceIte] at hres'
+          rcases hres' with ⟨-, _, _, -, hfb, -⟩ | hsh
+          · have := hfb.2.2.1.2.1; unfold IsScalar at hw; omega
+          · exact absurd hsh.1 (by simp)
+        simp [hw]
+    have hrn : V₂.heap r = none := hobj.1.heap_none hext₃
+    have hrs : ¬ IsScalar r := by have := hobj.1.2.2.1.2.1; unfold IsScalar; omega
+    obtain ⟨mt₄, hmt₄, r₄⟩ := NewObj.ownRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) s₃
+      hobj hA hd₃.inv ht₃ hext₃
+      (fun objs sc ho x h1 h2 => by
+        simp only [ctorObj, Obj.extent, ObjBody.ctor.injEq] at ho h2
+        obtain ⟨rfl, rfl⟩ := ho
+        simp [Layout.ctorObjsOff, align8] at h1 h2; omega)
+      rfl trivial
+      (fun q => by
+        rw [hrefs]; show _ ≤ s.mine q - single a q + p q; rw [hpw]; split <;> omega)
+      (fun q => by
+        rw [hrefs]; show _ ≤ s.g.held q - single a q + p q; rw [hpw]; split <;> omega)
+    refine ⟨fun q => if IsScalar w then 0 else single w q, L₃, mt₄,
+      fun b hb => hmt₁ b ((hmt₄ b).1 hb).1, fun b hb hr => (hmt₄ b).2 ⟨hmt₂ b hb hr, hr⟩, ?_⟩
+    have := (r₁.append (r₂.append (r₃.append r₄))).ofOwn (env := env)
+    refine (this.cast (fun q => ?_) (fun q => ?_)).congrEnd (fun q => ?_) (fun q => ?_)
+    · rw [hrefs]; simp
+    · rw [hpw]; simp [hrs]
+    · show s.g.held q - single a q + p q + single r q - _ = _
+      rw [hrefs, hpw]; have := hha q; simp only [hrs, ite_false]; split <;> omega
+    · show s.mine q - single a q + p q + single r q - _ = _
+      rw [hrefs, hpw]; have := hca q; simp only [hrs, ite_false]; split <;> omega
 
 end LeanObjectModel
