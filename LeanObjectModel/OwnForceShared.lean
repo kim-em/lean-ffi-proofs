@@ -88,6 +88,25 @@ theorem RelyCount.shared {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc')
   · omega
   · subst h; exact hs
 
+/-- **A shared object stays shared along a `SharedRun`**: an in-place
+step keeps a shared count shared (`InPlaceRun.shared`), the call's own
+marking takes only an unshared one (`LentMark`), a `Rely` step's count
+moves as `RelyCount` moves it (`RelyCount.shared`), and another thread's
+write keeps the header (`SharedWrite`). -/
+theorem SharedRun.shared {lent : Bool} {held : Nat} {o o' : Obj} (h : SharedRun lent held o o')
+    (hs : isUnshared o.1.rc = false) : isUnshared o'.1.rc = false := by
+  induction h with
+  | refl => exact hs
+  | @step o o₁ o₂ hst _ ih =>
+    refine ih ?_
+    rcases hst with hst | ⟨e, -, -⟩
+    · cases lent
+      · exact RelyCount.shared hst.2.2.2.2 hs
+      · rcases hst with hst | ⟨hu, -, -⟩
+        · exact InPlaceRun.shared (.step hst (.refl _)) hs
+        · rw [hs] at hu; cases hu
+    · rw [e]; exact hs
+
 /-- **Protecting one more object the caller's frame holds**, for a
 forcing: an idle call's discipline for `Q` is one for `Q` and `t`, given
 its count shared. The rest follows:
@@ -97,7 +116,7 @@ marked by no marking. A caller protects a shared thunk only for its own
 forcing (`ThunkForceShared.winnerRun`): before its claim another thread
 may claim and publish it, which a waiter's run admits (`t` unprotected). -/
 theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s)
-    {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
+    {t : Nat} (hft : 1 ≤ hf t) (_hidle : s.g.CallIdle)
     (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false)
     (hnw : ∀ w b l, PendingOp.refGet t w b l ∉ s.g.pend := by
       first | (apply GState.noWindow_of_nil; rfl) | intro _ _ _ h; simp at h) :
@@ -114,11 +133,11 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
     markedHidden := fun x hx => ?_
     winNotQ := fun x w b l hm hq => hq.elim (hd.winNotQ x w b l hm) fun e => hnw w b l (e ▸ hm) }
   · obtain ⟨h1, h2, h3⟩ := hd.reserved x hx
-    refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3⟩
-    subst e; exact h1 (hidle.not_callReserved x) hca.visible
+    refine ⟨h1, fun hc h => h.elim (h2 hc) fun e => ?_, h3⟩
+    subst e; exact h1 hc hca.visible
   · obtain ⟨h1, h2, h3, h4⟩ := hd.markedHidden x hx
-    refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3, h4⟩
-    subst e; exact h1 (hidle.not_callReserved x) hca
+    refine ⟨h1, fun hc h => h.elim (h2 hc) fun e => ?_, h3, h4⟩
+    subst e; exact h1 hc hca
 
 /-- **Protecting one more object the caller's frame holds, at a nonzero
 count**: `Discipline.protect`, the nonzero count no longer needed (kept
@@ -765,5 +784,19 @@ theorem ThunkForceShared.Outcome.waiter {Q : Nat → Prop} {hf : Nat → Nat} {S
     {hdr : ObjHdr} {size : Nat} (ht : u.g.V.heap t = some (hdr, .sealed .thunk size [r, 0]))
     (hr : r ≠ 0) (hkeep : 1 ≤ hf t ∨ hdr₀.rc = 0) : ThunkForceShared.Outcome A Ψ Q hf S E t r σ u :=
   ⟨hr, h.envOnly_mine, ⟨hdr, size, ht⟩, .inr ⟨⟨hdr₀, size₀, w, h₀, hsh, hkeep⟩, c, p, h⟩⟩
+
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `Discipline.protect` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.protect : type_of% @Discipline.protect := @Discipline.protect
+
+/-- `Discipline.protect_nonzero` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.protect_nonzero : type_of% @Discipline.protect_nonzero := @Discipline.protect_nonzero
 
 end LeanObjectModel

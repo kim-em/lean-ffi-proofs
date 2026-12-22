@@ -5199,12 +5199,102 @@ def SharedWrite (o o' : Obj) : Prop :=
 theorem InPlaceStep.refl (held : Nat) (o : Obj) : InPlaceStep held o o :=
   .inl ⟨rfl, rfl, rfl, rfl, .inr (RelyCount.refl _ _)⟩
 
+/-- **A lent object marked by the call's own `lean_mark_mt`** (SC-2;
+trusted: docs/TRUST.md): an unshared object the caller lent the call in
+place (`GRun.callMut`'s `Q \ Q₀`), at a count of at least the caller's
+references `held` if single-threaded, its count written as
+`lean_mark_mt` writes it (`markMtRc`: negated, or `LEAN_RC_STICKY` for a
+stuck or overflowing one), its body and the rest of its header kept. The
+call's marking reserves it and its caller's parked references to it are
+the thread's (`OwnStepM.walk`, which checks only the own steps' `Q₀`). -/
+def LentMark (held : Nat) (o o' : Obj) : Prop :=
+  isUnshared o.1.rc = true ∧ (0 < o.1.rc → (held : Int) ≤ o.1.rc) ∧
+    o' = ({ o.1 with rc := markMtRc o.1.rc }, o.2)
+
+/-- **What a caller sees of an object it lends the call in place**, step
+by step (SC-2; trusted: docs/TRUST.md): an `InPlaceStep`, or the call's
+own marking of it (`LentMark`). -/
+def LentStep (held : Nat) (o o' : Obj) : Prop := InPlaceStep held o o' ∨ LentMark held o o'
+
+/-- The lent objects' runs: `LentStep`s one after the other (trusted:
+docs/TRUST.md; `GRun.callMut`, `GRun.nestInPlace`, `ApplyAux.nestRunMut`).
+It contains `InPlaceRun` (`LentRun.of_inPlace`); it differs only by the
+call's own marking of a lent unshared object, which `InPlaceRun` cannot
+take (`InPlaceRun.unshared`). -/
+inductive LentRun (held : Nat) : Obj → Obj → Prop
+  | refl (o : Obj) : LentRun held o o
+  | step {o o₁ o₂ : Obj} : LentStep held o o₁ → LentRun held o₁ o₂ → LentRun held o o₂
+
+/-- Lent runs one after the other are one. -/
+theorem LentRun.trans {held : Nat} {o o₁ o₂ : Obj} (h₁ : LentRun held o o₁)
+    (h₂ : LentRun held o₁ o₂) : LentRun held o o₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step hs _ ih => exact .step hs (ih h₂)
+
+/-- A lent mark leaves a shared count. -/
+theorem LentMark.shared {held : Nat} {o o' : Obj} (h : LentMark held o o') :
+    isUnshared o'.1.rc = false := by
+  obtain ⟨hu, -, rfl⟩ := h; exact isUnshared_markMtRc hu
+
+/-- A lent mark moves the count alone. -/
+theorem LentMark.shape {held : Nat} {o o' : Obj} (h : LentMark held o o') :
+    o' = ({ o.1 with rc := o'.1.rc }, o.2) := by
+  obtain ⟨-, -, rfl⟩ := h; rfl
+
 /-- In-place runs one after the other are one. -/
 theorem InPlaceRun.trans {held : Nat} {o o₁ o₂ : Obj} (h₁ : InPlaceRun held o o₁)
     (h₂ : InPlaceRun held o₁ o₂) : InPlaceRun held o o₂ := by
   induction h₁ with
   | refl => exact h₂
   | step hs _ ih => exact .step hs (ih h₂)
+
+/-- An in-place run is a lent run. -/
+theorem LentRun.of_inPlace {held : Nat} {o o' : Obj} (h : InPlaceRun held o o') : LentRun held o o' := by
+  induction h with
+  | refl o => exact .refl o
+  | step hs _ ih => exact .step (.inl hs) ih
+
+/-- **What a caller sees of an object of `Q` the other threads may write**
+(`Q ∩ P`), step by step (SC-2; trusted: docs/TRUST.md; the conclusion of
+the publication-aware call, SC-2P): for an object the caller lends the
+call in place (`lent`, of `Q \ Q₀`), a `LentStep`; for one the call's
+own steps protect (of `Q₀`), a `Rely` step of it (body, tag, `other`
+and `csSz` kept, its count a `RelyCount` at the caller's references
+`held`); or, either way, another thread's write of it (`SharedWrite`:
+its header kept, a slot written, its count shared). -/
+def SharedStep (lent : Bool) (held : Nat) (o o' : Obj) : Prop :=
+  (if lent then LentStep held o o' else
+      o'.2 = o.2 ∧ o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧ o'.1.csSz = o.1.csSz ∧
+        RelyCount held o.1.rc o'.1.rc) ∨
+    SharedWrite o o'
+
+/-- The runs of an object of `Q` the other threads may write:
+`SharedStep`s one after the other (SC-2; trusted: docs/TRUST.md). The
+planned split (SC-2P's `TRun.lentUntilPublished`): a run of an object
+the call publishes (`OwnStepPublishes`) is a `LentRun` up to the
+publication and a `SharedRun` from it, given that no other thread writes
+it before (an already shared, reachable ref of `P` may have a get window
+opened on it before the call's publication, a `SharedWrite` no
+`LentRun` admits; publication alone does not exclude that). -/
+inductive SharedRun (lent : Bool) (held : Nat) : Obj → Obj → Prop
+  | refl (o : Obj) : SharedRun lent held o o
+  | step {o o₁ o₂ : Obj} : SharedStep lent held o o₁ → SharedRun lent held o₁ o₂ →
+      SharedRun lent held o o₂
+
+/-- Shared runs one after the other are one. -/
+theorem SharedRun.trans {lent : Bool} {held : Nat} {o o₁ o₂ : Obj} (h₁ : SharedRun lent held o o₁)
+    (h₂ : SharedRun lent held o₁ o₂) : SharedRun lent held o o₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step hs _ ih => exact .step hs (ih h₂)
+
+/-- A lent run is a shared run of a lent object. -/
+theorem SharedRun.of_lent {held : Nat} {o o' : Obj} (h : LentRun held o o') :
+    SharedRun true held o o' := by
+  induction h with
+  | refl o => exact .refl o
+  | step hs _ ih => exact .step (.inl hs) ih
 
 section Updates
 
@@ -5665,6 +5755,21 @@ theorem MarkSplit.heap_eq_of {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A
     (ha : Q a) : s'.V.heap a = s.V.heap a := by
   obtain ⟨N, hW⟩ := h.writes
   exact hW.heap_eq fun hN => (hW.2.1 a hN).1 ha
+
+/-- **What a split marking's step does to an object**: keeps it, or marks
+it, an unshared object outside the set it checks, its count written as
+`lean_mark_mt` writes it (`markMtRc`), all else kept. -/
+theorem MarkSplit.obj_cases {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') {a : Nat}
+    {o o' : Obj} (ho : s.V.heap a = some o) (ho' : s'.V.heap a = some o') :
+    o' = o ∨ (¬ Q a ∧ isUnshared o.1.rc = true ∧ o' = ({ o.1 with rc := markMtRc o.1.rc }, o.2)) := by
+  obtain ⟨N, hW⟩ := h.writes
+  by_cases hN : a ∈ N
+  · obtain ⟨hq, -, -, ⟨o₀, h₀, hu, -⟩, -⟩ := hW.2.1 a hN
+    rw [ho] at h₀; cases h₀
+    have e : s'.V.heap a = s.V.heap.markRc N markMtRc a := by rw [hW.2.2.1.1]
+    rw [e, LeanHeap.markRc_of_mem hN ho] at ho'; cases ho'
+    exact .inr ⟨hq, hu, rfl⟩
+  · rw [hW.heap_eq hN, ho] at ho'; cases ho'; exact .inl rfl
 
 
 
@@ -13332,8 +13437,12 @@ structure DisciplineP (Q P : Nat → Prop) (hf : Nat → Nat) (s : RunState) : P
   tokens : (∀ b, s.mineTok b → ¬ s.hfTok b) ∧
     ∀ b, s.mineTok b ∨ s.hfTok b → b ∈ s.g.raw ++ s.g.resv
   /-- What the markings in progress or failed reserve is another thread's, private: not
-  visible to the call, none of `Q`, none being deleted; what they marked they reserve. -/
-  reserved : ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D
+  visible to the call, none of `Q`, none being deleted; what they marked they reserve.
+  What the call's own marking reserves the call sees, and may be of `Q`: an object the
+  caller lends the call in place (`Q \ Q₀`, `GRun.callMut`), which the call's
+  `lean_mark_mt` reserves and marks as it does the call's own (SC-2, `LentMark`). -/
+  reserved : ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧
+    (¬ s.g.CallReserved x → ¬ Q x) ∧ x ∉ s.g.D
   marked : ∀ r ∈ s.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res
   /-- What the markings reserve is allocated, each object reserved by one marking
   alone, once. -/
@@ -13350,7 +13459,8 @@ structure DisciplineP (Q P : Nat → Prop) (hf : Nat → Nat) (s : RunState) : P
   slot, of a private destination no other thread changes (`PendingEdgesWF`). -/
   pendingEdge : PendingEdgesWF hf s
   /-- What the markings marked is hidden as what they reserve is: not reached by the call,
-  none of `Q`, not being deleted, and not reached by the other threads through the
+  none of `Q` (but what the call's own marking marked, which may be lent, `reserved`),
+  not being deleted, and not reached by the other threads through the
   references they use (a failed marking's cleanup releases a marked object from the
   reservation when a deletion reaches it, its mark kept until it enters the deletion
   list).
@@ -13367,7 +13477,8 @@ structure DisciplineP (Q P : Nat → Prop) (hf : Nat → Nat) (s : RunState) : P
   only what is `CallAccessible` (`OwnStepM.facts_or`' `access`), and an own step's
   `CallAccessible` after it was so before it or fresh (`OwnStepM.callAccessible_back`). -/
   markedHidden : ∀ x, s.g.Marked x →
-    (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D ∧ ¬ OtherAccessible hf s x
+    (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ (¬ s.g.CallReserved x → ¬ Q x) ∧
+      x ∉ s.g.D ∧ ¬ OtherAccessible hf s x
   /-- The call's own marking parks only the call's references and its caller's (`hf`:
   a suspended frame of the same thread, whose references the runtime's `lean_mark_mt`
   counts as the thread's), its record in progress
@@ -13628,7 +13739,9 @@ call takes it:
   (`Qm \ Q`, `GRun.callMut`) is the client's assumption, made in
   choosing `Qm`, that no other thread writes it during the call: the
   runtime has no protocol that keeps a shared ref's body, as it has for
-  a claimed thunk. A stuck single-threaded ref, which `ref_maybe_mt`
+  a claimed thunk. The other threads' steps at a write permission `P`
+  (`OtherStepP`, the lift's `ILiftsP`) drop the assumption for the
+  objects of `P`; the lift at `P ≠ ⊥` is SC-2P's. A stuck single-threaded ref, which `ref_maybe_mt`
   sends down the atomic path too, is not covered (STREF);
 - `walk`: a step of the call's own `lean_mark_mt`, split as another
   thread's is (`MarkSplit`, so an `EnvStepP.walk` when another call takes
@@ -13642,12 +13755,12 @@ call takes it:
   the thread's, so a leaf at count 2 whose caller keeps one reference
   and passes the other is marked by the callee), which stay theirs
   (`mine` kept, so a walk consumes and produces nothing). Its split step
-  checks the protected set `Qm` (`MarkSplit A Qm`: what a start reserves
-  is none of `Qm`), the discipline's (`GRun.callMut`'s `Q`), which may
-  protect more than the call's other own steps' `Q`: an object the
-  caller lets the call update in place is outside `Q` but its frame's
-  references to it, now parkable, do not keep the call's marking from
-  reserving it, so the walk asks it of `Qm` itself. A root the caller
+  checks the own steps' protected set `Q` (`MarkSplit A Q`: what a start
+  reserves is none of `Q`), not the discipline's `Qm` (`GRun.callMut`'s
+  `Q`; SC-2): an object the caller lends the call in place (`Qm \ Q`)
+  the call's marking may reserve and mark, its frame's references to it
+  parked, as the runtime's `lean_mark_mt` marks what the thread's frames
+  hold (the caller sees it marked, `LentMark`, `LentRun`). A root the caller
   lends directly (`b_lean_obj_arg`: the parked references all the
   frame's, `mine = 0 < hf`) is admitted, as the runtime marks it whoever
   of the thread's frames holds it; as with another thread's walk, a
@@ -13711,7 +13824,7 @@ inductive OwnStepM (A : AddrProfile) (Ψ : RetPolicy) (Q Qm : Nat → Prop) (hf 
   | refx {s s' : RunState} {x : Nat} {o : Obj} {b : ObjBody}
       (h : OwnRefx A Ψ Q Qm hf c p s s' x o b) :
       OwnStepM A Ψ Q Qm hf c p s s'
-  | walk {s s' : RunState} (step : MarkSplit A Qm s.g s'.g)
+  | walk {s s' : RunState} (step : MarkSplit A Q s.g s'.g)
       (others : s'.g.marks.filter (fun r => !r.byCall) = s.g.marks.filter (fun r => !r.byCall))
       (calls : ∀ r ∈ s.g.marks ++ s'.g.marks, r.byCall = true →
         r.failed = false ∧ ∀ q, r.parked q ≤ s.mine q + hf q)
@@ -14077,7 +14190,8 @@ theorem Discipline.tokens {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (
   DisciplineP.tokens self
 
 theorem Discipline.reserved {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (self : Discipline Q hf s) :
-    ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D :=
+    ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧
+    (¬ s.g.CallReserved x → ¬ Q x) ∧ x ∉ s.g.D :=
   DisciplineP.reserved self
 
 theorem Discipline.marked {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (self : Discipline Q hf s) :
@@ -14106,7 +14220,8 @@ theorem Discipline.pendingEdge {Q : Nat → Prop} {hf : Nat → Nat} {s : RunSta
 
 theorem Discipline.markedHidden {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (self : Discipline Q hf s) :
     ∀ x, s.g.Marked x →
-    (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D ∧ ¬ OtherAccessible hf s x :=
+    (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ (¬ s.g.CallReserved x → ¬ Q x) ∧
+      x ∉ s.g.D ∧ ¬ OtherAccessible hf s x :=
   DisciplineP.markedHidden self
 
 theorem Discipline.callParked {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (self : Discipline Q hf s) :
@@ -14268,7 +14383,8 @@ theorem Discipline.mk {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (deletions : s.g.DelShape)
     (tokens : (∀ b, s.mineTok b → ¬ s.hfTok b) ∧
       ∀ b, s.mineTok b ∨ s.hfTok b → b ∈ s.g.raw ++ s.g.resv)
-    (reserved : ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D)
+    (reserved : ∀ x, s.g.Reserved x → (¬ s.g.CallReserved x → ¬ Visible hf s x) ∧
+      (¬ s.g.CallReserved x → ¬ Q x) ∧ x ∉ s.g.D)
     (marked : ∀ r ∈ s.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res)
     (reservedLive : ∀ x, s.g.Reserved x → (s.g.V.heap x).isSome)
     (disjoint : (s.g.marks.flatMap Marking.res).Nodup)
@@ -14276,7 +14392,8 @@ theorem Discipline.mk {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (markedShared : ∀ x, s.g.Marked x → ∃ o, s.g.V.heap x = some o ∧ isUnshared o.1.rc = false)
     (pendingEdge : PendingEdgesWF hf s)
     (markedHidden : ∀ x, s.g.Marked x →
-      (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D ∧ ¬ OtherAccessible hf s x)
+      (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ (¬ s.g.CallReserved x → ¬ Q x) ∧
+        x ∉ s.g.D ∧ ¬ OtherAccessible hf s x)
     (callParked : ∀ q, s.g.callParked q ≤ s.mine q + hf q)
     (callMark : ∀ r ∈ s.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
@@ -14430,7 +14547,7 @@ theorem OwnStepM.envStep_some {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s'
   | prim step => exact ⟨Q, .prim step⟩
   | alloc step _ _ _ _ _ _ _ hmk _ hpd => exact ⟨Q, .alloc step hmk hpd⟩
   | update step => exact ⟨Q, .update step⟩
-  | walk step _ _ _ _ _ _ c0 p0 => subst c0 p0; exact ⟨Qm, .walk step⟩
+  | walk step _ _ _ _ _ _ c0 p0 => subst c0 p0; exact ⟨Q, .walk step⟩
   | thunk obj write isThunk shared notQ notD noStale _ view hc hp _ hle _ held publish ledger D dels raw
       resv marks writes objAt stutter _ _ _ pend =>
     exact ⟨Q, .write obj write notD notQ (.inr (.inl ⟨isThunk, shared, publish⟩)) view hc hp hle held noStale ledger D dels
@@ -14572,7 +14689,7 @@ reaches, its references produced and reached by its owning edges (no
 `stale` entry from it, `AllocStep.produced`). -/
 theorem OwnStepM.facts_or {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q Qm hf c p s s') (hinv : s.g.Inv) :
-    OwnFacts A Ψ Q Qm hf c p s s' ∨ OwnWalk A Qm hf c p s s' := by
+    OwnFacts A Ψ Q Qm hf c p s s' ∨ OwnWalk A Q hf c p s s' := by
   cases h with
   | walk hw ho hc h1 hm hmt hht c0 p0 => exact .inr ⟨hw, ho, hc, h1, hm, hmt, hht, c0, p0⟩
   | @thunk y o b obj write isThunk shared notQ notD noStale reach view hc hp hcm hle hm hheld publish
@@ -16461,7 +16578,7 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
       s'.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q + s'.g.L.count (.incPending q) ≤
         s'.g.held q)
     (hmv : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
-      CountMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0))
+      (CountMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∨ (¬ Q₀ a ∧ LentMark (hf a) o o'))
     (hshape : ∀ a o o', Q₀ a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
       o' = ({ o.1 with rc := o'.1.rc }, o.2))
     (hkeep : ∀ a o, Q₀ a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a)
@@ -16473,7 +16590,8 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
     (hsh' : s'.g.DelShape)
     (htok : (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
       ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv)
-    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D)
+    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧
+      (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D)
     (hmkd : ∀ r ∈ s'.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res)
     (hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome)
     (hdisj : (s'.g.marks.flatMap Marking.res).Nodup)
@@ -16482,7 +16600,7 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
     (hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false)
     (hpend : PendingEdgesWF hf s')
     (hmhid : ∀ x, s'.g.Marked x →
-      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
     (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q)
     (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
@@ -16492,7 +16610,8 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
     (hsc : s'.g.SharedClosed) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ DisciplineP Q Pw hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
-        RelyCount (hf a) o.1.rc o'.1.rc := by
+        RelyCount (hf a) o.1.rc o'.1.rc ∨
+          (¬ Q₀ a ∧ LentMark (hf a) o o' ∧ ¬ CountMove o.1.rc o'.1.rc) := by
   have hG := hd.inv.1
   have hG' := hinv'.1
   have hobj : ∀ a, Q a → ∃ o, s.g.V.heap a = some o := fun a hq => by
@@ -16532,9 +16651,17 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
   -- a multi-threaded count of `Q` covers the caller's references after the step as before,
   -- or is undercounted, raised from `LEAN_RC_STICKY_DROP` or below by a release's commit
   have hcount : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
-      RelyCount (hf a) o.1.rc o'.1.rc := by
+      RelyCount (hf a) o.1.rc o'.1.rc ∨
+        (¬ Q₀ a ∧ LentMark (hf a) o o' ∧ ¬ CountMove o.1.rc o'.1.rc) := by
     intro a o o' hq ho ho' hneg
-    rcases (hmv a o o' hq ho ho').1 with hm | ⟨hst, hrc, he⟩
+    -- a lent mark that is no count move (a stuck count marked sticky) is set apart first
+    by_cases hcmv : CountMove o.1.rc o'.1.rc
+    rotate_left
+    · rcases hmv a o o' hq ho ho' with h | h
+      · exact absurd h.1 hcmv
+      · exact .inr ⟨h.1, h.2, hcmv⟩
+    refine .inl ?_
+    rcases hcmv with hm | ⟨hst, hrc, he⟩
     · obtain ⟨hneg', hor, hsd⟩ := hm hneg
       refine RelyCount.of_mt hneg hneg' hor hsd fun hle => ?_
       by_cases hup : o'.1.rc ≤ o.1.rc
@@ -16564,7 +16691,7 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
       have e := hshape a o o' hq₀ ho ho'
       refine ⟨by unfold SameShape; rw [ho, ho', e]; rfl, fun o₁ o₁' h₁ h₁' => ?_⟩
       rw [ho] at h₁; cases h₁; rw [ho'] at h₁'; cases h₁'
-      exact ⟨by rw [e], hcount a o o' hq ho ho' hneg⟩
+      exact ⟨by rw [e], (hcount a o o' hq ho ho' hneg).resolve_right fun h => h.1 hq₀⟩
     · have e := hkeep a o hq₀ ho (by omega)
       refine ⟨by unfold SameShape; rw [e], fun o₁ o₁' h₁ h₁' => ?_⟩
       rw [e, h₁] at h₁'; cases h₁'; exact ⟨rfl, RelyCount.refl _ _⟩
@@ -16603,7 +16730,8 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     (hsh' : s'.g.DelShape)
     (htok : (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
       ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv)
-    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D)
+    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧
+      (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D)
     (hmkd : ∀ r ∈ s'.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res)
     (hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome)
     (hdisj : (s'.g.marks.flatMap Marking.res).Nodup)
@@ -16612,7 +16740,7 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     (hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false)
     (hpend : PendingEdgesWF hf s')
     (hmhid : ∀ x, s'.g.Marked x →
-      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
     (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q)
     (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
@@ -16623,11 +16751,15 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc :=
-  DisciplineP.step (Pw := fun _ => False) hd hQ₀
+  let h := DisciplineP.step (Pw := fun _ => False) hd hQ₀
     (fun a hq hq₀ => ⟨by
         have := hM a hq hq₀; have := hge a
         obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := a) (by omega)
-        exact ⟨o', ho'⟩, fun _ _ _ _ _ _ => .root (hM a hq hq₀)⟩) hinv' hQD hcom hmv hshape hkeep hret howned hsrc hsh' htok hres hmkd hlive hdisj hmh hpriv hmsh hpend hmhid hcp hcmk hone hpw hpp hlw hwq hsc
+        exact ⟨o', ho'⟩, fun _ _ _ _ _ _ => .root (hM a hq hq₀)⟩) hinv' hQD hcom
+    (fun a o o' hq ho ho' => .inl (hmv a o o' hq ho ho')) hshape hkeep hret howned hsrc hsh' htok
+    hres hmkd hlive hdisj hmh hpriv hmsh hpend hmhid hcp hcmk hone hpw hpp hlw hwq hsc
+  ⟨h.1, h.2.1, fun a o o' hq ho ho' hneg => (h.2.2 a o o' hq ho ho' hneg).resolve_right fun h' =>
+    h'.2.2 (hmv a o o' hq ho ho').1⟩
 
 /-- An unshared object of `Q` after a step that moves the counts of `Q`
 only as `Discipline.step` asks was unshared before it: a negative count
@@ -18272,11 +18404,12 @@ reserving is none of `Q`, which its start checks, `OwnStepM`'s `Qm`), and what i
 reserves the call sees through its parked references, which are the call's and its
 caller's (`Discipline.callParked`, `callMark`). -/
 theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (hw : OwnWalk A Q hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    (hw : OwnWalk A Q₀ hf c p s s') (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
     (hd : Discipline Q hf s) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
-        RelyCount (hf a) o.1.rc o'.1.rc := by
+        RelyCount (hf a) o.1.rc o'.1.rc ∨
+          (¬ Q₀ a ∧ LentMark (hf a) o o' ∧ ¬ CountMove o.1.rc o'.1.rc) := by
   have hD := hw.step.kept.1
   have hheld := hw.step.held
   have hmh := hw.markHeld
@@ -18285,12 +18418,13 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
     rw [hw.mine]
     exact GState.callParked_le_of_one hw.one
       (fun r hr hb => (hw.calls r (List.mem_append_right _ hr) hb).2) q
-  -- the walk reserves none of `Q`: its start checks the discipline's protected set
-  have hstep : MarkSplit A Q s.g s'.g := hw.step
-  have he : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hstep
+  -- the walk reserves none of `Q₀`, which its start checks; an object of `Q \ Q₀` it
+  -- may reserve and mark (`LentMark`)
+  have hstep : MarkSplit A Q₀ s.g s'.g := hw.step
+  have he : EnvStep A [] Q₀ hf (fun _ => 0) (fun _ => 0) s.g s'.g := .walk hstep
   have hinv' := he.inv hd.inv hd.deletions
   have hsh' := he.shape hd.inv hd.deletions
-  have hQh : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq =>
+  have hQh : ∀ a, Q₀ a → s'.g.V.heap a = s.g.V.heap a := fun a hq =>
     hw.step.heap_eq_of hq
   have hcallreach : ∀ r ∈ s.g.marks, r.byCall = true → ∀ x ∈ r.res,
       OwnedReach s.g.V.heap s.g.L (fun _ => True) (fun q => 0 < r.parked q) x :=
@@ -18323,15 +18457,17 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
     rcases hd.staleSource y x hpos with h | h
     · exact .inl (by rw [hD]; exact h)
     · exact .inr fun hv => h (hvb hv)
-  have hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧
-      x ∉ s'.g.D := by
+  have hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧
+      (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D := by
     intro x hx
     by_cases hr : s.g.Reserved x
     · obtain ⟨h1, h2, h3⟩ := hd.reserved x hr
-      exact ⟨fun hnc hv => h1 (fun hc => hnc (hcfwd (.inl hx) hc)) (hvb hv), h2, by rw [hD]; exact h3⟩
-    · rcases hstep.reserved_back hx with h | ⟨-, hq, hxD, -⟩
+      exact ⟨fun hnc hv => h1 (fun hc => hnc (hcfwd (.inl hx) hc)) (hvb hv),
+        fun hnc => h2 (fun hc => hnc (hcfwd (.inl hx) hc)), by rw [hD]; exact h3⟩
+    · rcases hstep.reserved_back hx with h | ⟨-, -, hxD, -⟩
       · exact absurd h hr
-      · exact ⟨fun hnc => absurd (hw.step.new_reserved hw.others hx hr) hnc, hq, by rw [hD]; exact hxD⟩
+      · exact ⟨fun hnc => absurd (hw.step.new_reserved hw.others hx hr) hnc,
+          fun hnc => absurd (hw.step.new_reserved hw.others hx hr) hnc, by rw [hD]; exact hxD⟩
   have hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome := by
     intro x hx
     by_cases hr : s.g.Reserved x
@@ -18354,7 +18490,7 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
         by rw [hw.step.held],
         he.negSrcless_back hd.deletions hw.pend hb (hwf.rc _ hb) (by rw [hhr, hb])⟩
   have hmhid : ∀ x, s'.g.Marked x →
-      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D ∧
         ¬ OtherAccessible hf s' x := by
     intro x hx
     have hor := he.marked_back hx
@@ -18364,9 +18500,11 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
       rcases hor with hm | hr
       · exact (hd.markedHidden x hm).1 hnc0 hca0
       · exact (hd.reserved x hr).1 hnc0 hca0.visible
-    · rcases hor with hm | hr
-      · exact (hd.markedHidden x hm).2.1
-      · exact (hd.reserved x hr).2.1
+    · intro hnc
+      have hnc0 : ¬ s.g.CallReserved x := fun hc => hnc (hcfwd (.inr hx) hc)
+      rcases hor with hm | hr
+      · exact (hd.markedHidden x hm).2.1 hnc0
+      · exact (hd.reserved x hr).2.1 hnc0
     · rw [hD]
       rcases hor with hm | hr
       · exact (hd.markedHidden x hm).2.2.1
@@ -18381,18 +18519,33 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
       unfold GState.pendHeld; rw [hw.pend]]
     exact hd.committed q
   have hpw := hw.step.pendWF hd.pendWF hw.pend
-  obtain ⟨h1, h2, h3⟩ := hd.step hQ₀ hM hinv'
+  have hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q := fun q => by rw [hw.mine, hheld]; exact hd.held_ge q
+  obtain ⟨h1, h2, h3⟩ := DisciplineP.step hd hQ₀
+    (fun a hq hq₀ => ⟨by
+        have := hM a hq hq₀; have := hge a
+        obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := a) (by omega)
+        exact ⟨o', ho'⟩, fun _ _ _ _ _ _ => .root (hM a hq hq₀)⟩) hinv'
     (fun a hq => by rw [hD]; exact hd.notDeleting a hq)
-    (fun q => by rw [hw.mine, hheld]; exact hd.held_ge q)
     hcom
-    (fun a o o' hq ho ho' => by rw [hQh a hq, ho] at ho'; cases ho'; exact ⟨.inl (MtMove.refl _), id⟩)
-    (fun a o o' hq ho ho' => by rw [hQh a (hQ₀ a hq), ho] at ho'; cases ho'; rfl)
-    (fun a _ hq _ _ => hQh a (hQ₀ a hq))
-    (fun a o hq ho hneg => ⟨⟨o, by rw [hQh a hq]; exact ho⟩,
+    (fun a o o' hq ho ho' => by
+      rcases hstep.obj_cases ho ho' with rfl | ⟨hq₀, hu, rfl⟩
+      · exact .inl ⟨.inl (MtMove.refl _), id⟩
+      · exact .inr ⟨hq₀, hu, fun hpos => by have := hd.held_le_of_pos hq ho hpos; omega, rfl⟩)
+    (fun a o o' hq ho ho' => by rw [hQh a hq, ho] at ho'; cases ho'; rfl)
+    (fun a _ hq _ _ => hQh a hq)
+    (fun a o hq ho hneg => ⟨Option.isSome_iff_exists.mp (hw.step.isSome (by rw [ho]; rfl)),
       hw.step.stable_fwd (hd.retained a o hq ho hneg)⟩)
     (fun a o hq ho hpos => by
-      rw [hQh a hq] at ho
-      obtain ⟨h1, h2⟩ := hd.owned a o hq ho hpos
+      -- an object unshared after the walk is one it did not mark (a mark shares it)
+      have ho₀ : s.g.V.heap a = some o := by
+        have := hd.present a hq
+        cases e : s.g.V.heap a with
+        | none => rw [e] at this; cases this
+        | some o₀ =>
+          rcases hstep.obj_cases e ho with rfl | ⟨-, hu, rfl⟩
+          · rfl
+          · exact absurd hpos (by simp [isUnshared_markMtRc hu])
+      obtain ⟨h1, h2⟩ := hd.owned a o hq ho₀ hpos
       refine ⟨fun ha => h1 (hw.reach_roots (fun r hr => ?_) ha),
         fun ha => h2 (hw.delAccess_back hd.inv ha).2⟩
       rcases hr with hr | hr
@@ -18421,7 +18574,8 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
     (hd : Discipline Q hf s) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
-        RelyCount (hf a) o.1.rc o'.1.rc := by
+        RelyCount (hf a) o.1.rc o'.1.rc ∨
+          (¬ Q₀ a ∧ LentMark (hf a) o o' ∧ ¬ CountMove o.1.rc o'.1.rc) := by
   rcases h.facts_or hd.inv with hF | hw
   rotate_left
   · exact hw.discipline_mut hQ₀ hM hd
@@ -18488,10 +18642,11 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
     rcases hF.access x (.inl e) with h0 | hca
     · have := hd.reservedLive x hx; rw [h0] at this; cases this
     · exact absurd hca.visible ((hd.reserved x hx).1 (hF.idle.not_callReserved x))
-  have hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧
-      x ∉ s'.g.D := fun x hx => by
+  have hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧
+      (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D := fun x hx => by
     have hx := hRes hx
-    refine ⟨fun _ hv => ?_, (hd.reserved x hx).2.1, by rw [hDe]; exact (hd.reserved x hx).2.2⟩
+    refine ⟨fun _ hv => ?_, fun _ => (hd.reserved x hx).2.1 (hF.idle.not_callReserved x),
+      by rw [hDe]; exact (hd.reserved x hx).2.2⟩
     rcases hvb hv with ⟨-, hv⟩ | ⟨h0, -⟩
     · exact (hd.reserved x hx).1 (hF.idle.not_callReserved x) hv
     · have := hd.reservedLive x hx; rw [h0] at this; cases this
@@ -18604,13 +18759,14 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
       · exact hnv h
       · rw [hb] at h0; cases h0
   have hmhid : ∀ x, s'.g.Marked x →
-      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D ∧
         ¬ OtherAccessible hf s' x := fun x hx => by
     have hx : s.g.Marked x := by unfold GState.Marked at hx ⊢; rw [hF.marks] at hx; exact hx
     obtain ⟨hnv, hnq, hnd, hna⟩ := hd.markedHidden x hx
     obtain ⟨o, ho, -⟩ := hd.markedShared x hx
     exact ⟨fun _ hv => hnv (hF.idle.not_callReserved x)
-      ((h.callAccessible_back hd hv).resolve_left (by rw [ho]; simp)), hnq,
+      ((h.callAccessible_back hd hv).resolve_left (by rw [ho]; simp)),
+      fun _ => hnq (hF.idle.not_callReserved x),
       by rw [hDe]; exact hnd,
       fun ha => (h.otherAccessible_back hd.inv ha).2.elim hna fun hpub => (hpub.published h.consumed).2.2 hx⟩
   -- what the operations in flight expose after the step they exposed before it, or the
@@ -18649,7 +18805,7 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
         rw [ho] at hox; cases hox; rw [hsh] at hpos₀; cases hpos₀
       exact ⟨fun hz => (h.accessible_back hd.inv hz).2.elim hown.1 fun hq => hpub (hq.published h.consumed),
         fun hz => (h.delAccess_back hd.inv hz).2.elim hown.2 fun hq => hpub (hq.published h.consumed)⟩
-  exact ⟨hr, hd', hF.inv, hcnt⟩
+  exact ⟨hr, hd', hF.inv, fun a o o' hq ho ho' hn => .inl (hcnt a o o' hq ho ho' hn)⟩
 
 /-- **The call's own steps keep the discipline.** An `OwnStep` from a
 state of the discipline is a `Rely` step on the caller's protected
@@ -18905,11 +19061,12 @@ theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunStat
       s'.g.V.heap a = s.g.V.heap a := by
     intro a o hq ho hu
     refine Classical.byContradiction fun hne => ?_
-    rcases hch a (.inl (.inl hne)) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩ | hpr
+    rcases hch a (.inl (.inl hne)) with h0 | hacc | ⟨-, hdacc⟩ | ⟨hms, -⟩ | ⟨-, hpr⟩ | hpr
     · rw [ho] at h0; cases h0
     · exact (hd.owned a o hq ho hu).1 hacc.accessible
     · exact (hd.owned a o hq ho hu).2 hdacc
-    · exact (hd.reserved a hrs).2.1 hq
+    · -- another thread's walk checks the whole of `Q`: it writes none of it
+      exact hne (hms.heap_eq_of hq)
     · exact (hd.owned a o hq ho hu).1 (hpr.trans_roots fun r hr => .root (.inl (by
         have := hd.markHeld_le r; omega)))
     · obtain ⟨-, op, hop, -, hx⟩ := hpr
@@ -19171,8 +19328,8 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       · exact hw.isSome (hd.reservedLive x hr)
       · exact hc.1.isSome (hd.reservedLive x hr)
     · rw [h4]; exact h1
-  have hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧
-      x ∉ s'.g.D := fun x hx => by
+  have hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧
+      (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D := fun x hx => by
     refine ⟨fun hnc hv => ?_, ?_, ?_⟩
     · rcases hvb x hv with ⟨-, hv0 | hM⟩ | ⟨h0, -⟩
       · rcases hRb x hx with hr | ⟨-, -, -, -, -, hnv⟩
@@ -19182,8 +19339,9 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       · rcases hRb x hx with hr | ⟨h1, -⟩
         · have := hd.reservedLive x hr; rw [h0] at this; cases this
         · rw [h0] at h1; cases h1
-    · rcases hRb x hx with hr | ⟨-, h2, -⟩
-      · exact (hd.reserved x hr).2.1
+    · intro hnc
+      rcases hRb x hx with hr | ⟨-, h2, -⟩
+      · exact (hd.reserved x hr).2.1 fun hc => hnc ((GState.callReserved_congr h.callMarks x).2 hc)
       · exact h2
     · intro hxD
       rcases hRb x hx with hr | ⟨-, -, h3, -, h5, -⟩
@@ -19231,10 +19389,10 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
     · exact hc.markedShared hd.markedShared x hx'
   -- what is marked after the step was marked or reserved before it, so hidden as it is
   have hmhid : ∀ x, s'.g.Marked x →
-      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D ∧
         ¬ OtherAccessible hf s' x := by
     have hhid : ∀ x, s.g.Marked x ∨ s.g.Reserved x → (s.g.V.heap x).isSome ∧
-        (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ ¬ Q x ∧ x ∉ s.g.D ∧
+        (¬ s.g.CallReserved x → ¬ CallAccessible hf s x) ∧ (¬ s.g.CallReserved x → ¬ Q x) ∧ x ∉ s.g.D ∧
           ¬ OtherAccessible hf s x := by
       intro x hx
       rcases hx with hm | hr
@@ -19246,7 +19404,9 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
           (hd.reservedPrivate x hr).1⟩
     intro x hx'
     have hh := hhid x (h.step.marked_back hx')
-    refine ⟨fun hnc hv => ?_, hh.2.2.1, fun hxD => hh.2.2.2.1 (h.step.marked_D hx' hxD), fun ha => ?_⟩
+    refine ⟨fun hnc hv => ?_,
+      fun hnc => hh.2.2.1 fun hc => hnc ((GState.callReserved_congr h.callMarks x).2 hc),
+      fun hxD => hh.2.2.2.1 (h.step.marked_D hx' hxD), fun ha => ?_⟩
     · have hnc' : ¬ s.g.CallReserved x := fun hc => hnc ((GState.callReserved_congr h.callMarks x).2 hc)
       rcases h.callAccessible_back hd.deletions hv with h0 | ha | hv0 | ⟨-, hq⟩
       · have := hh.1; rw [h0] at this; cases this
@@ -19606,7 +19766,7 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
     (hmsh := hmsh) (hpend := hpend) (hmhid := hmhid) (hcp := hcp) (hcmk := hcmk) (hone := hone) (hpw := hpw) (hpp := hpp)
     (hlw := he.ledgerWF hd.inv hd.deletions hd.ledgerWF hd.pendWF) (hwq := he.winNotQ hd.winNotQ)
     (hsc := he.sharedClosed hd.inv hd.deletions hd.markedShared hd.sharedClosed)
-    hinv' hQD hcom hmv
+    hinv' hQD hcom (fun a o o' hq ho ho' => .inl (hmv a o o' hq ho ho'))
     (fun a o o' hq ho ho' => ((hmove a o o' hq.1 ho ho').resolve_right fun h => hq.2 h.1).1)
     (fun a o hq ho h0 => (hkeep a o hq.1 ho h0).resolve_right fun h => hq.2 h.1) hret
     fun a o' hq ho' hpos => by
@@ -19621,7 +19781,8 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
         · rw [ho] at h0; cases h0
         · exact hown.1 h
         · exact hown.2 h
-  exact ⟨hr, hd', hinv', hrc⟩
+  exact ⟨hr, hd', hinv', fun a o o' hq ho ho' hn => (hrc a o o' hq ho ho' hn).resolve_right
+    fun h' => h'.2.2 (hmv a o o' hq ho ho').1⟩
 
 
 /-- `OtherStepP.discipline` at `P = ⊥`. -/
@@ -20121,19 +20282,20 @@ lets the call update in place (`OwnStepM.update` on an object outside
 `Q₀`), which the other threads leave as `Q` asks. At the end the
 discipline for `Q` holds, the call's references are accounted, the run
 is a `Rely` step on `Q₀`, and each object of `Q` outside `Q₀` is
-allocated before and after, related by an `InPlaceRun`: its body
+allocated before and after, related by a `LentRun`: its body
 changed only by in-place updates (`UpdateAct`: a slot exchanged, a
 retag, scalar data rewritten, its extent and count kept), its other
 steps keeping its body and header but for a count, single-threaded
-before the step, or moving as `RelyCount` allows. `GRun.call` is the
-case `Q₀ = Q`. -/
+before the step, or moving as `RelyCount` allows, or marked by the
+call's own `lean_mark_mt` (`LentMark`: the walk checks only `Q₀`, SC-2).
+`GRun.call` is the case `Q₀ = Q`. -/
 theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
     (h : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
     Discipline Q hf s' ∧ s'.g.Inv ∧ (∀ q, s'.mine q + hf q ≤ s'.g.held q) ∧
       (∀ q, s'.mine q + c q = s.mine q + p q) ∧ Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧
       ∀ a, Q a → ¬ Q₀ a → ∃ o o', s.g.V.heap a = some o ∧ s'.g.V.heap a = some o' ∧
-        InPlaceRun (hf a) o o' := by
+        LentRun (hf a) o o' := by
   induction h with
   | done s =>
     refine ⟨hd, hd.inv, hd.held_ge, fun _ => rfl, Rely.refl _ _, fun a hq _ => ?_⟩
@@ -20153,14 +20315,17 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
     refine ⟨o, o', ho, ho', .step ?_ hrun⟩
     rcases hs.facts_or hd.inv with hF | hw
     rotate_left
-    · rw [hw.step.heap_eq_of hq, ho] at ho₁; cases ho₁
-      exact InPlaceStep.refl _ _
+    · -- the call's own marking: the lent object kept, or marked (`LentMark`)
+      rcases hw.step.obj_cases ho ho₁ with rfl | ⟨-, hu, rfl⟩
+      · exact .inl (InPlaceStep.refl _ _)
+      · exact .inr ⟨hu, fun hpos => by have := hd.held_le_of_pos hq ho hpos; omega, rfl⟩
+    refine .inl ?_
     -- the call's step: a count moved (`RCMove`), or an in-place update
     have hcount : o₁ = ({ o.1 with rc := o₁.1.rc }, o.2) → MtMove o.1.rc o₁.1.rc →
-        (o.1.rc = 0 → o₁.1.rc = 0) → InPlaceStep (hf a) o o₁ := fun e _ h0 => by
+        (o.1.rc = 0 → o₁.1.rc = 0) → InPlaceStep (hf a) o o₁ := fun e hmt h0 => by
       refine .inl ⟨by rw [e], by rw [e], by rw [e], by rw [e], ?_⟩
       rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0' | hpos
-      · exact .inr (hcnt a o o₁ hq ho ho₁ hneg)
+      · exact .inr ((hcnt a o o₁ hq ho ho₁ hneg).resolve_right fun h => h.2.2 (.inl hmt))
       · have e' := h0 h0'
         refine .inr ?_; rw [h0', e']; exact RelyCount.refl _ _
       · have hf0 := hM a hq hq₀
@@ -20208,7 +20373,97 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
     obtain ⟨hcs, hrc⟩ := hc o o₁ ho ho₁
     unfold SameShape at hsh; rw [ho, ho₁] at hsh
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact .inl (.inl ⟨hsh.2.2.symm, hsh.1.symm, hsh.2.1.symm, hcs, .inr hrc⟩)
+
+/-- **What a caller lends a call in place, along an idle call's run**
+(`GRun.callMut` with each own step from and to a state at which the
+call's own marking is idle): each object of `Q` outside `Q₀` is related
+by an `InPlaceRun`, no `LentMark`: the call's own marking takes no step
+from an idle state but its start, which writes nothing, and what
+another thread's marking writes is none of `Q` (`Discipline.reserved`). -/
+theorem GRun.callMutIdle {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p u u' => OwnStepM A Ψ Q₀ Q hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+      (OtherStep A Ψ Q hf) c p s s') (hd : Discipline Q hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∀ a, Q a → ¬ Q₀ a → ∃ o o', s.g.V.heap a = some o ∧ s'.g.V.heap a = some o' ∧
+      InPlaceRun (hf a) o o' := by
+  induction h with
+  | done s =>
+    intro a hq _
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    exact ⟨o, o, ho, ho, .refl o⟩
+  | @own c p c' p' s s₁ s₂ hs' _ ih =>
+    obtain ⟨hs, hi, -⟩ := hs'
+    obtain ⟨hr, hd₁, -, hcnt⟩ := hs.discipline_mut hQ₀ hM hd
+    have h6 := ih hd₁
+    intro a hq hq₀
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    obtain ⟨o₁, ho₁⟩ := Option.isSome_iff_exists.mp (hd₁.present a hq)
+    obtain ⟨o₁', o', ho₁', ho', hrun⟩ := h6 a hq hq₀
+    rw [ho₁] at ho₁'; cases ho₁'
+    refine ⟨o, o', ho, ho', .step ?_ hrun⟩
+    rcases hs.facts_or hd.inv with hF | hw
+    rotate_left
+    · -- the call's own marking, from an idle state: what it writes is reserved by
+      -- another thread's record, none of `Q` (`Discipline.reserved`)
+      obtain ⟨N, hW⟩ := hw.step.writes
+      by_cases hN : a ∈ N
+      · exact absurd hq (((hd.reserved a (hW.2.1 a hN).2.2.1).2.1) (hi.not_callReserved a))
+      · rw [hW.heap_eq hN, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
+    -- the call's step: a count moved (`RCMove`), or an in-place update
+    have hcount : o₁ = ({ o.1 with rc := o₁.1.rc }, o.2) → MtMove o.1.rc o₁.1.rc →
+        (o.1.rc = 0 → o₁.1.rc = 0) → InPlaceStep (hf a) o o₁ := fun e hmt h0 => by
+      refine .inl ⟨by rw [e], by rw [e], by rw [e], by rw [e], ?_⟩
+      rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0' | hpos
+      · exact .inr ((hcnt a o o₁ hq ho ho₁ hneg).resolve_right fun h => h.2.2 (.inl hmt))
+      · have e' := h0 h0'
+        refine .inr ?_; rw [h0', e']; exact RelyCount.refl _ _
+      · have hf0 := hM a hq hq₀
+        have hle := hd.held_le_of_pos hq ho hpos
+        refine .inl ⟨hpos, by omega, ?_⟩
+        cases hsh : isUnshared o₁.1.rc
+        · obtain ⟨o₂, ho₂, hs₂⟩ := hF.noNewShared a o₁ ho₁ hsh
+          rw [ho] at ho₂; cases ho₂
+          simp [isUnshared, hpos] at hs₂
+        · simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hsh
+          rcases hsh with h₁ | h₁
+          · exact .inl ⟨h₁, by have := hd₁.held_le_of_pos hq ho₁ h₁; omega⟩
+          · exact .inr h₁
+    rcases hF.move with ⟨fresh, hmv⟩ | ⟨y, oy, oy', hu, -⟩ | ⟨y, oy, b, hw, hk⟩
+    · obtain ⟨e, hm⟩ := hmv.2.2 a o o₁ ho ho₁
+      exact hcount e hm fun h0 => by rw [hmv.2.1 a o ho h0, ho] at ho₁; cases ho₁; exact h0
+    · by_cases e : a = y
+      · subst e
+        rw [hu.obj] at ho; cases ho; rw [hu.heap_y] at ho₁; cases ho₁
+        refine .inr (.inl ⟨hu.guard, ?_, _, _, hu.act⟩)
+        have hf0 := hM a hq hq₀
+        have hsh := hu.guard.unshared
+        simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hsh
+        rcases hsh with h₁ | h₁
+        · exact .inl ⟨h₁, by have := hd.held_le_of_pos hq hu.obj h₁; omega⟩
+        · exact .inr h₁
+      · rw [hu.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
+    · by_cases e : a = y
+      · subst e
+        rw [hw.obj] at ho; cases ho; rw [hw.heap_t] at ho₁; cases ho₁
+        exact .inr (.inr ⟨rfl, hw.write, hw.kind, hw.shared⟩)
+      · rw [hw.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
+  | @env c p c' p' s s₁ s₂ hs _ ih =>
+    obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
+    have h6 := ih hd₁
+    intro a hq hq₀
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd.present a hq)
+    obtain ⟨o₁, ho₁⟩ := Option.isSome_iff_exists.mp (hd₁.present a hq)
+    obtain ⟨o₁', o', ho₁', ho', hrun⟩ := h6 a hq hq₀
+    rw [ho₁] at ho₁'; cases ho₁'
+    refine ⟨o, o', ho, ho', .step ?_ hrun⟩
+    -- another thread's step: a `Rely` step on `Q`
+    obtain ⟨hsh, hc⟩ := hr a hq
+    obtain ⟨hcs, hrc⟩ := hc o o₁ ho ho₁
+    unfold SameShape at hsh; rw [ho, ho₁] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
     exact .inl ⟨hsh.2.2.symm, hsh.1.symm, hsh.2.1.symm, hcs, .inr hrc⟩
+
 
 /-- **A live loan of an object the caller moves into the call**
 (trusted: docs/TRUST.md; `TRun.loan`): the object at `a` is `o`, the
@@ -20746,7 +21001,7 @@ theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} {s s' : 
       consumed, consumedHeld, mine, held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter,
       mineTok, hfTok, idle, pend, nonnull, noWin⟩
   | walk step others calls one mine mineTok hfTok c0 p0 =>
-    exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0
+    exact .walk step others calls one mine mineTok hfTok c0 p0
 
 /-- A run whose own steps are `OwnPrimStep`s is a run of `OwnStep`s. -/
 theorem GRun.ofPrim {Q Qm : Nat → Prop} {hf : Nat → Nat}
@@ -20892,5 +21147,16 @@ theorem GRun.copySarrayCall {Q : Nat → Prop} {hf own : Nat → Nat} {s₀ s₁
       fun h0 => absurd (h0 a) (by simp), rfl, rfl, hidle⟩
   exact ⟨_, fun s₃ hpost => let k := GRun.once hpre hown hpost hdis
     ⟨k.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2⟩⟩
+
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.loanLive` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.loanLive : type_of% @OtherStep.loanLive := @OtherStep.loanLive
 
 end LeanObjectModel

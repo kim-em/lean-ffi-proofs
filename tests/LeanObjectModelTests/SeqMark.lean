@@ -43,10 +43,10 @@ theorem seqMark {E : RuntimeEnv A} : ∃ rd rd',
   have hA : (cr (ss0 rd)).At (cs₀ rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  have hI := hS.iRun (E := E) (G := fun _ => False) (crDisc rd) (RunState.Laid.of_laid hV.laid)
+  have hI := hS.iRun (E := E) (G := fun _ => False) (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid)
     (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < hs 0x100 by decide)) preS (.nil _)
   obtain ⟨-, -, t, hr, he, -, hL⟩ :=
-    hS.ret (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+    hS.ret (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
   have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide)) hr he).1
   have hdone : 0x100 ∈ t.done := hM.root os os_at (by decide)
   refine ⟨rd, rd', hI, ⟨⟨[0x100], markSetR (by decide), rfl, fun x hx => hB x (by simpa using hx),
@@ -208,14 +208,14 @@ example {E : RuntimeEnv A} {P : CallPolicy} : ∃ rd rd',
       exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g12, r02])
   have hb : ¬ (crf (g12 rd)).g.CallIdle := fun h =>
     absurd (h r02 (List.mem_singleton_self _)) (by simp [r02])
-  have hS : MarkFailSegment A [] (fun _ => False) (fun _ => 0) 0x100 [256] 512 (crf (g02 rd))
+  have hS : MarkFailSegment A [] (fun _ => False) (fun _ => False) (fun _ => 0) 0x100 [256] 512 (crf (g02 rd))
       (gfail2 rd') :=
     ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, hb, ⟨r02, List.mem_singleton_self _, rfl, rfl⟩,
       .done _, failF2 hV hw, rfail2, List.mem_singleton_self _, rfl, rfl, by decide⟩
   have hA : (crf (g02 rd)).At (csF2 rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [crf, csF2], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  obtain ⟨-, h1, h2, h3⟩ := hS.permitted (P := P) (discF2 rd) (RunState.Laid.of_laid hV.laid)
+  obtain ⟨-, h1, h2, h3⟩ := hS.permitted (P := P) (fun _ h => h) (fun _ h h' => absurd h h') (discF2 rd) (RunState.Laid.of_laid hV.laid)
     (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < heldF 0x100 by decide)) preF2
   have hPost : SCallPost E (fun _ => False) P [0x100] Vf2 rd
       ⟨[], some (.markFailed 0x100 [256] 512 Vf21 rd')⟩ .abort :=

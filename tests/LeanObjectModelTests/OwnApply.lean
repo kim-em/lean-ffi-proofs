@@ -130,7 +130,7 @@ theorem idLifts {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
 /-- Every domain of the two rounds, the caller lending nothing for
 in-place updates (`ApplyDom A [] Q Q`). -/
 theorem eDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller idSpecs E (fun _ _ => True) 3 s 0x40 [box 0, box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
   rw [show s.g.V.heap 0x40 = some eC from rfl] at ho
@@ -634,7 +634,7 @@ theorem sApply (E : RuntimeEnv A) :
 
 /-- Its domain, every arm's met. -/
 theorem sDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller dSpecs E (fun _ _ => True) 3 s 0x100 [box 0, 0x300] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   rw [show s.g.V.heap 0x100 = some sC from rfl] at ho
@@ -1406,7 +1406,7 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 at the return and no reference to it parked. -/
 theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC) :
     ApplyDom A [] kQ kQ khf idSpecs E (fun _ _ => True) 1 τ 0x100 [box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   have e := ho.symm.trans hV
@@ -1425,7 +1425,7 @@ theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = som
 /-- The domain of `lean_apply_2(eC, gC, box 3)`, the second round's
 at the state `OverExit` names. -/
 theorem kDom (E : RuntimeEnv A) : ApplyDom A [] kQ kQ khf idSpecs E (fun _ _ => True) 2 ks 0x40 [0x100, box 3] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
   rw [ks, kV_f] at ho
@@ -1940,7 +1940,7 @@ theorem xApply (E : RuntimeEnv A) :
 application's own steps protect (none). -/
 theorem xDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf idSpecs E (fun _ _ => True) 1 xs (box 0) [0x40] := by
   have hno := no_exhaust (H := xV.heap) (a := 0x40) (o := xX) rfl (by decide)
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
@@ -1951,7 +1951,7 @@ theorem xDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf idSpecs E (fun _ _ 
 fails: the scalar arm's drop touches `xX`, single-threaded and
 protected. -/
 theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf idSpecs E (fun _ _ => True) 1 xs (box 0) [0x40] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
@@ -1965,6 +1965,27 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
     TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
   obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
+    xtoks (GState.callIdle_nil rfl) fun q => by
+      rw [argRefs_cons_scalar (box_isScalar 0)]
+      show argRefs [0x40] q ≤ heldOf [(0x40, 1)] q
+      by_cases e : q = 0x40
+      · subst e; decide
+      · have e' : (0x40 : Nat) ≠ q := fun h => e h.symm
+        simp [argRefs, e']
+  obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
+  rw [xs_at] at ho; cases ho
+  refine ⟨tr, c, p, u, htr, hV, o', ho', hrun, ?_⟩
+  rw [hV, show xV₁.heap 0x40 = some (⟨1, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
+/-- **The lent object across the application** (`ApplyAux.nestRunMutLent`, the general form):
+`xX` at the end is related to `xX` at the start by a `LentRun` at
+the caller's frame's one reference, its count moved from 2 to 1. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMutLent (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
     xtoks (GState.callIdle_nil rfl) fun q => by
       rw [argRefs_cons_scalar (box_isScalar 0)]
@@ -2195,7 +2216,7 @@ theorem yLifts {Ψ : RetPolicy} {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : Al
 
 /-- The mixed domain holds. -/
 theorem yDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf dSpecs E (fun _ _ => True) 1 ys 0x100 [0x40, box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
   rw [show ys.g.V.heap 0x100 = some yC from rfl] at ho
@@ -2213,7 +2234,7 @@ count 3, touches it (`LiftStepOK`'s drop clause, which `ILifts` asks of
 the observed execution's operation). -/
 theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf dSpecs E (fun _ _ => True) 1 ys 0x100 [0x40, box 0] := by
   intro h
-  simp only [ApplyDom] at h
+  simp only [ApplyDom, ApplyDomP] at h
   rw [iteF (show ¬ IsScalar 0x100 by decide)] at h
   have h := h yHdr 0x1000 2 [] rfl
   simp only [show applyCase ([] : List Nat).length 2 [0x40, box 0].length = .exact by decide] at h
@@ -2275,6 +2296,22 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
   rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
   cases ho'; rfl
 
+/-- **The lent object across a closure's code** (`ApplyAux.nestRunMutLent`, the general form):
+`yX` at the end, after the code's drop, is related to `yX` at the start
+by a `LentRun` at the caller's frame's one reference, its count
+moved from 3 to 2. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) tr c p ys u ∧ u.g.V = yV₂ ∧
+      ∃ o', u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = 2 := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMutLent (A := A)
+    (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 ys (yApply E) (yDom E) ydisc ylaid
+    ytoks (GState.callIdle_nil rfl) yArgs
+  obtain ⟨o, o', ho, ho', hrun⟩ := hip 0x40 rfl fun h => h
+  rw [ys_at] at ho; cases ho
+  refine ⟨tr, c, p, u, htr, hV, o', ho', hrun, ?_⟩
+  rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
+  cases ho'; rfl
+
 /-- **A passed and kept loan** (`ApplyAux.nestKept`): along one run, the
 code drops the reference to `yX` passed to it (the end at `yV₂`, `yX` at
 count 2), while `yX` stays the call's loan at every state and at the
@@ -2290,5 +2327,147 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
   have ho' := hl'.1
   rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
   cases ho'; rfl
+
+/-! ### `yX` under the call's own marking
+
+`ApplyAux.nestKept` covers every object of `Q`, `yX` in `xQ \ xQ₀`
+among them (the passed and kept loan above), because the run it states
+is an idle call's (`ApplyAux.nestRunIdle`): only other threads'
+markings reserve along it, none of `Q`. Its merged proof route,
+`Discipline.reserved` at each state with no idleness, fails after
+SC-2: the call's own marking may reserve and mark an object of `Q \ Q₀`
+(its walks check `xQ₀` alone). Run alone, the call's `lean_mark_mt` of
+`yX` is a mark segment from `ys` (`MarkSegment.solo`). Across it (a)
+the caller sees `yX` by a `LentRun` at its frame's reference
+(`GRun.callMut`), and (b) no loan of `yX` related to `yX` at the start
+by an `InPlaceRun` remains: `yX` ends at `markMtRc 3 = -3`, which no
+`InPlaceRun` from an unshared count reaches (`InPlaceRun.unshared`). So
+a statement over every run of `OwnStepM A Ψ Q₀ Q hf`, such as
+`ApplyAux.nestKeptLent`, covers `Q₀` alone. -/
+
+theorem yMarkSet : MarkSet isUnshared ys.g.V.heap 0x40 [0x40] := by
+  have h := markSet_of_check (P := isUnshared) (H := ys.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
+  have e : markClosure isUnshared ys.g.V.heap 1 (markStart isUnshared ys.g.V.heap 0x40) = [0x40] := by
+    decide
+  rw [e] at h; exact h
+
+theorem yPre : MarkMtPre 0x40 ys.g.V := by
+  refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := yl) ho
+  simp only [yl, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [yX, yC]
+
+theorem yOwned : ¬ Accessible xhf ys 0x40 ∧ ¬ DelAccess ys 0x40 :=
+  ydisc.owned 0x40 yX rfl ys_at (by decide)
+
+/-- The call's own marking of `yX`, alone, from `ys`: a run of the own
+steps at `xQ₀` and the discipline's `xQ`, ending with `yX` at `-3`. -/
+theorem yMarkRun : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
+      u.g.V.heap 0x40 = some ({ yX.1 with rc := -3 }, yX.2) := by
+  obtain ⟨t, ht, hte⟩ : ∃ t, MarkRun isUnshared markMtRc (.start ys.g.V.heap 0x40) t ∧ t.todo = [] := by
+    obtain ⟨S, hS, -⟩ := ydisc.inv.1
+    exact markRun_terminates_of (P := isUnshared) (f := markMtRc) (fun _ h => isUnshared_markMtRc h) hS
+      (.inr rfl) (fun h => absurd h (by decide))
+      fun c hc o' ho' b hb =>
+        (((MarkReach.callAccessible ydisc (by decide) hc).child ydisc ho' hb).live_of ydisc).1
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, hW, -⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) ydisc ylaid
+    (GState.callIdle_nil rfl) ys_at (by decide) (by decide) yPre yMarkSet (fun _ _ h => h)
+    (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact yOwned.1 h.accessible)
+    (fun x hx h => by rw [hp x hx] at h; exact yOwned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  obtain ⟨c, p, hrun⟩ := hS.grun
+  exact ⟨c, p, _, hrun, by show V.heap 0x40 = _; rw [hW.1]; decide⟩
+
+/-- **(a) `yX` across the call's own marking, a `LentRun`** at the
+caller's frame's reference (`GRun.callMut`). -/
+example : ∃ (c p : Nat → Nat) (u : RunState) (o' : Obj),
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
+      u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = -3 := by
+  obtain ⟨c, p, u, hrun, hu⟩ := yMarkRun
+  obtain ⟨o, o', ho, ho', hlr⟩ := (hrun.callMut ydisc (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)).2.2.2.2.2 0x40 rfl id
+  rw [ys_at] at ho; cases ho
+  rw [hu] at ho'; cases ho'
+  exact ⟨c, p, u, _, hrun, hu, hlr, rfl⟩
+
+/-- **(b) The merged proof route fails for `yX`**: at the end of a run
+of `OwnStepM A [] xQ₀ xQ xhf` taking the call's own marking, no object is
+related to `yX` by an `InPlaceRun` at any count of references, so not by
+`nestKept`'s `InPlaceRun 0`; `ApplyAux.nestKept` holds of the idle-call
+witness, not of every such run. -/
+example : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
+      ¬ ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' := by
+  obtain ⟨c, p, u, hrun, hu⟩ := yMarkRun
+  refine ⟨c, p, u, hrun, fun ⟨o', hl, hip⟩ => ?_⟩
+  have ho' := hl.1
+  rw [hu] at ho'; cases ho'
+  exact absurd (InPlaceRun.unshared hip (by decide)) (by decide)
+
+/-! ### The merged statements, kept (SC-2, ruling (a))
+
+`ApplyAux.nestRunMut`, `ApplyAux.nestKept` and `ApplyAux.nestKept_or_published`
+are main's statements before SC-2, copied verbatim (now proved over the
+idle-call witness, `ApplyAux.nestRunIdle`). -/
+
+set_option linter.unusedVariables false in
+example : type_of% @ApplyAux.nestRunMut =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
+      (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
+        InPlaceRun (hf x) o o') ∧
+      ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := rfl
+
+set_option linter.unusedVariables false in
+example : type_of% @ApplyAux.nestKept =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hu : isUnshared o.1.rc = true) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧ (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+      ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := rfl
+
+set_option linter.unusedVariables false in
+example : type_of% @ApplyAux.nestKept_or_published =
+    ∀ {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {P : Nat → RunState → Prop}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E P fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x)
+    (hk : argRefs (f :: args) x < σ.mine x),
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+      u.g.CallIdle ∧
+      (((∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+          ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o') ∨
+        ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (w : RunState) (om : Obj),
+          tr = pre ++ st :: tail ∧ TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) pre cp pp σ w ∧
+          OwnStepM A Ψ Q₀ Q hf st.c st.p w st.post ∧ st.own = true ∧
+          (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post x ob) ∧ LoanLive hf w x om ∧
+          InPlaceRun 0 o om ∧ OwnStepPublishes Q₀ hf st.c w st.post x ∧
+          isUnshared om.1.rc = false) := rfl
 
 end LeanObjectModelTests.OwnApply

@@ -499,7 +499,7 @@ reference, the callee's after the release's increment, its result's. -/
 theorem hdom (E : RuntimeEnv A) {P : Nat → RunState → Prop}
     (hP : ∀ u : RunState, u.g.V.heap 0x100 = some K₂ → P 0x100 u) :
     ApplyDom A [] Q Q caller kSpecs E P 2 σ₁ 0x80 [box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
   rw [σ₁_F] at ho

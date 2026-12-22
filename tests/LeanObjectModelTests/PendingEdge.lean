@@ -645,11 +645,11 @@ theorem run {Ψ : RetPolicy} : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q 
 /-- **The caller's conclusion** (`GRun.callMut`): the discipline at the
 end, the pending increment still attributed; a `Rely` step on the box,
 whose increment is pending for `R`'s edge throughout; and the ref, the
-one object the call updated, related by an in-place run, its value
+one object the call updated, related by a lent run (`LentRun`), its value
 changed. -/
 example : Discipline Q hf s₂ ∧ 0 < s₂.g.L.count (.edgeInc 0x100 0x40) ∧
     Rely Q₀ hf V₀.heap V₂.heap ∧
-    ∃ o o', V₀.heap 0x200 = some o ∧ V₂.heap 0x200 = some o' ∧ InPlaceRun (hf 0x200) o o' ∧
+    ∃ o o', V₀.heap 0x200 = some o ∧ V₂.heap 0x200 = some o' ∧ LentRun (hf 0x200) o o' ∧
       o ≠ o' := by
   obtain ⟨hd, -, -, -, hr, hin⟩ := run.callMut (Ψ := []) discipline₀ (fun _ h => .inl h)
     fun a hq hq₀ => by

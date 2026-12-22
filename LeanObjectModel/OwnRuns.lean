@@ -301,6 +301,32 @@ theorem CallAccessible.keep {hf : Nat → Nat} {s s₁ : RunState}
     obtain ⟨o', ho', he, -⟩ := hH _ _ ho
     exact .edge ih ho' (by rw [he]; exact Nat.lt_of_le_of_lt (hL _ _) hlt) hP
 
+/-! ## Runs whose own steps are an idle call's
+
+A run of own steps each taken from and to a state at which the call's
+own marking is idle (`fun c p s s' => own c p s s' ∧ s.g.CallIdle ∧
+s'.g.CallIdle`): no step of it is one of the call's `lean_mark_mt`
+(`OwnStepM.walk` from an idle state is a start, after which the call is
+not idle). The phases' runs and a code's operations lifted from
+`CallStep` are such runs (their `…Idle` forms), so their composite is
+(`ApplyAux.nestRunIdle`): the call's own marking reserves and marks
+nothing along it (`GRun.callMutIdle`; for the reservations, `TRun.idle_posts` with
+`GState.CallIdle.not_callReserved` and `Discipline.reserved`). -/
+
+/-- Forgetting that the call is idle. -/
+theorem GRun.ofIdle {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => own c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env c p s s') :
+    GRun own env c p s s' :=
+  h.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)
+
+/-- One own step of an idle call to an idle state, then nothing. -/
+theorem GRun.oneIdle {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s s' : RunState} (h : own c p s s') (hi : s.g.CallIdle)
+    (hi' : s'.g.CallIdle) :
+    GRun (fun c p s s' => own c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env c p s s' :=
+  (GRun.own ⟨h, hi, hi'⟩ (.done _)).cast (fun _ => by simp) (fun _ => by simp)
+
 /-- The skips `lean_inc` of each of `ws` in turn records from the heap
 `H`, in order: the `i`-th, `lean_inc_ref` of 1 on the count it finds
 (the earlier ones' increments applied, `LeanHeap.setRc`), records
@@ -323,8 +349,8 @@ readable (`CountWordAt`) and apart from everything else
 a single-threaded object of `Q`. The run ends at `IncEach`'s view and
 bytes (`incIter`, the counts after one increment per occurrence), the
 call holding one more reference per occurrence, the ledger gaining the
-increments' skips in order (`incEachList`). -/
-theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
+increments' skips in order (`incEachList`). Its own steps are an idle call's, to idle states. -/
+theorem OwnStep.incEachRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} :
     ∀ (ws : List Nat) (s : RunState) {V' : AllocView} {rd' : ByteReader},
       IncEach ws s.g.V s.g.rd V' rd' → s.g.Inv → s.g.CallIdle →
@@ -332,7 +358,8 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
         CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) →
       ∃ K, K = incEachList s.g.V.heap ws ∧ UntrackedSkips V'.heap K ∧
         GlobalInv V' (fun q => s.g.held q + ws.count q) (s.g.L ++ K) s.g.D ∧
-        GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun q => ws.count q) s
+        GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+          env (fun _ => 0) (fun q => ws.count q) s
         ⟨⟨V', rd', fun q => s.g.held q + ws.count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
           fun q => s.mine q + ws.count q, s.mineTok, s.hfTok⟩
   | [], s, V', rd', h, hinv, _, _ => by
@@ -492,7 +519,7 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
             rw [iteF e] at this
             rw [← this]; exact ho₃)
     obtain ⟨K₂, hK₂e, hK₂, hG₂, hrun⟩ :=
-      OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) ws s₁ hIE hinv₁ hidle hws₁
+      OwnStep.incEachRunIdle (Q := Q) (hf := hf) (env := env) ws s₁ hIE hinv₁ hidle hws₁
     -- the first increment's skips, on untracked counts, stay so
     obtain ⟨o₀, ho₀, -, hK₁, -⟩ := GlobalInv.incRefN_skips (K := []) (by simpa [GState.Inv] using hinv)
       (fun x hx => by simp at hx) hwD (fun o₁ h₁ => by rw [ho] at h₁; cases h₁; exact hrr) hinc
@@ -532,10 +559,26 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
       simp only [s₁, RunState.mk.injEq, GState.mk.injEq, true_and, and_true, List.append_assoc]
       exact ⟨funext fun q => by rw [← hc q]; omega, funext fun q => by rw [← hc q]; omega⟩
     rw [← e]
-    exact (GRun.own hst₁ hrun).cast (fun _ => rfl) (fun q => by
+    exact (GRun.own ⟨hst₁, hidle, hidle⟩ hrun).cast (fun _ => rfl) (fun q => by
       by_cases e : q = w
       · subst e; simp; omega
       · simp [e, Ne.symm e])
+
+/-- `OwnStep.incEachRunIdle` without the idle states. -/
+theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} :
+    ∀ (ws : List Nat) (s : RunState) {V' : AllocView} {rd' : ByteReader},
+      IncEach ws s.g.V s.g.rd V' rd' → s.g.Inv → s.g.CallIdle →
+      (∀ w ∈ ws, w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧
+        CallAccessible hf s w ∧ (Q w → ∀ o, s.g.V.heap w = some o → o.1.rc ≤ 0)) →
+      ∃ K, K = incEachList s.g.V.heap ws ∧ UntrackedSkips V'.heap K ∧
+        GlobalInv V' (fun q => s.g.held q + ws.count q) (s.g.L ++ K) s.g.D ∧
+        GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun q => ws.count q) s
+        ⟨⟨V', rd', fun q => s.g.held q + ws.count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
+          fun q => s.mine q + ws.count q, s.mineTok, s.hfTok⟩ :=
+  fun ws s _ _ h hinv hidle hws =>
+    let ⟨K, hK, hU, hG, hr⟩ := OwnStep.incEachRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) ws s h hinv hidle hws
+    ⟨K, hK, hU, hG, hr.ofIdle⟩
 
 /-! ## Fresh results -/
 
@@ -849,6 +892,77 @@ theorem GRun.anyM_above {Q Qm : Nat → Prop} {hf B : Nat → Nat}
       env c p s s') :
     GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ ∀ q, B q ≤ s'.mine q) env c p s s' :=
   h.mono (fun _ _ _ _ h => ⟨h.1.monoM fun _ _ => trivial, h.2⟩) (fun _ _ _ _ h => h)
+
+/-- `GRun.anyM` for an idle call's run. -/
+theorem GRun.anyMIdle {Q Qm : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => OwnStepM A Ψ Q (fun _ => True) hf c p s s' ∧ s.g.CallIdle ∧
+      s'.g.CallIdle) env c p s s') :
+    GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle)
+      env c p s s' :=
+  h.mono (fun _ _ _ _ h => ⟨h.1.monoM fun _ _ => trivial, h.2⟩) (fun _ _ _ _ h => h)
+
+/-- `GRun.aboveM` for an idle call's run. -/
+theorem GRun.aboveMIdle {Q₀ Qm Q : Nat → Prop} {hf B c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => OwnStepM A Ψ Q₀ Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle)
+      (OtherStep A Ψ Q hf) c p s s')
+    (hB : ∀ q, B q ≤ s.mine q - c q) :
+    GRun (fun c p s s' => (OwnStepM A Ψ Q₀ Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) ∧
+        ∀ q, B q ≤ s'.mine q)
+      (OtherStep A Ψ Q hf) c p s s' :=
+  h.above (fun _ _ _ _ hs q => by
+      have := hs.1.consumed q; rw [hs.1.mine_eq]; simp only; omega)
+    (fun _ _ _ _ hs => hs.mine_eq) hB
+
+/-- `GRun.anyM_above` for an idle call's run. -/
+theorem GRun.anyM_aboveIdle {Q Qm : Nat → Prop} {hf B : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => (OwnStepM A Ψ Q (fun _ => True) hf c p s s' ∧ s.g.CallIdle ∧
+      s'.g.CallIdle) ∧ ∀ q, B q ≤ s'.mine q) env c p s s') :
+    GRun (fun c p s s' => (OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) ∧
+      ∀ q, B q ≤ s'.mine q) env c p s s' :=
+  h.mono (fun _ _ _ _ h => ⟨⟨h.1.1.monoM fun _ _ => trivial, h.1.2⟩, h.2⟩) (fun _ _ _ _ h => h)
+
+/-- Another thread's step keeps the call idle. -/
+theorem OtherStep.idle {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hi : s.g.CallIdle) : s'.g.CallIdle :=
+  GState.callIdle_of_filter (by
+    rw [h.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr])
+
+/-- Along the trace of an idle call's run, every own step's state is idle. -/
+theorem TRun.idle_posts {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {tr : List RunStep} {s s' : RunState}
+    (h : TRun (fun c p s s' => own c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env tr c p s s') :
+    TRun own env tr c p s s' ∧ ∀ st ∈ tr, st.own = true → st.post.g.CallIdle := by
+  induction h with
+  | done => exact ⟨.done _, fun _ h => nomatch h⟩
+  | own hs _ ih =>
+    refine ⟨.own hs.1 ih.1, fun st hst ho => ?_⟩
+    rcases List.mem_cons.mp hst with rfl | hm
+    · exact hs.2.2
+    · exact ih.2 st hm ho
+  | env hs _ ih =>
+    refine ⟨.env hs ih.1, fun st hst ho => ?_⟩
+    rcases List.mem_cons.mp hst with rfl | hm
+    · cases ho
+    · exact ih.2 st hm ho
+
+/-- A run from an idle state whose other threads' steps keep the call idle
+and along whose trace every own step's state is idle is an idle call's run. -/
+theorem TRun.toIdle {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {tr : List RunStep} {s s' : RunState} (h : TRun own env tr c p s s')
+    (henv : ∀ c p u u', env c p u u' → u.g.CallIdle → u'.g.CallIdle) (hs : s.g.CallIdle)
+    (hpost : ∀ st ∈ tr, st.own = true → st.post.g.CallIdle) :
+    TRun (fun c p s s' => own c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env tr c p s s' := by
+  induction h with
+  | done => exact .done _
+  | own hst _ ih =>
+    have h₁ := hpost _ List.mem_cons_self rfl
+    exact .own ⟨hst, hs, h₁⟩ (ih h₁ fun st hm => hpost st (List.mem_cons_of_mem _ hm))
+  | env hst _ ih =>
+    exact .env hst (ih (henv _ _ _ _ hst hs) fun st hm => hpost st (List.mem_cons_of_mem _ hm))
 
 /-- `single f` is within the call's references when it holds `f`. -/
 theorem single_le_of_one_le {m : Nat → Nat} {f : Nat} (h : 1 ≤ m f) : ∀ q, single f q ≤ m q :=
@@ -1172,8 +1286,8 @@ the increments the drop exhausts only `f`
 (`DropExhausts.eq_of_incEach_refs`: each fixed argument's count is its
 old, positive, one plus `f`'s edges to it), so it frees nothing else,
 and it leaves every object it does not touch as it was
-(`DecRef.heap_eq_of_not_touches`): no single-threaded object of `Q`. -/
-theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+(`DecRef.heap_eq_of_not_touches`): no single-threaded object of `Q`. Its own steps are an idle call's, to idle states. -/
+theorem ReleaseClosure.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : ReleaseClosure f s.g.V s.g.rd V' rd') (hd : Discipline Q hf s) (hl : s.Laid A hf)
@@ -1184,7 +1298,8 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (∀ w ∈ o.2.refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧ (Q f → o.1.rc ≤ 0) ∧
       (DropExhausts (s.g.V.heap.incEach o.2.refs) f f → AllocBacked s.g.V f o)) :
     ∃ o, s.g.V.heap f = some o ∧ ObjAt A s.g.rd f o ∧ ∃ K, ReleaseSkips s.g.V.heap V'.heap f K ∧
-      GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (single f)
+      GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
+        env (single f)
       (fun q => o.2.refs.count q) s
       ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, s.g.L ++ K, s.g.D, s.g.dels,
         s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + o.2.refs.count q - single f q, s.mineTok,
@@ -1219,7 +1334,7 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       rw [List.append_nil]; exact List.filter_eq_self.mpr fun x hx => by simpa using hsrc x hx
     simp only [hst0, Nat.sub_zero, hflt] at hown
     exact ⟨[], ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩,
-      (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
+      (GRun.own ⟨hown, hidle, hidle⟩ (.done _)).cast (fun _ => rfl) (fun _ => rfl)⟩
   · rw [iteF h1] at hif
     obtain ⟨V₂, rd₂, hinc, hdec⟩ := hif
     obtain ⟨hQw, hQf', hfx⟩ := hsh _ ho h1
@@ -1230,7 +1345,7 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       rw [hoc] at ho₁; cases ho₁; exact hrg
     have hroot : ∀ {c}, DropExhausts (s.g.V.heap.incEach refs) f c → c = f := fun hc =>
       DropExhausts.eq_of_incEach_refs ho hrange hc
-    obtain ⟨K, hKe, hK, hG₂, hrun₁⟩ := OwnStep.incEachRun (Ψ := Ψ) (Q := Q) (hf := hf)
+    obtain ⟨K, hKe, hK, hG₂, hrun₁⟩ := OwnStep.incEachRunIdle (Ψ := Ψ) (Q := Q) (hf := hf)
       (env := fun _ _ _ _ => False) _ s hinc hinv hidle
       fun w hw => by
         obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
@@ -1239,8 +1354,8 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     have hB₂ : V₂.blocks = s.g.V.blocks := by rw [hinc.1]
     let s₁ : RunState := ⟨⟨V₂, rd₂, fun q => s.g.held q + refs.count q, s.g.L ++ K, s.g.D,
       s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + refs.count q, s.mineTok, s.hfTok⟩
-    have hd₁ : Discipline Q hf s₁ := ((hrun₁.anyM.ofOwn (env := OtherStep A Ψ Q hf)).call hd).1
-    have hl₁ : s₁.Laid A hf := (hrun₁.anyM.ofOwn (env := OtherStep A Ψ Q hf)).laid hd hl
+    have hd₁ : Discipline Q hf s₁ := ((hrun₁.ofIdle.anyM.ofOwn (env := OtherStep A Ψ Q hf)).call hd).1
+    have hl₁ : s₁.Laid A hf := (hrun₁.ofIdle.anyM.ofOwn (env := OtherStep A Ψ Q hf)).laid hd hl
     have hdom : DropPreGlobal A s₁.g.held s₁.mine s₁.g.L s₁.g.D f s₁.g.V s₁.g.rd := by
       refine hd₁.dropPreGlobal hl₁ (by simp only [s₁]; omega) fun c hc oc hoc => ?_
       · have hc' : DropExhausts (s.g.V.heap.incEach refs) f c := by
@@ -1289,15 +1404,35 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     refine ⟨K ++ L₂, ⟨_, ho, fun h => absurd h h1, fun _ => ⟨L₂, hKe ▸ rfl, by
       rw [← hV₂]; exact hS⟩⟩, ?_⟩
     simp only [s₁, List.append_assoc] at hown
-    exact ((hrun₁.ofOwn (env := env)).append (.own hown (.done _))).cast (fun q => by simp)
+    exact ((hrun₁.ofOwn (env := env)).append (.own ⟨hown, hidle, hidle⟩ (.done _))).cast (fun q => by simp)
       (fun q => by simp)
+
+/-- `ReleaseClosure.ownRunIdle` without the idle states. -/
+theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : ReleaseClosure f s.g.V s.g.rd V' rd') (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (hidle : s.g.CallIdle) (hf1 : 1 ≤ s.mine f)
+    (hex : ∀ o, s.g.V.heap f = some o → o.1.rc = 1 →
+      StaleOnly s.g.L f ∧ AllocBacked s.g.V f o ∧ ¬ Q f)
+    (hsh : ∀ o, s.g.V.heap f = some o → o.1.rc ≠ 1 →
+      (∀ w ∈ o.2.refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧ (Q f → o.1.rc ≤ 0) ∧
+      (DropExhausts (s.g.V.heap.incEach o.2.refs) f f → AllocBacked s.g.V f o)) :
+    ∃ o, s.g.V.heap f = some o ∧ ObjAt A s.g.rd f o ∧ ∃ K, ReleaseSkips s.g.V.heap V'.heap f K ∧
+      GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (single f)
+      (fun q => o.2.refs.count q) s
+      ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, s.g.L ++ K, s.g.D, s.g.dels,
+        s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + o.2.refs.count q - single f q, s.mineTok,
+        s.hfTok⟩ :=
+  let ⟨o, ho, hoa, K, hK, hr⟩ := ReleaseClosure.ownRunIdle (Ψ := Ψ) (env := env) s h hd hl hidle hf1 hex hsh
+  ⟨o, ho, hoa, K, hK, hr.ofIdle⟩
 
 /-! ## Over-application: the call and the return -/
 
 /-- **A drop of a reference the call holds, as one own step, its ledger
 named**: the entry's, then the drop's skips (`DropSkips`); `OwnStep.decRefRun`
-forgets them. -/
-theorem OwnStep.decRefRun_skips {Q : Nat → Prop} {hf : Nat → Nat}
+forgets them. The step is the idle call's, to an idle state (the marks kept). -/
+theorem OwnStep.decRefRun_skipsIdle {Q : Nat → Prop} {hf : Nat → Nat}
     (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
     (hdom : DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd)
     (hdec : DecRef f s.g.V s.g.rd (.ok (V', rd'))) (hf1 : 1 ≤ s.mine f)
@@ -1305,7 +1440,8 @@ theorem OwnStep.decRefRun_skips {Q : Nat → Prop} {hf : Nat → Nat}
     (hidle : s.g.CallIdle) :
     ∃ L₂, DropSkips s.g.V.heap V'.heap f L₂ ∧ ∀ {Qm : Nat → Prop}
       {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-      GRun (OwnStepM A Ψ Q Qm hf) env (single f) (fun _ => 0) s
+      GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env
+        (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q - single f q, s.g.L ++ L₂, s.g.D, s.g.dels, s.g.raw, s.g.resv,
         s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ := by
   obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hdec
@@ -1316,7 +1452,22 @@ theorem OwnStep.decRefRun_skips {Q : Nat → Prop} {hf : Nat → Nat}
     OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
       rfl, rfl, rfl, rfl, rfl⟩, hst, single_le_of_one_le hf1, rfl,
       fun h0 => absurd (h0 f) (by simp), rfl, rfl, hidle⟩
-  exact (GRun.own hown (.done _)).cast (fun _ => rfl) (fun _ => rfl)
+  exact (GRun.own ⟨hown, hidle, hidle⟩ (.done _)).cast (fun _ => rfl) (fun _ => rfl)
+
+/-- `OwnStep.decRefRun_skipsIdle` without the idle states. -/
+theorem OwnStep.decRefRun_skips {Q : Nat → Prop} {hf : Nat → Nat}
+    (s : RunState) {f : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hdom : DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd)
+    (hdec : DecRef f s.g.V s.g.rd (.ok (V', rd'))) (hf1 : 1 ≤ s.mine f)
+    (hst : ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V'.heap x = s.g.V.heap x)
+    (hidle : s.g.CallIdle) :
+    ∃ L₂, DropSkips s.g.V.heap V'.heap f L₂ ∧ ∀ {Qm : Nat → Prop}
+      {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Ψ Q Qm hf) env (single f) (fun _ => 0) s
+      ⟨⟨V', rd', fun q => s.g.held q - single f q, s.g.L ++ L₂, s.g.D, s.g.dels, s.g.raw, s.g.resv,
+        s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ :=
+  let ⟨L₂, hS, h⟩ := OwnStep.decRefRun_skipsIdle (Ψ := Ψ) (Q := Q) (hf := hf) s hdom hdec hf1 hst hidle
+  ⟨L₂, hS, fun {Qm env} => (h (Qm := Qm) (env := env)).ofIdle⟩
 
 /-- **`lean_dec_ref` of an object the call holds, as one own step**
 (`Prim.decRef`, its deletion included), in the drop's domain over the
@@ -1338,7 +1489,36 @@ theorem OwnStep.decRefRun {Q : Nat → Prop} {hf : Nat → Nat}
 (`AllocStep.retire`): its block becomes the call's raw token, the call's
 reference to it traded for its references. No ledger entry is from it
 (`Discipline.noSrc_of_mine`); every entry about it is a stale one
-(`StaleOnly`, a premise); it is not protected (`¬ Q f`). -/
+(`StaleOnly`, a premise); it is not protected (`¬ Q f`). Its own steps are an idle call's, to idle states. -/
+theorem OwnStep.retireRunIdle {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {f : Nat} {o : Obj} (hd : Discipline Q hf s)
+    (hl : s.g.V.LaidOff A X s.g.rd) (ht : s.g.TokensOK) (ho : s.g.V.heap f = some o)
+    (hrc : o.1.rc = 1)
+    (hb : (f, o.extent) ∈ s.g.V.blocks) (hso : StaleOnly s.g.L f) (hf1 : 1 ≤ s.mine f)
+    (hQf : ¬ Q f) (hobj : ObjAt A s.g.rd f o) (hidle : s.g.CallIdle) :
+    GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env (single f)
+      (fun q => o.2.refs.count q) s
+      ⟨⟨s.g.V.retire f o.extent, s.g.rd, fun q => s.g.held q + o.2.refs.count q - single f q,
+        s.g.L, s.g.D, s.g.dels, (f, o.extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
+        fun q => s.mine q + o.2.refs.count q - single f q,
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, o.extent) :: s.g.raw ++ s.g.resv,
+        s.hfTok⟩ := by
+  have hnp := (hl.retire ho hb).2
+  have hh := hd.held_ge f
+  refine .own ⟨.alloc (.retire ho hrc (by omega) hb hso (hd.noSrc_of_mine hf1) rfl rfl rfl rfl rfl
+      rfl rfl rfl hobj) (single_le_of_one_le hf1) rfl (fun b hb' _ => ?_) rfl rfl
+      (fun x o' h h' => ?_) (fun x o' hq h _ => ?_) rfl hidle rfl, hidle, hidle⟩ (.done _)
+  · have hne : b ≠ (f, o.extent) := fun e => by subst e; exact hnp (ht.2.1 _ hb')
+    exact ⟨by simp [Ne.symm hne], by simp [AllocView.retire, Ne.symm hne], fun _ _ _ => rfl⟩
+  · simp only [AllocView.retire, LeanHeap.erase] at h'
+    split at h'
+    · cases h'
+    · rw [h] at h'; cases h'
+  · have hxf : x ≠ f := fun e => hQf (e ▸ hq)
+    simp [AllocView.retire, LeanHeap.erase, hxf]
+
+/-- `OwnStep.retireRunIdle` without the idle states. -/
 theorem OwnStep.retireRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {f : Nat} {o : Obj} (hd : Discipline Q hf s)
@@ -1351,20 +1531,8 @@ theorem OwnStep.retireRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Pro
         s.g.L, s.g.D, s.g.dels, (f, o.extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + o.2.refs.count q - single f q,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, o.extent) :: s.g.raw ++ s.g.resv,
-        s.hfTok⟩ := by
-  have hnp := (hl.retire ho hb).2
-  have hh := hd.held_ge f
-  refine .own (.alloc (.retire ho hrc (by omega) hb hso (hd.noSrc_of_mine hf1) rfl rfl rfl rfl rfl
-      rfl rfl rfl hobj) (single_le_of_one_le hf1) rfl (fun b hb' _ => ?_) rfl rfl
-      (fun x o' h h' => ?_) (fun x o' hq h _ => ?_) rfl hidle rfl) (.done _)
-  · have hne : b ≠ (f, o.extent) := fun e => by subst e; exact hnp (ht.2.1 _ hb')
-    exact ⟨by simp [Ne.symm hne], by simp [AllocView.retire, Ne.symm hne], fun _ _ _ => rfl⟩
-  · simp only [AllocView.retire, LeanHeap.erase] at h'
-    split at h'
-    · cases h'
-    · rw [h] at h'; cases h'
-  · have hxf : x ≠ f := fun e => hQf (e ▸ hq)
-    simp [AllocView.retire, LeanHeap.erase, hxf]
+        s.hfTok⟩ :=
+  (OwnStep.retireRunIdle (Ψ := Ψ) (env := env) s hd hl ht ho hrc hb hso hf1 hQf hobj hidle).ofIdle
 
 /-- The skips `OverCall` of `f` records from the heap `H` to `H'`,
 exactly what its own steps' ledger gains (`OverCall.ownRun`): through
@@ -1389,7 +1557,75 @@ the call's token (`mt (f, n)`).
 The state is laid out (`RunState.Laid`): the closure, which the call
 holds, is visible and off the deletion list, so encoded in the bytes,
 and the arm its ghost count selects is the one `lean_is_exclusive`
-reads. -/
+reads. Its own steps are an idle call's, to idle states. -/
+theorem OverCall.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {n : Nat}
+    {V₀ : AllocView} {rd₀ : ByteReader}
+    (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hd : Discipline Q hf s) (hf1 : 1 ≤ s.mine f)
+    (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
+    (hQf : hdr.rc = 1 → ¬ Q f)
+    (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧
+      (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
+    (hws : hdr.rc ≠ 1 → ∀ w ∈ (ObjBody.closure fn ar fixed).refs,
+      Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
+    (hdrop : rf = true → hdr.rc ≠ 1 → (Q f → hdr.rc ≤ 0) ∧
+      (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+        AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
+    ∃ (c : Nat → Nat) (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
+      (c = if rf = true ∨ hdr.rc = 1 then single f else fun _ => 0) ∧
+      (∃ K, L' = s.g.L ++ K ∧ OverSkips rf s.g.V.heap V₀.heap f K ∧
+        (rf = false → UntrackedSkips V₀.heap K)) ∧
+      ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = s.g.raw ∧ mt = s.mineTok) ∨
+        (rf = false ∧ hdr.rc = 1 ∧ raw' = (f, n) :: s.g.raw ∧
+          mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, n) :: s.g.raw ++ s.g.resv)) ∧
+      (rf = false → hdr.rc = 1 → mt (f, n)) ∧
+      GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env c
+        (fun q => (ObjBody.closure fn ar fixed).refs.count q) s
+        ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - c q, L',
+          s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
+          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok⟩ := by
+  unfold OverCall at h
+  cases rf with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRunIdle (Q := Q) (hf := hf) (env := env) s h hd hl
+      hidle hf1
+      (fun o ho' h1 => by
+        rw [ho] at ho'; cases ho'
+        exact ⟨(hex h1).1, (hex h1).2 rfl, hQf h1⟩)
+      (fun o ho' h1 => by
+        rw [ho] at ho'; cases ho'
+        exact ⟨hws h1, hdrop rfl h1⟩)
+    rw [ho] at ho'; cases ho'
+    exact ⟨single f, s.g.L ++ K, s.g.raw, s.mineTok, by simp, ⟨K, rfl, hK, fun h => by cases h⟩,
+      .inl ⟨fun h => (nomatch h.1), rfl, rfl⟩,
+      (fun h => by cases h), hrun⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h1 : hdr.rc = 1
+    · rw [iteT h1] at h
+      obtain ⟨hb, rfl, rfl, rfl⟩ := h
+      have hnp := (AllocView.LaidOff.retire hl ho hb).2
+      exact ⟨single f, s.g.L, _, _, by simp [h1],
+        ⟨[], by simp, ⟨_, ho, by simp [h1]⟩, fun _ => UntrackedSkips.nil _⟩, .inr ⟨rfl, h1, rfl, rfl⟩,
+        fun _ _ => ⟨.inr fun hm => hnp (ht.2.1 _ hm), List.mem_cons_self⟩,
+        OwnStep.retireRunIdle s hd hl ht ho h1 hb (hex h1).1 hf1 (hQf h1) (hd.objAt_of_mine hl hf1 ho)
+          hidle⟩
+    · rw [iteF h1] at h
+      obtain ⟨K, hKe, hK, -, hrun⟩ := OwnStep.incEachRunIdle (Q := Q) (hf := hf) (env := env) _ s h hd.inv
+        hidle
+        fun w hw => by
+          obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
+          exact ⟨hwD, hcw, hca, hacc, hws h1 w hw⟩
+      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1],
+        ⟨K, rfl, ⟨_, ho, by simp [h1, hKe]⟩, fun _ => hK⟩,
+        .inl ⟨fun h => h1 h.2, rfl, rfl⟩,
+        fun _ h => absurd h h1, hrun⟩
+
+/-- `OverCall.ownRunIdle` without the idle states. -/
 theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {n : Nat}
@@ -1417,44 +1653,9 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun q => (ObjBody.closure fn ar fixed).refs.count q) s
         ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - c q, L',
           s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok⟩ := by
-  unfold OverCall at h
-  cases rf with
-  | true =>
-    simp only [↓reduceIte] at h
-    obtain ⟨o, ho', -, K, hK, hrun⟩ := ReleaseClosure.ownRun (Q := Q) (hf := hf) (env := env) s h hd hl
-      hidle hf1
-      (fun o ho' h1 => by
-        rw [ho] at ho'; cases ho'
-        exact ⟨(hex h1).1, (hex h1).2 rfl, hQf h1⟩)
-      (fun o ho' h1 => by
-        rw [ho] at ho'; cases ho'
-        exact ⟨hws h1, hdrop rfl h1⟩)
-    rw [ho] at ho'; cases ho'
-    exact ⟨single f, s.g.L ++ K, s.g.raw, s.mineTok, by simp, ⟨K, rfl, hK, fun h => by cases h⟩,
-      .inl ⟨fun h => (nomatch h.1), rfl, rfl⟩,
-      (fun h => by cases h), hrun⟩
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    by_cases h1 : hdr.rc = 1
-    · rw [iteT h1] at h
-      obtain ⟨hb, rfl, rfl, rfl⟩ := h
-      have hnp := (AllocView.LaidOff.retire hl ho hb).2
-      exact ⟨single f, s.g.L, _, _, by simp [h1],
-        ⟨[], by simp, ⟨_, ho, by simp [h1]⟩, fun _ => UntrackedSkips.nil _⟩, .inr ⟨rfl, h1, rfl, rfl⟩,
-        fun _ _ => ⟨.inr fun hm => hnp (ht.2.1 _ hm), List.mem_cons_self⟩,
-        OwnStep.retireRun s hd hl ht ho h1 hb (hex h1).1 hf1 (hQf h1) (hd.objAt_of_mine hl hf1 ho)
-          hidle⟩
-    · rw [iteF h1] at h
-      obtain ⟨K, hKe, hK, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s h hd.inv
-        hidle
-        fun w hw => by
-          obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
-          exact ⟨hwD, hcw, hca, hacc, hws h1 w hw⟩
-      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1],
-        ⟨K, rfl, ⟨_, ho, by simp [h1, hKe]⟩, fun _ => hK⟩,
-        .inl ⟨fun h => h1 h.2, rfl, rfl⟩,
-        fun _ h => absurd h h1, hrun⟩
+          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok⟩ :=
+  let ⟨c, L', raw', mt, hc, hK, hr, hm, h⟩ := OverCall.ownRunIdle (Ψ := Ψ) (env := env) s h ho hd hf1 hl ht hidle hQf hex hws hdrop
+  ⟨c, L', raw', mt, hc, hK, hr, hm, h.ofIdle⟩
 
 /-- **`OverReturn` as the call's own steps**: nothing through
 `lean_apply_m`; through `apply_oversat`, an exclusive `f`'s retired block
@@ -1464,8 +1665,8 @@ for the drop, its skips (`DropSkips`). For the runtime's reading,
 `lean_free_object` reading the closure's tag and size, `rd₀` must be the
 bytes at `OverCall`'s retirement (where the closure was encoded,
 `AllocStep.retire`'s `ObjAt`): this lemma takes any token of the
-call's with the bytes `rd₀` names, and links to no `OverCall`. -/
-theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+call's with the bytes `rd₀` names, and links to no `OverCall`. Its own steps are an idle call's, to idle states. -/
+theorem OverReturn.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {n : Nat} {rd₀ : ByteReader}
     {V' : AllocView} {rd' : ByteReader}
@@ -1482,7 +1683,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
           mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ raw' ++ resv')) ∧
       (rf = false ∧ hdr.rc ≠ 1 → ∃ L₂, L' = s.g.L ++ L₂ ∧ DropSkips s.g.V.heap V'.heap f L₂) ∧
       (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
-      GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun _ => 0) s
+      GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env c (fun _ => 0) s
         ⟨⟨V', rd', fun q => s.g.held q - c q, L', s.g.D, s.g.dels, raw', resv', s.g.marks, s.g.pend⟩,
           fun q => s.mine q - c q, mt, s.hfTok⟩ := by
   unfold OverReturn at h
@@ -1502,10 +1703,10 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       have hrr := ht.2.2.2 _ hp
       have hpend := hl.2.2.1
       refine ⟨fun _ => 0, s.g.L, _, _, _, by simp [h1], .inr ⟨rfl, h1, rfl, rfl, rfl⟩,
-        fun h => absurd h1 h.2, fun _ => rfl, .own (.alloc (.free (List.mem_append.mp hrr) hp rfl hw rfl rfl rfl rfl rfl rfl)
+        fun h => absurd h1 h.2, fun _ => rfl, .own ⟨.alloc (.free (List.mem_append.mp hrr) hp rfl hw rfl rfl rfl rfl rfl rfl)
           (fun _ => Nat.zero_le _) rfl (fun b hb hnm => ?_) rfl rfl
           (fun x o h h' => by simp only at h'; rw [h] at h'; cases h') (fun _ _ _ _ _ => rfl) rfl
-          hidle rfl) (.done _)⟩
+          hidle rfl, hidle, hidle⟩ (.done _)⟩
       have hne : b ≠ (f, n) := fun e => hnm (e ▸ hm)
       refine ⟨by simp [List.count_append, List.count_erase, Ne.symm hne], by
         simp [List.count_erase, Ne.symm hne], fun x h1 h2 => hw x ?_⟩
@@ -1515,9 +1716,33 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       · exact .inl (by simp only at e h2 ⊢; omega)
     · rw [iteF h1] at h
       obtain ⟨hf1, hdom, hst⟩ := hsh rfl h1
-      obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) s hdom h hf1 hst hidle
+      obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skipsIdle (Q := Q) (hf := hf) s hdom h hf1 hst hidle
       exact ⟨single f, _, s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨fun h => h1 h.2, rfl, rfl, rfl⟩,
         fun _ => ⟨L₂, rfl, hS⟩, fun h => absurd ⟨rfl, h1⟩ h, hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
+
+/-- `OverReturn.ownRunIdle` without the idle states. -/
+theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {n : Nat} {rd₀ : ByteReader}
+    {V' : AllocView} {rd' : ByteReader}
+    (h : OverReturn rf f hdr n rd₀ s.g.V s.g.rd V' rd')
+    (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
+    (htok : rf = false → hdr.rc = 1 → s.mineTok (f, n))
+    (hsh : rf = false → hdr.rc ≠ 1 → 1 ≤ s.mine f ∧
+      DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd ∧
+      ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V'.heap x = s.g.V.heap x) :
+    ∃ (c : Nat → Nat) (L' : List InFlight) (raw' resv' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
+      (c = if rf = false ∧ hdr.rc ≠ 1 then single f else fun _ => 0) ∧
+      ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
+        (rf = false ∧ hdr.rc = 1 ∧ raw' = s.g.raw.erase (f, n) ∧ resv' = s.g.resv.erase (f, n) ∧
+          mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ raw' ++ resv')) ∧
+      (rf = false ∧ hdr.rc ≠ 1 → ∃ L₂, L' = s.g.L ++ L₂ ∧ DropSkips s.g.V.heap V'.heap f L₂) ∧
+      (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
+      GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun _ => 0) s
+        ⟨⟨V', rd', fun q => s.g.held q - c q, L', s.g.D, s.g.dels, raw', resv', s.g.marks, s.g.pend⟩,
+          fun q => s.mine q - c q, mt, s.hfTok⟩ :=
+  let ⟨c, L', raw', resv', mt, hc, hr, hL, hL', h⟩ := OverReturn.ownRunIdle (Ψ := Ψ) (Q := Q) (env := env) s h hl ht hidle htok hsh
+  ⟨c, L', raw', resv', mt, hc, hr, hL, hL', h.ofIdle⟩
 
 /-! ## Composing runs of the call's own steps -/
 
@@ -2032,15 +2257,16 @@ theorem ReleaseClosure.toPending {U V' : AllocView} {rd rd' : ByteReader} {f r :
 
 /-- **A fresh block allocated and written, as the call's own steps**
 (`AllocStep.alloc`, then `AllocStep.init`): the block is pending, the
-call's new raw token. -/
-theorem OwnStep.allocInitRun {Q : Nat → Prop} {hf : Nat → Nat}
+call's new raw token. Its own steps are an idle call's, to idle states. -/
+theorem OwnStep.allocInitRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
     (s : RunState) {n r : Nat} {rd₁ : ByteReader}
     (hE : Packable r) (hmx : n ≤ mallocMax) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
     (hfb : s.g.V.FreshBlock E n r) (hw : WritesOnly s.g.rd rd₁ r n) :
     ∃ mt : Nat × Nat → Prop,
       (∀ b, mt b ↔ (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (r, n) :: s.g.raw ++ s.g.resv) ∧
-      GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun _ => 0) s
+      GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env
+        (fun _ => 0) (fun _ => 0) s
         ⟨⟨⟨s.g.V.heap, (r, n) :: s.g.V.pending, s.g.V.blocks⟩, rd₁, s.g.held, s.g.L, s.g.D,
           s.g.dels, (r, n) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, mt, s.hfTok⟩ := by
   obtain ⟨hn, hF, hok, hap⟩ := hfb
@@ -2078,11 +2304,58 @@ theorem OwnStep.allocInitRun {Q : Nat → Prop} {hf : Nat → Nat}
       rfl rfl
       (fun x _ h h' => by simp only [s₂, V₂] at h h'; rw [h] at h'; cases h')
       (fun _ _ _ _ _ => rfl) rfl hidle rfl
-  exact (GRun.own st₂ (.own st₃ (.done _))).cast (fun _ => rfl) (fun _ => rfl)
+  exact (GRun.own ⟨st₂, hidle, hidle⟩ (.own ⟨st₃, hidle, hidle⟩ (.done _))).cast (fun _ => rfl) (fun _ => rfl)
+
+/-- `OwnStep.allocInitRunIdle` without the idle states. -/
+theorem OwnStep.allocInitRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
+    (s : RunState) {n r : Nat} {rd₁ : ByteReader}
+    (hE : Packable r) (hmx : n ≤ mallocMax) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
+    (hfb : s.g.V.FreshBlock E n r) (hw : WritesOnly s.g.rd rd₁ r n) :
+    ∃ mt : Nat × Nat → Prop,
+      (∀ b, mt b ↔ (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (r, n) :: s.g.raw ++ s.g.resv) ∧
+      GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun _ => 0) s
+        ⟨⟨⟨s.g.V.heap, (r, n) :: s.g.V.pending, s.g.V.blocks⟩, rd₁, s.g.held, s.g.L, s.g.D,
+          s.g.dels, (r, n) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, mt, s.hfTok⟩ :=
+  let ⟨mt, hmt, h⟩ := OwnStep.allocInitRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) s hE hmx ht hidle hfb hw
+  ⟨mt, hmt, h.ofIdle⟩
 
 /-- **A pending block of the call's adopted as an object, as one own
 step** (`AllocStep.adopt`): the block's token spent, the object's
-references moved into its slots, the call holding the one to it. -/
+references moved into its slots, the call holding the one to it. Its own steps are an idle call's, to idle states. -/
+theorem OwnStep.adoptRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {W : AllocView} {r : Nat} {o : Obj}
+    (hV : s.g.V = { W with pending := (r, o.extent) :: W.pending })
+    (hraw : (r, o.extent) ∈ s.g.raw) (hmt : s.mineTok (r, o.extent)) (hr0 : W.heap r = Option.none)
+    (hobj : ObjAt A s.g.rd r o) (hz : ZeroPadded s.g.rd r o) (hrc : o.1.rc = 1) (hah : AllocHeader o)
+    (hrefs : ∀ q, o.2.refs.count q ≤ s.mine q) (hrh : ∀ q, o.2.refs.count q ≤ s.g.held q)
+    (hidle : s.g.CallIdle) :
+    GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env
+      (fun q => o.2.refs.count q) (single r) s
+      ⟨⟨W.addObj r o, s.g.rd, fun q => s.g.held q + single r q - o.2.refs.count q, s.g.L, s.g.D,
+        s.g.dels, s.g.raw.erase (r, o.extent), s.g.resv, s.g.marks, s.g.pend⟩,
+        fun q => s.mine q + single r q - o.2.refs.count q,
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw.erase (r, o.extent) ++ s.g.resv,
+        s.hfTok⟩ := by
+  have hpend : (r, o.extent) ∈ s.g.V.pending := by rw [hV]; exact List.mem_cons_self
+  have hr0' : s.g.V.heap r = Option.none := by rw [hV]; exact hr0
+  refine .own ⟨.alloc (.adopt hraw hpend hr0' hobj.2.1 hrc hrh
+      (by rw [hV]; exact (AllocView.publish_allocated _ _ _).symm) rfl rfl rfl rfl rfl rfl rfl hah)
+    hrefs rfl (fun b hb hnm => ?_) rfl rfl (fun x o' h h' => ?_) (fun x o' _ h _ => ?_) rfl hidle rfl, hidle, hidle⟩
+    (.done _)
+  · have hb' : b ≠ (r, o.extent) := fun e => hnm (e ▸ hmt)
+    refine ⟨by simp [List.count_append, List.count_erase, Ne.symm hb'], ?_, fun _ _ _ => rfl⟩
+    rw [hV]; simp [AllocView.addObj, Ne.symm hb']
+  · simp only [AllocView.addObj, LeanHeap.set] at h'
+    split at h'
+    · rename_i e; subst e; cases h'; exact ⟨hobj, hz⟩
+    · rw [hV] at h; rw [h] at h'; cases h'
+  · have hx : x ≠ r := fun e => by subst e; rw [hr0'] at h; cases h
+    rw [hV] at h ⊢
+    simp [AllocView.addObj, LeanHeap.set, hx]
+
+/-- `OwnStep.adoptRunIdle` without the idle states. -/
 theorem OwnStep.adoptRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {W : AllocView} {r : Nat} {o : Obj}
@@ -2096,23 +2369,8 @@ theorem OwnStep.adoptRun {Q : Nat → Prop} {hf : Nat → Nat}
         s.g.dels, s.g.raw.erase (r, o.extent), s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + single r q - o.2.refs.count q,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw.erase (r, o.extent) ++ s.g.resv,
-        s.hfTok⟩ := by
-  have hpend : (r, o.extent) ∈ s.g.V.pending := by rw [hV]; exact List.mem_cons_self
-  have hr0' : s.g.V.heap r = Option.none := by rw [hV]; exact hr0
-  refine .own (.alloc (.adopt hraw hpend hr0' hobj.2.1 hrc hrh
-      (by rw [hV]; exact (AllocView.publish_allocated _ _ _).symm) rfl rfl rfl rfl rfl rfl rfl hah)
-    hrefs rfl (fun b hb hnm => ?_) rfl rfl (fun x o' h h' => ?_) (fun x o' _ h _ => ?_) rfl hidle rfl)
-    (.done _)
-  · have hb' : b ≠ (r, o.extent) := fun e => hnm (e ▸ hmt)
-    refine ⟨by simp [List.count_append, List.count_erase, Ne.symm hb'], ?_, fun _ _ _ => rfl⟩
-    rw [hV]; simp [AllocView.addObj, Ne.symm hb']
-  · simp only [AllocView.addObj, LeanHeap.set] at h'
-    split at h'
-    · rename_i e; subst e; cases h'; exact ⟨hobj, hz⟩
-    · rw [hV] at h; rw [h] at h'; cases h'
-  · have hx : x ≠ r := fun e => by subst e; rw [hr0'] at h; cases h
-    rw [hV] at h ⊢
-    simp [AllocView.addObj, LeanHeap.set, hx]
+        s.hfTok⟩ :=
+  (OwnStep.adoptRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) s hV hraw hmt hr0 hobj hz hrc hah hrefs hrh hidle).ofIdle
 
 /-! A release reads and writes no byte of a range apart from every
 object and allocator block: from bytes differing from its own only in
@@ -2221,7 +2479,28 @@ theorem ReleaseClosure.reframe {f : Nat} {V V' : AllocView} {rd rdA rd' : ByteRe
     rw [e] at hdec'; exact hdec'
 
 /-- **A write inside one of the call's pending raw blocks, as one own
-step** (`AllocStep.init`): the block's token stays the call's. -/
+step** (`AllocStep.init`): the block's token stays the call's. Its own steps are an idle call's, to idle states. -/
+theorem OwnStep.initRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {r n q m : Nat} {rd' : ByteReader}
+    (hraw : (r, n) ∈ s.g.raw) (hpend : (r, n) ∈ s.g.V.pending) (hmt : s.mineTok (r, n))
+    (h1 : r ≤ q) (h2 : q + m ≤ r + n) (hw : WritesOnly s.g.rd rd' q m)
+    (hap : ∀ b ∈ s.g.raw ++ s.g.resv, b ≠ (r, n) → b.1 + b.2 ≤ r ∨ r + n ≤ b.1)
+    (hidle : s.g.CallIdle) :
+    GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env
+      (fun _ => 0) (fun _ => 0) s
+      ⟨{ s.g with rd := rd' }, s.mine,
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok⟩ :=
+  (GRun.own ⟨.alloc (.init hraw hpend h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
+      (fun _ => Nat.zero_le _) (funext fun _ => rfl)
+      (fun b hb hnm => by
+        have hb' : b ≠ (r, n) := fun e => hnm (e ▸ hmt)
+        exact ⟨rfl, rfl, fun x h3 h4 => hw x (by rcases hap b hb hb' with e | e <;> omega)⟩)
+      rfl rfl
+      (fun x _ h h' => by simp only at h h'; rw [h] at h'; cases h')
+      (fun _ _ _ _ _ => rfl) rfl hidle rfl, hidle, hidle⟩ (.done _)).cast (fun _ => rfl) (fun _ => rfl)
+
+/-- `OwnStep.initRunIdle` without the idle states. -/
 theorem OwnStep.initRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {r n q m : Nat} {rd' : ByteReader}
@@ -2232,14 +2511,7 @@ theorem OwnStep.initRun {Q : Nat → Prop} {hf : Nat → Nat}
     GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun _ => 0) s
       ⟨{ s.g with rd := rd' }, s.mine,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok⟩ :=
-  (GRun.own (.alloc (.init hraw hpend h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
-      (fun _ => Nat.zero_le _) (funext fun _ => rfl)
-      (fun b hb hnm => by
-        have hb' : b ≠ (r, n) := fun e => hnm (e ▸ hmt)
-        exact ⟨rfl, rfl, fun x h3 h4 => hw x (by rcases hap b hb hb' with e | e <;> omega)⟩)
-      rfl rfl
-      (fun x _ h h' => by simp only at h h'; rw [h] at h'; cases h')
-      (fun _ _ _ _ _ => rfl) rfl hidle rfl) (.done _)).cast (fun _ => rfl) (fun _ => rfl)
+  (OwnStep.initRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) s hraw hpend hmt h1 h2 hw hap hidle).ofIdle
 
 /-- **`fix_args` as the call's own steps, in the runtime's order**
 (apply.cpp:13-37): the fresh closure's block allocated and its header
@@ -2266,8 +2538,8 @@ can exhaust (`Discipline.noSrc_of_visible`, what it can exhaust being
 visible), so none of them refers to the fresh address
 (`Unreferenced`). Of the grant's bounds only `Packable r` is asked: the
 closure's extent is within `mallocMax`, its arity below `2 ^ 16`
-(`Obj.WF`, the encoded closure's). -/
-theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+(`Obj.WF`, the encoded closure's). Its own steps are an idle call's, to idle states. -/
+theorem FixArgs.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
     (s : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')))
@@ -2285,8 +2557,8 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       ∃ (K : List InFlight) (mt : Nat × Nat → Prop),
         ReleaseSkips s.g.V.heap (V'.heap.erase r) f K ∧
         (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
-        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q (fun _ => True) hf c₀ p₀ u₀ u₁ ∧
-            ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q) env
+        GRun (fun c₀ p₀ u₀ u₁ => (OwnStepM A Ψ Q (fun _ => True) hf c₀ p₀ u₀ u₁ ∧ u₀.g.CallIdle ∧
+            u₁.g.CallIdle) ∧ ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q) env
           (fun q => single f q + argRefs (fixed ++ args) q)
           (fun q => argRefs fixed q + single r q) s
           ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, s.g.L ++ K, s.g.D,
@@ -2337,11 +2609,11 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     simp only [mallocMax, Layout.closureObjsOff]; omega
   have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ s.g.raw ++ s.g.resv := fun hm => by
     have := hfb.1; have := hfb.2.2.2.2.1 _ (ht.2.1 _ hm); simp at this; omega
-  obtain ⟨mt₂, hmt₂, r₁⟩ := OwnStep.allocInitRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+  obtain ⟨mt₂, hmt₂, r₁⟩ := OwnStep.allocInitRunIdle (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
     s hE hmx ht hidle hfb hwA
-  obtain ⟨hd₂, hl₂, -, -⟩ := r₁.anyM.ownFacts hd hl ht
+  obtain ⟨hd₂, hl₂, -, -⟩ := r₁.ofIdle.anyM.ownFacts hd hl ht
   -- the release, the block pending
-  obtain ⟨o, ho₂, -, K, hKS, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
+  obtain ⟨o, ho₂, -, K, hKS, r₂⟩ := ReleaseClosure.ownRunIdle (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
     hidle hf1
     (fun o ho' h1 => by
       have ho'' : s.g.V.heap f = some o := ho'
@@ -2357,7 +2629,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   -- the new arguments written
   have hmt₂r : mt₂ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :=
     (hmt₂ _).2 ⟨.inr hnot, List.mem_cons_self⟩
-  have r₃ := OwnStep.initRun (Ψ := Ψ) (A := A) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+  have r₃ := OwnStep.initRunIdle (Ψ := Ψ) (A := A) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
     (q := pA) (m := mA) (rd' := rd')
     ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending },
       fun x => if pA ≤ x ∧ x < pA + mA then rdA x else rd' x,
@@ -2381,7 +2653,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   let mt₃ : Nat × Nat → Prop := fun b =>
     (mt₂ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++ s.g.resv) ∧
       b ∈ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++ s.g.resv
-  have r₄ := OwnStep.adoptRun (Ψ := Ψ) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+  have r₄ := OwnStep.adoptRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
     ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending }, rd',
       fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.g.L ++ K, s.g.D,
       s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
@@ -2410,9 +2682,9 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     · exact absurd hb' h₃
   -- the call keeps all but `f` and the arguments: the release's increments
   -- come before the adoption consumes the fixed arguments
-  have hown : ∀ c p (u u' : RunState), OwnStepM A Ψ Q (fun _ => True) hf c p u u' →
-      ∀ q, u'.mine q + c q = u.mine q + p q := fun _ _ _ _ hs q => by
-    have := hs.consumed q; rw [hs.mine_eq]; simp only; omega
+  have hown : ∀ c p (u u' : RunState), (OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧
+      u'.g.CallIdle) → ∀ q, u'.mine q + c q = u.mine q + p q := fun _ _ _ _ hs q => by
+    have := hs.1.consumed q; rw [hs.1.mine_eq]; simp only; omega
   have hA₁ := (r₁.append (r₂.append r₃)).above hown (fun _ _ _ _ h => h.elim)
     (B := fun q => s.mine q - single f q - argRefs args q) fun q => by omega
   have hA₂ := r₄.above hown (fun _ _ _ _ h => h.elim)
@@ -2428,5 +2700,69 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     rw [hR, hcl]; have := hargs q; have := hhm q; omega
   · show s.mine q + _ - single f q + single r q - _ = _
     rw [hR, hcl]; have := hargs q; omega
+
+/-- `FixArgs.ownRunIdle` without the idle states. -/
+theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
+    (s : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : FixArgs E f args s.g.V s.g.rd (.ok (r, V', rd')))
+    (hE : Packable r) (hd : Discipline Q hf s)
+    (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hrel : ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →
+      (hdr.rc = 1 → StaleOnly s.g.L f ∧ AllocBacked s.g.V f (hdr, .closure fn ar fixed) ∧ ¬ Q f) ∧
+      (hdr.rc ≠ 1 →
+        (∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0) ∧
+        (Q f → hdr.rc ≤ 0) ∧
+        (DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+          AllocBacked s.g.V f (hdr, .closure fn ar fixed)))) :
+    ∃ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
+      ∃ (K : List InFlight) (mt : Nat × Nat → Prop),
+        ReleaseSkips s.g.V.heap (V'.heap.erase r) f K ∧
+        (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q (fun _ => True) hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q) env
+          (fun q => single f q + argRefs (fixed ++ args) q)
+          (fun q => argRefs fixed q + single r q) s
+          ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, s.g.L ++ K, s.g.D,
+            s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
+            fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok⟩ :=
+  let ⟨hdr, fn, ar, fixed, ho, K, mt, hK, hmt, h⟩ := FixArgs.ownRunIdle (Ψ := Ψ) (env := env) s h hE hd hl ht hidle hargs hrel
+  ⟨hdr, fn, ar, fixed, ho, K, mt, hK, hmt, h.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h)⟩
+
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.idle` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.idle : type_of% @OtherStep.idle := @OtherStep.idle
+
+/-- `Discipline.callAccessible_ref` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callAccessible_ref : type_of% @Discipline.callAccessible_ref := @Discipline.callAccessible_ref
+
+/-- `Discipline.dropPreGlobal` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.dropPreGlobal : type_of% @Discipline.dropPreGlobal := @Discipline.dropPreGlobal
+
+/-- `Discipline.freeObjectPreGlobal` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.freeObjectPreGlobal : type_of% @Discipline.freeObjectPreGlobal := @Discipline.freeObjectPreGlobal
+
+/-- `Discipline.incDomain` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.incDomain : type_of% @Discipline.incDomain := @Discipline.incDomain
+
+/-- `Discipline.incDomain_root` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.incDomain_root : type_of% @Discipline.incDomain_root := @Discipline.incDomain_root
+
+/-- `Discipline.noSrc_of_mine` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.noSrc_of_mine : type_of% @Discipline.noSrc_of_mine := @Discipline.noSrc_of_mine
+
+/-- `Discipline.objAt_of_mine` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.objAt_of_mine : type_of% @Discipline.objAt_of_mine := @Discipline.objAt_of_mine
+
+/-- `Discipline.visible_of_touches` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.visible_of_touches : type_of% @Discipline.visible_of_touches := @Discipline.visible_of_touches
 
 end LeanObjectModel

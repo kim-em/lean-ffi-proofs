@@ -61,7 +61,7 @@ theorem idle_ss3 (rd' : ByteReader) : (cr (ss3 rd')).g.CallIdle := GState.callId
 
 /-- **The call's start, iteration and finish are a mark segment** rooted
 at the object, the record asking no worklist growth. -/
-theorem segment : ∃ rd rd', MarkSegment A [] Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧
+theorem segment : ∃ rd rd', MarkSegment A [] Q Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧
     (Vr cs).WF A rd ∧ ∀ x, (x < 0x100 ∨ 0x100 + 4 ≤ x) → rd' x = rd x := by
   obtain ⟨rd, rd', -, -, -, h01, h12, h23, -, hV, hB⟩ := callRun_steps
   have hn₁ : ¬ (cr (cg1 rd)).g.CallIdle := fun h => absurd (h rc0 (by simp [cr, cg1])) (by decide)
@@ -81,7 +81,7 @@ example : ∃ (rd rd' : ByteReader) (t : MarkWalk),
     MarkLocal (Vr cs).heap rd t.done t (ss3 rd').V.heap rd' := by
   obtain ⟨rd, rd', hS, hV, -⟩ := segment
   obtain ⟨-, -, t, hr, he, -, hL⟩ :=
-    hS.ret (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+    hS.ret (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
   have hM := (MarkRun.complete (fun _ h => isUnshared_markMtRc h) (fun h => absurd h (by decide)) hr he).1
   exact ⟨rd, rd', t, hr, he, hM.root os os_at (by decide), hL⟩
 
@@ -102,12 +102,12 @@ reads the root, in `lean_mark_mt`'s domain, and the view and bytes at
 the segment's end are a return of it (`IRun.mark`). -/
 theorem iRun {E : RuntimeEnv A} : ∃ rd rd',
     IRun E (fun _ => False) (cs₀ rd) [.mark 0x100 [] Vs1 rd'] ((cs₀ rd).withView Vs1 rd') ∧
-    MarkSegment A [] Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧ (Vr cs).WF A rd := by
+    MarkSegment A [] Q Q (fun _ => 0) 0x100 [] (cr (ss0 rd)) (cr (ss3 rd')) ∧ (Vr cs).WF A rd := by
   obtain ⟨rd, rd', hS, hV, -⟩ := segment
   have hA : (cr (ss0 rd)).At (cs₀ rd) :=
     ⟨rfl, rfl, rfl, fun _ => by simp [cr, cs₀], fun _ h => absurd h List.not_mem_nil,
       fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
-  exact ⟨rd, rd', hS.iRun (crDisc rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) hA
+  exact ⟨rd, rd', hS.iRun (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) (fun _ h => hV.1.scalar_none h) hA
     (.inr (show 0 < hs 0x100 by decide)) preS (.nil _), hS, hV⟩
 
 /-- **The lift's end through the mark** (`ILifts.run`): from the entry,
@@ -159,12 +159,12 @@ example {E : RuntimeEnv A} : ∃ rd rd', ILifts A [] Q Q (fun _ => 0) (fun _ => 
 
 /-- **A scalar root's mark is the fast path**: the segment is empty, and
 its return marks nothing. -/
-example : ∃ rd, MarkSegment A [] Q (fun _ => 0) 1 [] (cr (ss0 rd)) (cr (ss0 rd)) ∧
+example : ∃ rd, MarkSegment A [] Q Q (fun _ => 0) 1 [] (cr (ss0 rd)) (cr (ss0 rd)) ∧
     MarkRet (Vr cs).heap rd 1 [] (Vr cs).heap rd := by
   obtain ⟨rd, -, -, hV, -⟩ := segment
-  have hS : MarkSegment A [] Q (fun _ => 0) 1 [] (cr (ss0 rd)) (cr (ss0 rd)) :=
+  have hS : MarkSegment A [] Q Q (fun _ => 0) 1 [] (cr (ss0 rd)) (cr (ss0 rd)) :=
     ⟨idle_ss0 rd, idle_ss0 rd, .inl ⟨.inl (by decide), by decide, rfl, rfl⟩⟩
-  obtain ⟨-, -, hR⟩ := hS.ret (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
+  obtain ⟨-, -, hR⟩ := hS.ret (fun _ h => h) (fun _ h h' => absurd h h') (crDisc rd) (RunState.Laid.of_laid hV.laid) fun _ h => hV.1.scalar_none h
   exact ⟨rd, hS, hR⟩
 
 /-- **A mark event leaving the count as it was is no run of the
@@ -189,7 +189,7 @@ the start's record reserves the root (`MarkSplit.start`'s `¬ Q`), and
 the call's own steps of the segment reserve against the protected set
 (`OwnStepM.walk`'s `MarkSplit A Qm`). -/
 example (rd : ByteReader) {τ : RunState} :
-    ¬ MarkSegment A [] (· = 0x100) (fun _ => 0) 0x100 [] (cr (ss0 rd)) τ := by
+    ¬ MarkSegment A [] (· = 0x100) (· = 0x100) (fun _ => 0) 0x100 [] (cr (ss0 rd)) τ := by
   rintro ⟨-, -, ⟨hf, -⟩ | ⟨_, _, _, _, _, _, s₀, _, hst, hb₀, ⟨r, hr, hbc, hw⟩, -⟩⟩
   · rcases hf with h | ⟨o, ho, hu⟩
     · exact absurd h (by decide)

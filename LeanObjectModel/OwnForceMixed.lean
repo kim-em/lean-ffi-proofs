@@ -743,4 +743,18 @@ theorem ThunkForceShared.shareThenWin {Q : Nat → Prop} {hf : Nat → Nat} {S :
   exact ⟨hsh, _, _, u, hW.append ((hpre.monoQ hQ₀).append (hR.mono (fun _ _ _ _ h => h.monoM hQ₀)
     (fun _ _ _ _ h => h.mono hQ₀))), hm, hT, hdu, hlu, htu, hiu, hO⟩
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.ledgerClean` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.ledgerClean : type_of% @OtherStep.ledgerClean := @OtherStep.ledgerClean
+
+/-- `OtherStep.mono` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.mono : type_of% @OtherStep.mono := @OtherStep.mono
+
 end LeanObjectModel

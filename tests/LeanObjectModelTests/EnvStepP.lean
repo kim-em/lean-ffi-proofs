@@ -17,9 +17,11 @@ definitions as they were before `P` (`EnvStepOld`, `DisciplineOld`,
 `OtherStepOld`, copied verbatim but for their names) and shows each the
 same as its instance at `⊥`: each changed premise is the old one by
 definition (`Q x → (fun _ => False) x` is `¬ Q x`), and each relation is
-equivalent to the old one (`envStep_iff`, `discipline_iff`,
-`otherStep_iff`), so no statement over `EnvStep`, `OtherStep` or
-`Discipline` changes meaning.
+equivalent to the old one (`envStep_iff`, `otherStep_iff`), so no
+statement over `EnvStep` or `OtherStep` changes meaning. `Discipline`
+is weakened by SC-2 (3) (`discipline_of_old`: its `reserved` and
+`markedHidden` ask `¬ Q` only of what is not the call's), so a statement
+assuming it is stronger and one concluding it weaker.
 -/
 
 namespace LeanObjectModelTests.EnvStepP
@@ -367,11 +369,20 @@ theorem envStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {
     | cleanup => apply EnvStepOld.cleanup <;> assumption
     | pending h hq => exact .pending h hq
 
-theorem discipline_iff {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} :
-    DisciplineOld Q hf s ↔ Discipline Q hf s := by
-  constructor
-  · intro h; cases h; constructor <;> assumption
-  · intro h; cases h; constructor <;> assumption
+/-- The discipline before SC-2 (3) is the discipline now, which asks `¬ Q`
+only of the reservations and marks that are not the call's (`reserved`,
+`markedHidden`; the call's own marking may reserve an object of `Q`
+outside its own steps' `Q₀`, `LentMark`). The converse fails at a state
+where the call's own walk reserves an object of `Q`. -/
+theorem discipline_of_old {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (h : DisciplineOld Q hf s) : Discipline Q hf s := by
+  have hr := h.reserved
+  have hm := h.markedHidden
+  cases h
+  constructor <;> first
+    | assumption
+    | exact fun x hx => ⟨(hr x hx).1, fun _ => (hr x hx).2.1, (hr x hx).2.2⟩
+    | exact fun x hx => ⟨(hm x hx).1, fun _ => (hm x hx).2.1, (hm x hx).2.2⟩
 
 theorem otherStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} :
     OtherStepOld A Ψ Q hf c p s s' ↔ OtherStep A Ψ Q hf c p s s' := by
@@ -430,7 +441,8 @@ example : type_of% @Discipline.step =
     (hsh' : s'.g.DelShape)
     (htok : (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
       ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv)
-    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D)
+    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧
+      (¬ s'.g.CallReserved x → ¬ Q x) ∧ x ∉ s'.g.D)
     (hmkd : ∀ r ∈ s'.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res)
     (hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome)
     (hdisj : (s'.g.marks.flatMap Marking.res).Nodup)
@@ -439,7 +451,8 @@ example : type_of% @Discipline.step =
     (hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false)
     (hpend : PendingEdgesWF hf s')
     (hmhid : ∀ x, s'.g.Marked x →
-      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ (¬ s'.g.CallReserved x → ¬ Q x) ∧
+        x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
     (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q)
     (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
@@ -716,7 +729,7 @@ example : StableReach hf τD.g 0x40 :=
   discDP'.retained 0x40 _ (.inr rfl) rfl (by decide)
 
 /-- At `P = ⊥` no discipline protects `g` with the window open. -/
-example : ¬ Discipline Q₂ hf τD := fun hd =>
+theorem not_disc : ¬ Discipline Q₂ hf τD := fun hd =>
   hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
 
 end NonVacuousWindow

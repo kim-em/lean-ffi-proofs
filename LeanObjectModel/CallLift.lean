@@ -590,7 +590,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFligh
 
 /-- **A drop as `Prim.decRef`** (`OwnStep.decRefRun_skips`), its skips
 `DropSkips`'. -/
-theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+theorem CallStep.liftDropOpIdle {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
     (hh : 0 < s.held a)
     (hT : TaskFree s.view.heap a) (hdec : DecRef a s.view s.bytes (.ok (V', rd')))
     (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
@@ -598,10 +598,11 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle
       AllocBacked s.view c o ∧ (c ≠ a → Packable c))
     (hQd : ∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → ¬ DropTouches s.view.heap a x) :
     ∃ L₂, DropSkips s.view.heap V'.heap a L₂ ∧ ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-      GRun (OwnStepM A Ψ Q Qm hf) env (single a) (fun _ => 0) (κ.liftIn K s R Rv)
+      GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env
+        (single a) (fun _ => 0) (κ.liftIn K s R Rv)
         (κ.liftIn (K ++ L₂) ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩ R Rv) := by
   have ha : 1 ≤ (κ.liftIn K s R Rv).mine a := hh
-  obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf)
+  obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skipsIdle (Q := Q) (hf := hf)
     (κ.liftIn K s R Rv) (hd.dropPreGlobal hl ha fun c hc o ho =>
       ⟨(hfr c hc o ho).1, (hfr c hc o ho).2, hT c hc.reachable o ho (hc.tracked ho)⟩) hdec ha
     (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hQd x ox hq hx hpos)) hidle
@@ -612,6 +613,20 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle
     · rw [e]; simp only [ite_true]; omega
     · simp only [e, ite_false]; omega
   · simp only [RunState.liftIn, single]
+
+/-- `CallStep.liftDropOpIdle` without the idle states. -/
+theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hh : 0 < s.held a)
+    (hT : TaskFree s.view.heap a) (hdec : DecRef a s.view s.bytes (.ok (V', rd')))
+    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (hfr : ∀ c, DropExhausts s.view.heap a c → ∀ o, s.view.heap c = some o →
+      AllocBacked s.view c o ∧ (c ≠ a → Packable c))
+    (hQd : ∀ x o, Q x → s.view.heap x = some o → 0 < o.1.rc → ¬ DropTouches s.view.heap a x) :
+    ∃ L₂, DropSkips s.view.heap V'.heap a L₂ ∧ ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Ψ Q Qm hf) env (single a) (fun _ => 0) (κ.liftIn K s R Rv)
+        (κ.liftIn (K ++ L₂) ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩ R Rv) :=
+  let ⟨L₂, hS, h⟩ := CallStep.liftDropOpIdle (Ψ := Ψ) hidle hh hT hdec hd hl hfr hQd
+  ⟨L₂, hS, fun {Qm env} => (h (Qm := Qm) (env := env)).ofIdle⟩
 
 /-- **A free as `Prim.freeObject`**: no ledger entry is from the object
 (`Discipline.noSrc_of_mine`), so its references come out whole and the
@@ -713,13 +728,14 @@ operation leaves them (`tokNext`), in a laid-out state of the discipline
 with well-formed tokens, `κ`'s own marking idle (so every lifted
 state's), under its domain (`LiftStepOK`), the ledger gaining the skips
 the operation records (`CallStepSkips`). -/
-theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+theorem CallStep.liftOwnInIdle {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
     (hidle : κ.g.CallIdle) (hR : ∀ b ∈ s.raw, b ∈ R) (hRv : ∀ b ∈ s.resv, b ∈ Rv)
     (hrv : (s.raw ++ s.resv).Nodup) (h : CallStep E G s t)
     (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
     (ht : (κ.liftIn K s R Rv).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.liftIn K s R Rv) s t) :
     ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
-      GRun (OwnStepM A Ψ Q Qm hf) env c p (κ.liftIn K s R Rv)
+      GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env c p
+        (κ.liftIn K s R Rv)
         (κ.liftIn (K ++ K₂) t (tokNext s.raw t.raw R) (tokNext s.resv t.resv Rv)) := by
   obtain ⟨hdR, hdD, hdW, hdF⟩ := hdom
   have hnd : (R ++ Rv).Nodup := ht.1
@@ -732,10 +748,10 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     obtain ⟨hroots, hQ⟩ := hdR _ _ hr hi rfl
     obtain ⟨o, ho, hst⟩ := CallStep.liftRetainOp hidle hr hn hi hd hl hroots hQ
     dsimp only; rw [tokNext_same, tokNext_same]
-    exact ⟨_, .inl ⟨_, _, o, ho, hi, fun _ => rfl, rfl⟩, _, _, GRun.one hst⟩
+    exact ⟨_, .inl ⟨_, _, o, ho, hi, fun _ => rfl, rfl⟩, _, _, GRun.oneIdle hst hidle hidle⟩
   | drop hh hT hdec =>
     obtain ⟨hfr, hQd⟩ := hdD _ hh hdec rfl
-    obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOp hidle hh hT hdec hd hl hfr hQd
+    obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOpIdle hidle hh hT hdec hd hl hfr hQd
     dsimp only; rw [tokNext_same, tokNext_same]
     exact ⟨L₂, .inr (.inl ⟨_, hh, hdec, fun _ => rfl, hS⟩), _, _, hrun⟩
   | alloc hp _ hmx hA =>
@@ -743,23 +759,23 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     have hx : (_, _) ∉ s.raw := fun hm => hfr (List.mem_append_left _ (hR _ hm))
     refine ⟨[], .inr (.inr (.inl ⟨rfl, by rw [hA.2.2.2.2.1], rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
     dsimp only; rw [List.append_nil, tokNext_cons hx, tokNext_same]
-    exact GRun.one (CallStep.liftAllocOp hidle hR hRv hp hmx hA ht)
+    exact GRun.oneIdle (CallStep.liftAllocOp hidle hR hRv hp hmx hA ht) hidle hidle
   | init hb h1 h2 hw =>
     refine ⟨[], .inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
     dsimp only; rw [List.append_nil, tokNext_same, tokNext_same]
-    exact GRun.one (CallStep.liftInitOp hidle hR hRv hb h1 h2 hw hl ht)
+    exact GRun.oneIdle (CallStep.liftInitOp hidle hR hRv hb h1 h2 hw hl ht) hidle hidle
   | @publish p o hr ho h1 hah hz _ hle =>
     obtain ⟨hr0, hst⟩ := CallStep.liftPublishOp hidle hR hRv hrv hr ho h1 hah hz hle hl ht
     refine ⟨[], .inr (.inr (.inr (.inl ⟨rfl, p, o, hr0, rfl, fun _ => rfl⟩))),
       fun q => o.2.refs.count q, single p, ?_⟩
-    dsimp only; rw [List.append_nil, tokNext_erase hrn hRn hr, tokNext_same]; exact GRun.one hst
+    dsimp only; rw [List.append_nil, tokNext_erase hrn hRn hr, tokNext_same]; exact GRun.oneIdle hst hidle hidle
   | @write a o o' rd' hh ho h1 h1' he hip _ _ hna hle hw hobj hz hutf =>
     by_cases hc : o' ≠ o ∨ rd' ≠ s.bytes
     · obtain ⟨hQa, hso, hkeep⟩ := hdW a o o' hh ho h1 rfl rfl hc
       refine ⟨[], .inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun _ => rfl⟩)))),
         fun q => o'.2.refs.count q - o.2.refs.count q, fun q => o.2.refs.count q - o'.2.refs.count q, ?_⟩
       dsimp only; rw [List.append_nil, tokNext_same, tokNext_same]
-      exact GRun.one (CallStep.liftWriteOp hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hkeep hutf)
+      exact GRun.oneIdle (CallStep.liftWriteOp hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hkeep hutf) hidle hidle
     · simp only [ne_eq, not_or, Classical.not_not] at hc
       obtain ⟨rfl, rfl⟩ := hc
       have hset : s.view.heap.set a o' = s.view.heap := funext fun c => by
@@ -778,7 +794,7 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     refine ⟨[], .inr (.inr (.inr (.inr (.inr ⟨rfl, a, o, ho, h1, by rw [hV']; rfl,
       fun _ => rfl⟩)))), single a, fun q => o.2.refs.count q, ?_⟩
     dsimp only; rw [List.append_nil, tokNext_same, tokNext_same]
-    exact GRun.one (CallStep.liftFreeOp hidle hh ho h1 hk hfo hd hl hQa hso hab)
+    exact GRun.oneIdle (CallStep.liftFreeOp hidle hh ho h1 hk hfo hd hl hQa hso hab) hidle hidle
   | @freeRaw p n _ hb hw =>
     have hnv : (p, n) ∉ Rv := fun hm =>
       (List.nodup_append.mp hnd).2.2 _ (hR _ hb) _ hm rfl
@@ -787,7 +803,7 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     intro Qm _
     have hst := CallStep.liftFreeRawOp (Ψ := Ψ) (Q := Q) (Qm := Qm) hidle hR hRv hrv hb hw hl ht
     rw [List.erase_of_not_mem hnv] at hst
-    exact GRun.one hst
+    exact GRun.oneIdle hst hidle hidle
   | @freeReserved p n _ hb hw =>
     have hnr : (p, n) ∉ R := fun hm =>
       (List.nodup_append.mp hnd).2.2 _ hm _ (hRv _ hb) rfl
@@ -796,13 +812,25 @@ theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (N
     intro Qm _
     have hst := CallStep.liftFreeReservedOp (Ψ := Ψ) (Q := Q) (Qm := Qm) hidle hR hRv hrv hb hw hl ht
     rw [List.erase_of_not_mem hnr] at hst
-    exact GRun.one hst
+    exact GRun.oneIdle hst hidle hidle
   | reserve hRes =>
     have hfr := lift_fresh ht hRes.1 hRes.2.2.2.1
     have hx : (_, _) ∉ s.resv := fun hm => hfr (List.mem_append_right _ (hRv _ hm))
     refine ⟨[], .inr (.inr (.inl ⟨rfl, by rw [hRes.2.2.2.2.1], rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
     dsimp only; rw [List.append_nil, tokNext_same, tokNext_cons hx]
-    exact GRun.one (CallStep.liftReserveOp hidle hR hRv hRes ht)
+    exact GRun.oneIdle (CallStep.liftReserveOp hidle hR hRv hRes ht) hidle hidle
+
+/-- `CallStep.liftOwnInIdle` without the idle states. -/
+theorem CallStep.liftOwnIn {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+    (hidle : κ.g.CallIdle) (hR : ∀ b ∈ s.raw, b ∈ R) (hRv : ∀ b ∈ s.resv, b ∈ Rv)
+    (hrv : (s.raw ++ s.resv).Nodup) (h : CallStep E G s t)
+    (hd : Discipline Q hf (κ.liftIn K s R Rv)) (hl : (κ.liftIn K s R Rv).Laid A hf)
+    (ht : (κ.liftIn K s R Rv).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.liftIn K s R Rv) s t) :
+    ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Ψ Q Qm hf) env c p (κ.liftIn K s R Rv)
+        (κ.liftIn (K ++ K₂) t (tokNext s.raw t.raw R) (tokNext s.resv t.resv Rv)) :=
+  let ⟨K₂, hS, c, p, h⟩ := CallStep.liftOwnInIdle (Ψ := Ψ) hidle hR hRv hrv h hd hl ht hdom
+  ⟨K₂, hS, c, p, fun {Qm env} => (h (Qm := Qm) (env := env)).ofIdle⟩
 
 /-- The global token lists after an operation of a call whose tokens are
 in front of the others' (`X` and `Y`): the call's new ones in front of
@@ -1501,5 +1529,42 @@ theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallSt
 
 end Entry
 
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `Discipline.callReads` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads : type_of% @Discipline.callReads := @Discipline.callReads
+
+/-- `Discipline.callReads_at` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads_at : type_of% @Discipline.callReads_at := @Discipline.callReads_at
+
+/-- `Discipline.callReads_lift` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.callReads_lift : type_of% @Discipline.callReads_lift := @Discipline.callReads_lift
+
+/-- `Discipline.hedge_kept` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.hedge_kept : type_of% @Discipline.hedge_kept := @Discipline.hedge_kept
+
+/-- `Discipline.hedge_of_writers` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.hedge_of_writers : type_of% @Discipline.hedge_of_writers := @Discipline.hedge_of_writers
+
+/-- `Discipline.hedge_of_writers_held` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.hedge_of_writers_held : type_of% @Discipline.hedge_of_writers_held := @Discipline.hedge_of_writers_held
+
+/-- `Discipline.keptBalance_le` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.keptBalance_le : type_of% @Discipline.keptBalance_le := @Discipline.keptBalance_le
+
+/-- `Discipline.kept_edge` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.kept_edge : type_of% @Discipline.kept_edge := @Discipline.kept_edge
+
+/-- `Discipline.noUndercount_of_tracked` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.noUndercount_of_tracked : type_of% @Discipline.noUndercount_of_tracked := @Discipline.noUndercount_of_tracked
+
+/-- `Discipline.no_zero_reset` under the dot name of `DisciplineP`, at `P = ⊥`. -/
+theorem DisciplineP.no_zero_reset : type_of% @Discipline.no_zero_reset := @Discipline.no_zero_reset
 
 end LeanObjectModel

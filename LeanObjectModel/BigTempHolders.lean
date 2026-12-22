@@ -433,7 +433,7 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
       consumed, consumedHeld, mine, held, ledger, D, dels, raw, resv, marks, writes, objAt, stutter,
       mineTok, hfTok, idle, pend, nonnull, noWin⟩
   | walk step others calls one mine mineTok hfTok c0 p0 =>
-    exact .walk step others calls one mine mineTok hfTok c0 p0
+    exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0
 
 /-- **The call's own step that consumes no reference keeps every
 allocated object of `Q` it produces no reference to**: a primitive's
@@ -499,5 +499,16 @@ theorem OwnStep.newHolder {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A �
     fun y => ?_⟩
   rw [(hF.ledger fun _ => False).stale (by rw [hq1]; rfl) y]
   exact hd.inv.1.stale_none hq0 y
+
+/-! ### Dot names at `P = ⊥` (SC-2)
+
+This file's lemmas used with dot notation on a merged name that is an
+`abbrev` of a `P`-indexed definition at `P = ⊥`, restated in the `P`
+namespace at their merged types, so the dot name resolves on a
+hypothesis of the unfolded type too. A later theorem at a general `P`
+(SC-2P) takes the name in place of its entry here. -/
+
+/-- `OtherStep.keepHolder` under the dot name of `OtherStepP`, at `P = ⊥`. -/
+theorem OtherStepP.keepHolder : type_of% @OtherStep.keepHolder := @OtherStep.keepHolder
 
 end LeanObjectModel

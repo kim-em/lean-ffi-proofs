@@ -1,0 +1,560 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanObjectModel
+import LeanObjectModelTests.OwnApply
+
+/-!
+# The call's own marking of a lent object (SC-2)
+
+Non-vacuity of `LentMark` and `LentRun`, and of what the walk's check at
+the own steps' `Q₀` admits. On `OwnApply.lean`'s `xs`, the call holding
+one of `xX`'s two references and its caller's frame the other (`xhf`), `xX`
+lent for in-place updates (`xQ = {0x40}`, `xQ₀ = ∅`):
+- the call's own `lean_mark_mt` of `xX`, run alone, is a mark segment
+  (`MarkSegment.solo`), whose end has `xX` at `markMtRc 2 = -2`;
+- across it the caller sees a `LentRun` (`GRun.callMut`) and no
+  `InPlaceRun` (`InPlaceRun.unshared`): `GRun.callMut`'s pre-SC-2
+  `InPlaceRun` fails for this run (`GRun.callMutIdle` keeps it for an
+  idle call's run, the witness `ApplyAux.nestRunMut` states);
+- with `xX` in the own steps' set (`Q₀ = xQ`), the walk has no segment
+  (`MarkSplit.start`'s `¬ Q₀`);
+- the state after the start, `xX` reserved by the call's record, is a
+  state of the discipline at `xQ` (`Discipline.reserved` asks `¬ Q` only
+  of the reservations that are not the call's), while no other thread's
+  step from `xs` reserves `xX` (its `EnvStep.walk` checks `xQ`);
+- the lift of `[mark xX]` at `Q₀ ≠ Q` (`IRun.iLifts`);
+- nesting: a callee passed the call's reference marks `xX`, and the
+  resumed run gives the caller its `LentRun` (`GRun.nestInPlace`);
+- `zX`, `xX` at `LEAN_RC_STUCK_ST`: its mark writes `LEAN_RC_STICKY`, a
+  `LentRun` whose count change is no `CountMove` and no `RelyCount`;
+- `rX`, a single-threaded ref lent as `xX` is: marked, then exchanged by
+  the call's own `refx`, a `LentRun` across both; no `UpdateStep` of the
+  marked ref.
+-/
+
+namespace LeanObjectModelTests.LentMark
+
+open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv LeanObjectModelTests.OwnApply
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+theorem xidle : xs.g.CallIdle := GState.callIdle_nil rfl
+
+theorem xu : isUnshared xX.1.rc = true := by decide
+
+theorem xhm : 0 < xs.mine 0x40 + xhf 0x40 := by decide
+
+theorem xM : ∀ a, xQ a → ¬ xQ₀ a → 0 < xhf a := fun x hx _ => by subst hx; decide
+
+/-- `xX`'s `MarkSet` is `xX` alone: it has no field. -/
+theorem markSetX : MarkSet isUnshared xs.g.V.heap 0x40 [0x40] := by
+  have h := markSet_of_check (P := isUnshared) (H := xs.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
+  have e : markClosure isUnshared xs.g.V.heap 1 (markStart isUnshared xs.g.V.heap 0x40) = [0x40] := by
+    decide
+  rw [e] at h; exact h
+
+theorem preX : MarkMtPre 0x40 xs.g.V := by
+  refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := xl) ho
+  simp only [xl, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1; simp [xX]
+
+/-- `xX` is private at `xs`: the frame's and the call's references are
+its only ones (`Discipline.owned`). -/
+theorem xowned : ¬ Accessible xhf xs 0x40 ∧ ¬ DelAccess xs 0x40 :=
+  xdisc.owned 0x40 xX rfl xs_at xu
+
+/-- The sequential walk of `xX` finishes. -/
+theorem xrun : ∃ t, MarkRun isUnshared markMtRc (.start xs.g.V.heap 0x40) t ∧ t.todo = [] := by
+  obtain ⟨S, hS, -⟩ := xdisc.inv.1
+  exact markRun_terminates_of (P := isUnshared) (f := markMtRc) (fun _ h => isUnshared_markMtRc h) hS
+    (.inr rfl) (fun h => absurd h (by decide))
+    fun c hc o' ho' b hb => (((MarkReach.callAccessible xdisc xhm hc).child xdisc ho' hb).live_of xdisc).1
+
+/-- **The call's own marking of the lent `xX` is a mark segment**
+(`MarkSegment.solo`, its own steps protecting `xQ₀ = ∅`), its end `xs`
+with `xX`'s count written to `markMtRc 2 = -2`. -/
+theorem segment : ∃ reqs τ, MarkSegment A [] xQ₀ xQ xhf 0x40 reqs xs τ ∧
+    τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) := by
+  obtain ⟨t, ht, hte⟩ := xrun
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, hW, -⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) xdisc xlaid xidle
+    xs_at xu xhm preX markSetX (fun _ _ h => h) (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact xowned.1 h.accessible)
+    (fun x hx h => by rw [hp x hx] at h; exact xowned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  refine ⟨_, _, hS, ?_⟩
+  show V.heap 0x40 = _
+  rw [hW.1]; decide
+
+/-- **Across the mark, the caller sees a `LentRun`, and no `InPlaceRun`**
+(`GRun.callMut` on the segment's run, `MarkSegment.grun`): `xX` ends at a
+shared count, which no in-place run from its unshared one reaches
+(`InPlaceRun.unshared`). -/
+example : ∃ τ o', (∃ c p, GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p xs τ) ∧
+    τ.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) xX o' ∧ ¬ InPlaceRun (xhf 0x40) xX o' := by
+  obtain ⟨reqs, τ, hS, hτ⟩ := segment
+  obtain ⟨c, p, hrun⟩ := hS.grun
+  obtain ⟨o, o', ho, ho', hlr⟩ :=
+    (hrun.callMut xdisc (fun _ h => h.elim) xM).2.2.2.2.2 0x40 rfl fun h => h
+  rw [xs_at] at ho; cases ho
+  rw [hτ] at ho'; cases ho'
+  exact ⟨τ, _, ⟨c, p, hrun⟩, hτ, hlr, fun h => absurd (InPlaceRun.unshared h xu) (by decide)⟩
+
+/-- **With `xX` among the own steps' objects, its marking has no
+segment**: the start reserves the root's `MarkSet`, `xX` in it, which
+the own walk's check at `Q₀ = xQ` refuses (`MarkSplit.start`). -/
+example {reqs : List Nat} {τ : RunState} : ¬ MarkSegment A [] xQ xQ xhf 0x40 reqs xs τ := by
+  rintro ⟨-, -, ⟨hf, -⟩ | ⟨_, _, _, _, _, _, s₀, _, hst, hb₀, ⟨r, hr, hbc, hw⟩, -⟩⟩
+  · rcases hf with h | ⟨o, ho, hu⟩
+    · exact absurd h (by decide)
+    · rw [xs_at] at ho; cases ho; exact absurd hu (by decide)
+  · obtain ⟨-, -, step⟩ := hst.busy (.inr hb₀)
+    cases step with
+    | start hw0 hu0 _ hMS _ hall _ _ _ _ _ _ _ _ hmk _ _ =>
+      rw [hmk] at hr
+      simp only [xs, List.nil_append, List.mem_singleton] at hr
+      subst hr
+      subst hw
+      exact (hall _ (hMS.root _ hw0 hu0)).1 rfl
+    | step hi => simp [xs] at hi
+    | fail hi => simp [xs] at hi
+    | finish hi => simp [xs] at hi
+
+/-- **Mid-walk, a call-reserved lent object**: after the call's own start
+of `xX`'s marking (`OwnStepM.markStart_of_private` at `xQ₀`), `xX` of `xQ`
+is reserved by the call's record, and the state is one of the discipline
+at `xQ` (`OwnStepM.discipline_mut`): `Discipline.reserved` asks `¬ Q`
+only of what the call does not reserve. -/
+example : Discipline xQ xhf (xs.markStart xhf 0x40 [0x40]) ∧
+    (xs.markStart xhf 0x40 [0x40]).g.CallReserved 0x40 ∧ xQ 0x40 := by
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  have hst := OwnStepM.markStart_of_private (A := A) (Ψ := []) (Q₀ := xQ₀) xdisc xlaid xidle xs_at xu
+    xhm markSetX preX fun x hx => by
+      rw [hp x hx]
+      exact ⟨fun h => h, fun h => xowned.1 h.accessible, xowned.2,
+        GState.not_reserved_nil rfl _, GState.not_pendReach_nil rfl _⟩
+  refine ⟨(hst.discipline_mut (fun _ h => h.elim) xM xdisc).2.1, ⟨xs.markRecord xhf 0x40 [0x40],
+    by simp [RunState.markStart], rfl, by simp [RunState.markRecord]⟩, rfl⟩
+
+/-- **No other thread's step from `xs` reserves `xX`**: a reservation
+that is not the call's is outside `xQ` at the step's end (its
+`Discipline.reserved`, `OtherStep.discipline`), and the step keeps the
+call's records, none at `xs` (`OtherStep.callMarks`). -/
+example {c p : Nat → Nat} {s' : RunState} (h : OtherStep A [] xQ xhf c p xs s') :
+    ¬ s'.g.Reserved 0x40 := fun hr => by
+  have hd' := (h.discipline xdisc).2.1
+  refine (hd'.reserved 0x40 hr).2.1 (fun hc => ?_) rfl
+  obtain ⟨r, hr', -, -⟩ := (GState.callReserved_congr h.callMarks 0x40).mp hc
+  simp [xs] at hr'
+
+/-- The call state at `xs`: the call's one reference to `xX`, no token. -/
+def xcs : CallState := ⟨xV, xrd, xmine, [], []⟩
+
+theorem xs_at_cs : xs.At xcs :=
+  ⟨rfl, rfl, rfl, fun _ => by simp [xs, xcs], fun _ h => absurd h List.not_mem_nil,
+    fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
+
+/-- **The lift of `[mark xX]` at `Q₀ ≠ Q`** (`IRun.iLifts`, `ILifts.run`):
+the contract's mark event, as the segment leaves it (`MarkSegment.iRun`),
+and `IRestarts`' mark case give what the lift asks, at the own steps'
+`xQ₀ = ∅` and the discipline's `xQ`, `Fin` at every segment's end leaving
+the mark's view (`xX` at `-2`). The segment itself, which exists only at
+`xQ₀` (no segment at `xQ xQ`, above), is the observation's other-threads
+side (`IEnvSteps`' mark case); `ILifts.run` runs the lift through it, to
+a run of the call's own steps and the other threads' from `xs` to a state
+at the event's end, `xX` at `-2`. -/
+example {E : RuntimeEnv A} : ∃ reqs V rd, ∃ c p τ,
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p xs τ ∧
+      τ.At (xcs.withView V rd) ∧ τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) ∧
+      ILifts A [] xQ₀ xQ xhf (fun _ => False)
+        (fun τ _ => τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) xs xcs [.mark 0x40 reqs V rd] := by
+  obtain ⟨reqs, τ, hS, hτ⟩ := segment
+  have hI : IRun E (fun _ => False) xcs [.mark 0x40 reqs τ.g.V τ.g.rd] (xcs.withView τ.g.V τ.g.rd) :=
+    hS.iRun (fun _ h => h.elim) xM xdisc xlaid (fun _ h => xwf.1.scalar_none h) xs_at_cs
+      (.inr (show 0 < xmine 0x40 by decide)) preX (.nil _)
+  have hno : ¬ ∃ t, CallEvent.own t ∈ [CallEvent.mark 0x40 reqs τ.g.V τ.g.rd] := fun ⟨t, ht⟩ => by
+    simp at ht
+  have hL : ILifts A [] xQ₀ xQ xhf (fun _ => False)
+      (fun τ _ => τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) xs xcs
+      [.mark 0x40 reqs τ.g.V τ.g.rd] :=
+    hI.iLifts (fun _ h => h.elim) xs_at_cs xdisc xlaid xtoks (fun _ => xidle)
+      (fun _ _ h => nomatch h) (fun h => absurd h hno)
+      fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
+        show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩
+  have hE : IEnvSteps A [] xQ₀ xQ xhf xs xcs [.mark 0x40 reqs τ.g.V τ.g.rd] :=
+    ⟨τ, hS, rfl, rfl, fun _ _ _ => trivial⟩
+  obtain ⟨c, p, τ', hrun, hA, hfin⟩ :=
+    hL.run (fun _ h => h.elim) xM hI hE xs_at_cs xdisc xlaid xtoks
+  exact ⟨reqs, τ.g.V, τ.g.rd, c, p, τ', hrun, hA, hfin, hL⟩
+
+/-! ### Nesting: a callee's own marking of what its caller lent -/
+
+/-- The callee of `xs` passed its reference to `xX` (`a = xmine`). -/
+abbrev ys : RunState := xs.callee xmine
+
+abbrev yhf : Nat → Nat := xs.calleeHf xhf xmine
+
+theorem yacc : Accessible yhf ys = Accessible xhf xs := by
+  rw [← Accessible.resume, RunState.resume_callee (a := xmine) (σ := xs) (fun _ => Nat.le_refl _)]
+
+/-- **A callee's own marking of the object its caller lent, seen from the
+caller** (`GRun.nestInPlace`): the callee, passed the caller's reference
+to `xX` (`Discipline.callee`), marks it alone (`MarkSegment.solo`, at the
+policy `(xQ, xhf) :: []` and the own set `xQ₀ = ∅`); resumed, the
+caller's run relates `xX` at entry and end by a `LentRun` at its frame's
+reference, `xX` at the shared `-2`, which no `InPlaceRun` reaches. -/
+example : ∃ t o', (∃ c p, GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p xs (xs.resume xmine t)) ∧
+    t.g.V.heap 0x40 = some o' ∧ o'.1.rc = -2 ∧ LentRun (xhf 0x40) xX o' ∧
+    ¬ InPlaceRun (xhf 0x40) xX o' := by
+  have ha : ∀ q, xmine q ≤ xs.mine q := fun _ => Nat.le_refl _
+  have hd : Discipline xQ yhf ys := xdisc.callee ha xidle
+  obtain ⟨t, ht, hte⟩ := xrun
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, hW, -⟩ := MarkSegment.solo (A := A) (Ψ := [(xQ, xhf)]) (Q₀ := xQ₀) hd
+    xwf.laid.laidOff xidle xs_at xu (by decide) preX markSetX (fun _ _ h => h)
+    (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact xowned.1 (yacc ▸ h.accessible))
+    (fun x hx h => by rw [hp x hx] at h; exact xowned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  obtain ⟨c, p, hrun⟩ := hS.grun
+  obtain ⟨hcall, -, hlent⟩ := GRun.nestInPlace (Ψ := []) xdisc ha xidle (fun _ h => h.elim) xM hrun
+  obtain ⟨o, o', ho, ho', hlr⟩ := hlent 0x40 rfl fun h => h
+  rw [xs_at] at ho; cases ho
+  have hV : V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) := by rw [hW.1]; decide
+  change V.heap 0x40 = _ at ho'
+  rw [hV] at ho'; cases ho'
+  exact ⟨_, _, ⟨c, p, hcall⟩, hV, rfl, hlr, fun h => absurd (InPlaceRun.unshared h xu) (by decide)⟩
+
+/-! ### A stuck count marked sticky
+
+`zX`, `xX` at `LEAN_RC_STUCK_ST`: a single-threaded count stuck by
+overflow, held as `xX` is (the call one reference, the caller's frame the
+other). `lean_mark_mt` writes it `LEAN_RC_STICKY` (`markMtRc`), a
+multi-threaded count no other thread's count move reaches from the stuck
+one (`¬ CountMove`: at or below `LEAN_RC_STICKY_DROP` a move never raises
+it), nor a `RelyCount`: the third disjunct of `OwnStepM.discipline_mut`'s
+count conclusion, `¬ Q₀ ∧ LentMark ∧ ¬ CountMove`, is the one this mark
+takes. -/
+def zX : Obj := (⟨Layout.rcStuckSt, 8, 0, 0⟩, .ctor [] [])
+
+def zl : List (Nat × Obj) := [(0x40, zX)]
+
+def zV : AllocView := ⟨.ofList zl, [], [(0x40, 8)]⟩
+
+def zrd : ByteReader := readerOf zl
+
+def zs : RunState := ⟨⟨zV, zrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False⟩
+
+theorem zwf : zV.WF A zrd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ zV.blocks, ((LeanHeap.ofList zl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ zl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList zl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [zV] at hq
+
+theorem not_reach_zX {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach zV.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ zl, p.2.2.refs.count 0x40 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+theorem zs_at : zs.g.V.heap 0x40 = some zX := rfl
+
+theorem zdisc : Discipline xQ xhf zs where
+  inv := show GlobalInv zV xheld [] [] from
+    ⟨globalCount_of_check (l := zl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
+  committed := RunState.committed_of_nil rfl fun q => xsum q
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList zl
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha hx hrc := by
+    subst ha; exact .root (by decide)
+  owned a o ha ho h := by
+    subst ha
+    refine ⟨not_reach_zX ?_, not_reach_zX ?_⟩
+    · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+      · exact absurd h (by decide)
+      · rw [zs_at] at ho'; cases ho'; exact absurd h0 (by decide)
+    · intro h; cases h
+  staleSource _ _ h := absurd h (by simp [zs])
+  pendingEdge := .of_nil (by simp [zs]) fun _ _ => by simp [zs]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem zu : isUnshared zX.1.rc = true := by decide
+
+theorem zMarkSet : MarkSet isUnshared zs.g.V.heap 0x40 [0x40] := by
+  have h := markSet_of_check (P := isUnshared) (H := zs.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
+  have e : markClosure isUnshared zs.g.V.heap 1 (markStart isUnshared zs.g.V.heap 0x40) = [0x40] := by
+    decide
+  rw [e] at h; exact h
+
+theorem zpre : MarkMtPre 0x40 zs.g.V := by
+  refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := zl) ho
+  simp only [zl, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1; simp [zX]
+
+theorem zowned : ¬ Accessible xhf zs 0x40 ∧ ¬ DelAccess zs 0x40 :=
+  zdisc.owned 0x40 zX rfl zs_at zu
+
+theorem zrun : ∃ t, MarkRun isUnshared markMtRc (.start zs.g.V.heap 0x40) t ∧ t.todo = [] := by
+  obtain ⟨S, hS, -⟩ := zdisc.inv.1
+  exact markRun_terminates_of (P := isUnshared) (f := markMtRc) (fun _ h => isUnshared_markMtRc h) hS
+    (.inr rfl) (fun h => absurd h (by decide))
+    fun c hc o' ho' b hb =>
+      (((MarkReach.callAccessible zdisc (by decide) hc).child zdisc ho' hb).live_of zdisc).1
+
+/-- The stuck count marked: `LEAN_RC_STICKY`, which no count move, and no
+`RelyCount` at the frame's one reference, reaches from `LEAN_RC_STUCK_ST`. -/
+theorem stuck_sticky : markMtRc Layout.rcStuckSt = Layout.rcSticky ∧
+    ¬ CountMove Layout.rcStuckSt Layout.rcSticky ∧ ¬ RelyCount (xhf 0x40) Layout.rcStuckSt Layout.rcSticky := by
+  refine ⟨by decide, ?_, ?_⟩
+  · rintro (h | ⟨h, -⟩)
+    · have := (h (by decide)).2.2 (by decide); exact absurd this (by decide)
+    · exact absurd h (by decide)
+  · intro h; unfold RelyCount at h; rw [ite_eq_right_iff.mpr (by decide)] at h; exact absurd h (by decide)
+
+/-- **The call's own marking of the stuck lent `zX`** (`MarkSegment.solo`):
+a mark segment ending at `LEAN_RC_STICKY`; across it the caller sees a
+`LentRun` at its frame's reference (`GRun.callMut`), which is no
+`InPlaceRun` and whose count change is no `CountMove`, and the end is a
+state of the discipline at `xQ`. -/
+example : ∃ reqs τ o', MarkSegment A [] xQ₀ xQ xhf 0x40 reqs zs τ ∧ Discipline xQ xhf τ ∧
+    τ.g.V.heap 0x40 = some o' ∧ o'.1.rc = Layout.rcSticky ∧ LentRun (xhf 0x40) zX o' ∧
+    ¬ InPlaceRun (xhf 0x40) zX o' ∧ ¬ CountMove zX.1.rc o'.1.rc := by
+  obtain ⟨t, ht, hte⟩ := zrun
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, hW, -⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) zdisc zwf.laid.laidOff
+    (GState.callIdle_nil rfl) zs_at zu (by decide) zpre zMarkSet (fun _ _ h => h)
+    (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact zowned.1 h.accessible)
+    (fun x hx h => by rw [hp x hx] at h; exact zowned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  have hV : V.heap 0x40 = some ({ zX.1 with rc := Layout.rcSticky }, zX.2) := by rw [hW.1]; decide
+  obtain ⟨c, p, hrun⟩ := hS.grun
+  obtain ⟨hd', -, -, -, -, hlent⟩ := hrun.callMut zdisc (fun _ h => h.elim) xM
+  obtain ⟨o, o', ho, ho', hlr⟩ := hlent 0x40 rfl fun h => h
+  rw [zs_at] at ho; cases ho
+  change V.heap 0x40 = _ at ho'
+  rw [hV] at ho'; cases ho'
+  exact ⟨_, _, _, hS, hd', hV, rfl, hlr, fun h => absurd (InPlaceRun.unshared h zu) (by decide),
+    stuck_sticky.2.1⟩
+
+/-! ### A lent ref, marked, then exchanged
+
+`rX`, a single-threaded ref at count 2 holding the scalar `box 0`, held
+as `xX` is and lent as it is (`xQ`, `xQ₀ = ∅`). The call's own marking
+makes it multi-threaded (`-2`); its exchange of the scalar for `box 1`
+is then the call's own exchange of a shared ref (`OwnStepM.refx`), and
+the run, the mark and the exchange, is one across which the caller sees
+a `LentRun` (`GRun.callMut`; the exchange an `InPlaceStep`'s shared slot
+write). No update of the ref is a step there: `UpdateStep` asks a ref
+at a positive count (`Obj.UpdateGuard`). -/
+def rX : Obj := (⟨2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+def rl : List (Nat × Obj) := [(0x40, rX)]
+
+def rV : AllocView := ⟨.ofList rl, [], [(0x40, 16)]⟩
+
+def rrd : ByteReader := readerOf rl
+
+def rs : RunState := ⟨⟨rV, rrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False⟩
+
+theorem rwf : rV.WF A rrd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ rV.blocks, ((LeanHeap.ofList rl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ rl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList rl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [rV] at hq
+
+theorem not_reach_rX {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach rV.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ rl, p.2.2.refs.count 0x40 = 0 := by decide
+  intro h
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+theorem rs_at : rs.g.V.heap 0x40 = some rX := rfl
+
+theorem rdisc : Discipline xQ xhf rs where
+  inv := show GlobalInv rV xheld [] [] from
+    ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
+  committed := RunState.committed_of_nil rfl fun q => xsum q
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList rl
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha hx hrc := by
+    subst ha; rw [rs_at] at hx; cases hx; exact absurd hrc (by decide)
+  owned a o ha ho h := by
+    subst ha
+    refine ⟨not_reach_rX ?_, not_reach_rX ?_⟩
+    · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+      · exact absurd h (by decide)
+      · rw [rs_at] at ho'; cases ho'; exact absurd h0 (by decide)
+    · intro h; cases h
+  staleSource _ _ h := absurd h (by simp [rs])
+  pendingEdge := .of_nil (by simp [rs]) fun _ _ => by simp [rs]
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem ru : isUnshared rX.1.rc = true := by decide
+
+theorem rMarkSet : MarkSet isUnshared rs.g.V.heap 0x40 [0x40] := by
+  have h := markSet_of_check (P := isUnshared) (H := rs.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
+  have e : markClosure isUnshared rs.g.V.heap 1 (markStart isUnshared rs.g.V.heap 0x40) = [0x40] := by
+    decide
+  rw [e] at h; exact h
+
+theorem rpre : MarkMtPre 0x40 rs.g.V := by
+  refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := rl) ho
+  simp only [rl, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  obtain ⟨-, rfl⟩ := h1; simp [rX]
+
+theorem rowned : ¬ Accessible xhf rs 0x40 ∧ ¬ DelAccess rs 0x40 :=
+  rdisc.owned 0x40 rX rfl rs_at ru
+
+theorem rrun : ∃ t, MarkRun isUnshared markMtRc (.start rs.g.V.heap 0x40) t ∧ t.todo = [] := by
+  obtain ⟨S, hS, -⟩ := rdisc.inv.1
+  exact markRun_terminates_of (P := isUnshared) (f := markMtRc) (fun _ h => isUnshared_markMtRc h) hS
+    (.inr rfl) (fun h => absurd h (by decide))
+    fun c hc o' ho' b hb =>
+      (((MarkReach.callAccessible rdisc (by decide) hc).child rdisc ho' hb).live_of rdisc).1
+
+/-- The ref marked. -/
+def rM : Obj := ({ rX.1 with rc := -2 }, rX.2)
+
+/-- The ref after the exchange: `box 1` for `box 0`. -/
+def rE : Obj := (rM.1, .sealed .ref 16 [3])
+
+/-- The state after the call's exchange at `τ`. -/
+def swapR (τ : RunState) : RunState :=
+  ⟨⟨{ τ.g.V with heap := τ.g.V.heap.set 0x40 rE }, writeBytes τ.g.rd 0x40 rE.encode,
+    τ.g.held, τ.g.L, τ.g.D, τ.g.dels, τ.g.raw,
+    τ.g.resv, τ.g.marks, τ.g.pend⟩,
+    τ.mine, τ.mineTok, τ.hfTok⟩
+
+/-- **The call's own marking of the lent ref, then its exchange**: the
+mark segment ends at `rM` (`MarkSegment.solo`); from there the exchange is
+an own step (`OwnStepM.refx`: the ref shared, the exchange `RefSwapOK`,
+the caller's frame retaining the protected ref itself); across both the
+caller sees a `LentRun` from `rX` to `rE`, which is no `InPlaceRun`; and
+no update of the marked ref is an `UpdateStep`. -/
+example : ∃ reqs τ, MarkSegment A [] xQ₀ xQ xhf 0x40 reqs rs τ ∧ τ.g.V.heap 0x40 = some rM ∧
+    OwnStepM A [] xQ₀ xQ xhf (fun _ => 0) (fun _ => 0) τ (swapR τ) ∧
+    (∃ c p, GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p rs (swapR τ)) ∧
+    (swapR τ).g.V.heap 0x40 = some rE ∧ LentRun (xhf 0x40) rX rE ∧ ¬ InPlaceRun (xhf 0x40) rX rE ∧
+    ∀ c p g' o', ¬ UpdateStep A xQ₀ c p τ.g g' 0x40 rM o' := by
+  obtain ⟨t, ht, hte⟩ := rrun
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, hW, hK⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) rdisc rwf.laid.laidOff
+    (GState.callIdle_nil rfl) rs_at ru (by decide) rpre rMarkSet (fun _ _ h => h)
+    (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact rowned.1 h.accessible)
+    (fun x hx h => by rw [hp x hx] at h; exact rowned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  have hV : V.heap 0x40 = some rM := by rw [hW.1]; decide
+  have hlen : rE.encode.length ≤ rM.extent := by decide
+  have hstep : OwnStepM A [] xQ₀ xQ xhf (fun _ => 0) (fun _ => 0)
+      { rs with g := { rs.g with V := V, rd := rd, L := rs.g.L ++ K } }
+      (swapR { rs with g := { rs.g with V := V, rd := rd, L := rs.g.L ++ K } }) :=
+    .refx (x := 0x40) (o := rM) (b := rE.2) {
+      obj := hV
+      write := .ref
+      ok := ⟨⟨16, [1], rfl⟩, by decide, fun _ _ h => absurd h (Nat.lt_irrefl 0),
+        fun P R hm a oa hP _ _ _ => by
+          simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+          subst hP; exact .root (by decide),
+        fun _ op h => nomatch h⟩
+      notQ := id
+      notD := List.not_mem_nil
+      noStale := fun z => List.count_eq_zero.mpr fun h => by
+        obtain ⟨a, d, he⟩ := hK _ (by simpa [rs] using h)
+        cases he
+      reach := .root (.inl (show 0 < xmine 0x40 + xhf 0x40 by decide))
+      view := rfl
+      consumedEq := fun _ => by rw [show rE.2.refs = [] by decide]; rfl
+      producedEq := fun _ => by rw [show rM.2.refs = [] by decide]; rfl
+      consumed := fun _ => Nat.zero_le _
+      consumedHeld := fun _ => Nat.zero_le _
+      mine := funext fun _ => by simp [swapR]
+      held := funext fun _ => by simp [swapR]
+      ledger := rfl
+      D := rfl
+      dels := rfl
+      raw := rfl
+      resv := rfl
+      marks := rfl
+      writes := fun x hx => writeBytes_writesOnly _ _ _ x (by omega)
+      objAt := fun _ => ObjAt.of_encode (o := (rM.1, rE.2)) (by decide) (by decide) (by decide)
+        (writeBytes_bytesAt _ _ _)
+      stutter := .inr (by decide)
+      mineTok := rfl
+      hfTok := rfl
+      idle := GState.callIdle_nil rfl
+      pend := rfl
+      nonnull := ⟨16, 1, 3, rfl, rfl, by decide, by decide⟩
+      noWin := fun _ h => nomatch h }
+  obtain ⟨c, p, hrun⟩ := hS.grun
+  have hall := hrun.append (.own hstep (.done _))
+  obtain ⟨-, -, -, -, -, hlent⟩ := hall.callMut rdisc (fun _ h => h.elim) xM
+  obtain ⟨o, o', ho, ho', hlr⟩ := hlent 0x40 rfl fun h => h
+  have hE : (swapR { rs with g := { rs.g with V := V, rd := rd, L := rs.g.L ++ K } }).g.V.heap 0x40 =
+      some rE := by simp [swapR, LeanHeap.set]
+  rw [rs_at] at ho; cases ho
+  rw [hE] at ho'; cases ho'
+  refine ⟨_, _, hS, hV, hstep, ⟨_, _, hall⟩, hE, hlr, fun h => absurd (InPlaceRun.unshared h ru) (by decide),
+    fun _ _ _ _ h => absurd (show (0 : Int) < -2 from h.guard) (by decide)⟩
+
+end LeanObjectModelTests.LentMark

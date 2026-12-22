@@ -167,7 +167,7 @@ and `aSpec`'s sequential contract at the one entry the release leaves,
 `R` private at each lifted end of its run (`private_R`). -/
 theorem hdomP : ApplyDom A [] Q Q caller aSpecs (.anyRoom A) (ResultPrivate Q caller) 2 σ₁ 0x80
     [box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
   rw [σ₁_F] at ho
@@ -278,7 +278,7 @@ continuation**: `hdomP`'s, at the same lifted ends, `R` private there
 theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
     (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q caller w u)
     2 σ₁ 0x80 [box 0] := by
-  simp only [ApplyDom]
+  simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
   rw [σ₁_F] at ho
