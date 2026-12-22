@@ -5255,6 +5255,44 @@ theorem LentRun.of_inPlace {held : Nat} {o o' : Obj} (h : InPlaceRun held o o') 
   | refl o => exact .refl o
   | step hs _ ih => exact .step (.inl hs) ih
 
+/-- **What a caller sees of an object of `Q` the other threads may write**
+(`Q ∩ P`), step by step (SC-2; trusted: docs/TRUST.md; the conclusion of
+the publication-aware call, SC-2P): for an object the caller lends the
+call in place (`lent`, of `Q \ Q₀`), a `LentStep`; for one the call's
+own steps protect (of `Q₀`), a `Rely` step of it (body, tag, `other`
+and `csSz` kept, its count a `RelyCount` at the caller's references
+`held`); or, either way, another thread's write of it (`SharedWrite`:
+its header kept, a slot written, its count shared). -/
+def SharedStep (lent : Bool) (held : Nat) (o o' : Obj) : Prop :=
+  (if lent then LentStep held o o' else
+      o'.2 = o.2 ∧ o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧ o'.1.csSz = o.1.csSz ∧
+        RelyCount held o.1.rc o'.1.rc) ∨
+    SharedWrite o o'
+
+/-- The runs of an object of `Q` the other threads may write:
+`SharedStep`s one after the other (SC-2; trusted: docs/TRUST.md). A run
+of an object the call publishes (`OwnStepPublishes`) is a `LentRun` up
+to the publication and a `SharedRun` from it (SC-2P's
+`TRun.lentUntilPublished`). -/
+inductive SharedRun (lent : Bool) (held : Nat) : Obj → Obj → Prop
+  | refl (o : Obj) : SharedRun lent held o o
+  | step {o o₁ o₂ : Obj} : SharedStep lent held o o₁ → SharedRun lent held o₁ o₂ →
+      SharedRun lent held o o₂
+
+/-- Shared runs one after the other are one. -/
+theorem SharedRun.trans {lent : Bool} {held : Nat} {o o₁ o₂ : Obj} (h₁ : SharedRun lent held o o₁)
+    (h₂ : SharedRun lent held o₁ o₂) : SharedRun lent held o o₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step hs _ ih => exact .step hs (ih h₂)
+
+/-- A lent run is a shared run of a lent object. -/
+theorem SharedRun.of_lent {held : Nat} {o o' : Obj} (h : LentRun held o o') :
+    SharedRun true held o o' := by
+  induction h with
+  | refl o => exact .refl o
+  | step hs _ ih => exact .step (.inl hs) ih
+
 section Updates
 
 variable {o o' : Obj} {c p : Nat → Nat}

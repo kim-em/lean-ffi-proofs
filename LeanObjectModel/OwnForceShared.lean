@@ -88,6 +88,25 @@ theorem RelyCount.shared {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc')
   · omega
   · subst h; exact hs
 
+/-- **A shared object stays shared along a `SharedRun`**: an in-place
+step keeps a shared count shared (`InPlaceRun.shared`), the call's own
+marking takes only an unshared one (`LentMark`), a `Rely` step's count
+moves as `RelyCount` moves it (`RelyCount.shared`), and another thread's
+write keeps the header (`SharedWrite`). -/
+theorem SharedRun.shared {lent : Bool} {held : Nat} {o o' : Obj} (h : SharedRun lent held o o')
+    (hs : isUnshared o.1.rc = false) : isUnshared o'.1.rc = false := by
+  induction h with
+  | refl => exact hs
+  | @step o o₁ o₂ hst _ ih =>
+    refine ih ?_
+    rcases hst with hst | ⟨e, -, -⟩
+    · cases lent
+      · exact RelyCount.shared hst.2.2.2.2 hs
+      · rcases hst with hst | ⟨hu, -, -⟩
+        · exact InPlaceRun.shared (.step hst (.refl _)) hs
+        · rw [hs] at hu; cases hu
+    · rw [e]; exact hs
+
 /-- **Protecting one more object the caller's frame holds**, for a
 forcing: an idle call's discipline for `Q` is one for `Q` and `t`, given
 its count shared. The rest follows:

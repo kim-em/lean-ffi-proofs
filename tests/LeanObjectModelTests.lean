@@ -54,6 +54,7 @@ import LeanObjectModelTests.MarkSplit
 import LeanObjectModelTests.MarkEvent
 import LeanObjectModelTests.MarkSpill
 import LeanObjectModelTests.EnvStepP
+import LeanObjectModelTests.LentMark
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.CallLiftI
 import LeanObjectModelTests.ApplyI
