@@ -1940,7 +1940,9 @@ and its exit are on main.
     phases; it does not verify the closure's execution: the runs
     before and after the walk are any runs, so the runtime's order
     (the code sharing the thunk part way through the application) is
-    an instance, but nothing ties those runs to one application of the
+    an instance when both segments are modelled runs (not when the
+    walk is `lean_st_ref_swap`'s on a shared ref, whose swap is not an
+    own step of the model), but nothing ties those runs to one application of the
     closure returning the result. `ThunkForceShared.mixedRunAt` derives the outcome and
     ends in the discipline for `Q`. What `mixedRun` asked at the store
     (both slots null, a shared count) is derived: at the walk's finish
@@ -1957,7 +1959,9 @@ and its exit are on main.
     resets only at counts they reset). None is recorded at the walk's
     start, where the thunk is protected.
     `ThunkForceShared.mixedRunApply` has the closure's application by
-    its contract (`ApplyAux.nestRun`), wholly after the walk, an order
+    its contract (`ApplyAux.nestRun`) of whatever object is at the
+    closure's address after the walk (a walk's prefix may replace the
+    claimed closure), wholly after the walk, an order
     the runtime does not take (`lean_thunk_get_core` runs no walk
     between the exchange and `lean_apply_1`). The result's marking
     keeps the call's references (`MarkPhase.mine_eq`). A call that

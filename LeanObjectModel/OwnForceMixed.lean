@@ -242,12 +242,15 @@ protected (`Q t`), ending idle at `u₁`; then the call's own walk with
 object no marking reserves, `Discipline.reserved`), as
 `MarkMtCall.realize_ret` takes it (a start from idle, the call's own
 steps that keep it marking among other threads', a finish back to idle
-at `v₁`), whose record, of the call's, reserves `t`. The thunk is
+at `v₁`), whose record, of the call's, reserves `t`. When `Q t` (as
+`ShareWalk.protect` asks and `MixedOutcome` records) the thunk is
 unprotected for exactly the walk's span, while the call's record
 reserves it, so no other thread changes it (`OtherStep.reserved`); the
 frame's reference to it is parked by the walk (`OwnStepM.walk`'s
-`calls`, bounded by `mine + hf`). The walk's root is any object
-reaching `t`: `t` itself, or an object whose graph includes it, as
+`calls`, bounded by `mine + hf`). The walk's root is an object the
+call or its caller's frame holds a reference to (`MarkSplit.start`'s
+`0 < parked w`, bounded by `mine w + hf w`), whose `MarkSet` contains
+`t`: `t` itself, or an object whose graph includes it, as
 `lean_st_ref_swap` (`IO.Ref.set`) on a multi-threaded ref marks the
 value it stores before swapping it in. Only the walk is described here:
 the swap itself, the call's slot write of a shared ref, is not one of
@@ -435,7 +438,10 @@ This is a composition of phases, not a verified execution of the
 closure: the runs before and after the walk (`ShareWalk`'s prefix and
 the run to `u₀`) are any runs of the call among other threads, so the
 runtime's order (`lean_apply_1` entered after the claim, the closure's
-code sharing `t` part way through) is an instance, but nothing here ties
+code sharing `t` part way through) is an instance when both segments
+are modelled runs (not, for instance, a code whose walk is
+`lean_st_ref_swap`'s on a shared ref: the swap after it is not an own
+step of the model), but nothing here ties
 those runs to one application of `c` returning `r`. A code contract has
 no marking step (`CallStep`), so tying them needs code contracts with
 own-marking segments (queued as SC); `ThunkForceShared.mixedRunApply`
