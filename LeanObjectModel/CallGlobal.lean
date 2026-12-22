@@ -63,7 +63,9 @@ entries from before it.
   `CallReads.next`): it is the premise of a callee's whole run
   (`LegalRun.callGlobal_reads`, `CallPost.globalInv_reads`), and of
   application and forcing (`ApplyGlobal.lean`; forcing also asks that
-  clearing the thunk's slot keep what is kept, `ThunkKeptOff`). It is not
+  clearing the thunk's slot keep kept the kept target of each entry
+  without a source at a tracked count, `ThunkKeptOff`: a target only
+  `stale` entries are about may lose its witness). It is not
   among the apply theorems' sequential preconditions (`EntryOK`); with
   no entry before the call it holds trivially (`CallReads.nil`), and at
   a lifted call's entry the discipline gives it (`Discipline.callReads`,

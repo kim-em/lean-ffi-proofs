@@ -2528,7 +2528,8 @@ and its exit are on main.
       lender funds a root; a lender's chain of owning edges keeps its
       target, `Kept.edge`), under three interim premises: no skipped
       acquisition or undercounting reset of a tracked object the call
-      reads or a lender's chain passes through (`hneg`), which the
+      reads or the chain of a tracked read object's lender passes through
+      (`hneg`), which the
       discipline's `skipped` and `undercount` give for `Q` alone (D2e:
       extend them to every object); every tracked object the call reads
       with a zero reset kept by other means (`hzero`: `undercount` is
