@@ -644,4 +644,163 @@ theorem ApplyDomWalk.incs {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runtim
       exact incRefN_one_nonpos hrr (hQ w' List.mem_cons_self hq o ho)
     · exact hQ w' (List.mem_cons_of_mem _ hw') hq o' ho'
 
+/-- A state named field by field. -/
+theorem RunState.eq_mk {u : RunState} {V : AllocView} {rd : ByteReader} {held : Nat → Nat}
+    {L : List InFlight} {D : List Nat} {dels : List DelRun} {raw resv : List (Nat × Nat)}
+    {marks : List Marking} {pend : List PendingOp} {mine : Nat → Nat} {mt hft : Nat × Nat → Prop}
+    (h1 : u.g.V = V) (h2 : u.g.rd = rd) (h3 : ∀ q, u.g.held q = held q) (h4 : u.g.L = L)
+    (h5 : u.g.D = D) (h6 : u.g.dels = dels) (h7 : u.g.raw = raw) (h8 : u.g.resv = resv)
+    (h9 : u.g.marks = marks) (h10 : u.g.pend = pend) (h11 : ∀ q, u.mine q = mine q)
+    (h12 : u.mineTok = mt) (h13 : u.hfTok = hft) :
+    u = ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, hft⟩ := by
+  obtain ⟨⟨V', rd', held', L', D', dels', raw', resv', marks', pend'⟩, mine', mt', hft'⟩ := u
+  simp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
+  subst h1 h2 h4 h5 h6 h7 h8 h9 h10 h12 h13
+  rw [show held' = held from funext h3, show mine' = mine from funext h11]
+
+/-- A domain walk asked only from a reached state. -/
+theorem ApplyDomWalk.of_ready {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {ps : List ApplyPrim} {u : RunState} {K : RunState → Prop}
+    (h : ApplyReady A Q hf u → ApplyDomWalk A Q₀ Q hf E ps u K) : ApplyDomWalk A Q₀ Q hf E ps u K := by
+  cases ps with
+  | nil => exact fun hr => h hr hr
+  | cons p ps => exact fun hr => h hr hr
+
+/-- **The shared release's drop's domain**, at the state its increments
+leave (the heap `incEach`'s): it exhausts only `f` (each capture
+incremented), allocator-backed (`ReleaseDom`'s), and touches no
+single-threaded protected object (the captures' and `f`'s counts at most
+0 if protected, `ReleaseDom`'s, stay so). -/
+theorem ReleaseDom.dropDom {Q Q₀ : Nat → Prop} {hf : Nat → Nat} {s : RunState} {f : Nat} {hdr : ObjHdr}
+    {fn ar : Nat} {fixed : List Nat} (hd : Discipline Q hf s) (hl : s.Laid A hf) (hf1 : 1 ≤ s.mine f)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hQw : ∀ w ∈ (ObjBody.closure fn ar fixed).refs, Q₀ w → ∀ ow, s.g.V.heap w = some ow → ow.1.rc ≤ 0)
+    (hQf' : Q₀ f → hdr.rc ≤ 0)
+    (hfx : DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f f →
+      AllocBacked s.g.V f (hdr, .closure fn ar fixed))
+    {g : GState} (hH : g.V.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs)
+    (hB : g.V.blocks = s.g.V.blocks) : DropDom Q₀ g f := by
+  have hrange : ∀ c ∈ (hdr, ObjBody.closure fn ar fixed).2.refs, ∀ oc, s.g.V.heap c = some oc →
+      RcRange oc.1.rc := fun c hc oc hoc => by
+    obtain ⟨o₁, ho₁, -, hrg, -⟩ := (hd.incDomain hl hf1 ho hc).2.1
+    rw [hoc] at ho₁; cases ho₁; exact hrg
+  have hroot : ∀ {c}, DropExhausts (s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs) f c → c = f := fun hc =>
+    DropExhausts.eq_of_incEach_refs ho hrange hc
+  refine ⟨fun c hc oc hoc => ?_, fun x ox hq hx hpos => ?_⟩
+  · rw [hH] at hc hoc
+    obtain ⟨o₀, ho₀, rfl⟩ := LeanHeap.incEach_some hoc
+    obtain rfl := hroot hc
+    rw [ho] at ho₀; cases ho₀
+    refine ⟨(hfx hc).transfer rfl (Obj.extent_withRc _ _) fun n hn => ?_,
+      fun h => absurd rfl h, fun size fs h => by cases h⟩
+    rw [hB]; exact hn
+  · rw [hH]
+    have hxr : x ∉ (ObjBody.closure fn ar fixed).refs := fun hm => by
+      rw [hH] at hx
+      obtain ⟨o₀, ho₀, rfl⟩ := LeanHeap.incEach_some hx
+      have hr0 := hQw x hm hq o₀ ho₀
+      obtain ⟨o₁, ho₁, -, hrg, -⟩ := (hd.incDomain hl hf1 ho hm).2.1
+      rw [ho₀] at ho₁; cases ho₁
+      have := incIter_nonpos hrg hr0 ((ObjBody.closure fn ar fixed).refs.count x)
+      simp only at hpos; omega
+    have hxf : x ≠ f := fun e => by
+      rw [e] at hq hx
+      rw [hH, LeanHeap.incEach_of_some ho] at hx; cases hx
+      have := incIter_nonpos (Obj.rcRange (hd.objAt_of_mine hl hf1 ho).2.1) (hQf' hq) ((ObjBody.closure fn ar fixed).refs.count f)
+      simp only at hpos this; omega
+    rintro (e | ⟨b, ob, hb, hob, hm⟩)
+    · exact hxf e
+    · obtain rfl := hroot hb
+      rw [LeanHeap.incEach_of_some ho] at hob; cases hob
+      exact hxr hm
+
+/-- The release's post-states, with no inner step, compose to
+`ReleaseEntry`. -/
+theorem ApplyPostWalk.release {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {log : ApplyPhaseLog} {t : ApplySnap}
+    {K : RunState → Prop} (hr : ApplyReady A Q hf s)
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed)) (hf1 : 1 ≤ s.mine f)
+    (h : ApplyStepsI A E (ApplyReleaseProg f (hdr, .closure fn ar fixed)) (s.g.V, s.g.rd) log t)
+    (hn : ApplyPhaseLog.NoInner log)
+    (hK : ∀ u, ApplyReady A Q hf u → ReleaseEntry s f fixed u.g.V u.g.rd u → K u) :
+    ApplyPostWalk A Q hf (ApplyReleaseProg f (hdr, .closure fn ar fixed)) log s K := by
+  have ⟨hd, hl, _⟩ := hr
+  have hlaid : hdr.rc ≠ 1 → IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
+    fun _ w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
+  have hRC := ReleaseClosure.ofSteps ho h hn hlaid
+  have hcl := closure_refs_count_eq fn ar fixed
+  by_cases h1 : hdr.rc = 1
+  · simp only [ApplyReleaseProg, h1, ↓reduceIte] at h ⊢
+    cases h with
+    | cons hp hr' =>
+      cases hr'
+      obtain ⟨hg, -⟩ := hn.tail
+      subst hg
+      refine ⟨rfl, fun _ u hP hru => hK u hru ?_⟩
+      obtain ⟨o, ho', rfl⟩ := hP
+      rw [ho] at ho'; cases ho'
+      refine ⟨⟨hdr, fn, ar, ho⟩, hRC, [], ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩, ?_⟩
+      exact RunState.eq_mk rfl rfl (fun q => by simp only [hcl]) (by simp) rfl rfl rfl rfl rfl rfl
+        (fun q => by simp only [hcl]) rfl rfl
+  · simp only [ApplyReleaseProg, h1, ↓reduceIte] at h ⊢
+    obtain ⟨t₂, l₁, l₂, rfl, h₁, h₂⟩ := h.split
+    obtain ⟨hn₁, hn₂⟩ := hn.of_append
+    cases h₂ with
+    | cons hp hr' =>
+      cases hr'
+      obtain ⟨hg, -⟩ := hn₂.tail
+      subst hg
+      refine ApplyPostWalk.append (ApplyPostWalk.incs _ s h₁ hn₁ (hlaid h1) (fun u₂ _ hend => ?_)
+        ⟨hd, hl, hr.2.2⟩) ⟨hd, hl, hr.2.2⟩
+      intro _
+      refine ⟨rfl, fun _ u hP hru => hK u hru ?_⟩
+      obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := hend
+      obtain ⟨L₂, hS, rfl⟩ := hP
+      have hH : u₂.g.V.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs := by
+        rw [hinc.1]; rfl
+      refine ⟨⟨hdr, fn, ar, ho⟩, hRC, incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs ++ L₂,
+        ⟨_, ho, fun h => absurd h h1, fun _ => ⟨L₂, rfl, by rw [← hH]; exact hS⟩⟩, ?_⟩
+      exact RunState.eq_mk rfl rfl (fun q => by simp only [hh, hcl]) (by rw [hL, List.append_assoc])
+        hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft
+
+/-- The release's domains, from `ReleaseDom`, at the states the walk
+reaches, with no inner step; the end `ReleaseEntry`. -/
+theorem ApplyDomWalk.release {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {K : RunState → Prop}
+    (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed)) (hf1 : 1 ≤ s.mine f)
+    (hRD : ReleaseDom Q₀ s.g f hdr fn ar fixed)
+    (hK : ∀ u, ApplyReady A Q hf u → ReleaseEntry s f fixed u.g.V u.g.rd u → K u) :
+    ApplyDomWalk A Q₀ Q hf E (ApplyReleaseProg f (hdr, .closure fn ar fixed)) s K := by
+  refine ApplyDomWalk.of_ready fun hr => ?_
+  obtain ⟨hd, hl, -, -⟩ := hr
+  have hlaid : hdr.rc ≠ 1 → IncLaid A s.g.V s.g.rd (ObjBody.closure fn ar fixed).refs :=
+    fun _ w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
+  have hcl := closure_refs_count_eq fn ar fixed
+  by_cases h1 : hdr.rc = 1
+  · simp only [ApplyReleaseProg, h1, ↓reduceIte]
+    intro _ t hp
+    obtain ⟨hso, hab, hQf⟩ := hRD.1 h1
+    refine ⟨fun o ho' => by rw [ho] at ho'; cases ho'; exact ⟨hso, hab, hQf⟩, fun u hP hru _ => hK u hru ?_⟩
+    obtain ⟨o, ho', rfl⟩ := hP
+    rw [ho] at ho'; cases ho'
+    refine ⟨⟨hdr, fn, ar, ho⟩, ⟨hdr, fn, ar, fixed, ho, by rw [iteT h1]; exact hp⟩, [],
+      ⟨_, ho, fun _ => rfl, fun h => absurd h1 h⟩, ?_⟩
+    exact RunState.eq_mk rfl rfl (fun q => by simp only [hcl]) (by simp) rfl rfl rfl rfl rfl rfl
+      (fun q => by simp only [hcl]) rfl rfl
+  · simp only [ApplyReleaseProg, h1, ↓reduceIte]
+    obtain ⟨hQw, hQf', hfx⟩ := hRD.2 h1
+    refine ApplyDomWalk.append (ApplyDomWalk.incs _ s (hlaid h1) hQw fun u₂ _ hend => ?_)
+    intro _ t hp
+    obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := hend
+    have hH : u₂.g.V.heap = s.g.V.heap.incEach (ObjBody.closure fn ar fixed).refs := by
+      rw [hinc.1]; rfl
+    have hB : u₂.g.V.blocks = s.g.V.blocks := by rw [hinc.1]
+    refine ⟨ReleaseDom.dropDom hd hl hf1 ho hQw hQf' hfx hH hB, fun u hP hru _ => hK u hru ?_⟩
+    obtain ⟨L₂, hS, rfl⟩ := hP
+    refine ⟨⟨hdr, fn, ar, ho⟩, ⟨hdr, fn, ar, fixed, ho, by rw [iteF h1]; exact ⟨_, _, hinc, hp⟩⟩,
+      incEachList s.g.V.heap (ObjBody.closure fn ar fixed).refs ++ L₂,
+      ⟨_, ho, fun h => absurd h h1, fun _ => ⟨L₂, rfl, by rw [← hH]; exact hS⟩⟩, ?_⟩
+    exact RunState.eq_mk rfl rfl (fun q => by simp only [hh, hcl]) (by rw [hL, List.append_assoc])
+      hD' hdl hraw hrv hmk hpd (fun q => by simp only [hm, hcl]) hmt hft
+
 end LeanObjectModel
