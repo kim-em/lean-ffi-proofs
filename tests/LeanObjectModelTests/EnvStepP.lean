@@ -409,8 +409,10 @@ theorem otherStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat}
 derived from their `P` forms (`OtherStepP.frame`, `OtherStepP.discipline`,
 `DisciplineP.step`, the last with its factored `hM`); their types are the
 merged statements, copied verbatim from before `P`, `OtherStep.frame`'s
-with the update's `keeps` added to its update case since KEEPS (a
-strengthening: the update's policy retention, `EnvStepP.update`'s). -/
+with the update's `UpdateKeeps` added to its update case since KEEPS (an
+added conclusion in the current vocabulary, beside today's structural
+`UpdateStep`; not the old frame-independent `keepQ` guarantee, which
+the new update arm need not meet, `KeepsUpdate.keeps_direct`). -/
 
 set_option linter.unusedVariables false in
 example : type_of% @OtherStep.frame =

@@ -69,11 +69,13 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   acquisition without a lender, is outside the discipline), at an entry
   where that condition fails (a retain's roots; a
   drop's backing and packability; a free's backing, `StaleOnly`
-  and `¬ Q`; a drop's `DropTouches`; a write's `keepQ`); for the ledger
+  and `¬ Q`; a drop's `DropTouches`); for the ledger
   premise and the protection of `Q`, one from which no run of own steps
   reaches the lifted next state at all. The retain's `Q` clause and the
   write's `¬ Q` and `StaleOnly` follow from the same conditions and
-  have no fixture of their own.
+  have no fixture of their own. The rewrite whose `keepQ` the domain
+  asked before KEEPS still fails `LiftEntry.protect` at its entry, but
+  meets the per-step gate (`write_gate`) and lifts (`write_lifts_run`).
 - **A run** (`LegalRun.liftOwn`, `LegalRun.liftOwn_entry`): a legal run
   from an entry meeting those conditions (`LiftEntry`; none asked of a
   run with no operation) is a run of own steps to the lifted last

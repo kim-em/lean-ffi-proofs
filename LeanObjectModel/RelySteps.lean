@@ -4617,9 +4617,12 @@ frame holds its caller's and what the caller keeps over the call
 the whole policy (`UpdateKeeps.iff_keeps`). The guard leaves unchecked
 only a level no stack builds, one whose frame holds a reference to `y`
 the active frame does not; it is what lets an exclusive object's update
-keep every level without asking anything of the policy (a count-1
-object the call holds has no other reference and no owning edge into
-it, so no level's stable path runs through it, `StableReach.of_exclusive`). -/
+keep every level it checks without asking anything of the policy (a
+count-1 object the call holds has no other reference and no owning edge
+into it, so no checked level's stable path runs through it,
+`StableReach.of_exclusive`; every level on a stack, but a level of an
+arbitrary policy rooted at the object is unchecked and may lose a path
+through it). -/
 def UpdateKeeps (y : Nat) (hf : Nat → Nat) (Φ : RetPolicy) (g g' : GState) : Prop :=
   ∀ P R, (P, R) ∈ Φ → R y ≤ hf y → ∀ a oa, P a → g.V.heap a = some oa → oa.1.rc < 0 →
     StableReach R g a → StableReach R g' a
@@ -21258,9 +21261,9 @@ theorem OtherStepP.discipline {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : Ru
       have hw' : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hw, rfl⟩
       exact (hd.pendingEdge.hidden w hw') (LRetained.visibleP hd hrl)
   -- what the caller retains of the multi-threaded objects of `Q` survives: the step keeps
-  -- the bodies of what the caller retains, or is an update that empties no stable slot
-  -- that keeps what each level retains (`EnvStepP.update`'s `keeps`), or a ref's exchange that keeps what each level
-  -- retains (`RefSwapOK`)
+  -- the bodies of what the caller retains, or is an update, which may empty a stable slot, that
+  -- keeps what the head's frame retains (`EnvStepP.update`'s `UpdateKeeps`, its head always checked,
+  -- `UpdateKeeps.head`), or a ref's exchange that keeps what each level retains (`RefSwapOK`)
   have hret : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 →
       (∃ o', s'.g.V.heap a = some o') ∧ StableReach hf s'.g a := by
     intro a o hq ho hneg
