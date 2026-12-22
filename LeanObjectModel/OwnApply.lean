@@ -515,8 +515,8 @@ other threads (`spec.ExecI`, observed as `io`, returning `g` at `V₂` and
 code legal there, `CodeSpec.LegalI`): along the other threads' steps
 its events take from `κ` (`IEnvSteps`: none for a sequential one,
 `IEnvSteps.own`), it has a lifted run (`ILiftTrace`: the callee's own
-steps for each operation, the other threads' step for each of their
-events), and every lifted run of it ends at a state `t` at that view
+steps alone for each operation, the other threads' step for each of
+their events, so no other threads' step the execution does not name), and every lifted run of it ends at a state `t` at that view
 and bytes, holding the reference to `g` and no storage token, at which
 `P g t` holds. Each lifted run is a run of the callee's frame from `κ`
 (`ILiftTrace.grun`, `CodeRunsAt.run`). The application (`ApplyAux`)
