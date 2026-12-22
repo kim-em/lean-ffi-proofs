@@ -2938,9 +2938,10 @@ followed by the drop of the word it produced):
   (`Utf8Length`, as every string Lean makes) stays so: the runtime's
   in-place updates write whole characters (`lean_string_push` encodes
   the `Char` it is given, a Unicode scalar value for Lean's
-  `String.push`; the C helper called with a surrogate or an
-  out-of-range code point writes bytes that are not UTF-8, outside the
-  model), and `lean_string_append`'s
+  `String.push`; the C helper called from C with a `uint32_t` that is
+  not one may write bytes that are not UTF-8, a surrogate's, outside
+  the model, or, its casts and masks wrapping an out-of-range code
+  point, valid ones), and `lean_string_append`'s
   in-place path (an exclusive left operand with room) copies its right
   operand's bytes and adds its cached length, which agree
   (`Utf8Length`) for every `String` value (the type's invariant). A
