@@ -2679,9 +2679,9 @@ code's `lean_is_exclusive` before a reuse or a `lean_ctor_set` into a
 reset cell, `lean_ensure_exclusive_array` before `lean_array_uset` or
 `lean_array_fset`, the `lean_is_exclusive` tests of
 `lean_byte_array_uset` and `lean_string_push`); a ref is
-single-threaded at a positive count (`lean_st_ref_set`'s path when
-`ref_maybe_mt` fails: a negative or persistent count takes the atomic
-path, `EnvStep.write`). No other kind of object is updated in place
+single-threaded at a positive count (`lean_st_ref_swap`'s path, which
+`Ref.set` is, when `ref_maybe_mt` fails: a negative or persistent count
+takes the atomic path, `EnvStep.write`). No other kind of object is updated in place
 here. -/
 def Obj.UpdateGuard (o : Obj) : Prop :=
   match o.2 with
@@ -2707,19 +2707,22 @@ followed by the drop of the word it produced):
 - `store`: the word `u` of a slot replaced by `v` (`SlotStore`: a
   constructor's object field, `lean_ctor_set` into an exclusive cell; an
   array's element, `lean_array_uset`, `lean_array_fset`; a ref's
-  `m_value`, `lean_st_ref_set`'s single-threaded path), `u`'s reference,
-  if one, going to the thread, `v`'s, if one, from it; the kind, the
-  size and the header kept;
+  `m_value`, `lean_st_ref_swap`'s single-threaded path, which `Ref.set`
+  is, its old value then dropped), `u`'s reference, if one, going to
+  the thread, `v`'s, if one, from it; the kind, the size and the header
+  kept;
 - `layout`: a constructor retagged, to a constructor's tag
   (`lean_ctor_set_tag`, a reuse at another constructor of the same
   shape), its scalar fields rewritten (`lean_ctor_set_uint8` and the
   rest), its object fields kept;
-- `sarray`: a scalar array's elements rewritten within its capacity
+- `sarray`: a scalar array's elements rewritten within its capacity,
+  whole elements of its element size, the capacity counted in elements
   (`lean_byte_array_uset`, `lean_float_array_uset`, an in-place
   `push`), its header kept;
-- `string`: a string's bytes and length rewritten within its capacity
-  (`lean_string_push`, `lean_string_utf8_set` in place), its header
-  kept.
+- `string`: a string's bytes and length rewritten within its capacity,
+  with room for the terminating NUL `m_size` counts, its length in
+  characters at most its bytes (`lean_string_push`,
+  `lean_string_utf8_set` in place), its header kept.
 None changes the object's count or extent, nor a reference beyond the
 one slot a `store` writes. -/
 inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
@@ -2730,9 +2733,11 @@ inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
       tag ≤ Layout.maxCtorTag → sc'.length = sc.length →
       UpdateAct o ({ o.1 with tag := tag }, .ctor objs sc') (fun _ => 0) (fun _ => 0)
   | sarray {cap : Nat} {data data' : List UInt8} : o.2 = .sarray cap data →
-      data'.length ≤ cap → UpdateAct o (o.1, .sarray cap data') (fun _ => 0) (fun _ => 0)
+      data'.length % o.1.elemSize = 0 → data'.length ≤ o.1.elemSize * cap →
+      UpdateAct o (o.1, .sarray cap data') (fun _ => 0) (fun _ => 0)
   | string {cap len len' : Nat} {data data' : List UInt8} : o.2 = .string cap len data →
-      data'.length ≤ cap → UpdateAct o (o.1, .string cap len' data') (fun _ => 0) (fun _ => 0)
+      data'.length + 1 ≤ cap → len' ≤ data'.length →
+      UpdateAct o (o.1, .string cap len' data') (fun _ => 0) (fun _ => 0)
 
 /-- **An in-place update as a step of the state** (trusted:
 docs/TRUST.md), relative to the protected objects `Q` of the call
@@ -2782,10 +2787,11 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
 references to it: it keeps its body, its tag, `m_other` and `m_cs_sz`,
 its count single-threaded before (the call's to move: the caller lent
 it) or moving as `RelyCount` allows; or it is updated in place
-(`UpdateAct`, its count kept). -/
+under the runtime's guard (`Obj.UpdateGuard`, `UpdateAct`, its count
+kept). -/
 def InPlaceStep (held : Nat) (o o' : Obj) : Prop :=
   (o'.2 = o.2 ∧ o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧ o'.1.csSz = o.1.csSz ∧
-    (0 < o.1.rc ∨ RelyCount held o.1.rc o'.1.rc)) ∨ ∃ c p, UpdateAct o o' c p
+    (0 < o.1.rc ∨ RelyCount held o.1.rc o'.1.rc)) ∨ o.UpdateGuard ∧ ∃ c p, UpdateAct o o' c p
 
 /-- **The steps of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), along a run: `InPlaceStep`s,
@@ -5660,7 +5666,16 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   increment, which no other step changes (`OtherStep.pendingSrc`). So
   the edge and its entry cancel in the count, and a protected
   multi-threaded count still covers the caller's references
-  (`staleTo_add_edgeIncTo_le`).
+  (`staleTo_add_edgeIncTo_le`). The ledger is ghost state: that the
+  entry is for this slot, the one the writer stored before its
+  increment, is not checked (any of `r`'s slots to `a` beyond its
+  `stale` entries meets the field), nor that an `incPending` entry
+  relabelled as one (`GlobalCount.attributeEdge`) was the writer's: the
+  correct attribution is the caller's premise at the run's entry. The
+  count equation does not tie an entry to a thread, so a different
+  attribution is a different accounting of the same counts, not an
+  unsound one; what it changes is which references `committed` asks to
+  be counted.
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -7882,7 +7897,7 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
     · by_cases e : a = y
       · subst e
         rw [hu.obj] at ho; cases ho; rw [hu.heap_y] at ho₁; cases ho₁
-        exact .inr ⟨_, _, hu.act⟩
+        exact .inr ⟨hu.guard, _, _, hu.act⟩
       · rw [hu.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd

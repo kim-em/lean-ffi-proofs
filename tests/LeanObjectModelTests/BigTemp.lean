@@ -239,7 +239,7 @@ example (n : Nat) : Headroom sdHeap (List.replicate n (.decPending 0x40)) [] := 
   refine ⟨?_, fun h => ?_⟩
   · have h0 : (List.replicate n (InFlight.decPending 0x40)).count (.incPending 0x40) = 0 :=
       List.count_eq_zero_of_not_mem (by simp [List.mem_replicate])
-    rw [h0]; decide
+    rw [h0, edgeIncTo_replicate (by simp)]; decide
   · rcases h with h | h
     · exact absurd h (by decide)
     · rcases h with h | ⟨d, -, h⟩ <;> simp only [List.mem_replicate] at h <;> cases h.2

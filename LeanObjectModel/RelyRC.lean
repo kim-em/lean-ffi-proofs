@@ -107,11 +107,6 @@ variable {A : AddrProfile}
 def staleTo (L : List InFlight) (a : Nat) : Nat :=
   (L.filter fun x => decide (x.target = a) && x.src.isSome).length
 
-/-- The pending increments of edges to `a` attributed to them (`edgeInc`
-entries, from any source). -/
-def edgeIncTo (L : List InFlight) (a : Nat) : Nat :=
-  (L.map fun x => match x with | .edgeInc _ b => if b = a then 1 else 0 | _ => 0).sum
-
 /-- The acquisitions of a reference to `a` its count does not include:
 pending (`incPending`), pending for an edge already written and
 attributed to it (`edgeInc`), or skipped at a frozen count
@@ -233,11 +228,6 @@ theorem staleTo_cons (x : InFlight) (L : List InFlight) (a : Nat) :
       · exact .inr (by simpa [h1] using h)
       · exact .inl h1
     simp only [this, h, ite_false, Nat.zero_add]; rfl
-
-theorem edgeIncTo_cons (x : InFlight) (L : List InFlight) (a : Nat) :
-    edgeIncTo (x :: L) a = (match x with | .edgeInc _ b => if b = a then 1 else 0 | _ => 0) +
-      edgeIncTo L a := by
-  simp [edgeIncTo]
 
 theorem staleTo_map_edgeAsStale (L : List InFlight) (a : Nat) :
     staleTo (L.map InFlight.edgeAsStale) a = staleTo L a + edgeIncTo L a := by
@@ -369,12 +359,21 @@ def EnvRC (Q : Nat → Prop) (hc : Nat → Nat) (H H' : LeanHeap) : Prop :=
     (∀ a o, Q a → H a = some o → a ∉ D ∧ (o.1.rc = 0 ∨ Protects H held hc L a)) ∧
     RCEnvStep Q L H H'
 
+/-- The attributed pending increments read the ledger as a multiset. -/
+theorem edgeIncTo_perm {L L' : List InFlight} (hp : L.Perm L') (a : Nat) :
+    edgeIncTo L a = edgeIncTo L' a := by
+  induction hp with
+  | nil => rfl
+  | cons x _ ih => rw [edgeIncTo_cons, edgeIncTo_cons, ih]
+  | swap x y L => rw [edgeIncTo_cons, edgeIncTo_cons, edgeIncTo_cons, edgeIncTo_cons]; omega
+  | trans _ _ ih₁ ih₂ => rw [ih₁, ih₂]
+
 /-- The headroom bound reads the ledger as a multiset. -/
 theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
     (h : Headroom H L D) (hp : L.Perm L') : Headroom H L' D := by
   intro a o ho haD hrc hst
   obtain ⟨h1, h2⟩ := h a o ho haD hrc hst
-  rw [← hp.count_eq, ← hp.count_eq]
+  rw [← hp.count_eq, ← hp.count_eq, ← edgeIncTo_perm hp]
   exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono fun _ => hp.mem_iff.mpr)⟩
 
 /-- Under the headroom bound, the atomic add of pending increments to a

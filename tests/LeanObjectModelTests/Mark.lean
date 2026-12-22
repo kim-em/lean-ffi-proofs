@@ -181,7 +181,8 @@ example : ∃ rd V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')) ∧
 /-- `Headroom` on a finite heap, as a check. -/
 def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) : Prop :=
   ∀ p ∈ l, p.1 ∉ D → p.2.1.rc < 0 → Layout.rcStuckSt < p.2.1.rc →
-    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ p.2.1.rc - L.count (.incPending p.1) ∧
+    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
+      p.2.1.rc - L.count (.incPending p.1) - edgeIncTo L p.1 ∧
     (p.2.1.rc ≤ Layout.rcSticky ∨ Undercounts L p.1 →
       p.2.1.rc + L.count (.decPending p.1) ≤ Layout.rcStickyDrop)
 
@@ -204,10 +205,13 @@ example : GlobalCount (.ofList l) (heldOf [(0x100, 1), (0x300, 2)])
 /-- The increments commit, as one atomic add of 2, with no headroom
 hypothesis left to discharge (`GlobalCount.commitInc_headroom`), and the
 bound still holds after (`Headroom.commitInc`). -/
-example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] [] :=
-  (headroom_of_check (l := l) (L := [.decPending 0x300] ++ List.replicate 2 (.incPending 0x300))
-    (D := []) (by decide)).commitInc (o := (⟨-2, 8, 0, 0⟩, .ctor [] [])) rfl (by decide)
-    (fun h => by revert h; decide)
+example : Headroom ((LeanHeap.ofList l).setRc 0x300 (-2 - 2)) [.decPending 0x300] [] := by
+  have hc : HeadroomCheck l ([.decPending 0x300] ++ List.replicate 2 (.incPending 0x300)) [] := by
+    decide
+  have hH := headroom_of_check hc
+  have h := hH.commitInc (k := 2) (a := 0x300) (L := [.decPending 0x300])
+    (o := (⟨-2, 8, 0, 0⟩, .ctor [] [])) rfl (by decide) (fun h => by revert h; decide)
+  exact h
 
 /-- A frozen count (below `LEAN_RC_STICKY`) with a skipped increment and
 a drop in flight: the bound holds, and the drop's commit leaves the count
@@ -425,7 +429,8 @@ theorem resetCase {rc : Int} {hl : List (Nat × Nat)} (hu : isUnshared rc = true
       have h1 := mem_of_lookup (l := lr rc) ho
       simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
       obtain ⟨-, rfl⟩ := h1
-      simp only [hr, ite_true, List.count_nil]; decide) _ _, fun hbad => ?_⟩
+      simp only [hr, ite_true, List.count_nil, edgeIncTo, List.map_nil, List.sum_nil]
+      decide) _ _, fun hbad => ?_⟩
   · have h1 := mem_of_lookup (l := lr rc) ho
     simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
     obtain ⟨-, rfl⟩ := h1; simp
@@ -504,7 +509,9 @@ example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
       obtain ⟨rfl, rfl⟩ := h1
       have hr : markMtResets 0x60000000 = true := by decide
       simp only [hr, ite_true, Lb, List.count_append, List.count_replicate_self,
-        List.count_replicate]
+        List.count_replicate, edgeIncTo_append,
+        edgeIncTo_replicate (x := .incPending 0x100) (by simp),
+        edgeIncTo_replicate (x := .decPending 0x100) (by simp)]
       refine ⟨by simp, ?_⟩
       simp [Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin]) _ _
 

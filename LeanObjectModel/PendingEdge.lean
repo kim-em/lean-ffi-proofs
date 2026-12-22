@@ -35,7 +35,12 @@ other threads' steps leave such an `r` as it is (`OtherStep.pendingSrc`)
 and attribute or settle no increment (`EnvStep.edgeInc_eq`), nor do the
 call's (`LedgerStep.edgeInc`): the writer stays paused across the run,
 and resumes after it by settling the entry (`GlobalCount.settleEdge`)
-and committing the increment (`GlobalCount.commitEdge`). Every theorem
+and committing the increment (`GlobalCount.commitEdge`, a balance
+lemma: that the writer's atomic add is in range is the headroom bound's,
+`Headroom`, which counts attributed increments as pending ones). Which
+slot an entry is for, and which `incPending` entry is the writer's when
+one is attributed, the ledger does not record: the attribution is a
+premise at the run's entry, not something the discipline establishes. Every theorem
 over the discipline (`GRun.call`, `GRun.callMut`, `GRun.valueAt`, the
 accounting of `RelyAccounting.lean`, the frames of `OwnNest.lean`)
 covers such a state. The tests (`tests/LeanObjectModelTests/PendingEdge.lean`)
@@ -65,8 +70,11 @@ theorem GlobalCount.settleEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q
     GlobalCount H held (.incPending q :: L) D :=
   h.swapEntry rfl rfl rfl rfl
 
-/-- **A pending increment attributed to its edge commits**: the
-writer's atomic add raises the count by one and the entry goes. -/
+/-- **A pending increment attributed to its edge commits**, as a
+balance lemma: a count raised by one, the entry gone, keeps the count
+equation. It does not show that the writer can make the add (its range
+is `Headroom`'s, and with no raw count, `rawCount rc = none`, the
+premise `hr` holds of any `rc`). -/
 theorem GlobalCount.commitEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q :: L) D)
     {o : Obj} (ho : H q = some o) {rc : Int} {m : Nat} (hm : rawCount o.1.rc = some m)
     (hr : ∀ m', rawCount rc = some m' → m' = m + 1) :

@@ -525,16 +525,18 @@ theorem GlobalCount.swapAt {H : LeanHeap} {held held' : Nat → Nat} {L E E' : L
     exact this
 
 /-- The headroom bound carries over to a ledger with the same pending
-increments and drops whose undercounted objects are among the first's,
+increments, attributed ones included, and drops whose undercounted
+objects are among the first's,
 or below `LEAN_RC_STICKY`. -/
 theorem Headroom.of_undercounts {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
     (hi : ∀ c, L'.count (.incPending c) = L.count (.incPending c))
     (hd : ∀ c, L'.count (.decPending c) = L.count (.decPending c))
+    (he : ∀ c, edgeIncTo L' c = edgeIncTo L c)
     (hu : ∀ c o, H c = some o → Undercounts L' c → o.1.rc ≤ Layout.rcSticky ∨ Undercounts L c)
     (h : Headroom H L D) : Headroom H L' D := by
   intro c o hc hcD h0 h1
   obtain ⟨k1, k2⟩ := h c o hc hcD h0 h1
-  rw [hi, hd]
+  rw [hi, hd, he]
   refine ⟨k1, fun hs => k2 ?_⟩
   rcases hs with hs | hs
   · exact .inl hs
@@ -619,6 +621,13 @@ theorem RunState.tempLiveProject {a : Nat} (s : RunState) {L₀ T : List InFligh
     fun c hc => hother _ (by simp [hc]) (by simp)
   have hst : ∀ y z, s.g.L.count (.stale y z) = (L₀ ++ R).count (.stale y z) := fun y z =>
     (hother _ (by simp) (by simp)).symm
+  have hedge : ∀ c, edgeIncTo (L₀ ++ R) c = edgeIncTo s.g.L c := fun c => by
+    have h1 := edgeIncTo_append L₀ R c
+    have h2 := edgeIncTo_append L₀ T c
+    have h3 := edgeIncTo_eq_zero (L := R) (fun r b hm => by rcases hR _ hm with h | h <;> cases h) c
+    have h4 := edgeIncTo_eq_zero (L := T) (fun r b hm => by rcases hT _ hm with h | h <;> cases h) c
+    have h5 := edgeIncTo_perm hL c
+    omega
   have hsplit : ∀ x q, x + s.mine q ≤ s.g.held q ↔ x + s'.mine q ≤ s'.g.held q := fun x q => by
     show _ ↔ x + (s.mine q - e q) ≤ s.g.held q - e q
     by_cases h : q = a
@@ -658,10 +667,11 @@ theorem RunState.tempLiveProject {a : Nat} (s : RunState) {L₀ T : List InFligh
       fun h => h.congr_stale (fun y z => (hst y z).symm) fun r hr => (hroots r).mpr hr⟩
   · -- the headroom bound, forward
     exact Headroom.of_undercounts (fun c => hother _ (by simp) (by simp))
-      (fun c => hother _ (by simp) (by simp)) (fun c _ _ hu => .inr (hu.mono hmem)) h
+      (fun c => hother _ (by simp) (by simp)) hedge (fun c _ _ hu => .inr (hu.mono hmem)) h
   · -- the headroom bound, back
     refine Headroom.of_undercounts (fun c => (hother _ (by simp) (by simp)).symm)
-      (fun c => (hother _ (by simp) (by simp)).symm) (fun c oc hc hu => ?_) h
+      (fun c => (hother _ (by simp) (by simp)).symm) (fun c => (hedge c).symm)
+      (fun c oc hc hu => ?_) h
     rcases hu with hu | ⟨d, hd, hu⟩
     · by_cases hca : c = a
       · subst hca; rw [ho] at hc; cases hc
