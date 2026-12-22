@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.RelySteps
+import LeanObjectModelTests.CallRules
 
 /-!
 # A ref's get window (`PendingOp.refGet`)
@@ -27,6 +28,15 @@ on `g` has exchanged the slot with null and not yet stored the word back
 - A second window on `g` is not well formed (`two_windows`), and a
   window opened on a protected ref is not an `EnvStepP.pending`
   (`protected_excluded`: QREF).
+- A persistent ref's window (PREF: `lean_st_ref_get` does not branch on
+  persistence) is a `PendStep` (`persistent_open`), well formed
+  (`persistent_ok`), another thread's step in the discipline (`otherP`,
+  `discP'`), on a module initializer's ref loaded by an assumed step
+  (`loadI`, `openI`), and its whole get, opening, increment and close, is
+  three `PendStep`s keeping the ref as retention reads it (`openS`,
+  `incS`, `closeS`). It changes the persistent ref physically, so
+  `PendStep.persistent_back` asks that no window on it open or close
+  (`persistent_back_needs_quiet`).
 -/
 
 namespace LeanObjectModelTests.GetWindow
@@ -459,5 +469,345 @@ theorem discD' : Discipline (fun _ => False) hf τD := (otherD.discipline discD)
 
 example : ∃ ow, τD.g.V.heap 0x40 = some ow ∧ isUnshared ow.1.rc = false :=
   discD'.pendWF.winWord_shared (show τD.g.getWin 0x100 = some 0x40 from rfl) (by decide)
+
+/-! ## A persistent ref's window as another thread's step, in the discipline (PREF)
+
+The same opening on a persistent `g` (count 0, as `lean_mark_persistent`
+leaves a module initializer's global ref): from a state of the
+discipline it is another thread's step (`otherP`), and
+`OtherStep.discipline` carries the discipline across it (`discP'`): the
+persistent ref stays a root every thread reaches, its slot's word parked
+by the window, and retention reads the ref as holding its word. -/
+
+/-- The persistent `g` holding the box. -/
+def gbP : Obj := (gPHdr, .sealed .ref 16 [0x40])
+
+/-- The persistent `g` with its slot taken by the window. -/
+def g0P : Obj := (gPHdr, .sealed .ref 16 [0])
+
+def lP : List (Nat × Obj) := [(0x40, box (-1)), (0x100, gbP)]
+
+def lWP : List (Nat × Obj) := [(0x40, box (-1)), (0x100, g0P)]
+
+/-- Before the get: the frame's reference to `g` and the slot's to the box. -/
+def sDP : GState :=
+  ⟨⟨.ofList lP, [], [(0x40, 16), (0x100, 16)]⟩, readerOf lP, heldOf [(0x100, 2)], [],
+    [], [], [], [], [], []⟩
+
+/-- The window open: `g`'s slot null, the box's reference parked. -/
+def wDP : GState :=
+  { sDP with
+    V := { sDP.V with heap := sDP.V.heap.set 0x100 g0P }
+    rd := readerOf lWP
+    held := heldOf [(0x40, 1), (0x100, 2)]
+    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+
+def σP : RunState := ⟨sDP, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def τP : RunState := ⟨wDP, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem heldP_eq (q : Nat) : sDP.held q = if q = 0x100 then 2 else 0 := by
+  by_cases e : q = 0x100
+  · subst e; decide
+  · simp [sDP, heldOf, List.lookup, beq_false_of_ne e, e]
+
+theorem pendHeldP_eq (q : Nat) :
+    wDP.pendHeld q = (if q = 0x100 then 1 else 0) + if q = 0x40 then 1 else 0 := by
+  by_cases e₁ : q = 0x100
+  · subst e₁; decide
+  · by_cases e₂ : q = 0x40
+    · subst e₂; decide
+    · simp [wDP, GState.pendHeld, PendingOp.parked, Lender.parkedAt, e₁, e₂]
+
+theorem winHeldP_eq (q : Nat) : wDP.winHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wDP, GState.winHeld, PendingOp.winParked, e]
+
+/-- The opening writes only `g`'s storage. -/
+theorem writesP : WritesOnly sDP.rd wDP.rd 0x100 (Obj.extent gbP) := by
+  intro x hx
+  have hb : (box (-1)).encode.length = 16 := by decide
+  have h1 : gbP.encode.length = 16 := by decide
+  have h2 : g0P.encode.length = 16 := by decide
+  have he : gbP.extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x100 ≤ x ∧ x < 0x100 + 16) := by omega
+  simp only [sDP, wDP, readerOf, lP, lWP, List.find?_cons, hb, h1, h2, hn, decide_false]
+
+theorem offP {x : Nat} (e : x ≠ 0x100) : wDP.V.heap x = sDP.V.heap x := by
+  simp [wDP, LeanHeap.set, e]
+
+/-- The opening changes `g` alone. -/
+theorem changedP {x : Nat} (hx : sDP.Changed wDP x) : x = 0x100 :=
+  hx.elim (fun h => Classical.byContradiction fun e => h (offP e)) fun hb =>
+    hb.eq_of_writes writesP fun z o hz e => by
+      have hm := mem_of_lookup (l := lP) hz
+      simp only [lP, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | decide | exact absurd rfl e
+
+/-- **The opening of the persistent `g`'s window from `sDP`**, with
+encoded bytes: a `PendStep`, its ref at count 0. -/
+theorem openP :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sDP wDP := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    writesP (fun _ => by decide)
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wDP, sDP, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- Before the get, a state of the discipline protecting nothing: the
+call holds nothing, the caller's frame one reference to the persistent
+`g`. -/
+theorem discP : Discipline (fun _ => False) hf σP where
+  inv := ⟨globalCount_of_check (l := lP) (hl := [(0x100, 2)]) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ sDP.held q
+    rw [hf_eq, heldP_eq]; split <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ sDP.held q
+    rw [hf_eq, heldP_eq]; split <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList lP
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [σP, sDP])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σP, sDP]) fun _ _ => by simp [σP, sDP]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The opening on the persistent `g` is another thread's step**
+(`OtherStep`, its `EnvStepP.pending`): it changes `g` alone, which another
+thread holds, and produces the box's reference the window parks. -/
+theorem otherP : OtherStep A [] (fun _ => False) hf (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σP τP := by
+  refine ⟨.pending openP (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σP, sDP, GState.writers]), rfl, .inr openP,
+    fun _ h => absurd h (by simp [σP, sDP])⟩
+  · show 0 + 0 + hf q ≤ sDP.held q
+    rw [hf_eq, heldP_eq]; split <;> omega
+  · rw [GState.markHeld_nil rfl]
+    show 0 + 0 + hf q + 0 + wDP.pendHeld q + sDP.L.count (.incPending q) ≤
+      sDP.held q + min (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (wDP.winHeld q - sDP.winHeld q)
+    rw [hf_eq, heldP_eq, pendHeldP_eq, winHeldP_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [sDP, e₁, e₂]
+  · have hx' : x = 0x100 ∨ x = 0x40 := by
+      rcases hx with hx | hx
+      · exact .inl (changedP hx)
+      · by_cases e : x = 0x40
+        · exact .inr e
+        · simp [e] at hx
+    rcases hx' with rfl | rfl
+    · exact .inr (.inl (.root (.inl (by decide))))
+    · exact .inr (.inl (.edge (y := 0x100) (.root (.inl (by decide))) rfl (by decide) trivial))
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [g0P, ObjBody.refs] at hy
+    · rw [show τP.g.V.heap x = σP.g.V.heap x from offP e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := changedP hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [g0P, ObjBody.refs] at hlt
+    · rw [show τP.g.V.heap x = σP.g.V.heap x from offP e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **The discipline after the persistent ref's opening**, through
+`OtherStep.discipline`; the window's word is shared at `τP`, and the
+persistent ref, as retention reads it, still holds it. -/
+theorem discP' : Discipline (fun _ => False) hf τP := (otherP.discipline discP).2.1
+
+example : ∃ ow, τP.g.V.heap 0x40 = some ow ∧ isUnshared ow.1.rc = false :=
+  discP'.pendWF.winWord_shared (show τP.g.getWin 0x100 = some 0x40 from rfl) (by decide)
+
+example : τP.g.logHeap 0x100 = some gbP := rfl
+
+/-! ## A module initializer's persistent ref, loaded and read (PREF)
+
+A module initializer's global ref is persistent from the start: a
+module's data appears with its objects at count 0
+(`lean_mark_persistent`, or a compacted region's objects), with no
+allocation record, an assumed step (`EnvStepP.assumed`'s fresh clause:
+count 0, references only to shared objects). Here the load brings the ref
+`g` (`0x100`) holding the persistent box `u` (`0x40`), and gives a thread
+a reference to `g` (`loadI`); a get on `g` then opens its window, saving
+the persistent `u` (`openI`, well formed: `wI_pendWF`). -/
+
+/-- The loaded heap: the persistent box `u` and the persistent ref `g`
+holding it. -/
+def lI : List (Nat × Obj) := [(0x40, RelySteps.box 0), (0x100, gbI)]
+where gbI : Obj := (gPHdr, .sealed .ref 16 [0x40])
+
+/-- Before the load: no object, the reader already encoding the module's
+data. -/
+def s₀ : GState :=
+  ⟨⟨.ofList [], [], []⟩, readerOf lI, fun _ => 0, [], [], [], [], [], [], []⟩
+
+/-- After the load: the module's objects, persistent, and the reading
+thread's reference to `g`. -/
+def sI : GState :=
+  ⟨⟨.ofList lI, [], []⟩, readerOf lI, heldOf [(0x100, 1)], [], [], [], [], [], [], []⟩
+
+theorem lI_ok : HeapListOK A lI := by decide
+
+theorem sI_wf : sI.V.WF A (readerOf lI) :=
+  ⟨encodes_readerOf (by decide) lI_ok, List.nodup_nil, (fun _ h => by simp [sI] at h), by decide,
+    fun _ h => by simp [sI] at h, lI_ok.readerOf_within⟩
+
+theorem sI_heap {x : Nat} {o' : Obj} (h : sI.V.heap x = some o') :
+    (x = 0x40 ∧ o' = RelySteps.box 0) ∨ (x = 0x100 ∧ o' = lI.gbI) := by
+  simp only [sI, lI, LeanHeap.ofList, List.lookup] at h
+  split at h
+  · next he => cases h; exact .inl ⟨by simpa using he, rfl⟩
+  · split at h
+    · next he => cases h; exact .inr ⟨by simpa using he, rfl⟩
+    · cases h
+
+/-- **The module's load is an assumed step**: its fresh objects are
+persistent, and `g`'s one reference is to the persistent `u`. -/
+theorem loadI : EnvStep A [] (fun _ => False) hf (fun _ => 0) (heldOf [(0x100, 1)]) s₀ sI := by
+  refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _) (fun _ _ => .inl rfl) ?_
+    (fun _ => Nat.zero_le _) (fun _ => ⟨globalCount_of_check (l := lI) (hl := [(0x100, 1)]) (by decide),
+      fun _ h => by cases h⟩) rfl rfl rfl
+    (fun x o' _ _ => ⟨fun a o ha => by simp [s₀, LeanHeap.ofList] at ha, fun b hb => by simp [s₀] at hb,
+      fun b hb => by simp [s₀] at hb⟩)
+    (fun _ _ h => by cases h) rfl rfl (fun _ _ _ h => by cases h)
+    (fun x o' _ ho' => ?_) (fun _ _ _ => sI_wf.laid.laidOff) (fun _ h => by simp [s₀] at h) rfl rfl rfl rfl
+  · funext q; show heldOf [(0x100, 1)] q = 0 + heldOf [(0x100, 1)] q - 0; omega
+  · rcases sI_heap ho' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨rfl, fun z hz => by simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hz⟩
+    · refine ⟨rfl, fun z hz => ?_⟩
+      obtain rfl : z = 0x40 := by
+        simp [lI.gbI, ObjBody.refs] at hz; omega
+      exact ⟨RelySteps.box 0, rfl, by decide, List.not_mem_nil, GState.not_marked_nil rfl _⟩
+
+/-- The window open on the loaded `g`, its slot null, `u`'s reference the
+getter's, parked. -/
+def wI : GState :=
+  { sI with
+    V := { sI.V with heap := sI.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
+    rd := fun _ => none
+    held := heldOf [(0x40, 1), (0x100, 1)]
+    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+
+/-- The loaded state read through a reader that encodes nothing (the
+window's bytes are not the subject here). -/
+def sI' : GState := { sI with rd := fun _ => none }
+
+/-- **A get on the module's persistent ref opens its window**, saving the
+persistent `u`. -/
+theorem openI :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI' wI := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wI, sI', sI, heldOf, List.lookup, e, beq_false_of_ne e]
+
+theorem wI_pendWF : wI.PendingWF :=
+  openI.pendWF (GState.PendingWF.nil rfl fun _ => rfl) fun x v l' h _ => by
+    simp only [wI, sI', sI, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
+    obtain ⟨rfl, rfl, -, -⟩ := h
+    exact ⟨RelySteps.box 0, rfl, by decide⟩
+
+/-- Retention reads the loaded `g` as holding `u` while its window is open. -/
+example : wI.logHeap 0x100 = some lI.gbI := rfl
+
+/-! ## A persistent ref's whole get (PREF)
+
+A get on a persistent ref holding a scalar, `0x81`: the opening, the
+increment (of a scalar, nothing), and the close. The ref is at count 0
+throughout; physically its slot goes `[0x81] → [0] → [0] → [0x81]`, and as
+retention reads it (`GState.logHeap`) it holds `0x81` at every state. -/
+
+def gS : Obj := (gPHdr, .sealed .ref 16 [0x81])
+
+def sS : GState :=
+  ⟨⟨.ofList [(0x100, gS)], [], []⟩, fun _ => none, heldOf [(0x100, 1)], [], [], [], [], [], [], []⟩
+
+def wS₁ : GState :=
+  { sS with
+    V := { sS.V with heap := sS.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
+    pend := [.refGet 0x100 0x81 false (.parked 0x100)] }
+
+def wS₂ : GState := { wS₁ with pend := [.refGet 0x100 0x81 true (.parked 0x100)] }
+
+def wS₃ : GState :=
+  { wS₂ with
+    V := { wS₂.V with heap := wS₂.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0x81]) }
+    pend := [] }
+
+theorem openS :
+    PendStep A (fun _ => 0) (fun q => if q = 0x81 ∧ ¬ IsScalar 0x81 then 1 else 0) sS wS₁ := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x81) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
+  funext q; simp [wS₁, IsScalar]
+
+theorem incS :
+    PendStep A (fun _ => 0) (fun q => if q = 0x81 ∧ ¬ IsScalar 0x81 then 1 else 0) wS₁ wS₂ := by
+  refine PendStep.getInc (x := 0x100) (w := 0x81) (l := .parked 0x100) (List.mem_singleton_self _)
+    (fun _ => ⟨rfl, rfl, rfl⟩) (fun h => absurd (by decide) h) ?_ rfl rfl rfl rfl rfl ?_
+  · funext q; simp [wS₂, IsScalar]
+  · simp [wS₂, wS₁]
+
+theorem closeS :
+    PendStep A (fun q => if q = 0x81 ∧ ¬ IsScalar 0x81 then 1 else 0) (fun _ => 0) wS₂ wS₃ := by
+  refine PendStep.getClose (x := 0x100) (w := 0x81) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    (List.mem_singleton_self _) (by simp [wS₂, wS₁, LeanHeap.set]) List.not_mem_nil (by decide)
+    (fun h => absurd (by decide) h) rfl ?_ rfl rfl rfl rfl rfl rfl ?_ (fun _ _ => rfl)
+    (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (by decide) (fun h => absurd (by decide) h)
+  · funext q; simp [wS₃, IsScalar]
+  · simp [wS₃, wS₂]
+
+theorem wS₁_pendWF : wS₁.PendingWF :=
+  openS.pendWF (GState.PendingWF.nil rfl fun _ => rfl) fun x v l' h hs => by
+    simp only [wS₁, sS, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
+    obtain ⟨rfl, rfl, -, -⟩ := h
+    exact absurd (by decide) hs
+
+theorem wS₂_pendWF : wS₂.PendingWF :=
+  incS.pendWF wS₁_pendWF fun x v l' h _ => by simp [wS₂, wS₁] at h
+
+/-- At every state of the get, retention reads the persistent ref as
+holding its word. -/
+example : sS.logHeap 0x100 = some gS ∧ wS₁.logHeap 0x100 = some gS ∧
+    wS₂.logHeap 0x100 = some gS ∧ wS₃.logHeap 0x100 = some gS := by
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  simp [wS₃, wS₂, wS₁, gS, GState.logHeap, GState.getWin, LeanHeap.set]
+
+/-- The close carries the logical body back (`PendStep.persistent_log_back`). -/
+example : wS₂.logHeap 0x100 = some gS :=
+  closeS.persistent_log_back wS₂_pendWF
+    (by simp [wS₃, wS₂, wS₁, gS, GState.logHeap, GState.getWin, LeanHeap.set]) rfl
 
 end LeanObjectModelTests.GetWindow

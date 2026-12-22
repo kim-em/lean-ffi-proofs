@@ -2457,7 +2457,8 @@ and its exit are on main.
     premises on `EnvStep.write` and `EnvStep.pending`, `OtherStep.notPending`'s
     credit, `GState.PendKept`'s non-persistence clause, `LiftEntry.noWindow`,
     `LiftAt.noWindow`): another thread's `lean_st_ref_get`
-    (io.cpp:1527-1555) on a multi-threaded ref at a nonzero count as an
+    (io.cpp:1527-1555) on a ref at a shared count, multi-threaded or
+    persistent (PREF: a module initializer's global ref included), as an
     operation in flight, its window between the exchange with null and the
     store back, its receiver lent as an acquisition's object is (`Lender`:
     parked, or a borrowed receiver through owning slots). Retention (`StableReach`,
@@ -2466,7 +2467,7 @@ and its exit are on main.
     the window; `OtherStep.discipline` and the own steps keep the
     discipline through the window's steps (`PendStep.logBody`,
     `PendStep.pendWF`, `PendStep.pendingEdges`). Excluded: other threads'
-    gets of a protected ref (QREF), a persistent ref's get (PREF), the
+    gets of a protected ref (QREF), the
     call's own get (GETWIN-2, with SC), and lifts at a state with a
     window open (`noWindow`, NOWIN), and an interleaving of `getInc`'s
     check and add with another increment's (`getInc` is one step: the

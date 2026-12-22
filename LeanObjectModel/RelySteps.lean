@@ -825,10 +825,14 @@ def threadBound : Nat := 0x10000000
   as the slot it empties (`GState.logHeap`). On a single-threaded ref
   at a positive count `lean_st_ref_get` takes no window: it reads the
   slot and increments the word, an `EnvPrim` increment of an object the
-  getter reaches. A persistent ref (count 0) and one at a stuck count
-  (`rcStuckSt` or below) take the exchange path too, windows this record
-  does not model (`PendingOp.OK` asks a nonzero shared count): a
-  persistent ref's, PREF; a stuck ref's, unshared, STREF (docs/TRUST.md);
+  getter reaches. A persistent ref (count 0, `lean_mark_persistent`, a
+  module initializer's global included) takes the exchange path too
+  (`ref_maybe_mt`: `lean_is_mt || lean_is_persistent`), and its window is
+  this record's (`PendingOp.OK` asks a shared count: multi-threaded or
+  persistent; the increment of a persistent word is a no-op,
+  `incRefN_zero`). One at a stuck count (`rcStuckSt` or below) takes it
+  too, a window this record does not model: unshared, STREF
+  (docs/TRUST.md);
 - `release t a`, thread `t`'s drop of a reference to a multi-threaded
   `a` between its check and its atomic add (`lean_dec_ref_cold`,
   lean.h's `lean_dec_ref` slow path: the relaxed `lean_is_never_freed`
@@ -3333,8 +3337,8 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   take are `skippedInc` entries (`incSkipped`);
 - `getOpen`, `getInc`, `getClose`: a `lean_st_ref_get` on a shared ref
   `x` whose slot holds `w` (`ref_maybe_mt`'s branch, io.cpp:1531-1546),
-  multi-threaded at a nonzero count (a persistent ref's window is not
-  modelled, PREF; a ref at a stuck count is unshared, its get its owner's;
+  at a shared count, multi-threaded or persistent (`lean_st_ref_get` does
+  not branch on persistence; a ref at a stuck count is unshared, its get its owner's;
   a single-threaded ref's get, a read and an increment, is an `EnvPrim`
   increment): `getOpen` is the `exchange(nullptr)`, the slot null, its
   reference to `w` the thread's (`p`), parked with the getter's lender's
@@ -8423,9 +8427,9 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   the steps of the interference premise this file does not derive;
 - a slot write (`SlotWrite`, by each kind's lifecycle) by another thread
   to an object it may share, not being deleted (an `IO.Ref`'s set, swap,
-  take or put; not a get: a multi-threaded ref's is a window,
-  `PendStep.getOpen`, a single-threaded one's a read and an increment,
-  a persistent or stuck one's an unmodelled window, PREF and STREF; a
+  take or put, a persistent ref's included; not a get: a multi-threaded
+  or persistent ref's is a window, `PendStep.getOpen`, a single-threaded
+  one's a read and an increment, a stuck one's an unmodelled window, STREF; a
   thunk's forcing), on no ref with a get window
   open (the runtime's ref primitives spin while its slot is null), its
   header kept, of an object outside
@@ -12031,8 +12035,9 @@ the deletion list and keeps its `stale` entries; an open window's ref
 does not become persistent: `lean_mark_persistent` (object.cpp) reads
 a ref's `m_value` and writes its `m_rc` non-atomically, a data race with
 the getter's exchanges of the slot while the window is open, so no
-race-free execution marks a window's ref mid-window (a persistent ref's
-get, a window on a ref already persistent, is not modelled: PREF). -/
+race-free execution marks a window's ref mid-window. A window on a ref
+already persistent is a record of its own (`PendingOp.OK` asks a shared
+count, persistent included), and this clause holds of it vacuously. -/
 def GState.PendKept (g g' : GState) : Prop :=
   ∀ op ∈ g.pend, ∀ y ∈ op.keptAt g', ∀ o, g.V.heap y = some o →
     (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0) ∧

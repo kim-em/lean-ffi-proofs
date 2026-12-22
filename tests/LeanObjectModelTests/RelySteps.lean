@@ -2024,6 +2024,174 @@ end TwoPaths
 
 end RefSwapRetained
 
+/-! ## Another thread's `Ref.set` on a persistent ref the caller retains (PREF)
+
+`RefSwapRetained` with `g` persistent (count 0, a module initializer's
+global ref, `lean_mark_persistent`): `ref_maybe_mt` sends a persistent
+ref down the atomic path, and the exchange is `EnvStepP.write`'s third
+case (`RefSwapOK`, whose count clause, `isUnshared` false, admits a
+persistent ref) as for a multi-threaded one. -/
+
+namespace RefSwapRetainedPersistent
+
+open RefSet (g₁ c c_eq p p_eq)
+
+def g₀ : Obj := (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+def l : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, g₀)]
+
+def hl : List (Nat × Nat) := [(0x40, 1), (0x80, 1), (0x100, 2)]
+
+def hf : Nat → Nat := heldOf [(0x40, 1), (0x100, 1)]
+
+abbrev Q : Nat → Prop := (· = 0x40)
+
+def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+def s : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+
+def s' : RunState :=
+  ⟨⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, fun _ => none,
+    fun y => heldOf hl y + p y - c y, [], [], [], [], [], [], []⟩, fun _ => 0,
+        fun _ => False, fun _ => False⟩
+
+theorem hf_eq (y : Nat) : hf y = (if y = 0x40 then 1 else 0) + if y = 0x100 then 1 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x100
+    · subst h2; decide
+    · simp [hf, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+theorem held_eq (y : Nat) : heldOf hl y =
+    (if y = 0x40 then 1 else 0) + (if y = 0x80 then 1 else 0) + if y = 0x100 then 2 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x80
+    · subst h2; decide
+    · by_cases h3 : y = 0x100
+      · subst h3; decide
+      · simp [heldOf, hl, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
+          h1, h2, h3]
+
+/-- The caller retains `g`: the first case of `EnvStepP.write` is closed. -/
+theorem retained : Retained hf s.g 0x100 := .root (by decide)
+
+theorem heap_ne {x : Nat} (h : s'.g.V.heap x ≠ s.g.V.heap x) : x = 0x100 :=
+  Classical.byContradiction fun hx => h (by
+    show (if x = 0x100 then _ else _) = _
+    exact ite_eq_right_iff.mpr fun h => absurd h hx)
+
+theorem discipline : Discipline Q hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- What `v` reaches is itself: a box has no fields. -/
+theorem reach_v {z : Nat} (h : OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = 0x80) z) :
+    z = 0x80 := by
+  induction h with
+  | root h => exact h
+  | edge _ ho hlt _ ih => subst ih; cases ho; simp [box, ObjBody.refs, ObjBody.fields] at hlt
+
+/-- The exchange is one the caller can live with: the old word is a scalar. -/
+theorem swapOK : RefSwapOK [] Q hf c s.g 0x100 g₀ g₁.2 :=
+  ⟨⟨16, [1], rfl⟩, by decide,
+    fun y z hy hz => by
+      rw [c_eq] at hy
+      by_cases e : y = 0x80
+      · subst e; obtain rfl := reach_v hz
+        exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+      · simp [e] at hy,
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      subst hP; exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+theorem step : OtherStep A [] Q hf c p s s' := by
+  have hv : s.g.V.heap 0x100 = some g₀ := rfl
+  refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
+      (fun h => by cases h) (by decide) (.inr (.inr swapOK)) rfl
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
+      (fun _ y hy => ?_) (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+  · show c y ≤ heldOf hl y
+    rw [c_eq, held_eq]; (repeat' split) <;> omega
+  · -- the stored `v` is multi-threaded already
+    rw [c_eq] at hy
+    by_cases e : y = 0x80
+    · subst e; exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+    · simp [e] at hy
+  · show c q + 0 + hf q ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; (repeat' split) <;> omega
+  · show c q + 0 + hf q + 0 + 0 + 0 ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; (repeat' split) <;> omega
+  · -- only `g` changes, which the writer holds a reference to
+    rcases hx with hx | hx
+    · obtain rfl := heap_ne (hx.heap_of_rd rfl)
+      exact .inr (.inl (.root (.inl (by decide))))
+    · rw [p_eq] at hx; exact absurd hx (Nat.lt_irrefl 0)
+  · -- the one reference gained is `g`'s to `v`, which the thread holds
+    by_cases e : x = 0x100
+    · subst e
+      cases hx
+      by_cases ey : y = 0x80
+      · subst ey; exact .inr (.inl (.root (.inl (by decide))))
+      · simp [s, V₀, l, g₀, g₁, LeanHeap.ofList, List.lookup, ObjBody.refs, ObjBody.fields,
+          IsScalar, Ne.symm ey] at hy
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this] at hx; rw [hx] at hy
+      simp at hy
+  · obtain rfl := heap_ne (hx.heap_of_rd rfl)
+    cases ho; exact absurd hrc (by decide)
+  · -- the one object written, `g`, is persistent: shared
+    by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **The swap of the persistent `g` keeps the discipline**, though the
+caller retains `g`. -/
+example : Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' :=
+  ⟨(step.discipline discipline).1, (step.discipline discipline).2.1⟩
+
+end RefSwapRetainedPersistent
+
 /-! ## Slot lifecycles and pending tasks
 
 A ref's slot may be replaced by anything; a thunk's closure is claimed
