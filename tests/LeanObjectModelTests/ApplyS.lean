@@ -470,4 +470,205 @@ theorem tApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
           exact Nat.zero_le _
   exact ⟨c, p, u, hr, hV, hrd, hm, hi, hP⟩
 
+/-! ## A release record open across the call's drop (`relCheck`)
+
+The same application, the other thread's step between the call's drops
+now its `lean_dec_ref` of `0x80` testing the count (`PendStep.relCheck`):
+the view and bytes stutter, the record stays open. The call's drop of
+`0x80` runs with it open, `-2` to `-1`; after it the commit's count
+premise fails and only the abort closes the record. -/
+
+/-- Another thread's `relCheck` of `a` from a state with no marking and
+no operation in flight, as a step of theirs: it parks one reference to
+`a` beside the call's and the caller's. -/
+theorem relCheck_other {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} {t a : Nat} {o : Obj}
+    (hm : s.g.marks = []) (hp : s.g.pend = []) (hdl : s.g.dels = []) (ht : t < threadBound)
+    (haD : a ∉ s.g.D) (ho : s.g.V.heap a = some o) (hcw : CountWordAt A s.g.V s.g.rd a)
+    (h1 : Layout.rcStickyDrop < o.1.rc) (h2 : o.1.rc < 0)
+    (hheld : ∀ q, s.mine q + hf q + single a q + s.g.L.count (.incPending q) ≤ s.g.held q) :
+    OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s
+      ⟨{ s.g with pend := [.release t a] }, s.mine, s.mineTok, s.hfTok⟩ := by
+  have hst : PendStep A (fun _ => 0) (fun _ => 0) s.g { s.g with pend := [.release t a] } :=
+    .relCheck ht (by simp [GState.releasers, hp, hdl]) haD ho hcw h1 h2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      (by rw [hp])
+  have hnc : ∀ x, ¬ s.g.Changed { s.g with pend := [.release t a] } x := fun x h => by
+    rcases h with h | ⟨o, -, h⟩
+    · exact h rfl
+    · exact h fun _ _ _ => rfl
+  exact {
+    step := .pending hst fun _ _ _ _ h => by simp [hp] at h
+    notCall := RunState.notCall_of_nil hm hm fun q => by have := hheld q; omega
+    notPending q := by
+      have hph : GState.pendHeld { s.g with pend := [.release t a] } q = single a q := by
+        simp [GState.pendHeld, PendingOp.parked, Lender.parkedAt, single]
+      show 0 + s.mine q + hf q + GState.markHeld { s.g with pend := [.release t a] } q +
+        GState.pendHeld { s.g with pend := [.release t a] } q + s.g.L.count (.incPending q) ≤ s.g.held q + _
+      rw [GState.markHeld_nil (g := { s.g with pend := [.release t a] }) hm, hph]
+      have := hheld q
+      omega
+    mine_eq := rfl
+    access := fun x h => by
+      rcases h with h | h
+      · exact absurd h (hnc x)
+      · exact absurd h (Nat.lt_irrefl 0)
+    stores := fun x o' y hx' hlt => by
+      rw [show s.g.V.heap x = some o' from hx'] at hlt
+      simp only [Option.map_some, Option.getD_some] at hlt
+      exact absurd hlt (Nat.lt_irrefl _)
+    notHeld := fun x _ _ _ h => absurd h (hnc x)
+    visibleGain := fun x o o' y ho ho' hlt _ _ => by
+      rw [show s.g.V.heap x = some o' from ho'] at ho
+      cases ho
+      exact absurd hlt (Nat.lt_irrefl _)
+    mineTok_eq := rfl
+    hfTok_eq := rfl
+    tokens := fun _ _ => ⟨rfl, rfl, fun _ _ _ => rfl⟩
+    staleRule := OtherStep.staleRule_of fun _ _ _ _ => rfl
+    reserved := fun x h => absurd h (GState.not_reserved_nil hm x)
+    newReserved := fun x h => absurd h (GState.not_reserved_nil hm x)
+    writerFrame := fun w hw _ => by simp [GState.writers, hp] at hw
+    callMarks := rfl
+    pend_eq := .inr hst
+    pendFrame := fun op hop => by rw [hp] at hop; cases hop }
+
+/-- The transcript: the inner step a stutter (`(tV₁, trd₁)`), the
+call's drop of `0x80` then `-2` to `-1`. -/
+def clog : ApplyPhaseLog := [([], (tV₁, trd₁)), ([(tV₁, trd₁)], (tV₂', trd₂'))]
+
+def cObs : ApplyObsI ApplyPhaseLog := .scalar ⟨[], clog, (tV₂', trd₂')⟩ []
+
+theorem cApplyS (E : RuntimeEnv A) :
+    ApplyAuxI relSpecIs (ApplyPhaseS A E) 1 (box 0) [0x40, 0x80] (tV, trd) cObs (.ok (box 0, tV₂', trd₂')) :=
+  .scalar (box_isScalar 0) ⟨[.dec 0x40, .dec 0x80], (tV₂', trd₂'), rfl, rfl, by simp [clog],
+    .cons tdec₁ (.cons tdec₂' (.nil _)), fun _ _ _ h => by cases h⟩
+
+/-- The inner policy: a stutter before the second drop. -/
+def cBi : ApplyStepPolicy := fun op k g => op = .scalar [0x40, 0x80] ∧ k = 1 ∧ g = [(tV₁, trd₁)]
+
+/-- The continuation: `0x80` at `-1`. -/
+def cP : Nat → RunState → Prop := fun _ u => u.g.V.heap 0x80 = some sO₁
+
+/-- `0x80` at `-2`, dropped, is at `-1`. -/
+theorem tdec₂'_at {t : ApplySnap} (h : DecRef 0x80 tV₁ trd₁ (.ok t)) : t.1.heap 0x80 = some sO₁ := by
+  obtain ⟨o, ho, h⟩ := h
+  rw [show tV₁.heap 0x80 = some sO from rfl] at ho
+  cases ho
+  rw [show decRef sO.1.rc = some (-1) by decide] at h
+  dsimp only at h
+  rw [iteF (by decide)] at h
+  obtain ⟨o, ho, hst, -⟩ := h
+  rw [hst]
+  rw [show tV₁.heap 0x80 = some sO from rfl] at ho
+  cases ho
+  rfl
+
+/-- **Its domain**: the second drop's `DropDom` at every state the
+stutter can leave, whatever records it opens. -/
+theorem cDom (E : RuntimeEnv A) :
+    ApplyDomS A [] tQ tQ thf relSpecIs E (fun _ es => es = []) cBi cP 1 ts (box 0) [0x40, 0x80] := by
+  intro es s hB htr _
+  subst hB; cases htr
+  rw [iteT (box_isScalar 0)]
+  intro ps hps
+  have hps' : ps = [.dec 0x40, .dec 0x80] := by
+    simp only [ApplyPhaseProg, Option.some.injEq] at hps
+    rw [← hps]; rfl
+  subst hps'
+  intro g e hg htr _ t _
+  simp only at hg
+  subst hg; cases htr
+  refine ⟨⟨fun c hc => absurd hc (no_exhaust (o := sO) rfl (by decide) c), fun _ _ hx => hx.elim⟩,
+    fun u' _ _ g e hg htr _ t ht => ?_⟩
+  obtain ⟨-, -, rfl⟩ := hg
+  cases htr with
+  | cons _ hV hrd hn =>
+    cases hn
+    rw [ApplyPrimI, hV, hrd] at ht
+    refine ⟨⟨fun c hc => ?_, fun _ _ hx => hx.elim⟩, fun u'' hpost _ _ es u hB htr => ?_⟩
+    · rw [hV] at hc
+      exact absurd hc (no_exhaust (o := sO) rfl (by decide) c)
+    · subst hB; cases htr
+      obtain ⟨L₂, -, rfl⟩ := hpost
+      exact tdec₂'_at ht
+
+/-- The ledger after the call's drop of `0x40` has no pending increment. -/
+theorem skips_noInc {L₂ : List InFlight} (h : DropSkips tV.heap tV₁.heap 0x40 L₂) (q : Nat) :
+    ([] ++ L₂).count (InFlight.incPending q) = 0 := by
+  rw [List.nil_append, List.count_eq_zero]
+  intro hx
+  rcases h with ⟨o, o', -, -, rfl⟩ | ⟨F, -, hs, -⟩
+  · split at hx <;> simp at hx
+  · obtain ⟨c, hc⟩ := hs _ hx
+    cases hc
+
+/-- **The transcript realized**: the stutter is the other thread's
+`relCheck` of `0x80` at the state the call's drop of `0x40` leaves, the
+record left open. -/
+theorem cEnv : ApplyEnvStepsS A [] tQ tQ thf (fun _ es => es = []) cBi ts (box 0) [0x40, 0x80] cObs := by
+  refine ⟨rfl, ts, .nil _, fun _ _ ps hps => ?_⟩
+  have hps' : ps = [.dec 0x40, .dec 0x80] := by
+    simp only [ApplyPhaseProg, Option.some.injEq] at hps
+    rw [← hps]; rfl
+  subst hps'
+  refine ⟨rfl, fun _ u' hpost hr => ?_⟩
+  obtain ⟨-, hl, -, -⟩ := hr
+  obtain ⟨L₂, hL₂, rfl⟩ := hpost
+  have hst := relCheck_other (Q := tQ) (hf := thf) (t := 1) (a := 0x80) (o := sO) rfl rfl rfl
+    (by decide) (by simp [ts]) rfl
+    (hl.countWordAt rfl (by
+      rintro (h | h)
+      · simp [ts] at h
+      · exact h (.root (.inl (show 0 < heldOf tmineL 0x80 - single 0x40 0x80 + 0 by decide)))))
+    (by decide) (by decide) fun q => by
+      show heldOf tmineL q - single 0x40 q + 0 + single 0x80 q + ([] ++ L₂).count (InFlight.incPending q) ≤
+        heldOf theldL q - single 0x40 q
+      rw [skips_noInc hL₂ q]
+      by_cases e1 : q = 0x40
+      · subst e1; decide
+      by_cases e2 : q = 0x80
+      · subst e2; decide
+      · rw [xheldOf_keys (by decide) (by simp [e1, e2]), xheldOf_keys (by decide) (by simp [e1, e2])]
+        simp [single, e2]
+  exact ⟨⟨rfl, rfl, rfl⟩, _, .cons hst rfl rfl (.nil _), fun _ u'' _ _ => ⟨rfl, u'', .nil _, trivial⟩⟩
+
+/-- **The application as one run of the caller's**, the record open
+across the call's drop. -/
+theorem cApplyS_run (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A [] tQ tQ thf c₀ p₀ u₀ u₁ ∧
+        ∀ q, ts.mine q - argRefs [box 0, 0x40, 0x80] q ≤ u₁.mine q) (OtherStep A [] tQ thf) c p ts u ∧
+      u.g.V = tV₂' ∧ u.g.rd = trd₂' ∧ u.g.CallIdle ∧ u.g.V.heap 0x80 = some sO₁ := by
+  obtain ⟨c, p, u, hr, hV, hrd, -, -, hi, hP⟩ :=
+    ApplyAuxI.nestRunS₁ (Ψ := []) (fun _ h => h) (fun _ h _ => h.elim) (fun _ _ _ _ _ h => nomatch h.1)
+      (fun _ _ _ _ _ h => nomatch h.1) (cApplyS E) ts rfl rfl (cDom E) cEnv tdisc tlaid ttoks
+      (GState.callIdle_nil rfl) fun q => by
+        by_cases e1 : q = 0x40
+        · subst e1; decide
+        by_cases e2 : q = 0x80
+        · subst e2; decide
+        unfold argRefs
+        split
+        · exact Nat.zero_le _
+        · rename_i hq
+          have h0 : q ≠ box 0 := fun h => hq (h ▸ box_isScalar 0)
+          rw [List.count_eq_zero.mpr (by simp [h0, e1, e2])]
+          exact Nat.zero_le _
+  exact ⟨c, p, u, hr, hV, hrd, hi, hP⟩
+
+/-- **After the call's drop, the record still open**: the call's drop
+keeps the operations in flight (`ApplyPrimPost`), and at `-1` the
+commit's count premise fails while the abort closes the record. -/
+theorem cAfter {e u : RunState} {t : ApplySnap} (hp : e.g.pend = [.release 1 0x80])
+    (hpost : ApplyPrimPost (.dec 0x80) e t u) (hV : t.1 = tV₂') :
+    u.g.pend = [.release 1 0x80] ∧
+      (¬ ∃ o, u.g.V.heap 0x80 = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1) ∧
+      PendStep A (fun _ => 0) (fun _ => 0) u.g { u.g with pend := [] } := by
+  obtain ⟨L₂, -, rfl⟩ := hpost
+  have hu : t.1.heap 0x80 = some sO₁ := by rw [hV]; rfl
+  refine ⟨hp, fun ⟨o, ho, _, h⟩ => ?_, .relAbort (t := 1) (a := 0x80) (by simp [hp])
+    (fun o ho h => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl (by simp [hp])⟩
+  · change t.1.heap 0x80 = some o at ho
+    rw [hu] at ho; cases ho; exact absurd h (by decide)
+  · change t.1.heap 0x80 = some o at ho
+    rw [hu] at ho; cases ho; exact absurd h.2 (by decide)
+
 end LeanObjectModelTests.ApplyS
