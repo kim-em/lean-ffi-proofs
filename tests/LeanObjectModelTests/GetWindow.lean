@@ -33,8 +33,9 @@ on `g` has exchanged the slot with null and not yet stored the word back
   (`persistent_ok`), another thread's step in the discipline (`otherP`,
   `discP'`), on a module initializer's ref loaded by an assumed step
   (`loadI`, `openI`), and its whole get, opening, increment and close, is
-  three `PendStep`s keeping the ref as retention reads it (`openS`,
-  `incS`, `closeS`). It changes the persistent ref physically, so
+  three `PendStep`s keeping the ref as retention reads it: saving a
+  persistent box, whose increment leaves its count 0 (`openU`, `incU`,
+  `closeU`), and saving a scalar (`openS`, `incS`, `closeS`). It changes the persistent ref physically, so
   `PendStep.persistent_back` asks that no window on it open or close
   (`persistent_back_needs_quiet`).
 -/
@@ -706,35 +707,47 @@ theorem loadI : EnvStep A [] (fun _ => False) hf (fun _ => 0) (heldOf [(0x100, 1
         simp [lI.gbI, ObjBody.refs] at hz; omega
       exact ⟨RelySteps.box 0, rfl, by decide, List.not_mem_nil, GState.not_marked_nil rfl _⟩
 
-/-- The window open on the loaded `g`, its slot null, `u`'s reference the
-getter's, parked. -/
+/-- `g` with its slot taken, encoded. -/
+def lWI : List (Nat × Obj) := [(0x40, RelySteps.box 0), (0x100, (gPHdr, .sealed .ref 16 [0]))]
+
+/-- The window open on the loaded `g`, its slot null and its bytes so
+encoded, `u`'s reference the getter's, parked. -/
 def wI : GState :=
   { sI with
     V := { sI.V with heap := sI.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
-    rd := fun _ => none
+    rd := readerOf lWI
     held := heldOf [(0x40, 1), (0x100, 1)]
     pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
 
-/-- The loaded state read through a reader that encodes nothing (the
-window's bytes are not the subject here). -/
-def sI' : GState := { sI with rd := fun _ => none }
+/-- The opening writes only `g`'s storage. -/
+theorem writesI : WritesOnly sI.rd wI.rd 0x100 (Obj.extent lI.gbI) := by
+  intro x hx
+  have hb : (RelySteps.box 0).encode.length = 16 := by decide
+  have h1 : lI.gbI.encode.length = 16 := by decide
+  have h2 : Obj.encode (gPHdr, ObjBody.sealed .ref 16 [0]) = g0P.encode := rfl
+  have h2' : g0P.encode.length = 16 := by decide
+  have he : lI.gbI.extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x100 ≤ x ∧ x < 0x100 + 16) := by omega
+  simp only [sI, wI, readerOf, lI, lWI, List.find?_cons, hb, h1, h2, h2', hn, decide_false]
 
-/-- **A get on the module's persistent ref opens its window**, saving the
-persistent `u`. -/
+/-- **A get on the module's persistent ref opens its window**, from the
+load's result, saving the persistent `u`, with encoded bytes before and
+after. -/
 theorem openI :
-    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI' wI := by
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI wI := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
     rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
-    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
+    writesI (fun _ => by decide)
   funext q
   by_cases e : q = 0x40
   · subst e; decide
-  · simp [wI, sI', sI, heldOf, List.lookup, e, beq_false_of_ne e]
+  · simp [wI, sI, heldOf, List.lookup, e, beq_false_of_ne e]
 
 theorem wI_pendWF : wI.PendingWF :=
   openI.pendWF (GState.PendingWF.nil rfl fun _ => rfl) fun x v l' h _ => by
-    simp only [wI, sI', sI, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
+    simp only [wI, sI, List.cons.injEq, PendingOp.refGet.injEq, and_true] at h
     obtain ⟨rfl, rfl, -, -⟩ := h
     exact ⟨RelySteps.box 0, rfl, by decide⟩
 
@@ -809,5 +822,102 @@ example : sS.logHeap 0x100 = some gS ∧ wS₁.logHeap 0x100 = some gS ∧
 example : wS₂.logHeap 0x100 = some gS :=
   closeS.persistent_log_back wS₂_pendWF
     (by simp [wS₃, wS₂, wS₁, gS, GState.logHeap, GState.getWin, LeanHeap.set]) rfl
+
+/-! ## A persistent ref's whole get, saving a persistent box (PREF)
+
+A get on the persistent `g` holding the persistent box `u` (`0x40`, count
+0): the opening, the increment of `u` (`lean_inc` on a persistent count,
+a no-op, `incRefN_zero`), and the close. Physically `g`'s slot goes
+`[0x40] → [0] → [0] → [0x40]` and `u`'s count stays 0; as retention reads
+it, `g` holds `u` at every state. The reader carries `u`'s count word
+alone (`rdU`), which is all the increment reads. -/
+
+def gU : Obj := (gPHdr, .sealed .ref 16 [0x40])
+
+/-- `u`'s count word, the one the increment reads. -/
+def rdU : ByteReader := setRcBytes (fun _ => none) 0
+
+def sU : GState :=
+  ⟨⟨.ofList [(0x40, RelySteps.box 0), (0x100, gU)], [], []⟩, rdU, heldOf [(0x100, 1)], [], [], [], [],
+    [], [], []⟩
+
+def wU₁ : GState :=
+  { sU with
+    V := { sU.V with heap := sU.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0]) }
+    held := heldOf [(0x40, 1), (0x100, 1)]
+    pend := [.refGet 0x100 0x40 false (.parked 0x100)] }
+
+def wU₂ : GState :=
+  { wU₁ with
+    V := { wU₁.V with heap := wU₁.V.heap.setRc 0x40 (incRefN 0 1) }
+    held := heldOf [(0x40, 2), (0x100, 1)]
+    L := [] ++ List.replicate (incSkipped 0 1) (.skippedInc 0x40)
+    pend := [.refGet 0x100 0x40 true (.parked 0x100)] }
+
+def wU₃ : GState :=
+  { wU₂ with
+    V := { wU₂.V with heap := wU₂.V.heap.set 0x100 (gPHdr, .sealed .ref 16 [0x40]) }
+    held := heldOf [(0x40, 1), (0x100, 1)]
+    pend := [] }
+
+theorem rdU_none {x : Nat} (h : ¬ (0x40 ≤ x ∧ x < 0x44)) : rdU x = none := by
+  simp [rdU, setRcBytes, h]
+
+theorem openU :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sU wU₁ := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => by
+      have := h.2.2.1 0 (by simp [hdrBytes_length]); simp [sU, rdU, setRcBytes] at this)
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wU₁, sU, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- **The increment of the persistent `u`**: a `getInc` whose `lean_inc`
+leaves `u`'s count 0 (`incRefN_zero`), its word only read. -/
+theorem incU :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) wU₁ wU₂ := by
+  refine PendStep.getInc (x := 0x100) (w := 0x40) (l := .parked 0x100) (List.mem_singleton_self _)
+    (fun h => absurd h (by decide)) (fun _ => ?_) ?_ rfl rfl rfl rfl rfl ?_
+  · refine ⟨RelySteps.box 0, List.not_mem_nil, rfl, show RcRange 0 from ⟨by decide, by decide⟩,
+      ⟨RelySteps.box 0, rfl, by decide, show RcRange 0 from ⟨by decide, by decide⟩, setRcBytes_at _ _, by decide, fun h => absurd rfl h⟩,
+      fun o ho hne => ?_, ⟨RelySteps.box 0, rfl, rfl, fun _ _ => rfl, ?_⟩, rfl⟩
+    · cases ho; exact absurd (incRefN_zero 1) hne
+    · show BytesAt rdU 0x40 (rcBytes (incRefN 0 1))
+      rw [incRefN_zero]; exact setRcBytes_at _ _
+  · funext q
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [wU₂, wU₁, heldOf, List.lookup, e, beq_false_of_ne e]
+  · simp [wU₂, wU₁]
+
+theorem closeU :
+    PendStep A (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (fun _ => 0) wU₂ wU₃ := by
+  refine PendStep.getClose (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .parked 0x100)
+    (List.mem_singleton_self _) (by simp [wU₂, wU₁, LeanHeap.set, LeanHeap.setRc]) List.not_mem_nil
+    (by decide) (fun _ => ⟨List.not_mem_nil, by simp [wU₂, wU₁, sU, LeanHeap.set, LeanHeap.setRc,
+      LeanHeap.ofList], by decide⟩) rfl ?_ rfl rfl rfl rfl rfl rfl ?_ (fun _ _ => rfl)
+    (fun h => by
+      have := h.2.2.1 0 (by simp [hdrBytes_length]); simp [wU₂, wU₁, sU, rdU, setRcBytes] at this)
+    (by decide) (fun _ => ⟨({ (RelySteps.box 0).1 with rc := incRefN 0 1 }, (RelySteps.box 0).2),
+      by simp [wU₂, wU₁, sU, LeanHeap.set, LeanHeap.setRc, LeanHeap.ofList],
+      show isUnshared (incRefN 0 1) = false by rw [incRefN_zero]; decide, GState.not_marked_nil rfl _⟩)
+  · funext q
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [wU₃, wU₂, heldOf, List.lookup, e, beq_false_of_ne e]
+  · simp [wU₃, wU₂]
+
+/-- `u`'s count stays 0 through the increment, and at every state of the
+get retention reads `g` as holding `u`. -/
+example : wU₂.V.heap 0x40 = some (RelySteps.box 0) ∧ sU.logHeap 0x100 = some gU ∧
+    wU₁.logHeap 0x100 = some gU ∧ wU₂.logHeap 0x100 = some gU ∧ wU₃.logHeap 0x100 = some gU := by
+  refine ⟨?_, rfl, rfl, ?_, ?_⟩
+  · simp [wU₂, wU₁, sU, LeanHeap.set, LeanHeap.setRc, LeanHeap.ofList, incRefN_zero]; rfl
+  · simp [wU₂, wU₁, sU, gU, GState.logHeap, GState.getWin, LeanHeap.set, LeanHeap.setRc,
+      PendingOp.getWord?, ObjBody.refill]
+  · simp [wU₃, wU₂, wU₁, sU, gU, GState.logHeap, GState.getWin, LeanHeap.set]
 
 end LeanObjectModelTests.GetWindow

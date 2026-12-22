@@ -2458,7 +2458,9 @@ and its exit are on main.
     credit, `GState.PendKept`'s non-persistence clause, `LiftEntry.noWindow`,
     `LiftAt.noWindow`): another thread's `lean_st_ref_get`
     (io.cpp:1527-1555) on a ref at a shared count, multi-threaded or
-    persistent (PREF: a module initializer's global ref included), as an
+    persistent (PREF: a module initializer's global ref included; a
+    getter that reaches a persistent global directly lends it through a
+    ghost reference, a no-op `lean_inc` of the persistent count), as an
     operation in flight, its window between the exchange with null and the
     store back, its receiver lent as an acquisition's object is (`Lender`:
     parked, or a borrowed receiver through owning slots). Retention (`StableReach`,

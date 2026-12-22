@@ -808,8 +808,8 @@ def threadBound : Nat := 0x10000000
   (`PendingEdgesWF`). A writer starts, advances and finishes within the
   run by its own steps (`PendStep`, `EnvStepP.pending`);
 - `refGet x w incd lender`, an open get window: `lean_st_ref_get` on a
-  multi-threaded ref `x` at a nonzero count (`ref_maybe_mt`,
-  io.cpp:1527-1555) has exchanged its `m_value` slot, which held `w`,
+  ref `x` at a shared count, multi-threaded or persistent (`ref_maybe_mt`,
+  io.cpp:1527-1555; a stuck count is not modelled, STREF) has exchanged its `m_value` slot, which held `w`,
   with null, and, once `incd`, incremented `w`; it writes `w` back next
   (`exchange(val)`), and returns the increment's reference. While the
   slot is null every other ref primitive on `x` spins (`get` and `take`
@@ -830,7 +830,13 @@ def threadBound : Nat := 0x10000000
   (`ref_maybe_mt`: `lean_is_mt || lean_is_persistent`), and its window is
   this record's (`PendingOp.OK` asks a shared count: multi-threaded or
   persistent; the increment of a persistent word is a no-op,
-  `incRefN_zero`). One at a stuck count (`rcStuckSt` or below) takes it
+  `incRefN_zero`). A getter that reaches a persistent global ref
+  directly, holding no reference to it and no owning path from one (a
+  module's global read through its address), lends it here through a
+  ghost reference: `lean_inc` of a persistent count is a no-op
+  (`incRefN_zero`), so an `EnvPrim` increment that changes no byte gives
+  the getter the reference `Lender.parked` asks, and a drop after the get
+  returns it. One at a stuck count (`rcStuckSt` or below) takes it
   too, a window this record does not model: unshared, STREF
   (docs/TRUST.md);
 - `release t a`, thread `t`'s drop of a reference to a multi-threaded
@@ -10994,11 +11000,20 @@ theorem PendStep.incPending_drop {c p : Nat → Nat} {s s' : GState} (h : PendSt
   | relCommit _ _ _ _ _ _ _ _ _ _ hL => rw [hL] at hq; omega
   | relAbort _ _ _ _ _ hL => rw [hL] at hq; omega
 
+theorem GState.winCount_cons {g g' : GState} {op : PendingOp} (h : g'.pend = op :: g.pend) (x : Nat) :
+    g'.winCount x = g.winCount x + if (op.getWord? x).isSome then 1 else 0 := by
+  unfold GState.winCount; rw [h, List.countP_cons]
+
+theorem GState.winCount_erase {g g' : GState} {op : PendingOp} (hm : op ∈ g.pend)
+    (h : g'.pend = g.pend.erase op) (x : Nat) :
+    g'.winCount x + (if (op.getWord? x).isSome then 1 else 0) = g.winCount x := by
+  unfold GState.winCount; rw [h, (List.perm_cons_erase hm).countP_eq, List.countP_cons]
+
 /-- **A persistent object after an operation in flight's step** was there
 before it, unchanged, or is a ref whose window the step opens or closes
 (PREF: a window on a persistent ref, `PendStep.getOpen`, `getClose`), its
-header kept and its slot exchanged, the step changing the count of a
-record of a window on it. Otherwise: a store writes its fresh
+header kept and its slot exchanged, the step changing the number of
+windows on it (`GState.winCount`). Otherwise: a store writes its fresh
 destination's slot (at count 1), a resolution moves a count that is not
 persistent unless it leaves it so (`incRefN_ne_zero`), a commit a
 multi-threaded one. -/
@@ -11006,8 +11021,7 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
     {r : Nat} {o' : Obj} (ho' : s'.V.heap r = some o') (h0 : o'.1.rc = 0) :
     s.V.heap r = some o' ∨
       ∃ hd size v v', s.V.heap r = some (hd, .sealed .ref size [v]) ∧
-        o' = (hd, .sealed .ref size [v']) ∧
-        ∃ w b l, s'.pend.count (.refGet r w b l) ≠ s.pend.count (.refGet r w b l) := by
+        o' = (hd, .sealed .ref size [v']) ∧ s'.winCount r ≠ s.winCount r := by
   cases h with
   | start _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | @store _ _ w hd cap xs a _ _ _ _ _ _ _ _ hV _ _ _ _ _ _ _ _ _ _ _ hrc =>
@@ -11040,7 +11054,8 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
     split at ho'
     · next e =>
       subst e; cases ho'
-      exact .inr ⟨hd, size, w, 0, hx, rfl, w, false, l, by rw [hpd]; simp⟩
+      refine .inr ⟨hd, size, w, 0, hx, rfl, ?_⟩
+      rw [GState.winCount_cons hpd r]; simp [PendingOp.getWord?]
     · exact .inl ho'
   | @getInc _ _ _ w _ _ hsc hpt =>
     by_cases hs : IsScalar w
@@ -11060,9 +11075,10 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
     split at ho'
     · next e =>
       subst e; cases ho'
-      refine .inr ⟨hd, size, 0, w, hx, rfl, w, true, l, ?_⟩
-      have hpos := List.count_pos_iff.2 hmem
-      rw [hpd, List.count_erase_self]; omega
+      refine .inr ⟨hd, size, 0, w, hx, rfl, ?_⟩
+      have e := GState.winCount_erase hmem hpd r
+      simp only [PendingOp.getWord?, ite_true, Option.isSome_some] at e
+      omega
     · exact .inl ho'
   | relCheck _ _ _ _ _ _ _ hV => rw [hV] at ho'; exact .inl ho'
   | @relCommit _ _ _ a o _ _ _ ho hst hrc _ _ hi =>
@@ -11076,18 +11092,19 @@ theorem PendStep.persistent_back_or {c p : Nat → Nat} {s s' : GState} (h : Pen
   | relAbort _ _ hV => rw [hV] at ho'; exact .inl ho'
 
 /-- A persistent object after an operation in flight's step that opens
-or closes no window on it was there before it, unchanged
+or closes no window on it (keeps its `GState.winCount`; an increment,
+`getInc`, changes a window's phase, not their number) was there before it, unchanged
 (`PendStep.persistent_back_or`). The premise is needed: a window on a
 persistent ref (PREF) empties its slot and writes it back, its count 0
 throughout (`LeanObjectModelTests.GetWindow.persistent_back_needs_quiet`);
 what it keeps are its header (`PendStep.persistent_header_back`) and, read
 as retention reads it, its body (`PendStep.persistent_log_back`). -/
 theorem PendStep.persistent_back {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s')
-    {r : Nat} (hquiet : ∀ w b l, s'.pend.count (.refGet r w b l) = s.pend.count (.refGet r w b l))
+    {r : Nat} (hquiet : s'.winCount r = s.winCount r)
     {o' : Obj} (ho' : s'.V.heap r = some o') (h0 : o'.1.rc = 0) : s.V.heap r = some o' := by
-  rcases h.persistent_back_or ho' h0 with e | ⟨-, -, -, -, -, -, w, b, l, hne⟩
+  rcases h.persistent_back_or ho' h0 with e | ⟨-, -, -, -, -, -, hne⟩
   · exact e
-  · exact absurd (hquiet w b l) hne
+  · exact absurd hquiet hne
 
 /-- **A persistent object's header after an operation in flight's step**
 was its header before it (`PendStep.persistent_back_or`): a window on a
@@ -13079,15 +13096,6 @@ theorem Lender.OK.mono_nodes {g g' : GState} {a : Nat} {l : Lender} (h : l.OK g 
     obtain ⟨hc, r, o, hr, ho, h0⟩ := h
     obtain ⟨o', ho', h0'⟩ := hper r (List.mem_of_mem_head? hr) o ho h0
     exact ⟨GState.ChainTo.mono (g := g) hc (fun y hy => hD y (hc.2.1 y hy)) hown, r, o', hr, ho', h0'⟩
-
-theorem GState.winCount_cons {g g' : GState} {op : PendingOp} (h : g'.pend = op :: g.pend) (x : Nat) :
-    g'.winCount x = g.winCount x + if (op.getWord? x).isSome then 1 else 0 := by
-  unfold GState.winCount; rw [h, List.countP_cons]
-
-theorem GState.winCount_erase {g g' : GState} {op : PendingOp} (hm : op ∈ g.pend)
-    (h : g'.pend = g.pend.erase op) (x : Nat) :
-    g'.winCount x + (if (op.getWord? x).isSome then 1 else 0) = g.winCount x := by
-  unfold GState.winCount; rw [h, (List.perm_cons_erase hm).countP_eq, List.countP_cons]
 
 theorem GState.winCount_map {g g' : GState} {f : PendingOp → PendingOp} {x : Nat}
     (h : g'.pend = g.pend.map f) (hf : ∀ op, (f op).getWord? x = op.getWord? x) :
