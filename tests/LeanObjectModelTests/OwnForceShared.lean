@@ -161,7 +161,8 @@ thunk disjunct), the closure's reference passing to the thread, as an
 theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
   have hv : s₀.g.V.heap 0x40 = some T₀ := rfl
   refine ⟨.write (x := 0x40) (o := T₀) (b := T₁.2) hv (.thunkClaim (by decide))
-      (fun h => by cases h) (by decide) (.inr ⟨⟨24, [0, 0x80], rfl⟩, by decide⟩) rfl
+      (fun h => by cases h) (by decide) (.inr ⟨⟨24, [0, 0x80], rfl⟩, by decide,
+        fun _ _ hy _ => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)⟩) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
@@ -235,7 +236,8 @@ the caller retains, as an `OtherStep`; the scalar stores no reference. -/
 theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
   have hv : s₁.g.V.heap 0x40 = some (tHdr, T₁.2) := rfl
   refine ⟨.write (x := 0x40) (o := (tHdr, T₁.2)) (b := T₂.2) hv (.thunkValue (by decide))
-      (fun h => by cases h) (by decide) (.inr ⟨⟨24, [0, 0], rfl⟩, by decide⟩) rfl
+      (fun h => by cases h) (by decide) (.inr ⟨⟨24, [0, 0], rfl⟩, by decide,
+        fun _ _ hy _ => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)⟩) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
@@ -280,13 +282,15 @@ the thunk, unprotected and retained by the caller, its closure taken by
 another thread (`s₁`), then published by it; the waiter, whose exchange
 read a null closure, reads `lean_box(0)` (`ThunkGet`), holding what it
 held, the discipline kept, and the run is a forcing's outcome
-(`Outcome.waiter`, from the shared thunk with its closure taken). -/
+(`Outcome.waiter`, from the shared thunk with its closure taken, which
+the caller's frame keeps alive). -/
 example (S : CodeSpecs) (E : RuntimeEnv A) : s₂.mine = s₁.mine ∧ Discipline Q hf s₂ ∧
     ThunkGet 0x40 s₂.g.V s₂.g.rd (.ok (box 0, s₂.g.V, s₂.g.rd)) ∧
     ThunkForceShared.Outcome A Q hf S E 0x40 (box 0) s₁ s₂ := by
   have h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c₂ p₂ s₁ s₂ := .env step₂ (.done _)
   obtain ⟨hm, hd, hg⟩ := ThunkForceShared.waiterRun disc₁ h s₂_T (by decide)
-  exact ⟨hm, hd, hg, ThunkForceShared.Outcome.waiter (w := 0) rfl (by decide) h s₂_T (by decide)⟩
+  exact ⟨hm, hd, hg, ThunkForceShared.Outcome.waiter (w := 0) rfl (by decide) h s₂_T (by decide)
+    (.inl (by decide))⟩
 
 /-! ## Retention through a closure slot is not stable -/
 

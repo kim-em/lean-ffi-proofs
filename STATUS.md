@@ -1812,8 +1812,12 @@ and its exit are on main.
     `ThunkForceShared.Outcome`; trusted changes in `RelySteps.lean`:
     `StableReach` for `Discipline.retained`, `EnvStep.write` admitting
     another thread's claim or publication of a shared thunk the caller
-    retains, the own step `OwnStepM.thunk`, and `InPlaceStep`'s lent
-    shared thunk's slot write). `lean_thunk_get_core`'s `!is_unshared`
+    retains, what it publishes there shared throughout, the own step
+    `OwnStepM.thunk`, `InPlaceStep`'s lent shared thunk's slot write,
+    and `PendingOp.OK`'s `GState.NoClosureLender`: no acquisition in
+    flight borrows through an unforced thunk's `m_closure`, which the
+    runtime reads only in the exchange, so the call's own claim and
+    store keep every lender, `GState.PendingWF.not_slotWrite`). `lean_thunk_get_core`'s `!is_unshared`
     path (a multi-threaded count above `LEAN_RC_STUCK_ST`, or a
     persistent one): the winner (`ThunkForceShared.winnerRun`) protects
     the thunk from its claim (`Discipline.protect`: an idle call's
@@ -1827,8 +1831,11 @@ and its exit are on main.
     marking's root; `ThunkForceShared.ownRun` derives the application
     from the closure's contract, `Apply1` in `ApplyDom`, and the
     result's marking, `ThunkForceShared.MarkPhase`: none for a scalar or
-    shared result, or the call's own marking rooted at it, a premise
-    over the application's end), and the publication
+    shared result, or the call's own marking rooted at it, other threads'
+    steps alone before and after it, a premise over every state at the
+    application's end, which only a result needing no marking meets in
+    general; `ThunkForceShared.ownRunAt` takes the marking at the
+    application end a client built), and the publication
     (`OwnStepM.thunkValueShared`: what the result reaches shared, whoever
     holds it, the call and its caller's frame keeping aliases of an
     object already multi-threaded as in the runtime), as one run of own
@@ -1845,10 +1852,13 @@ and its exit are on main.
     threads' steps alone, one of them the winner's publication
     (`EnvStep.write`), and reads the value (`ThunkGet`), the discipline
     kept. `ThunkForceShared.Outcome` takes the two paths with their
-    witnesses: the winner's claim of a shared unforced thunk, the
-    closure's application by its contract, the marking phase and the
-    store, or a waiter's start at a shared thunk whose closure is taken
-    and its other threads' steps alone; the value is never null. Which other thread
+    witnesses: the winner's claim of a shared unforced thunk as an own
+    step, the closure's application by its contract, the run to its
+    end, idle there, the marking phase and the store as an own step,
+    composing into one run (`ThunkForceShared.Outcome.run`), or a
+    waiter's start at a shared thunk whose closure is taken, kept alive
+    by the caller's frame or persistent, and its other threads' steps
+    alone; the value is never null. Which other thread
     publishes is not asked: `EnvStep.write` lets any other thread write
     a shared retained thunk's slots outside `Q`, an over-approximation
     of the runtime, where only the thread that exchanged the closure out
@@ -1869,25 +1879,35 @@ and its exit are on main.
     `mine + hf`, #128), and the shared publication, the thunk's state at
     the store asked. Spawning a task marks the task's closure in the
     spawning thread (`lean_mark_mt`, object.cpp:1236-1262), so it is the
-    call's own marking that marks the thunk. Not yet covered (queued):
-    a non-vacuity witness of that run, a closure whose code shares the
-    lent thunk it is forcing, the forcing completing as the shared
-    path's winner. Another thread's marking does not reach a lent
+    call's own marking that marks the thunk. `mixedRun` composes the
+    steps around a given run and is not vacuous
+    (`tests/LeanObjectModelTests/OwnForceSharedMixed.lean`: the call's
+    own `lean_mark_mt` of the lent thunk, three walk steps, and a
+    shared closure's application, the thunk ending forced and shared,
+    the marking's `MarkMtCall.Ret` realized). Not yet covered (queued):
+    that the run is the closure's application followed by the
+    result's marking (an `Outcome` for the mixed path), and a closure
+    whose code itself shares the lent thunk it is forcing. Another thread's marking does not reach a lent
     unshared thunk: protected, it is not `OtherAccessible`
     (`Discipline.owned`); unprotected, the frame makes it visible
     (`OtherStep.newReserved`) and another thread leaves a held unshared
     object as it is (`OtherStep.notHeld`). A caller's loan
     (`LoanLive`) of a shared object may end at a publication
-    (`TRun.loanOutcome`'s third ending, `OwnPublished`); one of an
+    (`TRun.loanOutcome`'s third ending, `OwnStepPublishes`: a shared
+    thunk's write whose consumed reference reaches it); one of an
     unshared object never does (`TRun.loan_kept`, `TRun.nestKept` ask
-    it unshared). `StableReach` drops every thunk's closure slot, so a
+    it unshared), and one of a shared object is kept or so ended
+    (`TRun.loan_kept_or_published`, `TRun.nestKept_or_published`, no
+    unshared premise: what `loan_kept` and `nestKept` gave a shared
+    loan before shared thunks, every run without such a write keeping
+    it). `StableReach` drops every thunk's closure slot, so a
     multi-threaded object a caller retains only through an unforced
     thunk's closure cannot be protected (`Discipline.retained`), even
     when the thunk is unshared or protected: a restriction on the
     protected objects a client chooses, not on the runs covered. A closure
     whose code forces again the thunk it is forcing has no end in the
     runtime, as for the single-threaded path. The other threads' newly reaching the
-    published graph is accounted (`OwnPublished`: `OwnStepM.accessible_back`,
+    published graph is accounted (`OwnStepPublishes`: `OwnStepM.accessible_back`,
     `otherAccessible_back`, `delAccess_back`). Non-vacuity
     (`tests/LeanObjectModelTests/OwnForceSharedWinner.lean`,
     `OwnForceShared.lean`): a winner on a thunk at `-2`, protected by

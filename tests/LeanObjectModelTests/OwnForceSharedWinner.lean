@@ -564,10 +564,10 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
 release, in its domain `hdom`), then no marking (`K` already
 multi-threaded at the application's end: `MarkPhase`'s other-threads-only
 alternative, the empty run), then the store. The outcome comes from
-`ownRun`; its run is then extended in front by the other thread's
-increment and drop of the protected `T` at the start (`incDecLoop`:
-before the claim, `T` at `-2` to `-3` and back), and stays a winner's
-outcome. (`ownRun`'s marking phase cannot host them: `hmark` is given
+`ownRun`, its phases one run from `σ` (`Outcome.run`); the run here is
+`ownRun`'s extended in front by the other thread's increment and drop
+of the protected `T` (`incDecLoop`: before the claim, `T` at `-2` to `-3`
+and back to `σ`), another run to the same end. (`ownRun`'s marking phase cannot host them: `hmark` is given
 for every state of the discipline at the application's view, whose
 ledger and holdings it does not fix; one with a `decPending` of `T`, a
 release of the other thread's reference not yet committed, has no
@@ -589,12 +589,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     (GState.not_reserved_nil rfl _) (by decide) (by decide)
   have hR' : GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) _ _ σ u :=
     .env hinc (.env hdec hR)
-  refine ⟨_, _, u, hR', hm, hT, hd, hl, hr0, hm', hT', ?_⟩
-  rcases hO with ⟨hdr, size, c', rd₁', V₂, rd₂, u₀, v, hdr₂, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-      h11, h12, -⟩ | ⟨⟨hdr, size, w, h0, -⟩, -⟩
-  · exact .inl ⟨hdr, size, c', rd₁', V₂, rd₂, u₀, v, hdr₂, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-      h11, h12, _, _, hR'⟩
-  · rw [show σ.g.V.heap 0x40 = some T from rfl] at h0; cases h0
+  exact ⟨_, _, u, hR', hm, hT, hd, hl, hr0, hm', hT', hO⟩
 
 /-! ## The publication's guards -/
 

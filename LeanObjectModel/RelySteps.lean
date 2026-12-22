@@ -5731,7 +5731,12 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   claim and publish (`lean_thunk_get_core`'s atomic exchange and
   store), so what the caller retains only through its closure it may
   lose (`StableReach`, the discipline's retention, does not count that
-  slot). The transfers are per slot: every
+  slot). Into a thunk the caller retains, what the stored reference
+  reaches through owning edges is shared and no split marking's
+  unpublished mark, as the call's own publication (`OwnStepM.thunk`):
+  the winner marks the result first (`lean_mark_mt`, object.cpp:569),
+  so the waiter that reads it reaches no single-threaded object. The
+  transfers are per slot: every
   reference the old slots held is the thread's produced reference (`p`),
   every one the new slots hold is consumed (`c`, held), so a swap of a
   slot's value for the same value consumes the writer's reference and
@@ -5843,7 +5848,9 @@ inductive EnvStep (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) :
       s'.raw = s.raw → s'.resv = s.resv → s'.marks = s.marks → EnvStep A Q hf c p s s'
   | write {c p : Nat → Nat} {s s' : GState} {x : Nat} {o : Obj} {b : ObjBody} :
       s.V.heap x = some o → SlotWrite o.2 b → x ∉ s.D → ¬ Q x →
-      (¬ Retained hf s x ∨ (∃ size w, o.2 = .sealed .thunk size w) ∧ isUnshared o.1.rc = false) →
+      (¬ Retained hf s x ∨ (∃ size w, o.2 = .sealed .thunk size w) ∧ isUnshared o.1.rc = false ∧
+        ∀ y z, 0 < c y → OwnedReach s.V.heap s.L (fun _ => True) (· = y) z →
+          ∃ oz, s.V.heap z = some oz ∧ isUnshared oz.1.rc = false ∧ ¬ s.Marked z) →
       s'.V = { s.V with heap := s.V.heap.set x (o.1, b) } →
       (∀ y, c y = b.refs.count y) → (∀ y, p y = o.2.refs.count y) →
       (∀ y, c y ≤ s.held y) → s'.held = (fun y => s.held y + p y - c y) →
@@ -7385,8 +7392,8 @@ discipline's rules for it:
 - a slot write (`EnvStep.write`, relative to the caller's `hf`) writes
   no object of `Q`, and none the caller retains but a shared thunk,
   whose claim and publication another thread may make while the caller
-  waits on it (a thunk the call forces itself it protects,
-  `Discipline.protect`);
+  waits on it, what it publishes there shared throughout (a thunk the
+  call forces itself it protects, `Discipline.protect`);
 - an unshared object it writes (single-threaded or stuck, `isUnshared`)
   that the call may see (`Visible`) gains references only to objects
   the call may see. In the runtime, between whole markings, such an
@@ -7585,7 +7592,7 @@ theorem OwnStep.envStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
   | walk step _ _ _ _ _ _ c0 p0 => subst c0 p0; exact .walk step
   | thunk obj write isThunk shared notQ notD noStale _ view hc hp _ hle _ held publish ledger D dels raw
       resv marks writes objAt stutter =>
-    exact .write obj write notD notQ (.inr ⟨isThunk, shared⟩) view hc hp hle held noStale ledger D dels
+    exact .write obj write notD notQ (.inr ⟨isThunk, shared, publish⟩) view hc hp hle held noStale ledger D dels
       (fun _ y hy => publish y y hy (.root rfl))
       writes objAt raw resv stutter marks
 
