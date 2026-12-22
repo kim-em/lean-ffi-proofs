@@ -1830,13 +1830,15 @@ theorem CallGlobal.stepLedgerOK {B : Nat → Nat} {G₀ : Nat → Prop} {t : Cal
 /-- **The premise carries over to the next state**: what it reads, the
 state read, or is at an address that had no object, about which every
 entry is `stale`, discounting no edge of it; an object at a tracked
-count after the step was at one before it; and the transition keeps each
-kept object and each source of an attributed pending increment with its
-body, so each kept object's witness carries over (`Kept.transport`) and
+count after the step was at one before it; and the transition keeps
+kept each kept target of an entry without a source at a tracked count,
+and each source of an attributed pending increment with its body, so
 each source keeps its slots. -/
 theorem CallReads.next_kept {B held : Nat → Nat} (hG : GlobalCount s.view.heap held (L ++ K) D)
     (hR : CallReads G B L D s) {t : CallState} (hb : StepBack G s t)
-    (hkt : ∀ c, Kept B L D s.view.heap c → Kept B L D t.view.heap c)
+    (hkt : ∀ x ∈ L, x.src = none → ∀ o, s.view.heap x.target = some o →
+      (rcKind o.1.rc).logical.isSome → Kept B L D s.view.heap x.target →
+      Kept B L D t.view.heap x.target)
     (hes : ∀ c o b, 0 < L.count (.edgeInc c b) → s.view.heap c = some o →
       ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2) :
     CallReads G B L D t := by
@@ -1870,7 +1872,9 @@ theorem CallReads.next_kept {B held : Nat → Nat} (hG : GlobalCount s.view.heap
         | some _ =>
           rcases hR.target x hx c hr ht o hs (by simp [hu]) with h1 | h1
           · exact .inl h1
-          · exact .inr (hkt c h1)
+          · cases hsrc : x.src with
+            | some _ => exact .inl rfl
+            | none => subst ht; exact .inr (hkt x hx hsrc o hs (by simp [hu]) h1)
         | none =>
           obtain ⟨o'', ho'', hu'⟩ := hb.2 c o hs hu
           rw [ho'] at ho''; cases ho''; rw [hu'] at htr; cases htr
@@ -1883,7 +1887,8 @@ theorem CallReads.next_gen {B held : Nat → Nat} (hG : GlobalCount s.view.heap 
     (hkk : ∀ c o, (Kept B L D s.view.heap c ∨ ∃ b, 0 < L.count (.edgeInc c b)) →
       s.view.heap c = some o → ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2) :
     CallReads G B L D t :=
-  hR.next_kept hG hb (fun _ h1 => Kept.transport (fun c o hk ho => hkk c o (.inl hk) ho) hb.2 h1)
+  hR.next_kept hG hb (fun _ _ _ _ _ _ h1 =>
+      Kept.transport (fun c o hk ho => hkk c o (.inl hk) ho) hb.2 h1)
     fun c o b hp ho => hkk c o (.inr ⟨b, hp⟩) ho
 
 /-- **Over one operation**: a kept object is one no drop of the call's

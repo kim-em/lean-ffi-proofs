@@ -417,7 +417,9 @@ theorem CallReads.next_of_kept {B held : Nat → Nat} {t : CallState}
       ∀ c ∈ ob'.2.refs, s.Reads G c)
     (hkeep : ∀ c o, s.view.heap c = some o → (rcKind o.1.rc).logical = none →
       ∃ o', t.view.heap c = some o' ∧ (rcKind o'.1.rc).logical = none)
-    (hkt : ∀ c, Kept B L D s.view.heap c → Kept B L D t.view.heap c)
+    (hkt : ∀ x ∈ L, x.src = none → ∀ o, s.view.heap x.target = some o →
+      (rcKind o.1.rc).logical.isSome → Kept B L D s.view.heap x.target →
+      Kept B L D t.view.heap x.target)
     (hes : ∀ c o b, 0 < L.count (.edgeInc c b) → s.view.heap c = some o →
       ∃ o', t.view.heap c = some o' ∧ o'.2 = o.2) :
     CallReads G B L D t :=
@@ -448,7 +450,7 @@ theorem CallReads.of_roots {B : Nat → Nat} {t : CallState} (h : CallReads G B 
   exact ⟨fun x hx c hc => h.cleanSource x hx c (hc' c hc), by rw [hh]; exact h.edgeBacked,
     fun x hx c hc => by rw [hh]; exact h.target x hx c (hc' c hc)⟩
 
-/-- For a smaller base. -/
+/-- For a larger base: a larger base only raises the balances. -/
 theorem CallReads.mono_base {B B' : Nat → Nat} (h : CallReads G B L D s) (hB : ∀ q, B q ≤ B' q) :
     CallReads G B' L D s :=
   ⟨h.cleanSource, h.edgeBacked, fun x hx c hc e o ho ht =>
@@ -1615,12 +1617,11 @@ def ThunkKeptOff (B : Nat → Nat) (L : List InFlight) (D : List Nat) (t : Nat) 
 /-- **Clearing the slot keeps what keeps the closure**: the cleared
 heap differs from `V`'s at the thunk's closure edge alone, so every kept
 object stays kept when the closure does. -/
-theorem ThunkKeptOff.of_slot {B : Nat → Nat} {L : List InFlight} {D : List Nat} {t : Nat}
-    {V : AllocView}
-    (h : ∀ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
-      Kept B L D V.heap c → Kept B L D (V.setThunk t hdr size 0 0).heap c) :
-    ThunkKeptOff B L D t V := by
-  intro hdr size c ht y hy
+theorem Kept.clearSlot {B : Nat → Nat} {L : List InFlight} {D : List Nat} {t : Nat}
+    {V : AllocView} {hdr : ObjHdr} {size c : Nat}
+    (ht : V.heap t = some (hdr, .sealed .thunk size [0, c]))
+    (h : Kept B L D V.heap c → Kept B L D (V.setThunk t hdr size 0 0).heap c) {y : Nat}
+    (hy : Kept B L D V.heap y) : Kept B L D (V.setThunk t hdr size 0 0).heap y := by
   induction hy with
   | root hcD hb => exact .root hcD hb
   | @untracked a o ho hl =>
@@ -1634,7 +1635,7 @@ theorem ThunkKeptOff.of_slot {B : Nat → Nat} {L : List InFlight} {D : List Nat
     · subst e
       rw [ht] at hoy; cases hoy
       by_cases ea : a = c
-      · subst ea; exact h hdr size a ht (.edge hy ht hlt hcD hb)
+      · subst ea; exact h (.edge hy ht hlt hcD hb)
       · exfalso
         have : ((hdr, ObjBody.sealed .thunk size [0, c]) : Obj).2.refs.count a = 0 :=
           List.count_eq_zero.mpr fun hm => by
@@ -1646,6 +1647,15 @@ theorem ThunkKeptOff.of_slot {B : Nat → Nat} {L : List InFlight} {D : List Nat
         omega
     · exact .edge ih (by simp only [AllocView.setThunk, LeanHeap.set, e, ↓reduceIte]; exact hoy)
         hlt hcD hb
+
+/-- So `ThunkKeptOff` holds when clearing the slot keeps the closure
+kept (`Kept.clearSlot`). -/
+theorem ThunkKeptOff.of_slot {B : Nat → Nat} {L : List InFlight} {D : List Nat} {t : Nat}
+    {V : AllocView}
+    (h : ∀ hdr size c, V.heap t = some (hdr, .sealed .thunk size [0, c]) →
+      Kept B L D V.heap c → Kept B L D (V.setThunk t hdr size 0 0).heap c) :
+    ThunkKeptOff B L D t V := fun hdr size c ht _ _ _ _ _ _ hy =>
+  Kept.clearSlot ht (h hdr size c ht) hy
 
 section Thunks
 
@@ -1693,7 +1703,9 @@ theorem ThunkForce.cleared (hG : ∀ g, R g → 0 < ext g)
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd))
     (ht : V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc0 : c ≠ 0)
-    (hoff : ∀ y, Kept B L D V.heap y → Kept B L D (V.setThunk t hdr size 0 0).heap y)
+    (hoff : ∀ x ∈ L, x.src = none → ∀ o, V.heap x.target = some o →
+      (rcKind o.1.rc).logical.isSome → Kept B L D V.heap x.target →
+      Kept B L D (V.setThunk t hdr size 0 0).heap x.target)
     (hw1 : WritesOnly rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) :
     CallGlobal ext L D (CallState.entry [c, box 0] (V.setThunk t hdr size 0 0) rd₁) K ∧
       CallReads R B L D (CallState.entry [c, box 0] (V.setThunk t hdr size 0 0) rd₁) ∧
@@ -1861,7 +1873,7 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
   refine ⟨K₂, CallGlobal.entry_laid hW₃ hG₃ (UntrackedSkips.setBody (H := V₂.heap) hC₂.skips ht2 _)
     (setThunk_rcRange ht2 rfl fun c o h => (hC₂.objs c o h).1),
     CallReads.next_of_kept hC₂.inv.1 hR₂ hroot₃ hbody₃ (untracked_keep_setBody (H := V₂.heap) ht2 _)
-      (fun y hy => Kept.transport_refs (fun c o _ ho => by
+      (fun _ _ _ _ _ _ hy => Kept.transport_refs (fun c o _ ho => by
           have ho : V₂.heap c = some o := ho
           by_cases e : c = t
           · subst e; rw [ht2] at ho; cases ho
