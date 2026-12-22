@@ -398,7 +398,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
   · have hxa : x ≠ a := fun e => hres (e ▸ hx)
     exfalso
     rcases hch with h | ⟨z, hz⟩ | ⟨h1, h2⟩
-    · exact h (hheap x hxa)
+    · exact hxa (hcha rfl rfl h)
     · refine hz ?_
       simp only [List.count_append]
       split <;> simp

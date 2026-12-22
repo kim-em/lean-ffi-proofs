@@ -40,11 +40,12 @@ objects' children directly, but a statement that the result restricted
 to the reservation is the contract's on any interleaving needs a
 locality theorem for `MarkResults` (the walk reads only the reserved
 objects and the counts of the children it skips), which is a follow-up.
-It needs a byte frame or a weaker comparison besides: `OtherStep.reserved`
-keeps a reserved object's heap entry, not its bytes, and an assumed step
-may rewrite a byte no encoding pins (an array's unused capacity) of a
-reserved object, which `MarkWrites`' byte-for-byte comparison with the
-entry bytes would see.
+Its byte frame is stated: `OtherStep.reserved` is keyed to every byte of
+a reserved object's storage (`GState.Changed`), so a step other than a
+marking's own or a failed record's cleanup keeps those bytes
+(`OtherStep.reserved_kept`), and another record's marking step writes
+apart from a record's reservation in a laid-out heap
+(`MarkSplit.callFree`, `MarkSplit.Writes.agree`).
 The realization theorems ask the starting heap to be encoded
 (`Encodes`), which gives the walk lemmas' premises: a scalar root is not
 in the heap (`Encodes.scalar_none`) and the objects' count words are

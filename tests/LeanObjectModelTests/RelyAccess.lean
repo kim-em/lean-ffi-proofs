@@ -60,7 +60,9 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   when it does not, and a stutter another thread's step while the call
   holds the array (`SlotBytes`); the same byte change of the array reached
   only through a constructor the call holds, rejected by the access
-  rule's byte clause alone (`SlotBytesReach`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
+  rule's byte clause alone (`SlotBytesReach`); and the same byte change
+  of the array reserved by another thread's marking, rejected by the
+  reservation's byte frame (`SlotBytesReserved`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
   same-word write keeping its every byte (`RefWriteBytes`); another thread's load of a compacted
   region of two persistent objects during the call (`RegionLoad`), an
   assumed step and an `OtherStep` into a state of the discipline, the
@@ -1970,6 +1972,54 @@ example {c p : Nat → Nat}
   reach_not_other (by decide) h
 
 end SlotBytesReach
+
+/-! ## The reservation's byte frame
+
+The `SlotBytes` array at `0x200`, the call holding nothing (as in
+`SlotBytes.t₀`, from which the rewrite of `0x220` is another thread's
+step, `SlotBytes.bad_other_free`), but now reserved by another thread's
+marking in progress. No other thread's step changes `0x220` then
+(`reserved_not_other`): `OtherStep.reserved` asks a byte change of a
+reserved object to be the marking's own step, which writes only the
+count words of what it marks (`MarkSplit.writes`), and `0x220` is no
+count word; nor is it a failed record's cleanup, the record being in
+progress. -/
+
+namespace SlotBytesReserved
+
+open SlotBytes (X rd₀ V₀ hl hf Q)
+
+/-- Another thread's marking in progress, reserving the array. -/
+def mk : Marking := { root := 0x200, res := [0x200], todo := [], cap := 0, reqs := [], done := [] }
+
+def w₀ : RunState := ⟨⟨V₀, rd₀, heldOf hl, [], [], [], [], [], [mk], []⟩, fun _ => 0,
+  fun _ => False, fun _ => False⟩
+
+theorem reserved : w₀.g.Reserved 0x200 := ⟨mk, List.mem_singleton_self _, List.mem_singleton_self _⟩
+
+/-- **No step changing `0x220` is another thread's from `w₀`.** -/
+theorem reserved_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
+    (h : OtherStep A Q hf c p w₀ s') : False := by
+  rcases h.reserved 0x200 reserved
+      (.inl (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with hw | ⟨-, hn⟩
+  · obtain ⟨N, -, hN, hMW, -⟩ := hw.writes
+    refine hs (hMW.2.1 0x220 fun c hc => ?_)
+    obtain ⟨-, -, -, ⟨o, ho, -⟩, -⟩ := hN c hc
+    have : c = 0x200 := by
+      by_cases e : c = 0x200
+      · exact e
+      · change (LeanHeap.ofList SlotBytes.l) c = some o at ho
+        simp [SlotBytes.l, LeanHeap.ofList, List.lookup, beq_false_of_ne e] at ho
+    subst this; exact .inr (by decide)
+  · exact hn mk (List.mem_singleton_self _) rfl (List.mem_singleton_self _)
+
+/-- The `SlotBytes` assumed rewrite, from `w₀`'s state, is ruled out. -/
+example {c p : Nat → Nat}
+    (h : OtherStep A Q hf c p w₀ ⟨{ w₀.g with rd := SlotBytes.rdBad }, fun _ => 0, fun _ => False,
+      fun _ => False⟩) : False :=
+  reserved_not_other (by decide) h
+
+end SlotBytesReserved
 
 /-! ## A ref's write, from a laid-out reader (`EnvStep.write`'s bytes)
 

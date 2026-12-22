@@ -7603,10 +7603,11 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
     s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → OtherAccessible hf s y ∧ ¬ Visible hf s y
   /-- Only a marking's own steps (`MarkSplit`) change an object a marking in progress
   reserves, and only those or a failed record's cleanup (`MarkCleanup`) one a failed
-  record reserves: its heap entry, its `stale` entries, or whether it is being deleted.
+  record reserves: its heap entry or a byte of its storage (`GState.Changed`), its
+  `stale` entries, or whether it is being deleted.
   (An unshared object a marking in progress reserves is its thread's alone, and that
   thread, paused inside `lean_mark_mt`, runs no cleanup.) -/
-  reserved : ∀ x, s.g.Reserved x → (s'.g.V.heap x ≠ s.g.V.heap x ∨
+  reserved : ∀ x, s.g.Reserved x → (s.g.Changed s'.g x ∨
     (∃ z, s'.g.L.count (.stale x z) ≠ s.g.L.count (.stale x z)) ∨ (x ∈ s'.g.D ∧ x ∉ s.g.D)) →
     MarkSplit A Q s.g s'.g ∨
       (MarkCleanup A c s.g s'.g ∧ ∀ r ∈ s.g.marks, r.failed = false → x ∉ r.res)
@@ -8193,6 +8194,30 @@ theorem OtherStep.held_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
     have := h.notHeld x o ho hu (.inl (by rw [ho]; exact hne)); omega
   · refine Classical.byContradiction fun hne => ?_
     have := h.notHeld x o ho hu (.inr ⟨o, ho, hne⟩); omega
+
+/-- **Another thread's step keeps what a marking reserves, bytes
+included** (the frame of `OtherStep.reserved`): a step that is no split
+marking's, and no failed record's cleanup unless a marking in progress
+reserves the object, keeps a reserved object's heap entry, every byte of
+its storage (`Agree` over its extent), and its `stale` entries. -/
+theorem OtherStep.reserved_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') {x : Nat} (hx : s.g.Reserved x)
+    (hns : ¬ MarkSplit A Q s.g s'.g)
+    (hnc : ¬ MarkCleanup A c s.g s'.g ∨ ∃ r ∈ s.g.marks, r.failed = false ∧ x ∈ r.res) :
+    s'.g.V.heap x = s.g.V.heap x ∧
+      (∀ o, s.g.V.heap x = some o → Agree s.g.rd s'.g.rd x o.extent) ∧
+      ∀ z, s'.g.L.count (.stale x z) = s.g.L.count (.stale x z) := by
+  have key : ∀ (P : Prop), (P → s.g.Changed s'.g x ∨
+      (∃ z, s'.g.L.count (.stale x z) ≠ s.g.L.count (.stale x z)) ∨ (x ∈ s'.g.D ∧ x ∉ s.g.D)) →
+      ¬ P := fun P hP hp => by
+    rcases h.reserved x hx (hP hp) with hw | ⟨hc, hn⟩
+    · exact hns hw
+    · rcases hnc with hnc | ⟨r, hr, hf, hxr⟩
+      · exact hnc hc
+      · exact hn r hr hf hxr
+  refine ⟨Classical.byContradiction (key _ fun e => .inl (.inl e)),
+    fun o ho => Classical.byContradiction (key _ fun e => .inl (.inr ⟨o, ho, e⟩)),
+    fun z => Classical.byContradiction (key _ fun e => .inr (.inl ⟨z, e⟩))⟩
 
 /-- **Another thread's step keeps the token partition**: it changes
 neither token set (`mineTok_eq`, `hfTok_eq`) and keeps every token a
@@ -8946,7 +8971,7 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
   have hMR : ∀ m ∈ M, ¬ s'.g.Reserved m := fun m hm' hres => by
     rcases hMr m hm' with ⟨e, hmk⟩ | ⟨i, r, hi, hfl, hmr, hmk⟩
     · have hres' : s.g.Reserved m := by unfold GState.Reserved at hres ⊢; rw [← hmk]; exact hres
-      exact (h₀.reserved m hres' (.inl e)).elim (fun w => w.marks_ne hmk) (fun w => w.1.marks_ne hmk)
+      exact (h₀.reserved m hres' (.inl (.inl e))).elim (fun w => w.marks_ne hmk) (fun w => w.1.marks_ne hmk)
     · refine Marking.not_reserved_eraseIdx hd.disjoint hi
         (hd.marked r (List.mem_of_getElem? hi) hfl m hmr) ?_
       unfold GState.Reserved at hres; rw [hmk] at hres; exact hres
@@ -9810,18 +9835,13 @@ theorem Marking.iter_ne {H : LeanHeap} {r : Marking} {t : MarkWalk}
     simp only [Marking.walk, List.length_append, List.length_singleton] at this
     omega
 
-/-- **A split marking's step on another thread's record leaves the call's own
-reservation as it is**: it writes only what its record reserves, apart from what the
-call's record reserves, and keeps every `stale` entry of an allocated object. -/
-theorem MarkSplit.callFrame {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s')
+/-- **A split marking's step on another thread's record writes apart from
+the call's own reservation**: what it writes the counts of (`N`) is what its
+record reserves, which is none of what the call's records reserve. -/
+theorem MarkSplit.callFree {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s')
     (hcm : s'.marks.filter (·.byCall) = s.marks.filter (·.byCall))
-    (hdisj : (s.marks.flatMap Marking.res).Nodup) {x : Nat} (hx : s.CallReserved x)
-    (hlive : (s.V.heap x).isSome) :
-    s'.V.heap x = s.V.heap x ∧ ∀ z, s'.L.count (.stale x z) = s.L.count (.stale x z) := by
-  obtain ⟨N, hW⟩ := h.writes
-  have hst : ∀ z, s'.L.count (.stale x z) = s.L.count (.stale x z) := fun z =>
-    hW.ledger.1.stale (h.isSome hlive) z
-  refine ⟨?_, hst⟩
+    (hdisj : (s.marks.flatMap Marking.res).Nodup) {x : Nat} (hx : s.CallReserved x) :
+    ∃ N, MarkSplit.Writes A Q s s' N ∧ x ∉ N := by
   obtain ⟨c, hc, hcb, hxc⟩ := hx
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
   -- a record the step iterates is not the call's: its record changes
@@ -9835,18 +9855,49 @@ theorem MarkSplit.callFrame {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A 
     rw [hi] at hj; cases hj
     exact List.filter_set_ne (·.byCall) s.marks i hi hcb hne (by rw [← hmk]; exact hcm)
   cases h with
-  | start _ _ _ _ _ _ hV => rw [hV]
-  | finish _ _ _ _ hV => rw [hV]
+  | start _ _ _ _ _ _ hV hrd _ hL => exact ⟨[], .nil hV hrd hL, List.not_mem_nil⟩
+  | finish _ _ _ _ hV hrd _ hL => exact ⟨[], .nil hV hrd hL, List.not_mem_nil⟩
   | @step i r t y rest S hi _ he hst' _ hy _ hMW _ _ _ _ _ _ hmk =>
-    exact (MarkSplit.Writes.iter (List.mem_of_getElem? hi) he hst' (by assumption) hy (by assumption)
-      hMW (by assumption)).heap_eq fun hxN =>
-      hnot hi (Marking.iter_ne hst') rfl hmk x (hy x hxN).1 rfl
+    exact ⟨_, MarkSplit.Writes.iter (List.mem_of_getElem? hi) he hst' (by assumption) hy (by assumption)
+      hMW (by assumption), fun hxN => hnot hi (Marking.iter_ne hst') rfl hmk x (hy x hxN).1 rfl⟩
   | @fail i r t y rest S k hi hfl he hst' _ _ hy _ hMW _ _ _ _ _ _ hmk =>
     have hne : ({ r with todo := [], cap := 0, reqs := t.reqs.take k, done := t.done, failed := true } :
         Marking) ≠ r := fun e => by have := congrArg Marking.failed e; simp [hfl] at this
-    exact (MarkSplit.Writes.iter (List.mem_of_getElem? hi) he hst' (by assumption) hy (by assumption)
-      hMW (by assumption)).heap_eq fun hxN =>
-      hnot hi hne rfl hmk x (hy x hxN).1 rfl
+    exact ⟨_, MarkSplit.Writes.iter (List.mem_of_getElem? hi) he hst' (by assumption) hy (by assumption)
+      hMW (by assumption), fun hxN => hnot hi hne rfl hmk x (hy x hxN).1 rfl⟩
+
+/-- **A split marking's step on another thread's record leaves the call's own
+reservation as it is**: it writes only what its record reserves, apart from what the
+call's record reserves, and keeps every `stale` entry of an allocated object. -/
+theorem MarkSplit.callFrame {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s')
+    (hcm : s'.marks.filter (·.byCall) = s.marks.filter (·.byCall))
+    (hdisj : (s.marks.flatMap Marking.res).Nodup) {x : Nat} (hx : s.CallReserved x)
+    (hlive : (s.V.heap x).isSome) :
+    s'.V.heap x = s.V.heap x ∧ ∀ z, s'.L.count (.stale x z) = s.L.count (.stale x z) := by
+  obtain ⟨N, hW, hxN⟩ := h.callFree hcm hdisj hx
+  exact ⟨hW.heap_eq hxN, fun z => hW.ledger.1.stale (h.isSome hlive) z⟩
+
+/-- A split marking's step writing the counts of `N` keeps every byte of an
+object not in `N`, in a laid-out heap: it writes only the count words of `N`,
+each apart from every other object. -/
+theorem MarkSplit.Writes.agree {Q : Nat → Prop} {X : Nat → Prop} {s s' : GState} {N : List Nat}
+    (h : MarkSplit.Writes A Q s s' N) (hlay : s.V.heap.LaidOff A X s.rd) {x : Nat} {o : Obj}
+    (ho : s.V.heap x = some o) (hx : x ∉ N) : Agree s.rd s'.rd x o.extent := fun b h1 h2 =>
+  h.2.2.1.2.1 b fun c hc => by
+    obtain ⟨-, -, -, ⟨oc, hoc, -⟩, -⟩ := h.2.1 c hc
+    have hne : x ≠ c := fun e => hx (e ▸ hc)
+    rcases hlay.apart_obj hoc (n := 4) (by have := (hlay.2.1 c oc hoc).2; omega) x o ho hne with
+      h | h <;> omega
+
+/-- **A split marking's step on another thread's record keeps the bytes of the
+call's own reservation**, in a laid-out heap (`MarkSplit.callFree`,
+`MarkSplit.Writes.agree`). -/
+theorem MarkSplit.callBytes {Q : Nat → Prop} {X : Nat → Prop} {s s' : GState}
+    (h : MarkSplit A Q s s') (hcm : s'.marks.filter (·.byCall) = s.marks.filter (·.byCall))
+    (hdisj : (s.marks.flatMap Marking.res).Nodup) (hlay : s.V.heap.LaidOff A X s.rd) {x : Nat}
+    (hx : s.CallReserved x) {o : Obj} (ho : s.V.heap x = some o) : Agree s.rd s'.rd x o.extent :=
+  let ⟨_, hW, hxN⟩ := h.callFree hcm hdisj hx
+  hW.agree hlay ho hxN
 
 /-- **Another thread's step leaves the call's own reservation as it is**: only a
 marking's step or a failed record's cleanup changes a reserved object, a marking's
@@ -9856,14 +9907,29 @@ theorem OtherStep.callFrame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
     (hd : Discipline Q hf s) {x : Nat} (hx : s.g.CallReserved x) :
     s'.g.V.heap x = s.g.V.heap x ∧ ∀ z, s'.g.L.count (.stale x z) = s.g.L.count (.stale x z) := by
   have hr := hx.reserved
-  by_cases hchg : s'.g.V.heap x ≠ s.g.V.heap x ∨
+  by_cases hchg : s.g.Changed s'.g x ∨
       (∃ z, s'.g.L.count (.stale x z) ≠ s.g.L.count (.stale x z)) ∨ (x ∈ s'.g.D ∧ x ∉ s.g.D)
   · rcases h.reserved x hr hchg with hw | ⟨-, hn⟩
     · exact hw.callFrame h.callMarks hd.disjoint hx (hd.reservedLive x hr)
     · obtain ⟨c, hc, hcb, hxc⟩ := hx
       exact absurd hxc (hn c hc (hd.callMark c hc hcb).1)
   · simp only [not_or, not_exists, Classical.not_not] at hchg
-    exact ⟨hchg.1, hchg.2.1⟩
+    exact ⟨Classical.byContradiction fun e => hchg.1 (.inl e), hchg.2.1⟩
+
+/-- **Another thread's step keeps the bytes of the call's own
+reservation**, in a laid-out heap: a byte change of a reserved object is a
+marking's step (`OtherStep.reserved`), which on another thread's record writes
+apart from the call's (`MarkSplit.callBytes`), or a failed record's cleanup,
+which changes none a record in progress reserves. -/
+theorem OtherStep.callBytes {X : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hlay : s.g.V.heap.LaidOff A X s.g.rd)
+    {x : Nat} (hx : s.g.CallReserved x) {o : Obj} (ho : s.g.V.heap x = some o) :
+    Agree s.g.rd s'.g.rd x o.extent := by
+  refine Classical.byContradiction fun hne => ?_
+  rcases h.reserved x hx.reserved (.inl (.inr ⟨o, ho, hne⟩)) with hw | ⟨-, hn⟩
+  · exact hne (hw.callBytes h.callMarks hd.disjoint hlay hx ho)
+  · obtain ⟨c, hc, hcb, hxc⟩ := hx
+    exact hn c hc (hd.callMark c hc hcb).1 hxc
 
 /-- Another thread's step keeps what the call's own reservation reaches inside it. -/
 theorem OtherStep.callReach {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
@@ -10814,7 +10880,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     rcases hRb x hx with hr | ⟨h1, -, -, h4, -⟩
     · by_cases e : s'.g.V.heap x = s.g.V.heap x
       · rw [e]; exact hd.reservedLive x hr
-      rcases h.reserved x hr (.inl e) with hw | hc
+      rcases h.reserved x hr (.inl (.inl e)) with hw | hc
       · exact hw.isSome (hd.reservedLive x hr)
       · exact hc.1.isSome (hd.reservedLive x hr)
     · rw [h4]; exact h1
@@ -11232,7 +11298,12 @@ theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} {X : Nat → Prop}
   · -- a reservation is not the deletion's: it changes no reserved object
     obtain ⟨hlx, hcx, hdx⟩ := hres x hx
     rcases hchg with e | ⟨z, e⟩ | ⟨hxD, hxD0⟩
-    · exact hdx (hch x e).1
+    · rcases e with e | hb
+      · exact hdx (hch x e).1
+      · rcases hbyte x hb with e | ⟨ha | ha, -⟩
+        · exact hdx (hch x e).1
+        · exact (hpriv x hx).1 ha
+        · exact hdx ha
     · by_cases hxD : x ∈ s.g.D
       · exact hdx (.root hxD)
       by_cases hx' : (s'.g.V.heap x).isSome
@@ -11361,7 +11432,8 @@ theorem AllocStep.otherStep {c p : Nat → Nat} {s s' : RunState}
     · rw [e, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
   · -- the step changes, of what is allocated, only what it retires, which it holds
     rcases hchg with e | ⟨z, e⟩ | ⟨hxD, hxD0⟩
-    · obtain ⟨hl, hc0⟩ := hlive x hx
+    · replace e := e.resolve_right (hbytes x)
+      obtain ⟨hl, hc0⟩ := hlive x hx
       rcases hH x with e' | ⟨h0, -⟩ | ⟨-, -, -, -, hcx, -⟩
       · exact e e'
       · rw [h0] at hl; cases hl
@@ -11417,9 +11489,9 @@ theorem MarkCleanup.otherStep {Q : Nat → Prop} {hf : Nat → Nat} {s s' : RunS
   hfTok_eq := hht
   tokens _ _ := ⟨by rw [hraw, hresv], by rw [hV], fun _ _ _ => by rw [hrd]⟩
   staleRule _ _ _ _ hne := absurd (by rw [hL]) hne
-  reserved _ _ hch := by
+  reserved x _ hch := by
     rcases hch with e | ⟨_, e⟩ | ⟨h1, h2⟩
-    · exact absurd (by rw [hV]) e
+    · exact absurd e (GState.not_changed hV hrd x)
     · exact absurd (by rw [hL]) e
     · rw [hD] at h1; exact absurd h1 h2
   newReserved _ hx hn := absurd (h.reserved_back hx) hn
