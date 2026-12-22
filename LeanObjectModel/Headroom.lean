@@ -26,13 +26,22 @@ increment (not over the whole history; see below).
 `LEAN_RC_STUCK_ST`, outside the objects `D` being deleted (whose headers
 hold the deletion worklist's links, not counts):
 - no underflow: with all its pending increments (`incPending` entries,
-  one per reference, and `edgeInc` entries, those attributed to an
-  edge, `edgeIncTo`) committed, it stays at or above `LEAN_RC_STICKY`
+  one per reference) committed, it stays at or above `LEAN_RC_STICKY`
   less 4094 maximal increments (`LEAN_RC_INC_MAX` each), which Lean's own
   `frozen_shared_count_stays_shared` (tests/verif/Verif/runtime/RC.lean)
   shows is strictly above `LEAN_RC_STUCK_ST`, so the count stays
   multi-threaded, out of the overflowed single-threaded range and away
-  from wraparound;
+  from wraparound. An edge writer's outstanding slots (`edgeInc`
+  entries, `edgeIncTo`: an edge written before its increment) are not
+  charged (`Headroom.edgeInc_irrel`). The writer's increment
+  (`PendStep.resolve`) is one step, `IncRefN` (`Prim.incRefN`'s count
+  operation, its checks included, which skip at a frozen count,
+  `incSkipped`) at the count it finds, consuming the entries, and does
+  not read this bound. In the atomic model's steps (`RCEnvStep.commitInc`)
+  an increment commits from `incPending` entries only; relabelling an
+  `edgeInc` entry as one (`GlobalCount.settleEdge`) keeps the count
+  equation, not this bound, which a commit needs of the relabelled
+  ledger in its own right, as a premise on that state;
 - no thaw: while the count is at or below `LEAN_RC_STICKY` (frozen:
   every increment's check there skips), or has lost a reference
   (`Undercounts`: a `skippedInc` entry, an increment skipped at a frozen
@@ -77,18 +86,26 @@ premise, and the guarantee is per state: a count once frozen that loses
 the bound's protection (no skipped increment, above `LEAN_RC_STICKY`)
 is not followed further.
 
-The ledger does not tell checked entries from unchecked ones: an
-`incPending` entry is a reference made before its increment, whether its
-check has run or not (an edge written before its increment, as
-`lean_copy_expand_array` writes each element, and `lean_mk_array` fills
-every slot before its one `lean_inc_n`). So `Headroom` bounds all of
-them, and it does not follow from the runtime's margin: it is a premise
-on the workload. A program can break it while the runtime stays safe:
-`lean_mk_array` of `4094 * LEAN_RC_INC_MAX` copies of an object at
-`LEAN_RC_STICKY - 2` has all but one of those references pending before
-its first check, so the count less its pending increments is below the
-bound, though that check then finds the count frozen and skips. The
-premise holds when every count stays, with its references written but
+The ledger does not tell checked `incPending` entries from unchecked
+ones: an `incPending` entry is a reference made before its increment,
+whether its check has run or not (`GlobalInv.lean`'s publications, and
+`ArrayGlobal.lean`'s copies, record each element written before its
+increment as one). So `Headroom` bounds all of them, and it does not
+follow from the runtime's margin: it is a premise on the workload. A
+program can break it while the runtime stays safe: `lean_mk_array` of
+`4094 * LEAN_RC_INC_MAX` copies of an object at `LEAN_RC_STICKY - 2`,
+in a ledger that records each slot filled before its one `lean_inc_n`
+as an `incPending` entry, has all but one of those references pending
+before its first check, so the count less its pending increments is
+below the bound, though that check then finds the count frozen and
+skips. Outstanding slots of an edge writer (`edgeInc` entries,
+`RelySteps.lean`'s `EdgeWriter`) are not charged: a synthetic ledger of
+`4094 * LEAN_RC_INC_MAX` of them on a count at `LEAN_RC_STICKY - 2`
+meets the bound and fails the earlier form that charged them
+(`tests/LeanObjectModelTests/Mark.lean`, `headroom_Le`). The writer of
+such a fill owes one increment fewer, the first slot taking the owned
+argument's reference, which still separates the two.
+The premise holds when every count stays, with its references written but
 not yet counted, within `4094 * LEAN_RC_INC_MAX` of `LEAN_RC_STICKY`
 (below it, near the frozen band), and a count at or below
 `LEAN_RC_STICKY`, or one that has lost a reference, has fewer drops
@@ -96,7 +113,8 @@ pending than its distance below `LEAN_RC_STICKY_DROP` (`0x10000000` at
 `LEAN_RC_STICKY`); outside it these files say nothing. A ledger kind for an
 increment past its check would let the bound on checked entries follow
 from the margin, with unchecked ones bounded by the check's skip; that is
-a change to `GlobalInv.lean`'s ledger, not made here. That the runtime's
+a change to `GlobalInv.lean`'s ledger, not made here (the follow-up
+ARMED). That the runtime's
 states satisfy `Headroom` is trusted, with the rest of the global count's
 premise.
 
@@ -177,23 +195,24 @@ theorem undercounts_cons {L : List InFlight} {a : Nat} {x : InFlight}
     · exact .inr ⟨d, hd, .inr h⟩
 
 /-- The pending increments of edges to `a` attributed to them (`edgeInc`
-entries, from any source). -/
+entries, from any source). `Headroom` does not read it
+(`Headroom.edgeInc_irrel`); the global count's accounting does
+(`acquiring`, `GlobalCount.staleTo_add_edgeIncTo_le`). -/
 def edgeIncTo (L : List InFlight) (a : Nat) : Nat :=
   (L.map fun x => match x with | .edgeInc _ b => if b = a then 1 else 0 | _ => 0).sum
 
 /-- The headroom bound (trusted, a premise on the workload; PLAN.md's
 trust table, docs/TRUST.md): on every multi-threaded count above
 `LEAN_RC_STUCK_ST` outside the objects `D` being deleted, all its
-pending increments committed, those attributed to an edge included
-(`edgeIncTo`), leave it at or above `LEAN_RC_STICKY` less
-`headroomIncs` maximal increments; and while it is at or below
+pending increments (`incPending` entries; an edge writer's outstanding
+slots, `edgeInc` entries, are not charged) committed leave it at or
+above `LEAN_RC_STICKY` less `headroomIncs` maximal increments; and while it is at or below
 `LEAN_RC_STICKY`, or has lost a reference (`Undercounts`: a skipped
 increment, or a reset below its references), all its pending drops
 committed leave it at or below `LEAN_RC_STICKY_DROP`. -/
 def Headroom (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :=
   ∀ a o, H a = some o → a ∉ D → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
-    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
-      o.1.rc - L.count (.incPending a) - edgeIncTo L a ∧
+    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤ o.1.rc - L.count (.incPending a) ∧
     (o.1.rc ≤ Layout.rcSticky ∨ Undercounts L a →
       o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
 
@@ -292,8 +311,7 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
     subst hc
     simp only at hrc' hst' ⊢
     obtain ⟨h1, h2⟩ := hH c o ho hcD hrc (by omega)
-    rw [List.count_append, List.count_replicate_self, edgeIncTo_append,
-      edgeIncTo_replicate_incPending] at h1
+    rw [List.count_append, List.count_replicate_self] at h1
     rw [hcnt _ (fun b => by simp)] at h2
     refine ⟨by push_cast at h1; omega, fun hs => ?_⟩
     rcases hs with hs | hs
@@ -305,7 +323,7 @@ theorem Headroom.commitInc {k : Nat} (hH : Headroom H (L ++ List.replicate k (.i
         L.count (.incPending c) := by
       rw [List.count_append, List.count_replicate]
       simp [show a ≠ c from fun e => hca e.symm]
-    rw [hk, edgeIncTo_append, edgeIncTo_replicate_incPending, Nat.add_zero] at h1
+    rw [hk] at h1
     rw [hcnt _ (fun b => by simp)] at h2
     exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono hmem)⟩
 
@@ -321,8 +339,7 @@ theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L) D) (ho : H a = 
     simp only at hrc' hst' ⊢
     obtain ⟨h1, h2⟩ := hH c o ho hcD (by omega) hst
     rw [undercounts_cons (by simp) (by simp)] at h2
-    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true,
-      edgeIncTo_cons, Nat.zero_add] at h1 h2
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true] at h1 h2
     refine ⟨by omega, fun hs => ?_⟩
     have := h2 (hs.imp (fun _ => by omega) id)
     omega
@@ -330,8 +347,7 @@ theorem Headroom.commitDec (hH : Headroom H (.decPending a :: L) D) (ho : H a = 
     obtain ⟨h1, h2⟩ := hH c oc hc hcD hrc' hst'
     rw [undercounts_cons (by simp) (by simp)] at h2
     simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
-      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm, edgeIncTo_cons,
-      Nat.zero_add] at h1 h2
+      InFlight.decPending.injEq, show a ≠ c from fun e => hca e.symm] at h1 h2
     exact ⟨h1, h2⟩
 
 /-- An increment's check that finds the count at or below
@@ -344,15 +360,47 @@ theorem Headroom.skipInc (hH : Headroom H (.incPending a :: L) D) (ho : H a = so
   by_cases hca : c = a
   · subst hca
     rw [ho] at hc; cases hc
-    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true,
-      edgeIncTo_cons, Nat.zero_add] at h1 h2 ⊢
+    simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero, ite_true] at h1 h2 ⊢
     exact ⟨by omega, fun _ => h2 (.inl hfz)⟩
   · rw [undercounts_cons (by simp) (by simp)] at h2
     rw [undercounts_cons (by simp [show a ≠ c from fun e => hca e.symm]) (by simp)]
     simp only [List.count_cons, beq_iff_eq, reduceCtorEq, ite_false, Nat.add_zero,
-      InFlight.incPending.injEq, show a ≠ c from fun e => hca e.symm, edgeIncTo_cons,
-      Nat.zero_add] at h1 h2 ⊢
+      InFlight.incPending.injEq, show a ≠ c from fun e => hca e.symm] at h1 h2 ⊢
     exact ⟨h1, h2⟩
+
+/-- The bound reads no `edgeInc` entry: two ledgers that agree on the
+count of every other entry agree on it. An edge writer's outstanding
+slot is a reference written before its increment. In `RelySteps.lean`
+the increment is one step, `PendStep.resolve`: `IncRefN` (`Prim.incRefN`'s
+count operation, its checks included) at the count it finds, consuming
+the `edgeInc` entries and recording the skips, with no `incPending`
+entry in between, and it does not read the bound. The atomic model's
+increment commits (`RCEnvStep.commitInc`) take `incPending` entries
+only; relabelling an `edgeInc` entry as one (`GlobalCount.settleEdge`)
+keeps the count equation, not the bound, which such a commit needs of
+the relabelled ledger in its own right. The bound reserves no room for
+the outstanding slots themselves. -/
+theorem Headroom.edgeInc_irrel {L' : List InFlight}
+    (hc : ∀ x, (∀ r b, x ≠ .edgeInc r b) → L.count x = L'.count x) :
+    Headroom H L D ↔ Headroom H L' D := by
+  have hm : ∀ x, (∀ r b, x ≠ .edgeInc r b) → (x ∈ L ↔ x ∈ L') := fun x hx => by
+    rw [← List.count_pos_iff, ← List.count_pos_iff, hc x hx]
+  have hu : ∀ c, Undercounts L c ↔ Undercounts L' c := fun c => by
+    unfold Undercounts
+    rw [hm _ (fun _ _ => by simp)]
+    exact or_congr Iff.rfl (exists_congr fun d => and_congr Iff.rfl (hm _ (fun _ _ => by simp)))
+  have hi : ∀ c, L.count (.incPending c) = L'.count (.incPending c) := fun c =>
+    hc _ fun _ _ => by simp
+  have hd : ∀ c, L.count (.decPending c) = L'.count (.decPending c) := fun c =>
+    hc _ fun _ _ => by simp
+  unfold Headroom
+  simp only [hi, hd, hu]
+
+/-- An `edgeInc` entry added or removed keeps the bound. -/
+theorem Headroom.cons_edgeInc {r b : Nat} :
+    Headroom H (.edgeInc r b :: L) D ↔ Headroom H L D :=
+  Headroom.edgeInc_irrel fun x hx => by
+    simp [Ne.symm (hx r b)]
 
 end Headroom
 

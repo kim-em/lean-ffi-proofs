@@ -657,7 +657,17 @@ and its exit are on main.
     `LeanObjectModel/Headroom.lean`, with Lean's
     `frozen_shared_count_stays_shared` on `Int`; it counts unchecked
     pending increments too, so it does not follow from `lean.h`'s
-    margin). The commit steps' hypotheses follow from it
+    margin, the follow-up ARMED). It does not charge an edge writer's
+    outstanding slots (`edgeInc` entries, `Headroom.edgeInc_irrel`):
+    the writer's increment is `Prim.incRefN`'s whole step at the count
+    it finds (`PendStep.resolve`); the underflow clause gives an add its
+    range only through `Headroom.commitInc_stays_shared`, at `k ≤` the
+    `incPending` count, and the other readers (the preservation lemmas,
+    `Headroom.commitDec_frozen`'s drop clause) read the `incPending`
+    and `decPending` counts and `Undercounts`, not `edgeIncTo`; the
+    earlier form, which charged them, is strictly stronger
+    (`headroom_Le`, `not_headroomWithEdges_Le`,
+    `tests/LeanObjectModelTests/Mark.lean`). The commit steps' hypotheses follow from it
     (`GlobalCount.commitInc_headroom`, `Headroom.commitDec_frozen`).
     Drops' commits and skips keep it, and increments' commits too when
     the increments that freeze a count leave its pending drops in bound
@@ -2978,8 +2988,8 @@ and its exit are on main.
       steps interleave between them; the add asks the headroom bound at
       the count it finds, strictly above `LEAN_RC_STUCK_ST` (a local
       inequality, `Headroom.lean`'s bound at the resulting count; the
-      `Headroom` predicate, which counts the `incPending` and `edgeInc`
-      entries of whichever state's ledger it is given, is not assumed);
+      `Headroom` predicate, which counts the `incPending` entries of
+      whichever state's ledger it is given, is not assumed);
     - the link from the accounting to the runtime's steps beyond the
       RC primitives and the steps `RelySteps.lean` assumes (other
       threads' non-RC writes to objects they hold exclusively, and

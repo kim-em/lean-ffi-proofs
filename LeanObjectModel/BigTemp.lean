@@ -361,10 +361,6 @@ theorem Headroom.tempProject {a : Nat} {w : List Bool} {o : Obj} (ho : H a = som
     rw [List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
   have hdp : ∀ c, (L ++ tempSkips a w).count (.decPending c) = L.count (.decPending c) := fun c => by
     rw [List.count_append, count_tempSkips_of_ne (by simp) (by simp), Nat.add_zero]
-  have hei : ∀ c, edgeIncTo (L ++ tempSkips a w) c = edgeIncTo L c := fun c => by
-    rw [edgeIncTo_append, edgeIncTo_eq_zero (L := tempSkips a w) (fun r b hm => by
-      obtain ⟨x, -, hx⟩ := List.mem_map.mp hm
-      split at hx <;> cases hx), Nat.add_zero]
   have hu : ∀ c oc, H c = some oc →
       (oc.1.rc ≤ Layout.rcSticky ∨ Undercounts (L ++ tempSkips a w) c ↔
         oc.1.rc ≤ Layout.rcSticky ∨ Undercounts L c) := fun c oc hc => by
@@ -373,7 +369,7 @@ theorem Headroom.tempProject {a : Nat} {w : List Bool} {o : Obj} (ho : H a = som
       exact ⟨fun _ => .inl hfz, fun _ => .inl hfz⟩
     · rw [undercounts_tempSkips e]
   unfold Headroom
-  simp only [hip, hdp, hei]
+  simp only [hip, hdp]
   constructor
   · intro h c oc hc hcD h0 h1
     obtain ⟨k1, k2⟩ := h c oc hc hcD h0 h1
@@ -516,7 +512,7 @@ theorem RunState.tempProject {a : Nat} (s : RunState) (w : List Bool) {L₀ : Li
     exact GlobalInv.tempProject hk (by simp [ho]) hD
   · have e : Headroom s.g.V.heap s.g.L s.g.D ↔
         Headroom s.g.V.heap (L₀ ++ tempSkips a w) s.g.D := by
-      unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff, edgeIncTo_perm hL]
+      unfold Headroom Undercounts; simp only [hL.count_eq, hL.mem_iff]
     rw [e]; exact Headroom.tempProject ho hf
   · have e : DropLedgerOK s.g.L s.g.V.heap b ↔
         DropLedgerOK (L₀ ++ tempSkips a w) s.g.V.heap b := by

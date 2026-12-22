@@ -42,8 +42,11 @@ every byte of its storage (`OtherStep.writer_unchanged`), and but a
 writer's attribute or settle no increment (`EnvStep.edgeInc_eq`),
 nor do the call's (`LedgerStep.edgeInc`). The writer's other references are not
 frozen but those it parks (`EdgeWriter.parked`, `OtherStep.notPending`).
-That the writer's atomic add is in range is the headroom bound's
-(`Headroom`, which counts attributed increments as pending ones). An
+The writer's atomic add is `PendStep.resolve`'s `IncRefN` at the count
+it finds (`Prim.incRefN`'s count operation, its checks and skips
+included), consuming the entries in one step; the headroom bound
+(`Headroom`) does not charge the outstanding slots
+(`Headroom.edgeInc_irrel`), so it reserves no room for them. An
 entry no record names, or for a word its slot does not hold, is no
 state of the discipline: the attribution is checked at the run's entry
 and kept along the run. Every theorem
@@ -78,9 +81,16 @@ theorem GlobalCount.settleEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q
 
 /-- **A pending increment attributed to its edge commits**, as a
 balance lemma: a count raised by one, the entry gone, keeps the count
-equation. It does not show that the writer can make the add (its range
-is `Headroom`'s, and with no raw count, `rawCount rc = none`, the
-premise `hr` holds of any `rc`). -/
+equation. It does not show that the writer can make the add: `Headroom`
+does not charge the `edgeInc` entry (`Headroom.edgeInc_irrel`), and
+relabelling it as an `incPending` one (`GlobalCount.settleEdge`) keeps the
+count equation, not the bound: an add justified as a separate atomic
+commit (`GlobalCount.commitInc_headroom`) needs `Headroom` of the
+relabelled ledger in its own right. The writer's own step,
+`PendStep.resolve`, does neither: it consumes the `edgeInc` entries
+through `IncRefN`, its checks included, and assumes no `Headroom`. With
+no raw count, `rawCount rc = none`, the premise `hr` holds
+of any `rc`. -/
 theorem GlobalCount.commitEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q :: L) D)
     {o : Obj} (ho : H q = some o) {rc : Int} {m : Nat} (hm : rawCount o.1.rc = some m)
     (hr : ∀ m', rawCount rc = some m' → m' = m + 1) :
