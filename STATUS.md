@@ -1272,7 +1272,11 @@ and its exit are on main.
     to its end ones, the call's references updated by what it consumes
     and produces, from a state of the ownership discipline (laid out,
     with well-formed tokens). Each primitive's domain is derived at the
-    state it runs in, from the discipline and the layout there
+    state it runs in (but where a run is stated without them: the
+    shared-number branch of `BigResult.ownRun`, below, and
+    `OverReturn.ownRun`'s shared drop, which takes `DropPreGlobal`,
+    derived by `OverCall.nestRun` at the code's end), from the
+    discipline and the layout there
     (`Discipline.dropPreGlobal`, `Discipline.freeObjectPreGlobal`,
     `Discipline.incDomain`: what the call reaches is visible and off the
     deletion list, so encoded, so not an external object, every count it
@@ -1426,9 +1430,16 @@ and its exit are on main.
     code run can be built from there. The nested callee's frame makes
     every reference the caller keeps `CallAccessible` to it, so a callee
     `GRun` may acquire what the caller holds and did not pass, which
-    `CallState.Reads` would not let compiled code read: a `GRun` is an
-    over-approximation of the code's run, and one standing for a
-    `CodeSpec`'s needs its own access evidence. Non-vacuity: a callee's
+    `CallState.Reads` would not let compiled code read (an object
+    reachable from no reference the callee holds and no declared
+    global): for reads, a `GRun` is an over-approximation of the code's
+    run, and one standing for a `CodeSpec`'s needs its own access
+    evidence. It is not one for interference: the larger frame retains
+    more, so it also admits fewer other threads' steps (a write by
+    another thread to an unprotected shared object the caller keeps but
+    its frame does not retain is an `EnvStep.write` of the caller's run,
+    not of the callee's), and `GRun.nest` lifts callee runs only, not
+    every caller run over the call. Non-vacuity: a callee's
     drop nested in the call's run (`tests/LeanObjectModelTests/OwnRuns.lean`);
     and, every premise discharged on one concrete closure heap with two
     protected objects the call keeps over each call, a multi-threaded one
@@ -1437,10 +1448,12 @@ and its exit are on main.
     exclusive closure (retired, the identity's run nested, the retired
     block freed; the block's token and the kept reference the callee's
     frame's, not the callee's, and the caller's again after `resume`),
-    `apply_oversat` of a shared closure (its fixed argument incremented;
-    the code's run nested, from the entry's discipline and layout: it
-    drops the fixed argument's reference it is passed, its domain
-    derived, and returns a scalar, holding nothing; the closure dropped
+    `apply_oversat` of a shared closure, single-threaded, its other
+    reference the caller's frame's (its fixed argument incremented; the
+    code's run nested, from the entry's discipline and layout: it drops
+    the fixed argument's reference it is passed, its domain derived, and
+    holds nothing at its end, an ownership trace consistent with a
+    scalar return, no returned word or `spec.Post` checked; the closure dropped
     from 2 to 1 on the bytes; `hret` met, the drop exhausting nothing
     and touching neither protected object), and `lean_apply_1` of the
     exclusive closure (`ReleaseClosure.nestRun`: freed, the code's run

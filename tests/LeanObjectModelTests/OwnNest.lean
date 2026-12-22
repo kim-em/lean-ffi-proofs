@@ -13,8 +13,9 @@ Non-vacuity of the compositions of `OwnNest.lean`, every premise
 discharged on a concrete heap and bytes, with the applications at the
 arms `ApplyAux`'s dispatch picks (`applyCase`). The heap holds:
 - an exclusive closure `eC` of arity 1 at `0x40`, no fixed argument;
-- a shared closure `sC` (count 2, another thread holding the other
-  reference) of arity 2 at `0x100`, with one fixed argument, the
+- a shared closure `sC` (count 2, single-threaded: the other reference
+  is the caller's frame's, a suspended frame of the same thread) of
+  arity 2 at `0x100`, with one fixed argument, the
   constructor `K` at `0x200` (count 1, `sC`'s edge);
 - a multi-threaded constructor `B` at `0x300` (count `-2`), protected
   (`Q`), the call holding one reference and its caller's frame the
@@ -30,7 +31,9 @@ call.
 - `apply_oversat` of `sC` to two scalars (the shared arm): `K`
   incremented, the code's run nested from the callee's entry, of its
   discipline and laid out (both given by `OverCall.nestRun`): it drops
-  `K`'s reference, its domain derived, and returns the scalar; then
+  `K`'s reference, its domain derived, and holds nothing at its end (an
+  ownership trace consistent with returning the scalar: no returned
+  word or `CodeSpec.Post` is checked); then
   `sC` dropped by `OverReturn` from 2 to 1, on the bytes.
 - `lean_apply_1` of `eC` (`ReleaseClosure.nestRun`, the saturated arm):
   `eC` freed, the identity's run nested.
@@ -78,13 +81,13 @@ def V : AllocView :=
 
 def rd : ByteReader := readerOf l
 
-/-- The threads' references: the call's to `eC`, `sC`, `B` and `C`,
-another thread's to `sC`, the caller's to `B`. -/
+/-- The thread's references: the call's to `eC`, `sC`, `B` and `C`, its
+caller's frame's to `sC` and `B`. -/
 def held : Nat → Nat := heldOf [(0x40, 1), (0x100, 2), (0x300, 2), (0x380, 1)]
 
 def mine : Nat → Nat := heldOf [(0x40, 1), (0x100, 1), (0x300, 1), (0x380, 1)]
 
-def caller : Nat → Nat := heldOf [(0x300, 1)]
+def caller : Nat → Nat := heldOf [(0x100, 1), (0x300, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x300 ∨ q = 0x380
 
@@ -321,7 +324,8 @@ theorem VK_f : VK.heap 0x100 = some sC := by decide
 code's run nested, from the callee's entry, of its discipline and laid
 out (`OverCall.nestRun` gives both): the code drops the reference to
 `K` it is passed (`OwnStep.decRefRun`, its domain derived,
-`Discipline.dropPreGlobal`) and returns the scalar, holding nothing;
+`Discipline.dropPreGlobal`) and holds nothing at its end (consistent
+with returning the scalar, which is not checked);
 then `sC` dropped from 2 to 1 (`OverReturn`, its count word written).
 The drop's domain at the code's end is derived but for `hret`, met:
 `sC`'s count is 2, so the drop exhausts nothing, and it touches neither

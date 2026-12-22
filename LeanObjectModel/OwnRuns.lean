@@ -52,6 +52,9 @@ consumes and produces:
   drop can exhaust refers to (`Deletion.of_set`, `delLoop_set`).
 
 Each run's primitives' domains are derived at the states they run in
+(but for the shared-number branch of `BigResult.ownRun`, stated over the
+global invariant alone, and `OverReturn.ownRun`'s shared drop, which
+takes `DropPreGlobal`, derived by `OverCall.nestRun` at the code's end)
 from the discipline and the layout there (`Discipline.dropPreGlobal`,
 `Discipline.freeObjectPreGlobal`, `Discipline.incDomain`: what the call
 reaches is visible, off the deletion list, so encoded, its count word
