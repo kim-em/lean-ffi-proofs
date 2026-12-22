@@ -148,6 +148,8 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
     ∃ s₁ : RunState, s₁.g.V = V₀ ∧ s₁.g.rd = rd₀ ∧
       s₁.mine = (fun q => s.mine q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
+      s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
+        (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
       s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
       Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
       GRun (OwnStep A Q hf) (OtherStep A Q hf)
@@ -169,9 +171,9 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
-  obtain ⟨s₁, hV, hrd, hmine, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+  obtain ⟨s₁, hV, hrd, hmine, hheld, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
     OverCall.nestRun (A := A) s h ho hd hl ht hargs hcom hQf hex hws hdrop
-  refine ⟨s₁, hV, hrd, hmine, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
+  refine ⟨s₁, hV, hrd, hmine, hheld, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
     fun {c p t V₃ rd₃} hcal hret hdom => hk hcal hret fun h0 h1 => ?_⟩
   obtain ⟨hL, hfr, hch⟩ := hdom h0 h1
   let a := argRefs (fixed ++ args.take k)
@@ -455,7 +457,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       obtain ⟨hcode, hcont⟩ := hnext spec hS n V₀ rd₀ hoc
       rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
       · cases e
-      obtain ⟨s₁, hV, hrd, hm, hhf, -, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+      obtain ⟨s₁, hV, hrd, hm, -, hhf, -, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
         OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hargs hcom hQf hex
           hws hdrop hQf'
       have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
