@@ -249,7 +249,7 @@ example : ∃ s₁ : RunState,
       GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s σ₃ ∧
       σ₃.g.V = { V.retire 0x40 24 with pending := (V.retire 0x40 24).pending.erase (0x40, 24) } ∧
       σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.pending = [] ∧ σ₃.mine 0x40 = 0 ∧ σ₃.mine 0x300 = 1 := by
-  obtain ⟨s₁, hV₁, hrd₁, hm₁, -, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
+  obtain ⟨s₁, hV₁, hrd₁, hm₁, -, -, -, hmt₁, -, -, -, -, -, -, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
       eOverCall rfl disc laid toks
       (fun q => by
@@ -343,7 +343,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     σ₃.g.V = { VK with heap := VK.heap.setRc 0x100 1 } ∧
     σ₃.g.rd = writeBytes rdK 0x100 (rcBytes 1) ∧
     σ₃.mine 0x100 = 0 ∧ σ₃.mine 0x200 = 0 ∧ σ₃.mine 0x300 = 1 ∧ σ₃.mine 0x380 = 1 := by
-  obtain ⟨s₁, hV₁, hrd₁, hm₁, -, -, -, -, -, -, -, hdC, hlC, hk⟩ :=
+  obtain ⟨s₁, hV₁, hrd₁, hm₁, -, -, -, -, -, -, -, -, hdC, hlC, hk⟩ :=
     OverCall.nestRun (A := A) (Q := Q) (hf := caller) (k := 1) (args := [box 0, box 3]) s
       sOverCall rfl disc laid toks
       (fun q => by

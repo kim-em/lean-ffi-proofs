@@ -1270,6 +1270,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
           AllocBacked s.g.V f (hdr, .closure fn ar fixed))) :
     ∃ (c : Nat → Nat) (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
       (c = if rf = true ∨ hdr.rc = 1 then single f else fun _ => 0) ∧
+      (rf = false → ∃ K, L' = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
       ((raw' = s.g.raw ∧ mt = s.mineTok) ∨
         (rf = false ∧ hdr.rc = 1 ∧ raw' = (f, n) :: s.g.raw ∧
           mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, n) :: s.g.raw ++ s.g.resv)) ∧
@@ -1290,22 +1291,25 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         rw [ho] at ho'; cases ho'
         exact ⟨hws h1, hdrop rfl h1⟩)
     rw [ho] at ho'; cases ho'
-    exact ⟨single f, L', s.g.raw, s.mineTok, by simp, .inl ⟨rfl, rfl⟩, (fun h => by cases h), hrun⟩
+    exact ⟨single f, L', s.g.raw, s.mineTok, by simp, (fun h => by cases h), .inl ⟨rfl, rfl⟩,
+      (fun h => by cases h), hrun⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     by_cases h1 : hdr.rc = 1
     · rw [iteT h1] at h
       obtain ⟨hb, rfl, rfl, rfl⟩ := h
       have hnp := (AllocView.LaidOff.retire hl ho hb).2
-      exact ⟨single f, s.g.L, _, _, by simp [h1], .inr ⟨rfl, h1, rfl, rfl⟩,
+      exact ⟨single f, s.g.L, _, _, by simp [h1],
+        fun _ => ⟨[], by simp, UntrackedSkips.nil _⟩, .inr ⟨rfl, h1, rfl, rfl⟩,
         fun _ _ => ⟨.inr fun hm => hnp (ht.2.1 _ hm), List.mem_cons_self⟩,
         OwnStep.retireRun s hd hl ht ho h1 hb (hex h1).1 hf1 (hQf h1) (hd.objAt_of_mine hl hf1 ho)⟩
     · rw [iteF h1] at h
-      obtain ⟨K, -, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s h hd.inv
+      obtain ⟨K, hK, -, hrun⟩ := OwnStep.incEachRun (Q := Q) (hf := hf) (env := env) _ s h hd.inv
         fun w hw => by
           obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
           exact ⟨hwD, hcw, hca, hacc, hws h1 w hw⟩
-      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1], .inl ⟨rfl, rfl⟩,
+      exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1], fun _ => ⟨K, rfl, hK⟩,
+        .inl ⟨rfl, rfl⟩,
         fun _ h => absurd h h1, hrun⟩
 
 /-- **`OverReturn` as the call's own steps**: nothing through

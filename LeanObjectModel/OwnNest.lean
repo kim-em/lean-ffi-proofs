@@ -542,6 +542,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
       s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
+      (rf = false → ∃ K, s₁.g.L = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
       s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
       Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
       GRun (OwnStep A Q hf) (OtherStep A Q hf)
@@ -568,7 +569,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
   have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
-  obtain ⟨c₀, L', raw', mt, hc₀, -, hmt, hrun⟩ := OverCall.ownRun (env := fun _ _ _ _ => False)
+  obtain ⟨c₀, L', raw', mt, hc₀, hL', -, hmt, hrun⟩ := OverCall.ownRun (env := fun _ _ _ _ => False)
     s h ho hd hf1 hl ht hQf hex hws hdrop
   have hR : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
     closure_refs_argRefs fn ar fixed
@@ -595,7 +596,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
       omega)
     simp only [h0, Nat.add_zero] at this ⊢; exact this
   refine ⟨s₁, rfl, rfl, funext fun q => by simp only [s₁, hR, hc₀'],
-    funext fun q => by simp only [s₁, hR, hc₀'], rfl, hmt, hd₁, hl₁, ht₁,
+    funext fun q => by simp only [s₁, hR, hc₀'], hL', rfl, hmt, hd₁, hl₁, ht₁,
     hr'.cast hc₀' hR, hd₁.callee ha hcom₁,
     (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
     fun {c p t V₃ rd₃} hcal hret hdom => ?_⟩

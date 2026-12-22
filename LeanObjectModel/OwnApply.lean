@@ -150,6 +150,7 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
       s₁.g.held = (fun q => s.g.held q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0)) ∧
+      (rf = false → ∃ K, s₁.g.L = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
       s₁.hfTok = s.hfTok ∧ (rf = false → hdr.rc = 1 → s₁.mineTok (f, n)) ∧
       Discipline Q hf s₁ ∧ s₁.Laid A hf ∧ s₁.g.TokensOK ∧
       GRun (OwnStep A Q hf) (OtherStep A Q hf)
@@ -171,9 +172,9 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
-  obtain ⟨s₁, hV, hrd, hmine, hheld, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+  obtain ⟨s₁, hV, hrd, hmine, hheld, hL₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
     OverCall.nestRun (A := A) s h ho hd hl ht hargs hcom hQf hex hws hdrop
-  refine ⟨s₁, hV, hrd, hmine, hheld, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
+  refine ⟨s₁, hV, hrd, hmine, hheld, hL₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
     fun {c p t V₃ rd₃} hcal hret hdom => hk hcal hret fun h0 h1 => ?_⟩
   obtain ⟨hL, hfr, hch⟩ := hdom h0 h1
   let a := argRefs (fixed ++ args.take k)
@@ -211,6 +212,80 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
       · subst e; rw [hof] at hob; cases hob; rw [eof] at hm
         have := hws h1 x hm hq o hox; omega
       · have := hch b ob e hb hob x hm ox hq hx; omega
+
+/-! ## Another thread's release -/
+
+/-- **Another thread releases a reference it holds** to a
+multi-threaded object (`lean_dec_ref` of a count that does not reach
+zero, `DecRefLive`), as an `OtherStep`, from
+a laid-out state of the discipline with well-formed tokens: the object's
+count word is readable (it is visible, `hvis`) and apart from every
+token's block; it changes the object's count alone, which the other
+threads reach, and stores nothing; it consumes none of the call's or the
+caller's references (`ha`), and, on a protected object the caller
+holds, none whose increment is pending (`hQ`). -/
+theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) {a : Nat} {o : Obj}
+    {rc' : Int} {V' : AllocView} {rd' : ByteReader}
+    (ha : s.mine a + hf a < s.g.held a) (ho : s.g.V.heap a = some o) (hneg : o.1.rc < 0)
+    (hdec : decRef o.1.rc = some rc')
+    (hvis : 0 < s.mine a + hf a ∨ isUnshared o.1.rc = false)
+    (hrel : DecRefLive a s.g.V s.g.rd (.ok (V', rd')))
+    (hQ : Q a → 0 < hf a → s.mine a + hf a + 1 + s.g.L.count (.incPending a) ≤ s.g.held a) :
+    ∃ L', OtherStep A Q hf (single a) (fun _ => 0) s
+      ⟨⟨V', rd', fun q => s.g.held q + 0 - single a q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+        s.mine, s.mineTok, s.hfTok⟩ := by
+  have ha1 : 1 ≤ s.g.held a := by omega
+  obtain ⟨haD, -⟩ := hd.inv.1.held_live ha1
+  have hv : Visible hf s a := .root (by
+    rcases hvis with h | h
+    · exact .inl h
+    · exact .inr ⟨⟨o, ho, h⟩, haD⟩)
+  have hcw : CountWordAt A s.g.V s.g.rd a :=
+    AllocView.LaidOff.countWordAt hl ho fun h => h.elim haD fun hn => hn hv
+  have hca := AllocView.LaidOff.countApart hl ho
+  obtain ⟨o₁, rc₁, ho₁, hdec₁, hG⟩ := hd.inv.decRefLive ha1 hrel
+  rw [ho] at ho₁; cases ho₁
+  rw [hdec] at hdec₁; cases hdec₁
+  have hprim := Prim.decRefLive (A := A) (s := s.g) ha1 ho hdec hcw hrel
+  obtain ⟨o₂, rc₂, ho₂, hdec₂, o₃, ho₃, hV', hw, -⟩ := hrel
+  rw [ho] at ho₂ ho₃; cases ho₂; cases ho₃
+  rw [hdec] at hdec₂; cases hdec₂
+  have hheap : ∀ x, x ≠ a → V'.heap x = s.g.V.heap x := fun x hx => by
+    rw [hV']; simp [LeanHeap.setRc, hx]
+  have hroot : Accessible hf s a := .root (.inl ha)
+  refine ⟨_, ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩,
+    fun q => ?_, fun q hq hq' => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
+    OtherStep.staleRule_of fun y z _ _ => ?_⟩⟩
+  · have := hd.held_ge q
+    by_cases e : q = a
+    · subst e; simp only [single_self]; omega
+    · simp only [single_ne e]; omega
+  · by_cases e : q = a
+    · subst e; simp only [single_self]; have := hQ hq hq'; omega
+    · simp only [single_ne e, Nat.zero_add]; exact hd.committed q hq hq'
+  · rcases hx with hx | hx
+    · by_cases e : x = a
+      · subst e; exact .inr (.inl hroot)
+      · exact absurd (hheap x e) hx
+    · exact absurd hx (Nat.lt_irrefl 0)
+  · by_cases e : x = a
+    · subst e
+      rw [ho] at hy
+      rw [hV'] at hx; simp [LeanHeap.setRc, ho] at hx; subst hx
+      simp at hy
+    · rw [hheap x e] at hx; rw [hx] at hy; simp at hy
+  · by_cases e : x = a
+    · subst e; rw [ho] at hx; cases hx; omega
+    · exact absurd (hheap x e) hne
+  · rw [Prim.no_gain hprim hx hx' y] at hlt; exact absurd hlt (Nat.lt_irrefl _)
+  · have hbb : b ∈ s.g.raw ++ s.g.resv := hd.tokens.2 b hb
+    have hbp := ht.2.1 b hbb
+    refine ⟨rfl, by rw [hV'], fun x h1 h2 => hw x ?_⟩
+    rcases hca.2.1 b hbp with h | h <;> omega
+  · simp only [List.count_append, Nat.add_eq_left]
+    split <;> simp
 
 /-! ## The scalar arm's drops -/
 
@@ -457,7 +532,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       obtain ⟨hcode, hcont⟩ := hnext spec hS n V₀ rd₀ hoc
       rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
       · cases e
-      obtain ⟨s₁, hV, hrd, hm, -, hhf, -, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
+      obtain ⟨s₁, hV, hrd, hm, -, -, hhf, -, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
         OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hargs hcom hQf hex
           hws hdrop hQf'
       have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +
