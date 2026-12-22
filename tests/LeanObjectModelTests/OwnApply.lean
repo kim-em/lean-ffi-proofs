@@ -23,7 +23,16 @@ Non-vacuity of `OwnApply.lean`:
   keeps it over the identity's call, during which the other thread
   releases its reference (an `OtherStep`, the count to `-1`), so that
   the drop after the call frees it, its domain at the code's end
-  (`ResumeDropOK`) met and the entry-decided rest derived.
+  (`ResumeDropOK`) met and the entry-decided rest derived;
+- `ApplyAux.nestRun` of a shared captured closure end to end: `sC`
+  applied to a scalar and the multi-threaded protected `B`, its code
+  dropping the fixed argument it is passed (an own step, its run tied to
+  its contract at every entry), `sC` dropped to 1 after the call, and
+  the scalar result applied to `B`, which the scalar arm drops (an own
+  step of an object argument, its domain met at every state reached).
+  Its `ResumeDropOK` holds because the drop exhausts nothing; a
+  nontrivial one (a drop that frees) is the previous fixture's, through
+  `OverCall.composeRun`, not through `ApplyAux.nestRun`.
 -/
 
 namespace LeanObjectModelTests.OwnApply
@@ -322,5 +331,214 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   rw [hm₃]
   show a 0x40 + (s₁.mine 0x40 - a 0x40) - _ = 0
   rw [ha, hm40]; decide
+
+/-! ## `lean_apply_2` of a shared captured closure, end to end
+
+`sC` (count 2, its fixed argument `K`) applied to `box 0` and `B`
+(`ApplyAux.nestRun`): `apply_oversat` increments `K` and calls a code
+that drops its first argument and returns its second, a scalar (`dSpec`,
+its run tied to its outcome at every entry, `CodeRunsAt`, the drop's
+domain derived at the callee's entry); `sC` is dropped from 2 to 1 after
+the call (`ResumeDropOK` met at the code's end: the drop exhausts
+nothing); the result, a scalar, is applied to `B`, which the scalar arm
+drops from `-2` to `-1` (`DecEachDom` met at every state reached). -/
+
+/-- A code of two arguments that drops the first and returns the second,
+a scalar. -/
+def dSpec : CodeSpec where
+  Pre _ _ _ := True
+  Exec args V rd obs
+    | .ok (r, V', rd') => obs = ⟨[], none⟩ ∧ ∃ w, args = [w, r] ∧ IsScalar r ∧
+        DecRef w V rd (.ok (V', rd'))
+    | .abort => False
+
+def dSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some dSpec else none
+
+/-- A drop of a count it does not exhaust exhausts nothing. -/
+theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
+    (hn : (rcKind o.1.rc).logical ≠ some 1) (c : Nat) : ¬ DropExhausts H a c := fun hc => by
+  obtain ⟨o', ho', h1⟩ := hc.root
+  rw [ho] at ho'; cases ho'; exact hn h1
+
+/-- Such a drop changes no other object. -/
+theorem dec_keep {a x : Nat} {V V' : AllocView} {rd rd' : ByteReader} {o : Obj}
+    (h : DecRef a V rd (.ok (V', rd'))) (ho : V.heap a = some o)
+    (hn : (rcKind o.1.rc).logical ≠ some 1) (hx : x ≠ a) : V'.heap x = V.heap x :=
+  DecRef.heap_eq_of_not_touches h fun
+    | .inl e => hx e
+    | .inr ⟨b, _, hb, _, _⟩ => no_exhaust ho hn b hb
+
+theorem sInc_B : sInc.heap 0x300 = some B := by decide
+
+theorem sInc_C : sInc.heap 0x380 = some C := by decide
+
+/-- `dSpec`'s run from every entry at `sInc`: the drop of `K`. -/
+theorem dRuns (rd₀ : ByteReader) :
+    CodeRunsAt A Q caller s dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀
+      (fun t => True → sHdr.rc ≠ 1 → ResumeDropOK Q t.g 0x100) := by
+  intro c p τ _ hV hrd _ hdC hlC _ g V₂ rd₂ hpost
+  obtain ⟨obs, -, w, hw, -, hdec⟩ := hpost
+  have hw' : [0x200, box 0] = [w, g] := hw
+  simp only [List.cons.injEq, and_true] at hw'
+  obtain ⟨rfl, rfl⟩ := hw'
+  have hxs : ∀ q, argRefs ([0x200] ++ [box 0, 0x300].take 1) q = single 0x200 q := fun q => by
+    show argRefs [0x200, box 0] q = _
+    rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
+    simp [argRefs]
+  have hVc : (τ.callee (argRefs ([0x200] ++ [box 0, 0x300].take 1))).g.V = sInc := hV
+  have hnK := no_exhaust (H := sInc.heap) sInc_K (by decide)
+  have h1 : 1 ≤ argRefs ([0x200] ++ [box 0, 0x300].take 1) 0x200 := by rw [hxs]; simp [single]
+  have hdom := hdC.dropPreGlobal hlC (a := 0x200) h1
+    (fun _ _ c hc => absurd hc (by rw [hVc]; exact hnK c))
+    (fun c hc => absurd hc (by rw [hVc]; exact hnK c))
+  have hdec' : DecRef 0x200 (τ.callee (argRefs ([0x200] ++ [box 0, 0x300].take 1))).g.V
+      (τ.callee (argRefs ([0x200] ++ [box 0, 0x300].take 1))).g.rd (.ok (V₂, rd₂)) := by
+    rw [hVc, show (τ.callee (argRefs ([0x200] ++ [box 0, 0x300].take 1))).g.rd = rd₀ from hrd]
+    exact hdec
+  have hkeep : ∀ x, x ≠ 0x200 → V₂.heap x = sInc.heap x := fun x hx =>
+    dec_keep hdec sInc_K (by decide) hx
+  obtain ⟨L', hcal⟩ := OwnStep.decRefRun (A := A) (Q := Q)
+    (hf := τ.calleeHf caller (argRefs ([0x200] ++ [box 0, 0x300].take 1)))
+    (env := OtherStep A Q (τ.calleeHf caller (argRefs ([0x200] ++ [box 0, 0x300].take 1))))
+    _ hdom hdec' h1 fun x _ hq _ _ => by
+      rw [hVc]; exact hkeep x (by rcases hq with rfl | rfl <;> decide)
+  refine ⟨_, _, _, hcal, rfl, rfl, funext fun q => ?_, fun _ h => h, fun _ _ => ?_⟩
+  · show argRefs ([0x200] ++ [box 0, 0x300].take 1) q - single 0x200 q = resultRefs (box 0) q
+    rw [hxs]; simp [resultRefs, box_isScalar]
+  · have hf : V₂.heap 0x100 = some sC := by rw [hkeep 0x100 (by decide)]; exact sInc_f
+    have hno := no_exhaust hf (by decide)
+    exact ⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
+      fun b _ _ hb => absurd hb (hno b)⟩
+
+/-- The views and bytes after `sC`'s drop and after `B`'s. -/
+def sV₃ : AllocView := { VK with heap := VK.heap.setRc 0x100 1 }
+
+def srd₃ : ByteReader := writeBytes rdK 0x100 (rcBytes 1)
+
+def sV₄ : AllocView := { sV₃ with heap := sV₃.heap.setRc 0x300 (-1) }
+
+def srd₄ : ByteReader := writeBytes srd₃ 0x300 (rcBytes (-1))
+
+theorem sDecK : DecRef 0x200 sInc rdInc (.ok (VK, rdK)) := by
+  refine ⟨_, sInc_K, ?_⟩
+  simp only [K2, decRef_st (show (1 : Int) < 2 by decide)]
+  simp only [show ¬ ((2 : Int) - 1 = 2) by decide, ↓reduceIte]
+  exact ⟨_, sInc_K, rfl, fun x hx => writeBytes_writesOnly _ 0x200 (rcBytes 1) x
+    (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+theorem sOverReturn : OverReturn false 0x100 sHdr 32 rdInc VK rdK sV₃ srd₃ := by
+  unfold OverReturn
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [iteF (show sHdr.rc ≠ 1 by decide)]
+  refine ⟨_, VK_f, ?_⟩
+  simp only [sC, sHdr, decRef_st (show (1 : Int) < 2 by decide)]
+  simp only [show ¬ ((2 : Int) - 1 = 2) by decide, ↓reduceIte]
+  exact ⟨_, VK_f, rfl, fun x hx => writeBytes_writesOnly _ 0x100 (rcBytes 1) x
+    (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+theorem sV₃_B : sV₃.heap 0x300 = some B := by decide
+
+theorem sDecB : DecRef 0x300 sV₃ srd₃ (.ok (sV₄, srd₄)) := by
+  refine ⟨_, sV₃_B, ?_⟩
+  simp only [B, show decRef (-2) = some (-1) by decide]
+  simp only [show ¬ ((-1 : Int) = -2) by decide, ↓reduceIte]
+  exact ⟨_, sV₃_B, rfl, fun x hx => writeBytes_writesOnly _ 0x300 (rcBytes (-1)) x
+    (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩
+
+/-- `lean_apply_2(sC, box 0, B)`. -/
+theorem sApply (E : RuntimeEnv A) :
+    ApplyAux dSpecs E 3 0x100 [box 0, 0x300] V rd (.ok (box 0, sV₄, srd₄)) := by
+  simp only [ApplyAux]
+  rw [iteF (show ¬ IsScalar 0x100 by decide)]
+  refine ⟨sHdr, 0x1000, 2, [0x200], rfl, ?_⟩
+  simp only [show applyCase [0x200].length 2 [box 0, 0x300].length = .over false by decide]
+  refine ⟨dSpec, rfl, 32, sInc, rdInc, sOverCall, trivial,
+    .inr ⟨box 0, VK, rdK, sV₃, srd₃, ⟨⟨[], none⟩, rfl, 0x200, rfl, box_isScalar 0, sDecK⟩,
+      sOverReturn, ?_⟩⟩
+  rw [iteT (box_isScalar 0)]
+  refine ⟨rfl, ?_⟩
+  show DecEach [0x300] sV₃ srd₃ sV₄ srd₄
+  simp only [DecEach]
+  rw [iteF (show ¬ IsScalar 0x300 by decide)]
+  exact ⟨sV₄, srd₄, sDecB, rfl, rfl⟩
+
+/-- Its domain, every arm's met. -/
+theorem sDom (E : RuntimeEnv A) : ApplyDom A Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
+  simp only [ApplyDom]
+  rw [iteF (show ¬ IsScalar 0x100 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show s.g.V.heap 0x100 = some sC from rfl] at ho
+  cases ho
+  simp only [show applyCase [0x200].length 2 [box 0, 0x300].length = .over false by decide]
+  refine ⟨fun q hq h0 _ => hcom_C q hq h0, fun h => absurd h (by decide),
+    fun h => absurd h (by decide), fun _ w hw hq => ?_, fun h => (nomatch h),
+    fun _ _ h => absurd h (notQ (by decide) (by decide)), fun spec hS n V₀ rd₀ hoc => ?_⟩
+  · rw [sRefs, List.mem_singleton] at hw; subst hw
+    exact absurd hq (notQ (by decide) (by decide))
+  simp only [dSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  have hV₀ : V₀ = sInc := by
+    unfold OverCall at hoc
+    simp only [Bool.false_eq_true, ↓reduceIte] at hoc
+    rw [iteF (show sHdr.rc ≠ 1 by decide), sRefs] at hoc
+    exact hoc.1
+  subst hV₀
+  refine ⟨dRuns rd₀, fun g V₂ rd₂ V₃ rd₃ hpost hret c p τ _ hτV _ _ _ => ?_⟩
+  obtain ⟨obs, -, w, hw, -, hdecK⟩ := hpost
+  have hw' : [0x200, box 0] = [w, g] := hw
+  simp only [List.cons.injEq, and_true] at hw'
+  obtain ⟨rfl, rfl⟩ := hw'
+  have hdecF : DecRef 0x100 V₂ rd₂ (.ok (V₃, rd₃)) := by
+    unfold OverReturn at hret
+    simp only [Bool.false_eq_true, ↓reduceIte] at hret
+    rwa [iteF (show sHdr.rc ≠ 1 by decide)] at hret
+  have hf₂ : V₂.heap 0x100 = some sC := by
+    rw [dec_keep hdecK sInc_K (by decide) (by decide)]; exact sInc_f
+  have hk : ∀ x, x ≠ 0x100 → x ≠ 0x200 → τ.g.V.heap x = sInc.heap x := fun x h1 h2 => by
+    rw [hτV, dec_keep hdecF hf₂ (by decide) h1, dec_keep hdecK sInc_K (by decide) h2]
+  have hB : τ.g.V.heap 0x300 = some B := by rw [hk _ (by decide) (by decide)]; exact sInc_B
+  have hC : τ.g.V.heap 0x380 = some C := by rw [hk _ (by decide) (by decide)]; exact sInc_C
+  have hno := no_exhaust hB (by decide)
+  rw [iteT (box_isScalar 0)]
+  show DecEachDom A Q caller τ [0x300]
+  simp only [DecEachDom]
+  rw [iteF (show ¬ IsScalar 0x300 by decide)]
+  refine ⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
+    fun x ox hq hx hpos => ?_⟩, fun _ _ _ _ => trivial⟩
+  rcases hq with rfl | rfl
+  · rw [hB] at hx; cases hx; exact absurd hpos (by decide)
+  · rintro (e | ⟨b, -, hb, -, -⟩)
+    · exact absurd e (by decide)
+    · exact hno b hb
+
+/-- **`lean_apply_2` of the shared captured closure as one caller run**
+(`ApplyAux.nestRun`): the code's run (an own drop of `K`) and the scalar
+arm's drop of `B` (an own drop of an object argument) in one run, `sC`
+left at count 1 and the call holding none of the three. -/
+example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStep A Q caller) (OtherStep A Q caller) c p s u ∧ u.g.V = sV₄ ∧ u.g.rd = srd₄ ∧
+      u.mine 0x100 = 0 ∧ u.mine 0x300 = 0 ∧ u.mine 0x380 = 1 := by
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, -⟩ := ApplyAux.nestRun 3 s (sApply E) (sDom E) disc laid toks
+    (fun q => by
+      refine cases4 (P := fun q => argRefs [0x100, box 0, 0x300] q ≤ s.mine q) (by decide)
+        (by decide) (by decide) (by decide) (fun q h => ?_) q
+      obtain ⟨-, h2, h3, -⟩ := h
+      rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0),
+        argRefs_cons_obj (by decide)]
+      simp [argRefs, single, h2, h3])
+  have hr : ∀ q, resultRefs (box 0) q = 0 := fun q => by simp [resultRefs, box_isScalar]
+  refine ⟨c, p, u, hrun, hV, hrd, ?_, ?_, ?_⟩
+  · have := hm 0x100; rw [hr] at this
+    have : argRefs [0x100, box 0, 0x300] 0x100 = 1 := by decide
+    have : s.mine 0x100 = 1 := by decide
+    omega
+  · have := hm 0x300; rw [hr] at this
+    have : argRefs [0x100, box 0, 0x300] 0x300 = 1 := by decide
+    have : s.mine 0x300 = 1 := by decide
+    omega
+  · have := hm 0x380; rw [hr] at this
+    have : argRefs [0x100, box 0, 0x300] 0x380 = 0 := by decide
+    have : s.mine 0x380 = 1 := by decide
+    omega
 
 end LeanObjectModelTests.OwnApply

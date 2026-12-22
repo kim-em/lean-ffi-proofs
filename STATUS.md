@@ -1575,7 +1575,9 @@ and its exit are on main.
     code's entry (the entry's plus skips of untracked counts,
     `UntrackedSkips`), so a code run there can be built concretely.
     Another thread's release as an `OtherStep`, from any laid-out state
-    of the discipline: `OtherStep.releaseLive`. Non-vacuity
+    of the discipline, markings in progress too (the released reference
+    not parked, the object not reserved and, seen through a shared count
+    alone, not marked): `OtherStep.releaseLive`. Non-vacuity
     (`tests/LeanObjectModelTests/OwnApply.lean`): two rounds of
     `lean_apply_n` (`apply_oversat` of the exclusive identity closure to
     two scalars, the identity's run tied to its outcome, then the
@@ -1586,7 +1588,14 @@ and its exit are on main.
     call, during which the other thread releases its reference
     (`OtherStep.releaseLive`, the count to `-1`, on the bytes); the drop
     after the call frees the closure and its block, `ResumeDropOK` met
-    at the code's end, the entry-decided rest derived. Not tested: the
+    at the code's end, the entry-decided rest derived; and
+    `lean_apply_2` of the shared captured closure end to end
+    (`ApplyAux.nestRun`: its code an own drop of the fixed argument,
+    tied to its contract at every entry; the closure dropped to 1; the
+    scalar result applied to a protected multi-threaded object, which
+    the scalar arm drops), its `ResumeDropOK` trivially met (the drop
+    exhausts nothing: a freeing one is tested through
+    `OverCall.composeRun` alone). Not tested: the
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).
