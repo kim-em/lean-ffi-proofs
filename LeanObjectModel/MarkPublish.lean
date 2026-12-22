@@ -41,8 +41,8 @@ with no marking premise. They and `ThunkForceShared.ownRun`,
 `OwnForceMixed.lean`; the marking given at every application end) are
 instances of `ThunkForceShared.ownRunWith` and
 `ThunkForceShared.mixedRunApplyWith`. With the discipline's
-`threadLocal`, the privacy reduces at the application's end to the
-result's `MarkSet` being none of `Q` (`ResultPrivate.of_threadLocal`):
+`threadLocal`, the result's `MarkSet` being none of `Q` suffices for the
+privacy at the application's end (`ResultPrivate.of_threadLocal`):
 `ThunkForceShared.ownRunDisjoint` and
 `ThunkForceShared.mixedRunApplyDisjoint` take that alone as the
 continuation, beside the `…Private` forms, kept.
@@ -234,9 +234,11 @@ theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → N
       ⟨v, hph, hpub⟩
 
 /-- **The result's privacy, from the discipline**: at a state of the
-discipline with the call idle and holding the result `r` when it is an
-object (`hm`), `ResultPrivate` reduces to its `MarkSet` being none of
-`Q`. Each object of the `MarkSet` the call reaches
+discipline with the call idle and the call or its caller holding the
+result `r` when it is an object (`hm`), its `MarkSet` being none of `Q`
+suffices for `ResultPrivate` (a sufficient condition, not an equivalence:
+an address `ResultPrivate`'s scalar case admits may still have a
+`MarkSet` meeting `Q` on a heap that is not laid out). Each object of the `MarkSet` the call reaches
 (`MarkReach.callAccessible`) and is unshared and allocated (`MarkReach`),
 so the discipline's `threadLocal` puts it beyond every other reference of
 the threads (`Accessible`: so not `OtherAccessible`,
@@ -246,13 +248,13 @@ idle call reserves nothing, while what another thread's marking reserves
 is not `Visible` (`DisciplineP.reserved`), which what the call reaches is
 (`CallAccessible.visible`). -/
 theorem ResultPrivate.of_threadLocal {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
-    (hd : Discipline Q hf u) (hidle : u.g.CallIdle) (hm : ¬ IsScalar r → 0 < u.mine r)
+    (hd : Discipline Q hf u) (hidle : u.g.CallIdle) (hm : ¬ IsScalar r → 0 < u.mine r + hf r)
     (hQ : ∀ M, MarkSet isUnshared u.g.V.heap r M → ∀ x ∈ M, ¬ Q x) : ResultPrivate Q hf r u := by
   by_cases hs : IsScalar r
   · exact .inl hs
   refine .inr (.inr fun M hM x hx => ?_)
   have hmr := hM.sound x hx
-  have hca := MarkReach.callAccessible hd (by have := hm hs; omega) hmr
+  have hca := MarkReach.callAccessible hd (hm hs) hmr
   obtain ⟨o, ho, hu⟩ : ∃ o, u.g.V.heap x = some o ∧ isUnshared o.1.rc = true := by
     cases hmr with
     | root ho hp => exact ⟨_, ho, hp⟩
@@ -291,7 +293,8 @@ theorem ThunkForceShared.ownRunDisjoint {Q : Nat → Prop} {hf : Nat → Nat} {S
     fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
       ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs])
-        (ResultPrivate.of_threadLocal hd₀ hui (fun hs => by rw [hmu r]; simp [resultRefs, hs])
+        (ResultPrivate.of_threadLocal hd₀ hui
+          (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
           (hP rfl huV hurd))
 
 /-- **The mixed path with the closure's application by its contract, the
@@ -323,7 +326,8 @@ theorem ThunkForceShared.mixedRunApplyDisjoint {Q : Nat → Prop} {hf : Nat → 
     hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
       let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs])
-        (ResultPrivate.of_threadLocal hd₀ hui (fun hs => by rw [hmu r]; simp [resultRefs, hs])
+        (ResultPrivate.of_threadLocal hd₀ hui
+          (fun hs => Nat.lt_of_lt_of_le (by rw [hmu r]; simp [resultRefs, hs]) (Nat.le_add_right _ _))
           (hP rfl huV hurd))
       ⟨v, hph, hpub⟩
 

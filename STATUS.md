@@ -2229,9 +2229,9 @@ and its exit are on main.
     All four are instances of one run each
     (`ThunkForceShared.ownRunWith`, `ThunkForceShared.mixedRunApplyWith`:
     any continuation, the marking given where it holds). With the
-    discipline's `threadLocal` (THREADLOCAL), `ResultPrivate` at an
-    idle call holding the result reduces to its `MarkSet` being none of
-    `Q` (`ResultPrivate.of_threadLocal`: the rest from `threadLocal`,
+    discipline's `threadLocal` (THREADLOCAL), at an idle call whose
+    references or its caller's hold the result, its `MarkSet` being none
+    of `Q` suffices for `ResultPrivate` (`ResultPrivate.of_threadLocal`: the rest from `threadLocal`,
     `reserved` and `CallAccessible.visible`), and
     `ThunkForceShared.ownRunDisjoint` and
     `ThunkForceShared.mixedRunApplyDisjoint` (RESULTPRIV-SPLIT) take

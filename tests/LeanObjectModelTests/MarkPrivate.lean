@@ -271,13 +271,13 @@ example : ∃ (c p : Nat → Nat) (u v : RunState),
 
 /-! ## The winner's forcing with no marking premise -/
 
-/-- **The application's domain with `ThunkForceShared.ownRunPrivate`'s
-continuation**: `hdomP`'s, at the same lifted ends, `R` private there
-(`private_R`), asked only at the outcome `happA` selects (`R` at `V₂`,
+/-- **The application's domain with a continuation at the selected
+outcome**: `hdomP`'s, at the same lifted ends, any condition `C` that holds
+of `R` there, asked only at the outcome `happA` selects (`R` at `V₂`,
 `rd₂`). -/
-theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
-    (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q caller w u)
-    2 σ₁ 0x80 [box 0] := by
+theorem hdomWith {C : Nat → RunState → Prop} (hC : ∀ K', C 0x200 (u₀ K')) :
+    ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
+      (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ → C w u) 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom, ApplyDomP]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -303,9 +303,15 @@ theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
   have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
     simp only [aS₃, ← aHeld_eq, R_extent]; rfl
   show 0x200 = 0x200 → (s₁.resume a₁ (κ.lift K _)).g.V = V₂ → (s₁.resume a₁ (κ.lift K _)).g.rd = rd₂ →
-    ResultPrivate Q caller 0x200 (s₁.resume a₁ (κ.lift K _))
+    C 0x200 (s₁.resume a₁ (κ.lift K _))
   rw [e]
-  exact fun _ _ _ => private_R K
+  exact fun _ _ _ => hC K
+
+/-- `hdomWith` at `R`'s privacy (`private_R`). -/
+theorem hdomR : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
+    (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ → ResultPrivate Q caller w u)
+    2 σ₁ 0x80 [box 0] :=
+  hdomWith private_R
 
 /-- **`ThunkForceShared.ownRunPrivate` with an unshared result, no marking
 premise**: the winner's forcing of the shared `T` with `F`'s allocating
@@ -336,35 +342,8 @@ continuation**: `hdomR`'s, asking only `R`'s `MarkSet` to be none of `Q`. -/
 theorem hdomD : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
     (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ →
       ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
-    2 σ₁ 0x80 [box 0] := by
-  simp only [ApplyDom, ApplyDomP]
-  rw [iteF (show ¬ IsScalar 0x80 by decide)]
-  intro hdr fn ar fixed ho
-  rw [σ₁_F] at ho
-  cases ho
-  simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
-  refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
-      fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
-    fun spec hS V₁ rd₁' hrel' s hRE => ?_⟩
-  · rw [fRefs, List.mem_singleton] at hw; subst hw
-    rcases hq with h | h
-    · exact h.elim
-    · exact absurd h (by decide)
-  obtain ⟨rfl, rfl⟩ := rel_det hrel'
-  obtain rfl := relEntry hRE
-  simp only [aSpecs, ↓reduceIte, Option.some.injEq] at hS
-  subst hS
-  refine CodeLiftsAt.iLiftsAt (fun _ _ _ _ _ => Iff.rfl) (fun _ h => h) ?_
-  intro _ _ _ _ _ _ _ _ _
-  refine ⟨aLegal, fun obs g V₂ rd₂ hx => ?_⟩
-  obtain ⟨-, -, rfl, rfl, rfl, rfl⟩ := hx
-  refine ⟨fun _ => κ_entry, fun K _ => ?_⟩
-  have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
-    simp only [aS₃, ← aHeld_eq, R_extent]; rfl
-  show 0x200 = 0x200 → (s₁.resume a₁ (κ.lift K _)).g.V = V₂ → (s₁.resume a₁ (κ.lift K _)).g.rd = rd₂ →
-    ∀ M, MarkSet isUnshared (s₁.resume a₁ (κ.lift K _)).g.V.heap 0x200 M → ∀ x ∈ M, ¬ Q x
-  rw [e]
-  exact fun _ _ _ => disjoint_R K
+    2 σ₁ 0x80 [box 0] :=
+  hdomWith disjoint_R
 
 /-- **`ThunkForceShared.ownRunDisjoint`**: the same forcing, the
 application's continuation asking only that `R`'s `MarkSet` be none of
