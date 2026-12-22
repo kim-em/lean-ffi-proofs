@@ -744,6 +744,116 @@ theorem CallPost.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args 
   | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.globalFrame hG₀ hok h₀ hl).2
   | .abort, ⟨⟨_, hrun⟩, _⟩ => exact (hrun.globalFrame hG₀ hok h₀ hl).2
 
+/-! ### Sequential calls with marks (SEQMARK) -/
+
+/-- The call's resets record no `stale` entry. -/
+theorem count_stale_resets {H : LeanHeap} {Rs : List InFlight} (hR : UntrackedResets H Rs)
+    (y x : Nat) : (L ++ Rs).count (.stale y x) = L.count (.stale y x) := by
+  rw [List.count_append]
+  have : Rs.count (.stale y x) = 0 := List.count_eq_zero_of_not_mem fun hm => by
+    have := hR.src hm; simp [InFlight.src] at this
+  omega
+
+/-- **A mark keeps the caller's part** (`GlobalFrame`), every object's,
+from a state whose bytes lay out the view: it writes only count words,
+each apart from every byte kept (`FrameByte.rc_apart`), keeps every
+object's shape and block, and starts tracking no count. -/
+theorem CallState.ReadsLaid.globalFrame_markMt {s : CallState} {w : Nat} {V : AllocView}
+    {rd : ByteReader} (hl : s.ReadsLaid A R resv) (hm : MarkMtResult w s.view s.bytes (.ret V rd)) :
+    GlobalFrame ext L resv s.view s.bytes V rd := by
+  obtain ⟨X, hX, -⟩ := hl.laid
+  have hres : ∀ b ∈ resv, b ∈ s.view.pending := fun b hb => (hl.reserved b hb).1
+  obtain ⟨M, hM, hV, hb, -⟩ := hm
+  subst hV
+  refine ⟨fun c _ => LeanHeap.markRc_sameShape c, fun x hx => hb x fun c hc => ?_,
+    fun c n _ h => h, fun c o' _ ho' ht => ?_⟩
+  · obtain ⟨o, ho, -⟩ := hM.live hc
+    exact FrameByte.rc_apart hX hres ho hx
+  · obtain ⟨o, h0, ht0, -⟩ := markRc_tracked ho' ht
+    exact ⟨o, h0, ht0⟩
+
+/-- **Every state of a sequential run of events keeps the caller's part
+as it was at the run's start** (`LegalRun.globalFrame`), each event under
+its condition (`EventLedgerOK`), from a state over the global invariant
+with the layout of what it reads. -/
+theorem IRun.globalFrame {G₀ : Nat → Prop} {s t : CallState} {evs : List CallEvent}
+    (hr : IRun E G₀ s evs t) (hG₀ : ∀ g, G₀ g → R g) :
+    ∀ {Rs K : List InFlight}, CallEvent.Seq s evs → EventLedgerOK G₀ L D s evs →
+      CallGlobal ext (L ++ Rs) D s K → UntrackedResets s.view.heap Rs → s.ReadsLaid A R resv →
+      GlobalFrame ext L resv s.view s.bytes t.view t.bytes ∧
+        ∀ u ∈ CallEvent.states s evs, GlobalFrame ext L resv s.view s.bytes u.view u.bytes := by
+  induction hr with
+  | nil s => exact fun _ _ _ _ _ => ⟨GlobalFrame.refl _ _ _ _ _, fun _ h => nomatch h⟩
+  | own hs _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hok₁, hok₂⟩ := hok
+    have hf₁ := (hs.globalFrame (hok₁.resets hRs) h hl).congr (count_stale_resets hRs)
+    obtain ⟨K₁, -, h₁, hb⟩ := hs.callGlobal hG₀ (hok₁.resets hRs) h
+    obtain ⟨hf, hall⟩ := ih hseq hok₂ h₁ (hRs.mono hb.2) (hs.readsLaid hl h hb)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+  | env _ _ => exact fun h _ _ _ _ => h.elim
+  | mark _ _ _ _ _ _ ih =>
+    intro Rs K hseq hok h hRs hl
+    obtain ⟨hm, hseq'⟩ := hseq
+    obtain ⟨hq, hok₂⟩ := hok
+    have hf₁ : GlobalFrame ext L resv _ _ _ _ := hl.globalFrame_markMt hm
+    obtain ⟨M, R₁, -, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    rw [List.append_assoc] at h₁
+    obtain ⟨hf, hall⟩ := ih hseq' hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁)
+      (hl.markMt hm)
+    refine ⟨hf₁.trans hf, fun u hu => ?_⟩
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact hf₁
+    · exact hf₁.trans (hall u hu)
+  | refSwap _ _ _ => exact fun h _ _ _ _ => h.elim
+
+/-- **A sequential call's return keeps the caller's part**
+(`CallPost.globalFrame`), its marks among its operations. -/
+theorem SCallPost.globalFrame {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPost E G₀ P args V rd io (.ok (r, V', rd'))) : GlobalFrame ext L resv V rd V' rd' := by
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h
+  exact (hrun.globalFrame hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).1
+
+/-- **And from the ledger premise at entry** (`CallPost.globalFrame_reads`),
+whatever the call's operations and marks (`IRun.callGlobal_reads`). -/
+theorem SCallPost.globalFrame_reads {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads R B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPost E G₀ P args V rd io (.ok (r, V', rd'))) : GlobalFrame ext L resv V rd V' rd' := by
+  have h' := h
+  obtain ⟨⟨-, -, t, hrun, rfl, rfl, -⟩, hseq, -⟩ := h'
+  exact h.globalFrame hG₀ (hrun.callGlobal_reads hG₀ hG hB hseq hR (R := []) (by simpa using h₀)
+    (UntrackedResets.nil _)).1 h₀ hl
+
+/-- Every observed state of a sequential call, a return's or an
+abort's, keeps the caller's part as it was at entry
+(`CallPost.globalFrame_trace`). -/
+theorem SCallPost.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPost E G₀ P args V rd io out) :
+    ∀ u ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      GlobalFrame ext L resv V rd u.view u.bytes := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ =>
+    exact (hrun.globalFrame hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+  | .abort, ⟨_, hrun, _⟩ =>
+    exact (hrun.globalFrame hG₀ hseq hok (Rs := []) (by simpa using h₀) (UntrackedResets.nil _) hl).2
+
 end Run
 
 /-! ## Application -/
@@ -1391,6 +1501,20 @@ theorem CallPost.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α]
     (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
     (hl : (CallState.entry args V rd).ReadsLaid A R resv)
     (h : CallPost E G₀ P args V rd obs (.ok (r, V', rd')))
+    (hfp : ∀ a, Footprint V.heap w a → GlobalProtected ext L V.heap a)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
+  HeapFrame.keeps_repr (h.globalFrame hG₀ hok h₀ hl) hfp hx
+
+/-- `CallPost.keeps_repr_global` for a sequential call's observation as
+events, its marks among its operations. -/
+theorem SCallPost.keeps_repr_global {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
+    {G₀ R : Nat → Prop} {ext : Nat → Nat} {L K : List InFlight} {D : List Nat}
+    {resv : List (Nat × Nat)} {P : CallPolicy} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hG₀ : ∀ g, G₀ g → R g)
+    (hok : EventLedgerOK G₀ L D (CallState.entry args V rd) io.events)
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hl : (CallState.entry args V rd).ReadsLaid A R resv)
+    (h : SCallPost E G₀ P args V rd io (.ok (r, V', rd')))
     (hfp : ∀ a, Footprint V.heap w a → GlobalProtected ext L V.heap a)
     (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w :=
   HeapFrame.keeps_repr (h.globalFrame hG₀ hok h₀ hl) hfp hx
