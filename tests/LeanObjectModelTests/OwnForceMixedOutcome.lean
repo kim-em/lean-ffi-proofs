@@ -69,7 +69,7 @@ example : (∃ hdr₂, m₃.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0, 
   share.protect discQ₁ laid₁ toks₁ rfl (by decide) σ₁_T (by decide)
 
 /-- The application's domain at the walk's finish, `T` protected. -/
-theorem hdomQ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E 2 m₃ 0x80 [box 0] := by
+theorem hdomQ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => True) 2 m₃ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -122,7 +122,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
     GRun (OwnStep A [] Qt caller) (OtherStep A [] Qt caller) c p σ u ∧ u.mine = σ.mine ∧
       Discipline Q caller u ∧ ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u := by
   obtain ⟨-, hd₃, hl₃, ht₃, hi₃⟩ := share.protect discQ₁ laid₁ toks₁ rfl (by decide) σ₁_T (by decide)
-  obtain ⟨c₂, p₂, u₀, hrun, huV, -, hum, -, hui⟩ :=
+  obtain ⟨c₂, p₂, u₀, hrun, huV, -, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 m₃ (happ E).2 (hdomQ E)
       hd₃ hl₃ ht₃ hi₃ (fun q => by
         rw [argRefs_F]
@@ -439,7 +439,7 @@ theorem happκ (E : RuntimeEnv A) :
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
   exact ⟨kSpec, rfl, Vrκ, rdrκ, hrelκ, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
 
-theorem hdomκ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E 2 κ 0x80 [box 0] := by
+theorem hdomκ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E (fun _ _ => True) 2 κ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -471,7 +471,7 @@ example (E : RuntimeEnv A) : isUnshared tHdr₂.rc = false ∧ ∃ (c p : Nat �
       (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.Outcome A [] Q caller kSpecs E 0x40 0x100 n₄ u := by
-  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui⟩ :=
+  obtain ⟨c₂, p₂, u₀, hrun, huV, hurd, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2 κ (happκ E).2 (hdomκ E)
       discκ laidκ toksκ (GState.callIdle_nil rfl) (fun q => by
         rw [argRefs_F]

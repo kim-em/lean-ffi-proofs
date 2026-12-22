@@ -2313,13 +2313,14 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
           (∀ x ∈ s.g.L, x.target = f → x.src.isSome) ∧
             AllocBacked s.g.V f (hdr, .closure fn ar fixed)))) :
     ∃ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
-      ∃ (L' : List InFlight) (mt : Nat × Nat → Prop),
+      ∃ (K : List InFlight) (mt : Nat × Nat → Prop),
+        ReleaseSkips s.g.V.heap (V'.heap.erase r) f K ∧
         (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
         GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q (fun _ => True) hf c₀ p₀ u₀ u₁ ∧
             ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q) env
           (fun q => single f q + argRefs (fixed ++ args) q)
           (fun q => argRefs fixed q + single r q) s
-          ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, L', s.g.D,
+          ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, s.g.L ++ K, s.g.D,
             s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
             fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok⟩ := by
   obtain ⟨hdr, fn, ar, fixed, ho, hfb, rd₁, hw, hobj, hrc⟩ := h
@@ -2371,7 +2372,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     s hE hmx ht hidle hfb hwA
   obtain ⟨hd₂, hl₂, -, -⟩ := r₁.anyM.ownFacts hd hl ht
   -- the release, the block pending
-  obtain ⟨o, ho₂, -, K, -, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
+  obtain ⟨o, ho₂, -, K, hKS, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
     hidle hf1
     (fun o ho' h1 => by
       have ho'' : s.g.V.heap f = some o := ho'
@@ -2384,7 +2385,6 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   have ho₂' : s.g.V.heap f = some o := ho₂
   rw [ho] at ho₂'; cases ho₂'
   dsimp only at r₂
-  generalize s.g.L ++ K = L' at r₂
   -- the new arguments written
   have hmt₂r : mt₂ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :=
     (hmt₂ _).2 ⟨.inr hnot, List.mem_cons_self⟩
@@ -2392,7 +2392,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     (q := pA) (m := mA) (rd' := rd')
     ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending },
       fun x => if pA ≤ x ∧ x < pA + mA then rdA x else rd' x,
-      fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, L', s.g.D,
+      fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.g.L ++ K, s.g.D,
       s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
       fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₂, s.hfTok⟩
     List.mem_cons_self List.mem_cons_self hmt₂r (by simp only [pA]; omega)
@@ -2414,7 +2414,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       b ∈ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++ s.g.resv
   have r₄ := OwnStep.adoptRun (Ψ := Ψ) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
     ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending }, rd',
-      fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, L', s.g.D,
+      fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.g.L ++ K, s.g.D,
       s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
       fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₃, s.hfTok⟩
     rfl List.mem_cons_self ⟨.inl hmt₂r, List.mem_cons_self⟩ hr'
@@ -2425,8 +2425,12 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     (fun q => by
       show _ ≤ s.g.held q + _ - single f q
       rw [hR, hcl]; have := hargs q; have := hhm q; omega) hidle
-  refine ⟨L', fun b => (mt₃ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++
-      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, fun b => ⟨fun ⟨h₃, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
+  have hUe : (U'.addObj r (fixArgsObj fn ar (fixed ++ args))).heap.erase r = U'.heap := funext fun c => by
+    by_cases e : c = r
+    · rw [e]; simp only [LeanHeap.erase, ↓reduceIte]; exact hr'.symm
+    · simp only [LeanHeap.erase, AllocView.addObj, LeanHeap.set, e, ↓reduceIte]
+  refine ⟨K, fun b => (mt₃ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++
+      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, by rw [hUe]; exact hKS, fun b => ⟨fun ⟨h₃, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
       ⟨.inl ⟨.inl ((hmt₂ b).2 ⟨.inl h₁, List.mem_cons_of_mem _ hb⟩), List.mem_cons_of_mem _ hb⟩, hb⟩⟩, ?_⟩
   · have hb' := List.mem_cons_of_mem (r, (fixArgsObj fn ar (fixed ++ args)).extent) hb
     rcases h₃ with ⟨h₂ | h₂, -⟩ | h₃

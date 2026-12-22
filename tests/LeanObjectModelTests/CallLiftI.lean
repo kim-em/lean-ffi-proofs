@@ -310,7 +310,7 @@ code's executions, the sequential one's (`rC` at `-3`) and the
 other thread's release's (`-2`), the drop of `rC` after the call has its
 domain (`ResumeDropOK`: it exhausts nothing) and the application of the
 scalar result to the rest drops a scalar. -/
-theorem rDom (E : RuntimeEnv A) : ApplyDom A [] rQ rQ rhf relSpecIs E 3 rs 0x40 [box 0, box 3] := by
+theorem rDom (E : RuntimeEnv A) : ApplyDom A [] rQ rQ rhf relSpecIs E (fun _ _ => True) 3 rs 0x40 [box 0, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -332,6 +332,7 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A [] rQ rQ rhf relSpecIs E 3 rs 0x40 
   refine relLifts E hOE fun τ _ hne => ⟨fun _ _ => ⟨fun _ _ c hc => absurd hc (hne c),
     fun c hc => absurd hc (hne c), fun b _ _ hb => absurd hb (hne b)⟩, fun V₃ rd₃ _ σ₃ _ => ?_⟩
   rw [iteT (box_isScalar 0)]
+  refine ⟨?_, fun _ _ _ _ _ => trivial⟩
   show DecEachDom A rQ rhf σ₃ [box 3]
   simp only [DecEachDom]
   rw [iteT (box_isScalar 3)]

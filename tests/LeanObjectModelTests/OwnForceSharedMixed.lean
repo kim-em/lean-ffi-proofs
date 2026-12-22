@@ -453,7 +453,7 @@ theorem happ (E : RuntimeEnv A) : Apply1 kSpecs E 0x80 (box 0) m₃.g.V rd₂ (.
 
 /-- The application's domain after the marking, in the discipline `Q`
 but `T`: nothing protected. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Qt Qt caller kSpecs E 2 m₃ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Qt Qt caller kSpecs E (fun _ _ => True) 2 m₃ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -487,7 +487,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       u.g.V.heap 0x40 = some (tHdr₂, .sealed .thunk 24 [0x100, 0]) ∧
       isUnshared tHdr₂.rc = false ∧ Discipline Qt caller u ∧ u.Laid A caller ∧ u.g.TokensOK ∧
       u.g.CallIdle := by
-  obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui⟩ :=
+  obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui, -⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
       m₃ (happ E).2 (hdom E) disc₃ laid₃ toks₃ (GState.callIdle_nil rfl)
       (fun q => by
