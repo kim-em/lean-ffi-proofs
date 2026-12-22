@@ -2077,11 +2077,12 @@ and its exit are on main.
     marking, `ThunkForceShared.winnerRun_marked` with
     `MarkMtCall.realize_ret`'s `MarkMtCall.Ret` for the result as the
     marking's root; `ThunkForceShared.ownRun` derives the application
-    from the closure's contract, `Apply1` in `ApplyDom`, and the
-    result's marking, `ThunkForceShared.MarkPhase`: none for a scalar or
+    from the closure's contract, `Apply1` in `ApplyDom`, and takes the
+    result's marking, `ThunkForceShared.MarkPhase` (none for a scalar or
     shared result, or the call's own marking rooted at it, other threads'
-    steps alone before and after it, derived at the application's end
-    (A3d-1b, below); `ThunkForceShared.ownRunAt` takes the marking at the
+    steps alone before and after it), as its premise `hmark`;
+    `ThunkForceShared.ownRunPrivate` derives that marking at the
+    application's end instead (A3d-1b, below); `ThunkForceShared.ownRunAt` takes the marking at the
     application end a client built. Toward deriving it
     (A3d-1): `ApplyDom` now carries a continuation `P`, asked at the
     application's actual end (`ApplyEnd` for the scalar and `fix_args`
@@ -2133,8 +2134,10 @@ and its exit are on main.
     run alone (`MarkPhase.of_private`), the result shared at the finish.
     All four are instances of one run each
     (`ThunkForceShared.ownRunWith`, `ThunkForceShared.mixedRunApplyWith`:
-    any continuation, the marking given where it holds). What the
-    store publishes is never stated as a premise (no `Publishable`): what
+    any continuation, the marking given where it holds). In
+    `ownRunPrivate` and `mixedRunApplyPrivate`, what the store publishes
+    is never stated as a premise (no `Publishable`; `ownRun` and
+    `mixedRunApply`, kept, still take it within `hmark`): what
     a shared object the call idle holds reaches by owning edges is
     shared, unmarked and off the deletion list (`Discipline.reach_shared`,
     from `sharedClosed`, `markedHidden` and the reach's

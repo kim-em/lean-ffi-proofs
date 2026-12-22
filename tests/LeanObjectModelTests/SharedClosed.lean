@@ -293,10 +293,10 @@ def gx (rd : ByteReader) : GState :=
 and unmarked, its one edge to `0x200` a `stale` entry, `0x200` an
 unshared object at count 1. The state is `SharedClosed` (the edge is
 discounted), and the form that counts `stale` entries fails at it. This
-state is built directly: the route to it (the slot given up while `Y`
-was unshared, `SlotAct.giveUp`; the old target freed; `Y` marked shared
-by a walk that meets the freed address; the address adopted again,
-`AllocStep.adopt`) is not run here. It shows the exclusion needed for
+state is synthetic, built directly and reached by no run of the model's
+steps: a source with a `stale` entry is never marked (`MarkSplit.step`,
+`MarkSplit.fail` and `EnvStep.mark` ask it to have none). It shows the
+exclusion needed for
 the invariant over bare states only: no state of the discipline has it,
 `Y` being shared, off the deletion list and unmarked, so `Visible`, and
 `Discipline.staleSource` asking a `stale` entry's source to be deleting
