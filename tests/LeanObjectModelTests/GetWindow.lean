@@ -19,7 +19,11 @@ on `g` has exchanged the slot with null and not yet stored the word back
   window is open (`write_blocked`: the runtime's other ref primitives spin).
 - The word the window saves is shared, derived from the shared closure
   before the opening (`s_word_shared`), so the opening, which asks
-  nothing of it (`open_step`), leaves the window well formed (`w_pendWF`).
+  nothing of it (`open_step`), leaves the window well formed (`w_pendWF`);
+  and through the discipline: from a state of it with balanced holdings
+  and encoded bytes (`discD`), the opening is another thread's step
+  (`otherD`), and `OtherStep.discipline` derives the window's word shared
+  from `sharedClosed` (`discD'`).
 - A second window on `g` is not well formed (`two_windows`), and a
   window opened on a protected ref is not an `EnvStep.pending`
   (`protected_excluded`: QREF).
@@ -244,5 +248,165 @@ theorem persistent_not_ok : ¬ (PendingOp.refGet 0x100 0x40 false (.parked 0x100
   obtain ⟨-, -, ⟨hh, size, hx, -, hnz⟩, -⟩ := h
   rw [show wP.V.heap 0x100 = some (⟨0, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) from rfl] at hx
   cases hx; exact hnz rfl
+
+/-! ## The opening as another thread's step, in the discipline -/
+
+/-- `g`'s encoding once its slot is taken. -/
+def lW : List (Nat × Obj) := [(0x40, box (-1)), (0x100, g0)]
+
+/-- `sC` (the frame's reference to `g` and another thread's, the slot's
+to the box) with its bytes encoding the heap. -/
+def sD : GState := { sC with rd := readerOf l }
+
+/-- `wC`, the window open, its bytes encoding `g`'s null slot. -/
+def wD : GState := { wC with rd := readerOf lW }
+
+def σD : RunState := ⟨sD, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def τD : RunState := ⟨wD, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem hf_eq (q : Nat) : hf q = if q = 0x100 then 1 else 0 := by
+  by_cases e : q = 0x100
+  · subst e; decide
+  · simp [hf, heldOf, List.lookup, beq_false_of_ne e, e]
+
+theorem heldD_eq (q : Nat) : sD.held q = if q = 0x100 then 2 else 0 := by
+  by_cases e : q = 0x100
+  · subst e; decide
+  · simp [sD, sC, heldOf, List.lookup, beq_false_of_ne e, e]
+
+theorem pendHeldD_eq (q : Nat) :
+    wD.pendHeld q = (if q = 0x100 then 1 else 0) + if q = 0x40 then 1 else 0 := by
+  by_cases e₁ : q = 0x100
+  · subst e₁; decide
+  · by_cases e₂ : q = 0x40
+    · subst e₂; decide
+    · simp [wD, wC, w, GState.pendHeld, PendingOp.parked, Lender.parkedAt, e₁, e₂]
+
+theorem winHeldD_eq (q : Nat) : wD.winHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wD, wC, w, GState.winHeld, PendingOp.winParked, e]
+
+/-- The opening writes only `g`'s storage. -/
+theorem writesD : WritesOnly sD.rd wD.rd 0x100 (Obj.extent gb) := by
+  intro x hx
+  have hb : (box (-1)).encode.length = 16 := by decide
+  have h1 : gb.encode.length = 16 := by decide
+  have h2 : g0.encode.length = 16 := by decide
+  have he : gb.extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x100 ≤ x ∧ x < 0x100 + 16) := by omega
+  simp only [sD, wD, readerOf, l, lW, List.find?_cons, hb, h1, h2, hn, decide_false]
+
+theorem offD {x : Nat} (e : x ≠ 0x100) : wD.V.heap x = sD.V.heap x := by
+  simp [wD, wC, w, sD, sC, LeanHeap.set, e]
+
+/-- The opening changes `g` alone. -/
+theorem changedD {x : Nat} (hx : sD.Changed wD x) : x = 0x100 :=
+  hx.elim (fun h => Classical.byContradiction fun e => h (offD e)) fun hb =>
+    hb.eq_of_writes writesD fun z o hz e => by
+      have hm := mem_of_lookup (l := l) hz
+      simp only [l, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | decide | exact absurd rfl e
+
+/-- The opening of `g`'s window from `sD`, with encoded bytes. -/
+theorem openD :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sD wD := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .parked 0x100)
+    rfl (by decide) (by decide) List.not_mem_nil ⟨rfl, (fun _ h => by cases h), List.not_mem_nil⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    writesD (fun _ => by decide) (by decide)
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wD, wC, w, sD, sC, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- Before the get, a state of the discipline protecting nothing: the
+call holds nothing, the caller's frame one reference to `g`. -/
+theorem discD : Discipline (fun _ => False) hf σD where
+  inv := ⟨globalCount_of_check (l := l) (hl := [(0x100, 2)]) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [σD, sD, sC, s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> cases h⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [σD, sD, sC, s]) fun _ _ => by simp [σD, sD, sC, s]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The opening is another thread's step** (`OtherStep`, its
+`EnvStep.pending`): it changes `g` alone, which another thread holds, and
+produces the box's reference the window parks (`notPending`'s credit). -/
+theorem otherD : OtherStep A [] (fun _ => False) hf (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σD τD := by
+  refine ⟨.pending openD (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr openD,
+    fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
+  · show 0 + 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  · rw [GState.markHeld_nil rfl]
+    show 0 + 0 + hf q + 0 + wD.pendHeld q + sD.L.count (.incPending q) ≤
+      sD.held q + min (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (wD.winHeld q - sD.winHeld q)
+    rw [hf_eq, heldD_eq, pendHeldD_eq, winHeldD_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [sD, sC, s, e₁, e₂]
+  · have hx' : x = 0x100 ∨ x = 0x40 := by
+      rcases hx with hx | hx
+      · exact .inl (changedD hx)
+      · by_cases e : x = 0x40
+        · exact .inr e
+        · simp [e] at hx
+    rcases hx' with rfl | rfl
+    · exact .inr (.inl (.root (.inl (by decide))))
+    · exact .inr (.inl (.edge (y := 0x100) (.root (.inl (by decide))) rfl (by decide) trivial))
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [g0, ObjBody.refs] at hy
+    · rw [show τD.g.V.heap x = σD.g.V.heap x from offD e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := changedD hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [g0, ObjBody.refs] at hlt
+    · rw [show τD.g.V.heap x = σD.g.V.heap x from offD e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **The discipline after the opening, through `OtherStep.discipline`**:
+the path that derives the window's saved word shared from the
+discipline's `sharedClosed` before the opening (the opening's
+`PendStep.pendWF` premise), here with balanced holdings and encoded
+bytes. The window's word is shared at `τD`. -/
+theorem discD' : Discipline (fun _ => False) hf τD := (otherD.discipline discD).2.1
+
+example : ∃ ow, τD.g.V.heap 0x40 = some ow ∧ isUnshared ow.1.rc = false :=
+  discD'.pendWF.winWord_shared (show τD.g.getWin 0x100 = some 0x40 from rfl) (by decide)
 
 end LeanObjectModelTests.GetWindow

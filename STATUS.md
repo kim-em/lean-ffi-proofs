@@ -2357,7 +2357,8 @@ and its exit are on main.
     nothing of the word, and the clause is what carries it (kept by
     `shared_fwd`, the word held by the window). Tests:
     `tests/LeanObjectModelTests/GetWindow.lean` (`s_word_shared`,
-    `open_step`, `w_pendWF`).
+    `open_step`, `w_pendWF`; through `OtherStep.discipline` on a
+    disciplined fixture with encoded bytes, `otherD`, `discD'`).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
