@@ -1965,11 +1965,13 @@ and its exit are on main.
     code, an interleaved application no sequential one is
     (`rel_not_seq`), nested to its end (`relApplyI_run`); the release
     at the boundary after the code, under a policy admitting it there
-    (`relApplyI₁_run`), and before the dispatch and the code's entry
-    (transcripts); the release before the return after `fix_args`,
+    (`relApplyI₁_run`), before the code's entry (`relApplyIE_run`)
+    and before the dispatch (`relApplyID_run`); the release before the return after `fix_args`,
     with a continuation that holds only after it (`fApplyI_run`); the
     exclusive `apply_oversat`'s retired block surviving every boundary
-    (`eRetired_gap`), its free by another thread no step of theirs. Other threads' steps inside the phases
+    (`eRetired_gap`; concretely after another thread's release at an
+    entry `OverCall.nestRun` reaches, `xGap`), its free by another
+    thread no step of theirs. Other threads' steps inside the phases
     (`DecEach`, `FixArgs`, the release, `OverCall`, `OverReturn`, each
     an atomic batch here) are A3d-3b's, as a further phase relation
     beside `ApplyPhaseB`, of which A3d-3a's theorem is the batch case. The composed run's form is `GRun` from the entry

@@ -17,9 +17,11 @@ conclusion: each boundary's other threads' steps a run of theirs in the
 caller's frame (`ApplyGapTrace.facts`), each phase the caller's own
 steps from the state they leave, and each code's lifted run nested
 (`GRun.nestAbove`), the next phase from the state it resumes at.
-`OverReturn`'s domain is derived at the state it runs in, after the
-other threads' steps following the code, as `OverCall.composeRun` does
-at the code's end: the closure `f` the caller kept is still the closure
+Of `OverReturn`'s domain at the state it runs in, after the other
+threads' steps following the code, the resumed drop's `ResumeDropOK` is
+`ApplyDomI`'s premise there (for a shared closure through
+`apply_oversat`); the rest is derived, as `OverCall.composeRun` does at
+the code's end: the closure `f` the caller kept is still the closure
 it was (`OtherStep.closureKept`: no other thread's step changes the
 body of a closure the call holds), and a count at most 0 of a
 single-threaded protected object stays so (`Rely.pos_back`).

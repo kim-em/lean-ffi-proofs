@@ -40,8 +40,11 @@ phase) as a new relation with its own log, and proves the batch phases
 a case of it; it does not change this file's definitions.
 
 The run-level side (`ApplyGapTrace`, `ApplyEnvSteps`, `ApplyDomI`)
-realizes a transcript as a run of the caller's among other threads'
-steps, and states the application's domain: what each phase asks at
+supplies a transcript's other threads' steps and code runs as paths
+from the states the phases leave (`ApplyEnvSteps`; it does not itself
+tie them to the transcript's recorded outcome, which
+`ApplyAuxI.nestRun` does through the code's contract in `ApplyDomI`),
+and states the application's domain: what each phase asks at
 the state it actually starts from, after the other threads' steps
 before it, and the continuation at the application's actual end. The
 nesting theorem (`ApplyAuxI.nestRun`, `ApplyIRun.lean`) is
@@ -182,9 +185,12 @@ steps after the code leave, with the decisions and bytes saved at
 threads' steps after its last phase leave. The transcript is a candidate:
 `ApplyAuxI` reads each boundary only through the view and bytes its
 list ends at, and does not ask that the list's entries be other
-threads' steps; that is `ApplyEnvSteps`'s, which realizes a successful
-transcript as a run (an aborting one has no realization here). Called
-through `ApplyI`, which asks an argument. -/
+threads' steps; `ApplyEnvSteps` supplies those steps, and each code's
+lifted run, as paths from the states the phases leave, and
+`ApplyAuxI.nestRun` proves that they compose into a run of the
+caller's reaching the recorded outcome (for a successful application;
+an aborting one has no realization here). Called through `ApplyI`,
+which asks an argument. -/
 inductive ApplyAuxI {Lg : Type} (S : CodeSpecs) (Ph : ApplyPhaseRel Lg) :
     Nat → Nat → List Nat → ApplySnap → ApplyObsI Lg → Outcome (Nat × AllocView × ByteReader) → Prop
   | scalar {fuel f : Nat} {args : List Nat} {s : ApplySnap} {b : ApplyBlock Lg} {after : ApplyGap} :
@@ -326,7 +332,9 @@ def ApplyReady (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (u : RunS
 
 /-- **The other threads' steps a transcript names, realized** (trusted:
 docs/TRUST.md), from the caller's state `σ` applying `f` to `args`, as
-`IEnvSteps` is for a code's observation: at each boundary, its steps the
+`IEnvSteps` is for a code's observation (paths only: that they compose
+into a run reaching the transcript's outcome is `ApplyAuxI.nestRun`'s,
+from the code's contract `ApplyDomI` asks): at each boundary, its steps the
 policy admits, as a run (`ApplyGapTake`), from the state the phase
 before it leaves (each state the batch phase's own steps can leave:
 `ApplyEnd`, `ReleaseEntry`, `OverEntry`, `OverExit`), and each code's
