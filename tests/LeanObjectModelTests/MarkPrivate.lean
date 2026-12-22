@@ -324,6 +324,61 @@ example : ∃ (c p : Nat → Nat) (u : RunState),
       (by decide) rfl (by decide) (by decide) hw₁ hz₁ happA hdomR (fun h => absurd h (by decide))
   exact ⟨c, p, u, h, hm, hT, hd, hO⟩
 
+/-- `R`'s `MarkSet` at the application's end is none of `Q`: what
+`ThunkForceShared.ownRunDisjoint`'s continuation asks. -/
+theorem disjoint_R :
+    ∀ M, MarkSet isUnshared (u₀ K').g.V.heap 0x200 M → ∀ x ∈ M, ¬ Q x := fun M hM x hx => by
+  obtain rfl := markSet_R K' hM hx
+  exact fun h => h.elim id (by decide)
+
+/-- **The application's domain with `ThunkForceShared.ownRunDisjoint`'s
+continuation**: `hdomR`'s, asking only `R`'s `MarkSet` to be none of `Q`. -/
+theorem hdomD : ApplyDom A [] Q Q caller aSpecs (.anyRoom A)
+    (fun w u => w = 0x200 → u.g.V = V₂ → u.g.rd = rd₂ →
+      ∀ M, MarkSet isUnshared u.g.V.heap w M → ∀ x ∈ M, ¬ Q x)
+    2 σ₁ 0x80 [box 0] := by
+  simp only [ApplyDom, ApplyDomP]
+  rw [iteF (show ¬ IsScalar 0x80 by decide)]
+  intro hdr fn ar fixed ho
+  rw [σ₁_F] at ho
+  cases ho
+  simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
+  refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
+      fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
+    fun spec hS V₁ rd₁' hrel' s hRE => ?_⟩
+  · rw [fRefs, List.mem_singleton] at hw; subst hw
+    rcases hq with h | h
+    · exact h.elim
+    · exact absurd h (by decide)
+  obtain ⟨rfl, rfl⟩ := rel_det hrel'
+  obtain rfl := relEntry hRE
+  simp only [aSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  refine CodeLiftsAt.iLiftsAt (fun _ _ _ _ _ => Iff.rfl) (fun _ h => h) ?_
+  intro _ _ _ _ _ _ _ _ _
+  refine ⟨aLegal, fun obs g V₂ rd₂ hx => ?_⟩
+  obtain ⟨-, -, rfl, rfl, rfl, rfl⟩ := hx
+  refine ⟨fun _ => κ_entry, fun K _ => ?_⟩
+  have e : (⟨(aV Vr).publish 0x200 R, aRd rdr, resultRefs 0x200, [], []⟩ : CallState) = aS₃ Vr rdr := by
+    simp only [aS₃, ← aHeld_eq, R_extent]; rfl
+  show 0x200 = 0x200 → (s₁.resume a₁ (κ.lift K _)).g.V = V₂ → (s₁.resume a₁ (κ.lift K _)).g.rd = rd₂ →
+    ∀ M, MarkSet isUnshared (s₁.resume a₁ (κ.lift K _)).g.V.heap 0x200 M → ∀ x ∈ M, ¬ Q x
+  rw [e]
+  exact fun _ _ _ => disjoint_R K
+
+/-- **`ThunkForceShared.ownRunDisjoint`**: the same forcing, the
+application's continuation asking only that `R`'s `MarkSet` be none of
+`Q` (`disjoint_R`), the rest of `R`'s privacy the discipline's at the
+application's end (`ResultPrivate.of_threadLocal`, from `threadLocal`). -/
+example : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
+      u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x200, 0])) ∧
+      Discipline Q caller u ∧ ThunkForceShared.Outcome A [] Q caller aSpecs (.anyRoom A) 0x40 0x200 σ u := by
+  obtain ⟨c, p, u, h, hm, hT, hd, -, -, -, hO⟩ :=
+    ThunkForceShared.ownRunDisjoint (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ happA hdomD (fun h => absurd h (by decide))
+  exact ⟨c, p, u, h, hm, hT, hd, hO⟩
+
 /-- **The derived marking of `R` is the call's own**: at `F`'s application
 end `u` (`ApplyAux.nestRun` with `hdomR`'s continuation), the marking
 `ThunkForceShared.MarkPhase.of_result` gives is not `MarkPhase`'s first
