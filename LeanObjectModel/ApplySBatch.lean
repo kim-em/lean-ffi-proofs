@@ -512,4 +512,136 @@ theorem IncEach.ofSteps {E : RuntimeEnv A} :
       subst hg
       exact IncEach.cons_of hl hp (IncEach.ofSteps hr hn' (hl.step hp))
 
+/-! ## The release of a closure -/
+
+theorem ApplyPhaseLog.NoInner.of_append {l₁ l₂ : ApplyPhaseLog} (h : ApplyPhaseLog.NoInner (l₁ ++ l₂)) :
+    ApplyPhaseLog.NoInner l₁ ∧ ApplyPhaseLog.NoInner l₂ :=
+  ⟨fun e he => h e (List.mem_append_left _ he), fun e he => h e (List.mem_append_right _ he)⟩
+
+/-- **`ReleaseClosure` is the release's operations in order**, with no
+inner step. -/
+theorem ReleaseClosure.toSteps {E : RuntimeEnv A} {f : Nat} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    (h : ReleaseClosure f V rd V₁ rd₁)
+    (hlaid : ∀ o, V.heap f = some o → o.1.rc ≠ 1 → IncLaid A V rd o.2.refs) :
+    ∃ hdr fn ar fixed, V.heap f = some (hdr, .closure fn ar fixed) ∧ ∃ log, ApplyPhaseLog.NoInner log ∧
+      ApplyStepsI A E (ApplyReleaseProg f (hdr, .closure fn ar fixed)) (V, rd) log (V₁, rd₁) := by
+  obtain ⟨hdr, fn, ar, fixed, ho, hif⟩ := h
+  refine ⟨hdr, fn, ar, fixed, ho, ?_⟩
+  by_cases h1 : hdr.rc = 1
+  · rw [iteT h1] at hif
+    simp only [ApplyReleaseProg, h1, ↓reduceIte]
+    exact ⟨[([], (V₁, rd₁))], ApplyPhaseLog.NoInner.nil.cons, .cons hif (.nil _)⟩
+  · rw [iteF h1] at hif
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hif
+    simp only [ApplyReleaseProg, h1, ↓reduceIte]
+    obtain ⟨log, hn, hs⟩ := IncEach.toSteps (E := E) hinc (hlaid _ ho h1)
+    exact ⟨log ++ [([], (V₁, rd₁))], hn.append ApplyPhaseLog.NoInner.nil.cons,
+      hs.append (.cons hdec (.nil _))⟩
+
+/-- **The release's operations in order, with no inner step, are
+`ReleaseClosure`.** -/
+theorem ReleaseClosure.ofSteps {E : RuntimeEnv A} {f : Nat} {V : AllocView} {rd : ByteReader}
+    {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {log : ApplyPhaseLog} {t : ApplySnap}
+    (ho : V.heap f = some (hdr, .closure fn ar fixed))
+    (h : ApplyStepsI A E (ApplyReleaseProg f (hdr, .closure fn ar fixed)) (V, rd) log t)
+    (hn : ApplyPhaseLog.NoInner log)
+    (hlaid : hdr.rc ≠ 1 → IncLaid A V rd (ObjBody.closure fn ar fixed).refs) :
+    ReleaseClosure f V rd t.1 t.2 := by
+  refine ⟨hdr, fn, ar, fixed, ho, ?_⟩
+  by_cases h1 : hdr.rc = 1
+  · rw [iteT h1]
+    simp only [ApplyReleaseProg, h1, ↓reduceIte] at h
+    cases h with
+    | cons hp hr =>
+      cases hr
+      obtain ⟨hg, -⟩ := hn.tail
+      subst hg
+      exact hp
+  · rw [iteF h1]
+    simp only [ApplyReleaseProg, h1, ↓reduceIte] at h
+    obtain ⟨t₂, l₁, l₂, rfl, h₁, h₂⟩ := h.split
+    obtain ⟨hn₁, hn₂⟩ := hn.of_append
+    refine ⟨t₂.1, t₂.2, IncEach.ofSteps h₁ hn₁ (hlaid h1), ?_⟩
+    cases h₂ with
+    | cons hp hr =>
+      cases hr
+      obtain ⟨hg, -⟩ := hn₂.tail
+      subst hg
+      exact hp
+
+/-- The state increments of each of `ws` in turn leave from `u`:
+`IncEach`'s view and bytes, the call and the threads each holding one
+more reference per occurrence, the ledger gaining the increments' skips
+in order (`incEachList`), all else kept. -/
+def ApplyIncsEnd (ws : List Nat) (u u' : RunState) : Prop :=
+  IncEach ws u.g.V u.g.rd u'.g.V u'.g.rd ∧ (∀ q, u'.g.held q = u.g.held q + ws.count q) ∧
+  u'.g.L = u.g.L ++ incEachList u.g.V.heap ws ∧ (∀ q, u'.mine q = u.mine q + ws.count q) ∧
+  u'.g.D = u.g.D ∧ u'.g.dels = u.g.dels ∧ u'.g.raw = u.g.raw ∧ u'.g.resv = u.g.resv ∧
+  u'.g.marks = u.g.marks ∧ u'.g.pend = u.g.pend ∧ u'.mineTok = u.mineTok ∧ u'.hfTok = u.hfTok
+
+theorem ApplyIncsEnd.refl (u : RunState) : ApplyIncsEnd [] u u :=
+  ⟨IncEach.nil _ _, fun _ => by simp, by simp [incEachList], fun _ => by simp,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem ApplyIncsEnd.cons {w : Nat} {ws : List Nat} {u u₁ u' : RunState} {t : ApplySnap}
+    (hl : IncLaid A u.g.V u.g.rd (w :: ws)) (hI : RcUpdate (fun rc => incRefN rc 1) w u.g.V u.g.rd t.1 t.2)
+    (hP : ApplyPrimPost (.inc w) u t u₁) (h : ApplyIncsEnd ws u₁ u') : ApplyIncsEnd (w :: ws) u u' := by
+  subst hP
+  obtain ⟨hI', hh, hL, hm, rest⟩ := h
+  have hinc := IncEach.cons_of hl hI hI'
+  obtain ⟨o, ho, hV, -, -⟩ := hI
+  refine ⟨hinc, fun q => ?_, ?_, fun q => ?_, rest⟩
+  · rw [hh]; by_cases e : q = w <;> simp [List.count_cons, single, e] <;> omega
+  · rw [hL]; simp only [incEachList, ho, List.append_assoc, List.append_nil]
+    simp only at hV ⊢; rw [hV]
+  · rw [hm]; by_cases e : q = w <;> simp [List.count_cons, single, e] <;> omega
+
+/-- The increments' post-states, with no inner step, compose to
+`ApplyIncsEnd`. -/
+theorem ApplyPostWalk.incs {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} :
+    ∀ (ws : List Nat) (u : RunState) {log : ApplyPhaseLog} {t : ApplySnap},
+      ApplyStepsI A E (ws.map .inc) (u.g.V, u.g.rd) log t → ApplyPhaseLog.NoInner log →
+      IncLaid A u.g.V u.g.rd ws →
+      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → ApplyIncsEnd ws u u' → K u') →
+      ApplyReady A Q hf u → ApplyPostWalk A Q hf (ws.map .inc) log u K
+  | [], u, log, t, h, _, _, K, hK, hr => by
+    cases h; exact hK u hr (.refl u)
+  | w :: ws, u, log, t, h, hn, hl, K, hK, hr => by
+    cases h with
+    | @cons _ _ _ t₁ _ g log' hp hrest =>
+      obtain ⟨hg, hn'⟩ := hn.tail
+      subst hg
+      refine ⟨rfl, fun _ u₁ hP hr₁ => ?_⟩
+      have hu₁ : (u₁.g.V, u₁.g.rd) = t₁ := by rw [hP]
+      have hl₁ : IncLaid A u₁.g.V u₁.g.rd ws := by
+        have := hl.step hp; rw [hP]; exact this
+      exact ApplyPostWalk.incs ws u₁ (by rw [hu₁]; exact hrest) hn' hl₁
+        (fun u' hr' hend => hK u' hr' (ApplyIncsEnd.cons hl hp hP hend)) hr₁
+
+/-- The increments' domains: a protected capture's count at most 0 at
+the start stays so. -/
+theorem ApplyDomWalk.incs {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} :
+    ∀ (ws : List Nat) (u : RunState), IncLaid A u.g.V u.g.rd ws →
+      (∀ w ∈ ws, Q₀ w → ∀ o, u.g.V.heap w = some o → o.1.rc ≤ 0) →
+      ∀ {K : RunState → Prop}, (∀ u', ApplyReady A Q hf u' → ApplyIncsEnd ws u u' → K u') →
+      ApplyDomWalk A Q₀ Q hf E (ws.map .inc) u K
+  | [], u, _, _, K, hK => fun hr => hK u hr (.refl u)
+  | w :: ws, u, hl, hQ, K, hK => by
+    intro _ t hp
+    refine ⟨hQ w List.mem_cons_self, fun u₁ hP _ => ?_⟩
+    have hl₁ : IncLaid A u₁.g.V u₁.g.rd ws := by
+      have := hl.step hp; rw [hP]; exact this
+    refine ApplyDomWalk.incs ws u₁ hl₁ (fun w' hw' hq o' ho' => ?_)
+      fun u' hr' hend => hK u' hr' (ApplyIncsEnd.cons hl hp hP hend)
+    obtain ⟨o, ho, hV, -, -⟩ := hp
+    rw [hP] at ho'; simp only at ho'; rw [hV] at ho'
+    simp only [LeanHeap.setRc] at ho'
+    split at ho'
+    · rename_i e; subst e
+      rw [ho] at ho'; cases ho'
+      obtain ⟨⟨o₂, ho₂, -, hrr, -⟩, -⟩ := hl w' List.mem_cons_self
+      rw [ho] at ho₂; cases ho₂
+      exact incRefN_one_nonpos hrr (hQ w' List.mem_cons_self hq o ho)
+    · exact hQ w' (List.mem_cons_of_mem _ hw') hq o' ho'
+
 end LeanObjectModel
