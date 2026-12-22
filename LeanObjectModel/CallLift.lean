@@ -20,7 +20,9 @@ the call's, the ledger `κ`'s followed by `K`, the call's tokens `s`'s raw
 and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
 
 - **One operation** (`CallStep.liftOwn`): from a lifted state of the
-  discipline, laid out, with well-formed tokens, an operation in its
+  discipline, laid out, with well-formed tokens, no marking of the
+  call's own in progress (`GState.CallIdle`, which every lifted state
+  has once `κ` has it: the lift keeps `κ`'s markings), an operation in its
   domain (`LiftStepOK`) is a run of own steps to the lifted next state,
   its skips those the operation records (`CallStepSkips`): a retain as
   `Prim.incRefN`, a drop as `Prim.decRef` (`OwnStep.decRefRun_skips`),
@@ -231,7 +233,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFligh
 lifted states**: the step's new tokens are the call's or fresh, every
 other token keeps its pending record and its bytes, and an object it
 adds is encoded and zero-padded. -/
-theorem OwnStep.liftAlloc {c p : Nat → Nat} (K' : List InFlight)
+theorem OwnStep.liftAlloc {c p : Nat → Nat} (hidle : κ.g.CallIdle) (K' : List InFlight)
     (hst : AllocStep A c p (κ.lift K s).g (κ.lift K' t).g) (ht : (κ.lift K s).g.TokensOK)
     (hnew : ∀ b ∈ t.raw ++ t.resv, b ∈ s.raw ++ s.resv ∨
       b ∉ (s.raw ++ κ.g.raw) ++ (s.resv ++ κ.g.resv))
@@ -245,7 +247,7 @@ theorem OwnStep.liftAlloc {c p : Nat → Nat} (K' : List InFlight)
     OwnStep A Q hf c p (κ.lift K s) (κ.lift K' t) := by
   obtain ⟨hiff, hcnt⟩ := lift_tokens ht.1 hnew
   refine .alloc hst hc hm (fun b hb hn => ⟨hcnt b hb hn, (hpend b hb hn).1, (hpend b hb hn).2⟩)
-    (funext fun b => propext (hiff b).symm) rfl hreads hstQ rfl
+    (funext fun b => propext (hiff b).symm) rfl hreads hstQ rfl hidle
 
 /-- A pending block of the call's lifted state is pending in its view. -/
 theorem lift_pending {b : Nat × Nat} (ht : (κ.lift K s).g.TokensOK) (hb : b ∈ s.raw ∨ b ∈ s.resv) :
@@ -275,13 +277,14 @@ section Ops
 variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFlight} {s : CallState}
 
 theorem CallStep.liftAllocOp {E : RuntimeEnv A} {n p : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hidle : κ.g.CallIdle)
     (hp : Packable p) (hmx : n ≤ mallocMax) (hA : s.view.Allocated E s.bytes n p V' rd')
     (ht : (κ.lift K s).g.TokensOK) :
     OwnStep A Q hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨V', rd', s.held, (p, n) :: s.raw, s.resv⟩) := by
   obtain ⟨hn, -, hok, hap, rfl, hw⟩ := hA
   have hfr := lift_fresh ht hn hap
-  refine OwnStep.liftAlloc K (.alloc hn hok hap rfl hw rfl rfl rfl rfl rfl rfl hp hmx) ht
+  refine OwnStep.liftAlloc hidle K (.alloc hn hok hap rfl hw rfl rfl rfl rfl rfl rfl hp hmx) ht
     (fun b hb => ?_) (fun b hb _ => ⟨?_, fun x h1 h2 => hw x ?_⟩) (fun _ => Nat.zero_le _)
     (funext fun _ => rfl) (fun x _ h h' => by simp only at h'; rw [h] at h'; cases h')
     (fun _ _ _ _ _ => rfl)
@@ -293,12 +296,13 @@ theorem CallStep.liftAllocOp {E : RuntimeEnv A} {n p : Nat} {V' : AllocView} {rd
   · rcases hap.2.1 b (ht.2.1 b hb) with e | e <;> omega
 
 theorem CallStep.liftReserveOp {E : RuntimeEnv A} {p : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hidle : κ.g.CallIdle)
     (hR : s.view.Reserved E s.bytes (miMallocExtent 0) p V' rd') (ht : (κ.lift K s).g.TokensOK) :
     OwnStep A Q hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨V', rd', s.held, s.raw, (p, miMallocExtent 0) :: s.resv⟩) := by
   obtain ⟨hn, -, hok, hap, rfl, hw⟩ := hR
   have hfr := lift_fresh ht hn hap
-  refine OwnStep.liftAlloc K (.reserve hok hap rfl hw rfl rfl rfl rfl rfl rfl) ht
+  refine OwnStep.liftAlloc hidle K (.reserve hok hap rfl hw rfl rfl rfl rfl rfl rfl) ht
     (fun b hb => ?_) (fun b hb _ => ⟨?_, fun x h1 h2 => hw x ?_⟩) (fun _ => Nat.zero_le _)
     (funext fun _ => rfl) (fun x _ h h' => by simp only at h'; rw [h] at h'; cases h')
     (fun _ _ _ _ _ => rfl)
@@ -309,19 +313,21 @@ theorem CallStep.liftReserveOp {E : RuntimeEnv A} {p : Nat} {V' : AllocView} {rd
     simp [Ne.symm e]
   · rcases hap.2.1 b (ht.2.1 b hb) with e | e <;> omega
 
-theorem CallStep.liftInitOp {p n q m : Nat} {rd' : ByteReader} (hb : (p, n) ∈ s.raw) (h1 : p ≤ q)
+theorem CallStep.liftInitOp {p n q m : Nat} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hb : (p, n) ∈ s.raw) (h1 : p ≤ q)
     (h2 : q + m ≤ p + n) (hw : WritesOnly s.bytes rd' q m) (hl : (κ.lift K s).Laid A hf)
     (ht : (κ.lift K s).g.TokensOK) :
     OwnStep A Q hf (fun _ => 0) (fun _ => 0) (κ.lift K s) (κ.lift K ⟨s.view, rd', s.held, s.raw, s.resv⟩) := by
   have hpn := lift_pending ht (.inl hb)
-  refine OwnStep.liftAlloc K (.init (List.mem_append_left _ hb) hpn h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
+  refine OwnStep.liftAlloc hidle K (.init (List.mem_append_left _ hb) hpn h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
     ht (fun b hb => .inl hb) (fun b hb' hn => ⟨rfl, fun x h3 h4 => hw x ?_⟩) (fun _ => Nat.zero_le _)
     (funext fun _ => rfl) (fun x _ h h' => by simp only at h'; rw [h] at h'; cases h')
     (fun _ _ _ _ _ => rfl)
   have hne : b ≠ (p, n) := fun e => hn (e ▸ List.mem_append_left _ hb)
   rcases lift_apart hl (ht.2.1 b hb') hpn hne with e | e <;> omega
 
-theorem CallStep.liftFreeRawOp {p n : Nat} {rd' : ByteReader} (hb : (p, n) ∈ s.raw)
+theorem CallStep.liftFreeRawOp {p n : Nat} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hb : (p, n) ∈ s.raw)
     (hw : WritesOnly s.bytes rd' p n) (hl : (κ.lift K s).Laid A hf) (ht : (κ.lift K s).g.TokensOK) :
     OwnStep A Q hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held,
@@ -331,7 +337,7 @@ theorem CallStep.liftFreeRawOp {p n : Nat} {rd' : ByteReader} (hb : (p, n) ∈ s
     have := List.nodup_iff_count.mp ht.1 (p, n)
     have h1 := List.count_pos_iff.mpr hb; have h2 := List.count_pos_iff.mpr hm
     simp only [RunState.lift, List.count_append] at this h2; omega
-  refine OwnStep.liftAlloc K (.free (.inl (List.mem_append_left _ hb)) hpn rfl hw rfl rfl rfl rfl
+  refine OwnStep.liftAlloc hidle K (.free (.inl (List.mem_append_left _ hb)) hpn rfl hw rfl rfl rfl rfl
       (List.erase_append_left _ hb).symm (List.erase_of_not_mem hnr).symm) ht
     (fun b hb => .inl ?_) (fun b hb' hn => ⟨?_, fun x h3 h4 => hw x ?_⟩) (fun _ => Nat.zero_le _)
     (funext fun _ => rfl) (fun x _ h h' => by simp only at h'; rw [h] at h'; cases h')
@@ -344,7 +350,8 @@ theorem CallStep.liftFreeRawOp {p n : Nat} {rd' : ByteReader} (hb : (p, n) ∈ s
   · have hne : b ≠ (p, n) := fun e => hn (e ▸ List.mem_append_left _ hb)
     rcases lift_apart hl (ht.2.1 b hb') hpn hne with e | e <;> omega
 
-theorem CallStep.liftFreeReservedOp {p n : Nat} {rd' : ByteReader} (hb : (p, n) ∈ s.resv)
+theorem CallStep.liftFreeReservedOp {p n : Nat} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hb : (p, n) ∈ s.resv)
     (hw : WritesOnly s.bytes rd' p n) (hl : (κ.lift K s).Laid A hf) (ht : (κ.lift K s).g.TokensOK) :
     OwnStep A Q hf (fun _ => 0) (fun _ => 0) (κ.lift K s)
       (κ.lift K ⟨{ s.view with pending := s.view.pending.erase (p, n) }, rd', s.held, s.raw,
@@ -354,7 +361,7 @@ theorem CallStep.liftFreeReservedOp {p n : Nat} {rd' : ByteReader} (hb : (p, n) 
     have := List.nodup_iff_count.mp ht.1 (p, n)
     have h1 := List.count_pos_iff.mpr hb; have h2 := List.count_pos_iff.mpr hm
     simp only [RunState.lift, List.count_append] at this h2; omega
-  refine OwnStep.liftAlloc K (.free (.inr (List.mem_append_left _ hb)) hpn rfl hw rfl rfl rfl rfl
+  refine OwnStep.liftAlloc hidle K (.free (.inr (List.mem_append_left _ hb)) hpn rfl hw rfl rfl rfl rfl
       (List.erase_of_not_mem hnr).symm (List.erase_append_left _ hb).symm) ht
     (fun b hb => .inl ?_) (fun b hb' hn => ⟨?_, fun x h3 h4 => hw x ?_⟩) (fun _ => Nat.zero_le _)
     (funext fun _ => rfl) (fun x _ h h' => by simp only at h'; rw [h] at h'; cases h')
@@ -367,7 +374,8 @@ theorem CallStep.liftFreeReservedOp {p n : Nat} {rd' : ByteReader} (hb : (p, n) 
   · have hne : b ≠ (p, n) := fun e => hn (e ▸ List.mem_append_right _ hb)
     rcases lift_apart hl (ht.2.1 b hb') hpn hne with e | e <;> omega
 
-theorem CallStep.liftPublishOp {p : Nat} {o : Obj} (hb : (p, o.extent) ∈ s.raw)
+theorem CallStep.liftPublishOp {p : Nat} {o : Obj} (hidle : κ.g.CallIdle)
+    (hb : (p, o.extent) ∈ s.raw)
     (hobj : ObjAt A s.bytes p o) (h1 : o.1.rc = 1) (hah : AllocHeader o) (hz : ZeroPadded s.bytes p o)
     (hle : ∀ q, o.2.refs.count q ≤ s.held q) (hl : (κ.lift K s).Laid A hf)
     (ht : (κ.lift K s).g.TokensOK) :
@@ -384,7 +392,7 @@ theorem CallStep.liftPublishOp {p : Nat} {o : Obj} (hb : (p, o.extent) ∈ s.raw
       have := (hl.2.2.1 _ hpn).1
       have := (hl.1.ok e).2
       simp only at *; omega
-  refine ⟨hr0, OwnStep.liftAlloc K (.adopt (List.mem_append_left _ hb) hpn hr0 hobj.2.1 h1
+  refine ⟨hr0, OwnStep.liftAlloc hidle K (.adopt (List.mem_append_left _ hb) hpn hr0 hobj.2.1 h1
       (fun q => by have := hle q; simp only [RunState.lift]; omega) rfl rfl
       (funext fun q => by
         have := hle q; simp only [RunState.lift, single]; split <;> omega) rfl rfl rfl
@@ -412,6 +420,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFligh
 
 /-- **A retain as `Prim.incRefN`.** -/
 theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hidle : κ.g.CallIdle)
     (hr : s.Reads G a) (hn : n < addrSpace) (hi : IncRefN a n s.view s.bytes (.ok (V', rd')))
     (hd : Discipline Q hf (κ.lift K s)) (hl : (κ.lift K s).Laid A hf)
     (hroots : ∀ q, G q → 0 < s.held q + hf q ∨ (∃ o, s.view.heap q = some o ∧ o.1.rc = 0) ∧
@@ -442,7 +451,7 @@ theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {r
   rw [List.append_assoc] at hprim
   refine OwnPrimStep.ownStep ⟨⟨hprim, funext fun q => by simp only [RunState.lift]; split <;> omega,
     rfl, ?_, rfl, rfl, rfl, rfl⟩, fun x ox hq (hx : s.view.heap x = some ox) hpos => ?_, fun _ => Nat.zero_le _,
-    funext fun q => by simp [RunState.lift], fun _ x hx => ?_, rfl, rfl⟩
+    funext fun q => by simp [RunState.lift], fun _ x hx => ?_, rfl, rfl, hidle⟩
   · simpa only [GState.Inv, RunState.lift, List.append_assoc, Nat.add_assoc] using hG
   · by_cases e : x = a
     · subst e; rw [ho] at hx; cases hx; exact absurd (hQ hq o ho) (by omega)
@@ -468,7 +477,8 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {K : List InFligh
 
 /-- **A drop as `Prim.decRef`** (`OwnStep.decRefRun_skips`), its skips
 `DropSkips`'. -/
-theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hh : 0 < s.held a)
+theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hh : 0 < s.held a)
     (hT : TaskFree s.view.heap a) (hdec : DecRef a s.view s.bytes (.ok (V', rd')))
     (hd : Discipline Q hf (κ.lift K s)) (hl : (κ.lift K s).Laid A hf)
     (hL : ∀ x ∈ (κ.lift K s).g.L, ∀ c, DropExhausts s.view.heap a c → x.target = c → x.src.isSome)
@@ -482,7 +492,7 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hh : 
   obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := OtherStep A Q hf)
     (κ.lift K s) (hd.dropPreGlobal hl ha hL fun c hc o ho =>
       ⟨(hfr c hc o ho).1, (hfr c hc o ho).2, hT c hc.reachable o ho (hc.tracked ho)⟩) hdec ha
-    fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hQd x ox hq hx hpos)
+    (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hQd x ox hq hx hpos)) hidle
   refine ⟨L₂, hS, hrun.lift_end rfl rfl (fun q => ?_) (List.append_assoc _ _ _) rfl rfl rfl rfl rfl
     (fun q => ?_) (fun _ => Iff.rfl) rfl⟩
   · simp only [RunState.lift, single]
@@ -495,6 +505,7 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hh : 
 (`Discipline.noSrc_of_mine`), so its references come out whole and the
 ledger is kept. -/
 theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader}
+    (hidle : κ.g.CallIdle)
     (hh : 0 < s.held a) (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (hk : FreeObjectKind o.2)
     (hfo : FreeObject a s.view s.bytes (.ok (V', rd'))) (hd : Discipline Q hf (κ.lift K s))
     (hl : (κ.lift K s).Laid A hf) (hQa : ¬ Q a) (hso : StaleOnly (κ.lift K s).g.L a)
@@ -525,7 +536,7 @@ theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteRead
     · simp only [e, ite_false]; omega
   refine OwnPrimStep.ownStep ⟨⟨hprim, heq, rfl, ?_, rfl, rfl, rfl, rfl⟩,
     fun x ox hq (hx : s.view.heap x = some ox) _ => ?_, single_le_of_one_le ha, ?_,
-    fun h0 => absurd (h0 a) (by simp), rfl, rfl⟩
+    fun h0 => absurd (h0 a) (by simp), rfl, rfl, hidle⟩
   · show GlobalInv _ (fun q => κ.g.held q - κ.mine q + (s.held q - (if q = a then 1 else 0) +
       o.2.refs.count q)) _ _
     rw [heq]; exact hG
@@ -540,7 +551,8 @@ theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteRead
 /-- **A write in place as `OwnStep.update`**, the whole object rewritten
 (`UpdateAct.rewrite`): exclusive, for its only entries are `stale` ones
 (`GlobalInv.exclusive`), so private to the call. -/
-theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hh : 0 < s.held a)
+theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : κ.g.CallIdle)
+    (hh : 0 < s.held a)
     (ho : s.view.heap a = some o) (h1 : o.1.rc = 1) (h1' : o'.1.rc = 1) (he : o'.extent = o.extent)
     (hip : InPlace o o') (hna : a ∉ o'.2.refs)
     (hle : ∀ q, o'.2.refs.count q ≤ s.held q + o.2.refs.count q)
@@ -570,7 +582,7 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hh : 0 <
       rfl, hw, fun _ => hobj, fun _ => hz⟩
     (.inl (by simp only [hca]; omega)) ⟨hex.not_accessible, hex.not_delAccess hd.inv.1⟩
     (fun q => by have := hle q; simp only [RunState.lift]; omega)
-    (funext fun q => by have := hle q; simp only [RunState.lift]; omega) rfl rfl
+    (funext fun q => by have := hle q; simp only [RunState.lift]; omega) rfl rfl hidle
 
 end Refs2
 
@@ -582,10 +594,12 @@ variable {Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {E : RuntimeEnv A
 
 /-- **Each operation of a call is a run of the call's own steps** from
 the lifted state where it runs to the lifted next state, in a laid-out
-state of the discipline with well-formed tokens, under its domain
+state of the discipline with well-formed tokens, `κ`'s own marking idle
+(so every lifted state's), under its domain
 (`LiftStepOK`), the ledger gaining the skips the operation records
 (`CallStepSkips`). -/
-theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (h : CallStep E G s t)
+theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (hidle : κ.g.CallIdle)
+    (h : CallStep E G s t)
     (hd : Discipline Q hf (κ.lift K s)) (hl : (κ.lift K s).Laid A hf)
     (ht : (κ.lift K s).g.TokensOK) (hdom : LiftStepOK Q hf G (κ.lift K s) s t) :
     ∃ K₂, CallStepSkips s t K₂ ∧ ∃ c p,
@@ -594,20 +608,20 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (h : CallStep E G
   cases h with
   | retain hr hn hi =>
     obtain ⟨hroots, hQ⟩ := hdR _ _ hr hi rfl
-    obtain ⟨o, ho, hst⟩ := CallStep.liftRetainOp hr hn hi hd hl hroots hQ
+    obtain ⟨o, ho, hst⟩ := CallStep.liftRetainOp hidle hr hn hi hd hl hroots hQ
     exact ⟨_, .inl ⟨_, _, o, ho, hi, fun _ => rfl, rfl⟩, _, _, GRun.one hst⟩
   | drop hh hT hdec =>
     obtain ⟨hL, hfr, hQd⟩ := hdD _ hh hdec rfl
-    obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOp hh hT hdec hd hl hL hfr hQd
+    obtain ⟨L₂, hS, hrun⟩ := CallStep.liftDropOp hidle hh hT hdec hd hl hL hfr hQd
     exact ⟨L₂, .inr (.inl ⟨_, hh, hdec, fun _ => rfl, hS⟩), _, _, hrun⟩
   | alloc hp _ hmx hA =>
     refine ⟨[], .inr (.inr (.inl ⟨rfl, by rw [hA.2.2.2.2.1], rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
-    rw [List.append_nil]; exact GRun.one (CallStep.liftAllocOp hp hmx hA ht)
+    rw [List.append_nil]; exact GRun.one (CallStep.liftAllocOp hidle hp hmx hA ht)
   | init hb h1 h2 hw =>
     refine ⟨[], .inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
-    rw [List.append_nil]; exact GRun.one (CallStep.liftInitOp hb h1 h2 hw hl ht)
+    rw [List.append_nil]; exact GRun.one (CallStep.liftInitOp hidle hb h1 h2 hw hl ht)
   | @publish p o hr ho h1 hah hz _ hle =>
-    obtain ⟨hr0, hst⟩ := CallStep.liftPublishOp hr ho h1 hah hz hle hl ht
+    obtain ⟨hr0, hst⟩ := CallStep.liftPublishOp hidle hr ho h1 hah hz hle hl ht
     refine ⟨[], .inr (.inr (.inr (.inl ⟨rfl, p, o, hr0, rfl, fun _ => rfl⟩))),
       fun q => o.2.refs.count q, single p, ?_⟩
     rw [List.append_nil]; exact GRun.one hst
@@ -617,7 +631,7 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (h : CallStep E G
       refine ⟨[], .inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun _ => rfl⟩)))),
         fun q => o'.2.refs.count q - o.2.refs.count q, fun q => o.2.refs.count q - o'.2.refs.count q, ?_⟩
       rw [List.append_nil]
-      exact GRun.one (CallStep.liftWriteOp hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hkeep hutf)
+      exact GRun.one (CallStep.liftWriteOp hidle hh ho h1 h1' he hip hna hle hw hobj hz hd hQa hso hkeep hutf)
     · simp only [ne_eq, not_or, Classical.not_not] at hc
       obtain ⟨rfl, rfl⟩ := hc
       have hset : s.view.heap.set a o' = s.view.heap := funext fun c => by
@@ -634,16 +648,16 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (h : CallStep E G
     obtain ⟨-, -, -, -, hV', -⟩ := hV
     refine ⟨[], .inr (.inr (.inr (.inr (.inr ⟨rfl, a, o, ho, h1, by rw [hV']; rfl,
       fun _ => rfl⟩)))), single a, fun q => o.2.refs.count q, ?_⟩
-    rw [List.append_nil]; exact GRun.one (CallStep.liftFreeOp hh ho h1 hk hfo hd hl hQa hso hab)
+    rw [List.append_nil]; exact GRun.one (CallStep.liftFreeOp hidle hh ho h1 hk hfo hd hl hQa hso hab)
   | freeRaw hb hw =>
     refine ⟨[], .inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
-    rw [List.append_nil]; exact GRun.one (CallStep.liftFreeRawOp hb hw hl ht)
+    rw [List.append_nil]; exact GRun.one (CallStep.liftFreeRawOp hidle hb hw hl ht)
   | reserve hR =>
     refine ⟨[], .inr (.inr (.inl ⟨rfl, by rw [hR.2.2.2.2.1], rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
-    rw [List.append_nil]; exact GRun.one (CallStep.liftReserveOp hR ht)
+    rw [List.append_nil]; exact GRun.one (CallStep.liftReserveOp hidle hR ht)
   | freeReserved hb hw =>
     refine ⟨[], .inr (.inr (.inl ⟨rfl, rfl, rfl⟩)), fun _ => 0, fun _ => 0, ?_⟩
-    rw [List.append_nil]; exact GRun.one (CallStep.liftFreeReservedOp hb hw hl ht)
+    rw [List.append_nil]; exact GRun.one (CallStep.liftFreeReservedOp hidle hb hw hl ht)
 
 end Run
 
@@ -839,7 +853,7 @@ read but a persistent one; each operation in its domain
 (`LiftStepOK.of_entry`) lifts (`CallStep.liftOwn`), and the conditions
 carry over to the next state (`CallStep.callGlobal`, `CallReads.next`,
 `CallStep.readsLaid`, `CallStep.keep_persistent`). -/
-theorem LegalRun.liftOwn {R : Nat → Prop}
+theorem LegalRun.liftOwn {R : Nat → Prop} (hidle : κ.g.CallIdle)
     (hRq : ∀ c, R c → 1 ≤ ((κ.g.held c - κ.mine c : Nat) : Int) + ledgerAt κ.g.L c)
     {s u : CallState} {tr : List CallState} (h : LegalRun E G s tr u) :
     ∀ {K : List InFlight}, Discipline Q hf (κ.lift K s) → (κ.lift K s).Laid A hf →
@@ -855,7 +869,7 @@ theorem LegalRun.liftOwn {R : Nat → Prop}
       ⟨[], .nil s, fun _ => 0, fun _ => 0, by rw [List.append_nil]; exact .done _⟩
   | @step s t tr u hs _ ih =>
     intro K hd hl ht hC hR hW hroots hP
-    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hd hl ht (LiftStepOK.of_entry hC hR hRq hW hroots hP)
+    obtain ⟨K₁, hk₁, c, p, hr₁⟩ := hs.liftOwn hidle hd hl ht (LiftStepOK.of_entry hC hR hRq hW hroots hP)
     obtain ⟨hd', -⟩ := hr₁.call hd
     obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
       (StepLedgerOK.of_entry hd hC hR hRq hroots) hC
@@ -887,8 +901,8 @@ when the run has an operation, to the lifted last state, the ledger
 `κ`'s followed by the run's skips. -/
 theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallState}
     (h : LegalRun E G (CallState.entry xs κ.g.V κ.g.rd) tr u) (hd : Discipline Q hf κ)
-    (hl : κ.Laid A hf) (ht : κ.g.TokensOK) (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b)
-    (he : tr ≠ [] → LiftEntry A Q hf G κ xs) :
+    (hl : κ.Laid A hf) (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hm : κ.mine = argRefs xs)
+    (hmt : ∀ b, ¬ κ.mineTok b) (he : tr ≠ [] → LiftEntry A Q hf G κ xs) :
     ∃ K, TraceSkips (CallState.entry xs κ.g.V κ.g.rd) tr K ∧ ∃ c p,
       GRun (OwnStep A Q hf) (OtherStep A Q hf) c p κ (κ.lift K u) := by
   have hle : ∀ q, κ.mine q ≤ κ.g.held q := fun q => by have := hd.held_ge q; omega
@@ -915,7 +929,7 @@ theorem LegalRun.liftOwn_entry {xs : List Nat} {tr : List CallState} {u : CallSt
     rw [List.append_nil]
     refine GlobalInv.congr_held hi fun q => ?_
     rw [← hm]; have := hle q; omega
-  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hRq (K := [])
+  obtain ⟨K, hK, c, p, hr⟩ := h.liftOwn (Q := Q) (hf := hf) (κ := κ) hidle hRq (K := [])
     (by rw [he₀]; exact hd) (by rw [he₀]; exact hl) (by rw [he₀]; exact ht) hC hR hW
     he.roots he.protect
   rw [he₀, List.nil_append] at hr
