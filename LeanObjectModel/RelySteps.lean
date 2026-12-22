@@ -2719,6 +2719,16 @@ theorem Obj.UpdateGuard.pos {o : Obj} (h : o.UpdateGuard) : 0 < o.1.rc := by
   unfold Obj.UpdateGuard at h
   split at h <;> first | exact h.elim | omega
 
+/-- A string's bytes are valid UTF-8 (the core library's strict
+decoder, `String.fromUTF8?`) and its length in characters is their
+characters' count (trusted: docs/TRUST.md): the `m_size`/`m_length`
+pair of every string Lean makes from a `String`. -/
+def Utf8Length (data : List UInt8) (len : Nat) : Prop :=
+  (String.fromUTF8? ⟨data.toArray⟩).map String.length = some len
+
+instance (data : List UInt8) (len : Nat) : Decidable (Utf8Length data len) :=
+  inferInstanceAs (Decidable (_ = _))
+
 /-- **An in-place update** of the object `o` into `o'`, consuming `c`
 and producing `p` of the updating thread's references (trusted:
 docs/TRUST.md), each as a whole step (an update whose old word is
@@ -2744,17 +2754,36 @@ followed by the drop of the word it produced):
   whole elements of its element size, the capacity counted in elements
   (`lean_byte_array_uset`, `lean_float_array_uset`, an in-place
   `push`), its header kept;
+- `push`: an object array's element appended within its capacity
+  (`lean_array_push`'s in-place path, object.cpp: an exclusive array
+  with `m_size < m_capacity` stores the new element at `m_size` and
+  increments it), the element's reference, if one, from the thread;
 - `string`: a string's bytes and length rewritten within its capacity,
   with room for the terminating NUL `m_size` counts, its length in
   characters at most its bytes (`lean_string_push`,
-  `lean_string_utf8_set` in place), its header kept; only the storage
-  is bounded: as in the encoding (`Obj.WF`), the length in characters
-  is not tied to the bytes' UTF-8 decoding.
+  `lean_string_utf8_set` in place), its header kept; a string whose
+  bytes are valid UTF-8 with its length their characters' count
+  (`Utf8Length`, as every string Lean makes) stays so: the runtime's
+  in-place updates write whole characters (`lean_string_push` encodes
+  the `Char` it is given, a Unicode scalar value for Lean's
+  `String.push`; the C helper called with a surrogate or an
+  out-of-range code point writes bytes that are not UTF-8, outside the
+  model), and `lean_string_append`'s
+  in-place path (an exclusive left operand with room) copies its right
+  operand's bytes and adds its cached length, which agree
+  (`Utf8Length`) for every `String` value (the type's invariant). A
+  string made unchecked against that invariant (by
+  `lean_mk_string_unchecked` or `lean_mk_string_from_bytes_unchecked`,
+  from bytes that are not UTF-8 or with a length that is not their
+  characters' count) may not: only the storage bounds its own update,
+  and appending it to a valid string in place is outside the model.
 None changes the object's count or extent, nor a reference beyond the
-one slot a `store` writes. An object array's size does not change: the
-in-place path of `lean_array_push`, which stores a new element and
-increments `m_size`, is not modelled. -/
+one slot a `store` or a `push` writes. -/
 inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
+  | push {cap : Nat} {elems : List Nat} {v : Nat} : o.2 = .array cap elems →
+      elems.length < cap →
+      UpdateAct o (o.1, .array cap (elems ++ [v])) (if o.2.refWord v then single v else fun _ => 0)
+        (fun _ => 0)
   | store {u v : Nat} {b' : ObjBody} : SlotStore o.2 u v b' →
       UpdateAct o (o.1, b') (if o.2.refWord v then single v else fun _ => 0)
         (if o.2.refWord u then single u else fun _ => 0)
@@ -2765,7 +2794,7 @@ inductive UpdateAct (o : Obj) : Obj → (Nat → Nat) → (Nat → Nat) → Prop
       data'.length % o.1.elemSize = 0 → data'.length ≤ o.1.elemSize * cap →
       UpdateAct o (o.1, .sarray cap data') (fun _ => 0) (fun _ => 0)
   | string {cap len len' : Nat} {data data' : List UInt8} : o.2 = .string cap len data →
-      data'.length + 1 ≤ cap → len' ≤ data'.length →
+      data'.length + 1 ≤ cap → len' ≤ data'.length → (Utf8Length data len → Utf8Length data' len') →
       UpdateAct o (o.1, .string cap len' data') (fun _ => 0) (fun _ => 0)
 
 /-- **An in-place update as a step of the state** (trusted:
@@ -2773,7 +2802,11 @@ docs/TRUST.md), relative to the protected objects `Q` of the call
 observing it: the object at `y`, off the deletion list, under the
 update's count guard, with no `stale` slot (an update is whole, its
 slots owning), updated by an `UpdateAct` consuming `c` and producing `p`
-of the updating thread's references (among those the threads hold);
+of the updating thread's references (among those the threads hold),
+its own reference to the object beyond them (`recv`: a push or store of
+the object into itself spends a second reference, as
+`lean_array_push`'s two owned arguments, aliased, put the count at 2,
+outside the in-place path);
 nothing else of the view, the ledger, the deletions, the tokens or
 the markings changes (an update is no marking's step, `EnvStep.marks_or`);
 its bytes change only in the object's own storage, an object
@@ -2803,6 +2836,7 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   keepQ : ∀ u, 0 < p u → o'.2.refs.count u = 0 → ∀ a oa, Q a → s.V.heap a = some oa → oa.1.rc < 0 →
     ¬ OwnedReach s.V.heap s.L (fun _ => True) (· = u) a
   consumed_le : ∀ q, c q ≤ s.held q
+  recv : c y < s.held y
   view : s'.V = { s.V with heap := s.V.heap.set y o' }
   held : s'.held = fun q => s.held q + p q - c q
   ledger : s'.L = s.L
@@ -2819,16 +2853,28 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
 /-- **One step of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), the caller holding `held`
 references to it: it keeps its body, its tag, `m_other` and `m_cs_sz`,
-its count single-threaded before and unshared after (the call's to
-move: the caller lent it; possibly overflowed to a stuck single-threaded
-count, never made persistent or multi-threaded), or moving as
-`RelyCount` allows; or it is updated in place
-under the runtime's guard (`Obj.UpdateGuard`, `UpdateAct`, its count
-kept). -/
+and its count is single-threaded before and either single-threaded
+after, at least the caller's references before and after (the call's
+to move, as it moves its own references: the caller lent it, and keeps
+its own), or overflowed to a stuck single-threaded count (at or below
+`LEAN_RC_STUCK_ST`: `lean_inc_ref_n` on a single-threaded count past
+`INT_MAX`), never made persistent or multi-threaded; or it moves as
+`RelyCount` allows (a stuck count is then unchanged: increments and
+drops leave it, and no step of an in-place run moves it again;
+`lean_mark_mt` can rewrite it to `LEAN_RC_STICKY` when its thread
+shares the object, a marking, not such a step, and an owned argument
+so published is outside `TRun.loan`'s own steps); or it is updated in
+place under the runtime's guard (`Obj.UpdateGuard`, `UpdateAct`, its
+count kept), at a count of at least the caller's references. The floor
+is kept from an entry that meets it: an unchanged count passes as
+`RelyCount`'s, so the bound at entry is the client's (`GRun.callMut`
+derives it at every state, `Discipline.held_le_of_pos`). -/
 def InPlaceStep (held : Nat) (o o' : Obj) : Prop :=
   (o'.2 = o.2 ∧ o'.1.tag = o.1.tag ∧ o'.1.other = o.1.other ∧ o'.1.csSz = o.1.csSz ∧
-    ((0 < o.1.rc ∧ isUnshared o'.1.rc = true) ∨ RelyCount held o.1.rc o'.1.rc)) ∨
-    o.UpdateGuard ∧ ∃ c p, UpdateAct o o' c p
+    ((0 < o.1.rc ∧ (held : Int) ≤ o.1.rc ∧
+        ((0 < o'.1.rc ∧ (held : Int) ≤ o'.1.rc) ∨ o'.1.rc ≤ Layout.rcStuckSt)) ∨
+      RelyCount held o.1.rc o'.1.rc)) ∨
+    o.UpdateGuard ∧ (held : Int) ≤ o.1.rc ∧ ∃ c p, UpdateAct o o' c p
 
 /-- **The steps of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), along a run: `InPlaceStep`s,
@@ -2856,6 +2902,7 @@ theorem UpdateAct.hdr (h : UpdateAct o o' c p) : o'.1.csSz = o.1.csSz ∧ o'.1.o
 theorem UpdateAct.extent (h : UpdateAct o o' c p) : o'.extent = o.extent := by
   obtain ⟨h₀, b₀⟩ := o
   cases h with
+  | push he => simp only at he; subst he; rfl
   | store hs => exact hs.extent
   | layout he _ hl => simp only at he; subst he; simp [Obj.extent, hl]
   | sarray he _ => simp only at he; subst he; rfl
@@ -2867,6 +2914,16 @@ theorem UpdateAct.balance (h : UpdateAct o o' c p) (z : Nat) :
     o'.2.refs.count z + p z = o.2.refs.count z + c z := by
   obtain ⟨h₀, b₀⟩ := o
   cases h with
+  | @push cap elems v he =>
+    simp only at he; subst he
+    rw [slotInd_single]
+    simp only [ObjBody.refs, ObjBody.fields, ObjBody.refWord, List.filter_append,
+      List.count_append, List.filter_cons, List.filter_nil]
+    by_cases hv : IsScalar v
+    · simp [hv]
+    · by_cases e : v = z
+      · subst e; simp [hv]
+      · simp [hv, e]
   | store hs => rw [slotInd_single, slotInd_single]; exact hs.refs_count z
   | layout he => simp only at he; subst he; rfl
   | sarray he => simp only at he; subst he; rfl
@@ -2888,6 +2945,7 @@ theorem UpdateAct.produced (h : UpdateAct o o' c p) {z : Nat} (hp : 0 < p z) :
 /-- An update produces one reference at most, and consumes one at most. -/
 theorem UpdateAct.le_one (h : UpdateAct o o' c p) (z : Nat) : c z ≤ 1 ∧ p z ≤ 1 := by
   cases h with
+  | push => rw [slotInd_single]; constructor <;> (try split) <;> simp
   | store => rw [slotInd_single, slotInd_single]; constructor <;> split <;> omega
   | _ => simp
 
@@ -6499,9 +6557,9 @@ call takes it:
   is single-threaded and is gone);
 - `update`: an in-place update (`UpdateStep`, the step another thread's
   update is, `EnvStep.update`) of an object outside `Q`, by the call:
-  an exclusive object the call holds (`0 < s.mine y`), or a ref or a
-  thunk the call or its caller holds (`lean_thunk_get` borrows its
-  thunk, `b_lean_obj_arg`); the call's thread's alone (neither `Accessible`
+  an exclusive object the call holds beyond what the step consumes
+  (`c y < s.mine y`), or a ref or a thunk the call or its caller holds
+  (`lean_thunk_get` borrows its thunk, `b_lean_obj_arg`); the call's thread's alone (neither `Accessible`
   to the other threads nor reached from the deletions); its exchanged
   references the call's (the new word's consumed, the old word's
   produced). An object of the caller's protected set that the caller
@@ -6530,7 +6588,7 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
       (marks : s'.g.marks = s.g.marks) :
       OwnStep A Q hf c p s s'
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
-      (own : 0 < s.mine y ∨
+      (own : c y < s.mine y ∨
         ∃ size w, (o.2 = .sealed .ref size w ∨ o.2 = .sealed .thunk size w) ∧ 0 < hf y)
       (priv : ¬ Accessible hf s y ∧ ¬ DelAccess s y)
       (consumed : ∀ q, c q ≤ s.mine q) (mine : s'.mine = fun q => s.mine q + p q - c q)
@@ -7109,6 +7167,35 @@ theorem Retained.notD {g : GState} (hG : GlobalCount g.V.heap g.held g.L g.D)
   | root hr => exact fun hx => by have := hG.held_deleting hx; have := hge x; omega
   | edge _ hy hlt _ => exact (hG.owning_live hy hlt).2
 
+/-- **The caller's and the call's references floor a single-threaded
+count** of a protected object the caller holds: a positive count of an
+object of `Q` with `0 < hf a` is at least `mine a + hf a`. The count is
+its edges and held references with the ledger (`GlobalCount`); the
+edges cover the `stale` entries and attributed increments to it
+(`pendingEdge`, `staleTo_add_edgeIncTo_le`), a positive count has no
+skipped increment or negative correction (`skipped`, `undercount`), and
+the pending increments are beside the committed references
+(`committed`). -/
+theorem Discipline.held_le_of_pos {s : RunState} (hd : Discipline Q hf s) {a : Nat} {o : Obj}
+    (hq : Q a) (hf0 : 0 < hf a) (ho : s.g.V.heap a = some o) (hpos : 0 < o.1.rc) :
+    ((s.mine a + hf a : Nat) : Int) ≤ o.1.rc := by
+  have hG := hd.inv.1
+  obtain ⟨S, hS, -⟩ := hd.inv.1
+  have hc := hG.count_eq hS ho (hd.notDeleting a hq) (rawCount_pos hpos)
+  have hl := ledgerAt_eq_counts s.g.L a
+  have hst := hG.staleTo_add_edgeIncTo_le hS (fun r b hp => (hd.pendingEdge r b hp).2.2.2) a
+  have hsk : s.g.L.count (.skippedInc a) = 0 := Nat.eq_zero_of_not_pos fun h => by
+    have := hd.skipped a o hq ho h
+    simp only [Layout.rcStickyDrop, Layout.intMin] at this; omega
+  have hrd : resetDown s.g.L a = 0 := resetDown_eq_zero fun d hx =>
+    Classical.byContradiction fun hn => by
+      have := hd.undercount a o d hq ho hx (by omega)
+      simp only [Layout.rcStickyDrop, Layout.intMin] at this; omega
+  have := hd.committed a hq hf0
+  have := Int.toNat_of_nonneg (Int.le_of_lt hpos)
+  unfold acquiring at hl
+  omega
+
 /-- In the discipline, a visible object has no `stale` slot: it is off
 the deletion list (`Visible.live`), so not a `stale` source. -/
 theorem Discipline.noStale {s : RunState} (hd : Discipline Q hf s) {x : Nat} (hv : Visible hf s x)
@@ -7554,9 +7641,7 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
       RelyCount (hf a) o.1.rc o'.1.rc := by
     intro a o o' hq ho ho' hneg
     obtain ⟨hneg', hor, hsd⟩ := (hmv a o o' hq ho ho').1 hneg
-    unfold RelyCount
-    simp only [hneg, ite_true]
-    refine ⟨hneg', fun hle => ?_⟩
+    refine RelyCount.of_mt hneg hneg' hor hsd fun hle => ?_
     by_cases hup : o'.1.rc ≤ o.1.rc
     · omega
     rcases hor with e' | hst
@@ -9034,19 +9119,27 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
       · exact .inr (hcnt a o o₁ hq ho ho₁ hneg)
       · have e' := h0 h0'
         refine .inr ?_; rw [h0', e']; exact RelyCount.refl _ _
-      · refine .inl ⟨hpos, ?_⟩
+      · have hf0 := hM a hq hq₀
+        have hle := hd.held_le_of_pos hq hf0 ho hpos
+        refine .inl ⟨hpos, by omega, ?_⟩
         cases hsh : isUnshared o₁.1.rc
         · obtain ⟨o₂, ho₂, hs₂⟩ := hF.noNewShared a o₁ ho₁ hsh
           rw [ho] at ho₂; cases ho₂
           simp [isUnshared, hpos] at hs₂
-        · rfl
+        · simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hsh
+          rcases hsh with h₁ | h₁
+          · exact .inl ⟨h₁, by have := hd₁.held_le_of_pos hq hf0 ho₁ h₁; omega⟩
+          · exact .inr h₁
     rcases hF.move with ⟨fresh, hmv⟩ | ⟨y, oy, oy', hu, -⟩
     · obtain ⟨e, hm⟩ := hmv.2.2 a o o₁ ho ho₁
       exact hcount e hm fun h0 => by rw [hmv.2.1 a o ho h0, ho] at ho₁; cases ho₁; exact h0
     · by_cases e : a = y
       · subst e
         rw [hu.obj] at ho; cases ho; rw [hu.heap_y] at ho₁; cases ho₁
-        exact .inr ⟨hu.guard, _, _, hu.act⟩
+        refine .inr ⟨hu.guard, ?_, _, _, hu.act⟩
+        have hf0 := hM a hq hq₀
+        have := hd.held_le_of_pos hq hf0 hu.obj hu.guard.pos
+        omega
       · rw [hu.heap_ne e, ho] at ho₁; cases ho₁; exact InPlaceStep.refl _ _
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     obtain ⟨hr, hd₁, -⟩ := hs.discipline hd
@@ -9064,6 +9157,81 @@ theorem GRun.callMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → N
     unfold SameShape at hsh; rw [ho, ho₁] at hsh
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
     exact .inl ⟨hsh.2.2.symm, hsh.1.symm, hsh.2.1.symm, hcs, .inr hrc⟩
+
+/-- **A live loan of an object the caller moves into the call**
+(trusted: docs/TRUST.md; `TRun.loan`): the object at `a` is `o`, the
+call holds a reference to it (`mine`), and it is the call's thread's
+alone: no other thread reaches it through the references they use
+(`Accessible`), nor do the deletions in progress (`DelAccess`). An
+exclusive constructor, array, scalar array or string whose one
+reference the caller passes as an owned argument (`lean_array_push`'s
+array, a reset cell's) is one at the call's entry. The call's own steps
+keep the object out of the other threads' and the deletions' reach
+(`OwnStep.unreached`), so a loan ends only when the call no longer
+holds a reference to it: dropped (and the object freed or retired) or
+moved into a slot. -/
+def LoanLive (hf : Nat → Nat) (s : RunState) (a : Nat) (o : Obj) : Prop :=
+  s.g.V.heap a = some o ∧ 0 < s.mine a ∧ ¬ Accessible hf s a ∧ ¬ DelAccess s a
+
+/-- Another thread's step keeps a live loan: it changes only what it
+reaches, what is being deleted, what a marking reserves (none of what
+the call holds is) or what a failed marking's cleanup reaches from its
+parked references, so not the loaned object; and it gives the other
+threads and the deletions no new access to it. -/
+theorem OtherStep.loanLive {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+    (hd : Discipline Q hf s) {a : Nat} {o : Obj} (hl : LoanLive hf s a o) : LoanLive hf s' a o := by
+  obtain ⟨ho, hm, hna, hnd⟩ := hl
+  have hsame : s'.g.V.heap a = s.g.V.heap a := by
+    obtain ⟨-, -, -, -, hch, -⟩ := h
+    refine Classical.byContradiction fun hne => ?_
+    rcases hch a (.inl hne) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩
+    · rw [ho] at h0; cases h0
+    · exact hna hacc.accessible
+    · exact hnd hdacc
+    · exact (hd.reserved a hrs).1 (.root (.inl (by omega)))
+    · exact hna (hpr.trans_roots fun r hr => .root (.inl (by
+        have := hd.markHeld_le r; omega)))
+  have hback : ∀ {P : Prop}, (s.g.V.heap a = none ∨ Accessible hf s a ∨ DelAccess s a) → P :=
+    fun h' => by
+      rcases h' with h0 | h1 | h1
+      · rw [ho] at h0; cases h0
+      · exact absurd h1 hna
+      · exact absurd h1 hnd
+  exact ⟨by rw [hsame]; exact ho, by rw [h.mine_eq]; exact hm,
+    fun ha => hback (h.accessible_back hd.deletions ha),
+    fun ha => hback (h.delAccess_back hd.deletions ha)⟩
+
+/-- The call's own step on a loan that stays live moves it as an
+`InPlaceStep` does (with no references of the caller's to floor it):
+its count as the call moves its references, unshared when it was
+single-threaded, or it is updated in place. -/
+theorem OwnStep.loanStep {Q₀ : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q₀ hf c p s s') (hinv : s.g.Inv) {a : Nat} {o o' : Obj}
+    (ho : s.g.V.heap a = some o) (ho' : s'.g.V.heap a = some o') : InPlaceStep 0 o o' := by
+  have hF := h.facts hinv
+  rcases hF.move with ⟨fresh, hmv⟩ | ⟨y, oy, oy', hu, -⟩
+  · obtain ⟨e, hmt⟩ := hmv.2.2 a o o' ho ho'
+    refine .inl ⟨by rw [e], by rw [e], by rw [e], by rw [e], ?_⟩
+    rcases Int.lt_trichotomy o.1.rc 0 with hneg | h0 | hpos
+    · obtain ⟨hneg', hor, hsd⟩ := hmt hneg
+      exact .inr (RelyCount.of_mt hneg hneg' hor hsd fun _ => by omega)
+    · have := hmv.2.1 a o ho h0
+      rw [this, ho] at ho'; cases ho'
+      exact .inr (RelyCount.refl _ _)
+    · refine .inl ⟨hpos, by simp; omega, ?_⟩
+      cases hsh : isUnshared o'.1.rc
+      · obtain ⟨o₂, ho₂, hs₂⟩ := hF.noNewShared a o' ho' hsh
+        rw [ho] at ho₂; cases ho₂
+        simp [isUnshared, hpos] at hs₂
+      · simp only [isUnshared, Bool.or_eq_true, decide_eq_true_eq] at hsh
+        rcases hsh with h₁ | h₁
+        · exact .inl ⟨h₁, by simp; omega⟩
+        · exact .inr h₁
+  · by_cases e : a = y
+    · subst e
+      rw [hu.obj] at ho; cases ho; rw [hu.heap_y] at ho'; cases ho'
+      exact .inr ⟨hu.guard, by have := hu.guard.pos; simp; omega, _, _, hu.act⟩
+    · rw [hu.heap_ne e, ho] at ho'; cases ho'; exact InPlaceStep.refl _ _
 
 /-- **Reading a protected object among other threads.** A value whose
 footprint the caller protects (`Q`) at the start of the call's run,
@@ -9087,7 +9255,7 @@ theorem GRun.valueAt {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat} {
     LeanRepr.Local.frame (fun _ ha => LeanHeap.footOf_sameShape ha) hb⟩, hb,
     fun hw o o' ho ho' hmt hle => ?_⟩
   have hc' := ((hr w (Reachable.root ⟨rfl, hw⟩)).2 o o' ho ho').2
-  unfold RelyCount at hc'; simp only [hmt, ite_true] at hc'
+  have hc' := hc'.of_neg hmt
   exact ⟨hc'.1, by omega, hc'.2 hle⟩
 
 /-! ## What a primitive touches: owning reach from its operands

@@ -135,7 +135,8 @@ theorem OwnStep.thunkClaim {Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState)
           · exact (‹_ ∧ _›).1
           · omega
         subst this; exact hkeep a oa hq.1 hq.2 hoa hneg),
-      consumed_le := fun _ => Nat.zero_le _, view := rfl,
+      consumed_le := fun _ => Nat.zero_le _,
+      recv := (by have := hd.held_ge t; show 0 < σ.g.held t; omega), view := rfl,
       held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
       raw := rfl, resv := rfl, marks := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
@@ -168,6 +169,7 @@ theorem OwnStep.thunkValue {Q : Nat → Prop} {hf : Nat → Nat} (u : RunState) 
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
       keepQ := fun _ hu => absurd hu (Nat.lt_irrefl 0),
       consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
+      recv := (by have := hd.held_ge t; have := hm t; omega),
       view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
       dels := rfl, raw := rfl, resv := rfl, marks := rfl,
       writes := fun x hx => hw x (by simp only [Obj.extent] at hx ⊢; omega),
