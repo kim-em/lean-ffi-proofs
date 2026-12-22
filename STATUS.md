@@ -2360,6 +2360,30 @@ and its exit are on main.
     The call's own exchange is `OwnStepM.refx` (SC-1), under the same
     `RefSwapOK`, with no get window open on the ref (`OwnRefx.noWin`).
     Not yet covered: a stuck single-threaded ref (STREF).
+  - The run index `P` beside `Ψ` (SC-2, the other threads' side;
+    trusted `EnvStepP`, `OtherStepP`, `DisciplineP`, `SharedWrite`).
+    Another thread may write a slot of a shared object of `Q ∩ P`, or
+    open a get window on one: the premises `¬ Q x` of `EnvStep.write`,
+    of `EnvStep.pending`'s windows and of `Discipline.winNotQ` become
+    `Q x → P x`, while `Ψ`, `RefSwapOK` and the retention and count rules
+    stay over the whole of `Q`. `EnvStep`, `OtherStep` and `Discipline`
+    are the abbreviations at `P = ⊥`, every merged statement unchanged
+    (the pre-`P` definitions kept verbatim and proved equivalent, and the
+    re-derived `OtherStep.frame`, `OtherStep.discipline` and
+    `Discipline.step` checked at their merged types,
+    `tests/LeanObjectModelTests/EnvStepP.lean`). `OtherStepP.frame`: an
+    object of `Q ∩ P` has its count moved (`CountMove`) or a
+    `SharedWrite` (header kept, a shared object, a ref's word any word,
+    null included); `OtherStepP.discipline`: a `Rely` step on `Q \ P`
+    into `DisciplineP Q P`, liveness, retention and counts on the whole
+    of `Q`. `DisciplineP.step` takes its premise on `Q \ Q₀` factored:
+    each such object present after the step, and retained stably
+    (`StableReach`) if its count turns negative there (`Discipline.step`
+    derives it from the caller's reference, `0 < hf a`). The lent-mark
+    side (`LentMark`, `LentRun`) and the lift re-indexed at `(Q₀, Q, P)`
+    follow in SC-2's combined PR. Non-vacuity: another thread's claim of
+    a protected shared thunk is an `OtherStepP` at `P` its address and
+    no `OtherStep` (`EnvStepP.lean`, `NonVacuous`).
   - `r.get`'s null window (GETWIN-1; trusted definitions
     `PendingOp.refGet`, `PendingOp.getWord?`, `GState.getWin`,
     `GState.winCount`, `ObjBody.refill`, `GState.logHeap`, `LRetained`,
