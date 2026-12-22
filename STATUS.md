@@ -2080,10 +2080,9 @@ and its exit are on main.
     from the closure's contract, `Apply1` in `ApplyDom`, and the
     result's marking, `ThunkForceShared.MarkPhase`: none for a scalar or
     shared result, or the call's own marking rooted at it, other threads'
-    steps alone before and after it, a premise over every state at the
-    application's end, which only a result needing no marking meets in
-    general; `ThunkForceShared.ownRunAt` takes the marking at the
-    application end a client built. Toward discharging that premise
+    steps alone before and after it, derived at the application's end
+    (A3d-1b, below); `ThunkForceShared.ownRunAt` takes the marking at the
+    application end a client built. Toward deriving it
     (A3d-1): `ApplyDom` now carries a continuation `P`, asked at the
     application's actual end (`ApplyEnd` for the scalar and `fix_args`
     arms, the code's lifted end resumed for a saturated call) and
@@ -2116,19 +2115,33 @@ and its exit are on main.
     (`MarkWrites`), its bytes and its ledger, reset corrections
     appended (`GRun.markSolo`); with the start, a `MarkPhase`
     (`ThunkForceShared.MarkPhase.of_private`; tested at the same
-    application end, `R` multi-threaded at the finish). Queued
-    as A3d-1b: `Publishable` (everything the result reaches by
-    owning edges beyond what the walk marks shared, transitively, not
-    only the walk's immediate frontier: in a chain `R → S → T` with `S`
-    alone shared the walk marks `R` and skips `S`, leaving `T`
-    unshared, which `ThunkForceShared.ownRun`'s store rules out; the
-    shared-root case too; and outside the deletion list, unmarked), derived if
-    possible from a closure invariant of the discipline (a shared object
-    points only to shared, persistent or scalar objects, as
-    `lean_mark_mt` before publishing and every shared write maintain;
-    its narrowest true form now the field `sharedClosed`, above), added as a
-    separate conjunct where the thunk's `P` is used, and `hmark`'s
-    removal from `ThunkForceShared.ownRun` and `mixedRunApply`), and the publication
+    application end, `R` multi-threaded at the finish). `hmark` is
+    removed from `ThunkForceShared.ownRun` and
+    `ThunkForceShared.mixedRunApply` (A3d-1b, both now in
+    `MarkPublish.lean`, their conclusions unchanged): the application's
+    continuation (`ApplyDom`'s `P`) is the result's privacy
+    (`ResultPrivate`) and, unless scalar or shared, `lean_mark_mt`'s
+    domain (`MarkMtPre`), and the marking is derived from it at the
+    application's end (`ThunkForceShared.MarkPhase.of_result`): none for
+    a scalar or a shared result; for an unshared one its `MarkSet` (the
+    sequential walk's end, `markRun_terminates_of`, `MarkRun.complete`),
+    private by `ResultPrivate`, and the call's own marking run alone
+    (`MarkPhase.of_private`), the result shared at the finish. What the
+    store publishes is never stated as a premise (no `Publishable`): what
+    a shared object the call idle holds reaches by owning edges is
+    shared, unmarked and off the deletion list (`Discipline.reach_shared`,
+    from `sharedClosed`, `markedHidden` and the reach's
+    `CallAccessible`), at the application's end for a shared result and
+    at the marking's finish for an unshared one, so the chain `R → S → T`
+    with `S` alone shared (the walk marking `R` and skipping `S`) is
+    excluded by the discipline itself (`chain_not_closed`). Tested: the
+    winner's forcing with `F`'s allocating application, the unshared
+    result marked by the derived phase (`MarkPrivate.lean`); the
+    existing scalar- and shared-result forcings
+    (`OwnForceSharedMore.lean`, `OwnForceSharedWinner.lean`,
+    `OwnForceMixedOutcome.lean`) with the new continuation; each of
+    `GState.SharedClosed`'s three exclusions needed, two at states
+    reached by the model's steps (`SharedClosed.lean`)), and the publication
     (`OwnStepM.thunkValueShared`: what the result reaches shared, whoever
     holds it, the call and its caller's frame keeping aliases of an
     object already multi-threaded as in the runtime), as one run of own
