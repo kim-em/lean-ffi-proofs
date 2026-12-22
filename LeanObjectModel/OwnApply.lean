@@ -21,8 +21,10 @@ hypothesis about any run from the code's entry. Here:
   domain decided at the code's entry are derived there: the closure and
   its fixed arguments are no single-threaded protected objects at the
   end when they are none at entry (a count at most 0 stays so under
-  `Rely`, `Rely.pos_back`), leaving, at the code's end, the ledger and
-  allocator-backing conditions on all the drop can exhaust, the closure
+  `Rely`, `Rely.pos_back`), leaving, at the code's end, the
+  allocator-backing condition on all the drop can exhaust (its ledger
+  condition the resumed state's discipline gives,
+  `Discipline.src_of_exhausts`), the closure
   included, and the packing, task and protected-referent ones on what it
   can exhaust beyond the closure (`ResumeDropOK`);
 - the code's run tied to its contract (`CodeRunsAt`): from the one

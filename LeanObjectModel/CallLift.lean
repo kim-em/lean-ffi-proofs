@@ -39,10 +39,12 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   its operation's transition, as `StepLedgerOK`'s are: a retain's roots
   (a declared global the call reads from is held by the call or its
   caller, or persistent and not being deleted) and no single-threaded
-  object of the caller's protected `Q` incremented; a drop's ledger
-  condition on what it can exhaust (an entry about one is a `stale`
-  edge), the allocator backing and the packability of what it can
-  free, and no single-threaded object of `Q` touched; a write's and a
+  object of the caller's protected `Q` incremented; a drop's allocator
+  backing and packability of what it can free, and no single-threaded
+  object of `Q` touched (its ledger condition, every entry about what it
+  can exhaust with a source, is the discipline's,
+  `Discipline.src_of_exhausts`, and from the entry's conditions
+  `CallReads.dropSrc_of_entry`); a write's and a
   free's object not of `Q`, with only `stale` entries about it
   (`StaleOnly`: a count of 1 and the call's reference do not make it
   exclusive while another thread's increment of it is pending), a
@@ -62,7 +64,7 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   have) and, for all but that one, a legal operation outside the domain,
   from a laid-out lifted state of the discipline with well-formed
   tokens, at an entry where that condition fails (a retain's roots; a
-  drop's ledger, backing and packability; a free's backing, `StaleOnly`
+  drop's backing and packability; a free's backing, `StaleOnly`
   and `¬ Q`; a drop's `DropTouches`; a write's `keepQ`); for the ledger
   premise and the protection of `Q`, one from which no run of own steps
   reaches the lifted next state at all. The retain's `Q` clause and the
@@ -1359,6 +1361,19 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
   · have := hP a (held ha) hq o ho; omega
   · exact hC.skips.staleOnly ho (by rw [h1]; decide) (hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1).1
   · exact (hW.storage a (held ha) o ho (by rw [h1]; decide)).1
+
+/-- **A drop's ledger guarantee, from the entry's conditions carried to
+the state where it runs** (no longer a clause of `LiftStepOK`, which a
+state of the discipline gives through `Discipline.src_of_exhausts`): at
+a state over the global invariant with the ledger premise, every ledger
+entry about an object a drop of something the call holds can exhaust has
+a source (`CallGlobal.dropLedgerOK`, `UntrackedSkips.dropLedgerOK`). -/
+theorem CallReads.dropSrc_of_entry {K : List InFlight} {s : CallState}
+    (hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K)
+    (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s) {a : Nat} (ha : 0 < s.held a) :
+    ∀ x ∈ (κ.lift K s).g.L, ∀ c, DropExhausts s.view.heap a c → x.target = c → x.src.isSome :=
+  fun x hx c hE e =>
+    ((hC.skips.dropLedgerOK (hC.dropLedgerOK (fun _ => Nat.le_refl _) hR ha)) x hx c hE).1 e
 
 /-- **Each operation's ledger condition** (`StepLedgerOK`), where it
 runs, from the same conditions and the discipline at the lifted state:

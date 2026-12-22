@@ -1555,28 +1555,23 @@ and its exit are on main.
     retirement or increments: `OverCall`'s run, the code's nested, then
     `OverReturn`'s from the resumed state, whose layout, tokens,
     retired-block token, the caller's reference to a shared `f` and
-    drop domain are derived along the run but for three conditions at
+    drop domain are derived along the run but for two conditions at
     the code's end (`hret`), which no run from the contract's start
     keeps as stated (`OverCall.composeRun` derives their parts decided
-    at entry, leaving `ResumeDropOK`, below): (1) no ledger entry about what the drop can exhaust
-    is one without a source: no step adds or removes a pending increment
-    (`LedgerStep.incPending`, `EnvStep.incPending_eq`), so one present
-    at the start persists, but what the drop can exhaust at the code's
-    end is not what it could at the start (it grows as other threads
-    release their references to `f` and what it reaches), so a check at
-    the start of what was then exhaustible does not cover it, and the
-    other entries without a source (a pending decrement, a skip, a
-    reset) are not bounded on what `f` reaches by `GRun`'s conclusions;
-    (2) what it can free is allocator-backed, packable unless it is `f`,
+    at entry, leaving `ResumeDropOK`, below; that no ledger entry about
+    what the drop can exhaust is without a source is not asked, the
+    resumed state's discipline giving it, `Discipline.src_of_exhausts`,
+    DROPDOM): (1) what it can free is allocator-backed, packable unless it is `f`,
     and not a task: neither the layout (`RunState.Laid`: blocks valid
     and sole, not every object backed by one) nor the discipline records
-    allocator backing, and the set it ranges over grows as in (1) (that
+    allocator backing, and the set it ranges over grows as other threads
+    release their references to `f` and what it reaches (that
     `f` is still a closure, so not a task, is derived: the caller keeps
     its reference over the call, so the callee's frame holds it, and a
     run keeps an object its frame holds there, its body unchanged when
     no in-place update can touch it, as none touches a closure's
     (`Obj.UpdateGuard`), `GRun.frameBody`, from `OtherStep.frame`);
-    (3) it touches no single-threaded protected object: what it touches
+    (2) it touches no single-threaded protected object: what it touches
     at the end is `f` and the references of what it can exhaust then,
     surviving children included; for `f` and its fixed arguments this
     is decided at entry and derived (`OverCall.composeRun`: a count at
@@ -1691,8 +1686,9 @@ and its exit are on main.
     from an entry meeting them all; at each but `ranges` (a check of the
     field alone) a legal operation there is outside the domain. The
     domain's clauses exercised so by legal operations: a retain's declared
-    globals held by the call or its caller or persistent; a drop's ledger
-    entries about what it exhausts `stale`, what it frees
+    globals held by the call or its caller or persistent; a drop's (its
+    ledger half the discipline's since DROPDOM, a pending acquisition
+    without a lender outside the discipline) what it frees
     allocator-backed and, but the root, packable (a child at `2^48` on
     `aarch64_va52`), and no single-threaded object of `Q` touched; a
     free's object not of `Q`, with only `stale` entries about it (a
