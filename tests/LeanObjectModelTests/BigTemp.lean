@@ -37,7 +37,9 @@ import LeanObjectModelTests.RelySteps
   needs;
 - a labelled run of two temporary pairs from `LEAN_RC_STICKY + 1`, the
   first a leak, the second skipped both ways: the boundary reduces its
-  three entries to one `skippedDrop`, the cancelled pair erased;
+  three entries to one `skippedDrop`, the cancelled pair erased, and the
+  sign (`TempRun.boundary_sign`) holds with a skipped increment, `i = 1`,
+  `d = 2`;
 - a labelled run that stores the call's temporary in a new constructor
   of its own (`TempRun.store`), another thread's step, and the call's
   drop of the constructor (`TempRun.dropStored`): its window with the
@@ -1113,6 +1115,25 @@ example : ∃ L₀, L₀ = [] ∧
       List.replicate ([sD, sI, sD].count (.skippedDrop 0x40) -
         min ([sD, sI, sD].count (.skippedInc 0x40)) ([sD, sI, sD].count (.skippedDrop 0x40)))
         (InFlight.skippedDrop 0x40) = [sD] := by decide
+  rw [e] at hI
+  exact ⟨L₀, hL₀, hI.mp (inv _ _ _ _ (by decide))⟩
+
+/-- **The sign with a skipped increment** (`TempRun.boundary_sign`):
+`i = 1`, `d = 2`; the log is `SkipsOrdered` (the second pair's skipped
+increment followed by a skipped drop), `i ≤ d`, and the residue `d - i`
+is the one `skippedDrop`, the skipped pair cancelled. -/
+example : SkipsOrdered 0x40 logC ∧ (tempLogSkips 0x40 logC).count (.skippedInc 0x40) = 1 ∧
+    (tempLogSkips 0x40 logC).count (.skippedDrop 0x40) = 2 ∧ ∃ L₀, L₀ = [] ∧
+      GlobalInv (V c₁) (heldOf [(0x40, K - 1)]) (L₀ ++ [sD]) [] := by
+  obtain ⟨hSO, -, L₀, hL, hI, -⟩ := run.boundary_sign discipline₀ rfl tempWordC (by decide)
+  refine ⟨hSO, by rw [skipsC]; decide, by rw [skipsC]; decide, ?_⟩
+  rw [skipsC] at hL hI
+  have hL₀ : L₀ = [] := by
+    have := hL.length_eq
+    simp only [st, List.length_append, List.length_cons, List.length_nil] at this
+    exact List.length_eq_zero_iff.mp (by omega)
+  have e : List.replicate ([sD, sI, sD].count (.skippedDrop 0x40) - [sD, sI, sD].count (.skippedInc 0x40))
+      (InFlight.skippedDrop 0x40) = [sD] := by decide
   rw [e] at hI
   exact ⟨L₀, hL₀, hI.mp (inv _ _ _ _ (by decide))⟩
 
