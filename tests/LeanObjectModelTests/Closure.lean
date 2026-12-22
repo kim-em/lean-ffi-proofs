@@ -59,6 +59,24 @@ def idSpec : CodeSpec where
 
 def idSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some idSpec else none
 
+/-- The identity table is observed as operations alone: its one
+execution records no event and ends ordinarily (`CodeSpec.opsOnly_of`),
+so the operations-only results (`apply1_callPost`, `CodeSpec.returns`
+and the like) apply to it. -/
+theorem idSpecs_opsOnly : CodeSpecs.OpsOnly idSpecs := by
+  intro fn spec h
+  simp only [idSpecs] at h
+  split at h
+  · cases h
+    refine CodeSpec.opsOnly_of fun args V rd io out hx => ?_
+    cases out with
+    | abort => exact hx.elim
+    | ok res =>
+      obtain ⟨r, V', rd'⟩ := res
+      obtain ⟨rfl, -⟩ := hx
+      exact ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
+  · cases h
+
 /-- An exclusive closure of the identity code, at 0x40. -/
 def idClosure : LeanHeap :=
   LeanHeap.ofList [(0x40, (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 []))]
@@ -611,7 +629,7 @@ theorem const_isFun : IsFun (.anyRoom A) constSpecs .none constHeap 0x80 (fun (_
 
 /-- `lean_apply_1` of the closure capturing a string, from the caller's
 entry state, at its count of 1: the release frees the closure and
-passes the string's reference to the code, and `apply1_callPost`
+passes the string's reference to the code, and `apply1_callPost_events`
 derives the code's entry state (nothing about the release is assumed),
 so the return is a legal run, whose summary says the result is live,
 and it represents `""`. -/
@@ -619,7 +637,7 @@ example {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : Apply1 constSpecs (.anyRoom A) 0x80 (box 0) constView (readerOf constList) (.ok (r, V', rd'))) :
     LeanRepr.boxed V'.heap "" r ∧ V'.heap.Live r := by
   obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, -, -, -, -, hE, hobs, hr⟩ :=
-    apply1_callPost (x := ()) const_isFun trivial rfl (by decide) const_entry trivial h
+    apply1_callPost_events (x := ()) const_isFun trivial rfl (by decide) const_entry trivial h
   exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
 
 /-! ## A closure whose code reads a global -/
@@ -677,6 +695,21 @@ theorem getter_legal (V : AllocView) (rd : ByteReader) : getterSpec.Legal (.anyR
       · simp [hq]
     · simp [CallObs.toI_demand, CallObs.demand, CallObs.requests, CallState.grants, CallState.grant,
         CallState.entry]
+
+/-- The getter's table is observed as operations alone: its execution's
+observation is one of operations (`CallObs.toI`). -/
+theorem getterSpecs_opsOnly : CodeSpecs.OpsOnly getterSpecs := by
+  intro fn spec h args V rd io out hx
+  simp only [getterSpecs] at h
+  split at h
+  · cases h
+    cases out with
+    | abort => exact hx.elim
+    | ok res =>
+      obtain ⟨r, V', rd'⟩ := res
+      obtain ⟨-, -, o, -, -, -, rfl⟩ := hx
+      exact ⟨_, rfl⟩
+  · cases h
 
 /-- The getter's closure (no captures) at 0x80, beside the persistent
 global it reads. -/
@@ -782,13 +815,14 @@ theorem getter_not_isFun_none (g : Unit → String) :
 
 /-- So `lean_apply_1` of the getter's closure, from the caller's entry
 state with its globals and their invariant, returns a legal run's
-result, live, representing `""` (`apply1_callPost`). -/
+result, live, representing `""` (`apply1_callPost`: the getter's table is
+observed as operations alone, `getterSpecs_opsOnly`). -/
 example {r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : Apply1 getterSpecs (.anyRoom A) 0x80 (box 0) getterVw (readerOf getterList) (.ok (r, V', rd'))) :
     LeanRepr.boxed V'.heap "" r ∧ V'.heap.Live r := by
   obtain ⟨V₁, rd₁, hdr, fn, fixed, spec, obs, -, -, -, -, hE, hobs, hr⟩ :=
     apply1_callPost (x := ()) getter_isFun trivial rfl (by decide) getter_entry
-      (show LeanRepr.boxed getterVw.heap "" 0x40 by decide) h
+      (show LeanRepr.boxed getterVw.heap "" 0x40 by decide) h getterSpecs_opsOnly
   exact ⟨hr, ((hobs.summary hE).2.2.1 hr.1.not_isScalar).1⟩
 
 /-! ## Closures a binding can call (decision 46 d) -/
