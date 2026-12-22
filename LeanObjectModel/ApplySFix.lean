@@ -544,4 +544,75 @@ theorem ApplyPostWalk.under {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEn
       simp only [herase]
       exact ⟨fun h => absurd h.2 hb, fun h => absurd h hm⟩
 
+/-! ## `fix_args`'s domains -/
+
+/-- An operation's post-state is at its outcome's view and bytes. -/
+theorem ApplyPrimPost.snap {p : ApplyPrim} {e u : RunState} {t : ApplySnap}
+    (h : ApplyPrimPost p e t u) : (u.g.V, u.g.rd) = t := by
+  cases p <;> simp only [ApplyPrimPost] at h
+  all_goals first
+    | (subst h; rfl)
+    | (obtain ⟨_, _, rfl⟩ := h; rfl)
+
+/-- A domain walk with no inner step, from its operations' domains (with
+any end) and every end the operations' post-states reach along their
+logs. -/
+theorem ApplyDomWalk.of_post {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {K : RunState → Prop} :
+    ∀ {ps : List ApplyPrim} {u : RunState},
+      ApplyDomWalk A Q₀ Q hf E ps u (fun _ => True) →
+      (∀ log t, ApplyStepsI A E ps (u.g.V, u.g.rd) log t → ApplyPhaseLog.NoInner log →
+        ApplyPostWalk A Q hf ps log u K) →
+      ApplyDomWalk A Q₀ Q hf E ps u K
+  | [], u, _, hP => fun _ => hP [] (u.g.V, u.g.rd) (.nil _) .nil
+  | _ :: _, u, hD, hP => fun hr t hp => by
+    obtain ⟨hd, hrest⟩ := hD hr t hp
+    refine ⟨hd, fun u' hpost hr' => ApplyDomWalk.of_post (hrest u' hpost hr') fun log t' hs hn => ?_⟩
+    rw [hpost.snap] at hs
+    exact (hP (([], t) :: log) t' (.cons hp hs) hn.cons).2 hr u' hpost hr'
+
+/-- `ReleaseDom` reads only the heap, the blocks and the ledger. -/
+theorem ReleaseDom.congr {Q : Nat → Prop} {g g' : GState} {f : Nat} {hdr : ObjHdr} {fn ar : Nat}
+    {fixed : List Nat} (h : ReleaseDom Q g f hdr fn ar fixed) (hH : g'.V.heap = g.V.heap)
+    (hB : g'.V.blocks = g.V.blocks) (hL : g'.L = g.L) : ReleaseDom Q g' f hdr fn ar fixed := by
+  have hA : ∀ c o, AllocBacked g.V c o → AllocBacked g'.V c o := fun c o h => by
+    unfold AllocBacked at h ⊢; rw [hB]; exact h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun e => ?_, fun e => ?_⟩
+  · obtain ⟨a, b, c⟩ := h1 e; exact ⟨by rw [hL]; exact a, hA _ _ b, c⟩
+  · obtain ⟨a, b, c⟩ := h2 e
+    exact ⟨fun w hw hq ow how => a w hw hq ow (by rw [← hH]; exact how), b,
+      fun hx => hA _ _ (c (by rw [hH] at hx; exact hx))⟩
+
+/-- **`fix_args`'s domains**, from A3d-3a's (`ApplyDomI`'s `fix_args`
+arm: the release's, `ReleaseDom`, the grant, stores and adoption asking
+none), with no inner step; the end `ApplyEnd`, on each of the phase's
+logs. -/
+theorem ApplyDomWalk.under {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {s : RunState}
+    {f r : Nat} {args : List Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {K : RunState → Prop}
+    (hfs : ¬ IsScalar f) (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
+    (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
+    (hRD : ReleaseDom Q₀ s.g f hdr fn ar fixed)
+    (hK : ∀ log t, ApplyStepsI A E (.alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+        .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
+        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args))
+      (s.g.V, s.g.rd) log t → ApplyPhaseLog.NoInner log →
+      ∀ u, ApplyEnd A Q hf s f args r t.1 t.2 (ReleaseSkips s.g.V.heap (t.1.heap.erase r) f) u → K u) :
+    ApplyDomWalk A Q₀ Q hf E (.alloc r (fixArgsObj fn ar (fixed ++ args)).extent ::
+        .init r (fixArgsObj fn ar (fixed ++ args)).extent r (Layout.closureObjsOff + 8 * fixed.length) ::
+        (ApplyReleaseProg f (hdr, .closure fn ar fixed) ++ fixArgsTail r fn ar fixed args)) s K := by
+  refine ApplyDomWalk.of_ready fun hr => ApplyDomWalk.of_post ?_ fun log t hs hn =>
+    ApplyPostWalk.under hr hfs ho hargs hs hn (hK log t hs hn)
+  have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
+  intro _ t₁ hp₁
+  refine ⟨trivial, fun u₁ hP₁ _ _ t₂ hp₂ => ⟨trivial, fun u₂ hP₂ _ => ?_⟩⟩
+  subst hP₁ hP₂
+  obtain ⟨-, -, hV₁, -⟩ := hp₁
+  obtain ⟨-, -, -, hV₂, -⟩ := hp₂
+  have hH : t₂.1.heap = s.g.V.heap := by rw [hV₂]; show t₁.1.heap = _; rw [hV₁]
+  have hB : t₂.1.blocks = s.g.V.blocks := by rw [hV₂]; show t₁.1.blocks = _; rw [hV₁]
+  have ho₂ : t₂.1.heap f = some (hdr, .closure fn ar fixed) := by rw [hH]; exact ho
+  refine ApplyDomWalk.append (ApplyDomWalk.release ho₂ hf1 (hRD.congr hH hB rfl) fun _ _ _ => ?_)
+  exact fun _ _ _ => ⟨trivial, fun _ _ _ _ _ _ => ⟨trivial, fun _ _ _ _ => trivial⟩⟩
+
 end LeanObjectModel
