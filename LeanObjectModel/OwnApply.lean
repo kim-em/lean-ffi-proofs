@@ -692,14 +692,14 @@ theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ApplyDom A Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
-    (ht : σ.g.TokensOK) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
       TRun (OwnStep A Q hf) (OtherStep A Q hf) tr c p σ u ∧
       u.g.V = V' ∧ u.g.rd = rd' ∧
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
-      ∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr := by
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, hh⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hw
+      u.g.CallIdle ∧ ∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr := by
+  obtain ⟨c, p, u, hrun, hV, hrd, hm, hh, hui⟩ := ApplyAux.nestRun fuel σ h hdom hd hl ht hidle hw
   obtain ⟨tr, htr, hlt⟩ := hrun.loan hd (fun _ h => h) fun _ h h' => absurd h h'
-  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hlt⟩
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hlt⟩
 
 end LeanObjectModel

@@ -52,7 +52,11 @@ theorem array_live : ∃ o', LoanLive hf s₂ 0x100 o' ∧ InPlaceRun 0 (X []) o
   rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loan₀ with
     ⟨-, h⟩ | ⟨_, _, st, _, _, _, _, e, -, -, -, -, -, -, hm, -⟩
   · exact h
-  · rcases mem_tr (mem_split e) with h | h <;> rw [h] at hm <;> exact absurd hm (by decide)
+  · rcases mem_tr (mem_split e) with h | h <;> rw [h] at hm <;> rcases hm with hm | hm
+    · exact absurd hm (by decide)
+    · exact (GState.not_reserved_nil rfl _ hm).elim
+    · exact absurd hm (by decide)
+    · exact (GState.not_reserved_nil rfl _ hm).elim
 
 /-- **The box's loan ends at the push** (`TRun.loanOutcome`'s second
 case): the prefix is the other thread's step, the stop the call's push,
@@ -62,7 +66,9 @@ theorem box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st
   rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
     ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, -, -, e, -, -, -, -, -, ho, hm, -⟩
   · exact absurd hl'.2.1 (by decide)
-  · exact ⟨pre, tail, st, e, ho, hm⟩
+  · refine ⟨pre, tail, st, e, ho, hm.resolve_right fun hr => ?_⟩
+    rcases mem_tr (mem_split e) with h | h <;> rw [h] at hr <;>
+      exact GState.not_reserved_nil rfl _ hr
 
 /-! ## The run as a callee's -/
 
@@ -91,7 +97,7 @@ theorem nested :
         (s₀.resume s₀.mine s₂) ∧
       LoanTrace hf 0x40 Bx (tr.map (RunStep.resume s₀ s₀.mine)) ∧
       LoanTrace (s₀.calleeHf hf s₀.mine) 0x40 Bx tr := by
-  obtain ⟨hrun, hl⟩ := TRun.nestMut discipline₀ (fun _ => Nat.le_refl _) (fun _ h => h.elim)
+  obtain ⟨hrun, hl⟩ := TRun.nestMut discipline₀ (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl) (fun _ h => h.elim)
     (fun _ h => h) (fun _ h => h.elim) runCallee
   exact ⟨hrun, (hl _ _ loanB₀).1, (hl _ _ loanB₀).2 (by decide)⟩
 
@@ -133,7 +139,7 @@ changed, and the box by a `Rely` step. -/
 example : Rely Q₀ hf s₀.g.V.heap s₂.g.V.heap ∧
     ∃ o o', s₀.g.V.heap 0x200 = some o ∧ s₂.g.V.heap 0x200 = some o' ∧
       InPlaceRun (hf 0x200) o o' ∧ o ≠ o' := by
-  obtain ⟨-, hr, hin⟩ := GRun.nestInPlace discipline₀ (fun _ => Nat.le_refl _)
+  obtain ⟨-, hr, hin⟩ := GRun.nestInPlace discipline₀ (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
     (fun _ _ _ h => absurd h (by simp)) (fun _ h => .inl h)
     (fun a hq hq₀ => by
       rcases hq with rfl | rfl

@@ -1046,9 +1046,10 @@ and its exit are on main.
     overflow into the stuck band has no numeric floor), an owned argument the
     call holds privately stays so related until one of the call's own
     steps ends the loan (`TRun.loan`, `LoanTrace`), which the call's
-    own steps do only by giving up its last reference to it
-    (`TRun.loanOutcome`: live to the end, or ended at a first own step
-    after which the call holds none; `TRun.loan_kept`); composed at
+    own steps do only by giving up its last reference to it or by
+    its own marking reserving it (`TRun.loanOutcome`: live to the end,
+    or ended at a first own step after which the call holds none or
+    the object is reserved; `TRun.loan_kept`); composed at
     the caller: a callee's traced run, mixed (`GRun.callMut`'s) or
     not, is its caller's step for step (`TRun.resume`, `TRun.nest`,
     `RunStep.resume`), so what the caller's frame lends for in-place
@@ -1058,7 +1059,8 @@ and its exit are on main.
     callee's for an object passed to it (`0 < a x`) (`TRun.nestMut`;
     the two coincide when the caller keeps none of the object's
     references, `LoanTrace.resume_iff`, and a caller that keeps one
-    keeps its loan through the whole call, `TRun.nestKept`); and
+    keeps its loan through the whole call unless the callee's own
+    marking reserves the object, `TRun.nestKept`); and
     through a whole `lean_apply_n` returning normally (`ApplyAux.nestLoan`, along the
     model's witness run, whose code runs match each code call's
     outcome, not the code's executed steps); a
