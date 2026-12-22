@@ -772,8 +772,8 @@ theorem write_keepQ_fails (E : RuntimeEnv A) (G : Nat → Prop) :
 (`write_keepQ_fails`), is the call's own in-place update from its lifted
 entry, at any marking check `Qm` and policy `Ψ`, the retention it keeps
 (`UpdateKeeps`) derived from the object's exclusivity
-(`CallStep.liftWriteOp`); and the `LiftStepOK` write clause it meets is
-`¬ Q ∧ StaleOnly`. -/
+(`CallStep.liftWriteOp`). Through the domain: `write_gate`,
+`write_lifts_run`. -/
 theorem write_lifts {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepM A Ψ kQ Qm khf (fun q => kO'.2.refs.count q - kO.2.refs.count q)
       (fun q => kO.2.refs.count q - kO'.2.refs.count q) (κK.lift [] sK)
@@ -790,6 +790,51 @@ theorem write_lifts {Ψ : RetPolicy} {Qm : Nat → Prop} :
       simp only [List.length_singleton, List.length_nil] at h1
       rw [this] at h2; simp [Layout.ctorObjsOff] at h1; omega)
     hd (fun h => nomatch h) (StaleOnly.nil _) (fun _ _ _ _ _ _ h => nomatch h)
+
+/-- **The widened gate admits the write**: the rewrite is in the domain
+(`LiftStepOK`) at its lifted entry: its object is not of `Q` and has no
+ledger entry; the gate's other clauses are about other transitions
+(the holdings or the view rule them out). -/
+theorem write_gate (G : Nat → Prop) : LiftStepOK kQ khf G (κK.lift [] sK) sK tK := by
+  have h40 : tK.view.heap 0x40 = some kO' := by simp [tK, LeanHeap.set]
+  have hs80 : sK.held 0x80 = 0 := by decide
+  have hs40 : sK.held 0x40 = 1 := by decide
+  have ht80 : tK.held 0x80 = 1 := by decide
+  have ht40 : tK.held 0x40 = 1 := by decide
+  refine ⟨fun a n _ hI hh => ?_, fun a _ _ hh => ?_, fun a o o' _ ho h1 _ _ _ => ?_,
+    fun a o _ ho h1 _ hh => ?_⟩
+  · by_cases ha : a = 0x80
+    · subst ha
+      obtain ⟨o, -, hV, -⟩ := hI
+      have e := congrArg (fun V : AllocView => V.heap 0x40) hV
+      simp only [h40, LeanHeap.setRc, Nat.reduceEqDiff, ↓reduceIte] at e
+      exact absurd e (by decide)
+    · have e := congrFun hh 0x80
+      rw [ht80, hs80] at e
+      simp [Ne.symm ha] at e
+  · have e := congrFun hh 0x80
+    rw [ht80, hs80] at e
+    simp at e
+  · rcases kV_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, -⟩
+    · exact absurd h1 (by decide)
+    · exact ⟨fun h => (nomatch h), StaleOnly.nil _⟩
+  · rcases kV_heap ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd h1 (by decide)
+    · have e := congrFun hh 0x40
+      rw [ht40, hs40] at e
+      exact absurd e (by decide)
+
+/-- **The rewrite lifts through the gate**: in the domain
+(`write_gate`), the legal write is a run of the call's own steps from
+its lifted entry to the lifted next state (`CallStep.liftOwn`). -/
+theorem write_lifts_run {Ψ : RetPolicy} (E : RuntimeEnv A) (G : Nat → Prop) :
+    ∃ K₂, CallStepSkips sK tK K₂ ∧ ∃ c p, ∀ {Qm : Nat → Prop}
+      {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
+      GRun (OwnStepM A Ψ kQ Qm khf) env c p (κK.lift [] sK) (κK.lift ([] ++ K₂) tK) := by
+  have hd : Discipline kQ khf (κK.lift [] sK) := by rw [κK_lift]; exact κK_disc
+  have hl : (κK.lift [] sK).Laid A khf := by rw [κK_lift]; exact kV_wf.laid.laidOff
+  have ht : (κK.lift [] sK).g.TokensOK := by rw [κK_lift]; exact str_tokens _ rfl rfl rfl _ _
+  exact CallStep.liftOwn (GState.callIdle_nil rfl) (sK_write E G) hd hl ht (write_gate G)
 
 /-! ### A drop's packability: a child at `2 ^ 48` on `aarch64_va52`
 

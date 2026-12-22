@@ -150,8 +150,12 @@ objects is one relative to a smaller frame and fewer, when the smaller
 one's level and policy are among the bigger one's: only a marking and a
 slot operation read the frame and the protected objects, and they may
 not act on what is protected or what the frame retains; a ref's
-exchange and an update keep what each level of the policy retains
-(`RefSwapOK`, `EnvStepP.update`'s `keeps`). -/
+exchange keeps what each level of the policy retains (`RefSwapOK`), and
+an update what each level its frame guard checks retains
+(`EnvStepP.update`'s `UpdateKeeps`: a level of the smaller policy
+holding the updated object no more than the smaller frame holds it no
+more than the bigger one, `UpdateKeeps.mono`; every level, when the
+policy is `RetPolicy.FramesBelow` its frame, `UpdateKeeps.iff_keeps`). -/
 theorem EnvStepP.frame_mono {P : Nat → Prop} {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat}
     {s s' : GState} (hQ : ∀ x, Q x → Q' x) (hle : ∀ q, hf q ≤ hf' q)
     (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ')) (h : EnvStepP A Ψ' Q' P hf' c p s s') :

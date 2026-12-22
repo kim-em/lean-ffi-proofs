@@ -1028,10 +1028,12 @@ step (`CallStep.liftOwn`, each step's `LiftStepOK` asked where it runs),
 but not through `LegalRun.liftOwn_entry`, and `CodeLiftsAt`, which asks
 `LiftEntry`, does not admit them (`ILiftsAt`, which asks each step's
 `LiftStepOK` where it runs, does). Nor does it admit an entry at which
-another thread has a get window open (`noWindow`): an in-place write's
-clause reads retention with the window's word in its ref
-(`GState.logHeap`), which `protect`, about what the call reads in the
-heap, does not cover. -/
+another thread has a get window open (`noWindow`), which GETWIN-1 asked
+because an in-place write's clause read retention with the window's
+word in its ref (`GState.logHeap`), which `protect`, about what the call
+reads in the heap, does not cover; since KEEPS the write's clause reads
+no retention, no clause of `LiftStepOK` needs it (`LiftStepOK.of_entry`
+still takes it), and its removal is queued as NOWIN. -/
 structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (κ : RunState) (xs : List Nat) : Prop where
   reads : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D
@@ -1041,8 +1043,8 @@ structure LiftEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (G :
   protect : ∀ c, (CallState.entry xs κ.g.V κ.g.rd).Reads G c → Q c → ∀ o,
     κ.g.V.heap c = some o → o.1.rc = 0
   ranges : ∀ c o, κ.g.V.heap c = some o → RcRange o.1.rc
-  /-- No get window is open (`GState.getWin`): what the domain derives from the
-  entry reads the heap, and the heap retention reads (`GState.logHeap`) is it. -/
+  /-- No get window is open (`GState.getWin`; read by no clause of
+  `LiftStepOK` since KEEPS, its removal queued as NOWIN). -/
   noWindow : ∀ y, κ.g.getWin y = none
 
 /-- Every object of a chain of owning edges is allocated: each is the

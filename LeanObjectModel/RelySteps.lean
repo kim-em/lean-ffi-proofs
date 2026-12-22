@@ -4599,11 +4599,15 @@ theorem RetPolicy.Keeps.mono {Ψ Ψ' : RetPolicy} {g g' : GState} (hs : Ψ.Below
 `EnvStepP.update`, `OwnStepM.update`), for the frame `hf` of the step's
 level and the policy `Φ` headed at it: of each level `(P, R)` of `Φ`
 whose frame holds no more references to `y` than `hf` does
-(`R y ≤ hf y`), each multi-threaded protected object `R` retains through
-stable slots (`StableReach`) in `g` is retained so in `g'`. An update
-emptying a slot on one path to a protected object another path retains
-is admitted (the frame-independent rule `UpdateKeepQ`, which rejects it,
-implies this one, `UpdateStep.keeps_of_keepQ`). The head qualifies
+(`R y ≤ hf y`), each protected object of `P` with a negative count
+(multi-threaded, or single-threaded at a stuck count) `R` retains
+through stable slots (`StableReach`) in `g` is retained so in `g'`. An
+update emptying a slot on one path to a protected object another path
+retains is admitted (the frame-independent rule `UpdateKeepQ`, which
+rejects it, implies this one when no get window is open on `y` and its
+protected set covers every level's, `UpdateStep.updateKeeps_of_keepQ`,
+`UpdateStep.keeps_of_keepQ`; at the head's set alone it misses an object
+only a suspended level protects). The head qualifies
 (`R = hf`), and on a stack of nested calls every level does: a callee's
 frame holds its caller's and what the caller keeps over the call
 (`RunState.calleeHf`), so each level's frame is below the active one
@@ -20580,8 +20584,10 @@ shared object); at a nonnegative count an object of `Q \ P` unchanged and
 one of `Q ∩ P` unchanged or with a `SharedWrite` (at a persistent count
 too); its unshared objects unchanged,
 and the bodies of what the caller retains unless the step is an in-place
-update (`UpdateStep`), which keeps what each level of the policy retains
-(`EnvStepP.update`'s `keeps`) (`OtherStepP.discipline`'s frame). -/
+update (`UpdateStep`), which keeps what each level of the policy its
+frame guard checks retains (`EnvStepP.update`'s `UpdateKeeps`; every
+level when the policy is `RetPolicy.FramesBelow` the frame,
+`UpdateKeeps.iff_keeps`) (`OtherStepP.discipline`'s frame). -/
 theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) :
     (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
