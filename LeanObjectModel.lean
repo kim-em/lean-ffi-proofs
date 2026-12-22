@@ -61,6 +61,7 @@ public import LeanObjectModel.ClosureGlobal
 public import LeanObjectModel.BigNumGlobal
 public import LeanObjectModel.RelyAccess
 public import LeanObjectModel.BigTemp
+public import LeanObjectModel.BigTempHolders
 public import LeanObjectModel.BigTempLive
 public import LeanObjectModel.CallGlobal
 public import LeanObjectModel.CallLaid
@@ -69,4 +70,5 @@ public import LeanObjectModel.GlobalFrame
 public import LeanObjectModel.OwnedFootprint
 public import LeanObjectModel.OwnRuns
 public import LeanObjectModel.BigTempRuns
+public import LeanObjectModel.BigTempSign
 public import LeanObjectModel.OwnNest
