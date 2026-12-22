@@ -2662,6 +2662,40 @@ theorem applyN_returns {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRe
   · exact .inl ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨io, hexec⟩⟩
   · exact .inr hmf
 
+/-- `applyN_returns` for an execution observed as operations alone
+(`obs.toI`), under the allocator premise over operations
+(`AllocServes`): no mark, so it returns, its observation a legal run's
+(`CallPost`). -/
+theorem applyN_returns_toI {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader} {f : Nat} {ws : List Nat}
+    {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
+    {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs ws)
+    (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed)) (hs : S fn = some spec)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ obs.toI out)
+    {M : AllocRel}
+    (hA : AllocServes A (CallState.entry (fixed ++ ws) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ ws) V₁.heap) M)
+    (hF : obs.Follows (CallState.entry (fixed ++ ws) V₁ rd₁) M)
+    (hroom : V₁.Room A (spec.bound (fixed ++ ws) V₁.heap)) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g.app xs) r := by
+  have hp := hf.1.not_isScalar
+  obtain ⟨-, -, hdr', fn', fixed', spec', Cap, -, ho', -, hs', -, hloc, hcap, hacc, -, hc⟩ := hf
+  rw [ho] at ho'
+  simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.closure.injEq] at ho'
+  obtain ⟨rfl, rfl, -, rfl⟩ := ho'
+  rw [hs] at hs'; cases hs'
+  obtain ⟨hE₁, hΓ₁, hw, hsh, hax₁⟩ :=
+    ReleaseClosure.callEntry (H := V.heap) (xs := xs) hp ho (fun _ _ => rfl) hentry hΓ ha' ha hrel
+  obtain ⟨-, hL, hP⟩ := hacc.2.2 xs ws V₁ rd₁ F hx hax₁ hw (hloc _ _ hsh hcap) hΓ₁ hE₁
+  obtain ⟨r, V', rd', rfl, hcp⟩ := CodeSpec.returns_toI hL hP hexec hA hF hroom
+  exact ⟨r, V', rd', rfl, hcp, hc xs ws V₁ rd₁ r V' rd' hx hax₁ (hloc _ _ hsh hcap) hΓ₁ ⟨obs.toI, hexec⟩⟩
+
 /-- **An application returns** (decision 45): `lean_apply_1(f, a)` on a
 closure representing `g` (`IsFun`) from a caller's entry state, whose
 code's execution after the release (`ReleaseClosure`, at any count)
@@ -2690,6 +2724,30 @@ theorem apply1_returns {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr
       LeanRepr.boxed V'.heap (g x) r) ∨
     ∃ w prior n V' rd', io.ending = some (.markFailed w prior n V' rd') :=
   applyN_returns (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
+    (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
+    (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ ho hs hrel hexec
+    hA hF hroom
+
+/-- `apply1_returns` for an execution observed as operations alone
+(`obs.toI`, `AllocServes`): it returns. -/
+theorem apply1_returns_toI {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat} {fixed : List Nat}
+    {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs.toI out)
+    {M : AllocRel}
+    (hA : AllocServes A (CallState.entry (fixed ++ [a]) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ [a]) V₁.heap) M)
+    (hF : obs.Follows (CallState.entry (fixed ++ [a]) V₁ rd₁) M)
+    (hroom : V₁.Room A (spec.bound (fixed ++ [a]) V₁.heap)) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r :=
+  applyN_returns_toI (ts := [ReprTy.of α]) (xs := (x, ())) (ws := [a]) hf ⟨hx, trivial⟩
     (fun H hH => ⟨a, [], rfl, ha H fun d hd => hH d ⟨a, List.mem_singleton_self a, hd⟩, rfl⟩)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact ha') hentry hΓ ho hs hrel hexec
     hA hF hroom
@@ -2752,6 +2810,28 @@ theorem apply1_returns_on {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanR
   apply1_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
 
+/-- `apply1_returns_on` for an execution observed as operations alone
+(`obs.toI`, `AllocServes`): it returns. -/
+theorem apply1_returns_on_toI {E : RuntimeEnv A} {α β : Type} [LeanRepr α] [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView}
+    {rd rd₁ : ByteReader} {f a : Nat} {g : α → β} {x : α} {hdr : ObjHdr} {fn : Nat}
+    {fixed : List Nat} {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFun E S Γ V.heap f g) (hx : LeanRepr.Dom x)
+    (ha : ∀ H, (∀ d, Footprint V.heap a d → SameShape V.heap H d) → LeanRepr.boxed H x a)
+    (ha' : a < addrSpace) (hentry : EntryOK A F Γ.roots [f, a] V rd) (hΓ : Γ.inv V.heap) (hP : P V rd)
+    (ho : V.heap f = some (hdr, .closure fn (fixed.length + 1) fixed)) (hs : S fn = some spec)
+    (hroom : RoomAfter A P (ReleaseBound S f [a]))
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ [a]) V₁ rd₁ obs.toI out)
+    {M : AllocRel}
+    (hA : AllocServes A (CallState.entry (fixed ++ [a]) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ [a]) V₁.heap) M)
+    (hF : obs.Follows (CallState.entry (fixed ++ [a]) V₁ rd₁) M) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost E spec.globals spec.policy (fixed ++ [a]) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g x) r :=
+  apply1_returns_toI hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+    (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho, hs, hrel, rfl⟩)
+
 /-- **A binding's return promise, at any arity** (decision 45):
 `applyN_returns` from any caller state the binding's precondition `P`
 admits, with the room from `RoomAfter` at the release the application
@@ -2779,6 +2859,31 @@ theorem applyN_returns_on {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [Lea
   have hlen : ws.length = ts.length := (ha V.heap fun _ _ => rfl).length
   have ho' : V.heap f = some (hdr, .closure fn (fixed.length + ws.length) fixed) := by rw [hlen]; exact ho
   exact applyN_returns hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
+    (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho', hs, hrel, rfl⟩)
+
+/-- `applyN_returns_on` for an execution observed as operations alone
+(`obs.toI`, `AllocServes`): it returns. -/
+theorem applyN_returns_on_toI {E : RuntimeEnv A} {ts : List ReprTy} {β : Type} [LeanRepr β] {S : CodeSpecs}
+    {F : CallFrame} {P : AllocView → ByteReader → Prop} {V V₁ : AllocView} {rd rd₁ : ByteReader}
+    {f : Nat} {ws : List Nat} {g : ReprTy.Fun ts β} {xs : ReprTy.Args ts} {hdr : ObjHdr} {fn : Nat}
+    {fixed : List Nat} {spec : CodeSpec} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (hf : IsFunN E S Γ ts V.heap f g) (hx : ReprTy.ArgsDom ts xs)
+    (ha : ∀ H, (∀ d, (∃ c ∈ ws, Footprint V.heap c d) → SameShape V.heap H d) →
+      ReprTy.ArgsBoxed H ts xs ws)
+    (ha' : ∀ w ∈ ws, w < addrSpace) (hentry : EntryOK A F Γ.roots (f :: ws) V rd) (hΓ : Γ.inv V.heap)
+    (hP : P V rd) (ho : V.heap f = some (hdr, .closure fn (fixed.length + ts.length) fixed))
+    (hs : S fn = some spec) (hroom : RoomAfter A P (ReleaseBound S f ws))
+    (hrel : ReleaseClosure f V rd V₁ rd₁) (hexec : spec.Exec (fixed ++ ws) V₁ rd₁ obs.toI out)
+    {M : AllocRel}
+    (hA : AllocServes A (CallState.entry (fixed ++ ws) V₁ rd₁) spec.globals
+      (spec.bound (fixed ++ ws) V₁.heap) M)
+    (hF : obs.Follows (CallState.entry (fixed ++ ws) V₁ rd₁) M) :
+    ∃ r V' rd', out = .ok (r, V', rd') ∧
+      CallPost E spec.globals spec.policy (fixed ++ ws) V₁ rd₁ obs (.ok (r, V', rd')) ∧
+      LeanRepr.boxed V'.heap (g.app xs) r := by
+  have hlen : ws.length = ts.length := (ha V.heap fun _ _ => rfl).length
+  have ho' : V.heap f = some (hdr, .closure fn (fixed.length + ws.length) fixed) := by rw [hlen]; exact ho
+  exact applyN_returns_toI hf hx ha ha' hentry hΓ ho hs hrel hexec hA hF
     (hroom V rd V₁ rd₁ _ hP ⟨hdr, fn, fixed, spec, ho', hs, hrel, rfl⟩)
 
 /-- **The callability bound covers a saturated application** (decision
