@@ -123,7 +123,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
       have : ((s rd).callee other).g.V.heap 0x40 = some (RelySteps.box (-3)) :=
         show V₀.heap 0x40 = _ by decide
       rw [this] at hx; cases hx; exact absurd hpos (by decide)
-  refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (fun q _ h => absurd h (by omega))
+  refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (fun q _ _ h => absurd h (by omega))
     hrun, rfl, ?_, ?_⟩
   · show other 0x400 - single 0x400 0x400 + (other 0x400 - other 0x400) = 0; decide
   · show other 0x40 - single 0x400 0x40 + (other 0x40 - other 0x40) = 0; decide
