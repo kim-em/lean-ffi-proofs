@@ -72,22 +72,37 @@ abbrev Q : Nat → Prop := fun a => a = 0x40 ∨ a = 0x200
 /-- and lets the call update the ref in place: its own steps protect the box. -/
 abbrev Q₀ : Nat → Prop := (· = 0x40)
 
-def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 16), (0x200, 16), (0x300, 16), (0x500, 16)]⟩
+def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 32), (0x200, 16), (0x300, 16), (0x500, 32)]⟩
+
+/-- The heaps after the third thread's update and after the call's, as
+lists: their readers lay the objects out. -/
+def l₁ : List (Nat × Obj) :=
+  [(0x40, RelySteps.box (-2)), (0x100, R), (0x200, S 1), (0x300, E 9), (0x500, SA)]
+
+def l₂ : List (Nat × Obj) :=
+  [(0x40, RelySteps.box (-2)), (0x100, R), (0x200, S 3), (0x300, E 9), (0x500, SA)]
+
+/-- Each state's bytes encode its heap, every block the size of its
+object. -/
+theorem enc₀ : EncodesList A l (readerOf l) := by decide
+theorem enc₁ : EncodesList A l₁ (readerOf l₁) := by decide
+theorem enc₂ : EncodesList A l₂ (readerOf l₂) := by decide
+example : V₀.blocks = l.map fun q => (q.1, q.2.extent) := by decide
 
 /-- The increment pending for `R`'s edge, attributed to it. -/
 def L₀ : List InFlight := [.edgeInc 0x100 0x40]
 
-def g₀ : GState := ⟨V₀, fun _ => none, heldOf hl, L₀, [], [], [], [], []⟩
+def g₀ : GState := ⟨V₀, readerOf l, heldOf hl, L₀, [], [], [], [], []⟩
 
 def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
 
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x300 (E 9) }
 
-def s₁ : RunState := ⟨{ g₀ with V := V₁ }, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, fun _ => 0, fun _ => False, fun _ => False⟩
 
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (S 3) }
 
-def s₂ : RunState := ⟨{ g₀ with V := V₂ }, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂ }, fun _ => 0, fun _ => False, fun _ => False⟩
 
 /-! ## The shape of the run's heaps -/
 
@@ -324,6 +339,26 @@ theorem edgeInc_src {s : RunState} (hs : St s) {r a : Nat} (h : 0 < s.g.L.count 
   have h' := List.count_pos_iff.mp h
   simpa only [L₀, List.mem_singleton, InFlight.edgeInc.injEq] using h'
 
+/-- The third thread's update writes only its box's storage. -/
+theorem writes₁ : WritesOnly (readerOf l) (readerOf l₁) 0x300 (E 7).extent := by
+  intro x hx
+  have h7 : (E 7).encode.length = 16 := by decide
+  have h9 : (E 9).encode.length = 16 := by decide
+  have he : (E 7).extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x300 ≤ x ∧ x < 0x300 + 16) := by omega
+  simp only [readerOf, l, l₁, List.find?_cons, h7, h9, hn, decide_false]
+
+/-- The call's update writes only the ref's storage. -/
+theorem writes₂ : WritesOnly (readerOf l₁) (readerOf l₂) 0x200 (S 1).extent := by
+  intro x hx
+  have h1 : (S 1).encode.length = 16 := by decide
+  have h3 : (S 3).encode.length = 16 := by decide
+  have he : (S 1).extent = 16 := by decide
+  rw [he] at hx
+  have hn : ¬ (0x200 ≤ x ∧ x < 0x200 + 16) := by omega
+  simp only [readerOf, l₁, l₂, List.find?_cons, h1, h3, hn, decide_false]
+
 /-- The third thread's in-place update of its box: its scalars rewritten
 (`lean_ctor_set_uint64` on an exclusive cell). -/
 theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E 7) (E 9) where
@@ -343,9 +378,14 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   raw := rfl
   resv := rfl
   marks := rfl
-  writes _ _ := rfl
-  objAt h := nomatch h.2.2.1 0 (by simp [hdrBytes_length])
-  stutter := .inl rfl
+  writes := writes₁
+  objAt _ := enc₁.1 (0x300, E 9) (by simp [l₁])
+  padded _ objs sc h x h1 h2 := by
+    simp only [E, ObjBody.ctor.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    have he : (E 9).extent = 16 := by decide
+    have hl : (leBytes 8 9).length = 8 := by decide
+    simp only [he, hl, List.length_nil, Layout.ctorObjsOff] at h1 h2; omega
+  stutter := .inr (by simp [E, leBytes])
 
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
@@ -399,8 +439,9 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   raw := rfl
   resv := rfl
   marks := rfl
-  writes _ _ := rfl
-  objAt h := nomatch h.2.2.1 0 (by simp [hdrBytes_length])
+  writes := writes₂
+  objAt _ := enc₂.1 (0x200, S 3) (by simp [l₂])
+  padded _ _ _ h := nomatch h
   stutter := .inr (by simp [S])
 
 /-- **The call's in-place update as its own step**, on a borrowed

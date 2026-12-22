@@ -1282,8 +1282,10 @@ and its exit are on main.
     the run; the contract's segment uninterrupted, other threads' steps
     inside it not covered). The holders are carried through the
     contract's segment (`TempRun.ofGRun`: the contract's run consumes
-    nothing, so each of its steps leaves every object it produces no
-    reference to as it is, `OwnStep.heap_keep`; the result is no holder),
+    nothing, and its own steps protect the holders, so none updates one
+    in place, `OwnStep.update` being outside its `Q`; so each of its
+    steps leaves every holder it produces no reference to as it is,
+    `OwnStep.heap_keep`; the result is no holder),
     so a temporary stored before the contract stays stored through it
     (`lean_nat_big_div`'s and `lean_nat_big_mod`'s private pair can hold
     the dividend, as its remainder below the divisor, while the result
@@ -1865,15 +1867,23 @@ and its exit are on main.
       needs a different theorem), an update taking out the one owning
       path to a multi-threaded protected object while another path or a
       caller reference still retains it (`UpdateStep.keepQ` asks that
-      the taken-out reference reach none; the exact retention condition
+      a taken-out reference the object keeps no edge to reach none; the
+      exact retention condition
       is not frame-independent, and `OwnStep.resume` needs the rule to
-      hold of every enclosing frame), and the caller-side composition
+      hold of every enclosing frame), `lean_array_push`'s in-place
+      path (an object array's size is not changed by an update), a
+      string update's length in characters tied to its bytes (only its
+      storage is bounded, as in the encoding), and the caller-side
+      composition
       (`InPlaceRun` is the lent object's frame; no caller theorem
       consumes it yet); for an increment pending on an edge (`edgeInc`):
       its writer's steps within the run (`OtherStep.pendingSrc` keeps the
-      edge's object, so the writer is paused while the call runs, and
-      `DelStep.otherStep` and `AllocStep.otherStep` take it as a
-      premise), and the attribution as another thread's step (the swap,
+      edge's object and its entries, and `DelStep.otherStep` and
+      `AllocStep.otherStep` take it as a premise; it does not freeze the
+      writer's other references, so another step may spend the copy's
+      source, which the runtime drops only after the increment loop: the
+      writer's pause is not modelled, an over-approximation of the
+      interference), and the attribution as another thread's step (the swap,
       `GlobalCount.attributeEdge`, is a ledger fact, not an `EnvStep`);
       that compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; and the primitives'
