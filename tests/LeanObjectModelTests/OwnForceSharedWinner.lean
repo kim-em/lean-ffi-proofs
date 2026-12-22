@@ -61,7 +61,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (ha : s.mine a + hf a + s.g.parkedHeld a + s.g.L.count (.incPending a) < s.g.held a) (hres : ¬ s.g.Reserved a)
     (ho : s.g.V.heap a = some o) (hr : RcRange o.1.rc) (hsh : isUnshared o.1.rc = false)
     (hvis : 0 < s.mine a + hf a) (hinc : IncRefN a 1 s.g.V s.g.rd (.ok (V', rd'))) :
-    OtherStep A Q hf (fun _ => 0) (fun q => if q = a then 1 else 0) s
+    OtherStep A [] Q hf (fun _ => 0) (fun q => if q = a then 1 else 0) s
       ⟨⟨V', rd', fun q => s.g.held q + (if q = a then 1 else 0) - 0,
         s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc a),
         s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok⟩ := by
@@ -252,7 +252,7 @@ def rcA : Int := incRefN tHdr.rc 1
 theorem rcA_eq : rcA = -3 := by decide
 
 theorem OtherStep.target {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' s'' : RunState}
-    (h : OtherStep A Q hf c p s s') (e : s' = s'') : OtherStep A Q hf c p s s'' := e ▸ h
+    (h : OtherStep A [] Q hf c p s s') (e : s' = s'') : OtherStep A [] Q hf c p s s'' := e ▸ h
 
 /-- **Another thread's `lean_inc_ref` and then `lean_dec_ref` of `T`**
 (`-2` to `-3` and back), from any laid-out state of the discipline with
@@ -268,8 +268,8 @@ theorem incDecLoop {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Di
     (ha : s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 + s.g.pendHeld 0x40 +
       s.g.L.count (.incPending 0x40) < s.g.held 0x40) (hres : ¬ s.g.Reserved 0x40)
     (hvis : 0 < s.mine 0x40 + hf 0x40) (hb : BytesAt s.g.rd 0x40 (rcBytes (-2))) :
-    ∃ (c₁ p₁ c₂ p₂ : Nat → Nat) (s' : RunState), OtherStep A Q hf c₁ p₁ s s' ∧
-      s'.g.V.heap 0x40 = some ({ tHdr with rc := -3 }, b) ∧ OtherStep A Q hf c₂ p₂ s' s := by
+    ∃ (c₁ p₁ c₂ p₂ : Nat → Nat) (s' : RunState), OtherStep A [] Q hf c₁ p₁ s s' ∧
+      s'.g.V.heap 0x40 = some ({ tHdr with rc := -3 }, b) ∧ OtherStep A [] Q hf c₂ p₂ s' s := by
   have hinc : IncRefN 0x40 1 s.g.V s.g.rd
       (.ok ({ s.g.V with heap := s.g.V.heap.setRc 0x40 rcA }, writeBytes s.g.rd 0x40 (rcBytes rcA))) :=
     ⟨_, ho, rfl, fun x hx => writeBytes_writesOnly _ 0x40 _ x (by simpa [rcBytes] using hx),
@@ -292,7 +292,7 @@ theorem incDecLoop {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Di
       fun x hx => writeBytes_writesOnly _ 0x40 (rcBytes (-2)) x (by simpa [rcBytes] using hx),
       writeBytes_bytesAt _ _ _⟩
   have e0 : incSkipped tHdr.rc 1 = 0 := by decide
-  have h2 := OtherStep.releaseLive (o := ({ tHdr with rc := rcA }, b)) hdA hlA htA
+  have h2 := OtherStep.releaseLive (Ψ := []) (o := ({ tHdr with rc := rcA }, b)) hdA hlA htA
     (by
       show s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 + s.g.pendHeld 0x40 +
           (s.g.L ++ List.replicate (incSkipped tHdr.rc 1) (InFlight.skippedInc 0x40)).count
@@ -345,7 +345,7 @@ theorem hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq
   have : a = 0x40 := Classical.byContradiction fun e => hn ⟨hq, e⟩
   subst this; decide
 
-theorem claim : OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
+theorem claim : OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaimShared (A := A) σ disc laid (by decide) rfl (by decide) (by decide) hw₁ hz₁
     (GState.callIdle_nil rfl)
 
@@ -523,7 +523,7 @@ count `-2`, `F` live at `-1` (another thread's), `K` at `-2` (`F`'s
 edge, `T`'s value), the call holding what it held, in a laid-out state
 of the discipline. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.V.heap 0x80 = some F₁ ∧ u.g.V.heap 0x100 = some K₂ ∧
       Discipline Q caller u ∧ u.Laid A caller := by
@@ -536,7 +536,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         rw [argRefs_F]
         show argRefs [0x80] q ≤ 0 + argRefs [0x80] q
         omega)
-  have hmid : GRun (OwnStep A Q caller) (OtherStep A Q caller) _ _ σ₁ u :=
+  have hmid : GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) _ _ σ₁ u :=
     .env hinc (.env hdec hrun.of_above)
   have hmu : ∀ q, u.mine q = σ.mine q + resultRefs 0x100 q := fun q => by
     have := hum q
@@ -577,10 +577,10 @@ ledger and holdings it does not fix; one with a `decPending` of `T`, a
 release of the other thread's reference not yet committed, has no
 other thread holding `T`.) -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧
-      ThunkForceShared.Outcome A Q caller kSpecs E 0x40 0x100 σ u := by
+      ThunkForceShared.Outcome A [] Q caller kSpecs E 0x40 0x100 σ u := by
   obtain ⟨c, p, u, hR, hm, hT, hd, hl, -, -, hr0, hm', hT', hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
       (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun h => absurd h (by decide))
@@ -591,7 +591,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
           exact ⟨K₂, huK, by decide⟩⟩)
   obtain ⟨_, _, _, _, σa, hinc, hTa, hdec⟩ := incDecLoop disc laid toks rfl (by decide)
     (GState.not_reserved_nil rfl _) (by decide) (by decide)
-  have hR' : GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) _ _ σ u :=
+  have hR' : GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) _ _ σ u :=
     .env hinc (.env hdec hR)
   exact ⟨_, _, u, hR', hm, hT, hd, hl, hr0, hm', hT', hO⟩
 

@@ -87,7 +87,7 @@ theorem notQ : ¬ Q 0x400 := fun h => absurd (footprint h) (by decide)
 /-- **`P` retired** by the call, one own step: its block a pending raw
 token of the call's, the call holding the box's reference `P` held. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ s', GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400)
+    ∃ s', GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) (single 0x400)
       (fun q => P.2.refs.count q) (s rd) s' ∧ s'.g.V.heap 0x400 = none ∧
       (0x400, 16) ∈ s'.g.V.pending ∧ (0x400, 16) ∈ s'.g.raw ∧ s'.mineTok (0x400, 16) ∧
       s'.mine 0x40 = 1 ∧ s'.mine 0x400 = 0 :=
@@ -104,10 +104,10 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
 /-- **`P` dropped** by the call, one own step: the drop frees it
 (`Prim.decRef`, its deletion included) and decrements the box. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ L', GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400) (fun _ => 0) (s rd)
+    ∃ L', GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) (single 0x400) (fun _ => 0) (s rd)
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], [], []⟩,
         fun q => other q - single 0x400 q, fun _ => False, fun _ => False⟩ :=
-  let ⟨L', h⟩ := OwnStep.decRefRun (Q := Q) (hf := caller) (env := OtherStep A Q caller) (s rd)
+  let ⟨L', h⟩ := OwnStep.decRefRun (Q := Q) (hf := caller) (env := OtherStep A [] Q caller) (s rd)
     (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
     (fun x _ hq hx hpos => by
       obtain rfl := footprint hq
@@ -135,11 +135,11 @@ the callee's (`OwnStep.decRefRun`, its frame `calleeHf`); seen from the
 call (`resume`), the whole is a run of the call's own steps to the
 drop's end: `P` freed, the box decremented, the call holding nothing. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ t, GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400) (fun _ => 0) (s rd) t ∧
+    ∃ t, GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) (single 0x400) (fun _ => 0) (s rd) t ∧
       t.g.V = V₁ ∧ t.mine 0x400 = 0 ∧ t.mine 0x40 = 0 := by
   obtain ⟨L', hrun⟩ := OwnStep.decRefRun (A := A) (Q := Q)
     (hf := (s rd).calleeHf caller other)
-    (env := OtherStep A Q ((s rd).calleeHf caller other)) ((s rd).callee other) (pre hV) (drop rd)
+    (env := OtherStep A [(Q, caller)] Q ((s rd).calleeHf caller other)) ((s rd).callee other) (pre hV) (drop rd)
     (show 1 ≤ other 0x400 by decide) (fun x _ hq hx hpos => by
       obtain rfl := footprint hq
       have : ((s rd).callee other).g.V.heap 0x40 = some (RelySteps.box (-3)) :=

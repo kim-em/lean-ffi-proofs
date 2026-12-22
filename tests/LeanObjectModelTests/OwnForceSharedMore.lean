@@ -151,7 +151,7 @@ theorem hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq
   have : a = 0x40 := Classical.byContradiction fun e => hn ⟨hq, e⟩
   subst this; decide
 
-theorem claim : OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
+theorem claim : OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaimShared (A := A) σ disc laid (by decide) rfl (by decide) (by decide) hw₁ hz₁
     (GState.callIdle_nil rfl)
 
@@ -254,7 +254,7 @@ scalar, `hpub` vacuous (`¬ 0 < argRefs [box 0] (box 0)`). `T` ends
 reference), the call holding what it held, in a laid-out state of the
 discipline. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [box 0, 0]) ∧
       u.g.V.heap 0x80 = some F₁ ∧ Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui⟩ :=
@@ -292,10 +292,10 @@ store; `T` ends `[box 0, 0]`, the call holding what it held, in a
 laid-out state of the discipline, and the run is a forcing's winner
 outcome (`Outcome`, its first alternative). -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p σ u ∧
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [box 0, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧
-      ThunkForceShared.Outcome A Q caller iSpecs E 0x40 (box 0) σ u := by
+      ThunkForceShared.Outcome A [] Q caller iSpecs E 0x40 (box 0) σ u := by
   obtain ⟨c, p, u, h, hm, hT, hd, hl, -, -, hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
       (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun _ => by decide)

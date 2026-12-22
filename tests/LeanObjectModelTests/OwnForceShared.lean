@@ -159,11 +159,11 @@ atomic exchange of `m_closure` with null, an `EnvStep.write` of a shared
 thunk outside `Q` that the caller holds (`Retained`, by `EnvStep.write`'s
 thunk disjunct), the closure's reference passing to the thread, as an
 `OtherStep`. -/
-theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
+theorem step₁ : OtherStep A [] Q hf c₁ p₁ s₀ s₁ := by
   have hv : s₀.g.V.heap 0x40 = some T₀ := rfl
   refine ⟨.write (x := 0x40) (o := T₀) (b := T₁.2) hv (.thunkClaim (by decide))
-      (fun h => by cases h) (by decide) (.inr ⟨⟨24, [0, 0x80], rfl⟩, by decide,
-        fun _ _ hy _ => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)⟩) rfl
+      (fun h => by cases h) (by decide) (.inr (.inl ⟨⟨24, [0, 0x80], rfl⟩, by decide,
+        fun _ _ hy _ => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)⟩)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
@@ -234,11 +234,11 @@ theorem held₁_eq (y : Nat) : held₁ y = heldOf hl y + if y = 0x80 then 1 else
 /-- **The thread's publication of `lean_box(0)`**: the store of
 `m_value` into the claimed thunk, an `EnvStep.write` of a shared thunk
 the caller retains, as an `OtherStep`; the scalar stores no reference. -/
-theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
+theorem step₂ : OtherStep A [] Q hf c₂ p₂ s₁ s₂ := by
   have hv : s₁.g.V.heap 0x40 = some (tHdr, T₁.2) := rfl
   refine ⟨.write (x := 0x40) (o := (tHdr, T₁.2)) (b := T₂.2) hv (.thunkValue (by decide))
-      (fun h => by cases h) (by decide) (.inr ⟨⟨24, [0, 0], rfl⟩, by decide,
-        fun _ _ hy _ => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)⟩) rfl
+      (fun h => by cases h) (by decide) (.inr (.inl ⟨⟨24, [0, 0], rfl⟩, by decide,
+        fun _ _ hy _ => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)⟩)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
@@ -273,7 +273,7 @@ theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
 
 /-- The waiter's run: the other threads' steps alone, the claim then the
 publication. -/
-theorem waitRun : ∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c p s₀ s₂ :=
+theorem waitRun : ∃ c p, GRun (fun _ _ _ _ => False) (OtherStep A [] Q hf) c p s₀ s₂ :=
   ⟨_, _, .env step₁ (.env step₂ (.done _))⟩
 
 theorem s₂_T : s₂.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [box 0, 0]) := rfl
@@ -287,8 +287,8 @@ held, the discipline kept, and the run is a forcing's outcome
 the caller's frame keeps alive). -/
 example (S : CodeSpecs) (E : RuntimeEnv A) : s₂.mine = s₁.mine ∧ Discipline Q hf s₂ ∧
     ThunkGet 0x40 s₂.g.V s₂.g.rd (.ok (box 0, s₂.g.V, s₂.g.rd)) ∧
-    ThunkForceShared.Outcome A Q hf S E 0x40 (box 0) s₁ s₂ := by
-  have h : GRun (fun _ _ _ _ => False) (OtherStep A Q hf) c₂ p₂ s₁ s₂ := .env step₂ (.done _)
+    ThunkForceShared.Outcome A [] Q hf S E 0x40 (box 0) s₁ s₂ := by
+  have h : GRun (fun _ _ _ _ => False) (OtherStep A [] Q hf) c₂ p₂ s₁ s₂ := .env step₂ (.done _)
   obtain ⟨hm, hd, hg⟩ := ThunkForceShared.waiterRun disc₁ h s₂_T (by decide)
   exact ⟨hm, hd, hg, ThunkForceShared.Outcome.waiter (w := 0) rfl (by decide) h s₂_T (by decide)
     (.inl (by decide))⟩
@@ -337,13 +337,13 @@ theorem discP₀ : Discipline (fun a => Q a ∨ a = 0x40) hf s₀ :=
 /-- **No other thread claims a protected thunk** (`EnvStep.write`'s
 `¬ Q`, through `Rely`): with `T` protected, no `OtherStep` leaves it
 claimed; in particular `step₁` is no `OtherStep` of that `Q`. -/
-theorem not_claim {c p : Nat → Nat} {s' : RunState} (h : OtherStep A (fun a => Q a ∨ a = 0x40) hf c p s₀ s')
+theorem not_claim {c p : Nat → Nat} {s' : RunState} (h : OtherStep A [] (fun a => Q a ∨ a = 0x40) hf c p s₀ s')
     (h' : s'.g.V.heap 0x40 = some T₁) : False := by
   obtain ⟨hR, -, -⟩ := h.discipline discP₀
   obtain ⟨hdr', h'', -, -⟩ := (hR 0x40 (.inr rfl)).1.some (rfl : s₀.g.V.heap 0x40 = some T₀)
   rw [h'] at h''; cases h''
 
-example : ¬ OtherStep A (fun a => Q a ∨ a = 0x40) hf c₁ p₁ s₀ s₁ := fun h => not_claim h rfl
+example : ¬ OtherStep A [] (fun a => Q a ∨ a = 0x40) hf c₁ p₁ s₀ s₁ := fun h => not_claim h rfl
 
 /-- `T` protected at the claimed state. -/
 theorem discP₁ : Discipline (fun a => Q a ∨ a = 0x40) hf s₁ :=
@@ -352,7 +352,7 @@ theorem discP₁ : Discipline (fun a => Q a ∨ a = 0x40) hf s₁ :=
 
 /-- **No other thread publishes a protected claimed thunk**: with `T`
 protected at the claimed state, `step₂` is no `OtherStep`. -/
-example : ¬ OtherStep A (fun a => Q a ∨ a = 0x40) hf c₂ p₂ s₁ s₂ := fun h => by
+example : ¬ OtherStep A [] (fun a => Q a ∨ a = 0x40) hf c₂ p₂ s₁ s₂ := fun h => by
   obtain ⟨hR, -, -⟩ := h.discipline discP₁
   obtain ⟨hdr', h'', -, -⟩ := (hR 0x40 (.inr rfl)).1.some (rfl : s₁.g.V.heap 0x40 = some (tHdr, T₁.2))
   cases h''
@@ -362,7 +362,7 @@ example : ¬ OtherStep A (fun a => Q a ∨ a = 0x40) hf c₂ p₂ s₁ s₂ := f
 steps alone from the claimed state leaves `T` unforced, so none ends at
 a published value. -/
 example {c p : Nat → Nat} {σ' : RunState}
-    (h : GRun (fun _ _ _ _ => False) (OtherStep A (fun a => Q a ∨ a = 0x40) hf) c p s₁ σ') {r : Nat}
+    (h : GRun (fun _ _ _ _ => False) (OtherStep A [] (fun a => Q a ∨ a = 0x40) hf) c p s₁ σ') {r : Nat}
     {hdr : ObjHdr} (hr : r ≠ 0) : σ'.g.V.heap 0x40 ≠ some (hdr, .sealed .thunk 24 [r, 0]) := by
   obtain ⟨hdr', h'⟩ := ThunkForceShared.protected_unforced h discP₁ (.inr rfl)
     (rfl : s₁.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0, 0]))

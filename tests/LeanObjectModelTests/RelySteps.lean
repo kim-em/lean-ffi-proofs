@@ -304,7 +304,7 @@ theorem skips : DropSkips V₀.heap V₁.heap 0x400 [] := by
 changes only what that thread reaches (`P`, and the box through `P`'s
 owning edge) and stores nothing. -/
 theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OtherStep A Q caller (single 0x400) (fun _ => 0) (s₀ rd) (s₁ rd) := by
+    OtherStep A [] Q caller (single 0x400) (fun _ => 0) (s₀ rd) (s₁ rd) := by
   have hP : V₀.heap 0x400 = some P := rfl
   have hroot : (s₀ rd).mine 0x400 + caller 0x400 < (s₀ rd).g.held 0x400 := by
     show mine 0x400 + caller 0x400 < held₀ 0x400; decide
@@ -390,7 +390,7 @@ theorem envPrim₂ (rd : ByteReader) :
     exact ⟨globalCount_of_check (l := [(0x40, box (-3))]) (by decide), fun _ h => by cases h⟩
 
 theorem ownStep (rd : ByteReader) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd) (s₂ rd) := by
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (s₁ rd) (s₂ rd) := by
   refine .prim (envPrim₂ rd) (fun c o hc ho h => ?_) (fun q => Nat.zero_le _) rfl (fun x hx => ?_)
     rfl rfl (GState.callIdle_nil rfl)
   · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
@@ -415,7 +415,7 @@ theorem ownStep (rd : ByteReader) :
 operand the box, which the call holds), and the run of it alone
 accounted with no invariant asked (`TRun.accounting_prim`). -/
 example (rd : ByteReader) : ∃ tr c p d,
-    ARun (OwnStep A Q caller) (fun _ _ _ _ => False) tr c p d (s₁ rd) (s₂ rd) := by
+    ARun (OwnStep A [] Q caller) (fun _ _ _ _ => False) tr c p d (s₁ rd) (s₂ rd) := by
   have h : OwnPrimStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0)
       (s₁ rd) (s₂ rd) := by
     refine ⟨envPrim₂ rd, fun c o hc ho h => ?_, fun q => Nat.zero_le _, rfl, fun _ x hx => ?_,
@@ -428,7 +428,7 @@ example (rd : ByteReader) : ∃ tr c p d,
 
 /-- The run: the other thread's drop, the call's increment, the return. -/
 theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
       (fun q => (fun q => if q = 0x40 then 1 else 0) q + (fun _ => 0) q) (s₀ rd) (s₂ rd) :=
   .env (envStep hV) (.own (ownStep rd) (.done _))
 
@@ -597,7 +597,7 @@ theorem freeing_not_rely (rd : ByteReader) {H' : LeanHeap} (h : H' 0x40 = none) 
 /-- No step of another thread consumes the caller's reference: the
 drop that would free the box is not an `OtherStep`. -/
 theorem drop_caller_rejected (rd : ByteReader) {p : Nat → Nat} {s' : RunState} :
-    ¬ OtherStep A Q caller (single 0x40) p (sNeg rd) s' := by
+    ¬ OtherStep A [] Q caller (single 0x40) p (sNeg rd) s' := by
   intro h
   have := h.notCall 0x40
   simp [sNeg, caller, heldOf, List.lookup, GState.markHeld] at this
@@ -1203,7 +1203,7 @@ theorem discipline : Discipline Q hf s where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem step : OtherStep A Q hf c p s s' := by
+theorem step : OtherStep A [] Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
   refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
       (fun h => by cases h) (by decide) (.inl fun h => absurd (retained_only h) (by decide)) rfl
@@ -1309,7 +1309,7 @@ theorem retained_only_w {x : Nat} (h : Retained hf sw x) : x = 0x40 := by
     subst ih; cases ho
     simp [box, ObjBody.refs, ObjBody.fields] at hlt
 
-theorem swap : EnvStep A Q hf cw cw sw sw' :=
+theorem swap : EnvStep A [] Q hf cw cw sw sw' :=
   .write (x := 0x100) (o := gv) (b := gv.2) rfl .ref (fun h => by cases h) (by decide)
     (.inl fun h => absurd (retained_only_w h) (by decide)) rfl (fun _ => rfl) (fun _ => rfl)
     (fun y => by
@@ -1350,6 +1350,338 @@ example : WritesOnly (fun _ => none) rdX 0x100 gv.extent ∧
     · exact h rfl
 
 end RefSet
+
+/-! ## Another thread's `Ref.set` on a ref the caller retains (`RefSwapOK`)
+
+As `RefSet`, but `g` (`0x100`) is a multi-threaded ref the caller holds
+through its frame (`hf`), and another thread holds a second reference
+to it: the caller retains `g`, so the step is not `EnvStep.write`'s
+first case (`¬ Retained`). The frame retains the protected box directly,
+so the exchange keeps what it retains and is `RefSwapOK`, and the step
+keeps the discipline (`OtherStep.discipline`). Whether a swap that takes
+out a path to the box is `RefSwapOK` depends on whether another path
+retains it (`OnlyPath`, `TwoPaths` below). -/
+
+namespace RefSwapRetained
+
+open RefSet (g₁ c c_eq p p_eq)
+
+def g₀ : Obj := (⟨-2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [1])
+
+def l : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, g₀)]
+
+def hl : List (Nat × Nat) := [(0x40, 1), (0x80, 1), (0x100, 2)]
+
+def hf : Nat → Nat := heldOf [(0x40, 1), (0x100, 1)]
+
+abbrev Q : Nat → Prop := (· = 0x40)
+
+def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
+
+def s : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+
+def s' : RunState :=
+  ⟨⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, fun _ => none,
+    fun y => heldOf hl y + p y - c y, [], [], [], [], [], [], []⟩, fun _ => 0,
+        fun _ => False, fun _ => False⟩
+
+theorem hf_eq (y : Nat) : hf y = (if y = 0x40 then 1 else 0) + if y = 0x100 then 1 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x100
+    · subst h2; decide
+    · simp [hf, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
+
+theorem held_eq (y : Nat) : heldOf hl y =
+    (if y = 0x40 then 1 else 0) + (if y = 0x80 then 1 else 0) + if y = 0x100 then 2 else 0 := by
+  by_cases h1 : y = 0x40
+  · subst h1; decide
+  · by_cases h2 : y = 0x80
+    · subst h2; decide
+    · by_cases h3 : y = 0x100
+      · subst h3; decide
+      · simp [heldOf, hl, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
+          h1, h2, h3]
+
+/-- The caller retains `g`: the first case of `EnvStep.write` is closed. -/
+theorem retained : Retained hf s.g 0x100 := .root (by decide)
+
+theorem heap_ne {x : Nat} (h : s'.g.V.heap x ≠ s.g.V.heap x) : x = 0x100 :=
+  Classical.byContradiction fun hx => h (by
+    show (if x = 0x100 then _ else _) = _
+    exact ite_eq_right_iff.mpr fun h => absurd h hx)
+
+theorem discipline : Discipline Q hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact .root (by decide)
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- What `v` reaches is itself: a box has no fields. -/
+theorem reach_v {z : Nat} (h : OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = 0x80) z) :
+    z = 0x80 := by
+  induction h with
+  | root h => exact h
+  | edge _ ho hlt _ ih => subst ih; cases ho; simp [box, ObjBody.refs, ObjBody.fields] at hlt
+
+/-- The exchange is one the caller can live with: the old word is a scalar. -/
+theorem swapOK : RefSwapOK [] Q hf c s.g 0x100 g₀ g₁.2 :=
+  ⟨⟨16, [1], rfl⟩, by decide,
+    fun y z hy hz => by
+      rw [c_eq] at hy
+      by_cases e : y = 0x80
+      · subst e; obtain rfl := reach_v hz
+        exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+      · simp [e] at hy,
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      subst hP; exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+theorem step : OtherStep A [] Q hf c p s s' := by
+  have hv : s.g.V.heap 0x100 = some g₀ := rfl
+  refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
+      (fun h => by cases h) (by decide) (.inr (.inr swapOK)) rfl
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
+      (fun _ y hy => ?_) (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [s]), rfl, rfl, GState.PendKept.of_nil rfl⟩
+  · show c y ≤ heldOf hl y
+    rw [c_eq, held_eq]; (repeat' split) <;> omega
+  · -- the stored `v` is multi-threaded already
+    rw [c_eq] at hy
+    by_cases e : y = 0x80
+    · subst e; exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+    · simp [e] at hy
+  · show c q + 0 + hf q ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; (repeat' split) <;> omega
+  · show c q + 0 + hf q + 0 + 0 + 0 ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; (repeat' split) <;> omega
+  · -- only `g` changes, which the writer holds a reference to
+    rcases hx with hx | hx
+    · obtain rfl := heap_ne (hx.heap_of_rd rfl)
+      exact .inr (.inl (.root (.inl (by decide))))
+    · rw [p_eq] at hx; exact absurd hx (Nat.lt_irrefl 0)
+  · -- the one reference gained is `g`'s to `v`, which the thread holds
+    by_cases e : x = 0x100
+    · subst e
+      cases hx
+      by_cases ey : y = 0x80
+      · subst ey; exact .inr (.root (.inl (by decide)))
+      · simp [s, V₀, l, g₀, g₁, LeanHeap.ofList, List.lookup, ObjBody.refs, ObjBody.fields,
+          IsScalar, Ne.symm ey] at hy
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this] at hx; rw [hx] at hy
+      simp at hy
+  · obtain rfl := heap_ne (hx.heap_of_rd rfl)
+    cases ho; exact absurd hrc (by decide)
+  · -- the one object written, `g`, is multi-threaded: shared
+    by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **The swap keeps the discipline**, though the caller retains `g`. -/
+example : Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' :=
+  ⟨(step.discipline discipline).1, (step.discipline discipline).2.1⟩
+
+/-! ### What the rule tells apart, from states of the discipline
+
+`g` holds the protected box (`0x40`, multi-threaded) and the caller's
+frame holds `g`. In `OnlyPath` the slot is the caller's only path to the
+box: swapping it out would leave the box unretained, and it is not
+`RefSwapOK`. In `TwoPaths` the frame holds the box directly too: the
+swap takes the slot's path out, but the box stays retained, and it is
+`RefSwapOK` (each level's retention kept, `RetPolicy.Keeps`). -/
+namespace OnlyPath
+
+def gb : Obj := (⟨-2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x40])
+
+def l : List (Nat × Obj) := [(0x40, box (-1)), (0x80, box (-1)), (0x100, gb)]
+
+def hl : List (Nat × Nat) := [(0x80, 1), (0x100, 2)]
+
+def hf : Nat → Nat := heldOf [(0x100, 1)]
+
+def s : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩, fun _ => none, heldOf hl, [], [], [], [], [],
+    [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem hf_le (q : Nat) : 0 + hf q ≤ heldOf hl q := by
+  by_cases h1 : q = 0x40
+  · subst h1; decide
+  · by_cases h2 : q = 0x100
+    · subst h2; decide
+    · have : hf q = 0 := by simp [hf, heldOf, List.lookup, beq_false_of_ne h2]
+      omega
+
+/-- The box is retained through `g`'s slot. -/
+theorem through_g : StableReach hf s.g 0x40 :=
+  .edge (y := 0x100) (.root (by decide)) (LeanHeap.stable_eq_some rfl) (by decide) trivial
+
+theorem discipline : Discipline Q hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl hf_le
+  committed := RunState.committed_of_nil rfl hf_le
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact through_g
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- What the frame reaches after the swap: `g`, and `v` through its slot. -/
+theorem post_reach {z : Nat}
+    (h : StableReach hf { s.g with V := { s.g.V with heap := s.g.V.heap.set 0x100 (gb.1, g₁.2) } } z) :
+    z = 0x100 ∨ z = 0x80 := by
+  induction h with
+  | @root r hr =>
+    left; by_cases e : r = 0x100
+    · exact e
+    · simp [hf, heldOf, List.lookup, beq_false_of_ne e] at hr
+  | @edge y z o hy ho hlt _ ih =>
+    rcases ih with rfl | rfl
+    · simp [LeanHeap.stable, LeanHeap.set] at ho; subst ho
+      right
+      by_cases e : z = 0x80
+      · exact e
+      · simp [ObjBody.stable, g₁, ObjBody.refs, IsScalar, Ne.symm e] at hlt
+    · simp [LeanHeap.stable, LeanHeap.set, s, l, LeanHeap.ofList, List.lookup] at ho; subst ho
+      simp [ObjBody.stable, box, ObjBody.refs, ObjBody.fields] at hlt
+
+/-- Swapping `v` in for the box is not `RefSwapOK`: the box would be unretained. -/
+theorem not_ok : ¬ RefSwapOK [] Q hf c s.g 0x100 gb g₁.2 := fun h => by
+  rcases post_reach (h.2.2.2.1 Q hf (List.mem_cons_self ..) 0x40 _ rfl rfl (by decide) through_g) with
+    e | e <;> cases e
+
+end OnlyPath
+
+
+namespace TwoPaths
+
+def gb : Obj := (⟨-2, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0x40])
+
+def l : List (Nat × Obj) := [(0x40, box (-2)), (0x80, box (-1)), (0x100, gb)]
+
+def hl : List (Nat × Nat) := [(0x40, 1), (0x80, 1), (0x100, 2)]
+
+def hf : Nat → Nat := heldOf [(0x40, 1), (0x100, 1)]
+
+def s : RunState :=
+  ⟨⟨⟨.ofList l, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩, fun _ => none, heldOf hl, [], [], [], [], [],
+    [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem hf_le (q : Nat) : 0 + hf q ≤ heldOf hl q := by
+  by_cases h1 : q = 0x40
+  · subst h1; decide
+  · by_cases h2 : q = 0x100
+    · subst h2; decide
+    · have : hf q = 0 := by simp [hf, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2]
+      omega
+
+/-- The box is retained through `g`'s slot. -/
+theorem through_g : StableReach hf s.g 0x40 :=
+  .edge (y := 0x100) (.root (by decide)) (LeanHeap.stable_eq_some rfl) (by decide) trivial
+
+theorem discipline : Discipline Q hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl hf_le
+  committed := RunState.committed_of_nil rfl hf_le
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  present a ha := by subst ha; rfl
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a o ha _ _ := by subst ha; exact through_g
+  owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **Swapping `v` in for the box is `RefSwapOK`**: the frame retains the
+box directly, so the slot's path is not needed. -/
+theorem ok : RefSwapOK [] Q hf c s.g 0x100 gb g₁.2 :=
+  ⟨⟨16, [0x40], rfl⟩, by decide,
+    fun y z hy hz => by
+      rw [c_eq] at hy
+      by_cases e : y = 0x80
+      · subst e
+        have : z = 0x80 := by
+          induction hz with
+          | root h => exact h
+          | edge _ ho hlt _ ih => subst ih; cases ho; simp [box, ObjBody.refs, ObjBody.fields] at hlt
+        subst this; exact ⟨box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+      · simp [e] at hy,
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      subst hP; exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+end TwoPaths
+
+end RefSwapRetained
 
 /-! ## Slot lifecycles and pending tasks
 
@@ -1409,7 +1741,7 @@ theorem reach_only {x : Nat} (h : CallAccessible (heldOf [(0x40, 1)]) s x) : x =
     simp [box, ObjBody.refs, ObjBody.fields] at hlt
 
 example {c : Nat → Nat} {s' : RunState} :
-    ¬ OwnStep A (· = 0x40) (heldOf [(0x40, 1)]) c (single 0x80) s s' := fun h => by
+    ¬ OwnStep A [] (· = 0x40) (heldOf [(0x40, 1)]) c (single 0x80) s s' := fun h => by
   cases h with
   | walk _ _ _ _ _ _ _ _ p0 =>
     have := congrFun p0 0x80; rw [single_self] at this; cases this
@@ -1624,7 +1956,7 @@ theorem envPrim₃ {rd : ByteReader} (hV : V₀.WF A rd) :
   ⟨prim₃ hV, rfl, rfl, inv₃ hV, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ownStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (t₂ rd) (t₃ rd) := by
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (t₂ rd) (t₃ rd) := by
   refine .prim (envPrim₃ hV) (fun c o hc ho h => ?_) (fun q => Nat.zero_le _) rfl
     (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
   · obtain rfl := footprint hc; cases ho; exact absurd h (by decide)
@@ -1640,14 +1972,14 @@ theorem ownStep {rd : ByteReader} (hV : V₀.WF A rd) :
     exact .inr (.root (.inl (show 0 < mine 0x40 + caller 0x40 by decide)))
 
 theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
-    GRun (OwnStep A Q caller) (OtherStep A Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
+    GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) (fun q => (fun _ => 0) q + (fun _ => 0) q)
       (fun q => (fun q => if q = 0x40 then 1 else 0) q + (fun _ => 0) q) (s₀ rd) (t₅ rd) := by
   have hinv₀ := (discipline₀ rd).inv
   have hsh₀ : (s₀ rd).g.DelShape := .empty rfl rfl
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
   have hsh₂ := (scan rd hV).shape hinv₁ hsh₁
-  have hsh₃ := (EnvStep.prim (Q := Q) (hf := caller) (envPrim₃ hV)).shape (inv₂ hV) hsh₂
+  have hsh₃ := (EnvStep.prim (Ψ := []) (Q := Q) (hf := caller) (envPrim₃ hV)).shape (Ψ := []) (inv₂ hV) hsh₂
   have hinv₄ := (free rd hV).inv (inv₃ hV) hsh₃
   have hsh₄ := (free rd hV).shape (inv₃ hV) hsh₃
   have hl₀ : (s₀ rd).g.V.LaidOff A (fun _ => True) (s₀ rd).g.rd := hV.laid.laidOff
@@ -1869,7 +2201,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   callOne := (GState.callIdle_nil rfl).callOne
 
 theorem run {rd : ByteReader} (hV : V.WF A rd) :
-    GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+    GRun (OwnStep A [] (fun _ => False) (fun _ => 0)) (OtherStep A [] (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (u₀ rd) (u₆ rd) := by
   have hinv₀ := (discipline rd).inv
   have hsh₀ : (u₀ rd).g.DelShape := .empty rfl rfl
@@ -1895,7 +2227,7 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
       (∀ b, ¬ (s.mineTok b ∨ s.hfTok b)) → s'.g.marks = s.g.marks → s.g.marks = [] →
       (∀ r a, s.g.L.count (.edgeInc r a) = 0) → s.g.pend = [] →
       (∀ q, s.g.L.count (.incPending q) = 0) → s'.g.pend = s.g.pend →
-      OtherStep A (fun _ => False) (fun _ => 0) c (fun _ => 0) s s' :=
+      OtherStep A [] (fun _ => False) (fun _ => 0) c (fun _ => 0) s s' :=
     fun h hinv hsh hl hc hm hm' hraw hresv hmt hht h0 hmk hnil hL hp0 hi0 hpd => h.otherStep hinv hsh hl
       (RunState.consumed_of_nil hnil fun q => by rw [hm]; exact hc q)
       (RunState.pending_of_nil hnil (fun q => by rw [hm]; exact hc q) hp0 hi0) hm' (fun x _ _ _ _ => by rw [hm]) hraw hresv hmt hht
@@ -2036,14 +2368,14 @@ theorem free (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₄ rd)
 
 /-- The lifecycle, every step another thread's. -/
 theorem run (rd : ByteReader) :
-    GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+    GRun (OwnStep A [] (fun _ => False) (fun _ => 0)) (OtherStep A [] (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (a₀ rd) (a₅ rd) := by
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g → s.g.Inv →
       s'.g.rd = s.g.rd → s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
       s.hfTok = (fun _ => False) → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
       s'.g.marks = s.g.marks → s.g.marks = [] → (∀ r a, s.g.L.count (.edgeInc r a) = 0) →
       s.g.pend = [] → (∀ q, s.g.L.count (.incPending q) = 0) → s'.g.pend = s.g.pend →
-      OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
+      OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
     fun h hinv hrd h0 hm hmt hht hmt' hht' hmk hnil hL hp0 hi0 hpd => h.otherStep hinv
       (GState.not_byteChanged hrd) (RunState.consumed_of_nil hnil fun _ => by rw [h0]; exact Nat.zero_le _)
       (RunState.pending_of_nil hnil (fun _ => by rw [h0]; exact Nat.zero_le _) hp0 hi0) hm hmt' hht' (fun b hb => by
@@ -2054,7 +2386,7 @@ theorem run (rd : ByteReader) :
   have hinv₁ := (alloc rd).inv hinv₀
   have hinv₃ := (adopt rd).inv hinv₁
   have hinv₄ := (reserve rd).inv hinv₃
-  have hadopt : OtherStep A (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q)
+  have hadopt : OtherStep A [] (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q)
       (single 0x40) (a₁ rd) (a₃ rd) :=
     (adopt rd).otherStep hinv₁ (GState.not_byteChanged rfl)
       (RunState.consumed_of_nil rfl fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields])
@@ -2199,7 +2531,7 @@ theorem keepsC {s s' : RunState} (hm : s.mineTok = fun _ => False) (hh : s.hfTok
   · cases h; exact ⟨hr, hp, hb⟩
 
 theorem runC (rd : ByteReader) :
-    GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+    GRun (OwnStep A [] (fun _ => False) (fun _ => 0)) (OtherStep A [] (fun _ => False) (fun _ => 0))
       (fun _ => 0) (fun _ => 0) (c₀ rd) (c₂ rd) := by
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g → s.g.Inv →
       (∀ x, s.g.V.heap x = none) → s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
@@ -2209,7 +2541,7 @@ theorem runC (rd : ByteReader) :
       (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
       s'.g.marks = s.g.marks → s.g.marks = [] → (∀ r a, s.g.L.count (.edgeInc r a) = 0) →
       s.g.pend = [] → (∀ q, s.g.L.count (.incPending q) = 0) → s'.g.pend = s.g.pend →
-      OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
+      OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
     fun h hinv hnone h0 hm hmt hht hmt' hht' hr hp hb hmk hnil hL hp0 hi0 hpd =>
       h.otherStep hinv (fun x hx => by have := hx.present; rw [hnone x] at this; cases this) (RunState.consumed_of_nil hnil fun _ => by rw [h0]; exact Nat.zero_le _)
         (RunState.pending_of_nil hnil (fun _ => by rw [h0]; exact Nat.zero_le _) hp0 hi0) hm hmt' hht'
@@ -2280,7 +2612,7 @@ example : ∃ rd, (c₂ rd).hfTok (0x100, 8) ∧ (0x100, 8) ∈ (c₂ rd).g.raw 
 `OtherStep`: the other threads use no token of the call's or the
 caller's (`OtherStep.tokens`). -/
 example (rd : ByteReader) {c p : Nat → Nat} {s' : RunState} (hr : s'.g.raw = [])
-    (hv : s'.g.resv = []) : ¬ OtherStep A (fun _ => False) (fun _ => 0) c p (c₀ rd) s' := fun h => by
+    (hv : s'.g.resv = []) : ¬ OtherStep A [] (fun _ => False) (fun _ => 0) c p (c₀ rd) s' := fun h => by
   have := (h.tokens (0x100, 8) (.inr rfl)).1
   rw [hr, hv] at this; simp [c₀] at this
 
@@ -2290,7 +2622,7 @@ out, the raw record spent by an adoption): `OtherStep.tokens` keeps the
 records by count, so a duplicate left behind does not admit it. -/
 example {c p : Nat → Nat} {s s' : RunState} {b : Nat × Nat} (hh : s.hfTok b)
     (hr : s.g.raw = [b]) (hv : s.g.resv = [b]) (hr' : s'.g.raw = []) (hv' : s'.g.resv = [b]) :
-    ¬ OtherStep A (fun _ => False) (fun _ => 0) c p s s' := fun h => by
+    ¬ OtherStep A [] (fun _ => False) (fun _ => 0) c p s s' := fun h => by
   have := (h.tokens b (.inr hh)).1
   rw [hr, hv, hr', hv'] at this; simp at this
 
@@ -2320,20 +2652,20 @@ def o₃ (rd : ByteReader) : RunState :=
 
 /-- The call's allocation: the new block its token. -/
 theorem ownAlloc (rd : ByteReader) :
-    OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (o₁ rd) :=
+    OwnStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (o₁ rd) :=
   .alloc (alloc rd) (fun _ => Nat.zero_le _) rfl (fun _ hb => by simp [a₀] at hb) rfl rfl
     (fun _ _ _ h => by simp [o₁, a₁, V₁, V, LeanHeap.ofList] at h) (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
 
 /-- The call's initialization of its block. -/
 theorem ownInit (rd : ByteReader) :
-    OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (o₁ rd) (o₂ rd) :=
+    OwnStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (o₁ rd) (o₂ rd) :=
   .alloc (init rd) (fun _ => Nat.zero_le _) rfl
     (fun _ hb hn => absurd ⟨.inr (by simp [a₀]), hb⟩ hn) rfl rfl
     (fun _ _ _ h => by simp [o₂, a₁, V₁, V, LeanHeap.ofList] at h) (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
 
 /-- The call's adoption of `C` in its block, from bytes laying it out. -/
 theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
-    OwnStep A (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q) (single 0x40)
+    OwnStep A [] (fun _ => False) (fun _ => 0) (fun q => C.2.refs.count q) (single 0x40)
       (o₂ rd) (o₃ rd) := by
   refine .alloc (adopt rd) (fun _ => by simp [C, ObjBody.refs, ObjBody.fields]) rfl
     (fun _ hb hn => absurd ⟨.inl ⟨.inr (by simp [a₀]), hb⟩, hb⟩ hn) rfl rfl
@@ -2350,7 +2682,7 @@ theorem ownAdopt {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
   · simp [V₁, V, LeanHeap.ofList] at h
 
 theorem ownRun {rd : ByteReader} (hC : ObjAt A rd 0x40 C) :
-    ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
+    ∃ c p, GRun (OwnStep A [] (fun _ => False) (fun _ => 0)) (OtherStep A [] (fun _ => False) (fun _ => 0))
       c p (a₀ rd) (o₃ rd) :=
   ⟨_, _, .own (ownAlloc rd) (.own (ownInit rd) (.own (ownAdopt hC) (.done _)))⟩
 
@@ -2363,7 +2695,7 @@ example : ∃ rd, Discipline (fun _ => False) (fun _ => 0) (o₁ rd) ∧ (o₁ r
   obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
   have hC : ObjAt A rd 0x40 C := hE.objAt (by simp [LeanHeap.ofList])
   obtain ⟨_, _, hr⟩ := ownRun hC
-  refine ⟨rd, ((GRun.own (ownAlloc rd) (.done _)).call (discipline rd)).1,
+  refine ⟨rd, ((GRun.own (ownAlloc rd) (.done _)).call (Ψ := []) (discipline rd)).1,
     ⟨.inr (by simp [a₀]), by simp [a₁]⟩, fun h => h, (hr.call (discipline rd)).1,
     by simp [o₃, a₃, V₃, AllocView.publish], by simp [o₃, C, ObjBody.refs, ObjBody.fields],
     fun b h => ?_⟩
@@ -2380,7 +2712,7 @@ example : ∃ rd d, OwnStepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).
       (fun q => C.2.refs.count q) (single 0x40) d ∧ (o₃ rd).g.held 0x40 = 1 := by
   obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
   have hC : ObjAt A rd 0x40 C := hE.objAt (by simp [LeanHeap.ofList])
-  have hinv := ((GRun.own (ownAlloc rd) (.own (ownInit rd) (.done _))).call (discipline rd)).1.inv
+  have hinv := ((GRun.own (ownAlloc rd) (.own (ownInit rd) (.done _))).call (Ψ := []) (discipline rd)).1.inv
   obtain ⟨d, hd⟩ := (ownAdopt hC).accounting hinv
   refine ⟨rd, d, hd, ?_⟩
   rw [(ownAdopt hC).held_eq hinv]
@@ -2388,8 +2720,8 @@ example : ∃ rd d, OwnStepAccounted (o₂ rd).g.V.heap (o₂ rd).g.L (o₃ rd).
 
 /-- The call's own allocation run is accounted from the discipline at its
 start, with no premise on its steps (`GRun.accounting_discipline`). -/
-example : ∃ rd tr c p d, ARun (OwnStep A (fun _ => False) (fun _ => 0))
-    (OtherStep A (fun _ => False) (fun _ => 0)) tr c p d (a₀ rd) (o₃ rd) := by
+example : ∃ rd tr c p d, ARun (OwnStep A [] (fun _ => False) (fun _ => 0))
+    (OtherStep A [] (fun _ => False) (fun _ => 0)) tr c p d (a₀ rd) (o₃ rd) := by
   obtain ⟨rd, hE, -⟩ := HeapListOK.encodes_within (A := A) (l := [(0x40, C)]) (by decide) (by decide)
   obtain ⟨c, p, hr⟩ := ownRun (hE.objAt (by simp [LeanHeap.ofList]))
   obtain ⟨tr, d, hd⟩ := hr.accounting_discipline (discipline rd)
@@ -2594,7 +2926,7 @@ theorem stale_at {L L' : List InFlight} {y z : Nat}
 
 /-- The give-up: the thread takes the reference to `z`, the edge kept as
 a `stale` entry. -/
-theorem giveUp : OtherStep A Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
+theorem giveUp : OtherStep A [] Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
   have hY : s₀.g.V.heap 0x100 = some Y := rfl
   have hsame : ∀ x, s₁.g.V.heap x = s₀.g.V.heap x := fun x => congrFun V₀_set.symm x
   refine ⟨.slot (y := 0x100) hY (.giveUp (by decide)) (by decide) (by decide)
@@ -2630,7 +2962,7 @@ example : s₁.g.L.count (.stale 0x100 0x80) = 1 ∧ ¬ Visible hf s₁ 0x100 �
 
 /-- The store of `lean_box(0)` over the given-up slot: the `stale` entry
 goes with it, and no reference moves. -/
-theorem store : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
+theorem store : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
   have hY : s₁.g.V.heap 0x100 = some Y := rfl
   have hoff : ∀ x, x ≠ 0x100 → s₂.g.V.heap x = s₁.g.V.heap x := fun x e => by
     show (if x = 0x100 then _ else _) = _
@@ -2674,7 +3006,7 @@ theorem discipline₂ : Discipline Q hf s₂ := (store.discipline discipline₁)
 /-- A reuse of `y` at another constructor of the same shape: the retag
 (`lean_ctor_set_tag`), a modelled step keeping every reference and
 `stale` entry. -/
-theorem retag : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
+theorem retag : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
   have hY : s₂.g.V.heap 0x100 = some Y₂ := rfl
   have hoff : ∀ x, x ≠ 0x100 → s₃.g.V.heap x = s₂.g.V.heap x := fun x e => by
     show (if x = 0x100 then _ else _) = _
@@ -2773,7 +3105,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   callOne := (GState.callIdle_nil rfl).callOne
 
 /-- The store of `lean_box(0)` over the dangling word. -/
-theorem storeDangling : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := by
+theorem storeDangling : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := by
   have hY : t₄.g.V.heap 0x100 = some Y := rfl
   have hoff : ∀ x, x ≠ 0x100 → t₅.g.V.heap x = t₄.g.V.heap x := fun x e => by
     show (if x = 0x100 then _ else _) = _

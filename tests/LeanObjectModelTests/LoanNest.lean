@@ -49,7 +49,7 @@ theorem mem_split {pre tail : List RunStep} {st : RunStep} (e : tr = pre ++ st :
 case), related by an `InPlaceRun`: a stop would leave the call without
 the array's reference, which it holds at every state. -/
 theorem array_live : ∃ o', LoanLive hf s₂ 0x100 o' ∧ InPlaceRun 0 (X []) o' := by
-  rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loan₀ with
+  rcases run.loanOutcome (Ψ := []) discipline₀ (fun _ h => h) (fun _ h => h.elim) loan₀ with
     ⟨-, h⟩ | ⟨_, _, st, _, _, u, om, e, -, hown, -, hlu, hr, -, hm, -⟩
   · exact h
   · rcases hm with hm | hm | hp
@@ -63,7 +63,7 @@ case): the prefix is the other thread's step, the stop the call's push,
 after which the call holds none of the box's references. -/
 theorem box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st :: tail ∧
     st.own = true ∧ st.post.mine 0x40 = 0 := by
-  rcases run.loanOutcome discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
+  rcases run.loanOutcome (Ψ := []) discipline₀ (fun _ h => h) (fun _ h => h.elim) loanB₀ with
     ⟨-, o', hl', -⟩ | ⟨pre, tail, st, -, -, u, om, e, -, hown, -, hlu, hip, ho, hm, -⟩
   · exact absurd hl'.2.1 (by decide)
   · have hnp := hlu.not_published hip (by decide)
@@ -86,8 +86,8 @@ theorem callee_eq : s₀.callee s₀.mine = s₀ := by
 theorem calleeHf_eq : s₀.calleeHf hf s₀.mine = hf := by
   funext q; simp [RunState.calleeHf, hf]
 
-theorem runCallee : TRun (OwnStep A Q (s₀.calleeHf hf s₀.mine))
-    (OtherStep A Q (s₀.calleeHf hf s₀.mine)) tr
+theorem runCallee : TRun (OwnStep A [(Q, hf)] Q (s₀.calleeHf hf s₀.mine))
+    (OtherStep A [(Q, hf)] Q (s₀.calleeHf hf s₀.mine)) tr
     (fun q => single 0x40 q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (s₀.callee s₀.mine) s₂ := by
   rw [callee_eq, calleeHf_eq]; exact run
@@ -96,7 +96,7 @@ theorem runCallee : TRun (OwnStep A Q (s₀.calleeHf hf s₀.mine))
 traced run, and the box's loan (passed to the callee) followed at both
 frames. -/
 theorem nested :
-    TRun (OwnStep A Q hf) (OtherStep A Q hf) (tr.map (RunStep.resume s₀ s₀.mine))
+    TRun (OwnStep A [] Q hf) (OtherStep A [] Q hf) (tr.map (RunStep.resume s₀ s₀.mine))
         (fun q => single 0x40 q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q) s₀
         (s₀.resume s₀.mine s₂) ∧
       LoanTrace hf 0x40 Bx (tr.map (RunStep.resume s₀ s₀.mine)) ∧
@@ -130,8 +130,8 @@ theorem callee_eq : s₀.callee (fun _ => 0) = s₀ := by
 theorem calleeHf_eq : s₀.calleeHf hf (fun _ => 0) = hf := by
   funext q; simp [RunState.calleeHf, s₀]
 
-theorem runCallee : GRun (OwnStepM A Q₀ Q (s₀.calleeHf hf (fun _ => 0)))
-    (OtherStep A Q (s₀.calleeHf hf (fun _ => 0)))
+theorem runCallee : GRun (OwnStepM A [(Q, hf)] Q₀ Q (s₀.calleeHf hf (fun _ => 0)))
+    (OtherStep A [(Q, hf)] Q (s₀.calleeHf hf (fun _ => 0)))
     (fun q => (fun _ => 0) q + (fun _ => 0) q) (fun q => (fun _ => 0) q + (fun _ => 0) q)
     (s₀.callee (fun _ => 0)) s₂ := by
   rw [callee_eq, calleeHf_eq]; exact run

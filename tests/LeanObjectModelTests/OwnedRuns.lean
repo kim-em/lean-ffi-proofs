@@ -228,7 +228,7 @@ theorem ndrop : DecRef 0x40 nV₁ nrd₁ (.ok (nV₃, nrd₁)) :=
 another thread releasing its reference to `mC` inside it; the drop after
 the call frees `mC`. -/
 theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
-    GRun (OwnStep A nQ nhf) (OtherStep A nQ nhf) c p ns σ₃ ∧ σ₃.g.V = nV₃ ∧ σ₃.g.rd = nrd₁ := by
+    GRun (OwnStep A [] nQ nhf) (OtherStep A [] nQ nhf) c p ns σ₃ ∧ σ₃.g.V = nV₃ ∧ σ₃.g.rd = nrd₁ := by
   obtain ⟨s₁, hOE, hV, hrd, hm, hheld, hL, hmk₁, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
     OverCall.composeRun (A := A) (Q := nQ) (hf := nhf) (k := 1) (args := [box 0, box 3]) ns
       nOverCall rfl ndisc (fun _ h => h) (fun _ h h' => absurd h h') nlaid ntoks (GState.callIdle_nil rfl)
@@ -253,7 +253,7 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   have hh40 : s₁.g.held 0x40 = 2 := by rw [hheld]; decide
   have hκV : (s₁.callee a).g.V = nV := hV
   have hκrd : (s₁.callee a).g.rd = nrd := hrd
-  have hstep := OtherStep.releaseLive (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC)
+  have hstep := OtherStep.releaseLive (Ψ := [(nQ, nhf)]) (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC)
     (rc' := -1)
     (by show a 0x40 + (nhf 0x40 + (s₁.mine 0x40 - a 0x40)) + s₁.g.markHeld 0x40 +
           s₁.g.pendHeld 0x40 + s₁.g.L.count (.incPending 0x40) < s₁.g.held 0x40
@@ -311,7 +311,7 @@ publication premise), while `mC`, which the call held, is freed and its
 block gone; and the run is, on heaps, a run of `Rely` steps on `Q`
 (`GRun.interleaved_rely`). -/
 example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
-    GRun (OwnStep A nQ nhf) (OtherStep A nQ nhf) c p ns σ₃ ∧
+    GRun (OwnStep A [] nQ nhf) (OtherStep A [] nQ nhf) c p ns σ₃ ∧
       (∀ a, OwnedFootprint ns.g.V.heap ns.g.L 0x80 a → SameShape ns.g.V.heap σ₃.g.V.heap a) ∧
       (∀ y x, OwnedFootprint ns.g.V.heap ns.g.L 0x80 y → σ₃.g.L.count (.stale y x) = 0) ∧
       FootClean σ₃.g.V.heap σ₃.g.L 0x80 ∧
@@ -332,7 +332,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
 read of the box at the end of `nrun`, through a reader safely published
 on it (here the run's own bytes, `GRun.safelyPublished_run`). -/
 example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
-    GRun (OwnStep A nQ nhf) (OtherStep A nQ nhf) c p ns σ₃ ∧
+    GRun (OwnStep A [] nQ nhf) (OtherStep A [] nQ nhf) c p ns σ₃ ∧
       ValueAt A σ₃.g.rd 0x80 (7 : UInt64) := by
   obtain ⟨c, p, σ₃, hrun, -, -⟩ := nrun
   have hpub := hrun.safelyPublished_run ndisc nlaid (w := 0x80) fun _ => .of_held (by decide)
@@ -537,7 +537,7 @@ end through the run's bytes (`GRun.valueAt_field_run`). -/
 example (E : RuntimeEnv A) :
     ValueAt A erd 0x80 (some (7 : UInt64)) ∧ LeanRepr.boxed eV₃.heap (some (7 : UInt64)) 0x80 ∧
       eV₃.heap 0x40 = none ∧
-      ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A eQ ehf) (OtherStep A eQ ehf) c p es u ∧
+      ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A [] eQ ehf) (OtherStep A [] eQ ehf) c p es u ∧
         u.g.V = eV₃ ∧ u.g.rd = erd ∧ FootClean u.g.V.heap u.g.L 0x80 ∧ OwnedFootprint u.g.V.heap u.g.L 0x80 0xC0 ∧
         ValueAt A u.g.rd 0xC0 (7 : UInt64) := by
   have hw : ¬ IsScalar 0x80 → 0 < ehf 0x80 := fun _ => by decide
@@ -615,8 +615,8 @@ example : (∀ a, OwnedFootprint PendingEdge.s₀.g.V.heap PendingEdge.s₀.g.L 
   have hw : ¬ IsScalar 0x40 → 0 < PendingEdge.hf 0x40 := fun _ => by decide
   have hQ₀ : ∀ a, PendingEdge.Q₀ a → PendingEdge.Q a := fun _ h => .inl h
   obtain ⟨h1, h2, -, h4, -⟩ :=
-    PendingEdge.run.ownedKept PendingEdge.discipline₀ hQ₀ p_hM hw (fun _ => p_foot)
-  obtain ⟨hv, -⟩ := PendingEdge.run.valueAt_owned_run PendingEdge.discipline₀ hQ₀ p_hM p_laid hw
+    PendingEdge.run.ownedKept (Ψ := []) PendingEdge.discipline₀ hQ₀ p_hM hw (fun _ => p_foot)
+  obtain ⟨hv, -⟩ := PendingEdge.run.valueAt_owned_run (Ψ := []) PendingEdge.discipline₀ hQ₀ p_hM p_laid hw
     (fun _ => p_foot) p_boxed
   exact ⟨h1, fun y x hy => (h2 y x hy).1, h4, hv, PendingEdge.not_rely⟩
 

@@ -289,7 +289,7 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
 claim, `F`'s release, the code's run (no step), the store; `T` forced
 to `box 0`, `F` freed, `M` untouched, the call holding what it held. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p s u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p s u ∧
       u.g.V = V' ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [box 0, 0]) ∧
       u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some M ∧
       u.mine = s.mine := by
@@ -300,7 +300,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
 /-- **`lean_thunk_get_own` of the unforced `T`** (`ThunkGetOwn.ownRun`):
 the forcing, then the scalar result's `lean_inc`, no step. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p s u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p s u ∧
       u.g.V = V' ∧ ∀ q, u.mine q = s.mine q + resultRefs (box 0) q := by
   have hget : ThunkGetOwn mSpecs E 0x40 s.g.V s.g.rd (.ok (box 0, V', rd')) :=
     ⟨V', rd', ⟨tHdr, 24, 0, 0x80, rfl, by rw [iteT rfl]; exact hforce E⟩,
@@ -401,7 +401,7 @@ no step for the read, then the value's `lean_inc_ref`, an own step whose
 domain is derived through the thunk's edge; the value's count 2, the
 call holding its reference. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p gs u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p gs u ∧
       u.g.V = gV' ∧ u.g.V.heap 0x80 = some (⟨2, 8, 0, 0⟩, .ctor [] []) ∧ u.mine 0x80 = 1 := by
   have hget : ThunkGetOwn mSpecs E 0x40 gs.g.V gs.g.rd (.ok (0x80, gV', grd')) :=
     ⟨gV, grd, ⟨tHdr, 24, 0x80, 0, rfl, by
@@ -627,7 +627,7 @@ theorem hhdom (E : RuntimeEnv A) : ForceDom A hQ hcaller kSpecs E hs 0x40 := by
 its capture's reference moved into the thunk, the call holding what it
 held. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => hQ a ∧ a ≠ 0x40) hQ hcaller) (OtherStep A hQ hcaller) c p hs u ∧
+    GRun (OwnStepM A [] (fun a => hQ a ∧ a ≠ 0x40) hQ hcaller) (OtherStep A [] hQ hcaller) c p hs u ∧
       u.g.V = hV' ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some hK ∧ u.mine = hs.mine := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
@@ -644,7 +644,7 @@ def hrd'' : ByteReader := writeBytes hrd' 0x100 (rcBytes (incRefN 1 1))
 the forcing, then the value's `lean_inc_ref`; the value at count 2, one
 reference the thunk's edge and one the call's. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => hQ a ∧ a ≠ 0x40) hQ hcaller) (OtherStep A hQ hcaller) c p hs u ∧
+    GRun (OwnStepM A [] (fun a => hQ a ∧ a ≠ 0x40) hQ hcaller) (OtherStep A [] hQ hcaller) c p hs u ∧
       u.g.V = hV'' ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.V.heap 0x100 = some (⟨2, 8, 0, 0⟩, .ctor [] []) ∧ u.mine 0x100 = 1 := by
   have hget : ThunkGetOwn kSpecs E 0x40 hs.g.V hs.g.rd (.ok (0x100, hV'', hrd'')) :=
@@ -684,10 +684,10 @@ run): the call's own steps protect `Q` less the thunk, the string; the
 read asks nothing of the other threads or of the reader. -/
 example (E : RuntimeEnv A) : ∃ u : RunState, u.g.V = hV' ∧ ValueAt A u.g.rd 0x200 "" := by
   obtain ⟨c, p, u, hrun, hVu, -⟩ :=
-    ThunkForce.ownRun hs (hhforce E) (hhdom E) hdisc hwf.laid.laidOff
+    ThunkForce.ownRun (Ψ := []) hs (hhforce E) (hhdom E) hdisc hwf.laid.laidOff
       (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb)
       (GState.callIdle_nil rfl) (.inl rfl) (by decide)
-  refine ⟨u, hVu, (hrun.valueAt_owned_run hdisc (fun _ h => h.1) (fun a hq hn => ?_) hwf.laid.laidOff
+  refine ⟨u, hVu, (hrun.valueAt_owned_run (Ψ := []) hdisc (fun _ h => h.1) (fun a hq hn => ?_) hwf.laid.laidOff
     (fun _ => by decide) (fun a ha => ?_) hS_boxed).1⟩
   · have : a = 0x40 := Classical.byContradiction fun h => hn ⟨hq, h⟩
     subst this; decide
@@ -869,7 +869,7 @@ before and after is related by an `InPlaceRun` at the caller's one
 reference: the claim and the store are `InPlaceStep`'s in-place updates
 at the stuck count, where the caller's floor is not asked. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p ss u ∧
+    GRun (OwnStepM A [] (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A [] Q caller) c p ss u ∧
       u.g.V = sV' ∧ u.g.V.heap 0x40 = some (sHdr, .sealed .thunk 24 [box 0, 0]) ∧
       u.g.V.heap 0x80 = none ∧ u.mine = ss.mine ∧
       InPlaceRun (caller 0x40) sT (sHdr, .sealed .thunk 24 [box 0, 0]) := by

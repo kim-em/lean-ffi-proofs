@@ -49,14 +49,14 @@ around the contract.
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
+variable {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
 
 /-- Labelled runs compose, their logs concatenated, the holders and open
 temporaries at the first's end those at the second's start. -/
 theorem TempRun.append {s₀ s₁ s₂ : RunState} {S₀ S₁ S₂ : List Nat} {n₀ n₁ n₂ : Nat}
     {l l' : List (Bool × Int)}
-    (h₁ : TempRun A Q hf a s₀ S₀ n₀ l S₁ n₁ s₁) (h₂ : TempRun A Q hf a s₁ S₁ n₁ l' S₂ n₂ s₂) :
-    TempRun A Q hf a s₀ S₀ n₀ (l ++ l') S₂ n₂ s₂ := by
+    (h₁ : TempRun A Ψ Q hf a s₀ S₀ n₀ l S₁ n₁ s₁) (h₂ : TempRun A Ψ Q hf a s₁ S₁ n₁ l' S₂ n₂ s₂) :
+    TempRun A Ψ Q hf a s₀ S₀ n₀ (l ++ l') S₂ n₂ s₂ := by
   induction h₂ with
   | done => simpa using h₁
   | inc _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .inc ih hs hc hp ho hH hL
@@ -79,9 +79,9 @@ in place), the others `env`. -/
 theorem TempRun.ofGRun {Q' : Nat → Prop} {c p : Nat → Nat} {s₀ s s' : RunState}
     {S₀ S : List Nat} {n₀ n : Nat} {log : List (Bool × Int)}
     (hQ : ∀ x, Q x → Q' x) (hS : ∀ q ∈ S, Q' q)
-    (h : GRun (OwnStep A Q' hf) (OtherStep A Q hf) c p s s') (hc : ∀ y, c y = 0)
+    (h : GRun (OwnStep A Ψ Q' hf) (OtherStep A Ψ Q hf) c p s s') (hc : ∀ y, c y = 0)
     (hp : ∀ q ∈ S, p q = 0)
-    (h₀ : TempRun A Q hf a s₀ S₀ n₀ log S n s) : TempRun A Q hf a s₀ S₀ n₀ log S n s' := by
+    (h₀ : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s) : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s' := by
   induction h with
   | done => exact h₀
   | @own c₁ p₁ c' p' _ _ _ hs _ ih =>
@@ -100,16 +100,16 @@ increment's skips are in the ledger `L'` with the rest. -/
 theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {S₀ S : List Nat} {n₀ n : Nat}
     {log : List (Bool × Int)}
     {bytes : List UInt8} {share : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (h₀ : TempRun A Q hf a s₀ S₀ n₀ log S n s) (hrS : r ∉ S)
+    (h₀ : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s) (hrS : r ∉ S)
     (h : SharedBig E bytes share s.g.V s.g.rd r V' rd')
     (hinv : s.g.Inv) (hidle : s.g.CallIdle)
     (hr : r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧ s.g.V.CountApart r ∧ CallAccessible hf s r ∧
       (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
-    ∃ L', TempRun A Q hf a s₀ S₀ n₀ log S n
+    ∃ L', TempRun A Ψ Q hf a s₀ S₀ n₀ log S n
       ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
   obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf)
-    (env := OtherStep A Q hf) s h hinv hidle
+    (env := OtherStep A Ψ Q hf) s h hinv hidle
     ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
   exact ⟨L', TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun.anyM (fun _ => rfl)
     (fun q hq => single_ne fun e => hrS (e ▸ hq)) h₀⟩
@@ -120,7 +120,7 @@ the log unchanged. -/
 theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w : Nat}
     {bytes : List UInt8} {share : List Nat} {s₀ s : RunState} {S₀ S : List Nat} {n₀ n : Nat}
     {log : List (Bool × Int)} {r : Nat}
-    {V' : AllocView} {rd' : ByteReader} (h₀ : TempRun A Q hf a s₀ S₀ n₀ log S n s) (hrS : r ∉ S)
+    {V' : AllocView} {rd' : ByteReader} (h₀ : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s) (hrS : r ∉ S)
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
     (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
       Packable r ∧ o.extent ≤ mallocMax)
@@ -129,11 +129,11 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
       s.g.V.CountApart r ∧ CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
-      TempRun A Q hf a s₀ S₀ n₀ log S n
+      TempRun A Ψ Q hf a s₀ S₀ n₀ log S n
         ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
           fun q => s.mine q + p q, mt, s.hfTok⟩ := by
   obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
-    BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Q hf) s h hE
+    BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Ψ Q hf) s h hE
       hinv hidle ht hext fun hb => let hr := hsh hb
         ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
   refine ⟨p, L', mt, h1, h2, TempRun.ofGRun (fun _ => .inl) (fun _ => .inr) hrun.anyM (fun _ => rfl)
@@ -159,7 +159,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
     {bytes : List UInt8} {share : List Nat} {s₀ s : RunState} {S : List Nat} {n : Nat}
     {l₁ : List (Bool × Int)} {r : Nat}
     {V' : AllocView} {rd' : ByteReader} (hd : Discipline Q hf s₀) (hQ : Q a)
-    (h₀ : TempRun A Q hf a s₀ [] 0 l₁ S n s) (hrS : r ∉ S)
+    (h₀ : TempRun A Ψ Q hf a s₀ [] 0 l₁ S n s) (hrS : r ∉ S)
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
     (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
       Packable r ∧ o.extent ≤ mallocMax)
@@ -170,9 +170,9 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + p q, mt, s.hfTok⟩
-      TempRun A Q hf a s₀ [] 0 l₁ S n s₁ ∧
+      TempRun A Ψ Q hf a s₀ [] 0 l₁ S n s₁ ∧
       ∀ (s₂ : RunState) (S₂ : List Nat) (n₂ : Nat) (l₂ : List (Bool × Int)),
-        TempRun A Q hf a s₁ S n l₂ S₂ n₂ s₂ →
+        TempRun A Ψ Q hf a s₁ S n l₂ S₂ n₂ s₂ →
         TempWord ((l₁ ++ l₂).map Prod.fst) →
         ∃ L₀, s₂.g.L.Perm (L₀ ++ tempLogSkips a (l₁ ++ l₂)) ∧
           let i := (tempLogSkips a (l₁ ++ l₂)).count (.skippedInc a)

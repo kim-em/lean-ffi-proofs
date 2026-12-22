@@ -56,6 +56,8 @@ checked before the count froze commits after); that is no `TempRun`.
 
 namespace LeanObjectModel
 
+variable {Ψ : RetPolicy}
+
 /-- **The history premise of the residue's sign** (trusted,
 docs/TRUST.md), on a log of temporary steps on `a`, each with the count
 it found: each increment records at most one skip (at most one
@@ -264,7 +266,7 @@ theorem incRefN_one_ne_of_pos {rc : Int} (h : 0 < rc) : incRefN rc 1 ≠ rc := b
   rw [hI]; unfold wrap32; omega
 
 theorem OwnStep.stQ {A : AddrProfile} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStep A Q hf c p s s') :
+    (h : OwnStep A Ψ Q hf c p s s') :
     ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x := by
   cases h with
   | prim _ hst => exact hst
@@ -345,7 +347,7 @@ count (at a positive count, the protected object is single-threaded and
 no `OwnStep` writes it). -/
 theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ s : RunState} {S₀ S : List Nat} {n₀ n : Nat} {log : List (Bool × Int)}
-    (h : TempRun A Q hf a s₀ S₀ n₀ log S n s) (hd : Discipline Q hf s₀)
+    (h : TempRun A Ψ Q hf a s₀ S₀ n₀ log S n s) (hd : Discipline Q hf s₀)
     (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) (hQ : Q a) :
     FrozenStays log ∧ IncSkipsFrozen log ∧
       ((∃ e ∈ log, rcKind e.2 = .mtFrozen) → ∃ o, s.g.V.heap a = some o ∧ rcKind o.1.rc = .mtFrozen) := by
@@ -437,7 +439,7 @@ skipped increments are at most the skipped drops, so the residue is
 the run supplies it (`TempRun.history`, `SkipsOrdered.of_frozen`). -/
 theorem TempRun.boundary_sign {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a : Nat}
     {s₀ s : RunState} {S : List Nat} {n : Nat} {log : List (Bool × Int)}
-    (h : TempRun A Q hf a s₀ [] 0 log S n s)
+    (h : TempRun A Ψ Q hf a s₀ [] 0 log S n s)
     (hd : Discipline Q hf s₀) (hQ : Q a) (hw : TempWord (log.map Prod.fst))
     (h0 : tempExcess (log.map Prod.fst) = 0) :
     SkipsOrdered a log ∧

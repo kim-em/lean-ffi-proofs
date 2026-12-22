@@ -642,14 +642,14 @@ open LeanObjectModelTests.RelySteps.PausedDeletion
 abbrev A : AddrProfile := .aarch64_va48
 
 theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
-    TempRun A Q caller 0x40 (s₀ rd) [] 0 [(true, (box (-2)).1.rc)] [] 1 (t₃ rd) := by
+    TempRun A [] Q caller 0x40 (s₀ rd) [] 0 [(true, (box (-2)).1.rc)] [] 1 (t₃ rd) := by
   have hinv₀ := (discipline₀ rd).inv
   have hsh₀ : (s₀ rd).g.DelShape := .empty rfl rfl
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
   have hl₀ : (s₀ rd).g.V.LaidOff A (fun _ => True) (s₀ rd).g.rd := hV.laid.laidOff
   have hl₁ := (start rd hV).laid hl₀
-  have h₁ : TempRun A Q caller 0x40 (s₀ rd) [] 0 [] [] 0 (t₁ rd) := by
+  have h₁ : TempRun A [] Q caller 0x40 (s₀ rd) [] 0 [] [] 0 (t₁ rd) := by
     refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ hl₀ (RunState.consumed_of_nil rfl fun q => ?_) (RunState.pending_of_nil rfl fun q => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
@@ -666,7 +666,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
       by_cases e : q = 0x400
       · subst e; decide
       · rw [single_ne e] at this ⊢; omega
-  have h₂ : TempRun A Q caller 0x40 (s₀ rd) [] 0 [] [] 0 (t₂ rd) := by
+  have h₂ : TempRun A [] Q caller 0x40 (s₀ rd) [] 0 [] [] 0 (t₂ rd) := by
     refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ hl₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (RunState.pending_of_nil rfl fun q => le₁ q) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
@@ -682,7 +682,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
 call's temporary open, is in `BigTempLive`: derived, not assumed. -/
 example : ∃ rd, BigTempLive 0x40 [(t₃ rd, [(true, (box (-2)).1.rc)])] (fun _ => []) := by
   obtain ⟨rd, hV⟩ := wf₀
-  refine ⟨rd, TempRun.bigTempLive (A := A) (fun p hp => ?_) (discipline₀ rd) (show Q 0x40 from ?_)
+  refine ⟨rd, TempRun.bigTempLive (Ψ := []) (A := A) (fun p hp => ?_) (discipline₀ rd) (show Q 0x40 from ?_)
     (fun p hp => ?_)⟩
   · simp only [List.mem_singleton] at hp; subst hp; exact ⟨1, run₃ hV⟩
   · exact Reachable.root (show (0x40 : Nat) = 0x40 ∧ ¬ IsScalar 0x40 from ⟨rfl, by decide⟩)
@@ -826,7 +826,7 @@ theorem incr : incRefN r₀ 1 = r₁ := by decide
 
 /-- The call's increment: a primitive `lean_inc_ref`, which writes. -/
 theorem incStep (rd : ByteReader) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (t₀ rd) (t₁ rd) := by
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (t₀ rd) (t₁ rd) := by
   have hI : IncRefN 0x40 1 (V r₀) (setRcBytes rd r₀) (.ok (V r₁, setRcBytes (setRcBytes rd r₀) r₁)) := by
     refine ⟨bx r₀, rfl, ?_, setRcBytes_writes _ _, ?_⟩
     · show V r₁ = { V r₀ with heap := (H r₀).setRc 0x40 (incRefN r₀ 1) }
@@ -862,7 +862,7 @@ theorem decr : decRef r₁ = some r₁ := by decide
 /-- The call's drop: a primitive `lean_dec_ref` at `LEAN_RC_STICKY_DROP`,
 which skips, recording a `skippedDrop`. -/
 theorem decStep (rd : ByteReader) :
-    OwnStep A Q caller (single 0x40) (fun _ => 0) (t₁ rd) (t₂ rd) := by
+    OwnStep A [] Q caller (single 0x40) (fun _ => 0) (t₁ rd) (t₂ rd) := by
   have hD : DecRefLive 0x40 (V r₁) (setRcBytes (setRcBytes rd r₀) r₁)
       (.ok (V r₁, setRcBytes (setRcBytes rd r₀) r₁)) := by
     refine ⟨bx r₁, r₁, rfl, decr, bx r₁, rfl, ?_, fun _ _ => rfl, setRcBytes_at _ _⟩
@@ -896,8 +896,8 @@ def logS : List (Bool × Int) := [(true, r₀), (false, r₁)]
 theorem skipsS : tempLogSkips 0x40 logS = [.skippedDrop 0x40] := by decide
 
 /-- The run: the increment, then the drop that skips. -/
-theorem run (rd : ByteReader) : TempRun A Q caller 0x40 (t₀ rd) [] 0 logS [] 0 (t₂ rd) := by
-  have h₁ : TempRun A Q caller 0x40 (t₀ rd) [] 0 [(true, r₀)] [] 1 (t₁ rd) :=
+theorem run (rd : ByteReader) : TempRun A [] Q caller 0x40 (t₀ rd) [] 0 logS [] 0 (t₂ rd) := by
+  have h₁ : TempRun A [] Q caller 0x40 (t₀ rd) [] 0 [(true, r₀)] [] 1 (t₁ rd) :=
     .inc (log := []) .done (incStep rd) (fun _ => rfl) (fun _ => rfl) rfl
       (by show (V r₁).heap = (H r₀).setRc 0x40 (incRefN r₀ 1); rw [incr, setRc_H]; rfl)
       (by show ([] : List InFlight) = [] ++ tempEntry 0x40 r₀ true; decide)
@@ -969,7 +969,7 @@ theorem only {rc rc' : Int} {x : Nat} (hx : (V rc').heap x ≠ (V rc).heap x) : 
 theorem incG {rc : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hneg : rc < 0)
     (hinv : (st (incRefN rc 1) (h + 1) (single 0x40)
       (L ++ List.replicate (incSkipped rc 1) (.skippedInc 0x40))).g.Inv) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (st rc h (fun _ => 0) L)
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (st rc h (fun _ => 0) L)
       (st (incRefN rc 1) (h + 1) (single 0x40)
         (L ++ List.replicate (incSkipped rc 1) (.skippedInc 0x40))) := by
   have hI : IncRefN 0x40 1 (V rc) (rdOf rc) (.ok (V (incRefN rc 1), rdOf (incRefN rc 1))) := by
@@ -1001,7 +1001,7 @@ theorem decG {rc rc' : Int} {h : Nat} {L : List InFlight} (hr : RcRange rc) (hne
     (hd : decRef rc = some rc')
     (hinv : (st rc' h (fun _ => 0)
       (L ++ if (rawCount rc).isSome ∧ rc' = rc then [.skippedDrop 0x40] else [])).g.Inv) :
-    OwnStep A Q caller (single 0x40) (fun _ => 0) (st rc (h + 1) (single 0x40) L)
+    OwnStep A [] Q caller (single 0x40) (fun _ => 0) (st rc (h + 1) (single 0x40) L)
       (st rc' h (fun _ => 0)
         (L ++ if (rawCount rc).isSome ∧ rc' = rc then [.skippedDrop 0x40] else [])) := by
   have hD : DecRefLive 0x40 (V rc) (rdOf rc) (.ok (V rc', rdOf rc')) := by
@@ -1087,7 +1087,7 @@ def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (fa
 theorem skipsC : tempLogSkips 0x40 logC = [sD, sI, sD] := by decide
 
 /-- The run of the two pairs. -/
-theorem run : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 logC [] 0
+theorem run : TempRun A [] Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 logC [] 0
     (st c₁ (K - 1) (fun _ => 0) [sD, sI, sD]) := by
   have hs₁ := incG (h := K - 1) (L := []) range₀ (by decide) (by rw [inc₀]; exact inv _ _ _ _ (by decide))
   rw [inc₀, show K - 1 + 1 = K by decide,
@@ -1103,14 +1103,14 @@ theorem run : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 log
   rw [show K - 1 + 1 = K by decide,
     show ([sD, sI] ++ if (rawCount c₁).isSome ∧ c₁ = c₁ then [.skippedDrop 0x40] else []) =
       [sD, sI, sD] by decide] at hs₄
-  have r₁ : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 [(true, c₀)] [] 1
+  have r₁ : TempRun A [] Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 [(true, c₀)] [] 1
       (st c₁ K (single 0x40) []) :=
     .inc (log := []) .done hs₁ (fun _ => rfl) (fun _ => rfl) rfl (by show (V c₁).heap = (H c₀).setRc 0x40 (incRefN c₀ 1); rw [inc₀, setRc_H]; rfl)
       (by decide)
-  have r₂ : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 [(true, c₀), (false, c₁)]
+  have r₂ : TempRun A [] Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0 [(true, c₀), (false, c₁)]
       [] 0 (st c₁ (K - 1) (fun _ => 0) [sD]) :=
     .dec (log := [(true, c₀)]) r₁ hs₂ (fun _ => rfl) (fun _ => rfl) rfl ⟨c₁, dec₁, by show (V c₁).heap = (H c₁).setRc 0x40 c₁; rw [setRc_H]; rfl⟩ (by decide)
-  have r₃ : TempRun A Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0
+  have r₃ : TempRun A [] Q caller 0x40 (st c₀ (K - 1) (fun _ => 0) []) [] 0
       [(true, c₀), (false, c₁), (true, c₁)] [] 1 (st c₁ K (single 0x40) [sD, sI]) :=
     .inc (log := [(true, c₀), (false, c₁)]) r₂ hs₃ (fun _ => rfl) (fun _ => rfl) rfl
       (by show (V c₁).heap = (H c₁).setRc 0x40 (incRefN c₁ 1); rw [inc₁, setRc_H]; rfl) (by decide)
@@ -1314,7 +1314,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
 
 /-- The call's increment of the box: `-3` to `-4`, a write, no skip. -/
 theorem incStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd) (u₁ rd) := by
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd) (u₁ rd) := by
   have hI : IncRefN 0x40 1 (Wp (-3)) rd (.ok (Wp (-4), setRcBytes rd (-4))) := by
     refine ⟨box (-3), rfl, ?_, setRcBytes_writes _ _, ?_⟩
     · show Wp (-4) = { Wp (-3) with heap := (Hb (-3)).setRc 0x40 (incRefN (-3) 1) }
@@ -1386,7 +1386,7 @@ theorem adoptStep {rd : ByteReader} (hV : V₀.WF A rd) :
 
 /-- The store: the block adopted as `P`, holding the call's temporary. -/
 theorem storeStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OwnStep A Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
+    OwnStep A [] Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
   have hobj : ObjAt A rd 0x400 P := hV.1.objAt (show V₀.heap 0x400 = some P from rfl)
   have hobj' : ObjAt A (setRcBytes rd (-4)) 0x400 P := hobj.frame fun x h1 _ => by
     simp only [setRcBytes]; split
@@ -1426,7 +1426,7 @@ theorem storeStep {rd : ByteReader} (hV : V₀.WF A rd) :
 /-- The other thread's drop of a reference of its own to the box: `-4` to
 `-3`, a write, no skip; it cannot reach `P`, which the call holds. -/
 theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OtherStep A Q caller (single 0x40) (fun _ => 0) (u₂ rd) (u₃ rd) := by
+    OtherStep A [] Q caller (single 0x40) (fun _ => 0) (u₂ rd) (u₃ rd) := by
   have hD : DecRefLive 0x40 V₂ (setRcBytes rd (-4)) (.ok (V₀, rd)) := by
     refine ⟨box (-4), -3, rfl, by decide, box (-4), rfl, V₃_eq.symm, fun x hx => ?_, rcBytes₀ hV⟩
     simp only [setRcBytes]; split
@@ -1500,7 +1500,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
 /-- The call's drop of `P`: `P` freed, the box at `-2`, the stored
 temporary's drop recorded as such (no skip at a live count). -/
 theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OwnStep A Q caller (single 0x400) (fun _ => 0) (u₃ rd) (u₄ rd) :=
+    OwnStep A [] Q caller (single 0x400) (fun _ => 0) (u₃ rd) (u₄ rd) :=
   OwnPrimStep.ownStep ⟨⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl,
       show GlobalInv V₁ (fun q => held₀ q + 0 - single 0x400 q) [] [] by
         rw [show (fun q => held₀ q + 0 - single 0x400 q) = heldOf [(0x40, 2)] from held₁]
@@ -1524,13 +1524,13 @@ def log : List (Bool × Int) := [(true, -3), (false, -3)]
 store, the other thread's step; `P` the one holder, no temporary held
 directly. -/
 theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
-    TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₃ rd) := by
-  have r₁ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [] 1 (u₁ rd) :=
+    TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₃ rd) := by
+  have r₁ : TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [] 1 (u₁ rd) :=
     .inc (log := []) (o := box (-3)) .done (incStep hV) (fun _ => rfl) (fun _ => rfl) rfl
       (by show Hb (-4) = (Hb (-3)).setRc 0x40 (incRefN (-3) 1)
           rw [show incRefN (-3) 1 = -4 by decide, setRc_Hb])
       (by show ([] : List InFlight) = [] ++ tempEntry 0x40 (-3) true; decide)
-  have r₂ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
+  have r₂ : TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
     .store (n := 0) (k := 1) (o' := P) r₁ (storeStep hV) (adoptStep hV) (by decide)
       (show Hb (-4) 0x400 = none from Hb_ne _ (by decide)) rfl rfl
       (fun _ => rfl) (fun _ => rfl) (by decide) (by decide)
@@ -1540,7 +1540,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
 
 /-- The whole run: the call's drop of `P` closes the log. -/
 theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
-    TempRun A Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₄ rd) := by
+    TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₄ rd) := by
   have h := TempRun.dropStored (q := 0x400) (o := P) (oa := box (-3)) (run₃ hV) (dropStep hV)
     (List.mem_singleton_self _) (fun _ => rfl) (fun _ => rfl) rfl
     (show H₁ 0x400 = none by decide) (by decide) (fun _ h1 h2 => absurd (List.mem_singleton.mp h1) h2) rfl
@@ -1562,7 +1562,7 @@ list `[P]`: `P` the call's exclusively, its edge to the box the open
 temporary, derived from the run. -/
 example : ∃ rd, BigTempLive 0x40 [(u₃ rd, log₁)] (fun _ => [0x400]) := by
   obtain ⟨rd, hV⟩ := wf₀
-  refine ⟨rd, TempRun.bigTempLive (A := A) (fun p hp => ?_) (discipline₀ rd)
+  refine ⟨rd, TempRun.bigTempLive (Ψ := []) (A := A) (fun p hp => ?_) (discipline₀ rd)
     (show Q 0x40 from Reachable.root (show (0x40 : Nat) = 0x40 ∧ ¬ IsScalar 0x40 from ⟨rfl, by decide⟩))
     (fun p hp => ?_)⟩
   · simp only [List.mem_singleton] at hp; subst hp; exact ⟨0, run₃ hV⟩
@@ -1735,7 +1735,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (u₀ rd) where
 /-- The call's increment of the box: `LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`, a write, no skip. -/
 theorem incStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd) (u₁ rd) := by
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd) (u₁ rd) := by
   have hback : setRcBytes (setRcBytes rd r₀) r₁ = rd := by
     rw [setRcBytes_twice, setRcBytes_self (rcBytes₁ hV)]
   have hI : IncRefN 0x40 1 (Wp r₀) (setRcBytes rd r₀) (.ok (Wp r₁, setRcBytes (setRcBytes rd r₀) r₁)) := by
@@ -1805,7 +1805,7 @@ theorem adoptStep {rd : ByteReader} (hV : Vd.WF A rd) :
 
 /-- The store: the block adopted as `P`, holding the call's temporary. -/
 theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
+    OwnStep A [] Q caller (fun q => P.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
   have hobj : ObjAt A rd 0x400 P := hV.1.objAt (show Vd.heap 0x400 = some P from rfl)
   have hcnt : ∀ q, P.2.refs.count q = if q = 0x40 then 1 else 0 := fun q => by
     by_cases h : q = 0x40
@@ -1918,7 +1918,7 @@ theorem skips : DropSkips Vd.heap V₃.heap 0x400 [.skippedDrop 0x40] := by
 
 /-- The call's drop of `P`: `P` freed, the box's decrement skipped. -/
 theorem dropStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (single 0x400) (fun _ => 0) (u₂ rd) (u₃ rd) :=
+    OwnStep A [] Q caller (single 0x400) (fun _ => 0) (u₂ rd) (u₃ rd) :=
   OwnPrimStep.ownStep ⟨⟨.decRef (L₂ := [.skippedDrop 0x40]) (pre hV) (drop rd)
       (fun x hx => ⟨0x40, bx r₁, List.mem_singleton.mp hx, rfl, by decide⟩) skips, rfl, rfl,
       show GlobalInv V₃ (fun q => heldOf [(0x400, 1), (0x40, N - 1)] q + 0 - single 0x400 q)
@@ -1945,12 +1945,12 @@ theorem skipsT : tempLogSkips 0x40 log = [.skippedDrop 0x40] := by decide
 
 /-- The run: the increment, the store, the drop of `P`. -/
 theorem run {rd : ByteReader} (hV : Vd.WF A rd) :
-    TempRun A Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₃ rd) := by
-  have r₁' : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [] 1 (u₁ rd) :=
+    TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₃ rd) := by
+  have r₁' : TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [] 1 (u₁ rd) :=
     .inc (log := []) (o := bx r₀) .done (incStep hV) (fun _ => rfl) (fun _ => rfl) rfl
       (by show Hb r₁ = (Hb r₀).setRc 0x40 (incRefN r₀ 1); rw [incr, setRc_Hb])
       (by show ([] : List InFlight) = [] ++ tempEntry 0x40 r₀ true; decide)
-  have r₂ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
+  have r₂ : TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
     .store (n := 0) (k := 1) (o' := P) r₁' (storeStep hV) (adoptStep hV) (by decide)
       (show Hb r₁ 0x400 = none from Hb_ne _ (by decide)) rfl rfl
       (fun _ => rfl) (fun _ => rfl) (by decide) (by decide)
@@ -2195,7 +2195,7 @@ theorem rcBytes₄ {rd : ByteReader} (hV : Vd.WF A rd) : BytesAt rd 0x40 (rcByte
 
 /-- The call's increment of the box: `-3` to `-4`. -/
 theorem incStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd) (u₁ rd) := by
+    OwnStep A [] Q caller (fun _ => 0) (fun q => if q = 0x40 then 1 else 0) (u₀ rd) (u₁ rd) := by
   have hback : setRcBytes (setRcBytes rd (-3)) (-4) = rd := by
     rw [setRcBytes_twice, setRcBytes_self (rcBytes₄ hV)]
   have hI : IncRefN 0x40 1 (Wc (-3)) (setRcBytes rd (-3))
@@ -2283,7 +2283,7 @@ theorem adoptStep {rd : ByteReader} (hV : Vd.WF A rd) :
 
 /-- The store: the temporary and `C` moved into `P₂`. -/
 theorem storeStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (fun q => P₂.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
+    OwnStep A [] Q caller (fun q => P₂.2.refs.count q) (single 0x400) (u₁ rd) (u₂ rd) := by
   have hobj : ObjAt A rd 0x400 P₂ := hV.1.objAt (show Vd.heap 0x400 = some P₂ from rfl)
   refine .alloc (adoptStep hV)
     (fun q => ?_) ?_ (fun b hb hnm => ?_) ?_ rfl (fun x o hx hx' => ?_) (fun x o hq _ _ => ?_) rfl (GState.callIdle_nil rfl) rfl
@@ -2414,7 +2414,7 @@ theorem skips : DropSkips Vd.heap V₃.heap 0x400 [] := by
 
 /-- The call's drop of `P₂`: `P₂` and `C` freed, the box at `-2`. -/
 theorem dropStep {rd : ByteReader} (hV : Vd.WF A rd) :
-    OwnStep A Q caller (single 0x400) (fun _ => 0) (u₂ rd) (u₃ rd) :=
+    OwnStep A [] Q caller (single 0x400) (fun _ => 0) (u₂ rd) (u₃ rd) :=
   OwnPrimStep.ownStep ⟨⟨.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips, rfl, rfl,
       show GlobalInv V₃ (fun q => heldOf [(0x400, 1), (0x40, 2)] q + 0 - single 0x400 q) ([] ++ []) [] by
         rw [show (fun q => heldOf [(0x400, 1), (0x40, 2)] q + 0 - single 0x400 q) =
@@ -2438,13 +2438,13 @@ def log : List (Bool × Int) := [(true, -3), (false, -4)]
 /-- The run: the increment, the store, the drop of `P₂` with its
 descendant's drop of the box (`m = 1`). -/
 theorem run {rd : ByteReader} (hV : Vd.WF A rd) :
-    TempRun A Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₃ rd) := by
-  have r₁ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [] 1 (u₁ rd) :=
+    TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log [] 0 (u₃ rd) := by
+  have r₁ : TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [] 1 (u₁ rd) :=
     .inc (log := []) (o := box (-3)) .done (incStep hV) (fun _ => rfl) (fun _ => rfl) rfl
       (by show Hc (-4) = (Hc (-3)).setRc 0x40 (incRefN (-3) 1)
           rw [show incRefN (-3) 1 = -4 by decide, setRc_Hc])
       (by show ([] : List InFlight) = [] ++ tempEntry 0x40 (-3) true; decide)
-  have r₂ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
+  have r₂ : TempRun A [] Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
     .store (n := 0) (k := 1) (o' := P₂) r₁ (storeStep hV) (adoptStep hV) (by decide)
       (show Hc (-4) 0x400 = none from Hc_ne _ (by decide) (by decide)) rfl rfl
       (fun _ => rfl) (fun _ => rfl) (by decide) (by decide)

@@ -365,7 +365,7 @@ theorem boxed : LeanRepr.boxed V.heap (7 : UInt64) 0x40 :=
 of no step: the call reads `7` through the state's own bytes. -/
 example : ∃ rd, ValueAt A (s rd).g.rd 0x40 (7 : UInt64) := by
   obtain ⟨rd, hV⟩ := laid
-  exact ⟨rd, ((GRun.done (own := OwnStep A Q caller) (env := OtherStep A Q caller) (s rd)).valueAt_run_held
+  exact ⟨rd, ((GRun.done (own := OwnStep A [] Q caller) (env := OtherStep A [] Q caller) (s rd)).valueAt_run_held
     (discipline rd) hV.runLaid (fun _ => by decide) (fun _ h => footprint h) boxed).1⟩
 
 end Queued
@@ -510,7 +510,7 @@ theorem boxed : LeanRepr.boxed V.heap (7 : UInt64) 0x40 :=
 progress**, on a run of no step: the call reads `7` through the state's
 own bytes. -/
 example : ValueAt A (s rd).g.rd 0x40 (7 : UInt64) :=
-  ((GRun.done (own := OwnStep A Q caller) (env := OtherStep A Q caller) (s rd)).valueAt_run_held
+  ((GRun.done (own := OwnStep A [] Q caller) (env := OtherStep A [] Q caller) (s rd)).valueAt_run_held
     (discipline rd) laid (fun _ => by decide) (fun _ h => footprint h) boxed).1
 
 end StringPush
@@ -595,7 +595,7 @@ run of no step. -/
 example : hf 0x40 = 0 ∧ ∃ rd, ValueAt A (s rd).g.rd 0x40 (7 : UInt64) := by
   refine ⟨by decide, ?_⟩
   obtain ⟨rd, hV⟩ := wf
-  exact ⟨rd, ((GRun.done (own := OwnStep A Q hf) (env := OtherStep A Q hf) (s rd)).valueAt_run
+  exact ⟨rd, ((GRun.done (own := OwnStep A [] Q hf) (env := OtherStep A [] Q hf) (s rd)).valueAt_run
     (discipline rd) (.of_laid hV.laid)
     (fun _ => .edge (.root (.inl (by rw [show (s rd).mine 0x400 = 0 from rfl]; decide)))
       (rfl : (s rd).g.V.heap 0x400 = some RelySteps.P)
@@ -721,7 +721,7 @@ through the held constructor's edge. -/
 example : hf 0x40 = 0 ∧ ∃ rd, ValueAt A (s rd).g.rd 0x40 (7 : UInt64) := by
   refine ⟨by decide, ?_⟩
   obtain ⟨rd, hV⟩ := wf
-  exact ⟨rd, ((GRun.done (own := OwnStep A Q hf) (env := OtherStep A Q hf) (s rd)).valueAt_run
+  exact ⟨rd, ((GRun.done (own := OwnStep A [] Q hf) (env := OtherStep A [] Q hf) (s rd)).valueAt_run
     (discipline rd) (.of_laid hV.laid)
     (fun _ => .edge (.root (.inl (by rw [show (s rd).mine 0x400 = 0 from rfl]; decide)))
       (rfl : (s rd).g.V.heap 0x400 = some RelySteps.P)

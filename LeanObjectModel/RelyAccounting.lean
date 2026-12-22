@@ -102,7 +102,7 @@ on `W` from the run's first state to its last (`ARun.balanced`).
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-! ## The definitions -/
 
@@ -1184,7 +1184,7 @@ as `MarkAccounted`, its count writes `markMtRc`'s on what it marks
 (`MarkSplit.Writes`), its ledger extended by `markResetLedger`, with no
 logical change. -/
 theorem OwnStepM.accounting {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) :
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hinv : s.g.Inv) :
     ∃ d, OwnStepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
   cases h with
   | walk step _ _ _ _ _ _ c0 p0 =>
@@ -1219,16 +1219,16 @@ state can have another change. Its heaps' `CallRun` follows
 theorem TRun.accounting {Q Qm : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState}
-    (h : TRun (fun c p s₁ s₂ => OwnStepM A Q Qm hf c p s₁ s₂ ∧ s₁.g.Inv) env tr c p s s') :
-    ∃ d, ARun (OwnStepM A Q Qm hf) env tr c p d s s' :=
+    (h : TRun (fun c p s₁ s₂ => OwnStepM A Ψ Q Qm hf c p s₁ s₂ ∧ s₁.g.Inv) env tr c p s s') :
+    ∃ d, ARun (OwnStepM A Ψ Q Qm hf) env tr c p d s s' :=
   let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting hs.2
   ⟨d, hd.mono (fun _ _ _ _ h => h.1) fun _ _ _ _ h => h⟩
 
 /-- `TRun.accounting` for a run, at one of its traces (`GRun.iff_trace`). -/
 theorem GRun.accounting {Q Qm : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {c p : Nat → Nat}
-    {s s' : RunState} (h : GRun (fun c p s₁ s₂ => OwnStepM A Q Qm hf c p s₁ s₂ ∧ s₁.g.Inv) env c p s s') :
-    ∃ tr d, ARun (OwnStepM A Q Qm hf) env tr c p d s s' :=
+    {s s' : RunState} (h : GRun (fun c p s₁ s₂ => OwnStepM A Ψ Q Qm hf c p s₁ s₂ ∧ s₁.g.Inv) env c p s s') :
+    ∃ tr d, ARun (OwnStepM A Ψ Q Qm hf) env tr c p d s s' :=
   let ⟨tr, ht⟩ := GRun.iff_trace.mp h
   let ⟨d, hd⟩ := ht.accounting
   ⟨tr, d, hd⟩
@@ -1239,7 +1239,7 @@ asks nothing of its state (`Prim.accounting`). -/
 theorem TRun.accounting_prim {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState} (h : TRun (OwnPrimStep A Q hf) env tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' :=
+    ∃ d, ARun (OwnStep A Ψ Q hf) env tr c p d s s' :=
   let ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => let ⟨d, hd⟩ := hs.1.1.accounting; ⟨d, .inl hd⟩
   ⟨d, hd.mono (fun _ _ _ _ h => h.ownStep) fun _ _ _ _ h => h⟩
 
@@ -1251,12 +1251,12 @@ the global invariant, writes only within `W` and every other thread's step keeps
 theorem TRun.balanced {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv ∧
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Ψ Q hf c p s₁ s₂ ∧ s₁.g.Inv ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ ∀ b ∈ W,
         (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
           ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' ∧
+    ∃ d, ARun (OwnStep A Ψ Q hf) env tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
   obtain ⟨d, hd⟩ := h.accounted fun _ _ _ _ hs => hs.1.accounting hs.2.1
   exact ⟨d, hd.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h.1),
@@ -1268,11 +1268,11 @@ for a list `W` without duplicates (`hW`). -/
 theorem TRun.balanced_rely {Q : Nat → Prop} {hf held : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧ s₁.g.Inv ∧
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Ψ Q hf c p s₁ s₂ ∧ s₁.g.Inv ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
       (fun c p s₁ s₂ => env c p s₁ s₂ ∧ Rely (fun a => a ∈ W) held s₁.g.V.heap s₂.g.V.heap ∧
         ∀ b ∈ W, ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) env tr c p d s s' ∧
+    ∃ d, ARun (OwnStep A Ψ Q hf) env tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d :=
   TRun.balanced hW (h.mono (fun _ _ _ _ h => h) fun _ _ _ _ ⟨he, hr, hst⟩ =>
     ⟨he, fun b hb => ⟨hr.bodies b hb, hst b hb⟩⟩)

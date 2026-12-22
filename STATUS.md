@@ -2021,6 +2021,28 @@ and its exit are on main.
     claim and publication of a protected thunk are no `OtherStep`, and a
     waiter on a protected claimed thunk never sees a value
     (`protected_unforced`).
+  - Another thread's swap of a shared ref the caller retains (SC-1,
+    interference side; trusted `RetPolicy`, `RetPolicy.Keeps`,
+    `RefSwapOK`, `EnvStep.write`'s third case). The ref is at a shared
+    count. What is stored is shared and unmarked. Each level keeps what
+    it retains: the caller's `(Q, hf)` and each suspended caller's, in
+    the retention policy that indexes `EnvStep`/`OtherStep` and the own steps `OwnStepM`/`OwnStep`. So a swap
+    that takes out one path to a protected object while another path
+    retains it is admitted. Unless the word is kept, no acquisition in
+    flight borrows through the slot. `OtherStep.frame` gains the case,
+    and `OtherStep.discipline` keeps `Discipline.retained`. A callee's
+    policy is its caller's level consed onto its caller's
+    (`OtherStep.resume`, `GRun.resume`, `TRun.resume` and the `nest`
+    forms). Tests (`tests/LeanObjectModelTests/RelySteps.lean`):
+    - `RefSwapRetained`: a `Ref.set` on a retained ref, as an
+      `OtherStep` that keeps the discipline;
+    - `OnlyPath`: the only path to the protected box is cut, so the
+      swap is not `RefSwapOK`;
+    - `TwoPaths`: another path retains the box, so the swap is
+      `RefSwapOK`.
+    Not yet covered: the call's own exchange (SC's `OwnStepM` arm), a
+    stuck single-threaded ref (STREF), and `r.get`'s null window
+    (GETWIN: it cuts the path while it lasts).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,

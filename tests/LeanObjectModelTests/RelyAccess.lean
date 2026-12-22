@@ -146,7 +146,7 @@ theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD r
 /-- **The call's drop of `P`, with no access premise** (`GRun.dropCall`):
 its deletion frees `P` and decrements the box. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ L', ∀ s₃, GRun (OwnStep A (fun _ => False) caller) (OtherStep A (fun _ => False) caller)
+    ∃ L', ∀ s₃, GRun (OwnStep A [] (fun _ => False) caller) (OtherStep A [] (fun _ => False) caller)
       (fun _ => 0) (fun _ => 0)
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q + 0 - single 0x400 q, L', [], [], [], [], [], []⟩,
         fun q => single 0x400 q + 0 - single 0x400 q, fun _ => False, fun _ => False⟩ s₃ →
@@ -214,8 +214,8 @@ theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
 
 /-- **The call's shared copy of `S`, with no access premise**
 (`GRun.primCall`). -/
-example : ∃ L', ∀ s₃, GRun (OwnStep A (fun _ => False) (fun _ => 0))
-      (OtherStep A (fun _ => False) (fun _ => 0)) (fun _ => 0) (fun _ => 0)
+example : ∃ L', ∀ s₃, GRun (OwnStep A [] (fun _ => False) (fun _ => 0))
+      (OtherStep A [] (fun _ => False) (fun _ => 0)) (fun _ => 0) (fun _ => 0)
       ⟨⟨V', rd', fun q => g.held q + single 0xa00 q - single 0x500 q, L', g.D, [], [], [], [], []⟩,
         fun q => own q + single 0xa00 q - single 0x500 q, fun _ => False, fun _ => False⟩ s₃ →
       Discipline (fun _ => False) (fun _ => 0) s₃ ∧ s₃.g.Inv ∧
@@ -269,7 +269,7 @@ theorem box_reached (rd : ByteReader) : CallAccessible (fun _ => 0) (sR rd) 0x40
 
 /-- **The retain, its operand premise discharged** (`Prim.ownStep`). -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ L', OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0)
+    ∃ L', OwnStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0)
       (fun q => if q = 0x40 then 1 else 0) (sR rd)
       ⟨⟨V₀, rd, fun q => (sR rd).g.held q + (if q = 0x40 then 1 else 0) - 0, L', (sR rd).g.D, [], [], [], [], []⟩,
         fun q => single 0x400 q + (if q = 0x40 then 1 else 0) - 0,
@@ -511,7 +511,7 @@ is an `OwnStep` (the leaf the call's own), after which `C`'s `stale`
 entry stays and the state is in the discipline (`OwnStep.discipline`):
 `C` is still the other thread's exclusively. -/
 example {rd : ByteReader} (hV : V.WF A rd) :
-    ∃ s', OwnStep A (fun _ => False) (fun _ => 0) (fun _ => 0)
+    ∃ s', OwnStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0)
         (fun q => if q = 0x800 then 1 else 0) (sX rd) s' ∧
       0 < s'.g.L.count (.stale 0x600 0x800) ∧ Discipline (fun _ => False) (fun _ => 0) s' := by
   obtain ⟨L', h⟩ := (incLeafPrim hV).ownStep (Q := fun _ => False) (hf := fun _ => 0)
@@ -531,7 +531,7 @@ example {rd : ByteReader} (hV : V.WF A rd) :
 of `C` is an `OtherStep`, the `stale` entry going with `C`, into a state
 of the discipline (`OtherStep.discipline`). -/
 example {rd : ByteReader} (hV : V.WF A rd) :
-    ∃ s', OtherStep A (fun _ => False) (fun _ => 0) (single 0x600)
+    ∃ s', OtherStep A [] (fun _ => False) (fun _ => 0) (single 0x600)
         (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) (sX rd) s' ∧
       Discipline (fun _ => False) (fun _ => 0) s' := by
   obtain ⟨L', hE⟩ := (freePrim hV).envPrim inv
@@ -541,7 +541,7 @@ example {rd : ByteReader} (hV : V.WF A rd) :
     by_cases hq : q = 0x800
     · subst hq; decide
     · simp [C, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm hq]
-  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (single 0x600)
+  have hstep : OtherStep A [] (fun _ => False) (fun _ => 0) (single 0x600)
       (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) (sX rd)
       ⟨⟨V.freeObj 0x600, rd, fun q => (s rd).held q + (C.2.refs.count q - L.count (.stale 0x600 q)) -
         single 0x600 q, L', (s rd).D, [], [], [], [], []⟩, callLeaf, fun _ => False, fun _ => False⟩ := by
@@ -1212,12 +1212,12 @@ frees `v` and decrements `S`, an owning ancestor of the `stale` source
 `r`; the state after it is in the discipline, with `r`'s entry still
 there. -/
 example {rd : ByteReader} (hV : V.WF A rd) :
-    ∃ s', OtherStep A (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd) s' ∧
+    ∃ s', OtherStep A [] (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd) s' ∧
       s'.g.V.heap 0x100 ≠ (sn rd).g.V.heap 0x100 ∧ 0 < s'.g.L.count (.stale 0x200 0x300) ∧
       Discipline (fun _ => False) (fun _ => 0) s' := by
   obtain ⟨L', hE⟩ := (dropPrim hV).envPrim inv
   have hmv := (drop rd).rcMove
-  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd)
+  have hstep : OtherStep A [] (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd)
       ⟨⟨V', rd' rd, fun q => heldOf hl q + 0 - single 0x300 q, L', [], [], [], [], [], []⟩, fun _ => 0,
           fun _ => False, fun _ => False⟩ := by
     refine ⟨.prim hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -1310,7 +1310,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
 
 /-- The give-up: no byte written, the thread taking `z`'s reference. -/
 theorem giveUp (rd : ByteReader) :
-    OtherStep A Q hf (fun _ => 0) (single 0x80) (r₀ rd) (r₁ rd) := by
+    OtherStep A [] Q hf (fun _ => 0) (single 0x80) (r₀ rd) (r₁ rd) := by
   have hY : (r₀ rd).g.V.heap 0x100 = some Y := rfl
   refine ⟨.slot (y := 0x100) hY (.giveUp (by (try dsimp only [r₀, r₁]); decide)) (by (try dsimp only [r₀, r₁]); decide) (by (try dsimp only [r₀, r₁]); decide)
       (fun h => absurd (retained_only shape₀ h) (by (try dsimp only [r₀, r₁]); decide)) (show (1 : Int) = 1 from rfl) V₀_eq
@@ -1485,7 +1485,7 @@ theorem changed {x : Nat} (hx : H₄ x ≠ V₀.heap x) : x = 0x80 := by
 give-up passed to the thread and frees `z`, leaving `y`'s `stale` word
 dangling. -/
 theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
-    OtherStep A Q hf (single 0x80) (fun _ => 0) (r₁ rd) (r₄ rd) := by
+    OtherStep A [] Q hf (single 0x80) (fun _ => 0) (r₁ rd) (r₄ rd) := by
   have hE := envPrim hV
   have hmv := (drop rd).rcMove
   refine ⟨.prim hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -1552,7 +1552,7 @@ theorem objAt (rd : ByteReader) (h : ObjAt A rd 0x100 Y) : ObjAt A (rd₅ rd) 0x
     Nat.add_sub_cancel_left]
   exact List.getElem?_eq_getElem (by omega)
 
-theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r₄ rd) (r₅ rd) := by
+theorem store (rd : ByteReader) : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) (r₄ rd) (r₅ rd) := by
   have hY : (r₄ rd).g.V.heap 0x100 = some Y := rfl
   have hoff : ∀ x, x ≠ 0x100 → (r₅ rd).g.V.heap x = (r₄ rd).g.V.heap x := fun x e => by
     show (if x = 0x100 then _ else _) = _
@@ -1604,9 +1604,9 @@ the middle state `y` is a `stale` source, its word dangling after the
 drop, and at the end `z` is gone, `y`'s slot holds `lean_box(0)` (in its
 bytes too), the ledger is empty and the discipline holds. -/
 example : ∃ rd, V₀.WF A rd ∧
-    OtherStep A Q hf (fun _ => 0) (single 0x80) (r₀ rd) (r₁ rd) ∧
-    OtherStep A Q hf (single 0x80) (fun _ => 0) (r₁ rd) (r₄ rd) ∧
-    OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r₄ rd) (r₅ rd) ∧
+    OtherStep A [] Q hf (fun _ => 0) (single 0x80) (r₀ rd) (r₁ rd) ∧
+    OtherStep A [] Q hf (single 0x80) (fun _ => 0) (r₁ rd) (r₄ rd) ∧
+    OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) (r₄ rd) (r₅ rd) ∧
     Discipline Q hf (r₄ rd) ∧ (r₄ rd).g.V.heap 0x80 = none ∧
       0 < (r₄ rd).g.L.count (.stale 0x100 0x80) ∧
     Discipline Q hf (r₅ rd) ∧ ObjAt A (r₅ rd).g.rd 0x100 Y₂ ∧ (r₅ rd).g.L = [] := by
@@ -1747,7 +1747,7 @@ theorem bad_premise : ¬ (sBad.g.rd = s₀.g.rd ∨ (X.1, .array 2 ([1].set 0 1)
 /-- Every other premise of the slot rule holds: given the byte premise,
 the rewrite would be a slot step. -/
 theorem bad_of_premise (hb : sBad.g.rd = s₀.g.rd ∨ (X.1, .array 2 ([1].set 0 1)) ≠ X) :
-    EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g := by
+    EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g := by
   have hX : s₀.g.V.heap 0x200 = some X := rfl
   refine .slot (y := 0x200) hX act (by decide) id
       (fun h => ?_) (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl
@@ -1765,12 +1765,12 @@ rule it is a step of (the assumed step `bad_assumed`, the update
 writes: the call holds the array, so `OtherStep.notHeld` rules out the
 byte change. -/
 theorem bad_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
-    (h : OtherStep A Q hf c p s₀ s') : False :=
+    (h : OtherStep A [] Q hf c p s₀ s') : False :=
   absurd (h.notHeld 0x200 X rfl (by decide)
     (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) (by decide)
 
 /-- A store that changes the element, its word written: a slot step. -/
-theorem store : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
+theorem store : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
   have hX : s₀.g.V.heap 0x200 = some X := rfl
   have hA : SlotAct 0x200 X s₀.g.L X₂ g₂.L (fun _ => 0) (fun _ => 0) :=
     SlotAct.store (u := 1) (v := 3) (.array (i := 0) rfl) fun h => absurd h (by decide)
@@ -1784,14 +1784,14 @@ theorem store : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
 
 /-- As another thread's step, the element store is ruled out: the call
 holds the array. -/
-example (h : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ ⟨g₂, heldOf hl, fun _ => False,
+example (h : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀ ⟨g₂, heldOf hl, fun _ => False,
     fun _ => False⟩) : False :=
   absurd (h.notHeld 0x200 X rfl (by decide) (.inl (by decide))) (by decide)
 
 /-- The rewrite of `0x220` with the heap kept, as an assumed step. -/
 def gBad : GState := ⟨V₀, rdBad, heldOf hl, [], [], [], [], [], [], []⟩
 
-theorem bad_assumed : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g gBad := by
+theorem bad_assumed : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g gBad := by
   refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _) (fun x h => absurd rfl h)
     (funext fun q => by show heldOf hl q = heldOf hl q + 0 - 0; omega) (fun _ => Nat.zero_le _) id rfl rfl rfl (fun _ _ h h' => by
       change s₀.g.V.heap _ = _ at h'; rw [h] at h'; cases h') (fun x o h => ⟨o, h⟩) rfl rfl (fun x o o' h h' => by
@@ -1816,7 +1816,7 @@ theorem bad_assumed : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g gBad := by
 
 /-- The same rewrite as an in-place update (`UpdateStep`), the element
 stored over itself: the array kept, `0x220` written. -/
-theorem bad_update : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :=
+theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :=
   .update (y := 0x200) (o := X) (o' := (X.1, .array 2 ([1].set 0 1)))
     { obj := rfl
       act := .store (u := 1) (v := 1) (.array (i := 0) rfl)
@@ -1842,10 +1842,10 @@ theorem bad_update : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :=
 
 /-- As another thread's steps from `s₀`, the assumed rewrite and the
 update are ruled out (`bad_not_other`). -/
-example {c p : Nat → Nat} (h : OtherStep A Q hf c p s₀ ⟨gBad, heldOf hl, fun _ => False, fun _ => False⟩) :
+example {c p : Nat → Nat} (h : OtherStep A [] Q hf c p s₀ ⟨gBad, heldOf hl, fun _ => False, fun _ => False⟩) :
     False := bad_not_other (by decide) h
 
-example {c p : Nat → Nat} (h : OtherStep A Q hf c p s₀ sBad) : False := bad_not_other (by decide) h
+example {c p : Nat → Nat} (h : OtherStep A [] Q hf c p s₀ sBad) : False := bad_not_other (by decide) h
 
 /-- The rewrite changes only the array (`GState.Changed`): the heap is
 kept and the array is the only object. -/
@@ -1866,7 +1866,7 @@ hold the array**: the byte rule asks only that the call and the caller
 hold no reference to a changed unshared object, and that the changed
 object be `OtherAccessible`, reached through the other threads'
 references taken together (the assumed step names no single writer). -/
-theorem bad_other_free : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₀
+theorem bad_other_free : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₀
     ⟨gBad, fun _ => 0, fun _ => False, fun _ => False⟩ := by
   refine ⟨bad_assumed, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun _ _ _ _ _ => rfl, fun x o o' y ho ho' hlt _ _ => ?_,
@@ -1887,8 +1887,8 @@ theorem bad_other_free : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₀
 /-- **A stutter is another thread's step** with the call holding the
 array: nothing changes (`GState.not_changed`), so the byte rule asks
 nothing. -/
-theorem stutter : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₀ := by
-  have hE : EnvStep A Q hf (fun _ => 0) (fun _ => 0) s₀.g s₀.g :=
+theorem stutter : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀ s₀ := by
+  have hE : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g s₀.g :=
     .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _) (fun x h => absurd rfl h)
       (funext fun q => by show heldOf hl q = heldOf hl q + 0 - 0; omega) (fun _ => Nat.zero_le _) id
       rfl rfl rfl (fun _ _ h h' => by rw [h] at h'; cases h') (fun x o h => ⟨o, h⟩) rfl rfl
@@ -1967,7 +1967,7 @@ is not `OtherAccessible`, not on or reached from the deletion list, not
 reserved and not reached by parked references, so `OtherStep.access`'s
 byte clause (`GState.Changed`) rejects the byte change. -/
 theorem reach_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
-    (h : OtherStep A Q hf c p u₀ s') : False := by
+    (h : OtherStep A [] Q hf c p u₀ s') : False := by
   rcases h.access 0x200 (.inl (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with
     h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
   · exact absurd h0 (by decide)
@@ -1978,7 +1978,7 @@ theorem reach_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 
 
 /-- The `SlotBytes` assumed rewrite, from `u₀`'s state, is ruled out. -/
 example {c p : Nat → Nat}
-    (h : OtherStep A Q hf c p u₀ ⟨{ u₀.g with rd := SlotBytes.rdBad }, heldOf hl, fun _ => False,
+    (h : OtherStep A [] Q hf c p u₀ ⟨{ u₀.g with rd := SlotBytes.rdBad }, heldOf hl, fun _ => False,
       fun _ => False⟩) : False :=
   reach_not_other (by decide) h
 
@@ -2014,7 +2014,7 @@ theorem reserved : w₀.g.Reserved 0x200 := ⟨mk, List.mem_singleton_self _, Li
 
 /-- **No step changing `0x220` is another thread's from `w₀`.** -/
 theorem reserved_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd₀ 0x220)
-    (h : OtherStep A Q hf c p w₀ s') : False := by
+    (h : OtherStep A [] Q hf c p w₀ s') : False := by
   rcases h.reserved 0x200 reserved
       (.inl (.inr ⟨X, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with hw | ⟨-, hn⟩
   · obtain ⟨N, -, hN, hMW, -⟩ := hw.writes
@@ -2030,7 +2030,7 @@ theorem reserved_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x2
 
 /-- The `SlotBytes` assumed rewrite, from `w₀`'s state, is ruled out. -/
 example {c p : Nat → Nat}
-    (h : OtherStep A Q hf c p w₀ ⟨{ w₀.g with rd := SlotBytes.rdBad }, fun _ => 0, fun _ => False,
+    (h : OtherStep A [] Q hf c p w₀ ⟨{ w₀.g with rd := SlotBytes.rdBad }, fun _ => 0, fun _ => False,
       fun _ => False⟩) : False :=
   reserved_not_other (by decide) h
 
@@ -2106,7 +2106,7 @@ is reached by no reference the other threads use (its references are the
 paused thread's), and is not on or reached from the deletion list,
 reserved, or reached by a marking's parked references. -/
 theorem lender_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 ≠ rd 0x220)
-    (h : OtherStep A Q hf c p v₀ s') : False := by
+    (h : OtherStep A [] Q hf c p v₀ s') : False := by
   rcases h.access 0x200 (.inl (.inr ⟨Xm, rfl, fun hA => hs (hA 0x220 (by decide) (by decide))⟩)) with
     h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
   · exact absurd h0 (by decide)
@@ -2149,7 +2149,7 @@ def g₁ : GState :=
 theorem objAt₀ : ObjAt A g₀.rd 0x300 R := by decide
 
 /-- `Ref.set` of `lean_box(1)` (`lean_st_ref_swap`): a write step, its bytes the new word's. -/
-theorem set : EnvStep A Q hf (fun _ => 0) (fun _ => 0) g₀ g₁ := by
+theorem set : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) g₀ g₁ := by
   refine .write (x := 0x300) (o := R) (b := R₂.2) rfl .ref (by decide) id (.inl not_retained) rfl
     (fun y => ?_) (fun y => ?_) (fun _ => Nat.zero_le _) rfl (fun _ => rfl) rfl rfl rfl
     (fun _ y h => absurd h (Nat.lt_irrefl 0)) (fun x hx => ?_) (fun _ => by decide) rfl rfl
@@ -2300,13 +2300,13 @@ bytes keep the layout: a reader encoding the heap with the region in it
 lays out the state before and after it (`wf'`), which is the assumed
 step's layout premise. -/
 example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
-    OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (RefInStruct.sr rd)
+    OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (RefInStruct.sr rd)
       (s' rd) ∧ Discipline (fun _ => False) (fun _ => 0) (s' rd) ∧
       Visible (fun _ => 0) (s' rd) 0x400 ∧ Visible (fun _ => 0) (s' rd) 0x500 ∧
       ¬ Visible (fun _ => 0) (s' rd) 0x200 := by
   obtain ⟨rd, hV, hV'⟩ := wf'
   refine ⟨rd, hV.laid, hV'.laid, ?_⟩
-  have hE : EnvStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+  have hE : EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (RefInStruct.sr rd).g (s' rd).g := by
     refine .assumed (own := fun _ => 0) (fun _ => Nat.zero_le _)
       (fun x hx => .inl (old_none (fresh hx))) rfl (fun _ => Nat.zero_le _) (fun _ => inv') rfl rfl rfl
@@ -2330,7 +2330,7 @@ example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
       · obtain rfl := P_only hz
         exact ⟨w, rfl, rfl, by simp [RefInStruct.sr, RefInStruct.src], GState.not_marked_nil rfl _⟩
       · rw [w_refs] at hz; exact absurd hz (Nat.lt_irrefl 0)
-  have hstep : OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
+  have hstep : OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (RefInStruct.sr rd) (s' rd) := by
     refine ⟨hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
       fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
@@ -2604,9 +2604,9 @@ box, on the write set `[box]`, within the protected `Q`, from the
 discipline at entry: nothing is asked of the other thread's step; the
 box's change is `+1`. -/
 theorem protected_run {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∃ tr c p d, ARun (OwnStep A Q caller) (OtherStep A Q caller) tr c p d (s₀ rd) (s₂ rd) ∧
+    ∃ tr c p d, ARun (OwnStep A [] Q caller) (OtherStep A [] Q caller) tr c p d (s₀ rd) (s₂ rd) ∧
       CallOwnedBalanced V₀.heap [] H₂ [] [0x40] c p d ∧ d 0x40 = 1 := by
-  have htr := TRun.env (own := fun c p s₁ s₂ => OwnStep A Q caller c p s₁ s₂ ∧
+  have htr := TRun.env (own := fun c p s₁ s₂ => OwnStep A [] Q caller c p s₁ s₂ ∧
       ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ [0x40])
     (envStep hV) (.own ⟨ownStep rd, own_bodies rd⟩ (.done _))
   have hQ : ∀ b ∈ ([0x40] : List Nat), Q b := fun b hb => by

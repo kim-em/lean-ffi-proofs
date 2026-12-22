@@ -96,7 +96,7 @@ needs the premise throughout.
 
 namespace LeanObjectModel
 
-variable {A : AddrProfile}
+variable {A : AddrProfile} {Ψ : RetPolicy}
 
 /-! ## Physical reads and owning reach -/
 
@@ -249,7 +249,7 @@ variable {Q : Nat → Prop} {hf : Nat → Nat}
 deletion list still allocated after it, unless the object is one the
 other threads reach and the call does not see (`OtherStep`'s rule on
 `stale` entries: a slot operation's source, `SlotAct`). -/
-theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
     {b : Nat} (hb : (s'.g.V.heap b).isSome) (hbD : b ∉ s.g.D)
     (hk : ¬ (Accessible hf s b ∧ ¬ Visible hf s b)) (a : Nat) :
     s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) :=
@@ -272,7 +272,7 @@ theorem Discipline.protected_seen {s : RunState} (hd : Discipline Q hf s) {b : N
 /-- **Another thread's step keeps a protected object**, from a state of
 the discipline: its body, and its `stale` entries. -/
 theorem OtherStep.keeps_protected {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) {b : Nat} (hb : Q b) :
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) {b : Nat} (hb : Q b) :
     (s.g.V.heap b).map Prod.snd = (s'.g.V.heap b).map Prod.snd ∧
       ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   obtain ⟨hr, hd', -⟩ := h.discipline hd
@@ -286,7 +286,7 @@ unchanged, and keeps its `stale` entries, when no marking reserves it
 (a marking's own step writes the count of what it reserves,
 `OtherStep.keeps_reserved`). -/
 theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') (_hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
+    (h : OtherStep A Ψ Q hf c p s s') (_hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome)
     (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
@@ -304,7 +304,7 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
 what a marking reserves**: only the marking's own steps change it
 (`OtherStep.reserved`), and those write its count alone. -/
 theorem OtherStep.keeps_reserved {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Q hf c p s s') {b : Nat} (hb : s.g.Reserved b) (hbl : (s.g.V.heap b).isSome) :
+    (h : OtherStep A Ψ Q hf c p s s') {b : Nat} (hb : s.g.Reserved b) (hbl : (s.g.V.heap b).isSome) :
     (s.g.V.heap b).map Prod.snd = (s'.g.V.heap b).map Prod.snd ∧
       ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   by_cases hne : s'.g.V.heap b ≠ s.g.V.heap b ∨
@@ -329,7 +329,7 @@ theorem OtherStep.keeps_reserved {c p : Nat → Nat} {s s' : RunState}
 
 /-- An allocated object beyond the other threads' reach and deletions,
 and reserved by no marking, stays so across another thread's step. -/
-theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
     (hsh : s.g.DelShape) {b : Nat} (hb : (s.g.V.heap b).isSome) (hna : ¬ Accessible hf s b)
     (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     (s'.g.V.heap b).isSome ∧ ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
@@ -347,7 +347,7 @@ across the call's own step, unless the step publishes it
 (`OwnStepPublishes`: a shared thunk's value may publish a shared object
 they do not reach, whoever holds it). -/
 theorem OwnStepM.unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q Qm hf c p s s')
+    (h : OwnStepM A Ψ Q Qm hf c p s s')
     (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b)
     (hpub : ¬ OwnStepPublishes Q hf c s s' b) :
     ¬ Accessible hf s' b ∧ ¬ DelAccess s' b :=
@@ -359,7 +359,7 @@ call's own step allocates (absent before it) is neither `Accessible`
 nor `DelAccess` after it. With `OtherStep.unreached` and
 `OwnStepM.unreached` it stays so, and allocated across the other
 threads' steps, until the call frees it. -/
-theorem OwnStepM.fresh_unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OwnStepM A Q Qm hf c p s s')
+theorem OwnStepM.fresh_unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OwnStepM A Ψ Q Qm hf c p s s')
     (hinv : s.g.Inv) {b : Nat} (hb : s.g.V.heap b = none) :
     ¬ Accessible hf s' b ∧ ¬ DelAccess s' b := by
   refine ⟨fun ha => ?_, fun ha => ?_⟩
@@ -378,7 +378,7 @@ variable {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState �
 /-- A traced run whose own steps are `OwnPrimStep`s is one of `OwnStep`s,
 on the same trace. -/
 theorem TRun.ofPrim {Q : Nat → Prop} {hf : Nat → Nat} (h : TRun (OwnPrimStep A Q hf) env tr c p s s') :
-    TRun (OwnStep A Q hf) env tr c p s s' :=
+    TRun (OwnStep A Ψ Q hf) env tr c p s s' :=
   h.mono (fun _ _ _ _ h => h.ownStep) fun _ _ _ _ h => h
 
 /-- An invariant of every step of a traced run holds before each of
@@ -401,8 +401,8 @@ discipline is from a state of the global invariant (`OwnStep.discipline`,
 the steps. -/
 theorem TRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {tr : List RunStep}
     {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
-    (h : TRun (OwnStep A Q hf) (OtherStep A Q hf) tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' := by
+    (h : TRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p s s') :
+    ∃ d, ARun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p d s s' := by
   have h' := h.withInv (I := Discipline Q hf) (fun _ _ _ _ hs hd => (hs.discipline hd).2.1)
     (fun _ _ _ _ hs hd => (hs.discipline hd).2.1) hd
   obtain ⟨d, hd'⟩ := (h'.mono (fun _ _ _ _ hs => ⟨hs.1, hs.2.inv⟩) fun _ _ _ _ hs => hs).accounting
@@ -411,8 +411,8 @@ theorem TRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {tr : L
 /-- `TRun.accounting_discipline` for a run, at one of its traces. -/
 theorem GRun.accounting_discipline {Q : Nat → Prop} {hf : Nat → Nat} {c p : Nat → Nat}
     {s s' : RunState} (hd : Discipline Q hf s)
-    (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s') :
-    ∃ tr d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' :=
+    (h : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c p s s') :
+    ∃ tr d, ARun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p d s s' :=
   let ⟨tr, ht⟩ := GRun.iff_trace.mp h
   let ⟨d, hd'⟩ := ht.accounting_discipline hd
   ⟨tr, d, hd'⟩
@@ -432,13 +432,13 @@ marking's own steps writing its count alone
 (`OtherStep.keeps_reserved`). -/
 theorem TRun.balanced_protected {Q : Nat → Prop} {hf : Nat → Nat} {W : List Nat} (hW : W.Nodup)
     {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState} (hd : Discipline Q hf s)
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Ψ Q hf c p s₁ s₂ ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
-      (fun c p s₁ s₂ => OtherStep A Q hf c p s₁ s₂ ∧ ∀ b ∈ W, ¬ Q b →
+      (fun c p s₁ s₂ => OtherStep A Ψ Q hf c p s₁ s₂ ∧ ∀ b ∈ W, ¬ Q b →
         (s₁.g.V.heap b = none ∨ Accessible hf s₁ b ∨ DelAccess s₁ b) →
         (s₁.g.V.heap b).map Prod.snd = (s₂.g.V.heap b).map Prod.snd ∧
           ∀ a, s₂.g.L.count (.stale b a) = s₁.g.L.count (.stale b a)) tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' ∧
+    ∃ d, ARun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d := by
   have h' := h.withInv (I := Discipline Q hf) (fun _ _ _ _ hs hd => (hs.1.discipline hd).2.1)
     (fun _ _ _ _ hs hd => (hs.1.discipline hd).2.1) hd
@@ -466,10 +466,10 @@ on `W`. -/
 theorem TRun.balanced_protected_of_sub {Q : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
     (hW : W.Nodup) (hWQ : ∀ b ∈ W, Q b) {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
     (hd : Discipline Q hf s)
-    (h : TRun (fun c p s₁ s₂ => OwnStep A Q hf c p s₁ s₂ ∧
+    (h : TRun (fun c p s₁ s₂ => OwnStep A Ψ Q hf c p s₁ s₂ ∧
         ∀ x, (s₁.g.V.heap x).map Prod.snd ≠ (s₂.g.V.heap x).map Prod.snd → x ∈ W)
-      (OtherStep A Q hf) tr c p s s') :
-    ∃ d, ARun (OwnStep A Q hf) (OtherStep A Q hf) tr c p d s s' ∧
+      (OtherStep A Ψ Q hf) tr c p s s') :
+    ∃ d, ARun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p d s s' ∧
       CallOwnedBalanced s.g.V.heap s.g.L s'.g.V.heap s'.g.L W c p d :=
   TRun.balanced_protected hW hd
     (h.mono (fun _ _ _ _ hs => hs) fun _ _ _ _ hs => ⟨hs, fun b hb hq _ => absurd (hWQ b hb) hq⟩)

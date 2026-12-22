@@ -90,7 +90,7 @@ theorem not_otherAccessible {x : Nat} : ¬ OtherAccessible hf b₀ x :=
 are the paused thread's: a `lean_inc(a)` by a thread that borrows `a`'s
 pointer from it is outside the claim. -/
 theorem borrow_not_other {c p : Nat → Nat} {s' : RunState}
-    (h : OtherStep A Q hf c p b₀ s') (hs : s'.g.V.heap 0x40 ≠ b₀.g.V.heap 0x40) : False := by
+    (h : OtherStep A [] Q hf c p b₀ s') (hs : s'.g.V.heap 0x40 ≠ b₀.g.V.heap 0x40) : False := by
   rcases h.access 0x40 (.inl (.inl hs)) with h0 | ho | ⟨-, hd⟩ | ⟨-, hr⟩ | ⟨-, hp⟩
   · cases h0
   · exact not_otherAccessible ho
@@ -136,7 +136,7 @@ theorem only {x : Nat} (hx : o₀.g.Changed o₁.g x ∨ 0 < pInc x) :
 /-- **The second thread's `lean_inc(a)` is another thread's step**: it
 increments through its own reference, which `OtherAccessible` counts,
 while the paused acquisition stays as it was. -/
-theorem own_inc : OtherStep A Q hf (fun _ => 0) pInc o₀ o₁ := by
+theorem own_inc : OtherStep A [] Q hf (fun _ => 0) pInc o₀ o₁ := by
   have hI : IncRefN 0x40 1 (V (-2)) (setRcBytes rd (-2))
       (.ok (V (-3), setRcBytes (setRcBytes rd (-2)) (-3))) := by
     refine ⟨bx (-2), rfl, ?_, setRcBytes_writes _ _, ?_⟩
