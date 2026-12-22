@@ -1230,10 +1230,15 @@ and its exit are on main.
     exhaust, so neither refers to the fresh address, `Unreferenced`).
     The retirement's "no entry from it" is derived from the discipline
     (`Discipline.noSrc_of_mine`: no `stale` entry is from an object the
-    call holds), not assumed. The environment's grants are packable
-    and within `mallocMax` (`RuntimeEnv.Packable`, which a profile no
-    wider than `2 ^ 48` gives, and a size bound), as `AllocStep.alloc`
-    asks and `FreshBlock` does not say. The retired block is an
+    call holds), not assumed. A grant's packability and size
+    bound (`AllocStep.alloc`'s, which `FreshBlock` does not say) are
+    premises about the grants a run takes (`Packable r`, a size within
+    `mallocMax`; a profile no wider than `2 ^ 48` gives the first,
+    `RuntimeEnv.packable_of_le`), asked only on the branches that
+    allocate: none for a boxed or shared number result
+    (`BigResult.ownRun`) or for no literal (`DecodeDecimalLit.ownRun`,
+    which asks every grant's for a literal, the number's block being
+    unnamed by the contract). The retired block is an
     ordinary raw token of the call's: the model admits the call's
     writing or adopting it before its free, which `apply_oversat` does
     not do (an over-approximation of the call's steps; `FreeRetired`
@@ -1242,11 +1247,15 @@ and its exit are on main.
     abstraction (a temporary block is scratch storage, `ScratchOnly`; a
     result's blocks are fresh where the contract allocates them:
     `DecodeDecimalLit` drops the string first, though the runtime may
-    reuse the scan's cell); separately, the temporaries' references and
-    skips are erased at the call's granularity, sound under the trusted
-    `BigTempQuiet` (`BigTempQuiet.project`), which concerns the finer
-    model's window of states, not the runs' states, so is not a premise
-    of theirs.
+    reuse the scan's cell; a temporary reference is not a step of
+    theirs). That erasing the temporaries is sound is a separate,
+    narrower result: for an argument frozen through the call, under the
+    trusted `BigTempQuiet` (`BigTempQuiet.project`), which concerns the
+    finer model's window of states, not the runs' states, so is not a
+    premise of theirs. At a live shared count it is not proved (Missing,
+    below). A release (`ReleaseClosure.ownRun`) is from a laid-out
+    state, so the closure is encoded (`ObjAt`) and the captures it
+    increments and drops are the words the runtime loads.
     Non-vacuity: a retirement and a freeing drop by the call
     (`tests/LeanObjectModelTests/OwnRuns.lean`).
   - A call's operations over the global invariant
@@ -1526,7 +1535,13 @@ and its exit are on main.
       with an increment pending for an edge already written (the ledger
       does not attribute a pending increment to its edge); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s); `BigTempQuiet` derived from the interference
+      `RelyRC.lean`'s); the erasure of a big-number call's temporaries
+      at a live shared count (not frozen): other threads' increments can
+      carry the count into the sticky-drop band between a temporary's
+      `lean_inc` and its `lean_dec`, which then skips, so the pair does
+      not cancel and erasing it needs an interference condition that
+      `BigTempQuiet` (frozen arguments only) does not state;
+      `BigTempQuiet` derived from the interference
       rules rather than assumed in the atomic model (its first clause is
       proved for whole primitives, `GRun.frozen`), with the attribution
       of the skips to the call's own checks;
