@@ -613,6 +613,74 @@ structure Marking where
 def Marking.walk (r : Marking) (H : LeanHeap) : MarkWalk := ⟨H, r.todo, r.cap, r.reqs, r.done⟩
 
 /-- A state of the interleaving with the global invariant's RC state:
+/-- **What keeps the target of an in-flight increment alive** until the
+increment lands: the reference, or the slot, the incrementing thread
+borrowed it through, kept by that thread (ghost state, as a marking's
+parked references are):
+- `parked q`: a reference to `q`, the target itself, that the thread
+  holds and parks for the increment (`lean_inc` of an object it owns,
+  copying its reference);
+- `slot chain`: a slot to the target of the last object of `chain`,
+  read by the thread through owning edges from the first, whose
+  reference it parks (`lean_ctor_get` of a field of an object it holds,
+  then `lean_inc`; a field of a field through a longer chain);
+- `persistent chain`: the same from a persistent first object (a global,
+  or a thunk's or a borrowed persistent object's, which no count change
+  frees), no reference parked.
+Which of the last object's slots to the target is the thread's is not
+recorded: the lender is an owning edge (`GState.OwnsEdge`), more slots
+than the entries discounting them. -/
+inductive Lender where
+  | parked (q : Nat)
+  | slot (chain : List Nat)
+  | persistent (chain : List Nat)
+  deriving DecidableEq, Repr
+
+/-- The references a lender parks: the reference `parked` names, a
+slot's chain's first object's. -/
+def Lender.parkedAt : Lender → Nat → Nat
+  | .parked q, x => if x = q then 1 else 0
+  | .slot (r :: _), x => if x = r then 1 else 0
+  | .slot [], _ => 0
+  | .persistent _, _ => 0
+
+/-- The objects a lender's slot hangs from: its chain's. -/
+def Lender.nodes : Lender → List Nat
+  | .parked _ => []
+  | .slot chain => chain
+  | .persistent chain => chain
+
+/-- **An operation in flight on another thread** that the ledger's
+pending entries record and that the call's run does not finish (ghost
+state): `acquire a n l`, a held-reference acquisition of `n` references
+to a multi-threaded `a` whose atomic add has not run (`n` `incPending a`
+entries, `PendingWF.ledger`: `lean_inc_ref_n`'s inline batch, at most
+`LEAN_RC_INC_MAX`, `PendingOp.OK`, or `n = 1`, `lean_inc`'s), with its
+one lender `l`. A larger request on a multi-threaded object is a loop of
+such adds, each checking the count again (`lean_inc_ref_huge_n`): a
+record is the chunk in flight, not the rest of the request; on a
+single-threaded one it is one store, no pending state. Increments for
+slots already written (`lean_mk_array`'s fill, a copy's) are not these
+records but `edgeInc` entries, attributed to their edges. The records
+are those paused at the run's entry: no step adds or removes one
+(`OtherStep.pend_eq`, the own steps' `pend`), so an acquisition begun or
+committed within the run is one primitive step (`Prim.incRefN`). -/
+inductive PendingOp where
+  | acquire (a n : Nat) (lender : Lender)
+  deriving DecidableEq, Repr
+
+/-- The references an operation in flight parks. -/
+def PendingOp.parked : PendingOp → Nat → Nat
+  | .acquire _ _ l => l.parkedAt
+
+/-- The acquisitions of `x` an operation in flight makes. -/
+def PendingOp.acquires : PendingOp → Nat → Nat
+  | .acquire a n _, x => if x = a then n else 0
+
+/-- The objects an operation in flight's lender hangs from. -/
+def PendingOp.nodes : PendingOp → List Nat
+  | .acquire _ _ l => l.nodes
+
 the view and bytes, the references all threads own (`held`), the ledger
 of transfers in flight, the objects being deleted (`D`, which the global
 invariant reads) and the deletions in progress that hold them (`dels`,
@@ -646,6 +714,7 @@ structure GState where
   resv : List (Nat × Nat) := []
   marks : List Marking := []
 
+  pend : List PendingOp := []
 /-- The objects marked so far by a marking in progress, or by one whose
 worklist growth failed (`Marking.done`): shared by count, not yet
 published. -/
@@ -820,6 +889,21 @@ theorem GState.callParked_le_of_one {g : GState} {m : Nat → Nat}
     · exact Nat.zero_le _
 
 /-- With no marking in progress nothing is parked. -/
+/-- The references the operations in flight park (`PendingOp.parked`),
+summed over them. -/
+def GState.pendHeld (g : GState) (q : Nat) : Nat := (g.pend.map fun op => op.parked q).sum
+
+/-- The acquisitions of `a` in flight (`PendingOp.acquires`), summed. -/
+def GState.pendAcq (g : GState) (a : Nat) : Nat := (g.pend.map fun op => op.acquires a).sum
+
+/-- With no operation in flight nothing is parked for one. -/
+theorem GState.pendHeld_nil {g : GState} (h : g.pend = []) (q : Nat) : g.pendHeld q = 0 := by
+  simp [GState.pendHeld, h]
+
+/-- With no operation in flight no acquisition is. -/
+theorem GState.pendAcq_nil {g : GState} (h : g.pend = []) (a : Nat) : g.pendAcq a = 0 := by
+  simp [GState.pendAcq, h]
+
 theorem GState.markHeld_nil {g : GState} (h : g.marks = []) (q : Nat) : g.markHeld q = 0 := by
   simp [GState.markHeld, h]
 
@@ -1630,7 +1714,7 @@ deletion, `DecRef`'s, is whole), and so the storage tokens (no primitive
 allocates raw storage or frees a pending block). -/
 def EnvPrim (A : AddrProfile) (c p : Nat → Nat) (s s' : GState) : Prop :=
   Prim A c p s s'.V s'.rd s'.L ∧ s'.held = (fun q => s.held q + p q - c q) ∧ s'.D = s.D ∧ s'.Inv ∧
-    s'.dels = s.dels ∧ s'.raw = s.raw ∧ s'.resv = s.resv ∧ s'.marks = s.marks
+    s'.dels = s.dels ∧ s'.raw = s.raw ∧ s'.resv = s.resv ∧ s'.marks = s.marks ∧ s'.pend = s.pend
 
 theorem EnvPrim.inv {c p : Nat → Nat} {s s' : GState} (h : EnvPrim A c p s s') : s'.Inv := h.2.2.2.1
 
@@ -3048,6 +3132,7 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   objAt : ObjAt A s.rd y o → ObjAt A s'.rd y o'
   padded : ZeroPadded s.rd y o → ZeroPadded s'.rd y o'
 
+  pend : s'.pend = s.pend
 /-- **One step of an object the caller lets the call update in place**
 (trusted: docs/TRUST.md; `GRun.callMut`), the caller holding `held`
 references to it: it keeps its body, its tag, `m_other` and `m_cs_sz`,
@@ -6526,29 +6611,184 @@ theorem CallAccessible.not_of_staleSource {hf : Nat → Nat} {s : RunState} (hin
 whose caller's other references `hf` protect the objects `Q` (trusted:
 docs/TRUST.md). The runtime's state is in it at the call's entry; that
 each modelled step keeps it is proved (`OwnStep.discipline`,
+/-- An owning edge from `y` to `x`: `y` holds more slots to `x` than its
+`stale` entries and attributed pending increments (`edgeInc`) to `x`
+discount. -/
+def GState.OwnsEdge (g : GState) (y x : Nat) : Prop :=
+  ∃ o, g.V.heap y = some o ∧ g.L.count (.stale y x) + g.L.count (.edgeInc y x) < o.2.refs.count x
+
+/-- **A chain of owning edges to `a`, in `g`**: nonempty, off the
+deletion list, each next object by an owning edge from the one before,
+and `a` by an owning edge from the last. -/
+def GState.ChainTo (g : GState) (chain : List Nat) (a : Nat) : Prop :=
+  chain ≠ [] ∧ (∀ y ∈ chain, y ∉ g.D) ∧
+    (∀ k y x, chain[k]? = some y → chain[k+1]? = some x → g.OwnsEdge y x) ∧
+    ∃ src, chain.getLast? = some src ∧ g.OwnsEdge src a
+
+/-- **A lender of an acquisition of `a`, in `g`**: a parked reference to
+`a` itself; or a chain of owning edges to `a` (`GState.ChainTo`) from a
+parked root, or from a persistent one. -/
+def Lender.OK (g : GState) (a : Nat) : Lender → Prop
+  | .parked q => q = a
+  | .slot chain => g.ChainTo chain a
+  | .persistent chain => g.ChainTo chain a ∧
+      ∃ r o, chain.head? = some r ∧ g.V.heap r = some o ∧ o.1.rc = 0
+
+/-- An operation in flight is one atomic add's (at most `LEAN_RC_INC_MAX`
+references, `lean_inc_ref_n`'s inline bound) and its lender is one
+(`Lender.OK`). -/
+def PendingOp.OK (g : GState) : PendingOp → Prop
+  | .acquire a n l => n ≤ Layout.rcIncMax ∧ l.OK g a
+
+/-- **The operations in flight, well formed** (ghost state, extended by
+later kinds of operation): the ledger's pending acquisitions of each
+object are the acquisitions in flight (`incPending a` entries as many
+as the `acquire a` records' counts), and each operation's lender is
+one. -/
+structure GState.PendingWF (g : GState) : Prop where
+  ledger : ∀ a, g.L.count (.incPending a) = g.pendAcq a
+  lender : ∀ op ∈ g.pend, op.OK g
+
+/-- With no operation in flight and no increment pending, the record is
+well formed. -/
+theorem GState.PendingWF.nil {g : GState} (hp : g.pend = [] := by rfl)
+    (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp) :
+    g.PendingWF :=
+  ⟨fun a => by rw [hi a, GState.pendAcq_nil hp], fun op h => by rw [hp] at h; cases h⟩
+
+/-- What holds of a chain's first object, and of each next one when of
+the one before, holds of every object of the chain. -/
+theorem chain_forall {chain : List Nat} {P : Nat → Prop} (h0 : ∀ h : 0 < chain.length, P chain[0])
+    (hs : ∀ k (hk : k + 1 < chain.length), P chain[k] → P chain[k + 1]) : ∀ y ∈ chain, P y := by
+  intro y hy
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hy
+  clear hy
+  induction k with
+  | zero => exact h0 hk
+  | succ k ih => exact hs k hk (ih (by omega))
+
+/-- A chain's objects are allocated. -/
+theorem GState.ChainTo.live {g : GState} {chain : List Nat} {a : Nat} (h : g.ChainTo chain a)
+    {y : Nat} (hy : y ∈ chain) : ∃ o, g.V.heap y = some o := by
+  obtain ⟨-, -, hch, src, hlast, o, ho, -⟩ := h
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hy
+  by_cases hk' : k + 1 < chain.length
+  · obtain ⟨o, ho, -⟩ := hch k chain[k] chain[k + 1] (List.getElem?_eq_getElem hk)
+      (List.getElem?_eq_getElem hk')
+    exact ⟨o, ho⟩
+  · have : chain.getLast? = some chain[k] := by
+      rw [List.getLast?_eq_getElem?, show chain.length - 1 = k by omega, List.getElem?_eq_getElem hk]
+    rw [hlast] at this; cases this; exact ⟨o, ho⟩
+
+/-- A chain stays one where its objects stay off the deletion list and
+keep their owning edges. -/
+theorem GState.ChainTo.mono {g g' : GState} {chain : List Nat} {a : Nat} (h : g.ChainTo chain a)
+    (hD : ∀ y ∈ chain, y ∉ g'.D) (hown : ∀ y ∈ chain, ∀ x, g.OwnsEdge y x → g'.OwnsEdge y x) :
+    g'.ChainTo chain a := by
+  obtain ⟨hne, -, hch, src, hlast, he⟩ := h
+  exact ⟨hne, hD, fun k y x hy hx => hown y (List.mem_of_getElem? hy) x (hch k y x hy hx), src, hlast,
+    hown src (List.mem_of_getLast? hlast) a he⟩
+
+/-- A chain's first object, at index 0. -/
+theorem chain_head {chain : List Nat} {r : Nat} (h : chain.head? = some r) :
+    ∀ h0 : 0 < chain.length, chain[0] = r := by
+  match chain, h with
+  | _ :: _, rfl => intro _; rfl
+
+/-- A lender's chain and what roots it: a reference parked to its first
+object (`slot`), or a persistent first object (`persistent`). -/
+theorem Lender.OK.chain {g : GState} {a : Nat} {l : Lender} (h : l.OK g a) (hn : l.nodes ≠ []) :
+    g.ChainTo l.nodes a ∧ ((∀ h0 : 0 < l.nodes.length, l.parkedAt l.nodes[0] = 1) ∨
+      ∀ h0 : 0 < l.nodes.length, ∃ o, g.V.heap l.nodes[0] = some o ∧ o.1.rc = 0) := by
+  cases l with
+  | parked q => exact absurd rfl hn
+  | slot chain =>
+    refine ⟨h, .inl fun h0 => ?_⟩
+    match chain, h0 with
+    | r :: _, _ => simp [Lender.nodes, Lender.parkedAt]
+  | persistent chain =>
+    obtain ⟨hc, r, o, hr, ho, h0⟩ := h
+    refine ⟨hc, .inr fun hl => ⟨o, ?_, h0⟩⟩
+    simp only [Lender.nodes, chain_head hr]; exact ho
+
+/-- A lender's objects are off the deletion list. -/
+theorem Lender.OK.nodes_notD {g : GState} {a : Nat} {l : Lender} (h : l.OK g a) {y : Nat}
+    (hy : y ∈ l.nodes) : y ∉ g.D :=
+  (h.chain (List.ne_nil_of_mem hy)).1.2.1 y hy
+
+/-- A lender's objects are allocated. -/
+theorem Lender.OK.nodes_live {g : GState} {a : Nat} {l : Lender} (h : l.OK g a) {y : Nat}
+    (hy : y ∈ l.nodes) : ∃ o, g.V.heap y = some o :=
+  (h.chain (List.ne_nil_of_mem hy)).1.live hy
+
+/-- An operation in flight's lender's objects are off the deletion list. -/
+theorem PendingOp.OK.nodes_notD {g : GState} {op : PendingOp} (h : op.OK g) {y : Nat}
+    (hy : y ∈ op.nodes) : y ∉ g.D := by
+  cases op with
+  | acquire a n l => exact h.2.nodes_notD hy
+
+/-- **The operations in flight stay well formed** across a step that keeps
+them and the pending acquisitions, and keeps each lender's objects: their
+bodies, a persistent count, off the deletion list, and their `stale`
+entries and attributed pending increments. -/
+theorem GState.PendingWF.step {g g' : GState} (hw : g.PendingWF) (hp : g'.pend = g.pend)
+    (hi : ∀ a, g'.L.count (.incPending a) = g.L.count (.incPending a))
+    (hnode : ∀ op ∈ g.pend, ∀ y ∈ op.nodes, ∀ o, g.V.heap y = some o →
+      (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∧ y ∉ g'.D ∧
+        (∀ z, g'.L.count (.stale y z) = g.L.count (.stale y z)) ∧
+        ∀ z, g'.L.count (.edgeInc y z) = g.L.count (.edgeInc y z)) :
+    g'.PendingWF := by
+  refine ⟨fun a => by rw [hi, hw.ledger]; unfold GState.pendAcq; rw [hp], fun op hop => ?_⟩
+  rw [hp] at hop
+  have hok := hw.lender op hop
+  have hn := hnode op hop
+  -- an owning edge from a lender's object stays one
+  have hown : ∀ y ∈ op.nodes, ∀ x, g.OwnsEdge y x → g'.OwnsEdge y x := fun y hy x ⟨o, ho, hlt⟩ => by
+    obtain ⟨⟨o', ho', hb, -⟩, -, hst, hei⟩ := hn y hy o ho
+    exact ⟨o', ho', by rw [hst, hei, hb]; exact hlt⟩
+  cases op with
+  | acquire t n l =>
+    obtain ⟨hnb, hok⟩ := hok
+    have hD : ∀ y ∈ l.nodes, y ∉ g'.D := fun y hy => by
+      obtain ⟨oy, hoy⟩ := hok.nodes_live hy
+      exact (hn y hy oy hoy).2.1
+    refine ⟨hnb, ?_⟩
+    cases l with
+    | parked q => exact hok
+    | slot chain => exact GState.ChainTo.mono hok hD hown
+    | persistent chain =>
+      obtain ⟨hc, r, o, hr, ho, h0⟩ := hok
+      have hrm : r ∈ chain := List.mem_of_mem_head? hr
+      obtain ⟨⟨o', ho', -, hrc⟩, -⟩ := hn r hrm o ho
+      exact ⟨hc.mono hD hown, r, o', hr, ho', hrc h0⟩
+
 `OtherStep.discipline`), from the steps' rules.
 - `inv`: the global invariant (`GlobalInv`).
 - `markHeld_le`: the references are partitioned by thread: the threads'
   references to `q` include the call's, the caller's and the ones the
   markings in progress or failed park (`GState.markHeld`), apart
   (`Discipline.held_ge`: the call's and the caller's).
-- `committed`: on an object of `Q` the caller holds, the call's and the
-  caller's references are committed: the threads' references to it
-  cover theirs, the markings' parked ones and every pending increment
-  of it (`incPending`), which
-  is another thread's (an acquisition whose atomic add has not run, the
-  acquiring thread's). A pending increment of an edge written before
+- `committed`: on every object, the call's and the caller's references
+  are committed: the threads' references to it cover theirs, the
+  markings' parked ones, the references the operations in flight park
+  as their lenders (`GState.pendHeld`) and every pending increment of it
+  (`incPending`), which is another thread's (an acquisition whose atomic
+  add has not run, the acquiring thread's, counted among `held`). It
+  asks of every object, protected or not, held by the caller or not: a
+  drop of the call's can exhaust an unprotected object, and a pending
+  increment of it would then be outstanding on a freed object
+  (tests/LeanObjectModelTests/RelySteps.lean, `Hazard`); and a callee's
+  discipline asks it of its frame, which holds what its caller keeps
+  (`Discipline.callee`). A pending increment of an edge written before
   its increment (a paused array copy's) is the copying thread's, but is
   not among the references held: attributed to its edge, it is an
   `edgeInc` entry, which this clause does not count, backed by its edge
-  (`pendingEdge`); left unattributed (an `incPending` entry), it counts
-  against an object of `Q` the caller holds, which is outside the
-  discipline when the threads' references leave no room for it; any other
-  object, of `Q` or not, may have one. So too is an object of `Q` while
-  a marking's parked references to it are among `held`: its holders'
-  parking does not make room for the pending increment, and a `start`
-  parking them there is rejected (`OtherStep.notPending`), as a drop of
-  them would be.
+  (`pendingEdge`); left unattributed (an `incPending` entry), it has no
+  operation in flight to account for it (`pendWF`), and is outside the
+  discipline. So too is an object while a marking's parked references
+  to it are among `held`: its holders' parking does not make room for
+  the pending increment, and a `start` parking them there is rejected
+  (`OtherStep.notPending`), as a drop of them would be.
 - `present`: every address of `Q` holds an object.
 - `notDeleting`: no object of `Q` is on the deletion worklist.
 - `skipped`: a skipped increment of an object of `Q` is at an untracked
@@ -6684,8 +6924,8 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   /-- The call's, the caller's and the markings' parked references are among the
   threads', apart. -/
   markHeld_le : ∀ q, s.mine q + hf q + s.g.markHeld q ≤ s.g.held q
-  committed : ∀ q, Q q → 0 < hf q →
-    s.mine q + hf q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q
+  committed : ∀ q,
+    s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q + s.g.L.count (.incPending q) ≤ s.g.held q
   present : ∀ a, Q a → (s.g.V.heap a).isSome
   notDeleting : ∀ a, Q a → a ∉ s.g.D
   skipped : ∀ a o, Q a → s.g.V.heap a = some o → 0 < s.g.L.count (.skippedInc a) →
@@ -6753,6 +6993,15 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
 /-- The call's own records, in progress, have marked only what they reserve
 (`Discipline.callMark`, `Discipline.marked`). -/
 theorem Discipline.callDone {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+  /-- The operations in flight are the ledger's pending acquisitions, each with a lender
+  (`PendingWF`): a reference the acquiring thread holds to the object itself (parked,
+  `Lender.parked`), a slot of an object it holds through a chain of owning edges
+  (`Lender.slot`), or a slot of a persistent object (`Lender.persistent`). Each lender
+  keeps the object alive while the increment is pending, so a drop of the call's
+  exhausts no object with a pending increment where no object it can exhaust has a
+  skipped acquisition or an undercounting reset (`Discipline.noSrcless_of_exhausts`'s
+  `hneg`: a negative correction outside `Q` can still leave the count short). -/
+  pendWF : s.g.PendingWF
     (hd : Discipline Q hf s) : ∀ r ∈ s.g.marks, r.byCall = true → ∀ x ∈ r.done, x ∈ r.res :=
   fun r hr hb => hd.marked r hr (hd.callMark r hr hb).1
 
@@ -6772,6 +7021,18 @@ theorem RunState.markHeld_le_of_nil {hf : Nat → Nat} {s : RunState} (h0 : s.g.
 the same kind (`OwnStep.envStep`), so another thread's step when another
 call takes it:
 - `prim`: a modelled primitive in its domain (`EnvPrim`, legal under its
+/-- **A step keeps the lenders' objects** (`PendingOp.nodes`): each keeps
+its body, a persistent count, stays off the deletion list and keeps its
+`stale` entries. -/
+def GState.PendKept (g g' : GState) : Prop :=
+  ∀ op ∈ g.pend, ∀ y ∈ op.nodes, ∀ o, g.V.heap y = some o →
+    (∃ o', g'.V.heap y = some o' ∧ o'.2 = o.2 ∧ (o.1.rc = 0 → o'.1.rc = 0)) ∧ y ∉ g'.D ∧
+      ∀ z, g'.L.count (.stale y z) = g.L.count (.stale y z)
+
+/-- With no operation in flight, any step keeps the lenders' objects. -/
+theorem GState.PendKept.of_nil {g g' : GState} (h : g.pend = []) : g.PendKept g' := by
+  intro op hop; rw [h] at hop; cases hop
+
   sequential contract over the global invariant; its skipped increments
   are of untracked counts, `Prim.skipsUntracked`), which changes no
   single-threaded object of the caller's protected objects `Q` (a call
@@ -6854,7 +7115,7 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
       (reads : ∀ x o, s.g.V.heap x = none → s'.g.V.heap x = some o →
         ObjAt A s'.g.rd x o ∧ ZeroPadded s'.g.rd x o)
       (stQ : ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x)
-      (marks : s'.g.marks = s.g.marks) (idle : s.g.CallIdle) :
+      (marks : s'.g.marks = s.g.marks) (idle : s.g.CallIdle) (pend : s'.g.pend = s.g.pend) :
       OwnStep A Q hf c p s s'
   | update {s s' : RunState} {y : Nat} {o o' : Obj} (step : UpdateStep A Q c p s.g s'.g y o o')
       (own : c y < s.mine y ∨
@@ -6869,16 +7130,18 @@ inductive OwnStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) :
         r.failed = false ∧ ∀ q, r.parked q ≤ s.mine q)
       (one : (s'.g.marks.filter (·.byCall)).length ≤ 1)
       (mine : s'.mine = s.mine) (mineTok : s'.mineTok = s.mineTok) (hfTok : s'.hfTok = s.hfTok)
-      (c0 : c = fun _ => 0) (p0 : p = fun _ => 0) : OwnStep A Q hf c p s s'
+      (c0 : c = fun _ => 0) (p0 : p = fun _ => 0) (pend : s'.g.pend = s.g.pend) :
+      OwnStep A Q hf c p s s'
 
 /-- A step of another thread (`EnvStep`), with the ownership
 discipline's rules for it:
 - it consumes none of the call's references, nor the caller's `hf`,
   nor the markings' parked ones, before or after it (`notCall`): its
-  consumed ones are among the other threads' in use; and, on an object
-  of `Q` the caller holds, none whose increment is pending, beside the
-  parked ones too (`notPending`: a thread does not release a reference
-  before its acquisition commits);
+  consumed ones are among the other threads' in use; and, on every
+  object, none whose increment is pending, beside the markings' and the
+  operations in flight's parked ones too (`notPending`: a thread does
+  not release a reference before its acquisition commits, nor a lender
+  its parked reference);
 - it changes only objects it has access to: each object it changes, or
   acquires a reference to, was absent before it or is reachable by
   owning edges from an address the other threads hold a reference to
@@ -6947,8 +7210,11 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   parks after it (a reference it consumes that was parked is one a failed marking's
   cleanup spends, `MarkCleanup`, which parks it no more). -/
   notCall : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q ≤ s.g.held q
-  /-- On an object of `Q` the caller holds, none whose increment is pending. -/
-  notPending : ∀ q, Q q → 0 < hf q → c q + s.mine q + hf q + s'.g.markHeld q +
+  /-- None whose increment is pending, nor any an operation in flight parks
+  (`GState.pendHeld`): a thread does not release a reference before its
+  acquisition commits, nor the reference or the chain root it lent the
+  acquisition from. -/
+  notPending : ∀ q, c q + s.mine q + hf q + s'.g.markHeld q + s.g.pendHeld q +
     s.g.L.count (.incPending q) ≤ s.g.held q
   /-- The call's references are unchanged. -/
   mine_eq : s'.mine = s.mine
@@ -7016,6 +7282,13 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
 /-- With no marking in progress before or after a step, nothing is parked:
 `OtherStep.notCall` is that the step consumes none of the call's
 references, nor the caller's. -/
+  /-- The operations in flight are unchanged: their threads are paused part way. -/
+  pend_eq : s'.g.pend = s.g.pend
+  /-- What an operation in flight's lender hangs from (`PendingOp.nodes`: a chain's
+  objects) keeps its body, stays off the deletion list and keeps its `stale` entries:
+  the paused thread holds the chain's root, or it is persistent, and reads through it.
+  Its count may move, but for a persistent one. -/
+  pendFrame : GState.PendKept s.g s'.g
 theorem RunState.notCall_of_nil {c hf : Nat → Nat} {s s' : RunState} (_h0 : s.g.marks = [])
     (h0' : s'.g.marks = []) (h : ∀ q, c q + s.mine q + hf q ≤ s.g.held q) (q : Nat) :
     c q + s.mine q + hf q + s'.g.markHeld q ≤ s.g.held q := by
@@ -7112,6 +7385,7 @@ structure OwnFacts (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) (
   inv : s'.g.Inv
   held : s'.g.held = fun q => s.g.held q + p q - c q
   D : s'.g.D = s.g.D
+  pend : s'.g.pend = s.g.pend
   dels : s'.g.dels = s.g.dels
   move : (∃ fresh, RCMove s.g.V.heap s'.g.V.heap fresh) ∨
     ∃ y o o', UpdateStep A Q c p s.g s'.g y o o' ∧ ¬ Accessible hf s y ∧ ¬ DelAccess s y ∧
@@ -7140,6 +7414,7 @@ theorem AllocStep.produced {c p : Nat → Nat} {s s' : GState} (h : AllocStep A 
       0 < o.2.refs.count x ∧ ∀ e ∈ s.L, e.src ≠ some a := by
   cases h with
   | @adopt _ _ a _ _ _ ha =>
+  pend : s'.g.pend = s.g.pend
     by_cases e : x = a
     · subst e; exact .inl ha
     · simp [single_ne e] at hx

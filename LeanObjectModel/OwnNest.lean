@@ -838,7 +838,7 @@ def ReleaseEntry (σ : RunState) (f : Nat) (fixed : List Nat) (V₁ : AllocView)
   ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ ∧
   ∃ K, ReleaseSkips σ.g.V.heap V₁.heap f K ∧
     s₁ = ⟨⟨V₁, rd₁, fun q => σ.g.held q + argRefs fixed q - single f q, σ.g.L ++ K, σ.g.D, σ.g.dels,
-      σ.g.raw, σ.g.resv, σ.g.marks⟩, fun q => σ.mine q + argRefs fixed q - single f q, σ.mineTok,
+      σ.g.raw, σ.g.resv, σ.g.marks, σ.g.pend⟩, fun q => σ.mine q + argRefs fixed q - single f q, σ.mineTok,
       σ.hfTok⟩
 
 /-- The state at which an over-application of `f` calls its code, from
@@ -863,7 +863,7 @@ def OverEntry (σ : RunState) (rf : Bool) (f : Nat) (hdr : ObjHdr) (fixed : List
         mt = fun b => (σ.mineTok b ∨ b ∉ σ.g.raw ++ σ.g.resv) ∧ b ∈ (f, n) :: σ.g.raw ++ σ.g.resv)) ∧
     s₁ = ⟨⟨V₀, rd₀, fun q => σ.g.held q + argRefs fixed q -
         (if rf = true ∨ hdr.rc = 1 then single f q else 0), σ.g.L ++ K, σ.g.D, σ.g.dels, raw',
-        σ.g.resv, σ.g.marks⟩,
+        σ.g.resv, σ.g.marks, σ.g.pend⟩,
       fun q => σ.mine q + argRefs fixed q - (if rf = true ∨ hdr.rc = 1 then single f q else 0), mt,
       σ.hfTok⟩
 
@@ -882,7 +882,7 @@ def OverExit (rf : Bool) (f : Nat) (hdr : ObjHdr) (n : Nat) (s : RunState) (V₃
     (rf = false ∧ hdr.rc ≠ 1 → ∃ L₂, L' = s.g.L ++ L₂ ∧ DropSkips s.g.V.heap V₃.heap f L₂) ∧
     (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
     σ₃ = ⟨⟨V₃, rd₃, fun q => s.g.held q - (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0), L',
-      s.g.D, s.g.dels, raw', resv', s.g.marks⟩,
+      s.g.D, s.g.dels, raw', resv', s.g.marks, s.g.pend⟩,
       fun q => s.mine q - (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0), mt, s.hfTok⟩
 
 /-- **The saturated application as one run of the caller's**

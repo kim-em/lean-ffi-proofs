@@ -92,7 +92,7 @@ reserved blocks in front of `κ`'s; the call holding `s.held` and the
 tokens of `s.raw` and `s.resv`, its caller `κ.hfTok`. -/
 def RunState.lift (κ : RunState) (K : List InFlight) (s : CallState) : RunState :=
   ⟨⟨s.view, s.bytes, fun q => κ.g.held q - κ.mine q + s.held q, κ.g.L ++ K, κ.g.D, κ.g.dels,
-      s.raw ++ κ.g.raw, s.resv ++ κ.g.resv, κ.g.marks⟩,
+      s.raw ++ κ.g.raw, s.resv ++ κ.g.resv, κ.g.marks, κ.g.pend⟩,
     s.held, fun b => b ∈ s.raw ++ s.resv, κ.hfTok⟩
 
 /-- The lift of the entry state, with no skip, is the entry run state,

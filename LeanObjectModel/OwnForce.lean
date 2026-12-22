@@ -96,7 +96,7 @@ before, the call's. -/
 def RunState.thunkClaim (σ : RunState) (t : Nat) (hdr : ObjHdr) (size c : Nat) (rd₁ : ByteReader) :
     RunState :=
   ⟨⟨σ.g.V.setThunk t hdr size 0 0, rd₁, fun q => σ.g.held q + argRefs [c] q, σ.g.L, σ.g.D,
-      σ.g.dels, σ.g.raw, σ.g.resv, σ.g.marks⟩,
+      σ.g.dels, σ.g.raw, σ.g.resv, σ.g.marks, σ.g.pend⟩,
     fun q => σ.mine q + argRefs [c] q, σ.mineTok, σ.hfTok⟩
 
 /-- The state the store of `m_value` leaves, from `u`: the thunk at `t`
@@ -105,7 +105,7 @@ the result's reference, the call's before, the thunk's. -/
 def RunState.thunkStore (u : RunState) (t : Nat) (hdr : ObjHdr) (size r : Nat) (rd' : ByteReader) :
     RunState :=
   ⟨⟨u.g.V.setThunk t hdr size r 0, rd', fun q => u.g.held q - argRefs [r] q, u.g.L, u.g.D,
-      u.g.dels, u.g.raw, u.g.resv, u.g.marks⟩,
+      u.g.dels, u.g.raw, u.g.resv, u.g.marks, u.g.pend⟩,
     fun q => u.mine q - argRefs [r] q, u.mineTok, u.hfTok⟩
 
 /-- **The exchange of `m_closure` with null** (`lean_thunk_get_core`'s

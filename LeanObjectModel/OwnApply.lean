@@ -399,7 +399,7 @@ def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunStat
       ∀ V₁ rd₁ L₂, DecRef w σ.g.V σ.g.rd (.ok (V₁, rd₁)) → DropSkips σ.g.V.heap V₁.heap w L₂ →
         DecEachDom A Q hf ⟨⟨V₁, rd₁, fun q => σ.g.held q - single w q, σ.g.L ++ L₂, σ.g.D, σ.g.dels,
           σ.g.raw,
-          σ.g.resv, σ.g.marks⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
+          σ.g.resv, σ.g.marks, σ.g.pend⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
 
 /-- **`DecEach` as the call's own steps**, from a laid-out state of the
 discipline in which the call holds the words' references, each drop's
@@ -538,9 +538,8 @@ code's run (`CodeLiftsAt`'s `P`), then at the state `OverReturn`'s own step leav
 (`OverExit`):
 - a scalar `f`: the drops of the arguments (`DecEachDom`);
 - `fix_args`: a packable result and the release's domain (`ReleaseDom`);
-- a saturated call: the kept references to protected objects committed
-  (`hcom` of `ReleaseClosure.nestRun`), the release's domain, and the
-  code's sequential contract at that entry (`CodeLiftsAt`);
+- a saturated call: the release's domain, and the code's sequential
+  contract at that entry (`CodeLiftsAt`);
 - an over-application: `OverCall.composeRun`'s premises at entry, the
   code's run tied to its contract, ending where the drop of a shared
   `f` after the call has its domain (`ResumeDropOK`), and where the
@@ -556,18 +555,12 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
       | .under => (∀ r V' rd', FixArgs E f args σ.g.V σ.g.rd (.ok (r, V', rd')) → Packable r) ∧
           ReleaseDom Q σ.g f hdr fn ar fixed
       | .exact =>
-        (∀ q, Q q → hf q = 0 → 0 < σ.mine q - single f q - argRefs args q →
-          σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
         ReleaseDom Q σ.g f hdr fn ar fixed ∧
         ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ →
           ∀ s₁, ReleaseEntry σ f fixed V₁ rd₁ s₁ →
           CodeLiftsAt A Q (s₁.calleeHf hf (argRefs (fixed ++ args))) E (s₁.callee (argRefs (fixed ++ args)))
             spec (fixed ++ args) V₁ rd₁ fun _ _ => True
       | .over rf =>
-        (∀ q, Q q → hf q = 0 →
-          0 < σ.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) -
-            argRefs (args.take (ar - fixed.length)) q →
-          σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
         (hdr.rc = 1 → ¬ Q f) ∧
         (hdr.rc = 1 → StaleOnly σ.g.L f ∧
           (rf = true → AllocBacked σ.g.V f (hdr, .closure fn ar fixed))) ∧
