@@ -986,6 +986,46 @@ theorem Discipline.incDomain {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState
   obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp hs
   exact ⟨hD, AllocView.LaidOff.countWordAt hl how fun h => h.elim hD fun hn => hn hv, AllocView.LaidOff.countApart hl how, hca⟩
 
+/-- In a laid-out state of the discipline, an object the call holds is
+off the deletion list, and its count word is readable and apart: an
+increment's domain (`OwnStep.incEachRun`) of the root, but for `Q`. -/
+theorem Discipline.incDomain_root {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) (hl : s.Laid A hf) {w : Nat} (hw : 1 ≤ s.mine w) :
+    w ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd w ∧ s.g.V.CountApart w ∧ CallAccessible hf s w := by
+  have hca : CallAccessible hf s w := .root (.inl (by omega))
+  have hv := hca.visible
+  obtain ⟨hs, hD⟩ := Visible.live hd.inv.1 hd.held_ge hv
+  obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp hs
+  exact ⟨hD, AllocView.LaidOff.countWordAt hl how fun h => h.elim hD fun hn => hn hv,
+    AllocView.LaidOff.countApart hl how, hca⟩
+
+/-- **`BigResult` as the call's own steps, its domain derived**: from a
+laid-out state of the discipline in which the call holds each argument
+the result may share (`share`), the shared-number increment's domain
+holds (`Discipline.incDomain_root`), but for its not being a
+single-threaded protected object (`hQ`: such an increment is outside
+`OwnStep`, which changes no single-threaded object of `Q`). -/
+theorem BigResult.ownRun_of_discipline {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
+    {small : Prop} [Decidable small] {w : Nat} {bytes : List UInt8} {share : List Nat}
+    (s : RunState) {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
+    (hE : NewBig E bytes s.g.V s.g.rd r V' rd' → ∀ o, V'.heap r = some o →
+      Packable r ∧ o.extent ≤ mallocMax) (hd : Discipline Q hf s) (hl : s.Laid A hf)
+    (ht : s.g.TokensOK) (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
+    (hshare : ∀ x ∈ share, 1 ≤ s.mine x)
+    (hQ : ∀ x ∈ share, Q x → ∀ o, s.g.V.heap x = some o → o.1.rc ≤ 0) :
+    ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
+      (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
+      (∀ b, mt b → s.mineTok b) ∧ (∀ b, s.mineTok b → b ∈ s.g.raw ++ s.g.resv → mt b) ∧
+      GRun (OwnStep A Q hf) env (fun _ => 0) p s
+        ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
+          fun q => s.mine q + p q, mt, s.hfTok⟩ :=
+  BigResult.ownRun s h hE hd.inv ht hext fun hs =>
+    let ⟨hr, _⟩ := hs
+    let ⟨h1, h2, h3, h4⟩ := hd.incDomain_root hl (hshare r hr)
+    ⟨h1, h2, h3, h4, hQ r hr⟩
+
 /-- `incIter` keeps a count at most 0 at most 0. -/
 theorem incIter_nonpos {rc : Int} (hr : RcRange rc) (h : rc ≤ 0) : ∀ k, incIter rc k ≤ 0
   | 0 => h
