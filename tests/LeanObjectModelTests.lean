@@ -57,6 +57,7 @@ import LeanObjectModelTests.OwnForceShared
 import LeanObjectModelTests.OwnForceSharedWinner
 import LeanObjectModelTests.OwnForceSharedMore
 import LeanObjectModelTests.OwnForceSharedMixed
+import LeanObjectModelTests.OwnForceMixedOutcome
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates

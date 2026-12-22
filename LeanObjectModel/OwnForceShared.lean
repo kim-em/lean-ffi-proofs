@@ -575,18 +575,22 @@ thread's leaves a protected unshared object as it is
 `MarkSplit`), and the call's own marking reserves nothing protected
 (`Discipline.reserved`). The runtime can share it there: the closure's
 code may reach the thunk through a ref the program stored it in after
-building it and spawn a task whose closure captures it, and the
-spawning thread, the call itself, marks the task's closure before
-enqueueing it (`lean_mark_mt`, object.cpp:1236-1262), the thunk among
-what it marks. That run needs the thunk unprotected while the code runs
-(a protected object no marking reserves), its frame's reference parked
-by the call's marking (`OwnStepM.walk`'s `calls`, bounded by
-`mine + hf`): `ThunkForceShared.mixedRun` composes it, the claim
-protected, a given run with the thunk unprotected, the shared
-publication after (not vacuous: the call's own marking of the thunk,
-`tests/LeanObjectModelTests/OwnForceSharedMixed.lean`). That the run is
-the closure's application and the result's marking, and a closure whose
-code so shares the thunk, are not yet covered (queued). -/
+building it, and store it into a multi-threaded `IO.Ref`
+(`lean_st_ref_set` marks what it stores), or spawn a task whose closure
+captures it (the spawning thread marks the task's closure before
+enqueueing it, object.cpp:1236-1262), the thunk among what is marked.
+That run needs the thunk unprotected while it is marked (a protected
+object no marking reserves), its frame's reference parked by the call's
+marking (`OwnStepM.walk`'s `calls`, bounded by `mine + hf`):
+`ThunkForceShared.mixedRun` composes it around a given run, and
+`ThunkForceShared.MixedOutcome` (`OwnForceMixed.lean`) takes the mixed
+path's phases, the call's own walk sharing the thunk among them, the
+thunk protected again at the walk's finish, derived by
+`ThunkForceShared.mixedRunAt`. The closure's own code running that walk
+requires code contracts with own-marking segments (queued as SC: a code
+contract has no marking step, `CallStep`); a spawned task's is outside
+the model (PLAN.md's `lean_apply_*`/`lean_task_get` row: tasks only when
+already completed). -/
 theorem ThunkForceShared.unshared_claim_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {σ u : RunState}
     (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ u) (hd : Discipline Q hf σ) {t : Nat}
     (hQt : Q t) (hu : ∀ o, σ.g.V.heap t = some o → isUnshared o.1.rc = true) :
