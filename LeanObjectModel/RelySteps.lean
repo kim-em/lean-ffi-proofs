@@ -7299,89 +7299,19 @@ theorem OtherStep.reservedPrivate {c p : Nat → Nat} {s s' : RunState} (h : Oth
       fun ha => hnot (h.delAccess_other hd.deletions ha)⟩
   · exact hw.reservedPrivate h.mine_eq hd.reservedPrivate hz
 
-/-- **Other threads' steps keep the discipline.** An `OtherStep` from a
-state of the discipline is a `Rely` step on the caller's protected
-objects, into a state of the discipline (so of the global invariant):
-the count bound and the liveness that `Rely` asks follow from the
-step's rules, not from a premise about the state after it. -/
-theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+/-- What another thread's step keeps, from a state of the discipline: the
+objects of `Q` up to `MtMove`s of their counts (unchanged when not
+multi-threaded), and the bodies of what the caller retains unless the
+step is an in-place update (`UpdateStep`) (`OtherStep.discipline`'s
+frame). -/
+theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
     (hd : Discipline Q hf s) :
-    Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
-  obtain ⟨M, hMs, hvb, -, hMk, hMr, hMc⟩ := h.visible_back hd
-  -- what the markings reserve after the step they reserved before it, or the marking it
-  -- starts reserves: allocated, none of `Q`, off the deletion list, not visible
-  have hRb : ∀ x, s'.g.Reserved x → s.g.Reserved x ∨ ((s.g.V.heap x).isSome ∧ ¬ Q x ∧
-      x ∉ s.g.D ∧ s'.g.V = s.g.V ∧ s'.g.D = s.g.D ∧ ¬ Visible hf s x) := fun x hx => by
-    by_cases hr : s.g.Reserved x
-    · exact .inl hr
-    rcases h.step.marks_or with hmk | hw
-    · exact absurd (by unfold GState.Reserved at hx ⊢; rw [← hmk]; exact hx) hr
-    · rcases hw.reserved_back hx with h' | ⟨h1, h2, h3, h4⟩
-      · exact absurd h' hr
-      · exact .inr ⟨h1, h2, h3, h4, hw.kept.1, h.newReserved x hx hr⟩
-  have hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome := fun x hx => by
-    rcases hRb x hx with hr | ⟨h1, -, -, h4, -⟩
-    · by_cases e : s'.g.V.heap x = s.g.V.heap x
-      · rw [e]; exact hd.reservedLive x hr
-      rcases h.step.marks_or with hmk | hw
-      · exact absurd hmk (h.reserved x hr (.inl e))
-      · exact hw.isSome (hd.reservedLive x hr)
-    · rw [h4]; exact h1
-  have hres : ∀ x, s'.g.Reserved x → ¬ Visible hf s' x ∧ ¬ Q x ∧ x ∉ s'.g.D := fun x hx => by
-    refine ⟨fun hv => ?_, ?_, ?_⟩
-    · rcases hvb x hv with ⟨-, hv0 | hM⟩ | ⟨h0, -⟩
-      · rcases hRb x hx with hr | ⟨-, -, -, -, -, hnv⟩
-        · exact (hd.reserved x hr).1 hv0
-        · exact hnv hv0
-      · exact hMr x hM hx
-      · rcases hRb x hx with hr | ⟨h1, -⟩
-        · have := hd.reservedLive x hr; rw [h0] at this; cases this
-        · rw [h0] at h1; cases h1
-    · rcases hRb x hx with hr | ⟨-, h2, -⟩
-      · exact (hd.reserved x hr).2.1
-      · exact h2
-    · intro hxD
-      rcases hRb x hx with hr | ⟨-, -, h3, -, h5, -⟩
-      · by_cases hxD0 : x ∈ s.g.D
-        · exact (hd.reserved x hr).2.2 hxD0
-        rcases h.step.marks_or with hmk | hw
-        · exact h.reserved x hr (.inr (.inr ⟨hxD, hxD0⟩)) hmk
-        · rw [hw.kept.1] at hxD; exact hxD0 hxD
-      · rw [h5] at hxD; exact h3 hxD
-  have hmkd : ∀ r ∈ s'.g.marks, ∀ x ∈ r.done, x ∈ r.res := by
-    rcases h.step.marks_or with hmk | hw
-    · rw [hmk]; exact hd.marked
-    · exact hw.marked_res hd.marked
-  have hdisj : (s'.g.marks.flatMap Marking.res).Nodup := by
-    rcases h.step.marks_or with hmk | hw
-    · rw [hmk]; exact hd.disjoint
-    · exact hw.disjoint hd.disjoint
-  have hacc := fun {z} (hz : Accessible hf s' z) => h.accessible_back hd.deletions hz
-  have hdacc := fun {z} (hz : DelAccess s' z) => h.delAccess_back hd.deletions hz
-  have hnewD := fun x (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) => h.newD hd.deletions hx' hx
-  have hsr := h.staleRule
-  have htok := h.tokens_part hd.tokens
-  have hpriv := fun x (hx : s'.g.Reserved x) => h.reservedPrivate hd hx
-  have hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false := by
-    rcases h.step.marks_or with hmk | hw
-    · intro x hx
-      have hx : s.g.Marked x := by unfold GState.Marked at hx ⊢; rw [← hmk]; exact hx
-      obtain ⟨o, ho, hu⟩ := hd.markedShared x hx
-      obtain ⟨r, hr, hxr⟩ := hx
-      have hxR : s.g.Reserved x := ⟨r, hr, hd.marked r hr x hxr⟩
-      by_cases e : s'.g.V.heap x = s.g.V.heap x
-      · rw [e]; exact ⟨o, ho, hu⟩
-      · exact absurd hmk (h.reserved x hxR (.inl e))
-    · exact hw.markedShared hd.markedShared
-  have hps := h.pendingSrc
-  obtain ⟨he, hcm, hcmQ, hm, hch, -, -, -⟩ := h
-  -- what the markings park is beside the call's and the caller's after the step
-  have hmh : ∀ q, s'.mine q + hf q + s'.g.markHeld q ≤ s'.g.held q := fun q => by
-    have := hcm q; have := Nat.le_max_right (s.g.markHeld q) (s'.g.markHeld q)
-    rw [hm, he.held q]; omega
-  obtain ⟨-, -, -, hskip⟩ := he.ledger hd.deletions
-  have hinv' := he.inv hd.inv hd.deletions
-  have hsh' := he.shape hd.inv hd.deletions
+    (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ MtMove o.1.rc o'.1.rc) ∧
+      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
+      ((∀ a o o', Retained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o'.2 = o.2) ∨ ∃ y o o', UpdateStep A Q c p s.g s'.g y o o') := by
+  obtain ⟨he, -, -, -, hch, -⟩ := h
   -- the other threads cannot reach a single-threaded object of `Q`, so do not change it
   have hst : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → s'.g.V.heap a = s.g.V.heap a := by
     intro a o hq ho hpos
@@ -7479,6 +7409,92 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq =>
         hu.heap_ne fun e => hu.notQ (e ▸ hq)
       exact ⟨hmk hq, fun a _ hq' _ _ => hq a hq', .inr ⟨y, o, o', hu⟩⟩
+  exact ⟨hmove, hkeep, hbody⟩
+
+/-- **Other threads' steps keep the discipline.** An `OtherStep` from a
+state of the discipline is a `Rely` step on the caller's protected
+objects, into a state of the discipline (so of the global invariant):
+the count bound and the liveness that `Rely` asks follow from the
+step's rules, not from a premise about the state after it. -/
+theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q hf c p s s')
+    (hd : Discipline Q hf s) :
+    Rely Q hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧ s'.g.Inv := by
+  obtain ⟨M, hMs, hvb, -, hMk, hMr, hMc⟩ := h.visible_back hd
+  -- what the markings reserve after the step they reserved before it, or the marking it
+  -- starts reserves: allocated, none of `Q`, off the deletion list, not visible
+  have hRb : ∀ x, s'.g.Reserved x → s.g.Reserved x ∨ ((s.g.V.heap x).isSome ∧ ¬ Q x ∧
+      x ∉ s.g.D ∧ s'.g.V = s.g.V ∧ s'.g.D = s.g.D ∧ ¬ Visible hf s x) := fun x hx => by
+    by_cases hr : s.g.Reserved x
+    · exact .inl hr
+    rcases h.step.marks_or with hmk | hw
+    · exact absurd (by unfold GState.Reserved at hx ⊢; rw [← hmk]; exact hx) hr
+    · rcases hw.reserved_back hx with h' | ⟨h1, h2, h3, h4⟩
+      · exact absurd h' hr
+      · exact .inr ⟨h1, h2, h3, h4, hw.kept.1, h.newReserved x hx hr⟩
+  have hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome := fun x hx => by
+    rcases hRb x hx with hr | ⟨h1, -, -, h4, -⟩
+    · by_cases e : s'.g.V.heap x = s.g.V.heap x
+      · rw [e]; exact hd.reservedLive x hr
+      rcases h.step.marks_or with hmk | hw
+      · exact absurd hmk (h.reserved x hr (.inl e))
+      · exact hw.isSome (hd.reservedLive x hr)
+    · rw [h4]; exact h1
+  have hres : ∀ x, s'.g.Reserved x → ¬ Visible hf s' x ∧ ¬ Q x ∧ x ∉ s'.g.D := fun x hx => by
+    refine ⟨fun hv => ?_, ?_, ?_⟩
+    · rcases hvb x hv with ⟨-, hv0 | hM⟩ | ⟨h0, -⟩
+      · rcases hRb x hx with hr | ⟨-, -, -, -, -, hnv⟩
+        · exact (hd.reserved x hr).1 hv0
+        · exact hnv hv0
+      · exact hMr x hM hx
+      · rcases hRb x hx with hr | ⟨h1, -⟩
+        · have := hd.reservedLive x hr; rw [h0] at this; cases this
+        · rw [h0] at h1; cases h1
+    · rcases hRb x hx with hr | ⟨-, h2, -⟩
+      · exact (hd.reserved x hr).2.1
+      · exact h2
+    · intro hxD
+      rcases hRb x hx with hr | ⟨-, -, h3, -, h5, -⟩
+      · by_cases hxD0 : x ∈ s.g.D
+        · exact (hd.reserved x hr).2.2 hxD0
+        rcases h.step.marks_or with hmk | hw
+        · exact h.reserved x hr (.inr (.inr ⟨hxD, hxD0⟩)) hmk
+        · rw [hw.kept.1] at hxD; exact hxD0 hxD
+      · rw [h5] at hxD; exact h3 hxD
+  have hmkd : ∀ r ∈ s'.g.marks, ∀ x ∈ r.done, x ∈ r.res := by
+    rcases h.step.marks_or with hmk | hw
+    · rw [hmk]; exact hd.marked
+    · exact hw.marked_res hd.marked
+  have hdisj : (s'.g.marks.flatMap Marking.res).Nodup := by
+    rcases h.step.marks_or with hmk | hw
+    · rw [hmk]; exact hd.disjoint
+    · exact hw.disjoint hd.disjoint
+  have hacc := fun {z} (hz : Accessible hf s' z) => h.accessible_back hd.deletions hz
+  have hdacc := fun {z} (hz : DelAccess s' z) => h.delAccess_back hd.deletions hz
+  have hnewD := fun x (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) => h.newD hd.deletions hx' hx
+  have hsr := h.staleRule
+  have htok := h.tokens_part hd.tokens
+  have hpriv := fun x (hx : s'.g.Reserved x) => h.reservedPrivate hd hx
+  have hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false := by
+    rcases h.step.marks_or with hmk | hw
+    · intro x hx
+      have hx : s.g.Marked x := by unfold GState.Marked at hx ⊢; rw [← hmk]; exact hx
+      obtain ⟨o, ho, hu⟩ := hd.markedShared x hx
+      obtain ⟨r, hr, hxr⟩ := hx
+      have hxR : s.g.Reserved x := ⟨r, hr, hd.marked r hr x hxr⟩
+      by_cases e : s'.g.V.heap x = s.g.V.heap x
+      · rw [e]; exact ⟨o, ho, hu⟩
+      · exact absurd hmk (h.reserved x hxR (.inl e))
+    · exact hw.markedShared hd.markedShared
+  have hps := h.pendingSrc
+  obtain ⟨hmove, hkeep, hbody⟩ := h.frame hd
+  obtain ⟨he, hcm, hcmQ, hm, hch, -, -, -⟩ := h
+  -- what the markings park is beside the call's and the caller's after the step
+  have hmh : ∀ q, s'.mine q + hf q + s'.g.markHeld q ≤ s'.g.held q := fun q => by
+    have := hcm q; have := Nat.le_max_right (s.g.markHeld q) (s'.g.markHeld q)
+    rw [hm, he.held q]; omega
+  obtain ⟨-, -, -, hskip⟩ := he.ledger hd.deletions
+  have hinv' := he.inv hd.inv hd.deletions
+  have hsh' := he.shape hd.inv hd.deletions
   have hheld := he.held
   have hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q := fun q => by
     rw [hm, hheld]; have := hcm q; omega
