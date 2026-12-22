@@ -48,3 +48,4 @@ import LeanObjectModelTests.OwnedFootprint
 import LeanObjectModelTests.OwnRuns
 import LeanObjectModelTests.OwnNest
 import LeanObjectModelTests.MarkSplit
+import LeanObjectModelTests.PendingEdge
