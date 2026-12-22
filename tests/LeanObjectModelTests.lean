@@ -53,3 +53,5 @@ import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
+import LeanObjectModelTests.InPlaceUpdates
+import LeanObjectModelTests.Loan

@@ -371,6 +371,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   noStale z := by simp [s₀, g₀, L₀]
   keepQ _ hu := absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
+  recv := by decide
   view := rfl
   held := funext fun _ => by simp [s₀, s₁, g₀]
   ledger := rfl
@@ -432,6 +433,7 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   noStale z := by simp [s₁, g₀, L₀]
   keepQ _ hu := absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
+  recv := by decide
   view := rfl
   held := funext fun _ => by simp [s₁, s₂, g₀]
   ledger := rfl
