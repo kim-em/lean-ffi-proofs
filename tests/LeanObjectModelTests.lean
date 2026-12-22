@@ -60,6 +60,7 @@ import LeanObjectModelTests.LentMark
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.CallLiftI
 import LeanObjectModelTests.ApplyI
+import LeanObjectModelTests.ApplyS
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
 import LeanObjectModelTests.OwnForceShared
