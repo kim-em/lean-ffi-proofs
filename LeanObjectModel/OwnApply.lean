@@ -48,7 +48,17 @@ hypothesis about any run from the code's entry. Here:
   recursively), under the domains each phase asks at the states the
   composition builds (`ApplyDom`, recursive as `ApplyAux` is: the
   over-application's rest is asked at the state `OverExit` names, after
-  the code run `CodeLiftsAt.codeRunsAt` gives).
+  the code run `CodeLiftsAt.codeRunsAt` gives);
+- the application lending the caller's objects for in-place updates
+  (`ApplyAux.nestRunMut`): every run above is `GRun.callMut`'s, its own
+  steps protecting `Q₀` and the other threads' steps and the discipline
+  `Q`, so `ApplyDom A Q₀ Q` asks the phases' domains and the code's lift
+  entry at `Q₀` alone, a phase or a code may change a protected object
+  of the caller's frame outside `Q₀` (the scalar arm dropping a lent
+  argument), and each such object is related across the application by
+  an `InPlaceRun`; `ApplyAux.nestLoan` is the case `Q₀ = Q`. Other
+  threads' steps inside the phases (between dispatch, `fix_args`, the
+  drops, the release and `OverCall`) are not stated (queued, A3d).
 -/
 
 @[expose] public section

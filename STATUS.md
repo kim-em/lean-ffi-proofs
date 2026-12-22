@@ -1078,7 +1078,20 @@ and its exit are on main.
     caller's not, `tests/LeanObjectModelTests/LoanKept.lean`); and
     through a whole `lean_apply_n` returning normally (`ApplyAux.nestLoan`, along the
     model's witness run, whose code runs match each code call's
-    outcome, not the code's executed steps); a
+    outcome, not the code's executed steps; non-vacuity: the applied
+    exclusive closure's loan ending at an own step of the call's), and
+    with the caller lending objects of its frame to the whole
+    application for in-place updates (`ApplyAux.nestRunMut`: the
+    application's own steps, its phases' and its codes' alike, protect
+    `Q₀`, the other threads' steps and the discipline `Q`, `ApplyDom`
+    and the code's `CodeLiftsAt` asked at both, each object of `Q`
+    outside `Q₀` related by an `InPlaceRun` from the start to the end;
+    the phases' runs have no marking walk, so they are stated at the
+    strongest marking check and are runs at any, `GRun.anyM`;
+    non-vacuity: the scalar arm dropping a lent single-threaded
+    protected argument, outside `ApplyDom A Q Q` and within
+    `ApplyDom A Q₀ Q`, its count moving 2 to 1 by an `InPlaceRun`,
+    `tests/LeanObjectModelTests/OwnApply.lean`); a
     `String` value's object is valid (`IsString.utf8Length`; runtime
     values are assumed to represent their types, an extern returning
     `String` trusted to), so
@@ -1667,7 +1680,7 @@ and its exit are on main.
     steps. The lift is sequential: the code's run is its own steps
     alone, so a contract that names another thread's step inside the
     code (the tested `relSpec`) is no legal run and falls to a
-    concurrent contract (item A3c). Indexed so, the hypotheses no longer
+    concurrent contract (item A3c-2). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's commitment
@@ -1696,7 +1709,8 @@ and its exit are on main.
     changes, `rel_not_legal`); the missing link is a projection of a
     concurrent execution onto the code's contract. A concurrent application (`OverReturn` and the recursion at the
     code run's own end, the contract tied by the execution's trace) is
-    not stated. The composed run's form is `GRun` from the entry
+    not stated, nor are other threads' steps inside the phases around
+    the code (queued, A3d). The composed run's form is `GRun` from the entry
     (existential `c`, `p`, the end's references given by the additive
     equation), so later results (item B's frame premises) can take it
     as any other run. `OverCall.nestRun` (and `composeRun`) now expose
@@ -1794,7 +1808,7 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
     whose exclusive closure's code returns its scalar argument with no
     step (its sequential contract met, `CodeLiftsAt`; another thread's
-    step inside the code's run is a concurrent contract's case, A3c),
+    step inside the code's run is a concurrent contract's case, A3c-2),
     every premise of `ForceDom` discharged, the thunk left holding the
     value and the closure freed, through `ThunkForce.ownRun` and
     `ThunkGetOwn.ownRun`; an unforced thunk whose closure's code
@@ -2513,9 +2527,12 @@ and its exit are on main.
       observed run in its operations' lifted domains (`CodeLiftsAt`,
       in `ApplyDom`, from which `CodeLiftsAt.codeRunsAt` derives the
       code's run: see its entry above), a code whose contract names other
-      threads' steps inside it (a concurrent contract, item A3c),
+      threads' steps inside it (a concurrent contract, item A3c-2),
       a concurrent application whose phases after the code run from
-      the code run's own end rather than the contract's outcome, and the contracts'
+      the code run's own end rather than the contract's outcome, other
+      threads' steps inside the application's phases (dispatch,
+      `fix_args`, the scalar arm's drops, the release and `OverCall`:
+      queued, A3d), and the contracts'
       domain conditions neither the discipline nor the layout gives,
       asked at the contracts' starts (a shared release's or a string
       drop's, about the root alone: its ledger entries `stale` ones and
