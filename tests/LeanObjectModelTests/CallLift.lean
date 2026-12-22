@@ -850,15 +850,18 @@ example (G : Nat → Prop) : ¬ LiftEntry A kQ khf G κK [0x40] := fun h =>
 
 /-- The counts in range (`ranges`): an object at `2 ^ 31`, past `m_rc`'s
 range (`INT_MAX`), which no encoding holds, so only an object the call
-does not read could have it (the layout need not encode such an
-object); the condition is the global invariant's form
-(`CallGlobal.objs`), asked of every object. -/
+does not read can have it (the layout need not encode such an object):
+here a string at `0x80` beside the call's argument, which the call
+neither holds nor reaches, its bytes not laid out. The other entry
+conditions are about what the call reads, which this object is not; the
+condition is the global invariant's form (`CallGlobal.objs`), asked of
+every object. -/
 def κO : RunState :=
-  ⟨⟨⟨.ofList [(0x40, strObj (2 ^ 31))], [], [(0x40, 33)]⟩, rd₁, heldOf [(0x40, 1)], [], [], [], [], [],
-      []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨⟨.ofList [(0x40, strObj 1), (0x80, strObj (2 ^ 31))], [], [(0x40, 33), (0x80, 33)]⟩, rd₁,
+      heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
 
 example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κO [0x40] := fun h =>
-  absurd (h.ranges 0x40 (strObj (2 ^ 31)) rfl) (by unfold RcRange; decide)
+  absurd (h.ranges 0x80 (strObj (2 ^ 31)) rfl) (by unfold RcRange; decide)
 
 /-- **The entry's conditions hold at the string held by the call alone,
 protected by no one**, and its drop's run lifts from the entry
