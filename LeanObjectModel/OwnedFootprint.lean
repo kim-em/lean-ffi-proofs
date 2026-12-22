@@ -95,7 +95,7 @@ other threads needs over the owned reach.
   when the call's own steps are `OwnStep`s (a primitive, an allocator
   step, and so the closure and big-number contracts and a whole
   `lean_apply_n`, `ApplyAux.nestRun`, whose code's run may have the
-  other threads' steps inside it), interleaved with `OtherStep`s, from a
+  other threads' steps inside the code's run `CodeRunsAt` gives), interleaved with `OtherStep`s, from a
   state of the discipline, for a word the caller holds whose footprint
   it protects: the other threads' side (`henv`), the later ledger's
   bound (`hs`) at every state reached, and the reader's publication at
@@ -109,11 +109,17 @@ bound as a premise (`hs`); a run over run states projects onto an
 none. What stays a premise, for runs of `FrameSeg`s: the other threads'
 side and the reader's publication, since their lemmas need the
 discipline at each step's start, which a `FrameSeg` (a frame only) does
-not keep. `FrameSeg` is for segments with no run of `OwnStep`s: forcing,
-whose in-place writes to the thunk no `OwnStep` makes, an own step that
+not keep (`EnvStep.stale_eq` itself asks less: a state in deletion
+shape, and a surviving source off the deletion list, protected or
+retained, which a bare `FrameSeg` run does not guarantee either).
+`FrameSeg` is for segments with no run of `OwnStep`s: forcing an
+unforced thunk, whose in-place writes to the thunk no `OwnStep` makes, an own step that
 changes a single-threaded object of `Q` (`OwnStep`'s `stQ`), and a word
-with a `stale` edge, which the discipline excludes from what the call
-sees. Not here either: the segments' own premises at each boundary
+the call sees with a `stale` edge (the discipline has no `stale` source
+the call may see off the deletion list, `Discipline.staleSource`; a
+clean field of such a parent is read at the heap level,
+`Interleaved.valueAt_owned_field`, and the `FrameSeg` forms are a
+fallback, not a partition of the cases). Not here either: the segments' own premises at each boundary
 (`CallReads`, the operations' ledger conditions).
 -/
 
@@ -596,8 +602,8 @@ every state it reaches (`GRun.call`), so each of the other threads'
 steps starts from a state of the discipline, which is what their frame
 lemmas need (`OtherStep.frame`, `OtherStep.discipline`), and each own
 step is a contract's run as much as a primitive: an application
-(`ApplyAux.nestRun`, its code's run with the other threads' steps inside
-it), the closure and big-number contracts (`OwnRuns.lean`), composed
+(`ApplyAux.nestRun`, whose code's run, the one `CodeRunsAt` gives for
+the contract's outcome, may have the other threads' steps inside it), the closure and big-number contracts (`OwnRuns.lean`), composed
 (`GRun.append`). There the premises the `FrameSeg` forms take are
 derived, for a word `w` the caller holds whose footprint it protects
 (`Q`):
@@ -630,16 +636,6 @@ section Derived
 
 variable {Q : Nat → Prop} {hf c p : Nat → Nat} {s₀ s' : RunState} {w : Nat}
 
-/-- What `H` reaches from `w`, a heap with the same shapes along it reaches. -/
-theorem Footprint.of_shapes {H H' : LeanHeap} {a : Nat}
-    (hag : ∀ a, Footprint H w a → SameShape H H' a) (h : Footprint H w a) : Footprint H' w a := by
-  induction h with
-  | root h => exact Reachable.root h
-  | @edge a b o ha ho hb ih =>
-    obtain ⟨hd, bd⟩ := o
-    obtain ⟨hd', ho', -, -⟩ := (hag a ha).some ho
-    exact Reachable.edge ih ho' hb
-
 /-- **What a run keeps of a word the caller holds**: from a state of the
 discipline, for `w` held by the caller (unless a tagged scalar) with its
 footprint protected, the shapes of its owned footprint at entry are
@@ -659,7 +655,7 @@ theorem GRun.ownedKept (h : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s₀ s'
   have hsh : ∀ a, Footprint s₀.g.V.heap w a → SameShape s₀.g.V.heap s'.g.V.heap a :=
     fun a ha => (hr a (hQ a ha)).1
   have hfw : ∀ a, Footprint s'.g.V.heap w a ↔ Footprint s₀.g.V.heap w a :=
-    fun a => ⟨Footprint.back_of_shapes hsh, Footprint.of_shapes hsh⟩
+    fun a => ⟨Footprint.back_of_shapes hsh, Footprint.sameShape_mono hsh⟩
   have hv : ∀ {s : RunState}, Discipline Q hf s → ¬ IsScalar w → Visible hf s w :=
     fun _ hns => .of_held (hw hns)
   have hc₀ : FootClean s₀.g.V.heap s₀.g.L w := fun y o x hy ho hx =>
@@ -741,7 +737,7 @@ theorem GRun.valueAt_field_run {α : Type} [LeanRepr α] [LeanRepr.Local α] {x 
     fun a ha => (hr a (hQ a ha)).1
   have hvis : ¬ IsScalar u → Visible hf s' u := fun hns => by
     have hu : Footprint s'.g.V.heap w u :=
-      Footprint.of_shapes hsh (hfp u (Reachable.root ⟨rfl, hns⟩)).footprint
+      Footprint.sameShape_mono hsh (hfp u (Reachable.root ⟨rfl, hns⟩)).footprint
     exact hd'.footprint_visible (.of_held (hw hu.nonscalar)) hu
   obtain ⟨h1, h2, -⟩ := h.valueAt_run hd hV hvis (fun a ha => hQ a (hfp a ha).footprint) hx
   exact ⟨h1, h2⟩
@@ -787,8 +783,11 @@ theorem GRun.valueAt_interleaved {α : Type} [LeanRepr α] [LeanRepr.Local α] {
 
 /-- **An application among other threads keeps a value the caller
 holds** (`lean_apply_n`, any number of rounds, `ApplyAux.nestRun`): the
-other threads' steps may come anywhere in it, inside its code's run
-included; from a laid-out state of the discipline with well-formed
+run `ApplyAux.nestRun` gives, whose code's runs are those `CodeRunsAt`
+gives for the contracts' outcomes, the other threads' steps inside them
+as those runs have them (an application traced from the interleaving
+the scheduler picks, its phases after the code from the code's own end,
+is not this: see STATUS.md); from a laid-out state of the discipline with well-formed
 tokens in which the call holds `f` and the arguments, a word `w` the
 caller holds whose footprint it protects keeps its shapes and its
 representation, and its value is read through the application's own

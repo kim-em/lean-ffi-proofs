@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.RelyRC
+import LeanObjectModelTests.Closure
 
 /-!
 # The owned footprint's premises, derived for a run of the call's own steps
@@ -24,6 +25,14 @@ nothing assumed of the other threads nor of the reader:
 - the box is read as `7` through the run's own bytes at the end, while
   `mC`, which the call held, is freed;
 - the run projects onto a heap-level run of `Rely` steps on `Q`.
+
+And on a second fixture, a whole `lean_apply_2` (`ApplyAux.nestRun`,
+every `ApplyDom` domain discharged): a protected `some` constructor the
+caller holds, its field a box the caller holds no reference to, is read
+as `some 7` through the application's output bytes
+(`ApplyAux.valueAt_kept`); over the application's run its footprint, an
+edge in it, is clean at the end and its owned footprint unchanged, and
+the field is read as `7` (`GRun.valueAt_field_run`).
 -/
 
 namespace LeanObjectModelTests.OwnedRuns
@@ -296,5 +305,233 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
   obtain ⟨c, p, σ₃, hrun, -, -⟩ := nrun
   have hpub := hrun.safelyPublished_run ndisc nlaid (w := 0x80) fun _ => .of_held (by decide)
   exact ⟨c, p, σ₃, hrun, (hrun.valueAt_interleaved ndisc (fun _ => n_footQ) n_boxed hpub).1⟩
+
+/-! ## A whole `lean_apply_n`, a held parent and its field
+
+`ApplyAux.valueAt_kept` and `GRun.valueAt_field_run` on a second
+fixture: the exclusive identity closure `eC` (`OwnNest`'s) the call
+holds, and a protected `some` constructor at 0x80 the caller holds, its
+one field the box of `7` at 0xC0 (multi-threaded, its one reference the
+parent's slot, no direct reference of the caller's). `lean_apply_2(eC,
+box 0, box 3)` runs `apply_oversat` (`eC` retired and freed) and applies
+the scalar result to the rest. -/
+
+def par : Obj := (⟨-1, 16, 1, 1⟩, .ctor [0xC0] [])
+
+def el : List (Nat × Obj) := [(0x40, OwnNest.eC), (0x80, par), (0xC0, bx)]
+
+def eV : AllocView := ⟨.ofList el, [], [(0x40, 24)]⟩
+
+def erd : ByteReader := readerOf el
+
+def eheld : Nat → Nat := heldOf [(0x40, 1), (0x80, 1)]
+
+def emine : Nat → Nat := heldOf [(0x40, 1)]
+
+def eQ : Nat → Prop := fun q => q = 0x80 ∨ q = 0xC0
+
+def ehf : Nat → Nat := heldOf [(0x80, 1)]
+
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False⟩
+
+theorem ewf : eV.WF A erd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ eV.blocks, ((LeanHeap.ofList el b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ el, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList el b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [eV] at hq
+
+theorem eV_only {c : Nat} {o : Obj} (h : eV.heap c = some o) :
+    (c = 0x40 ∧ o = OwnNest.eC) ∨ (c = 0x80 ∧ o = par) ∨ (c = 0xC0 ∧ o = bx) := by
+  have := mem_of_lookup h
+  simp only [el, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
+  exact this
+
+theorem e_retained : ∀ a, eQ a → Retained ehf es.g a := by
+  have h80 : Retained ehf es.g 0x80 := OwnedReach.root (by decide)
+  rintro a (rfl | rfl)
+  · exact h80
+  · exact .edge h80 (o := par) rfl (by decide) trivial
+
+theorem edisc : Discipline eQ ehf es where
+  inv := show GlobalInv eV eheld [] [] from
+    ⟨globalCount_of_check (l := el) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show emine q + ehf q ≤ eheld q
+    by_cases e : q = 0x40
+    · subst e; decide
+    by_cases e' : q = 0x80
+    · subst e'; decide
+    have e1 : (q == 0x40) = false := beq_false_of_ne e
+    have e2 : (q == 0x80) = false := beq_false_of_ne e'
+    simp [emine, ehf, eheld, heldOf, List.lookup, e1, e2]
+  committed q hq hpos := by
+    rw [GState.markHeld_nil rfl]
+    rcases hq with rfl | rfl
+    · decide
+    · exact absurd hpos (by decide)
+  present q hq := by rcases hq with rfl | rfl <;> decide
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained a _ hq _ _ := e_retained a hq
+  owned a o hq ho hpos := by
+    rcases eV_only ho with ⟨rfl, -⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · rcases hq with h | h <;> cases h
+    all_goals exact absurd hpos (by decide)
+  staleSource _ _ h := absurd h (by simp [es])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+
+theorem elaid : es.Laid A ehf := ewf.laid.laidOff
+
+theorem etoks : es.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [es, eV] at hb
+
+theorem eOverCall' :
+    OverCall false 0x40 OwnNest.eHdr 0x1000 1 [] 24 es.g.V es.g.rd (eV.retire 0x40 24) erd := by
+  unfold OverCall
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [iteT (show OwnNest.eHdr.rc = 1 from rfl)]
+  exact ⟨by decide, by decide, rfl, rfl⟩
+
+def eV₃ : AllocView :=
+  { eV.retire 0x40 24 with pending := (eV.retire 0x40 24).pending.erase (0x40, 24) }
+
+theorem eOverReturn' : OverReturn false 0x40 OwnNest.eHdr 24 erd (eV.retire 0x40 24) erd eV₃ erd := by
+  unfold OverReturn
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [iteT (show OwnNest.eHdr.rc = 1 from rfl)]
+  exact ⟨by simp [AllocView.retire, eV], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
+
+theorem eApply' (E : RuntimeEnv A) :
+    ApplyAux idSpecs E 3 0x40 [box 0, box 3] eV erd (.ok (box 0, eV₃, erd)) := by
+  simp only [ApplyAux]
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  refine ⟨OwnNest.eHdr, 0x1000, 1, [], rfl, ?_⟩
+  simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
+  refine ⟨idSpec, rfl, 24, eV.retire 0x40 24, erd, eOverCall', trivial,
+    .inr ⟨box 0, eV.retire 0x40 24, erd, eV₃, erd, ⟨⟨[], none⟩, rfl, rfl, rfl, rfl⟩, eOverReturn', ?_⟩⟩
+  rw [iteT (box_isScalar 0)]
+  refine ⟨rfl, ?_⟩
+  first | trivial | (simp [DecEach, box_isScalar]) | exact ⟨rfl, rfl⟩
+
+/-- The identity's run from any entry (`OwnApply.idRuns` on this fixture). -/
+theorem eIdRuns {P : RunState → Prop} (hP : ∀ t, P t) (V₀ : AllocView) (rd₀ : ByteReader) :
+    CodeRunsAt A eQ ehf es idSpec [box 0] V₀ rd₀ P := by
+  intro c p τ _ hV hrd _ _ _ _ g V₂ rd₂ hpost
+  obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
+  simp only [List.cons.injEq, and_true] at hg
+  subst hg
+  refine ⟨_, _, τ.callee (argRefs [box 0]), .done _, hV, hrd, funext fun q => ?_, fun _ h => h, hP _⟩
+  show argRefs [box 0] q = resultRefs (box 0) q
+  simp only [argRefs, resultRefs]
+  by_cases e : q = box 0
+  · subst e; simp [box_isScalar]
+  · by_cases hs : IsScalar q
+    · simp [hs, e]
+    · simp only [hs, ↓reduceIte, e, false_and]
+      exact List.count_eq_zero.mpr (by simp [e])
+
+theorem e_notQ40 (h : eQ 0x40) : False := by rcases h with h | h <;> cases h
+
+theorem eDom (E : RuntimeEnv A) : ApplyDom A eQ ehf idSpecs E 3 es 0x40 [box 0, box 3] := by
+  simp only [ApplyDom]
+  rw [iteF (show ¬ IsScalar 0x40 by decide)]
+  intro hdr fn ar fixed ho
+  rw [show es.g.V.heap 0x40 = some OwnNest.eC from rfl] at ho
+  cases ho
+  simp only [show applyCase ([] : List Nat).length 1 [box 0, box 3].length = .over false by decide]
+  refine ⟨fun q hq h0 hlt => ?_, fun _ h => e_notQ40 h,
+    fun _ => ⟨StaleOnly.nil _, fun h => nomatch h⟩, fun h => absurd rfl h, ?_⟩
+  · rcases hq with rfl | rfl
+    · exact absurd h0 (by decide)
+    · exact absurd hlt (by decide)
+  refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ => ?_⟩
+  simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
+  subst hS
+  refine ⟨eIdRuns (fun _ _ h => absurd rfl h) V₀ rd₀, fun g V₂ rd₂ V₃' rd₃' _ hpost _ c p τ _ _ _ _ _ => ?_⟩
+  obtain ⟨obs, -, hg, -, -⟩ := hpost
+  have hg' : [box 0] = [g] := hg
+  simp only [List.cons.injEq, and_true] at hg'
+  subst hg'
+  rw [iteT (box_isScalar 0)]
+  show DecEachDom A eQ ehf τ [box 3]
+  simp only [DecEachDom]
+  rw [iteT (box_isScalar 3)]
+  trivial
+
+theorem eHargs (q : Nat) : argRefs [0x40, box 0, box 3] q ≤ es.mine q := by
+  rw [argRefs_cons_obj (by decide), argRefs_scalars]
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [single, e]
+
+/-- The parent's footprint: itself and its field. -/
+theorem e_foot {y : Nat} (h : Footprint es.g.V.heap 0x80 y) : y = 0x80 ∨ y = 0xC0 := by
+  induction h with
+  | root h => exact .inl h.1
+  | @edge b c o hb ho hm ih =>
+    rcases ih with rfl | rfl
+    · rw [show es.g.V.heap 0x80 = some par by decide] at ho; cases ho
+      simp [par, ObjBody.refs, ObjBody.fields] at hm; exact .inr hm.1
+    · rw [show es.g.V.heap 0xC0 = some bx by decide] at ho; cases ho
+      simp [bx, RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
+
+theorem e_footQ {y : Nat} (h : Footprint es.g.V.heap 0x80 y) : eQ y := e_foot h
+
+theorem e_foot_C {y : Nat} (h : Footprint es.g.V.heap 0xC0 y) : y = 0xC0 := by
+  induction h with
+  | root h => exact h.1
+  | @edge b c o _ ho hm ih =>
+    subst ih
+    rw [show es.g.V.heap 0xC0 = some bx by decide] at ho; cases ho
+    simp [bx, RelyRC.box, ObjBody.refs, ObjBody.fields] at hm
+
+theorem e_boxedC : LeanRepr.boxed es.g.V.heap (7 : UInt64) 0xC0 := ⟨by decide, bx.1, rfl, rfl, rfl⟩
+
+theorem e_boxed : LeanRepr.boxed es.g.V.heap (some (7 : UInt64)) 0x80 :=
+  ⟨0xC0, ⟨by decide, par.1, rfl, rfl, rfl⟩, e_boxedC⟩
+
+/-- **A whole application keeps a value the caller holds, read through
+its own output bytes** (`ApplyAux.valueAt_kept`): `some 7` at 0x80, its
+field the box at 0xC0, after `lean_apply_2(eC, box 0, box 3)` has freed
+`eC`, read through `erd`, the application's output bytes, with no
+publication premise. And over the application's run
+(`ApplyAux.nestRun`): the parent's footprint, which has an edge, is
+clean at the end, its owned footprint the one at entry (0xC0 in it), and
+the field, which the caller holds no reference to, is read as `7` at the
+end through the run's bytes (`GRun.valueAt_field_run`). -/
+example (E : RuntimeEnv A) :
+    ValueAt A erd 0x80 (some (7 : UInt64)) ∧ LeanRepr.boxed eV₃.heap (some (7 : UInt64)) 0x80 ∧
+      eV₃.heap 0x40 = none ∧
+      ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStep A eQ ehf) (OtherStep A eQ ehf) c p es u ∧
+        FootClean u.g.V.heap u.g.L 0x80 ∧ OwnedFootprint u.g.V.heap u.g.L 0x80 0xC0 ∧
+        ValueAt A u.g.rd 0xC0 (7 : UInt64) := by
+  have hw : ¬ IsScalar 0x80 → 0 < ehf 0x80 := fun _ => by decide
+  obtain ⟨h1, h2, -⟩ := ApplyAux.valueAt_kept (eApply' E) (eDom E) edisc elaid etoks eHargs hw
+    (fun _ => e_footQ) e_boxed
+  refine ⟨h1, h2, by decide, ?_⟩
+  obtain ⟨c, p, u, hrun, -, -, -, -⟩ := ApplyAux.nestRun 3 es (eApply' E) (eDom E) edisc elaid etoks
+    eHargs
+  obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc hw (fun _ => e_footQ)
+  have hC₀ : OwnedFootprint es.g.V.heap es.g.L 0x80 0xC0 :=
+    .edge (OwnedFootprint.root (by decide)) (o := par) rfl (by decide) trivial
+  obtain ⟨hv, -⟩ := hrun.valueAt_field_run edisc elaid hw (fun _ => e_footQ)
+    (fun a ha => by rw [e_foot_C ha]; exact hC₀) e_boxedC
+  exact ⟨c, p, u, hrun, hcl, (hown 0xC0).mpr hC₀, hv⟩
 
 end LeanObjectModelTests.OwnedRuns
