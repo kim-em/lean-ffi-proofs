@@ -519,7 +519,7 @@ theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeS
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)))
-    (hAD : ApplyDom A Q Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
+    (hAD : ApplyDom A Ψ Q Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0])
     (hsc : IsScalar r → r < addrSpace)
     (hmark : ∀ u₀ : RunState, Discipline Q hf u₀ → u₀.Laid A hf → u₀.g.TokensOK →
       u₀.g.CallIdle → u₀.g.V = V₂ → u₀.g.rd = rd₂ →

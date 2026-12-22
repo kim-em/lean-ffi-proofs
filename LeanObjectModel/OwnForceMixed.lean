@@ -593,7 +593,7 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
     (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
     {r : Nat} {V₂ : AllocView} {rd₂ : ByteReader}
     (happ : Apply1 S E c (box 0) v₁.g.V v₁.g.rd (.ok (r, V₂, rd₂)))
-    (hAD : ApplyDom A Q Q hf S E 2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace)
+    (hAD : ApplyDom A Ψ Q Q hf S E 2 v₁ c [box 0]) (hsc : IsScalar r → r < addrSpace)
     (hmark : ∀ u₀ : RunState, Discipline Q hf u₀ → u₀.Laid A hf → u₀.g.TokensOK →
       u₀.g.CallIdle → u₀.g.V = V₂ → u₀.g.rd = rd₂ →
       (∀ q, u₀.mine q = σ.mine q + resultRefs r q) →

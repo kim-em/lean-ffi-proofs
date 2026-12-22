@@ -51,6 +51,7 @@ import LeanObjectModelTests.OwnRuns
 import LeanObjectModelTests.OwnNest
 import LeanObjectModelTests.MarkSplit
 import LeanObjectModelTests.CallLift
+import LeanObjectModelTests.CallLiftI
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
 import LeanObjectModelTests.OwnForceShared

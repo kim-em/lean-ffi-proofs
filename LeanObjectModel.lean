@@ -76,6 +76,7 @@ public import LeanObjectModel.BigTempRuns
 public import LeanObjectModel.BigTempSign
 public import LeanObjectModel.OwnNest
 public import LeanObjectModel.CallLift
+public import LeanObjectModel.CallLiftI
 public import LeanObjectModel.OwnApply
 public import LeanObjectModel.OwnForce
 public import LeanObjectModel.OwnForceShared

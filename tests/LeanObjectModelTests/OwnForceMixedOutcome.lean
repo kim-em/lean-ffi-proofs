@@ -69,7 +69,7 @@ example : (∃ hdr₂, m₃.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0, 
   share.protect discQ₁ laid₁ toks₁ rfl (by decide) σ₁_T (by decide)
 
 /-- The application's domain at the walk's finish, `T` protected. -/
-theorem hdomQ (E : RuntimeEnv A) : ApplyDom A Q Q caller kSpecs E 2 m₃ 0x80 [box 0] := by
+theorem hdomQ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E 2 m₃ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho
@@ -439,7 +439,7 @@ theorem happκ (E : RuntimeEnv A) :
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
   exact ⟨kSpec, rfl, Vrκ, rdrκ, hrelκ, trivial, ⟨[], none⟩, rfl, rfl, rfl, rfl⟩
 
-theorem hdomκ (E : RuntimeEnv A) : ApplyDom A Q Q caller kSpecs E 2 κ 0x80 [box 0] := by
+theorem hdomκ (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E 2 κ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho

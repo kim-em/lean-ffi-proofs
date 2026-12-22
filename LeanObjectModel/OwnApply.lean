@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.OwnNest
-public import LeanObjectModel.CallLift
+public import LeanObjectModel.CallLiftI
 
 /-!
 # Applications through a closure as one caller run (milestone 5)
@@ -28,18 +28,25 @@ hypothesis about any run from the code's entry. Here:
 - the code's run tied to its contract (`CodeRunsAt`): from the one
   entry the application builds for the code (the state `ReleaseEntry`
   or `OverEntry` names, from `ReleaseClosure.nestRun` or
-  `OverCall.nestRun`), each successful outcome of the code's
-  `spec.Post` is the end of some run of the callee's frame from it (an
-  endpoint claim, not the code's own trace), ending at the outcome's
-  view and bytes, holding the reference to its result and no storage
-  token, with what the rest of the application asks at that end (`P`).
-  It is a theorem (`CodeLiftsAt.codeRunsAt`), from the code's
-  sequential contract at that entry (`CodeLiftsAt`: `CodeSpec.Legal`,
-  the entry's conditions for each observed execution with an
-  operation, `LiftEntry`, from which every operation's lifted domain
-  follows, and `P` at each lifted return state), by lifting the code's
-  legal run to steps of the callee's frame (`LegalRun.liftOwn_entry`,
-  `CallLift.lean`);
+  `OverCall.nestRun`), each successful execution of the code among other
+  threads (`spec.ExecI`, among which each sequential one is, as itself,
+  `CodeSpec.LegalI`), along the other threads' steps it takes
+  (`IEnvSteps`, none for a sequential one), has a lifted run
+  (`ILiftTrace`, a run of the callee's frame from it), and every lifted
+  run of it ends at the outcome's view and bytes,
+  holding the reference to its result and no storage token, with what
+  the rest of the application asks at that end (`P`). It is a theorem
+  (`ILiftsAt.codeRunsAt`), from the code's contract among other threads
+  at that entry (`ILiftsAt`: `CodeSpec.LegalI`, and for each observed
+  execution what the lift asks of its events, `ILifts`, after every other
+  threads' step each event may be, with `P` at the end), by lifting the code's run among other threads' changes to steps
+  of the callee's frame and the other threads' (`ILifts.trace`,
+  `ILifts.fin`, `CallLiftI.lean`). A code no other thread interferes with
+  (`CodeSpec.SeqI`) meets it from its sequential contract
+  (`CodeLiftsAt.iLiftsAt`: `CodeSpec.Legal`, the entry's conditions for
+  each observed execution with an operation, `LiftEntry`, from which
+  every operation's lifted domain follows, and `P` at each lifted
+  return state, `LegalRun.iLifts_entry`);
 - `lean_apply_n` as one caller run (`ApplyAux.nestRun`): the scalar
   arm's drops (`DecEach.ownRun`), `fix_args` (`FixArgs.ownRun`), the
   saturated call (`ReleaseClosure.nestRun`, then the code's run) and
@@ -48,11 +55,11 @@ hypothesis about any run from the code's entry. Here:
   recursively), under the domains each phase asks at the states the
   composition builds (`ApplyDom`, recursive as `ApplyAux` is: the
   over-application's rest is asked at the state `OverExit` names, after
-  the code run `CodeLiftsAt.codeRunsAt` gives);
+  the code run `ILiftsAt.codeRunsAt` gives);
 - the application lending the caller's objects for in-place updates
   (`ApplyAux.nestRunMut`): every run above is `GRun.callMut`'s, its own
   steps protecting `Q₀` and the other threads' steps and the discipline
-  `Q`, so `ApplyDom A Q₀ Q` asks the phases' domains and the code's lift
+  `Q`, so `ApplyDom A Ψ Q₀ Q` asks the phases' domains and the code's lift
   entry at `Q₀` alone, a phase or a code may change the count (not the
   body) of a protected object of the caller's frame outside `Q₀` (a
   lent argument dropped by the scalar arm or by a closure's code), and
@@ -502,25 +509,59 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
 callee state `κ` (frame `hf`) at which the code of `spec` is called with
 the arguments `xs` at the view `V` and bytes `rd`, in the discipline,
 laid out, with well-formed tokens, holding the arguments' references
-and no storage token, each successful outcome of `spec.Post` (the code
-returning `g` at `V₂` and `rd₂`) is the end `t` of some run of the
-callee's frame from `κ`, at that view and bytes, holding the reference
-to `g` and no storage token, at which `P g t` holds. An endpoint claim:
-some run of the step rules reaches the outcome, not necessarily the
-code's own operations.
+and no storage token, for each successful execution of the code among
+other threads (`spec.ExecI`, observed as `io`, returning `g` at `V₂` and
+`rd₂`; each sequential one is among them as itself, `obs.toI`, for a
+code legal there, `CodeSpec.LegalI`): along the other threads' steps
+its events take from `κ` (`IEnvSteps`: none for a sequential one,
+`IEnvSteps.own`), it has a lifted run (`ILiftTrace`: the callee's own
+steps for each operation, the other threads' step for each of their
+events), and every lifted run of it ends at a state `t` at that view
+and bytes, holding the reference to `g` and no storage token, at which
+`P g t` holds. Each lifted run is a run of the callee's frame from `κ`
+(`ILiftTrace.grun`, `CodeRunsAt.run`). The application (`ApplyAux`)
+selects the sequential executions. An interleaved application is to be
+stated over pairs of an execution and a lifted run of it, reading the
+run's end here, with this statement as it is; it covers the
+interleavings a lifted run represents: every other threads' step during
+the code observed as an event (one leaving the view and bytes as they
+were too) that `ExecI` lists, each a step of theirs at the callee's
+frame, and each of the code's operations atomic.
 
 It is stated of one entry, any of the discipline's, and derived from
-the code's contract (`CodeLiftsAt.codeRunsAt`): the code's legal run
-lifted to the callee's own steps from `κ` (`LegalRun.liftOwn`). -/
+the code's contract (`ILiftsAt.codeRunsAt`): the code's run among other
+threads' changes lifted to the callee's own steps and the other
+threads' from `κ` (`ILifts.trace`, `ILifts.fin`). -/
 def CodeRunsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (κ : RunState)
     (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
   Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
     κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd →
-    ∀ g V₂ rd₂, spec.Post xs V rd (.ok (g, V₂, rd₂)) →
-      ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p κ t ∧
+    ∀ io g V₂ rd₂, spec.ExecI xs V rd io (.ok (g, V₂, rd₂)) →
+      (IEnvSteps A Ψ Q hf κ (CallState.entry xs V rd) io.events →
+        ∃ t, ILiftTrace A Ψ Q₀ Q hf κ (CallState.entry xs V rd) io.events t) ∧
+      ∀ t, ILiftTrace A Ψ Q₀ Q hf κ (CallState.entry xs V rd) io.events t →
         t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
         t.g.CallIdle ∧ P g t
+
+/-- **The code's run from `CodeRunsAt`**, along the other threads' steps
+the execution takes: a run of the callee's frame from `κ` to the end of
+a lifted run, with what `CodeRunsAt` gives there. -/
+theorem CodeRunsAt.run {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {κ : RunState} {spec : CodeSpec}
+    {xs : List Nat} {V : AllocView} {rd : ByteReader} {P : Nat → RunState → Prop}
+    (h : CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P) (hd : Discipline Q hf κ) (hl : κ.Laid A hf)
+    (ht : κ.g.TokensOK) (hidle : κ.g.CallIdle) (hV : κ.g.V = V) (hrd : κ.g.rd = rd)
+    (hm : κ.mine = argRefs xs) (hmt : ∀ b, ¬ κ.mineTok b) (hpre : spec.Pre xs V rd)
+    (io : ICallObs) (g : Nat) (V₂ : AllocView) (rd₂ : ByteReader)
+    (hex : spec.ExecI xs V rd io (.ok (g, V₂, rd₂)))
+    (hE : IEnvSteps A Ψ Q hf κ (CallState.entry xs V rd) io.events) :
+    ∃ c p t, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p κ t ∧
+      t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
+      t.g.CallIdle ∧ P g t := by
+  obtain ⟨hex1, hall⟩ := h hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex
+  obtain ⟨t, htr⟩ := hex1 hE
+  obtain ⟨c, p, hr⟩ := htr.grun
+  exact ⟨c, p, t, hr, hall t htr⟩
 
 /-- **A code's contract and its domain at one entry**, from the callee
 state `κ` (frame `hf`) at which the code of `spec` is called with the
@@ -552,27 +593,97 @@ def CodeLiftsAt (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (E 
       ∀ K, TraceSkips (CallState.entry xs V rd) obs.states K →
         P g (κ.lift K ⟨V₂, rd₂, resultRefs g, [], []⟩)
 
-/-- **The code's run, from its contract**: the legal run of each
-successful execution, lifted to the callee's own steps from the entry
-(`LegalRun.liftOwn_entry`), ends at the outcome's view and bytes,
+/-- **A code's contract among other threads and its domain at one
+entry**, from the callee state `κ` (frame `hf`) at which the code of
+`spec` is called with the arguments `xs` at the view `V` and bytes `rd`,
+at `CodeRunsAt`'s entry (in the discipline at `Q`, laid out, with
+well-formed tokens, no marking of its own in progress, holding the
+arguments' references and no storage token): where the code's
+precondition holds, the code is legal among other threads there under
+the environment `E` (`CodeSpec.LegalI`), and each execution among other
+threads it returns from meets what the lift asks of its events from the
+entry (`ILifts`: each operation in its domain where it runs, at `Q₀`,
+the objects the code's own steps protect; after each other threads'
+event, the rest after every step of theirs, `OtherStep` at `Q`, leaving
+its view and bytes), with, at the end, no marking of the call's own in
+progress and `P` of the result. An event fixes only the view and bytes,
+so every other threads' step leaving them is asked, the actual one
+among them (a marking start and a step changing nothing may leave the
+same view and bytes), and an event no step of theirs from the entry
+leaves asks nothing: the executions are keyed by the arguments, view
+and bytes, and one whose other threads' event is a step of theirs at
+one entry and not at another of the same view and bytes is met at both
+(`rRetainRelease` of the tests). `P` is what the application asks after
+the code. Only the successful executions are asked: an aborting one's
+events, its other threads' ones among them, are not checked against the
+rely here, because no theorem reads an abort's run among other
+threads; a later theorem about aborts among other threads must add that
+check (an `ILifts` with a trivial end for the aborting executions). It
+gives the code's run
+(`ILiftsAt.codeRunsAt`); a code no other thread interferes with meets
+it from its sequential contract (`CodeLiftsAt.iLiftsAt`). -/
+def ILiftsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A)
+    (κ : RunState) (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
+    (P : Nat → RunState → Prop) : Prop :=
+  Discipline Q hf κ → κ.Laid A hf → κ.g.TokensOK → κ.g.CallIdle → κ.g.V = V → κ.g.rd = rd →
+    κ.mine = argRefs xs → (∀ b, ¬ κ.mineTok b) → spec.Pre xs V rd → spec.LegalI E xs V rd ∧
+    ∀ io g V₂ rd₂, spec.ExecI xs V rd io (.ok (g, V₂, rd₂)) →
+      ILifts A Ψ Q₀ Q hf spec.globals (fun τ _ => τ.g.CallIdle ∧ P g τ) κ
+        (CallState.entry xs V rd) io.events
+
+/-- **The code's run, from its contract among other threads**: the run
+among other threads' changes of each successful execution
+(`ICallPost`), lifted to the callee's own steps and the other threads'
+from the entry along the steps they take (`ILifts.trace`), and every
+such lift (`ILifts.fin`), ends at the outcome's view and bytes,
 holding the result's reference and no token (the return state's
-`resultRefs`, no raw or reserved block, `CallPost`). -/
-theorem CodeLiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+`resultRefs`, no raw or reserved block). -/
+theorem ILiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
     {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
-    {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (h : CodeLiftsAt A Q₀ Q hf E κ spec xs V rd P) :
-    CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P := by
-  intro hd hl ht hidle hV hrd hm hmt hpre g V₂ rd₂ ⟨obs, hex⟩
+    {P : Nat → RunState → Prop} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P) : CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P := by
+  intro hd hl ht hidle hV hrd hm hmt hpre io g V₂ rd₂ hex
   obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
-  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg obs _ hex
-  obtain ⟨hent, hP⟩ := hrest obs g V₂ rd₂ hex
+  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg.2 io _ hex
+  have hI := hrest io g V₂ rd₂ hex
   subst hV hrd
-  obtain ⟨K, hK, c, p, hr⟩ := hrun.liftOwn_entry (Q := Q₀) (hf := hf) (hd.mono hQ₀) hl ht hidle hm
-    hmt hent
+  refine ⟨fun hE => ILifts.trace hQ₀ hM hrun hI hE (RunState.at_entry hm hmt) hd hl ht,
+    fun τ htr => ?_⟩
+  obtain ⟨hτ, hidle', hP⟩ := ILifts.fin hQ₀ hM hrun hI htr (RunState.at_entry hm hmt) hd hl ht
+  refine ⟨hτ.view.trans huV, hτ.bytes.trans hurd, hτ.mine.trans huh, fun b hb => ?_, hidle', hP⟩
+  have := (hτ.mineTok b).mp hb
+  rw [hur, hus] at this; cases this
+
+/-- **A sequential contract is one among other threads**, for a code no
+other thread interferes with (`CodeSpec.SeqI`): each execution among
+other threads a sequential one with no other thread's event, legal
+(`CodeSpec.Legal.legalI`), meeting what the lift asks from the entry's
+conditions (`LegalRun.iLifts_entry`). -/
+theorem CodeLiftsAt.iLiftsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} (hS : spec.SeqI) (hQ₀ : ∀ x, Q₀ x → Q x)
+    (h : CodeLiftsAt A Q₀ Q hf E κ spec xs V rd P) : ILiftsAt A Ψ Q₀ Q hf E κ spec xs V rd P := by
+  intro hd hl ht hidle hV hrd hm hmt hpre
+  obtain ⟨hleg, hrest⟩ := h hd hl ht hidle hV hrd hm hmt hpre
+  refine ⟨hleg.legalI hS, fun io g V₂ rd₂ hex => ?_⟩
+  obtain ⟨obs, hex', rfl⟩ := (hS _ _ _ _ _).mp hex
+  obtain ⟨⟨-, -, u, hrun, huV, hurd, huh, hur, hus⟩, -⟩ := hleg obs _ hex'
+  obtain ⟨hent, hP⟩ := hrest obs g V₂ rd₂ hex'
+  subst hV hrd
   have hu : u = ⟨V₂, rd₂, resultRefs g, [], []⟩ := by
     obtain ⟨_, _, _, _, _⟩ := u; simp only at huV hurd huh hur hus; subst huV hurd huh hur hus; rfl
   subst hu
-  exact ⟨c, p, _, hr (Qm := Q) (env := OtherStep A Ψ Q hf), rfl, rfl, rfl,
-    fun b hb => by simp [RunState.lift] at hb, hidle, hP K hK⟩
+  exact LegalRun.iLifts_entry hQ₀ hrun hd hl ht hidle hm hmt hent fun K hK => ⟨hidle, hP K hK⟩
+
+/-- **The code's run, from its sequential contract**, for a code no
+other thread interferes with (`CodeLiftsAt.iLiftsAt`,
+`ILiftsAt.codeRunsAt`). -/
+theorem CodeLiftsAt.codeRunsAt {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A}
+    {κ : RunState} {spec : CodeSpec} {xs : List Nat} {V : AllocView} {rd : ByteReader}
+    {P : Nat → RunState → Prop} (hS : spec.SeqI) (hQ₀ : ∀ x, Q₀ x → Q x)
+    (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) (h : CodeLiftsAt A Q₀ Q hf E κ spec xs V rd P) :
+    CodeRunsAt A Ψ Q₀ Q hf κ spec xs V rd P :=
+  (h.iLiftsAt hS hQ₀).codeRunsAt hQ₀ hM
 
 /-- The domain of a release of the closure `f` (header `hdr`, body
 `closure fn ar fixed`) at the global state `g` that neither the
@@ -596,18 +707,19 @@ phase asks that neither the discipline nor the layout gives, at the
 state the composition has it run in, and no other: the code's run at
 the entry the release or `OverCall`'s own steps build (`ReleaseEntry`,
 `OverEntry`), and what runs after the code at the lifted end of the
-code's run (`CodeLiftsAt`'s `P`), then at the state `OverReturn`'s own step leaves
+code's run (`ILiftsAt`'s `P`), then at the state `OverReturn`'s own step leaves
 (`OverExit`):
 - a scalar `f`: the drops of the arguments (`DecEachDom`);
 - `fix_args`: a packable result and the release's domain (`ReleaseDom`);
-- a saturated call: the release's domain, and the code's sequential
-  contract at that entry (`CodeLiftsAt`);
+- a saturated call: the release's domain, and the code's contract among
+  other threads at that entry (`ILiftsAt`; for a code no other thread
+  interferes with, its sequential one, `CodeLiftsAt.iLiftsAt`);
 - an over-application: `OverCall.composeRun`'s premises at entry, the
   code's run tied to its contract, ending where the drop of a shared
   `f` after the call has its domain (`ResumeDropOK`), and where the
   domain of the application of the result to the rest holds at the
   state `OverReturn` leaves. -/
-def ApplyDom (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+def ApplyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) : Nat → RunState → Nat → List Nat → Prop
   | 0, _, _, _ => True
   | fuel + 1, σ, f, args =>
@@ -620,7 +732,7 @@ def ApplyDom (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : C
         ReleaseDom Q₀ σ.g f hdr fn ar fixed ∧
         ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ →
           ∀ s₁, ReleaseEntry σ f fixed V₁ rd₁ s₁ →
-          CodeLiftsAt A Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args))) E
+          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args))) E
             (s₁.callee (argRefs (fixed ++ args))) spec (fixed ++ args) V₁ rd₁ fun _ _ => True
       | .over rf =>
         (hdr.rc = 1 → ¬ Q₀ f) ∧
@@ -636,14 +748,19 @@ def ApplyDom (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : C
         ∀ spec, S fn = some spec → ∀ n V₀ rd₀,
           OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀ →
           ∀ s₁, OverEntry σ rf f hdr fixed n V₀ rd₀ s₁ →
-          CodeLiftsAt A Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
+          ILiftsAt A ((Q, hf) :: Ψ) Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args.take (ar - fixed.length)))) E
             (s₁.callee (argRefs (fixed ++ args.take (ar - fixed.length))))
             spec (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ fun g t =>
               (rf = false → hdr.rc ≠ 1 → ResumeDropOK Q₀ t.g f) ∧
               ∀ V₃ rd₃, OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ →
                 ∀ σ₃, OverExit rf f hdr n
                     (s₁.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) V₃ rd₃ σ₃ →
-                  ApplyDom A Q₀ Q hf S E fuel σ₃ g (args.drop (ar - fixed.length))
+                  ApplyDom A Ψ Q₀ Q hf S E fuel σ₃ g (args.drop (ar - fixed.length))
+
+/-- A callee's frame holds what its caller's does. -/
+theorem calleeHf_pos {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    {σ : RunState} {a : Nat → Nat} : ∀ x, Q x → ¬ Q₀ x → 0 < σ.calleeHf hf a x := fun x hq hn => by
+  have := hM x hq hn; simp only [RunState.calleeHf]; omega
 
 theorem argRefs_cons_result (g : Nat) (l : List Nat) (q : Nat) :
     argRefs (g :: l) q = argRefs l q + resultRefs g q := by
@@ -660,8 +777,10 @@ theorem argRefs_take_drop (l : List Nat) (k q : Nat) :
 application (`ApplyAux`, any number of rounds), from a laid-out state of
 the discipline with well-formed tokens in which the call holds `f` and
 the arguments, under the domains it asks (`ApplyDom`, which includes
-each code's sequential contract at its entry, `CodeLiftsAt`, from which
-`CodeLiftsAt.codeRunsAt` gives its run), is a run of the
+each code's contract among other threads at its entry, `ILiftsAt`, from
+which `ILiftsAt.codeRunsAt` gives its run for each sequential
+execution, one among other threads as itself with no other threads'
+step, `CodeSpec.LegalI`, `IEnvSteps.own`), is a run of the
 caller's to a state at the application's view and bytes, holding what
 it held less `f` and the arguments and plus the result: the scalar
 arm's drops (`DecEach.ownRun`); `fix_args` (`FixArgs.ownRun`); a
@@ -674,7 +793,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
     ∀ (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
       {rd' : ByteReader},
       ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')) →
-      ApplyDom A Q₀ Q hf S E fuel σ f args →
+      ApplyDom A Ψ Q₀ Q hf S E fuel σ f args →
       Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
       (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
       ∃ (c p : Nat → Nat) (u : RunState),
@@ -727,10 +846,14 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
       obtain ⟨⟨hex, hsh⟩, hcode⟩ := hD
       obtain ⟨s₁, hRE, hV, hrd, hm, -, hhf, hidle₁, -, -, hr₁, hdc, hlc, hk⟩ :=
-        ReleaseClosure.nestRun (A := A) σ hrel ho hd hQ₀ hM hl hidle hargs hex hsh
+        ReleaseClosure.nestRun (Ψ := Ψ) (A := A) σ hrel ho hd hQ₀ hM hl hidle hargs hex hsh
+      have ht₁ := hr₁.tokensMut hd hQ₀ hM hl ht
+      have hc := hcode spec hS V₁ rd₁ hrel s₁ hRE
+      obtain ⟨obs, hobs⟩ := hpost
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, -⟩ :=
-        ((hcode spec hS V₁ rd₁ hrel s₁ hRE).codeRunsAt hQ₀) hdc hlc (hr₁.tokensMut hd hQ₀ hM hl ht)
-          hidle₁ hV hrd rfl (fun _ h => h) hpre r V' rd' hpost
+        (hc.codeRunsAt hQ₀ (calleeHf_pos hM)).run hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre
+          obs.toI r V' rd' ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 obs _ hobs)
+          (IEnvSteps.own _ _ _)
       obtain ⟨hrun, hmres⟩ := hk hcal
       refine ⟨_, _, _, hrun.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega), htV, htrd,
         fun q => ?_, hhf, hti⟩
@@ -750,9 +873,12 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       have hle₁ : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) ≤ single f q :=
         fun q => by have := hsub q; omega
       have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
+      have hc := hnext spec hS n V₀ rd₀ hoc s₁ hOE
+      obtain ⟨obs, hobs⟩ := hpost
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, hP, hcont⟩ :=
-        ((hnext spec hS n V₀ rd₀ hoc s₁ hOE).codeRunsAt hQ₀) hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h)
-          hpre g V₂ rd₂ hpost
+        (hc.codeRunsAt hQ₀ (calleeHf_pos hM)).run hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h)
+          hpre obs.toI g V₂ rd₂ ((hc hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h) hpre).1.1 obs _ hobs)
+          (IEnvSteps.own _ _ _)
       have hret' : OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ := by rw [htV, htrd]; exact hret
       obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3idle, h3m, hA₃⟩ := hk hcal hti hret' hP
       have hrun₃ := hA₃.of_above
@@ -818,7 +944,7 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
-    (hdom : ApplyDom A Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
       TRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧
@@ -857,7 +983,7 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
-    (hdom : ApplyDom A Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
     {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hu : isUnshared o.1.rc = true) (hQx : Q x)
     (hk : argRefs (f :: args) x < σ.mine x) :
@@ -885,7 +1011,7 @@ theorem ApplyAux.nestKept_or_published {Q₀ Q : Nat → Prop} {hf : Nat → Nat
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
-    (hdom : ApplyDom A Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hdom : ApplyDom A Ψ Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
     {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x)
     (hk : argRefs (f :: args) x < σ.mine x) :
@@ -915,7 +1041,7 @@ its end idle (`ApplyAux.nestRun`). -/
 theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
     {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
-    (hdom : ApplyDom A Q Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hdom : ApplyDom A Ψ Q Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
     (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q) :
     ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
       TRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) tr c p σ u ∧

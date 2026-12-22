@@ -23,8 +23,9 @@ single-threaded path (`ThunkForce`) is, in the runtime's order:
 2. `lean_apply_1(c, lean_box(0))`, which consumes `c`: its release (the
    exclusive free, or the fixed arguments' increments and the drop) and
    then the code, with other threads' steps anywhere
-   (`ApplyAux.nestRun`, the code's run derived from its sequential
-   contract, `CodeLiftsAt.codeRunsAt`);
+   (`ApplyAux.nestRun`, the code's run derived from its contract among
+   other threads, `ILiftsAt.codeRunsAt`, for a code no other thread
+   interferes with its sequential one, `CodeLiftsAt.iLiftsAt`);
 3. `m_value` set to the result (`SlotStore.thunkValue`, an in-place
    update, the result's reference moving into the thunk), which is
    returned borrowed.
@@ -244,7 +245,8 @@ gives, at the states where the steps run:
   through owning edges;
 - at the state the exchange leaves (`RunState.thunkClaim`, at the
   exchange's bytes), the domain of `lean_apply_1(c, lean_box(0))`
-  (`ApplyDom`, its code's sequential contract there, `CodeLiftsAt`),
+  (`ApplyDom`, its code's contract among other threads there,
+  `ILiftsAt`),
   the thunk protected;
 - of each return of that application, a scalar result is a 64-bit word
   (a heap result's address is derived from the layout).
@@ -261,14 +263,14 @@ drop, `ApplyDom`'s scalar arm). Alone it is met by states outside the
 runtime's domain: an unforced thunk whose closure slot is null (which
 the runtime would wait on) or holds a live non-closure, where `ApplyDom`
 is vacuous. -/
-def ForceDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A)
+def ForceDom (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A)
     (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
     isUnshared hdr.rc = true ∧
     (∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
       ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a) ∧
     ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
-      ApplyDom A Q Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
+      ApplyDom A Ψ Q Q hf S E 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
       ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
         IsScalar r → r < addrSpace
 
@@ -304,7 +306,7 @@ tokens; `GRun.callMut` gives the run's frame and the thunk's
 `InPlaceRun`. -/
 theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (h : ThunkForce S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ForceDom A Q hf S E σ t)
+    (h : ThunkForce S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ForceDom A Ψ Q hf S E σ t)
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
@@ -434,7 +436,7 @@ theorem ThunkGetAny.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
     (h : ThunkGetAny S E t σ.g.V σ.g.rd (.ok (r, V', rd')))
     (hdom : ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
-      ForceDom A Q hf S E σ t)
+      ForceDom A Ψ Q hf S E σ t)
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),
@@ -457,10 +459,10 @@ result's increment is of no single-threaded object protected by the
 call's own steps (`Q` but the thunk); for a forced thunk, the same of
 its value at `σ`. Like `ForceDom`, it is asked beside a successful
 outcome (`ThunkGetOwn`), not as a call domain on its own. -/
-def ThunkGetOwnDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
+def ThunkGetOwnDom (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size v c, σ.g.V.heap t = some (hdr, .sealed .thunk size [v, c]) →
-    (v = 0 → ForceDom A Q hf S E σ t ∧
+    (v = 0 → ForceDom A Ψ Q hf S E σ t ∧
       ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
         ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
           Q r → r ≠ t → ∀ o, V₂.heap r = some o → o.1.rc ≤ 0) ∧
@@ -475,7 +477,7 @@ clause on `Q`; none for a scalar). The call ends holding what it held
 and the returned reference. -/
 theorem ThunkGetOwn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
     (σ : RunState) {t r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (h : ThunkGetOwn S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ThunkGetOwnDom A Q hf S E σ t)
+    (h : ThunkGetOwn S E t σ.g.V σ.g.rd (.ok (r, V', rd'))) (hdom : ThunkGetOwnDom A Ψ Q hf S E σ t)
     (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle)
     (hQt : Q t) (hft : 1 ≤ hf t) :
     ∃ (c p : Nat → Nat) (u : RunState),

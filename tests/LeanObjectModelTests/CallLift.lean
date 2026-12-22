@@ -293,7 +293,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
   exact ⟨s₀_free E G, κQ_disc, κQ_laid, κQ_tokens,
     fun h => (h.2.2.2 0x40 (strObj 1) (by decide) rfl rfl str_free rfl).1 rfl,
     fun K => no_run_present (a := 0x40) κQ_disc rfl
-      (by simp [RunState.lift, t₁, AllocView.freeObj, LeanHeap.erase])⟩
+      (by simp [RunState.lift, RunState.liftIn, t₁, AllocView.freeObj, LeanHeap.erase])⟩
 
 /-- **The drop's `DropTouches` clause is needed**: the drop of the
 protected string is legal, and no run of own steps reaches the lifted
