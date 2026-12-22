@@ -1253,4 +1253,147 @@ theorem CallPost.trace {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F
   | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.summary hentry).2.2
   | .abort, ⟨⟨_, hrun⟩, _⟩ => exact (hrun.summary hentry).2.2
 
+/-! ## Sequential runs of events -/
+
+/-- A count `lean_mark_mt` writes is tracked only if the count it
+rewrote was. -/
+theorem markRc_tracked {H : LeanHeap} {M : List Nat} {c : Nat} {o' : Obj}
+    (ho' : H.markRc M markMtRc c = some o') (ht : (rcKind o'.1.rc).logical.isSome) :
+    ∃ o, H c = some o ∧ (rcKind o.1.rc).logical.isSome ∧ o'.2 = o.2 ∧ o'.extent = o.extent := by
+  obtain ⟨o, h0, hb, -, hother, -, hrc⟩ := LeanHeap.markRc_some ho'
+  refine ⟨o, h0, ?_, hb, Obj.extent_of_shape hb hother⟩
+  cases hk : (rcKind o.1.rc).logical with
+  | some _ => rfl
+  | none =>
+    exfalso
+    rw [hrc] at ht
+    split at ht
+    · rw [markMtRc_untracked hk] at ht; cases ht
+    · rw [hk] at ht; cases ht
+
+/-- **The sequential `lean_mark_mt` keeps the invariant and the
+caller's part**: it writes only the counts of what it marks
+(`MarkWrites`), to multi-threaded counts of as many references or to
+frozen ones (`MarkMt.rcSoundMT`), and none starts being tracked. -/
+theorem CallInv.markMt {F : CallFrame} {G : Nat → Prop} {s : CallState} {w : Nat} {V : AllocView}
+    {rd : ByteReader} (hI : CallInv A F G s) (h : MarkMtResult w s.view s.bytes (.ret V rd)) :
+    CallInv A F G (s.withView V rd) ∧ StepFrame F s (s.withView V rd) := by
+  have hMt : MarkMt w s.view s.bytes (.ok (V, rd)) := MarkMt.of_ok h
+  have hwf := MarkMt.wf hI.wf hMt
+  have hS := MarkMt.rcSoundMT hI.sound hMt
+  obtain ⟨M, hM, hV, hb, -⟩ := h
+  subst hV
+  have hlive : ∀ c, (s.view.heap.markRc M markMtRc).Live c ↔ s.view.heap.Live c :=
+    fun c => LeanHeap.markRc_live
+  have hsh : ∀ c, SameShape s.view.heap (s.view.heap.markRc M markMtRc) c :=
+    fun c => LeanHeap.markRc_sameShape c
+  have htrk : ∀ c o', s.view.heap.markRc M markMtRc c = some o' → (rcKind o'.1.rc).logical.isSome →
+      ∃ o, s.view.heap c = some o ∧ (rcKind o.1.rc).logical.isSome ∧ o'.2 = o.2 ∧ o'.extent = o.extent :=
+    fun c o' ho' ht => markRc_tracked ho' ht
+  refine ⟨⟨hwf, hS, fun q hq => (hlive q).mpr (hI.held_live q hq),
+    fun q hq => (hlive q).mpr (hI.ext_live q hq), hI.globals, hI.raw_nodup,
+    hI.raw_pending, hI.raw_packable,
+    hI.reserved, ?_, hI.resv_nodup,
+    hI.resv_pending, hI.resv_raw, hI.reserved_resv⟩,
+    ⟨fun c _ => hsh c, fun x hx => hb x fun c hc => ?_, fun c n _ h => h,
+      fun c o' _ ho' ht => let ⟨o, h0, ht0, _⟩ := htrk c o' ho' ht; ⟨o, h0, ht0⟩⟩⟩
+  · exact hI.storage.transfer (Q := fun _ => False)
+      (fun c hc => .inl (Reachable.of_shape (fun c _ => (hsh c).symm) hc))
+      (fun _ _ h => h.elim) (fun c o' ho' ht _ _ => htrk c o' ho' ht) fun c n _ _ hn => hn
+  · obtain ⟨o, ho, -⟩ := hM.live hc
+    exact hI.rc_apart ho hx
+
+/-- The view and bytes a sequential event run's events lead to, and
+each of its states, keep the invariant and the caller's part as it was
+at the run's start (`LegalRun.summary` for runs with marks): each
+operation by `CallStep.inv`, each mark by `CallInv.markMt`. -/
+theorem IRun.seqSummary {E : RuntimeEnv A} {F : CallFrame} {G : Nat → Prop} {s₀ s : CallState}
+    {evs : List CallEvent} (hI : CallInv A F G s₀) (h : IRun E G s₀ evs s) (hs : CallEvent.Seq s₀ evs) :
+    CallInv A F G s ∧ StepFrame F s₀ s ∧
+      ∀ t ∈ CallEvent.states s₀ evs, CallInv A F G t ∧ StepFrame F s₀ t := by
+  induction h with
+  | nil => exact ⟨hI, StepFrame.refl F _, fun _ h => nomatch h⟩
+  | own hst _ ih =>
+    obtain ⟨hI₂, hf₁⟩ := hst.inv hI
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
+  | env _ _ => exact hs.elim
+  | mark _ _ _ _ _ _ ih =>
+    obtain ⟨hm, hs'⟩ := hs
+    obtain ⟨hI₂, hf₁⟩ := hI.markMt hm
+    obtain ⟨hI₃, hf₂, hall⟩ := ih hI₂ hs'
+    refine ⟨hI₃, hf₁.trans hf₂, fun t ht => ?_⟩
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact ⟨hI₂, hf₁⟩
+    · obtain ⟨hIt, hft⟩ := hall t ht
+      exact ⟨hIt, hf₁.trans hft⟩
+  | refSwap _ _ _ => exact hs.elim
+
+/-- **A return of a sequential call** keeps what `CallPost.summary`
+gives, for observations whose events include the call's own marks. -/
+theorem SCallPost.summary {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat} {io : ICallObs}
+    (hentry : EntryOK A F G args V rd) (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) :
+    V'.WF A rd' ∧ RCSoundMT V'.heap (fun q => F.ext q + resultRefs r q) ∧
+      (¬ IsScalar r → V'.heap.Live r ∧
+        (TaskFree V'.heap r → DropPre (fun q => F.ext q + resultRefs r q) (resultRefs r) r V')) ∧
+      (∀ q, 0 < F.ext q → V'.heap.Live q) ∧ (∀ b ∈ F.reserved, b ∈ V'.pending) ∧
+      (∀ c, Protected F V.heap c → SameShape V.heap V'.heap c) ∧
+      (∀ x, ProtByte F V x → rd' x = rd x) ∧
+      (∀ c n, Protected F V.heap c → (c, n) ∈ V.blocks → (c, n) ∈ V'.blocks) := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, hheld, -⟩, hseq, -⟩ := h
+  obtain ⟨hI, hf, -⟩ := hrun.seqSummary hentry hseq
+  refine ⟨hI.wf, hheld ▸ hI.sound, fun hr => ?_, hI.ext_live, fun b hb => (hI.reserved b hb).1,
+    hf.shape, hf.bytes, hf.blocks⟩
+  have hpos : 0 < s.held r := by rw [hheld]; simp [resultRefs, hr]
+  exact ⟨hI.held_live r hpos, fun hT => hheld ▸ hI.dropPre hpos hT⟩
+
+/-- `CallPost.keeps_dropStorage` for a sequential call's observation as
+events. -/
+theorem SCallPost.keeps_dropStorage {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy}
+    {F : CallFrame} {args : List Nat} {V V' : AllocView} {rd rd' : ByteReader} {r : Nat}
+    {io : ICallObs} (hentry : EntryOK A F G args V rd) (h : SCallPost E G P args V rd io (.ok (r, V', rd')))
+    (hS : DropStorage V (0 < F.ext ·)) : DropStorage V' (0 < F.ext ·) := by
+  obtain ⟨⟨-, -, s, hrun, rfl, rfl, -, -⟩, hseq, -⟩ := h
+  obtain ⟨-, hf, -⟩ := hrun.seqSummary hentry hseq
+  intro c hc o' ho' ht
+  have hc0 : Protected F (CallState.entry args V rd).view.heap c := (Protected.of_shape hf.shape).mp hc
+  obtain ⟨o, ho, hto⟩ := hf.tracked c o' hc0 ho' ht
+  have hsh := hf.shape c hc0
+  have he := hsh.extent ho ho'
+  have hb : o'.2 = o.2 := by
+    unfold SameShape at hsh; rw [ho, ho'] at hsh
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsh
+    exact hsh.2.2.symm
+  obtain ⟨hab, hpk⟩ := hS c hc0 o ho hto
+  exact ⟨hab.transfer hb he fun n hn => hf.blocks c n hc0 hn, hpk⟩
+
+/-- `CallPost.keeps_repr` for a sequential call's observation as
+events. -/
+theorem SCallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : RuntimeEnv A}
+    {G : Nat → Prop} {P : CallPolicy} {F : CallFrame} {args : List Nat} {V V' : AllocView}
+    {rd rd' : ByteReader} {r w : Nat} {x : α} {io : ICallObs} (hentry : EntryOK A F G args V rd)
+    (h : SCallPost E G P args V rd io (.ok (r, V', rd'))) (hw : ¬ IsScalar w → 0 < F.ext w)
+    (hx : LeanRepr.boxed V.heap x w) : LeanRepr.boxed V'.heap x w := by
+  have hsh := (h.summary hentry).2.2.2.2.2.1
+  refine LeanRepr.Local.frame (fun c hc => hsh c ?_) hx
+  exact hc.mono_roots fun q ⟨hq, hns⟩ => hq ▸ hw (hq ▸ hns)
+
+/-- **Every observed state** of a sequential call's observation as
+events keeps the invariant and the caller's part (`CallPost.trace`). -/
+theorem SCallPost.trace {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
+    {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK A F G args V rd)
+    (h : SCallPost E G P args V rd io out) :
+    ∀ t ∈ CallEvent.states (CallState.entry args V rd) io.events,
+      CallInv A F G t ∧ StepFrame F (CallState.entry args V rd) t := by
+  obtain ⟨h, hseq, -⟩ := h
+  match out, h with
+  | .ok _, ⟨_, _, _, hrun, _⟩ => exact (hrun.seqSummary hentry hseq).2.2
+  | .abort, ⟨_, hrun, _⟩ => exact (hrun.seqSummary hentry hseq).2.2
+
 end LeanObjectModel

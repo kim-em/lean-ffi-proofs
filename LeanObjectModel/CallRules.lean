@@ -731,4 +731,85 @@ theorem CallPost.iCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy
   | .ok (r, V', rd'), ⟨hr, he, s, hrun, h1⟩ => exact ⟨hr, by simp [CallObs.toI, he], s, hrun.iRun, h1⟩
   | .abort, ⟨⟨s, hrun⟩, why, he, hp⟩ => exact ⟨s, hrun.iRun, .ordinary why, by simp [CallObs.toI, he], hp⟩
 
+/-! ## Sequential executions as events -/
+
+/-- The call state the events `evs` lead to from `s` (`IRun`'s last state,
+`IRun.after`). -/
+def CallEvent.after : CallState → List CallEvent → CallState
+  | s, [] => s
+  | s, e :: evs => CallEvent.after (e.next s) evs
+
+/-- **The events of a sequential execution** (trusted, docs/TRUST.md),
+from `s`: no other thread's step (`env`) and no ref exchange (`refSwap`,
+queued as REFST), and each of the call's marks the sequential
+`lean_mark_mt` (`MarkMtResult`'s return, the whole view and bytes: only
+the marked objects' counts written, everything else as at the mark's
+start), not merely `IRun.mark`'s, which leaves what the walk does not
+mark to the other threads. So a sequential mark changes nothing but the
+counts it marks, as the frame of a sequential run (`SRun.summary`)
+needs. -/
+def CallEvent.Seq : CallState → List CallEvent → Prop
+  | _, [] => True
+  | _, .own t :: evs => CallEvent.Seq t evs
+  | _, .env _ _ :: _ => False
+  | s, .mark w _ V rd :: evs =>
+      MarkMtResult w s.view s.bytes (.ret V rd) ∧ CallEvent.Seq (s.withView V rd) evs
+  | _, .refSwap _ _ :: _ => False
+
+/-- **A sequential end** (trusted, docs/TRUST.md) from the state `s` the
+events reach: an ordinary end, or a failed mark's, the sequential
+`lean_mark_mt` failing at its growth request after the granted ones
+(`MarkMtResult`'s failure: only the counts written through the failing
+iteration's changed). -/
+def ICallEnd.Seq (s : CallState) : ICallEnd → Prop
+  | .ordinary _ => True
+  | .markFailed w prior _ V rd => MarkMtResult w s.view s.bytes (.failed (prior.length + 1) V rd)
+
+/-- **An observation of a sequential execution** from `s` (trusted,
+docs/TRUST.md): its events sequential (`CallEvent.Seq`) and its end, if
+any, sequential at the state they reach. -/
+def ICallObs.Seq (io : ICallObs) (s : CallState) : Prop :=
+  CallEvent.Seq s io.events ∧ ∀ e, io.ending = some e → e.Seq (CallEvent.after s io.events)
+
+/-- **The trusted effect contract of a sequential call**, on `args` from
+`V` and `rd`, for the observation `io` of its execution (trusted,
+docs/TRUST.md): the contract among other threads (`ICallPost`) of an
+observation of a sequential execution (`ICallObs.Seq`). `CallPost` is
+its case of an observation of operations alone (`CallPost.sCallPost`);
+this one also admits the call's own `lean_mark_mt`, spilling or not
+(its growth requests counted by `ICallObs.requests`), and its failure. -/
+def SCallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) (io : ICallObs) (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
+  ICallPost E G P args V rd io out ∧ io.Seq (CallState.entry args V rd)
+
+/-- A run's last state is where its events lead. -/
+theorem IRun.after {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) : CallEvent.after s evs = u := by
+  induction h with
+  | nil => rfl
+  | own _ _ ih => exact ih
+  | env _ ih => exact ih
+  | mark _ _ _ _ _ _ ih => exact ih
+  | refSwap _ _ ih => exact ih
+
+/-- The operations of a legal run are sequential events. -/
+theorem CallEvent.seq_own (s : CallState) (tr : List CallState) : CallEvent.Seq s (tr.map .own) := by
+  induction tr generalizing s with
+  | nil => trivial
+  | cons t tr ih => exact ih t
+
+/-- The sequential observation as an interleaved one is sequential. -/
+theorem CallObs.toI_seq (obs : CallObs) (s : CallState) : obs.toI.Seq s :=
+  ⟨CallEvent.seq_own s obs.states, fun e he => by
+    simp only [CallObs.toI, Option.map_eq_some_iff] at he
+    obtain ⟨_, -, rfl⟩ := he
+    trivial⟩
+
+/-- **A legal call's contract is its sequential contract** on its
+observation as events (`CallObs.toI`). -/
+theorem CallPost.sCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : CallPost E G P args V rd obs out) : SCallPost E G P args V rd obs.toI out :=
+  ⟨h.iCallPost, obs.toI_seq _⟩
+
 end LeanObjectModel
