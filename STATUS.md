@@ -1860,19 +1860,20 @@ and its exit are on main.
     reaching the thunk through a ref and spawning a task that captures
     it), and then
     re-reads `!is_unshared(t)` and marks the result. That mixed path is
-    not yet covered (queued, after the caller's frame references can be
-    parked by its call's marking, #128): a lent thunk the forcing code
-    itself shares, the forcing completing as the shared path's winner.
-    Spawning a task marks the task's closure in the spawning thread
-    (`lean_mark_mt`, object.cpp:1236-1262), so it is the call's own
-    marking that must mark the thunk, and here it cannot: it parks only
-    the call's references (`OwnStepM.walk`'s `calls` asks parked at most
-    `mine`), so the frame's reference (`1 ≤ hf t`) stays unparked and
-    the thunk `UnparkedReach`, which `MarkSplit.start` excludes; and a
-    protected thunk is reserved by no marking (`Discipline.reserved`),
-    so the run also needs the thunk outside the discipline's protected
-    objects while the code runs. Another thread's marking does not
-    reach it: protected, it is not `OtherAccessible`
+    `ThunkForceShared.mixedRun`: the claim of the unshared thunk
+    protected (`OwnStepM.thunkClaim`), then a run of the call among
+    other threads with the thunk unprotected (its discipline's protected
+    objects `Q` but `t`: a protected object no marking reserves,
+    `Discipline.reserved`), in which the call's own marking may mark it,
+    its frame's reference parked (`OwnStepM.walk`'s `calls`, bounded by
+    `mine + hf`, #128), and the shared publication, the thunk's state at
+    the store asked. Spawning a task marks the task's closure in the
+    spawning thread (`lean_mark_mt`, object.cpp:1236-1262), so it is the
+    call's own marking that marks the thunk. Not yet covered (queued):
+    a non-vacuity witness of that run, a closure whose code shares the
+    lent thunk it is forcing, the forcing completing as the shared
+    path's winner. Another thread's marking does not reach a lent
+    unshared thunk: protected, it is not `OtherAccessible`
     (`Discipline.owned`); unprotected, the frame makes it visible
     (`OtherStep.newReserved`) and another thread leaves a held unshared
     object as it is (`OtherStep.notHeld`). A caller's loan
