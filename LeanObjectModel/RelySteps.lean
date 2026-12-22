@@ -12892,7 +12892,8 @@ theorem OwnFacts.pendKept {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
     | writer w => exact (hd.pendWF.lender _ hop y hy).1
   exact ⟨⟨o', ho', hb, hrc⟩, by rw [hF.D]; exact hyD, fun z => hL.stale (by rw [ho']; rfl) z⟩
 
-/-- **The call's own step keeps a surviving shared object shared**: it
+/-- **The call's own step but a marking's keeps a surviving shared object
+shared** (`OwnFacts`; a marking's, `OwnWalk`, is `MarkSplit.shared_fwd`): it
 moves counts as the RC primitives do (`RCMove`), or updates an unshared
 object, or writes a thunk's slot, keeping its header. -/
 theorem OwnFacts.shared_fwd {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
@@ -13560,6 +13561,17 @@ theorem MarkSplit.shared_fwd {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A
     rw [ho] at h₁; cases h₁; rw [hu] at hu₁; cases hu₁
   · rw [hW.heap_eq hxN]; exact ho
 
+/-- **The call's own step keeps a surviving shared object shared**: a
+marking's step (`OwnWalk`) by `MarkSplit.shared_fwd`, any other by
+`OwnFacts.shared_fwd`. -/
+theorem OwnStepM.shared_fwd {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hinv : s.g.Inv) {x : Nat} {o o' : Obj}
+    (ho : s.g.V.heap x = some o) (ho' : s'.g.V.heap x = some o') (hu : isUnshared o.1.rc = false) :
+    isUnshared o'.1.rc = false := by
+  rcases h.facts_or hinv with hF | hW
+  · exact hF.shared_fwd ho ho' hu
+  · rw [hW.step.shared_fwd ho hu] at ho'; cases ho'; exact hu
+
 /-- **A split marking's step keeps the operations in flight well formed**, those
 kept (`MarkSplit.pendKept`), the pending increments and edges. -/
 theorem MarkSplit.pendWF {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s')
@@ -14136,19 +14148,24 @@ theorem DelStep.shared_keep {c : Nat → Nat} {s s' : GState} (h : DelStep A c s
       rw [this]; exact hu
   · exact absurd (h.freed hsh ho e) hx
 
-/-- **Another thread's step keeps a surviving shared object off the
-deletion list shared**: an RC primitive's or a failed marking's cleanup's
+/-- **Another thread's step keeps a surviving shared object shared**: an RC primitive's or a failed marking's cleanup's
 count move keeps a multi-threaded count multi-threaded and a persistent
 one untouched (`RCMove`, `MtMove`); a marking writes `markMtRc`, or
 clears a count, either shared; a split marking writes unshared counts
-alone; a deletion's step decrements a shared count off the list as one
-(`DelStep.shared_keep`); an assumed step keeps every count; a slot write
-and a slot action keep the header; an update or a writer's store writes an unshared object alone;
+alone; a deletion's step decrements a count, keeping it shared
+(`isUnshared_decRef_eq`), or frees the object; an assumed step keeps
+every count; a slot write keeps the header and a slot action the count; an update or a writer's store writes an unshared object alone;
 an allocation's step frees or makes only unshared ones. -/
 theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
-    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) {x : Nat} {o o' : Obj}
-    (ho : s.V.heap x = some o) (hu : isUnshared o.1.rc = false) (hx : x ∉ s.D)
+    (h : EnvStep A Ψ Q hf c p s s') {x : Nat} {o o' : Obj}
+    (ho : s.V.heap x = some o) (hu : isUnshared o.1.rc = false)
     (ho' : s'.V.heap x = some o') : isUnshared o'.1.rc = false := by
+  have hdel : ∀ {c : Nat → Nat}, DelStep A c s s' → isUnshared o'.1.rc = false := fun hdl => by
+    rcases hdl.heap x with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
+    · rw [e, ho] at ho'; cases ho'; exact hu
+    · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'
+      exact (isUnshared_decRef_eq hdec).trans hu
+    · rw [e] at ho'; cases ho'
   cases h with
   | prim hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
   | mark hm =>
@@ -14169,9 +14186,7 @@ theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     by_cases e : x = y
     · subst e; simp [LeanHeap.set] at ho'; rw [ho] at hy; cases hy; rw [← ho']; exact hu
     · simp [LeanHeap.set, e] at ho'; rw [ho] at ho'; cases ho'; exact hu
-  | del hd _ _ _ _ =>
-    obtain ⟨o₁, h₁, hu₁⟩ := hd.shared_keep hsh ho hu hx
-    rw [h₁] at ho'; cases ho'; exact hu₁
+  | del hd _ _ _ _ => exact hdel hd
   | alloc ha =>
     rcases ha.heap x with e | ⟨hn, -⟩ | ⟨-, -, hn, -⟩
     · rw [e, ho] at ho'; cases ho'; exact hu
@@ -14195,9 +14210,7 @@ theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
   | cleanup hc =>
     cases hc with
     | spendLive _ _ _ hp => obtain ⟨fresh, hmv⟩ := hp.1.rcMove; exact hmv.shared_fwd ho ho' hu
-    | spendDel _ _ _ hdl =>
-      obtain ⟨o₁, h₁, hu₁⟩ := hdl.shared_keep hsh ho hu hx
-      rw [h₁] at ho'; cases ho'; exact hu₁
+    | spendDel _ _ _ hdl => exact hdel hdl
     | release _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
     | erase _ _ _ _ _ e => subst e; rw [ho] at ho'; cases ho'; exact hu
   | pending hp => exact hp.shared_fwd ho ho' hu
