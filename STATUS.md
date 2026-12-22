@@ -1217,10 +1217,14 @@ and its exit are on main.
     token, `AllocStep.free`; or the drop, `OwnStep.decRefRun`) and
     `DecodeDecimalLit` (scratch, the drop, the number, the `some` cell).
     `fix_args` (`FixArgs.ownRun`) runs in the runtime's order
-    (apply.cpp:13-37): the closure's block allocated and written, `f`
-    released while the block is pending, then the block adopted; the
+    (apply.cpp:13-37): the closure's block allocated, its header and
+    fixed arguments written, `f` released while the block is pending,
+    the new arguments written, then the block adopted (a shared `f`'s
+    copies, interleaved with their increments in the runtime, are
+    grouped before them: writes to the call's own pending block); the
     contract's release, stated with the closure added, is the same
-    release with the block pending (`ReleaseClosure.toPending`: the
+    release with the block pending and the new arguments' slots unwritten
+    (`ReleaseClosure.toPending`, `ReleaseClosure.reframe`: the
     deletion frees the same objects, `Deletion.of_set`, `delLoop_set`,
     since no `stale` entry is from `f` or from what the drop can
     exhaust, so neither refers to the fresh address, `Unreferenced`).
@@ -1228,12 +1232,20 @@ and its exit are on main.
     (`Discipline.noSrc_of_mine`: no `stale` entry is from an object the
     call holds), not assumed. The address profile is at most `2 ^ 48`
     wide (`hA`), so `FreshBlock`'s block is packable and within
-    `mallocMax`, as `AllocStep.alloc` asks. The big-number runs are at
-    the call's granularity: its temporaries are scratch storage, their
-    references and skips erased, which is sound only under the trusted
-    `BigTempQuiet` (`BigTempQuiet.project`); the run lemmas name no
-    window of the finer model, so the assumption is not a premise of
-    theirs but the justification of the granularity they are stated at.
+    `mallocMax`, as `AllocStep.alloc` asks. The retired block is an
+    ordinary raw token of the call's: the model admits the call's
+    writing or adopting it before its free, which `apply_oversat` does
+    not do (an over-approximation of the call's steps; `FreeRetired`
+    still needs its bytes as retired). The big-number runs decompose
+    the call-level contracts in the contracts' own order and storage
+    abstraction (a temporary block is scratch storage, `ScratchOnly`; a
+    result's blocks are fresh where the contract allocates them:
+    `DecodeDecimalLit` drops the string first, though the runtime may
+    reuse the scan's cell); separately, the temporaries' references and
+    skips are erased at the call's granularity, sound under the trusted
+    `BigTempQuiet` (`BigTempQuiet.project`), which concerns the finer
+    model's window of states, not the runs' states, so is not a premise
+    of theirs.
     Non-vacuity: a retirement and a freeing drop by the call
     (`tests/LeanObjectModelTests/OwnRuns.lean`).
   - A call's operations over the global invariant
