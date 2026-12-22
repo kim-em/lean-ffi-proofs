@@ -4470,7 +4470,8 @@ retention reads (`OwnedReach.stable_logHeap`), so the rule read in the
 heap retention reads admits no update the rule read in the heap alone
 rejects. The converse need not hold while a
 window is open: the heap's ref then holds no edge to the word the window
-saved, which retention still reads (`StableReach`). -/
+saved, which retention still reads (`StableReach`;
+`LeanObjectModelTests.GetWindow.keepQ_phys_converse_fails`). -/
 theorem GState.keepQ_phys {g : GState} {Q : Nat → Prop} {o o' : Obj}
     (h : ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
       ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →

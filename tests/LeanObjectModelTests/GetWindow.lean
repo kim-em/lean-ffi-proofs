@@ -117,6 +117,57 @@ window's ref with its word. -/
 theorem stable_w : StableReach hf w 0x40 :=
   .edge (y := 0x100) (.root (by decide)) (LeanHeap.stable_eq_some w_log) (by decide) trivial
 
+/-! ### `GState.keepQ_phys`'s converse fails while a window is open
+
+The rule read in the heap alone admits an update the rule read in the
+heap retention reads rejects: an update of an outer ref holding `g`
+emptying its slot, with the box `0x40` (multi-threaded, protected) saved
+by `g`'s window. In the heap `g`'s slot is null, so the box is reached
+from `g` by no stable edge; retention reads the window, and reaches it. -/
+
+/-- An outer ref holding `g`, before and after an update emptying its slot. -/
+def outer : Obj := (gHdr, .sealed .ref 16 [0x100])
+def outer' : Obj := (gHdr, .sealed .ref 16 [0])
+
+/-- In the heap `w` holds, nothing reaches the box by a stable edge but
+the box itself: its only referrer, `g`, is null. -/
+theorem w_phys_reach {u x : Nat}
+    (h : OwnedReach w.V.heap.stable w.L (fun _ => True) (· = u) x) : x = u := by
+  induction h with
+  | root hr => exact hr
+  | @edge y z oy _ ho hlt _ ih =>
+    subst ih
+    simp only [LeanHeap.stable, Option.map_eq_some_iff] at ho
+    obtain ⟨o₀, ho₀, rfl⟩ := ho
+    by_cases e : y = 0x100
+    · subst e; rw [w_g] at ho₀; cases ho₀
+      simp [g0, ObjBody.stable, ObjBody.refs] at hlt
+    · by_cases e' : y = 0x40
+      · subst e'
+        rw [show w.V.heap 0x40 = some (box (-1)) from rfl] at ho₀; cases ho₀
+        simp [RelySteps.box, ObjBody.stable, ObjBody.refs, ObjBody.fields] at hlt
+      · simp [w, s, l, LeanHeap.set, LeanHeap.ofList, List.lookup, e,
+          beq_false_of_ne e, beq_false_of_ne e'] at ho₀
+
+/-- **The converse of `GState.keepQ_phys` fails**: the update `outer →
+outer'` meets the rule read in the heap alone at `w`, protecting the box,
+and fails the rule `UpdateStep.keepQ` asks, read in the heap retention
+reads. -/
+theorem keepQ_phys_converse_fails :
+    (∀ u, 0 < outer.2.stable.refs.count u → outer'.2.stable.refs.count u = 0 →
+      ∀ a oa, (· = 0x40) a → w.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach w.V.heap.stable w.L (fun _ => True) (· = u) a) ∧
+    ¬ (∀ u, 0 < outer.2.stable.refs.count u → outer'.2.stable.refs.count u = 0 →
+      ∀ a oa, (· = 0x40) a → w.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach w.logHeap.stable w.L (fun _ => True) (· = u) a) := by
+  refine ⟨fun u hu _ a _ hq _ _ hr => ?_, fun h => ?_⟩
+  · subst hq
+    have e := w_phys_reach hr
+    subst e
+    simp [outer, ObjBody.stable, ObjBody.refs] at hu
+  · exact h 0x100 (by decide) (by decide) 0x40 (box (-1)) rfl rfl (by decide)
+      (.edge (y := 0x100) (.root rfl) (LeanHeap.stable_eq_some w_log) (by decide) trivial)
+
 /-- **No slot write of `g` while the window is open**: `EnvStepP.write`'s
 last premise fails for it. -/
 theorem write_blocked :
