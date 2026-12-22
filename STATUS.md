@@ -2414,12 +2414,17 @@ and its exit are on main.
     each), the call's own marking is a segment, after which the caller
     sees a `LentRun` and no `InPlaceRun`; with the object in `Q₀` there is
     no segment; mid-walk, the call-reserved lent object is in the
-    discipline, and no other thread's step reserves it; and `IRun.iLifts`
-    lifts `[mark]` at `Q₀ ≠ Q`.
-    Not yet covered: the lent mark of a stuck object (to `LEAN_RC_STICKY`,
-    a reset entry) and of a callee marking its caller's lent object
-    through `GRun.nestInPlace` as fixtures; a lent ref's exchange after
-    its mark as a fixture.
+    discipline, and no other thread's step reserves it; `IRun.iLifts`
+    lifts `[mark]` at `Q₀ ≠ Q`; a callee passed the caller's reference
+    marks the object, and the resumed run gives the caller the `LentRun`
+    (`GRun.nestInPlace`); a stuck single-threaded count is marked
+    `LEAN_RC_STICKY`, a `LentRun` whose count change is no `CountMove`
+    and no `RelyCount` (`DisciplineP.step`'s third case), the end in the
+    discipline; and a lent single-threaded ref, once marked, is exchanged
+    by the call's own `refx` step, a `LentRun` across both, while no
+    `UpdateStep` applies to it. In `tests/LeanObjectModelTests/OwnApply.lean`
+    the call's own marking of `yX` (in `xQ \ xQ₀`) gives a `LentRun` and
+    refutes the old `nestKept` end clause, an `InPlaceRun`, for it.
   - `r.get`'s null window (GETWIN-1; trusted definitions
     `PendingOp.refGet`, `PendingOp.getWord?`, `GState.getWin`,
     `GState.winCount`, `ObjBody.refill`, `GState.logHeap`, `LRetained`,

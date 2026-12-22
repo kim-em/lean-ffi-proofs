@@ -2275,9 +2275,76 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
   rw [hV, show yV₂.heap 0x40 = some (⟨2, 8, 0, 0⟩, .ctor [] []) by decide] at ho'
   cases ho'; rfl
 
-/-! `yX` is in `xQ \ xQ₀`, which the call's own marking may reserve (its
-walks check `xQ₀` alone, SC-2), so `ApplyAux.nestKept`, about objects of
-`Q₀`, does not cover it; its outcome across the run is the `LentRun`
-above (`ApplyAux.nestRunMut`). -/
+/-! ### `yX` under the call's own marking
+
+`ApplyAux.nestKept` covers an object of the own steps' `Q₀`; before SC-2
+it covered every object of `Q`. `yX` is in `xQ \ xQ₀`, which the call's
+own marking may reserve and mark (its walks check `xQ₀` alone): run
+alone, the call's `lean_mark_mt` of `yX` is a mark segment from `ys`
+(`MarkSegment.solo`). Across it (a) the caller sees `yX` by a `LentRun`
+at its frame's reference (`GRun.callMut`), and (b) the old
+`nestKept`'s end clause, a loan related to `yX` at the start by an
+`InPlaceRun`, fails: `yX` ends at `markMtRc 3 = -3`, which no
+`InPlaceRun` from an unshared count reaches (`InPlaceRun.unshared`). -/
+
+theorem yMarkSet : MarkSet isUnshared ys.g.V.heap 0x40 [0x40] := by
+  have h := markSet_of_check (P := isUnshared) (H := ys.g.V.heap) (r := 0x40) (fuel := 1) (by decide)
+  have e : markClosure isUnshared ys.g.V.heap 1 (markStart isUnshared ys.g.V.heap 0x40) = [0x40] := by
+    decide
+  rw [e] at h; exact h
+
+theorem yPre : MarkMtPre 0x40 ys.g.V := by
+  refine ⟨.inr rfl, fun M _ c _ o ho sz fs => ?_⟩
+  have h1 := mem_of_lookup (l := yl) ho
+  simp only [yl, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+  rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [yX, yC]
+
+theorem yOwned : ¬ Accessible xhf ys 0x40 ∧ ¬ DelAccess ys 0x40 :=
+  ydisc.owned 0x40 yX rfl ys_at (by decide)
+
+/-- The call's own marking of `yX`, alone, from `ys`: a run of the own
+steps at `xQ₀` and the discipline's `xQ`, ending with `yX` at `-3`. -/
+theorem yMarkRun : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
+      u.g.V.heap 0x40 = some ({ yX.1 with rc := -3 }, yX.2) := by
+  obtain ⟨t, ht, hte⟩ : ∃ t, MarkRun isUnshared markMtRc (.start ys.g.V.heap 0x40) t ∧ t.todo = [] := by
+    obtain ⟨S, hS, -⟩ := ydisc.inv.1
+    exact markRun_terminates_of (P := isUnshared) (f := markMtRc) (fun _ h => isUnshared_markMtRc h) hS
+      (.inr rfl) (fun h => absurd h (by decide))
+      fun c hc o' ho' b hb =>
+        (((MarkReach.callAccessible ydisc (by decide) hc).child ydisc ho' hb).live_of ydisc).1
+  have hp : ∀ x ∈ [0x40], x = 0x40 := fun x hx => by simpa using hx
+  obtain ⟨V, rd, K, hS, hW, -⟩ := MarkSegment.solo (A := A) (Ψ := []) (Q₀ := xQ₀) ydisc ylaid
+    (GState.callIdle_nil rfl) ys_at (by decide) (by decide) yPre yMarkSet (fun _ _ h => h)
+    (fun x _ => GState.not_reserved_nil rfl x)
+    (fun x hx h => by rw [hp x hx] at h; exact yOwned.1 h.accessible)
+    (fun x hx h => by rw [hp x hx] at h; exact yOwned.2 h)
+    (fun x _ => GState.not_pendReach_nil rfl x) ht hte
+  obtain ⟨c, p, hrun⟩ := hS.grun
+  exact ⟨c, p, _, hrun, by show V.heap 0x40 = _; rw [hW.1]; decide⟩
+
+/-- **(a) `yX` across the call's own marking, a `LentRun`** at the
+caller's frame's reference (`GRun.callMut`). -/
+example : ∃ (c p : Nat → Nat) (u : RunState) (o' : Obj),
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
+      u.g.V.heap 0x40 = some o' ∧ LentRun (xhf 0x40) yX o' ∧ o'.1.rc = -3 := by
+  obtain ⟨c, p, u, hrun, hu⟩ := yMarkRun
+  obtain ⟨o, o', ho, ho', hlr⟩ := (hrun.callMut ydisc (fun _ h => h.elim) (fun x hx _ => by subst hx; decide)).2.2.2.2.2 0x40 rfl id
+  rw [ys_at] at ho; cases ho
+  rw [hu] at ho'; cases ho'
+  exact ⟨c, p, u, _, hrun, hu, hlr, rfl⟩
+
+/-- **(b) The old `nestKept`'s end clause fails for `yX`** at the end of
+the call's own marking: no object there is related to `yX` by an
+`InPlaceRun` at any count of references, so not by `nestKept`'s
+`InPlaceRun 0`. -/
+example : ∃ (c p : Nat → Nat) (u : RunState),
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p ys u ∧
+      ¬ ∃ o', LoanLive xhf u 0x40 o' ∧ InPlaceRun 0 yX o' := by
+  obtain ⟨c, p, u, hrun, hu⟩ := yMarkRun
+  refine ⟨c, p, u, hrun, fun ⟨o', hl, hip⟩ => ?_⟩
+  have ho' := hl.1
+  rw [hu] at ho'; cases ho'
+  exact absurd (InPlaceRun.unshared hip (by decide)) (by decide)
 
 end LeanObjectModelTests.OwnApply
