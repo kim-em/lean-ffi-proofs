@@ -414,28 +414,38 @@ view and bytes. -/
 
 /-- The state at which a saturated application of `f` calls its code,
 from `σ`: the state the release's own steps reach (`ReleaseClosure.ownRun`,
-no other thread's step), at the release's view `V₁` and bytes `rd₁`,
-the call holding the fixed arguments' references instead of `f`'s, the
-rest of the state `σ`'s but the ledger, which gains exactly the release's
-skips (`ReleaseSkips`: none for an exclusive closure; for a shared one
-the increments' in order, then the drop's). -/
+no other thread's step), for the closure at `f` in `σ` capturing
+`fixed`, at the view `V₁` and bytes `rd₁` its release leaves
+(`ReleaseClosure`), the call holding the fixed arguments' references
+instead of `f`'s, the rest of the state `σ`'s but the ledger, which
+gains exactly the release's skips (`ReleaseSkips`: none for an
+exclusive closure; for a shared one the increments' in order, then the
+drop's). That the release's domains held at `σ` is the run lemma's
+premise (`ReleaseClosure.nestRun`), not stated here. -/
 def ReleaseEntry (σ : RunState) (f : Nat) (fixed : List Nat) (V₁ : AllocView) (rd₁ : ByteReader)
     (s₁ : RunState) : Prop :=
+  (∃ hdr fn ar, σ.g.V.heap f = some (hdr, .closure fn ar fixed)) ∧
+  ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ ∧
   ∃ K, ReleaseSkips σ.g.V.heap V₁.heap f K ∧
     s₁ = ⟨⟨V₁, rd₁, fun q => σ.g.held q + argRefs fixed q - single f q, σ.g.L ++ K, σ.g.D, σ.g.dels,
       σ.g.raw, σ.g.resv, σ.g.marks⟩, fun q => σ.mine q + argRefs fixed q - single f q, σ.mineTok,
       σ.hfTok⟩
 
 /-- The state at which an over-application of `f` calls its code, from
-`σ` (the state `OverCall.ownRun`'s own steps reach): at `OverCall`'s view
-`V₀` and bytes `rd₀`, the call holding the fixed arguments' references
+`σ` (the state `OverCall.ownRun`'s own steps reach), for the closure at
+`f` in `σ` of header `hdr` capturing `fixed`: at the view `V₀` and bytes
+`rd₀` its `OverCall` leaves, the call holding the fixed arguments' references
 and, but through `lean_apply_m` or for an exclusive `f`, `f`'s; an
 exclusive `f`'s block, through `apply_oversat`, the call's token; the
 ledger gaining exactly `OverCall`'s skips (`OverSkips`: through
 `lean_apply_m` the release's, through `apply_oversat` none for an
-exclusive `f`, the increments' in order for a shared one). -/
+exclusive `f`, the increments' in order for a shared one). That
+`OverCall`'s domains held at `σ` is the run lemma's premise
+(`OverCall.nestRun`), not stated here. -/
 def OverEntry (σ : RunState) (rf : Bool) (f : Nat) (hdr : ObjHdr) (fixed : List Nat) (n : Nat)
     (V₀ : AllocView) (rd₀ : ByteReader) (s₁ : RunState) : Prop :=
+  (∃ fn ar, σ.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
+    OverCall rf f hdr fn ar fixed n σ.g.V σ.g.rd V₀ rd₀) ∧
   ∃ (K : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
     OverSkips rf σ.g.V.heap V₀.heap f K ∧
     ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = σ.g.raw ∧ mt = σ.mineTok) ∨
@@ -533,7 +543,7 @@ theorem ReleaseClosure.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunSta
   refine ⟨⟨⟨V₁, rd₁, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q,
     s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩,
     fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.mineTok, s.hfTok⟩,
-    ⟨K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl, hd₁, hr'.laid hd hl,
+    ⟨⟨hdr, fn, ar, ho⟩, h, K, hK, by simp only [hR]⟩, rfl, rfl, funext fun q => by simp only [hR], rfl, rfl, hd₁, hr'.laid hd hl,
     hr'.cast (fun _ => rfl) hR, hd₁.callee ha hcom₁,
     (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hr'.laid hd hl),
     fun {c p t} hcal => ?_⟩
@@ -663,7 +673,7 @@ theorem OverCall.nestRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {r
         have h1 := hc₀le q; rw [hc₀'] at h1; have := hargs q; omega)
       omega)
     simp only [h0, Nat.add_zero] at this ⊢; exact this
-  refine ⟨s₁, ⟨K, raw', mt, hK, hraw, by simp only [s₁, hR, hc₀']⟩, rfl, rfl,
+  refine ⟨s₁, ⟨⟨fn, ar, ho, h⟩, K, raw', mt, hK, hraw, by simp only [s₁, hR, hc₀']⟩, rfl, rfl,
     funext fun q => by simp only [s₁, hR, hc₀'],
     funext fun q => by simp only [s₁, hR, hc₀'], fun h0 => ⟨K, rfl, hKu h0⟩, rfl, rfl, hmt, hd₁, hl₁,
     ht₁,
