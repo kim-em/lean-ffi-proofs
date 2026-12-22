@@ -645,7 +645,11 @@ example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
 /-! ### An unbacked pending increment
 
 The string at count 1; the call holds one reference, another thread the
-other, whose increment is pending (`1 = 2 - 1`), with no lender. -/
+other, whose increment is pending (`1 = 2 - 1`), with no lender. The
+state is synthetic: its counts are the global invariant's, but the
+runtime makes no pending acquisition of a single-threaded object (only
+the atomic path of a multi-threaded count pauses one), so it shows the
+invariant alone does not give `CallReads`. -/
 
 def ipL : List InFlight := [.incPending 0x40]
 
@@ -1497,9 +1501,10 @@ theorem tk_reads (rd : ByteReader) :
       simp only [tkL, List.mem_cons, List.not_mem_nil, or_false] at hx
       rcases hx with rfl | rfl <;> (simp only [InFlight.target] at ht; subst ht; exact .inr tk_kept)⟩
 
-/-- On the cleared heap nothing keeps it: no balance, a tracked count,
-and no object with an edge to it. -/
-theorem tk_not_kept : ¬ Kept tkExt1 tkL [] (tkCleared 1).heap 0x40 := fun h => by
+/-- On the cleared heap nothing keeps it, on any ledger leaving it no
+balance: a tracked count, and no object with an edge to it. -/
+theorem tk_not_kept_of {L : List InFlight} (hb : keptBalance tkExt1 L 0x40 < 1) :
+    ¬ Kept tkExt1 L [] (tkCleared 1).heap 0x40 := fun h => by
   have hrefs : ∀ y oy, (tkCleared 1).heap y = some oy → oy.2.refs = [] := fun y oy hy => by
     by_cases e : y = 0x80
     · subst e
@@ -1514,11 +1519,14 @@ theorem tk_not_kept : ¬ Kept tkExt1 tkL [] (tkCleared 1).heap 0x40 := fun h => 
         · next he => exact absurd (by simpa using he) e
         · cases hy
   cases h with
-  | root _ hb => revert hb; decide
+  | root _ hb' => omega
   | untracked ho hl =>
     simp [AllocView.setThunk, LeanHeap.set, tkView, tkList, LeanHeap.ofList] at ho
     subst ho; revert hl; decide
   | edge _ hoy hlt _ _ => rw [hrefs _ _ hoy] at hlt; simp at hlt
+
+theorem tk_not_kept : ¬ Kept tkExt1 tkL [] (tkCleared 1).heap 0x40 :=
+  tk_not_kept_of (by decide)
 
 /-- **After clearing the slot the premise fails** at the application's
 entry, the closure's reference now the call's: the pending increment is
@@ -1552,6 +1560,18 @@ the stuck thunk) is not kept after clearing, but `ThunkKeptOff` asks
 nothing of it. -/
 example : ThunkKeptOff tkExt1 [] [] 0x80 (tkView 1) :=
   fun _ _ _ _ _ hx => nomatch hx
+
+/-- **Nor is a target only `stale` entries are about**: on a nonempty
+ledger whose one entry has a source (synthetic, for the guard alone: a
+`stale` edge from 0x100 into the closure), the closure keeps no balance
+after clearing (`tk_not_kept_of`), yet `ThunkKeptOff` holds, asking
+nothing of entries with a source. -/
+example : ¬ Kept tkExt1 [.stale 0x100 0x40] [] (tkCleared 1).heap 0x40 :=
+  tk_not_kept_of (by decide)
+
+example : ThunkKeptOff tkExt1 [.stale 0x100 0x40] [] 0x80 (tkView 1) :=
+  fun _ _ _ _ x hx hs => by
+    simp only [List.mem_singleton] at hx; subst hx; simp [InFlight.src] at hs
 
 /-! ## Application with more edges than counts -/
 
