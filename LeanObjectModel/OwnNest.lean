@@ -363,7 +363,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     callMark := fun r hr hb => by rw [hidle r hr] at hb; cases hb
     callOne := hidle.callOne
     pendWF := hd.pendWF
-    pendPublic := hd.pendPublic }
+    pendPublic := hd.pendPublic
+    ledgerWF := hd.ledgerWF }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the
@@ -1168,17 +1169,20 @@ call, so not the code's to spend) and the drop's domain
 (`Discipline.dropPreGlobal`), but for what neither the discipline nor
 the layout says, which the code's run decides and so is asked at its
 end (`hret`): no ledger entry about what the drop can exhaust is one
-without a source, what it can free is allocator-backed, packable unless
+without a source (redundant since D2e: the drop's ledger half is the
+discipline's, `Discipline.src_of_exhausts`; still stated, item DROPDOM
+in STATUS.md), what it can free is allocator-backed, packable unless
 it is `f` and not a task, and the drop touches no single-threaded
 protected object (what it does not touch it leaves as it was,
-`DecRef.heap_eq_of_not_touches`). None of these is kept by a run from
-the contract's start as stated: what the drop can exhaust at the code's
-end grows as other threads release their references to `f` and what it
-reaches, so a check at the start of what was then exhaustible covers
-less than it needs (a pending increment present at the start persists,
-no step adding or removing one), and `GRun`'s conclusions bound neither
-allocator backing nor the other sourceless entries on what `f`
-reaches. The code's entry state is given in the callee's discipline and
+`DecRef.heap_eq_of_not_touches`). The ledger conjunct holds at the
+code's end whatever interference did, `GRun.call` giving the final
+discipline and `Discipline.src_of_exhausts` the check there. The others
+are not kept by a run from the contract's start as stated: what the
+drop can exhaust at the code's end grows as other threads release their
+references to `f` and what it reaches, so a check at the start of what
+was then exhaustible covers less than it needs, and `GRun`'s
+conclusions bound neither allocator backing, nor the objects' kinds,
+nor which protected objects the drop touches. The code's entry state is given in the callee's discipline and
 laid out. The rest of an over-application (the result applied to
 `args.drop k`) is not composed: the code's run is not tied to its
 outcome. -/
@@ -1274,8 +1278,7 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
   obtain ⟨c₃, L₃, raw₃, resv₃, mt₃, hc₃, hraw₃, hL₃, hL₃', hrun₃⟩ :=
     OverReturn.ownRun (Ψ := Ψ) (Q := Q₀) (hf := hf) (env := fun _ _ _ _ => False) (s₁.resume a t) hret hl₂ ht₂ hti
       (fun h0 h1 => .inr (hmt h0 h1))
-      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1)
-        (fun x hx c hc ht => .inl ((hdom h0 h1).1 x hx c hc ht)) (hdom h0 h1).2.1,
+      (fun h0 h1 => ⟨hmf h0 h1, hd₂.dropPreGlobal hl₂ (hmf h0 h1) (hdom h0 h1).2.1,
         fun x ox hq hx hpos => by
           have hdec : DecRef f t.g.V t.g.rd (.ok (V₃, rd₃)) := by
             simpa [OverReturn, h0, h1] using hret

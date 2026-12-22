@@ -188,6 +188,7 @@ theorem disc : Discipline Q caller s where
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 
@@ -358,7 +359,6 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     obtain ⟨o, ho, hn⟩ := hc.root
     rw [sInc_K] at ho; cases ho; exact absurd hn (by decide)
   have hdomK := hdC.dropPreGlobal hlC (a := 0x200) (show 1 ≤ aS 0x200 by decide)
-    (fun _ _ c hc => absurd hc (by rw [hVc]; exact hnoK c))
     (fun c hc => absurd hc (by rw [hVc]; exact hnoK c))
   have hdecK : DecRef 0x200 (s₁.callee aS).g.V (s₁.callee aS).g.rd (.ok (VK, rdK)) := by
     rw [hVc, hrdc]

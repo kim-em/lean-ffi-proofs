@@ -121,6 +121,7 @@ theorem disc : Discipline Q caller s where
     show 0 + caller q ≤ held q; have := caller_le q; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -375,6 +376,7 @@ theorem gdisc : Discipline Q caller gs where
     show 0 + caller q ≤ gheld q; simp [caller, gheld]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -494,6 +496,7 @@ theorem hdisc : Discipline hQ hcaller hs where
     show 0 + hcaller q ≤ hheld q; simp [hcaller, hheld]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -755,6 +758,7 @@ theorem sdisc : Discipline Q caller ss where
     show 0 + caller q ≤ sheld q; simp [caller, sheld]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

@@ -58,6 +58,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
         simp [e1, e2]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -116,13 +117,12 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
   ⟨L', h.anyM⟩
 
 /-- **The drop's domain derived** from the discipline and the layout
-(`Discipline.dropPreGlobal`): only that no ledger entry is about `P`
-without a source (the ledger is empty) and that `P` is allocator-backed,
+(`Discipline.dropPreGlobal`): only that `P` is allocator-backed,
 of a kind the deletion frees, are given. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
     DropPreGlobal A held₀ other [] [] 0x400 V₀ rd :=
   (discipline rd).dropPreGlobal (A := A) (hV.laid.laidOff) (show 1 ≤ other 0x400 by decide)
-    (fun _ hx => by cases hx) fun c hc o ho => by
+    fun c hc o ho => by
       obtain rfl := exhausts_eq hc
       have e : (s rd).g.V.heap 0x400 = some P := show V₀.heap 0x400 = some P by decide
       rw [e] at ho; cases ho

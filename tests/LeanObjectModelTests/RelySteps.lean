@@ -459,6 +459,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
         simp [e1, e2]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -564,6 +565,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
       simp [e]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -761,6 +763,7 @@ theorem discipline : Discipline Q hf s where
   committed := committed_of rfl rfl rfl rfl rfl (held_pend rfl (by decide) (by decide) (by decide))
   pendWF := pendWF_of rfl rfl rfl rfl
   pendPublic := GState.pendPublic_of_marks
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
@@ -830,6 +833,7 @@ theorem discipline_v : Discipline Q hf sv where
   committed := committed_of rfl rfl rfl rfl rfl (held_pend rfl (by decide) (by decide) (by decide))
   pendWF := pendWF_of rfl rfl rfl rfl
   pendPublic := GState.pendPublic_of_marks
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
@@ -909,6 +913,7 @@ theorem discipline : Discipline Q hf s where
     omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1129,6 +1134,15 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     · simp [beq_false_of_ne h]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := ⟨fun a o ho hu => by
+    rcases hu with hx | ⟨d, -, hx⟩
+    · simp at hx
+    · simp only [List.mem_singleton, InFlight.reset.injEq] at hx
+      obtain ⟨rfl, -⟩ := hx
+      rw [frozen ho]; decide,
+    fun a d hx => by
+      simp only [List.mem_singleton, InFlight.reset.injEq] at hx
+      obtain ⟨-, rfl⟩ := hx; decide⟩
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by
@@ -1169,6 +1183,62 @@ theorem inv_t : st.g.Inv :=
 example : ¬ Discipline (· = 0x40) (heldOf [(0x40, 1)]) st := fun h =>
   absurd (h.undercount 0x40 (box (-2)) (-1) rfl rfl (List.mem_singleton_self _) (by decide))
     (by decide)
+
+/-- **The same state, protecting nothing, is outside the discipline**
+(`Discipline.ledgerWF`): the negative correction is of an object at a
+tracked count, which no step leaves. The `Q`-scoped `undercount` asks
+nothing here; the ledger's well-formedness is about every object. -/
+example : ¬ Discipline (fun _ => False) (fun _ => 0) st := fun h =>
+  absurd (h.ledgerWF.undercount 0x40 (box (-2)) rfl (.inr ⟨-1, by decide, List.mem_singleton_self _⟩))
+    (by decide)
+
+/-- A skipped increment of an object at a tracked count (`-2`, two references
+counted of three held): a state of the invariant, outside the discipline
+protecting nothing (`lean_inc_ref_n` skips only at a frozen count). -/
+def sSkip : RunState :=
+  ⟨⟨⟨.ofList lt, [], [(0x40, 16)]⟩, fun _ => none, heldOf [(0x40, 3)], [.skippedInc 0x40], [], [], [], [],
+    [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem inv_skip : sSkip.g.Inv :=
+  ⟨globalCount_of_check (l := lt) (hl := [(0x40, 3)]) (L := [.skippedInc 0x40]) (by decide),
+    fun _ h => by cases h⟩
+
+example : ¬ Discipline (fun _ => False) (fun _ => 0) sSkip := fun h =>
+  absurd (h.ledgerWF.undercount 0x40 (box (-2)) rfl (.inl (List.mem_singleton_self _))) (by decide)
+
+/-- A `reset` of weight 0 (which no marking records, `markResetLedger`): a state
+of the invariant, the box's count its two references, outside the discipline
+(`Discipline.ledgerWF`'s `resetNonzero`). -/
+def sZero : RunState :=
+  ⟨⟨⟨.ofList lt, [], [(0x40, 16)]⟩, fun _ => none, heldOf [(0x40, 2)], [.reset 0x40 0], [], [], [], [],
+    [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+theorem inv_zero : sZero.g.Inv :=
+  ⟨globalCount_of_check (l := lt) (hl := [(0x40, 2)]) (L := [.reset 0x40 0]) (by decide),
+    fun _ h => by cases h⟩
+
+example : ¬ Discipline (fun _ => False) (fun _ => 0) sZero := fun h =>
+  h.ledgerWF.resetNonzero 0x40 0 (List.mem_singleton_self _) rfl
+
+/-- The view after a later quiescent `lean_mark_persistent` of the frozen
+object: its count rewritten to 0, the ledger kept. -/
+def Vp : AllocView := { V' with heap := V'.heap.markRc [0x100] fun _ => 0 }
+
+/-- **An undercounted object made persistent keeps `ledgerWF`**: the frozen
+object's negative correction survives `lean_mark_persistent`, now of a count
+of 0, which has no logical count, so the state after is still well formed
+(`GState.LedgerWF.step`, the write keeping an untracked count untracked,
+`LeanHeap.markRc_keepsUntracked`). This is why `ledgerWF` asks no logical
+count rather than a frozen one. -/
+theorem persistent_ledgerWF {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
+    (⟨Vp, rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩ : GState).LedgerWF ∧
+      ∀ o, Vp.heap 0x100 = some o → o.1.rc = 0 := by
+  refine ⟨GState.LedgerWF.step (g := ⟨V', rd, heldOf hl, [.reset 0x100 (-0x0fffffff)], [], [], [], [], [], []⟩)
+    (discipline hV).ledgerWF (inv' hV).1
+    (LeanHeap.markRc_keepsUntracked fun _ _ => logical_none_iff.mpr (.inl rfl))
+    (SkipsUntracked.refl _ _) (NewResetsUntracked.refl _ _), fun o ho => ?_⟩
+  obtain ⟨o₀, -, -, -, -, -, hrc⟩ := LeanHeap.markRc_some (show V'.heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
+  rw [hrc]; simp
 
 end Reset
 
@@ -1261,6 +1331,7 @@ theorem discipline : Discipline Q hf s where
     rw [hf_eq, held_eq]; split <;> omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1501,6 +1572,7 @@ theorem discipline : Discipline Q hf s where
     rw [hf_eq, held_eq]; (repeat' split) <;> omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1638,6 +1710,7 @@ theorem discipline : Discipline Q hf s where
   committed := RunState.committed_of_nil rfl hf_le
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1718,6 +1791,7 @@ theorem discipline : Discipline Q hf s where
   committed := RunState.committed_of_nil rfl hf_le
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -2294,6 +2368,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2431,6 +2506,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2600,6 +2676,7 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -3012,6 +3089,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   committed := RunState.committed_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -3193,6 +3271,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   committed := RunState.committed_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by
@@ -3367,6 +3446,7 @@ theorem admitted (hw : s.g.PendingWF) : Discipline (fun _ => False) (fun _ => 0)
     · simp [heldOf, List.lookup, beq_false_of_ne e, Ne.symm e]
   pendWF := hw
   pendPublic := GState.pendPublic_of_marks
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -3429,6 +3509,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
   pendPublic := GState.pendPublic_of_marks
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -3453,8 +3534,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
 /-- With the lender recorded, the call's drop exhausts nothing: the box is
 at 2, the call holding one reference. -/
 example : ¬ DropExhausts s'.g.V.heap 0x40 0x40 := fun h =>
-  disc'.noSrcless_of_exhausts (show 1 ≤ s'.mine 0x40 by decide)
-    (fun _ _ => ⟨by simp [s'], resetDown_eq_zero fun _ h => by simp [s'] at h⟩) h _
+  disc'.noSrcless_of_exhausts (show 1 ≤ s'.mine 0x40 by decide) h _
     List.mem_cons_self rfl |>.elim (by simp [InFlight.src]) (by intro h; cases h)
 
 /-- Another thread's `mi_malloc` of a fresh block, the acquisition still in
@@ -3499,8 +3579,6 @@ to one (`Kept.root`). -/
 example : CallReads (fun _ => False) (fun q => s'.g.held q - s'.mine q) s'.g.L s'.g.D
     (CallState.entry [0x40] s'.g.V s'.g.rd) :=
   disc'.callReads s'_mine (fun _ h => h.elim)
-    (fun _ _ _ _ _ => ⟨by simp [s'], resetDown_eq_zero fun _ h => by simp [s'] at h⟩)
-    (fun _ _ h _ _ _ => by simp [s'] at h) (fun _ _ _ h => by simp [s'] at h)
 
 example : keptBalance (fun q => s'.g.held q - s'.mine q) s'.g.L 0x40 = 1 := by decide
 
@@ -3525,8 +3603,6 @@ theorem s'_lift : s' = κ₀'.lift [] (CallState.entry [0x40] s'.g.V s'.g.rd) :=
 example : CallReads (fun _ => False) (fun q => κ₀'.g.held q - κ₀'.mine q) κ₀'.g.L κ₀'.g.D
     (CallState.entry [0x40] s'.g.V s'.g.rd) :=
   Discipline.callReads_lift (by rw [← s'_lift]; exact disc') (fun _ h => h.elim)
-    (fun _ _ _ _ _ => ⟨by simp [κ₀', s'], resetDown_eq_zero fun _ h => by simp [κ₀', s'] at h⟩)
-    (fun _ _ h _ _ _ => by simp [κ₀', s'] at h) (fun _ _ _ h => by simp [κ₀', s'] at h)
 
 /-- The anchor's base is the lifted state's. -/
 example : (fun q => κ₀'.g.held q - κ₀'.mine q) 0x40 = s'.g.held 0x40 - s'.mine 0x40 := by decide
@@ -3583,6 +3659,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
   pendPublic := GState.pendPublic_of_marks
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -3632,8 +3709,6 @@ theorem s₂_lift : s₂ = κ₂.lift [.incPending 0x40] (CallState.entry [0x40]
 theorem s₂_reads : CallReads (fun _ => False) (fun q => κ₂.g.held q - κ₂.mine q) κ₂.g.L κ₂.g.D
     (CallState.entry [0x40] s₂.g.V s₂.g.rd) :=
   Discipline.callReads_lift (by rw [← s₂_lift]; exact disc₂) (fun _ h => h.elim)
-    (fun _ _ _ _ _ => ⟨by simp [κ₂, s₂], resetDown_eq_zero fun _ h => by simp [κ₂, s₂] at h⟩)
-    (fun _ _ h _ _ _ => by simp [κ₂, s₂] at h) (fun _ _ _ h => by simp [κ₂, s₂] at h)
 
 /-- The anchor's ledger is one entry, the lift's two; the entry's target
 is kept, its balance on the anchor's ledger two. -/

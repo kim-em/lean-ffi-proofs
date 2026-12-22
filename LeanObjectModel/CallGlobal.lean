@@ -80,15 +80,9 @@ variable {A : AddrProfile}
 
 /-! ## Untracked counts stay untracked -/
 
-/-- A count has no logical value exactly when it is persistent or at
-most `LEAN_RC_STICKY_DROP` (sticky-drop, frozen or stuck). -/
-theorem logical_none_iff {rc : Int} :
-    (rcKind rc).logical = none ↔ rc = 0 ∨ rc ≤ Layout.rcStickyDrop := by
-  have c1 : Layout.rcStuckSt < Layout.rcSticky := by decide
-  have c2 : Layout.rcSticky < Layout.rcStickyDrop := by decide
-  have c3 : Layout.rcStickyDrop < 0 := by decide
-  rcases rcKind_cases rc with ⟨h, e⟩ | ⟨h, e⟩ | ⟨h, h', e⟩ | ⟨h, h', e⟩ | ⟨h, h', e⟩ | ⟨h, e⟩ <;>
-    rw [e] <;> simp only [RcKind.logical, reduceCtorEq, true_iff, false_iff] <;> omega
+/- `logical_none_iff` (a count has no logical value exactly when it is
+persistent or at most `LEAN_RC_STICKY_DROP`) is in `RelySteps.lean`, where the
+discipline's `ledgerWF` needs it. -/
 
 /-- Drops leave an untracked count as it is. -/
 theorem decN_untracked {rc : Int} (h : (rcKind rc).logical = none) (k : Nat) :

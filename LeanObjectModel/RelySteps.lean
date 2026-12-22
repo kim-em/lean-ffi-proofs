@@ -7280,6 +7280,344 @@ theorem EnvStep.reset_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     exact List.count_pos_iff.mp this
   · exact hW.mem_back (InFlight.untouched_reset _ _) hx
 
+/-! ## Undercounted objects are untracked
+
+The ledger's lasting corrections that leave a count short of its
+references, a skipped increment (`skippedInc`) or a negative `reset`
+(`Undercounts`), are recorded only of objects at counts the runtime does
+not track: `lean_inc_ref_n` skips only at a frozen count, and
+`lean_mark_mt` resets only to `LEAN_RC_STICKY`. No step makes an untracked
+count tracked again: a persistent count is kept, a frozen one is only
+lowered (an increment) or kept (a drop's `lean_is_never_freed` test), a
+stuck one is marked up to `LEAN_RC_STICKY`, and `lean_mark_persistent`
+writes 0. (Each modelled drop is whole, its test and write one step; a
+runtime drop that passed `lean_is_never_freed` before an increment froze
+the count, and commits after, raises the frozen count, by one at
+`LEAN_RC_STICKY` with one drop pending: these lemmas do not cover that
+interleaving, which is bounded only by the no-thaw clause of the trusted
+margin, `Headroom.lean`, keeping an undercounted count at or below
+`LEAN_RC_STICKY_DROP` once its pending drops commit.) So every undercounted
+object is untracked
+(`GState.LedgerWF`), at every state of a run (`EnvStep.ledgerWF`,
+`OwnStepM.ledgerWF`). An object absent before a step has no such entry
+(`GlobalCount.target_live`), so an adoption at a reused address starts
+clean. -/
+
+/-- **The ledger's corrections are well formed** (trusted, docs/TRUST.md; the
+`Discipline` field `ledgerWF`): every allocated object the ledger undercounts
+(`Undercounts`: a skipped increment, or a `reset` of negative weight) is at a
+count with no logical count (`RcKind.logical`: persistent, or multi-threaded at
+`LEAN_RC_STICKY_DROP` or below, or overflowed single-threaded), whatever the
+protected objects; and no `reset` entry has weight 0 (`markResetLedger` records
+a reset only when the frozen count differs from the references). Neither is
+enforced by the global invariant (`GlobalCount`'s balance, which reads the
+frozen and sticky-drop bands too through `rawCount`, and its other checks,
+such as a source's slot bound, admit a negative `reset` or a `skippedInc` of an
+object at a tracked count that balances, and a `reset` of weight 0:
+`tests/LeanObjectModelTests/RelySteps.lean`, `inv_t`, `inv_skip`, `inv_zero`); both hold of the ledgers the modelled
+steps leave (`EnvStep.ledgerWF`). A persistent object may be undercounted: a
+quiescent `lean_mark_persistent` rewrites a frozen count to 0 and keeps the
+ledger. -/
+structure GState.LedgerWF (g : GState) : Prop where
+  /-- No undercounted object has a logical count. -/
+  undercount : ∀ a o, g.V.heap a = some o → Undercounts g.L a → (rcKind o.1.rc).logical = none
+  /-- No correction of weight 0. -/
+  resetNonzero : ∀ a d, InFlight.reset a d ∈ g.L → d ≠ 0
+
+/-- A count has no logical value exactly when it is persistent or at
+most `LEAN_RC_STICKY_DROP` (sticky-drop, frozen or stuck). -/
+theorem logical_none_iff {rc : Int} :
+    (rcKind rc).logical = none ↔ rc = 0 ∨ rc ≤ Layout.rcStickyDrop := by
+  unfold rcKind
+  by_cases h1 : 0 < rc
+  · have : Layout.rcStickyDrop < 0 := by decide
+    simp only [h1, ite_true, RcKind.logical, reduceCtorEq, false_iff]; omega
+  by_cases h2 : rc = 0
+  · simp [h2, RcKind.logical]
+  by_cases h3 : Layout.rcStickyDrop < rc
+  · simp only [h1, h2, h3, ite_true, ite_false, RcKind.logical, reduceCtorEq, false_iff]
+    simp only [false_or, Int.not_le]; exact h3
+  simp only [h1, h2, h3, ite_false]
+  constructor
+  · intro _; omega
+  · intro _; split <;> (try split) <;> rfl
+
+/-- A count at `LEAN_RC_STICKY_DROP` or below has no logical count. -/
+theorem untracked_of_le {rc : Int} (h : rc ≤ Layout.rcStickyDrop) : (rcKind rc).logical = none :=
+  logical_none_iff.mpr (.inr h)
+
+/-- A count move keeping a multi-threaded count multi-threaded, and a persistent
+one persistent, keeps an untracked count untracked. -/
+theorem MtMove.untracked {rc rc' : Int} (hm : MtMove rc rc') (h0 : rc = 0 → rc' = 0)
+    (h : (rcKind rc).logical = none) : (rcKind rc').logical = none := by
+  rcases logical_none_iff.mp h with h | h
+  · exact logical_none_iff.mpr (.inl (h0 h))
+  · have hn : rc < 0 := by simp only [Layout.rcStickyDrop, Layout.intMin] at h; omega
+    exact untracked_of_le (Int.le_trans ((hm hn).2.2 h) h)
+
+/-- A heap move keeps every untracked count untracked (not trusted: a proof
+device). -/
+def KeepsUntracked (H H' : LeanHeap) : Prop :=
+  ∀ a o o', H a = some o → H' a = some o' → (rcKind o.1.rc).logical = none →
+    (rcKind o'.1.rc).logical = none
+
+theorem KeepsUntracked.refl (H : LeanHeap) : KeepsUntracked H H := fun _ o o' h h' hn => by
+  rw [h] at h'; cases h'; exact hn
+
+/-- A count update (`RCMove`) keeps every untracked count untracked. -/
+theorem RCMove.keepsUntracked {H H' : LeanHeap} {f : Nat → Prop} (h : RCMove H H' f) :
+    KeepsUntracked H H' := fun a o o' ho ho' hn => by
+  by_cases h0 : o.1.rc = 0
+  · rw [h.2.1 a o ho h0, ho] at ho'; cases ho'; exact hn
+  · exact (h.2.2 a o o' ho ho').2.untracked (fun e => absurd e h0) hn
+
+/-- A drop keeps an untracked count untracked: it writes nothing at a frozen or
+persistent count. -/
+theorem decRef_keepsUntracked {rc rc' : Int} (h : decRef rc = some rc') (hn : (rcKind rc).logical = none) :
+    (rcKind rc').logical = none :=
+  (mtMove_decRef h).untracked (fun e => by subst e; simp [decRef] at h; omega) hn
+
+/-- `lean_mark_mt`'s rewrite keeps an untracked count untracked: a stuck count
+becomes `LEAN_RC_STICKY`, a persistent one is not marked (and stays 0). -/
+theorem markMtRc_untracked {rc : Int} (h : (rcKind rc).logical = none) :
+    (rcKind (markMtRc rc)).logical = none := by
+  unfold markMtRc
+  split
+  · exact untracked_of_le (by decide)
+  · rcases logical_none_iff.mp h with h | h
+    · subst h; exact logical_none_iff.mpr (.inl rfl)
+    · next hn =>
+      have : Layout.rcStickyDrop < 0 := by decide
+      exact absurd (.inl (by omega)) hn
+
+/-- Rewriting counts by a function that keeps untracked counts untracked. -/
+theorem LeanHeap.markRc_keepsUntracked {H : LeanHeap} {M : List Nat} {f : Int → Int}
+    (hf : ∀ rc, (rcKind rc).logical = none → (rcKind (f rc)).logical = none) :
+    KeepsUntracked H (H.markRc M f) := fun a o o' ho ho' hn => by
+  obtain ⟨o₀, h0, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ho'
+  rw [ho] at h0; cases h0
+  rw [hrc]; split
+  · exact hf _ hn
+  · exact hn
+
+/-- The corrections a marking appends are nonzero, of objects it leaves at
+`LEAN_RC_STICKY`. -/
+theorem markResetLedger_new {H : LeanHeap} {S N : List Nat} {held : Nat → Nat} {L : List InFlight}
+    {a : Nat} {d : Int} (hx : InFlight.reset a d ∈ markResetLedger H S held L N) :
+    d ≠ 0 ∧ ∀ o', H.markRc N markMtRc a = some o' → (rcKind o'.1.rc).logical = none := by
+  obtain ⟨c, hc, hr, hg, e⟩ := markResetLedger_mem hx
+  cases e
+  refine ⟨hg, fun o' ho' => ?_⟩
+  obtain ⟨o, ho, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ho'
+  rw [ho] at hr
+  simp only [Option.any_some] at hr
+  have hr' : o.1.rc < 0 ∨ -o.1.rc ≤ Layout.rcStickyDrop := by simpa [markMtResets] using hr
+  simp only [hrc, hc, ite_true, markMtRc, hr', ite_true]
+  exact untracked_of_le (by decide)
+
+/-- The corrections a step adds are nonzero, of objects it leaves untracked (not
+trusted: a proof device). -/
+def NewResetsUntracked (L L' : List InFlight) (H' : LeanHeap) : Prop :=
+  ∀ a d, InFlight.reset a d ∈ L' → InFlight.reset a d ∉ L →
+    d ≠ 0 ∧ ∀ o', H' a = some o' → (rcKind o'.1.rc).logical = none
+
+theorem NewResetsUntracked.of_mem {L L' : List InFlight} {H' : LeanHeap}
+    (h : ∀ a d, InFlight.reset a d ∈ L' → InFlight.reset a d ∈ L) : NewResetsUntracked L L' H' :=
+  fun a d hx hn => absurd (h a d hx) hn
+
+theorem NewResetsUntracked.refl (L : List InFlight) (H' : LeanHeap) : NewResetsUntracked L L H' :=
+  .of_mem fun _ _ h => h
+
+/-- A marking's writes and its corrections (`markResetLedger`). -/
+theorem NewResetsUntracked.markRc {H : LeanHeap} {S N : List Nat} {held : Nat → Nat}
+    {L : List InFlight} {H' : LeanHeap} (hH : H' = H.markRc N markMtRc) :
+    NewResetsUntracked L (L ++ markResetLedger H S held L N) H' := fun a d hx hn => by
+  rcases List.mem_append.mp hx with hx | hx
+  · exact absurd hx hn
+  · subst hH; exact markResetLedger_new hx
+
+/-- A whole marking's corrections are nonzero, of objects it leaves untracked. -/
+theorem EnvMark.newResets {M : List Nat} {s : GState} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M s V' rd' L') : NewResetsUntracked s.L L' V'.heap := by
+  have hk := h.heap
+  cases h with
+  | markMt _ _ _ _ hM hm =>
+    intro a d hx hn
+    rcases List.mem_append.mp hx with hx | hx
+    · exact absurd hx hn
+    obtain ⟨hd0, hpost⟩ := markResetLedger_new hx
+    refine ⟨hd0, fun o' ho' => ?_⟩
+    rcases hk with e | e
+    · rw [e] at ho'; exact hpost o' ho'
+    · rw [e] at ho'
+      obtain ⟨o, -, -, -, -, -, hrc⟩ := LeanHeap.markRc_some ho'
+      rw [hrc]; split
+      · exact logical_none_iff.mpr (.inl rfl)
+      · next hc =>
+        obtain ⟨c, hc', -, -, e⟩ := markResetLedger_mem hx
+        cases e; exact absurd hc' hc
+  | markPersistent => exact .refl _ _
+
+/-- A split marking's step: its corrections are nonzero, of objects it leaves
+at `LEAN_RC_STICKY`, and its writes keep untracked counts untracked. -/
+theorem MarkSplit.newResets {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') :
+    NewResetsUntracked s.L s'.L s'.V.heap ∧ KeepsUntracked s.V.heap s'.V.heap := by
+  obtain ⟨N, -, -, hW, S, -, hL⟩ := h.writes
+  rw [hL, hW.1]
+  exact ⟨.markRc rfl, LeanHeap.markRc_keepsUntracked fun _ => markMtRc_untracked⟩
+
+/-- Replacing an object by one at the same count. -/
+theorem KeepsUntracked.set_rc {H : LeanHeap} {x : Nat} {o₁ : Obj} (ho : H x = some o₁) {o' : Obj}
+    (hrc : o'.1.rc = o₁.1.rc) : KeepsUntracked H (H.set x o') := fun a o o₂ h h' hn => by
+  by_cases e : a = x
+  · subst e; rw [ho] at h; cases h
+    simp only [LeanHeap.set, ite_true, Option.some.injEq] at h'; subst h'; rw [hrc]; exact hn
+  · simp only [LeanHeap.set, e, ite_false] at h'; rw [h] at h'; cases h'; exact hn
+
+/-- A deletion's step: a decrement (`decRef`), or a free. -/
+theorem DelStep.keepsUntracked {c : Nat → Nat} {s s' : GState} (h : DelStep A c s s') :
+    KeepsUntracked s.V.heap s'.V.heap := fun a o o' ho ho' hn => by
+  rcases h.heap a with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
+  · rw [e, ho] at ho'; cases ho'; exact hn
+  · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact decRef_keepsUntracked hdec hn
+  · rw [e] at ho'; cases ho'
+
+/-- An allocator step changes no surviving count. -/
+theorem AllocStep.keepsUntracked {c p : Nat → Nat} {s s' : GState} (h : AllocStep A c p s s') :
+    KeepsUntracked s.V.heap s'.V.heap := fun a o o' ho ho' hn => by
+  rcases h.heap a with e | ⟨e, -⟩ | ⟨-, -, e, -⟩
+  · rw [e, ho] at ho'; cases ho'; exact hn
+  · rw [e] at ho; cases ho
+  · rw [e] at ho'; cases ho'
+
+/-- An operation in flight's step: a count update, or a store into a writer's
+destination, at count 1. -/
+theorem PendStep.keepsUntracked {c p : Nat → Nat} {s s' : GState} (h : PendStep A c p s s') :
+    KeepsUntracked s.V.heap s'.V.heap := by
+  rcases h.rcMove_or with hm | ⟨w, hd, cap, xs, -, hx, hrc, hne⟩
+  · exact hm.keepsUntracked
+  · intro a o o' ho ho' hn
+    by_cases e : a = w.dst
+    · subst e; rw [hx] at ho; cases ho; simp [hrc, rcKind, RcKind.logical] at hn
+    · rw [hne a e, ho] at ho'; cases ho'; exact hn
+
+/-- A failed marking's cleanup: a primitive's drop, a deletion's step, or no
+count change. -/
+theorem MarkCleanup.keepsUntracked {c : Nat → Nat} {s s' : GState} (h : MarkCleanup A c s s') :
+    KeepsUntracked s.V.heap s'.V.heap := by
+  cases h with
+  | spendLive _ _ _ hp => obtain ⟨_, hm⟩ := hp.1.rcMove; exact hm.keepsUntracked
+  | spendDel _ _ _ hdl => exact hdl.keepsUntracked
+  | release _ _ _ _ e => subst e; exact .refl _
+  | erase _ _ _ _ _ e => subst e; exact .refl _
+
+/-- **Every step of the threads keeps an untracked count untracked**: a
+primitive's or an operation in flight's count update (`RCMove`: a
+persistent count kept, a frozen one only lowered), a deletion's
+decrement (`decRef`, which skips at a frozen count), a marking's rewrite
+(`markMtRc`: a stuck count to `LEAN_RC_STICKY`; persistence to 0), the
+rest no count change but a new object's (absent before) or a freed one. -/
+theorem EnvStep.keepsUntracked {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') : KeepsUntracked s.V.heap s'.V.heap := by
+  cases h with
+  | prim h => obtain ⟨_, hm⟩ := h.1.rcMove; exact hm.keepsUntracked
+  | mark hm =>
+    rcases hm.heap with e | e <;> rw [e]
+    · exact LeanHeap.markRc_keepsUntracked fun _ => markMtRc_untracked
+    · exact LeanHeap.markRc_keepsUntracked fun _ _ => logical_none_iff.mpr (.inl rfl)
+  | assumed _ _ _ _ _ _ _ _ _ _ _ _ hrc =>
+    intro a o o' ho ho' hn; rw [hrc a o o' ho ho']; exact hn
+  | write hx _ _ _ _ hV => rw [hV]; exact KeepsUntracked.set_rc hx rfl
+  | del h => exact h.keepsUntracked
+  | alloc h => exact h.keepsUntracked
+  | slot hy ha _ _ _ _ hV => rw [hV]; exact KeepsUntracked.set_rc hy ha.rc
+  | walk h => exact h.newResets.2
+  | update h => rw [h.view]; exact KeepsUntracked.set_rc h.obj h.act.rc
+  | cleanup h => exact h.keepsUntracked
+  | pending h => exact h.keepsUntracked
+
+/-- **Every step of the threads adds only nonzero corrections, of objects it
+leaves untracked**: only a marking adds one (`markResetLedger`, a nonzero
+gap, at `LEAN_RC_STICKY`). -/
+theorem EnvStep.newResets {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hsh : s.DelShape) : NewResetsUntracked s.L s'.L s'.V.heap := by
+  cases h with
+  | mark hm => exact hm.newResets
+  | walk h => exact h.newResets.1
+  | pending h =>
+    obtain ⟨hP, -⟩ := h.ledger
+    exact .of_mem fun a d hx => List.count_pos_iff.mp (by
+      rw [← hP.count_eq (by unfold InFlight.Untouched; exact ⟨fun _ _ e => (by cases e), fun _ e => (by cases e), fun _ e => (by cases e)⟩)]
+      exact List.count_pos_iff.mpr hx)
+  | slot _ ha =>
+    exact .of_mem fun a d hx => List.count_pos_iff.mp (by
+      rw [← ha.count_other fun z e => by cases e]; exact List.count_pos_iff.mpr hx)
+  | prim h => exact .of_mem fun a d hx => (h.1.ledger (R := fun _ => False)).reset id hx
+  | del h => exact .of_mem fun a d hx => (h.ledger hsh).1.reset id hx
+  | assumed _ _ _ _ _ hL => rw [hL]; exact .refl _ _
+  | write _ _ _ _ _ _ _ _ _ _ _ hL => rw [hL]; exact .refl _ _
+  | alloc h => rw [h.kept.1]; exact .refl _ _
+  | update h => rw [h.ledger]; exact .refl _ _
+  | cleanup h =>
+    cases h with
+    | spendLive _ _ _ hp => exact .of_mem fun a d hx => (hp.1.ledger (R := fun _ => False)).reset id hx
+    | spendDel _ _ _ hdl => exact .of_mem fun a d hx => (hdl.ledger hsh).1.reset id hx
+    | release _ _ _ _ e => subst e; exact .refl _ _
+    | erase _ _ _ _ _ e => subst e; exact .refl _ _
+
+/-- **A step keeps the ledger well formed** when it keeps untracked counts
+untracked, records skipped increments only at untracked counts, and adds only
+nonzero corrections of objects it leaves untracked. An old correction is of an
+object allocated before the step (`GlobalCount.target_live`: an entry without a
+source is about an allocated object), untracked there. -/
+theorem GState.LedgerWF.step {g g' : GState} (hw : g.LedgerWF)
+    (hG : GlobalCount g.V.heap g.held g.L g.D) (hk : KeepsUntracked g.V.heap g'.V.heap)
+    (hsk : SkipsUntracked g.L g'.L g'.V.heap) (hr : NewResetsUntracked g.L g'.L g'.V.heap) :
+    g'.LedgerWF := by
+  -- an old correction is about an object allocated before the step, untracked there
+  have hold : ∀ {x : InFlight}, x ∈ g.L → x.src = none → Undercounts g.L x.target →
+      ∀ o', g'.V.heap x.target = some o' → (rcKind o'.1.rc).logical = none :=
+    fun {x} hx hs hu o' ho' => by
+      obtain ⟨-, o, ho⟩ := hG.target_live hx hs
+      exact hk _ o o' ho ho' (hw.undercount _ o ho hu)
+  refine ⟨fun a o' ho' hu => ?_, fun a d hx => ?_⟩
+  · rcases hu with hx | ⟨d, hd, hx⟩
+    · by_cases hm : InFlight.skippedInc a ∈ g.L
+      · exact hold hm rfl (.inl hm) o' ho'
+      · exact untracked_of_le (hsk a o' (by
+          rw [List.count_eq_zero_of_not_mem hm]; exact List.count_pos_iff.mpr hx) ho')
+    · by_cases hm : InFlight.reset a d ∈ g.L
+      · exact hold hm rfl (.inr ⟨d, hd, hm⟩) o' ho'
+      · exact (hr a d hx hm).2 o' ho'
+  · by_cases hm : InFlight.reset a d ∈ g.L
+    · exact hw.resetNonzero a d hm
+    · exact (hr a d hx hm).1
+
+/-- Whether an entry is one `GState.LedgerWF` constrains: a skipped increment
+or a `reset` (not trusted: a proof device for concrete ledgers). -/
+def InFlight.isCorrection : InFlight → Bool
+  | .skippedInc _ | .reset _ _ => true
+  | _ => false
+
+/-- A ledger with no skipped increment and no `reset` is well formed
+(`Discipline.ledgerWF`, vacuously), decided on a concrete ledger. -/
+theorem GState.ledgerWF_of_clean {g : GState}
+    (h : g.L.all (fun x => !x.isCorrection) = true := by decide) : g.LedgerWF := by
+  have hc : ∀ x ∈ g.L, x.isCorrection = false := fun x hx => by
+    have := List.all_eq_true.mp h x hx; simpa using this
+  refine ⟨fun a o _ hu => ?_, fun a d hx => ?_⟩
+  · rcases hu with hx | ⟨d, -, hx⟩
+    · have := hc _ hx; simp [InFlight.isCorrection] at this
+    · have := hc _ hx; simp [InFlight.isCorrection] at this
+  · have := hc _ hx; simp [InFlight.isCorrection] at this
+
+/-- **Every step of the threads keeps the ledger well formed.** -/
+theorem EnvStep.ledgerWF {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
+    (h : EnvStep A Ψ Q hf c p s s') (hinv : s.Inv) (hsh : s.DelShape) (hw : s.LedgerWF) :
+    s'.LedgerWF :=
+  let ⟨_, _, _, hsk⟩ := h.ledger hsh
+  hw.step hinv.1 h.keepsUntracked hsk (h.newResets hsh)
+
 /-- **Another thread's step makes no edge owning but by a store**: an
 object's references to `z` after it, less its `stale` entries to `z`,
 are at most those before it plus the references to `z` it consumes,
@@ -9907,6 +10245,13 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   no state of the discipline, and only the writer's own steps
   (`PendStep`) add or settle one; the other threads' steps freeze the
   destination's heap entry and references (`OtherStep.writerFrame`).
+- `ledgerWF`: the ledger's corrections are well formed at every object,
+  whatever `Q` (`GState.LedgerWF`): an undercounted object (a skipped
+  increment, a negative `reset`) has no logical count, and no `reset` has
+  weight 0. Every step keeps it (`EnvStep.ledgerWF`, `OwnStepM.ledgerWF`).
+  So no object a drop of the call's can exhaust, nor one the call reads at
+  a tracked count, is undercounted (`Discipline.noUndercount_of_exhausts`,
+  `Discipline.noUndercount_of_tracked`).
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -9983,9 +10328,8 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   `Lender.parked`), a slot of an object it holds through a chain of owning edges
   (`Lender.slot`), or a slot of a persistent object (`Lender.persistent`). Each lender
   keeps the object alive while the increment is pending, so a drop of the call's
-  exhausts no object with a pending increment where no object it can exhaust has a
-  skipped acquisition or an undercounting reset (`Discipline.noSrcless_of_exhausts`'s
-  `hneg`: a negative correction outside `Q` can still leave the count short). -/
+  exhausts no object with a pending increment (`Discipline.noSrcless_of_exhausts`;
+  no object it can exhaust is undercounted, `Discipline.noUndercount_of_exhausts`). -/
   pendWF : s.g.PendingWF
   /-- **What an operation in flight exposes is no marking's** (`pendPublic`): nothing
   owning edges reach from its roots (`GState.PendRoot`: its parked references, its
@@ -9995,6 +10339,15 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   references out (`GState.parkedHeld`), and this is what keeps their objects out of the
   markings meanwhile. -/
   pendPublic : ∀ x, s.g.PendReach x → ¬ s.g.Marked x ∧ ¬ s.g.Reserved x
+  /-- **The ledger's corrections are well formed, at every object** (`GState.LedgerWF`):
+  an undercounted object (`Undercounts`: a skipped increment or a negative `reset`)
+  has no logical count, and no `reset` has weight 0. Unlike `skipped` and
+  `undercount`, this is about every allocated object, not `Q`'s alone, so it does
+  not change when `Q` does; it holds of the ledgers the modelled steps leave
+  (`EnvStep.ledgerWF`). It is what bounds an object the call's drop can exhaust
+  (`Discipline.noUndercount_of_exhausts`) and an object the call reads
+  (`Discipline.callReads_at`). -/
+  ledgerWF : s.g.LedgerWF
 
 /-- What an operation in flight reaches the threads reach
 (`GState.PendReach.accessible`). -/
@@ -10559,6 +10912,27 @@ theorem OwnStep.envStep {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSta
     exact .write obj write notD notQ (.inr (.inl ⟨isThunk, shared, publish⟩)) view hc hp hle held noStale ledger D dels
       (fun _ y hy => publish y y hy (.root rfl))
       writes objAt raw resv stutter marks pend
+
+/-- The call's own step as a step of another thread, each kind an `EnvStep` of
+that kind (`OwnStep.envStep`), its walk's relative to the marking's protected set. -/
+theorem OwnStepM.envStep_some {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') : ∃ Q' : Nat → Prop, EnvStep A Ψ Q' hf c p s.g s'.g := by
+  cases h with
+  | prim step => exact ⟨Q, .prim step⟩
+  | alloc step _ _ _ _ _ _ _ hmk _ hpd => exact ⟨Q, .alloc step hmk hpd⟩
+  | update step => exact ⟨Q, .update step⟩
+  | walk step _ _ _ _ _ _ c0 p0 => subst c0 p0; exact ⟨Qm, .walk step⟩
+  | thunk obj write isThunk shared notQ notD noStale _ view hc hp _ hle _ held publish ledger D dels raw
+      resv marks writes objAt stutter _ _ _ pend =>
+    exact ⟨Q, .write obj write notD notQ (.inr (.inl ⟨isThunk, shared, publish⟩)) view hc hp hle held noStale ledger D dels
+      (fun _ y hy => publish y y hy (.root rfl))
+      writes objAt raw resv stutter marks pend⟩
+
+/-- **The call's own steps keep the ledger well formed** (`EnvStep.ledgerWF`). -/
+theorem OwnStepM.ledgerWF {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hinv : s.g.Inv) (hsh : s.g.DelShape) (hw : s.g.LedgerWF) :
+    s'.g.LedgerWF :=
+  let ⟨_, he⟩ := h.envStep_some; he.ledgerWF hinv hsh hw
 
 /-- **What every kind of the call's own step gives**, the facts the
 discipline, the visibility and the layout of a run are proved from,
@@ -11579,20 +11953,31 @@ theorem Discipline.noLedger_of_exhausts {s : RunState} (hd : Discipline Q hf s) 
   have hv := hd.visible_of_exhausts ha (fun _ ob h => ⟨ob, h, rfl⟩) hy
   refine ⟨hd.noStale hv c, Nat.eq_zero_of_not_pos fun hp => (hd.pendingEdge.edge_le y c hp).2.2.1 hv⟩
 
+/-- **No object a drop can exhaust is undercounted**, in the discipline: it has
+a tracked count (`DropExhausts.tracked`), and no undercounted object does
+(`Discipline.ledgerWF`), so the ledger records no skipped acquisition of it and
+no reset lowering its count. -/
+theorem Discipline.noUndercount_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a y : Nat}
+    (hy : DropExhausts s.g.V.heap a y) :
+    s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0 := by
+  obtain ⟨o, ho⟩ : ∃ o, s.g.V.heap y = some o := by cases hy with | mk _ ho => exact ⟨_, ho⟩
+  have hn : ¬ Undercounts s.g.L y := fun hu => by
+    have := hy.tracked ho; rw [hd.ledgerWF.undercount y o ho hu] at this; cases this
+  exact ⟨List.count_eq_zero.mpr fun hx => hn (.inl hx),
+    resetDown_eq_zero fun d hx => Classical.byContradiction fun h => hn (.inr ⟨d, by omega, hx⟩)⟩
+
 /-- **A parked object is not what the call's drop can exhaust**, in the
-discipline, off the deletion list and with no skipped or undercounting
-acquisition of what the drop can exhaust: its parked reference is beside
-the call's references and the drop's own (`Discipline.committed`). -/
+discipline, off the deletion list: its parked reference is beside the call's
+references and the drop's own (`Discipline.committed`), and no object the drop
+can exhaust is undercounted (`Discipline.noUndercount_of_exhausts`). -/
 theorem Discipline.parked_not_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
     (ha : 1 ≤ s.mine a)
-    (hneg : ∀ y, DropExhausts s.g.V.heap a y →
-      s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0)
     {y : Nat} (hpk : 1 ≤ s.g.pendHeld y) (hyD : y ∉ s.g.D) : ¬ DropExhausts s.g.V.heap a y := by
   have hpe : ∀ r b, 0 < s.g.L.count (.edgeInc r b) → ∃ o, s.g.V.heap r = some o ∧
       s.g.L.count (.stale r b) + s.g.L.count (.edgeInc r b) ≤ o.2.refs.count b :=
     fun r b hp => (hd.pendingEdge.edge_le r b hp).2.2.2
   intro hE
-  obtain ⟨h1, h2⟩ := hneg _ hE
+  obtain ⟨h1, h2⟩ := hd.noUndercount_of_exhausts hE
   have hc := hd.committed y
   refine hd.inv.1.not_exhausts hpe hyD
     (fun y hy => hd.noLedger_of_exhausts ha hy _) (Nat.zero_le 1) (fun h => absurd h (by omega))
@@ -11603,16 +11988,14 @@ theorem Discipline.parked_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
   · omega
 
 /-- **A lender's objects are not what the call's drop can exhaust**, in
-the discipline, when no object the drop can exhaust has a skipped or
-undercounting acquisition: a chain's root is parked for the operation,
+the discipline (no object the drop can exhaust is undercounted,
+`Discipline.noUndercount_of_exhausts`): a chain's root is parked for the operation,
 so held beyond the call's references, its pending acquisitions and the
 drop's own (`Discipline.committed`); each next object of the chain has
 an owning edge from the one before, which the drop does not exhaust
 (`GlobalCount.not_exhausts`); a persistent object has no tracked count. -/
 theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
     (ha : 1 ≤ s.mine a)
-    (hneg : ∀ y, DropExhausts s.g.V.heap a y →
-      s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0)
     {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat} (hy : y ∈ op.nodes) :
     ¬ DropExhausts s.g.V.heap a y := by
   have hG := hd.inv.1
@@ -11621,13 +12004,13 @@ theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
     fun r b hp => (hd.pendingEdge.edge_le r b hp).2.2.2
   have hok := hd.pendWF.lender op hop
   cases op with
-  | writer w => exact hd.parked_not_exhausts ha hneg (GState.pendHeld_writerNode hop hy) (hok y hy).1
+  | writer w => exact hd.parked_not_exhausts ha (GState.pendHeld_writerNode hop hy) (hok y hy).1
   | acquire t n l =>
     obtain ⟨⟨-, hD, hch, -⟩, hroot⟩ := hok.2.1.chain (List.ne_nil_of_mem hy)
     refine chain_forall (P := fun y => ¬ DropExhausts s.g.V.heap a y) (fun (h0 : 0 < l.nodes.length) hE => ?_)
       (fun k (hk : k + 1 < l.nodes.length) hnot hE => ?_) y hy
     · rcases hroot with hpk | hper
-      · obtain ⟨h1, h2⟩ := hneg _ hE
+      · obtain ⟨h1, h2⟩ := hd.noUndercount_of_exhausts hE
         have hpk : 1 ≤ s.g.pendHeld l.nodes[0] := by
           have := PendingOp.parked_le_pendHeld hop l.nodes[0]
           simp only [PendingOp.parked, hpk h0] at this; exact this
@@ -11642,7 +12025,7 @@ theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
       · obtain ⟨o, ho, h0'⟩ := hper h0
         have := hE.tracked ho
         rw [h0'] at this; exact absurd this (by decide)
-    · obtain ⟨h1, h2⟩ := hneg _ hE
+    · obtain ⟨h1, h2⟩ := hd.noUndercount_of_exhausts hE
       obtain ⟨o, ho, hlt⟩ := hch k l.nodes[k] l.nodes[k + 1] (by simp) (by simp)
       have hc := hd.committed l.nodes[k + 1]
       refine hG.not_exhausts hpe (hD _ (List.getElem_mem hk))
@@ -11654,8 +12037,9 @@ theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
       · omega
 
 /-- **No entry without a source but a zero reset is about what the call's
-drop can exhaust**, in the discipline, given that none of those objects
-has a skipped acquisition or an undercounting reset (`hneg`): a positive
+drop can exhaust**, in the discipline, none of those objects having a
+skipped acquisition or an undercounting reset
+(`Discipline.noUndercount_of_exhausts`): a positive
 entry leaves the count above what the drop removes (`Discipline.committed`
 keeps the threads' other references above the call's and the pending
 acquisitions), a pending acquisition has a lender (`Discipline.pendWF`)
@@ -11663,13 +12047,10 @@ the drop does not exhaust: a parked reference to the object itself, or an
 owning edge from a lender's object (`Discipline.lender_not_exhausts`), and
 an attributed increment (`edgeInc`) has an owning edge from its writer's
 destination or copy's source (`PendingEdgesWF.edgeLender`), both parked
-(`Discipline.parked_not_exhausts`). So `DropLedgerOK`'s source half asks
-only of zero resets and what `hneg` assumes away: skipped acquisitions and
-undercounting resets. -/
+(`Discipline.parked_not_exhausts`). A zero reset is none either
+(`Discipline.ledgerWF`'s `resetNonzero`): `Discipline.src_of_exhausts`. -/
 theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
     (ha : 1 ≤ s.mine a)
-    (hneg : ∀ y, DropExhausts s.g.V.heap a y →
-      s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0)
     {c : Nat} (hc : DropExhausts s.g.V.heap a c) :
     ∀ x ∈ s.g.L, x.target = c → x.src.isSome ∨ x = .reset c 0 := by
   have hG := hd.inv.1
@@ -11679,7 +12060,7 @@ theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s)
   have hcD : c ∉ s.g.D := (Visible.live hd.inv.1 hd.held_ge
     (hd.visible_of_exhausts ha (fun _ ob h => ⟨ob, h, rfl⟩) hc)).2
   have hno := fun y (hy : DropExhausts s.g.V.heap a y) => hd.noLedger_of_exhausts ha hy c
-  obtain ⟨h1, h2⟩ := hneg c hc
+  obtain ⟨h1, h2⟩ := hd.noUndercount_of_exhausts hc
   have hcm := hd.committed c
   have hma : (if c = a then 1 else 0) ≤ s.mine c := by
     split
@@ -11698,9 +12079,9 @@ theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s)
     obtain ⟨w, hw, y, hy, o, ho, hlt⟩ := hd.pendingEdge.edgeLender (List.count_pos_iff.mpr hx)
     have hny : ¬ DropExhausts s.g.V.heap a y := by
       rcases hy with rfl | hcp
-      · exact hd.parked_not_exhausts ha hneg (GState.pendHeld_dst hw) (hd.pendingEdge.wf w hw).notD
+      · exact hd.parked_not_exhausts ha (GState.pendHeld_dst hw) (hd.pendingEdge.wf w hw).notD
       · have hn : y ∈ w.nodes := by unfold EdgeWriter.nodes; rw [hcp]; exact List.mem_singleton_self _
-        exact hd.lender_not_exhausts ha hneg (op := .writer w) (GState.writer_mem hw) hn
+        exact hd.lender_not_exhausts ha (op := .writer w) (GState.writer_mem hw) hn
     exact hG.not_exhausts hpe hcD hno (Nat.le_refl 1) (fun _ => ⟨y, o, hny, ho, hlt⟩)
       (by rw [h1, h2]; omega) hc
   | skippedInc b =>
@@ -11738,14 +12119,24 @@ theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s)
       obtain ⟨-, -, -, src, hlast, o, ho, hlt'⟩ := hok
       have hsrc : src ∈ (PendingOp.acquire c n (.slot chain)).nodes := List.mem_of_getLast? hlast
       exact hG.not_exhausts hpe hcD hno (Nat.le_refl 1)
-        (fun _ => ⟨src, o, hd.lender_not_exhausts ha hneg hl hsrc, ho, hlt'⟩)
+        (fun _ => ⟨src, o, hd.lender_not_exhausts ha hl hsrc, ho, hlt'⟩)
         (by rw [h1, h2]; omega) hc
     | persistent chain =>
       obtain ⟨⟨-, -, -, src, hlast, o, ho, hlt'⟩, -⟩ := hok
       have hsrc : src ∈ (PendingOp.acquire c n (.persistent chain)).nodes := List.mem_of_getLast? hlast
       exact hG.not_exhausts hpe hcD hno (Nat.le_refl 1)
-        (fun _ => ⟨src, o, hd.lender_not_exhausts ha hneg hl hsrc, ho, hlt'⟩)
+        (fun _ => ⟨src, o, hd.lender_not_exhausts ha hl hsrc, ho, hlt'⟩)
         (by rw [h1, h2]; omega) hc
+
+
+/-- **Every entry about what the call's drop can exhaust has a source**, in the
+discipline: `Discipline.noSrcless_of_exhausts`, no `reset` having weight 0
+(`Discipline.ledgerWF`). This is `DropLedgerOK`'s source half. -/
+theorem Discipline.src_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+    (ha : 1 ≤ s.mine a) {c : Nat} (hc : DropExhausts s.g.V.heap a c) :
+    ∀ x ∈ s.g.L, x.target = c → x.src.isSome := fun x hx ht =>
+  (hd.noSrcless_of_exhausts ha hc x hx ht).resolve_right fun e => by
+    subst e; exact hd.ledgerWF.resetNonzero c 0 hx rfl
 
 /-- **The call's own steps make nothing old visible that was not.** What
 is visible after an `OwnStep` from a state of the discipline was
@@ -12233,7 +12624,8 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
     (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
-    (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x) :
+    (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
+    (hlw : s'.g.LedgerWF) :
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc := by
@@ -12298,7 +12690,7 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     unfold acquiring at hl
     omega
   refine ⟨fun a hq₀ => ?_, ⟨hinv', hmh, hcom, fun a hq => ?_, hQD,
-    hskipped, hunder, fun a o' hq ho' hneg => ?_, howned, hsrc, hsh', htok, hres, hmkd, hlive, hdisj, hpriv, hmsh, hpend, hmhid, hcp, hcmk, hone, hpw, hpp⟩,
+    hskipped, hunder, fun a o' hq ho' hneg => ?_, howned, hsrc, hsh', htok, hres, hmkd, hlive, hdisj, hpriv, hmsh, hpend, hmhid, hcp, hcmk, hone, hpw, hpp, hlw⟩,
     hcount⟩
   · have hq := hQ₀ a hq₀
     obtain ⟨o, ho⟩ := hobj a hq
@@ -13430,6 +13822,7 @@ theorem OwnWalk.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' :
     (fun x hx => hstep.reservedPrivate hw.mine hd.reservedPrivate hcp hx)
     (hw.step.markedShared hd.markedShared) hpend hmhid hcp hcmk hw.one hpw
     (fun x hx => hw.step.pendPublic hd.pendPublic hpw hcom hcp hx)
+    (he.ledgerWF hd.inv hd.deletions hd.ledgerWF)
   exact ⟨h1, h2, hinv', h3⟩
 
 /-- **The call's own steps keep the discipline**, for own steps whose
@@ -13629,6 +14022,7 @@ theorem OwnStepM.discipline_mut {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' 
       exact ⟨fun hm => hpub.2.2 (hmk hm),
         fun hr => (hd.reserved x (hrs hr)).1 (hF.idle.not_callReserved x) hpub.1.visible⟩
   obtain ⟨hr, hd', hcnt⟩ := hd.step hQ₀ hM (hsrc := hsrc) (hsh' := hsh') (htok := h.tokens_part hd.tokens)
+    (hlw := h.ledgerWF hd.inv hd.deletions hd.ledgerWF)
     (hmsh := hmsh) (hmhid := hmhid) (hpw := hF.pendWF hd) (hpp := hpp)
     (hres := hres) (hmkd := by rw [hF.marks]; exact hd.marked) (hlive := hlive)
     (hdisj := by rw [hF.marks]; exact hd.disjoint) (hmh := hmh) (hpriv := hpriv)
@@ -14395,6 +14789,7 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     (hsrc := hsrc') (hsh' := hsh') (htok := htok)
     (hres := hres) (hmkd := hmkd) (hlive := hlive) (hdisj := hdisj) (hmh := hmh) (hpriv := hpriv)
     (hmsh := hmsh) (hpend := hpend) (hmhid := hmhid) (hcp := hcp) (hcmk := hcmk) (hone := hone) (hpw := hpw) (hpp := hpp)
+    (hlw := he.ledgerWF hd.inv hd.deletions hd.ledgerWF)
     hinv' hQD hge hcom hmv (fun a o o' hq ho ho' => (hmove a o o' hq ho ho').1) hkeep hret
     hskip (fun a d hq hx => he.reset_back hd.deletions hq hx)
     fun a o' hq ho' hpos => by

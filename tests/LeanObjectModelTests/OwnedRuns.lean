@@ -125,6 +125,7 @@ theorem ndisc : Discipline nQ nhf ns where
     omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present q hq := by cases hq; decide
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -415,6 +416,7 @@ theorem edisc : Discipline eQ ehf es where
     simp [emine, ehf, eheld, heldOf, List.lookup, e1, e2]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present q hq := by rcases hq with rfl | rfl <;> decide
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

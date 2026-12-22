@@ -102,6 +102,7 @@ theorem disc₀ : Discipline Q hf s₀ where
     rw [hf_eq, held_eq]; split <;> split <;> omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

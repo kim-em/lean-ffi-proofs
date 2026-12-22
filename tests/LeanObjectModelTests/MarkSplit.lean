@@ -937,6 +937,7 @@ theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
   committed := RunState.committed_of_nil rfl fun q => Nat.le_refl _
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1059,6 +1060,7 @@ theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   committed := RunState.committed_of_nil rfl fun q => one_le q
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim

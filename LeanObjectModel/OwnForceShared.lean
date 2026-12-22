@@ -120,6 +120,24 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
     refine ⟨h1, fun h => h.elim h2 fun e => ?_, h3, h4⟩
     subst e; exact h1 (hidle.not_callReserved x) hca
 
+/-- **Protecting one more object the caller's frame holds, at a nonzero
+count**: `Discipline.protect`, its skipped and undercounted increments at a
+frozen count derived from the ledger's well-formedness (`Discipline.ledgerWF`:
+an undercounted object has no logical count, so at a nonzero count it is at
+`LEAN_RC_STICKY_DROP` or below). A persistent `t` is excluded: a quiescent
+`lean_mark_persistent` may have rewritten a frozen count with a skipped
+increment to 0, and `Discipline.skipped` asks a frozen count of a protected
+object with one. -/
+theorem Discipline.protect_nonzero {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
+    (hnz : ∀ o, s.g.V.heap t = some o → o.1.rc ≠ 0)
+    (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
+    Discipline (fun a => Q a ∨ a = t) hf s := by
+  have hfz : ∀ o, s.g.V.heap t = some o → Undercounts s.g.L t → o.1.rc ≤ Layout.rcStickyDrop :=
+    fun o ho hu => (logical_none_iff.mp (hd.ledgerWF.undercount t o ho hu)).resolve_left (hnz o ho)
+  exact hd.protect hft hidle (fun o ho hp => hfz o ho (.inl (List.count_pos_iff.mp hp)))
+    (fun o d ho hx hd0 => hfz o ho (.inr ⟨d, hd0, hx⟩)) hsh
+
 /-- **The exchange of `m_closure` with null on a shared thunk** (the
 winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:556)
 as an own step: a slot write of the thunk, lent by the caller's frame,

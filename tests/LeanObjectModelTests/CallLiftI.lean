@@ -201,16 +201,12 @@ theorem reads_none {s : CallState} (h0 : ∀ q, s.held q = 0) {c : Nat} :
   | root h => exact h.elim (fun h => by rw [h0] at h; exact Nat.lt_irrefl 0 h) id
   | edge _ _ _ ih => exact ih
 
-/-- The lift's conditions at any state at a call state holding nothing,
-in an empty heap: its ledger premise from the discipline there
+/-- The lift's conditions at any state at a call state in an empty heap: its ledger premise from the discipline there
 (`Discipline.callReads_of_at`, whatever the ledger), the rest vacuous. -/
 theorem liftAt_none {σ : RunState} {s : CallState} (hd : Discipline (fun _ => False) (fun _ => 0) σ)
-    (ha : σ.At s) (h0 : ∀ q, s.held q = 0) (hH : ∀ a, s.view.heap a = none) :
+    (ha : σ.At s) (hH : ∀ a, s.view.heap a = none) :
     LiftAt (fun _ => False) (fun _ => 0) (fun _ => False) σ s :=
-  ⟨hd.callReads_of_at ha (fun _ h => h.elim)
-      (fun _ _ _ _ h => absurd h (by
-        rintro (h | ⟨_, _, _, _, h, _⟩) <;> exact reads_none h0 h))
-      (fun _ _ _ h => absurd h (reads_none h0)) (fun _ _ _ _ h => absurd h (reads_none h0)),
+  ⟨hd.callReads_of_at ha (fun _ h => h.elim),
     fun c _ o ho _ => (by rw [hH] at ho; cases ho), fun _ h => h.elim, fun _ _ h => h.elim,
     fun c o ho => (by rw [hH] at ho; cases ho)⟩
 
@@ -223,7 +219,7 @@ theorem restarts (rd : ByteReader) :
   intro K₂ hS _ _ _
   obtain rfl := skips_empty argRefs_nil V_none hS
   intro c p σ' _ _ _ hd' _ _ hA'
-  refine ⟨fun _ _ _ => liftAt_none hd' hA' argRefs_nil fun a => by show W₂.heap a = none; exact V_none a,
+  refine ⟨fun _ _ _ => liftAt_none hd' hA' fun a => by show W₂.heap a = none; exact V_none a,
     fun K₃ _ _ _ ht₃ => ⟨ht₃.2.2.2 _ (by show (0x80, 8) ∈ W₃.pending; decide), ?_⟩⟩
   simp [RunState.liftIn, tokNext, t₁, t₃, CallState.withView]
 
@@ -240,7 +236,7 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : 
   have ht : (a₀ rd).g.TokensOK :=
     ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
   have hI := (irun hE rd).iLifts (Ψ := []) (fun _ h => h) ha (discipline rd) hV.laid.laidOff ht
-    (fun _ => GState.callIdle_nil rfl) (fun _ _ _ => liftAt_none (discipline rd) ha argRefs_nil V_none)
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ _ => liftAt_none (discipline rd) ha V_none)
     (fun _ _ h => nomatch h) (restarts rd)
   obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) (irun hE rd)
     hI (envSteps rd) ha (discipline rd) hV.laid.laidOff ht

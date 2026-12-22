@@ -285,6 +285,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
     · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ [0x80]; decide
   skipped _ _ _ _ h := by cases h
@@ -413,6 +414,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
     · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ ([] : List Nat); decide
   skipped _ _ _ _ h := by cases h
@@ -541,6 +543,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   committed := RelySteps.Retain.discipline.committed
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present := RelySteps.Retain.discipline.present
   notDeleting := RelySteps.Retain.discipline.notDeleting
   skipped := RelySteps.Retain.discipline.skipped
@@ -659,6 +662,7 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
     omega
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

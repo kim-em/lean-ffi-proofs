@@ -252,6 +252,7 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
   committed := RunState.committed_of_nil rfl fun _ => Nat.le_refl _
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by simp [κQ] at h
@@ -319,6 +320,7 @@ theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   committed := κQ_disc.committed
   pendWF := κQ_disc.pendWF
   pendPublic := κQ_disc.pendPublic
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ h := h.elim
@@ -380,13 +382,15 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
     (hD : g.D = []) (hdels : g.dels = []) (hm : g.marks = [])
     (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
     (hp : g.pend = [] := by rfl)
-    (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp) :
+    (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
+    (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean) :
     Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ where
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
   committed := RunState.committed_of_nil hm (fun q => hle q) hp hi
   pendWF := GState.PendingWF.nil hp hi
   pendPublic := GState.pendPublic_nil hp
+  ledgerWF := hlw
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -652,6 +656,7 @@ theorem κK_disc : Discipline kQ khf κK where
     · rw [argRefs_ne e1]; simp [single, heldOf, e2]
   pendWF := GState.PendingWF.nil
   pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
