@@ -536,6 +536,8 @@ theorem OwnStepM.laid {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → N
     | alloc ha _ _ _ _ _ hreads => exact ha.laidOwn (fun x o h h' => (hreads x o h h').1) hV.present
     | update hu =>
       rw [hu.view]; exact hV.present.setObj hu.obj hu.act.extent hu.writes hu.objAt
+    | thunk obj write _ _ _ _ _ _ view _ _ _ _ _ _ _ _ _ _ _ _ _ writes objAt =>
+      rw [view]; exact hV.present.slotWrite obj (SlotWrite.extent write) writes objAt
     | walk step => exact absurd hF.marks step.marks_ne
   refine hl.mono_on fun a _ hX =>
     (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
@@ -813,6 +815,8 @@ theorem OwnStepM.tokens {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat →
   | prim hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
   | alloc ha => exact ha.tokens hV ht
   | update hu => exact ht.keep hu.raw hu.resv (by rw [hu.view])
+  | thunk _ _ _ _ _ _ _ _ view _ _ _ _ _ _ _ _ _ _ raw resv =>
+    exact ht.keep raw resv (by rw [view])
   | walk step =>
     obtain ⟨N, hW⟩ := step.writes
     exact ht.keep step.kept.2.2.1 step.kept.2.2.2 (by rw [hW.2.2.1.1])
@@ -1113,6 +1117,8 @@ theorem OwnStepM.pendKept {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat �
   | prim hp => exact hp.1.pendKept hV q hq
   | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2.2
   | update hu => exact hV.present.pendKept_obj hu.obj (Nat.le_refl _) hu.writes q hq
+  | thunk obj _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ writes =>
+    exact hV.present.pendKept_obj obj (Nat.le_refl _) writes q hq
   | walk step =>
     obtain ⟨N, hW⟩ := step.writes
     exact hV.pendKept_counts (W := (· ∈ N))

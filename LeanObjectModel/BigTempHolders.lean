@@ -323,6 +323,11 @@ theorem OwnStepM.mono {Q Q' Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
       marks idle pend
   | update step own priv consumed mine mineTok hfTok idle =>
     exact .update (step.mono hQ) own priv consumed mine mineTok hfTok idle
+  | thunk obj write isThunk shared notQ notD noStale reach view hc hp consumed consumedHeld mine held
+      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend =>
+    exact .thunk obj write isThunk shared (fun hq => notQ (hQ _ hq)) notD noStale reach view hc hp
+      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
+      mineTok hfTok idle pend
   | walk step others calls one mine mineTok hfTok c0 p0 pend =>
     exact .walk step others calls one mine mineTok hfTok c0 p0 pend
 
@@ -337,6 +342,11 @@ theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {c p : Nat → Nat} {s s' : Run
     exact .alloc step consumed mine others mineTok hfTok reads stQ marks idle pend
   | update step own priv consumed mine mineTok hfTok idle =>
     exact .update step own priv consumed mine mineTok hfTok idle
+  | thunk obj write isThunk shared notQ notD noStale reach view hc hp consumed consumedHeld mine held
+      publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok idle pend =>
+    exact .thunk obj write isThunk shared notQ notD noStale reach view hc hp
+      consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter
+      mineTok hfTok idle pend
   | walk step others calls one mine mineTok hfTok c0 p0 pend =>
     exact .walk (step.mono hQ) others calls one mine mineTok hfTok c0 p0 pend
 
@@ -344,7 +354,7 @@ theorem OwnStepM.monoM {Q Qm Qm' : Nat → Prop} {c p : Nat → Nat} {s s' : Run
 allocated object of `Q` it produces no reference to**: a primitive's
 (`Prim.heap_keep`), or an allocator step's, which consuming nothing
 changes no object but a new one; an in-place update changes an object
-outside `Q` (`UpdateStep.notQ`), so a run keeping the holders is one
+outside `Q` (`UpdateStep.notQ`), as a shared thunk's write does, so a run keeping the holders is one
 whose own steps' `Q` includes them (`TempRun.ofGRun`). -/
 theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
     (hc : ∀ y, c y = 0) {q : Nat} (hp : p q = 0) (hq : Q q) : s'.g.V.heap q = s.g.V.heap q := by
@@ -356,6 +366,9 @@ theorem OwnStep.heap_keep {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q
     · exact absurd (congrFun hps q) (by rw [hp]; simp [single])
     · exact absurd (congrFun hcs q) (by rw [hc q]; simp [single])
   | update hu => exact hu.heap_ne fun e => hu.notQ (e ▸ hq)
+  | @thunk t _ _ _ _ _ _ notQ _ _ _ view =>
+    have hne : q ≠ t := fun e => notQ (by rw [← e]; exact hq)
+    rw [view]; simp [LeanHeap.set, hne]
   | walk step =>
     obtain ⟨N, hW⟩ := step.writes
     exact hW.heap_eq fun hqN => (hW.2.1 q hqN).1 hq

@@ -124,7 +124,14 @@ protected multi-threaded `IO.Ref` (`lean_st_ref_get` exchanges
 `m_value` with null and back, io.cpp:1531-1545), forcing a protected
 thunk (`lean_thunk_get_core` sets `m_value` and clears `m_closure`), and
 completing a protected task (`resolve_core`). A call that shares such an
-object with other threads is outside what this states. -/
+object with other threads is outside what this states, but for a shared
+thunk the call forces itself: it protects the thunk from its own claim
+to its own publication (`Discipline.protect`,
+`ThunkForceShared.winnerRun`), when no other thread writes its slots (a
+claim needs a closure, which the call's has taken, and a publication
+the claim's null slots, `SlotWrite`), while other threads still move
+its count as `RelyCount` allows; a thunk it waits on it does not
+protect. -/
 def Rely (Q : Nat → Prop) (held : Nat → Nat) (H H' : LeanHeap) : Prop :=
   ∀ a, Q a → SameShape H H' a ∧
     ∀ o o', H a = some o → H' a = some o' → o'.1.csSz = o.1.csSz ∧ RelyCount (held a) o.1.rc o'.1.rc

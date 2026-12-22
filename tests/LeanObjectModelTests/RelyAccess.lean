@@ -1812,7 +1812,7 @@ theorem objAt₀ : ObjAt A g₀.rd 0x300 R := by decide
 
 /-- `Ref.set` of `lean_box(1)` (`lean_st_ref_swap`): a write step, its bytes the new word's. -/
 theorem set : EnvStep A Q hf (fun _ => 0) (fun _ => 0) g₀ g₁ := by
-  refine .write (x := 0x300) (o := R) (b := R₂.2) rfl .ref (by decide) id not_retained rfl
+  refine .write (x := 0x300) (o := R) (b := R₂.2) rfl .ref (by decide) id (.inl not_retained) rfl
     (fun y => ?_) (fun y => ?_) (fun _ => Nat.zero_le _) rfl (fun _ => rfl) rfl rfl rfl
     (fun _ y h => absurd h (Nat.lt_irrefl 0)) (fun x hx => ?_) (fun _ => by decide) rfl rfl
     (.inr (by decide)) rfl

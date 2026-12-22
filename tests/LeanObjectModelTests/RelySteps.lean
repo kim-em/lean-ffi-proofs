@@ -674,7 +674,7 @@ theorem discipline : Discipline Q hf s where
   undercount _ _ _ _ _ h := by simp [s, L] at h
   retained a o ha _ _ := by
     subst ha
-    exact .edge (.root (by decide)) ArrayGlobal.heap_A (by decide) trivial
+    exact .edge (.root (by decide)) (LeanHeap.stable_eq_some ArrayGlobal.heap_A) (by decide) trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s, L])
   deletions := .empty rfl rfl
@@ -747,7 +747,8 @@ theorem discipline_v : Discipline Q hf sv where
   undercount _ _ _ _ _ h := by simp [sv, L] at h
   retained a o ha _ _ := by
     subst ha
-    exact .edge (.root (by decide)) (rfl : sv.g.V.heap 0x500 = some (arr (-1) 0x800)) (by decide)
+    exact .edge (.root (by decide))
+      (LeanHeap.stable_eq_some (rfl : sv.g.V.heap 0x500 = some (arr (-1) 0x800))) (by decide)
       trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [sv, L])
@@ -829,7 +830,8 @@ theorem discipline : Discipline Q hf s where
   undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by
     subst ha
-    exact .edge (.root (by decide)) (rfl : s.g.V.heap 0x400 = some P) (by decide) trivial
+    exact .edge (.root (by decide)) (LeanHeap.stable_eq_some (rfl : s.g.V.heap 0x400 = some P))
+      (by decide) trivial
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
   deletions := .empty rfl rfl
@@ -1196,7 +1198,7 @@ theorem discipline : Discipline Q hf s where
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
   refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
-      (fun h => by cases h) (by decide) (fun h => absurd (retained_only h) (by decide)) rfl
+      (fun h => by cases h) (by decide) (.inl fun h => absurd (retained_only h) (by decide)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => ?_) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
@@ -1301,7 +1303,7 @@ theorem retained_only_w {x : Nat} (h : Retained hf sw x) : x = 0x40 := by
 
 theorem swap : EnvStep A Q hf cw cw sw sw' :=
   .write (x := 0x100) (o := gv) (b := gv.2) rfl .ref (fun h => by cases h) (by decide)
-    (fun h => absurd (retained_only_w h) (by decide)) rfl (fun _ => rfl) (fun _ => rfl)
+    (.inl fun h => absurd (retained_only_w h) (by decide)) rfl (fun _ => rfl) (fun _ => rfl)
     (fun y => by
       show cw y ≤ heldOf hl y
       rw [cw_eq, held_eq]; split <;> omega)
@@ -1422,6 +1424,16 @@ example {c : Nat → Nat} {s' : RunState} :
       · subst e2; simp [s, l, LeanHeap.ofList, List.lookup] at ho; subst ho
         simp [leafSt, ObjBody.refs, ObjBody.fields] at h1
       · simp [s, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at ho
+  | @thunk y o b obj _ isThunk =>
+    -- a thunk's write needs a thunk: neither object is one
+    obtain ⟨size, w, hth⟩ := isThunk
+    by_cases e1 : y = 0x40
+    · subst e1; simp [s, l, LeanHeap.ofList, List.lookup] at obj; subst obj
+      simp [box] at hth
+    · by_cases e2 : y = 0x80
+      · subst e2; simp [s, l, LeanHeap.ofList, List.lookup] at obj; subst obj
+        simp [leafSt] at hth
+      · simp [s, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at obj
 
 end OwnReach
 
@@ -2942,7 +2954,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl⟩⟩
+    fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2990,7 +3002,7 @@ example : s₂.g.PendingWF :=
       by_cases e : a = 0x40
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
-    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl⟩⟩
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
 
 example (q : Nat) : s₂.mine q + 0 + s₂.g.markHeld q + s₂.g.pendHeld q +
     s₂.g.L.count (.incPending q) ≤ s₂.g.held q := by
@@ -3034,11 +3046,19 @@ example : gP.PendingWF :=
       · simp [gP, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by
       simp only [gP, List.mem_singleton] at hop; subst hop
-      refine ⟨by decide, ⟨by simp, fun _ _ => List.not_mem_nil, fun k y x h1 h2 => ?_, 0x200, rfl, _, rfl,
-        by decide⟩, 0x100, _, rfl, rfl, rfl⟩
-      cases k with
-      | zero => simp at h1 h2; subst h1; subst h2; exact ⟨_, rfl, by decide⟩
-      | succ k => simp at h2⟩
+      refine ⟨by decide, ⟨⟨by simp, fun _ _ => List.not_mem_nil, fun k y x h1 h2 => ?_, 0x200, rfl, _, rfl,
+        by decide⟩, 0x100, _, rfl, rfl, rfl⟩, fun y hy o size v cl ho hb => ?_⟩
+      · cases k with
+        | zero => simp at h1 h2; subst h1; subst h2; exact ⟨_, rfl, by decide⟩
+        | succ k => simp at h2
+      · -- the thunk is forced (`m_closure` null), the result a constructor
+        simp only [Lender.nodes, List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl | rfl
+        · rw [show gP.V.heap 0x100 = some (⟨0, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0x200, 0])
+            from rfl] at ho
+          cases ho; cases hb; rfl
+        · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
+          cases ho; cases hb⟩
 
 end Hazard
 

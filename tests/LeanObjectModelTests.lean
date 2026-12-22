@@ -52,6 +52,10 @@ import LeanObjectModelTests.MarkSplit
 import LeanObjectModelTests.CallLift
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.OwnForce
+import LeanObjectModelTests.OwnForceShared
+import LeanObjectModelTests.OwnForceSharedWinner
+import LeanObjectModelTests.OwnForceSharedMore
+import LeanObjectModelTests.OwnForceSharedMixed
 import LeanObjectModelTests.PendingEdge
 import LeanObjectModelTests.OwnedRuns
 import LeanObjectModelTests.InPlaceUpdates

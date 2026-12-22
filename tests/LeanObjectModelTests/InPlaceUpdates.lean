@@ -279,11 +279,12 @@ example : InPlaceStep 1 (ArrRc 2) (ArrRc 1) :=
 
 /-- not when it holds both. -/
 example : ¬ InPlaceStep 2 (ArrRc 2) (ArrRc 1) := by
-  rintro (⟨-, -, -, -, ⟨-, -, h | h⟩ | h⟩ | ⟨hg, -⟩)
+  rintro (⟨-, -, -, -, ⟨-, -, h | h⟩ | h⟩ | ⟨hg, -⟩ | ⟨-, -, ⟨size, w, hth⟩, -⟩)
   · exact absurd h.2 (by decide)
   · exact absurd h (by simp [ArrRc, Layout.rcStuckSt, Layout.intMin, Layout.rcIncMax])
   · unfold RelyCount at h; simp [ArrRc, Layout.rcStuckSt] at h
   · simp [Obj.UpdateGuard, ArrRc] at hg
+  · simp [ArrRc] at hth
 
 /-! ## A string's length in characters -/
 

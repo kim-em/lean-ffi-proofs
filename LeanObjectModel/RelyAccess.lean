@@ -82,9 +82,10 @@ How far the unreached case goes: an object the call's own step
 allocates is beyond the other threads' reach after it
 (`OwnStepM.fresh_unreached`), and stays so, and allocated, across every
 other thread's step (`OtherStep.unreached`) and, unreached, across the
-call's own steps (`OwnStepM.unreached`): its own primitives store no
-reference into an existing object, and other threads store only what
-they reach. So the premise is needed for such an object only before the
+call's own steps while it is unshared (`OwnStepM.unreached`): its own
+primitives store no reference into an existing object but a shared
+thunk's value (`OwnStepM.thunk`, which publishes only shared objects),
+and other threads store only what they reach. So the premise is needed for such an object only before the
 call allocates it and after the call frees it, when other threads may
 allocate at its address. (These are per-step facts; a client tracks
 them along its run.) An object outside `Q` that other threads reach
@@ -341,54 +342,17 @@ theorem OtherStep.unreached {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
   exact ⟨by rw [(h.keeps_unreached hsh hb hna hnd hnr).1]; exact hb,
     fun ha => hnot (h.accessible_back hsh ha), fun ha => hnot (h.delAccess_back hsh ha)⟩
 
-/-- What the other threads reach after one of the call's own steps they
-reached before it, allocated: the call's primitive moves references
-between the call and the heap only, makes nothing persistent, keeps the
-bodies of what survives and the `stale` entries of what stays
-allocated, and nothing has an owning edge to an address that had no
-object (`GlobalCount`'s `Unreferenced`). -/
-theorem OwnStepM.accessible_back {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OwnStepM A Q Qm hf c p s s') (hinv : s.g.Inv) {z : Nat} (hz : Accessible hf s' z) :
-    (s.g.V.heap z).isSome ∧ Accessible hf s z := by
-  rcases h.facts_or hinv with hF | hw
-  rotate_left
-  · exact hw.accessible_back hinv hz
-  have hcm := hF.consumed
-  have hm := hF.mine
-  have hL := hF.ledger (fun _ => False)
-  have hnp := hF.noNewPersistent
-  have hheld := hF.held
-  have hG := hinv.1
-  induction hz with
-  | @root r hr =>
-    rcases hr with hr | ⟨⟨o', ho', h0⟩, hrD⟩
-    · rw [hm, hheld] at hr
-      simp only at hr
-      have hlt : s.mine r + hf r < s.g.held r := by have := hcm r; omega
-      refine ⟨?_, .root (.inl hlt)⟩
-      cases e : s.g.V.heap r with
-      | none => have := (hG.unref (.inr e)).1; omega
-      | some _ => rfl
-    · obtain ⟨o, ho, h0'⟩ := hnp r o' ho' h0
-      exact ⟨by rw [ho]; rfl, .root (.inr ⟨⟨o, ho, h0'⟩, by rw [← hF.D]; exact hrD⟩)⟩
-  | @edge y z o' _ ho' hlt _ ih =>
-    obtain ⟨hy, ihy⟩ := ih
-    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hy
-    have hlt' : s.g.L.count (.stale y z) < o.2.refs.count z := by
-      rcases hF.edge_back ho ho' hlt with h' | ⟨-, hna, -⟩
-      · exact h'
-      · exact absurd ihy hna
-    refine ⟨?_, .edge ihy ho hlt' trivial⟩
-    cases ez : s.g.V.heap z with
-    | none => have := (hG.unref (.inr ez)).2.2 y o ho; omega
-    | some _ => rfl
-
 /-- What the other threads neither reach nor are deleting from stays so
-across the call's own step. -/
-theorem OwnStepM.unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OwnStepM A Q Qm hf c p s s')
-    (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) :
+across the call's own step, unless the step publishes it
+(`OwnStepPublishes`: a shared thunk's value may publish a shared object
+they do not reach, whoever holds it). -/
+theorem OwnStepM.unreached {Qm : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Q Qm hf c p s s')
+    (hinv : s.g.Inv) {b : Nat} (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b)
+    (hpub : ¬ OwnStepPublishes Q hf c s s' b) :
     ¬ Accessible hf s' b ∧ ¬ DelAccess s' b :=
-  ⟨fun ha => hna (h.accessible_back hinv ha).2, fun ha => hnd (h.delAccess_back hinv ha).2⟩
+  ⟨fun ha => (h.accessible_back hinv ha).2.elim hna hpub,
+    fun ha => (h.delAccess_back hinv ha).2.elim hnd hpub⟩
 
 /-- **A fresh result is beyond the other threads' reach**: an object the
 call's own step allocates (absent before it) is neither `Accessible`
