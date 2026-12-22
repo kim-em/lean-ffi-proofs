@@ -582,11 +582,14 @@ and its exit are on main.
     - the single-threaded forcing of an unforced thunk (`ThunkForce`,
       `ThunkGetAny`, `ThunkGetOwn`, `thunkForce_correct`) and
       `lean_io_wait` on a completed task (`IoWait`, `ioWait_correct`),
-      with contract fixtures (`Force.lean`). Forcing a thunk shared
-      between threads (its `mark_mt` of the result, and the wait for
-      another thread's `m_value`) and waiting on a pending task need the
-      concurrent invariant, a rely in which another thread changes an
-      owning heap edge, and a progress premise for that thread;
+      with contract fixtures (`Force.lean`); among other threads, the
+      single-threaded forcing is one caller run (`ThunkForce.ownRun`,
+      `ThunkGetOwn.ownRun`, `OwnForce.lean`, above). Forcing a thunk
+      shared between threads (its `mark_mt` of the result, and the wait
+      for another thread's `m_value`) is the next item (F2, above);
+      waiting on a pending task needs the concurrent invariant, a rely
+      in which another thread changes an owning heap edge, and a
+      progress premise for that thread;
     - the other big-number entry points (`lean_nat_succ`, `lean_int_neg`,
       the bit operations, the shifts, `lean_nat_pow`, `lean_nat_gcd`,
       which may return either argument, `lean_cstr_to_nat`/`int`,
@@ -1026,11 +1029,13 @@ and its exit are on main.
     attributed increments; `GlobalCount.attributeEdge`, `settleEdge`,
     `commitEdge`), the accounting and frame theorems covering it; an
     in-place update of a single-threaded object (`UpdateStep`,
-    `UpdateAct`: a slot's store, a retag and scalar stores, a scalar
-    array's or a string's bytes, under the runtime's guard,
-    `Obj.UpdateGuard`) is another thread's step (`EnvStep.update`) and
-    the call's own (`OwnStep.update`, of an object it holds or a ref the
-    caller lends it, not `Accessible` to other threads); a run whose own
+    `UpdateAct`: a slot's store, a single-threaded thunk's claim of its
+    closure and store of its value among them, a retag and scalar
+    stores, a scalar array's or a string's bytes, under the runtime's
+    guard, `Obj.UpdateGuard`) is another thread's step
+    (`EnvStep.update`) and the call's own (`OwnStep.update`, of an
+    object it holds or a ref or thunk the caller lends it, not
+    `Accessible` to other threads); a run whose own
     steps protect only `Q₀` within `Q` keeps the discipline on `Q`, is a
     `Rely` step on `Q₀`, and moves each lent object of `Q` by
     `InPlaceRun` (`GRun.callMut`), and a value the caller protects is read at
@@ -1674,6 +1679,66 @@ and its exit are on main.
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).
+  - Forcing a single-threaded thunk as one caller run
+    (`LeanObjectModel/OwnForce.lean`, trusted state and hypothesis
+    definitions, theorems otherwise; the thunk's writes are in-place
+    updates, `SlotStore.thunkClaim` and `SlotStore.thunkValue` under
+    `Obj.UpdateGuard`'s positive count, trusted, `RelySteps.lean`):
+    `ThunkForce.ownRun`, from a laid-out state of the discipline with
+    well-formed tokens, an unforced thunk `t` the caller lends (in `Q`,
+    `0 < hf t`), the forcing is a `GRun` of the call's own steps over
+    `Q` less `t` among other threads' steps, in the runtime's order
+    (`object.cpp`, `lean_thunk_get_core`): the claim of the closure
+    (`OwnStep.thunkClaim`, the exchange with null, the closure's
+    reference the call's), the application `lean_apply_1(c, box(0))`
+    (`ApplyAux.nestRun`, the closure's release inside it, before the
+    code), and the store of the value (`OwnStep.thunkValue`, the
+    result's reference consumed). It ends at the contract's view and
+    bytes, the call's references (`mine`) and its caller frame's tokens
+    (`hfTok`) its entry's, in the discipline, laid out, with well-formed
+    tokens; the call's own tokens (`mineTok`) are not pinned, as
+    `ApplyAux.nestRun` does not pin them. The thunk is lent as
+    `GRun.callMut` lends an object, so its privacy (not `Accessible` to
+    other threads, off the deletion list, no `stale` entry from it) and
+    its count and slots when the code returns are derived (the
+    application's run is over all of `Q`, `t` included, so a `Rely` step
+    on it). Asked (`ForceDom`, at the states the composition has each
+    phase run in): the thunk's positive count at entry, the claim's
+    `keepQ` (no protected multi-threaded object other than `t` reached
+    from the closure through owning edges: `UpdateStep`'s condition, so
+    a closure capturing a protected shared object fails it even when
+    the caller also holds that object, the limit of `keepQ` recorded
+    under `GRun.callMut` below), `ApplyDom` at the claim state
+    (`RunState.thunkClaim`), and, for a scalar result, its word below
+    the address space (a heap result's bounds are derived from the
+    layout). `ThunkGetAny.ownRun` (the forced path is the empty run) and
+    `ThunkGetOwn.ownRun` (`ThunkGetOwnDom`: the forcing's domain on the
+    unforced path, and the result's increment, `OwnStep.incRun`, the
+    value not a protected object at a positive count other than `t`)
+    follow; the result's reference is the call's. Non-vacuity
+    (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
+    whose exclusive closure's code returns its scalar argument while
+    another thread releases a shared object (`OtherStep.releaseLive`
+    inside the code's run), every premise of `ForceDom` discharged, the
+    thunk left holding the value, the closure freed and the shared
+    object at `-1`, through `ThunkForce.ownRun` and
+    `ThunkGetOwn.ownRun`; an unforced thunk whose closure's code
+    returns a heap object the closure captures, its reference moving
+    into the thunk and, through `ThunkGetOwn.ownRun`, a second one the
+    call's; and the owned get of a forced thunk, the value's count
+    incremented and its reference the call's. The scope is exactly the
+    single-threaded path at a positive count: `lean_thunk_get_core`'s
+    `is_unshared` branch skips `mark_mt`, and no other thread can see
+    `m_value`. Not covered here, and the next item (F2): the shared
+    path (`!is_unshared`: a multi-threaded count, negative above
+    `LEAN_RC_STUCK_ST`, or a persistent one, `0`; the claim an atomic exchange the call makes on
+    a shared slot, the `mark_mt` of the result by the call's own steps,
+    the value's publication, and a reader that finds the closure
+    already claimed and waits for another thread's `m_value`, with a
+    progress premise for that thread). Outside both: a thunk at an
+    overflowed single-threaded count (at or below `LEAN_RC_STUCK_ST`,
+    `is_unshared` but negative, so no `mark_mt`; `Obj.UpdateGuard` asks
+    a positive count).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
@@ -1939,34 +2004,50 @@ and its exit are on main.
     (`Interleaved.valueAt_owned`, `Interleaved.valueAt_owned_field`).
     The frames of a call's run, an application and a forcing give the
     own-step premise (`GlobalFrame.sameShape_ownedFootprint`,
-    `HeapFrame.sameShape_ownedFootprintOff`). Over run states, which
-    carry the ledger, a run of framed segments (`FrameSeg`, each over the
-    ledger of the state it starts from) among other threads' steps keeps
-    the entry owned footprint's shapes (`GRun.sameShape_owned`) and reads
-    a value whose footprint is inside it (`GRun.valueAt_on`,
-    `GRun.valueAt_owned`), the call's skips adding no `stale` entry
-    (`stale_le_of_skips`) and another thread's modelled step none from a
-    surviving object off the deletion list, from a state in deletion
-    shape (`EnvStep.stale_eq`). `FrameSeg` is the frame alone: the
-    frames' theorems give the frame of a call's run, an application or
-    a forcing from their premises, but tying a run state's holdings to
-    `ext` and its final ledger to the operation's is left to the caller. Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
+    `HeapFrame.sameShape_ownedFootprintOff`). Another thread's modelled
+    step adds no `stale` entry from a surviving object off the deletion
+    list, from a state in deletion shape (`EnvStep.stale_eq`). Tested (`tests/LeanObjectModelTests/OwnedFootprint.lean`)
     on a `stale` edge's target, in the physical footprint and not the
     owned one, freed by an application whose frame keeps the owned
     footprint's shapes and not the physical one's (no `Rely` step on
     the physical footprint); on another thread's RC step and a forcing
     that frees a closure, the string the caller keeps read at the end,
-    at the heap level and over run states; and on a call's increment of
+    at the heap level; and on a call's increment of
     the single-threaded constructor it holds (no `Rely` step) among
     another thread's committed drop of the shared box that constructor
-    owns, the box read as `7`; on a run-state run from a state of the
-    invariant whose ledger changes, by a synthetic acquisition (not a
-    modelled `EnvStep`), before the application, framed at the new state
-    and returning to a state of the invariant; and on a parent with a
-    `stale` slot, whose target is outside the protected owned footprint,
-    asked no protection and freed by the call, while its clean field is
-    read (heap level; over run states of the invariant, through
-    `GRun.valueAt_on`, the same read without the free).
+    owns, the box read as `7`; and on a parent with a `stale` slot,
+    whose target is outside the protected owned footprint, asked no
+    protection and freed by the call, while its clean field is read at
+    the heap level (the model's boundary's example, below: over run
+    states its state is one of the global invariant and of no discipline
+    lending the call the parent). The run-state framed segments
+    (`FrameSeg`, `GRun.sameShape_owned`, `GRun.valueAt_on`,
+    `GRun.valueAt_owned`, `stale_le_of_skips`) are retired: the
+    operations' runs among other threads (the primitives, the closure
+    and big-number contracts, a whole application, and now a
+    single-threaded forcing, `ThunkForce.ownRun`) are runs of
+    `OwnStep`s, for which their premises are derived (below), and the one case left outside, a parent with a `stale`
+    edge, is outside the discipline by design.
+  - The model's boundary, a parent with a `stale` edge: a word the
+    call or its caller sees with a `stale` edge (its footprint not
+    clean) is outside the discipline, which admits no `stale` source
+    `Visible` off the deletion list (`Discipline.staleSource`). This is
+    a boundary, not a gap: the runtime writes a `stale` edge only in the
+    middle of an operation on its source, by the thread deleting it or
+    by the one thread holding it (between a slot's drop and its store,
+    `lean_ctor_release`, `lean_array_uset`, `lean_array_uswap`,
+    `lean_st_ref_put`'s single-threaded path, or a compiled reset cell
+    until it is reused or freed), so the caller does not read through
+    such a source while a call runs; a caller holding one is in the
+    discipline with that reference outside the frame it lends the call
+    (`hf`), and the call does not read through it. The run-state
+    theorems, which start from the discipline, say nothing of it; a
+    clean field of such a parent is read at the heap level only
+    (`Interleaved.valueAt_owned_field`, the other threads' side and the
+    ledger bound its premises), tested in
+    `tests/LeanObjectModelTests/OwnedFootprint.lean`, beside that its
+    run state is one of the global invariant and of no discipline whose
+    frame lends the call the parent.
     For runs of the call's own steps (`OwnStep`, so the closure and
     big-number contracts and a whole `lean_apply_n`, `ApplyAux.nestRun`,
     whose code's runs, those `CodeRunsAt` gives for the contracts'
@@ -2048,46 +2129,17 @@ and its exit are on main.
       comparing bytes needs);
       a marking history for the records at a run's entry (that each is
       a walk's from its start; `markedShared` gives only their counts);
-    - for the global invariant, combining the global forms of a call's
-      run and forcing with other threads' steps where no run of
-      `OwnStep`s gives them (`OwnedFootprint.lean`; for runs of
-      `OwnStep`s, an application included, the premises are derived,
-      above): forcing an unforced thunk (`ThunkForce`, and
-      `ThunkGetAny`'s and `ThunkGetOwn`'s unforced arm; the forced arm
-      reads the cached value and, for `ThunkGetOwn`, increments it,
-      writing no slot) has no run of the call's own steps, since it
-      writes the thunk's slots in place
-      (clearing `m_closure`, storing `m_value`): its run of the call's
-      own steps (the closure slot cleared and `m_value` stored as
-      `OwnStep.update`s, `lean_apply_1`'s run through
-      `ApplyAux.nestRun`, and for `ThunkGetOwn` the result's
-      increment) is a follow-up, not built, and needs the own-step
-      model extended first: `Obj.UpdateGuard` rejects a thunk and
-      `SlotStore` has no thunk case, the thunk's claim and publication
-      being `SlotWrite`'s alone. `FrameSeg` is kept for
-      forcing and for a parent with a `stale` edge (below):
-      a fallback where no run of `OwnStep`s applies. For those, run as
-      framed segments (`FrameSeg`), the other threads' side (the
-      shapes of the entry owned footprint kept, no `stale` entry about
-      its edges added) is a premise (`henv`), not derived: the other
-      threads' frame lemmas (`OtherStep.frame`, `OtherStep.discipline`)
-      need the discipline at the step's start, which a `FrameSeg`, a
-      frame only, does not keep, and `EnvStep.stale_eq` a state in
-      deletion shape and a surviving source off the deletion list,
-      protected or retained, which a bare `FrameSeg` run does not
-      guarantee either; so is the
-      reader's publication at the end (no `GRun.laid` for such runs);
-      such a segment is sequential, with no interference inside it; and
-      a word the call sees with a `stale` edge (a footprint that is not
-      clean) is outside the discipline, which has no `stale` source the
-      call may see off the deletion list (`Discipline.staleSource`), so
-      the run-state reads of a clean field of such a parent are the
-      `FrameSeg` forms' (`GRun.valueAt_on`; at the heap level,
-      `Interleaved.valueAt_owned_field`). At the heap level, `EnvRC` picks each
-      step's RC state afresh, so its bridges keep the `stale` bound as
-      a premise (`hs`); a run over run states needs none
-      (`GRun.interleaved_rely`). That an application's code's run is a
-      run of the step rules is `CodeRunsAt`'s hypothesis (the entry on
+    - for the global invariant, among other threads: the operations'
+      runs are runs of `OwnStep`s, an application and a single-threaded
+      forcing included (`ApplyAux.nestRun`, `ThunkForce.ownRun`), for
+      which the premises of the owned-footprint reads are derived
+      (above); the multi-threaded forcing is the next item (F2, above),
+      and a parent with a `stale` edge is the model's boundary (above).
+      At the heap level, `EnvRC` picks each step's RC state afresh, so
+      its bridges keep the `stale` bound as a premise (`hs`); a run over
+      run states needs none (`GRun.interleaved_rely`). That an
+      application's code's run is a run of the step rules is
+      `CodeRunsAt`'s hypothesis (the entry on
       `GRun.call` below). That the runtime and the other threads
       preserve the ledger premise (`CallReads`) through a call stays a
       trusted premise;
@@ -2133,7 +2185,7 @@ and its exit are on main.
       a code run's access evidence (a nested callee `GRun` may acquire
       what the caller kept, which compiled code may not read);
       for the call's in-place updates (`GRun.callMut`): a caller-lent
-      object other than a borrowed single-threaded ref (a constructor
+      object other than a borrowed single-threaded ref or thunk (a constructor
       or array the caller also holds is at a count of at least 2, so
       outside the update guard; one whose reference the caller moves
       into the call, `mine`, the call's own steps may update, but it is
