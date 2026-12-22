@@ -165,7 +165,7 @@ def mSpec : CodeSpec where
 /-- **A code returning an argument with no step meets its sequential
 contract** at every entry (`CodeLiftsAt`): its execution's observed run
 is empty, and its return state is the lifted entry. -/
-theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+theorem liftsReturnSeq {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {spec : CodeSpec} {xs : List Nat} {Vc : AllocView} {rdc : ByteReader} {P : Nat → RunState → Prop}
     (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
     (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
@@ -182,6 +182,18 @@ theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ
     have e : (⟨Vc, rdc, resultRefs x, [], []⟩ : CallState) = CallState.entry xs κ.g.V κ.g.rd := by
       rw [hV, hrd, CallState.entry, hxs]
     rw [e, RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt]; exact hP
+
+/-- `liftsReturnSeq` as the contract among other threads, for a code no
+other thread interferes with. -/
+theorem liftsReturn {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+    {spec : CodeSpec} {xs : List Nat} {Vc : AllocView} {rdc : ByteReader} {P : Nat → RunState → Prop}
+    (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
+    (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
+    (hbound : (⟨[], none⟩ : CallObs).demand (CallState.entry xs Vc rdc) ≤ spec.bound xs Vc.heap)
+    (hP : P x κ) (hS : spec.SeqI := by exact fun _ _ _ _ _ => Iff.rfl) :
+    ILiftsAt A Ψ Q Q hf E κ spec xs Vc rdc P :=
+  (liftsReturnSeq x hx hxs hexec hbound hP).iLiftsAt hS fun _ h => h
+
 
 def mSpecs : CodeSpecs := fun fn => if fn = 0x1000 then some mSpec else none
 
@@ -253,7 +265,7 @@ positive; the claim's rule vacuous (nothing of `Q` but the thunk); the
 application's domain at the state the claim leaves, its code's
 sequential contract met (`liftsReturn`: no step); the result a scalar
 word. -/
-theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
+theorem hdom (E : RuntimeEnv A) : ForceDom A [] Q caller mSpecs E s 0x40 := by
   intro hdr size c ht
   rw [show s.g.V.heap 0x40 = some T from rfl] at ht
   cases ht
@@ -305,7 +317,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
   have hget : ThunkGetOwn mSpecs E 0x40 s.g.V s.g.rd (.ok (box 0, V', rd')) :=
     ⟨V', rd', ⟨tHdr, 24, 0, 0x80, rfl, by rw [iteT rfl]; exact hforce E⟩,
       by simp [Inc, box_isScalar]⟩
-  have hdomO : ThunkGetOwnDom A Q caller mSpecs E s 0x40 := by
+  have hdomO : ThunkGetOwnDom A [] Q caller mSpecs E s 0x40 := by
     intro hdr size v c ht
     rw [show s.g.V.heap 0x40 = some T from rfl] at ht
     cases ht
@@ -410,7 +422,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         simp only [Inc, show ¬ IsScalar 0x80 by decide, ↓reduceIte]
         exact ⟨gK, rfl, rfl, fun x hx => writeBytes_writesOnly grd 0x80 _ x (by simpa [rcBytes] using hx),
           writeBytes_bytesAt _ _ _⟩⟩
-  have hdomO : ThunkGetOwnDom A Q caller mSpecs E gs 0x40 := by
+  have hdomO : ThunkGetOwnDom A [] Q caller mSpecs E gs 0x40 := by
     intro hdr size v c ht
     rw [show gs.g.V.heap 0x40 = some gT from rfl] at ht
     cases ht
@@ -592,7 +604,7 @@ theorem hargs (q : Nat) : argRefs ([0x100] ++ [box 0]) q = resultRefs 0x100 q :=
 vacuous, the application's domain at the claim state (the code's run
 the empty one, the capture's reference, the callee's after the
 release, its result's), the scalar bound vacuous. -/
-theorem hhdom (E : RuntimeEnv A) : ForceDom A hQ hcaller kSpecs E hs 0x40 := by
+theorem hhdom (E : RuntimeEnv A) : ForceDom A [] hQ hcaller kSpecs E hs 0x40 := by
   intro hdr size c ht
   rw [show hs.g.V.heap 0x40 = some T from rfl] at ht
   cases ht
@@ -653,7 +665,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         simp only [Inc, show ¬ IsScalar 0x100 by decide, ↓reduceIte]
         exact ⟨hK, by decide, rfl, fun x hx => writeBytes_writesOnly hrd' 0x100 _ x (by simpa [rcBytes] using hx),
           writeBytes_bytesAt _ _ _⟩⟩
-  have hdomO : ThunkGetOwnDom A hQ hcaller kSpecs E hs 0x40 := by
+  have hdomO : ThunkGetOwnDom A [] hQ hcaller kSpecs E hs 0x40 := by
     intro hdr size v c ht
     rw [show hs.g.V.heap 0x40 = some T from rfl] at ht
     cases ht
@@ -827,7 +839,7 @@ theorem sapp_result {E : RuntimeEnv A} {rdc : ByteReader} {r : Nat} {W : AllocVi
   simp only [List.cons.injEq, and_true] at hg'
   exact hg'.symm
 
-theorem shdom (E : RuntimeEnv A) : ForceDom A Q caller iSpecs E ss 0x40 := by
+theorem shdom (E : RuntimeEnv A) : ForceDom A [] Q caller iSpecs E ss 0x40 := by
   intro hdr size c ht
   rw [show ss.g.V.heap 0x40 = some sT from rfl] at ht
   cases ht
@@ -910,7 +922,7 @@ the closure's reference out of the thunk, and `UpdateStep.keepQ` asks
 that it reach no protected multi-threaded object other than the thunk
 (the limit recorded under `GRun.callMut` in STATUS.md). -/
 example (S : CodeSpecs) (E : RuntimeEnv A) :
-    ¬ ForceDom A (fun q => q = 0x40 ∨ q = 0x100) (heldOf [(0x40, 1), (0x100, 1)]) S E rs 0x40 := by
+    ¬ ForceDom A [] (fun q => q = 0x40 ∨ q = 0x100) (heldOf [(0x40, 1), (0x100, 1)]) S E rs 0x40 := by
   intro h
   obtain ⟨-, hk, -⟩ := h tHdr 24 0x80 (by decide)
   exact hk 0x100 rM (.inr rfl) (by decide) (by decide) (by decide)
@@ -921,7 +933,7 @@ value**: `lean_inc` of the forced thunk's value `gK` (count 1), were it
 protected beside the thunk, would change a protected object's count,
 which the call's own steps may not. -/
 example (S : CodeSpecs) (E : RuntimeEnv A) :
-    ¬ ThunkGetOwnDom A (fun q => q = 0x40 ∨ q = 0x80) caller S E gs 0x40 := by
+    ¬ ThunkGetOwnDom A [] (fun q => q = 0x40 ∨ q = 0x80) caller S E gs 0x40 := by
   intro h
   obtain ⟨-, hv⟩ := h tHdr 24 0x80 0 rfl
   exact absurd (hv (by decide) (.inr rfl) (by decide) gK rfl) (by decide)

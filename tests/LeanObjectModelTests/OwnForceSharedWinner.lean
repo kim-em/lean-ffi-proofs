@@ -441,7 +441,7 @@ theorem hargs (q : Nat) : argRefs ([0x100] ++ [box 0]) q = resultRefs 0x100 q :=
 
 /-- **A code returning an argument with no step meets its sequential
 contract** at every entry (`CodeLiftsAt`), as in `OwnForce.lean`. -/
-theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+theorem liftsReturnSeq {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {spec : CodeSpec} {xs : List Nat} {Vc : AllocView} {rdc : ByteReader} {P : Nat → RunState → Prop}
     (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
     (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
@@ -459,6 +459,18 @@ theorem liftsReturn {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ
       rw [hV, hrd, CallState.entry, hxs]
     rw [e, RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt]; exact hP
 
+/-- `liftsReturnSeq` as the contract among other threads, for a code no
+other thread interferes with. -/
+theorem liftsReturn {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+    {spec : CodeSpec} {xs : List Nat} {Vc : AllocView} {rdc : ByteReader} {P : Nat → RunState → Prop}
+    (x : Nat) (hx : x < addrSpace) (hxs : argRefs xs = resultRefs x)
+    (hexec : ∀ obs out, spec.Exec xs Vc rdc obs out → obs = ⟨[], none⟩ ∧ out = .ok (x, Vc, rdc))
+    (hbound : (⟨[], none⟩ : CallObs).demand (CallState.entry xs Vc rdc) ≤ spec.bound xs Vc.heap)
+    (hP : P x κ) (hS : spec.SeqI := by exact fun _ _ _ _ _ => Iff.rfl) :
+    ILiftsAt A Ψ Q Q hf E κ spec xs Vc rdc P :=
+  (liftsReturnSeq x hx hxs hexec hbound hP).iLiftsAt hS fun _ h => h
+
+
 /-- A drop of a count it does not exhaust exhausts nothing. -/
 theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
     (hn : (rcKind o.1.rc).logical ≠ some 1) (c : Nat) : ¬ DropExhausts H a c := fun hc => by
@@ -469,7 +481,7 @@ theorem no_exhaust {H : LeanHeap} {a : Nat} {o : Obj} (ho : H a = some o)
 (`F` at `-2`: its capture `K` and itself unprotected, its drop
 exhausting nothing), the code's run the empty one, the capture's
 reference, the callee's after the release's increment, its result's. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A Q Q caller kSpecs E 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller kSpecs E 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho

@@ -450,4 +450,115 @@ def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List
   | .abort => (∃ s, LegalRun E G (CallState.entry args V rd) obs.states s) ∧
       ∃ why, obs.ending = some why ∧ why.Permitted A P
 
+/-! ## Interleaved observations -/
+
+/-- **One event of a call's execution among other threads**: an
+operation of the call's (`own t`, the call state it leads to), or one
+modelled step of the other threads' (`env V rd`, the view and bytes it
+leaves): the call's own references and tokens are unchanged by it. The
+observation has one `env` event per such step (the lift asks one
+`OtherStep` of each, `ILifts`): several between two of the call's
+operations are consecutive events, and they may come before its first
+operation or after its last. -/
+inductive CallEvent where
+  | own (t : CallState)
+  | env (V : AllocView) (rd : ByteReader)
+
+/-- The call state `s` at the view `V` and bytes `rd`, its references and
+tokens kept: as other threads' steps leave it. -/
+def CallState.withView (s : CallState) (V : AllocView) (rd : ByteReader) : CallState :=
+  ⟨V, rd, s.held, s.raw, s.resv⟩
+
+/-- The call state after the event `e` from `s`. -/
+def CallEvent.next (s : CallState) : CallEvent → CallState
+  | .own t => t
+  | .env V rd => s.withView V rd
+
+/-- The call states after each of the events, in order, from `s`. -/
+def CallEvent.states : CallState → List CallEvent → List CallState
+  | _, [] => []
+  | s, e :: evs => e.next s :: CallEvent.states (e.next s) evs
+
+/-- **What an adapter observes of a call executing among other
+threads**: its events, its operations and the other threads' changes to
+the view and bytes between them, in order, and, for an abort, how it
+ended. -/
+structure ICallObs where
+  events : List CallEvent
+  ending : Option CallEnd
+
+/-- The sequential observation as an interleaved one: each state an
+operation's, no other thread's event. -/
+def CallObs.toI (obs : CallObs) : ICallObs := ⟨obs.states.map .own, obs.ending⟩
+
+/-- The states of an interleaved observation from `s`, as a
+(sequential-shaped) observation: its allocation attempts, and so its
+demand (`CallObs.demand`), are the call's own, the other threads'
+events changing no token of the call's. -/
+def ICallObs.proj (io : ICallObs) (s : CallState) : CallObs := ⟨CallEvent.states s io.events, io.ending⟩
+
+/-- **A run of operations among other threads' changes** from `s`
+through the events `evs` to the last state: each own event an operation
+of the rules (`CallStep`) from the state before it, each other threads'
+event replacing the view and bytes, the call's references and tokens
+kept. Which changes the other threads may make is not the call's rule
+but the rely's (`OtherStep`, asked where the run is lifted, `ILifts`).
+Each of the call's operations is one atomic step here, from the state
+the events before it leave: an execution in which another thread's step
+falls inside one of the call's operations (between a shared count's
+check and its write, say) is not represented. Such executions are
+not yet covered (queued as OPSPLIT): an operation they arise in needs
+splitting into its atomic parts, as `lean_mark_mt` is (`MarkSplit`).
+In v4.38.0-rc1 these are `retain` and `drop` of a
+thread-shared count near the sticky bands (a relaxed sticky test, then
+the atomic update, lean.h `lean_inc_ref_n`, object.cpp
+`lean_dec_ref_cold`), `retain` above `LEAN_RC_INC_MAX` of one
+(`lean_inc_ref_huge_n`'s chunks), and a `drop` whose deletion cascade
+reaches a thread-shared object (`lean_del_core`'s per-field `dec`);
+the other operations touch only single-threaded, persistent or
+call-owned storage, or are one allocator call or one atomic update. -/
+inductive IRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallEvent → CallState → Prop
+  | nil (s : CallState) : IRun E G s [] s
+  | own {s t u : CallState} {evs : List CallEvent} :
+      CallStep E G s t → IRun E G t evs u → IRun E G s (.own t :: evs) u
+  | env {s u : CallState} {V : AllocView} {rd : ByteReader} {evs : List CallEvent} :
+      IRun E G (s.withView V rd) evs u → IRun E G s (.env V rd :: evs) u
+
+/-- **The trusted effect contract of a call among other threads** on
+`args` from `V` and `rd`, for the interleaved observation `io` of its
+execution: `CallPost`'s, with the observed events a run among other
+threads' changes (`IRun`) from the entry state. -/
+def ICallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) (io : ICallObs) : Outcome (Nat × AllocView × ByteReader) → Prop
+  | .ok (r, V', rd') => r < addrSpace ∧ io.ending = none ∧
+      ∃ s, IRun E G (CallState.entry args V rd) io.events s ∧
+        s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = [] ∧ s.resv = []
+  | .abort => (∃ s, IRun E G (CallState.entry args V rd) io.events s) ∧
+      ∃ why, io.ending = some why ∧ why.Permitted A P
+
+/-- A legal run is a run among other threads' changes with none. -/
+theorem LegalRun.iRun {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {tr : List CallState}
+    (h : LegalRun E G s tr u) : IRun E G s (tr.map .own) u := by
+  induction h with
+  | refl => exact .nil _
+  | step hs _ ih => exact .own hs ih
+
+/-- The sequential observation's states are its interleaved form's. -/
+theorem CallEvent.states_own (s : CallState) (tr : List CallState) :
+    CallEvent.states s (tr.map .own) = tr := by
+  induction tr generalizing s with
+  | nil => rfl
+  | cons t tr ih => simp only [List.map_cons, CallEvent.states, CallEvent.next, ih]
+
+theorem CallObs.toI_proj (obs : CallObs) (s : CallState) : obs.toI.proj s = obs := by
+  simp only [CallObs.toI, ICallObs.proj, CallEvent.states_own]
+
+/-- A legal call's contract is its contract among other threads. -/
+theorem CallPost.iCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : CallPost E G P args V rd obs out) : ICallPost E G P args V rd obs.toI out := by
+  match out, h with
+  | .ok (r, V', rd'), ⟨hr, he, s, hrun, h1⟩ => exact ⟨hr, he, s, hrun.iRun, h1⟩
+  | .abort, ⟨⟨s, hrun⟩, h1⟩ => exact ⟨⟨s, hrun.iRun⟩, h1⟩
+
 end LeanObjectModel

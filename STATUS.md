@@ -1104,8 +1104,8 @@ and its exit are on main.
     `nestRunMut`'s `LoanTrace`);
     non-vacuity: the scalar arm, and an exclusive closure's code, each
     dropping a lent single-threaded protected argument, outside
-    `ApplyDom A Q Q` (for the code, `LiftEntry.protect` at `Q` fails at
-    the callee's entry) and within `ApplyDom A Q₀ Q`, its count
+    `ApplyDom A Q Q` (for the code, the drop's domain, `LiftStepOK`, at
+    `Q` fails at the callee's entry) and within `ApplyDom A Q₀ Q`, its count
     dropping by one along an `InPlaceRun`; the code's argument kept by
     a second reference of the call's, its loan live at every state of
     the same run; and a protected closure the caller holds but neither
@@ -1638,16 +1638,25 @@ and its exit are on main.
     exactly the phase's skips, `ReleaseSkips`, `OverSkips`); what runs after the
     code's return is asked at the state `OverReturn`'s own step leaves
     (`OverExit`, its ledger and tokens explicit) from the end of the
-    code's lifted return state, carried in `CodeLiftsAt`'s `P`.
-    The code's run is a theorem (`CodeLiftsAt.codeRunsAt`, giving
-    `CodeRunsAt`: from that one entry each successful `spec.Post`
-    outcome is the end of a run of the callee's frame at that outcome's
-    view and bytes, holding the reference to its result and no storage
-    token, at which `P` holds), from the code's sequential contract,
-    which `ApplyDom` asks at that entry (`CodeLiftsAt`): the code's
-    legality (`CodeSpec.Legal`), for each successful execution with an
-    operation the lift's entry conditions (`LiftEntry`), and `P` at each
-    lifted return state. The lift (`CallLift.lean`): a call state `s`
+    code's run, carried in `ILiftsAt`'s `P`.
+    The code's run is a theorem (`ILiftsAt.codeRunsAt`, giving
+    `CodeRunsAt`: from that one entry each successful execution of the
+    code among other threads, `spec.ExecI`, among which each sequential
+    one is as itself, `CodeSpec.LegalI`, along the other threads' steps
+    it takes, `IEnvSteps`, none for a sequential one, has a lifted run,
+    `ILiftTrace`, and every lifted run of it ends at its outcome's view
+    and bytes, holding the reference to its
+    result and no storage token, at which `P` holds), from the code's
+    contract among other threads, which `ApplyDom` asks at that entry
+    (`ILiftsAt`): the code's legality among other threads
+    (`CodeSpec.LegalI`), and, for each successful execution among other
+    threads, what the lift asks of its events (`ILifts`, below) with `P`
+    at the end. A code no other thread interferes with (`CodeSpec.SeqI`,
+    the default `ExecI`) meets it from its sequential contract
+    (`CodeLiftsAt.iLiftsAt`, `CodeLiftsAt`): the code's legality
+    (`CodeSpec.Legal`), for each successful execution with an operation
+    the lift's entry conditions (`LiftEntry`), and `P` at each lifted
+    return state (`LegalRun.iLifts_entry`). The lift (`CallLift.lean`): a call state `s`
     with skips `K` since the entry `κ` is the run state `κ.lift K s`
     (`RunState.lift`: `s`'s view and bytes, the other threads'
     references `κ`'s less the call's at entry, plus the call's, the
@@ -1697,10 +1706,74 @@ and its exit are on main.
     `CallLift.lean`), which `UpdateAct.rewrite` keeps as the `string` arm
     does. An update may change bytes no encoding pins (an array's or a
     string's unused capacity), as #105's note has it for assumed
-    steps. The lift is sequential: the code's run is its own steps
-    alone, so a contract that names another thread's step inside the
-    code (the tested `relSpec`) is no legal run and falls to a
-    concurrent contract (item A3c-2). Indexed so, the hypotheses no longer
+    steps. The sequential lift is the code's own steps alone, so a
+    contract that names another thread's step inside the code (the
+    tested `relSpec`) is no legal run (`rel_not_legal`); it is a
+    contract among other threads (A3c-2, `CallLiftI.lean`). A code's
+    execution among other threads is observed as events
+    (`CallEvent`, `ICallObs`, `CodeSpec.ExecI`): its operations, and the
+    other threads' changes between two of them as a new view and bytes,
+    the call's references and tokens kept (`CallState.withView`); the
+    events a run of the operation rules among such changes (`IRun`,
+    `ICallPost`, `CodeSpec.LegalI`, which bounds the observation's own
+    allocation attempts by `spec.bound` as `Legal` does: the other
+    threads' events change no token of the call's, so the attempts,
+    `ICallObs.proj`, are the call's own, and no separate concurrent
+    demand bound is needed). `ILifts` asks, recursively on the events
+    from the actual run state the call state lifts to (`RunState.At`),
+    each operation in its domain there (`LiftStepOK` at `Q₀`, the call's
+    own marking idle there), continuing at the lift to the next state
+    for each record of skips the operation may leave, and after each
+    other threads' event the rest after every step of theirs
+    (`OtherStep` at `Q`) leaving its view and bytes, the actual one
+    among them (an event no step of theirs leaves from that state asks
+    nothing), each continuation asked only of a state of the discipline,
+    laid out, with well-formed tokens; every lifted run (`ILiftTrace`)
+    ends where `Fin` holds (`ILifts.fin`), and along the steps
+    `IEnvSteps` names (none for a sequential execution,
+    `IEnvSteps.own`) one exists, `ILifts.run` giving the run of own and other steps
+    (`CallStep.liftOwnIn`, the lift with the global token lists given,
+    `RunState.liftIn`, `tokNext`, as an other thread's allocation in
+    front of the call's raw block leaves them; `OtherStep.tok_mem`).
+    Non-vacuity (`tests/LeanObjectModelTests/CallLiftI.lean`): the call
+    allocating a block, another thread allocating one in front of it,
+    the call freeing its own; `relSpecI`, sequentially a no-op and
+    among other threads also the release observed as the other threads'
+    event, legal among other threads, its contract among other threads
+    met at every entry `apply_oversat` builds from the fixture state
+    (`relLifts`, `OtherStep.releaseLive`), every arm of the
+    over-application's `ApplyDom` discharged with its actual
+    continuation (`rDom`: `ResumeDropOK` and the rest's domain at both
+    executions' lifted ends), the release's run reaching `rC` at `-2`,
+    and the contract met too at the `rRetainRelease` entry of the same
+    view and bytes, where no other thread can release (`r_no_release`);
+    and an other threads' event changing an object the call holds
+    single-threaded no step of theirs (`OtherStep.notHeld`). `ApplyAux` still
+    selects a code's outcomes through `Post`, its sequential ones: the
+    interleaved application relation, selecting through `PostI`, is
+    A3d's. `LegalI` lists each sequential execution as itself among
+    other threads (`obs.toI`, the same trace, after Codex's round 1).
+    After round 2, `ILifts` asks the rest after every other threads'
+    step leaving an event's view and bytes rather than after one it
+    names, so `ExecI` needs no entry index: which listed executions can
+    happen from an entry is the rely's, and `ILiftsAt`'s `P` is checked
+    at the actual end. After round 3, `CodeRunsAt` gives, for each
+    execution among other threads, a lifted run along the other
+    threads' steps it takes (`IEnvSteps`, `ILiftTrace`) and the
+    outcome and `P` at the end of every lifted run (`ILifts.fin`), so
+    an interleaved application (A3d), stated over pairs of an execution
+    and a lifted run of it, reads the end of the run it took without
+    restating it. It covers the interleavings a lifted run represents:
+    every other threads' step during the code observed as an event
+    (one leaving the view and bytes as they were included) that `ExecI`
+    lists, each a step of theirs at the callee's frame, each of the
+    code's operations atomic; `IEnvSteps`, whose operation case asks
+    every record of skips, is for the sequential executions and the
+    existence direction, not what an actual interleaving gives. Each of the call's operations is one
+    atomic step among the other threads' (`IRun`): an operation another
+    thread's step can fall inside (a shared count's check and write)
+    is not yet covered (queued as OPSPLIT: such an operation split into
+    its atomic parts, as `lean_mark_mt` is). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's commitment
@@ -1723,11 +1796,14 @@ and its exit are on main.
     a skipped increment and drop the release never records) reaches no
     entry state (tested), and the code's contract is not asked there. The code's end
     is pinned to the outcome's view and bytes, a sequential end. The
-    tested release during the code (`relSpec`) is not admitted: its
-    `Post` names the other thread's release, but no legal sequential
-    trace has that outcome (its observation is empty while the heap
-    changes, `rel_not_legal`); the missing link is a projection of a
-    concurrent execution onto the code's contract. A concurrent application (`OverReturn` and the recursion at the
+    tested release during the code as a sequential contract (`relSpec`)
+    is not admitted: its `Post` names the other thread's release, but no
+    legal sequential trace has that outcome (its observation is empty
+    while the heap changes, `rel_not_legal`). As a contract among other
+    threads (`relSpecI`, A3c-2) it is admitted, and its `ApplyDom`
+    discharged; what remains (A3d) is the interleaved application
+    relation selecting the code's outcomes through `PostI` and composing
+    the application around the code's actual execution. A concurrent application (`OverReturn` and the recursion at the
     code run's own end, the contract tied by the execution's trace) is
     not stated, nor are other threads' steps inside the phases around
     the code (queued, A3d). The composed run's form is `GRun` from the entry
@@ -1827,8 +1903,8 @@ and its exit are on main.
     follow; the result's reference is the call's. Non-vacuity
     (`tests/LeanObjectModelTests/OwnForce.lean`): an unforced thunk
     whose exclusive closure's code returns its scalar argument with no
-    step (its sequential contract met, `CodeLiftsAt`; another thread's
-    step inside the code's run is a concurrent contract's case, A3c-2),
+    step (its sequential contract met, `CodeLiftsAt`, and so its
+    contract among other threads, `CodeLiftsAt.iLiftsAt`),
     every premise of `ForceDom` discharged, the thunk left holding the
     value and the closure freed, through `ThunkForce.ownRun` and
     `ThunkGetOwn.ownRun`; an unforced thunk whose closure's code
@@ -2510,8 +2586,8 @@ and its exit are on main.
     frame lends the call the parent.
     For runs of the call's own steps (`OwnStep`, so the closure and
     big-number contracts and a whole `lean_apply_n`, `ApplyAux.nestRun`,
-    whose code's runs, those `CodeRunsAt` gives for the contracts'
-    outcomes, may have the other threads' steps inside them, and the
+    whose code's runs, those `CodeRunsAt` gives for the codes'
+    sequential executions, may have the other threads' steps inside them, and the
     in-place updates of what the caller lends the call, `OwnStepM.update`
     outside the own steps' protected `Q₀`, as in `GRun.callMut`) among the
     other threads' (`OtherStep`, protecting `Q`), from a state of the
@@ -2603,9 +2679,12 @@ and its exit are on main.
       its bridges keep the `stale` bound as a premise (`hs`); a run over
       run states needs none (`GRun.interleaved_rely`). That an
       application's code's run is a run of the step rules is derived
-      from its sequential contract (`CodeLiftsAt.codeRunsAt`, the
-      callee's own steps alone: no other thread steps inside the code,
-      only around it) under the
+      from its contract among other threads (`ILiftsAt.codeRunsAt`: its
+      operations the callee's own steps, the other threads' steps
+      between them those a lifted run of the execution takes,
+      `ILiftTrace`, `ILifts` asking the rest after every such step), and for a
+      code no other thread interferes with from its sequential contract
+      (`CodeLiftsAt.iLiftsAt`) under the
       lift's conditions on the code's entry (`LiftEntry`, the entry on
       `GRun.call` below). The ledger premise (`CallReads`, `LiftEntry.reads`
       at the base `κ.g.held - κ.mine`) follows from the discipline at the
@@ -2668,12 +2747,16 @@ and its exit are on main.
       allocated objects they do not reach it is derived,
       `TRun.balanced_protected`); for an application through a closure
       (nested in the caller's run, `OwnNest.lean`, `OwnApply.lean`),
-      that the code's sequential contract holds at its entry with each
-      observed run in its operations' lifted domains (`CodeLiftsAt`,
-      in `ApplyDom`, from which `CodeLiftsAt.codeRunsAt` derives the
-      code's run: see its entry above), a code whose contract names other
-      threads' steps inside it (a concurrent contract, item A3c-2),
-      a concurrent application whose phases after the code run from
+      that the code's contract among other threads holds at its entry,
+      each observed execution's operations in their lifted domains and
+      the rest after every other threads' step each event may be
+      (`ILiftsAt`, in
+      `ApplyDom`, from which `ILiftsAt.codeRunsAt` derives the code's
+      run: see its entry above), and that its executions among other
+      threads are the code's (`CodeSpec.ExecI`, the execution-projection
+      obligation); the interleaved application relation, selecting a
+      code's outcomes among other threads (`PostI`; `ApplyAux` selects
+      `Post`'s), and a concurrent application whose phases after the code run from
       the code run's own end rather than the contract's outcome, other
       threads' steps inside the application's phases (dispatch,
       `fix_args`, the scalar arm's drops, the release and `OverCall`:

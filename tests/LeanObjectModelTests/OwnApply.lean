@@ -41,7 +41,8 @@ Non-vacuity of `OwnApply.lean`:
 - a protected closure at `-3` whose code's contract is another thread's
   release of it: no legal sequential run (`rel_not_legal`: its
   observation is empty while the view changes), so `CodeLiftsAt` fails
-  there, the concurrent contract's case; and an entry of the same view
+  there, the case of its contract among other threads (met in
+  `CallLiftI.lean`, `relSpecI`); and an entry of the same view
   and bytes with the callee's frame holding all three references,
   reached from the same state by a retain and that release, from which
   no run of the callee reaches the release's end (`r_no_release`);
@@ -98,7 +99,7 @@ theorem eApply (E : RuntimeEnv A) :
 /-- The identity's contract at any entry, on a word argument: legal
 (`CallPost.returnArg`), its one execution's run empty, so its end the
 entry (`RunState.lift_entry`), where `P` is asked. -/
-theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+theorem idLiftsSeq {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
     {P : Nat → RunState → Prop} {x : Nat} (hx : x < addrSpace) (hP : P x κ) (V₀ : AllocView)
     (rd₀ : ByteReader) : CodeLiftsAt A Q Q hf E κ idSpec [x] V₀ rd₀ P := by
   intro hd _ _ _ hV hrd hm hmt _
@@ -119,9 +120,16 @@ theorem idLifts {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : R
       funext q; rw [argRefs_cons_result]; simp [argRefs]
     rw [e, RunState.lift_entry hm (fun q => by have := hd.held_ge q; omega) hmt]; exact hP
 
+/-- `idLiftsSeq` as the contract among other threads. -/
+theorem idLifts {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState}
+    {P : Nat → RunState → Prop} {x : Nat} (hx : x < addrSpace) (hP : P x κ) (V₀ : AllocView)
+    (rd₀ : ByteReader) : ILiftsAt A Ψ Q Q hf E κ idSpec [x] V₀ rd₀ P :=
+  (idLiftsSeq hx hP V₀ rd₀).iLiftsAt (fun _ _ _ _ _ => Iff.rfl) fun _ h => h
+
+
 /-- Every domain of the two rounds, the caller lending nothing for
-in-place updates (`ApplyDom A Q Q`). -/
-theorem eDom (E : RuntimeEnv A) : ApplyDom A Q Q caller idSpecs E 3 s 0x40 [box 0, box 3] := by
+in-place updates (`ApplyDom A [] Q Q`). -/
+theorem eDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller idSpecs E 3 s 0x40 [box 0, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -525,7 +533,7 @@ legal (`dLegal`), its one operation, the drop of `K`, in its domain at
 the entry (it exhausts nothing, and is no retain, write or free: those
 would hold more than it, or a count of 1 it is not at); `P` is asked at
 the drop's end. -/
-theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
+theorem dLiftsSeq {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
     (rd₀ : ByteReader) (hL : κ.g.L = [])
     (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
       P (box 0) t) :
@@ -567,6 +575,15 @@ theorem dLifts {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat �
   have he := RunState.lift_entry hm (fun q => by have := hdC.held_ge q; omega) htok
   rw [hV, hrd] at he
   exact ⟨fun _ => hent, fun K _ => hP V₂ rd₂ _ hdec rfl rfl⟩
+
+/-- `dLiftsSeq` as the contract among other threads. -/
+theorem dLifts {Ψ : RetPolicy} {hf : Nat → Nat} {E : RuntimeEnv A} {κ : RunState} {P : Nat → RunState → Prop}
+    (rd₀ : ByteReader) (hL : κ.g.L = [])
+    (hP : ∀ V₂ rd₂ t, DecRef 0x200 sInc rd₀ (.ok (V₂, rd₂)) → t.g.V = V₂ → t.g.rd = rd₂ →
+      P (box 0) t) :
+    ILiftsAt A Ψ Q Q hf E κ dSpec ([0x200] ++ [box 0, 0x300].take 1) sInc rd₀ P :=
+  (dLiftsSeq rd₀ hL hP).iLiftsAt (fun _ _ _ _ _ => Iff.rfl) fun _ h => h
+
 
 /-- The views and bytes after `sC`'s drop and after `B`'s. -/
 def sV₃ : AllocView := { VK with heap := VK.heap.setRc 0x100 1 }
@@ -622,7 +639,7 @@ theorem sApply (E : RuntimeEnv A) :
   exact ⟨sV₄, srd₄, sDecB, rfl, rfl⟩
 
 /-- Its domain, every arm's met. -/
-theorem sDom (E : RuntimeEnv A) : ApplyDom A Q Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
+theorem sDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller dSpecs E 3 s 0x100 [box 0, 0x300] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -919,9 +936,12 @@ the code's contract (`relSpec`) returns its scalar argument with the
 other thread's reference released (`-2`), and `rC` is dropped to `-1`
 after the call. That contract is no legal sequential run
 (`rel_not_legal`: its observation is empty while the view changes), so
-the application's domain, which asks the code's sequential contract
-(`CodeLiftsAt`), is not met: the release inside the code is the
-concurrent contract's case. An entry of the same view and bytes reached
+the code's sequential contract (`CodeLiftsAt`) is not met: the release
+inside the code is the case of its contract among other threads
+(`ILiftsAt`, which `ApplyDom` asks: `relSpecI` in `CallLiftI.lean`,
+sequentially a no-op, among other threads also the release observed as
+the other threads' event, with every arm of `ApplyDom` for this
+application discharged, `rDom`). An entry of the same view and bytes reached
 another way (the caller retains `rC`, then the other thread releases its
 own reference, `rRetainRelease`) has the callee's frame holding all
 three, and from it no run of the callee leaves `rC` at `-2`
@@ -1080,10 +1100,11 @@ theorem rApply (E : RuntimeEnv A) :
 
 /-- **The release during the code is no sequential legal run**:
 `relSpec`'s observation is empty while the view changes, so it is not
-legal (`CodeSpec.Legal`), and its application's domain, which asks the
-code's contract at the entry (`CodeLiftsAt`), is not met there. The
-other thread's release is an `OtherStep` between the code's own steps:
-the concurrent contract's case, not the sequential lift's. -/
+legal (`CodeSpec.Legal`), and its sequential contract at the entry
+(`CodeLiftsAt`) is not met there. The other thread's release is an
+`OtherStep` between the code's own steps: the case of its contract
+among other threads (`relSpecI`, `CallLiftI.lean`), not the sequential
+lift's. -/
 theorem rel_not_legal (E : RuntimeEnv A) : ¬ relSpec.Legal E [box 0] rV rrd := by
   intro h
   obtain ⟨⟨-, -, t, hrun, htV, -⟩, -⟩ :=
@@ -1192,7 +1213,7 @@ argument a scalar, in the discipline, its frame holding all three of
 `rC`'s references; from it no run of the callee reaches `relSpec`'s
 outcome, `rC` at `-2`. A code run (`CodeRunsAt`) asked at every entry
 of the call's view and bytes reached from `rs` would ask it there;
-`CodeLiftsAt` asks it at the one entry `OverEntry` names. -/
+`ILiftsAt` asks it at the one entry `OverEntry` names. -/
 example : ∃ (c p : Nat → Nat) (t : RunState),
     GRun (OwnStep A [] rQ rhf) (OtherStep A [] rQ rhf) c p rs t ∧ t.g.V = rV ∧ t.g.rd = rrd ∧
       Discipline rQ (t.calleeHf rhf (argRefs [box 0])) (t.callee (argRefs [box 0])) ∧
@@ -1397,7 +1418,7 @@ def kV₃ : AllocView := { kV.retire 0x40 24 with pending := (kV.retire 0x40 24)
 /-- The second round's domain at a state of `gC` with `B`'s counts as
 at the return and no reference to it parked. -/
 theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = some gC) :
-    ApplyDom A kQ kQ khf idSpecs E 1 τ 0x100 [box 3] := by
+    ApplyDom A [] kQ kQ khf idSpecs E 1 τ 0x100 [box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -1416,7 +1437,7 @@ theorem kDom₂ (E : RuntimeEnv A) {τ : RunState} (hV : τ.g.V.heap 0x100 = som
 
 /-- The domain of `lean_apply_2(eC, gC, box 3)`, the second round's
 at the state `OverExit` names. -/
-theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ kQ khf idSpecs E 2 ks 0x40 [0x100, box 3] := by
+theorem kDom (E : RuntimeEnv A) : ApplyDom A [] kQ kQ khf idSpecs E 2 ks 0x40 [0x100, box 3] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   intro hdr fn ar fixed ho
@@ -1566,7 +1587,7 @@ no other thread's step (`kStart_not_other`): the other threads' one
 reference to `B` is the one whose increment is pending. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     GRun (OwnStep A [] kQ khf) (OtherStep A [] kQ khf) c p ks σ₃ ∧
-      ApplyDom A kQ kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
+      ApplyDom A [] kQ kQ khf idSpecs E 1 σ₃ 0x100 [box 3] ∧
       MarkSplit A kQ σ₃.g { σ₃.g with marks := σ₃.g.marks ++ [kmark] } ∧
       ¬ OtherStep A [] kQ khf (fun _ => 0) (fun _ => 0) σ₃
         ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok⟩ := by
@@ -1816,8 +1837,8 @@ steps protect nothing (`xQ₀`), the other threads' steps and the
 discipline protect `xX`. `lean_apply_1` of a scalar to `xX` takes the
 scalar arm, whose drop of `xX` changes a protected single-threaded
 object: outside every domain that asks the phases at the discipline's
-protected objects (`ApplyDom A xQ xQ` fails), within the mixed one
-(`ApplyDom A xQ₀ xQ`), and `ApplyAux.nestRunMut` relates `xX` at the end
+protected objects (`ApplyDom A [] xQ xQ` fails), within the mixed one
+(`ApplyDom A [] xQ₀ xQ`), and `ApplyAux.nestRunMut` relates `xX` at the end
 to it at the start by an `InPlaceRun`, its count 2 to 1. -/
 def xX : Obj := (⟨2, 8, 0, 0⟩, .ctor [] [])
 
@@ -1930,7 +1951,7 @@ theorem xApply (E : RuntimeEnv A) :
 
 /-- The mixed domain holds: the drop touches no object the
 application's own steps protect (none). -/
-theorem xDom (E : RuntimeEnv A) : ApplyDom A xQ₀ xQ xhf idSpecs E 1 xs (box 0) [0x40] := by
+theorem xDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf idSpecs E 1 xs (box 0) [0x40] := by
   have hno := no_exhaust (H := xV.heap) (a := 0x40) (o := xX) rfl (by decide)
   simp only [ApplyDom]
   rw [iteT (box_isScalar 0)]
@@ -1942,7 +1963,7 @@ theorem xDom (E : RuntimeEnv A) : ApplyDom A xQ₀ xQ xhf idSpecs E 1 xs (box 0)
 /-- The domain asking the phases at the discipline's protected objects
 fails: the scalar arm's drop touches `xX`, single-threaded and
 protected. -/
-theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf idSpecs E 1 xs (box 0) [0x40] := by
+theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf idSpecs E 1 xs (box 0) [0x40] := by
   simp only [ApplyDom]
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
@@ -1981,7 +2002,7 @@ to `yX` and a scalar, passing one of the call's two references:
 `lean_apply_2` takes the saturated arm, frees `yC` and calls the code
 at its entry, from which the code drops `yX` from 3 to 2. The code's contract at the callee's entry,
 asked with the lift's read restriction at the application's own steps'
-protected objects, holds (`ApplyDom A xQ₀ xQ`); asked at the
+protected objects, holds (`ApplyDom A [] xQ₀ xQ`); asked at the
 discipline's, it fails (`LiftEntry.protect`: the code reads `yX`,
 protected and single-threaded). `ApplyAux.nestRunMut` relates `yX` at
 the end to it at the start by an `InPlaceRun` through the code's run
@@ -2138,7 +2159,7 @@ theorem yRelDom {P : Nat → Prop} (hP : ¬ P 0x100) : ReleaseDom P ys.g 0x100 y
 /-- The code's contract at the callee's entry after `yC`'s release, its
 read restriction at `xQ₀`: legal (`dLegal`), what it reads `yX` alone,
 a leaf, allocator-backed. -/
-theorem yLifts {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd₁ : ByteReader} {s₁ : RunState}
+theorem yLiftsSeq {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd₁ : ByteReader} {s₁ : RunState}
     (hrel : ReleaseClosure 0x100 ys.g.V ys.g.rd V₁ rd₁) (hRE : ReleaseEntry ys 0x100 [] V₁ rd₁ s₁) :
     CodeLiftsAt A xQ₀ xQ hf E (s₁.callee (argRefs ([] ++ [0x40, box 0]))) dSpec ([] ++ [0x40, box 0])
       V₁ rd₁ fun _ _ => True := by
@@ -2177,8 +2198,16 @@ theorem yLifts {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd₁ :
       simp only [yl, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at this
       rcases this with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by decide, by decide⟩
 
+/-- `yLiftsSeq` as the contract among other threads. -/
+theorem yLifts {Ψ : RetPolicy} {E : RuntimeEnv A} {hf : Nat → Nat} {V₁ : AllocView} {rd₁ : ByteReader} {s₁ : RunState}
+    (hrel : ReleaseClosure 0x100 ys.g.V ys.g.rd V₁ rd₁) (hRE : ReleaseEntry ys 0x100 [] V₁ rd₁ s₁) :
+    ILiftsAt A Ψ xQ₀ xQ hf E (s₁.callee (argRefs ([] ++ [0x40, box 0]))) dSpec ([] ++ [0x40, box 0])
+      V₁ rd₁ fun _ _ => True :=
+  (yLiftsSeq hrel hRE).iLiftsAt (fun _ _ _ _ _ => Iff.rfl) fun _ h => h.elim
+
+
 /-- The mixed domain holds. -/
-theorem yDom (E : RuntimeEnv A) : ApplyDom A xQ₀ xQ xhf dSpecs E 1 ys 0x100 [0x40, box 0] := by
+theorem yDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf dSpecs E 1 ys 0x100 [0x40, box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x100 by decide)]
   intro hdr fn ar fixed ho
@@ -2190,11 +2219,12 @@ theorem yDom (E : RuntimeEnv A) : ApplyDom A xQ₀ xQ xhf dSpecs E 1 ys 0x100 [0
   subst hS
   exact yLifts hrel hRE
 
-/-- The domain asking the code's read restriction at the discipline's
+/-- The domain asking the code's operations' domains at the discipline's
 protected objects fails: at the callee's entry (of the discipline, laid
-out, `ReleaseClosure.nestRun`), the code reads `yX`, protected at
-count 3. -/
-theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf dSpecs E 1 ys 0x100 [0x40, box 0] := by
+out, `ReleaseClosure.nestRun`), the code's drop of `yX`, protected at
+count 3, touches it (`LiftStepOK`'s drop clause, which `ILifts` asks of
+the observed execution's operation). -/
+theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf dSpecs E 1 ys 0x100 [0x40, box 0] := by
   intro h
   simp only [ApplyDom] at h
   rw [iteF (show ¬ IsScalar 0x100 by decide)] at h
@@ -2214,10 +2244,15 @@ theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A xQ xQ xhf dSpecs E 1 ys 0x10
     obtain ⟨-, -, K, -, rfl⟩ := hRE
     refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ys, yV₁, yV, AllocView.freeObj] at hb
   obtain ⟨-, hX⟩ := hC dSpec rfl yV₁ yrd yrel s₁ hRE hdc hlc htok hidle hV hrd rfl (fun _ h => h) trivial
-  have hE := (hX _ (box 0) yV₂ yrd₂ yExec).1 (by simp)
-  exact absurd (hE.protect 0x40 (.root (.inl (show 0 < argRefs ([] ++ [0x40, box 0]) 0x40 by decide))) rfl yX
-    (show s₁.g.V.heap 0x40 = some yX by rw [hV]; exact yV₁_X))
-    (by decide)
+  obtain ⟨-, ⟨-, hD, -⟩, -⟩ := hX _ (box 0) yV₂ yrd₂ ⟨_, yExec, rfl⟩
+  have hdrop := hD 0x40 (show 0 < argRefs ([] ++ [0x40, box 0]) 0x40 by decide) ydec
+    (funext fun q => by
+      by_cases e : q = 0x40
+      · subst e; decide
+      · show resultRefs (box 0) q = argRefs [0x40, box 0] q - _
+        rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
+        simp [resultRefs, box_isScalar, e, single, argRefs])
+  exact hdrop.2.2 0x40 yX rfl yV₁_X (by decide) (.inl rfl)
 
 /-- The call's argument list's references: `yC` and one of `yX`'s. -/
 theorem yArgs (q : Nat) : argRefs [0x100, 0x40, box 0] q ≤ ys.mine q := by

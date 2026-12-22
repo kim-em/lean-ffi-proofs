@@ -213,7 +213,7 @@ theorem happ (E : RuntimeEnv A) : Apply1 iSpecs E 0x80 (box 0) σ₁.g.V rd₁ (
 (`F` at `-2`, unprotected, capturing nothing, its drop exhausting
 nothing), the code's run the empty one, the argument `lean_box(0)` its
 result. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A Q Q caller iSpecs E 2 σ₁ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller iSpecs E 2 σ₁ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho

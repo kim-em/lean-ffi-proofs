@@ -453,7 +453,7 @@ theorem happ (E : RuntimeEnv A) : Apply1 kSpecs E 0x80 (box 0) m₃.g.V rd₂ (.
 
 /-- The application's domain after the marking, in the discipline `Q`
 but `T`: nothing protected. -/
-theorem hdom (E : RuntimeEnv A) : ApplyDom A Qt Qt caller kSpecs E 2 m₃ 0x80 [box 0] := by
+theorem hdom (E : RuntimeEnv A) : ApplyDom A [] Qt Qt caller kSpecs E 2 m₃ 0x80 [box 0] := by
   simp only [ApplyDom]
   rw [iteF (show ¬ IsScalar 0x80 by decide)]
   intro hdr fn ar fixed ho

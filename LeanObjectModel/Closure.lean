@@ -155,7 +155,27 @@ alone, so globals outside that graph cannot affect it (one an argument
 reaches is part of it). The executions are exactly the adapter's
 projections of the code's actual executions, under some allocator
 answers: every actual one is listed and no listed one is fictitious
-(the execution-projection obligation, docs/TRUST.md). -/
+(the execution-projection obligation, docs/TRUST.md).
+
+`ExecI` is the code's executions among other threads, each observed as
+its operations and each modelled step of the other threads' during it
+(`ICallObs`), under the same projection obligation: every execution the
+code can have under some sequence of other threads' changes is listed,
+and none it cannot have under any. Which of them can happen from a given
+entry is not the spec's: the lift asks each other threads' event after
+every step of theirs from the actual state leaving it (`ILifts`), so one
+no step of theirs leaves there asks nothing. By default `ExecI` is the
+sequential executions with no other threads' event (`CallObs.toI`), the
+case of a call during which no other thread takes a modelled step at
+all (an allocation of a disjoint block is one, and changes the view's
+pending blocks), stated once (`CodeSpec.LegalI`, `CodeSpec.SeqI`). A
+spec whose executions other threads take steps during (another thread
+releasing a reference the code reads, say) lists them here; their
+outcomes are `PostI`'s, and each of `Exec`'s, the sequential ones, is
+among them as itself (`CodeSpec.LegalI`). Only the successful ones are
+lifted against the rely (`ILiftsAt`): an aborting execution's other
+threads' events are not checked, because no theorem reads them, and a
+later theorem about aborts among other threads must add that check. -/
 structure CodeSpec where
   Pre : List Nat → AllocView → ByteReader → Prop
   Exec : List Nat → AllocView → ByteReader → CallObs → Outcome (Nat × AllocView × ByteReader) → Prop
@@ -164,6 +184,8 @@ structure CodeSpec where
     intros; rfl
   panics : Prop := False
   globals : Nat → Prop := fun _ => False
+  ExecI : List Nat → AllocView → ByteReader → ICallObs → Outcome (Nat × AllocView × ByteReader) →
+      Prop := fun args V rd io out => ∃ obs, Exec args V rd obs out ∧ io = obs.toI
 
 /-- The outcomes of `spec`'s executions. -/
 def CodeSpec.Post (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader)
@@ -600,6 +622,58 @@ def CodeSpec.Legal (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : A
   ∀ obs out, spec.Exec args V rd obs out →
     CallPost E spec.globals spec.policy args V rd obs out ∧
       obs.demand (CallState.entry args V rd) ≤ spec.bound args V.heap
+
+/-- **The code's executions among other threads are legal**: each
+sequential execution (`Exec`, what `lean_apply_n` and the contracts
+read through `Post`) is one among other threads with no other thread's
+event (`ExecI` lists `obs.toI`, not merely some execution with the same
+outcome), and every such
+execution is observed as a run of the operation rules among other
+threads' changes to its outcome (`ICallPost`), its own allocation
+attempts (the observation's, `ICallObs.proj`: the other threads'
+events leave the call's tokens as they are) asking for at most the
+spec's bound, as `Legal`'s do. Which changes the other threads make is
+the rely's (`OtherStep`), asked where the run is lifted (`ILifts`). -/
+def CodeSpec.LegalI (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : AllocView)
+    (rd : ByteReader) : Prop :=
+  (∀ obs out, spec.Exec args V rd obs out → spec.ExecI args V rd obs.toI out) ∧
+  ∀ io out, spec.ExecI args V rd io out →
+    ICallPost E spec.globals spec.policy args V rd io out ∧
+      (io.proj (CallState.entry args V rd)).demand (CallState.entry args V rd) ≤ spec.bound args V.heap
+
+/-- The outcomes of `spec`'s executions among other threads. -/
+def CodeSpec.PostI (spec : CodeSpec) (args : List Nat) (V : AllocView) (rd : ByteReader)
+    (out : Outcome (Nat × AllocView × ByteReader)) : Prop :=
+  ∃ io, spec.ExecI args V rd io out
+
+/-- A sequential outcome of a code legal among other threads is one
+among other threads. -/
+theorem CodeSpec.LegalI.postI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : spec.LegalI E args V rd) (hp : spec.Post args V rd out) : spec.PostI args V rd out :=
+  let ⟨obs, hx⟩ := hp; ⟨obs.toI, h.1 obs out hx⟩
+
+/-- `spec`'s executions among other threads are its sequential ones
+(`ExecI`'s default). -/
+def CodeSpec.SeqI (spec : CodeSpec) : Prop :=
+  ∀ args V rd io out, spec.ExecI args V rd io out ↔ ∃ obs, spec.Exec args V rd obs out ∧ io = obs.toI
+
+/-- **A legal sequential spec is legal among other threads**, with no
+other thread's event. -/
+theorem CodeSpec.Legal.legalI {E : RuntimeEnv A} {spec : CodeSpec} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} (hS : spec.SeqI) (h : spec.Legal E args V rd) : spec.LegalI E args V rd :=
+  ⟨fun obs out hx => (hS _ _ _ _ _).mpr ⟨obs, hx, rfl⟩, fun io out hx => by
+    obtain ⟨obs, hx', rfl⟩ := (hS _ _ _ _ _).mp hx
+    obtain ⟨h1, h2⟩ := h obs out hx'
+    exact ⟨h1.iCallPost, by rw [CallObs.toI_proj]; exact h2⟩⟩
+
+/-- With the default executions among other threads, their outcomes are
+the sequential ones. -/
+theorem CodeSpec.SeqI.postI_iff {spec : CodeSpec} (hS : spec.SeqI) {args : List Nat}
+    {V : AllocView} {rd : ByteReader} {out : Outcome (Nat × AllocView × ByteReader)} :
+    spec.PostI args V rd out ↔ spec.Post args V rd out :=
+  ⟨fun ⟨_, hx⟩ => let ⟨obs, hx', _⟩ := (hS _ _ _ _ _).mp hx; ⟨obs, hx'⟩,
+    fun ⟨obs, hx⟩ => ⟨obs.toI, (hS _ _ _ _ _).mpr ⟨obs, hx, rfl⟩⟩⟩
 
 /-- `V` has one free gap of `n` bytes (none needed for `n = 0`): at an
 object address, wholly below the profile's `top` (as the grant, and the
