@@ -57,7 +57,8 @@ reads (`RelyAccess.lean`), and of the protected-write-set corollary:
   premise and meets every other premise of it, and the same byte change as an
   assumed step and as an in-place update, none of them another thread's
   step while the call holds the array, the assumed one another thread's
-  when it does not, and a stutter another thread's step either way (`SlotBytes`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
+  when it does not, and a stutter another thread's step while the call
+  holds the array (`SlotBytes`); a laid-out ref's `Ref.set` (`lean_st_ref_swap`), and a
   same-word write keeping its every byte (`RefWriteBytes`); another thread's load of a compacted
   region of two persistent objects during the call (`RegionLoad`), an
   assumed step and an `OtherStep` into a state of the discipline, the
@@ -1846,7 +1847,8 @@ def t₀ : RunState := ⟨s₀.g, fun _ => 0, fun _ => False, fun _ => False⟩
 /-- **The same rewrite is another thread's step when the call does not
 hold the array**: the byte rule asks only that the call and the caller
 hold no reference to a changed unshared object, and that the changed
-object be accessible to the stepping thread. -/
+object be `OtherAccessible`, reached through the other threads'
+references taken together (the assumed step names no single writer). -/
 theorem bad_other_free : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₀
     ⟨gBad, fun _ => 0, fun _ => False, fun _ => False⟩ := by
   refine ⟨bad_assumed, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,

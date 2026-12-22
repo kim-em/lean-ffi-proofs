@@ -11066,9 +11066,10 @@ of a reserved object's (a reserved object's references are all parked).
 The object of an edge with an attributed pending increment (`edgeInc`)
 is present, not reached from the deletion list, not reserved, and none
 of its references consumed (`hpe`, as `OtherStep.pendingSrc` asks). The
-view is laid out (`hlay`), so the bytes the step writes, a count word or
-a freed block, are the storage of the object it changes alone, which
-`OtherStep`'s byte-keyed rules (`GState.Changed`) ask. -/
+view is laid out (`hlay`), so the bytes the step writes (a count word,
+a worklist link, a freed block with its allocator slack) change no byte
+of another object's storage, which `OtherStep`'s byte-keyed rules
+(`GState.Changed`) ask. -/
 theorem DelStep.otherStep {c : Nat → Nat} {s s' : RunState} {X : Nat → Prop}
     (h : DelStep A c s.g s'.g) (hinv : s.g.Inv) (hsh : s.g.DelShape)
     (hlay : s.g.V.LaidOff A X s.g.rd)
