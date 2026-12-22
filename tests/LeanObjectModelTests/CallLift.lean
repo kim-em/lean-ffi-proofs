@@ -162,75 +162,52 @@ theorem s₀_free (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G s₀ t₁
 The string at count 1; the call holds one reference, another thread the
 other, whose increment is pending (`incPending`): `1 = 2 - 1`. The drop
 and the free are legal for the call, which holds the count's one
-reference; each frees the string another thread holds. -/
+reference; each frees the string another thread holds. The pending
+acquisition has no lender (nothing records what the thread acquires
+from), so the state is outside the discipline (`Discipline.pendWF`): a
+recorded lender keeps the count above the call's references
+(`Discipline.noSrcless_of_exhausts`), and the steps' ledger clauses are
+then the discipline's at a pending increment. -/
 
 /-- The call's entry: all threads hold two references, the call one. -/
 def κP : RunState :=
-  ⟨⟨strView 1, rd₁, heldOf [(0x40, 2)], [.incPending 0x40], [], [], [], [], []⟩, argRefs [0x40],
+  ⟨⟨strView 1, rd₁, heldOf [(0x40, 2)], [.incPending 0x40], [], [], [], [], [], []⟩, argRefs [0x40],
     fun _ => False, fun _ => False⟩
 
 theorem κP_lift : κP.lift [] s₀ = κP :=
   RunState.lift_entry rfl (argRefs_le (by decide)) fun _ h => h
 
-theorem κP_disc : Discipline (fun _ => False) (fun _ => 0) κP where
-  inv := ⟨globalCount_of_check (l := [(0x40, strObj 1)]) (by decide), fun _ h => nomatch h⟩
-  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => argRefs_le (by decide) q
-  committed _ h := h.elim
-  present _ h := h.elim
-  notDeleting _ _ h := by cases h
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
-  retained _ _ h := h.elim
-  owned _ _ h := h.elim
-  staleSource _ _ h := absurd h (by simp [κP])
-  pendingEdge _ _ h := absurd h (by simp [κP])
-  deletions := .empty rfl rfl
-  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
-  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
-  marked _ h := absurd h List.not_mem_nil
-  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
-  disjoint := List.nodup_nil
-  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
-  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
-  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
-  callParked := (GState.callIdle_nil rfl).callParked_le _
-  callMark := (GState.callIdle_nil rfl).callMark
-  callOne := (GState.callIdle_nil rfl).callOne
+/-- Outside the discipline: the pending acquisition has no operation in
+flight, no lender. -/
+theorem κP_not_disc : ¬ Discipline (fun _ => False) (fun _ => 0) κP := fun h =>
+  absurd (h.pendWF.ledger 0x40) (by simp [κP, GState.pendAcq])
 
 theorem κP_laid : κP.Laid A (fun _ => 0) := (strView_wf 1 (by decide)).laid.laidOff
 
 theorem κP_tokens : κP.g.TokensOK := str_tokens _ rfl rfl rfl _ _
 
-/-- **The drop's ledger clause is needed**: the drop is legal, and its
-lifted entry is a laid-out state of the discipline with well-formed
-tokens, but the pending acquisition is an entry about the string it
-exhausts without a source, and no run of own steps reaches the lifted
-next state, for any skips. -/
+/-- **The drop's ledger clause, at a pending acquisition without a
+lender**: the drop is legal and its lifted entry laid out with
+well-formed tokens, but the pending acquisition is an entry about the
+string it exhausts without a source, and the entry is outside the
+discipline. -/
 example (E : RuntimeEnv A) (G : Nat → Prop) :
-    CallStep E G s₀ t₀ ∧ Discipline (fun _ => False) (fun _ => 0) (κP.lift [] s₀) ∧
+    CallStep E G s₀ t₀ ∧ ¬ Discipline (fun _ => False) (fun _ => 0) (κP.lift [] s₀) ∧
       (κP.lift [] s₀).Laid A (fun _ => 0) ∧ (κP.lift [] s₀).g.TokensOK ∧
-      ¬ LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₀ ∧
-      ∀ K, ¬ ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
-        c p (κP.lift [] s₀) (κP.lift K t₀) := by
+      ¬ LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₀ := by
   rw [κP_lift]
-  refine ⟨s₀_drop E G, κP_disc, κP_laid, κP_tokens, fun h => ?_, fun K => no_run_held (a := 0x40) κP_disc rfl
-    (by simp [RunState.lift, κP, t₀, s₀, CallState.entry, heldOf, argRefs, IsScalar])⟩
+  refine ⟨s₀_drop E G, κP_not_disc, κP_laid, κP_tokens, fun h => ?_⟩
   have := (h.2.1 0x40 (by decide) str_drop rfl).1 (.incPending 0x40) (by simp [κP]) 0x40
     (str_exhausts rfl) rfl
   simp [InFlight.src] at this
 
-/-- **The free's `StaleOnly` clause is needed**: the same state, the
-free legal at count 1, the pending acquisition an entry about the string
-that is not `stale`; no run of own steps reaches the lifted next state. -/
+/-- **The free's `StaleOnly` clause, at the same state**: the free legal
+at count 1, the pending acquisition an entry about the string that is
+not `stale`. -/
 example (E : RuntimeEnv A) (G : Nat → Prop) :
-    CallStep E G s₀ t₁ ∧
-      ¬ LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₁ ∧
-      ∀ K, ¬ ∃ c p, GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
-        c p (κP.lift [] s₀) (κP.lift K t₁) := by
+    CallStep E G s₀ t₁ ∧ ¬ LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₁ := by
   rw [κP_lift]
-  refine ⟨s₀_free E G, fun h => ?_, fun K => no_run_held (a := 0x40) κP_disc
-    (by simp [RunState.lift, t₁, AllocView.freeObj, LeanHeap.erase])
-    (by simp [RunState.lift, κP, t₁, s₀, CallState.entry, heldOf, argRefs, IsScalar, strObj, ObjBody.refs])⟩
+  refine ⟨s₀_free E G, fun h => ?_⟩
   have := (h.2.2.2 0x40 (strObj 1) (by decide) rfl rfl str_free rfl).2.1 (.incPending 0x40)
     (by simp [κP]) rfl
   simp [InFlight.src] at this
@@ -242,7 +219,7 @@ alone: no other thread reaches it. A callee that frees or drops it is
 legal; the caller's protected object is then gone. -/
 
 def κQ : RunState :=
-  ⟨⟨strView 1, rd₁, argRefs [0x40], [], [], [], [], [], []⟩, argRefs [0x40],
+  ⟨⟨strView 1, rd₁, argRefs [0x40], [], [], [], [], [], [], []⟩, argRefs [0x40],
     fun _ => False, fun _ => False⟩
 
 def Qs : Nat → Prop := (· = 0x40)
@@ -272,7 +249,8 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
       · rw [argRefs_ne e]; simp [heldOf, e]
     rw [e]; exact ⟨globalCount_of_check (l := [(0x40, strObj 1)]) (by decide), fun _ h => nomatch h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.le_refl _
-  committed _ _ h := absurd h (Nat.lt_irrefl 0)
+  committed := RunState.committed_of_nil rfl fun _ => Nat.le_refl _
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by simp [κQ] at h
@@ -337,7 +315,8 @@ state. -/
 theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   inv := κQ_disc.inv
   markHeld_le := κQ_disc.markHeld_le
-  committed _ h := h.elim
+  committed := κQ_disc.committed
+  pendWF := κQ_disc.pendWF
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ h := h.elim
@@ -396,11 +375,14 @@ the operation's rules do not give it. -/
 a state with no deletion, marking, token, `stale` or attributed entry. -/
 theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, mine q ≤ g.held q)
     (hD : g.D = []) (hdels : g.dels = []) (hm : g.marks = [])
-    (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0) :
+    (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
+    (hp : g.pend = [] := by rfl)
+    (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp) :
     Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ where
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil hm (fun q => hle q) hp hi
+  pendWF := GState.PendingWF.nil hp hi
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -436,7 +418,7 @@ call reads it (`CallState.Reads`) through no reference it or its caller
 holds, and it is not persistent. -/
 
 def κR : RunState :=
-  ⟨⟨strView 1, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [], fun _ => False, fun _ => False⟩
+  ⟨⟨strView 1, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [], fun _ => False, fun _ => False⟩
 
 def sR : CallState := CallState.entry [] (strView 1) rd₁
 
@@ -510,7 +492,7 @@ theorem VB_drop : DecRef 0x40 VB rdB (.ok (VB₀, rdB)) :=
     exact ⟨[0x40], fun _ => none, VB_del, rfl, fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
 
 def κB : RunState :=
-  ⟨⟨VB, rdB, heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨VB, rdB, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
 
 def sB : CallState := CallState.entry [0x40] VB rdB
 
@@ -555,7 +537,7 @@ theorem VA_wf : VA.WF A rd₁ := by
     fun c oc hc hne => absurd (single_heap hc).1 hne, (fun _ h => nomatch h), by decide⟩
 
 def κA : RunState :=
-  ⟨⟨VA, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨VA, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
 
 def sA : CallState := CallState.entry [0x40] VA rd₁
 
@@ -612,7 +594,7 @@ def kQ : Nat → Prop := (· = 0x80)
 def khf : Nat → Nat := single 0x80
 
 def κK : RunState :=
-  ⟨⟨kV, krd, heldOf [(0x40, 1), (0x80, 1)], [], [], [], [], [], []⟩, argRefs [0x40],
+  ⟨⟨kV, krd, heldOf [(0x40, 1), (0x80, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40],
     fun _ => False, fun _ => False⟩
 
 def sK : CallState := CallState.entry [0x40] kV krd
@@ -657,7 +639,14 @@ theorem κK_disc : Discipline kQ khf κK where
     by_cases e2 : q = 0x80
     · subst e2; decide
     · rw [argRefs_ne e1]; simp [single, heldOf, e2]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by subst hq; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show argRefs [0x40] q + single 0x80 q ≤ heldOf [(0x40, 1), (0x80, 1)] q
+    by_cases e1 : q = 0x40
+    · subst e1; decide
+    by_cases e2 : q = 0x80
+    · subst e2; decide
+    · rw [argRefs_ne e1]; simp [single, heldOf, e2]
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -785,7 +774,7 @@ theorem p_drop : DecRef 0x40 pV prd (.ok (pV₀, prd)) :=
     exact ⟨[0x40, 2 ^ 48], fun _ => none, p_del, rfl, fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
 
 def κV : RunState :=
-  ⟨⟨pV, prd, heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨pV, prd, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
 
 def sV : CallState := CallState.entry [0x40] pV prd
 
@@ -878,7 +867,7 @@ from it. The condition is the global invariant's form
 (`CallGlobal.objs`), asked of every object. -/
 def κO : RunState :=
   ⟨⟨⟨.ofList [(0x40, strObj 1), (0x80, strObj (2 ^ 31))], [], [(0x40, 33), (0x80, 33)]⟩, rd₁,
-      heldOf [(0x40, 1)], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+      heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
 
 example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κO [0x40] := fun h =>
   absurd (h.ranges 0x80 (strObj (2 ^ 31)) rfl) (by unfold RcRange; decide)

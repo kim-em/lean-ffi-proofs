@@ -264,7 +264,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 /-- The state: the child on the deletion list. -/
 def s (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], [], []⟩, mine,
+  ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80]⟩], [], [], [], []⟩, mine,
       fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
@@ -278,7 +278,12 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
     by_cases h : q = 0x40
     · subst h; decide
     · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by subst hq; show mine 0x40 + caller 0x40 + 0 ≤ heldOf [(0x40, 2)] 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mine q + caller q ≤ heldOf [(0x40, 2)] q
+    by_cases h : q = 0x40
+    · subst h; decide
+    · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ [0x80]; decide
   skipped _ _ _ _ h := by cases h
@@ -388,7 +393,7 @@ at `0xa1`, `m_size` still 2. -/
 def rd : ByteReader := fun x => if x = 0xa1 then some 0x79 else readerOf l x
 
 /-- The state: the other thread holds its string's one reference. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], [], []⟩, mine,
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], [], [], []⟩, mine,
     fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
@@ -400,8 +405,12 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
     by_cases h : q = 0x40
     · subst h; decide
     · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    subst hq; show mine 0x40 + caller 0x40 + 0 ≤ heldOf [(0x40, 2), (0x80, 1)] 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    show mine q + caller q ≤ heldOf [(0x40, 2), (0x80, 1)] q
+    by_cases h : q = 0x40
+    · subst h; decide
+    · simp [mine, caller, heldOf, List.lookup, beq_false_of_ne h]
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting a ha := by subst ha; show 0x40 ∉ ([] : List Nat); decide
   skipped _ _ _ _ h := by cases h
@@ -521,13 +530,14 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩, fun _ => 0,
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   inv := RelySteps.Retain.discipline.inv
   markHeld_le := RunState.markHeld_le_of_nil rfl RelySteps.Retain.discipline.held_ge
   committed := RelySteps.Retain.discipline.committed
+  pendWF := GState.PendingWF.nil
   present := RelySteps.Retain.discipline.present
   notDeleting := RelySteps.Retain.discipline.notDeleting
   skipped := RelySteps.Retain.discipline.skipped
@@ -607,7 +617,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
-def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩, fun _ => 0,
+def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
@@ -641,7 +651,10 @@ theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
     omega
-  committed := RunState.committed_of_nil rfl fun q hq h => by subst hq; exact absurd h (by decide)
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
+    omega
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -796,7 +809,7 @@ def rd : ByteReader := readerOf [(0x400, root), (0x40, inBytes)]
 
 def M : List Nat := [0x400]
 
-def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], []⟩
+def g : GState := ⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], [], []⟩
 
 /-- The bytes encode the root, and the child with the count `1`. -/
 example : ObjAt A rd 0x400 root ∧ ObjAt A rd 0x40 inBytes := by decide

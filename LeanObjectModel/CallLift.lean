@@ -92,7 +92,7 @@ reserved blocks in front of `κ`'s; the call holding `s.held` and the
 tokens of `s.raw` and `s.resv`, its caller `κ.hfTok`. -/
 def RunState.lift (κ : RunState) (K : List InFlight) (s : CallState) : RunState :=
   ⟨⟨s.view, s.bytes, fun q => κ.g.held q - κ.mine q + s.held q, κ.g.L ++ K, κ.g.D, κ.g.dels,
-      s.raw ++ κ.g.raw, s.resv ++ κ.g.resv, κ.g.marks⟩,
+      s.raw ++ κ.g.raw, s.resv ++ κ.g.resv, κ.g.marks, κ.g.pend⟩,
     s.held, fun b => b ∈ s.raw ++ s.resv, κ.hfTok⟩
 
 /-- The lift of the entry state, with no skip, is the entry run state,
@@ -101,7 +101,7 @@ references, and no token. -/
 theorem RunState.lift_entry {κ : RunState} {args : List Nat} (hm : κ.mine = argRefs args)
     (hle : ∀ q, κ.mine q ≤ κ.g.held q) (hmt : ∀ b, ¬ κ.mineTok b) :
     κ.lift [] (CallState.entry args κ.g.V κ.g.rd) = κ := by
-  obtain ⟨⟨V, rd, held, L, D, dels, raw, resv, marks⟩, mine, mt, ht⟩ := κ
+  obtain ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, ht⟩ := κ
   simp only at hm hle hmt
   subst hm
   simp only [RunState.lift, CallState.entry, List.append_nil, List.nil_append, RunState.mk.injEq,
@@ -115,11 +115,12 @@ theorem RunState.eq_lift {κ σ : RunState} {K : List InFlight} {t : CallState}
     (hheld : ∀ q, σ.g.held q = κ.g.held q - κ.mine q + t.held q) (hL : σ.g.L = κ.g.L ++ K)
     (hD : σ.g.D = κ.g.D) (hdels : σ.g.dels = κ.g.dels) (hraw : σ.g.raw = t.raw ++ κ.g.raw)
     (hresv : σ.g.resv = t.resv ++ κ.g.resv) (hmarks : σ.g.marks = κ.g.marks)
+    (hpend : σ.g.pend = κ.g.pend)
     (hmine : ∀ q, σ.mine q = t.held q) (hmt : ∀ b, σ.mineTok b ↔ b ∈ t.raw ++ t.resv)
     (hhf : σ.hfTok = κ.hfTok) : σ = κ.lift K t := by
-  obtain ⟨⟨V, rd, held, L, D, dels, raw, resv, marks⟩, mine, mt, ht⟩ := σ
-  simp only at hV hrd hheld hL hD hdels hraw hresv hmarks hmine hmt hhf
-  subst hV hrd hL hD hdels hraw hresv hmarks hhf
+  obtain ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, ht⟩ := σ
+  simp only at hV hrd hheld hL hD hdels hraw hresv hmarks hpend hmine hmt hhf
+  subst hV hrd hL hD hdels hraw hresv hmarks hpend hhf
   simp only [RunState.lift, RunState.mk.injEq, GState.mk.injEq, true_and, and_true]
   exact ⟨funext hheld, funext hmine, funext fun b => propext (hmt b)⟩
 
@@ -131,9 +132,10 @@ theorem GRun.lift_end {own env : (Nat → Nat) → (Nat → Nat) → RunState �
     (hheld : ∀ q, σ.g.held q = κ.g.held q - κ.mine q + t.held q) (hL : σ.g.L = κ.g.L ++ K)
     (hD : σ.g.D = κ.g.D) (hdels : σ.g.dels = κ.g.dels) (hraw : σ.g.raw = t.raw ++ κ.g.raw)
     (hresv : σ.g.resv = t.resv ++ κ.g.resv) (hmarks : σ.g.marks = κ.g.marks)
+    (hpend : σ.g.pend = κ.g.pend)
     (hmine : ∀ q, σ.mine q = t.held q) (hmt : ∀ b, σ.mineTok b ↔ b ∈ t.raw ++ t.resv)
     (hhf : σ.hfTok = κ.hfTok) : GRun own env c p σ₀ (κ.lift K t) :=
-  RunState.eq_lift hV hrd hheld hL hD hdels hraw hresv hmarks hmine hmt hhf ▸ h
+  RunState.eq_lift hV hrd hheld hL hD hdels hraw hresv hmarks hpend hmine hmt hhf ▸ h
 
 /-- The tokens of a lifted state: an allocator step whose new tokens
 are the call's before it or no token at all leaves the call's tokens
@@ -247,7 +249,7 @@ theorem OwnStep.liftAlloc {c p : Nat → Nat} (hidle : κ.g.CallIdle) (K' : List
     OwnStep A Q hf c p (κ.lift K s) (κ.lift K' t) := by
   obtain ⟨hiff, hcnt⟩ := lift_tokens ht.1 hnew
   refine .alloc hst hc hm (fun b hb hn => ⟨hcnt b hb hn, (hpend b hb hn).1, (hpend b hb hn).2⟩)
-    (funext fun b => propext (hiff b).symm) rfl hreads hstQ rfl hidle
+    (funext fun b => propext (hiff b).symm) rfl hreads hstQ rfl hidle rfl
 
 /-- A pending block of the call's lifted state is pending in its view. -/
 theorem lift_pending {b : Nat × Nat} (ht : (κ.lift K s).g.TokensOK) (hb : b ∈ s.raw ∨ b ∈ s.resv) :
@@ -450,7 +452,7 @@ theorem CallStep.liftRetainOp {G : Nat → Prop} {a n : Nat} {V' : AllocView} {r
   rw [ho] at ho₂; cases ho₂
   rw [List.append_assoc] at hprim
   refine OwnPrimStep.ownStep ⟨⟨hprim, funext fun q => by simp only [RunState.lift]; split <;> omega,
-    rfl, ?_, rfl, rfl, rfl, rfl⟩, fun x ox hq (hx : s.view.heap x = some ox) hpos => ?_, fun _ => Nat.zero_le _,
+    rfl, ?_, rfl, rfl, rfl, rfl, rfl⟩, fun x ox hq (hx : s.view.heap x = some ox) hpos => ?_, fun _ => Nat.zero_le _,
     funext fun q => by simp [RunState.lift], fun _ x hx => ?_, rfl, rfl, hidle⟩
   · simpa only [GState.Inv, RunState.lift, List.append_assoc, Nat.add_assoc] using hG
   · by_cases e : x = a
@@ -490,10 +492,10 @@ theorem CallStep.liftDropOp {a : Nat} {V' : AllocView} {rd' : ByteReader} (hidle
         (κ.lift (K ++ L₂) ⟨V', rd', fun q => s.held q - if q = a then 1 else 0, s.raw, s.resv⟩) := by
   have ha : 1 ≤ (κ.lift K s).mine a := hh
   obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := OtherStep A Q hf)
-    (κ.lift K s) (hd.dropPreGlobal hl ha hL fun c hc o ho =>
+    (κ.lift K s) (hd.dropPreGlobal hl ha (fun x hx c hc ht => .inl (hL x hx c hc ht)) fun c hc o ho =>
       ⟨(hfr c hc o ho).1, (hfr c hc o ho).2, hT c hc.reachable o ho (hc.tracked ho)⟩) hdec ha
     (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hQd x ox hq hx hpos)) hidle
-  refine ⟨L₂, hS, hrun.lift_end rfl rfl (fun q => ?_) (List.append_assoc _ _ _) rfl rfl rfl rfl rfl
+  refine ⟨L₂, hS, hrun.lift_end rfl rfl (fun q => ?_) (List.append_assoc _ _ _) rfl rfl rfl rfl rfl rfl
     (fun q => ?_) (fun _ => Iff.rfl) rfl⟩
   · simp only [RunState.lift, single]
     by_cases e : q = a
@@ -534,7 +536,7 @@ theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteRead
     by_cases e : q = a
     · rw [e]; simp only [ite_true]; omega
     · simp only [e, ite_false]; omega
-  refine OwnPrimStep.ownStep ⟨⟨hprim, heq, rfl, ?_, rfl, rfl, rfl, rfl⟩,
+  refine OwnPrimStep.ownStep ⟨⟨hprim, heq, rfl, ?_, rfl, rfl, rfl, rfl, rfl⟩,
     fun x ox hq (hx : s.view.heap x = some ox) _ => ?_, single_le_of_one_le ha, ?_,
     fun h0 => absurd (h0 a) (by simp), rfl, rfl, hidle⟩
   · show GlobalInv _ (fun q => κ.g.held q - κ.mine q + (s.held q - (if q = a then 1 else 0) +
@@ -579,7 +581,7 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
       fun q => by have := hle q; simp only [RunState.lift]; omega,
       by have := hd.held_ge a; simp only [RunState.lift] at this ⊢; omega, rfl,
       funext fun q => by have := hle q; simp only [RunState.lift]; omega, rfl, rfl, rfl, rfl, rfl,
-      rfl, hw, fun _ => hobj, fun _ => hz⟩
+      rfl, rfl, hw, fun _ => hobj, fun _ => hz⟩
     (.inl (by simp only [hca]; omega)) ⟨hex.not_accessible, hex.not_delAccess hd.inv.1⟩
     (fun q => by have := hle q; simp only [RunState.lift]; omega)
     (funext fun q => by have := hle q; simp only [RunState.lift]; omega) rfl rfl hidle
@@ -640,7 +642,7 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (hidle : κ.g.Cal
         · rfl
       refine ⟨[], .inr (.inr (.inl ⟨rfl, hset, funext fun q => by simp⟩)), fun _ => 0, fun _ => 0,
         (GRun.done (κ.lift K s)).lift_end (by simp only [RunState.lift, hset]) rfl (fun q => by
-          simp only [RunState.lift]; omega) (by simp [RunState.lift]) rfl rfl rfl rfl rfl
+          simp only [RunState.lift]; omega) (by simp [RunState.lift]) rfl rfl rfl rfl rfl rfl
           (fun q => by simp [RunState.lift]) (fun _ => Iff.rfl) rfl⟩
   | @free a o _ _ hh ho h1 hk hfo =>
     obtain ⟨hQa, hso, hab⟩ := hdF _ _ hh ho h1 hfo rfl

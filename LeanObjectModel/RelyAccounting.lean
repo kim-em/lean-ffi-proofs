@@ -1154,7 +1154,7 @@ theorem OwnStep.accounting {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
     (h : OwnStep A Q hf c p s s') (hinv : s.g.Inv) :
     ∃ d, OwnStepAccounted s.g.V.heap s.g.L s'.g.V.heap s'.g.L c p d := by
   cases h with
-  | walk step _ _ _ _ _ _ c0 p0 =>
+  | walk step _ _ _ _ _ _ c0 p0 _ =>
     obtain ⟨N, hW⟩ := step.writes
     obtain ⟨S, -, hL⟩ := hW.2.2.2
     subst c0 p0

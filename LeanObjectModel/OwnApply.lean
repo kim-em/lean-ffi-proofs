@@ -176,9 +176,6 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
     (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
     (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) (hidle : s.g.CallIdle)
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
-    (hcom : ∀ q, Q q → hf q = 0 →
-      0 < s.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) - argRefs (args.take k) q →
-      s.mine q + s.g.markHeld q + s.g.L.count (.incPending q) ≤ s.g.held q)
     (hQf : hdr.rc = 1 → ¬ Q f)
     (hex : hdr.rc = 1 → StaleOnly s.g.L f ∧
       (rf = true → AllocBacked s.g.V f (hdr, .closure fn ar fixed)))
@@ -219,7 +216,7 @@ theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState)
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
   obtain ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc, hk⟩ :=
-    OverCall.nestRun (A := A) s h ho hd hl ht hidle hargs hcom hQf hex hws hdrop
+    OverCall.nestRun (A := A) s h ho hd hl ht hidle hargs hQf hex hws hdrop
   refine ⟨s₁, hOE, hV, hrd, hmine, hheld, hL₁, hmk₁, hhfT, hmt, hd₁, hl₁, ht₁, hr₁, hdc, hlc,
     fun {c p t V₃ rd₃} hcal hti hret hdom => hk hcal hti hret fun h0 h1 => ?_⟩
   obtain ⟨hL, hfr, hch⟩ := hdom h0 h1
@@ -269,8 +266,8 @@ count word is readable (it is visible, `hvis`) and apart from every
 token's block; it changes the object's count alone, which the other
 threads reach through a reference they use (`OtherAccessible`), and
 stores nothing; it consumes none of the call's, the caller's or a
-marking's parked references (`ha`), and, on a protected object the
-caller holds, none whose increment is pending (`hQ`); no marking reserves
+marking's parked references, nor any whose increment is pending or an
+operation in flight parks (`ha`); no marking reserves
 the object (`hres`), and, seen through a shared count alone, no marking
 has marked it (`hvis`). `hneg` also admits a
 count stuck past the single-threaded range (at most `Layout.rcStuckSt`,
@@ -280,16 +277,15 @@ is, so the step changes only the held count and the ledger. -/
 theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) {a : Nat} {o : Obj}
     {rc' : Int} {V' : AllocView} {rd' : ByteReader}
-    (ha : s.mine a + hf a + s.g.markHeld a < s.g.held a) (hres : ¬ s.g.Reserved a)
+    (ha : s.mine a + hf a + s.g.markHeld a + s.g.pendHeld a + s.g.L.count (.incPending a) <
+      s.g.held a) (hres : ¬ s.g.Reserved a)
     (ho : s.g.V.heap a = some o) (hneg : o.1.rc < 0) (hdec : decRef o.1.rc = some rc')
     (hvis : 0 < s.mine a + hf a ∨ isUnshared o.1.rc = false ∧ ¬ s.g.Marked a)
-    (hrel : DecRefLive a s.g.V s.g.rd (.ok (V', rd')))
-    (hQ : Q a → 0 < hf a →
-      s.mine a + hf a + s.g.markHeld a + 1 + s.g.L.count (.incPending a) ≤ s.g.held a) :
+    (hrel : DecRefLive a s.g.V s.g.rd (.ok (V', rd'))) :
     OtherStep A Q hf (single a) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q + 0 - single a q,
         s.g.L ++ (if (rawCount o.1.rc).isSome ∧ rc' = o.1.rc then [.skippedDrop a] else []),
-        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩, s.mine, s.mineTok, s.hfTok⟩ := by
+        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok⟩ := by
   have ha1 : 1 ≤ s.g.held a := by omega
   obtain ⟨haD, -⟩ := hd.inv.1.held_live ha1
   have hv : Visible hf s a := .root (by
@@ -308,22 +304,22 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
   rw [hdec] at hdec₂; cases hdec₂
   have hheap : ∀ x, x ≠ a → V'.heap x = s.g.V.heap x := fun x hx => by
     rw [hV']; simp [LeanHeap.setRc, hx]
-  have hroot : OtherAccessible hf s a := .root (.inl ha)
-  refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl⟩,
-    fun q => ?_, fun q hq hq' => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+  have hroot : OtherAccessible hf s a := .root (.inl (by omega))
+  refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl, rfl⟩,
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun r b hr => ?_, rfl⟩
+    fun r b hr => ?_, rfl, rfl, fun op hop y hy oy hoy => ?_⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ha ⊢
     by_cases e : q = a
     · subst e; simp only [single_self]; omega
     · simp only [single_ne e]; omega
-  · have := hd.committed q hq hq'
-    simp only [GState.markHeld] at this ha hQ ⊢
+  · have := hd.committed q
+    simp only [GState.markHeld] at this ha ⊢
     by_cases e : q = a
-    · subst e; simp only [single_self]; have := hQ hq hq'; omega
-    · simp only [single_ne e, Nat.zero_add]; exact this
+    · subst e; simp only [single_self]; omega
+    · simp only [single_ne e, Nat.zero_add]; omega
   · rcases hx with hx | hx
     · by_cases e : x = a
       · subst e; exact .inr (.inl hroot)
@@ -373,6 +369,15 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     refine ⟨hheap r hra, hrD, hrR, fun z => ?_⟩
     simp only [List.count_append]
     split <;> simp
+  · -- a lender's object keeps its body and its `stale` entries; only `a`'s count moves
+    refine ⟨?_, fun h => PendingOp.OK.nodes_notD (hd.pendWF.lender op hop) hy h, fun z => ?_⟩
+    · by_cases e : y = a
+      · subst e; rw [ho] at hoy; cases hoy
+        exact ⟨({ o.1 with rc := rc' }, o.2), by rw [hV']; simp [LeanHeap.setRc, ho], rfl,
+          fun h => by omega⟩
+      · exact ⟨oy, by rw [hheap y e]; exact hoy, rfl, id⟩
+    · simp only [List.count_append]
+      split <;> simp
 
 /-! ## The scalar arm's drops -/
 
@@ -399,7 +404,7 @@ def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunStat
       ∀ V₁ rd₁ L₂, DecRef w σ.g.V σ.g.rd (.ok (V₁, rd₁)) → DropSkips σ.g.V.heap V₁.heap w L₂ →
         DecEachDom A Q hf ⟨⟨V₁, rd₁, fun q => σ.g.held q - single w q, σ.g.L ++ L₂, σ.g.D, σ.g.dels,
           σ.g.raw,
-          σ.g.resv, σ.g.marks⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
+          σ.g.resv, σ.g.marks, σ.g.pend⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
 
 /-- **`DecEach` as the call's own steps**, from a laid-out state of the
 discipline in which the call holds the words' references, each drop's
@@ -427,7 +432,7 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
       obtain ⟨⟨hL, hfr, hch⟩, hnext⟩ := hdom
       have hw1 : 1 ≤ σ.mine w := by have := hw w; rw [argRefs_cons_obj hs] at this; simp at this; omega
       obtain ⟨L₂, hS, hr₁⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := OtherStep A Q hf) σ
-        (hd.dropPreGlobal hl hw1 hL hfr) hdec hw1
+        (hd.dropPreGlobal hl hw1 (fun x hx c hc ht => .inl (hL x hx c hc ht)) hfr) hdec hw1
         (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)) hidle
       have hd₁ := (hr₁.call hd).1
       have hl₁ := hr₁.laid hd hl
@@ -538,9 +543,8 @@ code's run (`CodeLiftsAt`'s `P`), then at the state `OverReturn`'s own step leav
 (`OverExit`):
 - a scalar `f`: the drops of the arguments (`DecEachDom`);
 - `fix_args`: a packable result and the release's domain (`ReleaseDom`);
-- a saturated call: the kept references to protected objects committed
-  (`hcom` of `ReleaseClosure.nestRun`), the release's domain, and the
-  code's sequential contract at that entry (`CodeLiftsAt`);
+- a saturated call: the release's domain, and the code's sequential
+  contract at that entry (`CodeLiftsAt`);
 - an over-application: `OverCall.composeRun`'s premises at entry, the
   code's run tied to its contract, ending where the drop of a shared
   `f` after the call has its domain (`ResumeDropOK`), and where the
@@ -556,18 +560,12 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
       | .under => (∀ r V' rd', FixArgs E f args σ.g.V σ.g.rd (.ok (r, V', rd')) → Packable r) ∧
           ReleaseDom Q σ.g f hdr fn ar fixed
       | .exact =>
-        (∀ q, Q q → hf q = 0 → 0 < σ.mine q - single f q - argRefs args q →
-          σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
         ReleaseDom Q σ.g f hdr fn ar fixed ∧
         ∀ spec, S fn = some spec → ∀ V₁ rd₁, ReleaseClosure f σ.g.V σ.g.rd V₁ rd₁ →
           ∀ s₁, ReleaseEntry σ f fixed V₁ rd₁ s₁ →
           CodeLiftsAt A Q (s₁.calleeHf hf (argRefs (fixed ++ args))) E (s₁.callee (argRefs (fixed ++ args)))
             spec (fixed ++ args) V₁ rd₁ fun _ _ => True
       | .over rf =>
-        (∀ q, Q q → hf q = 0 →
-          0 < σ.mine q - (if rf = true ∨ hdr.rc = 1 then single f q else 0) -
-            argRefs (args.take (ar - fixed.length)) q →
-          σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q) ∧
         (hdr.rc = 1 → ¬ Q f) ∧
         (hdr.rc = 1 → StaleOnly σ.g.L f ∧
           (rf = true → AllocBacked σ.g.V f (hdr, .closure fn ar fixed))) ∧
@@ -663,9 +661,9 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       · simp only [e, ↓reduceIte, single_ne e]; omega
     | exact =>
       obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
-      obtain ⟨hcom, ⟨hex, hsh⟩, hcode⟩ := hD
+      obtain ⟨⟨hex, hsh⟩, hcode⟩ := hD
       obtain ⟨s₁, hRE, hV, hrd, hm, -, hhf, hidle₁, -, -, hr₁, hdc, hlc, hk⟩ :=
-        ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hidle hargs hcom hex hsh
+        ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hidle hargs hex hsh
       obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hti, -⟩ := (hcode spec hS V₁ rd₁ hrel s₁ hRE).codeRunsAt
         hdc hlc (hr₁.tokens hd hl ht) hidle₁ hV hrd rfl (fun _ h => h) hpre r V' rd' hpost
       obtain ⟨hrun, hmres⟩ := hk hcal
@@ -673,11 +671,11 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
-      obtain ⟨hcom, hQf, hex, hws, hdrop, hQf', hnext⟩ := hD
+      obtain ⟨hQf, hex, hws, hdrop, hQf', hnext⟩ := hD
       rcases hrest with ⟨-, e⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, hrec⟩
       · cases e
       obtain ⟨s₁, hOE, hV, hrd, hm, -, -, hmk₁, hhf, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
-        OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hidle hargs hcom hQf
+        OverCall.composeRun (A := A) (k := ar - fixed.length) σ hoc ho hd hl ht hidle hargs hQf
           hex hws hdrop hQf'
       have hidle₁ : s₁.g.CallIdle := fun r hr => hidle r (by rw [← hmk₁]; exact hr)
       have hsub : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) +

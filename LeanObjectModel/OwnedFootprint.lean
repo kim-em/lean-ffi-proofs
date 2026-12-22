@@ -512,7 +512,6 @@ says a reserved or marked object is none of `Q`. -/
 theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) :
     Discipline Q₀ hf s :=
   { hd with
-    committed := fun q hq => hd.committed q (hQ₀ q hq)
     present := fun a hq => hd.present a (hQ₀ a hq)
     notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
     skipped := fun a o hq => hd.skipped a o (hQ₀ a hq)

@@ -32,7 +32,7 @@ open LeanObjectModel LeanObjectModelTests.GlobalInv LeanObjectModelTests.RelySte
 private abbrev A : AddrProfile := .aarch64_va48
 
 /-- The call holds `P`; its caller holds the box. -/
-def s (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], [], []⟩, other,
+def s (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], [], [], []⟩, other,
     fun _ => False, fun _ => False⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
@@ -47,8 +47,16 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
       · subst h2; decide
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2]
-  committed := RunState.committed_of_nil rfl fun q hq _ => by
-    obtain rfl := footprint hq; show other 0x40 + caller 0x40 + 0 ≤ held₀ 0x40; decide
+  committed := RunState.committed_of_nil rfl fun q => by
+    simp only [s, other, caller, held₀, heldOf, List.lookup]
+    by_cases h1 : q = 0x400
+    · subst h1; decide
+    · have e1 : (q == 0x400) = false := beq_false_of_ne h1
+      by_cases h2 : q = 0x40
+      · subst h2; decide
+      · have e2 : (q == 0x40) = false := beq_false_of_ne h2
+        simp [e1, e2]
+  pendWF := GState.PendingWF.nil
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -96,7 +104,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
 (`Prim.decRef`, its deletion included) and decrements the box. -/
 example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400) (fun _ => 0) (s rd)
-      ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], []⟩,
+      ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], [], []⟩,
         fun q => other q - single 0x400 q, fun _ => False, fun _ => False⟩ :=
   OwnStep.decRefRun (s rd) (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
     (fun x _ hq hx hpos => by
@@ -135,7 +143,6 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
         show V₀.heap 0x40 = _ by decide
       rw [this] at hx; cases hx; exact absurd hpos (by decide)) (GState.callIdle_nil rfl)
   refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (GState.callIdle_nil rfl)
-    (fun q _ _ h => absurd h (by omega))
     hrun, rfl, ?_, ?_⟩
   · show other 0x400 - single 0x400 0x400 + (other 0x400 - other 0x400) = 0; decide
   · show other 0x40 - single 0x400 0x40 + (other 0x40 - other 0x40) = 0; decide

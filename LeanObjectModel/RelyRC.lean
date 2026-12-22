@@ -124,6 +124,28 @@ with a negative correction). -/
 def resetDown (L : List InFlight) (a : Nat) : Nat :=
   (L.map fun x => match x with | .reset b d => if b = a then (-d).toNat else 0 | _ => 0).sum
 
+/-- A positive reset of `a` is within `resetUp`. -/
+theorem resetUp_ge_of_mem {L : List InFlight} {a : Nat} {d : Int} (h : InFlight.reset a d ∈ L) :
+    d.toNat ≤ resetUp L a := by
+  induction L with
+  | nil => cases h
+  | cons x L ih =>
+    simp only [resetUp, List.map_cons, List.sum_cons] at ih ⊢
+    rcases List.mem_cons.mp h with rfl | h
+    · simp only [ite_true]; omega
+    · have := ih h; omega
+
+/-- A negative reset of `a` is within `resetDown`. -/
+theorem resetDown_ge_of_mem {L : List InFlight} {a : Nat} {d : Int} (h : InFlight.reset a d ∈ L) :
+    (-d).toNat ≤ resetDown L a := by
+  induction L with
+  | nil => cases h
+  | cons x L ih =>
+    simp only [resetDown, List.map_cons, List.sum_cons] at ih ⊢
+    rcases List.mem_cons.mp h with rfl | h
+    · simp only [ite_true]; omega
+    · have := ih h; omega
+
 /-- The ledger of `a`, by entry kind. -/
 theorem ledgerAt_eq_counts (L : List InFlight) (a : Nat) :
     ledgerAt L a = ((L.count (.decPending a) + L.count (.skippedDrop a) + L.count (.ghost a) +
@@ -246,6 +268,33 @@ theorem ledgerAt_map_edgeAsStale (L : List InFlight) (a : Nat) :
     rw [List.map_cons, ledgerAt_cons, ledgerAt_cons, ih]
     cases x <;> rfl
 
+/-- The ledger with each attributed pending increment read as a `stale`
+entry of its edge keeps the global count, when each edge's attributed
+increments and `stale` entries are within its slots. -/
+theorem GlobalCount.edgeAsStale (h : GlobalCount H held L D)
+    (hpend : ∀ r a, 0 < L.count (.edgeInc r a) → ∃ o, H r = some o ∧
+      L.count (.stale r a) + L.count (.edgeInc r a) ≤ o.2.refs.count a) :
+    GlobalCount H held (L.map InFlight.edgeAsStale) D := by
+  refine h.ledger (fun c => by rw [ledgerAt_map_edgeAsStale]) (fun c hc hU => ?_)
+    (fun src c => ?_)
+  · have h0 : ∀ r, L.count (.edgeInc r c) = 0 := fun r =>
+      Nat.eq_zero_of_not_pos fun hp => by
+        obtain ⟨hD, o, ho⟩ := h.target_live (List.count_pos_iff.mp hp) rfl
+        rcases hc with hc | hc
+        · exact hD hc
+        · simp only [InFlight.target] at ho; rw [hc] at ho; cases ho
+    refine hU.of_ledger rfl (fun x hx hxc => ?_) (fun src => by rw [count_map_edgeAsStale, h0]; rfl)
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    cases y with
+    | edgeInc r b =>
+      simp only [InFlight.edgeAsStale, InFlight.target] at hxc; subst hxc
+      have := h0 r; rw [List.count_eq_zero] at this; exact absurd hy this
+    | _ => exact .inl hy
+  · rw [count_map_edgeAsStale]
+    rcases Nat.eq_zero_or_pos (L.count (.edgeInc src c)) with h0 | h0
+    · rw [h0]; exact h.stale_le src c
+    · obtain ⟨o, ho, hle⟩ := hpend src c h0; rw [ho]; exact hle
+
 /-- **The `stale` entries and the attributed pending increments of edges
 to `a` discount edges to it**, when each source with such an increment
 has as many slots to `a` as both together (the discipline's
@@ -255,28 +304,136 @@ theorem GlobalCount.staleTo_add_edgeIncTo_le {H : LeanHeap} {held : Nat → Nat}
     (hpend : ∀ r a, 0 < L.count (.edgeInc r a) → ∃ o, H r = some o ∧
       L.count (.stale r a) + L.count (.edgeInc r a) ≤ o.2.refs.count a) (a : Nat) :
     staleTo L a + edgeIncTo L a ≤ edgesFrom H S a := by
-  have hL : GlobalCount H held (L.map InFlight.edgeAsStale) D := by
-    refine h.ledger (fun c => by rw [ledgerAt_map_edgeAsStale]) (fun c hc hU => ?_)
-      (fun src c => ?_)
-    · have h0 : ∀ r, L.count (.edgeInc r c) = 0 := fun r =>
-        Nat.eq_zero_of_not_pos fun hp => by
-          obtain ⟨hD, o, ho⟩ := h.target_live (List.count_pos_iff.mp hp) rfl
-          rcases hc with hc | hc
-          · exact hD hc
-          · simp only [InFlight.target] at ho; rw [hc] at ho; cases ho
-      refine hU.of_ledger rfl (fun x hx hxc => ?_) (fun src => by rw [count_map_edgeAsStale, h0]; rfl)
-      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-      cases y with
-      | edgeInc r b =>
-        simp only [InFlight.edgeAsStale, InFlight.target] at hxc; subst hxc
-        have := h0 r; rw [List.count_eq_zero] at this; exact absurd hy this
-      | _ => exact .inl hy
-    · rw [count_map_edgeAsStale]
-      rcases Nat.eq_zero_or_pos (L.count (.edgeInc src c)) with h0 | h0
-      · rw [h0]; exact h.stale_le src c
-      · obtain ⟨o, ho, hle⟩ := hpend src c h0; rw [ho]; exact hle
+  have hL := h.edgeAsStale hpend
   have := hL.staleTo_le hS a
   rwa [staleTo_map_edgeAsStale] at this
+
+/-- A sum over a list strictly below another, pointwise below with one
+member strictly. -/
+theorem sum_map_lt_of_mem {S : List Nat} {f g : Nat → Nat} (h : ∀ b ∈ S, f b ≤ g b) {y : Nat}
+    (hy : y ∈ S) (hlt : f y < g y) : (S.map f).sum < (S.map g).sum := by
+  induction S with
+  | nil => cases hy
+  | cons b S ih =>
+    simp only [List.map_cons, List.sum_cons]
+    rcases List.mem_cons.mp hy with rfl | hy
+    · have := sum_map_le (S := S) fun b' hb' => h b' (List.mem_cons_of_mem _ hb')
+      omega
+    · have := ih (fun b' hb' => h b' (List.mem_cons_of_mem _ hb')) hy
+      have := h b List.mem_cons_self
+      omega
+
+/-- **The edges a drop's exhausted set does not account for.** In the
+global count, with each attributed pending increment within its edge's
+slots: for a set `R` of objects with no `stale` entry or attributed
+pending increment to `a`, the edges to `a` from outside `R` cover every
+`stale` entry and attributed pending increment about `a`, and exceed them
+when one object outside `R` has more slots to `a` than its own (a
+lender's edge). -/
+theorem GlobalCount.margin (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S)
+    (hpend : ∀ r a, 0 < L.count (.edgeInc r a) → ∃ o, H r = some o ∧
+      L.count (.stale r a) + L.count (.edgeInc r a) ≤ o.2.refs.count a)
+    {R : List Nat} (hR : R.Nodup) (hRS : ∀ x ∈ R, x ∈ S) {a : Nat}
+    (hnoR : ∀ y ∈ R, L.count (.stale y a) = 0 ∧ L.count (.edgeInc y a) = 0)
+    {k : Nat} (hk : k ≤ 1) (hlend : k = 1 → ∃ y oy, y ∉ R ∧ H y = some oy ∧
+      L.count (.stale y a) + L.count (.edgeInc y a) < oy.2.refs.count a) :
+    staleTo L a + edgeIncTo L a + edgesFrom H R a + k ≤ edgesFrom H S a := by
+  have hL := h.edgeAsStale hpend
+  let L' := L.map InFlight.edgeAsStale
+  let S' := S.filter fun x => !decide (x ∈ R)
+  have hS' : S'.Nodup := hS.1.filter _
+  have hperm : (R ++ S').Perm S := by
+    refine (List.perm_ext_iff_of_nodup (List.nodup_append.mpr ⟨hR, hS',
+      fun x hx y hy hxy => ?_⟩) hS.1).mpr fun x => ?_
+    · subst hxy; simp only [S', List.mem_filter, Bool.not_eq_true', decide_eq_false_iff_not] at hy
+      exact hy.2 hx
+    · simp only [S', List.mem_append, List.mem_filter, Bool.not_eq_true', decide_eq_false_iff_not]
+      constructor
+      · rintro (h | h)
+        · exact hRS x h
+        · exact h.1
+      · intro h; by_cases hx : x ∈ R
+        · exact .inl hx
+        · exact .inr ⟨h, hx⟩
+  have hsplit : edgesFrom H S a = edgesFrom H R a + edgesFrom H S' a := by
+    rw [← edgesFrom_perm hperm, edgesFrom_append]
+  let T := L'.filter fun x => decide (x.target = a) && x.src.isSome
+  have hst := hL.stale_le
+  have hTp : ∀ x ∈ T, x.target = a ∧ x.src.isSome := fun x hx => by
+    have := (List.mem_filter.mp hx).2
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+    exact this
+  have hcT : ∀ c, T.count (.stale c a) = L'.count (.stale c a) := fun c => by
+    simp only [T]
+    simp [InFlight.target, InFlight.src]
+  have hT : ∀ x ∈ T, x.target = a → ∃ c ∈ S', x = .stale c a := fun x hx _ => by
+    obtain ⟨h1, h2⟩ := hTp x hx
+    obtain ⟨c, rfl⟩ := InFlight.eq_stale h1 h2
+    have hmem := (List.mem_filter.mp hx).1
+    refine ⟨c, ?_, rfl⟩
+    simp only [S', List.mem_filter, Bool.not_eq_true', decide_eq_false_iff_not]
+    refine ⟨stale_mem_support hS (fun src => hst src a) hmem, fun hc => ?_⟩
+    have h0 := hnoR c hc
+    have hpos := List.count_pos_iff.mpr hmem
+    simp only [L', count_map_edgeAsStale] at hpos
+    omega
+  have hl := ledgerAt_stale hS' hT
+  rw [ledgerAt_of_stale hTp] at hl
+  have hsum : ((S'.map fun c => T.count (.stale c a)).sum : Nat) + k ≤ edgesFrom H S' a := by
+    rcases Nat.lt_or_ge k 1 with hk0 | hk1
+    · have := sum_map_le (S := S') (f := fun c => T.count (.stale c a))
+        (g := fun c => ((H c).map fun o => o.2.refs.count a).getD 0) fun c _ => (hcT c).symm ▸ hst c a
+      unfold edgesFrom; omega
+    obtain ⟨y, oy, hyR, hy, hlt⟩ := hlend (by omega)
+    have hyS : y ∈ S' := by
+      simp only [S', List.mem_filter, Bool.not_eq_true', decide_eq_false_iff_not]
+      exact ⟨hS.2 y (by rw [hy]; rfl), hyR⟩
+    have := sum_map_lt_of_mem (S := S') (f := fun c => T.count (.stale c a))
+      (g := fun c => ((H c).map fun o => o.2.refs.count a).getD 0)
+      (fun c _ => (hcT c).symm ▸ hst c a) hyS (by
+        show T.count (.stale y a) < ((H y).map fun o => o.2.refs.count a).getD 0
+        rw [hcT, show L'.count (.stale y a) = L.count (.stale y a) + L.count (.edgeInc y a) from
+          count_map_edgeAsStale L y a, hy]
+        exact hlt)
+    unfold edgesFrom; omega
+  have : staleTo L' a = T.length := rfl
+  have e : staleTo L' a = staleTo L a + edgeIncTo L a := staleTo_map_edgeAsStale L a
+  omega
+
+/-- **What a drop cannot exhaust.** In the global count, with each
+attributed pending increment within its edge's slots and none, nor any
+`stale` entry, from an object the drop of `a` can exhaust to `c`: an
+object `c` off the deletion list whose references, edges outside what
+the drop exhausts and lasting additions exceed the drop's own reference
+(when `c = a`) and its pending, skipped and undercounting acquisitions, by
+one, or by none and an edge from an object the drop cannot exhaust that
+its ledger does not discount (a lender's), is not exhausted. -/
+theorem GlobalCount.not_exhausts (h : GlobalCount H held L D)
+    (hpend : ∀ r a, 0 < L.count (.edgeInc r a) → ∃ o, H r = some o ∧
+      L.count (.stale r a) + L.count (.edgeInc r a) ≤ o.2.refs.count a)
+    {a c : Nat} (hcD : c ∉ D)
+    (hno : ∀ y, DropExhausts H a y → L.count (.stale y c) = 0 ∧ L.count (.edgeInc y c) = 0)
+    {k : Nat} (hk : k ≤ 1) (hlend : k = 1 → ∃ y oy, ¬ DropExhausts H a y ∧ H y = some oy ∧
+      L.count (.stale y c) + L.count (.edgeInc y c) < oy.2.refs.count c)
+    (hm : (if c = a then 1 else 0) + L.count (.incPending c) + L.count (.skippedInc c) +
+      resetDown L c < held c + L.count (.decPending c) + L.count (.skippedDrop c) +
+        L.count (.ghost c) + resetUp L c + k) :
+    ¬ DropExhausts H a c := by
+  intro hE
+  have hG := h
+  obtain ⟨S, hS, -⟩ := hG
+  cases hE with
+  | @mk _ o n R ho hn hR hRex hle =>
+    have hRS : ∀ x ∈ R, x ∈ S := fun x hx => by
+      cases hRex x hx with
+      | mk _ hx' _ _ _ _ => exact hS.2 x (by rw [hx']; rfl)
+    have hmar := h.margin hS hpend hR hRS (a := c) (fun y hy => hno y (hRex y hy)) hk
+      (fun e => let ⟨y, oy, hy, hoy, hlt⟩ := hlend e
+        ⟨y, oy, fun hm => hy (hRex y hm), hoy, hlt⟩)
+    have hc := h.count_eq hS ho hcD (rawCount_of_logical hn)
+    have hl := ledgerAt_eq_counts L c
+    unfold acquiring at hl
+    split at hm <;> split at hle <;> omega
 
 end Counts
 
