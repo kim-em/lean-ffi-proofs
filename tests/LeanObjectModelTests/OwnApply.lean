@@ -123,4 +123,197 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     have : s.mine 0x300 = 1 := by decide
     simp [single] at h300; omega
 
+/-! ## A resumed drop that frees
+
+`mC`, a capture-free closure of the identity, multi-threaded at count
+`-2`, outside the protected objects (none here): the call holds one
+reference, another thread the other. `apply_oversat` of `mC` to two
+scalars keeps it over the identity's call; during the call the other
+thread releases its reference (`OtherStep.releaseLive`, the count to
+`-1`, on the bytes), so the drop after the call frees `mC` and its
+block. -/
+
+def mHdr : ObjHdr := ⟨-2, 0, 0, Layout.tagClosure⟩
+def mC : Obj := (mHdr, .closure 0x1000 1 [])
+
+def ml : List (Nat × Obj) := [(0x40, mC)]
+
+def mV : AllocView := ⟨.ofList ml, [], [(0x40, 24)]⟩
+
+def mrd : ByteReader := readerOf ml
+
+def mheld : Nat → Nat := heldOf [(0x40, 2)]
+
+def mmine : Nat → Nat := heldOf [(0x40, 1)]
+
+def mQ : Nat → Prop := fun _ => False
+
+def mhf : Nat → Nat := fun _ => 0
+
+def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+
+theorem mwf : mV.WF A mrd := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ mV.blocks, ((LeanHeap.ofList ml b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ ml, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList ml b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [mV] at hq
+
+/-- `mV`'s only object is `mC`. -/
+theorem mV_only {c : Nat} {o : Obj} (h : mV.heap c = some o) : c = 0x40 ∧ o = mC := by
+  have := mem_of_lookup h
+  simp only [ml, List.mem_singleton, Prod.mk.injEq] at this
+  exact this
+
+theorem mdisc : Discipline mQ mhf ms where
+  inv := show GlobalInv mV mheld [] [] from
+    ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
+  held_ge q := by
+    show mmine q + 0 ≤ mheld q
+    simp only [mmine, mheld, heldOf, List.lookup]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · have e' : (q == 0x40) = false := beq_false_of_ne e
+      simp [e']
+  committed _ h := h.elim
+  present _ h := h.elim
+  notDeleting _ _ h := by cases h
+  skipped _ _ _ _ h := by cases h
+  undercount _ _ _ _ _ h := by cases h
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [ms])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+
+theorem mlaid : ms.Laid A mhf := mwf.laid.laidOff
+
+theorem mtoks : ms.g.TokensOK := by
+  refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [ms, mV] at hb
+
+theorem nil_view (V : AllocView) : V = { V with heap := fun c => (V.heap c).map fun o =>
+    ({ o.1 with rc := incIter o.1.rc (([] : List Nat).count c) }, o.2) } := by
+  cases V with
+  | mk heap pending blocks =>
+    congr 1; funext c; cases h : heap c <;> simp [h, incIter]
+
+/-- `apply_oversat`'s increments of no fixed argument change nothing. -/
+theorem mOverCall : OverCall false 0x40 mHdr 0x1000 1 [] 24 ms.g.V ms.g.rd mV mrd := by
+  unfold OverCall
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [iteF (show mHdr.rc ≠ 1 by decide)]
+  have e : (ObjBody.closure 0x1000 1 []).refs = [] := by decide
+  rw [e]
+  exact ⟨nil_view mV, fun _ _ => rfl, fun c o _ hne => absurd rfl hne⟩
+
+/-- After the other thread's release: `mC` at `-1`, on the bytes. -/
+def mV₁ : AllocView := { mV with heap := mV.heap.setRc 0x40 (-1) }
+
+def mrd₁ : ByteReader := writeBytes mrd 0x40 (rcBytes (-1))
+
+def mC₁ : Obj := (⟨-1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])
+
+theorem mV₁_at : mV₁.heap 0x40 = some mC₁ := by decide
+
+theorem mV₁_only {c : Nat} {o : Obj} (h : mV₁.heap c = some o) : c = 0x40 := by
+  by_cases e : c = 0x40
+  · exact e
+  · simp only [mV₁, LeanHeap.setRc, e, ↓reduceIte] at h; exact (mV_only h).1
+
+theorem mrel : DecRefLive 0x40 mV mrd (.ok (mV₁, mrd₁)) :=
+  ⟨mC, -1, rfl, by decide, mC, rfl, rfl,
+    fun x hx => writeBytes_writesOnly mrd 0x40 (rcBytes (-1)) x (by simpa [rcBytes] using hx),
+    writeBytes_bytesAt _ _ _⟩
+
+/-- After the drop: nothing; `mC`'s block gone. -/
+def mV₃ : AllocView := { mV₁ with heap := fun _ => none, blocks := mV₁.blocks.filter fun b => b.1 ∉ [0x40] }
+
+theorem mdel : Deletion mV₁.heap 0x40 [0x40] (fun _ => none) where
+  nodup := by decide
+  head := rfl
+  lifo := ⟨1, by decide⟩
+  order := by
+    intro i hi
+    simp only [List.length_singleton, Nat.lt_one_iff] at hi; subst hi
+    refine ⟨mC₁, mV₁_at, ?_⟩
+    simp [edgesFrom, mC₁]; decide
+  freed _ _ := rfl
+  survivors c o hc hcF := absurd (mV₁_only hc) (by simpa using hcF)
+  absent _ _ := rfl
+
+theorem mdrop : DecRef 0x40 mV₁ mrd₁ (.ok (mV₃, mrd₁)) :=
+  ⟨mC₁, mV₁_at, by
+    show ∃ F H', Deletion mV₁.heap 0x40 F H' ∧ _ ∧ _
+    exact ⟨[0x40], fun _ => none, mdel, rfl, fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
+
+/-- **A resumed drop that frees** (`OverCall.composeRun`):
+`apply_oversat` of `mC` to two scalars, the identity's run nested,
+during which another thread releases its reference to `mC`
+(`OtherStep.releaseLive`, the callee's frame holding the caller's kept
+one); the drop after the call then frees `mC` and its block, its domain
+at the code's end (`ResumeDropOK`) met, the entry-decided rest derived.
+The caller ends holding nothing. -/
+example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
+    GRun (OwnStep A mQ mhf) (OtherStep A mQ mhf) c p ms σ₃ ∧ σ₃.g.V = mV₃ ∧
+      σ₃.g.V.heap 0x40 = none ∧ σ₃.g.V.blocks = [] ∧ σ₃.mine 0x40 = 0 := by
+  obtain ⟨s₁, hV, hrd, hm, hheld, hL, -, -, -, -, ht₁, -, hdc, hlc, hk⟩ :=
+    OverCall.composeRun (A := A) (Q := mQ) (hf := mhf) (k := 1) (args := [box 0, box 3]) ms
+      mOverCall rfl mdisc mlaid mtoks
+      (fun q => by
+        rw [argRefs_scalars]
+        simp only [ms, mmine, heldOf, List.lookup, single]
+        by_cases e : q = 0x40
+        · subst e; decide
+        · have e' : (q == 0x40) = false := beq_false_of_ne e
+          simp [e', e])
+      (fun _ h => h.elim) (fun _ h => h) (fun h => absurd h (by decide)) (fun _ _ _ h => h.elim)
+      (fun h => nomatch h) (fun _ _ h => h.elim)
+  obtain ⟨K, hLK, hK⟩ := hL rfl
+  let a : Nat → Nat := argRefs ([] ++ [box 0, box 3].take 1)
+  have ha : ∀ q, a q = 0 := fun q => by simp only [a, List.nil_append]; exact argRefs_take q
+  have hm40 : s₁.mine 0x40 = 1 := by rw [hm]; decide
+  have hh40 : s₁.g.held 0x40 = 2 := by rw [hheld]; decide
+  have hκV : (s₁.callee a).g.V = mV := hV
+  have hκrd : (s₁.callee a).g.rd = mrd := hrd
+  have hstep := OtherStep.releaseLive (A := A) (s := s₁.callee a) hdc hlc ht₁ (a := 0x40) (o := mC) (rc' := -1)
+    (by show a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)) < s₁.g.held 0x40
+        rw [ha, hm40, hh40]; decide)
+    (by rw [hκV]; rfl) (by decide) (by decide)
+    (.inl (by show 0 < a 0x40 + (mhf 0x40 + (s₁.mine 0x40 - a 0x40)); rw [ha, hm40]; decide))
+    (by rw [hκV, hκrd]; exact mrel) (fun h => h.elim)
+  have hite : (if (rawCount mC.1.rc).isSome ∧ (-1 : Int) = mC.1.rc then [InFlight.skippedDrop 0x40]
+      else []) = [] := by decide
+  rw [hite, List.append_nil] at hstep
+  obtain ⟨σ₃, hV₃, -, -, hm₃, hrun⟩ := hk (GRun.env hstep (.done _))
+    (by
+      show OverReturn false 0x40 mHdr 24 mrd mV₁ mrd₁ mV₃ mrd₁
+      unfold OverReturn
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [iteF (show mHdr.rc ≠ 1 by decide)]
+      exact mdrop)
+    (fun _ _ => by
+      refine ⟨fun x hx c _ _ => ?_, fun c _ oc hoc => ?_, fun b ob hb _ hob => ?_⟩
+      · -- the ledger is `apply_oversat`'s skips, of untracked counts: there are none
+        have hx' : x ∈ K := by
+          have : x ∈ s₁.g.L := hx
+          rw [hLK] at this; simpa [ms] using this
+        obtain ⟨-, o, ho, hu, -⟩ := hK x hx'
+        obtain ⟨-, rfl⟩ := mV_only ho
+        exact absurd hu (by decide)
+      · obtain rfl := mV₁_only hoc
+        rw [mV₁_at] at hoc; cases hoc
+        exact ⟨by simp [AllocBacked, mC₁, mV₁, mV, Obj.extent]; decide, fun h => absurd rfl h⟩
+      · exact absurd (mV₁_only hob) hb)
+  refine ⟨_, _, σ₃, hrun, hV₃, by rw [hV₃]; rfl, by rw [hV₃]; decide, ?_⟩
+  rw [hm₃]
+  show a 0x40 + (s₁.mine 0x40 - a 0x40) - _ = 0
+  rw [ha, hm40]; decide
+
 end LeanObjectModelTests.OwnApply

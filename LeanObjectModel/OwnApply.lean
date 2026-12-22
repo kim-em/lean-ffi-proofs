@@ -232,9 +232,10 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     (hvis : 0 < s.mine a + hf a ∨ isUnshared o.1.rc = false)
     (hrel : DecRefLive a s.g.V s.g.rd (.ok (V', rd')))
     (hQ : Q a → 0 < hf a → s.mine a + hf a + 1 + s.g.L.count (.incPending a) ≤ s.g.held a) :
-    ∃ L', OtherStep A Q hf (single a) (fun _ => 0) s
-      ⟨⟨V', rd', fun q => s.g.held q + 0 - single a q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv⟩,
-        s.mine, s.mineTok, s.hfTok⟩ := by
+    OtherStep A Q hf (single a) (fun _ => 0) s
+      ⟨⟨V', rd', fun q => s.g.held q + 0 - single a q,
+        s.g.L ++ (if (rawCount o.1.rc).isSome ∧ rc' = o.1.rc then [.skippedDrop a] else []),
+        s.g.D, s.g.dels, s.g.raw, s.g.resv⟩, s.mine, s.mineTok, s.hfTok⟩ := by
   have ha1 : 1 ≤ s.g.held a := by omega
   obtain ⟨haD, -⟩ := hd.inv.1.held_live ha1
   have hv : Visible hf s a := .root (by
@@ -254,10 +255,10 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
   have hheap : ∀ x, x ≠ a → V'.heap x = s.g.V.heap x := fun x hx => by
     rw [hV']; simp [LeanHeap.setRc, hx]
   have hroot : Accessible hf s a := .root (.inl ha)
-  refine ⟨_, ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩,
+  refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl⟩,
     fun q => ?_, fun q hq hq' => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
-    OtherStep.staleRule_of fun y z _ _ => ?_⟩⟩
+    OtherStep.staleRule_of fun y z _ _ => ?_⟩
   · have := hd.held_ge q
     by_cases e : q = a
     · subst e; simp only [single_self]; omega
