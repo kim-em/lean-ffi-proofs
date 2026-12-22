@@ -450,9 +450,13 @@ closure, that a protected closure's count is at most 0 at its dispatch
 as A3d-3a asks. For `fix_args`, that its grant's base is packable (the
 deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
 `fix_args` from the dispatch, its inner steps those `Bi` admits and
-realized along the walk from the dispatch (`ApplyPhaseEnvP`: a log whose
-gaps no run of other threads' steps takes, such as one taking the
-call's pending block away and back, asks nothing): A3d-3a's `ApplyDomI`
+realized along the walk from the dispatch (`ApplyPhaseEnvP`, which
+checks a gap only when the preceding primitive's post-state is
+`ApplyReadyP`: a log with a gap no run of other threads' steps takes,
+such as one taking the call's pending block away and back, asks nothing
+where the walk reaches the gap at a ready state; after a post-state that
+is not ready, such as the one an exclusive `f`'s free leaves, the later
+gaps go unchecked): A3d-3a's `ApplyDomI`
 asks it on `FixArgs`'s success. Its walk is asked at a packable base
 alone: the call's own grant is `AllocStep.alloc`, which asks it, so
 after a grant at another base no state is one the run reaches. Each arm is asked when the
