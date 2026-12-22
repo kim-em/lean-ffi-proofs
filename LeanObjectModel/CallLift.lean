@@ -1191,7 +1191,9 @@ It asks nothing of the other threads' steps, and is not preserved by
 them: at a state reached through one, re-anchored as a lift
 (`RunState.eq_lift`), it applies again from the discipline the step
 keeps (`OtherStep.discipline`) once its other premises hold there (the
-step keeps neither the roots nor the interim premises), which a code's
+interim premises must be established again: another thread may drop the
+last reference outside the call to an object the call reads whose one
+slot an `edgeInc` discounts, so `hedge` fails), which a code's
 run among other threads' steps is to use (STATUS.md, item A3d). -/
 theorem Discipline.callReads_lift {K : List InFlight} {s : CallState}
     (hd : Discipline Q hf (κ.lift K s))
