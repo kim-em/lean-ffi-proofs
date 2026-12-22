@@ -1728,7 +1728,15 @@ and its exit are on main.
     (`OtherStep` at `Q`) leaving its view and bytes, the actual one
     among them (an event no step of theirs leaves from that state asks
     nothing), each continuation asked only of a state of the discipline,
-    laid out, with well-formed tokens; every lifted run (`ILiftTrace`)
+    laid out, with well-formed tokens; every lifted run (`ILiftTrace`:
+    each operation's run of the call's own steps alone, after A3d-2,
+    which closed #139's gap of other threads' steps inside an
+    operation's run, not named by the observation, so that
+    every other threads' step of a lifted run is one an observed
+    `.env` event names: the lifted runs respect the observation's event
+    boundaries, though an event fixes only the view and bytes it
+    leaves, and an operation only its lifted next state, not which
+    steps reach them; `ILiftTrace.grun_own`)
     ends where `Fin` holds (`ILifts.fin`), and along the steps
     `IEnvSteps` names (none for a sequential execution,
     `IEnvSteps.own`) one exists, `ILifts.run` giving the run of own and other steps

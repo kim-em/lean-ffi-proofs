@@ -33,8 +33,11 @@ hf) (OtherStep A Ψ Q hf)`):
   their events, some step of theirs to its view and bytes; none for an
   observation of the call's operations alone (`IEnvSteps.own`).
 - **Lifted runs** (`ILiftTrace`): for each operation, a run of the
-  call's own steps to its lifted next state; for each other threads'
-  event, a step of theirs to its view and bytes. Under `ILifts`, from a
+  call's own steps alone, no other threads' step among them, to its
+  lifted next state; for each other threads' event, a step of theirs to
+  its view and bytes, so every other threads' step of a lifted run is
+  one its observation names (none for an observation of the call's
+  operations alone, `ILiftTrace.grun_own`). Under `ILifts`, from a
   state of the discipline at `Q`, laid out, with well-formed tokens,
   every lifted run ends at a state at the run's last call state where
   `Fin` holds (`ILifts.fin`); along the steps `IEnvSteps` names one
@@ -262,11 +265,15 @@ theorem IEnvSteps.own {Q : Nat → Prop} {hf : Nat → Nat} :
 
 /-- **A lifted run of an observation**, from the run state `σ` the call
 state `s` lifts to, through the events `evs`, to `τ`: for each of the
-call's operations, a run of its own steps to the lift of `σ` to its
+call's operations, a run of its own steps alone, no other threads' step
+among them, to the lift of `σ` to its
 next state (`RunState.liftIn`, `σ`'s ledger followed by a record of
 skips `K₂` the operation may leave, the global token lists as it leaves
 them, `tokNext`); for each other threads' event, a step of theirs
-(`OtherStep`, at `Q`) to a state at its view and bytes. The trace of an
+(`OtherStep`, at `Q`) to a state at its view and bytes. So every other
+threads' step of a lifted run is one the observation names: an
+operation's run admits none (`GRun` with no environment step), which
+`CallStep.liftOwnIn` gives for any environment. The trace of an
 interleaved execution as the model runs it: `ILifts` gives `Fin` at
 the end of every one (`ILifts.fin`), and `IEnvSteps` that one exists
 (`ILifts.trace`). -/
@@ -276,7 +283,7 @@ inductive ILiftTrace (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) 
   | own {σ τ : RunState} {s t : CallState} {evs : List CallEvent} {K₂ : List InFlight}
       {c p : Nat → Nat} :
       CallStepSkips s t K₂ →
-      GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ
+      GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ
         (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)) →
       ILiftTrace A Ψ Q₀ Q hf
         (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)) t evs τ →
@@ -294,8 +301,24 @@ theorem ILiftTrace.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunS
     ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ := by
   induction h with
   | nil σ _ => exact ⟨_, _, .done σ⟩
-  | own _ hr _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, hr.append hr'⟩
+  | own _ hr _ ih =>
+    obtain ⟨c, p, hr'⟩ := ih
+    exact ⟨_, _, (hr.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim).append hr'⟩
   | env hO _ _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .env hO hr'⟩
+
+/-- **A lifted run of an observation of the call's operations alone
+takes no other threads' step**: each operation's run admits none
+(`ILiftTrace.own`), and there is no other threads' event. -/
+theorem ILiftTrace.grun_own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} :
+    ∀ {tr : List CallState} {σ τ : RunState} {s : CallState},
+      ILiftTrace A Ψ Q₀ Q hf σ s (tr.map .own) τ →
+      ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ τ
+  | [], _, _, _, h => by cases h; exact ⟨_, _, .done _⟩
+  | _ :: _, _, _, _, h => by
+    cases h with
+    | own _ hr htr =>
+      obtain ⟨c, p, hr'⟩ := ILiftTrace.grun_own htr
+      exact ⟨_, _, hr.append hr'⟩
 
 section Run
 
@@ -322,7 +345,8 @@ theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ 
     intro σ τ hI htr hA hd hl ht
     obtain ⟨-, -, hk⟩ := hI
     cases htr with
-    | own hS hr htr =>
+    | own hS hr₀ htr =>
+    have hr := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
     have e := hA.eq_liftIn fun q => by have := hd.held_ge q; omega
     have ht₀ : (σ.liftIn [] s σ.g.raw σ.g.resv).g.TokensOK := by rw [e]; exact ht
     have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht₀
@@ -362,14 +386,15 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
     obtain ⟨K₂, hS, c, p, hr⟩ := CallStep.liftOwnIn (Q := Q₀) (hf := hf) (κ := σ) (K := [])
       hidle hA.raw hA.resv hA.nodup hs (by rw [e]; exact hd.mono hQ₀) (by rw [e]; exact hl) ht₀
       (by rw [e]; exact hdom)
-    have hr' := hr (Qm := Q) (env := OtherStep A Ψ Q hf)
-    rw [e, List.nil_append] at hr'
+    have hr₀ := hr (Qm := Q) (env := fun _ _ _ _ => False)
+    rw [e, List.nil_append] at hr₀
+    have hr' := hr₀.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
     have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht₀
     have hd₁ := (hr'.callMut hd hQ₀ hM).1
     have hl₁ := hr'.laidMut hd hQ₀ hM hl
     have ht₁ := hr'.tokensMut hd hQ₀ hM hl ht
     obtain ⟨τ, htr⟩ := ih (hk K₂ hS hd₁ hl₁ ht₁) (hE K₂ hS hd₁ hl₁ ht₁) (hA.liftIn_next hnd) hd₁ hl₁ ht₁
-    exact ⟨τ, .own hS hr' htr⟩
+    exact ⟨τ, .own hS hr₀ htr⟩
   | @env s u V rd evs _ ih =>
     intro σ hI hE hA hd hl ht
     obtain ⟨c, p, σ', hO, hV, hrd, hE'⟩ := hE
