@@ -51,7 +51,19 @@ consumes and produces:
   deletion loop never reaches the fresh address, which no object the
   drop can exhaust refers to (`Deletion.of_set`, `delLoop_set`).
 
-Each run's primitives' domains are premises at the states they run in.
+Each run's primitives' domains are derived at the states they run in
+from the discipline and the layout there (`Discipline.dropPreGlobal`,
+`Discipline.freeObjectPreGlobal`, `Discipline.incDomain`: what the call
+reaches is visible, off the deletion list, so encoded, its count word
+readable and apart), but for what neither says, which is asked at the
+contract's start: for a drop, that no ledger entry about what it can
+exhaust is one without a source, that what it can free is
+allocator-backed, packable unless it is the root and neither a task nor
+an external object, and that it leaves the protected single-threaded
+objects as they were; for an exclusive free, `StaleOnly` and allocator
+backing; for an increment, that it is of no protected single-threaded
+object. A fresh object's allocator bounds are asked of the block the
+call allocates, named by the contract's end view.
 The big-number runs decompose the call-level contracts, in the
 contracts' own order and storage abstraction: a temporary block is
 scratch storage (`ScratchOnly`, as the contracts state it), and a
@@ -539,7 +551,8 @@ theorem NewObj.ownRun_nil {Q : Nat → Prop} {hf : Nat → Nat}
     (fun q => by rw [hnil]; exact Nat.zero_le _) (fun q => by rw [hnil]; exact Nat.zero_le _)
   exact ⟨mt, hmt, by simpa only [hnil, List.count_nil, Nat.sub_zero] using hrun⟩
 
-/-- `lean_alloc_object`'s big number as the call's own steps. -/
+/-- `lean_alloc_object`'s big number as the call's own steps, its grant's bounds
+asked of the object it adds (named by the end view). -/
 theorem NewBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
     (s : RunState) {bytes : List UInt8} {r : Nat} {V' : AllocView} {rd' : ByteReader}
@@ -1080,6 +1093,9 @@ block the call's new raw token), a shared one's fixed arguments
 incremented (`OwnStep.incEachRun`). The call consumes its reference to
 `f` but for a shared `f` through `apply_oversat` (dropped after the
 call, `OverReturn.ownRun`), and gains the fixed arguments' references.
+Its domains are derived as `ReleaseClosure.ownRun`'s, the rest asked at
+the start; through `apply_oversat` an exclusive `f`'s retired block is
+the call's token (`mt (f, n)`).
 The state is laid out (`RunState.Laid`): the closure, which the call
 holds, is visible and off the deletion list, so encoded in the bytes,
 and the arm its ghost count selects is the one `lean_is_exclusive`
@@ -1235,11 +1251,14 @@ string `a`: for no literal, `a` dropped (`OwnStep.decRefRun`); for one,
 scratch storage written (`Prim.scratch`), `a` dropped, the value's number
 (`BigResult.ownRun`, a fresh one) and a fresh `some` constructor holding
 it (`NewObj.ownRun`, the value's reference moved into its slot, `k`).
-The drop's domain is a premise, at the bytes after the scratch storage,
-and that it changes no single-threaded object of `Q`. The allocator's
-bounds are asked only for a literal (`r` not a scalar): the number's
-block is not named by the contract, so its bounds are asked of every
-grant there. -/
+The drop's domain is derived at the bytes after the scratch storage
+(`Discipline.dropPreGlobal`), from its ledger and storage conditions at
+the start (`hL`, `hfr`) and that it changes no single-threaded object
+of `Q` (`hst`). The allocator's bounds are asked of the blocks the call
+allocates, which the end view names: the result cell `r`
+(`V'.heap r = some (ctorObj 1 [w])`, its extent bound derived) and, for
+a big value, the number `w` it holds; for no literal (`r = box 0`, no
+object) the premise is vacuous. -/
 theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
     (s : RunState) {a r : Nat} {V' : AllocView} {rd' : ByteReader}
@@ -1929,12 +1948,17 @@ own pending block are grouped on their side of the release: a shared
 the runtime, is made before the increments, a reordering of writes to a
 block no other step reads or writes. From a state of the
 discipline laid out with well-formed tokens, in which the call holds `f`
-and the arguments. The release's domain is a premise at the state it
-runs in, for every write of the closure's block (`ReleaseClosure.ownRun`'s,
-with the drop's single-threaded objects of `Q` kept up to the contract's
-end view); `r` needs none: no `stale` entry is from `f`, nor from what
-the drop can exhaust (`DropLedgerOK`), so none of them refers to the
-fresh address (`Unreferenced`). -/
+and the arguments. The release's domain is derived at the state it
+runs in, with the block pending and its header and fixed arguments
+written (`ReleaseClosure.ownRun`, from the discipline and the layout
+there), from what `ReleaseClosure.ownRun` asks, stated at the start
+(the heap, the ledger and the blocks are the same with the block
+pending; the protected objects kept up to the contract's end view);
+`r` needs none: no `stale` entry is from `f`, nor from what the drop
+can exhaust (`Discipline.noSrc_of_visible`, what it can exhaust being
+visible), so none of them refers to the fresh address
+(`Unreferenced`). The grant's bounds are asked of the closure's block,
+named by the end view. -/
 theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
     (s : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView} {rd' : ByteReader}

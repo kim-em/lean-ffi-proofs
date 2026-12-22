@@ -17,6 +17,12 @@ to the box the call's reference; no ledger entry is from `P`,
 `Discipline.noSrc_of_mine`), or drop it (`OwnStep.decRefRun`, the drop
 freeing `P` and decrementing the box), each a run of the call's own
 steps with every premise discharged.
+
+The drop's domain is also derived from the discipline and the layout
+(`Discipline.dropPreGlobal`), with only its ledger and storage
+conditions given; and the drop is taken by a callee the call passes `P`
+to, nested in the call's run (`GRun.nest`): the callee's frame is the
+caller's (the call keeps nothing), the callee's own step is the call's.
 -/
 
 namespace LeanObjectModelTests.OwnRuns
@@ -86,5 +92,40 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
     obtain rfl := footprint hq
     have : (s rd).g.V.heap 0x40 = some (RelySteps.box (-3)) := show V₀.heap 0x40 = _ by decide
     rw [this] at hx; cases hx; exact absurd hpos (by decide)
+
+/-- **The drop's domain derived** from the discipline and the layout
+(`Discipline.dropPreGlobal`): only that no ledger entry is about `P`
+without a source (the ledger is empty) and that `P` is allocator-backed,
+of a kind the deletion frees, are given. -/
+example {rd : ByteReader} (hV : V₀.WF A rd) :
+    DropPreGlobal A held₀ other [] [] 0x400 V₀ rd :=
+  (discipline rd).dropPreGlobal (A := A) (hV.laid.laidOff) (show 1 ≤ other 0x400 by decide)
+    (fun _ hx => by cases hx) fun c hc o ho => by
+      obtain rfl := exhausts_eq hc
+      have e : (s rd).g.V.heap 0x400 = some P := show V₀.heap 0x400 = some P by decide
+      rw [e] at ho; cases ho
+      exact ⟨⟨16, by simp [s, V₀]⟩, fun h => absurd rfl h, fun _ _ => by simp [P]⟩
+
+/-- **A callee's run nested in the call's** (`GRun.nest`): the call
+passes `P` to a callee (`(s rd).callee other`, the call keeping nothing,
+so the callee's frame is the caller's), which drops it, one own step of
+the callee's (`OwnStep.decRefRun`, its frame `calleeHf`); seen from the
+call (`resume`), the whole is a run of the call's own steps to the
+drop's end: `P` freed, the box decremented, the call holding nothing. -/
+example {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∃ t, GRun (OwnStep A Q caller) (OtherStep A Q caller) (single 0x400) (fun _ => 0) (s rd) t ∧
+      t.g.V = V₁ ∧ t.mine 0x400 = 0 ∧ t.mine 0x40 = 0 := by
+  obtain ⟨L', hrun⟩ := OwnStep.decRefRun (A := A) (Q := Q)
+    (hf := (s rd).calleeHf caller other)
+    (env := OtherStep A Q ((s rd).calleeHf caller other)) ((s rd).callee other) (pre hV) (drop rd)
+    (show 1 ≤ other 0x400 by decide) fun x _ hq hx hpos => by
+      obtain rfl := footprint hq
+      have : ((s rd).callee other).g.V.heap 0x40 = some (RelySteps.box (-3)) :=
+        show V₀.heap 0x40 = _ by decide
+      rw [this] at hx; cases hx; exact absurd hpos (by decide)
+  refine ⟨_, GRun.nest (discipline rd) (fun _ => Nat.le_refl _) (fun q _ h => absurd h (by omega))
+    hrun, rfl, ?_, ?_⟩
+  · show other 0x400 - single 0x400 0x400 + (other 0x400 - other 0x400) = 0; decide
+  · show other 0x40 - single 0x400 0x40 + (other 0x40 - other 0x40) = 0; decide
 
 end LeanObjectModelTests.OwnRuns
