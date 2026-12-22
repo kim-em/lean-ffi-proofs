@@ -1710,7 +1710,7 @@ and its exit are on main.
     state at all; the write's same two clauses and the retain's `Q`
     clause have no fixture of their own), a free's allocator-backed, and a write's
     lost references on no owning path to a shared object of `Q`
-    (`keepQ`). A valid UTF-8 string stays so under `CallStep.write`
+    (implying `UpdateStep.keepQ`, `UpdateAct.keepQ_of_refs`). A valid UTF-8 string stays so under `CallStep.write`
     (`Utf8Length`, now a premise of the trusted rule: compiled code
     changes a string's bytes only through the runtime's string
     operations, each leaving a valid string given valid operands; tested in
@@ -2019,13 +2019,10 @@ and its exit are on main.
     application's run is over all of `Q`, `t` included, so a `Rely` step
     on it; its count stays unshared, `GRun.unshared_kept`). Asked
     (`ForceDom`, at the states the composition has each phase run in):
-    the thunk's unshared count at entry, the claim's
-    `keepQ` (no protected object at a negative count, multi-threaded or
-    overflowed single-threaded, other than `t` reached
-    from the closure through owning edges: `UpdateStep`'s condition, so
-    a closure capturing a protected shared object fails it even when
-    the caller also holds that object, the limit of `keepQ` recorded
-    under `GRun.callMut` below), `ApplyDom` at the claim state
+    the thunk's unshared count at entry (the claim's `keepQ` asks
+    nothing of the closure since HKEEP: `UpdateStep.keepQ` speaks of
+    stable slots, and a thunk's closure slot is not one, so a closure
+    may capture a protected object, multi-threaded or not), `ApplyDom` at the claim state
     (`RunState.thunkClaim`), and, for a scalar result, its word below
     the address space (a heap result's bounds are derived from the
     layout). `ThunkGetAny.ownRun` (the forced path is the empty run) and
@@ -2046,10 +2043,10 @@ and its exit are on main.
     and read after the forcing through the run's own bytes
     (`GRun.valueAt_owned_run`); the owned get of a forced thunk, the value's count
     incremented and its reference the call's; and, with a nonempty
-    protected remainder, the guards' rejections: the claim's `keepQ` of
-    a closure capturing a protected multi-threaded object the caller
-    also holds, and the increment's of a protected single-threaded
-    value; and a thunk at an overflowed single-threaded count
+    protected remainder, the claim admitting a closure capturing a
+    protected multi-threaded object (which the rule over every slot
+    rejected before HKEEP) and the increment's rejection of a protected
+    single-threaded value; and a thunk at an overflowed single-threaded count
     (`LEAN_RC_STUCK_ST`) forced the same way, its count kept. The scope
     is exactly `lean_thunk_get_core`'s `is_unshared` branch (a positive
     count, or one at or below `LEAN_RC_STUCK_ST`): it skips `mark_mt`,
@@ -2795,11 +2792,17 @@ and its exit are on main.
     and big-number contracts, a whole application, and now a
     single-threaded forcing, `ThunkForce.ownRun`) are runs of
     `OwnStep`s, for which their premises are derived (below). One
-    forcing case `FrameSeg.force` framed is lost with it: a closure
-    capturing a protected shared object the caller also holds directly,
-    which the claim's `keepQ` rejects (tested), so no run of own steps
-    reaches it; it comes back with `keepQ`'s exact retention condition
-    (the entry under `GRun.callMut`). The other case left outside, a
+    forcing case `FrameSeg.force` framed was lost with it until HKEEP:
+    a closure capturing a protected shared object the caller also holds
+    directly, which the claim's `keepQ` then rejected. Now `keepQ`
+    speaks of stable slots only, a closure slot is not one, and
+    `ForceDom` asks nothing of what the closure captures, so capturing
+    a protected object no longer keeps `ThunkForce.ownRun` from
+    covering it (the application must still meet `ForceDom`'s
+    `ApplyDom` at the claim state, `ReleaseDom` included for an
+    exclusive closure); the fixture builds that claim and re-establishes the
+    discipline after it (`OwnForce.lean`), not a whole forcing run of
+    such a closure. The other case left outside, a
     parent with a `stale` edge, is outside the discipline by design.
   - The model's boundary, a parent with a `stale` edge: a word the
     call or its caller sees that is a `stale` source (a `stale` entry
@@ -3077,13 +3080,16 @@ and its exit are on main.
       derived);
       a code run's access evidence (a nested callee `GRun` may acquire
       what the caller kept, which compiled code may not read);
-      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) to a valid string of a right operand built unchecked against `String`'s invariant (`lean_mk_string_unchecked` with a wrong length, bytes that are not UTF-8: no `String` value's object, `IsString.not_of_not_utf8Length`, so excluded for runtime values that represent their types, an extern returning `String` trusted to meet `IsString`; from a valid left operand whose result fits, no `UpdateAct`, `UpdateAct.stringAppend_iff`), and a push (`lean_string_push` called from C, not `String.push`) onto a valid string whose emitted bytes are not UTF-8 (a surrogate's; an out-of-range code point's are wrapped by its casts and masks and may be valid, an `UpdateAct.string`), an update taking out the one owning
-      path to a multi-threaded protected object while another path or a
+      for the call's in-place updates (`GRun.callMut`, `TRun.loan`): an in-place append (`lean_string_append`) to a valid string of a right operand built unchecked against `String`'s invariant (`lean_mk_string_unchecked` with a wrong length, bytes that are not UTF-8: no `String` value's object, `IsString.not_of_not_utf8Length`, so excluded for runtime values that represent their types, an extern returning `String` trusted to meet `IsString`; from a valid left operand whose result fits, no `UpdateAct`, `UpdateAct.stringAppend_iff`), and a push (`lean_string_push` called from C, not `String.push`) onto a valid string whose emitted bytes are not UTF-8 (a surrogate's; an out-of-range code point's are wrapped by its casts and masks and may be valid, an `UpdateAct.string`), an update emptying the last stable slot
+      on a stable owning path to a multi-threaded protected object while another path or a
       caller reference still retains it (`UpdateStep.keepQ` asks that
-      a taken-out reference the object keeps no edge to reach none; the
-      exact retention condition
+      a target whose last stable slot the update empties reach none
+      through stable slots; the exact retention condition
       is not frame-independent, and `OwnStepM.resume` needs the rule to
-      hold of every enclosing frame); for an increment pending on an edge (`edgeInc`):
+      hold of every enclosing frame; queued as KEEPS, a frame-dependent
+      `RetPolicy.Keeps` disjunct on the update arms, with `LiftStepOK`'s
+      write clause; a thunk's claim of its closure, which empties no
+      stable slot, is admitted since HKEEP); for an increment pending on an edge (`edgeInc`):
       a writer's increments one slot at a time (`PendStep.resolve` is
       coarse, all the outstanding slots to one target in one
       `lean_inc_ref_n`, a copy's `lean_inc` per slot being that with one

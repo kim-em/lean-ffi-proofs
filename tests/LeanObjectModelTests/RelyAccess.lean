@@ -1824,7 +1824,8 @@ theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :
       notQ := id
       notD := List.not_mem_nil
       noStale := fun _ => rfl
-      keepQ := fun _ hu => absurd hu (Nat.lt_irrefl 0)
+      keepQ := UpdateAct.keepQ_of_refs (.store (u := 1) (v := 1) (.array (i := 0) rfl))
+        fun _ hu => absurd hu (Nat.lt_irrefl 0)
       consumed_le := fun _ => Nat.zero_le _
       recv := by decide
       view := rfl

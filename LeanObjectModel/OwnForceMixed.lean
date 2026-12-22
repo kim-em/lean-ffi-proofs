@@ -477,8 +477,6 @@ theorem ThunkForceShared.mixedRunAt {Q : Nat → Prop} {hf : Nat → Nat} (σ : 
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
     (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
     {c₂ p₂ : Nat → Nat} {u₀ : RunState} (hrun : GRun (OwnStep A Ψ Q hf) (OtherStep A Ψ Q hf) c₂ p₂ v₁ u₀)
@@ -497,7 +495,7 @@ theorem ThunkForceShared.mixedRunAt {Q : Nat → Prop} {hf : Nat → Nat} (σ : 
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
   -- the claim, of the unshared protected thunk
-  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hkeep hw1 hz1 hidle
+  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hl₁ := hs1.laid (hd.mono hQ₀) hl
   have ht₁ := hs1.tokens hl htk
@@ -547,8 +545,6 @@ theorem ThunkForceShared.mixedRunApplyWith {Q : Nat → Prop} {hf : Nat → Nat}
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
     (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
     (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
@@ -571,7 +567,7 @@ theorem ThunkForceShared.mixedRunApplyWith {Q : Nat → Prop} {hf : Nat → Nat}
   have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
-  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hkeep hw1 hz1 hidle
+  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have ht₁t : (σ.thunkClaim t hdr size c rd₁).g.V.heap t = some (hdr, .sealed .thunk size [0, 0]) :=
     AllocView.setThunk_heap_self _ _ _ _ _ _
@@ -596,7 +592,7 @@ theorem ThunkForceShared.mixedRunApplyWith {Q : Nat → Prop} {hf : Nat → Nat}
   obtain ⟨v, hph, hpub⟩ :=
     hmark u₀ hd₀ (hrun.laid hdv hlv) (hrun.tokens hdv hlv htkv) hui huV hurd hmu hPr
   obtain ⟨cr, pr, u, hR, hm, hT, hdu, hlu, htu, hiu, hO⟩ :=
-    ThunkForceShared.mixedRunAt σ hd hl htk hidle hQt hft ht hc hpos hkeep hw1 hz1 hsw hrun hmu hui
+    ThunkForceShared.mixedRunAt σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hrun hmu hui
       hsc hph hpub
   exact ⟨cr, pr, u₀, u, hR, hm, hT, hdu, hlu, htu, hiu, hO, huV, hurd⟩
 
@@ -630,8 +626,6 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
     (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
     (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
@@ -649,7 +643,7 @@ theorem ThunkForceShared.mixedRunApply {Q : Nat → Prop} {hf : Nat → Nat} {S 
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
-  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hkeep hw1 hz1 hsw hmv₁ happ
+  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
     hAD hsc fun u₀ h₁ h₂ h₃ h₄ h₅ h₆ h₇ _ => hmark u₀ h₁ h₂ h₃ h₄ h₅ h₆ h₇
 
 /-! ## A thunk the forcing call shares, then forces as the winner -/

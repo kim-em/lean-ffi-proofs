@@ -37,8 +37,9 @@ heap and bytes:
   (`LEAN_RC_STUCK_ST`, unshared), the single-threaded path, the count
   kept through the application;
 - the guards with a nonempty protected remainder: the claim's `keepQ`
-  rejects a closure capturing a protected multi-threaded object the
-  caller also holds, and the result's increment a protected
+  admits a closure capturing a protected multi-threaded object (a
+  closure slot is not a stable one, HKEEP), which the rule over every
+  slot rejected, and the result's increment rejects a protected
   single-threaded value;
 - `lean_thunk_get_own` of a forced thunk whose value is a heap object
   (`ThunkGetOwn.ownRun`): no step for the read, then the value's
@@ -261,7 +262,7 @@ theorem app_result {E : RuntimeEnv A} {rdc : ByteReader} {r : Nat} {W : AllocVie
   exact hg'.symm
 
 /-- **The forcing's domain, met**: the thunk single-threaded and
-positive; the claim's rule vacuous (nothing of `Q` but the thunk); the
+positive; the
 application's domain at the state the claim leaves, its code's
 sequential contract met (`liftsReturn`: no step); the result a scalar
 word. -/
@@ -269,7 +270,7 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A [] Q caller mSpecs E s 0x40 := by
   intro hdr size c ht
   rw [show s.g.V.heap 0x40 = some T from rfl] at ht
   cases ht
-  refine ⟨by decide, fun a _ hq hne => absurd hq hne, fun rdc _ _ => ⟨?_, fun r W rdw h _ => ?_⟩⟩
+  refine ⟨by decide, fun rdc _ _ => ⟨?_, fun r W rdw h _ => ?_⟩⟩
   rotate_left
   · rw [app_result h]; decide
   simp only [ApplyDom]
@@ -600,18 +601,14 @@ theorem hargs (q : Nat) : argRefs ([0x100] ++ [box 0]) q = resultRefs 0x100 q :=
       simp [hsq, hq, List.count_cons]
       exact ⟨Ne.symm hb, Ne.symm hq⟩
 
-/-- **The forcing's domain, met** for a heap result: the claim's rule
-vacuous, the application's domain at the claim state (the code's run
+/-- **The forcing's domain, met** for a heap result: the application's domain at the claim state (the code's run
 the empty one, the capture's reference, the callee's after the
 release, its result's), the scalar bound vacuous. -/
 theorem hhdom (E : RuntimeEnv A) : ForceDom A [] hQ hcaller kSpecs E hs 0x40 := by
   intro hdr size c ht
   rw [show hs.g.V.heap 0x40 = some T from rfl] at ht
   cases ht
-  refine ⟨by decide, fun a oa hq hne ho hrc => ?_, fun rdc _ _ => ⟨?_, fun r W rdw h hsc => ?_⟩⟩
-  · rcases hq with rfl | rfl
-    · exact absurd rfl hne
-    · rw [show hs.g.V.heap 0x200 = some hS from rfl] at ho; cases ho; exact absurd hrc (by decide)
+  refine ⟨by decide, fun rdc _ _ => ⟨?_, fun r W rdw h hsc => ?_⟩⟩
   rotate_left
   · rw [happ_result h] at hsc; exact absurd hsc (by decide)
   simp only [ApplyDom]
@@ -843,7 +840,7 @@ theorem shdom (E : RuntimeEnv A) : ForceDom A [] Q caller iSpecs E ss 0x40 := by
   intro hdr size c ht
   rw [show ss.g.V.heap 0x40 = some sT from rfl] at ht
   cases ht
-  refine ⟨by decide, fun a _ hq hne => absurd hq hne, fun rdc _ _ => ⟨?_, fun r W rdw h _ => ?_⟩⟩
+  refine ⟨by decide, fun rdc _ _ => ⟨?_, fun r W rdw h _ => ?_⟩⟩
   rotate_left
   · rw [sapp_result h]; decide
   simp only [ApplyDom]
@@ -916,17 +913,109 @@ def rs : RunState :=
   ⟨⟨⟨.ofList rl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩, readerOf rl, heldOf [(0x40, 1), (0x100, 1)],
     [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
-/-- **The claim's `keepQ` rejects a closure capturing a protected shared
-object**, though the caller holds that object directly: the claim takes
-the closure's reference out of the thunk, and `UpdateStep.keepQ` asks
-that it reach no protected multi-threaded object other than the thunk
-(the limit recorded under `GRun.callMut` in STATUS.md). -/
-example (S : CodeSpecs) (E : RuntimeEnv A) :
-    ¬ ForceDom A [] (fun q => q = 0x40 ∨ q = 0x100) (heldOf [(0x40, 1), (0x100, 1)]) S E rs 0x40 := by
+/-- **The claim admits a closure capturing a protected shared object**
+(HKEEP): the claim takes the closure's reference `0x80` out of the
+thunk, and `rF` reaches the protected multi-threaded `rM` through its
+capture, so the rule over every slot (`UpdateAct.keepQ_of_refs`'s
+premise, the claim's rule before HKEEP) rejects it; `UpdateStep.keepQ`
+asks only of the targets of stable slots the update empties, and a
+thunk's closure slot is not one (`ObjBody.stable`), so the claim's
+obligation holds whatever is protected. -/
+example :
+    (¬ ∀ u, 0 < argRefs [0x80] u → (ObjBody.sealed .thunk 24 [0, 0]).refs.count u = 0 →
+        ∀ a oa, (a = 0x40 ∨ a = 0x100) → rs.g.V.heap a = some oa → oa.1.rc < 0 →
+        ¬ OwnedReach rs.g.logHeap rs.g.L (fun _ => True) (· = u) a) ∧
+      ∀ (Q : Nat → Prop) u, 0 < T.2.stable.refs.count u →
+        (ObjBody.sealed .thunk 24 [0, 0]).stable.refs.count u = 0 →
+        ∀ a oa, Q a → rs.g.V.heap a = some oa → oa.1.rc < 0 →
+        ¬ OwnedReach rs.g.logHeap.stable rs.g.L (fun _ => True) (· = u) a := by
+  refine ⟨fun hk => hk 0x80 (by decide) (by decide) 0x100 rM (.inr rfl) (by decide) (by decide)
+    (.edge (.root rfl) (o := rF) (by decide) (by decide) trivial), fun _ u hu => ?_⟩
+  simp [T, ObjBody.stable, ObjBody.refs] at hu
+
+def rQ : Nat → Prop := fun q => q = 0x40 ∨ q = 0x100
+
+def rcaller : Nat → Nat := heldOf [(0x40, 1), (0x100, 1)]
+
+def rV : AllocView := ⟨.ofList rl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩
+
+theorem rwf : rV.WF A (readerOf rl) := by
+  refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
+    fun b hb => ?_, HeapListOK.readerOf_within (by decide)⟩
+  have key : ∀ b ∈ rV.blocks, ((LeanHeap.ofList rl b.1).any fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ rl, p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧ ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList rl b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [rV] at hq
+
+/-- Nothing in `rl` refers to `T`. -/
+theorem r_not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
+    ¬ OwnedReach rs.g.V.heap [] (fun _ => True) roots 0x40 := by
+  have key : ∀ p ∈ rl, p.2.2.refs.count 0x40 = 0 := by decide
   intro h
-  obtain ⟨-, hk, -⟩ := h tHdr 24 0x80 (by decide)
-  exact hk 0x100 rM (.inr rfl) (by decide) (by decide) (by decide)
-    (.edge (.root rfl) (o := rF) (by decide) (by decide) trivial)
+  cases h with
+  | root h => exact hr h
+  | edge _ hy hlt _ =>
+    rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
+
+/-- The caller protects `T` and the multi-threaded `rM` and holds both
+directly; `rF` captures `rM`. -/
+theorem rdisc : Discipline rQ rcaller rs where
+  inv := show GlobalInv rs.g.V rs.g.held [] [] from
+    ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_of_eq (Nat.zero_add _)
+  committed := RunState.committed_of_nil rfl fun q => Nat.le_of_eq (Nat.zero_add _)
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha hx hrc := by
+    rcases ha with rfl | rfl
+    · rw [show rs.g.V.heap 0x40 = some T from rfl] at hx; cases hx; exact absurd hrc (by decide)
+    · exact .root (by decide)
+  owned a o ha ho h := by
+    rcases ha with rfl | rfl
+    · refine ⟨r_not_reach_T ?_, r_not_reach_T ?_⟩
+      · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+        · exact absurd h (by decide)
+        · rw [show rs.g.V.heap 0x40 = some T from rfl] at ho'; cases ho'; exact absurd h0 (by decide)
+      · intro h; cases h
+    · rw [show rs.g.V.heap 0x100 = some rM from rfl] at ho; cases ho; exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [rs])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [rs]) fun _ _ => by simp [rs]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **The claim itself, on the closure capturing the protected `rM`**
+(`OwnStepM.thunkClaim`, no premise on the closure since HKEEP): an own
+step of the call protecting `rQ` but the thunk, after which the
+discipline for `rQ` holds again, `rM` still retained through the
+caller's direct reference. -/
+example (rd₁ : ByteReader) (hw : WritesOnly rs.g.rd rd₁ (0x40 + 16) 8) (hz : WordAt rd₁ (0x40 + 16) 0) :
+    OwnStepM A [] (fun a => rQ a ∧ a ≠ 0x40) rQ rcaller (fun _ => 0) (argRefs [0x80]) rs
+        (rs.thunkClaim 0x40 tHdr 24 0x80 rd₁) ∧
+      Discipline rQ rcaller (rs.thunkClaim 0x40 tHdr 24 0x80 rd₁) := by
+  have h := OwnStepM.thunkClaim (A := A) (Ψ := []) (Qm := rQ) rs rdisc rwf.laid.laidOff (.inl rfl)
+    (by decide) rfl (by decide) (by decide) hw hz (GState.callIdle_nil rfl)
+  refine ⟨h, (h.discipline_mut (fun _ h => h.1) (fun a hq hn => ?_) rdisc).2.1⟩
+  have e : a = 0x40 := Classical.byContradiction fun e => hn ⟨hq, e⟩
+  subst e; decide
 
 /-- **The result's increment rejects a protected single-threaded
 value**: `lean_inc` of the forced thunk's value `gK` (count 1), were it
