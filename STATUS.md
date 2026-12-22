@@ -1739,6 +1739,8 @@ and its exit are on main.
       cleanup of a caught failure's record (its parked references
       spent by `decRefLive`/`DelStep.start`, its reservation released);
       a split marking by the call's own steps (`OwnStep` has none);
+      a marking history for the records at a run's entry (that each is
+      a walk's from its start; `markedShared` gives only their counts);
     - for the global invariant, combining the global forms of a call's
       run, application and forcing with other threads' steps
       (`OwnedFootprint.lean`): the other threads' side of a run of
