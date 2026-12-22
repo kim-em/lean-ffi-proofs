@@ -3304,7 +3304,10 @@ one, `lean_inc_n(v, sz - 1)`, `Prim.incRefN`'s call:
   `scanCommit`, `scanAbort`, the drop in flight recorded in
   `DelRun.rel` and counted in `GState.pendRel`), so the same results hold
   of runs whose deletion scans' adds land after another thread froze the
-  count. Not split: a failed marking's cleanup drop
+  count, under the same increment-headroom premise (no increment's commit
+  takes the count to `LEAN_RC_STUCK_ST` or below, `Headroom`'s first
+  clause: a run whose checked increments did would reach a count where
+  the runtime's `dec` still adds and `scanCommit` does not). Not split: a failed marking's cleanup drop
   of a parked reference (`MarkCleanup.spendLive`), taken whole: the
   same results describe runs whose cleanup drops commit at the count
   they tested; OPSPLIT-1c closes it (the cleanup's drop as a release in

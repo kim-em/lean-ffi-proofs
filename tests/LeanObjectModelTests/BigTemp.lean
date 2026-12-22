@@ -3004,7 +3004,7 @@ theorem countWordC (rd : ByteReader) (rc : Int) (hr : RcRange rc) :
     fun _ => apartC rc⟩
 
 /-- Before the commit: the box frozen at `NF` references, the ledger's
-skipped increment one more: the threads' `NF - 1` and `P`'s field. The
+skipped increment one more: the threads' `NF` and `P`'s field. The
 deletion of `P` is at its first field, its drop in flight (thread 0). -/
 def gC (rd : ByteReader) : GState :=
   ⟨VC rF, setRcBytes rd rF, heldOf [(0x40, NF)], [.skippedInc 0x40], [0x400],
@@ -3225,14 +3225,23 @@ theorem runU (rd : ByteReader) (hV : (VC SD1).WF A rd) :
   ⟨.del (checkU rd hV) rfl rfl rfl rfl, incStepU rd hV, .del (commitU rd) rfl rfl rfl rfl,
     rfl, rfl, rfl, by decide, by decide⟩
 
-/-- With the drop in flight, no persistent marking of the box:
-`EnvMark.markPersistent`'s premise that no drop of what it marks is in
-flight fails (its add would land on the marking's 0). -/
-theorem noMarkU (rd : ByteReader) : ¬ ∀ c ∈ [0x40], (u₁ rd).pendRel c = 0 :=
-  fun h => by
-    have h0 := h 0x40 (List.mem_singleton_self _)
-    rw [show (u₁ rd).pendRel 0x40 = 1 from rfl] at h0
-    cases h0
+/-- **With the drop in flight, no marking rewrites the box's count**: no
+`EnvMark` from `u₁` marks the box (`lean_mark_mt` does not take its
+multi-threaded count; `EnvMark.markPersistent`'s premise that no drop of
+what it marks is in flight fails, its add would land on the marking's
+0), so the box keeps `SD1`. -/
+theorem noMarkU (rd : ByteReader) {M : List Nat} {V' : AllocView} {rd' : ByteReader}
+    {L' : List InFlight} (h : EnvMark A M (u₁ rd) V' rd' L') : V'.heap 0x40 = some (bx SD1) := by
+  have hn : 0x40 ∉ M := fun hc => by
+    cases h with
+    | markMt _ _ _ _ hM _ =>
+      obtain ⟨o, ho, hu⟩ := hM.live hc
+      change HC SD1 0x40 = some o at ho; cases ho; exact absurd hu (by decide)
+    | markPersistent _ _ _ _ _ hp =>
+      have h0 := hp 0x40 hc
+      rw [show (u₁ rd).pendRel 0x40 = 1 from rfl] at h0
+      cases h0
+  rcases h.heap with e | e <;> rw [e, LeanHeap.markRc_of_not_mem hn] <;> rfl
 
 /-! ### The record handed to the exhausting drop at `-1`
 

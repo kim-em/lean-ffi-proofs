@@ -2439,7 +2439,11 @@ and its exit are on main.
     releaser already, and counted with the threads' releases in
     `GState.pendRel` and `GState.releasers`; `PendingWF.delLt`), so the
     ledger's bound and the frozen-band results cover a scan whose add
-    lands after another thread froze the count (`DelStep.keepsBound`);
+    lands after another thread froze the count (`DelStep.keepsBound`),
+    for runs whose checks read the current count and, under the
+    increment-headroom premise (`Headroom.lean`), whose increments'
+    commits leave the count above `LEAN_RC_STUCK_ST` (otherwise the
+    runtime's `dec` adds at a count `scanCommit` rejects);
     `DelStep.heap`'s count move is a `DelMove` (a `decRef`, or the
     commit's `RelMove`). `scanLive` stays whole too, a run more (with a
     record open, a test again at the add, for the rely only); it leaves
@@ -2449,7 +2453,10 @@ and its exit are on main.
     rules out an RC operation spanning the walk). Statements that change
     with item (4), by signature: `EnvMark.markPersistent` (that
     premise), `DelRun` (the field `rel`, defaulted, so positional
-    fixtures gain a third component), `DelStep.heap`
+    fixtures gain a third component), the `DelStep` constructors
+    (`start`, `scanLive`, `scanFinal`, `free` and `pop` produce a record
+    with `rel := none`; `finish` asks for one: an inactive deletion with
+    an empty worklist and a drop open does not finish), `DelStep.heap`
     (`DelMove`), `GState.PendingWF` (`delLt`) and `PendingWF.nil` (no
     deletion's drop in flight, defaulted), `PendingWF.step` (`hrel`
     replaced) and `PendingWF.step_eq` (`hrel` added),
