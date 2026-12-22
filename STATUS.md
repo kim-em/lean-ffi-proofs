@@ -2704,15 +2704,16 @@ and its exit are on main.
       reads kept (`hedge`, D2b: the writer's lender records). The same
       holds at every lifted state of a call (`Discipline.callReads_lift`:
       the lift's ledger the anchor's followed by the run's skips, the
-      premise concluded on the anchor's ledger, under the same interim
-      premises there). It is not preserved by the other threads' steps
+      premise concluded on the anchor's ledger, its globals rooted,
+      `hroots`, and under the same interim premises there). It is not preserved by the other threads' steps
       but applied again after one, once the state reached is
       re-anchored as a lift (`RunState.eq_lift`) and the lemma's
       premises are established there: the discipline the step keeps
       (`OtherStep.discipline`), and the interim premises again
-      (another thread may drop the last reference outside the
-      call to an object the call reads whose one slot an `edgeInc`
-      discounts, so `hedge` fails); tested after another thread's update
+      (an object the call reads whose one incoming slot, a private
+      writer's, an `edgeInc` discounts may lose the last reference
+      outside the call to another thread's drop, leaving no witness
+      that keeps it, so `hedge` fails); tested after another thread's update
       (`PendingEdge.lean`), at a lift whose call holds what its
       anchor's did not and at one with a nonempty suffix, the premise
       on the anchor's ledger alone (`RelySteps.lean`). No other thread's step adds a
