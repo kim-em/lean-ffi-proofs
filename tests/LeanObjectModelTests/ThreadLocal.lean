@@ -84,15 +84,20 @@ theorem count2_not_threadLocal : ¬ κ2.ThreadLocal (fun _ => 0) := fun h =>
 
 /-! ## `Discipline.step` without `htl` is false
 
-`Discipline.step`'s premises are facts of the state after the step, not a
-step relation, so the pre-state's discipline does not give the post-state's
-`threadLocal`: from `κ2₀`, where the call holds both references to
-`0x100` (a state of the discipline, `disc₀`), to `κ2`, where it holds one
-and another thread the other (the call handing a reference to another
-thread without marking it), every premise but `htl` holds and the
-conclusion's discipline fails (`count2_not_threadLocal`). So the merged
-statement, copied verbatim (`OldDisciplineStep`), is false
-(`step_needs_htl`); `DisciplineP.step` at `P = ⊥` is it. -/
+No premise of `Discipline.step` relates `s.mine` to `s'.mine`, and those
+comparing the two heaps (`hmv`, `hshape`, `hkeep`) are about `Q` alone,
+vacuous here (`Q` empty); so the pre-state's discipline does not give the
+post-state's `threadLocal`: from `κ2₀`, where the call holds both
+references to `0x100` (a state of the discipline, `disc₀`), to `κ2`,
+where it holds one and another thread the other (the call handing a
+reference to another thread without marking it), every premise but
+`htl` holds and the conclusion's discipline fails
+(`count2_not_threadLocal`). So the merged statement, copied verbatim
+(`OldDisciplineStep`), is false (`step_needs_htl`). The merged
+`DisciplineP.step` is not the same statement at `P = ⊥` (its `hM`
+differs, it admits a `LentMark` alternative and concludes a disjunctive
+count), but the merged `Discipline.step` was derived from it
+(`Discipline.step`'s proof), so it is false too. -/
 
 /-- The call holds both references to `0x100`. -/
 def κ2₀ : RunState := { κ2 with mine := fun q => if q = 0x100 then 2 else 0 }

@@ -17699,7 +17699,11 @@ their counts (unchanged when not multi-threaded), keeps what the caller
 retains of the multi-threaded objects of `Q` allocated and retained,
 and leaves a well-formed ledger (`hlw`, which bounds a protected
 multi-threaded count's corrections after the step) and the shared
-closure (`hsc`), is a `Rely`
+closure (`hsc`) and the thread-local invariant (`htl`: not derivable
+from the rest, since no premise relates `s.mine` to `s'.mine` and the
+premises comparing the heaps, `hmv`, `hshape`, `hkeep`, are about `Q`
+alone, so the call may have handed an unshared object's reference to
+another thread, `ThreadLocal.lean`'s `step_needs_htl`), is a `Rely`
 step on `Q₀` into a state of the discipline for `Q`, given that the
 other threads cannot reach a single-threaded object of `Q` after it,
 through their references or their deletions, that its `stale` sources
