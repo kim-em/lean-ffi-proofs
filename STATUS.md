@@ -1631,24 +1631,29 @@ and its exit are on main.
     persistent one, and the counts in range; what a later state reads
     its entry read or is fresh (`StepBack`), no operation changes a
     persistent object (`CallStep.keep_persistent`), and the objects of
-    `Q` are present (`Discipline.present`). Each clause of both is
-    exercised by a legal operation outside the domain at an entry where
-    the matching entry condition fails
-    (`tests/LeanObjectModelTests/CallLift.lean`, which also lifts a drop
-    from an entry meeting them all): a retain's declared
+    `Q` are present (`Discipline.present`). The entry conditions are
+    sufficient, not exact (a run never touching an object of `Q` it can
+    read fails `protect`, as Codex's round 2 has it; such runs still
+    lift step by step through `CallStep.liftOwn`). Each entry condition
+    fails at a fixture's entry in
+    `tests/LeanObjectModelTests/CallLift.lean`, which also lifts a drop
+    from an entry meeting them all; at each but `ranges` (a check of the
+    field alone) a legal operation there is outside the domain. The
+    domain's clauses exercised so by legal operations: a retain's declared
     globals held by the call or its caller or persistent; a drop's ledger
     entries about what it exhausts `stale`, what it frees
     allocator-backed and, but the root, packable (a child at `2^48` on
     `aarch64_va52`), and no single-threaded object of `Q` touched; a
-    write's and a free's object not of `Q`, with only `stale` entries
-    about it (a pending acquisition by another thread makes count 1 not
-    exclusive; for it and for `Q`, no run of own steps reaches the
-    lifted next state at all), a free's allocator-backed, and a write's
+    free's object not of `Q`, with only `stale` entries about it (a
+    pending acquisition by another thread makes count 1 not exclusive;
+    for it and for `Q`, no run of own steps reaches the lifted next
+    state at all; the write's same two clauses and the retain's `Q`
+    clause have no fixture of their own), a free's allocator-backed, and a write's
     lost references on no owning path to a shared object of `Q`
     (`keepQ`). A valid UTF-8 string stays so under `CallStep.write`
     (`Utf8Length`, now a premise of the trusted rule: compiled code
     changes a string's bytes only through the runtime's string
-    operations, each keeping a valid `String` valid; tested in
+    operations, each leaving a valid string given valid operands; tested in
     `CallLift.lean`), which `UpdateAct.rewrite` keeps as the `string` arm
     does. An update may change bytes no encoding pins (an array's or a
     string's unused capacity), as #105's note has it for assumed
