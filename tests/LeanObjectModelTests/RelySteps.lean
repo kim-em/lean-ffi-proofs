@@ -3459,6 +3459,82 @@ example : ¬ (s₂.mine 0x40 + 0 + 0 + ([PendingOp.acquire 0x40 1 (.parked 0x40)
     .acquire 0x40 1 (.parked 0x40)].map fun op => op.parked 0x40).sum +
     s₂.g.L.count (.incPending 0x40) ≤ s₂.g.held 0x40) := by decide
 
+theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
+  inv := ⟨globalCount_of_check (l := [(0x40, box (-2))]) (hl := [(0x40, 4)])
+    (L := [.incPending 0x40, .incPending 0x40]) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show heldOf [(0x40, 1)] q + 0 ≤ heldOf [(0x40, 4)] q
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [heldOf, List.lookup, beq_false_of_ne e]
+  committed q := by
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [s₂, GState.markHeld, GState.pendHeld, PendingOp.parked, Lender.parkedAt, heldOf,
+        List.lookup, beq_false_of_ne e, e, Ne.symm e]
+  pendWF := ⟨fun a => by
+      by_cases e : a = 0x40
+      · subst e; decide
+      · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
+    fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+  pendPublic := GState.pendPublic_of_marks
+  present _ h := h.elim
+  notDeleting _ h := h.elim
+  skipped _ _ h := h.elim
+  undercount _ _ _ h := h.elim
+  retained _ _ h := h.elim
+  owned _ _ h := h.elim
+  staleSource _ _ h := absurd h (by simp [s₂])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> exact h.elim⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s₂])
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+/-- **At a lift with a nonempty suffix** (`Discipline.callReads_lift`):
+`s₂` is the lift, with one of its two pending increments as the suffix
+`K` (synthetic: the lemma asks nothing of `K`, which a run's skips fill),
+of the call's state over an anchor whose ledger holds the other, the
+call holding nothing there; the premise is concluded on the anchor's
+ledger alone, whose entry is kept by the box's balance there. -/
+def κ₂ : RunState :=
+  ⟨{ s₂.g with held := heldOf [(0x40, 3)], L := [.incPending 0x40] }, fun _ => 0, fun _ => False,
+    fun _ => False⟩
+
+theorem s₂_mine : s₂.mine = argRefs [0x40] := funext fun q => by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · have : List.count q [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
+    simp [s₂, heldOf, argRefs, List.lookup, beq_false_of_ne e, this]
+
+theorem s₂_lift : s₂ = κ₂.lift [.incPending 0x40] (CallState.entry [0x40] s₂.g.V s₂.g.rd) :=
+  RunState.eq_lift rfl rfl (fun q => by
+      by_cases e : q = 0x40
+      · subst e; decide
+      · have : List.count q [0x40] = 0 := List.count_eq_zero.mpr (by simp [e])
+        simp [s₂, κ₂, CallState.entry, heldOf, argRefs, List.lookup, beq_false_of_ne e, this])
+    rfl rfl rfl rfl rfl rfl rfl (fun q => congrFun s₂_mine q)
+    (fun _ => by simp [s₂, CallState.entry]) rfl
+
+theorem s₂_reads : CallReads (fun _ => False) (fun q => κ₂.g.held q - κ₂.mine q) κ₂.g.L κ₂.g.D
+    (CallState.entry [0x40] s₂.g.V s₂.g.rd) :=
+  Discipline.callReads_lift (by rw [← s₂_lift]; exact disc₂) (fun _ h => h.elim)
+    (fun _ _ _ _ _ => ⟨by simp [κ₂, s₂], resetDown_eq_zero fun _ h => by simp [κ₂, s₂] at h⟩)
+    (fun _ _ h _ _ _ => by simp [κ₂, s₂] at h) (fun _ _ _ h => by simp [κ₂, s₂] at h)
+
+/-- The anchor's ledger is one entry, the lift's two; the entry's target
+is kept, its balance on the anchor's ledger two. -/
+example : κ₂.g.L.length = 1 ∧ s₂.g.L.length = 2 ∧
+    keptBalance (fun q => κ₂.g.held q - κ₂.mine q) κ₂.g.L 0x40 = 2 := by decide
+
 /-! A lender chain from a persistent root: a persistent thunk (`0x100`),
 forced, its result (`0x200`, multi-threaded, as the forcing stores it,
 held by no thread) having a field to the box, which another thread
