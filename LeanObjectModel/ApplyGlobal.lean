@@ -865,7 +865,7 @@ application's state on `l ++ rest` over the invariant, with the premise
 and the layout, the code's legality at the layout of its entry on `l`
 (`CodeSpecs.LegalLaid`'s premises, discharged here) gives, for the
 return `spec.Post` admits, an execution the spec admits to it whose run
-is legal (`CallPost`). -/
+is legal (`SCallPost`: the operation rules and the call's own marks). -/
 theorem CodeCall.post {E : RuntimeEnv A} {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
@@ -877,21 +877,23 @@ theorem CodeCall.post {E : RuntimeEnv A} {spec : CodeSpec}
     (hG : ∀ g, R g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)) :
-    ∃ obs, spec.Exec l V₀ rd₀ obs (.ok (g, V₂, rd₂)) ∧
-      CallPost E spec.globals spec.policy l V₀ rd₀ obs (.ok (g, V₂, rd₂)) := by
-  obtain ⟨obs, hx⟩ := hpost
-  exact ⟨obs, hx, (CodeCall.legal hW hsub hL hG hB hC hR obs _ hx).1⟩
+    ∃ io, spec.Exec l V₀ rd₀ io (.ok (g, V₂, rd₂)) ∧
+      SCallPost E spec.globals spec.policy l V₀ rd₀ io (.ok (g, V₂, rd₂)) := by
+  obtain ⟨io, hx⟩ := hpost
+  exact ⟨io, hx, (CodeCall.legal hW hsub hL hG hB hC hR io _ hx).1⟩
 
 /-- **A closure's code called over the global invariant**, from an
 application's state on `l ++ rest`: the code runs on `l`, its legality
 asked at the layout of its entry (`CallState.ReadsLaid` for its declared
 globals), the tokens of `rest` among the references outside it and their
 reach among its roots (so the premise covers what the application keeps
-over the call), and every step of its run meets its operation's
-condition (`LegalRun.callGlobal_reads`); after the return the state is
-on the result and `rest`, with exactly the run's skips (`TraceSkips`
-along an execution the spec admits), and the premise and the layout
-(`LegalRun.readsLaid`) hold there. -/
+over the call), and every event of its run, an operation or one of its
+own marks, meets its condition (`IRun.callGlobal_reads`); after the
+return the state is on the result and `rest`, the ledger with the run's
+resets `R₂` (its marks', `EventSkips`, each at an untracked count there,
+`UntrackedResets`) and the skips with exactly the run's, and the premise
+(on the ledger before and with the resets, `CallReads.resets`) and the
+layout (`IRun.readsLaid`) hold there. -/
 theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
     {l rest : List Nat} {V₀ V₂ : AllocView} {rd₀ rd₂ : ByteReader} {g : Nat}
     (hW : (CallState.entry (l ++ rest) V₀ rd₀).ReadsLaid A R resv)
@@ -904,16 +906,18 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
     (hC : CallGlobal ext L D (CallState.entry (l ++ rest) V₀ rd₀) K)
     (hR : CallReads R B L D (CallState.entry (l ++ rest) V₀ rd₀)) :
     g < addrSpace ∧
-      ∃ obs K₂, spec.Exec l V₀ rd₀ obs (.ok (g, V₂, rd₂)) ∧
-        TraceSkips (CallState.entry l V₀ rd₀) obs.states K₂ ∧
-        CallGlobal ext L D (CallState.entry (g :: rest) V₂ rd₂) (K ++ K₂) ∧
+      ∃ io R₂ K₂, spec.Exec l V₀ rd₀ io (.ok (g, V₂, rd₂)) ∧
+        EventSkips (CallState.entry l V₀ rd₀) io.events R₂ K₂ ∧
+        CallGlobal ext (L ++ R₂) D (CallState.entry (g :: rest) V₂ rd₂) (K ++ K₂) ∧
+        UntrackedResets V₂.heap R₂ ∧
         CallReads R B L D (CallState.entry (g :: rest) V₂ rd₂) ∧
+        CallReads R B (L ++ R₂) D (CallState.entry (g :: rest) V₂ rd₂) ∧
         (CallState.entry (g :: rest) V₂ rd₂).ReadsLaid A R resv := by
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
-  obtain ⟨obs, hx, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
-  obtain ⟨hg, -, t, hrun, hv, hb, hheld, hraw, hresv⟩ := hcp
+  obtain ⟨io, hx, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
+  obtain ⟨⟨hg, -, t, hrun, hv, hb, hheld, hraw, hresv⟩, hseq⟩ := hcp
   have hG₀ : ∀ q, spec.globals q → R q ∨ 0 < argRefs rest q := fun q hq => .inl (hsub q hq)
   have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) B L D (CallState.entry l V₀ rd₀) :=
     CallReads.of_roots (t := CallState.entry l V₀ rd₀) hR rfl fun q hq => by
@@ -923,16 +927,21 @@ theorem CodeCall.globalInv {E : RuntimeEnv A} {spec : CodeSpec}
       · exact .inl (by have : 0 < argRefs l q := hq; omega)
       · exact .inr hq
       · exact .inl (by omega)
-  obtain ⟨hok, K₂, hT, hCt, hRt⟩ := hrun.callGlobal_reads
+  obtain ⟨hok, R₂, K₂, hk, hCt, hRs, hRt⟩ := hrun.callGlobal_reads
     (G := fun q => R q ∨ 0 < argRefs rest q) (ext := fun q => ext q + argRefs rest q) hG₀
     (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
-    (fun q => by have := hB q; omega) hR' hC.frame_out
-  have hWt := hrun.readsLaid hG₀ hok hC.frame_out hW'
+    (fun q => by have := hB q; omega) hseq hR' (R := []) (by simpa using hC.frame_out)
+    (UntrackedResets.nil _)
+  simp only [List.nil_append] at hCt hRs
+  have hWt := hrun.readsLaid hG₀ hseq hok (Rs := []) (by simpa using hC.frame_out)
+    (UntrackedResets.nil _) hW'
   obtain ⟨tv, tb, th, traw, tresv⟩ := t
   simp only at hv hb hheld hraw hresv
   subst hv hb hheld hraw hresv
-  refine ⟨hg, obs, K₂, hx, hT, CallGlobal.entry (hCt.inv.congr_held fun q => ?_) hCt.skips hCt.objs,
-    hRt.of_roots rfl fun q hq => result_roots_frame hq,
+  have hRg : CallReads R B L D (CallState.entry (g :: rest) tv tb) :=
+    hRt.of_roots rfl fun q hq => result_roots_frame hq
+  refine ⟨hg, io, R₂, K₂, hx, hk, CallGlobal.entry (hCt.inv.congr_held fun q => ?_) hCt.skips hCt.objs,
+    hRs, hRg, hRg.resets hRs,
     hWt.mono rfl rfl (fun c hc => hc.mono_roots fun q hq => result_roots_frame hq)
       (fun _ h => by cases h) fun b hb => hWt.reserved b hb⟩
   show ext q + argRefs rest q + resultRefs g q = ext q + argRefs (g :: rest) q
@@ -1350,8 +1359,9 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
     (hpost : spec.Post (fixed ++ args.take k) V₀ rd₀ (.ok (g, V₂, rd₂)))
     (hret : OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃) :
     g < addrSpace ∧
-      ∃ K₂, CallGlobal ext L D (CallState.entry (g :: args.drop k) V₃ rd₃) (K ++ K₂) ∧
-        CallReads R B L D (CallState.entry (g :: args.drop k) V₃ rd₃) ∧
+      ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧
+        CallGlobal ext (L ++ R₂) D (CallState.entry (g :: args.drop k) V₃ rd₃) (K ++ K₂) ∧
+        CallReads R B (L ++ R₂) D (CallState.entry (g :: args.drop k) V₃ rd₃) ∧
         (CallState.entry (g :: args.drop k) V₃ rd₃).ReadsLaid A R resv := by
   have hsplit : fixed ++ args = (fixed ++ args.take k) ++ args.drop k := by
     rw [List.append_assoc, List.take_append_drop]
@@ -1367,15 +1377,17 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
     obtain ⟨rfl, rfl⟩ := hret
     obtain ⟨K₁, hC₀, hR₀, hW₀⟩ := ReleaseClosure.callGlobal hG hB hW hp ho hC hR hcall
     rw [hsplit] at hC₀ hR₀ hW₀
-    obtain ⟨hg, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
-    exact ⟨hg, K₁ ++ K₂, by rwa [List.append_assoc] at hC₂, hR₂, hW₂⟩
+    obtain ⟨hg, -, R₂, K₂, -, -, hC₂, hU₂, -, hR₂, hW₂⟩ :=
+      CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+    exact ⟨hg, R₂, K₁ ++ K₂, fun x hx => (hU₂ x hx).1, by rwa [List.append_assoc] at hC₂, hR₂, hW₂⟩
   | false =>
     simp only [OverCall, OverReturn, Bool.false_eq_true, ite_false] at hcall hret
     by_cases h1 : hdr.rc = 1
     · simp only [h1, ↓reduceIte] at hret
       obtain ⟨rfl, rfl, hn, hnot, hC₀, hR₀, hW₀⟩ :=
         OverCall.entry_retire (k := k) hG hB hW hp ho hC hR h1 hc₀
-      obtain ⟨hg, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨hg, -, R₂, K₂, -, -, hC₂, hU₂, -, hR₂, hW₂⟩ :=
+        CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       have hG₃ := OverReturn.globalInv_retired hC₂.inv h1 hr₀
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hW₃ : (CallState.entry (g :: args.drop k) { V₂ with pending := V₂.pending.erase (f, n) }
@@ -1384,10 +1396,12 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
           (KeepsBodies.refl _) (KeepsStorage.refl _) fun b hb hb₂ => by
             have hne : b ≠ (f, n) := fun e => hnot (e ▸ (hW.reserved b hb).1)
             exact (List.mem_erase_of_ne hne).mpr hb₂
-      exact ⟨hg, K₂, CallGlobal.entry hG₃ hC₂.skips hC₂.objs, hR₂.congr rfl rfl, hW₃⟩
+      exact ⟨hg, R₂, K₂, fun x hx => (hU₂ x hx).1, CallGlobal.entry hG₃ hC₂.skips hC₂.objs,
+        hR₂.congr rfl rfl, hW₃⟩
     · simp only [h1, ↓reduceIte] at hret
       obtain ⟨-, L₃, hC₀, hR₀, hW₀⟩ := OverCall.entry_shared (k := k) hG hB hW hp ho hC hR h1 hc₀
-      obtain ⟨hg, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨hg, -, R₂, K₂, -, -, hC₂, hU₂, -, hR₂, hW₂⟩ :=
+        CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       have hf₂ : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
       obtain ⟨-, -, hdl₂⟩ := hC₂.closureOK hG hB hR₂ (f := f) hf₂
       obtain ⟨L₄, hD₄, hG₃⟩ := OverReturn.globalInv_shared (V := V₂) hC₂.inv h1
@@ -1411,7 +1425,7 @@ theorem OverCall.callGlobal {rf : Bool} {f g n k : Nat} {args : List Nat}
       have hW₃ : (CallState.entry (g :: args.drop k) V₃ rd₃).ReadsLaid A R resv :=
         hW₂.entry_keeps (fun _ _ hV => hV.drop hret) hroot₃ hret.keepsBodies hret.keepsStorage
           fun b _ hb => by rw [hret.pending]; exact hb
-      refine ⟨hg, L₃ ++ K₂ ++ L₄, CallGlobal.entry_laid hW₃ ?_ ?_
+      refine ⟨hg, R₂, L₃ ++ K₂ ++ L₄, fun x hx => (hU₂ x hx).1, CallGlobal.entry_laid hW₃ ?_ ?_
         (hret.rcRange fun c o h => (hC₂.objs c o h).1),
         CallReads.next_keeps hC₂.inv.1 hR₂ hroot₃ hret.keepsBodies fun c o hk ho =>
           hret.keeps_body ho (hC₂.premise_not_exhausts hB hR₂ hf₂ hk), hW₃⟩
@@ -1443,22 +1457,24 @@ closure word (a tagged scalar's arm) or below `addrSpace`. -/
 theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q) :
-    ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
+    ∀ (fuel : Nat) {L : List InFlight} {f r : Nat} {args : List Nat} {V V' : AllocView}
       {rd rd' : ByteReader} {K : List InFlight},
       (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
       CallGlobal ext L D (CallState.entry (f :: args) V rd) K →
       CallReads R B L D (CallState.entry (f :: args) V rd) →
       ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
       (r = f ∨ r < addrSpace) ∧
-        ∃ K₂, CallGlobal ext L D (CallState.entry [r] V' rd') (K ++ K₂) ∧
-          CallReads R B L D (CallState.entry [r] V' rd') ∧
+        ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧
+          CallGlobal ext (L ++ R₂) D (CallState.entry [r] V' rd') (K ++ K₂) ∧
+          CallReads R B (L ++ R₂) D (CallState.entry [r] V' rd') ∧
           (CallState.entry [r] V' rd').ReadsLaid A R resv
-  | 0, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
-  | fuel + 1, f, r, args, V, V', rd, rd', K, hargs, hW, hC, hR, h => by
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
+  | fuel + 1, L, f, r, args, V, V', rd, rd', K, hargs, hW, hC, hR, h => by
     by_cases hp : IsScalar f
     · simp only [ApplyAux, hp, ite_true] at h
       obtain ⟨rfl, hd⟩ := h
-      exact ⟨.inl rfl, DecEach.callGlobal hB hp hC hR hW hd⟩
+      obtain ⟨K₂, hC₂, hR₂, hW₂⟩ := DecEach.callGlobal hB hp hC hR hW hd
+      exact ⟨.inl rfl, [], K₂, fun _ h => nomatch h, by simpa using hC₂, by simpa using hR₂, hW₂⟩
     · simp only [ApplyAux, hp, ite_false] at h
       obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
       have hf : 0 < argRefs (f :: args) f := argRefs_pos List.mem_cons_self hp
@@ -1469,26 +1485,33 @@ theorem ApplyAux.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk 
         · exact hfix w hw
         · exact hargs w (List.mem_of_mem_take hw)
       split at h
-      · exact ⟨.inr (FixArgs.result_lt h), FixArgs.callGlobal hpk hG hB hW hp hC hR h⟩
+      · obtain ⟨K₂, hC₂, hR₂, hW₂⟩ := FixArgs.callGlobal hpk hG hB hW hp hC hR h
+        exact ⟨.inr (FixArgs.result_lt h), [], K₂, fun _ h => nomatch h, by simpa using hC₂,
+          by simpa using hR₂, hW₂⟩
       · obtain ⟨spec, hs, V₁, rd₁, hrel, hpre, hpost⟩ := h
         obtain ⟨K₁, hC₁, hR₁, hW₁⟩ := ReleaseClosure.callGlobal hG hB hW hp ho hC hR hrel
-        obtain ⟨hg, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv (l := fixed ++ args) (rest := [])
+        obtain ⟨hg, -, R₂, K₂, -, -, hC₂, hU₂, -, hR₂, hW₂⟩ :=
+          CodeCall.globalInv (l := fixed ++ args) (rest := [])
           (by rw [List.append_nil]; exact hW₁) (hSG fn spec hs)
           (fun hl hu hE => hS fn spec hs _ _ _ (fun w hw => by
             rcases List.mem_append.mp hw with hw | hw
             · exact hfix w hw
             · exact hargs w hw) hl hu hE hpre) hpost hG hB
           (by rw [List.append_nil]; exact hC₁) (by rw [List.append_nil]; exact hR₁)
-        exact ⟨.inr hg, K₁ ++ K₂, by rwa [List.append_assoc] at hC₂, hR₂, hW₂⟩
+        exact ⟨.inr hg, R₂, K₁ ++ K₂, fun x hx => (hU₂ x hx).1, by rwa [List.append_assoc] at hC₂,
+          hR₂, hW₂⟩
       · obtain ⟨spec, hs, n, V₀, rd₀, hcall, hpre, hpost⟩ := h
         rcases hpost with ⟨-, hab⟩ | ⟨g, V₂, rd₂, V₃, rd₃, hpost, hret, happ⟩
         · cases hab
-        obtain ⟨hg, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hB hW hp ho hC hR
+        obtain ⟨hg, R₁, K₁, hF₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hB hW hp ho hC hR
           (hSG fn spec hs) hcall (fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre) hpost hret
-        obtain ⟨hr, K₂, hC', hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hB fuel
+        obtain ⟨hr, R₂, K₂, hF₂, hC', hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hB fuel
           (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ
-        exact ⟨.inr (hr.elim (fun e => e ▸ hg) id), K₁ ++ K₂,
-          by rwa [List.append_assoc] at hC', hR', hW'⟩
+        refine ⟨.inr (hr.elim (fun e => e ▸ hg) id), R₁ ++ R₂, K₁ ++ K₂, fun x hx => ?_,
+          by simpa only [List.append_assoc] using hC', by simpa only [List.append_assoc] using hR', hW'⟩
+        rcases List.mem_append.mp hx with hx | hx
+        · exact hF₁ x hx
+        · exact hF₂ x hx
 
 /-- **`Apply` over the global invariant**, from the invariant with the
 closure's and the arguments' references among the threads', the counts
@@ -1506,15 +1529,17 @@ theorem Apply.globalInv {S : CodeSpecs} {f r : Nat} {args : List Nat} {V V' : Al
     (hK : UntrackedSkips V.heap K) (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads R B L D (CallState.entry (f :: args) V rd))
     (hap : Apply S E f args V rd (.ok (r, V', rd'))) :
-    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
+    ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
-      CallReads R B L D (CallState.entry [r] V' rd') ∧
+      CallReads R B (L ++ R₂) D (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨-, K₂, hC, hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW
+  obtain ⟨-, R₂, K₂, hF, hC, hR', hW'⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW
     (CallGlobal.entry_laid hW h hK hrange) hR hap.2
-  exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
-    show ext q + argRefs [r] q = _; rw [argRefs_singleton], fun c o h => (hC.objs c o h).1, hR', hW'⟩
+  refine ⟨R₂, K₂, hF, hC.skips, ?_, fun c o h => (hC.objs c o h).1, hR', hW'⟩
+  have := hC.inv.congr_held (held' := fun q => ext q + resultRefs r q) fun q => by
+    show ext q + argRefs [r] q = _; rw [argRefs_singleton]
+  rwa [List.append_assoc] at this
 
 end ArmsCall
 
@@ -1803,8 +1828,9 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkForce S E t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, CallGlobal ext L D (CallState.entry [] V' rd') (K ++ K₂) ∧
-      CallReads R B L D (CallState.entry [] V' rd') ∧
+    ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧
+      CallGlobal ext (L ++ R₂) D (CallState.entry [] V' rd') (K ++ K₂) ∧
+      CallReads R B (L ++ R₂) D (CallState.entry [] V' rd') ∧
       (CallState.entry [] V' rd').ReadsLaid A R resv ∧
       (¬ IsScalar r → (CallState.entry [] V' rd').Reads R r) := by
   obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, hw2, hv2⟩ := h
@@ -1815,7 +1841,7 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
     simp only [List.mem_singleton] at hw; subst hw; unfold box addrSpace; omega
   obtain ⟨hC₁, hR₁, hW₁⟩ := ThunkForce.cleared hG hW hRt hC hR ht hc0 (hoff _ _ _ ht) hw1 hz1
   -- the application
-  obtain ⟨hrc, K₂, hC₂, hR₂, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
+  obtain ⟨hrc, R₂, K₂, hF₂, hC₂, hR₂, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
   have hrA : r < addrSpace := hrc.elim (fun e => e ▸ hcA) id
   have hr0 : ¬ IsScalar r → r ≠ 0 := fun hns e => by
     have hpos : 0 < argRefs [r] r := by simp [argRefs, hns]
@@ -1828,10 +1854,10 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
       exact (hW₂.ok hr).1.1 rfl
   -- the value stored
   have htR₂ : (CallState.entry [r] V₂ rd₂).Reads R t := .root (.inr hRt)
-  have hnosrc₂ : ∀ x ∈ L ++ (K ++ K₂), x.src ≠ some t :=
+  have hnosrc₂ : ∀ x ∈ (L ++ R₂) ++ (K ++ K₂), x.src ≠ some t :=
     hC₂.skips.no_src fun x hx => (hR₂.cleanSource x hx t htR₂).1
   have hG₃ : GlobalInv (V₂.setThunk t hdr₂ size r 0) (fun q => ext q + argRefs [] q)
-      (L ++ (K ++ K₂)) D :=
+      ((L ++ R₂) ++ (K ++ K₂)) D :=
     GlobalInv.setBody_thunk (V := V₂) hC₂.inv ht2 (.sealed .thunk size [r, 0]) (fun q => by
         show _ + (ext q + argRefs [] q) = _ + (ext q + argRefs [r] q)
         rw [thunk_value_refs hr0, argRefs_nil]
@@ -1872,7 +1898,7 @@ theorem ThunkForce.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
   have hW₃ : (CallState.entry [] (V₂.setThunk t hdr₂ size r 0) rd').ReadsLaid A R resv :=
     hW₂.entry_of (fun _ hX hV => hV.setThunkValue (hX t _ htR₂ ht2) ht2 hw2 hv2 hrA) hroot₃ hbody₃
       (setThunk_storage ht2).1 (fun q o o' _ => (setThunk_storage ht2).2 q o o') fun _ _ hb => hb
-  refine ⟨K₂, CallGlobal.entry_laid hW₃ hG₃ (UntrackedSkips.setBody (H := V₂.heap) hC₂.skips ht2 _)
+  refine ⟨R₂, K₂, hF₂, CallGlobal.entry_laid hW₃ hG₃ (UntrackedSkips.setBody (H := V₂.heap) hC₂.skips ht2 _)
     (setThunk_rcRange ht2 rfl fun c o h => (hC₂.objs c o h).1),
     CallReads.next_of_kept hC₂.inv.1 hR₂ hroot₃ hbody₃ (untracked_keep_setBody (H := V₂.heap) ht2 _)
       (fun _ _ _ _ _ _ hy => Kept.transport_refs (fun c o _ ho => by
@@ -1905,8 +1931,9 @@ theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkGetAny S E t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, CallGlobal ext L D (CallState.entry [] V' rd') (K ++ K₂) ∧
-      CallReads R B L D (CallState.entry [] V' rd') ∧
+    ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧
+      CallGlobal ext (L ++ R₂) D (CallState.entry [] V' rd') (K ++ K₂) ∧
+      CallReads R B (L ++ R₂) D (CallState.entry [] V' rd') ∧
       (CallState.entry [] V' rd').ReadsLaid A R resv ∧
       (¬ IsScalar r → (CallState.entry [] V' rd').Reads R r) := by
   obtain ⟨hdr, size, v, c, hth, h⟩ := h
@@ -1919,7 +1946,7 @@ theorem ThunkGetAny.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     rw [hth] at hth'
     simp only [Option.some.injEq, Prod.mk.injEq, ObjBody.sealed.injEq, List.cons.injEq] at hth'
     obtain ⟨rfl, -, rfl, rfl, -⟩ := hth'
-    refine ⟨[], by rw [List.append_nil]; exact hC, hR, hW, fun hns => ?_⟩
+    refine ⟨[], [], fun _ h => nomatch h, by simpa using hC, by simpa using hR, hW, fun hns => ?_⟩
     exact .edge (.root (.inr hRt)) hth (by simp [ObjBody.refs, hns, hr0])
 
 /-- **`lean_thunk_get_own` over the global invariant**: `lean_thunk_get`
@@ -1935,18 +1962,19 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     (hC : CallGlobal ext L D (CallState.entry [] V rd) K)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (h : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, CallGlobal ext L D (CallState.entry [r] V' rd') (K ++ K₂) ∧
-      CallReads R B L D (CallState.entry [r] V' rd') ∧
+    ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧
+      CallGlobal ext (L ++ R₂) D (CallState.entry [r] V' rd') (K ++ K₂) ∧
+      CallReads R B (L ++ R₂) D (CallState.entry [r] V' rd') ∧
       (CallState.entry [r] V' rd').ReadsLaid A R resv := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
-  obtain ⟨K₁, hC₁, hR₁, hW₁, hrR⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
+  obtain ⟨R₁, K₁, hF₁, hC₁, hR₁, hW₁, hrR⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
   by_cases hs : IsScalar r
   · simp only [Inc, hs, ite_true] at hinc
     obtain ⟨rfl, rfl⟩ := hinc
     have e : ∀ q, argRefs [r] q = 0 := fun q => by rw [argRefs_cons_scalar hs, argRefs_nil]
     have hroots : ∀ q, 0 < argRefs [r] q ∨ R q → 0 < argRefs [] q ∨ R q :=
       fun q hq => hq.imp (fun h => absurd h (by rw [e]; omega)) id
-    refine ⟨K₁, CallGlobal.entry (hC₁.inv.congr_held fun q => ?_) hC₁.skips hC₁.objs,
+    refine ⟨R₁, K₁, hF₁, CallGlobal.entry (hC₁.inv.congr_held fun q => ?_) hC₁.skips hC₁.objs,
       hR₁.of_roots rfl hroots,
       hW₁.mono rfl rfl (fun c hc => hc.mono_roots hroots) (fun _ h => by cases h)
         fun b hb => hW₁.reserved b hb⟩
@@ -1995,7 +2023,7 @@ theorem ThunkGetOwn.callGlobal {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
             exact setRc_incRefN_keep (n := 1) ho (hra o ho) c oc hc hu)
         fun b _ hb => by
           obtain ⟨o', -, rfl, -⟩ := hinc; exact hb
-    refine ⟨K₁ ++ _, CallGlobal.entry_laid hW₂ ?_ (by simpa only [List.append_assoc] using hK₂)
+    refine ⟨R₁, K₁ ++ _, hF₁, CallGlobal.entry_laid hW₂ ?_ (by simpa only [List.append_assoc] using hK₂)
       (fun c oc hc => ?_), ?_, hW₂⟩
     · have := hG₂.congr_held (held' := fun q => ext q + argRefs [r] q) fun q => by
         show ext q + argRefs [] q + (if q = r then 1 else 0) = _
@@ -2037,15 +2065,17 @@ theorem ThunkForce.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (hf : ThunkForce S E t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧ GlobalInv V' ext (L ++ (K ++ K₂)) D ∧
+    ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' ext (L ++ (R₂ ++ (K ++ K₂))) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
-      CallReads R B L D (CallState.entry [] V' rd') ∧ (CallState.entry [] V' rd').ReadsLaid A R resv := by
-  obtain ⟨K₂, hC, hR', hW', -⟩ := ThunkForce.callGlobal hS hpk hSG hG hB hW hRt
+      CallReads R B (L ++ R₂) D (CallState.entry [] V' rd') ∧ (CallState.entry [] V' rd').ReadsLaid A R resv := by
+  obtain ⟨R₂, K₂, hF, hC, hR', hW', -⟩ := ThunkForce.callGlobal hS hpk hSG hG hB hW hRt
     (CallGlobal.entry_laid hW (h.congr_held fun q => by
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hf
-  exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
-    show ext q + argRefs [] q = ext q; rw [argRefs_nil, Nat.add_zero],
-    fun c o h => (hC.objs c o h).1, hR', hW'⟩
+  refine ⟨R₂, K₂, hF, hC.skips, ?_, fun c o h => (hC.objs c o h).1, hR', hW'⟩
+  have := hC.inv.congr_held (held' := ext) fun q => by
+    show ext q + argRefs [] q = ext q; rw [argRefs_nil, Nat.add_zero]
+  rwa [List.append_assoc] at this
 
 /-- **`lean_thunk_get_own` from the global invariant**: as
 `ThunkForce.globalInv`; every return leaves the invariant with the
@@ -2059,15 +2089,17 @@ theorem ThunkGetOwn.globalInv {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hp
     (hrange : ∀ c o, V.heap c = some o → RcRange o.1.rc)
     (hR : CallReads R B L D (CallState.entry [] V rd)) (hoff : ThunkKeptOff B L D t V)
     (hg : ThunkGetOwn S E t V rd (.ok (r, V', rd'))) :
-    ∃ K₂, UntrackedSkips V'.heap (K ++ K₂) ∧
-      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (K ++ K₂)) D ∧
+    ∃ R₂ K₂, (∀ x ∈ R₂, ∃ c d, x = .reset c d) ∧ UntrackedSkips V'.heap (K ++ K₂) ∧
+      GlobalInv V' (fun q => ext q + resultRefs r q) (L ++ (R₂ ++ (K ++ K₂))) D ∧
       (∀ c o, V'.heap c = some o → RcRange o.1.rc) ∧
-      CallReads R B L D (CallState.entry [r] V' rd') ∧ (CallState.entry [r] V' rd').ReadsLaid A R resv := by
-  obtain ⟨K₂, hC, hR', hW'⟩ := ThunkGetOwn.callGlobal hS hpk hSG hG hB hW hRt
+      CallReads R B (L ++ R₂) D (CallState.entry [r] V' rd') ∧ (CallState.entry [r] V' rd').ReadsLaid A R resv := by
+  obtain ⟨R₂, K₂, hF, hC, hR', hW'⟩ := ThunkGetOwn.callGlobal hS hpk hSG hG hB hW hRt
     (CallGlobal.entry_laid hW (h.congr_held fun q => by
       show ext q = ext q + argRefs [] q; rw [argRefs_nil, Nat.add_zero]) hK hrange) hR hoff hg
-  exact ⟨K₂, hC.skips, hC.inv.congr_held fun q => by
-    show ext q + argRefs [r] q = _; rw [argRefs_singleton], fun c o h => (hC.objs c o h).1, hR', hW'⟩
+  refine ⟨R₂, K₂, hF, hC.skips, ?_, fun c o h => (hC.objs c o h).1, hR', hW'⟩
+  have := hC.inv.congr_held (held' := fun q => ext q + resultRefs r q) fun q => by
+    show ext q + argRefs [r] q = _; rw [argRefs_singleton]
+  rwa [List.append_assoc] at this
 
 end Thunks
 

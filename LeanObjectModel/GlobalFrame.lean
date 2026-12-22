@@ -235,6 +235,14 @@ theorem count_stale_append {H : LeanHeap} {K : List InFlight} (hK : UntrackedSki
     have := hK.src hm; simp [InFlight.src] at this
   omega
 
+/-- A call's resets record no `stale` entry either. -/
+theorem count_stale_resets {R : List InFlight} (hR : ∀ x ∈ R, ∃ c d, x = .reset c d)
+    (y x : Nat) : (L ++ R).count (.stale y x) = L.count (.stale y x) := by
+  rw [List.count_append]
+  have : R.count (.stale y x) = 0 := List.count_eq_zero_of_not_mem fun hm => by
+    obtain ⟨c, d, e⟩ := hR _ hm; cases e
+  omega
+
 end Frame
 
 /-! ## Apartness from the layout -/
@@ -1067,7 +1075,7 @@ theorem CodeCall.globalFrame_rest {spec : CodeSpec}
   have hW' : (CallState.entry l V₀ rd₀).ReadsLaid A (fun q => R q ∨ 0 < argRefs rest q) resv :=
     hW.mono rfl rfl (fun c hc => entry_reads_frame.mp hc) (fun _ h => by cases h)
       fun b hb => hW.reserved b hb
-  obtain ⟨obs, -, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
+  obtain ⟨io, -, hcp⟩ := CodeCall.post hW hsub hL hpost hG hB hC hR
   have hR' : CallReads (fun q => R q ∨ 0 < argRefs rest q) B L D (CallState.entry l V₀ rd₀) :=
     CallReads.of_roots (t := CallState.entry l V₀ rd₀) hR rfl fun q hq => by
       show 0 < argRefs (l ++ rest) q ∨ R q
@@ -1076,7 +1084,7 @@ theorem CodeCall.globalFrame_rest {spec : CodeSpec}
       · exact .inl (by have : 0 < argRefs l q := hq; omega)
       · exact .inr hq
       · exact .inl (by omega)
-  exact CallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
+  exact SCallPost.globalFrame_reads (R := fun q => R q ∨ 0 < argRefs rest q)
     (ext := fun q => ext q + argRefs rest q) (fun q hq => .inl (hsub q hq))
     (fun q hq => hq.elim (fun h => by have := hG q h; omega) fun h => by omega)
     (fun q => by have := hB q; omega) hR' hC.frame_out hW' hcp
@@ -1153,7 +1161,7 @@ theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
         HeapFrame.congr_view (V₁ := V.freeObj f) rfl rfl
           (FreeObject.heapFrame hX hres (hnf _ ho h1) hfree)
       have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
-      obtain ⟨-, -, -, -, -, -, -, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       obtain ⟨hmem, -, rfl, hw⟩ := hret
       have hne : (f, n) ∉ resv := fun hm => hnot (hres _ hm)
@@ -1163,11 +1171,12 @@ theorem OverCall.globalFrame {rf : Bool} {f g n k : Nat} {args : List Nat}
       obtain ⟨hi, L₃, hC₀, hR₀, hW₀⟩ := OverCall.entry_shared (k := k) hG hB hW hp ho hC hR h1 hc₀
       have hf₁ : GlobalFrame ext L resv V rd V₀ rd₀ := IncEach.heapFrame hX hres hrange hi
       have hf₂ := CodeCall.globalFrame hW₀ hsub hL hpost hG hB hC₀ hR₀
-      obtain ⟨-, -, K₂, -, -, hC₂, hR₂, hW₂⟩ := CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
+      obtain ⟨-, -, R₂, -, -, -, hC₂, hU₂, -, hR₂, hW₂⟩ :=
+        CodeCall.globalInv hW₀ hsub hL hpost hG hB hC₀ hR₀
       obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
       have hf₂' : 0 < argRefs (g :: f :: args.drop k) f := argRefs_pos (by simp) hp
-      exact hf₁.trans (hf₂.trans (hC₂.dropFrame hR₂ hB hX₂ (fun b hb => (hW₂.reserved b hb).1)
-        hf₂' hret))
+      exact hf₁.trans (hf₂.trans ((hC₂.dropFrame hR₂ hB hX₂ (fun b hb => (hW₂.reserved b hb).1)
+        hf₂' hret).congr (count_stale_resets fun x hx => (hU₂ x hx).1)))
 
 /-- **Application keeps the caller's part** (`GlobalFrame`): every return
 of an application, through each arm of `apply.cpp` and at every depth of
@@ -1179,15 +1188,15 @@ the application (`ext`) reach through owning edges. -/
 theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk : E.Packable)
     (hSG : ∀ fn spec, S fn = some spec → ∀ q, spec.globals q → R q) (hG : ∀ g, R g → 0 < ext g)
     (hB : ∀ q, B q ≤ ext q) :
-    ∀ (fuel : Nat) {f r : Nat} {args : List Nat} {V V' : AllocView}
+    ∀ (fuel : Nat) {L : List InFlight} {f r : Nat} {args : List Nat} {V V' : AllocView}
       {rd rd' : ByteReader} {K : List InFlight},
       (∀ w ∈ args, w < addrSpace) → (CallState.entry (f :: args) V rd).ReadsLaid A R resv →
       CallGlobal ext L D (CallState.entry (f :: args) V rd) K →
       CallReads R B L D (CallState.entry (f :: args) V rd) →
       ApplyAux S E fuel f args V rd (.ok (r, V', rd')) →
       GlobalFrame ext L resv V rd V' rd'
-  | 0, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
-  | fuel + 1, f, r, args, V, V', rd, rd', K, hargs, hW, hC, hR, h => by
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, h => h.elim
+  | fuel + 1, L, f, r, args, V, V', rd, rd', K, hargs, hW, hC, hR, h => by
     by_cases hp : IsScalar f
     · simp only [ApplyAux, hp, ite_true] at h
       obtain ⟨rfl, hd⟩ := h
@@ -1220,10 +1229,11 @@ theorem ApplyAux.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (hpk
         · cases hab
         have hL := fun hl hu hE => hS fn spec hs _ _ _ (hfa _) hl hu hE hpre
         have hf₁ := OverCall.globalFrame hG hB hW hp ho hC hR (hSG fn spec hs) hcall hL hpost hret
-        obtain ⟨-, K₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hB hW hp ho hC hR
+        obtain ⟨-, R₁, K₁, hF₁, hC₃, hR₃, hW₃⟩ := OverCall.callGlobal hG hB hW hp ho hC hR
           (hSG fn spec hs) hcall hL hpost hret
-        exact hf₁.trans (ApplyAux.globalFrame hS hpk hSG hG hB fuel
-          (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ)
+        exact hf₁.trans ((ApplyAux.globalFrame hS hpk hSG hG hB fuel
+          (fun w hw => hargs w (List.mem_of_mem_drop hw)) hW₃ hC₃ hR₃ happ).congr
+          (count_stale_resets hF₁))
 
 /-- **`Apply` keeps the caller's part**, from the invariant with the
 closure's and the arguments' references among the threads', as in
@@ -1334,7 +1344,7 @@ theorem ThunkForce.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (h
     fun q hq => hq.protected_of (fun y hy => by
       simp [AllocView.setThunk, LeanHeap.set, hy]) 
   have hf₂' := HeapFrame.mono (resv := resv) hsub (fun _ h => h) hf₂
-  obtain ⟨-, -, -, -, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
+  obtain ⟨-, -, -, -, -, -, hW₂⟩ := ApplyAux.callGlobal hS hpk hSG hG hB _ hargs hW₁ hC₁ hR₁ happ.2
   obtain ⟨X₂, hX₂⟩ := hW₂.laidOff
   have hf₃ : HeapFrame (GlobalProtectedOff t ext L V.heap) resv V₂ rd₂
       (V₂.setThunk t hdr₂ size r 0) rd' :=
@@ -1376,7 +1386,7 @@ theorem ThunkGetOwn.globalFrame {S : CodeSpecs} (hS : CodeSpecs.LegalLaid E S) (
     HeapFrame (GlobalProtectedOff t ext L V.heap) resv V rd V' rd' := by
   obtain ⟨V₁, rd₁, hget, hinc⟩ := h
   have hf₁ := ThunkGetAny.globalFrame hS hpk hSG hG hB hW hRt hC hR hoff hget
-  obtain ⟨K₁, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
+  obtain ⟨-, -, -, hC₁, -, hW₁, -⟩ := ThunkGetAny.callGlobal hS hpk hSG hG hB hW hRt hC hR hoff hget
   refine hf₁.trans ?_
   by_cases hs : IsScalar r
   · simp only [Inc, hs, ite_true] at hinc
