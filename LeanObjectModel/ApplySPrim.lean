@@ -292,7 +292,7 @@ theorem ApplyPrim.ownStep {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv 
     exact ⟨_, _, _, rfl, OwnStep.freeTokRun e hl ht hidle hC hI⟩
   | alloc r n =>
     obtain ⟨hfb, hmx, hV, hw, -⟩ := hI
-    exact ⟨_, _, _, rfl, OwnStep.allocOneRun e hC ht hidle hfb hmx hV hw⟩
+    exact ⟨_, _, _, ⟨hC, rfl⟩, OwnStep.allocOneRun e hC ht hidle hfb hmx hV hw⟩
   | store r n q bs =>
     obtain ⟨hpend, h1, h2, rfl⟩ := hI
     obtain ⟨hraw, hmt⟩ := hC
@@ -349,7 +349,7 @@ theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeE
     {Bi : ApplyStepPolicy} {op : ApplyPhaseOp} {B : Nat → Nat}
     (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (I : List ApplyPrim → RunState → Prop)
-    (hgap : ∀ k p ps u g e, k ≠ 0 → Bi op k g → I (p :: ps) u → ApplyReady A Q hf u →
+    (hgap : ∀ k p ps u g e, k ≠ 0 → Bi op.policyView k g → I (p :: ps) u → ApplyReady A Q hf u →
       ApplyGapTrace A Ψ Q hf u g e → I (p :: ps) e)
     (hctx : ∀ p ps e, I (p :: ps) e → ApplyReady A Q hf e → ApplyPrimCtx p e)
     (hpost : ∀ p ps e t u, I (p :: ps) e → ApplyReady A Q hf e → ApplyPrimI A E p (e.g.V, e.g.rd) t →
@@ -372,7 +372,7 @@ theorem ApplyPhase.walk {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeE
     intro k u K K' hu hI hr hE hD
     -- the other threads' steps before the operation, realized
     obtain ⟨e, htr, hpol, hIe, hEk⟩ : ∃ e, ApplyGapTrace A Ψ Q hf u g e ∧
-        (if k = 0 then g = [] else Bi op k g) ∧ I (p :: ps) e ∧
+        (if k = 0 then g = [] else Bi op.policyView k g) ∧ I (p :: ps) e ∧
         (ApplyReady A Q hf e → ∀ u', ApplyPrimPost p e t' u' → ApplyReady A Q hf u' →
           ApplyPhaseEnv A Ψ Q hf Bi op (k + 1) ps log u' K) := by
       by_cases hk : k = 0

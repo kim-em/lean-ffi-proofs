@@ -108,7 +108,7 @@ def ApplyReleaseProg (f : Nat) (o : Obj) : List ApplyPrim :=
 /-- **`lean_alloc_closure`'s stores after its grant** (trusted:
 docs/TRUST.md), into the block `(r, n)`, one per C statement in order
 (lean.h:999-1008): `lean_set_st_header`'s `m_rc` (1), `m_tag` and
-`m_other` (lean.h:405-409, its `m_cs_sz` store only without mimalloc,
+`m_other` (lean.h:834-842, its `m_cs_sz` store only without mimalloc,
 `lean_alloc_object` having zeroed it), then `m_fun`, `m_arity` and
 `m_num_fixed`; the padding after `m_num_fixed` is not stored. -/
 def fixArgsHdrProg (r n fn ar k : Nat) : List ApplyPrim :=
@@ -219,8 +219,19 @@ def ApplyPhaseS (A : AddrProfile) (E : RuntimeEnv A) : ApplyPhaseRel ApplyPhaseL
 
 /-- Which other threads' steps an application admits inside its phases
 (trusted: docs/TRUST.md): before the `k`-th operation (`k ≥ 1`) of the
-phase `op` (`fun _ _ es => es = []`: none, the batch phases). -/
+phase `op` (`fun _ _ es => es = []`: none, the batch phases), as the
+walks read it through `ApplyPhaseOp.policyView`. -/
 abbrev ApplyStepPolicy := ApplyPhaseOp → Nat → ApplyGap → Prop
+
+/-- **A phase as an inner policy sees it** (trusted: docs/TRUST.md): the
+phase with `OverCall`'s saved bytes, which are the phase's own output
+at its actual end (`ApplyPhaseS`), erased, so that which steps are
+admitted inside a phase does not depend on what it is yet to produce
+(`ApplyDomS` asks an over-application's walk for every saved record,
+the bytes checked against the actual end only there). -/
+def ApplyPhaseOp.policyView : ApplyPhaseOp → ApplyPhaseOp
+  | .over f d m => .over f d { m with bytes := fun _ => none }
+  | op => op
 
 /-- **The state after an operation** (trusted: docs/TRUST.md), from the
 caller's state `e` it runs at, to `u`, its view and bytes `t`: the
@@ -235,9 +246,12 @@ kept):
 - an exclusive free and a retirement trade the call's reference for the
   object's references, a retirement's block the call's new raw token;
 - the retired block's free spends its token;
-- a grant's block is the call's new raw token, the stores keep the
-  tokens, and an adoption spends the block's token, the object's
-  references moving into it, the call holding the one to it.
+- a grant's block is the call's new raw token, its base packable (the
+  deletion worklist's bound, which the call's own `AllocStep.alloc`
+  asks: a grant at another base is no step of the call's, and no state
+  after it one the run reaches), the stores keep the tokens, and an
+  adoption spends the block's token, the object's references moving
+  into it, the call holding the one to it.
 A token-list change re-forms the call's tokens as `OwnStepM.alloc`
 asks: what was the call's or no one's, among the new lists. -/
 def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
@@ -261,7 +275,7 @@ def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
         e.g.marks, e.g.pend⟩, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧
           b ∈ e.g.raw.erase (f, n) ++ e.g.resv.erase (f, n), e.hfTok⟩
-  | .alloc r n, e, t, u =>
+  | .alloc r n, e, t, u => Packable r ∧
       u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, (r, n) :: e.g.raw, e.g.resv, e.g.marks,
         e.g.pend⟩, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (r, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
@@ -307,7 +321,7 @@ def ApplyPrimDom (Q₀ : Nat → Prop) : ApplyPrim → RunState → ApplySnap �
 /-- **A phase's operations realized** (trusted: docs/TRUST.md), from the
 caller's state `u` at the phase's start, along its log: the other
 threads' steps before each operation but the first admitted
-(`Bi op k`) and realized as a run (`ApplyGapTrace`) from the state the
+(`Bi op.policyView k`) and realized as a run (`ApplyGapTrace`) from the state the
 previous operation leaves, and each operation's end named by
 `ApplyPrimPost` from the state it runs at, each asked only at a state
 the application's run reaches (`ApplyReady`); `K` at the last
@@ -321,7 +335,7 @@ def ApplyPhaseEnvP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf 
   | k, p :: ps, (g, t) :: log, u, K =>
     (if k = 0 then g = [] ∧ (ApplyReadyP A Q Pw hf u → ∀ u', ApplyPrimPost p u t u' → ApplyReadyP A Q Pw hf u' →
         ApplyPhaseEnvP A Ψ Q Pw hf Bi op (k + 1) ps log u' K)
-      else Bi op k g ∧ ∃ e, ApplyGapTraceP A Ψ Q Pw hf u g e ∧ (ApplyReadyP A Q Pw hf e →
+      else Bi op.policyView k g ∧ ∃ e, ApplyGapTraceP A Ψ Q Pw hf u g e ∧ (ApplyReadyP A Q Pw hf e →
         ∀ u', ApplyPrimPost p e t u' → ApplyReadyP A Q Pw hf u' →
           ApplyPhaseEnvP A Ψ Q Pw hf Bi op (k + 1) ps log u' K))
   | _, _, _, _, _ => False
@@ -348,7 +362,8 @@ def ApplyPhaseDomP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop)
     Nat → List ApplyPrim → RunState → (RunState → Prop) → Prop
   | _, [], u, K => ApplyReadyP A Q Pw hf u → K u
   | k, p :: ps, u, K =>
-    ∀ g e, (if k = 0 then g = [] else Bi op k g) → ApplyGapTraceP A Ψ Q Pw hf u g e → ApplyReadyP A Q Pw hf e →
+    ∀ g e, (if k = 0 then g = [] else Bi op.policyView k g) → ApplyGapTraceP A Ψ Q Pw hf u g e →
+      ApplyReadyP A Q Pw hf e →
       ∀ t, ApplyPrimI A E p (e.g.V, e.g.rd) t → ApplyPrimDom Q₀ p e t ∧
         ∀ u', ApplyPrimPost p e t u' → ApplyReadyP A Q Pw hf u' →
           ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi op (k + 1) ps u' K

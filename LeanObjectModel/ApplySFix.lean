@@ -917,7 +917,7 @@ theorem ApplyPostWalk.under {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEn
     fun w hw => ⟨(hd.incDomain hl hf1 ho hw).2.1, (hd.incDomain hl hf1 ho hw).2.2.1⟩
   -- the grant
   refine ⟨rfl, fun _ u₁ hP₁ hr₁ => ?_⟩
-  subst hP₁
+  obtain ⟨-, rfl⟩ := hP₁
   -- the header's stores
   refine ApplyPostWalk.append (ApplyPostWalk.stores (ApplyStores.hdr _ _ _ _ _) hsH hnH
     (fun rd₂ hr₂ ht₂ => fun _ => ?_) hr₁) hr₁
@@ -1152,7 +1152,7 @@ theorem ApplyDomWalk.under {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runti
   intro _ t₁ hp₁
   obtain ⟨hfb, -, hV₁, hw₁, -⟩ := hp₁
   refine ⟨trivial, fun u₁ hP₁ _ => ?_⟩
-  subst hP₁
+  obtain ⟨-, rfl⟩ := hP₁
   refine ApplyDomWalk.append (ApplyDomWalk.stores (ApplyStores.hdr _ _ _ _ _) fun rd₂ hagr₂ _ => ?_)
   have hout₂ : ∀ x, (x < r ∨ r + (fixArgsObj fn ar (fixed ++ args)).extent ≤ x) → rd₂ x = s.g.rd x :=
     fun x hx => (hagr₂ x hx).trans (hw₁ x hx)

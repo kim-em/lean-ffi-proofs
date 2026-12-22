@@ -470,7 +470,7 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
           rw [fixArgsProg_eq] at hp
           simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
           obtain ⟨hfb, -, hV, -⟩ := hpI
-          subst hP
+          obtain ⟨-, rfl⟩ := hP
           have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ e.g.raw ++ e.g.resv := fun hm => by
             rcases hfb.2.2.2.2.1 _ (hre.2.2.1.2.1 _ hm) with h | h <;> simp at h <;> have := hfb.1 <;>
               omega
@@ -610,7 +610,7 @@ theorem ApplyPhaseS.overRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Runt
     (hD : ∀ ps, ApplyPhaseProg (.over f d m) (s.g.V, s.g.rd) = some ps →
       ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.over f d m) 0 ps s K')
     (hf1 : 1 ≤ s.mine f) (hB : ∀ q, B q ≤ s.mine q - single f q)
-    (hnog : ∀ k g, Bi (.over f d m) k g → g = []) :
+    (hnog : ∀ k g, Bi (ApplyPhaseOp.policyView (.over f d m)) k g → g = []) :
     ∃ (c c' : Nat → Nat) (w : RunState),
       GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
         (OtherStep A Ψ Q hf) c c' s w ∧

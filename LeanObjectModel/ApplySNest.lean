@@ -221,7 +221,7 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
     obtain ⟨c₀', c₀'', s₁, hrun, hwv, hbytes, ⟨hd₂, hl₂, ht₂, hidle₁⟩, hmine₁, hmtk₁, hsh₁, hKw, hK'w,
         hhf₁⟩ :=
       ApplyPhaseS.overRun (Ψ := Ψ) (B := Bσ) hQ₀ hM hready ho hph (hK hready hws) hnext' hf1
-        (fun q => by simp only [Bσ]; rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogO f d m)
+        (fun q => by simp only [Bσ]; rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogO f d _)
     have hrr := hrun.of_above
     have hV₁ : s₁.g.V = b.stop.1 := by rw [← hwv]
     have hrd₁ : s₁.g.rd = b.stop.2 := by rw [← hwv]
