@@ -330,6 +330,7 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, huhf, hui⟩ :=
     ApplyAux.nestRun (A := A) (fun _ h => h) (fun _ h h' => absurd h h') 2
       (σ.thunkClaim t hdr size c rd₁) happ.2 hAD hd₁ hl₁ ht₁ hidle hargs
+  replace hrun := hrun.of_above
   obtain ⟨hdu, -, -, -, hR⟩ := hrun.call hd₁
   have hlu := hrun.laid hd₁ hl₁
   have htu := hrun.tokens hd₁ hl₁ ht₁

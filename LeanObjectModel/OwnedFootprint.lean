@@ -703,6 +703,7 @@ theorem ApplyAux.valueAt_kept {S : CodeSpecs} {E : RuntimeEnv A} {α : Type} [Le
       ∀ a, OwnedFootprint σ.g.V.heap σ.g.L w a → SameShape σ.g.V.heap V'.heap a := by
   obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ :=
     ApplyAux.nestRun hQ₀ hM fuel σ h hdom hd hl ht hidle hargs
+  replace hrun := hrun.of_above
   obtain ⟨h1, h2, -⟩ := hrun.valueAt_owned_run hd hQ₀ hM hl hw hQ hx
   have h3 := (hrun.ownedKept hd hQ₀ hM hw hQ).1
   subst huV hurd

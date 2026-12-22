@@ -758,6 +758,97 @@ theorem GRun.anyM {Q Qm : Nat → Prop} {hf : Nat → Nat}
     GRun (OwnStepM A Q Qm hf) env c p s s' :=
   h.mono (fun _ _ _ _ h => h.monoM fun _ _ => trivial) (fun _ _ _ _ h => h)
 
+/-! ## Runs whose own steps keep a floor on the call's references
+
+A run of own steps each followed by a state at which the call holds at
+least `B` (`fun c p s s' => own c p s s' ∧ ∀ q, B q ≤ s'.mine q`): what
+a caller keeps of its references through a phase or a nested call. A
+run of the call's own steps consuming `c` keeps `s.mine - c`
+(`GRun.above`); a nested callee's keeps what its caller kept
+(`GRun.nestAbove`, `OwnNest.lean`); along its trace, every own step's state is above
+`B` (`TRun.above_posts`). -/
+
+theorem GRun.above {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {B c p : Nat → Nat} {s s' : RunState}
+    (hown : ∀ c p s s', own c p s s' → ∀ q, s'.mine q + c q = s.mine q + p q)
+    (henv : ∀ c p s s', env c p s s' → s'.mine = s.mine) (h : GRun own env c p s s')
+    (hB : ∀ q, B q ≤ s.mine q - c q) :
+    GRun (fun c p s s' => own c p s s' ∧ ∀ q, B q ≤ s'.mine q) env c p s s' := by
+  revert hB
+  induction h with
+  | done => exact fun _ => .done _
+  | @own c₁ p₁ c' p' s s₁ s₂ hs _ ih =>
+    intro hB
+    have e := hown _ _ _ _ hs
+    refine .own ⟨hs, fun q => ?_⟩ (ih fun q => ?_)
+    · have := hB q; have := e q; simp only at *; omega
+    · have := hB q; have := e q; simp only at *; omega
+  | env hs _ ih => exact fun hB => .env hs (ih (by rw [henv _ _ _ _ hs]; exact hB))
+
+/-- `GRun.above` for the call's own steps among other threads'. -/
+theorem GRun.aboveM {Q₀ Qm Q : Nat → Prop} {hf B c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStepM A Q₀ Qm hf) (OtherStep A Q hf) c p s s')
+    (hB : ∀ q, B q ≤ s.mine q - c q) :
+    GRun (fun c p s s' => OwnStepM A Q₀ Qm hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
+      (OtherStep A Q hf) c p s s' :=
+  h.above (fun _ _ _ _ hs q => by
+      have := hs.consumed q; rw [hs.mine_eq]; simp only; omega)
+    (fun _ _ _ _ hs => hs.mine_eq) hB
+
+/-- A lower floor is kept. -/
+theorem GRun.above_mono {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {B B' c p : Nat → Nat} {s s' : RunState} (hB : ∀ q, B' q ≤ B q)
+    (h : GRun (fun c p s s' => own c p s s' ∧ ∀ q, B q ≤ s'.mine q) env c p s s') :
+    GRun (fun c p s s' => own c p s s' ∧ ∀ q, B' q ≤ s'.mine q) env c p s s' :=
+  h.mono (fun _ _ _ _ h => ⟨h.1, fun q => Nat.le_trans (hB q) (h.2 q)⟩) (fun _ _ _ _ h => h)
+
+/-- Forgetting the floor. -/
+theorem GRun.of_above {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {B c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => own c p s s' ∧ ∀ q, B q ≤ s'.mine q) env c p s s') :
+    GRun own env c p s s' :=
+  h.mono (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)
+
+/-- A run whose own steps' states are above `B` along its trace keeps
+the floor. -/
+theorem TRun.toAbove {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {B c p : Nat → Nat} {tr : List RunStep} {s s' : RunState} (h : TRun own env tr c p s s')
+    (hB : ∀ st ∈ tr, st.own = true → ∀ q, B q ≤ st.post.mine q) :
+    GRun (fun c p s s' => own c p s s' ∧ ∀ q, B q ≤ s'.mine q) env c p s s' := by
+  induction h with
+  | done => exact .done _
+  | own hs _ ih =>
+    exact .own ⟨hs, hB _ List.mem_cons_self rfl⟩ (ih fun st hst => hB st (List.mem_cons_of_mem _ hst))
+  | env hs _ ih => exact .env hs (ih fun st hst => hB st (List.mem_cons_of_mem _ hst))
+
+/-- Along the trace of a run that keeps a floor, every own step's state
+is above it. -/
+theorem TRun.above_posts {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {B c p : Nat → Nat} {tr : List RunStep} {s s' : RunState}
+    (h : TRun (fun c p s s' => own c p s s' ∧ ∀ q, B q ≤ s'.mine q) env tr c p s s') :
+    TRun own env tr c p s s' ∧ ∀ st ∈ tr, st.own = true → ∀ q, B q ≤ st.post.mine q := by
+  induction h with
+  | done => exact ⟨.done _, fun _ h => nomatch h⟩
+  | own hs _ ih =>
+    refine ⟨.own hs.1 ih.1, fun st hst ho => ?_⟩
+    rcases List.mem_cons.mp hst with rfl | hm
+    · exact hs.2
+    · exact ih.2 st hm ho
+  | env hs _ ih =>
+    refine ⟨.env hs ih.1, fun st hst ho => ?_⟩
+    rcases List.mem_cons.mp hst with rfl | hm
+    · cases ho
+    · exact ih.2 st hm ho
+
+/-- `GRun.anyM` for a run keeping a floor. -/
+theorem GRun.anyM_above {Q Qm : Nat → Prop} {hf B : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p s s' => OwnStepM A Q (fun _ => True) hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
+      env c p s s') :
+    GRun (fun c p s s' => OwnStepM A Q Qm hf c p s s' ∧ ∀ q, B q ≤ s'.mine q) env c p s s' :=
+  h.mono (fun _ _ _ _ h => ⟨h.1.monoM fun _ _ => trivial, h.2⟩) (fun _ _ _ _ h => h)
+
 /-- `single f` is within the call's references when it holds `f`. -/
 theorem single_le_of_one_le {m : Nat → Nat} {f : Nat} (h : 1 ≤ m f) : ∀ q, single f q ≤ m q :=
   fun q => by
@@ -2224,7 +2315,9 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     ∃ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) ∧
       ∃ (L' : List InFlight) (mt : Nat × Nat → Prop),
         (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
-        GRun (OwnStepM A Q (fun _ => True) hf) env (fun q => single f q + argRefs (fixed ++ args) q)
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q (fun _ => True) hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q) env
+          (fun q => single f q + argRefs (fixed ++ args) q)
           (fun q => argRefs fixed q + single r q) s
           ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, L', s.g.D,
             s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
@@ -2342,7 +2435,18 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       · exact absurd hb h
     · exact absurd hb' h₂
     · exact absurd hb' h₃
-  have := (r₁.append (r₂.append (r₃.append r₄))).ofOwn (env := env)
+  -- the call keeps all but `f` and the arguments: the release's increments
+  -- come before the adoption consumes the fixed arguments
+  have hown : ∀ c p (u u' : RunState), OwnStepM A Q (fun _ => True) hf c p u u' →
+      ∀ q, u'.mine q + c q = u.mine q + p q := fun _ _ _ _ hs q => by
+    have := hs.consumed q; rw [hs.mine_eq]; simp only; omega
+  have hA₁ := (r₁.append (r₂.append r₃)).above hown (fun _ _ _ _ h => h.elim)
+    (B := fun q => s.mine q - single f q - argRefs args q) fun q => by omega
+  have hA₂ := r₄.above hown (fun _ _ _ _ h => h.elim)
+    (B := fun q => s.mine q - single f q - argRefs args q) fun q => by
+      show _ ≤ s.mine q + _ - single f q - _
+      rw [hR, hcl]; have := hargs q; omega
+  have := (hA₁.append hA₂).ofOwn (env := env)
   rw [List.erase_cons_head] at this
   refine (this.cast (fun q => ?_) (fun q => ?_)).congrEnd (fun q => ?_) (fun q => ?_)
   · rw [fixArgsObj_refs_count]; simp

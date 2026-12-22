@@ -481,6 +481,21 @@ theorem GRun.tokensMut (h : GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) c p s
 
 end MixedRuns
 
+/-- Along a run of the discipline (`GRun.callMut`'s), the discipline
+holds at every state of its trace. -/
+theorem TRun.discipline_posts {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
+    {s s' : RunState} (h : TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p s s')
+    (hd : Discipline Q hf s) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x) :
+    ∀ st ∈ tr, Discipline Q hf st.post := by
+  induction h with
+  | done => exact fun _ h => nomatch h
+  | own hs _ ih =>
+    have hd₁ := (hs.discipline_mut hQ₀ hM hd).2.1
+    exact fun st hst => (List.mem_cons.mp hst).elim (fun e => e ▸ hd₁) (ih hd₁ st)
+  | env hs _ ih =>
+    have hd₁ := (hs.discipline hd).2.1
+    exact fun st hst => (List.mem_cons.mp hst).elim (fun e => e ▸ hd₁) (ih hd₁ st)
+
 /-! ## Traced and mixed nesting, and the caller's loans
 
 A callee's traced run is its caller's, step for step, each state seen
@@ -562,6 +577,21 @@ theorem TRun.nest {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
       (σ.resume a t) :=
   h.nestFrom ha (hd.callee ha hidle) hQ₀ (fun x hq hq₀ => by
     have := hM x hq hq₀; simp only [RunState.calleeHf]; omega) (fun _ h => h) (fun _ h => h)
+
+/-- **A nested callee's run keeps what its caller kept**: `GRun.nestInPlace`'s
+run, each own step's state above the caller's references less those
+passed (`σ.mine - a`, the part `resume` adds back). -/
+theorem GRun.nestAbove {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hidle : σ.g.CallIdle) (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : GRun (OwnStepM A Q₀ Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) c p
+      (σ.callee a) t) :
+    GRun (fun c p s s' => OwnStepM A Q₀ Q hf c p s s' ∧ ∀ q, σ.mine q - a q ≤ s'.mine q)
+      (OtherStep A Q hf) c p σ (σ.resume a t) := by
+  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
+  refine (htr.nest hd ha hidle hQ₀ hM).toAbove fun st hst _ q => ?_
+  obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
+  simp only [RunStep.resume_post, RunState.resume]; omega
 
 /-- **What a caller lends a callee to update in place, across the nested
 call** (`TRun.nest` with `GRun.callMut` at the caller): each object of
@@ -1064,7 +1094,9 @@ theorem ReleaseClosure.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : R
         GRun (OwnStepM A Q₀ Q (s₁.calleeHf hf (argRefs (fixed ++ args))))
           (OtherStep A Q (s₁.calleeHf hf (argRefs (fixed ++ args)))) c p
           (s₁.callee (argRefs (fixed ++ args))) t →
-        GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) (fun q => single f q + c q)
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, s.mine q - single f q - argRefs args q ≤ u₁.mine q)
+          (OtherStep A Q hf) (fun q => single f q + c q)
           (fun q => argRefs fixed q + p q) s (s₁.resume (argRefs (fixed ++ args)) t) ∧
         (s₁.resume (argRefs (fixed ++ args)) t).mine =
           fun q => t.mine q + (s.mine q - single f q - argRefs args q) := by
@@ -1090,8 +1122,13 @@ theorem ReleaseClosure.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : R
     hr'.cast (fun _ => rfl) hR, hd₁.callee ha hidle,
     (RunState.Laid.resume_iff _).mp (by rw [RunState.resume_callee ha]; exact hl₁),
     fun {c p t} hcal => ?_⟩
-  have hnest := (GRun.nestInPlace hd₁ ha hidle hQ₀ hM hcal).1
-  refine ⟨(hr'.append hnest).cast (fun _ => rfl) (fun q => by rw [hR]), ?_⟩
+  have hnest := (GRun.nestAbove hd₁ ha hidle hQ₀ hM hcal).above_mono
+    (B' := fun q => s.mine q - single f q - argRefs args q) fun q => by
+      show _ ≤ s.mine q + _ - single f q - argRefs (fixed ++ args) q
+      rw [argRefs_append, hR]; have := hargs q; omega
+  have hr'' := (hr'.aboveM (B := fun q => s.mine q - single f q - argRefs args q) fun q => by
+    omega)
+  refine ⟨(hr''.append hnest).cast (fun _ => rfl) (fun q => by rw [hR]), ?_⟩
   funext q
   simp only [RunState.resume]
   rw [argRefs_append, hR]; have := hargs q; omega
@@ -1182,7 +1219,9 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
           σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
           σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
             (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
-          GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf)
+          GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+              ∀ q, s.mine q - single f q - argRefs (args.take k) q ≤ u₁.mine q)
+            (OtherStep A Q hf)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
@@ -1234,8 +1273,22 @@ theorem OverCall.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunStat
           exact DecRef.heap_eq_of_not_touches hdec ((hdom h0 h1).2.2 x ox hq hx hpos)⟩)
   have hc₃' : ∀ q, c₃ q = if rf = false ∧ hdr.rc ≠ 1 then single f q else 0 := fun q => by
     rw [hc₃]; split <;> rfl
+  -- the floor: what the call keeps beyond `f` and the arguments the code takes
+  have hfl : ∀ q, c₀ q + c₃ q ≤ single f q := fun q => by
+    rw [hc₀', hc₃']; cases rf <;> by_cases h1 : hdr.rc = 1 <;> simp [h1]
+  let B : Nat → Nat := fun q => s.mine q - single f q - argRefs (args.take k) q
+  have hA₁ := hr'.aboveM (B := B) fun q => by have := hfl q; simp only [B]; omega
+  have hA₂ := (GRun.nestAbove hd₁ ha hidle hQ₀ hM hcal).above_mono (B' := B) fun q => by
+    have := hfl q; have := hargs q; have := argRefs_take_le args k q
+    show _ ≤ s.mine q + _ - c₀ q - a q
+    simp only [B, a]; rw [argRefs_append, hR]; omega
+  have hA₃ := ((hrun₃.anyM (Qm := Q)).ofOwn (env := OtherStep A Q hf)).aboveM (B := B) fun q => by
+    have := hfl q; have := hargs q; have := argRefs_take_le args k q
+    have := ha q
+    show _ ≤ t.mine q + (s.mine q + _ - c₀ q - a q) - c₃ q
+    simp only [B, a] at *; rw [argRefs_append, hR] at *; omega
   refine ⟨_, ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₃']; rfl⟩, ?_, ?_, ?_, ?_, ?_,
-    (hpre.append (hrun₃.anyM (Qm := Q)).ofOwn).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
+    ((hA₁.append hA₂).append hA₃).cast (fun q => by rw [hc₀', hc₃']) (fun q => by simp [hR])⟩
   · rfl
   · rfl
   · rfl

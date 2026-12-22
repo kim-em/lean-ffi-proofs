@@ -236,7 +236,9 @@ theorem OverCall.composeRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (s : RunS
           σ₃.g.V = V₃ ∧ σ₃.g.rd = rd₃ ∧ σ₃.hfTok = s.hfTok ∧ σ₃.g.CallIdle ∧
           σ₃.mine = (fun q => (s₁.resume (argRefs (fixed ++ args.take k)) t).mine q -
             (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0)) ∧
-          GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf)
+          GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+              ∀ q, s.mine q - single f q - argRefs (args.take k) q ≤ u₁.mine q)
+            (OtherStep A Q hf)
             (fun q => (if rf = true ∨ hdr.rc = 1 then single f q else 0) + c q +
               (if rf = false ∧ hdr.rc ≠ 1 then single f q else 0))
             (fun q => argRefs fixed q + p q) s σ₃ := by
@@ -659,7 +661,9 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       ApplyDom A Q₀ Q hf S E fuel σ f args →
       Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
       (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
-      ∃ (c p : Nat → Nat) (u : RunState), GRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) c p σ u ∧
+      ∃ (c p : Nat → Nat) (u : RunState),
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Q hf) c p σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧
         (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
         u.g.CallIdle
@@ -671,7 +675,9 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       obtain ⟨rfl, hdec⟩ := h
       obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun (Q := Q₀) (env := OtherStep A Q hf)
         σ hdec hdom (hd.mono hQ₀) hl hidle fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
-      refine ⟨c, _, u, hr.anyM, hV, hrd, fun q => ?_, hh, hui⟩
+      have hc := ((hr.anyM (Qm := Q)).callMut hd hQ₀ hM).2.2.2.1
+      refine ⟨c, _, u, (hr.anyM.aboveM fun q => ?_), hV, hrd, fun q => ?_, hh, hui⟩
+      · have := hc q; have := hm q; rw [argRefs_cons_scalar hfs]; omega
       rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
         ↓reduceIte]; have := hm q; omega
     simp only [ApplyAux, hfs, ↓reduceIte] at h
@@ -694,7 +700,8 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (Q := Q₀) (env := OtherStep A Q hf) σ h
         (hE r V' rd' h) (hd.mono hQ₀) hl ht hidle hargs fun hdr' fn' ar' fixed' ho' => by
           rw [ho] at ho'; cases ho'; exact hrel
-      refine ⟨_, _, _, hrun.anyM, rfl, rfl, fun q => ?_, rfl, hidle⟩
+      refine ⟨_, _, _, hrun.anyM_above.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega),
+        rfl, rfl, fun q => ?_, rfl, hidle⟩
       have := hargs q
       rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
       by_cases e : q = r
@@ -709,7 +716,8 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
         ((hcode spec hS V₁ rd₁ hrel s₁ hRE).codeRunsAt hQ₀) hdc hlc (hr₁.tokensMut hd hQ₀ hM hl ht)
           hidle₁ hV hrd rfl (fun _ h => h) hpre r V' rd' hpost
       obtain ⟨hrun, hmres⟩ := hk hcal
-      refine ⟨_, _, _, hrun, htV, htrd, fun q => ?_, hhf, hti⟩
+      refine ⟨_, _, _, hrun.above_mono (fun q => by rw [argRefs_cons_obj hfs]; omega), htV, htrd,
+        fun q => ?_, hhf, hti⟩
       simp only [hmres, htm, argRefs_cons_obj hfs]; have := hargs q; omega
     | over rf =>
       obtain ⟨spec, hS, n, V₀, rd₀, hoc, hpre, hrest⟩ := h
@@ -730,7 +738,8 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
         ((hnext spec hS n V₀ rd₀ hoc s₁ hOE).codeRunsAt hQ₀) hdc hlc ht₁ hidle₁ hV hrd rfl (fun _ h => h)
           hpre g V₂ rd₂ hpost
       have hret' : OverReturn rf f hdr n rd₀ t.g.V t.g.rd V₃ rd₃ := by rw [htV, htrd]; exact hret
-      obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3idle, h3m, hrun₃⟩ := hk hcal hti hret' hP
+      obtain ⟨σ₃, hOX, h3V, h3rd, h3hf, h3idle, h3m, hA₃⟩ := hk hcal hti hret' hP
+      have hrun₃ := hA₃.of_above
       obtain ⟨hd₃, -⟩ := hrun₃.callMut hd hQ₀ hM
       have hl₃ := hrun₃.laidMut hd hQ₀ hM hl
       have ht₃ := hrun₃.tokensMut hd hQ₀ hM hl ht
@@ -743,7 +752,13 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
         (hcont V₃ rd₃ hret' σ₃ hOX) hd₃ hl₃ ht₃ h3idle
         fun q => by
           rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
-      refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf], hui⟩
+      have hA : GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+          ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Q hf) _ _ σ u :=
+        (hA₃.above_mono fun q => by
+            rw [argRefs_cons_obj hfs]; have := htk q; omega).append
+          (hrun₄.above_mono fun q => by
+            rw [argRefs_cons_obj hfs, argRefs_cons_result]; have := hm₃ q; have := htk q; omega)
+      refine ⟨_, _, u, hA, huV, hurd, fun q => ?_, by rw [huhf, h3hf], hui⟩
       have hu := hum q; have := hm₃ q; have := htk q
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega
@@ -755,21 +770,28 @@ updates** (`GRun.callMut`'s runs: the application's own steps protect
 (an `.ok` outcome: an abort, of the closure's code or of the runtime, is
 not covered). The run `ApplyAux.nestRun` gives, a whole successful
 application as one run of the caller's (its code runs nested), has a
-trace along which every loan of the caller's live at the application's
-start is followed (`LoanTrace`, at the caller's frame, `TRun.loan`):
-with `TRun.loanOutcome`, the loaned object is live at the application's
-end, related by an `InPlaceRun`, or the loan ended at one of the run's
-own steps that gave up the caller's last reference to it (dropped or
-stored; for example `f` or an argument consumed by the application,
-though the witness may also store and later take back the last
-reference to another object, the count at the end alone being fixed).
-Each object the caller lends for in-place updates (of `Q` outside `Q₀`)
-is allocated at the start and at the end, related by an `InPlaceRun` at
-the caller's frame's references to it (`GRun.callMut`). The trace is the
-model's witness run, the one `ApplyAux.nestRun` builds from the code
-runs `CodeRunsAt` supplies, which match each code call's outcome at its
-end, not the steps the closure's code executed: where along it a loan
-ends is the witness's, not necessarily the execution's. -/
+trace along which:
+- every loan of the caller's live at the application's start is
+  followed (`LoanTrace`, at the caller's frame, `TRun.loan`): with
+  `TRun.loanOutcome`, the loaned object is live at the application's
+  end, related by an `InPlaceRun`, or the loan ended at one of the run's
+  own steps after which the call holds no reference to it (dropped or
+  stored; for example `f` or an argument consumed by the application)
+  or a marking reserves it (an object of `Q` none does,
+  `Discipline.reserved`; `ApplyAux.nestKept`);
+- every own step leaves the call holding all the references it held at
+  the start but `f`'s and the arguments' (`σ.mine - argRefs (f :: args)`):
+  the phases consume only those, a nested code only what it is passed
+  (`GRun.nestAbove`);
+- each object the caller lends for in-place updates (of `Q` outside
+  `Q₀`) is allocated at the start and at the end, related by an
+  `InPlaceRun` at the caller's frame's references to it
+  (`GRun.callMut`).
+The trace is the model's witness run, the one `ApplyAux.nestRun` builds
+from the code runs `CodeRunsAt` supplies, which match each code call's
+outcome at its end, not the steps the closure's code executed: where
+along it a loan ends is the witness's, not necessarily the execution's.
+-/
 theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
@@ -782,10 +804,42 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
       (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
       (∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr) ∧
       (∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ u.g.V.heap x = some o' ∧
-        InPlaceRun (hf x) o o') := by
-  obtain ⟨c, p, u, hrun, hV, hrd, hm, hh, -⟩ := ApplyAux.nestRun hQ₀ hM fuel σ h hdom hd hl ht hidle hw
-  obtain ⟨tr, htr, hlt⟩ := hrun.loan hd hQ₀ hM
-  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hlt, (hrun.callMut hd hQ₀ hM).2.2.2.2.2⟩
+        InPlaceRun (hf x) o o') ∧
+      ∀ st ∈ tr, st.own = true → ∀ q, σ.mine q - argRefs (f :: args) q ≤ st.post.mine q := by
+  obtain ⟨c, p, u, hA, hV, hrd, hm, hh, -⟩ := ApplyAux.nestRun hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  obtain ⟨tr, htrA⟩ := GRun.iff_trace.mp hA
+  obtain ⟨htr, hfl⟩ := htrA.above_posts
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, fun _ _ hl => htr.loan hd hQ₀ hM hl,
+    (hA.of_above.callMut hd hQ₀ hM).2.2.2.2.2, hfl⟩
+
+/-- **A loan the caller keeps a reference to survives the whole
+application** (`ApplyAux.nestRunMut`, `TRun.loan_kept`): an object of
+`Q` the call holds privately at the start (`LoanLive`) with more
+references than `f` and the arguments take (`argRefs (f :: args) x <
+σ.mine x`) is live at every state of the witness's trace and at the
+end, related to the start by an `InPlaceRun`: no own step gives up its
+last reference (`nestRunMut`'s floor), and no marking reserves an object
+of `Q` (`Discipline.reserved`, at each state of the trace,
+`TRun.discipline_posts`). -/
+theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
+    {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}
+    {rd' : ByteReader} (h : ApplyAux S E fuel f args σ.g.V σ.g.rd (.ok (r, V', rd')))
+    (hdom : ApplyDom A Q₀ Q hf S E fuel σ f args) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hw : ∀ q, argRefs (f :: args) q ≤ σ.mine q)
+    {x : Nat} {o : Obj} (hx : LoanLive hf σ x o) (hQx : Q x) (hk : argRefs (f :: args) x < σ.mine x) :
+    ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+      TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p σ u ∧
+      u.g.V = V' ∧ u.g.rd = rd' ∧
+      (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧
+      (∀ st ∈ tr, ∃ ob, LoanLive hf st.post x ob) ∧
+      ∃ o', LoanLive hf u x o' ∧ InPlaceRun 0 o o' := by
+  obtain ⟨tr, c, p, u, htr, hV, hrd, hm, -, -, -, hfl⟩ :=
+    ApplyAux.nestRunMut hQ₀ hM fuel σ h hdom hd hl ht hidle hw
+  have hdp := htr.discipline_posts hd hQ₀ hM
+  obtain ⟨hall, hend⟩ := htr.loan_kept hd hQ₀ hM hx fun st hst ho =>
+    ⟨by have := hfl st hst ho x; omega, fun hr => ((hdp st hst).reserved x hr).2.1 hQx⟩
+  exact ⟨tr, c, p, u, htr, hV, hrd, hm, hall, hend⟩
 
 /-- **The caller's loans across `lean_apply_n(f, args)`**
 (`ApplyAux.nestRunMut` lending nothing for in-place updates, `Q₀ = Q`),
@@ -802,7 +856,7 @@ theorem ApplyAux.nestLoan {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
       u.g.CallIdle ∧ ∀ x o, LoanLive hf σ x o → LoanTrace hf x o tr := by
   obtain ⟨c, p, u, hrun, hV, hrd, hm, hh, hui⟩ :=
     ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') fuel σ h hdom hd hl ht hidle hw
-  obtain ⟨tr, htr, hlt⟩ := hrun.loan hd (fun _ h => h) fun _ h h' => absurd h h'
+  obtain ⟨tr, htr, hlt⟩ := hrun.of_above.loan hd (fun _ h => h) fun _ h h' => absurd h h'
   exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hlt⟩
 
 end LeanObjectModel
