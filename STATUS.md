@@ -2396,6 +2396,32 @@ and its exit are on main.
     `tests/LeanObjectModelTests/GetWindow.lean` (`s_word_shared`,
     `open_step`, `w_pendWF`; through `OtherStep.discipline` on a
     disciplined fixture with encoded bytes, `otherD`, `discD'`).
+  - Another thread's drop split (OPSPLIT 1; trusted definitions
+    `PendingOp.release`, `threadBound`, `PendingOp.releaser?`,
+    `PendingOp.releases`, `GState.releasers`, `GState.pendRel`,
+    `PendStep.relCheck`/`relCommit`/`relAbort`, `PendingOp.OK`'s and
+    `GState.PendingWF`'s release clauses, `GState.LedgerWF.bound`,
+    `RelyCount`'s floor; devices `RelMove`, `CountMove`, `KeepsDown`,
+    `GState.KeepsBound`, `NeverFreedBand`, `GState.FrozenBound`):
+    `lean_dec_ref`'s multi-threaded path (lean.h:667-676) as an operation
+    in flight, its `lean_is_never_freed` test (`relCheck`, at a count in
+    the sticky-drop band, the reference parked) and its `fetch_add`
+    (`relCommit`, `+1` with no sticky test above `LEAN_RC_STUCK_ST` and
+    below `-1`; `relAbort` otherwise, the whole drop then
+    over-approximating the thread, `PendStep.release_total`). One release
+    in flight per thread (`relNodup`), so the releases on an object are at
+    most `threadBound` (`PendingWF.pendRel_le`), the margin
+    `LEAN_RC_STICKY_DROP - LEAN_RC_STICKY`. What changes: another
+    thread's step moves a protected count by `CountMove` (`MtMove` or a
+    release's `+1`), the caller's floor holding unless its references
+    already reach `-LEAN_RC_STICKY_DROP` (`RelyCount`, `GRun.valueAt`),
+    and a frozen count stays in the never-freed band rather than frozen
+    (`GRun.frozen`, `FrozenStays`). RELAXRF-DROP (a stale relaxed load at
+    `relCheck`) is open (PLAN.md decision 53). Excluded: the call's own
+    drops and retains (OPSPLIT 3, 4), `getInc`'s split (OPSPLIT 2). Tests:
+    `tests/LeanObjectModelTests/BigTemp.lean` (`BigTempRelease`: the
+    commit as a `PendStep`, the old floor's, old `FrozenStays`' and old
+    undercount clause's counterexamples).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,
     `GState.markHeld`, `GState.UnparkedReach`, `OtherAccessible`,
@@ -3005,14 +3031,13 @@ and its exit are on main.
       `OwnStepM.ledgerWF`): a skip is recorded only at an untracked
       count, a marking's corrections are nonzero and of objects it
       leaves at `LEAN_RC_STICKY`, no step makes an untracked count
-      tracked (`EnvStep.keepsUntracked`: a step's modelled drop is
-      whole, test and write in one; a runtime drop that passed
+      tracked unless at or below `LEAN_RC_STICKY` (`EnvStep.keepsBound`:
+      an undercounted count with its releases in flight added stays at
+      or below `LEAN_RC_STICKY_DROP`, `GState.LedgerWF.bound`; another
+      thread's drop is split, OPSPLIT 1, so a release that passed
       `lean_is_never_freed` before an increment froze the count and
-      commits after it raises the frozen count, by one at
-      `LEAN_RC_STICKY` with one drop pending, which this proof does not
-      cover; only the no-thaw clause of `Headroom.lean`'s trusted
-      margin bounds it, an undercounted count staying at or below
-      `LEAN_RC_STICKY_DROP` once its pending drops commit), and an
+      commits after it raises the frozen count, by at most
+      `threadBound` in all, `GState.PendingWF.pendRel_le`), and an
       address without an
       object carries no such entry (`GlobalCount.target_live`), so an
       adoption there starts clean. A persistent object may be
