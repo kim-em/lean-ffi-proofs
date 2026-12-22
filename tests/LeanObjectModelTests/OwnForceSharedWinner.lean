@@ -78,6 +78,10 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
   rw [ho] at ho₂; cases ho₂
   have hheap : ∀ x, x ≠ a → V'.heap x = s.g.V.heap x := fun x hx => by
     rw [hV']; simp [LeanHeap.setRc, hx]
+  have hcha : ∀ {g' : GState} {x : Nat}, g'.V = V' → g'.rd = rd' → s.g.Changed g' x → x = a :=
+    fun hV hrd hx => GState.Changed.eq_of_writes (n := 4) hl.1 ho
+      (by have := (hl.1.2.1 a o ho).2; omega) (by rw [hrd]; exact hw)
+      (fun y e => by rw [hV]; exact hheap y e) hx
   have hroot : OtherAccessible hf s a := .root (.inl ha)
   refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl, rfl⟩,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -91,9 +95,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     simp only [GState.markHeld] at this ⊢
     omega
   · rcases hx with hx | hx
-    · by_cases e : x = a
-      · subst e; exact .inr (.inl hroot)
-      · exact absurd (hheap x e) hx
+    · obtain rfl := hcha rfl rfl hx; exact .inr (.inl hroot)
     · by_cases e : x = a
       · subst e; exact .inr (.inl hroot)
       · simp [e] at hx
@@ -105,7 +107,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     · rw [hheap x e] at hx; rw [hx] at hy; simp at hy
   · by_cases e : x = a
     · subst e; rw [ho] at hx; cases hx; rw [hsh] at hpos; cases hpos
-    · exact absurd (hheap x e) hne
+    · exact absurd (hcha rfl rfl hne) e
   · rw [Prim.no_gain hprim hx hx' y] at hlt; exact absurd hlt (Nat.lt_irrefl _)
   · have hbb : b ∈ s.g.raw ++ s.g.resv := hd.tokens.2 b hb
     have hbp := ht.2.1 b hbb
