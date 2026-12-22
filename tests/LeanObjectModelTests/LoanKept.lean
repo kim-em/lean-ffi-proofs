@@ -165,8 +165,6 @@ theorem discipline₀ : Discipline Q hf s₀ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := by simp [s₀, g₀] at h
@@ -422,8 +420,6 @@ theorem disciplineσ : Discipline Q hf₀ σ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := by simp [σ, g₀] at h

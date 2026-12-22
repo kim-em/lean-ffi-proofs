@@ -124,8 +124,6 @@ theorem disc : Discipline Q caller s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     subst ha; rw [show s.g.V.heap 0x40 = some T from rfl] at hx; cases hx; exact absurd hrc (by decide)
   owned a o ha ho h := by
@@ -379,8 +377,6 @@ theorem gdisc : Discipline Q caller gs where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     subst ha; rw [show gs.g.V.heap 0x40 = some gT from rfl] at hx; cases hx; exact absurd hrc (by decide)
   owned a o ha ho h := by
@@ -499,8 +495,6 @@ theorem hdisc : Discipline hQ hcaller hs where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     rcases ha with rfl | rfl <;> simp only [show hs.g.V.heap 0x40 = some T from rfl,
       show hs.g.V.heap 0x200 = some hS from rfl, Option.some.injEq] at hx <;> subst hx <;>
@@ -761,8 +755,6 @@ theorem sdisc : Discipline Q caller ss where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by
     subst ha

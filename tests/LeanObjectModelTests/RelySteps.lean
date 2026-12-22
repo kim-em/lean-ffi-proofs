@@ -462,8 +462,6 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s₀])
@@ -568,8 +566,6 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by obtain rfl := footprint ha; exact .root (by decide)
   owned a o ha ho h := by obtain rfl := footprint ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [sNeg])
@@ -766,8 +762,6 @@ theorem discipline : Discipline Q hf s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped a o ha _ h := by subst ha; exact absurd h (by decide)
-  undercount _ _ _ _ _ h := by simp [s, L] at h
   retained a o ha _ _ := by
     subst ha
     exact .edge (.root (by decide)) (LeanHeap.stable_eq_some ArrayGlobal.heap_A) (by decide) trivial
@@ -836,8 +830,6 @@ theorem discipline_v : Discipline Q hf sv where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped a o ha _ h := by subst ha; exact absurd h (by decide)
-  undercount _ _ _ _ _ h := by simp [sv, L] at h
   retained a o ha _ _ := by
     subst ha
     exact .edge (.root (by decide))
@@ -916,8 +908,6 @@ theorem discipline : Discipline Q hf s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by
     subst ha
     exact .edge (.root (by decide)) (LeanHeap.stable_eq_some (rfl : s.g.V.heap 0x400 = some P))
@@ -1045,7 +1035,7 @@ correction. The step is an `EnvMark` whose ledger is the one before with
 the corrections (`markResetLedger`), the invariant holds after it
 (`EnvMark.inv`), and the ledger is the same over another support
 (`EnvMark.ledger_perm`). A later call that protects the frozen object is
-in the discipline (`undercount`: its count is untracked); a tracked count
+in the discipline (`ledgerWF`: its count is untracked); a tracked count
 with a negative correction is rejected, since the other threads could
 drop it to zero while the caller holds a reference. -/
 
@@ -1145,11 +1135,6 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
       obtain ⟨-, rfl⟩ := hx; decide⟩
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped a o ha _ h := by
-    subst ha
-    exact absurd h
-      (show ¬ 0 < List.count (InFlight.skippedInc 0x100) [InFlight.reset 0x100 (-0x0fffffff)] by decide)
-  undercount a o d ha ho _ _ := by subst ha; rw [frozen ho]; decide
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; rw [frozen ho] at h; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp)
@@ -1180,14 +1165,14 @@ theorem inv_t : st.g.Inv :=
   ⟨globalCount_of_check (l := lt) (hl := [(0x40, 3)]) (L := [.reset 0x40 (-1)]) (by decide),
     fun _ h => by cases h⟩
 
+/-- **The state is outside the discipline, whatever is protected**
+(`Discipline.ledgerWF`): the negative correction is of an object at a
+tracked count, which no step leaves; the ledger's well-formedness is
+about every object. -/
 example : ¬ Discipline (· = 0x40) (heldOf [(0x40, 1)]) st := fun h =>
-  absurd (h.undercount 0x40 (box (-2)) (-1) rfl rfl (List.mem_singleton_self _) (by decide))
+  absurd (h.ledgerWF.undercount 0x40 (box (-2)) rfl (.inr ⟨-1, by decide, List.mem_singleton_self _⟩))
     (by decide)
 
-/-- **The same state, protecting nothing, is outside the discipline**
-(`Discipline.ledgerWF`): the negative correction is of an object at a
-tracked count, which no step leaves. The `Q`-scoped `undercount` asks
-nothing here; the ledger's well-formedness is about every object. -/
 example : ¬ Discipline (fun _ => False) (fun _ => 0) st := fun h =>
   absurd (h.ledgerWF.undercount 0x40 (box (-2)) rfl (.inr ⟨-1, by decide, List.mem_singleton_self _⟩))
     (by decide)
@@ -1325,6 +1310,67 @@ example : ∃ rd' : ByteReader, InFlight.skippedInc 0x100 ∈ (g' rd').L ∧
     LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
   rw [hrc]; simp
 
+/-- **The same history in the discipline, the object protected**: a call
+whose caller's frame holds one of the references and protects the object,
+after the marking. The two `Q`-scoped fields the discipline had
+(`skipped`, `undercount`: a protected object's skipped increments and
+negative corrections at a frozen count) rejected this reachable state, a
+persistent object with an inherited skip; `ledgerWF` admits it (0 has no
+logical count), and nothing else of the discipline asks more of it
+(`retained` and `owned` are vacuous at count 0). -/
+theorem discipline {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
+    ∃ rd', Discipline (· = 0x100) (heldOf [(0x100, 1)])
+      ⟨g' rd', fun _ => 0, fun _ => False, fun _ => False⟩ := by
+  obtain ⟨rd', hs⟩ := step hV
+  have h0 : ∀ o, V'.heap 0x100 = some o → o.1.rc = 0 := fun o ho => by
+    obtain ⟨o₀, -, -, -, -, -, hrc⟩ :=
+      LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
+    rw [hrc]; simp
+  have hle : ∀ q, 0 + heldOf [(0x100, 1)] q ≤ heldOf hl q := fun q => by
+    simp only [heldOf, hl, List.lookup]
+    by_cases h : q = 0x100
+    · subst h; decide
+    · simp [beq_false_of_ne h]
+  exact ⟨rd', {
+    inv := hs.inv (inv rd) (.empty rfl rfl)
+    markHeld_le := RunState.markHeld_le_of_nil rfl hle
+    committed := RunState.committed_of_nil rfl hle
+    pendWF := GState.PendingWF.nil
+    pendPublic := GState.pendPublic_nil
+    ledgerWF := hs.ledgerWF (inv rd) (.empty rfl rfl) (ledgerWF₀ rd)
+    present := fun a ha => by subst ha; rfl
+    notDeleting := fun _ _ h => by cases h
+    retained := fun a o ha ho h => by subst ha; rw [h0 o ho] at h; exact absurd h (by decide)
+    owned := fun a o ha ho h => by subst ha; rw [h0 o ho] at h; exact absurd h (by decide)
+    staleSource := fun _ _ h => absurd h (by simp [g', L])
+    deletions := .empty rfl rfl
+    tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+    reserved := fun _ h => absurd h (GState.not_reserved_nil rfl _)
+    marked := fun _ h => absurd h List.not_mem_nil
+    reservedLive := fun _ h => absurd h (GState.not_reserved_nil rfl _)
+    disjoint := List.nodup_nil
+    reservedPrivate := fun _ h => absurd h (GState.not_reserved_nil rfl _)
+    markedShared := fun _ h => absurd h (GState.not_marked_nil rfl _)
+    pendingEdge := .of_nil (by simp [g', L]) fun _ _ => by simp [g', L]
+    markedHidden := fun _ h => absurd h (GState.not_marked_nil rfl _)
+    callParked := (GState.callIdle_nil rfl).callParked_le _
+    callMark := (GState.callIdle_nil rfl).callMark
+    callOne := (GState.callIdle_nil rfl).callOne }⟩
+
+/-- **Protecting the persistent object through `Discipline.protect`**: from
+the discipline protecting nothing at the same post-state, `protect` adds the
+object, now persistent with its inherited skip, asking only that the frame
+holds it and that it is shared (count 0: not unshared). -/
+example {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
+    ∃ rd', Discipline (fun a => False ∨ a = 0x100) (heldOf [(0x100, 1)])
+      ⟨g' rd', fun _ => 0, fun _ => False, fun _ => False⟩ := by
+  obtain ⟨rd', hd⟩ := discipline hV
+  refine ⟨rd', (hd.mono (Q₀ := fun _ => False) fun _ h => h.elim).protect (by decide)
+    (GState.callIdle_nil rfl) fun o ho => ?_⟩
+  obtain ⟨o₀, -, -, -, -, -, hrc⟩ :=
+    LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
+  rw [hrc]; simp; decide
+
 end PersistSkip
 
 /-! ## Another thread's `Ref.set` on an unrelated shared ref
@@ -1419,8 +1465,6 @@ theorem discipline : Discipline Q hf s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
@@ -1660,8 +1704,6 @@ theorem discipline : Discipline Q hf s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
@@ -1798,8 +1840,6 @@ theorem discipline : Discipline Q hf s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact through_g
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
@@ -1879,8 +1919,6 @@ theorem discipline : Discipline Q hf s where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact through_g
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s])
@@ -2456,8 +2494,6 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [u₀])
@@ -2594,8 +2630,6 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [a₀])
@@ -2764,8 +2798,6 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [c₀])
@@ -3177,8 +3209,6 @@ theorem discipline₀ : Discipline Q hf s₀ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource _ _ h := absurd h (by simp [s₀])
@@ -3359,9 +3389,6 @@ theorem discipline₄ : Discipline Q hf t₄ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by
-    simp [t₄] at h
-  undercount _ _ _ _ _ h := by simp [t₄] at h
   retained a o ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by subst ha; cases ho; exact absurd h (by decide)
   staleSource y x h := by
@@ -3534,8 +3561,6 @@ theorem admitted (hw : s.g.PendingWF) : Discipline (fun _ => False) (fun _ => 0)
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [s])
@@ -3597,8 +3622,6 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [s'])
@@ -3747,8 +3770,6 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [s₂])

@@ -155,11 +155,9 @@ theorem disc : Discipline Q caller s where
       obtain ⟨h1, h2, h3⟩ := zero_off h; show mine q + caller q ≤ held q; omega
   present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
   callParked := (GState.callIdle_nil (g := s.g) rfl).callParked_le _
   callMark := (GState.callIdle_nil (g := s.g) rfl).callMark
   callOne := (GState.callIdle_nil (g := s.g) rfl).callOne
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     rcases ha with rfl | rfl
     · exact .root (by decide)

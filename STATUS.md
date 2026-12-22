@@ -1971,8 +1971,8 @@ and its exit are on main.
     path (a multi-threaded count above `LEAN_RC_STUCK_ST`, or a
     persistent one): the winner (`ThunkForceShared.winnerRun`) protects
     the thunk from its claim (`Discipline.protect`: an idle call's
-    discipline for `Q` is one for `Q` and `t`, asked `t`'s skipped and
-    undercounted increments at a frozen count) and runs, in
+    discipline for `Q` is one for `Q` and `t`, asked only that the
+    frame holds `t` and that it is shared, no ledger premise) and runs, in
     the runtime's order, the atomic exchange (`OwnStepM.thunkClaimShared`),
     a run of the call with the thunk protected (the application,
     `ApplyAux.nestRun`, and the result's `lean_mark_mt` by the call's own
@@ -2086,17 +2086,18 @@ and its exit are on main.
     ends in the discipline for `Q`. What `mixedRun` asked at the store
     (both slots null, a shared count) is derived: at the walk's finish
     the thunk is shared (`MarkMtCall.Ret`, `isUnshared_markMtRc`), its
-    body kept, and protected again (`ShareWalk.protect`). The
-    premises of `Discipline.protect` there are derived too: the count
-    is `markMtRc` of the count at the walk's start, frozen when the
-    walk resets it. Otherwise no step of the walk records a skipped
-    increment or an undercounting reset of the thunk
-    (`GRun.ledgerClean`: another thread's step keeps a call-reserved
+    body kept, and protected again (`ShareWalk.protect`: no separate
+    ledger premise is needed since PROTECT0, the frame holding the
+    thunk and the call idle at the finish). The walk's ledger facts stay proved and public
+    (an object of the walk's `MarkSet` clean at the walk's start, at a
+    starting count the walk does not reset, stays clean through it,
+    from the start step's lemma, `GRun.ledgerClean` for the segment
+    between the start and the finish, after `MarkMtCall.Inv` is
+    established, and the finish step's; another thread's step keeps a call-reserved
     object's heap entry, so records no reset of it,
     `EnvStep.reset_back_kept`, and records skipped increments only at
-    frozen counts, `SkipsUntracked`; the call's walk steps record
-    resets only at counts they reset). None is recorded at the walk's
-    start, where the thunk is protected.
+    frozen counts, `SkipsUntracked`), but
+    `ShareWalk.protect` no longer uses them.
     `ThunkForceShared.mixedRunApply` has the closure's application by
     its contract (`ApplyAux.nestRun`) of whatever object is at the
     closure's address after the walk (a walk's prefix may replace the
@@ -2797,11 +2798,21 @@ and its exit are on main.
       object carries no such entry (`GlobalCount.target_live`), so an
       adoption there starts clean. A persistent object may be
       undercounted (a quiescent `lean_mark_persistent` rewrites a frozen
-      count with a skipped increment to 0), so `Discipline.protect`
-      keeps its two correction premises (the merged `skipped` and
-      `undercount` ask a frozen count of a protected object), and
-      `Discipline.protect_nonzero` derives them for an object at a
-      nonzero count. Tested: states of the invariant that `ledgerWF`
+      count with a skipped increment to 0); the discipline's `Q`-scoped
+      `skipped` and `undercount` fields, which asked a frozen count of a
+      protected object with a skip or a negative correction and so
+      rejected that history, were removed (PROTECT0), so
+      `Discipline.protect` asks no separate ledger premise, only an idle
+      call (no reservation or mark of the call's own) whose frame holds
+      the object, shared (its `hsk`, `hun` dropped; `Discipline.protect_nonzero`
+      kept as a wrapper), and `Discipline.step` takes no `hskip` or
+      `hreset`: its proof used them only to rebuild the removed fields
+      and to bound a protected multi-threaded count's corrections, which
+      the post-state's `ledgerWF` now gives (it does not imply them: it
+      admits an undercounted object at count 0 and says nothing of
+      which state recorded a reset).
+      Tested: the persistent-skip history in the discipline with the
+      object protected (`RelySteps.lean`, `PersistSkip.discipline`). Tested: states of the invariant that `ledgerWF`
       rejects with nothing protected, a tracked count with a negative
       reset or a skipped increment, and a zero reset (`RelySteps.lean`).
       A code's run among other threads' steps,
@@ -3140,14 +3151,6 @@ and its exit are on main.
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
 
-- PROTECT0 (from D2e): `Discipline.protect` keeps its two correction
-  premises because the merged `skipped` and `undercount` ask a frozen
-  count of a protected object, which a persistent object rewritten by
-  `lean_mark_persistent` after a skipped increment does not have
-  (`ledgerWF` admits it). Either restate those two fields as
-  `ledgerWF`'s untracked form (a trusted-definition change, coordinator
-  option (b)), or keep `Discipline.protect_nonzero` as the form for
-  nonzero counts. Decision needed.
 
 ## Waiting on
 

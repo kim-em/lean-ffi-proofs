@@ -306,8 +306,6 @@ theorem mdisc : Discipline mQ mhf ms where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [ms])
@@ -746,8 +744,6 @@ theorem qdisc : Discipline mQ mhf qs where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [qs])
@@ -876,8 +872,6 @@ theorem pdisc : Discipline mQ mhf ps where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [ps])
@@ -1004,8 +998,6 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha _ _ := by
     subst ha; exact .root (by simp [heldOf, List.lookup]; omega)
   owned a o ha ho h := by
@@ -1343,8 +1335,6 @@ theorem kdisc : Discipline kQ khf ks where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := absurd h (by simp [ks])
-  undercount _ _ _ _ _ h := by simp [ks] at h
   retained a o ha _ _ := by
     subst ha
     exact .edge (y := 0x500) (o := kP) (.root (by decide)) (by decide) (by decide) trivial
@@ -1885,8 +1875,6 @@ theorem xdisc : Discipline xQ xhf xs where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     subst ha; rw [xs_at] at hx; cases hx; exact absurd hrc (by decide)
   owned a o ha ho h := by
@@ -2058,8 +2046,6 @@ theorem ydisc : Discipline xQ xhf ys where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     subst ha; rw [ys_at] at hx; cases hx; exact absurd hrc (by decide)
   owned a o ha ho h := by

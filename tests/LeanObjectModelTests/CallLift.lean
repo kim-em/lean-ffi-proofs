@@ -283,8 +283,6 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by simp [κQ] at h
-  undercount _ _ _ _ _ h := by cases h
   retained _ o _ ho h := absurd (str_rc ho) (by intro e; rw [e] at h; exact absurd h (by decide))
   owned _ _ _ _ _ := ⟨str_noReach fun r hr => hr.elim (fun h => by simp [κQ] at h <;> omega)
       fun ⟨⟨_, ho, h0⟩, _⟩ => absurd (str_rc ho) (by rw [h0]; decide),
@@ -351,8 +349,6 @@ theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ _ h := by cases h
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource := κQ_disc.staleSource
@@ -420,8 +416,6 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   ledgerWF := hlw
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource y x h := absurd (hst y x) (Nat.pos_iff_ne_zero.mp h)
@@ -686,8 +680,6 @@ theorem κK_disc : Discipline kQ khf κK where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a _ ha _ _ := by subst ha; exact .root (by decide)
   owned a o ha ho h := by
     subst ha

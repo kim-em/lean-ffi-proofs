@@ -97,8 +97,6 @@ theorem disc₀ : Discipline Q₀ caller σ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present _ h := h.elim
   notDeleting _ h := h.elim
-  skipped _ _ h := h.elim
-  undercount _ _ _ h := h.elim
   retained _ _ h := h.elim
   owned _ _ h := h.elim
   staleSource _ _ h := absurd h (by simp [σ])
@@ -118,8 +116,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
 
 /-- `T` protected (`Discipline.protect`). -/
 theorem disc : Discipline Q caller σ :=
-  disc₀.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
-    (fun _ _ _ h => absurd h (by simp [σ])) fun o ho => by cases ho; decide
+  disc₀.protect (by decide) (GState.callIdle_nil rfl) fun o ho => by cases ho; decide
 
 theorem laid : σ.Laid A caller := wf.laid.laidOff
 

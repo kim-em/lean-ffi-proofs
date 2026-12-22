@@ -86,8 +86,7 @@ theorem RelyCount.shared {held : Nat} {rc rc' : Int} (h : RelyCount held rc rc')
 
 /-- **Protecting one more object the caller's frame holds**, for a
 forcing: an idle call's discipline for `Q` is one for `Q` and `t`, given
-what the invariant does not give of `t` (its skipped and undercounted
-increments at a frozen count) and its count shared. The rest follows:
+its count shared. The rest follows:
 `t` is held by the frame, so allocated, off the deletion list, a root of
 what the frame retains, and visible to an idle call, so reserved and
 marked by no marking. A caller protects a shared thunk only for its own
@@ -95,10 +94,6 @@ forcing (`ThunkForceShared.winnerRun`): before its claim another thread
 may claim and publish it, which a waiter's run admits (`t` unprotected). -/
 theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s)
     {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
-    (hsk : ∀ o, s.g.V.heap t = some o → 0 < s.g.L.count (.skippedInc t) →
-      o.1.rc ≤ Layout.rcStickyDrop)
-    (hun : ∀ o d, s.g.V.heap t = some o → .reset t d ∈ s.g.L → d < 0 →
-      o.1.rc ≤ Layout.rcStickyDrop)
     (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
     Discipline (fun a => Q a ∨ a = t) hf s := by
   obtain ⟨-, hsome, hD, -⟩ := hd.held_clean (t := t) (by omega)
@@ -106,8 +101,6 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
   refine { hd with
     present := fun a ha => ha.elim (hd.present a) fun e => e ▸ hsome
     notDeleting := fun a ha => ha.elim (hd.notDeleting a) fun e => e ▸ hD
-    skipped := fun a o ha => ha.elim (hd.skipped a o) fun e => e ▸ hsk o
-    undercount := fun a o d ha => ha.elim (hd.undercount a o d) fun e => e ▸ hun o d
     retained := fun a o ha => ha.elim (hd.retained a o) fun e _ _ => e ▸ .root hft
     owned := fun a o ha => ha.elim (hd.owned a o) fun e ho hu => by
       subst e; rw [hsh o ho] at hu; cases hu
@@ -121,22 +114,17 @@ theorem Discipline.protect {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} 
     subst e; exact h1 (hidle.not_callReserved x) hca
 
 /-- **Protecting one more object the caller's frame holds, at a nonzero
-count**: `Discipline.protect`, its skipped and undercounted increments at a
-frozen count derived from the ledger's well-formedness (`Discipline.ledgerWF`:
-an undercounted object has no logical count, so at a nonzero count it is at
-`LEAN_RC_STICKY_DROP` or below). A persistent `t` is excluded: a quiescent
-`lean_mark_persistent` may have rewritten a frozen count with a skipped
-increment to 0, and `Discipline.skipped` asks a frozen count of a protected
-object with one. -/
+count**: `Discipline.protect`, the nonzero count no longer needed (kept
+for its callers; before the Q-scoped `skipped` and `undercount` fields
+were removed, a persistent `t` with an inherited correction was outside
+the discipline). -/
 theorem Discipline.protect_nonzero {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
     (hnz : ∀ o, s.g.V.heap t = some o → o.1.rc ≠ 0)
     (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
-    Discipline (fun a => Q a ∨ a = t) hf s := by
-  have hfz : ∀ o, s.g.V.heap t = some o → Undercounts s.g.L t → o.1.rc ≤ Layout.rcStickyDrop :=
-    fun o ho hu => (logical_none_iff.mp (hd.ledgerWF.undercount t o ho hu)).resolve_left (hnz o ho)
-  exact hd.protect hft hidle (fun o ho hp => hfz o ho (.inl (List.count_pos_iff.mp hp)))
-    (fun o d ho hx hd0 => hfz o ho (.inr ⟨d, hd0, hx⟩)) hsh
+    Discipline (fun a => Q a ∨ a = t) hf s :=
+  have _ := hnz
+  hd.protect hft hidle hsh
 
 /-- **The exchange of `m_closure` with null on a shared thunk** (the
 winner's claim, `lean_thunk_get_core`'s atomic exchange, object.cpp:556)

@@ -113,8 +113,6 @@ theorem disc : Discipline Q caller σ where
   ledgerWF := GState.ledgerWF_of_clean rfl
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
-  skipped _ _ _ _ h := by cases h
-  undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
     subst ha; rw [show σ.g.V.heap 0x40 = some T from rfl] at hx; cases hx; exact absurd hrc (by decide)
   owned a o ha ho h := by

@@ -23,8 +23,7 @@ and the shared-path store (`OwnStepM.thunkValueShared`).
   the walk's span;
 - `ThunkForceShared.ShareWalk.protect`: at the walk's finish the thunk
   is shared, its body kept, and protected again (`Discipline.protect`,
-  its premises derived: the walk adds no skipped increment or
-  undercounting reset of the thunk, `GRun.ledgerClean`);
+  no separate ledger premise needed);
 - `ThunkForceShared.MixedOutcome`: the mixed path's phases, as
   `ThunkForceShared.Outcome` takes the shared path's;
 - `ThunkForceShared.mixedRunAt`, `ThunkForceShared.mixedRunApply`: the
@@ -78,9 +77,8 @@ theorem OtherStep.mono {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunS
 
 /-! ## The ledger about one object across a walk -/
 
-/-- No skipped increment and no undercounting reset about `x`
-(`Discipline.skipped` and `undercount`'s concern, of an object at a
-tracked count). -/
+/-- No skipped increment and no undercounting reset about `x` (what
+`Discipline.ledgerWF` gives of an object at a tracked count). -/
 def LedgerClean (x : Nat) (L : List InFlight) : Prop :=
   L.count (.skippedInc x) = 0 ∧ ∀ d, .reset x d ∈ L → 0 ≤ d
 
@@ -300,13 +298,9 @@ well-formed tokens, the lent thunk `t` protected (`Q t`, `1 ≤ hf t`) and
 unshared, a sharing walk (`ShareWalk`) ends at `v₁` with `t` shared
 (`isUnshared_markMtRc`: the walk's `MarkMtCall.Ret`), its body kept (the
 prefix protects it, the walk changes only its count), and the
-discipline for `Q` again (`Discipline.protect`). The protection's
-premises at `v₁` are derived: `t`'s count is `markMtRc` of its count at
-the walk's start, frozen (`LEAN_RC_STICKY`) when the walk resets it, and
-otherwise no step of the walk records a skipped increment or an
-undercounting reset of `t` (`GRun.ledgerClean`), none recorded at the
-walk's start, where `t` is protected (`Discipline.skipped`,
-`undercount`). -/
+discipline for `Q` again (`Discipline.protect`, with no separate ledger
+premise: the caller's frame holds `t`, the call is idle at the finish,
+and `t` is shared there, `isUnshared_markMtRc`). -/
 theorem ThunkForceShared.ShareWalk.protect {Q : Nat → Prop} {hf : Nat → Nat} {t : Nat}
     {κ v₁ : RunState} (h : ThunkForceShared.ShareWalk A Ψ Q hf t κ v₁) (hd : Discipline Q hf κ)
     (hl : κ.Laid A hf) (htk : κ.g.TokensOK) (hQt : Q t) (hft : 1 ≤ hf t) {hdr : ObjHdr}
@@ -343,31 +337,7 @@ theorem ThunkForceShared.ShareWalk.protect {Q : Nat → Prop} {hf : Nat → Nat}
   have htv : v₁.g.V.heap t = some ({ hdr₁ with rc := markMtRc hdr₁.rc }, b) := by
     rw [hRet.2.1 t htM]; simp [LeanHeap.markRc, htM, ht₁]
   have hsh : isUnshared (markMtRc hdr₁.rc) = false := isUnshared_markMtRc hu₁
-  -- the protection's premises at the finish
-  have hfz : markMtResets hdr₁.rc = false → LedgerClean t v₁.g.L := fun hnr => by
-    obtain ⟨h0, -⟩ := markMtRc_not_resets hu₁ hnr
-    have hsd : Layout.rcStickyDrop < 0 := by decide
-    have hok₁ : LedgerClean t u₁.g.L :=
-      ⟨Nat.eq_zero_of_not_pos fun hp => by have := hd₁.skipped t _ hQt ht₁ hp; simp at this; omega,
-        fun d hm => Int.not_lt.mp fun hn => by
-          have := hd₁.undercount t _ d hQt ht₁ hm hn; simp at this; omega⟩
-    have hok₀ := hst.ledgerClean_start hd₁'.inv hi₁ hb₀ (fun o ho _ => by
-      rw [ht₁] at ho; cases ho; exact hnr) hok₁
-    have hokS := hrun.ledgerClean hd₀ hI₀ htM (o₀ := (hdr₁, b)) ht₁ hu₁ hnr hok₀
-    exact hfin.ledgerClean hI₁ htM (o₀ := (hdr₁, b)) ht₁ hu₁ hnr hokS
-  have hrc_le : markMtResets hdr₁.rc = true → markMtRc hdr₁.rc ≤ Layout.rcStickyDrop := fun hr => by
-    rw [markMtRc_of_resets hr]; decide
   have hP := hdv.protect hft hi₂
-    (fun o ho hp => by
-      rw [htv] at ho; cases ho
-      cases hr : markMtResets hdr₁.rc
-      · rw [(hfz hr).1] at hp; exact absurd hp (Nat.lt_irrefl 0)
-      · exact hrc_le hr)
-    (fun o d ho hm hn => by
-      rw [htv] at ho; cases ho
-      cases hr : markMtResets hdr₁.rc
-      · exact absurd ((hfz hr).2 d hm) (Int.not_le.mpr hn)
-      · exact hrc_le hr)
     (fun o ho => by rw [htv] at ho; cases ho; exact hsh)
   refine ⟨⟨_, htv, hsh⟩, hP.mono fun a ha => ?_, hwalk.laid hd₁' hl₁, hwalk.tokens hd₁' hl₁ htk₁, hi₂⟩
   by_cases e : a = t

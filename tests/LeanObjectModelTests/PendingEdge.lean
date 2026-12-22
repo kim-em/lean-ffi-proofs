@@ -331,8 +331,6 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
     · rw [hs.shape.at40]; rfl
     · rcases hs.shape.at200 with h | h <;> rw [h] <;> rfl
   notDeleting _ _ h := by rw [hs.D] at h; cases h
-  skipped _ _ _ _ h := absurd h (by rw [hs.L]; simp [L₀])
-  undercount _ _ _ _ _ h := by rw [hs.L] at h; simp [L₀] at h
   retained a o ha ho hrc := by
     rcases ha with rfl | rfl
     · exact .root (by decide)

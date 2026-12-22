@@ -331,8 +331,6 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
     committed := fun q => by rw [hsum]; exact hd.committed q
     present := hd.present
     notDeleting := hd.notDeleting
-    skipped := hd.skipped
-    undercount := hd.undercount
     retained := fun x o hq hx hrc =>
       (hd.retained x o hq hx hrc).mono fun q => Nat.le_add_right _ _
     owned := fun x o hq hx hrc => by rw [hacc]; exact hd.owned x o hq hx hrc
@@ -459,8 +457,6 @@ theorem Discipline.mono {s : RunState} (hd : Discipline Q hf s) (hQ₀ : ∀ a, 
   { hd with
     present := fun a hq => hd.present a (hQ₀ a hq)
     notDeleting := fun a hq => hd.notDeleting a (hQ₀ a hq)
-    skipped := fun a o hq => hd.skipped a o (hQ₀ a hq)
-    undercount := fun a o d hq => hd.undercount a o d (hQ₀ a hq)
     retained := fun a o hq => hd.retained a o (hQ₀ a hq)
     owned := fun a o hq => hd.owned a o (hQ₀ a hq)
     reserved := fun x hx => let ⟨h1, h2, h3⟩ := hd.reserved x hx; ⟨h1, fun h => h2 (hQ₀ x h), h3⟩
