@@ -1704,7 +1704,8 @@ and its exit are on main.
     application's run is over all of `Q`, `t` included, so a `Rely` step
     on it). Asked (`ForceDom`, at the states the composition has each
     phase run in): the thunk's positive count at entry, the claim's
-    `keepQ` (no protected multi-threaded object other than `t` reached
+    `keepQ` (no protected object at a negative count, multi-threaded or
+    overflowed single-threaded, other than `t` reached
     from the closure through owning edges: `UpdateStep`'s condition, so
     a closure capturing a protected shared object fails it even when
     the caller also holds that object, the limit of `keepQ` recorded
@@ -1725,7 +1726,9 @@ and its exit are on main.
     `ThunkGetOwn.ownRun`; an unforced thunk whose closure's code
     returns a heap object the closure captures, its reference moving
     into the thunk and, through `ThunkGetOwn.ownRun`, a second one the
-    call's; the owned get of a forced thunk, the value's count
+    call's, with a string the caller holds protected beside the thunk
+    and read after the forcing through the run's own bytes
+    (`GRun.valueAt_owned_run`); the owned get of a forced thunk, the value's count
     incremented and its reference the call's; and, with a nonempty
     protected remainder, the guards' rejections: the claim's `keepQ` of
     a closure capturing a protected multi-threaded object the caller
@@ -2030,8 +2033,13 @@ and its exit are on main.
     operations' runs among other threads (the primitives, the closure
     and big-number contracts, a whole application, and now a
     single-threaded forcing, `ThunkForce.ownRun`) are runs of
-    `OwnStep`s, for which their premises are derived (below), and the one case left outside, a parent with a `stale`
-    edge, is outside the discipline by design.
+    `OwnStep`s, for which their premises are derived (below). One
+    forcing case `FrameSeg.force` framed is lost with it: a closure
+    capturing a protected shared object the caller also holds directly,
+    which the claim's `keepQ` rejects (tested), so no run of own steps
+    reaches it; it comes back with `keepQ`'s exact retention condition
+    (the entry under `GRun.callMut`). The other case left outside, a
+    parent with a `stale` edge, is outside the discipline by design.
   - The model's boundary, a parent with a `stale` edge: a word the
     call or its caller sees that is a `stale` source (a `stale` entry
     from it on the ledger) is outside the discipline, which admits no
@@ -2047,8 +2055,10 @@ and its exit are on main.
     `lean_st_ref_put`'s single-threaded path, or a compiled reset cell
     until it is reused or freed), so the caller does not read through
     such a source while a call runs; a caller holding one is in the
-    discipline with that reference outside the frame it lends the call
-    (`hf`), and the call does not read through it. The run-state
+    discipline only while the source stays invisible: its reference
+    outside the frame it lends the call (`hf`), and no reference of the
+    call's or the caller's (`mine`, `hf`) reaching it through owning
+    edges (the tests' `not_discipline_parent`, a parent held in `mine`). The run-state
     theorems, which start from the discipline, say nothing of it; a
     clean field of such a parent is read at the heap level only
     (`Interleaved.valueAt_owned_field`, the other threads' side and the

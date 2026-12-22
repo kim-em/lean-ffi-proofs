@@ -27,7 +27,10 @@ heap and bytes:
   release frees the closure, moving the capture's reference to the
   callee, which returns it, and the store moves it into the thunk
   (`ThunkForce.ownRun`); `ThunkGetOwn.ownRun` then increments it, the
-  value at count 2, one reference the thunk's and one the call's;
+  value at count 2, one reference the thunk's and one the call's; a
+  string the caller holds apart is protected beside the thunk (`Q` less
+  the thunk nonempty) and read after the forcing through the run's own
+  bytes (`GRun.valueAt_owned_run`);
 - the guards with a nonempty protected remainder: the claim's `keepQ`
   rejects a closure capturing a protected multi-threaded object the
   caller also holds, and the result's increment a protected
@@ -254,7 +257,7 @@ theorem hdom (E : RuntimeEnv A) : ForceDom A Q caller mSpecs E s 0x40 := by
     obtain ⟨-, -, -, -, hV', -⟩ := hif
     exact hV'
   subst hVc
-  obtain ⟨⟨L', rfl⟩, -⟩ := hRE
+  obtain ⟨-, -, K, -, rfl⟩ := hRE
   have ha : ∀ q, argRefs ([] ++ [box 0]) q = 0 := fun q => by
     simp only [List.nil_append, argRefs, List.count_singleton]
     split
@@ -416,13 +419,24 @@ def hF : Obj := (fHdr, .closure 0x2000 2 [0x100])
 /-- The captured object, its one reference the closure's edge. -/
 def hK : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
 
-def hl : List (Nat × Obj) := [(0x40, T), (0x80, hF), (0x100, hK)]
+/-- A string the caller holds apart, protected beside the thunk, read
+after the forcing. -/
+def hS : Obj := strObj 1
 
-def hV : AllocView := ⟨.ofList hl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩
+def hl : List (Nat × Obj) := [(0x40, T), (0x80, hF), (0x100, hK), (0x200, hS)]
+
+def hV : AllocView := ⟨.ofList hl, [], [(0x40, 24), (0x80, 32), (0x100, 8), (0x200, 40)]⟩
 
 def hrd : ByteReader := readerOf hl
 
-def hheld : Nat → Nat := heldOf [(0x40, 1)]
+def hheld : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
+
+/-- The caller's frame: the thunk and the string. -/
+def hcaller : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
+
+/-- The protected objects: the thunk and the string, so the call's own
+steps protect the string (`Q` less the thunk nonempty). -/
+def hQ : Nat → Prop := fun q => q = 0x40 ∨ q = 0x200
 
 def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
@@ -440,34 +454,35 @@ theorem hwf : hV.WF A hrd := by
     | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
   · simp [hV] at hq
 
-theorem h_not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
-    ¬ OwnedReach hV.heap [] (fun _ => True) roots 0x40 := by
-  have key : ∀ p ∈ hl, p.2.2.refs.count 0x40 = 0 := by decide
+theorem h_not_reach {roots : Nat → Prop} {x : Nat} (key : ∀ p ∈ hl, p.2.2.refs.count x = 0)
+    (hr : ¬ roots x) : ¬ OwnedReach hV.heap [] (fun _ => True) roots x := by
   intro h
   cases h with
   | root h => exact hr h
   | edge _ hy hlt _ =>
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
-theorem hdisc : Discipline Q caller hs where
+theorem hdisc : Discipline hQ hcaller hs where
   inv := show GlobalInv hV hheld [] [] from
     ⟨globalCount_of_check (l := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
-    show 0 + caller q ≤ hheld q; simp [caller, hheld]
+    show 0 + hcaller q ≤ hheld q; simp [hcaller, hheld]
   committed := RunState.committed_of_nil rfl fun q hq _ => by
-    subst hq; show 0 + caller 0x40 + 0 ≤ hheld 0x40; decide
-  present a ha := by subst ha; rfl
+    show 0 + hcaller q + 0 ≤ hheld q; simp [hcaller, hheld]
+  present a ha := by rcases ha with rfl | rfl <;> rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
   undercount _ _ _ _ _ h := by cases h
   retained a o ha hx hrc := by
-    subst ha; rw [show hs.g.V.heap 0x40 = some T from rfl] at hx; cases hx; exact absurd hrc (by decide)
+    rcases ha with rfl | rfl <;> simp only [show hs.g.V.heap 0x40 = some T from rfl,
+      show hs.g.V.heap 0x200 = some hS from rfl, Option.some.injEq] at hx <;> subst hx <;>
+      exact absurd hrc (by decide)
   owned a o ha ho h := by
-    subst ha
-    refine ⟨h_not_reach_T ?_, h_not_reach_T ?_⟩
-    · rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
-      · exact absurd h (by decide)
-      · rw [show hs.g.V.heap 0x40 = some T from rfl] at ho'; cases ho'; exact absurd h0 (by decide)
+    have key : ∀ p ∈ hl, p.2.2.refs.count a = 0 := by rcases ha with rfl | rfl <;> decide
+    refine ⟨h_not_reach key ?_, h_not_reach key ?_⟩
+    · rintro (h' | ⟨⟨o', ho', h0⟩, -⟩)
+      · rcases ha with rfl | rfl <;> exact absurd h' (by decide)
+      · rw [ho] at ho'; cases ho'; omega
     · intro h; cases h
   staleSource _ _ h := absurd h (by simp [hs])
   deletions := .empty rfl rfl
@@ -561,11 +576,14 @@ theorem hargs (q : Nat) : argRefs ([0x100] ++ [box 0]) q = resultRefs 0x100 q :=
 vacuous, the application's domain at the claim state (the code's run
 the empty one, the capture's reference, the callee's after the
 release, its result's), the scalar bound vacuous. -/
-theorem hhdom (E : RuntimeEnv A) : ForceDom A Q caller kSpecs E hs 0x40 := by
+theorem hhdom (E : RuntimeEnv A) : ForceDom A hQ hcaller kSpecs E hs 0x40 := by
   intro hdr size c ht
   rw [show hs.g.V.heap 0x40 = some T from rfl] at ht
   cases ht
-  refine ⟨by decide, fun a _ hq hne => absurd hq hne, fun rdc _ _ => ⟨?_, fun r W rdw h hsc => ?_⟩⟩
+  refine ⟨by decide, fun a oa hq hne ho hrc => ?_, fun rdc _ _ => ⟨?_, fun r W rdw h hsc => ?_⟩⟩
+  · rcases hq with rfl | rfl
+    · exact absurd rfl hne
+    · rw [show hs.g.V.heap 0x200 = some hS from rfl] at ho; cases ho; exact absurd hrc (by decide)
   rotate_left
   · rw [happ_result h] at hsc; exact absurd hsc (by decide)
   simp only [ApplyDom]
@@ -575,9 +593,9 @@ theorem hhdom (E : RuntimeEnv A) : ForceDom A Q caller kSpecs E hs 0x40 := by
     (by decide : hV₁.heap 0x80 = some hF)] at ho
   cases ho
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
-  refine ⟨fun q hq h0 _ => absurd h0 (by subst hq; decide),
+  refine ⟨fun q hq h0 _ => absurd h0 (by rcases hq with rfl | rfl <;> decide),
     ⟨fun _ => ⟨StaleOnly.nil _, (show (0x80, hF.extent) ∈ hV₁.blocks by decide),
-      fun h => absurd h (by unfold Q; decide)⟩,
+      fun h => absurd h (by unfold hQ; decide)⟩,
       fun h => absurd rfl h⟩,
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
   simp only [kSpecs, ↓reduceIte, Option.some.injEq] at hS
@@ -595,12 +613,12 @@ theorem hhdom (E : RuntimeEnv A) : ForceDom A Q caller kSpecs E hs 0x40 := by
 its capture's reference moved into the thunk, the call holding what it
 held. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p hs u ∧
+    GRun (OwnStep A (fun a => hQ a ∧ a ≠ 0x40) hcaller) (OtherStep A hQ hcaller) c p hs u ∧
       u.g.V = hV' ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.V.heap 0x80 = none ∧ u.g.V.heap 0x100 = some hK ∧ u.mine = hs.mine := by
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkForce.ownRun hs (hhforce E) (hhdom E) hdisc hwf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) rfl (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) (.inl rfl) (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide, by rw [hV]; decide, hm⟩
 
 def hV'' : AllocView := { hV' with heap := hV'.heap.setRc 0x100 (incRefN 1 1) }
@@ -611,7 +629,7 @@ def hrd'' : ByteReader := writeBytes hrd' 0x100 (rcBytes (incRefN 1 1))
 the forcing, then the value's `lean_inc_ref`; the value at count 2, one
 reference the thunk's edge and one the call's. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p hs u ∧
+    GRun (OwnStep A (fun a => hQ a ∧ a ≠ 0x40) hcaller) (OtherStep A hQ hcaller) c p hs u ∧
       u.g.V = hV'' ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.V.heap 0x100 = some (⟨2, 8, 0, 0⟩, .ctor [] []) ∧ u.mine 0x100 = 1 := by
   have hget : ThunkGetOwn kSpecs E 0x40 hs.g.V hs.g.rd (.ok (0x100, hV'', hrd'')) :=
@@ -620,17 +638,43 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         simp only [Inc, show ¬ IsScalar 0x100 by decide, ↓reduceIte]
         exact ⟨hK, by decide, rfl, fun x hx => writeBytes_writesOnly hrd' 0x100 _ x (by simpa [rcBytes] using hx),
           writeBytes_bytesAt _ _ _⟩⟩
-  have hdomO : ThunkGetOwnDom A Q caller kSpecs E hs 0x40 := by
+  have hdomO : ThunkGetOwnDom A hQ hcaller kSpecs E hs 0x40 := by
     intro hdr size v c ht
     rw [show hs.g.V.heap 0x40 = some T from rfl] at ht
     cases ht
     exact ⟨fun _ => ⟨hhdom E, fun _ _ _ r _ _ h hq _ => by
-      rw [happ_result h] at hq; exact absurd hq (by unfold Q; decide)⟩, fun h => absurd rfl h⟩
+      rw [happ_result h] at hq; exact absurd hq (by unfold hQ; decide)⟩, fun h => absurd rfl h⟩
   obtain ⟨c, p, u, hrun, hV, -, hm, -⟩ :=
     ThunkGetOwn.ownRun hs hget hdomO hdisc hwf.laid.laidOff
-      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) rfl (by decide)
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) (.inl rfl) (by decide)
   exact ⟨c, p, u, hrun, hV, by rw [hV]; decide, by rw [hV]; decide,
     by rw [hm]; simp [hs, resultRefs]; decide⟩
+
+theorem hS_footprint {y : Nat} (h : Footprint hV.heap 0x200 y) : y = 0x200 := by
+  induction h with
+  | root h => exact h.1
+  | edge _ ho hm ih =>
+    subst ih
+    rw [show hV.heap 0x200 = some hS from rfl] at ho
+    cases ho
+    simp [hS, strObj, ObjBody.refs, ObjBody.fields] at hm
+
+theorem hS_boxed : LeanRepr.boxed hV.heap "" 0x200 :=
+  ⟨by decide, ⟨1, 0, 0, Layout.tagString⟩, 1, by decide, rfl⟩
+
+/-- **The string the caller protects, read after the forcing through
+the run's own bytes** (`GRun.valueAt_owned_run` on `ThunkForce.ownRun`'s
+run): the call's own steps protect `Q` less the thunk, the string; the
+read asks nothing of the other threads or of the reader. -/
+example (E : RuntimeEnv A) : ∃ u : RunState, u.g.V = hV' ∧ ValueAt A u.g.rd 0x200 "" := by
+  obtain ⟨c, p, u, hrun, hVu, -⟩ :=
+    ThunkForce.ownRun hs (hhforce E) (hhdom E) hdisc hwf.laid.laidOff
+      (by refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hs, hV] at hb) (.inl rfl) (by decide)
+  refine ⟨u, hVu, (hrun.valueAt_owned_run hdisc (fun _ h => h.1) (fun a hq hn => ?_) hwf.laid.laidOff
+    (fun _ => by decide) (fun a ha => ?_) hS_boxed).1⟩
+  · have : a = 0x40 := Classical.byContradiction fun h => hn ⟨hq, h⟩
+    subst this; decide
+  · rw [hS_footprint ha]; exact ⟨.inr rfl, by decide⟩
 
 /-! ## The guards with a nonempty protected remainder -/
 

@@ -185,8 +185,9 @@ gives, at the states where the steps run:
 - at `σ`, for the unforced thunk with closure `c`: a single-threaded
   count, positive (`Obj.UpdateGuard`), and the exchange's rule for the
   protected objects of the call's own steps (`UpdateStep.keepQ`): the
-  closure's reference, which the thunk gives up, reaches none of them that is
-  multi-threaded through owning edges;
+  closure's reference, which the thunk gives up, reaches none of them at
+  a negative count (multi-threaded, or overflowed single-threaded)
+  through owning edges;
 - at the state the exchange leaves (`RunState.thunkClaim`, at the
   exchange's bytes), the domain of `lean_apply_1(c, lean_box(0))`
   (`ApplyDom`, its code's run tied to its contract there by
@@ -198,11 +199,13 @@ positive) is derived: the thunk is protected through the application.
 
 It is the run's domain beyond the contract's, not a call domain on its
 own: `ThunkForce.ownRun` asks it beside a successful `ThunkForce`
-outcome, which gives the closure (non-null, a live closure applied to
-`lean_box(0)`). Alone it is met by states outside the runtime's domain:
-an unforced thunk whose closure slot is null (which the runtime would
-wait on) or holds a non-closure, where `ApplyDom` is vacuous, as it is
-of any non-closure. -/
+outcome, which gives a non-null closure word and a successful
+application of it to `lean_box(0)` (a tagged scalar there takes
+`lean_apply_1`'s erased-function arm, returned after the argument's
+drop, `ApplyDom`'s scalar arm). Alone it is met by states outside the
+runtime's domain: an unforced thunk whose closure slot is null (which
+the runtime would wait on) or holds a live non-closure, where `ApplyDom`
+is vacuous. -/
 def ForceDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs) (E : RuntimeEnv A)
     (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →

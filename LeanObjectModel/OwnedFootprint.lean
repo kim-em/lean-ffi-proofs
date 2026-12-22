@@ -109,8 +109,10 @@ The runtime writes a `stale` edge only in the middle of an operation on
 its source, by the thread deleting it or by the one thread holding it
 (between a slot's drop and its store, or in a reset cell until it is
 reused), so the caller of a call does not read through such a source
-while the call runs: a caller holding one is in the discipline with
-that reference outside the frame it lends the call (`hf`). The
+while the call runs: a caller holding one is in the discipline only
+while the source stays invisible: that reference outside the frame it
+lends the call (`hf`), and no reference of the call's or the caller's
+reaching it through owning edges. The
 run-state forms, which all start from the discipline, so say nothing
 of it. A clean field of such a parent is read at the heap level only
 (`Interleaved.valueAt_owned_field`, with the other threads' side and
