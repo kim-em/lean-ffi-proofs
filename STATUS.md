@@ -283,9 +283,9 @@ and its exit are on main.
       instance in this package, and `Reuses` (`Ownership.lean`). The in-place example
       `inPlaceUpdate` proves pointer reuse only, until the contracts
       carry an allocation trace;
-    - `BorrowKept` (`RC.lean`, trusted: each borrowed argument is kept
-      alive by a reference the call does not consume, from Lean's
-      `ExplicitRC`), with `Uniq.not_borrowed` and
+    - `BorrowKept` (`RC.lean`, trusted: at entry, each borrowed
+      argument is counted by a reference the call does not consume, from
+      Lean's `ExplicitRC`), with `Uniq.not_borrowed` and
       `exclusive_frame_borrowed`/`exclusive_frame_global_borrowed`: an
       exclusive owned argument is not also borrowed, and the facts at
       the borrowed arguments survive its write; and

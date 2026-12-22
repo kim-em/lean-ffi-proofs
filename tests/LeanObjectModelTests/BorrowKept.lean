@@ -6,7 +6,7 @@ import LeanObjectModel
 import LeanObjectModelTests.OwnershipGlobal
 
 /-!
-# `BorrowKept`: a borrowed argument is kept alive by another reference
+# `BorrowKept`: at entry, a borrowed argument is counted by a reference the call does not consume
 
 Non-vacuity of `BorrowKept`, `Uniq.not_borrowed`,
 `exclusive_frame_borrowed` and `exclusive_frame_global_borrowed`, and
@@ -223,7 +223,7 @@ references to `W` outside the heap are the increment alone, so
 `ownedRefs W + 1 ≤ ext W` fails while `BorrowKept` holds: the extra
 reference is the heap edge, which `BorrowKept.of_edges` counts. -/
 
-def ld : List (Nat × Obj) := [(0x200, (⟨1, 8, 1, 1⟩, .ctor [0x400] [])), (0x400, bytes 2)]
+def ld : List (Nat × Obj) := [(0x200, (⟨1, 16, 1, 1⟩, .ctor [0x400] [])), (0x400, bytes 2)]
 
 def hld : List (Nat × Nat) := [(0x200, 1), (0x400, 1)]
 
