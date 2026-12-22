@@ -1556,7 +1556,13 @@ and its exit are on main.
     (`CodeSpec.Legal`, a `LegalRun` of `CallStep`s) does not give it
     yet. It is framed so that it can be derived as a theorem rather than
     replaced (A3): stated of one entry, any of the discipline's, for a
-    `P` that holds at the lifted run's end.
+    `P` that holds at the lifted run's end. Beyond the step support
+    below, the lifting needs a premise relating the legal run to the
+    caller's protected objects `Q`: that it changes no single-threaded
+    object of `Q` (`OwnStep` forbids it, `CodeSpec.Legal` does not: a
+    legal callee may free an exclusive argument the discipline lets be
+    in `Q`, which no `GRun` matches, `GRun.call` keeping
+    `Discipline.present`).
     Deriving it from `CodeSpec.Legal` would need: an own step for an
     in-place write (`CallStep.write` has no `OwnStep`; item D adds
     in-place own updates of protected objects, and unprotected
@@ -1573,10 +1579,14 @@ and its exit are on main.
     and a theorem lifting each `CallStep` to `OwnStep`s from a state of
     the discipline (none exists). Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
-    examples, tested: a `MarkSplit.start` parking a reference after the
-    return, which the next application's `hcom` would count; a retain
-    and a release moving a reference into the callee's frame, after
-    which `RelyCount` forbids a release the contract names). The
+    examples, tested on reachable states: a `MarkSplit.start` parking a
+    reference after the return, which the next application's `hcom`
+    would count; a retain and a release moving a reference into the
+    callee's frame, after which `RelyCount` forbids a release the
+    contract names). For an exclusive closure through `apply_oversat`,
+    `OverEntry` and `OverExit` pin the retired block's token as taken
+    and spent (their unchanged-token branches exclude that case, as
+    `OverCall.ownRun` and `OverReturn.ownRun` now state). The
     release's ledger at `ReleaseEntry` is pinned only as one a run of
     the call's own steps alone leaves (`ReleaseClosure.ownRun` does not
     expose it). The code's end is pinned to the
@@ -1623,11 +1633,15 @@ and its exit are on main.
     end); and `ApplyAux.nestRun` of a protected closure at `-3` whose
     code's contract is another thread's release of it, `CodeRunsAt` met
     at the entry `OverEntry` names, where an entry of the same view and
-    bytes with the callee's frame holding all three references admits
-    no such run; and `ApplyDom` of two rounds whose second keeps a
-    protected object with a pending increment, its commitment met at the
-    state `OverExit` names and failing at a state of the same fields
-    where a marking parks a reference to it. Not tested: the
+    bytes, reached from the same state by the call's retain and that
+    release, with the callee's frame holding all three references,
+    admits no such run; and, from a laid-out state of the discipline,
+    the composed run of `apply_oversat` to the state `OverExit` names,
+    where the second round's commitment over a protected object with a
+    pending increment holds, and another thread's marking start there
+    (`MarkSplit.start` on a private object of its own; its lifting to an
+    `OtherStep` is not built) parking a reference to it, after which the
+    commitment fails. Not tested: the
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).

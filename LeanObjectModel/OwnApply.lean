@@ -411,7 +411,11 @@ in-place write (`CallStep.write` has none) and drops with `OwnStep`'s
 ledger and allocator-backing conditions on what they can exhaust, which
 `CallStep.drop`'s domain (`TaskFree`) lacks (though it excludes more
 tasks: any reachable task with a tracked count, where `DropPreGlobal`
-excludes only those the drop can exhaust). `ApplyDom` asks it only at
+excludes only those the drop can exhaust), and a premise relating the
+legal run to the caller's protected objects `Q`: that it changes no
+single-threaded object of `Q`, which `OwnStep` forbids and
+`CodeSpec.Legal` does not (a legal callee may free an exclusive argument
+the discipline lets be in `Q`, which no `GRun` matches). `ApplyDom` asks it only at
 the entries the composition builds (`ReleaseEntry`, `OverEntry`), and
 asks what runs after the code at the end of the run it names, through
 `P`. -/
