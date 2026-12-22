@@ -72,14 +72,16 @@ theorem st_owned {y : Nat} (h : OwnedFootprint stView.heap stL 0x100 y) : y = 0x
 /-- The application's frame (`GlobalFrame.lean`'s test). -/
 theorem st_frame (E : RuntimeEnv A) :
     GlobalFrame stExt stL [] stView (readerOf stEnc) (stView.freeObj 0x40) (readerOf stEnc) := by
-  have hR : CallReads (fun _ => False) (fun _ => False) stL
-      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) := fun x hx c hc => by
-    simp only [stL, List.mem_singleton] at hx; subst hx
-    rcases st_reads hc with rfl | rfl
-    · exact ⟨by decide, fun _ _ _ _ => .inl rfl⟩
-    · exact ⟨by decide, fun h => absurd h (by decide)⟩
-  exact Apply.globalFrame (Q := fun _ => False) idSpecs_legalLaid
-    (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ h => h.elim)
+  have hR : CallReads (fun _ => False) (fun _ => 0) stL []
+      (CallState.entry [0x40, 0x200] stView (readerOf stEnc)) :=
+    ⟨fun x hx c hc => by
+        simp only [stL, List.mem_singleton] at hx; subst hx
+        rcases st_reads hc with rfl | rfl <;> exact ⟨by decide, fun _ h => by cases h⟩,
+      fun r b h => by simp [stL] at h,
+      fun x hx c _ _ _ _ _ => by
+        simp only [stL, List.mem_singleton] at hx; subst hx; exact .inl rfl⟩
+  exact Apply.globalFrame (B := fun _ => 0) idSpecs_legalLaid
+    (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) st_readsLaid st_inv
     (UntrackedSkips.nil _) stView_rcRange hR (st_apply E (readerOf stEnc))
 
@@ -126,10 +128,11 @@ theorem kt_forceFrame (E : RuntimeEnv A) : ∃ rd',
     CallGlobal.entry_laid hW (kt_inv.congr_held fun q => by
       show ktExt q = ktExt q + argRefs [] q; rw [argRefs_nil, Nat.add_zero])
       (UntrackedSkips.nil _) (rcRange_of_wf ktView_wf)
-  exact ⟨rd', ThunkForce.globalFrame (Q := fun _ => False) constSpecs_legalLaid
+  exact ⟨rd', ThunkForce.globalFrame (B := fun _ => 0) constSpecs_legalLaid
     (RuntimeEnv.packable_of_le E (by decide))
     (fun fn spec h q hq => (constSpecs_globals fn spec h q hq).elim)
-    (fun g hg => by subst hg; decide) (fun _ h => h.elim) hW rfl hC (fun _ h => nomatch h) hf⟩
+    (fun g hg => by subst hg; decide) (fun _ => Nat.zero_le _) hW rfl hC CallReads.nil kt_keptOff
+    hf⟩
 
 /-- The owned footprint of the string is inside what the forcing keeps. -/
 theorem kt_inOff {a : Nat} (ha : OwnedFootprint ktView.heap [] 0x100 a) :

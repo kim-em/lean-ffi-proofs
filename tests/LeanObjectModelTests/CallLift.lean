@@ -814,14 +814,20 @@ drop's run lifts from the entry with no per-step premise. -/
 
 /-- The ledger premise (`reads`): the pending acquisition is an entry
 about the string the call reads, at a tracked count, from no source,
-and the string's references outside the call and the ledger cancel
-(`1 + -1`). -/
+and nothing keeps the string (`Kept`): its references outside the call
+and the ledger cancel (`1 + -1`), and no object has an edge to it. -/
 example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κP [0x40] := fun h => by
-  obtain ⟨R, hR, hRq⟩ := h.reads
-  have hr := (hR (.incPending 0x40) (by simp [κP]) 0x40 (.root (.inl (by decide)))).2 rfl (strObj 1) rfl
-    (by decide)
-  have := hRq 0x40 (hr.resolve_left (by simp [InFlight.src]))
-  exact absurd this (by decide)
+  have hr := h.reads.target (.incPending 0x40) (by simp [κP]) 0x40 (.root (.inl (by decide))) rfl
+    (strObj 1) rfl (by decide)
+  rcases hr with hs | hk
+  · simp [InFlight.src] at hs
+  · cases hk with
+    | root _ hb => revert hb; decide
+    | untracked ho hl => cases ho; revert hl; decide
+    | edge _ hoy hlt _ _ =>
+      obtain ⟨-, rfl⟩ := strView_heap 1 _ _ hoy
+      have e : (strObj 1).2.refs = [] := rfl
+      simp [e] at hlt
 
 /-- No object of `Q` read but a persistent one (`protect`): the call
 holds the protected string. -/
@@ -879,7 +885,7 @@ protected by no one**, and its drop's run lifts from the entry
 example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p, ∀ {Qm : Nat → Prop} {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
     GRun (OwnStepM A (fun _ => False) Qm (fun _ => 0)) env c p κQ (κQ.lift K t₀) := by
   have he : LiftEntry A (fun _ => False) (fun _ => 0) (fun _ => False) κQ [0x40] := by
-    refine ⟨⟨fun _ => False, (fun _ h => by cases h), fun _ h => h.elim⟩, fun c hc o ho _ => ?_,
+    refine ⟨CallReads.nil, fun c hc o ho _ => ?_,
       fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩
     · obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
       exact ⟨str_backed, by unfold Packable; decide⟩
