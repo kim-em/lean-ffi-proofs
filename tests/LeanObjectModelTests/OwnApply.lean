@@ -51,7 +51,12 @@ Non-vacuity of `OwnApply.lean`:
   there (`MarkSplit.start` as an `OtherStep`, `kStartStep`) parking a
   reference to it, after which the commitment fails (`kParked_not_dom`);
   and the exclusive closure's retired-block token pinned at every state
-  `OverEntry` and `OverExit` name.
+  `OverEntry` and `OverExit` name;
+- the entries' ledgers exact: an exclusive closure's release or
+  retirement leaves the caller's ledger (`ReleaseEntry`, `OverEntry`), so
+  an alternative own-step run adding a skipped increment and drop reaches
+  no entry state, and a shared one's increments record `incEachList`, in
+  order.
 -/
 
 namespace LeanObjectModelTests.OwnApply
@@ -914,15 +919,13 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0,
     rw [iteF (show rHdr.rc ≠ 1 by decide), rRefs] at hoc
     exact hoc.1.trans (nil_view rV).symm
   subst hV₀
-  -- the entry `OverEntry` names: `rs`'s counts, the ledger `apply_oversat`'s skips
-  obtain ⟨⟨L', raw', mt, hL', -, rfl⟩, -⟩ := hOE
-  obtain ⟨Ks, hLK, hK⟩ := hL' rfl
-  have hK0 : L'.count (.incPending 0x40) = 0 := by
-    rw [hLK]
-    refine List.count_eq_zero.mpr fun hx => ?_
-    rcases List.mem_append.mp hx with hx | hx
-    · cases hx
-    · obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
+  -- the entry `OverEntry` names: `rs`'s counts, the ledger `apply_oversat`'s skips, none (no
+  -- fixed argument to increment)
+  obtain ⟨K, raw', mt, hK, -, rfl⟩ := hOE
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o, ho, hK⟩ := hK
+  rw [rs, rV_at] at ho; cases ho
+  obtain rfl : K = [] := by rw [hK]; decide
   have ha : ∀ q, argRefs [box 0] q = 0 := argRefs_take
   have h0 : ∀ q, argRefs ([] : List Nat) q = 0 := fun q => by simp [argRefs]
   intro hd hl ht hV hrd hm htok _ g V₂ rd₂ hpost
@@ -943,7 +946,7 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A rQ rhf relSpecs E 3 rs 0x40 [box 0,
     (by rw [hV, hrd]; exact hrel)
     (fun _ _ => by
       simp [RunState.callee, RunState.calleeHf, GState.markHeld_nil, ha, h0, rs, rheld, rmine, rhf,
-        heldOf, List.lookup, rHdr, hK0])
+        heldOf, List.lookup, rHdr])
   refine ⟨_, _, _, .env hstep (.done _), rfl, rfl, funext fun q => ?_, htok, ?_, ?_⟩
   · rw [show _ = argRefs [box 0] q from congrFun hm q, ha]
     simp [resultRefs, box_isScalar]
@@ -1035,7 +1038,7 @@ theorem rRetainRelease : ∃ (c p : Nat → Nat) (t : RunState),
       t.mine 0x40 = 2 ∧ Discipline rQ rhf t := by
   have hX : ¬ (0x40 ∈ rs.g.D ∨ ¬ Visible rhf rs 0x40) := fun h =>
     h.elim (fun h => by cases h) fun hn => hn (.root (.inl (by decide)))
-  obtain ⟨K₁, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (A := A) (Q := rQ) (hf := rhf)
+  obtain ⟨K₁, -, hK₁, -, hrun₁⟩ := OwnStep.incEachRun (A := A) (Q := rQ) (hf := rhf)
     (env := OtherStep A rQ rhf) [0x40] rs rInc rdisc.inv fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
       refine ⟨fun h => (by cases h), AllocView.LaidOff.countWordAt rlaid rfl hX,
@@ -1289,14 +1292,14 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
     rw [iteT (show eHdr.rc = 1 from rfl)] at hoc
     exact hoc.2.2.1
   subst hV₀
-  -- the entry `OverEntry` names: `ks`'s counts less `eC`, the ledger `ks`'s and untracked skips
-  obtain ⟨⟨L', raw', mt, hL', -, rfl⟩, -⟩ := hOE
-  obtain ⟨Ks, hLK, hK⟩ := hL' rfl
-  have hK0 : L'.count (.incPending 0x300) = 1 := by
-    rw [hLK, List.count_append]
-    have : Ks.count (.incPending 0x300) = 0 := List.count_eq_zero.mpr fun hx => by
-      obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
-    rw [this]; decide
+  -- the entry `OverEntry` names: `ks`'s counts less `eC`, the ledger `ks`'s (an exclusive
+  -- closure's retirement records no skip)
+  obtain ⟨K, raw', mt, hK, -, rfl⟩ := hOE
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o, ho, hK⟩ := hK
+  rw [ks, kV_f] at ho; cases ho
+  obtain rfl : K = [] := by rw [hK]; decide
+  have hK0 : (ks.g.L ++ []).count (InFlight.incPending 0x300) = 1 := by decide
   refine idRuns_one ⟨fun _ h => absurd rfl h, fun V₃ rd₃ hret σ₃ hOX => ?_⟩ _ rd₀
   have hV₃ : V₃.heap = (kV.retire 0x40 n).heap := by
     unfold OverReturn at hret
@@ -1305,7 +1308,7 @@ theorem kDom (E : RuntimeEnv A) : ApplyDom A kQ khf idSpecs E 2 ks 0x40 [0x100, 
     rw [hret.2.2.1]; rfl
   -- the state `OverExit` names: the ledger the code's end's, no marking
   obtain ⟨L'', raw'', resv'', mt'', -, -, hL'', rfl⟩ := hOX
-  have hL₃ : L'' = L' := hL'' (by decide)
+  have hL₃ := hL'' (by decide)
   subst hL₃
   refine kDom₂ E ?_ ?_ ?_ hK0 (GState.markHeld_nil rfl _)
   · rw [hV₃]; simp [AllocView.retire, LeanHeap.erase]; rfl
@@ -1469,7 +1472,7 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
         fun h => (nomatch h)⟩)
       (fun h => absurd rfl h) (fun h => nomatch h) (fun _ h => absurd rfl h)
   obtain ⟨K, hLK, hK⟩ := hL rfl
-  obtain ⟨⟨L₁, raw₁, mt₁, -, -, rfl⟩, -⟩ := hOE
+  obtain ⟨K₁, raw₁, mt₁, -, -, rfl⟩ := hOE
   have hret : OverReturn false 0x40 eHdr 24 krd (kV.retire 0x40 24) krd kV₃ krd := by
     unfold OverReturn
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -1477,11 +1480,11 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
     exact ⟨by simp [AllocView.retire, kV], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
   obtain ⟨σ₃, hOX, hV₃, hrd₃, -, hm₃, hrun⟩ := hk (GRun.done _) hret (fun _ h => absurd rfl h)
   obtain ⟨L₃, raw₃, resv₃, mt₃, -, -, hL₃, hσ₃⟩ := hOX
-  have hL₃' : L₃ = L₁ := hL₃ (by decide)
+  have hL₃' : L₃ = ks.g.L ++ K₁ := hL₃ (by decide)
   have hK0 : σ₃.g.L.count (.incPending 0x300) = 1 := by
     rw [hσ₃]
     show L₃.count _ = 1
-    have hLK' : L₁ = ks.g.L ++ K := hLK
+    have hLK' : ks.g.L ++ K₁ = ks.g.L ++ K := hLK
     rw [hL₃', hLK', List.count_append]
     have : K.count (.incPending 0x300) = 0 := List.count_eq_zero.mpr fun hx => by
       obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
@@ -1523,7 +1526,7 @@ example (E : RuntimeEnv A) : ∃ (c p c' p' : Nat → Nat) (σ₃ τ : RunState)
   have hE : ∀ r b, σ₃.g.L.count (.edgeInc r b) = 0 := fun r b => by
     rw [hσ₃]
     show L₃.count _ = 0
-    have hLK' : L₁ = ks.g.L ++ K := hLK
+    have hLK' : ks.g.L ++ K₁ = ks.g.L ++ K := hLK
     rw [hL₃', hLK', List.count_append]
     have : K.count (.edgeInc r b) = 0 := List.count_eq_zero.mpr fun hx => by
       obtain ⟨⟨c, e | e⟩, -⟩ := hK _ hx <;> cases e
@@ -1540,9 +1543,9 @@ block is the call's token; at every state `OverExit` names after it,
 from any state whose tokens are each recorded once and which holds the
 block's, the block is no longer a token, nor the call's (spent). -/
 example {V₀ : AllocView} {rd₀ : ByteReader} {s₁ : RunState}
-    (h : OverEntry A kQ khf ks false 0x40 eHdr [] 24 V₀ rd₀ s₁) :
+    (h : OverEntry ks false 0x40 eHdr [] 24 V₀ rd₀ s₁) :
     s₁.g.raw = [(0x40, 24)] ∧ s₁.mineTok (0x40, 24) := by
-  obtain ⟨⟨L', raw', mt, -, hraw, rfl⟩, -⟩ := h
+  obtain ⟨K, raw', mt, -, hraw, rfl⟩ := h
   rcases hraw with ⟨hn, -⟩ | ⟨-, -, rfl, rfl⟩
   · exact absurd ⟨rfl, rfl⟩ hn
   · exact ⟨rfl, .inr (by simp [ks]), by simp⟩
@@ -1560,5 +1563,38 @@ example {s : RunState} {V₃ : AllocView} {rd₃ : ByteReader} {σ₃ : RunState
   have h3 : (0x40, 24) ∉ s.g.raw.erase (0x40, 24) ++ s.g.resv.erase (0x40, 24) := fun h =>
     (List.mem_append.mp h).elim h1 h2
   exact ⟨h3, fun h => h3 h.2⟩
+
+/-- **The entries' ledgers, exact** (Codex round 6 of #110): at the state
+`ReleaseEntry` names for an exclusive closure, freed, the ledger is the
+caller's, so an alternative run of the same view, bytes and references
+(a frozen capture retained, then the closure dropped, adding a
+`skippedInc` and a `skippedDrop`) reaches no such state. -/
+example {σ s₁ : RunState} {f : Nat} {fixed : List Nat} {V₁ : AllocView} {rd₁ : ByteReader} {o : Obj}
+    (ho : σ.g.V.heap f = some o) (h1 : o.1.rc = 1) (h : ReleaseEntry σ f fixed V₁ rd₁ s₁) :
+    s₁.g.L = σ.g.L := by
+  obtain ⟨K, ⟨o', ho', hx, -⟩, rfl⟩ := h
+  rw [ho] at ho'; cases ho'
+  rw [hx h1, List.append_nil]
+
+/-- The same through `apply_oversat` of an exclusive closure, retired: the
+ledger is the caller's, so the extra pair's state is not the entry. -/
+example {σ s₁ : RunState} {f n : Nat} {hdr : ObjHdr} {fixed : List Nat} {V₀ : AllocView}
+    {rd₀ : ByteReader} {o : Obj} (ho : σ.g.V.heap f = some o) (h1 : o.1.rc = 1)
+    (h : OverEntry σ false f hdr fixed n V₀ rd₀ s₁) (c : Nat) :
+    s₁.g.L = σ.g.L ∧ ¬ s₁.g.L = σ.g.L ++ [.skippedInc c, .skippedDrop f] := by
+  obtain ⟨K, raw', mt, hK, -, rfl⟩ := h
+  simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
+  obtain ⟨o', ho', rfl⟩ := hK
+  rw [ho] at ho'; cases ho'
+  simp [h1]
+
+/-- Through `apply_oversat` of a shared closure, the ledger gains exactly
+the increments' skips in order (`incEachList`): from `ks`'s view, the
+skips of `lean_inc` of `B` (`0x300`) twice. -/
+example : incEachList kV.heap [0x300, 0x300] =
+    List.replicate (incSkipped B.1.rc 1) (.skippedInc 0x300) ++
+      List.replicate (incSkipped (incRefN B.1.rc 1) 1) (.skippedInc 0x300) := by
+  simp only [incEachList, kB]
+  rfl
 
 end LeanObjectModelTests.OwnApply
