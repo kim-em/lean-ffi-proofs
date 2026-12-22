@@ -2366,10 +2366,13 @@ and its exit are on main.
     `Q x → P x`, while `Ψ`, `RefSwapOK` and the retention and count rules
     stay over the whole of `Q`. `EnvStep`, `OtherStep` and `Discipline`
     are the abbreviations at `P = ⊥`, every merged statement unchanged
-    by `P` (the pre-`P` definitions kept verbatim and proved equivalent, and the
-    re-derived `OtherStep.frame`, `OtherStep.discipline` and
-    `Discipline.step` checked at their merged types,
-    `tests/LeanObjectModelTests/EnvStepP.lean`). `OtherStepP.frame`: an
+    by `P` (in PR (2), the pre-`P` definitions kept verbatim and proved
+    equivalent, and the re-derived `OtherStep.frame`,
+    `OtherStep.discipline` and `Discipline.step` checked at their merged
+    types, `tests/LeanObjectModelTests/EnvStepP.lean`; since PR (3)'s
+    relaxation of `Discipline.reserved` and `markedHidden`, the old
+    discipline implies the new one, `discipline_of_old`, and
+    `Discipline.step` is checked at its relaxed premises). `OtherStepP.frame`: an
     object of `Q ∩ P` has its count moved (`CountMove`) or a
     `SharedWrite` (header kept, a shared object, a ref's word any word,
     null included); `OtherStepP.discipline`: a `Rely` step on `Q \ P`

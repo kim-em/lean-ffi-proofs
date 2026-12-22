@@ -591,7 +591,7 @@ def CodeRunsAtP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (h
         t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧
         t.g.CallIdle ∧ P g t
 
-/-- `CodeRunsAtP` with no slot written by the other threads (`Pw = ⊥`). -/
+/-- `CodeRunsAtP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
 abbrev CodeRunsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (κ : RunState)
     (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
@@ -646,7 +646,7 @@ def CodeLiftsAtP (A : AddrProfile) (Q₀ Q Pw : Nat → Prop) (hf : Nat → Nat)
       ∀ K, TraceSkips (CallState.entry xs V rd) obs.states K →
         P g (κ.lift K ⟨V₂, rd₂, resultRefs g, [], []⟩)
 
-/-- `CodeLiftsAtP` with no slot written by the other threads (`Pw = ⊥`). -/
+/-- `CodeLiftsAtP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
 abbrev CodeLiftsAt (A : AddrProfile) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A)
     (κ : RunState) (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
@@ -691,7 +691,7 @@ def ILiftsAtP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf 
       ILiftsP A Ψ Q₀ Q Pw hf spec.globals (fun τ _ => τ.g.CallIdle ∧ P g τ) κ
         (CallState.entry xs V rd) io.events
 
-/-- `ILiftsAtP` with no slot written by the other threads (`Pw = ⊥`). -/
+/-- `ILiftsAtP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
 abbrev ILiftsAt (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (E : RuntimeEnv A)
     (κ : RunState) (spec : CodeSpec) (xs : List Nat) (V : AllocView) (rd : ByteReader)
     (P : Nat → RunState → Prop) : Prop :=
@@ -790,7 +790,7 @@ def ApplyEndP (A : AddrProfile) (Q Pw : Nat → Prop) (hf : Nat → Nat) (σ : R
     (∃ K, Sk K ∧ u.g.L = σ.g.L ++ K) ∧ u.g.D = σ.g.D ∧ u.g.dels = σ.g.dels ∧ u.g.raw = σ.g.raw ∧
     u.g.resv = σ.g.resv ∧ u.g.marks = σ.g.marks ∧ u.g.pend = σ.g.pend ∧ u.mineTok = σ.mineTok
 
-/-- `ApplyEndP` with no slot written by the other threads (`Pw = ⊥`). -/
+/-- `ApplyEndP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
 abbrev ApplyEnd (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (f : Nat)
     (args : List Nat) (r : Nat) (V' : AllocView) (rd' : ByteReader) (Sk : List InFlight → Prop)
     (u : RunState) : Prop :=
@@ -858,7 +858,7 @@ def ApplyDomP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf 
                     (s₁.resume (argRefs (fixed ++ args.take (ar - fixed.length))) t) V₃ rd₃ σ₃ →
                   ApplyDomP A Ψ Q₀ Q Pw hf S E P fuel σ₃ g (args.drop (ar - fixed.length))
 
-/-- `ApplyDomP` with no slot written by the other threads (`Pw = ⊥`). -/
+/-- `ApplyDomP` with no slot of an object of `Q` written by the other threads (`Pw = ⊥`). -/
 abbrev ApplyDom (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (P : Nat → RunState → Prop) : Nat → RunState → Nat → List Nat → Prop :=
   ApplyDomP A Ψ Q₀ Q (fun _ => False) hf S E P

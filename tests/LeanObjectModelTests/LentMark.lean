@@ -156,25 +156,38 @@ theorem xs_at_cs : xs.At xcs :=
   ⟨rfl, rfl, rfl, fun _ => by simp [xs, xcs], fun _ h => absurd h List.not_mem_nil,
     fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
 
-/-- **The lift of `[mark xX]` at `Q₀ ≠ Q`** (`IRun.iLifts`): the contract's
-mark event, as the segment leaves it (`MarkSegment.iRun`), and
-`IRestarts`' mark case give what the lift asks, at the own steps'
-`xQ₀ = ∅` and the discipline's `xQ`, `Fin` at every segment's end
-leaving the mark's view (`xX` at `-2`); so the call's own marking of a
-lent object is a lifted event (`ILifts.run`). -/
-example {E : RuntimeEnv A} : ∃ reqs V rd,
-    ILifts A [] xQ₀ xQ xhf (fun _ => False)
-      (fun τ _ => τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) xs xcs [.mark 0x40 reqs V rd] := by
+/-- **The lift of `[mark xX]` at `Q₀ ≠ Q`** (`IRun.iLifts`, `ILifts.run`):
+the contract's mark event, as the segment leaves it (`MarkSegment.iRun`),
+and `IRestarts`' mark case give what the lift asks, at the own steps'
+`xQ₀ = ∅` and the discipline's `xQ`, `Fin` at every segment's end leaving
+the mark's view (`xX` at `-2`). The segment itself, which exists only at
+`xQ₀` (no segment at `xQ xQ`, above), is the observation's other-threads
+side (`IEnvSteps`' mark case); `ILifts.run` runs the lift through it, to
+a run of the call's own steps and the other threads' from `xs` to a state
+at the event's end, `xX` at `-2`. -/
+example {E : RuntimeEnv A} : ∃ reqs V rd, ∃ c p τ,
+    GRun (OwnStepM A [] xQ₀ xQ xhf) (OtherStep A [] xQ xhf) c p xs τ ∧
+      τ.At (xcs.withView V rd) ∧ τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2) ∧
+      ILifts A [] xQ₀ xQ xhf (fun _ => False)
+        (fun τ _ => τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) xs xcs [.mark 0x40 reqs V rd] := by
   obtain ⟨reqs, τ, hS, hτ⟩ := segment
   have hI : IRun E (fun _ => False) xcs [.mark 0x40 reqs τ.g.V τ.g.rd] (xcs.withView τ.g.V τ.g.rd) :=
     hS.iRun (fun _ h => h.elim) xM xdisc xlaid (fun _ h => xwf.1.scalar_none h) xs_at_cs
       (.inr (show 0 < xmine 0x40 by decide)) preX (.nil _)
   have hno : ¬ ∃ t, CallEvent.own t ∈ [CallEvent.mark 0x40 reqs τ.g.V τ.g.rd] := fun ⟨t, ht⟩ => by
     simp at ht
-  exact ⟨reqs, τ.g.V, τ.g.rd, hI.iLifts (fun _ h => h.elim) xs_at_cs xdisc xlaid xtoks (fun _ => xidle)
-    (fun _ _ h => nomatch h) (fun h => absurd h hno)
-    fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
-      show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩⟩
+  have hL : ILifts A [] xQ₀ xQ xhf (fun _ => False)
+      (fun τ _ => τ.g.V.heap 0x40 = some ({ xX.1 with rc := -2 }, xX.2)) xs xcs
+      [.mark 0x40 reqs τ.g.V τ.g.rd] :=
+    hI.iLifts (fun _ h => h.elim) xs_at_cs xdisc xlaid xtoks (fun _ => xidle)
+      (fun _ _ h => nomatch h) (fun h => absurd h hno)
+      fun τ' _ hV _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), by
+        show τ'.g.V.heap 0x40 = _; rw [hV]; exact hτ⟩
+  have hE : IEnvSteps A [] xQ₀ xQ xhf xs xcs [.mark 0x40 reqs τ.g.V τ.g.rd] :=
+    ⟨τ, hS, rfl, rfl, fun _ _ _ => trivial⟩
+  obtain ⟨c, p, τ', hrun, hA, hfin⟩ :=
+    hL.run (fun _ h => h.elim) xM hI hE xs_at_cs xdisc xlaid xtoks
+  exact ⟨reqs, τ.g.V, τ.g.rd, c, p, τ', hrun, hA, hfin, hL⟩
 
 /-! ### Nesting: a callee's own marking of what its caller lent -/
 

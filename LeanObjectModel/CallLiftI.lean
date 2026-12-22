@@ -248,8 +248,8 @@ theorem MarkSplit.lists {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s 
 /-- **The call's own step from or to a busy marking is a walk step**
 (`OwnStepM.walk`): every other arm keeps the call idle. It keeps the
 call's references and tokens and the global token lists, it is a split
-marking's step checked against `Qm`, and it is a step for any protected
-set of the call's own steps. -/
+marking's step checked against the own steps' `Q` (SC-2), and it is a
+step for any set `Qm` of the discipline. -/
 theorem OwnStepM.busy {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStepM A Ψ Q Qm hf c p s s') (hb : ¬ s.g.CallIdle ∨ ¬ s'.g.CallIdle) :
     (s'.mine = s.mine ∧ s'.mineTok = s.mineTok ∧ s'.g.raw = s.g.raw ∧ s'.g.resv = s.g.resv) ∧
@@ -279,9 +279,11 @@ worklist growth requests when it finishes are `reqs` (`Marking.reqs`,
 granted: a walk whose worklist spills is one; none on the fast path,
 `reqs = []` there). A walk whose growth request fails has no segment but
 a failing one (`MarkFailSegment`). The call's own steps are its walk's
-(`OwnStepM.busy`), whose reservations are checked against `Q`
-(`OwnStepM.walk`'s `MarkSplit A Qm`): a walk that would mark (reserve)
-an object of `Q` has no segment (an object of `Q` the walk skips, its
+(`OwnStepM.busy`), whose reservations are checked against the own
+steps' `Q₀` (`OwnStepM.walk`'s `MarkSplit A Q₀`, SC-2): a walk that
+would mark (reserve) an object of `Q₀` has no segment, while one of
+`Q \ Q₀`, lent to the call, it may mark (`LentMark`) (an object of
+`Q₀` the walk skips, its
 count not `is_unshared`, does not matter, nor does any on the fast
 path). A walk's start parks a reference to the root
 (`MarkSplit.start`'s `parked`, at most the call's and its frame's), which
@@ -303,7 +305,7 @@ def MarkSegmentP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (h
         OwnStepM A Ψ Q₀ Q hf c₁ p₁ s₁ τ ∧
         ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)
 
-/-- `MarkSegmentP` with no slot written by the other threads (`P = ⊥`). -/
+/-- `MarkSegmentP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev MarkSegment (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (w : Nat)
     (reqs : List Nat) (σ τ : RunState) : Prop :=
   MarkSegmentP A Ψ Q₀ Q (fun _ => False) hf w reqs σ τ
@@ -342,7 +344,7 @@ def MarkFailSegmentP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop
       MarkSplit A Q₀ s₁.g g ∧
       ∃ r ∈ g.marks, r.byCall = true ∧ r.failed = true ∧ r.reqs = prior ++ [n]
 
-/-- `MarkFailSegmentP` with no slot written by the other threads (`P = ⊥`). -/
+/-- `MarkFailSegmentP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev MarkFailSegment (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (w : Nat)
     (prior : List Nat) (n : Nat) (σ : RunState) (g : GState) : Prop :=
   MarkFailSegmentP A Ψ Q₀ Q (fun _ => False) hf w prior n σ g
@@ -645,7 +647,7 @@ def ILiftsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf : N
         (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK →
           ILiftsP A Ψ Q₀ Q P hf G Fin (σ.liftIn [] t σ.g.raw σ.g.resv) t evs)
 
-/-- `ILiftsP` with no slot written by the other threads (`P = ⊥`). -/
+/-- `ILiftsP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev ILifts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop :=
   ILiftsP A Ψ Q₀ Q (fun _ => False) hf G Fin
@@ -684,7 +686,7 @@ def IEnvStepsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf 
       (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK →
         IEnvStepsP A Ψ Q₀ Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs
 
-/-- `IEnvStepsP` with no slot written by the other threads (`P = ⊥`). -/
+/-- `IEnvStepsP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev IEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) :
     RunState → CallState → List CallEvent → Prop :=
   IEnvStepsP A Ψ Q₀ Q (fun _ => False) hf
@@ -744,10 +746,46 @@ inductive ILiftTraceP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Pro
       ILiftTraceP A Ψ Q₀ Q P hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →
       ILiftTraceP A Ψ Q₀ Q P hf σ s (.refSwap x t :: evs) τ
 
-/-- `ILiftTraceP` with no slot written by the other threads (`P = ⊥`). -/
+/-- `ILiftTraceP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev ILiftTrace (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) :
     RunState → CallState → List CallEvent → RunState → Prop :=
   ILiftTraceP A Ψ Q₀ Q (fun _ => False) hf
+
+/-! `ILiftTrace`'s constructors under their names, at `P = ⊥`. -/
+
+theorem ILiftTrace.nil {Q₀ Q : Nat → Prop} {hf : Nat → Nat} (σ : RunState) (s : CallState) :
+    ILiftTrace A Ψ Q₀ Q hf σ s [] σ :=
+  ILiftTraceP.nil σ s
+
+theorem ILiftTrace.own {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s t : CallState}
+    {evs : List CallEvent} {K₂ : List InFlight} {c p : Nat → Nat} (hk : CallStepSkips s t K₂)
+    (hr : GRun (OwnStepM A Ψ Q₀ Q hf) (fun _ _ _ _ => False) c p σ
+      (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)))
+    (h : ILiftTrace A Ψ Q₀ Q hf
+      (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)) t evs τ) :
+    ILiftTrace A Ψ Q₀ Q hf σ s (.own t :: evs) τ :=
+  ILiftTraceP.own hk hr h
+
+theorem ILiftTrace.env {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ σ' τ : RunState} {s : CallState}
+    {V : AllocView} {rd : ByteReader} {evs : List CallEvent} {c p : Nat → Nat}
+    (hs : OtherStep A Ψ Q hf c p σ σ') (hV : σ'.g.V = V) (hrd : σ'.g.rd = rd)
+    (h : ILiftTrace A Ψ Q₀ Q hf σ' (s.withView V rd) evs τ) :
+    ILiftTrace A Ψ Q₀ Q hf σ s (.env V rd :: evs) τ :=
+  ILiftTraceP.env hs hV hrd h
+
+theorem ILiftTrace.mark {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ σ' τ : RunState} {s : CallState}
+    {w : Nat} {reqs : List Nat} {V : AllocView} {rd : ByteReader} {evs : List CallEvent}
+    (hS : MarkSegment A Ψ Q₀ Q hf w reqs σ σ') (hV : σ'.g.V = V) (hrd : σ'.g.rd = rd)
+    (h : ILiftTrace A Ψ Q₀ Q hf σ' (s.withView V rd) evs τ) :
+    ILiftTrace A Ψ Q₀ Q hf σ s (.mark w reqs V rd :: evs) τ :=
+  ILiftTraceP.mark hS hV hrd h
+
+theorem ILiftTrace.refSwap {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunState} {s t : CallState}
+    {x : Nat} {evs : List CallEvent} {c p : Nat → Nat} {o : Obj} {b : ObjBody}
+    (hx : OwnRefx A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o b)
+    (h : ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ) :
+    ILiftTrace A Ψ Q₀ Q hf σ s (.refSwap x t :: evs) τ :=
+  ILiftTraceP.refSwap hx h
 
 /-- A lifted run is a run of the call's own steps and the other
 threads'. -/
@@ -1124,7 +1162,7 @@ def IRestartsP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q P : Nat → Prop) (hf 
           (∀ t' evs', evs = .own t' :: evs' → LiftAt Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t) ∧
             IRestartsP A Ψ Q₀ Q P hf G Fin (σ.liftIn [] t σ.g.raw σ.g.resv) t evs)
 
-/-- `IRestartsP` with no slot written by the other threads (`P = ⊥`). -/
+/-- `IRestartsP` with no slot of an object of `Q` written by the other threads (`P = ⊥`). -/
 abbrev IRestarts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop :=
   IRestartsP A Ψ Q₀ Q (fun _ => False) hf G Fin
