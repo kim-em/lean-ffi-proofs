@@ -292,7 +292,7 @@ theorem ApplyPrim.ownStep {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv 
     exact ⟨_, _, _, rfl, OwnStep.freeTokRun e hl ht hidle hC hI⟩
   | alloc r n =>
     obtain ⟨hfb, hmx, hV, hw, -⟩ := hI
-    exact ⟨_, _, _, ⟨hC, rfl⟩, OwnStep.allocOneRun e hC ht hidle hfb hmx hV hw⟩
+    exact ⟨_, _, _, rfl, OwnStep.allocOneRun e hC ht hidle hfb hmx hV hw⟩
   | store r n q bs =>
     obtain ⟨hpend, h1, h2, rfl⟩ := hI
     obtain ⟨hraw, hmt⟩ := hC

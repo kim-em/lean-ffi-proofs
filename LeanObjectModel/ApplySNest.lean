@@ -104,12 +104,12 @@ theorem ApplyAuxI.nestRunS₁_of {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S :
            simp only [single_self] at this; omega)) hph
     have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
       rw [← argRefs_cons_obj hfs, hm₁]; exact hw q
+    have hPr : Packable r₀ := hPk r₀ b.log b.stop hready hph hadm fun ps hps =>
+      (hK hready hws ps hps).mono fun _ _ => trivial
     obtain ⟨c, c', w, hrun, hwv, ⟨hd₂, hl₂, ht₂, hi₂'⟩, hmw, hKw, hK'w, hhw, hrs⟩ :=
       ApplyPhaseS.underRun (Ψ := Ψ) (B := fun q => σ.mine q - argRefs (f :: args) q) hQ₀ hM
-        hready ho hph (hK hready hws) (hD r₀) hargs
-        (fun q => by rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogU f args r₀)
-        (hPk r₀ b.log b.stop hready hph hadm fun ps hps =>
-          (hK hready hws ps hps).mono fun _ _ => trivial)
+        hready ho hph (hK hready hws) (hD r₀ hPr) hargs
+        (fun q => by rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogU f args r₀) hPr
     obtain ⟨hB₂, w', hg₂, -⟩ := hKw
     obtain ⟨⟨c₂, p₂, hr₂⟩, -, -, -, hi₂, hm₂, -, hh₂, he₂⟩ := hg₂.facts hd₂ hl₂ ht₂ hi₂'
     have hP := hK'w after w' hB₂ hg₂

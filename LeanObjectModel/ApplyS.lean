@@ -218,19 +218,23 @@ def ApplyPhaseS (A : AddrProfile) (E : RuntimeEnv A) : ApplyPhaseRel ApplyPhaseL
 /-! ## Realizing a phase's operations as a run -/
 
 /-- Which other threads' steps an application admits inside its phases
-(trusted: docs/TRUST.md): before the `k`-th operation (`k ≥ 1`) of the
-phase `op` (`fun _ _ es => es = []`: none, the batch phases), as the
-walks read it through `ApplyPhaseOp.policyView`. -/
+(trusted: docs/TRUST.md): before the phase `op`'s operation `k`,
+counted from 0 (`k ≥ 1`: none before the first) (`fun _ _ es => es = []`:
+none, the batch phases), as the walks read it through
+`ApplyPhaseOp.policyView`. -/
 abbrev ApplyStepPolicy := ApplyPhaseOp → Nat → ApplyGap → Prop
 
 /-- **A phase as an inner policy sees it** (trusted: docs/TRUST.md): the
-phase with `OverCall`'s saved bytes, which are the phase's own output
-at its actual end (`ApplyPhaseS`), erased, so that which steps are
-admitted inside a phase does not depend on what it is yet to produce
-(`ApplyDomS` asks an over-application's walk for every saved record,
-the bytes checked against the actual end only there). -/
+phase with `OverCall`'s saved record reduced to its decisions (`rf`, the
+header): its bytes, the phase's own output at its actual end
+(`ApplyPhaseS`), and its size, which only the exclusive arm's
+retirement reads, erased, so that which steps are admitted inside a
+phase depends on neither a record the walk only guesses (`ApplyDomS`
+asks an over-application's walk for every saved record, the bytes
+checked against the actual end only there) nor a field the execution
+leaves free. -/
 def ApplyPhaseOp.policyView : ApplyPhaseOp → ApplyPhaseOp
-  | .over f d m => .over f d { m with bytes := fun _ => none }
+  | .over f d m => .over f d ⟨m.rf, m.hdr, 0, fun _ => none⟩
   | op => op
 
 /-- **The state after an operation** (trusted: docs/TRUST.md), from the
@@ -246,12 +250,9 @@ kept):
 - an exclusive free and a retirement trade the call's reference for the
   object's references, a retirement's block the call's new raw token;
 - the retired block's free spends its token;
-- a grant's block is the call's new raw token, its base packable (the
-  deletion worklist's bound, which the call's own `AllocStep.alloc`
-  asks: a grant at another base is no step of the call's, and no state
-  after it one the run reaches), the stores keep the tokens, and an
-  adoption spends the block's token, the object's references moving
-  into it, the call holding the one to it.
+- a grant's block is the call's new raw token, the stores keep the
+  tokens, and an adoption spends the block's token, the object's
+  references moving into it, the call holding the one to it.
 A token-list change re-forms the call's tokens as `OwnStepM.alloc`
 asks: what was the call's or no one's, among the new lists. -/
 def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
@@ -275,7 +276,7 @@ def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
         e.g.marks, e.g.pend⟩, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧
           b ∈ e.g.raw.erase (f, n) ++ e.g.resv.erase (f, n), e.hfTok⟩
-  | .alloc r n, e, t, u => Packable r ∧
+  | .alloc r n, e, t, u =>
       u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, (r, n) :: e.g.raw, e.g.resv, e.g.marks,
         e.g.pend⟩, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (r, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
@@ -452,7 +453,9 @@ deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
 realized along the walk from the dispatch (`ApplyPhaseEnvP`: a log whose
 gaps no run of other threads' steps takes, such as one taking the
 call's pending block away and back, asks nothing): A3d-3a's `ApplyDomI`
-asks it on `FixArgs`'s success. Each arm is asked when the
+asks it on `FixArgs`'s success. Its walk is asked at a packable base
+alone: the call's own grant is `AllocStep.alloc`, which asks it, so
+after a grant at another base no state is one the run reaches. Each arm is asked when the
 call holds `f` and the arguments at its dispatch (`lean_apply_n` takes
 them owned, as `ApplyAuxI.nestRun` asks of its start): A3d-3a's
 `ApplyDomI` asks its scalar and `fix_args` continuations only at the end
@@ -474,7 +477,7 @@ def ApplyDomSP (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q Pw : Nat → Prop) (hf
           (∀ i (hi : i < log.length), 0 < i → Bi (.under f args r) i log[i].1) →
           (∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
             ApplyPhaseEnvP A Ψ Q Pw hf Bi (.under f args r) 0 ps log s fun _ => True) → Packable r) ∧
-        ∀ r ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+        ∀ r, Packable r → ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
           ApplyPhaseDomP A Ψ Q₀ Q Pw hf E Bi (.under f args r) 0 ps s fun u =>
             ApplyGapCloseP A Ψ Q Pw hf B .finish u (P r)
       | .exact => ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →

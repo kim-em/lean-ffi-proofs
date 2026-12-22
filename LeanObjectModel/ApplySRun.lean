@@ -470,7 +470,7 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
           rw [fixArgsProg_eq] at hp
           simp only [List.cons.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
           obtain ⟨hfb, -, hV, -⟩ := hpI
-          obtain ⟨-, rfl⟩ := hP
+          subst hP
           have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ e.g.raw ++ e.g.resv := fun hm => by
             rcases hfb.2.2.2.2.1 _ (hre.2.2.1.2.1 _ hm) with h | h <;> simp at h <;> have := hfb.1 <;>
               omega
