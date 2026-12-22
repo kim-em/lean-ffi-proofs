@@ -16117,9 +16117,12 @@ through their references or their deletions, that its `stale` sources
 are as the discipline asks (`Discipline.staleSource_step`), and its
 attributed pending increments' edges too. -/
 theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunState} (hd : DisciplineP Q Pw hf s)
-    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hinv' : s'.g.Inv)
+    (hQ₀ : ∀ a, Q₀ a → Q a)
+    (hM : ∀ a, Q a → ¬ Q₀ a → (∃ o', s'.g.V.heap a = some o') ∧
+      ∀ o o', s.g.V.heap a = some o → s'.g.V.heap a = some o' → ¬ o.1.rc < 0 → o'.1.rc < 0 →
+        StableReach hf s'.g a)
+    (hinv' : s'.g.Inv)
     (hQD : ∀ a, Q a → a ∉ s'.g.D)
-    (hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
     (hcom : ∀ q,
       s'.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q + s'.g.L.count (.incPending q) ≤
         s'.g.held q)
@@ -16163,10 +16166,8 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
     cases ho : s.g.V.heap a with
     | none => rw [ho] at this; cases this
     | some o => exact ⟨o, rfl⟩
-  have hheldQ : ∀ a, Q a → ¬ Q₀ a → ∃ o', s'.g.V.heap a = some o' := fun a hq hq₀ => by
-    have := hM a hq hq₀; have := hge a
-    obtain ⟨-, o', ho'⟩ := hG'.held_live (a := a) (by omega)
-    exact ⟨o', ho'⟩
+  have hheldQ : ∀ a, Q a → ¬ Q₀ a → ∃ o', s'.g.V.heap a = some o' := fun a hq hq₀ =>
+    (hM a hq hq₀).1
   -- an undercounted object after the step has no logical count (`ledgerWF`)
   have hfz : ∀ a o', s'.g.V.heap a = some o' → Undercounts s'.g.L a →
       o'.1.rc = 0 ∨ o'.1.rc ≤ Layout.rcStickyDrop := fun a o' ho' hu =>
@@ -16245,7 +16246,7 @@ theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunSt
     · exact (hret a o hq ho h0).2
     · by_cases hq₀ : Q₀ a
       · rw [hkeep a o hq₀ ho (by omega), ho] at ho'; cases ho'; omega
-      · exact .root (hM a hq hq₀)
+      · exact (hM a hq hq₀).2 o o' ho ho' h0 hneg
 
 /-- `DisciplineP.step` at `P = ⊥` (the name kept). -/
 theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline Q hf s)
@@ -16288,7 +16289,11 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc :=
-  DisciplineP.step (Pw := fun _ => False) hd hQ₀ hM hinv' hQD hge hcom hmv hshape hkeep hret howned hsrc hsh' htok hres hmkd hlive hdisj hmh hpriv hmsh hpend hmhid hcp hcmk hone hpw hpp hlw hwq hsc
+  DisciplineP.step (Pw := fun _ => False) hd hQ₀
+    (fun a hq hq₀ => ⟨by
+        have := hM a hq hq₀; have := hge a
+        obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := a) (by omega)
+        exact ⟨o', ho'⟩, fun _ _ _ _ _ _ => .root (hM a hq hq₀)⟩) hinv' hQD hcom hmv hshape hkeep hret howned hsrc hsh' htok hres hmkd hlive hdisj hmh hpriv hmsh hpend hmhid hcp hcmk hone hpw hpp hlw hwq hsc
 
 /-- An unshared object of `Q` after a step that moves the counts of `Q`
 only as `Discipline.step` asks was unshared before it: a negative count
@@ -18542,11 +18547,12 @@ objects of `Q` up to `CountMove`s of their counts (an `MtMove`, or a
 release's commit; unchanged when not multi-threaded), and the bodies of what the caller retains unless the
 step is an in-place update (`UpdateStep`) (`OtherStep.discipline`'s
 frame). -/
-theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
-    (hd : Discipline Q hf s) :
+theorem OtherStepP.frame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineP Q Pw hf s) :
     (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
-        o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∧
-      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
+        (o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∨
+          (Pw a ∧ SharedWrite o o')) ∧
+      (∀ a o, Q a → ¬ Pw a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
       ((∀ a o o', LRetained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
         o'.2 = o.2 ∨ SlotWrite o.2 o'.2 ∧ ∃ size w, o.2 = .sealed .thunk size w) ∨
         (∃ y o o', UpdateStep A Q c p s.g s'.g y o o') ∨
@@ -18556,26 +18562,31 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
         PendStep A c p s.g s'.g) := by
   obtain ⟨he, -, -, -, hch, -⟩ := h
   -- the other threads cannot reach a single-threaded object of `Q`, so do not change it
-  have hst : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → s'.g.V.heap a = s.g.V.heap a := by
-    intro a o hq ho hpos
+  have hstU : ∀ a o, Q a → s.g.V.heap a = some o → isUnshared o.1.rc = true →
+      s'.g.V.heap a = s.g.V.heap a := by
+    intro a o hq ho hu
     refine Classical.byContradiction fun hne => ?_
     rcases hch a (.inl (.inl hne)) with h0 | hacc | ⟨-, hdacc⟩ | ⟨-, hrs⟩ | ⟨-, hpr⟩ | hpr
     · rw [ho] at h0; cases h0
-    · exact (hd.owned a o hq ho (by simp [isUnshared, hpos])).1 hacc.accessible
-    · exact (hd.owned a o hq ho (by simp [isUnshared, hpos])).2 hdacc
+    · exact (hd.owned a o hq ho hu).1 hacc.accessible
+    · exact (hd.owned a o hq ho hu).2 hdacc
     · exact (hd.reserved a hrs).2.1 hq
-    · exact (hd.owned a o hq ho (by simp [isUnshared, hpos])).1 (hpr.trans_roots fun r hr => .root (.inl (by
+    · exact (hd.owned a o hq ho hu).1 (hpr.trans_roots fun r hr => .root (.inl (by
         have := hd.markHeld_le r; omega)))
     · obtain ⟨-, op, hop, -, hx⟩ := hpr
-      exact (hd.owned a o hq ho (by simp [isUnshared, hpos])).1 (hd.opAccessible hop hx)
+      exact (hd.owned a o hq ho hu).1 (hd.opAccessible hop hx)
+  have hst : ∀ a o, Q a → s.g.V.heap a = some o → 0 < o.1.rc → s'.g.V.heap a = s.g.V.heap a :=
+    fun a o hq ho hpos => hstU a o hq ho (by simp [isUnshared, hpos])
   have hmk : ∀ {H' : LeanHeap}, (∀ a, Q a → H' a = s.g.V.heap a) →
       (∀ a o o', Q a → s.g.V.heap a = some o → H' a = some o' →
-        o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) := by
+        (o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∨
+          (Pw a ∧ SharedWrite o o')) := by
     intro H' hu a o o' hq ho ho'
-    rw [hu a hq, ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
+    rw [hu a hq, ho] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
   obtain ⟨hmove, hkeep, hbody⟩ : (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
-        o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∧
-      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
+        (o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∨
+          (Pw a ∧ SharedWrite o o')) ∧
+      (∀ a o, Q a → ¬ Pw a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
       ((∀ a o o', LRetained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
         o'.2 = o.2 ∨ SlotWrite o.2 o'.2 ∧ ∃ size w, o.2 = .sealed .thunk size w) ∨
         (∃ y o o', UpdateStep A Q c p s.g s'.g y o o') ∨
@@ -18586,21 +18597,21 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
     cases he with
     | prim hp =>
       obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-      refine ⟨fun a o o' _ ho ho' => (hmv.2.2 a o o' ho ho').imp_right .inl, fun a o hq ho h0 => ?_,
+      refine ⟨fun a o o' _ ho ho' => .inl ((hmv.2.2 a o o' ho ho').imp_right .inl), fun a o hq _ ho h0 => ?_,
         .inl fun a o o' _ ho ho' => .inl (by rw [(hmv.2.2 a o o' ho ho').1])⟩
       rcases Int.lt_or_eq_of_le h0 with hpos | h0
       · exact hst a o hq ho hpos
       · exact hmv.2.1 a o ho h0.symm
     | mark hm' _ _ hQ =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hm'.heap_eq fun hM => hQ a hM hq
-      exact ⟨hmk hu, fun a _ hq _ _ => hu a hq, .inl fun a o o' _ ho ho' => .inl (hm'.body ho ho')⟩
+      exact ⟨hmk hu, fun a _ hq _ _ _ => hu a hq, .inl fun a o o' _ ho ho' => .inl (hm'.body ho ho')⟩
     | assumed _ hx =>
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => by
         refine Classical.byContradiction fun hne => ?_
         rcases hx a hne with h0 | ⟨⟨o, ho, hrc⟩, -⟩
         · have := hd.present a hq; rw [h0] at this; cases this
         · exact hne (hst a o hq ho (by omega))
-      refine ⟨hmk hu, fun a _ hq _ _ => hu a hq, .inl fun a o o' hr ho ho' => .inl ?_⟩
+      refine ⟨hmk hu, fun a _ hq _ _ _ => hu a hq, .inl fun a o o' hr ho ho' => .inl ?_⟩
       by_cases e : s'.g.V.heap a = s.g.V.heap a
       · rw [e, ho] at ho'; cases ho'; rfl
       rcases hx a e with h0 | hx'
@@ -18616,8 +18627,17 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
     | @write _ _ _ _ x ox b hx hsw _ hQx hRx hV _ _ _ _ hns hL _ _ _ _ _ _ _ _ _ hpd _ =>
       have hu : ∀ a, a ≠ x → s'.g.V.heap a = s.g.V.heap a := fun a hne => by
         rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
-      have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hu a fun e => hQx (e ▸ hq)
-      refine ⟨hmk hq, fun a _ hq' _ _ => hq a hq', ?_⟩
+      have hq : ∀ a, Q a → ¬ Pw a → s'.g.V.heap a = s.g.V.heap a := fun a hq hp =>
+        hu a fun e => hp (e ▸ hQx (e ▸ hq))
+      refine ⟨fun a o o' hqa ho ho' => ?_, fun a _ hq' hp _ _ => hq a hq' hp, ?_⟩
+      · by_cases e : a = x
+        · subst e
+          rw [hx] at ho; cases ho
+          by_cases hun : isUnshared ox.1.rc = true
+          · rw [hstU a ox hqa hx hun, hx] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
+          · rw [hV] at ho'; simp only [LeanHeap.set, ite_true] at ho'; cases ho'
+            exact .inr ⟨hQx hqa, rfl, hsw, by simpa using hun⟩
+        · rw [hu a e, ho] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
       rcases hRx with hRx | ⟨hth, -⟩ | hok
       rotate_right
       · exact .inr (.inr (.inl ⟨x, ox, b, hx, hsw, by rw [hV], hL, hpd, hns, hok⟩))
@@ -18636,7 +18656,7 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
       have hu : ∀ a, a ≠ y → s'.g.V.heap a = s.g.V.heap a := fun a hne => by
         rw [hV]; exact ite_eq_right_iff.mpr fun h => absurd h hne
       have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq => hu a fun e => hQy (e ▸ hq)
-      refine ⟨hmk hq, fun a _ hq' _ _ => hq a hq', .inl fun a o o' hr ho ho' => .inl ?_⟩
+      refine ⟨hmk hq, fun a _ hq' _ _ _ => hq a hq', .inl fun a o o' hr ho ho' => .inl ?_⟩
       rw [hu a fun e => hRy (e ▸ hr), ho] at ho'; cases ho'; rfl
     | alloc ha =>
       have hu : ∀ a o o', s.g.V.heap a = some o → s'.g.V.heap a = some o' → o' = o :=
@@ -18645,19 +18665,19 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
           · rw [e, ho] at ho'; cases ho'; rfl
           · rw [ho] at h0; cases h0
           · rw [e] at ho'; cases ho'
-      refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq ho _ => ?_, .inl fun a o o' _ ho ho' => .inl ?_⟩
-      · cases hu a o o' ho ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
+      refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq _ ho _ => ?_, .inl fun a o o' _ ho ho' => .inl ?_⟩
+      · cases hu a o o' ho ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
       · rcases ha.heap a with e | ⟨h0, -⟩ | ⟨o₁, ho₁, -, hrc, -⟩
         · exact e
         · rw [ho] at h0; cases h0
         · rw [ho] at ho₁; cases ho₁; exact hst a o hq ho (by rw [hrc]; decide)
       · cases hu a o o' ho ho'; rfl
     | del hdl =>
-      refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq ho h0 => ?_,
+      refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq _ ho h0 => ?_,
         .inl fun a o o' _ ho ho' => .inl (hdl.body ho ho')⟩
       · rcases hdl.heap a with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
-        · rw [e, ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
-        · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact ⟨rfl, hdec.countMove⟩
+        · rw [e, ho] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
+        · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact .inl ⟨rfl, hdec.countMove⟩
         · rw [e] at ho'; cases ho'
       · rcases Int.lt_or_eq_of_le h0 with hpos | h0
         · exact hst a o hq ho hpos
@@ -18672,40 +18692,44 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
       obtain ⟨N, hW⟩ := hw.writes
       have hu : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq =>
         hW.heap_eq fun hN => (hW.2.1 a hN).1 hq
-      exact ⟨hmk hu, fun a _ hq _ _ => hu a hq, .inl fun a o o' _ ho ho' => .inl (hW.body ho ho')⟩
+      exact ⟨hmk hu, fun a _ hq _ _ _ => hu a hq, .inl fun a o o' _ ho ho' => .inl (hW.body ho ho')⟩
     | @update _ _ _ _ y o o' hu =>
       have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun a hq =>
         hu.heap_ne fun e => hu.notQ (e ▸ hq)
-      exact ⟨hmk hq, fun a _ hq' _ _ => hq a hq', .inr (.inl ⟨y, o, o', hu⟩)⟩
+      exact ⟨hmk hq, fun a _ hq' _ _ _ => hq a hq', .inr (.inl ⟨y, o, o', hu⟩)⟩
     | pending hp hpq =>
       -- the bodies the caller retains, read with the open get windows, are another
       -- matter (`PendStep.logBody`); here the objects of `Q`
       refine ⟨?_, ?_, .inr (.inr (.inr hp))⟩ <;>
         rcases hp.rcMove_or with hmv | ⟨w, hd', cap, xs, hmem, hx, hrc, hu⟩ |
-          ⟨x, hx₀, size, v, v', hx, hx', -, hu, w, b, l, hcnt⟩ |
+          ⟨x, hx₀, size, v, v', hx, hx', hsh, hu, w, b, l, hcnt⟩ |
           ⟨t₁, a₁, o₁, -, hx₁, hst₁, hrc₁, hx₁', hu₁, -⟩
-      · exact fun a o o' _ ho ho' => (hmv.2.2 a o o' ho ho').imp_right .inl
+      · exact fun a o o' _ ho ho' => .inl ((hmv.2.2 a o o' ho ho').imp_right .inl)
       · have hq : ∀ a, Q a → s'.g.V.heap a = s.g.V.heap a := fun b hq => by
           by_cases e : b = w.dst
           · subst e; exact hst _ _ hq hx (by rw [hrc]; decide)
           · exact hu b e
         exact hmk hq
-      · exact hmk fun a hq => hu a fun e => hpq x w b l hcnt (e ▸ hq)
+      · intro a o o' hq ho ho'
+        by_cases e : a = x
+        · subst e; rw [hx] at ho; cases ho; rw [hx'] at ho'; cases ho'
+          exact .inr ⟨hpq _ w b l hcnt hq, rfl, .ref, hsh⟩
+        · rw [hu a e, ho] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
       · intro b o o' _ ho ho'
         by_cases e : b = a₁
         · subst e; rw [hx₁] at ho; cases ho; rw [hx₁'] at ho'; cases ho'
-          exact ⟨rfl, .inr ⟨hst₁, hrc₁, rfl⟩⟩
-        · rw [hu₁ b e, ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
-      · intro a o hq ho h0
+          exact .inl ⟨rfl, .inr ⟨hst₁, hrc₁, rfl⟩⟩
+        · rw [hu₁ b e, ho] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
+      · intro a o hq _ ho h0
         rcases Int.lt_or_eq_of_le h0 with hpos | h0
         · exact hst a o hq ho hpos
         · exact hmv.2.1 a o ho h0.symm
-      · intro b _ hq _ _
+      · intro b _ hq _ _ _
         by_cases e : b = w.dst
         · subst e; exact hst _ _ hq hx (by rw [hrc]; decide)
         · exact hu b e
-      · exact fun a _ hq _ _ => hu a fun e => hpq x w b l hcnt (e ▸ hq)
-      · intro b o _ ho h0
+      · exact fun a _ hq hp _ _ => hu a fun e => hp (e ▸ hpq x w b l hcnt (e ▸ hq))
+      · intro b o _ _ ho h0
         by_cases e : b = a₁
         · subst e; rw [hx₁] at ho; cases ho; omega
         · exact hu₁ b e
@@ -18713,17 +18737,17 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
       cases hc with
       | spendLive _ _ _ hp =>
         obtain ⟨fresh, hmv⟩ := hp.1.rcMove
-        refine ⟨fun a o o' _ ho ho' => (hmv.2.2 a o o' ho ho').imp_right .inl, fun a o hq ho h0 => ?_,
+        refine ⟨fun a o o' _ ho ho' => .inl ((hmv.2.2 a o o' ho ho').imp_right .inl), fun a o hq _ ho h0 => ?_,
           .inl fun a o o' _ ho ho' => .inl (by rw [(hmv.2.2 a o o' ho ho').1])⟩
         rcases Int.lt_or_eq_of_le h0 with hpos | h0
         · exact hst a o hq ho hpos
         · exact hmv.2.1 a o ho h0.symm
       | spendDel _ _ _ hdl =>
-        refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq ho h0 => ?_,
+        refine ⟨fun a o o' _ ho ho' => ?_, fun a o hq _ ho h0 => ?_,
           .inl fun a o o' _ ho ho' => .inl (hdl.body ho ho')⟩
         · rcases hdl.heap a with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
-          · rw [e, ho] at ho'; cases ho'; exact ⟨rfl, .inl (MtMove.refl _)⟩
-          · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact ⟨rfl, hdec.countMove⟩
+          · rw [e, ho] at ho'; cases ho'; exact .inl ⟨rfl, .inl (MtMove.refl _)⟩
+          · rw [ho] at h₁; cases h₁; rw [h₂] at ho'; cases ho'; exact .inl ⟨rfl, hdec.countMove⟩
           · rw [e] at ho'; cases ho'
         · rcases Int.lt_or_eq_of_le h0 with hpos | h0
           · exact hst a o hq ho hpos
@@ -18736,14 +18760,31 @@ theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A �
           · exact absurd (hdl.freed hd.deletions ho e) (hd.notDeleting a hq)
       | release _ _ _ _ e =>
         have hV : s'.g.V = s.g.V := by rw [e]
-        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => by rw [hV],
+        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ _ => by rw [hV],
           .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
       | erase _ _ _ _ _ e =>
         have hV : s'.g.V = s.g.V := by rw [e]
-        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ => by rw [hV],
+        exact ⟨hmk fun _ _ => by rw [hV], fun _ _ _ _ _ _ => by rw [hV],
           .inl fun a o o' _ ho ho' => .inl (by rw [hV, ho] at ho'; cases ho'; rfl)⟩
   exact ⟨hmove, hkeep, hbody⟩
 
+
+/-- `OtherStepP.frame` at `P = ⊥`. -/
+theorem OtherStep.frame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) :
+    (∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o' = ({ o.1 with rc := o'.1.rc }, o.2) ∧ CountMove o.1.rc o'.1.rc) ∧
+      (∀ a o, Q a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a) ∧
+      ((∀ a o o', LRetained hf s.g a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+        o'.2 = o.2 ∨ SlotWrite o.2 o'.2 ∧ ∃ size w, o.2 = .sealed .thunk size w) ∨
+        (∃ y o o', UpdateStep A Q c p s.g s'.g y o o') ∨
+        (∃ x o b, s.g.V.heap x = some o ∧ SlotWrite o.2 b ∧
+          s'.g.V.heap = s.g.V.heap.set x (o.1, b) ∧ s'.g.L = s.g.L ∧ s'.g.pend = s.g.pend ∧
+          (∀ z, s.g.L.count (.stale x z) = 0) ∧ RefSwapOK Ψ Q hf c s.g x o b) ∨
+        PendStep A c p s.g s'.g) := by
+  obtain ⟨h1, h2, h3⟩ := OtherStepP.frame (Pw := fun _ => False) h hd
+  exact ⟨fun a o o' hq ho ho' => (h1 a o o' hq ho ho').resolve_right fun h => h.1,
+    fun a o hq ho h0 => h2 a o hq id ho h0, h3⟩
 /-- **Other threads' steps keep the discipline.** An `OtherStep` from a
 state of the discipline is a `Rely` step on the caller's protected
 objects, into a state of the discipline (so of the global invariant):
