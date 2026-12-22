@@ -257,6 +257,21 @@ theorem zeroPadded_of_B {rd : ByteReader} {p : Nat} {o : Obj} (h : zeroPaddedB r
   rwa [show p + Layout.ctorObjsOff + 8 * objs.length + sc.length +
     (x - (p + Layout.ctorObjsOff + 8 * objs.length + sc.length)) = x by omega] at this
 
+/-- A string rewritten in place stays valid UTF-8 with its length its
+characters' count, if it was (`CallStep.write`). -/
+def utf8KeptB (o o' : Obj) : Bool :=
+  match o.2, o'.2 with
+  | .string _ len data, .string _ len' data' => !decide (Utf8Length data len) || decide (Utf8Length data' len')
+  | _, _ => true
+
+theorem utf8Kept_of_B {o o' : Obj} (h : utf8KeptB o o' = true) :
+    ∀ cap len data cap' len' data', o.2 = .string cap len data → o'.2 = .string cap' len' data' →
+      Utf8Length data len → Utf8Length data' len' := by
+  intro cap len data cap' len' data' he he' hu
+  simp only [utf8KeptB, he, he', Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+    decide_eq_true_eq] at h
+  exact h.resolve_left fun h' => h' hu
+
 instance (p : Nat) : Decidable (Packable p) := inferInstanceAs (Decidable (_ < _))
 
 instance (o : Obj) : Decidable (AllocHeader o) := by
@@ -510,7 +525,7 @@ def CS.step (c : CS) : Act → Option CS
           RCChecks.allocBackedB c.st.view a o' = true ∧ notTaskB o' = true ∧ a ∉ o'.2.refs ∧
           (o'.2.refs.all fun q => decide (o'.2.refs.count q ≤ heldFn c.held q + o.2.refs.count q)) = true ∧
           bs.length ≤ o.extent ∧ ObjAt A (writeBytes c.bytes a bs) a o' ∧
-          zeroPaddedB (writeBytes c.bytes a bs) a o' = true then
+          zeroPaddedB (writeBytes c.bytes a bs) a o' = true ∧ utf8KeptB o o' = true then
         some { c with heap := setL c.heap a o', bytes := writeBytes c.bytes a bs,
                       held := adjHeld c.held (o.2.refs ++ o'.2.refs)
                         fun q => heldFn c.held q + o.2.refs.count q - o'.2.refs.count q }
@@ -656,7 +671,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
       split at h
       · next hc =>
         cases h
-        obtain ⟨hheld, hrc, hrc', hext, hip, hab, hnt, hself, hcnt, hlen, hat, hzp⟩ := hc
+        obtain ⟨hheld, hrc, hrc', hext, hip, hab, hnt, hself, hcnt, hlen, hat, hzp, hutf⟩ := hc
         have hh : heldFn (adjHeld c.held (o.2.refs ++ o'.2.refs)
             fun q => heldFn c.held q + o.2.refs.count q - o'.2.refs.count q) =
             fun q => heldFn c.held q + o.2.refs.count q - o'.2.refs.count q := by
@@ -666,6 +681,7 @@ theorem CS.step_sound {G : Nat → Prop} {c c' : CS} {a : Act} (h : c.step a = s
         simp only [CS.st, hh, ofList_setL ho]
         refine CallStep.write (o := o) hheld ho hrc hrc' hext hip (RCChecks.allocBacked_of_B hab)
           (notTask_of_B hnt) hself (fun q => ?_) (fun x hx => ?_) hat (zeroPadded_of_B hzp)
+          (utf8Kept_of_B hutf)
         · by_cases hq : q ∈ o'.2.refs
           · exact of_decide_eq_true (List.all_eq_true.mp hcnt q hq)
           · simp [List.count_eq_zero_of_not_mem hq]

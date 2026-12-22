@@ -2891,16 +2891,6 @@ theorem Obj.UpdateGuard.ne_zero {o : Obj} (h : o.UpdateGuard) : o.1.rc ≠ 0 := 
   rw [h0] at this
   exact absurd this (by decide)
 
-/-- A string's bytes are valid UTF-8 (the core library's strict
-decoder, `String.fromUTF8?`) and its length in characters is their
-characters' count (trusted: docs/TRUST.md): the `m_size`/`m_length`
-pair of every string Lean makes from a `String`. -/
-def Utf8Length (data : List UInt8) (len : Nat) : Prop :=
-  (String.fromUTF8? ⟨data.toArray⟩).map String.length = some len
-
-instance (data : List UInt8) (len : Nat) : Decidable (Utf8Length data len) :=
-  inferInstanceAs (Decidable (_ = _))
-
 /-- **An in-place update** of the object `o` into `o'`, consuming `c`
 and producing `p` of the updating thread's references (trusted:
 docs/TRUST.md), each as a whole step (an update whose old word is

@@ -62,9 +62,9 @@ theorem CallStep.lift {E : RuntimeEnv A} {G G' : Nat → Prop} (hG : ∀ q, G q 
       fun q => by have := hle q; simp only [CallState.lift]; omega).cast ?_
     simp only [CallState.lift, CallState.mk.injEq, true_and, List.erase_append_left _ hr, and_true]
     funext q; have := hle q; omega
-  | write hh ha h1 h1' he hip hab hnt hself hle hw ho' hz =>
+  | write hh ha h1 h1' he hip hab hnt hself hle hw ho' hz hu =>
     refine (CallStep.write (s := s.lift rest rraw rresv) (by simp only [CallState.lift]; omega) ha h1 h1' he
-      hip hab hnt hself (fun q => by have := hle q; simp only [CallState.lift]; omega) hw ho' hz).cast ?_
+      hip hab hnt hself (fun q => by have := hle q; simp only [CallState.lift]; omega) hw ho' hz hu).cast ?_
     simp only [CallState.lift, CallState.mk.injEq, true_and, and_true]
     funext q; have := hle q; omega
   | free hh ha h1 hk hf =>

@@ -178,9 +178,7 @@ the layout; each clause an implication from its operation's transition:
   changing): `a` is not of `Q`, every entry about it is a `stale` edge
   (`StaleOnly`, so it is exclusive), and a reference it loses the last
   slot to reaches no multi-threaded object of `Q` by owning edges
-  (`UpdateStep.keepQ`), and a string valid as UTF-8 with its length its
-  characters' count stays so (`Utf8Length`, as the runtime's in-place
-  string updates keep it, `UpdateAct.rewrite`);
+  (`UpdateStep.keepQ`);
 - a free (`lean_free_object`) of `a` at count 1: `a` is not of `Q`,
   `StaleOnly`, and allocator-backed (`AllocBacked`).
 The storage operations ask nothing. -/
@@ -202,9 +200,7 @@ def LiftStepOK (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : Ru
     (o' ≠ o ∨ t.bytes ≠ s.bytes) →
     ¬ Q a ∧ StaleOnly σ.g.L a ∧
     (∀ u, 0 < o.2.refs.count u → o'.2.refs.count u = 0 → ∀ b ob, Q b → s.view.heap b = some ob →
-      ob.1.rc < 0 → ¬ OwnedReach s.view.heap σ.g.L (fun _ => True) (· = u) b) ∧
-    (∀ cap len data cap' len' data', o.2 = .string cap len data → o'.2 = .string cap' len' data' →
-      Utf8Length data len → Utf8Length data' len')) ∧
+      ob.1.rc < 0 → ¬ OwnedReach s.view.heap σ.g.L (fun _ => True) (· = u) b)) ∧
   (∀ a o, 0 < s.held a → s.view.heap a = some o → o.1.rc = 1 →
     FreeObject a s.view s.bytes (.ok (t.view, t.bytes)) →
     t.held = (fun q => s.held q - (if q = a then 1 else 0) + o.2.refs.count q) →
@@ -600,9 +596,9 @@ theorem CallStep.liftOwn {K : List InFlight} {s t : CallState} (h : CallStep E G
     refine ⟨[], .inr (.inr (.inr (.inl ⟨rfl, p, o, hr0, rfl, fun _ => rfl⟩))),
       fun q => o.2.refs.count q, single p, ?_⟩
     rw [List.append_nil]; exact GRun.one hst
-  | @write a o o' rd' hh ho h1 h1' he hip _ _ hna hle hw hobj hz =>
+  | @write a o o' rd' hh ho h1 h1' he hip _ _ hna hle hw hobj hz hutf =>
     by_cases hc : o' ≠ o ∨ rd' ≠ s.bytes
-    · obtain ⟨hQa, hso, hkeep, hutf⟩ := hdW a o o' hh ho h1 rfl rfl hc
+    · obtain ⟨hQa, hso, hkeep⟩ := hdW a o o' hh ho h1 rfl rfl hc
       refine ⟨[], .inr (.inr (.inr (.inr (.inl ⟨rfl, a, o, o', ho, h1, rfl, fun _ => rfl⟩)))),
         fun q => o'.2.refs.count q - o.2.refs.count q, fun q => o.2.refs.count q - o'.2.refs.count q, ?_⟩
       rw [List.append_nil]
