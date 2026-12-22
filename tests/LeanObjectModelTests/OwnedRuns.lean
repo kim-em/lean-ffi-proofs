@@ -130,6 +130,7 @@ theorem ndisc : Discipline nQ nhf ns where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [ns])
 
 theorem nlaid : ns.Laid A nhf := nwf.laid.laidOff
 
@@ -398,6 +399,7 @@ theorem edisc : Discipline eQ ehf es where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [es])
 
 theorem elaid : es.Laid A ehf := ewf.laid.laidOff
 
