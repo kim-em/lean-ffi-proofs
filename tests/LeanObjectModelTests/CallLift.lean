@@ -879,21 +879,68 @@ example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p,
 /-! ## A write keeps a string's UTF-8
 
 `CallStep.write` asks a string valid as UTF-8 with its length its
-characters' count to stay so: the empty string rewritten in place to
-the one byte `0xFF`, no UTF-8, at length 1, is no legal write, and the
-checker (`CallCheck`'s `utf8KeptB`) rejects it; a rewrite to `"a"` is
-kept. -/
+characters' count to stay so. The empty string at capacity 2 (a byte
+and the terminator), held by the call at count 1, rewritten in place:
+to `"a"`, a legal write; to the byte `0xFF` at length 1, no UTF-8,
+which differs from it in that byte alone, every other premise of the
+write met, and the UTF-8 one not; the replay's check (`CallCheck`'s
+`utf8KeptB`) accepts the first and rejects the second. -/
 
-def badStr : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 1 1 [0xFF])
+def u₀ : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 2 0 [])
 
-def aStr : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 1 1 [97])
+def uA : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 2 1 [97])
 
-example : ¬ ∀ cap len data cap' len' data', (strObj 1).2 = .string cap len data →
-    badStr.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len' := fun h =>
-  absurd (h _ _ _ _ _ _ rfl rfl (by decide)) (by decide)
+def uB : Obj := (⟨1, 0, 0, Layout.tagString⟩, .string 2 1 [0xFF])
 
-example : CallCheck.utf8KeptB (strObj 1) badStr = false := by decide
+def Vu : AllocView := ⟨.ofList [(0x40, u₀)], [], [(0x40, u₀.extent)]⟩
 
-example : CallCheck.utf8KeptB (strObj 1) aStr = true := by decide
+def su : CallState := CallState.entry [0x40] Vu (readerOf [(0x40, u₀)])
+
+/-- After the rewrite to `o'`. -/
+def tu (o' : Obj) : CallState :=
+  ⟨{ Vu with heap := Vu.heap.set 0x40 o' }, readerOf [(0x40, o')],
+    fun q => su.held q + u₀.2.refs.count q - o'.2.refs.count q, [], []⟩
+
+/-- Rewriting one object's encoding by another, both within its
+extent, writes only that extent. -/
+theorem writes_one {p : Nat} {o o' : Obj} (h1 : o.encode.length ≤ o.extent)
+    (h2 : o'.encode.length ≤ o.extent) :
+    WritesOnly (readerOf [(p, o)]) (readerOf [(p, o')]) p o.extent := by
+  intro x hx
+  have e1 : decide (p ≤ x ∧ x < p + o.encode.length) = false := by
+    simp only [decide_eq_false_iff_not, not_and]; omega
+  have e2 : decide (p ≤ x ∧ x < p + o'.encode.length) = false := by
+    simp only [decide_eq_false_iff_not, not_and]; omega
+  simp only [readerOf, List.find?_cons, e1, e2]
+
+theorem uA_refs : uA.2.refs = [] := by decide
+
+theorem uB_refs : uB.2.refs = [] := by decide
+
+theorem u_write (E : RuntimeEnv A) (G : Nat → Prop) : CallStep E G su (tu uA) :=
+  .write (o := u₀) (o' := uA) (by decide) rfl rfl rfl (by decide) ⟨rfl, .inl rfl⟩
+    (show (0x40, uA.extent) ∈ [(0x40, u₀.extent)] by decide) (fun _ _ h => by cases h)
+    (by rw [uA_refs]; nofun) (fun q => by rw [uA_refs]; exact Nat.zero_le _)
+    (writes_one (by decide) (by decide)) (by decide)
+    (fun _ _ h => by cases h)
+    (fun _ _ _ _ _ _ h h' _ => by cases h; cases h'; decide)
+
+/-- The malformed rewrite meets every premise of the write but the
+UTF-8 one. -/
+example : 0 < su.held 0x40 ∧ Vu.heap 0x40 = some u₀ ∧ uB.1.rc = 1 ∧ uB.extent = u₀.extent ∧
+    InPlace u₀ uB ∧ AllocBacked Vu 0x40 uB ∧ (∀ size fs, uB.2 ≠ .sealed .task size fs) ∧
+    0x40 ∉ uB.2.refs ∧ (∀ q, uB.2.refs.count q ≤ su.held q + u₀.2.refs.count q) ∧
+    WritesOnly su.bytes (readerOf [(0x40, uB)]) 0x40 u₀.extent ∧
+    ObjAt A (readerOf [(0x40, uB)]) 0x40 uB ∧ ZeroPadded (readerOf [(0x40, uB)]) 0x40 uB ∧
+    ¬ ∀ cap len data cap' len' data', u₀.2 = .string cap len data →
+      uB.2 = .string cap' len' data' → Utf8Length data len → Utf8Length data' len' :=
+  ⟨(by decide), rfl, rfl, (by decide), ⟨rfl, .inl rfl⟩,
+    (show (0x40, uB.extent) ∈ [(0x40, u₀.extent)] by decide), (fun _ _ h => by cases h),
+    (by rw [uB_refs]; nofun), (fun q => by rw [uB_refs]; exact Nat.zero_le _),
+    writes_one (by decide) (by decide), (by decide),
+    (fun _ _ h => by cases h),
+    fun h => absurd (h _ _ _ _ _ _ rfl rfl (by decide)) (by decide)⟩
+
+example : CallCheck.utf8KeptB u₀ uB = false ∧ CallCheck.utf8KeptB u₀ uA = true := by decide
 
 end LeanObjectModelTests.CallLift
