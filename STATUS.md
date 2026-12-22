@@ -1957,6 +1957,51 @@ and its exit are on main.
     asked no protection and freed by the call, while its clean field is
     read (heap level; over run states of the invariant, through
     `GRun.valueAt_on`, the same read without the free).
+    For runs of the call's own steps (`OwnStep`, so the closure and
+    big-number contracts and a whole `lean_apply_n`, `ApplyAux.nestRun`,
+    whose code's runs, those `CodeRunsAt` gives for the contracts'
+    outcomes, may have the other threads' steps inside them, and the
+    in-place updates of what the caller lends the call, `OwnStep.update`
+    outside the own steps' protected `Q₀`, as in `GRun.callMut`) among the
+    other threads' (`OtherStep`, protecting `Q`), from a state of the
+    discipline, the premises of those forms are derived
+    (`OwnedFootprint.lean`, *Runs of the call's own steps*): for a word
+    the caller holds whose footprint the call's own steps protect, its entry owned footprint keeps its shapes,
+    no `stale` entry from it is on the ledger at any state reached, its
+    footprint is clean there and its owned footprint unchanged
+    (`GRun.ownedKept`, `GRun.sameShape_owned_run`, `GRun.stale_owned`:
+    the other threads' side, `henv`, and the later ledger's bound,
+    `hs`, with no premise on the other threads; a frame from a state
+    reached keeps the entry owned footprint when the frame's references
+    outside the call count the word, `GRun.sameShape_globalFrame`);
+    given the layout at entry (`s₀.Laid`), it and a field it owns are
+    read at the end through the run's own
+    bytes (`GRun.valueAt_owned_run`, `GRun.valueAt_field_run`, no
+    publication premise), and through an application's output bytes
+    (`ApplyAux.valueAt_kept`); and on heaps the run is one of `Rely`
+    steps on the protected objects (`GRun.interleaved`,
+    `GRun.interleaved_rely`, `GRun.valueAt_interleaved`: `Interleaved`'s
+    step premises derived, no ledger). Tested
+    (`tests/LeanObjectModelTests/OwnedRuns.lean`) on `apply_oversat` of
+    a multi-threaded closure the call holds, beside a protected box the
+    caller holds: in the callee frame's run that `OverCall.composeRun`
+    composes, another thread releases its reference to the closure
+    (`OtherStep.releaseLive`), and the drop after the call frees it (a
+    composition with another thread's step inside the contract's
+    segment, not a run witnessing the identity's contract outcome,
+    which the release's change of the view would break);
+    over that run the box's footprint is kept and clean, no `stale`
+    entry from it, and it is read as `7` through the run's own bytes at
+    the end, with nothing assumed of the other threads or the reader;
+    and on a whole `lean_apply_2` (`ApplyAux.nestRun`, every domain
+    discharged), where a protected `some` constructor the caller holds
+    is read as `some 7` through the application's output bytes
+    (`ApplyAux.valueAt_kept`), its footprint, an edge in it, clean at
+    the end and its field read as `7` (`GRun.valueAt_field_run`); and
+    on `PendingEdge`'s run, where the call sets in place the
+    single-threaded ref the caller lends it (no `Rely` step on all of
+    `Q`), the multi-threaded box the caller holds is kept and read as
+    `7` through the run's bytes (the layout carried by `GRun.laidMut`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -1994,20 +2039,46 @@ and its exit are on main.
       a marking history for the records at a run's entry (that each is
       a walk's from its start; `markedShared` gives only their counts);
     - for the global invariant, combining the global forms of a call's
-      run, application and forcing with other threads' steps
-      (`OwnedFootprint.lean`): the other threads' side of a run of
-      framed segments (the shapes of the entry owned footprint kept, no
-      `stale` entry about its edges added) is a premise (`henv`), not
-      derived from a modelled step relation (`EnvStep.stale_eq` needs
-      the deletion shape and the source off the deletion list, which
-      `henv`'s hypotheses do not give), since the discipline
-      (`Discipline`) is proved only for runs of `OwnStep`s, not of
-      `FrameSeg`s; so is the reader's publication at the end (no
-      `GRun.laid` for such runs); an application or a forcing is one
-      sequential segment, with no interference inside it; and at the heap
-      level (`Interleaved`), where `EnvRC` picks each step's RC state
-      afresh, a later segment's ledger is related to the entry one only
-      by a premise (`hs`). That the runtime and the other threads
+      run and forcing with other threads' steps where no run of
+      `OwnStep`s gives them (`OwnedFootprint.lean`; for runs of
+      `OwnStep`s, an application included, the premises are derived,
+      above): forcing an unforced thunk (`ThunkForce`, and
+      `ThunkGetAny`'s and `ThunkGetOwn`'s unforced arm; the forced arm
+      reads the cached value and, for `ThunkGetOwn`, increments it,
+      writing no slot) has no run of the call's own steps, since it
+      writes the thunk's slots in place
+      (clearing `m_closure`, storing `m_value`): its run of the call's
+      own steps (the closure slot cleared and `m_value` stored as
+      `OwnStep.update`s, `lean_apply_1`'s run through
+      `ApplyAux.nestRun`, and for `ThunkGetOwn` the result's
+      increment) is a follow-up, not built, and needs the own-step
+      model extended first: `Obj.UpdateGuard` rejects a thunk and
+      `SlotStore` has no thunk case, the thunk's claim and publication
+      being `SlotWrite`'s alone. `FrameSeg` is kept for
+      forcing and for a parent with a `stale` edge (below):
+      a fallback where no run of `OwnStep`s applies. For those, run as
+      framed segments (`FrameSeg`), the other threads' side (the
+      shapes of the entry owned footprint kept, no `stale` entry about
+      its edges added) is a premise (`henv`), not derived: the other
+      threads' frame lemmas (`OtherStep.frame`, `OtherStep.discipline`)
+      need the discipline at the step's start, which a `FrameSeg`, a
+      frame only, does not keep, and `EnvStep.stale_eq` a state in
+      deletion shape and a surviving source off the deletion list,
+      protected or retained, which a bare `FrameSeg` run does not
+      guarantee either; so is the
+      reader's publication at the end (no `GRun.laid` for such runs);
+      such a segment is sequential, with no interference inside it; and
+      a word the call sees with a `stale` edge (a footprint that is not
+      clean) is outside the discipline, which has no `stale` source the
+      call may see off the deletion list (`Discipline.staleSource`), so
+      the run-state reads of a clean field of such a parent are the
+      `FrameSeg` forms' (`GRun.valueAt_on`; at the heap level,
+      `Interleaved.valueAt_owned_field`). At the heap level, `EnvRC` picks each
+      step's RC state afresh, so its bridges keep the `stale` bound as
+      a premise (`hs`); a run over run states needs none
+      (`GRun.interleaved_rely`). That an application's code's run is a
+      run of the step rules is `CodeRunsAt`'s hypothesis (the entry on
+      `GRun.call` below). That the runtime and the other threads
       preserve the ledger premise (`CallReads`) through a call stays a
       trusted premise;
     - the link from the accounting to the runtime's steps beyond the

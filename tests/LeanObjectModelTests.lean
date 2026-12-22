@@ -50,3 +50,4 @@ import LeanObjectModelTests.OwnNest
 import LeanObjectModelTests.MarkSplit
 import LeanObjectModelTests.OwnApply
 import LeanObjectModelTests.PendingEdge
+import LeanObjectModelTests.OwnedRuns
