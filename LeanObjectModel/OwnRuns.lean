@@ -1562,11 +1562,11 @@ theorem GRun.congrEnd {own env : (Nat → Nat) → (Nat → Nat) → RunState �
 discipline laid out with well-formed tokens: the discipline, the layout
 and the tokens hold at its end, every object at least a header long. -/
 theorem GRun.ownFacts {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : GRun (OwnStepM A Q (fun _ => True) hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s)
+    (h : GRun (OwnStep A Q hf) (fun _ _ _ _ => False) c p s s') (hd : Discipline Q hf s)
     (hl : s.Laid A hf) (ht : s.g.TokensOK) :
     Discipline Q hf s' ∧ s'.Laid A hf ∧ s'.g.TokensOK ∧
       ∀ x o, s'.g.V.heap x = some o → 8 ≤ o.extent := by
-  have h' : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s' := h.anyM.ofOwn
+  have h' : GRun (OwnStep A Q hf) (OtherStep A Q hf) c p s s' := h.ofOwn
   have hl' := h'.laid hd hl
   exact ⟨(h'.call hd).1, hl', h'.tokens hd hl ht, fun x o hx => (hl'.1.ok hx).2⟩
 
@@ -1647,13 +1647,13 @@ theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     let s₁ : RunState := { s with g := { s.g with rd := rd₀ } }
     have r₁ : GRun (OwnStepM A Q (fun _ => True) hf) (fun _ _ _ _ => False) (fun _ => 0) (fun _ => 0) s s₁ :=
       (GRun.own (OwnStep.scratch s hd.inv hidle hsc) (.done _)).cast (fun _ => rfl) (fun _ => rfl)
-    obtain ⟨hd₁, hl₁, ht₁, -⟩ := r₁.ownFacts hd hl ht
+    obtain ⟨hd₁, hl₁, ht₁, -⟩ := r₁.anyM.ownFacts hd hl ht
     have hdom := hd₁.dropPreGlobal hl₁ ha1 (fun x hx c hc ht => .inl (hL' x hx c hc ht)) hfr'
     obtain ⟨L₂, r₂⟩ := OwnStep.decRefRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) s₁
       hdom hdec ha1 (hst _ _ _ hdec) hidle
     let s₂ : RunState := ⟨⟨V₁, rd₁, fun q => s.g.held q - single a q, L₂, s.g.D, s.g.dels, s.g.raw,
       s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩
-    obtain ⟨hd₂, hl₂, ht₂, hext₂⟩ := r₂.ownFacts hd₁ hl₁ ht₁
+    obtain ⟨hd₂, hl₂, ht₂, hext₂⟩ := r₂.anyM.ownFacts hd₁ hl₁ ht₁
     obtain ⟨p, L₃, mt₃, hsm, hbg, hmt₁, hmt₂, r₃⟩ := BigResult.ownRun (Q := Q) (hf := hf)
       (env := fun _ _ _ _ => False) (share := []) s₂ hres
       (fun hnb o hwo => by
@@ -1670,7 +1670,7 @@ theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (fun h => absurd h.1 (by simp))
     let s₃ : RunState := ⟨⟨V₂, rd₂, fun q => s₂.g.held q + p q, L₃, s.g.D, s.g.dels, s.g.raw,
       s.g.resv, s.g.marks, s.g.pend⟩, fun q => s₂.mine q + p q, mt₃, s.hfTok⟩
-    obtain ⟨hd₃, -, ht₃, hext₃⟩ := r₃.ownFacts hd₂ hl₂ ht₂
+    obtain ⟨hd₃, -, ht₃, hext₃⟩ := r₃.anyM.ownFacts hd₂ hl₂ ht₂
     have hrefs : ∀ c, (ctorObj 1 [w]).2.refs.count c = if IsScalar w then 0 else single w c :=
       fun c => by
         by_cases hw : IsScalar w
@@ -2369,7 +2369,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     have := hfb.1; have := hfb.2.2.2.2.1 _ (ht.2.1 _ hm); simp at this; omega
   obtain ⟨mt₂, hmt₂, r₁⟩ := OwnStep.allocInitRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
     s hE hmx ht hidle hfb hwA
-  obtain ⟨hd₂, hl₂, -, -⟩ := r₁.ownFacts hd hl ht
+  obtain ⟨hd₂, hl₂, -, -⟩ := r₁.anyM.ownFacts hd hl ht
   -- the release, the block pending
   obtain ⟨o, ho₂, -, K, -, r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hl₂
     hidle hf1

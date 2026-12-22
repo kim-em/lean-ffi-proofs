@@ -833,8 +833,12 @@ entry): no own step gives up its
 last reference (`nestRunMut`'s floor), and no marking reserves an object
 of `Q` (`Discipline.reserved`, at each state of the trace,
 `TRun.discipline_posts`). An object outside `Q` is not covered: the
-code's own marking walks check `Q` alone, so it may reserve such an
-object, ending the loan (`nestRunMut`'s `LoanTrace`). -/
+statement is about a run of `OwnStepM A Q₀ Q hf`, whose own marking
+walks check `Q` alone and so may reserve such an object. The witness
+built here has no marking walk (its phases' runs have none, and its
+code runs are lifted from `CallStep`, which has no marking operation),
+but its trace's steps are not stated so; for such an object the loan's
+outcome is `nestRunMut`'s `LoanTrace`. -/
 theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
     (fuel : Nat) (σ : RunState) {f : Nat} {args : List Nat} {r : Nat} {V' : AllocView}

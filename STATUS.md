@@ -1097,8 +1097,10 @@ and its exit are on main.
     loan of the caller's in `Q` it keeps beyond the arguments stays
     live through the whole application, its end idle,
     `ApplyAux.nestKept`, its own marking never reserving an object of
-    `Q`, `Discipline.reserved` (outside `Q` the code's marking may
-    reserve it, ending the loan);
+    `Q`, `Discipline.reserved` (outside `Q` a mixed run's own marking
+    may reserve an object; the witness has no marking walk, but its
+    steps are not stated so, so there the loan's outcome is
+    `nestRunMut`'s `LoanTrace`);
     non-vacuity: the scalar arm, and an exclusive closure's code, each
     dropping a lent single-threaded protected argument, outside
     `ApplyDom A Q Q` (for the code, `LiftEntry.protect` at `Q` fails at
