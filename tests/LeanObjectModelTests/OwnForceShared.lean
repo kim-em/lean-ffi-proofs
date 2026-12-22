@@ -68,7 +68,7 @@ abbrev Q : Nat → Prop := (· = 0x300)
 
 def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 24), (0x200, 16), (0x300, 8)]⟩
 
-def s₀ : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], []⟩, fun _ => 0,
+def s₀ : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem hf_eq (y : Nat) : hf y = (if y = 0x40 then 1 else 0) + if y = 0x200 then 1 else 0 := by
@@ -97,7 +97,10 @@ theorem disc₀ : Discipline Q hf s₀ where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ heldOf hl q
     rw [hf_eq, held_eq]; split <;> split <;> omega
-  committed q hq h := by subst hq; exact absurd h (by decide)
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; split <;> split <;> omega
+  pendWF := GState.PendingWF.nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -140,7 +143,7 @@ def held₁ : Nat → Nat := fun y => heldOf hl y + p₁ y - c₁ y
 
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x40 (tHdr, T₁.2) }
 
-def s₁ : RunState := ⟨⟨V₁, fun _ => none, held₁, [], [], [], [], [], []⟩, fun _ => 0,
+def s₁ : RunState := ⟨⟨V₁, fun _ => none, held₁, [], [], [], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 theorem V₁_ne {x : Nat} (hx : x ≠ 0x40) : V₁.heap x = V₀.heap x := by
@@ -162,17 +165,16 @@ theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
-    fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₀]), rfl⟩
+    fun _ _ h => absurd h (by simp [s₀]), rfl, rfl, GState.PendKept.of_nil rfl⟩
   · rw [c₁_eq]; exact Nat.zero_le _
   · show c₁ q + 0 + hf q ≤ heldOf hl q
     rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
-  · subst hq
-    show c₁ 0x300 + 0 + hf 0x300 + 0 ≤ heldOf hl 0x300
-    decide
+  · show c₁ q + 0 + hf q ≤ heldOf hl q
+    rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
   · -- the thunk changes, which the other thread holds; the closure it
     -- gains a reference to hangs from it
     rcases hx with hx | hx
@@ -217,7 +219,7 @@ theorem p₂_eq (y : Nat) : p₂ y = 0 := by simp [p₂, T₁, ObjBody.refs]
 
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x40 (tHdr, T₂.2) }
 
-def s₂ : RunState := ⟨⟨V₂, fun _ => none, fun y => held₁ y + p₂ y - c₂ y, [], [], [], [], [], []⟩,
+def s₂ : RunState := ⟨⟨V₂, fun _ => none, fun y => held₁ y + p₂ y - c₂ y, [], [], [], [], [], [], []⟩,
     fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem V₂_ne {x : Nat} (hx : x ≠ 0x40) : V₂.heap x = V₁.heap x := by
@@ -237,17 +239,16 @@ theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
-    fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ _ h => absurd h (by simp [s₁]), rfl⟩
+    fun _ _ h => absurd h (by simp [s₁]), rfl, rfl, GState.PendKept.of_nil rfl⟩
   · rw [c₂_eq]; exact Nat.zero_le _
   · show c₂ q + 0 + hf q ≤ held₁ q
     rw [c₂_eq, hf_eq, held₁_eq, held_eq]; split <;> split <;> split <;> omega
-  · subst hq
-    show c₂ 0x300 + 0 + hf 0x300 + 0 ≤ held₁ 0x300
-    rw [c₂_eq, hf_eq, held₁_eq, held_eq]; simp
+  · show c₂ q + 0 + hf q ≤ held₁ q
+    rw [c₂_eq, hf_eq, held₁_eq, held_eq]; split <;> split <;> split <;> omega
   · rcases hx with hx | hx
     · have e : x = 0x40 := Classical.byContradiction fun e => hx (V₂_ne e)
       subst e
@@ -325,7 +326,7 @@ example : Retained hf s₀.g 0x80 ∧ ¬ StableReach hf s₀.g 0x80 :=
 /-- `T` protected beside `M` (`Discipline.protect`): the caller's frame
 holds it, its count shared. -/
 theorem discP₀ : Discipline (fun a => Q a ∨ a = 0x40) hf s₀ :=
-  disc₀.protect (by decide) (GState.callIdle_nil rfl) (by decide) (fun _ _ h => absurd h (by decide))
+  disc₀.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
     (fun _ _ _ h => absurd h (by simp [s₀])) fun o ho => by cases ho; decide
 
 /-- **No other thread claims a protected thunk** (`EnvStep.write`'s
@@ -341,7 +342,7 @@ example : ¬ OtherStep A (fun a => Q a ∨ a = 0x40) hf c₁ p₁ s₀ s₁ := f
 
 /-- `T` protected at the claimed state. -/
 theorem discP₁ : Discipline (fun a => Q a ∨ a = 0x40) hf s₁ :=
-  disc₁.protect (by decide) (GState.callIdle_nil rfl) (by decide) (fun _ _ h => absurd h (by decide))
+  disc₁.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
     (fun _ _ _ h => absurd h (by simp [s₁])) fun o ho => by cases ho; decide
 
 /-- **No other thread publishes a protected claimed thunk**: with `T`

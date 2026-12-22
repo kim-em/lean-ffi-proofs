@@ -483,7 +483,10 @@ the call holds, the result's graph shared at its end. The store writes
 the result's word (`writeBytes`). The run ends with the call holding
 what it held, the thunk forced to `r`, in a laid-out state of the
 discipline with well-formed tokens, and is a forcing's winner outcome
-(`Outcome`). -/
+(`Outcome`). The marking is asked of every such state, which only a
+result needing no marking (a scalar or a shared one, `MarkPhase`'s
+first case) meets in general: a client marking an unshared result takes
+`ThunkForceShared.ownRunAt` at the application end it built. -/
 theorem ThunkForceShared.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs}
     {E : RuntimeEnv A} (σ : RunState) {t : Nat}
     {hdr : ObjHdr} {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)

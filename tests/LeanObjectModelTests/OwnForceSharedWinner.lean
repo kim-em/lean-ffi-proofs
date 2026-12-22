@@ -64,7 +64,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     OtherStep A Q hf (fun _ => 0) (fun q => if q = a then 1 else 0) s
       ⟨⟨V', rd', fun q => s.g.held q + (if q = a then 1 else 0) - 0,
         s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc a),
-        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks⟩, s.mine, s.mineTok, s.hfTok⟩ := by
+        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok⟩ := by
   have ha1 : 1 ≤ s.g.held a := by omega
   obtain ⟨haD, -⟩ := hd.inv.1.held_live ha1
   have hv : Visible hf s a := .root (.inl hvis)
@@ -79,15 +79,15 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
   have hheap : ∀ x, x ≠ a → V'.heap x = s.g.V.heap x := fun x hx => by
     rw [hV']; simp [LeanHeap.setRc, hx]
   have hroot : OtherAccessible hf s a := .root (.inl ha)
-  refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl⟩,
-    fun q => ?_, fun q hq hq' => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+  refine ⟨.prim ⟨hprim, rfl, rfl, by simpa [GState.Inv] using hG, rfl, rfl, rfl, rfl, rfl⟩,
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun r b hr => ?_, rfl⟩
+    fun r b hr => ?_, rfl, rfl, fun op hop y hy oy hoy => ?_⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ⊢
     omega
-  · have := hd.committed q hq hq'
+  · have := hd.committed q
     simp only [GState.markHeld] at this ⊢
     omega
   · rcases hx with hx | hx
@@ -126,6 +126,16 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     refine ⟨hheap r hra, hrD, hrR, fun z => ?_⟩
     simp only [List.count_append, List.count_replicate]
     simp
+  · -- a lender's object keeps its body and its `stale` entries; only `a`'s count moves
+    refine ⟨?_, fun h => PendingOp.OK.nodes_notD (hd.pendWF.lender op hop) hy h, fun z => ?_⟩
+    · by_cases e : y = a
+      · subst e; rw [ho] at hoy; cases hoy
+        refine ⟨({ o.1 with rc := incRefN o.1.rc 1 }, o.2), by rw [hV']; simp [LeanHeap.setRc, ho], rfl,
+          fun h => ?_⟩
+        simp only [h]; decide
+      · exact ⟨oy, by rw [hheap y e]; exact hoy, rfl, id⟩
+    · simp only [List.count_append, List.count_replicate]
+      simp
 
 /-! ## The heap -/
 
@@ -160,7 +170,7 @@ def Q₀ : Nat → Prop := fun _ => False
 /-- The protected objects of the forcing: `T`, added by `Discipline.protect`. -/
 def Q : Nat → Prop := fun a => Q₀ a ∨ a = 0x40
 
-def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -187,7 +197,9 @@ theorem disc₀ : Discipline Q₀ caller σ where
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + caller q ≤ held q; have := caller_le q; omega
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + caller q ≤ held q; have := caller_le q; omega
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -212,7 +224,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
 /-- **`T` protected** (`Discipline.protect`): the caller's frame holds it,
 its count shared, nothing pending. -/
 theorem disc : Discipline Q caller σ :=
-  disc₀.protect (by decide) (GState.callIdle_nil rfl) (by decide) (fun _ _ h => absurd h (by decide))
+  disc₀.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
     (fun _ _ _ h => absurd h (by simp [σ])) fun o ho => by cases ho; decide
 
 theorem laid : σ.Laid A caller := wf.laid.laidOff
@@ -242,14 +254,16 @@ theorem OtherStep.target {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' s'' : R
 /-- **Another thread's `lean_inc_ref` and then `lean_dec_ref` of `T`**
 (`-2` to `-3` and back), from any laid-out state of the discipline with
 well-formed tokens where `T` (`0x40`) is at count `-2` on the bytes,
-held by a thread beyond the call's, the caller's and the parked
-references, reserved by no marking: two `OtherStep`s
+held by a thread beyond the call's, the caller's, the parked ones, those
+an operation in flight parks and those whose increment is pending
+(`OtherStep.releaseLive`'s), reserved by no marking: two `OtherStep`s
 (`otherIncShared`, `OtherStep.releaseLive`), the second ending at the
 state the first started from. With `T` protected (`Q T`), protection
 does not freeze its count. -/
 theorem incDecLoop {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Discipline Q hf s)
     (hl : s.Laid A hf) (ht : s.g.TokensOK) {b : ObjBody} (ho : s.g.V.heap 0x40 = some (tHdr, b))
-    (ha : s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 < s.g.held 0x40) (hres : ¬ s.g.Reserved 0x40)
+    (ha : s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 + s.g.pendHeld 0x40 +
+      s.g.L.count (.incPending 0x40) < s.g.held 0x40) (hres : ¬ s.g.Reserved 0x40)
     (hvis : 0 < s.mine 0x40 + hf 0x40) (hb : BytesAt s.g.rd 0x40 (rcBytes (-2))) :
     ∃ (c₁ p₁ c₂ p₂ : Nat → Nat) (s' : RunState), OtherStep A Q hf c₁ p₁ s s' ∧
       s'.g.V.heap 0x40 = some ({ tHdr with rc := -3 }, b) ∧ OtherStep A Q hf c₂ p₂ s' s := by
@@ -257,7 +271,7 @@ theorem incDecLoop {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Di
       (.ok ({ s.g.V with heap := s.g.V.heap.setRc 0x40 rcA }, writeBytes s.g.rd 0x40 (rcBytes rcA))) :=
     ⟨_, ho, rfl, fun x hx => writeBytes_writesOnly _ 0x40 _ x (by simpa [rcBytes] using hx),
       writeBytes_bytesAt _ _ _⟩
-  have h1 := otherIncShared (o := (tHdr, b)) hd hl ht ha hres ho
+  have h1 := otherIncShared (o := (tHdr, b)) hd hl ht (by omega) hres ho
     (by simp [RcRange, tHdr, Layout.intMin, Layout.intMax]) (show isUnshared tHdr.rc = false by decide)
     hvis hinc
   have hdA := (h1.discipline hd).2.1
@@ -277,16 +291,12 @@ theorem incDecLoop {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (hd : Di
   have e0 : incSkipped tHdr.rc 1 = 0 := by decide
   have h2 := OtherStep.releaseLive (o := ({ tHdr with rc := rcA }, b)) hdA hlA htA
     (by
-      show s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 < s.g.held 0x40 + (if (0x40 : Nat) = 0x40 then 1 else 0) - 0
-      simp only [↓reduceIte]; omega)
-    hres hTa (show rcA < 0 by decide) (show decRef rcA = some (-2) by decide) (.inl hvis) hdec
-    (fun hq hpos => by
-      have := hd.committed 0x40 hq hpos
-      show s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 + 1 +
+      show s.mine 0x40 + hf 0x40 + s.g.markHeld 0x40 + s.g.pendHeld 0x40 +
           (s.g.L ++ List.replicate (incSkipped tHdr.rc 1) (InFlight.skippedInc 0x40)).count
-            (InFlight.incPending 0x40) ≤
+            (InFlight.incPending 0x40) <
         s.g.held 0x40 + (if (0x40 : Nat) = 0x40 then 1 else 0) - 0
       rw [e0]; simp only [List.replicate_zero, List.append_nil, ↓reduceIte]; omega)
+    hres hTa (show rcA < 0 by decide) (show decRef rcA = some (-2) by decide) (.inl hvis) hdec
   refine ⟨_, _, _, _, _, h1, by rw [rcA_eq] at hTa; exact hTa, OtherStep.target h2 ?_⟩
   have hheap : (s.g.V.heap.setRc 0x40 rcA).setRc 0x40 (-2) = s.g.V.heap := funext fun c => by
     simp only [LeanHeap.setRc_apply]
@@ -332,9 +342,9 @@ theorem hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq
   have : a = 0x40 := Classical.byContradiction fun e => hn ⟨hq, e⟩
   subst this; decide
 
-theorem claim : OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
+theorem claim : OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaimShared (A := A) σ disc laid (by decide) rfl (by decide) (by decide) hw₁ hz₁
-    (GState.callIdle_nil rfl)
+    (GState.callIdle_nil rfl) (fun _ h => nomatch h)
 
 theorem disc₁ : Discipline Q caller σ₁ := (claim.discipline_mut hQ₀ hM disc).2.1
 
@@ -463,13 +473,9 @@ theorem hdom (E : RuntimeEnv A) : ApplyDom A Q caller kSpecs E 2 σ₁ 0x80 [box
   rw [σ₁_F] at ho
   cases ho
   simp only [show applyCase ([0x100] : List Nat).length 2 [box 0].length = .exact by decide]
-  refine ⟨fun q hq h0 _ => ?_,
-    ⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
+  refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw hq => ?_, fun _ => by decide,
       fun h => absurd h (no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
-  · rcases hq with h | rfl
-    · exact h.elim
-    · exact absurd h0 (by decide)
   · rw [fRefs, List.mem_singleton] at hw; subst hw
     rcases hq with h | h
     · exact h.elim
@@ -514,7 +520,7 @@ count `-2`, `F` live at `-1` (another thread's), `K` at `-2` (`F`'s
 edge, `T`'s value), the call holding what it held, in a laid-out state
 of the discipline. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [0x100, 0]) ∧
       u.g.V.heap 0x80 = some F₁ ∧ u.g.V.heap 0x100 = some K₂ ∧
       Discipline Q caller u ∧ u.Laid A caller := by
@@ -537,7 +543,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
   have huK : u.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
   obtain ⟨c, p, hdr₂, ht2, -, hgrun, hmine, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ hmid hmu hui (fun h => absurd h (by decide))
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) hmid hmu hui (fun h => absurd h (by decide))
       (fun _ x hx => by
         obtain rfl := leaf_only huK rfl hx
         exact ⟨K₂, huK, by decide⟩)
@@ -567,13 +573,13 @@ ledger and holdings it does not fix; one with a `decPending` of `T`, a
 release of the other thread's reference not yet committed, has no
 other thread holding `T`.) -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x100, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧
       ThunkForceShared.Outcome A Q caller kSpecs E 0x40 0x100 σ u := by
   obtain ⟨c, p, u, hR, hm, hT, hd, hl, -, -, hr0, hm', hT', hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun h => absurd h (by decide))
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) (happ E) (hdom E) (fun h => absurd h (by decide))
       (fun u₀ _ _ _ _ huV _ _ => by
         have huK : u₀.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
         exact ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inr ⟨K₂, huK, by decide⟩⟩, rfl, fun _ x hx => by
@@ -581,7 +587,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
           exact ⟨K₂, huK, by decide⟩⟩)
   obtain ⟨_, _, _, _, σa, hinc, hTa, hdec⟩ := incDecLoop disc laid toks rfl (by decide)
     (GState.not_reserved_nil rfl _) (by decide) (by decide)
-  have hR' : GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) _ _ σ u :=
+  have hR' : GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) _ _ σ u :=
     .env hinc (.env hdec hR)
   refine ⟨_, _, u, hR', hm, hT, hd, hl, hr0, hm', hT', ?_⟩
   rcases hO with ⟨hdr, size, c', rd₁', V₂, rd₂, u₀, v, hdr₂, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
@@ -610,7 +616,7 @@ def ul : List (Nat × Obj) := [(0x40, uT), (0x100, U), (0x200, P)]
 
 def us : RunState :=
   ⟨⟨⟨.ofList ul, [], [(0x40, 24), (0x100, 8), (0x200, 16)]⟩, readerOf ul,
-    heldOf [(0x40, 2), (0x200, 1)], [], [], [], [], [], []⟩, single 0x200, fun _ => False,
+    heldOf [(0x40, 2), (0x200, 1)], [], [], [], [], [], [], []⟩, single 0x200, fun _ => False,
     fun _ => False⟩
 
 /-- **Publishing an unshared object into a shared thunk is rejected**:

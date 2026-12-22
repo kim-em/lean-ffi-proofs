@@ -1893,20 +1893,22 @@ and its exit are on main.
     `OwnForceShared.lean`): a winner on a thunk at `-2`, protected by
     `Discipline.protect` from a discipline protecting nothing, its run
     holding another thread's increment and drop of the protected
-    thunk's count and the application of a closure returning the
-    multi-threaded object it captures, published, through
-    `winnerRun` and `Outcome.winner`; a winner returning a scalar,
-    `F` freed, through `winnerRun` and through `ownRun` from `F`'s
-    contract (`OwnForceSharedMore.lean`); a waiter's run of another
-    thread's claim and publication of a retained unprotected thunk,
-    read through `waiterRun`; another thread's claim of a thunk the
-    caller retains, its discipline's `retained` a `StableReach`; and
-    the guards' rejections: a scalar result publishes nothing, a
-    published graph holding an unshared object fails the publication
-    premise, an object reached only through a closure slot is
-    `Retained` but not `StableReach`, another thread's claim and
-    publication of a protected thunk are no `OtherStep`, and a waiter
-    on a protected claimed thunk never sees a value
+    thunk's count (`-2 → -3 → -2`) and the application of a
+    multi-threaded closure (count `-2`, its release nonexclusive)
+    returning the multi-threaded object it captures, published, through
+    `winnerRun` and through `ownRun` from the closure's contract (its
+    marking phase empty: a shared result), with its `Outcome`; a winner
+    returning a scalar from a multi-threaded closure the same way
+    (`OwnForceSharedMore.lean`); a waiter's run from a thunk another
+    thread claimed, through its publication, read through `waiterRun`,
+    with its `Outcome`; another thread's claim of a thunk the caller
+    retains, its discipline's `retained` a `StableReach`; and the
+    guards' rejections: a scalar result publishes nothing, a published
+    graph holding an unshared object, at its root or below a shared
+    one, fails the publication premise, an object reached only through
+    a closure slot is `Retained` but not `StableReach`, another thread's
+    claim and publication of a protected thunk are no `OtherStep`, and a
+    waiter on a protected claimed thunk never sees a value
     (`protected_unforced`).
   - Split marking (follow-up 4c; trusted definitions `GState.marks`,
     `Marking`, `MarkSplit`, `GState.Marked`, `GState.Reserved`,

@@ -63,7 +63,7 @@ def Q₀ : Nat → Prop := fun _ => False
 /-- The protected objects of the forcing: `T`. -/
 def Q : Nat → Prop := fun a => Q₀ a ∨ a = 0x40
 
-def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -90,7 +90,9 @@ theorem disc₀ : Discipline Q₀ caller σ where
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + caller q ≤ held q; have := caller_le q; omega
-  committed _ h := h.elim
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + caller q ≤ held q; have := caller_le q; omega
+  pendWF := GState.PendingWF.nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -114,7 +116,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
 
 /-- `T` protected (`Discipline.protect`). -/
 theorem disc : Discipline Q caller σ :=
-  disc₀.protect (by decide) (GState.callIdle_nil rfl) (by decide) (fun _ _ h => absurd h (by decide))
+  disc₀.protect (by decide) (GState.callIdle_nil rfl) (fun _ _ h => absurd h (by decide))
     (fun _ _ _ h => absurd h (by simp [σ])) fun o ho => by cases ho; decide
 
 theorem laid : σ.Laid A caller := wf.laid.laidOff
@@ -148,9 +150,9 @@ theorem hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ 0x40) → 0 < caller a := fun a hq
   have : a = 0x40 := Classical.byContradiction fun e => hn ⟨hq, e⟩
   subst this; decide
 
-theorem claim : OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
+theorem claim : OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaimShared (A := A) σ disc laid (by decide) rfl (by decide) (by decide) hw₁ hz₁
-    (GState.callIdle_nil rfl)
+    (GState.callIdle_nil rfl) (fun _ h => nomatch h)
 
 theorem disc₁ : Discipline Q caller σ₁ := (claim.discipline_mut hQ₀ hM disc).2.1
 
@@ -217,13 +219,9 @@ theorem hdom (E : RuntimeEnv A) : ApplyDom A Q caller iSpecs E 2 σ₁ 0x80 [box
   rw [σ₁_F] at ho
   cases ho
   simp only [show applyCase ([] : List Nat).length 1 [box 0].length = .exact by decide]
-  refine ⟨fun q hq h0 _ => ?_,
-    ⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw _ => by simp [ObjBody.refs, ObjBody.fields] at hw, fun _ => by decide,
+  refine ⟨⟨fun h => absurd h (by decide), fun _ => ⟨fun w hw _ => by simp [ObjBody.refs, ObjBody.fields] at hw, fun _ => by decide,
       fun h => absurd h (OwnForceSharedWinner.no_exhaust (o := F) (by decide) (by decide) _)⟩⟩,
     fun spec hS Vc rdc' _ s₁ _ => ?_⟩
-  · rcases hq with h | rfl
-    · exact h.elim
-    · exact absurd h0 (by decide)
   simp only [iSpecs, ↓reduceIte, Option.some.injEq] at hS
   subst hS
   have ha : argRefs ([] ++ [box 0]) = resultRefs (box 0) := funext fun q => by
@@ -255,7 +253,7 @@ scalar, `hpub` vacuous (`¬ 0 < argRefs [box 0] (box 0)`). `T` ends
 reference), the call holding what it held, in a laid-out state of the
 discipline. -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (tHdr, .sealed .thunk 24 [box 0, 0]) ∧
       u.g.V.heap 0x80 = some F₁ ∧ Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨c₂, p₂, u, hrun, huV, hurd, hum, -, hui⟩ :=
@@ -272,7 +270,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     omega
   obtain ⟨c, p, hdr₂, ht2, -, hgrun, hmine, hT, hdu, hlu, -, -⟩ :=
     ThunkForceShared.winnerRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ hrun hmu hui (fun _ => by decide)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) hrun hmu hui (fun _ => by decide)
       (fun h => absurd h (by decide))
       (rd' := rd') (by rw [hurd]; exact fun x hx => writeBytes_writesOnly rdr 0x48 _ x (by simpa using hx))
       (writeBytes_bytesAt _ _ _)
@@ -292,13 +290,13 @@ store; `T` ends `[box 0, 0]`, the call holding what it held, in a
 laid-out state of the discipline, and the run is a forcing's winner
 outcome (`Outcome`, its first alternative). -/
 example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
-    GRun (OwnStep A (fun a => Q a ∧ a ≠ 0x40) caller) (OtherStep A Q caller) c p σ u ∧
+    GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [box 0, 0])) ∧
       Discipline Q caller u ∧ u.Laid A caller ∧
       ThunkForceShared.Outcome A Q caller iSpecs E 0x40 (box 0) σ u := by
   obtain ⟨c, p, u, h, hm, hT, hd, hl, -, -, hO⟩ :=
     ThunkForceShared.ownRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) (.inr rfl)
-      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (happ E) (hdom E) (fun _ => by decide)
+      (by decide) rfl (by decide) (by decide) hw₁ hz₁ (fun _ h => nomatch h) (happ E) (hdom E) (fun _ => by decide)
       (fun u₀ _ _ _ _ _ _ _ =>
         ⟨u₀, .inl ⟨⟨_, _, .done _⟩, .inl (box_isScalar 0)⟩, rfl, fun h => absurd h (by decide)⟩)
   refine ⟨c, p, u, h, hm, hT, hd, hl, hO⟩
