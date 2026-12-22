@@ -519,10 +519,12 @@ example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
 outstanding slots (`edgeInc` entries) are references written before
 their increment's check, and consume no headroom until that check arms
 an increment (`Headroom.edgeInc_irrel`). The bound as it stood, which
-also subtracted `edgeIncTo`, is strictly stronger: a fill of
-`headroomIncs * LEAN_RC_INC_MAX` edges to a count at
-`LEAN_RC_STICKY - 2`, every slot written before its one increment
-(`lean_mk_array`'s shape), meets `Headroom` and fails the old bound. -/
+also subtracted `edgeIncTo`, is strictly stronger: a synthetic ledger
+of `headroomIncs * LEAN_RC_INC_MAX` outstanding edges to a count at
+`LEAN_RC_STICKY - 2` meets `Headroom` and fails the old bound. (A
+`lean_mk_array` fill of that many slots owes one increment fewer, its
+first slot taking the owned argument's reference, which still separates
+the two; the heap here holds the target alone.) -/
 
 /-- The bound with attributed increments charged, as `Headroom` stated it
 before. -/

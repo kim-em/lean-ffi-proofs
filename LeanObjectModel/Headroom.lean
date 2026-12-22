@@ -33,11 +33,13 @@ hold the deletion worklist's links, not counts):
   multi-threaded, out of the overflowed single-threaded range and away
   from wraparound. An edge writer's outstanding slots (`edgeInc`
   entries, `edgeIncTo`: an edge written before its increment) are not
-  charged (`Headroom.edgeInc_irrel`): no commit adds them as they stand.
-  The writer's increment (`PendStep.resolve`) is `Prim.incRefN`'s whole
-  step at the count it finds, its checks included, which skip at a
-  frozen count (`incSkipped`); an increment past its check with its add
-  still to come is an `incPending` entry, which this clause charges;
+  charged (`Headroom.edgeInc_irrel`). The writer's increment
+  (`PendStep.resolve`) is one step, `IncRefN` (`Prim.incRefN`'s count
+  operation, its checks included, which skip at a frozen count,
+  `incSkipped`) at the count it finds, consuming the entries; the atomic
+  model commits an attributed entry only after settling it back to an
+  `incPending` one (`GlobalCount.settleEdge`), which this clause charges
+  at that state;
 - no thaw: while the count is at or below `LEAN_RC_STICKY` (frozen:
   every increment's check there skips), or has lost a reference
   (`Undercounts`: a `skippedInc` entry, an increment skipped at a frozen
@@ -94,9 +96,13 @@ in a ledger that records each slot filled before its one `lean_inc_n`
 as an `incPending` entry, has all but one of those references pending
 before its first check, so the count less its pending increments is
 below the bound, though that check then finds the count frozen and
-skips. Where the slots are an edge writer's outstanding ones
-(`edgeInc` entries, `RelySteps.lean`'s `EdgeWriter`), the same fill
-meets the bound (`tests/LeanObjectModelTests/Mark.lean`, `headroom_Le`).
+skips. Outstanding slots of an edge writer (`edgeInc` entries,
+`RelySteps.lean`'s `EdgeWriter`) are not charged: a synthetic ledger of
+`4094 * LEAN_RC_INC_MAX` of them on a count at `LEAN_RC_STICKY - 2`
+meets the bound and fails the earlier form that charged them
+(`tests/LeanObjectModelTests/Mark.lean`, `headroom_Le`). The writer of
+such a fill owes one increment fewer, the first slot taking the owned
+argument's reference, which still separates the two.
 The premise holds when every count stays, with its references written but
 not yet counted, within `4094 * LEAN_RC_INC_MAX` of `LEAN_RC_STICKY`
 (below it, near the frozen band), and a count at or below
@@ -362,10 +368,14 @@ theorem Headroom.skipInc (hH : Headroom H (.incPending a :: L) D) (ho : H a = so
 
 /-- The bound reads no `edgeInc` entry: two ledgers that agree on the
 count of every other entry agree on it. An edge writer's outstanding
-slot is a reference written before its increment's check, which is
-either skipped at a frozen count or arms an increment that `Headroom`
-charges at its own state (`incPending`); before then it consumes no
-headroom. -/
+slot is a reference written before its increment. In `RelySteps.lean`
+the increment is one step, `PendStep.resolve`: `IncRefN` (`Prim.incRefN`'s
+count operation, its checks included) at the count it finds, consuming
+the `edgeInc` entries and recording the skips, with no `incPending`
+entry in between; in the atomic model an attributed entry commits only
+once settled back to an `incPending` one (`GlobalCount.settleEdge`),
+which the bound charges at that state. The bound reserves no room for
+the outstanding slots themselves. -/
 theorem Headroom.edgeInc_irrel {L' : List InFlight}
     (hc : ∀ x, (∀ r b, x ≠ .edgeInc r b) → L.count x = L'.count x) :
     Headroom H L D ↔ Headroom H L' D := by

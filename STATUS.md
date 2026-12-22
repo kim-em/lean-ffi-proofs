@@ -660,9 +660,12 @@ and its exit are on main.
     margin, the follow-up ARMED). It does not charge an edge writer's
     outstanding slots (`edgeInc` entries, `Headroom.edgeInc_irrel`):
     the writer's increment is `Prim.incRefN`'s whole step at the count
-    it finds (`PendStep.resolve`), and the bound was read only through
-    `Headroom.commitInc_stays_shared`, at `k ≤` the `incPending` count;
-    the earlier form, which charged them, is strictly stronger
+    it finds (`PendStep.resolve`); the underflow clause gives an add its
+    range only through `Headroom.commitInc_stays_shared`, at `k ≤` the
+    `incPending` count, and the other readers (the preservation lemmas,
+    `Headroom.commitDec_frozen`'s drop clause) read the `incPending`
+    and `decPending` counts and `Undercounts`, not `edgeIncTo`; the
+    earlier form, which charged them, is strictly stronger
     (`headroom_Le`, `not_headroomWithEdges_Le`,
     `tests/LeanObjectModelTests/Mark.lean`). The commit steps' hypotheses follow from it
     (`GlobalCount.commitInc_headroom`, `Headroom.commitDec_frozen`).

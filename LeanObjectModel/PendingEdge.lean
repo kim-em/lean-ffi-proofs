@@ -43,9 +43,10 @@ writer's attribute or settle no increment (`EnvStep.edgeInc_eq`),
 nor do the call's (`LedgerStep.edgeInc`). The writer's other references are not
 frozen but those it parks (`EdgeWriter.parked`, `OtherStep.notPending`).
 The writer's atomic add is `PendStep.resolve`'s `IncRefN` at the count
-it finds, the whole of `Prim.incRefN` with its check and skips; the
-headroom bound (`Headroom`) does not charge the outstanding slots
-(`Headroom.edgeInc_irrel`), only increments made pending. An
+it finds (`Prim.incRefN`'s count operation, its checks and skips
+included), consuming the entries in one step; the headroom bound
+(`Headroom`) does not charge the outstanding slots
+(`Headroom.edgeInc_irrel`), so it reserves no room for them. An
 entry no record names, or for a word its slot does not hold, is no
 state of the discipline: the attribution is checked at the run's entry
 and kept along the run. Every theorem
@@ -80,9 +81,12 @@ theorem GlobalCount.settleEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q
 
 /-- **A pending increment attributed to its edge commits**, as a
 balance lemma: a count raised by one, the entry gone, keeps the count
-equation. It does not show that the writer can make the add (its range
-is `Headroom`'s, and with no raw count, `rawCount rc = none`, the
-premise `hr` holds of any `rc`). -/
+equation. It does not show that the writer can make the add: `Headroom`
+does not charge the `edgeInc` entry (`Headroom.edgeInc_irrel`), so its
+range is the bound's only after the entry is settled back to an
+`incPending` one (`GlobalCount.settleEdge`) at a state the bound holds
+of, and with no raw count, `rawCount rc = none`, the premise `hr` holds
+of any `rc`. -/
 theorem GlobalCount.commitEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q :: L) D)
     {o : Obj} (ho : H q = some o) {rc : Int} {m : Nat} (hm : rawCount o.1.rc = some m)
     (hr : ∀ m', rawCount rc = some m' → m' = m + 1) :
