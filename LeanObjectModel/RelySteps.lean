@@ -7310,10 +7310,11 @@ count with no logical count (`RcKind.logical`: persistent, or multi-threaded at
 `LEAN_RC_STICKY_DROP` or below, or overflowed single-threaded), whatever the
 protected objects; and no `reset` entry has weight 0 (`markResetLedger` records
 a reset only when the frozen count differs from the references). Neither is
-implied by the global invariant (`GlobalCount` reads every count, the frozen
-and sticky-drop bands too through `rawCount`, but constrains only each
-object's balance, so admits any ledger entries that balance; these two clauses
-restrict the individual entries); both hold of the ledgers the modelled
+enforced by the global invariant (`GlobalCount`'s balance, which reads the
+frozen and sticky-drop bands too through `rawCount`, and its other checks,
+such as a source's slot bound, admit a negative `reset` or a `skippedInc` of an
+object at a tracked count that balances, and a `reset` of weight 0:
+`tests/LeanObjectModelTests/RelySteps.lean`, `inv_t`, `inv_skip`, `inv_zero`); both hold of the ledgers the modelled
 steps leave (`EnvStep.ledgerWF`). A persistent object may be undercounted: a
 quiescent `lean_mark_persistent` rewrites a frozen count to 0 and keeps the
 ledger. -/
