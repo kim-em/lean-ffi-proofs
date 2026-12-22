@@ -88,7 +88,7 @@ other threads needs over the owned reach.
   assumed.
 
 Forcing a single-threaded thunk is such a run too (`ThunkForce.ownRun`,
-`OwnForce.lean`: its writes to the thunk are `OwnStep.update`s), so
+`OwnForce.lean`: its writes to the thunk are `OwnStepM.update`s), so
 every operation's run among other threads is covered by these forms,
 apart from the multi-threaded forcing (the next item, STATUS.md).
 
@@ -497,7 +497,7 @@ physical footprint (`Discipline.ownedFootprint_iff`): a word with a
 `stale` edge, the model's boundary (above), is outside it. The runs are
 `GRun.callMut`'s: the call's own steps protect `Q₀`, the other threads'
 steps and the discipline `Q`, the rest of `Q` objects the caller lends
-the call to update in place (`OwnStep.update`), so an own step that
+the call to update in place (`OwnStepM.update`), so an own step that
 changes a single-threaded object the caller holds is covered; `Q₀ = Q`
 is `GRun.call`'s case. Forcing a single-threaded thunk is such a run
 (`ThunkForce.ownRun`, the thunk lent to its in-place writes). -/

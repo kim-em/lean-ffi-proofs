@@ -792,7 +792,7 @@ theorem StepAccounted.balanced_of_sub {H H' : LeanHeap} {L L' : List InFlight} {
 
 /-! ## The call's own marking -/
 
-/-- A step of the call's own split marking (`OwnStep.walk`), accounted:
+/-- A step of the call's own split marking (`OwnStepM.walk`), accounted:
 it consumes and produces no reference and has no logical change; its
 count writes are `lean_mark_mt`'s (`markMtRc` on the objects `N` it marks,
 their bodies kept), and the ledger gains the sticky resets' corrections on
@@ -1146,7 +1146,7 @@ theorem UpdateStep.accountedOn {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GS
 /-- **Every kind of the call's own step is accounted**, from a state of the
 global invariant: a primitive, an allocator step or an in-place update on its
 exact write set (`StepAccounted`: `Prim.accounting`, `AllocStep.accountedOn`,
-`UpdateStep.accountedOn`); a step of the call's own marking (`OwnStep.walk`)
+`UpdateStep.accountedOn`); a step of the call's own marking (`OwnStepM.walk`)
 as `MarkAccounted`, its count writes `markMtRc`'s on what it marks
 (`MarkSplit.Writes`), its ledger extended by `markResetLedger`, with no
 logical change. -/

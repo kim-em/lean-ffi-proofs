@@ -652,7 +652,7 @@ theorem LoanTrace.outcome {own env : (Nat → Nat) → (Nat → Nat) → RunStat
 
 /-- The call's own step keeps a live loan while the call holds a
 reference to the object after it and no marking reserves it (the
-call's own marking, `OwnStep.walk`, may): the object is allocated (a
+call's own marking, `OwnStepM.walk`, may): the object is allocated (a
 reference the call holds is to one), and the call's own steps give the
 other threads and the deletions no new access (`OwnStepM.unreached`). -/
 theorem OwnStepM.loanLive_of_mine {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -670,7 +670,7 @@ ended at the first of the call's own steps after which the call holds no
 reference to the object or a marking reserves it (`st.post.mine a = 0`
 or `st.post.g.Reserved a`: the call's own steps end a loan only by
 giving up its last reference, dropped or stored, or by the call's own
-marking reserving the object, `OwnStep.walk`). -/
+marking reserving the object, `OwnStepM.walk`). -/
 theorem TRun.loanOutcome {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
     {s s' : RunState} (h : TRun (OwnStepM A Q₀ Q hf) (OtherStep A Q hf) tr c p s s')
     (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)

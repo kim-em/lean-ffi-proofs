@@ -729,7 +729,7 @@ def GState.Reserved (g : GState) (x : Nat) : Prop := ∃ r ∈ g.marks, x ∈ r.
 call's (`Marking.byCall`): the call's own parked references stay its
 references (`RunState.mine`). A failed record's are another thread's,
 the one that caught the failure: the call does not catch its own
-(`OwnStep.walk` has no failure; `lean_mark_mt`'s callers here let
+(`OwnStepM.walk` has no failure; `lean_mark_mt`'s callers here let
 `std::bad_alloc` propagate). -/
 def Marking.foreign (r : Marking) (q : Nat) : Nat := if r.byCall && !r.failed then 0 else r.parked q
 
@@ -2047,7 +2047,7 @@ docs/TRUST.md), a marking in progress recorded in `GState.marks`
   several references into what it marks (`w` and another parent of a
   child, or the child itself); the walk checks none of them, which is why
   all of the thread's are parked. The record is the call's own
-  (`Marking.byCall`, `OwnStep.walk`) or another thread's
+  (`Marking.byCall`, `OwnStepM.walk`) or another thread's
   (`OtherStep.callMarks`). A scalar or shared argument returns at
   once (object.cpp:687), no step;
 - `step`: one iteration, `MarkStep` from the walk's state over the
@@ -3104,7 +3104,7 @@ every enclosing frame (`OwnStepM.resume`); it is stronger than what
 retention needs: an update taking out the object's last edge on a path
 to a multi-threaded object of `Q` is outside it even when another
 path, or a reference of the caller, retains that object. Who may update `y` is the actor's rule
-(`OwnStep.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
+(`OwnStepM.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
 heap changes and acquired references, so a byte-only update (the
 object kept, a byte of its unused capacity written) by another thread
 meets them whoever holds `y`, as an assumed step changing the same
@@ -5694,7 +5694,7 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   forcing included), a reuse's retag and scalar stores, a scalar
   array's or a string's bytes (`UpdateAct`); the
   reference it takes out reaches no multi-threaded object of `Q`. The
-  call's own in-place updates are these steps too (`OwnStep.update`),
+  call's own in-place updates are these steps too (`OwnStepM.update`),
   so the call's step is another call's;
 - a deletion's step (`DelStep`), the markings unmarked at the deletion
   list after it (`Marking.unmark`: what a failed record marked enters the
@@ -6439,7 +6439,7 @@ frames, which the call does not use). They partition the tokens as
 `mine` and the caller's `hf` partition the references
 (`Discipline.tokens`): the rest are the other threads', the only ones an
 `OtherStep` may use, and the call's own allocator steps use only
-`mineTok` (`OwnStep.alloc`). -/
+`mineTok` (`OwnStepM.alloc`). -/
 structure RunState where
   g : GState
   mine : Nat → Nat
@@ -6992,7 +6992,7 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   callMark : ∀ r ∈ s.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
     OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x
   /-- The call has at most one record in progress: a thread runs one
-  `lean_mark_mt` at a time (`OwnStep.walk`'s `one`, other threads' steps
+  `lean_mark_mt` at a time (`OwnStepM.walk`'s `one`, other threads' steps
   keeping the call's records). -/
   callOne : (s.g.marks.filter (·.byCall)).length ≤ 1
   /-- The operations in flight are the ledger's pending acquisitions, each with a lender
@@ -7292,7 +7292,7 @@ structure OtherStep (A : AddrProfile) (Q : Nat → Prop) (hf c p : Nat → Nat) 
   pendingSrc : ∀ r a, 0 < s.g.L.count (.edgeInc r a) → s'.g.V.heap r = s.g.V.heap r ∧
     r ∉ s'.g.D ∧ ¬ s'.g.Reserved r ∧ ∀ z, s'.g.L.count (.stale r z) = s.g.L.count (.stale r z)
   /-- It leaves the call's own marking's records as they are (`Marking.byCall`): the
-  call's thread alone starts, iterates and finishes its marking (`OwnStep.walk`). -/
+  call's thread alone starts, iterates and finishes its marking (`OwnStepM.walk`). -/
   callMarks : s'.g.marks.filter (·.byCall) = s.g.marks.filter (·.byCall)
   /-- The operations in flight are unchanged: their threads are paused part way. -/
   pend_eq : s'.g.pend = s.g.pend
@@ -10762,7 +10762,7 @@ place.** As `GRun.call`, for a run whose own steps protect `Q₀` and
 whose other threads' steps, the discipline and the call's own marking's
 reservations protect `Q` (`Q₀ ⊆ Q`; `OwnStepM A Q₀ Q`),
 the rest of `Q` objects the caller holds (`hM`): the objects the caller
-lets the call update in place (`OwnStep.update` on an object outside
+lets the call update in place (`OwnStepM.update` on an object outside
 `Q₀`), which the other threads leave as `Q` asks. At the end the
 discipline for `Q` holds, the call's references are accounted, the run
 is a `Rely` step on `Q₀`, and each object of `Q` outside `Q₀` is
@@ -10857,7 +10857,7 @@ alone: no other thread reaches it through the references they use
 (`Accessible`), nor do the deletions in progress (`DelAccess`), and no
 marking reserves it (`GState.Reserved`: a thread's `lean_mark_mt` makes
 what it reserves multi-threaded, so the call's own marking reserving it
-ends the loan, as `OwnStep.walk`'s start may; another thread's cannot,
+ends the loan, as `OwnStepM.walk`'s start may; another thread's cannot,
 the object being the call's, `Discipline.reserved`). An
 exclusive constructor, array, scalar array or string whose one
 reference the caller passes as an owned argument (`lean_array_push`'s

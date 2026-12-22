@@ -19,7 +19,7 @@ The call protects nothing (`Q` empty, no frame).
   and no other thread reaches it.
 - The run: the third thread rewrites `E`'s scalars in place (an
   `OtherStep`), then the call pushes the box onto `X` in place
-  (`OwnStep.update` of `UpdateAct.push`), the box's reference moving
+  (`OwnStepM.update` of `UpdateAct.push`), the box's reference moving
   from the call (`mine`) into the new slot.
 - `TRun.loan` follows the loan along the trace: live at both states,
   unchanged by the other thread's step, the push an `InPlaceStep`, and

@@ -26,7 +26,7 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   domain (`LiftStepOK`) is a run of own steps to the lifted next state,
   its skips those the operation records (`CallStepSkips`): a retain as
   `Prim.incRefN`, a drop as `Prim.decRef` (`OwnStep.decRefRun_skips`),
-  a free as `Prim.freeObject`, a write in place as an `OwnStep.update`
+  a free as `Prim.freeObject`, a write in place as an `OwnStepM.update`
   rewriting the whole object (`UpdateAct.rewrite`), and the storage
   operations as allocator steps (`AllocStep`).
 - **The domain** (`LiftStepOK`) is what neither the discipline nor the
@@ -550,7 +550,7 @@ theorem CallStep.liftFreeOp {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteRead
     · rw [e]; simp only [ite_true]; omega
     · simp only [e, ite_false]; omega
 
-/-- **A write in place as `OwnStep.update`**, the whole object rewritten
+/-- **A write in place as `OwnStepM.update`**, the whole object rewritten
 (`UpdateAct.rewrite`): exclusive, for its only entries are `stale` ones
 (`GlobalInv.exclusive`), so private to the call. -/
 theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : κ.g.CallIdle)

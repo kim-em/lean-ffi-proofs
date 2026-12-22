@@ -1041,7 +1041,7 @@ and its exit are on main.
     to its storage and its encoding kept, not every byte of its unused
     capacity; under the runtime's
     guard, `Obj.UpdateGuard`) is another thread's step
-    (`EnvStep.update`) and the call's own (`OwnStep.update`, of an
+    (`EnvStep.update`) and the call's own (`OwnStepM.update`, of an
     object it holds or a ref or thunk the caller lends it, not
     `Accessible` to other threads); a run whose own
     steps protect only `Q₀` within `Q` keeps the discipline on `Q`, is a
@@ -1091,7 +1091,7 @@ and its exit are on main.
     increment of the box, from a state of the discipline; and a state
     in which no other thread's step can consume the caller's retained
     reference; the call's own allocation, initialization and adoption
-    of an object on its own token (`OwnStep.alloc`), the token the
+    of an object on its own token (`OwnStepM.alloc`), the token the
     call's after the allocation and spent by the adoption, the
     discipline after each, the adoption accounted with its ledger
     clause derived; the caller's token kept, with its bytes, across
@@ -1344,7 +1344,7 @@ and its exit are on main.
     inside it not covered). The holders are carried through the
     contract's segment (`TempRun.ofGRun`: the contract's run consumes
     nothing, and its own steps protect the holders, so none updates one
-    in place, `OwnStep.update` being outside its `Q`; so each of its
+    in place, `OwnStepM.update` being outside its `Q`; so each of its
     steps leaves every holder it produces no reference to as it is,
     `OwnStep.heap_keep`; the result is no holder),
     so a temporary stored before the contract stays stored through it
@@ -1617,7 +1617,7 @@ and its exit are on main.
     of own steps between lifted states recording the skips
     `CallStepSkips` admits (`CallStep.liftOwn`; a retain as
     `Prim.incRefN`, a drop as `Prim.decRef`, a free as
-    `Prim.freeObject`, a write as an `OwnStep.update` rewriting the whole
+    `Prim.freeObject`, a write as an `OwnStepM.update` rewriting the whole
     object, `UpdateAct.rewrite`, and the storage operations as
     `AllocStep`s, `AllocStep.reserve` now at any object address, packable
     or not, as `CallStep.reserve`'s), so a legal run is one
@@ -1906,7 +1906,7 @@ and its exit are on main.
   - The call's own marking (#109 follow-up 1; trusted definitions
     `Marking.byCall`, `Marking.foreign`, `GState.allParked`,
     `GState.callParked`, `GState.CallIdle`, `GState.CallReserved`,
-    `OwnStep.walk` and the `idle` premise of `OwnStep`'s other kinds,
+    `OwnStepM.walk` and the `idle` premise of `OwnStep`'s other kinds,
     `OtherStep.callMarks`, the discipline's `reserved` and
     `markedHidden` exempting what the call's records reserve, its new
     `callParked`, `callMark` and `callOne` (at most one record of the
@@ -1915,7 +1915,7 @@ and its exit are on main.
     reach what it releases (`GState.AllParkedReach`), `GState.UnparkedReach` discounting
     every record's parked references (`allParked`), `CodeRunsAt`'s idle
     entry and end, `MarkAccounted`, `OwnStepAccounted`): a split step
-    of a record of the call's own (`OwnStep.walk`), its parked
+    of a record of the call's own (`OwnStepM.walk`), its parked
     references the call's, at most one record of the call's in progress,
     no reference moved. The call does nothing else while its record is
     in progress: its primitive, allocator and update steps, a callee's
@@ -1953,7 +1953,7 @@ and its exit are on main.
     finish idle again. A whole own walk among other threads realizes
     `MarkResults` on what it marks (`MarkMtCall.realize_ret`, the
     entry below). `Discipline.callOne` bounds the call's records before a walk
-    step; the raw `OwnStep.walk` checks only the state after it. `MarkSplit.finish`
+    step; the raw `OwnStepM.walk` checks only the state after it. `MarkSplit.finish`
     now asks that every object the record reserves be marked
     (`res ⊆ done`), so a record can no longer finish with an object it
     reserved left unmarked.
@@ -1977,7 +1977,7 @@ and its exit are on main.
     `OtherStep.callFrame`) and by the call's own (`OwnStep.markMtCall`:
     an iteration of its record writes what it reserves, each object
     once, an iteration of another record's writes apart from it, a
-    caught failure is excluded by `OwnStep.walk`, and the finish, by
+    caught failure is excluded by `OwnStepM.walk`, and the finish, by
     `MarkSplit.finish`'s `res ⊆ done`, has marked all of `M`, its
     encodings giving the count words). Tested
     (`tests/LeanObjectModelTests/MarkSplit.lean`): the sticky reset run
@@ -1992,7 +1992,7 @@ and its exit are on main.
     `OwnStep`, `Discipline`): a walk parks the call's references and its
     caller's (`hf`, a suspended frame of the same thread, whose
     references the runtime's `lean_mark_mt` counts as the thread's;
-    `OwnStep.walk`'s `calls` and `Discipline.callParked` bound the
+    `OwnStepM.walk`'s `calls` and `Discipline.callParked` bound the
     call's records' parked references by `mine + hf`). The own-step
     relation is indexed by two protected sets (`OwnStepM A Q₀ Q`): `Q₀`
     for its primitive, allocator and update steps, `Q` for what its
@@ -2242,7 +2242,7 @@ and its exit are on main.
     big-number contracts and a whole `lean_apply_n`, `ApplyAux.nestRun`,
     whose code's runs, those `CodeRunsAt` gives for the contracts'
     outcomes, may have the other threads' steps inside them, and the
-    in-place updates of what the caller lends the call, `OwnStep.update`
+    in-place updates of what the caller lends the call, `OwnStepM.update`
     outside the own steps' protected `Q₀`, as in `GRun.callMut`) among the
     other threads' (`OtherStep`, protecting `Q`), from a state of the
     discipline, the premises of those forms are derived
@@ -2310,7 +2310,7 @@ and its exit are on main.
       what it marks (proved for the call's own walk,
       `MarkMtCall.realize_ret`, and for any marking's own steps alone);
       the caught failure of the call's walk interleaved (its record's
-      `fail`, which `OwnStep.walk` excludes);
+      `fail`, which `OwnStepM.walk` excludes);
       a concrete cleanup run spending a parked reference (`spendLive`
       and `spendDel` are exercised by the general lemmas, not by a
       fixture; a `spendDel` fixture needs a `DelStep.start`'s bytes);

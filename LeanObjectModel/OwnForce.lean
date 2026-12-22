@@ -18,7 +18,7 @@ public import LeanObjectModel.BigTempHolders
 `lean_thunk_get_core(t)` (v4.38.0-rc1, object.cpp:550-584), whose
 single-threaded path (`ThunkForce`) is, in the runtime's order:
 1. `m_closure` exchanged with null (`SlotStore.thunkClaim`, an in-place
-   update of the thunk, `OwnStep.update`: the closure's reference, the
+   update of the thunk, `OwnStepM.update`: the closure's reference, the
    thunk's, now the call's);
 2. `lean_apply_1(c, lean_box(0))`, which consumes `c`: its release (the
    exclusive free, or the fixed arguments' increments and the drop) and

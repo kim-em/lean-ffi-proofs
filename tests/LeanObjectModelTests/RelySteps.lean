@@ -2261,10 +2261,10 @@ example {c p : Nat → Nat} {s s' : RunState} {b : Nat × Nat} (hh : s.hfTok b)
 
 /-! ### The call's own allocation
 
-Non-vacuity of `OwnStep.alloc`: the call itself allocates the block at
+Non-vacuity of `OwnStepM.alloc`: the call itself allocates the block at
 `0x40` (its token now the call's, `mineTok`), initializes it, and adopts
 `C` there, the one reference to it the call's (`mine`). Each step is an
-`OwnStep` (`OwnStep.alloc`), the run a `GRun` of the call's steps, and
+`OwnStep` (`OwnStepM.alloc`), the run a `GRun` of the call's steps, and
 `GRun.call` gives the discipline after each, with the token partition
 (`Discipline.tokens`, `OwnStepM.tokens_part`). -/
 

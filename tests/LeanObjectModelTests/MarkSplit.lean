@@ -27,7 +27,7 @@ on the heaps of the marking tests:
   fails, the record is kept, failed, its objects reserved, the child
   reserved and not marked, no split step changes it, and the run
   realizes `MarkResults`' `failed` state (`MarkSplit.realize_failed`);
-- the call's own marking (`OwnStep.walk`, a `Marking.byCall` record):
+- the call's own marking (`OwnStepM.walk`, a `Marking.byCall` record):
   the sticky reset's start, iteration and finish as own steps, their run
   accounted with no logical change (each `MarkAccounted`), and the
   discipline kept across them, the record in progress parking the call's
@@ -810,11 +810,11 @@ theorem released_marked (rd' : ByteReader) {c : Nat → Nat} {s' : GState}
   | erase hi _ _ _ hdn _ =>
     cases hone hi; rw [hd] at hdn; cases hdn
 
-/-! ## The call's own marking (`OwnStep.walk`)
+/-! ## The call's own marking (`OwnStepM.walk`)
 
 The sticky reset of the first section, run by the call: the record is the
 call's own (`Marking.byCall`), parking the call's reference to the lone
-object. Its start, iteration and finish are own steps (`OwnStep.walk`,
+object. Its start, iteration and finish are own steps (`OwnStepM.walk`,
 consuming and producing nothing), and the run of them is accounted
 (`TRun.accounting`) with no logical change: each step is `MarkAccounted`,
 the iteration's count write `markMtRc`'s, its ledger the reset's
@@ -1000,7 +1000,7 @@ example : ∃ rd' : ByteReader, (ss3 rd').V.heap 0x100 = some (⟨markMtRc cs, 8
 A leaf at count 2 whose caller keeps one reference over the call and
 passes the other: the call holds one (`mine`), its frame the other
 (`hf`), and the call's own `lean_mark_mt` parks both, as the runtime's
-does (`OwnStep.walk`'s `parked ≤ mine + hf`; at `parked ≤ mine` the
+does (`OwnStepM.walk`'s `parked ≤ mine + hf`; at `parked ≤ mine` the
 start would be no own step). -/
 
 def c2 : Int := 2
@@ -1075,7 +1075,7 @@ theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   callOne := (GState.callIdle_nil rfl).callOne
 
 /-- **The callee marks a leaf its caller also holds**: the start of the
-call's own marking of the count-2 leaf is an own step (`OwnStep.walk`)
+call's own marking of the count-2 leaf is an own step (`OwnStepM.walk`)
 parking both references, one more than the call's (`callParked`
 exceeds `mine`), and it keeps the discipline (`OwnStep.discipline`). -/
 theorem parks_frame : ∃ rd, OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0 rd)) (kr (kg1 rd)) ∧
