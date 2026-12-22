@@ -227,6 +227,15 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
     have hl : (leBytes 8 9).length = 8 := by decide
     simp only [he, hl, List.length_nil, Layout.ctorObjsOff] at h1 h2; omega
 
+/-- The update changes only its box (`GState.Changed`): its heap entry
+and its bytes, which are its own storage. -/
+theorem changed₁ {x : Nat} (hx : s₀.g.Changed s₁.g x) : x = 0x300 :=
+  hx.elim (fun h => Classical.byContradiction fun e => h (off₁ e)) fun hb =>
+    hb.eq_of_writes writes₁ fun z o hz e => by
+      have hm := mem_of_lookup (l := l₀) hz
+      simp only [l₀, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> first | decide | exact absurd rfl e
+
 /-- The third thread's update is another thread's step: it changes only
 its own box, which it alone holds. -/
 theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
@@ -240,14 +249,14 @@ theorem step₁ : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₀ s₁ := by
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx
-    · obtain rfl : x = 0x300 := Classical.byContradiction fun e => hx (off₁ e)
+    · obtain rfl : x = 0x300 := changed₁ hx
       exact .inr (.inl (.root (.inl (by decide))))
     · exact absurd hx (Nat.lt_irrefl 0)
   · by_cases e : x = 0x300
     · subst e; cases hx; simp [E, ObjBody.refs, ObjBody.fields] at hy
     · rw [show s₁.g.V.heap x = s₀.g.V.heap x from off₁ e] at hx; rw [hx] at hy
       exact absurd hy (Nat.lt_irrefl _)
-  · obtain rfl : x = 0x300 := Classical.byContradiction fun e => hne (off₁ e)
+  · obtain rfl : x = 0x300 := changed₁ hne
     decide
   · by_cases e : x = 0x300
     · subst e; cases ho'; simp [E, ObjBody.refs, ObjBody.fields] at hlt

@@ -290,7 +290,7 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
-    rcases h.access b (.inl hne) with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩
+    rcases h.access_heap b hne with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩
     · rw [h0] at hb; cases hb
     · exact hna ha.accessible
     · exact hnd ha

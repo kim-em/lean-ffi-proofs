@@ -179,7 +179,7 @@ theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
   · -- the thunk changes, which the other thread holds; the closure it
     -- gains a reference to hangs from it
     rcases hx with hx | hx
-    · obtain rfl := V₁_ne' hx
+    · obtain rfl := V₁_ne' (hx.heap_of_rd rfl)
       exact .inr (.inl (.root (.inl (by decide))))
     · rw [p₁_eq] at hx
       by_cases e : x = 0x80
@@ -193,7 +193,7 @@ theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
       exact absurd hy (by simp [T₁, ObjBody.refs])
     · rw [show s₁.g.V.heap x = s₀.g.V.heap x from V₁_ne e] at hx
       rw [hx] at hy; simp at hy
-  · obtain rfl := V₁_ne' hx
+  · obtain rfl := V₁_ne' (hx.heap_of_rd rfl)
     cases ho; exact absurd hrc (by decide)
   · by_cases e : x = 0x40
     · subst e; cases ho; exact absurd hu (by decide)
@@ -252,7 +252,7 @@ theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
   · show c₂ q + 0 + hf q ≤ held₁ q
     rw [c₂_eq, hf_eq, held₁_eq, held_eq]; split <;> split <;> split <;> omega
   · rcases hx with hx | hx
-    · have e : x = 0x40 := Classical.byContradiction fun e => hx (V₂_ne e)
+    · have e : x = 0x40 := Classical.byContradiction fun e => hx.heap_of_rd rfl (V₂_ne e)
       subst e
       exact .inr (.inl (.root (.inl (show 0 + hf 0x40 + 0 < held₁ 0x40 by
         rw [hf_eq, held₁_eq, held_eq]; simp))))
@@ -262,7 +262,7 @@ theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
       exact absurd hy (by simp [T₂, ObjBody.refs, box_isScalar])
     · rw [show s₂.g.V.heap x = s₁.g.V.heap x from V₂_ne e] at hx
       rw [hx] at hy; simp at hy
-  · have e : x = 0x40 := Classical.byContradiction fun e => hx (V₂_ne e)
+  · have e : x = 0x40 := Classical.byContradiction fun e => hx.heap_of_rd rfl (V₂_ne e)
     subst e
     cases ho; exact absurd hrc (by decide)
   · by_cases e : x = 0x40

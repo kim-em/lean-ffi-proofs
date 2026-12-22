@@ -647,8 +647,10 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
   have hsh₀ : (s₀ rd).g.DelShape := .empty rfl rfl
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
+  have hl₀ : (s₀ rd).g.V.LaidOff A (fun _ => True) (s₀ rd).g.rd := hV.laid.laidOff
+  have hl₁ := (start rd hV).laid hl₀
   have h₁ : TempRun A Q caller 0x40 (s₀ rd) [] 0 [] [] 0 (t₁ rd) := by
-    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (RunState.consumed_of_nil rfl fun q => ?_) (RunState.pending_of_nil rfl fun q => ?_) rfl
+    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ hl₀ (RunState.consumed_of_nil rfl fun q => ?_) (RunState.pending_of_nil rfl fun q => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
@@ -665,7 +667,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
       · subst e; decide
       · rw [single_ne e] at this ⊢; omega
   have h₂ : TempRun A Q caller 0x40 (s₀ rd) [] 0 [] [] 0 (t₂ rd) := by
-    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (RunState.pending_of_nil rfl fun q => le₁ q) rfl
+    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ hl₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (RunState.pending_of_nil rfl fun q => le₁ q) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
@@ -1437,6 +1439,13 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
   rw [hL] at hp
   have hheap : ∀ x, x ≠ 0x40 → V₀.heap x = V₂.heap x := fun x hx => by
     rw [← V₃_eq]; simp [LeanHeap.setRc, hx]
+  have hw : WritesOnly (setRcBytes rd (-4)) rd 0x40 4 := fun x hx => by
+    simp only [setRcBytes]; split
+    · omega
+    · rfl
+  have hch : ∀ x, (u₂ rd).g.Changed (u₃ rd).g x → x = 0x40 := fun x hx =>
+    hx.elim (fun h => Classical.byContradiction fun e => h (hheap x e)) fun hb =>
+      hb.eq_of_writes hw apart₂.1
   refine ⟨.prim ⟨hp, ?_, rfl, show GlobalInv V₀ held₀ [] [] from
       ⟨globalCount_of_check (l := l₀) (by decide), fun _ h => nomatch h⟩,
       rfl, rfl, rfl, rfl, rfl⟩, RunState.notCall_of_nil rfl rfl fun q => ?_,
@@ -1465,9 +1474,9 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
     · subst h2; decide
     · simp [heldOf2 h1 h2, single_ne h2, other, caller, heldOf1 h1, heldOf1 h2]
   · -- it changes only the box, which the other threads hold
-    have : x = 0x40 := Classical.byContradiction fun e => by
+    have : x = 0x40 := by
       rcases hx with hx | hx
-      · exact hx (hheap x e)
+      · exact hch x hx
       · simp at hx
     subst this
     exact .inr (.inl (Accessible.other_of_nil rfl (.root (.inl (show other 0x40 + caller 0x40 <
@@ -1481,7 +1490,7 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
       rw [show (u₂ rd).g.V.heap x = some o from h, Prim.no_gain hp h hx y] at hy
       simp at hy
   · -- the only single-threaded object it could change, `P`, it leaves
-    have : x = 0x40 := Classical.byContradiction fun e => hx (hheap x e)
+    have : x = 0x40 := hch x hx
     subst this; cases ho; exact absurd hrc (by decide)
   · rw [Prim.no_gain hp ho ho' y] at hlt; exact absurd hlt (Nat.lt_irrefl _)
 
