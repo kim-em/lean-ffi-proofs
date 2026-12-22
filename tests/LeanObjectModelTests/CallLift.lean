@@ -53,8 +53,9 @@ the same conditions).
     (`FreeObject` frees any block at its base; the free's
     `AllocBacked` clause, the sized free's size);
   - a rewrite taking out the reference to a multi-threaded object the
-    caller protects and holds (the write's `keepQ` clause, which
-    `OwnStepM.update` asks frame-independently).
+    caller protects and holds (the write's clause over every slot and
+    owning edge, which implies `OwnStepM.update`'s frame-independent
+    stable-slot `keepQ`; both fail here).
 - **A lift in the domain**: the drop of a string the call alone holds,
   a run of own steps to the lifted next state (`CallStep.liftOwn`), and
   from its entry, every entry condition met, with no per-step premise
@@ -606,8 +607,12 @@ The constructor `kO` at `0x40`, held by the call alone, has the one field
 `0x80`, a multi-threaded constructor at count 2 that the caller
 protects (`Q`) and holds directly. The call rewrites `kO`'s field to a
 scalar, taking its reference to `0x80`: the caller still retains
-`0x80`, but `OwnStepM.update`'s `keepQ` is frame-independent, and the
-lift's write clause, which asks it, fails. -/
+`0x80`, but the lift's write clause fails: it asks the rule over every
+slot and owning edge (stronger than `OwnStepM.update`'s stable-slot
+`keepQ`, which it implies, `UpdateAct.keepQ_of_refs`), and here both
+fail, as the constructor's field is a stable slot pointing straight at
+the protected object; both rules are frame-independent. The coverage
+gap is queued as KEEPS. -/
 
 def kB : Obj := (⟨-2, 8, 0, 0⟩, .ctor [] [])
 

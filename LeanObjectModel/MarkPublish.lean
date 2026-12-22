@@ -209,8 +209,6 @@ theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → N
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0) {v₁ : RunState}
     (hsw : ThunkForceShared.ShareWalk A Ψ Q hf t (σ.thunkClaim t hdr size c rd₁) v₁)
     (hmv₁ : ∀ q, v₁.mine q = σ.mine q + argRefs [c] q)
@@ -224,7 +222,7 @@ theorem ThunkForceShared.mixedRunApplyPrivate {Q : Nat → Prop} {hf : Nat → N
       u.mine = σ.mine ∧ (∃ hdr₂, u.g.V.heap t = some (hdr₂, .sealed .thunk size [r, 0])) ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧
       ThunkForceShared.MixedOutcome A Ψ Q hf t r σ v₁ u₀ u ∧ u₀.g.V = V₂ ∧ u₀.g.rd = rd₂ :=
-  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hkeep hw1 hz1 hsw hmv₁ happ
+  ThunkForceShared.mixedRunApplyWith σ hd hl htk hidle hQt hft ht hc hpos hw1 hz1 hsw hmv₁ happ
     hAD hsc fun _ hd₀ hl₀ _ hui huV hurd hmu hP =>
       let ⟨v, hph, _, hpub⟩ := ThunkForceShared.MarkPhase.of_result (Ψ := Ψ) hd₀ hl₀ hui
         (fun hs => by rw [hmu r]; simp [resultRefs, hs]) (hP rfl huV hurd)

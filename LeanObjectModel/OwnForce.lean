@@ -118,8 +118,6 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
     {size c : Nat} {rd₁ : ByteReader} (hd : Discipline Q hf σ) (hl : σ.Laid A hf) (hQt : Q t)
     (hft : 1 ≤ hf t) (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle) :
     OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Qm hf (fun _ => 0) (argRefs [c]) σ (σ.thunkClaim t hdr size c rd₁) := by
   obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
@@ -133,12 +131,7 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
   have hpriv := hd.owned t _ hQt ht hpos
   refine .update (y := t) (o := (hdr, .sealed .thunk size [0, c])) (o' := (hdr, .sealed .thunk size [0, 0]))
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
-      keepQ := fun u hu _ a oa hq hoa hneg => (by
-        have : u = c := by
-          rw [argRefs_singleton] at hu; simp only [resultRefs] at hu; split at hu
-          · exact (‹_ ∧ _›).1
-          · omega
-        subst this; exact hkeep a oa hq.1 hq.2 hoa hneg),
+      keepQ := fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu,
       consumed_le := fun _ => Nat.zero_le _,
       recv := (by have := hd.held_ge t; show 0 < σ.g.held t; omega), view := rfl,
       held := (by funext q; simp [RunState.thunkClaim]), ledger := rfl, D := rfl, dels := rfl,
@@ -170,7 +163,7 @@ theorem OwnStepM.thunkValue {Q Qm : Nat → Prop} {hf : Nat → Nat} (u : RunSta
   have hpriv := hd.owned t _ hQt ht hpos
   refine .update (y := t) (o := (hdr, .sealed .thunk size [0, 0])) (o' := (hdr, .sealed .thunk size [r, 0]))
     { obj := ht, act := hact, guard := hpos, notQ := fun h => h.2 rfl, notD := hD, noStale := hst,
-      keepQ := fun _ hu => absurd hu (Nat.lt_irrefl 0),
+      keepQ := fun _ hu => by simp [ObjBody.stable, ObjBody.refs] at hu,
       consumed_le := fun q => Nat.le_trans (hm q) (Nat.le_trans (Nat.le_add_right _ _) (hd.held_ge q)),
       recv := (by have := hd.held_ge t; have := hm t; omega),
       view := rfl, held := (by funext q; simp [RunState.thunkStore]), ledger := rfl, D := rfl,
@@ -240,11 +233,11 @@ theorem GRun.unshared_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
 gives, at the states where the steps run:
 - at `σ`, for the unforced thunk with closure `c`: an unshared count
   (`Obj.UpdateGuard`: positive, or overflowed from a single-threaded
-  count, at or below `LEAN_RC_STUCK_ST`), and the exchange's rule for the
-  protected objects of the call's own steps (`UpdateStep.keepQ`): the
-  closure's reference, which the thunk gives up, reaches none of them at
-  a negative count (multi-threaded, or overflowed single-threaded)
-  through owning edges;
+  count, at or below `LEAN_RC_STUCK_ST`); the exchange's rule for the
+  protected objects of the call's own steps (`UpdateStep.keepQ`) asks
+  nothing of the closure: its slot is not a stable one, which the
+  discipline's retention never counts on, so the closure may capture a
+  protected object, multi-threaded or not;
 - at the state the exchange leaves (`RunState.thunkClaim`, at the
   exchange's bytes), the domain of `lean_apply_1(c, lean_box(0))`
   (`ApplyDom`, its code's contract among other threads there,
@@ -269,8 +262,6 @@ def ForceDom (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat →
     (σ : RunState) (t : Nat) : Prop :=
   ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
     isUnshared hdr.rc = true ∧
-    (∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a) ∧
     ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
       ApplyDom A Ψ Q Q hf S E (fun _ _ => True) 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
       ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →
@@ -316,14 +307,14 @@ theorem ThunkForce.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} 
       u.g.V = V' ∧ u.g.rd = rd' ∧ u.mine = σ.mine ∧ u.hfTok = σ.hfTok ∧
       Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle := by
   obtain ⟨hdr, size, c, ht, hc0, rd₁, hw1, hz1, V₂, rd₂, hdr₂, happ, ht2, rfl, hw2, hv2⟩ := h
-  obtain ⟨hpos, hkeep, hrest⟩ := hdom hdr size c ht
+  obtain ⟨hpos, hrest⟩ := hdom hdr size c ht
   obtain ⟨hAD, hscal⟩ := hrest rd₁ hw1 hz1
   have hQ₀ : ∀ a, (fun a => Q a ∧ a ≠ t) a → Q a := fun a h => h.1
   have hM : ∀ a, Q a → ¬ (Q a ∧ a ≠ t) → 0 < hf a := fun a hq hn => by
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
   -- the claim
-  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc0 hpos hkeep hw1 hz1 hidle
+  have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc0 hpos hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs1.discipline_mut hQ₀ hM hd
   have hl₁ := hs1.laid (hd.mono hQ₀) hl
   have ht₁ := hs1.tokens hl htk

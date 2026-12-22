@@ -115,7 +115,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
       ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
       u₀.g.rd = rdr :=
   ThunkForceShared.mixedRunApply (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl (by decide) rfl
-    (by decide) (by decide) hkeep hw₁ hz₁ share (fun _ => rfl) (happ E) (hdomQ E fun _ _ => trivial)
+    (by decide) (by decide) hw₁ hz₁ share (fun _ => rfl) (happ E) (hdomQ E fun _ _ => trivial)
     (fun h => absurd h (by decide)) fun u₀ _ _ _ _ huV _ _ => markK u₀ huV
 
 /-- **The same, the marking derived**
@@ -130,7 +130,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
       ThunkForceShared.MixedOutcome A [] Q caller 0x40 0x100 σ m₃ u₀ u ∧ u₀.g.V = Vr ∧
       u₀.g.rd = rdr :=
   ThunkForceShared.mixedRunApplyPrivate (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl
-    (by decide) rfl (by decide) (by decide) hkeep hw₁ hz₁ share (fun _ => rfl) (happ E)
+    (by decide) rfl (by decide) (by decide) hw₁ hz₁ share (fun _ => rfl) (happ E)
     (hdomQ E fun _ hu _ _ _ => .inr (.inl ⟨K₂, hu, by decide⟩))
     (fun h => absurd h (by decide))
 
@@ -158,7 +158,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u₀ u : RunState),
   obtain ⟨v, hph, hpub⟩ := markK u₀ huV
   obtain ⟨c, p, u, hR, hm, -, hdu, -, -, -, hO⟩ :=
     ThunkForceShared.mixedRunAt (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl (by decide) rfl
-      (by decide) (by decide) hkeep hw₁ hz₁ share hrun.of_above hmu hui (fun h => absurd h (by decide))
+      (by decide) (by decide) hw₁ hz₁ share hrun.of_above hmu hui (fun h => absurd h (by decide))
       hph hpub
   exact ⟨c, p, u₀, u, hR, hm, hdu, hO⟩
 

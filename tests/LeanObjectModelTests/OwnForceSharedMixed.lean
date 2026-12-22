@@ -161,15 +161,11 @@ theorem hM : ∀ a, Q a → ¬ Qt a → 0 < caller a := fun a hq _ => by
   have e : a = 0x40 := hq
   subst e; decide
 
-theorem hkeep : ∀ a oa, Q a → a ≠ 0x40 → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-    ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = 0x80) a :=
-  fun _ _ ha hne _ _ => absurd ha hne
-
 /-- The claim, its marking's protected objects `Q` (`mixedRun` takes it
 so for the discipline after it). -/
 theorem claim : OwnStepM A [] Qt Q caller (fun _ => 0) (argRefs [0x80]) σ σ₁ :=
   OwnStepM.thunkClaim (A := A) (Qm := Q) σ disc laid rfl (by decide) rfl (by decide) (by decide)
-    hkeep hw₁ hz₁ (GState.callIdle_nil rfl)
+    hw₁ hz₁ (GState.callIdle_nil rfl)
 
 theorem disc₁ : Discipline Qt caller σ₁ :=
   ((claim.discipline_mut hQ₀ hM disc).2.1).mono hQ₀
@@ -505,7 +501,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
   have huK : u.g.V.heap 0x100 = some K₂ := by rw [huV]; exact Vr_K
   obtain ⟨c, p, hgrun, hmine, hT, hdu, hlu, htu, hiu⟩ :=
     ThunkForceShared.mixedRun (A := A) σ disc laid toks (GState.callIdle_nil rfl) rfl (by decide) rfl
-      (by decide) (by decide) hkeep hw₁ hz₁ hmid hmu hui (fun h => absurd h (by decide))
+      (by decide) (by decide) hw₁ hz₁ hmid hmu hui (fun h => absurd h (by decide))
       (hdr₂ := tHdr₂) (by rw [huV]; exact Vr_T) (by decide)
       (fun _ x hx => by
         obtain rfl := leaf_only huK rfl hx

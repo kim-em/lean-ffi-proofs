@@ -3959,6 +3959,69 @@ theorem Retained.lretained {hf : Nat → Nat} {g : GState} {x : Nat} (h : Retain
     obtain ⟨o', ho', -, hge⟩ := GState.logHeap_some ho
     exact .edge ih ho' (Nat.lt_of_lt_of_le hlt (hge _)) hP
 
+/-- Refilling a window's slot keeps the body's stable edges: a ref has no
+closure slot. -/
+theorem ObjBody.stable_refill_count_ge (w : Nat) (b : ObjBody) (z : Nat) :
+    b.stable.refs.count z ≤ (b.refill w).stable.refs.count z := by
+  unfold ObjBody.refill
+  split
+  · simp [ObjBody.stable, ObjBody.refs]
+  · exact Nat.le_refl _
+
+/-- Owning reach through the heap's stable slots is owning reach through
+the stable slots of the heap retention reads. -/
+theorem OwnedReach.stable_logHeap {g : GState} {L : List InFlight} {P roots : Nat → Prop}
+    {x : Nat} (h : OwnedReach g.V.heap.stable L P roots x) :
+    OwnedReach g.logHeap.stable L P roots x := by
+  induction h with
+  | root h => exact .root h
+  | edge _ ho hlt hP ih =>
+    obtain ⟨o, hoV, rfl⟩ := LeanHeap.stable_some ho
+    obtain ⟨o', ho', -, -⟩ := GState.logHeap_some hoV
+    refine .edge ih (LeanHeap.stable_eq_some ho') (Nat.lt_of_lt_of_le hlt ?_) hP
+    unfold GState.logHeap at ho'
+    split at ho'
+    · next w _ => rw [hoV] at ho'; cases ho'; exact ObjBody.stable_refill_count_ge w _ _
+    · rw [hoV] at ho'; cases ho'; exact Nat.le_refl _
+
+/-- `UpdateStep.keepQ` looks the protected objects up in the heap and
+follows reach through the stable slots of the heap retention reads
+(`GState.logHeap`: an open get window's ref holding its saved word).
+Looking them up in the heap retention reads instead is the same rule:
+the two have the same objects and headers, the windows changing only a
+ref's slot (`GState.logHeap_some`, `GState.logHeap_some_inv`). -/
+theorem GState.keepQ_lookup_logHeap {g : GState} {Q : Nat → Prop} {o o' : Obj} :
+    (∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a) ↔
+    (∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.logHeap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a) := by
+  constructor
+  · intro h u h1 h2 a oa hq ho hn
+    obtain ⟨o₀, ho₀, he⟩ := GState.logHeap_some_inv ho
+    exact h u h1 h2 a o₀ hq ho₀ (by rw [← he]; exact hn)
+  · intro h u h1 h2 a oa hq ho hn
+    obtain ⟨o₁, ho₁, he, -⟩ := GState.logHeap_some ho
+    exact h u h1 h2 a o₁ hq ho₁ (by rw [he]; exact hn)
+
+/-- `UpdateStep.keepQ`'s rule, reach read through the stable slots of the
+heap retention reads, implies the rule read in the heap alone: reach
+through the heap's stable slots is reach through those of the heap
+retention reads (`OwnedReach.stable_logHeap`), so the rule read in the
+heap retention reads admits no update the rule read in the heap alone
+rejects. The converse need not hold while a
+window is open: the heap's ref then holds no edge to the word the window
+saved, which retention still reads (`StableReach`). -/
+theorem GState.keepQ_phys {g : GState} {Q : Nat → Prop} {o o' : Obj}
+    (h : ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.logHeap.stable g.L (fun _ => True) (· = u) a) :
+    ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach g.V.heap.stable g.L (fun _ => True) (· = u) a :=
+  fun u h1 h2 a oa hq ho hn hr => h u h1 h2 a oa hq ho hn hr.stable_logHeap
+
 /-- With no get window open, what the caller retains reading the windows
 as their slots it retains. -/
 theorem LRetained.retained_of_noWin {hf : Nat → Nat} {g : GState} (hw : ∀ y, g.getWin y = none)
@@ -4681,17 +4744,32 @@ step frames the bytes to the object's extent (`writes`) and keeps its
 encoding (`objAt`), not every byte of the extent (as for an assumed
 step, `EnvStep.assumed`; `EnvStep.slot`'s and `EnvStep.write`'s byte
 premises are their own). Its rule
-for `Q`: it updates no object of `Q`, and a reference it takes out of
-the object (`p`) to which the object keeps no edge reaches no
-multi-threaded object of `Q` through owning edges, reading open get
-windows as their slots (`GState.logHeap`), so what the caller
-retains of `Q` stays retained (`Retained.update`; a swap storing
-another reference to the same object loses no edge and is not
-constrained). That rule is frame-independent, so it holds of a frame's
-every enclosing frame (`OwnStepM.resume`); it is stronger than what
-retention needs: an update taking out the object's last edge on a path
-to a multi-threaded object of `Q` is outside it even when another
-path, or a reference of the caller, retains that object. Who may update `y` is the actor's rule
+for `Q`: it updates no object of `Q`, and a target whose last stable
+slot it empties (`ObjBody.stable`: a slot other than a thunk's closure
+slot; the object had a stable edge to it and has none after) reaches no
+multi-threaded object of `Q` through owning edges of stable slots
+(`LeanHeap.stable`), reading open get windows as their slots
+(`GState.logHeap`), so what the caller retains of `Q` through stable
+slots (`StableReach`, `Discipline.retained`) stays retained
+(`StableReach.update`; a swap storing another reference to the same
+object loses no edge and is not constrained). A thunk's claim of its
+closure (`SlotStore.thunkClaim`) empties no stable slot, so the rule
+asks nothing of it: the discipline never counts on a closure slot,
+which another thread may claim of a shared thunk at any step. The rule
+is implied by the same rule over every slot and owning edge
+(`UpdateAct.keepQ_of_refs`). It looks the protected objects up in the
+heap and follows reach through the stable slots of the heap retention
+reads; looking them up there too is the same rule
+(`GState.keepQ_lookup_logHeap`), and it implies the rule read in the
+heap alone (`GState.keepQ_phys`). The updated object `o` is the heap's:
+an update's target is unshared, so no get window is open on it
+(`GState.PendingWF.getWin_none`) and the heap retention reads holds the
+same body there. That rule is frame-independent, so it
+holds of a frame's every enclosing frame (`OwnStepM.resume`); it is
+stronger than what retention needs: an update emptying the object's
+last stable slot on a path to a multi-threaded object of `Q` is outside
+it even when another path, or a reference of the caller, retains that
+object (a frame-dependent form is queued as KEEPS). Who may update `y` is the actor's rule
 (`OwnStepM.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
 what a step changes of each object, its heap entry or a byte of its
 storage (`GState.Changed`), so a byte-only update (the object kept, a
@@ -4706,8 +4784,9 @@ structure UpdateStep (A : AddrProfile) (Q : Nat → Prop) (c p : Nat → Nat) (s
   notQ : ¬ Q y
   notD : y ∉ s.D
   noStale : ∀ z, s.L.count (.stale y z) = 0
-  keepQ : ∀ u, 0 < p u → o'.2.refs.count u = 0 → ∀ a oa, Q a → s.V.heap a = some oa → oa.1.rc < 0 →
-    ¬ OwnedReach s.logHeap s.L (fun _ => True) (· = u) a
+  keepQ : ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+    ∀ a oa, Q a → s.V.heap a = some oa → oa.1.rc < 0 →
+    ¬ OwnedReach s.logHeap.stable s.L (fun _ => True) (· = u) a
   consumed_le : ∀ q, c q ≤ s.held q
   recv : c y < s.held y
   view : s'.V = { s.V with heap := s.V.heap.set y o' }
@@ -7366,8 +7445,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   count guard (`Obj.UpdateGuard`), by the thread holding it: a slot's
   word exchanged for one the thread holds (a single-threaded thunk's
   forcing included), a reuse's retag and scalar stores, a scalar
-  array's or a string's bytes (`UpdateAct`); the
-  reference it takes out reaches no multi-threaded object of `Q`. The
+  array's or a string's bytes (`UpdateAct`); a target whose last stable
+  slot it empties reaches no multi-threaded object of `Q` through stable
+  slots (`UpdateStep.keepQ`; a thunk's claim of its closure empties
+  none). The
   call's own in-place updates are these steps too (`OwnStepM.update`),
   so the call's step is another call's;
 - a deletion's step (`DelStep`), the markings unmarked at the deletion
@@ -14372,13 +14453,30 @@ theorem UpdateAct.stable_lost {o o' : Obj} {c p : Nat → Nat} (h : UpdateAct o 
     rw [ObjBody.stable_eq hb₀] at hz; rw [ObjBody.stable_eq hb₁] at hz'
     exact ⟨by omega, hz'⟩
 
+/-- The rule over every slot (a reference the update takes out, `p`,
+the object keeping no edge to it, reaches no multi-threaded object of
+`Q` through owning edges) implies `UpdateStep.keepQ`'s over stable
+slots: a stable slot an update empties is a reference it takes out
+(`UpdateAct.stable_lost`), and owning reach through stable slots is
+owning reach. -/
+theorem UpdateAct.keepQ_of_refs {Q : Nat → Prop} {H G : LeanHeap} {L : List InFlight} {o o' : Obj}
+    {c p : Nat → Nat} (hact : UpdateAct o o' c p)
+    (h : ∀ u, 0 < p u → o'.2.refs.count u = 0 → ∀ a oa, Q a → H a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach G L (fun _ => True) (· = u) a) :
+    ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
+      ∀ a oa, Q a → H a = some oa → oa.1.rc < 0 →
+      ¬ OwnedReach G.stable L (fun _ => True) (· = u) a := fun u h1 h2 a oa hq ho hn hr =>
+  let ⟨hp, hz⟩ := hact.stable_lost h1 h2
+  h u hp hz a oa hq ho hn (OwnedReach.of_stable hr)
+
 /-- What the caller retains through stable slots survives an in-place
-update, or is reached through owning edges from what the update takes
-out (`p`), the object keeping no edge to it. -/
+update, or is reached through owning edges of stable slots from a
+target whose last stable slot the update empties. -/
 theorem StableReach.update {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState} {y : Nat} {o o' : Obj}
     (hu : UpdateStep A Q c p g g' y o o') (hw : g.getWin y = none) {x : Nat} (h : StableReach hf g x) :
     StableReach hf g' x ∨
-      OwnedReach g.logHeap g.L (fun _ => True) (fun u => 0 < p u ∧ o'.2.refs.count u = 0) x := by
+      OwnedReach g.logHeap.stable g.L (fun _ => True)
+        (fun u => 0 < o.2.stable.refs.count u ∧ o'.2.stable.refs.count u = 0) x := by
   have hwin : g'.getWin = g.getWin := by funext z; unfold GState.getWin; rw [hu.pend]
   have hly : g.logHeap y = some o := by unfold GState.logHeap; rw [hw]; exact hu.obj
   have hly' : g'.logHeap y = some o' := by
@@ -14389,7 +14487,6 @@ theorem StableReach.update {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState
   | root hr => exact .inl (.root hr)
   | @edge y₁ x os₁ hy ho₁ hlt _ ih =>
     obtain ⟨o₁, ho₁', rfl⟩ := LeanHeap.stable_some ho₁
-    have hle := ObjBody.stable_count_le o₁.2 x
     simp only at hlt
     rcases ih with ih | ih
     · by_cases e : y₁ = y
@@ -14399,10 +14496,10 @@ theorem StableReach.update {Q : Nat → Prop} {c p : Nat → Nat} {g g' : GState
         by_cases hx : 0 < o'.2.stable.refs.count x
         · refine .inl (.edge ih (LeanHeap.stable_eq_some hly') ?_ trivial)
           rw [hu.ledger, hu.noStale x]; exact hx
-        · exact .inr (.root (hu.act.stable_lost hlt (by omega)))
+        · exact .inr (.root ⟨hlt, by omega⟩)
       · refine .inl (.edge ih (LeanHeap.stable_eq_some (by rw [hlne _ e]; exact ho₁')) ?_ trivial)
         rw [hu.ledger]; exact hlt
-    · exact .inr (.edge ih ho₁' (by omega) trivial)
+    · exact .inr (.edge ih ho₁ hlt trivial)
 
 /-- **The common core of the step theorems**, for a step whose own
 protected objects `Q₀` are among the discipline's `Q`, the rest of `Q`
@@ -17163,8 +17260,8 @@ theorem OtherStep.discipline {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
       have hw' : w ∈ s.g.writers := List.mem_filterMap.2 ⟨_, hw, rfl⟩
       exact (hd.pendingEdge.hidden w hw') (LRetained.visible hd hrl)
   -- what the caller retains of the multi-threaded objects of `Q` survives: the step keeps
-  -- the bodies of what the caller retains, or is an update that takes out no reference
-  -- reaching one (`UpdateStep.keepQ`), or a ref's exchange that keeps what each level
+  -- the bodies of what the caller retains, or is an update that empties no stable slot
+  -- on a stable path to one (`UpdateStep.keepQ`), or a ref's exchange that keeps what each level
   -- retains (`RefSwapOK`)
   have hret : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 →
       (∃ o', s'.g.V.heap a = some o') ∧ StableReach hf s'.g a := by

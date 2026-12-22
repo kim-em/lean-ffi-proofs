@@ -49,7 +49,9 @@ and reserved blocks, in front of `κ`'s, and the caller's tokens `κ`'s.
   (`StaleOnly`: a count of 1 and the call's reference do not make it
   exclusive while another thread's increment of it is pending), a
   free's object allocator-backed, and a write's lost references on no
-  owning path to a multi-threaded object of `Q` (`UpdateStep.keepQ`).
+  owning path to a multi-threaded object of `Q` (over every slot and
+  owning edge, stronger than `UpdateStep.keepQ`'s stable-slot rule,
+  which it implies, `UpdateAct.keepQ_of_refs`).
 - **The domain from the entry** (`LiftEntry`, `LiftStepOK.of_entry`):
   each clause follows, at every state of the run, from conditions on
   the call's entry alone, which the run keeps: the ledger premise
@@ -196,7 +198,8 @@ the layout; each clause an implication from its operation's transition:
   changing): `a` is not of `Q`, every entry about it is a `stale` edge
   (`StaleOnly`, so it is exclusive), and a reference it loses the last
   slot to reaches no multi-threaded object of `Q` by owning edges
-  (`UpdateStep.keepQ`);
+  (implying `UpdateStep.keepQ`, which asks it of stable slots only,
+  `UpdateAct.keepQ_of_refs`; relaxing this clause is queued as KEEPS);
 - a free (`lean_free_object`) of `a` at count 1: `a` is not of `Q`,
   `StaleOnly`, and allocator-backed (`AllocBacked`).
 The storage operations ask nothing. -/
@@ -684,7 +687,8 @@ theorem CallStep.liftWriteOp {a : Nat} {o o' : Obj} {rd' : ByteReader} (hidle : 
     (hd.inv.1.held_live (a := a) (by have := hd.held_ge a; omega)).1
   refine .update ⟨ho, .rewrite hip (by rw [h1', h1]) he hobj.2.1 hutf, hip.guard h1, hQa, haD,
       fun z => List.count_eq_zero.mpr fun hm => hd.noSrc_of_mine ha _ hm rfl,
-      fun u hp hu b ob hq hb hneg => hkeep u (by omega) hu b ob hq hb hneg,
+      UpdateAct.keepQ_of_refs (.rewrite hip (by rw [h1', h1]) he hobj.2.1 hutf)
+        fun u hp hu b ob hq hb hneg => hkeep u (by omega) hu b ob hq hb hneg,
       fun q => by have := hle q; simp only [RunState.liftIn]; omega,
       by have := hd.held_ge a; simp only [RunState.liftIn] at this ⊢; omega, rfl,
       funext fun q => by have := hle q; simp only [RunState.liftIn]; omega, rfl, rfl, rfl, rfl, rfl,

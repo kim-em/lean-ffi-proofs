@@ -671,8 +671,6 @@ theorem ThunkForceShared.mixedRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : Ru
     (htk : σ.g.TokensOK) (hidle : σ.g.CallIdle) (hQt : Q t) (hft : 1 ≤ hf t)
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
-    (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
     {c₂ p₂ : Nat → Nat} {u : RunState}
     (hmid : GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf)
@@ -696,9 +694,9 @@ theorem ThunkForceShared.mixedRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : Ru
     have : a = t := Classical.byContradiction fun e => hn ⟨hq, e⟩
     subst this; omega
   -- the claim, of the unshared protected thunk
-  have hs0 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hkeep hw1 hz1 hidle
+  have hs0 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := Q) σ hd hl hQt hft ht hc hpos hw1 hz1 hidle
   have hs1 := OwnStepM.thunkClaim (Ψ := Ψ) (A := A) (Qm := fun a => Q a ∧ a ≠ t) σ hd hl hQt hft ht hc hpos
-    hkeep hw1 hz1 hidle
+    hw1 hz1 hidle
   obtain ⟨-, hd₁, -, -⟩ := hs0.discipline_mut hQ₀ hM hd
   have hd₁' := hd₁.mono hQ₀
   have hl₁ := hs0.laid (hd.mono hQ₀) hl

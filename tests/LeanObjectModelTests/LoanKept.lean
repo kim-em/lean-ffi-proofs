@@ -211,7 +211,7 @@ theorem upd₁ : UpdateStep A Q (fun _ => 0) (fun _ => 0) s₀.g s₁.g 0x300 (E
   notQ := id
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ _ hu := absurd hu (Nat.lt_irrefl 0)
+  keepQ := UpdateAct.keepQ_of_refs (.layout (objs := []) (sc := leBytes 8 7) (tag := 0) rfl (by decide) (by decide)) fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le _ := Nat.zero_le _
   recv := by decide
   view := rfl
@@ -309,7 +309,7 @@ theorem upd₂ : UpdateStep A Q (single 0x40) (fun _ => 0) s₁.g s₂.g 0x100 (
   notQ := id
   notD := List.not_mem_nil
   noStale _ := rfl
-  keepQ _ hu := absurd hu (Nat.lt_irrefl 0)
+  keepQ := UpdateAct.keepQ_of_refs actPush fun _ hu => absurd hu (Nat.lt_irrefl 0)
   consumed_le q := by
     show single 0x40 q ≤ heldOf hl₀ q
     by_cases e : q = 0x40
