@@ -2090,6 +2090,17 @@ example {c : Nat → Nat} {s' : RunState} :
       · subst e2; simp [s, l, LeanHeap.ofList, List.lookup] at obj; subst obj
         simp [leafSt] at hth
       · simp [s, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at obj
+  | @refx y o b hrefx =>
+    obtain ⟨obj, _, ok, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := hrefx
+    -- a ref's exchange needs a ref: neither object is one
+    obtain ⟨size, w, hth⟩ := ok.1
+    by_cases e1 : y = 0x40
+    · subst e1; simp [s, l, LeanHeap.ofList, List.lookup] at obj; subst obj
+      simp [box] at hth
+    · by_cases e2 : y = 0x80
+      · subst e2; simp [s, l, LeanHeap.ofList, List.lookup] at obj; subst obj
+        simp [leafSt] at hth
+      · simp [s, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at obj
 
 end OwnReach
 

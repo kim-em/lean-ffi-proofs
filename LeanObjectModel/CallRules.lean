@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.Runtime
+public import LeanObjectModel.Mark
 
 /-!
 # What a closure's code may do to the heap (decision 26 b′)
@@ -453,16 +454,29 @@ def CallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List
 /-! ## Interleaved observations -/
 
 /-- **One event of a call's execution among other threads**: an
-operation of the call's (`own t`, the call state it leads to), or one
+operation of the call's (`own t`, the call state it leads to); one
 modelled step of the other threads' (`env V rd`, the view and bytes it
-leaves): the call's own references and tokens are unchanged by it. The
-observation has one `env` event per such step (the lift asks one
-`OtherStep` of each, `ILifts`): several between two of the call's
-operations are consecutive events, and they may come before its first
-operation or after its last. -/
+leaves): the call's own references and tokens are unchanged by it; the
+call's `lean_mark_mt(w)` (`mark w reqs V rd`, its walk's worklist
+growth requests, in bytes, in order, and the view and bytes at its
+walk's finish, the other threads' changes between its start and its
+finish included: its walk's iterations interleave with their steps;
+the adapter records their steps before the start or after the finish,
+and all of them around a mark that returns at once, a scalar's or a
+shared root's, as `env` events, so the mark event spans exactly the
+walk, and a mark that returns at once changes nothing); or the
+call's `lean_st_ref_swap` of a ref `x` on its atomic path (`refSwap x
+t`, the call state it leads to: one atomic exchange, from the state the
+events before it leave). The observation has one `env` event per other
+threads' step outside a mark (the lift asks one `OtherStep` of each,
+`ILifts`): several between two of the call's operations are consecutive
+events, and they may come before its first operation or after its
+last, or inside a mark. -/
 inductive CallEvent where
   | own (t : CallState)
   | env (V : AllocView) (rd : ByteReader)
+  | mark (w : Nat) (reqs : List Nat) (V : AllocView) (rd : ByteReader)
+  | refSwap (x : Nat) (t : CallState)
 
 /-- The call state `s` at the view `V` and bytes `rd`, its references and
 tokens kept: as other threads' steps leave it. -/
@@ -473,11 +487,32 @@ def CallState.withView (s : CallState) (V : AllocView) (rd : ByteReader) : CallS
 def CallEvent.next (s : CallState) : CallEvent → CallState
   | .own t => t
   | .env V rd => s.withView V rd
+  | .mark _ _ V rd => s.withView V rd
+  | .refSwap _ t => t
 
 /-- The call states after each of the events, in order, from `s`. -/
 def CallEvent.states : CallState → List CallEvent → List CallState
   | _, [] => []
   | s, e :: evs => e.next s :: CallEvent.states (e.next s) evs
+
+/-- **How a call among other threads ends, aborting**: an end of the
+sequential calls' (`ordinary`, a failed allocation, a rejection, an
+internal failure or a panic), or the failure of the call's own
+`lean_mark_mt(w)` (`markFailed w prior n V rd`): its walk's worklist
+growth request of `n` bytes refused after the requests `prior` granted
+(`std::bad_alloc` from `new[]`, which no frame of the runtime library
+catches: under the uncaught premise, `MarkResult.uncaught`, the call
+ends there; the `lean` executable's own catch, `src/util/shell.cpp:358`,
+is outside it), the view and bytes at the failure. -/
+inductive ICallEnd where
+  | ordinary (why : CallEnd)
+  | markFailed (w : Nat) (prior : List Nat) (n : Nat) (V : AllocView) (rd : ByteReader)
+
+/-- The allocation requests of an end: an ordinary end's (`CallEnd.request`),
+or the failed mark's granted growth requests and the refused one. -/
+def ICallEnd.request : ICallEnd → List Nat
+  | .ordinary why => why.request
+  | .markFailed _ prior n _ _ => prior ++ [n]
 
 /-- **What an adapter observes of a call executing among other
 threads**: its events, its operations and the other threads' changes to
@@ -485,17 +520,75 @@ the view and bytes between them, in order, and, for an abort, how it
 ended. -/
 structure ICallObs where
   events : List CallEvent
-  ending : Option CallEnd
+  ending : Option ICallEnd
 
 /-- The sequential observation as an interleaved one: each state an
 operation's, no other thread's event. -/
-def CallObs.toI (obs : CallObs) : ICallObs := ⟨obs.states.map .own, obs.ending⟩
+def CallObs.toI (obs : CallObs) : ICallObs := ⟨obs.states.map .own, obs.ending.map .ordinary⟩
 
-/-- The states of an interleaved observation from `s`, as a
-(sequential-shaped) observation: its allocation attempts, and so its
-demand (`CallObs.demand`), are the call's own, the other threads'
-events changing no token of the call's. -/
-def ICallObs.proj (io : ICallObs) (s : CallState) : CallObs := ⟨CallEvent.states s io.events, io.ending⟩
+/-- The allocation requests of an event from `s`: the size of the block
+an operation granted (`CallState.grant`), a mark's worklist growth
+requests, and none of another thread's step or a ref exchange (which
+keeps the call's tokens, `RefSwapEffect`). -/
+def CallEvent.request (s : CallState) : CallEvent → List Nat
+  | .own t => (s.grant t).map (·.2)
+  | .mark _ reqs _ _ => reqs
+  | _ => []
+
+/-- The allocation requests of the events `evs` from `s`, in order. -/
+def CallEvent.requests : CallState → List CallEvent → List Nat
+  | _, [] => []
+  | s, e :: evs => e.request s ++ CallEvent.requests (e.next s) evs
+
+/-- The allocation attempts of the interleaved observation from `s`, in
+order: its events' (the blocks its operations were granted, its marks'
+worklist growth requests), then its end's, if it ended in a failed
+request. The other threads' requests are not the call's. -/
+def ICallObs.requests (io : ICallObs) (s : CallState) : List Nat :=
+  CallEvent.requests s io.events ++ (io.ending.map ICallEnd.request).getD []
+
+/-- The storage the interleaved observation from `s` asks for, as
+`CallObs.demand` counts it: its requests, each rounded up to a word,
+summed. A mark's growth requests are its `buffer`'s `new char[]`s, not
+Lean allocator requests (`AllocServes` promises service for the latter
+only); they are counted in the same budget. -/
+def ICallObs.demand (io : ICallObs) (s : CallState) : Nat := ((io.requests s).map align8).sum
+
+/-- **The call's `lean_st_ref_swap` of a ref `x` on its atomic path**
+(trusted, docs/TRUST.md), from `s` to `t`, in v4.38.0-rc1 (io.cpp
+`lean_st_ref_swap`; `Ref.set` is the swap with its result dropped,
+Init/System/ST.lean): `x` is a ref the call reads (`CallState.Reads`)
+holding the word `v`, at a count `ref_maybe_mt` sends down the atomic
+path (`lean_is_mt || lean_is_persistent`: `rc ≤ 0`), and the call
+exchanges `v` for a word `v'` whose reference it holds, by an atomic
+compare-and-swap on a word not null (the runtime loops while another
+thread's `lean_st_ref_get` has taken the word out, so neither word is
+null). The ref's header is kept; its reference to `v'` is the call's
+given up, its reference to `v` the call's gained (`ObjBody.refs`: none
+for a scalar); only its extent is written, to bytes that encode it. The
+call's tokens are kept. `lean_st_ref_swap`'s MT path marks `v'` first
+(`lean_mark_mt`, io.cpp), a `mark` event of its own before this one;
+at the exchange `v'` is so a scalar or an allocated object whose count
+is not `is_unshared` (what the mark returns, and no other thread makes a
+shared count unshared). The contract asks that state, not the mark
+event: a mark that returns at once (of a scalar or a shared value)
+changes nothing (`IRun.mark`), and the adapter may leave it out. The single-threaded path (`rc > 0`) is not
+yet a contract operation (`CallStep.write`'s `InPlace` admits no ref;
+queued as REFST). Nor is any ref exchange a sequential operation
+(`CallStep`), so a sequential execution has none and its embedding among
+other threads (`obs.toI`, all `own` events) no `refSwap`: a code whose
+sequential executions exchange a ref cannot meet `CodeSpec.LegalI`'s
+sequential clause yet (also REFST: a sequential exchange, either path,
+and `obs.toI` carrying it as a `refSwap` event). -/
+def RefSwapEffect (A : AddrProfile) (G : Nat → Prop) (s : CallState) (x : Nat) (t : CallState) : Prop :=
+  ∃ (o : Obj) (size v v' : Nat) (rd' : ByteReader),
+    s.Reads G x ∧ s.view.heap x = some o ∧ o.2 = .sealed .ref size [v] ∧ o.1.rc ≤ 0 ∧
+    v ≠ 0 ∧ v' ≠ 0 ∧ (IsScalar v' ∨ ∃ o', s.view.heap v' = some o' ∧ isUnshared o'.1.rc = false) ∧
+    (∀ q, (ObjBody.sealed .ref size [v']).refs.count q ≤ s.held q) ∧
+    WritesOnly s.bytes rd' x o.extent ∧ ObjAt A rd' x (o.1, .sealed .ref size [v']) ∧
+    t = ⟨{ s.view with heap := s.view.heap.set x (o.1, .sealed .ref size [v']) }, rd',
+      fun q => s.held q + o.2.refs.count q - (ObjBody.sealed .ref size [v']).refs.count q,
+      s.raw, s.resv⟩
 
 /-- **A run of operations among other threads' changes** from `s`
 through the events `evs` to the last state: each own event an operation
@@ -503,10 +596,13 @@ of the rules (`CallStep`) from the state before it, each other threads'
 event replacing the view and bytes, the call's references and tokens
 kept. Which changes the other threads may make is not the call's rule
 but the rely's (`OtherStep`, asked where the run is lifted, `ILifts`).
-Each of the call's operations is one atomic step here, from the state
-the events before it leave: an execution in which another thread's step
-falls inside one of the call's operations (between a shared count's
-check and its write, say) is not represented. Such executions are
+Each of the call's operations of an `own` event is one atomic step here,
+from the state the events before it leave, and so is a ref exchange
+(`refSwap`, its compare-and-swap); a mark (`mark`) is the one event
+other threads' steps fall inside, between its walk's start and finish.
+An execution in which another thread's step falls inside one of the
+call's other operations (between a shared count's check and its write,
+say) is not represented. Such executions are
 not yet covered (queued as OPSPLIT): an operation they arise in needs
 splitting into its atomic parts, as `lean_mark_mt` is (`MarkSplit`).
 In v4.38.0-rc1 these are `retain` and `drop` of a
@@ -516,25 +612,84 @@ the atomic update, lean.h `lean_inc_ref_n`, object.cpp
 (`lean_inc_ref_huge_n`'s chunks), and a `drop` whose deletion cascade
 reaches a thread-shared object (`lean_del_core`'s per-field `dec`);
 the other operations touch only single-threaded, persistent or
-call-owned storage, or are one allocator call or one atomic update. -/
+call-owned storage, or are one allocator call or one atomic update.
+Two of the call's operations on shared storage are events of their own:
+- `lean_mark_mt(w)` (`mark`), whose walk interleaves with the other
+  threads' steps: of a root the call holds a reference to (or a scalar):
+  every call of `lean_mark_mt` in v4.38.0-rc1
+  marks an object whose reference the calling thread owns, an `obj_arg` or a fresh object
+  (io.cpp 1581 `lean_st_ref_put`, 1598 `lean_st_ref_swap`, 1694 `lean_runtime_mark_multi_threaded`;
+  object.cpp 570 (`lean_thunk_get_core`, 550-584: a shared thunk's result r from `lean_apply_1`, guarded at 569),
+  676 `mark_mt_fn`, object.cpp 953 (`resolve_core`): on a task-manager thread, a task's result (no call's own mark event), or, through `lean_promise_resolve` (1401), a fresh `some value` the calling thread builds,
+  1237 `alloc_task`'s closure,
+  1334 a fresh bind closure; uv/signal, tcp, timer and udp's fresh handles, tcp/udp send's `obj_arg`
+  array, uv/util.h's fresh promise). Compiled code reaches marking only through these, so the
+  compiler passes an owned reference (incrementing a borrowed one first). A mark of a root the call only
+  borrows (a field of an object it holds) is no caller's: only foreign code calling the exported
+  `lean_mark_mt` on a borrowed field would make one, and that is outside the code contracts. The root is a machine word
+  (`w < addrSpace`, a `lean_object *`: `IsScalar` tests the tag bit,
+  not the width), in its domain (`MarkMtPre`), returning (`MarkRet`) as
+  the sequential walk from `w` over the view at the call does: to an
+  empty worklist, its growth requests `reqs`, at a view and bytes where
+  each object it marked holds `markMtRc` of its count at the call, its
+  count word so written, the rest of each marked object's bytes as they
+  were (the walk writes only `m_rc`, object.cpp:692-697, and no other
+  thread writes an object the call's record reserves); what else the
+  view and bytes show is the other threads' doing, as an `env` event's.
+  On a scalar or a shared root it returns at once (object.cpp:684),
+  changing nothing. A walk that asks for its worklist to grow (a
+  spilling mark) returns with its granted requests as `reqs` (the lift's
+  `MarkSegment` carries them); a walk whose growth request fails ends
+  the call (`ICallEnd.markFailed`, the lift's `MarkFailSegment`).
+  No mark is a sequential operation (`CallStep`), so a
+  sequential execution has none and `obs.toI` no `mark` event: a code
+  whose sequential executions mark (`Runtime.markMultiThreaded` of an
+  owned object) cannot meet `CodeSpec.LegalI`'s sequential clause yet
+  (queued as SEQMARK);
+- the atomic path of `lean_st_ref_swap` (`refSwap`, `RefSwapEffect`). -/
 inductive IRun (E : RuntimeEnv A) (G : Nat → Prop) : CallState → List CallEvent → CallState → Prop
   | nil (s : CallState) : IRun E G s [] s
   | own {s t u : CallState} {evs : List CallEvent} :
       CallStep E G s t → IRun E G t evs u → IRun E G s (.own t :: evs) u
   | env {s u : CallState} {V : AllocView} {rd : ByteReader} {evs : List CallEvent} :
       IRun E G (s.withView V rd) evs u → IRun E G s (.env V rd :: evs) u
+  | mark {s u : CallState} {w : Nat} {reqs : List Nat} {V : AllocView} {rd : ByteReader}
+      {evs : List CallEvent} :
+      (IsScalar w ∨ 0 < s.held w) → w < addrSpace → MarkMtPre w s.view →
+      ((IsScalar w ∨ ∃ o, s.view.heap w = some o ∧ isUnshared o.1.rc = false) →
+        V = s.view ∧ rd = s.bytes) →
+      MarkRet s.view.heap s.bytes w reqs V.heap rd →
+      IRun E G (s.withView V rd) evs u → IRun E G s (.mark w reqs V rd :: evs) u
+  | refSwap {s t u : CallState} {x : Nat} {evs : List CallEvent} :
+      RefSwapEffect A G s x t → IRun E G t evs u → IRun E G s (.refSwap x t :: evs) u
+
+/-- **The ends a policy permits a call among other threads**, from the
+state `s` its events reach: an ordinary end the sequential contract
+permits (`CallEnd.Permitted`), or the failure of a mark from `s` (in
+`IRun.mark`'s domain: a scalar or a root the call holds, a machine
+word, `MarkMtPre`) at its walk's growth request of `n` bytes after the
+granted requests `prior` (`MarkFailRet`, at the view and bytes of the
+failure). `new[]` may refuse any request; the refusal is the C++
+allocator's (`operator new`, libc `malloc` in the pinned runtime), not
+the Lean allocator's that `oomMax` bounds. -/
+def ICallEnd.Permitted (A : AddrProfile) (P : CallPolicy) (s : CallState) : ICallEnd → Prop
+  | .ordinary why => why.Permitted A P
+  | .markFailed w prior n V rd =>
+      (IsScalar w ∨ 0 < s.held w) ∧ w < addrSpace ∧ MarkMtPre w s.view ∧
+        MarkFailRet s.view.heap s.bytes w prior n V.heap rd
 
 /-- **The trusted effect contract of a call among other threads** on
 `args` from `V` and `rd`, for the interleaved observation `io` of its
 execution: `CallPost`'s, with the observed events a run among other
-threads' changes (`IRun`) from the entry state. -/
+threads' changes (`IRun`) from the entry state; an abort ends at the
+state the events reach, in a permitted end (`ICallEnd.Permitted`). -/
 def ICallPost (E : RuntimeEnv A) (G : Nat → Prop) (P : CallPolicy) (args : List Nat) (V : AllocView)
     (rd : ByteReader) (io : ICallObs) : Outcome (Nat × AllocView × ByteReader) → Prop
   | .ok (r, V', rd') => r < addrSpace ∧ io.ending = none ∧
       ∃ s, IRun E G (CallState.entry args V rd) io.events s ∧
         s.view = V' ∧ s.bytes = rd' ∧ s.held = resultRefs r ∧ s.raw = [] ∧ s.resv = []
-  | .abort => (∃ s, IRun E G (CallState.entry args V rd) io.events s) ∧
-      ∃ why, io.ending = some why ∧ why.Permitted A P
+  | .abort => ∃ s, IRun E G (CallState.entry args V rd) io.events s ∧
+      ∃ e, io.ending = some e ∧ e.Permitted A P s
 
 /-- A legal run is a run among other threads' changes with none. -/
 theorem LegalRun.iRun {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {tr : List CallState}
@@ -550,15 +705,30 @@ theorem CallEvent.states_own (s : CallState) (tr : List CallState) :
   | nil => rfl
   | cons t tr ih => simp only [List.map_cons, CallEvent.states, CallEvent.next, ih]
 
-theorem CallObs.toI_proj (obs : CallObs) (s : CallState) : obs.toI.proj s = obs := by
-  simp only [CallObs.toI, ICallObs.proj, CallEvent.states_own]
+/-- The sequential observation's requests are its interleaved form's. -/
+theorem CallObs.toI_requests (obs : CallObs) (s : CallState) : obs.toI.requests s = obs.requests s := by
+  have h : ∀ (s : CallState) (tr : List CallState),
+      CallEvent.requests s (tr.map .own) = (s.grants tr).map (·.2) := by
+    intro s tr
+    induction tr generalizing s with
+    | nil => rfl
+    | cons t tr ih =>
+      simp only [List.map_cons, CallEvent.requests, CallEvent.request, CallEvent.next, ih,
+        CallState.grants, List.map_append]
+  simp only [ICallObs.requests, CallObs.toI, CallObs.requests, h]
+  congr 1
+  cases obs.ending <;> rfl
+
+/-- The sequential observation's demand is its interleaved form's. -/
+theorem CallObs.toI_demand (obs : CallObs) (s : CallState) : obs.toI.demand s = obs.demand s := by
+  simp only [ICallObs.demand, CallObs.demand, CallObs.toI_requests]
 
 /-- A legal call's contract is its contract among other threads. -/
 theorem CallPost.iCallPost {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : CallPost E G P args V rd obs out) : ICallPost E G P args V rd obs.toI out := by
   match out, h with
-  | .ok (r, V', rd'), ⟨hr, he, s, hrun, h1⟩ => exact ⟨hr, he, s, hrun.iRun, h1⟩
-  | .abort, ⟨⟨s, hrun⟩, h1⟩ => exact ⟨⟨s, hrun.iRun⟩, h1⟩
+  | .ok (r, V', rd'), ⟨hr, he, s, hrun, h1⟩ => exact ⟨hr, by simp [CallObs.toI, he], s, hrun.iRun, h1⟩
+  | .abort, ⟨⟨s, hrun⟩, why, he, hp⟩ => exact ⟨s, hrun.iRun, .ordinary why, by simp [CallObs.toI, he], hp⟩
 
 end LeanObjectModel

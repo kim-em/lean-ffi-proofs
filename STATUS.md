@@ -1718,8 +1718,9 @@ and its exit are on main.
     events a run of the operation rules among such changes (`IRun`,
     `ICallPost`, `CodeSpec.LegalI`, which bounds the observation's own
     allocation attempts by `spec.bound` as `Legal` does: the other
-    threads' events change no token of the call's, so the attempts,
-    `ICallObs.proj`, are the call's own, and no separate concurrent
+    threads' events change no token of the call's, so the attempts and
+    its marks' growth requests, `ICallObs.demand`, are the call's own,
+    and no separate concurrent
     demand bound is needed). `ILifts` asks, recursively on the events
     from the actual run state the call state lifts to (`RunState.At`),
     each operation in its domain there (`LiftStepOK` at `Q₀`, the call's
@@ -1800,14 +1801,101 @@ and its exit are on main.
     restating it. It covers the interleavings a lifted run represents:
     every other threads' step during the code observed as an event
     (one leaving the view and bytes as they were included) that `ExecI`
-    lists, each a step of theirs at the callee's frame, each of the
-    code's operations atomic; `IEnvSteps`, whose operation case asks
+    lists, each a step of theirs at the callee's frame, except those
+    falling inside a `mark` event's walk (SC-1, below), which that event
+    covers, each of the code's other operations atomic; `IEnvSteps`, whose operation case asks
     every record of skips, is for the sequential executions and the
-    existence direction, not what an actual interleaving gives. Each of the call's operations is one
-    atomic step among the other threads' (`IRun`): an operation another
+    existence direction, not what an actual interleaving gives. Each of the call's operations but
+    `lean_mark_mt` is one atomic step among the other threads' (`IRun`): an operation another
     thread's step can fall inside (a shared count's check and write)
     is not yet covered (queued as OPSPLIT: such an operation split into
-    its atomic parts, as `lean_mark_mt` is). Indexed so, the hypotheses no longer
+    its atomic parts, as `lean_mark_mt` is). Two of the call's
+    operations on shared storage are events of their own (SC-1, trusted
+    definitions `CallEvent.mark`, `CallEvent.refSwap`, `RefSwapEffect`,
+    `IRun.mark`, `IRun.refSwap`, `MarkSegment`, and `ILifts`',
+    `IEnvSteps`' and `ILiftTrace`'s cases for them): the call's
+    `lean_mark_mt(w)` over its walk, from its start to its finish, its walk's
+    iterations interleaved with the other threads' steps (the contract's
+    `IRun.mark` asks `MarkRet` at the return: the sequential walk from
+    the root over the heap at the call run to its end, its growth
+    requests the event's `reqs`, the marked objects as it leaves them and
+    their bytes past their count words unchanged; the root one the call
+    holds, a machine word, `w < addrSpace`, the view and bytes unchanged
+    on the fast path; a mark whose growth request fails ends the call,
+    `ICallEnd.markFailed`, `MarkFailRet`; the demand `LegalI` bounds,
+    `ICallObs.demand`, counts its marks' requests; the
+    mark event spans exactly the walk, other threads' steps before its
+    start, after its finish or around a fast-path mark being `env`
+    events; the lift asks the rest at the end of every
+    `MarkSegment`, from an idle state to an idle one, the fast path on a
+    scalar or shared root, otherwise the call's start, busy own steps
+    among other threads', and its finish, its requests `reqs` (a
+    spilling walk's granted ones; none on the fast path); a walk whose
+    request is refused a `MarkFailSegment` (trusted: its start and busy
+    run, then the `fail` step on the call's record, a terminal step
+    outside `OwnStepM` and the discipline, after which the model reads
+    nothing under the uncaught premise, `MarkResult.uncaught`: no frame
+    of the runtime library catches `std::bad_alloc`, so the process
+    ends; the `lean` executable's own catch, `src/util/shell.cpp:358`,
+    is outside it), whose end
+    `MarkFailSegment.permitted` makes the contract's `markFailed`
+    through `MarkMtCall.Track.fail`; `MarkSegment.ret` derives `MarkRet`, byte
+    frame included, from a laid-out state of the discipline, through
+    `MarkMtCall.Track` (the record's lists the sequential walk's over the
+    start's heap, every field of a marked object outside the `MarkSet`
+    allocated and shared, the bytes the walk does not write kept), and
+    `MarkSegment.iRun` makes a segment the event), and the atomic
+    path of `lean_st_ref_swap` (`RefSwapEffect`; lifted as the call's own
+    `OwnStepM.refx` step under `RefSwapOK`, `RefSwapEffect.ownStep`; the
+    step's fields are `OwnRefx`, indexed by the ref, which
+    `ILiftTrace.refSwap` asks, so a lifted exchange of `x` is that
+    exchange, not another own step with the same transfers). The
+    generic lift (`IRun.iLifts`, A3d-2b) covers both: its idleness
+    premise now holds when the run has any non-`env` event, and the run
+    keeps it; `IRestarts` (trusted) restarts after a mark at every
+    segment's end, and at a ref exchange asks only what `RefSwapEffect`
+    does not give (the ref outside `Q₀`, a persistent ref being on the
+    atomic path too; `RefSwapOK` at `Q`) and the call's globals rooted,
+    the rest of the exchange's domain derived; tests derive `ILifts` of
+    the sticky reset's `[mark]`, of a `[refSwap]` (`SwapLift`) and of a
+    fast-path mark followed by an own write (`CallLiftI.lean`,
+    `RawBeside`, lifted end to end) from them.
+    Tests (`tests/LeanObjectModelTests/MarkEvent.lean`): the sticky
+    reset's mark as a segment, its contract return, a lifted run of
+    `[mark]` and `ILifts.run`'s end; a scalar root's fast path; a mark
+    event leaving its count unmarked no contract run, and one whose walk
+    would mark a protected root no segment; `Ref.set` on a multi-threaded ref a
+    `RefSwapEffect`, a single-threaded one's not; the call's own exchange
+    of a ref its caller retains an own step, and the lift's domain
+    rejecting one that cuts the caller's only path to a protected object.
+    Tests (`tests/LeanObjectModelTests/MarkSpill.lean`): a constructor
+    with 17 object fields, each `lean_box(0)`, whose marking makes one
+    256-byte growth request: met, a mark segment with `reqs = [256]`,
+    the contract's event and `ILifts.run`'s end; refused, a failing
+    segment whose end is a permitted `markFailed`, and no own step; a
+    constructor with 33 object fields, 32 boxed scalars and an
+    unshared child, whose marking's second request (512 bytes) is
+    refused after the first (256) is granted: a failing segment with
+    `prior = [256]`, the child, reserved and unmarked, kept. No theorem
+    yet reaches a failing segment from an aborting execution (the abort
+    clause of `ICallPost` is read by `CodeSpec.LegalI`, but no lift of
+    an aborting execution's events is stated).
+    Not yet covered: the C++ allocation service premise for a spilling
+    walk's requests (queued as SPILLSERVE); a mark as a sequential operation (`CallStep`
+    has none), carried by `obs.toI` as a `mark` event (until then a code
+    whose sequential executions mark, `Runtime.markMultiThreaded` on an
+    owned object, say, cannot meet `CodeSpec.LegalI`'s sequential
+    clause; queued as SEQMARK); a mark
+    reserving an object the caller lent to the call in place (in the
+    discipline's `Q` but not the own steps' `Q₀`; SC-2, with A3d); a
+    stuck single-threaded ref's exchange (STREF); the single-threaded
+    path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s
+    `InPlace` admits no ref), and a ref exchange as a sequential
+    operation that `obs.toI` carries as a `refSwap` event (until then a
+    code whose sequential executions exchange a ref cannot meet
+    `CodeSpec.LegalI`'s sequential clause; both queued as REFST); and the
+    application-level `Ref.set` (mark, exchange, drop of the old value),
+    queued under A3d. Indexed so, the hypotheses no longer
     range over other states of the same fields (Codex's round-3
     examples, tested on reachable states: a `MarkSplit.start` parking a
     reference after the return, which the next application's commitment
@@ -2191,8 +2279,9 @@ and its exit are on main.
       swap is not `RefSwapOK`;
     - `TwoPaths`: another path retains the box, so the swap is
       `RefSwapOK`.
-    Not yet covered: the call's own exchange (SC's `OwnStepM` arm) and a
-    stuck single-threaded ref (STREF).
+    The call's own exchange is `OwnStepM.refx` (SC-1), under the same
+    `RefSwapOK`, with no get window open on the ref (`OwnRefx.noWin`).
+    Not yet covered: a stuck single-threaded ref (STREF).
   - `r.get`'s null window (GETWIN-1; trusted definitions
     `PendingOp.refGet`, `PendingOp.getWord?`, `GState.getWin`,
     `GState.winCount`, `ObjBody.refill`, `GState.logHeap`, `LRetained`,

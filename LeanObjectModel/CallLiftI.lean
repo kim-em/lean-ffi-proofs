@@ -6,6 +6,7 @@ module
 
 public import LeanObjectModel.CallLift
 public import LeanObjectModel.OwnNest
+public import LeanObjectModel.MarkMtTrack
 
 /-!
 # A call's run among other threads as a caller run (milestone 5)
@@ -26,17 +27,25 @@ hf) (OtherStep A Ψ Q hf)`):
   of skips the operation may leave (`CallStepSkips`); the other threads'
   change, after every step of theirs (`OtherStep`, at `Q`) from `σ` to a
   state at the event's view and bytes, continuing there (the actual one
-  among them; one no step of theirs leaves asks nothing); each
+  among them; one no step of theirs leaves asks nothing); the call's
+  `lean_mark_mt`, after every mark segment from `σ` to a state at its
+  view and bytes (`MarkSegment`: the call's start, its busy own steps
+  among the other threads' and its finish, or the fast path); the
+  call's exchange of a shared ref, the exchange's own-step domain
+  (`RefSwapOK`) at `σ`, continuing at the lifted next state; each
   continuation asked only of a state of the discipline, laid out, with
   well-formed tokens.
 - **The other threads' steps a run takes** (`IEnvSteps`): for each of
-  their events, some step of theirs to its view and bytes; none for an
-  observation of the call's operations alone (`IEnvSteps.own`).
+  their events, some step of theirs to its view and bytes, and for each
+  mark some segment to its view and bytes; none for an observation of
+  the call's operations alone (`IEnvSteps.own`).
 - **Lifted runs** (`ILiftTrace`): for each operation, a run of the
   call's own steps alone, no other threads' step among them, to its
   lifted next state; for each other threads' event, a step of theirs to
-  its view and bytes, so every other threads' step of a lifted run is
-  one its observation names (none for an observation of the call's
+  its view and bytes; for each mark, a segment; for each ref exchange,
+  the call's own step (`OwnStepM.refx`, `RefSwapEffect.ownStep`); so
+  every other threads' step of a lifted run is one its observation
+  names, or inside one of its marks (none for an observation of the call's
   operations alone, `ILiftTrace.grun_own`). Under `ILifts`, from a
   state of the discipline at `Q`, laid out, with well-formed tokens,
   every lifted run ends at a state at the run's last call state where
@@ -46,18 +55,24 @@ hf) (OtherStep A Ψ Q hf)`):
   `ILifts.run`).
   An other threads' step keeps the call's tokens in the lists it found
   them in (`OtherStep.tok_mem`).
+- **A mark's segments, read** (`MarkSegment.ret`, `MarkSegment.iRun`):
+  a segment, a spilling one included, returns as the contract's mark
+  event says; a failing segment (`MarkFailSegment`, its last step the
+  `fail` on the call's record, after which the model reads nothing) ends as the
+  contract's `markFailed` says (`MarkFailSegment.permitted`).
 - **The sequential case** (`LegalRun.iLifts_entry`): a legal run, with
   no other thread's event, meets `ILifts` from the entry's conditions
   (`LiftEntry`), as `LegalRun.liftOwn_entry` lifts it.
 - **The generic lift** (`IRun.iLifts`): a run among other threads'
   changes meets `ILifts`, from a state of the discipline, laid out,
-  with well-formed tokens, at its first state, and, when the run has an
-  operation of the call's, the call's marking idle and its raw blocks
-  packable; the lift's conditions there when it starts with an
-  operation (`LiftAt`, trusted, `LiftEntry`'s at any state at the
-  call's); and what `IRestarts` (trusted) asks after each other
-  threads' change (`LiftAt` where an operation follows) and at the
-  end: along the call's operations the conditions carried as in the
+  with well-formed tokens, at its first state, the call's marking idle
+  when the run has an event other than the other threads', and its raw
+  blocks packable when it has an operation; the lift's conditions there
+  when it starts with an operation (`LiftAt`, trusted, `LiftEntry`'s at
+  any state at the call's); and what `IRestarts` (trusted) asks after
+  each other threads' change and each mark (`LiftAt` where an
+  operation follows), at each ref exchange (the part of its domain the
+  contract does not give) and at the end: along the call's operations the conditions carried as in the
   sequential case, each operation's domain derived from them
   (`LiftStepOK.of_entry`); after an other threads' change restarted at
   the state their step leaves, its own anchor with no skip
@@ -207,6 +222,346 @@ theorem RunState.liftIn_liftIn (κ : RunState) (K K₂ : List InFlight) (s t : C
     (κ.liftIn K s R Rv).liftIn K₂ t R' Rv' = κ.liftIn (K ++ K₂) t R' Rv' := by
   simp only [RunState.liftIn, List.append_assoc, Nat.add_sub_cancel]
 
+/-! ## The call's own `lean_mark_mt` among other threads -/
+
+/-- Another thread's step keeps the call marking. -/
+theorem OtherStep.busy {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := fun hi =>
+  hb (GState.callIdle_of_filter (by
+    rw [← h.callMarks]; exact List.filter_eq_nil_iff.mpr fun r hr => by simp [hi r hr]))
+
+/-- A step of a split marking keeps the global token lists. -/
+theorem MarkSplit.lists {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q s s') :
+    s'.raw = s.raw ∧ s'.resv = s.resv := by
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ hr hv => exact ⟨hr, hv⟩
+  | step _ _ _ _ _ _ _ _ _ _ _ _ hr hv => exact ⟨hr, hv⟩
+  | fail _ _ _ _ _ _ _ _ _ _ _ _ _ hr hv => exact ⟨hr, hv⟩
+  | finish _ _ _ _ _ _ _ _ _ _ hr hv => exact ⟨hr, hv⟩
+
+/-- **The call's own step from or to a busy marking is a walk step**
+(`OwnStepM.walk`): every other arm keeps the call idle. It keeps the
+call's references and tokens and the global token lists, it is a split
+marking's step checked against `Qm`, and it is a step for any protected
+set of the call's own steps. -/
+theorem OwnStepM.busy {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepM A Ψ Q Qm hf c p s s') (hb : ¬ s.g.CallIdle ∨ ¬ s'.g.CallIdle) :
+    (s'.mine = s.mine ∧ s'.mineTok = s.mineTok ∧ s'.g.raw = s.g.raw ∧ s'.g.resv = s.g.resv) ∧
+      (∀ Q', OwnStepM A Ψ Q' Qm hf c p s s') ∧ MarkSplit A Qm s.g s'.g := by
+  have hk : s'.g.marks = s.g.marks → s.g.CallIdle → False := fun hm hi =>
+    hb.elim (fun h => h hi) fun h => h (fun r hr => hi r (hm ▸ hr))
+  cases h with
+  | prim step => exact (hk step.marks ‹s.g.CallIdle›).elim
+  | alloc => exact (hk ‹s'.g.marks = s.g.marks› ‹s.g.CallIdle›).elim
+  | update step => exact (hk step.marks ‹s.g.CallIdle›).elim
+  | thunk => exact (hk ‹s'.g.marks = s.g.marks› ‹s.g.CallIdle›).elim
+  | refx h => exact (hk h.marks h.idle).elim
+  | walk step others calls one mine mineTok hfTok c0 p0 =>
+    exact ⟨⟨mine, mineTok, step.lists⟩, fun _ => .walk step others calls one mine mineTok hfTok c0 p0,
+      step⟩
+
+/-- **The call's own `lean_mark_mt(w)` among other threads, from an idle
+state `σ` to an idle state `τ`** (trusted, docs/TRUST.md, the domain of
+`ILifts`'s mark event): at once, `τ = σ`, on a scalar or a root not
+`is_unshared` (object.cpp:684), a machine word (`w < addrSpace`, as a
+`lean_object *` is; a walk's root is an object's address); otherwise the call's own step starting
+its record (`MarkSplit.start`, the call busy after it), rooted at `w`;
+the walk's iterations among other threads' steps, the call taking only
+steps that leave it busy (it does nothing else while it marks); and its
+own step after which it is idle again (the finish). The record's
+worklist growth requests when it finishes are `reqs` (`Marking.reqs`,
+granted: a walk whose worklist spills is one; none on the fast path,
+`reqs = []` there). A walk whose growth request fails has no segment but
+a failing one (`MarkFailSegment`). The call's own steps are its walk's
+(`OwnStepM.busy`), whose reservations are checked against `Q`
+(`OwnStepM.walk`'s `MarkSplit A Qm`): a walk that would mark (reserve)
+an object of `Q` has no segment (an object of `Q` the walk skips, its
+count not `is_unshared`, does not matter, nor does any on the fast
+path). A walk's start parks a reference to the root
+(`MarkSplit.start`'s `parked`, at most the call's and its frame's), which
+the contract's mark event holds (`IRun.mark`: every runtime caller marks
+an owned object). The segment spans
+the walk exactly, as the mark event does (`CallEvent.mark`): other
+threads' steps before its start or after its finish, and around a mark
+that returns at once, are `env` events of their own. -/
+def MarkSegment (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (w : Nat)
+    (reqs : List Nat) (σ τ : RunState) : Prop :=
+  σ.g.CallIdle ∧ τ.g.CallIdle ∧
+    (((IsScalar w ∨ ∃ o, σ.g.V.heap w = some o ∧ isUnshared o.1.rc = false) ∧ w < addrSpace ∧
+        τ = σ ∧ reqs = []) ∨
+      ∃ (c₀ p₀ c p c₁ p₁ : Nat → Nat) (s₀ s₁ : RunState),
+        OwnStep A Ψ Q hf c₀ p₀ σ s₀ ∧ ¬ s₀.g.CallIdle ∧
+        (∃ r ∈ s₀.g.marks, r.byCall = true ∧ r.root = w) ∧
+        GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+          c p s₀ s₁ ∧
+        OwnStep A Ψ Q hf c₁ p₁ s₁ τ ∧
+        ∀ r ∈ s₁.g.marks, r.byCall = true → r.reqs = reqs)
+
+/-- **The call's own `lean_mark_mt(w)` among other threads failing at a
+worklist growth request, from an idle state `σ` to the state `g` of the
+failure** (trusted, docs/TRUST.md, the domain of a lift's `markFailed`
+end): `MarkSegment`'s walk, its start and its iterations among other
+threads' steps, the call taking only steps that leave it busy, and then
+the split step (`MarkSplit`, at the call's `Q`) after which the call's
+record is failed (`Marking.failed`) with the requests `prior ++ [n]`:
+the `fail` arm on the call's record (no other step fails a record of
+the call), whose iteration's pushes make the walk's `prior.length + 1`-th
+growth request, of `n` bytes, after the granted `prior`, and `new[]`
+throws `std::bad_alloc` (`lean_mark_mt`'s loop, object.cpp:687-720;
+`buffer::set_capacity`'s `new char[]`, buffer.h:39, through `expand`,
+before the push). The failure is not one of the call's own steps
+(`OwnStepM.walk` asks the call's records unfailed, and the discipline
+keeps them so), and nothing follows it under the uncaught premise (`MarkResult.uncaught`): no frame of a
+compiled program's runtime (`src/runtime`) catches `std::bad_alloc`, so
+the C++ runtime ends the process (`std::terminate`, the unwinder finding
+no handler) and the model reads no state after the failure. The `lean`
+executable itself catches it (`src/util/shell.cpp:358`, around
+`run_shell_main`, exiting with status 1 after finalization, other
+threads running meanwhile); that program is outside the premise (`g` is the failure's, the call's
+record in it failed and its marking not idle; the contract's end is at
+its view and bytes, `ICallEnd.markFailed`). -/
+def MarkFailSegment (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) (w : Nat)
+    (prior : List Nat) (n : Nat) (σ : RunState) (g : GState) : Prop :=
+  σ.g.CallIdle ∧
+    ∃ (c₀ p₀ c p : Nat → Nat) (s₀ s₁ : RunState),
+      OwnStep A Ψ Q hf c₀ p₀ σ s₀ ∧ ¬ s₀.g.CallIdle ∧
+      (∃ r ∈ s₀.g.marks, r.byCall = true ∧ r.root = w) ∧
+      GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+        c p s₀ s₁ ∧
+      MarkSplit A Q s₁.g g ∧
+      ∃ r ∈ g.marks, r.byCall = true ∧ r.failed = true ∧ r.reqs = prior ++ [n]
+
+/-- A run of steps that leave the call busy, from a busy state, ends
+busy. -/
+theorem GRun.busy_end {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s') (hb : ¬ s.g.CallIdle) : ¬ s'.g.CallIdle := by
+  induction h with
+  | done => exact hb
+  | own hs _ ih => exact ih hs.2
+  | env hs _ ih => exact ih (hs.busy hb)
+
+/-- The steps of a busy run are the call's own steps for any protected
+set of them. -/
+theorem GRun.busy_any {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (Q' : Nat → Prop)
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s') :
+    GRun (fun c p a b => OwnStepM A Ψ Q' Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s' :=
+  h.mono (fun _ _ _ _ h => ⟨(h.1.busy (.inr h.2)).2.1 Q', h.2⟩) fun _ _ _ _ h => h
+
+/-- A busy run keeps the call's references and tokens, each of its
+tokens in the global list it was in. -/
+theorem GRun.busy_keeps {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (fun c p a b => OwnStepM A Ψ Q₀ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      c p s s') :
+    s'.mine = s.mine ∧ s'.mineTok = s.mineTok ∧
+      ∀ b, s.mineTok b → (b ∈ s.g.raw → b ∈ s'.g.raw) ∧ (b ∈ s.g.resv → b ∈ s'.g.resv) := by
+  induction h with
+  | done => exact ⟨rfl, rfl, fun _ _ => ⟨id, id⟩⟩
+  | own hs _ ih =>
+    obtain ⟨⟨hm, ht, hr, hv⟩, -⟩ := hs.1.busy (.inr hs.2)
+    obtain ⟨hm', ht', hk⟩ := ih
+    refine ⟨hm'.trans hm, ht'.trans ht, fun b hb => ?_⟩
+    rw [← hr, ← hv]; exact hk b (by rw [ht]; exact hb)
+  | env hs _ ih =>
+    obtain ⟨hm', ht', hk⟩ := ih
+    refine ⟨hm'.trans hs.mine_eq, ht'.trans hs.mineTok_eq, fun b hb => ?_⟩
+    have h1 := hs.tok_mem hb
+    have h2 := hk b (by rw [hs.mineTok_eq]; exact hb)
+    exact ⟨fun h => h2.1 (h1.1 h), fun h => h2.2 (h1.2 h)⟩
+
+/-- **A mark segment is a run of the call's own steps and the other
+threads'**. -/
+theorem MarkSegment.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegment A Ψ Q hf w reqs σ τ) :
+    ∃ c p, GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) c p σ τ := by
+  obtain ⟨-, -, ⟨-, -, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, hst, hb₀, -, hrun, hfin, -⟩⟩ := h
+  · exact ⟨_, _, .done _⟩
+  · exact ⟨_, _, .own ((hst.busy (.inr hb₀)).2.1 Q₀)
+      (((hrun.busy_any Q₀).mono (fun _ _ _ _ h => h.1) fun _ _ _ _ h => h).append
+        (.own ((hfin.busy (.inl (hrun.busy_end hb₀))).2.1 Q₀) (.done _)))⟩
+
+/-- **A mark segment keeps the call's references and tokens**, each
+token in the global list it was in: its own steps are walk steps
+(`OwnStepM.busy`), the other threads' keep them (`OtherStep.mine_eq`,
+`OtherStep.tok_mem`). So a state at `s` is at `s` with the view and
+bytes the segment leaves. -/
+theorem MarkSegment.at {Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    {s : CallState} {V : AllocView} {rd : ByteReader} (h : MarkSegment A Ψ Q hf w reqs σ τ)
+    (hA : σ.At s) (hV : τ.g.V = V) (hrd : τ.g.rd = rd) : τ.At (s.withView V rd) := by
+  obtain ⟨-, -, ⟨-, -, rfl, -⟩ | ⟨_, _, _, _, _, _, s₀, s₁, hst, hb₀, -, hrun, hfin, -⟩⟩ := h
+  · exact ⟨hV, hrd, hA.mine, hA.mineTok, hA.raw, hA.resv, hA.nodup⟩
+  obtain ⟨⟨m0, t0, r0, v0⟩, -⟩ := hst.busy (.inr hb₀)
+  obtain ⟨m1, t1, k1⟩ := hrun.busy_keeps
+  obtain ⟨⟨m2, t2, r2, v2⟩, -⟩ := hfin.busy (.inl (hrun.busy_end hb₀))
+  have hmt : τ.mineTok = σ.mineTok := t2.trans (t1.trans t0)
+  refine ⟨hV, hrd, by rw [m2, m1, m0]; exact hA.mine, fun b => by rw [hmt]; exact hA.mineTok b,
+    fun b hb => ?_, fun b hb => ?_, hA.nodup⟩
+  · have hm : s₀.mineTok b := by rw [t0]; exact (hA.mineTok b).mpr (List.mem_append_left _ hb)
+    rw [r2]; exact (k1 b hm).1 (by rw [r0]; exact hA.raw b hb)
+  · have hm : s₀.mineTok b := by rw [t0]; exact (hA.mineTok b).mpr (List.mem_append_right _ hb)
+    rw [v2]; exact (k1 b hm).2 (by rw [v0]; exact hA.resv b hb)
+
+/-- **A mark segment returns as the contract's mark event says**
+(`IRun.mark`'s `MarkRet`), from a laid-out state of the discipline: on
+the fast path the walk's one iteration skips the root (a scalar, which no
+object is at, or a root whose count is not `is_unshared`), changing
+nothing; otherwise the call's record, from the start's heap and bytes,
+takes the sequential walk's iterations from its root among the other
+threads' steps (`MarkMtCall.Track`: the objects it marks reserved, the
+fields outside them allocated and shared, the bytes it does not write
+kept), and its finish is the walk's return, its requests the segment's.
+The layout is needed: in a heap not laid out, another thread's object
+could overlap the unused capacity of one the call reserves, and its
+marking write the call's object's bytes. -/
+theorem MarkSegment.ret {Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    (h : MarkSegment A Ψ Q hf w reqs σ τ) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) :
+    w < addrSpace ∧
+    ((IsScalar w ∨ ∃ o, σ.g.V.heap w = some o ∧ isUnshared o.1.rc = false) →
+      τ.g.V = σ.g.V ∧ τ.g.rd = σ.g.rd) ∧
+    MarkRet σ.g.V.heap σ.g.rd w reqs τ.g.V.heap τ.g.rd := by
+  obtain ⟨hidle, hidle₂, ⟨hfast, haddr, he, hreqs⟩ | ⟨_, _, _, _, _, _, s₀, s₁, hst, hb₀, ⟨r', hr', hbc', hw'⟩,
+    hrun, hfin, hrq⟩⟩ := h
+  · subst he hreqs
+    exact ⟨haddr, fun _ => ⟨rfl, rfl⟩, { MarkWalk.start _ w with todo := [] },
+      .step (.skip rfl hfast) (.refl _), rfl, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h),
+      fun _ h => nomatch h⟩
+  obtain ⟨w₀, M, hT₀, ⟨r₀, hr₀, hb₀', hw₀⟩, o₀, ho₀, hu₀⟩ := hst.markMtTrack_start hd hidle hb₀ hsc
+  have hw : w₀ = w := by
+    obtain ⟨r, hc, hwr, -⟩ := hT₀.1
+    have hm : r' ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr', hbc'⟩
+    rw [hc, List.mem_singleton] at hm
+    rw [← hwr, ← hw', hm]
+  subst hw
+  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrack (hst.discipline hd).2.1 (OwnStepM.laid hst hd hl) hT₀
+  rcases hfin.markMtTrack hd₁ hl₁ hT₁ with hT₂ | ⟨-, hR⟩
+  · exact absurd hidle₂ hT₂.1.notIdle
+  · obtain ⟨r, hc, -⟩ := hT₁.1
+    have hr := List.mem_filter.mp (by rw [hc]; exact List.mem_singleton_self r)
+    have hb : r.byCall = true := by simpa using hr.2
+    have h1 := hl.1.2.1 _ o₀ ho₀
+    have h2 := h1.1.le_addrSpace
+    refine ⟨by omega, fun hf => ?_, by rw [← hrq r hr.1 hb]; exact hR r hr.1 hb⟩
+    rcases hf with hs | ⟨o, ho, hsh⟩
+    · rw [hsc _ hs] at ho₀; cases ho₀
+    · rw [ho₀] at ho; cases ho; rw [hsh] at hu₀; cases hu₀
+
+/-- **A mark segment is the contract's mark event** (`IRun.mark`), from a
+laid-out state of the discipline at the call state `s`: the root a
+scalar or one the call holds (a segment's start parks a reference to it
+that may be the caller's frame's, a borrowed root, which no runtime
+caller of `lean_mark_mt` passes and the contract's event does not
+admit), in `lean_mark_mt`'s domain at the call; the event's view and
+bytes the segment's end's, its requests the segment's. -/
+theorem MarkSegment.iRun {Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {reqs : List Nat} {σ τ : RunState}
+    {E : RuntimeEnv A} {G : Nat → Prop} {s u : CallState} {evs : List CallEvent}
+    (h : MarkSegment A Ψ Q hf w reqs σ τ) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hpre : MarkMtPre w s.view) (hrest : IRun E G (s.withView τ.g.V τ.g.rd) evs u) :
+    IRun E G s (.mark w reqs τ.g.V τ.g.rd :: evs) u := by
+  obtain ⟨haddr, hfp, hR⟩ := h.ret hd hl hsc
+  rw [hA.view, hA.bytes] at hR
+  refine .mark hroot haddr hpre (fun hf => ?_) hR hrest
+  obtain ⟨h1, h2⟩ := hfp (by rw [hA.view]; exact hf)
+  rw [h1, h2, hA.view, hA.bytes]; exact ⟨rfl, rfl⟩
+
+/-- **A failing mark segment is the contract's failed mark**
+(`ICallEnd.Permitted`'s `markFailed`), under `MarkSegment.iRun`'s
+premises: from a laid-out state of the discipline at the call state
+`s`, the root a scalar or one the call holds, in `lean_mark_mt`'s domain
+at the call; the end's view and bytes the failure's
+(`MarkMtCall.Track.fail`). -/
+theorem MarkFailSegment.permitted {Q : Nat → Prop} {hf : Nat → Nat} {w : Nat} {prior : List Nat}
+    {n : Nat} {σ : RunState} {g : GState} {P : CallPolicy} {s : CallState}
+    (h : MarkFailSegment A Ψ Q hf w prior n σ g) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (hsc : ∀ a, IsScalar a → σ.g.V.heap a = none) (hA : σ.At s) (hroot : IsScalar w ∨ 0 < s.held w)
+    (hpre : MarkMtPre w s.view) : ICallEnd.Permitted A P s (.markFailed w prior n g.V g.rd) := by
+  obtain ⟨hidle, _, _, _, _, s₀, s₁, hst, hb₀, ⟨r', hr', hbc', hw'⟩, hrun, hstep, hfl⟩ := h
+  obtain ⟨w₀, M, hT₀, -, o₀, ho₀, -⟩ := hst.markMtTrack_start hd hidle hb₀ hsc
+  have hw : w₀ = w := by
+    obtain ⟨r, hc, hwr, -⟩ := hT₀.1
+    have hm : r' ∈ s₀.g.marks.filter (·.byCall) := List.mem_filter.mpr ⟨hr', hbc'⟩
+    rw [hc, List.mem_singleton] at hm
+    rw [← hwr, ← hw', hm]
+  subst hw
+  obtain ⟨hd₁, hl₁, hT₁⟩ := hrun.markMtTrack (hst.discipline hd).2.1 (OwnStepM.laid hst hd hl) hT₀
+  have hR := hT₁.fail hd₁ hl₁ hstep hfl
+  rw [hA.view, hA.bytes] at hR
+  have h1 := hl.1.2.1 _ o₀ ho₀
+  have h2 := h1.1.le_addrSpace
+  exact ⟨hroot, by omega, hpre, hR⟩
+
+/-! ## The call's own exchange of a shared ref -/
+
+/-- The ref exchange keeps the call's tokens. -/
+theorem RefSwapEffect.lists {G : Nat → Prop} {s t : CallState} {x : Nat}
+    (h : RefSwapEffect A G s x t) : t.raw = s.raw ∧ t.resv = s.resv := by
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+/-- A run state at `s` lifted, with no skip and its token lists, to a
+state with `s`'s tokens is at it. -/
+theorem RunState.At.liftIn_same {σ : RunState} {s t : CallState} (h : σ.At s) (hr : t.raw = s.raw)
+    (hv : t.resv = s.resv) : (σ.liftIn [] t σ.g.raw σ.g.resv).At t :=
+  ⟨rfl, rfl, rfl, fun _ => Iff.rfl, fun b hb => h.raw b (hr ▸ hb), fun b hb => h.resv b (hv ▸ hb),
+    by rw [hr, hv]; exact h.nodup⟩
+
+/-- **The ref exchange is the call's own exchange of that ref** (`OwnRefx`
+at `x`, the step `OwnStepM.refx`) from a
+run state at its call state to the lift there of its next state, in its
+lift's domain (`ILifts`'s refSwap event): the exchanged ref outside the
+call's own steps' `Q₀`, off the deletion list, with no `stale` slot,
+reached by the call, the exchange one the discipline's caller can live
+with (`RefSwapOK`, at `Q`) and the call's marking idle; the bytes
+pinned by the ref's encoding when the word is kept
+(`ObjAt.bytes_eq_of_ref`, the ref laid out where the call reaches
+it). -/
+theorem RefSwapEffect.ownStep {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {G : Nat → Prop} {σ : RunState}
+    {s t : CallState} {x : Nat} (h : RefSwapEffect A G s x t) (hA : σ.At s) (hd : Discipline Q hf σ)
+    (hl : σ.Laid A hf) (hidle : σ.g.CallIdle) (hnQ : ¬ Q₀ x) (hnD : x ∉ σ.g.D)
+    (hst : ∀ z, σ.g.L.count (.stale x z) = 0) (hreach : CallAccessible hf σ x)
+    (hok : ∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+      RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) :
+    ∃ o b, OwnRefx A Ψ Q₀ Q hf (fun y => b.refs.count y) (fun y => o.2.refs.count y) σ
+        (σ.liftIn [] t σ.g.raw σ.g.resv) x o b := by
+  obtain ⟨o, size, v, v', rd', -, ho, hb, -, hv, hv', -, hheld, hW, hO, rfl⟩ := h
+  have hV := hA.view
+  have hrd := hA.bytes
+  have hmine := hA.mine
+  have ho' : σ.g.V.heap x = some o := by rw [hV]; exact ho
+  have hle : ∀ q, σ.mine q ≤ σ.g.held q := fun q => by have := hd.held_ge q; omega
+  have hc : ∀ q, (ObjBody.sealed .ref size [v']).refs.count q ≤ σ.mine q := fun q => by
+    rw [hmine]; exact hheld q
+  obtain ⟨hdr, body⟩ := o
+  simp only at hb; subst hb
+  refine ⟨_, ObjBody.sealed .ref size [v'], ho', .ref, hok _ _ ho' (by simp [LeanHeap.set]), hnQ,
+    hnD, hst, hreach, (by simp only [RunState.liftIn, hV]), fun _ => rfl, fun _ => rfl, hc,
+    fun q => Nat.le_trans (hc q) (hle q), ?_, ?_, List.append_nil _, rfl, rfl, rfl, rfl, rfl,
+    (by simp only [RunState.liftIn]; rw [hrd]; exact hW), fun _ => hO, ?_, ?_, rfl, hidle, rfl,
+    ⟨size, v, v', rfl, rfl, hv, hv'⟩, fun op hop => ?_⟩
+  · funext q; simp only [RunState.liftIn]; rw [hmine]
+  · funext q; simp only [RunState.liftIn]; have := hle q; have := hc q; rw [hmine] at *; omega
+  · by_cases e : v' = v
+    · subst e
+      left
+      have hXo := hl.1.objAt ho' (by rintro (h | h); exact hnD h; exact h hreach.visible)
+      simp only [RunState.liftIn]
+      rw [hrd] at hXo ⊢
+      exact ObjAt.bytes_eq_of_ref (o := (hdr, .sealed .ref size [v'])) rfl hXo hO hW
+    · right; intro h; cases h; exact e rfl
+  · funext b; simp only [RunState.liftIn]; exact propext (hA.mineTok b).symm
+  · -- no get window is open on the ref: its word is not null
+    have hnw := hd.pendWF.noWindow_of_body ho' fun _ e => by cases e; exact hv rfl
+    cases op with
+    | refGet x' w b l =>
+      simp only [PendingOp.getWord?]
+      split
+      · next e => subst e; exact absurd hop (hnw w b l)
+      · rfl
+    | _ => rfl
+
 /-! ## What the lift asks of each event -/
 
 /-- **What a call's run among other threads asks to be a run of the
@@ -228,7 +583,20 @@ call's declared globals `G` and what is asked at the end, `Fin`:
   (`CallState.withView`). The event fixes only the view and bytes, so
   every other threads' step leaving them is asked, the actual one among
   them; an event no step of theirs from `σ` leaves (another thread
-  releasing a reference it does not hold) asks nothing.
+  releasing a reference it does not hold) asks nothing;
+- the call's `lean_mark_mt(w)` returning at `V` and `rd`: the call's
+  own marking idle at `σ`, and for every mark segment (`MarkSegment`, at
+  `Q`) from `σ` to a state at `V` and `rd`, the rest asked there, at `s`
+  with that view and bytes. As for the other threads' event, the
+  segment is not the lift's to build: its walk's iterations interleave
+  with their steps;
+- the call's exchange of the ref `x` to `t` (`lean_st_ref_swap`'s atomic
+  path): the call's own marking idle at `σ`, `x` outside `Q₀`, off the
+  deletion list, with no `stale` slot, reached by the call
+  (`CallAccessible`), the exchange of `x`'s body for its body in `t`
+  `RefSwapOK` at `Q` (`OwnStepM.refx`'s domain; its other clauses follow
+  from the contract, `RefSwapEffect.ownStep`), and the rest asked at the
+  lift of `σ` to `t` with no skip and the global token lists kept.
 Each rest is asked only of a state of the discipline at `Q`, laid out,
 with well-formed tokens, which every lifted run to it keeps (`ILifts.fin`).
 An event of the other threads' changes the call's references and
@@ -247,12 +615,26 @@ def ILifts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat 
   | σ, s, .env V rd :: evs => ∀ c p σ', OtherStep A Ψ Q hf c p σ σ' → σ'.g.V = V → σ'.g.rd = rd →
       Discipline Q hf σ' → σ'.Laid A hf → σ'.g.TokensOK →
         ILifts A Ψ Q₀ Q hf G Fin σ' (s.withView V rd) evs
+  | σ, s, .mark w reqs V rd :: evs => σ.g.CallIdle ∧
+      ∀ τ, MarkSegment A Ψ Q hf w reqs σ τ → τ.g.V = V → τ.g.rd = rd →
+        Discipline Q hf τ → τ.Laid A hf → τ.g.TokensOK →
+          ILifts A Ψ Q₀ Q hf G Fin τ (s.withView V rd) evs
+  | σ, _, .refSwap x t :: evs => σ.g.CallIdle ∧ ¬ Q₀ x ∧ x ∉ σ.g.D ∧
+      (∀ z, σ.g.L.count (.stale x z) = 0) ∧ CallAccessible hf σ x ∧
+      (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+        RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) ∧
+      (Discipline Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) → (σ.liftIn [] t σ.g.raw σ.g.resv).Laid A hf →
+        (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK →
+          ILifts A Ψ Q₀ Q hf G Fin (σ.liftIn [] t σ.g.raw σ.g.resv) t evs)
 
 /-- **The other threads' steps an observed run takes**, from the run
 state `σ` the call state `s` lifts to, through the events `evs`, as
 `ILifts` recurses: an operation's, after each record of skips it may
 leave; for each other threads' event, a step of theirs (`OtherStep`, at
 `Q`) from `σ` to a state at its view and bytes, the rest from there;
+for each mark, a segment (`MarkSegment`) from `σ` to a state at its view
+and bytes, the rest from there; for each ref exchange, the rest at its
+lifted next state;
 each rest asked only of a state of the discipline at `Q`, laid out, with
 well-formed tokens, as `ILifts`'s.
 Not what the code's contract asks: the premise under which
@@ -272,6 +654,12 @@ def IEnvSteps (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat �
         (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)) t evs
   | σ, s, .env V rd :: evs => ∃ c p σ', OtherStep A Ψ Q hf c p σ σ' ∧ σ'.g.V = V ∧ σ'.g.rd = rd ∧
       (Discipline Q hf σ' → σ'.Laid A hf → σ'.g.TokensOK → IEnvSteps A Ψ Q hf σ' (s.withView V rd) evs)
+  | σ, s, .mark w reqs V rd :: evs => ∃ τ, MarkSegment A Ψ Q hf w reqs σ τ ∧ τ.g.V = V ∧ τ.g.rd = rd ∧
+      (Discipline Q hf τ → τ.Laid A hf → τ.g.TokensOK → IEnvSteps A Ψ Q hf τ (s.withView V rd) evs)
+  | σ, _, .refSwap _ t :: evs =>
+      Discipline Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) → (σ.liftIn [] t σ.g.raw σ.g.resv).Laid A hf →
+      (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK →
+        IEnvSteps A Ψ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs
 
 /-- An observation of the call's operations alone takes no other
 threads' step. -/
@@ -287,10 +675,16 @@ among them, to the lift of `σ` to its
 next state (`RunState.liftIn`, `σ`'s ledger followed by a record of
 skips `K₂` the operation may leave, the global token lists as it leaves
 them, `tokNext`); for each other threads' event, a step of theirs
-(`OtherStep`, at `Q`) to a state at its view and bytes. So every other
-threads' step of a lifted run is one the observation names: an
-operation's run admits none (`GRun` with no environment step), which
-`CallStep.liftOwnIn` gives for any environment. The trace of an
+(`OtherStep`, at `Q`) to a state at its view and bytes; for each of
+the call's marks, a mark segment (`MarkSegment`) to a state at its view
+and bytes; for each of its ref exchanges, its own exchange of that ref
+(`OwnRefx` at `x`, the step `OwnStepM.refx`) to the lift of `σ` to its
+next state with no skip.
+So every other threads'
+step of a lifted run is one the observation names, or one inside a
+mark, between its start and its finish: an operation's run admits none
+(`GRun` with no environment step), which `CallStep.liftOwnIn` gives for
+any environment. The trace of an
 interleaved execution as the model runs it: `ILifts` gives `Fin` at
 the end of every one (`ILifts.fin`), and `IEnvSteps` that one exists
 (`ILifts.trace`). -/
@@ -310,6 +704,17 @@ inductive ILiftTrace (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) 
       OtherStep A Ψ Q hf c p σ σ' → σ'.g.V = V → σ'.g.rd = rd →
       ILiftTrace A Ψ Q₀ Q hf σ' (s.withView V rd) evs τ →
       ILiftTrace A Ψ Q₀ Q hf σ s (.env V rd :: evs) τ
+  | mark {σ σ' τ : RunState} {s : CallState} {w : Nat} {reqs : List Nat} {V : AllocView}
+      {rd : ByteReader}
+      {evs : List CallEvent} :
+      MarkSegment A Ψ Q hf w reqs σ σ' → σ'.g.V = V → σ'.g.rd = rd →
+      ILiftTrace A Ψ Q₀ Q hf σ' (s.withView V rd) evs τ →
+      ILiftTrace A Ψ Q₀ Q hf σ s (.mark w reqs V rd :: evs) τ
+  | refSwap {σ τ : RunState} {s t : CallState} {x : Nat} {evs : List CallEvent} {c p : Nat → Nat}
+      {o : Obj} {b : ObjBody} :
+      OwnRefx A Ψ Q₀ Q hf c p σ (σ.liftIn [] t σ.g.raw σ.g.resv) x o b →
+      ILiftTrace A Ψ Q₀ Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) t evs τ →
+      ILiftTrace A Ψ Q₀ Q hf σ s (.refSwap x t :: evs) τ
 
 /-- A lifted run is a run of the call's own steps and the other
 threads'. -/
@@ -322,6 +727,11 @@ theorem ILiftTrace.grun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {σ τ : RunS
     obtain ⟨c, p, hr'⟩ := ih
     exact ⟨_, _, (hr.mono (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim).append hr'⟩
   | env hO _ _ _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .env hO hr'⟩
+  | mark hS _ _ _ ih =>
+    obtain ⟨c, p, hr'⟩ := ih
+    obtain ⟨_, _, hr⟩ := hS.grun (Q₀ := Q₀)
+    exact ⟨_, _, hr.append hr'⟩
+  | refSwap hs _ ih => obtain ⟨c, p, hr'⟩ := ih; exact ⟨_, _, .own (.refx hs) hr'⟩
 
 /-- **A lifted run of an observation of the call's operations alone
 takes no other threads' step**: each operation's run admits none
@@ -384,6 +794,25 @@ theorem ILifts.fin (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ 
         fun b hb => (hO.tok_mem ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
         hA.nodup⟩
     exact ih (hI c p σ' hO hV hrd hd' hl' ht') htr hA' hd' hl' ht'
+  | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
+    intro σ τ hI htr hA hd hl ht
+    cases htr with
+    | @mark _ σ' _ _ _ _ _ _ _ hS hV hrd htr =>
+    obtain ⟨c, p, hr⟩ := hS.grun (Q₀ := Q₀)
+    have hd' := (hr.callMut hd hQ₀ hM).1
+    have hl' := hr.laidMut hd hQ₀ hM hl
+    have ht' := hr.tokensMut hd hQ₀ hM hl ht
+    exact ih (hI.2 σ' hS hV hrd hd' hl' ht') htr (hS.at hA hV hrd) hd' hl' ht'
+  | @refSwap s t u x evs hs _ ih =>
+    intro σ τ hI htr hA hd hl ht
+    cases htr with
+    | refSwap hst htr =>
+    have hr : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) _ _ σ _ := .own (.refx hst) (.done _)
+    have hd' := (hr.callMut hd hQ₀ hM).1
+    have hl' := hr.laidMut hd hQ₀ hM hl
+    have ht' := hr.tokensMut hd hQ₀ hM hl ht
+    obtain ⟨e1, e2⟩ := hs.lists
+    exact ih (hI.2.2.2.2.2.2 hd' hl' ht') htr (hA.liftIn_same e1 e2) hd' hl' ht'
 
 /-- **Along the other threads' steps an observation takes, it has a
 lifted run**: each operation lifted where it runs (`CallStep.liftOwnIn`,
@@ -425,6 +854,26 @@ theorem ILifts.trace (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q�
         hA.nodup⟩
     obtain ⟨τ, htr⟩ := ih (hI c p σ' hO hV hrd hd' hl' ht') (hE' hd' hl' ht') hA' hd' hl' ht'
     exact ⟨τ, .env hO hV hrd htr⟩
+  | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
+    intro σ hI hE hA hd hl ht
+    obtain ⟨σ', hS, hV, hrd, hE'⟩ := hE
+    obtain ⟨c, p, hr⟩ := hS.grun (Q₀ := Q₀)
+    have hd' := (hr.callMut hd hQ₀ hM).1
+    have hl' := hr.laidMut hd hQ₀ hM hl
+    have ht' := hr.tokensMut hd hQ₀ hM hl ht
+    obtain ⟨τ, htr⟩ := ih (hI.2 σ' hS hV hrd hd' hl' ht') (hE' hd' hl' ht') (hS.at hA hV hrd) hd' hl' ht'
+    exact ⟨τ, .mark hS hV hrd htr⟩
+  | @refSwap s t u x evs hs _ ih =>
+    intro σ hI hE hA hd hl ht
+    obtain ⟨hidle, hnQ, hnD, hst, hreach, hok, hk⟩ := hI
+    obtain ⟨o, b, hstep⟩ := hs.ownStep hA hd hl hidle hnQ hnD hst hreach hok
+    have hr : GRun (OwnStepM A Ψ Q₀ Q hf) (OtherStep A Ψ Q hf) _ _ σ _ := .own (.refx hstep) (.done _)
+    have hd' := (hr.callMut hd hQ₀ hM).1
+    have hl' := hr.laidMut hd hQ₀ hM hl
+    have ht' := hr.tokensMut hd hQ₀ hM hl ht
+    obtain ⟨e1, e2⟩ := hs.lists
+    obtain ⟨τ, htr⟩ := ih (hk hd' hl' ht') (hE hd' hl' ht') (hA.liftIn_same e1 e2) hd' hl' ht'
+    exact ⟨τ, .refSwap hstep htr⟩
 
 /-- **A call's run among other threads is a run of its own steps and
 the other threads'**: along the other threads' steps the observation
@@ -598,12 +1047,23 @@ of an operation but the rest, at the lift of `σ` to its next state, for
 each record of skips it may leave; after an other threads' event, for
 every step of theirs (`OtherStep`, at `Q`) from `σ` to a state at its
 view and bytes, the rest, and, when the next event is an operation of
-the call's, the lift's conditions there (`LiftAt`, at `Q₀`; not after
-the last event or before another other threads' one, where `ILifts`
-asks no operation's domain); `Fin` at the end. Each asked only of a state of the discipline at
+the call's, the lift's conditions there (`LiftAt`, at `Q₀`; asked only
+when the next event is an `own` one); `Fin` at the end. Each asked only of a state of the discipline at
 `Q`, laid out, with well-formed tokens, and after an other threads'
-step, at the call's state (`RunState.At`, which the step keeps). The operations' domains are not
-asked: `IRun.iLifts` derives them from these. -/
+step, at the call's state (`RunState.At`, which the step keeps). The `own` operations' domains are not
+asked: `IRun.iLifts` derives them from these. A mark (SC-1) is restarted
+as an other threads' event is, at the end of every mark segment
+(`MarkSegment`) leaving its view and bytes (the call's marking idle at
+its start is `IRun.iLifts`' premise, carried along the run). A ref
+exchange asks two clauses of the lift's domain for it that the
+contract's `RefSwapEffect` does not give: the ref outside `Q₀` (a
+persistent ref, at count 0, which `LiftAt.protect` admits in `Q₀`, is on
+the atomic path too) and `RefSwapOK` at `Q` (a stuck single-threaded
+count is `is_unshared` and on the atomic path too; its caller and policy
+clauses are the client's); and the call's globals rooted, from which
+`IRun.iLifts` derives the rest (the ref reached by the call, off the
+deletion list, with no `stale` slot, `CallState.Reads.callAccessible_of_discipline`);
+the rest restarted at its lifted next state. -/
 def IRestarts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
     (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop
   | σ, s, [] => Fin σ s
@@ -617,6 +1077,19 @@ def IRestarts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : N
       Discipline Q hf σ' → σ'.Laid A hf → σ'.g.TokensOK → σ'.At (s.withView V rd) →
         (∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ' (s.withView V rd)) ∧
           IRestarts A Ψ Q₀ Q hf G Fin σ' (s.withView V rd) evs
+  | σ, s, .mark w reqs V rd :: evs =>
+      ∀ τ, MarkSegment A Ψ Q hf w reqs σ τ → τ.g.V = V → τ.g.rd = rd →
+        Discipline Q hf τ → τ.Laid A hf → τ.g.TokensOK → τ.At (s.withView V rd) →
+          (∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G τ (s.withView V rd)) ∧
+            IRestarts A Ψ Q₀ Q hf G Fin τ (s.withView V rd) evs
+  | σ, s, .refSwap x t :: evs => ¬ Q₀ x ∧
+      (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D) ∧
+      (∀ o b, σ.g.V.heap x = some o → t.view.heap x = some (o.1, b) →
+        RefSwapOK Ψ Q hf (fun y => b.refs.count y) σ.g x o b) ∧
+      (Discipline Q hf (σ.liftIn [] t σ.g.raw σ.g.resv) → (σ.liftIn [] t σ.g.raw σ.g.resv).Laid A hf →
+        (σ.liftIn [] t σ.g.raw σ.g.resv).g.TokensOK → (σ.liftIn [] t σ.g.raw σ.g.resv).At t →
+          (∀ t' evs', evs = .own t' :: evs' → LiftAt Q₀ hf G (σ.liftIn [] t σ.g.raw σ.g.resv) t) ∧
+            IRestarts A Ψ Q₀ Q hf G Fin (σ.liftIn [] t σ.g.raw σ.g.resv) t evs)
 
 /-- **The call's global invariant at a run state at its state**, no
 skip recorded yet: the discipline's global invariant, the call's
@@ -680,7 +1153,7 @@ the conditions what `IRestarts` asks there. -/
 theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
     (h : IRun E G s evs u) :
     ∀ {κ : RunState} {K : List InFlight} {R Rv : List (Nat × Nat)},
-      ((∃ t, CallEvent.own t ∈ evs) → κ.g.CallIdle) →
+      ((∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → κ.g.CallIdle) →
       (κ.liftIn K s R Rv).At s → Discipline Q hf (κ.liftIn K s R Rv) →
       (κ.liftIn K s R Rv).g.TokensOK → ((∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1) →
       (∀ t evs', evs = .own t :: evs' →
@@ -696,7 +1169,7 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
   | @own s t u evs hs _ ih =>
     intro κ K R Rv hidle hA hd ht _ hB hI
     obtain ⟨hC, hR, hW, hroots, hP, hnw⟩ := hB t evs rfl
-    have hidle := hidle ⟨t, List.mem_cons_self⟩
+    have hidle := hidle ⟨.own t, List.mem_cons_self, fun _ _ h => nomatch h⟩
     refine ⟨hidle, LiftStepOK.of_entry hC hR hW hroots hP hnw, fun K₁ hk₁ hd₁ hl₁ ht₁ => ?_⟩
     have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht
     have hA₁ := hA.liftIn_next (K₂ := K₁) hnd
@@ -735,11 +1208,11 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         fun b hb => (hO.tok_mem ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
         hA.nodup⟩
     obtain ⟨hLA, hI'⟩ := hI c p σ' hO hV hrd hd' hl' ht' hA'
-    have hidle' : (∃ t, CallEvent.own t ∈ evs) → σ'.g.CallIdle := fun ⟨t, ht⟩ =>
+    have hidle' : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ'.g.CallIdle := fun ⟨e, he, hne⟩ =>
       GState.callIdle_of_filter (by
         rw [hO.callMarks]
         exact List.filter_eq_nil_iff.mpr fun r hr => by
-          simp [hidle ⟨t, List.mem_cons_of_mem _ ht⟩ r hr])
+          simp [hidle ⟨e, List.mem_cons_of_mem _ he, hne⟩ r hr])
     have hpk' : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ (s.withView V rd).raw, Packable b.1 :=
       fun ⟨t, ht⟩ => hpk ⟨t, List.mem_cons_of_mem _ ht⟩
     have e := hA'.eq_liftIn fun q => by have := hd'.held_ge q; omega
@@ -750,16 +1223,66 @@ theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : 
         ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
           hL.protect, hL.noWindow⟩) (by rw [e]; exact hI')
     rwa [e] at this
+  | @mark s u w reqs V rd evs _ _ _ _ _ _ ih =>
+    intro κ K R Rv hidle hA _ _ hpk _ hI
+    refine ⟨hidle ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩, fun τ hS hV hrd hd' hl' ht' => ?_⟩
+    have hA' : τ.At (s.withView V rd) := hS.at hA hV hrd
+    obtain ⟨hLA, hI'⟩ := hI τ hS hV hrd hd' hl' ht' hA'
+    have hidle' : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → τ.g.CallIdle := fun _ => hS.2.1
+    have hpk' : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ (s.withView V rd).raw, Packable b.1 :=
+      fun ⟨t, ht⟩ => hpk ⟨t, List.mem_cons_of_mem _ ht⟩
+    have e := hA'.eq_liftIn fun q => by have := hd'.held_ge q; omega
+    have := ih (κ := τ) (K := []) (R := τ.g.raw) (Rv := τ.g.resv) hidle' (by rw [e]; exact hA')
+      (by rw [e]; exact hd') (by rw [e]; exact ht') hpk' (fun t evs' he =>
+        have hL := hLA t evs' he
+        have hpk := hpk' ⟨t, by rw [he]; exact List.mem_cons_self⟩
+        ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
+          hL.protect, hL.noWindow⟩) (by rw [e]; exact hI')
+    rwa [e] at this
+  | @refSwap s t u x evs hs _ ih =>
+    intro κ K R Rv hidle₀ hA hd _ hpk _ hI
+    obtain ⟨hnQ, hroots, hok, hk⟩ := hI
+    have hidle : (κ.liftIn K s R Rv).g.CallIdle :=
+      hidle₀ ⟨_, List.mem_cons_self, fun _ _ h => nomatch h⟩
+    -- the exchanged ref is read, so reached by the call and off the deletion list
+    have hrx : s.Reads G x := by obtain ⟨_, _, _, _, _, hx, -⟩ := hs; exact hx
+    obtain ⟨hreach, hnD⟩ := hrx.callAccessible_of_discipline hd (by rw [hA.view]) (fun q hq =>
+      hq.elim (fun h => .inl (by rw [hA.mine]; omega)) fun h' =>
+        (hroots q h').imp (fun h => by omega) fun h => by rw [hA.view]; exact h)
+    refine ⟨hidle, hnQ, hnD, hd.noStale hreach.visible, hreach, hok, fun hd' hl' ht' => ?_⟩
+    obtain ⟨e1, e2⟩ := hs.lists
+    have hA' := hA.liftIn_same e1 e2
+    obtain ⟨hLA, hI'⟩ := hk hd' hl' ht' hA'
+    have hidle' : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) →
+        ((κ.liftIn K s R Rv).liftIn [] t (κ.liftIn K s R Rv).g.raw (κ.liftIn K s R Rv).g.resv).g.CallIdle :=
+      fun _ => hidle
+    have hpk' : (∃ t', CallEvent.own t' ∈ evs) → ∀ b ∈ t.raw, Packable b.1 :=
+      fun ⟨t', ht'⟩ => by rw [e1]; exact hpk ⟨t', List.mem_cons_of_mem _ ht'⟩
+    have e := hA'.eq_liftIn fun q => by have := hd'.held_ge q; omega
+    have := ih (κ := (κ.liftIn K s R Rv).liftIn [] t (κ.liftIn K s R Rv).g.raw (κ.liftIn K s R Rv).g.resv)
+      (K := []) (R := ((κ.liftIn K s R Rv).liftIn [] t (κ.liftIn K s R Rv).g.raw
+        (κ.liftIn K s R Rv).g.resv).g.raw)
+      (Rv := ((κ.liftIn K s R Rv).liftIn [] t (κ.liftIn K s R Rv).g.raw
+        (κ.liftIn K s R Rv).g.resv).g.resv) hidle' (by rw [e]; exact hA')
+      (by rw [e]; exact hd') (by rw [e]; exact ht') hpk' (fun t' evs' he =>
+        have hL := hLA t' evs' he
+        have hpk := hpk' ⟨t', by rw [he]; exact List.mem_cons_self⟩
+        ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
+          hL.protect, hL.noWindow⟩) (by rw [e]; exact hI')
+    rwa [e] at this
 
 /-- **A run among other threads' changes meets what the lift asks**,
 for `Q₀ ⊆ Q` (what the call's own steps protect, the other threads'
 steps protect too), from a run state `σ` at its first state
 (`RunState.At`), of the discipline, laid out, with well-formed tokens,
-and, when the run has an operation of the call's, the call's own
-marking idle and its raw blocks packable, under the lift's conditions
+the call's own marking idle when the run has an event other than the
+other threads' (an operation, a mark or a ref exchange: each starts
+idle, and the run keeps it so), its raw blocks packable when it has an
+operation, under the lift's conditions
 there (`LiftAt`, at `Q₀`, asked when the run starts with an operation)
 and
-what `IRestarts` asks after each other threads' change and at the end:
+what `IRestarts` asks after each other threads' change and each mark,
+at each ref exchange and at the end:
 `IRun.iLifts_in` from `σ`, its own anchor. These are what the lift
 asks (`ILifts`), conditional on each event's other threads' steps; a
 lifted run exists along the steps `IEnvSteps` names, from the caller's
@@ -768,7 +1291,7 @@ other threads' event no step of theirs takes meets `ILifts` vacuously
 and lifts to nothing. -/
 theorem IRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
     (h : IRun E G s evs u) {σ : RunState} (ha : σ.At s) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
-    (ht : σ.g.TokensOK) (hidle : (∃ t, CallEvent.own t ∈ evs) → σ.g.CallIdle)
+    (ht : σ.g.TokensOK) (hidle : (∃ e ∈ evs, ∀ V rd, e ≠ CallEvent.env V rd) → σ.g.CallIdle)
     (hL : ∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ s)
     (hpk : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1)
     (hI : IRestarts A Ψ Q₀ Q hf G Fin σ s evs) :

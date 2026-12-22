@@ -22,8 +22,8 @@ The comparison is local: the sequential contract (`MarkResults`' `ret`)
 fixes every other object's entry and byte too, which other threads'
 steps change meanwhile, and every byte of the marked objects, which the
 reservation's byte frame keeps only while they are reserved and in a
-laid-out heap (`OtherStep.callBytes`; carrying it into the comparison is
-a follow-up), so what is compared is the contract's result projected to the marked
+laid-out heap (`OtherStep.callBytes`; `MarkMtTrack.lean` carries it, with
+the walk's replay, into the contract's mark event's return, `MarkRet`), so what is compared is the contract's result projected to the marked
 objects' entries and count words (`MarkResults.ret_local`: the contract's
 return gives exactly this restriction). No other object's entry is
 written by the walk (each iteration writes what its record reserves,
@@ -116,14 +116,6 @@ def MarkMtCall.Inv (H₀ : LeanHeap) (w : Nat) (M : List Nat) (s : RunState) : P
     r.failed = false ∧ MarkSet isUnshared H₀ w M ∧ (∀ x ∈ r.done, x ∈ M) ∧ r.done.Nodup ∧
     ∀ c ∈ M, s.g.V.heap c = (H₀.markRc r.done markMtRc) c
 
-/-- **What the walk leaves at its finish**, from the start's heap `H₀`:
-the objects `M` of the `MarkSet` of `w` over `H₀` each hold `markMtRc` of
-their count in `H₀`, their count words so written. -/
-def MarkMtCall.Ret (H₀ : LeanHeap) (w : Nat) (M : List Nat) (H : LeanHeap) (rd : ByteReader) :
-    Prop :=
-  MarkSet isUnshared H₀ w M ∧ (∀ c ∈ M, H c = (H₀.markRc M markMtRc) c) ∧
-    ∀ c ∈ M, ∀ o, H₀ c = some o → BytesAt rd c (rcBytes (markMtRc o.1.rc))
-
 /-- **The sequential contract's return, on what it marks**: a return of
 `lean_mark_mt` from `w` over `V` and `rd` (`MarkResults`' `ret`) is
 `MarkMtCall.Ret` on its `MarkSet`: the local form compares exactly the
@@ -188,6 +180,9 @@ theorem OwnStep.markMtCall {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
   | alloc _ _ _ _ _ _ _ _ _ hid => exact absurd hid hni
   | update _ _ _ _ _ _ _ hid => exact absurd hid hni
   | thunk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hid _ => exact absurd hid hni
+  | refx hrefx =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hid, _, _⟩ := hrefx
+    exact absurd hid hni
   | walk step others calls one hmine hmt hht c0 p0 =>
     have hstep := step
     -- a step whose record is another thread's keeps the call's records and reservation
@@ -295,21 +290,21 @@ one that is not is the start of the call's record, from the step's heap:
 its objects the `MarkSet` of its root there, none marked yet. -/
 theorem OwnStep.markMtCall_start {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OwnStep A Ψ Q hf c p s s') (hinv : s.g.Inv) (hidle : s.g.CallIdle) (hb : ¬ s'.g.CallIdle) :
-    ∃ w M, MarkMtCall.Inv s.g.V.heap w M s' := by
+    ∃ w M, MarkMtCall.Inv s.g.V.heap w M s' ∧ ∃ o, s.g.V.heap w = some o ∧ isUnshared o.1.rc = true := by
   rcases h.facts_or hinv with hF | hw
   · exact absurd (by intro r hr; rw [hF.marks] at hr; exact hidle r hr) hb
   have hnil := GState.callIdle_iff.mp hidle
   have hstep := hw.step
   cases hstep with
-  | @start w o M parked b _ _ _ hM _ _ hV _ _ _ _ _ _ _ hmk _ =>
+  | @start w o M parked b ho hu _ hM _ _ hV _ _ _ _ _ _ _ hmk _ =>
     cases b
     · exfalso
       have := congrArg List.length hw.others
       rw [hmk, List.filter_append] at this
       simp at this
-    · refine ⟨w, M, ⟨w, M, [w], markWorklistInline, [], [], false, parked, true⟩,
+    · refine ⟨w, M, ⟨⟨w, M, [w], markWorklistInline, [], [], false, parked, true⟩,
         by rw [hmk, List.filter_append, hnil]; rfl, rfl, rfl, rfl, hM,
-        fun _ h => (by cases h), List.nodup_nil, fun c _ => ?_⟩
+        fun _ h => (by cases h), List.nodup_nil, fun c _ => ?_⟩, o, ho, hu⟩
       rw [hV]; simp [LeanHeap.markRc]
   | @step i ri t x rest S hi _ _ _ _ _ _ _ _ _ _ _ _ _ hmk =>
     exfalso; apply hb
@@ -365,7 +360,7 @@ theorem MarkMtCall.realize_ret {Q : Nat → Prop} {hf c₀ p₀ c p c₁ p₁ : 
     (hfin : OwnStep A Ψ Q hf c₁ p₁ s₁ s₂) (hidle₂ : s₂.g.CallIdle) :
     ∃ w M, (∃ r ∈ s₀.g.marks, r.byCall = true ∧ r.root = w ∧ r.res = M) ∧
       MarkMtCall.Ret s.g.V.heap w M s₂.g.V.heap s₂.g.rd := by
-  obtain ⟨w, M, hI₀⟩ := hst.markMtCall_start hd.inv hidle hb₀
+  obtain ⟨w, M, hI₀, -⟩ := hst.markMtCall_start hd.inv hidle hb₀
   have hrec : ∃ r ∈ s₀.g.marks, r.byCall = true ∧ r.root = w ∧ r.res = M := by
     obtain ⟨r, hc, hw, hres, -⟩ := hI₀
     have hr := List.mem_filter.mp (by rw [hc]; exact List.mem_singleton_self r)

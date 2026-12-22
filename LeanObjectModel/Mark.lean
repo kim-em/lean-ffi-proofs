@@ -45,8 +45,9 @@ can read (PLAN.md, *Runtime contracts*, the row of `lean_mark_mt` and
   state; a retry stops at the already-marked root).
 - `MarkMt` and `MarkPersistent`: the results' projection to `Outcome`
   under the *uncaught premise* (`MarkResult.uncaught`): nothing in the
-  pinned runtime catches `std::bad_alloc`, so the process ends, an
-  abort. That projection is the only place the premise is used. The walk
+  pinned runtime library (`src/runtime`) catches `std::bad_alloc`, so
+  the process ends, an abort (the `lean` executable itself catches it,
+  `src/util/shell.cpp:358`, and is outside the premise). That projection is the only place the premise is used. The walk
   is deterministic (`MarkStep.det`), so the projection aborts exactly
   when the walk run to its end makes a request (`MarkResults.abort_iff`,
   `markSpills_iff`): on a graph whose pushes never fill the inline slots
@@ -709,6 +710,64 @@ def markMtResets (rc : Int) : Bool := decide (rc < 0) || decide (-rc ≤ Layout.
 /-- `lean_mark_mt`'s domain (PLAN.md, its row): `MarkPre`, for every
 unshared count it marks, those it resets included (`markMtResets`). -/
 def MarkMtPre (w : Nat) (V : AllocView) : Prop := MarkPre isUnshared w V
+
+/-- **What the call's `lean_mark_mt` leaves at its finish** (its walk's,
+`MarkMtCall.realize_ret`; the contract's mark event's, `IRun.mark`), from
+the start's heap `H₀`:
+the objects `M` of the `MarkSet` of `w` over `H₀` each hold `markMtRc` of
+their count in `H₀`, their count words so written. -/
+def MarkMtCall.Ret (H₀ : LeanHeap) (w : Nat) (M : List Nat) (H : LeanHeap) (rd : ByteReader) :
+    Prop :=
+  MarkSet isUnshared H₀ w M ∧ (∀ c ∈ M, H c = (H₀.markRc M markMtRc) c) ∧
+    ∀ c ∈ M, ∀ o, H₀ c = some o → BytesAt rd c (rcBytes (markMtRc o.1.rc))
+
+/-- **What a mark's walk `t` from the heap `H₀` and bytes `rd₀` leaves
+on the objects `N`** at the heap `H` and bytes `rd` the call sees when it
+leaves the walk (the contract's mark event, `MarkRet`, `MarkFailRet`):
+each object of `N` is as the walk left it (`t.heap`, the counts it wrote
+over `H₀`'s, `MarkRun.heap_eq`); each object the walk wrote has its count
+word so written (object.cpp:692-697, the only bytes the walk writes); and
+the rest of each object of `N`'s extent at the call (its bytes past the
+count word) is as it was. What else `H` and `rd` show is other threads'
+doing. -/
+def MarkLocal (H₀ : LeanHeap) (rd₀ : ByteReader) (N : List Nat) (t : MarkWalk) (H : LeanHeap)
+    (rd : ByteReader) : Prop :=
+  (∀ c ∈ N, H c = t.heap c) ∧
+    (∀ c ∈ t.done, ∀ o, H₀ c = some o → BytesAt rd c (rcBytes (markMtRc o.1.rc))) ∧
+    ∀ c ∈ N, ∀ o, H₀ c = some o → ∀ y, c + 4 ≤ y → y < c + o.extent → rd y = rd₀ y
+
+/-- **The call's `lean_mark_mt(w)` returning** (trusted, docs/TRUST.md;
+the contract's mark event, `IRun.mark`) from the heap `H₀` and bytes
+`rd₀` at its start to `H` and `rd`: the sequential walk from `w` over
+`H₀` (`MarkRun`, object.cpp:604-666 and 687-720) run to an empty
+worklist, its worklist growth requests (`MarkWalk.reqs`, `buffer`'s
+`new char[]`, in bytes, in order) `reqs`, and the objects it wrote (its
+`MarkSet`, `MarkRun.complete`) left as it leaves them (`MarkLocal`).
+The walk is stated over `H₀`: other threads' steps during it change no
+object it marks (each is reserved, `MarkSplit.start`) and no
+classification it reads of the others (a scalar, or a count not
+`is_unshared`), so the iterations it takes are the sequential walk's. -/
+def MarkRet (H₀ : LeanHeap) (rd₀ : ByteReader) (w : Nat) (reqs : List Nat) (H : LeanHeap)
+    (rd : ByteReader) : Prop :=
+  ∃ t, MarkRun isUnshared markMtRc (.start H₀ w) t ∧ t.todo = [] ∧ t.reqs = reqs ∧
+    MarkLocal H₀ rd₀ t.done t H rd
+
+/-- **The call's `lean_mark_mt(w)` failing** (trusted, docs/TRUST.md;
+the contract's `markFailed` end, `ICallPost`) from `H₀` and `rd₀` at
+its start: the sequential walk from `w` over `H₀` reaches its
+`prior.length + 1`-th worklist growth request, of `n` bytes, after the
+requests `prior` that were granted (`MarkFails`: `new[]` throws
+`std::bad_alloc` there and the exception leaves the call); the objects
+it wrote, through the failing iteration's, are as it leaves them
+(`MarkLocal` on `t.done`), and every other object of the `MarkSet` (the
+walk's record reserves them all at its start, `MarkSplit.start`) keeps
+its heap entry and every byte of its extent, count word included. -/
+def MarkFailRet (H₀ : LeanHeap) (rd₀ : ByteReader) (w : Nat) (prior : List Nat) (n : Nat)
+    (H : LeanHeap) (rd : ByteReader) : Prop :=
+  ∃ t, MarkFails isUnshared markMtRc H₀ w (prior.length + 1) t ∧
+    t.reqs.take (prior.length + 1) = prior ++ [n] ∧ MarkLocal H₀ rd₀ t.done t H rd ∧
+    ∀ M, MarkSet isUnshared H₀ w M → ∀ c ∈ M, c ∉ t.done →
+      H c = H₀ c ∧ ∀ o, H₀ c = some o → ∀ y, c ≤ y → y < c + o.extent → rd y = rd₀ y
 
 /-- The hypothesis of `MarkMt.exact` (not a domain): every count
 `lean_mark_mt` marks is single-threaded, negates above the sticky band

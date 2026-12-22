@@ -1143,8 +1143,8 @@ theorem UpdateStep.accountedOn {Q : Nat → Prop} {c p : Nat → Nat} {s s' : GS
         Option.map_some, Option.getD_some, h.ledger, h.noStale, Nat.sub_zero, Nat.add_zero]
       omega
 
-/-- A shared thunk's slot write by the call (`OwnStepM.thunk`) is
-accounted on its object: it consumes the references it stores and
+/-- A shared thunk's or ref's slot write by the call (`OwnStepM.thunk`,
+`OwnStepM.refx`) is accounted on its object: it consumes the references it stores and
 produces those it takes out, its header kept. -/
 theorem thunkWrite_accountedOn {H H' : LeanHeap} {L : List InFlight} {t : Nat} {o : Obj}
     {b : ObjBody} {c p : Nat → Nat} (hy : H t = some o) (hH : H' = H.set t (o.1, b))
@@ -1177,7 +1177,7 @@ theorem thunkWrite_accountedOn {H H' : LeanHeap} {L : List InFlight} {t : Nat} {
 
 /-- **Every kind of the call's own step is accounted**, from a state of the
 global invariant: a primitive, an allocator step, an in-place update or a
-shared thunk's write on its exact write set (`StepAccounted`:
+shared thunk's or ref's write on its exact write set (`StepAccounted`:
 `Prim.accounting`, `AllocStep.accountedOn`, `UpdateStep.accountedOn`,
 `thunkWrite_accountedOn`); a step of the call's own marking (`OwnStepM.walk`)
 as `MarkAccounted`, its count writes `markMtRc`'s on what it marks
@@ -1200,6 +1200,12 @@ theorem OwnStepM.accounting {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s' :
     obtain ⟨_, hW⟩ := hu.accountedOn
     exact ⟨_, .inl hW.stepAccounted⟩
   | thunk obj _ _ _ _ _ noStale _ view hc hp _ _ _ _ _ ledger =>
+    obtain ⟨_, hW⟩ := thunkWrite_accountedOn (H' := s'.g.V.heap) obj (by rw [view]) noStale hc hp
+    rw [ledger]
+    exact ⟨_, .inl hW.stepAccounted⟩
+  | refx hrefx =>
+    obtain ⟨obj, _, _, _, _, noStale, _, view, hc, hp, _, _, _, _, ledger, _, _, _, _, _, _, _, _,
+        _, _, _, _, _⟩ := hrefx
     obtain ⟨_, hW⟩ := thunkWrite_accountedOn (H' := s'.g.V.heap) obj (by rw [view]) noStale hc hp
     rw [ledger]
     exact ⟨_, .inl hW.stepAccounted⟩

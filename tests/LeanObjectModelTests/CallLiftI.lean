@@ -243,6 +243,66 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : 
     hI (envSteps rd) ha (discipline rd) hV.laid.laidOff ht
   exact ⟨rd, c, p, τ, hr, hτ, hF⟩
 
+/-! ### A mark followed by an operation (`IRun.iLifts`)
+
+The call's `lean_mark_mt` of the scalar `1` (the fast path), then its
+allocation of `(0x40, 8)`: the generic lift restarts at the end of every
+mark segment (`IRestarts`' mark case), asks the lift's conditions there
+for the operation that follows (`liftAt_none`), derives the
+allocation's domain, and the run lifts end to end (`ILifts.run`, along
+the segment the fast path takes). -/
+
+/-- The events: the call's mark of `1`, then its allocation. -/
+def evsM (rd : ByteReader) : List CallEvent := [.mark 1 [] V rd, .own (t₁ rd)]
+
+/-- The mark of a scalar returns at once: a contract run. -/
+theorem irunM {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) (rd : ByteReader) :
+    IRun E (fun _ => False) (CallState.entry [] V rd) (evsM rd) (t₁ rd) :=
+  .mark (.inl (by decide)) (by decide)
+    ⟨.inl (by decide), fun _ _ _ _ o ho => by
+      have : V.heap _ = some o := ho; rw [V_none] at this; cases this⟩
+    (fun _ => ⟨rfl, rfl⟩)
+    ⟨{ MarkWalk.start V.heap 1 with todo := [] },
+      .step (.skip rfl (.inl (by decide))) (.refl _), rfl, rfl,
+      (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+    (.own (step₁ hE rd) (.nil _))
+
+/-- At the end: the call's block is a raw one. -/
+def FinM (τ : RunState) (_ : CallState) : Prop := (0x40, 8) ∈ τ.g.raw
+
+/-- What the generic lift asks: after every mark segment, the lift's
+conditions for the allocation that follows (`liftAt_none`), and `FinM`
+at the end, whatever record of skips the allocation leaves. -/
+theorem restartsM (rd : ByteReader) :
+    IRestarts A [] (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False) FinM (a₀ rd)
+      (CallState.entry [] V rd) (evsM rd) := by
+  intro τ _ hV _ hd' _ _ hA'
+  refine ⟨fun _ _ _ => liftAt_none hd' hA' fun a => V_none a, fun K₂ _ _ _ _ => ?_⟩
+  show FinM _ _
+  simp [FinM, RunState.liftIn, tokNext, t₁, CallState.withView, CallState.entry]
+
+/-- **A mark followed by an operation lifts end to end**: the generic
+lift (`IRun.iLifts`) meets `ILifts` from the restart, and along the
+fast path's segment (`τ = σ`) the run lifts (`ILifts.run`) to a state
+at the call's last state, holding its block. -/
+example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : Nat → Nat)
+    (τ : RunState), GRun (OwnStepM A [] (fun _ => False) (fun _ => False) (fun _ => 0))
+      (OtherStep A [] (fun _ => False) (fun _ => 0)) c p (a₀ rd) τ ∧ τ.At (t₁ rd) ∧
+      (0x40, 8) ∈ τ.g.raw := by
+  obtain ⟨rd, hV⟩ := wf
+  have ha := RunState.at_entry (κ := a₀ rd) (xs := []) (funext fun q => (argRefs_nil q).symm) fun _ h => h
+  have ht : (a₀ rd).g.TokensOK :=
+    ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
+  have hI := (irunM hE rd).iLifts (Ψ := []) (fun _ h => h) ha (discipline rd) hV.laid.laidOff ht
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ h => nomatch h) (fun _ _ h => nomatch h)
+    (restartsM rd)
+  have hE' : IEnvSteps A [] (fun _ => False) (fun _ => 0) (a₀ rd) (CallState.entry [] V rd) (evsM rd) :=
+    ⟨a₀ rd, ⟨GState.callIdle_nil rfl, GState.callIdle_nil rfl, .inl ⟨.inl (by decide), by decide, rfl, rfl⟩⟩,
+      rfl, rfl, fun _ _ _ _ _ _ _ _ => trivial⟩
+  obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) (irunM hE rd)
+    hI hE' ha (discipline rd) hV.laid.laidOff ht
+  exact ⟨rd, c, p, τ, hr, hτ, hF⟩
+
 end RawBeside
 
 /-! ### A run of other threads' changes alone: no lift condition asked
@@ -295,7 +355,8 @@ example {E : RuntimeEnv A} : ∃ (rd : ByteReader) (c p : Nat → Nat) (τ : Run
   have hrun : IRun E (fun _ => True) (CallState.entry [] V rd) [.env V₁ rd]
       ((CallState.entry [] V rd).withView V₁ rd) := .env (.nil _)
   have hI := hrun.iLifts (Ψ := []) (Q₀ := fun _ => False) (Fin := fun _ _ => True) (fun _ h => h) ha
-    (discipline rd) hV.laid.laidOff ht (fun ⟨_, h⟩ => by simp at h) (fun _ _ h => nomatch h)
+    (discipline rd) hV.laid.laidOff ht (fun ⟨_, h, hne⟩ => by simp at h; exact absurd h (hne _ _))
+    (fun _ _ h => nomatch h)
     (fun ⟨_, h⟩ => by simp at h) (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
   obtain ⟨c, p, τ, hr, hτ, -⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) hrun hI
     ⟨_, _, a₁ rd, otherStep rd, rfl, rfl, fun _ _ _ => trivial⟩ ha (discipline rd) hV.laid.laidOff ht
@@ -351,10 +412,9 @@ theorem relLegalI (E : RuntimeEnv A) (V : AllocView) (rd : ByteReader) :
       subst h1
       rcases hio with ⟨rfl, rfl, rfl⟩ | ⟨rfl, -⟩
       · refine ⟨⟨by decide, rfl, _, .nil _, rfl, rfl, funext argRefs_box0, rfl, rfl⟩, ?_⟩
-        simp [ICallObs.proj, CallObs.demand, CallObs.requests, CallEvent.states, CallState.grants]
+        simp [ICallObs.demand, ICallObs.requests, CallEvent.requests]
       · refine ⟨⟨by decide, rfl, _, .env (.nil _), rfl, rfl, funext argRefs_box0, rfl, rfl⟩, ?_⟩
-        simp [ICallObs.proj, CallObs.demand, CallObs.requests, CallEvent.states, CallEvent.next,
-          CallState.grants, CallState.grant, CallState.withView, CallState.entry]
+        simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, CallEvent.request]
     | .abort, h => exact h.elim
 
 /-- **The code's contract among other threads at every entry
