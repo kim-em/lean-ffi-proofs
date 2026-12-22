@@ -55,8 +55,9 @@ Non-vacuity of `OwnApply.lean`:
 - the entries' ledgers exact: an exclusive closure's release or
   retirement leaves the caller's ledger (`ReleaseEntry`, `OverEntry`), so
   an alternative own-step run adding a skipped increment and drop reaches
-  no entry state, and a shared one's increments record `incEachList`, in
-  order.
+  no entry state, a shared one's increments record `incEachList`, in
+  order (distinct objects, one crossing into the frozen band), and an
+  entry at a view the phase's transition cannot leave is none.
 -/
 
 namespace LeanObjectModelTests.OwnApply
@@ -1577,16 +1578,39 @@ example {σ s₁ : RunState} {f : Nat} {fixed : List Nat} {V₁ : AllocView} {rd
   rw [hx h1, List.append_nil]
 
 /-- The same through `apply_oversat` of an exclusive closure, retired: the
-ledger is the caller's, so the extra pair's state is not the entry. -/
+ledger is the caller's, so the extra pair's state (the frozen capture
+`c`'s skipped increment and skipped drop) is not the entry. -/
 example {σ s₁ : RunState} {f n : Nat} {hdr : ObjHdr} {fixed : List Nat} {V₀ : AllocView}
     {rd₀ : ByteReader} {o : Obj} (ho : σ.g.V.heap f = some o) (h1 : o.1.rc = 1)
     (h : OverEntry σ false f hdr fixed n V₀ rd₀ s₁) (c : Nat) :
-    s₁.g.L = σ.g.L ∧ ¬ s₁.g.L = σ.g.L ++ [.skippedInc c, .skippedDrop f] := by
+    s₁.g.L = σ.g.L ∧ ¬ s₁.g.L = σ.g.L ++ [.skippedInc c, .skippedDrop c] := by
   obtain ⟨-, K, raw', mt, hK, -, rfl⟩ := h
   simp only [OverSkips, Bool.false_eq_true, ↓reduceIte] at hK
   obtain ⟨o', ho', rfl⟩ := hK
   rw [ho] at ho'; cases ho'
   simp [h1]
+
+/-- **The entries' transitions, checked**: `apply_oversat` of the
+exclusive `eC` from `ks` retires it, so no entry has `ks`'s own view
+(the closure still an object); its release, a free, leaves no object
+at `0x40`, so no release entry has it either. -/
+example {n : Nat} {rd₀ : ByteReader} {s₁ : RunState} :
+    ¬ OverEntry ks false 0x40 eHdr [] n kV rd₀ s₁ := by
+  rintro ⟨⟨fn, ar, ho, hoc⟩, -⟩
+  rw [ks, kV_f] at ho; cases ho
+  unfold OverCall at hoc
+  simp only [Bool.false_eq_true, ↓reduceIte] at hoc
+  rw [iteT (show eHdr.rc = 1 from rfl)] at hoc
+  have := congrArg (fun V : AllocView => V.heap 0x40) hoc.2.2.1
+  simp [AllocView.retire, LeanHeap.erase, kV_f] at this
+
+example {rd₁ : ByteReader} {s₁ : RunState} : ¬ ReleaseEntry ks 0x40 [] kV rd₁ s₁ := by
+  rintro ⟨-, ⟨hdr, fn, ar, fixed, ho, hrel⟩, -⟩
+  rw [ks, kV_f] at ho; cases ho
+  rw [iteT (show eHdr.rc = 1 from rfl)] at hrel
+  obtain ⟨-, -, -, -, hV, -⟩ := hrel
+  have := congrArg (fun V : AllocView => V.heap 0x40) hV
+  simp [AllocView.freeObj, LeanHeap.erase, kV_f] at this
 
 /-- Two objects by the frozen band: `0x100` one increment above
 `LEAN_RC_STICKY` (its first increment takes the count there, recording
