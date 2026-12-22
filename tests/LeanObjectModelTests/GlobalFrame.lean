@@ -100,11 +100,9 @@ theorem ktView_heap {c : Nat} {o : Obj} (h : ktView.heap c = some o) :
         · next he => cases h; exact .inr (.inr (.inr ⟨by simpa using he, rfl⟩))
         · cases h
 
-/-- Clearing the thunk's slot loses nothing kept: nothing is
-(`keptOff_of_tracked`). -/
-theorem kt_keptOff : ThunkKeptOff (fun _ => 0) [] [] 0xC0 ktView :=
-  keptOff_of_tracked fun a o ho => by
-    rcases ktView_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
+/-- With no ledger, clearing the thunk's slot asks nothing
+(`keptOff_nil`). -/
+theorem kt_keptOff : ThunkKeptOff (fun _ => 0) [] [] 0xC0 ktView := keptOff_nil
 
 theorem ktView_wf : ktView.WF A (readerOf ktList) := by
   have hok : HeapListOK A ktList := by decide

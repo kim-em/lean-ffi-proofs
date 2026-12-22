@@ -1370,8 +1370,8 @@ edge to it (the slot lender's chain), which keeps it (`Kept.edge`). -/
 example : Kept (fun q => ks.g.held q - ks.mine q) ks.g.L ks.g.D ks.g.V.heap 0x300 ∧
     keptBalance (fun q => ks.g.held q - ks.mine q) ks.g.L 0x300 = 0 := by
   have hR := kdisc.callReads (G := fun _ => False) ks_mine (fun _ h => h.elim)
-    (fun _ _ _ _ => ⟨by simp [ks], resetDown_eq_zero fun _ h => by simp [ks] at h⟩)
-    (fun _ h => by simp [ks] at h) (fun _ _ _ h => by simp [ks] at h)
+    (fun _ _ _ _ _ => ⟨by simp [ks], resetDown_eq_zero fun _ h => by simp [ks] at h⟩)
+    (fun _ _ h _ _ _ => by simp [ks] at h) (fun _ _ _ h => by simp [ks] at h)
   refine ⟨(hR.target (.incPending 0x300) (by simp [ks]) 0x300 (.root (.inl (by decide))) rfl B kB
     (by decide)).resolve_left (by simp [InFlight.src]), by decide⟩
 

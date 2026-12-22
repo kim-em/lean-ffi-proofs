@@ -3012,8 +3012,8 @@ to one (`Kept.root`). -/
 example : CallReads (fun _ => False) (fun q => s'.g.held q - s'.mine q) s'.g.L s'.g.D
     (CallState.entry [0x40] s'.g.V s'.g.rd) :=
   disc'.callReads s'_mine (fun _ h => h.elim)
-    (fun _ _ _ _ => ⟨by simp [s'], resetDown_eq_zero fun _ h => by simp [s'] at h⟩)
-    (fun _ h => by simp [s'] at h) (fun _ _ _ h => by simp [s'] at h)
+    (fun _ _ _ _ _ => ⟨by simp [s'], resetDown_eq_zero fun _ h => by simp [s'] at h⟩)
+    (fun _ _ h _ _ _ => by simp [s'] at h) (fun _ _ _ h => by simp [s'] at h)
 
 example : keptBalance (fun q => s'.g.held q - s'.mine q) s'.g.L 0x40 = 1 := by decide
 

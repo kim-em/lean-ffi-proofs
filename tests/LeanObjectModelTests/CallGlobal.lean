@@ -642,22 +642,52 @@ example (E : RuntimeEnv A) (P : CallPolicy) (rd : ByteReader) :
     (fun _ h => h) (fun _ h => h.elim) (fun _ => Nat.le_refl _) hR (pv_entry rd) hp
   exact ⟨_, _, _, K, hp, hG⟩
 
-/-- **An unbacked pending increment is rejected**: with a pending
-increment on the string in place of the drop, and no reference outside
-the call, the string's balance is `-1`, so nothing keeps it
-(`Kept`), and `CallReads` fails: a drop of the call's could free the
-string under the increment. -/
+/-! ### An unbacked pending increment
+
+The string at count 1; the call holds one reference, another thread the
+other, whose increment is pending (`1 = 2 - 1`), with no lender. -/
+
+def ipL : List InFlight := [.incPending 0x40]
+
+def ipExt : Nat → Nat := heldOf [(0x40, 1)]
+
+theorem ip_held : (fun q => ipExt q + argRefs [0x40] q) = heldOf [(0x40, 2)] :=
+  funext fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · have hb : (q == 0x40) = false := by simpa using h
+      have hm : List.count q [0x40] = 0 := List.count_eq_zero.mpr (by simp [h])
+      simp [ipExt, heldOf, argRefs, List.lookup, hb, hm]
+
+/-- The state is over the global invariant at the call's entry, -/
+theorem ip_entry (rd : ByteReader) :
+    CallGlobal ipExt ipL [] (CallState.entry [0x40] (strView 1) rd) [] :=
+  CallGlobal.entry (by
+      rw [ip_held, List.append_nil]
+      exact ⟨globalCount_of_check (l := [(0x40, strObj 1)]) (by decide), fun _ h => nomatch h⟩)
+    (UntrackedSkips.nil _) fun c o ho => by
+      obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho; exact ⟨by unfold RcRange; decide, by decide⟩
+
+/-- and the call's drop exhausts the string, under the pending increment; -/
+example : DropExhausts (strView 1).heap 0x40 0x40 :=
+  .mk (n := 1) [] rfl (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom])
+
+/-- **so the premise rejects it**: the string's balance is zero (the
+reference outside the call and the pending increment cancel), its count
+tracked, and no object has an edge to it, so nothing keeps it (`Kept`). -/
 example (rd : ByteReader) :
-    ¬ CallReads (fun _ => False) pvExt [.incPending 0x40] []
-      (CallState.entry [0x40, box 1] (strView 2) rd) := fun h => by
+    ¬ CallReads (fun _ => False) ipExt ipL [] (CallState.entry [0x40] (strView 1) rd) := fun h => by
   have hk := h.target _ (List.mem_singleton_self _) 0x40
-    (.root (.inl (show 0 < argRefs [0x40, box 1] 0x40 by decide))) rfl (strObj 2) rfl (by decide)
+    (.root (.inl (show 0 < argRefs [0x40] 0x40 by decide))) rfl (strObj 1) rfl (by decide)
   rcases hk with hs | hk
   · simp [InFlight.src] at hs
   · cases hk with
     | root _ hb => revert hb; decide
     | untracked ho hl => cases ho; revert hl; decide
-    | edge _ _ _ _ hb => revert hb; decide
+    | edge _ hoy hlt _ _ =>
+      obtain ⟨-, rfl⟩ := strView_heap 1 _ _ hoy
+      have e : (strObj 1).2.refs = [] := rfl
+      simp [e] at hlt
 
 /-! ## `DecEach` whose first drop changes the heap the second runs on -/
 
@@ -1143,13 +1173,10 @@ example (E : RuntimeEnv A) : ∃ K₂,
     (UntrackedSkips.nil _) (rcRange_of_wf id_entry3.wf) CallReads.nil hap
   exact ⟨K₂, hap, hG⟩
 
-/-- With no ledger and no reference outside the call counted as a base,
-on a heap of tracked counts nothing is kept, so clearing a thunk's slot
-loses nothing kept (`ThunkKeptOff`, vacuously). -/
-theorem keptOff_of_tracked {t : Nat} {V : AllocView}
-    (ht : ∀ a o, V.heap a = some o → (rcKind o.1.rc).logical.isSome) :
-    ThunkKeptOff (fun _ => 0) [] [] t V := fun _ _ _ _ _ hy =>
-  (Kept.false_of_no_base (fun a => by simp [keptBalance, ledgerAt, staleTo, edgeIncTo]) ht hy).elim
+/-- With no ledger from before the call, clearing a thunk's slot asks
+nothing (`ThunkKeptOff`, vacuously). -/
+theorem keptOff_nil {t : Nat} {V : AllocView} : ThunkKeptOff (fun _ => 0) [] [] t V :=
+  fun _ _ _ _ _ hx => nomatch hx
 
 /-- The lazy thunk's caller: its reference to the thunk outside the
 call, and no token. -/
@@ -1197,7 +1224,7 @@ example (E : RuntimeEnv A) : ∃ V' rd' K₂,
     (CallState.ReadsLaid.of_laid (resv := []) lazy_entry.wf.laid lazy_storage
       (fun _ h => by cases h) fun _ h => by cases h) rfl lazy_inv
     (UntrackedSkips.nil _) (rcRange_of_wf lazy_entry.wf) CallReads.nil
-    (keptOff_of_tracked fun a o ho => by rcases lazyView_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide) hf
+    keptOff_nil hf
   exact ⟨_, rd', K₂, hf, hG⟩
 
 /-! ## Forcing a thunk whose value is a heap object -/
@@ -1284,8 +1311,7 @@ theorem ct_inv : GlobalInv ctView ctExt ([] ++ []) [] := by
   exact ⟨globalCount_of_check (l := ctList) (by decide), fun _ h => nomatch h⟩
 
 theorem ct_keptOff : ThunkKeptOff (fun _ => 0) [] [] 0xC0 ctView :=
-  keptOff_of_tracked fun a o ho => by
-    rcases ctView_heap ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> decide
+  keptOff_nil
 
 /-- The view once the thunk's closure slot is cleared. -/
 abbrev ctCleared : AllocView := ctView.setThunk 0xC0 thunkHdr 24 0 0
@@ -1397,46 +1423,83 @@ example (E : RuntimeEnv A) : ∃ rd' K₂,
 
 /-! ## Forcing: what the closure slot alone keeps (`ThunkKeptOff`)
 
-A persistent thunk at 0x80, unforced, its closure at 0x40 at count 1,
-with a pending increment of the closure and a pending drop of it in the
-ledger (balance zero). Forcing clears the slot and hands the closure's
-reference to the call (`ThunkForce.cleared`), which may drop it; the
-pending increment would then be on a freed object. With no reference
-outside the call to the closure, only the slot's edge keeps it (`Kept`
-on the thunk's heap), and the cleared heap keeps nothing of it, so
-`ThunkKeptOff` fails, and the forcing theorems (`ThunkForce.globalInv`)
-do not admit the state; with one reference outside the call, its root
+An unforced thunk at 0x80 at a stuck count (`LEAN_RC_STUCK_ST`: unshared,
+as `ThunkForcePre` asks, and untracked), its closure at 0x40 at count 1,
+the slot's reference its only one, with a pending increment of the
+closure and a pending drop of it in the ledger (`1 = 1 - 1 + 1`). The
+thunk is a root the caller keeps. Before forcing, the slot's edge from
+the untracked thunk keeps the closure (`Kept.edge`), so the premise
+holds (`tk_reads`). Forcing clears the slot and hands its reference to
+the call (`ThunkForce.cleared`), whose drop of it would free the
+closure under the pending increment: nothing keeps it on the cleared
+heap, so the premise fails at the application's entry (`tk_not_reads`),
+and `ThunkKeptOff`, which the forcing theorems ask, fails. With a
+second reference to the closure outside the call (count 2), its root
 does not hang from the slot, and `ThunkKeptOff` holds
 (`ThunkKeptOff.of_slot`). -/
 
-def tkClo : Obj := (⟨1, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])
+def tkClo (rc : Int) : Obj := (⟨rc, 0, 0, Layout.tagClosure⟩, .closure 0x1000 1 [])
 
-def tkThunk : Obj := (⟨0, 24, 0, Layout.tagThunk⟩, .sealed .thunk 24 [0, 0x40])
+def tkHdr : ObjHdr := ⟨Layout.rcStuckSt, 24, 0, Layout.tagThunk⟩
 
-def tkView : AllocView := ⟨.ofList [(0x40, tkClo), (0x80, tkThunk)], [], []⟩
+def tkThunk : Obj := (tkHdr, .sealed .thunk 24 [0, 0x40])
+
+def tkList (rc : Int) : List (Nat × Obj) := [(0x40, tkClo rc), (0x80, tkThunk)]
+
+def tkView (rc : Int) : AllocView := ⟨.ofList (tkList rc), [], [(0x40, 24), (0x80, 24)]⟩
 
 def tkL : List InFlight := [.incPending 0x40, .decPending 0x40]
 
-abbrev tkCleared : AllocView := tkView.setThunk 0x80 tkThunk.1 24 0 0
+abbrev tkCleared (rc : Int) : AllocView := (tkView rc).setThunk 0x80 tkHdr 24 0 0
 
-theorem tkThunk_at : tkView.heap 0x80 = some (tkThunk.1, .sealed .thunk 24 [0, 0x40]) := rfl
+theorem tkThunk_at (rc : Int) : (tkView rc).heap 0x80 = some (tkHdr, .sealed .thunk 24 [0, 0x40]) :=
+  rfl
+
+/-- The thunk is unshared, as `ThunkForcePre` asks. -/
+example : Unshared tkHdr.rc := by decide
+
+/-- The counts are the global invariant's: the closure's 1 is the slot's
+reference with the ledger's net zero; with one reference outside the
+call, 2. -/
+example : GlobalInv (tkView 1) (fun _ => 0) (tkL ++ []) [] :=
+  ⟨globalCount_of_check (l := tkList 1) (hl := []) (by decide), fun _ h => nomatch h⟩
+
+example : GlobalInv (tkView 2) (single 0x40) (tkL ++ []) [] := by
+  have e : heldOf [(0x40, 1)] = single 0x40 := funext fun q => by
+    by_cases h : q = 0x40
+    · subst h; decide
+    · have hb : (q == 0x40) = false := by simpa using h
+      simp [heldOf, single, List.lookup, hb, h]
+  rw [← e]
+  exact ⟨globalCount_of_check (l := tkList 2) (hl := [(0x40, 1)]) (by decide), fun _ h => nomatch h⟩
 
 /-- On the thunk's heap the slot's edge keeps the closure: the thunk is
-persistent (`Kept.untracked`) and its edge to the closure owning. -/
-theorem tk_kept : Kept (fun _ => 0) tkL [] tkView.heap 0x40 :=
-  .edge (.untracked (o := tkThunk) rfl (by decide)) tkThunk_at (by decide) (by simp) (by decide)
+untracked (`Kept.untracked`) and its edge to the closure owning. -/
+theorem tk_kept : Kept (fun _ => 0) tkL [] (tkView 1).heap 0x40 :=
+  .edge (.untracked (o := tkThunk) rfl (by decide)) (tkThunk_at 1) (by decide) (by simp) (by decide)
+
+/-- The premise holds before forcing, the thunk among the roots. -/
+theorem tk_reads (rd : ByteReader) :
+    CallReads (· = 0x80) (fun _ => 0) tkL [] (CallState.entry [] (tkView 1) rd) :=
+  ⟨fun x hx _ _ => by
+      simp only [tkL, List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl <;> exact ⟨by simp [InFlight.src], fun _ h => by cases h⟩,
+    fun _ _ h => by simp [tkL] at h,
+    fun x hx c _ ht o ho _ => by
+      simp only [tkL, List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl <;> (simp only [InFlight.target] at ht; subst ht; exact .inr tk_kept)⟩
 
 /-- On the cleared heap nothing keeps it: no balance, a tracked count,
 and no object with an edge to it. -/
-theorem tk_not_kept : ¬ Kept (fun _ => 0) tkL [] tkCleared.heap 0x40 := fun h => by
-  have hrefs : ∀ y oy, tkCleared.heap y = some oy → oy.2.refs = [] := fun y oy hy => by
+theorem tk_not_kept : ¬ Kept (fun _ => 0) tkL [] (tkCleared 1).heap 0x40 := fun h => by
+  have hrefs : ∀ y oy, (tkCleared 1).heap y = some oy → oy.2.refs = [] := fun y oy hy => by
     by_cases e : y = 0x80
     · subst e
-      have h80 : tkCleared.heap 0x80 = some (tkThunk.1, .sealed .thunk 24 [0, 0]) := by
+      have h80 : (tkCleared 1).heap 0x80 = some (tkHdr, .sealed .thunk 24 [0, 0]) := by
         simp [AllocView.setThunk, LeanHeap.set]
       rw [h80] at hy; cases hy; decide
-    · simp only [AllocView.setThunk, LeanHeap.set, e, ↓reduceIte, tkView, LeanHeap.ofList,
-        List.lookup] at hy
+    · simp only [AllocView.setThunk, LeanHeap.set, e, ↓reduceIte, tkView, tkList,
+        LeanHeap.ofList, List.lookup] at hy
       split at hy
       · cases hy; decide
       · split at hy
@@ -1445,20 +1508,42 @@ theorem tk_not_kept : ¬ Kept (fun _ => 0) tkL [] tkCleared.heap 0x40 := fun h =
   cases h with
   | root _ hb => revert hb; decide
   | untracked ho hl =>
-    simp [AllocView.setThunk, LeanHeap.set, tkView, LeanHeap.ofList] at ho
+    simp [AllocView.setThunk, LeanHeap.set, tkView, tkList, LeanHeap.ofList] at ho
     subst ho; revert hl; decide
   | edge _ hoy hlt _ _ => rw [hrefs _ _ hoy] at hlt; simp at hlt
 
-/-- **Without a reference outside the call, clearing the slot loses
-what it kept**: `ThunkKeptOff` fails. -/
-example : ¬ ThunkKeptOff (fun _ => 0) tkL [] 0x80 tkView := fun h =>
-  tk_not_kept (h _ _ _ tkThunk_at _ tk_kept)
+/-- **After clearing the slot the premise fails** at the application's
+entry, the closure's reference now the call's: the pending increment is
+about the closure, which the call reads at a tracked count and nothing
+keeps. -/
+theorem tk_not_reads (rd : ByteReader) :
+    ¬ CallReads (· = 0x80) (fun _ => 0) tkL [] (CallState.entry [0x40, box 0] (tkCleared 1) rd) :=
+  fun h => by
+    have hc : (tkCleared 1).heap 0x40 = some (tkClo 1) := by
+      simp [AllocView.setThunk, LeanHeap.set, tkView, tkList, LeanHeap.ofList]
+    rcases h.target (.incPending 0x40) (by simp [tkL]) 0x40
+      (.root (.inl (show 0 < argRefs [0x40, box 0] 0x40 by decide))) rfl (tkClo 1) hc
+      (by decide) with hs | hk
+    · simp [InFlight.src] at hs
+    · exact tk_not_kept hk
 
-/-- **With one, it holds**: the closure is then kept by its root on both
-heaps (`ThunkKeptOff.of_slot`). -/
-example : ThunkKeptOff (single 0x40) tkL [] 0x80 tkView :=
+/-- **So `ThunkKeptOff` fails**, which the forcing theorems ask. -/
+example : ¬ ThunkKeptOff (fun _ => 0) tkL [] 0x80 (tkView 1) := fun h =>
+  tk_not_kept (h _ _ _ (tkThunk_at 1) (.incPending 0x40) (by simp [tkL]) rfl (tkClo 1) rfl
+    (by decide) tk_kept)
+
+/-- **With a reference outside the call it holds**: the closure is then
+kept by its root on both heaps (`ThunkKeptOff.of_slot`). -/
+example : ThunkKeptOff (single 0x40) tkL [] 0x80 (tkView 2) :=
   ThunkKeptOff.of_slot fun _ _ _ ht _ => by
     rw [tkThunk_at] at ht; cases ht; exact .root (by simp) (by decide)
+
+/-- **An object no entry is about may lose its slot's witness**: with an
+empty ledger, the closure kept only by the slot (`Kept.untracked` of
+the stuck thunk) is not kept after clearing, but `ThunkKeptOff` asks
+nothing of it. -/
+example : ThunkKeptOff (fun _ => 0) [] [] 0x80 (tkView 1) :=
+  fun _ _ _ _ _ hx => nomatch hx
 
 /-! ## Application with more edges than counts -/
 

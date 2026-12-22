@@ -317,6 +317,39 @@ theorem inv₀ : s₀.g.Inv :=
 
 theorem discipline₀ : Discipline Q hf s₀ := discipline st₀ inv₀
 
+/-! ### The ledger premise at the call's entry, with the attributed increment
+
+`Discipline.callReads` at `s₀`, the call reading the box from its global
+(the caller's reference): the attributed increment's target is kept
+(`hedge`): the copier's slot from `R` gives no witness, its entry
+discounting it (`R`'s one slot is not more than its one `edgeInc`), but
+the source `SA`'s counted slot is an owning edge from `SA`, kept by the
+copier's reference to it, and the box's own balance, the caller's
+reference less the increment with its edge added back, is one. -/
+
+/-- The discounted slot is no owning edge. -/
+example : ¬ s₀.g.OwnsEdge 0x100 0x40 := fun ⟨o, ho, hlt⟩ => by
+  have ho : V₀.heap 0x100 = some o := ho
+  rw [shape₀.at100] at ho; cases ho; revert hlt; decide
+
+/-- `SA`'s slot is one, from an object kept by its holder's reference. -/
+example : Kept (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D s₀.g.V.heap 0x40 :=
+  .edge (y := 0x500) (oy := SA) (.root (by simp [s₀, g₀]) (by decide)) shape₀.at500 (by decide)
+    (by simp [s₀, g₀]) (by decide)
+
+/-- **The bridge admits the attributed increment** (`hedge` discharged by
+the box's balance). -/
+example : CallReads (· = 0x40) (fun q => s₀.g.held q - s₀.mine q) s₀.g.L s₀.g.D
+    (CallState.entry [] s₀.g.V s₀.g.rd) :=
+  discipline₀.callReads (G := (· = 0x40)) (xs := []) (funext fun q => by simp [s₀, argRefs])
+    (fun g hg => .inl (by subst hg; decide))
+    (fun _ _ _ _ _ => ⟨by simp [s₀, g₀, L₀], resetDown_eq_zero fun _ h => by simp [s₀, g₀, L₀] at h⟩)
+    (fun _ _ h _ _ _ => by simp [s₀, g₀, L₀] at h)
+    (fun r c o h _ _ _ => by
+      simp only [s₀, g₀, L₀, List.mem_singleton, InFlight.edgeInc.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      exact .root (by simp [s₀, g₀]) (by decide))
+
 /-- The same state with the increment left unattributed. -/
 def sU : RunState := ⟨{ g₀ with L := [.incPending 0x40] }, fun _ => 0, fun _ => False, fun _ => False⟩
 
