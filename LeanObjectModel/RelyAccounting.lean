@@ -966,6 +966,18 @@ theorem TRun.grun (h : TRun own env tr c p s s') : GRun own env c p s s' := by
   | own hs _ ih => exact .own hs ih
   | env hs _ ih => exact .env hs ih
 
+/-- Traced runs one after the other are a traced run, their traces
+concatenated. -/
+theorem TRun.append {tr' : List RunStep} {c' p' : Nat → Nat} {s₂ : RunState}
+    (h₁ : TRun own env tr c p s s') (h₂ : TRun own env tr' c' p' s' s₂) :
+    TRun own env (tr ++ tr') (fun q => c q + c' q) (fun q => p q + p' q) s s₂ := by
+  induction h₁ with
+  | done => simpa using h₂
+  | own hs _ ih =>
+    have := TRun.own hs (ih h₂)
+    simp only [Nat.add_assoc] at this ⊢; exact this
+  | env hs _ ih => exact .env hs (ih h₂)
+
 /-- Every run has a trace, and a traced run is a run. -/
 theorem GRun.iff_trace : GRun own env c p s s' ↔ ∃ tr, TRun own env tr c p s s' := by
   refine ⟨fun h => ?_, fun ⟨_, h⟩ => h.grun⟩

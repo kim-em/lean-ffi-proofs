@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import LeanObjectModel.OwnRuns
+public import LeanObjectModel.RelyAccess
 
 /-!
 # A callee's run nested in its caller's (milestone 5)
@@ -40,7 +41,8 @@ discipline whose kept references to its protected objects are committed
 (the callee's `Discipline.committed` asks it of its frame,
 `Discipline.callee`).
 
-Nothing here is trusted but the three relabelling definitions, which
+Nothing here is trusted but the relabelling definitions (`RunState.callee`,
+`RunState.calleeHf`, `RunState.resume`, `RunStep.resume`) and `LoanTrace`, which
 are statement-level (docs/TRUST.md).
 -/
 
@@ -159,10 +161,12 @@ frame's, is a token and not the callee's), a step of the callee, with
 the callee's frame, is one of the caller's, seen through `resume`: it
 consumes only the callee's references (so the caller's), reaches what
 the caller reaches, and keeps every token but the callee's, the
-caller's kept ones included. -/
-theorem OwnStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
-    {t t' : RunState} (hQ : ∀ x, Q x → Q' x) (h : OwnStep A Q' (σ.calleeHf hf a) c p t t')
-    (hd : Discipline Q' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
+caller's kept ones included. The discipline is asked only of the
+tokens, so for any protected objects (`Q''`: a run whose own steps
+protect fewer than its discipline, `GRun.callMut`'s, resumes too). -/
+theorem OwnStep.resume {Q Q' Q'' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t t' : RunState} (hQ : ∀ x, Q x → Q' x)
+    (h : OwnStep A Q' (σ.calleeHf hf a) c p t t') (hd : Discipline Q'' (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
     OwnStep A Q hf c p (σ.resume a t) (σ.resume a t') := by
   cases h with
   | prim step stQ consumed mine access mineTok hfTok idle =>
@@ -427,28 +431,17 @@ theorem TRun.loan {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunS
     have hl₁ := hs.loanLive hd hl
     exact .live hl₁ (InPlaceStep.refl _ _) (fun _ => rfl) (ih (hs.discipline hd).2.1 hl₁)
 
-/-- **A loan carried through a nested call** (`TRun.loan` with
-`GRun.nest`). The caller, from a state of the discipline, passes the
-references `a` to a callee, the loaned object `x` among them (an owned
-argument: `0 < a x`). The callee's traced run is the caller's
-(`GRun.nest`), and the loan is followed along the callee's trace
-(`LoanTrace`, at the callee's states; each is the caller's through
-`resume`, a live loan of the callee's one of the caller's,
-`LoanLive.resume`): live, changed only by `InPlaceStep`s, until, if
-ever, one of the callee's own steps ends it. The trace is the callee's:
-a caller that keeps another reference to the object holds it still
-when the callee's loan ends, which this does not follow. -/
-theorem TRun.nestMut {Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
-    {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
-    (hidle : σ.g.CallIdle)
-    (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
-      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
-    (h : TRun (OwnStep A Q (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
-      (σ.callee a) t) {x : Nat} {o : Obj} (hl : LoanLive hf σ x o) (hx : 0 < a x) :
-    GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ (σ.resume a t) ∧
-      LoanTrace (σ.calleeHf hf a) x o tr :=
-  ⟨GRun.nest hd ha hidle hcom h.grun,
-    h.loan (hd.callee ha hidle hcom) (fun _ h => h) (fun _ hq hq' => absurd hq hq') (hl.callee ha hx)⟩
+/-! ## Traced and mixed nesting, and the caller's loans
+
+A callee's traced run is its caller's, step for step, each state seen
+through `resume` (`RunStep.resume`, `TRun.resume`, `TRun.nest`), and so
+is a run whose own steps protect fewer objects than its discipline
+(`GRun.callMut`'s: the objects the caller lets the call update in
+place, held by the caller's frame). The caller's own frame theorems then
+apply to the nested run as a whole: `GRun.nestInPlace` (each object the
+caller lends for in-place updates, across the nested call) and
+`TRun.nestMut` (an object the caller moves into the callee, followed
+along the nested trace at the caller's frame, `TRun.loan`). -/
 
 /-- **A step of a callee's trace seen from its caller** (`TRun.resume`):
 the same step, its state after it resumed (`RunState.resume`). -/
@@ -460,6 +453,296 @@ def RunStep.resume (σ : RunState) (a : Nat → Nat) (st : RunStep) : RunStep :=
 
 @[simp] theorem RunStep.resume_post (σ : RunState) (a : Nat → Nat) (st : RunStep) :
     (st.resume σ a).post = σ.resume a st.post := rfl
+
+/-- **A callee's traced run is its caller's**, step for step, seen
+through `resume`. The callee's run may be a mixed one (`GRun.callMut`'s:
+own steps protecting `P₀`, other threads' steps and the discipline `P`,
+the rest of `P` held by the callee's frame); seen from the caller its
+own steps protect any `Q₀ ⊆ P₀` and the other threads' any `Q ⊆ P`
+(fewer protected objects, fewer constraints). With `Q₀ = Q = P₀ = P` it
+is `GRun.resume`, traced. -/
+theorem TRun.resume {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {tr : List RunStep} {t t' : RunState} (hP₀ : ∀ x, P₀ x → P x)
+    (hM : ∀ x, P x → ¬ P₀ x → 0 < σ.calleeHf hf a x)
+    (hQ₀ : ∀ x, Q₀ x → P₀ x) (hQ : ∀ x, Q x → P x)
+    (h : TRun (OwnStep A P₀ (σ.calleeHf hf a)) (OtherStep A P (σ.calleeHf hf a)) tr c p t t')
+    (hd : Discipline P (σ.calleeHf hf a) t) (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
+    TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (tr.map (RunStep.resume σ a)) c p
+      (σ.resume a t) (σ.resume a t') := by
+  induction h with
+  | done => exact .done _
+  | own hs _ ih =>
+    exact .own (hs.resume hQ₀ hd hht) (ih (hs.discipline_mut hP₀ hM hd).2.1
+      (by rw [(hs.facts hd.inv).hfTok]; exact hht))
+  | env hs _ ih =>
+    exact .env (hs.resume hQ hht) (ih (hs.discipline hd).2.1
+      (by rw [hs.hfTok_eq]; exact hht))
+
+/-- **A callee's traced run from its entry is its caller's**, from any
+discipline at the callee's entry (`P`, which may protect what the caller
+keeps over the call but does not protect itself); `TRun.nest` derives it
+from the caller's (`Discipline.callee`). -/
+theorem TRun.nestFrom {P₀ P Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {tr : List RunStep} {t : RunState} (ha : ∀ q, a q ≤ σ.mine q)
+    (hd : Discipline P (σ.calleeHf hf a) (σ.callee a)) (hP₀ : ∀ x, P₀ x → P x)
+    (hM : ∀ x, P x → ¬ P₀ x → 0 < σ.calleeHf hf a x)
+    (hQ₀ : ∀ x, Q₀ x → P₀ x) (hQ : ∀ x, Q x → P x)
+    (h : TRun (OwnStep A P₀ (σ.calleeHf hf a)) (OtherStep A P (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) :
+    TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (tr.map (RunStep.resume σ a)) c p σ
+      (σ.resume a t) := by
+  have := h.resume hP₀ hM hQ₀ hQ hd rfl
+  rwa [RunState.resume_callee ha] at this
+
+/-- **A callee's traced run nested in its caller's** (`GRun.nest`,
+traced, for `GRun.callMut`'s runs): from a state `σ` of the caller's
+discipline, a call passing `a` (at most the caller's references) whose
+kept references to the protected objects are committed, the callee's
+traced run from its entry is the caller's from `σ`, its trace's states
+resumed. -/
+theorem TRun.nest {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : TRun (OwnStep A Q₀ (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) :
+    TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (tr.map (RunStep.resume σ a)) c p σ
+      (σ.resume a t) :=
+  h.nestFrom ha (hd.callee ha hcom) hQ₀ (fun x hq hq₀ => by
+    have := hM x hq hq₀; simp only [RunState.calleeHf]; omega) (fun _ h => h) (fun _ h => h)
+
+/-- **What a caller lends a callee to update in place, across the nested
+call** (`TRun.nest` with `GRun.callMut` at the caller): each object of
+`Q` outside `Q₀` (held by the caller's frame) is allocated at the call's
+entry and at the callee's end, related by an `InPlaceRun` at the
+caller's frame's references to it; the nested run is the caller's, and
+on `Q₀` a `Rely` step. -/
+theorem GRun.nestInPlace {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : GRun (OwnStep A Q₀ (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) c p
+      (σ.callee a) t) :
+    GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p σ (σ.resume a t) ∧
+      Rely Q₀ hf σ.g.V.heap t.g.V.heap ∧
+      ∀ x, Q x → ¬ Q₀ x → ∃ o o', σ.g.V.heap x = some o ∧ t.g.V.heap x = some o' ∧
+        InPlaceRun (hf x) o o' := by
+  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
+  have hrun := (htr.nest hd ha hcom hQ₀ hM).grun
+  obtain ⟨-, -, -, -, hr, hip⟩ := hrun.callMut hd hQ₀ hM
+  exact ⟨hrun, hr, hip⟩
+
+/-- With the caller keeping none of `x`'s references over the call, a
+loan of `x` is the caller's exactly when it is the callee's: the
+references either holds to `x` are the callee's. -/
+theorem LoanLive.resume_iff {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} {t : RunState}
+    {x : Nat} {o : Obj} (hk : σ.mine x ≤ a x) :
+    LoanLive hf (σ.resume a t) x o ↔ LoanLive (σ.calleeHf hf a) t x o := by
+  refine ⟨fun ⟨ho, hm, hna, hnd⟩ => ⟨ho, ?_, ?_, ?_⟩, LoanLive.resume⟩
+  · simp only [RunState.resume] at hm; omega
+  · rw [← Accessible.resume]; exact hna
+  · rw [← DelAccess.resume]; exact hnd
+
+/-- With the caller keeping none of `x`'s references over the call, the
+callee's loan of `x` along its trace is the caller's along the resumed
+trace, and conversely. -/
+theorem LoanTrace.resume_iff {hf : Nat → Nat} {σ : RunState} {a : Nat → Nat} {x : Nat}
+    (hk : σ.mine x ≤ a x) {tr : List RunStep} {o : Obj} :
+    LoanTrace hf x o (tr.map (RunStep.resume σ a)) ↔ LoanTrace (σ.calleeHf hf a) x o tr := by
+  induction tr generalizing o with
+  | nil => exact ⟨fun _ => .done o, fun _ => .done o⟩
+  | cons st tr ih =>
+    constructor
+    · intro h
+      cases h with
+      | live hl hs he ht =>
+        exact .live ((LoanLive.resume_iff hk).mp hl) hs he (ih.mp ht)
+      | stop hown hno =>
+        exact .stop hown fun o₁ h₁ => hno o₁ ((LoanLive.resume_iff hk).mpr h₁)
+    · intro h
+      cases h with
+      | live hl hs he ht =>
+        exact .live ((LoanLive.resume_iff hk).mpr hl) hs he (ih.mpr ht)
+      | stop hown hno =>
+        exact .stop hown fun o₁ h₁ => hno o₁ ((LoanLive.resume_iff hk).mp h₁)
+
+/-- **A loan carried through a nested call, at the caller's frame**
+(`TRun.loan` of `TRun.nest`). The caller, from a state of the
+discipline, passes the references `a` to a callee, whose traced run
+(its own steps protecting `Q₀`, its discipline `Q`, as `GRun.callMut`'s)
+is the caller's along the resumed trace. A loan live at the call's
+entry (`LoanLive hf σ x o`, an object the caller moved into its own
+call) is followed along that trace at the caller's frame (`LoanTrace
+hf`): the references the caller keeps over the call count as its own,
+so the loan stays live, changed only by `InPlaceStep`s, until one of the
+nested run's own steps ends it at the caller: the callee dropping or
+storing the last of the caller's and callee's references, or making the
+object reachable to other threads. A loan passed to the callee (`0 < a
+x`) is also the callee's, along the callee's own trace (`LoanTrace` at
+its frame), which may end earlier, at the callee's last reference, while
+the caller keeps one; when the caller keeps none (`σ.mine x ≤ a x`)
+the two coincide (`LoanTrace.resume_iff`). -/
+theorem TRun.nestMut {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
+    {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
+    (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : TRun (OwnStep A Q₀ (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) :
+    TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) (tr.map (RunStep.resume σ a)) c p σ
+        (σ.resume a t) ∧
+      ∀ x o, LoanLive hf σ x o → LoanTrace hf x o (tr.map (RunStep.resume σ a)) ∧
+        (0 < a x → LoanTrace (σ.calleeHf hf a) x o tr) := by
+  have hrun := h.nest hd ha hcom hQ₀ hM
+  have hM' : ∀ x, Q x → ¬ Q₀ x → 0 < σ.calleeHf hf a x := fun x hq hq₀ => by
+    have := hM x hq hq₀; simp only [RunState.calleeHf]; omega
+  exact ⟨hrun, fun x o hl => ⟨hrun.loan hd hQ₀ hM hl,
+    fun hx => h.loan (hd.callee ha hcom) hQ₀ hM' (hl.callee ha hx)⟩⟩
+
+/-- **What a loan's trace tells at the run's end.** Along a traced run
+from a state where a loan is live, its `LoanTrace` either keeps it live
+at every state of the trace and at the end, the object there related to
+the one at the start by an `InPlaceRun` (with no references of a
+caller's to floor it); or it splits the trace at its first stop: a
+prefix along which the loan is live, reaching a state `u` where it is
+live with an `InPlaceRun`-related object, then one of the call's own
+steps from `u` after which no loan of the address is live, and the rest
+of the trace, of which nothing is claimed. -/
+theorem LoanTrace.outcome {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    {hf c p : Nat → Nat} {tr : List RunStep} {s s' : RunState} {a : Nat} {o : Obj}
+    (h : TRun own env tr c p s s') (hl : LoanLive hf s a o) (ht : LoanTrace hf a o tr) :
+    ((∀ st ∈ tr, ∃ ob, LoanLive hf st.post a ob) ∧
+        ∃ o', LoanLive hf s' a o' ∧ InPlaceRun 0 o o') ∨
+      ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (u : RunState) (om : Obj),
+        tr = pre ++ st :: tail ∧ TRun own env pre cp pp s u ∧ own st.c st.p u st.post ∧
+        (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post a ob) ∧ LoanLive hf u a om ∧
+        InPlaceRun 0 o om ∧ st.own = true ∧ ∀ ob, ¬ LoanLive hf st.post a ob := by
+  induction h generalizing o with
+  | done => exact .inl ⟨(fun _ h => nomatch h), o, hl, .refl o⟩
+  | @own tr c₀ p₀ c' p' s s₁ s₂ hs _ ih =>
+    cases ht with
+    | live hl₁ hst _ ht₁ =>
+      rcases ih hl₁ ht₁ with ⟨hall, o', hl', hr⟩ |
+          ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, hall, hlu, hr, ho, hno⟩
+      · refine .inl ⟨fun st hst' => ?_, o', hl', .step hst hr⟩
+        rcases List.mem_cons.mp hst' with rfl | hm
+        · exact ⟨_, hl₁⟩
+        · exact hall st hm
+      · refine .inr ⟨_ :: pre, tail, st, _, _, u, om, by rw [e]; rfl, .own hs hpre, hown,
+          fun st' hst' => ?_, hlu, .step hst hr, ho, hno⟩
+        rcases List.mem_cons.mp hst' with rfl | hm
+        · exact ⟨_, hl₁⟩
+        · exact hall st' hm
+    | stop hown hno =>
+      exact .inr ⟨[], tr, _, fun _ => 0, fun _ => 0, s, o, rfl, .done s, hs,
+        (fun _ h => nomatch h), hl, .refl o, hown, hno⟩
+  | @env tr c₀ p₀ c' p' s s₁ s₂ hs _ ih =>
+    cases ht with
+    | live hl₁ hst he ht₁ =>
+      have e₁ := he rfl; subst e₁
+      rcases ih hl₁ ht₁ with ⟨hall, o', hl', hr⟩ |
+          ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, hall, hlu, hr, ho, hno⟩
+      · refine .inl ⟨fun st hst' => ?_, o', hl', hr⟩
+        rcases List.mem_cons.mp hst' with rfl | hm
+        · exact ⟨_, hl₁⟩
+        · exact hall st hm
+      · refine .inr ⟨_ :: pre, tail, st, _, _, u, om, by rw [e]; rfl, .env hs hpre, hown,
+          fun st' hst' => ?_, hlu, hr, ho, hno⟩
+        rcases List.mem_cons.mp hst' with rfl | hm
+        · exact ⟨_, hl₁⟩
+        · exact hall st' hm
+    | stop hown => cases hown
+
+/-- The call's own step keeps a live loan while the call holds a
+reference to the object after it: the object is allocated (a reference
+the call holds is to one), and the call's own steps give the other
+threads and the deletions no new access (`OwnStep.unreached`). -/
+theorem OwnStep.loanLive_of_mine {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStep A Q₀ hf c p s s') (hinv : s.g.Inv) (hd' : Discipline Q hf s') {a : Nat}
+    {o : Obj} (hl : LoanLive hf s a o) (hm : 0 < s'.mine a) : ∃ o', LoanLive hf s' a o' := by
+  have hge := hd'.held_ge a
+  obtain ⟨-, o', ho'⟩ := hd'.inv.1.held_live (a := a) (by omega)
+  obtain ⟨hna, hnd⟩ := h.unreached hinv hl.2.2.1 hl.2.2.2
+  exact ⟨o', ho', hm, hna, hnd⟩
+
+/-- **A loan along a run of the discipline, at the run's end**
+(`LoanTrace.outcome` of `TRun.loan`): live throughout and at the end, or
+ended at the first of the call's own steps after which the call holds no
+reference to the object (`st.post.mine a = 0`: the call's own steps end
+a loan only by giving up its last reference, dropped or stored). -/
+theorem TRun.loanOutcome {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
+    {s s' : RunState} (h : TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) tr c p s s')
+    (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {a : Nat} {o : Obj} (hl : LoanLive hf s a o) :
+    ((∀ st ∈ tr, ∃ ob, LoanLive hf st.post a ob) ∧
+        ∃ o', LoanLive hf s' a o' ∧ InPlaceRun 0 o o') ∨
+      ∃ (pre tail : List RunStep) (st : RunStep) (cp pp : Nat → Nat) (u : RunState) (om : Obj),
+        tr = pre ++ st :: tail ∧ TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) pre cp pp s u ∧
+        OwnStep A Q₀ hf st.c st.p u st.post ∧
+        (∀ st' ∈ pre, ∃ ob, LoanLive hf st'.post a ob) ∧ LoanLive hf u a om ∧
+        InPlaceRun 0 o om ∧ st.own = true ∧ st.post.mine a = 0 ∧
+        ∀ ob, ¬ LoanLive hf st.post a ob := by
+  rcases LoanTrace.outcome h hl (h.loan hd hQ₀ hM hl) with h1 |
+      ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, hall, hlu, hr, ho, hno⟩
+  · exact .inl h1
+  refine .inr ⟨pre, tail, st, cp, pp, u, om, e, hpre, hown, hall, hlu, hr, ho, ?_, hno⟩
+  have hdu := (hpre.grun.callMut hd hQ₀ hM).1
+  have hd' := (hown.discipline_mut hQ₀ hM hdu).2.1
+  refine Nat.eq_zero_of_not_pos fun hm => ?_
+  obtain ⟨o', hl'⟩ := hown.loanLive_of_mine hdu.inv hd' hlu hm
+  exact hno o' hl'
+
+/-- **A loan the call keeps a reference to stays live**: along a run of
+the discipline, if the call holds a reference to the object after each
+of its own steps, the loan is live at every state and at the end, the
+object related by an `InPlaceRun`. -/
+theorem TRun.loan_kept {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {tr : List RunStep}
+    {s s' : RunState} (h : TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) tr c p s s')
+    (hd : Discipline Q hf s) (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a)
+    {a : Nat} {o : Obj} (hl : LoanLive hf s a o)
+    (hk : ∀ st ∈ tr, st.own = true → 0 < st.post.mine a) :
+    (∀ st ∈ tr, ∃ ob, LoanLive hf st.post a ob) ∧
+      ∃ o', LoanLive hf s' a o' ∧ InPlaceRun 0 o o' := by
+  rcases h.loanOutcome hd hQ₀ hM hl with h1 |
+      ⟨pre, tail, st, -, -, -, -, e, -, -, -, -, -, ho, hm, -⟩
+  · exact h1
+  · have := hk st (by rw [e]; exact List.mem_append_right _ List.mem_cons_self) ho
+    omega
+
+/-- **A caller that keeps a reference over a nested call keeps its
+loan**: with the caller keeping one of `x`'s references (`a x <
+σ.mine x`), a loan live at the call's entry is live at every state of
+the nested run, seen from the caller, and at the callee's end, the
+object related by an `InPlaceRun`, whatever the callee does with the
+references it was passed (its own loan, `TRun.nestMut`, may end). -/
+theorem TRun.nestKept {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState}
+    {a : Nat → Nat} {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ)
+    (ha : ∀ q, a q ≤ σ.mine q)
+    (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →
+      σ.mine q + σ.g.markHeld q + σ.g.L.count (.incPending q) ≤ σ.g.held q)
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    (h : TRun (OwnStep A Q₀ (σ.calleeHf hf a)) (OtherStep A Q (σ.calleeHf hf a)) tr c p
+      (σ.callee a) t) {x : Nat} {o : Obj} (hl : LoanLive hf σ x o) (hk : a x < σ.mine x) :
+    (∀ st ∈ tr, ∃ ob, LoanLive hf (σ.resume a st.post) x ob) ∧
+      ∃ o', LoanLive hf (σ.resume a t) x o' ∧ InPlaceRun 0 o o' := by
+  obtain ⟨hall, hend⟩ := (h.nest hd ha hcom hQ₀ hM).loan_kept hd hQ₀ hM hl fun st hst _ => by
+    obtain ⟨st₀, -, rfl⟩ := List.mem_map.mp hst
+    simp only [RunStep.resume_post, RunState.resume]; omega
+  exact ⟨fun st hst => hall _ (List.mem_map_of_mem hst), hend⟩
+
+/-- **Every run follows the caller's loans** (`TRun.loan` of its trace,
+`GRun.iff_trace`): a run of the call among other threads from a state of
+the discipline (`GRun.callMut`'s, or `GRun.call`'s with `Q₀ = Q`) has a
+trace along which every loan live at its start is a `LoanTrace`. -/
+theorem GRun.loan {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : GRun (OwnStep A Q₀ hf) (OtherStep A Q hf) c p s s') (hd : Discipline Q hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) :
+    ∃ tr, TRun (OwnStep A Q₀ hf) (OtherStep A Q hf) tr c p s s' ∧
+      ∀ a o, LoanLive hf s a o → LoanTrace hf a o tr := by
+  obtain ⟨tr, htr⟩ := GRun.iff_trace.mp h
+  exact ⟨tr, htr, fun _ _ hl => htr.loan hd hQ₀ hM hl⟩
 
 /-! ## Applications through a closure
 

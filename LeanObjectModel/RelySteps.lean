@@ -3068,6 +3068,13 @@ inductive InPlaceRun (held : Nat) : Obj → Obj → Prop
 theorem InPlaceStep.refl (held : Nat) (o : Obj) : InPlaceStep held o o :=
   .inl ⟨rfl, rfl, rfl, rfl, .inr (RelyCount.refl _ _)⟩
 
+/-- In-place runs one after the other are one. -/
+theorem InPlaceRun.trans {held : Nat} {o o₁ o₂ : Obj} (h₁ : InPlaceRun held o o₁)
+    (h₂ : InPlaceRun held o₁ o₂) : InPlaceRun held o o₂ := by
+  induction h₁ with
+  | refl => exact h₂
+  | step hs _ ih => exact .step hs (ih h₂)
+
 section Updates
 
 variable {o o' : Obj} {c p : Nat → Nat}
