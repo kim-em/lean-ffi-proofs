@@ -680,8 +680,10 @@ caller's live at the application's start is followed (`LoanTrace`, at
 the caller's frame): with `TRun.loanOutcome`, the loaned object is live
 at the application's end, related by an `InPlaceRun`, or the loan ended
 at one of the run's own steps that gave up the caller's last reference
-to it (an argument or `f` consumed by the application, dropped or
-stored). The trace is the model's witness run, the one
+to it (dropped or stored; for example `f` or an argument consumed by
+the application, though the witness may also store and later take back
+the last reference to another object, the count at the end alone being
+fixed). The trace is the model's witness run, the one
 `ApplyAux.nestRun` builds from the code runs `CodeRunsAt` supplies,
 which match each code call's outcome at its end, not the steps the
 closure's code executed: where along it a loan ends is the witness's,

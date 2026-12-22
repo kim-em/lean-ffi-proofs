@@ -44,9 +44,11 @@ the runtime takes the in-place path only on an exclusive left operand
 (`Obj.UpdateGuard`, which `UpdateStep` asks) with room, asserting it
 distinct from the right one (`lean_assert(s1 != s2)`: a pointer test;
 the right operand is borrowed, so an alias need not be counted), and
-otherwise, returning normally, copies into a fresh string (a left
-operand marked by `String.markLinear` panics instead when
-`LEAN_ABORT_ON_NONLINEAR` is set, as `check_string_linearity` does). From a valid left
+otherwise grows it (exclusive without room, `string_ensure_capacity`)
+or, for a shared left operand, copies it into a fresh string (returning
+normally: a shared operand marked by `String.markLinear` panics instead
+when `LEAN_ABORT_ON_NONLINEAR` is set, `lean_copy_string_nonlinear`'s
+`check_string_linearity`; growing an exclusive one does not). From a valid left
 operand whose result fits, the append's effect is an `UpdateAct`
 exactly when the right operand is valid (`UpdateAct.stringAppend_iff`):
 the excluded case is that of a right operand that is no `String`'s. The
