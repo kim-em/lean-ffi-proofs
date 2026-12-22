@@ -1679,6 +1679,42 @@ theorem ok : RefSwapOK [] Q hf c s.g 0x100 gb g₁.2 :=
       subst hP; exact .root (by decide),
     fun _ op h => nomatch h⟩
 
+/-- The callee's frame, nested in a caller whose frame holds `g` alone
+and who keeps its own reference to the box (`calleeHf` adds the
+references the caller keeps): the callee's frame is `hf`, the caller's
+`hfc`. -/
+def hfc : Nat → Nat := heldOf [(0x100, 1)]
+
+/-- What the caller's frame reaches after the swap: `g`, and `v` through its slot. -/
+theorem post_reach_c {z : Nat}
+    (h : StableReach hfc { s.g with V := { s.g.V with heap := s.g.V.heap.set 0x100 (gb.1, g₁.2) } } z) :
+    z = 0x100 ∨ z = 0x80 := by
+  induction h with
+  | @root r hr =>
+    left; by_cases e : r = 0x100
+    · exact e
+    · simp [hfc, heldOf, List.lookup, beq_false_of_ne e] at hr
+  | @edge y z o hy ho hlt _ ih =>
+    rcases ih with rfl | rfl
+    · simp [LeanHeap.stable, LeanHeap.set] at ho; subst ho
+      right
+      by_cases e : z = 0x80
+      · exact e
+      · simp [ObjBody.stable, g₁, ObjBody.refs, IsScalar, Ne.symm e] at hlt
+    · simp [LeanHeap.stable, LeanHeap.set, s, l, LeanHeap.ofList, List.lookup] at ho; subst ho
+      simp [ObjBody.stable, box, ObjBody.refs, ObjBody.fields] at hlt
+
+/-- **Why each level is asked**: in the callee, whose frame retains the
+box directly, the swap is `RefSwapOK` at the top level (`ok`), but not
+with the caller's level `(Q, hfc)` consed on, as a callee's run nested
+in that caller has it (`OtherStep.resume`): the caller's frame retains
+the box only through `g`'s slot. -/
+theorem not_ok_nested : ¬ RefSwapOK [(Q, hfc)] Q hf c s.g 0x100 gb g₁.2 := fun h => by
+  have hc : StableReach hfc s.g 0x40 :=
+    .edge (y := 0x100) (.root (by decide)) (LeanHeap.stable_eq_some rfl) (by decide) trivial
+  rcases post_reach_c (h.2.2.2.1 Q hfc (.tail _ (List.mem_singleton_self _)) 0x40 _ rfl rfl
+    (by decide) hc) with e | e <;> cases e
+
 end TwoPaths
 
 end RefSwapRetained

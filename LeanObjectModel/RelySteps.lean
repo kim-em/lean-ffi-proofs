@@ -2660,10 +2660,19 @@ def RetPolicy.Keeps (Ψ : RetPolicy) (g g' : GState) : Prop :=
   ∀ P R, (P, R) ∈ Ψ → ∀ a oa, P a → g.V.heap a = some oa → oa.1.rc < 0 →
     StableReach R g a → StableReach R g' a
 
-/-- Kept for a policy, kept for any of its levels. -/
-theorem RetPolicy.Keeps.mono {Ψ Ψ' : RetPolicy} {g g' : GState} (hs : ∀ l ∈ Ψ, l ∈ Ψ')
-    (h : Ψ'.Keeps g g') : Ψ.Keeps g g' :=
-  fun P R hm => h P R (hs _ hm)
+/-- **A policy below another**: each of its levels is one of the other's
+frames with fewer protected objects. -/
+def RetPolicy.Below (Ψ Ψ' : RetPolicy) : Prop :=
+  ∀ P R, (P, R) ∈ Ψ → ∃ P', (P', R) ∈ Ψ' ∧ ∀ a, P a → P' a
+
+/-- A policy is below itself. -/
+theorem RetPolicy.Below.refl (Ψ : RetPolicy) : Ψ.Below Ψ := fun P _ h => ⟨P, h, fun _ h => h⟩
+
+/-- Kept for a policy, kept for any policy below it. -/
+theorem RetPolicy.Keeps.mono {Ψ Ψ' : RetPolicy} {g g' : GState} (hs : Ψ.Below Ψ')
+    (h : Ψ'.Keeps g g') : Ψ.Keeps g g' := fun P R hm a oa hP => by
+  obtain ⟨P', hm', hPP⟩ := hs P R hm
+  exact h P' R hm' a oa (hPP a hP)
 
 /-- **A shared ref's slot exchange the caller can live with**
 (`lean_st_ref_swap` on the atomic path, which `Ref.set` is, and the
@@ -2707,7 +2716,7 @@ def RefSwapOK (Ψ : RetPolicy) (Q : Nat → Prop) (hf c : Nat → Nat) (g : GSta
 /-- A ref's exchange the callee can live with is one its caller can: the
 caller's level and policy are among the callee's. -/
 theorem RefSwapOK.mono {Ψ Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c : Nat → Nat} {g : GState}
-    {x : Nat} {o : Obj} {b : ObjBody} (hs : ∀ l ∈ (Q, hf) :: Ψ, l ∈ (Q', hf') :: Ψ')
+    {x : Nat} {o : Obj} {b : ObjBody} (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ'))
     (h : RefSwapOK Ψ' Q' hf' c g x o b) : RefSwapOK Ψ Q hf c g x o b :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.mono hs, h.2.2.2.2⟩
 
@@ -7817,7 +7826,10 @@ discipline's rules for it:
   no object of `Q`, and none the caller retains but a shared thunk,
   whose claim and publication another thread may make while the caller
   waits on it, what it publishes there shared throughout (a thunk the
-  call forces itself it protects, `Discipline.protect`);
+  call forces itself it protects, `Discipline.protect`), or a shared
+  ref whose exchange keeps what each level of the retention policy `Ψ`
+  retains (`RefSwapOK`; `OtherStep.frame` reports it as the step's one
+  change);
 - an unshared object it writes (single-threaded or stuck, `isUnshared`)
   that the call may see (`Visible`) gains references only to objects
   the call may see. In the runtime, between whole markings, such an

@@ -130,7 +130,7 @@ not act on what is protected or what the frame retains; a ref's
 exchange keeps what each level of the policy retains (`RefSwapOK`). -/
 theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat}
     {s s' : GState} (hQ : ∀ x, Q x → Q' x) (hle : ∀ q, hf q ≤ hf' q)
-    (hs : ∀ l ∈ (Q, hf) :: Ψ, l ∈ (Q', hf') :: Ψ') (h : EnvStep A Ψ' Q' hf' c p s s') :
+    (hs : RetPolicy.Below ((Q, hf) :: Ψ) ((Q', hf') :: Ψ')) (h : EnvStep A Ψ' Q' hf' c p s s') :
     EnvStep A Ψ Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
@@ -245,7 +245,7 @@ theorem OtherStep.resume {Q Q' : Nat → Prop} {hf c p : Nat → Nat} {σ : RunS
     (h : OtherStep A ((Q, hf) :: Ψ) Q' (σ.calleeHf hf a) c p t t')
     (hht : t.hfTok = fun b => σ.hfTok b ∨ σ.mineTok b) :
     OtherStep A Ψ Q hf c p (σ.resume a t) (σ.resume a t') where
-  step := h.step.frame_mono hQ (fun q => Nat.le_add_right _ _) fun l hl => .tail _ hl
+  step := h.step.frame_mono hQ (fun q => Nat.le_add_right _ _) fun P R hm => ⟨P, .tail _ hm, fun _ h => h⟩
   notCall q := by
     have := h.notCall q; have := RunState.resume_sum hf σ a t q
     show c q + (σ.resume a t).mine q + hf q + t'.g.markHeld q ≤ t.g.held q
