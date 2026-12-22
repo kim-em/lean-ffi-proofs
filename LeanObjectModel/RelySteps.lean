@@ -773,14 +773,13 @@ def EdgeWriter.nodes (w : EdgeWriter) : List Nat :=
   the window parks the lender's reference, the slot's reference to `w`
   and, once `incd`, the increment's (`PendingOp.parked`); its steps are
   `PendStep.getOpen`, `getInc` and `getClose`. Retention reads the window
-  as the slot it empties (`GState.logHeap`). Two other paths of
-  `lean_st_ref_get` are not windows: on a single-threaded ref it reads
-  the slot and increments the word, no exchange, an `EnvPrim` increment
-  of an object the getter reaches; a persistent ref (count 0) and one at
-  a stuck count (`rcStuckSt` or below) also take the exchange path, a
-  stuck count being unshared, so its owner's, and a persistent ref's
-  window not modelled (`PendingOp.OK` asks a nonzero shared count; PREF,
-  docs/TRUST.md). -/
+  as the slot it empties (`GState.logHeap`). On a single-threaded ref
+  at a positive count `lean_st_ref_get` takes no window: it reads the
+  slot and increments the word, an `EnvPrim` increment of an object the
+  getter reaches. A persistent ref (count 0) and one at a stuck count
+  (`rcStuckSt` or below) take the exchange path too, windows this record
+  does not model (`PendingOp.OK` asks a nonzero shared count): a
+  persistent ref's, PREF; a stuck ref's, unshared, STREF (docs/TRUST.md). -/
 inductive PendingOp where
   | acquire (a n : Nat) (lender : Lender)
   | writer (w : EdgeWriter)
@@ -3972,9 +3971,10 @@ the lifecycle each kind's slots follow in the runtime; the kind and size
 are kept, and the header with them (the write is `(o.1, b')`):
 - `ref`: a ref's `m_value` replaced by any word (`lean_st_ref_swap`,
   which `Ref.set` is, the old value discarded; `lean_st_ref_take`'s
-  null; `lean_st_ref_put`'s exchange into a slot a take left null; and
-  `lean_st_ref_get`'s exchange of it with null and back,
-  io.cpp:1500-1603);
+  null; `lean_st_ref_put`'s exchange into a slot a take left null,
+  io.cpp:1500-1603; `lean_st_ref_get`'s exchanges with null and back have
+  this shape too, but are a window's steps, `PendStep.getOpen` and
+  `getClose`, not `EnvStep.write`);
 - `thunkClaim`: an unforced thunk's `m_closure` taken (`m_closure`'s
   exchange with null in `lean_thunk_get_core`), its `m_value` null;
 - `thunkValue`: the claimed thunk's `m_value` set, once, to its result.
@@ -7236,8 +7236,10 @@ objects `Q`, consuming the thread's references `c` and producing `p`:
   the steps of the interference premise this file does not derive;
 - a slot write (`SlotWrite`, by each kind's lifecycle) by another thread
   to an object it may share, not being deleted (an `IO.Ref`'s set, swap,
-  take, or a get but on a multi-threaded ref, whose get is a window,
-  `PendStep.getOpen`; a thunk's forcing), on no ref with a get window
+  take or put; not a get: a multi-threaded ref's is a window,
+  `PendStep.getOpen`, a single-threaded one's a read and an increment,
+  a persistent or stuck one's an unmodelled window, PREF and STREF; a
+  thunk's forcing), on no ref with a get window
   open (the runtime's ref primitives spin while its slot is null), its
   header kept, of an object outside
   `Q`: one the caller does not retain, reading open get windows as their

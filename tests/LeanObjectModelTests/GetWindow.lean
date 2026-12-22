@@ -27,6 +27,8 @@ namespace LeanObjectModelTests.GetWindow
 open LeanObjectModel LeanObjectModelTests LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps
 
+private abbrev A : AddrProfile := .aarch64_va48
+
 def gHdr : ObjHdr := ⟨-2, 16, 0, Layout.tagRef⟩
 
 /-- `g` holding the box. -/
@@ -121,18 +123,53 @@ theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Na
 /-- A pair whose field is the only reference to `g`. -/
 def pr : Obj := (⟨-1, 16, 0, 0⟩, .ctor [0x100] [])
 
-/-- **A borrowed receiver**: the getter holds no reference to `g`, only
-the pair (`p.1.get` of a borrowed `p`, `lean_ctor_get` then
-`lean_st_ref_get`); its window's lender is the pair's owning field. -/
+/-- **A borrowed receiver**, before the get: the caller's frame holds `g`,
+the getter only the pair whose field is `g` (`p.1.get` of a borrowed `p`:
+`lean_ctor_get` then `lean_st_ref_get`), and the slot's the only
+reference to the box. -/
+def sB : GState :=
+  { s with
+    V := { s.V with heap := s.V.heap.set 0x200 pr }
+    held := heldOf [(0x100, 1), (0x200, 1)] }
+
+/-- The window open, its lender the pair's owning field. -/
 def wB : GState :=
-  { w with
-    V := { w.V with heap := w.V.heap.set 0x200 pr }
+  { sB with
+    V := { sB.V with heap := sB.V.heap.set 0x100 g0 }
+    held := heldOf [(0x40, 1), (0x100, 1), (0x200, 1)]
     pend := [.refGet 0x100 0x40 false (.slot [0x200])] }
+
+/-- The opening, from the borrowed receiver, is a `PendStep` (`getOpen`):
+the getter parks the pair (`Lender.parkedAt`), not `g`, and the box's
+reference the exchange hands it. -/
+theorem borrowed_open :
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sB wB := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .slot [0x200])
+    rfl (by decide) (by decide) List.not_mem_nil
+    ⟨⟨by simp, by simp [sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
+      fun y hy => ?_, by decide⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) (by decide)
+    (fun _ => ⟨box (-1), rfl, by decide⟩)
+  · cases k with
+    | zero => simp at h2
+    | succ k => simp at h1
+  · simp only [Lender.nodes, List.mem_singleton] at hy; subst hy
+    intro o size v cl ho hb
+    rw [show sB.V.heap 0x200 = some pr from rfl] at ho; cases ho; cases hb
+  · funext q
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [wB, sB, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- The getter's parked references are the pair's and the box's: `g`'s
+count is the frame's and the pair's field's alone. -/
+example : wB.pendHeld 0x200 = 1 ∧ wB.pendHeld 0x40 = 1 ∧ wB.pendHeld 0x100 = 0 := by decide
 
 theorem borrowed_ok : (PendingOp.refGet 0x100 0x40 false (.slot [0x200])).OK wB := by
   refine ⟨by decide, List.not_mem_nil, ⟨gHdr, 16, rfl, by decide, by decide⟩, by decide,
     fun _ => ⟨box (-1), rfl, by decide⟩,
-    ⟨by simp, by simp [wB, w, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
+    ⟨by simp, by simp [wB, sB, s], fun k y x h1 h2 => ?_, 0x200, rfl, pr, rfl, by decide⟩,
     fun y hy => ?_, by decide⟩
   · cases k with
     | zero => simp at h2
