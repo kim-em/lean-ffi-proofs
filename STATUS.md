@@ -1209,28 +1209,37 @@ and its exit are on main.
     `skippedDrop` accounts for it. The window assumption at any count
     (`BigTempLive`: the frozen clause dropped, the ledger the other
     entries followed by the logged steps' `tempLogSkips`) is implied by
-    `BigTempQuiet` (`BigTempQuiet.toLive`) and derived from a labelled
-    run of the whole-primitive model (`TempRun`, trusted: the call's
-    temporary steps labelled among its own and other threads' steps;
+    `BigTempQuiet` (`BigTempQuiet.toLive`, with a skip-equivalent log,
+    not the counts the checks read) and derived from a labelled run of
+    the whole-primitive model (`TempRun`, trusted: the call's temporary
+    steps labelled among its own and other threads' steps, each tied to
+    its count move; a multi-threaded or persistent protected argument,
+    since an `OwnStep` writes no protected single-threaded object;
     `TempRun.bigTempLive`, from the discipline, the argument protected,
     the log a `TempWord`). Every state projects (`RunState.tempLiveProject`,
     `BigTempLive.project`): completed pairs of skips erased, held
     temporaries erased against the remaining `skippedInc` entries (an
-    algebraic cancellation), the residue kept; `GlobalInv`, the
+    algebraic cancellation; a held temporary whose increment wrote has
+    none, and stays a reference the call holds and the count includes
+    until its drop), the residue kept; `GlobalInv`, the
     partition, `StaleOnly` of other objects and `Accessible` unaffected,
     and `Headroom`, every `DropLedgerOK` and the `skipped` clause carried
     from the state to its projection, and back at a frozen count (so
     `BigTempQuiet.project`'s conclusions are recovered) or where no
     erased `skippedInc` is the last and no drop exhausts the argument. At
-    the call's boundary the residue is the skips' signed surplus, `d - i`
-    `skippedDrop` entries for the leaked increments (`BigTempLive.boundary`,
-    `TempRun.boundary`), which the invariant needs. The contracts' own
+    the call's boundary the residue is the skips' signed surplus
+    (`BigTempLive.boundary`, `TempRun.boundary`, stated for any prefix,
+    nothing held erased): the `skippedDrop` entries beyond the
+    `skippedInc` ones, the leaked increments, or the reverse, which the
+    counts' history would exclude (Missing, below); the invariant needs
+    it. The contracts' own
     runs extend labelled runs (`LeanObjectModel/BigTempRuns.lean`:
     `TempRun.ofGRun`, `SharedBig.tempRun`, `BigResult.tempRun`), so a
     number result with temporaries and other threads' steps around it
     ends with the ledger `L₀ ++ T`, `L₀` holding the contract's entries,
     and the invariant exactly when with the residue in `T`'s place
-    (`BigResult.tempBoundary`). Tests
+    (`BigResult.tempBoundary`, a ledger statement at any later state of
+    the run). Tests
     (`tests/LeanObjectModelTests/BigTemp.lean`): a live argument carried
     to `LEAN_RC_STICKY_DROP` between the increment and the drop, admitted
     by `BigTempLive`, rejected by `BigTempQuiet`, its residue one
