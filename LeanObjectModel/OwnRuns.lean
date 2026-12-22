@@ -1286,7 +1286,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     ∃ (c : Nat → Nat) (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
       (c = if rf = true ∨ hdr.rc = 1 then single f else fun _ => 0) ∧
       (rf = false → ∃ K, L' = s.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
-      ((raw' = s.g.raw ∧ mt = s.mineTok) ∨
+      ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = s.g.raw ∧ mt = s.mineTok) ∨
         (rf = false ∧ hdr.rc = 1 ∧ raw' = (f, n) :: s.g.raw ∧
           mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, n) :: s.g.raw ++ s.g.resv)) ∧
       (rf = false → hdr.rc = 1 → mt (f, n)) ∧
@@ -1306,7 +1306,8 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         rw [ho] at ho'; cases ho'
         exact ⟨hws h1, hdrop rfl h1⟩)
     rw [ho] at ho'; cases ho'
-    exact ⟨single f, L', s.g.raw, s.mineTok, by simp, (fun h => by cases h), .inl ⟨rfl, rfl⟩,
+    exact ⟨single f, L', s.g.raw, s.mineTok, by simp, (fun h => by cases h),
+      .inl ⟨fun h => (nomatch h.1), rfl, rfl⟩,
       (fun h => by cases h), hrun⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -1324,7 +1325,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
           obtain ⟨hwD, hcw, hca, hacc⟩ := hd.incDomain hl hf1 ho hw
           exact ⟨hwD, hcw, hca, hacc, hws h1 w hw⟩
       exact ⟨fun _ => 0, s.g.L ++ K, s.g.raw, s.mineTok, by simp [h1], fun _ => ⟨K, rfl, hK⟩,
-        .inl ⟨rfl, rfl⟩,
+        .inl ⟨fun h => h1 h.2, rfl, rfl⟩,
         fun _ h => absurd h h1, hrun⟩
 
 /-- **`OverReturn` as the call's own steps**: nothing through
@@ -1348,7 +1349,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       ∀ x ox, Q x → s.g.V.heap x = some ox → 0 < ox.1.rc → V'.heap x = s.g.V.heap x) :
     ∃ (c : Nat → Nat) (L' : List InFlight) (raw' resv' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
       (c = if rf = false ∧ hdr.rc ≠ 1 then single f else fun _ => 0) ∧
-      ((raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
+      ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
         (rf = false ∧ hdr.rc = 1 ∧ raw' = s.g.raw.erase (f, n) ∧ resv' = s.g.resv.erase (f, n) ∧
           mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ raw' ++ resv')) ∧
       (rf = false ∧ hdr.rc ≠ 1 → ∃ L₂, L' = s.g.L ++ L₂ ∧ DropSkips s.g.V.heap V'.heap f L₂) ∧
@@ -1361,7 +1362,8 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   | true =>
     simp only [↓reduceIte] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨fun _ => 0, s.g.L, s.g.raw, s.g.resv, s.mineTok, by simp, .inl ⟨rfl, rfl, rfl⟩,
+    exact ⟨fun _ => 0, s.g.L, s.g.raw, s.g.resv, s.mineTok, by simp,
+      .inl ⟨fun h => (nomatch h.1), rfl, rfl, rfl⟩,
       fun h => (nomatch h.1), fun _ => rfl, (GRun.done s).cast (fun _ => rfl) (fun _ => rfl)⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -1386,7 +1388,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     · rw [iteF h1] at h
       obtain ⟨hf1, hdom, hst⟩ := hsh rfl h1
       obtain ⟨L₂, hS, hrun⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) (env := env) s hdom h hf1 hst
-      exact ⟨single f, _, s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨rfl, rfl, rfl⟩,
+      exact ⟨single f, _, s.g.raw, s.g.resv, s.mineTok, by simp [h1], .inl ⟨fun h => h1 h.2, rfl, rfl, rfl⟩,
         fun _ => ⟨L₂, rfl, hS⟩, fun h => absurd ⟨rfl, h1⟩ h, hrun.cast (fun _ => rfl) (fun _ => rfl)⟩
 
 /-! ## Composing runs of the call's own steps -/

@@ -430,7 +430,7 @@ def OverEntry (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunS
     (s₁ : RunState) : Prop :=
   (∃ (L' : List InFlight) (raw' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
     (rf = false → ∃ K, L' = σ.g.L ++ K ∧ UntrackedSkips V₀.heap K) ∧
-    ((raw' = σ.g.raw ∧ mt = σ.mineTok) ∨
+    ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = σ.g.raw ∧ mt = σ.mineTok) ∨
       (rf = false ∧ hdr.rc = 1 ∧ raw' = (f, n) :: σ.g.raw ∧
         mt = fun b => (σ.mineTok b ∨ b ∉ σ.g.raw ++ σ.g.resv) ∧ b ∈ (f, n) :: σ.g.raw ++ σ.g.resv)) ∧
     s₁ = ⟨⟨V₀, rd₀, fun q => σ.g.held q + argRefs fixed q -
@@ -450,7 +450,7 @@ an exclusive `f`'s block freed, its token spent; through `lean_apply_m`,
 def OverExit (rf : Bool) (f : Nat) (hdr : ObjHdr) (n : Nat) (s : RunState) (V₃ : AllocView)
     (rd₃ : ByteReader) (σ₃ : RunState) : Prop :=
   ∃ (L' : List InFlight) (raw' resv' : List (Nat × Nat)) (mt : Nat × Nat → Prop),
-    ((raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
+    ((¬ (rf = false ∧ hdr.rc = 1) ∧ raw' = s.g.raw ∧ resv' = s.g.resv ∧ mt = s.mineTok) ∨
       (rf = false ∧ hdr.rc = 1 ∧ raw' = s.g.raw.erase (f, n) ∧ resv' = s.g.resv.erase (f, n) ∧
         mt = fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ raw' ++ resv')) ∧
     (rf = false ∧ hdr.rc ≠ 1 → ∃ L₂, L' = s.g.L ++ L₂ ∧ DropSkips s.g.V.heap V₃.heap f L₂) ∧
