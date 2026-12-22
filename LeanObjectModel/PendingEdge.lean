@@ -82,10 +82,14 @@ theorem GlobalCount.settleEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q
 /-- **A pending increment attributed to its edge commits**, as a
 balance lemma: a count raised by one, the entry gone, keeps the count
 equation. It does not show that the writer can make the add: `Headroom`
-does not charge the `edgeInc` entry (`Headroom.edgeInc_irrel`), so its
+does not charge the `edgeInc` entry (`Headroom.edgeInc_irrel`), and
 relabelling it as an `incPending` one (`GlobalCount.settleEdge`) keeps the
-count equation, not the bound, so the add's range needs `Headroom` of the
-relabelled ledger in its own right; and with no raw count, `rawCount rc = none`, the premise `hr` holds
+count equation, not the bound: an add justified as a separate atomic
+commit (`GlobalCount.commitInc_headroom`) needs `Headroom` of the
+relabelled ledger in its own right. The writer's own step,
+`PendStep.resolve`, does neither: it consumes the `edgeInc` entries
+through `IncRefN`, its checks included, and assumes no `Headroom`. With
+no raw count, `rawCount rc = none`, the premise `hr` holds
 of any `rc`. -/
 theorem GlobalCount.commitEdge {r q : Nat} (h : GlobalCount H held (.edgeInc r q :: L) D)
     {o : Obj} (ho : H q = some o) {rc : Int} {m : Nat} (hm : rawCount o.1.rc = some m)
