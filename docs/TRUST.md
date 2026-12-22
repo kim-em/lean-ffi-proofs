@@ -122,7 +122,7 @@ file, and to the definitions it lists, wait for the human
   moves of the primitives, `InFlight.edgeAsStale`, an `edgeInc` entry
   read as a `stale` one, for the count of an edge's object's entries, and `OwnFacts`, what every kind of the call's
   own step but its marking gives, and `OwnWalk`, what a step of its own marking gives,
-  proved once for every kind, `OwnStepM.facts_or`; `LeanObjectModel/RelyAccounting.lean`, with
+  proved once for every kind, `OwnStepM.facts_or`, and `RetPolicy.Below`, one retention policy's levels among another's with fewer protected objects, a premise only of the proved monotonicity lemmas (`RetPolicy.Keeps.mono`, `RefSwapOK.mono`, `EnvStep.frame_mono`); `LeanObjectModel/RelyAccounting.lean`, with
   its proof device `AccountedOn`, a step's accounting on a given write
   set; `LeanObjectModel/RelyAccess.lean`, the bridge from the call
   rules' reads to `CallAccessible`, for a call state over the run state's own heap (`cs.view.heap = s.g.V.heap`: not across snapshots), under its two premises, the roots'
@@ -348,6 +348,8 @@ LedgerClean
   SkipsUntracked
   NoNewPersistent
   NoNewShared
+  # one retention policy below another, RelySteps.lean (proof device)
+  RetPolicy.Below
   # what a split marking's step writes, RelySteps.lean (proof device)
   MarkSplit.Writes
   # a split marking's run against MarkResults, MarkSplitRun.lean (proof

@@ -108,7 +108,14 @@ deletion list). Each modelled step keeps it, given the steps' rules
   object to a shared one, or into a visible unshared one to a visible
   one.
 No step relation asks anything of the state after it about `Q`'s
-protection. The rules are the ownership discipline's, about the step
+protection but one: another thread's exchange of a retained ref's slot
+(`EnvStep.write` through `RefSwapOK`) asks, as a premise, that each
+level of the retention policy (the call's `(Q, hf)` and each suspended
+caller's) keep its multi-threaded objects retained through stable slots
+in the state after the write (`RetPolicy.Keeps`), so such a write that
+would cut the last stable path to one of them is not a step of the
+environment (`RefSwapRetained.OnlyPath.not_ok`); `Rely` is still
+derived, not assumed. The rules are the ownership discipline's, about the step
 itself: another thread consumes none of the call's or the caller's
 references, nor a pending one of an object of `Q` the caller holds
 (`OtherStep`), changes and acquires only what it can reach, stores
@@ -5939,8 +5946,13 @@ compacted region's free (`lean_compacted_region_free`, as
 `dlclose` removes persistent objects, which no step here does, so a run
 in which another thread does either, and its storage is then reused, is
 outside this.
-None of them is asked anything of the state after it about `Q`: that
-they leave `Q` as `Rely` allows follows from the ownership discipline
+None of them is asked anything of the state after it about `Q` but a
+slot write's ref exchange under `RefSwapOK`, whose premise
+`RetPolicy.Keeps` asks that each level of `Ψ` and `(Q, hf)` keep its
+multi-threaded objects retained through stable slots after the write (a
+write cutting the last such path is not a step,
+`RefSwapRetained.OnlyPath.not_ok`): that they leave `Q` as `Rely`
+allows is not assumed but follows from the ownership discipline
 (`Discipline`) and the rules of `OtherStep`. -/
 inductive EnvStep (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat → Nat) :
     (Nat → Nat) → (Nat → Nat) → GState → GState → Prop
