@@ -3434,9 +3434,10 @@ references and producing `p`:
   `AllocView.retire`): an object at a count of 1, whose entries are
   `stale` edges to it and none from it (`StaleOnly`, and every entry's
   source not it: checked here, so no `stale` entry of the retired
-  object's is left in the ledger), its block recorded, stops being an
-  object and becomes a raw block of its extent the thread owns, its
-  bytes kept; the thread's reference to it is consumed and its
+  object's is left in the ledger), its block recorded, encoded in the
+  bytes (`ObjAt`: `lean_is_exclusive` reads the count there, and the
+  free after the call the tag and size), stops being an object and
+  becomes a raw block of its extent the thread owns, its bytes kept; the thread's reference to it is consumed and its
   references, moved out of its slots, become the thread's
   (`GlobalCount.freeOwned_noSrc`).
 Nothing else changes: no count, body, ledger entry or deletion. -/
@@ -3476,7 +3477,8 @@ inductive AllocStep (A : AddrProfile) : (Nat → Nat) → (Nat → Nat) → GSta
       StaleOnly s.L p → (∀ x ∈ s.L, x.src ≠ some p) → s'.V = s.V.retire p o.extent →
       s'.rd = s.rd → s'.held = (fun q => s.held q + o.2.refs.count q - single p q) →
       s'.L = s.L → s'.D = s.D → s'.dels = s.dels → s'.raw = (p, o.extent) :: s.raw →
-      s'.resv = s.resv → AllocStep A (single p) (fun q => o.2.refs.count q) s s'
+      s'.resv = s.resv → ObjAt A s.rd p o →
+      AllocStep A (single p) (fun q => o.2.refs.count q) s s'
 
 theorem AllocView.publish_heap (V : AllocView) (p : Nat) (o : Obj) :
     (V.publish p o).heap = V.heap.set p o := rfl
