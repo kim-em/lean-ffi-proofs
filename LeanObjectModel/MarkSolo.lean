@@ -75,7 +75,7 @@ theorem CallAccessible.child {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState
 /-- What a marking from a root the call holds reaches, the call reaches,
 in the discipline. -/
 theorem MarkReach.callAccessible {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {P : Int → Bool}
-    {r c : Nat} (hd : Discipline Q hf u) (hm : 0 < u.mine r) (h : MarkReach P u.g.V.heap r c) :
+    {r c : Nat} (hd : Discipline Q hf u) (hm : 0 < u.mine r + hf r) (h : MarkReach P u.g.V.heap r c) :
     CallAccessible hf u c := by
   induction h with
   | root => exact .root (.inl (by omega))
@@ -90,8 +90,10 @@ variable {P : Int → Bool} {f : Int → Int} {H : LeanHeap} {w : Nat}
 /-- **The traversal terminates when what it marks refers only to objects**:
 on a heap with a finite support, from a root that is a tagged scalar or
 an object, every object the traversal reaches (`MarkReach`) referring
-only to allocated objects, some run reaches an empty worklist. The heap
-itself need not be closed (`markRun_terminates`). -/
+only to allocated objects, some run reaches an empty worklist, its
+growth requests met (as `markRun_terminates`: a run may instead fail at
+one, which this does not exclude). The heap itself need not be closed
+(`markRun_terminates`). -/
 theorem markRun_terminates_of {S : List Nat} (hPf : ∀ rc, P rc = true → P (f rc) = false)
     (hS : Support H S) (hw : IsScalar w ∨ H.Live w) (hw' : IsScalar w → H w = none)
     (hcl : ∀ c, MarkReach P H w c → ∀ o, H c = some o → ∀ b ∈ o.2.refs, H.Live b) :
@@ -190,7 +192,7 @@ takes the walk's next iteration as an `OwnStepM.walk` of
 iteration's (`Marking.iter`). -/
 theorem OwnStep.markSolo_iter {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
     {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
-    (hm : 0 < u₀.mine r) (hw : IsScalar r → u₀.g.V.heap r = none)
+    (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
     (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q x)
     {rec : Marking} {V : AllocView} {rd : ByteReader} {L : List InFlight}
     (hroot : rec.root = r) (hres : rec.res = M) (hfl : rec.failed = false)
@@ -312,7 +314,7 @@ record erased, `u₀`'s records again; its view and bytes are `u₀`'s with
 the counts of `M`, the `MarkSet` of `r`, written (`MarkWrites`). -/
 theorem OwnStep.markSolo_finish {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat}
     {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
-    (hm : 0 < u₀.mine r) (hw : IsScalar r → u₀.g.V.heap r = none)
+    (hm : 0 < u₀.mine r + hf r) (hw : IsScalar r → u₀.g.V.heap r = none)
     (hM : MarkSet isUnshared u₀.g.V.heap r M)
     {rec : Marking} {V : AllocView} {rd : ByteReader} {L : List InFlight}
     (hroot : rec.root = r) (hres : rec.res = M) (hfl : rec.failed = false)
@@ -389,11 +391,14 @@ theorem OwnStep.markSolo_finish {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : Ru
 /-! ## The call's marking, alone, from its start to its finish -/
 
 /-- **The call's own marking of `r`, run alone, finishes** (forward): from
-`u₀`, a state of the discipline, laid out, the call idle and holding a
-reference to the object `r`, whose `MarkSet` `M` (of `isUnshared`) has
+`u₀`, a state of the discipline, laid out, the call idle and the call
+or its caller's frame holding a reference to the object `r`
+(`0 < u₀.mine r + hf r`, what the start parks; `OwnStepM.walk` admits a
+root borrowed from the caller), whose `MarkSet` `M` (of `isUnshared`) has
 no object of `Q`, the start's state (`RunState.markStart`) reaches by
 the call's own iterations alone (`MarkSplit.step` as `OwnStepM.walk`,
-the call marking throughout, no other thread's step) a state `s₁` from
+the call marking throughout; the run's other threads' relation empty,
+so no other thread's step) a state `s₁` from
 which the finish (`MarkSplit.finish`, an `OwnStepM.walk`) leaves `u₀`
 but for its view, bytes and ledger: `u₀`'s view and bytes with the
 counts of `M` written (`MarkWrites`, so the heap is `u₀`'s with `M`'s
@@ -402,10 +407,10 @@ appended (`markResetLedger`). So the call is idle again, its references,
 the deletions, the markings and the operations in flight `u₀`'s. -/
 theorem GRun.markSolo {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r : Nat} {o : Obj}
     {M : List Nat} (hd : Discipline Q hf u₀) (hl : u₀.Laid A hf) (hidle : u₀.g.CallIdle)
-    (ho : u₀.g.V.heap r = some o) (hm : 0 < u₀.mine r)
+    (ho : u₀.g.V.heap r = some o) (hm : 0 < u₀.mine r + hf r)
     (hM : MarkSet isUnshared u₀.g.V.heap r M) (hQ : ∀ x ∈ M, ¬ Q x) :
     ∃ (c₄ p₄ : Nat → Nat) (s₁ : RunState) (V : AllocView) (rd : ByteReader) (K : List InFlight),
-      GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf)
+      GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False)
         c₄ p₄ (u₀.markStart hf r M) s₁ ∧
       OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0) s₁
         { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
@@ -426,7 +431,7 @@ theorem GRun.markSolo {Q : Nat → Prop} {hf : Nat → Nat} {u₀ : RunState} {r
         (∃ K, L = u₀.g.L ++ K ∧ ∀ e ∈ K, ∃ a d, e = .reset a d) → rec.walk V.heap = a →
         ∃ (c p : Nat → Nat) (rec' : Marking) (V' : AllocView) (rd' : ByteReader)
           (L' : List InFlight),
-          GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (OtherStep A Ψ Q hf) c p
+          GRun (fun c p a b => OwnStep A Ψ Q hf c p a b ∧ ¬ b.g.CallIdle) (fun _ _ _ _ => False) c p
             { u₀ with g := { u₀.g with V := V, rd := rd, L := L, marks := u₀.g.marks ++ [rec] } }
             { u₀ with
               g := { u₀.g with V := V', rd := rd', L := L', marks := u₀.g.marks ++ [rec'] } } ∧
@@ -477,7 +482,8 @@ theorem ThunkForceShared.MarkPhase.of_private {Q : Nat → Prop} {hf : Nat → N
         { u₀ with g := { u₀.g with V := V, rd := rd, L := u₀.g.L ++ K } } ∧
       MarkWrites M markMtRc u₀.g.V u₀.g.rd V rd ∧ ∀ e ∈ K, ∃ a d, e = .reset a d := by
   obtain ⟨c₄, p₄, s₁, V, rd, K, hrun, hfin, hW, hK⟩ :=
-    GRun.markSolo (Ψ := Ψ) hd hl hidle ho hm hM fun x hx => (hP x hx).1
+    GRun.markSolo (Ψ := Ψ) hd hl hidle ho (by omega) hM fun x hx => (hP x hx).1
+  replace hrun := hrun.mono (env' := OtherStep A Ψ Q hf) (fun _ _ _ _ h => h) fun _ _ _ _ h => h.elim
   have hst := OwnStep.markStart_of_private (Ψ := Ψ) hd hl hidle ho hsh hm hM hpre hP
   refine ⟨V, rd, K, .inr ⟨_, _, _, _, c₄, p₄, _, _, _, _, u₀, u₀.markStart hf r M, s₁, _,
     .done u₀, hst, fun hi => ?_, hrun, hfin, hidle, .done _, fun rec hrec hb => ?_⟩, hW, hK⟩

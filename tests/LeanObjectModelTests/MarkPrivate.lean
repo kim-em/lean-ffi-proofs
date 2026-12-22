@@ -255,7 +255,8 @@ example : ∃ (u v : RunState), u.g.V = V₂ ∧ ThunkForceShared.MarkPhase A []
   · rw [huR] at ho; cases ho; exact absurd h (by decide)
   obtain ⟨V, rd, K, hph, hW, -⟩ := ThunkForceShared.MarkPhase.of_private hd hl hui huR (by decide) hm hM
     (by rw [huV]; exact preR) (hP _ hM)
-  refine ⟨u, _, huV, hph, rfl, hui, _, ?_, isUnshared_markMtRc_false _⟩
+  refine ⟨u, _, huV, hph, rfl, hui, ({ R.1 with rc := markMtRc R.1.rc }, R.2), ?_,
+    isUnshared_markMtRc_false R.1.rc⟩
   show V.heap 0x200 = _
   rw [hW.1]
   simp [LeanHeap.markRc, huR]

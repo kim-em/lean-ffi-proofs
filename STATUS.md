@@ -2002,9 +2002,11 @@ and its exit are on main.
     application end, `MarkPrivate.lean`). The forward solo completion
     (`MarkSolo.lean`): from such a state, the call's iterations alone
     (`OwnStep.markSolo_iter`, each a `MarkSplit.step` of the call's
-    record, the sequential walk's, which terminates since every object
-    the walk reaches is the call's and so has no `stale` slot,
-    `markRun_terminates_of`) and the finish (`OwnStep.markSolo_finish`)
+    record, the sequential walk's, which has a successful run to an
+    empty worklist, growth requests met, since every object the walk
+    reaches is reachable from the call's references (`CallAccessible`),
+    so has no `stale` slot and refers only to allocated objects,
+    `markRun_terminates_of`; it does not exclude a growth failure) and the finish (`OwnStep.markSolo_finish`)
     reach the start state but for its view, `M`'s counts written
     (`MarkWrites`), its bytes and its ledger, reset corrections
     appended (`GRun.markSolo`); with the start, a `MarkPhase`
