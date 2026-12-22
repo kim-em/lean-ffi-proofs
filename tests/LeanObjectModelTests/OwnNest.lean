@@ -265,7 +265,7 @@ example : ∃ s₁ : RunState,
     exact ⟨by simp [AllocView.retire, V], fun _ _ => rfl, rfl, fun _ _ => rfl⟩
   have hidle₁ : s₁.g.CallIdle := GState.callIdle_nil (by rw [hmk₁]; rfl)
   obtain ⟨σ₃, -, hV₃, -, -, -, hm₃, hrun⟩ := hk (GRun.done _) hidle₁ hret (fun _ h => absurd rfl h)
-  refine ⟨s₁, ha 0x300, ?_, id, .inr htok, .inr htok, ?_, _, _, σ₃, hrun, hV₃,
+  refine ⟨s₁, ha 0x300, ?_, id, .inr htok, .inr htok, ?_, _, _, σ₃, hrun.of_above, hV₃,
     by rw [hV₃]; simp [AllocView.retire, LeanHeap.erase], by rw [hV₃]; simp [AllocView.retire, V],
     ?_, ?_⟩
   · show caller 0x300 + (s₁.mine 0x300 - aE 0x300) = 2; rw [hB, ha]; decide
@@ -394,7 +394,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
     · rintro (e | ⟨b, -, hb, -, -⟩)
       · exact absurd e (by decide)
       · exact hno b hb)
-  refine ⟨_, _, σ₃, hrun, hV₃, hrd₃, ?_, ?_, ?_, ?_⟩ <;>
+  refine ⟨_, _, σ₃, hrun.of_above, hV₃, hrd₃, ?_, ?_, ?_, ?_⟩ <;>
   · rw [hm₃]; simp only [RunState.resume, RunState.callee, hm₁]; decide
 
 /-! ## `lean_apply_1` of the exclusive closure, saturated -/
@@ -424,7 +424,7 @@ example : ∃ (c p : Nat → Nat) (σ : RunState),
       (fun _ => ⟨StaleOnly.nil _, show (0x40, eC.extent) ∈ V.blocks by decide, notQ (by decide) (by decide)⟩)
       (fun h => absurd rfl h)
   obtain ⟨hrun, hm⟩ := hk (GRun.done _)
-  refine ⟨_, _, _, hrun, hV₁, ?_, ?_⟩
+  refine ⟨_, _, _, hrun.of_above, hV₁, ?_, ?_⟩
   · rw [hm]; simp only [RunState.callee]; decide
   · rw [hm]; simp only [RunState.callee]; decide
 

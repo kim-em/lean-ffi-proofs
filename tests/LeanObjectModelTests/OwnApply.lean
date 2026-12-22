@@ -155,7 +155,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
       rw [argRefs_cons_obj (by decide), argRefs_scalars]; simp [single, h1])
   have h40 := hm 0x40
   have h300 := hm 0x300
-  refine ⟨c, p, u, hrun, hV, hrd, hm, by rw [hV]; simp [V₃, AllocView.retire, LeanHeap.erase], ?_, ?_⟩
+  refine ⟨c, p, u, hrun.of_above, hV, hrd, hm, by rw [hV]; simp [V₃, AllocView.retire, LeanHeap.erase], ?_, ?_⟩
   · rw [argRefs_cons_obj (by decide), argRefs_scalars] at h40
     have : resultRefs (box 0) 0x40 = 0 := by simp [resultRefs, box_isScalar]
     have : s.mine 0x40 = 1 := by decide
@@ -205,6 +205,27 @@ example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : Ru
       ⟨pre, tail, st, -, -, -, -, e, -, -, -, -, -, ho, hno⟩
   · have h := hl'.1; rw [hV] at h; simp [V₃, AllocView.retire, LeanHeap.erase] at h
   · exact ⟨tr, c, p, u, st, htr, hV, by rw [e]; simp, ho, hno⟩
+
+/-- `C` is a loan of the call's at the start too: its only reference
+the call's, which no other thread, deletion or marking reaches. -/
+theorem cLoan : LoanLive caller s 0x380 C := by
+  refine ⟨by decide, by decide, not_reach_C ?_, not_reach_C (by simp [s]), GState.not_reserved_nil rfl _⟩
+  rintro (h | ⟨⟨o', ho', h0⟩, -⟩)
+  · exact absurd h (by decide)
+  · rw [show s.g.V.heap 0x380 = some C by decide] at ho'; cases ho'; exact absurd h0 (by decide)
+
+/-- **A loan the call keeps survives the two rounds** (`ApplyAux.nestKept`):
+`C`, protected and held by the call but neither applied nor an argument,
+is live at every state of the witness's trace and at the end, related
+to the start by an `InPlaceRun`. -/
+example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
+    TRun (OwnStep A Q caller) (OtherStep A Q caller) tr c p s u ∧ u.g.V = V₃ ∧
+      (∀ st ∈ tr, ∃ ob, LoanLive caller st.post 0x380 ob) ∧
+      ∃ o', LoanLive caller u 0x380 o' ∧ InPlaceRun 0 C o' := by
+  obtain ⟨tr, c, p, u, htr, hV, -, -, hall, hend⟩ :=
+    ApplyAux.nestKept (fun _ h => h) (fun _ h h' => absurd h h') 3 s (eApply E) (eDom E) disc laid
+      toks (GState.callIdle_nil rfl) eArgs cLoan (.inr rfl) (by decide)
+  exact ⟨tr, c, p, u, htr, hV, hall, hend⟩
 
 /-! ## A resumed drop that frees
 
@@ -420,7 +441,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         rw [mV₁_at] at hoc; cases hoc
         exact ⟨by simp [AllocBacked, mC₁, mV₁, mV, Obj.extent]; decide, fun h => absurd rfl h⟩
       · exact absurd (mV₁_only hob) hb)
-  refine ⟨_, _, σ₃, hrun, hV₃, by rw [hV₃]; rfl, by rw [hV₃]; decide, ?_⟩
+  refine ⟨_, _, σ₃, hrun.of_above, hV₃, by rw [hV₃]; rfl, by rw [hV₃]; decide, ?_⟩
   rw [hm₃]
   show a 0x40 + (s₁.mine 0x40 - a 0x40) - _ = 0
   rw [ha, hm40]; decide
@@ -675,7 +696,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
         argRefs_cons_obj (by decide)]
       simp [argRefs, single, h2, h3])
   have hr : ∀ q, resultRefs (box 0) q = 0 := fun q => by simp [resultRefs, box_isScalar]
-  refine ⟨c, p, u, hrun, hV, hrd, ?_, ?_, ?_⟩
+  refine ⟨c, p, u, hrun.of_above, hV, hrd, ?_, ?_, ?_⟩
   · have := hm 0x100; rw [hr] at this
     have : argRefs [0x100, box 0, 0x300] 0x100 = 1 := by decide
     have : s.mine 0x100 = 1 := by decide
@@ -1585,7 +1606,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       simp [argRefs]
   have hm₃' : σ₃.mine 0x300 = 1 := by rw [hmine]; decide
   have hh₃ : σ₃.g.held 0x300 = 2 := by rw [hheld]; decide
-  exact ⟨_, _, σ₃, hrun, kDom₂ E hg,
+  exact ⟨_, _, σ₃, hrun.of_above, kDom₂ E hg,
     kStart hV₃ hrd₃ (by rw [hheld]; decide) hD₃ hmk₃,
     kStart_not_other hmk₃ hm₃' hh₃ hK0⟩
 
@@ -1907,7 +1928,7 @@ the caller's frame's one reference, its count moved from 2 to 1. -/
 example (E : RuntimeEnv A) : ∃ (tr : List RunStep) (c p : Nat → Nat) (u : RunState),
     TRun (OwnStepM A xQ₀ xQ xhf) (OtherStep A xQ xhf) tr c p xs u ∧ u.g.V = xV₁ ∧
       ∃ o', u.g.V.heap 0x40 = some o' ∧ InPlaceRun (xhf 0x40) xX o' ∧ o'.1.rc = 1 := by
-  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hip⟩ := ApplyAux.nestRunMut (A := A)
+  obtain ⟨tr, c, p, u, htr, hV, -, -, -, -, hip, -⟩ := ApplyAux.nestRunMut (A := A)
     (fun _ h => h.elim) (fun x hx _ => by subst hx; decide) 1 xs (xApply E) (xDom E) xdisc xlaid
     xtoks (GState.callIdle_nil rfl) fun q => by
       rw [argRefs_cons_scalar (box_isScalar 0)]

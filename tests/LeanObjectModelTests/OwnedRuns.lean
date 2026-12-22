@@ -284,7 +284,7 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
         rw [nV₁_at] at hoc; cases hoc
         exact ⟨by simp [AllocBacked, mC₁, nV₁, nV, Obj.extent]; decide, fun h => absurd rfl h⟩
       · exact absurd (DropExhausts.eq_of_refs_nil (oa := mC₁) nV₁_at (by decide) ‹_›) hb)
-  exact ⟨_, _, σ₃, hrun, hV₃, hrd₃⟩
+  exact ⟨_, _, σ₃, hrun.of_above, hV₃, hrd₃⟩
 
 /-- The box's footprint is the box. -/
 theorem n_foot {H : LeanHeap} (hH : ∀ o, H 0x80 = some o → o.2.refs = []) {y : Nat}
@@ -545,6 +545,7 @@ example (E : RuntimeEnv A) :
   refine ⟨h1, h2, by decide, ?_⟩
   obtain ⟨c, p, u, hrun, huV, hurd, -, -⟩ := ApplyAux.nestRun (fun _ h => h) (fun _ h h' => absurd h h') 3 es (eApply' E) (eDom E) edisc elaid etoks
     (GState.callIdle_nil rfl) eHargs
+  replace hrun := hrun.of_above
   obtain ⟨-, -, -, hcl, hown⟩ := hrun.ownedKept edisc qid qnone hw (fun _ => e_footQ)
   have hC₀ : OwnedFootprint es.g.V.heap es.g.L 0x80 0xC0 :=
     .edge (OwnedFootprint.root (by decide)) (o := par) rfl (by decide) trivial
