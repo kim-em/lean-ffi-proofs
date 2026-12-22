@@ -76,7 +76,7 @@ theorem idSpec_accepts1 {E : RuntimeEnv A} {α : Type} [LeanRepr α] {Cap : Lean
   | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
     simp only [List.nil_append, List.cons.injEq, and_true] at h1
     subst h0 h1 h2 h3
-    exact ⟨CallPost.returnArg (l := []) (by simp) hx, Nat.le_refl 0⟩
+    exact ⟨(CallPost.returnArg (l := []) (by simp) hx).sCallPost, Nat.le_refl 0⟩
 
 /-- `IsFun` is satisfiable: the closure represents `id : Nat → Nat`,
 with a spec that accepts every argument and returns, and no captures
@@ -166,7 +166,7 @@ theorem snd_isFun2 :
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       simp only [List.nil_append, List.cons.injEq, true_and, and_true] at h1
       subst h0 h1 h2 h3
-      exact ⟨e ▸ CallPost.returnArg hl hx, Nat.le_refl 0⟩
+      exact ⟨e ▸ (CallPost.returnArg hl hx).sCallPost, Nat.le_refl 0⟩
   intro x y aw bw V rd r V' rd' _ _ _ hby _ _ hpost
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
   simp only [List.nil_append, List.cons.injEq, and_true] at h1
@@ -212,7 +212,7 @@ theorem thd_isFunN : IsFunN (.anyRoom A) thdSpecs .none thdTs thdClosure 0x40 (�
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       simp only [List.nil_append, List.cons.injEq, true_and, and_true] at h1
       subst h0 h1 h2 h3
-      exact ⟨e ▸ CallPost.returnArg hl hx, Nat.le_refl 0⟩
+      exact ⟨e ▸ (CallPost.returnArg hl hx).sCallPost, Nat.le_refl 0⟩
   rintro ⟨x, y, z, _⟩ ws V rd r V' rd' _ hb _ _ hpost
   obtain ⟨aw, _, rfl, -, bw, _, rfl, -, cw, _, rfl, hcw, rfl⟩ := hb
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
@@ -425,8 +425,8 @@ def emptyStrSpec : CodeSpec where
   Exec args V rd obs
     | .ok (r, V', rd') => args = [box 0] ∧ V.FreshBlock (.anyRoom A) 33 r ∧ Packable r ∧ r + 33 ≤ A.top ∧
         V' = ({ V with pending := (r, 33) :: V.pending } : AllocView).publish r (strObj 1) ∧
-        rd' = writeBytes rd r (strObj 1).encode ∧ obs = allocStrObs V rd r
-    | .abort => obs = ⟨[], some (.outOfMemory 33)⟩
+        rd' = writeBytes rd r (strObj 1).encode ∧ obs = (allocStrObs V rd r).toI
+    | .abort => obs = ⟨[], some (.ordinary (.outOfMemory 33))⟩
   bound _ _ := 40
 
 def emptyStrSpecs : CodeSpecs := fun fn => if fn = 0x3000 then some emptyStrSpec else none
@@ -446,7 +446,8 @@ theorem emptyStr_oom (args : List Nat) (V : AllocView) (rd : ByteReader) :
 for 40 bytes, and every abort is a resource failure. -/
 theorem emptyStr_accepts {V : AllocView} {rd : ByteReader} :
     emptyStrSpec.Legal (.anyRoom A) [box 0] V rd ∧ emptyStrSpec.Progress A [box 0] V rd := by
-  refine ⟨fun obs out hx => ?_, ⟨⟨[], some (.outOfMemory 33)⟩, .abort, rfl⟩, fun obs hx => ⟨33, hx ▸ rfl⟩,
+  refine ⟨fun obs out hx => ?_, ⟨⟨[], some (.ordinary (.outOfMemory 33))⟩, .abort, rfl⟩,
+    fun obs hx => by subst hx; exact ⟨_, rfl, 33, rfl⟩,
     fun hroom => by
       rcases hroom with h | ⟨p, hu, hpk, hf⟩
       · cases h
@@ -456,8 +457,9 @@ theorem emptyStr_accepts {V : AllocView} {rd : ByteReader} :
   match out, hx with
   | .ok (r, V', rd'), ⟨_, hf, hpk, hu, h2, h3, h4⟩ =>
     subst h2 h3 h4
-    exact ⟨allocString_callPost (.anyRoom A) _ _ V rd hf hpk hu, Nat.le_of_eq (allocStrObs_demand _ _ _ _ rfl)⟩
-  | .abort, hx => subst hx; exact ⟨emptyStr_oom _ V rd, Nat.le_refl 40⟩
+    exact ⟨(allocString_callPost (.anyRoom A) _ _ V rd hf hpk hu).sCallPost,
+      Nat.le_of_eq ((CallObs.toI_demand _ _).trans (allocStrObs_demand _ _ _ _ rfl))⟩
+  | .abort, hx => subst hx; exact ⟨(emptyStr_oom _ V rd).sCallPost, Nat.le_refl 40⟩
 
 /-- `IsFun` holds for code that allocates its result (decision 26 b′;
 the case #60's stopgap was for): the closure represents
@@ -478,11 +480,11 @@ theorem emptyStr_isFun : IsFun (.anyRoom A) emptyStrSpecs .none emptyStrClosure 
 /-- Its executions return from an entry with a free gap of 40 bytes,
 under the allocator premise (`CodeSpec.returns`). -/
 example {V : AllocView} {rd : ByteReader} {obs : CallObs} {out : Outcome (Nat × AllocView × ByteReader)}
-    (hx : emptyStrSpec.Exec [box 0] V rd obs out)
+    (hx : emptyStrSpec.Exec [box 0] V rd obs.toI out)
     {M : AllocRel} (hA : AllocServes A (CallState.entry [box 0] V rd) emptyStrSpec.globals 40 M)
     (hF : obs.Follows (CallState.entry [box 0] V rd) M) (hroom : V.Room A 40) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
-  let ⟨r, V', rd', h, _⟩ := CodeSpec.returns emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
+  let ⟨r, V', rd', h, _⟩ := CodeSpec.returns_toI emptyStr_accepts.1 emptyStr_accepts.2 hx hA hF hroom
   ⟨r, V', rd', h⟩
 
 /-! ## A closure capturing a heap object -/
@@ -598,7 +600,7 @@ theorem const_isFun : IsFun (.anyRoom A) constSpecs .none constHeap 0x80 (fun (_
       have hr : r = 0x40 := by
         simp only [List.cons_append, List.nil_append, List.cons.injEq] at h1; exact h1.1.symm
       subst hr h0
-      exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) hc V rd, Nat.le_refl 0⟩
+      exact ⟨(returnFixed_callPost _ _ _ (box_isScalar 0) hc V rd).sCallPost, Nat.le_refl 0⟩
   intro _ aw V rd r V' rd' _ _ hcap _ hpost
   obtain ⟨_, -, h1, rfl, -⟩ := hpost
   have hr : r = 0x40 := by
@@ -639,7 +641,7 @@ def getterSpec : CodeSpec where
   Exec args V rd obs
     | .ok (r, V', rd') => args = [box 0] ∧ r = 0x40 ∧ ∃ o, V.heap 0x40 = some o ∧
         V' = getterView V o ∧ rd' = writeBytes rd 0x40 (rcBytes (incRefN o.1.rc 1)) ∧
-        obs = ⟨[⟨V', rd', fun q => argRefs args q + if q = 0x40 then 1 else 0, [], []⟩], none⟩
+        obs = CallObs.toI ⟨[⟨V', rd', fun q => argRefs args q + if q = 0x40 then 1 else 0, [], []⟩], none⟩
     | .abort => False
   globals := (· = 0x40)
 
@@ -664,7 +666,7 @@ theorem getter_legal (V : AllocView) (rd : ByteReader) : getterSpec.Legal (.anyR
       funext q; simp only [argRefs]; split
       · rfl
       · next h => exact List.count_eq_zero.mpr fun hm => h ((List.mem_singleton.mp hm) ▸ box_isScalar 0)
-    refine ⟨⟨by unfold addrSpace; decide, rfl, _,
+    refine ⟨CallPost.sCallPost ⟨by unfold addrSpace; decide, rfl, _,
       .step (.retain (a := 0x40) (n := 1) (.root (.inr rfl)) (by unfold addrSpace; decide)
         ⟨o, ho, rfl, fun x hx => writeBytes_writesOnly rd 0x40 _ x (by simpa [rcBytes] using hx),
           writeBytes_bytesAt _ _ _⟩) (.refl _), rfl, rfl, ?_, rfl, rfl⟩, ?_⟩
@@ -673,7 +675,8 @@ theorem getter_legal (V : AllocView) (rd : ByteReader) : getterSpec.Legal (.anyR
       by_cases hq : q = 0x40
       · subst hq; simp [IsScalar]
       · simp [hq]
-    · simp [CallObs.demand, CallObs.requests, CallState.grants, CallState.grant, CallState.entry]
+    · simp [CallObs.toI_demand, CallObs.demand, CallObs.requests, CallState.grants, CallState.grant,
+        CallState.entry]
 
 /-- The getter's closure (no captures) at 0x80, beside the persistent
 global it reads. -/
@@ -1345,28 +1348,38 @@ regressions below, not the contract of compiled code. -/
 def legalSpec (B : List Nat → LeanHeap → Nat)
     (hB : ∀ H args H' args', Relocated H args H' args' → B args H = B args' H') : CodeSpec where
   Pre _ _ _ := True
-  Exec args V rd obs out := CallPost (.anyRoom A) (fun _ => False) ⟨False⟩ args V rd obs out ∧
+  Exec args V rd io out := ∃ obs : CallObs, io = obs.toI ∧
+    CallPost (.anyRoom A) (fun _ => False) ⟨False⟩ args V rd obs out ∧
     obs.demand (CallState.entry args V rd) ≤ B args V.heap ∧
     (out = .abort → ∃ n, obs.ending = some (.outOfMemory n))
   bound := B
   bound_relocated := hB
 
 theorem legalSpec_legal {B : List Nat → LeanHeap → Nat} {hB} {args : List Nat} {V : AllocView}
-    {rd : ByteReader} : (legalSpec B hB).Legal (.anyRoom A) args V rd :=
-  fun _ _ hx => ⟨hx.1, hx.2.1⟩
+    {rd : ByteReader} : (legalSpec B hB).Legal (.anyRoom A) args V rd := by
+  rintro _ _ ⟨obs, rfl, h1, h2, -⟩
+  exact ⟨h1.sCallPost, (CallObs.toI_demand _ _) ▸ h2⟩
 
 /-- Returning a word after tagged scalars, with no operation, is one of
 its executions. -/
 theorem legalSpec_ret {B : List Nat → LeanHeap → Nat} {hB} {l : List Nat} {x : Nat} {V : AllocView}
     {rd : ByteReader} (hl : ∀ w ∈ l, IsScalar w) (hx : x < addrSpace) :
     (legalSpec B hB).Exec (l ++ [x]) V rd ⟨[], none⟩ (.ok (x, V, rd)) :=
-  ⟨CallPost.returnArg hl hx, by rw [demand_nil]; exact Nat.zero_le _, fun h => nomatch h⟩
+  ⟨⟨[], none⟩, rfl, CallPost.returnArg hl hx, by rw [demand_nil]; exact Nat.zero_le _, fun h => nomatch h⟩
+
+/-- Its aborts are resource failures. -/
+theorem legalSpec_abort {B : List Nat → LeanHeap → Nat} {hB} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {io : ICallObs} (hx : (legalSpec B hB).Exec args V rd io .abort) :
+    ∃ e, io.ending = some e ∧ e.AllocFailure := by
+  obtain ⟨obs, rfl, -, -, h⟩ := hx
+  obtain ⟨n, hn⟩ := h rfl
+  exact ⟨.ordinary (.outOfMemory n), by simp [CallObs.toI, hn], n, rfl⟩
 
 /-- Its progress, given a returning execution. -/
 theorem legalSpec_progress {B : List Nat → LeanHeap → Nat} {hB} {args : List Nat} {V : AllocView}
-    {rd : ByteReader} {obs : CallObs} {r : Nat} {V' : AllocView} {rd' : ByteReader}
-    (hx : (legalSpec B hB).Exec args V rd obs (.ok (r, V', rd'))) : (legalSpec B hB).Progress A args V rd :=
-  ⟨⟨obs, _, hx⟩, fun _ hx => hx.2.2 rfl, fun _ => ⟨obs, r, V', rd', hx⟩⟩
+    {rd : ByteReader} {io : ICallObs} {r : Nat} {V' : AllocView} {rd' : ByteReader}
+    (hx : (legalSpec B hB).Exec args V rd io (.ok (r, V', rd'))) : (legalSpec B hB).Progress A args V rd :=
+  ⟨⟨io, _, hx⟩, fun _ => legalSpec_abort, fun _ => ⟨io, r, V', rd', hx⟩⟩
 
 /-- An immediate resource failure of a request of `n` bytes: a legal
 end. -/
@@ -1455,7 +1468,7 @@ def copySpec : CodeSpec := legalSpec copyBound copyBound_relocated
 /-- An exclusive argument: every execution returns, whatever the room
 and whatever the allocator does (`CodeSpec.returns_of_bound_zero`). An
 abort on this path cannot cite the copy's size. -/
-theorem copy_exclusive_returns {V : AllocView} {rd : ByteReader} {obs : CallObs}
+theorem copy_exclusive_returns {V : AllocView} {rd : ByteReader} {obs : ICallObs}
     {out : Outcome (Nat × AllocView × ByteReader)} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h1 : h.rc = 1) (hx : copySpec.Exec [0x40] V rd obs out) :
     ∃ r V' rd', out = .ok (r, V', rd') :=
@@ -1468,7 +1481,7 @@ theorem copy_exclusive_returns {V : AllocView} {rd : ByteReader} {obs : CallObs}
 /-- In particular the copy's failed request is no execution there. -/
 theorem copy_exclusive_no_oom {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h1 : h.rc = 1) :
-    ¬ copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort := fun hx =>
+    ¬ copySpec.Exec [0x40] V rd (CallObs.toI ⟨[], some (.outOfMemory 33)⟩) .abort := fun hx =>
   absurd (copy_exclusive_returns ha h1 hx) (by rintro ⟨_, _, _, h⟩; cases h)
 
 /-- A shared argument: the copy's request may fail for lack of storage,
@@ -1476,18 +1489,19 @@ and room for 40 bytes with the allocator premise suffices for a return
 (a successful copy is among the executions, `copy_shared_returns`). -/
 theorem copy_shared {V : AllocView} {rd : ByteReader} {h : ObjHdr} {b : ObjBody}
     (ha : V.heap 0x40 = some (h, b)) (h2 : h.rc = 2) :
-    copySpec.Exec [0x40] V rd ⟨[], some (.outOfMemory 33)⟩ .abort ∧
-      ∀ obs out (M : AllocRel), copySpec.Exec [0x40] V rd obs out →
+    copySpec.Exec [0x40] V rd (CallObs.toI ⟨[], some (.outOfMemory 33)⟩) .abort ∧
+      ∀ (obs : CallObs) out (M : AllocRel), copySpec.Exec [0x40] V rd obs.toI out →
         AllocServes A (CallState.entry [0x40] V rd) copySpec.globals 40 M →
         obs.Follows (CallState.entry [0x40] V rd) M → V.Room A 40 →
           ∃ r V' rd', out = .ok (r, V', rd') := by
   have hb : copySpec.bound [0x40] V.heap = 40 := by
     show copyBound [0x40] V.heap = 40; simp [copyBound, ha, h2]
-  refine ⟨⟨oom_callPost _ _ _ V rd (by decide), ?_, fun _ => ⟨33, rfl⟩⟩, fun obs out M hx hA hF hroom => ?_⟩
+  refine ⟨⟨_, rfl, oom_callPost _ _ _ V rd (by decide), ?_, fun _ => ⟨33, rfl⟩⟩,
+    fun obs out M hx hA hF hroom => ?_⟩
   · have hb' : copyBound [0x40] V.heap = 40 := hb
     rw [hb']; exact Nat.le_refl 40
   · rw [← hb] at hA hroom
-    obtain ⟨r, V', rd', e, -⟩ := CodeSpec.returns legalSpec_legal
+    obtain ⟨r, V', rd', e, -⟩ := CodeSpec.returns_toI legalSpec_legal
       (legalSpec_progress (legalSpec_ret (l := []) (by simp) (by decide))) hx hA hF hroom
     exact ⟨r, V', rd', e⟩
 
@@ -1520,7 +1534,7 @@ executions; `copy_shared`'s return guarantee does not require one (the
 spec, `legalSpec`, also lists returning the argument with no operation,
 which follows any allocator). -/
 theorem copy_shared_returns (rd : ByteReader) :
-    copySpec.Exec [0x40] (strView 2) rd (copyObs rd)
+    copySpec.Exec [0x40] (strView 2) rd (copyObs rd).toI
       (.ok (0x80, { copyV₃ with heap := copyV₃.heap.setRc 0x40 1 },
         writeBytes (writeBytes rd 0x80 (strObj 1).encode) 0x40 (rcBytes 1))) := by
   have hok : ObjAddrOK A 0x80 33 := by decide
@@ -1543,7 +1557,7 @@ theorem copy_shared_returns (rd : ByteReader) :
     split at ho
     · cases ho; simp [strObj]
     · obtain ⟨rfl, rfl⟩ := strView_heap 2 c o ho; simp [strObj]
-  refine ⟨⟨by decide, rfl, _,
+  refine ⟨_, rfl, ⟨by decide, rfl, _,
     .step (.alloc (by unfold Packable; decide) (by decide) (by decide) ⟨by decide, by decide, hok, hap, rfl,
       fun _ _ => rfl⟩) <|
     .step (.init (p := 0x80) (n := 33) (q := 0x80) (m := (strObj 1).encode.length) List.mem_cons_self
@@ -1577,23 +1591,25 @@ scalar (`2 ^ 63`), which panics out of memory whatever the free
 storage: a request of `2 ^ 63 + 24` bytes, the header included. -/
 def rejectSpec : CodeSpec where
   Pre _ _ _ := True
-  Exec _ _ _ obs out := obs = ⟨[], some (.sizeRejected (2 ^ 63 + 24))⟩ ∧ out = .abort
+  Exec _ _ _ obs out := obs = ⟨[], some (.ordinary (.sizeRejected (2 ^ 63 + 24)))⟩ ∧ out = .abort
   bound _ _ := align8 (2 ^ 63 + 24)
 
 /-- Its execution is a legal end (a size rejection is permitted)... -/
 theorem reject_legal {args : List Nat} {V : AllocView} {rd : ByteReader} :
     rejectSpec.Legal (.anyRoom A) args V rd := by
   rintro obs out ⟨rfl, rfl⟩
-  refine ⟨⟨⟨_, .refl _⟩, _, rfl, trivial⟩, Nat.le_of_eq ?_⟩
-  simp [CallObs.demand, CallObs.requests, CallState.grants, CallEnd.request, rejectSpec]
+  refine ⟨CallPost.sCallPost (obs := ⟨[], some (.sizeRejected (2 ^ 63 + 24))⟩)
+    ⟨⟨_, .refl _⟩, _, rfl, trivial⟩, Nat.le_of_eq ?_⟩
+  simp [ICallObs.demand, ICallObs.requests, CallEvent.requests, ICallEnd.request, CallEnd.request,
+    rejectSpec]
 
 /-- ...but not progress, at any entry: a rejection is not a resource
 failure, so a free-storage argument cannot excuse it. -/
 theorem reject_not_progress {args : List Nat} {V : AllocView} {rd : ByteReader} :
     ¬ rejectSpec.Progress A args V rd := by
   rintro ⟨-, h, -⟩
-  obtain ⟨n, hn⟩ := h _ ⟨rfl, rfl⟩
-  cases hn
+  obtain ⟨e, he, hae⟩ := h _ ⟨rfl, rfl⟩
+  cases he; obtain ⟨n, hn⟩ := hae; cases hn
 
 /-! ### Two allocations whose lifetimes overlap -/
 
@@ -1658,16 +1674,16 @@ and no return is claimed: `CodeSpec.returns` asks for a 64-byte gap. A
 check of each size against the entry alone would count the gap at
 0x2000 for both requests. -/
 theorem two_overlap (rd : ByteReader) :
-    twoSpec.Exec [box 0] gapView rd (twoObs rd) .abort ∧ twoSpec.Progress A [box 0] gapView rd ∧
+    twoSpec.Exec [box 0] gapView rd (twoObs rd).toI .abort ∧ twoSpec.Progress A [box 0] gapView rd ∧
       gapView.Room A 32 ∧ ¬ gapView.Room A (twoSpec.bound [box 0] gapView.heap) := by
-  have hx : twoSpec.Exec [box 0] gapView rd (twoObs rd) .abort := by
-    refine ⟨⟨⟨_, .step (.alloc (by unfold Packable; decide) (by decide) (by decide)
+  have hx : twoSpec.Exec [box 0] gapView rd (twoObs rd).toI .abort := by
+    refine ⟨_, rfl, ⟨⟨_, .step (.alloc (by unfold Packable; decide) (by decide) (by decide)
       ⟨by decide, by decide, by decide, ⟨fun a o ho => ?_, (fun _ h => nomatch h),
         (fun _ h => nomatch h)⟩, rfl, fun _ _ => rfl⟩) (.refl _)⟩, _, rfl,
         show 0 < 32 ∧ 32 ≤ oomMax A by decide⟩,
       Nat.le_of_eq (twoObs_demand rd), fun _ => ⟨32, rfl⟩⟩
     rcases gapView_heap ho with ⟨rfl, he⟩ | ⟨rfl, he⟩ | ⟨rfl, he⟩ <;> rw [he] <;> decide
-  exact ⟨hx, ⟨⟨_, _, hx⟩, fun _ hx' => hx'.2.2 rfl, fun h => absurd h gap_no_room64⟩, gap_room32,
+  exact ⟨hx, ⟨⟨_, _, hx⟩, fun _ => legalSpec_abort, fun h => absurd h gap_no_room64⟩, gap_room32,
     gap_no_room64⟩
 
 /-- Two blocks granted while both are live: the first at 0x1000, the
@@ -1761,7 +1777,7 @@ example (rd : ByteReader) :
     (AllocView.ofHeap .empty).Room A 40 ∧
       AllocServes A (CallState.entry [box 0] (.ofHeap .empty) rd) emptyStrSpec.globals 40
         (bumpA (CallState.entry [box 0] (.ofHeap .empty) rd) 0x40 40) ∧
-      ∃ r V' rd', emptyStrSpec.Exec [box 0] (.ofHeap .empty) rd (allocStrObs (.ofHeap .empty) rd 0x40)
+      ∃ r V' rd', emptyStrSpec.Exec [box 0] (.ofHeap .empty) rd (allocStrObs (.ofHeap .empty) rd 0x40).toI
           (.ok (r, V', rd')) ∧
         (allocStrObs (.ofHeap .empty) rd 0x40).Follows (CallState.entry [box 0] (.ofHeap .empty) rd)
           (bumpA (CallState.entry [box 0] (.ofHeap .empty) rd) 0x40 40) := by
@@ -1799,7 +1815,7 @@ the same entry. -/
 def mixSpec : CodeSpec where
   Pre _ _ _ := True
   Exec args V rd obs out := (obs = ⟨[], none⟩ ∧ out = .ok (box 0, V, rd) ∧ args = [box 0]) ∨
-    (obs = ⟨[], some (.sizeRejected 64)⟩ ∧ out = .abort)
+    (obs = ⟨[], some (.ordinary (.sizeRejected 64))⟩ ∧ out = .abort)
   bound _ _ := 64
 
 /-- It has a legal return, yet its progress fails: every execution must
@@ -1807,8 +1823,8 @@ return or fail for lack of storage. -/
 theorem mix_not_progress {V : AllocView} {rd : ByteReader} :
     mixSpec.Exec [box 0] V rd ⟨[], none⟩ (.ok (box 0, V, rd)) ∧ ¬ mixSpec.Progress A [box 0] V rd := by
   refine ⟨.inl ⟨rfl, rfl, rfl⟩, fun hP => ?_⟩
-  obtain ⟨n, hn⟩ := hP.2.1 _ (.inr ⟨rfl, rfl⟩)
-  cases hn
+  obtain ⟨e, he, hae⟩ := hP.2.1 _ (.inr ⟨rfl, rfl⟩)
+  cases he; obtain ⟨n, hn⟩ := hae; cases hn
 
 /-! ## Legality under an environment, and application keeping the invariant -/
 
@@ -1833,9 +1849,9 @@ under the geometric room (`legalSpec_legal`), but not under `noAt80`,
 because its successful shared copy allocates at 0x80. -/
 theorem copySpec_not_legal_noAt80 (rd : ByteReader) : ¬ copySpec.Legal noAt80 [0x40] (strView 2) rd := by
   intro hL
-  obtain ⟨-, -, s, hrun, -⟩ := (hL _ _ (copy_shared_returns rd)).1
+  obtain ⟨-, -, s, hrun, -⟩ := (hL _ _ (copy_shared_returns rd)).1.1
   cases hrun with
-  | step h _ => exact noAt80_step rfl h rfl
+  | own h _ => exact noAt80_step rfl h rfl
 
 /-- The identity table is legal under every environment: on 64-bit
 argument words, its code hands its argument back. (`CodeSpecs.Legal`
@@ -1849,7 +1865,7 @@ theorem idSpecs_legal {E : RuntimeEnv A} : CodeSpecs.Legal E idSpecs := by
     match out, hx with
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       subst h0 h1 h2 h3
-      exact ⟨CallPost.returnArg (l := []) (by simp) (hw r (by simp)), Nat.le_refl 0⟩
+      exact ⟨(CallPost.returnArg (l := []) (by simp) (hw r (by simp))).sCallPost, Nat.le_refl 0⟩
   · cases h
 
 /-- Every spec of a table of legal specs is legal at every entry. -/

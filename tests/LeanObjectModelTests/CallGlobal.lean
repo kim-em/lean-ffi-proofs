@@ -928,7 +928,7 @@ theorem idSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E idSpecs := 
     match out, hx with
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       subst h0 h1 h2 h3
-      exact ⟨CallPost.returnArg (l := []) (by simp) (hw r (by simp)), Nat.le_refl 0⟩
+      exact ⟨(CallPost.returnArg (l := []) (by simp) (hw r (by simp))).sCallPost, Nat.le_refl 0⟩
   · cases h
 
 /-- A consistent view's counts are in range. -/
@@ -1243,7 +1243,7 @@ theorem constSpecs_legalLaid {E : RuntimeEnv A} : CodeSpecs.LegalLaid E constSpe
     match out, hx with
     | .ok (r, V', rd'), ⟨h0, h1, h2, h3⟩ =>
       subst h0 h1 h2 h3
-      exact ⟨returnFixed_callPost _ _ _ (box_isScalar 0) (hw r (by simp)) _ _, Nat.le_refl 0⟩
+      exact ⟨(returnFixed_callPost _ _ _ (box_isScalar 0) (hw r (by simp)) _ _).sCallPost, Nat.le_refl 0⟩
   · cases h
 
 theorem constSpecs_globals : ∀ fn spec, constSpecs fn = some spec → ∀ q, spec.globals q → False :=
@@ -1733,11 +1733,11 @@ off it only; but the global invariant, the premise and the layout of
 what the call reads hold. The return frees the closure and leaves the
 invariant, the premise and the layout on the result, the string, which
 is encoded. -/
-example (E : RuntimeEnv A) : ∃ K₂,
+example (E : RuntimeEnv A) : ∃ R₂ K₂,
     Apply1 idSpecs E 0x40 0x200 stView (readerOf stEnc)
       (.ok (0x200, stView.freeObj 0x40, readerOf stEnc)) ∧
-    GlobalInv (stView.freeObj 0x40) (fun q => stExt q + resultRefs 0x200 q) (stL ++ ([] ++ K₂)) [] ∧
-    CallReads (fun _ => False) (fun _ => 0) stL []
+    GlobalInv (stView.freeObj 0x40) (fun q => stExt q + resultRefs 0x200 q) (stL ++ (R₂ ++ ([] ++ K₂))) [] ∧
+    CallReads (fun _ => False) (fun _ => 0) (stL ++ R₂) []
       (CallState.entry [0x200] (stView.freeObj 0x40) (readerOf stEnc)) ∧
     (CallState.entry [0x200] (stView.freeObj 0x40) (readerOf stEnc)).ReadsLaid A (fun _ => False) [] ∧
     ObjAt A (readerOf stEnc) 0x200 (strObj 1) ∧
@@ -1757,7 +1757,7 @@ example (E : RuntimeEnv A) : ∃ K₂,
     (RuntimeEnv.packable_of_le E (by decide)) idSpecs_globals (fun _ h => h.elim) (fun _ => Nat.zero_le _)
     (fun w hw => by simp only [List.mem_singleton] at hw; subst hw; decide) hW₀ st_inv
     (UntrackedSkips.nil _) stView_rcRange hR hap
-  refine ⟨K₂, hap, hG, hR', hW, hW.objAt (.root (.inl (by decide))) (by decide),
+  refine ⟨R₂, K₂, hap, hG, hR', hW, hW.objAt (.root (.inl (by decide))) (by decide),
     stView_not_laid, fun F G hI => ?_⟩
   obtain ⟨S, hS, hb⟩ := hI.sound
   have hc := hb 0x40 stClosure 1 rfl rfl
