@@ -43,8 +43,12 @@ frozen count leaves it (`decRef_frozen`), and a temporary increment that
 skips finds a frozen count (at a positive count the protected object is
 single-threaded, and no `OwnStep` writes it, `OwnStep.stQ`;
 `FrozenStays`, `IncSkipsFrozen`). The persistent-marking history above
-is that of an unprotected argument, or of the atomic model's split
-check and commit, neither a `TempRun`.
+is excluded only for a protected argument: `TempRun` admits an
+unprotected one, which another thread may mark (`EnvStep.mark` asks
+only its marked objects outside `Q`), and `TempRun.history` is stated
+for a protected one. Apart from it, the atomic model's split check and
+commit (`RCEnvStep`) can move a count out of the frozen band (a drop
+checked before the count froze commits after); that is no `TempRun`.
 -/
 
 @[expose] public section
@@ -269,6 +273,15 @@ theorem decRef_frozen {rc : Int} (h : rcKind rc = .mtFrozen) : decRef rc = some 
   have hd := tempStep_frozen h false
   simpa only [tempStep, Option.bind_some, Bool.false_eq_true, ite_false] using hd
 
+/-- Drops compose: `k + m` drops are `k`, then `m` from the count they
+leave. -/
+theorem decN_add (rc : Int) (k m : Nat) : decN rc (k + m) = (decN rc k).bind fun r => decN r m := by
+  induction m with
+  | zero => cases decN rc k <;> rfl
+  | succ m ih =>
+    rw [← Nat.add_assoc, decN, ih]
+    cases decN rc k <;> simp [decN]
+
 theorem decLog_succ (rc : Int) (k : Nat) :
     decLog rc (k + 1) = decLog rc k ++ [(false, (decN rc k).getD 0)] := by
   simp [decLog, List.range_succ]
@@ -379,7 +392,7 @@ theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} 
     refine ⟨hF, hI, fun hl => ?_⟩
     obtain ⟨o₁, h₁, hf₁⟩ := hz hl
     exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
-  | store hr hs _ _ _ _ _ _ _ _ ih =>
+  | store hr hs _ _ _ _ _ _ _ _ _ _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
     refine ⟨hF, hI, fun hl => ?_⟩
     obtain ⟨o₁, h₁, hf₁⟩ := hz hl
@@ -391,13 +404,19 @@ theorem TempRun.history {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} 
     exact hs.frozen (hr.inv hd hS₀).1 hQ h₁ hf₁
   | @dropStored log S n q s s' c p o oa _ _ _ _ _ _ _ _ hoa hoa' _ ih =>
     obtain ⟨hF, hI, hz⟩ := ih
-    obtain ⟨oa', hoa', hdn⟩ := hoa'
+    obtain ⟨oa', m, hoa', hdn⟩ := hoa'
+    rw [decN_add] at hdn
     have hzo : (∃ e ∈ log, rcKind e.2 = .mtFrozen) → rcKind oa.1.rc = .mtFrozen := fun hl => by
       obtain ⟨o₁, h₁, hf₁⟩ := hz hl; rw [hoa] at h₁; cases h₁; exact hf₁
-    obtain ⟨hF', hz'⟩ := hF.append_decLog hzo (o.2.refs.count a) (by rw [hdn]; rfl)
+    have hk : (decN oa.1.rc (o.2.refs.count a)).isSome := by
+      cases e : decN oa.1.rc (o.2.refs.count a) with
+      | none => rw [e] at hdn; cases hdn
+      | some _ => rfl
+    obtain ⟨hF', hz'⟩ := hF.append_decLog hzo (o.2.refs.count a) hk
     refine ⟨hF', hI.append_decLog _ _, fun hl => ?_⟩
     obtain ⟨r, hr, hrf⟩ := hz' hl
-    rw [hdn] at hr; cases hr
+    rw [hr, Option.bind_some, decN_of_fixed (decRef_frozen hrf)] at hdn
+    cases hdn
     exact ⟨oa', hoa', hrf⟩
 
 /-- **At the boundary of a labelled run the residue is the leaked

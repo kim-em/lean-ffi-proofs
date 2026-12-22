@@ -173,8 +173,10 @@ number `n` of open temporaries it holds directly:
 - `store`: the call stores `k` of its held temporaries in a new object
   `q` of its own (`AllocStep.adopt`'s effect: `q` absent before, at the
   count 1 after, the step consuming the references `q`'s slots hold and
-  producing the one to `q`), `k` its slots to `a`, every holder left as
-  it is (none of them stored in `q`); `q` becomes a holder;
+  producing the one to `q`, nothing else of the heap or the ledger
+  changed, so the references move into the slots and none is dropped or
+  acquired), `k` its slots to `a`, none of `q`'s slots to a holder; `q`
+  becomes a holder;
 - `retire`: the call takes the references stored in a holder `q` back
   (`AllocStep.retire`'s effect: `q`'s reference consumed, `q` gone, its
   slots' references produced), every other holder left as it is; its
@@ -182,11 +184,16 @@ number `n` of open temporaries it holds directly:
 - `dropStored`: the call drops a holder `q` (`lean_dec` of `q`, one
   `Prim.decRef` deleting it): `q`'s reference consumed and none
   produced, `q` gone, every other holder left as it is, and the count of
-  `a` moved by `q`'s `k` slots to it (`decN`, the deletion's successive
-  drops of `a`), logged as `k` temporary drops (`decLog`), their entries
-  among the step's new ones (the deletion's further entries, those of
-  its other children, and any drop of `a` from a descendant of `q`, are
-  not temporaries of the call's and stay in `L₀`).
+  `a` moved by `q`'s `k` slots to it and by `m` drops from other objects
+  the deletion frees (`decN`, as `Deletion.survivors` counts every freed
+  object's edges), the `k` direct drops logged as temporary drops
+  (`decLog`, the `j`-th at `decN rc j`: in the deletion's order the
+  descendants' drops may come between, which leaves a drop's entry as it
+  is, since a drop moves a count within its band and records a skip only
+  where it leaves it), their entries among the step's new ones (the
+  deletion's further entries, those of its other children and the
+  descendants' drops of `a`, are not temporaries of the call's and stay
+  in `L₀`).
 The labels are the attribution `BigTempLive` assumes; here they are part
 of the run, and `TempRun.bigTempLive` derives the window assumption from
 them. That the runtime's run of a big-number call is such a run, its
@@ -230,7 +237,7 @@ inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : N
       TempRun A Q hf a s₀ S₀ n₀ log S (n + k) s → OwnStep A Q hf c p s s' → q ≠ a →
       s.g.V.heap q = none → s'.g.V.heap q = some o' → o'.1.rc = 1 →
       (∀ y, c y = o'.2.refs.count y) → (∀ y, p y = single q y) → o'.2.refs.count a = k →
-      (∀ q' ∈ S, c q' = 0 ∧ s'.g.V.heap q' = s.g.V.heap q') →
+      (∀ x, x ≠ q → s'.g.V.heap x = s.g.V.heap x) → s'.g.L = s.g.L → (∀ q' ∈ S, c q' = 0) →
       TempRun A Q hf a s₀ S₀ n₀ log (q :: S) n s'
   | retire {log : List (Bool × Int)} {S : List Nat} {n q : Nat} {s s' : RunState}
       {c p : Nat → Nat} {o : Obj} :
@@ -244,7 +251,7 @@ inductive TempRun (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (a : N
       (∀ y, c y = single q y) → (∀ y, p y = 0) → s.g.V.heap q = some o → s'.g.V.heap q = none →
       (∀ q' ∈ S, q' ≠ q → s'.g.V.heap q' = s.g.V.heap q') →
       s.g.V.heap a = some oa →
-      (∃ oa', s'.g.V.heap a = some oa' ∧ decN oa.1.rc (o.2.refs.count a) = some oa'.1.rc) →
+      (∃ oa' m, s'.g.V.heap a = some oa' ∧ decN oa.1.rc (o.2.refs.count a + m) = some oa'.1.rc) →
       (∃ L₂, s'.g.L = s.g.L ++ L₂ ∧
         ∀ y, (tempLogSkips a (decLog oa.1.rc (o.2.refs.count a))).count y ≤ L₂.count y) →
       TempRun A Q hf a s₀ S₀ n₀ (log ++ decLog oa.1.rc (o.2.refs.count a)) (S.erase q) n s'
@@ -923,7 +930,7 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
     refine ⟨(hs.discipline hd').2.1, tempLogSkips_count_le hT fun y hy => hs.count_le hd' hy,
       by rw [hs.mine_eq]; exact hm, ?_, hN, fun q hq => ⟨(hk q hq).1, (hS q hq).2⟩⟩
     rw [edgesFrom_of_eq fun q hq => (hk q hq).2]; exact hE
-  | @store log S n k q s s' c p o' _ hs hqa hq0 hq1 hrc hc hp hk hfr ih =>
+  | @store log S n k q s s' c p o' _ hs hqa hq0 hq1 hrc hc hp hk hoff _ hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv
     have h1 := hF.consumed a
@@ -935,13 +942,13 @@ theorem TempRun.inv {A : AddrProfile} {Q : Nat → Prop} {hf : Nat → Nat} {a :
       tempLogSkips_count_le hT fun y hy => (hF.ledger fun _ => False).count_le hy, ?_, ?_,
       List.nodup_cons.mpr ⟨hqS, hN⟩, fun q' hq' => ?_⟩
     · rw [hF.mine]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
-    · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => (hfr q' hq').2]
+    · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => hoff q' (hne q' hq')]
       simp only [Option.map_some, Option.getD_some, hk]
       push_cast at hE ⊢; omega
     · rcases List.mem_cons.mp hq' with rfl | hq'
       · exact ⟨hs.newHolder hd' hq0 hq1 hrc (by rw [hp, single_self]), hqa⟩
-      · exact ⟨hs.keepHolder hd' (hS q' hq').1 (hfr q' hq').1 (by rw [hp, single_ne (hne q' hq')])
-          (hfr q' hq').2, (hS q' hq').2⟩
+      · exact ⟨hs.keepHolder hd' (hS q' hq').1 (hfr q' hq') (by rw [hp, single_ne (hne q' hq')])
+          (hoff q' (hne q' hq')), (hS q' hq').2⟩
   | @retire log S n q s s' c p o _ hs hqS hc ho hq0 hp hfr ih =>
     obtain ⟨hd', hT, hm, hE, hN, hS⟩ := ih
     have hF := hs.facts hd'.inv

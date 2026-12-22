@@ -1439,7 +1439,9 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
   have r₂ : TempRun A Q caller 0x40 (u₀ rd) [] 0 log₁ [0x400] 0 (u₂ rd) :=
     .store (n := 0) (k := 1) (o' := P) r₁ (storeStep hV) (by decide)
       (show Hb (-4) 0x400 = none from Hb_ne _ (by decide)) rfl rfl
-      (fun _ => rfl) (fun _ => rfl) (by decide) (fun _ h => nomatch h)
+      (fun _ => rfl) (fun _ => rfl) (by decide)
+      (fun x hx => by show V₂.heap x = Hb (-4) x; rw [V₂_heap, ite_eq_right_of_eq_false _ _ (eq_false hx)])
+      rfl (fun _ h => nomatch h)
   exact .env r₂ (envStep hV)
 
 /-- The whole run: the call's drop of `P` closes the log. -/
@@ -1448,7 +1450,7 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   have h := TempRun.dropStored (q := 0x400) (o := P) (oa := box (-3)) (run₃ hV) (dropStep hV)
     (List.mem_singleton_self _) (fun _ => rfl) (fun _ => rfl) rfl
     (show H₁ 0x400 = none by decide) (fun _ h1 h2 => absurd (List.mem_singleton.mp h1) h2) rfl
-    ⟨box (-2), show H₁ 0x40 = _ by decide, by decide⟩
+    ⟨box (-2), 0, show H₁ 0x40 = _ by decide, by decide⟩
     ⟨[], by simp [u₄, u₃], fun y => by
       rw [show tempLogSkips 0x40 (decLog (box (-3)).1.rc (P.2.refs.count 0x40)) = [] by decide]
       simp⟩

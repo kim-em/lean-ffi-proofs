@@ -63,7 +63,7 @@ theorem TempRun.append {s₀ s₁ s₂ : RunState} {S₀ S₁ S₂ : List Nat} {
   | dec _ hs hc hp ho hH hL ih => rw [← List.append_assoc]; exact .dec ih hs hc hp ho hH hL
   | own _ hs hc hfr ih => exact .own ih hs hc hfr
   | env _ hs ih => exact .env ih hs
-  | store _ hs h1 h2 h3 h4 h5 h6 h7 h8 ih => exact .store ih hs h1 h2 h3 h4 h5 h6 h7 h8
+  | store _ hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih => exact .store ih hs h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
   | retire _ hs h1 h2 h3 h4 h5 h6 ih => exact .retire ih hs h1 h2 h3 h4 h5 h6
   | dropStored _ hs h1 h2 h3 h4 h5 h6 h7 h8 h9 ih =>
     rw [← List.append_assoc]; exact .dropStored ih hs h1 h2 h3 h4 h5 h6 h7 h8 h9
