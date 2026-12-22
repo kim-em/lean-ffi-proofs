@@ -836,7 +836,7 @@ def threadBound : Nat := 0x10000000
   ghost reference: `lean_inc` of a persistent count is a no-op
   (`incRefN_zero`), so an `EnvPrim` increment that changes no byte gives
   the getter the reference `Lender.parked` asks, and a drop after the get
-  returns it. One at a stuck count (`rcStuckSt` or below) takes it
+  returns it (tests/LeanObjectModelTests/GetWindow.lean, `ghostI`). One at a stuck count (`rcStuckSt` or below) takes it
   too, a window this record does not model: unshared, STREF
   (docs/TRUST.md);
 - `release t a`, thread `t`'s drop of a reference to a multi-threaded

@@ -754,6 +754,65 @@ theorem wI_pendWF : wI.PendingWF :=
 /-- Retention reads the loaded `g` as holding `u` while its window is open. -/
 example : wI.logHeap 0x100 = some lI.gbI := rfl
 
+/-! ### A direct borrow through a ghost reference (PREF)
+
+A getter that reaches the module's persistent `g` directly (its global's
+address), holding no reference to it, first takes a ghost reference: the
+increment of `g`'s persistent count, `lean_inc`, is a no-op
+(`incRefN_zero`), an `EnvPrim` step (`ghostI`) from `sIg`, where no thread
+holds `g`, to `sI`, where the getter holds it, with the view and every
+byte unchanged. The window then opens on it (`openI`); a drop after the
+get, the no-op `lean_dec` of a persistent count, returns it. -/
+
+/-- The loaded state with no thread holding `g`: the getter reaches it
+through its address only. -/
+def sIg : GState := { sI with held := fun _ => 0 }
+
+theorem sI_inv : sI.Inv :=
+  ⟨globalCount_of_check (l := lI) (hl := [(0x100, 1)]) (L := []) (by decide), fun _ h => by cases h⟩
+
+/-- `lean_inc` of the persistent `g` writes nothing: the view and bytes
+are kept. -/
+theorem ghostI_inc : IncRefN 0x100 1 sI.V sI.rd (.ok (sI.V, sI.rd)) := by
+  refine ⟨lI.gbI, rfl, ?_, fun _ _ => rfl, ?_⟩
+  · show sI.V = { sI.V with heap := sI.V.heap.setRc 0x100 (incRefN 0 1) }
+    have e : sI.V.heap.setRc 0x100 0 = sI.V.heap := LeanHeap.setRc_self (o := lI.gbI) rfl
+    rw [incRefN_zero, e]
+  · show BytesAt sI.rd 0x100 (rcBytes (incRefN 0 1))
+    rw [incRefN_zero]
+    exact (sI_wf.1.1 0x100 lI.gbI rfl).rcBytes
+
+/-- **The ghost reference is an `EnvPrim` increment**: from `sIg` to `sI`,
+the getter's `held` at `g` going `0 → 1`, `g`'s count `0` throughout, no
+skip recorded. -/
+theorem ghostI : EnvPrim A (fun _ => 0) (fun q => if q = 0x100 then 1 else 0) sIg sI := by
+  have hp := Prim.incRefN (A := A) (s := sIg) (a := 0x100) (n := 1) (o := lI.gbI)
+    (fun h => by cases h) rfl ⟨by decide, by decide⟩
+    ⟨lI.gbI, rfl, by decide, ⟨by decide, by decide⟩,
+      (sI_wf.1.1 0x100 lI.gbI rfl).rcBytes, by decide,
+      fun h => absurd rfl h⟩
+    (fun _ h hne => absurd (by cases h; exact incRefN_zero 1) hne) (by decide) ghostI_inc
+  have hL : sIg.L ++ List.replicate (incSkipped lI.gbI.1.rc 1) (.skippedInc 0x100) = sI.L := by
+    decide
+  rw [hL] at hp
+  refine ⟨hp, ?_, rfl, sI_inv, rfl, rfl, rfl, rfl, rfl⟩
+  funext q
+  by_cases e : q = 0x100
+  · subst e; decide
+  · simp [sI, sIg, heldOf, List.lookup, e, beq_false_of_ne e]
+
+/-- The ghost reference changes no count and no byte: `g` is at count 0,
+its encoding unchanged, before and after. -/
+example : sIg.V = sI.V ∧ sIg.rd = sI.rd ∧ sIg.held 0x100 = 0 ∧ sI.held 0x100 = 1 :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- **The direct borrow, in full**: the ghost increment, then the
+window on `g` (`openI`), well formed (`wI_pendWF`). -/
+example : EnvPrim A (fun _ => 0) (fun q => if q = 0x100 then 1 else 0) sIg sI ∧
+    PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sI wI ∧
+    wI.PendingWF :=
+  ⟨ghostI, openI, wI_pendWF⟩
+
 /-! ## A persistent ref's whole get (PREF)
 
 A get on a persistent ref holding a scalar, `0x81`: the opening, the
