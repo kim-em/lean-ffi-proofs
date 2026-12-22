@@ -344,7 +344,8 @@ theorem not_append_unchecked {c p : Nat → Nat} :
     (by decide)
 
 /-- Such an operand is no `String`'s object (`IsString.not_of_not_utf8Length`),
-so no well-typed `String.append` is passed it. -/
+so no `String.append` whose arguments represent their values is passed
+it. -/
 example (s : String) :
     ¬ IsString (fun w => if w = 0x80 then some (Str 2 [0xC3, 0xA9]) else none) 0x80 s :=
   IsString.not_of_not_utf8Length (hdr := ⟨1, 0, 0, Layout.tagString⟩) (cap := 8) rfl (by decide) s

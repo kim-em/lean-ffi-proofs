@@ -41,16 +41,20 @@ in-place effect is an `UpdateAct` (`UpdateAct.stringAppend_of_isString`,
 rewrites, not runtime steps), the rewritten object is that of
 `s₁ ++ s₂`, `s.push c` (`IsString.stringAppend`, `IsString.stringPush`);
 the runtime takes the in-place path only on an exclusive left operand
-(`Obj.UpdateGuard`, which `UpdateStep` asks) distinct from the right one
-(`lean_assert(s1 != s2)`; an aliased operand has a count of at least 2),
-with room, and otherwise copies into a fresh string. From a valid left
+(`Obj.UpdateGuard`, which `UpdateStep` asks) with room, asserting it
+distinct from the right one (`lean_assert(s1 != s2)`: a pointer test;
+the right operand is borrowed, so an alias need not be counted), and
+otherwise, returning normally, copies into a fresh string (a left
+operand marked by `String.markLinear` panics instead when
+`LEAN_ABORT_ON_NONLINEAR` is set, as `check_string_linearity` does). From a valid left
 operand whose result fits, the append's effect is an `UpdateAct`
 exactly when the right operand is valid (`UpdateAct.stringAppend_iff`):
-the excluded case is that of a right operand that is no `String`'s. A
-push of a code point that is not a Unicode scalar value (the C helper
-called directly, not `String.push`, whose `Char` is one) is the other
-excluded case, its bytes not UTF-8; `UpdateAct.stringPush` covers
-`Char`s only.
+the excluded case is that of a right operand that is no `String`'s. The
+other is a push (the C helper called directly, not `String.push`, whose
+`Char` is a Unicode scalar value) whose emitted bytes are not UTF-8, as
+a surrogate's are; an out-of-range code point's are wrapped by the
+helper's casts and masks, and may be valid, an `UpdateAct.string` then.
+`UpdateAct.stringPush` covers `Char`s only.
 -/
 
 @[expose] public section
@@ -166,8 +170,10 @@ theorem IsString.utf8Length {H : LeanHeap} {w : Nat} {s : String} (h : IsString 
 
 /-- **An object whose bytes and length are not `Utf8Length` is no
 `String`'s**: a string built unchecked against `String`'s invariant
-represents no `String` value, so no well-typed `String` operation is
-passed it. -/
+represents no `String` value. So no `String` operation is passed it
+whose runtime arguments represent their values (the representation
+premise; typing alone does not give it: an extern declared to return
+`String` is trusted to return such an object). -/
 theorem IsString.not_of_not_utf8Length {H : LeanHeap} {w : Nat} {hdr : ObjHdr}
     {cap len : Nat} {data : List UInt8} (hw : H w = some (hdr, .string cap len data))
     (hn : ¬ Utf8Length data len) (s : String) : ¬ IsString H w s :=
@@ -242,8 +248,9 @@ theorem UpdateAct.stringAppend_of_isString {H : LeanHeap} {w₁ w₂ : Nat} {s�
 representation lemma): the left operand's object rewritten with the
 append's bytes and length is `s₁ ++ s₂`'s. It is a heap rewrite, not a
 runtime step: the runtime rewrites in place only on its fast path (an
-exclusive left operand distinct from the right, with room,
-`UpdateAct.stringAppend_of_isString`), and otherwise copies. -/
+exclusive left operand with room, asserted distinct from the right,
+`UpdateAct.stringAppend_of_isString`), and otherwise, returning
+normally, copies. -/
 theorem IsString.stringAppend {H : LeanHeap} {w₁ w₂ : Nat} {s₁ s₂ : String}
     (h₁ : IsString H w₁ s₁) (h₂ : IsString H w₂ s₂) {hdr : ObjHdr} {cap len₁ len₂ : Nat}
     {d₁ d₂ : List UInt8} (ho₁ : H w₁ = some (hdr, .string cap len₁ d₁)) {hdr₂ : ObjHdr}

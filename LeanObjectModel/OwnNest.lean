@@ -499,7 +499,11 @@ traced, for `GRun.callMut`'s runs): from a state `σ` of the caller's
 discipline, a call passing `a` (at most the caller's references) whose
 kept references to the protected objects are committed, the callee's
 traced run from its entry is the caller's from `σ`, its trace's states
-resumed. -/
+resumed. Each object the callee updates in place (`Q` outside `Q₀`)
+must have a reference in the caller's frame (`hM`, at `hf`): one lent
+only through a reference the caller keeps over the call (`0 <
+σ.calleeHf hf a x`, `hf x = 0`) needs `TRun.nestFrom`, from a
+separately established callee discipline. -/
 theorem TRun.nest {Q₀ Q : Nat → Prop} {hf c p : Nat → Nat} {σ : RunState} {a : Nat → Nat}
     {tr : List RunStep} {t : RunState} (hd : Discipline Q hf σ) (ha : ∀ q, a q ≤ σ.mine q)
     (hcom : ∀ q, Q q → hf q = 0 → 0 < σ.mine q - a q →

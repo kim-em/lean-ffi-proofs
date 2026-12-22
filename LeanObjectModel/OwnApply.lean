@@ -671,8 +671,10 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       rw [argRefs_cons_result] at hu
       rw [argRefs_cons_obj hfs]; omega
 
-/-- **The caller's loans across `lean_apply_n(f, args)`.** The run
-`ApplyAux.nestRun` gives, a whole application as one run of the caller's
+/-- **The caller's loans across `lean_apply_n(f, args)`**, returning
+normally (an `.ok` outcome: an abort, of the closure's code or of the
+runtime, is not covered). The run `ApplyAux.nestRun` gives, a whole
+successful application as one run of the caller's
 (its code runs nested), has a trace along which every loan of the
 caller's live at the application's start is followed (`LoanTrace`, at
 the caller's frame): with `TRun.loanOutcome`, the loaned object is live
