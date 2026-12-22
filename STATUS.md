@@ -1899,22 +1899,24 @@ and its exit are on main.
     yet reaches a failing segment from an aborting execution (the abort
     clause of `ICallPost` is read by `CodeSpec.LegalI`, but no lift of
     an aborting execution's events is stated).
+    A code's sequential executions, which may mark
+    (`Runtime.markMultiThreaded` on an owned object, say), are observed
+    as events (`SCallPost`; no mark is a `CallStep`), which
+    `CodeSpec.Exec` and `CodeSpec.Legal` read (SEQMARK-S2), with the
+    summary, entry, nesting, global-invariant, layout and frame results
+    over it, `IRun.callGlobal_reads` among them; an application's
+    ledger gains the resets its callees' marks leave on untracked
+    objects (`Apply.globalInv`, `UntrackedResets`).
     Not yet covered: the C++ allocation service premise for a spilling
-    walk's requests (queued as SPILLSERVE); a mark as a sequential operation (`CallStep`
-    has none), carried by `obs.toI` as a `mark` event (until then a code
-    whose sequential executions mark, `Runtime.markMultiThreaded` on an
-    owned object, say, cannot meet `CodeSpec.LegalI`'s sequential
-    clause; a sequential call's marks are its observation as events,
-    `SCallPost`, with the summary, entry, nesting, global-invariant,
-    layout and frame results over it, `IRun.callGlobal_reads` among
-    them; restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is
-    queued as SEQMARK-S2); a
+    walk's requests, so under the allocator premise a legal spec with
+    progress returns or ends in a failed mark (`CodeSpec.returns`;
+    queued as SPILLSERVE); a
     stuck single-threaded ref's exchange (STREF); the single-threaded
     path of `lean_st_ref_swap` as a contract operation (`CallStep.write`'s
-    `InPlace` admits no ref), and a ref exchange as a sequential
-    operation that `obs.toI` carries as a `refSwap` event (until then a
-    code whose sequential executions exchange a ref cannot meet
-    `CodeSpec.LegalI`'s sequential clause; both queued as REFST); and the
+    `InPlace` admits no ref), and a ref exchange as a sequential event
+    (`CallEvent.Seq` admits no `refSwap`, so until then a code whose
+    sequential executions exchange a ref has no legal observation; both
+    queued as REFST); and the
     application-level `Ref.set` (mark, exchange, drop of the old value),
     tested through `lean_apply_2` with the mark's fast path (A3d-4,
     `tests/LeanObjectModelTests/ApplyRefSet.lean`, below); the walking

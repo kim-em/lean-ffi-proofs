@@ -132,9 +132,10 @@ def Relocated (H : LeanHeap) (args : List Nat) (H' : LeanHeap) (args' : List Nat
     ∀ a, Reachable H (· ∈ args) a → H' (σ a) = (H a).map fun o => (o.1, o.2.mapFields σ)
 
 /-- What calling a function pointer with owned argument words does: its
-domain `Pre`; its executions, each an observation (`CallObs`, the states
-the execution projects to and how it ended, its allocation attempts
-among them) with its outcome (`Exec`, decision 45 B); a resource bound
+domain `Pre`; its executions, each an observation (`ICallObs`, the
+events the execution projects to, its operations and its own
+`lean_mark_mt`s, and how it ended, its allocation attempts among them)
+with its outcome (`Exec`, decision 45 B); a resource bound
 in bytes on what an execution asks the allocator for, a function of the
 argument graph that relocating it does not change (`bound`, decision 45
 A); whether its configuration lets it end in a terminal `panic!`
@@ -165,7 +166,7 @@ and none it cannot have under any. Which of them can happen from a given
 entry is not the spec's: the lift asks each other threads' event after
 every step of theirs from the actual state leaving it (`ILifts`), so one
 no step of theirs leaves there asks nothing. By default `ExecI` is the
-sequential executions with no other threads' event (`CallObs.toI`), the
+sequential executions (`Exec`, observed with no other threads' event), the
 case of a call during which no other thread takes a modelled step at
 all (an allocation of a disjoint block is one, and changes the view's
 pending blocks), stated once (`CodeSpec.LegalI`, `CodeSpec.SeqI`). A
@@ -613,9 +614,12 @@ theorem IRun.anyRoom {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState} {ev
 def CodeSpec.policy (spec : CodeSpec) : CallPolicy := ⟨spec.panics⟩
 
 /-- Every execution of `spec` on `args` from `V` and `rd` is observed as
-a legal run of the operation rules under the environment `E` to its
-outcome (decision 26 b′, `CallPost E`), and asks the allocator for at
-most the spec's bound (`CallObs.demand`, decision 45 A). `E` is the
+the events of a sequential execution under the environment `E` to its
+outcome (decision 26 b′, `SCallPost E`: a run of the operation rules
+and of the call's own `lean_mark_mt`s, spilling or failing), and asks
+for at most the spec's bound (`ICallObs.demand`, decision 45 A: its
+operations' granted blocks, its marks' worklist growth requests and its
+end's failed request). `E` is the
 adapter's: each allocation of the run is one of its grants
 (`RuntimeEnv.Fresh`, `RuntimeEnv.Reserve`), so a spec legal under a
 narrower environment is legal under a wider one, down to the profile's
@@ -624,7 +628,7 @@ geometric room (`RuntimeEnv.anyRoom`), and not conversely.
 The observation is the execution's (decision 45 B): `Legal`, `Progress`
 and the allocation summary constrain the same executions, so an abort's
 reason is the execution's own, and its failed request one the execution
-made. The frame at every state of the execution (`CallPost.trace`) and
+made. The frame at every state of the execution (`SCallPost.trace`) and
 the allocation events rest on the trusted premise of `CallRules.lean`,
 that the code's executions project onto the rules, and on the
 adapter's, that its observation is that projection. This is the one
@@ -636,9 +640,9 @@ def CodeSpec.Legal (E : RuntimeEnv A) (spec : CodeSpec) (args : List Nat) (V : A
 
 /-- **The code's executions among other threads are legal**: each
 sequential execution (`Exec`, what `lean_apply_n` and the contracts
-read through `Post`) is one among other threads with no other thread's
-event (`ExecI` lists `obs.toI`, not merely some execution with the same
-outcome), and every such
+read through `Post`, observed as events with no other thread's) is one
+among other threads (`ExecI` lists the same observation, not merely
+some execution with the same outcome), and every such
 execution is observed as a run of the operation rules among other
 threads' changes to its outcome (`ICallPost`), its own allocation
 attempts (the observation's, `ICallObs.demand`: its operations' granted
@@ -697,8 +701,10 @@ def AllocView.Room (A : AddrProfile) (V : AllocView) (n : Nat) : Prop :=
   n = 0 ∨ ∃ p, p + n ≤ A.top ∧ (∀ q, p ≤ q → q < p + n → Packable q) ∧ V.FreshBlock (.anyRoom A) n p
 
 /-- `spec` on `args` from `V` and `rd` has an execution, and every one of
-its executions returns or ends in a resource failure (`outOfMemory`: a
-request the allocator refused for lack of storage, decision 45 C), not
+its executions returns or ends for lack of storage (`ICallEnd.AllocFailure`:
+a failed mark, a worklist growth request `new[]` refused, or an
+`outOfMemory`, a request the allocator refused for lack of storage,
+decision 45 C), not
 in a size rejection, an internal failure or a panic; and, from an entry
 with room for its bound, some execution returns, so a spec whose only
 executions fail for lack of storage is not progress where its bound
@@ -710,10 +716,12 @@ inflating the bound past any room does not help it.
 This is the one place question 3 is decided. A resource failure may
 happen in any state (mimalloc may refuse a request with room in the
 view), so a spec does not promise a return here; it does under the
-allocator premise (`AllocServes`): from an entry with one free gap of
+allocator premise (`AllocServesE`): from an entry with one free gap of
 its bound, an execution asking for at most the bound in total is
-served, and so returns (`CodeSpec.returns`). Two blocks live together
-are counted together (`CallObs.demand`), so a gap that holds each alone
+served, and so returns or ends in a failed mark, whose worklist
+requests are `new[]`'s, which the premise does not promise
+(`CodeSpec.returns`; SPILLSERVE). Two blocks live together are counted
+together (`ICallObs.demand`), so a gap that holds each alone
 but not both is not room. The bound is relocation-invariant
 (`CodeSpec.bound_relocated`), so a spec cannot pick it from where its
 arguments lie, a capture at the last packable address say. Ends past a
