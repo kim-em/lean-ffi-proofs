@@ -1365,10 +1365,10 @@ and its exit are on main.
     derived from the discipline and the layout
     (`BigResult.ownRun_of_discipline`, `Discipline.incDomain_root`: an
     object the call holds is visible, off the deletion list, its count
-    word readable and apart) when the call holds each number the result
-    may share (`share`, the contract's arguments, which the contract
-    does not say the call holds), but for its not being a protected
-    single-threaded object. A fresh object (`NewObj`, `NewBig`,
+    word readable and apart) when the call holds the shared result
+    (asked only when the result is shared, `SharedBig`: the contract
+    does not say the call holds its arguments), but for its not being a
+    protected single-threaded object. A fresh object (`NewObj`, `NewBig`,
     `StringResult`: `OwnStep.freshRun`) is scratch storage
     (`Prim.scratch`), `AllocStep.alloc` on a new token of the call's,
     `init` and `adopt`; `IncEach` is one `lean_inc_ref` per element
@@ -1536,22 +1536,29 @@ and its exit are on main.
     `ApplyDom`, recursive as `ApplyAux` is: each phase's domain beyond
     the discipline and the layout at the state it runs in, and, for what
     runs after a code's return, at every state a caller run from the
-    application's entry reaches at `OverReturn`'s view and bytes. The
+    application's entry reaches at `OverReturn`'s view and bytes, frame
+    tokens and references (`mine`) as the return leaves them (its held
+    counts, ledger and storage tokens not pinned). The
     code's run is tied to its contract by `CodeRunsAt`: from every
     reached state at the call's view and bytes, with the callee's entry
     in the discipline and laid out, each successful `spec.Post` outcome
-    is the end of a run of the callee's frame (`GRun` of `OwnStep`s and
-    `OtherStep`s), at that outcome's view and bytes, holding the
-    reference to its result. It is a hypothesis: the sequential contract
+    is the end of some run of the callee's frame (`GRun` of `OwnStep`s
+    and `OtherStep`s), at that outcome's view and bytes, holding the
+    reference to its result and no storage token. It is an endpoint
+    claim, not a trace one: some run of the step rules reaches the
+    outcome, not necessarily the code's own operations. It is a
+    hypothesis: the sequential contract
     (`CodeSpec.Legal`, a `LegalRun` of `CallStep`s) does not give it.
     Deriving it from `CodeSpec.Legal` would need: an own step for an
     in-place write (`CallStep.write` has no `OwnStep`; item D adds
     in-place own updates of protected objects, and unprotected
-    exclusive ones need the same); `CallStep.drop` (and `free`) in a
-    domain as strong as `OwnStep`'s (`DropPreGlobal`: the ledger and
+    exclusive ones need the same); `CallStep.drop` in a domain as
+    strong as `OwnStep`'s (`DropPreGlobal`: the ledger and
     allocator-backing conditions on what the drop can exhaust, now only
     `TaskFree`), or those conditions derived at each step from the
-    discipline; a read rule (`CallState.Reads`) inside what the callee
+    discipline; `CallStep.free` with an exclusive free's own-step
+    obligations (`FreeObjectPreGlobal`, `StaleOnly`, allocator
+    backing); a read rule (`CallState.Reads`) inside what the callee
     reaches (`CallAccessible`, `CallState.Reads.callAccessible_of_discipline`);
     and a theorem lifting each `CallStep` to `OwnStep`s from a state of
     the discipline (none exists). The code's end is pinned to the

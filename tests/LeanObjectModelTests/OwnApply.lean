@@ -67,7 +67,7 @@ theorem idRuns {P : RunState → Prop} (hP : ∀ t, P t) (V₀ : AllocView) (rd�
   obtain ⟨obs, -, hg, rfl, rfl⟩ := hpost
   simp only [List.cons.injEq, and_true] at hg
   subst hg
-  refine ⟨_, _, τ.callee (argRefs [box 0]), .done _, hV, hrd, funext fun q => ?_, hP _⟩
+  refine ⟨_, _, τ.callee (argRefs [box 0]), .done _, hV, hrd, funext fun q => ?_, fun _ h => h, hP _⟩
   show argRefs [box 0] q = resultRefs (box 0) q
   simp only [argRefs, resultRefs]
   by_cases e : q = box 0
@@ -95,7 +95,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (u : RunState),
     refine ⟨fun h => (nomatch h), fun _ h => absurd rfl h, fun spec hS n V₀ rd₀ _ => ?_⟩
     simp only [idSpecs, ↓reduceIte, Option.some.injEq] at hS
     subst hS
-    refine ⟨idRuns (fun _ _ h => absurd rfl h) V₀ rd₀, fun g V₂ rd₂ V₃' rd₃' hpost _ c p τ _ _ _ => ?_⟩
+    refine ⟨idRuns (fun _ _ h => absurd rfl h) V₀ rd₀, fun g V₂ rd₂ V₃' rd₃' hpost _ c p τ _ _ _ _ _ => ?_⟩
     obtain ⟨obs, -, hg, -, -⟩ := hpost
     have hg' : [box 0] = [g] := hg
     simp only [List.cons.injEq, and_true] at hg'

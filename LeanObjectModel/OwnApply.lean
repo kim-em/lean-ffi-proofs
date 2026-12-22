@@ -20,13 +20,16 @@ hypothesis about any run from the code's entry. Here:
   domain decided at the code's entry are derived there: the closure and
   its fixed arguments are no single-threaded protected objects at the
   end when they are none at entry (a count at most 0 stays so under
-  `Rely`, `Rely.pos_back`), leaving, at the code's end, the conditions
-  on what the drop can exhaust beyond the closure (`ResumeDropOK`);
+  `Rely`, `Rely.pos_back`), leaving, at the code's end, the ledger and
+  allocator-backing conditions on all the drop can exhaust, the closure
+  included, and the packing, task and protected-referent ones on what it
+  can exhaust beyond the closure (`ResumeDropOK`);
 - the code's run tied to its contract (`CodeRunsAt`): from each state
   the application reaches at which the code is called, each successful
-  outcome of the code's `spec.Post` is the end of a run of the callee's
-  frame from its entry, ending at the outcome's view and bytes and
-  holding the reference to its result;
+  outcome of the code's `spec.Post` is the end of some run of the
+  callee's frame from its entry (an endpoint claim, not the code's own
+  trace), ending at the outcome's view and bytes, holding the reference
+  to its result and no storage token;
 - `lean_apply_n` as one caller run (`ApplyAux.nestRun`): the scalar
   arm's drops (`DecEach.ownRun`), `fix_args` (`FixArgs.ownRun`), the
   saturated call (`ReleaseClosure.nestRun`, then the code's run) and
@@ -107,8 +110,10 @@ code's end (`g`) that its entry does not decide: no ledger entry about
 what the drop can exhaust is without a source; what it can exhaust is
 allocator-backed and, beyond `f`, packable and not a task; and what an
 object beyond `f` it can exhaust refers to is no single-threaded
-protected object. (For `f` itself, and what it refers to, its fixed
-arguments, these follow from the entry: `OverCall.composeRun`.) -/
+protected object. (For `f` itself, its not being a task and what it
+refers to, its fixed arguments, being no single-threaded protected
+objects follow from the entry: `OverCall.composeRun`; its ledger entries
+and allocator backing do not.) -/
 def ResumeDropOK (Q : Nat → Prop) (g : GState) (f : Nat) : Prop :=
   (∀ x ∈ g.L, ∀ c, DropExhausts g.V.heap f c → x.target = c → x.src.isSome) ∧
   (∀ c, DropExhausts g.V.heap f c → ∀ oc, g.V.heap c = some oc →
@@ -223,7 +228,11 @@ count word is readable (it is visible, `hvis`) and apart from every
 token's block; it changes the object's count alone, which the other
 threads reach, and stores nothing; it consumes none of the call's or the
 caller's references (`ha`), and, on a protected object the caller
-holds, none whose increment is pending (`hQ`). -/
+holds, none whose increment is pending (`hQ`). `hneg` also admits a
+count stuck past the single-threaded range (at most `Layout.rcStuckSt`,
+which `rcKind` classes as overflowed single-threaded), visible through
+the call's or the frame's reference: `decRef` leaves such a count as it
+is, so the step changes only the held count and the ledger. -/
 theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) (hl : s.Laid A hf) (ht : s.g.TokensOK) {a : Nat} {o : Obj}
     {rc' : Int} {V' : AllocView} {rd' : ByteReader}
@@ -304,13 +313,15 @@ def DropDom (Q : Nat → Prop) (g : GState) (a : Nat) : Prop :=
 
 /-- The domains of `lean_dec` of each word of `ws` in turn, from the
 state `σ`: a scalar's is nothing; an object's drop's is `DropDom` at the
-state it runs in, and the rest's hold at every state a run from there
-reaches. -/
+state it runs in, and the rest's at the state that drop leaves (its
+ledger any: the drop's skips are not named). -/
 def DecEachDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) : RunState → List Nat → Prop
   | _, [] => True
   | σ, w :: ws => if IsScalar w then DecEachDom A Q hf σ ws
     else DropDom Q σ.g w ∧
-      ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → DecEachDom A Q hf τ ws
+      ∀ V₁ rd₁ L₁, DecRef w σ.g.V σ.g.rd (.ok (V₁, rd₁)) →
+        DecEachDom A Q hf ⟨⟨V₁, rd₁, fun q => σ.g.held q - single w q, L₁, σ.g.D, σ.g.dels, σ.g.raw,
+          σ.g.resv⟩, fun q => σ.mine q - single w q, σ.mineTok, σ.hfTok⟩ ws
 
 /-- **`DecEach` as the call's own steps**, from a laid-out state of the
 discipline in which the call holds the words' references, each drop's
@@ -342,7 +353,7 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat} :
         fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)
       have hd₁ := (hr₁.call hd).1
       have hl₁ := hr₁.laid hd hl
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ := DecEach.ownRun _ hrest (hnext _ _ _ hr₁) hd₁ hl₁
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh⟩ := DecEach.ownRun _ hrest (hnext _ _ L' hdec) hd₁ hl₁
         fun q => by
           have := hw q; rw [argRefs_cons_obj hs] at this
           show argRefs ws q ≤ σ.mine q - single w q; omega
@@ -374,7 +385,7 @@ def CodeRunsAt (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : Run
     ∀ g V₂ rd₂, spec.Post xs V rd (.ok (g, V₂, rd₂)) →
       ∃ c' p' t, GRun (OwnStep A Q (τ.calleeHf hf (argRefs xs)))
           (OtherStep A Q (τ.calleeHf hf (argRefs xs))) c' p' (τ.callee (argRefs xs)) t ∧
-        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ P t
+        t.g.V = V₂ ∧ t.g.rd = rd₂ ∧ t.mine = resultRefs g ∧ (∀ b, ¬ t.mineTok b) ∧ P t
 
 /-- The domain of a release of the closure `f` (header `hdr`, body
 `closure fn ar fixed`) at the global state `g` that neither the
@@ -445,6 +456,9 @@ def ApplyDom (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSp
             spec.Post (fixed ++ args.take (ar - fixed.length)) V₀ rd₀ (.ok (g, V₂, rd₂)) →
             OverReturn rf f hdr n rd₀ V₂ rd₂ V₃ rd₃ →
             ∀ c p τ, GRun (OwnStep A Q hf) (OtherStep A Q hf) c p σ τ → τ.g.V = V₃ → τ.g.rd = rd₃ →
+              τ.hfTok = σ.hfTok →
+              (∀ q, τ.mine q + single f q + argRefs (args.take (ar - fixed.length)) q =
+                σ.mine q + resultRefs g q) →
               ApplyDom A Q hf S E fuel τ g (args.drop (ar - fixed.length))
 
 theorem argRefs_cons_result (g : Nat) (l : List Nat) (q : Nat) :
@@ -520,7 +534,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       obtain ⟨hcom, ⟨hex, hsh⟩, hcode⟩ := hD
       obtain ⟨s₁, hV, hrd, hm, -, hhf, hd₁, hl₁, hr₁, hdc, hlc, hk⟩ :=
         ReleaseClosure.nestRun (A := A) σ hrel ho hd hl hargs hcom hex hsh
-      obtain ⟨c', p', t, hcal, htV, htrd, htm, -⟩ := hcode spec hS V₁ rd₁ hrel _ _ s₁ hr₁ hV hrd
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, -⟩ := hcode spec hS V₁ rd₁ hrel _ _ s₁ hr₁ hV hrd
         (fun q => by
           simp only [hm, argRefs_append]; have := hargs q; omega) hdc hlc
         (by rw [← hV, ← hrd]; rw [hV, hrd]; exact hpre) r V' rd' hpost
@@ -542,7 +556,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
       have hle₁ : ∀ q, (if rf = true ∨ hdr.rc = 1 then single f q else 0) ≤ single f q :=
         fun q => by have := hsub q; omega
       have htk := fun q => argRefs_take_drop args (ar - fixed.length) q
-      obtain ⟨c', p', t, hcal, htV, htrd, htm, hP⟩ := hcode _ _ s₁ hr₁ hV hrd
+      obtain ⟨c', p', t, hcal, htV, htrd, htm, -, hP⟩ := hcode _ _ s₁ hr₁ hV hrd
         (fun q => by
           simp only [hm, argRefs_append]; have := hargs q; have := htk q; have := hle₁ q; omega)
         hdc hlc (by rw [hV, hrd] at *; exact hpre) g V₂ rd₂ hpost
@@ -556,7 +570,7 @@ theorem ApplyAux.nestRun {Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {
         rw [h3m]; simp only [RunState.resume, htm, hm, argRefs_append]; omega
       obtain ⟨c₄, p₄, u, hrun₄, huV, hurd, hum, huhf⟩ := ApplyAux.nestRun fuel σ₃
         (by rw [h3V, h3rd]; exact hrec)
-        (hcont g V₂ rd₂ V₃ rd₃ hpost hret _ _ σ₃ hrun₃ h3V h3rd) hd₃ hl₃ ht₃
+        (hcont g V₂ rd₂ V₃ rd₃ hpost hret _ _ σ₃ hrun₃ h3V h3rd h3hf hm₃) hd₃ hl₃ ht₃
         fun q => by
           rw [argRefs_cons_result]; have := hm₃ q; have := hargs q; have := htk q; omega
       refine ⟨_, _, u, hrun₃.append hrun₄, huV, hurd, fun q => ?_, by rw [huhf, h3hf]⟩
