@@ -67,7 +67,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
       s'.mine 0x40 = 1 ∧ s'.mine 0x400 = 0 :=
   ⟨_, OwnStep.retireRun (s rd) (discipline rd) (hV.laid.laidOff (X := fun _ => False)) (tokens rd) (o := P) rfl rfl
       (show (0x400, P.extent) ∈ V₀.blocks by decide) (StaleOnly.nil _)
-      (show 1 ≤ other 0x400 by decide) notQ,
+      (show 1 ≤ other 0x400 by decide) notQ (hV.1.objAt rfl),
     by simp [AllocView.retire, LeanHeap.erase],
     by simp [AllocView.retire, P, Obj.extent, align8, Layout.ctorObjsOff],
     by simp [P, Obj.extent, align8, Layout.ctorObjsOff],
