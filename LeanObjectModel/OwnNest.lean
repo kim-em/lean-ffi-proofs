@@ -798,6 +798,24 @@ theorem InPlaceRun.unshared {held : Nat} {o o' : Obj} (h : InPlaceRun held o o')
     · rw [hact.rc]; exact hu
     · rw [hsh] at hu; cases hu
 
+/-- A count a run of in-place steps moves stays shared: from a shared
+count (not `isUnshared`: multi-threaded or persistent) `RelyCount` keeps
+it in the multi-threaded band or unchanged, no update is guarded
+(`Obj.UpdateGuard.unshared`), and a slot write keeps the header. -/
+theorem InPlaceRun.shared {held : Nat} {o o' : Obj} (h : InPlaceRun held o o')
+    (hs : isUnshared o.1.rc = false) : isUnshared o'.1.rc = false := by
+  induction h with
+  | refl => exact hs
+  | @step o o₁ o₂ hst _ ih =>
+    refine ih ?_
+    rcases hst with ⟨-, -, -, -, h⟩ | ⟨hg, -⟩ | ⟨e, -, -, -⟩
+    · simp only [isUnshared, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hs ⊢
+      rcases h with ⟨h, -⟩ | h
+      · exact absurd h hs.1
+      · unfold RelyCount at h; split at h <;> omega
+    · rw [hg.unshared] at hs; cases hs
+    · rw [e]; exact hs
+
 /-- A live loan of an object unshared at the loan's start, moved by
 in-place steps since, is not published: only a shared object is. -/
 theorem LoanLive.not_published {hf : Nat → Nat} {u : RunState} {a : Nat} {o om : Obj}

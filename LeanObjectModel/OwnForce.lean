@@ -222,7 +222,7 @@ theorem GRun.unshared_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Run
       · obtain ⟨o, ho, h0⟩ := hF.noNewShared a o₁ ho₁ e
         rw [hu o ho] at h0; cases h0
       · -- a walk writes only what a marking reserves, none of `Q`
-        rw [hw.heap_eq fun hr => (hd.reserved a hr).2.1 hq] at ho₁
+        rw [hw.step.heap_eq_of hq] at ho₁
         rw [hu o₁ ho₁] at e; cases e
   | @env c p c' p' s s₁ s₂ hs _ ih =>
     intro hu
