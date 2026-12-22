@@ -2207,8 +2207,9 @@ and its exit are on main.
     edge, and each entry about one at a tracked count a `stale` edge or
     about a kept object, `Kept`: one whose balance on the ledger,
     `keptBalance`, over a base of references outside the call is at
-    least one, one at an untracked count, or one an owning edge from a
-    kept object reaches) gives every step's condition and holds at the
+    least one, one at an untracked count, or one of balance at least
+    zero an owning edge from a kept object reaches; a drop margin, not
+    a liveness witness) gives every step's condition and holds at the
     next state, every operation keeping a kept object's body
     (`CallGlobal.stepLedgerOK`, `CallReads.next`, `CallStep.keeps`,
     `LegalRun.callGlobal_reads`, `CallPost.globalInv_reads`). `DecEach`,
@@ -2264,9 +2265,11 @@ and its exit are on main.
     exhaust, admitted by every step's condition and by `CallReads`, the
     object kept by the pending drop's credit, not by a bound on the
     references outside the call alone; a pending acquisition with no
-    reference outside the call, rejected; a thunk whose closure only
-    the slot's edge keeps, failing `ThunkKeptOff`, which holds with one
-    reference outside the call; a `DecEach` whose first
+    lender on a string at count 1, over the invariant, which the call's
+    drop exhausts, rejected; a thunk at a stuck count whose closure only
+    the slot's edge keeps, the premise holding before forcing and
+    failing after the slot is cleared, so `ThunkKeptOff` fails, which
+    holds with one reference outside the call; a `DecEach` whose first
     drop changes the count the second drop's condition is evaluated at,
     including one where that condition fails though the one at entry
     holds; a retain of an object at count 1 with an entry from it,
@@ -2521,12 +2524,16 @@ and its exit are on main.
       call's entry (`Discipline.callReads`: what the call reads is
       visible, so no entry discounts its edges; a credit or a parked
       lender funds a root; a lender's chain of owning edges keeps its
-      target, `Kept.edge`), under three interim premises: no tracked
-      object with a skipped acquisition or an undercounting reset
-      (`hneg`) and no zero reset (`hzero`), which the discipline's
-      `skipped` and `undercount` give for `Q` alone (D2e: extend them to
-      every object), and every attributed increment's tracked target the
-      call reads kept (`hedge`, D2b: the writer's lender records). That
+      target, `Kept.edge`), under three interim premises: no skipped
+      acquisition or undercounting reset of a tracked object the call
+      reads or a lender's chain passes through (`hneg`), which the
+      discipline's `skipped` and `undercount` give for `Q` alone (D2e:
+      extend them to every object); every tracked object the call reads
+      with a zero reset kept by other means (`hzero`: `undercount` is
+      about negative resets only, and the markings record none,
+      `markResetLedger`, so a clause excluding them is to come with
+      D2e); and every attributed increment's tracked target the call
+      reads kept (`hedge`, D2b: the writer's lender records). That
       the other threads preserve it through a call (a fixed-ledger
       sequential segment here) stays open. Toward deriving those, the
       discipline records each
