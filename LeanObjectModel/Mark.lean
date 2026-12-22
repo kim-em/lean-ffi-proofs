@@ -1736,11 +1736,11 @@ theorem Headroom.markMt {H : LeanHeap} {L : List InFlight} {D : List Nat} {w : N
     {M : List Nat} (hH : Headroom H L D) (hM : MarkSet isUnshared H w M)
     (hb : ∀ c ∈ M, c ∉ D → ∀ o, H c = some o →
       if markMtResets o.1.rc then
-        L.count (.incPending c) + edgeIncTo L c ≤ headroomIncs * Layout.rcIncMax ∧
+        L.count (.incPending c) ≤ headroomIncs * Layout.rcIncMax ∧
           Layout.rcSticky + L.count (.decPending c) ≤ Layout.rcStickyDrop
       else
         Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
-            -o.1.rc - L.count (.incPending c) - edgeIncTo L c ∧
+            -o.1.rc - L.count (.incPending c) ∧
           ¬ Undercounts L c)
     (S : List Nat) (held : Nat → Nat) :
     Headroom (H.markRc M markMtRc) (L ++ markResetLedger H S held L M) D := by
@@ -1752,13 +1752,8 @@ theorem Headroom.markMt {H : LeanHeap} {L : List InFlight} {D : List Nat} {w : N
     fun a => hE _ fun c d => by simp
   have hdec : ∀ a, (markResetLedger H S held L M).count (.decPending a) = 0 :=
     fun a => hE _ fun c d => by simp
-  have hedge : ∀ a, edgeIncTo (markResetLedger H S held L M) a = 0 :=
-    edgeIncTo_eq_zero fun r b hm => by
-      obtain ⟨c, -, -, -, h⟩ := markResetLedger_mem hm
-      cases h
   intro a o' ha haD hrc hst
-  rw [List.count_append, hinc, List.count_append, hdec, Nat.add_zero, Nat.add_zero,
-    edgeIncTo_append, hedge, Nat.add_zero]
+  rw [List.count_append, hinc, List.count_append, hdec, Nat.add_zero, Nat.add_zero]
   by_cases haM : a ∈ M
   · obtain ⟨o, ho, hu⟩ := hM.live haM
     rw [LeanHeap.markRc_of_mem haM ho] at ha

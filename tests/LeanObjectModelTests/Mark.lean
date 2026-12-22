@@ -182,7 +182,7 @@ example : ∃ rd V' rd', MarkPersistent 0x100 V rd (.ok (V', rd')) ∧
 def HeadroomCheck (l : List (Nat × Obj)) (L : List InFlight) (D : List Nat) : Prop :=
   ∀ p ∈ l, p.1 ∉ D → p.2.1.rc < 0 → Layout.rcStuckSt < p.2.1.rc →
     Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
-      p.2.1.rc - L.count (.incPending p.1) - edgeIncTo L p.1 ∧
+      p.2.1.rc - L.count (.incPending p.1) ∧
     (p.2.1.rc ≤ Layout.rcSticky ∨ Undercounts L p.1 →
       p.2.1.rc + L.count (.decPending p.1) ≤ Layout.rcStickyDrop)
 
@@ -429,7 +429,7 @@ theorem resetCase {rc : Int} {hl : List (Nat × Nat)} (hu : isUnshared rc = true
       have h1 := mem_of_lookup (l := lr rc) ho
       simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
       obtain ⟨-, rfl⟩ := h1
-      simp only [hr, ite_true, List.count_nil, edgeIncTo, List.map_nil, List.sum_nil]
+      simp only [hr, ite_true, List.count_nil]
       decide) _ _, fun hbad => ?_⟩
   · have h1 := mem_of_lookup (l := lr rc) ho
     simp only [lr, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
@@ -509,11 +509,61 @@ example : Headroom ((Vr 0x60000000).heap.markRc [0x100] markMtRc)
       obtain ⟨rfl, rfl⟩ := h1
       have hr : markMtResets 0x60000000 = true := by decide
       simp only [hr, ite_true, Lb, List.count_append, List.count_replicate_self,
-        List.count_replicate, edgeIncTo_append,
-        edgeIncTo_replicate (x := .incPending 0x100) (by simp),
-        edgeIncTo_replicate (x := .decPending 0x100) (by simp)]
+        List.count_replicate]
       refine ⟨by simp, ?_⟩
       simp [Layout.rcSticky, Layout.rcStickyDrop, Layout.intMin]) _ _
+
+/-! ## The headroom bound reads no attributed increment
+
+`Headroom` charges only `incPending` entries: an edge writer's
+outstanding slots (`edgeInc` entries) are references written before
+their increment's check, and consume no headroom until that check arms
+an increment (`Headroom.edgeInc_irrel`). The bound as it stood, which
+also subtracted `edgeIncTo`, is strictly stronger: a fill of
+`headroomIncs * LEAN_RC_INC_MAX` edges to a count at
+`LEAN_RC_STICKY - 2`, every slot written before its one increment
+(`lean_mk_array`'s shape), meets `Headroom` and fails the old bound. -/
+
+/-- The bound with attributed increments charged, as `Headroom` stated it
+before. -/
+def HeadroomWithEdges (H : LeanHeap) (L : List InFlight) (D : List Nat) : Prop :=
+  ∀ a o, H a = some o → a ∉ D → o.1.rc < 0 → Layout.rcStuckSt < o.1.rc →
+    Layout.rcSticky - headroomIncs * Layout.rcIncMax ≤
+      o.1.rc - L.count (.incPending a) - edgeIncTo L a ∧
+    (o.1.rc ≤ Layout.rcSticky ∨ Undercounts L a →
+      o.1.rc + L.count (.decPending a) ≤ Layout.rcStickyDrop)
+
+/-- The old bound implies the new one. -/
+theorem HeadroomWithEdges.headroom {H : LeanHeap} {L : List InFlight} {D : List Nat}
+    (h : HeadroomWithEdges H L D) : Headroom H L D := fun a o ho haD h0 h1 => by
+  obtain ⟨k1, k2⟩ := h a o ho haD h0 h1
+  exact ⟨by omega, k2⟩
+
+/-- The edge writer's outstanding slots: `headroomIncs * LEAN_RC_INC_MAX`
+edges from `0x200` to `0x100`, each awaiting its increment. -/
+def Le : List InFlight := List.replicate (headroomIncs * Layout.rcIncMax) (.edgeInc 0x200 0x100)
+
+theorem edgeIncTo_Le : edgeIncTo Le 0x100 = headroomIncs * Layout.rcIncMax := by
+  simp [Le, edgeIncTo]
+
+theorem count_Le (x : InFlight) (hx : ∀ r b, x ≠ .edgeInc r b) : Le.count x = 0 :=
+  List.count_eq_zero_of_not_mem fun hm => hx 0x200 0x100 (List.eq_of_mem_replicate hm)
+
+/-- The new bound admits the fill. -/
+theorem headroom_Le : Headroom (Vr (Layout.rcSticky - 2)).heap Le [] :=
+  (Headroom.edgeInc_irrel (L := []) fun x hx => (count_Le x hx).symm).mp
+    (headroom_of_check (l := lr (Layout.rcSticky - 2)) (by decide))
+
+/-- The old bound rejects it. -/
+theorem not_headroomWithEdges_Le : ¬ HeadroomWithEdges (Vr (Layout.rcSticky - 2)).heap Le [] :=
+  fun h => by
+    have := (h 0x100 _ rfl (by simp) (by decide) (by decide)).1
+    rw [edgeIncTo_Le, count_Le _ (fun _ _ => by simp)] at this
+    exact absurd this (by decide)
+
+/-- So the weakening is strict. -/
+example : ∃ H L D, Headroom H L D ∧ ¬ HeadroomWithEdges H L D :=
+  ⟨_, _, _, headroom_Le, not_headroomWithEdges_Le⟩
 
 /-- A count `1` negated to `-1` with a skipped increment on the ledger:
 the hypothesis fails, and so does the bound. -/

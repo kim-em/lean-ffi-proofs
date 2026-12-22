@@ -42,8 +42,10 @@ every byte of its storage (`OtherStep.writer_unchanged`), and but a
 writer's attribute or settle no increment (`EnvStep.edgeInc_eq`),
 nor do the call's (`LedgerStep.edgeInc`). The writer's other references are not
 frozen but those it parks (`EdgeWriter.parked`, `OtherStep.notPending`).
-That the writer's atomic add is in range is the headroom bound's
-(`Headroom`, which counts attributed increments as pending ones). An
+The writer's atomic add is `PendStep.resolve`'s `IncRefN` at the count
+it finds, the whole of `Prim.incRefN` with its check and skips; the
+headroom bound (`Headroom`) does not charge the outstanding slots
+(`Headroom.edgeInc_irrel`), only increments made pending. An
 entry no record names, or for a word its slot does not hold, is no
 state of the discipline: the attribution is checked at the run's entry
 and kept along the run. Every theorem

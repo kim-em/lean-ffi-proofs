@@ -530,7 +530,7 @@ theorem Headroom.perm {H : LeanHeap} {L L' : List InFlight} {D : List Nat}
     (h : Headroom H L D) (hp : L.Perm L') : Headroom H L' D := by
   intro a o ho haD hrc hst
   obtain ⟨h1, h2⟩ := h a o ho haD hrc hst
-  rw [← hp.count_eq, ← hp.count_eq, ← edgeIncTo_perm hp]
+  rw [← hp.count_eq, ← hp.count_eq]
   exact ⟨h1, fun hs => h2 (hs.imp id fun hu => hu.mono fun _ => hp.mem_iff.mpr)⟩
 
 /-- Under the headroom bound, the atomic add of pending increments to a
