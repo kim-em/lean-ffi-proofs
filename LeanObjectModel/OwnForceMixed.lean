@@ -418,7 +418,7 @@ theorem ThunkForceShared.MarkPhase.mine_eq {Q : Nat → Prop} {hf : Nat → Nat}
 on a thunk unshared at its claim and shared at its store,
 object.cpp:548-569): from `σ`, through the walk's finish `v₁` and the
 application's end `u₀`, to `u`, with the thunk `t` forced to `r` (never
-null) and the call holding what it held:
+null), `t` protected (`Q t`) and the call holding what it held:
 - `t` unshared and unforced with closure `c` at `σ`, the exchange
   (`rd₁`) as one of the call's own steps from `σ`
   (`OwnStepM.thunkClaim`, its single-threaded in-place update);
@@ -427,8 +427,8 @@ null) and the call holding what it held:
 - a run of the call among other threads with `t` protected again from
   `v₁` to `u₀`, the call holding the result there and idle;
 - the result's marking (`MarkPhase`, from `u₀` to `v`), and the store of
-  `r` at `v` on the shared path, `t` still both slots null there, as one
-  of the call's own steps from `v` to `u`.
+  `r` at `v` on the shared path, `t` still both slots null and shared
+  there, as one of the call's own steps from `v` to `u`.
 
 The phases compose into one run (`ThunkForceShared.MixedOutcome.run`).
 This is a composition of phases, not a verified execution of the
@@ -444,7 +444,7 @@ order (the walk before the closure's release) the runtime does not
 take. -/
 def ThunkForceShared.MixedOutcome (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (t r : Nat)
     (σ v₁ u₀ u : RunState) : Prop :=
-  r ≠ 0 ∧ u.mine = σ.mine ∧ (∃ hdr size, u.g.V.heap t = some (hdr, .sealed .thunk size [r, 0])) ∧
+  Q t ∧ r ≠ 0 ∧ u.mine = σ.mine ∧ (∃ hdr size, u.g.V.heap t = some (hdr, .sealed .thunk size [r, 0])) ∧
   ∃ (hdr : ObjHdr) (size c : Nat) (rd₁ : ByteReader) (v : RunState) (hdr₂ : ObjHdr),
     σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) ∧ c ≠ 0 ∧ isUnshared hdr.rc = true ∧
     WritesOnly σ.g.rd rd₁ (t + 16) 8 ∧ WordAt rd₁ (t + 16) 0 ∧
@@ -453,7 +453,7 @@ def ThunkForceShared.MixedOutcome (A : AddrProfile) (Q : Nat → Prop) (hf : Nat
     (∃ c₂ p₂, GRun (OwnStep A Q hf) (OtherStep A Q hf) c₂ p₂ v₁ u₀) ∧
     (∀ q, u₀.mine q = σ.mine q + resultRefs r q) ∧ u₀.g.CallIdle ∧
     ThunkForceShared.MarkPhase A Q hf r u₀ v ∧ v.g.V.heap t = some (hdr₂, .sealed .thunk size [0, 0]) ∧
-    u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
+    isUnshared hdr₂.rc = false ∧ u = v.thunkStore t hdr₂ size r (writeBytes v.g.rd (t + 8) (leBytes 8 r)) ∧
     ∃ c₅ p₅, OwnStepM A (fun a => Q a ∧ a ≠ t) Q hf c₅ p₅ v u
 
 /-- **A mixed outcome is one run of the forcing**: the claim, the walk,
