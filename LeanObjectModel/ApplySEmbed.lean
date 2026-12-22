@@ -371,4 +371,35 @@ theorem ApplyEnvSteps.toS {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
     intro σ _ henv
     simp only [ApplyObsI.map, ApplyBlock.map, ApplyEnvSteps] at henv
 
+/-! ## `ApplyAuxI.nestRun` through the stepped phases -/
+
+/-- **`ApplyAuxI.nestRun` through A3d-3b's stepped phases**: its premises
+and its conclusion, proved by `ApplyAuxI.nestRunS₁_of` with no inner
+step, from the transcript `ApplyAuxI.toS` gives, its domain
+(`ApplyDomI.toS`) and its realization (`ApplyEnvSteps.toS`): A3d-3b's
+trusted text admits every application A3d-3a's does. -/
+theorem ApplyAuxI.nestRunS_batch {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpecs} {E : RuntimeEnv A}
+    {B : ApplyBoundaryPolicy} {P : Nat → RunState → Prop}
+    (hQ₀ : ∀ x, Q₀ x → Q x) (hM : ∀ x, Q x → ¬ Q₀ x → 0 < hf x)
+    {fuel : Nat} {f : Nat} {args : List Nat} {s₀ : ApplySnap} {obs : ApplyObsI Unit}
+    {out : Outcome (Nat × AllocView × ByteReader)}
+    (h : ApplyAuxI S (ApplyPhaseB E) fuel f args s₀ obs out) :
+    ∀ (σ : RunState) {r : Nat} {V' : AllocView} {rd' : ByteReader},
+      (σ.g.V, σ.g.rd) = s₀ → out = .ok (r, V', rd') →
+      ApplyDomI A Ψ Q₀ Q hf S E B P fuel σ f args →
+      ApplyEnvSteps A Ψ Q₀ Q hf B σ f args obs →
+      Discipline Q hf σ → σ.Laid A hf → σ.g.TokensOK → σ.g.CallIdle →
+      (∀ q, argRefs (f :: args) q ≤ σ.mine q) →
+      ∃ (c p : Nat → Nat) (u : RunState),
+        GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
+            ∀ q, σ.mine q - argRefs (f :: args) q ≤ u₁.mine q) (OtherStep A Ψ Q hf) c p σ u ∧
+        u.g.V = V' ∧ u.g.rd = rd' ∧
+        (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+        u.g.CallIdle ∧ P r u := by
+  intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
+  obtain ⟨obs', rfl, h'⟩ := ApplyAuxI.toS (Q := Q) (hf := hf) h
+  exact ApplyAuxI.nestRunS₁_of (Bi := ApplyNoInner) hQ₀ hM (fun _ _ _ _ _ h => h)
+    (fun _ _ _ _ _ h => h) (fun _ _ _ _ hr hh hP => hP.2 _ rfl hr hh) h' σ hσ hout
+    (ApplyDomI.toS _ _ _ _ hdom) (ApplyEnvSteps.toS h' σ hσ henv) hd hl ht hidle hw
+
 end LeanObjectModel
