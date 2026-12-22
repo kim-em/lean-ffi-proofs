@@ -635,7 +635,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
   have hinv₁ := (start rd hV).inv hinv₀ hsh₀
   have hsh₁ := (start rd hV).shape hinv₀ hsh₀
   have h₁ : TempRun A Q caller 0x40 (s₀ rd) [] (t₁ rd) := by
-    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (RunState.consumed_of_nil rfl fun q => ?_) (fun q hq _ => ?_) rfl
+    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (RunState.consumed_of_nil rfl fun q => ?_) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _)))
@@ -649,7 +649,7 @@ theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
         held₀ 0x40
       decide
   have h₂ : TempRun A Q caller 0x40 (s₀ rd) [] (t₂ rd) := by
-    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (fun q hq _ => ?_) rfl
+    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
       (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
       rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _)))
@@ -777,7 +777,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
     by_cases h : q = 0x40
     · subst h; rw [heldOf_self, heldOf_self]; decide
     · rw [heldOf_ne h, heldOf_ne h]; omega
-  committed q hq _ := by
+  committed := RunState.committed_of_nil rfl fun q hq _ => by
     subst hq; show 0 + heldOf [(0x40, 1)] 0x40 + 0 ≤ heldOf [(0x40, N - 1)] 0x40
     rw [heldOf_self, heldOf_self]; decide
   present a ha := by subst ha; rfl
@@ -793,6 +793,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (t₀ rd) where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 theorem incr : incRefN r₀ 1 = r₁ := by decide
@@ -1027,7 +1028,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
     by_cases h : q = 0x40
     · subst h; rw [heldOf_self, heldOf_self]; decide
     · rw [heldOf_ne h, heldOf_ne h]; omega
-  committed q hq _ := by
+  committed := RunState.committed_of_nil rfl fun q hq _ => by
     subst hq; show 0 + heldOf [(0x40, 1)] 0x40 + 0 ≤ heldOf [(0x40, K - 1)] 0x40
     rw [heldOf_self, heldOf_self]; decide
   present a ha := by subst ha; rfl
@@ -1043,6 +1044,7 @@ theorem discipline₀ : Discipline Q caller (st c₀ (K - 1) (fun _ => 0) []) wh
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
   tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
 
 def logC : List (Bool × Int) := [(true, c₀), (false, c₁), (true, c₁), (false, c₁)]

@@ -165,14 +165,14 @@ theorem Marking.Tracks.failed {V₀ : AllocView} {rd₀ : ByteReader} {r : Marki
     (hsep : ∀ a b oa ob, V₀.heap a = some oa → V₀.heap b = some ob → a ≠ b →
       a + 4 ≤ b ∨ b + 4 ≤ a)
     (h : r.Tracks V₀ rd₀ V rd) (hst : MarkStep isUnshared markMtRc (r.walk V.heap) t')
-    (hreq : r.reqs.length < t'.reqs.length)
+    {k : Nat} (hreq : r.reqs.length < k ∧ k ≤ t'.reqs.length)
     (hW' : MarkWrites (t'.done.drop r.done.length) markMtRc V rd V' rd') :
-    MarkResults isUnshared markMtRc r.root V₀ rd₀ (.failed (r.reqs.length + 1) V' rd') := by
+    MarkResults isUnshared markMtRc r.root V₀ rd₀ (.failed k V' rd') := by
   obtain ⟨-, hW₂, -⟩ := h.iter hw hsep hst hW'
   obtain ⟨t, hr, hwk, -⟩ := h.walk hw
   have hreqs : r.reqs = t.reqs := by rw [← hwk]; rfl
   rw [hwk] at hst
-  exact ⟨t', ⟨t, hr, hst, by rw [← hreqs]; omega, by omega⟩, hW₂⟩
+  exact ⟨t', ⟨t, hr, hst, by rw [← hreqs]; exact hreq.1, hreq.2⟩, hW₂⟩
 
 /-! ## The split marking's own steps, alone -/
 
@@ -194,8 +194,9 @@ theorem MarkSplit.on {Q : Nat → Prop} {s s' : GState} {i : Nat} (h : MarkSplit
       MarkStep isUnshared markMtRc (r.walk s.V.heap) t ∧
       MarkWrites (t.done.drop r.done.length) markMtRc s.V s.rd s'.V s'.rd ∧
       (s'.marks[i]? = some (r.iter t) ∨
-        (r.reqs.length < t.reqs.length ∧
-          s'.marks[i]? = some { r.iter t with todo := [], failed := true })) := by
+        ∃ k, (r.reqs.length < k ∧ k ≤ t.reqs.length) ∧
+          s'.marks[i]? =
+            some { r.iter t with todo := [], cap := 0, reqs := t.reqs.take k, failed := true }) := by
   -- the record an iteration of record `j` leaves differs from it
   have hne : ∀ {r : Marking} {t : MarkWalk} {x : Nat} {rest : List Nat}, r.todo = x :: rest →
       MarkStep isUnshared markMtRc (r.walk s.V.heap) t → r.iter t ≠ r := fun {r t x rest} he hst e => by
@@ -221,14 +222,14 @@ theorem MarkSplit.on {Q : Nat → Prop} {s s' : GState} {i : Nat} (h : MarkSplit
     subst hji
     refine ⟨r, t, hi, hfl, hst, hW, .inl ?_⟩
     rw [hmk, List.getElem?_set_self (List.getElem?_eq_some_iff.mp hi).1]; rfl
-  | @fail j r t x rest _ hi hfl htd hst hreq _ _ _ hW _ _ _ _ _ _ hmk =>
+  | @fail j r t x rest _ k hi hfl htd hst hreq _ _ _ hW _ _ _ _ _ _ hmk =>
     have hji : j = i := Classical.byContradiction fun e => by
       have := hj j e
       rw [hmk, List.getElem?_set_self (List.getElem?_eq_some_iff.mp hi).1, hi] at this
       have := congrArg Marking.failed (Option.some.inj this)
       simp [hfl] at this
     subst hji
-    refine ⟨r, t, hi, hfl, hst, hW, .inr ⟨hreq, ?_⟩⟩
+    refine ⟨r, t, hi, hfl, hst, hW, .inr ⟨k, hreq, ?_⟩⟩
     rw [hmk, List.getElem?_set_self (List.getElem?_eq_some_iff.mp hi).1]; rfl
 
 
@@ -259,7 +260,7 @@ theorem MarkSplit.Solo.soloAt {Q : Nat → Prop} {i root : Nat} {V₀ : AllocVie
     cases Option.some.inj hi₀
     rcases hcase with ⟨-, htr⟩ | ⟨hf, -⟩
     · have hw' : IsScalar r.root → V₀.heap r.root = none := hroot ▸ hw
-      rcases hout with hout | ⟨hreq, hout⟩
+      rcases hout with hout | ⟨k, hreq, hout⟩
       · exact ⟨_, hout, hroot, .inl ⟨hfl, (htr.iter hw' hsep hst hW).2.2⟩⟩
       · have := htr.failed hw' hsep hst hreq hW
         rw [hroot] at this

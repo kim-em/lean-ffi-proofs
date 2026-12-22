@@ -117,6 +117,7 @@ theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD r
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- **The call's drop of `P`, with no access premise** (`GRun.dropCall`):
 its deletion frees `P` and decrements the box. -/
@@ -172,6 +173,7 @@ theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
   simp only [own, heldOf, List.lookup, single]
@@ -431,6 +433,7 @@ theorem disciplineX (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call state over the same heap: the call holds the leaf. -/
 def csX (rd : ByteReader) : CallState := ⟨V, rd, callLeaf, [], []⟩
@@ -610,6 +613,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call state: the call holds `v`. -/
 def csr (rd : ByteReader) : CallState := ⟨V, rd, callV, [], []⟩
@@ -740,6 +744,7 @@ theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- **Mid `lean_st_ref_put` on a ref held through a field, in the
 discipline.** -/
@@ -895,6 +900,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 end AncestorDeleting
 
@@ -968,6 +974,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem own_le (q : Nat) : own q ≤ heldOf hl q := by
   simp only [own, heldOf, hl, List.lookup]
@@ -1189,7 +1196,7 @@ theorem V₀_eq : V₀ = { V₀ with heap := V₀.heap.set 0x100 Y } := by
 theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (L := []) (D := []) (by (try dsimp only [r₀, r₁]); decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
-  committed q hq _ := by subst hq; (try dsimp only [r₀, r₁]); decide
+  committed := RunState.committed_of_nil rfl fun q hq _ => by subst hq; (try dsimp only [r₀, r₁]); decide
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1204,6 +1211,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The give-up: no byte written, the thread taking `z`'s reference. -/
 theorem giveUp (rd : ByteReader) :
@@ -1212,7 +1220,7 @@ theorem giveUp (rd : ByteReader) :
   refine ⟨.slot (y := 0x100) hY (.giveUp (by (try dsimp only [r₀, r₁]); decide)) (by (try dsimp only [r₀, r₁]); decide) (by (try dsimp only [r₀, r₁]); decide)
       (fun h => absurd (retained_only shape₀ h) (by (try dsimp only [r₀, r₁]); decide)) (show (1 : Int) = 1 from rfl) V₀_eq
       (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl) rfl,
-    fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun q => ?_, RunState.notPending_of_nil rfl rfl fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => absurd rfl hx, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
@@ -1384,7 +1392,7 @@ theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
     OtherStep A Q hf (single 0x80) (fun _ => 0) (r₁ rd) (r₄ rd) := by
   have hE := envPrim hV
   have hmv := (drop rd).rcMove
-  refine ⟨.prim hE, fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+  refine ⟨.prim hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, hE.gain, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
     hE.staleRule,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
@@ -1455,7 +1463,7 @@ theorem store (rd : ByteReader) : OtherStep A Q hf (fun _ => 0) (fun _ => 0) (r�
       (by (try dsimp only [r₄, r₅]); decide) (by (try dsimp only [r₄, r₅]); decide) (fun h => absurd (retained_only (shape₄ rd) h) (by (try dsimp only [r₄, r₅]); decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (writes rd)
       (objAt rd) rfl rfl (.inr (by (try dsimp only [r₄, r₅]); decide)) rfl,
-    fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun q => ?_, RunState.notPending_of_nil rfl rfl fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
@@ -1578,6 +1586,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The array is laid out, in `rd₀` and after the rewrite of `0x220`. -/
 theorem objAt₀ : ObjAt A rd₀ 0x200 X := by decide
@@ -1992,6 +2001,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- `P₁` reads as persistent, but it is no root of `CallAccessible`, nor
 reached: a persistent root is off the deletion list, which `P₁` is not
@@ -2079,6 +2089,7 @@ theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 /-- The call state: the call holds `w`. -/
 def csd (rd : ByteReader) : CallState := ⟨sd.g.V, rd, heldOf hl, [], []⟩

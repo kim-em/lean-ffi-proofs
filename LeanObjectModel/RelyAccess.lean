@@ -252,7 +252,8 @@ theorem OtherStep.stale {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Q
     {b : Nat} (hb : (s'.g.V.heap b).isSome) (hbD : b ∉ s.g.D)
     (hk : ¬ (Accessible hf s b ∧ ¬ Visible hf s b)) (a : Nat) :
     s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) :=
-  Classical.byContradiction fun e => hk (h.staleRule b a hbD hb e)
+  Classical.byContradiction fun e =>
+    hk ((h.staleRule b a hbD hb e).imp_left OtherAccessible.accessible)
 
 /-- An object of `Q`, in a state of the discipline, is visible or
 beyond the other threads' reach: a single-threaded one is not

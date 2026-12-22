@@ -47,7 +47,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
       · subst h2; decide
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2]
-  committed q hq _ := by
+  committed := RunState.committed_of_nil rfl fun q hq _ => by
     obtain rfl := footprint hq; show other 0x40 + caller 0x40 + 0 ≤ held₀ 0x40; decide
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
@@ -63,6 +63,7 @@ theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
   reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
 
 theorem tokens (rd : ByteReader) : (s rd).g.TokensOK := by
   refine ⟨List.nodup_nil, ?_, ?_, ?_⟩ <;> intro b hb <;> simp [s, V₀] at hb
