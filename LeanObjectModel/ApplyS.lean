@@ -28,7 +28,8 @@ Each operation stays one atomic step: another thread's step inside one
 update) is OPSPLIT's, as for a code's operations (`IRun`). The run-level
 side walks each phase operation by operation: the other threads' steps
 before each operation realized from the state the previous one leaves
-(`ApplyPhaseEnv`), each operation's domain asked at the state it
+(`ApplyPhaseEnv`, the walk going on only while each state it reaches
+is one the application's run reaches, `ApplyReady`), each operation's domain asked at the state it
 actually starts from (`ApplyPrimDom`, through `ApplyPhaseDom`), and the
 state after it named by the operation alone (`ApplyPrimPost`), relative
 to the state it starts from, not to the phase's entry.
@@ -327,7 +328,9 @@ previous operation leaves, and each operation's end named by
 `ApplyPrimPost` from the state it runs at, each asked only at a state
 the application's run reaches (`ApplyReady`); `K` at the last
 operation's end. A log of another length than the operations' is
-`False`. At a write permission `Pw` (SC-2): the other threads' steps and
+`False` where the walk reaches the mismatch (past a state that is not
+ready nothing more is asked; `ApplyPhaseS` asks the lengths match
+regardless). At a write permission `Pw` (SC-2): the other threads' steps and
 the discipline at `Pw`; `ApplyPhaseEnv` is the instance at `Pw = ⊥`. -/
 def ApplyPhaseEnvP (A : AddrProfile) (Ψ : RetPolicy) (Q Pw : Nat → Prop) (hf : Nat → Nat)
     (Bi : ApplyStepPolicy) (op : ApplyPhaseOp) :
@@ -450,13 +453,17 @@ closure, that a protected closure's count is at most 0 at its dispatch
 as A3d-3a asks. For `fix_args`, that its grant's base is packable (the
 deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
 `fix_args` from the dispatch, its inner steps those `Bi` admits and
-realized along the walk from the dispatch (`ApplyPhaseEnvP`, which
-checks a gap only when the preceding primitive's post-state is
-`ApplyReadyP`: a log with a gap no run of other threads' steps takes,
-such as one taking the call's pending block away and back, asks nothing
-where the walk reaches the gap at a ready state; after a post-state that
-is not ready, such as the one an exclusive `f`'s free leaves, the later
-gaps go unchecked): A3d-3a's `ApplyDomI`
+realized along the walk from the dispatch (`ApplyPhaseEnvP`: the first
+operation's gap empty, at any state; each later gap realized as a run of
+other threads' steps (`ApplyGapTraceP`) from the state the previous
+operation leaves, the walk going on past it and its operation only where
+the trace's end and the operation's post-state are `ApplyReadyP`. So a
+log with a gap no run takes, such as one taking the call's pending block
+away and back, asks nothing where the walk reaches the gap at a ready
+state; past a state that is not ready, such as one a free of an `f` the
+discipline asks present (`Q f`) leaves, the later gaps go unchecked.
+The policy's admission of each inner step, and `ApplyPhaseS` on the
+whole log, are asked regardless): A3d-3a's `ApplyDomI`
 asks it on `FixArgs`'s success. Its walk is asked at a packable base
 alone: the call's own grant is `AllocStep.alloc`, which asks it, so
 after a grant at another base no state is one the run reaches. Each arm is asked when the
