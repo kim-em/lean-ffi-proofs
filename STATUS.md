@@ -1859,8 +1859,10 @@ and its exit are on main.
       for the call's in-place updates (`GRun.callMut`): a caller-lent
       object other than a borrowed single-threaded ref (a constructor
       or array the caller also holds is at a count of at least 2, so
-      outside the update guard: lending one needs the caller's
-      reference moved to the call), an update taking out the one owning
+      outside the update guard; one whose reference the caller moves
+      into the call, `mine`, the call's own steps may update, but it is
+      then not a lent object, `0 < hf`, of `GRun.callMut`, and its frame
+      needs a different theorem), an update taking out the one owning
       path to a multi-threaded protected object while another path or a
       caller reference still retains it (`UpdateStep.keepQ` asks that
       the taken-out reference reach none; the exact retention condition

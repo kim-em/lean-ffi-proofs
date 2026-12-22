@@ -10,22 +10,25 @@ import LeanObjectModelTests.RelySteps
 # A pending increment for a written edge, and an in-place update, in a run
 
 Non-vacuity of `Discipline.pendingEdge` and `GRun.callMut`. The caller
-holds the multi-threaded box `B` (`0x40`, count `-1`), protected, and a
+holds the multi-threaded box `B` (`0x40`, count `-2`), protected, and a
 single-threaded ref `S` (`0x200`, count 1, holding `lean_box(0)`), which
 it lends to the call to set in place. Another thread is paused in
-`lean_copy_expand_array`: its fresh array `R` (`0x100`) has its slot to
-`B` written and the increment pending. A third thread holds a box `E`
-(`0x300`) alone.
+`lean_copy_expand_array` on a shared source `SA` (`0x500`, its slot to
+`B` counted): its fresh array `R` (`0x100`) has its slot to `B` written
+and the increment pending. `B`'s count is the caller's reference and
+`SA`'s slot. A third thread holds a box `E` (`0x300`) alone.
 
 - The pending increment, attributed to its edge (`edgeInc 0x100 0x40`),
   is in the discipline (`discipline₀`, through `pendingEdge`);
   unattributed (`incPending 0x40`, the same count by
   `GlobalCount.settleEdge`), the state is outside it (`not_discipline`):
   the caller's protected `B` would count it among the acquisitions in
-  progress.
+  progress. That is this state's: `committed` rejects an unattributed
+  increment only when the threads' references leave no room for it,
+  as here, where the caller's is the only one.
 - The run: the third thread rewrites `E`'s scalars in place
   (`EnvStep.update`, an `OtherStep`), then the call sets `S` to
-  `lean_box(1)` (`OwnStep.update`, `lean_st_ref_set` on a borrowed
+  `lean_box(1)` (`OwnStep.update`, `Ref.set` (`lean_st_ref_swap`) on a borrowed
   ref). `GRun.callMut` gives the discipline at the end, a `Rely` step on
   `B` (the pending increment covered), and `S`'s in-place run, while no
   `Rely` step on `S` holds (`not_rely`).
@@ -40,17 +43,25 @@ private abbrev A : AddrProfile := .aarch64_va48
 /-- The paused copy's fresh array, its one slot written to the box. -/
 def R : Obj := (⟨1, 0, 0, Layout.tagArray⟩, .array 1 [0x40])
 
+/-- The copy's shared source, whose slot to the box owns a counted
+reference until the source is dropped after the loop
+(`lean_copy_expand_array`, object.cpp). -/
+def SA : Obj := (⟨-1, 0, 0, Layout.tagArray⟩, .array 1 [0x40])
+
 /-- A single-threaded ref holding the word `w`. -/
 def S (w : Nat) : Obj := (⟨1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [w])
 
 /-- A single-threaded box of `v`. -/
 def E (v : Nat) : Obj := (⟨1, 16, 0, 0⟩, .ctor [] (leBytes 8 v))
 
-def l : List (Nat × Obj) := [(0x40, RelySteps.box (-1)), (0x100, R), (0x200, S 1), (0x300, E 7)]
+def l : List (Nat × Obj) :=
+  [(0x40, RelySteps.box (-2)), (0x100, R), (0x200, S 1), (0x300, E 7), (0x500, SA)]
 
 /-- The threads' references: the caller's to the box and to the ref, the
-paused copier's to its array, the third thread's to its box. -/
-def hl : List (Nat × Nat) := [(0x40, 1), (0x100, 1), (0x200, 1), (0x300, 1)]
+paused copier's to its array and its source, the third thread's to its
+box. The box's count, 2, is the caller's reference and the source's
+slot; the fresh array's slot waits for its increment. -/
+def hl : List (Nat × Nat) := [(0x40, 1), (0x100, 1), (0x200, 1), (0x300, 1), (0x500, 1)]
 
 /-- The caller's references. -/
 def hf : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
@@ -61,7 +72,7 @@ abbrev Q : Nat → Prop := fun a => a = 0x40 ∨ a = 0x200
 /-- and lets the call update the ref in place: its own steps protect the box. -/
 abbrev Q₀ : Nat → Prop := (· = 0x40)
 
-def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 16), (0x200, 16), (0x300, 16)]⟩
+def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 16), (0x200, 16), (0x300, 16), (0x500, 16)]⟩
 
 /-- The increment pending for `R`'s edge, attributed to it. -/
 def L₀ : List InFlight := [.edgeInc 0x100 0x40]
@@ -81,45 +92,49 @@ def s₂ : RunState := ⟨{ g₀ with V := V₂ }, fun _ => 0, fun _ => False, f
 /-! ## The shape of the run's heaps -/
 
 structure Shape (H : LeanHeap) : Prop where
-  at40 : H 0x40 = some (RelySteps.box (-1))
+  at40 : H 0x40 = some (RelySteps.box (-2))
   at100 : H 0x100 = some R
   at200 : H 0x200 = some (S 1) ∨ H 0x200 = some (S 3)
   at300 : H 0x300 = some (E 7) ∨ H 0x300 = some (E 9)
-  off : ∀ x, x ≠ 0x40 → x ≠ 0x100 → x ≠ 0x200 → x ≠ 0x300 → H x = none
+  at500 : H 0x500 = some SA
+  off : ∀ x, x ≠ 0x40 → x ≠ 0x100 → x ≠ 0x200 → x ≠ 0x300 → x ≠ 0x500 → H x = none
 
 theorem shape₀ : Shape V₀.heap where
   at40 := rfl
   at100 := rfl
   at200 := .inl rfl
   at300 := .inl rfl
-  off x h1 h2 h3 h4 := by
+  at500 := rfl
+  off x h1 h2 h3 h4 h5 := by
     simp [V₀, l, LeanHeap.ofList, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2,
-      beq_false_of_ne h3, beq_false_of_ne h4]
+      beq_false_of_ne h3, beq_false_of_ne h4, beq_false_of_ne h5]
 
 theorem shape₁ : Shape V₁.heap where
   at40 := rfl
   at100 := rfl
   at200 := .inl rfl
   at300 := .inr rfl
-  off x h1 h2 h3 h4 := by
-    simp only [V₁, LeanHeap.set, h4, ↓reduceIte]; exact shape₀.off x h1 h2 h3 h4
+  at500 := rfl
+  off x h1 h2 h3 h4 h5 := by
+    simp only [V₁, LeanHeap.set, h4, ↓reduceIte]; exact shape₀.off x h1 h2 h3 h4 h5
 
 theorem shape₂ : Shape V₂.heap where
   at40 := rfl
   at100 := rfl
   at200 := .inr rfl
   at300 := .inr rfl
-  off x h1 h2 h3 h4 := by
-    simp only [V₂, LeanHeap.set, h3, ↓reduceIte]; exact shape₁.off x h1 h2 h3 h4
+  at500 := rfl
+  off x h1 h2 h3 h4 h5 := by
+    simp only [V₂, LeanHeap.set, h3, ↓reduceIte]; exact shape₁.off x h1 h2 h3 h4 h5
 
-/-- The one reference in the heaps: `R`'s slot to the box. -/
+/-- The references in the heaps: `R`'s and the source's slots to the box. -/
 theorem refs_only {H : LeanHeap} (hS : Shape H) {w x : Nat} {ow : Obj} (h : H w = some ow)
-    (hx : 0 < ow.2.refs.count x) : w = 0x100 ∧ x = 0x40 := by
+    (hx : 0 < ow.2.refs.count x) : (w = 0x100 ∨ w = 0x500) ∧ x = 0x40 := by
   by_cases e1 : w = 0x40
   · subst e1; rw [hS.at40] at h; cases h; simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hx
   by_cases e2 : w = 0x100
   · subst e2; rw [hS.at100] at h; cases h
-    refine ⟨rfl, Classical.byContradiction fun e => ?_⟩
+    refine ⟨.inl rfl, Classical.byContradiction fun e => ?_⟩
     simp [R, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm e] at hx
   by_cases e3 : w = 0x200
   · subst e3
@@ -129,7 +144,11 @@ theorem refs_only {H : LeanHeap} (hS : Shape H) {w x : Nat} {ow : Obj} (h : H w 
   · subst e4
     rcases hS.at300 with h' | h' <;> rw [h'] at h <;> cases h <;>
       simp [E, ObjBody.refs, ObjBody.fields] at hx
-  rw [hS.off w e1 e2 e3 e4] at h; cases h
+  by_cases e5 : w = 0x500
+  · subst e5; rw [hS.at500] at h; cases h
+    refine ⟨.inr rfl, Classical.byContradiction fun e => ?_⟩
+    simp [SA, ObjBody.refs, ObjBody.fields, IsScalar, Ne.symm e] at hx
+  rw [hS.off w e1 e2 e3 e4 e5] at h; cases h
 
 theorem hf_eq (q : Nat) : hf q = (if q = 0x40 then 1 else 0) + if q = 0x200 then 1 else 0 := by
   by_cases h1 : q = 0x40
@@ -140,7 +159,7 @@ theorem hf_eq (q : Nat) : hf q = (if q = 0x40 then 1 else 0) + if q = 0x200 then
 
 theorem held_eq (q : Nat) : heldOf hl q =
     (if q = 0x40 then 1 else 0) + (if q = 0x100 then 1 else 0) + (if q = 0x200 then 1 else 0) +
-      if q = 0x300 then 1 else 0 := by
+      (if q = 0x300 then 1 else 0) + if q = 0x500 then 1 else 0 := by
   by_cases h1 : q = 0x40
   · subst h1; decide
   by_cases h2 : q = 0x100
@@ -149,11 +168,13 @@ theorem held_eq (q : Nat) : heldOf hl q =
   · subst h3; decide
   by_cases h4 : q = 0x300
   · subst h4; decide
+  by_cases h5 : q = 0x500
+  · subst h5; decide
   simp [heldOf, hl, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
-    beq_false_of_ne h4, h1, h2, h3, h4]
+    beq_false_of_ne h4, beq_false_of_ne h5, h1, h2, h3, h4, h5]
 
 theorem hf_le (q : Nat) : hf q ≤ heldOf hl q := by
-  rw [hf_eq, held_eq]; split <;> split <;> split <;> split <;> omega
+  rw [hf_eq, held_eq]; split <;> split <;> split <;> split <;> split <;> omega
 
 /-- The states of the run: the heaps of `Shape`, the threads' references
 and the ledger of the entry, the call holding nothing. -/
@@ -172,9 +193,9 @@ theorem st₀ : St s₀ := ⟨shape₀, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl�
 theorem st₁ : St s₁ := ⟨shape₁, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 theorem st₂ : St s₂ := ⟨shape₂, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- What the call sees: the box and the ref. -/
+/-- What the call sees: the box, the ref and the shared source. -/
 theorem visible_only {s : RunState} (hs : St s) {x : Nat} (h : Visible hf s x) :
-    x = 0x40 ∨ x = 0x200 := by
+    x = 0x40 ∨ x = 0x200 ∨ x = 0x500 := by
   induction h with
   | @root r hr =>
     rw [hs.mine] at hr
@@ -183,7 +204,7 @@ theorem visible_only {s : RunState} (hs : St s) {x : Nat} (h : Visible hf s x) :
       by_cases h1 : r = 0x40
       · exact .inl h1
       · by_cases h2 : r = 0x200
-        · exact .inr h2
+        · exact .inr (.inl h2)
         · simp [h1, h2] at hr
     · have hS := hs.shape
       by_cases e1 : r = 0x40
@@ -191,11 +212,13 @@ theorem visible_only {s : RunState} (hs : St s) {x : Nat} (h : Visible hf s x) :
       by_cases e2 : r = 0x100
       · subst e2; rw [hS.at100] at ho; cases ho; simp [R, isUnshared] at hu
       by_cases e3 : r = 0x200
-      · exact .inr e3
+      · exact .inr (.inl e3)
       by_cases e4 : r = 0x300
       · subst e4; rcases hS.at300 with h' | h' <;> rw [h'] at ho <;> cases ho <;>
           simp [E, isUnshared] at hu
-      rw [hS.off r e1 e2 e3 e4] at ho; cases ho
+      by_cases e5 : r = 0x500
+      · exact .inr (.inr e5)
+      rw [hS.off r e1 e2 e3 e4 e5] at ho; cases ho
   | @edge y z o _ ho hlt _ ih =>
     exact .inl (refs_only hs.shape ho (by omega)).2
 
@@ -220,7 +243,7 @@ theorem not_delAccess {s : RunState} (hs : St s) {x : Nat} : ¬ DelAccess s x :=
   | edge _ _ _ _ ih => exact ih
 
 theorem not_visible_R {s : RunState} (hs : St s) : ¬ Visible hf s 0x100 := fun h => by
-  rcases visible_only hs h with h | h <;> cases h
+  rcases visible_only hs h with h | h | h <;> cases h
 
 /-- The discipline, in every state of the run. -/
 theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf s where
@@ -381,7 +404,7 @@ theorem upd₂ : UpdateStep A Q₀ (fun _ => 0) (fun _ => 0) s₁.g s₂.g 0x200
   stutter := .inr (by simp [S])
 
 /-- **The call's in-place update as its own step**, on a borrowed
-single-threaded ref (`lean_st_ref_set`): the ref is outside the own
+single-threaded ref (`Ref.set`, `lean_st_ref_swap`): the ref is outside the own
 steps' `Q₀`, the call's thread's alone. -/
 theorem own₂ : OwnStep A Q₀ hf (fun _ => 0) (fun _ => 0) s₁ s₂ :=
   .update upd₂ (.inr ⟨16, [1], rfl, by decide⟩)
