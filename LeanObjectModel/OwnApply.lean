@@ -69,9 +69,9 @@ hypothesis about any run from the code's entry. Here:
   entry at `Q₀` alone, a phase or a code may change the count (not the
   body) of a protected object of the caller's frame outside `Q₀` (a
   lent argument dropped by the scalar arm or by a closure's code), and
-  each such object is related across the application by an
-  `InPlaceRun`; every state of the run keeps the caller's references
-  less the arguments (`GRun.above`), so a loan of `Q` kept beyond them
+  each such object is related across the application by a
+  `LentRun`; every state of the run keeps the caller's references
+  less the arguments (`GRun.above`), so a loan of `Q₀` kept beyond them
   stays live throughout (`ApplyAux.nestKept`); `ApplyAux.nestLoan` is
   the case `Q₀ = Q`. Other
   threads' steps inside the phases (between dispatch, `fix_args`, the
@@ -1047,8 +1047,9 @@ trace along which:
   end, related by an `InPlaceRun`, or the loan ended at one of the run's
   own steps after which the call holds no reference to it (dropped or
   stored; for example `f` or an argument consumed by the application),
-  or a marking reserves it (an object of `Q` none does,
-  `Discipline.reserved`; `ApplyAux.nestKept`), or a shared thunk's
+  or a marking reserves it (an object of `Q₀` none does: the call's own
+  walks check `Q₀`, every other marking `Q`, `TRun.reserved_notQ₀`;
+  `ApplyAux.nestKept`), or a shared thunk's
   or ref's write publishes it (`OwnStepPublishes`, a shared object;
   `ApplyAux.nestKept_or_published`);
 - every own step leaves the call holding all the references it held at
@@ -1056,12 +1057,13 @@ trace along which:
   the phases consume only those, a nested code only what it is passed
   (`GRun.nestAbove`);
 - each object the caller lends for in-place updates (of `Q` outside
-  `Q₀`) is allocated at the start and at the end, related by an
-  `InPlaceRun` at the caller's frame's references to it
-  (`GRun.callMut`); the application may change its count, not its
-  body (no phase rewrites a body, and a code's write needs a count of
-  1, which the frame's reference beside the call's excludes), but the
-  conclusion states only the `InPlaceRun`, which admits updates
+  `Q₀`) is allocated at the start and at the end, related by a
+  `LentRun` at the caller's frame's references to it
+  (`GRun.callMut`: `InPlaceStep`s, and the call's own marking writing
+  its count to `markMtRc`'s, `LentMark`); the application may change its
+  count, not its body (no phase rewrites a body, and a code's write needs
+  a count of 1, which the frame's reference beside the call's excludes),
+  but the conclusion states only the `LentRun`, which admits updates
   (`InPlaceStep`), so it is no body-preservation lemma.
 The trace is the model's witness run, the one `ApplyAux.nestRun` builds
 from the code runs `CodeRunsAt` supplies, which match each code call's
@@ -1090,7 +1092,7 @@ theorem ApplyAux.nestRunMut {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Code
 
 /-- **A loan the caller keeps a reference to survives the whole
 application** (`ApplyAux.nestRunMut`, `TRun.loan_kept`): an unshared
-object of `Q` (a shared one may be published,
+object of `Q₀` (a shared one may be published,
 `ApplyAux.nestKept_or_published`) the call holds privately at the start
 (`LoanLive`) with more
 references than `f` and the arguments take (`argRefs (f :: args) x <
@@ -1099,10 +1101,10 @@ end, related to the start by an `InPlaceRun`, the end idle and its
 frame's tokens the start's (so the end is another application's
 entry): no own step gives up its
 last reference (`nestRunMut`'s floor), and no marking reserves an object
-of `Q` (`Discipline.reserved`, at each state of the trace,
-`TRun.discipline_posts`). An object outside `Q` is not covered: the
-statement is about a run of `OwnStepM A Ψ Q₀ Q hf`, whose own marking
-walks check `Q` alone and so may reserve such an object. The witness
+of `Q₀` (`TRun.reserved_notQ₀`, at each state of the trace). An object
+outside `Q₀` is not covered: the statement is about a run of `OwnStepM A
+Ψ Q₀ Q hf`, whose own marking walks check `Q₀` alone and so may reserve
+such an object (an object of `Q \ Q₀` among them, `LentMark`). The witness
 built here has no marking walk (its phases' runs have none, and its
 code runs are lifted from `CallStep`, which has no marking operation),
 but its trace's steps are not stated so; for such an object the loan's
@@ -1130,7 +1132,7 @@ theorem ApplyAux.nestKept {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
   exact ⟨tr, c, p, u, htr, hV, hrd, hm, hh, hui, hall, hend⟩
 
 /-- **A loan the caller keeps a reference to survives the whole
-application, or the application publishes it**, for an object of `Q`
+application, or the application publishes it**, for an object of `Q₀`
 shared or not (`ApplyAux.nestKept`'s premises but `hu`,
 `TRun.loan_kept_or_published`): live at every state of the witness's
 trace and at the end; or live up to one of the run's own steps, which

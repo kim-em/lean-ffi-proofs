@@ -89,13 +89,13 @@ idle, holding a reference to an unshared `r` in `lean_mark_mt`'s domain
 whose `MarkSet` is private (`ResultPrivate`'s unshared case), the start
 (`MarkSplit.start`, the call's and its caller's references parked) is an
 `OwnStepM.walk`, its record the call's one, rooted at `r`. -/
-theorem OwnStep.markStart_of_private {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
+theorem OwnStepM.markStart_of_private {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
     {o : Obj} {M : List Nat} (hd : Discipline Q hf u) (hl : u.Laid A hf) (hidle : u.g.CallIdle)
-    (ho : u.g.V.heap r = some o) (hsh : isUnshared o.1.rc = true) (hm : 0 < u.mine r)
+    (ho : u.g.V.heap r = some o) (hsh : isUnshared o.1.rc = true) (hm : 0 < u.mine r + hf r)
     (hM : MarkSet isUnshared u.g.V.heap r M) (hpre : MarkMtPre r u.g.V)
-    (hP : ∀ x ∈ M, ¬ Q x ∧ ¬ OtherAccessible hf u x ∧ ¬ DelAccess u x ∧ ¬ u.g.Reserved x ∧
+    (hP : ∀ x ∈ M, ¬ Q₀ x ∧ ¬ OtherAccessible hf u x ∧ ¬ DelAccess u x ∧ ¬ u.g.Reserved x ∧
       ¬ u.g.PendReach x) :
-    OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0) u (u.markStart hf r M) := by
+    OwnStepM A Ψ Q₀ Q hf (fun _ => 0) (fun _ => 0) u (u.markStart hf r M) := by
   -- the root is visible: the call holds it
   have hvis : Visible hf u r := .root (.inl (by omega))
   have hcw : CountWordAt A u.g.V u.g.rd r :=
@@ -138,5 +138,17 @@ theorem OwnStep.markStart_of_private {Q : Nat → Prop} {hf : Nat → Nat} {u : 
   · simp only [RunState.markStart, List.filter_append, List.length_append]
     rw [List.filter_eq_nil_iff.mpr fun r hr => by simp [hidle r hr]]
     simp [RunState.markRecord]
+
+/-- **The call's own start of a marking of a private result**
+(`OwnStepM.markStart_of_private`), the call holding the root, its own
+steps protecting `Q`. -/
+theorem OwnStep.markStart_of_private {Q : Nat → Prop} {hf : Nat → Nat} {u : RunState} {r : Nat}
+    {o : Obj} {M : List Nat} (hd : Discipline Q hf u) (hl : u.Laid A hf) (hidle : u.g.CallIdle)
+    (ho : u.g.V.heap r = some o) (hsh : isUnshared o.1.rc = true) (hm : 0 < u.mine r)
+    (hM : MarkSet isUnshared u.g.V.heap r M) (hpre : MarkMtPre r u.g.V)
+    (hP : ∀ x ∈ M, ¬ Q x ∧ ¬ OtherAccessible hf u x ∧ ¬ DelAccess u x ∧ ¬ u.g.Reserved x ∧
+      ¬ u.g.PendReach x) :
+    OwnStep A Ψ Q hf (fun _ => 0) (fun _ => 0) u (u.markStart hf r M) :=
+  OwnStepM.markStart_of_private hd hl hidle ho hsh (by omega) hM hpre hP
 
 end LeanObjectModel
