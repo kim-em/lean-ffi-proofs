@@ -458,6 +458,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
       · have e2 : (q == 0x40) = false := beq_false_of_ne h2
         simp [e1, e2]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -562,6 +563,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
     · have e : (q == 0x40) = false := beq_false_of_ne h
       simp [e]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by obtain rfl := footprint ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -669,6 +671,7 @@ theorem discipline : Discipline Q hf s where
   markHeld_le := RunState.markHeld_le_of_nil rfl Paused.held_ge
   committed := RunState.committed_of_nil rfl Paused.held_ge
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
@@ -742,6 +745,7 @@ theorem discipline_v : Discipline Q hf sv where
   markHeld_le := RunState.markHeld_le_of_nil rfl held_ge_v
   committed := RunState.committed_of_nil rfl held_ge_v
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by subst ha; exact absurd h (by decide)
@@ -825,6 +829,7 @@ theorem discipline : Discipline Q hf s where
     show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q
     omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1044,6 +1049,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
     · subst h; decide
     · simp [beq_false_of_ne h]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped a o ha _ h := by
@@ -1175,6 +1181,7 @@ theorem discipline : Discipline Q hf s where
     show 0 + hf q ≤ heldOf hl q
     rw [hf_eq, held_eq]; split <;> omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1202,7 +1209,7 @@ theorem step : OtherStep A Q hf c p s s' := by
       (fun h => by cases h) (by decide) (.inl fun h => absurd (retained_only h) (by decide)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => ?_) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -1312,7 +1319,7 @@ theorem swap : EnvStep A Q hf cw cw sw sw' :=
       rw [cw_eq] at hy
       by_cases e : y = 0x80
       · subst e; exact ⟨box (-2), rfl, by decide, GState.not_marked_nil rfl _⟩
-      · simp [e] at hy) (fun _ _ => rfl) (fun h => h) rfl rfl (.inl rfl) rfl
+      · simp [e] at hy) (fun _ _ => rfl) (fun h => h) rfl rfl (.inl rfl) rfl rfl
 
 example : sw'.Inv ∧ sw'.held = sw.held ∧ cw 0x80 = 1 :=
   ⟨swap.inv ⟨globalCount_of_check (l := lw) (hl := hl) (by decide), fun _ h => by cases h⟩
@@ -1839,6 +1846,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1975,6 +1983,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2143,6 +2152,7 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2554,6 +2564,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   committed := RunState.committed_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -2589,7 +2600,7 @@ theorem giveUp : OtherStep A Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
   refine ⟨.slot (y := 0x100) hY (.giveUp (by decide)) (by decide) (by decide)
       (fun h => absurd (retained_only shape₀ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl
-      (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl) rfl,
+      (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => absurd (hsame x) (hx.heap_of_rd rfl), fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
@@ -2630,7 +2641,7 @@ theorem store : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
       (by decide) (by decide) (fun h => absurd (retained_only shape₁ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
@@ -2671,7 +2682,7 @@ theorem retag : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
   refine ⟨.slot (y := 0x100) (o' := Y₃) hY (.layout rfl (by decide) rfl) (by decide) (by decide)
       (fun h => absurd (retained_only shape₂ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -2734,6 +2745,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   committed := RunState.committed_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by
@@ -2772,7 +2784,7 @@ theorem storeDangling : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := 
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
       (by decide) (by decide) (fun h => absurd (retained_only shape₄ h) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
@@ -2907,6 +2919,7 @@ theorem admitted (hw : s.g.PendingWF) : Discipline (fun _ => False) (fun _ => 0)
     · subst e; decide
     · simp [heldOf, List.lookup, beq_false_of_ne e, Ne.symm e]
   pendWF := hw
+  pendPublic := GState.pendPublic_of_marks
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -2968,6 +2981,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩⟩
+  pendPublic := GState.pendPublic_of_marks
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim

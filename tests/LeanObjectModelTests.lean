@@ -43,6 +43,7 @@ import LeanObjectModelTests.CallCheck
 import LeanObjectModelTests.AddressProfile
 import LeanObjectModelTests.ClosureGlobal
 import LeanObjectModelTests.BigTemp
+import LeanObjectModelTests.CrossBorrow
 import LeanObjectModelTests.CallGlobal
 import LeanObjectModelTests.GlobalFrame
 import LeanObjectModelTests.OwnedFootprint

@@ -187,6 +187,7 @@ theorem disc : Discipline Q caller s where
   pendingEdge _ _ h := absurd h (by simp [s])
   markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
 
 theorem laid : s.Laid A caller := wf.laid.laidOff
 

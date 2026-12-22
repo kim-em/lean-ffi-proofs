@@ -109,6 +109,7 @@ theorem disc : Discipline Q caller σ where
   committed := RunState.committed_of_nil rfl fun q => by
     show 0 + caller q ≤ held q; have := caller_le q; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -284,7 +285,7 @@ theorem split₁ : MarkSplit A Qt σ₁.g m₁.g :=
       · change σ₁.g.V.heap 0x40 = some o at ho
         rw [σ₁_T] at ho; cases ho; exact absurd h0 (by decide))
     (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
-    (wf₁.countWordAt σ₁_T)
+    (wf₁.countWordAt σ₁_T) rfl
 
 theorem hst : MarkStep isUnshared markMtRc (r0.walk σ₁.g.V.heap) tw1 :=
   .mark (x := 0x40) (rest := []) (o := T₁) rfl (by decide) σ₁_T (by decide)
@@ -324,7 +325,7 @@ theorem split₂ : MarkSplit A Qt m₁.g m₂.g :=
       rw [done_drop, List.mem_singleton] at hy; subst hy
       exact ⟨List.mem_singleton_self _, fun h => h.2 rfl, fun o ho => ⟨wf₁.1.objAt ho, fun _ => rfl⟩⟩)
     support₁ (by rw [done_drop]; exact writes₂) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
-    (by rfl)
+    (by rfl) (by rfl)
 
 /-- The finish: the worklist empty, `T` marked with no reference to
 follow; nothing reserved or marked after it. -/
@@ -338,7 +339,7 @@ theorem split₃ : MarkSplit A Qt m₂.g m₃.g :=
     (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
     (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
       fun h => absurd h (GState.not_marked_nil rfl x))
-    (by decide)
+    (by decide) (by rfl)
 
 /-! ## The marking as the call's own steps -/
 
@@ -350,7 +351,7 @@ theorem walk₁ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) σ₁ m₁ :=
       change r ∈ ([] : List Marking) ++ [r0] at hr
       simp only [List.nil_append, List.mem_singleton] at hr
       subst hr; exact ⟨rfl, calls_le⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem walk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₁ m₂ :=
   .walk split₂ rfl
@@ -360,7 +361,7 @@ theorem walk₂ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₁ m₂ :=
       rcases hr with rfl | rfl
       · exact ⟨rfl, calls_le⟩
       · exact ⟨rfl, calls_le⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem walk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₂ m₃ :=
   .walk split₃ rfl
@@ -368,7 +369,7 @@ theorem walk₃ : OwnStep A Qt caller (fun _ => 0) (fun _ => 0) m₂ m₃ :=
       change r ∈ [r1] ++ ([] : List Marking) at hr
       simp only [List.append_nil, List.mem_singleton] at hr
       subst hr; exact ⟨rfl, calls_le⟩)
-    (by decide) rfl rfl rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl
 
 theorem walkRun : ∃ c p, GRun (OwnStep A Qt caller) (OtherStep A Qt caller) c p σ₁ m₃ :=
   ⟨_, _, .own walk₁ (.own walk₂ (.own walk₃ (.done _)))⟩

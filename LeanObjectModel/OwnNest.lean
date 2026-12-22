@@ -131,15 +131,15 @@ theorem EnvStep.frame_mono {Q Q' : Nat → Prop} {hf hf' c p : Nat → Nat} {s s
     EnvStep A Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
-  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
-    exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10
-  | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 =>
-    exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19
+  | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
+    exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
+  | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
+    exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20
   | write h1 h2 h3 h4 h5 =>
     apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp_left fun h hr => h (hr.mono hle)) <;>
       assumption
-  | del h1 h2 h3 h4 => exact .del h1 h2 h3 h4
-  | alloc h h' => exact .alloc h h'
+  | del h1 h2 h3 h4 h5 => exact .del h1 h2 h3 h4 h5
+  | alloc h h' h'' => exact .alloc h h' h''
   | slot h1 h2 h3 h4 h5 =>
     apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (hr.mono hle)) <;>
       assumption
@@ -220,10 +220,10 @@ theorem OwnStepM.resume {Q Q' Q'' Qm Qm' : Nat → Prop} {hf c p : Nat → Nat} 
     · funext q; simp only [RunState.resume, mine]; have := consumed q; omega
     · exact publish z x hz hr
     · simp only [RunState.resume, mineTok]
-  | walk step others calls one mine mineTok _ c0 p0 pend =>
+  | walk step others calls one mine mineTok _ c0 p0 =>
     -- the callee's marking parks the callee's references and its frame's, which the caller
     -- holds: its own and its frame's
-    refine .walk (step.mono hQm) others (fun r hr hb => ?_) one ?_ ?_ rfl c0 p0 pend
+    refine .walk (step.mono hQm) others (fun r hr hb => ?_) one ?_ ?_ rfl c0 p0
     · obtain ⟨h1, h2⟩ := calls r hr hb
       refine ⟨h1, fun q => ?_⟩
       have := h2 q; simp only [RunState.calleeHf] at this; simp only [RunState.resume]; omega
@@ -354,7 +354,8 @@ theorem Discipline.callee {Q : Nat → Prop} {hf : Nat → Nat} {σ : RunState} 
       show σ.g.callParked q ≤ _; rw [GState.callParked_of_idle hidle]; exact Nat.zero_le _
     callMark := fun r hr hb => by rw [hidle r hr] at hb; cases hb
     callOne := hidle.callOne
-    pendWF := hd.pendWF }
+    pendWF := hd.pendWF
+    pendPublic := hd.pendPublic }
 
 /-- **A callee's run nested in its caller's.** From a state `σ` of the
 caller's discipline, a call passing the references `a` (at most the

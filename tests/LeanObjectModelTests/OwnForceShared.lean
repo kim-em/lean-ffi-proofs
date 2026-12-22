@@ -101,6 +101,7 @@ theorem disc₀ : Discipline Q hf s₀ where
     show 0 + hf q ≤ heldOf hl q
     rw [hf_eq, held_eq]; split <;> split <;> omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -165,7 +166,7 @@ theorem step₁ : OtherStep A Q hf c₁ p₁ s₀ s₁ := by
         fun _ _ hy _ => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)⟩) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₁_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
     fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -240,7 +241,7 @@ theorem step₂ : OtherStep A Q hf c₂ p₂ s₁ s₂ := by
         fun _ _ hy _ => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)⟩) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => absurd hy (by rw [c₂_eq]; exact Nat.lt_irrefl 0)) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
     fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl,
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,

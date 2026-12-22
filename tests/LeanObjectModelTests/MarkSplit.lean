@@ -128,7 +128,7 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
     .start (parked := hs) os_at (by decide) (show 0 < hs 0x100 by decide) (markSetR (by decide)) preS
       (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
         not_reach fun _ h => List.not_mem_nil h⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt os_at)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt os_at) rfl
   have hst : MarkStep isUnshared markMtRc (rs0.walk (ss1 rd).V.heap) ts1 :=
     .mark (x := 0x100) (rest := []) (o := os) rfl (by decide) os_at (by decide)
   have h12 : MarkSplit A Q (ss1 rd) (ss2 rd') :=
@@ -138,7 +138,7 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
           List.nil_append, List.length_nil, List.drop_zero, List.mem_singleton] at hy
         subst hy
         exact ⟨List.mem_singleton_self _, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
-      (supportR cs) hw rfl rfl rfl rfl rfl rfl rfl
+      (supportR cs) hw rfl rfl rfl rfl rfl rfl rfl rfl
   have h23 : MarkSplit A Q (ss2 rd') (ss3 rd') :=
     .finish (i := 0) rfl rfl rfl
       (fun m hm => by
@@ -149,7 +149,7 @@ theorem sticky : ∃ rd rd', MarkSplit A Q (ss0 rd) (ss1 rd) ∧ MarkSplit A Q (
         exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
           simp [ObjBody.refs, ObjBody.fields] at hb⟩)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
-        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide)
+        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide) rfl
   have hret := MarkSplit.realize_ret (i := 0) (r' := rs1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
     (.step h12 rfl one_other (.refl _)) rfl rfl rfl
   exact ⟨rd, rd', h01, h12, h23,
@@ -231,7 +231,7 @@ theorem pause_steps : ∃ rd, V.WF A rd ∧ MarkSplit A Q (sp0 rd) (sp1 rd) ∧
     .start (parked := hp) op_at (by decide) (show 0 < hp 0x100 by decide) markSetMt pre
       (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x hx,
         not_reach fun _ h => List.not_mem_nil h⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt op_at)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt op_at) rfl
   have hst : MarkStep isUnshared markMtRc (rp0.walk (sp1 rd).V.heap) tp1 :=
     .mark (x := 0x100) (rest := []) (o := op) rfl (by decide) op_at (by decide)
   have h12 : MarkSplit A Q (sp1 rd) (sp2 rd') :=
@@ -241,7 +241,7 @@ theorem pause_steps : ∃ rd, V.WF A rd ∧ MarkSplit A Q (sp0 rd) (sp1 rd) ∧
         rw [this, List.mem_singleton] at hy
         subst hy
         exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
-      hS hw rfl rfl rfl rfl rfl rfl rfl
+      hS hw rfl rfl rfl rfl rfl rfl rfl rfl
   exact ⟨rd, hV, h01, rd', hw, h12⟩
 
 /-- **A pause between a parent and its child**: the start and the
@@ -393,7 +393,7 @@ theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
         change y ∈ tp2.done.drop rp1.done.length at hy
         rw [this] at hy; cases hy)
       (support_markRc hS) hw₂ rfl
-      (by rw [L2_nil]; rfl) rfl rfl rfl rfl rfl
+      (by rw [L2_nil]; rfl) rfl rfl rfl rfl rfl rfl
   have h34 : MarkSplit A Q (sp3 rd₂) (sp4 rd₃) :=
     .step (i := 0) (x := 0x200) (rest := []) (t := tp3) (S := [0x100, 0x200, 0x300]) rfl rfl rfl
       (.mark (o := (⟨1, 8, 0, 0⟩, .ctor [] [])) rfl (by decide) hC (by decide))
@@ -413,7 +413,7 @@ theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
           fun c hc o ho => by
             simp only [List.mem_singleton] at hc; subst hc; rw [hC] at ho; cases ho; decide]
         rfl)
-      rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl rfl
   have hR3 : Vp3.heap 0x100 = some (⟨-1, 24, 2, 0⟩, op.2) := by decide
   have hC3 : Vp3.heap 0x200 = some (⟨-1, 8, 0, 0⟩, .ctor [] []) := by decide
   have hS3 : Vp3.heap 0x300 = some (⟨-2, 8, 0, 0⟩, .ctor [] []) := by decide
@@ -436,7 +436,7 @@ theorem resume : ∃ rd rd' rd₂ rd₃, MarkSplit A Q (sp0 rd) (sp1 rd) ∧
         · exact ⟨_, hC3, hV3.1.objAt hC3, fun _ => rfl, fun b hb => by
             simp [ObjBody.refs, ObjBody.fields] at hb⟩)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
-        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide)
+        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide) rfl
   have hmk : (sp2 rd').Marked 0x100 := ⟨rp1, List.mem_singleton_self _, by decide⟩
   refine ⟨rd, rd', rd₂, rd₃, h01, h12, h23, h34, h45, fun h => ?_, fun hf c p s' he x o o' ho ho' hlt hx => ?_,
     .root (.inr ⟨⟨_, hR3, by decide, .inr fun ⟨r, hr, _⟩ => by cases hr⟩, List.not_mem_nil⟩)⟩
@@ -549,7 +549,7 @@ theorem caught : ∃ rd rd', MarkSplit A Q (sw0 rd) (sw1 rd) ∧ MarkSplit A Q (
     .start (parked := hw) ow_at (by decide) (show 0 < hw 0x100 by decide) markSetW preW
       (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
         not_reach fun _ h => List.not_mem_nil h⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt ow_at)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt ow_at) rfl
   have hst : MarkStep isUnshared markMtRc (rw0.walk (sw1 rd).V.heap) tw1 :=
     .mark (x := 0x100) (rest := []) (o := ow) rfl (by decide) ow_at (by decide)
   have h12 : MarkSplit A Q (sw1 rd) (sw2 rd') :=
@@ -559,7 +559,7 @@ theorem caught : ∃ rd rd', MarkSplit A Q (sw0 rd) (sw1 rd) ∧ MarkSplit A Q (
         rw [this, List.mem_singleton] at hy
         subst hy
         exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
-      hS hwr rfl rfl rfl rfl rfl rfl rfl
+      hS hwr rfl rfl rfl rfl rfl rfl rfl rfl
   have hd : rw1.done = [0x100] := by decide
   have hmk : (sw2 rd').Marked 0x100 := ⟨rw1, List.mem_singleton_self _, by rw [hd]; simp⟩
   have hk := MarkSplit.realize_failed (i := 0) (r' := rw1) hV.1 rfl ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -644,7 +644,7 @@ theorem startv {rd : ByteReader} (hV : W₂.WF A rd) : MarkSplit A Q (sv0 rd) (s
   exact .start (parked := hw) ow₂_at (by decide) (show 0 < hw 0x100 by decide) markSetW₂ preW₂
       (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
         not_reach fun _ h => List.not_mem_nil h⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt ow₂_at)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt ow₂_at) rfl
 theorem failv₁ {rd rd' : ByteReader} (hV : W₂.WF A rd)
     (hwr : MarkWrites [0x100] markMtRc W₂ rd Wv1 rd') : MarkSplit A Q (sv1 rd) (sv2 rd') := by
   have hS : Support W₂.heap [0x100, 0x400] := ⟨by decide, fun a ha => lookup_isSome_mem (l := lw₂) ha⟩
@@ -654,7 +654,7 @@ theorem failv₁ {rd rd' : ByteReader} (hV : W₂.WF A rd)
     subst hy
     exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩
   exact .fail (i := 0) (k := 1) rfl rfl rfl hstv ⟨by decide, by decide⟩
-      (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow₂_at⟩) hy hS hwr rfl rfl rfl rfl rfl rfl rfl
+      (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow₂_at⟩) hy hS hwr rfl rfl rfl rfl rfl rfl rfl rfl
 theorem realizev {rd rd' : ByteReader} (hV : W₂.WF A rd)
     (hwr : MarkWrites [0x100] markMtRc W₂ rd Wv1 rd') :
     MarkResults isUnshared markMtRc 0x100 W₂ rd (.failed 1 Wv1 rd') :=
@@ -676,7 +676,7 @@ theorem failv₂ {rd rd' : ByteReader} (hV : W₂.WF A rd)
     subst hy
     exact ⟨by decide, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩
   exact .fail (i := 0) (k := 2) rfl rfl rfl hstv ⟨by decide, by decide⟩
-      (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow₂_at⟩) hy hS hwr rfl rfl rfl rfl rfl rfl rfl
+      (fun _ => ⟨List.not_mem_nil, hV.countWordAt ow₂_at⟩) hy hS hwr rfl rfl rfl rfl rfl rfl rfl rfl
 
 theorem rv2_reqs : rv2.reqs = [256, 512] := by decide
 /-- **The first of two requests in one iteration fails**: the failed
@@ -837,9 +837,9 @@ def cr (g : GState) : RunState := ⟨g, hs, fun _ => False, fun _ => False⟩
 theorem walkStep {g g' : GState} (h : MarkSplit A Q g g')
     (hoth : g'.marks.filter (fun r => !r.byCall) = g.marks.filter (fun r => !r.byCall))
     (hcalls : ∀ r ∈ g.marks ++ g'.marks, r.byCall = true → r.failed = false ∧ ∀ q, r.parked q ≤ hs q)
-    (hone : (g'.marks.filter (·.byCall)).length ≤ 1) (hpd : g'.pend = g.pend := by exact rfl) :
+    (hone : (g'.marks.filter (·.byCall)).length ≤ 1) :
     OwnStep A Q (fun _ => 0) (fun _ => 0) (fun _ => 0) (cr g) (cr g') :=
-  .walk h hoth hcalls hone rfl rfl rfl rfl rfl hpd
+  .walk h hoth hcalls hone rfl rfl rfl rfl rfl
 
 theorem callRun_steps : ∃ rd rd',
     MarkSplit A Q (ss0 rd) (cg1 rd) ∧ MarkSplit A Q (cg1 rd) (cg2 rd') ∧
@@ -864,7 +864,7 @@ theorem callRun_steps : ∃ rd rd',
       (markSetR (by decide)) preS
       (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
         not_reach fun _ h => List.not_mem_nil h⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt os_at)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt os_at) rfl
   have hst : MarkStep isUnshared markMtRc (rc0.walk (cg1 rd).V.heap) ts1 :=
     .mark (x := 0x100) (rest := []) (o := os) rfl (by decide) os_at (by decide)
   have h12 : MarkSplit A Q (cg1 rd) (cg2 rd') :=
@@ -874,7 +874,7 @@ theorem callRun_steps : ∃ rd rd',
           List.nil_append, List.length_nil, List.drop_zero, List.mem_singleton] at hy
         subst hy
         exact ⟨List.mem_singleton_self _, id, fun o ho => ⟨hV.1.objAt ho, fun _ => rfl⟩⟩)
-      (supportR cs) hw rfl rfl rfl rfl rfl rfl rfl
+      (supportR cs) hw rfl rfl rfl rfl rfl rfl rfl rfl
   have h23 : MarkSplit A Q (cg2 rd') (ss3 rd') :=
     .finish (i := 0) rfl rfl rfl
       (fun m hm => by
@@ -885,7 +885,7 @@ theorem callRun_steps : ∃ rd rd',
         exact ⟨_, ho, hV'.1.objAt ho, fun _ => rfl, fun b hb => by
           simp [ObjBody.refs, ObjBody.fields] at hb⟩)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl (fun x h => h.elim (fun h => absurd h (GState.not_reserved_nil rfl x))
-        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide)
+        fun h => absurd h (GState.not_marked_nil rfl x)) (by decide) rfl
   have hc : ∀ q, hs q ≤ hs q := fun _ => Nat.le_refl _
   refine ⟨rd, rd', h01, h12, h23, walkStep h01 rfl ?_ (by simp [cg1, ss0, rc0]),
     walkStep h12 rfl ?_ (by simp [cg2, rc1, rc0]), walkStep h23 rfl ?_ (by simp [ss3, ss2]),
@@ -936,6 +936,7 @@ theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_refl _
   committed := RunState.committed_of_nil rfl fun q => Nat.le_refl _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1057,6 +1058,7 @@ theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => one_le q
   committed := RunState.committed_of_nil rfl fun q => one_le q
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -1097,11 +1099,11 @@ theorem parks_frame : ∃ rd, OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0
       (markSetR (by decide)) preK
       (fun x hx => ⟨id, List.not_mem_nil, GState.not_reserved_nil rfl x, hpriv x,
         not_reach fun _ h => List.not_mem_nil h⟩)
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt o2_at)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (hV.countWordAt o2_at) rfl
   have hw : OwnStep A Q one (fun _ => 0) (fun _ => 0) (kr (kg0 rd)) (kr (kg1 rd)) :=
     .walk h01 rfl (fun r hr _ => by
       simp only [kr, kg0, kg1, List.nil_append, List.mem_singleton] at hr; subst hr
-      exact ⟨rfl, h2_le⟩) (by simp [kr, kg1, kg0, rk0]) rfl rfl rfl rfl rfl rfl
+      exact ⟨rfl, h2_le⟩) (by simp [kr, kg1, kg0, rk0]) rfl rfl rfl rfl rfl
   exact ⟨rd, hw, by simp [GState.callParked, kr, kg1, kg0, rk0, h2, heldOf, List.lookup],
     show one 0x100 = 1 by decide, (hw.discipline (krDisc rd)).2.1⟩
 

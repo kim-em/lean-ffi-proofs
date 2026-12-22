@@ -293,6 +293,7 @@ theorem mdisc : Discipline mQ mhf ms where
     · have e' : (q == 0x40) = false := beq_false_of_ne e
       simp [e']
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -730,6 +731,7 @@ theorem qdisc : Discipline mQ mhf qs where
     show mheld q + 0 ≤ mheld q
     omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -869,6 +871,7 @@ theorem pdisc : Discipline mQ mhf ps where
     · have e' : (q == 0x40) = false := beq_false_of_ne e
       simp [e']
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -992,6 +995,7 @@ theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
     · subst e; simp [heldOf, List.lookup, rheld]; omega
     · simp only [heldOf_one _ e, rheld]; simp
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -1328,6 +1332,7 @@ theorem kdisc : Discipline kQ khf ks where
   markHeld_le := RunState.markHeld_le_of_nil rfl kle
   committed := kcom
   pendWF := kpendWF
+  pendPublic := GState.pendPublic_of_marks
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := absurd h (by simp [ks])
@@ -1508,7 +1513,7 @@ theorem kStart {g : GState} (hV : g.V = kV₃) (hrd : g.rd = krd) (hheld : g.hel
     · simp only [kV₃, AllocView.retire, List.mem_filter] at hb; exact hb.1
   refine .start (parked := heldOf [(0x380, 1), (0x300, 1)]) hw rfl (by decide) hMS
     ⟨.inr (by simp [LeanHeap.Live, hw]), fun M _ c _ o ho sz fs => ?_⟩
-    (fun x hx => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl hcw
+    (fun x hx => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl hcw rfl
   · rw [hV, kV₃_heap] at ho
     split at ho
     · cases ho
@@ -1870,6 +1875,7 @@ theorem xdisc : Discipline xQ xhf xs where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
   committed := RunState.committed_of_nil rfl fun q => xsum q
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
@@ -2041,6 +2047,7 @@ theorem ydisc : Discipline xQ xhf ys where
   markHeld_le := RunState.markHeld_le_of_nil rfl ysum
   committed := RunState.committed_of_nil rfl ysum
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h

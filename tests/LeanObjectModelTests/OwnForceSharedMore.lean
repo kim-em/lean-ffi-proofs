@@ -93,6 +93,7 @@ theorem disc₀ : Discipline Q₀ caller σ where
   committed := RunState.committed_of_nil rfl fun q => by
     show 0 + caller q ≤ held q; have := caller_le q; omega
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim

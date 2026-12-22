@@ -1999,7 +1999,18 @@ and its exit are on main.
     record: another record's writes apart only in a laid-out heap with
     disjoint reservations, `MarkSplit.callFree`) or a failed record's
     cleanup, and publish no `Marked` object; `GState.Sees` takes no marked object
-    as a shared root. Proved: every modelled step keeps the discipline
+    as a shared root. What a paused operation exposes (its parked
+    references, its target, its lender's nodes, and what owning edges
+    reach from them, `GState.PendReach`) is no marking's
+    (`Discipline.pendPublic`, kept by every step: `MarkSplit.pendPublic`
+    and the own and other steps' discipline theorems); a pointer lent to
+    another thread without an increment, backed only by a paused thread's
+    counted references, is outside the claim (`CrossBorrow.lean`: the
+    borrow-only `lean_inc` rejected, one through the thread's own
+    reference an `OtherStep`, one through a forced thunk's `m_value`
+    admitted by `access`, and a reservation of a lender's node outside the
+    discipline). Every `EnvStep` keeps `GState.pend` (`EnvStep.pend_eq`).
+    Proved: every modelled step keeps the discipline
     with markings in progress (`OwnStep.discipline`,
     `OtherStep.discipline`); the parked partition makes
     `DelStep.otherStep`'s and `AllocStep.otherStep`'s reservation

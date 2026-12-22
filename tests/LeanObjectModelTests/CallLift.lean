@@ -251,6 +251,7 @@ theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.le_refl _
   committed := RunState.committed_of_nil rfl fun _ => Nat.le_refl _
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by simp [κQ] at h
@@ -317,6 +318,7 @@ theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
   markHeld_le := κQ_disc.markHeld_le
   committed := κQ_disc.committed
   pendWF := κQ_disc.pendWF
+  pendPublic := κQ_disc.pendPublic
   present _ h := h.elim
   notDeleting _ _ h := by cases h
   skipped _ _ h := h.elim
@@ -384,6 +386,7 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
   markHeld_le := RunState.markHeld_le_of_nil hm fun q => hle q
   committed := RunState.committed_of_nil hm (fun q => hle q) hp hi
   pendWF := GState.PendingWF.nil hp hi
+  pendPublic := GState.pendPublic_nil hp
   present _ h := h.elim
   notDeleting _ h := h.elim
   skipped _ _ h := h.elim
@@ -648,6 +651,7 @@ theorem κK_disc : Discipline kQ khf κK where
     · subst e2; decide
     · rw [argRefs_ne e1]; simp [single, heldOf, e2]
   pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
   present a ha := by subst ha; rfl
   notDeleting _ _ h := by cases h
   skipped _ _ _ _ h := by cases h
