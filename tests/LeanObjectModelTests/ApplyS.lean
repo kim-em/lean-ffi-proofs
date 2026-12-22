@@ -24,7 +24,30 @@ Non-vacuity of A3d-3b's stepped phases (`ApplyPhaseS`, `ApplyEnvStepsS`,
 - **phases of no operation**: a scalar round of scalar arguments
   (`noOps`), and `fix_args`'s abort (`abortS`, `abortS_iff`); a gap
   before a phase's first operation is no `ApplyPhaseS` log
-  (`leading_gap_not`).
+  (`leading_gap_not`);
+- **another thread's release inside the scalar arm's drops**
+  (`tApplyS`): `lean_apply_2(box 0, 0x40, 0x80)` from `ts` (two shared
+  constructors at `-2`), the other thread's release of `0x80` between
+  the call's drops, so the call's drop of `0x80` frees it; no batch round
+  with the same (empty) boundary gaps frees it (`t_not_batch`); its
+  domain under a policy admitting that step alone, with a continuation
+  that holds only after it (`tDom`, `0x80` freed), the step realized as
+  `OtherStep.releaseLive` at the state the first drop leaves (`tEnv`),
+  and the nested run (`tApplyS_run`, `ApplyAuxI.nestRunS₁`);
+- **a release record open across the call's drop** (`cApplyS`): the
+  inner step a stutter, the other thread's `PendStep.relCheck` of `0x80`
+  (`relCheck_other`, `cEnv`), the call's drop then `-2` to `-1` with the
+  record open (`cDom`, `cApplyS_run`); after it the commit's count
+  premise fails and the abort closes the record (`cAfter`);
+- **an exclusive decision stays exclusive** (`xDecision`): from
+  `ApplyI.lean`'s `xs`, after any realized other threads' steps the
+  saturated arm's operations are still `eC`'s free;
+- **another thread's allocation while `fix_args`'s block is pending**
+  (`allocS`): the block is still adopted with the closure's bytes, and
+  the other allocation is still pending.
+
+The realization of inner steps inside `fix_args` and `OverCall` (and
+their nested runs) is A3d-3b-2's.
 -/
 
 namespace LeanObjectModelTests.ApplyS
@@ -670,5 +693,82 @@ theorem cAfter {e u : RunState} {t : ApplySnap} (hp : e.g.pend = [.release 1 0x8
     rw [hu] at ho; cases ho; exact absurd h (by decide)
   · change t.1.heap 0x80 = some o at ho
     rw [hu] at ho; cases ho; exact absurd h.2 (by decide)
+
+/-! ## An exclusive decision stays exclusive
+
+From `xs` (`ApplyI.lean`: the exclusive closure `eC` held by the call),
+every realization of other threads' steps keeps `eC` exclusive, so the
+saturated arm's operations decided at the phase's start (`eC` freed)
+are the runtime's at its read (`ApplyPhaseProg.decision_stable`). -/
+
+theorem xDecision {g : ApplyGap} {e : RunState} (h : ApplyGapTrace A [] ApplyI.xQ ApplyI.xhf ApplyI.xs g e) :
+    ApplyPhaseProg (.exact 0x40) (e.g.V, e.g.rd) = some [.free 0x40] := by
+  obtain ⟨⟨c, p, hr⟩, -⟩ := h.facts ApplyI.xdisc ApplyI.xlaid ApplyI.xtoks (GState.callIdle_nil rfl)
+  obtain ⟨hdr', ho', hiff⟩ := ApplyPhaseProg.decision_stable hr (fun _ _ _ _ h => h.elim) ApplyI.xdisc
+    (by decide) (show ApplyI.xs.g.V.heap 0x40 = some (OwnNest.eHdr, .closure 0x1000 1 []) from rfl)
+  simp only [ApplyPhaseProg, ho', ApplyReleaseProg]
+  rw [iteT (hiff.mpr rfl)]
+
+/-! ## Another thread's allocation while `fix_args`'s block is pending
+
+`fix_args` of `fC` (`ApplyI.lean`'s `fs`) to `box 0`, its block at
+`0x100`, another thread's allocation of `(0x200, 16)` before the
+release of `fC` (a view with both blocks pending): the block is still
+adopted with the closure's bytes, and the other allocation is still
+there. -/
+
+theorem fFresh (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) : fV.FreshBlock E fP.extent 0x100 := by
+  have ho : fV.heap 0x40 = some (rHdr, .closure 0x1000 2 []) := rfl
+  rw [show fP.extent = 32 by decide]
+  refine ⟨by decide, hE, by decide, ?_, by simp [fV], ?_⟩
+  · intro a o h
+    by_cases ha : a = 0x40
+    · subst ha; rw [ho] at h; cases h; decide
+    · simp only [fV, fl, LeanHeap.ofList, List.lookup] at h
+      split at h
+      · simp_all
+      · cases h
+  · intro b hb; simp only [fV, List.mem_singleton] at hb; subst hb; decide
+
+/-- After the grant (the closure's bytes written into the block). -/
+def aV₁ : AllocView := { fV with pending := (0x100, fP.extent) :: fV.pending }
+
+/-- After the other thread's allocation. -/
+def aVg : AllocView := { aV₁ with pending := (0x200, 16) :: aV₁.pending }
+
+/-- After the release of `fC` (`-2`). -/
+def aV₃ : AllocView := { aVg with heap := aVg.heap.setRc 0x40 (-2) }
+
+/-- After the adoption. -/
+def aV₅ : AllocView := aV₃.publish 0x100 fP
+
+def alog : ApplyPhaseLog :=
+  [([], (aV₁, frd₀)), ([], (aV₁, frd₀)), ([(aVg, frd₀)], (aV₃, frd₁)), ([], (aV₃, frd₁)),
+    ([], (aV₅, frd₁))]
+
+/-- **`fix_args` with another thread's allocation inside it.** -/
+theorem allocS (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
+    ApplyPhaseS A E (.under 0x40 [box 0] 0x100) (fV, frd) alog (.ok (aV₅, frd₁)) ∧
+      aV₅.heap 0x100 = some fP ∧ (0x200, 16) ∈ aV₅.pending := by
+  have he : fP.extent = 32 := by decide
+  have hobj : ObjAt A frd₀ 0x100 fP :=
+    ObjAt.of_encode (by decide) (by decide) (by decide) (writeBytes_bytesAt _ _ _)
+  have hobj₁ : ObjAt A frd₁ 0x100 fP := ObjAt.frame (fun x h1 h2 =>
+    writeBytes_writesOnly _ 0x40 (rcBytes (-2)) x (by simp [rcBytes]; omega)) hobj
+  have hdec : DecRef 0x40 aVg frd₀ (.ok (aV₃, frd₁)) :=
+    ⟨fC, rfl, by
+      rw [show decRef fC.1.rc = some (-2) by decide]
+      exact (iteF (by decide)).mpr ⟨fC, rfl, rfl, fun x hx => writeBytes_writesOnly frd₀ 0x40 (rcBytes (-2)) x
+          (by simpa [rcBytes] using hx), writeBytes_bytesAt _ _ _⟩⟩
+  refine ⟨⟨_, _, rfl, rfl, by simp [alog], ?_, fun _ _ _ h => by cases h⟩, by decide, by decide⟩
+  refine .cons (g := []) ⟨fFresh E hE, by decide, rfl, ?_⟩ ?_
+  · show WritesOnly frd frd₀ 0x100 fP.extent
+    rw [he]; exact fun x hx => writeBytes_writesOnly frd 0x100 fP.encode x (by
+      have := Obj.encode_length_le (o := fP) (by decide); rw [he] at this; omega)
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl, fun _ _ => rfl⟩ ?_
+  refine .cons (g := [(aVg, frd₀)]) hdec ?_
+  refine .cons (g := []) ⟨by decide, by decide, by decide, rfl, fun _ _ => rfl⟩ ?_
+  refine .cons (g := []) ⟨by decide, by decide, hobj₁, ZeroPadded.of_not_ctor fun _ _ h => by
+    simp [fixArgsObj] at h, rfl⟩ (.nil _)
 
 end LeanObjectModelTests.ApplyS
