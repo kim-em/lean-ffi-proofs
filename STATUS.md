@@ -1959,7 +1959,8 @@ and its exit are on main.
     `GRun.valueAt_on`, the same read without the free).
     For runs of the call's own steps (`OwnStep`, so the closure and
     big-number contracts and a whole `lean_apply_n`, `ApplyAux.nestRun`,
-    its code's run with the other threads' steps inside it) among the
+    whose code's runs, those `CodeRunsAt` gives for the contracts'
+    outcomes, may have the other threads' steps inside them) among the
     other threads' (`OtherStep`), from a state of the discipline, the
     premises of those forms are derived (`OwnedFootprint.lean`,
     *Runs of the call's own steps*): for a word the caller holds whose
@@ -1984,7 +1985,12 @@ and its exit are on main.
     (`OtherStep.releaseLive`), and the drop after the call frees it;
     over that run the box's footprint is kept and clean, no `stale`
     entry from it, and it is read as `7` through the run's own bytes at
-    the end, with nothing assumed of the other threads or the reader.
+    the end, with nothing assumed of the other threads or the reader;
+    and on a whole `lean_apply_2` (`ApplyAux.nestRun`, every domain
+    discharged), where a protected `some` constructor the caller holds
+    is read as `some 7` through the application's output bytes
+    (`ApplyAux.valueAt_kept`), its footprint, an edge in it, clean at
+    the end and its field read as `7` (`GRun.valueAt_field_run`).
   - Milestone 4's exit over the global invariant (decision 38 b): its
     frees, copies and `ensure_exclusive` are all restated over
     `GlobalInv`, so no milestone 4 domain that assumed `RCSoundMT` is
@@ -2025,8 +2031,11 @@ and its exit are on main.
       run and forcing with other threads' steps where no run of
       `OwnStep`s gives them (`OwnedFootprint.lean`; for runs of
       `OwnStep`s, an application included, the premises are derived,
-      above): forcing (`ThunkForce`, `ThunkGetOwn`) has no run of the
-      call's own steps, since it writes the thunk's slots in place
+      above): forcing an unforced thunk (`ThunkForce`, and
+      `ThunkGetAny`'s and `ThunkGetOwn`'s unforced arm; the forced arm
+      reads the cached value and, for `ThunkGetOwn`, increments it,
+      writing no slot) has no run of the call's own steps, since it
+      writes the thunk's slots in place
       (clearing `m_closure`, storing `m_value`), which no `OwnStep`
       does (an own in-place write is the in-place-update entry below);
       its run (the closure slot cleared, `lean_apply_1`'s run through
@@ -2034,19 +2043,25 @@ and its exit are on main.
       result's increment) is a follow-up that depends on that entry's
       in-place `OwnStep`; nor has a call's run whose own steps change a single-threaded
       object the caller protects (`OwnStep`'s `stQ`). `FrameSeg` is kept
-      for exactly these segments and for reading a word with a `stale`
-      edge (below), and for nothing a run of `OwnStep`s covers. For those, run as
+      for these segments and for a parent with a `stale` edge (below):
+      a fallback where no run of `OwnStep`s applies. For those, run as
       framed segments (`FrameSeg`), the other threads' side (the
       shapes of the entry owned footprint kept, no `stale` entry about
       its edges added) is a premise (`henv`), not derived: the other
-      threads' frame lemmas (`OtherStep.frame`, `OtherStep.discipline`,
-      `EnvStep.stale_eq`) need the discipline at the step's start,
-      which a `FrameSeg`, a frame only, does not keep; so is the
+      threads' frame lemmas (`OtherStep.frame`, `OtherStep.discipline`)
+      need the discipline at the step's start, which a `FrameSeg`, a
+      frame only, does not keep, and `EnvStep.stale_eq` a state in
+      deletion shape and a surviving source off the deletion list,
+      protected or retained, which a bare `FrameSeg` run does not
+      guarantee either; so is the
       reader's publication at the end (no `GRun.laid` for such runs);
       such a segment is sequential, with no interference inside it; and
-      a word with a `stale` edge (a footprint that is not clean) is
-      outside the discipline (`Discipline.staleSource`), so only the
-      `FrameSeg` forms read one. At the heap level, `EnvRC` picks each
+      a word the call sees with a `stale` edge (a footprint that is not
+      clean) is outside the discipline, which has no `stale` source the
+      call may see off the deletion list (`Discipline.staleSource`), so
+      the run-state reads of a clean field of such a parent are the
+      `FrameSeg` forms' (`GRun.valueAt_on`; at the heap level,
+      `Interleaved.valueAt_owned_field`). At the heap level, `EnvRC` picks each
       step's RC state afresh, so its bridges keep the `stale` bound as
       a premise (`hs`); a run over run states needs none
       (`GRun.interleaved_rely`). That an application's code's run is a
