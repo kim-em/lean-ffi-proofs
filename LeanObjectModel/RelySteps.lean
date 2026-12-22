@@ -14180,8 +14180,8 @@ writes an unshared entry alone; an allocator's step leaves every entry
 or adds or removes unshared ones (`AllocStep.heap`). -/
 theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState}
     (h : EnvStep A Ψ Q hf c p s s') {x : Nat} {o o' : Obj}
-    (ho : s.V.heap x = some o) (hu : isUnshared o.1.rc = false)
-    (ho' : s'.V.heap x = some o') : isUnshared o'.1.rc = false := by
+    (ho : s.V.heap x = some o) (ho' : s'.V.heap x = some o') (hu : isUnshared o.1.rc = false) :
+    isUnshared o'.1.rc = false := by
   have hdel : ∀ {c : Nat → Nat}, DelStep A c s s' → isUnshared o'.1.rc = false := fun hdl => by
     rcases hdl.heap x with e | ⟨o₁, rc', h₁, h₂, hdec⟩ | e
     · rw [e, ho] at ho'; cases ho'; exact hu
@@ -14219,12 +14219,7 @@ theorem EnvStep.shared_fwd {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     by_cases e : x = y
     · subst e; simp [LeanHeap.set] at ho'; rw [ho] at hy; cases hy; rw [← ho', hact.rc]; exact hu
     · simp [LeanHeap.set, e] at ho'; rw [ho] at ho'; cases ho'; exact hu
-  | walk hw =>
-    obtain ⟨N, hW⟩ := hw.writes
-    by_cases hxN : x ∈ N
-    · obtain ⟨-, -, -, ⟨o₁, h₁, hu₁, -⟩, -⟩ := hW.2.1 x hxN
-      rw [ho] at h₁; cases h₁; rw [hu] at hu₁; cases hu₁
-    · rw [hW.heap_eq hxN, ho] at ho'; cases ho'; exact hu
+  | walk hw => rw [hw.shared_fwd ho hu] at ho'; cases ho'; exact hu
   | @update _ _ _ _ y oy oy' hup =>
     by_cases e : x = y
     · subst e; rw [hup.obj] at ho; cases ho; rw [hup.guard.unshared] at hu; cases hu
