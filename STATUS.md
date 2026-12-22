@@ -1231,7 +1231,10 @@ and its exit are on main.
     (`BigTempLive.boundary`, `TempRun.boundary`, stated for any prefix,
     nothing held erased): the `skippedDrop` entries beyond the
     `skippedInc` ones, the leaked increments, or the reverse, which the
-    counts' history would exclude (Missing, below); where the
+    counts' history would exclude for histories with no such transition
+    as a frozen argument marked persistent between a skipped increment
+    and its drop (`BigTempLive` does not rule it out) (Missing,
+    below); where the
     argument's count is a raw one (`rawCount`, the multi-threaded bands
     above `LEAN_RC_STUCK_ST` included) the invariant needs it, and at a
     persistent or stuck count, which the invariant does not balance, it
@@ -1242,7 +1245,11 @@ and its exit are on main.
     ends with the ledger `L₀ ++ T`, `L₀` holding the contract's entries,
     and the invariant exactly when with the residue in `T`'s place
     (`BigResult.tempBoundary`, a ledger statement at any later state of
-    the run). Tests
+    the run; the contract's segment uninterrupted, other threads' steps
+    inside it not covered). That the runtime's run is a labelled run is
+    trusted and limited to executions representable as whole primitives
+    (two increments both checked at `LEAN_RC_STICKY + 1` before either
+    commits both write, which no whole-primitive order gives). Tests
     (`tests/LeanObjectModelTests/BigTemp.lean`): a live argument carried
     to `LEAN_RC_STICKY_DROP` between the increment and the drop, admitted
     by `BigTempLive`, rejected by `BigTempQuiet`, its residue one
@@ -1254,7 +1261,9 @@ and its exit are on main.
     derived; and a labelled run whose increment carries a live count
     (`LEAN_RC_STICKY_DROP + 1`) into the sticky-drop band and whose drop
     then skips (`TempRun.dec` at an unchanged count), its boundary
-    residue one `skippedDrop` the invariant needs. The calls that run
+    residue one `skippedDrop` the invariant needs; and one of two pairs
+    from `LEAN_RC_STICKY + 1`, a leak and then a pair skipped both ways,
+    whose three entries the boundary reduces to one `skippedDrop`. The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
   - The closure and big-number contracts as runs of the call's own
@@ -1607,7 +1616,8 @@ and its exit are on main.
       temporary is in `BigTempLive`'s window, not in `TempRun`'s, whose
       derivation takes nothing stored); and that the residue at a
       boundary has the leaked increments' sign (`d ≥ i`: no skipped
-      increment whose drop wrote; `Headroom` with a `skippedInc` keeps
+      increment whose drop wrote, for histories with no transition such
+      as a frozen argument marked persistent between the two; `Headroom` with a `skippedInc` keeps
       pending drops from raising the count above `LEAN_RC_STICKY_DROP`,
       so from a return to a live count, though not from leaving the
       frozen band for the sticky-drop one, and a trace argument is not

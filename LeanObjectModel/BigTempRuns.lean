@@ -14,12 +14,12 @@ public import LeanObjectModel.OwnRuns
 own steps (`SharedBig.ownRun`, `BigResult.ownRun`), a temporary
 reference not a step of theirs. Here those runs are placed in a labelled
 run (`TempRun`, `BigTempLive.lean`): the call's temporary steps on an
-argument `a` and other threads' steps around them, anywhere. A contract's
+argument `a` and other threads' steps around them. A contract's
 run consumes no reference (`c = 0`), so each of its steps is a `TempRun`
 step (`TempRun.ofGRun`); runs compose (`TempRun.append`). So the run of a
-big-number call at a live shared count, temporaries before and after the
-contract's steps, other threads' steps anywhere, its result's
-`lean_inc` among the contract's steps, is a labelled run, and at its end
+big-number call at a live shared count, temporaries and other threads'
+steps before and after the contract's steps, its result's `lean_inc`
+among the contract's steps, is a labelled run, and at its end
 (`TempRun.boundary`) the ledger is `L₀ ++ T`, `L₀` holding the contract's
 entries (the result's increment's skips) and the other threads', and the
 invariant holds exactly when with `T`'s residue `R` in its place: the
@@ -29,9 +29,14 @@ accounted. `R` is signed and the end is any prefix of the call's: a
 `skippedDrop` of a drop that skipped after its increment wrote (the
 leaked-increment reading, `R` all `skippedDrop`s, is for a closed log
 and needs the counts' history, STATUS, Missing). The
-temporaries interleaved with the contract's own steps are also labelled
-runs (`TempRun.ofGRun` of each part); the corollaries below state the
-common shape, the temporaries around the contract.
+contract's own segment is uninterrupted here (`BigResult.ownRun`): other
+threads' steps inside it are not covered, and the contract is not shown
+to hold with them (another thread's increment of a shared result between
+the scratch work and the return's retain changes the count the
+contract's entry view fixes). `TempRun.ofGRun` and `TempRun.append`
+compose segments each separately justified, and do not supply those
+proofs; the corollaries below state the common shape, the temporaries
+around the contract.
 -/
 
 @[expose] public section

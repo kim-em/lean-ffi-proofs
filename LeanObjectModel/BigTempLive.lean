@@ -154,7 +154,13 @@ and logged, each with the count it found:
 The labels are the attribution `BigTempLive` assumes; here they are part
 of the run, and `TempRun.bigTempLive` derives the window assumption from
 them. That the runtime's run of a big-number call is such a run, its
-temporaries the steps labelled, is the trusted part. An `OwnStep` changes
+temporaries the steps labelled, is the trusted part, and it is limited
+to executions representable as whole primitives: it does not follow
+from the runtime premises. Two threads can both check a count at
+`LEAN_RC_STICKY + 1` before either increment commits, and both write,
+while in either whole-primitive order the second finds
+`LEAN_RC_STICKY` and skips; such an execution is not a `TempRun`
+(the atomic model, `RCEnvStep`, splits the check from the commit). An `OwnStep` changes
 no single-threaded object the caller protects, so for a protected `a`
 this models a multi-threaded (or persistent) argument; a protected
 single-threaded one, whose temporaries write its count, is outside it
@@ -478,7 +484,9 @@ temporary an entry is from. The heap is unchanged.
   most `LEAN_RC_STICKY`, or `T` has no `skippedInc`, or the residue keeps
   one (otherwise erasing a pair can drop the last entry that made the
   bound consult `a`'s pending drops: above `LEAN_RC_STICKY` the bound
-  binds them only while a `skippedInc` stands); and a drop's ledger
+  binds them only while an undercounting entry stands, a `skippedInc`
+  or a negative `reset`, so erasing the last `skippedInc` removes the
+  bound only when no other such entry keeps it); and a drop's ledger
   condition when the drop cannot exhaust `a` (`not_dropExhausts_of_untracked`). -/
 theorem RunState.tempLiveProject {a : Nat} (s : RunState) {L₀ T : List InFlight}
     (hT : ∀ y ∈ T, y = .skippedInc a ∨ y = .skippedDrop a) (hL : s.g.L.Perm (L₀ ++ T))
