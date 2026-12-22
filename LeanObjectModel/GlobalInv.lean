@@ -18,8 +18,9 @@ carries a signed ledger of transfers in flight, and objects being
 deleted have a state of their own, deletion in progress.
 
 - `InFlight`: one entry of the ledger. Its `weight` is `-1` when the
-  count is behind the references (an edge written before its
-  increment, `incPending`; an edge still in its object whose ownership
+  count is behind the references (a reference acquired, or an edge
+  written, before its increment, `incPending`; such an edge's pending
+  increment attributed to it, `edgeInc`; an edge still in its object whose ownership
   is elsewhere with no count written (its drop pending or done, or the
   pointer copied or moved without a count), `stale`; an increment skipped at a
   frozen count, `skippedInc`), and `+1` when it is ahead (a released
@@ -131,12 +132,23 @@ namespace LeanObjectModel
 object (PLAN.md, milestone 5). -/
 inductive InFlight where
   /-- A reference to `a` that its count does not include yet, its
-  increment not yet made: an edge written before its increment
-  (`lean_copy_expand_array` writes a child into its fresh result, then
-  increments it), or a reference acquired whose increment has passed its
-  check and not made its atomic add. The check, when it finds a frozen
-  count, turns it into `skippedInc`. Weight `-1`. -/
+  increment not yet made: a reference acquired whose increment has passed its
+  check and not made its atomic add, or an edge written before its
+  increment (`lean_copy_expand_array` writes a child into its fresh
+  result, then increments it) that the ledger does not attribute to its
+  edge (`edgeInc` does). The check, when it finds a frozen count, turns
+  it into `skippedInc`. Weight `-1`. -/
   | incPending (a : Nat)
+  /-- An edge to `a` in the object at `src` written before its
+  increment, the increment pending: `lean_copy_expand_array` filling its
+  fresh result from a shared source, `lean_mk_array` filling its slots
+  after the first, before their increments. The pending increment of an
+  `incPending a` entry, attributed to the edge it is for
+  (`GlobalCount.attributeEdge`); it goes when the increment commits, and
+  becomes a `skippedInc` if the check finds a frozen count. Not a
+  `stale` entry (`src` is `none` for it): `a` is allocated and not being
+  deleted, and the edge will own its reference. Weight `-1`. -/
+  | edgeInc (src a : Nat)
   /-- A reference to `a` released whose decrement has not committed: a
   drop that passed its check (`lean_dec_ref_cold` reads the count, then
   adds 1 atomically), or an edge removed before its drop. Weight `+1`. -/
@@ -173,12 +185,12 @@ inductive InFlight where
 
 /-- The object whose count an entry corrects. -/
 def InFlight.target : InFlight → Nat
-  | .incPending a | .decPending a | .stale _ a | .skippedDrop a | .skippedInc a | .ghost a
-  | .reset a _ => a
+  | .incPending a | .edgeInc _ a | .decPending a | .stale _ a | .skippedDrop a | .skippedInc a
+  | .ghost a | .reset a _ => a
 
 /-- The sign of an entry's correction: the count minus the references. -/
 def InFlight.weight : InFlight → Int
-  | .incPending _ | .stale _ _ | .skippedInc _ => -1
+  | .incPending _ | .edgeInc _ _ | .stale _ _ | .skippedInc _ => -1
   | .decPending _ | .skippedDrop _ | .ghost _ => 1
   | .reset _ d => d
 

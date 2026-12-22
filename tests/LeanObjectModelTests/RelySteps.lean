@@ -315,7 +315,8 @@ theorem envStep {rd : ByteReader} (hV : V₀.WF A rd) :
       rw [Prim.no_gain (.decRef (L₂ := []) (pre hV) (drop rd) (by simp) skips) ho ho' y]
       exact Nat.lt_irrefl _), rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [s₀])⟩
   · show GlobalInv V₁ (s₁ rd).g.held [] []
     rw [s₁_held]
     exact ⟨globalCount_of_check (l := l₁) (by decide), fun _ h => by cases h⟩
@@ -463,6 +464,7 @@ theorem discipline₀ (rd : ByteReader) : Discipline Q caller (s₀ rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s₀])
 
 /-- A reader holding the box's tag byte and payload. -/
 def view : ByteReader := fun x =>
@@ -557,6 +559,7 @@ theorem disciplineNeg (rd : ByteReader) : Discipline Q caller (sNeg rd) where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [sNeg])
 
 /-- Freeing the box is not a `Rely` step for the caller. -/
 theorem freeing_not_rely (rd : ByteReader) {H' : LeanHeap} (h : H' 0x40 = none) :
@@ -634,6 +637,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s, ArrayGlobal.L])
 
 /-- The earlier committedness failed here, at the element whose
 increment is pending. -/
@@ -696,6 +700,7 @@ theorem discipline_v : Discipline Q hf sv where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [sv, ArrayGlobal.L])
 
 /-- The third thread's drop of its reference to `0x300` meets both
 consumption rules of `OtherStep`. -/
@@ -762,6 +767,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 /-- The earlier `Retained`, with roots and paths inside `Q`, did not
 reach the box. -/
@@ -974,6 +980,7 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.intMax).WF A rd) :
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp)
 
 /-- A tracked count (`-2`) with a negative correction: a state of the
 invariant (two references counted of three held), outside the
@@ -1094,6 +1101,7 @@ theorem discipline : Discipline Q hf s where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s])
 
 theorem step : OtherStep A Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
@@ -1105,7 +1113,8 @@ theorem step : OtherStep A Q hf c p s s' := by
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [s])⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; split <;> omega
   · -- the stored `v` is multi-threaded already
@@ -1311,6 +1320,17 @@ example {c : Nat → Nat} {s' : RunState} :
     rcases ha.produced (x := 0x80) (by decide) with h0 | ⟨a, -, hc, -⟩
     · cases h0
     · have := hcm a; rw [hc, single_self] at this; exact absurd this (by simp [s])
+  | @update y o o' hu =>
+    -- an update produces a reference its object held: neither object holds one
+    have h1 := hu.act.produced (z := 0x80) (by decide)
+    have ho := hu.obj
+    by_cases e1 : y = 0x40
+    · subst e1; simp [s, l, LeanHeap.ofList, List.lookup] at ho; subst ho
+      simp [box, ObjBody.refs, ObjBody.fields] at h1
+    · by_cases e2 : y = 0x80
+      · subst e2; simp [s, l, LeanHeap.ofList, List.lookup] at ho; subst ho
+        simp [leafSt, ObjBody.refs, ObjBody.fields] at h1
+      · simp [s, l, LeanHeap.ofList, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2] at ho
 
 end OwnReach
 
@@ -1522,7 +1542,8 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   refine .env ((start rd hV).otherStep hinv₀ hsh₀ (RunState.consumed_of_nil rfl fun q => ?_) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
-    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))) ?_
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ _ h => absurd h (by simp [s₀]))) ?_
   · have := le₁ q
     simp only [s₀, held₁] at this ⊢
     by_cases e : q = 0x400
@@ -1535,7 +1556,8 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   refine .env ((scan rd hV).otherStep hinv₁ hsh₁ (RunState.consumed_of_nil rfl fun q => le₁ q) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
-    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))) ?_
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ _ h => absurd h (by simp [t₁]))) ?_
   · obtain rfl := footprint hq
     show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
     decide
@@ -1543,14 +1565,16 @@ theorem run {rd : ByteReader} (hV : V₀.WF A rd) :
   refine .env ((free rd hV).otherStep (inv₃ hV) hsh₃ (RunState.consumed_of_nil rfl fun q => le₃ q) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inr (.inr (.inl rfl))) (show mine₃ 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
-    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))) ?_
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ _ h => absurd h (by simp [t₃, L₃]))) ?_
   · obtain rfl := footprint hq
     show 0 + mine₃ 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) L₃ ≤ held₃ 0x40
     decide
   refine .env ((finish rd).otherStep hinv₄ hsh₄ (RunState.consumed_of_nil rfl fun q => le₃ q) (RunState.pending_of_nil rfl fun q hq _ => ?_) rfl
     (fun x o ho hpos _ => no_st (.inr (.inr (.inr rfl))) (show mine₃ 0x400 = 0 by decide) x o ho hpos)
     rfl rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
-    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))) (.done _)
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (fun _ _ h => absurd h (by simp [t₄]))) (.done _)
   · obtain rfl := footprint hq
     show 0 + mine₃ 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₃ 0x40
     decide
@@ -1724,6 +1748,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [u₀])
 
 theorem run {rd : ByteReader} (hV : V.WF A rd) :
     GRun (OwnStep A (fun _ => False) (fun _ => 0)) (OtherStep A (fun _ => False) (fun _ => 0))
@@ -1744,24 +1769,26 @@ theorem run {rd : ByteReader} (hV : V.WF A rd) :
       (∀ q, c q ≤ s.g.held q) → s.mine = (fun _ => 0) → s'.mine = s.mine →
       s'.g.raw = s.g.raw → s'.g.resv = s.g.resv → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
       (∀ b, ¬ (s.mineTok b ∨ s.hfTok b)) → s'.g.marks = s.g.marks → s.g.marks = [] →
+      (∀ r a, s.g.L.count (.edgeInc r a) = 0) →
       OtherStep A (fun _ => False) (fun _ => 0) c (fun _ => 0) s s' :=
-    fun h hinv hsh hc hm hm' hraw hresv hmt hht h0 hmk hnil => h.otherStep hinv hsh
+    fun h hinv hsh hc hm hm' hraw hresv hmt hht h0 hmk hnil hL => h.otherStep hinv hsh
       (RunState.consumed_of_nil hnil fun q => by rw [hm]; exact hc q)
       (fun _ h => h.elim) hm' (fun x _ _ _ _ => by rw [hm]) hraw hresv hmt hht
       (fun b hb => absurd hb (h0 b)) hmk (fun _ h => absurd h (GState.not_reserved_nil hnil _))
-      fun _ h => absurd h (GState.not_reserved_nil hnil _)
+      (fun _ h => absurd h (GState.not_reserved_nil hnil _))
+      fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0)
   refine .env (adm (start rd hV) hinv₀ hsh₀ (start rd hV).consumed_le rfl rfl rfl rfl rfl rfl
-    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl) ?_
+    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₀])) ?_
   refine .env (adm (push rd hV) hinv₁ hsh₁ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
-    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl) ?_
+    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₁])) ?_
   refine .env (adm (freeP rd hV) hinv₂ hsh₂ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
-    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl) ?_
+    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₂])) ?_
   refine .env (adm (pop rd hV) hinv₃ hsh₃ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
-    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl) ?_
+    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₃])) ?_
   refine .env (adm (freeC rd hV) hinv₄ hsh₄ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
-    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl) ?_
+    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₄])) ?_
   exact .env (adm (finish rd) hinv₅ hsh₅ (fun _ => Nat.zero_le _) rfl rfl rfl rfl rfl rfl
-    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl) (.done _)
+    (fun _ h => by rcases h with h | h <;> cases h) rfl rfl (fun _ _ => by simp [u₅])) (.done _)
 
 /-- The run ends in the discipline, with both objects freed and no
 deletion in progress. -/
@@ -1844,6 +1871,7 @@ theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) 
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [a₀])
 
 theorem alloc (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (a₀ rd).g (a₁ rd).g :=
   .alloc (p := 0x40) (n := 8) (by decide) (by decide)
@@ -1882,12 +1910,13 @@ theorem run (rd : ByteReader) :
   have hz : ∀ {s s' : RunState}, AllocStep A (fun _ => 0) (fun _ => 0) s.g s'.g → s.g.Inv →
       s.mine = (fun _ => 0) → s'.mine = s.mine → s.mineTok = (fun _ => False) →
       s.hfTok = (fun _ => False) → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
-      s'.g.marks = s.g.marks → s.g.marks = [] →
+      s'.g.marks = s.g.marks → s.g.marks = [] → (∀ r a, s.g.L.count (.edgeInc r a) = 0) →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h hinv h0 hm hmt hht hmt' hht' hmk hnil => h.otherStep hinv (RunState.consumed_of_nil hnil fun _ => by rw [h0]; exact Nat.zero_le _)
+    fun h hinv h0 hm hmt hht hmt' hht' hmk hnil hL => h.otherStep hinv (RunState.consumed_of_nil hnil fun _ => by rw [h0]; exact Nat.zero_le _)
       (fun _ h => h.elim) hm hmt' hht' (fun b hb => by
         rw [hmt, hht] at hb; rcases hb with h | h <;> cases h) hmk
-      (fun _ h => absurd h (GState.not_reserved_nil hnil _)) fun _ h => absurd h (GState.not_reserved_nil hnil _)
+      (fun _ h => absurd h (GState.not_reserved_nil hnil _)) (fun _ h => absurd h (GState.not_reserved_nil hnil _))
+      fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0)
   have hinv₀ := (discipline rd).inv
   have hinv₁ := (alloc rd).inv hinv₀
   have hinv₃ := (adopt rd).inv hinv₁
@@ -1898,10 +1927,11 @@ theorem run (rd : ByteReader) :
       (RunState.consumed_of_nil rfl fun _ => by simp [a₁, C, ObjBody.refs, ObjBody.fields])
       (fun _ h => h.elim) rfl rfl rfl (fun _ h => by rcases h with h | h <;> cases h) rfl
       (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
-  exact .env (hz (alloc rd) hinv₀ rfl rfl rfl rfl rfl rfl rfl rfl)
-    (.env (hz (init rd) hinv₁ rfl rfl rfl rfl rfl rfl rfl rfl)
-    (.env hadopt (.env (hz (reserve rd) hinv₃ rfl rfl rfl rfl rfl rfl rfl rfl)
-    (.env (hz (free rd) hinv₄ rfl rfl rfl rfl rfl rfl rfl rfl) (.done _)))))
+      (fun _ _ h => absurd h (by simp [a₁]))
+  exact .env (hz (alloc rd) hinv₀ rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₀]))
+    (.env (hz (init rd) hinv₁ rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₁]))
+    (.env hadopt (.env (hz (reserve rd) hinv₃ rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₃]))
+    (.env (hz (free rd) hinv₄ rfl rfl rfl rfl rfl rfl rfl rfl (fun _ _ => by simp [a₄])) (.done _)))))
 
 /-- The run ends in the discipline, with `C` published at `0x40`, held
 once, allocator-backed, and no block pending or storage token left. -/
@@ -2006,6 +2036,7 @@ theorem disciplineC (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0)
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [c₀])
 
 theorem poke_writes (rd : ByteReader) : WritesOnly rd (poke rd) 0x40 8 := fun x hx => by
   simp only [poke]; split
@@ -2037,12 +2068,13 @@ theorem runC (rd : ByteReader) :
       (s'.g.raw ++ s'.g.resv).count (0x100, 8) = (s.g.raw ++ s.g.resv).count (0x100, 8) →
       s'.g.V.pending.count (0x100, 8) = s.g.V.pending.count (0x100, 8) →
       (∀ x, 0x100 ≤ x → x < 0x108 → s'.g.rd x = s.g.rd x) →
-      s'.g.marks = s.g.marks → s.g.marks = [] →
+      s'.g.marks = s.g.marks → s.g.marks = [] → (∀ r a, s.g.L.count (.edgeInc r a) = 0) →
       OtherStep A (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) s s' :=
-    fun h hinv h0 hm hmt hht hmt' hht' hr hp hb hmk hnil =>
+    fun h hinv h0 hm hmt hht hmt' hht' hr hp hb hmk hnil hL =>
       h.otherStep hinv (RunState.consumed_of_nil hnil fun _ => by rw [h0]; exact Nat.zero_le _) (fun _ h => h.elim) hm hmt' hht'
         (keepsC hmt hht hr hp hb) hmk (fun _ h => absurd h (GState.not_reserved_nil hnil _))
-        fun _ h => absurd h (GState.not_reserved_nil hnil _)
+        (fun _ h => absurd h (GState.not_reserved_nil hnil _))
+        fun r a h => absurd h (by rw [hL r a]; exact Nat.lt_irrefl 0)
   have h₁ : AllocStep A (fun _ => 0) (fun _ => 0) (c₀ rd).g (c₁ rd).g :=
     .alloc (p := 0x40) (n := 8) (by decide) (by decide)
       ⟨fun a o h => by simp [c₀, Vc, LeanHeap.ofList] at h, by simp only [c₀]; decide,
@@ -2063,11 +2095,11 @@ theorem runC (rd : ByteReader) :
   have hinv₁ := h₁.inv hinv₀
   have hinv₂ := hw.inv hinv₁
   exact .env (hz h₁ hinv₀ rfl rfl rfl rfl rfl rfl (by simp only [c₀, c₁]; decide)
-      (by simp only [c₀, c₁, Vc₁, Vc]; decide) (fun _ _ _ => rfl) rfl rfl)
+      (by simp only [c₀, c₁, Vc₁, Vc]; decide) (fun _ _ _ => rfl) rfl rfl (fun _ _ => by simp [c₀]))
     (.env (hz hw hinv₁ rfl rfl rfl rfl rfl rfl (by simp only [c₁, c₁w])
-      (by simp only [c₁, c₁w]) hpoke rfl rfl)
+      (by simp only [c₁, c₁w]) hpoke rfl rfl (fun _ _ => by simp [c₁]))
     (.env (hz h₂ hinv₂ rfl rfl rfl rfl rfl rfl (by simp only [c₁w, c₂]; decide)
-      (by simp only [c₁w, c₂, Vc₂, Vc₁, Vc]; decide) (fun _ _ _ => rfl) rfl rfl) (.done _)))
+      (by simp only [c₁w, c₂, Vc₂, Vc₁, Vc]; decide) (fun _ _ _ => rfl) rfl rfl (fun _ _ => by simp [c₁w])) (.done _)))
 
 /-- Bytes that lay out the view with the caller's pending block. -/
 theorem wfC : ∃ rd, Vc.WF A rd := by
@@ -2405,6 +2437,7 @@ theorem discipline₀ : Discipline Q hf s₀ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [s₀])
 
 /-- The stale entries change only at `y`. -/
 theorem stale_at {L L' : List InFlight} {y z : Nat}
@@ -2424,7 +2457,8 @@ theorem giveUp : OtherStep A Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => absurd (hsame x) hx, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [s₀])⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · subst hq; decide
   · rcases hx with hx | hx
@@ -2464,7 +2498,8 @@ theorem store : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [s₁])⟩
   · show 0 + 0 + hf q ≤ held₁ q
     have := hf_le q; simp only [held₁]; omega
   · subst hq; decide
@@ -2503,7 +2538,8 @@ theorem retag : OtherStep A Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [s₂])⟩
   · show 0 + 0 + hf q ≤ held₂ q
     have := hf_le q; simp only [held₂, held₁]; omega
   · subst hq; decide
@@ -2579,6 +2615,7 @@ theorem discipline₄ : Discipline Q hf t₄ where
   disjoint := List.nodup_nil
   reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
   markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge _ _ h := absurd h (by simp [t₄])
 
 /-- The store of `lean_box(0)` over the dangling word. -/
 theorem storeDangling : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := by
@@ -2596,7 +2633,8 @@ theorem storeDangling : OtherStep A Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ := 
     fun q => ?_, fun q hq _ => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
-    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _)⟩
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ _ h => absurd h (by simp [t₄])⟩
   · show 0 + 0 + hf q ≤ heldOf hl q
     have := hf_le q; omega
   · subst hq; decide

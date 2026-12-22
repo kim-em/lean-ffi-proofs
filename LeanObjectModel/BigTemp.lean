@@ -675,6 +675,7 @@ theorem OtherStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A 
   | @slot _ _ _ _ y _ _ _ _ _ hQy _ _ hV =>
     refine hsame ?_
     rw [hV]; exact ite_eq_right_iff.mpr fun e => absurd (e ▸ hq) hQy
+  | update hu => exact hsame (hu.heap_ne fun e => hu.notQ (e ▸ hq))
 
 /-- **The call's own step keeps a frozen protected object frozen.** -/
 theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf c p s s')
@@ -683,8 +684,9 @@ theorem OwnStep.frozen {c p : Nat → Nat} {s s' : RunState} (h : OwnStep A Q hf
     ∃ o', s'.g.V.heap a = some o' ∧ rcKind o'.1.rc = .mtFrozen := by
   have hd' := (h.discipline hd).2.1
   obtain ⟨o', ho'⟩ := Option.isSome_iff_exists.mp (hd'.present a hq)
-  obtain ⟨fresh, hmv⟩ := (h.facts hd.inv).move
-  exact ⟨o', ho', (hmv.2.2 a o o' ho ho').2.frozen hfz⟩
+  rcases (h.facts hd.inv).cases ho ho' with ⟨-, hmv, -⟩ | ⟨hnq, -⟩
+  · exact ⟨o', ho', hmv.frozen hfz⟩
+  · exact absurd hq hnq
 
 /-- **Along a run of the call among other threads, from a state of the
 ownership discipline, a frozen protected object stays frozen**, outside

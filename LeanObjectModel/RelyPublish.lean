@@ -467,6 +467,9 @@ theorem EnvStep.laidOff {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GState
   | alloc h hmk => exact .inr fun R hR hV => h.laidOff hinv hmk R hR hV
   | slot hy ha _ _ _ _ hV' _ _ _ _ hw ho =>
     exact .inl fun _ hV => by rw [hV']; exact (hV.setObj hy ha.extent hw ho).mono fun _ h => .inl h
+  | update hu =>
+    exact .inl fun _ hV => by
+      rw [hu.view]; exact (hV.setObj hu.obj hu.act.extent hu.writes hu.objAt).mono fun _ h => .inl h
   | walk hw =>
     obtain ⟨N, hW⟩ := hw.writes
     refine .inl fun _ hV => (hV.markWrites (fun c hc => ?_)
@@ -509,6 +512,8 @@ theorem OwnStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     cases h with
     | prim hp => exact hp.1.laid hV.present
     | alloc ha _ _ _ _ _ hreads => exact ha.laidOwn (fun x o h h' => (hreads x o h h').1) hV.present
+    | update hu =>
+      rw [hu.view]; exact hV.present.setObj hu.obj hu.act.extent hu.writes hu.objAt
   refine hl.mono_on fun a _ hX =>
     (Classical.em (Visible hf s' a)).elim (fun hv => .inl ?_) .inr
   rw [hD]
@@ -527,7 +532,7 @@ references its own consumed ones leave (`OtherStep`). -/
 theorem OtherStep.laid {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Q hf c p s s') (hd : Discipline Q hf s) (hV : s.Laid A hf) :
     s'.Laid A hf := by
-  obtain ⟨M, -, hvb, hMo, -, -⟩ := h.visible_back hd
+  obtain ⟨M, -, hvb, hMo, -, -, -⟩ := h.visible_back hd
   have hm : s'.mine = s.mine := h.mine_eq
   rcases h.1.laidOff hd.inv with hl | hl
   · have hM : s.g.V.LaidOff A (· ∉ M) s.g.rd :=
@@ -770,6 +775,7 @@ theorem EnvStep.tokens {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GStat
   | walk hw =>
     obtain ⟨N, hW⟩ := hw.writes
     exact ht.keep hw.kept.2.2.1 hw.kept.2.2.2 (by rw [hW.2.2.1.1])
+  | update hu => exact ht.keep hu.raw hu.resv (by rw [hu.view])
 
 /-- The call's own step keeps the storage tokens well formed. -/
 theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
@@ -777,6 +783,7 @@ theorem OwnStep.tokens {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunStat
   cases h with
   | prim hp => exact ht.keep hp.store.1 hp.store.2 (hp.1.pending_eq hV)
   | alloc ha => exact ha.tokens hV ht
+  | update hu => exact ht.keep hu.raw hu.resv (by rw [hu.view])
 
 /-- **Along a run, the storage tokens stay well formed**: from a state
 of the discipline laid out, with well-formed tokens. So a reservation's
@@ -1045,6 +1052,7 @@ theorem EnvStep.pendWrites {X Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : G
   | write hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hx (Nat.le_refl _) hw)
   | del h => exact none (h.pendKept hV)
   | slot hy _ _ _ _ _ _ _ _ _ _ hw => exact none (hV.pendKept_obj hy (Nat.le_refl _) hw)
+  | update hu => exact none (hV.pendKept_obj hu.obj (Nat.le_refl _) hu.writes)
   | walk hw =>
     obtain ⟨N, hW⟩ := hw.writes
     exact none (hV.pendKept_counts (W := (· ∈ N))
@@ -1066,6 +1074,7 @@ theorem OwnStep.pendKept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunSt
   cases h with
   | prim hp => exact hp.1.pendKept hV q hq
   | alloc _ _ _ hoth => exact (hoth q (ht.2.2.2 q hq) hnm).2.2
+  | update hu => exact hV.present.pendKept_obj hu.obj (Nat.le_refl _) hu.writes q hq
 
 /-- **Along a run, the caller's tokens keep their blocks' bytes**: from a
 state of the discipline laid out, with well-formed tokens, a block the
