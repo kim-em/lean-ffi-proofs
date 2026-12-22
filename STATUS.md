@@ -1230,9 +1230,10 @@ and its exit are on main.
     exhaust, so neither refers to the fresh address, `Unreferenced`).
     The retirement's "no entry from it" is derived from the discipline
     (`Discipline.noSrc_of_mine`: no `stale` entry is from an object the
-    call holds), not assumed. The address profile is at most `2 ^ 48`
-    wide (`hA`), so `FreshBlock`'s block is packable and within
-    `mallocMax`, as `AllocStep.alloc` asks. The retired block is an
+    call holds), not assumed. The environment's grants are packable
+    and within `mallocMax` (`RuntimeEnv.Packable`, which a profile no
+    wider than `2 ^ 48` gives, and a size bound), as `AllocStep.alloc`
+    asks and `FreshBlock` does not say. The retired block is an
     ordinary raw token of the call's: the model admits the call's
     writing or adopting it before its free, which `apply_oversat` does
     not do (an over-approximation of the call's steps; `FreeRetired`
