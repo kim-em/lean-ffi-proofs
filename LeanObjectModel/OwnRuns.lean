@@ -1034,4 +1034,148 @@ theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     · show s.mine q - single a q + p q + single r q - _ = _
       rw [hrefs, hpw]; have := hca q; simp only [hrs, ite_false]; split <;> omega
 
+/-! ## A fresh block pending through a release
+
+`fix_args` allocates its closure's block, writes it, releases `f`, and
+only then returns the closure: the release runs while the block is
+pending, not yet an object. The contract states the release on the view
+with the closure added (`V.addObj r o`); on a view where its block is
+pending instead, the release is the same, provided no object the drop
+can exhaust refers to `r` (the deletion loop then never reaches `r`). -/
+
+theorem decChildren_congr {r : Nat} : ∀ (cs : List Nat) (cnt cnt' : Nat → Int) (todo : List Nat),
+    r ∉ cs → (∀ x, x ≠ r → cnt x = cnt' x) →
+    (decChildren cnt todo cs).2 = (decChildren cnt' todo cs).2 ∧
+      (∀ x, x ≠ r → (decChildren cnt todo cs).1 x = (decChildren cnt' todo cs).1 x) ∧
+      (r ∉ todo → r ∉ (decChildren cnt todo cs).2)
+  | [], _, _, _, _, h => ⟨rfl, h, id⟩
+  | c :: cs, cnt, cnt', todo, hr, h => by
+    have hc : c ≠ r := fun e => hr (e ▸ List.mem_cons_self)
+    have hr' : r ∉ cs := fun hm => hr (List.mem_cons_of_mem _ hm)
+    simp only [decChildren, h c hc]
+    cases hd : decRef (cnt' c) with
+    | some v =>
+      exact decChildren_congr cs _ _ todo hr' fun x hx => by
+        split
+        · rfl
+        · exact h x hx
+    | none =>
+      have := decChildren_congr cs cnt cnt' (c :: todo) hr' h
+      exact ⟨this.1, this.2.1, fun ht => this.2.2 (by simp [Ne.symm hc, ht])⟩
+
+/-- The deletion loop with an object `R` added at an address `r` no
+freed object refers to, and that the loop does not start at, frees the
+same objects. -/
+theorem delLoop_set {H : LeanHeap} {r : Nat} {R : Obj} (hr : H r = none) :
+    ∀ (fuel : Nat) (cnt cnt' : Nat → Int) (o : Nat) (todo F : List Nat),
+      (∀ x, x ≠ r → cnt x = cnt' x) → o ≠ r → r ∉ todo →
+      (∀ c ∈ F, ∀ oc, H c = some oc → r ∉ oc.2.refs) →
+      delLoop (H.set r R) fuel cnt o todo = some F → delLoop H fuel cnt' o todo = some F
+  | 0, _, _, _, _, _, _, _, _, _, h => by simp [delLoop] at h
+  | fuel + 1, cnt, cnt', o, todo, F, hc, ho, ht, hF, h => by
+    have hset : (H.set r R) o = H o := by simp [LeanHeap.set, ho]
+    simp only [delLoop, hset] at h ⊢
+    cases hob : H o with
+    | none => simp [hob] at h
+    | some ob =>
+      simp only [hob, bind, Option.bind] at h ⊢
+      have hoF : o ∈ F := by
+        split at h
+        · cases h; exact List.mem_cons_self
+        · obtain ⟨F', -, rfl⟩ := Option.map_eq_some_iff.mp h; exact List.mem_cons_self
+      have hrd : r ∉ delRefs ob.2 := by
+        have := hF o hoF ob hob
+        unfold delRefs; split <;> simpa using this
+      obtain ⟨e2, e1, e3⟩ := decChildren_congr (delRefs ob.2) cnt cnt' todo hrd hc
+      have ht' := e3 ht
+      generalize decChildren cnt todo (delRefs ob.2) = d at h e1 e2 ht'
+      generalize decChildren cnt' todo (delRefs ob.2) = d' at e1 e2 ⊢
+      obtain ⟨k, l⟩ := d
+      obtain ⟨k', l'⟩ := d'
+      simp only at e1 e2 ht' h ⊢
+      subst e2
+      cases l with
+      | nil => exact h
+      | cons o' rest =>
+        simp only at h ⊢
+        obtain ⟨F', hF', rfl⟩ := Option.map_eq_some_iff.mp h
+        have ho' : o' ≠ r := fun e => ht' (e ▸ List.mem_cons_self)
+        have hrest : r ∉ rest := fun hm => ht' (List.mem_cons_of_mem _ hm)
+        rw [delLoop_set hr fuel k k' o' rest F' e1 ho' hrest
+          (fun c hc => hF c (List.mem_cons_of_mem _ hc)) hF']
+        rfl
+
+theorem edgesFrom_eq_zero {H : LeanHeap} {S : List Nat} {c : Nat}
+    (h : ∀ b ∈ S, ∀ ob, H b = some ob → ob.2.refs.count c = 0) : edgesFrom H S c = 0 := by
+  induction S with
+  | nil => rfl
+  | cons b S ih =>
+    rw [edgesFrom_cons, ih fun b' hb' => h b' (List.mem_cons_of_mem _ hb')]
+    cases hb : H b with
+    | none => rfl
+    | some ob => simp [h b List.mem_cons_self ob hb]
+
+theorem edgesFrom_set_off {H : LeanHeap} {S : List Nat} {r : Nat} {R : Obj} (hS : ∀ b ∈ S, b ≠ r)
+    (c : Nat) : edgesFrom (H.set r R) S c = edgesFrom H S c :=
+  edgesFrom_congr (fun b hb => by simp [LeanHeap.set, hS b hb]) c
+
+/-- What a drop can exhaust with an object `R` at count 1 added at an
+address `r` that no object the drop can exhaust without it refers to:
+the same objects, never `r`. -/
+theorem DropExhausts.of_set {H : LeanHeap} {a r : Nat} {R : Obj} (hr : H r = none)
+    (hR : R.1.rc = 1) (hra : r ≠ a)
+    (hno : ∀ b, DropExhausts H a b → ∀ ob, H b = some ob → ob.2.refs.count r = 0) {c : Nat}
+    (h : DropExhausts (H.set r R) a c) : c ≠ r ∧ DropExhausts H a c := by
+  induction h with
+  | @mk c o n Rl hc hn hnd _ hle ih =>
+    have hRl : ∀ b ∈ Rl, b ≠ r := fun b hb => (ih b hb).1
+    rw [edgesFrom_set_off hRl] at hle
+    by_cases e : c = r
+    · subst e
+      simp only [LeanHeap.set, ite_true, Option.some.injEq] at hc
+      subst hc
+      rw [hR] at hn
+      have hn1 : n = 1 := by simp [rcKind, RcKind.logical] at hn; omega
+      rw [edgesFrom_eq_zero fun b hb ob hob => hno b (ih b hb).2 ob hob] at hle
+      simp [hra] at hle; omega
+    · refine ⟨e, .mk Rl (by simpa [LeanHeap.set, e] using hc) hn hnd (fun b hb => (ih b hb).2) hle⟩
+
+/-- **A deletion with a fresh object beside it**: with `R` (count 1)
+added at `r`, an address no object the drop can exhaust refers to, the
+deletion from `a ≠ r` frees the same objects, not `r`, and leaves `R`
+as it is. -/
+theorem Deletion.of_set {H H'' : LeanHeap} {a r : Nat} {R : Obj} {F : List Nat}
+    (hD : Deletion (H.set r R) a F H'') (hr : H r = none) (hR : R.1.rc = 1) (hra : r ≠ a)
+    (hno : ∀ b, DropExhausts H a b → ∀ ob, H b = some ob → ob.2.refs.count r = 0) :
+    r ∉ F ∧ H'' r = some R ∧ Deletion H a F (H''.erase r) := by
+  have hFx : ∀ c ∈ F, c ≠ r ∧ DropExhausts H a c := fun c hc =>
+    DropExhausts.of_set hr hR hra hno (hD.dropExhausts hc)
+  have hrF : r ∉ F := fun hm => (hFx r hm).1 rfl
+  have hFr : ∀ c ∈ F, c ≠ r := fun c hc => (hFx c hc).1
+  have hsetne : ∀ c, c ≠ r → (H.set r R) c = H c := fun c hc => by simp [LeanHeap.set, hc]
+  have hnoF : ∀ c ∈ F, ∀ oc, H c = some oc → r ∉ oc.2.refs := fun c hc oc hoc hm => by
+    have := hno c (hFx c hc).2 oc hoc; have := List.count_pos_iff.mpr hm; omega
+  refine ⟨hrF, ?_, ⟨hD.nodup, hD.head, ?_, ?_, ?_, ?_, ?_⟩⟩
+  · obtain ⟨rc', hdec, hH⟩ := hD.survivors r R (by simp [LeanHeap.set]) hrF
+    rw [edgesFrom_set_off hFr, edgesFrom_eq_zero fun b hb ob hob => hno b (hFx b hb).2 ob hob] at hdec
+    simp only [decN, Option.some.injEq] at hdec
+    subst hdec
+    rw [hH]
+  · obtain ⟨fuel, hl⟩ := hD.lifo
+    refine ⟨fuel, delLoop_set hr fuel _ _ a [] F (fun x hx => by simp [LeanHeap.set, hx]) (Ne.symm hra)
+      (by simp) hnoF hl⟩
+  · intro i hi
+    obtain ⟨o, ho, hd⟩ := hD.order i hi
+    refine ⟨o, by rwa [hsetne _ (hFr _ (List.getElem_mem hi))] at ho, ?_⟩
+    rwa [edgesFrom_set_off fun c hc => hFr c (List.mem_of_mem_take hc)] at hd
+  · intro c hc; simp [LeanHeap.erase, hD.freed c hc]
+  · intro c o hc hcF
+    have hcr : c ≠ r := fun e => by rw [e, hr] at hc; cases hc
+    obtain ⟨rc', h1, h2⟩ := hD.survivors c o (by rw [hsetne c hcr]; exact hc) hcF
+    exact ⟨rc', by rwa [edgesFrom_set_off hFr] at h1, by simp [LeanHeap.erase, hcr, h2]⟩
+  · intro c hc
+    by_cases e : c = r
+    · simp [LeanHeap.erase, e]
+    · simp only [LeanHeap.erase, e, ite_false]; exact hD.absent c (by rw [hsetne c e]; exact hc)
+
 end LeanObjectModel
