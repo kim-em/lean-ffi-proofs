@@ -324,7 +324,8 @@ theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf
       simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
       subst hy
       exact ⟨by rw [hs.D]; exact List.not_mem_nil, _, _, _, hs.shape.at500⟩),
-    by rw [GState.releasers, hs.pend]; exact List.nodup_nil⟩
+    by rw [GState.releasers, hs.pend, hs.dels]; exact List.nodup_nil,
+    by rw [hs.dels]; exact fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks hs.marks
   ledgerWF := GState.ledgerWF_of_clean (by rw [hs.L]; rfl)
   winNotQ _ _ _ _ h := by rw [hs.pend, P] at h; simp at h

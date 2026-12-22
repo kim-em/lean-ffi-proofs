@@ -987,7 +987,7 @@ theorem pendWF_F (rd : ByteReader) : (gF rd).PendingWF :=
   ⟨fun a => by simp [gF, GState.pendAcq, PendingOp.acquires],
     fun op h => by
       simp only [gF, List.mem_singleton] at h; subst h; show 0 < threadBound; decide,
-    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩⟩
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun _ h => nomatch h⟩
 
 theorem ledgerWF_F (rd : ByteReader) : (gF rd).LedgerWF :=
   ⟨fun a o ho _ => by
@@ -1302,11 +1302,11 @@ theorem pendWF_C (rd : ByteReader) : (gC₁ rd).PendingWF :=
   ⟨fun a => by simp [gC₁, GState.pendAcq, PendingOp.acquires],
     fun op h => by
       simp only [gC₁, List.mem_singleton] at h; subst h; show 0 < threadBound; decide,
-    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩⟩
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun _ h => nomatch h⟩
 
 /-- **The check opens the record** from no operation in flight. -/
 theorem check_step (rd : ByteReader) : PendStep A (fun _ => 0) (fun _ => 0) (gC₀ rd) (gC₁ rd) :=
-  .relCheck (t := 0) (a := 0x40) (o := bx (-2)) (by decide) (fun _ h => nomatch h) List.not_mem_nil rfl
+  .relCheck (t := 0) (a := 0x40) (o := bx (-2)) (by decide) (fun h => nomatch h) List.not_mem_nil rfl
     (countWord rd (-2) range₂) (by decide) (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 /-- **The other reference is dropped while the first stays parked**: a
@@ -2941,3 +2941,249 @@ example : ∃ rd, ∃ L₀, (u₃ rd).g.L.Perm (L₀ ++ tempLogSkips 0x40 log) �
   exact ⟨globalCount_of_check (l := LeanObjectModelTests.RelySteps.l₁) (by decide), fun _ h => by cases h⟩
 
 end LeanObjectModelTests.BigTempStoredChild
+
+/-! ## A deletion's drop checked before the count froze, committed after (OPSPLIT item 4)
+
+Another thread's deletion of `P` (`lean_del_core`) drops `P`'s field,
+the box, split at its test (`dec`, object.cpp:340-350:
+`DelStep.scanCheck`, then `scanCommit`): the test passed while the box's
+count was above `LEAN_RC_STICKY_DROP`, and the add lands after the count
+froze, at `LEAN_RC_STICKY`, one increment skipped (`skippedInc`). The
+check is a `DelStep` from the paused deletion of `RelySteps`'
+`PausedDeletion` at a tracked count; the commit is a `DelStep` from the
+frozen state with the deletion's drop in flight, where the global
+invariant, `LedgerWF` (the release counted in `GState.pendRel`), the
+frozen bound (`GState.FrozenBound`) and `PendingWF` hold before and
+after it. The commit raises the frozen count by one, a move no `decRef`
+makes (`decRef` leaves a frozen count as it is): `DelStep.heap`'s count
+move is a `DelMove`, not a `decRef`. -/
+
+namespace LeanObjectModelTests.BigTempCascade
+
+open LeanObjectModel LeanObjectModelTests.GlobalInv
+open LeanObjectModelTests.RelySteps (P setRcBytes setRcBytes_at setRcBytes_writes)
+open LeanObjectModelTests.BigTempSticky (bx A)
+open LeanObjectModelTests.BigTempRelease (rF NF rangeF)
+
+/-- `P` being deleted, its one field the box at count `rc`. -/
+def lC (rc : Int) : List (Nat × Obj) := [(0x400, P), (0x40, bx rc)]
+def HC (rc : Int) : LeanHeap := .ofList (lC rc)
+def VC (rc : Int) : AllocView := ⟨HC rc, [], [(0x400, 16), (0x40, 16)]⟩
+
+theorem HC_only (rc : Int) (a : Nat) (h : (HC rc a).isSome) : a = 0x400 ∨ a = 0x40 := by
+  by_cases e1 : a = 0x400
+  · exact .inl e1
+  by_cases e2 : a = 0x40
+  · exact .inr e2
+  have b1 : (a == 0x400) = false := beq_false_of_ne e1
+  have b2 : (a == 0x40) = false := beq_false_of_ne e2
+  simp [HC, lC, LeanHeap.ofList, List.lookup, b1, b2] at h
+
+theorem setRc_HC (rc rc' : Int) : (HC rc).setRc 0x40 rc' = HC rc' := by
+  funext a
+  by_cases h : a = 0x40
+  · subst h; simp [LeanHeap.setRc, HC, lC, LeanHeap.ofList, List.lookup, bx,
+      LeanObjectModelTests.RelySteps.box]
+  · have hb : (a == 0x40) = false := beq_false_of_ne h
+    simp [LeanHeap.setRc, HC, lC, LeanHeap.ofList, h, List.lookup, hb]
+
+theorem apartC (rc : Int) : (VC rc).CountApart 0x40 := by
+  refine ⟨fun d od hd hne => ?_, fun q hq => ?_, fun b hb hne => ?_⟩
+  · rcases HC_only rc d (by rw [show HC rc d = some od from hd]; rfl) with rfl | rfl
+    · cases hd; exact .inl (by decide)
+    · exact absurd rfl hne
+  · simp [VC] at hq
+  · simp only [VC, List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl
+    · exact .inl (by decide)
+    · exact absurd rfl hne
+
+theorem countWordC (rd : ByteReader) (rc : Int) (hr : RcRange rc) :
+    CountWordAt A (VC rc) (setRcBytes rd rc) 0x40 :=
+  ⟨bx rc, rfl, by decide, hr, setRcBytes_at rd rc, show Layout.hdrSize ≤ (bx 0).extent by decide,
+    fun _ => apartC rc⟩
+
+/-- Before the commit: the box frozen at `NF` references, the ledger's
+skipped increment one more: the threads' `NF - 1` and `P`'s field. The
+deletion of `P` is at its first field, its drop in flight (thread 0). -/
+def gC (rd : ByteReader) : GState :=
+  ⟨VC rF, setRcBytes rd rF, heldOf [(0x40, NF)], [.skippedInc 0x40], [0x400],
+    [⟨some (0x400, 0), [], some (0, 0x40)⟩], [], [], [], []⟩
+
+/-- After it: the count one higher, `P`'s field `stale`, the drop closed. -/
+def gC' (rd : ByteReader) : GState :=
+  ⟨VC (rF + 1), setRcBytes (setRcBytes rd rF) (rF + 1), heldOf [(0x40, NF)],
+    [.skippedInc 0x40, .stale 0x400 0x40], [0x400], [⟨some (0x400, 1), [], none⟩], [], [], [], []⟩
+
+theorem invC (rd : ByteReader) : (gC rd).Inv :=
+  ⟨globalCount_of_check (l := lC rF) (hl := [(0x40, NF)]) (L := [.skippedInc 0x40]) (D := [0x400])
+    (by decide), fun c hc => by
+      simp only [gC, List.mem_singleton] at hc; subst hc; exact ⟨16, List.mem_cons_self⟩⟩
+
+theorem invC' (rd : ByteReader) : (gC' rd).Inv :=
+  ⟨globalCount_of_check (l := lC (rF + 1)) (hl := [(0x40, NF)])
+    (L := [.skippedInc 0x40, .stale 0x400 0x40]) (D := [0x400]) (by decide), fun c hc => by
+      simp only [gC', List.mem_singleton] at hc; subst hc; exact ⟨16, List.mem_cons_self⟩⟩
+
+/-- **The commit is a `DelStep`** (`scanCommit`): the count is above
+`LEAN_RC_STUCK_ST` and below `-1`, frozen, with no sticky test. -/
+theorem commitC (rd : ByteReader) : DelStep A (fun _ => 0) (gC rd) (gC' rd) :=
+  .scanCommit (i := 0) (a := 0x400) (k := 0) (w := 0x40) (t := 0) (o := P) (ow := bx rF)
+    rfl rfl rfl rfl (by decide) rfl (by decide) (by decide) (countWordC rd rF rangeF) (apartC rF)
+    ⟨bx rF, rfl, by
+      show VC (rF + 1) = { VC rF with heap := (HC rF).setRc 0x40 (rF + 1) }; rw [setRc_HC]; rfl,
+      setRcBytes_writes _ _, setRcBytes_at _ _⟩
+    rfl rfl rfl rfl
+
+/-- **`DelStep.heap`'s weakening**: the commit moves the box's count
+from `LEAN_RC_STICKY` to one above, which no `decRef` gives (`decRef`
+leaves a frozen count as it is), so the move is a `DelMove` by its
+`RelMove` disjunct, not a `decRef`. -/
+theorem commit_not_decRef (rd : ByteReader) :
+    (gC' rd).V.heap 0x40 = some ({ (bx rF).1 with rc := rF + 1 }, (bx rF).2) ∧
+      decRef rF ≠ some (rF + 1) ∧ DelMove rF (rF + 1) :=
+  ⟨rfl, by decide, .inr ⟨by decide, by decide, rfl⟩⟩
+
+theorem pendWF_C (rd : ByteReader) : (gC rd).PendingWF :=
+  ⟨fun a => by simp [gC, GState.pendAcq], (fun _ h => nomatch h),
+    List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩,
+    fun t ht => by
+      simp only [gC, List.filterMap_cons, DelRun.releaser?, Option.map_some, List.filterMap_nil,
+        List.mem_singleton] at ht
+      subst ht; decide⟩
+
+theorem pendWF_C' (rd : ByteReader) : (gC' rd).PendingWF :=
+  ⟨fun a => by simp [gC', GState.pendAcq], (fun _ h => nomatch h), List.nodup_nil,
+    fun _ h => nomatch h⟩
+
+/-- The box is the only undercounted object, before and after. -/
+theorem undercounts_box {L : List InFlight} (hL : L = [.skippedInc 0x40] ∨
+    L = [.skippedInc 0x40, .stale 0x400 0x40]) {a : Nat} (h : Undercounts L a) : a = 0x40 := by
+  rcases h with hx | ⟨d, -, hx⟩ <;> rcases hL with rfl | rfl <;> simp at hx <;> first | exact hx | exact hx.symm
+
+theorem pendRel_C (rd : ByteReader) : (gC rd).pendRel 0x40 = 1 := rfl
+theorem pendRel_C' (rd : ByteReader) : (gC' rd).pendRel 0x40 = 0 := rfl
+
+/-- **The ledger's bound holds before and after**: before, with the
+deletion's drop in flight counted (`LEAN_RC_STICKY + 1` at most
+`LEAN_RC_STICKY_DROP`); after, with the count one higher and none. -/
+theorem ledgerWF_C (rd : ByteReader) : (gC rd).LedgerWF ∧ (gC' rd).LedgerWF := by
+  refine ⟨⟨fun a o ho hu => ?_, fun _ _ h => by simp [gC] at h⟩,
+    ⟨fun a o ho hu => ?_, fun _ _ h => by simp [gC'] at h⟩⟩
+  · obtain rfl := undercounts_box (.inl rfl) hu
+    cases ho; rw [pendRel_C]; exact .inr (by decide)
+  · obtain rfl := undercounts_box (.inr rfl) hu
+    cases ho; rw [pendRel_C']; exact .inr (by decide)
+
+/-- **The frozen bound holds before and after.** -/
+theorem frozenBound_C (rd : ByteReader) :
+    (gC rd).FrozenBound 0x40 ∧ (gC' rd).FrozenBound 0x40 :=
+  ⟨⟨bx rF, rfl, by decide, by rw [pendRel_C]; decide⟩,
+    ⟨({ (bx rF).1 with rc := rF + 1 }, (bx rF).2), rfl, by decide, by rw [pendRel_C']; decide⟩⟩
+
+/-- **The step keeps the bound** (`DelStep.keepsBound`), the operations in
+flight kept. -/
+theorem keepsBound_C (rd : ByteReader) : (gC rd).KeepsBound (gC' rd) :=
+  (commitC rd).keepsBound rfl
+
+/-- **The check is a `DelStep`** (`scanCheck`): from `PausedDeletion`'s
+deletion of `P` at its first field, the box at `-3`, above
+`LEAN_RC_STICKY_DROP`, the deletion's drop opens, thread 0's. -/
+def tC (rd : ByteReader) : GState :=
+  ⟨LeanObjectModelTests.RelySteps.V₀, rd, LeanObjectModelTests.RelySteps.PausedDeletion.held₁, [], [0x400],
+    [⟨some (0x400, 0), [], some (0, 0x40)⟩], [], [], [], []⟩
+
+theorem checkC (rd : ByteReader) (hV : LeanObjectModelTests.RelySteps.V₀.WF A rd) :
+    DelStep A (fun _ => 0) (LeanObjectModelTests.RelySteps.PausedDeletion.t₁ rd).g (tC rd) :=
+  .scanCheck (i := 0) (a := 0x400) (k := 0) (w := 0x40) (t := 0) (o := P)
+    (ow := LeanObjectModelTests.RelySteps.box (-3))
+    rfl rfl rfl rfl (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl)
+    (by decide) (by decide) (by decide) List.not_mem_nil rfl rfl rfl rfl rfl rfl
+
+/-- **The abort applies only off the count's band**: at the box's
+`LEAN_RC_STICKY`, the commit's band, it does not. -/
+example : ¬ ∀ ow, (HC rF) 0x40 = some ow → ¬ (Layout.rcStuckSt < ow.1.rc ∧ ow.1.rc < 0) :=
+  fun h => h (bx rF) rfl ⟨by decide, by decide⟩
+
+end LeanObjectModelTests.BigTempCascade
+
+/-! ## What `PendingWF`'s release fields exclude (OPSPLIT)
+
+`GState.PendingWF`'s fields `relNodup` (the releasers distinct) and
+`delLt` (a deletion's drop's thread below `threadBound`) are what bounds
+the releases in flight of one object by `threadBound`
+(`GState.PendingWF.pendRel_le`, which `GState.FrozenBound.of_frozen` and
+`GState.LedgerWF.step`'s callers use): a state with the other fields,
+but not `relNodup`, has `threadBound + 1` releases in flight of the box
+from one thread; one with the other fields and `relNodup`, but not
+`delLt`, has `threadBound` threads' releases and a deletion's drop of a
+thread at `threadBound`. -/
+
+namespace LeanObjectModelTests.PendingWFFields
+
+open LeanObjectModel
+open LeanObjectModelTests.BigTempSticky (V)
+open LeanObjectModelTests.BigTempRelease (rF)
+
+/-- One thread's `n` releases of the box. -/
+def gN (n : Nat) : GState :=
+  ⟨V rF, fun _ => none, fun _ => 0, [], [], [], [], [], [], List.replicate n (.release 0 0x40)⟩
+
+theorem gN_fields (n : Nat) :
+    (∀ a, (gN n).L.count (.incPending a) = (gN n).pendAcq a) ∧ (∀ op ∈ (gN n).pend, op.OK (gN n)) ∧
+      (gN n).releasers = List.replicate n 0 ∧ (gN n).pendRel 0x40 = n := by
+  refine ⟨fun a => ?_, fun op hop => ?_, ?_, ?_⟩
+  · simp [gN, GState.pendAcq, PendingOp.acquires, List.map_replicate, List.sum_replicate_nat]
+  · simp only [gN, List.mem_replicate] at hop; obtain ⟨-, rfl⟩ := hop
+    show 0 < threadBound; decide
+  · simp [GState.releasers, gN, PendingOp.releaser?, List.filterMap_replicate]
+  · simp [GState.pendRel, gN, PendingOp.releases, List.map_replicate, List.sum_replicate_nat]
+
+/-- **Without `relNodup`**: `threadBound + 1` releases of the box from
+thread 0, every other field holding. -/
+theorem relNodup_needed :
+    (∀ a, (gN (threadBound + 1)).L.count (.incPending a) = (gN (threadBound + 1)).pendAcq a) ∧
+      (∀ op ∈ (gN (threadBound + 1)).pend, op.OK (gN (threadBound + 1))) ∧
+      (∀ t ∈ (gN (threadBound + 1)).dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      ¬ (gN (threadBound + 1)).releasers.Nodup ∧ threadBound < (gN (threadBound + 1)).pendRel 0x40 := by
+  obtain ⟨h1, h2, h3, h4⟩ := gN_fields (threadBound + 1)
+  have hpos : 0 < threadBound := by decide
+  refine ⟨h1, h2, (fun _ h => nomatch h), fun h => ?_, by rw [h4]; omega⟩
+  rw [h3, List.nodup_replicate] at h; omega
+
+/-- `n` threads' releases of the box, and a deletion's drop of it by a
+thread at `n`. -/
+def gD (n : Nat) : GState :=
+  ⟨V rF, fun _ => none, fun _ => 0, [], [0x400], [⟨some (0x400, 0), [], some (n, 0x40)⟩],
+    [], [], [], (List.range n).map fun t => .release t 0x40⟩
+
+theorem gD_fields (n : Nat) :
+    (∀ a, (gD n).L.count (.incPending a) = (gD n).pendAcq a) ∧
+      (gD n).releasers = List.range n ++ [n] ∧ (gD n).pendRel 0x40 = n + 1 := by
+  refine ⟨fun a => ?_, ?_, ?_⟩
+  · have h0 : ∀ t, (PendingOp.release t 0x40).acquires a = 0 := fun _ => rfl
+    simp [gD, GState.pendAcq, List.map_map, Function.comp_def, h0, List.map_const',
+      List.sum_replicate_nat]
+  · simp [GState.releasers, gD, List.filterMap_map, Function.comp_def, PendingOp.releaser?,
+      DelRun.releaser?]
+  · simp [GState.pendRel, gD, List.map_map, Function.comp_def, PendingOp.releases,
+      DelRun.releases, List.map_const', List.sum_replicate_nat]
+
+/-- **Without `delLt`**: `threadBound` threads' releases and a deletion's
+drop by thread `threadBound`, every other field holding, `relNodup`
+too. -/
+theorem delLt_needed :
+    (∀ a, (gD threadBound).L.count (.incPending a) = (gD threadBound).pendAcq a) ∧
+      (∀ op ∈ (gD threadBound).pend, op.OK (gD threadBound)) ∧ (gD threadBound).releasers.Nodup ∧
+      ¬ (∀ t ∈ (gD threadBound).dels.filterMap DelRun.releaser?, t < threadBound) ∧
+      threadBound < (gD threadBound).pendRel 0x40 := by
+  obtain ⟨h1, h2, h3⟩ := gD_fields threadBound
+  refine ⟨h1, fun op hop => ?_, ?_, fun h => ?_, by rw [h3]; omega⟩
+  · simp only [gD, List.mem_map, List.mem_range] at hop; obtain ⟨t, ht, rfl⟩ := hop
+    exact ht
+  · rw [h2, List.nodup_append]
+    refine ⟨List.nodup_range, List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun a ha b hb => ?_⟩
+    simp only [List.mem_range] at ha; simp only [List.mem_singleton] at hb; omega
+  · exact absurd (h threadBound (by simp [gD, DelRun.releaser?])) (Nat.lt_irrefl _)
+
+end LeanObjectModelTests.PendingWFFields

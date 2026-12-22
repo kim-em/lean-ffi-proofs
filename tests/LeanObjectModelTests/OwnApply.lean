@@ -1322,6 +1322,7 @@ theorem kcom (q : Nat) : ks.mine q + khf q + ks.g.markHeld q + ks.g.pendHeld q +
 an owning one. -/
 theorem kpendWF : ks.g.PendingWF where
   relNodup := List.nodup_nil
+  delLt _ h := nomatch h
   ledger a := by
     by_cases e : a = 0x300
     · subst e; decide

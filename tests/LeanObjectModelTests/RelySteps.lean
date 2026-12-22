@@ -721,7 +721,8 @@ theorem committed_of {held : Nat → Nat} {s : RunState} (hm : s.g.marks = []) (
 /-- The copier's record, an edge writer, has no acquisition, and its source,
 its lender, is an array off the deletion list. -/
 theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
-    (h2 : s.g.V.heap 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])) (hD : s.g.D = []) :
+    (h2 : s.g.V.heap 0x200 = some (⟨2, 0, 0, Layout.tagArray⟩, .array 1 [0x300])) (hD : s.g.D = [])
+    (hdl : s.g.dels = [] := by rfl) :
     s.g.PendingWF :=
   ⟨fun a => by simp [hL, L, GState.pendAcq, hp, P, PendingOp.acquires],
     fun op h => by
@@ -730,7 +731,7 @@ theorem pendWF_of {s : RunState} (hp : s.g.pend = P) (hL : s.g.L = L)
       simp only [EdgeWriter.nodes, W, List.mem_singleton] at hy
       subst hy
       exact ⟨by rw [hD]; exact List.not_mem_nil, _, _, _, h2⟩,
-    by rw [GState.releasers, hp]; exact List.nodup_nil⟩
+    by rw [GState.releasers, hp, hdl]; exact List.nodup_nil, by rw [hdl]; exact fun _ h => nomatch h⟩
 
 /-- The references held cover the call's, the caller's and the copier's
 parked ones, given the copier's fresh result `0x100` one and its source
@@ -2182,19 +2183,19 @@ def mine₃ : Nat → Nat := fun q => mine q + (fun q => if q = 0x40 then 1 else
 
 def L₃ : List InFlight := [.stale 0x400 0x40] ++ List.replicate (incSkipped (box (-2)).1.rc 1) (.skippedInc 0x40)
 
-def t₁ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], [], [], []⟩, mine,
+def t₁ (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₁, [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], []⟩, mine,
     fun _ => False, fun _ => False⟩
 
 def t₂ (rd : ByteReader) : RunState :=
-  ⟨⟨W₂, setRcBytes rd (-2), held₁, [.stale 0x400 0x40], [0x400], [⟨some (0x400, 1), []⟩], [], [], [], []⟩, mine,
+  ⟨⟨W₂, setRcBytes rd (-2), held₁, [.stale 0x400 0x40], [0x400], [⟨some (0x400, 1), [], none⟩], [], [], [], []⟩, mine,
       fun _ => False, fun _ => False⟩
 
 def t₃ (rd : ByteReader) : RunState :=
-  ⟨⟨W₃, setRcBytes (setRcBytes rd (-2)) (-3), held₃, L₃, [0x400], [⟨some (0x400, 1), []⟩], [], [], [], []⟩, mine₃,
+  ⟨⟨W₃, setRcBytes (setRcBytes rd (-2)) (-3), held₃, L₃, [0x400], [⟨some (0x400, 1), [], none⟩], [], [], [], []⟩, mine₃,
       fun _ => False, fun _ => False⟩
 
 def t₄ (rd : ByteReader) : RunState :=
-  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [⟨none, []⟩], [], [], [], []⟩, mine₃,
+  ⟨⟨W₄, setRcBytes (setRcBytes rd (-2)) (-3), held₃, [], [], [⟨none, [], none⟩], [], [], [], []⟩, mine₃,
       fun _ => False, fun _ => False⟩
 
 def t₅ (rd : ByteReader) : RunState :=
@@ -2454,22 +2455,22 @@ def u₀ (rd : ByteReader) : RunState := ⟨⟨V, rd, held, [], [], [], [], [], 
     fun _ => False, fun _ => False⟩
 
 def u₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, held₁, [], [0x400], [⟨some (0x400, 0), []⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V, rd, held₁, [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
 def u₂ (rd : ByteReader) : RunState :=
-  ⟨⟨V, setLink rd, held₁, [.stale 0x400 0x80], [0x80, 0x400], [⟨some (0x400, 1), [0x80]⟩], [], [], [], []⟩,
+  ⟨⟨V, setLink rd, held₁, [.stale 0x400 0x80], [0x80, 0x400], [⟨some (0x400, 1), [0x80], none⟩], [], [], [], []⟩,
     fun _ => 0, fun _ => False, fun _ => False⟩
 
 def u₃ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨none, [0x80]⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨none, [0x80], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
 def u₄ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨some (0x80, 0), []⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V₁, setLink rd, held₁, [], [0x80], [⟨some (0x80, 0), [], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
-def u₅ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [⟨none, []⟩], [], [], [], []⟩, fun _ => 0,
+def u₅ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [⟨none, [], none⟩], [], [], [], []⟩, fun _ => 0,
     fun _ => False, fun _ => False⟩
 
 def u₆ (rd : ByteReader) : RunState := ⟨⟨V₂, setLink rd, held₁, [], [], [], [], [], [], []⟩, fun _ => 0,
@@ -3662,7 +3663,7 @@ theorem disc' : Discipline (fun _ => False) (fun _ => 0) s' where
       · subst e; decide
       · simp [s', GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s', List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
-    List.nodup_nil⟩
+    List.nodup_nil, fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s'] at h
@@ -3781,7 +3782,7 @@ example : s₂.g.PendingWF :=
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
-    List.nodup_nil⟩
+    List.nodup_nil, fun _ h => nomatch h⟩
 
 example (q : Nat) : s₂.mine q + 0 + s₂.g.markHeld q + s₂.g.pendHeld q +
     s₂.g.L.count (.incPending q) ≤ s₂.g.held q := by
@@ -3814,7 +3815,7 @@ theorem disc₂ : Discipline (fun _ => False) (fun _ => 0) s₂ where
       · subst e; decide
       · simp [s₂, GState.pendAcq, PendingOp.acquires, e, Ne.symm e],
     fun op hop => by simp only [s₂, List.mem_singleton] at hop; subst hop; exact ⟨by decide, rfl, fun _ h => nomatch h⟩,
-    List.nodup_nil⟩
+    List.nodup_nil, fun _ h => nomatch h⟩
   pendPublic := GState.pendPublic_of_marks
   ledgerWF := GState.ledgerWF_of_clean rfl
   winNotQ _ _ _ _ h := by simp [s₂] at h
@@ -3914,7 +3915,7 @@ example : gP.PendingWF :=
           cases ho; cases hb; rfl
         · rw [show gP.V.heap 0x200 = some (⟨-1, 16, 1, 0⟩, .ctor [0x40] []) from rfl] at ho
           cases ho; cases hb),
-    List.nodup_nil⟩
+    List.nodup_nil, fun _ h => nomatch h⟩
 
 end Hazard
 

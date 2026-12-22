@@ -909,7 +909,7 @@ def L : List InFlight := [.stale 0x200 0x300]
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x100, 16), (0x200, 16)]⟩
 
 def sa (rd : ByteReader) : RunState :=
-  ⟨⟨V, rd, heldOf [], L, [0x400], [⟨none, [0x400]⟩], [], [], [], []⟩, fun _ => 0,
+  ⟨⟨V, rd, heldOf [], L, [0x400], [⟨none, [0x400], none⟩], [], [], [], []⟩, fun _ => 0,
       fun _ => False, fun _ => False⟩
 
 /-- `r` is reached from `w` through owning edges. -/
@@ -2087,7 +2087,7 @@ theorem pendWF : v₀.g.PendingWF :=
     (fun op' hop => by
       simp only [v₀, List.mem_singleton] at hop; subst hop
       exact ⟨by decide, rfl, fun _ h => nomatch h⟩),
-    List.nodup_nil⟩
+    List.nodup_nil, fun _ h => nomatch h⟩
 
 /-- Both discounts at once: the parked reference and the pending result
 are the array's two. -/
@@ -2394,7 +2394,7 @@ def l : List (Nat × Obj) := [(0x100, P₁)]
 
 def sd : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x100, 16)]⟩, fun _ => none, heldOf [], [.stale 0x100 0x300], [0x100],
-    [⟨some (0x100, 1), []⟩], [], [], [], []⟩,
+    [⟨some (0x100, 1), [], none⟩], [], [], [], []⟩,
     fun _ => 0, fun _ => False, fun _ => False⟩
 
 /-- **A `stale` source being deleted, its header zeroed**: in the
@@ -2492,7 +2492,7 @@ def hl : List (Nat × Nat) := [(0x300, 1)]
 
 def sd : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x100, 16), (0x300, 8)]⟩, fun _ => none, heldOf hl, [.stale 0x100 0x300],
-    [0x100], [⟨some (0x100, 1), []⟩], [], [], [], []⟩, heldOf hl, fun _ => False, fun _ => False⟩
+    [0x100], [⟨some (0x100, 1), [], none⟩], [], [], [], []⟩, heldOf hl, fun _ => False, fun _ => False⟩
 
 theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (D := [0x100]) (by decide), fun a h => by
