@@ -13417,33 +13417,60 @@ abbrev Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop :=
 
 /-- What an operation in flight reaches the threads reach
 (`GState.PendReach.accessible`). -/
-theorem Discipline.opAccessible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {x : Nat}
+theorem DisciplineP.opAccessible {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {x : Nat}
     (hx : s.g.OpReach op x) : Accessible hf s x :=
   GState.PendReach.accessible hd.pendWF hd.committed (GState.OpReach.pendReach hop hx)
 
+/-- `DisciplineP.opAccessible` at `P = ⊥` (the name kept). -/
+theorem Discipline.opAccessible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {x : Nat}
+    (hx : s.g.OpReach op x) : Accessible hf s x :=
+  DisciplineP.opAccessible (Pw := fun _ => False) hd hop hx
+
 /-- What the operations in flight expose the threads reach
 (`GState.PendReach.accessible`). -/
-theorem Discipline.pendAccessible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {x : Nat} (hx : s.g.PendReach x) : Accessible hf s x :=
+theorem DisciplineP.pendAccessible {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {x : Nat} (hx : s.g.PendReach x) : Accessible hf s x :=
   GState.PendReach.accessible hd.pendWF hd.committed hx
 
+/-- `DisciplineP.pendAccessible` at `P = ⊥` (the name kept). -/
+theorem Discipline.pendAccessible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {x : Nat} (hx : s.g.PendReach x) : Accessible hf s x :=
+  DisciplineP.pendAccessible (Pw := fun _ => False) hd hx
+
 /-- What an operation in flight reaches is no marking's (`Discipline.pendPublic`). -/
-theorem Discipline.opPublic {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {x : Nat}
+theorem DisciplineP.opPublic {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {x : Nat}
     (hx : s.g.OpReach op x) : ¬ s.g.Marked x ∧ ¬ s.g.Reserved x :=
   hd.pendPublic x (GState.OpReach.pendReach hop hx)
 
+/-- `DisciplineP.opPublic` at `P = ⊥` (the name kept). -/
+theorem Discipline.opPublic {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {x : Nat}
+    (hx : s.g.OpReach op x) : ¬ s.g.Marked x ∧ ¬ s.g.Reserved x :=
+  DisciplineP.opPublic (Pw := fun _ => False) hd hop hx
+
 /-- The call's own records, in progress, have marked only what they reserve
 (`Discipline.callMark`, `Discipline.marked`). -/
-theorem Discipline.callDone {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) : ∀ r ∈ s.g.marks, r.byCall = true → ∀ x ∈ r.done, x ∈ r.res :=
+theorem DisciplineP.callDone {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) : ∀ r ∈ s.g.marks, r.byCall = true → ∀ x ∈ r.done, x ∈ r.res :=
   fun r hr hb => hd.marked r hr (hd.callMark r hr hb).1
 
+/-- `DisciplineP.callDone` at `P = ⊥` (the name kept). -/
+theorem Discipline.callDone {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) : ∀ r ∈ s.g.marks, r.byCall = true → ∀ x ∈ r.done, x ∈ r.res :=
+  DisciplineP.callDone (Pw := fun _ => False) hd
+
 /-- The call's and the caller's references are among the threads'. -/
+theorem DisciplineP.held_ge {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) (q : Nat) : s.mine q + hf q ≤ s.g.held q :=
+  Nat.le_trans (Nat.le_add_right _ _) (hd.markHeld_le q)
+
+/-- `DisciplineP.held_ge` at `P = ⊥` (the name kept). -/
 theorem Discipline.held_ge {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) (q : Nat) : s.mine q + hf q ≤ s.g.held q :=
-  Nat.le_trans (Nat.le_add_right _ _) (hd.markHeld_le q)
+  DisciplineP.held_ge (Pw := fun _ => False) hd q
 
 /-- With no marking in progress, the parked references are none: the
 call's and the caller's among the threads' is `Discipline.markHeld_le`. -/
@@ -14040,6 +14067,7 @@ theorem OtherStep.staleRule_of {hf : Nat → Nat} {s s' : RunState}
     ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
       s'.g.L.count (.stale y z) ≠ s.g.L.count (.stale y z) → OtherAccessible hf s y ∧ ¬ Visible hf s y :=
   fun y z hyD hy hne => absurd (h y z hyD hy) hne
+
 
 /-- The call's own step as a step of another thread: each kind is an
 `EnvStep` of that kind, relative to the same protected objects and
@@ -14642,34 +14670,58 @@ theorem OwnStepM.tokens_part {Qm : Nat → Prop} {Q : Nat → Prop} {hf c p : Na
           ((hoth b hm (fun hm' => ht.1 b hm' hh)).1 ▸ List.count_pos_iff.mpr hm)
 
 /-- `OtherStep.access` on an object whose heap entry the step changes. -/
-theorem OtherStep.access_heap {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (x : Nat) (hx : s'.g.V.heap x ≠ s.g.V.heap x) :
+theorem OtherStepP.access_heap {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (x : Nat) (hx : s'.g.V.heap x ≠ s.g.V.heap x) :
     s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
       (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) ∨
       (PendStep A c p s.g s'.g ∧
         ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x) :=
   h.access x (.inl (.inl hx))
 
+/-- `OtherStepP.access_heap` at `P = ⊥` (the name kept). -/
+theorem OtherStep.access_heap {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (x : Nat) (hx : s'.g.V.heap x ≠ s.g.V.heap x) :
+    s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
+      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) ∨
+      (PendStep A c p s.g s'.g ∧
+        ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x) :=
+  OtherStepP.access_heap (Pw := fun _ => False) h x hx
+
 /-- `OtherStep.access` on an object the step acquires a reference to. -/
-theorem OtherStep.access_acquired {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (x : Nat) (hx : 0 < p x) :
+theorem OtherStepP.access_acquired {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (x : Nat) (hx : 0 < p x) :
     s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
       (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) ∨
       (PendStep A c p s.g s'.g ∧
         ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x) :=
   h.access x (.inr hx)
 
+/-- `OtherStepP.access_acquired` at `P = ⊥` (the name kept). -/
+theorem OtherStep.access_acquired {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (x : Nat) (hx : 0 < p x) :
+    s.g.V.heap x = none ∨ OtherAccessible hf s x ∨ (DelStep A c s.g s'.g ∧ DelAccess s x) ∨
+      (MarkSplit A Q s.g s'.g ∧ s.g.Reserved x) ∨ (MarkCleanup A c s.g s'.g ∧ s.g.ParkedReach x) ∨
+      (PendStep A c p s.g s'.g ∧
+        ∃ op ∈ s.g.pend, s'.g.pend.count op ≠ s.g.pend.count op ∧ s.g.OpReach op x) :=
+  OtherStepP.access_acquired (Pw := fun _ => False) h x hx
+
 /-- `OtherStep.notHeld` on an object whose heap entry the step changes. -/
+theorem OtherStepP.notHeld_heap {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (x : Nat) (o : Obj) (ho : s.g.V.heap x = some o)
+    (hu : isUnshared o.1.rc = true) (hx : s'.g.V.heap x ≠ s.g.V.heap x) : s.mine x + hf x = 0 :=
+  h.notHeld x o ho hu (.inl hx)
+
+/-- `OtherStepP.notHeld_heap` at `P = ⊥` (the name kept). -/
 theorem OtherStep.notHeld_heap {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') (x : Nat) (o : Obj) (ho : s.g.V.heap x = some o)
     (hu : isUnshared o.1.rc = true) (hx : s'.g.V.heap x ≠ s.g.V.heap x) : s.mine x + hf x = 0 :=
-  h.notHeld x o ho hu (.inl hx)
+  OtherStepP.notHeld_heap (Pw := fun _ => False) h x o ho hu hx
 
 /-- **Another thread's step keeps what the call or its caller holds of an
 unshared object**: its heap entry and every byte of its storage
 (`OtherStep.notHeld`, keyed to `GState.Changed`). -/
-theorem OtherStep.held_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') {x : Nat} {o : Obj} (ho : s.g.V.heap x = some o)
+theorem OtherStepP.held_kept {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') {x : Nat} {o : Obj} (ho : s.g.V.heap x = some o)
     (hu : isUnshared o.1.rc = true) (hm : 0 < s.mine x + hf x) :
     s'.g.V.heap x = some o ∧ Agree s.g.rd s'.g.rd x o.extent := by
   refine ⟨?_, ?_⟩
@@ -14678,13 +14730,20 @@ theorem OtherStep.held_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
   · refine Classical.byContradiction fun hne => ?_
     have := h.notHeld x o ho hu (.inr ⟨o, ho, hne⟩); omega
 
+/-- `OtherStepP.held_kept` at `P = ⊥` (the name kept). -/
+theorem OtherStep.held_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') {x : Nat} {o : Obj} (ho : s.g.V.heap x = some o)
+    (hu : isUnshared o.1.rc = true) (hm : 0 < s.mine x + hf x) :
+    s'.g.V.heap x = some o ∧ Agree s.g.rd s'.g.rd x o.extent :=
+  OtherStepP.held_kept (Pw := fun _ => False) h ho hu hm
+
 /-- **Another thread's step keeps what a marking reserves, bytes
 included** (the frame of `OtherStep.reserved`): a step that is no split
 marking's, and no failed record's cleanup unless a marking in progress
 reserves the object, keeps a reserved object's heap entry, every byte of
 its storage (`Agree` over its extent), and its `stale` entries. -/
-theorem OtherStep.reserved_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') {x : Nat} (hx : s.g.Reserved x)
+theorem OtherStepP.reserved_kept {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') {x : Nat} (hx : s.g.Reserved x)
     (hns : ¬ MarkSplit A Q s.g s'.g)
     (hnc : ¬ MarkCleanup A c s.g s'.g ∨ ∃ r ∈ s.g.marks, r.failed = false ∧ x ∈ r.res) :
     s'.g.V.heap x = s.g.V.heap x ∧
@@ -14702,16 +14761,33 @@ theorem OtherStep.reserved_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' 
     fun o ho => Classical.byContradiction (key _ fun e => .inl (.inr ⟨o, ho, e⟩)),
     fun z => Classical.byContradiction (key _ fun e => .inr (.inl ⟨z, e⟩))⟩
 
+/-- `OtherStepP.reserved_kept` at `P = ⊥` (the name kept). -/
+theorem OtherStep.reserved_kept {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') {x : Nat} (hx : s.g.Reserved x)
+    (hns : ¬ MarkSplit A Q s.g s'.g)
+    (hnc : ¬ MarkCleanup A c s.g s'.g ∨ ∃ r ∈ s.g.marks, r.failed = false ∧ x ∈ r.res) :
+    s'.g.V.heap x = s.g.V.heap x ∧
+      (∀ o, s.g.V.heap x = some o → Agree s.g.rd s'.g.rd x o.extent) ∧
+      ∀ z, s'.g.L.count (.stale x z) = s.g.L.count (.stale x z) :=
+  OtherStepP.reserved_kept (Pw := fun _ => False) h hx hns hnc
+
 /-- **Another thread's step keeps the token partition**: it changes
 neither token set (`mineTok_eq`, `hfTok_eq`) and keeps every token a
 block (`tokens`). -/
-theorem OtherStep.tokens_part {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.tokens_part {Pw : Nat → Prop} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (ht : (∀ b, s.mineTok b → ¬ s.hfTok b) ∧ ∀ b, s.mineTok b ∨ s.hfTok b → b ∈ s.g.raw ++ s.g.resv) :
     (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
       ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv := by
   rw [h.mineTok_eq, h.hfTok_eq]
   exact ⟨ht.1, fun b hb => List.count_pos_iff.mp
     ((h.tokens b hb).1 ▸ List.count_pos_iff.mpr (ht.2 b hb))⟩
+
+/-- `OtherStepP.tokens_part` at `P = ⊥` (the name kept). -/
+theorem OtherStep.tokens_part {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (ht : (∀ b, s.mineTok b → ¬ s.hfTok b) ∧ ∀ b, s.mineTok b ∨ s.hfTok b → b ∈ s.g.raw ++ s.g.resv) :
+    (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
+      ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv :=
+  OtherStepP.tokens_part (Pw := fun _ => False) h ht
 
 /-- **One thread's reach is the other threads' pooled reach.** What an
 owning-edge path reaches from the references `own` of one other thread
@@ -15020,7 +15096,7 @@ skipped increment or negative correction (`ledgerWF`: an undercounted
 object has no logical count), and
 the pending increments are beside the committed references
 (`committed`). -/
-theorem Discipline.held_le_of_pos {s : RunState} (hd : Discipline Q hf s) {a : Nat} {o : Obj}
+theorem DisciplineP.held_le_of_pos {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a : Nat} {o : Obj}
     (hq : Q a) (ho : s.g.V.heap a = some o) (hpos : 0 < o.1.rc) :
     ((s.mine a + hf a : Nat) : Int) ≤ o.1.rc := by
   have hG := hd.inv.1
@@ -15041,15 +15117,26 @@ theorem Discipline.held_le_of_pos {s : RunState} (hd : Discipline Q hf s) {a : N
   unfold acquiring at hl
   omega
 
+/-- `DisciplineP.held_le_of_pos` at `P = ⊥` (the name kept). -/
+theorem Discipline.held_le_of_pos {s : RunState} (hd : Discipline Q hf s) {a : Nat} {o : Obj}
+    (hq : Q a) (ho : s.g.V.heap a = some o) (hpos : 0 < o.1.rc) :
+    ((s.mine a + hf a : Nat) : Int) ≤ o.1.rc :=
+  DisciplineP.held_le_of_pos (Pw := fun _ => False) hd hq ho hpos
+
 /-- In the discipline, a visible object has no `stale` slot: it is off
 the deletion list (`Visible.live`), so not a `stale` source. -/
-theorem Discipline.noStale {s : RunState} (hd : Discipline Q hf s) {x : Nat} (hv : Visible hf s x)
+theorem DisciplineP.noStale {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {x : Nat} (hv : Visible hf s x)
     (z : Nat) : s.g.L.count (.stale x z) = 0 := by
   rcases Nat.eq_zero_or_pos (s.g.L.count (.stale x z)) with h | h
   · exact h
   · rcases hd.staleSource x z h with hD | hn
     · exact absurd hD (Visible.live hd.inv.1 hd.held_ge hv).2
     · exact absurd hv hn
+
+/-- `DisciplineP.noStale` at `P = ⊥` (the name kept). -/
+theorem Discipline.noStale {s : RunState} (hd : Discipline Q hf s) {x : Nat} (hv : Visible hf s x)
+    (z : Nat) : s.g.L.count (.stale x z) = 0 :=
+  DisciplineP.noStale (Pw := fun _ => False) hd hv z
 
 /-- A list with one element erased counts it out. -/
 theorem List.countP_eraseIdx_add {α : Type} (p : α → Bool) :
@@ -15159,7 +15246,7 @@ theorem OwnedReach.mono_P {H : LeanHeap} {L : List InFlight} {P P' roots roots' 
 
 /-- What the call's own marking reserves the call sees: reached from its parked
 references, which are its own. -/
-theorem Discipline.callReserved_visible {Q : Nat → Prop} {s : RunState} (hd : Discipline Q hf s)
+theorem DisciplineP.callReserved_visible {Pw : Nat → Prop} {Q : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s)
     {r : Marking} (hr : r ∈ s.g.marks) (hb : r.byCall = true) {x : Nat} (hx : x ∈ r.res) :
     Visible hf s x := by
   have hle : ∀ q, r.parked q ≤ s.mine q + hf q := fun q => by
@@ -15172,6 +15259,12 @@ theorem Discipline.callReserved_visible {Q : Nat → Prop} {s : RunState} (hd : 
     simp only [hfl, Bool.not_false, ↓reduceIte] at this; omega
   exact ((hd.callMark r hr hb).2 x hx).mono_P (fun _ _ => trivial)
     (fun q hq => .inl (by have := hle q; omega))
+
+/-- `DisciplineP.callReserved_visible` at `P = ⊥` (the name kept). -/
+theorem Discipline.callReserved_visible {Q : Nat → Prop} {s : RunState} (hd : Discipline Q hf s)
+    {r : Marking} (hr : r ∈ s.g.marks) (hb : r.byCall = true) {x : Nat} (hx : x ∈ r.res) :
+    Visible hf s x :=
+  DisciplineP.callReserved_visible (Pw := fun _ => False) hd hr hb hx
 
 /-- **A step of the call's own marking makes nothing visible that was not**: it
 writes counts of what it marks (marked, so no shared root) and keeps every edge, and
@@ -15223,8 +15316,8 @@ exhaust, on a heap with the state's bodies (the state's, or one after
 increments), is visible: each such object other than the root is
 referred to by one the drop can exhaust, visible, so with no `stale`
 slot (`Discipline.noStale`): the edge is owning. -/
-theorem Discipline.visible_of_exhausts {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {a : Nat} (ha : 1 ≤ s.mine a) {H : LeanHeap}
+theorem DisciplineP.visible_of_exhausts {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {a : Nat} (ha : 1 ≤ s.mine a) {H : LeanHeap}
     (hH : ∀ b ob, H b = some ob → ∃ ob', s.g.V.heap b = some ob' ∧ ob'.2 = ob.2) {c : Nat}
     (h : DropExhausts H a c) : Visible hf s c := by
   induction h with
@@ -15239,10 +15332,17 @@ theorem Discipline.visible_of_exhausts {Q : Nat → Prop} {hf : Nat → Nat} {s 
       refine .edge hv hob' ?_ trivial
       rw [hd.noStale hv, he]; exact List.count_pos_iff.mpr hm
 
+/-- `DisciplineP.visible_of_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.visible_of_exhausts {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {a : Nat} (ha : 1 ≤ s.mine a) {H : LeanHeap}
+    (hH : ∀ b ob, H b = some ob → ∃ ob', s.g.V.heap b = some ob' ∧ ob'.2 = ob.2) {c : Nat}
+    (h : DropExhausts H a c) : Visible hf s c :=
+  DisciplineP.visible_of_exhausts (Pw := fun _ => False) hd ha hH h
+
 /-- In the discipline, no ledger entry is from a visible object (it is
 off the deletion list, so not a `stale` source). -/
-theorem Discipline.noSrc_of_visible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {c : Nat} (hv : Visible hf s c) : ∀ x ∈ s.g.L, x.src ≠ some c := by
+theorem DisciplineP.noSrc_of_visible {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {c : Nat} (hv : Visible hf s c) : ∀ x ∈ s.g.L, x.src ≠ some c := by
   intro x hx e
   cases x with
   | stale y z =>
@@ -15251,6 +15351,11 @@ theorem Discipline.noSrc_of_visible {Q : Nat → Prop} {hf : Nat → Nat} {s : R
     · exact (Visible.live hd.inv.1 hd.held_ge hv).2 h
     · exact h hv
   | _ => simp [InFlight.src] at e
+
+/-- `DisciplineP.noSrc_of_visible` at `P = ⊥` (the name kept). -/
+theorem Discipline.noSrc_of_visible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {c : Nat} (hv : Visible hf s c) : ∀ x ∈ s.g.L, x.src ≠ some c :=
+  DisciplineP.noSrc_of_visible (Pw := fun _ => False) hd hv
 
 /-- An acquisition in flight of `a` is one of the ledger's pending ones'
 records: with a pending acquisition of `a`, some operation in flight
@@ -15280,17 +15385,23 @@ theorem GState.PendingWF.acquire_of_pending {g : GState} (h : g.PendingWF) {a : 
 object a drop of the call can exhaust are none: it is visible, so no
 `stale` source (`Discipline.noSrc_of_visible`), and no attributed
 increment's edge is from a visible object (`Discipline.pendingEdge`). -/
-theorem Discipline.noLedger_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+theorem DisciplineP.noLedger_of_exhausts {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a : Nat}
     (ha : 1 ≤ s.mine a) {y : Nat} (hy : DropExhausts s.g.V.heap a y) (c : Nat) :
     s.g.L.count (.stale y c) = 0 ∧ s.g.L.count (.edgeInc y c) = 0 := by
   have hv := hd.visible_of_exhausts ha (fun _ ob h => ⟨ob, h, rfl⟩) hy
   refine ⟨hd.noStale hv c, Nat.eq_zero_of_not_pos fun hp => (hd.pendingEdge.edge_le y c hp).2.2.1 hv⟩
 
+/-- `DisciplineP.noLedger_of_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.noLedger_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+    (ha : 1 ≤ s.mine a) {y : Nat} (hy : DropExhausts s.g.V.heap a y) (c : Nat) :
+    s.g.L.count (.stale y c) = 0 ∧ s.g.L.count (.edgeInc y c) = 0 :=
+  DisciplineP.noLedger_of_exhausts (Pw := fun _ => False) hd ha hy c
+
 /-- **No object a drop can exhaust is undercounted**, in the discipline: it has
 a tracked count (`DropExhausts.tracked`), and no undercounted object does
 (`Discipline.ledgerWF`), so the ledger records no skipped acquisition of it and
 no reset lowering its count. -/
-theorem Discipline.noUndercount_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a y : Nat}
+theorem DisciplineP.noUndercount_of_exhausts {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a y : Nat}
     (hy : DropExhausts s.g.V.heap a y) :
     s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0 := by
   obtain ⟨o, ho⟩ : ∃ o, s.g.V.heap y = some o := by cases hy with | mk _ ho => exact ⟨_, ho⟩
@@ -15299,11 +15410,17 @@ theorem Discipline.noUndercount_of_exhausts {s : RunState} (hd : Discipline Q hf
   exact ⟨List.count_eq_zero.mpr fun hx => hn (.inl hx),
     resetDown_eq_zero fun d hx => Classical.byContradiction fun h => hn (.inr ⟨d, by omega, hx⟩)⟩
 
+/-- `DisciplineP.noUndercount_of_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.noUndercount_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a y : Nat}
+    (hy : DropExhausts s.g.V.heap a y) :
+    s.g.L.count (.skippedInc y) = 0 ∧ resetDown s.g.L y = 0 :=
+  DisciplineP.noUndercount_of_exhausts (Pw := fun _ => False) hd hy
+
 /-- **A parked object is not what the call's drop can exhaust**, in the
 discipline, off the deletion list: its parked reference is beside the call's
 references and the drop's own (`Discipline.committed`), and no object the drop
 can exhaust is undercounted (`Discipline.noUndercount_of_exhausts`). -/
-theorem Discipline.parked_not_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+theorem DisciplineP.parked_not_exhausts {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a : Nat}
     (ha : 1 ≤ s.mine a)
     {y : Nat} (hpk : 1 ≤ s.g.pendHeld y) (hyD : y ∉ s.g.D) : ¬ DropExhausts s.g.V.heap a y := by
   have hpe : ∀ r b, 0 < s.g.L.count (.edgeInc r b) → ∃ o, s.g.V.heap r = some o ∧
@@ -15320,6 +15437,12 @@ theorem Discipline.parked_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
   · next e => subst e; omega
   · omega
 
+/-- `DisciplineP.parked_not_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.parked_not_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+    (ha : 1 ≤ s.mine a)
+    {y : Nat} (hpk : 1 ≤ s.g.pendHeld y) (hyD : y ∉ s.g.D) : ¬ DropExhausts s.g.V.heap a y :=
+  DisciplineP.parked_not_exhausts (Pw := fun _ => False) hd ha hpk hyD
+
 /-- **A lender's objects are not what the call's drop can exhaust**, in
 the discipline (no object the drop can exhaust is undercounted,
 `Discipline.noUndercount_of_exhausts`): a chain's root is parked for the operation,
@@ -15327,7 +15450,7 @@ so held beyond the call's references, its pending acquisitions and the
 drop's own (`Discipline.committed`); each next object of the chain has
 an owning edge from the one before, which the drop does not exhaust
 (`GlobalCount.not_exhausts`); a persistent object has no tracked count. -/
-theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+theorem DisciplineP.lender_not_exhausts {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a : Nat}
     (ha : 1 ≤ s.mine a)
     {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat} (hy : y ∈ op.nodes) :
     ¬ DropExhausts s.g.V.heap a y := by
@@ -15371,6 +15494,13 @@ theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {
       · next e => subst e; omega
       · omega
 
+/-- `DisciplineP.lender_not_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.lender_not_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+    (ha : 1 ≤ s.mine a)
+    {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat} (hy : y ∈ op.nodes) :
+    ¬ DropExhausts s.g.V.heap a y :=
+  DisciplineP.lender_not_exhausts (Pw := fun _ => False) hd ha hop hy
+
 /-- **No entry without a source but a zero reset is about what the call's
 drop can exhaust**, in the discipline, none of those objects having a
 skipped acquisition or an undercounting reset
@@ -15384,7 +15514,7 @@ an attributed increment (`edgeInc`) has an owning edge from its writer's
 destination or copy's source (`PendingEdgesWF.edgeLender`), both parked
 (`Discipline.parked_not_exhausts`). A zero reset is none either
 (`Discipline.ledgerWF`'s `resetNonzero`): `Discipline.src_of_exhausts`. -/
-theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+theorem DisciplineP.noSrcless_of_exhausts {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a : Nat}
     (ha : 1 ≤ s.mine a)
     {c : Nat} (hc : DropExhausts s.g.V.heap a c) :
     ∀ x ∈ s.g.L, x.target = c → x.src.isSome ∨ x = .reset c 0 := by
@@ -15463,15 +15593,28 @@ theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s)
         (fun _ => ⟨src, o, hd.lender_not_exhausts ha hl hsrc, ho, hlt'⟩)
         (by rw [h1, h2]; omega) hc
 
+/-- `DisciplineP.noSrcless_of_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.noSrcless_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+    (ha : 1 ≤ s.mine a)
+    {c : Nat} (hc : DropExhausts s.g.V.heap a c) :
+    ∀ x ∈ s.g.L, x.target = c → x.src.isSome ∨ x = .reset c 0 :=
+  DisciplineP.noSrcless_of_exhausts (Pw := fun _ => False) hd ha hc
+
 
 /-- **Every entry about what the call's drop can exhaust has a source**, in the
 discipline: `Discipline.noSrcless_of_exhausts`, no `reset` having weight 0
 (`Discipline.ledgerWF`). This is `DropLedgerOK`'s source half. -/
-theorem Discipline.src_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+theorem DisciplineP.src_of_exhausts {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {a : Nat}
     (ha : 1 ≤ s.mine a) {c : Nat} (hc : DropExhausts s.g.V.heap a c) :
     ∀ x ∈ s.g.L, x.target = c → x.src.isSome := fun x hx ht =>
   (hd.noSrcless_of_exhausts ha hc x hx ht).resolve_right fun e => by
     subst e; exact hd.ledgerWF.resetNonzero c 0 hx rfl
+
+/-- `DisciplineP.src_of_exhausts` at `P = ⊥` (the name kept). -/
+theorem Discipline.src_of_exhausts {s : RunState} (hd : Discipline Q hf s) {a : Nat}
+    (ha : 1 ≤ s.mine a) {c : Nat} (hc : DropExhausts s.g.V.heap a c) :
+    ∀ x ∈ s.g.L, x.target = c → x.src.isSome :=
+  DisciplineP.src_of_exhausts (Pw := fun _ => False) hd ha hc
 
 /-- **The call's own steps make nothing old visible that was not.** What
 is visible after an `OwnStep` from a state of the discipline was
@@ -15547,7 +15690,7 @@ theorem OwnStepM.visible_back {Qm : Nat → Prop} {Q₀ : Nat → Prop} {c p : N
 /-- An object marked after another thread's step at a persistent count
 is as it was: the step changed no object a marking reserves but by
 marking it, and a marking writes no persistent count. -/
-theorem OtherStep.marked_unchanged {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.marked_unchanged {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hd : Discipline Q hf s) {r : Nat} {o' : Obj} (hm : s'.g.Marked r) (ho' : s'.g.V.heap r = some o')
     (h0 : o'.1.rc = 0) : s.g.V.heap r = some o' := by
   rcases h.step.marks_or with ⟨D, hmk⟩ | hw | hc
@@ -15565,6 +15708,12 @@ theorem OtherStep.marked_unchanged {c p : Nat → Nat} {s s' : RunState} (h : Ot
   · exact hw.1.persistent_back ho' h0
   · exact hc.persistent_back ho' h0
 
+/-- `OtherStepP.marked_unchanged` at `P = ⊥` (the name kept). -/
+theorem OtherStep.marked_unchanged {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) {r : Nat} {o' : Obj} (hm : s'.g.Marked r) (ho' : s'.g.V.heap r = some o')
+    (h0 : o'.1.rc = 0) : s.g.V.heap r = some o' :=
+  OtherStepP.marked_unchanged (Pw := fun _ => False) h hd hm ho' h0
+
 /-- **Other threads' steps make nothing old visible that was not, beyond
 what they mark.** What is visible after an `OtherStep` from a state of
 the discipline is allocated before it, and was visible before it or is
@@ -15581,7 +15730,7 @@ assumed step's compacted region): the call holds no reference to it, no
 old object gains an owning edge to it from a visible one, and a shared
 fresh object's references are to shared objects off the deletion list,
 fresh ones or old ones visible before it or marked. -/
-theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.visible_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hd : Discipline Q hf s) : ∃ M : List Nat, (∀ m ∈ M, ∀ x, s.g.L.count (.stale m x) = 0) ∧
       (∀ x, Visible hf s' x → ((s.g.V.heap x).isSome ∧ (Visible hf s x ∨ x ∈ M)) ∨
         (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧ isUnshared o'.1.rc = false)) ∧
@@ -15668,6 +15817,16 @@ theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherS
       · have e := (hdl.D_new hd.deletions hzD' hzD).1
         rw [e, hy0] at hoy'; cases hoy'
 
+/-- `OtherStepP.visible_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.visible_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) : ∃ M : List Nat, (∀ m ∈ M, ∀ x, s.g.L.count (.stale m x) = 0) ∧
+      (∀ x, Visible hf s' x → ((s.g.V.heap x).isSome ∧ (Visible hf s x ∨ x ∈ M)) ∨
+        (s.g.V.heap x = none ∧ ∃ o', s'.g.V.heap x = some o' ∧ isUnshared o'.1.rc = false)) ∧
+      (∀ m ∈ M, ∀ o, s.g.V.heap m = some o → ObjAt A s.g.rd m o) ∧
+      (∀ m ∈ M, ∀ x, (s'.g.V.heap m).isSome → s'.g.L.count (.stale m x) = s.g.L.count (.stale m x)) ∧
+      (∀ m ∈ M, ¬ s'.g.Reserved m) ∧ ∀ m ∈ M, s'.g.V.heap m ≠ s.g.V.heap m ∨ s.g.Reserved m :=
+  OtherStepP.visible_back (Pw := fun _ => False) h hd
+
 /-- **The `stale` sources keep their status** across a step from a
 state of the discipline, into a state of the global invariant, that
 keeps on the deletion list what it does not free, and the `stale`
@@ -15676,7 +15835,7 @@ after it (a deletion adds one only from an object being deleted,
 `LedgerStepD.stale`; another thread's slot operation on its source,
 `SlotAct`, which the call does not see), when a source off the
 deletion list visible after the step was visible before it. -/
-theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
+theorem DisciplineP.staleSource_step {Pw : Nat → Prop} {s s' : RunState} (hd : DisciplineP Q Pw hf s)
     (hinv' : s'.g.Inv) (hDk : ∀ y ∈ s.g.D, (s'.g.V.heap y).isSome → y ∈ s'.g.D)
     (hstale : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
       s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) ∨ ¬ Visible hf s' y)
@@ -15696,6 +15855,15 @@ theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
     · exact absurd hyD' hyD
     · exact .inr fun hv => hnv (hback y x hpos hyD hv)
   · exact .inr hnv
+
+/-- `DisciplineP.staleSource_step` at `P = ⊥` (the name kept). -/
+theorem Discipline.staleSource_step {s s' : RunState} (hd : Discipline Q hf s)
+    (hinv' : s'.g.Inv) (hDk : ∀ y ∈ s.g.D, (s'.g.V.heap y).isSome → y ∈ s'.g.D)
+    (hstale : ∀ y z, y ∉ s.g.D → (s'.g.V.heap y).isSome →
+      s'.g.L.count (.stale y z) = s.g.L.count (.stale y z) ∨ ¬ Visible hf s' y)
+    (hback : ∀ y x, 0 < s.g.L.count (.stale y x) → y ∉ s.g.D → Visible hf s' y → Visible hf s y) :
+    ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y :=
+  DisciplineP.staleSource_step (Pw := fun _ => False) hd hinv' hDk hstale hback
 
 /-- What the call reaches after one of its own steps it reached before
 it, or is fresh: a root the step gave the call is fresh or was reached,
@@ -15948,7 +16116,7 @@ other threads cannot reach a single-threaded object of `Q` after it,
 through their references or their deletions, that its `stale` sources
 are as the discipline asks (`Discipline.staleSource_step`), and its
 attributed pending increments' edges too. -/
-theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline Q hf s)
+theorem DisciplineP.step {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s s' : RunState} (hd : DisciplineP Q Pw hf s)
     (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hinv' : s'.g.Inv)
     (hQD : ∀ a, Q a → a ∉ s'.g.D)
     (hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
@@ -15983,9 +16151,9 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
       OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
     (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
     (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
-    (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x)
+    (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → Q x → Pw x)
     (hsc : s'.g.SharedClosed) :
-    Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
+    Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ DisciplineP Q Pw hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc := by
   have hG := hd.inv.1
@@ -16079,10 +16247,53 @@ theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline
       · rw [hkeep a o hq₀ ho (by omega), ho] at ho'; cases ho'; omega
       · exact .root (hM a hq hq₀)
 
+/-- `DisciplineP.step` at `P = ⊥` (the name kept). -/
+theorem Discipline.step {Q₀ : Nat → Prop} {s s' : RunState} (hd : Discipline Q hf s)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (hinv' : s'.g.Inv)
+    (hQD : ∀ a, Q a → a ∉ s'.g.D)
+    (hge : ∀ q, s'.mine q + hf q ≤ s'.g.held q)
+    (hcom : ∀ q,
+      s'.mine q + hf q + s'.g.markHeld q + s'.g.pendHeld q + s'.g.L.count (.incPending q) ≤
+        s'.g.held q)
+    (hmv : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+      CountMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0))
+    (hshape : ∀ a o o', Q₀ a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+      o' = ({ o.1 with rc := o'.1.rc }, o.2))
+    (hkeep : ∀ a o, Q₀ a → s.g.V.heap a = some o → 0 ≤ o.1.rc → s'.g.V.heap a = s.g.V.heap a)
+    (hret : ∀ a o, Q a → s.g.V.heap a = some o → o.1.rc < 0 →
+      (∃ o', s'.g.V.heap a = some o') ∧ StableReach hf s'.g a)
+    (howned : ∀ a o, Q a → s'.g.V.heap a = some o → isUnshared o.1.rc = true →
+      ¬ Accessible hf s' a ∧ ¬ DelAccess s' a)
+    (hsrc : ∀ y x, 0 < s'.g.L.count (.stale y x) → y ∈ s'.g.D ∨ ¬ Visible hf s' y)
+    (hsh' : s'.g.DelShape)
+    (htok : (∀ b, s'.mineTok b → ¬ s'.hfTok b) ∧
+      ∀ b, s'.mineTok b ∨ s'.hfTok b → b ∈ s'.g.raw ++ s'.g.resv)
+    (hres : ∀ x, s'.g.Reserved x → (¬ s'.g.CallReserved x → ¬ Visible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D)
+    (hmkd : ∀ r ∈ s'.g.marks, r.failed = false → ∀ x ∈ r.done, x ∈ r.res)
+    (hlive : ∀ x, s'.g.Reserved x → (s'.g.V.heap x).isSome)
+    (hdisj : (s'.g.marks.flatMap Marking.res).Nodup)
+    (hmh : ∀ q, s'.mine q + hf q + s'.g.markHeld q ≤ s'.g.held q)
+    (hpriv : ∀ x, s'.g.Reserved x → ¬ OtherAccessible hf s' x ∧ ¬ DelAccess s' x)
+    (hmsh : ∀ x, s'.g.Marked x → ∃ o, s'.g.V.heap x = some o ∧ isUnshared o.1.rc = false)
+    (hpend : PendingEdgesWF hf s')
+    (hmhid : ∀ x, s'.g.Marked x →
+      (¬ s'.g.CallReserved x → ¬ CallAccessible hf s' x) ∧ ¬ Q x ∧ x ∉ s'.g.D ∧ ¬ OtherAccessible hf s' x)
+    (hcp : ∀ q, s'.g.callParked q ≤ s'.mine q + hf q)
+    (hcmk : ∀ r ∈ s'.g.marks, r.byCall = true → r.failed = false ∧ ∀ x ∈ r.res,
+      OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x)
+    (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
+    (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
+    (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x)
+    (hsc : s'.g.SharedClosed) :
+    Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
+      ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
+        RelyCount (hf a) o.1.rc o'.1.rc :=
+  DisciplineP.step (Pw := fun _ => False) hd hQ₀ hM hinv' hQD hge hcom hmv hshape hkeep hret howned hsrc hsh' htok hres hmkd hlive hdisj hmh hpriv hmsh hpend hmhid hcp hcmk hone hpw hpp hlw hwq hsc
+
 /-- An unshared object of `Q` after a step that moves the counts of `Q`
 only as `Discipline.step` asks was unshared before it: a negative count
 moves only to itself or into the multi-threaded range (`CountMove.neg`). -/
-theorem Discipline.st_back {s s' : RunState} (hd : Discipline Q hf s)
+theorem DisciplineP.st_back {Pw : Nat → Prop} {s s' : RunState} (hd : DisciplineP Q Pw hf s)
     (hmv : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
       CountMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0))
     {a : Nat} {o' : Obj} (hq : Q a) (ho' : s'.g.V.heap a = some o') (hpos : isUnshared o'.1.rc = true) :
@@ -16100,14 +16311,22 @@ theorem Discipline.st_back {s s' : RunState} (hd : Discipline Q hf s)
       · have := hm.2 h0; omega
       · omega
 
+/-- `DisciplineP.st_back` at `P = ⊥` (the name kept). -/
+theorem Discipline.st_back {s s' : RunState} (hd : Discipline Q hf s)
+    (hmv : ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' →
+      CountMove o.1.rc o'.1.rc ∧ (o.1.rc = 0 → o'.1.rc = 0))
+    {a : Nat} {o' : Obj} (hq : Q a) (ho' : s'.g.V.heap a = some o') (hpos : isUnshared o'.1.rc = true) :
+    ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = true :=
+  DisciplineP.st_back (Pw := fun _ => False) hd hmv hq ho' hpos
+
 /-- A lender's objects are reached by the threads beside the call and its
 caller (`Accessible`): a chain's root is parked beyond the call's and the
 caller's references (`Discipline.committed`), or persistent, a root off the
 deletion list, and each next object is reached by an owning edge. (The parked
 lender reference supplies no root of `OtherAccessible`, `GState.parkedHeld`;
 the lender's objects may still be `OtherAccessible` through other references.) -/
-theorem Discipline.lender_accessible {Q₀ : Nat → Prop} {s : RunState}
-    (hd : Discipline Q₀ hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat}
+theorem DisciplineP.lender_accessible {Pw : Nat → Prop} {Q₀ : Nat → Prop} {s : RunState}
+    (hd : DisciplineP Q₀ Pw hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat}
     (hy : y ∈ op.nodes) : Accessible hf s y := by
   rcases (hd.pendWF.lender op hop).lender_or with ⟨t, l, hl, hnl, hpkl⟩ | ⟨w, rfl⟩
   rotate_left
@@ -16130,6 +16349,12 @@ theorem Discipline.lender_accessible {Q₀ : Nat → Prop} {s : RunState}
     · obtain ⟨o, ho, hlt⟩ := hch k l.nodes[k] l.nodes[k + 1] (List.getElem?_eq_getElem (by omega))
         (List.getElem?_eq_getElem hk)
       exact .edge ih ho (by omega) trivial
+
+/-- `DisciplineP.lender_accessible` at `P = ⊥` (the name kept). -/
+theorem Discipline.lender_accessible {Q₀ : Nat → Prop} {s : RunState}
+    (hd : Discipline Q₀ hf s) {op : PendingOp} (hop : op ∈ s.g.pend) {y : Nat}
+    (hy : y ∈ op.nodes) : Accessible hf s y :=
+  DisciplineP.lender_accessible (Pw := fun _ => False) hd hop hy
 
 /-- **A slot write keeps every lender's object**: a thunk's, as no
 lender's object is a thunk it writes (`GState.PendingWF.not_slotWrite`);
@@ -16338,7 +16563,7 @@ theorem OwnFacts.pendWF {Q₀ : Nat → Prop} {c p : Nat → Nat} {s s' : RunSta
 consumes is unparked, or, for an operation in flight's own step alone
 (`PendStep`: a fill's first store spends the argument's reference it
 parked), exposed by the operations (`GState.PendReach`). -/
-theorem OtherStep.unparked_of_unmark {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.unparked_of_unmark {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     {D : List Nat} (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) :
     ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
       (PendStep A c p s.g s'.g ∧ s.g.PendReach q) := fun q hq => by
@@ -16350,20 +16575,34 @@ theorem OtherStep.unparked_of_unmark {c p : Nat → Nat} {s s' : RunState} (h : 
     · rw [GState.pendHeld_of_eq e] at hle; exact absurd (Nat.le_refl _) hle
     · exact ⟨hp, .root (.inl (by omega))⟩
 
+/-- `OtherStepP.unparked_of_unmark` at `P = ⊥` (the name kept). -/
+theorem OtherStep.unparked_of_unmark {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    {D : List Nat} (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) :
+    ∀ q, 0 < c q → s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach q) :=
+  OtherStepP.unparked_of_unmark (Pw := fun _ => False) h hmk
+
 /-- A step keeping the markings consumes no parked reference, but an
 operation in flight's own step one it exposes. -/
-theorem OtherStep.unparked_of_eq {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.unparked_of_eq {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hmk : s'.g.marks = s.g.marks) : ∀ q, 0 < c q →
       s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
         (PendStep A c p s.g s'.g ∧ s.g.PendReach q) :=
   h.unparked_of_unmark (D := []) (by rw [Marking.map_unmark_nil]; exact hmk)
+
+/-- `OtherStepP.unparked_of_eq` at `P = ⊥` (the name kept). -/
+theorem OtherStep.unparked_of_eq {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hmk : s'.g.marks = s.g.marks) : ∀ q, 0 < c q →
+      s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
+        (PendStep A c p s.g s'.g ∧ s.g.PendReach q) :=
+  OtherStepP.unparked_of_eq (Pw := fun _ => False) h hmk
 
 /-- An object another thread's step puts on the deletion list the other
 threads reached, through the references they use, before it (`start`:
 the reference it drops is theirs, none parked), or was being deleted
 from (`scanFinal`: an owning edge from an object being deleted). (An
 operation in flight's step deletes nothing.) -/
-theorem OtherStep.newD_other {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.newD_other {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
       s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
         (PendStep A c p s.g s'.g ∧ s.g.PendReach q)) {x : Nat} (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) :
@@ -16376,9 +16615,17 @@ theorem OtherStep.newD_other {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
     · rw [hp.kept.1] at hx'; exact absurd hx' hx
   · exact .inr (.edge (.root hb) hob hlt trivial)
 
+/-- `OtherStepP.newD_other` at `P = ⊥` (the name kept). -/
+theorem OtherStep.newD_other {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
+      s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
+        (PendStep A c p s.g s'.g ∧ s.g.PendReach q)) {x : Nat} (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) :
+    OtherAccessible hf s x ∨ DelAccess s x :=
+  OtherStepP.newD_other (Pw := fun _ => False) h hsh hcq hx' hx
+
 /-- An object another thread's step puts on the deletion list the other
 threads reached before it, or was being deleted from. -/
-theorem OtherStep.newD {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.newD {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hsh : s.g.DelShape) {x : Nat} (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) :
     Accessible hf s x ∨ DelAccess s x := by
   rcases h.1.deleting with ⟨hD, -⟩ | hdl
@@ -16386,6 +16633,12 @@ theorem OtherStep.newD {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ
   obtain ⟨-, -, -, ⟨hc1, -⟩ | ⟨-, b, hb, ob, hob, hlt⟩⟩ := hdl.D_new hsh hx' hx
   · exact .inl (.root (.inl (by have := h.notCall x; omega)))
   · exact .inr (.edge (.root hb) hob hlt trivial)
+
+/-- `OtherStepP.newD` at `P = ⊥` (the name kept). -/
+theorem OtherStep.newD {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hsh : s.g.DelShape) {x : Nat} (hx' : x ∈ s'.g.D) (hx : x ∉ s.g.D) :
+    Accessible hf s x ∨ DelAccess s x :=
+  OtherStepP.newD (Pw := fun _ => False) h hsh hx' hx
 
 /-- What owning edges reach after another thread's step, from roots that
 were absent before it, reached by the other threads through the
@@ -16397,7 +16650,7 @@ what the operation reaches (`GState.OpReach`), and makes an edge owning
 that was `stale` only by storing a reference it consumes
 (`EnvStep.owning_back`), none parked but one such an operation's step
 spends. -/
-theorem OtherStep.reach_back_gen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.reach_back_gen {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
       s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
         (PendStep A c p s.g s'.g ∧ s.g.PendReach q))
@@ -16437,13 +16690,28 @@ theorem OtherStep.reach_back_gen {c p : Nat → Nat} {s s' : RunState} (h : Othe
         · exact .inr (.inr (.inr ⟨hp, .edge ih ho hlt' trivial⟩))
       · omega
 
+/-- `OtherStepP.reach_back_gen` at `P = ⊥` (the name kept). -/
+theorem OtherStep.reach_back_gen {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
+      s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
+        (PendStep A c p s.g s'.g ∧ s.g.PendReach q))
+    {R roots : Nat → Prop}
+    (hR : ∀ {y z : Nat} {o : Obj}, R y → s.g.V.heap y = some o →
+      s.g.L.count (.stale y z) < o.2.refs.count z → R z)
+    (hroots : ∀ r, roots r → s.g.V.heap r = none ∨ OtherAccessible hf s r ∨ R r ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach r)) {z : Nat}
+    (hz : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) roots z) :
+    s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ R z ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
+  OtherStepP.reach_back_gen (Pw := fun _ => False) h hsh hcq hR hroots hz
+
 /-- What owning edges reach after another thread's step, from roots that
 were absent before it or that the other threads reached, through the
 references they use, or were deleting before it, or, for an operation in
 flight's own step, that the operations exposed, was absent before it, or
 so reached, being deleted from or exposed before it
 (`OtherStep.reach_back_gen`). -/
-theorem OtherStep.otherReach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.otherReach_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
       s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
         (PendStep A c p s.g s'.g ∧ s.g.PendReach q)) {roots : Nat → Prop}
@@ -16454,6 +16722,18 @@ theorem OtherStep.otherReach_back {c p : Nat → Nat} {s s' : RunState} (h : Oth
       (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
   h.reach_back_gen hsh hcq (R := DelAccess s) (fun hy ho hlt => .edge hy ho hlt trivial) hroots hz
 
+/-- `OtherStepP.otherReach_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.otherReach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
+      s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
+        (PendStep A c p s.g s'.g ∧ s.g.PendReach q)) {roots : Nat → Prop}
+    (hroots : ∀ r, roots r → s.g.V.heap r = none ∨ OtherAccessible hf s r ∨ DelAccess s r ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach r)) {z : Nat}
+    (hz : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) roots z) :
+    s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
+  OtherStepP.otherReach_back (Pw := fun _ => False) h hsh hcq hroots hz
+
 /-- What owning edges reach after another thread's step, from roots that
 were absent before it or that the other threads reached or were
 deleting before it, was absent before it, or reached or being deleted
@@ -16461,7 +16741,7 @@ from before it: the step stores only what the other threads reach, or,
 for an operation in flight's own step, what the operation reaches
 (`GState.OpReach`), which they reach as well (`hpa`: what the operations
 expose the threads reach, `GState.PendReach.accessible`). -/
-theorem OtherStep.reach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.reach_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hsh : s.g.DelShape) (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x)
     {roots : Nat → Prop}
     (hroots : ∀ r, roots r → s.g.V.heap r = none ∨ Accessible hf s r ∨ DelAccess s r) {z : Nat}
@@ -16492,6 +16772,15 @@ theorem OtherStep.reach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherSte
         · exact .inr (.inr (.edge ih ho hlt' trivial))
       · omega
 
+/-- `OtherStepP.reach_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.reach_back {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hsh : s.g.DelShape) (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x)
+    {roots : Nat → Prop}
+    (hroots : ∀ r, roots r → s.g.V.heap r = none ∨ Accessible hf s r ∨ DelAccess s r) {z : Nat}
+    (hz : OwnedReach s'.g.V.heap s'.g.L (fun _ => True) roots z) :
+    s.g.V.heap z = none ∨ Accessible hf s z ∨ DelAccess s z :=
+  OtherStepP.reach_back (Pw := fun _ => False) h hsh hpa hroots hz
+
 /-- What the other threads reach after another thread's step was absent
 before it, or reached or being deleted from before it: the step
 acquires and stores only what they reach, or, for an operation in
@@ -16499,8 +16788,8 @@ flight's own step, what the operation reaches, which they reach as well
 (`hpa`), and a persistent object off the deletion list after it was
 persistent and off it before (a deletion frees what it takes off; a
 marking writes no persistent count). -/
-theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape)
+theorem OtherStepP.accessible_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hsh : s.g.DelShape)
     (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x) {z : Nat}
     (hz : Accessible hf s' z) :
     s.g.V.heap z = none ∨ Accessible hf s z ∨ DelAccess s z := by
@@ -16530,11 +16819,19 @@ theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
       · exact absurd (ho'.trans (hc.persistent_back ho' h0).symm) e
       · exact .inr (.inl (hpa hps r (GState.OpReach.pendReach hop hx)))
 
+/-- `OtherStepP.accessible_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.accessible_back {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape)
+    (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x) {z : Nat}
+    (hz : Accessible hf s' z) :
+    s.g.V.heap z = none ∨ Accessible hf s z ∨ DelAccess s z :=
+  OtherStepP.accessible_back (Pw := fun _ => False) h hsh hpa hz
+
 /-- What is being deleted from after another thread's step was being
 deleted from, or reached by the other threads, before it
 (`OtherStep.newD`). -/
-theorem OtherStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape)
+theorem OtherStepP.delAccess_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hsh : s.g.DelShape)
     (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x) {z : Nat}
     (hz : DelAccess s' z) :
     s.g.V.heap z = none ∨ Accessible hf s z ∨ DelAccess s z :=
@@ -16542,6 +16839,14 @@ theorem OtherStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
     by_cases hrD : r ∈ s.g.D
     · exact .inr (.inr (.root hrD))
     · exact .inr (h.newD hsh hr hrD)) hz
+
+/-- `OtherStepP.delAccess_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.delAccess_back {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape)
+    (hpa : PendStep A c p s.g s'.g → ∀ x, s.g.PendReach x → Accessible hf s x) {z : Nat}
+    (hz : DelAccess s' z) :
+    s.g.V.heap z = none ∨ Accessible hf s z ∨ DelAccess s z :=
+  OtherStepP.delAccess_back (Pw := fun _ => False) h hsh hpa hz
 
 /-- What the other threads reach through the references they use after
 another thread's step that keeps the markings was absent before it, or
@@ -16552,8 +16857,8 @@ returns its destination, an acquisition's `commit` its target): as
 `accessible_back`, the markings' parked references the same. Where the
 operations' exposure is no marking's (`Discipline.pendPublic`), the
 last case gives what the first three do for a marking's reservations. -/
-theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) {D : List Nat}
+theorem OtherStepP.otherAccessible_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hsh : s.g.DelShape) {D : List Nat}
     (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) {z : Nat}
     (hz : OtherAccessible hf s' z) :
     s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z ∨
@@ -16593,12 +16898,21 @@ theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
       · exact absurd (ho'.trans (hc.persistent_back ho' h0).symm) e
       · exact .inr (.inr (.inr ⟨hps, GState.OpReach.pendReach hop hx⟩))
 
+/-- `OtherStepP.otherAccessible_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.otherAccessible_back {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) {D : List Nat}
+    (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) {z : Nat}
+    (hz : OtherAccessible hf s' z) :
+    s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
+  OtherStepP.otherAccessible_back (Pw := fun _ => False) h hsh hmk hz
+
 /-- What is being deleted from after another thread's step was being
 deleted from, or reached by the other threads through the references
 they use, before it (`OtherStep.newD_other`), or, for an operation in
 flight's own step, exposed by the operations. -/
-theorem OtherStep.delAccess_other {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
+theorem OtherStepP.delAccess_other {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
       s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
         (PendStep A c p s.g s'.g ∧ s.g.PendReach q))
     {z : Nat} (hz : DelAccess s' z) :
@@ -16608,6 +16922,16 @@ theorem OtherStep.delAccess_other {c p : Nat → Nat} {s s' : RunState}
     by_cases hrD : r ∈ s.g.D
     · exact .inr (.inr (.inl (.root hrD)))
     · exact (h.newD_other hsh hcq hr hrD).elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl)) hz
+
+/-- `OtherStepP.delAccess_other` at `P = ⊥` (the name kept). -/
+theorem OtherStep.delAccess_other {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) (hcq : ∀ q, 0 < c q →
+      s.mine q + hf q + s.g.parkedHeld q + s.g.L.count (.incPending q) < s.g.held q ∨
+        (PendStep A c p s.g s'.g ∧ s.g.PendReach q))
+    {z : Nat} (hz : DelAccess s' z) :
+    s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ DelAccess s z ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
+  OtherStepP.delAccess_other (Pw := fun _ => False) h hsh hcq hz
 
 /-- **A split marking's step keeps the reservations private**: what it
 leaves reserved was reserved and private before it, and what it
@@ -16782,7 +17106,7 @@ theorem MarkSplit.callBytes {Q : Nat → Prop} {X : Nat → Prop} {s s' : GState
 marking's step or a failed record's cleanup changes a reserved object, a marking's
 step on another record writes apart from the call's (`MarkSplit.callFrame`), and a
 cleanup changes none a record in progress reserves. -/
-theorem OtherStep.callFrame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.callFrame {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hd : Discipline Q hf s) {x : Nat} (hx : s.g.CallReserved x) :
     s'.g.V.heap x = s.g.V.heap x ∧ ∀ z, s'.g.L.count (.stale x z) = s.g.L.count (.stale x z) := by
   have hr := hx.reserved
@@ -16795,14 +17119,20 @@ theorem OtherStep.callFrame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
   · simp only [not_or, not_exists, Classical.not_not] at hchg
     exact ⟨Classical.byContradiction fun e => hchg.1 (.inl e), hchg.2.1⟩
 
+/-- `OtherStepP.callFrame` at `P = ⊥` (the name kept). -/
+theorem OtherStep.callFrame {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) {x : Nat} (hx : s.g.CallReserved x) :
+    s'.g.V.heap x = s.g.V.heap x ∧ ∀ z, s'.g.L.count (.stale x z) = s.g.L.count (.stale x z) :=
+  OtherStepP.callFrame (Pw := fun _ => False) h hd hx
+
 /-- **Another thread's step keeps the bytes of the call's own
 reservation**, from a state of the discipline (its reservations disjoint,
 `Discipline.disjoint`) in a laid-out heap: a byte change of a reserved object is a
 marking's step (`OtherStep.reserved`), which on another thread's record writes
 apart from the call's (`MarkSplit.callBytes`), or a failed record's cleanup,
 which changes none a record in progress reserves. -/
-theorem OtherStep.callBytes {X : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hlay : s.g.V.heap.LaidOff A X s.g.rd)
+theorem OtherStepP.callBytes {Pw : Nat → Prop} {X : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : Discipline Q hf s) (hlay : s.g.V.heap.LaidOff A X s.g.rd)
     {x : Nat} (hx : s.g.CallReserved x) {o : Obj} (ho : s.g.V.heap x = some o) :
     Agree s.g.rd s'.g.rd x o.extent := by
   refine Classical.byContradiction fun hne => ?_
@@ -16811,8 +17141,15 @@ theorem OtherStep.callBytes {X : Nat → Prop} {c p : Nat → Nat} {s s' : RunSt
   · obtain ⟨c, hc, hcb, hxc⟩ := hx
     exact hn c hc (hd.callMark c hc hcb).1 hxc
 
+/-- `OtherStepP.callBytes` at `P = ⊥` (the name kept). -/
+theorem OtherStep.callBytes {X : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hlay : s.g.V.heap.LaidOff A X s.g.rd)
+    {x : Nat} (hx : s.g.CallReserved x) {o : Obj} (ho : s.g.V.heap x = some o) :
+    Agree s.g.rd s'.g.rd x o.extent :=
+  OtherStepP.callBytes (Pw := fun _ => False) h hd hlay hx ho
+
 /-- Another thread's step keeps what the call's own reservation reaches inside it. -/
-theorem OtherStep.callReach {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.callReach {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hd : Discipline Q hf s) {r : Marking} (hr : r ∈ s.g.marks) (hb : r.byCall = true) {x : Nat}
     (hx : OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x) :
     OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x := by
@@ -16827,8 +17164,15 @@ theorem OtherStep.callReach {c p : Nat → Nat} {s s' : RunState} (h : OtherStep
     obtain ⟨e1, e2⟩ := h.callFrame hd ⟨r, hr, hb, hin hy⟩
     exact .edge ih (by rw [e1]; exact ho) (by rw [e2]; exact hlt) hP
 
+/-- `OtherStepP.callReach` at `P = ⊥` (the name kept). -/
+theorem OtherStep.callReach {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) {r : Marking} (hr : r ∈ s.g.marks) (hb : r.byCall = true) {x : Nat}
+    (hx : OwnedReach s.g.V.heap s.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x) :
+    OwnedReach s'.g.V.heap s'.g.L (· ∈ r.res) (fun q => 0 < r.parked q ∧ q ∈ r.res) x :=
+  OtherStepP.callReach (Pw := fun _ => False) h hd hr hb hx
+
 /-- **Another thread's step keeps the reservations private.** -/
-theorem OtherStep.reservedPrivate {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+theorem OtherStepP.reservedPrivate {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState} (h : OtherStepP A Ψ Q Pw hf c p s s')
     (hd : Discipline Q hf s) {z : Nat} (hz : s'.g.Reserved z) :
     ¬ OtherAccessible hf s' z ∧ ¬ DelAccess s' z := by
   rcases h.step.marks_or with ⟨D, hmk⟩ | ⟨hw, -⟩ | hc
@@ -16849,6 +17193,12 @@ theorem OtherStep.reservedPrivate {c p : Nat → Nat} {s s' : RunState} (h : Oth
       (fun q => by rw [GState.callParked_congr h.callMarks, h.mine_eq]; exact hd.callParked q) hz
   · exact hc.reservedPrivate h.mine_eq (h.step.incPending_eq hd.deletions hc.pend_eq)
       hd.reservedPrivate hz
+
+/-- `OtherStepP.reservedPrivate` at `P = ⊥` (the name kept). -/
+theorem OtherStep.reservedPrivate {c p : Nat → Nat} {s s' : RunState} (h : OtherStep A Ψ Q hf c p s s')
+    (hd : Discipline Q hf s) {z : Nat} (hz : s'.g.Reserved z) :
+    ¬ OtherAccessible hf s' z ∧ ¬ DelAccess s' z :=
+  OtherStepP.reservedPrivate (Pw := fun _ => False) h hd hz
 
 /-- What a step marks after it was marked before it, or reserved: a
 split marking's step marks only what its marking reserves. -/
@@ -17169,7 +17519,7 @@ theorem MarkSplit.call_fwd {Q : Nat → Prop} {s s' : GState} (h : MarkSplit A Q
 /-- What a `MarkSet` from an object the call parks a reference to lists is reached
 from that reference by owning edges through the set: a visible object has no `stale`
 slot (`Discipline.noStale`). -/
-theorem Discipline.markReach_own {s : RunState} (hd : Discipline Q hf s) {w : Nat} {M : List Nat}
+theorem DisciplineP.markReach_own {Pw : Nat → Prop} {s : RunState} (hd : DisciplineP Q Pw hf s) {w : Nat} {M : List Nat}
     {parked : Nat → Nat} (hM : MarkSet isUnshared s.g.V.heap w M) (hw : 0 < parked w)
     (hle : ∀ q, parked q ≤ s.mine q + hf q) {x : Nat} (hx : x ∈ M) :
     OwnedReach s.g.V.heap s.g.L (· ∈ M) (fun q => 0 < parked q ∧ q ∈ M) x := by
@@ -17185,6 +17535,13 @@ theorem Discipline.markReach_own {s : RunState} (hd : Discipline Q hf s) {w : Na
         (fun q hq => .inl (by have := hle q; have := hq.1; omega))
       exact .edge iha ho (by rw [hd.noStale hva b]; exact List.count_pos_iff.mpr hb) hbM
   exact key (hM.sound x hx) hx
+
+/-- `DisciplineP.markReach_own` at `P = ⊥` (the name kept). -/
+theorem Discipline.markReach_own {s : RunState} (hd : Discipline Q hf s) {w : Nat} {M : List Nat}
+    {parked : Nat → Nat} (hM : MarkSet isUnshared s.g.V.heap w M) (hw : 0 < parked w)
+    (hle : ∀ q, parked q ≤ s.mine q + hf q) {x : Nat} (hx : x ∈ M) :
+    OwnedReach s.g.V.heap s.g.L (· ∈ M) (fun q => 0 < parked q ∧ q ∈ M) x :=
+  DisciplineP.markReach_own (Pw := fun _ => False) hd hM hw hle hx
 
 /-- What the call's own marking reserves the call sees, when the call parks at most
 its references and its records reach what they reserve from them. -/
@@ -18025,8 +18382,8 @@ absent before it, or so reached before it, or, for an operation in
 flight's own step, exposed by the operations before it: as
 `otherAccessible_back`, a deletion's step producing no reference and
 making nothing persistent. -/
-theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) {D : List Nat}
+theorem OtherStepP.otherAccessible_tight {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hsh : s.g.DelShape) {D : List Nat}
     (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) {z : Nat}
     (hz : OtherAccessible hf s' z) :
     s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ (PendStep A c p s.g s'.g ∧ s.g.PendReach z) := by
@@ -18067,14 +18424,22 @@ theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
       · exact absurd (ho'.trans (hc.persistent_back ho' h0).symm) e
       · exact absurd (ho'.trans (hps.persistent_back ho' h0).symm) e
 
+/-- `OtherStepP.otherAccessible_tight` at `P = ⊥` (the name kept). -/
+theorem OtherStep.otherAccessible_tight {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) {D : List Nat}
+    (hmk : s'.g.marks = s.g.marks.map (Marking.unmark D)) {z : Nat}
+    (hz : OtherAccessible hf s' z) :
+    s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
+  OtherStepP.otherAccessible_tight (Pw := fun _ => False) h hsh hmk hz
+
 /-- What the call reaches after another thread's step was absent before
 it, reached by the other threads through the references they use, or
 reached by the call, or, for an operation in flight's own step, exposed
 by the operations: the call's references are kept, the step stores
 only what the other threads reach or the operation does, and a failed
 marking's cleanup changes no owning edge. -/
-theorem OtherStep.callAccessible_back {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) {z : Nat} (hz : CallAccessible hf s' z) :
+theorem OtherStepP.callAccessible_back {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hsh : s.g.DelShape) {z : Nat} (hz : CallAccessible hf s' z) :
     s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ CallAccessible hf s z ∨
       (PendStep A c p s.g s'.g ∧ s.g.PendReach z) := by
   have hroots : ∀ r, (0 < s'.mine r + hf r ∨ (∃ o, s'.g.V.heap r = some o ∧ o.1.rc = 0) ∧
@@ -18106,11 +18471,18 @@ theorem OtherStep.callAccessible_back {c p : Nat → Nat} {s s' : RunState}
     · rw [h.mine_eq] at hr; exact .inl hr
     · exact .inr ⟨⟨o', hc.persistent_back ho' h0, h0⟩, fun h => hrD (hc.D_sub h)⟩
 
+/-- `OtherStepP.callAccessible_back` at `P = ⊥` (the name kept). -/
+theorem OtherStep.callAccessible_back {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hsh : s.g.DelShape) {z : Nat} (hz : CallAccessible hf s' z) :
+    s.g.V.heap z = none ∨ OtherAccessible hf s z ∨ CallAccessible hf s z ∨
+      (PendStep A c p s.g s'.g ∧ s.g.PendReach z) :=
+  OtherStepP.callAccessible_back (Pw := fun _ => False) h hsh hz
+
 /-- **An edge writer's destination is no other thread's to reach**
 (`OtherAccessible`): no object has an owning edge to it, and its threads'
 one reference is the writer's parked one. -/
-theorem Discipline.dst_not_otherAccessible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (hd : Discipline Q hf s) {w : EdgeWriter} (hw : w ∈ s.g.writers) :
+theorem DisciplineP.dst_not_otherAccessible {Pw : Nat → Prop} {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : DisciplineP Q Pw hf s) {w : EdgeWriter} (hw : w ∈ s.g.writers) :
     ¬ OtherAccessible hf s w.dst := by
   have hwf := hd.pendingEdge.wf w hw
   obtain ⟨hd₀, cap, xs, hb, -⟩ := hwf.body
@@ -18122,6 +18494,12 @@ theorem Discipline.dst_not_otherAccessible {Q : Nat → Prop} {hf : Nat → Nat}
   · unfold GState.parkedHeld at hlt; omega
   · rw [hb] at ho; cases ho; rw [hrc] at h0; cases h0
 
+/-- `DisciplineP.dst_not_otherAccessible` at `P = ⊥` (the name kept). -/
+theorem Discipline.dst_not_otherAccessible {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
+    (hd : Discipline Q hf s) {w : EdgeWriter} (hw : w ∈ s.g.writers) :
+    ¬ OtherAccessible hf s w.dst :=
+  DisciplineP.dst_not_otherAccessible (Pw := fun _ => False) hd hw
+
 /-- **Another thread's step keeping the operations in flight leaves each edge
 writer's destination as it is, its heap entry and every byte of its storage**
 (`GState.Changed`), derived from the access rule (`OtherStep.access`): no
@@ -18131,8 +18509,8 @@ writer's parked one, so it is no root of the other threads' references
 (`OtherAccessible`) and no marking parks it (`GState.ParkedReach`); it is off
 the deletion list (`DelAccess`), reserved by no marking (`MarkSplit`), and with
 no operation's record changed, no operation in flight's step acts. -/
-theorem OtherStep.writer_unchanged {c p : Nat → Nat} {s s' : RunState}
-    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hpe : s'.g.pend = s.g.pend)
+theorem OtherStepP.writer_unchanged {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : Discipline Q hf s) (hpe : s'.g.pend = s.g.pend)
     {w : EdgeWriter} (hw : w ∈ s.g.writers) : ¬ s.g.Changed s'.g w.dst := by
   intro hc
   have hwf := hd.pendingEdge.wf w hw
@@ -18152,6 +18530,12 @@ theorem OtherStep.writer_unchanged {c p : Nat → Nat} {s s' : RunState}
   · exact hwf.notReserved hr
   · exact hnr (fun h0 => by omega) hpr
   · exact hne (by rw [hpe])
+
+/-- `OtherStepP.writer_unchanged` at `P = ⊥` (the name kept). -/
+theorem OtherStep.writer_unchanged {c p : Nat → Nat} {s s' : RunState}
+    (h : OtherStep A Ψ Q hf c p s s') (hd : Discipline Q hf s) (hpe : s'.g.pend = s.g.pend)
+    {w : EdgeWriter} (hw : w ∈ s.g.writers) : ¬ s.g.Changed s'.g w.dst :=
+  OtherStepP.writer_unchanged (Pw := fun _ => False) h hd hpe hw
 
 /-- What another thread's step keeps, from a state of the discipline: the
 objects of `Q` up to `CountMove`s of their counts (an `MtMove`, or a
