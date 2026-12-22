@@ -23,7 +23,7 @@ and the shared-path store (`OwnStepM.thunkValueShared`).
   the walk's span;
 - `ThunkForceShared.ShareWalk.protect`: at the walk's finish the thunk
   is shared, its body kept, and protected again (`Discipline.protect`,
-  which asks only that it is shared);
+  no separate ledger premise needed);
 - `ThunkForceShared.MixedOutcome`: the mixed path's phases, as
   `ThunkForceShared.Outcome` takes the shared path's;
 - `ThunkForceShared.mixedRunAt`, `ThunkForceShared.mixedRunApply`: the
@@ -298,8 +298,9 @@ well-formed tokens, the lent thunk `t` protected (`Q t`, `1 ≤ hf t`) and
 unshared, a sharing walk (`ShareWalk`) ends at `v₁` with `t` shared
 (`isUnshared_markMtRc`: the walk's `MarkMtCall.Ret`), its body kept (the
 prefix protects it, the walk changes only its count), and the
-discipline for `Q` again (`Discipline.protect`, which asks only that `t`
-is shared, `isUnshared_markMtRc`). -/
+discipline for `Q` again (`Discipline.protect`, with no separate ledger
+premise: the caller's frame holds `t`, the call is idle at the finish,
+and `t` is shared there, `isUnshared_markMtRc`). -/
 theorem ThunkForceShared.ShareWalk.protect {Q : Nat → Prop} {hf : Nat → Nat} {t : Nat}
     {κ v₁ : RunState} (h : ThunkForceShared.ShareWalk A Ψ Q hf t κ v₁) (hd : Discipline Q hf κ)
     (hl : κ.Laid A hf) (htk : κ.g.TokensOK) (hQt : Q t) (hft : 1 ≤ hf t) {hdr : ObjHdr}

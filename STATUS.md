@@ -2086,12 +2086,14 @@ and its exit are on main.
     ends in the discipline for `Q`. What `mixedRun` asked at the store
     (both slots null, a shared count) is derived: at the walk's finish
     the thunk is shared (`MarkMtCall.Ret`, `isUnshared_markMtRc`), its
-    body kept, and protected again (`ShareWalk.protect`, which needs
-    only that it is shared: `Discipline.protect` has no ledger premise
-    since PROTECT0). The walk's ledger facts stay proved and public
-    (`GRun.ledgerClean`: an object of the walk's `MarkSet` clean at the
-    walk's start, at a starting count the walk does not reset, stays
-    clean through it; another thread's step keeps a call-reserved
+    body kept, and protected again (`ShareWalk.protect`: no separate
+    ledger premise is needed since PROTECT0, the frame holding the
+    thunk and the call idle at the finish). The walk's ledger facts stay proved and public
+    (an object of the walk's `MarkSet` clean at the walk's start, at a
+    starting count the walk does not reset, stays clean through it,
+    from the start step's lemma, `GRun.ledgerClean` for the segment
+    between the start and the finish, after `MarkMtCall.Inv` is
+    established, and the finish step's; another thread's step keeps a call-reserved
     object's heap entry, so records no reset of it,
     `EnvStep.reset_back_kept`, and records skipped increments only at
     frozen counts, `SkipsUntracked`), but
