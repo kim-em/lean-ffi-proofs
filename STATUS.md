@@ -1199,6 +1199,43 @@ and its exit are on main.
     (`tests/LeanObjectModelTests/ClosureGlobal.lean`). The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
+  - The closure and big-number contracts as runs of the call's own
+    steps (`LeanObjectModel/OwnRuns.lean`, theorems only): each contract
+    is realized by a `GRun` of `OwnStep`s from its start view and bytes
+    to its end ones, the call's references updated by what it consumes
+    and produces, from a state of the ownership discipline (laid out,
+    with well-formed tokens) and with each primitive's domain a premise
+    at the state it runs in. A fresh object (`NewObj`, `NewBig`,
+    `StringResult`: `OwnStep.freshRun`) is scratch storage
+    (`Prim.scratch`), `AllocStep.alloc` on a new token of the call's,
+    `init` and `adopt`; `IncEach` is one `lean_inc_ref` per element
+    (`OwnStep.incEachRun`); `SharedBig`, `BigResult`, `ReleaseClosure`
+    (exclusive: `Prim.freeObject`; shared: the increments, then
+    `Prim.decRef` with its deletion), `OverCall` (the release; or
+    `AllocStep.retire`, one atomic step, `OwnStep.retireRun`; or the
+    increments), `OverReturn` (the retired block's free on the call's
+    token, `AllocStep.free`; or the drop, `OwnStep.decRefRun`) and
+    `DecodeDecimalLit` (scratch, the drop, the number, the `some` cell).
+    `fix_args` (`FixArgs.ownRun`) runs in the runtime's order
+    (apply.cpp:13-37): the closure's block allocated and written, `f`
+    released while the block is pending, then the block adopted; the
+    contract's release, stated with the closure added, is the same
+    release with the block pending (`ReleaseClosure.toPending`: the
+    deletion frees the same objects, `Deletion.of_set`, `delLoop_set`,
+    since no `stale` entry is from `f` or from what the drop can
+    exhaust, so neither refers to the fresh address, `Unreferenced`).
+    The retirement's "no entry from it" is derived from the discipline
+    (`Discipline.noSrc_of_mine`: no `stale` entry is from an object the
+    call holds), not assumed. The address profile is at most `2 ^ 48`
+    wide (`hA`), so `FreshBlock`'s block is packable and within
+    `mallocMax`, as `AllocStep.alloc` asks. The big-number runs are at
+    the call's granularity: its temporaries are scratch storage, their
+    references and skips erased, which is sound only under the trusted
+    `BigTempQuiet` (`BigTempQuiet.project`); the run lemmas name no
+    window of the finer model, so the assumption is not a premise of
+    theirs but the justification of the granularity they are stated at.
+    Non-vacuity: a retirement and a freeing drop by the call
+    (`tests/LeanObjectModelTests/OwnRuns.lean`).
   - A call's operations over the global invariant
     (`CallGlobal.lean`), sequential: each operation of a call
     (`CallStep`), under its own ledger condition at the state where it
@@ -1463,12 +1500,13 @@ and its exit are on main.
       does, and one it has freed, after (other threads may allocate
       there), and an object other threads reach (on `Q` and on
       allocated objects they do not reach it is derived,
-      `TRun.balanced_protected`); the closure and big-number contracts as
-      own steps (the call's own allocator step is in, `OwnStep.alloc`:
-      allocation, initialization and adoption on the call's tokens, its
-      facts proved once for both kinds, `OwnStep.facts`; the contracts
-      as runs of own steps, with the retirement of an object and the
-      primitives they need, are not); own steps that change a single-threaded protected
+      `TRun.balanced_protected`); an application through a closure
+      (`lean_apply_*`, `OverCall`, the callee's run, `OverReturn`) as one
+      run of the caller's own steps, which needs the callee's run nested
+      in the caller's (the contracts' own runs, `OwnRuns.lean`, are in;
+      their domains, at the states they run in, are premises, the
+      releases' after the increments and with a fresh block pending);
+      own steps that change a single-threaded protected
       object (an in-place update of one is outside `GRun`); that
       compiled code obeys the step rules (`OtherStep`'s, `OwnStep`'s)
       and starts in the discipline; a protected object the caller holds
