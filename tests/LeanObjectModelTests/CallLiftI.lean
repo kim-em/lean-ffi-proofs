@@ -18,7 +18,9 @@ Non-vacuity of `ILifts`, `ILifts.run` and `ILiftsAt`:
   (`IEnvSteps`) the run lifts (`ILifts.run`) to a run of own and other
   steps whose end holds the other thread's block as a token and not the
   call's as a raw one (`RunState.liftIn`: the call's token no longer in
-  front of the others', which `RunState.lift` could not state);
+  front of the others', which `RunState.lift` could not state); the
+  same from the generic lift (`IRun.iLifts`), the free's domain derived
+  at the restart after the allocation (`restarts`, `liftAt_none`);
 - **a code whose contract is another thread's release** (`relSpecI`:
   sequentially a no-op, among other threads also the release of a
   reference to `rC` observed as the other threads' event,
@@ -189,7 +191,120 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ rd : ByteReader, ∀ τ :
     (discipline rd) hV.laid.laidOff
     ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩⟩
 
+/-! ### The same lift from the generic restart (`IRun.iLifts`) -/
+
+/-- A call holding nothing, with no globals, reads nothing. -/
+theorem reads_none {s : CallState} (h0 : ∀ q, s.held q = 0) {c : Nat} :
+    ¬ s.Reads (fun _ => False) c := by
+  intro h
+  induction h with
+  | root h => exact h.elim (fun h => by rw [h0] at h; exact Nat.lt_irrefl 0 h) id
+  | edge _ _ _ ih => exact ih
+
+/-- The lift's conditions at any state at a call state holding nothing,
+in an empty heap: its ledger premise from the discipline there
+(`Discipline.callReads_of_at`, whatever the ledger), the rest vacuous. -/
+theorem liftAt_none {σ : RunState} {s : CallState} (hd : Discipline (fun _ => False) (fun _ => 0) σ)
+    (ha : σ.At s) (h0 : ∀ q, s.held q = 0) (hH : ∀ a, s.view.heap a = none) :
+    LiftAt (fun _ => False) (fun _ => 0) (fun _ => False) σ s :=
+  ⟨hd.callReads_of_at ha (fun _ h => h.elim)
+      (fun _ _ _ _ h => absurd h (by
+        rintro (h | ⟨_, _, _, _, h, _⟩) <;> exact reads_none h0 h))
+      (fun _ _ _ h => absurd h (reads_none h0)) (fun _ _ _ _ h => absurd h (reads_none h0)),
+    fun c _ o ho _ => (by rw [hH] at ho; cases ho), fun _ h => h.elim, fun _ _ h => h.elim,
+    fun c o ho => (by rw [hH] at ho; cases ho)⟩
+
+/-- What the generic lift asks after the other thread's allocation, the
+global raw list it changed, and at the end: the lift's conditions at
+the state it leaves (`liftAt_none`), and `Fin`. -/
+theorem restarts (rd : ByteReader) :
+    IRestarts A [] (fun _ => False) (fun _ => False) (fun _ => 0) (fun _ => False) Fin (a₀ rd)
+      (CallState.entry [] V rd) (evs rd) := by
+  intro K₂ hS _ _ _
+  obtain rfl := skips_empty argRefs_nil V_none hS
+  intro c p σ' _ _ _ hd' _ _ hA'
+  refine ⟨fun _ _ _ => liftAt_none hd' hA' argRefs_nil fun a => by show W₂.heap a = none; exact V_none a,
+    fun K₃ _ _ _ ht₃ => ⟨ht₃.2.2.2 _ (by show (0x80, 8) ∈ W₃.pending; decide), ?_⟩⟩
+  simp [RunState.liftIn, tokNext, t₁, t₃, CallState.withView]
+
+/-- **The lift's ask from the generic restart** (`IRun.iLifts`): the
+call's operations' domains derived, the one after the other thread's
+allocation (the global raw list changed) at the state that allocation
+leaves, restarted there; with `envSteps`, the run lifts (`ILifts.run`). -/
+example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : Nat → Nat)
+    (τ : RunState), GRun (OwnStepM A [] (fun _ => False) (fun _ => False) (fun _ => 0))
+      (OtherStep A [] (fun _ => False) (fun _ => 0)) c p (a₀ rd) τ ∧ τ.At (t₃ rd) ∧
+      (0x80, 8) ∈ τ.g.raw ++ τ.g.resv ∧ (0x40, 8) ∉ τ.g.raw := by
+  obtain ⟨rd, hV⟩ := wf
+  have ha := RunState.at_entry (κ := a₀ rd) (xs := []) (funext fun q => (argRefs_nil q).symm) fun _ h => h
+  have ht : (a₀ rd).g.TokensOK :=
+    ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
+  have hI := (irun hE rd).iLifts (Ψ := []) (fun _ h => h) ha (discipline rd) hV.laid.laidOff ht
+    (fun _ => GState.callIdle_nil rfl) (fun _ _ _ => liftAt_none (discipline rd) ha argRefs_nil V_none)
+    (fun _ _ h => nomatch h) (restarts rd)
+  obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) (irun hE rd)
+    hI (envSteps rd) ha (discipline rd) hV.laid.laidOff ht
+  exact ⟨rd, c, p, τ, hr, hτ, hF⟩
+
 end RawBeside
+
+/-! ### A run of other threads' changes alone: no lift condition asked
+
+The generic lift asks `LiftAt` only where an operation of the call's
+follows, and idleness and packability only of a run with one. Here the
+call's globals are every address (`G := fun _ => True`) and it holds
+nothing, so `LiftAt` fails at the run's start and at its end (no root
+for address `0`); the run of the other thread's allocation alone still
+lifts, to a state at the call's last state. -/
+
+namespace EnvOnly
+
+open LeanObjectModelTests.RelySteps.AllocLifecycle (V V₁ a₀ a₁ alloc discipline wf)
+open RawBeside (V_none)
+
+/-- No state at a call state in an empty heap meets the lift's
+conditions when every address is a global and none is held. -/
+theorem not_liftAt {Q : Nat → Prop} {σ : RunState} {s : CallState} (hH : ∀ a, s.view.heap a = none) :
+    ¬ LiftAt Q (fun _ => 0) (fun _ => True) σ s := fun h => by
+  rcases h.roots 0 trivial with h | ⟨⟨_, ho, _⟩, _⟩
+  · exact Nat.lt_irrefl 0 h
+  · rw [hH] at ho; cases ho
+
+/-- The other thread's allocation of `(0x40, 8)`, an other threads' step. -/
+theorem otherStep (rd : ByteReader) :
+    OtherStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (a₀ rd) (a₁ rd) :=
+  (alloc rd).otherStep (discipline rd).inv (GState.not_byteChanged rfl)
+    (RunState.consumed_of_nil rfl fun _ => Nat.zero_le _)
+    (RunState.pending_of_nil rfl (fun _ => Nat.zero_le _) rfl fun _ => rfl) rfl rfl rfl
+    (fun _ hb => by rcases hb with h | h <;> cases h) rfl
+    (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (fun _ h => absurd h (GState.not_reserved_nil rfl _))
+    (.of_nil rfl fun _ _ => by simp [a₀]) rfl (GState.PendKept.of_nil rfl)
+
+/-- **An env-only run lifts with `LiftAt` false at both ends**: the
+generic lift (`IRun.iLifts`) asks no lift condition, idleness or
+packability of it, and with the other thread's step (`otherStep`) it
+runs (`ILifts.run`). -/
+example {E : RuntimeEnv A} : ∃ (rd : ByteReader) (c p : Nat → Nat) (τ : RunState),
+    ¬ LiftAt (fun _ => False) (fun _ => 0) (fun _ => True) (a₀ rd) (CallState.entry [] V rd) ∧
+    GRun (OwnStepM A [] (fun _ => False) (fun _ => False) (fun _ => 0))
+      (OtherStep A [] (fun _ => False) (fun _ => 0)) c p (a₀ rd) τ ∧
+    τ.At ((CallState.entry [] V rd).withView V₁ rd) ∧
+    ¬ LiftAt (fun _ => False) (fun _ => 0) (fun _ => True) τ ((CallState.entry [] V rd).withView V₁ rd) := by
+  obtain ⟨rd, hV⟩ := wf
+  have ha := RunState.at_entry (κ := a₀ rd) (xs := []) (funext fun q => (LeanObjectModel.argRefs_nil q).symm)
+    fun _ h => h
+  have ht : (a₀ rd).g.TokensOK :=
+    ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
+  have hrun : IRun E (fun _ => True) (CallState.entry [] V rd) [.env V₁ rd]
+      ((CallState.entry [] V rd).withView V₁ rd) := .env (.nil _)
+  have hI := hrun.iLifts (Ψ := []) (Q₀ := fun _ => False) (Fin := fun _ _ => True) (fun _ h => h) ha
+    (discipline rd) hV.laid.laidOff ht (fun ⟨_, h⟩ => by simp at h) (fun _ _ h => nomatch h)
+    (fun ⟨_, h⟩ => by simp at h) (fun _ _ _ _ _ _ _ _ _ _ => ⟨(fun _ _ h => nomatch h), trivial⟩)
+  obtain ⟨c, p, τ, hr, hτ, -⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) hrun hI
+    ⟨_, _, a₁ rd, otherStep rd, rfl, rfl, fun _ _ _ => trivial⟩ ha (discipline rd) hV.laid.laidOff ht
+  exact ⟨rd, c, p, τ, not_liftAt V_none, hr, hτ, not_liftAt fun a => by show V₁.heap a = none; exact V_none a⟩
+
+end EnvOnly
 
 /-! ## A code whose contract is another thread's release -/
 

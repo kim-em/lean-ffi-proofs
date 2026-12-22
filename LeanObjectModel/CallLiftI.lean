@@ -49,6 +49,22 @@ hf) (OtherStep A Ψ Q hf)`):
 - **The sequential case** (`LegalRun.iLifts_entry`): a legal run, with
   no other thread's event, meets `ILifts` from the entry's conditions
   (`LiftEntry`), as `LegalRun.liftOwn_entry` lifts it.
+- **The generic lift** (`IRun.iLifts`): a run among other threads'
+  changes meets `ILifts`, from a state of the discipline, laid out,
+  with well-formed tokens, at its first state, and, when the run has an
+  operation of the call's, the call's marking idle and its raw blocks
+  packable; the lift's conditions there when it starts with an
+  operation (`LiftAt`, trusted, `LiftEntry`'s at any state at the
+  call's); and what `IRestarts` (trusted) asks after each other
+  threads' change (`LiftAt` where an operation follows) and at the
+  end: along the call's operations the conditions carried as in the
+  sequential case, each operation's domain derived from them
+  (`LiftStepOK.of_entry`); after an other threads' change restarted at
+  the state their step leaves, its own anchor with no skip
+  (`RunState.At.eq_liftIn`), its global invariant from the discipline,
+  the layout and the tokens (`CallGlobal.of_at`), its ledger premise
+  from the discipline there (`Discipline.callReads_of_at`, under the
+  interim premises of `Discipline.callReads_at`).
 -/
 
 @[expose] public section
@@ -530,5 +546,248 @@ theorem LegalRun.iLifts_entry {xs : List Nat} {tr : List CallState} {u : CallSta
   exact this
 
 end Seq
+
+/-! ## The lift among other threads' changes, restarting after each -/
+
+section Restart
+
+variable {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv A} {G : Nat → Prop}
+  {Fin : RunState → CallState → Prop}
+
+/-- **The ledger premise at a run state at the call's state**
+(`RunState.At`), from the discipline there: `Discipline.callReads_at`
+with no skip, the run state its own anchor, so a run restarted after
+another thread's step takes its premise from the state that step left
+(`OtherStep.discipline`), under the same interim premises stated there. -/
+theorem Discipline.callReads_of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ)
+    (ha : σ.At s)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, σ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D)
+    (hneg : ∀ y o, σ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
+      (s.Reads G y ∨ ∃ a n l, PendingOp.acquire a n l ∈ σ.g.pend ∧ s.Reads G a ∧
+        (∃ oa, σ.g.V.heap a = some oa ∧ (rcKind oa.1.rc).logical.isSome) ∧ y ∈ l.nodes) →
+      σ.g.L.count (.skippedInc y) = 0 ∧ resetDown σ.g.L y = 0)
+    (hzero : ∀ c o, InFlight.reset c 0 ∈ σ.g.L → s.Reads G c → σ.g.V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome →
+      Kept (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D σ.g.V.heap c)
+    (hedge : ∀ r c o, InFlight.edgeInc r c ∈ σ.g.L → s.Reads G c → σ.g.V.heap c = some o →
+      (rcKind o.1.rc).logical.isSome →
+      Kept (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D σ.g.V.heap c) :
+    CallReads G (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s :=
+  hd.callReads_at (K := []) (List.append_nil _).symm ha.view.symm ha.mine.symm hroots hneg hzero hedge
+
+/-- **The lift's conditions at a run state at the call's state**
+(trusted, docs/TRUST.md), `LiftEntry`'s at any state of the call's,
+the base the threads' references outside the call
+(`σ.g.held - σ.mine`): the ledger premise (`CallReads`, from
+`Discipline.callReads_of_at`), every object at a tracked count reached
+by owning-or-not heap edges from what the call holds or from its
+globals allocator-backed and packable (`DropStorage`), its
+globals rooted (held by the caller's frame, or persistent and off the
+deletion list), what it reads in `Q` at count 0, and every count in
+range. -/
+structure LiftAt (Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop) (σ : RunState) (s : CallState) :
+    Prop where
+  reads : CallReads G (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s
+  storage : DropStorage s.view (fun q => 0 < s.held q ∨ G q)
+  roots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ σ.g.D
+  protect : ∀ c, s.Reads G c → Q c → ∀ o, s.view.heap c = some o → o.1.rc = 0
+  ranges : ∀ c o, s.view.heap c = some o → RcRange o.1.rc
+
+/-- The entry's conditions are the lift's at the entry state. -/
+theorem LiftEntry.liftAt {κ : RunState} {xs : List Nat} (h : LiftEntry A Q hf G κ xs) :
+    LiftAt Q hf G κ (CallState.entry xs κ.g.V κ.g.rd) :=
+  ⟨h.reads, h.storage, h.roots, h.protect, h.ranges⟩
+
+/-- **What the lift asks after each other threads' change, and at the
+end** (trusted, docs/TRUST.md), from the run state `σ` the call state
+`s` lifts to, through the events `evs`, as `ILifts` recurses: nothing
+of an operation but the rest, at the lift of `σ` to its next state, for
+each record of skips it may leave; after an other threads' event, for
+every step of theirs (`OtherStep`, at `Q`) from `σ` to a state at its
+view and bytes, the rest, and, when the next event is an operation of
+the call's, the lift's conditions there (`LiftAt`, at `Q₀`; not after
+the last event or before another other threads' one, where `ILifts`
+asks no operation's domain); `Fin` at the end. Each asked only of a state of the discipline at
+`Q`, laid out, with well-formed tokens, and after an other threads'
+step, at the call's state (`RunState.At`, which the step keeps). The operations' domains are not
+asked: `IRun.iLifts` derives them from these. -/
+def IRestarts (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (G : Nat → Prop)
+    (Fin : RunState → CallState → Prop) : RunState → CallState → List CallEvent → Prop
+  | σ, s, [] => Fin σ s
+  | σ, s, .own t :: evs => ∀ K₂, CallStepSkips s t K₂ →
+      Discipline Q hf (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)) →
+      (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)).Laid A hf →
+      (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)).g.TokensOK →
+      IRestarts A Ψ Q₀ Q hf G Fin
+        (σ.liftIn K₂ t (tokNext s.raw t.raw σ.g.raw) (tokNext s.resv t.resv σ.g.resv)) t evs
+  | σ, s, .env V rd :: evs => ∀ c p σ', OtherStep A Ψ Q hf c p σ σ' → σ'.g.V = V → σ'.g.rd = rd →
+      Discipline Q hf σ' → σ'.Laid A hf → σ'.g.TokensOK → σ'.At (s.withView V rd) →
+        (∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ' (s.withView V rd)) ∧
+          IRestarts A Ψ Q₀ Q hf G Fin σ' (s.withView V rd) evs
+
+/-- **The call's global invariant at a run state at its state**, no
+skip recorded yet: the discipline's global invariant, the call's
+tokens' blocks pending, apart and free (`RunState.Laid`,
+`GState.TokensOK`), the counts in range. -/
+theorem CallGlobal.of_at {σ : RunState} {s : CallState} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (ha : σ.At s) (hr : ∀ c o, s.view.heap c = some o → RcRange o.1.rc) :
+    CallGlobal (fun q => σ.g.held q - σ.mine q) σ.g.L σ.g.D s [] := by
+  have hle : ∀ q, σ.mine q ≤ σ.g.held q := fun q => by have := hd.held_ge q; omega
+  have hpend : ∀ b ∈ s.raw ++ s.resv, b ∈ s.view.pending := fun b hb => by
+    rw [← ha.view]
+    refine ht.2.1 b ?_
+    rcases List.mem_append.mp hb with hb | hb
+    · exact List.mem_append_left _ (ha.raw b hb)
+    · exact List.mem_append_right _ (ha.resv b hb)
+  have hlv : s.view.LaidOff A (fun a => a ∈ σ.g.D ∨ ¬ Visible hf σ a) σ.g.rd := ha.view ▸ hl
+  have hnd := List.nodup_append.mp ha.nodup
+  refine ⟨?_, UntrackedSkips.nil _, fun c o ho => ⟨hr c o ho, by have := (hlv.1.ok ho).2; omega⟩,
+    fun b hb => hpend b (List.mem_append_left _ hb),
+    fun b hb => (hlv.2.2.1 b (hpend b (List.mem_append_left _ hb))).1,
+    fun b hb => ?_, ?_, fun b hb => hpend b (List.mem_append_right _ hb), hnd.2.1,
+    fun b hb hb' => hnd.2.2 b hb' b hb rfl⟩
+  · rw [List.append_nil, ← ha.view]
+    refine GlobalInv.congr_held hd.inv fun q => ?_
+    rw [← ha.mine]; have := hle q; omega
+  · cases e : s.view.heap b.1 with
+    | none => rfl
+    | some o =>
+      have hp := hlv.2.2.1 b (hpend b (List.mem_append_left _ hb))
+      have := hp.2.2.1 b.1 o e
+      have := (hlv.1.ok e).2
+      omega
+  · refine List.pairwise_map.mpr (hnd.1.imp_of_mem fun {b c} hb hc hne e => ?_)
+    have hb' := hlv.2.2.1 b (hpend b (List.mem_append_left _ hb))
+    have hc' := hlv.2.2.1 c (hpend c (List.mem_append_left _ hc))
+    have := hb'.2.2.2 c (hpend c (List.mem_append_left _ hc)) (Ne.symm hne)
+    omega
+
+/-- What the call reads at a run state at its state is laid out, from
+the lift's conditions there (`LiftAt`), its raw blocks packable. -/
+theorem LiftAt.readsLaid {σ : RunState} {s : CallState} (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ha : σ.At s) (h : LiftAt Q₀ hf G σ s) (hpk : ∀ b ∈ s.raw, Packable b.1) :
+    s.ReadsLaid A G [] := by
+  refine ⟨⟨fun a => a ∈ σ.g.D ∨ ¬ Visible hf σ a, by rw [← ha.view, ← ha.bytes]; exact hl,
+    fun c o hc _ hx => ?_⟩, h.storage, hpk, fun _ h => by cases h⟩
+  obtain ⟨hca, hcD⟩ := CallState.Reads.callAccessible_of_discipline hd (by rw [ha.view])
+    (fun q hq => hq.elim (fun h => .inl (by rw [← ha.mine] at h; omega))
+      fun h' => (h.roots q h').imp (fun h => by omega) fun h => by rw [ha.view]; exact h) hc
+  exact hx.elim hcD fun hv => hv hca.visible
+
+/-- **A run among other threads' changes meets what the lift asks**,
+from a lift `κ.liftIn K s R Rv` of its state `s` under the lift's
+conditions carried there (as `LegalRun.iLifts`): each operation's
+domain from them (`LiftStepOK.of_entry`), the conditions carried to its
+lifted next state (`CallStep.callGlobal`, `CallReads.next`,
+`CallStep.readsLaid`, `CallStep.keep_persistent`); after an other
+threads' change, restarted at the state their step leaves, its own
+anchor with no skip (`RunState.At.eq_liftIn`), its global invariant
+from the discipline and the layout (`CallGlobal.of_at`), the rest of
+the conditions what `IRestarts` asks there. -/
+theorem IRun.iLifts_in (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) :
+    ∀ {κ : RunState} {K : List InFlight} {R Rv : List (Nat × Nat)},
+      ((∃ t, CallEvent.own t ∈ evs) → κ.g.CallIdle) →
+      (κ.liftIn K s R Rv).At s → Discipline Q hf (κ.liftIn K s R Rv) →
+      (κ.liftIn K s R Rv).g.TokensOK → ((∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1) →
+      (∀ t evs', evs = .own t :: evs' →
+        CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K ∧
+        CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s ∧ s.ReadsLaid A G [] ∧
+        (∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) ∧
+        (∀ c, s.Reads G c → Q₀ c → ∀ o, s.view.heap c = some o → o.1.rc = 0)) →
+      IRestarts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs →
+      ILifts A Ψ Q₀ Q hf G Fin (κ.liftIn K s R Rv) s evs := by
+  induction h with
+  | nil s => intro κ K R Rv _ _ _ _ _ _ hI; exact hI
+  | @own s t u evs hs _ ih =>
+    intro κ K R Rv hidle hA hd ht _ hB hI
+    obtain ⟨hC, hR, hW, hroots, hP⟩ := hB t evs rfl
+    have hidle := hidle ⟨t, List.mem_cons_self⟩
+    refine ⟨hidle, LiftStepOK.of_entry hC hR hW hroots hP, fun K₁ hk₁ hd₁ hl₁ ht₁ => ?_⟩
+    have hnd := hs.nodup_next hA.raw hA.resv hA.nodup ht
+    have hA₁ := hA.liftIn_next (K₂ := K₁) hnd
+    have hI₁ := hI K₁ hk₁ hd₁ hl₁ ht₁
+    have e : (κ.liftIn K s R Rv).liftIn K₁ t (tokNext s.raw t.raw (κ.liftIn K s R Rv).g.raw)
+        (tokNext s.resv t.resv (κ.liftIn K s R Rv).g.resv) =
+        κ.liftIn (K ++ K₁) t (tokNext s.raw t.raw R) (tokNext s.resv t.resv Rv) :=
+      RunState.liftIn_liftIn _ _ _ _ _ _ _ _ _
+    rw [e] at hd₁ ht₁ hA₁ hI₁ ⊢
+    have hd₀ := hd.mono hQ₀
+    obtain ⟨Kc, -, hC', hb⟩ := hs.callGlobal (G := G) (fun _ h => h)
+      (StepLedgerOK.of_entry hd₀ hC hR hroots) hC
+    have hC₁ : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D t (K ++ K₁) :=
+      { hC' with
+        inv := hd₁.inv
+        skips := UntrackedSkips.append (fun x hx => hC'.skips x (List.mem_append_left _ hx))
+          (hk₁.untracked fun c o ho => (hC.objs c o ho).1) }
+    have hkeep := fun {c o} (hc : s.view.heap c = some o) (h0 : o.1.rc = 0) =>
+      hs.keep_persistent hC hc h0
+    have hW₁ := hs.readsLaid hW hC hb
+    refine ih (fun _ => hidle) hA₁ hd₁ ht₁ (fun _ => hW₁.raw_packable) (fun _ _ _ =>
+      ⟨hC₁, CallReads.next hC (fun _ => Nat.le_refl _) hR hb (hs.keeps hC), hW₁,
+        fun g hg => (hroots g hg).imp_right fun ⟨⟨o, ho, h0⟩, hD⟩ => ⟨hkeep ho h0, hD⟩,
+        fun x hx hq o' ho' => by
+          rcases hb.1 x hx with hx' | hn
+          · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (hd₀.present x hq)
+            obtain ⟨o'', ho'', h0⟩ := hkeep ho (hP x hx' hq o ho)
+            rw [ho'] at ho''; cases ho''; exact h0
+          · have := hd₀.present x hq
+            simp only [RunState.liftIn] at this; rw [hn] at this; cases this⟩) hI₁
+  | @env s u V rd evs _ ih =>
+    intro κ K R Rv hidle hA hd ht hpk _ hI c p σ' hO hV hrd hd' hl' ht'
+    have hA' : σ'.At (s.withView V rd) :=
+      ⟨hV, hrd, by rw [hO.mine_eq]; exact hA.mine, by rw [hO.mineTok_eq]; exact hA.mineTok,
+        fun b hb => (hO.tok_mem ((hA.mineTok b).mpr (List.mem_append_left _ hb))).1 (hA.raw b hb),
+        fun b hb => (hO.tok_mem ((hA.mineTok b).mpr (List.mem_append_right _ hb))).2 (hA.resv b hb),
+        hA.nodup⟩
+    obtain ⟨hLA, hI'⟩ := hI c p σ' hO hV hrd hd' hl' ht' hA'
+    have hidle' : (∃ t, CallEvent.own t ∈ evs) → σ'.g.CallIdle := fun ⟨t, ht⟩ =>
+      GState.callIdle_of_filter (by
+        rw [hO.callMarks]
+        exact List.filter_eq_nil_iff.mpr fun r hr => by
+          simp [hidle ⟨t, List.mem_cons_of_mem _ ht⟩ r hr])
+    have hpk' : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ (s.withView V rd).raw, Packable b.1 :=
+      fun ⟨t, ht⟩ => hpk ⟨t, List.mem_cons_of_mem _ ht⟩
+    have e := hA'.eq_liftIn fun q => by have := hd'.held_ge q; omega
+    have := ih (κ := σ') (K := []) (R := σ'.g.raw) (Rv := σ'.g.resv) hidle' (by rw [e]; exact hA')
+      (by rw [e]; exact hd') (by rw [e]; exact ht') hpk' (fun t evs' he =>
+        have hL := hLA t evs' he
+        have hpk := hpk' ⟨t, by rw [he]; exact List.mem_cons_self⟩
+        ⟨CallGlobal.of_at hd' hl' ht' hA' hL.ranges, hL.reads, hL.readsLaid hd' hl' hA' hpk, hL.roots,
+          hL.protect⟩) (by rw [e]; exact hI')
+    rwa [e] at this
+
+/-- **A run among other threads' changes meets what the lift asks**,
+for `Q₀ ⊆ Q` (what the call's own steps protect, the other threads'
+steps protect too), from a run state `σ` at its first state
+(`RunState.At`), of the discipline, laid out, with well-formed tokens,
+and, when the run has an operation of the call's, the call's own
+marking idle and its raw blocks packable, under the lift's conditions
+there (`LiftAt`, at `Q₀`, asked when the run starts with an operation)
+and
+what `IRestarts` asks after each other threads' change and at the end:
+`IRun.iLifts_in` from `σ`, its own anchor. These are what the lift
+asks (`ILifts`), conditional on each event's other threads' steps; a
+lifted run exists along the steps `IEnvSteps` names, from the caller's
+frame holding the rest of `Q` (`ILifts.run`'s premises): an observed
+other threads' event no step of theirs takes meets `ILifts` vacuously
+and lifts to nothing. -/
+theorem IRun.iLifts (hQ₀ : ∀ a, Q₀ a → Q a) {s u : CallState} {evs : List CallEvent}
+    (h : IRun E G s evs u) {σ : RunState} (ha : σ.At s) (hd : Discipline Q hf σ) (hl : σ.Laid A hf)
+    (ht : σ.g.TokensOK) (hidle : (∃ t, CallEvent.own t ∈ evs) → σ.g.CallIdle)
+    (hL : ∀ t evs', evs = .own t :: evs' → LiftAt Q₀ hf G σ s)
+    (hpk : (∃ t, CallEvent.own t ∈ evs) → ∀ b ∈ s.raw, Packable b.1)
+    (hI : IRestarts A Ψ Q₀ Q hf G Fin σ s evs) :
+    ILifts A Ψ Q₀ Q hf G Fin σ s evs := by
+  have e := ha.eq_liftIn fun q => by have := hd.held_ge q; omega
+  have := h.iLifts_in (Ψ := Ψ) (Fin := Fin) hQ₀ (κ := σ) (K := []) (R := σ.g.raw) (Rv := σ.g.resv) hidle
+    (by rw [e]; exact ha) (by rw [e]; exact hd) (by rw [e]; exact ht) hpk (fun t evs' he =>
+      have hL := hL t evs' he
+      have hpk := hpk ⟨t, by rw [he]; exact List.mem_cons_self⟩
+      ⟨CallGlobal.of_at hd hl ht ha hL.ranges, hL.reads, hL.readsLaid hd hl ha hpk, hL.roots, hL.protect⟩)
+    (by rw [e]; exact hI)
+  rwa [e] at this
+
+end Restart
 
 end LeanObjectModel

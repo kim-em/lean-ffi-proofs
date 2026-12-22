@@ -1119,7 +1119,8 @@ an object the call reads at a tracked count is about a kept one
 `reset`) or a lender's parked reference raises the balance to one
 (`Discipline.committed`), and a lender's chain of owning edges
 (`Discipline.pendWF`) keeps the target from its parked or persistent
-first object.
+first object. The call's globals are rooted (`hroots`): held by the
+call or its caller, or persistent and off the deletion list.
 
 Three premises are interim, for what the discipline does not yet give:
 - `hneg`, no negative correction (a skipped acquisition, an
@@ -1142,7 +1143,7 @@ Three premises are interim, for what the discipline does not yet give:
   sources too. -/
 theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Discipline Q hf κ)
     (hL : κ.g.L = L ++ K) (hV : s.view = κ.g.V) (hheld : s.held = κ.mine)
-    (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
+    (hroots : ∀ g, G g → 0 < s.held g + hf g ∨ (∃ o, κ.g.V.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D)
     (hneg : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
       (s.Reads G y ∨ ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
         s.Reads G a ∧
@@ -1162,7 +1163,7 @@ theorem Discipline.callReads_at {L K : List InFlight} {s : CallState} (hd : Disc
       CallAccessible hf κ c ∧ c ∉ κ.g.D := fun c hc =>
     CallState.Reads.callAccessible_of_discipline hd (by rw [hV])
       (fun q hq => hq.elim (fun h => .inl (by rw [hheld] at h; omega))
-        fun h => (hroots q h).imp (fun h => by omega) id) hc
+        fun h => (hroots q h).imp (fun h => by rw [hheld] at h; omega) id) hc
   -- the balance of a tracked object: its lenders' parked references and its credits
   have hbal : ∀ y o, κ.g.V.heap y = some o → (rcKind o.1.rc).logical.isSome →
       (s.Reads G y ∨ ∃ a n l, PendingOp.acquire a n l ∈ κ.g.pend ∧
@@ -1305,7 +1306,8 @@ theorem Discipline.callReads_lift {K : List InFlight} {s : CallState}
   have hB : (fun q => (κ.lift K s).g.held q - (κ.lift K s).mine q) =
       fun q => κ.g.held q - κ.mine q :=
     funext fun q => by simp only [RunState.lift, RunState.liftIn]; omega
-  have h := Discipline.callReads_at (κ := κ.lift K s) (L := κ.g.L) (K := K) hd rfl rfl rfl hroots
+  have h := Discipline.callReads_at (κ := κ.lift K s) (L := κ.g.L) (K := K) hd rfl rfl rfl
+    (fun g hg => (hroots g hg).imp_left fun h => by omega)
     hneg (by rw [hB]; exact hzero) (by rw [hB]; exact hedge)
   rwa [hB] at h
 
@@ -1329,7 +1331,8 @@ theorem Discipline.callReads {xs : List Nat} (hd : Discipline Q hf κ) (hm : κ.
       (rcKind o.1.rc).logical.isSome →
       Kept (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D κ.g.V.heap c) :
     CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D (CallState.entry xs κ.g.V κ.g.rd) :=
-  hd.callReads_at (K := []) (List.append_nil _).symm rfl hm.symm hroots hneg hzero hedge
+  hd.callReads_at (K := []) (List.append_nil _).symm rfl hm.symm
+    (fun g hg => (hroots g hg).imp_left fun h => by omega) hneg hzero hedge
 
 /-- What the call reads from something it reads, it reads. -/
 theorem CallState.Reads.of_reach {s : CallState} {u b : Nat} (hu : s.Reads G u)
@@ -1372,15 +1375,15 @@ theorem LiftStepOK.of_entry {K : List InFlight} {s t : CallState}
 runs, from the same conditions and the discipline at the lifted state:
 what a retain reads the call reaches, so it is not being deleted
 (`CallState.Reads.callAccessible_of_discipline`). -/
-theorem StepLedgerOK.of_entry {K : List InFlight} {s t : CallState}
-    (hd : Discipline Q hf (κ.lift K s))
+theorem StepLedgerOK.of_entry {K : List InFlight} {s t : CallState} {R Rv : List (Nat × Nat)}
+    (hd : Discipline Q hf (κ.liftIn K s R Rv))
     (hC : CallGlobal (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s K)
     (hR : CallReads G (fun q => κ.g.held q - κ.mine q) κ.g.L κ.g.D s)
     (hroots : ∀ g, G g → 0 < hf g ∨ (∃ o, s.view.heap g = some o ∧ o.1.rc = 0) ∧ g ∉ κ.g.D) :
     StepLedgerOK G κ.g.L κ.g.D s t :=
-  ⟨fun _ _ hr _ _ => (CallState.Reads.callAccessible_of_discipline (s := κ.lift K s) hd rfl
-      (fun q hq => hq.elim (fun h => .inl (by simp only [RunState.lift, RunState.liftIn]; omega))
-        fun h => (hroots q h).imp (fun h => by simp only [RunState.lift, RunState.liftIn]; omega) id) hr).2,
+  ⟨fun _ _ hr _ _ => (CallState.Reads.callAccessible_of_discipline (s := κ.liftIn K s R Rv) hd rfl
+      (fun q hq => hq.elim (fun h => .inl (by simp only [RunState.liftIn]; omega))
+        fun h => (hroots q h).imp (fun h => by simp only [RunState.liftIn]; omega) id) hr).2,
     fun _ ha _ _ => hC.dropLedgerOK (fun _ => Nat.le_refl _) hR ha,
     fun _ _ ha ho h1 _ => hC.exclusiveOK (fun _ => Nat.le_refl _) hR ha ho h1⟩
 
