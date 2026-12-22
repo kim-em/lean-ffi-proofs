@@ -7280,6 +7280,24 @@ theorem EnvStep.reset_back {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : GSt
     exact List.count_pos_iff.mp this
   · exact hW.mem_back (InFlight.untouched_reset _ _) hx
 
+/-- **The ledger's corrections are well formed** (trusted, docs/TRUST.md; the
+`Discipline` field `ledgerWF`): every allocated object the ledger undercounts
+(`Undercounts`: a skipped increment, or a `reset` of negative weight) is at a
+count with no logical count (`RcKind.logical`: persistent, or multi-threaded at
+`LEAN_RC_STICKY_DROP` or below, or overflowed single-threaded), whatever the
+protected objects; and no `reset` entry has weight 0 (`markResetLedger` records
+a reset only when the frozen count differs from the references). Neither is
+implied by the global invariant (`GlobalCount` reads no untracked count, and
+admits any ledger entry that balances); both hold of the ledgers the modelled
+steps leave (`EnvStep.ledgerWF`). A persistent object may be undercounted: a
+quiescent `lean_mark_persistent` rewrites a frozen count to 0 and keeps the
+ledger. -/
+structure GState.LedgerWF (g : GState) : Prop where
+  /-- No undercounted object has a logical count. -/
+  undercount : ∀ a o, g.V.heap a = some o → Undercounts g.L a → (rcKind o.1.rc).logical = none
+  /-- No correction of weight 0. -/
+  resetNonzero : ∀ a d, InFlight.reset a d ∈ g.L → d ≠ 0
+
 /-- **Another thread's step makes no edge owning but by a store**: an
 object's references to `z` after it, less its `stale` entries to `z`,
 are at most those before it plus the references to `z` it consumes,
@@ -9907,6 +9925,13 @@ each modelled step keeps it is proved (`OwnStep.discipline`,
   no state of the discipline, and only the writer's own steps
   (`PendStep`) add or settle one; the other threads' steps freeze the
   destination's heap entry and references (`OtherStep.writerFrame`).
+- `ledgerWF`: the ledger's corrections are well formed at every object,
+  whatever `Q` (`GState.LedgerWF`): an undercounted object (a skipped
+  increment, a negative `reset`) has no logical count, and no `reset` has
+  weight 0. Every step keeps it (`EnvStep.ledgerWF`, `OwnStepM.ledgerWF`).
+  So no object a drop of the call's can exhaust, nor one the call reads at
+  a tracked count, is undercounted (`Discipline.noUndercount_of_exhausts`,
+  `Discipline.noUndercount_of_tracked`).
 Persistent objects of `Q` need nothing: no step changes them. -/
 structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop where
   inv : s.g.Inv
@@ -9995,6 +10020,15 @@ structure Discipline (Q : Nat → Prop) (hf : Nat → Nat) (s : RunState) : Prop
   references out (`GState.parkedHeld`), and this is what keeps their objects out of the
   markings meanwhile. -/
   pendPublic : ∀ x, s.g.PendReach x → ¬ s.g.Marked x ∧ ¬ s.g.Reserved x
+  /-- **The ledger's corrections are well formed, at every object** (`GState.LedgerWF`):
+  an undercounted object (`Undercounts`: a skipped increment or a negative `reset`)
+  has no logical count, and no `reset` has weight 0. Unlike `skipped` and
+  `undercount`, this is about every allocated object, not `Q`'s alone, so it does
+  not change when `Q` does; it holds of the ledgers the modelled steps leave
+  (`EnvStep.ledgerWF`). It is what bounds an object the call's drop can exhaust
+  (`Discipline.noUndercount_of_exhausts`) and an object the call reads
+  (`Discipline.callReads_at`). -/
+  ledgerWF : s.g.LedgerWF
 
 /-- What an operation in flight reaches the threads reach
 (`GState.PendReach.accessible`). -/
