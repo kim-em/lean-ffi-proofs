@@ -3666,6 +3666,32 @@ theorem invA (rd : ByteReader) : (gA rd).Inv ∧ (gA' rd).Inv :=
    ⟨globalCount_of_check (l := [(0x40, bx (-1))]) (hl := [(0x40, 1)]) (L := [])
     (D := []) (by decide), fun _ h => nomatch h⟩⟩
 
+/-- **At `-1` the open drop must abort**: from `gA` no commit applies
+(`spendCommit`'s `rc < -1`), and no `spendDel`, `spendLive` or `erase`
+(the guard): every cleanup step from it is the abort, nothing else
+changed and the release closed. -/
+theorem must_abort (rd : ByteReader) {c : Nat → Nat} {s' : GState} (h : MarkCleanup A c (gA rd) s') :
+    c = (fun _ => 0) ∧ s'.V = (gA rd).V ∧ s'.pendRel 0x40 = 0 := by
+  have hone : ∀ {i : Nat} {r : Marking}, (gA rd).marks[i]? = some r → i = 0 ∧ r = rM (some (0, 0x40)) :=
+    fun {i} {r} hi => by
+      cases i with
+      | zero => exact ⟨rfl, by simpa [gA, gM] using hi.symm⟩
+      | succ i => simp [gA, gM] at hi
+  cases h with
+  | spendLive hi _ _ _ _ _ _ hn => obtain ⟨-, rfl⟩ := hone hi; cases hn
+  | spendDel hi _ _ _ _ _ _ _ _ hn => obtain ⟨-, rfl⟩ := hone hi; cases hn
+  | release hi _ hx => obtain ⟨-, rfl⟩ := hone hi; cases hx
+  | erase hi _ _ _ _ _ hn => obtain ⟨-, rfl⟩ := hone hi; cases hn
+  | spendCheck hi _ _ hn => obtain ⟨-, rfl⟩ := hone hi; cases hn
+  | @spendCommit _ _ i a t r o hi _ _ hrel _ _ ho _ hlt =>
+    obtain ⟨rfl, rfl⟩ := hone hi
+    simp only [rM, Option.some.injEq, Prod.mk.injEq] at hrel; obtain ⟨rfl, rfl⟩ := hrel
+    cases (show (gA rd).V.heap 0x40 = some (bx (-1)) from rfl).symm.trans ho
+    exact absurd hlt (by decide)
+  | @spendAbort _ _ i a t r hi _ _ _ e =>
+    obtain ⟨rfl, rfl⟩ := hone hi
+    subst e; exact ⟨rfl, rfl, rfl⟩
+
 theorem abort_at_last (rd : ByteReader) :
     MarkCleanup A (fun _ => 0) (gA rd) (gA' rd) ∧
       ¬ (Layout.rcStuckSt < (-1 : Int) ∧ (-1 : Int) < -1) ∧

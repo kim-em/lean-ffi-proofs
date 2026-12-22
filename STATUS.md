@@ -2562,7 +2562,9 @@ and its exit are on main.
     `spendCommit`, `spendAbort`; the drop in flight in the record,
     `Marking.rel`, counted in `GState.pendRel` and
     `GState.releasers`; `GState.PendingWF.markRel`: its thread below
-    `threadBound`, its record failed, its reference parked).
+    `threadBound`, its record failed, its reference parked), for runs
+    whose cleanup test reads the current count (RELAXRF-DROP, as
+    `relCheck`'s and `scanCheck`'s).
     `spendLive`, `spendDel` and `erase` ask for no drop of the record
     in flight (a trusted narrowing to the runtime fact that the cleanup
     runs on one thread; without it the outstanding add would have no

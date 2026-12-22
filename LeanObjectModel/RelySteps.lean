@@ -668,9 +668,10 @@ reaches only through them, its reservation, is private to it; a failed
 record keeps them, as the thread that caught the failure still holds
 them. `rel`: a failed record's cleanup drop in flight (OPSPLIT-1c), the
 thread that caught the failure dropping one of its parked references to
-`a`, split at its test (`lean_dec_ref`, lean.h:667-676, as
-`PendStep.relCheck`'s): its `lean_is_never_freed` test passed, its
-`fetch_add` not yet run (`MarkCleanup.spendCheck`, `spendCommit`,
+`a`, split at its test (`lean_dec_ref` of a multi-threaded count,
+lean.h:749-755, calls `lean_dec_ref_cold`, object.cpp:469-484; as
+`PendStep.relCheck`'s): its `lean_is_never_freed` test returned false
+(a true result returns with no add), its `fetch_add` not yet run (`MarkCleanup.spendCheck`, `spendCommit`,
 `spendAbort`), as `some (t, a)`, `t` a thread name below `threadBound`
 counted with the releases in flight (`GState.releasers`, `GState.pendRel`),
 the reference still parked until the add. -/
@@ -7628,10 +7629,17 @@ the references it parked, one at a time, and the record going:
   the record and from `held`; `spendAbort` closes the record with
   nothing else changed at a count the commit does not apply to: at `-1`
   the add is the last reference's, which `spendDel` then takes whole
-  (`DelStep.start`); the others are not reached while the reference is
-  parked (it bounds the count away from 0, and a count at or below
-  `LEAN_RC_STUCK_ST` is excluded by the increment-headroom premise,
-  `Headroom.lean`), and it covers them anyway.
+  (`DelStep.start`); the others are not reached while the drop is in
+  flight: 0 by `EnvMark.markPersistent`'s premise that no drop of what
+  it marks be in flight (the parked reference alone does not exclude
+  it), and a count at or below `LEAN_RC_STUCK_ST` by the
+  increment-headroom premise (`Headroom.lean`); it covers them anyway.
+  `spendCheck` reads the count the state holds, as `relCheck` and
+  `DelStep.scanCheck` do, so the split covers the cleanup's drop only
+  for runs whose test reads the current count (RELAXRF-DROP, decision
+  53: a test reading a count from before a freeze its thread has not
+  observed fails where `spendCheck` rejects, and its add lands with no
+  drop in flight).
 `spendLive`, `spendDel` and `erase` ask that no drop of the record be in
 flight (`r.rel = none`): the cleanup runs on one thread, which neither
 spends a parked reference nor drops the record while its own drop is in
