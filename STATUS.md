@@ -1095,14 +1095,18 @@ and its exit are on main.
     any, `GRun.anyM`; every state of the witness run keeps the caller's
     references less the application's arguments, `GRun.above`, so a
     loan of the caller's in `Q` it keeps beyond the arguments stays
-    live through the whole application, `ApplyAux.nestKept`, its own
-    marking never reserving an object of `Q`, `Discipline.reserved`;
+    live through the whole application, its end idle,
+    `ApplyAux.nestKept`, its own marking never reserving an object of
+    `Q`, `Discipline.reserved` (outside `Q` the code's marking may
+    reserve it, ending the loan);
     non-vacuity: the scalar arm, and an exclusive closure's code, each
     dropping a lent single-threaded protected argument, outside
     `ApplyDom A Q Q` (for the code, `LiftEntry.protect` at `Q` fails at
-    the callee's entry) and within `ApplyDom A Q₀ Q`, its count moving
-    2 to 1 by an `InPlaceRun`, and a protected closure the caller holds
-    but neither applies nor passes live through two rounds,
+    the callee's entry) and within `ApplyDom A Q₀ Q`, its count
+    dropping by one along an `InPlaceRun`; the code's argument kept by
+    a second reference of the call's, its loan live at every state of
+    the same run; and a protected closure the caller holds but neither
+    applies nor passes live through two rounds,
     `tests/LeanObjectModelTests/OwnApply.lean`); a
     `String` value's object is valid (`IsString.utf8Length`; runtime
     values are assumed to represent their types, an extern returning
