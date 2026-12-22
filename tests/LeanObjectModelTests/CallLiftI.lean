@@ -223,7 +223,7 @@ theorem restarts (rd : ByteReader) :
   intro K₂ hS _ _ _
   obtain rfl := skips_empty argRefs_nil V_none hS
   intro c p σ' _ _ _ hd' _ _ hA'
-  refine ⟨liftAt_none hd' hA' argRefs_nil fun a => by show W₂.heap a = none; exact V_none a,
+  refine ⟨fun _ _ _ => liftAt_none hd' hA' argRefs_nil fun a => by show W₂.heap a = none; exact V_none a,
     fun K₃ _ _ _ ht₃ => ⟨ht₃.2.2.2 _ (by show (0x80, 8) ∈ W₃.pending; decide), ?_⟩⟩
   simp [RunState.liftIn, tokNext, t₁, t₃, CallState.withView]
 
@@ -240,7 +240,7 @@ example {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) : ∃ (rd : ByteReader) (c p : 
   have ht : (a₀ rd).g.TokensOK :=
     ⟨List.nodup_nil, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
   have hI := (irun hE rd).iLifts (Ψ := []) (fun _ h => h) ha (discipline rd) hV.laid.laidOff ht
-    (GState.callIdle_nil rfl) (liftAt_none (discipline rd) ha argRefs_nil V_none)
+    (GState.callIdle_nil rfl) (fun _ _ _ => liftAt_none (discipline rd) ha argRefs_nil V_none)
     (fun _ h => nomatch h) (restarts rd)
   obtain ⟨c, p, τ, hr, hτ, hF⟩ := ILifts.run (fun _ h => h) (fun _ h => h.elim) (irun hE rd)
     hI (envSteps rd) ha (discipline rd) hV.laid.laidOff ht

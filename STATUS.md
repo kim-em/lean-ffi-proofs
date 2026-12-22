@@ -1747,7 +1747,9 @@ and its exit are on main.
     run among other threads' changes from the lift's conditions at its
     first state (`LiftAt`, `LiftEntry`'s at any state at the call's)
     and what `IRestarts` asks after each other threads' change and at
-    the end: each operation's domain derived (`LiftStepOK.of_entry`)
+    the end (`LiftAt` only where an operation of the call's follows:
+    after the last change, another thread's release may leave an
+    object the call reads unkept, which no operation then needs): each operation's domain derived (`LiftStepOK.of_entry`)
     from the conditions carried along the call's operations, and after
     an other threads' change restarted at the state their step leaves,
     with no skip, the ledger rebased there (`CallGlobal.of_at`, its
