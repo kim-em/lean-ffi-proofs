@@ -24,19 +24,26 @@ hypothesis about any run from the code's entry. Here:
   allocator-backing conditions on all the drop can exhaust, the closure
   included, and the packing, task and protected-referent ones on what it
   can exhaust beyond the closure (`ResumeDropOK`);
-- the code's run tied to its contract (`CodeRunsAt`): from each state
-  the application reaches at which the code is called, each successful
-  outcome of the code's `spec.Post` is the end of some run of the
-  callee's frame from its entry (an endpoint claim, not the code's own
-  trace), ending at the outcome's view and bytes, holding the reference
-  to its result and no storage token;
+- the code's run tied to its contract (`CodeRunsAt`): from the one
+  entry the application builds for the code (the state `ReleaseEntry`
+  or `OverEntry` names, from `ReleaseClosure.nestRun` or
+  `OverCall.nestRun`), each successful outcome of the code's
+  `spec.Post` is the end of some run of the callee's frame from it (an
+  endpoint claim, not the code's own trace), ending at the outcome's
+  view and bytes, holding the reference to its result and no storage
+  token, with what the rest of the application asks at that end (`P`).
+  It is framed so that `CodeSpec.Legal` can later yield it as a theorem,
+  by lifting the code's legal run to steps of the callee's frame from
+  that entry;
 - `lean_apply_n` as one caller run (`ApplyAux.nestRun`): the scalar
   arm's drops (`DecEach.ownRun`), `fix_args` (`FixArgs.ownRun`), the
   saturated call (`ReleaseClosure.nestRun`, then the code's run) and
   the over-application (`OverCall.composeRun`, the code's run,
   `OverReturn`, then the application of the result to the rest,
   recursively), under the domains each phase asks at the states the
-  application reaches (`ApplyDom`, recursive as `ApplyAux` is).
+  composition builds (`ApplyDom`, recursive as `ApplyAux` is: the
+  over-application's rest is asked at the state `OverExit` names, after
+  the code run `CodeRunsAt` gives).
 -/
 
 @[expose] public section
@@ -129,7 +136,10 @@ reference over the call, so the callee's frame holds it,
 `GRun.frameBody`), so not a task, and what it refers to is its fixed
 arguments; it and they are no single-threaded protected objects at the
 code's end when they are none at entry (`hQf'`, and `hws`), a count at
-most 0 staying so under `Rely` (`GRun.call`, `Rely.pos_back`). -/
+most 0 staying so under `Rely` (`GRun.call`, `Rely.pos_back`). The
+code's entry and the state after `OverReturn` are the ones
+`OverCall.nestRun` names (`OverEntry`, `OverExit`), so that `ApplyDom`
+asks its premises at those states alone. -/
 theorem OverCall.composeRun {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) {rf : Bool} {f : Nat}
     {hdr : ObjHdr} {fn ar : Nat} {fixed args : List Nat} {k n : Nat} {V₀ : AllocView}
     {rd₀ : ByteReader}

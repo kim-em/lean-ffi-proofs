@@ -1534,21 +1534,29 @@ and its exit are on main.
     (`OverCall.composeRun`, the code's run, `OverReturn`, then the
     application of the result to the rest, recursively), under
     `ApplyDom`, recursive as `ApplyAux` is: each phase's domain beyond
-    the discipline and the layout at the state it runs in, and, for what
-    runs after a code's return, at every state a caller run from the
-    application's entry reaches at `OverReturn`'s view and bytes, frame
-    tokens and references (`mine`) as the return leaves them (its held
-    counts, ledger and storage tokens not pinned). The
-    code's run is tied to its contract by `CodeRunsAt`: from every
-    reached state at the call's view and bytes, with the callee's entry
-    in the discipline and laid out, each successful `spec.Post` outcome
-    is the end of some run of the callee's frame (`GRun` of `OwnStep`s
-    and `OtherStep`s), at that outcome's view and bytes, holding the
-    reference to its result and no storage token. It is an endpoint
+    the discipline and the layout at the state the composition has it
+    run in, and no other. The code's entry is the state the release or
+    `OverCall`'s own steps build (`ReleaseEntry`, `OverEntry`, named by
+    `ReleaseClosure.nestRun` and `OverCall.nestRun`: the entry's counts,
+    marks and tokens explicit, the ledger, for `apply_oversat`, the
+    entry's plus skips of untracked counts, and a run of the call's own
+    steps alone from the application's state); what runs after the
+    code's return is asked at the state `OverReturn`'s own step leaves
+    (`OverExit`, its ledger and tokens explicit) from the end of the
+    code run `CodeRunsAt` gives, carried in `CodeRunsAt`'s witness (`P`).
+    The code's run is tied to its contract by `CodeRunsAt`: from that
+    one entry, in the discipline and laid out, each successful
+    `spec.Post` outcome is the end of some run of the callee's frame
+    (`GRun` of `OwnStep`s and `OtherStep`s), at that outcome's view and
+    bytes, holding the reference to its result and no storage token, at
+    which `P` holds. It is an endpoint
     claim, not a trace one: some run of the step rules reaches the
     outcome, not necessarily the code's own operations. It is a
     hypothesis: the sequential contract
-    (`CodeSpec.Legal`, a `LegalRun` of `CallStep`s) does not give it.
+    (`CodeSpec.Legal`, a `LegalRun` of `CallStep`s) does not give it
+    yet. It is framed so that it can be derived as a theorem rather than
+    replaced (A3): stated of one entry, any of the discipline's, for a
+    `P` that holds at the lifted run's end.
     Deriving it from `CodeSpec.Legal` would need: an own step for an
     in-place write (`CallStep.write` has no `OwnStep`; item D adds
     in-place own updates of protected objects, and unprotected
@@ -1563,19 +1571,15 @@ and its exit are on main.
     backing); a read rule (`CallState.Reads`) inside what the callee
     reaches (`CallAccessible`, `CallState.Reads.callAccessible_of_discipline`);
     and a theorem lifting each `CallStep` to `OwnStep`s from a state of
-    the discipline (none exists). `CodeRunsAt` and `ApplyDom`'s
-    over-return continuation are asked at every state a caller run from
-    the application's entry reaches with the matching fields, not at
-    the states the composition builds, so they are sufficient
-    hypotheses that can be unprovable for a composable application:
-    another thread's steps can reach the same fields with a different
-    split of the references (a `MarkSplit.start` parking a reference,
-    which the next application's `hcom` then counts; a retain and a
-    release moving a reference into the callee's frame, after which
-    `RelyCount` forbids a release the contract names). Indexing them by
-    the composed states (`OverCall.composeRun`'s continuation giving its
-    return state explicitly, the rest's domain carried by
-    `CodeRunsAt`'s witness) is not done. The code's end is pinned to the
+    the discipline (none exists). Indexed so, the hypotheses no longer
+    range over other states of the same fields (Codex's round-3
+    examples, tested: a `MarkSplit.start` parking a reference after the
+    return, which the next application's `hcom` would count; a retain
+    and a release moving a reference into the callee's frame, after
+    which `RelyCount` forbids a release the contract names). The
+    release's ledger at `ReleaseEntry` is pinned only as one a run of
+    the call's own steps alone leaves (`ReleaseClosure.ownRun` does not
+    expose it). The code's end is pinned to the
     outcome's view and bytes, a sequential end: under interference
     during the code (a release by another thread, as tested) the end is
     the run's, which a contract over the entry view alone cannot name;
@@ -1601,7 +1605,7 @@ and its exit are on main.
     `lean_apply_n` (`apply_oversat` of the exclusive identity closure to
     two scalars, the identity's run tied to its outcome, then the
     scalar result applied to the rest), every domain of `ApplyDom`
-    discharged, the second round's at every reached state; and a resumed
+    discharged, the second round's at the state `OverExit` names; and a resumed
     drop that frees: a capture-free multi-threaded closure at `-2`, the
     call's reference and another thread's, kept over the identity's
     call, during which the other thread releases its reference
@@ -1610,13 +1614,20 @@ and its exit are on main.
     at the code's end, the entry-decided rest derived; and
     `lean_apply_2` of the shared captured closure end to end
     (`ApplyAux.nestRun`: its code an own drop of the fixed argument,
-    tied to its contract at every entry; the closure dropped to 1; the
+    tied to its contract at the entry `OverEntry` names; the closure dropped to 1; the
     scalar result applied to a protected multi-threaded object, which
     the scalar arm drops), its `ResumeDropOK` trivially met (the drop
     exhausts nothing: a freeing one is tested through
     `OverCall.composeRun` alone); and two drops in turn, the second
     freeing (`DecEach.ownRun`, the second's domain at the first's
-    end). Not tested: the
+    end); and `ApplyAux.nestRun` of a protected closure at `-3` whose
+    code's contract is another thread's release of it, `CodeRunsAt` met
+    at the entry `OverEntry` names, where an entry of the same view and
+    bytes with the callee's frame holding all three references admits
+    no such run; and `ApplyDom` of two rounds whose second keeps a
+    protected object with a pending increment, its commitment met at the
+    state `OverExit` names and failing at a state of the same fields
+    where a marking parks a reference to it. Not tested: the
     shared-number branch's derived domain
     (`BigResult.ownRun_of_discipline`, a corollary of
     `BigResult.ownRun` and `Discipline.incDomain_root`).
