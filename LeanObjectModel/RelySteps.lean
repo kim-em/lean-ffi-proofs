@@ -2950,10 +2950,12 @@ followed by the drop of the word it produced):
   characters' count) may not: only the storage bounds its own update,
   and appending it to a valid string in place is no update
   (`UpdateAct.stringAppend_iff`); it is no `String` value's object
-  (`IsString.not_of_not_utf8Length`), so well-typed code, whose
-  `String.append` and `String.push` take `String` values, never
-  passes it (`StringUpdate.lean`: their in-place effects on `String`
-  values' objects are updates, `UpdateAct.stringAppend_of_isString`,
+  (`IsString.not_of_not_utf8Length`), so code whose runtime values
+  represent their types (`IsString` for a `String`, which an extern
+  returning `String` is trusted to meet), whose `String.append` and
+  `String.push` take `String` values, never passes it
+  (`StringUpdate.lean`: their in-place effects on `String` values'
+  objects are updates, `UpdateAct.stringAppend_of_isString`,
   `IsString.stringPush`).
 None changes the object's count or extent, nor a reference beyond the
 one slot a `store` or a `push` writes. -/
