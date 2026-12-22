@@ -1196,7 +1196,49 @@ and its exit are on main.
     run of a shared release (whose tracked fixed argument skips nothing,
     for any run), and
     `lean_big_int_to_nat` returning its argument
-    (`tests/LeanObjectModelTests/ClosureGlobal.lean`). The calls that run
+    (`tests/LeanObjectModelTests/ClosureGlobal.lean`). At any count, a
+    live shared one included (`LeanObjectModel/BigTempLive.lean`,
+    trusted definitions): each temporary step is recorded with the count
+    its check found and the entries the RC primitives record there
+    (`tempEntry`: a live count none, the sticky-drop band a drop's
+    `skippedDrop`, the frozen band one skip each; each step exactly
+    accounted, `tempEntry_accounts`). Other threads' increments can carry
+    a live count into the sticky-drop band between a temporary's
+    increment, which writes, and its drop, which skips: the count keeps
+    the increment (`lean.h`'s sticky counts leak), and the drop's
+    `skippedDrop` accounts for it. The window assumption at any count
+    (`BigTempLive`: the frozen clause dropped, the ledger the other
+    entries followed by the logged steps' `tempLogSkips`) is implied by
+    `BigTempQuiet` (`BigTempQuiet.toLive`) and derived from a labelled
+    run of the whole-primitive model (`TempRun`, trusted: the call's
+    temporary steps labelled among its own and other threads' steps;
+    `TempRun.bigTempLive`, from the discipline, the argument protected,
+    the log a `TempWord`). Every state projects (`RunState.tempLiveProject`,
+    `BigTempLive.project`): completed pairs of skips erased, held
+    temporaries erased against the remaining `skippedInc` entries (an
+    algebraic cancellation), the residue kept; `GlobalInv`, the
+    partition, `StaleOnly` of other objects and `Accessible` unaffected,
+    and `Headroom`, every `DropLedgerOK` and the `skipped` clause carried
+    from the state to its projection, and back at a frozen count (so
+    `BigTempQuiet.project`'s conclusions are recovered) or where no
+    erased `skippedInc` is the last and no drop exhausts the argument. At
+    the call's boundary the residue is the skips' signed surplus, `d - i`
+    `skippedDrop` entries for the leaked increments (`BigTempLive.boundary`,
+    `TempRun.boundary`), which the invariant needs. The contracts' own
+    runs extend labelled runs (`LeanObjectModel/BigTempRuns.lean`:
+    `TempRun.ofGRun`, `SharedBig.tempRun`, `BigResult.tempRun`), so a
+    number result with temporaries and other threads' steps around it
+    ends with the ledger `L₀ ++ T`, `L₀` holding the contract's entries,
+    and the invariant exactly when with the residue in `T`'s place
+    (`BigResult.tempBoundary`). Tests
+    (`tests/LeanObjectModelTests/BigTemp.lean`): a live argument carried
+    to `LEAN_RC_STICKY_DROP` between the increment and the drop, admitted
+    by `BigTempLive`, rejected by `BigTempQuiet`, its residue one
+    `skippedDrop` without which the invariant fails, kept through a thaw
+    back to a live count by another thread's drop checked above the band;
+    the frozen-band regression's pair the same leak; and a labelled run
+    of the call's increment of a live box among another thread's paused
+    deletion, from which `BigTempLive` is derived. The calls that run
     a closure's code (`lean_apply_*`, thunk forcing) as whole steps
     compose these with the code's run (`ApplyGlobal.lean`, below).
   - The closure and big-number contracts as runs of the call's own
@@ -1252,8 +1294,10 @@ and its exit are on main.
     narrower result: for an argument frozen through the call, under the
     trusted `BigTempQuiet` (`BigTempQuiet.project`), which concerns the
     finer model's window of states, not the runs' states, so is not a
-    premise of theirs. At a live shared count it is not proved (Missing,
-    below). A release (`ReleaseClosure.ownRun`) is from a laid-out
+    premise of theirs. At a live shared count the erasure holds up to
+    the temporaries' residue (`BigTempLive.lean`, above), and the runs
+    extend labelled runs with the temporaries and other threads' steps
+    around them (`BigTempRuns.lean`). A release (`ReleaseClosure.ownRun`) is from a laid-out
     state, so the closure is encoded (`ObjAt`) and the captures it
     increments and drops are the words the runtime loads.
     Non-vacuity: a retirement and a freeing drop by the call
@@ -1535,16 +1579,20 @@ and its exit are on main.
       with an increment pending for an edge already written (the ledger
       does not attribute a pending increment to its edge); and the primitives'
       atomic steps interleaved with the call's own (those are
-      `RelyRC.lean`'s); the erasure of a big-number call's temporaries
-      at a live shared count (not frozen): other threads' increments can
-      carry the count into the sticky-drop band between a temporary's
-      `lean_inc` and its `lean_dec`, which then skips, so the pair does
-      not cancel and erasing it needs an interference condition that
-      `BigTempQuiet` (frozen arguments only) does not state;
-      `BigTempQuiet` derived from the interference
-      rules rather than assumed in the atomic model (its first clause is
-      proved for whole primitives, `GRun.frozen`), with the attribution
-      of the skips to the call's own checks;
+      `RelyRC.lean`'s); `BigTempQuiet`, and `BigTempLive` (the
+      window at any count, derived for whole primitives from a labelled
+      run, `TempRun.bigTempLive`), derived from the interference rules
+      rather than assumed in the atomic model below whole primitives
+      (`RCEnvStep`), with the attribution of the skips to the call's own
+      checks (a check's observed value and the commit it resolves); that
+      the runtime's run of a big-number call is a labelled run (`TempRun`,
+      trusted), its temporaries the steps labelled, and a temporary
+      stored in an object of the call's own in a labelled run (a stored
+      temporary is in `BigTempLive`'s window, not in `TempRun`'s, whose
+      derivation takes nothing stored); and that the residue at a
+      boundary has the leaked increments' sign (`d ≥ i`: no skipped
+      increment whose drop wrote; `Headroom` keeps a count with a
+      `skippedInc` from thawing, but a trace argument is not given);
     - task completion among other threads: a pending task's null
       result represented under `GlobalInv`, `resolve_core` as a step,
       and the scheduler's access to tasks it holds no reference to;
