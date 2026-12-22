@@ -602,11 +602,15 @@ marked by the call** (`ThunkForceShared.winnerRun_marked`): the claim,
 end `u₀`), the call's own `lean_mark_mt` of `R` (its `MarkMtCall.Ret`
 from `u₀`'s heap, `R` multi-threaded at the end) and the shared store,
 one run from `σ`, ending in the discipline protecting `T`, laid out,
-the call holding what it held, `T` forced to `R`. -/
+the call holding what it held, `T` forced to `R`. The application's end
+`u₀` is the run's from the claim, at the contract's view and bytes
+(`happA`), holding `R` unshared, which the marking's set contains. -/
 example : ∃ (c p : Nat → Nat) (u u₀ : RunState) (hdr₂ : ObjHdr) (oR : Obj) (M : List Nat),
     GRun (OwnStepM A (fun a => Q a ∧ a ≠ 0x40) Q caller) (OtherStep A Q caller) c p σ u ∧
       u.mine = σ.mine ∧ u.g.V.heap 0x40 = some (hdr₂, .sealed .thunk 24 [0x200, 0]) ∧
       (∀ o, u₀.g.V.heap 0x200 = some o → isUnshared o.1.rc = true) ∧
+      (∃ c₀ p₀, GRun (OwnStep A Q caller) (OtherStep A Q caller) c₀ p₀ σ₁ u₀) ∧ u₀.g.V = V₂ ∧
+      u₀.g.rd = rd₂ ∧ u₀.g.V.heap 0x200 = some R ∧ isUnshared R.1.rc = true ∧ 0x200 ∈ M ∧
       MarkMtCall.Ret u₀.g.V.heap 0x200 M u.g.V.heap u.g.rd ∧ u.g.V.heap 0x200 = some oR ∧
       isUnshared oR.1.rc = false ∧ Discipline Q caller u ∧ u.Laid A caller := by
   obtain ⟨K', c₂, p₂, hApp⟩ := appRun
@@ -642,8 +646,8 @@ example : ∃ (c p : Nat → Nat) (u u₀ : RunState) (hdr₂ : ObjHdr) (oR : Ob
   subst hM
   have hkeep : ((n₄ K').thunkStore 0x40 hdr₂ 24 0x200 rd').g.V.heap 0x200 = W₂.heap 0x200 := by
     simp [RunState.thunkStore, AllocView.setThunk, LeanHeap.set, n₄, n₃, n₂]
-  refine ⟨c, p, _, u₀ K', hdr₂, R₂, [0x200], hR, hm, hT, fun o ho => ?_,
-    ⟨hRet.1, fun c hc => ?_, fun c hc o ho => ?_⟩, by rw [hkeep]; exact W₂_R, by decide, hdu, hlu⟩
+  refine ⟨c, p, _, u₀ K', hdr₂, R₂, [0x200], hR, hm, hT, fun o ho => ?_, ⟨_, _, hApp⟩, rfl, rfl,
+    u₀_R K', by decide, List.mem_singleton_self _, ⟨hRet.1, fun c hc => ?_, fun c hc o ho => ?_⟩, by rw [hkeep]; exact W₂_R, by decide, hdu, hlu⟩
   · rw [u₀_R] at ho; cases ho; decide
   · rw [List.mem_singleton] at hc; subst hc
     rw [hkeep]; exact hRet.2.1 0x200 (List.mem_singleton_self _)
