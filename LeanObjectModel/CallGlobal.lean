@@ -2625,30 +2625,49 @@ theorem MarkWrites.untracked {N : List Nat} {V V' : AllocView} {rd rd' : ByteRea
   · exact ⟨o, (LeanHeap.markRc_of_not_mem hcM).trans hc, hu⟩
 
 /-- **A failed mark leaves the call's state over the global invariant**
-(`lean_mark_mt`'s failure, `MarkMtResult.failed`), from the premise at
-the mark (`CallReads`) and a root the call holds: what the walk wrote
-before the refused request is distinct objects it reads, live and not
-being deleted (`CallGlobal.reads_live_resets`), so
-`CallGlobal.markWrites` applies to them. -/
+(`lean_mark_mt`'s failure, `MarkMtResult.failed`), under its condition:
+what the walk wrote before the refused request (`MarkFails`) is not
+being deleted. Those are distinct objects at unshared counts
+(`MarkFails.done`), so `CallGlobal.markWrites` applies to them. -/
+theorem CallGlobal.markFailed_of (h : CallGlobal ext (L ++ R) D s K)
+    (hRs : UntrackedResets s.view.heap R) {w k : Nat} {V : AllocView} {rd : ByteReader}
+    (hq : ∀ tw, MarkFails isUnshared markMtRc s.view.heap w k tw → ∀ c ∈ tw.done, c ∉ D)
+    (hm : MarkMtResult w s.view s.bytes (.failed k V rd)) :
+    ∃ N R₁, (∃ tw, MarkFails isUnshared markMtRc s.view.heap w k tw ∧ tw.done = N) ∧
+      MarkResets s.view.heap N R₁ ∧ CallGlobal ext ((L ++ R) ++ R₁) D (s.withView V rd) K ∧
+      UntrackedResets V.heap (R ++ R₁) := by
+  obtain ⟨tw, hf, hW⟩ := hm
+  obtain ⟨hnd, hreach⟩ := hf.done
+  obtain ⟨R₁, hR₁, h₁, hU₁⟩ := h.markWrites hnd (fun c hc => (hreach c hc).live) (hq tw hf) hW
+  exact ⟨tw.done, R₁, ⟨tw, hf, rfl⟩, hR₁, h₁, (hRs.mono hW.untracked).append hU₁⟩
+
+/-- A failed mark's condition follows from the premise at the mark
+(`CallReads`) and a root the call holds: what the walk wrote it reads,
+and what the call reads is not being deleted
+(`CallGlobal.reads_live_resets`). -/
+theorem CallGlobal.markFailedOK {B : Nat → Nat} (h : CallGlobal ext (L ++ R) D s K)
+    (hRs : UntrackedResets s.view.heap R) (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G B L D s)
+    {w k : Nat} (hw : IsScalar w ∨ 0 < s.held w) :
+    ∀ tw, MarkFails isUnshared markMtRc s.view.heap w k tw → ∀ c ∈ tw.done, c ∉ D := by
+  intro tw hf c hc
+  have hheld := hw.resolve_left hf.not_scalar
+  have hread : ∀ c, MarkReach isUnshared s.view.heap w c → s.Reads G c := by
+    intro c hc
+    induction hc with
+    | root _ _ => exact .root (.inl hheld)
+    | child _ ha hb _ _ ih => exact .edge ih ha hb
+  exact (h.reads_live_resets hRs hG hR (hread c (hf.done.2 c hc))).1
+
+/-- `CallGlobal.markFailed_of` from the premise at the mark
+(`CallGlobal.markFailedOK`). -/
 theorem CallGlobal.markFailed {B : Nat → Nat} (h : CallGlobal ext (L ++ R) D s K)
     (hRs : UntrackedResets s.view.heap R) (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G B L D s)
     {w k : Nat} {V : AllocView} {rd : ByteReader} (hw : IsScalar w ∨ 0 < s.held w)
     (hm : MarkMtResult w s.view s.bytes (.failed k V rd)) :
     ∃ N R₁, (∃ tw, MarkFails isUnshared markMtRc s.view.heap w k tw ∧ tw.done = N) ∧
       MarkResets s.view.heap N R₁ ∧ CallGlobal ext ((L ++ R) ++ R₁) D (s.withView V rd) K ∧
-      UntrackedResets V.heap (R ++ R₁) := by
-  obtain ⟨tw, hf, hW⟩ := hm
-  have hns := hf.not_scalar
-  have hheld := hw.resolve_left hns
-  obtain ⟨hnd, hreach⟩ := hf.done
-  have hread : ∀ c, MarkReach isUnshared s.view.heap w c → s.Reads G c := by
-    intro c hc
-    induction hc with
-    | root _ _ => exact .root (.inl hheld)
-    | child _ ha hb _ _ ih => exact .edge ih ha hb
-  obtain ⟨R₁, hR₁, h₁, hU₁⟩ := h.markWrites hnd (fun c hc => (hreach c hc).live)
-    (fun c hc => (h.reads_live_resets hRs hG hR (hread c (hreach c hc))).1) hW
-  exact ⟨tw.done, R₁, ⟨tw, hf, rfl⟩, hR₁, h₁, (hRs.mono hW.untracked).append hU₁⟩
+      UntrackedResets V.heap (R ++ R₁) :=
+  h.markFailed_of hRs (h.markFailedOK hRs hG hR hw) hm
 
 /-- A mark reads what the state before it read, and keeps every object
 at an untracked count at one. -/
@@ -2807,12 +2826,42 @@ theorem SCallPost.globalInv_abort {P : CallPolicy} {args : List Nat} {V : AllocV
   exact ⟨t, R₂, K₂, hrun, hk, ht, hR⟩
 
 /-- **A sequential call ending in a failed mark leaves a state over the
-global invariant** at the failure, from the premise at entry
-(`CallReads`): the view and bytes of the failure (`ICallEnd.markFailed`),
-the counts the failing walk wrote (`MarkFails`) included, with the
-ledger `L`, the run's resets and the failed mark's (`MarkResets`, of
-what it wrote), the skips before the call and the run's, and the call's
-tokens at the failure. -/
+global invariant** at the failure, each event under its condition
+(`EventLedgerOK`) and the failing walk under its own
+(`CallGlobal.markFailed_of`: what it wrote is not being deleted), at the
+state the events reach: the view and bytes of the failure
+(`ICallEnd.markFailed`), the counts the failing walk wrote included,
+with the ledger `L`, the run's resets and the failed mark's
+(`MarkResets`, of what it wrote), the skips before the call and the
+run's, and the call's tokens at the failure. -/
+theorem SCallPost.globalInv_markFailed_of {P : CallPolicy} {args : List Nat} {V : AllocView}
+    {rd : ByteReader} {io : ICallObs}
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (hok : EventLedgerOK G L D (CallState.entry args V rd) io.events)
+    (h : SCallPost E G P args V rd io .abort) {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf))
+    (hq : ∀ tw, MarkFails isUnshared markMtRc
+      (CallEvent.after (CallState.entry args V rd) io.events).view.heap w (prior.length + 1) tw →
+        ∀ c ∈ tw.done, c ∉ D) :
+    ∃ t R₂ K₂ N R₃, IRun E G (CallState.entry args V rd) io.events t ∧
+      EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+      (∃ tw, MarkFails isUnshared markMtRc t.view.heap w (prior.length + 1) tw ∧ tw.done = N) ∧
+      MarkResets t.view.heap N R₃ ∧
+      CallGlobal ext (L ++ (R₂ ++ R₃)) D (t.withView Vf rdf) (K ++ K₂) ∧
+      UntrackedResets Vf.heap (R₂ ++ R₃) := by
+  obtain ⟨⟨t, hrun, e, he', -⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm hq
+  obtain ⟨R₂, K₂, hk, ht, hRs⟩ := hrun.callGlobal hseq hok (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hRs
+  obtain ⟨N, R₃, hN, hR₃, h₃, hU₃⟩ := ht.markFailed_of hRs hq hm
+  rw [List.append_assoc] at h₃
+  exact ⟨t, R₂, K₂, N, R₃, hrun, hk, hN, hR₃, h₃, hU₃⟩
+
+/-- **And from the premise at entry** (`CallReads`,
+`SCallPost.globalInv_markFailed_of`): the failing walk's condition is
+derived (`CallGlobal.markFailedOK`), as each event's is. -/
 theorem SCallPost.globalInv_markFailed {B : Nat → Nat} {G₀ : Nat → Prop} {P : CallPolicy}
     {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
     (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)

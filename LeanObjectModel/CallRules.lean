@@ -641,10 +641,11 @@ Two of the call's operations on shared storage are events of their own:
   spilling mark) returns with its granted requests as `reqs` (the lift's
   `MarkSegment` carries them); a walk whose growth request fails ends
   the call (`ICallEnd.markFailed`, the lift's `MarkFailSegment`).
-  No mark is a sequential operation (`CallStep`), so a
-  sequential execution has none and `obs.toI` no `mark` event: a code
-  whose sequential executions mark (`Runtime.markMultiThreaded` of an
-  owned object) cannot meet `CodeSpec.LegalI`'s sequential clause yet.
+  No mark is an operation of the legal runs (`CallStep`), so a
+  sequential observation of operations (`CallObs`) has none and
+  `obs.toI` no `mark` event: a code whose sequential executions mark
+  (`Runtime.markMultiThreaded` of an owned object) cannot meet
+  `CodeSpec.LegalI`'s sequential clause, stated over `obs.toI`, yet.
   A sequential call's marks are its observation as events
   (`SCallPost`, `CallEvent.Seq`: each mark the whole-view result of the
   marking); restating `CodeSpec.Exec` and `CodeSpec.Legal` over it is

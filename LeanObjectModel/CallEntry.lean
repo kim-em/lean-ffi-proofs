@@ -388,7 +388,9 @@ theorem IRun.grants_ok {E : RuntimeEnv A} {G : Nat → Prop} {s t : CallState}
 
 /-- `CallPost.requests_ok` for a call's observation as events: each
 granted block's request is positive and within the user address space,
-and so is an ordinary end's failed request. -/
+and so is an ordinary resource failure's (`outOfMemory`) refused
+request. A size rejection's (`sizeRejected`) request is not bounded
+here. -/
 theorem ICallPost.requests_ok {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (h : ICallPost E G P args V rd io out) :

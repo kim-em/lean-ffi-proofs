@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.MarkEvent
+import LeanObjectModelTests.MarkSpill
 
 /-!
 # A sequential call's own `lean_mark_mt` (SEQMARK)
@@ -20,7 +21,11 @@ the old layer cannot state: `UntrackedSkips` rejects the entry.
 The entries a mark records are exact (`MarkResets`): the one correction,
 no fewer and no other weight. A one-argument call that marks its
 argument and returns it is a sequential call (`SCallPost`), from its
-entry to its return with the reference it held.
+entry to its return with the reference it held. A call that fails
+marking its argument, at the second growth request of `MarkSpill.lean`'s
+walk, is a sequential call too, and the state at the failure is over
+the global invariant (`SCallPost.globalInv_markFailed`): the root's
+count rewritten, the child the walk did not reach as it was.
 -/
 
 namespace LeanObjectModelTests.SeqMark
@@ -169,5 +174,80 @@ example {E : RuntimeEnv A} {P : CallPolicy} : ∃ rd rd',
     exact ⟨rd, rd', ⟨by decide, rfl, _,
       .mark (.inr (show 0 < argRefs [0x100] 0x100 by decide)) hlt hpre hsame hret (.nil _), rfl, rfl, hr, rfl, rfl⟩,
       hseq, fun e he => by cases he⟩
+
+section Failed
+
+open LeanObjectModelTests.MarkSpill (Vf2 Vf21 wfF2 startF2 failF2 walkF g02 g12 gfail2 r02 rfail2
+  discF2 csF2 crf preF2 of2 oc2 of2_at lf2 tf2 tf2_done tf2_reqs heldF)
+
+/-- The walk's failure at its second request, from the fixture's root. -/
+theorem failsF2 : MarkFails isUnshared markMtRc Vf2.heap 0x100 2 tf2 :=
+  ⟨MarkWalk.start Vf2.heap 0x100, .refl _,
+    .mark (x := 0x100) (rest := []) (o := of2) rfl (by decide) of2_at (by decide), by decide,
+    by rw [tf2_reqs]; decide⟩
+
+/-- **A one-argument call that fails marking its argument** meets the
+sequential contract (`SCallPost`), ending at the second refused request
+(`markFailed`, prior `[256]`, `n = 512`), and the state at the failure
+is over the global invariant (`SCallPost.globalInv_markFailed`, from the
+premise at entry with no ledger): what the walk wrote is the root alone,
+whose count the view at the failure has rewritten, while the child it
+did not reach keeps its entry. -/
+example {E : RuntimeEnv A} {P : CallPolicy} : ∃ rd rd',
+    SCallPost E (fun _ => False) P [0x100] Vf2 rd ⟨[], some (.markFailed 0x100 [256] 512 Vf21 rd')⟩
+      .abort ∧
+    ∃ (t : CallState) (R₂ K₂ : List InFlight) (N : List Nat) (R₃ : List InFlight), (∃ tw, MarkFails isUnshared markMtRc t.view.heap 0x100 2 tw ∧ tw.done = N) ∧
+      N = [0x100] ∧
+      CallGlobal (fun _ => 0) ([] ++ (R₂ ++ R₃)) [] (t.withView Vf21 rd') ([] ++ K₂) ∧
+      (t.withView Vf21 rd').view.heap 0x100 = some (⟨markMtRc 1, 272, 33, 0⟩, of2.2) ∧
+      (t.withView Vf21 rd').view.heap 0x400 = some oc2 := by
+  obtain ⟨rd, hV⟩ := wfF2
+  obtain ⟨rd', hw⟩ := markWrites_exists Vf2 rd markMtRc (M := [0x100]) (by decide)
+  have h01 := walkF (startF2 hV) rfl (fun r hr _ => by
+      simp only [g02, g12, List.nil_append, List.mem_singleton] at hr; subst hr
+      exact ⟨rfl, fun _ => Nat.le_refl _⟩) (by simp [g12, r02])
+  have hb : ¬ (crf (g12 rd)).g.CallIdle := fun h =>
+    absurd (h r02 (List.mem_singleton_self _)) (by simp [r02])
+  have hS : MarkFailSegment A [] (fun _ => False) (fun _ => 0) 0x100 [256] 512 (crf (g02 rd))
+      (gfail2 rd') :=
+    ⟨GState.callIdle_nil rfl, _, _, _, _, _, _, h01, hb, ⟨r02, List.mem_singleton_self _, rfl, rfl⟩,
+      .done _, failF2 hV hw, rfail2, List.mem_singleton_self _, rfl, rfl, by decide⟩
+  have hA : (crf (g02 rd)).At (csF2 rd) :=
+    ⟨rfl, rfl, rfl, fun _ => by simp [crf, csF2], fun _ h => absurd h List.not_mem_nil,
+      fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
+  obtain ⟨-, h1, h2, h3⟩ := hS.permitted (P := P) (discF2 rd) (RunState.Laid.of_laid hV.laid)
+    (fun _ h => hV.1.scalar_none h) hA (.inr (show 0 < heldF 0x100 by decide)) preF2
+  have hPost : SCallPost E (fun _ => False) P [0x100] Vf2 rd
+      ⟨[], some (.markFailed 0x100 [256] 512 Vf21 rd')⟩ .abort :=
+    ⟨⟨_, .nil _, _, rfl, .inr (show 0 < argRefs [0x100] 0x100 by decide), h1, h2, h3⟩, trivial,
+      fun e he => by cases he; exact ⟨tf2, failsF2, by rw [tf2_done]; exact hw⟩⟩
+  have hheld : (fun q => 0 + argRefs [0x100] q) = heldOf [(0x100, 1)] := funext fun q => by
+    by_cases hq : q = 0x100
+    · subst hq; decide
+    · simp only [argRefs, heldOf, Nat.zero_add, List.count_singleton]
+      split <;> simp [beq_iff_eq, Ne.symm hq, hq]
+  have h₀ : CallGlobal (fun _ => 0) [] [] (CallState.entry [0x100] Vf2 rd) [] := by
+    refine ⟨?_, UntrackedSkips.nil _, fun c o ho => ?_, (fun _ h => by cases h),
+      (fun _ h => by cases h), (fun _ h => by cases h), List.nodup_nil, (fun _ h => by cases h),
+      List.nodup_nil, (fun _ h => by cases h)⟩
+    · show GlobalInv Vf2 (fun q => 0 + argRefs [0x100] q) [] []
+      rw [hheld]
+      exact ⟨globalCount_of_check (l := lf2) (by decide), fun _ h => by cases h⟩
+    · have h1 := mem_of_lookup (l := lf2) ho
+      simp only [lf2, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h1
+      rcases h1 with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+        exact ⟨by simp [RcRange, of2, oc2, Layout.intMin, Layout.intMax], by decide⟩
+  obtain ⟨t, R₂, K₂, N, R₃, hrun, -, hN, -, h₃, -⟩ :=
+    hPost.globalInv_markFailed (B := fun _ => 0) (G := fun _ => False) (fun _ h => h)
+      (fun _ h => h.elim) (fun _ => Nat.le_refl _) CallReads.nil h₀ rfl
+  cases hrun
+  obtain ⟨tw, hf, rfl⟩ := hN
+  have e : tw = tf2 := hf.unique failsF2
+  subst e
+  have e1 : Vf21.heap 0x100 = some (⟨markMtRc 1, 272, 33, 0⟩, of2.2) := by decide
+  have e2 : Vf21.heap 0x400 = some oc2 := by decide
+  exact ⟨rd, rd', hPost, _, R₂, K₂, _, R₃, ⟨tf2, hf, rfl⟩, tf2_done, h₃, e1, e2⟩
+
+end Failed
 
 end LeanObjectModelTests.SeqMark
