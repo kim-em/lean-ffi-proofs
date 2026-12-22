@@ -465,6 +465,16 @@ example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q h
 example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
     s.g.SharedClosed := Discipline.sharedClosed h
 
+example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) :
+    ∀ x w b l, .refGet x w b l ∈ s.g.pend → ¬ Q x := Discipline.winNotQ (self := h)
+
+/-- The constructors under their merged names. -/
+example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q hf s) : Discipline Q hf s :=
+  Discipline.mk h.inv h.markHeld_le h.committed h.present h.notDeleting h.retained h.owned h.staleSource
+    h.deletions h.tokens h.reserved h.marked h.reservedLive h.disjoint h.reservedPrivate
+    h.markedShared h.pendingEdge h.markedHidden h.callParked h.callMark h.callOne h.pendWF
+    h.pendPublic h.ledgerWF h.winNotQ h.sharedClosed
+
 example {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') : s'.mine = s.mine := OtherStep.mine_eq h
 
@@ -710,5 +720,139 @@ example : ¬ Discipline Q₂ hf τD := fun hd =>
   hd.winNotQ 0x100 0x40 false (.parked 0x100) (List.mem_singleton_self _) (.inl rfl)
 
 end NonVacuousWindow
+
+
+/-! ## Non-vacuity: an ordinary exchange of a protected ref in `P`
+
+`RelySteps.RefSwapRetained`'s `Ref.set` of the multi-threaded ref `g`
+(`0x100`, the scalar it holds exchanged for the box `v`), with `g`
+protected beside the box `0x40` (`Q₃`) and in the run index (`P₃`): the
+exchange goes through `EnvStepP.write`'s `RefSwapOK` case at the full
+`Q₃` (`swapOK₃`, each protected object retained after it), is an
+`OtherStepP` (`step₃`), keeps the discipline at `P₃`, and is a
+`SharedWrite` of `g` by the frame. -/
+
+namespace NonVacuousRef
+
+open LeanObjectModelTests.GlobalInv LeanObjectModelTests.RelySteps.RefSwapRetained
+open LeanObjectModelTests.RelySteps.RefSet (g₁ c c_eq p p_eq)
+
+private abbrev A₀ : AddrProfile := .aarch64_va48
+
+/-- The protected objects: the box `0x40` and the ref `g`. -/
+abbrev Q₃ : Nat → Prop := fun a => a = 0x40 ∨ a = 0x100
+
+/-- The run index: the ref `g`. -/
+abbrev P₃ : Nat → Prop := (· = 0x100)
+
+theorem disc₃ : Discipline Q₃ hf s where
+  inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
+  markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; (repeat' split) <;> omega
+  committed := RunState.committed_of_nil rfl fun q => by
+    show 0 + hf q ≤ heldOf hl q
+    rw [hf_eq, held_eq]; (repeat' split) <;> omega
+  pendWF := GState.PendingWF.nil
+  pendPublic := GState.pendPublic_nil
+  ledgerWF := GState.ledgerWF_of_clean rfl
+  sharedClosed := GState.sharedClosed_of_ofList l
+  present a ha := by rcases ha with rfl | rfl <;> rfl
+  notDeleting _ _ h := by cases h
+  retained a o ha _ _ := by rcases ha with rfl | rfl <;> exact .root (by decide)
+  owned a o ha ho h := by rcases ha with rfl | rfl <;> cases ho <;> exact absurd h (by decide)
+  staleSource _ _ h := absurd h (by simp [s])
+  deletions := .empty rfl rfl
+  tokens := ⟨fun _ h => (by cases h), fun _ h => (by rcases h with h | h <;> cases h)⟩
+  reserved _ h := absurd h (GState.not_reserved_nil rfl _)
+  marked _ h := absurd h List.not_mem_nil
+  reservedLive _ h := absurd h (GState.not_reserved_nil rfl _)
+  disjoint := List.nodup_nil
+  reservedPrivate _ h := absurd h (GState.not_reserved_nil rfl _)
+  markedShared _ h := absurd h (GState.not_marked_nil rfl _)
+  pendingEdge := .of_nil (by simp [s]) fun _ _ => by simp [s]
+  markedHidden _ h := absurd h (GState.not_marked_nil rfl _)
+  callParked := (GState.callIdle_nil rfl).callParked_le _
+  callMark := (GState.callIdle_nil rfl).callMark
+  callOne := (GState.callIdle_nil rfl).callOne
+
+theorem swapOK₃ : RefSwapOK [] Q₃ hf c s.g 0x100 g₀ g₁.2 :=
+  ⟨⟨16, [1], rfl⟩, by decide,
+    fun y z hy hz => by
+      rw [c_eq] at hy
+      by_cases e : y = 0x80
+      · subst e; obtain rfl := reach_v hz
+        exact ⟨LeanObjectModelTests.RelySteps.box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+      · simp [e] at hy,
+    fun P R hm a oa hP _ _ _ => by
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      rcases hP with rfl | rfl <;> exact .root (by decide),
+    fun _ op h => nomatch h⟩
+
+theorem step₃ : OtherStepP A₀ [] Q₃ P₃ hf c p s s' := by
+  have hv : s.g.V.heap 0x100 = some g₀ := rfl
+  refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
+      (fun h => by cases h) (fun h => h.resolve_left (by decide)) (.inr (.inr swapOK₃)) rfl
+      (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
+      (fun _ y hy => ?_) (fun _ _ => rfl)
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
+    fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
+    fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
+      OtherStep.staleRule_of fun _ _ _ _ => rfl,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+  · show c y ≤ heldOf hl y
+    rw [c_eq, held_eq]; (repeat' split) <;> omega
+  · -- the stored `v` is multi-threaded already
+    rw [c_eq] at hy
+    by_cases e : y = 0x80
+    · subst e; exact ⟨LeanObjectModelTests.RelySteps.box (-1), rfl, by decide, GState.not_marked_nil rfl _⟩
+    · simp [e] at hy
+  · show c q + 0 + hf q ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; (repeat' split) <;> omega
+  · show c q + 0 + hf q + 0 + 0 + 0 ≤ heldOf hl q
+    rw [c_eq, hf_eq, held_eq]; (repeat' split) <;> omega
+  · -- only `g` changes, which the writer holds a reference to
+    rcases hx with hx | hx
+    · obtain rfl := heap_ne (hx.heap_of_rd rfl)
+      exact .inr (.inl (.root (.inl (by decide))))
+    · rw [p_eq] at hx; exact absurd hx (Nat.lt_irrefl 0)
+  · -- the one reference gained is `g`'s to `v`, which the thread holds
+    by_cases e : x = 0x100
+    · subst e
+      cases hx
+      by_cases ey : y = 0x80
+      · subst ey; exact .inr (.inl (.root (.inl (by decide))))
+      · simp [s, V₀, l, g₀, g₁, LeanHeap.ofList, List.lookup, ObjBody.refs, ObjBody.fields,
+          IsScalar, Ne.symm ey] at hy
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this] at hx; rw [hx] at hy
+      simp at hy
+  · obtain rfl := heap_ne (hx.heap_of_rd rfl)
+    cases ho; exact absurd hrc (by decide)
+  · -- the one object written, `g`, is multi-threaded: shared
+    by_cases e : x = 0x100
+    · subst e; cases ho; exact absurd hu (by decide)
+    · have : s'.g.V.heap x = s.g.V.heap x := by
+        show (if x = 0x100 then _ else _) = _
+        exact ite_eq_right_iff.mpr fun h => absurd h e
+      rw [this, ho] at ho'; cases ho'; exact absurd hlt (Nat.lt_irrefl _)
+
+/-- The exchange keeps the discipline at `P₃`. -/
+example : DisciplineP Q₃ P₃ hf s' := (step₃.discipline (disc₃.monoP fun _ h => h.elim)).2.1
+
+/-- The frame gives the exchange as a `SharedWrite` of `g`. -/
+example : SharedWrite g₀ (g₀.1, g₁.2) :=
+  (((step₃.frame (disc₃.monoP fun _ h => h.elim)).1 0x100 g₀ (g₀.1, g₁.2) (.inr rfl) rfl
+    rfl).resolve_left fun ⟨e, _⟩ => absurd (congrArg Prod.snd e) (by decide)).2
+
+/-- At `P = ⊥` the exchange is not another thread's step: the frame would keep `g`'s body. -/
+example : ¬ OtherStep A₀ [] Q₃ hf c p s s' := fun h => by
+  have := ((h.frame disc₃).1 0x100 g₀ (g₀.1, g₁.2) (.inr rfl) rfl rfl).1
+  exact absurd (congrArg Prod.snd this) (by decide)
+
+end NonVacuousRef
 
 end LeanObjectModelTests.EnvStepP
