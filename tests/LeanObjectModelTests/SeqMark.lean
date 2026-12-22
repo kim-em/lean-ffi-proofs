@@ -17,6 +17,10 @@ with no ledger (`CallReads.nil`) the run keeps the invariant, its mark's
 condition derived (`MarkQuiet`), and the ledger after it holds the
 mark's one reset entry, `0x10000000` ahead, at the frozen count. A mark
 the old layer cannot state: `UntrackedSkips` rejects the entry.
+The entries a mark records are exact (`MarkResets`): the one correction,
+no fewer and no other weight. A one-argument call that marks its
+argument and returns it is a sequential call (`SCallPost`), from its
+entry to its return with the reference it held.
 -/
 
 namespace LeanObjectModelTests.SeqMark
@@ -86,14 +90,14 @@ example {E : RuntimeEnv A} : ∃ rd rd' Rs K,
   have hR' : UntrackedResets Vs1.heap Rs := by simpa [CallState.withView] using hR
   have hK : K = [] := by
     cases hk with
-    | mark _ _ _ hk => cases hk; rfl
+    | mark _ _ hk => cases hk; rfl
   have hform : ∀ x ∈ Rs, ∃ d, d ≠ 0 ∧ x = .reset 0x100 d := by
     cases hk with
-    | mark hM hR₁ _ hk =>
+    | mark hM hR₁ hk =>
       cases hk
       intro x hx
       simp only [List.append_nil] at hx
-      obtain ⟨c, hc, -, d, hd, rfl⟩ := hR₁ x hx
+      obtain ⟨c, hc, -, d, hd, rfl⟩ := hR₁.1 x hx
       have hc' := ((markSetR (show isUnshared cs = true by decide)).mem_iff hM c).mpr hc
       simp only [List.mem_singleton] at hc'; subst hc'
       exact ⟨d, hd, rfl⟩
@@ -117,5 +121,53 @@ example {E : RuntimeEnv A} : ∃ rd rd' Rs K,
   | cons x Rs =>
     obtain ⟨d, -, rfl⟩ := hform x List.mem_cons_self
     obtain ⟨⟨c, e | e⟩, -⟩ := hsk _ List.mem_cons_self <;> cases e
+
+/-- **A mark's recorded resets are exact** (`MarkResets`): whatever a
+run of the reset records, it is the one correction, `0x10000000`; an
+empty list and another weight are not its entries. -/
+example (rd rd' : ByteReader) {Rs K : List InFlight}
+    (hk : EventSkips (cs₀ rd) [.mark 0x100 [] Vs1 rd'] Rs K) :
+    Rs = [.reset 0x100 0x10000000] ∧ K = [] := by
+  cases hk with
+  | @mark _ _ _ _ _ _ M R₁ _ _ hM hR₁ hk =>
+    cases hk
+    obtain ⟨hform, hnd, hex, hcov⟩ := hR₁
+    have hmem : ∀ c, c ∈ M ↔ c = 0x100 := fun c =>
+      (((markSetR (show isUnshared cs = true by decide)).mem_iff hM c).symm.trans
+        List.mem_singleton)
+    have hin := hcov 0x100 ((hmem _).mpr rfl) os 0x60000000 os_at (by decide) (by decide)
+      (by decide)
+    have hall : ∀ x ∈ R₁, x = .reset 0x100 0x10000000 := fun x hx => by
+      obtain ⟨c, hc, -, d, -, rfl⟩ := hform x hx
+      rw [hmem] at hc; subst hc
+      rw [hex 0x100 d hx os 0x60000000 os_at (by decide)]; rfl
+    refine ⟨?_, rfl⟩
+    rw [List.append_nil]
+    match R₁, hall, hnd, hin with
+    | [], _, _, hin => cases hin
+    | [x], hall, _, _ => rw [hall x List.mem_cons_self]
+    | x :: y :: _, hall, hnd, _ =>
+      rw [hall x List.mem_cons_self, hall y (List.mem_cons_of_mem _ List.mem_cons_self)] at hnd
+      simp [InFlight.target] at hnd
+
+/-- **A one-argument call that marks its argument and returns it**
+meets the sequential contract (`SCallPost`): from its entry, holding the
+argument's one reference, its `lean_mark_mt` the reset above (in the
+contract's domain, `IRun.mark`, and the whole-view result,
+`CallEvent.Seq`), its result the marked object with that reference. -/
+example {E : RuntimeEnv A} {P : CallPolicy} : ∃ rd rd',
+    SCallPost E (fun _ => False) P [0x100] (Vr cs) rd ⟨[.mark 0x100 [] Vs1 rd'], none⟩
+      (.ok (0x100, Vs1, rd')) := by
+  obtain ⟨rd, rd', hI, hseq⟩ := seqMark (E := E)
+  cases hI with
+  | mark _ hlt hpre hsame hret _ =>
+    have hr : argRefs [0x100] = resultRefs 0x100 := funext fun q => by
+      by_cases hq : q = 0x100
+      · subst hq; decide
+      · simp only [argRefs, resultRefs, hq, false_and, ite_false, List.count_singleton]
+        split <;> simp [beq_iff_eq, Ne.symm hq]
+    exact ⟨rd, rd', ⟨by decide, rfl, _,
+      .mark (.inr (show 0 < argRefs [0x100] 0x100 by decide)) hlt hpre hsame hret (.nil _), rfl, rfl, hr, rfl, rfl⟩,
+      hseq, fun e he => by cases he⟩
 
 end LeanObjectModelTests.SeqMark

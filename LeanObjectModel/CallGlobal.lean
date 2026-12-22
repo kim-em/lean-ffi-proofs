@@ -2034,22 +2034,37 @@ def EventLedgerOK (G : Nat → Prop) (L : List InFlight) (D : List Nat) :
         EventLedgerOK G L D (s.withView V rd) evs
   | _, .refSwap _ _ :: _ => False
 
+/-- **A mark's resets** (trusted, docs/TRUST.md), of the objects `M` it
+marks in the heap `H` at its start (`markResetLedger`, `GlobalInv.markMt`):
+`reset` entries, each about one of `M` whose count it resets
+(`markMtResets`), of a nonzero correction, at most one per object. The
+correction of a tracked count `n` is exact, `LEAN_RC_STICKY`'s
+`0x70000000` less `n`, and every reset tracked count other than
+`0x70000000` has one. An overflowed single-threaded count
+(`LEAN_RC_STUCK_ST` and below) is untracked (`rawCount`): its
+correction is how far `0x70000000` is above its references
+(`resetGap`), which the global invariant after the mark fixes
+(`CallGlobal.markMt`, `IRun.callGlobal`), not the heap alone. -/
+def MarkResets (H : LeanHeap) (M : List Nat) (R₁ : List InFlight) : Prop :=
+  (∀ x ∈ R₁, ∃ c ∈ M, (H c).any (markMtResets ·.1.rc) = true ∧ ∃ d, d ≠ 0 ∧ x = .reset c d) ∧
+    (R₁.map InFlight.target).Nodup ∧
+    (∀ c d, InFlight.reset c d ∈ R₁ → ∀ o n, H c = some o → rawCount o.1.rc = some n →
+      d = 0x70000000 - (n : Int)) ∧
+    ∀ c ∈ M, ∀ o n, H c = some o → markMtResets o.1.rc = true → rawCount o.1.rc = some n →
+      (n : Int) ≠ 0x70000000 → InFlight.reset c (0x70000000 - (n : Int)) ∈ R₁
+
 /-- **The entries a sequential call's events record** (trusted,
 docs/TRUST.md), from `s`: `R` its marks' resets, in order, and `K` its
 operations' skips, in order (`CallStepSkips`, as `TraceSkips`). A
-mark's resets (`markResetLedger`) are `reset` entries, each about an
-object the mark marks (its `MarkSet`) whose count it resets
-(`markMtResets`), of a nonzero correction, one per such object. -/
+mark's resets are its `MarkResets` over the objects it marks (its
+`MarkSet`). -/
 inductive EventSkips : CallState → List CallEvent → List InFlight → List InFlight → Prop
   | nil (s : CallState) : EventSkips s [] [] []
   | own {s t : CallState} {evs : List CallEvent} {R K₁ K₂ : List InFlight} :
       CallStepSkips s t K₁ → EventSkips t evs R K₂ → EventSkips s (.own t :: evs) R (K₁ ++ K₂)
   | mark {s : CallState} {w : Nat} {reqs : List Nat} {V : AllocView} {rd : ByteReader}
       {evs : List CallEvent} {M : List Nat} {R₁ R K : List InFlight} :
-      MarkSet isUnshared s.view.heap w M →
-      (∀ x ∈ R₁, ∃ c ∈ M, (s.view.heap c).any (markMtResets ·.1.rc) = true ∧
-        ∃ d, d ≠ 0 ∧ x = .reset c d) →
-      (R₁.map InFlight.target).Nodup →
+      MarkSet isUnshared s.view.heap w M → MarkResets s.view.heap M R₁ →
       EventSkips (s.withView V rd) evs R K → EventSkips s (.mark w reqs V rd :: evs) (R₁ ++ R) K
 
 /-- **The old layer is the mark-free case**: a sequential observation's
@@ -2447,48 +2462,88 @@ theorem markResetLedger_nodup_target {H : LeanHeap} {S : List Nat} {held : Nat �
     ((markResetLedger H S held L M).map InFlight.target).Nodup := by
   rw [markResetLedger_map_target]; exact hnd.filter _
 
-/-- **A mark keeps the call's state over the global invariant**, under
-its condition (`MarkQuiet`): its resets (`markResetLedger`, over a
-support of the heap) join the ledger, each at an untracked count after
-it; the call's tokens and blocks are kept, and so are its skips, at
-counts it does not mark. -/
-theorem CallGlobal.markMt (h : CallGlobal ext L D s K) {w : Nat} {V : AllocView} {rd : ByteReader}
-    (hm : MarkMtResult w s.view s.bytes (.ret V rd))
-    (hq : ∀ M, MarkSet isUnshared s.view.heap w M → MarkQuiet s.view.heap D w M) :
-    ∃ M R₁, MarkSet isUnshared s.view.heap w M ∧
-      (∀ x ∈ R₁, ∃ c ∈ M, (s.view.heap c).any (markMtResets ·.1.rc) = true ∧
-        ∃ d, d ≠ 0 ∧ x = .reset c d) ∧ (R₁.map InFlight.target).Nodup ∧
+/-- **`lean_mark_mt`'s writes keep the global count**, of any objects
+`N` it writes (each once, live at an unshared count, not being deleted),
+its return's (`MarkSet`) or a failure's (`MarkFails`): each count it
+does not reset reads as before, and each it resets is corrected by its
+`reset` entry (`markResetLedger`, as `GlobalInv.markMtInv`). -/
+theorem GlobalCount.markMtWrites {H : LeanHeap} {held : Nat → Nat} {L : List InFlight}
+    {D : List Nat} (h : GlobalCount H held L D) {S : List Nat} (hS : Support H S) {N : List Nat}
+    (hnd : N.Nodup) (hlive : ∀ c ∈ N, ∃ o, H c = some o ∧ isUnshared o.1.rc = true)
+    (hD : ∀ c ∈ N, c ∉ D) :
+    GlobalCount (H.markRc N markMtRc) held (L ++ markResetLedger H S held L N) D := by
+  refine h.markRc_ledger hS (fun x hx => ?_) fun c hc hcD o n ho hn => ?_
+  · obtain ⟨htM, hsrc⟩ := markResetLedger_target hx
+    obtain ⟨o, ho, -⟩ := hlive _ htM
+    exact ⟨htM, hD _ htM, by simp [LeanHeap.Live, ho], hsrc⟩
+  · obtain ⟨o₀, h₀, hu⟩ := hlive c hc
+    rw [ho] at h₀; cases h₀
+    rw [ledgerAt_markResetLedger hnd]
+    cases hres : markMtResets o.1.rc
+    · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu hres
+      rw [(markMtRc_logical h1 h2).2.2.2] at hn
+      simp only [ho, Option.any_some, hres, Bool.false_eq_true, and_false, ite_false]
+      rw [h.count_eq hS ho hcD hn]; omega
+    · rw [markMtRc_of_resets hres, rawCount_rcSticky] at hn
+      cases hn
+      simp only [ho, Option.any_some, hres, hc, and_self, ite_true, resetGap]
+      omega
+
+/-- **`lean_mark_mt`'s writes keep the call's state over the global
+invariant**, of any objects `N` (each once, live at an unshared count,
+not being deleted), its return's or a failure's: its resets
+(`markResetLedger`, over a support of the heap, its `MarkResets`) join
+the ledger, each at an untracked count after it; the call's tokens and
+blocks are kept, and so are its skips, at counts it does not write. -/
+theorem CallGlobal.markWrites (h : CallGlobal ext L D s K) {N : List Nat} {V : AllocView}
+    {rd : ByteReader} (hnd : N.Nodup)
+    (hlive : ∀ c ∈ N, ∃ o, s.view.heap c = some o ∧ isUnshared o.1.rc = true)
+    (hD : ∀ c ∈ N, c ∉ D) (hW : MarkWrites N markMtRc s.view s.bytes V rd) :
+    ∃ R₁, MarkResets s.view.heap N R₁ ∧
       CallGlobal ext (L ++ R₁) D (s.withView V rd) K ∧ UntrackedResets V.heap R₁ := by
   obtain ⟨S, hS, -⟩ := h.inv.1
-  have hMt : MarkMt w s.view s.bytes (.ok (V, rd)) := MarkMt.of_ok hm
-  obtain ⟨M, hM, hG, -⟩ := h.inv.markMtInv hq hS hMt
-  obtain ⟨M', hM', hV, -⟩ := hm
-  have hMM : ∀ c, c ∈ M' ↔ c ∈ M := hM'.mem_iff hM
-  have hheap : V.heap = s.view.heap.markRc M markMtRc := by
-    rw [hV]; funext c; unfold LeanHeap.markRc; simp only [hMM]
-  have hpend : V.pending = s.view.pending := by rw [hV]
+  have hheap : V.heap = s.view.heap.markRc N markMtRc := by rw [hW.1]
+  have hpend : V.pending = s.view.pending := by rw [hW.1]
+  have hblocks : V.blocks = s.view.blocks := by rw [hW.1]
+  have hG : GlobalInv V (fun q => ext q + s.held q)
+      ((L ++ K) ++ markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) N) D :=
+    ⟨by rw [hheap]; exact h.inv.1.markMtWrites hS hnd hlive hD, by rw [hblocks]; exact h.inv.2⟩
   have hR₁ : UntrackedResets V.heap
-      (markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) M) := fun x hx => by
+      (markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) N) := fun x hx => by
     obtain ⟨c, hc, hr, -, rfl⟩ := markResetLedger_mem hx
-    obtain ⟨o, ho, -⟩ := hM.live hc
+    obtain ⟨o, ho, -⟩ := hlive c hc
     rw [ho] at hr
     simp only [Option.any_some] at hr
     refine ⟨⟨c, _, rfl⟩, _, by rw [hheap]; exact LeanHeap.markRc_of_mem hc ho, ?_⟩
     simp only
     rw [markMtRc_of_resets hr]; exact rcKind_rcSticky_logical
-  refine ⟨M, markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) M, hM, fun x hx => ?_, ?_, ⟨?_, ?_, fun c o' hc => ?_, ?_, h.raw_pos, ?_, h.raw_nodup,
-    ?_, h.resv_nodup, h.resv_raw⟩, hR₁⟩
+  have hgap : ∀ c ∈ N, ∀ o n, s.view.heap c = some o → rawCount o.1.rc = some n →
+      resetGap s.view.heap S (fun q => ext q + s.held q) (L ++ K) c = 0x70000000 - (n : Int) :=
+    fun c hc o n ho hn => by
+      have := h.inv.1.count_eq hS ho (hD c hc) hn
+      simp only [resetGap]; omega
+  refine ⟨markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) N,
+    ⟨fun x hx => ?_, markResetLedger_nodup_target hnd, fun c d hx o n ho hn => ?_,
+      fun c hc o n ho hr hn hne => ?_⟩,
+    ⟨?_, ?_, fun c o' hc => ?_, ?_, h.raw_pos, ?_, h.raw_nodup, ?_, h.resv_nodup, h.resv_raw⟩, hR₁⟩
   · obtain ⟨c, hc, hr, hne, rfl⟩ := markResetLedger_mem hx
     exact ⟨c, hc, hr, _, hne, rfl⟩
-  · exact markResetLedger_nodup_target hM.nodup
-  · have hp : ((L ++ K) ++ markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) M).Perm
-        ((L ++ markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) M) ++ K) := by
+  · obtain ⟨c', hc', -, -, he⟩ := markResetLedger_mem hx
+    cases he
+    exact hgap c hc' o n ho hn
+  · refine List.mem_filterMap.mpr ⟨c, hc, ?_⟩
+    simp only [ho, Option.any_some, hr, hgap c hc o n ho hn]
+    split
+    · rfl
+    · next hc' => exact absurd ⟨trivial, by omega⟩ hc'
+  · have hp : ((L ++ K) ++ markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) N).Perm
+        ((L ++ markResetLedger s.view.heap S (fun q => ext q + s.held q) (L ++ K) N) ++ K) := by
       rw [List.append_assoc, List.append_assoc]
       exact List.Perm.append_left L List.perm_append_comm
     exact ⟨hG.1.perm hp, hG.2⟩
   · refine h.skips.mono fun c o hc hu hr => ?_
-    by_cases hcM : c ∈ M
-    · obtain ⟨o₀, h₀, hu₀⟩ := hM.live hcM
+    by_cases hcM : c ∈ N
+    · obtain ⟨o₀, h₀, hu₀⟩ := hlive c hcM
       rw [hc] at h₀; cases h₀
       cases hres : markMtResets o.1.rc
       · obtain ⟨h1, h2⟩ := markMtRc_not_resets hu₀ hres
@@ -2512,6 +2567,88 @@ theorem CallGlobal.markMt (h : CallGlobal ext L D s K) {w : Nat} {V : AllocView}
   · intro b hb; simp only [CallState.withView]; rw [hheap]
     exact LeanHeap.markRc_none.mpr (h.raw_free b hb)
   · intro b hb; simp only [CallState.withView]; rw [hpend]; exact h.resv_pending b hb
+
+/-- **A mark keeps the call's state over the global invariant**, under
+its condition (`MarkQuiet`): `CallGlobal.markWrites` of what it marks,
+a `MarkSet`. -/
+theorem CallGlobal.markMt (h : CallGlobal ext L D s K) {w : Nat} {V : AllocView} {rd : ByteReader}
+    (hm : MarkMtResult w s.view s.bytes (.ret V rd))
+    (hq : ∀ M, MarkSet isUnshared s.view.heap w M → MarkQuiet s.view.heap D w M) :
+    ∃ M R₁, MarkSet isUnshared s.view.heap w M ∧ MarkResets s.view.heap M R₁ ∧
+      CallGlobal ext (L ++ R₁) D (s.withView V rd) K ∧ UntrackedResets V.heap R₁ := by
+  obtain ⟨M, hM, hW⟩ := hm
+  obtain ⟨R₁, h₁⟩ := h.markWrites hM.nodup (fun c hc => hM.live hc)
+    (fun c hc => ((hq M hM).2 c hc).1) hW
+  exact ⟨M, R₁, hM, h₁⟩
+
+/-- A failing walk of `lean_mark_mt` starts at an object: from a tagged
+scalar the walk pops it and stops, requesting nothing. -/
+theorem MarkFails.not_scalar {P : Int → Bool} {f : Int → Int} {H : LeanHeap} {w k : Nat}
+    {t : MarkWalk} (h : MarkFails P f H w k t) : ¬ IsScalar w := by
+  intro hw
+  obtain ⟨s, hr, hst, hlt, hle⟩ := h
+  have hstart : ∀ u, MarkStep P f (.start H w) u → u.todo = [] ∧ u.reqs = [] := by
+    intro u hu
+    cases hu with
+    | skip he _ => simp only [MarkWalk.start, List.cons.injEq] at he; exact ⟨he.2.symm, rfl⟩
+    | mark he hx _ _ => simp only [MarkWalk.start, List.cons.injEq] at he; exact absurd (he.1 ▸ hw) hx
+  cases hr with
+  | refl =>
+    have := (hstart t hst).2
+    rw [this] at hle; simp only [List.length_nil] at hle; omega
+  | step h1 hr' =>
+    have ht := (hstart _ h1).1
+    cases hr' with
+    | refl => exact hst.todo_ne ht
+    | step h2 _ => exact h2.todo_ne ht
+
+/-- What a failing walk of `lean_mark_mt` has written: distinct objects
+it reaches (`MarkReach`), each written once. -/
+theorem MarkFails.done {H : LeanHeap} {w k : Nat} {t : MarkWalk}
+    (h : MarkFails isUnshared markMtRc H w k t) :
+    t.done.Nodup ∧ ∀ c ∈ t.done, MarkReach isUnshared H w c := by
+  have hw : IsScalar w → H w = none := fun hs => (h.not_scalar hs).elim
+  obtain ⟨s, hr, hst, -⟩ := h
+  obtain ⟨-, hnd, hreach⟩ := MarkRun.heap_eq (fun _ hu => isUnshared_markMtRc hu) hw (hr.snoc hst)
+  exact ⟨hnd, hreach⟩
+
+/-- `lean_mark_mt`'s writes keep every object at an untracked count at
+one. -/
+theorem MarkWrites.untracked {N : List Nat} {V V' : AllocView} {rd rd' : ByteReader}
+    (hW : MarkWrites N markMtRc V rd V' rd') :
+    ∀ c o, V.heap c = some o → (rcKind o.1.rc).logical = none →
+      ∃ o', V'.heap c = some o' ∧ (rcKind o'.1.rc).logical = none := by
+  intro c o hc hu
+  rw [hW.1]
+  by_cases hcM : c ∈ N
+  · exact ⟨_, LeanHeap.markRc_of_mem hcM hc, markMtRc_untracked hu⟩
+  · exact ⟨o, (LeanHeap.markRc_of_not_mem hcM).trans hc, hu⟩
+
+/-- **A failed mark leaves the call's state over the global invariant**
+(`lean_mark_mt`'s failure, `MarkMtResult.failed`), from the premise at
+the mark (`CallReads`) and a root the call holds: what the walk wrote
+before the refused request is distinct objects it reads, live and not
+being deleted (`CallGlobal.reads_live_resets`), so
+`CallGlobal.markWrites` applies to them. -/
+theorem CallGlobal.markFailed {B : Nat → Nat} (h : CallGlobal ext (L ++ R) D s K)
+    (hRs : UntrackedResets s.view.heap R) (hG : ∀ g, G g → 0 < ext g) (hR : CallReads G B L D s)
+    {w k : Nat} {V : AllocView} {rd : ByteReader} (hw : IsScalar w ∨ 0 < s.held w)
+    (hm : MarkMtResult w s.view s.bytes (.failed k V rd)) :
+    ∃ N R₁, (∃ tw, MarkFails isUnshared markMtRc s.view.heap w k tw ∧ tw.done = N) ∧
+      MarkResets s.view.heap N R₁ ∧ CallGlobal ext ((L ++ R) ++ R₁) D (s.withView V rd) K ∧
+      UntrackedResets V.heap (R ++ R₁) := by
+  obtain ⟨tw, hf, hW⟩ := hm
+  have hns := hf.not_scalar
+  have hheld := hw.resolve_left hns
+  obtain ⟨hnd, hreach⟩ := hf.done
+  have hread : ∀ c, MarkReach isUnshared s.view.heap w c → s.Reads G c := by
+    intro c hc
+    induction hc with
+    | root _ _ => exact .root (.inl hheld)
+    | child _ ha hb _ _ ih => exact .edge ih ha hb
+  obtain ⟨R₁, hR₁, h₁, hU₁⟩ := h.markWrites hnd (fun c hc => (hreach c hc).live)
+    (fun c hc => (h.reads_live_resets hRs hG hR (hread c (hreach c hc))).1) hW
+  exact ⟨tw.done, R₁, ⟨tw, hf, rfl⟩, hR₁, h₁, (hRs.mono hW.untracked).append hU₁⟩
 
 /-- A mark reads what the state before it read, and keeps every object
 at an untracked count at one. -/
@@ -2562,11 +2699,11 @@ theorem IRun.callGlobal {s t : CallState} {evs : List CallEvent} (hr : IRun E G 
     intro R K hseq hok h hR
     obtain ⟨hm, hseq'⟩ := hseq
     obtain ⟨hq, hok₂⟩ := hok
-    obtain ⟨M, R₁, hM, hR₁, hnd, h₁, hU₁⟩ := h.markMt hm hq
+    obtain ⟨M, R₁, hM, hR₁, h₁, hU₁⟩ := h.markMt hm hq
     rw [List.append_assoc] at h₁
     obtain ⟨R₂, K₂, hk₂, h₂, hR₂⟩ := ih hseq' hok₂ h₁
       ((hR.mono (StepBack.markMt (G := G) hm).2).append hU₁)
-    refine ⟨R₁ ++ R₂, K₂, .mark hM hR₁ hnd hk₂, ?_, ?_⟩
+    refine ⟨R₁ ++ R₂, K₂, .mark hM hR₁ hk₂, ?_, ?_⟩
     · rwa [List.append_assoc] at h₂
     · rwa [List.append_assoc] at hR₂
   | refSwap _ _ _ => exact fun h _ _ _ => h.elim
@@ -2603,12 +2740,12 @@ theorem IRun.callGlobal_reads {B : Nat → Nat} {G₀ : Nat → Prop} {s t : Cal
       obtain ⟨hV, hrd⟩ := hsame (.inl hs)
       subst hV hrd
       exact MarkMtResult.nil_of_same hm
-    obtain ⟨M, R₁, hM, hR₁, hnd, h₁, hU₁⟩ := h.markMt hm hq
+    obtain ⟨M, R₁, hM, hR₁, h₁, hU₁⟩ := h.markMt hm hq
     rw [List.append_assoc] at h₁
     have hb := StepBack.markMt (G := G) hm
     have hRd₁ := hRd.next_gen h.count_resets hb fun c o _ ho => MarkMtResult.keeps hm c o ho
     obtain ⟨hok₂, R₂, K₂, hk₂, h₂, hR₂, hRd₂⟩ := ih hseq' hRd₁ h₁ ((hR.mono hb.2).append hU₁)
-    refine ⟨⟨hq, hok₂⟩, R₁ ++ R₂, K₂, .mark hM hR₁ hnd hk₂, ?_, ?_, hRd₂⟩
+    refine ⟨⟨hq, hok₂⟩, R₁ ++ R₂, K₂, .mark hM hR₁ hk₂, ?_, ?_, hRd₂⟩
     · rwa [List.append_assoc] at h₂
     · rwa [List.append_assoc] at hR₂
   | refSwap _ _ _ => exact fun h _ _ _ => h.elim
@@ -2651,9 +2788,11 @@ theorem SCallPost.globalInv_reads {B : Nat → Nat} {G₀ : Nat → Prop} {P : C
   refine ⟨hok, R₂, K₂, hk, hRs, ht.skips, ?_, hRt.congr rfl hheld.symm⟩
   have := ht.inv; rw [hheld, List.append_assoc] at this; exact this
 
-/-- An aborted sequential call ends in a state over the global invariant
-too (`CallPost.globalInv_abort`), with the call's tokens at the abort,
-the run's resets and its skips. -/
+/-- An aborted sequential call's events end in a state over the global
+invariant too (`CallPost.globalInv_abort`), with the call's tokens at
+the abort, the run's resets and its skips. That state is the one the
+events reach: a failed mark's own writes, before its refused request,
+come after it (`SCallPost.globalInv_markFailed`). -/
 theorem SCallPost.globalInv_abort {P : CallPolicy} {args : List Nat} {V : AllocView}
     {rd : ByteReader} {io : ICallObs}
     (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
@@ -2666,6 +2805,37 @@ theorem SCallPost.globalInv_abort {P : CallPolicy} {args : List Nat} {V : AllocV
   obtain ⟨R₂, K₂, hk, ht, hR⟩ := hrun.callGlobal hseq hok (by simpa using h₀) (UntrackedResets.nil _)
   simp only [List.nil_append] at ht hR
   exact ⟨t, R₂, K₂, hrun, hk, ht, hR⟩
+
+/-- **A sequential call ending in a failed mark leaves a state over the
+global invariant** at the failure, from the premise at entry
+(`CallReads`): the view and bytes of the failure (`ICallEnd.markFailed`),
+the counts the failing walk wrote (`MarkFails`) included, with the
+ledger `L`, the run's resets and the failed mark's (`MarkResets`, of
+what it wrote), the skips before the call and the run's, and the call's
+tokens at the failure. -/
+theorem SCallPost.globalInv_markFailed {B : Nat → Nat} {G₀ : Nat → Prop} {P : CallPolicy}
+    {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
+    (hG₀ : ∀ g, G₀ g → G g) (hG : ∀ g, G g → 0 < ext g) (hB : ∀ q, B q ≤ ext q)
+    (hR : CallReads G B L D (CallState.entry args V rd))
+    (h₀ : CallGlobal ext L D (CallState.entry args V rd) K)
+    (h : SCallPost E G₀ P args V rd io .abort) {w : Nat} {prior : List Nat} {n : Nat}
+    {Vf : AllocView} {rdf : ByteReader} (he : io.ending = some (.markFailed w prior n Vf rdf)) :
+    ∃ t R₂ K₂ N R₃, IRun E G₀ (CallState.entry args V rd) io.events t ∧
+      EventSkips (CallState.entry args V rd) io.events R₂ K₂ ∧
+      (∃ tw, MarkFails isUnshared markMtRc t.view.heap w (prior.length + 1) tw ∧ tw.done = N) ∧
+      MarkResets t.view.heap N R₃ ∧
+      CallGlobal ext (L ++ (R₂ ++ R₃)) D (t.withView Vf rdf) (K ++ K₂) ∧
+      UntrackedResets Vf.heap (R₂ ++ R₃) := by
+  obtain ⟨⟨t, hrun, e, he', hP⟩, hseq, hend⟩ := h
+  rw [he] at he'; cases he'
+  have hm := hend _ he
+  rw [hrun.after] at hm
+  obtain ⟨-, R₂, K₂, hk, ht, hRs, hRt⟩ :=
+    hrun.callGlobal_reads hG₀ hG hB hseq hR (by simpa using h₀) (UntrackedResets.nil _)
+  simp only [List.nil_append] at ht hRs
+  obtain ⟨N, R₃, hN, hR₃, h₃, hU₃⟩ := ht.markFailed hRs hG hRt hP.1 hm
+  rw [List.append_assoc] at h₃
+  exact ⟨t, R₂, K₂, N, R₃, hrun, hk, hN, hR₃, h₃, hU₃⟩
 
 end Resets
 

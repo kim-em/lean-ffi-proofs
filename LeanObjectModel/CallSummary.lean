@@ -1384,7 +1384,9 @@ theorem SCallPost.keeps_repr {α : Type} [LeanRepr α] [LeanRepr.Local α] {E : 
   exact hc.mono_roots fun q ⟨hq, hns⟩ => hq ▸ hw (hq ▸ hns)
 
 /-- **Every observed state** of a sequential call's observation as
-events keeps the invariant and the caller's part (`CallPost.trace`). -/
+events keeps the invariant and the caller's part (`CallPost.trace`):
+each state its events reach. A failed mark's end, the view and bytes at
+the failure, is not one of them. -/
 theorem SCallPost.trace {E : RuntimeEnv A} {G : Nat → Prop} {P : CallPolicy} {F : CallFrame}
     {args : List Nat} {V : AllocView} {rd : ByteReader} {io : ICallObs}
     {out : Outcome (Nat × AllocView × ByteReader)} (hentry : EntryOK A F G args V rd)

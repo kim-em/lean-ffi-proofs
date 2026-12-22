@@ -598,7 +598,7 @@ theorem IRun.readsLaid {G₀ : Nat → Prop} {s t : CallState} {evs : List CallE
     intro Rs K hseq hok h hRs hl
     obtain ⟨hm, hseq'⟩ := hseq
     obtain ⟨hq, hok₂⟩ := hok
-    obtain ⟨M, R₁, -, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
     rw [List.append_assoc] at h₁
     exact ih hseq' hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁) (hl.markMt hm)
   | refSwap _ _ _ => exact fun h _ _ _ _ => h.elim

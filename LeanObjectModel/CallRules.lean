@@ -749,8 +749,12 @@ queued as REFST), and each of the call's marks the sequential
 the marked objects' counts written, everything else as at the mark's
 start), not merely `IRun.mark`'s, which leaves what the walk does not
 mark to the other threads. So a sequential mark changes nothing but the
-counts it marks, as the frame of a sequential run (`SRun.summary`)
-needs. -/
+counts it marks, as the frame of a sequential run (`IRun.seqSummary`)
+needs. It restricts the events' kinds and each mark's effect only: that
+an operation is legal, and a mark's requests (their sizes, `new[]`'s
+growth requests) are its walk's, are the run's (`IRun`), and a failed
+mark's refused request is the end's (`ICallEnd.Permitted`), both checked
+by `SCallPost`, not here. -/
 def CallEvent.Seq : CallState → List CallEvent → Prop
   | _, [] => True
   | _, .own t :: evs => CallEvent.Seq t evs
@@ -763,7 +767,9 @@ def CallEvent.Seq : CallState → List CallEvent → Prop
 events reach: an ordinary end, or a failed mark's, the sequential
 `lean_mark_mt` failing at its growth request after the granted ones
 (`MarkMtResult`'s failure: only the counts written through the failing
-iteration's changed). -/
+iteration's changed, at the request after `prior`). That `prior` and
+the refused size are the walk's requests is the end's
+(`ICallEnd.Permitted`, `MarkFailRet`), not checked here. -/
 def ICallEnd.Seq (s : CallState) : ICallEnd → Prop
   | .ordinary _ => True
   | .markFailed w prior _ V rd => MarkMtResult w s.view s.bytes (.failed (prior.length + 1) V rd)

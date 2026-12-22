@@ -250,21 +250,44 @@ theorem SCallPost.nest {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
     simp only [CallState.lift, hv, hb, hh, hr, hs, List.nil_append]
   exact ⟨e ▸ this, hseq'⟩
 
+/-- A lift keeps where an end is permitted: it adds held references and
+blocks, and keeps the view and bytes. -/
+theorem ICallEnd.Permitted.lift {P : CallPolicy} {s : CallState} {e : ICallEnd}
+    (h : e.Permitted A P s) (rest : Nat → Nat) (rraw rresv : List (Nat × Nat)) :
+    e.Permitted A P (s.lift rest rraw rresv) := by
+  cases e with
+  | ordinary why => exact h
+  | markFailed w prior n V rd =>
+    obtain ⟨hw, h1, h2, h3⟩ := h
+    exact ⟨hw.imp_right fun hw => by simp only [CallState.lift]; omega, h1, h2, h3⟩
+
+/-- A lift keeps a sequential end, which reads only the view and bytes. -/
+theorem ICallEnd.Seq.lift {s : CallState} {e : ICallEnd} (h : e.Seq s) (rest : Nat → Nat)
+    (rraw rresv : List (Nat × Nat)) : e.Seq (s.lift rest rraw rresv) := by
+  cases e with
+  | ordinary why => trivial
+  | markFailed w prior n V rd => exact h
+
 /-- An abort of a nested call with marks ends a prefix of the caller's
 run (`CallPost.nest_abort`): the callee's events lifted, ending at the
-lift of the state its run reached, where its end is permitted. -/
+lift of the state its run reached, where its end is permitted and
+sequential, as at the callee's. -/
 theorem SCallPost.nest_abort {E : RuntimeEnv A} {G G' : Nat → Prop} {P : CallPolicy}
     (hG : ∀ q, G q → G' q) {s : CallState} {args : List Nat} {io : ICallObs}
     (hle : ∀ q, argRefs args q ≤ s.held q) (h : SCallPost E G P args s.view s.bytes io .abort) :
     ∃ t, IRun E G (CallState.entry args s.view s.bytes) io.events t ∧
-      (∃ e, io.ending = some e ∧ e.Permitted A P t) ∧
+      (∃ e, io.ending = some e ∧ e.Permitted A P t ∧
+        e.Permitted A P (t.lift (fun q => s.held q - argRefs args q) s.raw s.resv) ∧
+        e.Seq (t.lift (fun q => s.held q - argRefs args q) s.raw s.resv)) ∧
       IRun E G' s (io.events.map (CallEvent.lift (fun q => s.held q - argRefs args q) s.raw s.resv))
         (t.lift (fun q => s.held q - argRefs args q) s.raw s.resv) ∧
       CallEvent.Seq s (io.events.map (CallEvent.lift (fun q => s.held q - argRefs args q) s.raw s.resv)) := by
-  obtain ⟨⟨t, hrun, hend⟩, hseq, -⟩ := h
+  obtain ⟨⟨t, hrun, e, he, hp⟩, hseq, hend⟩ := h
   have := hrun.lift hG (fun q => s.held q - argRefs args q) s.raw s.resv
   have hseq' := hseq.lift (fun q => s.held q - argRefs args q) s.raw s.resv
   rw [CallState.entry_lift hle] at this hseq'
-  exact ⟨t, hrun, hend, this, hseq'⟩
+  have hes := hend e he
+  rw [hrun.after] at hes
+  exact ⟨t, hrun, ⟨e, he, hp, hp.lift _ _ _, hes.lift _ _ _⟩, this, hseq'⟩
 
 end LeanObjectModel

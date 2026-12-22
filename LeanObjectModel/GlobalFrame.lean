@@ -800,7 +800,7 @@ theorem IRun.globalFrame {G₀ : Nat → Prop} {s t : CallState} {evs : List Cal
     obtain ⟨hm, hseq'⟩ := hseq
     obtain ⟨hq, hok₂⟩ := hok
     have hf₁ : GlobalFrame ext L resv _ _ _ _ := hl.globalFrame_markMt hm
-    obtain ⟨M, R₁, -, -, -, h₁, hU₁⟩ := h.markMt hm hq
+    obtain ⟨M, R₁, -, -, h₁, hU₁⟩ := h.markMt hm hq
     rw [List.append_assoc] at h₁
     obtain ⟨hf, hall⟩ := ih hseq' hok₂ h₁ ((hRs.mono (StepBack.markMt (G := G₀) hm).2).append hU₁)
       (hl.markMt hm)
@@ -837,7 +837,9 @@ theorem SCallPost.globalFrame_reads {G₀ : Nat → Prop} {P : CallPolicy} {args
 
 /-- Every observed state of a sequential call, a return's or an
 abort's, keeps the caller's part as it was at entry
-(`CallPost.globalFrame_trace`). -/
+(`CallPost.globalFrame_trace`): each state its events reach, not a
+failed mark's end (the state at the failure, over the global invariant
+by `SCallPost.globalInv_markFailed`). -/
 theorem SCallPost.globalFrame_trace {G₀ : Nat → Prop} {P : CallPolicy} {args : List Nat}
     {V : AllocView} {rd : ByteReader} {io : ICallObs} {out : Outcome (Nat × AllocView × ByteReader)}
     (hG₀ : ∀ g, G₀ g → R g)
