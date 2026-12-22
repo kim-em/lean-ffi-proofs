@@ -186,20 +186,19 @@ theorem κP_laid : κP.Laid A (fun _ => 0) := (strView_wf 1 (by decide)).laid.la
 
 theorem κP_tokens : κP.g.TokensOK := str_tokens _ rfl rfl rfl _ _
 
-/-- **The drop's ledger clause, at a pending acquisition without a
-lender**: the drop is legal and its lifted entry laid out with
-well-formed tokens, but the pending acquisition is an entry about the
-string it exhausts without a source, and the entry is outside the
-discipline. -/
+/-- **A pending acquisition without a lender is the discipline's to
+reject**: the drop is legal and its lifted entry laid out with
+well-formed tokens, and the pending acquisition is an entry about the
+string it exhausts without a source; the drop's domain (`LiftStepOK`)
+asks nothing of the ledger (`Discipline.src_of_exhausts` gives it of a
+state of the discipline), and the entry is outside the discipline
+(`κP_not_disc`, its `pendWF`). -/
 example (E : RuntimeEnv A) (G : Nat → Prop) :
     CallStep E G s₀ t₀ ∧ ¬ Discipline (fun _ => False) (fun _ => 0) (κP.lift [] s₀) ∧
       (κP.lift [] s₀).Laid A (fun _ => 0) ∧ (κP.lift [] s₀).g.TokensOK ∧
-      ¬ LiftStepOK (fun _ => False) (fun _ => 0) G (κP.lift [] s₀) s₀ t₀ := by
+      InFlight.incPending 0x40 ∈ (κP.lift [] s₀).g.L := by
   rw [κP_lift]
-  refine ⟨s₀_drop E G, κP_not_disc, κP_laid, κP_tokens, fun h => ?_⟩
-  have := (h.2.1 0x40 (by decide) str_drop rfl).1 (.incPending 0x40) (by simp [κP]) 0x40
-    (str_exhausts rfl) rfl
-  simp [InFlight.src] at this
+  exact ⟨s₀_drop E G, κP_not_disc, κP_laid, κP_tokens, by simp [κP]⟩
 
 /-- **The free's `StaleOnly` clause, at the same state**: the free legal
 at count 1, the pending acquisition an entry about the string that is
@@ -305,7 +304,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
         c p (κQ.lift [] s₀) (κQ.lift K t₀) := by
   rw [κQ_lift]
   exact ⟨s₀_drop E G,
-    fun h => (h.2.1 0x40 (by decide) str_drop rfl).2.2 0x40 (strObj 1) rfl rfl (by decide) (.inl rfl),
+    fun h => (h.2.1 0x40 (by decide) str_drop rfl).2 0x40 (strObj 1) rfl rfl (by decide) (.inl rfl),
     fun K => no_run_present (a := 0x40) κQ_disc rfl rfl⟩
 
 /-! ## A lift in the domain
@@ -356,8 +355,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
     have := congrArg (fun V : AllocView => V.heap 0x40) hV
     simp [t₀, V₀, LeanHeap.setRc, ho] at this
   · intro a _ _ _
-    refine ⟨?_, ?_, ?_⟩
-    · intro x hx; rw [κQ_lift] at hx; cases hx
+    refine ⟨?_, ?_⟩
     · intro c _ o ho
       obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
       exact ⟨str_backed, fun _ => by unfold Packable; decide⟩
@@ -523,7 +521,7 @@ example (E : RuntimeEnv A) (G : Nat → Prop) :
     disc_of ⟨globalCount_of_check (l := [(0x40, ctorObj)]) (by decide), fun _ h => nomatch h⟩
       (argRefs_le (by decide)) rfl rfl rfl (fun _ _ => rfl) (fun _ _ => rfl),
     VB_wf.laid.laidOff, str_tokens _ rfl rfl rfl _ _, fun h => ?_⟩
-  obtain ⟨n, hn⟩ := ((h.2.1 0x40 (by decide) VB_drop rfl).2.1 0x40
+  obtain ⟨n, hn⟩ := ((h.2.1 0x40 (by decide) VB_drop rfl).1 0x40
     (.mk (n := 1) [] rfl (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom]))
     ctorObj rfl).1
   cases hn
@@ -812,7 +810,7 @@ example (E : RuntimeEnv A52) (G : Nat → Prop) :
   have hC : DropExhausts pV.heap 0x40 (2 ^ 48) :=
     .mk (n := 1) [0x40] rfl (by decide) (by decide)
       (fun b hb => by obtain rfl := List.mem_singleton.mp hb; exact hP) (by simp [edgesFrom]; decide)
-  have := ((h.2.1 0x40 (by decide) p_drop rfl).2.1 (2 ^ 48) hC pC rfl).2 (by decide)
+  have := ((h.2.1 0x40 (by decide) p_drop rfl).1 (2 ^ 48) hC pC rfl).2 (by decide)
   exact absurd this (by unfold Packable; decide)
 
 /-! ## The entry's conditions

@@ -440,8 +440,8 @@ theorem rDom (E : RuntimeEnv A) : ApplyDom A [] rQ rQ rhf relSpecIs E (fun _ _ =
     simp only [Bool.false_eq_true, ↓reduceIte] at hoc
     rw [iteF (show rHdr.rc ≠ 1 by decide), rRefs] at hoc
     exact ⟨hoc.1.trans (nil_view rV).symm, funext fun x => hoc.2.1 x fun _ _ _ h => absurd rfl h⟩
-  refine relLifts E hOE fun τ _ hne => ⟨fun _ _ => ⟨fun _ _ c hc => absurd hc (hne c),
-    fun c hc => absurd hc (hne c), fun b _ _ hb => absurd hb (hne b)⟩, fun V₃ rd₃ _ σ₃ _ => ?_⟩
+  refine relLifts E hOE fun τ _ hne => ⟨fun _ _ => ⟨fun c hc => absurd hc (hne c),
+    fun b _ _ hb => absurd hb (hne b)⟩, fun V₃ rd₃ _ σ₃ _ => ?_⟩
   rw [iteT (box_isScalar 0)]
   refine ⟨?_, fun _ _ _ _ _ => trivial⟩
   show DecEachDom A rQ rhf σ₃ [box 3]

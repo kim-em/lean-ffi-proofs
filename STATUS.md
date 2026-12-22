@@ -1442,23 +1442,21 @@ and its exit are on main.
     from it), the releases' after the increments (at the state the
     increments' run reaches) and with a fresh block pending
     (`fix_args`); what neither says is asked at the contract's start:
-    for a drop, that no ledger entry about what it can exhaust is one
-    without a source (a pending increment, a skip, a correction), that
-    what it can free is allocator-backed, packable unless it is the root
+    for a drop, that what it can free is allocator-backed, packable unless it is the root
     and not a task, and that it touches no protected single-threaded
     object (what it does not touch it leaves as it was,
     `DecRef.heap_eq_of_not_touches`); for an exclusive free, `StaleOnly`
     and allocator backing; for the releases' and `OverCall`'s
-    increments, that they are of no protected single-threaded object.
-    Where the contract fixes what a drop can exhaust these are asked of
+    increments, that they are of no protected single-threaded object
+    (that no ledger entry about what a drop can exhaust is one without
+    a source, a pending increment, a skip or a correction, is the
+    discipline's, `Discipline.src_of_exhausts`, so asked nowhere since
+    DROPDOM). Where the contract fixes what a drop can exhaust these are asked of
     that alone: a shared closure's drop after its fixed arguments'
     increments exhausts only the closure
     (`DropExhausts.eq_of_incEach_refs`: each fixed argument's tracked
     count is its old, positive, one plus the closure's edges to it), so
-    the release asks only, if it can exhaust the closure, that every
-    entry about it is a `stale` one (redundant since D2e, the drop's
-    ledger half being the discipline's, `Discipline.src_of_exhausts`,
-    and still in the signature, item DROPDOM) and that it is
+    the release asks only, if it can exhaust the closure, that it is
     allocator-backed, and that it is not a protected single-threaded
     object; a string's drop exhausts only the string
     (`DropExhausts.eq_of_refs_nil`), so `DecodeDecimalLit` asks only
@@ -2828,9 +2826,13 @@ and its exit are on main.
       `EdgeWriter.WF.lend`), nor a pending drop or positive correction.
       `Discipline.dropPreGlobal` asks nothing of the ledger (its `hL`
       dropped, D2e), nor do `CallStep.liftDropOp` and
-      `DecodeDecimalLit.ownRun` (their `hL` dropped); the drop domains
-      `DropDom` and `LiftStepOK` still carry the ledger clause, now
-      derivable (item DROPDOM below). Another thread's acquisition
+      `DecodeDecimalLit.ownRun` (their `hL` dropped), nor the drop
+      domains (`DropDom`, `DecEachDom`, `ResumeDropOK`, `ReleaseDom`,
+      `ApplyDom`'s over-application case, `LiftStepOK`'s drop case) nor
+      the releases' and over-applications' premises
+      (`ReleaseClosure.ownRun`'s `hsh`, `OverCall.ownRun`'s and
+      `OverCall.nestRun`'s `hdrop` and `hret`, `FixArgs.ownRun`'s
+      `hrel`: their ledger clause dropped, DROPDOM). Another thread's acquisition
       within the run is two steps of its own, the check and the add
       (`PendStep.begin`, `PendStep.commit`, `EnvStep.pending`), so other
       steps interleave between them; the add asks the headroom bound at
@@ -2874,12 +2876,11 @@ and its exit are on main.
       queued, A3d), and the contracts'
       domain conditions neither the discipline nor the layout gives,
       asked at the contracts' starts (a shared release's or a string
-      drop's, about the root alone: its ledger entries `stale` ones and
-      its allocator backing if it can be exhausted, not a protected
+      drop's, about the root alone: its allocator backing if it can be
+      exhausted, not a protected
       single-threaded object; an exclusive free's `StaleOnly` and
       allocator backing) and, for `OverReturn`'s drop, at the code's
-      end, where no run from the start keeps them (ledger entries
-      without a source about what it can exhaust, what it frees
+      end, where no run from the start keeps them (what it frees
       allocator-backed, packable and not a task, no protected
       single-threaded object touched beyond `f` and its fixed
       arguments, `ResumeDropOK`: see the nesting entry above for why;
@@ -3140,14 +3141,6 @@ and its exit are on main.
   `docs/design/address-profile.md`): `AllocView.retire`'s ownership
   premise.
 
-- DROPDOM (from D2e): the drop domains' ledger clause is now derivable
-  from the discipline (`Discipline.src_of_exhausts`), but is still
-  carried in the definitions `DropDom` (its first conjunct, through
-  `DecEachDom`) and `LiftStepOK` (its drop case's first component),
-  and in `ReleaseClosure.ownRun`'s `hsh` (the ledger half of its
-  exhaustible case) and `OverCall.nestRun`'s `hret` domain. Remove the
-  clause from those definitions and premises, and adjust their
-  producers.
 - PROTECT0 (from D2e): `Discipline.protect` keeps its two correction
   premises because the merged `skipped` and `undercount` ask a frozen
   count of a protected object, which a persistent object rewritten by

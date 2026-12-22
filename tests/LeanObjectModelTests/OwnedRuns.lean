@@ -276,12 +276,7 @@ theorem nrun : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       rw [iteF (show mHdr.rc ≠ 1 by decide)]
       exact ndrop)
     (fun _ _ => by
-      refine ⟨fun x hx c _ _ => ?_, fun c _ oc hoc => ?_, fun b ob hb _ hob => ?_⟩
-      · have hx' : x ∈ K := by
-          have : x ∈ s₁.g.L := hx
-          rw [hLK] at this; simpa [ns] using this
-        obtain ⟨-, o, ho, hu, -⟩ := hK x hx'
-        rcases nV_only ho with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact absurd hu (by decide)
+      refine ⟨fun c _ oc hoc => ?_, fun b ob hb _ hob => ?_⟩
       · obtain rfl := DropExhausts.eq_of_refs_nil (oa := mC₁) nV₁_at (by decide) ‹_›
         rw [nV₁_at] at hoc; cases hoc
         exact ⟨by simp [AllocBacked, mC₁, nV₁, nV, Obj.extent]; decide, fun h => absurd rfl h⟩

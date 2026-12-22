@@ -439,14 +439,7 @@ example : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       rw [iteF (show mHdr.rc ≠ 1 by decide)]
       exact mdrop)
     (fun _ _ => by
-      refine ⟨fun x hx c _ _ => ?_, fun c _ oc hoc => ?_, fun b ob hb _ hob => ?_⟩
-      · -- the ledger is `apply_oversat`'s skips, of untracked counts: there are none
-        have hx' : x ∈ K := by
-          have : x ∈ s₁.g.L := hx
-          rw [hLK] at this; simpa [ms] using this
-        obtain ⟨-, o, ho, hu, -⟩ := hK x hx'
-        obtain ⟨-, rfl⟩ := mV_only ho
-        exact absurd hu (by decide)
+      refine ⟨fun c _ oc hoc => ?_, fun b ob hb _ hob => ?_⟩
       · obtain rfl := mV₁_only hoc
         rw [mV₁_at] at hoc; cases hoc
         exact ⟨by simp [AllocBacked, mC₁, mV₁, mV, Obj.extent]; decide, fun h => absurd rfl h⟩
@@ -674,8 +667,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller dSpecs E (fun _ _ => 
   have hnoF := no_exhaust hf₂ (by decide)
   refine ⟨fun _ _ => ?_, fun V₃ rd₃ hret τ hOX => ?_⟩
   · have hno : ∀ c, ¬ DropExhausts t.g.V.heap 256 c := by rw [htV]; exact hnoF
-    exact ⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
-      fun b _ _ hb => absurd hb (hno b)⟩
+    exact ⟨fun c hc => absurd hc (hno c), fun b _ _ hb => absurd hb (hno b)⟩
   have hτV : τ.g.V = V₃ := by obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hOX; rfl
   have hdecF : DecRef 0x100 V₂ rd₂ (.ok (V₃, rd₃)) := by
     unfold OverReturn at hret
@@ -692,8 +684,7 @@ theorem sDom (E : RuntimeEnv A) : ApplyDom A [] Q Q caller dSpecs E (fun _ _ => 
   show DecEachDom A Q caller τ [0x300]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x300 by decide)]
-  refine ⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c),
-    fun x ox hq hx hpos => ?_⟩, fun _ _ _ _ _ => trivial⟩
+  refine ⟨⟨fun c hc => absurd hc (hno c), fun x ox hq hx hpos => ?_⟩, fun _ _ _ _ _ => trivial⟩
   rcases hq with rfl | rfl
   · rw [hB] at hx; cases hx; exact absurd hpos (by decide)
   · rintro (e | ⟨b, -, hb, -, -⟩)
@@ -798,23 +789,12 @@ theorem qdom : DecEachDom A mQ mhf qs [0x40, 0x40] := by
   have hno := no_exhaust (H := mV.heap) (a := 0x40) (o := mC) rfl (by decide)
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
-  refine ⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c), fun _ _ h => h.elim⟩,
-    fun V₁ rd₁ L₂ hdec hS => ?_⟩
+  refine ⟨⟨fun c hc => absurd hc (hno c), fun _ _ h => h.elim⟩, fun V₁ rd₁ L₂ hdec hS => ?_⟩
   obtain rfl := qdec_view hdec
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
   have hex : ∀ c, DropExhausts mV₁.heap 0x40 c → c = 0x40 := fun c hc =>
     DropExhausts.eq_of_refs_nil mV₁_at rfl hc
-  refine ⟨⟨fun x hx c hc ht => ?_, fun c hc oc hoc => ?_, fun _ _ h => h.elim⟩, fun _ _ _ _ _ => trivial⟩
-  · -- the first drop's skips: none, its count changed and nothing deleted
-    obtain rfl := hex c hc
-    have hx' : x ∈ L₂ := by simpa [qs] using hx
-    rcases hS with ⟨o, o', ho, ho', hL⟩ | ⟨F, hF, -, -⟩
-    · rw [show qs.g.V.heap 0x40 = some mC from rfl] at ho; cases ho
-      rw [mV₁_at] at ho'; cases ho'
-      rw [hL] at hx'; simp [mC, mHdr, mC₁] at hx'
-    · have h0 : (0x40 : Nat) ∈ F := List.mem_of_mem_head? hF.head
-      have := hF.freed _ h0
-      rw [mV₁_at] at this; cases this
+  refine ⟨⟨fun c hc oc hoc => ?_, fun _ _ h => h.elim⟩, fun _ _ _ _ _ => trivial⟩
   · obtain rfl := hex c hc
     rw [mV₁_at] at hoc; cases hoc
     exact ⟨by simp [AllocBacked, mC₁, mV₁, mV, Obj.extent]; decide, fun h => absurd rfl h,
@@ -1963,7 +1943,7 @@ theorem xDom (E : RuntimeEnv A) : ApplyDom A [] xQ₀ xQ xhf idSpecs E (fun _ _ 
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
-  exact ⟨⟨⟨fun _ _ c hc => absurd hc (hno c), fun c hc => absurd hc (hno c), fun _ _ h => h.elim⟩,
+  exact ⟨⟨⟨fun c hc => absurd hc (hno c), fun _ _ h => h.elim⟩,
     fun _ _ _ _ _ => trivial⟩, fun _ _ _ _ _ => trivial⟩
 
 /-- The domain asking the phases at the discipline's protected objects
@@ -1974,7 +1954,7 @@ theorem xDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf idSpecs E (fun 
   rw [iteT (box_isScalar 0)]
   simp only [DecEachDom]
   rw [iteF (show ¬ IsScalar 0x40 by decide)]
-  rintro ⟨⟨⟨-, -, hch⟩, -⟩, -⟩
+  rintro ⟨⟨⟨-, hch⟩, -⟩, -⟩
   exact hch 0x40 xX rfl xs_at (by decide) (.inl rfl)
 
 /-- **The lent object across the application** (`ApplyAux.nestRunMut`):
@@ -2259,7 +2239,7 @@ theorem yDom_not (E : RuntimeEnv A) : ¬ ApplyDom A [] xQ xQ xhf dSpecs E (fun _
       · show resultRefs (box 0) q = argRefs [0x40, box 0] q - _
         rw [argRefs_cons_obj (by decide), argRefs_cons_scalar (box_isScalar 0)]
         simp [resultRefs, box_isScalar, e, single, argRefs])
-  exact hdrop.2.2 0x40 yX rfl yV₁_X (by decide) (.inl rfl)
+  exact hdrop.2 0x40 yX rfl yV₁_X (by decide) (.inl rfl)
 
 /-- The call's argument list's references: `yC` and one of `yX`'s. -/
 theorem yArgs (q : Nat) : argRefs [0x100, 0x40, box 0] q ≤ ys.mine q := by
