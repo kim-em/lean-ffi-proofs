@@ -1357,6 +1357,20 @@ theorem discipline {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
     callMark := (GState.callIdle_nil rfl).callMark
     callOne := (GState.callIdle_nil rfl).callOne }⟩
 
+/-- **Protecting the persistent object through `Discipline.protect`**: from
+the discipline protecting nothing at the same post-state, `protect` adds the
+object, now persistent with its inherited skip, asking only that the frame
+holds it and that it is shared (count 0: not unshared). -/
+example {rd : ByteReader} (hV : (Vr Layout.rcSticky).WF A rd) :
+    ∃ rd', Discipline (fun a => False ∨ a = 0x100) (heldOf [(0x100, 1)])
+      ⟨g' rd', fun _ => 0, fun _ => False, fun _ => False⟩ := by
+  obtain ⟨rd', hd⟩ := discipline hV
+  refine ⟨rd', (hd.mono (Q₀ := fun _ => False) fun _ h => h.elim).protect (by decide)
+    (GState.callIdle_nil rfl) fun o ho => ?_⟩
+  obtain ⟨o₀, -, -, -, -, -, hrc⟩ :=
+    LeanHeap.markRc_some (show (Vr Layout.rcSticky).heap.markRc [0x100] (fun _ => 0) 0x100 = some o from ho)
+  rw [hrc]; simp; decide
+
 end PersistSkip
 
 /-! ## Another thread's `Ref.set` on an unrelated shared ref

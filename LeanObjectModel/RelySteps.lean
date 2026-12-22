@@ -12619,7 +12619,8 @@ and the committed references, moves the counts of `Q` only by
 `MtMove`s (a persistent one kept), keeps the objects of `Q₀` up to
 their counts (unchanged when not multi-threaded), keeps what the caller
 retains of the multi-threaded objects of `Q` allocated and retained,
-and records skipped increments only at untracked counts, is a `Rely`
+and leaves a well-formed ledger (`hlw`, which bounds a protected
+multi-threaded count's corrections after the step), is a `Rely`
 step on `Q₀` into a state of the discipline for `Q`, given that the
 other threads cannot reach a single-threaded object of `Q` after it,
 through their references or their deletions, that its `stale` sources

@@ -120,9 +120,10 @@ were removed, a persistent `t` with an inherited correction was outside
 the discipline). -/
 theorem Discipline.protect_nonzero {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     (hd : Discipline Q hf s) {t : Nat} (hft : 1 ≤ hf t) (hidle : s.g.CallIdle)
-    (_hnz : ∀ o, s.g.V.heap t = some o → o.1.rc ≠ 0)
+    (hnz : ∀ o, s.g.V.heap t = some o → o.1.rc ≠ 0)
     (hsh : ∀ o, s.g.V.heap t = some o → isUnshared o.1.rc = false) :
     Discipline (fun a => Q a ∨ a = t) hf s :=
+  have _ := hnz
   hd.protect hft hidle hsh
 
 /-- **The exchange of `m_closure` with null on a shared thunk** (the

@@ -1971,8 +1971,8 @@ and its exit are on main.
     path (a multi-threaded count above `LEAN_RC_STUCK_ST`, or a
     persistent one): the winner (`ThunkForceShared.winnerRun`) protects
     the thunk from its claim (`Discipline.protect`: an idle call's
-    discipline for `Q` is one for `Q` and `t`, asked `t`'s skipped and
-    undercounted increments at a frozen count) and runs, in
+    discipline for `Q` is one for `Q` and `t`, asked only that the
+    frame holds `t` and that it is shared, no ledger premise) and runs, in
     the runtime's order, the atomic exchange (`OwnStepM.thunkClaimShared`),
     a run of the call with the thunk protected (the application,
     `ApplyAux.nestRun`, and the result's `lean_mark_mt` by the call's own
@@ -2086,17 +2086,15 @@ and its exit are on main.
     ends in the discipline for `Q`. What `mixedRun` asked at the store
     (both slots null, a shared count) is derived: at the walk's finish
     the thunk is shared (`MarkMtCall.Ret`, `isUnshared_markMtRc`), its
-    body kept, and protected again (`ShareWalk.protect`). The
-    premises of `Discipline.protect` there are derived too: the count
-    is `markMtRc` of the count at the walk's start, frozen when the
-    walk resets it. Otherwise no step of the walk records a skipped
-    increment or an undercounting reset of the thunk
-    (`GRun.ledgerClean`: another thread's step keeps a call-reserved
-    object's heap entry, so records no reset of it,
-    `EnvStep.reset_back_kept`, and records skipped increments only at
-    frozen counts, `SkipsUntracked`; the call's walk steps record
-    resets only at counts they reset). None is recorded at the walk's
-    start, where the thunk is protected.
+    body kept, and protected again (`ShareWalk.protect`, which needs
+    only that it is shared: `Discipline.protect` has no ledger premise
+    since PROTECT0). The walk's ledger facts stay proved and public
+    (`GRun.ledgerClean`: no step of the walk records a skipped increment
+    or an undercounting reset of a thunk it does not reset; another
+    thread's step keeps a call-reserved object's heap entry, so records
+    no reset of it, `EnvStep.reset_back_kept`, and records skipped
+    increments only at frozen counts, `SkipsUntracked`), but
+    `ShareWalk.protect` no longer uses them.
     `ThunkForceShared.mixedRunApply` has the closure's application by
     its contract (`ApplyAux.nestRun`) of whatever object is at the
     closure's address after the walk (a walk's prefix may replace the
@@ -2804,7 +2802,11 @@ and its exit are on main.
       `Discipline.protect` asks only that the object is held by the frame
       and shared (its `hsk`, `hun` dropped; `Discipline.protect_nonzero`
       kept as a wrapper), and `Discipline.step` takes no `hskip` or
-      `hreset` (the post-state's `ledgerWF` gives what they gave).
+      `hreset`: its proof used them only to rebuild the removed fields
+      and to bound a protected multi-threaded count's corrections, which
+      the post-state's `ledgerWF` now gives (it does not imply them: it
+      admits an undercounted object at count 0 and says nothing of
+      which state recorded a reset).
       Tested: the persistent-skip history in the discipline with the
       object protected (`RelySteps.lean`, `PersistSkip.discipline`). Tested: states of the invariant that `ledgerWF`
       rejects with nothing protected, a tracked count with a negative
