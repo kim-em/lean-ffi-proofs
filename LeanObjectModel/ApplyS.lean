@@ -256,9 +256,9 @@ given its outcome `t`, for the protected set `Q₀`:
   `f` allocator-backed, not protected;
 - a retirement: every ledger entry about `f` a `stale` one, not
   protected;
-- a grant: a packable base (the runtime's worklist bound, which the
-  adopted closure's address needs), on its success;
-- the retired block's free, the stores and the adoption: nothing.
+- the grant, the retired block's free, the stores and the adoption:
+  nothing (that the grant's base is packable is asked of `fix_args`
+  as a whole, on its success: `ApplyDomS`).
 That the operation's own preconditions hold (the call holds what it
 drops, a closure it holds reaches what it increments, the decision's
 count) is derived from the walk, not asked. -/
@@ -268,7 +268,7 @@ def ApplyPrimDom (Q₀ : Nat → Prop) : ApplyPrim → RunState → ApplySnap �
   | .free f, e, _ => ∀ o, e.g.V.heap f = some o → StaleOnly e.g.L f ∧ AllocBacked e.g.V f o ∧ ¬ Q₀ f
   | .retire f _, e, _ => StaleOnly e.g.L f ∧ ¬ Q₀ f
   | .freeRetired _ _ _, _, _ => True
-  | .alloc r _, _, _ => Packable r
+  | .alloc _ _, _, _ => True
   | .init _ _ _ _, _, _ => True
   | .adopt _ _, _, _ => True
 
@@ -316,8 +316,10 @@ phases too** (trusted: docs/TRUST.md): A3d-3a's `ApplyEnvSteps` for
 (`ApplyPhaseEnv`, the inner steps those `Bi` admits) from the state the
 boundary before it leaves, the next boundary from the phase's actual
 end; `OverReturn`, which has at most one operation and no inner step,
-named by `OverExit` as in A3d-3a. `False` at the three abort
-constructors. -/
+named by `OverExit` as in A3d-3a; for `fix_args`, that the policy admits
+each of its inner steps, asked of the transcript itself (not only at the
+states the walk reaches), where `ApplyDomS` asks the grant's packable
+base. `False` at the three abort constructors. -/
 def ApplyEnvStepsS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat)
     (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) :
     RunState → Nat → List Nat → ApplyObsI ApplyPhaseLog → Prop
@@ -326,9 +328,10 @@ def ApplyEnvStepsS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (h
         ApplyPhaseEnv A Ψ Q hf Bi (.scalar args) 0 ps b.log s fun u =>
           ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
   | σ, f, args, .under b r after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
-      ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+      (∀ i (hi : i < b.log.length), 0 < i → Bi (.under f args r) i b.log[i].1) ∧
+      (ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
         ApplyPhaseEnv A Ψ Q hf Bi (.under f args r) 0 ps b.log s fun u =>
-          ApplyGapTake A Ψ Q hf B .finish after u fun _ => True
+          ApplyGapTake A Ψ Q hf B .finish after u fun _ => True)
   | σ, f, args, .exact b d enter io _ _ after => ApplyGapTake A Ψ Q hf B .dispatch b.before σ fun s =>
       ApplyReady A Q hf s → ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →
         ApplyPhaseEnv A Ψ Q hf Bi (.exact f) 0 ps b.log s fun u =>
@@ -362,7 +365,10 @@ entry; after the code, `ResumeDropOK` (for a shared closure through
 in A3d-3a. For an over-application through `apply_oversat` with a shared
 closure, that a protected closure's count is at most 0 at its dispatch
 (the drop after the call changes no single-threaded protected object),
-as A3d-3a asks. -/
+as A3d-3a asks. For `fix_args`, that its grant's base is packable (the
+deletion worklist's bound, which `AllocStep.alloc` asks), on a successful
+`fix_args` from the dispatch, its inner steps those `Bi` admits: A3d-3a's
+`ApplyDomI` asks it on `FixArgs`'s success. -/
 def ApplyDomS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : Nat → Nat) (S : CodeSpecs)
     (E : RuntimeEnv A) (B : ApplyBoundaryPolicy) (Bi : ApplyStepPolicy) (P : Nat → RunState → Prop) :
     Nat → RunState → Nat → List Nat → Prop
@@ -372,7 +378,10 @@ def ApplyDomS (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (hf : N
       ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.scalar args) 0 ps s fun u => ApplyGapClose A Ψ Q hf B .finish u (P f)
     else ∀ hdr fn ar fixed, s.g.V.heap f = some (hdr, .closure fn ar fixed) →
       match applyCase fixed.length ar args.length with
-      | .under => ∀ r ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
+      | .under =>
+        (∀ r log t, ApplyReady A Q hf s → ApplyPhaseS A E (.under f args r) (s.g.V, s.g.rd) log (.ok t) →
+          (∀ i (hi : i < log.length), 0 < i → Bi (.under f args r) i log[i].1) → Packable r) ∧
+        ∀ r ps, ApplyPhaseProg (.under f args r) (s.g.V, s.g.rd) = some ps →
           ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.under f args r) 0 ps s fun u =>
             ApplyGapClose A Ψ Q hf B .finish u (P r)
       | .exact => ∀ ps, ApplyPhaseProg (.exact f) (s.g.V, s.g.rd) = some ps →

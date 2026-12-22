@@ -40,7 +40,7 @@ def ApplyPrimCtx : ApplyPrim → RunState → Prop
   | .free f, e => 1 ≤ e.mine f ∧ ∃ o, e.g.V.heap f = some o ∧ o.1.rc = 1 ∧ FreeObjectKind o.2
   | .retire f _, e => 1 ≤ e.mine f ∧ ∃ o, e.g.V.heap f = some o ∧ o.1.rc = 1
   | .freeRetired f n _, e => e.mineTok (f, n)
-  | .alloc _ _, _ => True
+  | .alloc r _, _ => Packable r
   | .init r n _ _, e => (r, n) ∈ e.g.raw ∧ e.mineTok (r, n)
   | .adopt r o, e => (r, o.extent) ∈ e.g.raw ∧ e.mineTok (r, o.extent) ∧ o.1.rc = 1 ∧ AllocHeader o ∧
       ∀ q, o.2.refs.count q ≤ e.mine q
@@ -292,7 +292,7 @@ theorem ApplyPrim.ownStep {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEnv 
     exact ⟨_, _, _, rfl, OwnStep.freeTokRun e hl ht hidle hC hI⟩
   | alloc r n =>
     obtain ⟨hfb, hmx, hV, hw⟩ := hI
-    exact ⟨_, _, _, rfl, OwnStep.allocOneRun e hD ht hidle hfb hmx hV hw⟩
+    exact ⟨_, _, _, rfl, OwnStep.allocOneRun e hC ht hidle hfb hmx hV hw⟩
   | init r n q m =>
     obtain ⟨hpend, h1, h2, hV, hw⟩ := hI
     obtain ⟨hraw, hmt⟩ := hC

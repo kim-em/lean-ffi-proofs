@@ -353,7 +353,7 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
       ApplyPhaseDom A Ψ Q₀ Q hf E Bi (.under f args r) 0 ps s K')
     (hargs : ∀ q, argRefs args q + single f q ≤ s.mine q)
     (hB : ∀ q, B q ≤ s.mine q - single f q - argRefs args q)
-    (hnog : ∀ k g, Bi (.under f args r) k g → g = []) :
+    (hnog : ∀ k g, Bi (.under f args r) k g → g = []) (hPk : Packable r) :
     ∃ (c c' : Nat → Nat) (w : RunState),
       GRun (fun c p s s' => OwnStepM A Ψ Q₀ Q hf c p s s' ∧ ∀ q, B q ≤ s'.mine q)
         (OtherStep A Ψ Q hf) c c' s w ∧
@@ -382,7 +382,7 @@ theorem ApplyPhaseS.underRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {E : Run
         cases htr; exact hI)
       (fun p ps e hI _ => by
         rcases hI with ⟨hp, -⟩ | ⟨hraw, hmt, ⟨hp, -⟩ | ⟨rps, hp, hrel⟩ | ⟨hp, hm⟩⟩ | ⟨hp, -⟩
-        · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp; trivial
+        · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp; exact hPk
         · simp only [List.cons.injEq] at hp; obtain ⟨rfl, -⟩ := hp; exact ⟨hraw, hmt⟩
         · cases rps with
           | nil =>

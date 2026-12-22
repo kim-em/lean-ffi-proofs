@@ -74,13 +74,14 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
       simp only [resultRefs, hfs, not_true_eq_false, and_false, ↓reduceIte, Nat.add_zero]
   | @under fuel f r₀ args s₀ b after hdr d hfs ho hcase hph =>
     intro σ r V' rd' hσ hout hdom henv hd hl ht hidle hw
-    obtain ⟨hB₁, s, hg₁, hK⟩ := henv
+    obtain ⟨hB₁, s, hg₁, hadm, hK⟩ := henv
     obtain ⟨⟨c₁, p₁, hr₁⟩, hd₁, hl₁, ht₁, hi₁, hm₁, -, hh₁, he₁⟩ := hg₁.facts hd hl ht hidle
     have hdom' := hdom b.before s hB₁ hg₁
     simp only [hfs, ↓reduceIte] at hdom'
     rw [← hσ, ← he₁] at ho hph
     have hD := hdom' hdr d.fn d.ar d.fixed ho
     rw [hcase] at hD
+    obtain ⟨hPk, hD⟩ := hD
     have hready : ApplyReady A Q hf s := ⟨hd₁, hl₁, ht₁, hi₁⟩
     have hargs : ∀ q, argRefs args q + single f q ≤ s.mine q := fun q => by
       rw [← argRefs_cons_obj hfs, hm₁]; exact hw q
@@ -88,6 +89,7 @@ theorem ApplyAuxI.nestRunS₁ {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : Co
       ApplyPhaseS.underRun (Ψ := Ψ) (B := fun q => σ.mine q - argRefs (f :: args) q) hQ₀ hM
         hready ho hph (hK hready) (hD r₀) hargs
         (fun q => by rw [hm₁, argRefs_cons_obj hfs]; omega) (hnogU f args r₀)
+        (hPk r₀ b.log b.stop hready hph hadm)
     obtain ⟨hB₂, w', hg₂, -⟩ := hKw
     obtain ⟨⟨c₂, p₂, hr₂⟩, -, -, -, hi₂, hm₂, -, hh₂, he₂⟩ := hg₂.facts hd₂ hl₂ ht₂ hi₂'
     have hP := hK'w after w' hB₂ hg₂
