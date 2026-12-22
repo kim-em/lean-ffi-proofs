@@ -4470,7 +4470,8 @@ retention reads (`OwnedReach.stable_logHeap`), so the rule read in the
 heap retention reads admits no update the rule read in the heap alone
 rejects. The converse need not hold while a
 window is open: the heap's ref then holds no edge to the word the window
-saved, which retention still reads (`StableReach`). -/
+saved, which retention still reads (`StableReach`;
+`LeanObjectModelTests.GetWindow.keepQ_phys_converse_fails`). -/
 theorem GState.keepQ_phys {g : GState} {Q : Nat → Prop} {o o' : Obj}
     (h : ∀ u, 0 < o.2.stable.refs.count u → o'.2.stable.refs.count u = 0 →
       ∀ a oa, Q a → g.V.heap a = some oa → oa.1.rc < 0 →
@@ -5185,8 +5186,9 @@ docs/TRUST.md), relative to the protected objects `Q` of the call
 observing it: the object at `y`, off the deletion list, under the
 update's count guard, with no `stale` slot (an update is whole, its
 slots owning), updated by an `UpdateAct` consuming `c` and producing `p`
-of the updating thread's references (among those the threads hold),
-its own reference to the object beyond them (`recv`: a push or store of
+references among those the threads hold, the threads holding a
+reference to the object beyond them (`recv`: `c y < s.held y`, over the
+global holdings; who may update `y` is the actor's rule, below; a push or store of
 the object into itself spends a second reference, as
 `lean_array_push`'s two owned arguments, aliased, put the count at 2,
 outside the in-place path);
@@ -5205,7 +5207,8 @@ premises are their own). Its rule
 for `Q`: it updates no object of `Q`, and a target whose last stable
 slot it empties (`ObjBody.stable`: a slot other than a thunk's closure
 slot; the object had a stable edge to it and has none after) reaches no
-multi-threaded object of `Q` through owning edges of stable slots
+protected object with a negative count (multi-threaded, or
+single-threaded at a stuck count) through owning edges of stable slots
 (`LeanHeap.stable`), reading open get windows as their slots
 (`GState.logHeap`), so what the caller retains of `Q` through stable
 slots (`StableReach`, `Discipline.retained`) stays retained
@@ -5220,12 +5223,14 @@ heap and follows reach through the stable slots of the heap retention
 reads; looking them up there too is the same rule
 (`GState.keepQ_lookup_logHeap`), and it implies the rule read in the
 heap alone (`GState.keepQ_phys`). The updated object `o` is the heap's:
-an update's target is unshared, so no get window is open on it
-(`GState.PendingWF.getWin_none`) and the heap retention reads holds the
+an update's target is unshared, so, the operations in flight well
+formed (`s.PendingWF`, which both retention consumers have from the
+discipline, `hd.pendWF`; the bare structure does not give it), no get
+window is open on it (`GState.PendingWF.getWin_none`) and the heap retention reads holds the
 same body there. That rule is frame-independent, so it
 holds of a frame's every enclosing frame (`OwnStepM.resume`); it is
 stronger than what retention needs: an update emptying the object's
-last stable slot on a path to a multi-threaded object of `Q` is outside
+last stable slot on a path to a protected object with a negative count is outside
 it even when another path, or a reference of the caller, retains that
 object (a frame-dependent form is queued as KEEPS). Who may update `y` is the actor's rule
 (`OwnStepM.update`, `OtherStep`). `OtherStep`'s access rules are keyed to
