@@ -1093,10 +1093,11 @@ and its exit are on main.
     `Discipline.held_le_of_pos`; the phases' runs have no marking walk,
     so they are stated at the strongest marking check and are runs at
     any, `GRun.anyM`; every state of the witness run keeps the caller's
-    references less the application's arguments, `GRun.above`, so a
-    loan of the caller's in `Q` it keeps beyond the arguments stays
-    live through the whole application, its end idle,
-    `ApplyAux.nestKept`, its own marking never reserving an object of
+    references less the application's arguments, `GRun.above`, so an
+    unshared loan of the caller's in `Q` it keeps beyond the arguments
+    stays live through the whole application, its end idle,
+    `ApplyAux.nestKept` (a shared one stays live or is published by a
+    shared thunk's write, `ApplyAux.nestKept_or_published`), its own marking never reserving an object of
     `Q`, `Discipline.reserved` (outside `Q` a mixed run's own marking
     may reserve an object; the witness has no marking walk, but its
     steps are not stated so, so there the loan's outcome is
