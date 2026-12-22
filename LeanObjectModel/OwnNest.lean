@@ -122,6 +122,12 @@ theorem Retained.mono {hf hf' : Nat → Nat} {g : GState} (hle : ∀ q, hf q ≤
     (h : Retained hf g x) : Retained hf' g x :=
   h.trans_roots fun r hr => .root (Nat.le_trans hr (hle r))
 
+/-- More of the caller's references retain more, reading open get windows
+as their slots. -/
+theorem LRetained.mono {hf hf' : Nat → Nat} {g : GState} (hle : ∀ q, hf q ≤ hf' q) {x : Nat}
+    (h : LRetained hf g x) : LRetained hf' g x :=
+  h.trans_roots fun r hr => .root (Nat.le_trans hr (hle r))
+
 /-- Another thread's step relative to a bigger frame and more protected
 objects is one relative to a smaller frame and fewer, when the smaller
 one's level and policy are among the bigger one's: only a marking and a
@@ -134,18 +140,18 @@ theorem EnvStep.frame_mono {Ψ' : RetPolicy} {Q Q' : Nat → Prop} {hf hf' c p :
     EnvStep A Ψ Q hf c p s s' := by
   cases h with
   | prim h => exact .prim h
-  | pending h => exact .pending h
+  | pending h hq => exact .pending h fun x w b hc hx => hq x w b hc (hQ x hx)
   | mark h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .mark h1 h2 h3 (fun x hx hq => h4 x hx (hQ x hq)) h5 h6 h7 h8 h9 h10 h11
   | assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 =>
     exact .assumed h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20
   | write h1 h2 h3 h4 h5 =>
-    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp (fun h hr => h (hr.mono hle)) (Or.imp_right (RefSwapOK.mono hs))) <;>
+    apply EnvStep.write h1 h2 h3 (fun hq => h4 (hQ _ hq)) (h5.imp (fun h hr => h (LRetained.mono hle hr)) (Or.imp_right (RefSwapOK.mono hs))) <;>
       assumption
   | del h1 h2 h3 h4 h5 => exact .del h1 h2 h3 h4 h5
   | alloc h h' h'' => exact .alloc h h' h''
   | slot h1 h2 h3 h4 h5 =>
-    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (hr.mono hle)) <;>
+    apply EnvStep.slot h1 h2 h3 (fun hq => h4 (hQ _ hq)) (fun hr => h5 (LRetained.mono hle hr)) <;>
       assumption
   | walk h =>
     -- a split marking's step names `Q` in what it reserves: fewer protected objects, fewer

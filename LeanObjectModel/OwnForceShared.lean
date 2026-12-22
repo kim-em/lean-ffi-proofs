@@ -627,7 +627,7 @@ theorem ThunkForceShared.mixedRun {Q : Nat → Prop} {hf : Nat → Nat} (σ : Ru
     (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
+      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw1 : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz1 : WordAt rd₁ (t + 16) 0)
     {c₂ p₂ : Nat → Nat} {u : RunState}
     (hmid : GRun (OwnStep A Ψ (fun a => Q a ∧ a ≠ t) hf) (OtherStep A Ψ (fun a => Q a ∧ a ≠ t) hf)

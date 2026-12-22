@@ -184,7 +184,7 @@ theorem own_inc : OtherStep A [] Q hf (fun _ => 0) pInc o₀ o₁ := by
   · obtain rfl := H_only (-3) x (by rw [show H (-3) x = some o' from ho']; rfl)
     cases ho'; simp [bx, LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
   · simp only [o₀, List.mem_singleton] at hop; subst hop
-    simp [op, PendingOp.nodes, Lender.nodes] at hy
+    simp [op, PendingOp.keptAt, PendingOp.nodes, Lender.nodes] at hy
 
 /-! ## An owning edge -/
 

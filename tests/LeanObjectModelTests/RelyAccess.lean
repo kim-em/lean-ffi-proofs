@@ -2149,7 +2149,7 @@ theorem set : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) g₀ g₁ := by
   refine .write (x := 0x300) (o := R) (b := R₂.2) rfl .ref (by decide) id (.inl not_retained) rfl
     (fun y => ?_) (fun y => ?_) (fun _ => Nat.zero_le _) rfl (fun _ => rfl) rfl rfl rfl
     (fun _ y h => absurd h (Nat.lt_irrefl 0)) (fun x hx => ?_) (fun _ => by decide) rfl rfl
-    (.inr (by decide)) rfl rfl
+    (.inr (by decide)) rfl rfl (fun _ _ h => by cases h)
   · show 0 = (ObjBody.refs (.sealed .ref 16 [3])).count y
     rw [show ObjBody.refs (.sealed .ref 16 [3]) = [] by decide]; rfl
   · show 0 = (ObjBody.refs (.sealed .ref 16 [1])).count y

@@ -119,7 +119,7 @@ theorem OwnStepM.thunkClaim {Q Qm : Nat → Prop} {hf : Nat → Nat} (σ : RunSt
     (hft : 1 ≤ hf t) (ht : σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c])) (hc : c ≠ 0)
     (hpos : isUnshared hdr.rc = true)
     (hkeep : ∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a)
+      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a)
     (hw : WritesOnly σ.g.rd rd₁ (t + 16) 8) (hz : WordAt rd₁ (t + 16) 0) (hidle : σ.g.CallIdle) :
     OwnStepM A Ψ (fun a => Q a ∧ a ≠ t) Qm hf (fun _ => 0) (argRefs [c]) σ (σ.thunkClaim t hdr size c rd₁) := by
   obtain ⟨-, -, hD, hst⟩ := hd.held_clean (t := t) (by omega)
@@ -270,7 +270,7 @@ def ForceDom (A : AddrProfile) (Ψ : RetPolicy) (Q : Nat → Prop) (hf : Nat →
   ∀ hdr size c, σ.g.V.heap t = some (hdr, .sealed .thunk size [0, c]) →
     isUnshared hdr.rc = true ∧
     (∀ a oa, Q a → a ≠ t → σ.g.V.heap a = some oa → oa.1.rc < 0 →
-      ¬ OwnedReach σ.g.V.heap σ.g.L (fun _ => True) (· = c) a) ∧
+      ¬ OwnedReach σ.g.logHeap σ.g.L (fun _ => True) (· = c) a) ∧
     ∀ rd₁, WritesOnly σ.g.rd rd₁ (t + 16) 8 → WordAt rd₁ (t + 16) 0 →
       ApplyDom A Ψ Q Q hf S E (fun _ _ => True) 2 (σ.thunkClaim t hdr size c rd₁) c [box 0] ∧
       ∀ r V₂ rd₂, Apply1 S E c (box 0) (σ.g.V.setThunk t hdr size 0 0) rd₁ (.ok (r, V₂, rd₂)) →

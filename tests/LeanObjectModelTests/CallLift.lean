@@ -914,7 +914,7 @@ example (E : RuntimeEnv A) : ∃ K, TraceSkips s₀ [t₀] K ∧ ∃ c p, ∀ {Q
     GRun (OwnStepM A [] (fun _ => False) Qm (fun _ => 0)) env c p κQ (κQ.lift K t₀) := by
   have he : LiftEntry A (fun _ => False) (fun _ => 0) (fun _ => False) κQ [0x40] := by
     refine ⟨CallReads.nil, fun c hc o ho _ => ?_,
-      fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_⟩
+      fun _ h => h.elim, fun _ _ h => h.elim, fun c o ho => ?_, fun _ => rfl⟩
     · obtain ⟨rfl, rfl⟩ := strView_heap 1 c o ho
       exact ⟨str_backed, by unfold Packable; decide⟩
     · obtain ⟨-, rfl⟩ := strView_heap 1 c o ho; exact ⟨by decide, by decide⟩

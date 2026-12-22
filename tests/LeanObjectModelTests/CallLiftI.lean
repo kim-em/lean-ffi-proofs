@@ -208,7 +208,8 @@ theorem liftAt_none {σ : RunState} {s : CallState} (hd : Discipline (fun _ => F
     LiftAt (fun _ => False) (fun _ => 0) (fun _ => False) σ s :=
   ⟨hd.callReads_of_at ha (fun _ h => h.elim),
     fun c _ o ho _ => (by rw [hH] at ho; cases ho), fun _ h => h.elim, fun _ _ h => h.elim,
-    fun c o ho => (by rw [hH] at ho; cases ho)⟩
+    fun c o ho => (by rw [hH] at ho; cases ho),
+    fun y => hd.pendWF.getWin_none_of_heap (by rw [ha.view]; exact hH y)⟩
 
 /-- What the generic lift asks after the other thread's allocation, the
 global raw list it changed, and at the end: the lift's conditions at

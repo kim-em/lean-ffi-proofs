@@ -1485,10 +1485,10 @@ theorem discipline : Discipline Q hf s where
 theorem step : OtherStep A [] Q hf c p s s' := by
   have hv : s.g.V.heap 0x100 = some g₀ := rfl
   refine ⟨.write (x := 0x100) (o := g₀) (b := g₁.2) hv .ref
-      (fun h => by cases h) (by decide) (.inl fun h => absurd (retained_only h) (by decide)) rfl
+      (fun h => by cases h) (by decide) (.inl fun h => absurd (retained_only (LRetained.retained_of_nil h rfl)) (by decide)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => ?_) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -1590,7 +1590,7 @@ theorem retained_only_w {x : Nat} (h : Retained hf sw x) : x = 0x40 := by
 
 theorem swap : EnvStep A [] Q hf cw cw sw sw' :=
   .write (x := 0x100) (o := gv) (b := gv.2) rfl .ref (fun h => by cases h) (by decide)
-    (.inl fun h => absurd (retained_only_w h) (by decide)) rfl (fun _ => rfl) (fun _ => rfl)
+    (.inl fun h => absurd (retained_only_w (LRetained.retained_of_nil h rfl)) (by decide)) rfl (fun _ => rfl) (fun _ => rfl)
     (fun y => by
       show cw y ≤ heldOf hl y
       rw [cw_eq, held_eq]; split <;> omega)
@@ -1598,7 +1598,7 @@ theorem swap : EnvStep A [] Q hf cw cw sw sw' :=
       rw [cw_eq] at hy
       by_cases e : y = 0x80
       · subst e; exact ⟨box (-2), rfl, by decide, GState.not_marked_nil rfl _⟩
-      · simp [e] at hy) (fun _ _ => rfl) (fun h => h) rfl rfl (.inl rfl) rfl rfl
+      · simp [e] at hy) (fun _ _ => rfl) (fun h => h) rfl rfl (.inl rfl) rfl rfl (fun _ _ h => by cases h)
 
 example : sw'.Inv ∧ sw'.held = sw.held ∧ cw 0x80 = 1 :=
   ⟨swap.inv ⟨globalCount_of_check (l := lw) (hl := hl) (by decide), fun _ h => by cases h⟩
@@ -1748,7 +1748,7 @@ theorem step : OtherStep A [] Q hf c p s s' := by
       (fun h => by cases h) (by decide) (.inr (.inr swapOK)) rfl
       (fun _ => rfl) (fun _ => rfl) (fun y => ?_) rfl (fun y => rfl) rfl rfl rfl
       (fun _ y hy => ?_) (fun _ _ => rfl)
-      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl,
+      (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inr (by decide)) rfl rfl (fun _ _ h => by cases h),
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
@@ -1861,6 +1861,7 @@ theorem discipline : Discipline Q hf s where
 theorem post_reach {z : Nat}
     (h : StableReach hf { s.g with V := { s.g.V with heap := s.g.V.heap.set 0x100 (gb.1, g₁.2) } } z) :
     z = 0x100 ∨ z = 0x80 := by
+  replace h := h.phys_of_nil rfl
   induction h with
   | @root r hr =>
     left; by_cases e : r = 0x100
@@ -1965,6 +1966,7 @@ def hfc : Nat → Nat := heldOf [(0x100, 1)]
 theorem post_reach_c {z : Nat}
     (h : StableReach hfc { s.g with V := { s.g.V with heap := s.g.V.heap.set 0x100 (gb.1, g₁.2) } } z) :
     z = 0x100 ∨ z = 0x80 := by
+  replace h := h.phys_of_nil rfl
   induction h with
   | @root r hr =>
     left; by_cases e : r = 0x100
@@ -3238,7 +3240,7 @@ theorem giveUp : OtherStep A [] Q hf (fun _ => 0) (single 0x80) s₀ s₁ := by
   have hY : s₀.g.V.heap 0x100 = some Y := rfl
   have hsame : ∀ x, s₁.g.V.heap x = s₀.g.V.heap x := fun x => congrFun V₀_set.symm x
   refine ⟨.slot (y := 0x100) hY (.giveUp (by decide)) (by decide) (by decide)
-      (fun h => absurd (retained_only shape₀ h) (by decide))
+      (fun h => absurd (retained_only shape₀ (LRetained.retained_of_nil h rfl)) (by decide))
       (show (1 : Int) = 1 from rfl) rfl
       (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl) id rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -3279,7 +3281,7 @@ theorem store : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₁ s₂ := by
     SlotAct.store (y := 0x100) (o := Y) (L := s₁.g.L) (u := 0x80) (v := 1)
       (b' := .ctor ([0x80].set 0 1) []) (.ctor (i := 0) rfl) fun _ => List.mem_cons_self
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
-      (by decide) (by decide) (fun h => absurd (retained_only shape₁ h) (by decide))
+      (by decide) (by decide) (fun h => absurd (retained_only shape₁ (LRetained.retained_of_nil h rfl)) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -3320,7 +3322,7 @@ theorem retag : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₂ s₃ := by
     show (if x = 0x100 then _ else _) = _
     exact ite_eq_right_iff.mpr fun h => absurd h e
   refine ⟨.slot (y := 0x100) (o' := Y₃) hY (.layout rfl (by decide) rfl) (by decide) (by decide)
-      (fun h => absurd (retained_only shape₂ h) (by decide))
+      (fun h => absurd (retained_only shape₂ (LRetained.retained_of_nil h rfl)) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
@@ -3420,7 +3422,7 @@ theorem storeDangling : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₄ t₅ 
     SlotAct.store (y := 0x100) (o := Y) (L := t₄.g.L) (u := 0x80) (v := 1)
       (b' := .ctor ([0x80].set 0 1) []) (.ctor (i := 0) rfl) fun _ => List.mem_cons_self
   refine ⟨.slot (y := 0x100) (o' := Y₂) hY hA
-      (by decide) (by decide) (fun h => absurd (retained_only shape₄ h) (by decide))
+      (by decide) (by decide) (fun h => absurd (retained_only shape₄ (LRetained.retained_of_nil h rfl)) (by decide))
       (show (1 : Int) = 1 from rfl) rfl (fun _ => Nat.zero_le _) rfl rfl rfl (fun _ _ => rfl)
       (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length])) rfl rfl (.inl rfl) rfl rfl,
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,

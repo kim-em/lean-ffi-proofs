@@ -136,7 +136,7 @@ theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
     ∃ o', s'.g.V.heap x = some o' ∧ o'.2 = o.2 := by
   obtain ⟨-, hd', hinv'⟩ := h.discipline hd
   obtain ⟨-, o', ho'⟩ := hinv'.1.held_live (a := x) (by have := hd'.held_ge x; omega)
-  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩ | ⟨y, oy, b, hy, -, hH, -, -, hok⟩
+  rcases (h.frame hd).2.2 with hb | ⟨y, oy, oy', hu⟩ | ⟨y, oy, b, hy, -, hH, -, -, -, hok⟩ | hps
   · rcases hb x o o' (.root hx) ho ho' with e | ⟨-, size, w, hth⟩
     · exact ⟨o', ho', e⟩
     · exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), o.2) by
@@ -151,6 +151,19 @@ theorem OtherStep.frameBody {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : Ru
         simp [Obj.UpdateGuard, hr]) (hg _)
     · refine ⟨o', ho', ?_⟩
       rw [hH] at ho'; simp only [LeanHeap.set, e, ite_false, ho, Option.some.injEq] at ho'; subst ho'; rfl
+  · -- an operation in flight's step moves counts, stores into a writer's destination,
+    -- which the call does not see, or writes a ref's slot, a body an update's
+    refine ⟨o', ho', ?_⟩
+    rcases hps.rcMove_or with hmv | ⟨w, -, -, -, hw, -, -, hne⟩ | ⟨y, hdy, size, v, v', hy, -, -, hne, -⟩
+    · rw [(hmv.2.2 x o o' ho ho').1]
+    · have hxw : x ≠ w.dst := fun e => hd.pendingEdge.hidden w
+        (List.mem_filterMap.2 ⟨_, hw, rfl⟩) (e ▸ .root (.inl (by omega)))
+      rw [hne x hxw, ho] at ho'; cases ho'; rfl
+    · by_cases e : x = y
+      · subst e; rw [hy] at ho; cases ho
+        exact absurd (show Obj.UpdateGuard ((⟨1, 0, 0, 0⟩ : ObjHdr), _) by
+          simp [Obj.UpdateGuard]) (hg _)
+      · rw [hne x e, ho] at ho'; cases ho'; rfl
 
 /-- **An object the caller's frame holds is kept through a call's run**:
 there at the end, its body the same, when no in-place update touches
@@ -432,7 +445,7 @@ theorem OtherStep.releaseLive {Q : Nat → Prop} {hf : Nat → Nat} {s : RunStat
     simp only [List.count_append]
     split <;> simp
   · -- a lender's object keeps its body and its `stale` entries; only `a`'s count moves
-    refine ⟨?_, fun h => PendingOp.OK.nodes_notD (hd.pendWF.lender op hop) hy h, fun z => ?_⟩
+    refine ⟨?_, fun h => PendingOp.OK.keptAt_notD (hd.pendWF.lender op hop) hy h, fun z => ?_⟩
     · by_cases e : y = a
       · subst e; rw [ho] at hoy; cases hoy
         exact ⟨({ o.1 with rc := rc' }, o.2), by rw [hV']; simp [LeanHeap.setRc, ho], rfl,
