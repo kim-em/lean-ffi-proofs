@@ -477,17 +477,22 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       σ.g.CallIdle → (∀ q, argRefs ws q ≤ σ.mine q) →
       ∃ (c : Nat → Nat) (u : RunState), GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun _ => 0) σ u ∧
         u.g.V = V' ∧ u.g.rd = rd' ∧ (∀ q, u.mine q + argRefs ws q = σ.mine q) ∧
-        u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok ∧ u.g.CallIdle
+        u.mineTok = σ.mineTok ∧ u.hfTok = σ.hfTok ∧ u.g.CallIdle ∧
+        (∀ q, u.g.held q + argRefs ws q = σ.g.held q) ∧ (∃ K, u.g.L = σ.g.L ++ K) ∧
+        u.g.D = σ.g.D ∧ u.g.dels = σ.g.dels ∧ u.g.raw = σ.g.raw ∧ u.g.resv = σ.g.resv ∧
+        u.g.marks = σ.g.marks ∧ u.g.pend = σ.g.pend
   | [], σ, V', rd', h, _, _, _, hidle, _ => by
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨_, σ, .done σ, rfl, rfl, fun q => by simp [argRefs], rfl, rfl, hidle⟩
+    exact ⟨_, σ, .done σ, rfl, rfl, fun q => by simp [argRefs], rfl, rfl, hidle,
+      fun q => by simp [argRefs], ⟨[], (List.append_nil _).symm⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | w :: ws, σ, V', rd', h, hdom, hd, hl, hidle, hw => by
     by_cases hs : IsScalar w
     · simp only [DecEach, hs, ↓reduceIte] at h
       simp only [DecEachDom, hs, ↓reduceIte] at hdom
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ :=
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui, hhe, hfr⟩ :=
         DecEach.ownRun σ h hdom hd hl hidle fun q => by rw [← argRefs_cons_scalar hs]; exact hw q
-      exact ⟨c, u, hr, hV, hrd, fun q => by rw [argRefs_cons_scalar hs]; exact hm q, ht, hh, hui⟩
+      exact ⟨c, u, hr, hV, hrd, fun q => by rw [argRefs_cons_scalar hs]; exact hm q, ht, hh, hui,
+        fun q => by rw [argRefs_cons_scalar hs]; exact hhe q, hfr⟩
     · simp only [DecEach, hs, ↓reduceIte] at h
       simp only [DecEachDom, hs, ↓reduceIte] at hdom
       obtain ⟨V₁, rd₁, hdec, hrest⟩ := h
@@ -498,14 +503,19 @@ theorem DecEach.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         (fun x ox hq hx hpos => DecRef.heap_eq_of_not_touches hdec (hch x ox hq hx hpos)) hidle
       have hd₁ := ((hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)).call hd).1
       have hl₁ := (hr₁ (Qm := Q) (env := OtherStep A Ψ Q hf)).laid hd hl
-      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui⟩ := DecEach.ownRun (env := env) _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
+      obtain ⟨c, u, hr, hV, hrd, hm, ht, hh, hui, hhe, ⟨K, hK⟩, hD, hdl, hra, hrv, hmk, hpd⟩ :=
+        DecEach.ownRun (env := env) _ hrest (hnext _ _ _ hdec hS) hd₁ hl₁
         hidle fun q => by
           have := hw q; rw [argRefs_cons_obj hs] at this
           show argRefs ws q ≤ σ.mine q - single w q; omega
-      refine ⟨_, u, (hr₁.append hr).cast (fun _ => rfl) (fun _ => rfl), hV, hrd, fun q => ?_, ht, hh, hui⟩
-      have := hm q; have := hw q
-      rw [argRefs_cons_obj hs] at this ⊢
-      simp only at *; omega
+      refine ⟨_, u, (hr₁.append hr).cast (fun _ => rfl) (fun _ => rfl), hV, hrd, fun q => ?_, ht, hh, hui,
+        fun q => ?_, ⟨L₂ ++ K, by rw [hK, List.append_assoc]⟩, hD, hdl, hra, hrv, hmk, hpd⟩
+      · have := hm q; have := hw q
+        rw [argRefs_cons_obj hs] at this ⊢
+        simp only at *; omega
+      · have h1 := hhe q; have h2 := hw q; have h3 := hd.held_ge q
+        rw [argRefs_cons_obj hs] at h2 ⊢
+        simp only at *; omega
 
 /-! ## `lean_apply_n` as one caller run -/
 
@@ -706,16 +716,26 @@ def ReleaseDom (Q : Nat → Prop) (g : GState) (f : Nat) (hdr : ObjHdr) (fn ar :
       (∀ x ∈ g.L, x.target = f → x.src.isSome) ∧ AllocBacked g.V f (hdr, .closure fn ar fixed)))
 
 /-- **A state at the end of an application** of `f` to `args` from `σ`,
-returning `r` at `V'` and `rd'`: of the discipline, laid out, with
-well-formed tokens, the call's own marking idle, at that view and bytes,
-holding what `σ` held less `f` and the arguments and plus the result,
-with `σ`'s frame tokens. `ApplyDom`'s scalar and `fix_args` arms ask
-their continuation at every such state (the runs they take are own
-steps whose end is not otherwise named). -/
+returning `r` at `V'` and `rd'`, as the scalar arm's drops
+(`DecEach.ownRun`) and `fix_args` (`FixArgs.ownRun`) leave it: of the
+discipline, laid out, with well-formed tokens, the call's own marking
+idle, at that view and bytes; the call and the threads together holding
+what `σ` held less `f` and the arguments and plus the result (the
+others' references `σ`'s); `σ`'s ledger followed by the arm's skips;
+`σ`'s deletion list, deletions in progress, token lists, markings and
+operations in flight; the call's tokens among `σ`'s (`fix_args`'s block
+adopted), `σ`'s frame tokens. `ApplyDom`'s scalar and `fix_args` arms
+ask their continuation at every such state: the runs they take are own
+steps whose end is named up to the skips' list, as `OverExit` names
+`OverReturn`'s. -/
 def ApplyEnd (A : AddrProfile) (Q : Nat → Prop) (hf : Nat → Nat) (σ : RunState) (f : Nat)
     (args : List Nat) (r : Nat) (V' : AllocView) (rd' : ByteReader) (u : RunState) : Prop :=
   Discipline Q hf u ∧ u.Laid A hf ∧ u.g.TokensOK ∧ u.g.CallIdle ∧ u.g.V = V' ∧ u.g.rd = rd' ∧
-    (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok
+    (∀ q, u.mine q + argRefs (f :: args) q = σ.mine q + resultRefs r q) ∧ u.hfTok = σ.hfTok ∧
+    (∀ q, u.g.held q + argRefs (f :: args) q = σ.g.held q + resultRefs r q) ∧
+    (∃ K, u.g.L = σ.g.L ++ K) ∧ u.g.D = σ.g.D ∧ u.g.dels = σ.g.dels ∧ u.g.raw = σ.g.raw ∧
+    u.g.resv = σ.g.resv ∧ u.g.marks = σ.g.marks ∧ u.g.pend = σ.g.pend ∧
+    ∀ b, u.mineTok b → σ.mineTok b
 
 /-- **The domain of `lean_apply_n(f, args)` from the caller state `σ`**,
 as `ApplyAux` recurses (`fuel` rounds of over-application): what each
@@ -832,7 +852,8 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       simp only [ApplyDom, hfs, ↓reduceIte] at hdom
       obtain ⟨rfl, hdec⟩ := h
       obtain ⟨hdom, hPd⟩ := hdom
-      obtain ⟨c, u, hr, hV, hrd, hm, -, hh, hui⟩ := DecEach.ownRun (Ψ := Ψ) (Q := Q₀) (env := OtherStep A Ψ Q hf)
+      obtain ⟨c, u, hr, hV, hrd, hm, hmt, hh, hui, hhe, hK, hD, hdl, hra, hrv, hmk, hpd⟩ :=
+        DecEach.ownRun (Ψ := Ψ) (Q := Q₀) (env := OtherStep A Ψ Q hf)
         σ hdec hdom (hd.mono hQ₀) hl hidle fun q => by rw [← argRefs_cons_scalar hfs]; exact hw q
       have hrQ := hr.anyM (Qm := Q)
       have hc := (hrQ.callMut hd hQ₀ hM).2.2.2.1
@@ -841,8 +862,10 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
           ↓reduceIte]; have := hm q; omega
       refine ⟨c, _, u, (hr.anyM.aboveM fun q => ?_), hV, hrd, hmeq, hh, hui,
         hPd _ _ hdec u ⟨(hrQ.callMut hd hQ₀ hM).1, hrQ.laidMut hd hQ₀ hM hl, hrQ.tokensMut hd hQ₀ hM hl ht,
-          hui, hV, hrd, hmeq, hh⟩⟩
-      have := hc q; have := hm q; rw [argRefs_cons_scalar hfs]; omega
+          hui, hV, hrd, hmeq, hh, fun q => ?_, hK, hD, hdl, hra, hrv, hmk, hpd, fun b h => by rw [hmt] at h; exact h⟩⟩
+      · have := hc q; have := hm q; rw [argRefs_cons_scalar hfs]; omega
+      · rw [argRefs_cons_scalar hfs]; simp only [resultRefs, hfs, not_true_eq_false, and_false,
+          ↓reduceIte]; have := hhe q; omega
     simp only [ApplyAux, hfs, ↓reduceIte] at h
     simp only [ApplyDom, hfs, ↓reduceIte] at hdom
     obtain ⟨hdr, fn, ar, fixed, ho, h⟩ := h
@@ -860,7 +883,7 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       obtain ⟨_, _, _, _, _, hfb, _⟩ := hfa
       have hrs : ¬ IsScalar r := fun hs => by
         have := hfb.2.2.1.2.1; unfold IsScalar at hs; omega
-      obtain ⟨_, _, _, _, _, L', mt, _, hrun⟩ := FixArgs.ownRun (Ψ := Ψ) (Q := Q₀) (env := OtherStep A Ψ Q hf) σ h
+      obtain ⟨_, _, _, _, _, K, mt, hmt, hrun⟩ := FixArgs.ownRun (Ψ := Ψ) (Q := Q₀) (env := OtherStep A Ψ Q hf) σ h
         (hE r V' rd' h) (hd.mono hQ₀) hl ht hidle hargs fun hdr' fn' ar' fixed' ho' => by
           rw [ho] at ho'; cases ho'; exact hrel
       have hrun' : GRun (fun c₀ p₀ u₀ u₁ => OwnStepM A Ψ Q₀ Q hf c₀ p₀ u₀ u₁ ∧
@@ -869,13 +892,19 @@ theorem ApplyAux.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSpe
       have hrQ := hrun'.of_above
       refine ⟨_, _, _, hrun', rfl, rfl, ?hm, rfl, hidle,
         hPu r V' rd' h _ ⟨(hrQ.callMut hd hQ₀ hM).1, hrQ.laidMut hd hQ₀ hM hl, hrQ.tokensMut hd hQ₀ hM hl ht,
-          hidle, rfl, rfl, ?hm, rfl⟩⟩
-      intro q
-      have := hargs q
-      rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
-      by_cases e : q = r
-      · subst e; simp only [single_self, ↓reduceIte]; omega
-      · simp only [e, ↓reduceIte, single_ne e]; omega
+          hidle, rfl, rfl, ?hm, rfl, fun q => ?_, ⟨K, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl,
+          fun b h => ((hmt b).1 h).1⟩⟩
+      · intro q
+        have := hargs q
+        rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+        by_cases e : q = r
+        · subst e; simp only [single_self, ↓reduceIte]; omega
+        · simp only [e, ↓reduceIte, single_ne e]; omega
+      · have := hargs q; have := hd.held_ge q
+        rw [argRefs_cons_obj hfs]; simp only [resultRefs, hrs, not_false_eq_true, and_true]
+        by_cases e : q = r
+        · subst e; simp only [single_self, ↓reduceIte]; omega
+        · simp only [e, ↓reduceIte, single_ne e]; omega
     | exact =>
       obtain ⟨spec, hS, V₁, rd₁, hrel, hpre, hpost⟩ := h
       obtain ⟨⟨hex, hsh⟩, hcode⟩ := hD

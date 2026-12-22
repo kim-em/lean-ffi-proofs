@@ -1963,12 +1963,16 @@ and its exit are on main.
     (A3d-1): `ApplyDom` now carries a continuation `P`, asked at the
     application's actual end (`ApplyEnd` for the scalar and `fix_args`
     arms, the code's lifted end resumed for a saturated call) and
-    concluded by `ApplyAux.nestRun`; `ResultPrivate` states that the
-    result's unshared `MarkSet` is outside `Q`, not `OtherAccessible`,
-    reached from no deletion, marking reservation or operation in
-    flight (`GState.PendReach`); from it the call's own start of the
-    marking is an own step (`OwnStep.markStart_of_private`, tested at
-    `OwnForceSharedFresh`'s application end, `MarkPrivate.lean`). Queued
+    concluded by `ApplyAux.nestRun` (the scalar and `fix_args` ends
+    named up to their skips' list, `ApplyEnd`); `ResultPrivate`, the
+    privacy side condition on the result, states that the result's
+    unshared `MarkSet` is outside `Q`, not `OtherAccessible`, reached
+    from no deletion or operation in flight (`GState.PendReach`) and in
+    no marking's reservation; from it, with a held, live, unshared root
+    in `lean_mark_mt`'s domain, the call's own start of the marking is
+    an own step (`OwnStep.markStart_of_private`; tested through
+    `ApplyAux.nestRun`'s continuation at `OwnForceSharedFresh`'s
+    application end, `MarkPrivate.lean`). Queued
     as A3d-1b: the forward solo `MarkSplit` completion (each iteration,
     the finish, from the start's state to an idle one with
     `MarkMtCall.Ret`), `Publishable` (the frontier the walk does not

@@ -22,10 +22,13 @@ end of the application, and proves the start from it:
   returns at once, object.cpp:687), or every object of its unshared
   `MarkSet` is outside the protected set `Q`, reached through no
   reference the other threads use (`OtherAccessible`), from no object
-  being deleted (`DelAccess`), reserved by no marking in progress
+  being deleted (`DelAccess`), in no marking's reservation
   (`GState.Reserved`) and reached from no operation in flight
   (`GState.PendReach`). Over the whole `MarkSet` these are what
   `MarkSplit.start` asks, the call's and its caller's references parked.
+  A privacy side condition, not the marking's domain by itself: a
+  missing root meets the `MarkSet` clause vacuously, and the start asks
+  besides a held, live, unshared root in `lean_mark_mt`'s domain.
   An application's continuation (`ApplyDom`'s `P`) asks it at the
   application's actual end where a consumer marks the result.
 - `RunState.markStart`: the state the call's own start of a marking of
