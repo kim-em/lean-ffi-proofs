@@ -42,20 +42,27 @@ consumes and produces:
 - `DecodeDecimalLit`: the drop of the string, then the number and the
   `some` cell, fresh;
 - `FixArgs` in the runtime's order (apply.cpp:13-37): the closure's block
-  allocated and written (`OwnStep.allocInitRun`), `f` released while the
-  block is pending, then the block adopted (`OwnStep.adoptRun`). The
+  allocated and its header and fixed arguments written
+  (`OwnStep.allocInitRun`), `f` released while the block is pending, then
+  the new arguments written (`OwnStep.initRun`) and the block adopted
+  (`OwnStep.adoptRun`). The
   contract states the release with the closure added; with the block
   pending the release is the same (`ReleaseClosure.toPending`): the
   deletion loop never reaches the fresh address, which no object the
   drop can exhaust refers to (`Deletion.of_set`, `delLoop_set`).
 
 Each run's primitives' domains are premises at the states they run in.
-The big-number runs are at the call's granularity, its temporaries
-scratch storage: that rests on the trusted interference assumption for
-big-number calls (`BigTempQuiet`, through `BigTempQuiet.project`,
-`BigTemp.lean`), which concerns the finer model's window of states and
-so is not a premise of these lemmas, but the justification of the
-granularity they are stated at.
+The big-number runs decompose the call-level contracts, in the
+contracts' own order and storage abstraction: a temporary block is
+scratch storage (`ScratchOnly`, as the contracts state it), and a
+result's blocks are fresh where the contract allocates them
+(`DecodeDecimalLit` takes the drop first, though the runtime may reuse
+the scan's cell). The temporaries' references and skips are erased at
+the call's granularity, which rests on the trusted interference
+assumption for big-number calls (`BigTempQuiet`, through
+`BigTempQuiet.project`, `BigTemp.lean`); that concerns the finer model's
+window of states, not these lemmas' states, so it is not a premise of
+theirs.
 -/
 
 @[expose] public section
@@ -602,7 +609,8 @@ theorem SharedBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
 /-- **A number result (`BigResult`) as the call's own steps**: a small
 one is scratch storage alone, a fresh big number `NewBig.ownRun`, an
 argument holding the bytes `SharedBig.ownRun`; the call holds the
-result's reference after it, but for a boxed scalar. -/
+result's reference after it, but for a boxed scalar. The increment's
+domain is asked only of a shared result. -/
 theorem BigResult.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop} {E : RuntimeEnv A}
     {small : Prop} [Decidable small] {w : Nat} {bytes : List UInt8} {share : List Nat}
@@ -610,8 +618,8 @@ theorem BigResult.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     (h : BigResult E small w bytes share s.g.V s.g.rd (.ok (r, V', rd')))
     (hA : A.top ≤ 2 ^ 48) (hinv : s.g.Inv) (ht : s.g.TokensOK)
     (hext : ∀ c oc, s.g.V.heap c = some oc → 8 ≤ oc.extent)
-    (hsh : ∀ x ∈ share, x ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd x ∧ s.g.V.CountApart x ∧
-      CallAccessible hf s x ∧ (Q x → ∀ o, s.g.V.heap x = some o → o.1.rc ≤ 0)) :
+    (hsh : ¬ small → r ∈ share → r ∉ s.g.D ∧ CountWordAt A s.g.V s.g.rd r ∧ s.g.V.CountApart r ∧
+      CallAccessible hf s r ∧ (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       (∀ b, mt b → s.mineTok b) ∧ (∀ b, s.mineTok b → b ∈ s.g.raw ++ s.g.resv → mt b) ∧
@@ -630,7 +638,7 @@ theorem BigResult.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       exact ⟨single r, s.g.L, mt, fun h => absurd h hs, fun _ => rfl, fun b h => ((hmt b).1 h).1,
         fun b h hb => (hmt b).2 ⟨h, hb⟩, hrun⟩
     · obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := Q) (hf := hf) (env := env) s h hinv
-        (hsh r h.1)
+        (hsh hs h.1)
       exact ⟨single r, L', s.mineTok, fun h => absurd h hs, fun _ => rfl, fun _ => id,
         fun _ h _ => h, hrun⟩
 
@@ -825,15 +833,19 @@ discipline in which the call holds the closure `f`: through
 block the call's new raw token), a shared one's fixed arguments
 incremented (`OwnStep.incEachRun`). The call consumes its reference to
 `f` but for a shared `f` through `apply_oversat` (dropped after the
-call, `OverReturn.ownRun`), and gains the fixed arguments' references. -/
-theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
+call, `OverReturn.ownRun`), and gains the fixed arguments' references.
+The state is laid out (`RunState.Laid`): the closure, which the call
+holds, is visible and off the deletion list, so encoded in the bytes,
+and the arm its ghost count selects is the one `lean_is_exclusive`
+reads. -/
+theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {fn ar : Nat} {fixed : List Nat} {n : Nat}
     {V₀ : AllocView} {rd₀ : ByteReader}
     (h : OverCall rf f hdr fn ar fixed n s.g.V s.g.rd V₀ rd₀)
     (ho : s.g.V.heap f = some (hdr, .closure fn ar fixed))
     (hd : Discipline Q hf s) (hf1 : 1 ≤ s.mine f)
-    (hl : s.g.V.LaidOff A X s.g.rd) (ht : s.g.TokensOK)
+    (hl : s.Laid A hf) (ht : s.g.TokensOK)
     (hQf : hdr.rc = 1 → ¬ Q f)
     (hpre : rf = true → hdr.rc = 1 →
       FreeObjectPreGlobal A s.g.V s.g.held s.mine s.g.L s.g.D f s.g.rd)
@@ -886,12 +898,12 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
 `lean_apply_m`; through `apply_oversat`, an exclusive `f`'s retired block
 freed (`AllocStep.free`, the call's token, `OverCall.ownRun`'s), a shared
 `f` dropped (`OwnStep.decRefRun`). -/
-theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Prop}
+theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     (s : RunState) {rf : Bool} {f : Nat} {hdr : ObjHdr} {n : Nat} {rd₀ : ByteReader}
     {V' : AllocView} {rd' : ByteReader}
     (h : OverReturn rf f hdr n rd₀ s.g.V s.g.rd V' rd')
-    (hl : s.g.V.LaidOff A X s.g.rd) (ht : s.g.TokensOK)
+    (hl : s.Laid A hf) (ht : s.g.TokensOK)
     (htok : rf = false → hdr.rc = 1 → s.mineTok (f, n))
     (hsh : rf = false → hdr.rc ≠ 1 → 1 ≤ s.mine f ∧
       DropPreGlobal A s.g.held s.mine s.g.L s.g.D f s.g.V s.g.rd ∧
@@ -1506,14 +1518,146 @@ theorem OwnStep.adoptRun {Q : Nat → Prop} {hf : Nat → Nat}
     rw [hV] at h ⊢
     simp [AllocView.addObj, LeanHeap.set, hx]
 
+/-! A release reads and writes no byte of a range apart from every
+object and allocator block: from bytes differing from its own only in
+that range, it is the same release, ending at its end bytes outside the
+range and the start bytes inside. -/
+
+theorem FreeObject.reframe {V V' : AllocView} {rd rdA rd' : ByteReader} {f p m : Nat}
+    (hagr : ∀ x, (x < p ∨ p + m ≤ x) → rdA x = rd x)
+    (h : FreeObject f V rd (.ok (V', rd'))) :
+    FreeObject f V rdA (.ok (V', fun x => if p ≤ x ∧ x < p + m then rdA x else rd' x)) := by
+  obtain ⟨o, n, ho, hn, rfl, hw⟩ := h
+  refine ⟨o, n, ho, hn, rfl, fun x hx => ?_⟩
+  dsimp only; split
+  · rfl
+  · rw [hw x hx, hagr x (by omega)]
+
+theorem IncEach.reframe {ws : List Nat} {V V' : AllocView} {rd rdA rd' : ByteReader} {p m : Nat}
+    (hobj : ∀ a o, V.heap a = some o → p + m ≤ a ∨ a + 4 ≤ p)
+    (hagr : ∀ x, (x < p ∨ p + m ≤ x) → rdA x = rd x)
+    (h : IncEach ws V rd V' rd') :
+    IncEach ws V rdA V' (fun x => if p ≤ x ∧ x < p + m then rdA x else rd' x) := by
+  obtain ⟨hV, hw, hb⟩ := h
+  refine ⟨hV, fun x hx => ?_, fun c o hc hne i hi => ?_⟩
+  · dsimp only; split
+    · rfl
+    · rw [hw x hx, hagr x (by omega)]
+  · have hlen : (rcBytes (incIter o.1.rc (ws.count c))).length = 4 := by simp [rcBytes]
+    have := hobj c o hc
+    dsimp only
+    rw [iteF (by omega)]
+    exact hb c o hc hne i hi
+
+theorem DecRef.reframe {V V' : AllocView} {rd rdA rd' : ByteReader} {f p m : Nat}
+    (hobj : ∀ a o, V.heap a = some o → p + m ≤ a ∨ a + 4 ≤ p)
+    (hagr : ∀ x, (x < p ∨ p + m ≤ x) → rdA x = rd x)
+    (h : DecRef f V rd (.ok (V', rd'))) :
+    DecRef f V rdA (.ok (V', fun x => if p ≤ x ∧ x < p + m then rdA x else rd' x)) := by
+  obtain ⟨o, ho, hm⟩ := h
+  refine ⟨o, ho, ?_⟩
+  have hfo := hobj f o ho
+  cases hd : decRef o.1.rc with
+  | some rc' =>
+    rw [hd] at hm
+    simp only at hm ⊢
+    by_cases he : rc' = o.1.rc
+    · rw [iteT he] at hm ⊢
+      obtain ⟨rfl, rfl⟩ := hm
+      refine ⟨rfl, funext fun x => ?_⟩
+      split
+      · rfl
+      · exact (hagr x (by omega)).symm
+    · rw [iteF he] at hm ⊢
+      obtain ⟨o₁, ho₁, rfl, hw, hb⟩ := hm
+      refine ⟨o₁, ho₁, rfl, fun x hx => ?_, fun i hi => ?_⟩
+      · dsimp only; split
+        · rfl
+        · rw [hw x hx, hagr x (by omega)]
+      · have hlen : (rcBytes ((fun _ => rc') o₁.1.rc)).length = 4 := by simp [rcBytes]
+        dsimp only
+        rw [iteF (by omega)]
+        exact hb i hi
+  | none =>
+    rw [hd] at hm
+    simp only at hm ⊢
+    obtain ⟨F, H', hD, rfl, hb1, hb2⟩ := hm
+    refine ⟨F, H', hD, rfl, fun x h1 h2 h3 => ?_, fun c oc oc' hc hc' hne i hi => ?_⟩
+    · dsimp only; split
+      · rfl
+      · rw [hb1 x h1 h2 h3, hagr x (by omega)]
+    · have hlen : (rcBytes oc'.1.rc).length = 4 := by simp [rcBytes]
+      have := hobj c oc hc
+      dsimp only
+      rw [iteF (by omega)]
+      exact hb2 c oc oc' hc hc' hne i hi
+
+/-- **A release from bytes differing in a range apart from every
+object** (`fix_args`'s new arguments' slots, written after the release):
+the same release, ending at its end bytes outside the range and the
+start bytes inside. -/
+theorem ReleaseClosure.reframe {f : Nat} {V V' : AllocView} {rd rdA rd' : ByteReader} {p m : Nat}
+    (hobj : ∀ a o, V.heap a = some o → p + m ≤ a ∨ a + o.extent ≤ p)
+    (hext : ∀ a o, V.heap a = some o → 8 ≤ o.extent)
+    (hagr : ∀ x, (x < p ∨ p + m ≤ x) → rdA x = rd x)
+    (h : ReleaseClosure f V rd V' rd') :
+    ReleaseClosure f V rdA V' (fun x => if p ≤ x ∧ x < p + m then rdA x else rd' x) := by
+  have hobj4 : ∀ a o, V.heap a = some o → p + m ≤ a ∨ a + 4 ≤ p := fun a o ha => by
+    have := hobj a o ha; have := hext a o ha; omega
+  obtain ⟨hdr, fn, ar, fixed, ho, hif⟩ := h
+  refine ⟨hdr, fn, ar, fixed, ho, ?_⟩
+  by_cases h1 : hdr.rc = 1
+  · rw [iteT h1] at hif ⊢; exact hif.reframe hagr
+  · rw [iteF h1] at hif ⊢
+    obtain ⟨V₂, rd₂, hinc, hdec⟩ := hif
+    have hinc' := hinc.reframe hobj4 hagr
+    have hobj₂ : ∀ a o, V₂.heap a = some o → p + m ≤ a ∨ a + 4 ≤ p := fun a o ha => by
+      rw [hinc.1] at ha
+      obtain ⟨hd, b, h0, rfl⟩ := incHeap_some ha
+      exact hobj4 a _ h0
+    have hdec' := hdec.reframe (rdA := fun x => if p ≤ x ∧ x < p + m then rdA x else rd₂ x) hobj₂
+      fun x hx => iteF (by omega)
+    refine ⟨V₂, _, hinc', ?_⟩
+    have e : (fun x => if p ≤ x ∧ x < p + m then
+        (fun x => if p ≤ x ∧ x < p + m then rdA x else rd₂ x) x else rd' x) =
+        fun x => if p ≤ x ∧ x < p + m then rdA x else rd' x := funext fun x => by
+      dsimp only; split <;> simp_all
+    rw [e] at hdec'; exact hdec'
+
+/-- **A write inside one of the call's pending raw blocks, as one own
+step** (`AllocStep.init`): the block's token stays the call's. -/
+theorem OwnStep.initRun {Q : Nat → Prop} {hf : Nat → Nat}
+    {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
+    (s : RunState) {r n q m : Nat} {rd' : ByteReader}
+    (hraw : (r, n) ∈ s.g.raw) (hpend : (r, n) ∈ s.g.V.pending) (hmt : s.mineTok (r, n))
+    (h1 : r ≤ q) (h2 : q + m ≤ r + n) (hw : WritesOnly s.g.rd rd' q m)
+    (hap : ∀ b ∈ s.g.raw ++ s.g.resv, b ≠ (r, n) → b.1 + b.2 ≤ r ∨ r + n ≤ b.1) :
+    GRun (OwnStep A Q hf) env (fun _ => 0) (fun _ => 0) s
+      ⟨{ s.g with rd := rd' }, s.mine,
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok⟩ :=
+  (GRun.own (.alloc (.init hraw hpend h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
+      (fun _ => Nat.zero_le _) (funext fun _ => rfl)
+      (fun b hb hnm => by
+        have hb' : b ≠ (r, n) := fun e => hnm (e ▸ hmt)
+        exact ⟨rfl, rfl, fun x h3 h4 => hw x (by rcases hap b hb hb' with e | e <;> omega)⟩)
+      rfl rfl
+      (fun x _ h h' => by simp only at h h'; rw [h] at h'; cases h')
+      (fun _ _ _ _ _ => rfl)) (.done _)).cast (fun _ => rfl) (fun _ => rfl)
+
 /-- **`fix_args` as the call's own steps, in the runtime's order**
-(apply.cpp:13-37): the fresh closure's block allocated and written
-(`OwnStep.allocInitRun`), then `f` released while the block is pending
-(`ReleaseClosure.ownRun`, on the release the contract states with the
-closure added, moved to the pending block by
-`ReleaseClosure.toPending`), then the block adopted as the closure
+(apply.cpp:13-37): the fresh closure's block allocated and its header
+and fixed arguments written (`OwnStep.allocInitRun`), then `f` released
+while the block is pending (`ReleaseClosure.ownRun`, on the release the
+contract states with the closure added, moved to the pending block by
+`ReleaseClosure.toPending` and to bytes without the new arguments by
+`ReleaseClosure.reframe`), then the new arguments written
+(`OwnStep.initRun`) and the block adopted as the closure
 (`OwnStep.adoptRun`), the fixed arguments' references (the release's)
-and the new arguments' moved into its slots. From a state of the
+and the new arguments' moved into its slots. The stores into the call's
+own pending block are grouped on their side of the release: a shared
+`f`'s copy of each fixed argument, interleaved with its `lean_inc` in
+the runtime, is made before the increments, a reordering of writes to a
+block no other step reads or writes. From a state of the
 discipline laid out with well-formed tokens, in which the call holds `f`
 and the arguments. The release's domain is a premise at the state it
 runs in, for every write of the closure's block (`ReleaseClosure.ownRun`'s,
@@ -1559,6 +1703,16 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
   have hext : ∀ c o, s.g.V.heap c = some o → 8 ≤ o.extent := fun c o hc => (hl.1.ok hc).2
   have hr0 : s.g.V.heap r = Option.none := hfb.heap_none hext
   have hrf : r ≠ f := fun e => by rw [← e, hr0] at ho; cases ho
+  -- the new arguments' slots, written after the release
+  have hextR : (fixArgsObj fn ar (fixed ++ args)).extent =
+      Layout.closureObjsOff + 8 * fixed.length + 8 * args.length := by
+    simp [fixArgsObj, Obj.extent]; omega
+  let pA := r + Layout.closureObjsOff + 8 * fixed.length
+  let mA := 8 * args.length
+  let rdA : ByteReader := fun x => if pA ≤ x ∧ x < pA + mA then s.g.rd x else rd₁ x
+  have hwA : WritesOnly s.g.rd rdA r (fixArgsObj fn ar (fixed ++ args)).extent := fun x hx => by
+    show (if pA ≤ x ∧ x < pA + mA then s.g.rd x else rd₁ x) = _
+    rw [iteF (by simp only [pA, mA]; omega)]; exact hw x hx
   have hunr := hd.inv.1.unref (.inr hr0)
   have hsrc := hd.noSrc_of_mine hf1
   have hnf : ∀ of, s.g.V.heap f = some of → of.2.refs.count r = 0 := fun of hof => by
@@ -1568,27 +1722,33 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         ob.2.refs.count r = 0 := by
     intro of hof h1 b hb ob hob
     rw [ho] at hof; cases hof
-    obtain ⟨-, hLok, -⟩ := (hrel hdr fn ar fixed ho rd₁ hw).2 h1
+    obtain ⟨-, hLok, -⟩ := (hrel hdr fn ar fixed ho rdA hwA).2 h1
     rw [hunr.2.2 b ob hob]
     exact List.count_eq_zero.mpr fun hm => (hLok _ hm b hb).2 rfl
-  obtain ⟨U', rfl, -, hr', hag, hrel'⟩ :=
+  obtain ⟨U', rfl, -, hr', hag, hrel₁⟩ :=
     ReleaseClosure.toPending hr0 rfl hrf hfb.2.2.2 hext hnf hno hrc
-  -- the block allocated and written
+  have hrel' := ReleaseClosure.reframe (h := hrel₁) (rdA := rdA) (p := pA) (m := mA)
+    (V := ⟨s.g.V.heap, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.V.pending,
+      s.g.V.blocks⟩)
+    (fun a o ha => by
+      have := hfb.2.2.2.1 a o ha; simp only [pA, mA]; rw [hextR] at this; omega)
+    hext (fun x hx => iteF (by omega))
+  -- the block allocated, its header and fixed arguments written
   have hnot : (r, (fixArgsObj fn ar (fixed ++ args)).extent) ∉ s.g.raw ++ s.g.resv := fun hm => by
     have := hfb.1; have := hfb.2.2.2.2.1 _ (ht.2.1 _ hm); simp at this; omega
   obtain ⟨mt₂, hmt₂, r₁⟩ := OwnStep.allocInitRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
-    s hA ht hfb hw
+    s hA ht hfb hwA
   obtain ⟨hd₂, -, -, -⟩ := r₁.ownFacts hd hl ht
   -- the release, the block pending
   obtain ⟨o, ho₂, L', r₂⟩ := ReleaseClosure.ownRun (env := fun _ _ _ _ => False) _ hrel' hd₂ hf1
     (fun o ho' h1 => by
       have ho'' : s.g.V.heap f = some o := ho'
       rw [ho] at ho''; cases ho''
-      exact (hrel hdr fn ar fixed ho rd₁ hw).1 h1)
+      exact (hrel hdr fn ar fixed ho rdA hwA).1 h1)
     (fun o ho' h1 => by
       have ho'' : s.g.V.heap f = some o := ho'
       rw [ho] at ho''; cases ho''
-      obtain ⟨hws, hLok, hrest⟩ := (hrel hdr fn ar fixed ho rd₁ hw).2 h1
+      obtain ⟨hws, hLok, hrest⟩ := (hrel hdr fn ar fixed ho rdA hwA).2 h1
       refine ⟨hws, hLok, fun V₂ rd₂ hinc => ?_⟩
       obtain ⟨hcw, hfr, hst⟩ := hrest V₂ rd₂ hinc
       refine ⟨hcw, hfr, fun x ox hq hx hpos => ?_⟩
@@ -1598,6 +1758,23 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       simpa [AllocView.addObj, LeanHeap.set, hxr] using this)
   have ho₂' : s.g.V.heap f = some o := ho₂
   rw [ho] at ho₂'; cases ho₂'
+  -- the new arguments written
+  have hmt₂r : mt₂ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :=
+    (hmt₂ _).2 ⟨.inr hnot, List.mem_cons_self⟩
+  have r₃ := OwnStep.initRun (A := A) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+    (q := pA) (m := mA) (rd' := rd')
+    ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending },
+      fun x => if pA ≤ x ∧ x < pA + mA then rdA x else rd' x,
+      fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, L', s.g.D,
+      s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv⟩,
+      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₂, s.hfTok⟩
+    List.mem_cons_self List.mem_cons_self hmt₂r (by simp only [pA]; omega)
+    (by simp only [pA, mA]; omega)
+    (fun x hx => by show rd' x = if pA ≤ x ∧ x < pA + mA then rdA x else rd' x; rw [iteF (by omega)])
+    (fun b hb hne => by
+      have hb' : b ∈ s.g.raw ++ s.g.resv := by
+        simp only [List.cons_append, List.mem_cons] at hb; exact hb.resolve_left hne
+      have := hfb.2.2.2.2.1 _ (ht.2.1 _ hb'); omega)
   -- the block adopted
   have hcl : ∀ q, (ObjBody.closure fn ar fixed).refs.count q = argRefs fixed q :=
     fixArgsObj_refs_count fn ar fixed
@@ -1605,12 +1782,15 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       argRefs fixed q + argRefs args q := fun q => by
     rw [fixArgsObj_refs_count, argRefs_append]
   have hhm := hd.held_ge
-  have r₃ := OwnStep.adoptRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
+  let mt₃ : Nat × Nat → Prop := fun b =>
+    (mt₂ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++ s.g.resv) ∧
+      b ∈ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++ s.g.resv
+  have r₄ := OwnStep.adoptRun (Q := Q) (hf := hf) (env := fun _ _ _ _ => False)
     ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending }, rd',
       fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, L', s.g.D,
       s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv⟩,
-      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₂, s.hfTok⟩
-    rfl List.mem_cons_self ((hmt₂ _).2 ⟨.inr hnot, List.mem_cons_self⟩) hr'
+      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₃, s.hfTok⟩
+    rfl List.mem_cons_self ⟨.inl hmt₂r, List.mem_cons_self⟩ hr'
     (hobj.frame hag) (ZeroPadded.of_not_ctor fun _ _ h => by simp [fixArgsObj] at h) rfl ⟨rfl, rfl⟩
     (fun q => by
       show _ ≤ s.mine q + _ - single f q
@@ -1618,15 +1798,17 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     (fun q => by
       show _ ≤ s.g.held q + _ - single f q
       rw [hR, hcl]; have := hargs q; have := hhm q; omega)
-  refine ⟨L', fun b => (mt₂ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++
-      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, fun b => ⟨fun ⟨h₂, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
-      ⟨.inl ((hmt₂ b).2 ⟨.inl h₁, List.mem_cons_of_mem _ hb⟩), hb⟩⟩, ?_⟩
-  · rcases h₂ with h₂ | h₂
+  refine ⟨L', fun b => (mt₃ b ∨ b ∉ (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw ++
+      s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, fun b => ⟨fun ⟨h₃, hb⟩ => ?_, fun ⟨h₁, hb⟩ =>
+      ⟨.inl ⟨.inl ((hmt₂ b).2 ⟨.inl h₁, List.mem_cons_of_mem _ hb⟩), List.mem_cons_of_mem _ hb⟩, hb⟩⟩, ?_⟩
+  · have hb' := List.mem_cons_of_mem (r, (fixArgsObj fn ar (fixed ++ args)).extent) hb
+    rcases h₃ with ⟨h₂ | h₂, -⟩ | h₃
     · rcases ((hmt₂ b).1 h₂).1 with h | h
       · exact ⟨h, hb⟩
       · exact absurd hb h
-    · exact absurd (List.mem_cons_of_mem _ hb) h₂
-  have := (r₁.append (r₂.append r₃)).ofOwn (env := env)
+    · exact absurd hb' h₂
+    · exact absurd hb' h₃
+  have := (r₁.append (r₂.append (r₃.append r₄))).ofOwn (env := env)
   rw [List.erase_cons_head] at this
   refine (this.cast (fun q => ?_) (fun q => ?_)).congrEnd (fun q => ?_) (fun q => ?_)
   · rw [fixArgsObj_refs_count]; simp
