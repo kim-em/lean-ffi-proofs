@@ -3234,6 +3234,125 @@ theorem noMarkU (rd : ByteReader) : ¬ ∀ c ∈ [0x40], (u₁ rd).pendRel c = 0
     rw [show (u₁ rd).pendRel 0x40 = 1 from rfl] at h0
     cases h0
 
+/-! ### The record handed to the exhausting drop at `-1`
+
+The deletion's check passes at `-2` (`scanCheck`), the box's other
+reference is dropped (`-1`, `EnvStep.prim`, the record kept), and the
+add at `-1` is the exhausting one (`scanFinal`): the box pushed, the
+record closed. -/
+
+theorem wfF : ∃ rd, (VC (-2)).WF A rd := by
+  obtain ⟨rd, h, hW⟩ := HeapListOK.encodes_within (A := A) (l := lC (-2)) (by decide) (by decide)
+  refine ⟨rd, h, List.nodup_nil, by simp [VC], by decide, fun b hb => ?_, hW⟩
+  have key : ∀ b ∈ (VC (-2)).blocks, ((LeanHeap.ofList (lC (-2)) b.1).any
+      fun o => decide (o.extent ≤ b.2)) ∧
+      (∀ p ∈ lC (-2), p.1 ≠ b.1 → b.1 + b.2 ≤ p.1 ∨ p.1 + p.2.extent ≤ b.1) ∧
+      ObjAddrOK A b.1 b.2 := by
+    decide
+  obtain ⟨k1, k2, k3⟩ := key b hb
+  unfold AllocView.BlockOK
+  refine ⟨?_, fun c oc hc hne => k2 (c, oc) (mem_of_lookup hc) hne, fun q hq => ?_, k3⟩
+  · cases hH : LeanHeap.ofList (lC (-2)) b.1 with
+    | none => rw [hH] at k1; cases k1
+    | some o => rw [hH] at k1; exact ⟨o, hH, by simpa using k1⟩
+  · simp [VC] at hq
+
+/-- The bytes with the box's link null. -/
+def setLinkC (rd : ByteReader) : ByteReader := fun x =>
+  if 0x40 ≤ x ∧ x < 0x46 then (leBytes 6 0)[x - 0x40]? else rd x
+
+theorem setLinkC_at (rd : ByteReader) : LinkAt (setLinkC rd) 0x40 0 := by
+  intro i hi
+  have hi' : i < 6 := by simpa using hi
+  simp only [setLinkC, show 0x40 ≤ 0x40 + i ∧ 0x40 + i < 0x46 by omega, and_self, ↓reduceIte,
+    Nat.add_sub_cancel_left]
+  exact List.getElem?_eq_getElem hi
+
+theorem setLinkC_writes (rd : ByteReader) : WritesOnly rd (setLinkC rd) 0x40 6 := by
+  intro x hx
+  simp only [setLinkC]
+  split
+  · omega
+  · rfl
+
+/-- The deletion of `P` at its first field, the box at `-2`: one thread's
+reference and `P`'s field. -/
+def f₀ (rd : ByteReader) : GState :=
+  ⟨VC (-2), rd, heldOf [(0x40, 1)], [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], []⟩
+/-- After the check: the drop in flight, thread 0's. -/
+def f₁ (rd : ByteReader) : GState :=
+  ⟨VC (-2), rd, heldOf [(0x40, 1)], [], [0x400], [⟨some (0x400, 0), [], some (0, 0x40)⟩],
+    [], [], [], []⟩
+/-- After the thread's drop: the box at `-1`, the record kept. -/
+def f₂ (rd : ByteReader) : GState :=
+  ⟨VC (-1), setRcBytes rd (-1), heldOf [(0x40, 0)], [], [0x400],
+    [⟨some (0x400, 0), [], some (0, 0x40)⟩], [], [], [], []⟩
+/-- After the exhausting add: the box pushed, `P`'s field `stale`, the
+record closed. -/
+def f₃ (rd : ByteReader) : GState :=
+  ⟨VC (-1), setLinkC (setRcBytes rd (-1)), heldOf [(0x40, 0)], [.stale 0x400 0x40], [0x40, 0x400],
+    [⟨some (0x400, 1), [0x40], none⟩], [], [], [], []⟩
+
+theorem checkF (rd : ByteReader) (hV : (VC (-2)).WF A rd) : DelStep A (fun _ => 0) (f₀ rd) (f₁ rd) :=
+  .scanCheck (i := 0) (a := 0x400) (k := 0) (w := 0x40) (t := 0) (o := P) (ow := bx (-2))
+    rfl rfl rfl rfl (by decide) ((hV.1.objAt rfl).delScanRead 0) rfl (hV.countWordAt rfl)
+    (by decide) (by decide) (by decide) List.not_mem_nil rfl rfl rfl rfl rfl rfl
+
+/-- **The other reference dropped, the drop in flight** (`EnvStep.prim`,
+`-2` to `-1`). -/
+theorem dropF (rd : ByteReader) (hV : (VC (-2)).WF A rd) :
+    EnvStep A [] (fun _ => False) (fun _ => 0) (single 0x40) (fun _ => 0) (f₁ rd) (f₂ rd) := by
+  have hD : DecRefLive 0x40 (VC (-2)) rd (.ok (VC (-1), setRcBytes rd (-1))) :=
+    ⟨bx (-2), -1, rfl, by decide, bx (-2), rfl, by
+      show VC (-1) = { VC (-2) with heap := (HC (-2)).setRc 0x40 (-1) }; rw [setRc_HC]; rfl,
+      setRcBytes_writes _ _, setRcBytes_at _ _⟩
+  have hp := Prim.decRefLive (A := A) (s := f₁ rd) (a := 0x40)
+    (by show 1 ≤ heldOf [(0x40, 1)] 0x40; rw [heldOf_self]; exact Nat.le_refl 1) rfl
+    (show decRef (bx (-2)).1.rc = some (-1) by decide) (hV.countWordAt rfl) hD
+  have hL : ((f₁ rd).L ++ if (rawCount (bx (-2)).1.rc).isSome ∧ (-1 : Int) = (bx (-2)).1.rc then
+      [InFlight.skippedDrop 0x40] else []) = [] := by
+    show ([] : List InFlight) ++ _ = []; decide
+  rw [hL] at hp
+  refine .prim ⟨hp, ?_, rfl, ⟨globalCount_of_check (l := lC (-1)) (hl := [(0x40, 0)]) (L := [])
+    (D := [0x400]) (by decide), fun c hc => by
+      simp only [f₂, List.mem_singleton] at hc; subst hc; exact ⟨16, List.mem_cons_self⟩⟩,
+    rfl, rfl, rfl, rfl, rfl⟩
+  funext q
+  show heldOf [(0x40, 0)] q = heldOf [(0x40, 1)] q + 0 - single 0x40 q
+  by_cases h : q = 0x40
+  · subst h; rw [heldOf_self, heldOf_self]; decide
+  · rw [heldOf_ne h, heldOf_ne h]; simp [single, h]
+
+/-- The box's top header bytes, which `set_next` reads. -/
+theorem highF {rd : ByteReader} (hV : (VC (-2)).WF A rd) :
+    ∀ j < 2, (setRcBytes rd (-1) (0x40 + Layout.offOther + j)).isSome := fun j hj => by
+  have := (hV.1.objAt (show (VC (-2)).heap 0x40 = some (bx (-2)) from rfl)).topBytes j
+    (by simpa using hj)
+  rw [setRcBytes_writes rd (-1) _ (.inr (by simp only [Layout.offOther]; omega)), this]; rfl
+
+/-- **The add at `-1` is the exhausting one** (`scanFinal`), the record
+open: the box pushed, the record closed. -/
+theorem finalF (rd : ByteReader) (hV : (VC (-2)).WF A rd) : DelStep A (fun _ => 0) (f₂ rd) (f₃ rd) :=
+  .scanFinal (i := 0) (a := 0x400) (k := 0) (w := 0x40) (o := P) (ow := bx (-1)) rfl rfl rfl
+    (by decide)
+    (((hV.1.objAt rfl).frame fun x h1 _ => setRcBytes_writes rd (-1) x (.inr (by omega))).delScanRead 0)
+    rfl (countWordC rd (-1) (by unfold RcRange; decide)) (by decide)
+    (show heldOf [(0x40, 0)] 0x40 = 0 from heldOf_self 0) (fun _ h => by cases h) (fun _ => rfl)
+    (fun _ _ => ⟨nofun, nofun⟩) ⟨16, List.mem_cons_of_mem _ List.mem_cons_self⟩
+    (by unfold Packable; decide) rfl (setLinkC_writes _) (setLinkC_at _) rfl rfl rfl rfl (highF hV)
+
+/-- **The run**: the check, the drop and the exhausting add, each a step
+of another thread, the drop counted in `GState.pendRel` until the add
+closes it. Non-vacuous: `wfF`. -/
+theorem runFinal (rd : ByteReader) (hV : (VC (-2)).WF A rd) :
+    EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (f₀ rd) (f₁ rd) ∧
+    EnvStep A [] (fun _ => False) (fun _ => 0) (single 0x40) (fun _ => 0) (f₁ rd) (f₂ rd) ∧
+    EnvStep A [] (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0) (f₂ rd) (f₃ rd) ∧
+    (f₁ rd).pendRel 0x40 = 1 ∧ (f₂ rd).pendRel 0x40 = 1 ∧ (f₃ rd).pendRel 0x40 = 0 ∧
+    0x40 ∈ (f₃ rd).D :=
+  ⟨.del (checkF rd hV) rfl rfl rfl rfl, dropF rd hV, .del (finalF rd hV) rfl rfl rfl rfl,
+    rfl, rfl, rfl, List.mem_cons_self⟩
+
 end LeanObjectModelTests.BigTempCascade
 
 /-! ## What `PendingWF`'s release fields exclude (OPSPLIT)

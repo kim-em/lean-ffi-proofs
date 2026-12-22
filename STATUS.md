@@ -2445,15 +2445,23 @@ and its exit are on main.
     record open, a test again at the add, for the rely only); it leaves
     a frozen count as it is. A persistent marking waits for every drop
     in flight of what it marks (`EnvMark.markPersistent`: `pendRel` zero
-    on `M`, the quiescence premise; a drop's add would otherwise land on
-    its 0). Statements that change with item (4): `DelStep.heap`
+    on `M`; a drop's add would otherwise land on its 0: the program
+    rules out an RC operation spanning the walk). Statements that change
+    with item (4), by signature: `EnvMark.markPersistent` (that
+    premise), `DelRun` (the field `rel`, defaulted, so positional
+    fixtures gain a third component), `DelStep.heap`
     (`DelMove`), `GState.PendingWF` (`delLt`) and `PendingWF.nil` (no
     deletion's drop in flight, defaulted), `PendingWF.step` (`hrel`
     replaced) and `PendingWF.step_eq` (`hrel` added),
     `PendStep.relCheck` (`t ∉ s.releasers`), `GState.pendRel_nil` (no
     deletion's drop in flight, defaulted) and `GState.pendRel_erase`
     (the deletions kept), `DelStep.keepsDown` replaced by
-    `DelStep.keepsDown_or` and `DelStep.keepsBound`. Not split: a failed marking's cleanup
+    `DelStep.keepsDown_or` and `DelStep.keepsBound`; in meaning, with
+    unchanged signatures: `GState.pendRel` and `GState.releasers` count
+    the deletions' drops too, so `LedgerWF.bound`, `FrozenBound` and
+    `relNodup` range over both kinds of release, and every `PendingWF`
+    or `Discipline` premise and conclusion carries the changed
+    invariant. Not split: a failed marking's cleanup
     drop of a parked reference (`MarkCleanup.spendLive`), taken whole,
     closed by OPSPLIT-1c. Queued after it: FROZEN-SUM, keeping a
     protected count frozen (not only in the never-freed band) when its
@@ -2475,6 +2483,9 @@ and its exit are on main.
     a deletion's check as a `DelStep` at a tracked count, and its commit
     after the count froze, with the invariant, `LedgerWF`, the frozen
     bound and `PendingWF` before and after, the move no `decRef` makes;
+    one record from check to commit, an increment between, `runU`, and
+    from check to the exhausting add at `-1`, `runFinal`; no persistent
+    marking with a drop in flight, `noMarkU`;
     `PendingWFFields`: a state with every other field but `relNodup`, and
     one with every other but `delLt`, each with more than `threadBound`
     releases in flight of one object).

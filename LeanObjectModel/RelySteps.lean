@@ -2416,11 +2416,13 @@ resets' corrections (`markResetLedger`, over a support `S` of the heap;
 a function of the transition up to order, `EnvMark.ledger_perm`).
 `lean_mark_persistent` keeps the ledger, and runs with no drop of an
 object it marks in flight, neither another thread's `lean_dec_ref` nor a
-deletion's `dec` (`GState.pendRel` zero on `M`), as the quiescence
-premise requires: such a drop's test has passed and its `fetch_add`
-would land on the 0 the marking writes, a count no commit takes (the
-same premise as the ledger's adjustments in flight, `.incPending` and
-`.decPending`). A marking whose worklist growth
+deletion's `dec` (`GState.pendRel` zero on `M`): such a drop's test has
+passed and its `fetch_add` would land on the 0 the marking writes, a
+count no commit takes. This is more than no other thread stepping during
+the walk (a drop checked before it and paused throughout would commit
+after it): the program must also rule out an RC operation spanning the
+walk, as `Mark.lean` asks for the ledger's adjustments in flight
+(`.incPending`, `.decPending`). A marking whose worklist growth
 fails aborts the process (the uncaught premise, `MarkResult.uncaught`),
 and is no step. -/
 inductive EnvMark (A : AddrProfile) (M : List Nat) (s : GState) (V' : AllocView) (rd' : ByteReader) :
@@ -6135,9 +6137,13 @@ the sticky check and the count update of a drop are one step:
   stays raw-tracked, `rawCount`). The add at `-1` is `scanFinal`'s, which
   closes the record too. `scanAbort` closes the record with nothing else
   changed at a count neither applies to, which a deletion holding the
-  slot's reference does not reach (it covers it anyway; a persistent
-  marking of `w`, which would write 0 under the add, waits for the drop,
-  `EnvMark.markPersistent`). The thread `t`
+  slot's reference does not reach (it covers it anyway): holding it rules
+  out a final drop by another thread, a persistent marking of `w` (which
+  would write 0 under the add) waits for the drop
+  (`EnvMark.markPersistent`), and a count at or below `LEAN_RC_STUCK_ST`
+  is excluded by the increment-headroom premise (`Headroom.lean`, as for
+  `PendStep.commit`; without it a batch of checked increments could take
+  the count there, where the runtime still adds). The thread `t`
   is any below `threadBound` not already a releaser: a deletion records
   no thread of its own (its `start` is any thread's last drop), and what
   `t` is for is the count of releases in flight
@@ -6147,12 +6153,14 @@ the sticky check and the count update of a drop are one step:
   sound for the rely. `scanLive` and `scanFinal` stay whole, and apply in
   flight or not, closing any record. With no record open, for a
   multi-threaded `w`, they are a check and its add with nothing between.
-  With one open, but for `scanFinal`'s add at `-1`, they are no runtime
-  execution: the drop's test has passed, and they test again at the add
-  (after an increment froze `w`, `scanLive` closes the record, leaves the
-  count and records a `skippedDrop`, where the runtime adds 1,
-  `scanCommit`). These are steps more than the runtime's, an
-  over-approximation of the rely only. The results on a frozen count rest on the split arms,
+  With one open, at a count still above `LEAN_RC_STICKY_DROP` they match
+  the runtime's add (`scanLive` at `-2` writes `-1`, as `scanCommit` does,
+  and `scanFinal` at `-1` is the exhausting add); what is more than the
+  runtime's is the test again at the add: once the count is at or below
+  `LEAN_RC_STICKY_DROP` (an increment froze `w` since the check),
+  `scanLive` closes the record, leaves the count and records a
+  `skippedDrop`, where the runtime adds 1 (`scanCommit`). Those steps are
+  an over-approximation of the rely only. The results on a frozen count rest on the split arms,
   not on `scanLive`: a whole drop leaves a count at or below
   `LEAN_RC_STICKY_DROP` as it is (`decRef`, a `skippedDrop`), so the
   only deletion step that raises a frozen count is `scanCommit`, which
