@@ -67,3 +67,4 @@ public import LeanObjectModel.ApplyGlobal
 public import LeanObjectModel.GlobalFrame
 public import LeanObjectModel.OwnedFootprint
 public import LeanObjectModel.OwnRuns
+public import LeanObjectModel.BigTempRuns

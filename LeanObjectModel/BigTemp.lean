@@ -97,6 +97,10 @@ included; a window with that write fails the first clause, and in the
 whole-primitive model a marking marks no protected object
 (`EnvStep.mark`).
 
+At a live count, where that assumption fails, `BigTempLive.lean` records
+what each temporary step did instead, and erases up to the residue a
+skipped drop after a written increment leaves.
+
 A temporary the call has stored in an object of its own
 (`lean_nat_big_div` of a frozen `a < b` puts its reference to `a` in a
 private pair, built and dropped within the call) is a heap edge, not

@@ -61,7 +61,9 @@ tracked count record a `skippedInc` and a `skippedDrop` each
 private reference and each completed pair together; a shared result's
 `lean_inc` and its skips (`IncEachSkips`) stay. The erasure is sound at
 every state of the call's window under the interference assumption for
-big-number calls (`BigTempQuiet.project`).
+big-number calls (`BigTempQuiet.project`). At a live shared count a pair
+whose drop skips after its increment wrote does not cancel, and its
+`skippedDrop` stays as the leaked increment's account (`BigTempLive.lean`).
 -/
 
 @[expose] public section

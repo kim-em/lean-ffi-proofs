@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
+import LeanObjectModelTests.RelySteps
 
 /-!
 # A big-number call's temporaries, erased at call granularity
@@ -21,7 +22,14 @@ import LeanObjectModelTests.GlobalInv
   leaves the count as it was (its increment writes, its drop skips), and
   the assumption rejects any window with that state;
 - why the frozen band: above it, an open `skippedInc` makes the headroom
-  bound reject pending drops that the erased state admits.
+  bound reject pending drops that the erased state admits;
+- a live argument (`BigTempLive.lean`): its count carried into the
+  sticky-drop band between a temporary's increment (which writes) and its
+  drop (which skips), a window `BigTempLive` admits and `BigTempQuiet`
+  rejects, whose residue, one `skippedDrop` for the leaked increment, the
+  invariant needs; the residue then outlives a thaw back to a live count;
+- a labelled run (`TempRun`) of the call's increment of a live box among
+  another thread's paused deletion, from which `BigTempLive` follows.
 -/
 
 namespace LeanObjectModelTests.BigTemp
@@ -467,4 +475,188 @@ example (stored : RunState × List Bool → List Nat) : ¬ BigTempQuiet 0x40 [(t
   have h0 : t₃.mine 0x40 = 0 := by decide
   simp only at h; rw [this, h0] at h; omega
 
+/-! ## A live argument carried into the sticky-drop band
+
+The argument at the live count `-3` (three references, the threads'),
+the call's temporary increment writes (`-4`), other threads' increments
+carry the count to `LEAN_RC_STICKY_DROP`, and the call's drop finds it
+there and skips: the count keeps the increment, the drop's `skippedDrop`
+accounts for it. -/
+
+/-- The argument at the count `rc`. -/
+def lv (rc : Int) : Obj := (⟨rc, 8, 0, 0⟩, .ctor [] [])
+
+def lvView (rc : Int) : AllocView := ⟨.ofList [(0x40, lv rc)], [], [(0x40, 8)]⟩
+
+/-- The references at `LEAN_RC_STICKY_DROP`: its raw count. -/
+def M : Nat := 2 ^ 31 - 2 ^ 29
+
+example : rcKind (-3) = .mt 3 := by decide
+example : rcKind Layout.rcStickyDrop = .mtStickyDrop := by decide
+
+def u₀ : RunState := ⟨⟨lvView (-3), fun _ => none, heldOf [(0x40, 3)], [], [], [], [], []⟩, fun _ => 0,
+    fun _ => False, fun _ => False⟩
+/-- The temporary increment, open; it wrote. -/
+def u₁ : RunState := ⟨⟨lvView (-4), fun _ => none, heldOf [(0x40, 4)], [], [], [], [], []⟩, single 0x40,
+    fun _ => False, fun _ => False⟩
+/-- Other threads' increments carry the count into the sticky-drop band. -/
+def u₂ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M)], [], [], [], [], []⟩,
+    single 0x40, fun _ => False, fun _ => False⟩
+/-- The temporary drop finds the count there and skips. -/
+def u₃ : RunState := ⟨⟨lvView Layout.rcStickyDrop, fun _ => none, heldOf [(0x40, M - 1)],
+    [.skippedDrop 0x40], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+def log₁ : List (Bool × Int) := [(true, -3)]
+def log₃ : List (Bool × Int) := [(true, -3), (false, Layout.rcStickyDrop)]
+
+def winL : List (RunState × List (Bool × Int)) := [(u₀, []), (u₁, log₁), (u₂, log₁), (u₃, log₃)]
+
+/-- The increment at `-3` records nothing; the drop at
+`LEAN_RC_STICKY_DROP` a `skippedDrop`. -/
+theorem skips₃ : tempLogSkips 0x40 log₃ = [.skippedDrop 0x40] := by decide
+
+example : tempLogSkips 0x40 log₁ = [] := by decide
+
+theorem u_inv : u₀.g.Inv ∧ u₁.g.Inv ∧ u₂.g.Inv ∧ u₃.g.Inv :=
+  ⟨⟨globalCount_of_check (l := [(0x40, lv (-3))]) (by decide), fun _ h => nomatch h⟩,
+    ⟨globalCount_of_check (l := [(0x40, lv (-4))]) (by decide), fun _ h => nomatch h⟩,
+    ⟨globalCount_of_check (l := [(0x40, lv Layout.rcStickyDrop)]) (by decide), fun _ h => nomatch h⟩,
+    ⟨globalCount_of_check (l := [(0x40, lv Layout.rcStickyDrop)]) (by decide), fun _ h => nomatch h⟩⟩
+
+/-- The window assumption at any count admits the window. -/
+theorem live : BigTempLive 0x40 winL (fun _ => []) := by
+  intro p hp
+  simp only [winL, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl | rfl | rfl
+  · exact ⟨rfl, nofun, tempWord_small (.inl rfl),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by simp [u₀, tempLogSkips]⟩⟩
+  · exact ⟨rfl, nofun, tempWord_small (.inr (.inl rfl)),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by rw [show tempLogSkips 0x40 log₁ = [] by decide]; exact List.Perm.refl _⟩⟩
+  · exact ⟨rfl, nofun, tempWord_small (.inr (.inl rfl)),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by rw [show tempLogSkips 0x40 log₁ = [] by decide]; exact List.Perm.refl _⟩⟩
+  · exact ⟨rfl, nofun, tempWord_small (.inr (.inr rfl)),
+      ⟨List.nodup_nil, nofun, by rw [ownedEdgesFrom_nil]; decide, by rw [ownedEdgesFrom_nil]; decide⟩,
+      ⟨[], by rw [skips₃]; exact List.Perm.refl _⟩⟩
+
+/-- The frozen assumption rejects it: the argument is live at the
+call's entry. -/
+example (stored : RunState × List Bool → List Nat) (win : List (RunState × List Bool))
+    (hm : (u₀, []) ∈ win) : ¬ BigTempQuiet 0x40 win stored := fun hq => by
+  obtain ⟨⟨o, ho, hf⟩, -⟩ := hq _ hm
+  simp only [u₀, lvView, LeanHeap.ofList, List.lookup, beq_self_eq_true, Option.some.injEq] at ho
+  subst ho; exact absurd hf (by decide)
+
+theorem lvHeap_edges (rc : Int) (S : List Nat) : edgesFrom (lvView rc).heap S 0x40 = 0 := by
+  induction S with
+  | nil => rfl
+  | cons b S ih =>
+    rw [edgesFrom_cons, ih]
+    simp only [lvView, LeanHeap.ofList, List.lookup]
+    split <;> simp [lv, ObjBody.refs, ObjBody.fields]
+
+/-- **The residue is needed**: the call's boundary state satisfies the
+invariant with the drop's `skippedDrop`, the leaked increment's account;
+erasing it breaks the invariant. -/
+example : u₃.g.Inv ∧ ¬ GlobalInv u₃.g.V u₃.g.held [] u₃.g.D := by
+  refine ⟨u_inv.2.2.2, fun h => ?_⟩
+  obtain ⟨⟨S, -, heq, -⟩, -⟩ := h
+  have := heq 0x40 (lv Layout.rcStickyDrop) M rfl nofun (by decide)
+  rw [show u₃.g.V.heap = (lvView Layout.rcStickyDrop).heap from rfl, lvHeap_edges] at this
+  simp [u₃, heldOf, ledgerAt_nil, M] at this
+
+/-- The boundary theorem finds that residue: `T`'s one `skippedDrop`, no
+`skippedInc` to cancel it, net `+1`. -/
+example : ∃ L₀, u₃.g.L.Perm (L₀ ++ tempLogSkips 0x40 log₃) ∧
+    (u₃.g.Inv ↔ GlobalInv u₃.g.V u₃.g.held (L₀ ++ [.skippedDrop 0x40]) u₃.g.D) := by
+  obtain ⟨L₀, hL, hI, -, -, -, -⟩ := live.boundary (p := (u₃, log₃)) (by simp [winL]) (by decide)
+  refine ⟨L₀, hL, ?_⟩
+  have e : (List.replicate ((tempLogSkips 0x40 log₃).count (.skippedInc 0x40) -
+      min ((tempLogSkips 0x40 log₃).count (.skippedInc 0x40))
+        ((tempLogSkips 0x40 log₃).count (.skippedDrop 0x40))) (InFlight.skippedInc 0x40) ++
+      List.replicate ((tempLogSkips 0x40 log₃).count (.skippedDrop 0x40) -
+        min ((tempLogSkips 0x40 log₃).count (.skippedInc 0x40))
+          ((tempLogSkips 0x40 log₃).count (.skippedDrop 0x40))) (InFlight.skippedDrop 0x40)) =
+      [.skippedDrop 0x40] := by rw [skips₃]; decide
+  rw [← e]; exact hI
+
+/-- The same leak from the frozen-band regression: the increment finds
+`LEAN_RC_STICKY + 1` (another thread's checked drop committed there) and
+writes, the drop finds `LEAN_RC_STICKY` and skips. -/
+example : tempLogSkips 0x40 [(true, sd), (false, Layout.rcSticky)] = [.skippedDrop 0x40] := by decide
+
+/-- After the skip, another thread's drop checked above the band commits
+and thaws the count to a live one: the residue stays, naming a live
+count (so it is not an untracked skip, `UntrackedSkips`), and the
+invariant still needs it. -/
+def u₄ : RunState := ⟨⟨lvView (Layout.rcStickyDrop + 1), fun _ => none, heldOf [(0x40, M - 2)],
+    [.skippedDrop 0x40], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+
+example : u₄.g.Inv ∧ (rcKind (Layout.rcStickyDrop + 1)).logical ≠ none :=
+  ⟨⟨globalCount_of_check (l := [(0x40, lv (Layout.rcStickyDrop + 1))]) (by decide), fun _ h => nomatch h⟩,
+    by decide⟩
+
+
 end LeanObjectModelTests.BigTemp
+
+/-! ## The window from a labelled run
+
+`RelySteps.lean`'s paused deletion: another thread's drop of `P` deletes
+it step by step, and between the drop of its field (the box from `-3` to
+`-2`) and its free, the call increments the box. Labelled as the call's
+temporary increment, at the live count `-2`, the run is a `TempRun`, and
+`BigTempLive` follows (`TempRun.bigTempLive`). -/
+
+namespace LeanObjectModelTests.BigTempLabelled
+
+open LeanObjectModel
+
+open LeanObjectModelTests.RelySteps (P box V₀ held₀ mine caller Q footprint s₀ discipline₀ wf₀)
+open LeanObjectModelTests.RelySteps.PausedDeletion
+
+abbrev A : AddrProfile := .aarch64_va48
+
+theorem run₃ {rd : ByteReader} (hV : V₀.WF A rd) :
+    TempRun A Q caller 0x40 (s₀ rd) [(true, (box (-2)).1.rc)] (t₃ rd) := by
+  have hinv₀ := (discipline₀ rd).inv
+  have hsh₀ : (s₀ rd).g.DelShape := .empty rfl rfl
+  have hinv₁ := (start rd hV).inv hinv₀ hsh₀
+  have hsh₁ := (start rd hV).shape hinv₀ hsh₀
+  have h₁ : TempRun A Q caller 0x40 (s₀ rd) [] (t₁ rd) := by
+    refine .env .done ((start rd hV).otherStep hinv₀ hsh₀ (fun q => ?_) (fun q hq _ => ?_) rfl
+      (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
+      rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h)
+    · have := le₁ q
+      simp only [s₀, held₁] at this ⊢
+      by_cases e : q = 0x400
+      · subst e; decide
+      · rw [single_ne e] at this ⊢; omega
+    · obtain rfl := footprint hq
+      show single 0x400 0x40 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤
+        held₀ 0x40
+      decide
+  have h₂ : TempRun A Q caller 0x40 (s₀ rd) [] (t₂ rd) := by
+    refine .env h₁ ((scan rd hV).otherStep hinv₁ hsh₁ (fun q => le₁ q) (fun q hq _ => ?_) rfl
+      (fun x o ho hpos _ => no_st (.inl rfl) (show mine 0x400 = 0 by decide) x o ho hpos)
+      rfl rfl rfl rfl fun _ h => by rcases h with h | h <;> cases h)
+    obtain rfl := footprint hq
+    show 0 + mine 0x40 + caller 0x40 + List.count (InFlight.incPending 0x40) [] ≤ held₁ 0x40
+    decide
+  have e : [(true, (box (-2)).1.rc)] = ([] : List (Bool × Int)) ++ [(true, (box (-2)).1.rc)] := rfl
+  rw [e]
+  exact .inc h₂ (ownStep hV) (fun _ => rfl) (fun _ => rfl) rfl
+    (by show L₃ = [.stale 0x400 0x40] ++ _; rw [tempEntry_inc]; rfl)
+
+/-- The window of the labelled run's end, the box live at `-3` with the
+call's temporary open, is in `BigTempLive`: derived, not assumed. -/
+example : ∃ rd, BigTempLive 0x40 [(t₃ rd, [(true, (box (-2)).1.rc)])] (fun _ => []) := by
+  obtain ⟨rd, hV⟩ := wf₀
+  refine ⟨rd, TempRun.bigTempLive (A := A) (fun p hp => ?_) (discipline₀ rd) (show Q 0x40 from ?_)
+    (fun p hp => ?_)⟩
+  · simp only [List.mem_singleton] at hp; subst hp; exact run₃ hV
+  · exact Reachable.root (show (0x40 : Nat) = 0x40 ∧ ¬ IsScalar 0x40 from ⟨rfl, by decide⟩)
+  · simp only [List.mem_singleton] at hp; subst hp; exact LeanObjectModelTests.BigTemp.tempWord_small (.inr (.inl rfl))
+
+end LeanObjectModelTests.BigTempLabelled

@@ -62,9 +62,12 @@ erasing the temporaries is sound is proved only for an argument frozen
 through the call, under the trusted interference assumption for
 big-number calls (`BigTempQuiet`, through `BigTempQuiet.project`,
 `BigTemp.lean`), which concerns the finer model's window of states, not
-these lemmas' states, so is not a premise of theirs; at a live shared
+these lemmas' states, so is not a premise of theirs. At a live shared
 count, which other threads can carry into the sticky-drop band between a
-temporary's increment and its drop, it is not proved (STATUS, Missing).
+temporary's increment and its drop, the pair does not cancel: the drop's
+`skippedDrop` accounts for the leaked increment, and the erasure holds up
+to that residue (`BigTempLive.lean`); `BigTempRuns.lean` places these
+runs among the temporaries and other threads' steps (`BigResult.tempBoundary`).
 -/
 
 @[expose] public section
